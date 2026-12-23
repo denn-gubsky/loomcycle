@@ -76,7 +76,7 @@ The types:
 | `heading` | `text`, `level` (1-3) | — |
 | `text` | `text`, or `src` (below); `tone` (`muted`) | — |
 | `markdown` | `text`, or `src` (below): bold, italic, code, lists, https links | — |
-| `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt` | — |
+| `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt`. A GIF, APNG, WebP or AVIF that moves gets a pause button, and waits for the person under reduced motion | — |
 | `video` | `src` (a source: `{"volume": {"name", "path"}}`, `{"document": {"scope", "chunk_id"}}`, `{"inbox": path}`, `{"file": path}`), or `sources` [{`src`, `type`}] (1-3, the browser plays the first it can: MP4 H.264+AAC, then WebM VP9); `label`, `poster` (a picture's source; `op=snapshot` draws it), `captions` [{`src`, `lang`, `label`, `default`}] (WebVTT), `controls` (default true), `autoplay` (starts silent, on screen only), `loop`, `muted`, `start`, `end` (seconds), `fit`, `aspect`. Only where the operator turned video on | `play`, `pause`, `seek`: the position in seconds; `ended`: none. Only what the person did, and the end; an event name for each |
 | `audio` | `src` or `sources` (M4A, MP3, Ogg Opus, WAV); `label`, `controls`, `autoplay` (once the person has acted on the page), `loop`, `muted`, `start`, `end` | as `video` |
 | `progress` | `value`, `max` (default 1) | — |
@@ -110,6 +110,12 @@ The core reads the chunk's own body (not its children's) with your run's
 authority and keeps it as the node's text; everybody who sees the node sees
 it. Send `src` again without `revision` to show a newer text, or only
 `text` to write your own.
+
+Fill a `table` from SQL Memory the same way: `"src": {"sql": {"scope":
+"user", "query": "SELECT …"}}` with `"from": {"rows": "/orders"}`. The core
+runs the query once with your run's authority and writes the rows, at most
+`max_rows`, to the data there. Every column it returns reaches the page.
+Send `src` again without `read_at` to run it again.
 
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).

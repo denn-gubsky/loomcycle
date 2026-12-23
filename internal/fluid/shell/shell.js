@@ -393,6 +393,9 @@
     if (!rect.width || !rect.height) return;
     const g = el.tagName === "IFRAME" ? document.createElement("div") : el.cloneNode(true);
     for (const f of g.querySelectorAll("iframe, video, audio")) f.replaceWith(document.createElement("div"));
+    // A copied canvas is blank.
+    const drawn = el.querySelectorAll("canvas");
+    g.querySelectorAll("canvas").forEach((c, i) => { if (drawn[i] && c.width && c.height) c.getContext("2d").drawImage(drawn[i], 0, 0); });
     for (const n of [g, ...g.querySelectorAll("[data-fl-id], [name], [id]")]) {
       n.removeAttribute("data-fl-id");
       n.removeAttribute("name");
@@ -628,7 +631,9 @@
         // the layout does not blank a loaded picture and flash its poster.
         const key = JSON.stringify([node.src, node.poster, node.svg, node.file, node.emoji, node.alt, reducedMotion()]);
         if (el.dataset.flPicture !== key) {
+          releaseMoving(el);
           el.replaceChildren(picture(node));
+          watchPicture(el, node);
           el.dataset.flPicture = key;
         } else {
           el.querySelector(":scope > figcaption")?.remove();
@@ -1196,9 +1201,9 @@
   // client's, else the browser's): en, uk and ru; any other reads en.
   // %1 and %2 stand for the values a string names (sayShell's args).
   const SHELL_TEXT = {
-    en: { close: "Close", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
-    uk: { close: "Закрити", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
-    ru: { close: "Закрыть", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
+    en: { close: "Close", pause_picture: "Pause animation", play_picture: "Play animation", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
+    uk: { close: "Закрити", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
+    ru: { close: "Закрыть", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
   };
   function shellText(key, args) {
     const lang = String(pageLocale()).toLowerCase().split("-")[0];
@@ -3466,6 +3471,324 @@
     return span;
   }
 
+  // --- moving pictures ----------------------------------------------------
+  //
+  // A GIF, APNG, WebP or AVIF that moves gets a button that pauses it, and
+  // under reduced motion waits for the person (RFC IR §4.4). An <img> can do
+  // neither, so once the first bytes say that a picture moves, the page
+  // decodes its frames into a canvas. Where the browser has no ImageDecoder
+  // (a page not served over https has none), or cannot decode the file, the
+  // <img> plays and a canvas holding its first frame, which is all a canvas
+  // is ever given of an <img>, stands in while it is paused.
+  const moving = new Map(); // an image's figure -> its state
+  const MOVING_FILE = /\.(gif|png|webp|avif)$/i;
+  const MAX_CANVAS = 4096; // Safari draws nothing in a larger one
+  const MAX_HEAD = 1 << 20; // as far as a file is read to see if it moves
+  // How long the page waits for a file that sends nothing, and for one look
+  // in all: the next picture's look waits for it.
+  const LOOK_IDLE_MS = 8000, LOOK_MS = 60000;
+  let looking = Promise.resolve(), movingSight = null;
+
+  // watchPicture looks whether el's picture moves, once it has loaded.
+  function watchPicture(el, node) {
+    const src = node.src && typeof node.src === "object" ? node.src : !node.svg && node.file ? { file: str(node.file) } : null;
+    const img = el.firstElementChild, url = sourceURL(src);
+    if (snapshotMode || !url || img.tagName !== "IMG" || (!src.media && !MOVING_FILE.test(src.file))) return;
+    const still = reducedMotion(), poster = still && !!sourceURL(node.poster);
+    const st = { el, img, url, alt: str(node.alt), poster, wrap: null, button: null, canvas: null, pic: poster ? null : img,
+      dec: null, count: 0, repeats: Infinity, on: !still, asked: false, seen: true, at: 0, loops: 0, turn: 0, running: false, look: new AbortController() };
+    moving.set(el, st);
+    // It must not move before the page knows: it is drawn, still, as soon
+    // as it has loaded.
+    const loaded = () => {
+      if (moving.get(el) !== st) return;
+      if (still && !st.poster) holdMoving(st);
+      // One at a time: a member of a shared surface has few connections.
+      looking = looking.then(() => lookAt(st)).catch(() => stays(st));
+    };
+    const watch = () => {
+      if (still && !st.poster) st.img.style.visibility = "hidden";
+      if (st.img.complete && st.img.naturalWidth) loaded(); else st.img.addEventListener("load", loaded, { once: true });
+      st.img.addEventListener("error", () => {
+        if (moving.get(el) !== st || st.wrap) return;
+        if (!st.poster) { stays(st); return; }
+        // Without its poster it is its own first frame.
+        const own = new Image();
+        own.alt = st.alt;
+        own.src = url;
+        st.img.replaceWith(own);
+        st.img = st.pic = own;
+        st.poster = false;
+        watch();
+      }, { once: true });
+    };
+    watch();
+  }
+
+  // stays: the picture is drawn as it is.
+  function stays(st) {
+    if (moving.get(st.el) !== st) return;
+    st.img.style.visibility = "";
+    if (st.wrap) st.wrap.replaceWith(st.img);
+    releaseMoving(st.el);
+  }
+
+  function releaseMoving(el) {
+    const st = moving.get(el);
+    if (!st) return;
+    moving.delete(el);
+    st.turn++;
+    st.look.abort(); // closes its decoder too
+    if (st.wrap && movingSight) movingSight.unobserve(st.wrap);
+  }
+
+  async function lookAt(st) {
+    if (moving.get(st.el) !== st) return;
+    const { signal } = st.look;
+    const end = setTimeout(() => st.look.abort(), LOOK_MS);
+    let moves = null; // null: not known
+    try {
+      moves = await Promise.race([inspect(st, signal), new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }))]);
+    } catch { /* it could not be read */ }
+    clearTimeout(end);
+    if (moving.get(st.el) !== st) return;
+    // One not known is drawn as it is, but for a person who asked for less
+    // motion, who gets it still, and a button.
+    if (moves === false || (moves === null && !reducedMotion())) { stays(st); return; }
+    holdMoving(st);
+    st.button.hidden = false;
+    settleMoving();
+  }
+
+  // inspect is whether st's picture moves, and sets its decoder when the
+  // browser can decode it.
+  async function inspect(st, signal) {
+    const bytes = await movingBytes(st.url, signal);
+    if (!bytes) return false;
+    const type = pictureType(bytes);
+    if (type === "image/gif" && !gifMoves(bytes)) return false;
+    if (window.ImageDecoder) {
+      let dec = null;
+      try {
+        dec = new ImageDecoder({ data: bytes, type, preferAnimation: true });
+        signal.addEventListener("abort", () => dec.close(), { once: true });
+        // Firefox counts one frame until it has gone through the file.
+        await Promise.all([dec.tracks.ready, dec.completed]);
+        const track = dec.tracks.selectedTrack;
+        if (signal.aborted) return null;
+        // A damaged file may count as one frame here and yet move in an
+        // <img>.
+        if (!track.animated || track.frameCount < 2) { dec.close(); return reducedMotion(); }
+        st.dec = dec;
+        st.count = track.frameCount;
+        st.repeats = track.repetitionCount;
+        return true;
+      } catch { if (dec) dec.close(); }
+    }
+    // A GIF that plays once is soon still by itself.
+    return type !== "image/gif" || reducedMotion() || /NETSCAPE2\.0|ANIMEXTS1\.0/.test(new TextDecoder("latin1").decode(bytes));
+  }
+
+  const ascii = (b, from, to) => String.fromCharCode(...b.subarray(from, to));
+
+  function pictureType(b) {
+    if (ascii(b, 0, 4) === "GIF8") return "image/gif";
+    if (ascii(b, 1, 4) === "PNG") return "image/png";
+    if (ascii(b, 8, 12) === "WEBP") return "image/webp";
+    return ascii(b, 4, 8) === "ftyp" ? "image/avif" : "";
+  }
+
+  // gifMoves is whether a GIF has a second frame.
+  function gifMoves(b) {
+    const table = (flags) => (flags & 128 ? 3 << ((flags & 7) + 1) : 0);
+    let at = 13 + table(b[10]), frames = 0;
+    const skip = () => { while (at < b.length && b[at]) at += b[at] + 1; at++; };
+    while (at < b.length) {
+      if (b[at] === 0x21) at += 2;
+      else if (b[at] === 0x2c) { if (++frames > 1) return true; at += 11 + table(b[at + 9]); }
+      else break;
+      skip();
+    }
+    return false;
+  }
+
+  // canMove is whether a picture beginning with b may move by its headers,
+  // or null when more of it is needed to say. walk keeps how far a PNG's
+  // chunks were read, for the next call with more of the file.
+  function canMove(b, walk) {
+    if (b.length < 32) return null;
+    const view = new DataView(b.buffer, b.byteOffset, b.length);
+    switch (pictureType(b)) {
+      case "image/gif":
+        return true; // only its frames say
+      case "image/webp":
+        return ascii(b, 12, 16) === "VP8X" && (b[20] & 2) !== 0;
+      case "image/avif":
+        return ascii(b, 8, Math.min(view.getUint32(0), 256)).includes("avis");
+      case "image/png":
+        for (; walk.at + 8 <= b.length; walk.at += 12 + view.getUint32(walk.at)) {
+          const type = view.getUint32(walk.at + 4);
+          if (type === 0x6163544c) return true; // acTL
+          if (type === 0x49444154) return false; // IDAT
+        }
+        return null;
+    }
+    return false;
+  }
+
+  // movingBytes is the file at url when it may move, or null, having read
+  // no more than it takes to say.
+  async function movingBytes(url, signal) {
+    let idle = 0, reader = null;
+    const stop = new AbortController();
+    const end = () => { stop.abort(); if (reader) reader.cancel().catch(() => {}); };
+    const wait = () => { clearTimeout(idle); idle = setTimeout(end, LOOK_IDLE_MS); };
+    signal.addEventListener("abort", end, { once: true });
+    try {
+      wait();
+      const res = await fetch(url, { credentials: "same-origin", signal: stop.signal });
+      if (!res.ok || !res.body) throw new Error("the picture could not be read");
+      reader = res.body.getReader();
+      const parts = [], walk = { at: 8 };
+      let size = 0, moves = null;
+      const joined = () => {
+        const all = new Uint8Array(size);
+        let at = 0;
+        for (const p of parts) { all.set(p, at); at += p.length; }
+        return all;
+      };
+      for (;;) {
+        wait();
+        const { done, value } = await reader.read();
+        if (stop.signal.aborted) throw new Error("the picture stopped coming");
+        if (done) break;
+        parts.push(value);
+        size += value.length;
+        if (moves !== null) continue;
+        moves = canMove(joined().subarray(0, MAX_HEAD), walk);
+        if (moves === false) return null;
+        if (moves === null && size >= MAX_HEAD) throw new Error("the picture does not say whether it moves");
+      }
+      return moves ? joined() : null;
+    } finally {
+      clearTimeout(idle);
+      signal.removeEventListener("abort", end);
+      end();
+    }
+  }
+
+  function drawInto(canvas, picture, w, h) {
+    const scale = Math.min(1, MAX_CANVAS / Math.max(w, h));
+    const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+    const g = canvas.getContext("2d");
+    g.clearRect(0, 0, cw, ch);
+    g.drawImage(picture, 0, 0, cw, ch);
+  }
+
+  // drawFrame draws the frame st stands at and answers how long it shows, in
+  // milliseconds, or -1 when turn is over.
+  async function drawFrame(st, turn) {
+    const { image } = await st.dec.decode({ frameIndex: st.at });
+    const ms = (image.duration || 0) / 1000;
+    if (st.turn === turn) drawInto(st.canvas, image, image.displayWidth, image.displayHeight);
+    image.close();
+    if (st.turn !== turn) return -1;
+    return ms > 10 ? ms : 100; // as browsers show a frame that names no time
+  }
+
+  // holdMoving puts the canvas and the button in the place of st's <img>.
+  // The button shows once the picture is known to move.
+  function holdMoving(st) {
+    if (st.wrap) return;
+    const wrap = st.wrap = document.createElement("div"), b = st.button = document.createElement("button");
+    st.canvas = document.createElement("canvas");
+    wrap.className = "fl-moving";
+    if (st.alt) { st.canvas.setAttribute("role", "img"); st.canvas.setAttribute("aria-label", st.alt); }
+    b.type = "button";
+    b.className = "fl-moving-button";
+    b.hidden = true;
+    b.onclick = (e) => {
+      e.stopPropagation();
+      st.asked = true;
+      st.on = !st.on;
+      settleMoving();
+    };
+    st.img.style.visibility = "";
+    st.img.replaceWith(wrap);
+    drawFirst(st);
+    wrap.append(st.poster ? st.img : st.canvas, b);
+    if (!movingSight && typeof IntersectionObserver === "function") {
+      movingSight = new IntersectionObserver((entries) => {
+        for (const e of entries) for (const x of moving.values()) if (x.wrap === e.target) x.seen = e.isIntersecting;
+        settleMoving();
+      });
+    }
+    if (movingSight) movingSight.observe(wrap);
+    settleMoving();
+  }
+
+  // drawFirst draws the first frame from the <img>, which needs no decoder.
+  function drawFirst(st) {
+    if (st.pic && st.pic.naturalWidth) drawInto(st.canvas, st.pic, st.pic.naturalWidth, st.pic.naturalHeight);
+  }
+
+  // settleMoving starts and stops the moving pictures: each moves while the
+  // person lets it and can see it.
+  function settleMoving() {
+    for (const st of moving.values()) {
+      if (!st.wrap) continue;
+      if (!st.asked && st.on && reducedMotion()) st.on = false;
+      const word = st.on ? "pause_picture" : "play_picture";
+      if (st.button.dataset.flText !== word) {
+        sayShell(st.button, "aria", word);
+        st.button.textContent = st.on ? "\u275A\u275A" : "\u25B6\uFE0E";
+      }
+      // Its poster stands for it until the person first plays it.
+      if (st.on) st.poster = false;
+      if (!st.dec && !st.pic && !st.poster) {
+        st.pic = new Image();
+        st.pic.alt = st.alt;
+        st.pic.src = st.url;
+      }
+      const show = st.poster ? st.img : st.dec || !st.on ? st.canvas : st.pic;
+      if (st.wrap.firstChild !== show) {
+        if (!st.dec && show === st.canvas) drawFirst(st);
+        // The button stays where it is, and keeps the focus.
+        st.wrap.firstChild.replaceWith(show);
+      }
+      const run = !!st.dec && st.on && st.seen && host.visible !== false;
+      if (run && !st.running) playMoving(st);
+      if (!run && st.running) { st.turn++; st.running = false; }
+    }
+  }
+
+  async function playMoving(st) {
+    const turn = ++st.turn;
+    st.running = true;
+    for (let due = performance.now(); ;) {
+      let ms;
+      try {
+        ms = await drawFrame(st, turn);
+      } catch {
+        if (st.turn !== turn) return;
+        // The browser's own player takes a file whose first frame does not
+        // decode; one that breaks off later ends there.
+        if (!st.at) { st.dec.close(); st.dec = null; st.running = false; settleMoving(); return; }
+        st.count = st.at;
+        ms = 0;
+      }
+      if (ms < 0) return;
+      due = Math.max(due + ms, performance.now());
+      await new Promise((r) => setTimeout(r, due - performance.now()));
+      if (st.turn !== turn) return;
+      if (st.at + 1 < st.count) { st.at++; continue; }
+      st.at = 0;
+      // The last frame stays when it has repeated as often as it says.
+      if (++st.loops > st.repeats) { st.loops = 0; st.running = st.on = false; settleMoving(); return; }
+    }
+  }
+
   // --- video and audio ----------------------------------------------------
   //
   // A clip (RFC IR §4.5) is drawn as the browser's own player. What the page
@@ -3686,8 +4009,10 @@
     media.load();
   }
 
-  // dropClips lets go of every clip the tree no longer has.
+  // dropClips lets go of every clip and moving picture the tree no longer
+  // has.
   function dropClips() {
+    for (const el of [...moving.keys()]) if (els.get(el.dataset.flId) !== el) releaseMoving(el);
     for (const st of [...clips]) {
       if (els.get(st.el.dataset.flId) === st.el) continue;
       clips.delete(st);
@@ -3734,6 +4059,7 @@
   // replayClips follows a client shown or hidden, or a change of the
   // person's motion setting.
   function replayClips() {
+    settleMoving();
     for (const st of clips) if (st.media) clipProps(st);
     settleClips();
   }

@@ -98,6 +98,9 @@ func decodeNumbers(raw json.RawMessage) (any, bool) {
 	return v, true
 }
 
+// SameKey reports whether two names are one key to this package.
+func SameKey(a, b string) bool { return foldKey(a) == foldKey(b) }
+
 // foldKey folds a key the way encoding/json matches a field name: each rune
 // to the smallest member of its Unicode simple-fold orbit. Lower-casing is
 // not enough: "ſ" (U+017F) is lower case already, yet encoding/json reads

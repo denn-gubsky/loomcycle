@@ -33,7 +33,7 @@ func runMediaHarness(t *testing.T, reduce bool) {
 	js := strings.NewReplacer("{{A}}", harnessMedia, "{{P}}", harnessMediaPoster, "{{S}}", harnessMediaSlow).Replace(mediaCheckJS)
 	res, _ := servePage(t, js, reduce)
 	if res.Checks == 0 {
-		t.Fatal("the harness ran no checks")
+		t.Fatalf("the harness ran no checks: %v", res.Failures)
 	}
 	for _, f := range res.Failures {
 		t.Error(f)
@@ -49,6 +49,13 @@ const mediaCheckJS = `"use strict";
   const reduce = location.search.indexOf("motion=reduce") >= 0;
   const q = (id) => document.querySelector('[data-fl-id="' + id + '"]');
   const img = (id) => q(id).querySelector("img");
+  // Under reduced motion a canvas stands for a picture until the page knows
+  // that it does not move. An <img> is complete a moment before its load
+  // event, which brings the canvas; it is hidden until then.
+  const looked = async (...ids) => {
+    const drawn = (id) => { const p = q(id).querySelector("img"); return p && p.complete && p.style.visibility !== "hidden" && !q(id).querySelector(".fl-moving"); };
+    for (const end = Date.now() + 20000; reduce && !ids.every(drawn) && Date.now() < end;) await sleep(20);
+  };
   const evil = '<img src=x onerror="window.__pwned=1">';
   const A = "{{A}}", P = "{{P}}", S = "{{S}}";
   const tree = { id: "s", type: "screen", children: [
@@ -64,6 +71,9 @@ const mediaCheckJS = `"use strict";
   ] };
   window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
   await window.__settled("s");
+  // It looks at the slow one too, behind its poster.
+  if (reduce) await fetch("./release-slow");
+  await looked("a", "round", "tall");
 
   // The pinned src, from the media route by its hash, lazy and async.
   const a = img("a");
@@ -137,6 +147,7 @@ const mediaCheckJS = `"use strict";
   delete next.children[0].caption;
   window.__emit("snapshot", { fluid: 1, rev: 3, tree: next, closed: false });
   await window.__settled("s");
+  await looked("a");
   const a2 = img("a"), r2 = a2.getBoundingClientRect();
   check(a2.getAttribute("src") === "./_fluid/media/" + P && Math.abs(r2.width - 96) < 1 && Math.abs(r2.height - 96) < 1, "an update redraws the picture and its box, got " + a2.getAttribute("src") + " " + r2.width + "x" + r2.height);
   check(!q("a").querySelector("figcaption"), "a caption taken away goes");
