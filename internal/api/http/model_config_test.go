@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -66,8 +67,8 @@ func TestReloadConfig_WarnsOfTheTenantsItBreaks(t *testing.T) {
 	}
 }
 
-// A restore checks each document as a write would, and what it restores drives
-// the next run.
+// What a restore writes drives the next run, and a tenant whose documents this
+// host cannot read is refused until someone replaces or removes them.
 func TestRestoreSnapshot_TheRestoredModelConfigurationIsInForceAtOnce(t *testing.T) {
 	ctx := context.Background()
 	src, err := storesqlite.Open(t.TempDir() + "/src.db")
@@ -76,7 +77,7 @@ func TestRestoreSnapshot_TheRestoredModelConfigurationIsInForceAtOnce(t *testing
 	}
 	defer func() { _ = src.Close() }()
 	for tenant, body := range map[string]string{
-		"acme": `{"tiers":{"low":[{"provider":"openai","model":"from-the-snapshot"}]}}`, "beta": `{"from_the_future":1}`, "gamma": `{"tiers":{}}`} {
+		"acme": `{"tiers":{"low":[{"provider":"openai","model":"from-the-snapshot"}]}}`, "beta": `{"from_the_future":1}`, "gamma": `{"tiers":{"low":[{"provider":"openai","model":"gammas"}]}}`, "delta": `{"tiers":`} {
 		if _, err := src.ModelConfigAppend(ctx, store.ModelConfigRow{Scope: store.ModelConfigTenant, TenantID: tenant, Body: body}, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -104,9 +105,36 @@ func TestRestoreSnapshot_TheRestoredModelConfigurationIsInForceAtOnce(t *testing
 	if low := e.Config.Tiers["low"]; len(low) != 1 || low[0].Model != "from-the-snapshot" {
 		t.Errorf("acme's low tier = %+v, want the restored one", low)
 	}
-	for _, tenant := range []string{"beta", "gamma"} {
-		if r, err := srv.ModelConfigManager().Layer(ctx, store.ModelConfigTenant, tenant); err != nil || r.Revision != 0 {
-			t.Errorf("%s: a document this host cannot accept was restored: %+v, %v", tenant, r, err)
+	for _, tenant := range []string{"beta", "gamma", "delta"} {
+		if _, err := srv.tenantModels(ctx, tenant); !errors.Is(err, modelconfig.ErrUnavailable) {
+			t.Errorf("%s: err = %v; want its runs refused, not sent to the operator's models", tenant, err)
 		}
+	}
+	if _, err := srv.tenantModels(ctx, "other"); err != nil {
+		t.Errorf("a tenant with nothing restored: %v", err)
+	}
+
+	m := srv.ModelConfigManager()
+	for _, tenant := range []string{"beta", "delta"} {
+		c, err := m.PlanDelete(ctx, store.ModelConfigTenant, tenant)
+		if err != nil {
+			t.Fatalf("%s: removing the layer: %v", tenant, err)
+		}
+		if _, err := m.Commit(ctx, c, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.SetPolicy(ctx, "gamma", nil, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tenant := range []string{"beta", "delta"} {
+		if e, err := srv.tenantModels(ctx, tenant); err != nil || e.Layered() {
+			t.Errorf("%s after its layer is removed: %v", tenant, err)
+		}
+	}
+	if e, err := srv.tenantModels(ctx, "gamma"); err != nil {
+		t.Errorf("gamma after its policy is removed: %v", err)
+	} else if low := e.Config.Tiers["low"]; len(low) != 1 || low[0].Model != "gammas" {
+		t.Errorf("gamma's low tier = %+v, want its restored one", low)
 	}
 }
