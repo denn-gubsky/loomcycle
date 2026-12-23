@@ -458,7 +458,10 @@ func (c *lottieCheck) picture(id string) error {
 		return nil
 	}
 	a, _ := c.assets[id].(map[string]any)
-	a = c.slotted(a)
+	a, err := c.slotted(a)
+	if err != nil {
+		return err
+	}
 	p, _ := a["p"].(string)
 	head, data, inline := strings.Cut(p, ";base64,")
 	mt := strings.TrimPrefix(head, "data:")
@@ -479,7 +482,6 @@ func (c *lottieCheck) picture(id string) error {
 		return malformed("an asset is both a picture and a composition")
 	}
 	var raw []byte
-	var err error
 	if packed != nil {
 		raw, err = readPacked(packed)
 	} else if raw, err = base64.StdEncoding.DecodeString(data); err != nil {
@@ -767,16 +769,20 @@ var lottieValueKeys = map[string]bool{
 
 // slotted is v with the value of the slot it names over its own, as the
 // library reads it.
-func (c *lottieCheck) slotted(v map[string]any) map[string]any {
+func (c *lottieCheck) slotted(v map[string]any) (map[string]any, error) {
 	id, _ := v["sid"].(string)
 	slot, _ := c.slots[id].(map[string]any)
 	p, _ := slot["p"].(map[string]any)
 	if id == "" || p == nil {
-		return v
+		return v, nil
+	}
+	// All of it is copied, what is dropped afterwards too.
+	if c.parts += len(v) + len(p); c.parts > maxLottieParts {
+		return nil, fmt.Errorf("%w: the slots it fills", ErrTooLarge)
 	}
 	out := maps.Clone(v)
 	maps.Copy(out, p)
-	return out
+	return out, nil
 }
 
 // value builds an animated value again: numbers, booleans, lists and
@@ -813,7 +819,10 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 		if _, ok := v["sid"].(string); ok && !c.filling {
 			c.filling = true
 			defer func() { c.filling = false }()
-			v = c.slotted(v)
+			var err error
+			if v, err = c.slotted(v); err != nil {
+				return nil, err
+			}
 		}
 		out := map[string]any{}
 		for k, e := range v {

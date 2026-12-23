@@ -218,6 +218,10 @@ func TestCheckLottie_FillsItsSlots(t *testing.T) {
 		ref := fmt.Sprintf(`{"sid":"s%d"}`, i-1)
 		nested += fmt.Sprintf(`,"s%d":{"p":{"k":[%s]}}`, i, strings.TrimSuffix(strings.Repeat(ref+",", 20), ","))
 	}
+	var junk strings.Builder
+	for i := range 100_000 {
+		fmt.Fprintf(&junk, `,"j%d":0`, i)
+	}
 	start := time.Now()
 	for name, c := range map[string]struct {
 		file string
@@ -225,6 +229,7 @@ func TestCheckLottie_FillsItsSlots(t *testing.T) {
 	}{
 		"slots in slots":      {slots(shapeLayer(rect+`{"ty":"fl","c":{"sid":"s11"},"o":{"k":100}}`), nested), nil},
 		"one used many times": {slots(shapeLayer(strings.Repeat(`{"ty":"tr","p":{"sid":"big"}},`, 4000)+rect+`{"ty":"no"}`), `"big":`+path(20000)), ErrTooLarge},
+		"one of junk":         {slots(shapeLayer(strings.Repeat(`{"ty":"tr","p":{"sid":"junk"}},`, 4000)+rect+`{"ty":"no"}`), `"junk":{"p":{"k":[1,2]`+junk.String()+`}}`), ErrTooLarge},
 		"a mask's path":       {slots(`{"ty":3,`+lottieKS+`,"masksProperties":[`+strings.TrimSuffix(strings.Repeat(`{"mode":"a","pt":{"sid":"big"}},`, 40), ",")+`]}`, `"big":`+path(16000)), ErrTooLarge},
 	} {
 		if _, out, err := CheckLottie([]byte(c.file)); !errors.Is(err, c.want) || strings.Contains(string(out), "sid") || len(out) > 10000 {
