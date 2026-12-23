@@ -16,6 +16,12 @@ OpenAI itself works for pictures with the `openai` driver and no `base_url`. It 
 
 What Google asks: pictures and music carry an invisible SynthID watermark, and a music file carries a C2PA record that says a model made it. Google asks that the record stays when a song is passed on, so the runtime keeps a music file as it came. It also asks you to tell your users that such content is made by AI.
 
+## Before the first file
+
+Each file made is kept in the inbox of the run that asked for it. The runtime makes inboxes under one volume with `dynamic_root: true`, so declare one, as the example below does. Without it every call of the tool, `op=profiles` too, is refused with `no_run`. The directory must exist, and the runtime's user must be able to write to it. More is in [the run inbox](configuration/run-inbox.md).
+
+The inbox goes with the run. An agent that keeps files also needs a volume of its own, bound with `volumes:`, and the `Write` tool to copy into it with `to`. To use a file of a volume as a `references` or `svg` source it needs the `Read` tool. Files in its own inbox need neither.
+
 ## A server of your own
 
 xOllama is a fork of Ollama that also serves pictures and sounds. Stock Ollama does not make sounds. It is a young project, so run it in a container with limits, apart from the Ollama your chat models use:
@@ -35,6 +41,12 @@ This is for a loomcycle on the same machine, outside Docker. For one in a contai
 - **A slow first call is normal**: the model is loaded then. `media.timeout_s` (300 by default) covers one call with the load.
 
 ```yaml
+volumes:
+  dynamic:                          # where the runtime keeps the files of each run
+    path: /srv/loomcycle/dynamic    # a directory that exists and the runtime's user can write to
+    mode: rw
+    dynamic_root: true
+
 providers:
   media-local:
     driver: openai
@@ -93,6 +105,10 @@ The log has a warning with the profile and an `error_class` for each call that f
 | What you see | Likely cause |
 |---|---|
 | The tool is offered to no agent | No `media:` block, or `Media` is not in the agent's `tools:` |
+| Every call is refused with `no_run` | No volume has `dynamic_root: true`, so runs have no inbox ([Before the first file](#before-the-first-file)); `loomcycle validate` and the start log warn of it. The code is also the answer to a call made outside a run |
+| `provider_key_missing`, or a profile is missing from `op=profiles` | The variable named in the provider's `api_key_env` is not set, and the caller has no credential of that name. Set the variable and restart |
+| `operator_key_restricted` | `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` is on, and the caller has no key of its own for the profile's provider |
+| `to` is refused with "needs the Write tool", a reference with "needs the Read tool" | Add that tool to the agent's `tools:` |
 | `generation_unknown`, class `answer_too_large` | The answer has more bytes than 48 MiB, or for a sound more than twice the length asked for plus ten seconds could need |
 | `generation_unknown` after `timeout_s` | The model loads or computes too slowly. Raise `media.timeout_s`, or keep the model loaded |
 | `generation_failed` | The server is down, does not have the model (`xollama pull`), or answered with an error. Look at its own log |

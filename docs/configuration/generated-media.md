@@ -5,6 +5,12 @@
 The `media:` block names the models that make pictures, vector drawings, sounds and music for an agent's `Media` tool, under profile names you choose, and what may be spent on them. Absent, nothing is generated and the tool is offered to no agent. How to run an engine yourself, and what its licence asks, is in [MEDIA.md](../MEDIA.md).
 
 ```yaml
+volumes:
+  dynamic:                          # where the runtime keeps the files of each run
+    path: /srv/loomcycle/dynamic    # a directory that exists and the runtime's user can write to
+    mode: rw
+    dynamic_root: true
+
 providers:
   media-local:                      # any server with the OpenAI /v1/images shape
     driver: openai
@@ -45,6 +51,7 @@ media:
   timeout_s: 300                    # default 300; one call, not its wait for a slot
 ```
 
+- **A `dynamic_root` volume is required.** Each file made is kept in the run's inbox, which the runtime makes under the one volume with `dynamic_root: true` ([the run inbox](run-inbox.md)). Without it the config loads with a warning and every call of the tool is refused with `no_run`.
 - **A model sees only the profile's name, `about` and limits**, never a provider, a model or a host.
 - **What a profile makes.** `makes: picture` works on the `openai` and `gemini` drivers, `makes: vector` (an SVG drawing) on `gemini` alone. `makes: sound` works on `openai`, and only with a `base_url`: OpenAI itself has no such route. `makes: music` works on `gemini`.
 - **Vector drawings** come from `gemini-nano-banana-3`, the only model Google offers them on, which makes pictures too, so one alias and one price serve both: `icon: { model: img-google, makes: vector, about: "Icons and logos as SVG" }`. Such a profile takes no `sizes` and no `transparent`. The runtime keeps only its own rebuild of the drawing, from an allowlist of what draws, and tells the agent what it left out. Before a call it reserves about $0.07 at Google's list prices; one icon was measured at about $0.03. The drawing is text the model writes, billed at `output`, so a detailed one can cost several times what was reserved; the remaining variants of a call are not made once a per-run money limit is passed. A drawing counts toward `max_pictures_per_run`.
@@ -58,7 +65,7 @@ media:
 - **Google's picture models** (`gemini-nano-banana-3`) are called through the Interactions API, with the same `GEMINI_API_KEY` as chat and with storing the exchange turned off. An alias is `{ provider: gemini, model: gemini-nano-banana-3, kind: image_generator, license: commercial }` and its price has three parts, `{ input: 1.50, output: 7.50, image_output: 30 }` at Google's list prices of December 2026: the model thinks before it draws, and thinking is billed at `output`. It can take `transparent: true` and up to 14 `references`. It gets the nearest shape and size Google offers, so a picture's pixels differ a little from another engine's. No seed is sent, since Google does not say that one repeats a picture. Google puts an invisible SynthID watermark in every picture; it says nothing of one in a drawing.
 - **References leave the deployment**: each one is sent to the profile's provider, which is why the default is 0.
 - **Lanes.** Calls take the provider's `image_generator` lane. A sound takes `audio_generator`. With none set, a built-in floor holds them to 4 in flight per provider.
-- **Keys.** A tenant's or user's own credential goes before yours. Under `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` a profile the caller has no key for is not offered to it.
+- **Keys.** A tenant's or user's own credential goes before yours. Under `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` a profile the caller has no key for is not offered to it. A profile whose provider has no key at all, neither yours nor the caller's, is not offered either, and a call that names it is refused with `provider_key_missing`. A provider with no `api_key_env` needs no key.
 - **Config load fails on** an unknown key, a profile with no `model` or `makes`, an alias that is untagged, of another kind or a `model_pattern`, an undeclared provider or one on another driver, a missing price, two profiles that make the same thing with no default, or a default that names no fitting profile. An alias with `license: noncommercial` loads with a warning.
 - Changing the block needs a restart. A changed lane, key or `base_url` applies to the next call.
 
