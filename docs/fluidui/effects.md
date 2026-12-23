@@ -36,7 +36,7 @@ An effect is `{"motion": <node id>, "attention": "pulse" | "shake" | "glow", "de
 
 ## Sounds
 
-A `sound` node holds a sound and is drawn as nothing; an effect names it.
+A `sound` node holds a sound and is drawn as nothing (so it cannot be a panel of a `tabs`); an effect names it.
 
 ```json
 {"id": "ding", "type": "sound", "src": {"volume": {"name": "assets", "path": "ding.mp3"}}, "volume": 0.6, "label": "Goal"}
@@ -48,7 +48,7 @@ A `sound` node holds a sound and is drawn as nothing; an effect names it.
    {"sound": "ding"}, {"motion": "score", "attention": "pulse"}]}]}
 ```
 
-- `src` names the sound as an [audio node's](video-and-sound.md) does, pinned the same way. MP3, Ogg Opus, WAV or AAC in M4A, known by its bytes and its name; no WebM, and no video's sound. At most 512 KiB and 10 seconds unless the operator set other bounds. A pinned sound past them is refused (`media_too_large`, `media_duration`); a workspace file (`file`) past them, or of another kind, is silent.
+- `src` names the sound as an [audio node's](video-and-sound.md) does, pinned the same way. MP3, Ogg Opus, WAV or AAC in M4A, known by its bytes and its name; no WebM, and no video's sound. At most 512 KiB and 10 seconds unless the operator set other bounds. A pinned sound past them is refused (`media_too_large`, `media_duration`); a workspace file (`file`) past them, or of another kind, is silent. The length is counted from the sound itself, whatever the file says of it. A file that is not there yet is asked for again as the page redraws or an effect names it; one you change in place is not, so write a new sound under a new name.
 - `volume` is 0 to 1, by default 0.8. An effect's own `volume` takes its place.
 - A tree holds at most 16 sound nodes. The page loads each once and holds it ready. One node plays one sound at a time: played again, it starts over.
 
@@ -56,6 +56,6 @@ A `sound` node holds a sound and is drawn as nothing; an effect names it.
 
 **Turning them off.** A page with sound nodes shows a button that turns its sounds off. The choice lasts while the page is open; a client that frames the page can [keep it](host-channel.md).
 
-An operator turns sounds off with `workspace.surface.media.sounds: false`: a new `sound` node, or an `op=effect` with a sound, is then refused `sounds_off`, and one already shown is silent. See [the configuration](../configuration/fluidui-surfaces.md).
+An operator turns sounds off with `workspace.surface.media.sounds: false`: a new `sound` node, or an `op=effect` with a sound, is then refused `sounds_off`, and one already in a tree is silent on a page opened from then on. See [the configuration](../configuration/fluidui-surfaces.md).
 
 **Snapshots.** A snapshot plays none. A step that taps something with `effects` adds the notice `effects_skipped` for its node.

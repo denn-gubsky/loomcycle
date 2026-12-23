@@ -714,7 +714,7 @@
     if (sound ? !sounds.has(e.sound) : !own(ATTENTION, String(e.attention)) || !els.has(e.motion)) return false;
     const now = performance.now();
     while (played.length && now - played[0] >= 1000) played.shift();
-    if (played.length >= (gesture ? EFFECTS_A_SECOND : OTHERS_A_SECOND) || !(sound ? playSound(e, gesture) : playAttention(e.motion, e.attention))) return false;
+    if (played.length >= (gesture ? EFFECTS_A_SECOND : OTHERS_A_SECOND) || !(sound ? playSound(e) : playAttention(e.motion, e.attention))) return false;
     played.push(now);
     return true;
   }
@@ -727,8 +727,8 @@
   // later. The person turns the sounds off with the page's button; the
   // client, told of it, may keep the choice for the next time.
 
-  const MAX_SOUND_S = 60, SOUND_LATE_MS = 400;
-  const sounds = new Map(); // node id -> { url, volume, buffer, source }
+  const MAX_SOUND_S = 60, SOUND_LATE_MS = 400, SOUND_WAIT_MS = 20000, SOUND_RETRY_MS = 5000;
+  const sounds = new Map(); // node id -> { url, volume, buffer, source, and how its loading goes }
   let soundQueue = Promise.resolve(), soundOut = null, muted = false, hostMuted = null, muteButton = null, touched = false;
   for (const t of ["pointerdown", "keydown"]) document.addEventListener(t, (e) => { if (e.isTrusted) touched = true; }, true);
 
@@ -738,23 +738,36 @@
     const url = sourceURL(node.src), had = sounds.get(node.id), volume = volumeOf(node.volume, .8);
     if (had && had.url === url) { had.volume = volume; return; }
     if (had) hush(had);
-    const s = { url, volume, buffer: null, source: null };
+    const s = { url, volume, buffer: null, source: null, tries: 0, next: 0, asked: false };
     sounds.set(node.id, s);
-    if (url && !snapshotMode) soundQueue = soundQueue.then(() => loadSound(node.id, s, 1));
+    askSound(node.id, s);
   }
 
-  async function loadSound(id, s, again) {
+  // askSound loads a sound the page does not hold. One that could not be
+  // loaded, as its file is not there yet or the page is refused for now
+  // (429), is asked for once more by itself, and after that when the page
+  // draws a new tree or an effect names it, less and less often.
+  function askSound(id, s) {
+    if (!s.url || snapshotMode || s.buffer || s.asked || performance.now() < s.next) return;
+    s.asked = true;
+    soundQueue = soundQueue.then(() => loadSound(id, s));
+  }
+
+  async function loadSound(id, s) {
     if (sounds.get(id) !== s) return;
     try {
-      const res = await fetch(s.url + "?as=sound", { credentials: "same-origin" });
+      const res = await fetch(s.url + "?as=sound", { credentials: "same-origin", signal: AbortSignal.timeout(SOUND_WAIT_MS) });
       if (!res.ok) throw new Error("sound " + res.status);
       // Decoded with no output of its own: that needs no gesture.
       const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await res.arrayBuffer());
-      if (sounds.get(id) === s && buffer.duration <= MAX_SOUND_S) s.buffer = buffer;
-    } catch (_) {
-      // Refused for now (429), perhaps. A sound that cannot load is silent.
-      if (again) setTimeout(() => { soundQueue = soundQueue.then(() => loadSound(id, s, 0)); }, 5000);
-    }
+      if (buffer.duration > MAX_SOUND_S) return; // and is not asked for again
+      if (sounds.get(id) === s) s.buffer = buffer;
+    } catch (_) { /* silent, for now */ }
+    s.asked = false;
+    if (s.buffer) return;
+    const wait = Math.min(SOUND_RETRY_MS * 2 ** s.tries, 60000);
+    s.next = performance.now() + wait;
+    if (!s.tries++) setTimeout(() => { if (sounds.get(id) === s) askSound(id, s); }, wait + 50);
   }
 
   function hush(s) {
@@ -764,7 +777,7 @@
 
   // settleSounds follows a new tree: the button is there while it has sounds.
   function settleSounds() {
-    for (const [id, s] of [...sounds]) if (!els.has(id) || els.get(id).dataset.flType !== "sound") { hush(s); sounds.delete(id); }
+    for (const [id, s] of [...sounds]) if (!els.has(id) || els.get(id).dataset.flType !== "sound") { hush(s); sounds.delete(id); } else askSound(id, s);
     const any = sounds.size > 0 && !snapshotMode;
     if (any && !muteButton) {
       const b = muteButton = pageButton();
@@ -785,10 +798,12 @@
   }
 
   // playSound says whether the sound plays. One that plays already starts over.
-  function playSound(e, gesture) {
+  function playSound(e) {
     const s = sounds.get(e.sound);
+    if (!s.buffer) askSound(e.sound, s);
     if (muted || !s.buffer) return false;
-    if (!gesture && !(navigator.userActivation ? navigator.userActivation.hasBeenActive : touched)) return false;
+    // Asked of a gesture too: a clip that ends by itself is one.
+    if (!(navigator.userActivation ? navigator.userActivation.hasBeenActive : touched)) return false;
     try { soundOut = soundOut || new AudioContext(); } catch (_) { return false; }
     const start = () => {
       hush(s);

@@ -21,6 +21,7 @@ func TestParseNode_RefusesLayoutPropsOutsideTheirRules(t *testing.T) {
 	cases := []struct{ name, raw, want string }{
 		{"tabs over 12 panels", `{"id":"t","type":"tabs","children":` + panels(13) + `}`, "at most 12 panels"},
 		{"tabs panel without a label", `{"id":"t","type":"tabs","children":[{"id":"a","type":"text","text":"x"}]}`, `panel "a" of a tabs needs a label`},
+		{"tabs panel that is a sound", `{"id":"t","type":"tabs","children":[{"id":"a","type":"sound","label":"Ding","src":{"file":"a.mp3"}}]}`, "cannot be a panel"},
 		{"tabs panel label empty", `{"id":"t","type":"tabs","children":[{"id":"a","type":"text","label":""}]}`, "needs a label"},
 		{"tabs panel label a number", `{"id":"t","type":"tabs","children":[{"id":"a","type":"stack","label":3}]}`, "needs a label"},
 		{"tabs panel label too long", `{"id":"t","type":"tabs","children":[{"id":"a","type":"stack","label":"` + strings.Repeat("x", MaxLabel+1) + `"}]}`, "needs a label"},

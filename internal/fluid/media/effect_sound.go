@@ -31,16 +31,22 @@ func (h heldClip) WriteAt(p []byte, off int64) (int, error) {
 // CheckSound checks b as a sound a surface plays as an effect (RFC IR §11),
 // as CheckClip does, tags removed in place, and holds it to longest: the
 // page decodes it whole, and a small file may hold hours. It takes MP3, Ogg
-// Opus, WAV and AAC in MP4, which every browser decodes.
+// Opus, WAV and AAC in MP4, which every browser decodes. The length held is
+// the one the file's own packets decode to, whatever it says of them, and a
+// second is left for what an encoder adds at each end.
 func CheckSound(b []byte, longest time.Duration) (ClipInfo, error) {
-	info, err := CheckClip(heldClip(b), int64(len(b)), ClipLimits{MaxVideoBytes: int64(len(b)), MaxAudioBytes: int64(len(b))})
-	switch {
-	case err != nil:
+	s, err := walkClip(heldClip(b), int64(len(b)), ClipLimits{MaxVideoBytes: int64(len(b)), MaxAudioBytes: int64(len(b))})
+	if err != nil {
 		return ClipInfo{}, err
+	}
+	info := s.info
+	switch {
 	case info.Video() || info.MediaType == TypeWebMAudio || info.MediaType == TypeMP4Audio && info.AudioCodec != "mp4a":
 		return ClipInfo{}, fmt.Errorf("%w: a sound is an MP3, Ogg Opus, WAV or M4A (AAC) file", ErrTypeRefused)
 	case info.DurationMS > longest.Milliseconds():
 		return ClipInfo{}, fmt.Errorf("%w: %.1f s long, at most %s", ErrDuration, float64(info.DurationMS)/1000, longest)
+	case s.decodedMS > longest.Milliseconds()+1000:
+		return ClipInfo{}, fmt.Errorf("%w: it says %.1f s, but its sound is %.1f s long, at most %s", ErrDuration, float64(info.DurationMS)/1000, float64(s.decodedMS)/1000, longest)
 	}
 	return info, nil
 }

@@ -581,7 +581,13 @@ func (m *Manager) copySurfaceAssets(ctx context.Context, r store.WorkspaceRow, e
 	for _, name := range fluid.ComponentNames(tree) {
 		files = append(files, want{"components/" + name + ".js", "text/javascript; charset=utf-8", maxComponentAsset})
 	}
-	for _, p := range slices.Concat(fluid.SoundFiles(tree), fluid.ClipFiles(tree)) {
+	clips := fluid.SoundFiles(tree)
+	for _, p := range fluid.ClipFiles(tree) {
+		if !slices.Contains(clips, p) { // a file may be both
+			clips = append(clips, p)
+		}
+	}
+	for _, p := range clips {
 		if mt := fluid.ClipFileType(p); mt != "" {
 			files = append(files, want{p, mt, m.persist.MaxAssetBytes})
 		}

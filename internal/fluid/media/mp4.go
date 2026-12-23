@@ -39,6 +39,8 @@ type mp4File struct {
 	// mdats are the payloads of the mdat boxes and used what the tracks'
 	// tables name of them, by file offsets.
 	mdats, used []span
+	movieScale  uint64
+	count       uint64 // the samples of the track walked last
 }
 
 type span struct{ from, to int64 }
@@ -191,6 +193,7 @@ func (f *mp4File) samples(stbl []box, scale uint64) error {
 		return malformed("short stsz box")
 	}
 	same, left := u32(stsz.payload+4), u32(stsz.payload+8)
+	f.count = left
 	if same == 0 {
 		if _, err := f.table(stsz, 12, 4); err != nil {
 			return err
@@ -320,7 +323,7 @@ func (f *mp4File) moov() error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.times(mvhd, true); err != nil {
+	if f.movieScale, err = f.times(mvhd, true); err != nil {
 		return err
 	}
 	if countBoxes(kids, "trak") > maxClipTracks {
@@ -373,6 +376,10 @@ func (f *mp4File) trak(x box) error {
 	kids, err := f.kids(x, mp4Trak)
 	if err != nil {
 		return err
+	}
+	edts, _ := findBox(kids, "edts")
+	if countBoxes(kids, "edts") > 1 {
+		return malformed("a second edts box")
 	}
 	tkhd, err := one(kids, "tkhd")
 	if err != nil {
@@ -464,7 +471,77 @@ func (f *mp4File) trak(x box) error {
 	if kind == "vide" {
 		return f.shown(tkhd)
 	}
+	return f.soundDecodes(entries, edts)
+}
+
+// soundDecodes notes how long a sound track plays decoded whole: its count of
+// samples at the rate its decoder is set to, or what its edits ask for when
+// that is longer. One it cannot tell is as long as a clip may be.
+func (f *mp4File) soundDecodes(entries []box, edts box) error {
+	ms := MaxClipDuration.Milliseconds()
+	if len(entries) == 1 && entries[0].typ == "mp4a" {
+		kids, err := children(f.b, entries[0], 28)
+		if err != nil {
+			return err
+		}
+		esds, err := one(kids, "esds")
+		if err != nil {
+			return err
+		}
+		if rate := aacRate(f.b[esds.payload:esds.end]); rate > 0 {
+			ms = int64(min(f.count*1024*1000/rate, uint64(ms)))
+		}
+	}
+	if edts.typ != "" {
+		edits, err := f.playsFor(edts)
+		if err != nil {
+			return err
+		}
+		ms = max(ms, edits)
+	}
+	f.decodedMS = max(f.decodedMS, ms)
 	return nil
+}
+
+// playsFor is how long a track's edit list plays, in milliseconds. A list may
+// play one part of the track many times.
+func (f *mp4File) playsFor(edts box) (int64, error) {
+	kids, err := children(f.b, edts, 0)
+	if err != nil {
+		return 0, err
+	}
+	if countBoxes(kids, "elst") == 0 {
+		return 0, nil
+	}
+	elst, err := one(kids, "elst")
+	if err != nil {
+		return 0, err
+	}
+	width := 4
+	if elst.end > elst.payload && f.b[elst.payload] == 1 {
+		width = 8
+	}
+	n, err := f.table(elst, 8, 2*width+4)
+	if err != nil {
+		return 0, err
+	}
+	longest := MaxClipDuration.Milliseconds()
+	var ticks uint64
+	for i := range n {
+		p := elst.payload + 8 + i*(2*width+4)
+		d := uint64(binary.BigEndian.Uint32(f.b[p:]))
+		if width == 8 {
+			d = binary.BigEndian.Uint64(f.b[p:])
+		}
+		// One without a length plays to the end of the track.
+		if ticks += d; ticks < d || d == 0 && n > 1 {
+			return longest, nil
+		}
+	}
+	if f.movieScale == 0 || ticks/f.movieScale >= uint64(longest/1000) {
+		return longest, nil
+	}
+	return int64(ticks * 1000 / f.movieScale), nil
 }
 
 // shown sets the size a video track asks to be shown at: its header's, which
@@ -565,6 +642,13 @@ func (f *mp4File) audioEntry(e box) error {
 // esdsObjectType is the object type of an esds box's decoder configuration
 // (0x40 is AAC), 0 when it cannot be read.
 func esdsObjectType(p []byte) byte {
+	oti, _ := esdsConfig(p)
+	return oti
+}
+
+// esdsConfig is that object type and, when there is one, the decoder's own
+// configuration that follows it.
+func esdsConfig(p []byte) (byte, []byte) {
 	r := &reader{b: p, end: len(p), ok: true}
 	// A descriptor is a tag and a length of 7-bit groups.
 	desc := func(tag uint64) {
@@ -580,7 +664,7 @@ func esdsObjectType(p []byte) byte {
 		r.n(2)
 	}
 	if flags&0x40 != 0 {
-		return 0 // the stream is at a URL
+		return 0, nil // the stream is at a URL
 	}
 	if flags&0x20 != 0 {
 		r.n(2)
@@ -588,7 +672,34 @@ func esdsObjectType(p []byte) byte {
 	desc(4)
 	oti := r.n(1)
 	if !r.ok {
+		return 0, nil
+	}
+	r.n(4) // stream type, buffer size
+	r.n(8) // bit rates
+	desc(5)
+	if !r.ok {
+		return byte(oti), nil
+	}
+	return byte(oti), p[r.p:]
+}
+
+// aacRate is the rate, in samples a second, at which an esds box's AAC-LC or
+// HE-AAC frames of 1024 samples are coded; 0 for any other AAC, and when it
+// cannot be read. The bits HE-AAC adds double both the rate and the frame.
+func aacRate(p []byte) uint64 {
+	_, c := esdsConfig(p)
+	if len(c) < 2 {
 		return 0
 	}
-	return byte(oti)
+	switch c[0] >> 3 {
+	case 2, 5, 29:
+	default:
+		return 0
+	}
+	rates := [...]uint64{96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350}
+	i := int(c[0]&7)<<1 | int(c[1]>>7)
+	if i >= len(rates) {
+		return 0
+	}
+	return rates[i]
 }

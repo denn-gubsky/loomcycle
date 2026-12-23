@@ -95,13 +95,21 @@ type ClipFile interface {
 // f is written only once every check has passed. An error that wraps none of
 // this package's refusals (Code is "") is f's own.
 func CheckClip(f ClipFile, size int64, lim ClipLimits) (ClipInfo, error) {
+	s, err := walkClip(f, size, lim)
+	if err != nil {
+		return ClipInfo{}, err
+	}
+	return s.info, nil
+}
+
+func walkClip(f ClipFile, size int64, lim ClipLimits) (*clip, error) {
 	if size <= 0 || size > max(lim.MaxVideoBytes, lim.MaxAudioBytes) {
-		return ClipInfo{}, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, size, max(lim.MaxVideoBytes, lim.MaxAudioBytes))
+		return nil, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, size, max(lim.MaxVideoBytes, lim.MaxAudioBytes))
 	}
 	s := &clip{f: f, size: size}
 	head, err := s.read(0, min(size, 12))
 	if err != nil {
-		return ClipInfo{}, err
+		return nil, err
 	}
 	var walk func(*clip) error
 	audioOnly := true
@@ -120,38 +128,38 @@ func CheckClip(f ClipFile, size int64, lim ClipLimits) (ClipInfo, error) {
 		walk = walkMP3
 	default:
 		if _, ok := mp3Frame(head); !ok {
-			return ClipInfo{}, fmt.Errorf("%w: not an MP4, WebM, MP3, Ogg Opus or WAV file", ErrTypeRefused)
+			return nil, fmt.Errorf("%w: not an MP4, WebM, MP3, Ogg Opus or WAV file", ErrTypeRefused)
 		}
 		walk = walkMP3
 	}
 	if audioOnly && size > lim.MaxAudioBytes { // before the walk, whose work grows with it
-		return ClipInfo{}, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, size, lim.MaxAudioBytes)
+		return nil, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, size, lim.MaxAudioBytes)
 	}
 	if err := walk(s); err != nil {
-		return ClipInfo{}, err
+		return nil, err
 	}
 	if len(s.edits) >= maxClipEdits {
-		return ClipInfo{}, malformed("too many tags")
+		return nil, malformed("too many tags")
 	}
 	bound := lim.MaxAudioBytes
 	if s.info.Video() {
 		bound = lim.MaxVideoBytes
 	} else if s.info.AudioCodec == "" {
-		return ClipInfo{}, malformed("no video or audio in it")
+		return nil, malformed("no video or audio in it")
 	}
 	if size > bound {
-		return ClipInfo{}, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, size, bound)
+		return nil, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, size, bound)
 	}
 	if s.info.DurationMS <= 0 {
-		return ClipInfo{}, fmt.Errorf("%w: the file does not say how long it is; remux it (ffmpeg -i IN -c copy OUT)", ErrDuration)
+		return nil, fmt.Errorf("%w: the file does not say how long it is; remux it (ffmpeg -i IN -c copy OUT)", ErrDuration)
 	}
 	if s.info.DurationMS > MaxClipDuration.Milliseconds() {
-		return ClipInfo{}, fmt.Errorf("%w: longer than %s", ErrDuration, MaxClipDuration)
+		return nil, fmt.Errorf("%w: longer than %s", ErrDuration, MaxClipDuration)
 	}
 	if err := s.applyEdits(); err != nil {
-		return ClipInfo{}, err
+		return nil, err
 	}
-	return s.info, nil
+	return s, nil
 }
 
 // clip is one walk's state: the file, what was learned and the edits to make
@@ -161,6 +169,10 @@ type clip struct {
 	size  int64
 	info  ClipInfo
 	edits []edit
+	// decodedMS is how long the sound plays once decoded whole, by its own
+	// packets and not by what the file says of them; 0 when the walk counts
+	// the length itself.
+	decodedMS int64
 	// elems counts the EBML elements walked.
 	elems int
 	// window is the last read ahead, from windowAt.

@@ -92,6 +92,69 @@ func TestShell_ASoundTheBrowserHoldsBackIsDropped(t *testing.T) {
 	}
 }
 
+// A sound whose file comes later is asked for again, but not at every turn.
+func TestShell_ASoundThatIsNotThereYetIsAskedForAgain(t *testing.T) {
+	runClipHarness(t, soundRecorder+`
+  const now = performance.now.bind(performance), timer = window.setTimeout.bind(window), real = window.fetch;
+  let tries = 0, there = false, ahead = 0;
+  performance.now = () => now() + ahead;
+  // The one retry the page makes by itself is let go.
+  window.setTimeout = (f, ms, ...a) => (ms === 5050 ? 0 : timer(f, ms, ...a));
+  window.fetch = (u, o) => (String(u).includes("as=sound") ? (tries++, there ? real(u, o) : Promise.resolve(new Response("", { status: 404 }))) : real(u, o));
+  const D = { id: "d", type: "sound", src: A };
+  await draw([D]);
+  check(await until(() => tries === 1), "it is asked for");
+  await draw([D, { id: "t", type: "text", text: "T" }]);
+  await sleep(100);
+  check(tries === 1, "a redraw at once does not ask again, tries " + tries);
+  there = true;
+  ahead = 6000;
+  await draw([D]);
+  check(await until(() => window.decoded === 1), "a later redraw does, and it loads; tries " + tries);
+  ahead = 60000;
+  await draw([D, { id: "t", type: "text", text: "T" }]);
+  await sleep(100);
+  check(tries === 2, "one that is held is not asked for again, tries " + tries);
+`, false, false, browserOptions{})
+}
+
+// What ends by itself is a gesture's event too, but no act of the person's.
+func TestShell_AClipThatEndsSoundsNothingOnAnUntouchedPage(t *testing.T) {
+	runClipHarness(t, soundRecorder+`
+  await draw([{ id: "d", type: "sound", src: A }, { id: "t", type: "text", text: "T" },
+    { id: "v", type: "video", label: "V", src: V, autoplay: true, muted: true, on: { ended: { event: "e", effects: [{ sound: "d" }, { motion: "t", attention: "glow" }] } } }]);
+  let ended = false;
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (f, o) { ended = ended || o?.id === "fl-attention"; return animate.call(this, f, o); };
+  check(await until(() => window.decoded === 1), "the sound is held");
+  check(await until(() => ended, 15000), "the clip ends, and its other effect plays");
+  check(heard.length === 0 && !navigator.userActivation.hasBeenActive, "with no sound before the person touches the page");
+`, false, false, browserOptions{})
+}
+
+func TestShell_BothPageButtonsAreInADialogsTabCycle(t *testing.T) {
+	p := openInputsPage(t, `"use strict";
+window.__emit("snapshot", { fluid: 1, rev: 1, closed: false, tree: { id: "s", type: "screen", children: [
+  { id: "l", type: "text", text: "L", motion: { loop: "bob" } }, { id: "n", type: "sound", src: { media: "`+harnessSound+`" } },
+  { id: "d", type: "dialog", title: "D", open: true, children: [{ id: "ok", type: "button", text: "OK", on: { press: { event: "ok" } } }] } ] } });`)
+	waitFor(p.ctx, p.t, p.c, `!!document.querySelector(".fl-loops-button") && !!document.querySelector(".fl-mute-button") && document.activeElement.closest('[data-fl-id="d"]') !== null`)
+	seen := map[string]bool{}
+	var order []string
+	for i := range 8 {
+		p.key("Tab", 9, "", 0)
+		var cls string
+		p.c.evalInto(p.ctx, t, `document.activeElement.className.split(" ")[0]`, &cls)
+		order = append(order, cls)
+		seen[cls] = true
+		if i >= 4 && order[i-4] != cls {
+			t.Errorf("the cycle does not repeat: %q", order)
+		}
+	}
+	if len(seen) != 4 || !seen["fl-loops-button"] || !seen["fl-mute-button"] || !seen["fl-dialog-close"] || !seen["fl-button"] {
+		t.Errorf("Tab goes through %q", order)
+	}
+}
+
 func TestShell_AHostKeepsTheMute(t *testing.T) {
 	runClipHarness(t, soundRecorder+soundHostJS, false, true, browserOptions{})
 }

@@ -21,7 +21,7 @@ import (
 
 const (
 	persistAgent = "planner"
-	persistTree  = `{"rev":1,"root":{"id":"root","type":"stack","children":[{"id":"pic","type":"image","file":"pics/a.png","alt":"a"},{"id":"big","type":"image","file":"pics/big.png","alt":"b"},{"id":"ding","type":"sound","src":{"file":"ding.mp3"}}]}}`
+	persistTree  = `{"rev":1,"root":{"id":"root","type":"stack","children":[{"id":"pic","type":"image","file":"pics/a.png","alt":"a"},{"id":"big","type":"image","file":"pics/big.png","alt":"b"},{"id":"player","type":"audio","label":"Ding","src":{"file":"ding.mp3"}},{"id":"ding","type":"sound","src":{"file":"ding.mp3"}}]}}`
 )
 
 // persistFixture is alice's run with a surface on her durable workspace
