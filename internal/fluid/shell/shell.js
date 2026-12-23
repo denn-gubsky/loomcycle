@@ -92,6 +92,7 @@
       local = {};
       data = {};
       els.clear();
+      dropClips();
       owned.clear();
       frames.clear();
       const p = document.createElement("p");
@@ -126,6 +127,7 @@
         drawFailed(err);
       }
       for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
+      dropClips();
       for (const k of [...owned.keys()]) if (!keep.has(k.slice(k.indexOf(":") + 1))) owned.delete(k);
       markStale();
     });
@@ -384,13 +386,13 @@
   }
 
   // ghost shows a removed node fading out where it was: a copy, inert and
-  // out of the page's flow, with no frame in it (a copied frame would load
-  // its component again) and no form names (a copied radio button would
+  // out of the page's flow, with no frame or player in it (a copy would load
+  // its component or clip again) and no form names (a copied radio button would
   // join the person's group).
   function ghost(el, rect, ms) {
     if (!rect.width || !rect.height) return;
     const g = el.tagName === "IFRAME" ? document.createElement("div") : el.cloneNode(true);
-    for (const f of g.querySelectorAll("iframe")) f.replaceWith(document.createElement("div"));
+    for (const f of g.querySelectorAll("iframe, video, audio")) f.replaceWith(document.createElement("div"));
     for (const n of [g, ...g.querySelectorAll("[data-fl-id], [name], [id]")]) {
       n.removeAttribute("data-fl-id");
       n.removeAttribute("name");
@@ -617,6 +619,8 @@
       create: () => { const el = document.createElement("div"); el.className = "fl-markdown"; return el; },
       update: (el, node) => { el.replaceChildren(...markdown(str(node.text))); },
     },
+    video: { create: createClip, update: updateClip },
+    audio: { create: createClip, update: updateClip },
     image: {
       create: () => { const el = document.createElement("figure"); el.className = "fl-image"; el.style.margin = "0"; return el; },
       update: (el, node) => {
@@ -3273,11 +3277,12 @@
 
   // tz, when given, is the page's zone beside a date's value (RFC HM
   // Amendment 5): display context the core passes on, never the value.
+  const VIEWER_OWN = new Set(["tabs", "dialog", "video", "audio"]);
   async function send(node, h, value, tz) {
     if (viewer) {
-      // A tab switched or a dialog closed is the viewer's own page's: it
+      // A tab switched, a dialog closed or a clip played is the viewer's own page's: it
       // happened, so say nothing. Any other gesture did not.
-      if (node.type !== "tabs" && node.type !== "dialog") toast("You can view this page, not act on it.");
+      if (!VIEWER_OWN.has(node.type)) toast("You can view this page, not act on it.");
       return;
     }
     const sentRev = rev;
@@ -3459,6 +3464,468 @@
     span.textContent = str(node.emoji);
     if (node.alt) span.setAttribute("aria-label", str(node.alt));
     return span;
+  }
+
+  // --- video and audio ----------------------------------------------------
+  //
+  // A clip (RFC IR §4.5) is drawn as the browser's own player. What the page
+  // adds:
+  //   loading   nothing is asked for before the clip is near the screen or
+  //             the person plays it, and at most CLIP_SLOTS clips hold a
+  //             connection (settleClips), but for those the person plays: a
+  //             member of a shared surface has few, and the stream and the
+  //             person's next action need theirs.
+  //   autoplay  a video, muted and on screen; a sound only once the person
+  //             has acted on the page; neither under reduced motion. What the
+  //             page started it also pauses, off screen or in a hidden
+  //             client, until the person takes the player over.
+  //   events    what the person did (play, pause, seek), with the position,
+  //             and that the clip ended. What the page did by itself is not
+  //             the person's, and is not sent.
+  const CLIP_SLOTS = 2;
+  const CLIP_SETTLE_MS = 300; // a drag along the bar pauses, seeks and plays again
+  const clips = new Set(); // the state of every clip drawn
+  let acted = false; // the person has acted on the page
+  let plays = 0; // counts plays, so the last clip played is known
+  let clipSight = null, clipNear = null;
+
+  const clipOf = new WeakMap(); // a clip's figure -> its state
+
+  function createClip(node) {
+    const el = document.createElement("figure");
+    el.className = "fl-clip";
+    el.dataset.kind = node.type;
+    const st = { el, node, media: null, key: "", near: false, seen: false, primed: false, slot: false, ours: false,
+      auto: false, taken: false, shown: false, again: false, told: "pause", ended: false, last: 0, from: 0, at: 0, played: 0,
+      starts: 0, ownSeek: false, ownVolume: false, timer: null, seekTimer: null, retry: null };
+    clipOf.set(el, st);
+    clips.add(st);
+    if (!snapshotMode) {
+      watchClips();
+      if (clipSight) { clipSight.observe(el); clipNear.observe(el); } else { st.near = st.seen = true; }
+    }
+    return el;
+  }
+
+  function updateClip(el, node) {
+    const st = clipOf.get(el);
+    const was = st.node;
+    st.node = node;
+    imageLayout(el, node);
+    // The same sources keep the player, so a patch to anything else neither
+    // stops the clip nor asks for it again.
+    const key = JSON.stringify([node.src, node.sources, node.captions]);
+    if (st.key !== key) {
+      st.key = key;
+      st.again = false;
+      loadClip(st);
+      return;
+    }
+    if (!st.media) { if (snapshotMode) loadClip(st); return; }
+    // The sound is the person's once they took the player over, and off in a
+    // video the page plays.
+    if (!!was.muted !== !!node.muted && !st.taken && !(st.ours && node.type === "video") && st.media.muted !== !!node.muted) {
+      st.ownVolume = true;
+      st.media.muted = !!node.muted;
+    }
+    if (!was.autoplay && node.autoplay) st.auto = true;
+    if (!node.autoplay) st.auto = false;
+    clipProps(st);
+    settleClips();
+  }
+
+  // loadClip draws st's player anew, or what stands for one.
+  function loadClip(st) {
+    const { el, node } = st;
+    releaseClip(st);
+    delete el.dataset.missing;
+    const label = str(node.label);
+    if (snapshotMode) {
+      // A snapshot holds no clip: its poster, or a frame with its label.
+      const poster = node.type === "video" ? sourceURL(node.poster) : "";
+      if (poster) { el.replaceChildren(sourcePicture({ src: node.poster, alt: label })); return; }
+      const still = document.createElement("div");
+      still.className = "fl-clip-still";
+      still.textContent = "▶ " + (label || (node.type === "video" ? "Video" : "Audio"));
+      el.replaceChildren(still);
+      return;
+    }
+    const list = node.src ? [{ src: node.src }] : Array.isArray(node.sources) ? node.sources : [];
+    const sources = list.map((s) => ({ url: sourceURL(s && s.src), type: str(s && s.type) })).filter((s) => s.url);
+    if (!sources.length) { clipMissing(st, false); return; }
+    const media = document.createElement(node.type === "video" ? "video" : "audio");
+    st.media = media;
+    // A track is fetched in the player's own mode, and the page's origin is
+    // opaque: without this no caption loads (RFC IR Amendment 1).
+    media.crossOrigin = "anonymous";
+    media.preload = "none";
+    media.playsInline = true;
+    media.muted = !!node.muted;
+    // Casting would hand the clip's address, which carries the page's
+    // capability, to another device; and a sandboxed frame cannot download.
+    media.disableRemotePlayback = true;
+    media.setAttribute("controlslist", "nodownload noremoteplayback");
+    for (const s of sources) {
+      const source = document.createElement("source");
+      source.src = s.url;
+      if (s.type) source.type = s.type;
+      media.append(source);
+    }
+    // The last source's failure is the clip's; a failure after one was
+    // picked is the player's own.
+    media.lastElementChild.addEventListener("error", () => clipFailed(st, media));
+    media.addEventListener("error", () => { if (media.error) clipFailed(st, media); });
+    for (const c of node.type === "video" && Array.isArray(node.captions) ? node.captions : []) {
+      const url = sourceURL(c && c.src);
+      if (!url) continue;
+      const track = document.createElement("track");
+      track.kind = "captions";
+      track.src = url;
+      track.srclang = str(c.lang);
+      track.label = str(c.label) || str(c.lang);
+      track.default = !!c.default;
+      media.append(track);
+    }
+    Object.assign(st, { auto: !!node.autoplay, taken: false, shown: false, told: "pause", ended: false, last: 0, at: 0, played: 0,
+      primed: false, ownSeek: false, ownVolume: false });
+    listenClip(st, media);
+    clipProps(st);
+    el.replaceChildren(media);
+    settleClips();
+  }
+
+  // clipProps sets what may change while the clip plays.
+  function clipProps(st) {
+    const { media, node } = st;
+    const label = str(node.label);
+    if (label) media.setAttribute("aria-label", label); else media.removeAttribute("aria-label");
+    clipControls(st);
+    media.loop = !!node.loop && !clipSpan(st).set;
+    clipPoster(st);
+  }
+
+  // clipControls: without its own controls a clip that will not start by
+  // itself, has ended or is the person's could not be played at all.
+  function clipControls(st) {
+    st.media.controls = st.node.controls !== false || !st.node.autoplay || st.shown || st.taken || reducedMotion();
+  }
+
+  // takeClip: the player is the person's, and the page leaves it alone.
+  function takeClip(st) {
+    st.ours = false;
+    st.taken = true;
+    clipControls(st);
+  }
+
+  function clipPoster(st) {
+    if (st.node.type !== "video" || !st.near) return;
+    const poster = sourceURL(st.node.poster);
+    if (st.media.getAttribute("poster") === (poster || null)) return;
+    if (poster) st.media.poster = poster; else st.media.removeAttribute("poster");
+  }
+
+  // clipSpan is the part of the clip that plays, in seconds. A start past
+  // the clip's own length is none.
+  function clipSpan({ node, media }) {
+    let start = typeof node.start === "number" && node.start > 0 ? node.start : 0;
+    const end = typeof node.end === "number" && node.end > start ? node.end : Infinity;
+    if (media && start >= media.duration) start = 0;
+    return { start, end, set: start > 0 || end < Infinity };
+  }
+
+  // clipAt is where the clip stands, also while it is let go.
+  function clipAt(st) {
+    return st.media.readyState > 0 ? st.media.currentTime : st.at || clipSpan(st).start;
+  }
+
+  // clipFailed: a clip loaded ahead may have been refused only because the
+  // person's other pages hold their connections, so it is asked for once
+  // more before it is drawn missing.
+  function clipFailed(st, media) {
+    if (st.media !== media) return;
+    if (!st.slot || st.again) { clipMissing(st, true); return; }
+    st.again = true;
+    st.slot = false;
+    st.retry = setTimeout(() => loadClip(st), 3000);
+    settleClips();
+  }
+
+  function clipMissing(st, again) {
+    const { el, node } = st;
+    releaseClip(st);
+    el.dataset.missing = "";
+    const box = document.createElement("div");
+    box.className = "fl-clip-still";
+    const p = document.createElement("p");
+    p.textContent = (node.label ? str(node.label) + ": " : "") + (node.type === "video" ? "this video" : "this audio") + " could not be loaded.";
+    box.append(p);
+    if (again) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "fl-button";
+      b.textContent = "Try again";
+      b.onclick = () => { st.again = false; loadClip(st); st.near = true; settleClips(); };
+      box.append(b);
+    }
+    el.replaceChildren(box);
+    settleClips();
+  }
+
+  // releaseClip lets st's player go: one merely dropped would keep loading.
+  function releaseClip(st) {
+    const media = st.media;
+    st.media = null;
+    st.slot = st.ours = false;
+    clearTimeout(st.timer);
+    clearTimeout(st.seekTimer);
+    clearTimeout(st.retry);
+    if (!media) return;
+    media.pause();
+    media.replaceChildren();
+    media.removeAttribute("src");
+    media.load();
+  }
+
+  // dropClips lets go of every clip the tree no longer has.
+  function dropClips() {
+    for (const st of [...clips]) {
+      if (els.get(st.el.dataset.flId) === st.el) continue;
+      clips.delete(st);
+      if (clipSight) { clipSight.unobserve(st.el); clipNear.unobserve(st.el); }
+      releaseClip(st);
+    }
+    settleClips();
+  }
+
+  function watchClips() {
+    if (clipSight || typeof IntersectionObserver !== "function") return;
+    const each = (fn) => (entries) => {
+      for (const e of entries) { const st = clipOf.get(e.target); if (st) fn(st, e); }
+      settleClips();
+    };
+    clipSight = new IntersectionObserver(each((st, e) => {
+      st.seen = e.isIntersecting && e.intersectionRatio >= 0.25;
+      // In a closed dialog or another tab the person can neither see nor
+      // stop it.
+      if (!e.isIntersecting && st.media && !st.media.paused && !st.el.getClientRects().length) pauseClip(st);
+    }), { threshold: [0, 0.25] });
+    clipNear = new IntersectionObserver(each((st, e) => {
+      st.near = e.isIntersecting;
+      if (st.near && st.media) clipPoster(st);
+    }), { rootMargin: "300px 0px" });
+    // A sound waits for the person to act on the page, and is started inside
+    // their act: Safari refuses it a moment later. Moving the focus is no
+    // act, and a player acted on itself is left to them: their Space would
+    // pause what the page had just started.
+    const passing = new Set(["Tab", "Shift", "Control", "Alt", "Meta", "CapsLock", "Escape"]);
+    for (const type of ["pointerdown", "pointerup", "click", "keydown"]) {
+      document.addEventListener(type, (e) => {
+        if (!e.isTrusted || (type === "keydown" && passing.has(e.key))) return;
+        const el = e.target instanceof Element && e.target.closest(".fl-clip");
+        const st = el && clipOf.get(el);
+        if (st && st.media && st.media.paused) st.auto = false;
+        if (type === "pointerdown") return;
+        acted = true;
+        settleClips();
+      }, true);
+    }
+  }
+
+  // replayClips follows a client shown or hidden, or a change of the
+  // person's motion setting.
+  function replayClips() {
+    for (const st of clips) if (st.media) clipProps(st);
+    settleClips();
+  }
+
+  function clipMayStart(st) {
+    return !!st.media && st.auto && !st.taken && st.seen && host.visible !== false && !reducedMotion() &&
+      (st.node.type === "video" || acted);
+  }
+
+  // settleClips shares out CLIP_SLOTS connections. The clips the person plays
+  // come first and are never stopped here; then the last one played and
+  // paused, whose frame the person may be looking at (Chrome keeps such a
+  // clip's connection for as long as the player has more to load); then those
+  // that start by themselves, in the order the page reads; then those that
+  // load ahead. The rest are let go.
+  function settleClips() {
+    if (snapshotMode || !clips.size) return;
+    const all = [...clips].filter((st) => st.media)
+      .sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    for (const st of all) if (st.ours && !clipMayStart(st)) pauseClip(st);
+    let free = CLIP_SLOTS - all.filter((st) => !st.media.paused && !st.ours).length;
+    const take = () => free > 0 && free-- > 0;
+    const held = all.filter((st) => st.media.paused && st.played && !clipWhole(st.media)).sort((a, b) => b.played - a.played);
+    const resting = held.filter((st) => !clipMayStart(st));
+    const kept = resting.find((st) => st.seen) || resting[0];
+    const keep = new Set(kept && take() ? [kept] : []);
+    const auto = all.filter(clipMayStart);
+    for (const st of [...auto.filter((x) => x.ours), ...auto.filter((x) => !x.ours && x.media.paused)]) {
+      if (take()) { keep.add(st); if (!st.ours) startClip(st); } else if (st.ours) pauseClip(st);
+    }
+    for (const st of all) {
+      if (st.slot && st.media.paused && !keep.has(st) && !take()) parkClip(st);
+    }
+    for (const st of held) if (st.media.paused && !keep.has(st)) parkClip(st);
+    // One frame and the length, for a player at rest.
+    for (const st of all) {
+      if (st.primed || !st.near || !st.media.paused || st.media.readyState > 0) continue;
+      if (!take()) break;
+      primeClip(st);
+    }
+  }
+
+  function clipWhole(m) {
+    return m.buffered.length === 1 && m.buffered.start(0) < 0.1 && m.buffered.end(0) >= m.duration - 0.1;
+  }
+
+  // parkClip lets go of what a paused clip loads. It keeps its place, and
+  // loads ahead again when there is room.
+  function parkClip(st) {
+    st.at = st.ended ? 0 : clipAt(st);
+    st.ended = st.primed = st.slot = false;
+    st.played = 0;
+    st.media.preload = "none";
+    st.media.load();
+  }
+
+  function primeClip(st) {
+    const media = st.media;
+    st.primed = st.slot = true;
+    media.preload = "metadata";
+    // A browser that saves data may not load ahead at all.
+    setTimeout(() => { if (st.media === media && media.networkState !== HTMLMediaElement.NETWORK_LOADING) unslotClip(st); }, 5000);
+  }
+
+  function unslotClip(st) {
+    if (st.slot) { st.slot = false; settleClips(); }
+  }
+
+  function startClip(st) {
+    const media = st.media, n = ++st.starts;
+    clearTimeout(st.timer);
+    st.ours = true;
+    st.slot = false;
+    // An autoplaying video is silent whatever the tree says; the person
+    // turns the sound on.
+    if (st.node.type === "video") media.muted = true;
+    media.play().catch((e) => {
+      if (st.media !== media || st.starts !== n) return;
+      st.ours = false;
+      // Refused by the browser: the person plays it. A sound may still
+      // start at their next act.
+      if (e && e.name === "NotAllowedError") { st.shown = true; clipControls(st); if (st.node.type === "video") st.auto = false; }
+    });
+  }
+
+  function pauseClip(st) {
+    st.ours = false;
+    st.told = "pause";
+    st.media.pause();
+  }
+
+  function seekClip(st, t) {
+    st.ownSeek = true;
+    st.media.currentTime = t;
+  }
+
+  function listenClip(st, media) {
+    const on = (type, fn) => media.addEventListener(type, () => { if (st.media === media) fn(); });
+    on("loadedmetadata", () => {
+      const to = st.at || clipSpan(st).start;
+      st.at = 0;
+      if (to && to < media.duration && !media.currentTime) seekClip(st, to);
+    });
+    on("loadeddata", () => unslotClip(st));
+    // Safari stops at the length and draws no frame ahead.
+    on("loadedmetadata", () => setTimeout(() => { if (st.media === media) unslotClip(st); }, 1000));
+    on("play", () => {
+      st.played = ++plays;
+      if (media.paused) return; // paused again before this was told
+      const { start, end } = clipSpan(st);
+      if (media.readyState > 0 && (st.ended || media.currentTime >= end)) seekClip(st, start);
+      st.ended = false;
+      if (st.ours) { st.told = "play"; settleClips(); return; }
+      takeClip(st);
+      st.slot = false;
+      settleClips();
+      tellClip(st);
+    });
+    on("pause", () => {
+      if (st.ended || media.ended || !media.paused) return;
+      // A pause the page did not make is the person's, or the browser's own
+      // for a clip off screen, which the page would have paused as well.
+      if (st.ours) { if (clipMayStart(st)) takeClip(st); else { st.ours = false; st.told = "pause"; settleClips(); return; } }
+      tellClip(st);
+      settleClips();
+    });
+    on("volumechange", () => {
+      // Sound turned on in a clip the page started: the person watches it.
+      if (st.ownVolume) { st.ownVolume = false; return; }
+      if (st.ours && !media.muted) takeClip(st);
+    });
+    on("enterpictureinpicture", () => { if (st.ours) takeClip(st); });
+    on("timeupdate", () => {
+      if (media.seeking) return;
+      st.last = media.currentTime;
+      if (!media.paused && media.currentTime >= clipSpan(st).end) endClip(st);
+    });
+    on("ended", () => endClip(st));
+    // Where a seek left from: the player reports its new place before it
+    // says the seek is done.
+    on("seeking", () => { st.from = st.last; });
+    on("seeked", () => {
+      if (st.ownSeek) { st.ownSeek = false; return; }
+      st.ended = false;
+      // The browser's own loop goes back to the start by itself.
+      if (media.loop && media.currentTime < 0.5 && media.duration - st.from < 1) return;
+      if (st.ours) takeClip(st);
+      clearTimeout(st.seekTimer);
+      const at = clipAt(st);
+      st.seekTimer = setTimeout(() => sendClip(st, "seek", at), CLIP_SETTLE_MS);
+    });
+  }
+
+  // endClip is the end of the clip, or of the part of it that plays.
+  function endClip(st) {
+    const { media, node } = st;
+    if (node.loop) {
+      seekClip(st, clipSpan(st).start);
+      if (media.paused) media.play().catch(() => {});
+      return;
+    }
+    if (st.ended) return;
+    st.ended = true;
+    st.ours = st.auto = false;
+    st.told = "pause";
+    clearTimeout(st.timer);
+    st.shown = true; // so the person can play it again
+    clipControls(st);
+    media.pause();
+    sendClip(st, "ended");
+    settleClips();
+  }
+
+  // tellClip sends play or pause once the player has settled, and only when
+  // it differs from what was last told: with the place they did it at, since
+  // the clip may be let go before this is sent.
+  function tellClip(st) {
+    clearTimeout(st.timer);
+    const at = clipAt(st);
+    st.timer = setTimeout(() => {
+      if (!st.media || st.ended) return;
+      const now = st.media.paused ? "pause" : "play";
+      if (now === st.told) return;
+      st.told = now;
+      sendClip(st, now, at);
+    }, CLIP_SETTLE_MS);
+  }
+
+  function sendClip(st, gesture, at) {
+    const h = handler(st.node, gesture);
+    if (!h || !st.media) return;
+    send(st.node, h, gesture === "ended" ? null : Math.round(at * 1000) / 1000);
   }
 
   // cleanSVG rebuilds an SVG from an allowlist of elements and attributes:
@@ -3669,6 +4136,7 @@
     if (!changed.length) return;
     scheduleState();
     hostSendTitle();
+    if (changed.includes("visible") || changed.includes("reduced_motion")) replayClips();
     if (!tree) return;
     if (changed.includes("locale")) { redraw(tree, (n) => DISPLAY.has(n.type)); relabel(); }
     const named = hostNames(tree, new Set());
@@ -3676,6 +4144,7 @@
       const keep = new Set();
       setChildren(root, [build(tree, keep)]);
       for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
+      dropClips();
     }
   }
 
@@ -3920,6 +4389,8 @@
       const on = () => { if (design && design.theme === "auto") applyDesign(); };
       if (mq.addEventListener) mq.addEventListener("change", on);
     }
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (still.addEventListener) still.addEventListener("change", replayClips);
   }
 
   // --- $host in the tree's text --------------------------------------------

@@ -2,7 +2,7 @@
 
 [All configuration pages](../CONFIGURATION.md)
 
-The `media:` block names the models that make pictures for an agent's `Media` tool, under profile names you choose, and what may be spent on them. Absent, nothing is generated and the tool is offered to no agent.
+The `media:` block names the models that make pictures and vector drawings for an agent's `Media` tool, under profile names you choose, and what may be spent on them. Absent, nothing is generated and the tool is offered to no agent.
 
 ```yaml
 providers:
@@ -37,12 +37,13 @@ media:
 ```
 
 - **A model sees only the profile's name, `about` and limits**, never a provider, a model or a host.
-- **`makes: picture`, on the `openai` and `gemini` drivers, is all this version makes.** `vector`, `sound` and `music` are reserved: a profile that uses one fails config load.
+- **What a profile makes.** `makes: picture` works on the `openai` and `gemini` drivers, `makes: vector` (an SVG drawing) on `gemini` alone. `sound` and `music` are reserved: a profile that uses one fails config load.
+- **Vector drawings** come from `gemini-nano-banana-3`, the only model Google offers them on, which makes pictures too, so one alias and one price serve both: `icon: { model: img-google, makes: vector, about: "Icons and logos as SVG" }`. Such a profile takes no `sizes` and no `transparent`. The runtime keeps only its own rebuild of the drawing, from an allowlist of what draws, and tells the agent what it left out. Before a call it reserves about $0.07 at Google's list prices; one icon was measured at about $0.03. The drawing is text the model writes, billed at `output`, so a detailed one can cost several times what was reserved; the remaining variants of a call are not made once a per-run money limit is passed. A drawing counts toward `max_pictures_per_run`.
 - **The per-run limits bound the run and, as the same numbers, its whole tree of sub-agents.** A call is checked against them before anything is made, and variants of one call each count.
 - **The monthly limit** counts all generation of one tenant, whoever's key paid. When the month's total cannot be read, the call goes through and a warning is logged; the per-run limits still hold.
 - **Prices.** While a money limit is in force, every profile's model needs an entry in `pricing.models`, in the table's default currency, or config load fails. `per_piece` is a price per picture; an engine billed by tokens uses `input` / `output`, with `image_input` / `image_output` where picture tokens cost something else. For a model of your own write `per_piece: 0`.
 - **A call whose answer is lost is counted at its estimate**, because it may have been billed. It is never repeated by the runtime.
-- **Google's picture models** (`gemini-nano-banana-3`) are called through the Interactions API, with the same `GEMINI_API_KEY` as chat and with storing the exchange turned off. An alias is `{ provider: gemini, model: gemini-nano-banana-3, kind: image_generator, license: commercial }` and its price has three parts, `{ input: 1.50, output: 7.50, image_output: 30 }` at Google's list prices of December 2026: the model thinks before it draws, and thinking is billed at `output`. It can take `transparent: true` and up to 14 `references`. It gets the nearest shape and size Google offers, so a picture's pixels differ a little from another engine's. No seed is sent, since Google does not say that one repeats a picture. Google puts an invisible SynthID watermark in every picture.
+- **Google's picture models** (`gemini-nano-banana-3`) are called through the Interactions API, with the same `GEMINI_API_KEY` as chat and with storing the exchange turned off. An alias is `{ provider: gemini, model: gemini-nano-banana-3, kind: image_generator, license: commercial }` and its price has three parts, `{ input: 1.50, output: 7.50, image_output: 30 }` at Google's list prices of December 2026: the model thinks before it draws, and thinking is billed at `output`. It can take `transparent: true` and up to 14 `references`. It gets the nearest shape and size Google offers, so a picture's pixels differ a little from another engine's. No seed is sent, since Google does not say that one repeats a picture. Google puts an invisible SynthID watermark in every picture; it says nothing of one in a drawing.
 - **References leave the deployment**: each one is sent to the profile's provider, which is why the default is 0.
 - **Lanes.** Calls take the provider's `image_generator` lane. With none set, a built-in floor holds them to 4 in flight per provider.
 - **Keys.** A tenant's or user's own credential goes before yours. Under `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` a profile the caller has no key for is not offered to it.
@@ -67,4 +68,4 @@ agents:
 
 **Seeing the profiles.** `GET /v1/_routing` (`media.profiles`) and the Web UI's routing page, under "services", list each profile with what it makes, its provider and model, whether the provider is reachable, and whether its model list carries the model. An unlisted model is only a hint: the call is made all the same. Under `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` a tenant sees only the profiles it can key.
 
-What an agent does with the tool is in [TOOLS.md](../TOOLS.md#the-media-tool--generated-pictures).
+What an agent does with the tool is in [TOOLS.md](../tools/media.md#the-media-tool--generated-pictures).

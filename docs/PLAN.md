@@ -470,7 +470,7 @@ For the v0.8.0 baseline that drove this work, see [v0.8.0](#v080--earlier).
 
 For the v0.7.4 baseline that drove the v0.8.0 framework-primitive work, see [v0.7.4](#v074--earlier).
 
-For the full Memory tool surface and yaml shape, see [TOOLS.md → Memory tool](TOOLS.md#the-memory-tool--persistent-agent-scoped-storage-v080).
+For the full Memory tool surface and yaml shape, see [TOOLS.md → Memory tool](tools/memory.md#the-memory-tool--persistent-agent-scoped-storage-v080).
 
 ## v0.7.4 — earlier
 
