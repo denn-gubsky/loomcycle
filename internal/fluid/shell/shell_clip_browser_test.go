@@ -356,6 +356,14 @@ const clipPlayerJS = `
   check(await until(() => names("a").filter((n) => n === "over").length === 2), "a clip played again ends again");
   await sleep(500);
   check(names("a").filter((n) => n === "moved").length === seeks, "playing again is not a seek");
+  // The browser goes back to the start by itself as well, and may be done with
+  // that before the page's own seek: two ends of a seek.
+  let twice = 0;
+  a.addEventListener("seeked", () => { twice++; a.dispatchEvent(new Event("seeked")); }, { once: true });
+  await a.play();
+  check(await until(() => names("a").filter((n) => n === "over").length === 3) && twice === 1, "it plays a third time, over a second seek");
+  await sleep(500);
+  check(names("a").filter((n) => n === "moved").length === seeks, "the browser's own way back to the start is not a seek");
 
   // The second source is picked when the first cannot load.
   await v("two").play();

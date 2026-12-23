@@ -3807,6 +3807,7 @@
   //             the person's, and is not sent.
   const CLIP_SLOTS = 2;
   const CLIP_SETTLE_MS = 300; // a drag along the bar pauses, seeks and plays again
+  const CLIP_RESTART_S = 0.3; // how far a clip played again still counts as starting
   const clips = new Set(); // the state of every clip drawn
   let acted = false; // the person has acted on the page
   let plays = 0; // counts plays, so the last clip played is known
@@ -3820,7 +3821,7 @@
     el.dataset.kind = node.type;
     const st = { el, node, media: null, key: "", near: false, seen: false, primed: false, slot: false, ours: false,
       auto: false, taken: false, shown: false, again: false, told: "pause", ended: false, last: 0, from: 0, at: 0, played: 0,
-      starts: 0, ownSeek: false, ownVolume: false, timer: null, seekTimer: null, retry: null };
+      starts: 0, ownSeek: false, restart: false, ownVolume: false, timer: null, seekTimer: null, retry: null };
     clipOf.set(el, st);
     clips.add(st);
     if (!snapshotMode) {
@@ -3910,7 +3911,7 @@
       media.append(track);
     }
     Object.assign(st, { auto: !!node.autoplay, taken: false, shown: false, told: "pause", ended: false, last: 0, at: 0, played: 0,
-      primed: false, ownSeek: false, ownVolume: false });
+      primed: false, ownSeek: false, restart: false, ownVolume: false });
     listenClip(st, media);
     clipProps(st);
     el.replaceChildren(media);
@@ -4170,7 +4171,12 @@
       st.played = ++plays;
       if (media.paused) return; // paused again before this was told
       const { start, end } = clipSpan(st);
-      if (media.readyState > 0 && (st.ended || media.currentTime >= end)) seekClip(st, start);
+      if (media.readyState > 0 && (st.ended || media.currentTime >= end)) {
+        // The browser takes an ended clip back to 0 by itself too. When it is
+        // done with that first, two seeks end, neither the person's.
+        st.restart = true;
+        seekClip(st, start);
+      }
       st.ended = false;
       if (st.ours) { st.told = "play"; settleClips(); return; }
       takeClip(st);
@@ -4195,6 +4201,7 @@
     on("timeupdate", () => {
       if (media.seeking) return;
       st.last = media.currentTime;
+      if (st.last > clipSpan(st).start + CLIP_RESTART_S) st.restart = false;
       if (!media.paused && media.currentTime >= clipSpan(st).end) endClip(st);
     });
     on("ended", () => endClip(st));
@@ -4203,6 +4210,7 @@
     on("seeking", () => { st.from = st.last; });
     on("seeked", () => {
       if (st.ownSeek) { st.ownSeek = false; return; }
+      if (st.restart && media.currentTime <= clipSpan(st).start + CLIP_RESTART_S) return;
       st.ended = false;
       // The browser's own loop goes back to the start by itself.
       if (media.loop && media.currentTime < 0.5 && media.duration - st.from < 1) return;
@@ -4223,7 +4231,7 @@
     }
     if (st.ended) return;
     st.ended = true;
-    st.ours = st.auto = false;
+    st.restart = st.ours = st.auto = false;
     st.told = "pause";
     clearTimeout(st.timer);
     st.shown = true; // so the person can play it again
