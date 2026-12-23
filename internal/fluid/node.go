@@ -40,6 +40,9 @@ func (l Limits) nodes() int {
 	return DefaultMaxNodes
 }
 
+// TreeBytes is the most bytes a tree may take as JSON.
+func (l Limits) TreeBytes() int { return l.treeBytes() }
+
 func (l Limits) treeBytes() int {
 	if l.MaxTreeBytes > 0 {
 		return l.MaxTreeBytes
@@ -265,6 +268,7 @@ func (n *Node) clone() *Node {
 	if n.On != nil {
 		c.On = make(map[string]Handler, len(n.On))
 		for k, v := range n.On {
+			v.Then = cloneOps(v.Then)
 			c.On[k] = v
 		}
 	}
@@ -274,14 +278,38 @@ func (n *Node) clone() *Node {
 			c.From[k] = v
 		}
 	}
-	c.Props = make(map[string]json.RawMessage, len(n.Props))
-	for k, v := range n.Props {
-		c.Props[k] = append(json.RawMessage(nil), v...)
-	}
+	c.Props = cloneProps(n.Props)
 	for _, k := range n.Children {
 		c.Children = append(c.Children, k.clone())
 	}
 	return c
+}
+
+func cloneProps(props map[string]json.RawMessage) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(props))
+	for k, v := range props {
+		out[k] = append(json.RawMessage(nil), v...)
+	}
+	return out
+}
+
+// cloneOps copies a reaction's then: the core writes what it read from the
+// store into a prepared node or update, which must not reach the tree the
+// copy was made from.
+func cloneOps(ops []PatchOp) []PatchOp {
+	if ops == nil {
+		return nil
+	}
+	out := append([]PatchOp(nil), ops...)
+	for i := range out {
+		if out[i].Node != nil {
+			out[i].Node = out[i].Node.clone()
+		}
+		if out[i].Props != nil {
+			out[i].Props = cloneProps(out[i].Props)
+		}
+	}
+	return out
 }
 
 // NodeIDs lists the ids of the tree's nodes, depth first.
