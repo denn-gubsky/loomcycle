@@ -309,6 +309,10 @@ var layers = []layer{
 			"internal/lanegate",
 			"internal/lookup",
 			"internal/loop",
+			// A tenant's model configuration (RFC IU): the stored layers
+			// merged over the operator's config, which the run paths resolve
+			// against.
+			"internal/modelconfig",
 			"internal/providerbuild",
 			"internal/runner",
 			"internal/scheduler",
@@ -388,6 +392,8 @@ var allowedSideways = []subsystemEdge{
 	// confine go-git alike; fsops knows nothing of git.
 	{"internal/gitsource", "internal/fsops"},
 	{"internal/convert", "internal/transcribe/helper"},
+	// fluid/media keeps an SVG only as svg's rebuild of it (RFC IT §4.5).
+	{"internal/fluid", "internal/svg"},
 	{"internal/kms", "internal/awsauth"},
 	{"internal/logging", "internal/redact"},
 	{"internal/projection", "internal/safego"},
