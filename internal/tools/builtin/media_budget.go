@@ -101,7 +101,7 @@ func (b *mediaBudget) reserve(runID string, n int, each mediaSpent, run, tree me
 			return nil, fmt.Sprintf("max_pictures_per_run is %d for %s: %d used, %d asked", c.caps.pictures, c.who, c.used.pictures, ask.pictures)
 		}
 		if ask.seconds > 0 && c.used.seconds+ask.seconds > c.caps.seconds {
-			return nil, fmt.Sprintf("max_audio_seconds_per_run is %s for %s: %s used, %s asked",
+			return nil, fmt.Sprintf("max_audio_seconds_per_run is %s for %s: %s used, %s needed",
 				trimFloat(c.caps.seconds), c.who, trimFloat(c.used.seconds), trimFloat(ask.seconds))
 		}
 		if c.caps.maxCost > 0 && ask.cost > 0 && c.used.cost+ask.cost > c.caps.maxCost {

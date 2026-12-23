@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"math"
 	"os"
 	"strings"
@@ -20,6 +21,9 @@ type mediaFakeSounds struct {
 	file []byte
 	errs []error
 	reqs []providers.GenerateAudioRequest
+	// then is called before the answer.
+	then  func()
+	usage *providers.ImageUsage
 }
 
 func (e *mediaFakeSounds) GenerateAudio(_ context.Context, r providers.GenerateAudioRequest) (providers.GenerateAudioResponse, error) {
@@ -28,7 +32,10 @@ func (e *mediaFakeSounds) GenerateAudio(_ context.Context, r providers.GenerateA
 	if n < len(e.errs) && e.errs[n] != nil {
 		return providers.GenerateAudioResponse{}, e.errs[n]
 	}
-	return providers.GenerateAudioResponse{Audio: e.file, SeedSent: true, CredentialSource: "operator"}, nil
+	if e.then != nil {
+		e.then()
+	}
+	return providers.GenerateAudioResponse{Audio: e.file, Usage: e.usage, SeedSent: true, CredentialSource: "operator"}, nil
 }
 
 // testSound is a WAV of so many milliseconds of silence, a tone and silence.
@@ -150,7 +157,7 @@ func TestMedia_ASoundCallIsCheckedBeforeSpending(t *testing.T) {
 		r.refused(t, args, "invalid_input", part)
 	}
 	r.agent(&config.AgentMedia{MaxAudioSecondsPerRun: 5})
-	r.refused(t, soundArgs(`,"seconds":3,"count":2`), "media_run_cap", "max_audio_seconds_per_run is 5 for this run", "0 used, 6 asked")
+	r.refused(t, soundArgs(`,"seconds":3,"count":2`), "media_run_cap", "max_audio_seconds_per_run is 5 for this run", "0 used, 6 needed")
 	if len(e.reqs) != 0 {
 		t.Errorf("the engine was asked %d times", len(e.reqs))
 	}
@@ -256,5 +263,166 @@ func TestMedia_AShortAnswerStillUsesWhatWasAsked(t *testing.T) {
 	// The price is of the real length.
 	if c := r.ledger.charges[0]; c.Seconds != 0.01 || math.Abs(c.Cost-r.ledger.each-0.001) > 1e-9 {
 		t.Errorf("charge = %+v", c)
+	}
+}
+
+// newMusicRig offers a profile that makes music, answered with a piece whose
+// middle repeats after 16 seconds.
+func newMusicRig(t *testing.T) (*mediaRig, *mediaFakeSounds) {
+	t.Helper()
+	r, e := newSoundRig(t)
+	r.tool.Config.Profiles["score"] = config.MediaProfile{Model: "m", Makes: "music", MaxSeconds: 120}
+	r.tool.Config.Defaults["music"] = "score"
+	r.tool.Engines["score"] = MediaEngine{Provider: "cloud", Model: "lyria", Sounds: e}
+	e.file = testMusic(t, "xyabcdefghabcdefghpqrs")
+	return r, e
+}
+
+// testMusic is a WAV of one bar of two seconds for each letter, the same notes
+// for the same letter.
+func testMusic(t *testing.T, bars string) []byte {
+	t.Helper()
+	const rate = 8000
+	var pcm []byte
+	for _, bar := range bars {
+		for beat := range 4 {
+			f := 200 + float64((int(bar)*7919+beat*104729)%1500)
+			for i := range rate / 2 {
+				at := float64(i) / rate
+				v := int16(12000 * math.Sin(2*math.Pi*f*at) * math.Exp(-at*4))
+				pcm = append(pcm, byte(v), byte(v>>8))
+			}
+		}
+	}
+	b, err := speech.WriteWAV(speech.Format{SampleRate: rate, Channels: 1, BitsPerSample: 16}, pcm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func musicArgs(extra string) string {
+	return `{"op":"generate","makes":"music","prompt":"calm piano"` + extra + `}`
+}
+
+func TestMedia_MusicIsKeptAsMadeWithItsLoop(t *testing.T) {
+	r, e := newMusicRig(t)
+	a, res := r.call(t, musicArgs(`,"seconds":40,"loop":true,"alt":"Level one"`))
+	if res.IsError || a.Files[0].Seconds != 44 || a.Files[0].Finished != nil {
+		t.Fatalf("result = %s", res.Text)
+	}
+	var l *store.GeneratedLoop
+	if err := json.Unmarshal(a.Files[0].Loop, &l); err != nil || l == nil || math.Abs(l.End-l.Start-16) > 0.002 || l.Match < 0.9 {
+		t.Errorf("loop = %s", a.Files[0].Loop)
+	}
+	if q := e.reqs[0]; !q.Instrumental || q.Seconds != 40 {
+		t.Errorf("asked = %+v", q)
+	}
+	if c := r.ledger.charges[0]; c.Purpose != store.UsagePurposeMusicGeneration || c.Seconds != 44 {
+		t.Errorf("charge = %+v", c)
+	}
+	row, _ := r.prov.get("t1", inbox.ProvenanceVolume(r.ctx, "r1"), "generated/level-one.wav")
+	if row.Generated == nil || row.Generated.Loop == nil || *row.Generated.Loop != *l {
+		t.Errorf("record = %+v", row.Generated)
+	}
+	data, err := readVolumeBytes(r.ctx, dataRef{raw: a.Files[0].Ref, kind: refVolume, volume: "inbox", path: "generated/level-one.wav"}, 1<<20)
+	if err != nil || !bytes.Equal(data, e.file) {
+		t.Errorf("the file was changed (%v)", err)
+	}
+}
+
+func TestMedia_MusicWithNoLoopSaysWhy(t *testing.T) {
+	r, e := newMusicRig(t)
+	e.file = testMusic(t, "abc")
+	a, res := r.call(t, musicArgs(`,"seconds":6,"loop":true,"instrumental":false`))
+	if res.IsError || string(a.Files[0].Loop) != "null" || len(a.Notes) != 1 || !strings.Contains(a.Notes[0], "too short") {
+		t.Errorf("result = %s", res.Text)
+	}
+	if e.reqs[0].Instrumental {
+		t.Error("instrumental: false was not passed on")
+	}
+	a, res = r.call(t, musicArgs(`,"seconds":6`))
+	if res.IsError || a.Files[0].Loop != nil || len(a.Notes) != 0 {
+		t.Errorf("no loop was asked for: %s", res.Text)
+	}
+}
+
+func TestMedia_MusicWithNoLengthHoldsTheLongest(t *testing.T) {
+	r, e := newMusicRig(t)
+	r.agent(&config.AgentMedia{MaxAudioSecondsPerRun: 130})
+	if _, res := r.call(t, musicArgs("")); res.IsError || e.reqs[0].Seconds != 0 {
+		t.Fatalf("%s, asked %+v", res.Text, e.reqs)
+	}
+	r.refused(t, musicArgs(""), "media_run_cap", "44 used, 120 needed", "pass seconds")
+	for args, part := range map[string]string{
+		musicArgs(`,"seconds":121`):                   "0.5 to 120",
+		musicArgs(`,"seconds":9,"finish":true`):       "kept as the engine made it",
+		soundArgs(`,"seconds":3,"loop":true`):         "loop is for music",
+		soundArgs(`,"seconds":3,"instrumental":true`): "instrumental is for music",
+		genArgs(`,"loop":true`):                       "for sounds and music",
+	} {
+		r.refused(t, args, "invalid_input", part)
+	}
+}
+
+// A piece's tags are how Google marks it as made by a model.
+func TestMedia_MusicKeepsItsTags(t *testing.T) {
+	r, e := newMusicRig(t)
+	e.file = testClipFile(t, "tags.mp3")
+	a, res := r.call(t, musicArgs(`,"alt":"Tagged"`))
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	data, err := readVolumeBytes(r.ctx, dataRef{raw: a.Files[0].Ref, kind: refVolume, volume: "inbox", path: "generated/tagged.mp3"}, 1<<20)
+	if err != nil || !bytes.Equal(data, e.file) || !bytes.HasPrefix(data, []byte("ID3")) {
+		t.Errorf("the file was changed (%v)", err)
+	}
+}
+
+func TestMedia_MusicHoldsWhatAnEngineMakesAtLeast(t *testing.T) {
+	r, e := newMusicRig(t)
+	r.agent(&config.AgentMedia{MaxAudioSecondsPerRun: 100})
+	r.refused(t, musicArgs(`,"seconds":1,"count":3`), "media_run_cap", "0 used, 135 needed")
+	a, res := r.call(t, musicArgs(`,"seconds":1,"count":2`))
+	if res.IsError || len(e.reqs) != 2 || *a.Left.AudioSeconds != 12 {
+		t.Errorf("result = %s", res.Text)
+	}
+	if q := e.reqs[0]; q.Seconds != 1 {
+		t.Errorf("asked for %v s, want the wish", q.Seconds)
+	}
+}
+
+func TestMedia_ACancelledRunKeepsItsMusicWithoutASearch(t *testing.T) {
+	r, e := newMusicRig(t)
+	ctx, cancel := context.WithCancel(r.ctx)
+	r.ctx, e.then = ctx, cancel
+	a, res := r.call(t, musicArgs(`,"loop":true`))
+	if res.IsError || string(a.Files[0].Loop) != "null" || len(a.Notes) != 1 || !strings.Contains(a.Notes[0], "the run was ended") {
+		t.Errorf("result = %s", res.Text)
+	}
+}
+
+func TestMedia_MusicTokensAreInTheLedger(t *testing.T) {
+	r, e := newMusicRig(t)
+	e.usage = &providers.ImageUsage{TextInput: 74, TextOutput: 297}
+	if _, res := r.call(t, musicArgs("")); res.IsError {
+		t.Fatal(res.Text)
+	}
+	if c := r.ledger.charges[0]; c.InputTokens != 74 || c.OutputTokens != 297 || c.Seconds != 44 {
+		t.Errorf("charge = %+v", c)
+	}
+}
+
+// Tokens say nothing of the length: with no file to read it from, what was held
+// is what counts.
+func TestMedia_MusicThatIsNoMusicCountsWhatWasHeld(t *testing.T) {
+	r, e := newMusicRig(t)
+	e.usage, e.file = &providers.ImageUsage{TextInput: 74}, []byte("<html>")
+	if _, res := r.call(t, musicArgs("")); !strings.Contains(res.Text, "media_type_refused") {
+		t.Fatal(res.Text)
+	}
+	b, _ := mediaBudgetFor(r.ctx)
+	if run, _ := b.used("r1"); run.seconds != 120 || r.ledger.charges[0].Seconds != 120 {
+		t.Errorf("used %+v, charged %+v; want 120 s", run, r.ledger.charges)
 	}
 }

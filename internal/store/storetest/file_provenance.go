@@ -248,7 +248,7 @@ func mkGenerated(by string) *store.GeneratedRecord {
 	return &store.GeneratedRecord{Profile: "photo", Model: "z-image", Seed: &seed, License: "commercial",
 		Terms: "Not to be passed off as made by a human.", Cost: 0.0102, Currency: "USD", RunID: "run-1",
 		Agent: "artist", At: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
-		By: by, Prompt: "Alice's kitchen, morning light", ReferencesSHA256: []string{"aa", "bb"}, Finished: &finished,
+		By: by, Prompt: "Alice's kitchen, morning light", ReferencesSHA256: []string{"aa", "bb"}, Finished: &finished, Loop: &store.GeneratedLoop{Start: 31.32, End: 79.32, Match: 0.84},
 		Drawing: &store.GeneratedDrawing{Ref: "volume:docs:alice.svg", SHA256: "cc", Profile: "icon", Model: "nano"}}
 }
 
