@@ -15,7 +15,6 @@ import {
   type RoutingCandidate,
   type RoutingResponse,
   createCredential,
-  listCredentials,
   listModelConfigRevisions,
   restoreModelConfig,
   setModelConfigPolicy,
@@ -63,7 +62,8 @@ export interface PaneProps {
   /** What runs would resolve against with the draft applied. */
   view: ModelConfigView;
   draft: ModelConfigLayer;
-  edit: (l: ModelConfigLayer) => void;
+  /** A function gets the draft as it is by then, for an edit that waited. */
+  edit: (l: ModelConfigLayer | ((cur: ModelConfigLayer) => ModelConfigLayer)) => void;
   canEdit: boolean;
   target: ModelConfigTarget;
   models: ModelLists;
@@ -567,12 +567,18 @@ export function NewPane({ p, what }: { p: PaneProps; what: "alias" | "usertier" 
 
 const DRIVERS = ["openai", "anthropic", "gemini", "deepseek", "ollama", "vllm", "llamacpp"] as const;
 
-/** The credential the page stores a provider's key in. */
-export const keyNameOf = (id: string): string => `${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_KEY`;
+/** The credential a provider's key goes in. The prefix keeps it apart from the
+ *  names the operator's providers and tools look a tenant's key up by: a provider
+ *  called openai-api must not end up holding OPENAI_API_KEY. */
+export const keyNameOf = (id: string): string => `OWN_PROVIDER_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_KEY`;
 
-/** Adds a provider of the tenant's, or changes one (id). The key is stored at
- *  once, in the tenant's credentials and for this address alone; the rest waits
- *  in the draft. */
+/** A new credential's name for each key typed. The saved provider goes on with
+ *  the key it has until the draft is saved, and nothing is written over. */
+const newKeyName = (id: string): string => `${keyNameOf(id)}_${[...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+
+/** Adds a provider of the tenant's, or changes one (id). A key is stored at once,
+ *  as a new credential of the tenant's and for this address alone; the rest, the
+ *  credential's name included, waits in the draft. */
 function ProviderForm({ p, id }: { p: PaneProps; id?: string }) {
   const t = useCostT();
   const was = id === undefined ? undefined : p.draft.providers?.[id];
@@ -586,22 +592,20 @@ function ProviderForm({ p, id }: { p: PaneProps; id?: string }) {
   const n = name.trim();
   const base = url.trim();
   const taken = id === undefined && p.providers.some((x) => x.id === n);
-  const secret = keyNameOf(n);
-  const credential = keyless ? undefined : key || !was?.credential ? secret : was.credential;
   const save = async () => {
     setBusy(true);
     setErr(null);
     try {
+      let credential = keyless ? undefined : was?.credential || keyNameOf(n);
       if (key && !keyless) {
-        // A credential of that name that is not this provider's is something
-        // else's key: storing over it would break that.
-        const held = was?.credential === secret ? [] : (await listCredentials("tenant")).credentials;
-        if (held.some((c) => c.name === secret)) throw new Error(t("cost.routing.edit.keyNameTaken", { name: secret }));
-        await createCredential({ scope: "tenant", name: secret, value: key, allowed_urls: [base] });
+        credential = newKeyName(n);
+        await createCredential({ scope: "tenant", name: credential, value: key, allowed_urls: [base] });
         setKey("");
       }
-      const { credential: _, ...rest } = was ?? {};
-      p.edit(setProvider(p.draft, n, { ...rest, driver, base_url: base, ...(credential ? { credential } : {}) }));
+      p.edit((cur) => {
+        const { credential: _, ...rest } = cur.providers?.[n] ?? {};
+        return setProvider(cur, n, { ...rest, driver, base_url: base, ...(credential ? { credential } : {}) });
+      });
       p.select({ kind: "provider", name: n });
     } catch (e) {
       setErr(e);
@@ -647,13 +651,18 @@ function ProviderForm({ p, id }: { p: PaneProps; id?: string }) {
           <>
             <label className="routing-number routing-wide">
               <span>{was?.credential ? t("cost.routing.edit.newKey") : t("cost.routing.edit.keyUsed")}</span>
-              <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+              <input type="password" autoComplete="off" value={key} required={!was?.credential} onChange={(e) => setKey(e.target.value)} />
             </label>
-            <p className="settings-help">{t("cost.routing.edit.keyStored", { name: n ? secret : "…" })}</p>
+            <p className="settings-help">{t("cost.routing.edit.keyStored")}</p>
             {was?.credential && base !== was.base_url && !key && <p className="settings-help">{t("cost.routing.edit.keyForOldAddress")}</p>}
           </>
         ) : (
-          credential && n && <p className="settings-help">{t("cost.routing.edit.keyElsewhere", { name: credential })}</p>
+          n && (
+            <>
+              <p className="settings-help">{t("cost.routing.edit.keyElsewhere", { name: was?.credential || keyNameOf(n) })}</p>
+              {was?.credential && base !== was.base_url && <p className="settings-help">{t("cost.routing.edit.keyForOldAddressElsewhere")}</p>}
+            </>
+          )
         ))}
       <ErrorNotice error={err} />
       <button type="submit" className="console-btn" disabled={busy || taken || !n || !base}>

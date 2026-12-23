@@ -265,9 +265,6 @@ func New(cfg *config.Config, isLocal func(provider string) bool, concrete func(p
 	return e
 }
 
-// key is the one place a (provider, model) becomes a key — for a sample being
-// learned, a ledger row being seeded, an override, and every lookup — so an
-// alias and its model can never land on different keys.
 // SetKnown keeps samples of providers known does not name out of the estimate: a
 // tenant's own (RFC IU), whose id another tenant may use for another endpoint.
 // Call it before the first sample.
@@ -277,6 +274,9 @@ func (e *Estimator) SetKnown(known func(provider string) bool) {
 	}
 }
 
+// key is the one place a (provider, model) becomes a key — for a sample being
+// learned, a ledger row being seeded, an override, and every lookup — so an
+// alias and its model can never land on different keys.
 func (e *Estimator) key(provider, model string) Key {
 	return Key{provider, e.concrete(provider, model)}
 }

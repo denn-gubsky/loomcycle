@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -286,7 +287,18 @@ func (s *Server) modelKeySource(ctx context.Context, tenant, provider string, mo
 		return connector.ModelConfigKeyMissing
 	}
 	_, isOwn, _ := models.Own(provider)
-	name := s.modelKeyName(models, provider)
+	key := s.tenantKeySource(ctx, tenant, s.modelKeyName(models, provider))
+	if key != connector.ModelConfigKeyMissing {
+		return key
+	}
+	if isOwn || models.Policy.OperatorKey == modelconfig.OperatorKeyDeny || s.resolver != nil && s.resolver.OwnKeyOnly(provider) {
+		return connector.ModelConfigKeyMissing
+	}
+	return connector.ModelConfigKeyOperator
+}
+
+// tenantKeySource is whether tenant holds the credential name, or needs none.
+func (s *Server) tenantKeySource(ctx context.Context, tenant, name string) string {
 	if name == "" {
 		return connector.ModelConfigKeyNone
 	}
@@ -296,10 +308,7 @@ func (s *Server) modelKeySource(ctx context.Context, tenant, provider string, mo
 			return connector.ModelConfigKeyTenant
 		}
 	}
-	if isOwn || models.Policy.OperatorKey == modelconfig.OperatorKeyDeny || s.resolver != nil && s.resolver.OwnKeyOnly(provider) {
-		return connector.ModelConfigKeyMissing
-	}
-	return connector.ModelConfigKeyOperator
+	return connector.ModelConfigKeyMissing
 }
 
 // modelKeyName is the credential that holds the tenant's key for provider, ""
@@ -418,8 +427,15 @@ func (s *Server) modelConfigProviders(ctx context.Context, call modelConfigCall,
 		}
 	}
 	var out []connector.ModelConfigProvider
+	broken := models.BrokenOwn()
+	for id, p := range broken {
+		// Listed with what is wrong: the tenant can still change it or take it out.
+		_, _, err := models.Own(id)
+		out = append(out, connector.ModelConfigProvider{ID: id, Driver: p.Driver, Key: s.tenantKeySource(ctx, call.tenant, p.Credential),
+			KeyName: p.Credential, Own: true, Refused: ownProblem(err)})
+	}
 	for id := range models.Config.KnownProviderIDs() {
-		if !modelconfig.CanRoute(models.Config, id) {
+		if _, taken := broken[id]; taken || !modelconfig.CanRoute(models.Config, id) {
 			continue
 		}
 		if _, err := s.providerIn(models, call.tenant, id); err != nil {
@@ -435,6 +451,14 @@ func (s *Server) modelConfigProviders(ctx context.Context, call modelConfigCall,
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+func ownProblem(err error) string {
+	var p modelconfig.Problem
+	if errors.As(err, &p) {
+		return p.Message
+	}
+	return ""
 }
 
 // modelConfigWire is a merged configuration in the API's shape.

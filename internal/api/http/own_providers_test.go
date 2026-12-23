@@ -186,6 +186,9 @@ func TestOwnProviders_AnEntryThatCannotBeUsedRefusesTheRun(t *testing.T) {
 	if body := run(); !strings.Contains(body, "does not let this tenant") {
 		t.Errorf("with own_providers off again: %s", body)
 	}
+	if p := info(); !p.Own || !strings.Contains(p.Refused, "does not let this tenant") || p.Driver != "openai" || p.Key != connector.ModelConfigKeyTenant {
+		t.Errorf("the page's entry of it: %+v", p)
+	}
 	if _, err := srv.providerFor(t.Context(), "acme", "gateway"); err == nil {
 		t.Error("the name leads to a provider though the tenant's is not usable")
 	}
@@ -218,6 +221,61 @@ func TestOwnProviders_ADriverIsKeptUntilItsEntryChanges(t *testing.T) {
 	}
 	if _, err := (&ownProviders{}).get("t", "x", nil); err == nil || errors.Is(err, providers.ErrOwnProviderKey) {
 		t.Errorf("without a builder: %v", err)
+	}
+}
+
+// An inherited list runs in the operator's provider order, which cannot name the
+// tenant's provider: the alias must lead there, not be skipped for the next entry.
+func TestOwnProviders_AnAliasPointedAtOneIsRunInAnInheritedList(t *testing.T) {
+	for name, order := range map[string][]string{"an order": {"primary", "secondary"}, "no order": nil} {
+		srv, ts, prov := ownProviderServer(t, map[string]string{"acme": "acme-key"})
+		cfg := srv.cfg()
+		cfg.ProviderPriority = order
+		cfg.UserTiers = map[string]config.UserTier{"default": {}}
+		cfg.Tiers = map[string][]config.TierCandidate{"middle": {{Model: "fast"}}}
+		if order != nil {
+			cfg.Tiers["middle"] = append(cfg.Tiers["middle"], config.TierCandidate{Provider: "secondary", Model: "model-b"})
+		}
+		acme, calls := ownEndpoint(t, "acme")
+		setModels(t, srv, store.ModelConfigTenant, "acme", `{"providers":{"gateway":{"driver":"openai","base_url":"`+acme.URL+`/v1","credential":"LLM_KEY"}},
+			"models":{"fast":{"provider":"gateway","model":"acme-large"}}}`)
+		code, body := postRoutedRun(t, ts, `{"agent":"router","tenant_id":"acme",`+routedSegments+`}`)
+		if code != 200 || !strings.Contains(body, "from acme") || calls.Load() != 1 || len(prov.waitForRequests(t, 0)) != 0 {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+	}
+}
+
+// A run can outlive the entry it runs on, and the operator can then take the name.
+func TestOwnProviders_ARunStillOnOneIsNeverTakenForTheOperators(t *testing.T) {
+	srv, _, _ := ownProviderServer(t, map[string]string{"acme": "acme-key"})
+	acme, _ := ownEndpoint(t, "acme")
+	setModels(t, srv, store.ModelConfigTenant, "acme", ownLayer(acme.URL, "acme-large"))
+	p, err := srv.providerFor(t.Context(), "acme", "gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := &runKeys{ctx: srv.withRunCredentials(tools.WithRunIdentity(t.Context(), tools.RunIdentityValue{TenantID: "acme"})), tenantID: "acme"}
+	events, err := p.Call(keys.ctx, providers.Request{Model: "acme-large"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range events {
+	}
+	own := srv.usedKeyOwner(keys, "gateway")
+	idle := &runKeys{ctx: t.Context(), tenantID: "acme"} // has not called yet
+	if err := srv.ModelConfigManager().SetPolicy(t.Context(), "acme", []byte(`{}`), "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if own == "" || srv.usedKeyOwner(keys, "gateway") != own || srv.usedKeyOwner(idle, "gateway") != own {
+		t.Errorf("the policy withdrawn: %q, then %q and %q", own, srv.usedKeyOwner(keys, "gateway"), srv.usedKeyOwner(idle, "gateway"))
+	}
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"providers":null,"tiers":null,"pricing":null}`)
+	if srv.usedKeyOwner(keys, "gateway") != own {
+		t.Error("the entry removed: a failure would hold back the operator's provider of that name")
+	}
+	if _, err := srv.providerFor(t.Context(), "acme", "primary"); err != nil || len(srv.own.built["acme"]) != 0 {
+		t.Errorf("drivers kept for a tenant with no provider of its own: %v, %v", srv.own.built["acme"], err)
 	}
 }
 

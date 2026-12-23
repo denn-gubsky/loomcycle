@@ -34,7 +34,7 @@ func TestOwn_ATenantAddsAProviderAndUsesIt(t *testing.T) {
 	if ps := e.Problems(); len(ps) > 0 {
 		t.Errorf("problems: %+v", ps)
 	}
-	if got := e.Config.UserTiers["free"].ProviderPriority; !slices.Equal(got, []string{"deepseek", "gateway"}) {
+	if got := e.Config.UserTiers["free"].ProviderPriority; !slices.Equal(got, []string{"gateway", "deepseek"}) {
 		t.Errorf("the free user tier may use %v", got)
 	}
 	if got := f.conf.Load().UserTiers["free"].ProviderPriority; len(got) != 1 {

@@ -423,12 +423,11 @@ describe("a provider of the tenant's own", () => {
     answers["POST /v1/_credentialdef"] = (c) => [200, c.body!.op === "list" ? { scope: "tenant", credentials: held } : {}];
   });
 
-  it("is added with its key in the credentials, for its address alone, and never in the document", async () => {
+  it("is added with its key in a new credential, for its address alone, and never in the document", async () => {
     await mount();
     await fill("sk-secret");
-    expect(creates().map((c) => c.body)).toEqual([
-      { op: "create", scope: "tenant", name: "ACME_GATEWAY_KEY", value: "sk-secret", allowed_urls: ["https://llm.acme.example/v1"] },
-    ]);
+    const stored = creates()[0]!.body! as { name: string };
+    expect(stored).toEqual({ op: "create", scope: "tenant", name: expect.stringMatching(/^OWN_PROVIDER_ACME_GATEWAY_KEY_[0-9A-F]{8}$/), value: "sk-secret", allowed_urls: ["https://llm.acme.example/v1"] });
     expect(JSON.stringify({ ...sessionStorage })).not.toContain("sk-secret");
     expect(text()).toContain("https://llm.acme.example/v1");
     expect(button("List its models").disabled).toBe(true);
@@ -437,23 +436,35 @@ describe("a provider of the tenant's own", () => {
     expect(calls.filter((c) => c.url.includes("/providers/acme-gateway/"))).toHaveLength(0);
     await click(button("Save"));
     expect(patches()[0]!.body!.patch).toEqual({
-      providers: { "acme-gateway": { driver: "openai", base_url: "https://llm.acme.example/v1", credential: "ACME_GATEWAY_KEY" } },
+      providers: { "acme-gateway": { driver: "openai", base_url: "https://llm.acme.example/v1", credential: stored.name } },
       tiers: { middle: ["fast", { provider: "secondary", model: "model-b" }, { provider: "acme-gateway", model: "llama-70b" }] },
     });
   });
 
-  it("does not store its key over a credential that is something else's", async () => {
-    held = [{ name: "ACME_GATEWAY_KEY" }];
+  it("keeps the saved key until the change of key and address is saved", async () => {
+    const saved = { driver: "openai" as const, base_url: "https://old.acme.example/v1", credential: "OWN_PROVIDER_ACME_GATEWAY_KEY_00000000" };
+    answers["GET /v1/_model_config"] = () => [
+      200,
+      config({ policy: allowed, layer: { providers: { "acme-gateway": saved } }, providers: [...config().providers!, { id: "acme-gateway", driver: "openai", key: "tenant", key_name: saved.credential, own: true }] }),
+    ];
     await mount();
-    await fill("sk-secret");
-    expect(creates()).toHaveLength(0);
-    expect(text()).toContain("already a credential named ACME_GATEWAY_KEY");
-    expect(has("Save")).toBe(false);
+    await click([...el.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((x) => x.textContent?.startsWith("acme-gateway"))!.querySelector<HTMLElement>(".etree-name")!);
+    await type(field("address"), "https://new.acme.example/v1");
+    await type(field("new key"), "sk-new");
+    await click(button("Use this"));
+    const names = creates().map((c) => (c.body as { name: string }).name);
+    expect(names).toHaveLength(1);
+    expect(names[0]).not.toBe(saved.credential);
+    await click(button("Save"));
+    expect(patches()[0]!.body!.patch).toEqual({ providers: { "acme-gateway": { base_url: "https://new.acme.example/v1", credential: names[0] } } });
   });
 
-  it("can be added before its key is stored, and taken out again", async () => {
+  it("wants a key or to be told that none is needed, and can be taken out again", async () => {
     await mount();
     await fill("");
+    expect(field("key").required).toBe(true);
+    await click(field("This address takes no key"));
+    if (has("Create")) await click(button("Create"));
     expect(calls.filter((c) => c.url === "/v1/_credentialdef")).toHaveLength(0);
     expect(text()).toContain("1 change");
     await click(button("Delete"));
@@ -471,7 +482,7 @@ describe("a provider of the tenant's own", () => {
     await click(button("add a provider"));
     await type(field("name"), "gw");
     expect(el.querySelector('input[type="password"]')).toBeNull();
-    expect(text()).toContain("GW_KEY");
+    expect(text()).toContain("OWN_PROVIDER_GW_KEY");
   });
 });
 

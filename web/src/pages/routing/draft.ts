@@ -165,12 +165,13 @@ export function viewOf(inherited: ModelConfigView, layer: ModelConfigLayer, sour
   for (const n of hidden.models ?? []) delete v.models[n];
   for (const n of hidden.tiers ?? []) delete v.tiers[n];
   for (const n of hidden.user_tiers ?? []) delete v.user_tiers[n];
-  // An inherited user tier's order also says which providers it may use, and
-  // could not name the tenant's own.
+  // An inherited order also says which providers it may use, and could not name
+  // the tenant's own.
   const own = Object.keys(layer.providers ?? {}).sort();
+  if (own.length > 0 && v.provider_priority.length > 0) v.provider_priority = [...own, ...v.provider_priority];
   if (own.length > 0)
     for (const [n, ut] of Object.entries(v.user_tiers))
-      if (ut.provider_priority?.length) v.user_tiers[n] = { ...ut, provider_priority: [...ut.provider_priority, ...own] };
+      if (ut.provider_priority?.length) v.user_tiers[n] = { ...ut, provider_priority: [...own, ...ut.provider_priority] };
   for (const [n, a] of Object.entries(layer.models ?? {})) v.models[n] = { ...a, source };
   const touched = new Set([...Object.keys(layer.models ?? {}), ...(hidden.models ?? [])]);
   // Every list is read again: an alias this layer retargets or hides changes the

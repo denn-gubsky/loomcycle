@@ -75,21 +75,17 @@ func TestOwnProvider_NoDriverReachesAnInternalAddress(t *testing.T) {
 		for _, host := range hosts {
 			o := Own{ID: "x", Driver: driver, BaseURL: "https://" + host + ":1/v1", Key: tenantKey("k")}
 			_, err := callOnce(t, o, providers.Request{Model: "m"})
-			if err == nil {
-				t.Errorf("%s called %s", driver, host)
-			} else if strings.Contains(err.Error(), "connection refused") {
-				t.Errorf("%s: a connection to %s was tried: %v", driver, host, err)
+			if err == nil || !strings.Contains(err.Error(), "blocked") {
+				t.Errorf("%s calling %s: %v, want it blocked", driver, host, err)
 			}
 			p, _ := OwnProvider(o)
-			if _, err := p.ListModels(t.Context()); err == nil || strings.Contains(err.Error(), "connection refused") {
+			if _, err := p.ListModels(t.Context()); err == nil || !strings.Contains(err.Error(), "blocked") {
 				t.Errorf("%s: listing the models of %s: %v", driver, host, err)
 			}
 		}
 	}
 }
 
-// The allowlist opens a private host. A metadata address needs a CIDR entry of
-// its own (netguard), whatever name leads to it.
 func TestOwnProvider_SendsTheKeyAndFollowsNoRedirect(t *testing.T) {
 	leaked := 0
 	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked++ }))
@@ -156,6 +152,10 @@ func TestOwnProvider_BelievesOnlyUsageTheCallCanHaveHad(t *testing.T) {
 		} else if u.CredentialSource != "tenant" || u.Model != "m" {
 			t.Errorf("%s: paid by %q for model %q", tc.name, u.CredentialSource, u.Model)
 		}
+	}
+	u, err := callOnce(t, endpoint(t, "openai", answer(`{"prompt_tokens":7,"completion_tokens":9000000}`)), providers.Request{Model: "m", MaxTokens: 16})
+	if err != nil || u == nil || u.OutputTokens != 16 {
+		t.Errorf("%+v, %v: want at most the 16 tokens the call allowed", u, err)
 	}
 }
 

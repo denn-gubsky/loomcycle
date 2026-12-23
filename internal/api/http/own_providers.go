@@ -49,6 +49,7 @@ func (o *ownProviders) get(tenant, id string, all map[string]modelconfig.OwnProv
 	if err != nil {
 		return nil, err
 	}
+	p = notedProvider{p, id}
 	kept := map[string]builtProvider{id: {all[id], p}}
 	for k, b := range mine {
 		if k != id && b.from == all[k] {
@@ -60,6 +61,33 @@ func (o *ownProviders) get(tenant, id string, all map[string]modelconfig.OwnProv
 	}
 	o.built[tenant] = kept
 	return p, nil
+}
+
+// forget drops tenant's drivers: it has no provider of its own any more.
+func (o *ownProviders) forget(tenant string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.built, tenant)
+}
+
+// notedProvider notes on a run's usedKeys that it called a tenant's own
+// provider id. The run may outlive the entry, and the operator may then add a
+// provider of that name: a failure of the tenant's endpoint must not hold back
+// the operator's, which every tenant uses.
+type notedProvider struct {
+	providers.Provider
+	id string
+}
+
+func (p notedProvider) Unwrap() providers.Provider { return p.Provider }
+
+func (p notedProvider) Call(ctx context.Context, req providers.Request) (<-chan providers.Event, error) {
+	if used, ok := ctx.Value(usedKeysCtx{}).(*usedKeys); ok {
+		used.mu.Lock()
+		used.own[p.id] = true
+		used.mu.Unlock()
+	}
+	return p.Provider.Call(ctx, req)
 }
 
 // providerFor is the driver tenant's calls to provider id go to: its own
@@ -82,6 +110,8 @@ func (s *Server) providerIn(models *modelconfig.Effective, tenant, id string) (p
 		return nil, invalidModels(err)
 	case own:
 		return s.own.get(tenant, id, models.OwnProviders())
+	case !models.HasOwn():
+		s.own.forget(tenant)
 	}
 	return s.providers.Get(id)
 }
@@ -91,12 +121,14 @@ func (s *Server) providerIn(models *modelconfig.Effective, tenant, id string) (p
 func (s *Server) ownProviderOwner(ctx context.Context, tenant, provider string) string {
 	// Also asked once a run has ended, to say whose key its last call failed on.
 	models, err := s.tenantModels(context.WithoutCancel(ctx), tenant)
-	if err != nil {
-		return "" // the call itself is refused for it
+	if err == nil {
+		_, own, broken := models.Own(provider)
+		if !own && broken == nil {
+			return ""
+		}
 	}
-	if _, own, err := models.Own(provider); err != nil || !own {
-		return ""
-	}
+	// Not known, or no longer usable: a new call is refused for it, and a run that
+	// is still on it must not be taken for one on the operator's.
 	return resolve.OwnProviderOwner(tenant)
 }
 

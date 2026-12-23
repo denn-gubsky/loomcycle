@@ -61,6 +61,12 @@ func (e *Effective) Own(id string) (OwnProvider, bool, error) {
 // OwnProviders are the tenant's own providers that can be used, by id.
 func (e *Effective) OwnProviders() map[string]OwnProvider { return maps.Clone(e.own) }
 
+// HasOwn reports whether OwnProviders has any.
+func (e *Effective) HasOwn() bool { return len(e.own) > 0 }
+
+// BrokenOwn are the tenant's entries that cannot be used, by id: Own says why.
+func (e *Effective) BrokenOwn() map[string]OwnProvider { return maps.Clone(e.brokenOwn) }
+
 // isOwn reports whether id is an entry of the tenant's, usable or not.
 func (e *Effective) isOwn(id string) bool {
 	_, broken := e.problems["providers."+id]
@@ -77,7 +83,7 @@ func (b *builder) providers(in map[string]OwnProvider, source string) {
 	c := b.e.Config
 	c.Providers = cloned(c.Providers)
 	known := maps.Clone(b.known)
-	b.e.own = map[string]OwnProvider{}
+	b.e.own, b.e.brokenOwn = map[string]OwnProvider{}, map[string]OwnProvider{}
 	if len(in) > MaxOwnProviders {
 		b.problem("providers", "%d entries, and the limit is %d", len(in), MaxOwnProviders)
 	}
@@ -86,6 +92,7 @@ func (b *builder) providers(in map[string]OwnProvider, source string) {
 		b.e.sources[path] = source
 		if msg := b.refusesOwn(id, p, source); msg != "" {
 			b.problem(path, "%s", msg)
+			b.e.brokenOwn[id] = p
 			continue
 		}
 		b.e.own[id] = p
@@ -93,14 +100,21 @@ func (b *builder) providers(in map[string]OwnProvider, source string) {
 		known[id] = true
 	}
 	b.known = known
-	// The order of an inherited user tier also says which providers it may use,
-	// and could not name these. The policy already did. An order of the tenant's
-	// own replaces this one, and then says it itself.
+	// An inherited order, of a user tier or for all, also says which providers it
+	// may use, and could not name these: an inherited list with an alias the tenant
+	// points at one would skip it without a word. The policy already allowed them.
+	// They come first: such an alias is the only way one gets into that list, and
+	// after the operator's the run would go on spending on those.
+	// An order of the tenant's own replaces this one, and then says it itself. No
+	// order at all is the resolver's default one, extended where that is chosen.
 	ids := slices.Sorted(maps.Keys(b.e.own))
+	if len(c.ProviderPriority) > 0 {
+		c.ProviderPriority = slices.Concat(ids, c.ProviderPriority)
+	}
 	c.UserTiers = cloned(c.UserTiers)
 	for name, ut := range c.UserTiers {
 		if len(ut.ProviderPriority) > 0 {
-			ut.ProviderPriority = slices.Concat(ut.ProviderPriority, ids)
+			ut.ProviderPriority = slices.Concat(ids, ut.ProviderPriority)
 			c.UserTiers[name] = ut
 		}
 	}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ModelConfigError,
   type ModelConfigLayer,
@@ -99,6 +99,10 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
   const [discards, setDiscards] = useState(0);
   const call = useRef(0);
   const paneBox = useRef<HTMLDivElement>(null);
+  const shown = useRef("");
+  useLayoutEffect(() => {
+    shown.current = keptKey(subject, result);
+  }, [subject, result]);
 
   // An admin's calls name the tenant on screen, so a tenant typed but not loaded
   // cannot receive another tenant's draft. Anyone else's name none.
@@ -260,7 +264,8 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
           view,
           draft,
           edit: (l) => {
-            if (leaving) return;
+            // An edit that waited may come back to another layer's draft.
+            if (leaving || shown.current !== keptKey(subject, result)) return;
             setDraft(l);
             setFlash("");
           },

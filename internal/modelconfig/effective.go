@@ -50,6 +50,7 @@ type Effective struct {
 	newUserTiers  map[string]bool
 	overCode      map[string]bool // a tenant's aliases of names that ran code
 	own           map[string]OwnProvider
+	brokenOwn     map[string]OwnProvider
 	layered       bool
 }
 

@@ -170,8 +170,8 @@ const (
 	// A token is at least a byte of the request; the rest is what a server's own
 	// prompt template adds.
 	ownTemplateTokens = 8 << 10
-	// The most one answer is taken to be where the call set no limit: reasoning
-	// is counted and not always sent, so the answer's size says little.
+	// The most one answer is taken to be where the call set no limit of its own:
+	// reasoning is counted and not always sent, so the answer's size says little.
 	maxOwnOutputTokens = 256 << 10
 )
 
@@ -212,7 +212,11 @@ func believable(u providers.Usage, sent int64, req providers.Request) *providers
 	u.CacheCreationTokens = take(u.CacheCreationTokens)
 	u.CacheCreationLong = max(0, min(u.CacheCreationLong, u.CacheCreationTokens))
 	u.CacheCreation5m = u.CacheCreationTokens - u.CacheCreationLong
-	u.OutputTokens = max(0, min(u.OutputTokens, max(req.MaxTokens, maxOwnOutputTokens)))
+	most := maxOwnOutputTokens
+	if req.MaxTokens > 0 {
+		most = req.MaxTokens
+	}
+	u.OutputTokens = max(0, min(u.OutputTokens, most))
 	// The name it was asked for by, which its price is under. Some servers answer
 	// with another name, or none.
 	u.Model = req.Model

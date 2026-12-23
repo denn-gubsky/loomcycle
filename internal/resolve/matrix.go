@@ -441,6 +441,9 @@ type ModelStatus struct {
 // quota — agents that want it will pin it via per-agent `providers:`.
 var defaultLibraryPriority = []string{"ollama-local", "deepseek", "openai", "anthropic", "ollama"}
 
+// DefaultLibraryPriority is the order used where none is configured.
+func DefaultLibraryPriority() []string { return slices.Clone(defaultLibraryPriority) }
+
 // NewResolver constructs a Resolver with the library-wide defaults.
 // libraryPriority and libraryTiers come from the loaded Config; pass
 // empty/nil for either to use the package defaults

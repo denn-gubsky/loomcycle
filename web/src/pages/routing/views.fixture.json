@@ -3365,9 +3365,9 @@
             }
           },
           "provider_priority": [
+            "gateway",
             "primary",
-            "secondary",
-            "gateway"
+            "secondary"
           ],
           "fallback_on_error": false,
           "retry_attempts": 2,
@@ -3380,6 +3380,254 @@
         }
       },
       "provider_priority": [
+        "gateway",
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "an alias pointed at a provider of its own",
+    "layer": {
+      "providers": {
+        "gateway": {
+          "driver": "openai",
+          "base_url": "https://llm.acme.example/v1"
+        }
+      },
+      "models": {
+        "fast": {
+          "provider": "gateway",
+          "model": "llama"
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "gateway",
+          "model": "llama",
+          "source": "tenant"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "gateway",
+              "model": "llama"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "gateway",
+                  "model": "llama"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "gateway",
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "gateway",
         "primary",
         "secondary"
       ],

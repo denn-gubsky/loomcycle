@@ -42,6 +42,7 @@ func TestModelConfig_TheWebUIsFixtureIsWhatTheServerAnswers(t *testing.T) {
 		{"an alias that a list names beside its provider", `{}`, `{"models":{"same":{"provider":"secondary","model":"model-c"}}}`},
 		{"a name beside a provider", `{}`, `{"tiers":{"low":[{"provider":"secondary","model":"any"},{"provider":"primary","model":"model-z"}]}}`},
 		{"a provider of its own", `{}`, `{"providers":{"gateway":{"driver":"openai","base_url":"https://llm.acme.example/v1"}},"tiers":{"middle":[{"provider":"gateway","model":"llama"}]},"user_tiers":{"pro":{}}}`},
+		{"an alias pointed at a provider of its own", `{}`, `{"providers":{"gateway":{"driver":"openai","base_url":"https://llm.acme.example/v1"}},"models":{"fast":{"provider":"gateway","model":"llama"}}}`},
 		{"over the deployment's entries", `{"models":{"extra":{"provider":"primary","model":"model-e"}},"tiers":{"high":["extra"]}}`, `{"models":{"extra":{"provider":"secondary","model":"model-f"}}}`},
 	} {
 		srv, _, _ := tenantModelsServer(t)
