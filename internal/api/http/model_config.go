@@ -28,6 +28,8 @@ import (
 // off; never a member (memberpath.CarvedOut), and never a token held to the run
 // plane.
 
+const modelConfigWriteTimeout = 30 * time.Second
+
 // ModelConfigManager is the manager of the model configuration changed while
 // the service runs, nil without a store.
 func (s *Server) ModelConfigManager() *modelconfig.Manager { return s.modelConfig }
@@ -290,17 +292,12 @@ func (s *Server) modelConfigChange(ctx context.Context, call modelConfigCall, re
 		Layer: json.RawMessage(c.Body), Effective: modelConfigWire(c.After), Problems: modelConfigIssues("", c.After.Problems())}
 	changed := !c.Same()
 	if changed && !req.DryRun {
-		// Audited before it takes effect, and refused if it cannot be: whose
-		// provider a tenant's text goes to is what an audit log is for.
-		if !s.recordModelConfigAudit(ctx, "model_config_"+c.Action, call, c.Base+1, c.Paths()) {
-			return none, connector.WithMessage(connector.ErrModelConfigAuditUnavailable,
-				"nothing was changed: the audit record could not be written")
-		}
-		row, err := call.m.Commit(ctx, c, principalSubject(ctx))
+		var row store.ModelConfigRow
+		err := s.auditedModelConfigWrite(ctx, "model_config_"+c.Action, call, c.Base+1, c.Paths(), func(ctx context.Context) (err error) {
+			row, err = call.m.Commit(ctx, c, principalSubject(ctx))
+			return err
+		})
 		if err != nil {
-			// The record above says it was made: someone else's change came
-			// between, or the store failed.
-			s.recordModelConfigAudit(ctx, "model_config_"+c.Action+"_failed", call, c.Base+1, c.Paths())
 			return none, err
 		}
 		res.Revision = row.Revision
@@ -347,12 +344,10 @@ func (s *Server) modelConfigSetPolicy(ctx context.Context, call modelConfigCall,
 	if stored != nil {
 		before = []byte(stored.Body)
 	}
-	changed := policyChanges(before, body)
-	if !s.recordModelConfigAudit(ctx, "model_config_policy", call, 0, changed) {
-		return none, connector.WithMessage(connector.ErrModelConfigAuditUnavailable, "the policy was not set: its audit record could not be written")
-	}
-	if err := call.m.SetPolicy(ctx, call.tenant, body, principalSubject(ctx)); err != nil {
-		s.recordModelConfigAudit(ctx, "model_config_policy_failed", call, 0, changed)
+	err = s.auditedModelConfigWrite(ctx, "model_config_policy", call, 0, policyChanges(before, body), func(ctx context.Context) error {
+		return call.m.SetPolicy(ctx, call.tenant, body, principalSubject(ctx))
+	})
+	if err != nil {
 		return none, err
 	}
 	slog.InfoContext(ctx, "model configuration policy set", "by", principalSubject(ctx), "tenant", call.tenant, "removed", body == nil)
@@ -384,6 +379,30 @@ func policyChanges(before, after []byte) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// auditedModelConfigWrite records a change and then makes it, and makes none it
+// cannot record: whose provider a tenant's text goes to is what an audit log is
+// for. A change that was recorded and not made gets a second record, "_failed"
+// where it surely was not, "_unconfirmed" where the store's answer leaves it open.
+func (s *Server) auditedModelConfigWrite(ctx context.Context, action string, call modelConfigCall, revision int64, entries []string, write func(context.Context) error) error {
+	if !s.recordModelConfigAudit(ctx, action, call, revision, entries) {
+		return connector.WithMessage(connector.ErrModelConfigAuditUnavailable, "nothing was changed: the audit record could not be written")
+	}
+	// Recorded, it is finished though the client went away: a write cut short
+	// may or may not have been stored.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelConfigWriteTimeout)
+	defer cancel()
+	err := write(ctx)
+	if err != nil {
+		outcome := "_unconfirmed"
+		var conflict *store.ErrConflict
+		if errors.As(err, &conflict) {
+			outcome = "_failed"
+		}
+		s.recordModelConfigAudit(ctx, action+outcome, call, revision, entries)
+	}
+	return err
 }
 
 // recordModelConfigAudit writes the audit record of a change, and reports
