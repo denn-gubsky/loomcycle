@@ -54,8 +54,15 @@ func GateInvitationCreate(ctx context.Context, db DB, n store.GateInvitationNew)
 	}
 	err := db.InTx(ctx, func(tx Querier) error {
 		d := tx.Dialect()
-		// The invitation goes first: it takes the (gate, address), so a taken
-		// one is refused before any user is made.
+		if n.User != nil {
+			if err := gateInvitationUser(ctx, tx, n); err != nil {
+				return err
+			}
+		} else if ok, err := holdInvitedUser(ctx, tx, inv.TenantID, inv.Subject); err != nil {
+			return err
+		} else if !ok {
+			return &store.ErrNotFound{Kind: "user", ID: inv.Subject}
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO gate_invitations
 			(id, tenant_id, gate, email_norm, subject, note, created_by, issued_by_manager, created_at, expires_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -67,17 +74,12 @@ func GateInvitationCreate(ctx context.Context, db DB, n store.GateInvitationNew)
 		if err != nil {
 			return err
 		}
-		if n.User != nil {
-			return gateInvitationUser(ctx, tx, n)
+		var linked int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM user_identities WHERE tenant_id = ? AND subject = ? AND gate = ?`,
+			inv.TenantID, inv.Subject, inv.Gate).Scan(&linked); err != nil {
+			return fmt.Errorf("identity: %w", err)
 		}
-		var ok int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users u
-			WHERE u.tenant_id = ? AND u.subject = ? AND u.status <> 'disabled' AND u.erased_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM user_identities i WHERE i.tenant_id = u.tenant_id AND i.subject = u.subject AND i.gate = ?)`,
-			inv.TenantID, inv.Subject, inv.Gate).Scan(&ok); err != nil {
-			return fmt.Errorf("user: %w", err)
-		}
-		if ok == 0 {
+		if linked > 0 {
 			return &store.ErrNotFound{Kind: "user", ID: inv.Subject}
 		}
 		return nil
@@ -86,6 +88,23 @@ func GateInvitationCreate(ctx context.Context, db DB, n store.GateInvitationNew)
 		return fmt.Errorf("gate invitation create: %w", err)
 	}
 	return nil
+}
+
+// holdInvitedUser locks the user's row for the rest of the transaction and
+// reports whether the user can be invited or signed in: it exists, and is
+// neither disabled nor erased. The update changes nothing; it is the row lock
+// both dialects have. A delete and an erasure write that row first and remove
+// the user's invitations after it, so whichever of the two transactions comes
+// second sees what the first did: a create that waited finds no user, a delete
+// that waited finds the new invitation. Take this lock before any invitation
+// row, as they do, or two transactions could wait for each other.
+func holdInvitedUser(ctx context.Context, tx Querier, tenantID, subject string) (bool, error) {
+	n, err := tx.Exec(ctx, `UPDATE users SET status = status
+		WHERE tenant_id = ? AND subject = ? AND status <> 'disabled' AND erased_at IS NULL`, tenantID, subject)
+	if err != nil {
+		return false, fmt.Errorf("user: %w", err)
+	}
+	return n > 0, nil
 }
 
 // gateInvitationUser makes the invited user as UserCreate makes one (the
@@ -190,13 +209,15 @@ func GateInvitationRedeem(ctx context.Context, db DB, id string, ident store.Use
 	var ended []store.GateInvitationRow
 	err := db.InTx(ctx, func(tx Querier) error {
 		at := tx.Dialect().TimeArg(ident.CreatedAt)
-		// Taking the invitation is the first statement and the whole
-		// decision: a second sign-in at the same moment waits here for the
-		// row, then finds it used.
+		if ok, err := holdInvitedUser(ctx, tx, ident.TenantID, ident.Subject); err != nil {
+			return err
+		} else if !ok {
+			return errNotRedeemed
+		}
+		// Taking the invitation decides: a second sign-in at the same moment
+		// has waited for the user's row above, and finds this one used.
 		n, err := tx.Exec(ctx, `UPDATE gate_invitations SET used_at = ?, used_subject = ?
-			WHERE id = ? AND tenant_id = ? AND subject = ? AND gate = ? AND `+gateInvitationOpen+` AND expires_at > ?
-			AND EXISTS (SELECT 1 FROM users u WHERE u.tenant_id = gate_invitations.tenant_id AND u.subject = gate_invitations.subject
-				AND u.status <> 'disabled' AND u.erased_at IS NULL)`,
+			WHERE id = ? AND tenant_id = ? AND subject = ? AND gate = ? AND `+gateInvitationOpen+` AND expires_at > ?`,
 			at, ident.ExternalSubject, id, ident.TenantID, ident.Subject, ident.Gate, at)
 		if err != nil {
 			return err
