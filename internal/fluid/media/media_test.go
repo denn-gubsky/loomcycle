@@ -347,7 +347,29 @@ func TestCheckPicture_AVIFMissingDimensionsRefused(t *testing.T) {
 	}
 }
 
-func TestCheckPicture_SVGAndOtherTypesRefused(t *testing.T) {
+func TestCheckPicture_SVGIsRebuilt(t *testing.T) {
+	want := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 12"><path></path></svg>`
+	for name, in := range map[string]string{
+		"hostile":    `<svg viewBox="0 0 24 12" onload="x()"><script>x()</script><path/></svg>`,
+		"whole file": "\uFEFF<?xml version=\"1.0\"?>\n<!-- made by a tool -->\n<svg viewBox='0 0 24 12'><path/></svg>",
+		"rebuilt":    want,
+	} {
+		info, out, err := CheckPicture([]byte(in), lim)
+		if err != nil || string(out) != want || info != (Info{MediaType: TypeSVG, Width: 24, Height: 12, Frames: 1}) {
+			t.Errorf("%s: %+v %s, %v", name, info, out, err)
+		}
+	}
+	for in, want := range map[string]error{
+		"<svg><path></svg>": ErrMalformed,
+		"<svg>" + strings.Repeat("<path/>", 5000) + "</svg>": ErrTooLarge,
+	} {
+		if _, _, err := CheckPicture([]byte(in), lim); !errors.Is(err, want) {
+			t.Errorf("%.20s: %v, want %v", in, err, want)
+		}
+	}
+}
+
+func TestCheckPicture_OtherTypesRefused(t *testing.T) {
 	for name, b := range map[string][]byte{
 		"svg":      []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`),
 		"svg-xml":  []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>`),
