@@ -8,11 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // tenantModelsServer is routedServer with an alias, user tiers and prices to
@@ -285,5 +287,94 @@ func TestTenantModels_TheViewsShowTheCallersTenant(t *testing.T) {
 		if got := view("beta", path, h); strings.Contains(got, `"mine"`) || strings.Contains(got, `"source":"`+modelconfig.SourceTenant+`"`) {
 			t.Errorf("%s shows beta acme's configuration: %s", path, got)
 		}
+	}
+}
+
+// A run may carry a principal of another tenant (an admin continuing a
+// tenant's session). Its sub-agent still falls back within its own tenant's
+// configuration.
+func TestTenantModels_ASubAgentFallsBackInItsOwnTenantsConfiguration(t *testing.T) {
+	for _, principal := range []string{"acme", "ops"} {
+		srv, _, _ := tenantModelsServer(t)
+		setModels(t, srv, store.ModelConfigTenant, "acme", `{"tiers":{"middle":[{"provider":"secondary","model":"model-b"}]},
+			"user_tiers":{"default":{"fallback_on_error":true,"provider_priority":["primary","secondary"]}}}`)
+		ctx := tools.WithRunIdentity(authz.WithMode(withPrincipalCtx(principal), authz.ModeCompat),
+			tools.RunIdentityValue{AgentID: "a_parent", TenantID: "acme", UserID: "alice"})
+		prep, err := srv.prepareSubRun(ctx, "router", "", "hi", "", false, func(providers.Event) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prep.Opts.Model != "model-b" || !prep.Opts.FallbackPolicy.Enabled {
+			t.Errorf("principal of %s: starts on %s, fallback %v; want acme's", principal, prep.Opts.Model, prep.Opts.FallbackPolicy.Enabled)
+		} else if _, model, _, err := prep.Opts.ReResolve(prep.LoopCtx, "secondary", "model-b", errors.New("503 from the provider")); err == nil {
+			t.Errorf("principal of %s: fell back to %s, which acme's list leaves out", principal, model)
+		}
+		prep.cleanup()
+	}
+}
+
+// A paused run whose tenant's configuration cannot be read here is left paused:
+// a refusal would settle it as failed for good.
+func TestTenantModels_AnUnreadableConfigurationLeavesAPausedRunPaused(t *testing.T) {
+	srv, _, _ := tenantModelsServer(t)
+	ctx := context.Background()
+	if _, err := srv.store.ModelConfigAppend(ctx, store.ModelConfigRow{Scope: store.ModelConfigTenant, TenantID: "acme", Body: `{"from_the_future":1}`}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.ModelConfigManager().Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := store.Run{ID: "r_1", TenantID: "acme", Agent: "router"}
+	for name, rec := range map[string]runConfigRecord{"plain": {}, "with an override": {Routing: &routingOverride{Tier: "middle"}}} {
+		_, refusal, err := srv.resumeRoute(ctx, run, rec, srv.cfg().Agents["router"], nil)
+		if refusal != "" || !errors.Is(err, modelconfig.ErrUnavailable) {
+			t.Errorf("%s: refusal %q, %v; want no refusal", name, refusal, err)
+		}
+	}
+}
+
+// An agent that runs code under a name that is no alias keeps doing so: a
+// tenant may not make the name an alias of a model.
+func TestTenantModels_ANewAliasDoesNotTurnACodeAgentIntoAModel(t *testing.T) {
+	srv, _, _ := tenantModelsServer(t)
+	srv.cfg().Defaults = config.Defaults{Provider: "script", Model: "robot"}
+	doc := `{"models":{"my-script":{"provider":"primary","model":"model-a"},"fast":{"provider":"secondary","model":"model-b"}}}`
+	setModels(t, srv, store.ModelConfigTenant, "acme", doc)
+	setModels(t, srv, store.ModelConfigDeployment, "", `{"models":{"theirs":{"provider":"primary","model":"model-a"}}}`)
+	models, err := srv.tenantModels(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for model, refused := range map[string]bool{"my-script": true, "fast": false, "theirs": false, "robot": false} {
+		if err := brokenRoute(models, config.AgentDef{Model: model}, ""); (err != nil) != refused {
+			t.Errorf("model: %s: %v, want refused %v", model, err, refused)
+		}
+	}
+
+	// The operator's default came to run code after the tenant set its own.
+	srv, _, _ = tenantModelsServer(t)
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"defaults":{"provider":"primary","model":"model-a"},"models":{"my-script":{"provider":"primary","model":"model-a"}}}`)
+	next := *srv.cfg()
+	next.Defaults = config.Defaults{Provider: "script", Model: "robot"}
+	models, err = modelconfig.NewManager(srv.store, func() *config.Config { return &next }).Effective(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := brokenRoute(models, config.AgentDef{Model: "my-script"}, ""); err == nil {
+		t.Error("the tenant's own default hides that the agent ran code")
+	}
+}
+
+// The describe pass walks the list whose health it checked.
+func TestTenantModels_DescribingImagesUsesTheListItJudged(t *testing.T) {
+	srv, _, _ := tenantModelsServer(t)
+	ut := srv.cfg().UserTiers["default"]
+	ut.Tiers = map[string][]config.TierCandidate{"middle": {{Provider: "primary", Model: "model-a"}}}
+	srv.cfg().UserTiers["default"] = ut
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"tiers":{"middle":[{"provider":"secondary","model":"model-b"}]}}`)
+	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme"})
+	// The provider takes no images, and the refusal names what was resolved.
+	if _, _, _, err := srv.resolveVisionModel(ctx, "middle"); err == nil || !strings.Contains(err.Error(), "primary/model-a") {
+		t.Errorf("resolved %v, want the default user tier's list", err)
 	}
 }

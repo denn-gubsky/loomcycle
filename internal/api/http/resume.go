@@ -20,6 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -987,10 +988,16 @@ func (s *Server) resumeRoute(ctx context.Context, run store.Run, runCfg runConfi
 		Routing: runCfg.Routing, Resources: runCfg.Resources, Tuning: runCfg.Tuning,
 	}); oerr == nil {
 		agentDef = ed
+	} else if errors.Is(oerr, modelconfig.ErrUnavailable) {
+		return r, "", fmt.Errorf("resolve agent: %w", oerr)
 	} else {
 		slog.Warn("resume: the run had an override the definition no longer permits; resolving from the definition", "run_id", run.ID, "err", oerr)
 	}
 	providerID, model, effort, rerr := s.resolveAgentDef(resolveCtx, agentDef, run.TenantID, run.UserID, run.Agent, run.UserTier, run.OperatorKeyRestricted)
+	if errors.Is(rerr, modelconfig.ErrUnavailable) {
+		// Nothing is wrong with the run: it stays paused, to be tried again.
+		return r, "", fmt.Errorf("resolve agent: %w", rerr)
+	}
 	if rerr != nil {
 		return r, fmt.Sprintf("resolve provider/model: %v", rerr), fmt.Errorf("resolve agent: %w", rerr)
 	}
