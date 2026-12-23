@@ -62,6 +62,8 @@ var (
 	errIdentityRefused = errors.New("auth gate: identity refused")
 	// errUserDisabled: the identity maps to a disabled user.
 	errUserDisabled = errors.New("auth gate: user disabled")
+	// errUnknownUser is the refusal an invitation may lift (RFC IV).
+	errUnknownUser = refused("unknown user (provision: known)")
 )
 
 func refused(reason string) error { return fmt.Errorf("%w: %s", errIdentityRefused, reason) }
@@ -142,7 +144,7 @@ func (s *Server) resolveAssertion(ctx context.Context, g config.AuthGate, a auth
 		return legacy, actionLinkLegacy, nil
 	}
 	if m.Provision != config.ProvisionAuto {
-		return identity.Target{}, 0, refused("unknown user (provision: known)")
+		return identity.Target{}, 0, errUnknownUser
 	}
 	return fresh, actionCreate, nil
 }
@@ -252,7 +254,7 @@ func signInKinds() []signInKind {
 // disabled user, applies a trusted gate's access_mode and syncs its groups.
 // Every refusal is audited as auth_login_failed with its reason.
 func (s *Server) provisionOrRefuse(ctx context.Context, g config.AuthGate, a authgate.Assertion, source string) (identityLogin, error) {
-	out, err := s.provision(ctx, g, a)
+	out, err := s.provision(ctx, g, a, source)
 	if err != nil && (errors.Is(err, errIdentityRefused) || errors.Is(err, errUserDisabled)) {
 		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: g.Name, AuthReason: err.Error(),
 			TargetTenant: out.TenantID, TargetSubject: out.Subject, SourceAddr: source})
@@ -260,11 +262,32 @@ func (s *Server) provisionOrRefuse(ctx context.Context, g config.AuthGate, a aut
 	return out, err
 }
 
-func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.Assertion) (identityLogin, error) {
+// resolveOrRedeem is resolveAssertion for a sign-in, which may also use an
+// invitation (RFC IV): one is looked for only where the gate would otherwise
+// make a new user or refuse an unknown one. A redeemed one links the identity,
+// so the sign-in goes on as for a linked identity.
+func (s *Server) resolveOrRedeem(ctx context.Context, g config.AuthGate, a authgate.Assertion, source string) (identity.Target, resolveAction, error) {
+	tgt, action, err := s.resolveAssertion(ctx, g, a)
+	if g.Identity == nil || !g.Identity.Invitations || (action != actionCreate && !errors.Is(err, errUnknownUser)) {
+		return tgt, action, err
+	}
+	invited, ok, rerr := s.redeemInvitation(ctx, g, a, source)
+	if rerr != nil {
+		return identity.Target{}, 0, rerr
+	}
+	if ok {
+		return invited, actionLogin, nil
+	}
+	// Resolved again: the same person's other sign-in may have used the
+	// invitation meanwhile, and this one is then linked.
+	return s.resolveAssertion(ctx, g, a)
+}
+
+func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.Assertion, source string) (identityLogin, error) {
 	if s.store == nil {
 		return identityLogin{}, errSessionsUnavailable
 	}
-	tgt, action, err := s.resolveAssertion(ctx, g, a)
+	tgt, action, err := s.resolveOrRedeem(ctx, g, a, source)
 	if err != nil {
 		return identityLogin{}, err
 	}

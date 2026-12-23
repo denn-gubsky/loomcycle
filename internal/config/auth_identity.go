@@ -145,6 +145,15 @@ type AuthIdentityMapConfig struct {
 	// to the user "<same_subject_as>:<value>" when that user signed in
 	// through the named gate, so one person is one user across both.
 	SameSubjectAs string `yaml:"same_subject_as,omitempty"`
+	// Invitations (OIDC gates only for now, RFC IV) lets an operator invite a
+	// person to the gate by address: the first sign-in that proves the
+	// address binds the provider's own id to the invited user.
+	Invitations bool `yaml:"invitations,omitempty"`
+	// InvitationDomains are the e-mail domains the provider is trusted to
+	// verify addresses in, for invitations: exact domains, no subdomains.
+	// Required with invitations on every preset but google, whose tokens say
+	// themselves which addresses Google controls.
+	InvitationDomains []string `yaml:"invitation_domains,omitempty"`
 }
 
 // AuthIdentityGroupsConfig is identity_map.groups.
@@ -196,6 +205,28 @@ type AuthIdentityMap struct {
 	// against the named gate in checkSameSubjectAs, once every gate is
 	// resolved.
 	SameSubjectAs string
+	// Invitations: see AuthIdentityMapConfig.Invitations. Checked against
+	// the gate's kind, preset and subject claim in checkInvitations.
+	Invitations bool
+	// InvitationDomains: see AuthIdentityMapConfig.InvitationDomains.
+	// Lower-cased.
+	InvitationDomains []string
+}
+
+// LandsIn reports whether the map can land an identity in tenant.
+func (m *AuthIdentityMap) LandsIn(tenant string) bool {
+	if m == nil || tenant == "" {
+		return false
+	}
+	if m.Tenant != "" {
+		return m.Tenant == tenant
+	}
+	for _, t := range m.AllowedTenants {
+		if t == tenant {
+			return true
+		}
+	}
+	return false
 }
 
 // defaultLifecycle is the deployment floor when auth.lifecycle is absent.
@@ -337,7 +368,14 @@ func resolveIdentityMap(gate string, m *AuthIdentityMapConfig, floor AuthNewUser
 		return nil, fmt.Errorf("%s: required — it names the tenant this gate's identities land in "+
 			"(tenant: <id>, or tenant_claim + allowed_tenants)", where)
 	}
-	out := &AuthIdentityMap{Trusted: trusted, AuthoritativeForUsers: m.AuthoritativeForUsers}
+	out := &AuthIdentityMap{Trusted: trusted, AuthoritativeForUsers: m.AuthoritativeForUsers, Invitations: m.Invitations}
+	for _, d := range m.InvitationDomains {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if !domainRE.MatchString(d) {
+			return nil, fmt.Errorf("%s.invitation_domains: %q is not a domain", where, d)
+		}
+		out.InvitationDomains = append(out.InvitationDomains, d)
+	}
 	tenant, claim := strings.TrimSpace(m.Tenant), strings.TrimSpace(m.TenantClaim)
 	switch {
 	case tenant != "" && claim != "":
@@ -531,6 +569,58 @@ func checkSubjectClaim(gate, kind, preset string, m *AuthIdentityMapConfig) erro
 		return fmt.Errorf("%s.subject: %q is not %s, the provider's own id for this gate: a claim the provider may give "+
 			"to another person (an e-mail, a username) would sign that person in as this one. Key on %s, or set "+
 			"subject_claim_immutable: true if your identity provider never reassigns %s", where, claim, ids, ids, claim)
+	}
+	return nil
+}
+
+// checkIdentityKey checks what the gate keys an identity on, and the options
+// that depend on it.
+func checkIdentityKey(gate, kind, preset string, m *AuthIdentityMapConfig) error {
+	if err := checkSubjectClaim(gate, kind, preset, m); err != nil {
+		return err
+	}
+	return checkInvitations(gate, kind, preset, m)
+}
+
+// checkInvitations refuses identity_map.invitations (RFC IV) where it could
+// not mean what it says. The invitation is found by address once and the
+// provider's own id is the identity from then on, so the gate must be keyed on
+// that id, not on an address or a claim the provider may reassign.
+//
+// It must also be a provider whose word on an address means something: Entra's
+// tokens never say an address is verified, and every other provider but Google
+// may verify an address in a domain it has no authority over, so the operator
+// lists the domains it is trusted for.
+func checkInvitations(gate, kind, preset string, m *AuthIdentityMapConfig) error {
+	if m == nil {
+		return nil
+	}
+	where := "auth.gates." + gate + ".identity_map.invitations"
+	if !m.Invitations {
+		if len(m.InvitationDomains) > 0 {
+			return fmt.Errorf("auth.gates.%s.identity_map.invitation_domains: applies only with invitations: true", gate)
+		}
+		return nil
+	}
+	if kind != AuthGateKindOIDC {
+		return fmt.Errorf("%s: applies only to kind: oidc", where)
+	}
+	switch {
+	case preset == OIDCPresetEntra:
+		return fmt.Errorf("%s: does not apply to preset entra, whose tokens do not say an address is verified", where)
+	case preset == OIDCPresetGoogle && len(m.InvitationDomains) > 0:
+		return fmt.Errorf("auth.gates.%s.identity_map.invitation_domains: does not apply to preset google, "+
+			"where the token itself says which addresses Google controls", gate)
+	case preset != OIDCPresetGoogle && len(m.InvitationDomains) == 0:
+		return fmt.Errorf("%s: needs invitation_domains: the e-mail domains this provider is trusted to verify addresses in", where)
+	}
+	stable, _ := stableSubjectClaims(kind, preset)
+	if claim := strings.TrimSpace(m.Subject); claim != "" && !slices.Contains(stable, claim) {
+		return fmt.Errorf("%s: needs the gate keyed on the provider's own id (identity_map.subject: %s), not %q",
+			where, strings.Join(stable, " or "), claim)
+	}
+	if strings.TrimSpace(m.Provision) == ProvisionNever {
+		return fmt.Errorf("%s: provision: never admits only identities that are linked already; use known or auto", where)
 	}
 	return nil
 }

@@ -10251,10 +10251,12 @@ type UsageAggregate struct {
 	UnpricedCalls       int64                  `protobuf:"varint,13,opt,name=unpriced_calls,json=unpricedCalls,proto3" json:"unpriced_calls,omitempty"`
 	// What the calls were for (chat, gateway, consolidation, rerank, decision,
 	// compaction, recap, unit_generation, image_description, embedding, ocr,
-	// stt, tts). Set only when grouped by purpose.
+	// stt, tts, image_generation, sound_generation, music_generation). Set only
+	// when grouped by purpose.
 	Purpose string `protobuf:"bytes,14,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	// Summed seconds of audio the group's speech calls transcribed (stt) or
-	// produced (tts), the unit a per-minute price is computed from; 0 when it has none.
+	// produced (tts), and of sounds and music made, the unit a per-minute price is
+	// computed from; 0 when it has none.
 	AudioSeconds float64 `protobuf:"fixed64,15,opt,name=audio_seconds,json=audioSeconds,proto3" json:"audio_seconds,omitempty"`
 	// The model tier the calls were resolved through ("pinned" for a named
 	// model), the run's user tier, the agent, and foreground | background.
@@ -10276,8 +10278,10 @@ type UsageAggregate struct {
 	FunctionKey string `protobuf:"bytes,23,opt,name=function_key,json=functionKey,proto3" json:"function_key,omitempty"`
 	// The long-TTL part of cache_creation_tokens (RFC IL).
 	CacheWriteLongTokens int64 `protobuf:"varint,24,opt,name=cache_write_long_tokens,json=cacheWriteLongTokens,proto3" json:"cache_write_long_tokens,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Pictures, sounds and pieces of music generation calls made (RFC IT).
+	Pieces        int64 `protobuf:"varint,25,opt,name=pieces,proto3" json:"pieces,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UsageAggregate) Reset() {
@@ -10474,6 +10478,13 @@ func (x *UsageAggregate) GetFunctionKey() string {
 func (x *UsageAggregate) GetCacheWriteLongTokens() int64 {
 	if x != nil {
 		return x.CacheWriteLongTokens
+	}
+	return 0
+}
+
+func (x *UsageAggregate) GetPieces() int64 {
+	if x != nil {
+		return x.Pieces
 	}
 	return 0
 }
@@ -24231,7 +24242,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\afilters\x18\b \x03(\v2\x19.loomcycle.v1.UsageFilterR\afilters\"C\n" +
 	"\vUsageFilter\x12\x1c\n" +
 	"\tdimension\x18\x01 \x01(\tR\tdimension\x12\x16\n" +
-	"\x06values\x18\x02 \x03(\tR\x06values\"\x88\x06\n" +
+	"\x06values\x18\x02 \x03(\tR\x06values\"\xa0\x06\n" +
 	"\x0eUsageAggregate\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1a\n" +
@@ -24259,7 +24270,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\vinput_chars\x18\x16 \x01(\x03R\n" +
 	"inputChars\x12!\n" +
 	"\ffunction_key\x18\x17 \x01(\tR\vfunctionKey\x125\n" +
-	"\x17cache_write_long_tokens\x18\x18 \x01(\x03R\x14cacheWriteLongTokens\"\x9d\x01\n" +
+	"\x17cache_write_long_tokens\x18\x18 \x01(\x03R\x14cacheWriteLongTokens\x12\x16\n" +
+	"\x06pieces\x18\x19 \x01(\x03R\x06pieces\"\x9d\x01\n" +
 	"\x13UsageReportResponse\x12\x19\n" +
 	"\bgroup_by\x18\x01 \x03(\tR\agroupBy\x120\n" +
 	"\x04rows\x18\x02 \x03(\v2\x1c.loomcycle.v1.UsageAggregateR\x04rows\x12!\n" +

@@ -469,3 +469,43 @@ describe("guests (RFC IP)", () => {
     expect(fetchMock.mock.calls[0]![0]).toBe("http://test-loomcycle:8787/v1/_me/tenants");
   });
 });
+
+describe("gate invitations (RFC IV)", () => {
+  const invitation = {
+    id: "giv_1",
+    tenant_id: "customers",
+    gate: "google",
+    email: "ann@example.com",
+    subject: "inv-1",
+    note: "",
+    created_at: "2026-12-23T00:00:00Z",
+    created_by: "root",
+    expires_at: "2026-12-30T00:00:00Z",
+    live: true,
+  };
+
+  it("creates, lists and ends on the invitation routes of the named tenant", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse(invitation),
+      jsonResponse({ invitations: [invitation] }),
+      jsonResponse({ invitations: [] }),
+      noContentResponse(),
+    ]);
+    const body = { gate: "google", email: "ann@example.com", create: { groups: ["customers"] } };
+    const made = await client.createGateInvitation(body, { tenant: "customers" });
+    const { invitations } = await client.listGateInvitations({ tenant: "customers", all: true });
+    await client.listGateInvitations();
+    await client.endGateInvitation("giv/1", { tenant: "customers" });
+
+    expect(made.subject).toBe("inv-1");
+    expect(invitations[0]!.live).toBe(true);
+    const base = "http://test-loomcycle:8787/v1/_users/invitations";
+    expect(fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", url])).toEqual([
+      ["POST", `${base}?tenant=customers`],
+      ["GET", `${base}?all=1&tenant=customers`],
+      ["GET", base],
+      ["DELETE", `${base}/giv%2F1?tenant=customers`],
+    ]);
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual(body);
+  });
+});

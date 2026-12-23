@@ -38,6 +38,9 @@
  *     admitGuest(body, opts?): Promise<Guest>
  *     updateGuest(subject, body, opts?): Promise<Guest>
  *     removeGuest(subject, opts?): Promise<void>
+ *     listGateInvitations(opts?): Promise<GateInvitationsResponse> // people invited to an OIDC gate by address (RFC IV)
+ *     createGateInvitation(body, opts?): Promise<GateInvitation>
+ *     endGateInvitation(id, opts?): Promise<void>
  *     listMyTenants(opts?): Promise<MyTenantsResponse>           // an app's tenant picker
  *
  *     // Sign-in gates + the password gate's management API (RFC FA)
@@ -427,6 +430,11 @@ export type {
   GuestsResponse,
   AdmitGuestBody,
   UpdateGuestBody,
+  // RFC IV: gate invitations
+  GateInvitation,
+  GateInvitationsResponse,
+  CreateGateInvitationBody,
+  CreateGateInvitationUser,
   MyTenant,
   MyTenantsResponse,
   MintedUserToken,

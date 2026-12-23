@@ -47,10 +47,10 @@ const GoogleIssuer = "https://accounts.google.com"
 const EntraAuthority = "https://login.microsoftonline.com"
 
 var (
-	oidcScopeRE    = regexp.MustCompile(`^[\x21\x23-\x5B\x5D-\x7E]{1,128}$`)
-	entraTIDRE     = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	cognitoIssRE   = regexp.MustCompile(`^https://cognito-idp\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9-]+_[A-Za-z0-9]+$`)
-	googleDomainRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+	oidcScopeRE  = regexp.MustCompile(`^[\x21\x23-\x5B\x5D-\x7E]{1,128}$`)
+	entraTIDRE   = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	cognitoIssRE = regexp.MustCompile(`^https://cognito-idp\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9-]+_[A-Za-z0-9]+$`)
+	domainRE     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
 )
 
 // AuthOIDCGate is a validated OIDC gate.
@@ -213,7 +213,7 @@ func resolveOIDCGate(c *Config, name string, g AuthGateConfig) (*AuthOIDCGate, e
 		}
 		for _, d := range g.AllowedDomains {
 			d = strings.ToLower(strings.TrimSpace(d))
-			if !googleDomainRE.MatchString(d) {
+			if !domainRE.MatchString(d) {
 				return nil, fmt.Errorf("%s.allowed_domains: %q is not a domain", where, d)
 			}
 			o.AllowedDomains = append(o.AllowedDomains, d)

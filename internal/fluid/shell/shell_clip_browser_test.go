@@ -356,6 +356,27 @@ const clipPlayerJS = `
   check(await until(() => names("a").filter((n) => n === "over").length === 2), "a clip played again ends again");
   await sleep(500);
   check(names("a").filter((n) => n === "moved").length === seeks, "playing again is not a seek");
+  // The browser goes back to the start by itself as well, and may be done with
+  // that before the page's own seek: two ends of a seek.
+  let twice = 0;
+  a.addEventListener("seeked", () => { twice++; a.dispatchEvent(new Event("seeked")); }, { once: true });
+  await a.play();
+  check(await until(() => names("a").filter((n) => n === "over").length === 3) && twice === 1, "it plays a third time, over a second seek");
+  await sleep(500);
+  check(names("a").filter((n) => n === "moved").length === seeks, "the browser's own way back to the start is not a seek");
+  // Taken to its end while it stands there, it starts over the same way.
+  const count = (id, name) => names(id).filter((n) => n === name).length;
+  a.currentTime = a.duration;
+  check(await until(() => count("a", "moved") === seeks + 1), "a drag to the end is the person's");
+  await a.play();
+  check(await until(() => count("a", "over") === 4), "it plays from the end again");
+  await sleep(500);
+  check(count("a", "moved") === seeks + 1, "playing from the end is not a seek");
+  a.play().catch(() => {}); a.pause();
+  await sleep(800);
+  check(count("a", "moved") === seeks + 1 && a.currentTime < 0.3, "nor is a play taken back at once");
+  a.currentTime = 0.1;
+  check(await until(() => count("a", "moved") === seeks + 2), "a seek near the start of a paused clip is the person's");
 
   // The second source is picked when the first cannot load.
   await v("two").play();
@@ -370,6 +391,11 @@ const clipPlayerJS = `
   check(first >= 0.29 && s.paused && s.currentTime >= 0.6 && s.currentTime < 1, "it played from 0.3 to 0.6, got " + first + ".." + s.currentTime);
   await sleep(400);
   check(!names("span").includes("span-moved"), "the page's own seek to the start is not the person's");
+  s.currentTime = s.duration;
+  check(await until(() => names("span").includes("span-moved")), "a drag past the part's end is told");
+  first = -1;
+  await s.play();
+  check(await until(() => first >= 0) && first >= 0.29, "from the end of the file the part starts at its own start, got " + first);
 
   // A viewer's player works, and tells the agent nothing.
   await draw(next, { role: "viewer" });

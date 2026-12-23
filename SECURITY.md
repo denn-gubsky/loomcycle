@@ -78,7 +78,7 @@ The rest of the threat model is one page per area in [`docs/security/`](docs/sec
 | <a id="the-audit-trail"></a><a id="subject-erasure"></a><a id="recoverable-deletes"></a>[Audit trail, erasure and deletes](docs/security/audit-and-erasure.md) | What is recorded, what an erasure removes, and what can be restored. |
 | <a id="credentials-the-crypto-tool-and-kms"></a>[Credentials, the Crypto tool and KMS](docs/security/credentials.md) | How stored secrets are kept and used. |
 | <a id="documents-and-the-knowledge-base"></a>[Documents and the knowledge base](docs/security/documents.md) | Untrusted files, provenance and document access. |
-| <a id="workspace-workers"></a><a id="workspace-programs-calling-loomcycle"></a><a id="transcription-speech-and-helper-programs"></a>[Workspaces and helper programs](docs/security/workspaces.md) | Workers, workspace programs, transcription and speech helpers. |
+| <a id="workspace-workers"></a><a id="workspace-programs-calling-loomcycle"></a><a id="transcription-speech-and-helper-programs"></a>[Workspaces and helper programs](docs/security/workspaces.md) | Workers, workspace programs, transcription and speech helpers, generated media. |
 | <a id="fluidui-surfaces"></a>[FluidUI surfaces](docs/security/fluidui.md) | Surfaces, shared surfaces, custom components, and what is not defended. |
 | <a id="the-chat-bridges"></a><a id="the-loomcyclecloud-deployment"></a><a id="the-web-ui-bundle-and-response-headers"></a>[Chat bridges, the hosted service and the Web UI](docs/security/bridges-and-web.md) | The bridges, loomcycle.cloud, the UI bundle and response headers. |
 | <a id="supply-chain-and-releases"></a>[Supply chain and releases](docs/security/supply-chain.md) | How releases are built, signed and checked. |

@@ -281,6 +281,7 @@ const (
 	markTOTPSeal     = "dp0mark-totp-sealed"
 	markRecovery     = "dp0mark-recovery-code-hash"
 	markInviteCode   = "dp0mark-invite-code-hash"
+	markGateInvite   = "dp0mark-invited@example.com"
 	markResetCode    = "dp0mark-reset-code-hash"
 	markThrottleKey  = "dp0mark-throttle-key"
 	markACLList      = "dp0mark-acl-list"
@@ -414,6 +415,8 @@ func plantNeverSnapshotRows(t *testing.T, s store.Store) []plantedRow {
 	must("user_recovery_codes", s.UserRecoveryCodesReplace(ctx, "acme", markUser, []string{markRecovery}, now))
 	must("auth_invites", s.AuthInviteCreate(ctx, store.AuthInviteRow{InviteID: "inv_dp0mark", CodeHash: markInviteCode, Gate: "password",
 		TenantID: "acme", AccessMode: "isolated", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}))
+	must("gate_invitations", s.GateInvitationCreate(ctx, store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: "giv_dp0mark",
+		TenantID: "acme", Gate: "google", Issuer: "https://idp", EmailNorm: markGateInvite, Subject: markUser, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}))
 	must("auth_resets", s.AuthResetCreate(ctx, store.AuthResetRow{ResetID: "rst_dp0mark", CodeHash: markResetCode, Gate: "password",
 		TenantID: "acme", Subject: markUser, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}))
 	_, _, err = s.AuthThrottleRecordFailure(ctx, markThrottleKey, now, time.Hour, func(int) time.Duration { return 0 })
@@ -459,6 +462,7 @@ func plantNeverSnapshotRows(t *testing.T, s store.Store) []plantedRow {
 		{table: "user_totp", absent: []string{markTOTPSeal}},
 		{table: "user_recovery_codes", absent: []string{markRecovery}},
 		{table: "auth_invites", absent: []string{markInviteCode, "inv_dp0mark"}},
+		{table: "gate_invitations", absent: []string{markGateInvite, "giv_dp0mark"}},
 		{table: "auth_resets", absent: []string{markResetCode, "rst_dp0mark"}},
 		{table: "auth_throttle", absent: []string{markThrottleKey}},
 		{table: "acl_defs", present: []string{markACLList, `"resources":["tool:Bash"]`}},

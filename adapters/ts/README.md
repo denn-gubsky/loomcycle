@@ -739,6 +739,8 @@ The tenant is your own. `opts.tenant` names another for an admin token, and for 
 | `createUser(body, opts?)` / `updateUser(subject, body, opts?)` / `deleteUser(subject, opts?)` | `POST /v1/_users` / `PATCH` / `DELETE /v1/_users/{subject}` | `UserRecord` / `UserRecord` / void |
 | `listGuests(opts?)` / `admitGuest(body, opts?)` | `GET` / `POST /v1/_users/guests` | `GuestsResponse` / `Guest`: a user of another tenant admitted to work in this one (RFC IP); 404 while the deployment has guests off |
 | `updateGuest(subject, body, opts?)` / `removeGuest(subject, opts?)` | `PATCH` / `DELETE /v1/_users/guests/{subject}` | `Guest` / void |
+| `listGateInvitations(opts?)` / `createGateInvitation(body, opts?)` | `GET` / `POST /v1/_users/invitations` | `GateInvitationsResponse` / `GateInvitation`: a person invited to an OIDC gate by address, bound to their provider account at the first sign-in (RFC IV); the gate sets `identity_map.invitations: true` |
+| `endGateInvitation(id, opts?)` | `DELETE /v1/_users/invitations/{id}` | void |
 | `listMyTenants(opts?)` | `GET /v1/_me/tenants` | `MyTenantsResponse`: the caller's home tenant, then those they are a guest of; enter one with `tenant` on the authorize request |
 | `approveUser(subject, opts?)` | `POST /v1/_users/{subject}/approve` | `UserRecord`, now `active`; 409 `not_pending` otherwise |
 | `listUserIdentities(subject, opts?)` | `GET /v1/_users/{subject}/identities` | `UserIdentitiesResponse` — the identity-provider accounts a user signs in with; a user reads its own |

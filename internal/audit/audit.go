@@ -297,6 +297,10 @@ type Event struct {
 	// id. Never a code, a link, a password or a TOTP secret. The user travels
 	// in TargetTenant / TargetSubject, the caller in the Actor fields.
 	AuthRecordID string `json:"auth_record_id,omitempty"`
+	// AuthEmailSHA256 is the hex SHA-256 of the address a gate invitation is
+	// for (RFC IV), in its lower-cased form: enough to find the records of an
+	// address one knows, and not the address.
+	AuthEmailSHA256 string `json:"auth_email_sha256,omitempty"`
 	// AuthRecovery marks an auth:manage action on a user above the
 	// provisioning floor that the gate's manager_may_recover_owners allowed
 	// (a reset, or attaching a first password); AuthTargetAccessMode is that
@@ -578,14 +582,17 @@ func changeKinds() map[string]ChangeKind {
 		"auth_login_renamed": ChangeGrants,
 		// RFC HT D9: a manager group's membership. A removal is a grant too,
 		// as every membership change is below.
-		"auth_manage_group_added":    ChangeGrants,
-		"auth_manage_group_removed":  ChangeGrants,
-		"user_updated":               ChangeGrants, // re-enable, access mode, display name
-		"user_disabled":              ChangeReduces,
-		"user_deleted":               ChangeReduces,
-		"guest_admitted":             ChangeGrants,
-		"guest_changed":              ChangeGrants, // groups and expiry either way
-		"guest_removed":              ChangeReduces,
+		"auth_manage_group_added":   ChangeGrants,
+		"auth_manage_group_removed": ChangeGrants,
+		"user_updated":              ChangeGrants, // re-enable, access mode, display name
+		"user_disabled":             ChangeReduces,
+		"user_deleted":              ChangeReduces,
+		"guest_admitted":            ChangeGrants,
+		"guest_changed":             ChangeGrants, // groups and expiry either way
+		"guest_removed":             ChangeReduces,
+		// RFC IV: both are refused unrecorded, the end too.
+		"auth_invite_created":        ChangeGrants,
+		"auth_invite_ended":          ChangeGrants,
 		"auth_scim_user_created":     ChangeGrants,
 		"auth_scim_user_reactivated": ChangeGrants,
 		"auth_scim_user_updated":     ChangeGrants,
