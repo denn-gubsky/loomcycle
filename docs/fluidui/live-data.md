@@ -55,6 +55,21 @@ The other two live-data types. Like `stat`, `gauge` and `clock` they are drawn b
  "window": 96}
 ```
 
+**A table's rows from a query** (RFC IR). A `table` may name a read-only SQL Memory query, so its rows never pass through the model:
+
+```json
+{"id": "orders", "type": "table", "max_rows": 20,
+ "columns": [{"key": "id", "label": "No."}, {"key": "total", "align": "end"}],
+ "src": {"sql": {"scope": "user", "query": "SELECT id, total FROM orders ORDER BY id DESC"}},
+ "from": {"rows": "/shop/orders"}}
+```
+
+- **When it runs.** Once, when the tree that sends it arrives, as your run's own `Memory op=sql_query`: it needs the `Memory` tool and the scope in `sql_scopes`, and the tool's hooks see it. The core writes when it ran into `src.read_at`. A later write that keeps the source keeps the rows; send `src` again without `read_at` to run it again. A write that replaces the data (`open`, `render` with `data`) runs it again too.
+- **Where the rows go.** To the data model at `from.rows` (required), as objects keyed by column name, at most `max_rows` (default 50). They count in `max_data_bytes`. Order them in the query, since the rows past the limit are never read into the page. The answer's `rows` says per table how many came and whether there were `more`.
+- **What the page gets.** Every column the query returns, shown or not, like any other value of the data model. Select only what people may see.
+- **Values.** 64-bit integers (`BIGINT`) and `NUMERIC` come as text, dates and times as ISO 8601, bytes as base64.
+- **Limits.** One command runs at most 8 queries, each at most 8 KiB, and two queries may not write to one place. A reaction's `then` takes no query.
+
 **`chart`.**
 
 - **`kind`**: `line` (the default), `area`, `bar` or `sparkline` (a bare line, no axes or legend).

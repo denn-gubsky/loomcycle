@@ -93,9 +93,13 @@ func (s *Surface) givenSnapshotSource(ctx context.Context, in surfaceInput) (sna
 	if refusal, ok := s.pin(ctx, tools.RunIdentity(ctx).TenantID, fluid.Tree{}, tree); !ok {
 		return snapshotSource{}, refusal, false
 	}
+	rows, refusal, ok := s.readRows(ctx, fluid.Tree{}, tree, true)
+	if !ok {
+		return snapshotSource{}, refusal, false
+	}
 	src := snapshotSource{tree: tree, given: true}
-	if len(in.Data) > 0 {
-		d, refusal, ok := s.newData(in.Data, 0)
+	if len(in.Data) > 0 || len(rows.ops) > 0 {
+		d, refusal, ok := s.nextData(fluid.Data{}, in.Data, rows)
 		if !ok {
 			return snapshotSource{}, refusal, false
 		}
