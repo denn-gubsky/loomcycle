@@ -312,6 +312,10 @@ var layers = []layer{
 			"internal/lanegate",
 			"internal/lookup",
 			"internal/loop",
+			// A tenant's model configuration (RFC IU): the stored layers
+			// merged over the operator's config, which the run paths resolve
+			// against.
+			"internal/modelconfig",
 			"internal/providerbuild",
 			"internal/runner",
 			"internal/scheduler",
