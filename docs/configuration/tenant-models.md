@@ -147,3 +147,5 @@ await client.update_model_config(patch, base_revision=now["revision"])
 ```
 
 With several replicas, a change is announced to the others at once, and each re-reads the store every minute in case it missed one. Snapshots carry the stored layers and policies.
+
+**Restoring a snapshot.** A layer or policy the server already has is kept. A tenant's document that this version cannot read (one written by a newer version, say) is restored with a warning, and **that tenant's runs are refused** until the document is removed or replaced: they never go to the operator's models instead. An admin removes a layer with `DELETE /v1/_model_config` and a policy with `PUT /v1/_model_config/policy`. A document that can be read but names a provider this server lacks refuses only the runs that need it. The deployment's own layer is skipped, with a warning, when it cannot be read.
