@@ -15,8 +15,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
-	"github.com/denn-gubsky/loomcycle/internal/limits"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
 )
 
 // Every field reaches the connector, and its whole answer comes back.
@@ -65,7 +65,7 @@ func TestModelConfig_ARefusalKeepsItsReason(t *testing.T) {
 		{connector.WithMessage(connector.ErrModelConfigNoStore, "why"), codes.FailedPrecondition, "no_store"},
 		{connector.WithMessage(connector.ErrModelConfigAuditUnavailable, "why"), codes.Unavailable, "audit_unavailable"},
 		{fmt.Errorf("%w: store down", modelconfig.ErrUnavailable), codes.Unavailable, "model_config_unavailable"},
-		{&connector.TokenLimitError{Info: limits.Info{}}, codes.ResourceExhausted, "token_limit_exceeded"},
+		{&connector.TokenLimitError{Info: providers.LimitInfo{}}, codes.ResourceExhausted, "token_limit_exceeded"},
 		{errors.New("pq: password authentication failed"), codes.Internal, ""},
 	} {
 		mc.modelConfigErr = tc.err
