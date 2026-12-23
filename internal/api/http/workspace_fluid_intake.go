@@ -346,6 +346,9 @@ func snapshotOf(stored string, closed, away bool, role string) (fluidSnapshot, e
 	if err != nil {
 		return fluidSnapshot{}, err
 	}
+	if err := fluid.HideSources(t); err != nil {
+		return fluidSnapshot{}, err
+	}
 	// Normalised again on the way out: a tree stored before the core
 	// normalised hints may hold one the page does not read.
 	return fluidSnapshot{Fluid: fluid.Version, Rev: t.Rev, Tree: t.Root, Closed: closed, Away: away && !closed, Role: role, Transition: fluid.NormalizeTransition(t.Transition)}, nil

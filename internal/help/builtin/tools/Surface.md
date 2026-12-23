@@ -106,8 +106,8 @@ Show a document's text without reading it yourself: give a `text` or
 `markdown` node `"src": {"document": {"scope": "user", "chunk_id": "…"}}`.
 The core reads the chunk's own body (not its children's) with your run's
 authority and keeps it as the node's text; everybody who sees the node sees
-it. Send `src` again without `revision` to show a newer text, or
-`"src": null` with `text` to write your own.
+it. Send `src` again without `revision` to show a newer text, or only
+`text` to write your own.
 
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).
