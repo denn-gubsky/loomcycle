@@ -43,7 +43,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/errclassify"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/limits"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
@@ -595,7 +595,7 @@ type Server struct {
 	fluidTrees  fluidTreeWriter
 	fluidLimits fluid.Limits
 	// fluidEffects carries one-off effects to surfaces' open pages.
-	fluidEffects *effects.Hub
+	fluidEffects *fluideffects.Hub
 	// fluidTiles serves the tiles of surfaces' maps (RFC HR §6); nil while
 	// workspace.surface.map_tiles is unset.
 	fluidTiles *fluidTiles

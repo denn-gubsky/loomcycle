@@ -23,7 +23,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 )
@@ -45,7 +45,7 @@ func fluidViewerOf(ctx context.Context, x *exposureHandler, e store.WorkspaceExp
 // fluidPlayFor is what of play the page of p on e is to play, given the
 // surface's tree: none when the play is not for them or when it is their own
 // gesture, else the effects on nodes they see.
-func fluidPlayFor(ctx context.Context, x *exposureHandler, e store.WorkspaceExposure, p auth.Principal, t fluid.Tree, play effects.Play) []fluid.Effect {
+func fluidPlayFor(ctx context.Context, x *exposureHandler, e store.WorkspaceExposure, p auth.Principal, t fluid.Tree, play fluideffects.Play) []fluid.Effect {
 	if play.NotSubject != "" && play.NotSubject == p.Subject {
 		return nil
 	}

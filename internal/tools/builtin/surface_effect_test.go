@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 )
 
-type sentEffects struct{ plays []effects.Play }
+type sentEffects struct{ plays []fluideffects.Play }
 
-func (s *sentEffects) Send(_ context.Context, _ fluid.Tree, p effects.Play) int {
+func (s *sentEffects) Send(_ context.Context, _ fluid.Tree, p fluideffects.Play) int {
 	s.plays = append(s.plays, p)
 	return 2
 }

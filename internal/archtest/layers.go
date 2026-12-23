@@ -301,6 +301,9 @@ var layers = []layer{
 			// from the store and writes the surface's data back; the Surface
 			// tool declares feeds through it.
 			"internal/fluidfeed",
+			// The effects a run or a member sends to a surface's open pages
+			// (RFC IR §11), over the coordinator to the other replicas.
+			"internal/fluideffects",
 			"internal/help",
 			// What an on_complete hook hands on of a finished run (RFC HR
 			// P2): reads the run from the store, shared by the scheduler and
@@ -463,6 +466,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/tools/builtin", "internal/connector"},
 	{"internal/tools/builtin", "internal/errclassify"},
 	{"internal/tools/builtin", "internal/fluidfeed"},
+	{"internal/tools/builtin", "internal/fluideffects"},
 	{"internal/tools/builtin", "internal/help"},
 	{"internal/tools/builtin", "internal/lanegate"},
 	{"internal/tools/builtin", "internal/lookup"},

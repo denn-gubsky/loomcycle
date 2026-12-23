@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -34,7 +34,7 @@ func (s *Surface) effect(ctx context.Context, row store.WorkspaceRow, exp store.
 	}
 	delivered := 0
 	if s.Effects != nil {
-		delivered = s.Effects.Send(ctx, cur, effects.Play{Exposure: exp.ID, Effects: list, To: in.To})
+		delivered = s.Effects.Send(ctx, cur, fluideffects.Play{Exposure: exp.ID, Effects: list, To: in.To})
 	}
 	b, _ := json.Marshal(map[string]any{"workspace": row.Name, "delivered": delivered})
 	return tools.Result{Text: string(b)}

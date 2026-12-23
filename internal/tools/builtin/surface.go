@@ -13,7 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/fence"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -87,7 +87,7 @@ type Surface struct {
 // SurfaceEffects plays effects on a surface's open pages and says how many
 // took them.
 type SurfaceEffects interface {
-	Send(ctx context.Context, t fluid.Tree, p effects.Play) int
+	Send(ctx context.Context, t fluid.Tree, p fluideffects.Play) int
 }
 
 // SurfaceStore is what the Surface tool reads and writes in the store.
