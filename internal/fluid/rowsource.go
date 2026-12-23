@@ -52,8 +52,14 @@ func checkRowSources(root *Node) error {
 	if err != nil {
 		return err
 	}
-	drawn := map[*Node]bool{}
-	walk(root, nil, func(n, _ *Node) bool { drawn[n] = true; return true })
+	drawn, queried := map[*Node]bool{}, map[string]bool{}
+	walk(root, nil, func(n, _ *Node) bool {
+		drawn[n] = true
+		if _, ok := parseRowSource(n.Props["src"]); ok && n.Type == TypeTable {
+			queried[n.ID] = true
+		}
+		return true
+	})
 	refuse := func(id string, raw json.RawMessage) {
 		if _, ok := parseRowSource(raw); ok && err == nil {
 			err = invalidf("node %q: a reaction's then takes no query; draw the table with the tree, or read the rows with from.rows", id)
@@ -63,7 +69,12 @@ func checkRowSources(root *Node) error {
 		if n.Type == TypeTable && !drawn[n] {
 			refuse(n.ID, n.Props["src"])
 		}
-	}, func(op PatchOp) { refuse(op.ID, op.Props["src"]) })
+	}, func(op PatchOp) {
+		refuse(op.ID, op.Props["src"])
+		if _, moves := op.Props["from"]; moves && queried[op.ID] && err == nil {
+			err = invalidf("node %q: a reaction's then may not change the from of a table a query fills: its rows would stay where they are", op.ID)
+		}
+	})
 	return err
 }
 
@@ -108,19 +119,22 @@ type RowSite struct {
 	n    *Node
 }
 
-// SetReadAt writes when the query ran into the table's source.
-func (s RowSite) SetReadAt(at time.Time) error {
+// SetReadAt writes when the query ran into the table's source, which it
+// returns as it now is.
+func (s RowSite) SetReadAt(at time.Time) (RowSource, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(s.n.Props["src"], &fields); err != nil {
-		return err
+		return RowSource{}, err
 	}
-	fields[rowsReadKey], _ = json.Marshal(at.UTC().Format(time.RFC3339Nano))
+	src := s.Source
+	src.ReadAt = at.UTC().Format(time.RFC3339Nano)
+	fields[rowsReadKey], _ = json.Marshal(src.ReadAt)
 	raw, err := json.Marshal(fields)
 	if err != nil {
-		return err
+		return RowSource{}, err
 	}
 	s.n.Props["src"] = raw
-	return nil
+	return src, nil
 }
 
 // RowSites lists the drawn tables of t that take their rows from a query, in

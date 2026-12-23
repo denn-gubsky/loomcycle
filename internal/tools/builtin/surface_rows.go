@@ -20,32 +20,55 @@ const maxQueriesPerCommand = 8
 // model.
 type storeRows struct {
 	ops []fluid.DataOp
+	// from is the source each op's rows were read from, with its read_at.
+	from []fluid.RowSource
 	// read says per table, for the agent, how many rows it got and whether
 	// the query had more.
 	read map[string]any
 }
 
 // readRows runs the queries the tables of next, the tree a command makes from
-// cur, take their rows from (RFC IR §4.10). One cur already holds, with the
-// time the core wrote, is not run again, unless the command replaces the data
-// the rows are in (replaced).
-func (s *Surface) readRows(ctx context.Context, cur, next fluid.Tree, replaced bool) (rows storeRows, refusal tools.Result, ok bool) {
-	type held struct {
+// cur, take their rows from (RFC IR §4.10). Rows cur already shows at that
+// place are kept: the source has the time the core wrote, data, what the
+// command leaves of the data model, still holds them, and the table asks for
+// no more of them than before. Tables that share a place are read together.
+func (s *Surface) readRows(ctx context.Context, cur, next fluid.Tree, data fluid.Data) (rows storeRows, refusal tools.Result, ok bool) {
+	type place struct {
 		src  fluid.RowSource
 		path string
 	}
-	shown := map[held]bool{}
+	most := map[place]int{} // the rows read for each place cur shows
 	for _, site := range fluid.RowSites(cur) {
-		shown[held{site.Source, site.Path}] = site.Source.ReadAt != "" && !replaced
+		if site.Source.ReadAt != "" && data.Holds(site.Path) {
+			at := place{site.Source, site.Path}
+			most[at] = max(most[at], site.Max)
+		}
+	}
+	sites := fluid.RowSites(next)
+	want := map[string]int{} // rows to write per path to read
+	for _, site := range sites {
+		if had, ok := most[place{site.Source, site.Path}]; !ok || site.Max > had {
+			want[site.Path] = 0
+		}
+	}
+	if len(want) == 0 {
+		return rows, tools.Result{}, true
+	}
+	for _, site := range sites {
+		if n, ok := want[site.Path]; ok {
+			want[site.Path] = max(n, site.Max)
+		}
 	}
 	type answer struct {
 		res *sqlmem.QueryResult
 		at  time.Time
 	}
 	answers := map[fluid.RowSource]answer{}
-	most := map[string]int{} // rows written per path: two tables may share one
-	for _, site := range fluid.RowSites(next) {
-		if shown[held{site.Source, site.Path}] {
+	written := map[string]bool{}
+	rows.read = map[string]any{}
+	for _, site := range sites {
+		most, stale := want[site.Path]
+		if !stale {
 			continue
 		}
 		src := site.Source
@@ -56,35 +79,65 @@ func (s *Surface) readRows(ctx context.Context, cur, next fluid.Tree, replaced b
 				return rows, workspaceRefusal("rows_too_many", fmt.Sprintf("one command runs at most %d queries; send the rest in a later patch", maxQueriesPerCommand)), false
 			}
 			if a.res, refusal, ok = s.query(ctx, src); !ok {
+				refusal.Text = fmt.Sprintf("node %q: %s", site.Node, refusal.Text)
 				return rows, refusal, false
 			}
 			a.at = time.Now()
 			answers[src] = a
 		}
-		n := min(len(a.res.Rows), site.Max)
-		if err := site.SetReadAt(a.at); err != nil {
+		read, err := site.SetReadAt(a.at)
+		if err != nil {
 			return rows, workspaceRefusal("invalid_tree", err.Error()), false
 		}
-		if rows.read == nil {
-			rows.read = map[string]any{}
-		}
+		n := min(len(a.res.Rows), site.Max)
 		rows.read[site.Node] = map[string]any{"count": n, "more": a.res.Truncated || len(a.res.Rows) > n}
-		if had, wrote := most[site.Path]; wrote && had >= n {
+		if written[site.Path] {
 			continue
 		}
-		most[site.Path] = n
-		value, err := rowObjects(a.res, n)
+		written[site.Path] = true
+		value, err := rowObjects(a.res, min(len(a.res.Rows), most))
+		op := fluid.DataOp{Op: "set", Path: site.Path, Value: value}
+		if err == nil {
+			// Alone in an empty model, so a value the data does not take is
+			// refused with its table's name.
+			_, err = fluid.ApplyDataOps(fluid.Data{}, []fluid.DataOp{op}, s.dataOptions(nil))
+		}
 		if err != nil {
 			return rows, workspaceRefusal("rows_unreadable", fmt.Sprintf("node %q: %s", site.Node, err.Error())), false
 		}
-		rows.ops = append(rows.ops, fluid.DataOp{Op: "set", Path: site.Path, Value: value})
+		rows.ops, rows.from = append(rows.ops, op), append(rows.from, read)
 	}
-	if len(rows.ops) > 0 {
-		if err := fluid.Validate(next.Root, s.limits()); err != nil {
-			return rows, workspaceRefusal("invalid_tree", err.Error()), false
-		}
+	if err := fluid.Validate(next.Root, s.limits()); err != nil {
+		return rows, workspaceRefusal("invalid_tree", err.Error()), false
 	}
 	return rows, tools.Result{}, true
+}
+
+// currentRows is r without the rows whose table the surface no longer shows as
+// they were read: another command changed it between this one's tree and its
+// data, and that one's rows are the ones to keep.
+func (s *Surface) currentRows(ctx context.Context, row store.WorkspaceRow, id string, r storeRows) (storeRows, tools.Result, bool) {
+	if len(r.ops) == 0 {
+		return r, tools.Result{}, true
+	}
+	exp, live, err := s.liveSurface(ctx, row)
+	if err != nil {
+		return r, workspaceError(err, row.Name), false
+	}
+	if !live || exp.ID != id || exp.FluidTree == nil {
+		return r, workspaceRefusal("not_found", fmt.Sprintf("workspace %q no longer shows the surface this write was made for", row.Name)), false
+	}
+	tree, err := fluid.ParseTree([]byte(*exp.FluidTree))
+	if err != nil {
+		return r, workspaceRefusal("internal", "the surface's stored tree is unreadable: "+err.Error()), false
+	}
+	out := storeRows{read: r.read}
+	for i, op := range r.ops {
+		if slices.ContainsFunc(fluid.RowSites(tree), func(site fluid.RowSite) bool { return site.Path == op.Path && site.Source == r.from[i] }) {
+			out.ops, out.from = append(out.ops, op), append(out.from, r.from[i])
+		}
+	}
+	return out, tools.Result{}, true
 }
 
 // query runs one read-only query as the Memory tool's sql_query runs it for
@@ -121,12 +174,10 @@ func (s *Surface) query(ctx context.Context, src fluid.RowSource) (*sqlmem.Query
 // objects keyed by the columns' names, their values as the SQL routes send
 // them (SQLValueForWire).
 func rowObjects(res *sqlmem.QueryResult, n int) (json.RawMessage, error) {
-	seen := map[string]bool{}
-	for _, c := range res.Columns {
-		if seen[c] {
-			return nil, fmt.Errorf("the query returns two columns named %q; name them apart with AS", c)
+	for i, c := range res.Columns {
+		if slices.ContainsFunc(res.Columns[:i], func(other string) bool { return fluid.SameKey(other, c) }) {
+			return nil, fmt.Errorf("the query returns two columns named %q (case does not count); name them apart with AS", c)
 		}
-		seen[c] = true
 	}
 	out := make([]map[string]any, n)
 	for i := range out {

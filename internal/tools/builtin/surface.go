@@ -463,7 +463,7 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		if refusal, ok := s.pin(ctx, row.TenantID, fluid.Tree{}, next); !ok {
 			return refusal
 		}
-		if rows, refusal, ok = s.readRows(ctx, fluid.Tree{}, next, true); !ok {
+		if rows, refusal, ok = s.readRows(ctx, fluid.Tree{}, next, fluid.Data{}); !ok {
 			return refusal
 		}
 		first = next
@@ -712,7 +712,13 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	if refusal, ok := s.pin(ctx, row.TenantID, cur, next); !ok {
 		return refusal
 	}
-	rows, refusal, ok := s.readRows(ctx, cur, next, len(in.Data) > 0)
+	var kept fluid.Data // what the command leaves of the data
+	if len(in.Data) == 0 {
+		if kept, refusal, ok = readData(exp); !ok {
+			return refusal
+		}
+	}
+	rows, refusal, ok := s.readRows(ctx, cur, next, kept)
 	if !ok {
 		return refusal
 	}
@@ -752,7 +758,11 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	out := map[string]any{"workspace": row.Name, "rev": next.Rev}
 	if len(in.Data) > 0 || len(rows.ops) > 0 {
 		d, refusal, ok := s.writeData(ctx, row, exp, func(cur fluid.Data) (fluid.Data, tools.Result, bool) {
-			return s.nextData(cur, in.Data, rows)
+			still, refusal, ok := s.currentRows(ctx, row, exp.ID, rows)
+			if !ok {
+				return fluid.Data{}, refusal, false
+			}
+			return s.nextData(cur, in.Data, still)
 		})
 		if !ok {
 			// The tree is already stored: say so, or the agent would take
