@@ -356,6 +356,21 @@ never enter your context.
 - **`every_s`, watching and staleness** as for a route feed. One call at a
   time to a server for a surface.
 
+### Document and SQL feeds
+
+```json
+{"op": "feeds", "workspace": "w", "feeds": {
+  "notes": {"document": {"scope": "user", "chunk_id": "…"}, "every_s": 60, "pick": "/body", "into": "/notes"},
+  "orders": {"sql": {"scope": "user", "query": "SELECT id, total FROM orders ORDER BY id DESC LIMIT 20"},
+             "every_s": 30, "pick": "/rows", "into": "/orders"}}}
+```
+
+The runtime reads a chunk (as `Document op=get_chunk` answers it), or runs
+a read-only query (`{"rows": [{column: value}], "more": bool}`), again and
+again while the page is open. You need the `Document` or `Memory` tool and
+the scope. Later reads run as you, on that scope, under your caller's
+access-control rules as they then stand. What is picked is at most 16 KiB.
+
 - Refusals: `invalid_feed`, `too_many_feeds`, `not_granted` (a channel you
   may not read, or a tool that is not one of your feed tools), `no_route`
   (a route the workspace does not hold, or no route of that name exists),
