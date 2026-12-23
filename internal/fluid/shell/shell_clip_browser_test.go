@@ -149,6 +149,10 @@ func TestShell_DrawsClipsAndSendsWhatThePersonDid(t *testing.T) {
 	runClipHarness(t, clipPlayerJS, false, false, browserOptions{})
 }
 
+func TestShell_AClipAtItsEndStartsWhereItShould(t *testing.T) {
+	runClipHarness(t, clipEndsJS, false, false, browserOptions{})
+}
+
 // The page runs in an opaque origin, where a track loads only in CORS mode.
 func TestShell_CaptionsLoadInTheSandboxedPage(t *testing.T) {
 	runClipHarness(t, clipCaptionsJS, false, false, browserOptions{sandboxed: true})
@@ -602,4 +606,64 @@ const clipParkJS = `
   check(await until(() => Math.abs(v("c0").currentTime - at) < 0.05), "the one let go keeps its place " + at + ", got " + v("c0").currentTime);
   await sleep(500);
   check(!names("c0").length, "which is not the person's seek");
+`
+
+const clipEndsJS = `
+  const on = { play: ev("began"), pause: ev("held"), seek: ev("moved"), ended: ev("over") };
+  const clip = async (id, more) => {
+    await draw([Object.assign({ id, type: "video", src: V, muted: true, on }, more || {})]);
+    await until(() => v(id).readyState >= 2);
+    return v(id);
+  };
+  // Plays m and returns the place it first plays from.
+  const from = async (m) => {
+    let first = -1;
+    m.addEventListener("playing", () => { if (first < 0) first = m.currentTime; });
+    await m.play();
+    await until(() => first >= 0);
+    return first;
+  };
+  const moves = (id) => names(id).filter((n) => n === "moved").length;
+
+  // Back from the end, and played before that seek is done: the person's place.
+  for (const [id, less] of [["back", 0], ["near", 0.03]]) {
+    const m = await clip(id);
+    m.currentTime = m.duration - less;
+    check(await until(() => moves(id) === 1), id + ": the drag to the end is told");
+    m.currentTime = 0.5;
+    const at = await from(m);
+    check(at >= 0.49, id + ": it plays from where the person went back to, got " + at);
+    check(await until(() => moves(id) === 2), id + ": and that seek is told");
+  }
+
+  // A play taken back at once leaves a part to begin at its start.
+  const part = await clip("part", { start: 0.3, end: 0.6 });
+  part.currentTime = part.duration;
+  check(await until(() => moves("part") === 1), "the drag to the end is told");
+  part.play().catch(() => {}); part.pause();
+  await sleep(800);
+  const at = await from(part);
+  check(at >= 0.29, "after a play taken back the part starts at its own start, got " + at);
+
+  // Let go for other clips while it goes to its end.
+  const long = (n, more) => Object.assign({ id: "l" + n, type: "video", src: { media: "{{LONG}}" + n }, muted: true, on }, more || {});
+  await draw([long(0, { start: 0.3 }), long(1), long(2), long(3)]);
+  const l = v("l0");
+  await l.play();
+  await sleep(300);
+  l.pause();
+  await sleep(400);
+  let letGo = false;
+  l.addEventListener("emptied", () => { letGo = true; });
+  l.currentTime = l.duration;
+  for (const n of [1, 2, 3]) {
+    const other = v("l" + n);
+    other.play().catch(() => {});
+    await until(() => other.currentTime > 0.1);
+    other.pause();
+    await sleep(400);
+  }
+  check(letGo, "the first clip was let go"); // it may have loaded ahead again since
+  const again = await from(l);
+  check(again >= 0.29, "let go on its way to the end it starts at its own start, got " + again);
 `

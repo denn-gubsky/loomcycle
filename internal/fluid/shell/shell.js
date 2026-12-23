@@ -4735,7 +4735,7 @@
   function listenClip(st, media) {
     const on = (type, fn) => media.addEventListener(type, () => { if (st.media === media) fn(); });
     on("loadedmetadata", () => {
-      const to = st.at || clipSpan(st).start;
+      const to = st.at < media.duration && st.at || clipSpan(st).start;
       st.at = 0;
       // On a slow page it may be playing already.
       if (to && to < media.duration && media.currentTime < Math.min(to, CLIP_RESTART_S)) seekClip(st, to);
@@ -4777,18 +4777,24 @@
     on("timeupdate", () => {
       if (media.seeking) return;
       st.last = media.currentTime;
-      if (media.paused) st.atEnd = clipOver(media);
       if (st.last > clipSpan(st).start + CLIP_RESTART_S) st.restart = false;
       if (!media.paused && media.currentTime >= clipSpan(st).end) endClip(st);
     });
     on("ended", () => endClip(st));
     // Where a seek left from: the player reports its new place before it
     // says the seek is done.
-    on("seeking", () => { st.from = st.last; });
+    on("seeking", () => {
+      st.from = st.last;
+      // Taken back from the end: a play before the seek is done goes on there.
+      if (media.currentTime > clipSpan(st).start + CLIP_RESTART_S && !clipOver(media)) st.ended = st.atEnd = false;
+    });
     on("seeked", () => {
       st.atEnd = clipOver(media);
       if (st.ownSeek) { st.ownSeek = false; return; }
-      if (st.restart && media.currentTime <= clipSpan(st).start + CLIP_RESTART_S) return;
+      if (st.restart && media.currentTime <= clipSpan(st).start + CLIP_RESTART_S) {
+        if (media.paused) st.atEnd = true; // the play was taken back: the next one starts over
+        return;
+      }
       st.ended = false;
       // The browser's own loop goes back to the start by itself.
       if (media.loop && media.currentTime < 0.5 && media.duration - st.from < 1) return;
