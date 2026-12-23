@@ -250,7 +250,7 @@ func ReactAs(t Tree, node, name string, lim Limits, closeDialog bool) (Tree, boo
 	if len(ops) == 0 {
 		return t, false, nil
 	}
-	next, err := Apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: ops}, lim)
+	next, err := apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: ops}, lim)
 	if err != nil {
 		return t, false, err
 	}

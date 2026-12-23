@@ -193,6 +193,7 @@ GET /v1/_teamdef/x/channels/x/peek	substrate:tenant	false	subscribe channel:*
 GET /v1/_telemetry	substrate:tenant	false	read runtime:telemetry
 GET /v1/_tenants	substrate:admin	false	read runtime:tenants
 GET /v1/_usage	substrate:tenant	false	read runtime:usage
+GET /v1/_usage/media	substrate:tenant	false	read runtime:usage
 GET /v1/_usage/speed	substrate:tenant	false	read runtime:usage
 GET /v1/_users	any	false	read principal:user:*
 GET /v1/_users/guests	substrate:tenant	false	read principal:user:*
@@ -386,6 +387,7 @@ HEAD /v1/_teamdef/x/channels/x/peek	substrate:tenant	false	subscribe channel:*
 HEAD /v1/_telemetry	substrate:tenant	false	read runtime:telemetry
 HEAD /v1/_tenants	substrate:admin	false	read runtime:tenants
 HEAD /v1/_usage	substrate:tenant	false	read runtime:usage
+HEAD /v1/_usage/media	substrate:tenant	false	read runtime:usage
 HEAD /v1/_usage/speed	substrate:tenant	false	read runtime:usage
 HEAD /v1/_users	any	false	read principal:user:*
 HEAD /v1/_users/guests	substrate:tenant	false	read principal:user:*

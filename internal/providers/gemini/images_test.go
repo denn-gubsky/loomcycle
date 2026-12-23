@@ -97,6 +97,42 @@ func TestGenerateImage_SendsTransparencyAndReferences(t *testing.T) {
 	}
 }
 
+// TestGenerateImage_ADrawingIsTheSVGAndNotItsPreview — asked for a drawing,
+// Google answers with an SVG and a PNG of it, in either order.
+func TestGenerateImage_ADrawingIsTheSVGAndNotItsPreview(t *testing.T) {
+	var body map[string]any
+	answer := `{"steps":[{"type":"model_output","content":[{"type":"image","mime_type":"image/png","data":"UE5H"},{"type":"image","mime_type":"image/svg+xml","data":"PHN2Zy8+"}]}]}`
+	d, _ := imageDriver(t, func(w http.ResponseWriter, r *http.Request) {
+		body = nil
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = io.WriteString(w, answer)
+	})
+	req := imageReq
+	req.Vector = true
+	res, err := d.GenerateImage(context.Background(), req)
+	if err != nil || string(res.Image) != "<svg/>" {
+		t.Errorf("drawing = %q, err %v", res.Image, err)
+	}
+	want := map[string]any{
+		"model": "gemini-nano-banana-3", "store": false,
+		"input":               []any{map[string]any{"type": "text", "text": "a red kite"}},
+		"response_modalities": []any{"text", "image"},
+		"generation_config":   map[string]any{"image_config": map[string]any{"task": "svg_layering"}},
+		"response_format":     map[string]any{"type": "image", "aspect_ratio": "16:9", "image_size": "1K"},
+	}
+	if !reflect.DeepEqual(body, want) {
+		t.Errorf("body = %v\nwant   %v", body, want)
+	}
+	if res, err := d.GenerateImage(context.Background(), imageReq); err != nil || string(res.Image) != "PNG" {
+		t.Errorf("picture = %q, err %v", res.Image, err)
+	}
+	// A preview alone is not what was asked for, and was paid for.
+	d, _ = imageDriver(t, answers(200, pictureAnswer("x", `{"total_thought_tokens":300}`)))
+	if res, err := d.GenerateImage(context.Background(), req); !errors.Is(err, providers.ErrGenerationUnknown) || res.Usage == nil {
+		t.Errorf("a preview alone: usage %+v, err %v", res.Usage, err)
+	}
+}
+
 func TestImageShape_IsTheNearestOneOffered(t *testing.T) {
 	for _, c := range []struct {
 		w, h         int

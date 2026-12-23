@@ -5986,6 +5986,20 @@ export function getUsageSpeed(params: Omit<UsageReportParams, "group_by" | "buck
   return jsonFetch<UsageSpeedResponse>(`/v1/_usage/speed${qs ? "?" + qs : ""}`);
 }
 
+// UsageMedia is what one tenant's surface media store holds (RFC IR §4.7).
+export interface UsageMedia {
+  tenant_id: string;
+  enabled: boolean;
+  used_bytes: number;
+  limit_bytes: number;
+}
+
+// getUsageMedia reads GET /v1/_usage/media: a tenant operator's own tenant,
+// or the one an admin names. A member gets a 403.
+export function getUsageMedia(tenant?: string): Promise<UsageMedia> {
+  return jsonFetch<UsageMedia>(`/v1/_usage/media${tenant ? "?tenant=" + encodeURIComponent(tenant) : ""}`);
+}
+
 // --- RFC AW: per-scope token budgets (GET/PUT/DELETE /v1/_limits) ---
 
 // TokenLimit is one token_limits row plus its live month-to-date usage

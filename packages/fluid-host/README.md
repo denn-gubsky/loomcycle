@@ -5,7 +5,7 @@ Embed a [loomcycle](https://github.com/denn-gubsky/loomcycle) FluidUI surface in
 A surface is a page an agent draws for a person, and, when shared, for other people of the same tenant. loomcycle serves it; a client shows it in a frame and tells it a few things about where it is shown. `SurfaceFrame` is that client half:
 
 - it mints the frame path for the page and holds the page's lease while mounted;
-- it draws the page in `<iframe sandbox="allow-scripts">`, never with `allow-same-origin`;
+- it draws the page in `<iframe sandbox="allow-scripts">`, never with `allow-same-origin`, and with `allow="fullscreen; picture-in-picture"` for the page's videos;
 - it speaks the `fluidHost: 1` protocol: after the page's `ready` it sends the `context` (colour scheme, locale, size, reduced motion, your design tokens) and sends it again, whole, when a field changes; it sends `visibility` when the frame goes on or off screen;
 - from the page it takes `ready`, `size`, `title` and `attention`, and nothing else.
 
@@ -138,6 +138,7 @@ A page with no lease closes when nobody uses it for its idle timeout, and a fram
 The page is content a model wrote, shown to a person. The frame treats it so:
 
 - The sandbox is `allow-scripts` alone. The page runs in an opaque origin and cannot reach your app's DOM, storage or cookies. There is no prop to widen it.
+- `allow` names full screen and picture-in-picture alone, so a person can enlarge a video of the page (a browser asks for their gesture). Full screen works in Chromium-based browsers; Firefox and Safari refuse it to every sandboxed frame, and a video plays in the page there. If your app is itself framed, or sends a `Permissions-Policy`, both must allow the two as well.
 - A message counts only when its source is the frame's own window and it carries `fluidHost: 1`. Of its fields, only a finite `height` and a string `title` are read.
 - Nothing from the page is opened, navigated to, run or drawn as HTML. `onTitle` gives you text: render it as text.
 - The frame path carries a capability. It is put in the frame's `src` and nowhere else: not in a callback, not in a log. Do not read it back out of the DOM into your own logs.
