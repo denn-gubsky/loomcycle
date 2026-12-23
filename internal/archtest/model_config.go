@@ -17,14 +17,12 @@ var modelConfigExempt = map[string]struct {
 	n   int
 	why string
 }{
-	"cmd/loomcycle/boot_media.go":            {1, "boot: a media profile's model; the layers carry chat models only until RFC IU P5"},
-	"cmd/loomcycle/boot_tools.go":            {4, "boot: logs what the YAML declares"},
-	"cmd/loomcycle/main.go":                  {4, "boot: the lane caps, and the resolver's own library, which a request without layers uses"},
-	"internal/api/http/audio_speech.go":      {2, "speech voices are the operator's until RFC IU P5"},
-	"internal/api/http/tenant_models.go":     {1, "the accessor itself: the operator's prices where the stored ones cannot be read"},
-	"internal/api/http/throughput.go":        {1, "names a model for a deployment-wide statistic; no call is routed by it"},
-	"internal/throughput/estimator.go":       {1, "the same statistic, before a server gives it its own lookup"},
-	"internal/api/http/transcription_stt.go": {1, "speech-to-text is the operator's until RFC IU P5"},
+	"cmd/loomcycle/boot_media.go":        {1, "boot: a media profile's model; the layers do not carry media models yet"},
+	"cmd/loomcycle/boot_tools.go":        {4, "boot: logs what the YAML declares"},
+	"cmd/loomcycle/main.go":              {4, "boot: the lane caps, and the resolver's own library, which a request without layers uses"},
+	"internal/api/http/tenant_models.go": {1, "the accessor itself: the operator's prices where the stored ones cannot be read"},
+	"internal/api/http/throughput.go":    {1, "names a model for a deployment-wide statistic; no call is routed by it"},
+	"internal/throughput/estimator.go":   {1, "the same statistic, before a server gives it its own lookup"},
 }
 
 var (
@@ -98,13 +96,11 @@ var providerLookupExempt = map[string]struct {
 	n   int
 	why string
 }{
-	"internal/api/http/own_providers.go":     {2, "providerFor itself, and which providers the statistics are kept for"},
-	"internal/api/http/key_owner.go":         {1, "the key name of an operator's provider; a tenant's own is asked about first"},
-	"internal/api/http/providers_admin.go":   {1, "an admin's probe of the deployment's providers"},
-	"internal/api/http/server.go":            {1, "which of the operator's providers have a key"},
-	"internal/api/http/throughput.go":        {1, "deployment-wide statistics, which leave tenants' providers out"},
-	"internal/api/http/audio_speech.go":      {1, "speech is the operator's until RFC IU P5"},
-	"internal/api/http/transcription_stt.go": {1, "speech-to-text is the operator's until RFC IU P5"},
+	"internal/api/http/own_providers.go":   {2, "providerFor itself, and which providers the statistics are kept for"},
+	"internal/api/http/key_owner.go":       {1, "the key name of an operator's provider; a tenant's own is asked about first"},
+	"internal/api/http/providers_admin.go": {1, "an admin's probe of the deployment's providers"},
+	"internal/api/http/server.go":          {1, "which of the operator's providers have a key"},
+	"internal/api/http/throughput.go":      {1, "deployment-wide statistics, which leave tenants' providers out"},
 }
 
 // providerLookups counts the calls of <x>.providers.Get in src.

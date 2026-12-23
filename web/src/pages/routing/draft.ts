@@ -283,8 +283,9 @@ export function hideEntry(l: ModelConfigLayer, block: "models" | "tiers" | "user
   return { ...clean, hide: { ...clean.hide, [block]: [...(clean.hide?.[block] ?? []), name].sort() } };
 }
 
-export function setAlias(l: ModelConfigLayer, name: string, provider: string, model: string): ModelConfigLayer {
-  return tidy({ ...unhide(l, "models", name), models: { ...l.models, [name]: { provider, model } } });
+export function setAlias(l: ModelConfigLayer, name: string, provider: string, model: string, kind?: string): ModelConfigLayer {
+  const alias = kind && kind !== "chat" ? { provider, model, kind } : { provider, model };
+  return tidy({ ...unhide(l, "models", name), models: { ...l.models, [name]: alias } });
 }
 
 /** A provider as the page shows it. key is absent where only a save will tell. */

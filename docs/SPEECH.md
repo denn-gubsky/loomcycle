@@ -8,6 +8,8 @@ The LLM gateway (`/v1/chat/completions`, `/v1/embeddings`) trusts the caller wit
 
 They are also not run-plane routes: reading aloud is not part of starting or following a run, so a token limited to certain agents is refused, **unless it was granted the route's surface** when it was minted. That is how a chat bridge's per-person token transcribes that person's voice notes and voices replies to them, billed to them (see [Who may call them](#who-may-call-them)).
 
+A tenant can have its own speech and transcription models behind the same voices and languages: see [Changing models without a restart](configuration/tenant-models.md#the-document).
+
 ## The routes
 
 | Route | In | Out |

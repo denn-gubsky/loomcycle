@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/speech"
@@ -84,7 +85,12 @@ func (s *Server) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Model != "" {
-		ref, ok := s.cfg().Models[req.Model]
+		models, err := s.tenantModels(r.Context(), tenantFromCtx(r.Context()))
+		if err != nil {
+			writeSpeechModelsError(w, r, err)
+			return
+		}
+		ref, ok := models.Config.Models[req.Model]
 		if !ok || ref.Kind != config.ModelKindSynthesizer {
 			writeJSONError(w, http.StatusBadRequest, audioCodeModelNotAllowed,
 				fmt.Sprintf("model %q is not a models: alias of kind synthesizer; omit model to use the language's voice", req.Model))
@@ -120,7 +126,7 @@ func (s *Server) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 	res, err := synth.Run(ctx, synth.Deps{
 		Config:   cfg,
 		Resolve:  s.resolveSynthesizer,
-		Provider: func(id string) (providers.Provider, error) { return s.providers.Get(id) },
+		Provider: s.providerForCaller,
 		Ledger:   transcriptionLedger{s: s},
 		Scratch:  func(context.Context) (string, error) { return scratch, nil },
 		Slot:     queue.take,
@@ -137,6 +143,8 @@ func (s *Server) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 			writeSpeechCapError(w, capErr)
 		case errors.Is(err, providers.ErrOperatorKeyForbidden):
 			writeJSONError(w, http.StatusForbidden, "operator_key_restricted", operatorKeyRestrictedMsg)
+		case errors.Is(err, runner.ErrInvalidArgument), errors.Is(err, modelconfig.ErrUnavailable):
+			writeSpeechModelsError(w, r, err)
 		default:
 			// The engine's error can name its provider, model or URL, which a
 			// caller is never shown (GET /v1/_speech names none either). The
@@ -159,15 +167,32 @@ func (s *Server) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 }
 
 // resolveSynthesizer names the provider and concrete model of a synthesizer
-// alias, read from the live configuration. Config load holds every alias in
-// speech.voices to kind: synthesizer with its own provider and model; a
-// caller-named alias is checked for the kind before it gets here.
-func (s *Server) resolveSynthesizer(_ context.Context, alias string) (string, string, error) {
-	ref, ok := s.cfg().Models[alias]
+// alias, as the tenant on ctx has it. Config load and the merge of the stored
+// layers hold every alias in speech.voices to kind: synthesizer with its own
+// provider and model; a caller-named alias is checked for the kind before it
+// gets here.
+func (s *Server) resolveSynthesizer(ctx context.Context, alias string) (string, string, error) {
+	models, err := s.audioModels(ctx, alias)
+	if err != nil {
+		return "", "", err
+	}
+	ref, ok := models.Config.Models[alias]
 	if !ok || ref.Provider == "" || ref.Model == "" {
 		return "", "", fmt.Errorf("%q is not a models: alias naming a provider and a model", alias)
 	}
 	return ref.Provider, ref.Model, nil
+}
+
+// writeSpeechModelsError answers a request the tenant's model configuration
+// stops. The reason can name a provider or a model, which a caller of this route
+// is never shown; whoever may change the configuration sees it there.
+func writeSpeechModelsError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.WarnContext(r.Context(), "audio: text-to-speech refused by the model configuration", "err", err)
+	if errors.Is(err, modelconfig.ErrUnavailable) {
+		writeJSONError(w, http.StatusServiceUnavailable, "model_config_unavailable", "the model configuration cannot be read now; try again later")
+		return
+	}
+	writeJSONError(w, http.StatusBadRequest, "invalid_model_config", "the speech model set for this tenant cannot be used; its operator sees why on the routing page")
 }
 
 // checkSpeechCaps refuses a job no fresh request budget could hold.

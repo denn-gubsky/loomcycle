@@ -32,6 +32,8 @@ import (
 // deployment can move between them.
 const MaxUploadBytes = 25 << 20
 
+const maxTemplateTokens = 8 << 10
+
 // Resolver names the provider and concrete model speech-to-text calls use.
 type Resolver func(ctx context.Context) (providerID, model string, err error)
 
@@ -42,13 +44,13 @@ type Options struct {
 	// Resolve and Provider are the server's model resolution and its
 	// provider registry.
 	Resolve  Resolver
-	Provider func(id string) (providers.Provider, error)
+	Provider func(ctx context.Context, id string) (providers.Provider, error)
 }
 
 // Engine is the openai-audio engine.
 type Engine struct {
 	resolve  Resolver
-	provider func(id string) (providers.Provider, error)
+	provider func(ctx context.Context, id string) (providers.Provider, error)
 	timeout  time.Duration
 	// accepts is transcription.stt.accepts: the whole-file types the
 	// operator says the endpoint reads. Empty: OpenAI's list.
@@ -123,7 +125,7 @@ func (e *Engine) Plan(ctx context.Context) (transcribe.STTPlan, error) {
 	if err != nil {
 		return transcribe.STTPlan{}, fmt.Errorf("the speech-to-text model could not be resolved: %w", err)
 	}
-	prov, err := e.provider(providerID)
+	prov, err := e.provider(ctx, providerID)
 	if err != nil {
 		return transcribe.STTPlan{}, fmt.Errorf("the speech-to-text provider %q is not available: %w", providerID, err)
 	}
@@ -167,7 +169,7 @@ func (e *Engine) Transcribe(ctx context.Context, plan transcribe.STTPlan, unit t
 	if unit.Size() > plan.MaxBytes {
 		return res, fmt.Errorf("one speech-to-text request may carry at most %d bytes; this one is %d", plan.MaxBytes, unit.Size())
 	}
-	prov, err := e.provider(plan.Provider)
+	prov, err := e.provider(ctx, plan.Provider)
 	if err != nil {
 		return res, fmt.Errorf("the speech-to-text provider %q is not available: %w", plan.Provider, err)
 	}
@@ -205,6 +207,11 @@ func (e *Engine) Transcribe(ctx context.Context, plan transcribe.STTPlan, unit t
 	if err := parse(resp.Body, unit.Span.End-unit.Span.Start, &res); err != nil {
 		return res, err
 	}
+	// The endpoint counts its own tokens, and they are spent from budgets the
+	// caller may share. None carries more than a byte of what was sent or came
+	// back; the rest is what a prompt template adds.
+	res.InputTokens = min(res.InputTokens, len(data)+len(opts.Vocabulary)+maxTemplateTokens)
+	res.OutputTokens = min(res.OutputTokens, len(resp.Body)+maxTemplateTokens)
 	return res, nil
 }
 

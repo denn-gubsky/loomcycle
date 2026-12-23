@@ -43,12 +43,13 @@ func TestModelConfig_TheWebUIsFixtureIsWhatTheServerAnswers(t *testing.T) {
 		{"a name beside a provider", `{}`, `{"tiers":{"low":[{"provider":"secondary","model":"any"},{"provider":"primary","model":"model-z"}]}}`},
 		{"a provider of its own", `{}`, `{"providers":{"gateway":{"driver":"openai","base_url":"https://llm.acme.example/v1"}},"tiers":{"middle":[{"provider":"gateway","model":"llama"}]},"user_tiers":{"pro":{}}}`},
 		{"an alias pointed at a provider of its own", `{}`, `{"providers":{"gateway":{"driver":"openai","base_url":"https://llm.acme.example/v1"}},"models":{"fast":{"provider":"gateway","model":"llama"}}}`},
+		{"a speech alias on another model", `{}`, `{"models":{"voice":{"provider":"secondary","model":"tts-2","kind":"synthesizer"}}}`},
 		{"over the deployment's entries", `{"models":{"extra":{"provider":"primary","model":"model-e"}},"tiers":{"high":["extra"]}}`, `{"models":{"extra":{"provider":"secondary","model":"model-f"}}}`},
 	} {
 		srv, _, _ := tenantModelsServer(t)
 		cfg := srv.cfg()
 		cfg.Models = map[string]config.ModelRef{
-			"fast": {Provider: "primary", Model: "model-a"}, "slow": {Provider: "secondary", Model: "model-b"}, "any": {Model: "model-any"}, "same": {Provider: "primary", Model: "model-s"},
+			"fast": {Provider: "primary", Model: "model-a"}, "slow": {Provider: "secondary", Model: "model-b"}, "any": {Model: "model-any"}, "voice": {Provider: "primary", Model: "tts-1", Kind: config.ModelKindSynthesizer}, "same": {Provider: "primary", Model: "model-s"},
 		}
 		cfg.Tiers = map[string][]config.TierCandidate{
 			"middle": {{Model: "fast"}, {Provider: "secondary", Model: "model-b"}},

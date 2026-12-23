@@ -62,7 +62,7 @@ type Deps struct {
 	// read from the live configuration.
 	Resolve func(ctx context.Context, alias string) (providerID, model string, err error)
 	// Provider returns a registered provider by id.
-	Provider func(id string) (providers.Provider, error)
+	Provider func(ctx context.Context, id string) (providers.Provider, error)
 	// Ledger prices each engine request and records it; nil records nothing.
 	Ledger transcribe.Ledger
 	// Scratch names the operator directory an encode may make its scratch
@@ -265,7 +265,7 @@ func Run(ctx context.Context, d Deps, job Job, budgets []*speech.Budget) (Result
 	if err != nil {
 		return Result{}, fmt.Errorf("the speech model %q could not be resolved: %w", job.Model, err)
 	}
-	prov, err := d.Provider(providerID)
+	prov, err := d.Provider(ctx, providerID)
 	if err != nil {
 		return Result{}, fmt.Errorf("the speech provider %q is not available: %w", providerID, err)
 	}

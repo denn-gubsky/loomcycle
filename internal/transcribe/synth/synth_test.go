@@ -95,7 +95,7 @@ func deps(cfg *config.SpeechConfig, e *engine, l *ledger) Deps {
 		Resolve: func(_ context.Context, alias string) (string, string, error) {
 			return "speech-local", "model-of-" + alias, nil
 		},
-		Provider: func(string) (providers.Provider, error) { return e, nil },
+		Provider: func(context.Context, string) (providers.Provider, error) { return e, nil },
 		Ledger:   l,
 	}
 }
