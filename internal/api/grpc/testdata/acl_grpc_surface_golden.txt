@@ -70,6 +70,7 @@ MCPServerDef	substrate:tenant	false	read def:mcpserver/*
 Memory	substrate:tenant	false	read memory:*
 MemoryBackendDef	substrate:tenant	false	read def:memorybackend/*
 MergeSubjects	substrate:tenant	false	write document:*
+ModelConfig	substrate:tenant	false	read runtime:routing
 MoveOntologyScheme	substrate:tenant	false	write document:*
 NoSuchRPC	substrate:admin	false	-
 OntologyPlacements	substrate:tenant	false	write document:*

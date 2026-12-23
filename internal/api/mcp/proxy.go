@@ -165,6 +165,9 @@ var longRunTools = map[string]bool{
 	// read or write, which a hung upstream now leaves waiting rather than
 	// failing at 60 s — the price of not cutting a move off.
 	"document": true,
+	// modelconfig op=test calls a model, and may wait for a free slot first. A
+	// retry would be another charged call.
+	"modelconfig": true,
 }
 
 // newProxyTransport builds the thin client's HTTP transport. headerTimeout=0

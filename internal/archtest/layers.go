@@ -456,6 +456,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/clienttools", "internal/tools"},
 	{"internal/codehook", "internal/tools"},
 	{"internal/connector", "internal/loop"},
+	{"internal/connector", "internal/modelconfig"},
 	{"internal/connector", "internal/runner"},
 	{"internal/connector", "internal/tools"},
 	{"internal/decisionbuild", "internal/lanegate"},

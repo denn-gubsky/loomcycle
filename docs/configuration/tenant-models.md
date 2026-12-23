@@ -86,4 +86,22 @@ curl -X PATCH "$LOOMCYCLE/v1/_model_config" -H "Authorization: Bearer $TOKEN" \
 - **Every change is audited** before it is made (`model_config_update`, `_delete`, `_restore`, `_policy`), with the entries that changed. When the record cannot be written, the change is not made; when a recorded change is then not made, a second record says so (`…_failed`, or `…_unconfirmed` when the store did not answer). A tenant operator is told only what kind of error a provider gave; an admin sees its text, and the log has it.
 - **Access rules:** reading asks `read runtime routing`; everything else asks `manage runtime routing`.
 
+**Other clients.** The same calls are the gRPC `ModelConfig` RPC, the `modelconfig` tool of the [MCP server](../MCP_SERVER.md), and methods of both client libraries. They run the same code, so the rules, the answers and the audit are the same.
+
+| | TypeScript | Python |
+|---|---|---|
+| Read | `getModelConfig` | `get_model_config` |
+| Change, empty | `updateModelConfig`, `deleteModelConfig` | `update_model_config`, `delete_model_config` |
+| History, undo | `listModelConfigRevisions`, `restoreModelConfig` | `list_model_config_revisions`, `restore_model_config` |
+| Try a model | `testModel` | `test_model` |
+| A provider's models | `listModelConfigProviderModels` | `list_model_config_provider_models` |
+| An admin's policy | `setModelConfigPolicy` | `set_model_config_policy` |
+
+```python
+now = await client.get_model_config()
+patch = {"tiers": {"middle": [{"provider": "openai", "model": "gpt-5.4-mini"}]}}
+print((await client.update_model_config(patch, dry_run=True))["moves"])
+await client.update_model_config(patch, base_revision=now["revision"])
+```
+
 With several replicas, a change is announced to the others at once, and each re-reads the store every minute in case it missed one. Snapshots carry the stored layers and policies.

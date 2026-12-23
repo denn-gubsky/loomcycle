@@ -1261,6 +1261,11 @@ func enforceOp(ctx context.Context, fullMethod string, req any) error {
 	if !known {
 		return nil
 	}
+	// One operation may ask more than its family does (ModelConfig's set_policy
+	// is an admin's).
+	if r, ok := authz.HTTPRoute(twin.Method, twin.Path); ok && r.Scope == auth.ScopeAdmin && !auth.HasScope(p.Scopes, auth.ScopeAdmin) {
+		return status.Errorf(codes.PermissionDenied, "insufficient scope: %s required", auth.ScopeAdmin)
+	}
 	surface, governed := authz.HTTPSurface(twin.Method, twin.Path)
 	if !governed {
 		return nil
