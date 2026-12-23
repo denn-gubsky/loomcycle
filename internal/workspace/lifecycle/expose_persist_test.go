@@ -21,7 +21,7 @@ import (
 
 const (
 	persistAgent = "planner"
-	persistTree  = `{"rev":1,"root":{"id":"root","type":"stack","children":[{"id":"pic","type":"image","file":"pics/a.png","alt":"a"},{"id":"big","type":"image","file":"pics/big.png","alt":"b"},{"id":"player","type":"audio","label":"Ding","src":{"file":"ding.mp3"}},{"id":"ding","type":"sound","src":{"file":"ding.mp3"}}]}}`
+	persistTree  = `{"rev":1,"root":{"id":"root","type":"stack","children":[{"id":"pic","type":"image","file":"pics/a.png","alt":"a"},{"id":"big","type":"image","file":"pics/big.png","alt":"b"},{"id":"player","type":"audio","label":"Ding","src":{"file":"ding.mp3"}},{"id":"ding","type":"sound","src":{"file":"ding.mp3"}},{"id":"ball","type":"lottie","src":{"file":"ball.json"}}]}}`
 )
 
 // persistFixture is alice's run with a surface on her durable workspace
@@ -70,6 +70,7 @@ func newPersistFixtureWith(t *testing.T, userRow, persist bool) *persistFixture 
 	f.put(t, p.o, "board", "pics/a.png", "\x89PNG small")
 	f.put(t, p.o, "board", "pics/big.png", strings.Repeat("x", 4096))
 	f.put(t, p.o, "board", "ding.mp3", "sound")
+	f.put(t, p.o, "board", "ball.json", "ball")
 	e, err := f.m.Expose(ctx, p.o, "board", 8790, "Board", "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -285,6 +286,9 @@ func TestSurfaceParked_ServedWithoutWorkerFromCopiedAssets(t *testing.T) {
 	}
 	if a, err := p.m.SurfaceAsset(ctx, e, "ding.mp3"); err != nil || string(a.Bytes) != "sound" {
 		t.Errorf("the sound = %+v, %v; want the copy", a, err)
+	}
+	if a, err := p.m.SurfaceAsset(ctx, e, "ball.json"); err != nil || string(a.Bytes) != "ball" || a.MediaType != "application/json" {
+		t.Errorf("the animation = %+v, %v; want the copy", a, err)
 	}
 }
 

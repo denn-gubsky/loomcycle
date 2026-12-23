@@ -27,6 +27,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -580,6 +581,11 @@ func (m *Manager) copySurfaceAssets(ctx context.Context, r store.WorkspaceRow, e
 	}
 	for _, name := range fluid.ComponentNames(tree) {
 		files = append(files, want{"components/" + name + ".js", "text/javascript; charset=utf-8", maxComponentAsset})
+	}
+	for _, p := range fluid.LottieFiles(tree) {
+		if fluid.LottieFile(p) {
+			files = append(files, want{p, media.TypeLottie, media.MaxLottieBytes})
+		}
 	}
 	clips := fluid.SoundFiles(tree)
 	for _, p := range fluid.ClipFiles(tree) {

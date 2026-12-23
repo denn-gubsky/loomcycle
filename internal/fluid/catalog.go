@@ -161,9 +161,11 @@ var catalog = map[string]typeSpec{
 	"markdown": {},
 	// RFC IR §4.5 (clip.go). Playing is the page's own; a gesture is an
 	// event only where the node declares it.
-	TypeVideo:  {gestures: gestures("play", "pause", "ended", "seek"), check: checkClip, gestureValue: valueClip},
-	TypeAudio:  {gestures: gestures("play", "pause", "ended", "seek"), check: checkClip, gestureValue: valueClip},
-	TypeSound:  {check: checkSoundNode},
+	TypeVideo: {gestures: gestures("play", "pause", "ended", "seek"), check: checkClip, gestureValue: valueClip},
+	TypeAudio: {gestures: gestures("play", "pause", "ended", "seek"), check: checkClip, gestureValue: valueClip},
+	TypeSound: {check: checkSoundNode},
+	// RFC IR §4.9 (lottie.go).
+	TypeLottie: {gestures: gestures("complete"), check: checkLottieNode, value: valueNone},
 	"progress": {bindable: props("value")},
 	"badge":    {bindable: props("text")},
 	// Live data (RFC HR §5): display only, no gestures.

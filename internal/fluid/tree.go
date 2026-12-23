@@ -257,6 +257,9 @@ func Apply(t Tree, c Command, lim Limits) (Tree, error) {
 	if err := checkEffects(t.Root, next.Root, c); err != nil {
 		return Tree{}, err
 	}
+	if err := checkLotties(t.Root, next.Root); err != nil {
+		return Tree{}, err
+	}
 	if err := checkSounds(t.Root, next.Root); err != nil {
 		return Tree{}, err
 	}

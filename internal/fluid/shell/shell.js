@@ -54,7 +54,7 @@
     es.addEventListener("effect", (e) => {
       let f;
       try { f = JSON.parse(e.data); } catch (_) { return; }
-      if (f) playSent(f.effects);
+      if (f) playSent(f.effects, f.chained === true);
     });
     // The surface's data model (RFC HR §4): whole on every frame. A connect
     // sends it right after the tree.
@@ -606,7 +606,7 @@
     settleSounds();
     playTriggers(!caughtUp.data);
     caughtUp.tree = true;
-    for (const list of sentPlays.splice(0)) playEffects(list, false);
+    for (const p of sentPlays.splice(0)) playEffects(p.list, false, p.chained);
     const loops = [...motions.keys()].some((id) => "flLoop" in els.get(id).dataset);
     if (loops && !loopsButton) {
       const b = loopsButton = pageButton();
@@ -692,14 +692,16 @@
   let drawnTree = null; // the tree the page's elements show
 
   // playEffects says whether any of the list played or is to play later.
-  function playEffects(list, gesture) {
+  // chained: a lottie's complete, here or on another person's page, started them, so one they play sends no
+  // complete of its own, or two could go on for ever.
+  function playEffects(list, gesture, chained) {
     let some = false;
     if (!Array.isArray(list)) return some;
     for (const e of list.slice(0, 8)) {
       if (!e || typeof e !== "object") continue;
       const wait = Math.min(Number(e.delay_ms) || 0, 5000);
-      if (wait > 0) setTimeout(() => playEffect(e, gesture), wait);
-      if (wait > 0 || playEffect(e, gesture)) some = true;
+      if (wait > 0) setTimeout(() => playEffect(e, gesture, chained), wait);
+      if (wait > 0 || playEffect(e, gesture, chained)) some = true;
     }
     return some;
   }
@@ -707,17 +709,20 @@
   // playSent plays a list that came over the stream. One may name a node of
   // the revision just before it, which a transition draws a little later.
   const sentPlays = [];
-  function playSent(list) {
-    if (drawnTree === tree) playEffects(list, false);
-    else if (sentPlays.length < 10) sentPlays.push(list);
+  function playSent(list, chained) {
+    if (drawnTree === tree) playEffects(list, false, chained);
+    else if (sentPlays.length < 10) sentPlays.push({ list, chained });
   }
 
-  function playEffect(e, gesture) {
-    const sound = typeof e.sound === "string";
-    if (sound ? !sounds.has(e.sound) : !own(ATTENTION, String(e.attention)) || !els.has(e.motion)) return false;
+  function playEffect(e, gesture, chained) {
+    let play;
+    if (typeof e.sound === "string") play = sounds.has(e.sound) && (() => playSound(e));
+    else if (typeof e.lottie === "string") play = lotties.has(e.lottie) && (() => playLottie(e, chained));
+    else play = own(ATTENTION, String(e.attention)) && els.has(e.motion) && (() => playAttention(e.motion, e.attention));
+    if (!play) return false;
     const now = performance.now();
     while (played.length && now - played[0] >= 1000) played.shift();
-    if (played.length >= (gesture ? EFFECTS_A_SECOND : OTHERS_A_SECOND) || !(sound ? playSound(e) : playAttention(e.motion, e.attention))) return false;
+    if (played.length >= (gesture ? EFFECTS_A_SECOND : OTHERS_A_SECOND) || !play()) return false;
     played.push(now);
     return true;
   }
@@ -982,6 +987,7 @@
     audio: { create: createClip, update: updateClip },
     // Drawn as nothing: an effect plays it.
     sound: { create: () => { const el = document.createElement("span"); el.hidden = true; return el; }, update: (el, node) => holdSound(node) },
+    lottie: { create: createLottie, update: updateLottie },
     image: {
       create: () => { const el = document.createElement("figure"); el.className = "fl-image"; el.style.margin = "0"; return el; },
       update: (el, node) => {
@@ -3657,17 +3663,17 @@
 
   // tz, when given, is the page's zone beside a date's value (RFC HM
   // Amendment 5): display context the core passes on, never the value.
-  const VIEWER_OWN = new Set(["tabs", "dialog", "video", "audio"]);
-  async function send(node, h, value, tz) {
+  const VIEWER_OWN = new Set(["tabs", "dialog", "video", "audio", "lottie"]);
+  async function send(node, h, value, tz, chained) {
     if (viewer) {
       // A tab switched, a dialog closed or a clip played is the viewer's own page's: it
       // happened, so say nothing. Any other gesture did not.
       if (!VIEWER_OWN.has(node.type)) toast("You can view this page, not act on it.");
-      else playEffects(h.effects, true);
+      else playEffects(h.effects, true, chained);
       return;
     }
     if (Array.isArray(h.effects) && h.effects.length) {
-      if (snapshotMode) skipped.add(node.id); else playEffects(h.effects, true);
+      if (snapshotMode) skipped.add(node.id); else playEffects(h.effects, true, chained);
     }
     const sentRev = rev;
     // A prepared reaction is the next screen already: no waiting line.
@@ -4360,6 +4366,240 @@
     }
   }
 
+  // --- Lottie animations --------------------------------------------------
+  //
+  // A lottie node (RFC IR §4.9) is drawn as SVG by lottie-web's light build,
+  // which the page loads only once a tree has one. The library draws the
+  // frame it is told; the page keeps the time, so an animation plays only
+  // while the person can see it and lets it, and a part of it can be played
+  // as an effect. Under reduced motion it stands at its first frame until
+  // the person plays it.
+  const LOTTIE_PLAYER = "lottie_light-5.13.0.9588432bec30.js";
+  const LOTTIE_WAIT_MS = 20000, LOTTIE_RETRY_MS = 5000;
+  const lotties = new Map(); // node id -> its state
+  let lottiePlayer = null, lottieSight = null, lottieFrame = 0;
+
+  function createLottie() {
+    const el = document.createElement("figure"), box = document.createElement("div"), b = document.createElement("button");
+    el.className = "fl-lottie";
+    box.className = "fl-lottie-box";
+    b.type = "button";
+    b.className = "fl-moving-button";
+    b.hidden = true;
+    el.append(box, b);
+    return el;
+  }
+
+  function updateLottie(el, node) {
+    imageLayout(el, node);
+    const box = el.firstElementChild, url = sourceURL(node.src);
+    if (node.label) { box.setAttribute("role", "img"); box.setAttribute("aria-label", str(node.label)); box.removeAttribute("aria-hidden"); }
+    else { box.removeAttribute("role"); box.removeAttribute("aria-label"); box.setAttribute("aria-hidden", "true"); }
+    const way = JSON.stringify([node.autoplay !== false, node.loop !== false]);
+    let st = lotties.get(node.id);
+    if (st && st.el === el && st.url === url) {
+      st.node = node;
+      if (st.way !== way && st.anim) { st.play = null; startLottie(st); }
+      st.way = way;
+      fitLottie(st);
+      askLottie(st);
+      settleLotties();
+      return;
+    }
+    if (st) dropLottie(st);
+    st = { el, box, button: el.lastElementChild, node, url, way, anim: null, ip: 0, op: 0, fr: 0, marks: [],
+      svg: null, play: null, at: 0, last: 0, paused: false, asked: false, seen: true, tries: 0, next: 0, loading: null };
+    lotties.set(node.id, st);
+    delete el.dataset.missing;
+    st.button.onclick = (e) => {
+      e.stopPropagation();
+      const playing = lottieOn(st) && !!st.play;
+      st.asked = true;
+      st.paused = playing;
+      if (!playing && !st.play) playOwn(st);
+      settleLotties();
+    };
+    st.button.onblur = () => settleLotties();
+    if (!snapshotMode && typeof IntersectionObserver === "function") {
+      lottieSight = lottieSight || new IntersectionObserver((entries) => {
+        for (const e of entries) for (const x of lotties.values()) if (x.box === e.target) x.seen = e.isIntersecting;
+        settleLotties();
+      });
+      lottieSight.observe(box);
+    }
+    askLottie(st);
+  }
+
+  function dropLottie(st) {
+    if (lotties.get(st.node.id) === st) lotties.delete(st.node.id);
+    if (lottieSight) lottieSight.unobserve(st.box);
+    if (st.anim) st.anim.destroy();
+    st.anim = st.svg = st.play = null;
+    st.box.replaceChildren();
+  }
+
+  function loadPlayer() {
+    return lottiePlayer = lottiePlayer || new Promise((yes, no) => {
+      const s = document.createElement("script");
+      s.src = "./_fluid/lottie/" + LOTTIE_PLAYER;
+      s.onload = () => (window.lottie ? yes(window.lottie) : s.onerror());
+      s.onerror = () => { lottiePlayer = null; s.remove(); no(new Error("the Lottie player did not load")); };
+      document.head.append(s);
+    });
+  }
+
+  // askLottie loads an animation the page does not hold; one that could not
+  // be loaded, once more by itself and then as the page redraws, less often
+  // each time.
+  function askLottie(st) {
+    if (!st.url) { st.el.dataset.missing = ""; return; }
+    if (st.anim || st.loading || performance.now() < st.next) return;
+    st.loading = loadLottie(st).catch(() => {
+      if (lotties.get(st.node.id) !== st) return;
+      st.el.dataset.missing = "";
+      st.box.replaceChildren();
+      const wait = Math.min(LOTTIE_RETRY_MS * 2 ** st.tries, 60000);
+      st.next = performance.now() + wait;
+      if (!st.tries++) setTimeout(() => { if (lotties.get(st.node.id) === st) askLottie(st); }, wait + 50);
+    }).then(() => { st.loading = null; });
+  }
+
+  async function loadLottie(st) {
+    const res = await fetch(st.url, { credentials: "same-origin", signal: AbortSignal.timeout(LOTTIE_WAIT_MS) });
+    if (!res.ok) throw new Error("animation " + res.status);
+    const data = await res.json(), player = await loadPlayer();
+    if (lotties.get(st.node.id) !== st) return;
+    Object.assign(st, { ip: data.ip, op: data.op, fr: data.fr, marks: data.markers || [] });
+    // A place of its own: destroying it empties that, and by then another
+    // file may be drawn beside it.
+    const place = document.createElement("div");
+    st.box.append(place);
+    const anim = player.loadAnimation({ container: place, renderer: "svg", loop: false, autoplay: false, animationData: data,
+      rendererSettings: { focusable: false } });
+    // It reports a file it cannot draw before anyone can listen: then this
+    // event, which waits for the script to end, never comes.
+    try {
+      await new Promise((yes, no) => { anim.addEventListener("DOMLoaded", yes); setTimeout(() => no(new Error("the animation cannot be drawn")), 1000); });
+    } catch (err) { anim.destroy(); place.remove(); throw err; }
+    if (lotties.get(st.node.id) !== st) { anim.destroy(); place.remove(); return; }
+    st.anim = anim;
+    st.svg = place.firstElementChild;
+    delete st.el.dataset.missing;
+    st.el.style.setProperty("--fl-lottie", data.w + " / " + data.h);
+    fitLottie(st);
+    st.at = st.ip;
+    startLottie(st);
+    drawLottie(st);
+    settleLotties();
+  }
+
+  function fitLottie(st) {
+    if (st.svg) st.svg.setAttribute("preserveAspectRatio", st.node.fit === "cover" ? "xMidYMid slice" : "xMidYMid meet");
+  }
+
+  function drawLottie(st) {
+    if (st.anim) st.anim.goToAndStop(st.at - st.ip, true);
+  }
+
+  function speedOf(v, or) { return typeof v === "number" && v >= .1 && v <= 10 ? v : or; }
+
+  // playOwn plays the whole file as its node says; startLottie does when the
+  // node plays by itself.
+  function playOwn(st) {
+    st.play = { from: st.ip, to: st.op, loop: st.node.loop !== false, own: true };
+    st.at = st.ip;
+  }
+  function startLottie(st) { if (st.node.autoplay !== false) playOwn(st); }
+
+  // lottiePart is the frames an effect's segment names: the whole file, a
+  // range of it, or a marker's part, which without a length of its own ends
+  // where the next begins. Null for a marker the file does not have.
+  function lottiePart(st, segment) {
+    const within = (f) => Math.min(Math.max(Number(f) || 0, st.ip), st.op);
+    if (segment === undefined || segment === null) return [st.ip, st.op];
+    if (Array.isArray(segment)) return [within(segment[0]), within(segment[1])];
+    const mark = st.marks.find((m) => m.cm === segment);
+    if (!mark) return null;
+    const next = Math.min(st.op, ...st.marks.map((m) => m.tm).filter((t) => t > mark.tm));
+    return [within(mark.tm), within(mark.dr > 0 ? mark.tm + mark.dr : next)];
+  }
+
+  // lottieOn is whether the person lets it move.
+  function lottieOn(st) { return !st.paused && (st.asked || !reducedMotion()); }
+
+  // playLottie says whether the effect did something. A node the person
+  // paused, or one still for reduced motion, plays none.
+  function playLottie(e, chained) {
+    const st = lotties.get(e.lottie);
+    if (!st.anim) { askLottie(st); return false; }
+    if (e.stop === true) { const was = !!st.play; st.play = null; settleLotties(); return was; }
+    if (!lottieOn(st) || !st.seen || !st.box.getClientRects().length) return false;
+    const part = lottiePart(st, e.segment);
+    if (!part || part[0] === part[1]) return false;
+    // Its own loop goes on afterwards, when it was running.
+    const resume = !!st.play && (st.play.resume || (st.play.own && st.play.loop));
+    st.play = { from: part[0], to: part[1], resume, loop: e.loop === true, speed: speedOf(e.speed, 0), chained: !!chained };
+    st.at = part[0];
+    drawLottie(st);
+    settleLotties();
+    return true;
+  }
+
+  function lottieRuns(st) { return !!st.anim && !!st.play && lottieOn(st) && st.seen && host.visible !== false && !snapshotMode; }
+
+  function settleLotties() {
+    let some = false;
+    for (const st of lotties.values()) {
+      // What only plays as a short effect needs no button, so a pause ends
+      // with what was paused.
+      const wants = st.node.autoplay !== false || (!!st.play && st.play.loop);
+      if (!wants) st.paused = false;
+      // Less motion was asked for: an effect ends, and what plays by itself
+      // waits at its first frame.
+      if (st.anim && !st.paused && !lottieOn(st) && (st.at !== st.ip || (st.play && !st.play.own))) {
+        st.play = null;
+        startLottie(st);
+        st.at = st.ip;
+        drawLottie(st);
+      }
+      const runs = lottieRuns(st), playing = lottieOn(st) && !!st.play, word = playing ? "pause_picture" : "play_picture";
+      some = some || runs;
+      if (!runs) st.last = 0;
+      if (st.button.dataset.flText !== word) {
+        sayShell(st.button, "aria", word);
+        st.button.textContent = playing ? "\u275A\u275A" : "\u25B6\uFE0E";
+      }
+      st.button.hidden = snapshotMode || !st.anim || (!wants && document.activeElement !== st.button);
+    }
+    if (some && !lottieFrame) lottieFrame = requestAnimationFrame(tickLotties);
+  }
+
+  function tickLotties(now) {
+    lottieFrame = 0;
+    for (const st of [...lotties.values()]) if (lottieRuns(st)) stepLottie(st, now);
+    settleLotties();
+  }
+
+  function stepLottie(st, now) {
+    // A page that was held up goes on from where it was.
+    const p = st.play, ms = st.last ? Math.min(Math.max(now - st.last, 0), 250) : 0;
+    st.last = now;
+    const back = p.to < p.from, span = Math.abs(p.to - p.from);
+    let gone = Math.abs(st.at - p.from) + ms / 1000 * st.fr * (p.speed || speedOf(st.node.speed, 1));
+    // The frame a part ends at is the next one's first.
+    const last = back ? span : Math.max(span - 1, 0), over = gone >= (p.loop ? span : last);
+    if (over) gone = p.loop ? gone % span : last;
+    st.at = p.from + (back ? -gone : gone);
+    if (st.at >= st.op) st.at = Math.max(st.op - 1, st.ip);
+    drawLottie(st);
+    if (!over || p.loop) return;
+    st.play = null;
+    // What an effect played over goes on, when it is one that never ends.
+    if (p.resume) startLottie(st);
+    const h = (st.node.on || {}).complete;
+    if (h && !p.chained) send(st.node, h, null, undefined, true);
+  }
+
   // --- video and audio ----------------------------------------------------
   //
   // A clip (RFC IR §4.5) is drawn as the browser's own player. What the page
@@ -4588,6 +4828,7 @@
       const stage = el.classList.contains("fl-gallery-stage"); // an enlarged picture is no node's element
       if (stage ? !el.isConnected : els.get(el.dataset.flId) !== el) releaseMoving(el);
     }
+    for (const st of [...lotties.values()]) if (els.get(st.node.id) !== st.el) dropLottie(st);
     for (const st of [...clips]) {
       if (els.get(st.el.dataset.flId) === st.el) continue;
       clips.delete(st);
@@ -4635,6 +4876,7 @@
   // person's motion setting.
   function replayClips() {
     settleMoving();
+    settleLotties();
     for (const st of clips) if (st.media) clipProps(st);
     settleClips();
   }
@@ -5428,6 +5670,7 @@
       img.addEventListener("load", r, { once: true });
       img.addEventListener("error", r, { once: true });
     }));
+    for (const st of lotties.values()) if (st.loading) loads.push(st.loading);
     const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
     const frames2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     return Promise.race([Promise.all([fonts].concat(loads)), new Promise((r) => setTimeout(r, 10000))]).then(frames2);
@@ -5472,6 +5715,7 @@
       for (const img of el.querySelectorAll("img")) {
         if (img.closest("[data-fl-id]") === el && img.complete && img.naturalWidth === 0) add(id, "image_failed");
       }
+      if (el.dataset.flType === "lottie" && "missing" in el.dataset) add(id, "image_failed");
       if (bound.has(id) && !el.textContent.trim() && !el.querySelector("img, svg, canvas")) add(id, "empty");
       if (!snap.full_height && !fold && leaf && r.top >= vh) { fold = true; add(id, "below_fold"); }
     }

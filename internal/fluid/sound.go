@@ -46,27 +46,31 @@ func checkVolume(raw json.RawMessage) error {
 // checkSounds holds a tree the agent writes to MaxTreeSounds. was is the
 // tree before, as in checkMotions.
 func checkSounds(was, root *Node) error {
-	sounds := func(root *Node) int {
-		return countNodes(root, func(n *Node) int {
-			if n.Type == TypeSound {
-				return 1
-			}
-			return 0
-		})
-	}
-	if n := sounds(root); n > MaxTreeSounds && n > sounds(was) {
+	if n := countType(root, TypeSound); n > MaxTreeSounds && n > countType(was, TypeSound) {
 		return invalidf("the tree has %d sound nodes, over %d", n, MaxTreeSounds)
 	}
 	return nil
 }
 
-func soundStrings(t Tree, k string) []string {
+// countType is how many nodes of type typ root holds.
+func countType(root *Node, typ string) int {
+	return countNodes(root, func(n *Node) int {
+		if n.Type == typ {
+			return 1
+		}
+		return 0
+	})
+}
+
+// typeStrings lists field k (SourceFile or SourceMedia) of the src of every
+// drawn node of type typ, each once.
+func typeStrings(t Tree, typ, k string) []string {
 	if t.Root == nil {
 		return nil
 	}
 	var out []string
 	walk(t.Root, nil, func(n, _ *Node) bool {
-		if n.Type == TypeSound {
+		if n.Type == typ {
 			if s := sourceString(n.Props["src"], k); s != "" && !contains(out, s) {
 				out = append(out, s)
 			}
@@ -77,10 +81,10 @@ func soundStrings(t Tree, k string) []string {
 }
 
 // SoundFiles lists the workspace files the drawn tree's sounds name.
-func SoundFiles(t Tree) []string { return soundStrings(t, SourceFile) }
+func SoundFiles(t Tree) []string { return typeStrings(t, TypeSound, SourceFile) }
 
 // SoundMedia lists the pinned hashes the drawn tree's sounds name.
-func SoundMedia(t Tree) []string { return soundStrings(t, SourceMedia) }
+func SoundMedia(t Tree) []string { return typeStrings(t, TypeSound, SourceMedia) }
 
 // SoundNodes lists the ids of the tree's sound nodes, those its prepared
 // reactions would put included.

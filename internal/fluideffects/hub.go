@@ -34,6 +34,10 @@ type Play struct {
 	To []string `json:"to,omitempty"`
 	// NotSubject is the person whose own page has played it already.
 	NotSubject string `json:"not_subject,omitempty"`
+	// Chained says a lottie node's complete started it: the animations it
+	// plays send no complete of their own, or two people's pages could go on
+	// starting each other's for ever.
+	Chained bool `json:"chained,omitempty"`
 }
 
 // Page is one open page.

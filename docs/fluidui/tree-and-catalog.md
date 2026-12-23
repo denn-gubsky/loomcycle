@@ -40,6 +40,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `video` | `src` or `sources`; `label`, `poster`, `captions`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end`, `fit`, `aspect` ([Video and sound](video-and-sound.md)) | `play`, `pause`, `seek`, `ended` | the position in seconds; `ended` none |
 | `audio` | `src` or `sources`; `label`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end` | `play`, `pause`, `seek`, `ended` | the same |
 | `sound` | `src`, `volume`, `label`; drawn as nothing, played by an [effect](effects.md#sounds) | | |
+| `lottie` | `src`; `label`, `loop`, `autoplay`, `speed`, `fit`, `aspect`, `width` ([Lottie animations](lottie.md)) | `complete` | none |
 | `progress` | `value`, `max` (default 1) | — | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — | — |
 | `stat` | `label`, `value`, `delta`, `good` (`up` or `down`), `spark` (numbers), `format` (see [Live data](live-data.md#live-data-the-data-model-from-stat-gauge-and-clock-rfc-hr-p1)) | — | — |

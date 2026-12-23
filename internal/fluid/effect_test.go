@@ -55,7 +55,7 @@ func TestEffects_AListIsHeldToItsShapeAndItsTargets(t *testing.T) {
 		`[{"motion":"t","attention":"pulse","delay_ms":5001}]`:   "delay_ms",
 		`[{"motion":"t","attention":"pulse","delay_ms":-1}]`:     "delay_ms",
 		`[{"motion":"t","attention":"pulse","url":"https://x"}]`: "unknown field",
-		`[{"lottie":"t"}]`:                                       "no lottie node yet",
+		`[{"lottie":"t"}]`:                                       "as a lottie, and it is a text",
 		`[{"Motion":"t","attention":"pulse"}]`:                   "unknown field",
 		`[7]`:                                                    "effect 0 must be",
 	} {
