@@ -1204,7 +1204,8 @@ func (m *Memory) auditSql(ctx context.Context, op, scope, scopeID, statement str
 
 // sqlAuditTransport is where a SQL Memory call came from, for its audit
 // record (RFC HN §3.6): "app" for a workspace program's call (RFC IO §4.6),
-// "run" for any other call inside a run, else the transport the request
+// "run" for any other call inside a run, "feed" for a surface's sql feed
+// (RFC IR §4.10), else the transport the request
 // arrived on as its surface stamped it ("mcp" for the MCP endpoint and stdio),
 // and "http" for a request on an HTTP route (or one no surface named).
 //
@@ -1216,6 +1217,9 @@ func sqlAuditTransport(ctx context.Context) string {
 	}
 	if tools.RunID(ctx) != "" {
 		return "run"
+	}
+	if ctx.Value(feedReadKey{}) != nil {
+		return "feed"
 	}
 	switch t := authz.TransportFrom(ctx); t {
 	case "", "webui":

@@ -96,7 +96,7 @@ func TestRunRouting_ReplacesTheDefinitionsBlockWhole(t *testing.T) {
 	srv, _, _, _ := routedServer(t)
 	def := config.AgentDef{Tier: "middle", Routing: &config.AgentRouting{QueueAware: true, SwitchAfterMS: 5000}}
 
-	off, err := srv.effectiveDef(context.Background(), def, runOverrides{QueueRouting: &config.AgentRouting{}})
+	off, err := srv.effectiveDef(context.Background(), "", def, runOverrides{QueueRouting: &config.AgentRouting{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestRunRouting_ReplacesTheDefinitionsBlockWhole(t *testing.T) {
 		t.Errorf("empty per-run block: effective routing = %+v, want an empty block", off.Routing)
 	}
 
-	own, err := srv.effectiveDef(context.Background(), def, runOverrides{QueueRouting: &config.AgentRouting{QueueAware: true}})
+	own, err := srv.effectiveDef(context.Background(), "", def, runOverrides{QueueRouting: &config.AgentRouting{QueueAware: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestRunRouting_ReplacesTheDefinitionsBlockWhole(t *testing.T) {
 		t.Errorf("the stored definition's block was changed: %+v", def.Routing)
 	}
 
-	kept, err := srv.effectiveDef(context.Background(), def, runOverrides{})
+	kept, err := srv.effectiveDef(context.Background(), "", def, runOverrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,11 +132,11 @@ func TestRunRouting_QueueAwareOnAPinIsRefused(t *testing.T) {
 	srv, ts, prov, _ := routedServer(t)
 
 	pinned := config.AgentDef{Provider: "primary", Model: "model-a"}
-	_, err := srv.effectiveDef(context.Background(), pinned, runOverrides{QueueRouting: &config.AgentRouting{QueueAware: true}})
+	_, err := srv.effectiveDef(context.Background(), "", pinned, runOverrides{QueueRouting: &config.AgentRouting{QueueAware: true}})
 	if !errors.Is(err, runner.ErrInvalidArgument) || !strings.Contains(fmt.Sprint(err), "routing.queue_aware") {
 		t.Errorf("pinned agent + per-run queue_aware: err = %v, want ErrInvalidArgument naming routing.queue_aware", err)
 	}
-	if _, err := srv.effectiveDef(context.Background(), pinned, runOverrides{QueueRouting: &config.AgentRouting{}}); err != nil {
+	if _, err := srv.effectiveDef(context.Background(), "", pinned, runOverrides{QueueRouting: &config.AgentRouting{}}); err != nil {
 		t.Errorf("pinned agent + an empty block (nothing to choose): err = %v, want accepted", err)
 	}
 
