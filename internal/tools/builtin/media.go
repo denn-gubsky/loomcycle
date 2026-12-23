@@ -120,6 +120,7 @@ func (m *Media) Description() string {
 	return "Make pictures and vector drawings (SVG) from a prompt, with the models this deployment offers. " +
 		"op=profiles lists what you may ask for, by name, with the limits and what is left of them; op=generate makes them. " +
 		"Each one is kept as a file in your run's inbox and you get its reference (volume:inbox:generated/…), never its bytes; pass `to` to also copy it into a volume or a document. " +
+		"op=animate turns an SVG drawing into a Lottie animation from a list of motions: it calls no model and costs nothing. " +
 		"With to_model: true you are shown the pictures too, so you can judge them; use it only if you can see images. " +
 		"Every call costs money or machine time and is counted against a limit, so write the prompt with care and do not make more than you need. " +
 		"An error generation_unknown means the picture may have been made and billed: do not simply repeat the call."
@@ -128,7 +129,7 @@ func (m *Media) Description() string {
 const mediaInputSchema = `{
 	"type": "object",
 	"properties": {
-		"op":          {"type": "string", "enum": ["generate", "profiles"], "description": "profiles: what you may ask for, the limits and what is left. generate: make pictures."},
+		"op":          {"type": "string", "enum": ["generate", "animate", "profiles"], "description": "profiles: what you may ask for, the limits and what is left. generate: make pictures. animate: move the parts of an SVG drawing."},
 		"profile":     {"type": "string", "description": "generate: the profile to use, by a name op=profiles lists. Omit it to get the default for ` + "`makes`" + `."},
 		"makes":       {"type": "string", "enum": ["picture", "vector"], "description": "generate: what to make, when you name no profile. vector: an SVG drawing, such as an icon or a logo."},
 		"prompt":      {"type": "string", "description": "generate: what the picture shows, in plain words. Give colours, style and light as words too."},
@@ -138,10 +139,23 @@ const mediaInputSchema = `{
 		"count":       {"type": "integer", "minimum": 1, "maximum": 4, "description": "generate: how many variants, each its own call and its own cost. Default 1."},
 		"references":  {"type": "array", "items": {"type": "string"}, "description": "generate: pictures to work from, for a profile that takes them: volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>. They are sent to the model's provider."},
 		"seed":        {"type": "integer", "minimum": 0, "description": "generate: repeat a picture, on an engine that takes a seed: the same seed, prompt and profile make the same one. With count, the next variants take the next seeds."},
-		"alt":         {"type": "string", "description": "generate: a few words saying what the picture shows. The file is named after it."},
-		"to":          {"type": "object", "additionalProperties": false, "properties": {"volume": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}, "document": {"type": "object", "additionalProperties": false, "properties": {"scope": {"type": "string", "enum": ["agent", "user", "tenant"]}, "chunk_id": {"type": "string"}}, "required": ["scope", "chunk_id"]}}, "description": "generate: also put the result in one place. volume: a read-write volume of yours; a path ending in / is a folder and keeps the file's own name, count above 1 needs a folder, and an existing file is never replaced. document: an existing chunk, which becomes an image chunk; a picture it holds is replaced."},
+		"alt":         {"type": "string", "description": "generate, animate: a few words saying what the picture shows. The file is named after it."},
+		"to":          {"type": "object", "additionalProperties": false, "properties": {"volume": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}, "document": {"type": "object", "additionalProperties": false, "properties": {"scope": {"type": "string", "enum": ["agent", "user", "tenant"]}, "chunk_id": {"type": "string"}}, "required": ["scope", "chunk_id"]}}, "description": "generate, animate: also put the result in one place (an animation: a volume only). volume: a read-write volume of yours; a path ending in / is a folder and keeps the file's own name, count above 1 needs a folder, and an existing file is never replaced. document: an existing chunk, which becomes an image chunk; a picture it holds is replaced."},
 		"to_model":    {"type": "boolean", "description": "generate: show you the pictures; a vector drawing cannot be shown. Default false."},
-		"dry_run":     {"type": "boolean", "description": "generate: check the call and estimate its cost without making anything."}
+		"dry_run":     {"type": "boolean", "description": "generate: check the call and estimate its cost without making anything."},
+		"svg":         {"type": "string", "description": "animate: the drawing, as volume:<name>:<path>, volume:inbox:<path>, document:<scope>/<chunk_id> or the SVG itself."},
+		"duration_ms": {"type": "integer", "minimum": 1, "maximum": 60000, "description": "animate: how long the animation is."},
+		"loop":        {"type": "boolean", "description": "animate: it will be played over and over; you are told of a track that would jump then. Default false."},
+		"tracks":      {"type": "array", "minItems": 1, "maxItems": 100, "description": "animate: what moves. Each track moves one property of one element, from one value to another or through keyframes.", "items": {"type": "object", "additionalProperties": false, "properties": {
+			"target":    {"type": "string", "description": "The id of an element or a group in the drawing. One with no id is named by its kind and place: path-3 is the third path."},
+			"property":  {"type": "string", "enum": ["opacity", "x", "y", "scale", "rotate", "draw", "fill", "stroke"], "description": "opacity 0 to 1; x, y a shift in the drawing's units; scale 1 is the drawn size; rotate in degrees; draw 0 to 1, how much of the stroke is there; fill, stroke a colour. scale and rotate are about the element's centre."},
+			"from":      {"description": "The value at start."},
+			"to":        {"description": "The value at end."},
+			"start":     {"type": "integer", "minimum": 0, "description": "In ms. Default 0."},
+			"end":       {"type": "integer", "minimum": 0, "description": "In ms. Default duration_ms."},
+			"ease":      {"type": "string", "enum": ["linear", "in", "out", "in-out", "overshoot", "hold"], "description": "Default in-out. overshoot goes past the value and comes back; hold keeps a value until the next."},
+			"keyframes": {"type": "array", "minItems": 2, "maxItems": 32, "description": "Instead of from and to.", "items": {"type": "object", "additionalProperties": false, "properties": {"at": {"type": "integer", "minimum": 0}, "value": {}, "ease": {"type": "string", "enum": ["linear", "in", "out", "in-out", "overshoot", "hold"]}}, "required": ["at", "value"]}}
+		}, "required": ["target", "property"]}}
 	},
 	"required": ["op"]
 }`
@@ -163,6 +177,7 @@ type mediaInput struct {
 	To          *mediaTo `json:"to"`
 	ToModel     bool     `json:"to_model"`
 	DryRun      bool     `json:"dry_run"`
+	mediaMotion
 }
 
 type mediaTo struct {
@@ -200,8 +215,10 @@ func (m *Media) Execute(ctx context.Context, raw json.RawMessage) (tools.Result,
 		return m.profiles(ctx, budget)
 	case "generate":
 		return m.generate(ctx, in, budget)
+	case "animate":
+		return m.animate(ctx, in)
 	}
-	return errValidation(mediaText(mediaInvalidInput, fmt.Sprintf("unknown op %q", in.Op)), "Use op=profiles or op=generate."), nil
+	return errValidation(mediaText(mediaInvalidInput, fmt.Sprintf("unknown op %q", in.Op)), "Use op=profiles, op=generate or op=animate."), nil
 }
 
 // ---- profiles and limits ----
@@ -652,8 +669,9 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	if spent != nil {
 		rec.Cost, rec.Currency = *spent, p.currency
 	}
-	ref, stop := m.keepGenerated(ctx, p, info.MediaType, clean, rec)
+	ref, stop := m.keepGenerated(ctx, p.name, p.in.Alt, info.MediaType, clean, rec)
 	if stop != nil {
+		stop.next = "The call was paid for. " + stop.next
 		return mediaFile{}, nil, spent, stop
 	}
 	f = mediaFile{Ref: ref.Ref, MediaType: info.MediaType, Width: info.Width, Height: info.Height,

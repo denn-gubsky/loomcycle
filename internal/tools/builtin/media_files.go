@@ -32,56 +32,73 @@ var mediaRefTypes = map[string]bool{media.TypePNG: true, media.TypeJPEG: true, m
 // readReference reads a picture with the run's own authority, checks it by its
 // bytes and strips its Exif and XMP before it leaves for a provider.
 func (m *Media) readReference(ctx context.Context, raw string) (providers.ImageReference, string, tools.Result, bool) {
-	none := providers.ImageReference{}
 	fail := func(what, fix string) (providers.ImageReference, string, tools.Result, bool) {
-		return none, "", errValidation(mediaText(mediaInvalidInput, "references: "+what), fix), false
+		return providers.ImageReference{}, "", errValidation(mediaText(mediaInvalidInput, "references: "+what), fix), false
+	}
+	src, res, ok := m.readSource(ctx, "references", raw)
+	if !ok {
+		return providers.ImageReference{}, "", res, false
+	}
+	info, clean, err := media.CheckPicture(src.data, media.PictureLimits(mediaMaxReferenceSize))
+	if err != nil {
+		return fail(src.ref.raw+": "+err.Error(), "Send a PNG, JPEG or WebP picture.")
+	}
+	if !mediaRefTypes[info.MediaType] {
+		return fail(src.ref.raw+" is "+info.MediaType, "Send a PNG, JPEG or WebP picture.")
+	}
+	sum := sha256.Sum256(clean)
+	return providers.ImageReference{MediaType: info.MediaType, Data: clean}, hex.EncodeToString(sum[:]), tools.Result{}, true
+}
+
+// mediaSource is a picture or drawing a call names.
+type mediaSource struct {
+	ref  dataRef
+	data []byte
+}
+
+// readSource reads the file arg names with the run's own authority. Its bytes
+// are not checked.
+func (m *Media) readSource(ctx context.Context, arg, raw string) (mediaSource, tools.Result, bool) {
+	fail := func(what, fix string) (mediaSource, tools.Result, bool) {
+		return mediaSource{}, errValidation(mediaText(mediaInvalidInput, arg+": "+what), fix), false
 	}
 	r, err := parseDataRef(strings.TrimSpace(raw))
 	if err != nil || (r.kind != refVolume && r.kind != refDocument) {
 		return fail(fmt.Sprintf("%q is not a picture's reference", raw), "Use volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>.")
 	}
 	if res, refused := appFileReadRefusal(ctx, r); refused {
-		return none, "", res, false
+		return mediaSource{}, res, false
 	}
 	// The run's own inbox needs no grant of the agent, as for the File tool.
 	if r.kind == refDocument || r.volume != inbox.Name {
 		if res, ok := checkRefGrant(ctx, r, false, MediaToolName, "Describe the picture in the prompt"); !ok {
-			return none, "", res, false
+			return mediaSource{}, res, false
 		}
 	}
-	var data []byte
 	if r.kind == refVolume {
-		if data, err = readVolumeBytes(ctx, r, mediaMaxReferenceSize); err != nil {
+		data, err := readVolumeBytes(ctx, r, mediaMaxReferenceSize)
+		if err != nil {
 			return fail(err.Error(), "")
 		}
-	} else {
-		if m.File == nil || m.File.Docs == nil {
-			return fail("documents are not available here", "Use a volume reference.")
-		}
-		// The chunk as get_chunk reads it first, so its document's rules
-		// refuse here as they would refuse the Document tool.
-		if _, _, res, ok := (refStores{Docs: m.File.Docs}).readChunk(ctx, r); !ok {
-			return none, "", res, false
-		}
-		_, b, found, err := m.File.Docs.ReadImageAsset(ctx, r.scope, r.chunkID)
-		if err != nil {
-			slog.WarnContext(ctx, "media: a document's picture could not be read as a reference")
-			return fail(r.raw+" could not be read", "")
-		}
-		if !found {
-			return fail(r.raw+" holds no picture you may read", "")
-		}
-		data = b
+		return mediaSource{ref: r, data: data}, tools.Result{}, true
 	}
-	info, clean, err := media.CheckPicture(data, media.PictureLimits(mediaMaxReferenceSize))
+	if m.File == nil || m.File.Docs == nil {
+		return fail("documents are not available here", "Use a volume reference.")
+	}
+	// The chunk as get_chunk reads it first, so its document's rules
+	// refuse here as they would refuse the Document tool.
+	if _, _, res, ok := (refStores{Docs: m.File.Docs}).readChunk(ctx, r); !ok {
+		return mediaSource{}, res, false
+	}
+	_, data, found, err := m.File.Docs.ReadImageAsset(ctx, r.scope, r.chunkID)
 	if err != nil {
-		return fail(r.raw+": "+err.Error(), "Send a PNG, JPEG or WebP picture.")
+		slog.WarnContext(ctx, "media: a document's picture could not be read as a reference")
+		return fail(r.raw+" could not be read", "")
 	}
-	if !mediaRefTypes[info.MediaType] {
-		return fail(r.raw+" is "+info.MediaType, "Send a PNG, JPEG or WebP picture.")
+	if !found {
+		return fail(r.raw+" holds no picture you may read", "")
 	}
-	sum := sha256.Sum256(clean)
-	return providers.ImageReference{MediaType: info.MediaType, Data: clean}, hex.EncodeToString(sum[:]), tools.Result{}, true
+	return mediaSource{ref: r, data: data}, tools.Result{}, true
 }
 
 // checkGenerated types an engine's picture by its bytes and bounds it, and
@@ -146,12 +163,14 @@ func dropPNGText(b []byte) []byte {
 // mediaExt makes a picture type's second half a file name's ending.
 var mediaExt = strings.NewReplacer("jpeg", "jpg", "svg+xml", "svg")
 
-// keepGenerated puts the picture in the inbox with the record of what made it.
-func (m *Media) keepGenerated(ctx context.Context, p mediaPlan, mediaType string, data []byte, gen *store.GeneratedRecord) (inbox.Record, *mediaStop) {
-	name := mediaSlug(p.in.Alt, p.name) + "." + mediaExt.Replace(strings.TrimPrefix(mediaType, "image/"))
-	kept := inbox.Capture(ctx, inbox.Item{Name: name, MediaType: mediaType, Origin: "media:" + p.name, Dir: "generated"}, data)
+// keepGenerated puts a file in the inbox with the record of what made it: a
+// profile, or an op. It is named after alt, else after by.
+func (m *Media) keepGenerated(ctx context.Context, by, alt, mediaType string, data []byte, gen *store.GeneratedRecord) (inbox.Record, *mediaStop) {
+	_, kind, _ := strings.Cut(mediaType, "/")
+	name := mediaSlug(alt, by) + "." + mediaExt.Replace(kind)
+	kept := inbox.Capture(ctx, inbox.Item{Name: name, MediaType: mediaType, Origin: "media:" + by, Dir: "generated"}, data)
 	if !kept.Kept {
-		return inbox.Record{}, &mediaStop{code: mediaNotKept, what: "the picture was made and paid for but could not be kept: " + kept.Stub,
+		return inbox.Record{}, &mediaStop{code: mediaNotKept, what: "the file was made but could not be kept: " + kept.Stub,
 			next: "Free inbox space with File op=rm before asking again."}
 	}
 	rec := kept.Record
@@ -167,7 +186,7 @@ func (m *Media) keepGenerated(ctx context.Context, p mediaPlan, mediaType string
 			WrittenBy: ident.UserID, WrittenByRun: gen.RunID, WrittenByAgent: gen.Agent, Generated: gen,
 		})
 		if err != nil {
-			slog.WarnContext(ctx, "media: the picture was kept but the record of what made it was not", "err", err)
+			slog.WarnContext(ctx, "media: the file was kept but the record of what made it was not", "err", err)
 		}
 	}
 	return rec, nil

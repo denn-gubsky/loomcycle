@@ -680,7 +680,7 @@ func TestMedia_AnEngineErrorIsLoggedByItsClass(t *testing.T) {
 // the tool.
 func TestMediaHelp_EveryExampleIsACallTheToolTakes(t *testing.T) {
 	body := ""
-	for _, name := range []string{"Media", "Media/generate", "Media/profiles"} {
+	for _, name := range []string{"Media", "Media/generate", "Media/animate", "Media/profiles"} {
 		topic, ok := bundledHelp(t).Get(name)
 		if !ok {
 			t.Fatalf("no help article %s", name)
@@ -709,11 +709,12 @@ func TestMediaHelp_EveryExampleIsACallTheToolTakes(t *testing.T) {
 			r.offerDrawings()
 			r.engine.pic = []byte(rebuiltSVG)
 		}
+		writeDoc(t, r.docs, "check.svg", checkSVG)
 		if _, res := r.call(t, args); res.IsError {
 			t.Errorf("example %s\n = %s", args, res.Text)
 		}
 	}
-	if n < 5 {
+	if n < 8 {
 		t.Errorf("%d examples", n)
 	}
 }
