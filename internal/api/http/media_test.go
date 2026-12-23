@@ -215,7 +215,7 @@ func (onePixel) GenerateImage(context.Context, providers.ImageRequest) (provider
 
 func TestMediaLedger_PricesAGenerationFromTheLiveTable(t *testing.T) {
 	srv, _ := newUsageTestServer(t)
-	if _, _, priced := srv.MediaLedger().Price("cloud", "nano", config.GenerationCounts{Pieces: 1}); priced {
+	if _, _, priced := srv.MediaLedger().Price(runCtx("r"), "", "cloud", "nano", config.GenerationCounts{Pieces: 1}); priced {
 		t.Error("a model absent from the table has a price")
 	}
 }

@@ -4064,6 +4064,7 @@ export interface RoutingMediaProfile {
   model: string;
   reachable?: boolean;
   listed?: boolean;
+  problem?: string; // why a call to it is refused now
 }
 
 // SearchRoutingProvider is one entry in the RFC BB search cascade: the ordered

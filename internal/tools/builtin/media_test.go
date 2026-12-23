@@ -58,9 +58,11 @@ type mediaFakeLedger struct {
 	refusal   string
 	unusable  string
 	charges   []MediaCharge
+	sources   []string // whose key each price was asked for
 }
 
-func (l *mediaFakeLedger) Price(_, _ string, n config.GenerationCounts) (float64, string, bool) {
+func (l *mediaFakeLedger) Price(_ context.Context, source, _, _ string, n config.GenerationCounts) (float64, string, bool) {
+	l.sources = append(l.sources, source)
 	c := l.each*float64(n.Pieces) + l.perSecond*n.Seconds
 	if l.tokens {
 		c += float64(n.TextOutput+n.ImageOutput) / 1000

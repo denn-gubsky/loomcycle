@@ -10,7 +10,6 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -36,8 +35,12 @@ import (
 type Media struct {
 	// Config is the operator's block, resolved.
 	Config *config.MediaConfig
-	// Engines is what serves each profile, by profile name.
+	// Engines is what serves each profile, by profile name, as the operator's
+	// YAML has it.
 	Engines map[string]MediaEngine
+	// Models finds the engine of a profile whose model the run's tenant or the
+	// deployment changed while the service runs (RFC IU). Bound with Ledger.
+	Models MediaModels
 	// Ledger prices and records calls, and answers for the caller's budgets.
 	// Bound at boot once the server exists.
 	Ledger MediaLedger
@@ -48,22 +51,44 @@ type Media struct {
 	// those that fit as they are.
 	Shrink tools.ImageReencoder
 
-	// loops is held while a piece of music is searched for a loop.
-	loops sync.Mutex
+	// loops are the turns of searching a piece of music for a loop.
+	loops mediaTurns
 }
 
 // MediaEngine is the model behind a profile.
 type MediaEngine struct {
 	Provider, Model, License string
+	// Stored marks a model chosen while the service runs. The YAML's words about
+	// a licence, License and the profile's terms, are not about it.
+	Stored bool
+	// Own marks a provider the tenant brought: whatever it costs is the tenant's.
+	Own bool
 	// The one that fits what the profile makes.
 	Images providers.ImageGenerator
 	Sounds providers.AudioGenerator
 }
 
+// MediaModels is the server's model configuration, for the run on ctx.
+type MediaModels interface {
+	// MediaEngine is the engine behind the models: alias where a stored layer
+	// chose it; false leaves the profile to its entry in Media.Engines. calling
+	// is false for a view, which asks no access rule. An error is
+	// ErrMediaModelDenied, ErrMediaModelUnreadable or a configuration that
+	// cannot be used, and its text is not for a model: it can name a provider.
+	MediaEngine(ctx context.Context, alias string, calling bool) (MediaEngine, bool, error)
+}
+
+var (
+	ErrMediaModelDenied     = errors.New("an access rule does not allow the media model")
+	ErrMediaModelUnreadable = errors.New("the model configuration cannot be read")
+)
+
 // MediaLedger is what the server knows about money, for the run on ctx.
 type MediaLedger interface {
-	// Price is what n costs on the model, and whether it has a price.
-	Price(provider, model string, n config.GenerationCounts) (cost float64, currency string, priced bool)
+	// Price is what n costs on the model, and whether it has a price. source is
+	// whose key pays ("operator", "tenant", "user"), "" where the call has not
+	// said yet.
+	Price(ctx context.Context, source, provider, model string, n config.GenerationCounts) (cost float64, currency string, priced bool)
 	// Charge records one call.
 	Charge(ctx context.Context, c MediaCharge) error
 	// MonthSpent is what the run's tenant has spent on generation since from.
@@ -114,6 +139,13 @@ const (
 	mediaRecordedPrompt   = 4000
 	mediaMaxReferenceSize = 20 << 20
 	mediaDefaultAspect    = "1:1"
+	// What an engine's own prompt template adds to what was sent, and the most
+	// one file is taken to cost in output, as for a chat answer (providerbuild).
+	mediaMaxTemplateTokens = 8 << 10
+	mediaMaxOutputTokens   = 256 << 10
+	// A reference is billed by its pixels, which a plain one packs into a few
+	// hundred bytes.
+	mediaMaxReferenceTokens = 8 << 10
 )
 
 // mediaAspects is the width and height of each aspect at size 1k; 2k is twice
@@ -246,11 +278,54 @@ func (m *Media) Execute(ctx context.Context, raw json.RawMessage) (tools.Result,
 func (m *Media) allowed(ctx context.Context) []string {
 	var out []string
 	for _, name := range tools.PolicyOf(ctx).Media.Allowed(m.Config) {
-		if m.Ledger.MayUse(ctx, m.Engines[name].Provider) == nil {
+		// One whose model cannot be told is kept: a call to it says why.
+		if e, err := m.engine(ctx, name, false); err != nil || m.Ledger.MayUse(ctx, e.Provider) == nil {
 			out = append(out, name)
 		}
 	}
 	return out
+}
+
+// engine is what serves profile name for the run on ctx.
+func (m *Media) engine(ctx context.Context, name string, calling bool) (MediaEngine, error) {
+	if m.Models != nil {
+		if e, stored, err := m.Models.MediaEngine(ctx, m.Config.Profiles[name].Model, calling); err != nil || stored {
+			return e, err
+		}
+	}
+	return m.Engines[name], nil
+}
+
+// terms is the operator's sentence about the licence, which is about the YAML's
+// model only.
+func (m *Media) terms(name string, e MediaEngine) string {
+	if e.Stored {
+		return ""
+	}
+	return m.Config.Profiles[name].Terms
+}
+
+// keySource is whose key pays a call: what the engine said, and before that or
+// where it said nothing, what is known without it.
+func (e MediaEngine) keySource(said string) string {
+	if said == "" && e.Own {
+		return "tenant"
+	}
+	return said
+}
+
+// noEngine words why a profile's model cannot be used. The reason itself stays
+// in the log: a model is never shown a provider.
+func (m *Media) noEngine(ctx context.Context, name, others string, err error) tools.Result {
+	slog.WarnContext(ctx, "media: a profile's model cannot be used", "profile", name, "err", err)
+	switch {
+	case errors.Is(err, ErrMediaModelDenied):
+		return errPermission(mediaText(mediaProfileNotAllowed, fmt.Sprintf("an access rule does not allow the model behind profile %q", name)), mediaOthers(others))
+	case errors.Is(err, ErrMediaModelUnreadable):
+		return errTransient(mediaText(mediaFailed, "the model configuration cannot be read now"), "Nothing was made or counted. Try once more later.")
+	}
+	return errBusiness(mediaText(mediaFailed, fmt.Sprintf("the model set for profile %q cannot be used; whoever manages the model configuration sees why at its alias %q", name, m.Config.Profiles[name].Model)),
+		mediaOthers(others))
 }
 
 // caps are the bounds of the run's own count and of its tree's: the
@@ -350,6 +425,8 @@ type mediaProfileView struct {
 	MaxSeconds  int      `json:"max_seconds,omitempty"`
 	License     string   `json:"license,omitempty"`
 	Terms       string   `json:"terms,omitempty"`
+	// Unavailable says that its model cannot be used now, so a call will fail.
+	Unavailable bool `json:"unavailable,omitempty"`
 	// Estimate is about what one file costs: a picture at the first size, a
 	// sound at the most seconds.
 	Estimate *float64 `json:"estimate,omitempty"`
@@ -360,10 +437,11 @@ func (m *Media) profiles(ctx context.Context, b *mediaBudget) (tools.Result, err
 	allowed := m.allowed(ctx)
 	views := []mediaProfileView{}
 	for _, name := range allowed {
-		p, e := m.Config.Profiles[name], m.Engines[name]
+		p := m.Config.Profiles[name]
+		e, err := m.engine(ctx, name, false)
 		def, _ := tools.PolicyOf(ctx).Media.Pick(m.Config, "", p.Makes)
 		v := mediaProfileView{Profile: name, Makes: p.Makes, Default: def == name, About: p.About, Sizes: p.Sizes,
-			Transparent: p.Transparent, References: p.References, MaxSeconds: p.MaxSeconds, License: e.License, Terms: p.Terms}
+			Transparent: p.Transparent, References: p.References, MaxSeconds: p.MaxSeconds, License: e.License, Terms: m.terms(name, e), Unavailable: err != nil}
 		size := ""
 		if len(p.Sizes) > 0 {
 			size = p.Sizes[0]
@@ -372,7 +450,7 @@ func (m *Media) profiles(ctx context.Context, b *mediaBudget) (tools.Result, err
 		if config.MediaMakesAudio(p.Makes) {
 			counts = soundCounts("", float64(p.MaxSeconds))
 		}
-		if cost, cur, priced := m.Ledger.Price(e.Provider, e.Model, counts); priced {
+		if cost, cur, priced := m.Ledger.Price(ctx, e.keySource(""), e.Provider, e.Model, counts); priced {
 			c := roundMoney(cost)
 			v.Estimate, currency = &c, cur
 		}
@@ -484,7 +562,11 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 		}
 		return mediaPlan{}, errValidation(mediaText(mediaProfileNotAllowed, what), mediaOthers(names)), false
 	}
-	p := mediaPlan{in: in, name: name, profile: m.Config.Profiles[name], engine: m.Engines[name], count: in.Count}
+	p := mediaPlan{in: in, name: name, profile: m.Config.Profiles[name], count: in.Count}
+	var err error
+	if p.engine, err = m.engine(ctx, name, true); err != nil {
+		return mediaPlan{}, m.noEngine(ctx, name, without(allowed, name), err), false
+	}
 	if err := m.Ledger.MayUse(ctx, p.engine.Provider); errors.Is(err, providers.ErrNoOperatorKey) {
 		return mediaPlan{}, mediaNoKey(name, names).result(), false
 	} else if err != nil {
@@ -530,7 +612,16 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 		}
 		p.estimate, p.each = estimateCounts(in.Prompt, p.profile.Makes, p.size, len(p.refs)), mediaSpent{pictures: 1}
 	}
-	p.each.cost, p.currency, _ = m.Ledger.Price(p.engine.Provider, p.engine.Model, p.estimate)
+	var priced bool
+	p.each.cost, p.currency, priced = m.Ledger.Price(ctx, p.engine.keySource(""), p.engine.Provider, p.engine.Model, p.estimate)
+	// Whoever saved the model was asked for a price only under the operator's own
+	// limits. An agent's limit needs one too.
+	runCap, _ := m.caps(ctx)
+	_, monthly := config.MediaMoneyCap(m.Config.MaxCostPerTenantMonth)
+	if p.engine.Stored && !priced && (runCap.maxCost > 0 || monthly) {
+		return mediaPlan{}, errBusiness(mediaText(mediaFailed, fmt.Sprintf("the model behind profile %q has no price, so its cost could not be counted against the money limits here", name)),
+			mediaOthers(without(allowed, name))), false
+	}
 	return p, tools.Result{}, true
 }
 
@@ -602,6 +693,11 @@ func (p mediaPlan) noun() string {
 		return "drawing"
 	}
 	return "picture"
+}
+
+// without is names less name, as mediaOthers takes them.
+func without(names []string, name string) string {
+	return strings.Join(slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == name }), ", ")
 }
 
 func mediaOthers(names string) string {
@@ -681,12 +777,11 @@ func (s *mediaStop) result() tools.Result {
 // was made before it is kept and reported beside the reason.
 func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *mediaHold) (tools.Result, error) {
 	var (
-		files   []mediaFile
-		images  []tools.Image
-		notes   []string
-		stop    *mediaStop
-		cost    float64
-		anyCost bool
+		files  []mediaFile
+		images []tools.Image
+		notes  []string
+		stop   *mediaStop
+		cost   *mediaCost
 	)
 	runCap, treeCap := m.caps(ctx)
 	for i := range p.count {
@@ -699,7 +794,10 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 		}
 		f, made, spent, s := m.one(ctx, p, i, hold)
 		if spent != nil {
-			cost, anyCost = cost+*spent, true
+			if cost == nil {
+				cost = &mediaCost{currency: spent.currency}
+			}
+			cost.amount += spent.amount
 		}
 		if s != nil {
 			stop = s
@@ -732,11 +830,11 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 	if p.engine.License != "" {
 		out["license"] = p.engine.License
 	}
-	if p.profile.Terms != "" {
-		out["terms"] = p.profile.Terms
+	if terms := m.terms(p.name, p.engine); terms != "" {
+		out["terms"] = terms
 	}
-	if anyCost {
-		out["cost"], out["currency"] = roundMoney(cost), p.currency
+	if cost != nil {
+		out["cost"], out["currency"] = roundMoney(cost.amount), cost.currency
 	}
 	if len(notes) > 0 {
 		out["notes"] = notes
@@ -749,6 +847,13 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 	return res, err
 }
 
+// mediaCost is what calls came to. Its currency is known once they are billed:
+// before that it is not known whose price holds.
+type mediaCost struct {
+	amount   float64
+	currency string
+}
+
 // engineAnswer is an engine's answer, of whatever kind.
 type engineAnswer struct {
 	data                []byte
@@ -757,7 +862,27 @@ type engineAnswer struct {
 	keySource, keyOwner string
 }
 
+// ask calls the engine. The tokens it says it used are spent from budgets that
+// other runs share, so no more is believed than the call can have used.
 func (p mediaPlan) ask(ctx context.Context, seed int64) (engineAnswer, error) {
+	a, err := p.call(ctx, seed)
+	a.keySource = p.engine.keySource(a.keySource)
+	if a.usage != nil {
+		sent := len(p.in.Prompt) + mediaMaxTemplateTokens
+		for _, r := range p.refs {
+			sent += max(len(r.Data), mediaMaxReferenceTokens)
+		}
+		u := *a.usage
+		u.TextInput = min(max(u.TextInput, 0), sent)
+		u.ImageInput = min(max(u.ImageInput, 0), sent-u.TextInput)
+		u.TextOutput = min(max(u.TextOutput, 0), mediaMaxOutputTokens)
+		u.ImageOutput = min(max(u.ImageOutput, 0), mediaMaxOutputTokens-u.TextOutput)
+		a.usage = &u
+	}
+	return a, err
+}
+
+func (p mediaPlan) call(ctx context.Context, seed int64) (engineAnswer, error) {
 	if p.audio() {
 		r, err := p.engine.Sounds.GenerateAudio(ctx, providers.GenerateAudioRequest{Model: p.engine.Model, Prompt: p.in.Prompt, Seconds: p.in.Seconds, Seed: &seed,
 			Instrumental: p.music() && (p.in.Instrumental == nil || *p.in.Instrumental)})
@@ -772,7 +897,7 @@ func (p mediaPlan) ask(ctx context.Context, seed int64) (engineAnswer, error) {
 
 // one makes, checks, bills and keeps the i-th file. spent is what it cost, nil
 // when it was not billed or has no price.
-func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f mediaFile, made mediaChecked, spent *float64, stop *mediaStop) {
+func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f mediaFile, made mediaChecked, spent *mediaCost, stop *mediaStop) {
 	seed := p.seed + int64(i)
 	resp, err := p.ask(ctx, seed)
 	if err != nil {
@@ -805,7 +930,7 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 			next: "The call was paid for. Another profile may do better."}
 	}
 	rec := &store.GeneratedRecord{
-		Profile: p.name, Model: p.engine.Model, License: p.engine.License, Terms: p.profile.Terms,
+		Profile: p.name, Model: p.engine.Model, License: p.engine.License, Terms: m.terms(p.name, p.engine),
 		RunID: tools.RunID(ctx), Agent: mediaAgent(ctx), At: time.Now().UTC(), By: tools.RunIdentity(ctx).UserID,
 		ReferencesSHA256: p.refHashes, Finished: made.finished, Loop: made.loop,
 	}
@@ -814,7 +939,7 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 		rec.Seed = &seed
 	}
 	if spent != nil {
-		rec.Cost, rec.Currency = *spent, p.currency
+		rec.Cost, rec.Currency = spent.amount, spent.currency
 	}
 	ref, stop := m.keepGenerated(ctx, p.name, p.in.Alt, made.mediaType, made.data, rec)
 	if stop != nil {
@@ -834,7 +959,7 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 
 // bill records the call and settles its reservation. seconds is a sound's real
 // length, 0 for one not known, which is billed as asked for.
-func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, seconds float64, hold *mediaHold) *float64 {
+func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, seconds float64, hold *mediaHold) *mediaCost {
 	c := MediaCharge{Purpose: store.UsagePurposeImageGeneration, Provider: p.engine.Provider, Model: p.engine.Model,
 		CredentialSource: resp.keySource, CredentialScopeID: resp.keyOwner, Pieces: 1}
 	// An engine that reports no tokens is billed at the estimate: a
@@ -854,7 +979,7 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, second
 		}
 		c.Seconds = counts.Seconds
 	}
-	c.Cost, c.Currency, c.Priced = m.Ledger.Price(p.engine.Provider, p.engine.Model, counts)
+	c.Cost, c.Currency, c.Priced = m.Ledger.Price(ctx, resp.keySource, p.engine.Provider, p.engine.Model, counts)
 	if err := m.Ledger.Charge(ctx, c); err != nil {
 		slog.WarnContext(ctx, "media: a generation call's usage was not recorded", "err", err)
 	}
@@ -864,7 +989,7 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, second
 	if !c.Priced {
 		return nil
 	}
-	return &c.Cost
+	return &mediaCost{c.Cost, c.Currency}
 }
 
 // mediaErrClass names an engine's failure for the log. The error's own text is
@@ -886,7 +1011,7 @@ func mediaErrClass(err error) string {
 func (m *Media) engineStop(ctx context.Context, p mediaPlan, err error) *mediaStop {
 	var refused *providers.GenerationRefusedError
 	others := func() string {
-		return strings.Join(slices.DeleteFunc(m.allowed(ctx), func(n string) bool { return n == p.name }), ", ")
+		return without(m.allowed(ctx), p.name)
 	}
 	switch {
 	case errors.Is(err, providers.ErrGenerationUnknown):
@@ -902,6 +1027,12 @@ func (m *Media) engineStop(ctx context.Context, p mediaPlan, err error) *mediaSt
 		return &mediaStop{code: mediaRefused, what: why, next: "Nothing was made or counted. Change what the prompt asks for; the same prompt will be refused again."}
 	case errors.Is(err, providers.ErrNoOperatorKey):
 		return mediaNoKey(p.name, others())
+	case errors.Is(err, providers.ErrOwnProviderKey), errors.Is(err, providers.ErrCredentialUnusable):
+		// The error's own text stays out of the log: it comes from the key lookup.
+		slog.WarnContext(ctx, "media: the caller's own key cannot be used", "profile", p.name, "provider", p.engine.Provider,
+			"own_provider", errors.Is(err, providers.ErrOwnProviderKey))
+		return &mediaStop{code: mediaKeyMissing, what: fmt.Sprintf("the key of your own for profile %q is missing or cannot be used, so it makes nothing until whoever manages the credentials sets it", p.name),
+			next: mediaOthers(others())}
 	case errors.Is(err, providers.ErrOperatorKeyForbidden):
 		return &mediaStop{code: mediaKeyRestricted, what: "this run may not use the operator's provider key, and has none of its own for this provider",
 			next: mediaOthers(others())}

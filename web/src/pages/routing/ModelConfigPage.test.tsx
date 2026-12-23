@@ -504,6 +504,30 @@ describe("a speech alias", () => {
   });
 });
 
+describe("a media alias", () => {
+  it("can be pointed at another model and priced by the file, and offers only providers that make media", async () => {
+    const c = config();
+    const draw = { provider: "primary", model: "img-1", kind: "image_generator", source: "yaml" as const };
+    c.effective!.models["draw"] = draw;
+    c.inherited!.models["draw"] = draw;
+    c.effective!.pricing.models["primary/img-1"] = { per_piece: 0.04, source: "yaml" } as never;
+    answers["GET /v1/_model_config"] = () => [200, c];
+    await mount();
+    await click([...el.querySelectorAll<HTMLElement>(".etree-name")].find((x) => x.textContent === "draw")!);
+    expect(has("Hide")).toBe(false);
+    expect(has("Try it")).toBe(false);
+    expect(text()).toContain("0.04 USD per file");
+    await pick("primary", "img-2", "Use this");
+    const perFile = [...el.querySelectorAll<HTMLLabelElement>(".routing-price-fields label")].find((l) => l.textContent!.includes("per file"))!;
+    await type(perFile.querySelector("input")!, "0.05");
+    await click(button("Save"));
+    expect(patches()[0]!.body!.patch).toEqual({
+      models: { draw: { provider: "primary", model: "img-2", kind: "image_generator" } },
+      pricing: { models: { "primary/img-2": { per_piece: 0.05, currency: "USD" } } },
+    });
+  });
+});
+
 describe("an admin", () => {
   it("edits the layer on screen, not the tenant typed since", async () => {
     answers["GET /v1/_model_config"] = (c) => [200, c.url.includes("scope=deployment") ? config({ scope: "deployment", tenant: undefined, policy: undefined }) : config({ tenant: new URLSearchParams(c.url.split("?")[1]).get("tenant") ?? "acme" })];

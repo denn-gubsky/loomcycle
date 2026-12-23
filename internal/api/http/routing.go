@@ -116,6 +116,8 @@ type routingMediaProfile struct {
 	Model     string `json:"model"`
 	Reachable *bool  `json:"reachable,omitempty"`
 	Listed    *bool  `json:"listed,omitempty"`
+	// Problem is why a call to it is refused now, as for a tier.
+	Problem string `json:"problem,omitempty"`
 }
 
 // searchRoutingProvider is one entry in the search cascade for the routing view.
@@ -429,7 +431,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 
 	resp.Embedder = s.routingEmbedder(models)
 	resp.Decision = s.routingDecision(r.Context(), snap, restricted, restrictTenant, restrictUser)
-	resp.Media = s.routingMedia(r.Context(), snap, restricted, restrictTenant, restrictUser)
+	resp.Media = s.routingMedia(r.Context(), models, snap, restricted, restrictTenant, restrictUser)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -486,20 +488,32 @@ func (s *Server) routingDecision(ctx context.Context, snap map[string]resolve.Av
 
 // routingMedia reports the generation profiles the server was started with, or
 // nil when there are none. They are read from the tool, not the live config:
-// a changed media block needs a restart. A restricted tenant sees only the
-// profiles whose provider it can key, the ones its calls are not refused.
-func (s *Server) routingMedia(ctx context.Context, snap map[string]resolve.Availability, restricted bool, tenantID, userID string) *routingMedia {
+// a changed media block needs a restart. A model that a stored layer changed is
+// the one in models. A restricted tenant sees only the profiles whose provider
+// it can key, the ones its calls are not refused.
+func (s *Server) routingMedia(ctx context.Context, models *modelconfig.Effective, snap map[string]resolve.Availability, restricted bool, tenantID, userID string) *routingMedia {
 	tool := s.mediaTool()
 	if tool == nil || !tool.Config.Enabled() {
 		return nil
 	}
 	out := &routingMedia{Profiles: []routingMediaProfile{}}
 	for _, name := range tool.Config.ProfileNames() {
-		e, makes := tool.Engines[name], tool.Config.Profiles[name].Makes
+		makes := tool.Config.Profiles[name].Makes
+		p := routingMediaProfile{Name: name, Makes: makes, Default: tool.Config.Defaults[makes] == name}
+		e, stored, err := s.mediaEngine(ctx, models, tenantID, tool.Config.Profiles[name].Model, false)
+		if err != nil {
+			ref := models.Config.Models[tool.Config.Profiles[name].Model]
+			p.Provider, p.Model, p.Problem = ref.Provider, ref.Model, err.Error()
+			out.Profiles = append(out.Profiles, p)
+			continue
+		}
+		if !stored {
+			e = tool.Engines[name]
+		}
 		if restricted && !s.providerKeyable(ctx, e.Provider, tenantID, "", userID) {
 			continue
 		}
-		p := routingMediaProfile{Name: name, Makes: makes, Default: tool.Config.Defaults[makes] == name, Provider: e.Provider, Model: e.Model}
+		p.Provider, p.Model = e.Provider, e.Model
 		if a, probed := snap[e.Provider]; probed {
 			reachable := a.Reachable && !a.Excluded
 			p.Reachable = &reachable

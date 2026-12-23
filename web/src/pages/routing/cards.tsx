@@ -235,7 +235,7 @@ export function MediaCard({ m }: { m: RoutingMedia }) {
           {m.profiles.map((p) => (
             <RouteRow
               key={p.name}
-              unavail={p.reachable === false}
+              unavail={p.reachable === false || !!p.problem}
               dot={mediaDot(p)}
               dotTitle={mediaStatusText(t, p)}
               main={p.name}
@@ -253,12 +253,14 @@ export function MediaCard({ m }: { m: RoutingMedia }) {
 // mediaDot: none when the provider was never probed. Amber for a model its
 // provider does not list, because the call is made all the same.
 export function mediaDot(p: RoutingMediaProfile): "up" | "warn" | "down" | undefined {
+  if (p.problem) return "down";
   if (p.reachable === undefined) return undefined;
   if (!p.reachable) return "down";
   return p.listed === false ? "warn" : "up";
 }
 
 function mediaStatusText(t: CostT, p: RoutingMediaProfile): string {
+  if (p.problem) return p.problem;
   if (p.reachable === false) return t("cost.routing.status.providerUnreachable");
   if (p.listed === false) return t("cost.routing.status.mediaNotListed");
   return t("cost.routing.status.available");

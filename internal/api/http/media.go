@@ -27,8 +27,17 @@ type mediaLedger struct{ s *Server }
 // workers when there are any. Read it after SetConverter.
 func (s *Server) ImageReencoder() tools.ImageReencoder { return s.imageReencoder }
 
-func (l mediaLedger) Price(provider, model string, n config.GenerationCounts) (float64, string, bool) {
-	return l.s.operatorPricing(context.Background()).CostGeneration(provider, model, n)
+// Price asks the tables of callPricing. A tenant's price in another currency
+// than the money limits' is passed over: they could not count it.
+func (l mediaLedger) Price(ctx context.Context, source, provider, model string, n config.GenerationCounts) (float64, string, bool) {
+	tables := l.s.callPricing(ctx, tools.RunIdentity(ctx).TenantID, source)
+	operators := tables[len(tables)-1]
+	for _, t := range tables[:len(tables)-1] {
+		if cost, currency, ok := t.CostGeneration(provider, model, n); ok && currency == operators.DefaultCurrency() {
+			return cost, currency, true
+		}
+	}
+	return operators.CostGeneration(provider, model, n)
 }
 
 func (l mediaLedger) Charge(ctx context.Context, c builtin.MediaCharge) error {

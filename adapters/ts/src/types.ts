@@ -11428,6 +11428,9 @@ export interface RoutingMediaProfile {
   model: string;
   reachable?: boolean;
   listed?: boolean;
+  /** Why a call to it is refused now, such as a model the tenant's
+   *  configuration may no longer name. */
+  problem?: string;
 }
 
 /** Response of {@link LoomcycleClient.listProviderModels}: a live listing from

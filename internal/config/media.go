@@ -42,6 +42,14 @@ var mediaDrivers = map[string][]string{
 	MediaMakesMusic:   {"gemini"},
 }
 
+// MediaDrivers are the provider drivers that make what makes names.
+func MediaDrivers(makes string) []string { return mediaDrivers[makes] }
+
+// IsMediaKind reports whether an alias of kind makes pictures or sounds.
+func IsMediaKind(kind string) bool {
+	return kind == ModelKindImageGenerator || kind == ModelKindAudioGenerator
+}
+
 // MediaMakesAudio reports whether makes is measured in seconds.
 func MediaMakesAudio(makes string) bool { return mediaMakes[makes] == ModelKindAudioGenerator }
 
@@ -405,6 +413,14 @@ func checkMoney(place string, v *float64) error {
 		return fmt.Errorf("%s must be an amount >= 0 (0 = no limit), got %v", place, *v)
 	}
 	return nil
+}
+
+// CapsMoney reports whether a resolved block limits what generation may cost, a
+// limit that can count only a model with a price.
+func (m *MediaConfig) CapsMoney() bool {
+	_, perRun := MediaMoneyCap(m.MaxCostPerRun)
+	_, perMonth := MediaMoneyCap(m.MaxCostPerTenantMonth)
+	return perRun || perMonth
 }
 
 // ProfileNames are the block's profiles in name order.
