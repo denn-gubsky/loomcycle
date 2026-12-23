@@ -62,6 +62,13 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   with `state`, or have a `form` send it).
 - `from`: binds props to the data model, `{"<prop>": "<JSON Pointer>"}`
   (Live data, below).
+- `motion`, on any node but an `x-` one: `{"enter": "fade" | "rise" |
+  "drop" | "scale" | "none", "attention": "pulse" | "shake" | "glow",
+  "cue": <number, string, boolean, or JSON Pointer into the data>, "loop":
+  "spin" | "bob" | "breathe" | "none"}`. `enter` plays when the node first
+  appears, `attention` once each time the value of `cue` changes, `loop`
+  all the time (at most 8 nodes). An `update` replaces the whole prop.
+  People may have motion turned off: never let it be the only sign.
 
 The types:
 
