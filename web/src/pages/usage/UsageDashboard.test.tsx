@@ -3,6 +3,7 @@ import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Principal } from "../../api";
 import UsageDashboard from "./UsageDashboard";
 
 // The Usage page is mounted for real, against a stubbed /v1/_usage: the tree
@@ -38,7 +39,7 @@ function agg(extra: Record<string, unknown>, cost: number) {
   };
 }
 
-function stub(): string[] {
+function stub(media?: { enabled: boolean; used_bytes: number }): string[] {
   const urls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -59,6 +60,7 @@ function stub(): string[] {
         }
         return json({ group_by: [group], rows: [agg({ class: "foreground", credential_source: "operator" }, 0.6)] });
       }
+      if (url.startsWith("/v1/_usage/media")) return media ? json({ tenant_id: "acme", limit_bytes: 2 * 1024 ** 3, ...media }) : new Response("forbidden", { status: 403 });
       if (url.startsWith("/v1/_limits")) return json({ limits: [] });
       if (url.startsWith("/v1/_users")) return json({ users: [] });
       return new Response("404 page not found", { status: 404 });
@@ -107,13 +109,13 @@ describe("UsageDashboard", () => {
     vi.unstubAllGlobals();
   });
 
-  async function mount(at: string) {
+  async function mount(at: string, who: Partial<Principal> | null = null) {
     root = createRoot(el);
     await act(async () =>
       root!.render(
         <MemoryRouter initialEntries={[at]}>
           <Routes>
-            <Route element={<Outlet context={{ principal: null, focusTenant: "" }} />}>
+            <Route element={<Outlet context={{ principal: who, focusTenant: "" }} />}>
               <Route
                 path="/usage/:tab?"
                 element={
@@ -138,6 +140,42 @@ describe("UsageDashboard", () => {
     expect(el.querySelector(".usage-tabs")).toBeNull();
     expect(row(el, "u-1").textContent).toContain("0.2000 USD");
     expect(crumbs(el)).toContain("users");
+  });
+
+  it("shows how full a tenant's media store is, to those who may read it", async () => {
+    const figure = () => [...el.querySelectorAll(".usage-stat")].find((x) => x.textContent?.includes("surface media stored"));
+    const media = (urls: string[]) => urls.filter((u) => u.startsWith("/v1/_usage/media"));
+    const look = async (at: string, m?: Parameters<typeof stub>[0], who: Partial<Principal> | null = null) => {
+      if (root) act(() => root!.unmount());
+      const urls = stub(m);
+      await mount(at, who);
+      expect(el.querySelector(".usage-stat")).not.toBeNull();
+      return media(urls);
+    };
+    const some = { enabled: true, used_bytes: 1.9 * 1024 ** 3 };
+    expect(await look("/usage/overview?tenant=acme", some)).toEqual(["/v1/_usage/media?tenant=acme"]);
+    expect(figure()?.textContent).toContain("1.90 GiB of 2.00 GiB");
+    expect(figure()?.className).toContain("usage-warn");
+    expect(figure()?.textContent).not.toContain("shared");
+
+    const operator = { is_admin: false, scopes: ["substrate:tenant"] };
+    expect(await look("/usage/overview", { enabled: true, used_bytes: 0 }, operator)).toEqual(["/v1/_usage/media"]);
+    expect(figure()?.textContent).toContain("0 B of 2.00 GiB");
+
+    // Every tenant at once: the shared tenant's, when it holds anything.
+    expect(await look("/usage/overview", some)).toEqual(["/v1/_usage/media"]);
+    expect(figure()?.textContent).toContain("shared tenant");
+    await look("/usage/overview", { enabled: true, used_bytes: 0 });
+    expect(figure()).toBeUndefined();
+
+    // Nobody asks what they may not read, or for one user's part of it.
+    expect(await look("/usage/overview", some, { is_admin: false, scopes: ["runs:read"] })).toEqual([]);
+    expect(await look("/usage/overview?tenant=acme&user=u-1", some)).toEqual([]);
+    // Off and empty, or refused: nothing to show.
+    await look("/usage/overview?tenant=acme", { enabled: false, used_bytes: 0 });
+    expect(figure()).toBeUndefined();
+    await look("/usage/overview?tenant=acme");
+    expect(figure()).toBeUndefined();
   });
 
   it("opens a row alone, with its figures and its own use over time", async () => {

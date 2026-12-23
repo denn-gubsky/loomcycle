@@ -504,7 +504,7 @@ func SourceSites(t Tree) []SourceSite {
 // EditSources is SourceSites for a caller that sets some: write puts what it
 // set into the tree.
 func EditSources(t Tree) (out []SourceSite, write func() error) {
-	known, clips, sounds := map[string]bool{}, map[string]string{}, map[string]bool{}
+	known, clips, sounds, kinds := map[string]bool{}, map[string]string{}, map[string]bool{}, idKinds(t)
 	walkPrepared(t, func(n *Node) {
 		known[n.ID] = true
 		if n.Type == TypeSound {
@@ -554,6 +554,9 @@ func EditSources(t Tree) (out []SourceSite, write func() error) {
 			add(n.Props, n.ID, SiteSound, false)
 		}
 	}, func(op PatchOp) {
+		if updatesText(kinds, op) {
+			return // its src is a text's (EditTexts)
+		}
 		role := SitePicture
 		switch {
 		case clips[op.ID] != "":
