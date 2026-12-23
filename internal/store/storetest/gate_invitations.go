@@ -187,6 +187,9 @@ func testGateInvitationRedeemBindsOnceAndEndsTheRest(t *testing.T, s store.Store
 	okta := gateInvitation("giv-okta", "acme", "alice", "a@example.com")
 	okta.Gate = "okta"
 	inviteTo(t, s, okta)
+	// Another tenant's user of the same name is another person.
+	invitedUser(t, s, "other", "alice")
+	inviteTo(t, s, gateInvitation("giv-namesake", "other", "alice", "n@example.com"))
 
 	at := pwgT0.Add(time.Hour)
 	id := googleSignIn("acme", "alice", "g-1", at)
@@ -210,6 +213,9 @@ func testGateInvitationRedeemBindsOnceAndEndsTheRest(t *testing.T, s store.Store
 			t.Errorf("%s was ended by alice's sign-in at %s", other, invGate)
 		}
 	}
+	if !invitationOf(t, s, "other", "giv-namesake").Open() {
+		t.Error("another tenant's alice lost her invitation")
+	}
 	if _, ok, err := s.GateInvitationRedeem(ctx, "giv-1", googleSignIn("acme", "alice", "g-2", at)); err != nil || ok {
 		t.Fatalf("second redemption = %v, %v", ok, err)
 	}
@@ -223,9 +229,10 @@ func testGateInvitationRedeemBindsOnceAndEndsTheRest(t *testing.T, s store.Store
 
 func testGateInvitationRedeemRefusesWhatDoesNotMatch(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	for _, sub := range []string{"alice", "bob", "off"} {
+	for _, sub := range []string{"alice", "bob", "carol", "off"} {
 		invitedUser(t, s, "acme", sub)
 	}
+	invitedUser(t, s, "other", "alice")
 	inviteTo(t, s, gateInvitation("giv-1", "acme", "alice", "a@example.com"))
 	inviteTo(t, s, gateInvitation("giv-bob", "acme", "bob", "b@example.com"))
 	inviteTo(t, s, gateInvitation("giv-off", "acme", "off", "o@example.com"))
@@ -245,8 +252,9 @@ func testGateInvitationRedeemRefusesWhatDoesNotMatch(t *testing.T, s store.Store
 	}{
 		"expired":            {"giv-1", googleSignIn("acme", "alice", "g-1", pwgT0.Add(24*time.Hour))},
 		"ended":              {"giv-old", googleSignIn("acme", "bob", "g-1", pwgT0)},
+		// Both users exist and are active: the invitation is what refuses.
 		"another tenant":     {"giv-1", googleSignIn("other", "alice", "g-1", pwgT0)},
-		"another subject":    {"giv-1", googleSignIn("acme", "off", "g-1", pwgT0)},
+		"another subject":    {"giv-1", googleSignIn("acme", "carol", "g-1", pwgT0)},
 		"another gate":       {"giv-1", okta},
 		"disabled user":      {"giv-off", googleSignIn("acme", "off", "g-1", pwgT0)},
 		"identity linked":    {"giv-1", googleSignIn("acme", "alice", "g-bob", pwgT0)},
@@ -399,8 +407,14 @@ func testGateInvitationManagersEndsWhenTheUserIsRaised(t *testing.T, s store.Sto
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	mgr, op := gateInvitation("giv-mgr", "acme", "alice", "m@example.com"), gateInvitation("giv-op", "acme", "alice", "o@example.com")
-	mgr.IssuedByManager = true
-	for _, r := range []store.GateInvitationRow{mgr, op} {
+	// Another tenant's user of the same name, who is not raised.
+	namesake := gateInvitation("giv-namesake", "other", "alice", "n@example.com")
+	u.TenantID = "other"
+	if err := s.UserCreate(ctx, *u); err != nil {
+		t.Fatal(err)
+	}
+	mgr.IssuedByManager, namesake.IssuedByManager = true, true
+	for _, r := range []store.GateInvitationRow{mgr, op, namesake} {
 		r.CreatedAt, r.ExpiresAt = now, now.Add(time.Hour)
 		inviteTo(t, s, r)
 	}
@@ -413,6 +427,9 @@ func testGateInvitationManagersEndsWhenTheUserIsRaised(t *testing.T, s store.Sto
 	}
 	if !invitationOf(t, s, "acme", "giv-op").Open() {
 		t.Error("the operator's invitation was ended")
+	}
+	if !invitationOf(t, s, "other", "giv-namesake").Open() {
+		t.Error("a promotion in one tenant ended an invitation in another")
 	}
 }
 
