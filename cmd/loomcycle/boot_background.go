@@ -289,7 +289,7 @@ func (b *boot) startCluster() {
 		}
 		// RFC IU: re-read the stored model configuration when a peer replica
 		// changed it (the minute refresh is the backstop).
-		if m := srv.ModelConfig(); m != nil {
+		if m := srv.ModelConfigManager(); m != nil {
 			if err := m.Subscribe(bgCtx, bp); err != nil {
 				fatal("coord: model configuration invalidation subscribe failed", "err", err)
 			}

@@ -49,17 +49,19 @@ func (e *mediaFakeEngine) GenerateImage(_ context.Context, r providers.ImageRequ
 // mediaFakeLedger prices a piece at each, plus $1 per 1000 output tokens when
 // tokens is set.
 type mediaFakeLedger struct {
-	each     float64
-	tokens   bool
-	month    float64
-	monthErr error
-	refusal  string
-	unusable string
-	charges  []MediaCharge
+	each float64
+	// perSecond is the price of a second of sound.
+	perSecond float64
+	tokens    bool
+	month     float64
+	monthErr  error
+	refusal   string
+	unusable  string
+	charges   []MediaCharge
 }
 
 func (l *mediaFakeLedger) Price(_, _ string, n config.GenerationCounts) (float64, string, bool) {
-	c := l.each * float64(n.Pieces)
+	c := l.each*float64(n.Pieces) + l.perSecond*n.Seconds
 	if l.tokens {
 		c += float64(n.TextOutput+n.ImageOutput) / 1000
 	}
@@ -295,9 +297,9 @@ func TestMedia_APersonsMessageStartsTheCountsAgain(t *testing.T) {
 	r.call(t, genArgs(""))
 	r.refused(t, genArgs(""), "media_run_cap")
 	b, _ := mediaBudgetFor(r.ctx)
-	inFlight, _ := b.reserve("r1", 0, 0, mediaCaps{pictures: 9}, mediaCaps{pictures: 9}, "")
+	inFlight, _ := b.reserve("r1", 0, mediaSpent{}, mediaCaps{pictures: 9}, mediaCaps{pictures: 9}, "")
 	RestartMediaBudget(r.ctx)
-	inFlight.settle(5)
+	inFlight.settle(5, 5)
 	if run, tree := b.used("r1"); run != (mediaSpent{}) || tree != (mediaSpent{}) {
 		t.Errorf("after the restart: run %+v, tree %+v; a call from before it must not count", run, tree)
 	}
@@ -484,7 +486,7 @@ func TestMedia_VariantsStopOnceTheMoneyIsSpent(t *testing.T) {
 		t.Fatalf("%d calls: %s", len(r.engine.reqs), res.Text)
 	}
 	b, _ := mediaBudgetFor(r.ctx)
-	if run, tree := b.used("r1"); run != (mediaSpent{1, 40}) || tree != run {
+	if run, tree := b.used("r1"); run != (mediaSpent{pictures: 1, cost: 40}) || tree != run {
 		t.Errorf("counted %+v, tree %+v; the variants not made must be given back", run, tree)
 	}
 }
@@ -709,12 +711,15 @@ func TestMediaHelp_EveryExampleIsACallTheToolTakes(t *testing.T) {
 			r.offerDrawings()
 			r.engine.pic = []byte(rebuiltSVG)
 		}
+		if strings.Contains(args, `"sound"`) {
+			r, _ = newSoundRig(t)
+		}
 		writeDoc(t, r.docs, "check.svg", checkSVG)
 		if _, res := r.call(t, args); res.IsError {
 			t.Errorf("example %s\n = %s", args, res.Text)
 		}
 	}
-	if n < 8 {
+	if n < 9 {
 		t.Errorf("%d examples", n)
 	}
 }

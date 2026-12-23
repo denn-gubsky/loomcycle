@@ -38,6 +38,7 @@ func (l mediaLedger) Charge(ctx context.Context, c builtin.MediaCharge) error {
 	row.Purpose, row.Provider, row.Model = c.Purpose, c.Provider, c.Model
 	row.CredentialSource, row.CredentialScopeID = cmp.Or(c.CredentialSource, "operator"), c.CredentialScopeID
 	row.InputTokens, row.OutputTokens, row.Pieces = c.InputTokens, c.OutputTokens, int64(c.Pieces)
+	row.AudioSeconds = c.Seconds
 	if c.Priced {
 		row.Cost, row.CostCurrency = c.Cost, c.Currency
 	}

@@ -568,6 +568,10 @@ func (m *parityMock) ConfiguredRunInput(context.Context, string, connector.RunSe
 }
 func (m *parityMock) DeleteConfiguredRun(context.Context, string) error { return nil }
 
+func (m *parityMock) ModelConfig(context.Context, connector.ModelConfigRequest) (connector.ModelConfigResult, error) {
+	return connector.ModelConfigResult{}, nil
+}
+
 func (m *parityMock) TenantTelemetry(context.Context, connector.TenantTelemetryRequest) (connector.TenantTelemetryResult, error) {
 	return connector.TenantTelemetryResult{}, nil
 }
