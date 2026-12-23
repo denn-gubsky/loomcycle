@@ -714,12 +714,15 @@ func TestMediaHelp_EveryExampleIsACallTheToolTakes(t *testing.T) {
 		if strings.Contains(args, `"sound"`) {
 			r, _ = newSoundRig(t)
 		}
+		if strings.Contains(args, `"music"`) {
+			r, _ = newMusicRig(t)
+		}
 		writeDoc(t, r.docs, "check.svg", checkSVG)
 		if _, res := r.call(t, args); res.IsError {
 			t.Errorf("example %s\n = %s", args, res.Text)
 		}
 	}
-	if n < 9 {
+	if n < 10 {
 		t.Errorf("%d examples", n)
 	}
 }
