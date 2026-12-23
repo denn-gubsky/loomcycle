@@ -43,6 +43,10 @@ const (
 	defaultInvitationTTL = 7 * 24 * time.Hour
 	maxInvitationTTL     = 30 * 24 * time.Hour
 
+	// spentInvitationRetention is how long a used or ended invitation, and the
+	// address in it, is kept for ?all=1.
+	spentInvitationRetention = 30 * 24 * time.Hour
+
 	// An operator token that leaked must not claim addresses in bulk.
 	invitationWindow = time.Hour
 	invitationLimit  = 60
@@ -237,6 +241,18 @@ func (s *Server) sweepInvitations(ctx context.Context, now time.Time) {
 		if len(due) < lifecycleBatch || !progressed {
 			return
 		}
+	}
+}
+
+// deleteSpentInvitations drops the invitations used or ended long enough ago:
+// the audit stream says what became of them, and nothing else needs the
+// address any more.
+func (s *Server) deleteSpentInvitations(ctx context.Context, now time.Time) {
+	n, err := s.store.GateInvitationDeleteSpent(ctx, now.Add(-spentInvitationRetention))
+	if err != nil {
+		slog.ErrorContext(ctx, "auth-lifecycle sweep: spent invitations", "err", err)
+	} else if n > 0 {
+		slog.InfoContext(ctx, "auth-lifecycle sweep: deleted spent invitations", "rows", n)
 	}
 }
 

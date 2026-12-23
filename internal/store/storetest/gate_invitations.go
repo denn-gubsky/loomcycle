@@ -346,6 +346,48 @@ func testGateInvitationExpiredListAndUserDelete(t *testing.T, s store.Store) {
 	}
 }
 
+func testGateInvitationDeleteSpentKeepsTheOpenOnes(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	for _, who := range [][2]string{{"acme", "alice"}, {"acme", "bob"}, {"other", "eve"}} {
+		invitedUser(t, s, who[0], who[1])
+	}
+	cut := pwgT0.Add(2 * time.Hour)
+	// Open and long expired: only the sweep's audited end closes it.
+	stale := gateInvitation("giv-open", "acme", "alice", "open@example.com")
+	stale.ExpiresAt = pwgT0.Add(time.Minute)
+	inviteTo(t, s, stale)
+	for id, at := range map[string]time.Time{"giv-ended": cut.Add(-time.Second), "giv-ended-at": cut} {
+		inviteTo(t, s, gateInvitation(id, "acme", "alice", id+"@example.com"))
+		if ok, err := s.GateInvitationEnd(ctx, "acme", id, at); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, u := range []struct {
+		id, tenant, subject string
+		at                  time.Time
+	}{{"giv-used", "other", "eve", cut.Add(-time.Second)}, {"giv-used-late", "acme", "bob", cut.Add(time.Second)}} {
+		inviteTo(t, s, gateInvitation(u.id, u.tenant, u.subject, u.id+"@example.com"))
+		if _, ok, err := s.GateInvitationRedeem(ctx, u.id, googleSignIn(u.tenant, u.subject, u.id, u.at)); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	if n, err := s.GateInvitationDeleteSpent(ctx, cut); err != nil || n != 2 {
+		t.Fatalf("deleted %d, %v; want 2", n, err)
+	}
+	for id, want := range map[string]bool{"giv-open": true, "giv-ended": false, "giv-ended-at": true, "giv-used-late": true} {
+		if _, err := s.GateInvitationGet(ctx, "acme", id); missing(err) == want {
+			t.Errorf("%s after the delete: %v; want kept %v", id, err, want)
+		}
+	}
+	if _, err := s.GateInvitationGet(ctx, "other", "giv-used"); !missing(err) {
+		t.Errorf("another tenant's used one = %v, want gone", err)
+	}
+	// The person it let in stays linked.
+	if _, err := s.UserIdentityGet(ctx, invGate, "https://idp", "giv-used"); err != nil {
+		t.Errorf("identity after the delete: %v", err)
+	}
+}
+
 // A website's invitation ends when its user's authority rises; an operator's
 // stays.
 func testGateInvitationManagersEndsWhenTheUserIsRaised(t *testing.T, s store.Store) {
@@ -394,6 +436,7 @@ func gateInvitationTests() []struct {
 		{"GateInvitationRedeemRefusesWhatDoesNotMatch", testGateInvitationRedeemRefusesWhatDoesNotMatch},
 		{"GateInvitationConcurrentRedemptionsHaveOneWinner", testGateInvitationConcurrentRedemptionsHaveOneWinner},
 		{"GateInvitationExpiredListAndUserDelete", testGateInvitationExpiredListAndUserDelete},
+		{"GateInvitationDeleteSpentKeepsTheOpenOnes", testGateInvitationDeleteSpentKeepsTheOpenOnes},
 		{"GateInvitationManagersEndsWhenTheUserIsRaised", testGateInvitationManagersEndsWhenTheUserIsRaised},
 	}
 }

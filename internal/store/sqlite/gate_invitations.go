@@ -39,6 +39,10 @@ func (s *Store) GateInvitationEnd(ctx context.Context, tenantID, id string, at t
 	return sqlshared.GateInvitationEnd(ctx, s.shared(), tenantID, id, at)
 }
 
+func (s *Store) GateInvitationDeleteSpent(ctx context.Context, before time.Time) (int, error) {
+	return sqlshared.GateInvitationDeleteSpent(ctx, s.shared(), before)
+}
+
 func (s *Store) GateInvitationRedeem(ctx context.Context, id string, identity store.UserIdentityRow) ([]store.GateInvitationRow, bool, error) {
 	return sqlshared.GateInvitationRedeem(ctx, s.shared(), id, identity)
 }

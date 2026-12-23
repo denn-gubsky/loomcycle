@@ -201,6 +201,17 @@ func GateInvitationEnd(ctx context.Context, db DB, tenantID, id string, at time.
 	return n > 0, nil
 }
 
+// GateInvitationDeleteSpent implements store.GateInvitationStore. An open row
+// has both times NULL, which no comparison matches.
+func GateInvitationDeleteSpent(ctx context.Context, db DB, before time.Time) (int, error) {
+	at := db.Dialect().TimeArg(before)
+	n, err := db.Exec(ctx, `DELETE FROM gate_invitations WHERE used_at < ? OR ended_at < ?`, at, at)
+	if err != nil {
+		return 0, fmt.Errorf("gate invitation delete spent: %w", err)
+	}
+	return int(n), nil
+}
+
 // errNotRedeemed rolls a redemption back that found nothing to redeem.
 var errNotRedeemed = errors.New("sqlshared: the invitation was not redeemed")
 

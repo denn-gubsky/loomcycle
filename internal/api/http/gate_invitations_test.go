@@ -416,6 +416,26 @@ func TestGateInvitations_ExpiredOnesAreEndedByTheSweepAndByANewOne(t *testing.T)
 	}
 }
 
+// A used or ended invitation, and its address, goes 30 days after that.
+func TestGateInvitations_TheSweepDeletesSpentOnesAfterThirtyDays(t *testing.T) {
+	f := inviteFixture(t)
+	ctx := context.Background()
+	f.addUser(t, "acme", "ann", "isolated")
+	id := f.invite(t, bAcmeOp, "", `{"gate":"google","email":"a@b.c","subject":"ann"}`, 201)["id"].(string)
+	ended := time.Now().UTC()
+	if ok, err := f.st.GateInvitationEnd(ctx, "acme", id, ended); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	f.srv.AuthLifecycleSweep(ctx, ended.Add(30*24*time.Hour-time.Minute))
+	if got := f.invitationIDs(t, bAcmeOp, "?all=1"); len(got) != 1 {
+		t.Fatalf("before 30 days = %v, want it kept", got)
+	}
+	f.srv.AuthLifecycleSweep(ctx, ended.Add(30*24*time.Hour+time.Minute))
+	if got := f.invitationIDs(t, bAcmeOp, "?all=1"); len(got) != 0 {
+		t.Errorf("after 30 days = %v, want it gone", got)
+	}
+}
+
 // ---- the sign-in ----
 
 type invitedFixture struct {

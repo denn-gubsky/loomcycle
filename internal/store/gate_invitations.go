@@ -88,6 +88,10 @@ type GateInvitationStore interface {
 	// GateInvitationEnd ends an open invitation and reports whether this call
 	// did.
 	GateInvitationEnd(ctx context.Context, tenantID, id string, at time.Time) (bool, error)
+	// GateInvitationDeleteSpent removes the invitations used or ended before
+	// before, in every tenant, and returns how many. An open one stays,
+	// however long ago it expired.
+	GateInvitationDeleteSpent(ctx context.Context, before time.Time) (int, error)
 	// GateInvitationRedeem uses invitation id for the sign-in identity
 	// describes, in one transaction: the invitation is marked used by
 	// identity.ExternalSubject, the identity row is written, and the user's
