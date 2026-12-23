@@ -44,6 +44,7 @@
 
   function connect() {
     const es = new EventSource("./_fluid/stream");
+    es.addEventListener("open", () => { caughtUp.tree = caughtUp.data = false; });
     es.addEventListener("snapshot", (e) => {
       let snap;
       try { snap = JSON.parse(e.data); } catch (_) { return; }
@@ -92,6 +93,8 @@
       local = {};
       data = {};
       els.clear();
+      dropClips();
+      settleMotion();
       owned.clear();
       frames.clear();
       const p = document.createElement("p");
@@ -126,6 +129,8 @@
         drawFailed(err);
       }
       for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
+      dropClips();
+      settleMotion();
       for (const k of [...owned.keys()]) if (!keep.has(k.slice(k.indexOf(":") + 1))) owned.delete(k);
       markStale();
     });
@@ -254,10 +259,10 @@
     const asked = hint && typeof hint === "object" ? hint.kind : hint;
     let kind = KINDS.includes(asked) ? asked : "morph";
     const ms = hint && typeof hint === "object" && Number.isFinite(hint.ms) ? Math.round(Math.min(Math.max(hint.ms, 0), 2000)) : null;
-    // A revision without ms falls back to the stylesheet's duration, not
-    // to the last hint's.
-    if (ms !== null) document.documentElement.style.setProperty("--fl-duration", ms + "ms");
-    else document.documentElement.style.removeProperty("--fl-duration");
+    // A revision without ms falls back to the design's duration, not to the
+    // last hint's.
+    const dur = ms === null ? motionMs() : ms;
+    document.documentElement.style.setProperty("--fl-duration", dur + "ms");
     // A render the fallback still holds goes in first, without motion: this
     // one starts from the screen it makes.
     if (held) held(false);
@@ -265,9 +270,8 @@
     // The person is typing in a field the new tree keeps: the field stays
     // where it is rather than leave with the whole surface.
     if ((kind === "fade" || kind === "slide") && focus && focus.kept) kind = "morph";
-    const draw = () => { render(); restoreFocus(focus); };
+    const draw = () => { render(); restoreFocus(focus); settleDrawings(); requestAnimationFrame(settleDrawings); };
     if (kind === "none" || reducedMotion()) return draw();
-    const dur = ms === null ? DEFAULT_MS : ms;
     if (document.startViewTransition) return viewTransition(kind, draw, dur);
     if (kind === "morph") return flip(draw, dur);
     whole(kind, draw, dur);
@@ -313,7 +317,7 @@
     }
     if (kind === "morph") vt.ready.then(() => staggerEntering(before, ms), () => {});
     const clear = () => { if (token === motionToken) delete de.dataset.flMotion; };
-    vt.finished.then(clear, clear);
+    vt.finished.then(clear, clear).then(settleDrawings);
   }
 
   // staggerEntering starts each new node's entrance a beat after the one
@@ -324,10 +328,11 @@
     for (const el of root.querySelectorAll("[data-fl-id]")) {
       if (before.has(el.dataset.flId)) continue;
       const delay = Math.min(i++, 8) * 40;
-      if (!delay) continue;
+      const own = entrance(el);
+      if (!delay && !own) continue;
       try {
-        document.documentElement.animate(ENTER, {
-          duration: ms, delay, easing: EASE, fill: "backwards",
+        document.documentElement.animate(own || ENTER, {
+          duration: ms, delay, easing: own ? motionEasing() : EASE, fill: "backwards",
           pseudoElement: "::view-transition-new(fl-" + el.dataset.flId + ")",
         });
       } catch (_) { return; /* the browser animates no transition pseudo-element */ }
@@ -337,6 +342,21 @@
   const EASE = "cubic-bezier(.2,.8,.2,1)";
   const ENTER = [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }];
   const LEAVE = [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }];
+
+  // ENTRANCES are what a node's motion.enter asks for (RFC IR §4.8), in the
+  // two properties of ENTER, which they replace. The core keeps only these
+  // words.
+  const ENTRANCES = {
+    fade: [{ opacity: 0, transform: "none" }, { opacity: 1, transform: "none" }],
+    rise: [{ opacity: 0, transform: "translateY(24px)" }, { opacity: 1, transform: "none" }],
+    drop: [{ opacity: 0, transform: "translateY(-24px)" }, { opacity: 1, transform: "none" }],
+    scale: [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }],
+    none: [{ opacity: 1, transform: "none" }, { opacity: 1, transform: "none" }],
+  };
+  function entrance(el) {
+    const m = motions.get(el.dataset.flId);
+    return m && typeof m.enter === "string" && own(ENTRANCES, m.enter) ? ENTRANCES[m.enter] : null;
+  }
 
   // flip is morph where the browser has no view transitions: first, last,
   // invert, play for the nodes that stay; an entrance for the new ones; and
@@ -362,35 +382,45 @@
       const up = el.parentElement && el.parentElement.closest("[data-fl-id]");
       if (!b || b.el !== el) {
         // An entering node inside another entering one comes in with it.
-        if (up && !moved.has(up)) continue;
-        el.animate(ENTER, { duration: ms, delay: Math.min(i++, 8) * 40, easing: EASE, fill: "backwards" });
+        // unless it asks for an entrance of its own.
+        const own = b ? null : entrance(el);
+        if (up && !moved.has(up) && !own) continue;
+        el.animate(own || ENTER, { duration: ms, delay: Math.min(i++, 8) * 40, easing: own ? motionEasing() : EASE, fill: "backwards" });
         continue;
       }
       const now = last.get(el);
-      let dx = b.rect.left - now.left, dy = b.rect.top - now.top;
+      // A node that loops is turned or scaled about its middle, so that is
+      // what moves, and by translate: the browser would turn a transform.
+      const loops = "flLoop" in el.dataset;
+      const mid = loops ? 0.5 : 0;
+      let dx = b.rect.left - now.left + mid * (b.rect.width - now.width), dy = b.rect.top - now.top + mid * (b.rect.height - now.height);
       moved.set(el, [dx, dy]);
       // A node moves with its parent: only its own part of the move is its.
       const p = up && moved.get(up);
       if (p) { dx -= p[0]; dy -= p[1]; }
       // A leaf resizes too; a container only moves, or its children would
       // stretch with it.
-      const leaf = !el.querySelector("[data-fl-id]");
+      const leaf = !loops && !el.querySelector("[data-fl-id]");
       const sx = leaf && now.width ? b.rect.width / now.width : 1;
       const sy = leaf && now.height ? b.rect.height / now.height : 1;
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) continue;
+      if (loops) { el.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0" }], { duration: ms, easing: EASE }); continue; }
       el.animate([{ transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
                   { transformOrigin: "0 0", transform: "none" }], { duration: ms, easing: EASE });
     }
   }
 
   // ghost shows a removed node fading out where it was: a copy, inert and
-  // out of the page's flow, with no frame in it (a copied frame would load
-  // its component again) and no form names (a copied radio button would
+  // out of the page's flow, with no frame or player in it (a copy would load
+  // its component or clip again) and no form names (a copied radio button would
   // join the person's group).
   function ghost(el, rect, ms) {
     if (!rect.width || !rect.height) return;
     const g = el.tagName === "IFRAME" ? document.createElement("div") : el.cloneNode(true);
-    for (const f of g.querySelectorAll("iframe")) f.replaceWith(document.createElement("div"));
+    for (const f of g.querySelectorAll("iframe, video, audio")) f.replaceWith(document.createElement("div"));
+    // A copied canvas is blank.
+    const drawn = el.querySelectorAll("canvas");
+    g.querySelectorAll("canvas").forEach((c, i) => { if (drawn[i] && c.width && c.height) c.getContext("2d").drawImage(drawn[i], 0, 0); });
     for (const n of [g, ...g.querySelectorAll("[data-fl-id], [name], [id]")]) {
       n.removeAttribute("data-fl-id");
       n.removeAttribute("name");
@@ -402,6 +432,9 @@
     g.classList.add("fl-ghost");
     Object.assign(g.style, { left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px" });
     document.body.appendChild(g);
+    // A copied drawing starts anew: it stands where the first one stood.
+    const moved = el.querySelectorAll(".fl-drawing > svg");
+    g.querySelectorAll(".fl-drawing > svg").forEach((d, i) => { d.setCurrentTime(moved[i].getCurrentTime()); d.pauseAnimations(); });
     const a = g.animate(LEAVE, { duration: ms * 0.7, easing: "ease-in", fill: "forwards" });
     a.onfinish = a.oncancel = () => g.remove();
   }
@@ -448,7 +481,8 @@
       els.set(node.id, el);
     }
     typeOf(node).update(el, bound(withHost(node)), keep);
-    if (!componentType(node.type)) nodeDesign(el, node);
+    if (!componentType(node.type)) { nodeDesign(el, node); nodeMotion(el, node); }
+    else { motions.delete(node.id); cues.delete(node.id); }
     claimMark(el, node);
     viewerMark(el, node);
     return el;
@@ -515,6 +549,105 @@
     if (pad) el.style.padding = pad; else el.style.removeProperty("padding");
   }
   const CONTAINERS = ["screen", "stack", "row", "grid", "card", "form"];
+
+  // --- a node's own motion (RFC IR §4.8) ------------------------------------
+  // enter is drawn with the transition (ENTRANCES), loop by the stylesheet
+  // from data-fl-loop. attention plays when the value of cue changes: the
+  // cue itself, or what the data holds at it when it is a pointer.
+
+  const motions = new Map(); // node id -> its motion, for the nodes drawn
+  const cues = new Map(); // node id -> the last value of its cue, as JSON
+  const LOOPS = ["spin", "bob", "breathe"];
+  // None grows past the node's box, which would make a full-width one
+  // scroll the page. scale and translate add to a morph's transform.
+  const ATTENTION = {
+    pulse: [{ scale: 1 }, { scale: .93 }, { scale: 1 }, { scale: .93 }, { scale: 1 }],
+    shake: [{ translate: "0" }, { translate: "-6px" }, { translate: "6px" }, { translate: "-6px" }, { translate: "6px" }, { translate: "0" }],
+    glow: [{ boxShadow: "0 0 0 0 transparent" }, { boxShadow: "0 0 18px 4px var(--fl-accent)" }, { boxShadow: "0 0 0 0 transparent" }],
+  };
+  let loopsButton = null;
+
+  // caughtUp: whether the page has the tree and the data since its stream
+  // last opened. The runtime sends both at once then, and what changed
+  // while the page was away plays nothing.
+  const caughtUp = { tree: false, data: false };
+
+  // The design's motion tokens. --fl-duration itself may hold a revision's
+  // own ms.
+  let designMs = DEFAULT_MS;
+  function motionMs() { return designMs; }
+  function motionEasing() {
+    return getComputedStyle(document.documentElement).getPropertyValue("--fl-easing").trim() || EASE;
+  }
+
+  function nodeMotion(el, node) {
+    const m = node.motion && typeof node.motion === "object" ? node.motion : null;
+    if (m) motions.set(node.id, m); else motions.delete(node.id);
+    // A dialog lies over the page: it does not loop.
+    if (m && LOOPS.includes(m.loop) && node.type !== "dialog") el.dataset.flLoop = m.loop; else delete el.dataset.flLoop;
+  }
+
+  // settleMotion follows a new tree: it forgets the nodes that are gone,
+  // plays what was cued, and shows the button that pauses the loops while
+  // there are any.
+  function settleMotion() {
+    for (const id of [...motions.keys()]) if (!els.has(id)) motions.delete(id);
+    for (const id of [...cues.keys()]) if (!motions.has(id)) cues.delete(id);
+    playCues(!caughtUp.tree);
+    caughtUp.tree = true;
+    const loops = [...motions.keys()].some((id) => "flLoop" in els.get(id).dataset);
+    if (loops && !loopsButton) {
+      const b = loopsButton = document.createElement("button");
+      const say = () => sayShell(b, "text", "flLoopsPaused" in document.documentElement.dataset ? "play_motion" : "pause_motion");
+      b.type = "button";
+      b.className = "fl-loops-button";
+      b.onclick = () => {
+        const d = document.documentElement.dataset;
+        if ("flLoopsPaused" in d) delete d.flLoopsPaused; else d.flLoopsPaused = "";
+        say();
+      };
+      b.onblur = () => settleButton();
+      say();
+      document.body.append(b);
+    }
+    anyLoops = loops;
+    settleButton();
+  }
+
+  // The button stays while it has the focus, which would else be lost.
+  let anyLoops = false;
+  function settleButton() {
+    if (!loopsButton) return;
+    loopsButton.hidden = !anyLoops && document.activeElement !== loopsButton;
+    if (loopsButton.hidden) delete document.documentElement.dataset.flLoops; else document.documentElement.dataset.flLoops = "";
+  }
+
+  // quiet: the values are noted, and nothing plays.
+  function playCues(quiet) {
+    for (const [id, m] of motions) {
+      if (!own(ATTENTION, String(m.attention))) { cues.delete(id); continue; }
+      const now = typeof m.cue === "string" && m.cue[0] === "/" ? lookup(m.cue) : m.cue;
+      // Data not here yet is no value: its arrival plays nothing.
+      if (now === undefined || now === null) continue;
+      const value = JSON.stringify(now), last = cues.get(id);
+      cues.set(id, value);
+      if (!quiet && last !== undefined && last !== value) playAttention(id, m.attention);
+    }
+  }
+
+  function playAttention(id, kind) {
+    let el = els.get(id);
+    if (!el || !el.animate || reducedMotion()) return;
+    if (el.classList.contains("fl-dialog")) el = el.firstElementChild;
+    // One at a time, so a cue that changes many times a second does not
+    // make the node flash.
+    if (el.getAnimations().some((a) => a.id === "fl-attention")) return;
+    // A moved box would hold an open dialog inside itself.
+    if (kind !== "glow" && el.querySelector(".fl-dialog")) return;
+    // Never so short that a node cued again and again flashes.
+    const ms = motionMs();
+    if (ms) el.animate(ATTENTION[kind], { id: "fl-attention", duration: Math.max(600, ms * 2), easing: motionEasing() });
+  }
 
   function create(node) {
     return typeOf(node).create(node);
@@ -617,6 +750,8 @@
       create: () => { const el = document.createElement("div"); el.className = "fl-markdown"; return el; },
       update: (el, node) => { el.replaceChildren(...markdown(str(node.text))); },
     },
+    video: { create: createClip, update: updateClip },
+    audio: { create: createClip, update: updateClip },
     image: {
       create: () => { const el = document.createElement("figure"); el.className = "fl-image"; el.style.margin = "0"; return el; },
       update: (el, node) => {
@@ -624,7 +759,9 @@
         // the layout does not blank a loaded picture and flash its poster.
         const key = JSON.stringify([node.src, node.poster, node.svg, node.file, node.emoji, node.alt, reducedMotion()]);
         if (el.dataset.flPicture !== key) {
+          releaseMoving(el);
           el.replaceChildren(picture(node));
+          watchPicture(el, node);
           el.dataset.flPicture = key;
         } else {
           el.querySelector(":scope > figcaption")?.remove();
@@ -1173,17 +1310,20 @@
       if (e.key === "Escape") { e.preventDefault(); dismissDialog(d); return; }
       if (e.key !== "Tab") return;
       // The focus cycles within the dialog while it is open.
+      // The button that stops the loops ends the cycle: it lies over the
+      // dialog, and a loop may be inside.
       const fs = focusables(d);
+      if (loopsButton && loopsButton.getClientRects().length) fs.push(loopsButton);
       const at = fs.indexOf(document.activeElement);
       if (!fs.length) { e.preventDefault(); return; }
-      if (e.shiftKey && at <= 0) { e.preventDefault(); fs[fs.length - 1].focus(); }
-      else if (!e.shiftKey && (at < 0 || at === fs.length - 1)) { e.preventDefault(); fs[0].focus(); }
+      if (e.shiftKey && (at <= 0 || fs[at] === loopsButton)) { e.preventDefault(); fs[(at <= 0 ? fs.length : at) - 1].focus(); }
+      else if (!e.shiftKey && (at < 0 || at === fs.length - 1 || fs[at + 1] === loopsButton)) { e.preventDefault(); fs[(at + 1) % fs.length].focus(); }
     });
     // Focus that leaves an open dialog (a click on nothing, a script of
     // the browser's) is taken back.
     document.addEventListener("focusin", (e) => {
       const d = topDialog();
-      if (d && e.target instanceof Node && !d.contains(e.target)) focusInto(d, false);
+      if (d && e.target instanceof Node && !d.contains(e.target) && e.target !== loopsButton) focusInto(d, false);
     });
   }
 
@@ -1192,9 +1332,9 @@
   // client's, else the browser's): en, uk and ru; any other reads en.
   // %1 and %2 stand for the values a string names (sayShell's args).
   const SHELL_TEXT = {
-    en: { close: "Close", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
-    uk: { close: "Закрити", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
-    ru: { close: "Закрыть", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
+    en: { close: "Close", pause_picture: "Pause animation", play_picture: "Play animation", pause_motion: "Pause motion", play_motion: "Play motion", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
+    uk: { close: "Закрити", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", pause_motion: "Призупинити рух", play_motion: "Відновити рух", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
+    ru: { close: "Закрыть", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", pause_motion: "Приостановить движение", play_motion: "Возобновить движение", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
   };
   function shellText(key, args) {
     const lang = String(pageLocale()).toLowerCase().split("-")[0];
@@ -1216,7 +1356,7 @@
 
   // relabel sets each of the shell's own labels again, for a new locale.
   function relabel() {
-    for (const el of root.querySelectorAll("[data-fl-text]")) {
+    for (const el of document.querySelectorAll("[data-fl-text]")) {
       let args = [];
       try { args = el.dataset.flArgs ? JSON.parse(el.dataset.flArgs) : []; } catch (_) { /* none */ }
       const s = shellText(el.dataset.flText, args);
@@ -1799,6 +1939,8 @@
     if (!d || typeof d !== "object" || !Number.isInteger(d.rev)) return;
     data = d.values && typeof d.values === "object" && !Array.isArray(d.values) ? d.values : {};
     if (tree) redraw(tree, (n) => readsData(n));
+    playCues(!caughtUp.data);
+    caughtUp.data = true;
     markStale();
   }
 
@@ -3273,11 +3415,12 @@
 
   // tz, when given, is the page's zone beside a date's value (RFC HM
   // Amendment 5): display context the core passes on, never the value.
+  const VIEWER_OWN = new Set(["tabs", "dialog", "video", "audio"]);
   async function send(node, h, value, tz) {
     if (viewer) {
-      // A tab switched or a dialog closed is the viewer's own page's: it
+      // A tab switched, a dialog closed or a clip played is the viewer's own page's: it
       // happened, so say nothing. Any other gesture did not.
-      if (node.type !== "tabs" && node.type !== "dialog") toast("You can view this page, not act on it.");
+      if (!VIEWER_OWN.has(node.type)) toast("You can view this page, not act on it.");
       return;
     }
     const sentRev = rev;
@@ -3291,8 +3434,8 @@
     if (value !== null && value !== undefined) body.value = value;
     if (tz) body.tz = tz;
     // Back to the runtime's tree when it did not apply the reaction and has
-    // sent nothing newer.
-    const back = () => { if (ahead && rev === sentRev && stored) show(stored); };
+    // sent nothing newer. Its cues change back, which plays nothing.
+    const back = () => { if (ahead && rev === sentRev && stored) { cues.clear(); show(stored); } };
     let res;
     try {
       res = await post("./_fluid/event", body);
@@ -3370,12 +3513,24 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const SVG_TAGS = new Set(["svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text", "tspan",
-    "defs", "linearGradient", "radialGradient", "stop", "title", "desc", "clipPath", "mask", "pattern", "use", "symbol"]);
+    "defs", "linearGradient", "radialGradient", "stop", "title", "desc", "clipPath", "mask", "pattern", "use", "symbol",
+    "animate", "set", "animateTransform", "animateMotion", "mpath"]);
   const SVG_ATTRS = new Set(["viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
     "d", "points", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-dasharray", "opacity", "transform", "id", "class", "offset", "stop-color", "stop-opacity",
     "gradientUnits", "gradientTransform", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline",
-    "clip-path", "mask", "preserveAspectRatio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternUnits"]);
+    "clip-path", "mask", "preserveAspectRatio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternUnits",
+    "stroke-dashoffset", "attributeName", "begin", "end", "dur", "from", "to", "by", "values", "type", "path", "repeatCount", "repeatDur",
+    "calcMode", "keyTimes", "keySplines", "keyPoints", "rotate", "additive", "accumulate", "restart"]);
+
+  // The attributes an animation may change, and when one begins or ends.
+  const SVG_ANIMATED = new Set(["x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height", "viewBox", "d", "points",
+    "fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray", "stroke-dashoffset", "opacity",
+    "transform", "gradientTransform", "offset", "stop-color", "stop-opacity", "font-size"]);
+  const SVG_CLOCK = String.raw`(?:(?:\d+:)?\d\d:\d\d(?:\.\d+)?|(?:\d+(?:\.\d*)?|\.\d+)(?:h|min|s|ms)?)`;
+  const SVG_SPACE = String.raw`[ \t\r\n]*`;
+  const SVG_MOMENT_ITEM = String.raw`(?:indefinite|(?:[+-]${SVG_SPACE})?${SVG_CLOCK}|[A-Za-z0-9_]+\.(?:begin|end|click)(?:${SVG_SPACE}[+-]${SVG_SPACE}${SVG_CLOCK})?)`;
+  const SVG_MOMENT = new RegExp(`^${SVG_SPACE}${SVG_MOMENT_ITEM}(?:${SVG_SPACE};${SVG_SPACE}${SVG_MOMENT_ITEM})*${SVG_SPACE}(?:;${SVG_SPACE})?$`);
 
   // imageLayout sets an image's layout choices (RFC IR §4.3), each picked
   // from the lists the core checks them against; a value off the list (a
@@ -3461,6 +3616,862 @@
     return span;
   }
 
+  // --- moving pictures ----------------------------------------------------
+  //
+  // A GIF, APNG, WebP or AVIF that moves gets a button that pauses it, and
+  // under reduced motion waits for the person (RFC IR §4.4). An <img> can do
+  // neither, so once the first bytes say that a picture moves, the page
+  // decodes its frames into a canvas. Where the browser has no ImageDecoder
+  // (a page not served over https has none), or cannot decode the file, the
+  // <img> plays and a canvas holding its first frame, which is all a canvas
+  // is ever given of an <img>, stands in while it is paused. A drawing file
+  // that moves is always shown that way. One written in the tree is in the
+  // page, and is paused as it stands (watchDrawing).
+  const moving = new Map(); // an image's figure -> its state
+  const MOVING_FILE = /\.(gif|png|webp|avif|svg)$/i;
+  const MAX_CANVAS = 4096; // Safari draws nothing in a larger one
+  const MAX_HEAD = 1 << 20; // as far as a file is read to see if it moves
+  // How long the page waits for a file that sends nothing, and for one look
+  // in all: the next picture's look waits for it.
+  const LOOK_IDLE_MS = 8000, LOOK_MS = 60000;
+  let looking = Promise.resolve(), movingSight = null;
+
+  // watchPicture looks whether el's picture moves, once it has loaded.
+  function watchPicture(el, node) {
+    const src = node.src && typeof node.src === "object" ? node.src : !node.svg && node.file ? { file: str(node.file) } : null;
+    const img = el.firstElementChild, url = sourceURL(src);
+    if (!snapshotMode && img instanceof SVGSVGElement) { watchDrawing(el, img); return; }
+    if (snapshotMode || !url || img.tagName !== "IMG" || (!src.media && !MOVING_FILE.test(src.file))) return;
+    const still = reducedMotion(), poster = still && !!sourceURL(node.poster);
+    const st = { el, img, url, alt: str(node.alt), poster, wrap: null, button: null, canvas: null, pic: poster ? null : img,
+      dec: null, count: 0, repeats: Infinity, on: !still, asked: false, seen: true, at: 0, loops: 0, turn: 0, running: false, look: new AbortController() };
+    moving.set(el, st);
+    // It must not move before the page knows: it is drawn, still, as soon
+    // as it has loaded.
+    const loaded = () => {
+      if (moving.get(el) !== st) return;
+      if (still && !st.poster) holdMoving(st);
+      // One at a time: a member of a shared surface has few connections.
+      looking = looking.then(() => lookAt(st)).catch(() => stays(st));
+    };
+    const watch = () => {
+      if (still && !st.poster) st.img.style.visibility = "hidden";
+      if (st.img.complete && st.img.naturalWidth) loaded(); else st.img.addEventListener("load", loaded, { once: true });
+      st.img.addEventListener("error", () => {
+        if (moving.get(el) !== st || st.wrap) return;
+        if (!st.poster) { stays(st); return; }
+        // Without its poster it is its own first frame.
+        const own = new Image();
+        own.alt = st.alt;
+        own.src = url;
+        st.img.replaceWith(own);
+        st.img = st.pic = own;
+        st.poster = false;
+        watch();
+      }, { once: true });
+    };
+    watch();
+  }
+
+  // watchDrawing gives the drawing of el its button when it holds an
+  // animation. Under reduced motion it stands at its first moment.
+  function watchDrawing(el, drawing) {
+    if (!drawing.querySelector("animate, set, animateTransform, animateMotion")) return;
+    const st = { el, drawing, wrap: null, button: null, on: !reducedMotion(), asked: false, seen: true, turn: 0, look: new AbortController(), stood: null };
+    moving.set(el, st);
+    wrapMoving(st, drawing);
+    st.wrap.className = "fl-drawing";
+    st.wrap.prepend(drawing);
+    st.button.hidden = false;
+  }
+
+  // settleDrawing runs or stops st's drawing, afresh each time: Chrome does
+  // not start one put in during a view transition, and one the page moves
+  // plays on or goes back to its beginning, whatever it says of itself.
+  function settleDrawing(st, run) {
+    const d = st.drawing;
+    if (!d.isConnected) return;
+    if (run) {
+      d.pauseAnimations();
+      if (st.stood !== null) d.setCurrentTime(st.stood);
+      st.stood = null;
+      d.unpauseAnimations();
+      return;
+    }
+    if (st.stood === null) st.stood = !st.asked && reducedMotion() ? 0 : d.getCurrentTime();
+    d.unpauseAnimations();
+    d.pauseAnimations();
+    d.setCurrentTime(st.stood);
+  }
+
+  // settleDrawings does so once the page has drawn a tree.
+  function settleDrawings() {
+    for (const st of moving.values()) if (st.drawing) settleDrawing(st, mayMove(st));
+  }
+
+  // stays: the picture is drawn as it is.
+  function stays(st) {
+    if (moving.get(st.el) !== st) return;
+    st.img.style.visibility = "";
+    if (st.wrap) st.wrap.replaceWith(st.img);
+    releaseMoving(st.el);
+  }
+
+  function releaseMoving(el) {
+    const st = moving.get(el);
+    if (!st) return;
+    moving.delete(el);
+    st.turn++;
+    st.look.abort(); // closes its decoder too
+    if (st.wrap && movingSight) movingSight.unobserve(st.wrap);
+  }
+
+  async function lookAt(st) {
+    if (moving.get(st.el) !== st) return;
+    const { signal } = st.look;
+    const end = setTimeout(() => st.look.abort(), LOOK_MS);
+    let moves = null; // null: not known
+    try {
+      moves = await Promise.race([inspect(st, signal), new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }))]);
+    } catch { /* it could not be read */ }
+    clearTimeout(end);
+    if (moving.get(st.el) !== st) return;
+    // One not known is drawn as it is, but for a person who asked for less
+    // motion, who gets it still, and a button.
+    if (moves === false || (moves === null && !reducedMotion())) { stays(st); return; }
+    holdMoving(st);
+    st.button.hidden = false;
+    settleMoving();
+  }
+
+  // inspect is whether st's picture moves, and sets its decoder when the
+  // browser can decode it.
+  async function inspect(st, signal) {
+    const bytes = await movingBytes(st.url, signal);
+    if (!bytes) return false;
+    const type = pictureType(bytes);
+    if (type === "image/gif" && !gifMoves(bytes)) return false;
+    if (type === "image/svg+xml") {
+      const root = /<svg\b[^>]*/.exec(new TextDecoder().decode(bytes));
+      st.vector = root && /\swidth\s*=\s*["']\s*[\d.]+(px)?\s*["']/.test(root[0]) ? "sized" : "fills";
+      if (!st.wrap) return true;
+      // Drawn anew, now that it is known to be one, from a copy at its first
+      // moment.
+      const first = new Image();
+      first.src = st.url;
+      await first.decode();
+      if (!st.poster && !st.asked) { st.pic = first; first.alt = st.alt; }
+      drawFirst(st);
+      return true;
+    }
+    if (window.ImageDecoder) {
+      let dec = null;
+      try {
+        dec = new ImageDecoder({ data: bytes, type, preferAnimation: true });
+        signal.addEventListener("abort", () => dec.close(), { once: true });
+        // Firefox counts one frame until it has gone through the file.
+        await Promise.all([dec.tracks.ready, dec.completed]);
+        const track = dec.tracks.selectedTrack;
+        if (signal.aborted) return null;
+        // A damaged file may count as one frame here and yet move in an
+        // <img>.
+        if (!track.animated || track.frameCount < 2) { dec.close(); return reducedMotion(); }
+        st.dec = dec;
+        st.count = track.frameCount;
+        st.repeats = track.repetitionCount;
+        return true;
+      } catch { if (dec) dec.close(); }
+    }
+    // A GIF that plays once is soon still by itself.
+    return type !== "image/gif" || reducedMotion() || /NETSCAPE2\.0|ANIMEXTS1\.0/.test(new TextDecoder("latin1").decode(bytes));
+  }
+
+  const ascii = (b, from, to) => String.fromCharCode(...b.subarray(from, to));
+
+  function pictureType(b) {
+    if (ascii(b, 0, 4) === "GIF8") return "image/gif";
+    if (ascii(b, 1, 4) === "PNG") return "image/png";
+    if (ascii(b, 8, 12) === "WEBP") return "image/webp";
+    if (ascii(b, 4, 8) === "ftyp") return "image/avif";
+    return /^(\xEF\xBB\xBF)?\s*</.test(ascii(b, 0, 64)) ? "image/svg+xml" : "";
+  }
+
+  // gifMoves is whether a GIF has a second frame.
+  function gifMoves(b) {
+    const table = (flags) => (flags & 128 ? 3 << ((flags & 7) + 1) : 0);
+    let at = 13 + table(b[10]), frames = 0;
+    const skip = () => { while (at < b.length && b[at]) at += b[at] + 1; at++; };
+    while (at < b.length) {
+      if (b[at] === 0x21) at += 2;
+      else if (b[at] === 0x2c) { if (++frames > 1) return true; at += 11 + table(b[at + 9]); }
+      else break;
+      skip();
+    }
+    return false;
+  }
+
+  // canMove is whether a picture beginning with b may move by its headers,
+  // or null when more of it is needed to say. walk keeps how far a PNG's
+  // chunks were read, for the next call with more of the file.
+  function canMove(b, walk) {
+    if (b.length < 32) return null;
+    const view = new DataView(b.buffer, b.byteOffset, b.length);
+    switch (pictureType(b)) {
+      case "image/gif":
+        return true; // only its frames say
+      case "image/svg+xml":
+        // A workspace's own file may move by its style sheet too.
+        return /<(?:[\w-]+:)?(?:animate|set\b)|@(?:-\w+-)?keyframes/.test(new TextDecoder("latin1").decode(b)) || null;
+      case "image/webp":
+        return ascii(b, 12, 16) === "VP8X" && (b[20] & 2) !== 0;
+      case "image/avif":
+        return ascii(b, 8, Math.min(view.getUint32(0), 256)).includes("avis");
+      case "image/png":
+        for (; walk.at + 8 <= b.length; walk.at += 12 + view.getUint32(walk.at)) {
+          const type = view.getUint32(walk.at + 4);
+          if (type === 0x6163544c) return true; // acTL
+          if (type === 0x49444154) return false; // IDAT
+        }
+        return null;
+    }
+    return false;
+  }
+
+  // movingBytes is the file at url when it may move, or null, having read
+  // no more than it takes to say.
+  async function movingBytes(url, signal) {
+    let idle = 0, reader = null;
+    const stop = new AbortController();
+    const end = () => { stop.abort(); if (reader) reader.cancel().catch(() => {}); };
+    const wait = () => { clearTimeout(idle); idle = setTimeout(end, LOOK_IDLE_MS); };
+    signal.addEventListener("abort", end, { once: true });
+    try {
+      wait();
+      const res = await fetch(url, { credentials: "same-origin", signal: stop.signal });
+      if (!res.ok || !res.body) throw new Error("the picture could not be read");
+      reader = res.body.getReader();
+      const parts = [], walk = { at: 8 };
+      let size = 0, moves = null;
+      const joined = () => {
+        const all = new Uint8Array(size);
+        let at = 0;
+        for (const p of parts) { all.set(p, at); at += p.length; }
+        return all;
+      };
+      for (;;) {
+        wait();
+        const { done, value } = await reader.read();
+        if (stop.signal.aborted) throw new Error("the picture stopped coming");
+        if (done) break;
+        parts.push(value);
+        size += value.length;
+        if (moves !== null) continue;
+        moves = canMove(joined().subarray(0, MAX_HEAD), walk);
+        if (moves === false) return null;
+        if (moves === null && size >= MAX_HEAD) throw new Error("the picture does not say whether it moves");
+      }
+      return moves ? joined() : null;
+    } finally {
+      clearTimeout(idle);
+      signal.removeEventListener("abort", end);
+      end();
+    }
+  }
+
+  function drawInto(canvas, picture, w, h) {
+    const scale = Math.min(1, MAX_CANVAS / Math.max(w, h));
+    const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+    const g = canvas.getContext("2d");
+    g.clearRect(0, 0, cw, ch);
+    g.drawImage(picture, 0, 0, cw, ch);
+  }
+
+  // drawFrame draws the frame st stands at and answers how long it shows, in
+  // milliseconds, or -1 when turn is over.
+  async function drawFrame(st, turn) {
+    const { image } = await st.dec.decode({ frameIndex: st.at });
+    const ms = (image.duration || 0) / 1000;
+    if (st.turn === turn) drawInto(st.canvas, image, image.displayWidth, image.displayHeight);
+    image.close();
+    if (st.turn !== turn) return -1;
+    return ms > 10 ? ms : 100; // as browsers show a frame that names no time
+  }
+
+  // holdMoving puts the canvas and the button in the place of st's <img>.
+  // The button shows once the picture is known to move.
+  function holdMoving(st) {
+    if (st.wrap) return;
+    st.canvas = document.createElement("canvas");
+    if (st.alt) { st.canvas.setAttribute("role", "img"); st.canvas.setAttribute("aria-label", st.alt); }
+    st.img.style.visibility = "";
+    wrapMoving(st, st.img);
+    drawFirst(st);
+    st.wrap.prepend(st.poster ? st.img : st.canvas);
+    settleMoving();
+  }
+
+  // wrapMoving puts a box with the button, hidden, in the place of shown.
+  function wrapMoving(st, shown) {
+    const wrap = st.wrap = document.createElement("div"), b = st.button = document.createElement("button");
+    wrap.className = "fl-moving";
+    b.type = "button";
+    b.className = "fl-moving-button";
+    b.hidden = true;
+    b.onclick = (e) => {
+      e.stopPropagation();
+      st.asked = true;
+      st.on = !st.on;
+      settleMoving();
+    };
+    shown.replaceWith(wrap);
+    wrap.append(b);
+    if (!movingSight && typeof IntersectionObserver === "function") {
+      movingSight = new IntersectionObserver((entries) => {
+        for (const e of entries) for (const x of moving.values()) if (x.wrap === e.target) x.seen = e.isIntersecting;
+        settleMoving();
+      });
+    }
+    if (movingSight) movingSight.observe(wrap);
+  }
+
+  // drawFirst draws the first frame from the <img>, which needs no decoder.
+  function drawFirst(st) {
+    if (!st.pic || !st.pic.naturalWidth) return;
+    let w = st.pic.naturalWidth, h = st.pic.naturalHeight;
+    if (st.vector) {
+      // Its own size says nothing of the size it is shown at.
+      if (st.vector === "sized") st.wrap.style.setProperty("--fl-natural", w + "px"); else { st.wrap.dataset.fill = ""; st.wrap.style.setProperty("--fl-ratio", w / h); }
+      const k = Math.max(1, 1440 / Math.max(w, h));
+      w *= k; h *= k;
+    }
+    drawInto(st.canvas, st.pic, w, h);
+  }
+
+  function mayMove(st) { return st.on && st.seen && host.visible !== false; }
+
+  // settleMoving starts and stops the moving pictures: each moves while the
+  // person lets it and can see it.
+  function settleMoving() {
+    for (const st of moving.values()) {
+      if (!st.wrap) continue;
+      if (!st.asked && st.on && reducedMotion()) st.on = false;
+      const word = st.on ? "pause_picture" : "play_picture";
+      if (st.button.dataset.flText !== word) {
+        sayShell(st.button, "aria", word);
+        st.button.textContent = st.on ? "\u275A\u275A" : "\u25B6\uFE0E";
+      }
+      if (st.drawing) { settleDrawing(st, mayMove(st)); continue; }
+      // Its poster stands for it until the person first plays it.
+      if (st.on) st.poster = false;
+      if (!st.dec && !st.pic && !st.poster) {
+        st.pic = new Image();
+        st.pic.alt = st.alt;
+        st.pic.src = st.url;
+      }
+      const show = st.poster ? st.img : st.dec || !st.on ? st.canvas : st.pic;
+      if (st.wrap.firstChild !== show) {
+        if (!st.dec && show === st.canvas) drawFirst(st);
+        // The button stays where it is, and keeps the focus.
+        st.wrap.firstChild.replaceWith(show);
+      }
+      const run = !!st.dec && mayMove(st);
+      if (run && !st.running) playMoving(st);
+      if (!run && st.running) { st.turn++; st.running = false; }
+    }
+  }
+
+  async function playMoving(st) {
+    const turn = ++st.turn;
+    st.running = true;
+    for (let due = performance.now(); ;) {
+      let ms;
+      try {
+        ms = await drawFrame(st, turn);
+      } catch {
+        if (st.turn !== turn) return;
+        // The browser's own player takes a file whose first frame does not
+        // decode; one that breaks off later ends there.
+        if (!st.at) { st.dec.close(); st.dec = null; st.running = false; settleMoving(); return; }
+        st.count = st.at;
+        ms = 0;
+      }
+      if (ms < 0) return;
+      due = Math.max(due + ms, performance.now());
+      await new Promise((r) => setTimeout(r, due - performance.now()));
+      if (st.turn !== turn) return;
+      if (st.at + 1 < st.count) { st.at++; continue; }
+      st.at = 0;
+      // The last frame stays when it has repeated as often as it says.
+      if (++st.loops > st.repeats) { st.loops = 0; st.running = st.on = false; settleMoving(); return; }
+    }
+  }
+
+  // --- video and audio ----------------------------------------------------
+  //
+  // A clip (RFC IR §4.5) is drawn as the browser's own player. What the page
+  // adds:
+  //   loading   nothing is asked for before the clip is near the screen or
+  //             the person plays it, and at most CLIP_SLOTS clips hold a
+  //             connection (settleClips), but for those the person plays: a
+  //             member of a shared surface has few, and the stream and the
+  //             person's next action need theirs.
+  //   autoplay  a video, muted and on screen; a sound only once the person
+  //             has acted on the page; neither under reduced motion. What the
+  //             page started it also pauses, off screen or in a hidden
+  //             client, until the person takes the player over.
+  //   events    what the person did (play, pause, seek), with the position,
+  //             and that the clip ended. What the page did by itself is not
+  //             the person's, and is not sent.
+  const CLIP_SLOTS = 2;
+  const CLIP_SETTLE_MS = 300; // a drag along the bar pauses, seeks and plays again
+  const clips = new Set(); // the state of every clip drawn
+  let acted = false; // the person has acted on the page
+  let plays = 0; // counts plays, so the last clip played is known
+  let clipSight = null, clipNear = null;
+
+  const clipOf = new WeakMap(); // a clip's figure -> its state
+
+  function createClip(node) {
+    const el = document.createElement("figure");
+    el.className = "fl-clip";
+    el.dataset.kind = node.type;
+    const st = { el, node, media: null, key: "", near: false, seen: false, primed: false, slot: false, ours: false,
+      auto: false, taken: false, shown: false, again: false, told: "pause", ended: false, last: 0, from: 0, at: 0, played: 0,
+      starts: 0, ownSeek: false, ownVolume: false, timer: null, seekTimer: null, retry: null };
+    clipOf.set(el, st);
+    clips.add(st);
+    if (!snapshotMode) {
+      watchClips();
+      if (clipSight) { clipSight.observe(el); clipNear.observe(el); } else { st.near = st.seen = true; }
+    }
+    return el;
+  }
+
+  function updateClip(el, node) {
+    const st = clipOf.get(el);
+    const was = st.node;
+    st.node = node;
+    imageLayout(el, node);
+    // The same sources keep the player, so a patch to anything else neither
+    // stops the clip nor asks for it again.
+    const key = JSON.stringify([node.src, node.sources, node.captions]);
+    if (st.key !== key) {
+      st.key = key;
+      st.again = false;
+      loadClip(st);
+      return;
+    }
+    if (!st.media) { if (snapshotMode) loadClip(st); return; }
+    // The sound is the person's once they took the player over, and off in a
+    // video the page plays.
+    if (!!was.muted !== !!node.muted && !st.taken && !(st.ours && node.type === "video") && st.media.muted !== !!node.muted) {
+      st.ownVolume = true;
+      st.media.muted = !!node.muted;
+    }
+    if (!was.autoplay && node.autoplay) st.auto = true;
+    if (!node.autoplay) st.auto = false;
+    clipProps(st);
+    settleClips();
+  }
+
+  // loadClip draws st's player anew, or what stands for one.
+  function loadClip(st) {
+    const { el, node } = st;
+    releaseClip(st);
+    delete el.dataset.missing;
+    const label = str(node.label);
+    if (snapshotMode) {
+      // A snapshot holds no clip: its poster, or a frame with its label.
+      const poster = node.type === "video" ? sourceURL(node.poster) : "";
+      if (poster) { el.replaceChildren(sourcePicture({ src: node.poster, alt: label })); return; }
+      const still = document.createElement("div");
+      still.className = "fl-clip-still";
+      still.textContent = "▶ " + (label || (node.type === "video" ? "Video" : "Audio"));
+      el.replaceChildren(still);
+      return;
+    }
+    const list = node.src ? [{ src: node.src }] : Array.isArray(node.sources) ? node.sources : [];
+    const sources = list.map((s) => ({ url: sourceURL(s && s.src), type: str(s && s.type) })).filter((s) => s.url);
+    if (!sources.length) { clipMissing(st, false); return; }
+    const media = document.createElement(node.type === "video" ? "video" : "audio");
+    st.media = media;
+    // A track is fetched in the player's own mode, and the page's origin is
+    // opaque: without this no caption loads (RFC IR Amendment 1).
+    media.crossOrigin = "anonymous";
+    media.preload = "none";
+    media.playsInline = true;
+    media.muted = !!node.muted;
+    // Casting would hand the clip's address, which carries the page's
+    // capability, to another device; and a sandboxed frame cannot download.
+    media.disableRemotePlayback = true;
+    media.setAttribute("controlslist", "nodownload noremoteplayback");
+    for (const s of sources) {
+      const source = document.createElement("source");
+      source.src = s.url;
+      if (s.type) source.type = s.type;
+      media.append(source);
+    }
+    // The last source's failure is the clip's; a failure after one was
+    // picked is the player's own.
+    media.lastElementChild.addEventListener("error", () => clipFailed(st, media));
+    media.addEventListener("error", () => { if (media.error) clipFailed(st, media); });
+    for (const c of node.type === "video" && Array.isArray(node.captions) ? node.captions : []) {
+      const url = sourceURL(c && c.src);
+      if (!url) continue;
+      const track = document.createElement("track");
+      track.kind = "captions";
+      track.src = url;
+      track.srclang = str(c.lang);
+      track.label = str(c.label) || str(c.lang);
+      track.default = !!c.default;
+      media.append(track);
+    }
+    Object.assign(st, { auto: !!node.autoplay, taken: false, shown: false, told: "pause", ended: false, last: 0, at: 0, played: 0,
+      primed: false, ownSeek: false, ownVolume: false });
+    listenClip(st, media);
+    clipProps(st);
+    el.replaceChildren(media);
+    settleClips();
+  }
+
+  // clipProps sets what may change while the clip plays.
+  function clipProps(st) {
+    const { media, node } = st;
+    const label = str(node.label);
+    if (label) media.setAttribute("aria-label", label); else media.removeAttribute("aria-label");
+    clipControls(st);
+    media.loop = !!node.loop && !clipSpan(st).set;
+    clipPoster(st);
+  }
+
+  // clipControls: without its own controls a clip that will not start by
+  // itself, has ended or is the person's could not be played at all.
+  function clipControls(st) {
+    st.media.controls = st.node.controls !== false || !st.node.autoplay || st.shown || st.taken || reducedMotion();
+  }
+
+  // takeClip: the player is the person's, and the page leaves it alone.
+  function takeClip(st) {
+    st.ours = false;
+    st.taken = true;
+    clipControls(st);
+  }
+
+  function clipPoster(st) {
+    if (st.node.type !== "video" || !st.near) return;
+    const poster = sourceURL(st.node.poster);
+    if (st.media.getAttribute("poster") === (poster || null)) return;
+    if (poster) st.media.poster = poster; else st.media.removeAttribute("poster");
+  }
+
+  // clipSpan is the part of the clip that plays, in seconds. A start past
+  // the clip's own length is none.
+  function clipSpan({ node, media }) {
+    let start = typeof node.start === "number" && node.start > 0 ? node.start : 0;
+    const end = typeof node.end === "number" && node.end > start ? node.end : Infinity;
+    if (media && start >= media.duration) start = 0;
+    return { start, end, set: start > 0 || end < Infinity };
+  }
+
+  // clipAt is where the clip stands, also while it is let go.
+  function clipAt(st) {
+    return st.media.readyState > 0 ? st.media.currentTime : st.at || clipSpan(st).start;
+  }
+
+  // clipFailed: a clip loaded ahead may have been refused only because the
+  // person's other pages hold their connections, so it is asked for once
+  // more before it is drawn missing.
+  function clipFailed(st, media) {
+    if (st.media !== media) return;
+    if (!st.slot || st.again) { clipMissing(st, true); return; }
+    st.again = true;
+    st.slot = false;
+    st.retry = setTimeout(() => loadClip(st), 3000);
+    settleClips();
+  }
+
+  function clipMissing(st, again) {
+    const { el, node } = st;
+    releaseClip(st);
+    el.dataset.missing = "";
+    const box = document.createElement("div");
+    box.className = "fl-clip-still";
+    const p = document.createElement("p");
+    p.textContent = (node.label ? str(node.label) + ": " : "") + (node.type === "video" ? "this video" : "this audio") + " could not be loaded.";
+    box.append(p);
+    if (again) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "fl-button";
+      b.textContent = "Try again";
+      b.onclick = () => { st.again = false; loadClip(st); st.near = true; settleClips(); };
+      box.append(b);
+    }
+    el.replaceChildren(box);
+    settleClips();
+  }
+
+  // releaseClip lets st's player go: one merely dropped would keep loading.
+  function releaseClip(st) {
+    const media = st.media;
+    st.media = null;
+    st.slot = st.ours = false;
+    clearTimeout(st.timer);
+    clearTimeout(st.seekTimer);
+    clearTimeout(st.retry);
+    if (!media) return;
+    media.pause();
+    media.replaceChildren();
+    media.removeAttribute("src");
+    media.load();
+  }
+
+  // dropClips lets go of every clip and moving picture the tree no longer
+  // has.
+  function dropClips() {
+    for (const el of [...moving.keys()]) if (els.get(el.dataset.flId) !== el) releaseMoving(el);
+    for (const st of [...clips]) {
+      if (els.get(st.el.dataset.flId) === st.el) continue;
+      clips.delete(st);
+      if (clipSight) { clipSight.unobserve(st.el); clipNear.unobserve(st.el); }
+      releaseClip(st);
+    }
+    settleClips();
+  }
+
+  function watchClips() {
+    if (clipSight || typeof IntersectionObserver !== "function") return;
+    const each = (fn) => (entries) => {
+      for (const e of entries) { const st = clipOf.get(e.target); if (st) fn(st, e); }
+      settleClips();
+    };
+    clipSight = new IntersectionObserver(each((st, e) => {
+      st.seen = e.isIntersecting && e.intersectionRatio >= 0.25;
+      // In a closed dialog or another tab the person can neither see nor
+      // stop it.
+      if (!e.isIntersecting && st.media && !st.media.paused && !st.el.getClientRects().length) pauseClip(st);
+    }), { threshold: [0, 0.25] });
+    clipNear = new IntersectionObserver(each((st, e) => {
+      st.near = e.isIntersecting;
+      if (st.near && st.media) clipPoster(st);
+    }), { rootMargin: "300px 0px" });
+    // A sound waits for the person to act on the page, and is started inside
+    // their act: Safari refuses it a moment later. Moving the focus is no
+    // act, and a player acted on itself is left to them: their Space would
+    // pause what the page had just started.
+    const passing = new Set(["Tab", "Shift", "Control", "Alt", "Meta", "CapsLock", "Escape"]);
+    for (const type of ["pointerdown", "pointerup", "click", "keydown"]) {
+      document.addEventListener(type, (e) => {
+        if (!e.isTrusted || (type === "keydown" && passing.has(e.key))) return;
+        const el = e.target instanceof Element && e.target.closest(".fl-clip");
+        const st = el && clipOf.get(el);
+        if (st && st.media && st.media.paused) st.auto = false;
+        if (type === "pointerdown") return;
+        acted = true;
+        settleClips();
+      }, true);
+    }
+  }
+
+  // replayClips follows a client shown or hidden, or a change of the
+  // person's motion setting.
+  function replayClips() {
+    settleMoving();
+    for (const st of clips) if (st.media) clipProps(st);
+    settleClips();
+  }
+
+  function clipMayStart(st) {
+    return !!st.media && st.auto && !st.taken && st.seen && host.visible !== false && !reducedMotion() &&
+      (st.node.type === "video" || acted);
+  }
+
+  // settleClips shares out CLIP_SLOTS connections. The clips the person plays
+  // come first and are never stopped here; then the last one played and
+  // paused, whose frame the person may be looking at (Chrome keeps such a
+  // clip's connection for as long as the player has more to load); then those
+  // that start by themselves, in the order the page reads; then those that
+  // load ahead. The rest are let go.
+  function settleClips() {
+    if (snapshotMode || !clips.size) return;
+    const all = [...clips].filter((st) => st.media)
+      .sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    for (const st of all) if (st.ours && !clipMayStart(st)) pauseClip(st);
+    let free = CLIP_SLOTS - all.filter((st) => !st.media.paused && !st.ours).length;
+    const take = () => free > 0 && free-- > 0;
+    const held = all.filter((st) => st.media.paused && st.played && !clipWhole(st.media)).sort((a, b) => b.played - a.played);
+    const resting = held.filter((st) => !clipMayStart(st));
+    const kept = resting.find((st) => st.seen) || resting[0];
+    const keep = new Set(kept && take() ? [kept] : []);
+    const auto = all.filter(clipMayStart);
+    for (const st of [...auto.filter((x) => x.ours), ...auto.filter((x) => !x.ours && x.media.paused)]) {
+      if (take()) { keep.add(st); if (!st.ours) startClip(st); } else if (st.ours) pauseClip(st);
+    }
+    for (const st of all) {
+      if (st.slot && st.media.paused && !keep.has(st) && !take()) parkClip(st);
+    }
+    for (const st of held) if (st.media.paused && !keep.has(st)) parkClip(st);
+    // One frame and the length, for a player at rest.
+    for (const st of all) {
+      if (st.primed || !st.near || !st.media.paused || st.media.readyState > 0) continue;
+      if (!take()) break;
+      primeClip(st);
+    }
+  }
+
+  function clipWhole(m) {
+    return m.buffered.length === 1 && m.buffered.start(0) < 0.1 && m.buffered.end(0) >= m.duration - 0.1;
+  }
+
+  // parkClip lets go of what a paused clip loads. It keeps its place, and
+  // loads ahead again when there is room.
+  function parkClip(st) {
+    st.at = st.ended ? 0 : clipAt(st);
+    st.ended = st.primed = st.slot = false;
+    st.played = 0;
+    st.media.preload = "none";
+    st.media.load();
+  }
+
+  function primeClip(st) {
+    const media = st.media;
+    st.primed = st.slot = true;
+    media.preload = "metadata";
+    // A browser that saves data may not load ahead at all.
+    setTimeout(() => { if (st.media === media && media.networkState !== HTMLMediaElement.NETWORK_LOADING) unslotClip(st); }, 5000);
+  }
+
+  function unslotClip(st) {
+    if (st.slot) { st.slot = false; settleClips(); }
+  }
+
+  function startClip(st) {
+    const media = st.media, n = ++st.starts;
+    clearTimeout(st.timer);
+    st.ours = true;
+    st.slot = false;
+    // An autoplaying video is silent whatever the tree says; the person
+    // turns the sound on.
+    if (st.node.type === "video") media.muted = true;
+    media.play().catch((e) => {
+      if (st.media !== media || st.starts !== n) return;
+      st.ours = false;
+      // Refused by the browser: the person plays it. A sound may still
+      // start at their next act.
+      if (e && e.name === "NotAllowedError") { st.shown = true; clipControls(st); if (st.node.type === "video") st.auto = false; }
+    });
+  }
+
+  function pauseClip(st) {
+    st.ours = false;
+    st.told = "pause";
+    st.media.pause();
+  }
+
+  function seekClip(st, t) {
+    st.ownSeek = true;
+    st.media.currentTime = t;
+  }
+
+  function listenClip(st, media) {
+    const on = (type, fn) => media.addEventListener(type, () => { if (st.media === media) fn(); });
+    on("loadedmetadata", () => {
+      const to = st.at || clipSpan(st).start;
+      st.at = 0;
+      if (to && to < media.duration && !media.currentTime) seekClip(st, to);
+    });
+    on("loadeddata", () => unslotClip(st));
+    // Safari stops at the length and draws no frame ahead.
+    on("loadedmetadata", () => setTimeout(() => { if (st.media === media) unslotClip(st); }, 1000));
+    on("play", () => {
+      st.played = ++plays;
+      if (media.paused) return; // paused again before this was told
+      const { start, end } = clipSpan(st);
+      if (media.readyState > 0 && (st.ended || media.currentTime >= end)) seekClip(st, start);
+      st.ended = false;
+      if (st.ours) { st.told = "play"; settleClips(); return; }
+      takeClip(st);
+      st.slot = false;
+      settleClips();
+      tellClip(st);
+    });
+    on("pause", () => {
+      if (st.ended || media.ended || !media.paused) return;
+      // A pause the page did not make is the person's, or the browser's own
+      // for a clip off screen, which the page would have paused as well.
+      if (st.ours) { if (clipMayStart(st)) takeClip(st); else { st.ours = false; st.told = "pause"; settleClips(); return; } }
+      tellClip(st);
+      settleClips();
+    });
+    on("volumechange", () => {
+      // Sound turned on in a clip the page started: the person watches it.
+      if (st.ownVolume) { st.ownVolume = false; return; }
+      if (st.ours && !media.muted) takeClip(st);
+    });
+    on("enterpictureinpicture", () => { if (st.ours) takeClip(st); });
+    on("timeupdate", () => {
+      if (media.seeking) return;
+      st.last = media.currentTime;
+      if (!media.paused && media.currentTime >= clipSpan(st).end) endClip(st);
+    });
+    on("ended", () => endClip(st));
+    // Where a seek left from: the player reports its new place before it
+    // says the seek is done.
+    on("seeking", () => { st.from = st.last; });
+    on("seeked", () => {
+      if (st.ownSeek) { st.ownSeek = false; return; }
+      st.ended = false;
+      // The browser's own loop goes back to the start by itself.
+      if (media.loop && media.currentTime < 0.5 && media.duration - st.from < 1) return;
+      if (st.ours) takeClip(st);
+      clearTimeout(st.seekTimer);
+      const at = clipAt(st);
+      st.seekTimer = setTimeout(() => sendClip(st, "seek", at), CLIP_SETTLE_MS);
+    });
+  }
+
+  // endClip is the end of the clip, or of the part of it that plays.
+  function endClip(st) {
+    const { media, node } = st;
+    if (node.loop) {
+      seekClip(st, clipSpan(st).start);
+      if (media.paused) media.play().catch(() => {});
+      return;
+    }
+    if (st.ended) return;
+    st.ended = true;
+    st.ours = st.auto = false;
+    st.told = "pause";
+    clearTimeout(st.timer);
+    st.shown = true; // so the person can play it again
+    clipControls(st);
+    media.pause();
+    sendClip(st, "ended");
+    settleClips();
+  }
+
+  // tellClip sends play or pause once the player has settled, and only when
+  // it differs from what was last told: with the place they did it at, since
+  // the clip may be let go before this is sent.
+  function tellClip(st) {
+    clearTimeout(st.timer);
+    const at = clipAt(st);
+    st.timer = setTimeout(() => {
+      if (!st.media || st.ended) return;
+      const now = st.media.paused ? "pause" : "play";
+      if (now === st.told) return;
+      st.told = now;
+      sendClip(st, now, at);
+    }, CLIP_SETTLE_MS);
+  }
+
+  function sendClip(st, gesture, at) {
+    const h = handler(st.node, gesture);
+    if (!h || !st.media) return;
+    send(st.node, h, gesture === "ended" ? null : Math.round(at * 1000) / 1000);
+  }
+
   // cleanSVG rebuilds an SVG from an allowlist of elements and attributes:
   // no script, no foreignObject, no event attribute, no reference outside
   // the picture, no url() but a local one. internal/svg is the core's copy of
@@ -3475,10 +4486,18 @@
   function copy(src) {
     if (!SVG_TAGS.has(src.localName)) return null;
     const el = document.createElementNS(SVG_NS, src.localName);
+    let follows = 0;
     for (const a of src.attributes) {
       const name = a.name;
       const v = a.value;
       if (!SVG_ATTRS.has(name) || !keepSVGValue(name, v)) continue;
+      if (name === "begin" || name === "end") {
+        // Each may follow one other animation. Two that follow each other
+        // twice over begin more often without end, and Chrome's tab dies.
+        const n = (v.match(/\.(?:begin|end)/g) || []).length;
+        if (follows + n > 1) continue;
+        follows += n;
+      }
       el.setAttribute(name === "xlink:href" ? "href" : name, v);
     }
     for (const c of src.childNodes) {
@@ -3492,6 +4511,9 @@
   function keepSVGValue(name, v) {
     const local = /^url\(\s*#[A-Za-z0-9_-]+\s*\)$/i.test(v.trim());
     if ((name === "href" || name === "xlink:href") && !/^#[A-Za-z0-9_-]+$/.test(v)) return false;
+    if (name === "attributeName") return SVG_ANIMATED.has(v);
+    if (name === "begin" || name === "end") return SVG_MOMENT.test(v);
+    if (["from", "to", "by", "values"].includes(name) && /url\s*\(|inherit|unset|revert/i.test(v)) return false;
     // These attributes are read as CSS, where \75rl( is url(.
     if (v.includes("\\")) return false;
     if (/url\s*\(/i.test(v) && !local) return false;
@@ -3669,6 +4691,7 @@
     if (!changed.length) return;
     scheduleState();
     hostSendTitle();
+    if (changed.includes("visible") || changed.includes("reduced_motion")) replayClips();
     if (!tree) return;
     if (changed.includes("locale")) { redraw(tree, (n) => DISPLAY.has(n.type)); relabel(); }
     const named = hostNames(tree, new Set());
@@ -3676,6 +4699,7 @@
       const keep = new Set();
       setChildren(root, [build(tree, keep)]);
       for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
+      dropClips();
     }
   }
 
@@ -3839,6 +4863,7 @@
     for (const name of designAttrs) docEl.removeAttribute("data-fl-" + name);
     designVars = [];
     designAttrs = [];
+    designMs = DEFAULT_MS;
     if (!design) {
       delete docEl.dataset.flDesign;
       drawnTheme = "";
@@ -3870,6 +4895,8 @@
     for (const [k, v] of Object.entries(colours)) set(k, v);
     for (const [k, v] of Object.entries(vars)) style.setProperty("--fl-" + k, v);
     designVars = Object.keys(vars);
+    const ms = parseFloat(vars.duration);
+    if (Number.isFinite(ms)) designMs = ms;
     for (const [k, v] of Object.entries(r.attrs || {})) {
       if (!DESIGN_KEY.test(k) || typeof v !== "string" || !DESIGN_ENUM.test(v)) continue;
       docEl.setAttribute("data-fl-" + k, v);
@@ -3920,6 +4947,8 @@
       const on = () => { if (design && design.theme === "auto") applyDesign(); };
       if (mq.addEventListener) mq.addEventListener("change", on);
     }
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (still.addEventListener) still.addEventListener("change", replayClips);
   }
 
   // --- $host in the tree's text --------------------------------------------

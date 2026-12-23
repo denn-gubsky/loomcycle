@@ -196,6 +196,17 @@ type Connector interface {
 	// and the MCP telemetry tool.
 	TenantTelemetry(ctx context.Context, req TenantTelemetryRequest) (TenantTelemetryResult, error)
 
+	// ModelConfig reads and changes which providers and models runs use, while
+	// the service runs (RFC IU): the deployment's stored layer or one tenant's
+	// over the operator's YAML. req.Op is one of the ModelConfigOp* values.
+	//
+	// Operator-only on every transport: an admin for the deployment and any
+	// tenant, a tenant operator for its own within the operator's policy. The
+	// check, the rules and the audit of a write are made here as well as at each
+	// transport's gate. Errors wrap the ErrModelConfig* sentinels, or
+	// modelconfig.ErrUnavailable. Reachable via /v1/_model_config.
+	ModelConfig(ctx context.Context, req ModelConfigRequest) (ModelConfigResult, error)
+
 	// MergeSubjects folds one tenant ontology subject (the duplicate) into
 	// another (the survivor) in one transaction: the duplicate's facts move
 	// under the survivor, its statements are re-pointed (each copied with the

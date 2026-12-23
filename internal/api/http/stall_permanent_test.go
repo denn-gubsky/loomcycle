@@ -92,7 +92,7 @@ func TestFallbackForRun_StallsTheFailedModelOnlyOnModelFaults(t *testing.T) {
 		storeActiveDef(t, s, "walker", "def_tier", `{"tier":"middle"}`)
 		_, restore := captureLog(t)
 
-		policy, reResolve := s.fallbackForRun("", "", "walker", "", false, nil)
+		policy, reResolve := s.fallbackForRun(context.Background(), "", "", "walker", "", false, nil)
 		if !policy.Enabled || reResolve == nil {
 			restore()
 			t.Fatal("fallback policy not armed — fixture does not exercise the fallback path")
@@ -117,7 +117,7 @@ func TestFallbackForRun_RateLimitCoolsTheModelInsteadOfStalling(t *testing.T) {
 	_, restore := captureLog(t)
 	defer restore()
 
-	_, reResolve := s.fallbackForRun("", "", "walker", "", false, nil)
+	_, reResolve := s.fallbackForRun(context.Background(), "", "", "walker", "", false, nil)
 	if reResolve == nil {
 		t.Fatal("fallback policy not armed — fixture does not exercise the fallback path")
 	}

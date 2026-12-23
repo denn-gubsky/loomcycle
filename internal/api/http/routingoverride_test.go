@@ -34,7 +34,7 @@ func TestRoutingOverride_TierIsSelectedWithinOperatorConfig(t *testing.T) {
 	srv := routingServer(t)
 	def := config.AgentDef{Tier: "middle"}
 
-	got, err := srv.applyRoutingOverride(context.Background(), def, &routingOverride{Tier: "cheap"})
+	got, err := srv.applyRoutingOverride(context.Background(), "", def, &routingOverride{Tier: "cheap"})
 	if err != nil {
 		t.Fatalf("applyRoutingOverride: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestRoutingOverride_TierIsSelectedWithinOperatorConfig(t *testing.T) {
 	}
 
 	// D6: operator configuration is not overridable — only the selection within it.
-	_, err = srv.applyRoutingOverride(context.Background(), def, &routingOverride{Tier: "invented"})
+	_, err = srv.applyRoutingOverride(context.Background(), "", def, &routingOverride{Tier: "invented"})
 	if !errors.Is(err, runner.ErrInvalidArgument) {
 		t.Errorf("err = %v, want ErrInvalidArgument for a tier nobody configured", err)
 	}
@@ -61,10 +61,10 @@ func TestRoutingOverride_ModelMustBeOneTheDefinitionAllows(t *testing.T) {
 		},
 	}
 
-	if _, err := srv.applyRoutingOverride(context.Background(), declared, &routingOverride{Model: "model-a"}); err != nil {
+	if _, err := srv.applyRoutingOverride(context.Background(), "", declared, &routingOverride{Model: "model-a"}); err != nil {
 		t.Errorf("a declared model was refused: %v", err)
 	}
-	_, err := srv.applyRoutingOverride(context.Background(), declared, &routingOverride{Model: "model-b"})
+	_, err := srv.applyRoutingOverride(context.Background(), "", declared, &routingOverride{Model: "model-b"})
 	if !errors.Is(err, runner.ErrInvalidArgument) {
 		t.Errorf("err = %v, want a refusal: model-b is outside the definition's declared set", err)
 	}
@@ -76,7 +76,7 @@ func TestRoutingOverride_UndeclaredAgentIsBoundedByTheLiveCascade(t *testing.T) 
 	srv := routingServer(t)
 	def := config.AgentDef{Tier: "middle"}
 
-	got, err := srv.applyRoutingOverride(context.Background(), def, &routingOverride{Model: "model-b"})
+	got, err := srv.applyRoutingOverride(context.Background(), "", def, &routingOverride{Model: "model-b"})
 	if err != nil {
 		t.Fatalf("model-b is in the middle cascade but was refused: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestRoutingOverride_UndeclaredAgentIsBoundedByTheLiveCascade(t *testing.T) 
 			"'use this model'")
 	}
 
-	if _, err := srv.applyRoutingOverride(context.Background(), def, &routingOverride{Model: "model-nowhere"}); !errors.Is(err, runner.ErrInvalidArgument) {
+	if _, err := srv.applyRoutingOverride(context.Background(), "", def, &routingOverride{Model: "model-nowhere"}); !errors.Is(err, runner.ErrInvalidArgument) {
 		t.Errorf("err = %v, want a refusal for a model no cascade reaches", err)
 	}
 }
@@ -99,7 +99,7 @@ func TestRoutingOverride_ProviderAloneNarrowsButKeepsTheTier(t *testing.T) {
 	srv := routingServer(t)
 	def := config.AgentDef{Tier: "middle"}
 
-	got, err := srv.applyRoutingOverride(context.Background(), def, &routingOverride{Provider: "secondary"})
+	got, err := srv.applyRoutingOverride(context.Background(), "", def, &routingOverride{Provider: "secondary"})
 	if err != nil {
 		t.Fatalf("applyRoutingOverride: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestRoutingOverride_ProviderAloneNarrowsButKeepsTheTier(t *testing.T) {
 	}
 
 	pinned := config.AgentDef{Providers: []string{"primary"}}
-	if _, err := srv.applyRoutingOverride(context.Background(), pinned, &routingOverride{Provider: "secondary"}); !errors.Is(err, runner.ErrInvalidArgument) {
+	if _, err := srv.applyRoutingOverride(context.Background(), "", pinned, &routingOverride{Provider: "secondary"}); !errors.Is(err, runner.ErrInvalidArgument) {
 		t.Errorf("err = %v, want a refusal: secondary is outside the definition's declared providers", err)
 	}
 }
@@ -122,10 +122,10 @@ func TestRoutingOverride_UnknownEffortIsRefusedNotDropped(t *testing.T) {
 	srv := routingServer(t)
 	def := config.AgentDef{Tier: "middle"}
 
-	if _, err := srv.applyRoutingOverride(context.Background(), def, &routingOverride{Effort: "extreme"}); !errors.Is(err, runner.ErrInvalidArgument) {
+	if _, err := srv.applyRoutingOverride(context.Background(), "", def, &routingOverride{Effort: "extreme"}); !errors.Is(err, runner.ErrInvalidArgument) {
 		t.Errorf("err = %v, want ErrInvalidArgument", err)
 	}
-	got, err := srv.applyRoutingOverride(context.Background(), def, &routingOverride{Effort: "high"})
+	got, err := srv.applyRoutingOverride(context.Background(), "", def, &routingOverride{Effort: "high"})
 	if err != nil || got.Effort != "high" {
 		t.Errorf("effort = %q, err = %v; want high", got.Effort, err)
 	}
@@ -138,7 +138,7 @@ func TestRoutingOverride_LeavesTheDefinitionUntouched(t *testing.T) {
 	srv := routingServer(t)
 	def := config.AgentDef{Tier: "middle", Effort: "low", Providers: []string{"primary", "secondary"}}
 
-	if _, err := srv.applyRoutingOverride(context.Background(), def, &routingOverride{
+	if _, err := srv.applyRoutingOverride(context.Background(), "", def, &routingOverride{
 		Tier: "cheap", Effort: "high", Provider: "secondary",
 	}); err != nil {
 		t.Fatal(err)
@@ -155,7 +155,7 @@ func TestRoutingOverride_ZeroIsANoOp(t *testing.T) {
 	srv := routingServer(t)
 	def := config.AgentDef{Tier: "middle", Effort: "low"}
 	for _, ov := range []*routingOverride{nil, {}} {
-		got, err := srv.applyRoutingOverride(context.Background(), def, ov)
+		got, err := srv.applyRoutingOverride(context.Background(), "", def, ov)
 		if err != nil {
 			t.Fatalf("%+v: %v", ov, err)
 		}

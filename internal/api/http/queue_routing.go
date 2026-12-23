@@ -121,7 +121,7 @@ func (s *Server) currentRoutedDef(ctx context.Context, start config.AgentDef, st
 	if !found {
 		return config.AgentDef{}, false
 	}
-	eff, err := s.effectiveDef(ctx, def, runOverrides{Routing: rec.Routing, QueueRouting: rec.QueueRouting})
+	eff, err := s.effectiveDef(ctx, tenantID, def, runOverrides{Routing: rec.Routing, QueueRouting: rec.QueueRouting})
 	if err != nil {
 		return config.AgentDef{}, false
 	}

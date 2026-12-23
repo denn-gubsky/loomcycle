@@ -314,6 +314,10 @@ var layers = []layer{
 			"internal/lanegate",
 			"internal/lookup",
 			"internal/loop",
+			// A tenant's model configuration (RFC IU): the stored layers
+			// merged over the operator's config, which the run paths resolve
+			// against.
+			"internal/modelconfig",
 			"internal/providerbuild",
 			"internal/runner",
 			"internal/scheduler",
@@ -456,6 +460,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/connector", "internal/tools"},
 	{"internal/decisionbuild", "internal/lanegate"},
 	{"internal/decisionbuild", "internal/providerbuild"},
+	{"internal/errclassify", "internal/modelconfig"},
 	{"internal/errclassify", "internal/runner"},
 	{"internal/errclassify", "internal/tools"},
 	{"internal/lanegate", "internal/teamrun"},
@@ -466,6 +471,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/scheduler", "internal/hookresult"},
 	{"internal/scheduler", "internal/lanegate"},
 	{"internal/scheduler", "internal/loop"},
+	{"internal/scheduler", "internal/modelconfig"},
 	{"internal/scheduler", "internal/runner"},
 	{"internal/teamrun", "internal/teamgraph"},
 	{"internal/tools", "internal/lookup"},

@@ -13,6 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lanegate"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -487,12 +488,20 @@ func (s *Server) resolveGatewayRequest(ctx context.Context, req *llmChatRequest)
 	if tier == "" {
 		tier = "default"
 	}
+	models, err := s.tenantModels(ctx, tenantFromCtx(ctx))
+	if err != nil {
+		return "", "", "", err
+	}
+	if err := brokenRoute(models, config.AgentDef{Provider: req.Provider, Model: req.Model, Tier: tier}, req.UserTier); err != nil {
+		return "", "", "", err
+	}
 	r := resolve.AgentRequest{
 		Name:        "llm_gateway",
 		PinProvider: req.Provider,
 		PinModel:    req.Model,
 		Tier:        tier,
-		UserTier:    s.userTierOverlay(req.UserTier),
+		UserTier:    userTierOverlay(models, req.UserTier),
+		Library:     libraryOf(models),
 	}
 	// Judged by the key the call will use, as a run's resolution is.
 	keys := offRunKeys(ctx)
