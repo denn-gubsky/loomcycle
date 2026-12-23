@@ -1028,7 +1028,9 @@ func (m *Media) engineStop(ctx context.Context, p mediaPlan, err error) *mediaSt
 	case errors.Is(err, providers.ErrNoOperatorKey):
 		return mediaNoKey(p.name, others())
 	case errors.Is(err, providers.ErrOwnProviderKey), errors.Is(err, providers.ErrCredentialUnusable):
-		slog.WarnContext(ctx, "media: the caller's own key cannot be used", "profile", p.name, "err", err)
+		// The error's own text stays out of the log: it comes from the key lookup.
+		slog.WarnContext(ctx, "media: the caller's own key cannot be used", "profile", p.name, "provider", p.engine.Provider,
+			"own_provider", errors.Is(err, providers.ErrOwnProviderKey))
 		return &mediaStop{code: mediaKeyMissing, what: fmt.Sprintf("the key of your own for profile %q is missing or cannot be used, so it makes nothing until whoever manages the credentials sets it", p.name),
 			next: mediaOthers(others())}
 	case errors.Is(err, providers.ErrOperatorKeyForbidden):
