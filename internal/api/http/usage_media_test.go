@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -18,9 +19,8 @@ import (
 func TestUsageMedia_IsConfinedToTheTenantAndItsOperator(t *testing.T) {
 	ts, srv := usageReportServer(t, nil)
 	seedToken(t, srv.store, "tok-alice", "acme", "alice", []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, time.Time{})
-	cfg := srv.cfg()
-	cfg.Workspace.Surface.Media.Enabled = true
-	cfg.Workspace.Surface.Media.MaxTenantMB = 3
+	srv.SetSurfaceMediaRunning(SurfaceMediaRunning{Enabled: true, MaxTenantBytes: 3 << 20})
+	srv.cfg().Workspace.Surface.Media.MaxTenantMB = 9 // a reload the tool does not see
 	for tenant, size := range map[string]int{"acme": 100, "globex": 7} {
 		data := make([]byte, size)
 		sum := sha256.Sum256(data)
@@ -46,5 +46,29 @@ func TestUsageMedia_IsConfinedToTheTenantAndItsOperator(t *testing.T) {
 	}
 	if code, body := bearerCall(t, ts, "tok-alice", "GET", "/v1/_usage/media", ""); code != http.StatusForbidden {
 		t.Errorf("a member reads the tenant's media store: %d %s", code, body)
+	}
+}
+
+func TestSurfaceMediaRunningFrom_IsWhatTheToolPinsWith(t *testing.T) {
+	on := func(change func(*config.WorkspaceConfig)) SurfaceMediaRunning {
+		w := config.WorkspaceConfig{Mode: config.WorkspaceModeLocal}
+		w.Surface.Enabled, w.Surface.Media.Enabled = true, true
+		change(&w)
+		return SurfaceMediaRunningFrom(w)
+	}
+	const limit = int64(config.DefaultWorkspaceSurfaceMediaMaxTenantMB) << 20
+	for name, c := range map[string]struct {
+		change func(*config.WorkspaceConfig)
+		want   SurfaceMediaRunning
+	}{
+		"all on":         {func(*config.WorkspaceConfig) {}, SurfaceMediaRunning{true, limit}},
+		"a limit set":    {func(w *config.WorkspaceConfig) { w.Surface.Media.MaxTenantMB = 5 }, SurfaceMediaRunning{true, 5 << 20}},
+		"media off":      {func(w *config.WorkspaceConfig) { w.Surface.Media.Enabled = false }, SurfaceMediaRunning{false, limit}},
+		"surfaces off":   {func(w *config.WorkspaceConfig) { w.Surface.Enabled = false }, SurfaceMediaRunning{false, limit}},
+		"workspaces off": {func(w *config.WorkspaceConfig) { w.Mode = "" }, SurfaceMediaRunning{false, limit}},
+	} {
+		if got := on(c.change); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
 	}
 }

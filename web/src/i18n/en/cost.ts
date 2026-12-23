@@ -179,7 +179,8 @@ export const cost = {
   "cost.usage.figure.tenantPaid": "tenant-paid",
   "cost.usage.figure.backgroundShare": "background share",
   "cost.usage.figure.unpricedCalls": "unpriced calls",
-  "cost.usage.figure.media": "surface media stored",
+  "cost.usage.figure.media": "surface media stored now",
+  "cost.usage.figure.mediaShared": "surface media stored now, shared tenant",
   "cost.usage.figure.mediaOf": "{used} of {limit}",
   "cost.usage.figure.delta": "{arrow} {share} vs previous",
 

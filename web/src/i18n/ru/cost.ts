@@ -181,7 +181,8 @@ export const cost: Translations<typeof en> = {
   "cost.usage.figure.tenantPaid": "оплачивает тенант",
   "cost.usage.figure.backgroundShare": "доля фоновых",
   "cost.usage.figure.unpricedCalls": "вызовы без цены",
-  "cost.usage.figure.media": "медиа поверхностей",
+  "cost.usage.figure.media": "медиа поверхностей сейчас",
+  "cost.usage.figure.mediaShared": "медиа поверхностей сейчас, общий тенант",
   "cost.usage.figure.mediaOf": "{used} из {limit}",
   "cost.usage.figure.delta": "{arrow} {share} к предыдущему",
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -232,14 +233,14 @@ type usageMediaResponse struct {
 // A tenant operator reads its own tenant's; an admin any, by ?tenant= (the
 // shared tenant without one). Members are refused: the store is everyone's.
 // enabled says whether surfaces may pin media now; what was pinned before it
-// was turned off is counted still.
+// was turned off is counted still. Both it and the limit are those in force,
+// not a reloaded config's that waits for a restart.
 func (s *Server) handleUsageMedia(w http.ResponseWriter, r *http.Request) {
 	if p, ok := auth.PrincipalFromContext(r.Context()); auth.OwnRowsOnly(p, ok) {
 		writeJSONError(w, http.StatusForbidden, "forbidden", "the media store is the whole tenant's: a tenant operator reads it")
 		return
 	}
-	cfg := s.cfg()
-	if s.store == nil || cfg == nil {
+	if s.store == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "store_unavailable",
 			"store not configured; usage reporting requires a persistent store")
 		return
@@ -250,11 +251,37 @@ func (s *Server) handleUsageMedia(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	m := cfg.Workspace.Resolved().Surface.Media
+	run := s.surfaceMediaAtBoot.Load()
+	if run == nil { // a server never told, as in a test
+		run = new(SurfaceMediaRunning)
+		if cfg := s.cfg(); cfg != nil {
+			*run = SurfaceMediaRunningFrom(cfg.Workspace)
+		}
+	}
 	writeJSON(w, http.StatusOK, usageMediaResponse{
-		TenantID: tenantID, Enabled: m.Enabled, UsedBytes: used, LimitBytes: int64(m.MaxTenantMB) << 20,
+		TenantID: tenantID, Enabled: run.Enabled, UsedBytes: used, LimitBytes: run.MaxTenantBytes,
 	})
 }
+
+// SurfaceMediaRunning is what the Surface tool was started with: a config
+// reload does not reach it, so its bounds hold until a restart.
+type SurfaceMediaRunning struct {
+	Enabled        bool
+	MaxTenantBytes int64
+}
+
+// SurfaceMediaRunningFrom is what w has the Surface tool pin media with.
+func SurfaceMediaRunningFrom(w config.WorkspaceConfig) SurfaceMediaRunning {
+	w = w.Resolved()
+	return SurfaceMediaRunning{
+		Enabled:        w.Serves() && w.Surface.Enabled && w.Surface.Media.Enabled,
+		MaxTenantBytes: int64(w.Surface.Media.MaxTenantMB) << 20,
+	}
+}
+
+// SetSurfaceMediaRunning records what the Surface tool was started with;
+// cmd/loomcycle calls it once.
+func (s *Server) SetSurfaceMediaRunning(r SurfaceMediaRunning) { s.surfaceMediaAtBoot.Store(&r) }
 
 // pinUsageToOwnRows confines a member's usage question to its own user: the
 // route is member-open for the member's own figures (read runtime:usage), but

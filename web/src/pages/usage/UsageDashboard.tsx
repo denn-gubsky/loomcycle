@@ -81,7 +81,6 @@ interface Loaded {
   overview?: { model: Rows; provider: Rows; tier: Rows; class: Rows; top: Rows };
   limits?: TokenLimit[]; // users and tenants: the month's budgets
   speed?: UsageSpeed[]; // models: how fast each answered (D6)
-  media?: UsageMedia; // overview of one tenant: its surface media store
 }
 
 // Noun is the kind of row a report lists; the sentences that name it are in
@@ -230,9 +229,6 @@ export default function UsageDashboard() {
       if (tab === "models") {
         out.speed = (await getUsageSpeed(main).catch(() => ({ models: [] }))).models ?? [];
       }
-      if (tab === "overview" && (!isAdmin || tenant)) {
-        out.media = await getUsageMedia(tenant || undefined).catch(() => undefined);
-      }
       if (tab === "overview") {
         const [m, p, t, c, top] = await Promise.all([
           g({ ...main, group_by: "model" }),
@@ -262,6 +258,29 @@ export default function UsageDashboard() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, range, step, measure, compare, tenant, tierDim, filterKey]);
+
+  // The surface media store, on its own so it never holds the report back. It
+  // is one tenant's, whoever filled it, so a filter hides it; an admin looking
+  // at every tenant sees the shared one, which is all a one-tenant install
+  // has. A member may not read it.
+  const operator = isAdmin || principal.scopes.includes("substrate:tenant");
+  const wantsMedia = operator && tab === "overview" && filterKey === "{}";
+  const [media, setMedia] = useState<UsageMedia | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setMedia(null);
+    if (!wantsMedia) return;
+    getUsageMedia(tenant || undefined)
+      .then((m) => {
+        if (!cancelled) setMedia(m);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [wantsMedia, tenant, tick]);
+  const everyTenant = isAdmin && !tenant;
+  const showMedia = media && (media.used_bytes > 0 || (media.enabled && !everyTenant)) ? media : null;
 
   // Display names for users, where the identity store knows them (D9). Best
   // effort: a viewer who may not list users sees subject ids.
@@ -714,14 +733,14 @@ export default function UsageDashboard() {
                   <Figure label={t("cost.usage.figure.backgroundShare")} value={nw.f.percent(bgTotal / allTotal, 0)} />
                 )}
                 {unpriced > 0 && <Figure label={t("cost.usage.figure.unpricedCalls")} value={nw.f.number(unpriced)} warn />}
-                {data.media && (data.media.enabled || data.media.used_bytes > 0) && (
+                {showMedia && (
                   <Figure
-                    label={t("cost.usage.figure.media")}
+                    label={t(everyTenant ? "cost.usage.figure.mediaShared" : "cost.usage.figure.media")}
                     value={t("cost.usage.figure.mediaOf", {
-                      used: formatBytes(data.media.used_bytes, systemT, nw.f),
-                      limit: formatBytes(data.media.limit_bytes, systemT, nw.f),
+                      used: formatBytes(showMedia.used_bytes, systemT, nw.f),
+                      limit: formatBytes(showMedia.limit_bytes, systemT, nw.f),
                     })}
-                    warn={data.media.used_bytes >= 0.9 * data.media.limit_bytes}
+                    warn={showMedia.used_bytes >= 0.9 * showMedia.limit_bytes}
                   />
                 )}
               </div>

@@ -141,6 +141,9 @@ type Server struct {
 	// retentionAtBoot is what the retention and usage sweepers were started
 	// with (SetRetentionRunning); nil when this server started none.
 	retentionAtBoot atomic.Pointer[RetentionRunning]
+	// surfaceMediaAtBoot is what the Surface tool was started with
+	// (SetSurfaceMediaRunning); nil when nothing told.
+	surfaceMediaAtBoot atomic.Pointer[SurfaceMediaRunning]
 
 	// reloadMu serializes concurrent reloads.
 	reloadLoad    func() (*config.Config, error)
