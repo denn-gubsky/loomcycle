@@ -7797,7 +7797,10 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	s.runPhase("subrun.options")
 	// nil routing: inheritance is RFC DC P5. A child resolves from its own
 	// definition today, which is what it did before this phase.
-	fbPolicy, fbReResolve := s.fallbackForRun(ctx, tenantFromCtx(ctx), parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted, nil)
+	// The run's tenant, which a principal of another one (an admin continuing a
+	// tenant's session) does not change: a fallback must choose from the same
+	// model configuration the child started on.
+	fbPolicy, fbReResolve := s.fallbackForRun(ctx, parentIdentity.TenantID, parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted, nil)
 	// Its own record of the keys it calls with, not its parent's.
 	loopCtx := s.withRunCredentials(subCtx)
 	subKeys := &runKeys{ctx: loopCtx, tenantID: subIdentity.TenantID, agentName: name, userID: subIdentity.UserID}
@@ -7843,7 +7846,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		UserTier:               parentTier,
 		FallbackPolicy:         fbPolicy,
 		ReResolve:              fbReResolve,
-		MoveForQueue:           s.queueMoveFn(def, subRunCfg.Routing, subRunID, tenantFromCtx(ctx), parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted),
+		MoveForQueue:           s.queueMoveFn(def, subRunCfg.Routing, subRunID, parentIdentity.TenantID, parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted),
 		Hooks:                  s.hookDispatcher,
 		MaxSameProviderRetries: s.retryAttemptsForAgent(ctx, parentIdentity.TenantID, def, parentTier),
 		// A sub-agent's workspaces are its own run's: it is told of them.

@@ -361,6 +361,11 @@ func (s *Server) resolveVisionModel(ctx context.Context, tier string) (string, p
 		return "", nil, "", err
 	}
 	req := resolve.AgentRequest{Name: "document_describe_images", Tier: tier, Library: libraryOf(models)}
+	if models.Layered() {
+		// The lists brokenRoute judged are the default user tier's before the
+		// library's, so those are the lists to walk.
+		req.UserTier = userTierOverlay(models, "")
+	}
 	req.KeyOwners = s.keyOwners(&runKeys{ctx: ctx, tenantID: rid.TenantID, userID: rid.UserID}, req)
 	dec, err := s.resolveInference(ctx, req)
 	if err != nil {
