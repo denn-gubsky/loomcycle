@@ -90,10 +90,34 @@ CANARY2="canary2-$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')
 
 # --- the API upstreams --------------------------------------------------------
 API=0
-bind443() { python3 -I -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((sys.argv[1], 443))' "$1" 2>/dev/null; }
+# bind443 checks that port 443 on $1 is free, waiting up to 30 seconds while it
+# is busy: the host-engine run can end just before this one starts, and the
+# port has been seen busy then. Any other error (no permission) is final. Its
+# stderr says why it failed.
+bind443() {
+  python3 -I -c '
+import errno, socket, sys, time
+end = time.monotonic() + 30
+while True:
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind((sys.argv[1], 443))
+        s.listen()
+        break
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE or time.monotonic() > end:
+            sys.exit("port 443 on %s: %s" % (sys.argv[1], e))
+    finally:
+        s.close()
+    time.sleep(0.2)
+' "$1"
+}
 if [[ "$(uname)" == Linux ]] && bind443 127.0.0.1 && { [[ "$ENGINE" == host ]] || bind443 127.0.0.2; }; then
   API=1
 elif [[ "${EGRESS_REQUIRE_API:-}" == 1 ]]; then
+  echo "sockets on local port 443:"
+  ss -tanp 'sport = :443' 2>/dev/null || true
   fail "the API part needs port 443 on 127.0.0.1 and 127.0.0.2 and Linux (sysctl net.ipv4.ip_unprivileged_port_start=0)"
 else
   echo "      the API part is skipped: it needs port 443 on loopback and Linux's SSL_CERT_FILE"
