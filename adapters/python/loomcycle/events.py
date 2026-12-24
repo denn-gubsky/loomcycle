@@ -78,10 +78,12 @@ class HostWidening:
 class AwaitingInput:
     """Structured payload on ``awaiting_input`` events (RFC AI) — a
     persistent interactive run parked at end_turn. ``since_turn`` is the
-    iteration it parked after. Mirrors
+    iteration it parked after. ``expires_at`` (RFC 3339, UTC) is when a team
+    walk member's park ends by itself; empty when it has no deadline. Mirrors
     ``providers.AwaitingInputEventInfo``."""
 
     since_turn: int
+    expires_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -693,7 +695,7 @@ class AgentEvent:
             )
         ai: Optional[AwaitingInput] = None
         if ev.HasField("awaiting_input"):
-            ai = AwaitingInput(since_turn=ev.awaiting_input.since_turn)
+            ai = AwaitingInput(since_turn=ev.awaiting_input.since_turn, expires_at=ev.awaiting_input.expires_at)
         ps: Optional[PromptSuggestion] = None
         if ev.HasField("prompt_suggestion"):
             ps = PromptSuggestion(text=ev.prompt_suggestion.text, since_turn=ev.prompt_suggestion.since_turn)

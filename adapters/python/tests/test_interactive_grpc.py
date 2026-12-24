@@ -193,7 +193,8 @@ async def test_wake_on_child_end_reaches_every_request_path():
 
     fake, got = _async_returning(pb.RetuneRunResponse(run_id="r1", retuned=True))
     client._stub.RetuneRun = fake  # type: ignore[attr-defined]
-    await client.retune_run("r1", wake_on_child_end=True)
+    await client.retune_run("r1", wake_on_child_end=True, interactive_ttl_seconds=0)
+    assert got["req"].HasField("interactive_ttl_seconds") and got["req"].interactive_ttl_seconds == 0
     assert got["req"].wake_on_child_end is True
     await client.retune_run("r1", max_tokens=10)
     assert not got["req"].HasField("wake_on_child_end")

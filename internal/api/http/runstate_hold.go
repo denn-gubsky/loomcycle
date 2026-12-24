@@ -68,7 +68,11 @@ func holdAfter(cur runHold, ev providers.Event) runHold {
 		}
 		return h
 	case providers.EventAwaitingInput:
-		return runHold{state: awaited.Input}
+		h := runHold{state: awaited.Input}
+		if a := ev.AwaitingInput; a != nil {
+			h.expiresAt = a.ExpiresAt
+		}
+		return h
 	case providers.EventAwaitingChildren:
 		h := runHold{state: awaited.Children}
 		if a := ev.AwaitingChildren; a != nil {

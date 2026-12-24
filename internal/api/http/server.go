@@ -1299,11 +1299,23 @@ func (s *Server) SetPauseManager(m *pause.Manager) {
 	if m != nil && s.turnCancelReg != nil {
 		reg := s.turnCancelReg
 		m.SetShutdownTurnCanceller(func(runID string) {
-			if reg.IsArmed(runID) {
+			if reg.IsArmed(runID) && s.stopParksRun(runID) {
 				reg.CancelLocal(runID, shutdownTurnCancelReason)
 			}
 		})
 	}
+}
+
+// stopParksRun is turnMayBeStopped for a run known by its id. A run that
+// cannot be read is one: every armed run but a member's is.
+func (s *Server) stopParksRun(runID string) bool {
+	if s.store == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	run, err := s.store.GetRun(ctx, runID)
+	return err != nil || turnMayBeStopped(run)
 }
 
 // shutdownTurnCancelReason is the reason a turn stopped by the shutdown
@@ -7290,6 +7302,14 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 	// The state's timeout_ms clock stops while this member is held for a
 	// verdict, so a person reviewing it is never raced by the walk.
 	prep.Opts.OnReviewHold = teamrun.HoldObserver(ctx)
+	// A person may take hold of a member while it works: a retune with
+	// interactive parks it at the end of its turn, or now with a turn cancel,
+	// until they release it. Its walk waits, with its clock stopped.
+	prep.Opts.InteractiveNow = s.interactiveNowFn(prep.RunID, false)
+	prep.Opts.IdleTimeoutNow = s.parkTTLNowFn(prep.RunID)
+	prep.Opts.OnInputPark = prep.Opts.OnReviewHold
+	prep.Opts.ArmTurnCancel = s.armTurnCancel(prep.RunID)
+	prep.Opts.AnswerAwaited = true
 	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
 	out := teamrun.SpawnResult{RunID: prep.RunID, Status: string(terminalStatusOf(prep.SteerCtx, res, runErr)),

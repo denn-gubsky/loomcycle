@@ -10,9 +10,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// A walk's member reads neither interactive, wake_on_child_end nor its own
-// review arming, so a retune that turns one on is refused: it used to answer
-// 200 with the setting in the config, and the member ran to its end anyway.
+// A walk's member reads neither wake_on_child_end nor its own review arming, so
+// a retune that turns one on is refused: it used to answer 200 with the setting
+// in the config, and the member ran to its end anyway.
 // Everything a member does read still applies.
 func TestRetune_AMemberRefusesSettingsNothingReadsThere(t *testing.T) {
 	h := newReviewHarness(t)
@@ -33,17 +33,17 @@ func TestRetune_AMemberRefusesSettingsNothingReadsThere(t *testing.T) {
 		return resp.StatusCode, string(b)
 	}
 
-	for _, setting := range []string{"interactive", "wake_on_child_end", "review"} {
+	for _, setting := range []string{"wake_on_child_end", "review"} {
 		code, body := post("/retune", `{"`+setting+`":true}`)
 		if code != http.StatusBadRequest || !strings.Contains(body, setting) {
 			t.Errorf("retune %s:true = %d %s, want 400 naming it", setting, code, body)
 		}
 	}
 	// With a message, the refusal comes first: nothing is delivered.
-	if code, body := post("/input", `{"text":"stop here","overrides":{"interactive":true}}`); code != http.StatusBadRequest {
-		t.Errorf("input with interactive:true = %d %s, want 400", code, body)
+	if code, body := post("/input", `{"text":"stop here","overrides":{"review":true}}`); code != http.StatusBadRequest {
+		t.Errorf("input with review:true = %d %s, want 400", code, body)
 	}
-	if code, body := post("/retune", `{"max_iterations":40}`); code != http.StatusOK || strings.Contains(body, `"interactive"`) {
+	if code, body := post("/retune", `{"max_iterations":40}`); code != http.StatusOK || strings.Contains(body, `"wake_on_child_end"`) {
 		t.Errorf("retune max_iterations = %d %s, want 200 with no refused setting stored", code, body)
 	}
 

@@ -2425,6 +2425,7 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 	if ev.AwaitingInput != nil {
 		out.AwaitingInput = &loomcyclepb.AwaitingInput{
 			SinceTurn: int32(ev.AwaitingInput.SinceTurn),
+			ExpiresAt: ev.AwaitingInput.ExpiresAt,
 		}
 	}
 	if ev.AwaitingChildren != nil {
