@@ -2,6 +2,7 @@ package http
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -223,14 +224,24 @@ func TestOverrideLock_EveryRequestFieldIsClassified(t *testing.T) {
 		}
 	}
 
-	// A retune's own field list names only lockable overrides, so the check
-	// in retuneRun covers everything a retune can change.
-	full := runOverridesWire{}
-	v := reflect.ValueOf(&full).Elem()
-	for i := 0; i < v.NumField(); i++ {
-		name := v.Type().Field(i).Name
-		if _, ok := lockable[name]; !ok {
-			t.Errorf("runOverridesWire.%s is a retune field that is not a lockable override", name)
+	// Every field a retune can change reaches the lock check in retuneRun under
+	// a lockable name, its own or that of the override it belongs to.
+	fields := reflect.TypeOf(runOverridesWire{})
+	for i := 0; i < fields.NumField(); i++ {
+		one := runOverridesWire{}
+		switch f := reflect.ValueOf(&one).Elem().Field(i); f.Kind() {
+		case reflect.Pointer:
+			f.Set(reflect.New(f.Type().Elem()))
+		case reflect.Int:
+			f.SetInt(1)
+		case reflect.String:
+			f.SetString("x")
+		default:
+			t.Fatalf("runOverridesWire.%s: no sample for a %s", fields.Field(i).Name, f.Kind())
+		}
+		names := one.lockedAs()
+		if len(names) != 1 || !slices.Contains(auth.LockableOverrides, names[0]) {
+			t.Errorf("runOverridesWire.%s is a retune field the lock sees as %v, want one lockable override", fields.Field(i).Name, names)
 		}
 	}
 }
