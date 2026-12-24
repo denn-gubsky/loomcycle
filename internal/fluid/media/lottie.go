@@ -31,7 +31,7 @@ const TypeLottie = "application/json"
 // under.
 const (
 	MaxLottieBytes    = 2 << 20
-	maxLottieLayers   = 500
+	maxLottieLayers   = 1000
 	maxLottieShapes   = 15000
 	maxLottieSide     = 4096
 	maxLottieRate     = 120

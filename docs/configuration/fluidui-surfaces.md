@@ -12,8 +12,8 @@ workspace:
     max_nodes: 2000        # nodes of a surface's tree; default 2000; 0 for the default, or 1 to 10000
     max_data_bytes: 65536  # a surface's stored data model (RFC HR); default 65536 (64 KiB); 0 for the default, or 1024 to 1048576
     max_feeds: 8           # feeds one surface may declare (RFC HR P2); default 8; 0 for the default, or 1 to 64
-    feed_min_interval_s: 10 # a route or MCP feed's shortest polling interval (RFC HR P3); default 10; 0 for the default, or 2 to 86400
-    max_feed_calls: 16     # route requests and MCP calls in flight per replica (RFC HR P4); default 16; 0 for the default, or 1 to 256
+    feed_min_interval_s: 10 # a polling feed's shortest interval (route, MCP, document or SQL) (RFC HR P3); default 10; 0 for the default, or 2 to 86400
+    max_feed_calls: 16     # polling feeds' reads in flight per replica (RFC HR P4); default 16; 0 for the default, or 1 to 256
     map_tiles:             # optional: the tile source of surfaces' maps (RFC HR P7); absent, no tile is served
       route: osm           # an operator route of workspace.egress.routes (never a tenant's)
       path: "{z}/{x}/{y}.png" # the tile's path under the route, {z} {x} {y} each once; the default

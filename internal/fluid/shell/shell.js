@@ -4372,8 +4372,8 @@
   // which the page loads only once a tree has one. The library draws the
   // frame it is told; the page keeps the time, so an animation plays only
   // while the person can see it and lets it, and a part of it can be played
-  // as an effect. Under reduced motion it stands at its first frame until
-  // the person plays it.
+  // as an effect. Under reduced motion it stands still until the person
+  // plays it (lottieRest).
   const LOTTIE_PLAYER = "lottie_light-5.13.0.9588432bec30.js";
   const LOTTIE_WAIT_MS = 20000, LOTTIE_RETRY_MS = 5000;
   const lotties = new Map(); // node id -> its state
@@ -4399,7 +4399,7 @@
     let st = lotties.get(node.id);
     if (st && st.el === el && st.url === url) {
       st.node = node;
-      if (st.way !== way && st.anim) { st.play = null; startLottie(st); }
+      if (st.way !== way && st.anim) { st.play = null; startLottie(st); drawLottie(st); }
       st.way = way;
       fitLottie(st);
       askLottie(st);
@@ -4527,6 +4527,13 @@
   // lottieOn is whether the person lets it move.
   function lottieOn(st) { return !st.paused && (st.asked || !reducedMotion()); }
 
+  // lottieRest is the frame it stands at under reduced motion: what plays
+  // once by itself, at its last, the picture it leaves; the rest at the first.
+  function lottieRest(st) {
+    const once = st.node.autoplay !== false && st.node.loop === false;
+    return once ? Math.max(st.op - 1, st.ip) : st.ip;
+  }
+
   // playLottie says whether the effect did something. A node the person
   // paused, or one still for reduced motion, plays none.
   function playLottie(e, chained) {
@@ -4554,12 +4561,13 @@
       // with what was paused.
       const wants = st.node.autoplay !== false || (!!st.play && st.play.loop);
       if (!wants) st.paused = false;
-      // Less motion was asked for: an effect ends, and what plays by itself
-      // waits at its first frame.
-      if (st.anim && !st.paused && !lottieOn(st) && (st.at !== st.ip || (st.play && !st.play.own))) {
+      // Less motion was asked for: an effect ends, a loop waits to play by
+      // itself, and what plays once is as if it had.
+      const rest = lottieRest(st);
+      if (st.anim && !st.paused && !lottieOn(st) && (st.at !== rest || (st.play && !st.play.own))) {
         st.play = null;
-        startLottie(st);
-        st.at = st.ip;
+        if (rest === st.ip) startLottie(st);
+        st.at = rest;
         drawLottie(st);
       }
       const runs = lottieRuns(st), playing = lottieOn(st) && !!st.play, word = playing ? "pause_picture" : "play_picture";
