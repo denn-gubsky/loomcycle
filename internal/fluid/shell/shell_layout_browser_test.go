@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -123,6 +124,9 @@ func TestShell_LayoutDrawsKeepsThePersonsStateAndHoldsADialogsFocus(t *testing.T
 		t.Errorf("open dialog = %v, want %v", dlg, wantDlg)
 	}
 	// Tab cycles within the dialog: input, OK, close, and back to input.
+	// The page moves the focus to a button itself: Safari's own Tab passes
+	// over buttons, and would leave the dialog.
+	c.eval(ctx, t, `window.__tabs = []; window.addEventListener("keydown", (e) => { if (e.key === "Tab") window.__tabs.push(e.defaultPrevented); })`)
 	for i, want := range []string{"OK", "close", "why"} {
 		p.key("Tab", 9, "", 0)
 		var at string
@@ -130,6 +134,11 @@ func TestShell_LayoutDrawsKeepsThePersonsStateAndHoldsADialogsFocus(t *testing.T
 		if (want == "OK" && at != "ok") || (want == "close" && at != "close") || (want == "why" && at != "why") {
 			t.Errorf("Tab %d: focus on %q, want %s", i, at, want)
 		}
+	}
+	var moved string
+	c.evalInto(ctx, t, `window.__tabs.join()`, &moved)
+	if moved != "true,true,false" {
+		t.Errorf("the page moved the focus itself: %s, want to the two buttons", moved)
 	}
 	// Escape closes it at once, sends dismiss with no value, and gives the
 	// focus back to where it was.
@@ -201,5 +210,38 @@ func TestPage_DrawsDialogsInsideThePage(t *testing.T) {
 		if regexp.MustCompile(re).Match(js) {
 			t.Errorf("shell.js uses %s", re)
 		}
+	}
+}
+
+// Tab in an open dialog stops where the browser's own would: once in a
+// group of radio buttons, at the picked tab only, and in a clip's player,
+// which the page cannot step over.
+func TestShell_TabInADialogStopsWhereTheBrowserWould(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a browser")
+	}
+	p := openInputsPage(t, `"use strict";
+window.__emit("snapshot", { fluid: 1, rev: 1, closed: false, tree: { id: "s", type: "screen", children: [
+  { id: "d", type: "dialog", title: "D", open: true, children: [
+    { id: "why", type: "text_input", label: "Why" },
+    { id: "pick", type: "choices", label: "Pick", display: "list", options: [ { value: "a", label: "A" }, { value: "b", label: "B" }, { value: "c", label: "C" } ] },
+    { id: "views", type: "tabs", label: "Views", selected: 0, children: [ { id: "one", type: "text", label: "One", text: "1" }, { id: "two", type: "text", label: "Two", text: "2" } ] },
+    { id: "v", type: "video", label: "V", src: { media: "`+harnessClip+`" } },
+    { id: "ok", type: "button", text: "OK", on: { press: { event: "ok" } } } ] } ] } });`)
+	waitFor(p.ctx, t, p.c, `!!document.querySelector("video") && document.activeElement.closest('[data-fl-id="why"]') !== null`)
+	var order []string
+	for range 24 {
+		p.key("Tab", 9, "", 0)
+		var at string
+		p.c.evalInto(p.ctx, t, `(() => { const a = document.activeElement, n = a.closest("[data-fl-id]"); return (n ? n.dataset.flId : "none"); })()`, &at)
+		if len(order) == 0 || order[len(order)-1] != at {
+			order = append(order, at)
+		}
+		if at == "ok" || at == "none" {
+			break
+		}
+	}
+	if got := strings.Join(order, " "); got != "pick views v ok" {
+		t.Errorf("Tab stops at %s", got)
 	}
 }
