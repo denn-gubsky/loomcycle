@@ -19,13 +19,13 @@ func isText(n *Node) bool { return n.Type == "text" || n.Type == "markdown" }
 
 // checkTexts holds the text sources of a tree being written, its prepared
 // reactions' nodes included, to their shape. Like checkImages it never runs
-// when a stored tree is read.
-func checkTexts(root *Node) (err error) {
+// when a stored tree is read, and lets be what the write leaves as it was.
+func checkTexts(root *Node, old stored) (err error) {
 	kinds := idKinds(Tree{Root: root})
 	walkPrepared(Tree{Root: root}, func(n *Node) {
 		raw, ok := n.Props["src"]
 		switch {
-		case err != nil || !isText(n) || !ok || isNull(raw):
+		case err != nil || !isText(n) || !ok || isNull(raw) || old.unchanged(n, "src"):
 		case n.From["text"] != "":
 			err = invalidf("node %q: its text comes from src or from the data (from.text), not both", n.ID)
 		default:
@@ -35,7 +35,7 @@ func checkTexts(root *Node) (err error) {
 		}
 	}, func(op PatchOp) {
 		raw, k := op.Props["src"], kinds[op.ID]
-		if err != nil || len(raw) == 0 || isNull(raw) || !k.text {
+		if err != nil || len(raw) == 0 || isNull(raw) || !k.text || old.sets(op, "src") {
 			return
 		}
 		switch _, ok := parseTextSource(raw); {

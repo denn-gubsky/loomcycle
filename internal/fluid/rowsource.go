@@ -22,8 +22,9 @@ const (
 // checkRowSources holds the tables' sources of a tree being written to their
 // shape. A prepared reaction carries none: its gesture comes later, when no
 // run is there to query, and rows written ahead would reach the page's data
-// before the table shows. Like checkImages it never runs on a stored tree.
-func checkRowSources(root *Node) error {
+// before the table shows. Like checkImages it never runs on a stored tree, and
+// lets a src that is none be where the write leaves it as it was.
+func checkRowSources(root *Node, old stored) error {
 	var err error
 	at := map[string]RowSource{}
 	walk(root, nil, func(n, _ *Node) bool {
@@ -32,6 +33,9 @@ func checkRowSources(root *Node) error {
 			return true
 		}
 		src, ok := parseRowSource(raw)
+		if !ok && old.unchanged(n, "src") {
+			return true
+		}
 		path := n.From["rows"]
 		switch {
 		case !ok:

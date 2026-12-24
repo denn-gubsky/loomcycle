@@ -35,9 +35,19 @@ func ParseTree(raw []byte) (Tree, error) {
 	return t, nil
 }
 
-// Validate checks what no single node can: ids unique across the tree, and
-// the tree within the operator's node and byte bounds.
+// Validate checks a tree the agent wrote whole: what CheckTree does, and the
+// rules of the sources its nodes name.
 func Validate(root *Node, lim Limits) error {
+	if err := CheckTree(root, lim); err != nil {
+		return err
+	}
+	return checkSources(nil, root)
+}
+
+// CheckTree checks what no single node can: ids unique across the tree, and
+// the tree within the operator's node and byte bounds. It is for a tree that
+// may hold nodes stored earlier (stored.go).
+func CheckTree(root *Node, lim Limits) error {
 	if root == nil {
 		return invalidf("the tree is empty")
 	}
@@ -73,15 +83,6 @@ func Validate(root *Node, lim Limits) error {
 		return err
 	}
 	if err := checkNestedReactions(root); err != nil {
-		return err
-	}
-	if err := checkImages(root); err != nil {
-		return err
-	}
-	if err := checkTexts(root); err != nil {
-		return err
-	}
-	if err := checkRowSources(root); err != nil {
 		return err
 	}
 	// A patch puts nodes, and the reactions they carry, under a parent the
@@ -296,7 +297,14 @@ func apply(t Tree, c Command, lim Limits) (Tree, error) {
 	default:
 		return Tree{}, invalidf("kind must be render, patch or close")
 	}
-	if err := Validate(root, lim); err != nil {
+	if err := CheckTree(root, lim); err != nil {
+		return Tree{}, err
+	}
+	was := t.Root
+	if c.Kind == KindRender {
+		was = nil // the agent wrote every node of it
+	}
+	if err := checkSources(was, root); err != nil {
 		return Tree{}, err
 	}
 	return Tree{Rev: t.Rev + 1, Root: root, Transition: c.Transition, NodeRev: nodeRevs(t, root, t.Rev+1)}, nil

@@ -58,25 +58,26 @@ func IsMediaSHA256(s string) bool { return sha256Hex.MatchString(s) }
 
 // checkImages holds every image node of a tree being written to the rules
 // below, those its prepared reactions would put in included. It runs on
-// the write path (Validate), never when a stored tree is read: an image
+// the write path (checkSources), never when a stored tree is read: an image
 // took any prop before these rules, so a stored tree carrying, say,
-// "width": 320 must still read (design_props.go keeps the same promise).
-// An update op's props are checked when the reaction is applied, as every
-// patch is.
-func checkImages(root *Node) error {
+// "width": 320 must still read (design_props.go keeps the same promise),
+// and an image the write leaves as it was is let be. An update op's props
+// are checked when the reaction is applied, as every patch is.
+func checkImages(root *Node, old stored) error {
 	var err error
 	walk(root, nil, func(n, _ *Node) bool {
 		if n.Type == "image" {
-			if err = checkImage(n); err != nil {
+			if err = checkImage(n); err != nil && !old.unchanged(n, imageProps...) {
 				return false
 			}
+			err = nil
 		}
 		for _, h := range n.On {
 			for _, op := range h.Then {
 				if op.Node == nil {
 					continue
 				}
-				if err = checkImages(op.Node); err != nil {
+				if err = checkImages(op.Node, old); err != nil {
 					return false
 				}
 			}
@@ -85,6 +86,9 @@ func checkImages(root *Node) error {
 	})
 	return err
 }
+
+// imageProps are the props checkImage reads.
+var imageProps = []string{"src", "svg", "emoji", "file", "poster", "fit", "aspect", "width", "shape", "caption"}
 
 func checkImage(n *Node) error {
 	// src stands alone. svg, emoji and file together stay as they were
