@@ -4009,6 +4009,9 @@ class LoomcycleClient:
         memory_index_max_bytes: Optional[int] = None,
         inject_tool_guide: Optional[bool] = None,
         interactive: Optional[bool] = None,
+        # Only for a team walk's member: end a park that gets no message within
+        # this many seconds; the member finishes on its last answer. 0 removes it.
+        interactive_ttl_seconds: Optional[int] = None,
         # RFC IA: arm (True) or disarm (False) the wake of the parked run when
         # a notify child ends; applies from its next park. None keeps it.
         wake_on_child_end: Optional[bool] = None,
@@ -4067,6 +4070,7 @@ class LoomcycleClient:
                 memory_index_max_bytes=memory_index_max_bytes,
                 inject_tool_guide=inject_tool_guide,
                 interactive=interactive,
+                interactive_ttl_seconds=interactive_ttl_seconds,
                 review=review,
                 wake_on_child_end=wake_on_child_end,
             ),
@@ -4259,6 +4263,9 @@ class LoomcycleClient:
         memory_index_max_bytes: Optional[int] = None,
         inject_tool_guide: Optional[bool] = None,
         interactive: Optional[bool] = None,
+        # Only for a team walk's member: end a park that gets no message within
+        # this many seconds; the member finishes on its last answer. 0 removes it.
+        interactive_ttl_seconds: Optional[int] = None,
         # RFC IA: arm (True) or disarm (False) the wake of the parked run when
         # a notify child ends; applies from its next park. None keeps it.
         wake_on_child_end: Optional[bool] = None,
@@ -4300,6 +4307,7 @@ class LoomcycleClient:
                 memory_index_max_bytes=memory_index_max_bytes,
                 inject_tool_guide=inject_tool_guide,
                 interactive=interactive,
+                interactive_ttl_seconds=interactive_ttl_seconds,
                 review=review,
                 wake_on_child_end=wake_on_child_end,
             ),

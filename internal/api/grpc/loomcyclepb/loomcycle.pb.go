@@ -4376,8 +4376,10 @@ type RunInputRequest struct {
 	// suggestion at the next park. Mirror POST /v1/runs/{run_id}/input.
 	SuggestionUsed bool `protobuf:"varint,24,opt,name=suggestion_used,json=suggestionUsed,proto3" json:"suggestion_used,omitempty"`
 	SkipSuggestion bool `protobuf:"varint,25,opt,name=skip_suggestion,json=skipSuggestion,proto3" json:"skip_suggestion,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// As on RetuneRunRequest.
+	InteractiveTtlSeconds *int32 `protobuf:"varint,26,opt,name=interactive_ttl_seconds,json=interactiveTtlSeconds,proto3,oneof" json:"interactive_ttl_seconds,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RunInputRequest) Reset() {
@@ -4585,6 +4587,13 @@ func (x *RunInputRequest) GetSkipSuggestion() bool {
 	return false
 }
 
+func (x *RunInputRequest) GetInteractiveTtlSeconds() int32 {
+	if x != nil && x.InteractiveTtlSeconds != nil {
+		return *x.InteractiveTtlSeconds
+	}
+	return 0
+}
+
 // RetuneRunRequest changes a run's settings and delivers no turn. The override
 // field set is RunInputRequest's, minus the text.
 type RetuneRunRequest struct {
@@ -4621,8 +4630,13 @@ type RetuneRunRequest struct {
 	// Arm (true) or disarm (false) the wake of the parked interactive run when
 	// a notify child ends (RFC IA); applies from the run's next park.
 	WakeOnChildEnd *bool `protobuf:"varint,20,opt,name=wake_on_child_end,json=wakeOnChildEnd,proto3,oneof" json:"wake_on_child_end,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// End a team walk member's park that gets no message within this many
+	// seconds: the member finishes on its last answer and the walk goes on.
+	// From the member's next park; 0 removes it. InvalidArgument on any other
+	// run.
+	InteractiveTtlSeconds *int32 `protobuf:"varint,21,opt,name=interactive_ttl_seconds,json=interactiveTtlSeconds,proto3,oneof" json:"interactive_ttl_seconds,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RetuneRunRequest) Reset() {
@@ -4793,6 +4807,13 @@ func (x *RetuneRunRequest) GetWakeOnChildEnd() bool {
 		return *x.WakeOnChildEnd
 	}
 	return false
+}
+
+func (x *RetuneRunRequest) GetInteractiveTtlSeconds() int32 {
+	if x != nil && x.InteractiveTtlSeconds != nil {
+		return *x.InteractiveTtlSeconds
+	}
+	return 0
 }
 
 type RetuneRunResponse struct {
@@ -7086,6 +7107,7 @@ func (x *OverrideInfo) GetFields() []string {
 type AwaitingInput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SinceTurn     int32                  `protobuf:"varint,1,opt,name=since_turn,json=sinceTurn,proto3" json:"since_turn,omitempty"` // the iteration the run parked after
+	ExpiresAt     string                 `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`  // RFC 3339 UTC; when a walk member's park ends by itself. Empty = no deadline
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7125,6 +7147,13 @@ func (x *AwaitingInput) GetSinceTurn() int32 {
 		return x.SinceTurn
 	}
 	return 0
+}
+
+func (x *AwaitingInput) GetExpiresAt() string {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return ""
 }
 
 // PromptSuggestion is the type=prompt_suggestion payload (RFC IS). Mirrors
@@ -23806,7 +23835,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x0enew_session_id\x18\x01 \x01(\tR\fnewSessionId\x12\x1e\n" +
 	"\vseed_run_id\x18\x02 \x01(\tR\tseedRunId\x12#\n" +
 	"\revents_copied\x18\x03 \x01(\x05R\feventsCopied\x12\x1c\n" +
-	"\tcompacted\x18\x04 \x01(\bR\tcompacted\"\xf0\t\n" +
+	"\tcompacted\x18\x04 \x01(\bR\tcompacted\"\xc9\n" +
+	"\n" +
 	"\x0fRunInputRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x16\n" +
@@ -23835,7 +23865,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\acontent\x18\x16 \x03(\v2 .loomcycle.v1.PromptContentBlockR\acontent\x12.\n" +
 	"\x11wake_on_child_end\x18\x17 \x01(\bH\bR\x0ewakeOnChildEnd\x88\x01\x01\x12'\n" +
 	"\x0fsuggestion_used\x18\x18 \x01(\bR\x0esuggestionUsed\x12'\n" +
-	"\x0fskip_suggestion\x18\x19 \x01(\bR\x0eskipSuggestionB\x17\n" +
+	"\x0fskip_suggestion\x18\x19 \x01(\bR\x0eskipSuggestion\x12;\n" +
+	"\x17interactive_ttl_seconds\x18\x1a \x01(\x05H\tR\x15interactiveTtlSeconds\x88\x01\x01B\x17\n" +
 	"\x15_unbounded_iterationsB\x11\n" +
 	"\x0f_retry_attemptsB\x1b\n" +
 	"\x19_memory_inject_max_tokensB\x19\n" +
@@ -23844,7 +23875,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\f_interactiveB\x0f\n" +
 	"\r_interruptionB\t\n" +
 	"\a_reviewB\x14\n" +
-	"\x12_wake_on_child_end\"\xb7\b\n" +
+	"\x12_wake_on_child_endB\x1a\n" +
+	"\x18_interactive_ttl_seconds\"\x90\t\n" +
 	"\x10RetuneRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1a\n" +
@@ -23868,7 +23900,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"toolChoice\x12?\n" +
 	"\routput_format\x18\x12 \x01(\v2\x1a.loomcycle.v1.OutputFormatR\foutputFormat\x122\n" +
 	"\arouting\x18\x13 \x01(\v2\x18.loomcycle.v1.RunRoutingR\arouting\x12.\n" +
-	"\x11wake_on_child_end\x18\x14 \x01(\bH\bR\x0ewakeOnChildEnd\x88\x01\x01B\x17\n" +
+	"\x11wake_on_child_end\x18\x14 \x01(\bH\bR\x0ewakeOnChildEnd\x88\x01\x01\x12;\n" +
+	"\x17interactive_ttl_seconds\x18\x15 \x01(\x05H\tR\x15interactiveTtlSeconds\x88\x01\x01B\x17\n" +
 	"\x15_unbounded_iterationsB\x11\n" +
 	"\x0f_retry_attemptsB\x1b\n" +
 	"\x19_memory_inject_max_tokensB\x19\n" +
@@ -23877,7 +23910,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\f_interactiveB\x0f\n" +
 	"\r_interruptionB\t\n" +
 	"\a_reviewB\x14\n" +
-	"\x12_wake_on_child_end\"D\n" +
+	"\x12_wake_on_child_endB\x1a\n" +
+	"\x18_interactive_ttl_seconds\"D\n" +
 	"\x11RetuneRunResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x18\n" +
 	"\aretuned\x18\x02 \x01(\bR\aretuned\"G\n" +
@@ -24071,10 +24105,12 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\n" +
 	"from_model\x18\x02 \x01(\tR\tfromModel\x12\x19\n" +
 	"\bto_model\x18\x03 \x01(\tR\atoModel\x12\x16\n" +
-	"\x06fields\x18\x04 \x03(\tR\x06fields\".\n" +
+	"\x06fields\x18\x04 \x03(\tR\x06fields\"M\n" +
 	"\rAwaitingInput\x12\x1d\n" +
 	"\n" +
-	"since_turn\x18\x01 \x01(\x05R\tsinceTurn\"E\n" +
+	"since_turn\x18\x01 \x01(\x05R\tsinceTurn\x12\x1d\n" +
+	"\n" +
+	"expires_at\x18\x02 \x01(\tR\texpiresAt\"E\n" +
 	"\x10PromptSuggestion\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x1d\n" +
 	"\n" +

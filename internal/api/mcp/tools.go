@@ -70,7 +70,8 @@ var retuneProps = filterProps(spawnPerRunProps, []string{
 	"retry_attempts", "memory_inject_max_tokens", "memory_index_max_bytes",
 	"inject_tool_guide", "interactive", "interruption", "review",
 	"tool_choice", "output_format", "routing", "wake_on_child_end",
-})
+}) + `,
+	"interactive_ttl_seconds": {"type": "integer", "minimum": 0, "description": "Only for a member of a team walk, with interactive: end a park that gets no message within this many seconds. The member finishes on its last answer and the walk goes on. Applies from the member's next park; 0 removes it."}`
 
 // filterProps keeps the named entries of a schema-property fragment, in the
 // fragment's own order. Each entry is one line, which is what makes this safe;
@@ -269,7 +270,7 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 		},
 		{
 			Name:        "retune_run",
-			Description: "Change a RUNNING agent's settings without sending it a turn. Targets a run by `agent_id`. Use it to take hold of a run that is going the wrong way: move it to a different model, raise its iteration bound, or park it at its next turn boundary so a person can correct it (`interactive`). `tool_choice` and `output_format` replace the run's own whole and take effect from its next turn; a replaced tool_choice counts `until` from there, and mode auto removes the forcing. Returns the run's merged configuration, which is what it now holds — not an echo of what you sent, because the merge is not a field-wise union: naming a model clears the provider, and naming a tier clears the model. Overrides select WITHIN what the agent's definition already allows and cannot widen it; one it forbids is REFUSED here rather than applied and discovered later. A member of a team walk refuses `interactive`, `wake_on_child_end` and `review` set to true: it cannot be parked, and its walk decides what is held. Do NOT use it to send the agent a message — that is spawn_run with the run's session_id, and a retune deliberately writes nothing to the transcript that the operator did not say. At least one field is required: an empty call is refused rather than reported as a no-op change.",
+			Description: "Change a RUNNING agent's settings without sending it a turn. Targets a run by `agent_id`. Use it to take hold of a run that is going the wrong way: move it to a different model, raise its iteration bound, or park it at its next turn boundary so a person can correct it (`interactive`). `tool_choice` and `output_format` replace the run's own whole and take effect from its next turn; a replaced tool_choice counts `until` from there, and mode auto removes the forcing. Returns the run's merged configuration, which is what it now holds — not an echo of what you sent, because the merge is not a field-wise union: naming a model clears the provider, and naming a tier clears the model. Overrides select WITHIN what the agent's definition already allows and cannot widen it; one it forbids is REFUSED here rather than applied and discovered later. A member of a team walk parks too, and its walk waits: it goes on when you send `interactive` false, or when `interactive_ttl_seconds` passes with no message. It refuses `wake_on_child_end` and `review` set to true: its walk decides what is held. Do NOT use it to send the agent a message — that is spawn_run with the run's session_id, and a retune deliberately writes nothing to the transcript that the operator did not say. At least one field is required: an empty call is refused rather than reported as a no-op change.",
 			InputSchema: rawJSON(`{
 				"type": "object",
 				"required": ["agent_id"],

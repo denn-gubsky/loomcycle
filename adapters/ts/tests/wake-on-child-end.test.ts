@@ -24,8 +24,9 @@ describe("wake_on_child_end", () => {
       jsonResponse({ run_id: "r_1", retuned: true }),
       jsonResponse({ run_id: "r_1", delivered: true }),
     ]);
-    await client.retuneRun("r_1", { wakeOnChildEnd: true });
+    await client.retuneRun("r_1", { wakeOnChildEnd: true, interactiveTtlSeconds: 0 });
     expect(bodyOf(fetchMock, 0).wake_on_child_end).toBe(true);
+    expect(bodyOf(fetchMock, 0).interactive_ttl_seconds).toBe(0);
     await client.sendRunInput("r_1", "go on", { overrides: { wakeOnChildEnd: false } });
     expect(bodyOf(fetchMock, 1).overrides.wake_on_child_end).toBe(false);
   });

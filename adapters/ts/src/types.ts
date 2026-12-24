@@ -305,6 +305,8 @@ export interface RunConfigRecord {
   };
   interactive?: boolean;
   review?: boolean;
+  /** How long a team walk member's park waits for a message, in seconds. */
+  interactive_ttl_seconds?: number;
   /** RFC IA: the run wakes from its park when a notify child ends. */
   wake_on_child_end?: boolean;
   interruption?: { enabled?: boolean; kinds?: string[]; max_pending?: number };
@@ -1402,8 +1404,10 @@ export interface AgentEvent {
    *  event types. */
   host_widening?: HostWidening;
   /** Payload on `event: awaiting_input` (RFC AI) — a persistent interactive
-   *  run parked at end_turn. `since_turn` is the iteration it parked after. */
-  awaiting_input?: { since_turn?: number };
+   *  run parked at end_turn. `since_turn` is the iteration it parked after.
+   *  `expires_at` (RFC 3339, UTC) is when a team walk member's park ends by
+   *  itself; absent when it has no deadline. */
+  awaiting_input?: { since_turn?: number; expires_at?: string };
   /** Payload on `event: prompt_suggestion` (RFC IS) — the operator's likely
    *  next message while the run is parked. Show it; never send it unasked. */
   prompt_suggestion?: PromptSuggestionInfo;
@@ -1623,6 +1627,11 @@ export interface RunOverrideOptions {
    *  `false` releases a run that was started interactive. Omit to keep whatever
    *  the run has; a retune of anything else must not disturb this. */
   interactive?: boolean;
+  /** Only for a member of a team walk, with `interactive`: end a park that gets
+   *  no message within this many seconds. The member finishes on its last
+   *  answer and its walk goes on. Applies from its next park; 0 removes it.
+   *  Any other run refuses it (400). */
+  interactiveTtlSeconds?: number;
   /** RFC IA — arm (`true`) or disarm (`false`) the wake of a parked interactive
    *  run when a background child it started with notify ends. Applies from the
    *  run's next park. Omit to keep whatever the run has. */
@@ -2302,6 +2311,8 @@ export interface RunSpec {
   suggestions?: AgentSuggestions;
   max_context_tokens?: number;
   run_timeout_seconds?: number;
+  /** How long a team walk member's park waits for a message, in seconds. */
+  interactive_ttl_seconds?: number;
   /** RFC IA: the run wakes from its park when a notify child ends. */
   wake_on_child_end?: boolean;
   /** The run's own lifetime limit, in seconds, when it was started with

@@ -1524,6 +1524,10 @@ type AwaitingInputEventInfo struct {
 	// SinceTurn is the iteration index the run parked at. Informational —
 	// lets the UI show "idle after N turns".
 	SinceTurn int `json:"since_turn"`
+	// ExpiresAt (RFC 3339, UTC) is when the wait ends by itself, for a run
+	// given a deadline of its own (a team walk's member retuned with
+	// interactive_ttl_seconds). Empty when it has none.
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
 // PromptSuggestionEventInfo is the structured payload on
