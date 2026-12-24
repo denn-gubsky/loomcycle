@@ -487,3 +487,15 @@ func TestGrpc_WakeOnChildEndRoundTrips(t *testing.T) {
 		t.Error("an absent wake_on_child_end became a value: it must leave what the run has")
 	}
 }
+
+// interactive_ttl_seconds: 0 removes the deadline, so it must arrive as set.
+func TestGrpc_ParkDeadlineKeepsAnExplicitZero(t *testing.T) {
+	zero := int32(0)
+	ov := overridesFromProto(protoOverrideFields{InteractiveTTLSeconds: &zero})
+	if ov.InteractiveTTLSeconds == nil || *ov.InteractiveTTLSeconds != 0 || ov.IsZero() {
+		t.Errorf("a retune of interactive_ttl_seconds 0 = %+v, want it set and not empty", ov)
+	}
+	if overridesFromProto(protoOverrideFields{}).InteractiveTTLSeconds != nil {
+		t.Error("an absent interactive_ttl_seconds became a value")
+	}
+}

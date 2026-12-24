@@ -1237,6 +1237,10 @@ type RunOverrides struct {
 	// what the run has.
 	Interactive  *bool                        `json:"interactive,omitempty"`
 	Interruption *config.AgentInterruptionACL `json:"interruption,omitempty"`
+	// InteractiveTTLSeconds ends a team walk member's park that gets no
+	// message within it: the member finishes on its last answer. From its next
+	// park; 0 removes it. Refused on any other run.
+	InteractiveTTLSeconds *int `json:"interactive_ttl_seconds,omitempty"`
 	// WakeOnChildEnd arms (true) or disarms (false) the wake of a parked
 	// interactive run when a notify child ends (RFC IA), from its next park.
 	// nil = leave what the run has.
@@ -1270,7 +1274,7 @@ func (o RunOverrides) IsZero() bool {
 		o.MemoryInjectMaxTokens == nil && o.MemoryIndexMaxBytes == nil &&
 		o.InjectToolGuide == nil && o.Interactive == nil && o.Interruption == nil &&
 		o.Review == nil && o.ToolChoice == nil && o.OutputFormat == nil && o.Routing == nil &&
-		o.WakeOnChildEnd == nil
+		o.WakeOnChildEnd == nil && o.InteractiveTTLSeconds == nil
 }
 
 // ConfiguredRunRequest is a run to create without starting it: a spawn request

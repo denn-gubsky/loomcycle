@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/channelhooks"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -16,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -48,6 +51,13 @@ type runOverridesWire struct {
 	// end. This is the field that lets an operator take hold of an agent that is
 	// already running.
 	Interactive *bool `json:"interactive,omitempty"`
+
+	// InteractiveTTLSeconds ends a team walk member's park that gets no
+	// message within it: the member finishes on its last answer and the walk
+	// goes on. It applies from the member's next park; 0 removes it. Only a
+	// member takes one — any other run's park has the operator's own idle
+	// timeout.
+	InteractiveTTLSeconds *int `json:"interactive_ttl_seconds,omitempty"`
 
 	// Review arms (true) or disarms (false) the hold for an operator's verdict
 	// when the model finishes. Disarming a run that is held releases it as
@@ -99,7 +109,7 @@ func (w *runOverridesWire) isZero() bool {
 		w.MemoryInjectMaxTokens == nil && w.MemoryIndexMaxBytes == nil &&
 		w.InjectToolGuide == nil && w.Interactive == nil && w.Interruption == nil &&
 		w.Review == nil && w.ToolChoice == nil && w.OutputFormat == nil && w.Routing == nil &&
-		w.WakeOnChildEnd == nil
+		w.WakeOnChildEnd == nil && w.InteractiveTTLSeconds == nil
 }
 
 // split turns the wire object into the three records the run's configuration
@@ -242,20 +252,28 @@ func runsNoLoop(run store.Run) bool {
 
 // refuseMemberRetune refuses, on a team walk's member, the settings nothing
 // reads there. Whether a member is held for review is its walk's to decide
-// (runTeamMember), and no park for input is wired for one at all, so each of
-// these used to be stored and answered with 200 while the member ran on to its
-// end. Turning one off is let through: that is what a member already does.
+// (runTeamMember), and a member's park is a person's, which a child's end does
+// not break into, so each of these used to be stored and answered with 200
+// while nothing acted on it. Turning one off is let through: that is what a
+// member already does.
+//
+// On any other run it refuses the park deadline only a member has.
 func refuseMemberRetune(run store.Run, in *runOverridesWire) error {
+	if in.InteractiveTTLSeconds != nil {
+		if !run.IsWalkMember() {
+			return fmt.Errorf("%w: interactive_ttl_seconds: only a member of a team walk takes one", runner.ErrInvalidArgument)
+		}
+		if _, err := parkTTLFromSeconds(*in.InteractiveTTLSeconds); err != nil {
+			return err
+		}
+	}
 	if !run.IsWalkMember() {
 		return nil
 	}
 	on := func(b *bool) bool { return b != nil && *b }
 	switch {
-	case on(in.Interactive):
-		return fmt.Errorf("%w: interactive: the run is a member of a team walk, which cannot be parked for input; "+
-			"send it a message while it works, or arm \"<state>:review\" on the walk's breakpoints to hold its answer", runner.ErrInvalidArgument)
 	case on(in.WakeOnChildEnd):
-		return fmt.Errorf("%w: wake_on_child_end: the run is a member of a team walk, which never parks for input", runner.ErrInvalidArgument)
+		return fmt.Errorf("%w: wake_on_child_end: the run is a member of a team walk, whose park only a person's message ends", runner.ErrInvalidArgument)
 	case on(in.Review):
 		return fmt.Errorf("%w: review: the run is a member of a team walk, which decides what is held; "+
 			"arm \"<state>:review\" on the walk's breakpoints", runner.ErrInvalidArgument)
@@ -289,7 +307,7 @@ func (s *Server) retuneRun(ctx context.Context, run store.Run, in *runOverridesW
 	// A retune is the same overrides, set on a run that is already going. A
 	// token locked out of them at the start is locked out of them here: this
 	// is the one function every retune surface calls.
-	if err := s.admitPrincipalOverrides(ctx, in.setFields()); err != nil {
+	if err := s.admitPrincipalOverrides(ctx, in.lockedAs()); err != nil {
 		return runConfigRecord{}, err
 	}
 	// A retune is recorded on the run's row and, for another replica, relayed
@@ -304,7 +322,7 @@ func (s *Server) retuneRun(ctx context.Context, run store.Run, in *runOverridesW
 	if !ok {
 		return runConfigRecord{}, fmt.Errorf("%w: %s", runner.ErrUnknownAgent, run.Agent)
 	}
-	if err := admitAgentOverrides(run.Agent, agentDef, in.setFields()); err != nil {
+	if err := admitAgentOverrides(run.Agent, agentDef, in.lockedAs()); err != nil {
 		return runConfigRecord{}, err
 	}
 	// Retuned by someone other than its user, the run goes on without the
@@ -335,6 +353,9 @@ func (s *Server) retuneRun(ctx context.Context, run store.Run, in *runOverridesW
 		// the merge.
 		if in.Interactive != nil {
 			merged.Interactive = in.Interactive
+		}
+		if in.InteractiveTTLSeconds != nil {
+			merged.InteractiveTTLSeconds = *in.InteractiveTTLSeconds
 		}
 		if in.Review != nil {
 			merged.Review = in.Review
@@ -391,6 +412,9 @@ func (s *Server) retuneRun(ctx context.Context, run store.Run, in *runOverridesW
 	s.appendRetuneEvent(ctx, run.ID, in.setFields())
 	if in.Review != nil && !*in.Review {
 		s.releaseHeldRun(ctx, run.ID)
+	}
+	if in.Interactive != nil && !*in.Interactive && run.IsWalkMember() {
+		s.releaseParkedMember(ctx, run.ID)
 	}
 	return merged, nil
 }
@@ -633,7 +657,7 @@ func (s *Server) handleRetuneRun(w http.ResponseWriter, r *http.Request) {
 	// override names were misspelled or nested, and answering 200 would report
 	// success for a call that changed nothing.
 	if req.runOverridesWire.isZero() {
-		http.Error(w, "at least one override is required (model, provider, tier, effort, max_tokens, max_iterations, unbounded_iterations, max_concurrent_children, retry_attempts, memory_inject_max_tokens, memory_index_max_bytes, inject_tool_guide, interactive, interruption, review, tool_choice, output_format)", http.StatusUnprocessableEntity)
+		http.Error(w, "at least one override is required (model, provider, tier, effort, max_tokens, max_iterations, unbounded_iterations, max_concurrent_children, retry_attempts, memory_inject_max_tokens, memory_index_max_bytes, inject_tool_guide, interactive, interactive_ttl_seconds, interruption, review, tool_choice, output_format)", http.StatusUnprocessableEntity)
 		return
 	}
 	run, rerr := s.runForSteer(r.Context(), runID)
@@ -696,6 +720,62 @@ func (s *Server) interactiveNowFn(runID string, startedInteractive bool) func(co
 	}
 }
 
+// parkTTLFromSeconds converts interactive_ttl_seconds into a deadline, refusing
+// one a time.Duration cannot hold: past that it wraps negative, which reads as
+// no deadline.
+func parkTTLFromSeconds(n int) (time.Duration, error) {
+	if n < 0 || int64(n) > math.MaxInt64/int64(time.Second) {
+		return 0, fmt.Errorf("%w: interactive_ttl_seconds %d: want 0 (no deadline) or a positive number of seconds", runner.ErrInvalidArgument, n)
+	}
+	return time.Duration(n) * time.Second, nil
+}
+
+// parkTTLNowFn returns the callback the loop reads as a member's park begins,
+// for how long it waits. A record that cannot be read is no deadline: a park a
+// person asked for must not end because a read failed.
+func (s *Server) parkTTLNowFn(runID string) func(context.Context) time.Duration {
+	return func(ctx context.Context) time.Duration {
+		if s == nil || s.store == nil || runID == "" {
+			return 0
+		}
+		run, err := s.store.GetRun(ctx, runID)
+		if err != nil {
+			slog.WarnContext(ctx, "could not read a member's park deadline; it waits without one", "run_id", runID, "err", err)
+			return 0
+		}
+		rec, _ := decodeRunConfig(run.RunConfig)
+		ttl, _ := parkTTLFromSeconds(rec.InteractiveTTLSeconds)
+		return ttl
+	}
+}
+
+// releaseParkedMember ends the park of a member just retuned to stop parking,
+// so its walk goes on now: nobody may ever send the message a park otherwise
+// ends at. Pushed whether or not the member is parked. The record is already
+// written, so a member that is still working reads it at its next boundary and
+// drops this.
+func (s *Server) releaseParkedMember(ctx context.Context, runID string) {
+	if s.steerReg == nil {
+		return
+	}
+	_, err := s.steerReg.Push(ctx, runID, steer.Message{Kind: steer.KindRelease, Source: "retune", EnqueuedAt: time.Now()})
+	if err != nil && !errors.Is(err, steer.ErrRunNotFound) {
+		slog.WarnContext(ctx, "could not release a parked member; it waits for a message", "run_id", runID, "err", err)
+	}
+}
+
+// turnMayBeStopped reports whether stopping run's current turn parks it. A
+// walk's member always has its turn armed, since a person may take hold of it
+// at any moment, but one nobody has made interactive does not park: stopping
+// its turn is refused as for any run that is not interactive.
+func turnMayBeStopped(run store.Run) bool {
+	if !run.IsWalkMember() {
+		return true
+	}
+	rec, ok := decodeRunConfig(run.RunConfig)
+	return ok && rec.Interactive != nil && *rec.Interactive
+}
+
 // reviewNowFn returns the callback the loop reads when its model finishes, and
 // during a hold, to decide whether the run is held for review. The same shape
 // as interactiveNowFn: the start-time answer unless a retune recorded another.
@@ -742,6 +822,20 @@ func wakeArmed(rc runConfigRecord) bool {
 	return rc.WakeOnChildEnd != nil && *rc.WakeOnChildEnd
 }
 
+// lockedAs is setFields as an override lock names them. The park deadline is
+// set by a retune alone, so it is not a lockable override of its own: it is
+// part of interactive, and whoever may not set that may not set how long it
+// lasts.
+func (w *runOverridesWire) lockedAs() []string {
+	f := w.setFields()
+	for i, name := range f {
+		if name == "interactive_ttl_seconds" {
+			f[i] = "interactive"
+		}
+	}
+	return f
+}
+
 // setFields returns the override keys this request actually set, in a stable
 // order, so a reader can see WHAT an operator changed.
 //
@@ -778,6 +872,7 @@ func (w *runOverridesWire) setFields() []string {
 	add("interactive", w.Interactive != nil)
 	add("review", w.Review != nil)
 	add("wake_on_child_end", w.WakeOnChildEnd != nil)
+	add("interactive_ttl_seconds", w.InteractiveTTLSeconds != nil)
 	add("interruption", w.Interruption != nil)
 	add("tool_choice", w.ToolChoice != nil)
 	add("output_format", w.OutputFormat != nil)

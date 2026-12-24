@@ -246,6 +246,9 @@ func (s *Server) CancelTurn(ctx context.Context, runID, reason string) (bool, bo
 			}
 			return false, false, connector.ErrTurnNotMidTurn
 		}
+		if !s.stopParksRun(runID) {
+			return false, false, connector.ErrTurnNotInteractive
+		}
 		// Fire the local armed token. A false return means the token vanished
 		// between IsArmed and here (turn just ended / a concurrent cancel won).
 		if !s.turnCancelReg.CancelLocal(runID, reason) {
@@ -270,6 +273,9 @@ func (s *Server) CancelTurn(ctx context.Context, runID, reason string) (bool, bo
 	// to its owner, which stops it without asking (stopLocalWalk).
 	if err := s.authorizeWalkCancel(ctx, run.AgentID); err != nil {
 		return false, false, err
+	}
+	if !turnMayBeStopped(run) {
+		return false, false, connector.ErrTurnNotInteractive
 	}
 	fired, err := s.turnCancelReg.Cancel(ctx, runID, reason)
 	if err != nil {
@@ -459,7 +465,7 @@ func (s *Server) RetuneRun(ctx context.Context, runID string, ov connector.RunOv
 		MemoryIndexMaxBytes: ov.MemoryIndexMaxBytes, InjectToolGuide: ov.InjectToolGuide,
 		Interactive: ov.Interactive, Interruption: ov.Interruption, Review: ov.Review,
 		ToolChoice: ov.ToolChoice, OutputFormat: ov.OutputFormat,
-		Routing: ov.Routing, WakeOnChildEnd: ov.WakeOnChildEnd,
+		Routing: ov.Routing, WakeOnChildEnd: ov.WakeOnChildEnd, InteractiveTTLSeconds: ov.InteractiveTTLSeconds,
 	}
 	_, err = s.retuneRun(ctx, run, &wire)
 	return err
