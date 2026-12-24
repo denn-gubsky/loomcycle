@@ -251,6 +251,28 @@ is held for review is its walk's to decide. To hold a member's answer, arm
 `"<state>:review"` on the walk's breakpoints; feedback on the held answer is then
 its next user turn.
 
+### Reading and ruling on a held answer
+
+A member held for review (`"<state>:review"`), like any run held for review, is
+`running` with `awaited_state: "review"`. Its single-run read carries what is
+held:
+
+```sh
+curl "…/v1/runs/r_7c1e…"
+# → {"status":"running","awaited_state":"review",
+#    "held_review":{"round":2,"expires_at":"2026-…","answer":"…"}, …}
+curl -X POST "…/v1/runs/r_7c1e…/review" -d '{"decision":"approve","round":2}'
+```
+
+`held_review` is not the run's `result`, which a run has only once it has ended.
+Send its `round` with the verdict. If somebody else sent the answer back in the
+meantime the run is held at a later round, and the verdict is refused with 409
+`{"code":"round_mismatch","round":3}` instead of ruling on a revision you have
+not read. Without `round` a verdict rules on whatever is held. Listings leave
+`held_review` out, as they do `result`. The same field and argument are on
+`get_run` and `review_run` over MCP, `GetRun` and `ReviewRun` over gRPC, and in
+both client libraries.
+
 Every run a walk state starts — an agent and its consolidator, each parallel
 member, a standalone consolidator, a starter's wave — carries `walk_id` plus
 `state` (the state id it ran in) and `state_visit` on its `parent_context`.

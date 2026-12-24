@@ -170,7 +170,9 @@ const (
 // A verdict queued BEFORE the hold began is discarded. The server only accepts
 // a verdict for a run whose latest event says it is held, so an old one can
 // only be a duplicate of a verdict already acted on, and acting on it would
-// approve (or reject) the revision nobody has read yet. An ordinary operator
+// approve (or reject) the revision nobody has read yet. So is a verdict naming
+// another round: the server checks the round first, but the hold can change
+// between its read and the push. An ordinary operator
 // message is the exception: one that arrived after the last turn drained the
 // queue is still the operator's intent, so it is read as feedback.
 //
@@ -226,7 +228,7 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 	// handle acts on one message from the steer queue; the bool reports that
 	// it ended the hold, with the outcome.
 	handle := func(m steer.Message) (reviewOutcome, bool) {
-		if m.IsVerdict() && m.EnqueuedAt.Before(heldAt) {
+		if m.IsVerdict() && (m.EnqueuedAt.Before(heldAt) || (m.Round != 0 && m.Round != round)) {
 			return 0, false
 		}
 		switch {

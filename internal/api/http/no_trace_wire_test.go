@@ -171,7 +171,7 @@ func TestNoTraceWire_ATokenMakesEveryRunItStartsNoTrace(t *testing.T) {
 	if _, err := s.ResolveInterrupt(quiet, run.ID, "i_any", "", "an answer "+canary, "api", ""); !errors.Is(err, runner.ErrRetentionUnsupported) {
 		t.Errorf("an interrupt answer from a no-trace token: err = %v, want ErrRetentionUnsupported", err)
 	}
-	if _, err := s.ReviewRun(quiet, run.ID, "revise", "feedback "+canary, "api"); !errors.Is(err, runner.ErrRetentionUnsupported) {
+	if _, err := s.ReviewRun(quiet, run.ID, "revise", "feedback "+canary, 0, "api"); !errors.Is(err, runner.ErrRetentionUnsupported) {
 		t.Errorf("review feedback from a no-trace token: err = %v, want ErrRetentionUnsupported", err)
 	}
 	if _, err := s.admitTeamRun(quiet); !errors.Is(err, runner.ErrRetentionUnsupported) {

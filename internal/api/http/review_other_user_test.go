@@ -27,7 +27,7 @@ func TestReview_FeedbackFromAnotherUserWithholdsTheRunUsersScope(t *testing.T) {
 		h.waitFrame(frames, "awaiting_review")
 		h.waitHeld(runID, 1)
 		reviewer := auth.WithPrincipal(context.Background(), auth.Principal{Subject: tc.reviewer, Scopes: []string{auth.ScopeTenant}})
-		if _, err := h.srv.ReviewRun(reviewer, runID, "reject", "cover the rollback", "api"); err != nil {
+		if _, err := h.srv.ReviewRun(reviewer, runID, "reject", "cover the rollback", 0, "api"); err != nil {
 			t.Fatalf("%s: reject: %v", tc.name, err)
 		}
 		h.waitHeld(runID, 2)
