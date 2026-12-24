@@ -147,7 +147,7 @@ func TestStoredTree_AChangedPropIsJudgedAlone(t *testing.T) {
 func TestStoredTree_HoweverManyOldNodesShareAnID(t *testing.T) {
 	var buttons []string
 	for i := range 40 {
-		buttons = append(buttons, fmt.Sprintf(`{"id": "b%d", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "replace", "id": "i", "node": {"id": "i", "type": "text", "text": "%d"}}]}}},
+		buttons = append(buttons, fmt.Sprintf(`{"id": "b%d", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "replace", "id": "i", "node": {"id": "i", "type": "text", "text": "%d", "src": "old text"}}]}}},
 			{"id": "c%d", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "replace", "id": "i", "node": {"id": "i", "type": "image", "emoji": "x", "src": "https://example.com/%d.png"}}]}}}`, i, i, i, i))
 	}
 	tr, err := ParseTree([]byte(`{"rev": 1, "root": {"id": "r", "type": "stack", "children": [` + strings.Join(buttons, ",") + `,
@@ -160,6 +160,30 @@ func TestStoredTree_HoweverManyOldNodesShareAnID(t *testing.T) {
 	}
 	if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "update", "id": "i", "props": {"src": "https://example.com/new.png"}}]}`); err == nil {
 		t.Error("a new bad src was taken")
+	}
+	// What the text of that id held is not what the image held.
+	if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "replace", "id": "i", "node": {"id": "i", "type": "image", "emoji": null, "src": "old text"}}]}`); err == nil {
+		t.Error("a bad src only a text of the id held was taken")
+	}
+}
+
+// TestStoredTree_HoweverManyOldUpdatesShareAnID is the same of the updates
+// reactions prepare.
+func TestStoredTree_HoweverManyOldUpdatesShareAnID(t *testing.T) {
+	var buttons []string
+	for i := range 40 {
+		buttons = append(buttons, fmt.Sprintf(`{"id": "b%d", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "update", "id": "t", "props": {"src": "old %d"}}]}}}`, i, i))
+	}
+	tr, err := ParseTree([]byte(`{"rev": 1, "root": {"id": "r", "type": "stack", "children": [` + strings.Join(buttons, ",") + `,
+		{"id": "t", "type": "text", "text": "a"}, {"id": "h", "type": "heading", "text": "a"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "update", "id": "h", "props": {"text": "b"}}]}`); err != nil {
+		t.Errorf("a patch elsewhere: %v", err)
+	}
+	if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "insert", "parent": "r", "index": 0, "node": {"id": "n", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "update", "id": "t", "props": {"src": "new"}}]}}}}]}`); err == nil || !strings.Contains(err.Error(), "a text's src must be") {
+		t.Errorf("a new update with a bad src: %v", err)
 	}
 }
 

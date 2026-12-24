@@ -37,10 +37,31 @@ type stored struct {
 	nodes   map[string][]*Node
 	updates map[string][]PatchOp
 	kinds   map[string]idKind
-	// values are the meanings one prop had, read when a rule first asks: a
-	// tree may prepare thousands of nodes of one id, and comparing each with
-	// all of them would cost their square.
-	values map[storedProp]map[string]bool
+	// values are what one prop held, read when a rule first asks: a tree may
+	// prepare thousands of nodes of one id, and comparing each with all of
+	// them would cost their square.
+	values map[storedProp]*heldValues
+}
+
+// heldValues are a prop's values as they were written, and by meaning. The
+// second is read only for a value the first does not hold: a short number
+// like 1e400 has a long meaning.
+type heldValues struct {
+	raw      map[string]bool
+	meanings map[string]bool
+}
+
+func (h *heldValues) has(v json.RawMessage) bool {
+	if h.raw[string(v)] {
+		return true
+	}
+	if h.meanings == nil {
+		h.meanings = map[string]bool{}
+		for old := range h.raw {
+			h.meanings[meaning(json.RawMessage(old))] = true
+		}
+	}
+	return h.meanings[meaning(v)]
 }
 
 // storedProp names a prop of the nodes of one id and type, or of the updates
@@ -51,7 +72,7 @@ type storedProp struct {
 }
 
 func storedOf(root *Node) stored {
-	s := stored{nodes: map[string][]*Node{}, updates: map[string][]PatchOp{}, kinds: idKinds(Tree{Root: root}), values: map[storedProp]map[string]bool{}}
+	s := stored{nodes: map[string][]*Node{}, updates: map[string][]PatchOp{}, kinds: idKinds(Tree{Root: root}), values: map[storedProp]*heldValues{}}
 	walkPrepared(Tree{Root: root}, func(n *Node) {
 		s.nodes[n.ID] = append(s.nodes[n.ID], n)
 	}, func(op PatchOp) {
@@ -66,15 +87,15 @@ func (s stored) unchanged(n *Node, prop string) bool {
 	k := storedProp{id: n.ID, typ: n.Type, prop: prop}
 	had, ok := s.values[k]
 	if !ok {
-		had = map[string]bool{}
+		had = &heldValues{raw: map[string]bool{}}
 		for _, o := range s.nodes[n.ID] {
 			if o.Type == n.Type {
-				had[meaning(o.Props[prop])] = true
+				had.raw[string(o.Props[prop])] = true
 			}
 		}
 		s.values[k] = had
 	}
-	return had[meaning(n.Props[prop])]
+	return had.has(n.Props[prop])
 }
 
 // sets reports whether the tree held a prepared update of op's node that
@@ -83,13 +104,13 @@ func (s stored) sets(op PatchOp, prop string) bool {
 	k := storedProp{id: op.ID, prop: prop, update: true}
 	had, ok := s.values[k]
 	if !ok {
-		had = map[string]bool{}
+		had = &heldValues{raw: map[string]bool{}}
 		for _, o := range s.updates[op.ID] {
-			had[meaning(o.Props[prop])] = true
+			had.raw[string(o.Props[prop])] = true
 		}
 		s.values[k] = had
 	}
-	return had[meaning(op.Props[prop])]
+	return had.has(op.Props[prop])
 }
 
 // meaning is one text for every way to write a JSON value, since a store may
