@@ -8,6 +8,49 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.192.0
+
+*A team's loops can now be limited one by one: a transition or a state gets its own number, and the definition says where the walk goes when it is used up. One run may be given other numbers without a fork, and the walk's run shows the round and the counts as it goes. A person can step into a team walk: park one member, talk to it and let it go on, pause before an agent or parallel state, or cancel one member and have the walk go on. A program can read what a walk is paused on as data and answer it with a typed action. A review verdict can name the round it rules on. Fixes for FluidUI in Safari and for team walks.*
+
+The v1.192 line: #3719 to #3733.
+- `@loomcycle/client` moves to 1.192.0 with `limits` on `runTeam`, `team_progress` on a run and as an event (`TeamProgressInfo`, `TeamTakes`, `TeamRunLimits`, #3733); `walk_pause` on an interrupt and `action`, `count` and `state` in its answer (#3729); `interactiveTtlSeconds` on a retune (#3726); and `held_review` on a run with `round` on `reviewRun` (#3724). The Python adapter moves to 1.192.0 (`python-v1.192.0`) with the same; it has no method of its own for a team run, so `limits` goes in the input of `team_def`.
+- Migration 0187 (`walk_pause` on `interrupts`, #3729). SQLite is mirrored.
+- Proto: `Event.team_progress` (32) and `Agent.team_progress` (29) (#3733); `Agent.held_review` (28) and `ReviewRunRequest.round` (4) (#3724); `InterruptionInfo.walk_pause` (10), and `action` (7), `count` (8) and `state` (9) on an interrupt's answer (#3729); `interactive_ttl_seconds` on `RetuneRunRequest` (21) and `RunInputRequest` (26), and `AwaitingInput.expires_at` (2) (#3726). Code-js ABI unchanged (1.5.0). The workspace worker protocol is unchanged (7). No new routes and no new environment variables.
+
+### Upgrade notes
+
+- **Upgrade every replica before you use the new limits (#3732).** An older replica does not know `max_takes`, `on_exhausted` or a state's own `max_iterations`. It ignores them and walks the team with the one general cap.
+- **A walk's board writes now pass the caller's gates (#3723).** Access-control rules on the document, the guards on the tenant ontology and a read-only `Document` mode did not apply to the card a walk is bound to. They do now, and a refused write fails the walk. Check them for the callers that start board-bound walks.
+- **Turning on `wake_on_child_end` or `review` on a member of a team walk is refused with 400 (#3722).** It answered 200 before and did nothing. To hold a member's answer, arm `"<state>:review"` on the walk. `interactive` on a member was ignored too, and now works.
+- **Disarming a breakpoint lets go of a walk that is parked at it (#3720).** The walk goes on as if it had been answered `continue`.
+- **Every team walk writes one more event for each state it enters (#3733).** A client that reads a walk's stream should pass over event types it does not know.
+
+### Limits on a team's loops
+
+- **A transition or a state has its own number (#3732).** `max_takes` is how often a walk may take a transition, and `max_iterations` on a state overrides the team's. `on_exhausted` beside either names the state the walk goes to when the number is used up, without asking anybody. With no route the walk ends with `transition_cap` or `iteration_cap`, or asks a person when it was started with `interrupt_on_cap`.
+- **Prompts can say how many rounds are left (#3732)**, with `${team.iteration_limit}`, `${team.iterations_left}` and `${team.takes_left}`.
+- **Other numbers for one run (#3733).** `limits` on `op=run` raises or lowers them, from 1 to 1000. A state or transition the team does not have is refused before anything runs.
+- **The counts can be seen (#3733).** `team_progress` on the walk's run, and an event at each state, say the round, its limit and how often each limited transition was taken. The Web UI's transcript shows the event.
+- A definition without the new fields keeps its content hash. The counts belong to one walk: a walk bound to a card that is started again counts from zero.
+
+### A person in a team walk
+
+- **Park a member and step in (#3726).** `interactive: true` on a running member parks it at the end of its turn. The walk waits, with the state's timeout stopped, while a person sends it messages. `interactive: false` releases it, and `interactive_ttl_seconds` releases it when nobody does.
+- **Go on when a member is cancelled (#3728).** A state may have a transition on `cancelled`, taken when a person cancels its running member. Without one the walk fails, as before.
+- **Pause before an agent or a parallel state (#3731).** Until now only a starter's wave could be stopped before it began. The prompts can be read and nothing has started.
+- **A pause as data (#3729).** The interrupt carries `walk_pause`: what the walk is paused on, the pending prompts and the answers it takes. An answer may be an `action`. One that is incomplete or not offered is refused and the walk stays paused; a misspelt text answer still aborts it.
+- **A verdict names its round (#3724).** A run held for review shows the held answer in `held_review`. A verdict sent with its `round` is refused with 409 `round_mismatch` if somebody sent the answer back in the meantime.
+- **`board_scope: tenant` is documented (#3723).** It worked already when the caller held the grants.
+- The guide is [`docs/configuration/teams.md`](docs/configuration/teams.md). These changes were tested with stand-in providers, not with a real vendor, and the new parts of the Web UI were not tried in a browser by hand.
+
+### Fixes
+
+- **A walk's pause is announced once its question exists (#3721).** A client that read the pending interrupts on that frame found none.
+- **A looping picture keeps looping in Safari (#3725).** A GIF, animated PNG, WebP or AVIF on a surface played once and stopped.
+- **A WebM clip played again in Safari tells its end (#3727).** The agent was not told, and the next play was told as a seek.
+- **An old surface with many stored nodes under one id takes patches again (#3719).** This completes #3717.
+- **An agent that waits on a surface is answered `closed` when it closes (#3730)**, in place of `not_found` in a short window.
+
 ## What's in v1.191.0
 
 *Which models agents run on can now be changed while the service runs, for the whole deployment or for one tenant, on the routing page, over HTTP, gRPC and MCP, and from both clients; a tenant can set its own prices and, where the operator allows it, add its own model provider (RFC IU). Agents can make pictures, vector drawings, short sounds, music and small animations with the new `Media` tool (RFC IT; off until the operator adds a `media:` block). FluidUI surfaces show pictures, video, sound, galleries and Lottie animations, with motion, effects, and text and tables filled from the store (RFC IR; pinned media are off by default), and now work in Safari. An interactive run can suggest the person's next message (RFC IS; off by default). An operator can invite a person to an OIDC gate by address (RFC IV; off by default). The LLM gateway now uses a tenant's own provider key.*
