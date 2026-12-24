@@ -61,52 +61,57 @@ func IsMediaSHA256(s string) bool { return sha256Hex.MatchString(s) }
 // the write path (checkWritten), never when a stored tree is read: an image
 // took any prop before these rules, so a stored tree carrying, say,
 // "width": 320 must still read (design_props.go keeps the same promise),
-// and an image the write leaves as it was is let be. An update op's props
+// and a prop the write leaves as it was is let be. An update op's props
 // are checked when the reaction is applied, as every patch is.
 func checkImages(root *Node, old stored) (err error) {
 	walkPrepared(Tree{Root: root}, func(n *Node) {
-		if err != nil || n.Type != "image" {
-			return
-		}
-		if bad := checkImage(n); bad != nil && !old.unchanged(n, imageProps...) {
-			err = bad
+		if err == nil && n.Type == "image" {
+			err = checkImage(n, old)
 		}
 	}, nil)
 	return err
 }
 
-// imageProps are the props checkImage reads.
-var imageProps = []string{"src", "svg", "emoji", "file", "poster", "fit", "aspect", "width", "shape", "caption"}
-
-func checkImage(n *Node) error {
+// checkImage judges each prop alone: a write that changes the picture of a
+// stored image must not be refused for the width it leaves.
+func checkImage(n *Node, old stored) error {
 	// src stands alone. svg, emoji and file together stay as they were
 	// (the page picks svg, then file, then emoji), so a stored tree that
 	// carried two still reads.
-	if raw, ok := n.Props["src"]; ok && !isNull(raw) {
+	if src, ok := n.Props["src"]; ok && !isNull(src) {
+		stood := old.unchanged(n, "src")
+		none := checkMediaSource(src, rolePicture) != nil // it names no picture
 		for _, k := range []string{"svg", "emoji", "file"} {
-			if raw, ok := n.Props[k]; ok && !isNull(raw) {
+			if raw, ok := n.Props[k]; ok && !isNull(raw) && !(stood && (none || old.unchanged(n, k))) {
 				return invalidf("node %q: an image with src shows no %s", n.ID, k)
 			}
 		}
 	}
-	for _, k := range []string{"src", "poster"} {
-		if err := checkSourceProp(n, k, rolePicture); err != nil {
+	for _, c := range imageChecks {
+		if err := c.check(n, c.prop); err != nil && !old.unchanged(n, c.prop) {
 			return err
 		}
 	}
-	if err := enumProp(n, "fit", imageFits...); err != nil {
-		return err
-	}
-	if err := enumProp(n, "aspect", imageAspects...); err != nil {
-		return err
-	}
-	if err := enumProp(n, "width", imageWidths...); err != nil {
-		return err
-	}
-	if err := enumProp(n, "shape", imageShapes...); err != nil {
-		return err
-	}
-	return textProp(n, "caption")
+	return nil
+}
+
+var imageChecks = []struct {
+	prop  string
+	check func(n *Node, prop string) error
+}{
+	{"src", pictureSource},
+	{"poster", pictureSource},
+	{"fit", imageEnum(imageFits)},
+	{"aspect", imageEnum(imageAspects)},
+	{"width", imageEnum(imageWidths)},
+	{"shape", imageEnum(imageShapes)},
+	{"caption", textProp},
+}
+
+func pictureSource(n *Node, prop string) error { return checkSourceProp(n, prop, rolePicture) }
+
+func imageEnum(allowed []string) func(n *Node, prop string) error {
+	return func(n *Node, prop string) error { return enumProp(n, prop, allowed...) }
 }
 
 func checkSourceProp(n *Node, key string, role sourceRole) error {

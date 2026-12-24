@@ -1,6 +1,9 @@
 package fluid
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // A surface outlives the release that stored its tree. A prop a rule now
 // reads was free before the rule, and the page ignored it, so a stored tree
@@ -16,7 +19,9 @@ import "encoding/json"
 // What storedOf records counts as checked at the next write, so each rule
 // must look everywhere storedOf does: at every node walkPrepared visits.
 func checkWritten(was, root *Node) error {
-	if err := checkNestedReactions(was, root); err != nil {
+	// The one rule that does not spare what was stored: it bounds the cost of
+	// the walks below, and of every other over the tree's reactions.
+	if err := checkNestedReactions(root); err != nil {
 		return err
 	}
 	old := storedOf(was)
@@ -37,21 +42,30 @@ type stored struct {
 	kinds   map[string]idKind
 }
 
+// maxStoredPerID is how many nodes, and how many updates, of one id a write is
+// compared with. A drawn node and the few its reactions put in its place are
+// far under it; without it a tree of thousands costs their square.
+const maxStoredPerID = 16
+
 func storedOf(root *Node) stored {
 	s := stored{nodes: map[string][]*Node{}, updates: map[string][]PatchOp{}, kinds: idKinds(Tree{Root: root})}
 	walkPrepared(Tree{Root: root}, func(n *Node) {
-		s.nodes[n.ID] = append(s.nodes[n.ID], n)
+		if len(s.nodes[n.ID]) < maxStoredPerID {
+			s.nodes[n.ID] = append(s.nodes[n.ID], n)
+		}
 	}, func(op PatchOp) {
-		s.updates[op.ID] = append(s.updates[op.ID], op)
+		if len(s.updates[op.ID]) < maxStoredPerID {
+			s.updates[op.ID] = append(s.updates[op.ID], op)
+		}
 	})
 	return s
 }
 
 // unchanged reports whether the tree held a node of n's id and type with the
-// same values of props.
-func (s stored) unchanged(n *Node, props ...string) bool {
+// same value of prop.
+func (s stored) unchanged(n *Node, prop string) bool {
 	for _, o := range s.nodes[n.ID] {
-		if o.Type == n.Type && sameProps(o.Props, n.Props, props) {
+		if o.Type == n.Type && sameProp(o.Props[prop], n.Props[prop]) {
 			return true
 		}
 	}
@@ -62,27 +76,20 @@ func (s stored) unchanged(n *Node, props ...string) bool {
 // sets prop to the same value.
 func (s stored) sets(op PatchOp, prop string) bool {
 	for _, o := range s.updates[op.ID] {
-		if sameProps(o.Props, op.Props, []string{prop}) {
+		if sameProp(o.Props[prop], op.Props[prop]) {
 			return true
 		}
 	}
 	return false
 }
 
-// sameProps compares by meaning: a store may write the JSON back in another
-// form.
-func sameProps(a, b map[string]json.RawMessage, props []string) bool {
-	for _, k := range props {
-		x, y := a[k], b[k]
-		if noX, noY := len(x) == 0 || isNull(x), len(y) == 0 || isNull(y); noX || noY {
-			if noX != noY {
-				return false
-			}
-			continue
-		}
-		if !sameJSON(x, y) {
-			return false
-		}
+// sameProp compares by meaning: a store may write the JSON back in another
+// form. A prop set to null is one that is not there.
+func sameProp(a, b json.RawMessage) bool {
+	noA, noB := len(a) == 0 || isNull(a), len(b) == 0 || isNull(b)
+	if noA || noB {
+		return noA && noB
 	}
-	return true
+	// sameJSON finds no number over its bounds equal, to itself either.
+	return bytes.Equal(a, b) || sameJSON(a, b)
 }

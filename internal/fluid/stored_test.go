@@ -92,37 +92,51 @@ func TestStoredTree_AWriteIsHeldToTheRules(t *testing.T) {
 	}
 }
 
-// TestStoredTree_DeepReactionsStayAsDeepAsTheyWere: the bound on reactions
-// set by reactions came after trees were stored without it.
-func TestStoredTree_DeepReactionsStayAsDeepAsTheyWere(t *testing.T) {
-	button := func(deep int) string {
-		on := `{"press": {"event": "go"}}`
-		for range deep {
-			on = `{"press": {"event": "go", "then": [{"op": "update", "id": "b", "props": {"on": ` + on + `}}]}}`
-		}
-		return `{"id": "b", "type": "button", "label": "Go", "on": ` + on + `}`
-	}
-	const stands = maxNestedReactions + 2
-	tr, err := ParseTree([]byte(`{"rev": 1, "root": {"id": "r", "type": "stack", "children": [` + button(stands) + `, {"id": "h", "type": "heading", "text": "a"}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, c := range map[string]struct {
-		op string
-		ok bool
-	}{
-		"another node":       {`{"op": "update", "id": "h", "props": {"text": "b"}}`, true},
-		"no deeper":          {`{"op": "replace", "id": "b", "node": ` + button(stands) + `}`, true},
-		"deeper than it was": {`{"op": "replace", "id": "b", "node": ` + button(stands+1) + `}`, false},
+// TestStoredTree_ANumberOverTheBoundsIsStillItself: sameJSON finds a number
+// it will not read exactly equal to none, itself included.
+func TestStoredTree_ANumberOverTheBoundsIsStillItself(t *testing.T) {
+	for _, node := range []string{
+		`{"id": "n", "type": "image", "emoji": "x", "width": 1e999}`,
+		`{"id": "n", "type": "image", "emoji": "x", "width": 1` + strings.Repeat("0", 120) + `}`,
+		`{"id": "n", "type": "text", "text": "a", "src": [1e500]}`,
 	} {
-		if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [`+c.op+`]}`); (err == nil) != c.ok {
-			t.Errorf("%s: %v; want taken %v", name, err, c.ok)
+		tr, err := ParseTree([]byte(`{"rev": 1, "root": {"id": "r", "type": "stack", "children": [` + node + `, {"id": "h", "type": "heading", "text": "a"}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "update", "id": "h", "props": {"text": "b"}}]}`); err != nil {
+			t.Errorf("%.60s: %v", node, err)
 		}
 	}
-	if _, _, err := React(tr, "b", "go", Limits{}); err != nil {
-		t.Errorf("its own reaction: %v", err)
-	}
-	if _, err := applyJSON(t, Tree{}, `{"fluid": 1, "kind": "render", "tree": `+button(stands)+`}`); err == nil {
-		t.Error("a new tree was taken over the bound")
+}
+
+// TestStoredTree_AChangedPropIsJudgedAlone: a person's reaction that swaps the
+// picture of a stored image is not refused for the props it leaves.
+func TestStoredTree_AChangedPropIsJudgedAlone(t *testing.T) {
+	for _, c := range []struct {
+		image, props string
+		ok           bool
+	}{
+		{`"file": "a.png", "width": 320`, `{"file": "b.png"}`, true},
+		{`"emoji": "x", "width": "100%"`, `{"emoji": "y"}`, true},
+		{`"emoji": "x", "src": "https://example.com/y.png"`, `{"emoji": "y"}`, true},
+		{`"emoji": "x", "src": "https://example.com/y.png"`, `{"file": "b.png"}`, true},
+		{`"emoji": "x", "width": 320, "fit": "old"`, `{"src": {"file": "b.png"}, "emoji": null}`, true},
+		{`"emoji": "x", "width": 320`, `{"src": {"file": "../b.png"}, "emoji": null}`, false},
+		{`"emoji": "x", "width": 320`, `{"src": {"file": "b.png"}}`, false},
+		{`"src": {"file": "a.png"}`, `{"emoji": "y"}`, false},
+		{`"emoji": "x", "width": 320`, `{"fit": 320}`, false},
+	} {
+		tr, err := ParseTree([]byte(`{"rev": 1, "root": {"id": "r", "type": "stack", "children": [{"id": "i", "type": "image", ` + c.image + `},
+			{"id": "b", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "update", "id": "i", "props": ` + c.props + `}]}}}]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := React(tr, "b", "go", Limits{}); (err == nil) != c.ok {
+			t.Errorf("{%s} + %s by a reaction: %v; want taken %v", c.image, c.props, err, c.ok)
+		}
+		if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "update", "id": "i", "props": `+c.props+`}]}`); (err == nil) != c.ok {
+			t.Errorf("{%s} + %s by a patch: %v; want taken %v", c.image, c.props, err, c.ok)
+		}
 	}
 }
