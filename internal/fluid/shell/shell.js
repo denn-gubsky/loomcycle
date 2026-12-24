@@ -4154,6 +4154,8 @@
       drawFirst(st);
       return true;
     }
+    // A GIF without a loop extension plays once.
+    const loops = () => type !== "image/gif" || /NETSCAPE2\.0|ANIMEXTS1\.0/.test(new TextDecoder("latin1").decode(bytes));
     if (window.ImageDecoder) {
       let dec = null;
       try {
@@ -4168,12 +4170,14 @@
         if (!track.animated || track.frameCount < 2) { dec.close(); return reducedMotion(); }
         st.dec = dec;
         st.count = track.frameCount;
-        st.repeats = track.repetitionCount;
+        // Safari 27 says -1 for ever, and counts the plays, not the repeats:
+        // one named in the file is played once more there.
+        st.repeats = !loops() ? 0 : track.repetitionCount < 0 ? Infinity : track.repetitionCount;
         return true;
       } catch { if (dec) dec.close(); }
     }
     // A GIF that plays once is soon still by itself.
-    return type !== "image/gif" || reducedMotion() || /NETSCAPE2\.0|ANIMEXTS1\.0/.test(new TextDecoder("latin1").decode(bytes));
+    return reducedMotion() || loops();
   }
 
   const ascii = (b, from, to) => String.fromCharCode(...b.subarray(from, to));
