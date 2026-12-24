@@ -84,7 +84,7 @@ func (s *Surface) ProgramPost(ctx context.Context, row store.WorkspaceRow, req e
 		// learns nothing of pages not its own workspace's.
 		return postAnswer(http.StatusNotFound, workspaceRefusal("not_found", fmt.Sprintf("workspace %q shows no surface %q", row.Name, id)).Text), nil
 	}
-	if !s.posts.take(exp.ID, time.Now()) {
+	if !s.posts.take(exp.ID, s.postTime()) {
 		resp := postAnswer(http.StatusTooManyRequests, workspaceRefusal("rate_limited", fmt.Sprintf("a surface takes at most %d posts a second", surfacePostsPerSecond)).Text)
 		resp.Header.Set("Retry-After", "1")
 		return resp, nil
@@ -207,6 +207,14 @@ func postAnswer(status int, body string) *egress.Response {
 	h.Set("Content-Length", fmt.Sprint(len(b)))
 	h.Set("Cache-Control", "no-store")
 	return &egress.Response{Status: status, Header: h, Body: io.NopCloser(bytes.NewReader(b))}
+}
+
+// postTime is now for the post buckets.
+func (s *Surface) postTime() time.Time {
+	if s.postNow != nil {
+		return s.postNow()
+	}
+	return time.Now()
 }
 
 // postRate is each surface's post bucket on this replica. A surface's feeds

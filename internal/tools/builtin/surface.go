@@ -77,6 +77,8 @@ type Surface struct {
 	// posts bounds each surface's posts from its workspace's programs
 	// (RFC HR §3.6), on this replica.
 	posts postRate
+	// postNow is the clock of posts; nil is time.Now. Tests hold it still.
+	postNow func() time.Time
 	// plays bounds each surface's op=effect, on this replica.
 	plays postRate
 	// shots bounds each run's snapshots (RFC IE §4.7), on this replica.
