@@ -107,7 +107,7 @@ func (s *Surface) readRows(ctx context.Context, cur, next fluid.Tree, data fluid
 		}
 		rows.ops, rows.from = append(rows.ops, op), append(rows.from, read)
 	}
-	if err := fluid.Validate(next.Root, s.limits()); err != nil {
+	if err := fluid.CheckTree(next.Root, s.limits()); err != nil {
 		return rows, workspaceRefusal("invalid_tree", err.Error()), false
 	}
 	return rows, tools.Result{}, true

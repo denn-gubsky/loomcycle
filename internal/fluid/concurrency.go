@@ -118,7 +118,7 @@ func Claim(t Tree, node, subject string, at time.Time, lim Limits) (Tree, error)
 	// same person's next, and a release must not free a claim made again
 	// within the same second.
 	n.Props[PropClaimedAt], _ = json.Marshal(at.UTC().Format(time.RFC3339Nano))
-	if err := Validate(root, lim); err != nil {
+	if err := CheckTree(root, lim); err != nil {
 		return t, err
 	}
 	return Tree{Rev: t.Rev + 1, Root: root, NodeRev: t.NodeRev}, nil
