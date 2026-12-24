@@ -93,6 +93,9 @@ type Server struct {
 	// Nil → a held run is read without it.
 	heldReview func(ctx context.Context, run store.Run) *connector.HeldReview
 
+	// teamProgress — see Config.TeamProgress. Nil → a walk is read without it.
+	teamProgress func(ctx context.Context, run store.Run) *providers.TeamProgressInfo
+
 	// queuePosition reports where a queued run waits — see Config.QueuePosition.
 	// Nil → a queued run is read without a position.
 	queuePosition func(agentID string) (position int, reason string, ok bool)
@@ -213,6 +216,9 @@ type Config struct {
 	// is not held — HTTP's, which can read the answer out of a transcript.
 	// Used by GetAgent and GetRun. Nil → the field is left unset.
 	HeldReview func(ctx context.Context, run store.Run) *connector.HeldReview
+	// TeamProgress returns where a team walk is and its loop counts, nil for
+	// any other run. Used by GetAgent and GetRun. Nil → the field is left unset.
+	TeamProgress func(ctx context.Context, run store.Run) *providers.TeamProgressInfo
 	// QueuePosition reports where a QUEUED run waits on this replica: its place
 	// (1 = next to start) and why ("user_cap" | "global_cap"); ok=false when
 	// this replica holds no wait for the run. The run semaphore's Position,
@@ -234,6 +240,7 @@ func New(cfg Config) *Server {
 		gitAuthorOf:         cfg.GitAuthorOf,
 		liveRun:             cfg.RunLive,
 		heldReview:          cfg.HeldReview,
+		teamProgress:        cfg.TeamProgress,
 		queuePosition:       cfg.QueuePosition,
 		authToken:           cfg.AuthToken,
 		principalResolver:   cfg.PrincipalResolver,
@@ -388,6 +395,9 @@ func (s *Server) singleRunProto(ctx context.Context, run store.Run, live bool) *
 	out := runToProto(run, live)
 	s.fillAwaitedState(ctx, out)
 	s.fillQueuePosition(out)
+	if s.teamProgress != nil {
+		out.TeamProgress = teamProgressToProto(s.teamProgress(ctx, run))
+	}
 	if s.heldReview != nil {
 		if h := s.heldReview(ctx, run); h != nil {
 			out.HeldReview = &loomcyclepb.HeldReview{Round: int32(h.Round), HeldBy: h.HeldBy, ExpiresAt: h.ExpiresAt, Answer: h.Answer}
@@ -2428,6 +2438,7 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			State: td.State, Visit: int32(td.Visit), Edge: td.Edge, Next: td.Next, Answer: td.Answer,
 		}
 	}
+	out.TeamProgress = teamProgressToProto(ev.TeamProgress)
 	if ev.ChildrenNote != nil {
 		out.ChildrenNote = &loomcyclepb.ChildrenNote{
 			Text:        ev.ChildrenNote.Text,
@@ -3093,4 +3104,16 @@ func configuredErrToStatus(err error) error {
 		return mapRunnerErr(err)
 	}
 	return withErrorDetails(status.New(code, err.Error()), err)
+}
+
+func teamProgressToProto(p *providers.TeamProgressInfo) *loomcyclepb.TeamProgress {
+	if p == nil {
+		return nil
+	}
+	out := &loomcyclepb.TeamProgress{State: p.State, Visit: int32(p.Visit), Iteration: int32(p.Iteration),
+		IterationLimit: int32(p.IterationLimit), Limit: p.Limit}
+	for _, t := range p.Takes {
+		out.Takes = append(out.Takes, &loomcyclepb.TeamTakes{From: t.From, On: t.On, To: t.To, Taken: int32(t.Taken), MaxTakes: int32(t.MaxTakes)})
+	}
+	return out
 }

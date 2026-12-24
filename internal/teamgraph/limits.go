@@ -1,6 +1,11 @@
 package teamgraph
 
-import "fmt"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"slices"
+)
 
 // validateLimits checks the loop limits: a state's own max_iterations, a
 // transition's max_takes, and where either goes when it is used up.
@@ -60,4 +65,95 @@ func badRoute(states map[string]State, id string) string {
 		return "is a starter that reads the walk's input, which cannot be entered again"
 	}
 	return ""
+}
+
+// Limits are loop limits given for one walk, in place of the definition's.
+type Limits struct {
+	MaxIterations int               `json:"max_iterations,omitempty"`
+	States        map[string]int    `json:"states,omitempty"`
+	Transitions   []TransitionLimit `json:"transitions,omitempty"`
+}
+
+// TransitionLimit is max_takes for one transition, named by where it leaves
+// and its label.
+type TransitionLimit struct {
+	From     string `json:"from"`
+	On       string `json:"on"`
+	MaxTakes int    `json:"max_takes"`
+}
+
+// ParseLimits reads a start's limits. A key it does not know is refused: a
+// misspelt one would run the walk under limits its caller thinks it changed.
+func ParseLimits(raw json.RawMessage) (*Limits, error) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, nil
+	}
+	var l Limits
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&l); err != nil {
+		return nil, fmt.Errorf("limits: %w", err)
+	}
+	return &l, nil
+}
+
+// WithLimits is d with l's numbers in place of its own. Where a used-up limit
+// leads stays the definition's. d is not changed.
+func WithLimits(d Definition, l *Limits) (Definition, error) {
+	if l == nil {
+		return d, nil
+	}
+	inRange := func(what string, n int) error {
+		if n < 1 || n > MaxAllowedIterations {
+			return fmt.Errorf("limits: %s: %d is outside 1 to %d", what, n, MaxAllowedIterations)
+		}
+		return nil
+	}
+	if l.MaxIterations != 0 {
+		if err := inRange("max_iterations", l.MaxIterations); err != nil {
+			return d, err
+		}
+		d.MaxIterations = l.MaxIterations
+	}
+	d.States, d.Transitions = slices.Clone(d.States), slices.Clone(d.Transitions)
+	for _, id := range sortedNames(l.States) {
+		if err := inRange(fmt.Sprintf("state %q", id), l.States[id]); err != nil {
+			return d, err
+		}
+		i := slices.IndexFunc(d.States, func(s State) bool { return s.ID == id })
+		switch {
+		case i < 0:
+			return d, fmt.Errorf("limits: the team has no state %q", id)
+		case d.States[i].Handler.Kind == HandlerTerminal:
+			return d, fmt.Errorf("limits: state %q is terminal: a walk ends there", id)
+		}
+		d.States[i].MaxIterations = l.States[id]
+	}
+	seen := map[[2]string]bool{}
+	for _, t := range l.Transitions {
+		what := fmt.Sprintf("transition %q from %q", t.On, t.From)
+		if err := inRange(what, t.MaxTakes); err != nil {
+			return d, err
+		}
+		if key := [2]string{t.From, t.On}; seen[key] {
+			return d, fmt.Errorf("limits: %s is given twice", what)
+		} else {
+			seen[key] = true
+		}
+		i := slices.IndexFunc(d.Transitions, func(x Transition) bool { return x.From == t.From && x.On == t.On })
+		if i < 0 {
+			return d, fmt.Errorf("limits: the team has no %s", what)
+		}
+		d.Transitions[i].MaxTakes = t.MaxTakes
+	}
+	return d, nil
+}
+
+func sortedNames(m map[string]int) []string {
+	names := make([]string, 0, len(m))
+	for n := range m {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
 }

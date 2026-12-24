@@ -126,3 +126,21 @@ def test_the_surface_payload_carries_its_fluid_version():
     assert (got.exposure_id, got.base_path, got.fluid) == ("x1", "/v1/workspaces/exposures/x1/", 1)
     plain = AgentEvent._from_proto(pb.Event(type="surface", surface=pb.SurfaceInfo(exposure_id="x2"))).surface
     assert plain is not None and plain.fluid == 0
+
+
+def test_team_progress_is_decoded_with_its_takes():
+    take = pb.TeamTakes(on="pushback:rework", to="develop", taken=1, max_takes=3)
+    setattr(take, "from", "review")
+    got = AgentEvent._from_proto(
+        pb.Event(
+            type="team_progress",
+            team_progress=pb.TeamProgress(
+                state="develop", visit=3, iteration=2, iteration_limit=5, limit="state", takes=[take]
+            ),
+        )
+    ).team_progress
+    assert got is not None
+    assert (got.state, got.visit, got.iteration, got.iteration_limit, got.limit) == ("develop", 3, 2, 5, "state")
+    k = got.takes[0]
+    assert (k.from_, k.on, k.to, k.taken, k.max_takes) == ("review", "pushback:rework", "develop", 1, 3)
+    assert AgentEvent._from_proto(pb.Event(type="text", text="x")).team_progress is None

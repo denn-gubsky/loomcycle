@@ -1623,6 +1623,9 @@ func (s *Server) SetTeamDefTool(t tools.Tool) {
 		if td.RecordDecision == nil {
 			td.RecordDecision = s.recordWalkDecision
 		}
+		if td.RecordProgress == nil {
+			td.RecordProgress = s.recordWalkProgress
+		}
 		if td.AskHuman != nil {
 			// A walk's pause asks a person without a model, so nothing recorded
 			// it: wrapped, its run reads and streams as waiting on the ask.
@@ -7968,6 +7971,9 @@ type agentResponse struct {
 	// waits for a verdict on. Single-run read only, like Result, which a held
 	// run does not have yet: its answer is not accepted.
 	HeldReview *connector.HeldReview `json:"held_review,omitempty"`
+	// TeamProgress is, on a team walk's run, the state it is in and how much of
+	// its loop limits it has used. Single-run read only.
+	TeamProgress *providers.TeamProgressInfo `json:"team_progress,omitempty"`
 	// QueuePosition / QueueReason: where a QUEUED run stands now (RFC EI
 	// P3) — 1 is the next to start — and why it waits: "user_cap" (its user
 	// has its cap of runs active; the position then counts only that user's
@@ -8204,6 +8210,7 @@ func (s *Server) singleRunResponse(ctx context.Context, run store.Run, live bool
 		resp = single[0]
 	}
 	resp.HeldReview = s.HeldReview(ctx, run)
+	resp.TeamProgress = s.TeamProgress(ctx, run)
 	resp.Result = run.Result
 	resp.Spec = connector.ServedRunSpec(run.RunConfig)
 	if run.Status == store.RunConfigured {

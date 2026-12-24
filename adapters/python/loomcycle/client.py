@@ -5399,6 +5399,19 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
             "expires_at": a.held_review.expires_at,
             "answer": a.held_review.answer,
         } if a.HasField("held_review") else None,
+        # On a team walk's run: the last state it entered and its loop counts.
+        # get_agent / get_run only; None on every other run.
+        "team_progress": {
+            "state": a.team_progress.state,
+            "visit": a.team_progress.visit,
+            "iteration": a.team_progress.iteration,
+            "iteration_limit": a.team_progress.iteration_limit,
+            "limit": a.team_progress.limit,
+            "takes": [
+                {"from": getattr(t, "from"), "on": t.on, "to": t.to, "taken": t.taken, "max_takes": t.max_takes}
+                for t in a.team_progress.takes
+            ],
+        } if a.HasField("team_progress") else None,
         # Where a "queued" run stands now: 1 is the next to start; the reason
         # is "user_cap" or "global_cap". get_agent / get_run only, from the
         # replica holding the run's wait; 0 / "" on every other run.

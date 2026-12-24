@@ -1113,6 +1113,11 @@ const (
 	// and from the same stream, or the transcript, after it has ended.
 	EventTeamDecision EventType = "team_decision"
 
+	// EventTeamProgress says which state a team walk is entering, which round
+	// that is, and how much of each loop limit is used. Written to the walk's
+	// own run at every state it works and at the end state it reaches.
+	EventTeamProgress EventType = "team_progress"
+
 	// EventPromptSuggestion carries the message the runtime predicts the
 	// operator will type next (RFC IS), made while an interactive run is
 	// parked. It follows the awaiting_input it belongs to; a client shows it
@@ -1215,6 +1220,10 @@ type Event struct {
 	// TeamDecision carries the structured payload on EventTeamDecision. Nil
 	// otherwise.
 	TeamDecision *TeamDecisionInfo `json:"team_decision,omitempty"`
+
+	// TeamProgress carries the structured payload on EventTeamProgress. Nil
+	// otherwise.
+	TeamProgress *TeamProgressInfo `json:"team_progress,omitempty"`
 
 	// TurnCancelled carries the structured payload on EventTurnCancelled (an
 	// operator turn-cancel, RFC BH). Nil on all other event types.
@@ -1877,6 +1886,34 @@ type AdmissionInfo struct {
 	// and the lane's model kind ("chat"). Empty on the run events.
 	Provider string `json:"provider,omitempty"`
 	Kind     string `json:"kind,omitempty"`
+}
+
+// TeamProgressInfo is the payload on EventTeamProgress, and the team_progress
+// of a walk's run read: the walk's last one.
+type TeamProgressInfo struct {
+	// State is the state the walk entered.
+	State string `json:"state"`
+	// Visit is the walk's ordinal of state visits, the number a member run
+	// carries as its state_visit. 0 at an end state.
+	Visit int `json:"visit,omitempty"`
+	// Iteration is which entry of State this is, and IterationLimit how many
+	// the walk may make. Both 0 at an end state.
+	Iteration      int `json:"iteration,omitempty"`
+	IterationLimit int `json:"iteration_limit,omitempty"`
+	// Limit is set when a used-up limit sent the walk to State: "state" or
+	// "transition".
+	Limit string `json:"limit,omitempty"`
+	// Takes are the team's limited transitions, in the definition's order.
+	Takes []TeamTakes `json:"takes,omitempty"`
+}
+
+// TeamTakes is how much of one transition's max_takes a walk has used.
+type TeamTakes struct {
+	From     string `json:"from"`
+	On       string `json:"on"`
+	To       string `json:"to"`
+	Taken    int    `json:"taken"`
+	MaxTakes int    `json:"max_takes"`
 }
 
 // TeamDecisionInfo is the payload on EventTeamDecision.

@@ -656,6 +656,7 @@ func (s *Server) singleRunToConnector(ctx context.Context, r store.Run) connecto
 	out := storeRunToConnector(r)
 	out.Result = r.Result
 	out.Spec = connector.ServedRunSpec(r.RunConfig)
+	out.TeamProgress = s.TeamProgress(ctx, r)
 	if r.Status == store.RunConfigured {
 		if d, err := s.store.GetRunDraft(ctx, r.ID); err == nil {
 			out.Draft = d
