@@ -87,4 +87,10 @@ func TestTeamDefRun_AnIterationCapIsReroutedWithATypedAction(t *testing.T) {
 	if got, _ := h.st.InterruptGet(context.Background(), row.InterruptID); got.Answer != "reroute:b" {
 		t.Errorf("stored answer = %q, want reroute:b", got.Answer)
 	}
+	// b leads back to a, whose cap asks again: end the walk there.
+	second := waitPendingInterrupt(t, h.st, walkID)
+	if code, body := h.postResolve(walkID, second.InterruptID, `{"action":"abort"}`); code != http.StatusOK {
+		t.Fatalf("abort: %d %s", code, body)
+	}
+	waitRunEnded(t, h.st, walkID)
 }
