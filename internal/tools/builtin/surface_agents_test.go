@@ -353,8 +353,10 @@ func TestSurfaceAgentAwait_BoundedPerRun(t *testing.T) {
 	}
 }
 
-// A surface that closes while an agent waits is answered closed, never
-// not_found, however the wait's recheck falls.
+// A surface closed while an agent waits is answered closed, never not_found,
+// however the wait's recheck falls against the close of its row. (A run that
+// ends or a worker that is lost refuses the gate a moment before that row
+// closes; a recheck in that moment is still not_found.)
 func TestSurfaceAgentAwait_CloseAnswersClosed(t *testing.T) {
 	f, owner, id, _ := agentSurfaceFixture(t)
 	bob := f.runCtx(t, "bob", "", wsJoin)
