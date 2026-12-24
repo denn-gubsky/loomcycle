@@ -178,7 +178,8 @@ members start. The walk's run is
 While the walk is paused at a breakpoint — or on an iteration cap it escalated
 to a person — its run is `running` with `awaited_state: "interrupted"`
 (`awaited_on: "question"`), and a frame without `awaited_state` follows when
-the pause ends, however it ends. `GET /v1/runs/{run_id}` reports the same
+the pause ends, however it ends. The question is already in the run's interrupts
+(`GET /v1/runs/{run_id}/interrupts`) when the frame arrives. `GET /v1/runs/{run_id}` reports the same
 `awaited_state` while the walk is paused, and the walk's transcript records the
 pause as an `Interruption` `ask` call and its result.
 
