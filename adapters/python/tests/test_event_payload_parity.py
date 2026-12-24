@@ -85,16 +85,18 @@ def test_the_interruption_payload_is_decoded():
     ev = pb.Event(type="interruption_pending", interruption=pb.InterruptionInfo(
         interrupt_id="intr_1", kind="question", question="Which?", options=["A", "B"],
         context="two left", priority="high", expires_at=at, allow_other=True,
-        recommended={"A": 1.0, "B": 0.7}))
+        recommended={"A": 1.0, "B": 0.7},
+        walk_pause='{"type":"breakpoint","state":"wave","pending":2}'))
     got = AgentEvent._from_proto(ev).interruption
     assert got is not None
     assert (got.interrupt_id, got.kind, got.question, got.options) == ("intr_1", "question", "Which?", ("A", "B"))
     assert (got.context, got.priority, got.expires_at, got.allow_other) == ("two left", "high", "2026-11-27T12:00:00Z", True)
     assert got.recommended == {"A": 1.0, "B": 0.7}
+    assert got.walk_pause == {"type": "breakpoint", "state": "wave", "pending": 2}
 
     free = AgentEvent._from_proto(pb.Event(type="interruption_pending", interruption=pb.InterruptionInfo(
         interrupt_id="intr_2", question="Why?"))).interruption
-    assert free is not None and free.options == () and free.allow_other is False and free.recommended == {} and free.expires_at == ""
+    assert free is not None and free.options == () and free.allow_other is False and free.recommended == {} and free.walk_pause is None and free.expires_at == ""
     assert AgentEvent._from_proto(pb.Event(type="text", text="x")).interruption is None
 
 

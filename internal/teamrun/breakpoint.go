@@ -65,8 +65,10 @@ type PromptPreview struct {
 // Breakpoint is what the walk hands the operator when it pauses.
 type Breakpoint struct {
 	State string
-	Phase BreakpointPhase
-	Wave  string
+	// StateVisit is the walk's ordinal of this visit (Task.StateVisit).
+	StateVisit int
+	Phase      BreakpointPhase
+	Wave       string
 	// WaveSize is the whole wave's width, which stays fixed while a staged
 	// release works through it — so "3 of 8" means the same thing at every
 	// pause.

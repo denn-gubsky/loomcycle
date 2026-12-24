@@ -276,10 +276,10 @@ func TestTeamDefRun_HTTPWalkPauseBelongsToTheCallerAndResolves(t *testing.T) {
 			}
 
 			evil := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "evil", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
-			if _, err := h.srv.ResolveInterrupt(evil, walkID, pending.InterruptID, "", "abort", "", ""); !errors.Is(err, connector.ErrInterruptNotFound) {
+			if _, err := h.srv.ResolveInterrupt(evil, walkID, pending.InterruptID, "", "abort", "", "", connector.InterruptAction{}); !errors.Is(err, connector.ErrInterruptNotFound) {
 				t.Errorf("another tenant resolving the pause: err = %v, want not found", err)
 			}
-			if _, err := h.srv.ResolveInterrupt(resolver(context.Background()), walkID, pending.InterruptID, "", "abort", "", ""); err != nil {
+			if _, err := h.srv.ResolveInterrupt(resolver(context.Background()), walkID, pending.InterruptID, "", "abort", "", "", connector.InterruptAction{}); err != nil {
 				t.Fatalf("resolve: %v", err)
 			}
 			waitRunEnded(t, h.st, walkID)

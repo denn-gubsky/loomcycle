@@ -8088,6 +8088,8 @@ type InterruptRow struct {
 	// option's text, above 0.0 up to 1.0; an option not in it is unmarked.
 	// Display only: nothing may read it as an answer or an approval.
 	Recommended map[string]float64 `json:"recommended,omitempty"`
+	// WalkPause is set on a question a team walk asks while it is paused.
+	WalkPause *WalkPause `json:"walk_pause,omitempty"`
 }
 
 // OptionList decodes a question's options. Nil, with no error, for a

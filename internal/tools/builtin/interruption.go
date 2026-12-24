@@ -281,6 +281,7 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 		Options:     optsJSON,
 		AllowOther:  allowOther,
 		Recommended: recommended,
+		WalkPause:   walkPauseFrom(ctx),
 		ContextData: in.Context,
 		Priority:    priority,
 		CreatedAt:   now,
@@ -304,6 +305,11 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 		return errResult(fmt.Sprintf("ask: storage error: %s", err)), nil
 	}
 
+	var announcedPause json.RawMessage
+	if row.WalkPause != nil {
+		announcedPause, _ = json.Marshal(row.WalkPause.WithoutPrompts())
+	}
+
 	// Emit the SSE event for the run's own stream — Web UI consumers
 	// already have an open connection and use this for real-time
 	// modal rendering without a follow-up GET.
@@ -316,6 +322,7 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 			Options:     optsJSON,
 			AllowOther:  allowOther,
 			Recommended: recommended,
+			WalkPause:   announcedPause,
 			Context:     in.Context,
 			Priority:    priority,
 			ExpiresAt:   rfc3339OrEmpty(expiresAt),
@@ -339,6 +346,9 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 		}
 		if len(recommended) > 0 {
 			pending["recommended"] = recommended
+		}
+		if announcedPause != nil {
+			pending["walk_pause"] = announcedPause
 		}
 		payload, _ := json.Marshal(pending)
 		_, _ = it.SystemPublisher.PublishNow(

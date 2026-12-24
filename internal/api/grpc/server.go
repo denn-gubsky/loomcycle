@@ -2496,6 +2496,7 @@ func interruptionToProto(in *providers.InterruptionEventInfo) *loomcyclepb.Inter
 		Priority:    in.Priority,
 		AllowOther:  in.AllowOther,
 		Recommended: in.Recommended,
+		WalkPause:   string(in.WalkPause),
 	}
 	if len(in.Options) > 0 {
 		var opts []string

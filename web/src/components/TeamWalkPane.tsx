@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   type Agent,
+  type InterruptAction,
   type InterruptRow,
   type RunBreakpoints,
   cancelRun,
@@ -32,7 +33,6 @@ import {
   httpStatusOf,
   isTerminal,
   parseBreakpointList,
-  parseBreakpointPause,
   parseReviewTTL,
   teamNameOf,
   visitGroups,
@@ -42,6 +42,8 @@ import {
 } from "../lib/walkView";
 import { useFormat } from "@loomcycle/i18n";
 import { useAgentsT, useCountdown, useDuration, walkMessages, type AgentsT } from "../i18n/agents";
+import { ConfirmButton } from "./ConfirmButton";
+import { WalkPauseAnswer } from "./WalkPauseAnswer";
 
 // TeamWalkPane is the runs page's detail pane for a team walk (a run filed
 // under agent_id "team:<name>"). It shows the walk's header, the team diagram
@@ -69,7 +71,7 @@ export type GraphState =
 
 export interface WalkActions {
   review: (memberRunId: string, decision: "approve" | "reject", feedback?: string) => Promise<void>;
-  resolvePause: (interruptId: string, answer: string) => Promise<void>;
+  resolvePause: (interruptId: string, answer: InterruptAction) => Promise<void>;
   saveBreakpoints: (breakpoints: string[], reviewTTLSeconds: number) => Promise<void>;
   cancelWalk: () => Promise<void>;
 }
@@ -571,87 +573,21 @@ function PausePanel({
   return (
     <section className="team-walk-section team-walk-pauses">
       <h3>{t("agents.walk.waitingOnYou")}</h3>
-      {interrupts.map((ir) => {
-        const pause = parseBreakpointPause(ir.question);
-        return (
-          <div key={ir.interrupt_id} className="team-walk-pause">
-            {pause ? (
-              <p>
-                {t.rich("agents.walk.pausedBefore", {
-                  state: <code>{pause.state}</code>,
-                  pending: pause.pending,
-                  size: pause.waveSize,
-                })}
-              </p>
-            ) : null}
-            <pre className="team-walk-question">{ir.question}</pre>
-            {pause ? (
-              <PauseControls interruptId={ir.interrupt_id} pending={pause.pending} onResolve={onResolve} />
-            ) : (
+      {interrupts.map((ir) => (
+        <div key={ir.interrupt_id} className="team-walk-pause">
+          {ir.walk_pause ? (
+            <WalkPauseAnswer pause={ir.walk_pause} onAnswer={(a) => onResolve(ir.interrupt_id, a)} />
+          ) : (
+            <>
+              <pre className="team-walk-question">{ir.question}</pre>
               <p className="team-walk-muted">
                 {t.rich("agents.walk.answerIn", { link: <Link to="/interrupts">{t("agents.walk.inbox")}</Link> })}
               </p>
-            )}
-          </div>
-        );
-      })}
+            </>
+          )}
+        </div>
+      ))}
     </section>
-  );
-}
-
-function PauseControls({
-  interruptId,
-  pending,
-  onResolve,
-}: {
-  interruptId: string;
-  pending: number;
-  onResolve: WalkActions["resolvePause"];
-}) {
-  const t = useAgentsT();
-  const [n, setN] = useState("1");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const answer = async (a: string) => {
-    setBusy(true);
-    setErr(null);
-    try {
-      await onResolve(interruptId, a);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const count = Number(n);
-  const countOk = Number.isInteger(count) && count >= 1;
-  return (
-    <div className="team-walk-buttons">
-      <button type="button" className="resume-btn" disabled={busy} onClick={() => void answer("continue")}>
-        {t("agents.walk.continue", { pending })}
-      </button>
-      <input
-        type="number"
-        min={1}
-        max={Math.max(1, pending)}
-        value={n}
-        onChange={(e) => setN(e.target.value)}
-        disabled={busy}
-        aria-label={t("agents.walk.releaseAria")}
-        className="team-walk-n"
-      />
-      <button type="button" disabled={busy || !countOk} onClick={() => void answer(`release:${count}`)}>
-        {t("agents.walk.release", { n: countOk ? count : "n" })}
-      </button>
-      <ConfirmButton
-        label={t("agents.walk.abort")}
-        confirmLabel={t("agents.walk.confirmAbort")}
-        keepLabel={t("agents.walk.keepPaused")}
-        onConfirm={() => answer("abort")}
-        disabled={busy}
-      />
-      {err && <div className="err">{err}</div>}
-    </div>
   );
 }
 
@@ -735,59 +671,3 @@ function BreakpointsEditor({
     </section>
   );
 }
-
-// ConfirmButton is the two-step confirm the run detail panes use (see
-// DraftPanel's discard): the first click asks, the second acts.
-function ConfirmButton({
-  label,
-  confirmLabel,
-  keepLabel,
-  onConfirm,
-  disabled,
-}: {
-  label: string;
-  confirmLabel: string;
-  keepLabel: string;
-  onConfirm: () => Promise<void>;
-  disabled?: boolean;
-}) {
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  if (!asking) {
-    return (
-      <button type="button" className="cancel-btn" disabled={disabled} onClick={() => setAsking(true)}>
-        {label}
-      </button>
-    );
-  }
-  return (
-    <span className="team-walk-confirm">
-      <button
-        type="button"
-        className="cancel-btn"
-        disabled={busy || disabled}
-        onClick={async () => {
-          setBusy(true);
-          setErr(null);
-          try {
-            await onConfirm();
-            setAsking(false);
-          } catch (e) {
-            setErr(e instanceof Error ? e.message : String(e));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {busy ? "…" : confirmLabel}
-      </button>
-      <button type="button" disabled={busy} onClick={() => setAsking(false)}>
-        {keepLabel}
-      </button>
-      {err && <span className="err">{err}</span>}
-    </span>
-  );
-}
-
-

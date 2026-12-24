@@ -98,18 +98,18 @@ The Web UI inbox subscribes to `_system/interrupts/pending` via the existing Cha
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /v1/runs/{run_id}/interrupts/{interrupt_id}/resolve` | Submit an answer. Validates options (422: with options, the answer must be one of them unless the ask set `allow_other`, when any non-empty answer of at most 4000 characters is accepted), expiry (410), already-terminal (409). The same check runs on gRPC (`InvalidArgument`), MCP `interruption_resolve` and an A2A resume. |
+| `POST /v1/runs/{run_id}/interrupts/{interrupt_id}/resolve` | Submit an answer. Validates options (422: with options, the answer must be one of them unless the ask set `allow_other`, when any non-empty answer of at most 4000 characters is accepted), expiry (410), already-terminal (409). The same check runs on gRPC (`InvalidArgument`), MCP `interruption_resolve` and an A2A resume. A team walk's pause (`walk_pause` on the interrupt) also takes a typed `action` with `count` or `state` in place of `answer`; see [Teams](../configuration/teams.md#answering-a-pause-from-a-program). |
 | `GET /v1/runs/{run_id}/interrupts?status=<pending\|resolved\|...>` | List per-run interrupts (audit trail). |
 | `GET /v1/users/{user_id}/interrupts?status=pending` | User-scoped inbox (drives the Web UI). |
 | `mcp__loomcycle__interruption_resolve` | 21st LoomCycle MCP meta-tool. Lets an external orchestrator (Claude Code) act as the answerer for any pending interrupt. |
 
 ## Storage
 
-New `interrupts` table (migration 0011). Columns: `interrupt_id`, `run_id`, `kind` (closed enum), `status` (`pending`/`resolved`/`declined`/`timed_out`/`cancelled`), `question`, `options` (JSON array), `allow_other` (migration 0146: an answer outside the options is accepted too), `recommended` (migration 0181: JSON object, option text to level; NULL = none), `context_data`, `priority`, `answer`, `answer_meta` (JSON; future-kind discriminated), timestamps, `resolved_by`, and denormalised `user_id` / `agent_id` / `agent_name` for the listing queries.
+New `interrupts` table (migration 0011). Columns: `interrupt_id`, `run_id`, `kind` (closed enum), `status` (`pending`/`resolved`/`declined`/`timed_out`/`cancelled`), `question`, `options` (JSON array), `allow_other` (migration 0146: an answer outside the options is accepted too), `recommended` (migration 0181: JSON object, option text to level; NULL = none), `walk_pause` (migration 0187: JSON object, what a paused team walk is waiting on; NULL on every other question), `context_data`, `priority`, `answer`, `answer_meta` (JSON; future-kind discriminated), timestamps, `resolved_by`, and denormalised `user_id` / `agent_id` / `agent_name` for the listing queries.
 
 ## SSE event
 
-`EventInterruptionPending` (type `interruption_pending`) on the run's SSE stream with `interruption: {interrupt_id, kind, question, options, allow_other, recommended, context, priority, expires_at}` (`recommended` only when the ask gave levels). Web UI consumers use this for real-time modal rendering without a follow-up fetch; with `allow_other` they offer an "Other answer" box beside the options. gRPC clients get the same payload as `Event.interruption` (`InterruptionInfo`, field 27).
+`EventInterruptionPending` (type `interruption_pending`) on the run's SSE stream with `interruption: {interrupt_id, kind, question, options, allow_other, recommended, context, priority, expires_at}` (`recommended` only when the ask gave levels; `walk_pause`, without its prompts, only when a paused team walk asks). Web UI consumers use this for real-time modal rendering without a follow-up fetch; with `allow_other` they offer an "Other answer" box beside the options. gRPC clients get the same payload as `Event.interruption` (`InterruptionInfo`, field 27).
 
 ## Architecture references
 

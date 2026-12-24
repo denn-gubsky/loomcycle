@@ -3957,6 +3957,9 @@ class LoomcycleClient:
         answer: str = "",
         resolved_by: str = "",
         disposition: str = "",
+        action: str = "",
+        count: int = 0,
+        state: str = "",
     ) -> Mapping[str, Any]:
         """Resolve a pending interruption (RFC BH; mirror of
         ``POST /v1/runs/{run_id}/interrupts/{interrupt_id}/resolve``). With
@@ -3965,6 +3968,11 @@ class LoomcycleClient:
         carries no answer and skips option validation so the waiting Question
         tool proceeds. ``resolved_by`` defaults server-side to "api" over gRPC.
         Returns ``{interrupt_id, status}`` (status "resolved" | "declined").
+
+        A team walk's pause (an interrupt with ``walk_pause``) takes a typed
+        answer in place of ``answer``: ``action`` is "continue", "release" with
+        ``count``, "reroute" with ``state``, or "abort". One that is incomplete
+        or not offered is refused and the walk stays paused.
 
         A bad kind / disposition / answer maps to :class:`LoomcycleError`
         (INVALID_ARGUMENT); an unknown / cross-tenant interrupt to
@@ -3976,6 +3984,9 @@ class LoomcycleClient:
             answer=answer,
             resolved_by=resolved_by,
             disposition=disposition,
+            action=action,
+            count=count,
+            state=state,
         )
         try:
             resp = await self._stub.ResolveInterrupt(req, metadata=self._auth_metadata())

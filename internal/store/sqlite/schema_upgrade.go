@@ -501,6 +501,9 @@ func columnsSection3() schemaPlan {
 		`ALTER TABLE file_provenance ADD COLUMN generated TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE file_provenance ADD COLUMN generated_input TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE file_provenance ADD COLUMN generated_by TEXT NOT NULL DEFAULT ''`,
+		// What a team walk's pause is about, as data; NULL for every row before
+		// and for a question no walk asked. Mirrors postgres 0187.
+		`ALTER TABLE interrupts ADD COLUMN walk_pause TEXT`,
 	}}
 }
 

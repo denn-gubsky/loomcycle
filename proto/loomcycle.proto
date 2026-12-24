@@ -2123,6 +2123,12 @@ message ResolveInterruptRequest {
   string answer = 4;       // for the answer disposition
   string resolved_by = 5;  // audit attribution; server stamps "api" when empty
   string disposition = 6;  // "" | "answer" | "declined"
+  // A typed answer to a team walk's pause (the interrupt's walk_pause), in
+  // place of answer. One that is incomplete or not offered is refused
+  // (INVALID_ARGUMENT) and the walk stays paused.
+  string action = 7;       // continue | release | reroute | abort
+  int32 count = 8;         // release: how many pending runs, from 1
+  string state = 9;        // reroute: the state to go to
 }
 
 // ResolveInterruptResponse mirrors the HTTP resolve reply.
@@ -2426,6 +2432,10 @@ message InterruptionInfo {
   google.protobuf.Timestamp expires_at = 7; // unset = no timeout
   bool allow_other = 8;                     // with options: an answer of the person's own is accepted too
   map<string, double> recommended = 9;      // by option text, above 0.0 up to 1.0: how much the agent recommends it; display only
+  // walk_pause is set when a team walk asks because it is paused: a JSON object
+  // saying what it is paused on, without the pending prompts (they are on the
+  // interrupt). Empty on every other question.
+  string walk_pause = 10;
 }
 
 // OverrideInfo is the type=override payload (RFC DC). Mirrors

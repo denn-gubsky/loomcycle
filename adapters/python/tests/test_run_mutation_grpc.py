@@ -193,6 +193,17 @@ async def test_resolve_interrupt_answer_decodes_result():
 
 
 @pytest.mark.asyncio
+async def test_resolve_interrupt_sends_a_typed_answer():
+    client = _make_client()
+    fake, captured = _async_returning(pb.ResolveInterruptResponse(interrupt_id="i1", status="resolved"))
+    client._stub.ResolveInterrupt = fake  # type: ignore[attr-defined]
+
+    await client.resolve_interrupt("r1", "i1", action="release", count=2)
+    req = captured["req"]
+    assert (req.answer, req.action, req.count, req.state) == ("", "release", 2, "")
+
+
+@pytest.mark.asyncio
 async def test_cancel_interrupt_sends_declined_without_answer():
     client = _make_client()
     resp = pb.ResolveInterruptResponse(interrupt_id="i1", status="declined")

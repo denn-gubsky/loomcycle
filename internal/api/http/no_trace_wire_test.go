@@ -168,7 +168,7 @@ func TestNoTraceWire_ATokenMakesEveryRunItStartsNoTrace(t *testing.T) {
 	}
 	// Nor an answer to a question, nor feedback on a held answer: both are
 	// stored beside what they respond to.
-	if _, err := s.ResolveInterrupt(quiet, run.ID, "i_any", "", "an answer "+canary, "api", ""); !errors.Is(err, runner.ErrRetentionUnsupported) {
+	if _, err := s.ResolveInterrupt(quiet, run.ID, "i_any", "", "an answer "+canary, "api", "", connector.InterruptAction{}); !errors.Is(err, runner.ErrRetentionUnsupported) {
 		t.Errorf("an interrupt answer from a no-trace token: err = %v, want ErrRetentionUnsupported", err)
 	}
 	if _, err := s.ReviewRun(quiet, run.ID, "revise", "feedback "+canary, 0, "api"); !errors.Is(err, runner.ErrRetentionUnsupported) {

@@ -69,8 +69,17 @@ const pause: InterruptRow = {
   status: "pending",
   priority: "normal",
   created_at: "2026-10-01T10:00:00Z",
-  question:
-    'Team "triage": state "publish" paused BEFORE dispatching wave wv_1 (3 runs in the wave, 3 pending).\n[0] writer ← x\nReply `continue` …',
+  question: 'Team "triage": state "publish" paused BEFORE dispatching wave wv_1.',
+  walk_pause: {
+    type: "breakpoint",
+    team: "triage",
+    state: "publish",
+    wave_id: "wv_1",
+    wave_size: 3,
+    pending: 3,
+    prompts: [{ index: 0, agent: "writer", message: "<b>x</b>", truncated: true }],
+    answers: ["continue", "release", "abort"],
+  },
 };
 
 describe("TeamWalkView", () => {
@@ -156,6 +165,29 @@ describe("TeamWalkView", () => {
     expect(html).toContain("Continue (dispatch 3)");
     expect(html).toContain("Release 1");
     expect(html).toContain("Abort walk");
+    // A prompt is untrusted: it is drawn as text, and said to be cut.
+    expect(html).toContain("&lt;b&gt;x&lt;/b&gt;");
+    expect(html).toContain("shortened");
+  });
+
+  it("offers continue, reroute and abort for an iteration cap", () => {
+    const cap: InterruptRow = {
+      ...pause,
+      walk_pause: {
+        type: "iteration_cap",
+        team: "triage",
+        state: "review",
+        count: 3,
+        max_iterations: 3,
+        reroute_to: ["draft", "publish"],
+        answers: ["continue", "reroute", "abort"],
+      },
+    };
+    const html = render({ interrupts: [cap] });
+    expect(html).toContain("State <code>review</code> reached its iteration limit: entered 3 times, limit 3.");
+    expect(html).toContain('<option value="publish">publish</option>');
+    expect(html).toContain("Reroute");
+    expect(html).not.toContain("Release");
   });
 
   it("shows the breakpoints editor seeded from the walk's armed set", () => {

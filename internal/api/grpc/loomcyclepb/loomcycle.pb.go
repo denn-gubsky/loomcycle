@@ -5633,13 +5633,19 @@ func (x *ReviewRunResponse) GetDelivered() bool {
 // disposition selects the terminal path: "" / "answer" carry an answer;
 // "declined" carries none and skips option validation.
 type ResolveInterruptRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	InterruptId   string                 `protobuf:"bytes,2,opt,name=interrupt_id,json=interruptId,proto3" json:"interrupt_id,omitempty"`
-	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`                               // "question" (default when empty)
-	Answer        string                 `protobuf:"bytes,4,opt,name=answer,proto3" json:"answer,omitempty"`                           // for the answer disposition
-	ResolvedBy    string                 `protobuf:"bytes,5,opt,name=resolved_by,json=resolvedBy,proto3" json:"resolved_by,omitempty"` // audit attribution; server stamps "api" when empty
-	Disposition   string                 `protobuf:"bytes,6,opt,name=disposition,proto3" json:"disposition,omitempty"`                 // "" | "answer" | "declined"
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	RunId       string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	InterruptId string                 `protobuf:"bytes,2,opt,name=interrupt_id,json=interruptId,proto3" json:"interrupt_id,omitempty"`
+	Kind        string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`                               // "question" (default when empty)
+	Answer      string                 `protobuf:"bytes,4,opt,name=answer,proto3" json:"answer,omitempty"`                           // for the answer disposition
+	ResolvedBy  string                 `protobuf:"bytes,5,opt,name=resolved_by,json=resolvedBy,proto3" json:"resolved_by,omitempty"` // audit attribution; server stamps "api" when empty
+	Disposition string                 `protobuf:"bytes,6,opt,name=disposition,proto3" json:"disposition,omitempty"`                 // "" | "answer" | "declined"
+	// A typed answer to a team walk's pause (the interrupt's walk_pause), in
+	// place of answer. One that is incomplete or not offered is refused
+	// (INVALID_ARGUMENT) and the walk stays paused.
+	Action        string `protobuf:"bytes,7,opt,name=action,proto3" json:"action,omitempty"` // continue | release | reroute | abort
+	Count         int32  `protobuf:"varint,8,opt,name=count,proto3" json:"count,omitempty"`  // release: how many pending runs, from 1
+	State         string `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`   // reroute: the state to go to
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5712,6 +5718,27 @@ func (x *ResolveInterruptRequest) GetResolvedBy() string {
 func (x *ResolveInterruptRequest) GetDisposition() string {
 	if x != nil {
 		return x.Disposition
+	}
+	return ""
+}
+
+func (x *ResolveInterruptRequest) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *ResolveInterruptRequest) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *ResolveInterruptRequest) GetState() string {
+	if x != nil {
+		return x.State
 	}
 	return ""
 }
@@ -6920,16 +6947,20 @@ func (x *ChannelEventInfo) GetActingFor() string {
 // InterruptionInfo is the type=interruption_pending payload. Mirrors
 // providers.InterruptionEventInfo.
 type InterruptionInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InterruptId   string                 `protobuf:"bytes,1,opt,name=interrupt_id,json=interruptId,proto3" json:"interrupt_id,omitempty"`
-	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"` // question
-	Question      string                 `protobuf:"bytes,3,opt,name=question,proto3" json:"question,omitempty"`
-	Options       []string               `protobuf:"bytes,4,rep,name=options,proto3" json:"options,omitempty"` // empty = a free-text answer
-	Context       string                 `protobuf:"bytes,5,opt,name=context,proto3" json:"context,omitempty"`
-	Priority      string                 `protobuf:"bytes,6,opt,name=priority,proto3" json:"priority,omitempty"`                                                                                   // low | normal | high
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`                                                                // unset = no timeout
-	AllowOther    bool                   `protobuf:"varint,8,opt,name=allow_other,json=allowOther,proto3" json:"allow_other,omitempty"`                                                            // with options: an answer of the person's own is accepted too
-	Recommended   map[string]float64     `protobuf:"bytes,9,rep,name=recommended,proto3" json:"recommended,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"` // by option text, above 0.0 up to 1.0: how much the agent recommends it; display only
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	InterruptId string                 `protobuf:"bytes,1,opt,name=interrupt_id,json=interruptId,proto3" json:"interrupt_id,omitempty"`
+	Kind        string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"` // question
+	Question    string                 `protobuf:"bytes,3,opt,name=question,proto3" json:"question,omitempty"`
+	Options     []string               `protobuf:"bytes,4,rep,name=options,proto3" json:"options,omitempty"` // empty = a free-text answer
+	Context     string                 `protobuf:"bytes,5,opt,name=context,proto3" json:"context,omitempty"`
+	Priority    string                 `protobuf:"bytes,6,opt,name=priority,proto3" json:"priority,omitempty"`                                                                                   // low | normal | high
+	ExpiresAt   *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`                                                                // unset = no timeout
+	AllowOther  bool                   `protobuf:"varint,8,opt,name=allow_other,json=allowOther,proto3" json:"allow_other,omitempty"`                                                            // with options: an answer of the person's own is accepted too
+	Recommended map[string]float64     `protobuf:"bytes,9,rep,name=recommended,proto3" json:"recommended,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"` // by option text, above 0.0 up to 1.0: how much the agent recommends it; display only
+	// walk_pause is set when a team walk asks because it is paused: a JSON object
+	// saying what it is paused on, without the pending prompts (they are on the
+	// interrupt). Empty on every other question.
+	WalkPause     string `protobuf:"bytes,10,opt,name=walk_pause,json=walkPause,proto3" json:"walk_pause,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7025,6 +7056,13 @@ func (x *InterruptionInfo) GetRecommended() map[string]float64 {
 		return x.Recommended
 	}
 	return nil
+}
+
+func (x *InterruptionInfo) GetWalkPause() string {
+	if x != nil {
+		return x.WalkPause
+	}
+	return ""
 }
 
 // OverrideInfo is the type=override payload (RFC DC). Mirrors
@@ -23970,7 +24008,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x11ReviewRunResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1a\n" +
 	"\bdecision\x18\x02 \x01(\tR\bdecision\x12\x1c\n" +
-	"\tdelivered\x18\x03 \x01(\bR\tdelivered\"\xc2\x01\n" +
+	"\tdelivered\x18\x03 \x01(\bR\tdelivered\"\x86\x02\n" +
 	"\x17ResolveInterruptRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12!\n" +
 	"\finterrupt_id\x18\x02 \x01(\tR\vinterruptId\x12\x12\n" +
@@ -23978,7 +24016,10 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x06answer\x18\x04 \x01(\tR\x06answer\x12\x1f\n" +
 	"\vresolved_by\x18\x05 \x01(\tR\n" +
 	"resolvedBy\x12 \n" +
-	"\vdisposition\x18\x06 \x01(\tR\vdisposition\"U\n" +
+	"\vdisposition\x18\x06 \x01(\tR\vdisposition\x12\x16\n" +
+	"\x06action\x18\a \x01(\tR\x06action\x12\x14\n" +
+	"\x05count\x18\b \x01(\x05R\x05count\x12\x14\n" +
+	"\x05state\x18\t \x01(\tR\x05state\"U\n" +
 	"\x18ResolveInterruptResponse\x12!\n" +
 	"\finterrupt_id\x18\x01 \x01(\tR\vinterruptId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\"D\n" +
@@ -24084,7 +24125,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\apayload\x18\r \x01(\tR\apayload\x12%\n" +
 	"\x0epublisher_role\x18\x0e \x01(\tR\rpublisherRole\x12\x1d\n" +
 	"\n" +
-	"acting_for\x18\x0f \x01(\tR\tactingFor\"\xa4\x03\n" +
+	"acting_for\x18\x0f \x01(\tR\tactingFor\"\xc3\x03\n" +
 	"\x10InterruptionInfo\x12!\n" +
 	"\finterrupt_id\x18\x01 \x01(\tR\vinterruptId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
@@ -24096,7 +24137,10 @@ const file_loomcycle_proto_rawDesc = "" +
 	"expires_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1f\n" +
 	"\vallow_other\x18\b \x01(\bR\n" +
 	"allowOther\x12Q\n" +
-	"\vrecommended\x18\t \x03(\v2/.loomcycle.v1.InterruptionInfo.RecommendedEntryR\vrecommended\x1a>\n" +
+	"\vrecommended\x18\t \x03(\v2/.loomcycle.v1.InterruptionInfo.RecommendedEntryR\vrecommended\x12\x1d\n" +
+	"\n" +
+	"walk_pause\x18\n" +
+	" \x01(\tR\twalkPause\x1a>\n" +
 	"\x10RecommendedEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x01R\x05value:\x028\x01\"x\n" +

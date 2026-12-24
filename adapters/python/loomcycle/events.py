@@ -8,8 +8,10 @@ their handlers). Mirror the fields here as a frozen dataclass.
 """
 
 from __future__ import annotations
+
+import json
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Any, Optional
 
 
 @dataclass(frozen=True)
@@ -332,6 +334,9 @@ class InterruptionInfo:
     # How much the agent recommends an option, by the option's text, above 0.0
     # up to 1.0 (RFC IQ); an option not in it is unmarked. Display only.
     recommended: dict[str, float] = field(default_factory=dict)
+    # Set when a team walk asks because it is paused: what it is paused on,
+    # without the pending prompts (they are on the interrupt). None otherwise.
+    walk_pause: Optional[dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -803,6 +808,7 @@ class AgentEvent:
                 expires_at=q.expires_at.ToJsonString() if q.HasField("expires_at") else "",
                 allow_other=q.allow_other,
                 recommended=dict(q.recommended),
+                walk_pause=json.loads(q.walk_pause) if q.walk_pause else None,
             )
         ch: Optional[ChannelEventInfo] = None
         if ev.HasField("channel"):

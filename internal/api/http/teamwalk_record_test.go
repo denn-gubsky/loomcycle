@@ -167,7 +167,7 @@ func TestTeamWalkRecord_ADetachedWalkIsReadableWhileItRunsAndRetuneLeavesItIntac
 		`{"op":"run","name":"loop","input":"go","interrupt_on_cap":true,"mode":"detach","review_ttl_seconds":30}`)
 	pending := waitPendingInterrupt(t, h.st, walkID)
 	defer func() {
-		_, _ = h.srv.ResolveInterrupt(alicePrincipal(context.Background()), walkID, pending.InterruptID, "", "abort", "", "")
+		_, _ = h.srv.ResolveInterrupt(alicePrincipal(context.Background()), walkID, pending.InterruptID, "", "abort", "", "", connector.InterruptAction{})
 		waitRunEnded(t, h.st, walkID)
 	}()
 
