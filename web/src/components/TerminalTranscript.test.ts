@@ -84,6 +84,22 @@ describe("team_decision rows", () => {
   });
 });
 
+describe("team_progress rows", () => {
+  const line = (team_progress: object) =>
+    formatLine({ seq: 4, run_id: "walk-1", ts_ns: 0, type: "team_progress", event: { type: "team_progress", team_progress } as never });
+
+  it("says which round a state is at and how much of each limit is used", () => {
+    expect(line({
+      state: "develop", visit: 3, iteration: 2, iteration_limit: 5,
+      takes: [{ from: "review", on: "pushback:rework", to: "develop", taken: 1, max_takes: 3 }],
+    }).payload).toBe("develop: round 2 of 5 · review → develop (pushback:rework) 1/3");
+  });
+
+  it("says when a used-up limit sent the walk to its end", () => {
+    expect(line({ state: "done", limit: "transition" }).payload).toBe("reached done · sent here by a used-up limit");
+  });
+});
+
 describe("admission rows", () => {
   const adm = (type: string, admission: { reason?: string; position?: number; wait_ms?: number }) =>
     formatLine({ seq: 1, run_id: "run-1", ts_ns: 0, type, event: { type, admission } });

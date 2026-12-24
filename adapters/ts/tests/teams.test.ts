@@ -227,6 +227,15 @@ describe("runTeam", () => {
     expect("idempotencyKey" in body).toBe(false);
   });
 
+  it("sends one walk's loop limits as given", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ name: "triage", def_id: "team_1", status: "completed", steps: [] }),
+    ]);
+    const limits = { max_iterations: 5, transitions: [{ from: "review", on: "pushback:rework", max_takes: 1 }] };
+    await client.runTeam({ name: "triage", limits });
+    expect(JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string).limits).toEqual(limits);
+  });
+
   it("sends interruptOnCap as interrupt_on_cap, and omits it when unset", async () => {
     const { client, fetchMock } = makeClient([
       jsonResponse({ name: "triage", def_id: "team_1", status: "completed", steps: [] }),

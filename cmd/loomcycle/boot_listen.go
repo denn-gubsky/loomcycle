@@ -87,6 +87,8 @@ func (b *boot) startListeners() {
 			RunLive: srv.RunLive,
 			// What a held run waits on, read out of its transcript.
 			HeldReview: srv.HeldReview,
+			// Where a team walk is, read out of its transcript.
+			TeamProgress: srv.TeamProgress,
 			// RFC EI P3: where a queued run waits, from this replica's queue.
 			QueuePosition: srv.QueuePosition,
 		})

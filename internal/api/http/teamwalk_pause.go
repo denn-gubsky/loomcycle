@@ -108,6 +108,38 @@ func (s *Server) recordWalkEvent(ctx context.Context, runID string, ev providers
 	}
 }
 
+// recordWalkProgress puts the walk's position and loop counts on its
+// transcript, where a client holding only the walk's run id reads them. Wired
+// into the TeamDef tool by SetTeamDefTool.
+func (s *Server) recordWalkProgress(ctx context.Context, walkRunID string, p teamrun.Progress) {
+	if s.store == nil || walkRunID == "" {
+		return
+	}
+	info := &providers.TeamProgressInfo{State: p.State, Visit: p.Visit, Iteration: p.Iteration, IterationLimit: p.IterationLimit, Limit: p.Limit}
+	for _, t := range p.Takes {
+		info.Takes = append(info.Takes, providers.TeamTakes{From: t.From, On: t.On, To: t.To, Taken: t.Taken, MaxTakes: t.MaxTakes})
+	}
+	s.recordWalkEvent(context.WithoutCancel(ctx), walkRunID, providers.Event{Type: providers.EventTeamProgress, TeamProgress: info})
+}
+
+// TeamProgress is where a team walk is and how much of its loop limits it has
+// used: the last its run recorded, so it reads the same on every replica and
+// after the walk has ended. Nil for any other run. The gRPC run read shares it.
+func (s *Server) TeamProgress(ctx context.Context, run store.Run) *providers.TeamProgressInfo {
+	if s.store == nil || !strings.HasPrefix(run.AgentID, teamWalkAgentPrefix) {
+		return nil
+	}
+	ev, err := s.store.GetLastEventOfTypes(ctx, run.ID, []string{string(providers.EventTeamProgress)})
+	if err != nil {
+		return nil
+	}
+	var p providers.Event
+	if json.Unmarshal(ev.Payload, &p) != nil {
+		return nil
+	}
+	return p.TeamProgress
+}
+
 // recordWalkDecision puts one visit to a decision state on the walk's
 // transcript. Wired into the TeamDef tool by SetTeamDefTool.
 //

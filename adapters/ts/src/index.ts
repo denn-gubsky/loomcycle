@@ -870,6 +870,9 @@ export type {
   CallRef,
   HookDecisionInfo,
   TeamDecisionInfo,
+  TeamProgressInfo,
+  TeamRunLimits,
+  TeamTakes,
   // The remaining AgentEvent payloads — each types the field one event kind
   // carries (`ev.fallback`, `ev.context_state`, …), so a consumer that
   // narrows on `type` can name what it holds.

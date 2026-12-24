@@ -403,6 +403,18 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
         full: JSON.stringify(td.answer, null, 2),
       };
     }
+    case "team_progress": {
+      const p = ev.team_progress;
+      if (!p) return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
+      const where = p.iteration
+        ? t("runs.terminal.teamRound", { state: p.state, n: p.iteration, max: p.iteration_limit ?? 0 })
+        : t("runs.terminal.teamEnd", { state: p.state });
+      const takes = (p.takes ?? []).map((x) => `${x.from} → ${x.to} (${x.on}) ${x.taken}/${x.max_takes}`);
+      return {
+        key, ts, kind, cls: "tl-meta",
+        payload: [where, ...(p.limit ? [t("runs.terminal.teamLimited")] : []), ...takes].join(" · "),
+      };
+    }
     case "started":
       return { key, ts, kind, cls: "tl-meta", payload: "" };
     case "session":

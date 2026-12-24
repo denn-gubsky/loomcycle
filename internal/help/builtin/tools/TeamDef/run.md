@@ -48,6 +48,10 @@ It has three modes:
   `max_takes`, and declares no `on_exhausted`, ask a person whether to continue,
   reroute or abort, instead of stopping. `continue` gives a transition one more
   take.
+- `limits` — loop limits for this walk in place of the definition's, higher or
+  lower, each 1 to 1000: `{"max_iterations": 5, "states": {"develop": 4},
+  "transitions": [{"from": "review", "on": "pushback:rework", "max_takes": 1}]}`.
+  A state or transition the team does not have is refused.
 - `breakpoints` — starter states to pause at before they dispatch; each pause
   asks a person to release or abort. Turning the breakpoint off while the walk
   waits at it releases the walk.

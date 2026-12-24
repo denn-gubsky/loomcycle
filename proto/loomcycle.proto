@@ -2337,6 +2337,11 @@ message Event {
   // events has none; StreamRun re-sends the current one. Never sent by the
   // run on its own. SERVER-generated. Nil on every other event type.
   PromptSuggestion prompt_suggestion = 31;
+
+  // team_progress carries the payload on type=team_progress frames, on a team
+  // walk's own run: the state it enters and its loop counts. Nil on every other
+  // event type.
+  TeamProgress team_progress = 32;
 }
 
 // AppCallInfo is the payload on type=app_call frames. Mirrors
@@ -2479,6 +2484,26 @@ message ChildrenNote {
   string text = 1;                    // the note, as the model reads it
   repeated string child_run_ids = 2;  // the background children it reports
   bool wake = 3;                      // the note ended a park for the operator (RFC IA wake_on_child_end)
+}
+
+// TeamProgress is the type=team_progress payload. Mirrors
+// providers.TeamProgressInfo.
+message TeamProgress {
+  string state = 1;            // the state the walk entered
+  int32 visit = 2;             // the walk's ordinal of state visits; 0 at an end state
+  int32 iteration = 3;         // which entry of the state this is; 0 at an end state
+  int32 iteration_limit = 4;   // how many the walk may make
+  string limit = 5;            // "state" | "transition" when a used-up limit sent the walk here
+  repeated TeamTakes takes = 6;  // the team's limited transitions
+}
+
+// TeamTakes is how much of one transition's max_takes a walk has used.
+message TeamTakes {
+  string from = 1;
+  string on = 2;  // the transition's label
+  string to = 3;
+  int32 taken = 4;
+  int32 max_takes = 5;
 }
 
 // TeamDecision is the type=team_decision payload. Mirrors
@@ -2876,6 +2901,10 @@ message Agent {
   // held_review is the answer a run held for review waits for a verdict on.
   // GetAgent and GetRun only, and unset unless the run is held.
   HeldReview held_review = 28;
+
+  // team_progress is, on a team walk's run, the last state it entered and how
+  // much of its loop limits it has used. GetAgent and GetRun only.
+  TeamProgress team_progress = 29;
 }
 
 // HeldReview is an answer held for an operator's verdict. It is not the run's

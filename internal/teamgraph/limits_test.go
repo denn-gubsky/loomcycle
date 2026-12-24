@@ -87,3 +87,43 @@ func TestSign_LimitsAreContentAndTheirAbsenceChangesNothing(t *testing.T) {
 		t.Error("a limit did not change the hash")
 	}
 }
+
+func TestWithLimits_ReplacesNumbersAndLeavesTheDefinitionAlone(t *testing.T) {
+	d := limited(t, `,"max_iterations":4`, "", `,"max_takes":3,"on_exhausted":"ask"`)
+	l, err := ParseLimits([]byte(`{"max_iterations":7,"states":{"develop":9},"transitions":[{"from":"review","on":"pushback:rework","max_takes":1}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := WithLimits(d, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MaxIterations != 7 || got.States[0].MaxIterations != 9 || got.Transitions[1].MaxTakes != 1 || got.Transitions[1].OnExhausted != "ask" {
+		t.Errorf("limits not applied: %+v", got)
+	}
+	if d.MaxIterations != 0 || d.States[0].MaxIterations != 4 || d.Transitions[1].MaxTakes != 3 {
+		t.Errorf("the definition itself changed: %+v", d)
+	}
+}
+
+func TestWithLimits_RefusesWhatTheTeamDoesNotHave(t *testing.T) {
+	d := limited(t, "", "", `,"max_takes":3,"on_exhausted":"ask"`)
+	for raw, want := range map[string]string{
+		`{"max_iteration":3}`:      "unknown field",
+		`{"max_iterations":1001}`:  "outside 1 to 1000",
+		`{"states":{"ghost":3}}`:   `no state "ghost"`,
+		`{"states":{"develop":0}}`: "outside 1 to 1000",
+		`{"states":{"done":3}}`:    "is terminal",
+		`{"transitions":[{"from":"review","on":"pushback:x","max_takes":1}]}`:         "the team has no transition",
+		`{"transitions":[{"from":"review","on":"pushback:rework"}]}`:                  "outside 1 to 1000",
+		`{"transitions":[{"from":"a","on":"b","max_takes":1,"on_exhausted":"done"}]}`: "unknown field",
+	} {
+		l, err := ParseLimits([]byte(raw))
+		if err == nil {
+			_, err = WithLimits(d, l)
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want …%s…", raw, err, want)
+		}
+	}
+}

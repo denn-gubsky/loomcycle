@@ -124,6 +124,48 @@ class ChildrenNote:
 
 
 @dataclass(frozen=True)
+class TeamTakes:
+    """How much of one transition's ``max_takes`` a team walk has used."""
+
+    from_: str
+    on: str
+    to: str
+    taken: int = 0
+    max_takes: int = 0
+
+
+@dataclass(frozen=True)
+class TeamProgress:
+    """Structured payload on ``team_progress`` events, on a team walk's own
+    run: the state it entered, which entry of it this is (``iteration`` of
+    ``iteration_limit``) and the team's limited transitions. ``limit`` is
+    ``"state"`` or ``"transition"`` when a used-up limit sent the walk there.
+    ``visit`` and the counts are 0 at an end state. Mirrors
+    ``providers.TeamProgressInfo``."""
+
+    state: str
+    visit: int = 0
+    iteration: int = 0
+    iteration_limit: int = 0
+    limit: str = ""
+    takes: tuple = ()  # tuple of TeamTakes
+
+
+def _team_progress(p) -> "TeamProgress":
+    return TeamProgress(
+        state=p.state,
+        visit=p.visit,
+        iteration=p.iteration,
+        iteration_limit=p.iteration_limit,
+        limit=p.limit,
+        takes=tuple(
+            TeamTakes(from_=getattr(t, "from"), on=t.on, to=t.to, taken=t.taken, max_takes=t.max_takes)
+            for t in p.takes
+        ),
+    )
+
+
+@dataclass(frozen=True)
 class TeamDecision:
     """Structured payload on ``team_decision`` events: one visit of a team
     walk to a decision state, recorded on the walk's own run. ``visit`` is the
@@ -589,6 +631,7 @@ class AgentEvent:
     subagent_hold: Optional[SubagentHold] = None
     hook_decision: Optional[HookDecision] = None
     team_decision: Optional[TeamDecision] = None
+    team_progress: Optional[TeamProgress] = None
     user_input: Optional[UserInput] = None
     limit: Optional[LimitInfo] = None
     file: Optional[FileCapturedInfo] = None
@@ -893,6 +936,7 @@ class AgentEvent:
             subagent_hold=sh,
             hook_decision=hd,
             team_decision=td,
+            team_progress=_team_progress(ev.team_progress) if ev.HasField("team_progress") else None,
             user_input=ui,
             limit=li,
             file=fc,
