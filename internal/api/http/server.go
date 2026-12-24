@@ -7289,7 +7289,10 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 	prep.Opts.OnReviewHold = teamrun.HoldObserver(ctx)
 	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
-	out := teamrun.SpawnResult{RunID: prep.RunID, Status: string(terminalStatusOf(prep.SteerCtx, res, runErr))}
+	out := teamrun.SpawnResult{RunID: prep.RunID, Status: string(terminalStatusOf(prep.SteerCtx, res, runErr)),
+		// The member's own cancel: one that reached it from the walk, or from
+		// the state's timeout, has ended ctx too.
+		CancelRequested: ctx.Err() == nil && cancel.WasRequested(context.Cause(prep.SteerCtx))}
 	if runErr != nil {
 		return out, fmt.Errorf("sub-agent %q failed (agent=%s session=%s run=%s): %w",
 			name, prep.AgentID, prep.SessionID, prep.RunID, runErr)

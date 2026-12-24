@@ -287,14 +287,15 @@ type teamBoard interface {
 
 const teamDefDescription = `Author, fork, promote, retire, and inspect team workflow definitions at runtime (see Context op=help topic=agent-teams). ` +
 	`The definition is a state-machine graph (states with agent/parallel/consolidator/terminal handlers + ` +
-	`transitions gated by success/pushback/conditional). The graph is validated before any write — an invalid ` +
+	`transitions gated by success/pushback/conditional/cancelled). The graph is validated before any write — an invalid ` +
 	`graph (dangling transition, parallel without a consolidator, unreachable state, …) is refused and persists ` +
 	`nothing. Colours are presentation-only and excluded from the content hash. Promotion is explicit — selection ` +
 	`is policy, not runtime. render_diagram generates a Mermaid stateDiagram-v2 (with the colour ` +
 	`scheme applied) for a stored team, or — when given an inline overlay — a dry-run preview of an unsaved ` +
 	`graph (syntax-checked, not persisted). run walks a team's graph for a given input via the sub-agent ` +
 	`machinery — a single agent, or a parallel fan-out whose consolidator agent selects the next edge ` +
-	`(success to advance, pushback to loop back for rework) — output threads to the next state ` +
+	`(success to advance, pushback to loop back for rework; cancelled is taken when somebody cancels a run of the state, ` +
+	`and without it such a cancel fails the walk) — output threads to the next state ` +
 	`(a state's input_template replaces it, unless it contains {{thread.output}}, which is filled with it as data ` +
 	`that is never expanded; not allowed in system_prompt), until a ` +
 	`terminal state. run may OPTIONALLY bind to a Document chunk board (board_chunk_id) so progress persists ` +
@@ -2138,6 +2139,9 @@ func (w *teamWalk) answer(in teamDefInput, trace []teamrun.StepRecord, walkErr e
 		// `output`, which stays what the state handed on.
 		if s.Answer != "" {
 			step["answer"] = json.RawMessage(s.Answer)
+		}
+		if s.CancelledRun != "" {
+			step["cancelled_run_id"] = s.CancelledRun
 		}
 		steps = append(steps, step)
 	}

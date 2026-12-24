@@ -255,6 +255,28 @@ stay the member's alone, so a wave's width is the runs its starter dispatched.
 A walk a member starts is such a run too: its own run carries the outer walk's
 fields, and the runs it starts carry its own `walk_id`.
 
+## When a person cancels a member
+
+Cancelling one member of a walk (`POST /v1/agents/{agent_id}/cancel`) fails the
+walk, unless the state says where to go instead:
+
+```yaml
+transitions:
+  - {from: develop, to: review, on: success}
+  - {from: develop, to: stopped, on: cancelled}
+```
+
+An `agent`, `parallel` or `consolidator` state may have a `cancelled`
+transition beside its others. In a `parallel` state one cancelled member ends
+the state: the other members are cancelled too. The next state receives what
+this state was handed, not the unfinished answer, nothing is captured, and the
+step in the walk's trace names the run in `cancelled_run_id`.
+
+Only a cancel of the member itself takes it. A failure, a timeout, a limit that
+ran out or an answer the provider cut does not, and cancelling the walk still
+ends the walk. A starter needs no such transition: its cancelled run is
+published to the sink, and the wave goes on.
+
 ## Armed subscriptions — a promoted team that runs itself
 
 `LOOMCYCLE_TEAM_SUBSCRIPTIONS=1` (default **off**) drives a **promoted** team
