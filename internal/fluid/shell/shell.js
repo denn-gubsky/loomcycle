@@ -5064,7 +5064,9 @@
       if (media.seeking) return;
       st.last = media.currentTime;
       if (st.last > clipSpan(st).start + CLIP_RESTART_S) st.restart = false;
-      if (!media.paused && media.currentTime >= clipSpan(st).end) endClip(st);
+      // Safari tells no "ended" when a WebM clip played again comes to its end,
+      // and says that it still plays.
+      if (!media.paused && (media.ended || media.currentTime >= clipSpan(st).end)) endClip(st);
     });
     on("ended", () => endClip(st));
     // Where a seek left from: the player reports its new place before it
