@@ -349,14 +349,15 @@ func (r *agentRunner) runWave(ctx context.Context, st teamgraph.State, task *Tas
 	if r.armed(st, BeforeDispatch) {
 		err = stage(ctx, pendingDispatch,
 			func(idx []int) (BreakDecision, error) {
-				// Disarmed while parked — the operator turned Debug off. That
+				// Disarmed between two asks — the operator turned Debug off (one
+				// disarmed during an ask is pauseAt's to release). That
 				// means RELEASE the rest, never abandon it: the runs still owe
 				// the sink a message each, and a wave that silently came up
 				// short would hang a downstream fan-in.
 				if !r.armed(st, BeforeDispatch) {
 					return BreakDecision{Action: BreakContinue}, nil
 				}
-				return r.onBreak(ctx, Breakpoint{
+				return r.pauseAt(ctx, st, Breakpoint{
 					State: st.ID, Phase: BeforeDispatch, Wave: waveID,
 					WaveSize: dispatches, Pending: len(idx),
 					Prompts: previewPrompts(h, msgs, agentFor, idx),

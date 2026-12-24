@@ -2,10 +2,12 @@ package teamrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 )
 
@@ -125,6 +127,21 @@ type ReviewDeadlineSource interface {
 	BreakpointSource
 	ReviewTTL() time.Duration
 }
+
+// ChangingBreakpointSource is a BreakpointSource that says when its armed set
+// was replaced. With one, disarming a state's pause releases a walk already
+// parked there; without one, the walk notices only at its next pause point.
+type ChangingBreakpointSource interface {
+	BreakpointSource
+	// Changed returns a channel closed at the next change of the armed set.
+	Changed() <-chan struct{}
+}
+
+// ErrDisarmed is the cause a pause's ctx is cancelled with when the pause is
+// disarmed while the walk is parked at it. A BreakpointFunc whose ask ended for
+// this reason answers BreakContinue: turning the pause off means "let it run",
+// where any other end of an unanswered ask aborts the walk.
+var ErrDisarmed = errors.New("the breakpoint was disarmed")
 
 // StaticBreakpoints is a fixed armed set — the dispatch-time argument, and the
 // behaviour of a walk nobody is watching live.
@@ -297,6 +314,35 @@ func CheckBreakpointTargets(def teamgraph.Definition, team string, specs []strin
 // the source, so it takes the same path it took before any of this existed.
 func (r *agentRunner) armed(st teamgraph.State, phase BreakpointPhase) bool {
 	return r.onBreak != nil && r.breakAt != nil && r.breakAt.Armed(st.ID, phase)
+}
+
+// pauseAt asks the operator about bp, and stops asking when the state's pause is
+// disarmed meanwhile: the ask's ctx is then cancelled with ErrDisarmed.
+//
+// The answer stays the BreakpointFunc's to give, so a person's abort that lands
+// as the pause is disarmed still aborts.
+func (r *agentRunner) pauseAt(ctx context.Context, st teamgraph.State, bp Breakpoint) (BreakDecision, error) {
+	src, ok := r.breakAt.(ChangingBreakpointSource)
+	if !ok {
+		return r.onBreak(ctx, bp)
+	}
+	askCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	safego.Go(askCtx, "teamrun.breakpoint_disarm", func() {
+		for {
+			changed := src.Changed()
+			if !src.Armed(st.ID, bp.Phase) {
+				cancel(ErrDisarmed)
+				return
+			}
+			select {
+			case <-changed:
+			case <-askCtx.Done():
+				return
+			}
+		}
+	})
+	return r.onBreak(askCtx, bp)
 }
 
 // reviewArmed reports whether st's member runs are held for review. Asked live,

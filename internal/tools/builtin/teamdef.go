@@ -2009,6 +2009,12 @@ func (t *TeamDef) runBuildRunner(in teamDefInput, w *teamWalk) (bool, tools.Resu
 				held(true)
 				answer, aerr := t.AskHuman(c, formatBreakpoint(row.Name, bp))
 				held(false)
+				if aerr != nil && errors.Is(context.Cause(c), teamrun.ErrDisarmed) {
+					// Nobody answered because the pause was turned off under the
+					// ask. An answer that came first has no error and stands.
+					w.lastBreak = "disarmed"
+					return teamrun.BreakDecision{Action: teamrun.BreakContinue}, nil
+				}
 				if aerr != nil {
 					// Unavailable / timed out / cancelled / declined → abort.
 					// A debugger nobody can answer must not release the wave.
