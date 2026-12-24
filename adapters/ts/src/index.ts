@@ -411,6 +411,7 @@ export type {
   ErasureBoundSubject,
   ErasureTokenRef,
   CancelTurnResult,
+  HeldReview,
   ReviewRunResult,
   ReplaySessionResult,
   // Transcript

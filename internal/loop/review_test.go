@@ -310,6 +310,31 @@ func TestRun_Review_VerdictFromBeforeTheHoldIsDiscarded(t *testing.T) {
 	}
 }
 
+// A verdict that names a round rules on that round's answer only: one that
+// reaches the queue after the answer was revised is discarded, however late it
+// was sent.
+func TestRun_Review_VerdictForAnotherRoundIsDiscarded(t *testing.T) {
+	r := startReviewRun(t, context.Background(), nil)
+	r.waitFor(t, providers.EventAwaitingReview)
+	forRound := func(kind, text string, round int) steer.Message {
+		m := verdict(kind, text)
+		m.Round = round
+		return m
+	}
+	r.q <- forRound(steer.KindReject, "cover SSRF", 1)
+	r.waitFor(t, providers.EventAwaitingReview)
+	r.q <- forRound(steer.KindApprove, "", 1)
+	select {
+	case <-r.done:
+		t.Fatal("a verdict for round 1 released round 2")
+	case <-time.After(50 * time.Millisecond):
+	}
+	r.q <- forRound(steer.KindApprove, "", 2)
+	if res := r.result(t); res.StopReason != "end_turn" {
+		t.Errorf("stop reason = %q", res.StopReason)
+	}
+}
+
 // An operator message sent while held is feedback, like a reject with text.
 func TestRun_Review_OperatorMessageWhileHeldIsFeedback(t *testing.T) {
 	r := startReviewRun(t, context.Background(), nil)

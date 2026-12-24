@@ -2,6 +2,7 @@ package connector
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -200,6 +201,12 @@ var (
 	// held for review (still working, or waiting for input). HTTP 409
 	// {code:"not_held"}; gRPC FailedPrecondition.
 	ErrRunNotHeld = errors.New("connector: run is not held for review")
+
+	// ErrReviewRoundMismatch is returned by ReviewRun, as a
+	// *ReviewRoundError, for a verdict that names a round other than the one
+	// the run is held at: the answer it rules on has been revised since. HTTP
+	// 409 {code:"round_mismatch", round}; gRPC FailedPrecondition.
+	ErrReviewRoundMismatch = errors.New("connector: the verdict is for another round")
 
 	// ErrInvalidReviewDecision is returned (wrapped with the reason) by
 	// ReviewRun for a verdict it cannot act on: a decision other than approve
@@ -908,3 +915,16 @@ type ModelConfigInvalidError struct {
 func (e *ModelConfigInvalidError) Error() string { return e.Message }
 
 func (e *ModelConfigInvalidError) Unwrap() error { return ErrModelConfigInvalid }
+
+// ReviewRoundError is ErrReviewRoundMismatch with the round the run is held at,
+// so a caller can read that answer and rule on it.
+type ReviewRoundError struct {
+	Held  int // the round the run is held at now
+	Given int // the round the verdict named
+}
+
+func (e *ReviewRoundError) Error() string {
+	return fmt.Sprintf("the run is held at round %d and the verdict is for round %d: the answer has been revised since", e.Held, e.Given)
+}
+
+func (e *ReviewRoundError) Unwrap() error { return ErrReviewRoundMismatch }

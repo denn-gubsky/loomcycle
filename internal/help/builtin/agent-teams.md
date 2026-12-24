@@ -75,8 +75,9 @@ research, …).
   publishes. Once the run has finished, a message is refused as not in flight
   (404) — it is never acknowledged and then dropped.
 - **Transitions** are the edges between states, gated by an `on` label:
-  `success` (advance), `pushback:<reason>` (loop back for rework), or
-  `conditional:<expr>`. A consolidator picks its edge by signalling the label; a
+  `success` (advance), `pushback:<reason>` (loop back for rework),
+  `conditional:<expr>`, or `cancelled` (somebody cancelled a run of the state).
+  A consolidator picks its edge by signalling the label; a
   `decision` state takes `conditional:<answer>`. A state's outbound labels are unique, and every cycle is
   bounded by a per-state `max_iterations` cap so a workflow always terminates.
 - **Limiting a loop.** A state may set its own `max_iterations`, and a
@@ -89,6 +90,19 @@ research, …).
   `${team.iteration}`, `${team.iteration_limit}` and `${team.iterations_left}`
   say which round this is, and `${team.takes_left}` how many more rounds the
   state's limited transitions allow (those out of it, else those into it).
+- **`cancelled`** gives a walk somewhere to go when a person cancels one of its
+  members: `{"from": "develop", "to": "stopped", "on": "cancelled"}`. Without it
+  the walk fails, as any walk with a cancelled member did before.
+  - It is for `agent`, `parallel` and `consolidator` states, beside their other
+    transitions. A starter's cancelled run is published to its sink and its wave
+    goes on.
+  - One cancelled member ends a `parallel` state: its other runs are cancelled,
+    whatever `wait` says.
+  - The next state receives what this state was handed, not the unfinished
+    answer. Nothing is captured. The step's `cancelled_run_id` names the run.
+  - Only a cancel of the member takes it. A failure, a timeout, an iteration or
+    wall-time limit and an answer the provider cut do not, and cancelling the
+    walk still ends the walk. A consolidator cannot signal it.
 - **`require_signal`** on a handler (default `false`) makes the consolidator name
   its edge. Without it, an answer with no `signal:` line advances on `success` —
   so a reviewer whose answer was cut off, or who forgot the line, approves the

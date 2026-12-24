@@ -92,6 +92,10 @@ func TestValidate_Rejections(t *testing.T) {
 			`{"entry":"a","max_iterations":-1,"states":[{"state":"a","handler":{"kind":"terminal"}}]}`, "max_iterations"},
 		{"max_iterations over ceiling",
 			`{"entry":"a","max_iterations":100000,"states":[{"state":"a","handler":{"kind":"terminal"}}]}`, "exceeds the maximum"},
+		{"cancelled out of a state that runs no agent",
+			`{"entry":"a","states":[{"state":"a","handler":{"kind":"vars","set":{"x":"1"}}},{"state":"b","handler":{"kind":"terminal"}}],"transitions":[{"from":"a","to":"b","on":"success"},{"from":"a","to":"b","on":"cancelled"}]}`, "only an agent, parallel or consolidator state takes it"},
+		{"cancelled as the only way out",
+			`{"entry":"a","states":[{"state":"a","handler":{"kind":"agent","agent":"w"}},{"state":"b","handler":{"kind":"terminal"}}],"transitions":[{"from":"a","to":"b","on":"cancelled"}]}`, "only a `cancelled` transition"},
 		{"non-terminal dead end",
 			`{"entry":"a","states":[{"state":"a","handler":{"kind":"agent","agent":"w"}}],"transitions":[]}`, "no outbound transition"},
 	}

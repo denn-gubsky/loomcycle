@@ -220,8 +220,8 @@ func (r *Registry) CancelLocalRun(agentID, runID, reason string) (CancelResult, 
 // onlyRunID, when set, limits it to an entry for that run.
 func (r *Registry) cancelLocal(agentID, onlyRunID, reason string) (CancelResult, bool) {
 	cause := ErrCancelledByAPI
-	if reason != "" {
-		cause = &cancelWithReason{reason: reason}
+	if reason != "" || onlyRunID != "" {
+		cause = &cancelWithReason{reason: reason, notAsked: onlyRunID != ""}
 	}
 	r.mu.Lock()
 	root, ok := r.entries[agentID]
@@ -248,7 +248,7 @@ func (r *Registry) cancelLocal(agentID, onlyRunID, reason string) (CancelResult,
 		}
 		r.mu.Unlock()
 		for _, c := range children {
-			c.cancelFn(cause)
+			c.cancelFn(&cancelWithReason{reason: reason, notAsked: true})
 			cascaded = append(cascaded, c.AgentID)
 			queue = append(queue, c.AgentID)
 		}
@@ -334,7 +334,7 @@ func (r *Registry) Cancel(agentID, reason string) (CancelResult, bool) {
 		r.mu.Unlock()
 
 		for _, c := range children {
-			c.cancelFn(cause)
+			c.cancelFn(&cancelWithReason{reason: reason, notAsked: true})
 			cascaded = append(cascaded, c.AgentID)
 			queue = append(queue, c.AgentID)
 		}
@@ -414,9 +414,18 @@ func (r *Registry) ListAll() []Entry {
 // surfaces the operator-facing reason for inclusion in stop_reason.
 type cancelWithReason struct {
 	reason string
+	// notAsked marks a cancel nobody asked for of THIS run: one that reached it
+	// from a run above it, or one the runtime made of one run by its id
+	// (CancelLocalRun), such as its wall-time limit.
+	notAsked bool
 }
 
-func (c *cancelWithReason) Error() string { return "cancelled by api: " + c.reason }
+func (c *cancelWithReason) Error() string {
+	if c.reason == "" {
+		return ErrCancelledByAPI.Error()
+	}
+	return ErrCancelledByAPI.Error() + ": " + c.reason
+}
 func (c *cancelWithReason) Is(target error) bool {
 	return target == ErrCancelledByAPI
 }
@@ -435,6 +444,17 @@ func CauseWithReason(reason string) error {
 		return ErrCancelledByAPI
 	}
 	return &cancelWithReason{reason: reason}
+}
+
+// WasRequested reports whether cause is a cancel somebody asked for of that
+// run itself, rather than one that cascaded to it from a run above, or that the
+// runtime made for a limit of the run's own (CancelLocalRun).
+func WasRequested(cause error) bool {
+	if !errors.Is(cause, ErrCancelledByAPI) {
+		return false
+	}
+	var withReason *cancelWithReason
+	return !errors.As(cause, &withReason) || !withReason.notAsked
 }
 
 // ReasonFromCause extracts the reason text from a context.Cause value

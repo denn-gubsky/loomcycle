@@ -353,18 +353,95 @@ func TestSurfaceAgentAwait_BoundedPerRun(t *testing.T) {
 	}
 }
 
-// A surface that closes while an agent waits is answered closed, never
-// not_found, however the wait's recheck falls.
+// A surface closed while an agent waits is answered closed, never not_found,
+// however the wait's recheck falls against the close of its row. (A run that
+// ends or a worker that is lost refuses the gate a moment before that row
+// closes; a recheck in that moment is still not_found.)
 func TestSurfaceAgentAwait_CloseAnswersClosed(t *testing.T) {
 	f, owner, id, _ := agentSurfaceFixture(t)
 	bob := f.runCtx(t, "bob", "", wsJoin)
 	f.surface.awaitRecheck = time.Nanosecond
+	run := tools.RunID(bob)
 	go func() {
-		time.Sleep(100 * time.Millisecond)
+		// Close only once the wait holds its place, so it was let in.
+		for waiting := false; !waiting; time.Sleep(time.Millisecond) {
+			f.surface.awaits.mu.Lock()
+			waiting = f.surface.awaits.runs[run] > 0
+			f.surface.awaits.mu.Unlock()
+		}
 		f.surfaceOK(t, owner, `{"op":"close","workspace":"board"}`)
 	}()
 	if out := f.surfaceOK(t, bob, `{"op":"await","surface":"`+id+`","timeout_s":5}`); out["closed"] != true {
 		t.Fatalf("a close mid-wait: %v; want closed", out)
+	}
+}
+
+// getHookStore calls before ahead of every read of a surface's row, with
+// how many reads came before it.
+type getHookStore struct {
+	store.Store
+	mu     sync.Mutex
+	reads  int
+	before func(n int)
+}
+
+func (s *getHookStore) WorkspaceExposureGet(ctx context.Context, tenantID, id string) (store.WorkspaceExposure, error) {
+	s.mu.Lock()
+	n := s.reads
+	s.reads++
+	s.mu.Unlock()
+	s.before(n)
+	return s.Store.WorkspaceExposureGet(ctx, tenantID, id)
+}
+
+// The wait reads the surface and then has itself admitted again. A close
+// between the two, at any read of the second, is answered closed; a revoke
+// there is still not_found.
+func TestSurfaceAgentAwait_CloseBetweenItsReadAndItsRecheck(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		at     int // the read it happens before: 0 and 1 let the wait in, 2 is its own
+		revoke bool
+	}{
+		{"closed before the gate's first read", 3, false},
+		{"closed before the gate's second read", 4, false},
+		{"revoked before the gate's first read", 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, owner, id, _ := agentSurfaceFixture(t)
+			bob := f.runCtx(t, "bob", "", wsJoin)
+			real := f.tool.Manager
+			hooked := &getHookStore{Store: f.st}
+			hooked.before = func(n int) {
+				if n != tc.at {
+					return
+				}
+				if !tc.revoke {
+					if ok, err := f.st.WorkspaceExposureClose(context.Background(), "acme", id, lifecycle.SurfaceUnexposed, time.Now()); !ok || err != nil {
+						t.Errorf("close: %v %v", ok, err)
+					}
+					return
+				}
+				own := &Surface{Workspace: &Workspace{Manager: real}, Store: f.st, Config: f.surface.Config}
+				res, err := own.Execute(owner, json.RawMessage(`{"op":"unshare","workspace":"board","members":[{"kind":"user","id":"bob"}]}`))
+				if err != nil || res.IsError {
+					t.Errorf("unshare: %v %s", err, res.Text)
+				}
+			}
+			m := lifecycle.New(f.h.D, hooked, lifecycle.Limits{MaxPerRun: 4}, nil)
+			m.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxPerWorkspace: 4, IdleTimeout: 10 * time.Minute})
+			m.SetSurfaceSharing(lifecycle.SharingLimits{Enabled: true, MaxMembers: 8, EventsPerMember: 30, WakesPerMember: 6}, agentDirectory{})
+			f.tool.Manager = m
+			f.surface.awaitRecheck = time.Nanosecond
+			res := f.surfaceCall(t, bob, `{"op":"await","surface":"`+id+`","timeout_s":5}`)
+			if tc.revoke {
+				refusedWith(t, res, "not_found")
+				return
+			}
+			if res.IsError || !strings.Contains(res.Text, `"closed":true`) {
+				t.Fatalf("a close mid-recheck: %s; want closed", res.Text)
+			}
+		})
 	}
 }
 

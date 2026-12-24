@@ -23,12 +23,12 @@ func TestReviewRun_DispatchesTheVerdict(t *testing.T) {
 	defer cleanup()
 
 	resp, err := client.ReviewRun(context.Background(), &loomcyclepb.ReviewRunRequest{
-		RunId: "run-1", Decision: "reject", Feedback: "cover the rollback",
+		RunId: "run-1", Decision: "reject", Feedback: "cover the rollback", Round: 2,
 	})
 	if err != nil {
 		t.Fatalf("ReviewRun: %v", err)
 	}
-	want := reviewCall{"run-1", "reject", "cover the rollback", store.InterruptResolvedByAPI}
+	want := reviewCall{"run-1", "reject", "cover the rollback", 2, store.InterruptResolvedByAPI}
 	if mc.lastReview != want {
 		t.Errorf("connector saw %+v, want %+v", mc.lastReview, want)
 	}
@@ -45,6 +45,7 @@ func TestReviewRun_RefusalsMapToCodes(t *testing.T) {
 	}{
 		{connector.ErrRunNotInFlight, codes.NotFound},
 		{connector.ErrRunNotHeld, codes.FailedPrecondition},
+		{&connector.ReviewRoundError{Held: 2, Given: 1}, codes.FailedPrecondition},
 		{fmt.Errorf("%w: feedback is only read with reject", connector.ErrInvalidReviewDecision), codes.InvalidArgument},
 		{connector.ErrSteerQueueFull, codes.ResourceExhausted},
 		{connector.ErrSteeringUnavailable, codes.Unavailable},

@@ -379,3 +379,31 @@ func TestRegistry_CancelLocalRunCancelsOnlyTheRunItNames(t *testing.T) {
 		t.Errorf("cancelled %v, cascaded %v; want the run and its child", cancelled, res.Cascaded)
 	}
 }
+
+// Only the run somebody named was asked to be cancelled. One below it, and one
+// the runtime stopped at a limit of its own, are API cancels too — they are
+// recorded the same — but nobody asked for them.
+func TestWasRequested_IsOnlyTheRunThatWasNamed(t *testing.T) {
+	for _, reason := range []string{"", "stop it"} {
+		r := NewRegistry()
+		ctxs := map[string]context.Context{}
+		for id, parent := range map[string]string{"a_root": "", "a_child": "a_root", "a_limited": ""} {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			ctxs[id] = ctx
+			if err := r.Register(Entry{AgentID: id, RunID: "r_" + id, ParentAgentID: parent}, cancel); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.Cancel("a_root", reason)
+		r.CancelLocalRun("a_limited", "r_a_limited", reason)
+		for id, want := range map[string]bool{"a_root": true, "a_child": false, "a_limited": false} {
+			cause := context.Cause(ctxs[id])
+			if WasRequested(cause) != want {
+				t.Errorf("reason %q: WasRequested(%s) = %v, want %v", reason, id, !want, want)
+			}
+			if !errors.Is(cause, ErrCancelledByAPI) || ReasonFromCause(cause) != reason {
+				t.Errorf("reason %q: %s ended with %v, want an API cancel with that reason", reason, id, cause)
+			}
+		}
+	}
+}

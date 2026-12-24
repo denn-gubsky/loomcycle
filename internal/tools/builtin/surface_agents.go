@@ -291,6 +291,12 @@ func (s *Surface) agentAwait(ctx context.Context, pol tools.WorkspacePolicyValue
 		if time.Since(admitted) >= recheck {
 			next, refusal, ok := s.admitAgent(ctx, pol, m.Exposure.ID)
 			if !ok {
+				// It may have closed since cur was read, which the gate
+				// answers as a surface that never was.
+				e, err := s.Workspace.Manager.ExposureState(ctx, m.Exposure.TenantID, m.Exposure.UserID, m.Exposure.ID)
+				if errors.Is(err, lifecycle.ErrExposureNotFound) || err == nil && !e.Live() {
+					return closed
+				}
 				return refusal
 			}
 			m, admitted = next, time.Now()

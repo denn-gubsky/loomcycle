@@ -21,7 +21,9 @@ import (
 //   - ≥1 state; state ids unique + non-empty;
 //   - each state's handler is a valid kind with its required fields;
 //   - every transition's from/to resolves to a state; `on` is well-formed
-//     (success | pushback:<reason> | conditional:<expr>);
+//     (success | pushback:<reason> | conditional:<expr> | cancelled);
+//   - only a state that runs agents and waits for their answers takes a
+//     `cancelled` transition, and it needs another one beside it;
 //   - a state's outbound transition labels are unique (so a consolidator's
 //     next_edge is unambiguous);
 //   - a terminal state has no outbound transitions;
@@ -122,6 +124,10 @@ func validateAll(out *issues, d Definition) {
 		if outbound[t.From][t.On] {
 			out.top(tp+".on", "team definition: state %q has duplicate outbound transition label %q (ambiguous route)", t.From, t.On)
 		}
+		if t.On == OnCancelled && knownKind(from.Handler.Kind) && !takesCancelled(from.Handler.Kind) {
+			out.top(tp+".on", "team definition: transition[%d] leaves %s state %q on `cancelled` — only an agent, parallel or "+
+				"consolidator state takes it, when somebody cancels one of its runs", i, from.Handler.Kind, t.From)
+		}
 		// The label counts as outbound even when `to` does not resolve, so the
 		// state is not also called a dead end for an edge it plainly has; the
 		// edge joins the graph only when it lands somewhere.
@@ -179,7 +185,22 @@ func validateAll(out *issues, d Definition) {
 			out.add(&Issue{Path: statePath(i), State: s.ID,
 				Msg: fmt.Sprintf("team definition: non-terminal state %q has no outbound transition (dead end)", s.ID)})
 		}
+		if len(outbound[s.ID]) == 1 && outbound[s.ID][OnCancelled] && takesCancelled(s.Handler.Kind) {
+			out.add(&Issue{Path: statePath(i), State: s.ID,
+				Msg: fmt.Sprintf("team definition: state %q has only a `cancelled` transition, so the walk could not go on when it finishes — add one `on` success", s.ID)})
+		}
 	}
+}
+
+// takesCancelled reports whether a state of kind k can leave on `cancelled`:
+// it runs agents and needs their answers. A starter's cancelled run is
+// published to its sink like any other outcome, and its wave goes on.
+func takesCancelled(k string) bool {
+	switch k {
+	case HandlerAgent, HandlerParallel, HandlerConsolidator:
+		return true
+	}
+	return false
 }
 
 // knownKind reports whether k is a handler kind this runtime runs.
@@ -676,7 +697,7 @@ func validateWait(stateID, wait string) error {
 }
 
 func validateOn(i int, on string) error {
-	if on == OnSuccess {
+	if on == OnSuccess || on == OnCancelled {
 		return nil
 	}
 	if reason, ok := strings.CutPrefix(on, OnPushback+":"); ok {
@@ -691,7 +712,7 @@ func validateOn(i int, on string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("team definition: transition[%d] has invalid `on` %q (want success | pushback:<reason> | conditional:<expr>)", i, on)
+	return fmt.Errorf("team definition: transition[%d] has invalid `on` %q (want success | pushback:<reason> | conditional:<expr> | cancelled)", i, on)
 }
 
 // ValidateHooks is the hooks part of Validate alone: the checks a snapshot

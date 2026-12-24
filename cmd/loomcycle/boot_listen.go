@@ -85,6 +85,8 @@ func (b *boot) startListeners() {
 			// GetRun's `live` must see a team walk, which only the HTTP
 			// server's walk table knows about.
 			RunLive: srv.RunLive,
+			// What a held run waits on, read out of its transcript.
+			HeldReview: srv.HeldReview,
 			// RFC EI P3: where a queued run waits, from this replica's queue.
 			QueuePosition: srv.QueuePosition,
 		})
