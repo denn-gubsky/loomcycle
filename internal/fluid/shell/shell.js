@@ -5064,7 +5064,9 @@
       if (media.seeking) return;
       st.last = media.currentTime;
       if (st.last > clipSpan(st).start + CLIP_RESTART_S) st.restart = false;
-      if (!media.paused && media.currentTime >= clipSpan(st).end) endClip(st);
+      // Safari tells no "ended" when a WebM clip played again comes to its end,
+      // and says that it still plays.
+      if (!media.paused && (media.ended || media.currentTime >= clipSpan(st).end)) endClip(st);
     });
     on("ended", () => endClip(st));
     // Where a seek left from: the player reports its new place before it
@@ -5081,7 +5083,8 @@
         if (media.paused) st.atEnd = true; // the play was taken back: the next one starts over
         return;
       }
-      st.ended = false;
+      // A clip dragged to its end while it plays may have ended before this.
+      if (!st.atEnd) st.ended = false;
       // The browser's own loop goes back to the start by itself.
       if (media.loop && media.currentTime < 0.5 && media.duration - st.from < 1) return;
       if (st.ours) takeClip(st);

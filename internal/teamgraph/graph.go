@@ -42,12 +42,15 @@ const (
 	HandlerDecision     = "decision"     // asks a decision model; routes on an answer, runs no agent
 )
 
-// Transition kinds — the `on` label prefix. success is bare; pushback and
-// conditional carry a `:<suffix>`.
+// Transition kinds — the `on` label prefix. success and cancelled are bare;
+// pushback and conditional carry a `:<suffix>`.
 const (
 	OnSuccess     = "success"
 	OnPushback    = "pushback"    // pushback:<reason>
 	OnConditional = "conditional" // conditional:<expr>
+	// OnCancelled is taken when somebody cancelled a run of the state. The walk
+	// takes it, never an agent: a consolidator cannot signal it.
+	OnCancelled = "cancelled"
 )
 
 // Fan-out shapes for a starter handler.
@@ -390,13 +393,13 @@ type NodePos struct {
 type Transition struct {
 	From string `json:"from"`
 	To   string `json:"to"`
-	On   string `json:"on"` // success | pushback:<reason> | conditional:<expr>
+	On   string `json:"on"` // success | pushback:<reason> | conditional:<expr> | cancelled
 }
 
 // Colors is the optional presentation scheme.
 type Colors struct {
 	// Transitions maps a transition kind/label (success, pushback,
-	// pushback:<reason>, conditional) to a saturated edge colour.
+	// pushback:<reason>, conditional, cancelled) to a saturated edge colour.
 	Transitions map[string]string `json:"transitions,omitempty"`
 	// States maps a state id to an unsaturated fill colour (hex or a named key).
 	States map[string]string `json:"states,omitempty"`

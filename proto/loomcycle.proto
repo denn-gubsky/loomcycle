@@ -2093,6 +2093,10 @@ message ReviewRunRequest {
   string run_id = 1;
   string decision = 2;  // "approve" | "reject"
   string feedback = 3;  // with "reject": the next user turn; refused with "approve"
+  // round is the round of the answer ruled on (awaiting_review, or the run's
+  // held_review). A run held at another round refuses the verdict with
+  // FailedPrecondition; 0 rules on whatever is held.
+  int32 round = 4;
 }
 
 // ReviewRunResponse mirrors the HTTP POST /v1/runs/{run_id}/review reply.
@@ -2860,6 +2864,25 @@ message Agent {
   // following the run into a tracing backend. Empty when tracing was off or
   // the trace was not sampled.
   string trace_id = 27;
+
+  // held_review is the answer a run held for review waits for a verdict on.
+  // GetAgent and GetRun only, and unset unless the run is held.
+  HeldReview held_review = 28;
+}
+
+// HeldReview is an answer held for an operator's verdict. It is not the run's
+// result, which a run has only once it has ended.
+message HeldReview {
+  // round counts the holds so far; send it with the verdict.
+  int32 round = 1;
+  // held_by names the agent_stop hook that held the answer; empty when review
+  // arming did.
+  string held_by = 2;
+  // expires_at (RFC 3339) is when the hold ends as rejected if nobody rules;
+  // empty with no review deadline.
+  string expires_at = 3;
+  // answer is the text held; empty for a no-trace run.
+  string answer = 4;
 }
 
 // AgentUsage mirrors agentResponseUsage.

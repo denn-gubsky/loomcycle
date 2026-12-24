@@ -183,6 +183,9 @@ func TestSurface_ProgramPostIsRateLimitedPerSurface(t *testing.T) {
 	ctx := f.runCtx(t, "alice", "", wsSurface)
 	row, id := f.openSurface(t, ctx, "game", ``)
 	otherRow, otherID := f.openSurface(t, ctx, "other", ``)
+	// A slow machine takes long enough over the posts to refill some.
+	still := time.Now()
+	f.surface.postNow = func() time.Time { return still }
 	set := `{"ops":[{"op":"set","path":"/n","value":1}]}`
 	ok := 0
 	var last int
@@ -194,8 +197,7 @@ func TestSurface_ProgramPostIsRateLimitedPerSurface(t *testing.T) {
 		}
 		last, lastHeader = st, h
 	}
-	// The loop takes far under a second; a slow machine may refill one.
-	if ok < surfacePostsPerSecond || ok > surfacePostsPerSecond+1 || last != http.StatusTooManyRequests || lastHeader.Get("Retry-After") != "1" {
+	if ok != surfacePostsPerSecond || last != http.StatusTooManyRequests || lastHeader.Get("Retry-After") != "1" {
 		t.Fatalf("%d of %d posts passed, the last answered %d (Retry-After %q)", ok, surfacePostsPerSecond+5, last, lastHeader.Get("Retry-After"))
 	}
 	if d := f.storedData(t, ctx, "game"); d.Rev != ok {

@@ -1606,6 +1606,7 @@ func handleReviewRun(ctx context.Context, env *handlerEnv, args json.RawMessage)
 		AgentID  string `json:"agent_id"`
 		Decision string `json:"decision"`
 		Feedback string `json:"feedback"`
+		Round    int    `json:"round"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil {
 		return toolErrValidation("invalid review_run arguments: "+err.Error(), "Send agent_id, decision and optionally feedback."), nil
@@ -1620,11 +1621,18 @@ func handleReviewRun(ctx context.Context, env *handlerEnv, args json.RawMessage)
 	if run.RunID == "" {
 		return toolErr("review_run: no run_id for agent_id " + p.AgentID), nil
 	}
-	delivered, err := env.connector.ReviewRun(ctx, run.RunID, p.Decision, p.Feedback, store.InterruptResolvedByAPI)
+	delivered, err := env.connector.ReviewRun(ctx, run.RunID, p.Decision, p.Feedback, p.Round, store.InterruptResolvedByAPI)
 	switch {
 	case errors.Is(err, connector.ErrInvalidReviewDecision):
 		return toolErrValidation("review_run: "+strings.TrimPrefix(err.Error(), "connector: "),
-			`Use decision "approve" with no feedback, or "reject" with or without it.`), nil
+			`Use decision "approve" with no feedback, or "reject" with or without it; round, if sent, is the held_review.round get_run returned.`), nil
+	case errors.Is(err, connector.ErrReviewRoundMismatch):
+		res := toolErr("review_run: " + err.Error())
+		res.StructuredContent = loommcp.StructuredErrorJSON(tools.ErrorInfo{
+			Category:    tools.CategoryBusiness,
+			Description: "Read the revised answer with get_run (held_review) and rule on that one.",
+		})
+		return res, nil
 	case errors.Is(err, connector.ErrRunNotHeld):
 		res := toolErr("review_run: the run is not held for review")
 		res.StructuredContent = loommcp.StructuredErrorJSON(tools.ErrorInfo{

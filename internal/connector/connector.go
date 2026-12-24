@@ -962,9 +962,14 @@ type Connector interface {
 	//   ErrSteeringUnavailable   — no steer registry / store. Unavailable / 503.
 	//   ErrRunNotInFlight        — unknown, finished or cross-tenant. NotFound / 404.
 	//   ErrRunNotHeld            — live but not held. FailedPrecondition / 409.
-	//   ErrInvalidReviewDecision — another decision, or feedback on an approval. InvalidArgument / 400.
+	//   ErrReviewRoundMismatch   — held at another round than the verdict names. FailedPrecondition / 409.
+	//   ErrInvalidReviewDecision — another decision, feedback on an approval, or a negative round. InvalidArgument / 400.
 	//   ErrSteerQueueFull        — the run's input queue is full. ResourceExhausted / 429.
-	ReviewRun(ctx context.Context, runID, decision, feedback, source string) (delivered bool, err error)
+	//
+	// round is the round of the answer being ruled on, as awaiting_review and
+	// the run read's held_review report it; a verdict for any other round is
+	// refused. 0 rules on whatever is held.
+	ReviewRun(ctx context.Context, runID, decision, feedback string, round int, source string) (delivered bool, err error)
 
 	// ResolveInterrupt resolves a pending interruption — either an answer
 	// (disposition "" / "answer") or a decline (disposition "declined", which

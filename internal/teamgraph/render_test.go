@@ -110,6 +110,7 @@ func TestEdgeColor_DefaultsAndOverrides(t *testing.T) {
 	cases := map[string]string{
 		"success":              namedHues["green"].accent,
 		"conditional:$.x=='p'": namedHues["blue"].accent,
+		"cancelled":            namedHues["red"].accent,
 		"pushback:revise":      namedHues["orange"].accent,
 		"pushback:qa-failure":  namedHues["red"].accent, // *qa* → red
 	}

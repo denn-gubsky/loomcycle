@@ -159,7 +159,7 @@ func (m *httpMockConnector) CancelTurn(context.Context, string, string) (bool, b
 	return false, false, errors.New("not implemented")
 }
 
-func (m *httpMockConnector) ReviewRun(context.Context, string, string, string, string) (bool, error) {
+func (m *httpMockConnector) ReviewRun(context.Context, string, string, string, int, string) (bool, error) {
 	return false, nil
 }
 func (m *httpMockConnector) ResolveInterrupt(context.Context, string, string, string, string, string, string, connector.InterruptAction) (string, error) {

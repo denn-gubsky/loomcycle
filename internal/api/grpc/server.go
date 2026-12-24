@@ -89,6 +89,10 @@ type Server struct {
 	// run — see Config.RunLive. Nil → the cancel registry alone.
 	liveRun func(agentID, runID string) bool
 
+	// heldReview is the answer a held run waits on — see Config.HeldReview.
+	// Nil → a held run is read without it.
+	heldReview func(ctx context.Context, run store.Run) *connector.HeldReview
+
 	// queuePosition reports where a queued run waits — see Config.QueuePosition.
 	// Nil → a queued run is read without a position.
 	queuePosition func(agentID string) (position int, reason string, ok bool)
@@ -205,6 +209,10 @@ type Config struct {
 	// RunLive, which also sees team walks (they are not in the cancel
 	// registry). Used by GetRun. Nil → the cancel registry alone.
 	RunLive func(agentID, runID string) bool
+	// HeldReview returns the answer a run held for review waits on, nil when it
+	// is not held — HTTP's, which can read the answer out of a transcript.
+	// Used by GetAgent and GetRun. Nil → the field is left unset.
+	HeldReview func(ctx context.Context, run store.Run) *connector.HeldReview
 	// QueuePosition reports where a QUEUED run waits on this replica: its place
 	// (1 = next to start) and why ("user_cap" | "global_cap"); ok=false when
 	// this replica holds no wait for the run. The run semaphore's Position,
@@ -225,6 +233,7 @@ func New(cfg Config) *Server {
 		usageDetailSince:    cfg.UsageDetailSince,
 		gitAuthorOf:         cfg.GitAuthorOf,
 		liveRun:             cfg.RunLive,
+		heldReview:          cfg.HeldReview,
 		queuePosition:       cfg.QueuePosition,
 		authToken:           cfg.AuthToken,
 		principalResolver:   cfg.PrincipalResolver,
@@ -379,6 +388,11 @@ func (s *Server) singleRunProto(ctx context.Context, run store.Run, live bool) *
 	out := runToProto(run, live)
 	s.fillAwaitedState(ctx, out)
 	s.fillQueuePosition(out)
+	if s.heldReview != nil {
+		if h := s.heldReview(ctx, run); h != nil {
+			out.HeldReview = &loomcyclepb.HeldReview{Round: int32(h.Round), HeldBy: h.HeldBy, ExpiresAt: h.ExpiresAt, Answer: h.Answer}
+		}
+	}
 	out.Result = run.Result
 	out.Spec = connector.ServedRunSpec(run.RunConfig)
 	if run.Status == store.RunConfigured {
