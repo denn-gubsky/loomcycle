@@ -53,6 +53,7 @@ type parityMock struct {
 // resolveCall records the args the gRPC ResolveInterrupt handler forwarded.
 type resolveCall struct {
 	runID, interruptID, kind, answer, resolvedBy, disposition string
+	act                                                       connector.InterruptAction
 }
 
 func (m *parityMock) SpawnRunBatch(_ context.Context, req connector.BatchSpawnRequest) (connector.BatchSpawnResult, error) {
@@ -84,8 +85,8 @@ func (m *parityMock) ReviewRun(_ context.Context, runID, decision, feedback, sou
 // reviewCall records the args the gRPC ReviewRun handler forwarded.
 type reviewCall struct{ runID, decision, feedback, source string }
 
-func (m *parityMock) ResolveInterrupt(_ context.Context, runID, interruptID, kind, answer, resolvedBy, disposition string) (string, error) {
-	m.lastResolve = resolveCall{runID, interruptID, kind, answer, resolvedBy, disposition}
+func (m *parityMock) ResolveInterrupt(_ context.Context, runID, interruptID, kind, answer, resolvedBy, disposition string, act connector.InterruptAction) (string, error) {
+	m.lastResolve = resolveCall{runID, interruptID, kind, answer, resolvedBy, disposition, act}
 	return m.resolveStatus, m.resolveErr
 }
 
@@ -408,6 +409,20 @@ func TestResolveInterrupt_AnswerDispatchesAndMaps(t *testing.T) {
 	}
 	if resp.GetStatus() != "resolved" || resp.GetInterruptId() != "intr-1" {
 		t.Errorf("resp = %+v, want {intr-1, resolved}", resp)
+	}
+}
+
+func TestResolveInterrupt_ATypedAnswerReachesTheConnector(t *testing.T) {
+	mc := &parityMock{resolveStatus: "resolved"}
+	client, cleanup := startTestServerWithConnector(t, mc)
+	defer cleanup()
+	if _, err := client.ResolveInterrupt(context.Background(), &loomcyclepb.ResolveInterruptRequest{
+		RunId: "run-1", InterruptId: "intr-1", Action: "release", Count: 2, State: "s",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := (connector.InterruptAction{Action: "release", Count: 2, State: "s"}); mc.lastResolve.act != want {
+		t.Errorf("connector saw %+v, want %+v", mc.lastResolve.act, want)
 	}
 }
 

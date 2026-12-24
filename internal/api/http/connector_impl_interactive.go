@@ -306,13 +306,14 @@ func (s *Server) CancelTurn(ctx context.Context, runID, reason string) (bool, bo
 //
 // Distinct from InterruptionResolve (the MCP-facing method), which keeps its own
 // shipped wording + "mcp" attribution default and lacks the decline disposition.
-func (s *Server) ResolveInterrupt(ctx context.Context, runID, interruptID, kind, answer, resolvedBy, disposition string) (string, error) {
+func (s *Server) ResolveInterrupt(ctx context.Context, runID, interruptID, kind, answer, resolvedBy, disposition string, act connector.InterruptAction) (string, error) {
 	if s.store == nil {
 		return "", connector.WithMessage(connector.ErrInterruptStoreUnavailable, "interrupts require persistence (Store not configured)")
 	}
 	// An answer is stored beside the question it answers. A caller whose
 	// token makes its words no-trace cannot leave one.
-	if answer != "" && principalIsNoTrace(ctx) {
+	typed := act != connector.InterruptAction{}
+	if (answer != "" || typed) && principalIsNoTrace(ctx) {
 		return "", errNoTracePrincipalWrite
 	}
 	if kind == "" {
@@ -337,7 +338,7 @@ func (s *Server) ResolveInterrupt(ctx context.Context, runID, interruptID, kind,
 			fmt.Sprintf("unsupported disposition %q (valid: answer, declined)", disposition))
 	}
 	declined := disposition == dispositionDeclined
-	if declined && answer != "" {
+	if declined && (answer != "" || typed) {
 		return "", connector.WithMessage(connector.ErrInterruptDeclineWithAnswer,
 			"declined disposition must not carry an answer")
 	}
@@ -379,6 +380,9 @@ func (s *Server) ResolveInterrupt(ctx context.Context, runID, interruptID, kind,
 	// A decline (RFC BH P2) carries no answer, so it SKIPS option-list validation
 	// entirely. The answer path is unchanged.
 	if !declined {
+		if answer, err = connector.AnswerForInterrupt(row, answer, act); err != nil {
+			return "", err
+		}
 		if err := connector.CheckInterruptAnswer(row, answer); err != nil {
 			return "", err
 		}

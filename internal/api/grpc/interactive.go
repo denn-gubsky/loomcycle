@@ -176,7 +176,8 @@ func (s *Server) ResolveInterrupt(ctx context.Context, req *loomcyclepb.ResolveI
 		// gRPC has no cookie → the API attribution class (mirrors RunInput).
 		resolvedBy = store.InterruptResolvedByAPI
 	}
-	st, err := s.connector.ResolveInterrupt(ctx, runID, interruptID, req.GetKind(), req.GetAnswer(), resolvedBy, req.GetDisposition())
+	st, err := s.connector.ResolveInterrupt(ctx, runID, interruptID, req.GetKind(), req.GetAnswer(), resolvedBy, req.GetDisposition(),
+		connector.InterruptAction{Action: req.GetAction(), Count: int(req.GetCount()), State: req.GetState()})
 	switch {
 	case errors.Is(err, connector.ErrInterruptStoreUnavailable):
 		return nil, status.Error(codes.Unavailable, err.Error())

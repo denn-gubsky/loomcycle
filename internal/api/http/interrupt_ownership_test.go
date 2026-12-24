@@ -43,7 +43,7 @@ func TestInterrupts_AnIsolatedMemberAnswersOnlyItsOwnRunsQuestions(t *testing.T)
 	bob := as("bob", auth.ScopeRunsCreate, auth.ScopeUser)
 
 	id := newAsk()
-	if _, err := h.srv.ResolveInterrupt(bob, run.ID, id, "", "allow", "api", ""); !errors.Is(err, connector.ErrInterruptNotFound) {
+	if _, err := h.srv.ResolveInterrupt(bob, run.ID, id, "", "allow", "api", "", connector.InterruptAction{}); !errors.Is(err, connector.ErrInterruptNotFound) {
 		t.Errorf("bob resolved alice's question: %v", err)
 	}
 	if _, err := h.srv.InterruptionResolve(bob, connector.InterruptionResolveRequest{RunID: run.ID, InterruptID: id, Answer: "allow"}); err == nil {
@@ -73,16 +73,16 @@ func TestInterrupts_AnIsolatedMemberAnswersOnlyItsOwnRunsQuestions(t *testing.T)
 		t.Fatalf("the question was answered: %q", row.Status)
 	}
 
-	if st, err := h.srv.ResolveInterrupt(as("alice", auth.ScopeRunsCreate, auth.ScopeUser), run.ID, id, "", "allow", "api", ""); err != nil || st != string(store.InterruptStatusResolved) {
+	if st, err := h.srv.ResolveInterrupt(as("alice", auth.ScopeRunsCreate, auth.ScopeUser), run.ID, id, "", "allow", "api", "", connector.InterruptAction{}); err != nil || st != string(store.InterruptStatusResolved) {
 		t.Errorf("alice answering her own run: %q, %v", st, err)
 	}
 	// A non-isolated colleague is refused too: a member answers only its own
 	// runs' questions. A tenant operator answers any run's of its tenant.
 	carol := newAsk()
-	if _, err := h.srv.ResolveInterrupt(as("carol", auth.ScopeRunsCreate), run.ID, carol, "", "allow", "api", ""); err == nil {
+	if _, err := h.srv.ResolveInterrupt(as("carol", auth.ScopeRunsCreate), run.ID, carol, "", "allow", "api", "", connector.InterruptAction{}); err == nil {
 		t.Error("a non-isolated colleague answered another user's question")
 	}
-	if _, err := h.srv.ResolveInterrupt(as("op", auth.ScopeTenant), run.ID, carol, "", "allow", "api", ""); err != nil {
+	if _, err := h.srv.ResolveInterrupt(as("op", auth.ScopeTenant), run.ID, carol, "", "allow", "api", "", connector.InterruptAction{}); err != nil {
 		t.Errorf("a tenant operator: %v", err)
 	}
 }

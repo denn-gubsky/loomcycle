@@ -995,7 +995,7 @@ func (m *mockConnector) CancelTurn(context.Context, string, string) (bool, bool,
 func (m *mockConnector) ReviewRun(context.Context, string, string, string, string) (bool, error) {
 	return false, nil
 }
-func (m *mockConnector) ResolveInterrupt(context.Context, string, string, string, string, string, string) (string, error) {
+func (m *mockConnector) ResolveInterrupt(context.Context, string, string, string, string, string, string, connector.InterruptAction) (string, error) {
 	return "", connector.ErrInterruptNotFound
 }
 

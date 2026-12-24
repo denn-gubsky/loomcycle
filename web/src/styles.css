@@ -8247,6 +8247,9 @@ button.doc-ref-target.external {
 .team-walk-n {
   width: 64px;
 }
+.walk-pause-prompt {
+  margin-top: 8px;
+}
 .team-walk-pause + .team-walk-pause {
   margin-top: 10px;
   padding-top: 10px;

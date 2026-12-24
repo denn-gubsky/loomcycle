@@ -1882,6 +1882,9 @@ func (s *Server) InterruptionResolve(ctx context.Context, req connector.Interrup
 	}
 
 	// The one answer check every resolve path shares (RFC HG §3.2).
+	if req.Answer, err = connector.AnswerForInterrupt(row, req.Answer, req.InterruptAction); err != nil {
+		return connector.InterruptionResolveResult{}, err
+	}
 	if err := connector.CheckInterruptAnswer(row, req.Answer); err != nil {
 		return connector.InterruptionResolveResult{}, err
 	}

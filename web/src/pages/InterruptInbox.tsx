@@ -5,6 +5,7 @@ import { InterruptRow, listUserInterrupts, OTHER_ANSWER_MAX_CHARS, resolveInterr
 import { useRunsUserId } from "../components/Layout";
 import { OptionMark, optionMarkProps } from "../components/OptionMark";
 import Splitter from "../components/Splitter";
+import { WalkPauseAnswer } from "../components/WalkPauseAnswer";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import { priorityText, shortAgo, shortSpan, useRunsT, type RunsT } from "../i18n/runs";
 
@@ -266,7 +267,23 @@ export default function InterruptInbox() {
 
 // AnswerForm answers one interrupt: pick an option (or type another answer, when
 // the question allows one — RFC HG), or type a free-text answer.
+// A team walk's pause takes one of its own answers instead.
 export function AnswerForm({ row, onResolved }: { row: InterruptRow; onResolved: (answer: string) => void }) {
+  if (row.walk_pause) {
+    return (
+      <WalkPauseAnswer
+        pause={row.walk_pause}
+        onAnswer={async (a) => {
+          await resolveInterrupt(row.run_id, row.interrupt_id, a);
+          onResolved([a.action, a.count ?? a.state].filter(Boolean).join(" "));
+        }}
+      />
+    );
+  }
+  return <TextAnswerForm row={row} onResolved={onResolved} />;
+}
+
+function TextAnswerForm({ row, onResolved }: { row: InterruptRow; onResolved: (answer: string) => void }) {
   const t = useRunsT();
   const [answer, setAnswer] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);

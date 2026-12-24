@@ -358,7 +358,7 @@ func (r *agentRunner) runWave(ctx context.Context, st teamgraph.State, task *Tas
 					return BreakDecision{Action: BreakContinue}, nil
 				}
 				return r.pauseAt(ctx, st, Breakpoint{
-					State: st.ID, Phase: BeforeDispatch, Wave: waveID,
+					State: st.ID, StateVisit: task.StateVisit, Phase: BeforeDispatch, Wave: waveID,
 					WaveSize: dispatches, Pending: len(idx),
 					Prompts: previewPrompts(h, msgs, agentFor, idx),
 				})

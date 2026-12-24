@@ -673,18 +673,8 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 		// --- Interruption (v0.8.16) — the 21st meta-tool ---
 		{
 			Name:        "interruption_resolve",
-			Description: "Resolve a pending Interruption.ask from outside the agent loop. Lets an external orchestrator (Claude Code, custom dashboard) act as the human answerer when the operator yaml configures `interruption.backend: mcp_server:...` or when the orchestrator wants to take over the webui default. Writes the answer, wakes the blocked agent loop, publishes _system/interrupts/resolved for downstream consumers. Returns 409-equivalent error on already-resolved / timed-out / cancelled rows. Use it when an agent is BLOCKED waiting on a human answer and you are acting as that human. Do NOT use it to message a running agent that is not asking anything \u2014 there is nothing to resolve, and a run that merely takes input is a session continuation via spawn_run. Do NOT use it to stop a run: answering releases the agent to carry on, and cancel_run is what ends it.",
-			InputSchema: rawJSON(`{
-				"type": "object",
-				"required": ["run_id", "interrupt_id", "answer"],
-				"properties": {
-					"run_id":       {"type": "string", "description": "The run that owns the pending interrupt."},
-					"interrupt_id": {"type": "string", "description": "The intr_... id surfaced via _system/interrupts/pending or EventInterruptionPending."},
-					"kind":         {"type": "string", "enum": ["question"], "description": "Discriminator. v0.8.16 supports only 'question'. Optional; defaults to 'question'."},
-					"answer":       {"type": "string", "description": "The human's answer. When the original ask declared options, MUST be one of them (server-side validated) \u2014 unless the interrupt allows other answers (allow_other), when any non-empty answer of at most 4000 characters is accepted."},
-					"resolved_by":  {"type": "string", "description": "Audit attribution for who resolved it (free-form). Defaults to 'mcp' when surfaced via this tool."}
-				}
-			}`),
+			Description: "Resolve a pending Interruption.ask from outside the agent loop. Lets an external orchestrator (Claude Code, custom dashboard) act as the human answerer when the operator yaml configures `interruption.backend: mcp_server:...` or when the orchestrator wants to take over the webui default. Send `answer`, or for a team walk's pause `action`. Writes the answer, wakes the blocked agent loop, publishes _system/interrupts/resolved for downstream consumers. Returns 409-equivalent error on already-resolved / timed-out / cancelled rows. Use it when an agent is BLOCKED waiting on a human answer and you are acting as that human. Do NOT use it to message a running agent that is not asking anything \u2014 there is nothing to resolve, and a run that merely takes input is a session continuation via spawn_run. Do NOT use it to stop a run: answering releases the agent to carry on, and cancel_run is what ends it.",
+			InputSchema: rawJSON(interruptionResolveSchema),
 		},
 		// v0.9.x n8n RFC Phase 0 — channel listing + run-state streaming.
 		{
@@ -851,3 +841,21 @@ func builtinSchema(name string) json.RawMessage {
 	}
 	return rawJSON(`{"type": "object"}`)
 }
+
+// interruptionResolveSchema is interruption_resolve's input: an answer, or a
+// typed action for a team walk's pause. Neither is a missing answer, which the
+// resolve refuses.
+const interruptionResolveSchema = `{
+	"type": "object",
+	"required": ["run_id", "interrupt_id"],
+	"properties": {
+		"run_id":       {"type": "string", "description": "The run that owns the pending interrupt."},
+		"interrupt_id": {"type": "string", "description": "The intr_... id surfaced via _system/interrupts/pending or EventInterruptionPending."},
+		"kind":         {"type": "string", "enum": ["question"], "description": "Discriminator. v0.8.16 supports only 'question'. Optional; defaults to 'question'."},
+		"answer":       {"type": "string", "description": "The human's answer. When the original ask declared options, MUST be one of them (server-side validated) \u2014 unless the interrupt allows other answers (allow_other), when any non-empty answer of at most 4000 characters is accepted."},
+		"action":       {"type": "string", "enum": ["continue", "release", "reroute", "abort"], "description": "A typed answer to a team walk's pause (an interrupt with walk_pause), in place of answer. Must be one of walk_pause.answers. One that is incomplete or not offered is refused and the walk stays paused, where an unrecognised answer text aborts it."},
+		"count":        {"type": "integer", "minimum": 1, "description": "With action release: how many of the pending runs to dispatch."},
+		"state":        {"type": "string", "description": "With action reroute: the state to go to, one of walk_pause.reroute_to."},
+		"resolved_by":  {"type": "string", "description": "Audit attribution for who resolved it (free-form). Defaults to 'mcp' when surfaced via this tool."}
+	}
+}`

@@ -1491,6 +1491,10 @@ type InterruptionEventInfo struct {
 	// option's text, above 0.0 up to 1.0; an option not in it is unmarked.
 	// Display only: nothing may read it as an answer or an approval.
 	Recommended map[string]float64 `json:"recommended,omitempty"`
+	// WalkPause is set when a team walk asks because it is paused: what it is
+	// paused on, as JSON (store.WalkPause) without the pending prompts, which
+	// are on the interrupt.
+	WalkPause json.RawMessage `json:"walk_pause,omitempty"`
 	// Context is the optional hint string the agent provides ("47
 	// records pending"). Empty when the agent didn't pass context.
 	Context string `json:"context,omitempty"`

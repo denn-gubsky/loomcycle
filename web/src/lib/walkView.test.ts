@@ -9,7 +9,6 @@ import {
   holdSecondsLeft,
   httpStatusOf,
   parseBreakpointList,
-  parseBreakpointPause,
   parseReviewTTL,
   rowFromAgent,
   rowFromEvent,
@@ -56,14 +55,6 @@ function event(p: Partial<RunStateEvent> & { run_id: string }): RunStateEvent {
     parent_context: { walk_id: WALK },
     ...p,
   };
-}
-
-function pauseQuestion(state: string, pending: number, size: number): string {
-  return (
-    `Team "triage": state ${JSON.stringify(state)} paused BEFORE dispatching wave wv_1 (${size} runs in the wave, ${pending} pending).\n` +
-    `[0] writer ← hello\n` +
-    `Reply \`continue\` to dispatch all ${pending}, \`release:<n>\` to dispatch the first n and pause again, or \`abort\` to stop the walk.`
-  );
 }
 
 function interrupt(p: Partial<InterruptRow>): InterruptRow {
@@ -216,7 +207,7 @@ describe("currentState", () => {
   });
 
   it("is the pending breakpoint pause's state when the walk is paused", () => {
-    expect(currentState(view, [interrupt({ question: pauseQuestion("publish", 3, 3) })])).toBe("publish");
+    expect(currentState(view, [interrupt({ walk_pause: { type: "breakpoint", team: "triage", state: "publish", pending: 3, wave_size: 3, answers: ["continue", "release", "abort"] } })])).toBe("publish");
   });
 
   it("ignores a question that is not a breakpoint pause", () => {
@@ -226,29 +217,6 @@ describe("currentState", () => {
 
   it("is undefined when nothing runs and nothing is paused", () => {
     expect(currentState(foldWalk(emptyWalk(WALK), [row({ runId: "m", state: "s", status: "completed" })]), [])).toBeUndefined();
-  });
-});
-
-describe("parseBreakpointPause", () => {
-  it("reads the state, wave and counts from the walk's question", () => {
-    expect(parseBreakpointPause(pauseQuestion("draft", 2, 5))).toEqual({ state: "draft", wave: "wv_1", waveSize: 5, pending: 2 });
-  });
-
-  it("reads the question exactly as a live walk asked it", () => {
-    const live =
-      'Team "uiwalk": state "fan" paused BEFORE dispatching wave wav_0bb3a3aae3a6b6c1 (1 runs in the wave, 1 pending).\n' +
-      '[0] worker ← {"task":"one"}\n' +
-      "Reply `continue` to dispatch all 1, `release:<n>` to dispatch the first n and pause again, or `abort` to stop the walk.";
-    expect(parseBreakpointPause(live)).toEqual({ state: "fan", wave: "wav_0bb3a3aae3a6b6c1", waveSize: 1, pending: 1 });
-  });
-
-  it("unquotes a state id with an escaped quote", () => {
-    expect(parseBreakpointPause(pauseQuestion('say "hi"', 1, 1))?.state).toBe('say "hi"');
-  });
-
-  it("is undefined for any other text", () => {
-    expect(parseBreakpointPause("Should I proceed?")).toBeUndefined();
-    expect(parseBreakpointPause(undefined)).toBeUndefined();
   });
 });
 

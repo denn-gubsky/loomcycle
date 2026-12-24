@@ -974,6 +974,9 @@ type Connector interface {
 	// resolved at the caller's auth boundary (HTTP cookie→webui else api; gRPC
 	// api). Returns the terminal status ("resolved" | "declined").
 	//
+	// act is a typed answer to a team walk's pause, in place of answer; the zero
+	// value is none (AnswerForInterrupt).
+	//
 	// Distinct from the MCP-facing InterruptionResolve (which keeps its own
 	// shipped wording + "mcp" attribution default). Typed errors are returned
 	// wrapped via WithMessage so each transport maps the sentinel while
@@ -986,7 +989,7 @@ type Connector interface {
 	//   ErrInterruptNotFound               — unknown / wrong-run / cross-tenant. NotFound / 404.
 	//   ErrInterruptAlreadyTerminal        — already terminal. FailedPrecondition / 409.
 	//   ErrInterruptExpired                — TTL elapsed. FailedPrecondition / 410.
-	ResolveInterrupt(ctx context.Context, runID, interruptID, kind, answer, resolvedBy, disposition string) (status string, err error)
+	ResolveInterrupt(ctx context.Context, runID, interruptID, kind, answer, resolvedBy, disposition string, act InterruptAction) (status string, err error)
 
 	// Channel CRUD (v0.9.x): admin + per-user publish / subscribe /
 	// peek / ack on operator-declared channels. Bearer-authed at the
@@ -1154,6 +1157,8 @@ type InterruptionResolveRequest struct {
 	Kind        string `json:"kind"`        // "question" in v0.8.16; future: "pause" / "wait_until" / "approval"
 	Answer      string `json:"answer"`      // for kind=question
 	ResolvedBy  string `json:"resolved_by"` // operator attribution; default "mcp" when surfaced via LoomCycle MCP
+	// A typed answer to a team walk's pause, in place of Answer.
+	InterruptAction
 }
 
 // InterruptionResolveResult is what the resolve op returns. The

@@ -539,6 +539,9 @@ export type {
   InterruptListResponse,
   InterruptRow,
   InterruptStatus,
+  WalkPause,
+  WalkPauseAnswer,
+  WalkPausePrompt,
   ResolveInterruptOptions,
   // Hook payloads (what a webhook receives and returns)
   ChannelHookCall,

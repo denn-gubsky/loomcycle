@@ -43,6 +43,17 @@ describe("AnswerForm", () => {
     expect(html).toMatch(/console-primary" disabled=""/);
   });
 
+  it("offers a team walk's own answers for its pause, and no text box", () => {
+    const html = render(
+      row({
+        options: [],
+        walk_pause: { type: "breakpoint", team: "t", state: "wave", pending: 2, wave_size: 2, answers: ["continue", "release", "abort"] },
+      }),
+    );
+    expect(html).toContain("Continue (dispatch 2)");
+    expect(html).not.toContain("<textarea");
+  });
+
   it("asks for free text when the question has no options", () => {
     expect(render(row({ options: [] }))).toContain("Type your answer…");
   });

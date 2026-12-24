@@ -1339,6 +1339,8 @@ export interface InterruptionEventInfo {
    *  above 0.0 up to 1.0; an option not in it is unmarked. Show it beside the
    *  option; never read it as an answer. */
   recommended?: Record<string, number>;
+  /** Set when a team walk asks because it is paused; without `prompts`. */
+  walk_pause?: WalkPause;
   context?: string;
   priority: string;
   expires_at?: string;
@@ -5314,6 +5316,44 @@ export type MemoryReembedResponse =
 /** The statuses the server writes (store.InterruptStatus*). */
 export type InterruptStatus = "pending" | "resolved" | "declined" | "timed_out" | "cancelled";
 
+/** What a paused team walk is waiting on: `walk_pause` on the question it asks.
+ *  Answer it with `resolveInterrupt({ action, … })`. */
+export interface WalkPause {
+  /** `breakpoint`: stopped before a state dispatches. `iteration_cap`: a state
+   *  ran out of iterations. */
+  type: "breakpoint" | "iteration_cap";
+  team: string;
+  state: string;
+  /** The visit number the state's runs carry. Not set for an iteration cap. */
+  state_visit?: number;
+  /** The wave being held: its size, and how many of its runs are pending. */
+  wave_id?: string;
+  wave_size?: number;
+  pending?: number;
+  /** What each pending run will be asked. Untrusted text: show it as plain
+   *  text. Only on the interrupt itself, not on the `interruption_pending`
+   *  event. */
+  prompts?: WalkPausePrompt[];
+  /** An iteration cap: how often the state was entered, and its limit. */
+  count?: number;
+  max_iterations?: number;
+  /** The states a `reroute` may name. */
+  reroute_to?: string[];
+  /** The actions this pause takes. */
+  answers: WalkPauseAnswer[];
+}
+
+export type WalkPauseAnswer = "continue" | "release" | "reroute" | "abort";
+
+export interface WalkPausePrompt {
+  /** The run's place in the wave. */
+  index: number;
+  agent: string;
+  message?: string;
+  /** `message` was cut, or left out because the prompts together are too large. */
+  truncated?: boolean;
+}
+
 export interface InterruptRow {
   interrupt_id: string;
   run_id: string;
@@ -5327,6 +5367,8 @@ export interface InterruptRow {
    *  above 0.0 up to 1.0; an option not in it is unmarked. Show it beside the
    *  option; never read it as an answer. */
   recommended?: Record<string, number>;
+  /** Set on a question a team walk asks while it is paused. */
+  walk_pause?: WalkPause;
   context_data?: string;
   priority: string;
   answer?: string;
@@ -5360,6 +5402,14 @@ export interface ResolveInterruptOptions {
    *  resolves the interrupt WITHOUT an answer (skips option validation) so
    *  the waiting Question tool proceeds. */
   disposition?: "answer" | "declined";
+  /** A typed answer to a team walk's pause (an interrupt with `walk_pause`), in
+   *  place of `answer`. One that is incomplete or not offered is refused (422)
+   *  and the walk stays paused. */
+  action?: WalkPauseAnswer;
+  /** With `action: "release"`: how many of the pending runs to dispatch. */
+  count?: number;
+  /** With `action: "reroute"`: the state to go to. */
+  state?: string;
 }
 
 // ---- Hook management (hooks-connector series, PR C) ----

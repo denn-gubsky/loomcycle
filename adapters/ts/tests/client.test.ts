@@ -1057,6 +1057,17 @@ describe("interruption", () => {
     });
   });
 
+  it("resolveInterrupt posts a typed answer to a team walk's pause, and no text one", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse({ ok: true })]);
+    await client.resolveInterrupt("r1", "intr_xyz", { action: "release", count: 2 });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toEqual({
+      kind: "question",
+      action: "release",
+      count: 2,
+      resolved_by: "client",
+    });
+  });
+
   // Regression: PR #141 review surfaced that 404 on the interrupt
   // routes had no test coverage. The new NotFoundError base ensures
   // an interrupt 404 (which doesn't mention "agent" in the body)

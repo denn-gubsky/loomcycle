@@ -8475,6 +8475,8 @@ type resolveInterruptRequest struct {
 	Answer      string `json:"answer"`
 	ResolvedBy  string `json:"resolved_by,omitempty"`
 	Disposition string `json:"disposition,omitempty"`
+	// A typed answer to a team walk's pause, in place of Answer.
+	connector.InterruptAction
 }
 
 // Resolve dispositions (RFC BH P2). The "declined" disposition maps to
@@ -8525,7 +8527,7 @@ func (s *Server) handleResolveInterrupt(w http.ResponseWriter, r *http.Request) 
 	// The store==nil 503 is handled above (byte-identical), so the core's
 	// ErrInterruptStoreUnavailable is unreachable here — it exists for the gRPC
 	// twin, which has no such early guard.
-	st, err := s.ResolveInterrupt(r.Context(), runID, interruptID, req.Kind, req.Answer, resolvedBy, req.Disposition)
+	st, err := s.ResolveInterrupt(r.Context(), runID, interruptID, req.Kind, req.Answer, resolvedBy, req.Disposition, req.InterruptAction)
 	switch {
 	case errors.Is(err, connector.ErrInterruptUnsupportedKind),
 		errors.Is(err, connector.ErrInterruptUnsupportedDisposition),

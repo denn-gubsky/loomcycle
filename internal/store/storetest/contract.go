@@ -13732,6 +13732,7 @@ func testInterruptCreateAndGet(t *testing.T, s store.Store) {
 	// (scripts/ci/funclen).
 	t.Run("AllowOtherRoundTripsEveryRead", func(t *testing.T) { testInterruptAllowOtherRoundTripsEveryRead(t, s) })
 	t.Run("RecommendedRoundTripsEveryRead", func(t *testing.T) { testInterruptRecommendedRoundTripsEveryRead(t, s) })
+	t.Run("WalkPauseRoundTripsEveryRead", func(t *testing.T) { testInterruptWalkPauseRoundTripsEveryRead(t, s) })
 }
 
 func testInterruptGetNotFound(t *testing.T, s store.Store) {
@@ -18645,6 +18646,49 @@ func testInterruptAllowOtherRoundTripsEveryRead(t *testing.T, s store.Store) {
 		t.Fatalf("ListByUser tenant: %v", err)
 	}
 	check("ListByUser tenant", byTenant)
+}
+
+// testInterruptWalkPauseRoundTripsEveryRead: what a team walk's pause is about
+// is read back by every read, a prompt with a NUL in it included, and a row
+// created without one reads back none.
+func testInterruptWalkPauseRoundTripsEveryRead(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	runID := makeRunForInterruptTenant(t, s, "t_wp", "u_wp", "a_intr_wp", "team:x")
+	pause := &store.WalkPause{Type: store.WalkPauseBreakpoint, Team: "x", State: "wave", StateVisit: 2,
+		WaveID: "wv_1", WaveSize: 3, Pending: 1,
+		Prompts: []store.WalkPausePrompt{{Index: 2, Agent: "writer", Message: "a\x00b", Truncated: true}},
+		Answers: []string{store.WalkAnswerContinue, store.WalkAnswerAbort}}
+	paused, plain := store.MintInterruptID(time.Now()), store.MintInterruptID(time.Now().Add(time.Millisecond))
+	for id, p := range map[string]*store.WalkPause{paused: pause, plain: nil} {
+		if _, err := s.InterruptCreate(ctx, store.InterruptRow{InterruptID: id, RunID: runID, UserID: "u_wp",
+			Question: "Go on?", WalkPause: p, CreatedAt: time.Now()}); err != nil {
+			t.Fatalf("InterruptCreate: %v", err)
+		}
+	}
+	want := map[string]*store.WalkPause{paused: pause, plain: nil}
+	check := func(read string, rows []store.InterruptRow, err error) {
+		t.Helper()
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("%s: %d rows, err %v; want 2", read, len(rows), err)
+		}
+		for _, r := range rows {
+			if !reflect.DeepEqual(r.WalkPause, want[r.InterruptID]) {
+				t.Errorf("%s: %s WalkPause = %+v, want %+v", read, r.InterruptID, r.WalkPause, want[r.InterruptID])
+			}
+		}
+	}
+	a, err := s.InterruptGet(ctx, paused)
+	if err != nil {
+		t.Fatalf("InterruptGet: %v", err)
+	}
+	b, err := s.InterruptGet(ctx, plain)
+	check("Get", []store.InterruptRow{a, b}, err)
+	rows, err := s.InterruptListByRun(ctx, runID, "")
+	check("ListByRun", rows, err)
+	rows, err = s.InterruptListByUser(ctx, "u_wp", "", "")
+	check("ListByUser", rows, err)
+	rows, err = s.InterruptListByUser(ctx, "u_wp", "t_wp", "")
+	check("ListByUser tenant", rows, err)
 }
 
 // testInterruptRecommendedRoundTripsEveryRead locks RFC IQ P1: the levels an

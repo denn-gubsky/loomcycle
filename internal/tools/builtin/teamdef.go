@@ -1892,7 +1892,7 @@ func (t *TeamDef) runWalkOptions(in teamDefInput, w *teamWalk) {
 					"Reply `continue` to grant another %d-iteration window, `reroute:<state>` to jump to another state, or `abort` to stop.",
 				row.Name, capErr.State, capErr.Count, capErr.Max, capErr.Max)
 			held(true)
-			answer, aerr := t.AskHuman(c, q)
+			answer, aerr := t.AskHuman(withWalkPause(c, capPause(row.Name, def, capErr)), q)
 			held(false)
 			if aerr != nil {
 				// Interruption unavailable / timed out / cancelled / declined →
@@ -2007,7 +2007,7 @@ func (t *TeamDef) runBuildRunner(in teamDefInput, w *teamWalk) (bool, tools.Resu
 			func(c context.Context, bp teamrun.Breakpoint) (teamrun.BreakDecision, error) {
 				w.breaks++
 				held(true)
-				answer, aerr := t.AskHuman(c, formatBreakpoint(row.Name, bp))
+				answer, aerr := t.AskHuman(withWalkPause(c, breakpointPause(row.Name, bp)), formatBreakpoint(row.Name, bp))
 				held(false)
 				if aerr != nil && errors.Is(context.Cause(c), teamrun.ErrDisarmed) {
 					// Nobody answered because the pause was turned off under the

@@ -190,6 +190,40 @@ closes the question. The walk's result then reports `break_decision:
 "disarmed"`. So `{"breakpoints": []}` clears every stop, the one the walk is
 parked at included.
 
+### Answering a pause from a program
+
+The question's text is for a person. The same interrupt says it as data, in
+`walk_pause`:
+
+```json
+{"interrupt_id": "intr_…", "question": "Team \"triage\": state \"wave\" paused …",
+ "walk_pause": {
+   "type": "breakpoint", "team": "triage", "state": "wave", "state_visit": 1,
+   "wave_id": "wav_…", "wave_size": 3, "pending": 2,
+   "prompts": [{"index": 1, "agent": "writer", "message": "…"}],
+   "answers": ["continue", "release", "abort"]}}
+```
+
+A walk stopped by `interrupt_on_cap` has `type: "iteration_cap"`, with `count`,
+`max_iterations` and the states a reroute may name in `reroute_to`. `prompts` is
+what each pending run will be asked, up to 8 KiB each and 256 KiB together; one
+that was cut has `truncated: true`. Prompts quote channel messages and other
+agents' answers, so show them as plain text. The `interruption_pending` event and
+the `_system/interrupts/pending` message carry `walk_pause` without them.
+
+Answer with an `action` from `answers` in place of `answer`:
+
+```sh
+curl -X POST "…/v1/runs/r_4325…/interrupts/intr_…/resolve" -d '{"action":"release","count":1}'
+```
+
+`release` needs a `count` from 1 to `pending`, `reroute` a `state` from
+`reroute_to`. An action that is incomplete or not offered is refused with 422 and
+the walk stays paused. A text `answer` works as before: `continue`, `release:<n>`
+or `reroute:<state>`, and anything else aborts the walk. The fields are the same
+on `interruption_resolve` over MCP, `ResolveInterrupt` over gRPC and in both
+client libraries.
+
 The same filter is on the `stream_user_run_states` MCP tool (`walk_id`). The
 `stream_open` event echoes `filter_walk_id`, so a mistyped id shows up as a
 wrong echo rather than as a workflow that quietly produced nothing.

@@ -347,39 +347,6 @@ function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** A pending breakpoint pause, read off the question the walk asks. The walk
- *  raises it as a plain Interruption question on its own run; the text is the
- *  only place its state is recorded. */
-export interface BreakpointPause {
-  state: string;
-  wave: string;
-  waveSize: number;
-  pending: number;
-}
-
-// Matches the walk's own wording (formatBreakpoint in the TeamDef tool):
-//   Team "<name>": state "<state>" paused BEFORE dispatching wave <wave> (<n> runs in the wave, <m> pending).
-// Names are Go %q-quoted.
-const PAUSE_RE =
-  /^Team "(?:[^"\\]|\\.)*": state "((?:[^"\\]|\\.)*)" paused BEFORE dispatching wave (\S+) \((\d+) runs in the wave, (\d+) pending\)/;
-
-export function parseBreakpointPause(question: string | undefined): BreakpointPause | undefined {
-  if (!question) return undefined;
-  const m = PAUSE_RE.exec(question);
-  if (!m) return undefined;
-  return { state: unquote(m[1]), wave: m[2], waveSize: Number(m[3]), pending: Number(m[4]) };
-}
-
-// Go's %q escapes are JSON-compatible for every printable state id; one that
-// is not (a \x escape) falls back to the raw text, which still names it.
-function unquote(raw: string): string {
-  try {
-    return JSON.parse(`"${raw}"`) as string;
-  } catch {
-    return raw;
-  }
-}
-
 /** The state to highlight on the diagram.
  *
  *  A pending breakpoint pause wins: the walk is stopped in that state before
@@ -391,8 +358,8 @@ export function currentState(view: WalkView, pending: readonly InterruptRow[]): 
   let pause: { state: string; at: string } | undefined;
   for (const ir of pending) {
     if (ir.status && ir.status !== "pending") continue;
-    const p = parseBreakpointPause(ir.question);
-    if (p && (!pause || ir.created_at > pause.at)) pause = { state: p.state, at: ir.created_at };
+    const p = ir.walk_pause;
+    if (p?.type === "breakpoint" && (!pause || ir.created_at > pause.at)) pause = { state: p.state, at: ir.created_at };
   }
   if (pause) return pause.state;
   let best: WalkRunRow | undefined;

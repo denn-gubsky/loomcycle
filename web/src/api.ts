@@ -1181,6 +1181,49 @@ async function residentAction(runId: string, op: "close" | "cancel"): Promise<un
 // question's options (connector.MaxInterruptOtherAnswerChars, RFC HG).
 export const OTHER_ANSWER_MAX_CHARS = 4000;
 
+/** What a paused team walk is waiting on: `walk_pause` on the question it asks. */
+export interface WalkPause {
+  /** `breakpoint`: stopped before a state dispatches. `iteration_cap`: a state
+   *  ran out of iterations. */
+  type: "breakpoint" | "iteration_cap";
+  team: string;
+  state: string;
+  /** The visit number the state's runs carry. Not set for an iteration cap. */
+  state_visit?: number;
+  /** The wave being held: its size, and how many of its runs are pending. */
+  wave_id?: string;
+  wave_size?: number;
+  pending?: number;
+  /** What each pending run will be asked. Untrusted text: show it as plain
+   *  text. */
+  prompts?: WalkPausePrompt[];
+  /** An iteration cap: how often the state was entered, and its limit. */
+  count?: number;
+  max_iterations?: number;
+  /** The states a `reroute` may name. */
+  reroute_to?: string[];
+  /** The actions this pause takes. */
+  answers: WalkPauseAnswer[];
+}
+
+export type WalkPauseAnswer = "continue" | "release" | "reroute" | "abort";
+
+export interface WalkPausePrompt {
+  /** The run's place in the wave. */
+  index: number;
+  agent: string;
+  message?: string;
+  /** `message` was cut, or left out because the prompts together are too large. */
+  truncated?: boolean;
+}
+
+/** A typed answer to a team walk's pause: release takes count, reroute state. */
+export interface InterruptAction {
+  action: WalkPauseAnswer;
+  count?: number;
+  state?: string;
+}
+
 export interface InterruptRow {
   interrupt_id: string;
   run_id: string;
@@ -1190,6 +1233,7 @@ export interface InterruptRow {
   options?: string[]; // server stores as JSON array
   allow_other?: boolean; // RFC HG: with options, an answer outside them is accepted too
   recommended?: Record<string, number>; // RFC IQ: by option text, above 0 up to 1
+  walk_pause?: WalkPause; // set on a question a team walk asks while it is paused
   context_data?: string;
   priority: string;
   answer?: string;
@@ -1981,7 +2025,7 @@ export function listEvents(params: ListEventsParams = {}): Promise<ListEventsRes
 export async function resolveInterrupt(
   runID: string,
   interruptID: string,
-  answer: string,
+  answer: string | InterruptAction,
   resolvedBy: string = "webui",
 ): Promise<unknown> {
   const resp = await fetch(
@@ -1990,7 +2034,11 @@ export async function resolveInterrupt(
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ kind: "question", answer, resolved_by: resolvedBy }),
+      body: JSON.stringify({
+        kind: "question",
+        ...(typeof answer === "string" ? { answer } : answer),
+        resolved_by: resolvedBy,
+      }),
     },
   );
   if (!resp.ok) {

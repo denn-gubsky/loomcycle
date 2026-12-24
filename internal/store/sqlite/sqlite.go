@@ -11369,20 +11369,28 @@ func (s *Store) InterruptCreate(ctx context.Context, r store.InterruptRow) (stri
 	if len(recJSON) > 0 {
 		recommended = string(recJSON)
 	}
+	var walkPause any
+	pauseJSON, err := r.WalkPauseJSON()
+	if err != nil {
+		return "", err
+	}
+	if pauseJSON != "" {
+		walkPause = pauseJSON
+	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO interrupts (
 			interrupt_id, run_id, kind, status,
 			question, options, context_data, priority,
 			answer, answer_meta,
 			created_at, expires_at, resolved_at, resolved_by,
-			user_id, agent_id, agent_name, allow_other, recommended
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+			user_id, agent_id, agent_name, allow_other, recommended, walk_pause
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		r.InterruptID, r.RunID, r.Kind, r.Status,
 		question, options, contextData, r.Priority,
 		answer, answerMeta,
 		createdAt.UnixNano(), nanosOrNull(r.ExpiresAt), resolvedBy,
-		userID, agentID, agentName, r.AllowOther, recommended,
+		userID, agentID, agentName, r.AllowOther, recommended, walkPause,
 	)
 	if err != nil {
 		return "", fmt.Errorf("interrupts: create: %w", err)
@@ -11396,7 +11404,7 @@ func (s *Store) InterruptGet(ctx context.Context, interruptID string) (store.Int
 		       question, options, context_data, priority,
 		       answer, answer_meta,
 		       created_at, expires_at, resolved_at, resolved_by,
-		       user_id, agent_id, agent_name, allow_other, recommended
+		       user_id, agent_id, agent_name, allow_other, recommended, walk_pause
 		FROM interrupts
 		WHERE interrupt_id = ?
 	`, interruptID)
@@ -11420,7 +11428,7 @@ type rowScanner interface {
 func scanInterruptRow(row rowScanner) (store.InterruptRow, error) {
 	var r store.InterruptRow
 	var question, contextData, answer, resolvedBy, userID, agentID, agentName sql.NullString
-	var options, answerMeta, recommended sql.NullString
+	var options, answerMeta, recommended, walkPause sql.NullString
 	var createdAtNS int64
 	var expiresAtNS, resolvedAtNS sql.NullInt64
 	if err := row.Scan(
@@ -11428,11 +11436,14 @@ func scanInterruptRow(row rowScanner) (store.InterruptRow, error) {
 		&question, &options, &contextData, &r.Priority,
 		&answer, &answerMeta,
 		&createdAtNS, &expiresAtNS, &resolvedAtNS, &resolvedBy,
-		&userID, &agentID, &agentName, &r.AllowOther, &recommended,
+		&userID, &agentID, &agentName, &r.AllowOther, &recommended, &walkPause,
 	); err != nil {
 		return store.InterruptRow{}, err
 	}
 	if err := r.SetRecommendedJSON(nullableRawJSON(recommended)); err != nil {
+		return store.InterruptRow{}, err
+	}
+	if err := r.SetWalkPauseJSON(walkPause.String); err != nil {
 		return store.InterruptRow{}, err
 	}
 	r.Question = nullableString(question)
@@ -11556,7 +11567,7 @@ func (s *Store) InterruptListByUser(ctx context.Context, userID, tenantID, statu
 		       i.question, i.options, i.context_data, i.priority,
 		       i.answer, i.answer_meta,
 		       i.created_at, i.expires_at, i.resolved_at, i.resolved_by,
-		       i.user_id, i.agent_id, i.agent_name, i.allow_other, i.recommended
+		       i.user_id, i.agent_id, i.agent_name, i.allow_other, i.recommended, i.walk_pause
 		FROM interrupts i`
 	args := []any{userID}
 	if tenantID != "" {
@@ -11603,7 +11614,7 @@ func (s *Store) interruptList(ctx context.Context, col, val, statusFilter string
 		       question, options, context_data, priority,
 		       answer, answer_meta,
 		       created_at, expires_at, resolved_at, resolved_by,
-		       user_id, agent_id, agent_name, allow_other, recommended
+		       user_id, agent_id, agent_name, allow_other, recommended, walk_pause
 		FROM interrupts
 		WHERE ` + col + ` = ?`
 	args := []any{val}

@@ -135,7 +135,7 @@ func TestTeamDefRun_WalkPausedAtABreakpointIsInterrupted(t *testing.T) {
 		status string
 	}{
 		{"answered", func(h *walkHarness, walkID, interruptID string) {
-			if _, err := h.srv.ResolveInterrupt(alicePrincipal(context.Background()), walkID, interruptID, "", "continue", "", ""); err != nil {
+			if _, err := h.srv.ResolveInterrupt(alicePrincipal(context.Background()), walkID, interruptID, "", "continue", "", "", connector.InterruptAction{}); err != nil {
 				t.Fatalf("resolve: %v", err)
 			}
 		}, "completed"},

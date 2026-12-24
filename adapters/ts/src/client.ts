@@ -4024,7 +4024,8 @@ export class LoomcycleClient {
    *  answerer when operator yaml configures the consumer-MCP
    *  backend. Pass `disposition: "declined"` (or use
    *  {@link LoomcycleClient.cancelInterrupt}) to decline WITHOUT an
-   *  answer so the waiting Question tool proceeds (RFC BH). */
+   *  answer so the waiting Question tool proceeds (RFC BH). A team walk's
+   *  pause takes `action` instead of `answer`. */
   async resolveInterrupt(
     runId: string,
     interruptId: string,
@@ -4038,6 +4039,9 @@ export class LoomcycleClient {
     // server's "declined must not carry an answer" gate isn't tripped.
     if (opts.answer !== undefined) body.answer = opts.answer;
     if (opts.disposition !== undefined) body.disposition = opts.disposition;
+    if (opts.action !== undefined) body.action = opts.action;
+    if (opts.count !== undefined) body.count = opts.count;
+    if (opts.state !== undefined) body.state = opts.state;
     return postJSON<unknown>(
       this.ctx,
       `/v1/runs/${encodeURIComponent(runId)}/interrupts/${encodeURIComponent(interruptId)}/resolve`,

@@ -166,10 +166,10 @@ func TestHookRun_AnswerableInItsOwnerTenantOnly(t *testing.T) {
 	if _, err := st.InterruptCreate(context.Background(), row); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.ResolveInterrupt(tenantCtx("globex"), runID, row.InterruptID, "question", "release", "api", "answer"); !errors.Is(err, connector.ErrInterruptNotFound) {
+	if _, err := srv.ResolveInterrupt(tenantCtx("globex"), runID, row.InterruptID, "question", "release", "api", "answer", connector.InterruptAction{}); !errors.Is(err, connector.ErrInterruptNotFound) {
 		t.Fatalf("another tenant resolving: %v, want not found", err)
 	}
-	if _, err := srv.ResolveInterrupt(tenantCtx("acme"), runID, row.InterruptID, "question", "release", "api", "answer"); err != nil {
+	if _, err := srv.ResolveInterrupt(tenantCtx("acme"), runID, row.InterruptID, "question", "release", "api", "answer", connector.InterruptAction{}); err != nil {
 		t.Fatalf("the owner tenant resolving: %v", err)
 	}
 	// Reopening an open run keeps it; an ended one is replaced.
