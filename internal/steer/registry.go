@@ -142,6 +142,9 @@ type Message struct {
 	// the server (snapped to a clean boundary) so the loop applies them verbatim.
 	KeepN     int
 	KeepFirst bool
+	// Round, on a verdict, is the review round it rules on: a hold at another
+	// round discards it. 0 rules on whatever is held.
+	Round int
 	// Content, when set, is an operator turn given as content blocks
 	// (trusted-text and untrusted-block) instead of Text alone: the loop
 	// fences each untrusted-block exactly as one in a run's prompt (RFC HE,

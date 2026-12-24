@@ -2231,6 +2231,10 @@ export interface Agent {
    *  (`awaited_state: "review"`) or the child run ids, comma-separated and
    *  bounded (`awaited_state: "children"`) the run waits on. */
   awaited_on?: string;
+  /** The answer a run held for review waits for a verdict on.
+   *  {@link LoomcycleClient.getAgent} / getRun only, and only while the run is
+   *  held. */
+  held_review?: HeldReview;
   /** Where a `queued` run stands now: 1 is the next to start. For
    *  `queue_reason: "user_cap"` it counts only the same user's waiting runs.
    *  {@link LoomcycleClient.getAgent} / getRun only, from the replica that
@@ -3869,6 +3873,21 @@ export interface ReplaySessionResult {
  *  transcript intact). This is NOT whole-run cancel ({@link
  *  LoomcycleClient.cancelAgent}). For a team walk `parked` is false: the walk
  *  was ended, not parked. */
+/** An answer held for a verdict. It is not the run's `result`, which a run has
+ *  only once it has ended. */
+export interface HeldReview {
+  /** Counts the holds so far. Send it with {@link LoomcycleClient.reviewRun} so
+   *  the verdict cannot land on a revision you have not read. */
+  round: number;
+  /** The agent_stop hook that held the answer; absent when review arming did. */
+  held_by?: string;
+  /** RFC 3339: when the hold ends as rejected if nobody rules. Absent with no
+   *  review deadline. */
+  expires_at?: string;
+  /** The text held; empty for a no-trace run. */
+  answer: string;
+}
+
 /** Result of {@link LoomcycleClient.reviewRun}. */
 export interface ReviewRunResult {
   run_id: string;

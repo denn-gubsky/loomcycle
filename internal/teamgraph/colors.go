@@ -84,7 +84,7 @@ func Resolve(d Definition) Scheme {
 
 // EdgeColor returns the saturated colour for a transition's `on` label:
 // explicit def override (exact label, then kind) → default (success green,
-// conditional blue, pushback orange with a *qa* reason → red).
+// conditional blue, cancelled red, pushback orange with a *qa* reason → red).
 func EdgeColor(d Definition, on string) string {
 	kind := on
 	if i := strings.IndexByte(on, ':'); i >= 0 {
@@ -109,6 +109,8 @@ func EdgeColor(d Definition, on string) string {
 		return namedHues["green"].accent
 	case OnConditional:
 		return namedHues["blue"].accent
+	case OnCancelled:
+		return namedHues["red"].accent
 	case OnPushback:
 		if strings.Contains(strings.ToLower(on), "qa") {
 			return namedHues["red"].accent

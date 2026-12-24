@@ -7309,7 +7309,10 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 	prep.Opts.AnswerAwaited = true
 	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
-	out := teamrun.SpawnResult{RunID: prep.RunID, Status: string(terminalStatusOf(prep.SteerCtx, res, runErr))}
+	out := teamrun.SpawnResult{RunID: prep.RunID, Status: string(terminalStatusOf(prep.SteerCtx, res, runErr)),
+		// The member's own cancel: one that reached it from the walk, or from
+		// the state's timeout, has ended ctx too.
+		CancelRequested: ctx.Err() == nil && cancel.WasRequested(context.Cause(prep.SteerCtx))}
 	if runErr != nil {
 		return out, fmt.Errorf("sub-agent %q failed (agent=%s session=%s run=%s): %w",
 			name, prep.AgentID, prep.SessionID, prep.RunID, runErr)
@@ -7981,6 +7984,10 @@ type agentResponse struct {
 	//                  the background child run ids (state=children)
 	AwaitedState string `json:"awaited_state,omitempty"`
 	AwaitedOn    string `json:"awaited_on,omitempty"`
+	// HeldReview is the answer a run held for review (awaited_state "review")
+	// waits for a verdict on. Single-run read only, like Result, which a held
+	// run does not have yet: its answer is not accepted.
+	HeldReview *connector.HeldReview `json:"held_review,omitempty"`
 	// QueuePosition / QueueReason: where a QUEUED run stands now (RFC EI
 	// P3) — 1 is the next to start — and why it waits: "user_cap" (its user
 	// has its cap of runs active; the position then counts only that user's
@@ -8216,6 +8223,7 @@ func (s *Server) singleRunResponse(ctx context.Context, run store.Run, live bool
 		fillAwaitedStateForRunning(ctx, s.store, single)
 		resp = single[0]
 	}
+	resp.HeldReview = s.HeldReview(ctx, run)
 	resp.Result = run.Result
 	resp.Spec = connector.ServedRunSpec(run.RunConfig)
 	if run.Status == store.RunConfigured {

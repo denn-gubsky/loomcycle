@@ -20,7 +20,7 @@ func TestSpawnRun_ReviewReturnsOnceTheAnswerIsApproved(t *testing.T) {
 	srv, _, st := configuredMCP(t)
 	httpSrv := srv.cfg.Connector.(interface {
 		SetSteerRegistry(*steer.Registry)
-		ReviewRun(ctx context.Context, runID, decision, feedback, source string) (bool, error)
+		ReviewRun(ctx context.Context, runID, decision, feedback string, round int, source string) (bool, error)
 	})
 	httpSrv.SetSteerRegistry(steer.NewRegistry(0))
 
@@ -52,7 +52,7 @@ func TestSpawnRun_ReviewReturnsOnceTheAnswerIsApproved(t *testing.T) {
 		t.Fatal("spawn_run returned before the held answer was ruled on")
 	case <-time.After(50 * time.Millisecond):
 	}
-	if _, err := httpSrv.ReviewRun(context.Background(), runID, "approve", "", "api"); err != nil {
+	if _, err := httpSrv.ReviewRun(context.Background(), runID, "approve", "", 0, "api"); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -159,7 +159,7 @@ func TestSpawnRun_ReviewRejectedReportsRejectedWithTheLastAnswer(t *testing.T) {
 	srv, _, st := configuredMCP(t)
 	httpSrv := srv.cfg.Connector.(interface {
 		SetSteerRegistry(*steer.Registry)
-		ReviewRun(ctx context.Context, runID, decision, feedback, source string) (bool, error)
+		ReviewRun(ctx context.Context, runID, decision, feedback string, round int, source string) (bool, error)
 	})
 	httpSrv.SetSteerRegistry(steer.NewRegistry(0))
 
@@ -171,11 +171,11 @@ func TestSpawnRun_ReviewRejectedReportsRejectedWithTheLastAnswer(t *testing.T) {
 		done <- r
 	}()
 	run := heldRun(t, st, 1)
-	if _, err := httpSrv.ReviewRun(context.Background(), run.ID, "reject", "redo it", "api"); err != nil {
+	if _, err := httpSrv.ReviewRun(context.Background(), run.ID, "reject", "redo it", 0, "api"); err != nil {
 		t.Fatal(err)
 	}
 	heldRun(t, st, 2)
-	if _, err := httpSrv.ReviewRun(context.Background(), run.ID, "reject", "", "api"); err != nil {
+	if _, err := httpSrv.ReviewRun(context.Background(), run.ID, "reject", "", 0, "api"); err != nil {
 		t.Fatal(err)
 	}
 	select {

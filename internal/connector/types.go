@@ -480,12 +480,32 @@ type Run struct {
 	// listing, as on HTTP and gRPC, since each costs a store read.
 	AwaitedState string `json:"awaited_state,omitempty"`
 	AwaitedOn    string `json:"awaited_on,omitempty"`
+	// HeldReview is the answer a run held for review waits for a verdict on.
+	// Set by the single-run reads, and only while the run is held.
+	HeldReview *HeldReview `json:"held_review,omitempty"`
 	// QueuePosition / QueueReason: where a QUEUED run stands now — 1 is the
 	// next to start — and why it waits ("user_cap" or "global_cap"; for
 	// user_cap the position counts only the same user's waiting runs). Set by
 	// the single-run reads, on the replica that holds the run's wait.
 	QueuePosition int    `json:"queue_position,omitempty"`
 	QueueReason   string `json:"queue_reason,omitempty"`
+}
+
+// HeldReview is an answer held for a verdict: what a reviewer rules on. It is
+// not the run's result, which a run has only once it has ended.
+type HeldReview struct {
+	// Round counts the holds so far. Send it with the verdict so a revision
+	// that replaced this answer is not ruled on by mistake.
+	Round int `json:"round"`
+	// HeldBy names the agent_stop hook that held the answer; absent when
+	// review arming did.
+	HeldBy string `json:"held_by,omitempty"`
+	// ExpiresAt (RFC 3339) is when the hold ends as rejected if nobody rules;
+	// absent with no review deadline.
+	ExpiresAt string `json:"expires_at,omitempty"`
+	// Answer is the text held. Empty for a no-trace run, whose text is not
+	// stored.
+	Answer string `json:"answer"`
 }
 
 // ListRunsFilter selects which runs ListRuns returns. Empty fields

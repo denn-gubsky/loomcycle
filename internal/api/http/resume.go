@@ -2151,16 +2151,24 @@ func runInputFromEvents(runEvents []store.Event) ([]tools.UntrustedInput, string
 // loop.RunResult.FinalText. Returns "" if the transcript is unreadable or has
 // no assistant text (the caller substitutes a "no final text" placeholder).
 func (s *Server) childFinalText(ctx context.Context, child store.Run) string {
-	if child.SessionID == "" {
+	return s.runFinalText(ctx, child)
+}
+
+// runFinalText is the text of the run's last assistant turn, "" when there is
+// none. Compactions are left out of the replay: they rewrite what the model is
+// sent, not what it answered, and one made while the run is held or parked
+// would otherwise put its own acknowledgement in the answer's place.
+func (s *Server) runFinalText(ctx context.Context, run store.Run) string {
+	if run.SessionID == "" {
 		return ""
 	}
-	events, err := s.store.GetTranscript(ctx, child.SessionID)
+	events, err := s.store.GetTranscript(ctx, run.SessionID)
 	if err != nil {
 		return ""
 	}
 	runEvents := make([]store.Event, 0, len(events))
 	for _, e := range events {
-		if e.RunID == child.ID {
+		if e.RunID == run.ID && e.Type != string(providers.EventContextCompaction) {
 			runEvents = append(runEvents, e)
 		}
 	}

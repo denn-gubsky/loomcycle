@@ -2224,15 +2224,23 @@ export class LoomcycleClient {
    * Rejects with a LoomcycleError of status 409 (body code `not_held`) when
    * the run is live but not held, NotFoundError (404) for an unknown, finished
    * or cross-tenant run, and InvalidArgumentError (400) for feedback on an
-   * approval. Mirrors POST /v1/runs/{run_id}/review.
+   * approval.
+   *
+   * `opts.round` is the round of the answer you read (`held_review.round` on
+   * {@link getRun}, or the `awaiting_review` event). When the run is held at
+   * another round, because someone else sent the answer back meanwhile, the
+   * verdict is refused with 409 (body code `round_mismatch`, `round` the current
+   * one) instead of ruling on a revision you have not seen. Omit it to rule on
+   * whatever is held. Mirrors POST /v1/runs/{run_id}/review.
    */
   async reviewRun(
     runId: string,
     decision: "approve" | "reject",
-    opts?: { feedback?: string; signal?: AbortSignal },
+    opts?: { feedback?: string; round?: number; signal?: AbortSignal },
   ): Promise<ReviewRunResult> {
     const body: Record<string, unknown> = { decision };
     if (opts?.feedback !== undefined) body.feedback = opts.feedback;
+    if (opts?.round !== undefined) body.round = opts.round;
     return postJSON<ReviewRunResult>(
       this.ctx,
       `/v1/runs/${encodeURIComponent(runId)}/review`,

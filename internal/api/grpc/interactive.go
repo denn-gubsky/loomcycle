@@ -136,11 +136,11 @@ func (s *Server) ReviewRun(ctx context.Context, req *loomcyclepb.ReviewRunReques
 	if !validIdent(runID) {
 		return nil, status.Error(codes.InvalidArgument, "run_id must match [A-Za-z0-9_-]{1,128}")
 	}
-	delivered, err := s.connector.ReviewRun(ctx, runID, req.GetDecision(), req.GetFeedback(), store.InterruptResolvedByAPI)
+	delivered, err := s.connector.ReviewRun(ctx, runID, req.GetDecision(), req.GetFeedback(), int(req.GetRound()), store.InterruptResolvedByAPI)
 	switch {
 	case errors.Is(err, connector.ErrInvalidReviewDecision):
 		return nil, status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, connector.ErrRunNotHeld):
+	case errors.Is(err, connector.ErrRunNotHeld), errors.Is(err, connector.ErrReviewRoundMismatch):
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, connector.ErrRunNotInFlight):
 		return nil, status.Error(codes.NotFound, err.Error())

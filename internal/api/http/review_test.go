@@ -414,7 +414,7 @@ func TestReviewRun_OnlyTheOwnersMayDeliverAVerdict(t *testing.T) {
 		"an isolated colleague": auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{
 			TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeUser}}),
 	} {
-		if _, err := s.ReviewRun(ctx, runID, "approve", "", "api"); !errors.Is(err, connector.ErrRunNotInFlight) {
+		if _, err := s.ReviewRun(ctx, runID, "approve", "", 0, "api"); !errors.Is(err, connector.ErrRunNotInFlight) {
 			t.Errorf("%s: err = %v, want the opaque not-in-flight", name, err)
 		}
 	}
@@ -424,7 +424,7 @@ func TestReviewRun_OnlyTheOwnersMayDeliverAVerdict(t *testing.T) {
 	default:
 	}
 
-	if _, err := s.ReviewRun(tenantPrincipalCtx("acme", "alice", auth.ScopeRunsCreate), runID, "reject", "  redo  ", "api"); err != nil {
+	if _, err := s.ReviewRun(tenantPrincipalCtx("acme", "alice", auth.ScopeRunsCreate), runID, "reject", "  redo  ", 0, "api"); err != nil {
 		t.Fatalf("owner's verdict: %v", err)
 	}
 	if m := <-q; m.Kind != steer.KindReject || m.Text != "redo" || m.Source != "api" {

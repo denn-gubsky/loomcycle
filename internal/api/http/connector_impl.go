@@ -663,6 +663,7 @@ func (s *Server) singleRunToConnector(ctx context.Context, r store.Run) connecto
 	}
 	if r.Status == store.RunRunning {
 		out.AwaitedState, out.AwaitedOn = awaited.ForRun(ctx, s.store, r.ID)
+		out.HeldReview = s.HeldReview(ctx, r)
 	}
 	if r.Status == store.RunQueued {
 		if q, ok := s.queuePositionOf(r.AgentID); ok {

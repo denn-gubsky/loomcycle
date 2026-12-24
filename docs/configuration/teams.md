@@ -278,6 +278,28 @@ has the operator's own idle timeout.
 Cancelling a parked member (`POST /v1/agents/{agent_id}/cancel`) ends it as
 cancelled, like one cancelled while it works.
 
+### Reading and ruling on a held answer
+
+A member held for review (`"<state>:review"`), like any run held for review, is
+`running` with `awaited_state: "review"`. Its single-run read carries what is
+held:
+
+```sh
+curl "…/v1/runs/r_7c1e…"
+# → {"status":"running","awaited_state":"review",
+#    "held_review":{"round":2,"expires_at":"2026-…","answer":"…"}, …}
+curl -X POST "…/v1/runs/r_7c1e…/review" -d '{"decision":"approve","round":2}'
+```
+
+`held_review` is not the run's `result`, which a run has only once it has ended.
+Send its `round` with the verdict. If somebody else sent the answer back in the
+meantime the run is held at a later round, and the verdict is refused with 409
+`{"code":"round_mismatch","round":3}` instead of ruling on a revision you have
+not read. Without `round` a verdict rules on whatever is held. Listings leave
+`held_review` out, as they do `result`. The same field and argument are on
+`get_run` and `review_run` over MCP, `GetRun` and `ReviewRun` over gRPC, and in
+both client libraries.
+
 Every run a walk state starts — an agent and its consolidator, each parallel
 member, a standalone consolidator, a starter's wave — carries `walk_id` plus
 `state` (the state id it ran in) and `state_visit` on its `parent_context`.
@@ -296,6 +318,28 @@ sub-agent's is the run that started it. The wave fields and the board fields
 stay the member's alone, so a wave's width is the runs its starter dispatched.
 A walk a member starts is such a run too: its own run carries the outer walk's
 fields, and the runs it starts carry its own `walk_id`.
+
+## When a person cancels a member
+
+Cancelling one member of a walk (`POST /v1/agents/{agent_id}/cancel`) fails the
+walk, unless the state says where to go instead:
+
+```yaml
+transitions:
+  - {from: develop, to: review, on: success}
+  - {from: develop, to: stopped, on: cancelled}
+```
+
+An `agent`, `parallel` or `consolidator` state may have a `cancelled`
+transition beside its others. In a `parallel` state one cancelled member ends
+the state: the other members are cancelled too. The next state receives what
+this state was handed, not the unfinished answer, nothing is captured, and the
+step in the walk's trace names the run in `cancelled_run_id`.
+
+Only a cancel of the member itself takes it. A failure, a timeout, a limit that
+ran out or an answer the provider cut does not, and cancelling the walk still
+ends the walk. A starter needs no such transition: its cancelled run is
+published to the sink, and the wave goes on.
 
 ## A walk bound to a board card
 

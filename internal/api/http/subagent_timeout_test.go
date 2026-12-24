@@ -112,7 +112,7 @@ func TestSubAgentTimeout_AHeldChildReportsItsHoldToTheBound(t *testing.T) {
 	if childRun == "" {
 		t.Fatal("the child was never held")
 	}
-	if _, err := h.srv.ReviewRun(context.Background(), childRun, "approve", "", "api"); err != nil {
+	if _, err := h.srv.ReviewRun(context.Background(), childRun, "approve", "", 0, "api"); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	if err := <-done; err != nil {
