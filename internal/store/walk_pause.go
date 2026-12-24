@@ -7,8 +7,9 @@ import (
 
 // WalkPause types.
 const (
-	WalkPauseBreakpoint   = "breakpoint"    // stopped before a state dispatches
-	WalkPauseIterationCap = "iteration_cap" // a state ran out of iterations
+	WalkPauseBreakpoint    = "breakpoint"     // stopped before a state dispatches
+	WalkPauseIterationCap  = "iteration_cap"  // a state ran out of iterations
+	WalkPauseTransitionCap = "transition_cap" // a transition ran out of takes
 )
 
 // Answers a walk pause offers (WalkPause.Answers).
@@ -43,6 +44,13 @@ type WalkPause struct {
 	Count         int      `json:"count,omitempty"`
 	MaxIterations int      `json:"max_iterations,omitempty"`
 	RerouteTo     []string `json:"reroute_to,omitempty"`
+
+	// A transition cap: Transition is the used-up transition's label, out of
+	// State and into To. Count is the take that was refused, and RerouteTo is
+	// as above.
+	Transition string `json:"transition,omitempty"`
+	To         string `json:"to,omitempty"`
+	MaxTakes   int    `json:"max_takes,omitempty"`
 
 	// Answers are the actions a typed answer may name.
 	Answers []string `json:"answers"`

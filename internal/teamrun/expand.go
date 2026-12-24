@@ -34,7 +34,7 @@ var varRe = regexp.MustCompile(`\$\{var\.([a-zA-Z0-9_-]{1,64})(?::-(.*?))?\}`)
 // tokenRe matches the built-in tokens. A FIXED ENUM, not an expression
 // language — the list stays tiny on purpose, and `${now.*}` / `${team.*}` are
 // genuinely new because the runtime had no time or walk-position token at all.
-var tokenRe = regexp.MustCompile(`\$\{(now\.iso8601|now\.unix|now\.date|team\.state|team\.iteration)\}`)
+var tokenRe = regexp.MustCompile(`\$\{(now\.iso8601|now\.unix|now\.date|team\.state|team\.iteration|team\.iteration_limit|team\.iterations_left|team\.takes_left)\}`)
 
 // placeholderDelims is what a resolved variable value may never contain. See
 // Expand for why this is a security rule rather than hygiene.
@@ -50,6 +50,10 @@ type Env struct {
 	Now       time.Time
 	State     string
 	Iteration int
+	// IterationLimit is how often the walk may enter the state in all.
+	IterationLimit int
+	// TakesLeft is Rounds.TakesLeft.
+	TakesLeft string
 	// WalkID identifies the traversal, carried here so a handler that spawns
 	// does not need the Task to correlate what it spawned. NOT a token: it is
 	// deliberately absent from Values, because a walk id in a prompt is a
@@ -75,6 +79,9 @@ func (e Env) Values() map[string]string {
 	out["now.date"] = e.Now.UTC().Format("2006-01-02")
 	out["team.state"] = e.State
 	out["team.iteration"] = strconv.Itoa(e.Iteration)
+	out["team.iteration_limit"] = strconv.Itoa(e.IterationLimit)
+	out["team.iterations_left"] = strconv.Itoa(e.IterationLimit - e.Iteration)
+	out["team.takes_left"] = e.TakesLeft
 	return out
 }
 
@@ -135,6 +142,12 @@ func Expand(s string, env Env) (out string, refused []string) {
 			return env.State
 		case "${team.iteration}":
 			return strconv.Itoa(env.Iteration)
+		case "${team.iteration_limit}":
+			return strconv.Itoa(env.IterationLimit)
+		case "${team.iterations_left}":
+			return strconv.Itoa(env.IterationLimit - env.Iteration)
+		case "${team.takes_left}":
+			return env.TakesLeft
 		}
 		return ""
 	})

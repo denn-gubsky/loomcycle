@@ -87,6 +87,7 @@ func validateAll(out *issues, d Definition) {
 		}
 	}
 	validateInputSourcePlacement(out, d, entryOK)
+	validateLimits(out, d, states, badID)
 	validateLocal(out, d)
 
 	// Transitions: endpoints resolve; `on` well-formed; per-state label uniqueness.
@@ -127,6 +128,16 @@ func validateAll(out *issues, d Definition) {
 		outbound[t.From][t.On] = true
 		if toOK {
 			adj[t.From] = append(adj[t.From], t.To)
+		}
+		if t.OnExhausted != "" {
+			adj[t.From] = append(adj[t.From], t.OnExhausted)
+		}
+	}
+	// A used-up state's route leaves from wherever the state would have been
+	// entered; as an edge of the state itself it reaches the same states.
+	for _, s := range states {
+		if s.OnExhausted != "" {
+			adj[s.ID] = append(adj[s.ID], s.OnExhausted)
 		}
 	}
 

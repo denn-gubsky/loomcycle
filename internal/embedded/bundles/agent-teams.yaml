@@ -331,6 +331,11 @@ skills:
       the per-state cap. Pick a realistic number (a review might bounce 2–3 times,
       not 50). When a state exceeds its cap the run stops and reports the capped
       state, so the operator can intervene rather than loop forever.
+      Loops differ, so limit each by itself: a state takes its own
+      `max_iterations`, a transition `max_takes` (how often a walk may take it).
+      Add `on_exhausted: "<state>"` beside either to send the work on, for example
+      to a state that asks a person, instead of stopping the run:
+      `{"from":"review","to":"implementation","on":"pushback:rework","max_takes":3,"on_exhausted":"escalate"}`.
 
       ## Colour scheme (presentation only — excluded from the content hash)
       Recolouring never forks a team's identity. Defaults, overridable via a

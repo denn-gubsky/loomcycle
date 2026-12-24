@@ -95,6 +95,40 @@ func TestTeamDefRun_AnIterationCapIsReroutedWithATypedAction(t *testing.T) {
 	waitRunEnded(t, h.st, walkID)
 }
 
+// TestTeamDefRun_AUsedUpTransitionAsksThenEndsWithItsOwnStatus: the question
+// names the transition as data, continue takes it once more, and abort ends the
+// walk; without interrupt_on_cap the walk answers transition_cap.
+func TestTeamDefRun_AUsedUpTransitionAsksThenEndsWithItsOwnStatus(t *testing.T) {
+	h := newWalkHarness(t)
+	seedTenantTeam(t, h.st, "acme", "limited", `{"entry":"a","states":[`+
+		`{"state":"a","handler":{"kind":"agent","agent":"writer"}},{"state":"b","handler":{"kind":"agent","agent":"writer"}}],`+
+		`"transitions":[{"from":"a","to":"b","on":"success"},{"from":"b","to":"a","on":"success","max_takes":1}]}`)
+	walkID := h.postTeamDef(alicePrincipal, `{"op":"run","name":"limited","input":"go","interrupt_on_cap":true,"mode":"detach"}`)
+	members := func() int {
+		runs, err := h.st.ListRunsByParentRunID(context.Background(), walkID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(runs)
+	}
+	for i, action := range []string{"continue", "abort"} {
+		row := waitPendingInterrupt(t, h.st, walkID)
+		p := row.WalkPause
+		if p == nil || p.Type != store.WalkPauseTransitionCap || p.State != "b" || p.To != "a" || p.Transition != "success" ||
+			p.MaxTakes != 1 || p.MaxIterations != 0 || strings.Join(p.RerouteTo, ",") != "a,b" {
+			b, _ := json.Marshal(p)
+			t.Fatalf("ask %d: walk_pause = %s, want b's transition to a used up at 1", i, b)
+		}
+		if n := members(); n != 4+2*i {
+			t.Errorf("ask %d: %d members, want %d", i, n, 4+2*i)
+		}
+		if code, body := h.postResolve(walkID, row.InterruptID, `{"action":"`+action+`"}`); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", action, code, body)
+		}
+	}
+	waitRunEnded(t, h.st, walkID)
+}
+
 // TestTeamDefRun_AWalkStopsBeforeItsSecondAgentState: armed on an agent state,
 // the pause comes with no run of that state made; a release is refused, in
 // words too, and continue starts it.

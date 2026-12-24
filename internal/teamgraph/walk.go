@@ -14,23 +14,25 @@ func StateByID(d Definition, id string) (State, bool) {
 	return State{}, false
 }
 
-// NextState resolves the outbound transition from `from` whose `on` label equals
-// `on` (e.g. "success", "pushback:code-fix"), returning the destination state
-// id. Validate guarantees a state's outbound labels are unique, so at most one
-// transition matches.
-func NextState(d Definition, from, on string) (string, bool) {
+// TransitionOn is the outbound transition from `from` whose `on` label equals
+// `on` (e.g. "success", "pushback:code-fix"). Validate guarantees a state's
+// outbound labels are unique, so at most one transition matches.
+func TransitionOn(d Definition, from, on string) (Transition, bool) {
 	for _, t := range d.Transitions {
 		if t.From == from && t.On == on {
-			return t.To, true
+			return t, true
 		}
 	}
-	return "", false
+	return Transition{}, false
 }
 
-// EffectiveMaxIterations is the per-state cycle cap: the definition's value, or
-// DefaultMaxIterations when unset (0). Validate rejects negatives.
-func EffectiveMaxIterations(d Definition) int {
-	if d.MaxIterations > 0 {
+// EffectiveMaxIterations is a state's cycle cap: its own, else the
+// definition's, else DefaultMaxIterations. Validate rejects negatives.
+func EffectiveMaxIterations(d Definition, st State) int {
+	switch {
+	case st.MaxIterations > 0:
+		return st.MaxIterations
+	case d.MaxIterations > 0:
 		return d.MaxIterations
 	}
 	return DefaultMaxIterations

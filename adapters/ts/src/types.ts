@@ -5320,11 +5320,11 @@ export type InterruptStatus = "pending" | "resolved" | "declined" | "timed_out" 
  *  Answer it with `resolveInterrupt({ action, … })`. */
 export interface WalkPause {
   /** `breakpoint`: stopped before a state dispatches. `iteration_cap`: a state
-   *  ran out of iterations. */
-  type: "breakpoint" | "iteration_cap";
+   *  ran out of iterations. `transition_cap`: a transition ran out of takes. */
+  type: "breakpoint" | "iteration_cap" | "transition_cap";
   team: string;
   state: string;
-  /** The visit number the state's runs carry. Not set for an iteration cap. */
+  /** The visit number the state's runs carry. Not set for a cap. */
   state_visit?: number;
   /** The wave being held: its size, and how many of its runs are pending. */
   wave_id?: string;
@@ -5334,9 +5334,15 @@ export interface WalkPause {
    *  text. Only on the interrupt itself, not on the `interruption_pending`
    *  event. */
   prompts?: WalkPausePrompt[];
-  /** An iteration cap: how often the state was entered, and its limit. */
+  /** An iteration cap: how often the state was entered, and its limit. A
+   *  transition cap: `count` is the take that was refused. */
   count?: number;
   max_iterations?: number;
+  /** A transition cap: the used-up transition's `on` label out of `state`,
+   *  where it leads, and its limit. */
+  transition?: string;
+  to?: string;
+  max_takes?: number;
   /** The states a `reroute` may name. */
   reroute_to?: string[];
   /** The actions this pause takes. */
@@ -5910,12 +5916,17 @@ export interface TeamRunStep {
   output: string;
   /** A `decision` state's answer. Absent on every other kind. */
   answer?: TeamDecisionAnswer;
+  /** A used-up limit picked `next`: the taken edge's `max_takes`, or the cap of
+   *  the state itself, whose handler then did not run. */
+  limit?: "transition" | "state";
   [extra: string]: unknown;
 }
 
 /** Result of {@link LoomcycleClient.runTeam} (op=run) — the walk trace. `status`
- *  is `"completed"` (a terminal state was reached) or `"iteration_cap"` (a
- *  state's cycle cap tripped; `capped_state` + `iteration_count` describe it).
+ *  is `"completed"` (a terminal state was reached), `"iteration_cap"` (a
+ *  state's cycle cap tripped; `capped_state` + `iteration_count` describe it)
+ *  or `"transition_cap"` (a transition's `max_takes` was used up;
+ *  `capped_transition` out of `capped_state`, + `take_count`).
  *  `steps` is the per-state trace. Extra fields are tolerated (the run output
  *  varies by outcome), so callers narrow as needed. */
 export interface TeamRunResult {
@@ -5934,6 +5945,9 @@ export interface TeamRunResult {
   capped_state?: string;
   max_iterations?: number;
   iteration_count?: number;
+  capped_transition?: string;
+  max_takes?: number;
+  take_count?: number;
   /** The per-state trace. Absent when `deduplicated` is set: the trace is
    *  built by the request that walks and is not stored on the run, so a retry
    *  answered from the key has none to return. */
@@ -6017,9 +6031,10 @@ export interface TeamRunTarget {
    *  it has no `steps`: read the walk's member runs for those. Refused with
    *  `boardChunkId`, which already resumes a stored position. */
   idempotencyKey?: string;
-  /** When a state hits its iteration cap, ask a human (an interruption)
-   *  whether to continue, `reroute:<state>` or abort, instead of ending with
-   *  the `iteration_cap` outcome. An ask nobody answers, that times out or is
+  /** When a state hits its iteration cap, or a transition its `max_takes`, and
+   *  it declares no `on_exhausted`, ask a human (an interruption) whether to
+   *  continue, `reroute:<state>` or abort, instead of ending with the
+   *  `iteration_cap` or `transition_cap` outcome. An ask nobody answers, that times out or is
    *  declined aborts the walk. Default false. */
   interruptOnCap?: boolean;
 }

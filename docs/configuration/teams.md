@@ -157,6 +157,44 @@ items:
 - Sink, review, hooks, `timeout_ms` and walk stamping behave as for a channel
   Starter.
 
+## Limiting a loop
+
+A team that sends work back needs a rule for when to stop. `max_iterations` caps
+how often a walk may enter each state (default 10, at most 1000). A state may set
+its own, and a transition may be limited by itself:
+
+```yaml
+states:
+  - {state: develop, handler: {kind: agent, agent: dev}, max_iterations: 6, on_exhausted: ask}
+transitions:
+  - {from: review, to: develop, on: "pushback:rework", max_takes: 3, on_exhausted: ask}
+  - {from: qa, to: develop, on: "pushback:defect", max_takes: 2}
+```
+
+- `max_takes` is how often one walk may take the transition. When it is selected
+  once more, the walk goes to the state `on_exhausted` names, with the same output
+  as its input.
+- `on_exhausted` on a state says where the walk goes when it would enter the state
+  once more than its cap allows. The state's handler does not run.
+- A declared route is taken without asking anybody. Without one the walk ends with
+  `status: "transition_cap"` (`capped_state`, `capped_transition`, `max_takes`,
+  `take_count`) or `"iteration_cap"`, or asks a person first when it was started
+  with `interrupt_on_cap`. There `continue` gives a transition one more take, and a
+  state a fresh window.
+- A step of the result that a used-up limit redirected has `limit: "transition"` or
+  `"state"`.
+- A route cannot lead to a starter that reads the walk's input. Two used-up states
+  whose routes lead to each other do not go round: the walk ends with
+  `iteration_cap`.
+- The counts belong to one walk. A walk bound to a board card that is started again
+  counts from zero.
+
+A state's prompts can say which round it is: `${team.iteration}` of
+`${team.iteration_limit}`, with `${team.iterations_left}` after this one.
+`${team.takes_left}` is the fewest takes left among the limited transitions out of
+the state, or, for a state with none, among those into it; it is empty when neither
+has a limit. At 0 the reviewer above can still send work back, and it goes to `ask`.
+
 ## Watching a team walk live
 
 A team walk is a run, and its **`run_id` is also its walk id** — the correlation
@@ -220,7 +258,9 @@ Before an `agent` or `parallel` state there is no `wave_id`, and `answers` has n
 `release`.
 
 A walk stopped by `interrupt_on_cap` has `type: "iteration_cap"`, with `count`,
-`max_iterations` and the states a reroute may name in `reroute_to`. `prompts` is
+`max_iterations` and the states a reroute may name in `reroute_to`. Stopped at a
+transition's limit it has `type: "transition_cap"`, with `transition` (the label),
+`to`, `max_takes`, `count` and `reroute_to`. `prompts` is
 what each pending run will be asked, up to 8 KiB each and 256 KiB together; one
 that was cut has `truncated: true`. Prompts quote channel messages and other
 agents' answers, so show them as plain text. The `interruption_pending` event and

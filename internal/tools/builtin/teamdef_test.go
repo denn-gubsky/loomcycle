@@ -222,6 +222,45 @@ func TestTeamDefTool_Run_IterationCap(t *testing.T) {
 	}
 }
 
+// A used-up transition is an outcome of its own, and a declared route shows in
+// the trace as what a limit decided.
+func TestTeamDefTool_Run_UsedUpTransitionIsReported(t *testing.T) {
+	tool, ctx, done := teamDefFixture(t)
+	defer done()
+	tool.Spawn = textSpawn(func(_ context.Context, agent string, _ teamrun.Prompt, _ string) (string, error) {
+		return agent + " done", nil
+	})
+	graph := func(route string) string {
+		return `{"entry":"a","states":[
+		 {"state":"a","handler":{"kind":"agent","agent":"a"}},{"state":"b","handler":{"kind":"agent","agent":"b"}},
+		 {"state":"end","handler":{"kind":"terminal"}}],
+		 "transitions":[{"from":"a","to":"b","on":"success"},{"from":"a","to":"end","on":"pushback:stop"},
+		 {"from":"b","to":"a","on":"success","max_takes":1` + route + `}]}`
+	}
+	run := func(name, route string) map[string]any {
+		createTeam(t, tool, ctx, name, graph(route))
+		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"run","name":"`+name+`","input":"x"}`))
+		if res.IsError {
+			t.Fatalf("%s: %s", name, res.Text)
+		}
+		return decodeResult(t, res.Text)
+	}
+	out := run("limited", "")
+	if out["status"] != "transition_cap" || out["capped_state"] != "b" || out["capped_transition"] != "success" ||
+		out["max_takes"] != 1.0 || out["take_count"] != 2.0 {
+		t.Errorf("answer = %v, want transition_cap for b's success at 1", out)
+	}
+	out = run("routed", `,"on_exhausted":"end"`)
+	steps := out["steps"].([]any)
+	last := steps[len(steps)-1].(map[string]any)
+	if out["status"] != "completed" || out["final_state"] != "end" || last["limit"] != "transition" || last["next"] != "end" {
+		t.Errorf("answer = %v, want completed at end, the last step sent there by a limit", out)
+	}
+	if first := steps[0].(map[string]any); first["limit"] != nil {
+		t.Errorf("an ordinary step carries limit: %v", first)
+	}
+}
+
 func TestTeamDefTool_Run_UnknownTeam(t *testing.T) {
 	tool, ctx, done := teamDefFixture(t)
 	defer done()

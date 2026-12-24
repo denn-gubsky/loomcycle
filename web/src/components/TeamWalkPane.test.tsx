@@ -190,6 +190,29 @@ describe("TeamWalkView", () => {
     expect(html).not.toContain("Release");
   });
 
+  it("names the used-up transition and offers one more take", () => {
+    const cap: InterruptRow = {
+      ...pause,
+      walk_pause: {
+        type: "transition_cap",
+        team: "triage",
+        state: "review",
+        count: 4,
+        transition: "pushback:rework",
+        to: "draft",
+        max_takes: 3,
+        reroute_to: ["draft", "publish"],
+        answers: ["continue", "reroute", "abort"],
+      },
+    };
+    const html = render({ interrupts: [cap] });
+    expect(html).toContain("The step <code>pushback:rework</code> from <code>review</code> to <code>draft</code> is used up: its limit is 3.");
+    expect(html).toContain('<option value="publish">publish</option>');
+    expect(html).toContain("Take it once more");
+    expect(html).toContain("Reroute");
+    expect(html).not.toContain("Release");
+  });
+
   it("shows the breakpoints editor seeded from the walk's armed set", () => {
     const html = render({});
     expect(html).toContain('value="draft:review"');
