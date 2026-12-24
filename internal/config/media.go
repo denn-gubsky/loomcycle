@@ -12,7 +12,7 @@ import (
 )
 
 // media.go — the operator's `media:` block (RFC IT): which models make
-// pictures for an agent's Media tool, under names the operator chose, and what
+// pictures and sounds for an agent's Media tool, under names the operator chose, and what
 // a run and a tenant may spend on them. The per-agent block is in
 // agent_media.go.
 
@@ -32,12 +32,26 @@ var mediaMakes = map[string]string{
 	MediaMakesMusic:   ModelKindAudioGenerator,
 }
 
-// mediaDrivers is, for each value of makes, the drivers that make it. One with
-// no driver is refused at load: a profile no call could serve is an error the
-// operator should read at boot, not a model on its first call.
+// mediaDrivers is, for each value of makes, the drivers that make it. A profile
+// on another one is refused at load: that no call could serve it is an error
+// the operator should read at boot, not a model on its first call.
 var mediaDrivers = map[string][]string{
 	MediaMakesPicture: {"gemini", "openai"},
+	MediaMakesVector:  {"gemini"},
+	MediaMakesSound:   {"openai"},
+	MediaMakesMusic:   {"gemini"},
 }
+
+// MediaDrivers are the provider drivers that make what makes names.
+func MediaDrivers(makes string) []string { return mediaDrivers[makes] }
+
+// IsMediaKind reports whether an alias of kind makes pictures or sounds.
+func IsMediaKind(kind string) bool {
+	return kind == ModelKindImageGenerator || kind == ModelKindAudioGenerator
+}
+
+// MediaMakesAudio reports whether makes is measured in seconds.
+func MediaMakesAudio(makes string) bool { return mediaMakes[makes] == ModelKindAudioGenerator }
 
 // The sizes a profile may offer, by the longer side's nominal pixels.
 const (
@@ -50,11 +64,20 @@ var mediaSizes = []string{MediaSize1K, MediaSize2K}
 // Defaults and bounds of the media block.
 const (
 	MediaDefaultMaxPicturesPerRun     = 20
+	MediaDefaultMaxAudioSecondsPerRun = 600
 	MediaDefaultMaxCostPerRun         = 2.00
 	MediaDefaultMaxCostPerTenantMonth = 20.00
 	MediaDefaultTimeoutSeconds        = 300
 	// MediaMaxReferences bounds the pictures one call may send along.
 	MediaMaxReferences = 16
+	// MediaDefaultSoundSeconds is a sound profile's max_seconds when it names
+	// none, and MediaMaxSoundSeconds the most it may say: an interface sound or
+	// a jingle is short, and longer files do not fit the bytes kept.
+	MediaDefaultSoundSeconds = 10
+	MediaMaxSoundSeconds     = 180
+	// The same for music, whose engines write a few minutes at most.
+	MediaDefaultMusicSeconds = 180
+	MediaMaxMusicSeconds     = 300
 )
 
 // mediaProfileName is what a profile may be called: a model names it in a
@@ -74,6 +97,9 @@ type MediaConfig struct {
 	// MaxPicturesPerRun bounds the pictures of a run and, as the same number,
 	// of its whole tree. 0 = 20.
 	MaxPicturesPerRun int `yaml:"max_pictures_per_run"`
+	// MaxAudioSecondsPerRun bounds the seconds of sound of a run and its
+	// tree, asked for or made, whichever is more: money does not bound an engine that costs nothing. 0 = 600.
+	MaxAudioSecondsPerRun int `yaml:"max_audio_seconds_per_run"`
 	// MaxCostPerRun is the money a run and its tree may spend on generation,
 	// in pricing.currency. Unset = 2.00; 0 = no money cap. A pointer, so the
 	// written 0 is not mistaken for unset.
@@ -95,16 +121,19 @@ type MediaProfile struct {
 	Makes string `yaml:"makes"`
 	// About tells an agent's model what the profile is for.
 	About string `yaml:"about"`
-	// Sizes are the picture sizes a call may ask for; the first is what a call
-	// gets that names none. Omitted = [1k].
+	// Sizes, of a picture only, are the sizes a call may ask for; the first is
+	// what a call gets that names none. Omitted = [1k].
 	Sizes []string `yaml:"sizes"`
 	// Transparent states that the engine returns a real alpha channel. It is
 	// the operator's word, checked before a call: an engine without one
-	// answers such a request with an opaque picture.
+	// answers such a request with an opaque picture. Of a picture only.
 	Transparent bool `yaml:"transparent"`
 	// References is how many pictures a call may send along. 0 refuses them:
 	// sending a person's picture to a vendor is the operator's explicit choice.
 	References int `yaml:"references"`
+	// MaxSeconds, of a sound or of music, is the longest one a call may ask
+	// for. 0 = 10 for a sound, 180 for music.
+	MaxSeconds int `yaml:"max_seconds"`
 	// Terms is the operator's sentence about the licence, copied to the result
 	// and the file's record. The runtime does not interpret it.
 	Terms string `yaml:"terms"`
@@ -136,6 +165,7 @@ func (m *MediaConfig) Resolved() *MediaConfig {
 	}
 	out := *m
 	out.MaxPicturesPerRun = orDefaultInt(out.MaxPicturesPerRun, MediaDefaultMaxPicturesPerRun)
+	out.MaxAudioSecondsPerRun = orDefaultInt(out.MaxAudioSecondsPerRun, MediaDefaultMaxAudioSecondsPerRun)
 	out.TimeoutSeconds = orDefaultInt(out.TimeoutSeconds, MediaDefaultTimeoutSeconds)
 	out.MaxCostPerRun = moneyOr(m.MaxCostPerRun, MediaDefaultMaxCostPerRun)
 	out.MaxCostPerTenantMonth = moneyOr(m.MaxCostPerTenantMonth, MediaDefaultMaxCostPerTenantMonth)
@@ -145,6 +175,12 @@ func (m *MediaConfig) Resolved() *MediaConfig {
 		p := m.Profiles[name]
 		if len(p.Sizes) == 0 && p.Makes == MediaMakesPicture {
 			p.Sizes = []string{MediaSize1K}
+		}
+		if p.Makes == MediaMakesSound {
+			p.MaxSeconds = orDefaultInt(p.MaxSeconds, MediaDefaultSoundSeconds)
+		}
+		if p.Makes == MediaMakesMusic {
+			p.MaxSeconds = orDefaultInt(p.MaxSeconds, MediaDefaultMusicSeconds)
 		}
 		out.Profiles[name] = p
 		made[p.Makes] = append(made[p.Makes], name)
@@ -199,6 +235,9 @@ func (c *Config) validateMedia(m *MediaConfig) error {
 	if m.MaxPicturesPerRun < 0 {
 		return fmt.Errorf("media.max_pictures_per_run must be >= 0 (0 = %d), got %d", MediaDefaultMaxPicturesPerRun, m.MaxPicturesPerRun)
 	}
+	if m.MaxAudioSecondsPerRun < 0 {
+		return fmt.Errorf("media.max_audio_seconds_per_run must be >= 0 (0 = %d), got %d", MediaDefaultMaxAudioSecondsPerRun, m.MaxAudioSecondsPerRun)
+	}
 	if m.TimeoutSeconds < 0 {
 		return fmt.Errorf("media.timeout_s must be >= 0 (0 = %d), got %d", MediaDefaultTimeoutSeconds, m.TimeoutSeconds)
 	}
@@ -207,6 +246,15 @@ func (c *Config) validateMedia(m *MediaConfig) error {
 	}
 	if err := checkMoney("media.max_cost_per_tenant_month", m.MaxCostPerTenantMonth); err != nil {
 		return err
+	}
+	// Every call keeps its file in the run's inbox, which only such a volume
+	// gives; the tool refuses without one.
+	inboxes := false
+	for _, v := range c.Volumes {
+		inboxes = inboxes || v.DynamicRoot
+	}
+	if !inboxes {
+		c.Warnings = append(c.Warnings, "media is set and no volume has dynamic_root: true, so runs have no inbox to keep a file in and every Media call will be refused (no_run)")
 	}
 	r := m.Resolved()
 	_, perRun := MediaMoneyCap(r.MaxCostPerRun)
@@ -242,7 +290,7 @@ func (c *Config) validateMedia(m *MediaConfig) error {
 	}
 	for _, makes := range sortedKeys(count) {
 		if count[makes] > 1 && m.Defaults[makes] == "" {
-			return fmt.Errorf("media.defaults.%s is required: %d profiles make a %s, so a call that names none needs to know which", makes, count[makes], makes)
+			return fmt.Errorf("media.defaults.%s is required: %d profiles make %s, so a call that names none needs to know which", makes, count[makes], aMedia(makes))
 		}
 	}
 	return nil
@@ -261,9 +309,6 @@ func (c *Config) validateMediaProfile(name string, p MediaProfile) error {
 		return fmt.Errorf("%s.makes: %q is not one of %s", place, p.Makes, strings.Join(sortedKeys(mediaMakes), ", "))
 	}
 	drivers := mediaDrivers[p.Makes]
-	if len(drivers) == 0 {
-		return fmt.Errorf("%s.makes: no driver of this version makes a %s", place, p.Makes)
-	}
 	if p.Model == "" {
 		return fmt.Errorf("%s.model is required (a models: alias with kind: %s)", place, kind)
 	}
@@ -290,7 +335,29 @@ func (c *Config) validateMediaProfile(name string, p MediaProfile) error {
 		return fmt.Errorf("%s.model: models.%s is served by provider %q, which is not declared in providers (declared: %s)", place, p.Model, ref.Provider, strings.Join(sortedKeys(c.Providers), ", "))
 	}
 	if !slices.Contains(drivers, pc.Driver) {
-		return fmt.Errorf("%s.model: models.%s is served by provider %q on the %q driver, which does not make a %s (drivers that do: %s)", place, p.Model, ref.Provider, pc.Driver, p.Makes, strings.Join(drivers, ", "))
+		return fmt.Errorf("%s.model: models.%s is served by provider %q on the %q driver, which does not make %s (drivers that do: %s)", place, p.Model, ref.Provider, pc.Driver, aMedia(p.Makes), strings.Join(drivers, ", "))
+	}
+	if p.Makes != MediaMakesPicture && len(p.Sizes) > 0 {
+		return fmt.Errorf("%s.sizes is for a picture; %s has none", place, aMedia(p.Makes))
+	}
+	if p.Makes != MediaMakesPicture && p.Transparent {
+		return fmt.Errorf("%s.transparent is for a picture; %s has no background to leave out", place, aMedia(p.Makes))
+	}
+	if MediaMakesAudio(p.Makes) && p.References != 0 {
+		return fmt.Errorf("%s.references is for a picture; %s is made from words alone", place, aMedia(p.Makes))
+	}
+	if p.Makes == MediaMakesSound && pc.BaseURL == "" {
+		return fmt.Errorf("%s.model: models.%s is served by provider %q, which names no base_url: OpenAI itself makes no sounds, so this needs your own server", place, p.Model, ref.Provider)
+	}
+	if p.MaxSeconds != 0 && !MediaMakesAudio(p.Makes) {
+		return fmt.Errorf("%s.max_seconds is for a sound or music; %s has no length", place, aMedia(p.Makes))
+	}
+	most, def := MediaMaxSoundSeconds, MediaDefaultSoundSeconds
+	if p.Makes == MediaMakesMusic {
+		most, def = MediaMaxMusicSeconds, MediaDefaultMusicSeconds
+	}
+	if p.MaxSeconds < 0 || p.MaxSeconds > most {
+		return fmt.Errorf("%s.max_seconds must be 1 to %d (0 = %d), got %d", place, most, def, p.MaxSeconds)
 	}
 	seen := map[string]bool{}
 	for _, s := range p.Sizes {
@@ -308,6 +375,14 @@ func (c *Config) validateMediaProfile(name string, p MediaProfile) error {
 	return nil
 }
 
+// aMedia is what a profile makes, as a sentence names one of it.
+func aMedia(makes string) string {
+	if makes == MediaMakesMusic {
+		return makes
+	}
+	return "a " + makes
+}
+
 // requireMediaPrice refuses a model a money limit could not count: one with no
 // price, or one priced in another currency than the limit's. A model listed at
 // 0 has a price.
@@ -316,12 +391,20 @@ func (c *Config) requireMediaPrice(place, alias string) error {
 	_, currency, ok := c.Pricing.lookup(ref.Provider, ref.Model)
 	key := ref.Provider + "/" + ref.Model
 	if !ok {
-		return fmt.Errorf("%s: a money limit on generation is in force and pricing.models has no %q, so its cost could not be counted: add it (per_piece: 0 for a model of your own)", place, key)
+		return fmt.Errorf("%s: a money limit on generation is in force and pricing.models has no %q, so its cost could not be counted: add it (%s: 0 for a model of your own)", place, key, mediaPriceUnit(ref.Kind))
 	}
 	if want := c.Pricing.DefaultCurrency(); currency != want {
 		return fmt.Errorf("%s: pricing.models %q is in %s and the money limits on generation are in %s", place, key, currency, want)
 	}
 	return nil
+}
+
+// mediaPriceUnit is the price a model of kind is most likely to have.
+func mediaPriceUnit(kind string) string {
+	if kind == ModelKindAudioGenerator {
+		return "per_minute"
+	}
+	return "per_piece"
 }
 
 // checkMoney refuses a limit that is not an amount.
@@ -330,6 +413,14 @@ func checkMoney(place string, v *float64) error {
 		return fmt.Errorf("%s must be an amount >= 0 (0 = no limit), got %v", place, *v)
 	}
 	return nil
+}
+
+// CapsMoney reports whether a resolved block limits what generation may cost, a
+// limit that can count only a model with a price.
+func (m *MediaConfig) CapsMoney() bool {
+	_, perRun := MediaMoneyCap(m.MaxCostPerRun)
+	_, perMonth := MediaMoneyCap(m.MaxCostPerTenantMonth)
+	return perRun || perMonth
 }
 
 // ProfileNames are the block's profiles in name order.

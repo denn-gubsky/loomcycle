@@ -73,7 +73,7 @@ kb=false
 if [ "$go" = true ] && grep -qE "$deps|^internal/(sqlmem|memory|projection|search|recall)/|^internal/tools/builtin/(document|memory|path|dirent|recall)[^/]*$" <<<"$changed"; then kb=true; fi
 echo "kb=$kb"
 echo "workspace=$(has "$deps|^internal/(workspace|wsspec|workspacelink|workerlink|toolchainname|procgroup|netguard)/|^test/runtime/workspace/|^Dockerfile\.workspace$")"
-echo "render=$(has "$deps|^internal/(files|convert|conversion)/|^internal/tools/builtin/(file|render)[^/]*$|^Dockerfile\.(worker|workspace)$|^adapters/ts/(src/|scripts/|package(-lock)?\.json$|tsconfig[^/]*\.json$)|^scripts/release/ts-workspace-bundle\.sh$|^adapters/python/loomcycle/(__init__|errors|events|signature|workspace)\.py$")"
+echo "render=$(has "$deps|^internal/(files|convert|conversion)/|^internal/tools/builtin/(file|render)[^/]*$|^Dockerfile\.(worker|workspace)$|^adapters/ts/(src/|scripts/|package(-lock)?\.json$|tsconfig[^/]*\.json$)|^scripts/release/ts-workspace-bundle\.sh$|^adapters/python/loomcycle/(__init__|errors|events|signature|surface_tree|workspace)\.py$")"
 echo "web=$(has '^(web|packages/(i18n|library|explorer|memory-view|def-fields|universe|code-editor|fluid-host))/')"
 # The published React packages, as a Next.js host app builds them.
 echo "hosts=$(has '^packages/(library|explorer|memory-view|def-fields|universe|code-editor|loomboard|fluid-host)/')"

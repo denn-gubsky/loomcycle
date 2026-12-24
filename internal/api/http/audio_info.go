@@ -6,6 +6,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/transcribe"
 	"github.com/denn-gubsky/loomcycle/internal/transcribe/synth"
 )
@@ -131,6 +132,7 @@ func (s *Server) transcriptionDirection(ctx context.Context) transcriptionDirect
 			out.Accepts = append(out.Accepts, mt)
 		}
 	}
+	ctx = tools.WithRunIdentity(withReportOnlyResolution(ctx), tools.RunIdentityValue{TenantID: tenantFromCtx(ctx)})
 	if plan, err := s.stt.Engine.Plan(ctx); err == nil {
 		out.WholeFileMaxBytes = plan.MaxBytes
 	}

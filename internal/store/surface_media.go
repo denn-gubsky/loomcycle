@@ -115,7 +115,7 @@ type SurfaceMedia struct {
 	Width     int    `json:"width,omitempty"`
 	Height    int    `json:"height,omitempty"`
 	Frames    int    `json:"frames,omitempty"`
-	// DurationMS is only stored by a stage's commit.
+	// DurationMS is a clip's or a sound's length.
 	DurationMS int64     `json:"duration_ms,omitempty"`
 	Data       []byte    `json:"-"`
 	CreatedAt  time.Time `json:"created_at"`

@@ -17,6 +17,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/fence"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/shell"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -41,7 +42,7 @@ const snapshotEntry = "/v1/workspaces/exposures/snapshot/"
 
 // snapshotNoticeKinds are the notices a snapshot returns (RFC IE §4.3);
 // anything else the page reports is dropped.
-var snapshotNoticeKinds = map[string]bool{"text_clipped": true, "overflow_x": true, "image_failed": true, "empty": true, "skipped": true, "below_fold": true}
+var snapshotNoticeKinds = map[string]bool{"text_clipped": true, "overflow_x": true, "image_failed": true, "empty": true, "skipped": true, "below_fold": true, "effects_skipped": true}
 
 const (
 	maxSnapshotNotices = 50
@@ -90,12 +91,16 @@ func (s *Surface) givenSnapshotSource(ctx context.Context, in surfaceInput) (sna
 	// A given tree's store sources are pinned as a render's are, so the
 	// bundle draws them; nothing refers to them after, and the idle sweep
 	// collects them past the grace period.
-	if refusal, ok := s.pinMedia(ctx, tools.RunIdentity(ctx).TenantID, fluid.Tree{}, tree); !ok {
+	if refusal, ok := s.pin(ctx, tools.RunIdentity(ctx).TenantID, fluid.Tree{}, tree); !ok {
+		return snapshotSource{}, refusal, false
+	}
+	rows, refusal, ok := s.readRows(ctx, fluid.Tree{}, tree, fluid.Data{})
+	if !ok {
 		return snapshotSource{}, refusal, false
 	}
 	src := snapshotSource{tree: tree, given: true}
-	if len(in.Data) > 0 {
-		d, refusal, ok := s.newData(in.Data, 0)
+	if len(in.Data) > 0 || len(rows.ops) > 0 {
+		d, refusal, ok := s.nextData(fluid.Data{}, in.Data, rows)
 		if !ok {
 			return snapshotSource{}, refusal, false
 		}
@@ -185,7 +190,7 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		return workspaceError(err, row.Name)
 	}
 	sum := sha256.Sum256(res.PNG)
-	notices, truncated := snapshotNotices(cur, res.Report.Notices)
+	notices, truncated := snapshotNotices(cur, echo, res.Report.Notices)
 	out := map[string]any{
 		"workspace": row.Name, "rev": cur.Rev, "data_rev": data.Rev,
 		"width": res.Report.Width, "height": res.Report.Height, "scale": args.Scale,
@@ -366,7 +371,8 @@ func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cu
 		ct := fluid.PictureTypes[strings.ToLower(path.Ext(rel))]
 		b.Files[snapshotEntry+"_fluid/files/"+rel] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": ct, "X-Content-Type-Options": "nosniff"}, Body: buf.Bytes()}
 	}
-	_ = s.bundleMedia(ctx, row, cur, b, room)
+	room = s.bundleMedia(ctx, row, cur, b, room)
+	s.bundleLotties(ctx, row, cur, b, room)
 	out, err := json.Marshal(b)
 	if err != nil {
 		return nil, err
@@ -407,6 +413,44 @@ func (s *Surface) bundleMedia(ctx context.Context, row store.WorkspaceRow, t flu
 	return room
 }
 
+// bundleLotties adds the tree's animations to b and, when it has any, the
+// library that draws them: each as the live page would be given it.
+func (s *Surface) bundleLotties(ctx context.Context, row store.WorkspaceRow, t fluid.Tree, b workspace.SnapshotBundle, room int64) {
+	files, pinned := fluid.LottieFiles(t), fluid.LottieMedia(t)
+	player, ct, _ := shell.Lottie(shell.LottiePlayer)
+	if len(files)+len(pinned) == 0 || int64(len(player)) > room {
+		return
+	}
+	add := func(at, ct string, body []byte) {
+		if int64(len(body)) <= room {
+			room -= int64(len(body))
+			b.Files[snapshotEntry+at] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": ct, "X-Content-Type-Options": "nosniff"}, Body: body}
+		}
+	}
+	add("_fluid/lottie/"+shell.LottiePlayer, ct, player)
+	for _, rel := range files {
+		var buf bytes.Buffer
+		if !fluid.LottieFile(rel) {
+			continue
+		}
+		if _, err := s.snapshotter().GetFileRow(ctx, row, workspace.GetArgs{Path: rel}, &buf, media.MaxLottieBytes); err != nil {
+			continue
+		}
+		if _, clean, err := media.CheckLottie(buf.Bytes()); err == nil {
+			add("_fluid/files/"+rel, media.TypeLottie, clean)
+		}
+	}
+	ms, ok := s.Store.(snapshotMediaStore)
+	for _, sha := range pinned {
+		if !ok {
+			return
+		}
+		if m, err := ms.SurfaceMediaGet(ctx, row.TenantID, sha); err == nil && m.MediaType == media.TypeLottie {
+			add("_fluid/media/"+sha, media.TypeLottie, m.Data)
+		}
+	}
+}
+
 // snapshotFontStore reads a tenant's font face files for a snapshot's
 // bundle (RFC HM Amendment 5 §A5.2).
 type snapshotFontStore interface {
@@ -436,11 +480,17 @@ func (s *Surface) bundleTenantFonts(ctx context.Context, row store.WorkspaceRow,
 }
 
 // snapshotNotices keeps of what the page reported only notices of a known
-// kind about a node of the tree, each once, at most maxSnapshotNotices.
-func snapshotNotices(t fluid.Tree, in []workspace.SnapshotNotice) ([]map[string]string, bool) {
+// kind about a node of the tree, or one a step named (a step before it may
+// have drawn it), each once, at most maxSnapshotNotices.
+func snapshotNotices(t fluid.Tree, steps []snapshotAction, in []workspace.SnapshotNotice) ([]map[string]string, bool) {
 	ids := map[string]bool{}
 	for _, id := range fluid.NodeIDs(t) {
 		ids[id] = true
+	}
+	for _, a := range steps {
+		if a.kind != "key" {
+			ids[a.target] = true
+		}
 	}
 	out := []map[string]string{}
 	seen := map[string]bool{}

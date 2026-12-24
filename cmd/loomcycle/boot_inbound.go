@@ -118,7 +118,8 @@ func (b *boot) mountWebhooks() {
 			Counts:               storeIface, // per-definition delivery counters (RFC EK §9)
 			// A delivery's client address for a source_cidr condition, under
 			// auth.trusted_proxies like every HTTP request.
-			ClientIP: srv.RequestClientIP,
+			ClientIP:      srv.RequestClientIP,
+			UserTierKnown: srv.UserTierKnown,
 		})
 		webhookReceiver = rec
 		srv.SetWebhookMux(func(reg lchttp.MuxRegistrar, adminAuth func(http.Handler) http.Handler) {

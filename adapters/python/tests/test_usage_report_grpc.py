@@ -20,6 +20,7 @@ class _Stub:
             rows=[
                 pb.UsageAggregate(purpose="ocr", input_tokens=300, cost=0.3, currency="USD", call_count=1),
                 pb.UsageAggregate(purpose="stt", cost=0.5, currency="USD", call_count=1, audio_seconds=75.0),
+                pb.UsageAggregate(purpose="image_generation", cost=0.3, currency="USD", call_count=2, pieces=2),
             ],
         )
 
@@ -32,9 +33,10 @@ async def test_a_report_by_purpose_returns_purpose_and_audio_seconds():
     got = await client.usage_report(group_by=["purpose"])
     assert list(stub.req.group_by) == ["purpose"]
     assert got["group_by"] == ["purpose"]
-    ocr, stt = got["rows"]
+    ocr, stt, pictures = got["rows"]
     assert (ocr["purpose"], ocr["input_tokens"], ocr["audio_seconds"]) == ("ocr", 300, 0.0)
     assert (stt["purpose"], stt["call_count"], stt["audio_seconds"]) == ("stt", 1, 75.0)
+    assert (stt["pieces"], pictures["pieces"]) == (0, 2)
 
 
 class _ChartStub:

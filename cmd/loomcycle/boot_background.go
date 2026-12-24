@@ -269,6 +269,11 @@ func (b *boot) startCluster() {
 				fatal("coord: channel bus subscribe failed", "err", err)
 			}
 		}
+		if b.fluidEffects != nil {
+			if err := b.fluidEffects.Join(bgCtx, bp); err != nil {
+				fatal("coord: surface effects subscribe failed", "err", err)
+			}
+		}
 		// RFC L Decision 11: flush the local auth-token cache when a peer
 		// replica creates/rotates/retires a token.
 		if err := srv.SubscribeTokenInvalidations(bgCtx, bp); err != nil {
@@ -280,6 +285,13 @@ func (b *boot) startCluster() {
 			m.SetBackplane(bp)
 			if err := m.Subscribe(bgCtx, bp); err != nil {
 				fatal("coord: tenant telemetry invalidation subscribe failed", "err", err)
+			}
+		}
+		// RFC IU: re-read the stored model configuration when a peer replica
+		// changed it (the minute refresh is the backstop).
+		if m := srv.ModelConfigManager(); m != nil {
+			if err := m.Subscribe(bgCtx, bp); err != nil {
+				fatal("coord: model configuration invalidation subscribe failed", "err", err)
 			}
 		}
 		// RFC EY: drop a tenant's compiled ACL sets when a peer replica
@@ -410,6 +422,7 @@ func (b *boot) startRunSweepers() {
 	// started with; the server reports those, not a later reload's.
 	if srv != nil {
 		srv.SetRetentionRunning(lchttp.RetentionRunningFrom(cfg.Env))
+		srv.SetSurfaceMediaRunning(lchttp.SurfaceMediaRunningFrom(cfg.Workspace)) // as the Surface tool
 	}
 
 	// Usage rollup-and-prune sweeper (RFC AV Phase 2b) — same placement

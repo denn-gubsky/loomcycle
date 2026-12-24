@@ -486,6 +486,17 @@ var httpRoutes = []Route{
 	row("GET /v1/_metrics/runs/{run_id}", ScopeAdmin, false, q("read", "runtime", "metrics")),
 	row("GET /v1/_metrics/samples", ScopeAdmin, false, q("read", "runtime", "metrics")),
 	row("GET /v1/_metrics/summary", ScopeAdmin, false, q("read", "runtime", "metrics")),
+	// The model configuration (RFC IU): an admin for the deployment, any tenant
+	// and the policy, a tenant operator for its own; the handler tells which.
+	// The model list is a call out on the tenant's or the operator's key.
+	row("DELETE /v1/_model_config", ScopeTenant, false, q("manage", "runtime", "routing")),
+	row("GET /v1/_model_config", ScopeTenant, false, q("read", "runtime", "routing")),
+	row("PATCH /v1/_model_config", ScopeTenant, false, q("manage", "runtime", "routing")),
+	row("PUT /v1/_model_config/policy", ScopeAdmin, false, q("manage", "runtime", "routing")),
+	row("GET /v1/_model_config/providers/{id}/models", ScopeTenant, false, q("manage", "runtime", "routing")),
+	row("GET /v1/_model_config/revisions", ScopeTenant, false, q("read", "runtime", "routing")),
+	row("POST /v1/_model_config:restore", ScopeTenant, false, q("manage", "runtime", "routing")),
+	row("POST /v1/_model_config:test", ScopeTenant, false, q("manage", "runtime", "routing")),
 	row("GET /v1/_models", ScopeTenant, false, q("read", "runtime", "routing")),
 	// The app sign-in routes (RFC FL), authenticated by the code or the
 	// refresh token, not a bearer; never behind the HTTP gates.
@@ -590,6 +601,7 @@ var httpRoutes = []Route{
 	row("POST /v1/_telemetry:test", ScopeTenant, false, q("manage", "runtime", "telemetry")),
 	row("GET /v1/_tenants", ScopeAdmin, false, q("read", "runtime", "tenants")),
 	row("GET /v1/_usage", ScopeTenant, false, q("read", "runtime", "usage")),
+	row("GET /v1/_usage/media", ScopeTenant, false, q("read", "runtime", "usage")),
 	row("GET /v1/_usage/speed", ScopeTenant, false, q("read", "runtime", "usage")),
 	// The user roster. Listing it is any principal's (the handler
 	// tenant-scopes it); the rest is the tenant operator's.
@@ -600,6 +612,10 @@ var httpRoutes = []Route{
 	row("POST /v1/_users/guests", ScopeTenant, false, q("manage", "principal", "user:*")),
 	rowFn("DELETE /v1/_users/guests/{subject}", ScopeTenant, false, guestAsk("manage")),
 	rowFn("PATCH /v1/_users/guests/{subject}", ScopeTenant, false, guestAsk("manage")),
+	// Gate invitations (RFC IV): the path names an invitation, not a user.
+	row("GET /v1/_users/invitations", ScopeTenant, false, q("read", "principal", "user:*")),
+	row("POST /v1/_users/invitations", ScopeTenant, false, q("manage", "principal", "user:*")),
+	row("DELETE /v1/_users/invitations/{id}", ScopeTenant, false, q("manage", "principal", "user:*")),
 	rowFn("DELETE /v1/_users/{subject}", ScopeTenant, false, userAsk("manage")),
 	rowFn("GET /v1/_users/{subject}", ScopeTenant, false, userAsk("read")),
 	rowFn("PATCH /v1/_users/{subject}", ScopeTenant, false, userAsk("manage")),

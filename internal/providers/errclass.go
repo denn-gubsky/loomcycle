@@ -127,7 +127,7 @@ func ClassifyError(err error) ErrorClass {
 	// The run's own key exists but may not be used (expired). Cascading would
 	// send the call to another provider on the operator's key — the very
 	// replacement ErrCredentialUnusable exists to stop.
-	if errors.Is(err, ErrCredentialUnusable) {
+	if errors.Is(err, ErrCredentialUnusable) || errors.Is(err, ErrOwnProviderKey) {
 		return ErrorClassPermanent
 	}
 	// No AWS credentials could be obtained for the call (RFC EM): operator
@@ -194,6 +194,15 @@ func ClassifyError(err error) ErrorClass {
 // emit. Anchored to start-of-string so we don't false-positive on a
 // body that happens to contain the substring.
 var statusRe = regexp.MustCompile(`^[a-z][a-z0-9_-]* (\d{3}):`)
+
+// StatusFromError is the HTTP status a provider's driver reported, or 0 when
+// the error is not such an answer.
+func StatusFromError(err error) int {
+	if err == nil {
+		return 0
+	}
+	return statusFromError(err)
+}
 
 // statusFromError extracts the HTTP status code from a driver-formatted
 // error, or 0 if the error doesn't match the "<name> <code>:" prefix.

@@ -69,7 +69,7 @@ func engineFor(t *testing.T, ep *fakeEndpoint, model string, cfg config.STTConfi
 	e, err := New(Options{
 		Config:   cfg,
 		Resolve:  func(context.Context) (string, string, error) { return "whisper-local", model, nil },
-		Provider: func(string) (providers.Provider, error) { return wrapped{d}, nil },
+		Provider: func(context.Context, string) (providers.Provider, error) { return wrapped{d}, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestOpenAIAudio_RefusesWhatTheEndpointCannotTake(t *testing.T) {
 
 	chatOnly := &Engine{
 		resolve:  func(context.Context) (string, string, error) { return "anthropic", "claude-x", nil },
-		provider: func(string) (providers.Provider, error) { return noAudio{}, nil },
+		provider: func(context.Context, string) (providers.Provider, error) { return noAudio{}, nil },
 		timeout:  time.Minute,
 	}
 	if _, err := chatOnly.Plan(context.Background()); err == nil || !strings.Contains(err.Error(), "transcription.stt.provider") {
@@ -235,7 +235,7 @@ func TestOpenAIAudio_TimeoutNamesTheSetting(t *testing.T) {
 	d := openai.New("", srv.URL, streamhttp.Options{}, srv.Client())
 	e := &Engine{
 		resolve:  func(context.Context) (string, string, error) { return "w", "whisper-1", nil },
-		provider: func(string) (providers.Provider, error) { return d, nil },
+		provider: func(context.Context, string) (providers.Provider, error) { return d, nil },
 		timeout:  100 * time.Millisecond,
 	}
 	plan, _ := e.Plan(context.Background())
@@ -336,7 +336,7 @@ func TestOpenAIAudio_AcceptsFollowsTheOperatorList(t *testing.T) {
 	_, err := New(Options{
 		Config:   config.STTConfig{Engine: config.STTEngineOpenAIAudio, Accepts: []string{"audio/aiff"}},
 		Resolve:  func(context.Context) (string, string, error) { return "", "", nil },
-		Provider: func(string) (providers.Provider, error) { return nil, nil },
+		Provider: func(context.Context, string) (providers.Provider, error) { return nil, nil },
 	})
 	if err == nil || !strings.Contains(err.Error(), "transcription.stt.accepts") {
 		t.Errorf("an unknown type: %v", err)

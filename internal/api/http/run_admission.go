@@ -377,7 +377,7 @@ func (a *runAdmission) stampOwner() error {
 	// RunInput (scheduler/webhook/A2A have no principal at fire time). A
 	// continuation recomputes from the presenting principal (current token is
 	// authority), matching handleMessages.
-	a.operatorKeyRestricted = s.operatorKeyRestrictedOrCaptured(a.ctx, a.in.OperatorKeyRestricted)
+	a.operatorKeyRestricted = s.operatorKeyRestrictedOrCaptured(a.ctx, a.effectiveTenantID, a.in.OperatorKeyRestricted)
 	// RFC BX P2b: same posture — live principal (gRPC/MCP/connector) wins, else the
 	// bit CAPTURED on the trigger def and supplied via RunInput.Isolated. Confines
 	// the fired run's data tools to its own user/agent scope (anti-bypass).
@@ -473,7 +473,7 @@ func (a *runAdmission) resolveAgent() error {
 	// un-overridden one unnoticed, AND made the fail-before probe for that gap
 	// pass, because both names held the same value.
 	var rerr error
-	a.agentDef, rerr = s.effectiveDef(a.ctx, a.agentDef, runOverrides{
+	a.agentDef, rerr = s.effectiveDef(a.ctx, a.effectiveTenantID, a.agentDef, runOverrides{
 		Routing: a.runRouting, Resources: a.runResources, Tuning: a.runTuning,
 		QueueRouting: a.in.Routing,
 	})
@@ -511,7 +511,7 @@ func (a *runAdmission) resolveProvider() error {
 	if err != nil {
 		return err // already wrapped with runner.Err* sentinel
 	}
-	a.provider, err = s.providers.Get(a.providerID)
+	a.provider, err = s.providerFor(a.startCtx, a.effectiveTenantID, a.providerID)
 	if err != nil {
 		return fmt.Errorf("%w: %v", runner.ErrUnknownProvider, err)
 	}

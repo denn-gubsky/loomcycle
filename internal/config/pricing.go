@@ -157,10 +157,12 @@ type GenerationCounts struct {
 	TextOutput, ImageOutput int
 	// Pieces is how many pictures or songs the call made.
 	Pieces int
+	// Seconds is the audio the engine made.
+	Seconds float64
 }
 
 // CostGeneration returns the money cost of one media generation call: its
-// tokens by kind plus its pieces. Currency and the unpriced (ok=false) signal
+// tokens by kind, its pieces and its seconds of audio. Currency and the unpriced (ok=false) signal
 // follow Cost exactly: an absent pair is unpriced, a listed pair with no price
 // for what was used is a genuine zero.
 func (p PricingConfig) CostGeneration(provider, model string, n GenerationCounts) (float64, string, bool) {
@@ -172,7 +174,7 @@ func (p PricingConfig) CostGeneration(provider, model string, n GenerationCounts
 		float64(n.ImageInput)*orElse(mp.ImageInput, mp.Input) +
 		float64(n.TextOutput)*mp.Output +
 		float64(n.ImageOutput)*orElse(mp.ImageOutput, mp.Output)
-	return tokens/1e6 + float64(n.Pieces)*mp.PerPiece, currency, true
+	return tokens/1e6 + float64(n.Pieces)*mp.PerPiece + n.Seconds/60*mp.PerMinute, currency, true
 }
 
 // DefaultCurrency is the table's currency: what a price that names none is in,
@@ -182,6 +184,12 @@ func (p PricingConfig) DefaultCurrency() string {
 		return "USD"
 	}
 	return p.Currency
+}
+
+// CurrencyOf is the currency the pair is priced in, false for one with no price.
+func (p PricingConfig) CurrencyOf(provider, model string) (string, bool) {
+	_, currency, ok := p.lookup(provider, model)
+	return currency, ok
 }
 
 // lookup finds the pair's prices and its currency (per-model, else the table

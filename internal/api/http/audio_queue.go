@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // engineQueue bounds the engine requests one audio route has in flight,
@@ -14,6 +16,9 @@ import (
 // late is better than one a client has to retry. A slot is taken per engine
 // request, not per HTTP request, so a long text or recording cut into pieces
 // takes turns with shorter ones instead of holding the engine throughout.
+//
+// Requests to a tenant's own provider wait in a queue of that tenant's instead
+// (ownQueues): its endpoint may hang, and must not hold up everyone else.
 type engineQueue struct {
 	slots   chan struct{}
 	waiting atomic.Int64
@@ -61,6 +66,60 @@ func (q *engineQueue) queued() int64 { return q.waiting.Load() }
 type audioQueues struct {
 	once          sync.Once
 	speech, trans *engineQueue
+
+	ownSpeech, ownTrans ownQueues
+}
+
+// ownQueues are the queues of tenants calling their own providers, each there
+// only while a request holds or waits for a slot.
+type ownQueues struct {
+	mu   sync.Mutex
+	size int
+	of   map[string]*ownQueue
+}
+
+type ownQueue struct {
+	*engineQueue
+	users int
+}
+
+func (o *ownQueues) take(ctx context.Context, tenant string) (func(), error) {
+	o.mu.Lock()
+	q := o.of[tenant]
+	if q == nil {
+		if o.of == nil {
+			o.of = map[string]*ownQueue{}
+		}
+		q = &ownQueue{engineQueue: newEngineQueue(o.size)}
+		o.of[tenant] = q
+	}
+	q.users++
+	o.mu.Unlock()
+	leave := func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if q.users--; q.users == 0 {
+			delete(o.of, tenant)
+		}
+	}
+	release, err := q.take(ctx)
+	if err != nil {
+		leave()
+		return nil, err
+	}
+	return sync.OnceFunc(func() { release(); leave() }), nil
+}
+
+// audioSlot takes a slot for one engine request to a provider: of the
+// operator's queue, or of the tenant's own where the provider is its own.
+func (s *Server) audioSlot(operators *engineQueue, own *ownQueues) func(context.Context, string) (func(), error) {
+	return func(ctx context.Context, provider string) (func(), error) {
+		tenant := tools.RunIdentity(ctx).TenantID
+		if s.ownProviderOwner(ctx, tenant, provider) != "" {
+			return own.take(ctx, tenant)
+		}
+		return operators.take(ctx)
+	}
 }
 
 func (s *Server) audioQueues() (speech, transcription *engineQueue) {
@@ -68,6 +127,7 @@ func (s *Server) audioQueues() (speech, transcription *engineQueue) {
 		env := s.cfg().Env
 		s.audioQ.speech = newEngineQueue(env.AudioMaxInflight)
 		s.audioQ.trans = newEngineQueue(env.AudioMaxInflight)
+		s.audioQ.ownSpeech.size, s.audioQ.ownTrans.size = env.AudioMaxInflight, env.AudioMaxInflight
 	})
 	return s.audioQ.speech, s.audioQ.trans
 }

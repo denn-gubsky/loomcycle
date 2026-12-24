@@ -18,7 +18,7 @@
  * to raise typed errors via `raiseFromResponse`.
  */
 
-import type { AuthzReason, CalcErrorCategory } from "./types.js";
+import type { AuthzReason, CalcErrorCategory, ModelConfigIssue } from "./types.js";
 
 export class LoomcycleError extends Error {
   readonly status?: number;
@@ -65,10 +65,13 @@ export class LoomcycleError extends Error {
  *  is any upstream failure, so the class alone says false. The server
  *  classifies each of these as transient:
  *  - `runtime_paused` (503): new runs are refused until the operator resumes.
+ *  - `model_config_unavailable` (503): the stored model configuration could not
+ *    be read, so a run was refused instead of using another model.
  *  - `call_failed` (502): a decision-model call did not complete.
  *  - `timeout` (504): a decision-model call did not answer in time. */
 const TRANSIENT_CODES: ReadonlySet<string> = new Set([
   "runtime_paused",
+  "model_config_unavailable",
   "call_failed",
   "timeout",
 ]);
@@ -377,9 +380,17 @@ export class UnavailableError extends LoomcycleError {
 }
 
 export class InvalidArgumentError extends LoomcycleError {
-  constructor(message: string, opts?: { status?: number; bodyText?: string; code?: string }) {
+  /** Each entry a refused model configuration cannot have (`updateModelConfig`,
+   *  code `invalid_model_config`). Undefined on every other refusal. */
+  readonly problems?: ModelConfigIssue[];
+
+  constructor(
+    message: string,
+    opts?: { status?: number; bodyText?: string; code?: string; problems?: ModelConfigIssue[] },
+  ) {
     super(message, opts);
     this.name = "InvalidArgumentError";
+    this.problems = opts?.problems;
   }
 }
 

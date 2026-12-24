@@ -47,6 +47,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -783,6 +784,7 @@ func (s *Server) UsageReport(ctx context.Context, req *loomcyclepb.UsageReportRe
 			Other:               r.Other,
 			InputChars:          r.InputChars,
 			FunctionKey:         r.FunctionKey,
+			Pieces:              r.Pieces,
 
 			CacheWriteLongTokens: r.CacheWriteLongTokens,
 		}
@@ -1259,6 +1261,11 @@ func enforceOp(ctx context.Context, fullMethod string, req any) error {
 	}
 	if !known {
 		return nil
+	}
+	// One operation may ask more than its family does (ModelConfig's set_policy
+	// is an admin's).
+	if r, ok := authz.HTTPRoute(twin.Method, twin.Path); ok && r.Scope == auth.ScopeAdmin && !auth.HasScope(p.Scopes, auth.ScopeAdmin) {
+		return status.Errorf(codes.PermissionDenied, "insufficient scope: %s required", auth.ScopeAdmin)
 	}
 	surface, governed := authz.HTTPSurface(twin.Method, twin.Path)
 	if !governed {
@@ -2577,6 +2584,10 @@ func runnerErrStatus(err error) error {
 	case errors.Is(err, runner.ErrRuntimePaused):
 		// Runtime-wide pause in effect (RFC X) — new runs rejected until
 		// resume. Unavailable mirrors the HTTP 503 gate.
+		return status.Error(codes.Unavailable, err.Error())
+	case errors.Is(err, modelconfig.ErrUnavailable):
+		// The tenant's model configuration cannot be read (RFC IU): the run is
+		// refused rather than sent to the operator's models. As the HTTP 503.
 		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, runner.ErrTokenLimitExceeded):
 		// Per-scope token budget hard cap reached (RFC AW). ResourceExhausted

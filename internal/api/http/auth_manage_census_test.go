@@ -13,10 +13,14 @@ import (
 // D16): the user roster's list / create / update / delete and the password
 // gate's management API. A route added to it must be added here by name.
 var authManageWant = map[string]bool{
-	"GET /v1/_users":              true,
-	"POST /v1/_users":             true,
-	"PATCH /v1/_users/{subject}":  true,
-	"DELETE /v1/_users/{subject}": true,
+	// RFC IV: gate invitations, held to the floor in the handlers.
+	"GET /v1/_users/invitations":         true,
+	"POST /v1/_users/invitations":        true,
+	"DELETE /v1/_users/invitations/{id}": true,
+	"GET /v1/_users":                     true,
+	"POST /v1/_users":                    true,
+	"PATCH /v1/_users/{subject}":         true,
+	"DELETE /v1/_users/{subject}":        true,
 	// RFC FA §6.1.1: approve a floor user (the handler holds it to the floor).
 	"POST /v1/_users/{subject}/approve": true,
 

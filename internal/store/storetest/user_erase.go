@@ -44,6 +44,7 @@ func seedSignIn(t *testing.T, s store.Store, tenant, subject string, n byte) {
 	inv := pwgInvite("inv-"+id, "code-"+id, tenant)
 	inv.Subject, inv.AccessMode = subject, ""
 	must("invite", s.AuthInviteCreate(ctx, inv))
+	must("gate invitation", s.GateInvitationCreate(ctx, store.GateInvitationNew{Invitation: gateInvitation("giv-"+id, tenant, subject, id+"@example.com")}))
 	must("reset", s.AuthResetCreate(ctx, pwgReset("rst-"+id, "rcode-"+id, tenant, subject, pwgT0)))
 	ls := loginState("st-"+id, now.Add(10*time.Minute))
 	ls.LinkTenant, ls.LinkSubject = tenant, subject

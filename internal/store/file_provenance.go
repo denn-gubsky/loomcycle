@@ -90,10 +90,16 @@ const FileProvenanceSourceGenerated = "generated"
 // into no event, header or surface.
 type GeneratedRecord struct {
 	// Profile is the operator's name for what made it; Model its model.
-	Profile string `json:"profile"`
-	Model   string `json:"model"`
+	// Both are empty for a file built without a model.
+	Profile string `json:"profile,omitempty"`
+	Model   string `json:"model,omitempty"`
 	// Seed is the random seed used, nil when the engine takes none.
 	Seed *int64 `json:"seed,omitempty"`
+	// Finished says whether the runtime trimmed and levelled a sound, nil for
+	// what is no sound.
+	Finished *bool `json:"finished,omitempty"`
+	// Loop is the stretch of a piece of music that repeats, when one was found.
+	Loop *GeneratedLoop `json:"loop,omitempty"`
 	// License and Terms are the operator's words about the model at the time.
 	License string `json:"license,omitempty"`
 	Terms   string `json:"terms,omitempty"`
@@ -109,15 +115,36 @@ type GeneratedRecord struct {
 	// WrittenBy because a copy another person's run makes carries the record.
 	By string `json:"-"`
 	// Prompt is what was asked, and ReferencesSHA256 the hashes of the
-	// pictures sent along. Erasing By clears all three.
-	Prompt           string   `json:"prompt,omitempty"`
-	ReferencesSHA256 []string `json:"references_sha256,omitempty"`
+	// pictures sent along. Drawing is what an animation was built from. Erasing
+	// By clears all four.
+	Prompt           string            `json:"prompt,omitempty"`
+	ReferencesSHA256 []string          `json:"references_sha256,omitempty"`
+	Drawing          *GeneratedDrawing `json:"drawing,omitempty"`
+}
+
+// GeneratedLoop is a stretch in seconds, and how alike the music after its two
+// ends is, of 1.
+type GeneratedLoop struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	Match float64 `json:"match"`
+}
+
+// GeneratedDrawing names the drawing an animation was built from, by the
+// reference the call gave (empty for one written into the call), and the
+// profile and model that made it, when it was generated.
+type GeneratedDrawing struct {
+	Ref     string `json:"ref,omitempty"`
+	SHA256  string `json:"sha256"`
+	Profile string `json:"profile,omitempty"`
+	Model   string `json:"model,omitempty"`
 }
 
 // generatedInput is the part of a record an erasure clears.
 type generatedInput struct {
-	Prompt           string   `json:"prompt,omitempty"`
-	ReferencesSHA256 []string `json:"references_sha256,omitempty"`
+	Prompt           string            `json:"prompt,omitempty"`
+	ReferencesSHA256 []string          `json:"references_sha256,omitempty"`
+	Drawing          *GeneratedDrawing `json:"drawing,omitempty"`
 }
 
 // Split encodes the record as the two texts a store keeps: the facts, and what
@@ -127,8 +154,8 @@ func (g *GeneratedRecord) Split() (facts, input string, err error) {
 	if g == nil {
 		return "", "", nil
 	}
-	in := generatedInput{Prompt: g.Prompt, ReferencesSHA256: g.ReferencesSHA256}
-	if in.Prompt != "" || len(in.ReferencesSHA256) > 0 {
+	in := generatedInput{Prompt: g.Prompt, ReferencesSHA256: g.ReferencesSHA256, Drawing: g.Drawing}
+	if in.Prompt != "" || len(in.ReferencesSHA256) > 0 || in.Drawing != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return "", "", err
@@ -136,7 +163,7 @@ func (g *GeneratedRecord) Split() (facts, input string, err error) {
 		input = string(b)
 	}
 	rest := *g
-	rest.Prompt, rest.ReferencesSHA256 = "", nil
+	rest.Prompt, rest.ReferencesSHA256, rest.Drawing = "", nil, nil
 	b, err := json.Marshal(rest)
 	return string(b), input, err
 }
@@ -156,7 +183,7 @@ func JoinGeneratedRecord(facts, input, by string) (*GeneratedRecord, error) {
 		if err := json.Unmarshal([]byte(input), &in); err != nil {
 			return nil, fmt.Errorf("generated record input: %w", err)
 		}
-		g.Prompt, g.ReferencesSHA256 = in.Prompt, in.ReferencesSHA256
+		g.Prompt, g.ReferencesSHA256, g.Drawing = in.Prompt, in.ReferencesSHA256, in.Drawing
 	}
 	g.By = by
 	return &g, nil

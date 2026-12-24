@@ -144,6 +144,10 @@ func CarvedOut(method, path string) bool {
 	// the operator's decision; reading it names the tenant's collector.
 	case path == "/v1/_telemetry" || path == "/v1/_telemetry:test":
 		return true
+	// Which provider a tenant's text goes to, and what it costs, is its
+	// operator's decision. A member reads the outcome at /v1/_routing.
+	case path == "/v1/_model_config" || strings.HasPrefix(path, "/v1/_model_config/") || strings.HasPrefix(path, "/v1/_model_config:"):
+		return true
 	// RFC CD Part C — the memory/document CHANGE FEED is substrate:tenant-only,
 	// NOT member-accessible (locked decision): the feed exposes the tenant's
 	// write pattern (a metadata side-channel) and is operator observability, not

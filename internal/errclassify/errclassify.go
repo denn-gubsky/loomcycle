@@ -23,6 +23,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -213,6 +214,12 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			nil,
 		), true
 
+	case errors.Is(err, modelconfig.ErrUnavailable):
+		return transient(
+			"The tenant's model configuration could not be read, so the run was not started: which models the tenant chose is not known. The request is valid and should succeed once it can be read.",
+			nil,
+		), true
+
 	case errors.Is(err, store.ErrChannelBusy):
 		return transient(
 			"A write on this channel is still committing, so the read could not run yet. Nothing was read and no cursor moved; read again.",
@@ -272,6 +279,11 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 	case errors.Is(err, credential.ErrUnopenable):
 		return business(
 			"A stored credential this needs exists but this server cannot decrypt it, and nothing is used in its place. Retrying will not help; an operator must restore the credential key, or the credential must be created again.",
+		), true
+
+	case errors.Is(err, providers.ErrOwnProviderKey):
+		return business(
+			"The tenant's own model provider has no key it can be called with: the credential its configuration names is missing from the tenant's credentials, or is restricted to another address. Retrying will not help; store the key under that name, or change the provider's configuration.",
 		), true
 
 	// After ErrExpired and ErrUnopenable, which it also wraps when they are

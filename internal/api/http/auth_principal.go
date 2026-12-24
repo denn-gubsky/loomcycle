@@ -923,10 +923,11 @@ func (s *Server) applyPrincipal(ctx context.Context, wireTenant, wireUser string
 // principal on ctx and the deployment gate — the run-start path for surfaces
 // that carry an auth.Principal (HTTP, and gRPC/MCP/connector via applyPrincipal).
 // Fail-open: no principal (open mode) / legacy / gate-off / scope-present all
-// yield false (operator key allowed). See auth.OperatorKeyRestricted.
+// yield false (operator key allowed). See auth.OperatorKeyRestricted. The tenant's
+// policy restricts whoever asks (tenantDeniesOperatorKey).
 func (s *Server) operatorKeyRestrictedForCtx(ctx context.Context) bool {
 	p, ok := auth.PrincipalFromContext(ctx)
-	return auth.OperatorKeyRestricted(p, ok, s.cfg().Env.OperatorKeyRestriction)
+	return auth.OperatorKeyRestricted(p, ok, s.cfg().Env.OperatorKeyRestriction) || s.tenantDeniesOperatorKey(ctx, tenantFromCtx(ctx))
 }
 
 // isolatedForCtx computes the RFC BX P2b isolation bit from the LIVE principal on
@@ -970,7 +971,12 @@ func (s *Server) isolatedOrCaptured(ctx context.Context, captured bool) bool {
 // a trigger def by a non-principal path (scheduler/webhook/A2A supply it via
 // RunInput.OperatorKeyRestricted). RFC AX §2 anti-bypass: a restricted tenant's
 // captured grant must ride the trigger def since no token is present at fire time.
-func (s *Server) operatorKeyRestrictedOrCaptured(ctx context.Context, captured bool) bool {
+//
+// tenant is the run's, whose policy restricts it whoever started it.
+func (s *Server) operatorKeyRestrictedOrCaptured(ctx context.Context, tenant string, captured bool) bool {
+	if s.tenantDeniesOperatorKey(ctx, tenant) {
+		return true
+	}
 	if p, ok := auth.PrincipalFromContext(ctx); ok {
 		return auth.OperatorKeyRestricted(p, ok, s.cfg().Env.OperatorKeyRestriction)
 	}
@@ -1377,7 +1383,7 @@ func userSelfServiceRoute(method, path string) bool {
 
 // authManageRoute is the whole reach of an auth:manage credential (RFC FA
 // D16): the password gate's management API, and the user roster's list,
-// create, update and delete. Not GET /v1/_users/{subject} (the per-subject
+// create, update and delete, and gate invitations. Not GET /v1/_users/{subject} (the per-subject
 // view aggregates usage, limits and memory), not the token routes under it,
 // not whoami. A deny-by-default allowlist: a route added later is closed to
 // it until it is listed here.
@@ -1387,6 +1393,13 @@ func authManageRoute(method, path string) bool {
 	}
 	if path == "/v1/_users" {
 		return method == http.MethodGet || method == http.MethodPost
+	}
+	// Gate invitations (RFC IV), held to the floor by the handlers.
+	if path == "/v1/_users/invitations" {
+		return method == http.MethodGet || method == http.MethodPost
+	}
+	if id, ok := strings.CutPrefix(path, "/v1/_users/invitations/"); ok && id != "" && !strings.Contains(id, "/") {
+		return method == http.MethodDelete
 	}
 	if rest, ok := strings.CutPrefix(path, "/v1/_users/"); ok && rest != "" && !strings.Contains(rest, "/") {
 		return method == http.MethodPatch || method == http.MethodDelete

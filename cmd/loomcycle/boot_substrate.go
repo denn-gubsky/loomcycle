@@ -106,6 +106,7 @@ func (b *boot) wireSubstrateTools() {
 		MaxDefinitionBytes:  builtin.AgentDefMaxDefinitionBytes,
 		MaxDescriptionBytes: builtin.DefMaxDescriptionBytes,
 		Credentials:         credEngine,
+		UserTierKnown:       srv.UserTierKnown,
 	})
 	// RFC I MR-3a — wire the MemoryBackendDef substrate tool. Same
 	// operator-admin-only posture as WebhookDef; reached via
@@ -177,6 +178,7 @@ func (b *boot) wireAuth() {
 	cryptoTool := b.cryptoTool
 	storeIface := b.storeIface
 	srv := b.srv
+	agentDefTool.TenantConfig = srv.TenantConfig
 	hookDefTool := b.hookDefTool
 
 	// RFC L OSS multi-tenant authorization — wire the OperatorTokenDef

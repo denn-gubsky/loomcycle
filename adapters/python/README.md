@@ -351,6 +351,25 @@ lc.call_tool("Llm", messages=[{"role": "user", "content": "Summarize: ..."}])  #
 - **Errors.** A refusal of the address raises `WorkspaceAppError` with `code` (`binding_ended`, `rate_limited`, `app_op_not_granted`, `app_budget_exhausted`, …), `detail`, `status` and `retryable`. `retryable` says the refusal can clear on its own, not that the call did nothing: an `unavailable` answer may come after a write was applied. `binding_ended` is final for the address. A tool's own error raises `WorkspaceToolError` with the tool's text; a SQL refusal is one of these, not a code and an SQLSTATE.
 - **SQL values** come from the Memory tool, not the SQL route's mapping: a bigint is an exact integer, a numeric a float, a date an RFC 3339 instant, a json column a string. There are no transactions from a program.
 
+## Surface trees (FluidUI)
+
+`loomcycle.surface_tree` has types for the UI tree a `Surface` tool call takes, for a program that writes one: `SurfaceNode` is a union on `type` of the whole [catalog](https://github.com/denn-gubsky/loomcycle/blob/main/docs/fluidui/tree-and-catalog.md), each a `TypedDict` (`SurfaceCard`, `SurfaceTable`, …), and `SurfacePatchOp` is one operation of a patch. Types only: a node is a plain dict, and nothing is checked at run time.
+
+```python
+from loomcycle.surface_tree import SurfaceComponent, SurfaceNode
+
+tree: SurfaceNode = {
+    "id": "q",
+    "type": "card",
+    "title": "Does it live in water?",
+    "children": [
+        {"id": "yes", "type": "choice", "label": "Yes", "value": True, "on": {"press": {"event": "choose", "wake": True}}},
+        # A custom component takes any prop, so a call marks it.
+        SurfaceComponent({"id": "dial", "type": "x-dial", "turns": 3}),
+    ],
+}
+```
+
 ## Errors
 
 Every method translates gRPC error codes to typed Python exceptions:

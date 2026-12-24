@@ -39,6 +39,13 @@ func keyOwnerID(tenantID, scope, scopeID string) string {
 type usedKeys struct {
 	mu    sync.Mutex
 	owner map[string]string
+	own   map[string]bool // the tenant's own providers it called, by id
+}
+
+func (u *usedKeys) calledOwn(id string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.own[id]
 }
 
 type usedKeysCtx struct{}
@@ -49,11 +56,11 @@ type usedKeysCtx struct{}
 // deleted meanwhile reads as the operator's, and a tenant could cool a model
 // for everyone by deleting its key during a call.
 func (s *Server) withRunCredentials(ctx context.Context) context.Context {
+	used := &usedKeys{owner: map[string]string{}, own: map[string]bool{}}
+	ctx = context.WithValue(ctx, usedKeysCtx{}, used)
 	if s.credResolver == nil {
 		return ctx
 	}
-	used := &usedKeys{owner: map[string]string{}}
-	ctx = context.WithValue(ctx, usedKeysCtx{}, used)
 	return providers.WithCredentialResolver(ctx, func(ctx context.Context, name string) (providers.CredentialResolution, bool, error) {
 		res, ok, err := s.credResolver(ctx, name)
 		owner := ""
@@ -80,6 +87,12 @@ func (s *Server) usedKeyOwner(k *runKeys, provider string) string {
 		return ""
 	}
 	used, ok := k.ctx.Value(usedKeysCtx{}).(*usedKeys)
+	if ok && used.calledOwn(provider) {
+		return resolve.OwnProviderOwner(k.tenantID)
+	}
+	if own := s.ownProviderOwner(k.ctx, k.tenantID, provider); own != "" {
+		return own
+	}
 	if !ok {
 		return ""
 	}
@@ -143,9 +156,6 @@ func (s *Server) notConfigured(provider string) error {
 // are looked up: for any other whose key it is decides nothing, and the common
 // resolution reads no credential.
 func (s *Server) keyOwners(k *runKeys, req resolve.AgentRequest) map[string]string {
-	if s.credHolder == nil {
-		return nil
-	}
 	if req.PinProvider != "" {
 		return s.keyOwnersOf(k, req.PinProvider)
 	}
@@ -158,24 +168,30 @@ func (s *Server) keyOwners(k *runKeys, req resolve.AgentRequest) map[string]stri
 }
 
 func (s *Server) keyOwnersOf(k *runKeys, providerIDs ...string) map[string]string {
-	if s.credHolder == nil {
-		return nil
-	}
 	var out map[string]string
+	set := func(id, owner string) {
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[id] = owner
+	}
 	seen := make(map[string]bool, len(providerIDs))
 	for _, id := range providerIDs {
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		if !s.resolver.HasFeedback(id) && !s.resolver.OwnKeyOnly(id) {
+		if k != nil {
+			if own := s.ownProviderOwner(k.ctx, k.tenantID, id); own != "" {
+				set(id, own)
+				continue
+			}
+		}
+		if s.credHolder == nil || !s.resolver.HasFeedback(id) && !s.resolver.OwnKeyOnly(id) {
 			continue
 		}
 		if owner := s.keyOwner(k, id); owner != "" {
-			if out == nil {
-				out = map[string]string{}
-			}
-			out[id] = owner
+			set(id, owner)
 		}
 	}
 	return out

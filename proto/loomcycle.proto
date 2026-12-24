@@ -339,6 +339,22 @@ service Loomcycle {
   // Mirrors GET/PUT/DELETE /v1/_telemetry and POST /v1/_telemetry:test.
   rpc TenantTelemetry(TenantTelemetryRequest) returns (TenantTelemetryResponse);
 
+  // ModelConfig reads and changes the model configuration while the service
+  // runs (RFC IU): aliases, tiers, user tiers, the default model and prices, for
+  // the deployment or for one tenant. One op-based RPC (op ∈ get|update|delete|
+  // revisions|restore|test|provider_models|set_policy).
+  //
+  // An admin for the deployment and any tenant, and the only one who sets a
+  // policy; a tenant operator for its own tenant (PERMISSION_DENIED otherwise,
+  // also for naming another, or where the operator turned self-service off). A
+  // refusal carries a google.rpc.ErrorInfo whose reason is the code HTTP
+  // returns; for a change the rules refuse (INVALID_ARGUMENT,
+  // invalid_model_config) a google.rpc.BadRequest names each entry (the first 4 KiB of them). A base
+  // revision that is no longer current is ABORTED (revision_conflict).
+  //
+  // Mirrors /v1/_model_config and the routes below it.
+  rpc ModelConfig(ModelConfigRequest) returns (ModelConfigResponse);
+
   // MergeSubjects folds one tenant ontology subject (duplicate) into another
   // (survivor), each named by document id or natural key, in one transaction:
   // the duplicate's facts move under the survivor, its statements are copied
@@ -2965,10 +2981,12 @@ message UsageAggregate {
   int64 unpriced_calls = 13;
   // What the calls were for (chat, gateway, consolidation, rerank, decision,
   // compaction, recap, unit_generation, image_description, embedding, ocr,
-  // stt, tts). Set only when grouped by purpose.
+  // stt, tts, image_generation, sound_generation, music_generation). Set only
+  // when grouped by purpose.
   string purpose = 14;
   // Summed seconds of audio the group's speech calls transcribed (stt) or
-  // produced (tts), the unit a per-minute price is computed from; 0 when it has none.
+  // produced (tts), and of sounds and music made, the unit a per-minute price is
+  // computed from; 0 when it has none.
   double audio_seconds = 15;
   // The model tier the calls were resolved through ("pinned" for a named
   // model), the run's user tier, the agent, and foreground | background.
@@ -2990,6 +3008,8 @@ message UsageAggregate {
   string function_key = 23;
   // The long-TTL part of cache_creation_tokens (RFC IL).
   int64 cache_write_long_tokens = 24;
+  // Pictures, sounds and pieces of music generation calls made (RFC IT).
+  int64 pieces = 25;
 }
 
 message UsageReportResponse {
@@ -3041,6 +3061,44 @@ message TokenLimitEntry {
 // op=list; for op=set it echoes the written row; empty for op=delete.
 message TokenLimitResponse {
   repeated TokenLimitEntry limits = 1;
+}
+
+message ModelConfigRequest {
+  // "get" | "update" | "delete" | "revisions" | "restore" | "test" |
+  // "provider_models" | "set_policy"
+  string op = 1;
+  // Whose layer: "tenant" (the default) or "deployment", which is an admin's.
+  string scope = 2;
+  // An admin's choice of tenant; for anyone else it is the caller's own.
+  string tenant = 3;
+  // The revision the change was made from (update, delete, restore). An update
+  // that is not a dry run must set it; 0 is a layer that was never set.
+  optional int64 base_revision = 4;
+  // update: a JSON merge patch (RFC 7396) of the layer, UTF-8 JSON. null takes
+  // an entry out of the layer.
+  bytes patch_json = 5;
+  // Answer what the change would do and store nothing.
+  bool dry_run = 6;
+  // restore: the revision to go back to. revisions: the one to read in full.
+  int64 revision = 7;
+  // test: what to call; without a provider, model is an alias.
+  // provider_models: the provider.
+  string provider = 8;
+  string model = 9;
+  // set_policy: what the tenant may change, UTF-8 JSON; null takes the
+  // tenant's own policy away, and empty is refused.
+  bytes policy_json = 10;
+}
+
+message ModelConfigResponse {
+  // The layer the answer is about, and its current revision.
+  string scope = 1;
+  string tenant = 2;
+  int64 revision = 3;
+  // The whole answer as the HTTP route gives it, UTF-8 JSON: the three fields
+  // above and what the op returns. JSON because the configuration is a document
+  // keyed by names the deployment chooses.
+  bytes result_json = 4;
 }
 
 message RetentionOverrideRequest {

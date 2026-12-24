@@ -402,6 +402,7 @@ dockers:
       - adapters/python/loomcycle/errors.py
       - adapters/python/loomcycle/events.py
       - adapters/python/loomcycle/signature.py
+      - adapters/python/loomcycle/surface_tree.py
       - adapters/python/loomcycle/workspace.py
       - adapters/python/loomcycle/py.typed
     use: buildx
@@ -435,6 +436,7 @@ dockers:
       - adapters/python/loomcycle/errors.py
       - adapters/python/loomcycle/events.py
       - adapters/python/loomcycle/signature.py
+      - adapters/python/loomcycle/surface_tree.py
       - adapters/python/loomcycle/workspace.py
       - adapters/python/loomcycle/py.typed
     use: buildx
@@ -476,6 +478,7 @@ dockers:
       - adapters/python/loomcycle/errors.py
       - adapters/python/loomcycle/events.py
       - adapters/python/loomcycle/signature.py
+      - adapters/python/loomcycle/surface_tree.py
       - adapters/python/loomcycle/workspace.py
       - adapters/python/loomcycle/py.typed
     use: buildx
@@ -510,6 +513,7 @@ dockers:
       - adapters/python/loomcycle/errors.py
       - adapters/python/loomcycle/events.py
       - adapters/python/loomcycle/signature.py
+      - adapters/python/loomcycle/surface_tree.py
       - adapters/python/loomcycle/workspace.py
       - adapters/python/loomcycle/py.typed
     use: buildx

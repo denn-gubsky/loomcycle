@@ -21,6 +21,10 @@ The rest of this guide is one page per topic in [`fluidui/`](fluidui/). Describe
 | Page | What it covers |
 |---|---|
 | <a id="pictures"></a>[Pictures](fluidui/pictures.md) | Images on a surface. |
+| <a id="video-and-sound"></a>[Video and sound](fluidui/video-and-sound.md) | Clips and their players on a surface. |
+| <a id="lottie-animations"></a>[Lottie animations](fluidui/lottie.md) | The `lottie` node: a vector animation from a file, and playing a part of it as an effect. |
+| <a id="motion-on-a-node"></a>[Motion on a node](fluidui/motion.md) | `motion`: how a node enters, draws the eye, or keeps moving. |
+| <a id="effects-at-a-gesture-and-on-a-data-change"></a>[Effects](fluidui/effects.md) | `effects` on an event and `when` on a node: draw the eye, play a sound or a part of a Lottie animation at a press or when the data changes, for the other people too (`share`) or from the agent (`op=effect`). |
 | <a id="prepared-reactions-then-and-custom-components-rfc-hm-p2"></a>[Prepared reactions and custom components](fluidui/reactions-and-components.md) | `then`, and `x-<name>` components. |
 | <a id="the-host-channel-host-tokens-rfc-hm-p3"></a>[The host channel](fluidui/host-channel.md) | `$host` and theme tokens. |
 | <a id="design-systems-and-themes-rfc-hm-amendment-4"></a><a id="a-tenants-own-design-systems"></a><a id="a-tenants-own-fonts"></a>[Design systems, themes and fonts](fluidui/design-systems.md) | A tenant's own look. |

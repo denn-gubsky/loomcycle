@@ -109,7 +109,7 @@ func TestSnapshotEntries_NeverEmbedStoreRows(t *testing.T) {
 // person adding it must decide it is safe in a PORTABLE file that leaves this
 // deployment. Do not add a key without that decision.
 var pinnedEntryKeys = map[string][]string{
-	"Sections": {"users", "token_limits", "acl", "oauth_credentials", "tenant_telemetry", "deployment", "agent_defs", "agent_def_active", "skill_defs", "skill_def_active", "design_system_defs", "design_system_def_active", "team_defs",
+	"Sections": {"users", "token_limits", "acl", "oauth_credentials", "tenant_telemetry", "model_config", "deployment", "agent_defs", "agent_def_active", "skill_defs", "skill_def_active", "design_system_defs", "design_system_def_active", "team_defs",
 		"team_def_active", "hook_defs", "hook_def_active", "mcp_server_defs", "mcp_server_def_active", "volume_defs", "workspaces",
 		"memory_backend_defs", "memory_backend_def_active", "document_source_defs", "document_source_def_active",
 		"a2a_agent_defs", "a2a_agent_def_active", "a2a_server_card_defs", "a2a_server_card_def_active",
@@ -181,6 +181,11 @@ var pinnedEntryKeys = map[string][]string{
 	// operator gate still decides whether a restored "on" captures anything.
 	"TenantTelemetryEntry": {"tenant_id", "endpoint", "protocol", "headers_credential", "signals", "sampler_ratio",
 		"updated_at", "updated_by", "content_capture", "content_max_chars"},
+	// RFC IU: models, providers and prices by name. A provider's key is a
+	// credential, which is never carried.
+	"ModelConfigSection":      {"version", "layers", "policies"},
+	"ModelConfigLayerEntry":   {"scope", "tenant_id", "body", "created_at", "created_by"},
+	"ModelConfigPolicyEntry":  {"tenant_id", "policy", "updated_at", "updated_by"},
 	"OAuthCredentialsSection": {"version", "entries"},
 	"OAuthCredentialEntry":    {"tenant_id", "scope", "scope_id", "name", "config", "allowed_urls", "had_grant"},
 	"OAuthConfigEntry":        {"resource", "issuer", "client", "scopes", "authorize_params"},

@@ -13,6 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lanegate"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -151,7 +152,7 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 		writeJSONError(w, resolveErrorToStatus(err), "resolve_failed", err.Error())
 		return gatewayDispatch{}, false
 	}
-	provider, err := s.providers.Get(providerID)
+	provider, err := s.providerFor(ctx, tenantFromCtx(ctx), providerID)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "provider_unavailable", err.Error())
 		return gatewayDispatch{}, false
@@ -159,7 +160,7 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 	keys := offRunKeys(ctx)
 	// Both asked before the first byte is written: the driver would refuse the
 	// call too, but inside a stream that has already answered 200.
-	if !providers.OperatorKeyAllowed(ctx) && !s.providerKeyable(ctx, providerID, keys.tenantID, keys.userID) {
+	if !providers.OperatorKeyAllowed(ctx) && !s.providerKeyable(ctx, providerID, keys.tenantID, "", keys.userID) {
 		writeJSONError(w, http.StatusForbidden, "operator_key_restricted", operatorKeyRestrictedMsg)
 		return gatewayDispatch{}, false
 	}
@@ -317,7 +318,7 @@ func (s *Server) serveLLMChatJSON(
 // The caller's own key being unusable (expired, for one) is for the caller to
 // fix: a 502 would have its client retry it.
 func writeGatewayCallError(w http.ResponseWriter, err error) {
-	if errors.Is(err, providers.ErrCredentialUnusable) {
+	if errors.Is(err, providers.ErrCredentialUnusable) || errors.Is(err, providers.ErrOwnProviderKey) {
 		writeJSONError(w, http.StatusBadRequest, "credential_unusable", err.Error())
 		return
 	}
@@ -487,12 +488,20 @@ func (s *Server) resolveGatewayRequest(ctx context.Context, req *llmChatRequest)
 	if tier == "" {
 		tier = "default"
 	}
+	models, err := s.tenantModels(ctx, tenantFromCtx(ctx))
+	if err != nil {
+		return "", "", "", err
+	}
+	if err := brokenRoute(models, config.AgentDef{Provider: req.Provider, Model: req.Model, Tier: tier}, req.UserTier); err != nil {
+		return "", "", "", err
+	}
 	r := resolve.AgentRequest{
 		Name:        "llm_gateway",
 		PinProvider: req.Provider,
 		PinModel:    req.Model,
 		Tier:        tier,
-		UserTier:    s.userTierOverlay(req.UserTier),
+		UserTier:    userTierOverlay(models, req.UserTier),
+		Library:     libraryOf(models),
 	}
 	// Judged by the key the call will use, as a run's resolution is.
 	keys := offRunKeys(ctx)

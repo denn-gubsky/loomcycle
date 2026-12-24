@@ -23,6 +23,8 @@ export interface HostContext {
   width: number;
   height: number;
   reduced_motion: boolean;
+  /** Whether the page's sounds are off. Absent, the page keeps its own. */
+  muted?: boolean;
   tokens?: Record<string, string>;
 }
 
@@ -35,7 +37,9 @@ export type PageMessage =
   | { type: "ready" }
   | { type: "size"; height: number }
   | { type: "title"; title: string }
-  | { type: "attention" };
+  | { type: "attention" }
+  /** The person turned the page's sounds off or on. */
+  | { type: "mute"; muted: boolean };
 
 export function contextMessage(ctx: HostContext): ClientMessage {
   return { fluidHost: 1, type: "context", ...ctx };
@@ -45,7 +49,7 @@ export function visibilityMessage(visible: boolean): ClientMessage {
   return { fluidHost: 1, type: "visibility", visible };
 }
 
-/** parsePageMessage reads a message's data as one of the four page messages,
+/** parsePageMessage reads a message's data as one of the page messages,
  *  or null. It keeps only the fields the protocol names, each checked, so
  *  nothing else a page puts in a message reaches the caller. Whether the
  *  message came from the frame is the caller's check. */
@@ -58,6 +62,9 @@ export function parsePageMessage(data: unknown): PageMessage | null {
       return { type: "ready" };
     case "attention":
       return { type: "attention" };
+    case "mute":
+      if (typeof d.muted !== "boolean") return null;
+      return { type: "mute", muted: d.muted };
     case "size":
       if (typeof d.height !== "number" || !Number.isFinite(d.height) || d.height < 0) return null;
       return { type: "size", height: Math.round(d.height) };

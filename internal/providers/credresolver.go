@@ -19,6 +19,11 @@ import (
 // guarantees a restricted run never spends the operator's key.
 var ErrOperatorKeyForbidden = errors.New("operator key forbidden for restricted run (RFC AX)")
 
+// ErrNoOperatorKey says that nobody holds a key for the call: the operator has
+// none and neither has the run. The refusal is an ErrOperatorKeyForbidden too,
+// so a caller that words the two apart asks for this one first.
+var ErrNoOperatorKey = errors.New("no key is set up for this provider")
+
 // NoOperatorKey is the host key a provider is built with when the operator
 // holds none: only a run with its own credential for it may call it. It is not
 // a key. ResolveKeyOrOperator, where every driver picks the key to send, turns
@@ -36,7 +41,9 @@ func (e noOperatorKeyError) Error() string {
 	return "provider not configured: this server has no " + e.name + ", and the run has no credential of that name"
 }
 
-func (noOperatorKeyError) Is(target error) bool { return target == ErrOperatorKeyForbidden }
+func (noOperatorKeyError) Is(target error) bool {
+	return target == ErrOperatorKeyForbidden || target == ErrNoOperatorKey
+}
 
 // ErrCredentialUnusable is returned when the run HOLDS its own credential for a
 // key but that credential may not be used (it has expired). It is not a miss:
@@ -47,6 +54,11 @@ func (noOperatorKeyError) Is(target error) bool { return target == ErrOperatorKe
 // provider on the operator's key either. The resolver wraps the cause, so the
 // message names the credential and why.
 var ErrCredentialUnusable = errors.New("the run's own credential for this key cannot be used")
+
+// ErrOwnProviderKey is returned when a tenant's own provider (RFC IU) has no key
+// it can be called with: the credential it names is not in the tenant's scope,
+// or may not be sent to its address. No other key is ever used there.
+var ErrOwnProviderKey = errors.New("the key of the tenant's own provider cannot be used")
 
 // credResolverKey is the ctx key for the per-run credential resolver.
 type credResolverKey struct{}
@@ -145,6 +157,22 @@ func OperatorKeyAllowed(ctx context.Context) bool {
 		return true
 	}
 	return allowed
+}
+
+// KeySource yields the key of one provider for a call (DriverOptions.KeySource).
+type KeySource func(ctx context.Context) (CredentialResolution, error)
+
+// ResolveKeyFrom is where a driver picks the key to send: src where it has one,
+// and nothing else then; ResolveKeyOrOperator without one.
+func ResolveKeyFrom(ctx context.Context, src KeySource, name, operatorKey string) (key, source, scopeID string, err error) {
+	if src == nil {
+		return ResolveKeyOrOperator(ctx, name, operatorKey)
+	}
+	r, err := src(ctx)
+	if err != nil {
+		return "", "", "", err
+	}
+	return r.Value, r.Scope, r.ScopeID, nil
 }
 
 // ResolveKeyOrOperator is the single choke point every LLM driver + WebSearch

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   getUsage,
+  getUsageMedia,
   getUsageSpeed,
   listLimits,
   listUsers,
   type TokenLimit,
   type UsageAggregate,
   type UsageReportParams,
+  type UsageMedia,
   type UsageSpeed,
 } from "../../api";
 import { useFocusTenant, usePrincipal } from "../../components/Layout";
@@ -54,6 +56,8 @@ import {
 import { Donut, TimeChart, colorOf, usePalette } from "./charts";
 import { dateTimeFormat } from "../../lib/intlDate";
 import { dimWords, useCostNumbers, useCostT } from "../../i18n/cost";
+import { useSystemT } from "../../i18n/system";
+import { formatBytes } from "../snapshots/model";
 
 // UsageDashboard — the Usage pages (RFC FM), as the two-pane console of the
 // other pages: the reports on the left, the active one opened to its ranked
@@ -133,6 +137,7 @@ export default function UsageDashboard() {
   const [sp, setSp] = useSearchParams();
   const palette = usePalette();
   const t = useCostT();
+  const systemT = useSystemT();
   const nw = useCostNumbers();
   const words = useMemo(() => dimWords(t), [t]);
 
@@ -254,6 +259,29 @@ export default function UsageDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, range, step, measure, compare, tenant, tierDim, filterKey]);
 
+  // The surface media store, on its own so it never holds the report back. It
+  // is one tenant's, whoever filled it, so a filter hides it; an admin looking
+  // at every tenant sees the shared one, which is all a one-tenant install
+  // has. A member may not read it.
+  const operator = isAdmin || principal.scopes.includes("substrate:tenant");
+  const wantsMedia = operator && tab === "overview" && filterKey === "{}";
+  const [media, setMedia] = useState<UsageMedia | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setMedia(null);
+    if (!wantsMedia) return;
+    getUsageMedia(tenant || undefined)
+      .then((m) => {
+        if (!cancelled) setMedia(m);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [wantsMedia, tenant, tick]);
+  const everyTenant = isAdmin && !tenant;
+  const showMedia = media && (media.used_bytes > 0 || (media.enabled && !everyTenant)) ? media : null;
+
   // Display names for users, where the identity store knows them (D9). Best
   // effort: a viewer who may not list users sees subject ids.
   useEffect(() => {
@@ -369,6 +397,7 @@ export default function UsageDashboard() {
   const tableTotal = tableRows.reduce((s, r) => s + measureOf(r, measure), 0);
   const hasAudio = tableRows.some((r) => (r.audio_seconds ?? 0) > 0);
   const hasChars = tableRows.some((r) => (r.input_chars ?? 0) > 0);
+  const hasPieces = tableRows.some((r) => (r.pieces ?? 0) > 0);
   const speed = tab === "models" && data?.speed?.length ? speedByModel(data.speed) : undefined;
   const now = new Date();
   const budgetOf = (r: UsageAggregate): Budget | undefined => {
@@ -414,7 +443,7 @@ export default function UsageDashboard() {
       : undefined;
 
   const exportCSV = () => {
-    const header = [CSV_NOUN[noun], "input", "output", "cache", ...(hasAudio ? ["audio_minutes"] : []), ...(hasChars ? ["characters"] : []), "calls", "unpriced_calls", "cost", "currency"];
+    const header = [CSV_NOUN[noun], "input", "output", "cache", ...(hasAudio ? ["audio_minutes"] : []), ...(hasChars ? ["characters"] : []), ...(hasPieces ? ["files_made"] : []), "calls", "unpriced_calls", "cost", "currency"];
     const body = tableRows.map((r) => [
       spec.label(r, names, words),
       r.input_tokens,
@@ -422,6 +451,7 @@ export default function UsageDashboard() {
       r.cache_creation_tokens + r.cache_read_tokens,
       ...(hasAudio ? [((r.audio_seconds ?? 0) / 60).toFixed(2)] : []),
       ...(hasChars ? [r.input_chars ?? 0] : []),
+      ...(hasPieces ? [r.pieces ?? 0] : []),
       r.call_count,
       r.unpriced_calls,
       r.cost.toFixed(6),
@@ -705,6 +735,16 @@ export default function UsageDashboard() {
                   <Figure label={t("cost.usage.figure.backgroundShare")} value={nw.f.percent(bgTotal / allTotal, 0)} />
                 )}
                 {unpriced > 0 && <Figure label={t("cost.usage.figure.unpricedCalls")} value={nw.f.number(unpriced)} warn />}
+                {showMedia && (
+                  <Figure
+                    label={t(everyTenant ? "cost.usage.figure.mediaShared" : "cost.usage.figure.media")}
+                    value={t("cost.usage.figure.mediaOf", {
+                      used: formatBytes(showMedia.used_bytes, systemT, nw.f),
+                      limit: formatBytes(showMedia.limit_bytes, systemT, nw.f),
+                    })}
+                    warn={showMedia.used_bytes >= 0.9 * showMedia.limit_bytes}
+                  />
+                )}
               </div>
 
               {tab === "overview" && data.overview ? (
@@ -768,6 +808,7 @@ export default function UsageDashboard() {
                       <th className="num">{t("cost.usage.col.cache")}</th>
                       {hasAudio && <th className="num">{t("cost.usage.col.audio")}</th>}
                       {hasChars && <th className="num">{t("cost.usage.col.characters")}</th>}
+                      {hasPieces && <th className="num">{t("cost.usage.col.pieces")}</th>}
                       <th className="num">{t("cost.usage.col.calls")}</th>
                       <th className="num">{t("cost.usage.col.cost")}</th>
                       <th className="num">{t("cost.usage.col.share")}</th>
@@ -811,6 +852,7 @@ export default function UsageDashboard() {
                         {hasChars && (
                           <td className="num">{(r.input_chars ?? 0) > 0 ? formatMeasure(r.input_chars ?? 0, "chars", undefined, nw) : "—"}</td>
                         )}
+                        {hasPieces && <td className="num">{(r.pieces ?? 0) > 0 ? nw.f.number(r.pieces ?? 0) : "—"}</td>}
                         <td className="num">
                           {nw.f.number(r.call_count)}
                           {r.unpriced_calls > 0 && (
@@ -918,6 +960,7 @@ function ItemDetail(props: {
             [t("cost.usage.col.cache"), tokens(r.cache_creation_tokens + r.cache_read_tokens)],
             [t("cost.usage.col.audio"), (r.audio_seconds ?? 0) > 0 ? formatMeasure((r.audio_seconds ?? 0) / 60, "audio", undefined, nw) : null],
             [t("cost.usage.col.characters"), (r.input_chars ?? 0) > 0 ? formatMeasure(r.input_chars ?? 0, "chars", undefined, nw) : null],
+            [t("cost.usage.col.pieces"), (r.pieces ?? 0) > 0 ? nw.f.number(r.pieces ?? 0) : null],
             [
               t("cost.usage.col.typical"),
               s ? t("cost.usage.item.typical", { duration: formatMs(s.duration_p50_ms, nw), count: s.calls }) : null,

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -148,6 +149,11 @@ type AgentRequest struct {
 	// refusal — not a transient outage).
 	UserTier *UserTierOverlay
 
+	// Library, when set, replaces the resolver's own library priority and
+	// tiers for this request: a tenant's configuration (RFC IU). nil = the
+	// resolver's own, which is the operator's.
+	Library *Library
+
 	// KeyableProviders is the RFC AX Layer-1 credential-aware routing filter for
 	// a RESTRICTED run: the set of provider IDs the run's tenant/user can key
 	// itself (a keyless provider, OR one whose key env-var has a tenant/user
@@ -200,8 +206,21 @@ type AgentRequest struct {
 	Eligible func(provider, model string) bool
 }
 
+// Library is the library-wide policy a request resolves against.
+type Library struct {
+	// ProviderPriority is walked first and a tier's candidates second. Empty
+	// is the built-in order.
+	ProviderPriority []string
+	Tiers            map[string][]Candidate
+	// ListOrder marks the tiers whose list runs in the order it is written.
+	// ProviderPriority does not apply to them, neither its order nor its
+	// choice of providers; a user tier's own priority still limits which of
+	// the list's providers its runs may use.
+	ListOrder map[string]bool
+}
+
 // UserTierOverlay carries the per-request user-tier policy. Built by
-// the HTTP server from cfg.UserTiers[req.user_tier] and threaded into
+// the HTTP server from the tenant's user tier the request names and threaded into
 // AgentRequest. PR 1 plumbs ProviderPriority + Tiers through the
 // resolver; PR 2 consumes FallbackOnError + MaxFallbackAttempts in the
 // loop's runtime-fallback path.
@@ -219,11 +238,21 @@ type UserTierOverlay struct {
 	// UserTier docstring for intersection semantics.
 	ProviderPriority []string
 
+	// AnyProvider: an empty ProviderPriority limits nothing. Set for a user
+	// tier made while the service runs (RFC IU), whose author did not have to
+	// name one. Without it, an empty priority grants no provider to an agent
+	// that lists its own, which is what the YAML has always meant.
+	AnyProvider bool
+
 	// Tiers overlays library Tiers (per-task-tier candidate lists).
 	// Falls through library when this tier doesn't define candidates
 	// for the requested task tier; agent.Models[tier] still takes
 	// precedence on top of this.
 	Tiers map[string][]Candidate
+
+	// ListOrder marks the lists of Tiers that run in the order they are
+	// written, whatever ProviderPriority says (Library.ListOrder).
+	ListOrder map[string]bool
 
 	// FallbackOnError + MaxFallbackAttempts are read by PR 2's loop;
 	// the resolver doesn't act on them, but plumbing them on the
@@ -412,6 +441,9 @@ type ModelStatus struct {
 // quota — agents that want it will pin it via per-agent `providers:`.
 var defaultLibraryPriority = []string{"ollama-local", "deepseek", "openai", "anthropic", "ollama"}
 
+// DefaultLibraryPriority is the order used where none is configured.
+func DefaultLibraryPriority() []string { return slices.Clone(defaultLibraryPriority) }
+
 // NewResolver constructs a Resolver with the library-wide defaults.
 // libraryPriority and libraryTiers come from the loaded Config; pass
 // empty/nil for either to use the package defaults
@@ -478,47 +510,9 @@ func (r *Resolver) Resolve(req AgentRequest) (Decision, error) {
 			ErrTierUnavailable, req.Name, req.Tier)
 	}
 
-	priority, refused := r.priorityFor(req)
-	if refused {
-		// Per-agent Providers ∩ user_tier.ProviderPriority is empty.
-		// This is an operator policy refusal (option A in the v0.8.2
-		// design): the agent demands providers the user_tier doesn't
-		// grant. Distinct from a transient outage; the client can
-		// render "upgrade required" without retry.
-		return Decision{}, fmt.Errorf("%w: agent %q requires providers %v; user_tier %q grants %v",
-			ErrTierAgentNotAvailable, req.Name, req.Providers, req.UserTier.Name, req.UserTier.ProviderPriority)
-	}
-	if len(priority) == 0 {
-		// No effective priority — defaults must be wrong or user_tier
-		// has an empty provider_priority. Treat as outage shape.
-		return Decision{}, fmt.Errorf("%w: agent %q tier %q has no effective provider priority",
-			ErrTierUnavailable, req.Name, req.Tier)
-	}
-
-	// Pre-check: do any candidates list a provider that's in the
-	// effective priority? If the operator's agent.Models[tier] only
-	// lists providers excluded by user_tier (e.g. anthropic-pinned
-	// cv-adapter + free tier with no anthropic), refuse with the
-	// policy-refusal shape — operator's intent is clear, the
-	// resolver shouldn't surface it as a transient outage that the
-	// client might retry.
-	if req.UserTier != nil {
-		hasViableCandidate := false
-		for _, p := range priority {
-			for _, cand := range candidates {
-				if cand.Provider == p {
-					hasViableCandidate = true
-					break
-				}
-			}
-			if hasViableCandidate {
-				break
-			}
-		}
-		if !hasViableCandidate {
-			return Decision{}, fmt.Errorf("%w: agent %q tier %q candidates do not include any provider granted by user_tier %q",
-				ErrTierAgentNotAvailable, req.Name, req.Tier, req.UserTier.Name)
-		}
+	walk, err := r.walkOrder(req, candidates)
+	if err != nil {
+		return Decision{}, err
 	}
 
 	r.mu.RLock()
@@ -546,63 +540,58 @@ func (r *Resolver) Resolve(req AgentRequest) (Decision, error) {
 		ineligibleCand Candidate
 		haveIneligible bool
 	)
-	for _, providerID := range priority {
-		for _, cand := range candidates {
-			if cand.Provider != providerID {
+	for _, cand := range walk {
+		// RFC AX Layer 1: a restricted run skips any provider it can't key
+		// itself, so resolution never lands on the operator's key.
+		if !keyable(req, cand.Provider) {
+			continue
+		}
+		sawKeyable = true
+		// RFC BG: a pattern candidate resolves to the newest listed model on
+		// its provider. A pattern that matches nothing available is treated as
+		// an unavailable candidate — fall through to the next one (§4.2.5,
+		// never hard-fail on a pattern miss). A concrete candidate takes the
+		// unchanged path (ModelPattern == "" → model := cand.Model), so a
+		// pattern-free config resolves byte-identically.
+		model := cand.Model
+		if cand.ModelPattern != "" {
+			m, ok := r.newestMatchingLocked(cand.Provider, cand.ModelPattern, req.KeyOwners[cand.Provider])
+			if !ok {
 				continue
 			}
-			// RFC AX Layer 1: a restricted run skips any provider it can't key
-			// itself, so resolution never lands on the operator's key.
-			if !keyable(req, cand.Provider) {
+			model = m
+		}
+		if req.Permitted != nil && !req.Permitted(cand.Provider, model) {
+			sawRefused = true
+			continue
+		}
+		sawPermitted = true
+		if r.isAvailableLocked(cand.Provider, model, req.KeyOwners[cand.Provider]) {
+			dec := Decision{Provider: cand.Provider, Model: model, Effort: req.Effort}
+			if req.Eligible != nil && !req.Eligible(cand.Provider, model) {
+				if !haveIneligible {
+					ineligible, ineligibleCand, haveIneligible = dec, cand, true
+				}
 				continue
 			}
-			sawKeyable = true
-			// RFC BG: a pattern candidate resolves to the newest listed model on
-			// its provider. A pattern that matches nothing available is treated as
-			// an unavailable candidate — fall through to the next one (§4.2.5,
-			// never hard-fail on a pattern miss). A concrete candidate takes the
-			// unchanged path (ModelPattern == "" → model := cand.Model), so a
-			// pattern-free config resolves byte-identically.
-			model := cand.Model
+			if req.QueueWait != nil {
+				wait := req.QueueWait(cand.Provider, model)
+				if wait > req.SwitchAfter {
+					if !haveBest || wait < bestWait {
+						best, bestCand, bestWait, haveBest = dec, cand, wait, true
+					}
+					passedOver = append(passedOver, fmt.Sprintf("%s/%s ~%s", cand.Provider, model, wait.Round(time.Second)))
+					continue
+				}
+			}
+			// Log a silent model bump only for the candidate we actually
+			// select (not merely one that matched) — so the log line maps 1:1 to
+			// what runs.
 			if cand.ModelPattern != "" {
-				m, ok := r.newestMatchingLocked(cand.Provider, cand.ModelPattern, req.KeyOwners[cand.Provider])
-				if !ok {
-					continue
-				}
-				model = m
+				r.noteResolved(cand.Provider, cand.ModelPattern, model)
 			}
-			if req.Permitted != nil && !req.Permitted(cand.Provider, model) {
-				sawRefused = true
-				continue
-			}
-			sawPermitted = true
-			if r.isAvailableLocked(cand.Provider, model, req.KeyOwners[cand.Provider]) {
-				dec := Decision{Provider: cand.Provider, Model: model, Effort: req.Effort}
-				if req.Eligible != nil && !req.Eligible(cand.Provider, model) {
-					if !haveIneligible {
-						ineligible, ineligibleCand, haveIneligible = dec, cand, true
-					}
-					continue
-				}
-				if req.QueueWait != nil {
-					wait := req.QueueWait(cand.Provider, model)
-					if wait > req.SwitchAfter {
-						if !haveBest || wait < bestWait {
-							best, bestCand, bestWait, haveBest = dec, cand, wait, true
-						}
-						passedOver = append(passedOver, fmt.Sprintf("%s/%s ~%s", cand.Provider, model, wait.Round(time.Second)))
-						continue
-					}
-				}
-				// Log a silent model bump only for the candidate we actually
-				// select (not merely one that matched) — so the log line maps 1:1 to
-				// what runs.
-				if cand.ModelPattern != "" {
-					r.noteResolved(cand.Provider, cand.ModelPattern, model)
-				}
-				dec.PassedOver = passedOver
-				return dec, nil
-			}
+			dec.PassedOver = passedOver
+			return dec, nil
 		}
 	}
 	if haveBest {
@@ -705,40 +694,111 @@ func (r *Resolver) Cascade(req AgentRequest) []Candidate {
 	if req.Tier == "" {
 		return nil
 	}
-	candidates := r.candidatesFor(req)
-	priority, refused := r.priorityFor(req)
-	if refused || len(candidates) == 0 || len(priority) == 0 {
+	walk, err := r.walkOrder(req, r.candidatesFor(req))
+	if err != nil {
 		return nil
 	}
-	out := make([]Candidate, 0, len(candidates))
-	for _, p := range priority {
+	out := make([]Candidate, 0, len(walk))
+	for _, c := range walk {
 		// RFC AX: apply the IDENTICAL Layer-1 filter Resolve uses, so the routing
 		// view a restricted consumer sees can't diverge from what actually runs.
-		if !keyable(req, p) {
+		if !keyable(req, c.Provider) {
 			continue
 		}
+		// RFC BG: expand a pattern candidate to the concrete model it resolves
+		// to now, so the routing view shows what would actually run. If it
+		// resolves to nothing (empty/renamed catalog), fall back to the raw
+		// glob in Model for display — availStatus then shows it unavailable.
+		// Cascade is display-only, so it never notes/warns a move (that would
+		// spam on every routing-view poll). newestMatching takes its own
+		// RLock — Cascade holds none here.
+		if c.ModelPattern != "" {
+			if m, ok := r.newestMatching(c.Provider, c.ModelPattern, req.KeyOwners[c.Provider]); ok {
+				c.Model = m
+			} else {
+				c.Model = c.ModelPattern
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// walkOrder is the sequence of candidates req's tier is tried in: the one
+// order Resolve and Cascade share. The error is why there is none.
+func (r *Resolver) walkOrder(req AgentRequest, candidates []Candidate) ([]Candidate, error) {
+	if listOrder, fromUserTier := listOrdered(req); listOrder {
+		// The list decides, so only what restricts a run still filters it: the
+		// agent's own providers, and the priority of a user tier that uses the
+		// library's list. That priority is how a plan is held to its providers.
+		out := make([]Candidate, 0, len(candidates))
 		for _, c := range candidates {
-			if c.Provider != p {
+			if len(req.Providers) > 0 && !slices.Contains(req.Providers, c.Provider) {
 				continue
 			}
-			// RFC BG: expand a pattern candidate to the concrete model it resolves
-			// to now, so the routing view shows what would actually run. If it
-			// resolves to nothing (empty/renamed catalog), fall back to the raw
-			// glob in Model for display — availStatus then shows it unavailable.
-			// Cascade is display-only, so it never notes/warns a move (that would
-			// spam on every routing-view poll). newestMatching takes its own
-			// RLock — Cascade holds none here.
-			if c.ModelPattern != "" {
-				if m, ok := r.newestMatching(c.Provider, c.ModelPattern, req.KeyOwners[c.Provider]); ok {
-					c.Model = m
-				} else {
-					c.Model = c.ModelPattern
-				}
+			if !fromUserTier && req.UserTier != nil && len(req.UserTier.ProviderPriority) > 0 &&
+				!slices.Contains(req.UserTier.ProviderPriority, c.Provider) {
+				continue
 			}
 			out = append(out, c)
 		}
+		switch {
+		case len(out) > 0:
+			return out, nil
+		case req.UserTier != nil:
+			return nil, fmt.Errorf("%w: agent %q tier %q: no model of the tier is on a provider that the agent and user_tier %q both allow",
+				ErrTierAgentNotAvailable, req.Name, req.Tier, req.UserTier.Name)
+		}
+		return nil, fmt.Errorf("%w: agent %q tier %q: no model of the tier is on a provider the agent allows",
+			ErrTierUnavailable, req.Name, req.Tier)
 	}
-	return out
+
+	priority, refused := r.priorityFor(req)
+	if refused {
+		// Per-agent Providers ∩ user_tier.ProviderPriority is empty.
+		// This is an operator policy refusal (option A in the v0.8.2
+		// design): the agent demands providers the user_tier doesn't
+		// grant. Distinct from a transient outage; the client can
+		// render "upgrade required" without retry.
+		return nil, fmt.Errorf("%w: agent %q requires providers %v; user_tier %q grants %v",
+			ErrTierAgentNotAvailable, req.Name, req.Providers, req.UserTier.Name, req.UserTier.ProviderPriority)
+	}
+	if len(priority) == 0 {
+		// No effective priority — defaults must be wrong or user_tier
+		// has an empty provider_priority. Treat as outage shape.
+		return nil, fmt.Errorf("%w: agent %q tier %q has no effective provider priority",
+			ErrTierUnavailable, req.Name, req.Tier)
+	}
+	out := make([]Candidate, 0, len(candidates))
+	for _, p := range priority {
+		for _, c := range candidates {
+			if c.Provider == p {
+				out = append(out, c)
+			}
+		}
+	}
+	// If the operator's agent.Models[tier] only lists providers excluded by
+	// user_tier (e.g. anthropic-pinned cv-adapter + free tier with no
+	// anthropic), refuse with the policy-refusal shape — operator's intent is
+	// clear, the resolver shouldn't surface it as a transient outage that the
+	// client might retry.
+	if len(out) == 0 && req.UserTier != nil {
+		return nil, fmt.Errorf("%w: agent %q tier %q candidates do not include any provider granted by user_tier %q",
+			ErrTierAgentNotAvailable, req.Name, req.Tier, req.UserTier.Name)
+	}
+	return out, nil
+}
+
+// listOrdered reports whether the list candidatesFor returns for req runs in
+// its written order, and whether it is the user tier's own.
+func listOrdered(req AgentRequest) (ordered, fromUserTier bool) {
+	if len(req.Models[req.Tier]) > 0 {
+		return false, false
+	}
+	if req.UserTier != nil && len(req.UserTier.Tiers[req.Tier]) > 0 {
+		return req.UserTier.ListOrder[req.Tier], true
+	}
+	return req.Library != nil && req.Library.ListOrder[req.Tier], false
 }
 
 // candidatesFor returns the candidate list the resolver should walk
@@ -757,6 +817,9 @@ func (r *Resolver) candidatesFor(req AgentRequest) []Candidate {
 		if cands, ok := req.UserTier.Tiers[req.Tier]; ok && len(cands) > 0 {
 			return cands
 		}
+	}
+	if req.Library != nil {
+		return req.Library.Tiers[req.Tier]
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -780,7 +843,7 @@ func (r *Resolver) candidatesFor(req AgentRequest) []Candidate {
 // rather than "transient outage."
 func (r *Resolver) priorityFor(req AgentRequest) (order []string, refused bool) {
 	switch {
-	case len(req.Providers) > 0 && req.UserTier != nil:
+	case len(req.Providers) > 0 && req.UserTier != nil && !(req.UserTier.AnyProvider && len(req.UserTier.ProviderPriority) == 0):
 		// Intersection: filter agent.Providers, keep only those also
 		// in the user_tier overlay. Walk in agent's declared order so
 		// the per-agent operator intent (e.g. "anthropic first, then
@@ -803,6 +866,12 @@ func (r *Resolver) priorityFor(req AgentRequest) (order []string, refused bool) 
 		return req.Providers, false
 	case req.UserTier != nil && len(req.UserTier.ProviderPriority) > 0:
 		return req.UserTier.ProviderPriority, false
+	}
+	if req.Library != nil {
+		if len(req.Library.ProviderPriority) == 0 {
+			return defaultLibraryPriority, false
+		}
+		return req.Library.ProviderPriority, false
 	}
 	// Library fallback — read under the lock so a concurrent ReloadPolicy
 	// (RFC CK config reload) can swap it safely. Mirrors candidatesFor's
@@ -836,6 +905,10 @@ func (r *Resolver) ReloadPolicy(libraryPriority []string, libraryTiers map[strin
 // next MarkRateLimited or successful probe clears the stored field.
 // This keeps isAvailableLocked free of lock upgrades on the hot path.
 func (r *Resolver) isAvailableLocked(provider, model, owner string) bool {
+	if isOwnProvider(owner) {
+		// As below: nobody probes a tenant's own provider.
+		return r.usableLocked(owner, provider, model, ModelStatus{}, time.Now())
+	}
 	avail, ok := r.matrix[provider]
 	if ok && avail.OwnKeyOnly {
 		// Nobody probed it, so nothing says what it lists: the run's own call
@@ -864,7 +937,7 @@ func (r *Resolver) isAvailableLocked(provider, model, owner string) bool {
 // unavailable and falls through.
 func (r *Resolver) newestMatchingLocked(provider, glob, owner string) (string, bool) {
 	avail, ok := r.matrix[provider]
-	if !ok || avail.Excluded || !avail.Reachable {
+	if !ok || avail.Excluded || !avail.Reachable || isOwnProvider(owner) {
 		return "", false
 	}
 	now := time.Now()

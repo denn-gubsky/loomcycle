@@ -35,9 +35,12 @@ import (
 // the ones explicitly exercised. Lets tests focus on what they care
 // about without faking unrelated surfaces.
 type mockConnector struct {
-	retentionReq connector.RetentionOverrideRequest
-	retentionRes connector.RetentionOverrideResult
-	retentionErr error
+	retentionReq   connector.RetentionOverrideRequest
+	retentionRes   connector.RetentionOverrideResult
+	retentionErr   error
+	modelConfigReq connector.ModelConfigRequest
+	modelConfigRes connector.ModelConfigResult
+	modelConfigErr error
 
 	telemetryReq connector.TenantTelemetryRequest
 	telemetryRes connector.TenantTelemetryResult
@@ -638,8 +641,8 @@ func TestServer_ToolsList_ReturnsFullCatalogue(t *testing.T) {
 	if err := json.Unmarshal(resps[0].Result, &result); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(result.Tools) != 75 {
-		t.Errorf("got %d tools, want 75 (+fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
+	if len(result.Tools) != 76 {
+		t.Errorf("got %d tools, want 76 (+modelconfig; +fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
 	}
 	names := map[string]bool{}
 	for _, td := range result.Tools {
@@ -2023,6 +2026,13 @@ func TestServer_AReadOnlyMemberCannotStartARun(t *testing.T) {
 	if !strings.Contains(resps[0].Error.Message, auth.ScopeRunsCreate) {
 		t.Errorf("refusal %q must name the scope the token lacks", resps[0].Error.Message)
 	}
+}
+
+// ModelConfig records the request and answers with the configured result
+// (connector.Connector).
+func (m *mockConnector) ModelConfig(_ context.Context, req connector.ModelConfigRequest) (connector.ModelConfigResult, error) {
+	m.modelConfigReq = req
+	return m.modelConfigRes, m.modelConfigErr
 }
 
 // TenantTelemetry records the request and answers with the configured

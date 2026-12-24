@@ -28,8 +28,8 @@ workspace:
     max_nodes: 2000        # nodes of a surface's tree; default 2000, 1 to 10000 (0 = the default)
     max_data_bytes: 65536  # a surface's stored data model (RFC HR); default 64 KiB, 1024 to 1048576 (0 = the default)
     max_feeds: 8           # a surface's feeds (RFC HR P2); default 8, 1 to 64 (0 = the default)
-    feed_min_interval_s: 10 # a route or MCP feed's shortest interval (RFC HR P3); default 10, 2 to 86400 (0 = the default)
-    max_feed_calls: 16     # route and MCP feed calls in flight per replica (RFC HR P4); default 16, 1 to 256 (0 = the default)
+    feed_min_interval_s: 10 # a polling feed's shortest interval (RFC HR P3); default 10, 2 to 86400 (0 = the default)
+    max_feed_calls: 16     # polling feeds' requests in flight per replica (RFC HR P4); default 16, 1 to 256 (0 = the default)
     map_tiles:             # optional: where maps' tiles come from (RFC HR P7); absent, maps draw on a plain ground
       route: osm           # an operator route of workspace.egress.routes (never a tenant's)
       path: "{z}/{x}/{y}.png" # the tile's path under the route, {z} {x} {y} each once; the default
@@ -150,7 +150,7 @@ The agent receives `{"node": "answers", "name": "reveal", "value": {"animal": "a
 
 ## See also
 
-- Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/data`, `Surface/feeds`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).
+- Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/data`, `Surface/effect`, `Surface/feeds`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).
 - The workspaces guide: "Showing a page to the user", "Talking to the programs: workspace channels" and the egress routes a workspace holds.
 - The configuration reference: `workspace.surface`, `workspace.link`, `workspace.expose` and `channel_listen`, and an agent's `workspace.feed_tools`.
 - The scheduled runs and inbound webhooks guides, for `on_complete` hooks and `include_result`.

@@ -635,6 +635,29 @@ for (const e of entries.filter((e) => e.active_def_id)) {
 | `getRouting()` | `Promise<RoutingResponse>` | Per user tier × tier, the ordered provider/model cascade with live availability and the `selected` candidate. Tenant-readable; a non-admin gets no raw `last_error`, and under the operator-key gate only providers it can key. `GET /v1/_routing`. |
 | `listProviderModels(providerId)` | `Promise<ProviderModelsResponse>` | A live listing from the provider. **Admin token only** — a tenant token gets a 403 `LoomcycleError`; fall back to `listModels()` plus free-text entry. `GET /v1/_providers/{id}/models`. |
 
+### Changing models without a restart
+
+What a tenant's runs resolve against is the operator's YAML, then the deployment's changes, then the tenant's own. These methods read and change the last two; the next run uses a change. For an admin or a tenant operator.
+
+| Method | Returns | Notes |
+|---|---|---|
+| `getModelConfig(opts?)` | `Promise<ModelConfigResult>` | The layer, what runs resolve against with the source of each entry, the providers and whose key each uses, the agents and where each runs. `GET /v1/_model_config`. |
+| `updateModelConfig(patch, {baseRevision, dryRun?})` | `Promise<ModelConfigResult>` | A merge patch; `null` takes an entry out. `dryRun: true` stores nothing and answers with `moves` and `warnings`. A save someone else's save overtook throws with code `revision_conflict`; one the rules refuse throws `InvalidArgumentError` with `problems`. `PATCH /v1/_model_config`. |
+| `deleteModelConfig(opts?)` | `Promise<ModelConfigResult>` | Inherit everything again. `DELETE /v1/_model_config`. |
+| `listModelConfigRevisions(opts?)`, `restoreModelConfig(revision, opts?)` | `Promise<ModelConfigResult>` | The history, and going back to one of its entries. |
+| `testModel({provider?, model}, opts?)` | `Promise<ModelConfigTest>` | One short, **charged** call on the key the tenant's runs would use. A failure is `ok: false`, not an exception. |
+| `listModelConfigProviderModels(provider, opts?)` | `Promise<string[]>` | What the provider lists on that key, within the tenant's policy. |
+| `setModelConfigPolicy(policy, {tenant?})` | `Promise<ModelConfigResult>` | What a tenant may change; `null` takes its own policy away. **Admin token only.** |
+
+`opts` names the layer: `{ tenant }` (an admin's choice; otherwise the caller's own) or `{ scope: "deployment" }`.
+
+```ts
+const { revision } = await client.getModelConfig();
+const patch = { tiers: { middle: [{ provider: "openai", model: "gpt-5.4-mini" }] } };
+const { moves, warnings } = await client.updateModelConfig(patch, { dryRun: true });
+await client.updateModelConfig(patch, { baseRevision: revision });
+```
+
 Store an alias from `listModels()` on an agent or fork rather than the model it names: the agent then follows the operator's retarget of the alias.
 
 ### Def name listings
@@ -716,6 +739,8 @@ The tenant is your own. `opts.tenant` names another for an admin token, and for 
 | `createUser(body, opts?)` / `updateUser(subject, body, opts?)` / `deleteUser(subject, opts?)` | `POST /v1/_users` / `PATCH` / `DELETE /v1/_users/{subject}` | `UserRecord` / `UserRecord` / void |
 | `listGuests(opts?)` / `admitGuest(body, opts?)` | `GET` / `POST /v1/_users/guests` | `GuestsResponse` / `Guest`: a user of another tenant admitted to work in this one (RFC IP); 404 while the deployment has guests off |
 | `updateGuest(subject, body, opts?)` / `removeGuest(subject, opts?)` | `PATCH` / `DELETE /v1/_users/guests/{subject}` | `Guest` / void |
+| `listGateInvitations(opts?)` / `createGateInvitation(body, opts?)` | `GET` / `POST /v1/_users/invitations` | `GateInvitationsResponse` / `GateInvitation`: a person invited to an OIDC gate by address, bound to their provider account at the first sign-in (RFC IV); the gate sets `identity_map.invitations: true` |
+| `endGateInvitation(id, opts?)` | `DELETE /v1/_users/invitations/{id}` | void |
 | `listMyTenants(opts?)` | `GET /v1/_me/tenants` | `MyTenantsResponse`: the caller's home tenant, then those they are a guest of; enter one with `tenant` on the authorize request |
 | `approveUser(subject, opts?)` | `POST /v1/_users/{subject}/approve` | `UserRecord`, now `active`; 409 `not_pending` otherwise |
 | `listUserIdentities(subject, opts?)` | `GET /v1/_users/{subject}/identities` | `UserIdentitiesResponse` — the identity-provider accounts a user signs in with; a user reads its own |
@@ -1184,6 +1209,24 @@ await client.setExposureMembers(id, [{ kind: "group", id: "proj-123", role: "vie
 const shared = await bobClient.listExposures({ shared: true });
 for (const s of shared) console.log(s.title, "shared by", s.owner, "as", s.role);
 ```
+
+### Surface trees (FluidUI)
+
+Types for the UI tree a `Surface` tool call takes, for a program that writes one: `SurfaceNode` is a union on `type` of the whole [catalog](https://github.com/denn-gubsky/loomcycle/blob/main/docs/fluidui/tree-and-catalog.md) (`SurfaceCard`, `SurfaceTable`, …, and `SurfaceComponent` for a custom `x-<name>`), and `SurfacePatchOp` is one operation of a patch. Types only: nothing is checked at run time.
+
+```ts
+import type { SurfaceNode, SurfacePatchOp } from "@loomcycle/client";
+
+const tree: SurfaceNode = {
+  id: "q", type: "card", title: "Does it live in water?",
+  children: [
+    { id: "yes", type: "choice", label: "Yes", value: true, on: { press: { event: "choose", wake: true } } },
+  ],
+};
+const patch: SurfacePatchOp[] = [{ op: "update", id: "yes", props: { selected: true } }];
+```
+
+A misspelt prop is a compile error, though the server keeps a prop it does not know. The workspace image carries the client's JavaScript only: a program there installs the package for its types.
 
 ### Channels + run-state stream (v0.9.x n8n Phase 0)
 

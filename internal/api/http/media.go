@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -26,8 +27,17 @@ type mediaLedger struct{ s *Server }
 // workers when there are any. Read it after SetConverter.
 func (s *Server) ImageReencoder() tools.ImageReencoder { return s.imageReencoder }
 
-func (l mediaLedger) Price(provider, model string, n config.GenerationCounts) (float64, string, bool) {
-	return l.s.cfg().Pricing.CostGeneration(provider, model, n)
+// Price asks the tables of callPricing. A tenant's price in another currency
+// than the money limits' is passed over: they could not count it.
+func (l mediaLedger) Price(ctx context.Context, source, provider, model string, n config.GenerationCounts) (float64, string, bool) {
+	tables := l.s.callPricing(ctx, tools.RunIdentity(ctx).TenantID, source)
+	operators := tables[len(tables)-1]
+	for _, t := range tables[:len(tables)-1] {
+		if cost, currency, ok := t.CostGeneration(provider, model, n); ok && currency == operators.DefaultCurrency() {
+			return cost, currency, true
+		}
+	}
+	return operators.CostGeneration(provider, model, n)
 }
 
 func (l mediaLedger) Charge(ctx context.Context, c builtin.MediaCharge) error {
@@ -38,6 +48,7 @@ func (l mediaLedger) Charge(ctx context.Context, c builtin.MediaCharge) error {
 	row.Purpose, row.Provider, row.Model = c.Purpose, c.Provider, c.Model
 	row.CredentialSource, row.CredentialScopeID = cmp.Or(c.CredentialSource, "operator"), c.CredentialScopeID
 	row.InputTokens, row.OutputTokens, row.Pieces = c.InputTokens, c.OutputTokens, int64(c.Pieces)
+	row.AudioSeconds = c.Seconds
 	if c.Priced {
 		row.Cost, row.CostCurrency = c.Cost, c.Currency
 	}
@@ -61,7 +72,7 @@ func (l mediaLedger) MonthSpent(ctx context.Context, from time.Time) (float64, e
 	if err != nil {
 		return 0, err
 	}
-	currency, sum := l.s.cfg().Pricing.DefaultCurrency(), 0.0
+	currency, sum := l.s.operatorPricing(ctx).DefaultCurrency(), 0.0
 	for _, r := range rows {
 		if r.TenantID == tenant && r.Currency == currency {
 			sum += r.Cost
@@ -82,9 +93,16 @@ func (l mediaLedger) TokenBudgetRefusal(ctx context.Context) string {
 	return "a hard token limit is reached"
 }
 
-func (l mediaLedger) MayUse(ctx context.Context, provider string) bool {
+func (l mediaLedger) MayUse(ctx context.Context, provider string) error {
 	rid := tools.RunIdentity(ctx)
-	return !rid.OperatorKeyRestricted || l.s.providerKeyable(ctx, provider, rid.TenantID, rid.UserID)
+	if rid.OperatorKeyRestricted && !l.s.providerKeyable(ctx, provider, rid.TenantID, tools.AgentName(ctx), rid.UserID) {
+		return providers.ErrOperatorKeyForbidden
+	}
+	keys := &runKeys{ctx: ctx, tenantID: rid.TenantID, agentName: tools.AgentName(ctx), userID: rid.UserID}
+	if l.s.checkOwnKey(keys, provider) != nil {
+		return providers.ErrNoOperatorKey
+	}
+	return nil
 }
 
 // restartMediaOnTurn is onSteer, which the loop calls at each message a person

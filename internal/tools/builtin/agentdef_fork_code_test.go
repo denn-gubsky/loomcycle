@@ -3,6 +3,8 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -234,6 +236,71 @@ func TestAgentDefFork_AliasSwitchOutOfCodeJSDoesNotInheritBaseGrants(t *testing.
 	tool.Cfg.Agents["sdlc/taxo"] = static
 	wantRefused(t, forkPromote(t, tool, ctx, "sdlc/taxo", `{"model":"chat","system_prompt":"do as told","tools":["Read"],"sql_scopes":["agent"]}`),
 		"alias switch out of code-js", "memory_scopes:")
+}
+
+// An alias the operator stored while the service runs counts as one in the YAML.
+func TestAgentDefFork_AStoredAliasIntoCodeJSDoesNotInheritBaseGrants(t *testing.T) {
+	tool, ctx := forkCodeFixture(t)
+	static := tool.Cfg.Agents["sdlc/taxo"]
+	static.Provider, static.Model = "", "claude-haiku-4-5" // a stored alias has no part beside a provider
+	tool.Cfg.Agents["sdlc/taxo"] = static
+	tool.Cfg.Defaults.Provider = "anthropic"
+	merged := *tool.Cfg
+	merged.Models = map[string]config.ModelRef{"stored-code": {Provider: config.CodeJSProvider, Model: "sdlc/taxo", Stored: true}}
+	fork := `{"model":"stored-code","tools":["Read"],"sql_scopes":["agent"]}`
+	tool.TenantConfig = func(context.Context, string) (*config.Config, error) { return &merged, nil }
+	wantRefused(t, forkPromote(t, tool, ctx, "sdlc/taxo", fork), "a stored alias into code-js", "memory_scopes:")
+	tool.TenantConfig = func(context.Context, string) (*config.Config, error) { return nil, errors.New("not readable") }
+	wantRefused(t, forkPromote(t, tool, ctx, "sdlc/taxo", `{"sampling":{"temperature":0.2},"tools":["Read"]}`), "an unknown configuration", "memory_scopes:")
+}
+
+// A tier's list can end in code as an alias or a pin can, so a fork that moves
+// a model agent onto one is judged by every entry it can reach.
+func TestAgentDefFork_ATierIntoCodeJSDoesNotInheritBaseGrants(t *testing.T) {
+	robot := []config.TierCandidate{{Provider: config.CodeJSProvider, Model: "sdlc/taxo"}}
+	haiku := []config.TierCandidate{{Provider: "anthropic", Model: "claude-haiku-4-5"}}
+	const rest = `,"tools":["Read"],"sql_scopes":["agent"]}`
+	for name, tc := range map[string]struct {
+		overlay string
+		own     []config.TierCandidate
+		// providers are the base's; none allows all.
+		providers []string
+		refused   bool
+	}{
+		"its own list":      {overlay: `{"models":{"middle":[{"provider":"code-js","model":"sdlc/taxo"}]}` + rest, refused: true},
+		"a mixed list":      {overlay: `{"models":{"middle":[{"provider":"anthropic","model":"claude-haiku-4-5"},{"provider":"code-js","model":"sdlc/taxo"}]}` + rest, refused: true},
+		"the library's":     {overlay: `{"tier":"robot"` + rest, refused: true},
+		"a user tier's":     {overlay: `{"tier":"high"` + rest, refused: true},
+		"another model":     {overlay: `{"tier":"low"` + rest},
+		"its own mixed one": {overlay: `{"sampling":{"temperature":0.2}` + rest, own: append(slices.Clone(haiku), robot...)},
+		"mixed, reordered":  {overlay: `{"models":{"middle":[{"provider":"code-js","model":"sdlc/taxo"},{"provider":"anthropic","model":"claude-haiku-4-5"}]}` + rest, own: append(slices.Clone(haiku), robot...), refused: true},
+		"mixed, narrowed":   {overlay: `{"providers":["code-js"]` + rest, own: append(slices.Clone(haiku), robot...), refused: true},
+		"mixed, providers":  {overlay: `{"providers":["code-js","anthropic"]` + rest, own: append(slices.Clone(haiku), robot...), refused: true},
+		// A run may be started on another tier than the agent's own.
+		"another tier's list":     {overlay: `{"models":{"low":[{"provider":"code-js","model":"sdlc/taxo"}]}` + rest, refused: true},
+		"another tier, no change": {overlay: `{"models":{"low":[{"provider":"anthropic","model":"claude-sonnet-5-5"}]}` + rest},
+		"a library tier opened":   {overlay: `{"providers":["anthropic","code-js"]` + rest, providers: []string{"anthropic"}, refused: true},
+		"a provider added":        {overlay: `{"providers":["anthropic","openai"]` + rest, providers: []string{"anthropic"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tool, ctx := forkCodeFixture(t)
+			tool.Cfg.Tiers = map[string][]config.TierCandidate{"middle": haiku, "low": haiku, "robot": robot}
+			tool.Cfg.UserTiers = map[string]config.UserTier{"free": {Tiers: map[string][]config.TierCandidate{"high": robot}}}
+			static := tool.Cfg.Agents["sdlc/taxo"]
+			static.Provider, static.Model, static.Tier = "", "", "middle"
+			static.Providers = tc.providers
+			if tc.own != nil {
+				static.Models = map[string][]config.TierCandidate{"middle": tc.own}
+			}
+			tool.Cfg.Agents["sdlc/taxo"] = static
+			res := forkPromote(t, tool, ctx, "sdlc/taxo", tc.overlay)
+			if tc.refused {
+				wantRefused(t, res, name, "memory_scopes:")
+			} else if res.IsError {
+				t.Fatalf("a fork that stays on its route lost the lineage's grants: %s", res.Text)
+			}
+		})
+	}
 }
 
 // Any byte change of code_body is a change of code, whatever the provider:

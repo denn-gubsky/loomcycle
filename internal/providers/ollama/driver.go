@@ -58,7 +58,8 @@ const (
 // differ. main.go constructs one Driver per registration.
 type Driver struct {
 	providerID  string
-	apiKey      string // empty for ollama-local; Bearer token for hosted
+	keySource   providers.KeySource // see providers.DriverOptions
+	apiKey      string              // empty for ollama-local; Bearer token for hosted
 	baseURL     string
 	http        *http.Client
 	idleTimeout time.Duration
@@ -130,6 +131,15 @@ func New(providerID, apiKey, baseURL string, streamOpts streamhttp.Options, http
 // ollama-driver provider's tenant overrides resolve under the SAME var the host
 // key was read from. A non-empty name also makes the provider keyable (RFC AX).
 func (d *Driver) SetKeyEnvName(name string) { d.keyEnvName = name }
+
+// SetKeySource makes src the only place the key comes from
+// (providers.DriverOptions.KeySource): the driver then has no key name whose
+// credential could stand in for it. Nil leaves the driver as it is.
+func (d *Driver) SetKeySource(src providers.KeySource) {
+	if src != nil {
+		d.keySource, d.keyEnvName = src, ""
+	}
+}
 
 // WithNumCtx sets the Ollama options.num_ctx that the driver includes
 // on every chat request. Returns the same Driver for chaining at
@@ -313,8 +323,8 @@ func (d *Driver) loadedContext(model string) int {
 // unnecessary model reload at the reported size, not just a wrong gauge; that
 // is the price of the two numbers being the same number.
 func (d *Driver) queryLoadedContext(model string) int {
-	if d.apiKey == providers.NoOperatorKey {
-		return 0 // read with the operator's key, and there is none
+	if d.apiKey == providers.NoOperatorKey || d.keySource != nil {
+		return 0 // read with the operator's key, and there is none, or it is not for this server
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -426,8 +436,8 @@ func (d *Driver) ID() string { return d.providerID }
 // (RFC AV). Model-availability probes (queryLoadedContext) stay on the operator
 // key.
 func (d *Driver) resolveKey(ctx context.Context) (key, source, scopeID string, err error) {
-	if d.keyEnvName != "" {
-		return providers.ResolveKeyOrOperator(ctx, d.keyEnvName, d.apiKey)
+	if d.keySource != nil || d.keyEnvName != "" {
+		return providers.ResolveKeyFrom(ctx, d.keySource, d.keyEnvName, d.apiKey)
 	}
 	return d.apiKey, "operator", "", nil
 }
@@ -1461,12 +1471,16 @@ func (d *Driver) ListModels(ctx context.Context) ([]string, error) {
 // resolver treats that as "provider reachable, every candidate
 // stalled until something gets pulled" — distinct from probe failure.
 func (d *Driver) fetchTags(ctx context.Context) ([]string, error) {
+	apiKey, _, _, err := d.resolveKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+"/api/tags", nil)
 	if err != nil {
 		return nil, err
 	}
-	if d.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+d.apiKey)
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	resp, err := d.http.Do(req)
 	if err != nil {

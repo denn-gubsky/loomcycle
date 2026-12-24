@@ -206,6 +206,9 @@ import type {
   GuestsResponse,
   AdmitGuestBody,
   UpdateGuestBody,
+  GateInvitation,
+  GateInvitationsResponse,
+  CreateGateInvitationBody,
   MyTenantsResponse,
   MintedUserToken,
   TokenSurface,
@@ -244,6 +247,11 @@ import type {
   MemorySearchResponse,
   PauseResult,
   RetentionOverride,
+  ModelConfigPatch,
+  ModelConfigPolicy,
+  ModelConfigResult,
+  ModelConfigTarget,
+  ModelConfigTest,
   TenantTelemetryPolicyInput,
   TenantTelemetryResult,
   PersistentVolumesResponse,
@@ -2537,6 +2545,96 @@ export class LoomcycleClient {
     return postJSON<TenantTelemetryResult>(this.ctx, `/v1/_telemetry:test${q}`, undefined, signalOpts(opts));
   }
 
+  /** The model configuration of a tenant, or of the deployment: the layer and
+   *  its revision, what runs resolve against and which layer each entry comes
+   *  from, the providers and whose key each would use, and where each agent
+   *  runs. For an admin or a tenant operator. Mirrors
+   *  `GET /v1/_model_config`. */
+  async getModelConfig(opts?: ModelConfigTarget): Promise<ModelConfigResult> {
+    return jsonFetch<ModelConfigResult>(this.ctx, `/v1/_model_config${modelConfigQuery(opts)}`, opts);
+  }
+
+  /** Change the layer; the next run uses it. Try it first with `dryRun`, which
+   *  stores nothing and answers with the agents that would move (`moves`) and
+   *  what may go wrong (`warnings`). A save needs `baseRevision`, the revision
+   *  the change was made from: when someone saved since, it throws with code
+   *  `revision_conflict` (409) and nothing is stored. A change the rules refuse
+   *  throws InvalidArgumentError with each entry in `problems`. Audited.
+   *  Mirrors `PATCH /v1/_model_config`. */
+  async updateModelConfig(
+    patch: ModelConfigPatch,
+    opts: ModelConfigTarget & ({ baseRevision: number; dryRun?: boolean } | { dryRun: true; baseRevision?: number }),
+  ): Promise<ModelConfigResult> {
+    const body: Record<string, unknown> = { patch };
+    if (opts.baseRevision !== undefined) body.base_revision = opts.baseRevision;
+    if (opts.dryRun) body.dry_run = true;
+    return patchJSON<ModelConfigResult>(this.ctx, `/v1/_model_config${modelConfigQuery(opts)}`, body, signalOpts(opts));
+  }
+
+  /** Empty the layer: everything is inherited again. It can be undone with
+   *  `restoreModelConfig`. Mirrors `DELETE /v1/_model_config`. */
+  async deleteModelConfig(opts?: ModelConfigTarget & { baseRevision?: number; dryRun?: boolean }): Promise<ModelConfigResult> {
+    const q = modelConfigQuery(opts, {
+      base_revision: opts?.baseRevision === undefined ? undefined : String(opts.baseRevision),
+      dry_run: opts?.dryRun ? "true" : undefined,
+    });
+    return deleteJSON<ModelConfigResult>(this.ctx, `/v1/_model_config${q}`, signalOpts(opts));
+  }
+
+  /** The layer's history, newest first, in `revisions`; with `revision`, that
+   *  one alone and its document. Mirrors `GET /v1/_model_config/revisions`. */
+  async listModelConfigRevisions(opts?: ModelConfigTarget & { revision?: number }): Promise<ModelConfigResult> {
+    const q = modelConfigQuery(opts, { revision: opts?.revision === undefined ? undefined : String(opts.revision) });
+    return jsonFetch<ModelConfigResult>(this.ctx, `/v1/_model_config/revisions${q}`, opts);
+  }
+
+  /** Go back to an earlier revision, stored as a new one. Mirrors
+   *  `POST /v1/_model_config:restore`. */
+  async restoreModelConfig(
+    revision: number,
+    opts?: ModelConfigTarget & { baseRevision?: number; dryRun?: boolean },
+  ): Promise<ModelConfigResult> {
+    const body: Record<string, unknown> = { revision };
+    if (opts?.baseRevision !== undefined) body.base_revision = opts.baseRevision;
+    if (opts?.dryRun) body.dry_run = true;
+    return postJSON<ModelConfigResult>(this.ctx, `/v1/_model_config:restore${modelConfigQuery(opts)}`, body, signalOpts(opts));
+  }
+
+  /** Send one short prompt to a model on the key the tenant's runs would use: a
+   *  real, charged call, at most one every 10 seconds per tenant (429
+   *  `rate_limited`). Without `provider`, `model` is an alias. A model that
+   *  fails is an answer with `ok: false`, not an exception. Mirrors
+   *  `POST /v1/_model_config:test`. */
+  async testModel(target: { provider?: string; model: string }, opts?: ModelConfigTarget): Promise<ModelConfigTest> {
+    const body: Record<string, unknown> = { model: target.model };
+    if (target.provider !== undefined) body.provider = target.provider;
+    const res = await postJSON<ModelConfigResult>(this.ctx, `/v1/_model_config:test${modelConfigQuery(opts)}`, body, signalOpts(opts));
+    return res.test!;
+  }
+
+  /** The models a provider lists on the key the tenant's runs would use, less
+   *  what the tenant's policy keeps from it. `listProviderModels` is the
+   *  operator's own listing, for an admin. Mirrors
+   *  `GET /v1/_model_config/providers/{id}/models`. */
+  async listModelConfigProviderModels(provider: string, opts?: ModelConfigTarget): Promise<string[]> {
+    const res = await jsonFetch<ModelConfigResult>(
+      this.ctx,
+      `/v1/_model_config/providers/${encodeURIComponent(provider)}/models${modelConfigQuery(opts)}`,
+      opts,
+    );
+    return res.models ?? [];
+  }
+
+  /** Set what a tenant may change, replacing the last; `null` takes the
+   *  tenant's own policy away. A field left out keeps the deployment's value.
+   *  For an admin. Mirrors `PUT /v1/_model_config/policy`. */
+  async setModelConfigPolicy(
+    policy: Partial<ModelConfigPolicy> | null,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<ModelConfigResult> {
+    return putJSON<ModelConfigResult>(this.ctx, `/v1/_model_config/policy${modelConfigQuery(opts)}`, { policy }, signalOpts(opts));
+  }
+
   /** Ask a decision model typed questions (`choice` / `noul` / `score`) about
    *  `state` and get each answer with its probabilities. A decision model does
    *  not write: there is no reply to parse and the call costs a few output
@@ -2833,6 +2931,49 @@ export class LoomcycleClient {
     return deleteRequest(
       this.ctx,
       this.aclPath(`/v1/_users/guests/${encodeURIComponent(subject)}`, opts?.tenant),
+      { signal: opts?.signal },
+    );
+  }
+
+  // ---- RFC IV: gate invitations — a person invited to an OIDC gate by address ----
+  //
+  // For a tenant operator, or an admin (`opts.tenant`). The first sign-in that
+  // proves the address binds the person's provider account to the invited
+  // user; the address is not asked again. loomcycle sends no mail.
+
+  /** The tenant's gate invitations that were neither used nor ended
+   *  (`GET /v1/_users/invitations`); `all: true` adds the rest. */
+  async listGateInvitations(
+    opts?: { tenant?: string; all?: boolean; signal?: AbortSignal },
+  ): Promise<GateInvitationsResponse> {
+    const path = this.aclPath("/v1/_users/invitations", opts?.tenant, opts?.all ? { all: "1" } : undefined);
+    return jsonFetch<GateInvitationsResponse>(this.ctx, path, opts);
+  }
+
+  /** Invite a person to an identity gate by address
+   *  (`POST /v1/_users/invitations`), as an existing user (`subject`) or a new
+   *  one (`create`). 400 `gate_takes_no_invitations` when the gate's identity
+   *  map does not set `invitations: true`, 409 `invite_exists` when the address
+   *  has a live invitation there, 409 `identity_exists` when the user is linked
+   *  at the gate already. */
+  async createGateInvitation(
+    body: CreateGateInvitationBody,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<GateInvitation> {
+    return postJSON<GateInvitation>(this.ctx, this.aclPath("/v1/_users/invitations", opts?.tenant), body, {
+      signal: opts?.signal,
+    });
+  }
+
+  /** End an invitation (`DELETE /v1/_users/invitations/{id}`, 204). Safe to
+   *  repeat; 409 `invite_used` when the person signed in with it. */
+  async endGateInvitation(
+    id: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<void> {
+    return deleteRequest(
+      this.ctx,
+      this.aclPath(`/v1/_users/invitations/${encodeURIComponent(id)}`, opts?.tenant),
       { signal: opts?.signal },
     );
   }
@@ -7353,6 +7494,17 @@ function defWriteInput(
  *  ?tenant=; like aclPath, an empty tenant is left out. */
 function withTenant<T extends object>(body: T, tenant?: string): T & { tenant?: string } {
   return tenant ? { ...body, tenant } : body;
+}
+
+/** modelConfigQuery names the layer a model-configuration call is about, and
+ *  what else its query carries. */
+function modelConfigQuery(target?: { scope?: string; tenant?: string }, more?: Record<string, string | undefined>): string {
+  const q = new URLSearchParams();
+  if (target?.scope) q.set("scope", target.scope);
+  if (target?.tenant) q.set("tenant", target.tenant);
+  for (const [k, v] of Object.entries(more ?? {})) if (v !== undefined) q.set(k, v);
+  const s = q.toString();
+  return s ? `?${s}` : "";
 }
 
 function signalOpts(opts?: { signal?: AbortSignal }): { signal?: AbortSignal } | undefined {

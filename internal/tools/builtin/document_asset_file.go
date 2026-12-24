@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/svg"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 )
@@ -32,7 +34,9 @@ import (
 type assetInput struct {
 	kind, mediaType, filename string
 	data                      []byte
-	generated                 *store.GeneratedRecord
+	// leftOut names the parts of an SVG its rebuild dropped.
+	leftOut   []string
+	generated *store.GeneratedRecord
 }
 
 // readAssetInput returns what a set_asset call names: a picture, a clip or
@@ -45,12 +49,12 @@ func (d *Document) readAssetInput(ctx context.Context, in docInput) (assetInput,
 		return assetInput{}, errValidation("set_asset: "+text, fix), false
 	}
 	if in.MediaType == "" {
-		return bad("missing required field: media_type", "Pass media_type: image/png, image/jpeg, image/gif or image/webp, or a video, audio or text/vtt type.")
+		return bad("missing required field: media_type", "Pass media_type: image/png, image/jpeg, image/gif, image/webp or image/svg+xml, a video, audio or text/vtt type, or application/json for a Lottie animation.")
 	}
 	kind, maxB := d.assetKind(in.MediaType)
 	if kind == "" {
-		return bad(fmt.Sprintf("unsupported media_type %q (allowed: image/png, image/jpeg, image/gif, image/webp, %s)", in.MediaType,
-			strings.Join([]string{media.TypeMP4, media.TypeWebM, media.TypeMP4Audio, media.TypeWebMAudio, media.TypeMP3, media.TypeOgg, media.TypeWAV, media.TypeVTT}, ", ")), "Convert the file to one of the allowed types and resend.")
+		return bad(fmt.Sprintf("unsupported media_type %q (allowed: image/png, image/jpeg, image/gif, image/webp, image/svg+xml, %s)", in.MediaType,
+			strings.Join([]string{media.TypeMP4, media.TypeWebM, media.TypeMP4Audio, media.TypeWebMAudio, media.TypeMP3, media.TypeOgg, media.TypeWAV, media.TypeVTT, media.TypeLottie}, ", ")), "Convert the file to one of the allowed types and resend.")
 	}
 	smaller := "Send a smaller image (resize or recompress it)."
 	if kind != "image" {
@@ -76,7 +80,20 @@ func (d *Document) readAssetInput(ctx context.Context, in docInput) (assetInput,
 	if len(raw) > maxB {
 		return bad(fmt.Sprintf("%s is %d bytes, exceeds the %d-byte cap", kind, len(raw), maxB), smaller)
 	}
-	return assetInput{kind: kind, mediaType: in.MediaType, filename: in.Filename, data: raw}, tools.Result{}, true
+	if in.MediaType != media.TypeSVG && media.SniffPicture(raw) == media.TypeSVG {
+		return bad("data is image/svg+xml, not "+in.MediaType, "Pass the media_type the file has.")
+	}
+	if in.MediaType == media.TypeLottie {
+		// Any JSON would pass by its type; the file is kept as sent.
+		if _, _, err := media.CheckLottie(raw); err != nil {
+			return bad("not a Lottie animation a surface shows: "+err.Error(), "Send a Lottie JSON or .lottie file.")
+		}
+	}
+	a := assetInput{kind: kind, mediaType: in.MediaType, filename: in.Filename, data: raw}
+	if err := a.rebuildSVG(); err != nil {
+		return bad(err.Error(), svgFix)
+	}
+	return a, tools.Result{}, true
 }
 
 func (d *Document) readAssetFile(ctx context.Context, in docInput) (assetInput, tools.Result, bool) {
@@ -106,9 +123,9 @@ func (d *Document) readAssetFile(ctx context.Context, in docInput) (assetInput, 
 		return bad(err.Error(), "")
 	}
 	// The type is what the bytes are, not what the name or the call says.
-	mt := http.DetectContentType(b)
-	if !validImageMediaTypes[mt] {
-		return bad(fmt.Sprintf("%s is %s, not a PNG, JPEG, GIF or WebP image", r.raw, mt), "Convert the image to one of the allowed types.")
+	mt := pictureType(b)
+	if !storablePicture(mt) {
+		return bad(fmt.Sprintf("%s is %s, not a PNG, JPEG, GIF, WebP or SVG image", r.raw, mt), "Convert the image to one of the allowed types.")
 	}
 	if in.MediaType != "" && in.MediaType != mt {
 		return bad(fmt.Sprintf("%s is %s, not %s", r.raw, mt, in.MediaType), "Leave media_type out: the file's own type is used.")
@@ -121,7 +138,51 @@ func (d *Document) readAssetFile(ctx context.Context, in docInput) (assetInput, 
 	if row, ok := (&File{Provenance: d.Store}).provenanceRow(ctx, r, r.path, hex.EncodeToString(sum[:])); ok {
 		a.generated = row.Generated
 	}
+	if err := a.rebuildSVG(); err != nil {
+		return bad(r.raw+": "+err.Error(), svgFix)
+	}
 	return a, tools.Result{}, true
+}
+
+const svgFix = "Send a complete SVG file of shapes, paths, text and gradients."
+
+// rebuildSVG replaces an SVG's bytes with the core's rebuild of it (RFC IT
+// §4.5), the only form of one a document keeps. Other files stay as they are.
+func (a *assetInput) rebuildSVG() error {
+	if a.mediaType != media.TypeSVG {
+		return nil
+	}
+	d, err := svg.Rebuild(a.data)
+	if err != nil {
+		return err
+	}
+	a.data, a.leftOut = d.SVG, d.Dropped
+	return nil
+}
+
+// withLeftOut adds the parts of an SVG that were not kept to a set_asset answer.
+func withLeftOut(res tools.Result, names []string) tools.Result {
+	var out map[string]json.RawMessage
+	if len(names) == 0 || res.IsError || json.Unmarshal([]byte(res.Text), &out) != nil {
+		return res
+	}
+	b, err := json.Marshal(names)
+	if err != nil {
+		return res
+	}
+	out["left_out"] = b
+	if b, err = json.Marshal(out); err == nil {
+		res.Text = string(b)
+	}
+	return res
+}
+
+// pictureType is the type b's own bytes show, never the name's.
+func pictureType(b []byte) string {
+	if media.SniffPicture(b) == media.TypeSVG {
+		return media.TypeSVG
+	}
+	return http.DetectContentType(b)
 }
 
 type ownFileKey struct{}

@@ -23,6 +23,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -91,17 +92,34 @@ func NewClient(headerTimeout time.Duration) *http.Client {
 	}
 }
 
+// PatientTransport is a transport that can copy itself without its
+// response-header timeout.
+type PatientTransport interface {
+	http.RoundTripper
+	WithoutHeaderTimeout() http.RoundTripper
+}
+
 // WithoutHeaderTimeout is c without its response-header timeout, for a call
 // whose answer begins only when the work is done; the caller's ctx bounds it.
-// The Transport is copied, keeping its proxy and TLS settings. A client whose
-// Transport is not an *http.Transport (a test's) is returned as it is.
+// The Transport is copied, keeping its proxy and TLS settings. One that wraps an
+// *http.Transport gives its own copy (PatientTransport), so what it guards stays
+// guarded. A client with any other Transport (a test's) is returned as it is.
 func WithoutHeaderTimeout(c *http.Client) *http.Client {
+	if w, ok := c.Transport.(PatientTransport); ok {
+		return &http.Client{Transport: w.WithoutHeaderTimeout(), CheckRedirect: c.CheckRedirect, Jar: c.Jar}
+	}
 	t, ok := c.Transport.(*http.Transport)
 	if !ok || t.ResponseHeaderTimeout <= 0 {
 		return c
 	}
 	t = t.Clone()
 	t.ResponseHeaderTimeout = 0
+	// Clone copies the TLS config net/http made for HTTP/2, and a transport that
+	// comes with a TLS config does not turn HTTP/2 on by itself. The copy would
+	// offer h2 and then fail to read the answer.
+	if t.TLSClientConfig != nil && slices.Contains(t.TLSClientConfig.NextProtos, "h2") {
+		t.ForceAttemptHTTP2 = true
+	}
 	return &http.Client{Transport: t, CheckRedirect: c.CheckRedirect, Jar: c.Jar}
 }
 

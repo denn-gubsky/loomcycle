@@ -77,7 +77,7 @@ func (s *Server) queueMoveFn(def config.AgentDef, startRouting *routingOverride,
 		if err != nil || (pid == current.ID() && m == model) {
 			return nil, "", "", false
 		}
-		p, err := s.providers.Get(pid)
+		p, err := s.providerFor(ctx, tenantID, pid)
 		if err != nil {
 			return nil, "", "", false
 		}
@@ -121,7 +121,7 @@ func (s *Server) currentRoutedDef(ctx context.Context, start config.AgentDef, st
 	if !found {
 		return config.AgentDef{}, false
 	}
-	eff, err := s.effectiveDef(ctx, def, runOverrides{Routing: rec.Routing, QueueRouting: rec.QueueRouting})
+	eff, err := s.effectiveDef(ctx, tenantID, def, runOverrides{Routing: rec.Routing, QueueRouting: rec.QueueRouting})
 	if err != nil {
 		return config.AgentDef{}, false
 	}

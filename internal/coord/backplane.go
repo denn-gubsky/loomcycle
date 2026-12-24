@@ -27,6 +27,7 @@
 //	loomcycle.pause    — Phase 4
 //	loomcycle.runstate — Phase 4 (RunState bus fanout)
 //	loomcycle.channel  — Phase 4 (Channel bus fanout)
+//	loomcycle.surface_effect — effects for a surface's open pages
 //	loomcycle.quota    — Phase 2 (observability only)
 //
 // Phase 1 ships the substrate with no live publishers / subscribers

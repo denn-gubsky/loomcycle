@@ -13,7 +13,7 @@ func init() {
 // New() already points the inner key resolution at LLAMACPP_API_KEY; a
 // config-declared api_key_env re-points it via SetKeyEnvName.
 func newFromOptions(o providers.DriverOptions) (providers.Provider, error) {
-	d := New(o.APIKey, o.BaseURL, o.StreamOpts, nil)
+	d := New(o.APIKey, o.BaseURL, o.StreamOpts, o.HTTPClient)
 	if o.ID != "" {
 		d.id = o.ID
 	}
@@ -21,6 +21,7 @@ func newFromOptions(o providers.DriverOptions) (providers.Provider, error) {
 		d.SetKeyEnvName(o.KeyEnvName)
 	}
 	d.capsPatch = o.Capabilities
+	d.SetKeySource(o.KeySource)
 	if pin, ok := providers.BoolOption(o.Options, "pin_slots"); ok && pin {
 		d.PinSlots()
 	}

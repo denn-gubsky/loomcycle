@@ -38,6 +38,9 @@
  *     admitGuest(body, opts?): Promise<Guest>
  *     updateGuest(subject, body, opts?): Promise<Guest>
  *     removeGuest(subject, opts?): Promise<void>
+ *     listGateInvitations(opts?): Promise<GateInvitationsResponse> // people invited to an OIDC gate by address (RFC IV)
+ *     createGateInvitation(body, opts?): Promise<GateInvitation>
+ *     endGateInvitation(id, opts?): Promise<void>
  *     listMyTenants(opts?): Promise<MyTenantsResponse>           // an app's tenant picker
  *
  *     // Sign-in gates + the password gate's management API (RFC FA)
@@ -64,6 +67,16 @@
  *     listModels(): Promise<ModelAliasesResponse>                 // configured model aliases
  *     getRouting(): Promise<RoutingResponse>                      // per user_tier × tier cascade
  *     listProviderModels(providerId): Promise<ProviderModelsResponse>   // admin token only
+ *
+ *     // Model configuration changed at run time (RFC IU)
+ *     getModelConfig(opts?): Promise<ModelConfigResult>
+ *     updateModelConfig(patch, opts): Promise<ModelConfigResult>        // dryRun shows what would move
+ *     deleteModelConfig(opts?): Promise<ModelConfigResult>
+ *     listModelConfigRevisions(opts?): Promise<ModelConfigResult>
+ *     restoreModelConfig(revision, opts?): Promise<ModelConfigResult>
+ *     testModel({provider?, model}, opts?): Promise<ModelConfigTest>    // a charged call
+ *     listModelConfigProviderModels(provider, opts?): Promise<string[]>
+ *     setModelConfigPolicy(policy, opts?): Promise<ModelConfigResult>   // admin token only
  *
  *     // Snapshot lifecycle (v0.8.17/8.18)
  *     createSnapshot(opts?): Promise<SnapshotCreateResponse>
@@ -417,6 +430,11 @@ export type {
   GuestsResponse,
   AdmitGuestBody,
   UpdateGuestBody,
+  // RFC IV: gate invitations
+  GateInvitation,
+  GateInvitationsResponse,
+  CreateGateInvitationBody,
+  CreateGateInvitationUser,
   MyTenant,
   MyTenantsResponse,
   MintedUserToken,
@@ -456,6 +474,24 @@ export type {
   // Pause / Resume / State
   PauseResult,
   RetentionOverride,
+  MergePatch,
+  ModelConfigAgent,
+  ModelConfigCandidateInput,
+  ModelConfigOwnProvider,
+  ModelConfigIssue,
+  ModelConfigLayer,
+  ModelConfigList,
+  ModelConfigMove,
+  ModelConfigPatch,
+  ModelConfigPolicy,
+  ModelConfigPriceInput,
+  ModelConfigProvider,
+  ModelConfigResult,
+  ModelConfigRevision,
+  ModelConfigSource,
+  ModelConfigTarget,
+  ModelConfigTest,
+  ModelConfigView,
   TenantTelemetryPolicy,
   TenantTelemetryPolicyInput,
   TenantTelemetryResult,
@@ -1053,6 +1089,92 @@ export type {
   SqlSchema,
   SqlErrorCode,
 } from "./types.js";
+// The UI tree of a FluidUI surface
+export type {
+  SurfacePointer,
+  SurfaceAudience,
+  SurfaceTone,
+  SurfaceVariant,
+  SurfaceSize,
+  SurfaceAspect,
+  SurfaceFit,
+  SurfaceWidth,
+  SurfaceScope,
+  SurfaceAttention,
+  SurfaceMotion,
+  SurfaceMotionEffect,
+  SurfaceSoundEffect,
+  SurfaceLottieEffect,
+  SurfaceLottieStopEffect,
+  SurfaceEffect,
+  SurfaceTrigger,
+  SurfaceHandler,
+  SurfaceFileSource,
+  SurfaceDocumentSource,
+  SurfaceVolumeSource,
+  SurfaceInboxSource,
+  SurfaceMediaSource,
+  SurfaceSource,
+  SurfaceChunkRef,
+  SurfaceTextSource,
+  SurfaceRowSource,
+  SurfaceClipFile,
+  SurfaceCaptions,
+  SurfaceNodeBase,
+  SurfaceScreen,
+  SurfaceStack,
+  SurfaceRow,
+  SurfaceGrid,
+  SurfaceCard,
+  SurfaceTabPanel,
+  SurfaceTabs,
+  SurfaceSection,
+  SurfaceDialog,
+  SurfaceForm,
+  SurfaceDivider,
+  SurfaceSpacer,
+  SurfaceText,
+  SurfaceHeading,
+  SurfaceMarkdown,
+  SurfaceImage,
+  SurfaceGallery,
+  SurfaceVideo,
+  SurfaceAudio,
+  SurfaceSound,
+  SurfaceLottie,
+  SurfaceProgress,
+  SurfaceBadge,
+  SurfaceThinking,
+  SurfaceToast,
+  SurfaceNumberFormat,
+  SurfaceStat,
+  SurfaceGauge,
+  SurfaceClock,
+  SurfaceSeries,
+  SurfaceChart,
+  SurfaceColumn,
+  SurfaceTable,
+  SurfacePlace,
+  SurfaceMarker,
+  SurfaceMap,
+  SurfaceListItem,
+  SurfaceList,
+  SurfaceStepper,
+  SurfaceChoice,
+  SurfaceButton,
+  SurfaceChoices,
+  SurfaceTextInput,
+  SurfaceNumberInput,
+  SurfaceDateInput,
+  SurfaceSlider,
+  SurfaceToggle,
+  SurfaceRating,
+  SurfaceThemeSwitch,
+  SurfaceComponent,
+  SurfaceNode,
+  SurfacePatchOp,
+  SurfacePropsUpdate,
+} from "./surface-tree.js";
 
 export {
   AclDeniedError,

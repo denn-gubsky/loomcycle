@@ -40,6 +40,9 @@ func (l Limits) nodes() int {
 	return DefaultMaxNodes
 }
 
+// TreeBytes is the most bytes a tree may take as JSON.
+func (l Limits) TreeBytes() int { return l.treeBytes() }
+
 func (l Limits) treeBytes() int {
 	if l.MaxTreeBytes > 0 {
 		return l.MaxTreeBytes
@@ -77,6 +80,11 @@ type Handler struct {
 	Then      []PatchOp `json:"then,omitempty"`
 	Exclusive bool      `json:"exclusive,omitempty"`
 	Claim     bool      `json:"claim,omitempty"`
+	// Effects are what the page plays at the gesture (effect.go).
+	Effects []Effect `json:"effects,omitempty"`
+	// Share also plays them on the pages of the surface's other people,
+	// once the event is accepted.
+	Share bool `json:"share,omitempty"`
 }
 
 // Node is one node of the tree. Props holds every other key as the agent
@@ -182,6 +190,9 @@ func checkNode(n *Node, spec typeSpec) error {
 			if len(h.Then) > 0 {
 				return invalidf("node %q: a custom component's events carry no then", n.ID)
 			}
+			if len(h.Effects) > 0 {
+				return invalidf("node %q: a custom component's events carry no effects", n.ID)
+			}
 			// Nor are they the person's to hold to what they saw or to claim
 			// with (RFC IH §6.7).
 			if h.Exclusive || h.Claim {
@@ -260,6 +271,7 @@ func (n *Node) clone() *Node {
 	if n.On != nil {
 		c.On = make(map[string]Handler, len(n.On))
 		for k, v := range n.On {
+			v.Then = cloneOps(v.Then)
 			c.On[k] = v
 		}
 	}
@@ -269,14 +281,38 @@ func (n *Node) clone() *Node {
 			c.From[k] = v
 		}
 	}
-	c.Props = make(map[string]json.RawMessage, len(n.Props))
-	for k, v := range n.Props {
-		c.Props[k] = append(json.RawMessage(nil), v...)
-	}
+	c.Props = cloneProps(n.Props)
 	for _, k := range n.Children {
 		c.Children = append(c.Children, k.clone())
 	}
 	return c
+}
+
+func cloneProps(props map[string]json.RawMessage) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(props))
+	for k, v := range props {
+		out[k] = append(json.RawMessage(nil), v...)
+	}
+	return out
+}
+
+// cloneOps copies a reaction's then: the core writes what it read from the
+// store into a prepared node or update, which must not reach the tree the
+// copy was made from.
+func cloneOps(ops []PatchOp) []PatchOp {
+	if ops == nil {
+		return nil
+	}
+	out := append([]PatchOp(nil), ops...)
+	for i := range out {
+		if out[i].Node != nil {
+			out[i].Node = out[i].Node.clone()
+		}
+		if out[i].Props != nil {
+			out[i].Props = cloneProps(out[i].Props)
+		}
+	}
+	return out
 }
 
 // NodeIDs lists the ids of the tree's nodes, depth first.

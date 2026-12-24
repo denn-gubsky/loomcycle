@@ -42,10 +42,16 @@ type gatewayMeter struct {
 // it. It returns the call's events through the meter's tap, which ends the
 // span with the stream; on a refused call the span is already ended.
 func (s *Server) callGateway(ctx context.Context, provider providers.Provider, req providers.Request) (<-chan providers.Event, *gatewayMeter, error) {
-	ctx = lcotel.WithTenant(ctx, tenantFromCtx(ctx))
+	return s.callDirect(ctx, tenantFromCtx(ctx), provider, req)
+}
+
+// callDirect is callGateway for a call charged to tenant, which an admin's own
+// may not be.
+func (s *Server) callDirect(ctx context.Context, tenant string, provider providers.Provider, req providers.Request) (<-chan providers.Event, *gatewayMeter, error) {
+	ctx = lcotel.WithTenant(ctx, tenant)
 	// A no-trace caller's call is traced by class: a provider's error text
 	// can quote the request, which such a caller's content may not leave in.
-	mc := loop.StartModelCall(ctx, gatewayModelPurpose, provider, req, s.priceCall, principalIsNoTrace(ctx))
+	mc := loop.StartModelCall(ctx, gatewayModelPurpose, provider, req, s.priceCallFor(ctx, tenant), principalIsNoTrace(ctx))
 	ch, err := provider.Call(mc.Ctx(), req)
 	if err != nil {
 		mc.End(err.Error())
@@ -149,6 +155,12 @@ func (m *gatewayMeter) note(ev providers.Event) {
 // alone, as an off-run decision is.
 func (s *Server) settleGatewayCall(ctx context.Context, req *llmChatRequest, providerID, modelID string, m *gatewayMeter) {
 	tenant, user := tenantFromCtx(ctx), auth.SubjectForFairness(ctx, req.UserID)
+	s.settleDirectCall(ctx, tools.RunIdentityValue{TenantID: tenant, UserID: user, UserTier: req.UserTier, ModelTier: gatewayUsageTier(req)}, providerID, modelID, m)
+}
+
+// settleDirectCall is settleGatewayCall for the payer rid names.
+func (s *Server) settleDirectCall(ctx context.Context, rid tools.RunIdentityValue, providerID, modelID string, m *gatewayMeter) {
+	tenant, user := rid.TenantID, rid.UserID
 	// A report of zero tokens for a call that sent a prompt is not a report:
 	// it is a driver or a provider that did not count. Treating it as "this
 	// call was free" would let any provider that omits its usage serve
@@ -159,7 +171,6 @@ func (s *Server) settleGatewayCall(ctx context.Context, req *llmChatRequest, pro
 		u.Provider, u.Model = providerID, modelID
 		// On a ctx that outlives the request: the tokens were spent whether
 		// or not the caller is still there to hear the answer.
-		rid := tools.RunIdentityValue{TenantID: tenant, UserID: user, UserTier: req.UserTier, ModelTier: gatewayUsageTier(req)}
 		_ = s.recordCallUsage(context.WithoutCancel(ctx), "", rid, "", 0, &u, store.UsagePurposeGateway)
 		return
 	}

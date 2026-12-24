@@ -573,6 +573,10 @@ func TestProxy_NoHeaderTimeoutOnDocument(t *testing.T) {
 	assertSlowToolCallNotRetried(t, "document")
 }
 
+func TestProxy_NoHeaderTimeoutOnModelConfig(t *testing.T) {
+	assertSlowToolCallNotRetried(t, "modelconfig")
+}
+
 // assertSlowToolCallNotRetried calls tool against an upstream that answers
 // only after the fast-frame header timeout, and requires exactly one upstream
 // call and a result: the tool must ride the no-header-timeout client.

@@ -185,7 +185,7 @@ func (s *Server) agentContextWindow(ctx context.Context, tenantID, name string, 
 	if err != nil {
 		return 0
 	}
-	p, err := s.providers.Get(providerID)
+	p, err := s.providerFor(ctx, tenantID, providerID)
 	if err != nil || p == nil {
 		return 0
 	}

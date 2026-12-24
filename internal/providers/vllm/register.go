@@ -13,7 +13,7 @@ func init() {
 // already points the inner key resolution at VLLM_API_KEY; a config-declared
 // api_key_env re-points it via SetKeyEnvName.
 func newFromOptions(o providers.DriverOptions) (providers.Provider, error) {
-	d := New(o.APIKey, o.BaseURL, o.StreamOpts, nil)
+	d := New(o.APIKey, o.BaseURL, o.StreamOpts, o.HTTPClient)
 	if o.ID != "" {
 		d.id = o.ID
 	}
@@ -21,6 +21,7 @@ func newFromOptions(o providers.DriverOptions) (providers.Provider, error) {
 		d.SetKeyEnvName(o.KeyEnvName)
 	}
 	d.capsPatch = o.Capabilities
+	d.SetKeySource(o.KeySource)
 	// vLLM's per-request tuning (extra_body) is not modelled as driver options
 	// yet; surface any configured options as an advisory warning rather than
 	// silently dropping them.

@@ -21,6 +21,7 @@ var mcpHTTPTwin = map[string]struct{ method, path, noTwin string }{
 	"erasure":                {method: http.MethodPost, path: "/v1/_erasure"},
 	"retention_override":     {method: http.MethodPut, path: "/v1/_retention/overrides"},
 	"telemetry":              {method: http.MethodPut, path: "/v1/_telemetry"},
+	"modelconfig":            {method: http.MethodPatch, path: "/v1/_model_config"},
 	"ontology":               {method: http.MethodPost, path: "/v1/_ontology/subjects/merge"},
 	"review":                 {method: http.MethodPost, path: "/v1/_statements/rule"},
 	"spawn_run":              {method: http.MethodPost, path: "/v1/runs"},

@@ -77,6 +77,9 @@ func checkTabs(n *Node) error {
 		return invalidf("node %q: a tabs has at most %d panels, not %d", n.ID, MaxTabs, len(n.Children))
 	}
 	for _, c := range n.Children {
+		if c.Type == "sound" {
+			return invalidf("node %q: a sound is drawn as nothing, so it cannot be a panel of a tabs; put %q beside the tabs", n.ID, c.ID)
+		}
 		if err := requiredText(c, "label", "each panel of a tabs"); err != nil {
 			return invalidf("node %q: panel %q of a tabs needs a label, 1 to %d characters", n.ID, c.ID, MaxLabel)
 		}
@@ -149,7 +152,7 @@ func dialogOpen(n *Node) bool {
 func closeDismissedDialog(t Tree, dialog string, ops []PatchOp, lim Limits) []PatchOp {
 	after := t
 	if len(ops) > 0 {
-		next, err := Apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: ops}, lim)
+		next, err := apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: ops}, lim)
 		if err != nil {
 			// The then no longer applies (React skips it); the close
 			// alone still does.
@@ -169,7 +172,8 @@ func closeDismissedDialog(t Tree, dialog string, ops []PatchOp, lim Limits) []Pa
 // a layout node is what a person taps (RFC IE §4.9 over §A5.4): a panel of
 // a tabs is reached by its tab, so the tap lands on the tabs' tab at the
 // panel's index; a section by its title row (summary); a dialog by its
-// close button (close). ok is false for any other node: the tap lands on
+// close button (close); a gallery's image by the button of its tile, which
+// enlarges it (tile). ok is false for any other node: the tap lands on
 // the node itself.
 func SnapshotTapPart(t Tree, id string) (node, part string, index int, ok bool) {
 	if t.Root == nil {
@@ -185,6 +189,8 @@ func SnapshotTapPart(t Tree, id string) (node, part string, index int, ok bool) 
 		return id, "close", 0, true
 	case parent != nil && parent.Type == TypeTabs:
 		return parent.ID, "tab", indexOf(parent, n), true
+	case parent != nil && parent.Type == TypeGallery:
+		return parent.ID, "tile", indexOf(parent, n), true
 	}
 	return "", "", 0, false
 }

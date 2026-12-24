@@ -8,6 +8,8 @@ The LLM gateway (`/v1/chat/completions`, `/v1/embeddings`) trusts the caller wit
 
 They are also not run-plane routes: reading aloud is not part of starting or following a run, so a token limited to certain agents is refused, **unless it was granted the route's surface** when it was minted. That is how a chat bridge's per-person token transcribes that person's voice notes and voices replies to them, billed to them (see [Who may call them](#who-may-call-them)).
 
+A tenant can have its own speech and transcription models behind the same voices and languages: see [Changing models without a restart](configuration/tenant-models.md#the-document).
+
 ## The routes
 
 | Route | In | Out |
@@ -63,9 +65,9 @@ The per-run caps are the per-request caps here: a request is the unit of work. A
 
 ### Under load: requests wait
 
-Engine requests take turns in a server-wide queue per direction, each sized by `LOOMCYCLE_AUDIO_MAX_INFLIGHT` (default 2). A request that finds the queue full **waits** for a slot while its caller stays connected; it is not refused with a 503. A slot is held for one engine request, so a long text or recording cut into pieces takes turns with shorter requests rather than holding the engine throughout. A caller who hangs up leaves the queue.
+Engine requests take turns in a server-wide queue per direction, each sized by `LOOMCYCLE_AUDIO_MAX_INFLIGHT` (default 2). A request that finds the queue full **waits** for a slot while its caller stays connected; it is not refused with a 503. A slot is held for one engine request, so a long text or recording cut into pieces takes turns with shorter requests rather than holding the engine throughout. A caller who hangs up leaves the queue. Requests to a tenant's [own provider](configuration/tenant-models.md#a-tenants-own-provider) wait in a queue of that tenant's, of the same size, so a slow endpoint of one tenant holds up nobody else.
 
-`/metrics` reports `loomcycle_audio_engine_inflight` and `loomcycle_audio_engine_queued`, per `direction`. A queue that keeps growing says the speech host needs more capacity, or the bound is set lower than it can serve.
+`/metrics` reports `loomcycle_audio_engine_inflight` and `loomcycle_audio_engine_queued`, per `direction`, for the server-wide queues. A queue that keeps growing says the speech host needs more capacity, or the bound is set lower than it can serve.
 
 A client should show "working…" rather than time out early, and give the user a cancel.
 
@@ -162,6 +164,7 @@ Each engine request writes one usage row filed under the caller and its tenant, 
 |---|---|---|
 | 400 | `speech_encode_not_configured` / `unsupported_format` | A format this deployment does not return. |
 | 400 | `unsupported_voice` / `unsupported_language` / `empty_input` | Fix the request; the message names what is allowed. |
+| 400 | `invalid_model_config` | The model the tenant's [model configuration](configuration/tenant-models.md) sets cannot be used. Its operator sees why on the routing page. |
 | 400 | `model_not_allowed` | Read-aloud: not a `synthesizer` alias. Transcription: omit `model`. |
 | 400 | `unreadable_audio` / `unsupported_response_format` / `bad_prompt` / `bad_request` | The upload or a field is wrong. |
 | 403 | `insufficient_scope` / `acl_denied` / `restricted_token` / `operator_key_restricted` | The caller may not use it. |
@@ -169,6 +172,7 @@ Each engine request writes one usage row filed under the caller and its tenant, 
 | 415 | `unsupported_media_type` | Not a recording, or a type the engine does not read and there is no converter. |
 | 429 | `token_limit_exceeded` | The caller is at a hard token budget. |
 | 502 | `speech_failed` / `transcription_failed` | The engine failed; the detail is in the server log, never in the reply. |
+| 503 | `model_config_unavailable` | The stored model configuration cannot be read now. |
 | 503 | `speech_not_configured` / `transcription_not_configured` / `transcription_unavailable` | No such engine here, or it cannot be reached. |
 
 ## Setting it up

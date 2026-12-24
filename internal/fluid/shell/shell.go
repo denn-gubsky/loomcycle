@@ -91,6 +91,32 @@ func FontNames() []string {
 	return out
 }
 
+// lottie is the library that draws a lottie node (RFC IR §4.9): lottie-web's
+// light build, which draws SVG and runs no expressions. lottie/README.md
+// says where it came from.
+//
+//go:embed lottie/*.js lottie/LICENSE.md
+var lottie embed.FS
+
+// LottiePlayer is the library's file name, which carries its hash; shell.js
+// names it too.
+const LottiePlayer = "lottie_light-5.13.0.9588432bec30.js"
+
+// Lottie is the library's file, or its licence, called name, with its
+// content type; false for any other name.
+func Lottie(name string) ([]byte, string, bool) {
+	ct := "text/javascript; charset=utf-8"
+	switch name {
+	case LottiePlayer:
+	case "LICENSE.md":
+		ct = "text/plain; charset=utf-8"
+	default:
+		return nil, "", false
+	}
+	b, err := lottie.ReadFile("lottie/" + name)
+	return b, ct, err == nil
+}
+
 // FontCacheControl is how long a browser may keep a font file: a year, never
 // in a shared cache. A file's name carries its content's hash, so a new font
 // is a new name; private because the frame path's address is a capability.
@@ -179,10 +205,11 @@ var componentHost = []byte("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta c
 func ComponentHost() []byte { return componentHost }
 
 // PagePermissionsPolicy is sent with the surface's page: PermissionsPolicy,
-// but that the page itself may show a video full screen (RFC IR Amendment
-// 1). self is not a frame the page holds, so a custom component still may
-// not.
-var PagePermissionsPolicy = strings.Replace(PermissionsPolicy, "fullscreen=()", "fullscreen=(self)", 1)
+// but that the page itself may show a video full screen or in a small
+// window of its own (RFC IR Amendment 1). self is not a frame the page
+// holds, so a custom component still may not.
+var PagePermissionsPolicy = strings.NewReplacer("fullscreen=()", "fullscreen=(self)",
+	"picture-in-picture=()", "picture-in-picture=(self)").Replace(PermissionsPolicy)
 
 // PermissionsPolicy is sent with the component host and a snapshot's page:
 // neither uses a device, sensor, payment, clipboard or ad feature, so none
@@ -190,7 +217,7 @@ var PagePermissionsPolicy = strings.Replace(PermissionsPolicy, "fullscreen=()", 
 // agent's own code; a feature it may not ask for cannot be granted to it.
 const PermissionsPolicy = "accelerometer=(), attribution-reporting=(), bluetooth=(), browsing-topics=(), camera=(), " +
 	"clipboard-read=(), clipboard-write=(), display-capture=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), " +
-	"idle-detection=(), join-ad-interest-group=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), payment=(), " +
+	"idle-detection=(), join-ad-interest-group=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), " +
 	"publickey-credentials-create=(), publickey-credentials-get=(), run-ad-auction=(), screen-wake-lock=(), serial=(), " +
 	"usb=(), web-share=(), xr-spatial-tracking=()"
 

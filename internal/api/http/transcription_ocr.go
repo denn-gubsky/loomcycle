@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/transcribe"
@@ -28,7 +27,7 @@ func (s *Server) FileOCR() (*builtin.FileOCR, error) {
 	engine, err := vision.New(vision.Options{
 		Config:   *t.OCR,
 		Resolve:  s.ResolveOCRModel,
-		Provider: func(id string) (providers.Provider, error) { return s.providers.Get(id) },
+		Provider: s.providerForCaller,
 		Images:   s.converter,
 	})
 	if err != nil {
@@ -61,7 +60,7 @@ func (s *Server) ResolveOCRModel(ctx context.Context, tier, alias string) (strin
 // and records it through RecordTranscriptionUsage.
 type transcriptionLedger struct{ s *Server }
 
-func (l transcriptionLedger) price(c transcribe.Charge) transcribe.Price {
+func (l transcriptionLedger) price(ctx context.Context, c transcribe.Charge) transcribe.Price {
 	if c.ReportedCost > 0 {
 		cur := c.ReportedCurrency
 		if cur == "" {
@@ -69,11 +68,16 @@ func (l transcriptionLedger) price(c transcribe.Charge) transcribe.Price {
 		}
 		return transcribe.Price{Cost: c.ReportedCost, Currency: cur, Priced: true}
 	}
-	pricing := l.s.cfg().Pricing
+	var pricing config.PricingConfig
 	var cost float64
 	var cur string
 	var ok bool
-	cost, cur, ok = pricing.Cost(c.Provider, c.Model, config.TokenCounts{Input: c.InputTokens, Output: c.OutputTokens})
+	for _, pricing = range l.s.callPricing(ctx, tools.RunIdentity(ctx).TenantID, c.CredentialSource) {
+		cost, cur, ok = pricing.Cost(c.Provider, c.Model, config.TokenCounts{Input: c.InputTokens, Output: c.OutputTokens})
+		if ok {
+			break
+		}
+	}
 	if ok && c.AudioSeconds > 0 {
 		// A speech model is priced by the minute, or by its tokens
 		// (gpt-4o-transcribe): a pair lists the one it is billed by, the
@@ -92,7 +96,7 @@ func (l transcriptionLedger) price(c transcribe.Charge) transcribe.Price {
 }
 
 func (l transcriptionLedger) Charge(ctx context.Context, c transcribe.Charge) (transcribe.Price, error) {
-	p := l.price(c)
+	p := l.price(ctx, c)
 	err := l.s.RecordTranscriptionUsage(ctx, TranscriptionUsage{
 		Purpose: c.Purpose, Provider: c.Provider, Model: c.Model,
 		CredentialSource: c.CredentialSource, CredentialScopeID: c.CredentialScopeID,
@@ -104,11 +108,11 @@ func (l transcriptionLedger) Charge(ctx context.Context, c transcribe.Charge) (t
 }
 
 func (l transcriptionLedger) Estimate(provider, model string, in, out int) transcribe.Price {
-	cost, cur, ok := l.s.cfg().Pricing.Cost(provider, model, config.TokenCounts{Input: in, Output: out})
+	cost, cur, ok := l.s.operatorPricing(context.Background()).Cost(provider, model, config.TokenCounts{Input: in, Output: out})
 	return transcribe.Price{Cost: cost, Currency: cur, Priced: ok}
 }
 
 func (l transcriptionLedger) EstimateSeconds(provider, model string, seconds float64) transcribe.Price {
-	cost, cur, ok := l.s.cfg().Pricing.CostSeconds(provider, model, seconds)
+	cost, cur, ok := l.s.operatorPricing(context.Background()).CostSeconds(provider, model, seconds)
 	return transcribe.Price{Cost: cost, Currency: cur, Priced: ok}
 }

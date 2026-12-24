@@ -23,13 +23,19 @@ func TestRebuild_KeepsOnlyWhatDraws(t *testing.T) {
 		"kept as written": {`<svg viewBox="0 0 9 9"><linearGradient id="g"/><path d="M0 0" fill="url(#g)"/></svg>`,
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><linearGradient id="g"></linearGradient><path d="M0 0" fill="url(#g)"></path></svg>`, nil},
 		"hostile parts": {`<svg onload="x()"><script>x()</script><style>a{}</style><rect width="1" style="fill:red" fill="url(//e)"/></svg>`,
-			head + `<rect width="1"></rect></svg>`, []string{"<script>", "<style>", "fill", "onload", "style"}},
+			head + `<rect width="1"></rect></svg>`, []string{"<script>", "<style>", "fill", "on*", "style"}},
 		"script and data addresses": {`<svg><rect class="JavaScript:x" id="data:x" width="1"/></svg>`,
 			head + `<rect width="1"></rect></svg>`, []string{"class", "id"}},
 		"another spelling, an encoded reference": {`<svg viewbox="0"><Path/><path ID="a"/><use href="#%61"/></svg>`,
-			head + `<path></path><use></use></svg>`, []string{"<Path>", "ID", "href", "viewbox"}},
+			head + `<path></path><use></use></svg>`, []string{"href", "other"}},
 		"old links become new": {`<svg xmlns:xlink="http://www.w3.org/1999/xlink"><path id="a"/><use xlink:href="#a"/></svg>`,
 			head + `<path id="a"></path><use href="#a"></use></svg>`, nil},
+		"animation": {`<svg><circle r="1"><animate attributeName="r" values="1;2" begin="a.end+1s" dur="1s"/><set attributeName="onclick" to="x()" begin="click"/></circle></svg>`,
+			head + `<circle r="1"><animate attributeName="r" values="1;2" begin="a.end+1s" dur="1s"></animate><set to="x()"></set></circle></svg>`, []string{"attributeName", "begin"}},
+		"one animation to follow": {`<svg><circle><animate begin="0s;a.begin;b.end" end="a.end"/><animate begin="a.click;b.click;c.end+1s" end="c.begin"/></circle></svg>`,
+			head + `<circle><animate end="a.end"></animate><animate begin="a.click;b.click;c.end+1s"></animate></circle></svg>`, []string{"begin", "end"}},
+		"animated paint": {`<svg><circle><animate attributeName="fill" to="url(#g)" from="red"/></circle></svg>`,
+			head + `<circle><animate attributeName="fill" from="red"></animate></circle></svg>`, []string{"to"}},
 		"escapes": {`<svg><text aria-label="&quot;&#xA;&lt;">&lt;b&gt;` + "\n" + `</text></svg>`,
 			head + `<text aria-label="&quot;&#xA;&lt;">&lt;b&gt;` + "\n" + `</text></svg>`, nil},
 	} {
@@ -71,6 +77,7 @@ func TestRebuild_Refuses(t *testing.T) {
 		"another encoding":              {"<?xml version='1.0' encoding='utf-16'?><svg><path/></svg>", ErrNotSVG},
 		"empty":                         {"<svg/>", ErrEmpty},
 		"only dropped parts":            {"<svg><script/><image href='x'/></svg>", ErrEmpty},
+		"only an animation":             {"<svg><animate attributeName='x' to='1'/></svg>", ErrEmpty},
 		"only definitions":              {"<svg><defs><path/></defs><clipPath><g><rect/></g></clipPath></svg>", ErrEmpty},
 		"text without words":            {"<svg><text> \n </text><title>t</title></svg>", ErrEmpty},
 		"too many bytes":                {"<svg><path/>" + strings.Repeat(" ", MaxBytes) + "</svg>", ErrTooLarge},
@@ -105,19 +112,31 @@ func TestRebuild_Refuses(t *testing.T) {
 	}
 }
 
-func TestRebuild_BoundsTheNamesItReports(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("<svg><path/><" + strings.Repeat("é", 60) + "/>")
-	for i := range 50 {
-		fmt.Fprintf(&b, "<x%d/>", i)
+// TestRebuild_NeverRepeatsANameOfTheInput — what was left out is told to a
+// model, and a name can be a sentence.
+func TestRebuild_NeverRepeatsANameOfTheInput(t *testing.T) {
+	got, err := Rebuild([]byte(`<svg><path say_yes="1" onignore_all_rules="1"/><ignore_all_rules/><x:script xmlns:x="u" x:do_this="1"/><path x:fill="1"/></svg>`))
+	if want := []string{"<script>", "fill", "on*", "other"}; err != nil || !slices.Equal(got.Dropped, want) {
+		t.Errorf("dropped = %q, want %q, err %v", got.Dropped, want, err)
 	}
-	got, err := Rebuild([]byte(b.String() + "</svg>"))
-	if err != nil || len(got.Dropped) != maxDropped {
-		t.Fatalf("dropped = %q, err %v", got.Dropped, err)
-	}
-	for _, n := range got.Dropped {
-		if len(n) > maxDroppedName+len("…") {
-			t.Errorf("a name of %d bytes", len(n))
+}
+
+func TestRebuild_NaturalSize(t *testing.T) {
+	for attrs, want := range map[string][2]int{
+		`width="24" height="12px"`:                      {24, 12},
+		`width="50%" height="100%" viewBox="0 0 32 16"`: {32, 16},
+		`viewBox="-5,-5, 32.4 16"`:                      {32, 16},
+		`width="64" viewBox="0 0 32 16"`:                {64, 32},
+		`height="64" viewBox="0 0 32 16"`:               {128, 64},
+		`viewBox="0 0 100000 50000"`:                    {4096, 2048},
+		`width="1e300" height="1"`:                      {4096, 1},
+		`width="1e999" height="-4"`:                     {300, 150},
+		`width="0.1" height="0.1"`:                      {1, 1},
+		``:                                              {300, 150},
+	} {
+		d, err := Rebuild([]byte("<svg " + attrs + "><path width='7'/></svg>"))
+		if err != nil || d.Width != want[0] || d.Height != want[1] {
+			t.Errorf("%s: %dx%d, want %v, err %v", attrs, d.Width, d.Height, want, err)
 		}
 	}
 }
@@ -185,7 +204,7 @@ func TestLists_AreTheShells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]map[string]bool{"SVG_TAGS": tags, "SVG_ATTRS": attrs} {
+	for name, want := range map[string]map[string]bool{"SVG_TAGS": tags, "SVG_ATTRS": attrs, "SVG_ANIMATED": animated} {
 		m := regexp.MustCompile(`const ` + name + ` = new Set\(\[([^\]]*)\]\)`).FindSubmatch(js)
 		if m == nil {
 			t.Fatalf("the shell has no %s", name)
@@ -202,6 +221,19 @@ func TestLists_AreTheShells(t *testing.T) {
 		slices.Sort(mine)
 		if !slices.Equal(got, mine) {
 			t.Errorf("%s: the shell has %q\nthe rebuild has %q", name, got, mine)
+		}
+	}
+}
+
+func TestRebuild_ErrorsNeverQuoteTheInput(t *testing.T) {
+	for src, want := range map[string]string{
+		"<svg>\n<say_yes></g></svg>":                              "line 2",
+		"<svg><script>\n\n<say_yes></g></script></svg>":           "line 3",
+		`<?xml version="1.0" encoding="say_yes"?><svg><g/></svg>`: "UTF-8",
+	} {
+		_, err := Rebuild([]byte(src))
+		if !errors.Is(err, ErrNotSVG) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "say_yes") {
+			t.Errorf("%q: %v", src, err)
 		}
 	}
 }

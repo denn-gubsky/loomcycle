@@ -161,6 +161,11 @@ var layers = []layer{
 			// The rebuild of an untrusted SVG from an allowlist (RFC IT): bytes
 			// in, bytes out, stdlib only.
 			"internal/svg",
+			// The compiler of an SVG and a list of motions into a Lottie file
+			// (RFC IT §4.6): bytes in, bytes out.
+			"internal/lottie",
+			// The finishing of a generated sound, arithmetic on samples.
+			"internal/sound",
 			// Text-to-speech pure helpers (Markdown normaliser, splitter, WAV
 			// joiner, caps): stdlib only. The engine and the File tool sit above.
 			"internal/speech",
@@ -301,6 +306,9 @@ var layers = []layer{
 			// from the store and writes the surface's data back; the Surface
 			// tool declares feeds through it.
 			"internal/fluidfeed",
+			// The effects a run or a member sends to a surface's open pages
+			// (RFC IR §11), over the coordinator to the other replicas.
+			"internal/fluideffects",
 			"internal/help",
 			// What an on_complete hook hands on of a finished run (RFC HR
 			// P2): reads the run from the store, shared by the scheduler and
@@ -309,6 +317,10 @@ var layers = []layer{
 			"internal/lanegate",
 			"internal/lookup",
 			"internal/loop",
+			// A tenant's model configuration (RFC IU): the stored layers
+			// merged over the operator's config, which the run paths resolve
+			// against.
+			"internal/modelconfig",
 			"internal/providerbuild",
 			"internal/runner",
 			"internal/scheduler",
@@ -388,7 +400,12 @@ var allowedSideways = []subsystemEdge{
 	// confine go-git alike; fsops knows nothing of git.
 	{"internal/gitsource", "internal/fsops"},
 	{"internal/convert", "internal/transcribe/helper"},
+	// fluid/media keeps an SVG only as svg's rebuild of it (RFC IT §4.5).
+	{"internal/fluid", "internal/svg"},
 	{"internal/kms", "internal/awsauth"},
+	// lottie animates only svg's rebuild of a drawing (RFC IT §4.6).
+	{"internal/lottie", "internal/svg"},
+	{"internal/sound", "internal/speech"},
 	{"internal/logging", "internal/redact"},
 	{"internal/projection", "internal/safego"},
 	{"internal/transcribe/helper", "internal/hostenv"},
@@ -442,10 +459,12 @@ var allowedSideways = []subsystemEdge{
 	{"internal/clienttools", "internal/tools"},
 	{"internal/codehook", "internal/tools"},
 	{"internal/connector", "internal/loop"},
+	{"internal/connector", "internal/modelconfig"},
 	{"internal/connector", "internal/runner"},
 	{"internal/connector", "internal/tools"},
 	{"internal/decisionbuild", "internal/lanegate"},
 	{"internal/decisionbuild", "internal/providerbuild"},
+	{"internal/errclassify", "internal/modelconfig"},
 	{"internal/errclassify", "internal/runner"},
 	{"internal/errclassify", "internal/tools"},
 	{"internal/lanegate", "internal/teamrun"},
@@ -456,6 +475,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/scheduler", "internal/hookresult"},
 	{"internal/scheduler", "internal/lanegate"},
 	{"internal/scheduler", "internal/loop"},
+	{"internal/scheduler", "internal/modelconfig"},
 	{"internal/scheduler", "internal/runner"},
 	{"internal/teamrun", "internal/teamgraph"},
 	{"internal/tools", "internal/lookup"},
@@ -463,6 +483,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/tools/builtin", "internal/connector"},
 	{"internal/tools/builtin", "internal/errclassify"},
 	{"internal/tools/builtin", "internal/fluidfeed"},
+	{"internal/tools/builtin", "internal/fluideffects"},
 	{"internal/tools/builtin", "internal/help"},
 	{"internal/tools/builtin", "internal/lanegate"},
 	{"internal/tools/builtin", "internal/lookup"},

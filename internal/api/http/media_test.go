@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -23,10 +25,11 @@ import (
 func TestMediaLedger_ChargesTheRunAndSumsItsTenantsMonth(t *testing.T) {
 	srv, st := newUsageTestServer(t)
 	l := srv.MediaLedger()
+	seconds := map[string]float64{store.UsagePurposeMusicGeneration: 30.5}
 	charge := func(ctx context.Context, purpose, currency string, cost float64) {
 		t.Helper()
 		if err := l.Charge(ctx, builtin.MediaCharge{Purpose: purpose, Provider: "cloud", Model: "nano",
-			InputTokens: 10, OutputTokens: 1100, Pieces: 1, Cost: cost, Currency: currency, Priced: true}); err != nil {
+			InputTokens: 10, OutputTokens: 1100, Pieces: 1, Seconds: seconds[purpose], Cost: cost, Currency: currency, Priced: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,6 +56,9 @@ func TestMediaLedger_ChargesTheRunAndSumsItsTenantsMonth(t *testing.T) {
 		r.CredentialSource != "operator" || r.UserID != "u1" || r.AgentID != "clerk" || r.SessionID != "s1" {
 		t.Errorf("row = %+v", r)
 	}
+	if r := rows[1]; r.Purpose != store.UsagePurposeMusicGeneration || r.AudioSeconds != 30.5 {
+		t.Errorf("row = %+v", r)
+	}
 	from := time.Now().UTC().Add(-time.Hour)
 	if got, err := l.MonthSpent(mine, from); err != nil || got != 0.75 {
 		t.Errorf("tenant t1 spent %v, %v; want 0.75", got, err)
@@ -70,7 +76,7 @@ func TestMediaLedger_ChargesTheRunAndSumsItsTenantsMonth(t *testing.T) {
 func TestMediaLedger_ARestrictedRunMayUseOnlyAProviderItHoldsAKeyFor(t *testing.T) {
 	srv, _ := newUsageTestServer(t)
 	l := srv.MediaLedger()
-	if !l.MayUse(runCtx("r"), "any") {
+	if l.MayUse(runCtx("r"), "any") != nil {
 		t.Error("an unrestricted run was refused")
 	}
 	ctx := runCtx("r")
@@ -78,14 +84,84 @@ func TestMediaLedger_ARestrictedRunMayUseOnlyAProviderItHoldsAKeyFor(t *testing.
 	rid.OperatorKeyRestricted = true
 	ctx = tools.WithRunIdentity(ctx, rid)
 	srv.providers = &stubResolver{p: keyedProvider{}}
-	if l.MayUse(ctx, "cloud") {
+	if !errors.Is(l.MayUse(ctx, "cloud"), providers.ErrOperatorKeyForbidden) {
 		t.Error("a restricted run with no key of its own may use a keyed provider")
 	}
 	srv.credKeyable = func(_ context.Context, tenant, _, user, env string) bool {
 		return tenant == "t1" && user == "u1" && env == "CLOUD_API_KEY"
 	}
-	if !l.MayUse(ctx, "cloud") {
+	if l.MayUse(ctx, "cloud") != nil {
 		t.Error("a restricted run may not use a provider it holds a key for")
+	}
+	srv.credKeyable = func(_ context.Context, tenant, agent, _, env string) bool {
+		return tenant == "t1" && agent == "artist" && env == "CLOUD_API_KEY"
+	}
+	if l.MayUse(tools.WithAgentName(ctx, "artist"), "cloud") != nil {
+		t.Error("a restricted run may not use a provider its agent holds a key for")
+	}
+	if !errors.Is(l.MayUse(tools.WithAgentName(ctx, "writer"), "cloud"), providers.ErrOperatorKeyForbidden) {
+		t.Error("a restricted run may use a provider another agent holds a key for")
+	}
+}
+
+// TestMedia_OffersOnlyProfilesSomeoneHoldsAKeyFor — a provider the server has
+// no key for is not a restriction: the run is told that a key is missing, and
+// is offered neither that profile nor another one of the same provider. A
+// tenant's own key makes them usable, and a provider that takes no key is.
+func TestMedia_OffersOnlyProfilesSomeoneHoldsAKeyFor(t *testing.T) {
+	srv, _ := newUsageTestServer(t)
+	srv.providers = &stubResolver{p: keyedProvider{}}
+	res := resolve.NewResolver([]string{"cloud", "local"}, nil)
+	res.SetOwnKeyOnly("cloud", "CLOUD_API_KEY not set")
+	srv.SetResolver(res)
+	cfg := (&config.MediaConfig{
+		Defaults: map[string]string{"picture": "photo"},
+		Profiles: map[string]config.MediaProfile{"photo": {Model: "a", Makes: "picture"}, "poster": {Model: "b", Makes: "picture"}, "draft": {Model: "c", Makes: "picture"}},
+	}).Resolved()
+	media := &builtin.Media{Config: cfg, Ledger: srv.MediaLedger(), Engines: map[string]builtin.MediaEngine{
+		"photo":  {Provider: "cloud", Model: "nano", Images: onePixel{}},
+		"poster": {Provider: "cloud", Model: "nano", Images: onePixel{}},
+		"draft":  {Provider: "local", Model: "z", Images: onePixel{}},
+	}}
+	ctx := inboxtest.New(t, "r1", inbox.Service{}).Ctx
+	call := func(ctx context.Context, args string) string {
+		t.Helper()
+		res, err := media.Execute(ctx, json.RawMessage(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Error != nil {
+			return res.Text + " " + res.Error.Description
+		}
+		return res.Text
+	}
+	const photo, list = `{"op":"generate","profile":"photo","prompt":"x"}`, `{"op":"profiles"}`
+
+	if got := call(ctx, photo); !strings.HasPrefix(got, "Media: provider_key_missing: ") || !strings.Contains(got, "Use one of: draft.") {
+		t.Errorf("no key at all: %s", got)
+	}
+	if got := call(ctx, list); strings.Contains(got, `"photo"`) || strings.Contains(got, `"poster"`) || !strings.Contains(got, `"draft"`) {
+		t.Errorf("profiles = %s", got)
+	}
+	if got := call(ctx, `{"op":"generate","profile":"draft","prompt":"x"}`); !strings.Contains(got, `"files"`) {
+		t.Errorf("a provider that takes no key: %s", got)
+	}
+
+	rid := tools.RunIdentity(ctx)
+	rid.OperatorKeyRestricted = true
+	if got := call(tools.WithRunIdentity(ctx, rid), photo); !strings.HasPrefix(got, "Media: operator_key_restricted: ") {
+		t.Errorf("a restricted run: %s", got)
+	}
+
+	srv.SetCredHolder(func(_ context.Context, tenant, agent, user, env string) (string, string, bool) {
+		return "agent", agent, tenant == "t1" && agent == "artist" && user == "u1" && env == "CLOUD_API_KEY"
+	})
+	own := tools.WithAgentName(ctx, "artist")
+	if got := call(own, photo); !strings.Contains(got, `"files"`) {
+		t.Errorf("a run with a key of its own: %s", got)
+	}
+	if got := call(own, list); !strings.Contains(got, `"poster"`) {
+		t.Errorf("profiles with a key of its own = %s", got)
 	}
 }
 
@@ -139,7 +215,7 @@ func (onePixel) GenerateImage(context.Context, providers.ImageRequest) (provider
 
 func TestMediaLedger_PricesAGenerationFromTheLiveTable(t *testing.T) {
 	srv, _ := newUsageTestServer(t)
-	if _, _, priced := srv.MediaLedger().Price("cloud", "nano", config.GenerationCounts{Pieces: 1}); priced {
+	if _, _, priced := srv.MediaLedger().Price(runCtx("r"), "", "cloud", "nano", config.GenerationCounts{Pieces: 1}); priced {
 		t.Error("a model absent from the table has a price")
 	}
 }

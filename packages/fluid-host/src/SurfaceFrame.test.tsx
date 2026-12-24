@@ -139,6 +139,11 @@ describe("SurfaceFrame: the frame", () => {
     expect(client.exposureFrame).toHaveBeenCalledWith("exp_1", expect.anything());
   });
 
+  it("allows the page's videos full screen and picture-in-picture, and nothing else", async () => {
+    await render(<SurfaceFrame {...props(fakeClient())} />);
+    expect(iframe().getAttribute("allow")).toBe("fullscreen; picture-in-picture");
+  });
+
   it("takes the exposure id from a surface event's payload", async () => {
     const client = fakeClient();
     await render(
@@ -354,6 +359,30 @@ describe("SurfaceFrame: page to client", () => {
 
     fromPage(win, { fluidHost: 1, type: "attention", url: "https://evil.example/" });
     expect(onAttention).toHaveBeenCalledWith();
+  });
+});
+
+describe("SurfaceFrame: the page's sounds", () => {
+  it("sends the host's choice, takes the person's, and does not undo it", async () => {
+    const client = fakeClient();
+    const onMuted = vi.fn();
+    const ui = (more: Partial<SurfaceFrameProps>) => <SurfaceFrame {...props(client, { onMuted, ...more })} />;
+    await render(ui({ muted: false }));
+    const win = pageWindow();
+    const last = () => win.posted().filter((m) => m.type === "context").at(-1);
+    fromPage(win, { fluidHost: 1, type: "ready" });
+    expect(last()).toMatchObject({ muted: false });
+
+    fromPage(win, { fluidHost: 1, type: "mute", muted: "yes" });
+    expect(onMuted).not.toHaveBeenCalled();
+    fromPage(win, { fluidHost: 1, type: "mute", muted: true });
+    expect(onMuted).toHaveBeenCalledExactlyOnceWith(true);
+
+    await render(ui({ muted: false, locale: "uk" }));
+    expect(last()).toMatchObject({ locale: "uk", muted: true });
+    await render(ui({ muted: true, locale: "uk" }));
+    await render(ui({ muted: false, locale: "uk" }));
+    expect(last()).toMatchObject({ muted: false });
   });
 });
 

@@ -30,6 +30,8 @@ class RO {
 
 // Text the check may meet that is not the page's own words.
 const ALLOW: (string | RegExp)[] = [
+  // An entry's path in the configuration document.
+  /\btiers\.high\b/,
   // The shared console parts (components/console/parts.tsx) wrap the label this
   // area passes in their own English; that file belongs to another area.
   "Collapse the",
@@ -53,7 +55,8 @@ const ALLOW: (string | RegExp)[] = [
   "deepseek-chat",
   "qwen3",
   "fast",
-  // Wire values shown as data: a call's class.
+  // Wire values shown as data: a model's kind, a call's class.
+  /\bembedder\b/,
   /\b(foreground|background)\b/,
   // The shared tree row (components/console/parts.tsx) labels its toggle in
   // English; that file belongs to another area.
@@ -134,6 +137,7 @@ function agg(extra: Record<string, unknown>, cost: number) {
     unpriced_calls: 1,
     audio_seconds: 90,
     input_chars: 500,
+    pieces: 3,
     ...extra,
   };
 }
@@ -149,6 +153,7 @@ function stubServer() {
           models: [{ model: "claude-sonnet-5-5", calls: 9, duration_p50_ms: 2500, duration_p95_ms: 42000, ttft_p50_ms: 340, output_tokens_per_s: 61.4 }],
         });
       }
+      if (url.startsWith("/v1/_usage/media")) return json({ tenant_id: "acme", enabled: true, used_bytes: 12 * MB, limit_bytes: 2048 * MB });
       if (url.startsWith("/v1/_usage?")) {
         const q = new URLSearchParams(url.slice(url.indexOf("?") + 1));
         const group = q.get("group_by") ?? "";
@@ -237,7 +242,7 @@ async function select(el: HTMLElement, match: (name: string) => boolean) {
 describe("cost & models in the pseudo-locale", () => {
   it("TestCost_UsageOverviewHasNoUntranslatedText", async () => {
     stubServer();
-    const el = await render(pseudo(<UsageDashboard />), "/usage/overview?compare=1", "/usage/:tab?");
+    const el = await render(pseudo(<UsageDashboard />), "/usage/overview?compare=1&tenant=acme", "/usage/:tab?");
     expect(el.querySelector(".usage-table tbody tr")).not.toBeNull();
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
   });
@@ -294,6 +299,87 @@ describe("cost & models in the pseudo-locale", () => {
       await select(el, (n) => n === name);
       expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     }
+  });
+
+  it("TestCost_RoutingEditorHasNoUntranslatedText", async () => {
+    stubServer();
+    const base = globalThis.fetch;
+    const view = {
+      models: {
+        fast: { provider: "anthropic", model: "claude-sonnet-5-5", source: "yaml" },
+        qwen3: { provider: "ollama", model: "qwen3", kind: "embedder", source: "deployment" },
+      },
+      tiers: { high: { candidates: [{ alias: "fast", provider: "anthropic", model: "claude-sonnet-5-5" }, { provider: "ollama", model: "qwen3" }, { alias: "acme" }], list_order: true, source: "tenant" }, low: { candidates: [{ alias: "fast", provider: "anthropic", model: "claude-sonnet-5-5" }], list_order: false, source: "yaml" } },
+      user_tiers: { pro: { tiers: {}, fallback_on_error: true, provider_priority: ["anthropic"], source: "tenant" } },
+      provider_priority: ["anthropic", "ollama"],
+      provider_priority_source: "yaml",
+      defaults: { provider: "anthropic", model: "claude-sonnet-5-5", source: "yaml" },
+      pricing: { currency: "USD", models: { "anthropic/claude-sonnet-5-5": { input: 3, output: 15, source: "yaml" } } },
+    };
+    const config = {
+      scope: "tenant",
+      tenant: "acme",
+      revision: 3,
+      updated_at: at(60),
+      updated_by: "u-1",
+      layer: { tiers: { high: ["fast", { provider: "ollama", model: "qwen3" }, "acme"] }, user_tiers: { pro: {} }, provider_priority: ["anthropic", "ollama"], hide: { models: ["qwen3"] } },
+      inherited: view,
+      effective: view,
+      can_edit: true,
+      policy: { self_service: true, providers: ["*"], models: ["*"], own_providers: false, operator_key: "allow" },
+      stored_policy: { self_service: true },
+      providers: [
+        { id: "anthropic", driver: "anthropic", key: "tenant", key_name: "acme", reachable: true },
+        { id: "ollama", driver: "ollama", key: "none", reachable: false },
+        { id: "openai", driver: "openai", key: "missing", refused: "timeout" },
+      ],
+      agents: [{ name: "u-1", tier: "high", provider: "anthropic", model: "claude-sonnet-5-5" }, { name: "u-2", fixed: true, provider: "ollama", model: "qwen3" }],
+      agents_truncated: true,
+      moves: [{ from: "ollama", to: "anthropic", agents: ["u-1"] }, { from: "ollama", reason: "timeout", agents: ["u-2"] }],
+      warnings: [],
+      changed: true,
+      revisions: [{ revision: 2, action: "update", created_at: at(90), created_by: "u-1", layer: {} }, { revision: 1, action: "restore", created_at: at(99), created_by: "u-1" }],
+    };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).startsWith("/v1/_model_config") ? new Response(JSON.stringify(config), { status: 200 }) : base(input, init),
+    );
+    const el = await render(pseudo(<RoutingView />));
+    const clean = (what: string) => expect(findUntranslatedText(el, { allow: ALLOW }), what).toEqual([]);
+    clean("overview");
+    // Every pane the tree opens, then the two that only a "+" and the title do.
+    const rows = el.querySelectorAll("[role=tree] .etree-row").length;
+    expect(rows).toBeGreaterThan(18);
+    for (let i = 0; i < rows; i++) {
+      const row = el.querySelectorAll<HTMLElement>("[role=tree] .etree-row")[i];
+      if (!row) break; // a section's row folds it
+      const name = row.textContent;
+      await act(async () => row.click());
+      await settle();
+      clean(`row ${name}`);
+      if (el.querySelectorAll("[role=tree] .etree-row").length < rows) {
+        await act(async () => el.querySelectorAll<HTMLElement>("[role=tree] .etree-row")[i]!.click());
+        await settle();
+      }
+    }
+    for (const add of [0, 1]) {
+      await act(async () => el.querySelectorAll<HTMLElement>(".routing-add")[add]!.click());
+      await settle();
+      clean(`add ${add}`);
+    }
+    await act(async () => el.querySelector<HTMLElement>(".console-title .routing-use")!.click());
+    await settle();
+    await act(async () => el.querySelector<HTMLElement>(".console-detail-body .routing-use")!.click());
+    await settle();
+    expect(el.querySelector(".routing-moves")).not.toBeNull();
+    clean("history");
+    // An unsaved change, checked.
+    await select(el, (n) => n === "high");
+    await act(async () => el.querySelectorAll<HTMLElement>(".routing-row-buttons button:not([aria-disabled=\"true\"])")[0]!.click());
+    await settle();
+    await act(async () => el.querySelectorAll<HTMLElement>(".routing-bar button")[1]!.click());
+    await settle();
+    expect(el.querySelector(".routing-bar .routing-moves")).not.toBeNull();
+    clean("bar");
   });
 
   it("TestCost_ActivityHasNoUntranslatedText", async () => {

@@ -137,6 +137,8 @@ const (
 	roleVideo
 	roleAudio
 	roleCaptions
+	roleSound
+	roleLottie
 	// roleAny takes what any other role does: a reaction's update, whose
 	// node's type is not known until it applies.
 	roleAny
@@ -151,10 +153,14 @@ func (r sourceRole) takesFile(p string) (ok bool, takes string) {
 	case roleAudio:
 		// An audio may play the sound of a video container.
 		return workspaceFile(p, AudioTypes) || workspaceFile(p, VideoTypes), "a sound of the workspace: a relative path ending .m4a, .mp3, .ogg, .oga, .opus, .wav, .mp4 or .webm and no dot-file"
+	case roleSound:
+		return workspaceFile(p, soundTypes), "a sound of the workspace: a relative path ending .mp3, .ogg, .oga, .opus or .wav and no dot-file"
+	case roleLottie:
+		return LottieFile(p), "a Lottie animation of the workspace: a relative path ending .json or .lottie and no dot-file"
 	case roleCaptions:
 		return workspaceFile(p, captionTypes), "a WebVTT file of the workspace: a relative path ending .vtt and no dot-file"
 	case roleAny:
-		return PicturePath(p) || ClipFileType(p) != "", "a picture, video, sound or WebVTT file of the workspace"
+		return PicturePath(p) || ClipFileType(p) != "" || LottieFile(p), "a picture, video, sound, WebVTT or Lottie file of the workspace"
 	}
 	return PicturePath(p), "a picture of the workspace: a relative path with a picture's extension and no dot-file"
 }
@@ -189,7 +195,7 @@ func checkMediaSource(raw json.RawMessage, role sourceRole) error {
 			continue
 		case durationKey:
 			var ms int64
-			if role == rolePicture || role == roleCaptions || json.Unmarshal(v, &ms) != nil || ms <= 0 || ms > media.MaxClipDuration.Milliseconds() {
+			if role == rolePicture || role == roleCaptions || role == roleLottie || json.Unmarshal(v, &ms) != nil || ms <= 0 || ms > media.MaxClipDuration.Milliseconds() {
 				return sourceError(durationKey + " is the length the core read from a pinned video or audio; leave it out")
 			}
 			if _, ok := fields[SourceMedia]; !ok {
@@ -433,6 +439,10 @@ const (
 	SiteClip
 	// SiteCaptions: a video's captions.
 	SiteCaptions
+	// SiteSound: what a sound node holds.
+	SiteSound
+	// SiteLottie: what a lottie node draws.
+	SiteLottie
 	// SiteUpdate: the src a reaction's update would set on a node the tree
 	// does not hold.
 	SiteUpdate
@@ -496,12 +506,18 @@ func SourceSites(t Tree) []SourceSite {
 	return sites
 }
 
+// soleRoles are the types that hold one file, their src, and its role.
+var soleRoles = map[string]SiteRole{TypeSound: SiteSound, TypeLottie: SiteLottie}
+
 // EditSources is SourceSites for a caller that sets some: write puts what it
 // set into the tree.
 func EditSources(t Tree) (out []SourceSite, write func() error) {
-	known, clips := map[string]bool{}, map[string]string{}
+	known, clips, only, kinds := map[string]bool{}, map[string]string{}, map[string]SiteRole{}, idKinds(t)
 	walkPrepared(t, func(n *Node) {
 		known[n.ID] = true
+		if role, ok := soleRoles[n.Type]; ok {
+			only[n.ID] = role
+		}
 		if isClip(n) && clips[n.ID] != TypeVideo {
 			clips[n.ID] = n.Type
 		}
@@ -542,16 +558,23 @@ func EditSources(t Tree) (out []SourceSite, write func() error) {
 			add(n.Props, n.ID, SitePicture, false)
 		case isClip(n):
 			add(n.Props, n.ID, SiteClip, true)
+		case soleRoles[n.Type] != 0:
+			add(n.Props, n.ID, soleRoles[n.Type], false)
 		}
 	}, func(op PatchOp) {
+		if updatesText(kinds, op) {
+			return // its src is a text's (EditTexts)
+		}
 		role := SitePicture
 		switch {
 		case clips[op.ID] != "":
 			role = SiteClip
+		case only[op.ID] != 0:
+			role = only[op.ID]
 		case !known[op.ID]:
 			role = SiteUpdate
 		}
-		add(op.Props, op.ID, role, role != SitePicture)
+		add(op.Props, op.ID, role, role == SiteClip || role == SiteUpdate)
 	})
 	return out, write
 }

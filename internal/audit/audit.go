@@ -57,7 +57,8 @@ type Event struct {
 	SqlError      string `json:"sql_error,omitempty"`
 	// SqlTransport is where the call came from (RFC HN §3.6): "app" for a
 	// workspace program's call (RFC IO), "run" for any other call inside a
-	// run, "mcp" over the MCP endpoint, "http" over the SQL Memory routes.
+	// run, "feed" for a surface feed's query
+	// (RFC IR), "mcp" over the MCP endpoint, "http" over the SQL Memory routes.
 	// The app a token came from travels in AuthClient.
 	SqlTransport string `json:"sql_transport,omitempty"`
 
@@ -132,6 +133,17 @@ type Event struct {
 	// TelemetryContentCapture is the set's content capture, "on" or "off":
 	// who turned on sending the tenant's prompts and answers out, and when.
 	TelemetryContentCapture string `json:"telemetry_content_capture,omitempty"`
+
+	// --- Model configuration (Action = "model_config_update" |
+	// "model_config_delete" | "model_config_restore" | "model_config_policy") ---
+	//
+	// Which providers and models a tenant's runs use, changed while the service
+	// runs. TargetName is whose layer, "tenant" or "deployment"; the tenant is
+	// in TargetTenant. The revision written, and the entries that changed. The
+	// record is written before the change is made; one more with "_failed" after
+	// the action says it was not, and "_unconfirmed" that the store did not say.
+	ModelConfigRevision int64    `json:"model_config_revision,omitempty"`
+	ModelConfigEntries  []string `json:"model_config_entries,omitempty"`
 
 	// --- Document export (Action = "document_exported") ---
 	//
@@ -285,6 +297,10 @@ type Event struct {
 	// id. Never a code, a link, a password or a TOTP secret. The user travels
 	// in TargetTenant / TargetSubject, the caller in the Actor fields.
 	AuthRecordID string `json:"auth_record_id,omitempty"`
+	// AuthEmailSHA256 is the hex SHA-256 of the address a gate invitation is
+	// for (RFC IV), in its lower-cased form: enough to find the records of an
+	// address one knows, and not the address.
+	AuthEmailSHA256 string `json:"auth_email_sha256,omitempty"`
 	// AuthRecovery marks an auth:manage action on a user above the
 	// provisioning floor that the gate's manager_may_recover_owners allowed
 	// (a reset, or attaching a first password); AuthTargetAccessMode is that
@@ -566,14 +582,17 @@ func changeKinds() map[string]ChangeKind {
 		"auth_login_renamed": ChangeGrants,
 		// RFC HT D9: a manager group's membership. A removal is a grant too,
 		// as every membership change is below.
-		"auth_manage_group_added":    ChangeGrants,
-		"auth_manage_group_removed":  ChangeGrants,
-		"user_updated":               ChangeGrants, // re-enable, access mode, display name
-		"user_disabled":              ChangeReduces,
-		"user_deleted":               ChangeReduces,
-		"guest_admitted":             ChangeGrants,
-		"guest_changed":              ChangeGrants, // groups and expiry either way
-		"guest_removed":              ChangeReduces,
+		"auth_manage_group_added":   ChangeGrants,
+		"auth_manage_group_removed": ChangeGrants,
+		"user_updated":              ChangeGrants, // re-enable, access mode, display name
+		"user_disabled":             ChangeReduces,
+		"user_deleted":              ChangeReduces,
+		"guest_admitted":            ChangeGrants,
+		"guest_changed":             ChangeGrants, // groups and expiry either way
+		"guest_removed":             ChangeReduces,
+		// RFC IV: both are refused unrecorded, the end too.
+		"auth_invite_created":        ChangeGrants,
+		"auth_invite_ended":          ChangeGrants,
 		"auth_scim_user_created":     ChangeGrants,
 		"auth_scim_user_reactivated": ChangeGrants,
 		"auth_scim_user_updated":     ChangeGrants,

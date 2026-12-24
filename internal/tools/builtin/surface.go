@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/fence"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -57,11 +58,17 @@ type Surface struct {
 	// intake (RFC IH §6.10): the HTTP server. nil refuses op=act.
 	Actor SurfaceAgentActor
 
+	// Effects plays op=effect on the surface's open pages (RFC IR §11); nil
+	// reaches none.
+	Effects SurfaceEffects
+
 	// Docs reads a document's image asset for a tree that names one, and
 	// Media keeps what is pinned (RFC IR §4.2). nil Media refuses store
 	// sources.
 	Docs  *Document
 	Media SurfaceMediaStore
+	// Memory runs the query a table takes its rows from (RFC IR §4.10).
+	Memory *Memory
 
 	// awaitPoll and awaitRecheck are op=await's read and admission
 	// intervals; zero is the defaults. Tests shorten them.
@@ -70,11 +77,19 @@ type Surface struct {
 	// posts bounds each surface's posts from its workspace's programs
 	// (RFC HR §3.6), on this replica.
 	posts postRate
+	// plays bounds each surface's op=effect, on this replica.
+	plays postRate
 	// shots bounds each run's snapshots (RFC IE §4.7), on this replica.
 	shots shotRate
 	// awaits bounds each run's concurrent op=await (RFC IH §6.10), on this
 	// replica.
 	awaits awaitSlots
+}
+
+// SurfaceEffects plays effects on a surface's open pages and says how many
+// took them.
+type SurfaceEffects interface {
+	Send(ctx context.Context, t fluid.Tree, p fluideffects.Play) int
 }
 
 // SurfaceStore is what the Surface tool reads and writes in the store.
@@ -101,9 +116,9 @@ func (s *Surface) Description() string {
 		"each without resending the tree; values are typed tokens checked by the runtime, and a colour pair under readable contrast is refused. " +
 		"A node is {id, type, ...props, children?, on?, bind?, from?}; from maps a prop to a JSON Pointer into the data model, so the page redraws it when the data changes " +
 		"(live-data types stat, gauge, clock, chart, table and map; a chart's series and a map's trail name their points by pointer; open and render take an initial data object); " +
-		"on maps a gesture to {event, wake, then?, exclusive?, claim?}, then being patch ops the runtime applies at once when the event fires; on a shared surface, visible_to on a node shows it only to some people, exclusive refuses a gesture on a node changed since the person saw it, and claim lets only the first person take it. What the person does reaches you as messages on <workspace>/events (wake: true, " +
+		"on maps a gesture to {event, wake, then?, exclusive?, claim?, effects?, share?}, then being patch ops the runtime applies at once when the event fires; on a shared surface, visible_to on a node shows it only to some people, exclusive refuses a gesture on a node changed since the person saw it, and claim lets only the first person take it. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
-		"leaves room for get through. snapshot draws the surface as stored in a headless browser and returns its picture and what the page noticed (clipped text, overflow, a picture that did not load), changing nothing. " +
+		"leaves room for get through. effect draws the eye to a node, or plays a sound or lottie node, once on the open pages. snapshot draws the surface as stored in a headless browser and returns its picture and what the page noticed (clipped text, overflow, a picture that did not load), changing nothing. " +
 		"Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."
 }
 
@@ -111,13 +126,15 @@ func (s *Surface) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot","share","unshare","persist","adopt","act","await"]},
+			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot","share","unshare","persist","adopt","act","await","effect"]},
 			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open). Every op but designs, act and await needs it, and state without surface."},
 			"surface":        {"type": "string", "description": "state, act, await: the exposure id of a surface another run opened, which you join as an agent member (workspace.surface_join): one your user is a member of, or one whose agent added your run. You act as an agent for your user, never as them, at no more than their role."},
 			"node":           {"type": "string", "description": "act: the node you act on, by id, as op=state with surface shows it."},
 			"value":          {"description": "act: the value the gesture sends, as a person's would (a choice's value, an input's text)."},
 			"seen_rev":       {"type": "integer", "description": "act: the revision you read the node at (op=state's rev); a node marked exclusive changed since is refused."},
 			"after_view":     {"type": "string", "description": "await: the view op=state or op=await with surface last answered; return once what you see differs from it (default: what you see now). A change hidden from you never differs."},
+			"effects":        {"type": "array", "items": {"type": "object"}, "description": "effect: 1 to 8 of {motion: <node id>, attention: pulse|shake|glow, delay_ms?} or {sound: <id of a sound node>, volume?, delay_ms?} or {lottie: <id of a lottie node>, segment?, loop?, speed?, delay_ms?} or {lottie, stop: true}, played once now on the pages open on the surface; nothing is stored. Answers delivered, how many pages took them."},
+			"to":             {"type": "array", "items": {"type": "string"}, "description": "effect: only these people's pages, named as in visible_to (owner, participants, viewers, user:<id>, group:<id>); default everyone who sees the nodes."},
 			"timeout_s":      {"type": "integer", "description": "await: how long to wait, at most 600 seconds (default 60)."},
 			"as":             {"type": "object", "description": "snapshot: draw what one person sees on a shared surface: {role: owner|participant|viewer} or {member: <user id>} (a user who holds a role on it); nodes whose visible_to leaves them out are not drawn."},
 			"presence_events": {"type": "boolean", "description": "open, share: also tell you on <workspace>/input, with no wake, when a member comes or goes (at most once a minute each); false stops it. op=state with_members says who is here either way."},
@@ -129,7 +146,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"base_rev":       {"type": "integer", "description": "patch: the tree's revision the patch was written against; data: the data model's revision. Refused when it has moved on."},
 			"data":           {"type": "object", "description": "open, render: the data model's values, which nodes bind to with from. A render without data keeps the data as it is. snapshot, with tree: the values the given tree draws with."},
 			"with_data":      {"type": "boolean", "description": "state, await: also return the data model, fenced as untrusted."},
-			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. Or {mcp: {server, tool, args?}, every_s, pick, into, ...}: a tool your definition lists in workspace.feed_tools, called with args every every_s seconds while the page is open; its structured content (or its text as JSON) is what pick reads. The status of each is at /_feeds/<name>."},
+			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. Or {mcp: {server, tool, args?}, every_s, pick, into, ...}: a tool your definition lists in workspace.feed_tools, called with args every every_s seconds while the page is open; its structured content (or its text as JSON) is what pick reads. Or {document: {scope, chunk_id}, every_s, pick, into, ...}: a chunk as Document op=get_chunk answers it (pick /body). Or {sql: {scope, query}, every_s, pick, into, ...}: a read-only SQL Memory query, answering {rows: [{column: value}], more} (pick /rows). The status of each is at /_feeds/<name>."},
 			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."},
 			"design":         {"type": "object", "description": "open, render, design: {system, overrides?, theme?, blend_host?}. system is a built-in (op=designs lists them); overrides is a partial design merged over it (type, space, shape, motion, density, components, themes; a new theme needs a scheme); theme is one of its themes or auto (the default follows the person's light or dark); blend_host keeps the client's own colours and fonts. A render without design keeps the design. snapshot, with tree: the design the given tree draws in."},
 			"theme":          {"type": "string", "description": "theme: a theme of the surface's design, or auto. snapshot: draw in this theme without changing the surface."},
@@ -211,6 +228,9 @@ type surfaceInput struct {
 	// share's opt-in to presence notices (§6.8).
 	As             json.RawMessage `json:"as"`
 	PresenceEvents *bool           `json:"presence_events"`
+	// Effects and To are op=effect's (RFC IR §11).
+	Effects json.RawMessage `json:"effects"`
+	To      []string        `json:"to"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
@@ -231,6 +251,8 @@ var surfaceOpArgs = map[string][]string{
 	// RFC IH §6.10: an agent member of a surface another run opened.
 	"act":   {"surface", "node", "name", "value", "seen_rev"},
 	"await": {"surface", "after_view", "timeout_s", "with_data"},
+	// RFC IR §11: effects played once on the open pages.
+	"effect": {"effects", "to"},
 	// RFC HM Amendment 4: a design and its theme, and the built-ins.
 	"design":  {"design", "base_design_rev"},
 	"theme":   {"theme", "base_design_rev"},
@@ -249,7 +271,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 	}
 	takes, ok := surfaceOpArgs[in.Op]
 	if !ok {
-		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs, snapshot, share, unshare, persist, adopt, act or await")
+		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs, snapshot, share, unshare, persist, adopt, act, await or effect")
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -348,6 +370,8 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 			return s.withMembers(ctx, row, exp, out), nil
 		}
 		return out, nil
+	case "effect":
+		return s.effect(ctx, row, exp, cur, in), nil
 	case "share":
 		return s.share(ctx, owner, pol, row, exp, in), nil
 	case "unshare":
@@ -452,20 +476,23 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		return workspaceRefusal("sharing_off", lifecycle.ErrSharingOff.Error())
 	}
 	// The first tree is checked before anything starts.
-	first := fluid.Tree{}
+	first, rows := fluid.Tree{}, storeRows{}
 	if len(in.Tree) > 0 {
 		_, next, refusal, ok := s.command(fluid.Tree{}, fluid.KindRender, in.Tree, nil, nil, in.Transition)
 		if !ok {
 			return refusal
 		}
-		if refusal, ok := s.pinMedia(ctx, row.TenantID, fluid.Tree{}, next); !ok {
+		if refusal, ok := s.pin(ctx, row.TenantID, fluid.Tree{}, next); !ok {
+			return refusal
+		}
+		if rows, refusal, ok = s.readRows(ctx, fluid.Tree{}, next, fluid.Data{}); !ok {
 			return refusal
 		}
 		first = next
 	}
 	var data *fluid.Data
-	if len(in.Data) > 0 {
-		d, refusal, ok := s.newData(in.Data, 0)
+	if len(in.Data) > 0 || len(rows.ops) > 0 {
+		d, refusal, ok := s.nextData(fluid.Data{}, in.Data, rows)
 		if !ok {
 			return refusal
 		}
@@ -563,6 +590,9 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	out := map[string]any{"workspace": row.Name, "exposure_id": e.ID, "base_path": lifecycle.ExposurePrefix(e.ID), "rev": first.Rev, "data_rev": dataRev}
 	if design != nil {
 		out["design_rev"], out["theme"] = designRev, design.Theme
+	}
+	if rows.read != nil {
+		out["rows"] = rows.read
 	}
 	if len(feeds) > 0 {
 		out["feeds"] = feedNames(feeds)
@@ -701,11 +731,21 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	if !ok {
 		return refusal
 	}
-	if refusal, ok := s.pinMedia(ctx, row.TenantID, cur, next); !ok {
+	if refusal, ok := s.pin(ctx, row.TenantID, cur, next); !ok {
 		return refusal
 	}
-	if len(in.Data) > 0 {
-		if _, refusal, ok := s.newData(in.Data, 0); !ok {
+	var kept fluid.Data // what the command leaves of the data
+	if len(in.Data) == 0 {
+		if kept, refusal, ok = readData(exp); !ok {
+			return refusal
+		}
+	}
+	rows, refusal, ok := s.readRows(ctx, cur, next, kept)
+	if !ok {
+		return refusal
+	}
+	if len(in.Data) > 0 || len(rows.ops) > 0 {
+		if refusal, ok := s.checkRowsFit(exp, in.Data, rows); !ok {
 			return refusal
 		}
 	}
@@ -738,18 +778,24 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 		return workspaceRefusal("conflict", "the surface's tree changed while this command was made: read it again and retry")
 	}
 	out := map[string]any{"workspace": row.Name, "rev": next.Rev}
-	if len(in.Data) > 0 {
-		values := in.Data
+	if len(in.Data) > 0 || len(rows.ops) > 0 {
 		d, refusal, ok := s.writeData(ctx, row, exp, func(cur fluid.Data) (fluid.Data, tools.Result, bool) {
-			return s.newData(values, cur.Rev)
+			still, refusal, ok := s.currentRows(ctx, row, exp.ID, rows)
+			if !ok {
+				return fluid.Data{}, refusal, false
+			}
+			return s.nextData(cur, in.Data, still)
 		})
 		if !ok {
 			// The tree is already stored: say so, or the agent would take
 			// the whole render as refused and patch against the old rev.
 			class, detail := refusalParts(refusal)
-			return workspaceRefusal(class, fmt.Sprintf("%s (the tree was rendered at rev %d; the data was not written)", detail, next.Rev))
+			return workspaceRefusal(class, fmt.Sprintf("%s (the tree was rendered at rev %d; the data was not written: send it, and a table's src without read_at, again)", detail, next.Rev))
 		}
 		out["data_rev"] = d.Rev
+		if rows.read != nil {
+			out["rows"] = rows.read
+		}
 	}
 	if design != nil {
 		d, refusal, ok := s.replaceDesign(ctx, row, exp, *design, nil)
