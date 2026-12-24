@@ -370,6 +370,8 @@ export const agents = {
   "agents.walk.pausedBefore": "Paused before dispatching {state}: {pending} of {size} runs pending.",
   "agents.walk.pausedAtCap": "State {state} reached its iteration limit: entered {count} times, limit {max}.",
   "agents.walk.continueCap": "Continue past the limit",
+  "agents.walk.pausedAtTakes": "The step {on} from {state} to {to} is used up: its limit is {max}.",
+  "agents.walk.continueTakes": "Take it once more",
   "agents.walk.rerouteAria": "state to go to",
   "agents.walk.reroute": "Reroute",
   "agents.walk.promptCut": "shortened",

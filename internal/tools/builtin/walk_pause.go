@@ -50,11 +50,15 @@ func breakpointPause(team string, bp teamrun.Breakpoint) *store.WalkPause {
 	return p
 }
 
-// capPause is an iteration cap as the data its interrupt carries.
+// capPause is a used-up limit, a state's or a transition's, as the data its interrupt carries.
 func capPause(team string, def teamgraph.Definition, c *teamrun.ErrIterationCap) *store.WalkPause {
 	p := &store.WalkPause{
 		Type: store.WalkPauseIterationCap, Team: team, State: c.State, Count: c.Count, MaxIterations: c.Max,
 		Answers: []string{store.WalkAnswerContinue, store.WalkAnswerReroute, store.WalkAnswerAbort},
+	}
+	if c.IsTransition() {
+		p.Type, p.MaxIterations = store.WalkPauseTransitionCap, 0
+		p.Transition, p.To, p.MaxTakes = c.On, c.To, c.Max
 	}
 	for _, st := range def.States {
 		// A starter that reads the walk's input cannot be entered again.

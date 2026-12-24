@@ -80,6 +80,16 @@ research, …).
   A consolidator picks its edge by signalling the label; a
   `decision` state takes `conditional:<answer>`. A state's outbound labels are unique, and every cycle is
   bounded by a per-state `max_iterations` cap so a workflow always terminates.
+- **Limiting a loop.** A state may set its own `max_iterations`, and a
+  transition `max_takes`: how often one walk may take it. Beside either,
+  `on_exhausted` names the state the walk goes to when the limit is used up, for
+  example a person's review: `{"from": "review", "to": "develop",
+  "on": "pushback:rework", "max_takes": 3, "on_exhausted": "ask"}`. Without a
+  route the walk ends with `status: "iteration_cap"` or `"transition_cap"`, or
+  asks a person when it runs with `interrupt_on_cap`. In a state's prompts,
+  `${team.iteration}`, `${team.iteration_limit}` and `${team.iterations_left}`
+  say which round this is, and `${team.takes_left}` how many more rounds the
+  state's limited transitions allow (those out of it, else those into it).
 - **`cancelled`** gives a walk somewhere to go when a person cancels one of its
   members: `{"from": "develop", "to": "stopped", "on": "cancelled"}`. Without it
   the walk fails, as any walk with a cancelled member did before.
@@ -822,7 +832,8 @@ started with `Agent` in poll mode:
   `status`, `final_state`, `final_output`, `steps` — plus `state`
   (`completed`, `failed`, `cancelled`) and `error` when it did not complete.
   A walk stopped at an iteration cap reads `state: "failed"` with
-  `status: "iteration_cap"` and the trace so far. The walks in one poll share
+  `status: "iteration_cap"` (at a transition's limit, `"transition_cap"`) and
+  the trace so far. The walks in one poll share
   a quarter of your context window; a walk cut to fit says `truncated: true`
   (its whole answer stays on its run).
 - Your run does not end while the walk runs: ending your turn waits for it,

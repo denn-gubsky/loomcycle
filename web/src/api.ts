@@ -1185,7 +1185,7 @@ export const OTHER_ANSWER_MAX_CHARS = 4000;
 export interface WalkPause {
   /** `breakpoint`: stopped before a state dispatches. `iteration_cap`: a state
    *  ran out of iterations. */
-  type: "breakpoint" | "iteration_cap";
+  type: "breakpoint" | "iteration_cap" | "transition_cap";
   team: string;
   state: string;
   /** The visit number the state's runs carry. Not set for an iteration cap. */
@@ -1200,6 +1200,10 @@ export interface WalkPause {
   /** An iteration cap: how often the state was entered, and its limit. */
   count?: number;
   max_iterations?: number;
+  // A transition cap: the used-up transition's label out of `state`, where it leads, its limit.
+  transition?: string;
+  to?: string;
+  max_takes?: number;
   /** The states a `reroute` may name. */
   reroute_to?: string[];
   /** The actions this pause takes. */

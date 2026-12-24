@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 )
@@ -63,6 +64,11 @@ type Task struct {
 	State           string
 	Input           string
 	IterationCounts map[string]int
+	// Takes counts how often each transition with a max_takes was taken.
+	Takes map[TransitionKey]int
+	// Rounds is what the state being run may tell its members about the limits
+	// it works under. Walk sets it for each visit.
+	Rounds Rounds
 	// WalkID identifies this traversal, so the runs a walk spawns can be
 	// grouped back together afterwards. Minted by Walk when empty; a caller
 	// that already has an id (a resumed board-bound walk) supplies its own.
@@ -111,6 +117,18 @@ func (t *Task) SeedVars(defaults map[string]string) {
 	}
 }
 
+// Rounds are the limits one visit of a state works under.
+type Rounds struct {
+	// Limit is how often the walk may enter the state.
+	Limit int
+	// TakesLeft is how many more rounds the limited transitions allow, as text;
+	// "" when no limited transition touches the state.
+	TakesLeft string
+}
+
+// TransitionKey names one transition: a state's outbound labels are unique.
+type TransitionKey struct{ From, On string }
+
 // StepRecord is one executed state, for the caller's trace/audit.
 type StepRecord struct {
 	State   string // the state that ran
@@ -120,10 +138,20 @@ type StepRecord struct {
 	Next    string // the destination state
 	Output  string // the handler's output
 	Answer  string // a decision state's answer, as JSON; "" for every other kind
+	// Limit says a used-up limit sent the walk to Next: LimitTransition when
+	// the selected Edge was used up, LimitState when the state itself was, and
+	// its handler did not run. Next is "" when the walk ended there.
+	Limit string
 	// CancelledRun is the run whose cancel took the `cancelled` transition; ""
 	// for every other.
 	CancelledRun string
 }
+
+// What a used-up limit belongs to (StepRecord.Limit).
+const (
+	LimitState      = "state"
+	LimitTransition = "transition"
+)
 
 // ErrIterationCap is returned when a state is entered more than the definition's
 // per-state cap allows — the caller raises an Interruption. It is a distinct type
@@ -132,9 +160,18 @@ type ErrIterationCap struct {
 	State string
 	Count int
 	Max   int
+	// On and To are set when the limit is a transition's max_takes and not the
+	// state's: the label and the destination of the transition out of State.
+	On, To string
 }
 
+// IsTransition reports a used-up transition, as against a used-up state.
+func (e *ErrIterationCap) IsTransition() bool { return e.On != "" }
+
 func (e *ErrIterationCap) Error() string {
+	if e.IsTransition() {
+		return fmt.Sprintf("teamrun: transition %q from state %q to %q exceeded max_takes (%d > %d)", e.On, e.State, e.To, e.Count, e.Max)
+	}
 	return fmt.Sprintf("teamrun: state %q exceeded max_iterations (%d > %d)", e.State, e.Count, e.Max)
 }
 
@@ -151,6 +188,7 @@ const (
 	CapAbort CapAction = iota
 	// CapContinue grants the capped state one more full max-iteration window
 	// (the tripping entry becomes #1 of the new window) and runs its handler.
+	// A used-up transition is taken this once, and trips again the next time.
 	CapContinue
 	// CapReroute abandons the capped state's handler this cycle and jumps the
 	// walk to Reroute instead, clearing the capped state's counter so a later
@@ -226,7 +264,8 @@ func OnCap(f func(ctx context.Context, cap *ErrIterationCap) (CapDecision, error
 // returns an empty trace.
 //
 // Termination is guaranteed: every non-terminal state increments its own entry
-// count, and exceeding the per-state cap returns *ErrIterationCap — unless an
+// count, and exceeding the per-state cap returns *ErrIterationCap — unless the
+// state declares where to go instead (on_exhausted), or an
 // OnCap observer rules CapContinue/CapReroute, in which case the loop is bounded
 // instead by how long a human keeps answering (an unanswered/aborted decision
 // still returns *ErrIterationCap). So a pushback loop that never converges is
@@ -256,9 +295,15 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 	// earlier `vars` states bound is gone with the walk that bound it, and the
 	// declared default is the value its later states were written against.
 	task.SeedVars(d.Vars)
-	max := teamgraph.EffectiveMaxIterations(d)
+	if task.Takes == nil {
+		task.Takes = map[TransitionKey]int{}
+	}
 
 	var trace []StepRecord
+	// The used-up states passed over since a handler last ran. A walk that
+	// comes back to one is going round a ring of on_exhausted routes in which
+	// nothing runs and so nothing is counted: it ends there instead.
+	passed := map[string]bool{}
 	for {
 		if err := ctx.Err(); err != nil {
 			return trace, err
@@ -283,7 +328,15 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 		// Count this entry before running, and refuse to run past the cap so a
 		// non-converging loop can't spend an extra handler run on overflow.
 		task.IterationCounts[st.ID]++
+		max := teamgraph.EffectiveMaxIterations(d, st)
 		if n := task.IterationCounts[st.ID]; n > max {
+			if st.OnExhausted != "" && !passed[st.ID] {
+				passed[st.ID] = true
+				trace = append(trace, StepRecord{State: st.ID, Handler: st.Handler.Kind, Agent: st.Handler.Agent,
+					Next: st.OnExhausted, Limit: LimitState})
+				task.State = st.OnExhausted
+				continue
+			}
 			capErr := &ErrIterationCap{State: st.ID, Count: n, Max: max}
 			if cfg.onCap == nil {
 				return trace, capErr
@@ -311,7 +364,9 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 		}
 
 		task.StateVisit++
-		_, task.leavesOnCancel = teamgraph.NextState(d, st.ID, teamgraph.OnCancelled)
+		clear(passed)
+		task.Rounds = Rounds{Limit: max, TakesLeft: takesLeft(d, st.ID, task.Takes)}
+		_, task.leavesOnCancel = teamgraph.TransitionOn(d, st.ID, teamgraph.OnCancelled)
 		out, err := r.RunHandler(ctx, st, task)
 		var cancelled *MemberCancelledError
 		if task.leavesOnCancel && ctx.Err() == nil && errors.As(err, &cancelled) {
@@ -328,9 +383,9 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 		if edge == "" {
 			edge = teamgraph.OnSuccess
 		}
-		next, ok := teamgraph.NextState(d, st.ID, edge)
+		via, ok := teamgraph.TransitionOn(d, st.ID, edge)
 		if !ok && out.Fallback != "" {
-			if next, ok = teamgraph.NextState(d, st.ID, out.Fallback); ok {
+			if via, ok = teamgraph.TransitionOn(d, st.ID, out.Fallback); ok {
 				edge = out.Fallback
 			}
 		}
@@ -340,6 +395,7 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 		if !ok {
 			return trace, fmt.Errorf("teamrun: state %q handler selected edge %q with no matching transition", st.ID, edge)
 		}
+		next, limit, limitErr := takeTransition(ctx, d, via, task, cfg.onCap)
 
 		if cfg.onDecision != nil && st.Handler.Kind == teamgraph.HandlerDecision {
 			cfg.onDecision(ctx, DecisionVisit{State: st.ID, Visit: task.StateVisit, Edge: edge, Next: next, Answer: out.Answer})
@@ -358,8 +414,84 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 			Next:    next,
 			Output:  out.Output,
 			Answer:  out.Answer,
+			Limit:   limit,
 		})
+		// After the step is on the trace: its handler ran, and its output is
+		// what a person or a caller wants when the loop did not converge.
+		if limitErr != nil {
+			return trace, limitErr
+		}
 		task.Input = out.Output
 		task.State = next
 	}
+}
+
+// takesLeft is the fewest takes left among the limited transitions out of a
+// state, which its members choose between; for a state with none, among those
+// into it, which brought the work back. "" when neither has one.
+func takesLeft(d teamgraph.Definition, state string, takes map[TransitionKey]int) string {
+	out, in := -1, -1
+	fewer := func(have, left int) int {
+		if have < 0 {
+			return left
+		}
+		return min(have, left)
+	}
+	for _, t := range d.Transitions {
+		// Nobody chooses a cancel, so it is no round a member has left.
+		if t.MaxTakes == 0 || t.On == teamgraph.OnCancelled {
+			continue
+		}
+		left := t.MaxTakes - takes[TransitionKey{From: t.From, On: t.On}]
+		if t.From == state {
+			out = fewer(out, left)
+		} else if t.To == state {
+			in = fewer(in, left)
+		}
+	}
+	switch {
+	case out >= 0:
+		return strconv.Itoa(out)
+	case in >= 0:
+		return strconv.Itoa(in)
+	}
+	return ""
+}
+
+// takeTransition counts one take of a selected transition and returns where the
+// walk goes: its destination, or, when its max_takes is used up, the route it
+// declares, else what onCap rules. limit is LimitTransition when the walk did
+// not go where the transition leads. An error ends the walk.
+func takeTransition(ctx context.Context, d teamgraph.Definition, t teamgraph.Transition, task *Task,
+	onCap func(context.Context, *ErrIterationCap) (CapDecision, error)) (next, limit string, err error) {
+	if t.MaxTakes == 0 {
+		return t.To, "", nil
+	}
+	key := TransitionKey{From: t.From, On: t.On}
+	if task.Takes[key] < t.MaxTakes {
+		task.Takes[key]++
+		return t.To, "", nil
+	}
+	if t.OnExhausted != "" {
+		return t.OnExhausted, LimitTransition, nil
+	}
+	capErr := &ErrIterationCap{State: t.From, Count: task.Takes[key] + 1, Max: t.MaxTakes, On: t.On, To: t.To}
+	if onCap == nil {
+		return "", LimitTransition, capErr
+	}
+	dec, err := onCap(ctx, capErr)
+	if err != nil {
+		return "", LimitTransition, err
+	}
+	switch dec.Action {
+	case CapContinue:
+		// Taken once more; the count stays at the limit, so the next one asks.
+		return t.To, "", nil
+	case CapReroute:
+		if err := refuseInputReentry(d, t.From, dec.Reroute); err != nil {
+			return "", LimitTransition, err
+		}
+		return dec.Reroute, LimitTransition, nil
+	}
+	return "", LimitTransition, capErr
 }

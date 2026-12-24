@@ -40,6 +40,8 @@ export function WalkPauseAnswer({
       <p>
         {pause.type === "iteration_cap"
           ? t.rich("agents.walk.pausedAtCap", { state, count: pause.count ?? 0, max: pause.max_iterations ?? 0 })
+          : pause.type === "transition_cap"
+          ? t.rich("agents.walk.pausedAtTakes", { state, to: <code>{pause.to}</code>, on: <code>{pause.transition}</code>, max: pause.max_takes ?? 0 })
           : t.rich("agents.walk.pausedBefore", { state, pending, size: pause.wave_size ?? 0 })}
       </p>
       {pause.prompts?.map((p) => (
@@ -53,7 +55,11 @@ export function WalkPauseAnswer({
       ))}
       <div className="team-walk-buttons">
         <button type="button" className="resume-btn" disabled={busy} onClick={() => void answer({ action: "continue" })}>
-          {pause.type === "iteration_cap" ? t("agents.walk.continueCap") : t("agents.walk.continue", { pending })}
+          {pause.type === "iteration_cap"
+            ? t("agents.walk.continueCap")
+            : pause.type === "transition_cap"
+            ? t("agents.walk.continueTakes")
+            : t("agents.walk.continue", { pending })}
         </button>
         {offers("release") && (
           <>

@@ -657,11 +657,13 @@ func (r *agentRunner) envFor(st teamgraph.State, task *Task) Env {
 		now = time.Now
 	}
 	return Env{
-		Vars:      task.Vars,
-		Now:       now(),
-		State:     st.ID,
-		Iteration: task.IterationCounts[st.ID],
-		WalkID:    task.WalkID,
+		Vars:           task.Vars,
+		Now:            now(),
+		State:          st.ID,
+		Iteration:      task.IterationCounts[st.ID],
+		IterationLimit: task.Rounds.Limit,
+		TakesLeft:      task.Rounds.TakesLeft,
+		WalkID:         task.WalkID,
 	}
 }
 

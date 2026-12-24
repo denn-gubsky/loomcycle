@@ -44,8 +44,10 @@ It has three modes:
   from it. The scope is `user` (default), `agent` or `tenant`; `tenant` needs
   the tenant grant in `memory_scopes` and `sql_scopes`. The write is an
   ordinary `update_chunk`: whatever refuses you that refuses the walk.
-- `interrupt_on_cap` — when a state hits its iteration cap, ask a person
-  whether to continue, reroute or abort, instead of stopping.
+- `interrupt_on_cap` — when a state hits its iteration cap, or a transition its
+  `max_takes`, and declares no `on_exhausted`, ask a person whether to continue,
+  reroute or abort, instead of stopping. `continue` gives a transition one more
+  take.
 - `breakpoints` — starter states to pause at before they dispatch; each pause
   asks a person to release or abort. Turning the breakpoint off while the walk
   waits at it releases the walk.
@@ -62,7 +64,10 @@ It has three modes:
 Wait mode: `{name, def_id, run_id, status: "completed", final_state,
 final_output, steps: [{state, agent, edge, next, output}]}` — `final_output`
 is the last state's output. A walk stopped by an iteration cap answers
-`status: "iteration_cap"` with `capped_state` and the steps so far.
+`status: "iteration_cap"` with `capped_state` and the steps so far; one stopped
+by a transition's `max_takes`, `status: "transition_cap"` with
+`capped_transition` as well. A step that a used-up limit sent on to its
+`on_exhausted` state has `limit`: `transition` or `state`.
 
 Poll mode: `{name, def_id, run_id, state: "running"}`. Read the answer above
 with `poll` once the walk has ended. A person holding the walk — a breakpoint

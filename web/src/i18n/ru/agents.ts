@@ -389,6 +389,8 @@ export const agents: Translations<typeof en> = {
   "agents.walk.pausedBefore": "Приостановлено перед запуском {state}: ожидают {pending} из {size} запусков.",
   "agents.walk.pausedAtCap": "Состояние {state} достигло предела повторов: входов {count}, предел {max}.",
   "agents.walk.continueCap": "Продолжить сверх предела",
+  "agents.walk.pausedAtTakes": "Переход {on} из {state} в {to} исчерпан: предел {max}.",
+  "agents.walk.continueTakes": "Пройти ещё один раз",
   "agents.walk.rerouteAria": "в какое состояние перейти",
   "agents.walk.reroute": "Перенаправить",
   "agents.walk.promptCut": "сокращено",

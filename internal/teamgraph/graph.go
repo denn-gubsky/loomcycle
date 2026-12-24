@@ -142,6 +142,13 @@ type TeamChannels struct {
 type State struct {
 	ID      string  `json:"state"`
 	Handler Handler `json:"handler"`
+	// MaxIterations is this state's own cycle cap, in place of the team's; 0 =
+	// the team's.
+	MaxIterations int `json:"max_iterations,omitempty"`
+	// OnExhausted names the state a walk goes to instead of entering this one
+	// more often than its cap allows. Empty = the walk ends there, or asks a
+	// person when its run says so (interrupt_on_cap).
+	OnExhausted string `json:"on_exhausted,omitempty"`
 }
 
 // Handler is the "who acts" for a state.
@@ -394,6 +401,12 @@ type Transition struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	On   string `json:"on"` // success | pushback:<reason> | conditional:<expr> | cancelled
+	// MaxTakes is how often one walk may take this transition; 0 = no limit of
+	// its own.
+	MaxTakes int `json:"max_takes,omitempty"`
+	// OnExhausted names the state a walk goes to instead when the transition is
+	// selected once more than MaxTakes. Empty = as State.OnExhausted.
+	OnExhausted string `json:"on_exhausted,omitempty"`
 }
 
 // Colors is the optional presentation scheme.
