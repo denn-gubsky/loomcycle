@@ -193,7 +193,7 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 		},
 		{
 			Name:        "get_run",
-			Description: "Return the current status of ONE run. Pass exactly one of `run_id` or `agent_id` \u2014 both, or neither, is refused. `run_id` names one specific run; `agent_id` (the handle spawn_run returned) resolves to that agent's LATEST run, so when several runs share an agent id \u2014 every walk of a team is filed under `team:<name>` \u2014 read by run_id. Reports status, usage, lineage (parent_context), for a running run what it is blocked on (awaited_state), and for a queued run (accepted, waiting for a run slot) its place (queue_position, 1 = next) and why it waits (queue_reason: user_cap or global_cap). Use it to poll a run you hold a handle for. Do NOT use it to browse or search runs you have no handle for \u2014 that is list_runs, which is filtered by user. It returns a status snapshot, not the conversation: for the transcript, read the run's own surfaces.",
+			Description: "Return the current status of ONE run. Pass exactly one of `run_id` or `agent_id` \u2014 both, or neither, is refused. `run_id` names one specific run; `agent_id` (the handle spawn_run returned) resolves to that agent's LATEST run, so when several runs share an agent id \u2014 every walk of a team is filed under `team:<name>` \u2014 read by run_id. Reports status, usage, lineage (parent_context), for a running run what it is blocked on (awaited_state), for one held for review the answer it waits for a verdict on (held_review: round, answer), and for a queued run (accepted, waiting for a run slot) its place (queue_position, 1 = next) and why it waits (queue_reason: user_cap or global_cap). Use it to poll a run you hold a handle for. Do NOT use it to browse or search runs you have no handle for \u2014 that is list_runs, which is filtered by user. It returns a status snapshot, not the conversation: for the transcript, read the run's own surfaces.",
 			InputSchema: rawJSON(`{
 				"type": "object",
 				"properties": {
@@ -259,7 +259,8 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 				"properties": {
 					"agent_id": {"type": "string", "description": "The handle spawn_run returned."},
 					"decision": {"type": "string", "enum": ["approve", "reject"]},
-					"feedback": {"type": "string", "description": "reject only: what to change. Omit to end the run rejected."}
+					"feedback": {"type": "string", "description": "reject only: what to change. Omit to end the run rejected."},
+					"round": {"type": "integer", "minimum": 1, "description": "The round of the answer you read (get_run's held_review.round). The verdict is refused if the run has been revised since. Omit to rule on whatever is held."}
 				}
 			}`),
 		},

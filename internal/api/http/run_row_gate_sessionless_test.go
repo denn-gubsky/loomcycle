@@ -49,7 +49,7 @@ func TestReviewRun_SessionlessRunRefusesAnIsolatedColleague(t *testing.T) {
 	}
 	s.store = sessionlessRunStore{Store: st}
 
-	if _, err := s.ReviewRun(isolatedMember("bob"), runID, "approve", "", "api"); !errors.Is(err, connector.ErrRunNotInFlight) {
+	if _, err := s.ReviewRun(isolatedMember("bob"), runID, "approve", "", 0, "api"); !errors.Is(err, connector.ErrRunNotInFlight) {
 		t.Errorf("isolated colleague's verdict: err = %v, want the opaque not-in-flight", err)
 	}
 	select {
@@ -57,7 +57,7 @@ func TestReviewRun_SessionlessRunRefusesAnIsolatedColleague(t *testing.T) {
 		t.Fatalf("a colleague's verdict reached the run: %+v", m)
 	default:
 	}
-	if _, err := s.ReviewRun(isolatedMember("alice"), runID, "approve", "", "api"); err != nil {
+	if _, err := s.ReviewRun(isolatedMember("alice"), runID, "approve", "", 0, "api"); err != nil {
 		t.Fatalf("owner's verdict: %v", err)
 	}
 	if m := <-q; m.Kind != steer.KindApprove {

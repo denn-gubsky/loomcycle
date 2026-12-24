@@ -7961,6 +7961,10 @@ type agentResponse struct {
 	//                  the background child run ids (state=children)
 	AwaitedState string `json:"awaited_state,omitempty"`
 	AwaitedOn    string `json:"awaited_on,omitempty"`
+	// HeldReview is the answer a run held for review (awaited_state "review")
+	// waits for a verdict on. Single-run read only, like Result, which a held
+	// run does not have yet: its answer is not accepted.
+	HeldReview *connector.HeldReview `json:"held_review,omitempty"`
 	// QueuePosition / QueueReason: where a QUEUED run stands now (RFC EI
 	// P3) — 1 is the next to start — and why it waits: "user_cap" (its user
 	// has its cap of runs active; the position then counts only that user's
@@ -8196,6 +8200,7 @@ func (s *Server) singleRunResponse(ctx context.Context, run store.Run, live bool
 		fillAwaitedStateForRunning(ctx, s.store, single)
 		resp = single[0]
 	}
+	resp.HeldReview = s.HeldReview(ctx, run)
 	resp.Result = run.Result
 	resp.Spec = connector.ServedRunSpec(run.RunConfig)
 	if run.Status == store.RunConfigured {

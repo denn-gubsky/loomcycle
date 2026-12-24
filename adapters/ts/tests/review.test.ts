@@ -30,6 +30,15 @@ describe("reviewRun", () => {
     expect(sentBody(fetchMock.mock.calls[0]!)).toEqual({ decision: "approve" });
   });
 
+  it("names the round of the answer ruled on", async () => {
+    const { client, fetchMock } = makeClient([
+      errorResponse(409, JSON.stringify({ code: "round_mismatch", error: "revised since", round: 2 })),
+    ]);
+    const err = await client.reviewRun("r_1", "approve", { round: 1 }).catch((e: unknown) => e);
+    expect(sentBody(fetchMock.mock.calls[0]!)).toEqual({ decision: "approve", round: 1 });
+    expect((err as LoomcycleError).status).toBe(409);
+  });
+
   it("surfaces a run that is not held as a 409", async () => {
     const { client } = makeClient([
       errorResponse(409, JSON.stringify({ code: "not_held", error: "the run is not held for review" })),

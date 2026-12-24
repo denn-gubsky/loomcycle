@@ -163,3 +163,25 @@ async def test_run_and_continue_carry_the_runs_hook_additions():
     child = client_mod._run_request_from_dict({"agent": "a", "segments": [], "hooks": hooks})
     assert _json.loads(child.hooks_json) == {"hooks": hooks}
     assert client_mod._run_request_from_dict({"agent": "a", "segments": []}).hooks_json == b""
+
+
+@pytest.mark.asyncio
+async def test_review_run_names_the_round_ruled_on():
+    client = _make_client()
+    fake, captured = _capturing(pb.ReviewRunResponse(run_id="r1", decision="approve", delivered=True))
+    client._stub.ReviewRun = fake  # type: ignore[attr-defined]
+
+    await client.review_run("r1", "approve", round=2)
+    assert captured["req"].round == 2
+
+
+@pytest.mark.asyncio
+async def test_get_run_reads_the_answer_a_held_run_waits_on():
+    client = _make_client()
+    held = pb.Agent(run_id="r1", held_review=pb.HeldReview(round=2, answer="the draft"))
+    client._stub.GetRun, _ = _capturing(held)  # type: ignore[attr-defined]
+    run = await client.get_run("r1")
+    assert run["held_review"] == {"round": 2, "held_by": "", "expires_at": "", "answer": "the draft"}
+
+    client._stub.GetRun, _ = _capturing(pb.Agent(run_id="r1"))  # type: ignore[attr-defined]
+    assert (await client.get_run("r1"))["held_review"] is None

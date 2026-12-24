@@ -202,15 +202,22 @@ var HoldEndingEvents = []string{
 // HeldBy reports whether the run is held for review and, if an agent_stop
 // hook took the hold, which one.
 func HeldBy(ctx context.Context, st EventReader, runID string) (bool, string) {
+	hold, held := HoldOf(ctx, st, runID)
+	return held, hold.HeldBy
+}
+
+// HoldOf is the hold for review the run is in, as it was announced; false when
+// the run is not held.
+func HoldOf(ctx context.Context, st EventReader, runID string) (providers.AwaitingReviewEventInfo, bool) {
 	last, err := st.GetLastEventOfTypes(ctx, runID, HoldEndingEvents)
 	if err != nil || last.Type != string(providers.EventAwaitingReview) {
-		return false, ""
+		return providers.AwaitingReviewEventInfo{}, false
 	}
 	var p providers.Event
 	if json.Unmarshal(last.Payload, &p) == nil && p.AwaitingReview != nil {
-		return true, p.AwaitingReview.HeldBy
+		return *p.AwaitingReview, true
 	}
-	return true, ""
+	return providers.AwaitingReviewEventInfo{Round: 1}, true
 }
 
 // ForRun returns what a RUNNING run is blocked on — the caller skips runs in
