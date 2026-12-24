@@ -182,6 +182,13 @@ the pause ends, however it ends. `GET /v1/runs/{run_id}` reports the same
 `awaited_state` while the walk is paused, and the walk's transcript records the
 pause as an `Interruption` `ask` call and its result.
 
+A breakpoint pause ends when somebody answers it, or when the pause is turned
+off: a `PUT /v1/runs/{run_id}/breakpoints` whose set no longer holds the state's
+`before_dispatch` lets the walk go on as if it had been answered `continue`, and
+closes the question. The walk's result then reports `break_decision:
+"disarmed"`. So `{"breakpoints": []}` clears every stop, the one the walk is
+parked at included.
+
 The same filter is on the `stream_user_run_states` MCP tool (`walk_id`). The
 `stream_open` event echoes `filter_walk_id`, so a mistyped id shows up as a
 wrong echo rather than as a workflow that quietly produced nothing.

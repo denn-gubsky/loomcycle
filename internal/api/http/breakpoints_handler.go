@@ -70,8 +70,9 @@ func (s *Server) handleGetRunBreakpoints(w http.ResponseWriter, r *http.Request)
 // of a wave that has not started, and — for "<state>:review" — each member run
 // as it finishes its answer, so arming mid-wave holds the members still out.
 // Disarming "<state>:review" releases that state's held members at once, as
-// approved. It cannot un-publish a result the next stage has already seen, and
-// does not pretend to.
+// approved, and disarming "<state>:before_dispatch" releases a walk parked at
+// that pause, as if it had been answered `continue`. It cannot un-publish a
+// result the next stage has already seen, and does not pretend to.
 //
 // A review_ttl_seconds sent with the set applies from each member's NEXT hold.
 // A hold already in progress keeps its deadline: it announced its expires_at
@@ -259,8 +260,14 @@ func (l liveBreakpoints) Armed(state string, phase teamrun.BreakpointPhase) bool
 	return l.set.Armed(state, string(phase))
 }
 
+// Changed lets a walk parked at a pause notice that a PUT disarmed it.
+func (l liveBreakpoints) Changed() <-chan struct{} { return l.set.Changed() }
+
 // ReviewTTL hands the walk's members the deadline the set holds now, so a PUT
 // that changes it applies from each member's next hold.
 func (l liveBreakpoints) ReviewTTL() time.Duration { return l.set.ReviewTTL() }
 
-var _ teamrun.ReviewDeadlineSource = liveBreakpoints{}
+var (
+	_ teamrun.ReviewDeadlineSource     = liveBreakpoints{}
+	_ teamrun.ChangingBreakpointSource = liveBreakpoints{}
+)
