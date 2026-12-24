@@ -529,6 +529,7 @@ function applyOverridesToWire(body: Record<string, unknown>, opts: RunOverrideOp
   if (opts.memoryIndexMaxBytes !== undefined) body.memory_index_max_bytes = opts.memoryIndexMaxBytes;
   if (opts.injectToolGuide !== undefined) body.inject_tool_guide = opts.injectToolGuide;
   if (opts.interactive !== undefined) body.interactive = opts.interactive;
+  if (opts.interactiveTtlSeconds !== undefined) body.interactive_ttl_seconds = opts.interactiveTtlSeconds;
   if (opts.wakeOnChildEnd !== undefined) body.wake_on_child_end = opts.wakeOnChildEnd;
   if (opts.interruption !== undefined) body.interruption = opts.interruption;
   if (opts.review !== undefined) body.review = opts.review;
@@ -892,10 +893,13 @@ export class LoomcycleClient {
    *
    *  The overrides select WITHIN what the agent's definition already allows and
    *  cannot widen it; an override the definition forbids is REFUSED here rather
-   *  than silently dropped, so a rejected retune is visible at the call. A
-   *  member of a team walk refuses `interactive`, `wakeOnChildEnd` and `review`
-   *  set to true (400): it cannot be parked for input, and its walk decides
-   *  what is held — arm `"<state>:review"` with `setRunBreakpoints`.
+   *  than silently dropped, so a rejected retune is visible at the call.
+   *
+   *  A member of a team walk parks with `interactive: true` and its walk
+   *  waits; `interactive: false` releases it, and the walk goes on with its
+   *  last answer. It refuses `wakeOnChildEnd` and `review` set to true (400):
+   *  its walk decides what is held — arm `"<state>:review"` with
+   *  `setRunBreakpoints`.
    *
    *  Raises {@link NotFoundError} (404, no in-flight run — which is also what a
    *  run belonging to another tenant returns, deliberately), and 422 when no

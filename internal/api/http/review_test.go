@@ -36,6 +36,7 @@ type numberedProvider struct {
 	mu        sync.Mutex
 	lastUsers []string
 	answer    string
+	gate      chan struct{} // when set, each answer waits for one receive
 }
 
 func (p *numberedProvider) ID() string                  { return "stub" }
@@ -46,7 +47,7 @@ func (p *numberedProvider) ListModels(context.Context) ([]string, error) {
 func (p *numberedProvider) Capabilities() providers.Capabilities {
 	return providers.Capabilities{Streaming: true}
 }
-func (p *numberedProvider) Call(_ context.Context, req providers.Request) (<-chan providers.Event, error) {
+func (p *numberedProvider) Call(ctx context.Context, req providers.Request) (<-chan providers.Event, error) {
 	last := ""
 	if n := len(req.Messages); n > 0 && req.Messages[n-1].Role == "user" {
 		for _, c := range req.Messages[n-1].Content {
@@ -61,11 +62,32 @@ func (p *numberedProvider) Call(_ context.Context, req providers.Request) (<-cha
 	if text == "" {
 		text = fmt.Sprintf("answer %d", n)
 	}
+	if p.gate != nil {
+		return p.gated(ctx, text), nil
+	}
 	ch := make(chan providers.Event, 2)
 	ch <- providers.Event{Type: providers.EventText, Text: text}
 	ch <- providers.Event{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}}
 	close(ch)
 	return ch, nil
+}
+
+// gated streams a first word, then waits for the test to let the answer finish
+// or for the call to be cancelled.
+func (p *numberedProvider) gated(ctx context.Context, text string) <-chan providers.Event {
+	ch := make(chan providers.Event, 3)
+	ch <- providers.Event{Type: providers.EventText, Text: "cut "}
+	go func() {
+		defer close(ch)
+		select {
+		case <-p.gate:
+			ch <- providers.Event{Type: providers.EventText, Text: text}
+			ch <- providers.Event{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}}
+		case <-ctx.Done():
+			ch <- providers.Event{Type: providers.EventError, Error: ctx.Err().Error()}
+		}
+	}()
+	return ch
 }
 
 func (p *numberedProvider) seen() []string {

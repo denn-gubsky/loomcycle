@@ -1950,6 +1950,8 @@ message RunInputRequest {
   // suggestion at the next park. Mirror POST /v1/runs/{run_id}/input.
   bool suggestion_used = 24;
   bool skip_suggestion = 25;
+  // As on RetuneRunRequest.
+  optional int32 interactive_ttl_seconds = 26;
 }
 
 // RetuneRunRequest changes a run's settings and delivers no turn. The override
@@ -1988,6 +1990,11 @@ message RetuneRunRequest {
   // Arm (true) or disarm (false) the wake of the parked interactive run when
   // a notify child ends (RFC IA); applies from the run's next park.
   optional bool wake_on_child_end = 20;
+  // End a team walk member's park that gets no message within this many
+  // seconds: the member finishes on its last answer and the walk goes on.
+  // From the member's next park; 0 removes it. InvalidArgument on any other
+  // run.
+  optional int32 interactive_ttl_seconds = 21;
 }
 
 message RetuneRunResponse {
@@ -2435,6 +2442,7 @@ message OverrideInfo {
 // providers.AwaitingInputEventInfo.
 message AwaitingInput {
   int32 since_turn = 1;  // the iteration the run parked after
+  string expires_at = 2; // RFC 3339 UTC; when a walk member's park ends by itself. Empty = no deadline
 }
 
 // PromptSuggestion is the type=prompt_suggestion payload (RFC IS). Mirrors

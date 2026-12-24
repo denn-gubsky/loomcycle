@@ -56,6 +56,16 @@ const (
 // compaction.
 func (m Message) IsVerdict() bool { return m.Kind == KindApprove || m.Kind == KindReject }
 
+// KindRelease ends an interactive park whose run was just retuned to stop
+// parking, so it finishes now rather than at its next message. Only a park
+// acts on it, and only once the run no longer parks; every other consumer of
+// the queue drops it. It is never the operator's turn.
+const KindRelease = "release"
+
+// IsControl reports whether m only steers a hold or a park — a verdict or a
+// release — and carries no input for the run.
+func (m Message) IsControl() bool { return m.IsVerdict() || m.Kind == KindRelease }
+
 // KindChannel is a delivery from a channel the run listens to (RFC HL §1):
 // messages other parties published, put into the run by the runtime. It is
 // never the operator's turn. The loop appends it as a fenced turn of its own
@@ -233,7 +243,7 @@ func (e Entry) offer(m Message) (bool, error) {
 	case e.ch <- m:
 		// After the send, so a waiter that misses the wake sees the message
 		// in the queue (Signal.InputWatch reads both under the lock).
-		if e.input != nil && !m.IsVerdict() {
+		if e.input != nil && !m.IsControl() {
 			e.input.wake()
 		}
 		return true, nil

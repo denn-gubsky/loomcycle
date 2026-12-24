@@ -869,6 +869,9 @@ func (r *statefulLoop) endTurn(ctx context.Context, iter int, es *emitStateOut) 
 				return loopExit{ctl: loopNext}
 			}
 		}
+		if err := r.opts.abandonedAnswer(); err != nil {
+			return exitReturn(RunResult{StopReason: "cancelled", FinalText: final, Iterations: iter + 1, Usage: r.total, State: r.sigma}, err)
+		}
 		stop := r.opts.endTurnOrIdle()
 		r.finish(stop)
 		return exitReturn(RunResult{StopReason: stop, FinalText: final, Iterations: iter + 1, Usage: r.total, State: r.sigma, ProposedSchema: r.lastProposed}, nil)
