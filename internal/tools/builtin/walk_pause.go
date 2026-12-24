@@ -37,6 +37,9 @@ func breakpointPause(team string, bp teamrun.Breakpoint) *store.WalkPause {
 		WaveID: bp.Wave, WaveSize: bp.WaveSize, Pending: bp.Pending,
 		Answers: []string{store.WalkAnswerContinue, store.WalkAnswerRelease, store.WalkAnswerAbort},
 	}
+	if bp.Whole {
+		p.Answers = []string{store.WalkAnswerContinue, store.WalkAnswerAbort}
+	}
 	left := maxWalkPausePrompts
 	for _, pv := range bp.Prompts {
 		msg := cutText(pv.Message, min(maxWalkPausePrompt, left))

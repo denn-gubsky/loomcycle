@@ -295,8 +295,8 @@ func TestHandleBreakpoints_AnIsolatedMemberCannotReachAColleaguesWalk(t *testing
 }
 
 // targetsTeam is a starter "wave" feeding an agent "draft", judged by a
-// consolidator "judge": one state a wave breakpoint can arm, one only review
-// can, and one neither can.
+// consolidator "judge": two states a pause or a review can arm, and one neither
+// can.
 const targetsTeam = `{"entry":"wave","states":[` +
 	`{"state":"wave","handler":{"kind":"starter","source":{"channel":"c1"},"fanout":{"agent":"agent-x","per":"message"},"sink":{"channel":"c2"}}},` +
 	`{"state":"draft","handler":{"kind":"agent","agent":"agent-x"}},` +
@@ -345,23 +345,27 @@ func TestHandleBreakpoints_PutRefusesAnUnknownStateAndKeepsTheArming(t *testing.
 	}
 }
 
-// TestHandleBreakpoints_PutRefusesAWaveBreakpointOnAnAgentState: an agent state
-// dispatches no wave, so a pause armed on it would never be reached.
-func TestHandleBreakpoints_PutRefusesAWaveBreakpointOnAnAgentState(t *testing.T) {
+// TestHandleBreakpoints_PutPausesAnAgentStateAndNoConsolidator: a pause can be
+// armed on an agent state while the walk runs; one on a state that starts no
+// member would never be reached.
+func TestHandleBreakpoints_PutPausesAnAgentStateAndNoConsolidator(t *testing.T) {
 	srv, cleanup := channelFanFixture(t)
 	defer cleanup()
 	runID := seedRun(t, srv)
 	set, release := openWalkOnTargetsTeam(t, srv, runID, nil)
 	defer release()
 
-	for _, spec := range []string{"draft", "draft:before_dispatch"} {
+	for spec, want := range map[string]string{"judge": "is a consolidator", "done:before_dispatch": "dispatches no member"} {
 		rec := doJSON(t, srv, "PUT", "/v1/runs/"+runID+"/breakpoints", `{"breakpoints":["`+spec+`"]}`)
-		if rec.Code != 400 || !strings.Contains(rec.Body.String(), "only a starter") {
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("%s: status = %d, want 400 naming the kind; body=%s", spec, rec.Code, rec.Body.String())
 		}
 	}
 	if len(set.List()) != 0 {
 		t.Errorf("a refused PUT armed %v", set.List())
+	}
+	if rec := doJSON(t, srv, "PUT", "/v1/runs/"+runID+"/breakpoints", `{"breakpoints":["draft"]}`); rec.Code != 200 || !set.Armed("draft", breakpoints.BeforeDispatch) {
+		t.Errorf("draft: status = %d, armed %v; want the pause armed", rec.Code, set.List())
 	}
 }
 

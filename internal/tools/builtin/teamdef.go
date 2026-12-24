@@ -410,7 +410,7 @@ const teamDefInputSchema = `{
     "run_ids":          {"type": "array", "items": {"type": "string"}, "description": "poll (optional): walks you ran with mode poll, by the run_id each returned. Omit to get every such walk whose answer you have not read yet. cancel (required): the walks to end."},
     "wait":             {"type": "string", "enum": ["none","any","all"], "description": "poll (optional). none (default): answer at once. any: wait until one of the named walks that is still running ends. all: wait until all of them have. Bounded by wait_ms."},
     "wait_ms":          {"type": "integer", "description": "poll with wait any or all (optional): the longest to wait, in ms; capped by the runtime (60000 unless the operator set another). Absent = the cap."},
-    "breakpoints":      {"type": "array", "items": {"type": "string"}, "description": "run (optional): debug mode. Each entry is a starter state id — \"wave\" (or \"wave:before_dispatch\") pauses the state before it dispatches: the wave is composed and nothing has run. Each pause asks a human (Interruption) to reply 'continue' (release all), 'release:<n>' (release n and pause again), or 'abort'. An unanswered/declined ask aborts. A run-time argument, never part of the definition: debugging a team must not change what the team IS. \"<state>:review\" arms review instead (see review), and may be set here or live."},
+    "breakpoints":      {"type": "array", "items": {"type": "string"}, "description": "run (optional): debug mode. Each entry is a starter, agent or parallel state id — \"wave\" (or \"wave:before_dispatch\") pauses the state before it dispatches: its prompts are composed and nothing has run. Each pause asks a human (Interruption) to reply 'continue' (start all), 'release:<n>' (a starter only: release n and pause again), or 'abort'. An unanswered/declined ask aborts. A run-time argument, never part of the definition: debugging a team must not change what the team IS. \"<state>:review\" arms review instead (see review), and may be set here or live."},
     "review":           {"type": "array", "items": {"type": "string"}, "description": "run (optional): starter, agent or parallel state ids whose member runs are held for an operator's verdict when they finish (a consolidator is not: it judges the work, it is not the work). A person approves each one, rejects it with feedback it revises from, or rejects it. A rejected starter member reaches the sink as status \"rejected\" and does not count toward the wave's wait; a rejected agent or parallel member counts as failed. Can also be armed while the walk runs, as the breakpoint \"<state>:review\". A run-time argument, never part of the definition."},
     "review_ttl_seconds": {"type": "integer", "minimum": 0, "description": "run (optional): with review, end a member hold nobody rules on within this many seconds as rejected. Omit for no deadline."}
   },
@@ -2407,6 +2407,14 @@ const maxBreakPreview = 600
 // the run list afterwards.
 func formatBreakpoint(team string, bp teamrun.Breakpoint) string {
 	var b strings.Builder
+	if bp.Whole {
+		fmt.Fprintf(&b, "Team %q: state %q paused BEFORE starting its %d agent run(s).\n", team, bp.State, bp.WaveSize)
+		for _, p := range bp.Prompts {
+			fmt.Fprintf(&b, "[%d] %s ← %s\n", p.Index, p.Agent, truncPreview(p.Message))
+		}
+		b.WriteString("Reply `continue` to start, or `abort` to stop the walk.")
+		return b.String()
+	}
 	fmt.Fprintf(&b, "Team %q: state %q paused BEFORE dispatching wave %s (%d runs in the wave, %d pending).\n",
 		team, bp.State, bp.Wave, bp.WaveSize, bp.Pending)
 	for _, p := range bp.Prompts {

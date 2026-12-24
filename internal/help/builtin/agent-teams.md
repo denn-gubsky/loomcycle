@@ -213,8 +213,9 @@ Without a Starter you also give up:
 - **redelivery** — with `ack: "after_results"` (the default) a failed wave
   leaves its input on the channel for the next walk; an agent's own
   `subscribe` commits the previous batch when it reads the next;
-- **the `before_dispatch` breakpoint**, which only a Starter has (a
-  `<state>:review` hold works on `agent` and `parallel` states too).
+- **a pause that releases part of the work** — a `before_dispatch` breakpoint
+  on a Starter can be answered `release:<n>`; on an `agent` or `parallel` state
+  it is all or nothing.
 
 ## A team's own agents
 

@@ -67,7 +67,7 @@ func (s *Server) handleGetRunBreakpoints(w http.ResponseWriter, r *http.Request)
 // the armed set of the team walk running under this run.
 //
 // It takes effect at the NEXT point the walk consults it: the before_dispatch
-// of a wave that has not started, and — for "<state>:review" — each member run
+// of a state that has not started its members, and — for "<state>:review" — each member run
 // as it finishes its answer, so arming mid-wave holds the members still out.
 // Disarming "<state>:review" releases that state's held members at once, as
 // approved, and disarming "<state>:before_dispatch" releases a walk parked at

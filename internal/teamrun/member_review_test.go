@@ -162,7 +162,7 @@ func TestParallelReview_NoShortCircuitWhileArmed(t *testing.T) {
 }
 
 // Review is armable on the states whose members' work the walk hands on; a
-// consolidator is refused with the reason, and a pause stays starter-only.
+// consolidator is refused with the reason. A pause reaches the same states.
 func TestCheckBreakpointTargets_ReviewReachesAgentAndParallelStates(t *testing.T) {
 	def := teamgraph.Definition{States: []teamgraph.State{
 		{ID: "wave", Handler: teamgraph.Handler{Kind: teamgraph.HandlerStarter}},
@@ -177,8 +177,10 @@ func TestCheckBreakpointTargets_ReviewReachesAgentAndParallelStates(t *testing.T
 		"fan:review":           "",
 		"judge:review":         "is a consolidator",
 		"done:review":          "runs no member to hold for review",
-		"draft":                "only a starter",
-		"fan:before_dispatch":  "only a starter",
+		"draft":                "",
+		"fan:before_dispatch":  "",
+		"judge":                "is a consolidator",
+		"done":                 "dispatches no member",
 		"nope:review":          `has no state "nope"`,
 		"wave:before_dispatch": "",
 	} {

@@ -11,7 +11,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 )
 
-// Debug breakpoints on a Starter (RFC CY, Decision 4 amended).
+// Debug breakpoints on a Starter (RFC CY, Decision 4 amended), and the pause
+// before an agent or a parallel state, which is the same question asked once for
+// the whole state (pauseBeforeState).
 //
 // WHY THE BREAKPOINT IS HERE AND NOT ON THE CHANNEL. A breakpoint decides when
 // work starts, and a node kind is the thing that runs — so it belongs on the
@@ -75,6 +77,10 @@ type Breakpoint struct {
 	WaveSize int
 	// Pending is how many of the wave are still waiting to dispatch.
 	Pending int
+	// Whole is set at an agent or a parallel state: its members are one unit of
+	// work, dispatched together or not at all, so there is no wave and
+	// BreakRelease is no answer.
+	Whole bool
 	// Prompts are the pending runs, in wave order.
 	Prompts []PromptPreview
 }
@@ -274,14 +280,13 @@ func ValidateBreakpoints(bps []string) error {
 // CheckBreakpointTargets reports the first spec whose state is not in def, or is
 // not a kind that phase can arm. specs must already parse (ValidateBreakpoints).
 //
-// A breakpoint on a state that does not exist — or on one that never dispatches
-// a wave — would arm nothing, and the operator would sit watching a walk that
+// A breakpoint on a state that does not exist — or on one that dispatches
+// nothing — would arm nothing, and the operator would sit watching a walk that
 // runs to completion without ever pausing. It is shared by the run boundary and
 // the live re-arm, so a typo is refused the same way whichever door it came in.
 //
-// Review reaches further than a pause: any state whose members' work the walk
-// hands on can hold them — a starter, an agent, a parallel fan-out. Not a
-// consolidator: its answer is the walk's own verdict on that work, the thing a
+// A pause and a review reach the same states: those whose members do work the
+// walk hands on — a starter, an agent, a parallel fan-out. Not a consolidator: its answer is the walk's own verdict on that work, the thing a
 // review of the work would be second-guessing.
 func CheckBreakpointTargets(def teamgraph.Definition, team string, specs []string) error {
 	for _, bp := range specs {
@@ -301,10 +306,15 @@ func CheckBreakpointTargets(def teamgraph.Definition, team string, specs []strin
 			return fmt.Errorf("breakpoint %q: state %q is a %q, which runs no member to hold for review",
 				bp, id, st.Handler.Kind)
 		}
-		if st.Handler.Kind != teamgraph.HandlerStarter {
-			return fmt.Errorf("breakpoint %q: state %q is a %q, and only a starter dispatches a wave to pause on",
-				bp, id, st.Handler.Kind)
+		switch st.Handler.Kind {
+		case teamgraph.HandlerStarter, teamgraph.HandlerAgent, teamgraph.HandlerParallel:
+			continue
+		case teamgraph.HandlerConsolidator:
+			return fmt.Errorf("breakpoint %q: state %q is a consolidator, which judges the work before it and starts none — "+
+				"pause a state that does the work instead", bp, id)
 		}
+		return fmt.Errorf("breakpoint %q: state %q is a %q, which dispatches no member to pause before",
+			bp, id, st.Handler.Kind)
 	}
 	return nil
 }
@@ -345,6 +355,46 @@ func (r *agentRunner) pauseAt(ctx context.Context, st teamgraph.State, bp Breakp
 		}
 	})
 	return r.onBreak(askCtx, bp)
+}
+
+// pauseBeforeState stops the walk before an agent or a parallel state starts
+// its members, when its before_dispatch is armed. It is called before the
+// state's timeout_ms starts, so the time a person takes is not the state's.
+func (r *agentRunner) pauseBeforeState(ctx context.Context, st teamgraph.State, task *Task) error {
+	agents := st.Handler.Agents
+	switch st.Handler.Kind {
+	case teamgraph.HandlerAgent:
+		agents = []string{st.Handler.Agent}
+	case teamgraph.HandlerParallel:
+	default:
+		return nil
+	}
+	if !r.armed(st, BeforeDispatch) {
+		return nil
+	}
+	env := r.envFor(st, task)
+	p := r.nodePrompt(st.Handler, task.Input, env)
+	// What the members will be asked. Expanded before the hand-off is put in, as
+	// their prompt is, so nothing in the hand-off is expanded.
+	msg, _ := Expand(p.Input, env)
+	msg = strings.ReplaceAll(msg, ThreadedOutputSlot, task.Input)
+	bp := Breakpoint{State: st.ID, StateVisit: task.StateVisit, Phase: BeforeDispatch, Whole: true,
+		WaveSize: len(agents), Pending: len(agents)}
+	for i, a := range agents {
+		bp.Prompts = append(bp.Prompts, PromptPreview{Index: i, Agent: a, System: p.System, Input: p.Input, Message: msg})
+	}
+	dec, err := r.pauseAt(ctx, st, bp)
+	switch {
+	case err != nil:
+		return err
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case dec.Action == BreakContinue:
+		return nil
+	case dec.Action == BreakRelease:
+		return fmt.Errorf("state %q: aborted at the breakpoint: its members start together, so it cannot release some of them", st.ID)
+	}
+	return fmt.Errorf("aborted at the breakpoint")
 }
 
 // reviewArmed reports whether st's member runs are held for review. Asked live,

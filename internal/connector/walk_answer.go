@@ -20,16 +20,23 @@ type InterruptAction struct {
 // typed action spelled the way the walk reads it.
 //
 // A typed answer that is incomplete or not offered is refused, and the walk
-// stays paused. A text one keeps its rule, that anything unrecognised aborts.
+// stays paused. A text one keeps its rule, that anything unrecognised aborts,
+// except a release where the pause offers none.
 // A refusal wraps ErrInterruptInvalidAnswer, as CheckInterruptAnswer's does.
 func AnswerForInterrupt(row store.InterruptRow, answer string, act InterruptAction) (string, error) {
-	if act == (InterruptAction{}) {
-		return answer, nil
-	}
 	refuse := func(format string, a ...any) (string, error) {
 		return "", WithMessage(ErrInterruptInvalidAnswer, fmt.Sprintf(format, a...))
 	}
 	p := row.WalkPause
+	if act == (InterruptAction{}) {
+		// Not left to the rule that anything unrecognised aborts: a person who
+		// asked for part of the work did not ask for the walk to end.
+		if p != nil && p.Type == store.WalkPauseBreakpoint && !slices.Contains(p.Answers, store.WalkAnswerRelease) &&
+			strings.HasPrefix(strings.ToLower(strings.TrimSpace(answer)), "release") {
+			return refuse("this state's runs start together, so release is not an answer; reply one of: %s", strings.Join(p.Answers, ", "))
+		}
+		return answer, nil
+	}
 	switch {
 	case answer != "":
 		return refuse("send answer or action, not both")

@@ -397,6 +397,9 @@ func WithRunnerLogger(l *slog.Logger) RunnerOption {
 }
 
 func (r *agentRunner) RunHandler(ctx context.Context, st teamgraph.State, task *Task) (Outcome, error) {
+	if err := r.pauseBeforeState(ctx, st, task); err != nil {
+		return Outcome{}, err
+	}
 	if !boundsWholeHandler(st.Handler) {
 		return r.runHandler(ctx, st, task)
 	}

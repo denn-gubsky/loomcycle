@@ -12,6 +12,8 @@ func TestAnswerForInterrupt_SpellsAnOfferedActionAndRefusesTheRest(t *testing.T)
 		Answers: []string{"continue", "release", "abort"}}}
 	capped := store.InterruptRow{WalkPause: &store.WalkPause{Type: store.WalkPauseIterationCap, RerouteTo: []string{"draft"},
 		Answers: []string{"continue", "reroute", "abort"}}}
+	whole := store.InterruptRow{WalkPause: &store.WalkPause{Type: store.WalkPauseBreakpoint, Pending: 3,
+		Answers: []string{"continue", "abort"}}}
 	plain := store.InterruptRow{}
 
 	for name, tc := range map[string]struct {
@@ -26,18 +28,21 @@ func TestAnswerForInterrupt_SpellsAnOfferedActionAndRefusesTheRest(t *testing.T)
 		"release":                    {brk, "", InterruptAction{Action: "release", Count: 3}, "release:3"},
 		"reroute":                    {capped, "", InterruptAction{Action: "reroute", State: "draft"}, "reroute:draft"},
 
-		"release without a count":    {brk, "", InterruptAction{Action: "release"}, ""},
-		"release of too many":        {brk, "", InterruptAction{Action: "release", Count: 4}, ""},
-		"release of a negative":      {brk, "", InterruptAction{Action: "release", Count: -1}, ""},
-		"reroute to an unknown":      {capped, "", InterruptAction{Action: "reroute", State: "nope"}, ""},
-		"reroute without a state":    {capped, "", InterruptAction{Action: "reroute"}, ""},
-		"an action not offered":      {brk, "", InterruptAction{Action: "reroute", State: "draft"}, ""},
-		"an unknown action":          {brk, "", InterruptAction{Action: "contineu"}, ""},
-		"action and answer":          {brk, "continue", InterruptAction{Action: "continue"}, ""},
-		"a count without its action": {brk, "", InterruptAction{Count: 1}, ""},
-		"a count on continue":        {brk, "", InterruptAction{Action: "continue", Count: 1}, ""},
-		"a state on abort":           {capped, "", InterruptAction{Action: "abort", State: "draft"}, ""},
-		"an ordinary question":       {plain, "", InterruptAction{Action: "continue"}, ""},
+		"release without a count":              {brk, "", InterruptAction{Action: "release"}, ""},
+		"release of too many":                  {brk, "", InterruptAction{Action: "release", Count: 4}, ""},
+		"release of a negative":                {brk, "", InterruptAction{Action: "release", Count: -1}, ""},
+		"reroute to an unknown":                {capped, "", InterruptAction{Action: "reroute", State: "nope"}, ""},
+		"reroute without a state":              {capped, "", InterruptAction{Action: "reroute"}, ""},
+		"an action not offered":                {brk, "", InterruptAction{Action: "reroute", State: "draft"}, ""},
+		"an unknown action":                    {brk, "", InterruptAction{Action: "contineu"}, ""},
+		"action and answer":                    {brk, "continue", InterruptAction{Action: "continue"}, ""},
+		"a count without its action":           {brk, "", InterruptAction{Count: 1}, ""},
+		"a count on continue":                  {brk, "", InterruptAction{Action: "continue", Count: 1}, ""},
+		"a state on abort":                     {capped, "", InterruptAction{Action: "abort", State: "draft"}, ""},
+		"release in words where there is none": {whole, " Release:1", InterruptAction{}, ""},
+		"release where there is none":          {whole, "", InterruptAction{Action: "release", Count: 1}, ""},
+		"other words where there is none":      {whole, "stop", InterruptAction{}, "stop"},
+		"an ordinary question":                 {plain, "", InterruptAction{Action: "continue"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := AnswerForInterrupt(tc.row, tc.answer, tc.act)
