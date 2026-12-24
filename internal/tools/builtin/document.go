@@ -2851,73 +2851,89 @@ func (d *Document) getChunkRow(ctx context.Context, key sqlmem.ScopeKey, id stri
 
 // GetChunkStatus reads a chunk's status field. It is the narrow read half of the
 // Document-board surface a TeamDef `op=run` uses to RESUME from a persisted walk
-// position (chunk.status = the team state to continue from). scope is "agent" or
-// "user" (default user); the ScopeKey + tenant come from ctx exactly as the
-// tool's own ops resolve them. ok=false when the chunk doesn't exist in this
-// scope (so a caller can distinguish "no such chunk" from "status is empty").
+// position (chunk.status = the team state to continue from). scope is "agent",
+// "user" or "tenant" (default user); the ScopeKey + tenant come from ctx exactly
+// as the tool's own ops resolve them. ok=false when the chunk doesn't exist in
+// this scope (so a caller can distinguish "no such chunk" from "status is empty").
+//
+// It is a get_chunk, through every gate of the tool: see SetChunkStatus.
 func (d *Document) GetChunkStatus(ctx context.Context, scope, chunkID string) (status string, ok bool, err error) {
+	row, ok, err := d.boardChunk(ctx, scope, chunkID)
+	return row.Status, ok, err
+}
+
+// boardChunkRow is what the board reads of a chunk.
+type boardChunkRow struct {
+	Status   string `json:"status"`
+	Revision int    `json:"revision"`
+}
+
+func (d *Document) boardChunk(ctx context.Context, scope, chunkID string) (boardChunkRow, bool, error) {
+	var row boardChunkRow
 	if d.Store == nil || d.SqlMem == nil {
-		return "", false, fmt.Errorf("Document board: requires SQL Memory (it is off on this server; a Postgres store needs LOOMCYCLE_SQLMEM_PG_DSN)")
+		return row, false, fmt.Errorf("Document board: requires SQL Memory (it is off on this server; a Postgres store needs LOOMCYCLE_SQLMEM_PG_DSN)")
 	}
+	// A missing chunk is told apart here: get_chunk's refusal of one carries no
+	// category of its own.
 	key, _, err := d.resolveScope(ctx, scope)
 	if err != nil {
-		return "", false, err
+		return row, false, err
 	}
 	if err := d.ensureSchema(ctx, key); err != nil {
-		return "", false, err
+		return row, false, err
 	}
-	row, found, err := d.getChunkRow(ctx, key, chunkID)
+	if _, found, err := d.getChunkRow(ctx, key, chunkID); err != nil || !found {
+		return row, false, err
+	}
+	text, err := d.boardOp(ctx, map[string]any{"op": "get_chunk", "scope": scope, "id": chunkID})
 	if err != nil {
-		return "", false, err
+		return row, false, err
 	}
-	if !found {
-		return "", false, nil
+	if err := json.Unmarshal([]byte(text), &row); err != nil {
+		return row, false, fmt.Errorf("chunk %s: %w", chunkID, err)
 	}
-	return row.Status, true, nil
+	return row, true, nil
 }
 
 // SetChunkStatus sets a chunk's status field — the write half of the board
 // surface, called on each state transition so chunk.status durably reflects the
-// walk's current position. It reuses the same atomic, revision-guarded bump as
-// update_chunk (read the current revision, then UPDATE ... WHERE revision = ?)
-// so a concurrent human/agent edit of the same chunk is a clean conflict rather
-// than a silent lost write. Reusing the tool's SQL path keeps the chunk-schema
-// logic in one place (no hand-rolled board SQL to drift). A best-effort change
-// event lets the Web UI board follow along live.
+// walk's current position.
+//
+// It is an update_chunk, through every gate of the tool: the caller's
+// access-control set, the ontology and reserved-document guards and the
+// Document tool's read mode. A walk's caller chooses the chunk and its team
+// names the states, so a write past them could set any status on any chunk of
+// the scope, an ontology entry's ruling included. The revision read just before
+// makes a concurrent edit of the same chunk a clean conflict rather than a
+// silent lost write.
 func (d *Document) SetChunkStatus(ctx context.Context, scope, chunkID, status string) error {
-	if d.Store == nil || d.SqlMem == nil {
-		return fmt.Errorf("Document board: requires SQL Memory (it is off on this server; a Postgres store needs LOOMCYCLE_SQLMEM_PG_DSN)")
-	}
-	key, mscope, err := d.resolveScope(ctx, scope)
+	row, ok, err := d.boardChunk(ctx, scope, chunkID)
 	if err != nil {
 		return err
 	}
-	if err := d.ensureSchema(ctx, key); err != nil {
-		return err
-	}
-	row, found, err := d.getChunkRow(ctx, key, chunkID)
-	if err != nil {
-		return err
-	}
-	if !found {
+	if !ok {
 		return fmt.Errorf("no such chunk: %s", chunkID)
 	}
-	now := time.Now().UnixNano()
-	res, err := d.docSQL().Exec(ctx, key, d.docSQL().Rebind(`UPDATE chunks SET status = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`), []any{nullIfEmpty(status), now, chunkID, row.Revision}, 0)
+	_, err = d.boardOp(ctx, map[string]any{
+		"op": "update_chunk", "scope": scope, "id": chunkID, "revision": row.Revision, "status": status,
+	})
+	return err
+}
+
+// boardOp runs one Document op for the board; a refusal is an error.
+func (d *Document) boardOp(ctx context.Context, args map[string]any) (string, error) {
+	raw, err := json.Marshal(args)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if res.RowsAffected == 0 {
-		return fmt.Errorf("chunk %s: revision conflict setting status (changed by a concurrent write)", chunkID)
+	res, err := d.Execute(ctx, raw)
+	if err != nil {
+		return "", err
 	}
-	// If this board write lands on a document's root chunk, mirror the new status
-	// onto the documents row so get_document / query_documents (which read that
-	// row) stay consistent with the root chunk. A no-op for a non-root chunk.
-	if err := d.mirrorRootFacets(ctx, key, chunkID); err != nil {
-		return err
+	if res.IsError {
+		return "", errors.New(res.Text)
 	}
-	d.publishChange(ctx, mscope, docMemScopeID(mscope, key), row.DocumentID, "update_chunk", chunkID)
-	return nil
+	return res.Text, nil
 }
 
 // --- ops: document lifecycle ---

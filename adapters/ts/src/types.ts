@@ -5919,8 +5919,10 @@ export interface TeamRunTarget {
    *  persists `chunk.status` = the current team state, and every handler run
    *  the walk spawns carries the task key on its `parent_context`. */
   boardChunkId?: string;
-  /** The Document scope of `boardChunkId` (agent | user, default user). */
-  boardScope?: "agent" | "user";
+  /** The Document scope of `boardChunkId` (agent | user | tenant, default
+   *  user). An agent running the team needs the tenant grant in both its
+   *  `memory_scopes` and its `sql_scopes` for `tenant`. */
+  boardScope?: "agent" | "user" | "tenant";
   /** "detach" returns the run id immediately and leaves the walk running
    *  behind it. Omit to wait for the walk and get its trace — which still
    *  returns `run_id`, so a second connection can debug a walk you await. */

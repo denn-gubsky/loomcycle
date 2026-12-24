@@ -270,6 +270,24 @@ stay the member's alone, so a wave's width is the runs its starter dispatched.
 A walk a member starts is such a run too: its own run carries the outer walk's
 fields, and the runs it starts carry its own `walk_id`.
 
+## A walk bound to a board card
+
+`op=run` with `board_chunk_id` writes each state the walk enters to that Document
+chunk's `status`, and a later run on the same chunk resumes from it.
+`board_scope` is the chunk's Document scope: `user` (the default), `agent` or
+`tenant`. For `tenant` the caller needs the tenant grant in both `memory_scopes`
+and `sql_scopes`, as the `Document` tool does; an operator's call has it.
+
+The walk writes the card as an ordinary `Document` `update_chunk`, so everything
+that refuses the caller that edit refuses the walk: access-control rules on the
+document's path, a read-only `Document` tool mode, the guards on the tenant
+ontology. A refused write fails the walk.
+
+The runs a member starts itself with the `Agent` tool are not on the board and
+are not checked by the walk. When their output has to pass a review, let the
+member they work for write it: the walk holds a member's answer, not its
+sub-agents'.
+
 ## Armed subscriptions — a promoted team that runs itself
 
 `LOOMCYCLE_TEAM_SUBSCRIPTIONS=1` (default **off**) drives a **promoted** team
