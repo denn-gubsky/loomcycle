@@ -584,10 +584,10 @@ func (a *AgentDef) gateNewDef(ctx context.Context, policy tools.AgentDefPolicyVa
 	if err != nil {
 		return mergedDef{}, nil, fmt.Errorf("%s: marshal: %s", op, err)
 	}
-	if n, err := definitionSizeForCap(def, overlay); err != nil {
+	if n, err := definitionSizeForCap(def, defJSON); err != nil {
 		return mergedDef{}, nil, fmt.Errorf("%s: measure: %s", op, err)
 	} else if a.MaxDefinitionBytes > 0 && n > a.MaxDefinitionBytes {
-		return mergedDef{}, nil, fmt.Errorf("%s: definition (%d bytes, system_prompt counted once and code_body not counted) exceeds max %d", op, n, a.MaxDefinitionBytes)
+		return mergedDef{}, nil, fmt.Errorf("%s: definition (%d bytes, excluding code_body) exceeds max %d", op, n, a.MaxDefinitionBytes)
 	}
 	return def, defJSON, nil
 }
@@ -877,10 +877,10 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: marshal: %s", err)), nil
 	}
-	if n, err := definitionSizeForCap(def, in.Overlay); err != nil {
+	if n, err := definitionSizeForCap(def, defJSON); err != nil {
 		return errResult(fmt.Sprintf("fork: measure: %s", err)), nil
 	} else if a.MaxDefinitionBytes > 0 && n > a.MaxDefinitionBytes {
-		return errResult(fmt.Sprintf("fork: definition (%d bytes, system_prompt counted once and code_body not counted) exceeds max %d", n, a.MaxDefinitionBytes)), nil
+		return errResult(fmt.Sprintf("fork: definition (%d bytes, excluding code_body) exceeds max %d", n, a.MaxDefinitionBytes)), nil
 	}
 	if a.MaxDescriptionBytes > 0 && len(in.Description) > a.MaxDescriptionBytes {
 		return errResult(fmt.Sprintf("fork: description (%d bytes) exceeds max %d", len(in.Description), a.MaxDescriptionBytes)), nil
@@ -2154,6 +2154,9 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	}
 	if ov.SystemPrompt != "" {
 		d.SystemPrompt = ov.SystemPrompt
+		// The base belongs to the prompt it was taken from. Kept, a fork
+		// would store its parent's old prompt; normalize() fills it again.
+		d.SystemPromptBase = ""
 	}
 	if ov.SystemPromptBase != "" {
 		d.SystemPromptBase = ov.SystemPromptBase
@@ -2815,22 +2818,19 @@ func signFromMergedDef(name string, def mergedDef) string {
 // made it impossible to fork the agent to flip a single capability grant — the
 // error blamed the definition size for a body the overlay never touched.
 //
-// The prompt's snapshot counts only where this overlay sends one of its own.
-// Otherwise it is a copy of a prompt already measured: normalize() makes it
-// from this prompt, and a fork inherits its parent's. Counting it refused a
-// prompt of half the cap, and a fork that rewrote one.
-func definitionSizeForCap(def mergedDef, overlay json.RawMessage) (int, error) {
-	var sent struct {
-		SystemPromptBase string `json:"system_prompt_base"`
-	}
-	if len(overlay) > 0 {
-		if err := json.Unmarshal(overlay, &sent); err != nil {
-			return 0, err
-		}
+// A system_prompt_base equal to the prompt is the copy normalize() makes, so
+// it counts once: counted twice, a prompt of half the cap was refused. This
+// reads the definition as it will be stored, never the overlay again: two
+// readings of one overlay can differ (letter case, repeated keys), and what
+// only the other one sees would be stored uncounted.
+func definitionSizeForCap(def mergedDef, defJSON []byte) (int, error) {
+	copied := def.SystemPromptBase != "" && def.SystemPromptBase == def.SystemPrompt
+	if def.Code == "" && !copied {
+		return len(defJSON), nil
 	}
 	bare := def
 	bare.Code = ""
-	if sent.SystemPromptBase == "" || sent.SystemPromptBase == def.SystemPrompt {
+	if copied {
 		bare.SystemPromptBase = ""
 	}
 	b, err := json.Marshal(bare)
