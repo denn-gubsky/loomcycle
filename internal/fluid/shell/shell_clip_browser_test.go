@@ -153,6 +153,56 @@ func TestShell_AClipAtItsEndStartsWhereItShould(t *testing.T) {
 	runClipHarness(t, clipEndsJS, false, false, browserOptions{})
 }
 
+// Safari 27 tells neither pause nor ended when a WebM clip played again comes
+// to its end, and calls it playing.
+func TestShell_AClipPlayedAgainEndsWhereSafariDoesNotSaySo(t *testing.T) {
+	runClipHarness(t, `
+  await draw([{ id: "c", type: "video", src: V, muted: true, on: { play: ev("began"), pause: ev("held"), seek: ev("moved"), ended: ev("over") } }]);
+  const m = v("c"), overs = () => names("c").filter((n) => n === "over").length;
+  await m.play();
+  check(await until(() => overs() === 1), "the first end is told");
+  let silent = true;
+  for (const e of ["pause", "ended"]) document.addEventListener(e, (x) => { if (silent && x.target === m) x.stopImmediatePropagation(); }, true);
+  const paused = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "paused").get;
+  Object.defineProperty(m, "paused", { get: () => paused.call(m) && !(silent && m.ended) });
+  const pause = m.pause;
+  m.pause = () => { silent = false; pause.call(m); };
+  await sleep(500);
+  await m.play();
+  check(await until(() => overs() === 2), "the end of a clip played again is told");
+  await sleep(500);
+  await m.play();
+  check(await until(() => overs() === 3), "and the one after it");
+  await sleep(500);
+  check(names("c").join() === "began,over,began,over,began,over", "and nothing the person did not do, got " + names("c"));
+`, false, false, browserOptions{})
+}
+
+// The standard pauses a clip after the timeupdate at its end, so the page may
+// end it before the seek there is done.
+func TestShell_APlayingClipDraggedToItsEndEndsOnce(t *testing.T) {
+	runClipHarness(t, `
+  await draw([{ id: "c", type: "video", src: V, muted: true, on: { play: ev("began"), pause: ev("held"), seek: ev("moved"), ended: ev("over") } }]);
+  const m = v("c"), count = (name) => names("c").filter((n) => n === name).length;
+  let stopped = true;
+  const paused = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "paused").get;
+  Object.defineProperty(m, "paused", { get: () => paused.call(m) && stopped });
+  m.addEventListener("play", () => { stopped = false; });
+  document.addEventListener("pause", (e) => { if (e.target === m) stopped = true; }, true);
+  const pause = m.pause;
+  m.pause = () => { stopped = true; pause.call(m); };
+  let early = false;
+  document.addEventListener("timeupdate", (e) => { if (e.target === m && m.ended && !m.paused) early = true; }, true);
+  await m.play();
+  check(await until(() => count("began") === 1), "the play is told");
+  m.currentTime = m.duration;
+  check(await until(() => count("moved") === 1), "the drag is told");
+  await sleep(500);
+  check(early, "the clip was at its end and not paused yet");
+  check(count("over") === 1, "it ends once, got " + names("c"));
+`, false, false, browserOptions{})
+}
+
 // The page runs in an opaque origin, where a track loads only in CORS mode.
 func TestShell_CaptionsLoadInTheSandboxedPage(t *testing.T) {
 	runClipHarness(t, clipCaptionsJS, false, false, browserOptions{sandboxed: true})
