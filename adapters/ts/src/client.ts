@@ -893,7 +893,10 @@ export class LoomcycleClient {
    *
    *  The overrides select WITHIN what the agent's definition already allows and
    *  cannot widen it; an override the definition forbids is REFUSED here rather
-   *  than silently dropped, so a rejected retune is visible at the call.
+   *  than silently dropped, so a rejected retune is visible at the call. A
+   *  member of a team walk refuses `interactive`, `wakeOnChildEnd` and `review`
+   *  set to true (400): it cannot be parked for input, and its walk decides
+   *  what is held — arm `"<state>:review"` with `setRunBreakpoints`.
    *
    *  A member of a team walk parks with `interactive: true` and its walk
    *  waits; `interactive: false` releases it, and the walk goes on with its
@@ -5431,7 +5434,9 @@ export class LoomcycleClient {
    *  dispatches, and `"<state>:review"` holds the member runs of a starter,
    *  agent or parallel state for a verdict ({@link LoomcycleClient.reviewRun}).
    *  An arm takes effect at the next point the walk reaches; disarming
-   *  RELEASES whatever is still pending rather than stranding it.
+   *  RELEASES whatever is still pending rather than stranding it: members held
+   *  for review are approved, and a walk parked at a pause goes on as if it
+   *  had been answered `continue`.
    *
    *  Each state is checked against the walk's own team, as it is when the run
    *  starts: an entry naming a state the team does not have, a pause on a

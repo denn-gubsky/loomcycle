@@ -26,9 +26,10 @@ import (
 //
 // The walk's ask is therefore recorded the way a model's is: a tool_call of
 // Interruption `ask` on the walk's transcript when it starts and its tool_result
-// when it ends, with a stream frame at each. Reads derive the wait from those
-// rows with no special case, on any replica, and the stream says what the reads
-// say.
+// when it ends, with a stream frame at each. Unlike a model's, whose tool_call
+// is recorded as it is streamed, it is recorded once the question can be read.
+// Reads derive the wait from those rows with no special case, on any replica,
+// and the stream says what the reads say.
 
 // walkAskInput is the recorded call's input: the op and kind the awaited
 // derivation reads. The question stays on the interrupt row — a breakpoint's
@@ -46,11 +47,27 @@ func (s *Server) walkAwareAsk(ask func(context.Context, string) (string, error))
 		if !ok {
 			return ask(ctx, question)
 		}
-		end := s.holdWalk(ctx, w.meta)
+		// The wait starts when the ask's interrupt row exists, which is when
+		// the tool emits interruption_pending. Announced any earlier, a client
+		// that reads the pending interrupts on hearing the walk is waiting
+		// finds none. An ask refused before its row never was a wait, and is
+		// not announced as one.
+		var end func(string, error)
+		emit := tools.EventEmitter(ctx)
+		askCtx := tools.WithEventEmitter(ctx, func(ev providers.Event) {
+			if ev.Type == providers.EventInterruptionPending && end == nil {
+				end = s.holdWalk(ctx, w.meta)
+			}
+			emit(ev)
+		})
 		// Deferred: every way out of the ask — answered, timed out, declined,
 		// cancelled with the walk — ends the wait.
-		defer func() { end(answer, err) }()
-		return ask(ctx, question)
+		defer func() {
+			if end != nil {
+				end(answer, err)
+			}
+		}()
+		return ask(askCtx, question)
 	}
 }
 

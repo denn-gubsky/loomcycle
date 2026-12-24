@@ -373,3 +373,31 @@ func TestReviewTTLFromSeconds_RefusesWhatTheWalkCannotHonour(t *testing.T) {
 		}
 	}
 }
+
+// A waiter hears of a replacement made after it took the channel; a refused
+// one changes nothing, so it is not announced.
+func TestSet_ChangedClosesOnlyWhenTheArmedSetIsReplaced(t *testing.T) {
+	s, _ := NewSet([]string{"wave"})
+	changed := s.Changed()
+	if err := s.Replace([]string{"wave:typo"}); err == nil {
+		t.Fatal("a malformed spec was accepted")
+	}
+	select {
+	case <-changed:
+		t.Fatal("a refused replace was announced")
+	default:
+	}
+	if err := s.Replace(nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	default:
+		t.Fatal("the replacement was not announced")
+	}
+	select {
+	case <-s.Changed():
+		t.Fatal("the next channel is already closed")
+	default:
+	}
+}

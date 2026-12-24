@@ -98,6 +98,28 @@ func TestShell_APictureThatMovesDrawsInTheSandboxedPage(t *testing.T) {
 `, false, false, browserOptions{sandboxed: true})
 }
 
+// Safari 27 says a picture that loops for ever repeats -1 times, and counts
+// the plays of one that ends.
+func TestShell_APictureThatMovesLoopsAsSafariCountsIt(t *testing.T) {
+	runClipHarness(t, movingPrelude+`
+  let count = -1;
+  Object.defineProperty(ImageTrack.prototype, "repetitionCount", { get: () => count });
+  await draw([{ id: "r", type: "row", children: all }]);
+  await Promise.all(all.map(async ({ id }) => {
+    check(await until(() => btn(id)), id + " has a button");
+    check(await until(() => colour(id) === "yellow"), id + " comes to its last frame");
+    check(await until(() => colour(id) === "red"), id + " starts again");
+    check(btn(id).getAttribute("aria-label") === "Pause animation", id + " still plays");
+  }));
+  count = 1;
+  await draw([pic("once", 4)]);
+  check(await until(() => btn("once")), "one that plays once has a button");
+  const seen = [];
+  await until(() => { const c = colour("once"); if (c !== seen.at(-1)) seen.push(c); return btn("once").getAttribute("aria-label") === "Play animation"; });
+  check(seen.filter((c) => c === "yellow").length === 1, "it plays once, got " + seen);
+`, false, false, browserOptions{})
+}
+
 const movingPrelude = `
   const M = (i) => ({ media: "6".repeat(63) + i });
   const pic = (id, i, more) => Object.assign({ id, type: "image", alt: id, src: M(i), width: "xs" }, more);

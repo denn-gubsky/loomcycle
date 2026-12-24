@@ -10,8 +10,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// A walk's member reads neither wake_on_child_end nor its own review arming, so a retune that turns one on is refused: it used to answer
-// 200 with the setting in the config, and the member ran to its end anyway.
+// A walk's member reads neither wake_on_child_end nor its own review arming, so
+// a retune that turns one on is refused: it used to answer 200 with the setting
+// in the config, and the member ran to its end anyway.
 // Everything a member does read still applies.
 func TestRetune_AMemberRefusesSettingsNothingReadsThere(t *testing.T) {
 	h := newReviewHarness(t)
