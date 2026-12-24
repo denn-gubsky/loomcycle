@@ -2154,6 +2154,9 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	}
 	if ov.SystemPrompt != "" {
 		d.SystemPrompt = ov.SystemPrompt
+		// The base belongs to the prompt it was taken from. Kept, a fork
+		// would store its parent's old prompt; normalize() fills it again.
+		d.SystemPromptBase = ""
 	}
 	if ov.SystemPromptBase != "" {
 		d.SystemPromptBase = ov.SystemPromptBase
@@ -2805,7 +2808,7 @@ func signFromMergedDef(name string, def mergedDef) string {
 //     using the provider's exact compile flags (single source of truth).
 //
 // definitionSizeForCap measures the definition JSON that MaxDefinitionBytes
-// governs — everything except the inline code body, which has its own dedicated
+// governs: everything except the inline code body, which has its own dedicated
 // and deliberately larger cap (MaxCodeBytes, checked in validateInlineCode).
 //
 // Counting the body in both made the dedicated cap unreachable: the defaults are
@@ -2814,12 +2817,22 @@ func signFromMergedDef(name string, def mergedDef) string {
 // shipped memory/consolidator (~139 KB of code-js) sits in that dead zone, which
 // made it impossible to fork the agent to flip a single capability grant — the
 // error blamed the definition size for a body the overlay never touched.
+//
+// A system_prompt_base equal to the prompt is the copy normalize() makes, so
+// it counts once: counted twice, a prompt of half the cap was refused. This
+// reads the definition as it will be stored, never the overlay again: two
+// readings of one overlay can differ (letter case, repeated keys), and what
+// only the other one sees would be stored uncounted.
 func definitionSizeForCap(def mergedDef, defJSON []byte) (int, error) {
-	if def.Code == "" {
+	copied := def.SystemPromptBase != "" && def.SystemPromptBase == def.SystemPrompt
+	if def.Code == "" && !copied {
 		return len(defJSON), nil
 	}
 	bare := def
 	bare.Code = ""
+	if copied {
+		bare.SystemPromptBase = ""
+	}
 	b, err := json.Marshal(bare)
 	if err != nil {
 		return 0, err
