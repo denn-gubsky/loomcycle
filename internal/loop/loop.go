@@ -240,6 +240,26 @@ type RunOptions struct {
 	// 0 waits forever. A review hold has its own deadline (ReviewTTL) and
 	// ignores this one.
 	IdleTimeout time.Duration
+	// IdleTimeoutNow, when non-nil, is read as each park begins and replaces
+	// IdleTimeout for it, so a deadline set while the run works applies to its
+	// next park. The park then announces when it ends (awaiting_input's
+	// expires_at): the deadline is one a person chose for this run, not the
+	// operator's housekeeping.
+	IdleTimeoutNow func(ctx context.Context) time.Duration
+	// AnswerAwaited is set for a run whose answer somebody else is waiting for:
+	// a team walk's member. Two ends of a park that are harmless for a chat
+	// would hand such a reader an answer nobody finished. When a park that
+	// followed a STOPPED turn ends with no message, the run is told to go on
+	// instead of ending on what it had said before. When the run is cancelled
+	// while parked, Run returns an error instead of the answer it was parked on.
+	AnswerAwaited bool
+	// abandoned is why, once a park ended because the run was cancelled.
+	abandoned error
+	// stoppedTurn is true while the run is parked after a stopped turn.
+	stoppedTurn bool
+	// OnInputPark, when non-nil, is told when a park for input begins (true)
+	// and ends (false): OnReviewHold's twin, for the same clock.
+	OnInputPark func(parked bool)
 	// IdleExtend, when non-nil, is asked when a park's IdleTimeout deadline
 	// passes, and only then (never on a timer): a time after now extends the
 	// wait to it, where it is asked again; the zero time, or one not after
@@ -1398,7 +1418,18 @@ func finishTurnCancel(ctx context.Context, opts *RunOptions, messages []provider
 		TurnCancelled: &providers.TurnCancelledEventInfo{Reason: reason, SinceTurn: sinceTurn}})
 	disarm()
 	if opts.interactiveAtBoundary(ctx) && opts.SteerQueue != nil {
+		opts.stoppedTurn = true
+		defer func() { opts.stoppedTurn = false }()
 		return parkForOperatorTurn(ctx, opts, messages, sinceTurn, lastCtxTokens, preambleTokens, emit, nil) // a cancelled turn has no answer to follow
+	}
+	if opts.AnswerAwaited && ctx.Err() == nil {
+		// It was released between the stop and here. Ending would hand on a
+		// cut answer as a finished one.
+		m := resumeStoppedTurn()
+		if opts.OnSteer != nil {
+			opts.OnSteer(m)
+		}
+		return append(messages, providers.Message{Role: "user", Content: steerTurnContent(m)}), lastCtxTokens, true
 	}
 	return messages, lastCtxTokens, false
 }
@@ -1506,18 +1537,58 @@ func (cw *childWatch) wakes(ctx context.Context, opts *RunOptions) bool {
 	return true
 }
 
-// idleDeadline is when a park that begins now ends for want of input
-// (RunOptions.IdleTimeout); the zero time when it never does.
-func (o *RunOptions) idleDeadline() time.Time {
-	return o.idleDeadlineFrom(time.Now())
+// idleDeadlineFrom is when a park that began at since ends for want of input,
+// and that time as awaiting_input announces it. Zero and "" when it never
+// does; "" too for the operator's own IdleTimeout, which is not announced.
+func (o *RunOptions) idleDeadlineFrom(ctx context.Context, since time.Time) (time.Time, string) {
+	d := o.IdleTimeout
+	if o.IdleTimeoutNow != nil {
+		d = o.IdleTimeoutNow(ctx)
+	}
+	if d <= 0 {
+		return time.Time{}, ""
+	}
+	due := since.Add(d)
+	if o.IdleTimeoutNow == nil {
+		return due, ""
+	}
+	return due, due.UTC().Format(time.RFC3339)
 }
 
-// idleDeadlineFrom is IdleTimeout counted from since; zero when it never ends.
-func (o *RunOptions) idleDeadlineFrom(since time.Time) time.Time {
-	if o.IdleTimeout <= 0 {
-		return time.Time{}
+// abandonedAnswer is the error a run with a waiting reader (AnswerAwaited)
+// ends with when it was cancelled while parked; nil for any other end.
+func (o *RunOptions) abandonedAnswer() error {
+	if !o.AnswerAwaited {
+		return nil
 	}
-	return since.Add(o.IdleTimeout)
+	return o.abandoned
+}
+
+// abandonPark records that a park ended with the run cancelled, or with its
+// queue closed under it.
+func (o *RunOptions) abandonPark(ctx context.Context) {
+	if o.abandoned = ctx.Err(); o.abandoned == nil {
+		o.abandoned = context.Canceled
+	}
+}
+
+// inputParked tells OnInputPark that a park began; the returned func, that it
+// ended.
+func (o *RunOptions) inputParked() func() {
+	if o.OnInputPark == nil {
+		return func() {}
+	}
+	o.OnInputPark(true)
+	return func() { o.OnInputPark(false) }
+}
+
+// resumeStoppedTurnText is the turn a run is given when its park after a
+// stopped turn ends with no message (AnswerAwaited).
+const resumeStoppedTurnText = "Your turn was stopped, and nobody sent a message. Go on with your task from where you stopped, and finish it."
+
+// resumeStoppedTurn is that turn as a message, attributed to the runtime.
+func resumeStoppedTurn() steer.Message {
+	return steer.Message{Text: resumeStoppedTurnText, Source: "runtime", EnqueuedAt: time.Now()}
 }
 
 // endTurnOrIdle is the stop reason of a run that finishes on the turn it had
@@ -1647,6 +1718,10 @@ func extendIdle(ctx context.Context, opts *RunOptions, since time.Time, timer *t
 // a run that has ended: never acknowledged and then dropped. Without
 // CloseSteerIfEmpty the queue stays open until the run deregisters, as for a
 // run that finishes.
+//
+// A release waiting in the queue asks for the end this already is. A run that
+// must not end on a stopped turn (AnswerAwaited) gets the message telling
+// it to go on, and its queue stays open.
 func endIdlePark(opts *RunOptions) (steer.Message, parkEnd) {
 	for {
 		select {
@@ -1654,8 +1729,14 @@ func endIdlePark(opts *RunOptions) (steer.Message, parkEnd) {
 			if !ok {
 				return steer.Message{}, parkGone
 			}
+			if m.Kind == steer.KindRelease {
+				continue
+			}
 			return m, parkInput
 		default:
+		}
+		if opts.stoppedTurn && opts.AnswerAwaited {
+			return resumeStoppedTurn(), parkInput
 		}
 		if opts.CloseSteerIfEmpty == nil || opts.CloseSteerIfEmpty() {
 			return steer.Message{}, parkIdle
@@ -1743,7 +1824,8 @@ func childIDs(cs []tools.ChildView) string {
 // like the terminal park it was extracted from. Returns the updated messages,
 // the refreshed context footprint (changed only when a compaction ran), and
 // whether a real operator turn arrived — false ⇒ ctx cancelled / queue closed /
-// the idle deadline passed (opts.idledOut set) ⇒ the caller terminates the run.
+// the idle deadline passed (opts.idledOut set) / the run was released (a
+// steer.KindRelease, once it no longer parks) ⇒ the caller terminates the run.
 //
 // suggest, when non-nil, starts the park's suggested-next-message call (RFC
 // IS) right after awaiting_input. Its result is emitted here, on the run's
@@ -1752,8 +1834,17 @@ func childIDs(cs []tools.ChildView) string {
 // compaction stops it for good: the conversation it predicted from is gone.
 func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []providers.Message, sinceTurn, lastCtxTokens, preambleTokens int, emit func(providers.Event),
 	suggest func(ctx context.Context, pauseCh <-chan struct{}) *suggestCall) ([]providers.Message, int, bool) {
+	defer opts.inputParked()()
+	// One deadline for every park since the operator's last turn: a
+	// compaction re-parks below and a channel wake parks again after its
+	// turn, and neither is the operator's turn.
+	if opts.idleSince.IsZero() {
+		opts.idleSince = time.Now()
+	}
+	since := opts.idleSince
+	deadline, expiresAt := opts.idleDeadlineFrom(ctx, since)
 	emit(providers.Event{Type: providers.EventAwaitingInput,
-		AwaitingInput: &providers.AwaitingInputEventInfo{SinceTurn: sinceTurn}})
+		AwaitingInput: &providers.AwaitingInputEventInfo{SinceTurn: sinceTurn, ExpiresAt: expiresAt}})
 	pp := newParkPause(ctx, opts.PauseGate)
 	defer pp.done()
 	var sc *suggestCall
@@ -1770,16 +1861,16 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 		sc = nil
 	}
 	shown := "" // the suggestion this park showed, for the throttle
-	// One deadline for every park since the operator's last turn: a
-	// compaction re-parks below and a channel wake parks again after its
-	// turn, and neither is the operator's turn.
-	if opts.idleSince.IsZero() {
-		opts.idleSince = time.Now()
-	}
-	since, deadline := opts.idleSince, opts.idleDeadlineFrom(opts.idleSince)
 	cw := opts.childWatchFor(ctx)
+	released := false
 	for {
-		m, end := parkForInput(ctx, opts, since, deadline, pp, cw, sc.results())
+		var m steer.Message
+		var end parkEnd
+		if released {
+			m, end = endIdlePark(opts)
+		} else {
+			m, end = parkForInput(ctx, opts, since, deadline, pp, cw, sc.results())
+		}
 		if end != parkSuggestion && end != parkInput {
 			stopSuggestion() // parkGone, parkIdle, parkChildEnded: the park ends
 		}
@@ -1793,9 +1884,10 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 			}
 			continue
 		case parkGone:
+			opts.abandonPark(ctx)
 			return messages, lastCtxTokens, false // ctx cancelled (or queue closed) → terminate
 		case parkIdle:
-			opts.idledOut = true
+			opts.idledOut = !released
 			return messages, lastCtxTokens, false // no operator turn in time → end on this answer
 		case parkChildEnded:
 			// RFC IA: the note the next iteration would have taken, taken now
@@ -1826,6 +1918,11 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 			// (used_tokens / used_pct) until the next real turn's usage landed.
 			lastCtxTokens = estimatePromptTokens(preambleTokens, messages)
 			continue // re-park: wait for the operator's actual next turn
+		}
+		if m.Kind == steer.KindRelease {
+			// Ignored when the run was made interactive again meanwhile.
+			released = !opts.interactiveAtBoundary(ctx)
+			continue
 		}
 		if m.IsVerdict() {
 			continue // this run is waiting for work, not held for a verdict
@@ -2667,8 +2764,8 @@ func drainSteer(q <-chan steer.Message, messages []providers.Message, onSteer fu
 				compacted = true
 				continue
 			}
-			if m.IsVerdict() {
-				continue // only a run held for review acts on a verdict
+			if m.IsControl() {
+				continue // only a held run acts on a verdict, and a parked one on a release
 			}
 			messages = append(messages, providers.Message{
 				Role:    "user",
@@ -2754,7 +2851,7 @@ func drainSteerUnanswerable(q <-chan steer.Message, messages []providers.Message
 			case m.Kind == steer.KindCompact:
 				messages = applyCompactSummary(messages, m.Text, m.KeepN, m.KeepFirst, emit)
 				compacted = true
-			case m.IsVerdict():
+			case m.IsControl():
 			case m.IsChannel():
 				// Left in the channel, unread by this run: nothing is lost,
 				// so nothing needs saying.
@@ -4269,6 +4366,10 @@ func (s *runState) finish() (RunResult, error) {
 			slog.Warn("code agent hit the runaway call ceiling without returning — a code-agent is bounded by its run timeout (providers.code-js.options.run_timeout_seconds), not by iteration count; this indicates a tool-call loop that never terminates",
 				"agent", s.opts.AgentName, "ceiling", s.iterCap)
 		}
+	}
+
+	if err := s.opts.abandonedAnswer(); err != nil {
+		return RunResult{StopReason: "cancelled", FinalText: s.finalText, Usage: s.totalUsage}, err
 	}
 
 	// A park whose idle deadline passed ended the run, on the answer it had

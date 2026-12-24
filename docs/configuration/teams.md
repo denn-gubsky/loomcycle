@@ -294,11 +294,38 @@ the TypeScript client and `parent_run_id` in Python. With `walk_id` as well, an
 event must pass both.
 
 A member can be steered and retuned while it runs, as any run can, except that
-turning on `interactive`, `wake_on_child_end` or `review` on one is refused with
-400 (`InvalidArgument` over gRPC): a member cannot be parked for input, and what
-is held for review is its walk's to decide. To hold a member's answer, arm
-`"<state>:review"` on the walk's breakpoints; feedback on the held answer is then
-its next user turn.
+turning on `wake_on_child_end` or `review` on one is refused with 400
+(`InvalidArgument` over gRPC): what is held for review is its walk's to decide.
+To hold a member's answer, arm `"<state>:review"` on the walk's breakpoints;
+feedback on the held answer is then its next user turn.
+
+#### Stopping a member and stepping in
+
+`POST /v1/runs/{run_id}/retune` with `{"interactive": true}` parks a member when
+its current turn ends, instead of letting it finish. To stop it in the middle of
+a turn, send the retune and then `POST /v1/runs/{run_id}/cancel`, which stops the
+turn. The member then reads `awaited_state: "input"`, and:
+
+- a message (`POST /v1/runs/{run_id}/input`) gives it another turn, after which
+  it parks again;
+- `{"interactive": false}` releases it. It finishes on its last answer and the
+  walk goes on. If its turn was stopped and it has given no answer since, it is
+  told to go on with its task instead, and finishes when it has;
+- the state's `timeout_ms` does not run while it is parked;
+- if the state is armed for review, each answer is held for a verdict first, and
+  the member parks once it is approved. Parking never skips a verdict.
+
+A parked member waits for as long as it takes, and its walk with it. To limit
+that, add `interactive_ttl_seconds` to the retune: when no message arrives within
+it, the member is released as above. Its `stop_reason` is then `idle_timeout`,
+which tells a release nobody made from one a person did. The time starts again
+at each message, applies from the member's next park, and 0 removes it. The
+park's `awaiting_input` event (`expires_at`) and its run-state frame
+(`hold_expires_at`) say when it ends. Any other run refuses the setting: its park
+has the operator's own idle timeout.
+
+Cancelling a parked member (`POST /v1/agents/{agent_id}/cancel`) ends it as
+cancelled, like one cancelled while it works.
 
 ### Reading and ruling on a held answer
 

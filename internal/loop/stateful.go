@@ -102,18 +102,28 @@ const statefulOperatorPrefix = "operator: "
 // can disagree". A fourth park that skipped it would give stateful runs a
 // silently different answer to "was this retuned while it waited".
 func parkForStatefulTurn(ctx context.Context, opts *RunOptions, sinceTurn int, emit func(providers.Event)) (string, bool) {
+	defer opts.inputParked()()
+	since := time.Now()
+	deadline, expiresAt := opts.idleDeadlineFrom(ctx, since)
 	emit(providers.Event{Type: providers.EventAwaitingInput,
-		AwaitingInput: &providers.AwaitingInputEventInfo{SinceTurn: sinceTurn}})
+		AwaitingInput: &providers.AwaitingInputEventInfo{SinceTurn: sinceTurn, ExpiresAt: expiresAt}})
 	pp := newParkPause(ctx, opts.PauseGate)
 	defer pp.done()
-	since, deadline := time.Now(), opts.idleDeadline()
+	released := false
 	for {
-		m, end := parkForInput(ctx, opts, since, deadline, pp, nil, nil) // a stateful run has no background table, and makes no suggestion
+		var m steer.Message
+		var end parkEnd
+		if released {
+			m, end = endIdlePark(opts)
+		} else {
+			m, end = parkForInput(ctx, opts, since, deadline, pp, nil, nil) // a stateful run has no background table, and makes no suggestion
+		}
 		switch end {
 		case parkGone:
+			opts.abandonPark(ctx)
 			return "", false
 		case parkIdle:
-			opts.idledOut = true
+			opts.idledOut = !released
 			return "", false
 		}
 		if m.Kind == steer.KindCompact {
@@ -122,6 +132,10 @@ func parkForStatefulTurn(ctx context.Context, opts *RunOptions, sinceTurn int, e
 			// scratch every step. Re-park rather than treat it as the
 			// operator's turn, which would feed the model a summary of a
 			// transcript it never had.
+			continue
+		}
+		if m.Kind == steer.KindRelease {
+			released = !opts.interactiveAtBoundary(ctx) // as parkForOperatorTurn
 			continue
 		}
 		if m.IsVerdict() {
@@ -160,7 +174,7 @@ func takeStatefulSteer(opts *RunOptions, canAnswer bool, emit func(providers.Eve
 			if !ok {
 				return said
 			}
-			if m.Kind == steer.KindCompact || m.IsVerdict() {
+			if m.Kind == steer.KindCompact || m.IsControl() {
 				continue
 			}
 			if m.IsChannel() {

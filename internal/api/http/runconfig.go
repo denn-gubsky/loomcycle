@@ -110,6 +110,9 @@ type runConfigRecord struct {
 	// a resume restores it with no column.
 	WakeOnChildEnd *bool `json:"wake_on_child_end,omitempty"`
 
+	// InteractiveTTLSeconds is how long a walk member's park waits for a
+	// message, set by a retune. 0 waits forever.
+	InteractiveTTLSeconds int `json:"interactive_ttl_seconds,omitempty"`
 	// ReviewTTLSeconds is the run's review deadline, kept so a restored hold
 	// expires when it would have, not a full window after the restart.
 	ReviewTTLSeconds int `json:"review_ttl_seconds,omitempty"`
