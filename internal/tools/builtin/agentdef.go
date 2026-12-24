@@ -584,10 +584,10 @@ func (a *AgentDef) gateNewDef(ctx context.Context, policy tools.AgentDefPolicyVa
 	if err != nil {
 		return mergedDef{}, nil, fmt.Errorf("%s: marshal: %s", op, err)
 	}
-	if n, err := definitionSizeForCap(def, defJSON); err != nil {
+	if n, err := definitionSizeForCap(def, overlay); err != nil {
 		return mergedDef{}, nil, fmt.Errorf("%s: measure: %s", op, err)
 	} else if a.MaxDefinitionBytes > 0 && n > a.MaxDefinitionBytes {
-		return mergedDef{}, nil, fmt.Errorf("%s: definition (%d bytes, excluding code_body) exceeds max %d", op, n, a.MaxDefinitionBytes)
+		return mergedDef{}, nil, fmt.Errorf("%s: definition (%d bytes, system_prompt counted once and code_body not counted) exceeds max %d", op, n, a.MaxDefinitionBytes)
 	}
 	return def, defJSON, nil
 }
@@ -877,10 +877,10 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: marshal: %s", err)), nil
 	}
-	if n, err := definitionSizeForCap(def, defJSON); err != nil {
+	if n, err := definitionSizeForCap(def, in.Overlay); err != nil {
 		return errResult(fmt.Sprintf("fork: measure: %s", err)), nil
 	} else if a.MaxDefinitionBytes > 0 && n > a.MaxDefinitionBytes {
-		return errResult(fmt.Sprintf("fork: definition (%d bytes, excluding code_body) exceeds max %d", n, a.MaxDefinitionBytes)), nil
+		return errResult(fmt.Sprintf("fork: definition (%d bytes, system_prompt counted once and code_body not counted) exceeds max %d", n, a.MaxDefinitionBytes)), nil
 	}
 	if a.MaxDescriptionBytes > 0 && len(in.Description) > a.MaxDescriptionBytes {
 		return errResult(fmt.Sprintf("fork: description (%d bytes) exceeds max %d", len(in.Description), a.MaxDescriptionBytes)), nil
@@ -2805,7 +2805,7 @@ func signFromMergedDef(name string, def mergedDef) string {
 //     using the provider's exact compile flags (single source of truth).
 //
 // definitionSizeForCap measures the definition JSON that MaxDefinitionBytes
-// governs — everything except the inline code body, which has its own dedicated
+// governs: everything except the inline code body, which has its own dedicated
 // and deliberately larger cap (MaxCodeBytes, checked in validateInlineCode).
 //
 // Counting the body in both made the dedicated cap unreachable: the defaults are
@@ -2814,12 +2814,25 @@ func signFromMergedDef(name string, def mergedDef) string {
 // shipped memory/consolidator (~139 KB of code-js) sits in that dead zone, which
 // made it impossible to fork the agent to flip a single capability grant — the
 // error blamed the definition size for a body the overlay never touched.
-func definitionSizeForCap(def mergedDef, defJSON []byte) (int, error) {
-	if def.Code == "" {
-		return len(defJSON), nil
+//
+// The prompt's snapshot counts only where this overlay sends one of its own.
+// Otherwise it is a copy of a prompt already measured: normalize() makes it
+// from this prompt, and a fork inherits its parent's. Counting it refused a
+// prompt of half the cap, and a fork that rewrote one.
+func definitionSizeForCap(def mergedDef, overlay json.RawMessage) (int, error) {
+	var sent struct {
+		SystemPromptBase string `json:"system_prompt_base"`
+	}
+	if len(overlay) > 0 {
+		if err := json.Unmarshal(overlay, &sent); err != nil {
+			return 0, err
+		}
 	}
 	bare := def
 	bare.Code = ""
+	if sent.SystemPromptBase == "" || sent.SystemPromptBase == def.SystemPrompt {
+		bare.SystemPromptBase = ""
+	}
 	b, err := json.Marshal(bare)
 	if err != nil {
 		return 0, err

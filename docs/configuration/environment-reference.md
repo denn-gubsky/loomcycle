@@ -119,7 +119,7 @@ These are constants of the runtime; no setting changes them.
 
 | Limit | Value | Applies to |
 |---|---|---|
-| Agent definition | 128 KiB | An `AgentDef` create or fork's serialised definition (the inline code body is counted separately). |
+| Agent definition | 128 KiB | An `AgentDef` create or fork's serialised definition. `system_prompt` counts once: the `system_prompt_base` kept beside it counts only when the call sends one that differs. The inline code body has its own limit. |
 | Agent description | 8 KiB | An `AgentDef` description; also a team's and a hook definition's. |
 | Inline code body | 256 KiB | An inline code-js `code_body`. |
 | Team definition | 1 MiB | A `TeamDef` definition (it carries its agents' definitions). |
