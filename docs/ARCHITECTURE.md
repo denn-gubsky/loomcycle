@@ -191,8 +191,8 @@ A failed nightly run opens an issue labelled `nightly-ci`, or comments on the op
 
 On a pull request each shard runs `-race` on its part of the `-direct` selection, then the rest of its selection without `-race`.
 
-The race step compiles `modernc.org/...` without race instrumentation: the SQLite engine's instrumented migrations were most of the suite's cost. Run the whole suite locally the way CI does, across every module:
-`scripts/ci/in-modules.sh go test -race -gcflags='modernc.org/...=-race=false' ./...`
+The race step compiles `modernc.org/...` and `gopkg.in/yaml.v3` without race instrumentation: the SQLite engine's migrations and the config parses were most of the suite's cost. Run the whole suite locally the way CI does, across every module:
+`scripts/ci/in-modules.sh go test -race -gcflags='modernc.org/...=-race=false' -gcflags='gopkg.in/yaml.v3=-race=false' ./...`
 
 `make test` runs every module without `-race`. `go test ./...` from the root alone skips the nested modules.
 

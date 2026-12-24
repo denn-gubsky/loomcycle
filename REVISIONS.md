@@ -8,6 +8,83 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.191.0
+
+*Which models agents run on can now be changed while the service runs, for the whole deployment or for one tenant, on the routing page, over HTTP, gRPC and MCP, and from both clients; a tenant can set its own prices and, where the operator allows it, add its own model provider (RFC IU). Agents can make pictures, vector drawings, short sounds, music and small animations with the new `Media` tool (RFC IT; off until the operator adds a `media:` block). FluidUI surfaces show pictures, video, sound, galleries and Lottie animations, with motion, effects, and text and tables filled from the store (RFC IR; pinned media are off by default), and now work in Safari. An interactive run can suggest the person's next message (RFC IS; off by default). An operator can invite a person to an OIDC gate by address (RFC IV; off by default). The LLM gateway now uses a tenant's own provider key.*
+
+The v1.191 line: #3640 to #3661, #3663 to #3690, #3692 to #3706, #3708 to #3713, #3717 and #3718.
+- `@loomcycle/client` moves to 1.191.0 with `getModelConfig`, `updateModelConfig`, `deleteModelConfig`, `listModelConfigRevisions`, `restoreModelConfig`, `testModel`, `listModelConfigProviderModels` and `setModelConfigPolicy` (#3689); `suggestions` on a run, `suggestionUsed` and `skipSuggestion` on its input, and the `prompt_suggestion` event (#3649); methods for gate invitations (#3701); `SurfaceNode` and `SurfacePatchOp`, types for a surface's tree (#3709); the media profiles on the routing answer (#3663, #3712); and `pieces` in the usage report (#3682). The Python adapter moves to 1.191.0 (`python-v1.191.0`) with the same eight model-configuration methods in snake case (#3689), suggestions (#3649), `loomcycle.surface_tree` (#3709) and `pieces` (#3682).
+- Migrations 0182 (`surface_media`, its refs and usage, #3642), 0183 (surface media in parts, #3651), 0184 (generated media: `pieces` on `token_usage` and `usage_archive`, and the record of a generated file, #3655), 0185 (`model_config` layers and policies, #3674) and 0186 (gate invitations, #3701). SQLite is mirrored.
+- Proto: a new `ModelConfig` RPC (#3689); `suggestions` on `RunRequest` (45) and `ContinueRequest` (38), `suggestion_used` (24) and `skip_suggestion` (25) on `RunInputRequest`, and `Event.prompt_suggestion` (31) (#3649); `UsageAggregate.pieces` (25) (#3682). Code-js ABI unchanged (1.5.0). The workspace worker protocol is unchanged (7).
+- New routes: `GET`/`PATCH`/`DELETE /v1/_model_config`, `GET /v1/_model_config/revisions`, `POST /v1/_model_config:restore`, `POST /v1/_model_config:test`, `GET /v1/_model_config/providers/{id}/models` and `PUT /v1/_model_config/policy` (#3686); `GET`/`POST /v1/_users/invitations` and `DELETE /v1/_users/invitations/{id}` (#3701); `GET /v1/_usage/media` (#3699).
+- New environment variable: `LOOMCYCLE_SUGGESTION_TIMEOUT_MS` (15000, #3644).
+- `@loomcycle/fluid-host` 0.2.0 and the chat bridges (teams 0.8.0; slack, discord and telegram 0.6.0) were published on their own version lines (#3670, #3640).
+
+### Upgrade notes
+
+- **The LLM gateway now spends a tenant's own key (#3666).** `/v1/_llm/chat` and `/v1/chat/completions` used the operator's key even for a tenant that had stored its own. A tenant with a stored provider key starts paying for its gateway calls with this release. A stored key that cannot be used (expired, for example) is `400 credential_unusable`; the call does not go to the operator's key. `/v1/embeddings` is unchanged.
+- **Tenant operators may change their own tenant's models by default (RFC IU, #3686).** `model_config.tenant_policy.self_service` is `true`, and the policy's `providers` and `models` allow all of the operator's. Set `self_service: false`, or narrow the lists, before you upgrade if tenants should not choose. Own providers are off (`own_providers: false`).
+- **Upgrade every replica before you store a model configuration (RFC IU).** An older replica does not know the stored layers and runs agents on its YAML.
+- **MCP feeds on a FluidUI surface now obey the tenant's access-control mode (#3693).** Their calls were judged by the deployment's mode, not the tenant's `acl_modes`, and without the run's agent, transport or address, so a tenant's stricter mode or a deny with such a condition did not stop them. For a feed stored before this release, a deny that depends on the transport or address holds. Let the agent declare such a feed again if it stops.
+- **A fork no longer inherits grants where a tier mixes code and models (#3683).** If a library tier lists both a `code-js` provider and models, a fork that changes `providers` or `routing` must name its grants itself.
+- **Model lists are read with the caller's own key when it has one (#3686).** Background checks still use the operator's.
+- **An `image` node's layout props are now checked when they are written (#3643).** `fit`, `aspect`, `width`, `shape` and `caption` had no meaning before and any value passed; now `"width": 320`, for example, is refused. A surface stored earlier with such a value still draws, and takes changes to its other nodes (#3717). The exception is a surface stored with reactions that set other reactions five or more levels deep: it refuses patches until the agent renders it again.
+- **In a drawing, a reference to an id with a dot or a colon no longer works, and names must be spelled as SVG spells them (#3668).**
+- **Take this release's browser session image for `Surface op=snapshot` (#3694).** An older one answers `invalid` to a `tap` on a gallery's picture.
+- **`GET /v1/_users/invitations` is now the invitation list (#3701).** A user whose subject is exactly `invitations` can no longer be read at that path.
+- **The large guides are split into pages (#3667, #3669).** `docs/CONFIGURATION.md`, `SECURITY.md`, `docs/FLUIDUI.md`, `docs/DOCUMENTS.md` and `docs/TOOLS.md` are now indexes; old links to their main sections still work.
+
+### Models per tenant, without a restart (RFC IU)
+
+- **Three layers (#3672, #3674, #3683).** The YAML, then the deployment's stored layer, then the tenant's. A layer holds only what it changes: aliases, tiers, user tiers, provider order, the default model and prices. A change applies to the next run, in every place that picks a model. A deployment that stores nothing runs on its YAML as before.
+- **The routing page is an editor (P3, #3692).** Tiers are ordered lists, a model is picked from its provider's live list, "Try it" sends it one short prompt (a real, charged call), "Check" lists the agents that would move, and each save is a revision you can go back to. The last 50 are kept. Of two people who edit at once, the second is told.
+- **The same from every client (P1, P2, #3686, #3689).** HTTP, gRPC, the MCP tool `modelconfig`, TypeScript and Python. Every change is audited before it is made.
+- **A tenant's own provider (P4, #3695).** Where the policy sets `own_providers: true`, a tenant adds an https endpoint and the credential it uses. Private addresses are refused unless the operator's private-host allowlist names them, so look at that list first. Only the named credential is ever sent there.
+- **Speech, transcription and media models (P5, #3697, #3712).** The alias behind a voice, a transcriber or a media profile can point at another model. Voices, profiles and limits stay the operator's.
+- **Prices follow the key that paid (#3683).** A call on the tenant's own key costs what the tenant's price says; one on the operator's key, what the operator's says.
+- **A configuration that cannot work is refused with the reason**, never replaced by the operator's model. A stored configuration that cannot be read refuses that tenant's runs with 503 `model_config_unavailable`, also after a snapshot is restored (#3704).
+- **Known limits.** An agent's `compaction.model` does not follow a tenant to another provider. A provider added by a tenant cannot be reached through a proxy. Changing models was tested with stand-in providers, not with a real vendor. The guide is [`docs/configuration/tenant-models.md`](docs/configuration/tenant-models.md).
+
+### Generated media (RFC IT)
+
+- **The `Media` tool (P1, #3654, #3655, #3657, #3658).** The operator names profiles in a `media:` block; an agent asks for one by name and never sees the provider. Files go to the run's inbox, and can be copied to a volume or, for pictures and drawings, onto a document's chunk (#3659). It needs a volume with `dynamic_root: true`.
+- **What can be made.** Pictures through the `openai` driver, self-hosted servers of the same shape included, and Google's models (#3665); vector drawings (#3675) and music, with loop points where the piece has them (#3680), through Google; short sounds through a self-hosted engine (#3679). `op=animate` turns an SVG into a Lottie file with no model and no cost (#3677).
+- **Limits.** 20 pictures, 600 seconds of sound and 2.00 in cost for a run and its sub-agents, and 20.00 a month for a tenant, by default. While a money limit is on, a profile's model needs a price. A call whose answer was lost is counted and never repeated.
+- **The record.** Each file keeps what made it: profile, model, licence, cost, and what was asked. Erasing a person clears what they asked for.
+- **SVG is kept only as the runtime's own rebuild from an allowlist (#3668, #3671)**, in documents, on surfaces and from an engine.
+- The guide to running the engines is [`docs/MEDIA.md`](docs/MEDIA.md) (#3682). The routing page shows the profiles (#3663), and the Usage page the files made. A missing key and a missing inbox volume are said plainly (#3708).
+
+### FluidUI media (RFC IR)
+
+- **Pictures, video and sound from the store (P1, P2, #3642, #3643, #3645, #3647, #3648, #3651, #3653, #3656, #3660, #3670).** A surface shows a file from a document, a volume or the run's inbox. The runtime reads it with the run's authority, checks it by its bytes, removes its metadata and keeps a copy for the tenant, up to `max_tenant_mb` (2 GiB). It is off until `workspace.surface.media.enabled`; video and audio also need `.video`. Full screen works only in Chromium-based browsers.
+- **Moving pictures (P3, #3676, #3687).** GIF, APNG, WebP, AVIF and animated SVG get a pause button, move only on the screen, and wait under reduced motion.
+- **Motion, effects and sounds (P4, #3678, #3681, #3684, #3685).** A node can say how it enters or draw the eye. An effect plays at a gesture, on a data change, for the others on a shared surface, or when the agent calls `Surface op=effect`. A person can turn the sounds off.
+- **Text, tables and feeds from the store (P5, #3688, #3690, #3693).** A node names a document's chunk or a read-only SQL query, so the agent need not write the content out. Two new feeds keep them current while someone has the page open.
+- **Galleries and Lottie (P6, #3694, #3698, #3706).** Up to 60 pictures that enlarge on a tap, and animations with parts an effect can start. A Lottie file is rebuilt from an allowlist, without scripts.
+- **How much is stored (P7, #3699).** The Usage page shows a tenant's surface media and warns from 90%.
+
+### Suggested next message (RFC IS)
+
+- **`suggestions: {enabled, max_words}` on an agent (#3644, #3646, #3649).** When an interactive run waits, one short extra call proposes what to type next. It is shown and never sent by itself, is not stored, and is charged to the run under the purpose `suggest`. A run may turn it off, or on for an agent that has the block. On Ollama the call runs without thinking.
+
+### Sign-in
+
+- **Invite a person to an OIDC gate by address (RFC IV P1, #3701).** With `identity_map.invitations: true`, an operator invites an address over the API. The first sign-in that proves it links the provider's id to that user, and the address is not used again. Any preset but `google` must list the domains it is trusted for; `entra` is not supported. The Web UI for it is not in this release, and loomcycle sends no mail.
+
+### Webhooks
+
+- **`url_credential` for a URL that is itself the secret (RFC HX, #3700).** A Teams workflow URL, or a Slack or Discord incoming webhook, is kept as a credential; the definition shows only the public start of it.
+
+### Fixes
+
+- **An agent's prompt counts once toward the 128 KiB definition limit (#3718).** The runtime's own copy of the prompt was counted too, so a prompt over about 64 KB was refused, and so was a fork that rewrote a long one.
+- **FluidUI works in Safari (#3641).** A surface drew nothing and sent nothing there. If a proxy rewrites `Host`, set `LOOMCYCLE_PUBLIC_URL`. Tab also stays inside an open dialog (#3711), and text fades with the page on a theme switch (#3713).
+- **A dialog inside a card is drawn above what follows the card (#3696).**
+- **A rate limit met on one key no longer holds back the others (#3661).** One tenant's used-up quota took the model away from every tenant and from the operator.
+- **Transcription against an https server that speaks HTTP/2 (#3705).** The client read the answer as HTTP/1.1. The fault was found with generated media; transcription has used the same client since v1.125.0.
+- **Token counts a transcription endpoint reports are bounded by the length of the audio (#3697).**
+- **Dependencies (#3673).** `es-toolkit` and `axios` are updated for GHSA-mc5p-3gj7-h877 and GHSA-6746-99mh-37fc.
+
 ## What's in v1.190.0
 
 *A program an agent writes in its workspace can now call loomcycle itself, as the run that owns the workspace: documents, SQL Memory, files and capped model calls, limited to an exact list of tools and operations in the agent's definition, with no token in the workspace (RFC IO; off by default). A person can work in several tenants under one sign-in: a tenant admits a user of another tenant as a guest, and the Web UI gets a tenant switcher (RFC IP; off by default). An agent can say how much it recommends each option of a question, from 0.0 to 1.0, and the Web UI draws the options accordingly (RFC IQ). Several fixes close cases where a JSON key in another letter case was used but not checked; one of them kept a secret in a run draft other members could read.*

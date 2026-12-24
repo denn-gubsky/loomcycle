@@ -240,6 +240,29 @@ func runsNoLoop(run store.Run) bool {
 		strings.HasPrefix(run.AgentID, channelhooks.HookAgentPrefix)
 }
 
+// refuseMemberRetune refuses, on a team walk's member, the settings nothing
+// reads there. Whether a member is held for review is its walk's to decide
+// (runTeamMember), and no park for input is wired for one at all, so each of
+// these used to be stored and answered with 200 while the member ran on to its
+// end. Turning one off is let through: that is what a member already does.
+func refuseMemberRetune(run store.Run, in *runOverridesWire) error {
+	if !run.IsWalkMember() {
+		return nil
+	}
+	on := func(b *bool) bool { return b != nil && *b }
+	switch {
+	case on(in.Interactive):
+		return fmt.Errorf("%w: interactive: the run is a member of a team walk, which cannot be parked for input; "+
+			"send it a message while it works, or arm \"<state>:review\" on the walk's breakpoints to hold its answer", runner.ErrInvalidArgument)
+	case on(in.WakeOnChildEnd):
+		return fmt.Errorf("%w: wake_on_child_end: the run is a member of a team walk, which never parks for input", runner.ErrInvalidArgument)
+	case on(in.Review):
+		return fmt.Errorf("%w: review: the run is a member of a team walk, which decides what is held; "+
+			"arm \"<state>:review\" on the walk's breakpoints", runner.ErrInvalidArgument)
+	}
+	return nil
+}
+
 // retuneRun merges an override into a live run's stored configuration.
 //
 // MERGE, not replace: an operator changing the model must not silently drop the
@@ -273,6 +296,9 @@ func (s *Server) retuneRun(ctx context.Context, run store.Run, in *runOverridesW
 	// to it. A no-trace run's row holds its mode and nothing else.
 	if run.Retention == retentionmode.None {
 		return runConfigRecord{}, &noTraceRefusal{Status: 409, Msg: "a no-trace run cannot be retuned: its settings are not stored"}
+	}
+	if err := refuseMemberRetune(run, in); err != nil {
+		return runConfigRecord{}, err
 	}
 	agentDef, ok := s.lookupAgent(runTeamScopeCtx(ctx, run), run.TenantID, run.Agent)
 	if !ok {

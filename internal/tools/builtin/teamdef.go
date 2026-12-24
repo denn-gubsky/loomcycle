@@ -401,7 +401,7 @@ const teamDefInputSchema = `{
     "input":          {"type": "string", "description": "run: the initial input handed to the entry state's agent (the task/prompt the team works on)."},
     "vars":           {"type": "object", "additionalProperties": {"type": "string"}, "description": "run (optional): values for this walk's variables, name → text, read by the team's prompts as ${var.<name>}. Only a name the team's definition declares in its vars is accepted; any other is refused before anything runs, with the declared names. A value given here replaces the team's default for this walk; a vars state, a capture or a starter's binds may still overwrite it as the walk runs. Literal text: never expanded, no {{ or }}, at most 4096 bytes."},
     "board_chunk_id": {"type": "string", "description": "run (optional): bind the walk to a Document chunk task board. Each state transition persists chunk.status = the current team state (durable progress), and a later run RESUMES from the persisted status. Omit for an ephemeral run (default)."},
-    "board_scope":    {"type": "string", "enum": ["agent","user"], "description": "run (optional): the Document scope of board_chunk_id (default user)."},
+    "board_scope":    {"type": "string", "enum": ["agent","user","tenant"], "description": "run (optional): the Document scope of board_chunk_id (default user). tenant needs the tenant grant in memory_scopes and in sql_scopes, as the Document tool does."},
     "idempotency_key": {"type": "string", "description": "run (optional): makes starting this walk safe to retry. 1 to 200 characters of [A-Za-z0-9:._-]. A second run with the same key, from the same tenant and user, starts nothing and answers with the walk the key already holds, marked deduplicated: true — its run_id and status, and its final_state and final_output once it has ended. A retry of a walk still running is answered at once in every mode; it does not wait for the walk. The answer has no steps: read the walk's member runs for those. The rest of the request is not compared. Not with board_chunk_id (a board-bound walk resumes its stored position) or mode poll."},
     "interrupt_on_cap": {"type": "boolean", "description": "run (optional): when a state hits its iteration cap, ask a human (Interruption) whether to continue / reroute:<state> / abort instead of returning the iteration_cap outcome. An unanswered/timed-out/declined ask aborts (still terminates). Default false."},
     "mode":             {"type": "string", "enum": ["detach","poll"], "description": "run (optional): omit to wait for the walk and get its trace. \"detach\" returns {run_id, status:\"running\"} immediately and the walk continues in the background, outside your run — use it when you need a handle WHILE the walk runs, to arm a breakpoint, answer a pause, or watch progress. \"poll\" (inside an agent's run) returns {run_id, state:\"running\"} immediately and the walk runs as a background child of your run: you keep working, are told when it ends, read it with op=poll, and your run does not end while it is still running; it is cancelled with your run. Either way the response carries run_id."},
@@ -514,7 +514,7 @@ type teamDefInput struct {
 	HighlightState string          `json:"highlight_state,omitempty"`  // render_diagram: mark a state
 	Input          string          `json:"input,omitempty"`            // run: initial input to the entry state
 	BoardChunkID   string          `json:"board_chunk_id,omitempty"`   // run: bind the walk to a Document chunk board
-	BoardScope     string          `json:"board_scope,omitempty"`      // run: board_chunk_id's Document scope (agent|user, default user)
+	BoardScope     string          `json:"board_scope,omitempty"`      // run: board_chunk_id's Document scope (agent|user|tenant, default user)
 	InterruptOnCap bool            `json:"interrupt_on_cap,omitempty"` // run: escalate an iteration cap to a human instead of aborting
 	// run: makes the start safe to retry — a second start with the same key,
 	// by the same tenant and user, starts nothing and answers with this walk.
@@ -2009,6 +2009,12 @@ func (t *TeamDef) runBuildRunner(in teamDefInput, w *teamWalk) (bool, tools.Resu
 				held(true)
 				answer, aerr := t.AskHuman(c, formatBreakpoint(row.Name, bp))
 				held(false)
+				if aerr != nil && errors.Is(context.Cause(c), teamrun.ErrDisarmed) {
+					// Nobody answered because the pause was turned off under the
+					// ask. An answer that came first has no error and stands.
+					w.lastBreak = "disarmed"
+					return teamrun.BreakDecision{Action: teamrun.BreakContinue}, nil
+				}
 				if aerr != nil {
 					// Unavailable / timed out / cancelled / declined → abort.
 					// A debugger nobody can answer must not release the wave.

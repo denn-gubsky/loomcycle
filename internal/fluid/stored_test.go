@@ -2,6 +2,7 @@ package fluid
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -137,6 +138,74 @@ func TestStoredTree_AChangedPropIsJudgedAlone(t *testing.T) {
 		}
 		if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "update", "id": "i", "props": `+c.props+`}]}`); (err == nil) != c.ok {
 			t.Errorf("{%s} + %s by a patch: %v; want taken %v", c.image, c.props, err, c.ok)
+		}
+	}
+}
+
+// TestStoredTree_HoweverManyOldNodesShareAnID: every reaction may put its own
+// old node under one id, after nodes of another type too.
+func TestStoredTree_HoweverManyOldNodesShareAnID(t *testing.T) {
+	var buttons []string
+	for i := range 40 {
+		buttons = append(buttons, fmt.Sprintf(`{"id": "b%d", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "replace", "id": "i", "node": {"id": "i", "type": "text", "text": "%d", "src": "old text"}}]}}},
+			{"id": "c%d", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "replace", "id": "i", "node": {"id": "i", "type": "image", "emoji": "x", "src": "https://example.com/%d.png"}}]}}}`, i, i, i, i))
+	}
+	tr, err := ParseTree([]byte(`{"rev": 1, "root": {"id": "r", "type": "stack", "children": [` + strings.Join(buttons, ",") + `,
+		{"id": "i", "type": "image", "emoji": "x", "width": 320}, {"id": "h", "type": "heading", "text": "a"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "update", "id": "h", "props": {"text": "b"}}]}`); err != nil {
+		t.Errorf("a patch elsewhere: %v", err)
+	}
+	if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "update", "id": "i", "props": {"src": "https://example.com/new.png"}}]}`); err == nil {
+		t.Error("a new bad src was taken")
+	}
+	// What the text of that id held is not what the image held.
+	if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "replace", "id": "i", "node": {"id": "i", "type": "image", "emoji": null, "src": "old text"}}]}`); err == nil {
+		t.Error("a bad src only a text of the id held was taken")
+	}
+}
+
+// TestStoredTree_HoweverManyOldUpdatesShareAnID is the same of the updates
+// reactions prepare.
+func TestStoredTree_HoweverManyOldUpdatesShareAnID(t *testing.T) {
+	var buttons []string
+	for i := range 40 {
+		buttons = append(buttons, fmt.Sprintf(`{"id": "b%d", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "update", "id": "t", "props": {"src": "old %d"}}]}}}`, i, i))
+	}
+	tr, err := ParseTree([]byte(`{"rev": 1, "root": {"id": "r", "type": "stack", "children": [` + strings.Join(buttons, ",") + `,
+		{"id": "t", "type": "text", "text": "a"}, {"id": "h", "type": "heading", "text": "a"}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "update", "id": "h", "props": {"text": "b"}}]}`); err != nil {
+		t.Errorf("a patch elsewhere: %v", err)
+	}
+	if _, err := applyJSON(t, tr, `{"fluid": 1, "kind": "patch", "ops": [{"op": "insert", "parent": "r", "index": 0, "node": {"id": "n", "type": "button", "label": "Go", "on": {"press": {"event": "go", "then": [{"op": "update", "id": "t", "props": {"src": "new"}}]}}}}]}`); err == nil || !strings.Contains(err.Error(), "a text's src must be") {
+		t.Errorf("a new update with a bad src: %v", err)
+	}
+}
+
+// TestMeaning_IsOneTextForEveryWayToWriteAValue: it agrees with sameJSON, and
+// finds a number over the bounds equal to itself only.
+func TestMeaning_IsOneTextForEveryWayToWriteAValue(t *testing.T) {
+	values := []string{`1`, `1.0`, `10e-1`, `"1"`, `"n1"`, `"s1"`, `true`, `"true"`, `false`, `0`, `-0`, `""`, `[]`, `{}`, `[1]`, `[1.0]`, `["1"]`, `[[1]]`,
+		`{"a": 1, "b": 2}`, `{"b":2.0,"a":1}`, `{"a": "1", "b": 2}`, `{"a": null}`, `[null]`, `"null"`, `0.1`, `1e-1`, `"\u0061"`, `"a"`, `12345678901234567890`, `12345678901234567891`}
+	for _, a := range values {
+		for _, b := range values {
+			x, y := json.RawMessage(a), json.RawMessage(b)
+			if got, want := meaning(x) == meaning(y), sameJSON(x, y); got != want {
+				t.Errorf("%s and %s have one meaning: %v; sameJSON: %v", a, b, got, want)
+			}
+		}
+	}
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{{`null`, ``, true}, {` null `, `null`, true}, {`1e999`, `1e999`, true}, {`[1e999]`, `[ 1e999 ]`, true}, {`1e999`, `1e998`, false}, {`1e999`, `null`, false}, {`"?"`, ``, false}} {
+		if got := meaning(json.RawMessage(c.a)) == meaning(json.RawMessage(c.b)); got != c.same {
+			t.Errorf("%q and %q have one meaning: %v", c.a, c.b, got)
 		}
 	}
 }
