@@ -5419,6 +5419,7 @@ export class LoomcycleClient {
     if (target.reviewTtlSeconds !== undefined) body.review_ttl_seconds = target.reviewTtlSeconds;
     if (target.idempotencyKey !== undefined) body.idempotency_key = target.idempotencyKey;
     if (target.interruptOnCap !== undefined) body.interrupt_on_cap = target.interruptOnCap;
+    if (target.limits !== undefined) body.limits = target.limits;
     return postJSON<TeamRunResult | TeamRunDetached>(this.ctx, "/v1/_teamdef", body, opts);
   }
 

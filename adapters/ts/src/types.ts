@@ -120,6 +120,9 @@ export type EventType =
   // On a team walk's own run: one visit to a `decision` state, with the
   // transition taken and the model's answer (`AgentEvent.team_decision`).
   | "team_decision"
+  // On a team walk's own run: the state it enters, which round that is and how
+  // much of each loop limit is used (`AgentEvent.team_progress`).
+  | "team_progress"
   // RFC BH: the operator stopped THIS turn (the run itself continues, and an
   // interactive run parks).
   | "turn_cancelled"
@@ -699,6 +702,41 @@ export interface ErrorInfo {
   /** The correct shape of the call that failed, on a failed tool call whose
    *  shape may be the cause. */
   correct_call_format?: CallFormat;
+}
+
+/** Where a team walk is and how much of its loop limits it has used: the
+ *  `team_progress` payload, and `team_progress` on the walk's run. */
+export interface TeamProgressInfo {
+  /** The state the walk entered. */
+  state: string;
+  /** The walk's ordinal of state visits, as a member run's `state_visit`.
+   *  Absent, like the two below, at an end state. */
+  visit?: number;
+  /** Which entry of `state` this is, and how many the walk may make. */
+  iteration?: number;
+  iteration_limit?: number;
+  /** Set when a used-up limit sent the walk to `state`. */
+  limit?: "state" | "transition";
+  /** The team's limited transitions. */
+  takes?: TeamTakes[];
+}
+
+/** How much of one transition's `max_takes` a walk has used. */
+export interface TeamTakes {
+  from: string;
+  on: string;
+  to: string;
+  taken: number;
+  max_takes: number;
+}
+
+/** Loop limits for one walk in place of the definition's, each 1 to 1000. */
+export interface TeamRunLimits {
+  /** The cap of every state without its own. */
+  max_iterations?: number;
+  /** State id to its cap. */
+  states?: Record<string, number>;
+  transitions?: { from: string; on: string; max_takes: number }[];
 }
 
 /** One visit of a team walk to a `decision` state (the `team_decision`
@@ -1473,6 +1511,8 @@ export interface AgentEvent {
    *  {@link LoomcycleClient.streamRunByID}: while the walk runs, and after
    *  it has ended. */
   team_decision?: TeamDecisionInfo;
+  /** Payload on `event: team_progress`, on the WALK's run. */
+  team_progress?: TeamProgressInfo;
   /** Set on `event: override` frames — what the operator changed, and from
    *  what to what. */
   override?: OverrideInfo;
@@ -2237,6 +2277,9 @@ export interface Agent {
    *  {@link LoomcycleClient.getAgent} / getRun only, and only while the run is
    *  held. */
   held_review?: HeldReview;
+  /** On a team walk's run: the last state it entered and its loop counts.
+   *  {@link LoomcycleClient.getAgent} / getRun only. */
+  team_progress?: TeamProgressInfo;
   /** Where a `queued` run stands now: 1 is the next to start. For
    *  `queue_reason: "user_cap"` it counts only the same user's waiting runs.
    *  {@link LoomcycleClient.getAgent} / getRun only, from the replica that
@@ -2518,6 +2561,8 @@ export interface RunSpecTeam {
   review?: string[];
   review_ttl_seconds?: number;
   interrupt_on_cap?: boolean;
+  /** The loop limits this start gave; absent when it gave none. */
+  limits?: TeamRunLimits;
 }
 
 /** A finished run's answer (RFC DI). */
@@ -6067,6 +6112,9 @@ export interface TeamRunTarget {
    *  `iteration_cap` or `transition_cap` outcome. An ask nobody answers, that times out or is
    *  declined aborts the walk. Default false. */
   interruptOnCap?: boolean;
+  /** Loop limits for this walk in place of the definition's, higher or lower.
+   *  A state or transition the team does not have is refused. */
+  limits?: TeamRunLimits;
 }
 
 /** What {@link LoomcycleClient.runTeam} returns for `mode: "detach"` — the

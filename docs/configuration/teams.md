@@ -189,6 +189,29 @@ transitions:
 - The counts belong to one walk. A walk bound to a board card that is started again
   counts from zero.
 
+One walk may be given other numbers, higher or lower, without a fork:
+
+```json
+{"op": "run", "name": "dev-team", "input": "…",
+ "limits": {"max_iterations": 5, "states": {"develop": 4},
+            "transitions": [{"from": "review", "on": "pushback:rework", "max_takes": 1}]}}
+```
+
+Each is 1 to 1000. A state or transition the team does not have is refused before
+anything runs, and where a used-up limit leads stays the definition's. The walk's
+run keeps them in `spec.team.limits`.
+
+The counts are on the walk's own run: `team_progress` of `GET /v1/runs/{run_id}`,
+and a `team_progress` event at each state the walk enters.
+
+```json
+{"state": "develop", "visit": 3, "iteration": 2, "iteration_limit": 4,
+ "takes": [{"from": "review", "on": "pushback:rework", "to": "develop", "taken": 1, "max_takes": 1}]}
+```
+
+`limit` is set (`"transition"` or `"state"`) when a used-up limit sent the walk to
+that state. At an end state there is no visit and no iteration.
+
 A state's prompts can say which round it is: `${team.iteration}` of
 `${team.iteration_limit}`, with `${team.iterations_left}` after this one.
 `${team.takes_left}` is the fewest takes left among the limited transitions out of

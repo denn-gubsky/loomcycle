@@ -686,6 +686,14 @@ export interface EventPayload {
   // "team_decision" sidecar — on a team walk's own run, one visit to a
   // decision state: the transition taken and the model's answer.
   team_decision?: { state: string; visit: number; edge: string; next: string; answer: unknown };
+  // "team_progress" sidecar — on a team walk's own run, the state it enters.
+  team_progress?: {
+    state: string;
+    iteration?: number;
+    iteration_limit?: number;
+    limit?: "state" | "transition";
+    takes?: { from: string; on: string; to: string; taken: number; max_takes: number }[];
+  };
 }
 
 // HookDecisionEventInfo mirrors providers.HookDecisionInfo. A hook that passed

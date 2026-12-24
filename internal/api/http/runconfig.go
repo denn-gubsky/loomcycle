@@ -17,6 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/redact"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -517,6 +518,8 @@ type teamWalkRecord struct {
 	Review         []string       `json:"review,omitempty"`
 	ReviewTTL      int            `json:"review_ttl_seconds,omitempty"`
 	InterruptOnCap bool           `json:"interrupt_on_cap,omitempty"`
+	// Limits are the loop limits this start gave in place of the definition's.
+	Limits *teamgraph.Limits `json:"limits,omitempty"`
 
 	// Vars are the variable values the caller supplied at start, each masked
 	// like the input. Only those: a default is in the definition version this
@@ -574,6 +577,7 @@ func teamWalkRecordOf(r *redact.Redactor, spec builtin.WalkRunSpec) *teamWalkRec
 		Review:         spec.Review,
 		ReviewTTL:      spec.ReviewTTLSeconds,
 		InterruptOnCap: spec.InterruptOnCap,
+		Limits:         spec.Limits,
 	}
 	if len(spec.Vars) > 0 {
 		rec.Vars = make(map[string]string, len(spec.Vars))
