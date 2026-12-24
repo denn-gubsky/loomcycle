@@ -3921,7 +3921,7 @@ class LoomcycleClient:
         return {"run_id": resp.run_id, "stopped": resp.stopped, "parked": resp.parked}
 
     async def review_run(
-        self, run_id: str, decision: str, *, feedback: str = ""
+        self, run_id: str, decision: str, *, feedback: str = "", round: int = 0
     ) -> Mapping[str, Any]:
         """Deliver a verdict on a run held for review (RFC DJ; mirror of
         ``POST /v1/runs/{run_id}/review``) — one started or retuned with
@@ -3933,11 +3933,16 @@ class LoomcycleClient:
         ends the run with status ``"rejected"``. Returns
         ``{run_id, decision, delivered}``.
 
-        A run that is live but not held raises :class:`LoomcycleError` with
-        ``code=FAILED_PRECONDITION``; an unknown, finished or cross-tenant run
+        ``round`` is the round of the answer you read (``held_review["round"]``
+        on :meth:`get_run`). A run held at another round, because someone else
+        sent the answer back meanwhile, refuses the verdict; 0 rules on whatever
+        is held.
+
+        A run that is live but not held, or held at another round, raises
+        :class:`LoomcycleError` with ``code=FAILED_PRECONDITION``; an unknown, finished or cross-tenant run
         maps to :class:`AgentNotFoundError` (NotFound); another decision, or
         feedback with an approval, to :class:`InvalidArgumentError`."""
-        req = pb.ReviewRunRequest(run_id=run_id, decision=decision, feedback=feedback)
+        req = pb.ReviewRunRequest(run_id=run_id, decision=decision, feedback=feedback, round=round)
         try:
             resp = await self._stub.ReviewRun(req, metadata=self._auth_metadata())
         except grpc.aio.AioRpcError as e:
@@ -5384,6 +5389,16 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
         # awaited_on names the channel or interruption kind.
         "awaited_state": a.awaited_state,
         "awaited_on": a.awaited_on,
+        # The answer a run held for review waits for a verdict on: {"round",
+        # "held_by", "expires_at", "answer"}. get_agent / get_run only; None
+        # unless the run is held. Not the run's result, which a run has only
+        # once it has ended.
+        "held_review": {
+            "round": a.held_review.round,
+            "held_by": a.held_review.held_by,
+            "expires_at": a.held_review.expires_at,
+            "answer": a.held_review.answer,
+        } if a.HasField("held_review") else None,
         # Where a "queued" run stands now: 1 is the next to start; the reason
         # is "user_cap" or "global_cap". get_agent / get_run only, from the
         # replica holding the run's wait; 0 / "" on every other run.

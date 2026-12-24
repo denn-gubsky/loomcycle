@@ -20,6 +20,7 @@ package teamrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
@@ -79,6 +80,10 @@ type Task struct {
 	// and a reroute to 0, so the count cannot tell two visits of one state
 	// apart. A rerouted entry dispatches nothing and consumes no visit.
 	StateVisit int
+	// leavesOnCancel is whether the state being run has a `cancelled`
+	// transition. Walk sets it before each handler: a fan-out ends at its first
+	// cancelled member only when the walk has somewhere to go.
+	leavesOnCancel bool
 	// Vars carries the workflow's ${var.*} values across states. A flat string
 	// map on purpose — see Expand for why this is not a typed variable bus.
 	// Nil until a state assigns or captures one; use SetVar rather than writing
@@ -115,6 +120,9 @@ type StepRecord struct {
 	Next    string // the destination state
 	Output  string // the handler's output
 	Answer  string // a decision state's answer, as JSON; "" for every other kind
+	// CancelledRun is the run whose cancel took the `cancelled` transition; ""
+	// for every other.
+	CancelledRun string
 }
 
 // ErrIterationCap is returned when a state is entered more than the definition's
@@ -303,7 +311,16 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 		}
 
 		task.StateVisit++
+		_, task.leavesOnCancel = teamgraph.NextState(d, st.ID, teamgraph.OnCancelled)
 		out, err := r.RunHandler(ctx, st, task)
+		var cancelled *MemberCancelledError
+		if task.leavesOnCancel && ctx.Err() == nil && errors.As(err, &cancelled) {
+			// The next state gets what this one was handed: the cancelled run's
+			// answer, if it had one, is unfinished work.
+			out, err = Outcome{Output: task.Input, Edge: teamgraph.OnCancelled}, nil
+		} else {
+			cancelled = nil
+		}
 		if err != nil {
 			return trace, fmt.Errorf("teamrun: state %q handler: %w", st.ID, err)
 		}
@@ -317,6 +334,9 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 				edge = out.Fallback
 			}
 		}
+		if edge == teamgraph.OnCancelled && cancelled == nil {
+			ok = false // an agent named it; only a cancel takes it
+		}
 		if !ok {
 			return trace, fmt.Errorf("teamrun: state %q handler selected edge %q with no matching transition", st.ID, edge)
 		}
@@ -324,7 +344,13 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 		if cfg.onDecision != nil && st.Handler.Kind == teamgraph.HandlerDecision {
 			cfg.onDecision(ctx, DecisionVisit{State: st.ID, Visit: task.StateVisit, Edge: edge, Next: next, Answer: out.Answer})
 		}
+		cancelledRun := ""
+		if cancelled != nil {
+			cancelledRun = cancelled.RunID
+		}
 		trace = append(trace, StepRecord{
+			CancelledRun: cancelledRun,
+
 			State:   st.ID,
 			Handler: st.Handler.Kind,
 			Agent:   st.Handler.Agent,

@@ -114,7 +114,7 @@ func TestHeldSubagent_WaitsForAVerdictAndTheParentSeesIt(t *testing.T) {
 	if childRun == "" {
 		t.Fatal("the hold names no child run")
 	}
-	if _, err := h.srv.ReviewRun(context.Background(), childRun, "approve", "", "api"); err != nil {
+	if _, err := h.srv.ReviewRun(context.Background(), childRun, "approve", "", 0, "api"); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	if err := <-done; err != nil {
@@ -132,7 +132,7 @@ func TestHeldSubagent_WaitsForAVerdictAndTheParentSeesIt(t *testing.T) {
 // call reports as a failure, and the release says rejected.
 func TestHeldSubagent_ARejectionFailsTheParentsCall(t *testing.T) {
 	h, events, done, _, childRun := heldChild(t)
-	if _, err := h.srv.ReviewRun(context.Background(), childRun, "reject", "", "api"); err != nil {
+	if _, err := h.srv.ReviewRun(context.Background(), childRun, "reject", "", 0, "api"); err != nil {
 		t.Fatalf("reject: %v", err)
 	}
 	if err := <-done; err == nil || !strings.Contains(err.Error(), "rejected") {
@@ -153,7 +153,7 @@ func TestHeldSubagent_TakesNoSteerOrRetune(t *testing.T) {
 	if _, err := h.srv.runForSteer(context.Background(), childRun); !errors.Is(err, connector.ErrRunNotInFlight) {
 		t.Errorf("retune gate: err %v, want not in flight", err)
 	}
-	if _, err := h.srv.ReviewRun(context.Background(), childRun, "approve", "", "api"); err != nil {
+	if _, err := h.srv.ReviewRun(context.Background(), childRun, "approve", "", 0, "api"); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	<-done

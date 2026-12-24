@@ -3,6 +3,7 @@ package teamrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -135,7 +136,31 @@ type SpawnResult struct {
 	// Structured keep its last answer, for the entries that carry a failed
 	// member's answer: a parallel results row and a Starter's sink message.
 	Capped bool
+	// CancelRequested is set for a member somebody cancelled: this run, not the
+	// walk around it, and not a limit that ran out. Status cannot tell them
+	// apart — a timeout and an answer the provider cut are recorded cancelled
+	// too — and only this one takes a state's `cancelled` transition.
+	CancelRequested bool
 }
+
+// MemberCancelledError is a member somebody cancelled (CancelRequested). The
+// walk takes the state's `cancelled` transition on it, or fails with it when
+// the state has none.
+type MemberCancelledError struct {
+	Agent string
+	RunID string
+	Err   error // what the member's run ended with, if anything
+}
+
+func (e *MemberCancelledError) Error() string {
+	msg := fmt.Sprintf("%q was cancelled (run %s)", e.Agent, e.RunID)
+	if e.Err != nil {
+		msg += ": " + e.Err.Error()
+	}
+	return msg
+}
+
+func (e *MemberCancelledError) Unwrap() error { return e.Err }
 
 // MemberRejected is the SpawnResult.Status of a member a reviewer turned down.
 // It is the run's own status value (store.RunRejected) — teamrun does not
@@ -153,6 +178,11 @@ const MemberMaxIterations = "max_iterations"
 // so it counts as failed here rather than as work to thread onward.
 func (r *agentRunner) spawnWork(ctx context.Context, agent string, p Prompt) (SpawnResult, error) {
 	sp, err := r.spawnMember(ctx, agent, p, "")
+	if sp.CancelRequested {
+		// Its run is recorded cancelled even when the cancel came as it
+		// finished, so its answer is not used.
+		return sp, &MemberCancelledError{Agent: agent, RunID: sp.RunID, Err: err}
+	}
 	if err == nil && sp.Status == MemberRejected {
 		err = fmt.Errorf("the answer of %q was rejected (run %s)", agent, sp.RunID)
 	}
@@ -511,7 +541,7 @@ func (r *agentRunner) runHandler(ctx context.Context, st teamgraph.State, task *
 		return r.capturedFrom(st, task, oc, answer)
 
 	case teamgraph.HandlerParallel:
-		results, err := r.runParallel(ctx, st, input, env)
+		results, err := r.runParallel(ctx, st, input, env, task.leavesOnCancel)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -728,7 +758,11 @@ func (r *agentRunner) noteRefused(stateID, field string, refused []string) {
 // Only the "enough successes" threshold cancels siblings — a failure never does,
 // so wait:all awaits every agent as documented — and not while the state's
 // review is armed, when a sibling still out may be held for a verdict.
-func (r *agentRunner) runParallel(ctx context.Context, st teamgraph.State, input string, env Env) ([]agentResult, error) {
+//
+// leavesOnCancel is whether the state has a `cancelled` transition: then a
+// member somebody cancels ends the state, whatever its siblings did, and the
+// MemberCancelledError is returned. Without one it is a failed row.
+func (r *agentRunner) runParallel(ctx context.Context, st teamgraph.State, input string, env Env, leavesOnCancel bool) ([]agentResult, error) {
 	agents := st.Handler.Agents
 	// One node, one role: every member of a fan-out shares this state's system
 	// prompt and input. States whose members need DIFFERENT roles are separate
@@ -748,6 +782,7 @@ func (r *agentRunner) runParallel(ctx context.Context, st teamgraph.State, input
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	successes := 0
+	var cancelled *MemberCancelledError // the first one, when leavesOnCancel
 
 	for i, name := range agents {
 		i, name := i, name
@@ -774,6 +809,16 @@ func (r *agentRunner) runParallel(ctx context.Context, st teamgraph.State, input
 			}
 			sp, spawnErr := r.spawnWork(r.withMemberReview(runCtx, st), name, prompt)
 			finished = true
+			var stopped *MemberCancelledError
+			if leavesOnCancel && errors.As(spawnErr, &stopped) {
+				mu.Lock()
+				defer mu.Unlock()
+				if cancelled == nil {
+					cancelled = stopped
+				}
+				cancel() // the state is over, a held sibling's review with it
+				return
+			}
 			if spawnErr != nil {
 				results[i] = agentResult{Index: i, Agent: name, RunID: sp.RunID, Ok: false, Error: spawnErr.Error()}
 				if sp.Capped {
@@ -797,6 +842,9 @@ func (r *agentRunner) runParallel(ctx context.Context, st teamgraph.State, input
 		})
 	}
 	wg.Wait()
+	if cancelled != nil {
+		return nil, cancelled
+	}
 
 	if successes < need {
 		wait := st.Handler.Wait

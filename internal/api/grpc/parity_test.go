@@ -77,13 +77,17 @@ func (m *parityMock) CancelTurn(_ context.Context, runID, reason string) (bool, 
 	return m.cancelStopped, m.cancelParked, m.cancelErr
 }
 
-func (m *parityMock) ReviewRun(_ context.Context, runID, decision, feedback, source string) (bool, error) {
-	m.lastReview = reviewCall{runID, decision, feedback, source}
+func (m *parityMock) ReviewRun(_ context.Context, runID, decision, feedback string, round int, source string) (bool, error) {
+	m.lastReview = reviewCall{runID, decision, feedback, round, source}
 	return m.reviewDelivered, m.reviewErr
 }
 
 // reviewCall records the args the gRPC ReviewRun handler forwarded.
-type reviewCall struct{ runID, decision, feedback, source string }
+type reviewCall struct {
+	runID, decision, feedback string
+	round                     int
+	source                    string
+}
 
 func (m *parityMock) ResolveInterrupt(_ context.Context, runID, interruptID, kind, answer, resolvedBy, disposition string, act connector.InterruptAction) (string, error) {
 	m.lastResolve = resolveCall{runID, interruptID, kind, answer, resolvedBy, disposition, act}

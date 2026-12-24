@@ -22,6 +22,7 @@ import (
 type reviewRequest struct {
 	Decision string `json:"decision"`
 	Feedback string `json:"feedback,omitempty"`
+	Round    int    `json:"round,omitempty"` // the answer ruled on; 0 = whatever is held
 }
 
 // ReviewRun delivers an operator's verdict to a run held for review: approve
@@ -30,6 +31,10 @@ type reviewRequest struct {
 // feedback ends it rejected. source is resolved by the caller at its auth
 // boundary, never taken from the wire.
 //
+// round, when set, must be the round the run is held at: two people reviewing
+// one run could otherwise have the second one's verdict land on a revision only
+// the first one's feedback produced, which nobody has read.
+//
 // This is an operator act and is never offered as a tool: an agent must not be
 // able to approve its own answer, or a sibling's.
 //
@@ -37,7 +42,7 @@ type reviewRequest struct {
 // a verdict sent to a replica that does not own the run still reaches it (the
 // push below routes across replicas). A run the caller may not see is the same
 // opaque ErrRunNotInFlight as one that does not exist.
-func (s *Server) ReviewRun(ctx context.Context, runID, decision, feedback, source string) (bool, error) {
+func (s *Server) ReviewRun(ctx context.Context, runID, decision, feedback string, round int, source string) (bool, error) {
 	if s.steerReg == nil || s.store == nil {
 		return false, connector.ErrSteeringUnavailable
 	}
@@ -62,6 +67,10 @@ func (s *Server) ReviewRun(ctx context.Context, runID, decision, feedback, sourc
 		return false, fmt.Errorf(`%w: decision must be "approve" or "reject"`, connector.ErrInvalidReviewDecision)
 	}
 
+	if round < 0 {
+		return false, fmt.Errorf("%w: round must be positive, or absent to rule on whatever is held", connector.ErrInvalidReviewDecision)
+	}
+
 	run, err := s.tenantStore(ctx).GetRun(ctx, runID)
 	if err != nil {
 		return false, connector.ErrRunNotInFlight
@@ -83,8 +92,12 @@ func (s *Server) ReviewRun(ctx context.Context, runID, decision, feedback, sourc
 	if run.Status != store.RunRunning {
 		return false, connector.ErrRunNotInFlight
 	}
-	if !s.isHeld(ctx, runID) {
+	hold, held := awaited.HoldOf(ctx, s.store, runID)
+	if !held {
 		return false, connector.ErrRunNotHeld
+	}
+	if round != 0 && round != hold.Round {
+		return false, &connector.ReviewRoundError{Held: hold.Round, Given: round}
 	}
 	// Feedback is a turn the reviewer wrote, which the run revises on: from
 	// someone other than its user, the user's own credentials stay out of it.
@@ -95,7 +108,7 @@ func (s *Server) ReviewRun(ctx context.Context, runID, decision, feedback, sourc
 	}
 
 	return s.pushVerdict(ctx, runID, steer.Message{
-		Kind: kind, Text: feedback, Source: source, EnqueuedAt: time.Now(),
+		Kind: kind, Text: feedback, Round: round, Source: source, EnqueuedAt: time.Now(),
 	})
 }
 
@@ -124,9 +137,18 @@ func heldReviewFrom(events []store.Event) *loop.HeldReview {
 	return nil
 }
 
-// isHeld reports whether the run is held for review.
-func (s *Server) isHeld(ctx context.Context, runID string) bool {
-	return heldForReview(ctx, s.store, runID)
+// HeldReview is the answer a run held for review waits for a verdict on, or nil
+// when it is not held. The gRPC run read shares it. The caller has cleared the
+// reader to see the run.
+func (s *Server) HeldReview(ctx context.Context, run store.Run) *connector.HeldReview {
+	if run.Status != store.RunRunning {
+		return nil
+	}
+	hold, held := awaited.HoldOf(ctx, s.store, run.ID)
+	if !held {
+		return nil
+	}
+	return &connector.HeldReview{Round: hold.Round, HeldBy: hold.HeldBy, ExpiresAt: hold.ExpiresAt, Answer: s.runFinalText(ctx, run)}
 }
 
 func heldForReview(ctx context.Context, st store.Store, runID string) bool {
@@ -171,8 +193,9 @@ func (s *Server) pushVerdict(ctx context.Context, runID string, m steer.Message)
 
 // handleRunReview serves POST /v1/runs/{run_id}/review — an operator's verdict
 // on a run held for review. 404 for a run that is not live (or not the
-// caller's); 409 {code:"not_held"} for a live run that is not held; 400 for a
-// decision other than approve/reject; 429 when the run's input queue is full.
+// caller's); 409 {code:"not_held"} for a live run that is not held, and 409
+// {code:"round_mismatch", round} for one held at another round than the
+// request's; 400 for a decision other than approve/reject; 429 when the run's input queue is full.
 func (s *Server) handleRunReview(w http.ResponseWriter, r *http.Request) {
 	runID := r.PathValue("run_id")
 	if !validIdent(runID) {
@@ -188,7 +211,8 @@ func (s *Server) handleRunReview(w http.ResponseWriter, r *http.Request) {
 	if hasSessionCookie(r) {
 		source = store.InterruptResolvedByWebUI
 	}
-	delivered, err := s.ReviewRun(r.Context(), runID, req.Decision, req.Feedback, source)
+	var mismatch *connector.ReviewRoundError
+	delivered, err := s.ReviewRun(r.Context(), runID, req.Decision, req.Feedback, req.Round, source)
 	switch {
 	case errors.Is(err, connector.ErrInvalidReviewDecision):
 		http.Error(w, strings.TrimPrefix(err.Error(), "connector: "), http.StatusBadRequest)
@@ -196,6 +220,11 @@ func (s *Server) handleRunReview(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, connector.ErrRunNotHeld):
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"code": "not_held", "error": "the run is not held for review",
+		})
+		return
+	case errors.As(err, &mismatch):
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code": "round_mismatch", "error": mismatch.Error(), "round": mismatch.Held,
 		})
 		return
 	case errors.Is(err, connector.ErrSteerQueueFull):
