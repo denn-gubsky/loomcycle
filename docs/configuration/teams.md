@@ -236,6 +236,13 @@ that run. The `stream_open` event echoes it as `filter_parent_run_id`. It is on
 the TypeScript client and `parent_run_id` in Python. With `walk_id` as well, an
 event must pass both.
 
+A member can be steered and retuned while it runs, as any run can, except that
+turning on `interactive`, `wake_on_child_end` or `review` on one is refused with
+400 (`InvalidArgument` over gRPC): a member cannot be parked for input, and what
+is held for review is its walk's to decide. To hold a member's answer, arm
+`"<state>:review"` on the walk's breakpoints; feedback on the held answer is then
+its next user turn.
+
 Every run a walk state starts — an agent and its consolidator, each parallel
 member, a standalone consolidator, a starter's wave — carries `walk_id` plus
 `state` (the state id it ran in) and `state_visit` on its `parent_context`.

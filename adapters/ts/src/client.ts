@@ -892,7 +892,10 @@ export class LoomcycleClient {
    *
    *  The overrides select WITHIN what the agent's definition already allows and
    *  cannot widen it; an override the definition forbids is REFUSED here rather
-   *  than silently dropped, so a rejected retune is visible at the call.
+   *  than silently dropped, so a rejected retune is visible at the call. A
+   *  member of a team walk refuses `interactive`, `wakeOnChildEnd` and `review`
+   *  set to true (400): it cannot be parked for input, and its walk decides
+   *  what is held — arm `"<state>:review"` with `setRunBreakpoints`.
    *
    *  Raises {@link NotFoundError} (404, no in-flight run — which is also what a
    *  run belonging to another tenant returns, deliberately), and 422 when no
