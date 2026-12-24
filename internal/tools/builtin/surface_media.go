@@ -200,7 +200,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 		if err := write(); err != nil {
 			return workspaceRefusal("invalid_tree", err.Error()), false
 		}
-		if err := fluid.Validate(next.Root, s.limits()); err != nil {
+		if err := fluid.CheckTree(next.Root, s.limits()); err != nil {
 			return workspaceRefusal("invalid_tree", err.Error()), false
 		}
 	}

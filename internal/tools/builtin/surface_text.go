@@ -90,7 +90,7 @@ func (s *Surface) pinTexts(ctx context.Context, cur, next fluid.Tree) (tools.Res
 		return workspaceRefusal("invalid_tree", err.Error()), false
 	}
 	// The bodies count in the tree's bounds.
-	if err := fluid.Validate(next.Root, s.limits()); err != nil {
+	if err := fluid.CheckTree(next.Root, s.limits()); err != nil {
 		return workspaceRefusal("invalid_tree", err.Error()), false
 	}
 	return tools.Result{}, true

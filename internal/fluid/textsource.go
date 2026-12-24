@@ -19,19 +19,21 @@ func isText(n *Node) bool { return n.Type == "text" || n.Type == "markdown" }
 
 // checkTexts holds the text sources of a tree being written, its prepared
 // reactions' nodes included, to their shape. Like checkImages it never runs
-// when a stored tree is read.
-func checkTexts(root *Node) (err error) {
+// when a stored tree is read, and lets be what the write leaves as it was.
+func checkTexts(root *Node, old stored) (err error) {
 	kinds := idKinds(Tree{Root: root})
 	walkPrepared(Tree{Root: root}, func(n *Node) {
 		raw, ok := n.Props["src"]
+		if err != nil || !isText(n) || !ok || isNull(raw) {
+			return
+		}
+		_, ok = parseTextSource(raw)
 		switch {
-		case err != nil || !isText(n) || !ok || isNull(raw):
+		case !ok && old.unchanged(n, "src"):
 		case n.From["text"] != "":
 			err = invalidf("node %q: its text comes from src or from the data (from.text), not both", n.ID)
-		default:
-			if _, ok := parseTextSource(raw); !ok {
-				err = invalidf("node %q: a %s's src must be {document: {scope: agent, user or tenant, chunk_id}}", n.ID, n.Type)
-			}
+		case !ok:
+			err = invalidf("node %q: a %s's src must be {document: {scope: agent, user or tenant, chunk_id}}", n.ID, n.Type)
 		}
 	}, func(op PatchOp) {
 		raw, k := op.Props["src"], kinds[op.ID]
@@ -41,7 +43,7 @@ func checkTexts(root *Node) (err error) {
 		switch _, ok := parseTextSource(raw); {
 		case ok && k.picture:
 			err = invalidf("a reaction updates the src of %q, which is a text in one place and a picture or a clip in another: replace the node instead", op.ID)
-		case !ok && !k.picture:
+		case !ok && !k.picture && !(old.kinds[op.ID] == k && old.sets(op, "src")):
 			err = invalidf("a reaction's update of %q: a text's src must be {document: {scope: agent, user or tenant, chunk_id}}", op.ID)
 		}
 	})

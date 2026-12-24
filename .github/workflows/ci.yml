@@ -768,6 +768,11 @@ jobs:
         # deliberate race under these exact flags: `WARNING: DATA RACE`, test
         # FAILs). Drop the -gcflags to get the old coverage back;
         # it costs ~8x in wall-clock, nothing else.
+        #
+        # gopkg.in/yaml.v3 is left out for the same reason: 25 cmd/loomcycle
+        # tests that load a config took 330s with it instrumented and 63s
+        # without (one local run each). Lost: a race whose both sides are
+        # inside the YAML library's code.
         env:
           # The symlink swap-race tests (RFC ES #1) skip where the filesystem
           # has no atomic rename exchange. CI must run them, not skip them.
@@ -775,7 +780,7 @@ jobs:
           PKGS: ${{ steps.sel.outputs.pkgs }}
           SPLIT: ${{ matrix.split }}
         run: |
-          flags=(-race '-gcflags=modernc.org/...=-race=false')
+          flags=(-race '-gcflags=modernc.org/...=-race=false' '-gcflags=gopkg.in/yaml.v3=-race=false')
           run=()
           if [ -n "$SPLIT" ]; then
             # shellcheck disable=SC2086 # one package in a split shard
