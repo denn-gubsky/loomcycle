@@ -179,6 +179,38 @@ func TestShell_UnderReducedMotionALottieWaits(t *testing.T) {
 `, true, browserOptions{})
 }
 
+func TestShell_UnderReducedMotionALottieThatPlaysOnceStandsAtItsEnd(t *testing.T) {
+	runLottieHarness(t, `
+  await draw([{ id: "o", type: "lottie", src: L, loop: false, speed: 4, on: { complete: { event: "over" } } }]);
+  check(await drawn("o") && await until(() => near(at("o"), 59)), "it stands at its last frame, not at " + at("o"));
+  await sleep(200);
+  check(near(at("o"), 59) && !button("o").hidden && button("o").getAttribute("aria-label") === "Play animation", "and stays there, with a button");
+  button("o").click();
+  check(await until(() => at("o") < 40), "which plays it from its start");
+  check(await until(() => near(at("o"), 59) && button("o").getAttribute("aria-label") === "Play animation"), "to its end");
+  button("o").click();
+  check(await until(() => at("o") < 40), "and again");
+
+  await draw([{ id: "w", type: "lottie", src: L }]);
+  check(await drawn("w") && await until(() => near(at("w"), 0)), "one that loops stands at its first");
+  await draw([{ id: "w", type: "lottie", src: L, loop: false }]);
+  check(await until(() => near(at("w"), 59)), "told to play once, at its last");
+  await draw([{ id: "w", type: "lottie", src: L }]);
+  check(await until(() => near(at("w"), 0)), "and told to loop again, at its first");
+
+  // The client asks for less motion halfway through, and then no longer.
+  await draw([{ id: "w", type: "lottie", src: L, loop: false }]);
+  await until(() => near(at("w"), 59));
+  window.parent.postMessage({ harness: "context", context: { reduced_motion: false } }, "*");
+  await sleep(200);
+  check(near(at("w"), 59), "what stood at its end does not start by itself later");
+  await draw([{ id: "h", type: "lottie", src: L, loop: false, speed: .5 }]);
+  check(await drawn("h") && await until(() => at("h") > 3), "a new one plays");
+  window.parent.postMessage({ harness: "context", context: { reduced_motion: true } }, "*");
+  check(await until(() => near(at("h"), 59)), "and goes to its end when less motion is asked for");
+`, true, browserOptions{})
+}
+
 func TestShell_ALottieThatCannotBeDrawnIsMarked(t *testing.T) {
 	runLottieHarness(t, `
   await draw([{ id: "bad", type: "lottie", src: { media: "{{BROKEN}}" } }, { id: "gone", type: "lottie", src: { media: "0".repeat(64) } },

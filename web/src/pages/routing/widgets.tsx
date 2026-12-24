@@ -177,9 +177,19 @@ export function NumberField({
   );
 }
 
-const PRICE_FIELDS = ["input", "output", "cache_read", "cache_write"] as const;
-/** A speech model is billed by its tokens, the minute or the character. */
-const AUDIO_PRICE_FIELDS = ["input", "output", "per_minute", "per_million_chars"] as const;
+/** What a model other than a chat one is for. */
+export type Service = "audio" | "media";
+
+/** What each is billed by: a speech model by its tokens, the minute or the
+ *  character, one that makes media by its tokens, the file or the minute. */
+const PRICE_FIELDS = {
+  chat: ["input", "output", "cache_read", "cache_write"],
+  audio: ["input", "output", "per_minute", "per_million_chars"],
+  media: ["per_piece", "per_minute", "input", "output", "image_input", "image_output"],
+} as const;
+/** The prices the folded line can show instead of the tokens', first one set. */
+const UNIT_PRICES = { chat: [], audio: ["per_minute", "per_million_chars"], media: ["per_piece", "per_minute"] } as const;
+const UNIT_TEXT = { per_minute: "cost.routing.edit.pricePerMinute", per_million_chars: "cost.routing.edit.pricePerChars", per_piece: "cost.routing.edit.pricePerPiece" } as const;
 
 /** A model's price, folded. Editing one field writes the whole price, because a
  *  layer replaces a price whole. */
@@ -188,7 +198,7 @@ export function PriceRow({
   view,
   own,
   canEdit,
-  audio,
+  service,
   onChange,
 }: {
   /** provider/model. */
@@ -197,8 +207,7 @@ export function PriceRow({
   /** This layer sets the price. */
   own: boolean;
   canEdit: boolean;
-  /** It speaks or transcribes. */
-  audio?: boolean;
+  service?: Service;
   onChange: (p: ModelConfigPriceInput | null) => void;
 }) {
   const t = useCostT();
@@ -206,20 +215,18 @@ export function PriceRow({
   const price = view.pricing.models[pair];
   const currency = price?.currency || view.pricing.currency || "";
   const money = (n: number | undefined) => f.number(n ?? 0, { maximumFractionDigits: 4 });
+  const unit = UNIT_PRICES[service ?? "chat"].find((k) => price?.[k]);
   return (
     <details className="routing-price">
       <summary>
-        {price && audio && (price.per_minute || price.per_million_chars)
-          ? t(price.per_minute ? "cost.routing.edit.pricePerMinute" : "cost.routing.edit.pricePerChars", {
-              price: money(price.per_minute || price.per_million_chars),
-              currency,
-            })
+        {price && unit
+          ? t(UNIT_TEXT[unit], { price: money(price[unit]), currency })
           : price
           ? t("cost.routing.edit.price", { input: money(price.input), output: money(price.output), currency })
           : t("cost.routing.edit.noPrice")}
       </summary>
       <div className="routing-price-fields">
-        {(audio ? AUDIO_PRICE_FIELDS : PRICE_FIELDS).map((k) => (
+        {PRICE_FIELDS[service ?? "chat"].map((k) => (
           <NumberField
             key={k}
             label={t(`cost.routing.edit.price.${k}`)}

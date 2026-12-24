@@ -58,9 +58,11 @@ type mediaFakeLedger struct {
 	refusal   string
 	unusable  string
 	charges   []MediaCharge
+	sources   []string // whose key each price was asked for
 }
 
-func (l *mediaFakeLedger) Price(_, _ string, n config.GenerationCounts) (float64, string, bool) {
+func (l *mediaFakeLedger) Price(_ context.Context, source, _, _ string, n config.GenerationCounts) (float64, string, bool) {
+	l.sources = append(l.sources, source)
 	c := l.each*float64(n.Pieces) + l.perSecond*n.Seconds
 	if l.tokens {
 		c += float64(n.TextOutput+n.ImageOutput) / 1000
@@ -74,8 +76,13 @@ func (l *mediaFakeLedger) Charge(_ context.Context, c MediaCharge) error {
 func (l *mediaFakeLedger) MonthSpent(context.Context, time.Time) (float64, error) {
 	return l.month, l.monthErr
 }
-func (l *mediaFakeLedger) TokenBudgetRefusal(context.Context) string  { return l.refusal }
-func (l *mediaFakeLedger) MayUse(_ context.Context, prov string) bool { return prov != l.unusable }
+func (l *mediaFakeLedger) TokenBudgetRefusal(context.Context) string { return l.refusal }
+func (l *mediaFakeLedger) MayUse(_ context.Context, prov string) error {
+	if prov == l.unusable {
+		return providers.ErrOperatorKeyForbidden
+	}
+	return nil
+}
 
 func mediaTestPNG(t *testing.T, alpha bool) []byte {
 	t.Helper()
@@ -337,6 +344,28 @@ func TestMedia_ARestrictedRunSeesOnlyWhatItCanPayFor(t *testing.T) {
 	_, res := r.call(t, `{"op":"profiles"}`)
 	if strings.Contains(res.Text, `"photo"`) || !strings.Contains(res.Text, `"draft"`) {
 		t.Errorf("profiles = %s", res.Text)
+	}
+}
+
+// TestMedia_AKeylessServerIsNotCalledARestriction — the driver's refusal when
+// the server has no key for the provider is not the operator-key restriction,
+// and the model is told neither the provider nor the variable.
+func TestMedia_AKeylessServerIsNotCalledARestriction(t *testing.T) {
+	r := newMediaRig(t)
+	_, _, _, err := providers.ResolveKeyOrOperator(r.ctx, "CLOUD_API_KEY", providers.NoOperatorKey)
+	r.engine.errs = []error{err}
+	_, res := r.call(t, genArgs(""))
+	if !res.IsError || !strings.HasPrefix(res.Text, "Media: provider_key_missing: ") || res.Error == nil || res.Error.Retryable {
+		t.Fatalf("result = %q, %+v", res.Text, res.Error)
+	}
+	all := res.Text + res.Error.Description
+	for _, leak := range []string{"cloud", "CLOUD_API_KEY", "nano", "may not use the operator's"} {
+		if strings.Contains(all, leak) {
+			t.Errorf("the refusal says %q: %s", leak, all)
+		}
+	}
+	if b, _ := mediaBudgetFor(r.ctx); r.tool.left(r.ctx, b).Pictures != 20 || len(r.ledger.charges) != 0 {
+		t.Errorf("a call that was never sent was counted: %v", r.ledger.charges)
 	}
 }
 

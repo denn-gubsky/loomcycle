@@ -116,7 +116,12 @@ const designCheckJS = `"use strict";
   // A theme switch: a cross-fade, then the dark colours.
   window.__emit("design", F.paperDark);
   if (reduce) check(!docEl.hasAttribute("data-fl-theming"), "under reduced motion a theme switch cross-fades");
-  else check(docEl.dataset.flTheming === "on", "a theme switch does not cross-fade");
+  else {
+    check(docEl.dataset.flTheming === "on", "a theme switch does not cross-fade");
+    // Text takes the body's fade: with one of its own Safari starts it late.
+    const fades = (el) => getComputedStyle(el).transitionProperty.split(", ").includes("color");
+    check(fades(document.body) && !fades(q("h")), "the text's colour fades on the body alone");
+  }
   await sleep(reduce ? 50 : 600);
   check(!docEl.hasAttribute("data-fl-theming"), "the cross-fade did not end");
   check(docEl.dataset.theme === "dark" && css(document.body, "background-color") === "rgb(26, 24, 21)", "paper dark background = " + css(document.body, "background-color"));

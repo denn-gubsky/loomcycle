@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -14,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/sound"
 	"github.com/denn-gubsky/loomcycle/internal/speech"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // Sounds and music of Media op=generate (RFC IT §4.7).
@@ -152,11 +154,17 @@ func checkMusic(b []byte) (out mediaChecked, err error) {
 
 // findLoop looks for a stretch of the music that repeats, or notes why there is
 // none. It takes seconds of one processor and tens of megabytes, so one piece
-// is searched at a time, and none for a run that has ended.
+// is searched at a time, and none for a run that has ended. A tenant has one
+// piece in the line at a time, so its many do not hold up another's.
 func (m *Media) findLoop(ctx context.Context, made *mediaChecked) {
-	m.loops.Lock()
-	defer m.loops.Unlock()
-	if ctx.Err() != nil {
+	leave, err := m.loops.take(ctx, "tenant "+tools.RunIdentity(ctx).TenantID)
+	if err == nil {
+		defer leave()
+		if leave, err = m.loops.take(ctx, "all"); err == nil {
+			defer leave()
+		}
+	}
+	if err != nil {
 		made.note = "has no loop: the run was ended before one was looked for"
 		return
 	}
@@ -174,6 +182,49 @@ func (m *Media) findLoop(ctx context.Context, made *mediaChecked) {
 		return
 	}
 	made.loop = &store.GeneratedLoop{Start: roundTo(l.Start, 1e6), End: roundTo(l.End, 1e6), Match: roundTo(l.Match, 100)}
+}
+
+// mediaTurns are locks by name, each there only while someone holds or waits
+// for it, and waited for no longer than the caller's ctx.
+type mediaTurns struct {
+	mu sync.Mutex
+	of map[string]*mediaTurn
+}
+
+type mediaTurn struct {
+	slot  chan struct{}
+	users int
+}
+
+func (t *mediaTurns) take(ctx context.Context, name string) (leave func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	t.mu.Lock()
+	turn := t.of[name]
+	if turn == nil {
+		if t.of == nil {
+			t.of = map[string]*mediaTurn{}
+		}
+		turn = &mediaTurn{slot: make(chan struct{}, 1)}
+		t.of[name] = turn
+	}
+	turn.users++
+	t.mu.Unlock()
+	gone := func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if turn.users--; turn.users == 0 {
+			delete(t.of, name)
+		}
+	}
+	select {
+	case turn.slot <- struct{}{}:
+		return func() { <-turn.slot; gone() }, nil
+	case <-ctx.Done():
+		gone()
+		return nil, ctx.Err()
+	}
 }
 
 func roundTo(v, parts float64) float64 { return math.Round(v*parts) / parts }

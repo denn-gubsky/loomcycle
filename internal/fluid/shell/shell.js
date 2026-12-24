@@ -1525,8 +1525,26 @@
   }
 
   const FOCUSABLE = "button, [href], input, select, textarea, summary, [tabindex]:not([tabindex='-1'])";
+  const SAFARI_SKIPS = "button, [href], summary, select, [tabindex], input[type='checkbox'], input[type='radio'], input[type='range']";
+  const DATE_PARTS = "input[type='date'], input[type='time'], input[type='datetime-local']";
   function focusables(d) {
-    return [...d.firstChild.querySelectorAll(FOCUSABLE)].filter((f) => !f.disabled && f.getClientRects().length > 0);
+    const all = [...d.firstChild.querySelectorAll(FOCUSABLE)].filter((f) => !f.disabled && f.tabIndex >= 0 && f.getClientRects().length > 0);
+    // Tab stops once in a group of radio buttons: at the one that has the
+    // focus, else the one picked, else the first.
+    const radio = (f) => f.tagName === "INPUT" && f.type === "radio" && !!f.name;
+    return all.filter((f) => {
+      if (!radio(f)) return true;
+      const group = all.filter((g) => radio(g) && g.name === f.name);
+      return f === (group.find((g) => g === document.activeElement) || group.find((g) => g.checked) || group[0]);
+    });
+  }
+
+  // holdsStop says whether a player or a frame, whose stops only the
+  // browser knows, lies between two controls of d.
+  function holdsStop(d, a, b) {
+    const [from, to] = a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? [a, b] : [b, a];
+    return [...d.querySelectorAll("audio, video, iframe")].some((m) =>
+      (from.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING) && (m.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING));
   }
 
   // focusInto puts the focus in a dialog: its first control in the body,
@@ -1559,10 +1577,23 @@
       const fs = focusables(d).concat(own);
       const at = fs.indexOf(document.activeElement);
       if (!fs.length) { e.preventDefault(); return; }
+      // A player's own controls are the browser's to step through. Where its
+      // Tab then leaves the dialog, the focus goes to the control beside.
+      const player = at < 0 && d.contains(document.activeElement) && document.activeElement.closest("audio, video");
+      if (player) {
+        const after = (f) => !!(player.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const beside = e.shiftKey ? fs.filter((f) => !after(f)).pop() || fs[fs.length - 1] : fs.find(after) || fs[0];
+        setTimeout(() => { if (topDialog() === d && document.activeElement === document.body) beside.focus(); }, 0);
+        return;
+      }
       const by = e.shiftKey ? -1 : 1;
       const to = at < 0 ? (e.shiftKey ? fs.length - 1 : 0) : (at + by + fs.length) % fs.length;
-      // Between two of the dialog's own the browser moves it.
-      if (at < 0 || to !== at + by || own.includes(fs[at]) || own.includes(fs[to])) { e.preventDefault(); fs[to].focus(); }
+      // Between two of the dialog's own the browser moves it, but not to one
+      // Safari's Tab passes over (it does by default), which would take the
+      // focus out of the dialog. A date is left to the browser too: Tab
+      // goes through its parts first.
+      const skipped = at >= 0 && fs[to].matches(SAFARI_SKIPS) && !fs[at].matches(DATE_PARTS) && !holdsStop(d, fs[at], fs[to]);
+      if (at < 0 || to !== at + by || skipped || own.includes(fs[at]) || own.includes(fs[to])) { e.preventDefault(); fs[to].focus(); }
     });
     // Focus that leaves an open dialog (a click on nothing, a script of
     // the browser's) is taken back.
@@ -4372,8 +4403,8 @@
   // which the page loads only once a tree has one. The library draws the
   // frame it is told; the page keeps the time, so an animation plays only
   // while the person can see it and lets it, and a part of it can be played
-  // as an effect. Under reduced motion it stands at its first frame until
-  // the person plays it.
+  // as an effect. Under reduced motion it stands still until the person
+  // plays it (lottieRest).
   const LOTTIE_PLAYER = "lottie_light-5.13.0.9588432bec30.js";
   const LOTTIE_WAIT_MS = 20000, LOTTIE_RETRY_MS = 5000;
   const lotties = new Map(); // node id -> its state
@@ -4399,7 +4430,7 @@
     let st = lotties.get(node.id);
     if (st && st.el === el && st.url === url) {
       st.node = node;
-      if (st.way !== way && st.anim) { st.play = null; startLottie(st); }
+      if (st.way !== way && st.anim) { st.play = null; startLottie(st); drawLottie(st); }
       st.way = way;
       fitLottie(st);
       askLottie(st);
@@ -4527,6 +4558,13 @@
   // lottieOn is whether the person lets it move.
   function lottieOn(st) { return !st.paused && (st.asked || !reducedMotion()); }
 
+  // lottieRest is the frame it stands at under reduced motion: what plays
+  // once by itself, at its last, the picture it leaves; the rest at the first.
+  function lottieRest(st) {
+    const once = st.node.autoplay !== false && st.node.loop === false;
+    return once ? Math.max(st.op - 1, st.ip) : st.ip;
+  }
+
   // playLottie says whether the effect did something. A node the person
   // paused, or one still for reduced motion, plays none.
   function playLottie(e, chained) {
@@ -4554,12 +4592,13 @@
       // with what was paused.
       const wants = st.node.autoplay !== false || (!!st.play && st.play.loop);
       if (!wants) st.paused = false;
-      // Less motion was asked for: an effect ends, and what plays by itself
-      // waits at its first frame.
-      if (st.anim && !st.paused && !lottieOn(st) && (st.at !== st.ip || (st.play && !st.play.own))) {
+      // Less motion was asked for: an effect ends, a loop waits to play by
+      // itself, and what plays once is as if it had.
+      const rest = lottieRest(st);
+      if (st.anim && !st.paused && !lottieOn(st) && (st.at !== rest || (st.play && !st.play.own))) {
         st.play = null;
-        startLottie(st);
-        st.at = st.ip;
+        if (rest === st.ip) startLottie(st);
+        st.at = rest;
         drawLottie(st);
       }
       const runs = lottieRuns(st), playing = lottieOn(st) && !!st.play, word = playing ? "pause_picture" : "play_picture";

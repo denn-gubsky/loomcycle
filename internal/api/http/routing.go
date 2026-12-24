@@ -116,6 +116,8 @@ type routingMediaProfile struct {
 	Model     string `json:"model"`
 	Reachable *bool  `json:"reachable,omitempty"`
 	Listed    *bool  `json:"listed,omitempty"`
+	// Problem is why a call to it is refused now, as for a tier.
+	Problem string `json:"problem,omitempty"`
 }
 
 // searchRoutingProvider is one entry in the search cascade for the routing view.
@@ -429,7 +431,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 
 	resp.Embedder = s.routingEmbedder(models)
 	resp.Decision = s.routingDecision(r.Context(), snap, restricted, restrictTenant, restrictUser)
-	resp.Media = s.routingMedia(r.Context(), snap, restricted, restrictTenant, restrictUser)
+	resp.Media = s.routingMedia(r.Context(), models, snap, restricted, restrictTenant, restrictUser)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -464,7 +466,7 @@ func (s *Server) routingDecision(ctx context.Context, snap map[string]resolve.Av
 	}
 	out := &routingDecision{Default: list.Default, Models: []routingDecisionModel{}}
 	for _, m := range list.Models {
-		if restricted && !s.providerKeyable(ctx, m.Provider, tenantID, userID) {
+		if restricted && !s.providerKeyable(ctx, m.Provider, tenantID, "", userID) {
 			continue
 		}
 		dm := routingDecisionModel{Name: m.Name, Provider: m.Provider, Model: m.Model, Default: m.Name == list.Default}
@@ -486,20 +488,32 @@ func (s *Server) routingDecision(ctx context.Context, snap map[string]resolve.Av
 
 // routingMedia reports the generation profiles the server was started with, or
 // nil when there are none. They are read from the tool, not the live config:
-// a changed media block needs a restart. A restricted tenant sees only the
-// profiles whose provider it can key, the ones its calls are not refused.
-func (s *Server) routingMedia(ctx context.Context, snap map[string]resolve.Availability, restricted bool, tenantID, userID string) *routingMedia {
+// a changed media block needs a restart. A model that a stored layer changed is
+// the one in models. A restricted tenant sees only the profiles whose provider
+// it can key, the ones its calls are not refused.
+func (s *Server) routingMedia(ctx context.Context, models *modelconfig.Effective, snap map[string]resolve.Availability, restricted bool, tenantID, userID string) *routingMedia {
 	tool := s.mediaTool()
 	if tool == nil || !tool.Config.Enabled() {
 		return nil
 	}
 	out := &routingMedia{Profiles: []routingMediaProfile{}}
 	for _, name := range tool.Config.ProfileNames() {
-		e, makes := tool.Engines[name], tool.Config.Profiles[name].Makes
-		if restricted && !s.providerKeyable(ctx, e.Provider, tenantID, userID) {
+		makes := tool.Config.Profiles[name].Makes
+		p := routingMediaProfile{Name: name, Makes: makes, Default: tool.Config.Defaults[makes] == name}
+		e, stored, err := s.mediaEngine(ctx, models, tenantID, tool.Config.Profiles[name].Model, false)
+		if err != nil {
+			ref := models.Config.Models[tool.Config.Profiles[name].Model]
+			p.Provider, p.Model, p.Problem = ref.Provider, ref.Model, err.Error()
+			out.Profiles = append(out.Profiles, p)
 			continue
 		}
-		p := routingMediaProfile{Name: name, Makes: makes, Default: tool.Config.Defaults[makes] == name, Provider: e.Provider, Model: e.Model}
+		if !stored {
+			e = tool.Engines[name]
+		}
+		if restricted && !s.providerKeyable(ctx, e.Provider, tenantID, "", userID) {
+			continue
+		}
+		p.Provider, p.Model = e.Provider, e.Model
 		if a, probed := snap[e.Provider]; probed {
 			reachable := a.Reachable && !a.Excluded
 			p.Reachable = &reachable
@@ -515,16 +529,16 @@ func (s *Server) routingMedia(ctx context.Context, snap map[string]resolve.Avail
 
 // providerKeyable reports whether the caller can key provider itself: the
 // provider takes no key, or the caller holds its own credential under the
-// provider's key name (agent="" — the routing view has no agent).
+// provider's key name. agent is "" where there is none, as in the routing view.
 // keyableProvidersFor answers the same question for a whole cascade.
-func (s *Server) providerKeyable(ctx context.Context, provider, tenantID, userID string) bool {
+func (s *Server) providerKeyable(ctx context.Context, provider, tenantID, agent, userID string) bool {
 	env := ""
 	if p, err := s.providerFor(ctx, tenantID, provider); err == nil {
 		if kp, ok := providers.As[providers.KeyedProvider](p); ok {
 			env = kp.KeyEnvName()
 		}
 	}
-	return env == "" || (s.credKeyable != nil && s.credKeyable(ctx, tenantID, "", userID, env))
+	return env == "" || (s.credKeyable != nil && s.credKeyable(ctx, tenantID, agent, userID, env))
 }
 
 // modelListed reports whether a provider's probed model list carries model. A

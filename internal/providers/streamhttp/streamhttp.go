@@ -23,6 +23,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -113,6 +114,12 @@ func WithoutHeaderTimeout(c *http.Client) *http.Client {
 	}
 	t = t.Clone()
 	t.ResponseHeaderTimeout = 0
+	// Clone copies the TLS config net/http made for HTTP/2, and a transport that
+	// comes with a TLS config does not turn HTTP/2 on by itself. The copy would
+	// offer h2 and then fail to read the answer.
+	if t.TLSClientConfig != nil && slices.Contains(t.TLSClientConfig.NextProtos, "h2") {
+		t.ForceAttemptHTTP2 = true
+	}
 	return &http.Client{Transport: t, CheckRedirect: c.CheckRedirect, Jar: c.Jar}
 }
 

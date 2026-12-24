@@ -432,6 +432,8 @@ type Server struct {
 	credKeyable func(ctx context.Context, tenantID, agentName, userID, name string) bool
 	// own holds the drivers of tenants' own providers (own_providers.go).
 	own ownProviders
+	// media are the lanes of media models that a stored layer chose.
+	media mediaLanes
 	// credHolder names whose key a run sends for a key name (key_owner.go).
 	credHolder func(ctx context.Context, tenantID, agentName, userID, name string) (scope, scopeID string, ok bool)
 

@@ -429,9 +429,10 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 			// A tenant telemetry policy sends a tenant's traces to a host:
 			// held to this host's operator rules, as a set is.
 			migrations.SectionTenantTelemetry: s.restoredTenantTelemetryValidator,
-			// A model configuration this version cannot read would refuse the
-			// tenant's runs. One that names what this host does not have is
-			// restored: it fails only the runs that need it, with the reason.
+			// A tenant's model configuration this version cannot read is
+			// restored with a warning, and refuses the tenant's runs. One that
+			// names what this host does not have fails only the runs that need
+			// it, with the reason.
 			migrations.SectionModelConfig: restoredModelConfigValidator,
 			// A workspace row (RFC GW P12) is re-checked as an open would
 			// write it: its name and id, its kind and engine.

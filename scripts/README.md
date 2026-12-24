@@ -140,7 +140,8 @@ scripts/ci/census-tests.sh python   # after pip install -e ".[dev]" in adapters/
 
 `internal/api/http` and `internal/tools/builtin` each hold ~2,100 tests that
 run one after another, so each sets the race job's length on its own. CI runs
-each in parts on separate runners (`api/http` in thirds, `builtin` in halves):
+each in parts on separate runners (`api/http` in thirds, `builtin` in halves),
+and `cmd/loomcycle`, whose tests are fewer and slower, in thirds:
 
 ```sh
 scripts/ci/split-tests.sh ./internal/api/http/ 1/2 -race   # prints a -run regexp

@@ -427,6 +427,11 @@ export const cost = {
   "cost.routing.edit.saveFirst": "save the provider first",
   "cost.routing.edit.takesNoKey": "This address takes no key",
   "cost.routing.edit.audioAlias": "The deployment’s speech settings use this alias. The voices stay as they are set there, so the new model must know them.",
+  "cost.routing.edit.mediaAlias": "The deployment’s media settings use this alias. The sizes, options and limits stay as they are set there, so the new model must be able to do the same. While a money limit is set, the model needs a price: on one of the deployment’s providers, one the operator sets.",
+  "cost.routing.edit.pricePerPiece": "{price} {currency} per file",
+  "cost.routing.edit.price.per_piece": "per file",
+  "cost.routing.edit.price.image_input": "image input",
+  "cost.routing.edit.price.image_output": "image output",
   "cost.routing.edit.pricePerMinute": "{price} {currency} per minute",
   "cost.routing.edit.pricePerChars": "{price} {currency} per million characters",
   "cost.routing.edit.price.per_minute": "per minute",
@@ -495,7 +500,7 @@ export const cost = {
   "cost.routing.edit.noMoves": "No agent moves to another model.",
   "cost.routing.edit.noPrice": "no price, cost not counted",
   "cost.routing.edit.notChat":
-    "This alias names a model for something other than chat. It can be changed only in the deployment’s configuration file.",
+    "This alias names a decision or embedding model. It can be changed only in the deployment’s configuration file.",
   "cost.routing.edit.onFailure": "when a call fails",
   "cost.routing.edit.orderHelp":
     "Orders the models of every list that is not changed here. A provider left out is not used by those lists. A list changed here runs in its own order.",

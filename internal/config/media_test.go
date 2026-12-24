@@ -157,6 +157,29 @@ func TestMedia_NoncommercialModelWarns(t *testing.T) {
 	}
 }
 
+// TestMedia_WarnsWithoutADynamicRoot — every call of the tool needs the run's
+// inbox, which only a dynamic_root volume gives.
+func TestMedia_WarnsWithoutADynamicRoot(t *testing.T) {
+	const block = mediaPrices + "media: { profiles: { picture: { model: img-z, makes: picture } } }\n"
+	dir := t.TempDir()
+	for name, tc := range map[string]struct {
+		volumes string
+		want    bool
+	}{
+		"no volume":      {"", true},
+		"another volume": {"volumes: { docs: { path: " + dir + " } }\n", true},
+		"a dynamic root": {"volumes: { pool: { path: " + dir + ", dynamic_root: true } }\n", false},
+	} {
+		cfg, err := loadMedia(t, block+tc.volumes)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := strings.Contains(strings.Join(cfg.Warnings, "\n"), "dynamic_root: true"); got != tc.want {
+			t.Errorf("%s: warned %v, want %v: %v", name, got, tc.want, cfg.Warnings)
+		}
+	}
+}
+
 // TestMedia_LaneKinds — both kinds take a lane and may be left out of the
 // models-in-flight count.
 func TestMedia_LaneKinds(t *testing.T) {

@@ -634,14 +634,12 @@ jobs:
     # so more cores did not help and a shard of their own is still their whole
     # length. Each is split by test name (scripts/ci/split-tests.sh deals the
     # sorted names round-robin, so every test lands in exactly one part).
-    # cmd/loomcycle is split the same way: its nightly time grew 1973s, 2479s,
-    # 3234s, then past the 3600s per-package timeout (#3622). The sqlite store
-    # and snapshot share a shard, and every other package runs in the last.
-    # scripts/ci/workflowcheck checks the shards below cover every package
-    # once. The api/http and builtin splits were sized from the first sharded
-    # run: api/http halves ran 381s, builtin halves 291s, the rest 553s. A pull
-    # request runs only the packages its change can reach, and a shard left
-    # with none is skipped.
+    # cmd/loomcycle is split too since 2026-12-23: whole, it took 33 to 54
+    # minutes from night to night and then passed its 60. The sqlite store and
+    # snapshot share a shard, and every other package runs in the last. Sized
+    # from the first sharded run: api/http halves ran 381s, builtin halves 291s,
+    # the rest 553s. A pull request runs only the packages its change can reach,
+    # and a shard left with none is skipped.
     name: Go race (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -665,13 +663,13 @@ jobs:
           - shard: tools/builtin 2/2
             within: ./internal/tools/builtin/
             split: 2/2
-          - shard: cmd/loomcycle 1/3
+          - shard: cmd 1/3
             within: ./cmd/loomcycle/
             split: 1/3
-          - shard: cmd/loomcycle 2/3
+          - shard: cmd 2/3
             within: ./cmd/loomcycle/
             split: 2/3
-          - shard: cmd/loomcycle 3/3
+          - shard: cmd 3/3
             within: ./cmd/loomcycle/
             split: 3/3
           - shard: store, snapshot
