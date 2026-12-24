@@ -178,9 +178,17 @@ members start. The walk's run is
 While the walk is paused at a breakpoint — or on an iteration cap it escalated
 to a person — its run is `running` with `awaited_state: "interrupted"`
 (`awaited_on: "question"`), and a frame without `awaited_state` follows when
-the pause ends, however it ends. `GET /v1/runs/{run_id}` reports the same
+the pause ends, however it ends. The question is already in the run's interrupts
+(`GET /v1/runs/{run_id}/interrupts`) when the frame arrives. `GET /v1/runs/{run_id}` reports the same
 `awaited_state` while the walk is paused, and the walk's transcript records the
 pause as an `Interruption` `ask` call and its result.
+
+A breakpoint pause ends when somebody answers it, or when the pause is turned
+off: a `PUT /v1/runs/{run_id}/breakpoints` whose set no longer holds the state's
+`before_dispatch` lets the walk go on as if it had been answered `continue`, and
+closes the question. The walk's result then reports `break_decision:
+"disarmed"`. So `{"breakpoints": []}` clears every stop, the one the walk is
+parked at included.
 
 The same filter is on the `stream_user_run_states` MCP tool (`walk_id`). The
 `stream_open` event echoes `filter_walk_id`, so a mistyped id shows up as a
@@ -236,6 +244,13 @@ that run. The `stream_open` event echoes it as `filter_parent_run_id`. It is on
 the TypeScript client and `parent_run_id` in Python. With `walk_id` as well, an
 event must pass both.
 
+A member can be steered and retuned while it runs, as any run can, except that
+turning on `interactive`, `wake_on_child_end` or `review` on one is refused with
+400 (`InvalidArgument` over gRPC): a member cannot be parked for input, and what
+is held for review is its walk's to decide. To hold a member's answer, arm
+`"<state>:review"` on the walk's breakpoints; feedback on the held answer is then
+its next user turn.
+
 Every run a walk state starts — an agent and its consolidator, each parallel
 member, a standalone consolidator, a starter's wave — carries `walk_id` plus
 `state` (the state id it ran in) and `state_visit` on its `parent_context`.
@@ -276,6 +291,24 @@ Only a cancel of the member itself takes it. A failure, a timeout, a limit that
 ran out or an answer the provider cut does not, and cancelling the walk still
 ends the walk. A starter needs no such transition: its cancelled run is
 published to the sink, and the wave goes on.
+
+## A walk bound to a board card
+
+`op=run` with `board_chunk_id` writes each state the walk enters to that Document
+chunk's `status`, and a later run on the same chunk resumes from it.
+`board_scope` is the chunk's Document scope: `user` (the default), `agent` or
+`tenant`. For `tenant` the caller needs the tenant grant in both `memory_scopes`
+and `sql_scopes`, as the `Document` tool does; an operator's call has it.
+
+The walk writes the card as an ordinary `Document` `update_chunk`, so everything
+that refuses the caller that edit refuses the walk: access-control rules on the
+document's path, a read-only `Document` tool mode, the guards on the tenant
+ontology. A refused write fails the walk.
+
+The runs a member starts itself with the `Agent` tool are not on the board and
+are not checked by the walk. When their output has to pass a review, let the
+member they work for write it: the walk holds a member's answer, not its
+sub-agents'.
 
 ## Armed subscriptions — a promoted team that runs itself
 

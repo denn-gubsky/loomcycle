@@ -1,9 +1,6 @@
 package fluid
 
-import (
-	"bytes"
-	"encoding/json"
-)
+import "encoding/json"
 
 // A surface outlives the release that stored its tree. A prop a rule now
 // reads was free before the rule, and the page ignored it, so a stored tree
@@ -40,23 +37,46 @@ type stored struct {
 	nodes   map[string][]*Node
 	updates map[string][]PatchOp
 	kinds   map[string]idKind
+	// values are what one prop held, read when a rule first asks: a tree may
+	// prepare thousands of nodes of one id, and comparing each with all of
+	// them would cost their square.
+	values map[storedProp]*heldValues
 }
 
-// maxStoredPerID is how many nodes, and how many updates, of one id a write is
-// compared with. A drawn node and the few its reactions put in its place are
-// far under it; without it a tree of thousands costs their square.
-const maxStoredPerID = 16
+// heldValues are a prop's values as they were written, and by meaning. The
+// second is read only for a value the first does not hold: a short number
+// like 1e400 has a long meaning.
+type heldValues struct {
+	raw      map[string]bool
+	meanings map[string]bool
+}
+
+func (h *heldValues) has(v json.RawMessage) bool {
+	if h.raw[string(v)] {
+		return true
+	}
+	if h.meanings == nil {
+		h.meanings = map[string]bool{}
+		for old := range h.raw {
+			h.meanings[meaning(json.RawMessage(old))] = true
+		}
+	}
+	return h.meanings[meaning(v)]
+}
+
+// storedProp names a prop of the nodes of one id and type, or of the updates
+// of one id.
+type storedProp struct {
+	id, typ, prop string
+	update        bool
+}
 
 func storedOf(root *Node) stored {
-	s := stored{nodes: map[string][]*Node{}, updates: map[string][]PatchOp{}, kinds: idKinds(Tree{Root: root})}
+	s := stored{nodes: map[string][]*Node{}, updates: map[string][]PatchOp{}, kinds: idKinds(Tree{Root: root}), values: map[storedProp]*heldValues{}}
 	walkPrepared(Tree{Root: root}, func(n *Node) {
-		if len(s.nodes[n.ID]) < maxStoredPerID {
-			s.nodes[n.ID] = append(s.nodes[n.ID], n)
-		}
+		s.nodes[n.ID] = append(s.nodes[n.ID], n)
 	}, func(op PatchOp) {
-		if len(s.updates[op.ID]) < maxStoredPerID {
-			s.updates[op.ID] = append(s.updates[op.ID], op)
-		}
+		s.updates[op.ID] = append(s.updates[op.ID], op)
 	})
 	return s
 }
@@ -64,32 +84,72 @@ func storedOf(root *Node) stored {
 // unchanged reports whether the tree held a node of n's id and type with the
 // same value of prop.
 func (s stored) unchanged(n *Node, prop string) bool {
-	for _, o := range s.nodes[n.ID] {
-		if o.Type == n.Type && sameProp(o.Props[prop], n.Props[prop]) {
-			return true
+	k := storedProp{id: n.ID, typ: n.Type, prop: prop}
+	had, ok := s.values[k]
+	if !ok {
+		had = &heldValues{raw: map[string]bool{}}
+		for _, o := range s.nodes[n.ID] {
+			if o.Type == n.Type {
+				had.raw[string(o.Props[prop])] = true
+			}
 		}
+		s.values[k] = had
 	}
-	return false
+	return had.has(n.Props[prop])
 }
 
 // sets reports whether the tree held a prepared update of op's node that
 // sets prop to the same value.
 func (s stored) sets(op PatchOp, prop string) bool {
-	for _, o := range s.updates[op.ID] {
-		if sameProp(o.Props[prop], op.Props[prop]) {
-			return true
+	k := storedProp{id: op.ID, prop: prop, update: true}
+	had, ok := s.values[k]
+	if !ok {
+		had = &heldValues{raw: map[string]bool{}}
+		for _, o := range s.updates[op.ID] {
+			had.raw[string(o.Props[prop])] = true
 		}
+		s.values[k] = had
 	}
-	return false
+	return had.has(op.Props[prop])
 }
 
-// sameProp compares by meaning: a store may write the JSON back in another
-// form. A prop set to null is one that is not there.
-func sameProp(a, b json.RawMessage) bool {
-	noA, noB := len(a) == 0 || isNull(a), len(b) == 0 || isNull(b)
-	if noA || noB {
-		return noA && noB
+// meaning is one text for every way to write a JSON value, since a store may
+// write it back in another form: two values have the same meaning when
+// sameJSON says so, and a number it will not read exactly has that of its
+// digits. A prop set to null is one that is not there: "".
+func meaning(raw json.RawMessage) string {
+	if len(raw) == 0 || isNull(raw) {
+		return ""
 	}
-	// sameJSON finds no number over its bounds equal, to itself either.
-	return bytes.Equal(a, b) || sameJSON(a, b)
+	v, ok := decodeNumbers(raw)
+	if !ok {
+		return "?" + string(raw)
+	}
+	// Strings and numbers get a letter each, so "1" is not 1.
+	var mark func(v any) any
+	mark = func(v any) any {
+		switch x := v.(type) {
+		case json.Number:
+			if r, ok := exactNumber(x); ok {
+				return "n" + r.RatString()
+			}
+			return "n" + string(x)
+		case string:
+			return "s" + x
+		case []any:
+			for i := range x {
+				x[i] = mark(x[i])
+			}
+		case map[string]any:
+			for k := range x {
+				x[k] = mark(x[k])
+			}
+		}
+		return v
+	}
+	b, err := json.Marshal(mark(v))
+	if err != nil {
+		return "?" + string(raw)
+	}
+	return string(b)
 }

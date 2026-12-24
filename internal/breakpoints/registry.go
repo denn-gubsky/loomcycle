@@ -70,6 +70,9 @@ type Set struct {
 	// begins; 0 is none. Read at each hold's start, never re-applied to a hold
 	// in progress: that hold announced its expires_at when it began.
 	reviewTTL time.Duration
+	// changed is closed when the armed set is replaced, and made again on the
+	// next Changed call. nil while nobody waits.
+	changed chan struct{}
 }
 
 // Validator refuses a spec whose target its walk's definition cannot arm. It
@@ -102,6 +105,18 @@ func (s *Set) Armed(state, phase string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.at[state][phase]
+}
+
+// Changed returns a channel closed at the next replacement of the armed set. A
+// walk parked at a pause waits on it, to notice that it was disarmed. Take the
+// channel BEFORE reading Armed: the other order misses a change in between.
+func (s *Set) Changed() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.changed == nil {
+		s.changed = make(chan struct{})
+	}
+	return s.changed
 }
 
 // ReviewTTL is the review deadline a hold beginning now gets (0 = none).
@@ -171,6 +186,10 @@ func (s *Set) Apply(specs []string, reviewTTL *time.Duration) error {
 	}
 	s.mu.Lock()
 	s.at = next
+	if s.changed != nil {
+		close(s.changed)
+		s.changed = nil
+	}
 	if reviewTTL != nil {
 		s.reviewTTL = *reviewTTL
 	}

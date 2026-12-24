@@ -45,6 +45,7 @@ func startWalkMember(t *testing.T, h *reviewHarness, walkRunID string, set *brea
 	t.Helper()
 	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
 	ctx = tools.WithRunID(ctx, walkRunID)
+	ctx = store.WithWalkTask(ctx, store.WalkTask{WalkID: walkRunID, State: state, Visit: 1})
 	ctx = teamrun.WithReviewArming(ctx, func(context.Context) bool { return set.Armed(state, breakpoints.Review) })
 	// The deadline too is read from the set, as the walk's runner hands it.
 	ctx = teamrun.WithReviewTTL(ctx, liveBreakpoints{set}.ReviewTTL)
