@@ -321,9 +321,26 @@ func ClipNodes(t Tree) []string {
 // level is parsed again by each walk.
 const maxNestedReactions = 4
 
-// checkNestedReactions holds a tree being written to maxNestedReactions. As
+// checkNestedReactions holds a tree being written to maxNestedReactions, or
+// to the depth of the tree before where that was stored deeper. As
 // checkImages, never run when a stored tree is read.
-func checkNestedReactions(root *Node) error {
+func checkNestedReactions(was, root *Node) error {
+	if !nestsDeeper(root, maxNestedReactions) {
+		return nil
+	}
+	most := maxNestedReactions
+	for was != nil && nestsDeeper(was, most) {
+		most++
+	}
+	if most > maxNestedReactions && !nestsDeeper(root, most) {
+		return nil
+	}
+	return invalidf("an update sets another's reaction more than %d deep: replace the node instead", maxNestedReactions)
+}
+
+// nestsDeeper reports whether an update of root's reactions sets another's
+// more than most deep.
+func nestsDeeper(root *Node, most int) bool {
 	deep := false
 	var visit func(root *Node, level int)
 	var reactions func(on map[string]Handler, level int)
@@ -343,7 +360,7 @@ func checkNestedReactions(root *Node) error {
 					visit(op.Node, level)
 				}
 				if nested := nestedReactions(op); nested != nil {
-					if level == maxNestedReactions {
+					if level == most {
 						deep = true
 						return
 					}
@@ -353,10 +370,7 @@ func checkNestedReactions(root *Node) error {
 		}
 	}
 	visit(root, 0)
-	if deep {
-		return invalidf("an update sets another's reaction more than %d deep: replace the node instead", maxNestedReactions)
-	}
-	return nil
+	return deep
 }
 
 // nestedReactions are the reactions op, an update, would set; nil for none.

@@ -58,32 +58,20 @@ func IsMediaSHA256(s string) bool { return sha256Hex.MatchString(s) }
 
 // checkImages holds every image node of a tree being written to the rules
 // below, those its prepared reactions would put in included. It runs on
-// the write path (checkSources), never when a stored tree is read: an image
+// the write path (checkWritten), never when a stored tree is read: an image
 // took any prop before these rules, so a stored tree carrying, say,
 // "width": 320 must still read (design_props.go keeps the same promise),
 // and an image the write leaves as it was is let be. An update op's props
 // are checked when the reaction is applied, as every patch is.
-func checkImages(root *Node, old stored) error {
-	var err error
-	walk(root, nil, func(n, _ *Node) bool {
-		if n.Type == "image" {
-			if err = checkImage(n); err != nil && !old.unchanged(n, imageProps...) {
-				return false
-			}
-			err = nil
+func checkImages(root *Node, old stored) (err error) {
+	walkPrepared(Tree{Root: root}, func(n *Node) {
+		if err != nil || n.Type != "image" {
+			return
 		}
-		for _, h := range n.On {
-			for _, op := range h.Then {
-				if op.Node == nil {
-					continue
-				}
-				if err = checkImages(op.Node, old); err != nil {
-					return false
-				}
-			}
+		if bad := checkImage(n); bad != nil && !old.unchanged(n, imageProps...) {
+			err = bad
 		}
-		return true
-	})
+	}, nil)
 	return err
 }
 

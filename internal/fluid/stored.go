@@ -1,9 +1,6 @@
 package fluid
 
-import (
-	"encoding/json"
-	"reflect"
-)
+import "encoding/json"
 
 // A surface outlives the release that stored its tree. A prop a rule now
 // reads was free before the rule, and the page ignored it, so a stored tree
@@ -12,10 +9,16 @@ import (
 // node would refuse every later patch, and a person's prepared reaction or
 // claim with it.
 
-// checkSources holds what a write changes to the rules of the sources a
-// node names (RFC IR). was is the tree before, nil when the agent wrote
-// every node.
-func checkSources(was, root *Node) error {
+// checkWritten holds what a write changes to the rules added after trees were
+// stored without them (RFC IR). was is the tree before, nil when the agent
+// wrote every node.
+//
+// What storedOf records counts as checked at the next write, so each rule
+// must look everywhere storedOf does: at every node walkPrepared visits.
+func checkWritten(was, root *Node) error {
+	if err := checkNestedReactions(was, root); err != nil {
+		return err
+	}
 	old := storedOf(was)
 	if err := checkImages(root, old); err != nil {
 		return err
@@ -31,10 +34,11 @@ func checkSources(was, root *Node) error {
 type stored struct {
 	nodes   map[string][]*Node
 	updates map[string][]PatchOp
+	kinds   map[string]idKind
 }
 
 func storedOf(root *Node) stored {
-	s := stored{nodes: map[string][]*Node{}, updates: map[string][]PatchOp{}}
+	s := stored{nodes: map[string][]*Node{}, updates: map[string][]PatchOp{}, kinds: idKinds(Tree{Root: root})}
 	walkPrepared(Tree{Root: root}, func(n *Node) {
 		s.nodes[n.ID] = append(s.nodes[n.ID], n)
 	}, func(op PatchOp) {
@@ -69,9 +73,14 @@ func (s stored) sets(op PatchOp, prop string) bool {
 // form.
 func sameProps(a, b map[string]json.RawMessage, props []string) bool {
 	for _, k := range props {
-		var x, y any
-		_, _ = json.Unmarshal(a[k], &x), json.Unmarshal(b[k], &y)
-		if !reflect.DeepEqual(x, y) {
+		x, y := a[k], b[k]
+		if noX, noY := len(x) == 0 || isNull(x), len(y) == 0 || isNull(y); noX || noY {
+			if noX != noY {
+				return false
+			}
+			continue
+		}
+		if !sameJSON(x, y) {
 			return false
 		}
 	}

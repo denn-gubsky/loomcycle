@@ -24,24 +24,26 @@ func checkTexts(root *Node, old stored) (err error) {
 	kinds := idKinds(Tree{Root: root})
 	walkPrepared(Tree{Root: root}, func(n *Node) {
 		raw, ok := n.Props["src"]
+		if err != nil || !isText(n) || !ok || isNull(raw) {
+			return
+		}
+		_, ok = parseTextSource(raw)
 		switch {
-		case err != nil || !isText(n) || !ok || isNull(raw) || old.unchanged(n, "src"):
+		case !ok && old.unchanged(n, "src"):
 		case n.From["text"] != "":
 			err = invalidf("node %q: its text comes from src or from the data (from.text), not both", n.ID)
-		default:
-			if _, ok := parseTextSource(raw); !ok {
-				err = invalidf("node %q: a %s's src must be {document: {scope: agent, user or tenant, chunk_id}}", n.ID, n.Type)
-			}
+		case !ok:
+			err = invalidf("node %q: a %s's src must be {document: {scope: agent, user or tenant, chunk_id}}", n.ID, n.Type)
 		}
 	}, func(op PatchOp) {
 		raw, k := op.Props["src"], kinds[op.ID]
-		if err != nil || len(raw) == 0 || isNull(raw) || !k.text || old.sets(op, "src") {
+		if err != nil || len(raw) == 0 || isNull(raw) || !k.text {
 			return
 		}
 		switch _, ok := parseTextSource(raw); {
 		case ok && k.picture:
 			err = invalidf("a reaction updates the src of %q, which is a text in one place and a picture or a clip in another: replace the node instead", op.ID)
-		case !ok && !k.picture:
+		case !ok && !k.picture && !(old.kinds[op.ID] == k && old.sets(op, "src")):
 			err = invalidf("a reaction's update of %q: a text's src must be {document: {scope: agent, user or tenant, chunk_id}}", op.ID)
 		}
 	})

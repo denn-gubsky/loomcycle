@@ -36,12 +36,12 @@ func ParseTree(raw []byte) (Tree, error) {
 }
 
 // Validate checks a tree the agent wrote whole: what CheckTree does, and the
-// rules of the sources its nodes name.
+// rules a write is held to (checkWritten).
 func Validate(root *Node, lim Limits) error {
 	if err := CheckTree(root, lim); err != nil {
 		return err
 	}
-	return checkSources(nil, root)
+	return checkWritten(nil, root)
 }
 
 // CheckTree checks what no single node can: ids unique across the tree, and
@@ -80,9 +80,6 @@ func CheckTree(root *Node, lim Limits) error {
 		return err
 	}
 	if err := checkExclusiveSeesAll(root); err != nil {
-		return err
-	}
-	if err := checkNestedReactions(root); err != nil {
 		return err
 	}
 	// A patch puts nodes, and the reactions they carry, under a parent the
@@ -304,7 +301,7 @@ func apply(t Tree, c Command, lim Limits) (Tree, error) {
 	if c.Kind == KindRender {
 		was = nil // the agent wrote every node of it
 	}
-	if err := checkSources(was, root); err != nil {
+	if err := checkWritten(was, root); err != nil {
 		return Tree{}, err
 	}
 	return Tree{Rev: t.Rev + 1, Root: root, Transition: c.Transition, NodeRev: nodeRevs(t, root, t.Rev+1)}, nil

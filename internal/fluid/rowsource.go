@@ -71,7 +71,11 @@ func checkRowSources(root *Node, old stored) error {
 	}
 	walkPrepared(Tree{Root: root}, func(n *Node) {
 		if n.Type == TypeTable && !drawn[n] {
-			refuse(n.ID, n.Props["src"])
+			raw := n.Props["src"]
+			if _, ok := parseRowSource(raw); !ok && len(raw) > 0 && !isNull(raw) && !old.unchanged(n, "src") && err == nil {
+				err = invalidf("node %q: a table a reaction puts takes no src; read its rows with from.rows", n.ID)
+			}
+			refuse(n.ID, raw)
 		}
 	}, func(op PatchOp) {
 		refuse(op.ID, op.Props["src"])
