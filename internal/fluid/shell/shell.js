@@ -5083,7 +5083,8 @@
         if (media.paused) st.atEnd = true; // the play was taken back: the next one starts over
         return;
       }
-      st.ended = false;
+      // A clip dragged to its end while it plays may have ended before this.
+      if (!st.atEnd) st.ended = false;
       // The browser's own loop goes back to the start by itself.
       if (media.loop && media.currentTime < 0.5 && media.duration - st.from < 1) return;
       if (st.ours) takeClip(st);
