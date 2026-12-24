@@ -1210,6 +1210,24 @@ const shared = await bobClient.listExposures({ shared: true });
 for (const s of shared) console.log(s.title, "shared by", s.owner, "as", s.role);
 ```
 
+### Surface trees (FluidUI)
+
+Types for the UI tree a `Surface` tool call takes, for a program that writes one: `SurfaceNode` is a union on `type` of the whole [catalog](https://github.com/denn-gubsky/loomcycle/blob/main/docs/fluidui/tree-and-catalog.md) (`SurfaceCard`, `SurfaceTable`, …, and `SurfaceComponent` for a custom `x-<name>`), and `SurfacePatchOp` is one operation of a patch. Types only: nothing is checked at run time.
+
+```ts
+import type { SurfaceNode, SurfacePatchOp } from "@loomcycle/client";
+
+const tree: SurfaceNode = {
+  id: "q", type: "card", title: "Does it live in water?",
+  children: [
+    { id: "yes", type: "choice", label: "Yes", value: true, on: { press: { event: "choose", wake: true } } },
+  ],
+};
+const patch: SurfacePatchOp[] = [{ op: "update", id: "yes", props: { selected: true } }];
+```
+
+A misspelt prop is a compile error, though the server keeps a prop it does not know. The workspace image carries the client's JavaScript only: a program there installs the package for its types.
+
 ### Channels + run-state stream (v0.9.x n8n Phase 0)
 
 Two substrate-side surfaces added in the n8n integration's Phase 0 wire-API work. Useful for any orchestrator (not just n8n) that needs to see channel state or subscribe to run-state transitions.

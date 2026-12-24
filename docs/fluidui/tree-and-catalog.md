@@ -22,6 +22,8 @@ A node is a JSON object:
 - **`from`**: binds props to the surface's data model, a prop name to a JSON Pointer (see [Live data](live-data.md#live-data-the-data-model-from-stat-gauge-and-clock-rfc-hr-p1)). Reserved like `on` and `bind`.
 - **Every other key is a prop**, kept as sent; the page reads the ones its type uses. `motion` is one that any type of the catalog takes ([Motion on a node](motion.md)), and `when` another ([Effects](effects.md)). A few props pick among the design's options on the types they apply to (`variant`, `size`, `gap`, `pad`, a card's `style`; see [Design systems and themes](design-systems.md#design-systems-and-themes-rfc-hm-amendment-4)).
 
+The TypeScript and Python clients have types for a tree and its patches: `SurfaceNode` and `SurfacePatchOp`, from `@loomcycle/client` and `loomcycle.surface_tree`.
+
 The catalog, version 1, with what each type's events may carry (the **value rule** the core checks):
 
 | Type | Props | Gestures | Value rule |
