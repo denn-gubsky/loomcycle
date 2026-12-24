@@ -258,4 +258,4 @@ __all__ = [
     "WorkspaceModeError",
 ]
 
-__version__ = "1.191.0"
+__version__ = "1.192.0"
