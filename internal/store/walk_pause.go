@@ -31,7 +31,8 @@ type WalkPause struct {
 	StateVisit int `json:"state_visit,omitempty"`
 
 	// A breakpoint: the wave being held, and what each pending run will be
-	// asked.
+	// asked. No WaveID before an agent or a parallel state, whose members start
+	// together: WaveSize and Pending then both count those.
 	WaveID   string            `json:"wave_id,omitempty"`
 	WaveSize int               `json:"wave_size,omitempty"`
 	Pending  int               `json:"pending,omitempty"`

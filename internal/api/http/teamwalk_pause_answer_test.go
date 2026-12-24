@@ -94,3 +94,43 @@ func TestTeamDefRun_AnIterationCapIsReroutedWithATypedAction(t *testing.T) {
 	}
 	waitRunEnded(t, h.st, walkID)
 }
+
+// TestTeamDefRun_AWalkStopsBeforeItsSecondAgentState: armed on an agent state,
+// the pause comes with no run of that state made; a release is refused, in
+// words too, and continue starts it.
+func TestTeamDefRun_AWalkStopsBeforeItsSecondAgentState(t *testing.T) {
+	h := newWalkHarness(t)
+	seedTenantTeam(t, h.st, "acme", "two", `{"entry":"a","states":[`+
+		`{"state":"a","handler":{"kind":"agent","agent":"writer"}},{"state":"b","handler":{"kind":"agent","agent":"writer"}},`+
+		`{"state":"done","handler":{"kind":"terminal"}}],`+
+		`"transitions":[{"from":"a","to":"b","on":"success"},{"from":"b","to":"done","on":"success"}]}`)
+	walkID := h.postTeamDef(alicePrincipal, `{"op":"run","name":"two","input":"go","mode":"detach","breakpoints":["b"]}`)
+	row := waitPendingInterrupt(t, h.st, walkID)
+	members := func() int {
+		runs, err := h.st.ListRunsByParentRunID(context.Background(), walkID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(runs)
+	}
+	if n := members(); n != 1 {
+		t.Errorf("%d members at the pause, want only the first state's", n)
+	}
+	p := row.WalkPause
+	if p == nil || p.State != "b" || p.WaveID != "" || p.Pending != 1 || strings.Join(p.Answers, ",") != "continue,abort" || len(p.Prompts) != 1 {
+		b, _ := json.Marshal(p)
+		t.Fatalf("walk_pause = %s, want state b's one run, answers continue and abort", b)
+	}
+	for _, bad := range []string{`{"action":"release","count":1}`, `{"answer":"release:1"}`} {
+		if code, body := h.postResolve(walkID, row.InterruptID, bad); code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d %s, want 422", bad, code, body)
+		}
+	}
+	if code, body := h.postResolve(walkID, row.InterruptID, `{"action":"continue"}`); code != http.StatusOK {
+		t.Fatalf("continue: %d %s", code, body)
+	}
+	waitRunEnded(t, h.st, walkID)
+	if run, _ := h.st.GetRun(context.Background(), walkID); run.Status != store.RunCompleted || members() != 2 {
+		t.Errorf("walk ended %s with %d members, want completed with 2", run.Status, members())
+	}
+}

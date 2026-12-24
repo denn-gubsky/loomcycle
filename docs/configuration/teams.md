@@ -183,6 +183,18 @@ the pause ends, however it ends. The question is already in the run's interrupts
 `awaited_state` while the walk is paused, and the walk's transcript records the
 pause as an `Interruption` `ask` call and its result.
 
+A walk can be stopped before a `starter`, `agent` or `parallel` state starts its
+members: name the state in `breakpoints` when the walk starts, or add it to the
+armed set of a running walk with `PUT /v1/runs/{run_id}/breakpoints`
+(`"develop"`, or `"develop:before_dispatch"`). The prompts are composed and no
+member has been created. The question shows what each member will be asked, with
+any `{{…}}` placeholder still as written. A starter's wave can be released in
+steps (`release:<n>`); the members of an `agent` or `parallel` state start
+together, so the answers there are `continue` and `abort`, and a `release` is
+refused with the walk still paused. The time a pause takes is not counted against
+the state's `timeout_ms`. A consolidator cannot be paused before: it judges the
+work and starts none.
+
 A breakpoint pause ends when somebody answers it, or when the pause is turned
 off: a `PUT /v1/runs/{run_id}/breakpoints` whose set no longer holds the state's
 `before_dispatch` lets the walk go on as if it had been answered `continue`, and
@@ -203,6 +215,9 @@ The question's text is for a person. The same interrupt says it as data, in
    "prompts": [{"index": 1, "agent": "writer", "message": "…"}],
    "answers": ["continue", "release", "abort"]}}
 ```
+
+Before an `agent` or `parallel` state there is no `wave_id`, and `answers` has no
+`release`.
 
 A walk stopped by `interrupt_on_cap` has `type: "iteration_cap"`, with `count`,
 `max_iterations` and the states a reroute may name in `reroute_to`. `prompts` is

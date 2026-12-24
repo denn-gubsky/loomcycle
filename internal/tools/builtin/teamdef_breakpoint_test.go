@@ -140,7 +140,7 @@ func TestTeamDefTool_Run_BreakpointRefusals(t *testing.T) {
 		name, bps, want string
 	}{
 		{"unknown state", `["nope"]`, "no state"},
-		{"not a starter", `["done"]`, "only a starter"},
+		{"a state with no member", `["done"]`, "dispatches no member"},
 		{"unknown phase", `["wave:whenever"]`, "breakpoint"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -185,7 +185,7 @@ func TestTeamDefTool_Run_LiveSetGetsTheWalksTargetCheck(t *testing.T) {
 	if err := targets("wave:review"); err != nil {
 		t.Errorf("the team's starter was refused: %v", err)
 	}
-	for spec, want := range map[string]string{"nope": `has no state "nope"`, "done": "only a starter"} {
+	for spec, want := range map[string]string{"nope": `has no state "nope"`, "done": "dispatches no member"} {
 		if err := targets(spec); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("targets(%q) = %v, want a refusal containing %q", spec, err, want)
 		}
