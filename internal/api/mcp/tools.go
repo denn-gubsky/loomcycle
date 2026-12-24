@@ -112,6 +112,18 @@ func toolDescriptors() []loommcp.ToolDescriptor {
 	return append(append(baseToolDescriptors(), aclToolDescriptors()...), clientDefToolDescriptor(), egressRouteDefToolDescriptor(), outboundWebhookDefToolDescriptor(), designSystemDefToolDescriptor(), fontDefToolDescriptor(), telemetryToolDescriptor(), modelConfigToolDescriptor(), calcToolDescriptor(), workspaceToolDescriptor())
 }
 
+// reviewRunSchema is review_run's input.
+const reviewRunSchema = `{
+	"type": "object",
+	"required": ["agent_id", "decision"],
+	"properties": {
+		"agent_id": {"type": "string", "description": "The handle spawn_run returned."},
+		"decision": {"type": "string", "enum": ["approve", "reject"]},
+		"feedback": {"type": "string", "description": "reject only: what to change. Omit to end the run rejected."},
+		"round": {"type": "integer", "minimum": 1, "description": "The round of the answer you read (get_run's held_review.round). The verdict is refused if the run has been revised since. Omit to rule on whatever is held."}
+	}
+}`
+
 func baseToolDescriptors() []loommcp.ToolDescriptor {
 	return []loommcp.ToolDescriptor{
 		// --- Run lifecycle ---
@@ -253,16 +265,7 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 		{
 			Name:        "review_run",
 			Description: "Rule on a run that is HELD FOR REVIEW — one started or retuned with review:true whose answer is waiting for a verdict. Targets the run by `agent_id`. decision \"approve\" lets it complete on the answer it was held on. decision \"reject\" with `feedback` sends the feedback to the agent as its next message; it revises and is held again for another verdict. decision \"reject\" without feedback ends the run with status \"rejected\". Returns {run_id, decision, delivered}. Use it only as the reviewer of someone else's work: it decides whether an answer stands. Do NOT use it on a run that is still working or waiting for input — it is refused as not held; wait for the hold. Do NOT pass feedback with approve — it is refused, because nobody would read it. Do NOT use it to talk to a run that is not held — spawn_run with its session_id sends a message.",
-			InputSchema: rawJSON(`{
-				"type": "object",
-				"required": ["agent_id", "decision"],
-				"properties": {
-					"agent_id": {"type": "string", "description": "The handle spawn_run returned."},
-					"decision": {"type": "string", "enum": ["approve", "reject"]},
-					"feedback": {"type": "string", "description": "reject only: what to change. Omit to end the run rejected."},
-					"round": {"type": "integer", "minimum": 1, "description": "The round of the answer you read (get_run's held_review.round). The verdict is refused if the run has been revised since. Omit to rule on whatever is held."}
-				}
-			}`),
+			InputSchema: rawJSON(reviewRunSchema),
 		},
 		{
 			Name:        "retune_run",
