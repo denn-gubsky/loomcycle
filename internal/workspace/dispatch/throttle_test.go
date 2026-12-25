@@ -4,39 +4,23 @@ import (
 	"context"
 	"net"
 	"net/netip"
-	"sync"
 	"testing"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
+	"github.com/denn-gubsky/loomcycle/internal/authguard/authguardtest"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
 )
 
-// countingThrottle blocks an address after limit failures.
-type countingThrottle struct {
-	mu       sync.Mutex
-	limit    int
-	failures map[string]int
-}
-
-func (c *countingThrottle) count(src string) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.failures[src]
-}
-
-func (c *countingThrottle) throttle() auth.BearerThrottle {
-	return auth.BearerThrottle{
-		Blocked: func(src string) bool { return c.count(src) >= c.limit },
-		Failed: func(_ context.Context, src string) {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			c.failures[src]++
-		},
+// failFrom makes src's count n failures.
+func failFrom(g *authguard.Guard, src string, n int) {
+	for range n {
+		g.After(context.Background(), &authguard.Attempt{Surface: authguard.SurfaceWorker, Source: src, Credential: "x"}, false)
 	}
 }
 
@@ -51,9 +35,11 @@ func attach(t *testing.T, target, tok, id string) error {
 // address get the same refusal, and each wrong one counts once.
 func TestThrottle_AHandSetSecretIsPacedAndLearnsNothing(t *testing.T) {
 	const src = "203.0.113.7"
-	c := &countingThrottle{limit: 3, failures: map[string]int{}}
+	g, c := authguardtest.New()
+	const before = authguard.FailureLimit - 3
+	failFrom(g, src, before)
 	d, target := core(t, newMemStore(), dispatch.Options{})
-	d.SetBearerThrottle(c.throttle(), func(netip.Addr, func(string) []string) net.IP { return net.ParseIP(src) })
+	d.SetGuard(g, func(netip.Addr, func(string) []string) net.IP { return net.ParseIP(src) })
 
 	unknown := attach(t, target, "wrong-guess", "w1")
 	if status.Code(unknown) != codes.Unavailable {
@@ -62,7 +48,7 @@ func TestThrottle_AHandSetSecretIsPacedAndLearnsNothing(t *testing.T) {
 	if real := attach(t, target, tokHandAdmin, "w1"); real == nil || real.Error() != unknown.Error() {
 		t.Errorf("a real admin secret answers %v, an unknown one %v: the difference confirms the guess", real, unknown)
 	}
-	if n := c.count(src); n != 2 {
+	if n := c.Failures(src) - before; n != 2 {
 		t.Fatalf("%d failures counted, want 2", n)
 	}
 	// tokAcme is a hand-set secret that may attach, and does before the block.
@@ -73,7 +59,7 @@ func TestThrottle_AHandSetSecretIsPacedAndLearnsNothing(t *testing.T) {
 	if err := attach(t, target, tokAcme, "w2"); err == nil || err.Error() != unknown.Error() {
 		t.Errorf("a good secret from the blocked address: %v, want the wrong secret's answer %v", err, unknown)
 	}
-	if n := c.count(src); n != 3 {
+	if n := c.Failures(src) - before; n != 3 {
 		t.Errorf("%d failures counted, want 3: a blocked call is not judged", n)
 	}
 }
@@ -85,9 +71,10 @@ func TestThrottle_AMintedTokenIsLeftOut(t *testing.T) {
 	const src = "203.0.113.7"
 	minted := auth.TokenPrefix + "WorkerWorkerWorkerWorkerWorkerWorkerWorker"
 	setToken(t, minted, &auth.Principal{TenantID: "acme", Subject: "w", Scopes: []string{auth.ScopeWorkersAttach}, TokenDefID: "def-minted"})
-	c := &countingThrottle{limit: 1, failures: map[string]int{src: 1}}
+	g, c := authguardtest.New()
+	failFrom(g, src, authguard.FailureLimit)
 	d, target := core(t, newMemStore(), dispatch.Options{})
-	d.SetBearerThrottle(c.throttle(), func(netip.Addr, func(string) []string) net.IP { return net.ParseIP(src) })
+	d.SetGuard(g, func(netip.Addr, func(string) []string) net.IP { return net.ParseIP(src) })
 
 	if err := attach(t, target, minted, "w1"); err != nil {
 		t.Errorf("a minted token from a blocked address: %v", err)
@@ -95,8 +82,8 @@ func TestThrottle_AMintedTokenIsLeftOut(t *testing.T) {
 	if err := attach(t, target, tokAdmin, "w2"); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("a minted admin token: %v, want PermissionDenied", err)
 	}
-	if n := c.count(src); n != 1 {
-		t.Errorf("%d failures counted, want none added", n-1)
+	if n := c.Failures(src); n != authguard.FailureLimit {
+		t.Errorf("%d failures counted, want none added", n-authguard.FailureLimit)
 	}
 }
 
@@ -104,12 +91,12 @@ func TestThrottle_AMintedTokenIsLeftOut(t *testing.T) {
 // is counted.
 func TestThrottle_ThePrivateSocketIsLeftOut(t *testing.T) {
 	d, _, unix := localCore(t, "default")
-	c := &countingThrottle{limit: 1, failures: map[string]int{}}
-	d.SetBearerThrottle(c.throttle(), func(netip.Addr, func(string) []string) net.IP { return net.IPv4(127, 0, 0, 1) })
+	g, c := authguardtest.New()
+	d.SetGuard(g, func(netip.Addr, func(string) []string) net.IP { return net.IPv4(127, 0, 0, 1) })
 	if err := attach(t, unix, "wrong", "w1"); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("err = %v, want PermissionDenied", err)
 	}
-	if len(c.failures) != 0 {
-		t.Errorf("counted %v", c.failures)
+	if n := c.Failures("127.0.0.1"); n != 0 {
+		t.Errorf("counted %d", n)
 	}
 }

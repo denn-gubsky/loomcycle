@@ -15,17 +15,29 @@ import (
 	"google.golang.org/grpc/status"
 
 	lcgrpc "github.com/denn-gubsky/loomcycle/internal/api/grpc"
+	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 )
 
-// wrongBearersToBlock is lchttp's bearerFailureLimit (R10).
-const wrongBearersToBlock = 20
+const wrongBearersToBlock = authguard.FailureLimit
+
+func paused(srv *lchttp.Server, ip string) bool {
+	return srv.AuthGuard().Before(context.Background(), &authguard.Attempt{Surface: authguard.SurfaceHTTP, Source: ip, Credential: "x"}) == authguard.Refuse
+}
+
+func fail(srv *lchttp.Server, ip string) {
+	// Not asked Before, so the refusal is not held.
+	srv.AuthGuard().After(context.Background(), &authguard.Attempt{Surface: authguard.SurfaceHTTP, Source: ip, Credential: "x"}, false)
+}
 
 type a2aTokens = map[string]struct {
 	scopes       []string
 	restrictions string
 }
 
+// memberToken is a bearer without a minted token's form, so it stands for a
+// hand-set secret.
 func memberToken() a2aTokens {
 	return a2aTokens{"member": {[]string{auth.ScopeRunsCreate}, ""}}
 }
@@ -36,12 +48,12 @@ func TestA2A_WrongBearersBlockTheAddressEverywhere(t *testing.T) {
 	ts, prov, _, srv := realA2AServer(t, auth.RateLimit{}, memberToken())
 	var wrong string
 	for i := 0; i < wrongBearersToBlock; i++ {
-		if srv.BearerThrottled("127.0.0.1") {
+		if paused(srv, "127.0.0.1") {
 			t.Fatalf("blocked after %d wrong bearers", i)
 		}
 		wrong = sendA2A(t, ts, "wrong-guess")
 	}
-	if !srv.BearerThrottled("127.0.0.1") {
+	if !paused(srv, "127.0.0.1") {
 		t.Error("the API's other surfaces do not see the block")
 	}
 	if out := sendA2A(t, ts, "member"); out != wrong || prov.calls.Load() != 0 {
@@ -54,13 +66,13 @@ func TestA2A_WrongBearersBlockTheAddressEverywhere(t *testing.T) {
 func TestA2A_AnAddressBlockedElsewhereIsBlockedHere(t *testing.T) {
 	ts, prov, _, srv := realA2AServer(t, auth.RateLimit{}, memberToken())
 	for i := 0; i < wrongBearersToBlock; i++ {
-		srv.RecordBearerFailure(context.Background(), "203.0.113.7")
+		fail(srv, "203.0.113.7")
 	}
 	if out := sendA2A(t, ts, "member"); strings.Contains(out, `"error"`) || prov.calls.Load() != 1 {
 		t.Fatalf("another address was blocked: %s", out)
 	}
 	for i := 0; i < wrongBearersToBlock; i++ {
-		srv.RecordBearerFailure(context.Background(), "127.0.0.1")
+		fail(srv, "127.0.0.1")
 	}
 	if out := sendA2A(t, ts, "member"); !strings.Contains(out, `"error"`) || prov.calls.Load() != 1 {
 		t.Errorf("a blocked address reached the model: %s", out)
@@ -73,7 +85,7 @@ func TestA2A_OverGRPCAWrongBearerCountsOnce(t *testing.T) {
 	_, _, a2aSrv, srv := realA2AServer(t, auth.RateLimit{}, memberToken())
 	adapter := lcgrpc.New(lcgrpc.Config{
 		Connector: srv, Runner: srv, PrincipalResolver: srv.ResolvePrincipal, AuthConfigured: srv.AuthConfigured,
-		ClientIP: srv.GRPCClientIP, BearerThrottled: srv.BearerThrottled, RecordBearerFailure: srv.RecordBearerFailure,
+		ClientIP: srv.GRPCClientIP, Guard: srv.AuthGuard(),
 	})
 	gs := grpc.NewServer(grpc.UnaryInterceptor(adapter.UnaryAuthInterceptor()), grpc.StreamInterceptor(adapter.StreamAuthInterceptor()))
 	a2aSrv.RegisterGRPC(gs)
@@ -94,7 +106,7 @@ func TestA2A_OverGRPCAWrongBearerCountsOnce(t *testing.T) {
 		return err
 	}
 	for i := 0; i < wrongBearersToBlock; i++ {
-		if srv.BearerThrottled("127.0.0.1") {
+		if paused(srv, "127.0.0.1") {
 			t.Fatalf("blocked after %d wrong bearers: they count twice", i)
 		}
 		if err := call("wrong-guess"); status.Code(err) != codes.Unauthenticated {
@@ -122,7 +134,22 @@ func TestA2A_TheExtendedCardQueryIsPaced(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 	}
-	if !srv.BearerThrottled("127.0.0.1") {
+	if !paused(srv, "127.0.0.1") {
 		t.Error("wrong bearers on the card route are not counted")
+	}
+}
+
+// A minted token cannot be guessed, so a paused address may still use one.
+func TestA2A_AMintedTokenWorksFromAPausedAddress(t *testing.T) {
+	minted, _, err := auth.MintToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts, prov, _, srv := realA2AServer(t, auth.RateLimit{}, a2aTokens{minted: {[]string{auth.ScopeRunsCreate}, ""}})
+	for i := 0; i < wrongBearersToBlock; i++ {
+		fail(srv, "127.0.0.1")
+	}
+	if out := sendA2A(t, ts, minted); strings.Contains(out, `"error"`) || prov.calls.Load() != 1 {
+		t.Errorf("a minted token from a paused address: %s", out)
 	}
 }

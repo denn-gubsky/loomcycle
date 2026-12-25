@@ -37,6 +37,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/toolchainname"
@@ -181,7 +182,7 @@ type Dispatcher struct {
 	onReady func(context.Context, store.WorkspaceRow)
 	// deps are the store and the token resolver, set by Activate.
 	deps atomic.Pointer[deps]
-	// guard limits wrong bearers by client address (SetBearerThrottle); nil
+	// guard limits wrong bearers by client address (SetGuard); nil
 	// limits nothing.
 	guard atomic.Pointer[bearerGuard]
 	// egress answers the Egress streams (SetEgress); nil refuses them.
@@ -275,7 +276,7 @@ type opStream struct {
 
 // bearerGuard is the limit on wrong bearers and how a call's address is read.
 type bearerGuard struct {
-	throttle auth.BearerThrottle
+	guard    *authguard.Guard
 	clientIP func(peer netip.Addr, header func(name string) []string) net.IP
 }
 
@@ -321,10 +322,10 @@ func New(opt Options) *Dispatcher {
 // again.
 func (d *Dispatcher) Activate(st Store, r Resolver) { d.deps.Store(&deps{store: st, resolve: r}) }
 
-// SetBearerThrottle limits wrong bearers on the network endpoint by client
+// SetGuard limits wrong bearers on the network endpoint by client
 // address; clientIP names the client of a call from its peer and metadata.
-func (d *Dispatcher) SetBearerThrottle(t auth.BearerThrottle, clientIP func(peer netip.Addr, header func(name string) []string) net.IP) {
-	d.guard.Store(&bearerGuard{throttle: t, clientIP: clientIP})
+func (d *Dispatcher) SetGuard(g *authguard.Guard, clientIP func(peer netip.Addr, header func(name string) []string) net.IP) {
+	d.guard.Store(&bearerGuard{guard: g, clientIP: clientIP})
 }
 
 // source is the call's client address, "" when it has none.
@@ -481,30 +482,30 @@ func (d *Dispatcher) authenticate(ctx context.Context) (owner string, att auth.W
 		return "", att, "", status.Error(codes.Unauthenticated, "missing bearer token")
 	}
 	bearer = vals[0][len(pfx):]
-	// The limit on wrong bearers, on the network endpoint only. A bearer of a
-	// minted token's form is left out: it cannot be guessed, and a healthy
-	// worker opens streams all the time, so a block earned by its neighbour
-	// must not cut it off. The recheck of an attached worker (stillAuthorized)
-	// does not come this way.
-	if isLocal(ctx) || auth.LooksMinted(bearer) {
+	// The guard is for the network endpoint. The recheck of an attached worker
+	// (stillAuthorized) does not come this way.
+	if isLocal(ctx) {
 		owner, att, err = d.authorize(ctx, bearer)
 		return owner, att, bearer, err
 	}
-	src := ""
-	var throttle auth.BearerThrottle
+	try := authguard.Attempt{Surface: authguard.SurfaceWorker, Credential: bearer}
+	var guard *authguard.Guard
 	if g := d.guard.Load(); g != nil {
-		src, throttle = g.source(ctx, md), g.throttle
+		try.Source, guard = g.source(ctx, md), g.guard
 	}
-	if throttle.IsBlocked(src) {
+	if guard.Before(ctx, &try) == authguard.Refuse {
 		return "", att, "", errUnverified()
 	}
 	owner, att, err = d.authorize(ctx, bearer)
 	var refusal bearerRefusal
-	if errors.As(err, &refusal) {
+	refused := errors.As(err, &refusal)
+	guard.After(ctx, &try, !refused)
+	// A bearer of a minted token's form may be told why it is refused: it
+	// cannot be guessed.
+	if refused && !auth.LooksMinted(bearer) {
 		// Counted and answered alike whether the secret is unknown or real
 		// and may not attach: the difference would confirm a guess. The
 		// operator finds the reason here.
-		throttle.RecordFailure(ctx, src)
 		if status.Code(refusal.error) == codes.PermissionDenied {
 			d.log.WarnContext(ctx, "a hand-set secret may not attach a worker", "err", status.Convert(refusal.error).Message())
 		}

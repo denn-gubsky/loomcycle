@@ -433,7 +433,7 @@ func (b *boot) wireServerCatalog() {
 	if b.workspace != nil {
 		// RFC GW: workers are refused (Unavailable, retried) until the store
 		// and the server's token resolution exist; both do now.
-		b.workspace.SetBearerThrottle(srv.WorkerBearerThrottle(), srv.GRPCClientIP)
+		b.workspace.SetGuard(srv.AuthGuard(), srv.GRPCClientIP)
 		b.workspace.Activate(storeIface, srv.ResolvePrincipal)
 		srv.SetWorkspaceStats(b.workspace.Stats)
 		if b.workspaces != nil {

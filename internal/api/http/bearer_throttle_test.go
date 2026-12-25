@@ -1,10 +1,15 @@
 package http
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
+	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/webui"
 )
 
@@ -21,14 +26,14 @@ func bearerReq(addr, bearer string) *http.Request {
 }
 
 // TestAuthMiddleware_FailedBearersFromOneSourceAreThrottled pins ruling R10
-// (A-7): once a source address has sent bearerFailureLimit wrong bearers, its
+// (A-7): once a source address has sent authguard.FailureLimit wrong bearers, its
 // next request is refused with 429 before any compare, a right bearer
 // included; another address is unaffected, and requests that present no
 // bearer are not counted.
 func TestAuthMiddleware_FailedBearersFromOneSourceAreThrottled(t *testing.T) {
 	s, _ := tokenAuthServer(t, throttleTestLegacy)
 	const attacker, owner, browser = "203.0.113.7", "198.51.100.4", "192.0.2.9"
-	for i := 0; i < bearerFailureLimit; i++ {
+	for i := 0; i < authguard.FailureLimit; i++ {
 		if code, _ := through(s, bearerReq(attacker, "wrong-guess")); code != http.StatusUnauthorized {
 			t.Fatalf("guess %d: status %d, want 401", i+1, code)
 		}
@@ -40,7 +45,7 @@ func TestAuthMiddleware_FailedBearersFromOneSourceAreThrottled(t *testing.T) {
 	if code, reached := through(s, bearerReq(owner, throttleTestLegacy)); code != http.StatusOK || !reached {
 		t.Fatalf("another address: status %d reached=%v, want 200", code, reached)
 	}
-	for i := 0; i < 2*bearerFailureLimit; i++ {
+	for i := 0; i < 2*authguard.FailureLimit; i++ {
 		through(s, bearerReq(browser, ""))
 	}
 	if code, _ := through(s, bearerReq(browser, throttleTestLegacy)); code != http.StatusOK {
@@ -53,7 +58,7 @@ func TestAuthMiddleware_FailedBearersFromOneSourceAreThrottled(t *testing.T) {
 func TestUILogin_FailedPastesFromOneSourceAreThrottled(t *testing.T) {
 	s, _, _ := sessionTestServer(t, throttleTestLegacy)
 	from := func(r *http.Request) { r.RemoteAddr = "203.0.113.8:40000" }
-	for i := 0; i < bearerFailureLimit; i++ {
+	for i := 0; i < authguard.FailureLimit; i++ {
 		if rec := doLogin(t, s, loginReq("wrong-guess", from)); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("paste %d: status %d, want 401", i+1, rec.Code)
 		}
@@ -90,7 +95,7 @@ func TestAuthMiddleware_EveryBearerRouteIsThrottled(t *testing.T) {
 				present(r, secret)
 				return r
 			}
-			for i := 0; i < bearerFailureLimit; i++ {
+			for i := 0; i < authguard.FailureLimit; i++ {
 				if code, _ := through(s, req("wrong-guess")); code != http.StatusUnauthorized {
 					t.Fatalf("guess %d: status %d, want 401", i+1, code)
 				}
@@ -109,7 +114,7 @@ func TestAuthMiddleware_ASessionCookieIsNotThrottled(t *testing.T) {
 	s, _, _ := sessionTestServer(t, throttleTestLegacy)
 	from := func(r *http.Request) { r.RemoteAddr = "203.0.113.10:40000" }
 	c := mustSession(t, s, throttleTestLegacy, from)
-	for i := 0; i < bearerFailureLimit; i++ {
+	for i := 0; i < authguard.FailureLimit; i++ {
 		through(s, bearerReq("203.0.113.10", "wrong-guess"))
 	}
 	if code, _ := through(s, bearerReq("203.0.113.10", throttleTestLegacy)); code != http.StatusTooManyRequests {
@@ -120,22 +125,77 @@ func TestAuthMiddleware_ASessionCookieIsNotThrottled(t *testing.T) {
 	}
 }
 
-// TestWorkerBearerThrottle_HasItsOwnCount: a worker retrying a stale secret
-// blocks its address on the worker endpoint, never the API clients beside it.
-func TestWorkerBearerThrottle_HasItsOwnCount(t *testing.T) {
-	s, _ := tokenAuthServer(t, throttleTestLegacy)
-	const src = "203.0.113.7"
-	w := s.WorkerBearerThrottle()
-	for i := 0; i < bearerFailureLimit; i++ {
-		if w.IsBlocked(src) {
-			t.Fatalf("blocked after %d failures", i)
+// TestAuthMiddleware_AMintedTokenIsCheckedFromAPausedAddress: a minted token
+// cannot be guessed, so a pause earned by a hand-set secret's guesses must not
+// refuse the people who share the address (RFC JB Q3).
+func TestAuthMiddleware_AMintedTokenIsCheckedFromAPausedAddress(t *testing.T) {
+	s, st := tokenAuthServer(t, throttleTestLegacy)
+	minted, _, err := auth.MintToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedToken(t, st, minted, "acme", "alice", []string{auth.ScopeAdmin}, time.Time{})
+	const src = "203.0.113.11"
+	pauseSource(s, src)
+	if code, reached := through(s, bearerReq(src, minted)); code != http.StatusOK || !reached {
+		t.Errorf("a valid minted token: status %d reached=%v, want 200", code, reached)
+	}
+	unknown, _, err := auth.MintToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := through(s, bearerReq(src, unknown)); code != http.StatusUnauthorized {
+		t.Errorf("an unknown minted token: status %d, want 401", code)
+	}
+	if code, _ := through(s, bearerReq(src, throttleTestLegacy)); code != http.StatusTooManyRequests {
+		t.Errorf("the hand-set secret: status %d, want 429", code)
+	}
+}
+
+// TestBearerRefusals_TakeTheMinimumTime: how long a refusal takes does not say
+// why it was refused; an accepted request does not wait.
+func TestBearerRefusals_TakeTheMinimumTime(t *testing.T) {
+	s, st, _ := sessionTestServer(t, throttleTestLegacy)
+	expired, _, err := auth.MintToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedToken(t, st, expired, "acme", "alice", []string{auth.ScopeUser}, time.Now().Add(-time.Hour))
+	const paused = "203.0.113.12"
+	pauseSource(s, paused)
+	malformed := bearerReq("203.0.113.13", "")
+	malformed.Header.Set("Authorization", "Basic abc")
+	api := func(r *http.Request) func() int {
+		return func() int { code, _ := through(s, r); return code }
+	}
+	for name, c := range map[string]struct {
+		do   func() int
+		want int
+	}{
+		"unknown":        {api(bearerReq("203.0.113.13", "wrong-guess")), 401},
+		"retired":        {api(bearerReq("203.0.113.13", expired)), 401},
+		"malformed":      {api(malformed), 401},
+		"paused address": {api(bearerReq(paused, throttleTestLegacy)), 429},
+		"paste login":    {func() int { return doLogin(t, s, loginReq("wrong-guess")).Code }, 401},
+	} {
+		began := time.Now()
+		code := c.do()
+		if took := time.Since(began); code != c.want || took < authguard.MinRefusal {
+			t.Errorf("%s: status %d after %v, want %d after at least %v", name, code, took, c.want, authguard.MinRefusal)
 		}
-		w.RecordFailure(t.Context(), src)
 	}
-	if !w.IsBlocked(src) {
-		t.Error("the worker endpoint's count never blocks")
+	began := time.Now()
+	if code, _ := through(s, bearerReq("203.0.113.13", throttleTestLegacy)); code != http.StatusOK {
+		t.Fatalf("the right secret: status %d", code)
 	}
-	if s.BearerThrottled(src) {
-		t.Error("a worker's failures blocked the API")
+	if took := time.Since(began); took >= authguard.MinRefusal && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
+		t.Errorf("an accepted request took %v: it was held", took)
+	}
+}
+
+// pauseSource makes src a paused address, without holding each refusal.
+func pauseSource(s *Server, src string) {
+	for range authguard.FailureLimit {
+		s.AuthGuard().After(context.Background(), &authguard.Attempt{Surface: authguard.SurfaceHTTP, Source: src, Credential: "x"}, false)
 	}
 }
