@@ -2,7 +2,7 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OutboundDetail } from "./OutboundWebhooks";
+import { OutboundDefinition, OutboundDetail } from "./OutboundWebhooks";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,6 +33,16 @@ async function settle() {
 }
 
 describe("an outbound webhook's pane", () => {
+  // With url_credential, url is only the public start: a pane without it
+  // would show a webhook that posts to a bare host.
+  it("TestOutboundDefinition_ShowsTheURLCredential", () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() => root!.render(<OutboundDefinition def={{ url: "https://example.invalid", url_credential: "$cred:team-hook" }} />));
+    expect(host.textContent).toContain("url_credential$cred:team-hook");
+  });
+
   // Retiring a version that is not the active one changes nothing in the
   // name's summary (count, active pointer), so the pane must read its
   // versions again on its own after the action.

@@ -431,6 +431,7 @@ export function OutboundDefinition({ def }: { def: Record<string, unknown> | und
       <MetaRow
         items={[
           ["url", str(d.url)],
+          ["url_credential", str(d.url_credential)],
           ["method", sum.method],
           ["modes", sum.modes.join(", ")],
           ["enabled", String(sum.enabled)],
@@ -458,7 +459,7 @@ export function OutboundDefinition({ def }: { def: Record<string, unknown> | und
           <pre className="def-prompt mono">{JSON.stringify(d.body_schema, null, 2)}</pre>
         </div>
       )}
-      {(str(auth.credential) || str(d.signing_secret)) && <p className="settings-help">{t("integrations.outbound.def.credentials")}</p>}
+      {(str(d.url_credential) || str(auth.credential) || str(d.signing_secret)) && <p className="settings-help">{t("integrations.outbound.def.credentials")}</p>}
     </div>
   );
 }
