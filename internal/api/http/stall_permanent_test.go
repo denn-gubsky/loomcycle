@@ -254,6 +254,11 @@ func TestOperatorKey401ConfirmedByTheProbe_TakesTheProviderOut(t *testing.T) {
 	if d, err := r.Resolve(resolve.AgentRequest{Name: "next", Tier: "solo"}); err == nil {
 		t.Errorf("next run on a bedrock-only tier resolved %s/%s, want the unavailable error", d.Provider, d.Model)
 	}
+	// A run with its own key is not judged by the operator's.
+	own := map[string]string{"bedrock-claude": "own-a"}
+	if d, err := r.Resolve(resolve.AgentRequest{Name: "next", Tier: "solo", KeyOwners: own}); err != nil {
+		t.Errorf("next run with its own key resolved (%s, %v), want bedrock-claude", d.Provider, err)
+	}
 }
 
 // A burst of runs hitting the same refused key probes once.

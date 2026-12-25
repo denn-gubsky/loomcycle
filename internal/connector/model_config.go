@@ -203,7 +203,9 @@ type ModelConfigProvider struct {
 	// that would hold the tenant's own.
 	Key     string `json:"key"`
 	KeyName string `json:"key_name,omitempty"`
-	// Reachable is the last check of the provider; absent before the first.
+	// Reachable is the last check of the provider; absent before the first. A
+	// provider the operator has no working key for is reachable to a tenant with
+	// its own.
 	Reachable *bool `json:"reachable,omitempty"`
 	// Own: the tenant added it, and only its own key goes there.
 	Own bool `json:"own,omitempty"`

@@ -447,6 +447,7 @@ export const cost = {
   "cost.routing.edit.credential": "credential",
   "cost.routing.edit.defaultHelp": "What an agent runs on when it names neither a tier nor a model.",
   "cost.routing.edit.defaultModel": "default model",
+  "cost.routing.edit.defaultNone": "none set",
   "cost.routing.edit.delete": "Delete",
   "cost.routing.edit.deployment": "Deployment",
   "cost.routing.edit.discard": "Discard",

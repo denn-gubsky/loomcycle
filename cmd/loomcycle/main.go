@@ -1188,16 +1188,29 @@ func runResolveProbeOnce(ctx context.Context, r *resolve.Resolver, pr *providerR
 			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			models, err := j.provider.ListModels(probeCtx)
+			recordProbe(r, j.id, models, err)
 			if err != nil {
-				r.SetReachable(j.id, false, nil, err.Error())
 				slog.Warn(fmt.Sprintf("resolve probe: %s unreachable (%v)", j.id, err), "provider", j.id, "err", err)
 				return
 			}
-			r.SetReachable(j.id, true, models, "")
 			slog.Info(fmt.Sprintf("resolve probe: %s reachable (%d models listed)", j.id, len(models)), "provider", j.id, "models", len(models))
 		})
 	}
 	wg.Wait()
+}
+
+// recordProbe stores what a probe learned. A provider that refuses the
+// operator's key is still there for a run with a key of its own; one that did
+// not answer is there for nobody.
+func recordProbe(r *resolve.Resolver, id string, models []string, err error) {
+	switch {
+	case err == nil:
+		r.SetReachable(id, true, models, "")
+	case providers.IsKeyRefusal(err):
+		r.SetKeyRefused(id, "operator key refused: "+err.Error())
+	default:
+		r.SetReachable(id, false, nil, err.Error())
+	}
 }
 
 // runResolveProbeLoop runs runResolveProbeOnce on the configured

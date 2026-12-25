@@ -94,11 +94,17 @@ func (s *Server) modelConfigDo(ctx context.Context, req connector.ModelConfigReq
 	case connector.ModelConfigOpGet:
 		return s.modelConfigView(ctx, call)
 	case connector.ModelConfigOpRevisions:
-		return s.modelConfigRevisions(ctx, call, req.Revision)
+		res, err := s.modelConfigRevisions(ctx, call, req.Revision)
+		res.CanEdit = s.modelConfigCanEdit(ctx, call)
+		return res, err
 	case connector.ModelConfigOpTest:
-		return s.modelConfigTest(ctx, call, req.Provider, req.Model)
+		res, err := s.modelConfigTest(ctx, call, req.Provider, req.Model)
+		res.CanEdit = s.modelConfigCanEdit(ctx, call)
+		return res, err
 	case connector.ModelConfigOpProviderModels:
-		return s.modelConfigProviderModels(ctx, call, req.Provider)
+		res, err := s.modelConfigProviderModels(ctx, call, req.Provider)
+		res.CanEdit = s.modelConfigCanEdit(ctx, call)
+		return res, err
 	case connector.ModelConfigOpSetPolicy:
 		return s.modelConfigSetPolicy(ctx, call, req.Policy)
 	}
@@ -177,6 +183,16 @@ func (s *Server) modelConfigCaller(ctx context.Context, req connector.ModelConfi
 // mayEdit reports whether the caller may change the layer.
 func (c modelConfigCall) mayEdit(pol modelconfig.Policy) bool { return c.admin || pol.SelfService }
 
+// modelConfigCanEdit is mayEdit for an answer that does not read the policy
+// itself. A policy that cannot be read lets nobody but an admin change anything.
+func (s *Server) modelConfigCanEdit(ctx context.Context, call modelConfigCall) bool {
+	if call.admin {
+		return true
+	}
+	pol, err := call.m.Policy(ctx, call.tenant)
+	return err == nil && call.mayEdit(pol)
+}
+
 // modelConfigView is what is stored and what it amounts to.
 func (s *Server) modelConfigView(ctx context.Context, call modelConfigCall) (connector.ModelConfigResult, error) {
 	row, err := call.m.Layer(ctx, call.scope, call.tenant)
@@ -199,6 +215,7 @@ func (s *Server) modelConfigView(ctx context.Context, call modelConfigCall) (con
 	models, err := call.m.Effective(ctx, call.tenant)
 	if errors.Is(err, modelconfig.ErrUnavailable) {
 		// Still answered: the caller must see what is stored to remove it.
+		res.CanEdit = s.modelConfigCanEdit(ctx, call)
 		res.Problems = []connector.ModelConfigIssue{{Message: err.Error()}}
 		return res, nil
 	}

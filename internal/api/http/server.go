@@ -2023,7 +2023,7 @@ func (s *Server) markRateLimitedFn(tier string, keys *runKeys) func(p, m string,
 // So it only starts the provider's own probe — the request-independent check
 // the periodic loop runs with the operator's key — in the background, at most
 // one per provider at a time, and takes the provider out of routing
-// (SetReachable false, keeping its model list as a failed probe does) only if
+// (SetKeyRefused, which leaves it to the runs with a key of their own) only if
 // that probe is refused the key too. A probe that succeeds changes nothing;
 // one that fails for another reason (network) is left to the periodic probe.
 // The periodic probe brings the provider back once the key works.
@@ -2047,7 +2047,7 @@ func (s *Server) operatorKeyRefusalFn() func(p, reason string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			if perr := prov.Probe(ctx); perr != nil && providers.IsKeyRefusal(perr) {
-				s.resolver.SetReachable(p, false, nil, "operator key refused: "+perr.Error())
+				s.resolver.SetKeyRefused(p, "operator key refused: "+perr.Error())
 			}
 		})
 	}

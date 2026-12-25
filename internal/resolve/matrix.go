@@ -343,11 +343,16 @@ type Resolver struct {
 // plus per-model status. Mutated by SetReachable / SetExcluded /
 // MarkStalled / the periodic probe loop.
 type Availability struct {
-	// Excluded means the provider was deliberately not probed
-
 	// OwnKeyOnly marks an excluded provider that a run holding its own key for
 	// it can still call: the operator holds none (SetOwnKeyOnly).
 	OwnKeyOnly bool
+
+	// KeyRefused marks an unreachable provider that answered the probe and
+	// refused the operator's key (SetKeyRefused). That says nothing about a
+	// run's own key, which can still call it.
+	KeyRefused bool
+
+	// Excluded means the provider was deliberately not probed
 	// because no API key (or for Ollama, no base URL) was
 	// configured. Distinct from Reachable=false (which means probe
 	// attempted and failed) so operators reading Snapshot() can
@@ -910,9 +915,9 @@ func (r *Resolver) isAvailableLocked(provider, model, owner string) bool {
 		return r.usableLocked(owner, provider, model, ModelStatus{}, time.Now())
 	}
 	avail, ok := r.matrix[provider]
-	if ok && avail.OwnKeyOnly {
-		// Nobody probed it, so nothing says what it lists: the run's own call
-		// finds out, and a failure is held against its key.
+	if ok && avail.ownKeyDecides() {
+		// No probe got an answer, so nothing says what it lists: the run's own
+		// call finds out, and a failure is held against its key.
 		return owner != "" && r.usableLocked(owner, provider, model, ModelStatus{}, time.Now())
 	}
 	if !ok || avail.Excluded || !avail.Reachable {
@@ -937,7 +942,12 @@ func (r *Resolver) isAvailableLocked(provider, model, owner string) bool {
 // unavailable and falls through.
 func (r *Resolver) newestMatchingLocked(provider, glob, owner string) (string, bool) {
 	avail, ok := r.matrix[provider]
-	if !ok || avail.Excluded || !avail.Reachable || isOwnProvider(owner) {
+	if !ok || avail.Excluded || isOwnProvider(owner) {
+		return "", false
+	}
+	// With the operator's key refused, an own key matches against what the last
+	// probe that was let in listed.
+	if !avail.Reachable && (!avail.KeyRefused || owner == "") {
 		return "", false
 	}
 	now := time.Now()
@@ -1015,6 +1025,10 @@ func (r *Resolver) SetLogger(logger *slog.Logger) {
 func (r *Resolver) SetReachable(provider string, reachable bool, listedModels []string, lastErr string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.setReachableLocked(provider, reachable, listedModels, lastErr)
+}
+
+func (r *Resolver) setReachableLocked(provider string, reachable bool, listedModels []string, lastErr string) {
 	avail, ok := r.matrix[provider]
 	if !ok {
 		avail = &Availability{Models: map[string]ModelStatus{}}
@@ -1026,6 +1040,7 @@ func (r *Resolver) SetReachable(provider string, reachable bool, listedModels []
 	// "we tried, it didn't work" is distinct from "we didn't try".
 	avail.Excluded = false
 	avail.OwnKeyOnly = false
+	avail.KeyRefused = false
 	avail.Reachable = reachable
 	avail.LastCheck = time.Now()
 	avail.LastError = lastErr
@@ -1130,6 +1145,7 @@ func (r *Resolver) setExcluded(provider, reason string, ownKeyOnly bool) {
 	}
 	avail.Excluded = true
 	avail.OwnKeyOnly = ownKeyOnly
+	avail.KeyRefused = false
 	avail.Reachable = false
 	avail.LastCheck = time.Now()
 	avail.LastError = reason
@@ -1292,6 +1308,7 @@ func (r *Resolver) Snapshot() map[string]Availability {
 		out[provider] = Availability{
 			Excluded:   avail.Excluded,
 			OwnKeyOnly: avail.OwnKeyOnly,
+			KeyRefused: avail.KeyRefused,
 			Reachable:  avail.Reachable,
 			Models:     models,
 			LastCheck:  avail.LastCheck,

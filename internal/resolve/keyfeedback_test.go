@@ -173,3 +173,51 @@ func TestOwnKeyOnly_ServesOnlyARunWithItsOwnKey(t *testing.T) {
 		t.Error("a probed provider is still treated as own-key only")
 	}
 }
+
+// A provider that refused the operator's key serves a run with its own key, by
+// name and by a pattern over the last list, and nobody else.
+func TestKeyRefused_ServesOnlyARunWithItsOwnKey(t *testing.T) {
+	r := keyFeedbackResolver()
+	r.MarkStalled("p", "unlisted", "404 on the operator's key")
+	r.SetKeyRefused("p", "401")
+	for _, tier := range []string{"middle", "pattern"} {
+		if err := resolveAs(r, "a", tier); err != nil {
+			t.Errorf("%s with its own key: %v", tier, err)
+		}
+		if err := resolveAs(r, "", tier); !errors.Is(err, ErrTierUnavailable) {
+			t.Errorf("%s on the operator's key: err = %v, want ErrTierUnavailable", tier, err)
+		}
+	}
+	r.MarkStalledFor("a", "p", "m-1", "404")
+	if resolveAs(r, "a", "middle") == nil || resolveAs(r, "b", "middle") != nil {
+		t.Error("a stall on one own key must hold back that key alone")
+	}
+	own := r.SnapshotFor(map[string]string{"p": "a"})["p"]
+	if !own.Reachable || own.LastError != "" || !own.Models["m-1"].Stalled || own.Models["unlisted"] != (ModelStatus{Listed: true}) {
+		t.Errorf("own view = %+v, want it reachable with its own stall", own)
+	}
+	if op := r.Snapshot()["p"]; op.Reachable || op.LastError != "401" {
+		t.Errorf("operator view = %+v, want it unreachable with the reason", op)
+	}
+	// Any later probe result replaces the refusal.
+	r.SetReachable("p", false, nil, "down")
+	if r.OwnKeyDecides("p") || resolveAs(r, "b", "middle") == nil {
+		t.Error("a provider that is down is still tried on an own key")
+	}
+}
+
+// Refused at the first probe, a provider has no list: a named model is tried,
+// a pattern has nothing to match.
+func TestKeyRefused_BeforeAnyListTriesNamedModelsOnly(t *testing.T) {
+	r := NewResolver([]string{"p"}, map[string][]Candidate{
+		"middle":  {{Provider: "p", Model: "m-1"}},
+		"pattern": {{Provider: "p", ModelPattern: "m-*"}},
+	})
+	r.SetKeyRefused("p", "401")
+	if err := resolveAs(r, "a", "middle"); err != nil {
+		t.Errorf("a named model: %v", err)
+	}
+	if err := resolveAs(r, "a", "pattern"); !errors.Is(err, ErrTierUnavailable) {
+		t.Errorf("a pattern: err = %v, want ErrTierUnavailable", err)
+	}
+}

@@ -443,6 +443,10 @@ func (s *Server) modelConfigProviders(ctx context.Context, call modelConfigCall,
 		}
 		p := connector.ModelConfigProvider{ID: id, Driver: modelconfig.DriverOf(models.Config, id), Key: s.modelKeySource(ctx, call.tenant, id, models),
 			KeyName: s.modelKeyName(models, id), Reachable: reachable[id]}
+		if p.Key == connector.ModelConfigKeyTenant && s.resolver != nil && s.resolver.OwnKeyDecides(id) {
+			up := true // the check failed for want of the operator's key, not the tenant's
+			p.Reachable = &up
+		}
 		if call.scope == store.ModelConfigTenant {
 			p.Refused = models.Refuses(id, "")
 		}

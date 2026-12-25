@@ -166,6 +166,27 @@ func (r *Resolver) OwnKeyOnly(provider string) bool {
 	return ok && avail.OwnKeyOnly
 }
 
+// SetKeyRefused records that a provider answered the probe and refused the
+// operator's key. It is unreachable for every run on that key; a run with its
+// own key still tries it. The prior model list is kept, as on any failed probe.
+func (r *Resolver) SetKeyRefused(provider, reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.setReachableLocked(provider, false, nil, reason)
+	r.matrix[provider].KeyRefused = true
+}
+
+// OwnKeyDecides reports whether provider can be called only with a run's own
+// key: the operator holds none, or the one it holds is refused.
+func (r *Resolver) OwnKeyDecides(provider string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	avail, ok := r.matrix[provider]
+	return ok && avail.ownKeyDecides()
+}
+
+func (a *Availability) ownKeyDecides() bool { return a.OwnKeyOnly || a.KeyRefused }
+
 // usableLocked reports whether a listed model is neither stalled nor cooling
 // for owner's key. Caller holds r.mu.
 func (r *Resolver) usableLocked(owner, provider, model string, st ModelStatus, now time.Time) bool {
@@ -190,10 +211,16 @@ func (r *Resolver) SnapshotFor(owners map[string]string) map[string]Availability
 		if isOwnProvider(owner) {
 			out[provider] = Availability{OwnKeyOnly: true}
 		}
-		if a := out[provider]; a.OwnKeyOnly {
-			// Usable to this caller, whose own calls are all that is known of it.
-			a.Excluded, a.Reachable = false, true
-			a.Models = map[string]ModelStatus{}
+		if a := out[provider]; a.ownKeyDecides() {
+			// Usable to this caller. What is known of it is the caller's own
+			// calls and, with the operator's key refused, the last list.
+			a.Excluded, a.Reachable, a.LastError = false, true, ""
+			if a.OwnKeyOnly {
+				a.Models = map[string]ModelStatus{}
+			}
+			for model := range a.Models {
+				a.Models[model] = ModelStatus{Listed: true}
+			}
 			for k := range r.keyFeedback {
 				if k.owner == owner && k.provider == provider {
 					a.Models[k.model] = ModelStatus{Listed: true}

@@ -570,6 +570,22 @@ describe("an admin", () => {
   });
 });
 
+describe("the default model", () => {
+  it.each([
+    ["none is set", {}, "none set", false],
+    ["one is set", { provider: "primary", model: "model-a" }, "primary/model-a", true],
+  ] as const)("is named when %s", async (_, defaults, shown, by) => {
+    const view = { ...inherited, defaults: { ...defaults, source: "yaml" as const } };
+    answers["GET /v1/_model_config"] = () => [200, config({ inherited: view, effective: view })];
+    await mount();
+    expect(text()).toContain(`default model${shown}`);
+    await open("defaults");
+    expect(text()).toContain(shown);
+    expect([...el.querySelectorAll("code")].some((c) => c.textContent === "/")).toBe(false);
+    expect(text().includes("set by the configuration file")).toBe(by);
+  });
+});
+
 describe("the routing page without a model configuration to read", () => {
   it("shows what runs now, as it did before", async () => {
     answers["GET /v1/_model_config"] = () => [403, { code: "forbidden", error: "no" }];

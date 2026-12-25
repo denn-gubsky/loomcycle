@@ -12,8 +12,10 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	_ "github.com/denn-gubsky/loomcycle/internal/providers/openai"
+	"github.com/denn-gubsky/loomcycle/internal/resolve"
 )
 
 // ownKeyServer is a server whose tier model and pinned agent are on an OpenAI
@@ -144,4 +146,94 @@ func TestCallerSnapshot_OwnKeyOnlyProviderIsUsableToItsHolder(t *testing.T) {
 
 func withPrincipalCtx(tenant string) context.Context {
 	return auth.WithPrincipal(context.Background(), keyOwnerPrincipal(tenant))
+}
+
+// The operator's key is set but the provider refuses it: a tenant with its own
+// key still runs, by tier and by pin, and is shown the provider as usable; one
+// without is refused before the provider is called.
+func TestRun_OwnKeyServesAProviderThatRefusesTheOperatorsKey(t *testing.T) {
+	srv, _, calls := ownKeyServer(t, completes)
+	srv.resolver.SetReachable("keyed", true, []string{"km"}, "")
+	srv.resolver.SetKeyRefused("keyed", "operator key refused: 401")
+	for _, agent := range []string{"tiered", "pinned"} {
+		if rr := postRun(srv, keyOwnerPrincipal("own-a"), runOf(agent)); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "hello") {
+			t.Errorf("%s with its own key: status %d body %s", agent, rr.Code, rr.Body.String())
+		}
+	}
+	served := calls.Load()
+	if served != 2 {
+		t.Fatalf("%d provider calls, want 2", served)
+	}
+	if rr := postRun(srv, keyOwnerPrincipal("other"), tieredRun); rr.Code != http.StatusServiceUnavailable {
+		t.Errorf("without a key: status %d, want 503; body %s", rr.Code, rr.Body.String())
+	}
+	if calls.Load() != served {
+		t.Error("a run without a key reached the provider")
+	}
+	for tenant, want := range map[string]bool{"own-a": true, "other": false} {
+		for _, model := range []string{"km", "unlisted"} {
+			if got, _, _, _ := availStatus(srv.callerSnapshot(withPrincipalCtx(tenant), false), "keyed", model); got != want {
+				t.Errorf("%s is shown %s available = %v, want %v", tenant, model, got, want)
+			}
+		}
+	}
+}
+
+// The model configuration agrees: the provider is up for the tenant whose key
+// it takes, and down for the one that would use the operator's.
+func TestModelConfigAPI_ARefusedOperatorKeyLeavesTheTenantsProviderReachable(t *testing.T) {
+	srv, _, prov := tenantModelsServer(t)
+	srv.providers = &stubResolver{p: keyedRecordingProvider{prov}}
+	srv.credHolder = func(_ context.Context, tenant, _, _, name string) (string, string, bool) {
+		return "tenant", tenant, tenant == "acme" && name == "PRIMARY_API_KEY"
+	}
+	srv.resolver.SetKeyRefused("primary", "401")
+	for tenant, want := range map[string]bool{"acme": true, "beta": false} {
+		res, err := srv.ModelConfig(modelCaller(tenant, auth.ScopeTenant), connector.ModelConfigRequest{Op: "get"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, p := range res.Providers {
+			if p.ID == "primary" {
+				found = true
+				if p.Reachable == nil || *p.Reachable != want {
+					t.Errorf("%s: reachable = %v, want %v", tenant, p.Reachable, want)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s: primary is not listed", tenant)
+		}
+	}
+}
+
+// Where a tier names a pattern, the views show the model the caller's run would
+// get, and a resumed run finds the model it started with.
+func TestViews_OwnKeyExpandsAPatternWhileTheOperatorsKeyIsRefused(t *testing.T) {
+	srv, _, _ := ownKeyServer(t, completes)
+	srv.cfg().Models = map[string]config.ModelRef{"newest": {Provider: "keyed", ModelPattern: "km-*"}}
+	srv.cfg().Tiers["middle"] = []config.TierCandidate{{Model: "newest"}}
+	srv.SetResolver(resolve.NewResolver([]string{"keyed"}, map[string][]resolve.Candidate{
+		"middle": {{Provider: "keyed", ModelPattern: "km-*"}},
+	}))
+	srv.resolver.SetReachable("keyed", true, []string{"km-1"}, "")
+	srv.resolver.SetKeyRefused("keyed", "401")
+	for tenant, want := range map[string]bool{"own-a": true, "other": false} {
+		view := routingForPrincipal(t, srv, keyOwnerPrincipal(tenant))
+		c := view.UserTiers[0].Tiers[0].Cascade[0]
+		if got := c.Model == "km-1" && boolIs(c.Available, true) && boolIs(c.Selected, true); got != want {
+			t.Errorf("routing view of %s shows km-1 selected = %v, want %v: %+v", tenant, got, want, c)
+		}
+		active := false
+		for _, m := range srv.buildConfig(withPrincipalCtx(tenant), configViewAuthed).Models {
+			active = active || m.Model == "km-1" && m.Active
+		}
+		if active != want {
+			t.Errorf("config view of %s shows km-1 active = %v, want %v", tenant, active, want)
+		}
+		if _, ok := srv.providerForModel(context.Background(), srv.cfg().Agents["tiered"], tenant, "", "tiered", "", false, "km-1"); ok != want {
+			t.Errorf("a resumed run of %s keeps km-1 = %v, want %v", tenant, ok, want)
+		}
+	}
 }

@@ -205,6 +205,8 @@ The operator does not need a key for that provider. A provider whose key variabl
 
 loomcycle does not list the models of a provider the operator has no key for, so a **model pattern** (`model_pattern`) on it is passed over; name the model instead.
 
+The same holds while the provider **refuses the operator's key** (expired or revoked, for example): the callers with their own key keep running, and every other caller is refused until the operator's key works again. A model pattern is then matched against the models listed before the refusal, and passed over if there were none. A provider that does not answer at all is unavailable to everyone.
+
 A rate limit or a failure counts against the key that met it. A tenant that uses up its own quota keeps no other tenant from the model.
 
 ### Capability overrides
