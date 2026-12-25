@@ -3,6 +3,7 @@ package http
 import (
 	"fmt"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
@@ -63,7 +64,7 @@ func TestSourceIP_TrustsOnlyAConfiguredProxysWord(t *testing.T) {
 }
 
 // The proxy warning is for every gate that throttles sign-in by client
-// address (password, awsiam, external), and only when one is configured.
+// address (token, password, awsiam, external), and only when one is configured.
 func TestProxyThrottleWarning_NamesEverySourceThrottledGateAndOnlyThose(t *testing.T) {
 	withGates := func(kinds ...string) *config.Config {
 		c := &config.Config{}
@@ -73,12 +74,12 @@ func TestProxyThrottleWarning_NamesEverySourceThrottledGateAndOnlyThose(t *testi
 		}
 		return c
 	}
-	for _, k := range []string{config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal} {
+	for _, k := range []string{config.AuthGateKindToken, config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal} {
 		if ProxyThrottleWarning(withGates(k)) == "" {
 			t.Errorf("kind %s behind an https proxy with no trusted_proxies: no warning", k)
 		}
 	}
-	for _, kinds := range [][]string{nil, {config.AuthGateKindToken}, {config.AuthGateKindOIDC, config.AuthGateKindHeader}} {
+	for _, kinds := range [][]string{nil, {config.AuthGateKindOIDC, config.AuthGateKindHeader}} {
 		if w := ProxyThrottleWarning(withGates(kinds...)); w != "" {
 			t.Errorf("kinds %v throttle nothing by source, yet: %s", kinds, w)
 		}
@@ -112,5 +113,21 @@ func TestGRPCClientIP_TrustsOnlyTheGRPCProxyList(t *testing.T) {
 		if got := srv.GRPCClientIP(peer, md); !got.Equal(net.ParseIP(c.want)) {
 			t.Errorf("%s: %v, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// A link-local peer comes with a zone (fe80::1%en0), which net.ParseIP
+// refuses: the address must survive without it, or every limit keyed on it is
+// skipped.
+func TestClientIP_AZonedPeerKeepsItsAddress(t *testing.T) {
+	s, _ := tokenAuthServer(t, throttleTestLegacy)
+	want := net.ParseIP("fe80::1")
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.RemoteAddr = "[fe80::1%en0]:4242"
+	if got := s.RequestClientIP(r); !got.Equal(want) {
+		t.Errorf("RequestClientIP = %v, want %v", got, want)
+	}
+	if got := s.GRPCClientIP(netip.MustParseAddr("fe80::1%en0"), func(string) []string { return nil }); !got.Equal(want) {
+		t.Errorf("GRPCClientIP = %v, want %v", got, want)
 	}
 }

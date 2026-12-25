@@ -62,6 +62,17 @@ func rateA2AServer(t *testing.T, defaultRate auth.RateLimit, tokens map[string]s
 	restrictions string
 }) (*httptest.Server, *countingProvider) {
 	t.Helper()
+	ts, prov, _, _ := realA2AServer(t, defaultRate, tokens)
+	return ts, prov
+}
+
+// realA2AServer is rateA2AServer with the A2A server and the loomcycle server
+// behind it.
+func realA2AServer(t *testing.T, defaultRate auth.RateLimit, tokens map[string]struct {
+	scopes       []string
+	restrictions string
+}) (*httptest.Server, *countingProvider, *Server, *lchttp.Server) {
+	t.Helper()
 	cfg := twoAgentCardCfg()
 	cfg.Defaults = config.Defaults{Provider: "stub", Model: "stub-model"}
 	cfg.Concurrency = config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4}
@@ -101,7 +112,8 @@ func rateA2AServer(t *testing.T, defaultRate auth.RateLimit, tokens map[string]s
 	cfg.Env.A2APublicBaseURL = ts.URL
 	a2aSrv, err := New(context.Background(), Deps{
 		Cfg: cfg, Store: st, Conn: srv, Run: srv,
-		Auth: FrontierAuthenticator(srv.AuthConfigured, srv.ResolvePrincipal, false),
+		Auth:     FrontierAuthenticator(srv.AuthConfigured, srv.ResolvePrincipal, false, srv.BearerThrottle()),
+		ClientIP: srv.RequestClientIP,
 	})
 	if err != nil || a2aSrv == nil {
 		t.Fatalf("New: %v", err)
@@ -110,7 +122,7 @@ func rateA2AServer(t *testing.T, defaultRate auth.RateLimit, tokens map[string]s
 	a2aSrv.Mount(mux, nil)
 	var h http.Handler = mux
 	real.Store(&h)
-	return ts, prov
+	return ts, prov, a2aSrv, srv
 }
 
 func sendA2A(t *testing.T, ts *httptest.Server, bearer string) string {

@@ -18,6 +18,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.token.hint": "Токени створює команда {command}. Втрачений токен не відновлюють, а замінюють новим.",
   "access.signin.token.refusal.invalid_credentials": "Цей токен не прийнято — перевірте його та спробуйте ще раз.",
   "access.signin.token.refusal.insecure_transport": "Цей сервер дозволяє вхід лише через HTTPS. Відкрийте його за адресою https:// або попросіть оператора дозволити вхід через звичайний HTTP для цієї мережі.",
+  "access.signin.token.refusal.throttled": "Забагато неправильних токенів із цієї адреси. Зачекайте 15 хвилин і спробуйте ще раз.",
   "access.signin.token.refusal.gate_unavailable": "Цей сервер не приймає вставлений токен.",
   "access.signin.token.refusal.cross_site_login_refused": "Вхід має починатися з цієї сторінки.",
   "access.signin.failed": "Не вдалося увійти — спробуйте ще раз.",

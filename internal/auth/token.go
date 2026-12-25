@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 // RFC L OSS multi-tenant authorization — token minting + hashing.
@@ -59,6 +60,22 @@ func MintToken() (plaintext, suffix string, err error) {
 		return "", "", fmt.Errorf("mint token: encoded body too short")
 	}
 	return TokenPrefix + body, body[:TokenSuffixLen], nil
+}
+
+// minMintedBody is the shortest encoded body LooksMinted accepts. 32 random
+// bytes encode to 43 or 44 characters, a few less when they start with zeros.
+const minMintedBody = 40
+
+// LooksMinted reports whether bearer has the form of a minted token: the
+// prefix and a full-length base58 body. A bearer of that form cannot be
+// guessed, whether or not it is a real one, so limiting guesses need not
+// refuse it. The length matters: a hand-set secret may start with the prefix.
+func LooksMinted(bearer string) bool {
+	body, ok := strings.CutPrefix(bearer, TokenPrefix)
+	if !ok || len(body) < minMintedBody {
+		return false
+	}
+	return strings.Trim(body, base58Alphabet) == ""
 }
 
 // base58Alphabet is the Bitcoin alphabet (no 0/O/I/l ambiguity).
