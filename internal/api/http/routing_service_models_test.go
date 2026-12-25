@@ -285,3 +285,19 @@ func TestRouting_RestrictedTenantSeesOnlyMediaProfilesItCanKey(t *testing.T) {
 		t.Errorf("admin sees %d profiles, want all 4", len(admin.Media.Profiles))
 	}
 }
+
+// A provider that refused the operator's key at its first check lists nothing,
+// which says nothing about a decision model on the tenant's own key.
+func TestRouting_DecisionModelOnAnOwnKeyWithTheOperatorsRefused(t *testing.T) {
+	srv := serviceModelsServer(t, false, nil)
+	srv.resolver.SetKeyRefused("down", "401")
+	srv.SetCredHolder(func(_ context.Context, tenant, _, _, name string) (string, string, bool) {
+		return "tenant", tenant, tenant == "acme" && name == "DOWN_API_KEY"
+	})
+	for tenant, want := range map[string]bool{"acme": true, "beta": false} {
+		resp := routingForPrincipal(t, srv, auth.Principal{TenantID: tenant, Subject: "alice", Scopes: []string{auth.ScopeTenant}})
+		if m := decisionModel(t, resp, "far"); !boolIs(m.Reachable, want) || !boolIs(m.Available, want) || m.Listed != nil {
+			t.Errorf("%s: far = %+v, want reachable and available %v, and listed unknown", tenant, m, want)
+		}
+	}
+}

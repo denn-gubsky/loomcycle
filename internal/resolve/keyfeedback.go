@@ -218,6 +218,9 @@ func (r *Resolver) SnapshotFor(owners map[string]string) map[string]Availability
 			if a.OwnKeyOnly {
 				a.Models = map[string]ModelStatus{}
 			}
+			for model := range a.Models {
+				a.Models[model] = ModelStatus{Listed: true}
+			}
 			for k := range r.keyFeedback {
 				if k.owner == owner && k.provider == provider {
 					a.Models[k.model] = ModelStatus{Listed: true}

@@ -2222,6 +2222,7 @@ func (s *Server) providerForModel(ctx context.Context, def config.AgentDef, tena
 	if restricted {
 		req.KeyableProviders = s.keyableProvidersFor(ctx, req, tenantID, agentName, userID)
 	}
+	req.KeyOwners = s.keyOwners(&runKeys{ctx: ctx, tenantID: tenantID, agentName: agentName, userID: userID}, req)
 	for _, c := range s.resolver.Cascade(req) {
 		if c.Model == want {
 			return c.Provider, true

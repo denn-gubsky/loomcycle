@@ -309,6 +309,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 		rut := routingUserTier{Name: ut, Source: userTierSource(models, ut), Tiers: []routingTier{}}
 		for _, tier := range tierNames {
 			req := resolve.AgentRequest{Name: "routing-view", Tier: tier, UserTier: overlay, Library: libraryOf(models)}
+			req.KeyOwners = s.callerKeyOwners(r.Context(), admin, req)
 			casc := s.resolver.Cascade(req)
 			// Keyability is provider-based (KeyEnvName + own CredentialDef),
 			// independent of rank. keyableProvidersFor walks this same cascade, so
@@ -475,9 +476,14 @@ func (s *Server) routingDecision(ctx context.Context, snap map[string]resolve.Av
 			available := false
 			dm.Reachable = &reachable
 			if reachable {
-				listed := modelListed(a.Models, m.Model)
-				dm.Listed = &listed
-				available = listed
+				available = modelListed(a.Models, m.Model)
+				if available || !a.OwnKeyOnly && !a.KeyRefused {
+					listed := available
+					dm.Listed = &listed
+				} else {
+					// Nothing says what the provider lists on the caller's own key.
+					available = true
+				}
 			}
 			dm.Available = &available
 		}
@@ -605,7 +611,8 @@ func availStatus(snap map[string]resolve.Availability, provider, model string) (
 	ms, ok := a.Models[model]
 	if !ok {
 		// No probe says what a provider on the caller's own key lists: the
-		// resolver tries a concrete model there, and passes over a pattern.
+		// resolver tries a concrete model there. A pattern still unexpanded
+		// here matched nothing.
 		return (a.OwnKeyOnly || a.KeyRefused) && reachable && !strings.ContainsAny(model, "*?["), false, false, reachable
 	}
 	stalled = ms.Stalled

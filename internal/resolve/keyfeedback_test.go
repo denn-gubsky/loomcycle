@@ -178,6 +178,7 @@ func TestOwnKeyOnly_ServesOnlyARunWithItsOwnKey(t *testing.T) {
 // name and by a pattern over the last list, and nobody else.
 func TestKeyRefused_ServesOnlyARunWithItsOwnKey(t *testing.T) {
 	r := keyFeedbackResolver()
+	r.MarkStalled("p", "unlisted", "404 on the operator's key")
 	r.SetKeyRefused("p", "401")
 	for _, tier := range []string{"middle", "pattern"} {
 		if err := resolveAs(r, "a", tier); err != nil {
@@ -192,7 +193,7 @@ func TestKeyRefused_ServesOnlyARunWithItsOwnKey(t *testing.T) {
 		t.Error("a stall on one own key must hold back that key alone")
 	}
 	own := r.SnapshotFor(map[string]string{"p": "a"})["p"]
-	if !own.Reachable || own.LastError != "" || !own.Models["m-1"].Stalled {
+	if !own.Reachable || own.LastError != "" || !own.Models["m-1"].Stalled || own.Models["unlisted"] != (ModelStatus{Listed: true}) {
 		t.Errorf("own view = %+v, want it reachable with its own stall", own)
 	}
 	if op := r.Snapshot()["p"]; op.Reachable || op.LastError != "401" {

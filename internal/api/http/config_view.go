@@ -242,6 +242,7 @@ func (s *Server) buildConfig(ctx context.Context, view string) configResponse {
 		overlay := userTierOverlay(models, ut)
 		for _, tier := range routingTierNames(models) {
 			req := resolve.AgentRequest{Name: "config-view", Tier: tier, UserTier: overlay, Library: libraryOf(models)}
+			req.KeyOwners = s.callerKeyOwners(ctx, admin || public, req)
 			var keyable map[string]bool
 			if restricted {
 				keyable = s.keyableProvidersFor(ctx, req, restrictTenant, "", restrictUser)

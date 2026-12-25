@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	_ "github.com/denn-gubsky/loomcycle/internal/providers/openai"
+	"github.com/denn-gubsky/loomcycle/internal/resolve"
 )
 
 // ownKeyServer is a server whose tier model and pinned agent are on an OpenAI
@@ -203,6 +204,36 @@ func TestModelConfigAPI_ARefusedOperatorKeyLeavesTheTenantsProviderReachable(t *
 		}
 		if !found {
 			t.Fatalf("%s: primary is not listed", tenant)
+		}
+	}
+}
+
+// Where a tier names a pattern, the views show the model the caller's run would
+// get, and a resumed run finds the model it started with.
+func TestViews_OwnKeyExpandsAPatternWhileTheOperatorsKeyIsRefused(t *testing.T) {
+	srv, _, _ := ownKeyServer(t, completes)
+	srv.cfg().Models = map[string]config.ModelRef{"newest": {Provider: "keyed", ModelPattern: "km-*"}}
+	srv.cfg().Tiers["middle"] = []config.TierCandidate{{Model: "newest"}}
+	srv.SetResolver(resolve.NewResolver([]string{"keyed"}, map[string][]resolve.Candidate{
+		"middle": {{Provider: "keyed", ModelPattern: "km-*"}},
+	}))
+	srv.resolver.SetReachable("keyed", true, []string{"km-1"}, "")
+	srv.resolver.SetKeyRefused("keyed", "401")
+	for tenant, want := range map[string]bool{"own-a": true, "other": false} {
+		view := routingForPrincipal(t, srv, keyOwnerPrincipal(tenant))
+		c := view.UserTiers[0].Tiers[0].Cascade[0]
+		if got := c.Model == "km-1" && boolIs(c.Available, true) && boolIs(c.Selected, true); got != want {
+			t.Errorf("routing view of %s shows km-1 selected = %v, want %v: %+v", tenant, got, want, c)
+		}
+		active := false
+		for _, m := range srv.buildConfig(withPrincipalCtx(tenant), configViewAuthed).Models {
+			active = active || m.Model == "km-1" && m.Active
+		}
+		if active != want {
+			t.Errorf("config view of %s shows km-1 active = %v, want %v", tenant, active, want)
+		}
+		if _, ok := srv.providerForModel(context.Background(), srv.cfg().Agents["tiered"], tenant, "", "tiered", "", false, "km-1"); ok != want {
+			t.Errorf("a resumed run of %s keeps km-1 = %v, want %v", tenant, ok, want)
 		}
 	}
 }

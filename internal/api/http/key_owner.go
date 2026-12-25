@@ -197,20 +197,40 @@ func (s *Server) keyOwnersOf(k *runKeys, providerIDs ...string) map[string]strin
 	return out
 }
 
+// callerKeys is whose keys the caller's runs may use, nil for the operator's
+// view.
+func callerKeys(ctx context.Context, operatorView bool) *runKeys {
+	p, ok := auth.PrincipalFromContext(ctx)
+	if operatorView || !ok {
+		return nil
+	}
+	return &runKeys{ctx: ctx, tenantID: p.TenantID, userID: p.Subject}
+}
+
+// callerKeyOwners is keyOwners for the caller's runs, so that a view expands a
+// pattern to the model it picks on the key the run would use.
+func (s *Server) callerKeyOwners(ctx context.Context, operatorView bool, req resolve.AgentRequest) map[string]string {
+	keys := callerKeys(ctx, operatorView)
+	if keys == nil {
+		return nil
+	}
+	return s.keyOwners(keys, req)
+}
+
 // callerSnapshot is the availability matrix as the caller's runs meet it: with
 // its own key's stalls and cooldowns where it holds a key for a provider.
 // operatorView is the matrix as it is, for a caller that is not one tenant.
 func (s *Server) callerSnapshot(ctx context.Context, operatorView bool) map[string]resolve.Availability {
 	snap := s.resolver.Snapshot()
-	p, ok := auth.PrincipalFromContext(ctx)
-	if operatorView || !ok {
+	keys := callerKeys(ctx, operatorView)
+	if keys == nil {
 		return snap
 	}
 	ids := make([]string, 0, len(snap))
 	for id := range snap {
 		ids = append(ids, id)
 	}
-	owners := s.keyOwnersOf(&runKeys{ctx: ctx, tenantID: p.TenantID, userID: p.Subject}, ids...)
+	owners := s.keyOwnersOf(keys, ids...)
 	if len(owners) == 0 {
 		return snap
 	}
