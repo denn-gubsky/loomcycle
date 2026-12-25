@@ -90,7 +90,7 @@ func (f *FeedTools) Call(ctx context.Context, server, tool string, args json.Raw
 	if err != nil {
 		return nil, feedReachError(ctx, server, err)
 	}
-	res, err := CallTool(ctx, caller, tool, args)
+	res, err := f.Pool.callTool(ctx, caller, server, tool, args)
 	if err != nil {
 		return nil, feedCallError(ctx, err)
 	}
@@ -141,7 +141,7 @@ func feedCallError(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, tools.ErrRunCredentialUnavailable):
 		return feedErrorf("the server needs a credential a feed does not carry (a feed calls with stored credentials only, never the run's own bearer): %v", err)
-	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil:
+	case errors.Is(err, errCallTimeout), errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil:
 		return feedErrorf("the tool did not answer in time")
 	case errors.Is(err, context.Canceled):
 		return feedErrorf("the call was cancelled")

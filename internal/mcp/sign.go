@@ -13,7 +13,8 @@
 //	same server; "passthrough" normalises to absent, so every row stored
 //	before the field keeps its hash), binary_results_min_bytes (likewise;
 //	4096, the default, normalises to absent), discovery (RFC IJ: it changes
-//	what the server is sent; "tenant", the default, normalises to absent)
+//	what the server is sent; "tenant", the default, normalises to absent),
+//	call_timeout_seconds (absent = the transport's own limit)
 //
 // Explicitly excluded:
 //   - def_id, version, parent_def_id, created_at, created_by_*,
@@ -49,6 +50,7 @@ import (
 type MCPServerContent struct {
 	BinaryResults         string            `json:"binary_results,omitempty"`
 	BinaryResultsMinBytes int               `json:"binary_results_min_bytes,omitempty"`
+	CallTimeoutSeconds    int               `json:"call_timeout_seconds,omitempty"`
 	Description           string            `json:"description,omitempty"`
 	Discovery             string            `json:"discovery,omitempty"`
 	Headers               map[string]string `json:"headers,omitempty"`

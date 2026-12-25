@@ -85,6 +85,11 @@ type Config struct {
 	// LOOMCYCLE_MCP_MAX_FRAME_BYTES, which caps a stdio line too). Zero
 	// takes DefaultMaxResponseBytes.
 	MaxResponseBytes int64
+	// CallTimeout is the server's call_timeout_seconds, 0 when it sets none.
+	// The pool ends a call that passes it; here it only raises the client's
+	// own limit on one request, which would otherwise end a longer call at
+	// defaultTimeout. Ignored when HTTPClient is set.
+	CallTimeout time.Duration
 }
 
 // DefaultMaxResponseBytes is the body cap when none is configured. The
@@ -128,15 +133,16 @@ func New(cfg Config) (*Client, error) {
 	if cfg.URL == "" {
 		return nil, errors.New("mcp http: URL is required")
 	}
+	timeout := max(defaultTimeout, cfg.CallTimeout)
 	hc := cfg.HTTPClient
 	if hc == nil {
 		if cfg.BlockPrivateIPs {
 			// Opt-in DNS-rebinding guard: an allowlisted MCP host that rebinds to
 			// a private/metadata IP is refused at dial time. Default path stays a
 			// plain client (unchanged) so internal/localhost MCP servers work.
-			hc = netguard.NewGuardedClient(defaultTimeout, cfg.PrivateHostAllowlist)
+			hc = netguard.NewGuardedClient(timeout, cfg.PrivateHostAllowlist)
 		} else {
-			hc = &http.Client{Timeout: defaultTimeout}
+			hc = &http.Client{Timeout: timeout}
 		}
 	}
 	maxBody := cfg.MaxResponseBytes

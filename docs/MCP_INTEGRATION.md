@@ -228,6 +228,8 @@ The full error, with the server's own answer, is in the operator's log only.
 
 **Upgrading: whose credential.** Before this setting, a sub-agent discovered with its parent's user or agent credential, and an `MCPServerDef` with its author's. Both now use the tenant's. It matters only for a server with no stored tool list whose header names a credential stored for a user or an agent alone: store one for the tenant, or set `discovery: anonymous`.
 
+**How long a tool call may take.** A call to an http server ends after 5 minutes. For a server with slower tools, set `call_timeout_seconds` (1 to 3600) on its yaml `mcp_servers.<name>` entry or in its `MCPServerDef` overlay; a smaller value ends its calls sooner, and a stdio server, which has no limit of its own, takes one the same way. The run waits, and holds its slot, for as long as the call takes. A call that passes the limit comes back to the model as a failed call and the run goes on. The server may still be working on it, so a tool that changes something should be safe to call twice. The handshake keeps the limits in the table above.
+
 ### 2.5 MCP server responds
 
 Your MCP server processes the call and replies. Two valid shapes (both parsed in `(*Client).Call` in `client.go`):
