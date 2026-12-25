@@ -145,6 +145,20 @@ func EncodeChannelCursor(visibleAt time.Time, msgID string) string {
 	return fmt.Sprintf("cur_%016x_%s", uint64(visibleAt.UnixNano()), msgID)
 }
 
+// ChannelPeekNextCursor is where the peek after one that read msgs from
+// fromCursor starts: past the last message, or the same place when nothing was
+// there. Never empty, so a reader can keep it and ask again. It is only
+// returned; nothing is committed.
+func ChannelPeekNextCursor(msgs []ChannelMessage, fromCursor string) string {
+	if n := len(msgs); n > 0 {
+		return EncodeChannelCursor(msgs[n-1].VisibleAt, msgs[n-1].ID)
+	}
+	if fromCursor == "" {
+		return "cur_0"
+	}
+	return fromCursor
+}
+
 // DecodeChannelCursor parses a cursor token into its (visible_at,
 // msg_id) tuple. Returns (zero-time, "", true) for "cur_0" and the
 // empty string (both interpreted as "from oldest non-expired"); the

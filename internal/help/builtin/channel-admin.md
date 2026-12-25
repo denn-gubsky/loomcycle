@@ -105,7 +105,9 @@ Mirror of the in-band tool. The wire docs cover the deltas:
 - **peek** — non-destructive read. Defaults to `cur_0` (replay from
   oldest) when `from_cursor` is empty so a fresh-bearer caller can
   read history without disturbing any subscriber's progress.
-  Returns `{channel, messages}` (no `next_cursor`).
+  Returns `{channel, messages, next_cursor}`: pass `next_cursor` as the next
+  `from_cursor` to read only what came after. When nothing is new it is the
+  cursor asked with. Nothing is committed.
 - **ack** — explicit cursor advance for at-least-once consumption.
   Cursor must be monotonically forward — older cursors return HTTP
   409 with `code: channel_cursor_regression` (the typed

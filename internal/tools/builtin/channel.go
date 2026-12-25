@@ -1321,8 +1321,9 @@ func (c *Channel) execPeek(ctx context.Context, policy tools.ChannelPolicyValue,
 		})
 	}
 	return okJSON(map[string]any{
-		"channel":  in.Channel,
-		"messages": out,
+		"channel":     in.Channel,
+		"messages":    out,
+		"next_cursor": store.ChannelPeekNextCursor(msgs, from),
 	})
 }
 

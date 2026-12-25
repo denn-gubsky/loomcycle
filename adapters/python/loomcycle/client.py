@@ -4454,7 +4454,8 @@ class LoomcycleClient:
         max_messages: int = 0,
     ) -> Mapping[str, Any]:
         """Non-destructively read a channel without advancing any cursor.
-        Returns ``{channel, messages: [...]}``."""
+        Returns ``{channel, messages: [...], next_cursor}``. Pass
+        ``next_cursor`` as ``from_cursor`` to read only what came after."""
         req = pb.PeekChannelRequest(
             channel=channel,
             scope=scope,
@@ -4469,6 +4470,7 @@ class LoomcycleClient:
         return {
             "channel": resp.channel,
             "messages": [_channel_message_to_dict(m) for m in resp.messages],
+            "next_cursor": resp.next_cursor,
         }
 
     async def list_team_channels(self, team: str, *, tenant: str = "") -> Mapping[str, Any]:
@@ -4509,7 +4511,8 @@ class LoomcycleClient:
         any cursor. ``name`` is the channel's name inside the team
         (``journal`` for ``./journal``).
 
-        Returns ``{team, name, scope, declared_in, messages: [...]}``. Nothing
+        Returns ``{team, name, scope, declared_in, messages: [...],
+        next_cursor}``. Nothing
         is consumed. Held messages are not listed; ``list_team_channels``
         counts them. A user-scoped channel is read at the caller's own user
         unless ``user_id`` names another and the caller may read any user's
@@ -4533,6 +4536,7 @@ class LoomcycleClient:
             "scope": resp.scope,
             "declared_in": resp.declared_in,
             "messages": [_channel_message_to_dict(m) for m in resp.messages],
+            "next_cursor": resp.next_cursor,
         }
 
     async def release_team_channel(

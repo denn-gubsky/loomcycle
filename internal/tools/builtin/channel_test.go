@@ -155,6 +155,9 @@ func TestChannelTool_PeekDoesNotAdvance(t *testing.T) {
 	_, _ = tool.Execute(ctx, json.RawMessage(`{"op":"publish","channel":"findings","value":{"x":1}}`))
 	// Peek (no auto-ack).
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"peek","channel":"findings","max_messages":10}`))
+	if !strings.Contains(res.Text, `"next_cursor":"cur_`) {
+		t.Errorf("peek answered no next_cursor: %s", res.Text)
+	}
 	if res.IsError {
 		t.Fatal(res.Text)
 	}

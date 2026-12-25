@@ -4812,6 +4812,9 @@ message PeekChannelRequest {
 message PeekChannelResponse {
   string channel = 1;
   repeated ChannelMessage messages = 2;
+  // Where the next peek reads on from; the cursor asked with when nothing is
+  // new. Nothing is committed.
+  string next_cursor = 3;
 }
 
 message ListTeamChannelsRequest {
@@ -4864,6 +4867,8 @@ message PeekTeamChannelResponse {
   string scope = 3;
   string declared_in = 4;
   repeated ChannelMessage messages = 5;
+  // As PeekChannelResponse.next_cursor.
+  string next_cursor = 6;
 }
 
 message ReleaseTeamChannelRequest {

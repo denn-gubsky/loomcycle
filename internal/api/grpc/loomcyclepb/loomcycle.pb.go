@@ -21831,9 +21831,12 @@ func (x *PeekChannelRequest) GetMaxMessages() int32 {
 }
 
 type PeekChannelResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Channel       string                 `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`
-	Messages      []*ChannelMessage      `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Channel  string                 `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`
+	Messages []*ChannelMessage      `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
+	// Where the next peek reads on from; the cursor asked with when nothing is
+	// new. Nothing is committed.
+	NextCursor    string `protobuf:"bytes,3,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -21880,6 +21883,13 @@ func (x *PeekChannelResponse) GetMessages() []*ChannelMessage {
 		return x.Messages
 	}
 	return nil
+}
+
+func (x *PeekChannelResponse) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
 }
 
 type ListTeamChannelsRequest struct {
@@ -22227,12 +22237,14 @@ func (x *PeekTeamChannelRequest) GetMaxMessages() int32 {
 }
 
 type PeekTeamChannelResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Team          string                 `protobuf:"bytes,1,opt,name=team,proto3" json:"team,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Scope         string                 `protobuf:"bytes,3,opt,name=scope,proto3" json:"scope,omitempty"`
-	DeclaredIn    string                 `protobuf:"bytes,4,opt,name=declared_in,json=declaredIn,proto3" json:"declared_in,omitempty"`
-	Messages      []*ChannelMessage      `protobuf:"bytes,5,rep,name=messages,proto3" json:"messages,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Team       string                 `protobuf:"bytes,1,opt,name=team,proto3" json:"team,omitempty"`
+	Name       string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Scope      string                 `protobuf:"bytes,3,opt,name=scope,proto3" json:"scope,omitempty"`
+	DeclaredIn string                 `protobuf:"bytes,4,opt,name=declared_in,json=declaredIn,proto3" json:"declared_in,omitempty"`
+	Messages   []*ChannelMessage      `protobuf:"bytes,5,rep,name=messages,proto3" json:"messages,omitempty"`
+	// As PeekChannelResponse.next_cursor.
+	NextCursor    string `protobuf:"bytes,6,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -22300,6 +22312,13 @@ func (x *PeekTeamChannelResponse) GetMessages() []*ChannelMessage {
 		return x.Messages
 	}
 	return nil
+}
+
+func (x *PeekTeamChannelResponse) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
 }
 
 type ReleaseTeamChannelRequest struct {
@@ -25658,10 +25677,12 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\bscope_id\x18\x03 \x01(\tR\ascopeId\x12\x1f\n" +
 	"\vfrom_cursor\x18\x04 \x01(\tR\n" +
 	"fromCursor\x12!\n" +
-	"\fmax_messages\x18\x05 \x01(\x05R\vmaxMessages\"i\n" +
+	"\fmax_messages\x18\x05 \x01(\x05R\vmaxMessages\"\x8a\x01\n" +
 	"\x13PeekChannelResponse\x12\x18\n" +
 	"\achannel\x18\x01 \x01(\tR\achannel\x128\n" +
-	"\bmessages\x18\x02 \x03(\v2\x1c.loomcycle.v1.ChannelMessageR\bmessages\"E\n" +
+	"\bmessages\x18\x02 \x03(\v2\x1c.loomcycle.v1.ChannelMessageR\bmessages\x12\x1f\n" +
+	"\vnext_cursor\x18\x03 \x01(\tR\n" +
+	"nextCursor\"E\n" +
 	"\x17ListTeamChannelsRequest\x12\x12\n" +
 	"\x04team\x18\x01 \x01(\tR\x04team\x12\x16\n" +
 	"\x06tenant\x18\x02 \x01(\tR\x06tenant\"\xd5\x03\n" +
@@ -25694,14 +25715,16 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\auser_id\x18\x04 \x01(\tR\x06userId\x12\x1f\n" +
 	"\vfrom_cursor\x18\x05 \x01(\tR\n" +
 	"fromCursor\x12!\n" +
-	"\fmax_messages\x18\x06 \x01(\x05R\vmaxMessages\"\xb2\x01\n" +
+	"\fmax_messages\x18\x06 \x01(\x05R\vmaxMessages\"\xd3\x01\n" +
 	"\x17PeekTeamChannelResponse\x12\x12\n" +
 	"\x04team\x18\x01 \x01(\tR\x04team\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
 	"\x05scope\x18\x03 \x01(\tR\x05scope\x12\x1f\n" +
 	"\vdeclared_in\x18\x04 \x01(\tR\n" +
 	"declaredIn\x128\n" +
-	"\bmessages\x18\x05 \x03(\v2\x1c.loomcycle.v1.ChannelMessageR\bmessages\"\x8a\x01\n" +
+	"\bmessages\x18\x05 \x03(\v2\x1c.loomcycle.v1.ChannelMessageR\bmessages\x12\x1f\n" +
+	"\vnext_cursor\x18\x06 \x01(\tR\n" +
+	"nextCursor\"\x8a\x01\n" +
 	"\x19ReleaseTeamChannelRequest\x12\x12\n" +
 	"\x04team\x18\x01 \x01(\tR\x04team\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
