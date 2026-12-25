@@ -28,7 +28,6 @@ var publicRoutes = map[string]string{
 	"GET /v1/_oauth/authorize":                    "starts a sign-in; takes no secret",
 	"OPTIONS /v1/_oauth/token":                    "a CORS preflight",
 	"OPTIONS /v1/_oauth/revoke":                   "a CORS preflight",
-	"POST /v1/_oauth/revoke":                      "answers 200 whether or not the token exists",
 	"GET /.well-known/oauth-authorization-server": "public metadata",
 	"GET /.well-known/openid-configuration":       "public metadata",
 	"GET /v1/_oauth/jwks":                         "public keys",
@@ -72,8 +71,8 @@ func TestSignInRoutes_EveryPublicRouteIsPlaced(t *testing.T) {
 			}
 		}
 	}
-	if signIns < 14 {
-		t.Errorf("%d routes are served through signIn, want at least 14", signIns)
+	if signIns < 15 {
+		t.Errorf("%d routes are served through signIn, want at least 15", signIns)
 	}
 	for route := range publicRoutes {
 		if !seen[route] {

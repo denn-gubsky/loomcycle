@@ -4745,7 +4745,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("GET /v1/_oauth/authorize", recoveryMiddleware(http.HandlerFunc(s.handleOAuthAuthorize)))
 	mux.Handle("POST /v1/_oauth/token", s.signIn(s.handleOAuthToken))
 	mux.Handle("OPTIONS /v1/_oauth/token", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
-	mux.Handle("POST /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthRevoke)))
+	mux.Handle("POST /v1/_oauth/revoke", s.signIn(s.handleOAuthRevoke))
 	mux.Handle("OPTIONS /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
 	s.oauthPublicRoutes(mux)
 	// OpenAPI contract (RFC CD Part A) — served UNAUTHENTICATED, like /ui:

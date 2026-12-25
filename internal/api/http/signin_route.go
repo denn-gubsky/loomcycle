@@ -20,6 +20,8 @@ func (s *Server) signIn(next http.HandlerFunc) http.Handler {
 }
 
 // refusalWriter holds a refusal's first byte back until it may be sent.
+// http.MaxBytesReader does not see the server's writer through it, so a body
+// over the limit is refused without the connection being marked to close.
 type refusalWriter struct {
 	http.ResponseWriter
 	hold  func(began time.Time)

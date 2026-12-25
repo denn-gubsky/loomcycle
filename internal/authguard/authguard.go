@@ -15,8 +15,9 @@
 //
 // The sign-in gates (password, passkey, device, invitation, OAuth, external)
 // have limits of their own, by login, link or person as well as by address.
-// They keep them, and count through this package (counts.go), so every failed
-// sign-in is written in one place.
+// They keep them, and count through this package (counts.go), so every
+// count by address, login, link or person is kept in one place. The lock on a
+// password account is not here: it is a column of the account.
 package authguard
 
 import (
@@ -132,8 +133,17 @@ type Guard struct {
 	// Before reads only this, so a valid bearer costs no store read. A replica
 	// learns of a pause on the first failure it records past the limit.
 	paused map[string]time.Time
+	// failed counts this process's own failures by throttle key, so a pause
+	// does not wait for the store.
+	failed map[string]tally
 	// checking holds, by throttle key, the places of the checks in progress.
 	checking map[string]*places
+}
+
+// tally is the failures of one window.
+type tally struct {
+	n   int
+	end time.Time
 }
 
 // places admits maxChecking checks at once; users counts who holds or waits
@@ -146,7 +156,7 @@ type places struct {
 // New builds a guard. key makes the store key of an address in one count; it
 // should not reveal the address.
 func New(store Store, key func(count, source string) string) *Guard {
-	return &Guard{store: store, key: key, held: make(chan struct{}, maxHeld), paused: map[string]time.Time{}, checking: map[string]*places{}}
+	return &Guard{store: store, key: key, held: make(chan struct{}, maxHeld), paused: map[string]time.Time{}, failed: map[string]tally{}, checking: map[string]*places{}}
 }
 
 // Before decides whether a's credential is checked. A hand-set one may wait for
@@ -210,16 +220,17 @@ func (g *Guard) After(ctx context.Context, a *Attempt, accepted bool) {
 	if g == nil {
 		return
 	}
-	if !accepted {
-		g.record(ctx, a)
-	}
-	// After the failure is recorded, so the next check sees it, and before
-	// the wait, which is no part of the check.
+	counted := !accepted && g.countLocally(a)
+	// The next check sees the failure, and waits neither for the store's
+	// write, which can take seconds when the store is slow, nor for the hold.
 	if a.release != nil {
 		a.release()
 	}
 	if accepted {
 		return
+	}
+	if counted {
+		g.record(ctx, a)
 	}
 	g.hold(ctx, a.began)
 }
@@ -244,23 +255,61 @@ func (g *Guard) hold(ctx context.Context, began time.Time) {
 	}
 }
 
-func (g *Guard) record(ctx context.Context, a *Attempt) {
+// countLocally counts a's failure in this process and pauses its address at
+// the limit; false when the failure is not one to count.
+func (g *Guard) countLocally(a *Attempt) bool {
 	if g.store == nil || a.Source == "" {
-		return
+		return false
 	}
 	minted := a.unguessable()
 	// A healthy worker opens streams all the time, and one holding a retired
 	// token retries it: neither says anything about the address.
 	if minted && a.Surface == SurfaceWorker {
-		return
+		return false
 	}
 	key, now := g.keyOf(a), time.Now()
 	// Only a minted-form bearer is checked while its address is paused. It
 	// adds nothing: counting it would let a flood of them write to the store
 	// on every request.
 	if minted && g.isPaused(key, now) {
+		return false
+	}
+	g.mu.Lock()
+	t := g.failed[key]
+	if !t.end.After(now) {
+		t = tally{end: now.Add(FailureWindow)}
+		if len(g.failed) >= pausedMax {
+			g.dropTalliesLocked(now)
+		}
+	}
+	t.n++
+	g.failed[key] = t
+	g.mu.Unlock()
+	if t.n >= FailureLimit {
+		g.pause(key, now.Add(FailureWindow), now)
+	}
+	return true
+}
+
+// dropTalliesLocked makes room: every ended tally, or, with none ended, one
+// other. The store still has what is dropped.
+func (g *Guard) dropTalliesLocked(now time.Time) {
+	for k, t := range g.failed {
+		if !t.end.After(now) {
+			delete(g.failed, k)
+		}
+	}
+	for k := range g.failed {
+		if len(g.failed) >= pausedMax {
+			delete(g.failed, k)
+		}
 		return
 	}
+}
+
+// record writes a's failure to the store, which counts for every replica.
+func (g *Guard) record(ctx context.Context, a *Attempt) {
+	key, now := g.keyOf(a), time.Now()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 	_, until, err := g.store.AuthThrottleRecordFailure(ctx, key, now, FailureWindow, func(n int) time.Duration {

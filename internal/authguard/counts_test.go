@@ -132,3 +132,40 @@ func TestGuard_AGateFailsClosed(t *testing.T) {
 		t.Error("an unreadable count admits a request")
 	}
 }
+
+// slowStore takes as long as a write may.
+type slowStore struct{ brokenStore }
+
+func (slowStore) AuthThrottleRecordFailure(ctx context.Context, _ string, _ time.Time, _ time.Duration, _ func(int) time.Duration) (int, time.Time, error) {
+	<-ctx.Done()
+	return 0, time.Time{}, ctx.Err()
+}
+
+// A store that is slow to write neither lifts the limit nor makes the
+// address's other bearers queue behind the writes.
+func TestGuard_ASlowStoreHoldsNobodyUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := authguard.New(slowStore{}, func(count, source string) string { return count + source })
+		var checked atomic.Int32
+		var wg sync.WaitGroup
+		start := time.Now()
+		for range 1000 {
+			wg.Go(func() {
+				a := try(authguard.SurfaceHTTP, "a-hand-set-guess")
+				if g.Before(t.Context(), a) == authguard.Refuse {
+					if took := time.Since(start); took > time.Second {
+						t.Errorf("a queued bearer was answered after %v", took)
+					}
+					return
+				}
+				checked.Add(1)
+				time.Sleep(time.Millisecond)
+				g.After(t.Context(), a, false)
+			})
+		}
+		wg.Wait()
+		if n := checked.Load(); n >= 2*authguard.FailureLimit {
+			t.Errorf("%d guesses were checked, want fewer than %d", n, 2*authguard.FailureLimit)
+		}
+	})
+}
