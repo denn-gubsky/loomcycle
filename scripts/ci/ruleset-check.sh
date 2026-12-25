@@ -5,9 +5,8 @@
 #
 #   scripts/ci/ruleset-check.sh [--export] [<name>]    (default: main-protect)
 #
-# A ruleset whose file is not in the repository yet is skipped with a note:
-# tags-protect (only admins create, move or delete tags) is made by the owner
-# in the GitHub settings first, then exported here.
+# A ruleset whose file is not in the repository yet is skipped with a note: the
+# owner makes it in the GitHub settings first, then it is exported here.
 #
 # Both sides are reduced to the fields that decide behaviour (ids, timestamps
 # and links dropped) and sorted, so only a real change shows as drift.
