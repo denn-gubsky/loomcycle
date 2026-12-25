@@ -499,30 +499,42 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// The verdicts of a require_known_user webhook that starts nothing: the user
+// is not an active one, or could not be looked up.
+const (
+	verdictRejectedUnknownUser = "rejected_unknown_user"
+	verdictRejectedUserLookup  = "rejected_user_lookup"
+)
+
+// knownUser reports whether subject is a user a require_known_user webhook
+// starts a run for. The dry-run asks it too.
+func (rec *Receiver) knownUser(ctx context.Context, wd config.Webhook, subject string) (bool, error) {
+	if subject == "" {
+		return false, nil
+	}
+	if rec.userActive == nil {
+		return false, errors.New("this server cannot look users up")
+	}
+	return rec.userActive(ctx, wd.TenantID, subject)
+}
+
 // checkKnownUser answers a delivery whose user is not an active user of the
 // tenant the run executes in, and reports whether it may proceed. The sender
 // and the log are told the same for a missing, a disabled and an unnamed user;
 // a failed lookup starts nothing either, and is worth a retry.
 func (rec *Receiver) checkKnownUser(ctx context.Context, w http.ResponseWriter, span trace.Span, name, whKey, did string, held *heldKeys, wd config.Webhook, subject string) bool {
-	var active bool
-	err := errors.New("this server cannot look users up")
-	switch {
-	case subject == "":
-		err = nil
-	case rec.userActive != nil:
-		active, err = rec.userActive(ctx, wd.TenantID, subject)
-	}
+	active, err := rec.knownUser(ctx, wd, subject)
 	if active && err == nil {
 		return true
 	}
 	rec.releaseHeld(ctx, name, held)
 	if err != nil {
-		rec.finish(span, whKey, did, "rejected_user_lookup", "")
+		rec.finish(span, whKey, did, verdictRejectedUserLookup, "")
 		rec.logger.Warn("webhook: could not look up the delivery's user", "webhook", name, "err", err)
 		writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "")
 		return false
 	}
-	rec.finish(span, whKey, did, "rejected_unknown_user", "")
+	rec.finish(span, whKey, did, verdictRejectedUnknownUser, "")
 	rec.logger.Warn("webhook: the delivery's user_id is not an active user of the tenant (require_known_user)", "webhook", name, "tenant", wd.TenantID)
 	writeError(w, http.StatusBadRequest, "unknown_user", "")
 	return false

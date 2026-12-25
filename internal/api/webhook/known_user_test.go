@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -47,6 +48,14 @@ func TestReceiver_RequireKnownUser_StartsOnlyForAnActiveUser(t *testing.T) {
 			}
 			if started := tc.want == http.StatusAccepted; fr.called != started {
 				t.Errorf("a run started: %v, want %v", fr.called, started)
+			}
+			dry := triageDo(triageServer(t, rec, triageTokens), http.MethodPost, "/v1/_webhooks/w/test", triageAdminBearer, []byte(tc.body), h)
+			var res testResult
+			if err := json.Unmarshal(dry.Body.Bytes(), &res); err != nil || dry.Code != http.StatusOK {
+				t.Fatalf("dry-run: %d %s", dry.Code, dry.Body.String())
+			}
+			if res.WouldAccept != (tc.want == http.StatusAccepted) {
+				t.Errorf("the dry-run says would_accept %v (%s) of a delivery answered %d", res.WouldAccept, res.Verdict, tc.want)
 			}
 		})
 	}
