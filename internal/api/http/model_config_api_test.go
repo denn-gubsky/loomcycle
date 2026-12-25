@@ -371,6 +371,36 @@ func TestModelConfigAPI_AModelIsTestedOnTheTenantsKeyAndCharged(t *testing.T) {
 	}
 }
 
+// Every answer says whether the caller may change the layer, not only the ones
+// that carry it.
+func TestModelConfigAPI_EveryAnswerSaysWhetherTheCallerMayEdit(t *testing.T) {
+	srv, _, prov := tenantModelsServer(t)
+	prov.defaultS = []providers.Event{{Type: providers.EventText, Text: "ok"}, {Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{}}}
+	if err := srv.ModelConfigManager().SetPolicy(context.Background(), "locked", []byte(`{"self_service":false}`), "ops"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, tenant, scope string
+		want                bool
+	}{
+		{"a tenant operator", "acme", auth.ScopeTenant, true},
+		{"a tenant operator without self_service", "locked", auth.ScopeTenant, false},
+		{"an admin", "ops", auth.ScopeAdmin, true},
+	} {
+		for _, req := range []connector.ModelConfigRequest{
+			{Op: "get"}, {Op: "revisions"}, {Op: "test", Provider: "primary", Model: "model-a"}, {Op: "provider_models", Provider: "primary"},
+		} {
+			res, err := srv.ModelConfig(modelCaller(tc.tenant, tc.scope), req)
+			if err != nil {
+				t.Fatalf("%s, %s: %v", tc.name, req.Op, err)
+			}
+			if res.CanEdit != tc.want {
+				t.Errorf("%s, %s: can_edit = %v, want %v", tc.name, req.Op, res.CanEdit, tc.want)
+			}
+		}
+	}
+}
+
 // A document this version cannot read must still be seen and removed.
 func TestModelConfigAPI_AnUnreadableLayerCanBeSeenAndRemoved(t *testing.T) {
 	srv, _, _ := tenantModelsServer(t)
