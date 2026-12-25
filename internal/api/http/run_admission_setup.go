@@ -225,6 +225,7 @@ func (a *runAdmission) mergeRunConfig() {
 		TeamScope:         teamScopeRecordOf(a.ctx),   // a continued team session's; nil for a fresh run
 		IterationLimit:    s.startIterationLimit(a.agentDef, a.provider, a.in.Interactive),
 	}
+	a.runCfg.Metadata, a.runCfg.MetadataOmitted = runMetadataRecord(s.redactor, a.in.Metadata)
 }
 
 // createRows writes the run's row (and session): a queued or restarted run's

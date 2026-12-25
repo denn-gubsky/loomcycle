@@ -2364,6 +2364,12 @@ export interface RunSpec {
    *  `maxWallSeconds`: past it the run ends `cancelled` with
    *  `stop_reason: "wall_limit"`. Absent when the run has no such limit. */
   max_wall_seconds?: number;
+  /** The metadata the run was started with: its caller's, or its webhook's or
+   *  schedule's. Never what a webhook took from a payload. Secrets the server
+   *  knows are masked. */
+  metadata?: Record<string, unknown>;
+  /** The run was started with metadata over 16 KiB, which is not kept. */
+  metadata_omitted?: boolean;
   /** The run started with its tree's ephemeral volumes read-only: its own
    *  definition, or an ancestor's, says `ephemeral_volumes: "ro"`. A resume
    *  restores it whatever the definition says by then. */
