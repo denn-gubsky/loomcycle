@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestSurfaceStart_ClaimTakesTheOwnersAgentAndIdentity(t *testing.T) {
 		t.Fatalf("claim = %v, %v", ok, err)
 	}
 	if st.Agent != persistAgent || st.UserID != "alice" || st.TenantID != "acme" || st.TriggeredBy != "bob" ||
-		st.WorkspaceName != "board" || st.Starter != aliceStarter {
+		st.WorkspaceName != "board" || !reflect.DeepEqual(st.Starter, aliceStarter) {
 		t.Fatalf("claim = %+v", st)
 	}
 	rec := p.record(t)
@@ -285,7 +286,7 @@ func TestSurfaceStart_AdoptionRecordsAdopterAndEndsStart(t *testing.T) {
 		t.Fatalf("adopt: %v", err)
 	}
 	rec := p.record(t)
-	if rec.Starting != nil || rec.Starter == nil || *rec.Starter != *o2.Starter {
+	if rec.Starting != nil || rec.Starter == nil || !reflect.DeepEqual(*rec.Starter, *o2.Starter) {
 		t.Fatalf("record after the adoption = %+v", rec)
 	}
 }
@@ -300,7 +301,7 @@ func TestSurfacePersist_OwnerPatchToStartRecordsOwnersIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := p.record(t)
-	if rec.OnEvent != store.SurfaceOnEventStart || rec.Starter == nil || *rec.Starter != mine {
+	if rec.OnEvent != store.SurfaceOnEventStart || rec.Starter == nil || !reflect.DeepEqual(*rec.Starter, mine) {
 		t.Fatalf("record = %+v", rec)
 	}
 	if _, ok, err := p.m.ClaimSurfaceStart(context.Background(), "acme", p.e.ID, "bob"); err != nil || !ok {

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -133,7 +134,7 @@ func TestMigrate0150_ExistingActivePointersReadWithAnUnrecordedPromoter(t *testi
 		}
 	}
 	for fam, p := range read() {
-		if p == nil || p.Class != store.DefPromoterMember || p.Subject == nil || *p.Subject != *member.Subject {
+		if p == nil || p.Class != store.DefPromoterMember || p.Subject == nil || !reflect.DeepEqual(*p.Subject, *member.Subject) {
 			t.Errorf("after re-promoting: %s promoter %+v, want %+v", fam, p, member)
 		}
 	}

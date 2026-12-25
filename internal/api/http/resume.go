@@ -2291,7 +2291,7 @@ func (s *Server) recordedCallerACL(ctx context.Context, o *aclOriginRecord, agen
 // another question than `run agent:` (a trigger's team walk): an unreadable
 // set is audited against surface.
 func (s *Server) recordedCallerACLFor(ctx context.Context, o *aclOriginRecord, surface authz.Surface) (context.Context, *authz.Effective, error) {
-	ctx = authz.WithMode(ctx, s.strictestACLMode(o.TenantID, o.HeldTo))
+	ctx = authz.WithMode(ctx, authz.StrictestMode(s.ACLModeFor, o.TenantID, o.HeldTo))
 	if o.Transport != "" {
 		ctx = authz.WithTransport(ctx, o.Transport)
 	}
@@ -2299,7 +2299,7 @@ func (s *Server) recordedCallerACLFor(ctx context.Context, o *aclOriginRecord, s
 	if s.aclResolver == nil {
 		return ctx, nil, nil
 	}
-	eff, err := s.resolveHeld(ctx, o.subject(), o.HeldTo)
+	eff, err := authz.ResolveHeld(ctx, s.aclResolver.ResolveSubject, o.subject(), o.HeldTo)
 	if err != nil {
 		s.recordACLEvent(ctx, o.principal(), "acl_unavailable", surface, authz.Decision{})
 		return ctx, nil, err

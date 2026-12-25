@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -76,7 +77,7 @@ func TestRoundTrip_TeamPromoterSurvivesCaptureAndRestore(t *testing.T) {
 
 // samePromoter compares two captures by value, the owner included.
 func samePromoter(a, b store.TeamDefPromoter) bool {
-	if (a.ACLOwner == nil) != (b.ACLOwner == nil) || (a.ACLOwner != nil && *a.ACLOwner != *b.ACLOwner) {
+	if (a.ACLOwner == nil) != (b.ACLOwner == nil) || (a.ACLOwner != nil && !reflect.DeepEqual(*a.ACLOwner, *b.ACLOwner)) {
 		return false
 	}
 	a.ACLOwner, b.ACLOwner = nil, nil

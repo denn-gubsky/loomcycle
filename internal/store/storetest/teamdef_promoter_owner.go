@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -18,7 +19,8 @@ import (
 // every promote replaces the owner, as it replaces the bits.
 func testTeamDefActivePointerRecordsItsACLOwner(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	owner := &authz.SubjectRef{TenantID: "acme", Subject: "dev", TokenDefID: "def_dev", Class: "member"}
+	owner := &authz.SubjectRef{TenantID: "acme", Subject: "dev", TokenDefID: "def_dev", Class: "member",
+		HeldTo: []authz.SubjectRef{{TenantID: "acme", Subject: "ops", Class: "tenant"}}}
 	read := func(name string) (listed, snap *store.TeamDefPromoter) {
 		t.Helper()
 		names, err := s.TeamDefListNames(ctx)
@@ -48,7 +50,7 @@ func testTeamDefActivePointerRecordsItsACLOwner(t *testing.T, s store.Store) {
 		t.Helper()
 		listed, snap := read(name)
 		for side, got := range map[string]*store.TeamDefPromoter{"listed": listed, "snapshot": snap} {
-			ownerOK := (got.ACLOwner == nil) == (wantOwner == nil) && (wantOwner == nil || *got.ACLOwner == *wantOwner)
+			ownerOK := reflect.DeepEqual(got.ACLOwner, wantOwner)
 			if !ownerOK || got.ACLOwnerUnrecorded != wantUnrecorded || !got.Isolated {
 				t.Errorf("%s (%s): %+v owner %+v; want owner %+v unrecorded=%v, isolated kept", what, side, got, got.ACLOwner, wantOwner, wantUnrecorded)
 			}

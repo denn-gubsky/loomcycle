@@ -339,6 +339,18 @@ func bindingIdentity(ctx context.Context) (tenant, subject, class, token, agent 
 	return tenant, subject, class, token, tools.AgentName(ctx)
 }
 
+// heldBindingRefusal refuses a binding made by a run that acts as its user
+// under a webhook author's rules too: a binding records one subject, so its
+// later syncs would run without the author's rules.
+func heldBindingRefusal(ctx context.Context, op string) *tools.Result {
+	if len(tools.CallerACL(ctx).HeldTo()) == 0 {
+		return nil
+	}
+	r := errPermission(op+": this run acts as its user, held to its webhook author's rules too, and a binding cannot record both",
+		"Bind the document outside such a run, then sync it from here.")
+	return &r
+}
+
 // syncActor is who a sync acts as outside a run (RFC IC 3.1, Q11; P4's
 // triggers): the binding's tenant and subject, and no agent, so a credential
 // resolves for that subject, user over tenant.
@@ -519,7 +531,7 @@ func (d *Document) recordSyncResult(ctx context.Context, key sqlmem.ScopeKey, ms
 	}
 	// A legacy binding whose document records no writer acts, from its first
 	// row on, as whoever synced it: that caller's rights were just asked.
-	if b.Legacy && b.Subject == "" {
+	if b.Legacy && b.Subject == "" && heldBindingRefusal(ctx, "sync") == nil {
 		b.TenantID, b.Subject, b.SubjectClass, b.SubjectToken, b.Agent = bindingIdentity(ctx)
 	}
 	if ok {

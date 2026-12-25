@@ -436,45 +436,23 @@ func (s *Server) triggerWalkOwnerCtx(ctx context.Context, owner, acting *authz.S
 // triggerOrigin records whose rules bind a run a trigger fires: the owner's,
 // or, when the run acts as a user, that user's held to the owner's — so acting
 // as a user never widens what the owner could start, and a definition the run
-// writes is bound as one its user wrote.
+// writes is bound as the run was. Whom the owner itself is held to (a
+// definition such a run wrote) binds either way.
 func triggerOrigin(ctx context.Context, owner, acting *authz.SubjectRef) aclOriginRecord {
 	who, held := owner, []authz.SubjectRef(nil)
+	if owner != nil {
+		held = owner.HeldTo
+	}
 	if acting != nil {
 		who = acting
-		if owner != nil && *owner != *acting {
-			held = []authz.SubjectRef{*owner}
+		if owner != nil && !owner.Same(*acting) {
+			o := *owner
+			o.HeldTo = nil
+			held = append([]authz.SubjectRef{o}, held...)
 		}
 	}
 	return aclOriginRecord{TenantID: who.TenantID, Subject: who.Subject, TokenDefID: who.TokenDefID, Class: who.Class,
 		Transport: authz.TransportFrom(ctx), SourceIP: sourceIPString(ctx), HeldTo: held}
-}
-
-// resolveHeld compiles subject's CURRENT set, held to that of each of heldTo.
-func (s *Server) resolveHeld(ctx context.Context, subject authz.Subject, heldTo []authz.SubjectRef) (*authz.Effective, error) {
-	eff, err := s.aclResolver.ResolveSubject(ctx, subject)
-	if err != nil {
-		return nil, err
-	}
-	for _, h := range heldTo {
-		ceiling, err := s.aclResolver.ResolveSubject(ctx, h.AsSubject())
-		if err != nil {
-			return nil, err
-		}
-		eff = eff.Within(ceiling)
-	}
-	return eff, nil
-}
-
-// strictestACLMode is the rollout mode of a run of tenant that heldTo's rules
-// bind too: the strictest of their tenants' modes.
-func (s *Server) strictestACLMode(tenant string, heldTo []authz.SubjectRef) authz.Mode {
-	mode := s.ACLModeFor(tenant)
-	for _, h := range heldTo {
-		if m := s.ACLModeFor(h.TenantID); m.Strictness() > mode.Strictness() {
-			mode = m
-		}
-	}
-	return mode
 }
 
 // actingUser reads the user a trigger's run acts as (runner.RunInput.

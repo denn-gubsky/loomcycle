@@ -57,11 +57,15 @@ func AuthorIsolated(ctx context.Context) bool {
 // named, with its class: the fire compiles the set again and refuses the run
 // while it cannot, rather than the definition firing unnarrowed for ever.
 //
+// A run held to other subjects' rules too (a webhook's act_as_user) records
+// them beside its user (SubjectRef.HeldTo), so what it leaves behind is no
+// freer than the run was.
+//
 // nil: no subject — open mode, or a run no set binds. The
 // definition then fires as before, on its captured bits alone.
 func AuthorACLOwner(ctx context.Context) *authz.SubjectRef {
 	if acl := PolicyOf(ctx).ACL; acl != nil {
-		return authz.RefOf(acl.Subject)
+		return acl.Ref()
 	}
 	if p, ok := auth.PrincipalFromContext(ctx); ok {
 		return aclres.RefOf(p)
@@ -121,6 +125,7 @@ func SurfaceStarter(ctx context.Context, gateOn bool) *store.WorkspaceSurfaceSta
 	}
 	if ref := AuthorACLOwner(ctx); ref != nil {
 		st.ACLTenantID, st.ACLSubject, st.ACLTokenDefID, st.ACLClass = ref.TenantID, ref.Subject, ref.TokenDefID, ref.Class
+		st.ACLHeldTo = ref.HeldTo
 	}
 	return st
 }

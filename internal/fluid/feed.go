@@ -564,6 +564,9 @@ type FeedACLSubject struct {
 	Groups     []string `json:"groups,omitempty"`
 	TokenDefID string   `json:"token_def_id,omitempty"`
 	Class      string   `json:"class,omitempty"`
+	// HeldTo is the other callers whose rules bound the declaring run too
+	// (authz.Effective.HeldTo).
+	HeldTo []FeedACLSubject `json:"held_to,omitempty"`
 }
 
 // ParseStoredFeeds reads fluid_feeds; nothing stored is no feeds.

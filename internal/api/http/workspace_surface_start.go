@@ -314,7 +314,7 @@ func surfaceStartInput(st lifecycle.SurfaceStart) runner.RunInput {
 	}
 	if st.Starter.ACLSubject != "" {
 		in.ACLOwner = &authz.SubjectRef{TenantID: st.Starter.ACLTenantID, Subject: st.Starter.ACLSubject,
-			TokenDefID: st.Starter.ACLTokenDefID, Class: st.Starter.ACLClass}
+			TokenDefID: st.Starter.ACLTokenDefID, Class: st.Starter.ACLClass, HeldTo: st.Starter.ACLHeldTo}
 	}
 	return in
 }

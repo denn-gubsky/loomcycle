@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 // WorkspaceExposure is one exposed port of a workspace (RFC GW §5.3, P9 plan
@@ -172,12 +174,14 @@ type WorkspaceSurfaceStarter struct {
 	// NoUserScope withholds the user's own credentials from the run, as
 	// it was withheld from the run it was captured from.
 	NoUserScope bool `json:"no_user_scope,omitempty"`
-	// The access-control set's owner (authz.SubjectRef's fields; the
-	// store imports no internal package). Empty Subject: none binds.
+	// The access-control set's owner (authz.SubjectRef's fields). Empty
+	// Subject: none binds.
 	ACLTenantID   string `json:"acl_tenant_id,omitempty"`
 	ACLSubject    string `json:"acl_subject,omitempty"`
 	ACLTokenDefID string `json:"acl_token_def_id,omitempty"`
 	ACLClass      string `json:"acl_class,omitempty"`
+	// ACLHeldTo is authz.SubjectRef.HeldTo.
+	ACLHeldTo []authz.SubjectRef `json:"acl_held_to,omitempty"`
 }
 
 // WorkspaceSurfaceStarting is a start in flight on a parked surface.

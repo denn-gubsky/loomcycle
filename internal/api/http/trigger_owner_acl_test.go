@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -167,7 +168,7 @@ func TestScheduleDef_RecordsItsAuthorAsACLOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := authz.SubjectRef{TenantID: "acme", Subject: "dev", TokenDefID: "def_worker", Class: "member"}
-	if body.ACLOwner == nil || *body.ACLOwner != want {
+	if body.ACLOwner == nil || !reflect.DeepEqual(*body.ACLOwner, want) {
 		t.Errorf("acl_owner = %+v, want %+v (the author, not the overlay's)", body.ACLOwner, want)
 	}
 }
@@ -501,7 +502,7 @@ func TestScheduleDef_TheOwnersHookEditKeepsItsOwner(t *testing.T) {
 	defID := e.createScheduleAsDev(t, "self-edited", "worker")
 	edited := e.addHookAs(t, "dev", defID)
 	want := authz.SubjectRef{TenantID: "acme", Subject: "dev", TokenDefID: "def_worker", Class: "member"}
-	if o := scheduleOwnerOf(t, e.st, edited); o == nil || *o != want {
+	if o := scheduleOwnerOf(t, e.st, edited); o == nil || !reflect.DeepEqual(*o, want) {
 		t.Errorf("the owner's own edit recorded owner %+v, want %+v", o, want)
 	}
 }
