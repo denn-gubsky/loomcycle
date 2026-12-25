@@ -245,6 +245,18 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The user a real delivery would be refused for (require_known_user).
+	if wd.RequireKnownUser {
+		if known, kerr := rec.knownUser(r.Context(), wd, proj.Fields["user_id"]); kerr != nil || !known {
+			verdict := verdictRejectedUnknownUser
+			if kerr != nil {
+				verdict = verdictRejectedUserLookup
+			}
+			writeJSON(w, http.StatusOK, testResult{WouldAccept: false, Verdict: verdict, RunInputPreview: runInputPreview{}})
+			return
+		}
+	}
+
 	// A team delivery builds a walk, not a RunInput. The same builder the
 	// receiver uses, so a value it would refuse is refused here — but whether
 	// the team exists and declares these variables is known only to a real

@@ -92,6 +92,7 @@ export const integrationEdit = {
   "integrations.edit.wh.providersHeader": "(the provider's)",
   "integrations.edit.wh.userBearerHint": "— the run's {field}: a tenant credential, \"{ref}\"",
   "integrations.edit.wh.userTierPlaceholder": "pins the run's tier",
+  "integrations.edit.wh.knownUserHint": "— refuses a delivery whose user_id is not an active user of the tenant",
   "integrations.edit.wh.dedupHint": "— JSONPaths, one per line, whose values name one event",
   "integrations.edit.wh.dedupTtlPlaceholder": "604800 (7 days)",
   "integrations.edit.wh.filters": "filters (JSON)",

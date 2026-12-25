@@ -413,11 +413,11 @@ func TestSSEResponseDecoded(t *testing.T) {
 	}
 }
 
-// TestExtractSSEData asserts the SSE parser handles the shapes the
+// TestNextSSEData asserts the SSE parser handles the shapes the
 // MCP SDK actually emits + the spec-permitted variations: single-line
 // data, multi-line data joined with \n, leading/trailing whitespace,
 // CRLF line endings, ignored event/id/retry fields, and missing data.
-func TestExtractSSEData(t *testing.T) {
+func TestNextSSEData(t *testing.T) {
 	cases := []struct {
 		name string
 		in   string
@@ -435,12 +435,60 @@ func TestExtractSSEData(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := extractSSEData([]byte(tc.in))
+			got, _, ok := nextSSEData([]byte(tc.in))
 			if ok != tc.ok {
 				t.Errorf("ok = %v, want %v (got=%q)", ok, tc.ok, string(got))
 			}
 			if ok && string(got) != tc.want {
 				t.Errorf("got %q, want %q", string(got), tc.want)
+			}
+		})
+	}
+}
+
+// A server may send progress, a log line or a request of its own on the
+// stream before the answer (Streamable HTTP). The first frame used to be read
+// as the answer, so such a call failed on its missing id.
+func TestSSEAnswer_PassesOverWhatTheServerSendsFirst(t *testing.T) {
+	const (
+		progress = "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":1,\"progress\":1}}\n\n"
+		// Its id is the call's own: a server numbers its requests itself.
+		ping   = "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\n"
+		answer = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n\n"
+		stale  = "data: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n\n"
+	)
+	for _, tc := range []struct{ name, body, wantErr string }{
+		{"answer alone", answer, ""},
+		{"progress first", progress + progress + answer, ""},
+		{"a server request with the call's id first", ping + answer, ""},
+		{"a comment and an empty frame first", ": keep-alive\n\nevent: message\n\n" + answer, ""},
+		{"progress and no answer", progress, "ended without an answer"},
+		{"no data", ": keep-alive\n\n", "no data line"},
+		{"another call's answer", progress + stale, "does not match request id"},
+		{"not JSON", "data: oops\n\n", "decode response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			c, err := New(Config{URL: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := mcp.CallTool(context.Background(), c, "x", json.RawMessage(`{}`)) // the client's first request: id 1
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want one naming %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CallTool: %v", err)
+			}
+			if got := mcp.JoinTextContent(res); got != "ok" {
+				t.Errorf("text = %q, want ok", got)
 			}
 		})
 	}

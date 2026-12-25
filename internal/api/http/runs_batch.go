@@ -107,6 +107,7 @@ func (s *Server) spawnDetached(ctx context.Context, req connector.SpawnRunReques
 				AgentID:       agentID,
 				RunID:         runID,
 				SessionID:     sessionID,
+				UserID:        s.userOfRun(runCtx, runID),
 				Status:        string(status),
 				ParentContext: req.ParentContext,
 			}

@@ -211,6 +211,7 @@ describe("webhook form", () => {
     user_tier: "high",
     dedup_key: ["$.repository.id", "$.after"],
     dedup_ttl_seconds: 86400,
+    require_known_user: true,
     filters: [{ path: "$.ref", op: "glob", value: "refs/heads/*" }],
     event_shapes: { star: ["$.action", "$.starred_at"] },
   };
@@ -229,6 +230,7 @@ describe("webhook form", () => {
     expect(ov.user_tier).toBe("high");
     expect(ov.dedup_key).toEqual(["$.repository.id", "$.after"]);
     expect(ov.dedup_ttl_seconds).toBe(86400);
+    expect(ov.require_known_user).toBe(true);
     expect(ov.filters).toEqual(forgeDef.filters);
     expect(ov.event_shapes).toEqual(forgeDef.event_shapes);
   });

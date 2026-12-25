@@ -13,19 +13,21 @@ import (
 
 // Only a server that cannot tell one caller from another lists its tools on
 // the connection calls use.
-func TestMCPShares_OnlyServersWithoutACredential(t *testing.T) {
+func TestMCPShares_OnlyServersNotToldWhoCalls(t *testing.T) {
 	t.Setenv("LOOMCYCLE_TEST_TEMPLATED", "Bearer ${run.user_bearer}")
 	cfg := &config.Config{MCPServers: map[string]config.MCPServer{
 		"stdio":  {Transport: "stdio", Command: "x"},
 		"plain":  {Transport: "http", URL: "http://a.example", Headers: map[string]string{"X-Env": "prod"}},
 		"bearer": {Transport: "http", URL: "http://a.example", Headers: map[string]string{"Authorization": "Bearer ${run.user_bearer}"}},
+		"user":   {Transport: "http", URL: "http://a.example", Headers: map[string]string{"X-User": "${run.user_id}"}},
+		"run":    {Transport: "http", URL: "http://a.example", Headers: map[string]string{"X-Run": "${run.run_id}"}},
 	}}
 	reg := mcp.NewDynamicRegistry()
 	for name, header := range map[string]string{"stored": "$cred:a", "env": "${LOOMCYCLE_TEST_TEMPLATED}"} {
 		reg.Set(mcp.DynamicMCPServerSpec{TenantID: "acme", Name: name, Transport: "http", URL: "http://a.example", Headers: map[string]string{"Authorization": header}})
 	}
 	shares := mcpShares(cfg, mcpLookupView{reg})
-	for name, want := range map[string]bool{"stdio": true, "plain": true, "bearer": false, "stored": false, "env": false, "unknown": false} {
+	for name, want := range map[string]bool{"stdio": true, "plain": true, "bearer": false, "user": false, "run": true, "stored": false, "env": false, "unknown": false} {
 		if got := shares("acme", name); got != want {
 			t.Errorf("shares(%s) = %v, want %v", name, got, want)
 		}

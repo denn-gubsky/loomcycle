@@ -197,7 +197,10 @@ A shared front-half runs for every request, then forks on `delivery`:
    exceeded. A `dedup_key` is claimed just before it, so a duplicate costs
    no token, and a delivery the rate limit refuses gives its key back. Each def has its own bucket (same-named webhooks in two tenants
    never share one), and a `rate_limit` edit applies to the next delivery.
-7. **Deliver**: spawn → build a RunInput (the mapped `goal` enters as an
+7. **Check the user**, with `require_known_user: true`: a `user_id` that is
+   not an active user of the tenant → `400 unknown_user` (see "A user the
+   tenant knows" below).
+8. **Deliver**: spawn → build a RunInput (the mapped `goal` enters as an
    **untrusted-block**, fenced in `<untrusted>` tags — a webhook payload is
    external, attacker-influenceable input) and run it; channel → publish +
    notify; team → start a detached walk (see "`delivery: team`" below); sync →
@@ -735,6 +738,31 @@ that matches a field only by ignoring its case, and a key the server sets
 (`operator_key_restricted`, `isolated`, `capture_disabled`) are refused,
 where they used to be dropped without a word. An older server drops keys it
 does not know, so read a definition back after writing it.
+
+## A user the tenant knows — `require_known_user`
+
+By default the `user_id` a delivery names is a label: nobody checks it, and a
+run is recorded under whatever name the body holds (a GitHub login, say). To
+accept only your own users:
+
+```yaml
+  tracker-task:
+    delivery: spawn
+    agent: worker
+    tenant_id: acme
+    require_known_user: true
+    payload_mapping:
+      user_id: "$.assignee"
+```
+
+- A delivery whose `user_id` is missing, or is not an **active** user of the
+  tenant the run executes in, answers `400 unknown_user` and starts nothing.
+  The answer does not say which.
+- It needs `payload_mapping.user_id`, on `delivery: spawn` or `team`.
+- Off by default. A fork keeps the parent's; `require_known_user: false` turns
+  it off.
+- It changes only which deliveries are accepted. The run still does not use
+  that user's own stored credentials.
 
 ## `tenant_id` — which tenant the spawned run executes as
 

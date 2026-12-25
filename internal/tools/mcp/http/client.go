@@ -425,18 +425,16 @@ func (c *Client) decode(id int64, resp *http.Response, respBody []byte) (json.Ra
 	}
 
 	// MCP Streamable HTTP servers may reply with either application/json
-	// (single-shot) or text/event-stream (a single SSE frame for the
-	// response when the server side is running on an SSE-capable
-	// transport). Both are spec-compliant — we accept whichever the
-	// server picked. For SSE, extract the JSON from the `data:` line(s)
-	// of the first complete frame.
+	// (single-shot) or text/event-stream. Both are spec-compliant — we accept
+	// whichever the server picked. A stream may carry notifications (progress,
+	// a log line) and requests of the server's own before the answer.
 	jsonBody := respBody
 	if ct := resp.Header.Get("Content-Type"); strings.Contains(ct, "text/event-stream") {
-		extracted, ok := extractSSEData(respBody)
-		if !ok {
-			return nil, fmt.Errorf("mcp http: SSE response has no data line (body: %s)", truncate(string(respBody), 200))
+		answer, err := sseAnswer(respBody)
+		if err != nil {
+			return nil, err
 		}
-		jsonBody = extracted
+		jsonBody = answer
 	}
 
 	var rpcResp mcp.Response
@@ -573,6 +571,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 		credCtx = tenantScope(ctx, runIdent)
 	}
 	note := credentialNoteOf(ctx)
+	ids := callerIDs(ctx)
 	for k, v := range c.headers {
 		if anonymous && NamesCredential(v) {
 			continue
@@ -639,11 +638,10 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 			}
 			subV = resolvedV
 		}
-		// RFC BI P2b — non-secret run identifiers (${run.root_run_id} /
-		// ${run.tenant_id}) an operator forwards to a downstream MCP server for
-		// attribution (e.g. the sandbox sidecar tagging a session for
-		// run-liveness GC). Never drops (empty when the run carries none).
-		subV = substituteRunIDs(subV, runIdent.RootRunID, runIdent.TenantID)
+		// RFC BI P2b — non-secret run identifiers (${run.root_run_id},
+		// ${run.user_id}, …) an operator forwards to a downstream MCP server so
+		// it knows who calls. Never drops (empty when the run carries none).
+		subV = substituteRunIDs(subV, ids)
 		req.Header.Set(k, subV)
 		note.sent = note.sent.With(credentialKinds(v))
 	}
@@ -744,42 +742,64 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// extractSSEData parses a single SSE response frame and returns the
-// JSON payload joined from `data:` lines. SSE format per HTML Living
-// Standard: lines starting with `data: ` carry the payload; multiple
-// data lines in one frame are joined with `\n`. Returns the joined
-// payload + true if at least one data line was found.
-//
-// We process only the FIRST complete frame (terminated by a blank
-// line). For MCP Streamable HTTP, a JSON-RPC response is always a
-// single frame; servers that emit multiple frames per response are
-// using the streaming sub-shape we don't yet consume here.
-func extractSSEData(body []byte) ([]byte, bool) {
-	var out []byte
-	found := false
-	for _, line := range bytes.Split(body, []byte("\n")) {
+// sseAnswer returns the JSON-RPC response in a complete SSE body: the first
+// message that is not the server's own notification or request. Those have a
+// method, which a response never has; their id says nothing, since a server
+// numbers its requests itself and may use the id we did. They are passed
+// over: a client that does not answer them is allowed by the spec, and nothing
+// here consumes progress yet.
+func sseAnswer(body []byte) ([]byte, error) {
+	seen := false
+	for rest := body; ; {
+		data, next, ok := nextSSEData(rest)
+		if !ok {
+			break
+		}
+		seen, rest = true, next
+		var probe struct {
+			Method string `json:"method"`
+		}
+		// Data that is not JSON is returned: decoding it reports the error.
+		if json.Unmarshal(data, &probe) == nil && probe.Method != "" {
+			continue
+		}
+		return data, nil
+	}
+	if !seen {
+		return nil, fmt.Errorf("mcp http: SSE response has no data line (body: %s)", truncate(string(body), 200))
+	}
+	return nil, fmt.Errorf("mcp http: the SSE response ended without an answer to the request (body: %s)", truncate(string(body), 200))
+}
+
+// nextSSEData returns the payload of the first SSE frame in body that has one,
+// joined from its `data:` lines, and what follows that frame. SSE format per
+// HTML Living Standard: a blank line ends a frame, and several data lines in
+// one frame are joined with `\n`. ok is false when no data line is left.
+func nextSSEData(body []byte) (data, rest []byte, ok bool) {
+	for len(body) > 0 {
+		var line []byte
+		line, body, _ = bytes.Cut(body, []byte("\n"))
 		// Trim trailing CR (SSE permits CRLF).
 		line = bytes.TrimRight(line, "\r")
 		if len(line) == 0 {
 			// Blank line ends the current frame.
-			if found {
-				return out, true
+			if ok {
+				return data, body, true
 			}
 			continue
 		}
-		if bytes.HasPrefix(line, []byte("data:")) {
-			payload := bytes.TrimPrefix(line, []byte("data:"))
+		if payload, isData := bytes.CutPrefix(line, []byte("data:")); isData {
 			// SSE permits a single optional space after the colon.
 			payload = bytes.TrimPrefix(payload, []byte(" "))
-			if found {
-				out = append(out, '\n')
+			if ok {
+				data = append(data, '\n')
 			}
-			out = append(out, payload...)
-			found = true
+			data = append(data, payload...)
+			ok = true
 		}
 		// `event:`, `id:`, `retry:` and unknown fields are ignored.
 	}
-	return out, found
+	return data, nil, ok
 }
 
 // unresolvedAction names what happened for the operator log, so a run's refusal

@@ -203,6 +203,15 @@ func (s *Server) UserTierKnown(ctx context.Context, tenant, name string) bool {
 	return err != nil || unknownUserTier(models, name) == nil
 }
 
+// UserActive reports whether subject is an active user of tenant.
+func (s *Server) UserActive(ctx context.Context, tenant, subject string) (bool, error) {
+	u, err := s.store.UserGet(ctx, tenant, subject)
+	if isNotFound(err) {
+		return false, nil
+	}
+	return err == nil && u.Status == "active", err
+}
+
 // tenantDeniesOperatorKey reports whether the operator's policy keeps tenant's
 // runs off the operator's provider keys (model_config.tenant_policy.
 // operator_key). It has the effect of RFC AX's restriction, for every token of

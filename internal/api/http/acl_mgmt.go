@@ -1644,6 +1644,18 @@ type authzDecisionWire struct {
 	Reasons     []authz.Reason `json:"reasons,omitempty"`
 	TenantFloor bool           `json:"tenant_floor,omitempty"`
 	Mode        string         `json:"mode"`
+	// SubjectKnown is false when the question names a subject the tenant has
+	// no user row for: the decision is then what any member would get.
+	// Absent otherwise.
+	SubjectKnown *bool `json:"subject_known,omitempty"`
+}
+
+// ofSubject marks d when its subject is no user of the tenant.
+func (d authzDecisionWire) ofSubject(known bool) authzDecisionWire {
+	if !known {
+		d.SubjectKnown = &known
+	}
+	return d
 }
 
 // decisionWire is the AuthZEN decision: true only when a rule ALLOWED. A
@@ -1657,30 +1669,32 @@ func decisionWire(ctx context.Context, d authz.Decision) authzDecisionWire {
 // authzSubjectSet returns the compiled set to evaluate: the caller's own, or
 // — for a tenant operator / admin naming another subject of the tenant —
 // that subject's, resolved with the class its user row gives it (member
-// when it has none).
-func (s *Server) authzSubjectSet(ctx context.Context, tenant string, ref *authzSubjectRef) (*authz.Effective, int, string) {
+// when it has none). known is false when the tenant has no user row for it.
+func (s *Server) authzSubjectSet(ctx context.Context, tenant string, ref *authzSubjectRef) (eff *authz.Effective, known bool, code int, msg string) {
 	p, ok := auth.PrincipalFromContext(ctx)
 	if ref == nil || ref.ID == "" || (ok && ref.ID == p.Subject && tenant == p.TenantID) {
 		if !ok || p.Effective == nil {
-			return nil, http.StatusServiceUnavailable, "the caller's access-control set is not available"
+			return nil, true, http.StatusServiceUnavailable, "the caller's access-control set is not available"
 		}
-		return p.Effective, 0, ""
+		return p.Effective, true, 0, ""
 	}
 	if ok && !p.Legacy && !auth.HasScope(p.Scopes, auth.ScopeTenant) {
-		return nil, http.StatusForbidden, "naming another subject needs a tenant operator"
+		return nil, true, http.StatusForbidden, "naming another subject needs a tenant operator"
 	}
 	if s.aclResolver == nil {
-		return nil, http.StatusServiceUnavailable, "no access-control resolver is wired"
+		return nil, true, http.StatusServiceUnavailable, "no access-control resolver is wired"
 	}
 	accessMode := ""
-	if row, err := s.store.UserGet(ctx, tenant, ref.ID); err == nil {
+	row, err := s.store.UserGet(ctx, tenant, ref.ID)
+	if err == nil {
 		accessMode = row.AccessMode
 	}
+	known = !isNotFound(err)
 	other, err := s.aclResolver.Resolve(ctx, aclres.RowPrincipal(tenant, ref.ID, accessMode))
 	if err != nil || other.Effective == nil {
-		return nil, http.StatusServiceUnavailable, "the subject's access-control set could not be read"
+		return nil, true, http.StatusServiceUnavailable, "the subject's access-control set could not be read"
 	}
-	return other.Effective, 0, ""
+	return other.Effective, known, 0, ""
 }
 
 func authzRequestFrom(eff *authz.Effective, in authzEvaluationRequest, ctx context.Context) (authz.Request, error) {
@@ -1757,7 +1771,7 @@ func (s *Server) authzEvaluation(ctx context.Context, focus string, req authzEva
 	if r := s.aclEnter(ctx, false, nil); r != nil {
 		return *r
 	}
-	eff, code, msg := s.authzSubjectSet(ctx, s.adminFocusedTenant(ctx, focus), req.Subject)
+	eff, known, code, msg := s.authzSubjectSet(ctx, s.adminFocusedTenant(ctx, focus), req.Subject)
 	if code != 0 {
 		return aclFail(code, "authz_subject", msg)
 	}
@@ -1765,14 +1779,14 @@ func (s *Server) authzEvaluation(ctx context.Context, focus string, req authzEva
 	if err != nil {
 		return authzRequestReply("", err)
 	}
-	return aclOK(decisionWire(ctx, eff.Decide(areq)))
+	return aclOK(decisionWire(ctx, eff.Decide(areq)).ofSubject(known))
 }
 
 func (s *Server) authzEvaluations(ctx context.Context, focus string, req authzEvaluationsRequest) aclReply {
 	if r := s.aclEnter(ctx, false, nil); r != nil {
 		return *r
 	}
-	eff, code, msg := s.authzSubjectSet(ctx, s.adminFocusedTenant(ctx, focus), req.Subject)
+	eff, known, code, msg := s.authzSubjectSet(ctx, s.adminFocusedTenant(ctx, focus), req.Subject)
 	if code != 0 {
 		return aclFail(code, "authz_subject", msg)
 	}
@@ -1802,7 +1816,7 @@ func (s *Server) authzEvaluations(ctx context.Context, focus string, req authzEv
 	}
 	out := make([]authzDecisionWire, 0, len(reqs))
 	for _, d := range eff.DecideAll(reqs, sem) {
-		out = append(out, decisionWire(ctx, d))
+		out = append(out, decisionWire(ctx, d).ofSubject(known))
 	}
 	return aclOK(map[string]any{"evaluations": out})
 }
@@ -1812,7 +1826,7 @@ func (s *Server) authzExplain(ctx context.Context, focus string, req authzEvalua
 		return *r
 	}
 	tenant := s.adminFocusedTenant(ctx, focus)
-	eff, code, msg := s.authzSubjectSet(ctx, tenant, req.Subject)
+	eff, known, code, msg := s.authzSubjectSet(ctx, tenant, req.Subject)
 	if code != 0 {
 		return aclFail(code, "authz_subject", msg)
 	}
@@ -1825,7 +1839,7 @@ func (s *Server) authzExplain(ctx context.Context, focus string, req authzEvalua
 	// the groups that may pass a deny, which a member could not otherwise
 	// learn: only a caller the list-read gate admits gets them.
 	mayRead := s.aclCallerMayReadLists(ctx)
-	out := map[string]any{"decision": decisionWire(ctx, ex.Decision), "traces": ex.Traces, "missing_acls": ex.Missing,
+	out := map[string]any{"decision": decisionWire(ctx, ex.Decision).ofSubject(known), "traces": ex.Traces, "missing_acls": ex.Missing,
 		"applied_bindings": explainApplied(ex.Applied, mayRead), "groups": eff.Subject.Groups}
 	if len(ex.Exempted) > 0 && mayRead {
 		out["exempted_bindings"] = ex.Exempted
@@ -1872,7 +1886,7 @@ func (s *Server) authzSimulate(ctx context.Context, focus string, req authzSimul
 		return *r
 	}
 	tenant := s.adminFocusedTenant(ctx, focus)
-	eff, code, msg := s.authzSubjectSet(ctx, tenant, req.Subject)
+	eff, known, code, msg := s.authzSubjectSet(ctx, tenant, req.Subject)
 	if code != 0 {
 		return aclFail(code, "authz_subject", msg)
 	}
@@ -1922,7 +1936,7 @@ func (s *Server) authzSimulate(ctx context.Context, focus string, req authzSimul
 			return authzRequestReply(fmt.Sprintf("requests[%d]: ", i), err)
 		}
 		now, after := eff.Decide(areq), draft.Decide(areq)
-		out = append(out, map[string]any{"request": e, "now": decisionWire(ctx, now), "with_draft": decisionWire(ctx, after), "changed": now.Outcome != after.Outcome})
+		out = append(out, map[string]any{"request": e, "now": decisionWire(ctx, now).ofSubject(known), "with_draft": decisionWire(ctx, after).ofSubject(known), "changed": now.Outcome != after.Outcome})
 	}
 	return aclOK(map[string]any{"results": out, "missing_acls": draft.Missing()})
 }
