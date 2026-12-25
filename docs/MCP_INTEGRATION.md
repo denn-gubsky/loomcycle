@@ -283,6 +283,39 @@ The **caller** (typically your app server). Loomcycle treats it as an opaque str
 
 2. **Static operator-shared token** — fall back to a single shared token via the `${run.user_bearer:-FALLBACK}` form. Useful during rollout when most callers haven't been updated to send a per-user token yet. Once rollout completes, drop the fallback.
 
+### Telling the server who calls
+
+A header can name the run that makes the call. loomcycle fills in the value for each request; the model cannot set or change it.
+
+| Form | Value |
+|---|---|
+| `${run.user_id}` | The run's user |
+| `${run.agent}` | The agent whose loop makes the call; a sub-agent's own name |
+| `${run.run_id}` | That agent's own run |
+| `${run.session_id}` | That run's session |
+| `${run.root_run_id}` | The run at the top of the spawn tree |
+| `${run.tenant_id}` | The run's tenant |
+
+```yaml
+mcp_servers:
+  tracker:
+    transport: http
+    url: https://tracker.example.com/mcp
+    headers:
+      Authorization: "Bearer $cred:tracker"
+      X-Loomcycle-User: "${run.user_id}"
+      X-Loomcycle-Agent: "${run.agent}"
+```
+
+- **A value the run does not have is sent empty.** The header is not dropped and the call is not refused, so the server must treat an empty user as "unknown".
+- **The user is empty unless the run may act as them.** It is sent under the same rule that lets a run use its user's own stored credentials. A run a webhook started never sends it, because the delivery's sender may have chosen the name.
+- **Listing the server's tools sends no user, agent, run or session.** The list is shown to the whole tenant.
+- **A server whose headers name `${run.user_id}` gets an MCP session per caller**, as one whose headers name a credential does.
+- **Unusual characters are percent-encoded:** every byte outside printable ASCII, and `%` itself.
+- These work on http servers only. A stdio server's environment is set once, when the process starts.
+
+**What the server may conclude.** These headers are plain text, as trustworthy as the secret that arrives with them. Anyone who can write an `MCPServerDef` in the tenant and use the same credential can put a fixed name in the header instead. So require a secret of the server's own, send it only over TLS or a private network, and keep it where only your own definition can use it.
+
 ### Substitution forms
 
 Both work in any header value, anywhere in operator yaml:

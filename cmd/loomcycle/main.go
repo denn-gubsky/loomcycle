@@ -1439,8 +1439,8 @@ func mcpResultPolicy(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, 
 
 // mcpShares reports a server with one connection for every caller and for
 // listing its tools, resolved as mcpPoolBuild resolves it: a stdio child, or
-// an HTTP server none of whose headers names a credential, so every request it
-// gets carries the same identity.
+// an HTTP server none of whose headers names a credential or the run's user, so
+// nothing it gets ties a session to one person.
 func mcpShares(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, name string) bool {
 	return func(tenant, name string) bool {
 		if srv, ok := cfg.MCPServers[name]; ok && srv.Transport == "stdio" {
@@ -1454,7 +1454,7 @@ func mcpShares(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, name s
 			return true
 		}
 		for _, v := range spec.Headers {
-			if mcphttp.NamesCredential(config.ExpandEnv(v)) {
+			if v = config.ExpandEnv(v); mcphttp.NamesCredential(v) || mcphttp.NamesUser(v) {
 				return false
 			}
 		}
