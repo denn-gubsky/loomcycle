@@ -33,6 +33,7 @@ export interface ParamRow {
 export interface OutboundForm {
   description: string;
   url: string;
+  urlCredential: string;
   method: OutboundMethod;
   authKind: OutboundAuthKind;
   credential: string;
@@ -72,6 +73,7 @@ export function formFromDefinition(def: Record<string, unknown> | undefined): Ou
   return {
     description: s(d.description),
     url: s(d.url),
+    urlCredential: s(d.url_credential),
     method: (OUTBOUND_METHODS as readonly string[]).includes(method) ? (method as OutboundMethod) : "POST",
     authKind: (OUTBOUND_AUTH_KINDS as readonly string[]).includes(s(auth.kind)) ? (s(auth.kind) as OutboundAuthKind) : "",
     credential: s(auth.credential),
@@ -122,6 +124,7 @@ export type FormProblem =
 export function definitionFromForm(f: OutboundForm): { definition: Record<string, unknown> } | { problem: FormProblem } {
   if (!f.url.trim()) return { problem: { kind: "required", field: "url" } };
   const def: Record<string, unknown> = { url: f.url.trim() };
+  if (f.urlCredential.trim()) def.url_credential = f.urlCredential.trim();
   if (f.description.trim()) def.description = f.description.trim();
   if (f.method !== "POST") def.method = f.method;
   const auth: Record<string, unknown> = {};

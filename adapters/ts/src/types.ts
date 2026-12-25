@@ -12805,6 +12805,12 @@ export type OutboundWebhookDefinition = {
   /** https on the default port, with no user, query or fragment. A path
    *  segment may be a placeholder, `{name}`, naming a path parameter. */
   url: string;
+  /** `"$cred:<name>"`: a stored credential whose value is the whole URL to
+   *  call, query included, for an endpoint whose URL is itself the secret (a
+   *  Teams workflow, a Slack or Discord incoming webhook). `url` is then only
+   *  its public start, which the value must stay under. Not with `params` or a
+   *  placeholder. */
+  url_credential?: string;
   /** Default `"POST"`. */
   method?: "POST" | "PUT" | "PATCH" | "GET" | "DELETE";
   auth?: OutboundWebhookAuth;

@@ -29,6 +29,13 @@ describe("the outbound webhook form", () => {
     expect(out).toEqual({ definition: FULL });
   });
 
+  // The form writes the whole definition, so a field it does not know would be
+  // dropped from the next version of a webhook that has it.
+  it("keeps url_credential in a new version", () => {
+    const def = { url: "https://flows.example.invalid", url_credential: "$cred:teams" };
+    expect(definitionFromForm(formFromDefinition(def))).toEqual({ definition: def });
+  });
+
   it("writes the server's defaults as absent, so a minimal definition stays minimal", () => {
     const min = { url: "https://example.invalid/hook" };
     expect(definitionFromForm(formFromDefinition(min))).toEqual({ definition: min });

@@ -177,6 +177,7 @@ export const integrationEdit: Translations<typeof en> = {
   "integrations.edit.ow.purpose": "для чего он",
   "integrations.edit.ow.purposeHint": "— это читает агент в списке инструмента Webhook, чтобы его выбрать",
   "integrations.edit.ow.urlHint": "— https на порту по умолчанию, без query; сегмент пути может быть заполнителем {placeholder}, который называет параметр пути",
+  "integrations.edit.ow.urlCredentialHint": "— только если сам URL является секретом (процесс Teams, вебхук Slack или Discord): сохраненные учетные данные, «{ref}», со всем URL целиком; тогда url — его открытое начало, а параметров нет",
   "integrations.edit.ow.method": "метод",
   "integrations.edit.ow.auth": "аутентификация",
   "integrations.edit.ow.authDefault": "(bearer при наличии учетных данных, иначе none)",

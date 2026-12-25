@@ -531,11 +531,6 @@ export const registry: Catalog = {
     "У яких напрямках (pull, push) агент може прив'язувати документ до зовнішньої копії та синхронізувати його (Document set_remote, sync, diff_remote і unbind). Для прив'язки both потрібні обидва. Субагент має лише те, що має і його батьківський агент.",
   "agentdef.document_sync.placeholder": "pull",
   "agentdef.document_sync.unsetMeans": "немає — агент не прив'язує й не синхронізує документів",
-  "agentdef.webhooks.label": "Вихідні вебхуки",
-  "agentdef.webhooks.hint":
-    "Вихідні вебхуки, які може викликати інструмент Webhook цього агента, за точною назвою. Субагент може викликати лише ті, що може і його батьківський агент.",
-  "agentdef.webhooks.placeholder": "notify-crm",
-  "agentdef.webhooks.unsetMeans": "немає — інструмент Webhook нічого не викликає",
   "agentdef.workspace.label": "Робочий простір",
   "agentdef.workspace.hint":
     "Дозвіл агента на робочий простір. Субагент має лише те, що має й батьківський агент.",

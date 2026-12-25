@@ -176,6 +176,21 @@ export default function OutboundWebhookEditModal({ level, mode, source, onClose,
             /* i18n-allow: example URL */ placeholder="https://crm.example.com/hooks/{topic}"
           />
         </div>
+        <div className="library-form-row">
+          <label htmlFor={field("urlcred")}>
+            {/* i18n-allow: config key */}url_credential
+            <span className="library-modal-field-hint"> {t("integrations.edit.ow.urlCredentialHint", { ref: "$cred:<name>" })}</span>
+          </label>
+          <input
+            id={field("urlcred")}
+            type="text"
+            value={form.urlCredential}
+            list={creds.length > 0 ? credList : undefined}
+            onChange={(e) => patch({ urlCredential: e.target.value })}
+            disabled={submitting}
+            /* i18n-allow: example credential reference */ placeholder="$cred:teams-workflow"
+          />
+        </div>
         <div className="library-modal-field-row">
           <label className="library-modal-field">
             <span>{t("integrations.edit.ow.method")}</span>

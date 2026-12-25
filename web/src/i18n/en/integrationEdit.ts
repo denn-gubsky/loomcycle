@@ -186,6 +186,7 @@ export const integrationEdit = {
   "integrations.edit.ow.purpose": "what it is for",
   "integrations.edit.ow.purposeHint": "— what an agent reads in the Webhook tool's list to choose it",
   "integrations.edit.ow.urlHint": "— https on the default port, no query; a path segment may be a {placeholder} naming a path parameter",
+  "integrations.edit.ow.urlCredentialHint": "— only when the URL is itself the secret (a Teams workflow, a Slack or Discord webhook): a stored credential, {ref}, holding the whole URL; url is then its public start, and there are no parameters",
   "integrations.edit.ow.method": "method",
   "integrations.edit.ow.auth": "authentication",
   "integrations.edit.ow.authDefault": "(bearer with a credential, else none)",
