@@ -628,7 +628,7 @@ func (s *Server) handleStartConfiguredRun(w http.ResponseWriter, r *http.Request
 			stream.send(providers.Event{Type: "session", Text: sessionID})
 			stream.sendRaw("agent", map[string]any{
 				"agent_id": agentID, "run_id": runID, "session_id": sessionID,
-				"parent_agent_id": nil, "parent_context": in.ParentContext,
+				"user_id": s.userOfRun(r.Context(), runID), "parent_agent_id": nil, "parent_context": in.ParentContext,
 			})
 		},
 		OnEvent: func(ev providers.Event) {

@@ -20,6 +20,8 @@ The most common consumer is Claude Code: you can ask Claude to "spawn a `qa-agen
 
 ### Retrying and bounding a run
 
+**Whose run it is: `user_id` in the answer.** A run belongs to the user of the token that starts it. With an authenticated token, a `user_id` in the request that names someone else is ignored, on every transport. The answer names the user the run really belongs to: `user_id` on the `spawn_run` result, on each `spawn_runs`, `POST /v1/runs:batch` and gRPC `SpawnRunBatch` child, and on the `agent` frame of `POST /v1/runs`. A run that never started has none. To start a run as one of your users, mint a short-lived token for that user (`POST /v1/_users/{subject}/tokens`, see [Token lifetime](configuration/operator-tokens.md#token-lifetime)) and start the run with it: the run then has the user's own stored credentials, memory and budget. Only the legacy `LOOMCYCLE_AUTH_TOKEN` and open mode take the `user_id` from the request.
+
 **Retrying a start safely: `idempotency_key`.** `spawn_run`, each `spawn_runs` child, each `POST /v1/runs:batch` child, `POST /v1/runs` and the gRPC `Run` and `SpawnRunBatch` requests take an optional `idempotency_key` (1 to 200 characters of letters, digits and `: . _ -`). A second request with the same key, from the same tenant and user, starts nothing. It is answered with the run the first request started, with `deduplicated: true`:
 
 - In `detach` mode it returns that run's ids and its current status.

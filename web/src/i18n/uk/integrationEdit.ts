@@ -85,6 +85,7 @@ export const integrationEdit: Translations<typeof en> = {
   "integrations.edit.wh.providersHeader": "(заголовок провайдера)",
   "integrations.edit.wh.userBearerHint": "— {field} запуску: облікові дані тенанта, «{ref}»",
   "integrations.edit.wh.userTierPlaceholder": "фіксує рівень запуску",
+  "integrations.edit.wh.knownUserHint": "— відхиляє доставку, user_id якої не належить активному користувачу тенанта",
   "integrations.edit.wh.dedupHint": "— JSONPath, по одному в рядку, значення яких ідентифікують одну подію",
   "integrations.edit.wh.dedupTtlPlaceholder": "604800 (7 днів)",
   "integrations.edit.wh.filters": "фільтри (JSON)",

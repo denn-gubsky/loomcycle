@@ -1572,6 +1572,9 @@ message SpawnResult {
   // Set when the child's idempotency_key was already held by a run: the ids,
   // status and result are that run's, and this request started nothing.
   bool deduplicated = 9;
+  // The user the run belongs to. The token decides it, not the request's
+  // user_id, so compare the two. Empty for a run that never started.
+  string user_id = 10;
 }
 
 // BatchSpawnResult is the combined outcome; results is index-aligned with

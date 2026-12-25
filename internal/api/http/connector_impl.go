@@ -161,17 +161,34 @@ func (s *Server) runBlockingObserved(ctx context.Context, in runner.RunInput, pa
 	// read here as "completed". The row was written by the same code that
 	// ended the run, before RunOnce returned.
 	if regRunID != "" && s.store != nil {
-		if run, err := s.store.GetRun(context.WithoutCancel(ctx), regRunID); err == nil && store.IsTerminalRunStatus(run.Status) && string(run.Status) != result.Status {
-			result.Status = string(run.Status)
-			if run.StopReason != "" {
-				result.StopReason = run.StopReason
-			}
-			if result.Error == "" {
-				result.Error = run.ErrorMsg
+		if run, err := s.store.GetRun(context.WithoutCancel(ctx), regRunID); err == nil {
+			result.UserID = run.UserID
+			if store.IsTerminalRunStatus(run.Status) && string(run.Status) != result.Status {
+				result.Status = string(run.Status)
+				if run.StopReason != "" {
+					result.StopReason = run.StopReason
+				}
+				if result.Error == "" {
+					result.Error = run.ErrorMsg
+				}
 			}
 		}
 	}
 	return result, nil
+}
+
+// userOfRun is the user a started run belongs to, read from its row: what the
+// run's admission decided, not what the request asked for. "" when it cannot
+// be read.
+func (s *Server) userOfRun(ctx context.Context, runID string) string {
+	if s.store == nil || runID == "" {
+		return ""
+	}
+	run, err := s.store.GetRun(context.WithoutCancel(ctx), runID)
+	if err != nil {
+		return ""
+	}
+	return run.UserID
 }
 
 // SpawnRunBatch implements the RFC Y external fan-out (mode "join"): spawn every
@@ -462,6 +479,7 @@ func (s *Server) joinChildUntil(ctx, waitCtx context.Context, bound time.Duratio
 	if s.store != nil {
 		if run, err := s.store.GetRun(context.WithoutCancel(ctx), runID); err == nil {
 			res.Status = string(run.Status) // queued while it waits for a run slot
+			res.UserID = run.UserID
 		}
 	}
 	return res

@@ -79,6 +79,7 @@ export interface WebhookFormState {
   userTier: string;
   dedupKey: string; // one JSONPath per line
   dedupTTLSeconds: string;
+  requireKnownUser: boolean;
   filtersJSON: string;
   eventShapesJSON: string;
   requestsPerMinute: string;
@@ -861,6 +862,21 @@ function WebhookFields(props: {
         submitting={submitting}
       />
 
+      {(s.delivery === "spawn" || s.delivery === "team") && (
+        <div className="library-form-row library-form-row-checkbox">
+          <label>
+            <input
+              type="checkbox"
+              checked={s.requireKnownUser}
+              onChange={(e) => patch({ requireKnownUser: e.target.checked })}
+              disabled={submitting}
+            />{" "}
+            {/* i18n-allow: config key */}require_known_user
+            <span className="library-modal-field-hint"> {t("integrations.edit.wh.knownUserHint")}</span>
+          </label>
+        </div>
+      )}
+
       {s.delivery === "spawn" && (
         <div className="library-form-row library-form-row-checkbox">
           <label>
@@ -937,6 +953,7 @@ export function initWebhook(def: unknown): WebhookFormState {
     userTier: pickString(def, "user_tier"),
     dedupKey: pickStringArray(def, "dedup_key").join("\n"),
     dedupTTLSeconds: pickNumStr(def, "dedup_ttl_seconds"),
+    requireKnownUser: (def as { require_known_user?: unknown } | null | undefined)?.require_known_user === true,
     filtersJSON: Array.isArray(filters) && filters.length > 0 ? jsonText(filters) : "",
     eventShapesJSON: shapes && typeof shapes === "object" && Object.keys(shapes).length > 0 ? jsonText(shapes) : "",
     requestsPerMinute: pickNumStr(rl, "requests_per_minute"),
@@ -1088,6 +1105,8 @@ export function buildWebhookOverlay(s: WebhookFormState, description: string): R
   if (dedup.length > 0) ov.dedup_key = dedup;
   const ttl = posInt(s.dedupTTLSeconds);
   if (ttl !== null) ov.dedup_ttl_seconds = ttl;
+  // Sent also when off: left out, a fork keeps the parent's.
+  ov.require_known_user = (s.delivery === "spawn" || s.delivery === "team") && s.requireKnownUser;
   const filters = parseJSONField(s.filtersJSON).value;
   if (filters !== undefined) ov.filters = filters;
   const shapes = parseJSONField(s.eventShapesJSON).value;
