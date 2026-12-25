@@ -319,7 +319,8 @@ agent and tenant scope only, so the tenant's credential of the same name is sent
 | a token of that user, one an operator minted for them included | yes |
 | a schedule whose current version that user or an admin wrote, or one in the operator's yaml | yes |
 | a schedule a tenant operator wrote with another user's `user_id` | no |
-| a webhook | never: its `user_id` can come from the delivery, which the sender writes |
+| a webhook | not by default: its `user_id` can come from the delivery, which the sender writes |
+| a webhook an admin set `act_as_user` on | yes, for the active user the delivery names. Whoever holds its signing secret can start the agent as any such user, or only as those in `act_as_users` when that list is set |
 | a tenant operator or admin who continues another user's session | no |
 
 A tenant operator who needs a run with a user's own credentials mints a short-lived
