@@ -310,7 +310,7 @@ mcp_servers:
 ```
 
 - **A value the run does not have is sent empty.** The header is not dropped and the call is not refused, so the server must treat an empty user as "unknown".
-- **The user is empty unless the run may act as them.** It is sent under the same rule that lets a run use its user's own stored credentials. A run a webhook started never sends it, because the delivery's sender may have chosen the name.
+- **The user is empty unless the run may act as them.** It is sent under the same rule that lets a run use its user's own stored credentials. A run a webhook started does not send it, because the delivery's sender may have chosen the name, unless an admin gave the webhook `act_as_user`: that run acts as the user and sends the name.
 - **Listing the server's tools sends no user, agent, run or session.** The list is shown to the whole tenant.
 - **A server whose headers name `${run.user_id}` gets an MCP session per caller**, as one whose headers name a credential does.
 - **Unusual characters are percent-encoded:** every byte outside printable ASCII, and `%` itself.
