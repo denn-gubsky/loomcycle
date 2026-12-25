@@ -2,14 +2,14 @@
 //
 // RFC L/N tenant isolation on the HTTP transport lives entirely in the http
 // package's handlers (tenantStore / principalTenantScope /
-// requirePrincipalOwnsPathUser). The gRPC interceptors authenticate + stamp the
+// userChannelScopeID). The gRPC interceptors authenticate + stamp the
 // principal and enforce SCOPE, but historically performed no tenant/subject ROW
 // filtering — so a scoped principal could read/stream/act across tenants over
 // gRPC that HTTP folds away. These helpers are the gRPC twins of the HTTP
 // choke-points; every tenant-bearing gRPC read must run through them so the two
 // transports enforce the identical boundary. Keep in lockstep with
-// internal/api/http/tenant_store.go (tenantScopeFromCtx) and auth_principal.go
-// (requirePrincipalOwnsPathUser).
+// internal/api/http/tenant_store.go (tenantScopeFromCtx) and channels_admin.go
+// (userChannelScopeID).
 package grpc
 
 import (
@@ -46,8 +46,9 @@ func grpcPrincipalSubject(ctx context.Context) string {
 // principalMayUseChannelScope enforces the same channel-scope authz the HTTP
 // channel routes apply: the operator "global" scope is admin-only (HTTP serves
 // it solely under the substrate:admin /v1/_channels/* routes) and a "user"
-// scope is confined to the caller's own subject (HTTP userChannelScopeID →
-// requirePrincipalOwnsPathUser). Admin / legacy / open (no principal) bypass,
+// scope is confined, for a member, to its own subject (auth.UserChannelAllowed,
+// as HTTP userChannelScopeID): a tenant operator reaches any user's in its own
+// tenant. Admin / legacy / open (no principal) bypass,
 // matching the HTTP exemption set. Returns a gRPC status error to surface as-is,
 // or nil when the (scope, scopeID) pair is allowed.
 func principalMayUseChannelScope(ctx context.Context, scope, scopeID string) error {
@@ -57,10 +58,10 @@ func principalMayUseChannelScope(ctx context.Context, scope, scopeID string) err
 	}
 	switch scope {
 	case "user":
-		// A non-admin may touch only its OWN user-scoped channel. Opaque
+		// A member may touch only its OWN user-scoped channel. Opaque
 		// NotFound (not PermissionDenied) mirrors the HTTP 404 "unknown_channel"
 		// so the gate isn't a cross-subject existence oracle.
-		if scopeID != p.Subject {
+		if !auth.UserChannelAllowed(p, ok, scopeID) {
 			return status.Error(codes.NotFound, "no such channel")
 		}
 		return nil

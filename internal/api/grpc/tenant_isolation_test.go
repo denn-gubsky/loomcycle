@@ -150,8 +150,8 @@ func TestGrpcListUserAgents_EmptyTenantPrincipalSeesOnlyEmptyTenant(t *testing.T
 }
 
 // TestGrpcChannelScope_ConfinedToSubjectAndAdmin locks the channel-scope gate:
-// a non-admin may touch only its own user scope; another subject folds to
-// NotFound and the operator global scope is admin-only.
+// a member may touch only its own user scope, another subject folding to
+// NotFound; a tenant operator any user's; the global scope is admin-only.
 func TestGrpcChannelScope_ConfinedToSubjectAndAdmin(t *testing.T) {
 	tenantAlice := scopedCtx("acme", "alice", auth.ScopeChannelRead, auth.ScopeChannelPublish)
 
@@ -169,6 +169,18 @@ func TestGrpcChannelScope_ConfinedToSubjectAndAdmin(t *testing.T) {
 	}
 	if err := principalMayUseChannelScope(tenantAlice, "", ""); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("default(global) scope for tenant token code=%s, want PermissionDenied", status.Code(err))
+	}
+	// A tenant operator — any user's scope of its tenant, not the global one.
+	operator := scopedCtx("acme", "ops", auth.ScopeTenant)
+	if err := principalMayUseChannelScope(operator, "user", "bob"); err != nil {
+		t.Errorf("tenant operator denied a user's scope: %v", err)
+	}
+	if err := principalMayUseChannelScope(operator, "global", ""); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("global scope for a tenant operator code=%s, want PermissionDenied", status.Code(err))
+	}
+	// An isolated member stays on its own, whatever its tenant.
+	if err := principalMayUseChannelScope(scopedCtx("acme", "alice", auth.ScopeUser), "user", "bob"); status.Code(err) != codes.NotFound {
+		t.Errorf("isolated member on another's user scope code=%s, want NotFound", status.Code(err))
 	}
 	// Admin bypasses all of it.
 	admin := scopedCtx("acme", "ops", auth.ScopeAdmin)

@@ -303,6 +303,16 @@ func OwnRowsOnly(p Principal, ok bool) bool {
 	return ok && !p.Legacy && !HasScope(p.Scopes, ScopeAdmin) && !HasScope(p.Scopes, ScopeTenant)
 }
 
+// UserChannelAllowed reports whether p may use the messages userID holds on a
+// user-scoped channel. They are that user's own, so a member (OwnRowsOnly)
+// reaches only its own subject's; a tenant operator reaches every user's, an
+// admin, the legacy operator and open mode (ok false) too. It decides the
+// user, never the tenant: the caller keys the store by the principal's tenant,
+// so the same user id in another tenant is another keyspace.
+func UserChannelAllowed(p Principal, ok bool, userID string) bool {
+	return !OwnRowsOnly(p, ok) || userID == p.Subject
+}
+
 // OwnedRowVisible is the read rule for a row that belongs to one user in one
 // tenant — a run's content (its prompt, result, spec or draft) as well as a
 // session. No principal (open mode), the legacy operator and substrate:admin

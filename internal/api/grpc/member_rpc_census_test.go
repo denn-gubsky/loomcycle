@@ -38,7 +38,7 @@ var memberRPCs = map[string]string{
 	"ListWalkRuns":         "OwnedRowVisible on the walk and each run",
 	"ListChildRuns":        "OwnedRowVisible on the parent and each run",
 	"StreamUserRunStates":  "OwnRowsOnly: another user's id is NotFound",
-	"PublishChannel":       "principalMayUseChannelScope: a user scope is the caller's own subject",
+	"PublishChannel":       "principalMayUseChannelScope: a member's user scope is its own subject",
 	"SubscribeChannel":     "principalMayUseChannelScope",
 	"PeekChannel":          "principalMayUseChannelScope",
 	"AckChannel":           "principalMayUseChannelScope",

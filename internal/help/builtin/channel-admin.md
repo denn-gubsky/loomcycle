@@ -72,6 +72,12 @@ GET  /v1/users/{user_id}/channels/{name}/peek
 POST /v1/users/{user_id}/channels/{name}/ack
 ```
 
+A user reaches only its own messages here; another user's answer `404`. A
+tenant operator (`substrate:tenant`) may name any user of its own tenant, and
+an admin any user, on HTTP, gRPC and MCP. `subscribe` and `ack` move the
+user's own cursor, which that user's agents read from: to look without taking
+messages away from them, use `peek`.
+
 `{name}` is a single URL segment. Channel names containing slashes
 (e.g. `findings/alpha`) URL-encode the slash (`findings%2Falpha`).
 
