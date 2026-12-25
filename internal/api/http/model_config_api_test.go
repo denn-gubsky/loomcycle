@@ -416,6 +416,9 @@ func TestModelConfigAPI_AnUnreadableLayerCanBeSeenAndRemoved(t *testing.T) {
 	if err != nil || res.Revision != 1 || res.Effective != nil || len(res.Problems) != 1 || !strings.Contains(string(res.Layer), "from_the_future") {
 		t.Fatalf("get: %+v, %v", res, err)
 	}
+	if res, err = srv.ModelConfig(modelCaller("acme", auth.ScopeTenant), connector.ModelConfigRequest{Op: "get"}); err != nil || !res.CanEdit {
+		t.Errorf("get by the tenant's operator, who may remove it: can_edit = %v, %v", res.CanEdit, err)
+	}
 	if res, err = srv.ModelConfig(admin, connector.ModelConfigRequest{Op: "delete", Tenant: "acme"}); err != nil || res.Effective == nil {
 		t.Errorf("delete: %+v, %v", res, err)
 	}

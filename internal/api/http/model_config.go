@@ -215,6 +215,7 @@ func (s *Server) modelConfigView(ctx context.Context, call modelConfigCall) (con
 	models, err := call.m.Effective(ctx, call.tenant)
 	if errors.Is(err, modelconfig.ErrUnavailable) {
 		// Still answered: the caller must see what is stored to remove it.
+		res.CanEdit = s.modelConfigCanEdit(ctx, call)
 		res.Problems = []connector.ModelConfigIssue{{Message: err.Error()}}
 		return res, nil
 	}
