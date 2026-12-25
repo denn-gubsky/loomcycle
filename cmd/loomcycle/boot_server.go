@@ -433,6 +433,7 @@ func (b *boot) wireServerCatalog() {
 		// RFC GO §5.10: the pool feeds the same gauges, and its own.
 		srv.SetExtractionStats(b.conversion.ExtractionStats)
 		srv.SetConversionStats(b.conversion.Stats)
+		b.conversion.SetGuard(srv.AuthGuard(), srv.GRPCClientIP)
 	}
 	if b.workspace != nil {
 		// RFC GW: workers are refused (Unavailable, retried) until the store

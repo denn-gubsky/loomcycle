@@ -50,6 +50,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -279,12 +280,7 @@ func (s *Server) recordPasskeyFailure(ctx context.Context, r *http.Request) {
 	if err != nil {
 		return
 	}
-	s.recordSourceFailure(ctx, key, func(n int) time.Duration {
-		if n >= passkeyFailLimit {
-			return passkeyFailWindow
-		}
-		return 0
-	})
+	s.recordSourceFailure(ctx, key, authguard.After(passkeyFailLimit, passkeyFailWindow))
 }
 
 // passkeyErrDetail is go-webauthn's error with its developer detail, for a

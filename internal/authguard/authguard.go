@@ -12,6 +12,11 @@
 // pace nothing. A bearer of a minted token's form is always checked (RFC JB
 // §4.1, Q3): it cannot be guessed, so refusing a valid one only locks out the
 // people who share the address.
+//
+// The sign-in gates (password, passkey, device, invitation, OAuth, external)
+// have limits of their own, by login, link or person as well as by address.
+// They keep them, and count through this package (counts.go), so every failed
+// sign-in is written in one place.
 package authguard
 
 import (
@@ -36,6 +41,11 @@ const (
 	// maxHeld bounds how many refusals wait at once. Past it a refusal is
 	// answered at once, so the wait cannot be used to exhaust the server.
 	maxHeld = 1024
+	// maxChecking bounds how many hand-set bearers of one address are looked
+	// up at once. A pause is set by a recorded failure, so guesses that
+	// arrive together would all be looked up before the first one counts;
+	// with this at most FailureLimit-1+maxChecking are, on one replica.
+	maxChecking = FailureLimit
 	// recordTimeout bounds the write of one failure.
 	recordTimeout = 5 * time.Second
 )
@@ -51,6 +61,9 @@ const (
 	SurfaceUIToken Surface = "ui_token"
 	// SurfaceWorker is the workspace worker endpoint.
 	SurfaceWorker Surface = "worker"
+	// SurfaceConversion is the conversion workers' service on the same
+	// endpoint.
+	SurfaceConversion Surface = "conversion"
 )
 
 // The counts a wrong bearer can go to. The API's surfaces share one. The worker
@@ -59,6 +72,9 @@ const (
 const (
 	apiCount    = "bearersrc:"
 	workerCount = "workersrc:"
+	// The conversion workers share one secret, unrelated to the workspace
+	// workers' tokens.
+	conversionCount = "convsrc:"
 )
 
 // Attempt is one try to sign in.
@@ -73,6 +89,16 @@ type Attempt struct {
 
 	// began is when Before was asked.
 	began time.Time
+	// release gives back the attempt's place among the checks in progress
+	// for its address; nil when it took none.
+	release func()
+}
+
+// unguessable reports whether the credential has a minted token's form, which
+// is never paused. The conversion service has no minted tokens, so there the
+// form says nothing.
+func (a *Attempt) unguessable() bool {
+	return a.Surface != SurfaceConversion && auth.LooksMinted(a.Credential)
 }
 
 // Decision is what to do with an attempt.
@@ -89,6 +115,7 @@ const (
 // Store is the shared failure count (store.PasswordGateStore), so replicas
 // agree on it.
 type Store interface {
+	AuthThrottleGet(ctx context.Context, key string, now time.Time) (failures int, blockedUntil time.Time, err error)
 	AuthThrottleRecordFailure(ctx context.Context, key string, now time.Time, window time.Duration, blockFor func(failures int) time.Duration) (int, time.Time, error)
 }
 
@@ -105,38 +132,95 @@ type Guard struct {
 	// Before reads only this, so a valid bearer costs no store read. A replica
 	// learns of a pause on the first failure it records past the limit.
 	paused map[string]time.Time
+	// checking holds, by throttle key, the places of the checks in progress.
+	checking map[string]*places
+}
+
+// places admits maxChecking checks at once; users counts who holds or waits
+// for one, so an idle key is dropped.
+type places struct {
+	slots chan struct{}
+	users int
 }
 
 // New builds a guard. key makes the store key of an address in one count; it
 // should not reveal the address.
 func New(store Store, key func(count, source string) string) *Guard {
-	return &Guard{store: store, key: key, held: make(chan struct{}, maxHeld), paused: map[string]time.Time{}}
+	return &Guard{store: store, key: key, held: make(chan struct{}, maxHeld), paused: map[string]time.Time{}, checking: map[string]*places{}}
 }
 
-// Before decides whether a's credential is checked.
+// Before decides whether a's credential is checked. A hand-set one may wait for
+// others from its address to be looked up first; After gives its place back,
+// and so does the end of ctx, for a caller that never got to After.
 func (g *Guard) Before(ctx context.Context, a *Attempt) Decision {
 	if g == nil {
 		return Check
 	}
 	a.began = time.Now()
-	if a.Source == "" || auth.LooksMinted(a.Credential) {
+	if a.Source == "" || a.unguessable() {
 		return Check
 	}
-	if g.isPaused(g.keyOf(*a), a.began) {
-		g.hold(ctx, a.began)
-		return Refuse
+	key := g.keyOf(a)
+	if !g.isPaused(key, a.began) {
+		release, ok := g.takePlace(ctx, key)
+		// Asked again: the checks waited for may have paused the address.
+		if ok && !g.isPaused(key, time.Now()) {
+			stop := context.AfterFunc(ctx, release)
+			a.release = func() { stop(); release() }
+			return Check
+		}
+		release()
 	}
-	return Check
+	g.hold(ctx, a.began)
+	return Refuse
+}
+
+// takePlace waits for a place among key's checks in progress; false when ctx
+// ends first. release is safe to call in either case, and more than once.
+func (g *Guard) takePlace(ctx context.Context, key string) (release func(), ok bool) {
+	g.mu.Lock()
+	p := g.checking[key]
+	if p == nil {
+		p = &places{slots: make(chan struct{}, maxChecking)}
+		g.checking[key] = p
+	}
+	p.users++
+	g.mu.Unlock()
+	select {
+	case p.slots <- struct{}{}:
+		ok = true
+	case <-ctx.Done():
+	}
+	return sync.OnceFunc(func() {
+		if ok {
+			<-p.slots
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if p.users--; p.users == 0 {
+			delete(g.checking, key)
+		}
+	}), ok
 }
 
 // After reports the result of a checked attempt. A failure is recorded under
 // ctx's values but not its cancellation: a client that hangs up has still had
 // its guess checked.
 func (g *Guard) After(ctx context.Context, a *Attempt, accepted bool) {
-	if g == nil || accepted {
+	if g == nil {
 		return
 	}
-	g.record(ctx, *a)
+	if !accepted {
+		g.record(ctx, a)
+	}
+	// After the failure is recorded, so the next check sees it, and before
+	// the wait, which is no part of the check.
+	if a.release != nil {
+		a.release()
+	}
+	if accepted {
+		return
+	}
 	g.hold(ctx, a.began)
 }
 
@@ -160,11 +244,11 @@ func (g *Guard) hold(ctx context.Context, began time.Time) {
 	}
 }
 
-func (g *Guard) record(ctx context.Context, a Attempt) {
+func (g *Guard) record(ctx context.Context, a *Attempt) {
 	if g.store == nil || a.Source == "" {
 		return
 	}
-	minted := auth.LooksMinted(a.Credential)
+	minted := a.unguessable()
 	// A healthy worker opens streams all the time, and one holding a retired
 	// token retries it: neither says anything about the address.
 	if minted && a.Surface == SurfaceWorker {
@@ -194,9 +278,12 @@ func (g *Guard) record(ctx context.Context, a Attempt) {
 	}
 }
 
-func (g *Guard) keyOf(a Attempt) string {
-	if a.Surface == SurfaceWorker {
+func (g *Guard) keyOf(a *Attempt) string {
+	switch a.Surface {
+	case SurfaceWorker:
 		return g.key(workerCount, a.Source)
+	case SurfaceConversion:
+		return g.key(conversionCount, a.Source)
 	}
 	return g.key(apiCount, a.Source)
 }

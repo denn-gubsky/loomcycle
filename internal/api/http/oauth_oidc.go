@@ -14,6 +14,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/cryptoops"
@@ -640,20 +641,13 @@ func (s *Server) handleOIDCUserinfo(w http.ResponseWriter, r *http.Request) {
 		slowDown()
 		return
 	}
-	if _, until, err := s.store.AuthThrottleGet(ctx, failKey, now); err != nil || until.After(now) {
+	if s.AuthGuard().Held(ctx, failKey) {
 		slowDown()
 		return
 	}
 	c, ok := s.oidcVerifyAccess(ctx, tok, now)
 	if !ok {
-		if _, _, err := s.store.AuthThrottleRecordFailure(ctx, failKey, now, oauthThrottleWindow, func(n int) time.Duration {
-			if n >= oidcUserinfoFailLimit {
-				return oauthThrottleWindow
-			}
-			return 0
-		}); err != nil {
-			slog.WarnContext(ctx, "oidc: recording a failed userinfo token failed", "err", err)
-		}
+		_, _ = s.AuthGuard().Count(ctx, failKey, oauthThrottleWindow, authguard.After(oidcUserinfoFailLimit, oauthThrottleWindow))
 		invalid()
 		return
 	}

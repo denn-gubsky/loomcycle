@@ -234,7 +234,7 @@ func (s *Server) reserveCheck(ctx context.Context, key string, blockFor func(int
 		}
 	}()
 	for {
-		failures, until, err := s.store.AuthThrottleGet(ctx, key, time.Now())
+		failures, until, err := s.AuthGuard().Standing(ctx, key)
 		if err != nil {
 			// Fail closed: a throttle that cannot be read admits no check.
 			slog.Warn("authgate: throttle read failed (refusing)", "err", err)

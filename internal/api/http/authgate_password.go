@@ -190,13 +190,7 @@ const invalidLoginKey = "\x00invalid-login"
 
 // sourceBlocked reports whether the source is held back now.
 func (s *Server) sourceBlocked(ctx context.Context, key string) bool {
-	_, until, err := s.store.AuthThrottleGet(ctx, key, time.Now())
-	if err != nil {
-		// Fail closed: a throttle that cannot be read admits no guess.
-		slog.Warn("authgate: throttle read failed (refusing)", "err", err)
-		return true
-	}
-	return until.After(time.Now())
+	return s.AuthGuard().Held(ctx, key)
 }
 
 // failureRecordTimeout bounds one failure record, which no longer ends with
@@ -215,11 +209,7 @@ func recordingContext(ctx context.Context) (context.Context, context.CancelFunc)
 }
 
 func (s *Server) recordSourceFailure(ctx context.Context, key string, block func(int) time.Duration) {
-	ctx, cancel := recordingContext(ctx)
-	defer cancel()
-	if _, _, err := s.store.AuthThrottleRecordFailure(ctx, key, time.Now(), password.SourceWindow, block); err != nil {
-		slog.Warn("authgate: recording a failure failed", "err", err)
-	}
+	_, _ = s.AuthGuard().Count(ctx, key, password.SourceWindow, block)
 }
 
 // secondFactor is what a login or a step-up sent beside the password: a TOTP

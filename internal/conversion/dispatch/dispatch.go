@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/conversion/wire"
 	"github.com/denn-gubsky/loomcycle/internal/conversion/workerpb"
 	"github.com/denn-gubsky/loomcycle/internal/convert"
@@ -167,6 +168,19 @@ type Dispatcher struct {
 	refusedUntil map[string]time.Time
 	// now is the clock; a test seam.
 	now func() time.Time
+
+	guard atomic.Pointer[tokenGuard]
+}
+
+// tokenGuard is the limit on wrong tokens and how a call's address is read.
+type tokenGuard struct {
+	guard    *authguard.Guard
+	clientIP workerlink.ClientIP
+}
+
+// SetGuard limits wrong tokens on the network endpoint by client address.
+func (d *Dispatcher) SetGuard(g *authguard.Guard, clientIP workerlink.ClientIP) {
+	d.guard.Store(&tokenGuard{guard: g, clientIP: clientIP})
 }
 
 // streamBounds is what the worker stream bounds count, under the
@@ -186,7 +200,9 @@ type streamBounds struct {
 }
 
 type worker struct {
-	id     string
+	id string
+	// source is the client address it attached from, "" on the private socket.
+	source string
 	slots  int
 	labels map[string]bool
 	open   map[*slot]struct{}
@@ -339,6 +355,49 @@ func (d *Dispatcher) Stop() {
 // AddRespawn counts a worker the supervisor started again, for /metrics.
 func (d *Dispatcher) AddRespawn() { d.respawns.Add(1) }
 
+// admit checks a stream's token through the guard and returns its client
+// address, "" when there is none. The runtime's private socket has one caller,
+// its own children: nothing there is counted.
+//
+// A paused address is told to retry, whether or not its token is right. A
+// wrong token is told so, and the worker that sent it stops: it would send
+// the same one for ever.
+func (d *Dispatcher) admit(ctx context.Context, slot bool) (source string, err error) {
+	g := d.guard.Load()
+	if g == nil || isLocal(ctx) {
+		return "", d.authorize(ctx)
+	}
+	try := authguard.Attempt{Surface: authguard.SurfaceConversion, Source: workerlink.Source(ctx, g.clientIP)}
+	// A slot of a worker that is attached already is checked even while its
+	// address is paused, or a neighbour's stale token would leave a healthy
+	// worker attached and unable to work.
+	paused := false
+	if !slot || !d.attachedFrom(try.Source) {
+		paused = g.guard.Before(ctx, &try) == authguard.Refuse
+	}
+	if paused {
+		return "", status.Error(codes.Unavailable, "workers from this address are not admitted right now; try again later")
+	}
+	err = d.authorize(ctx)
+	g.guard.After(ctx, &try, err == nil)
+	return try.Source, err
+}
+
+// attachedFrom reports whether a worker from source is attached.
+func (d *Dispatcher) attachedFrom(source string) bool {
+	if source == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, w := range d.workers {
+		if w.source == source {
+			return true
+		}
+	}
+	return false
+}
+
 // authorize checks the worker's bearer in constant time.
 func (d *Dispatcher) authorize(ctx context.Context) error {
 	if d.opt.Token == "" {
@@ -410,7 +469,8 @@ func firstFrame[T any](ctx context.Context, d *Dispatcher, stream string, recv f
 // heartbeating. When it ends, the worker's idle slots are dropped, and a job
 // running on one of them fails as the worker's death.
 func (d *Dispatcher) Attach(stream workerpb.WorkerService_AttachServer) error {
-	if err := d.authorize(stream.Context()); err != nil {
+	source, err := d.admit(stream.Context(), false)
+	if err != nil {
 		return err
 	}
 	first, err := firstFrame(stream.Context(), d, "attach", stream.Recv)
@@ -446,7 +506,7 @@ func (d *Dispatcher) Attach(stream workerpb.WorkerService_AttachServer) error {
 	if b := hello.GetBuildVersion(); b != d.opt.BuildVersion {
 		d.log.Warn("conversion worker runs another build", "worker_id", id, "worker_build", b, "build", d.opt.BuildVersion)
 	}
-	w := &worker{id: id, slots: min(max(int(hello.GetSlots()), 1), maxWorkerSlots), labels: map[string]bool{}, open: map[*slot]struct{}{}}
+	w := &worker{id: id, source: source, slots: min(max(int(hello.GetSlots()), 1), maxWorkerSlots), labels: map[string]bool{}, open: map[*slot]struct{}{}}
 	for _, l := range hello.GetLabels() {
 		w.labels[l] = true
 	}
@@ -548,7 +608,7 @@ func (d *Dispatcher) canRunLocked(need ...string) bool {
 // Work holds one idle slot of an attached worker until a job is handed to it,
 // runs that job on the stream, and ends.
 func (d *Dispatcher) Work(stream workerpb.WorkerService_WorkServer) error {
-	if err := d.authorize(stream.Context()); err != nil {
+	if _, err := d.admit(stream.Context(), true); err != nil {
 		return err
 	}
 	first, err := firstFrame(stream.Context(), d, "work", stream.Recv)
