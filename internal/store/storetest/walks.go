@@ -9,6 +9,25 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
+// RunWalks is the contract of the listings of team walks, run by both backends.
+func RunWalks(t *testing.T, factory Factory) {
+	t.Helper()
+	for _, tc := range []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"ListWalksPagesNewestFirst", testListWalksPagesNewestFirst},
+		{"ListWalksFilters", testListWalksFilters},
+		{"ListWalksShowsARestoredWalk", testListWalksShowsARestoredWalk},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, cleanup := factory(t)
+			defer cleanup()
+			tc.fn(t, s)
+		})
+	}
+}
+
 // walkMaker creates team walks' own runs, and other runs, in one tenant.
 func walkMaker(t *testing.T, s store.Store) func(tenant, user, agent string, labels map[string]string) store.Run {
 	return func(tenant, user, agent string, labels map[string]string) store.Run {
