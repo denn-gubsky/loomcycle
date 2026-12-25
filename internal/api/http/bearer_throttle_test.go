@@ -130,6 +130,7 @@ func TestAuthMiddleware_ASessionCookieIsNotThrottled(t *testing.T) {
 // refuse the people who share the address (RFC JB Q3).
 func TestAuthMiddleware_AMintedTokenIsCheckedFromAPausedAddress(t *testing.T) {
 	s, st := tokenAuthServer(t, throttleTestLegacy)
+	s.tokenCache = newTokenCache(time.Minute)
 	minted, _, err := auth.MintToken()
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +147,11 @@ func TestAuthMiddleware_AMintedTokenIsCheckedFromAPausedAddress(t *testing.T) {
 	}
 	if code, _ := through(s, bearerReq(src, unknown)); code != http.StatusUnauthorized {
 		t.Errorf("an unknown minted token: status %d, want 401", code)
+	}
+	if h, err := s.hasher(); err != nil {
+		t.Fatal(err)
+	} else if _, _, cached := s.tokenCache.get(h.Hash(unknown)); cached {
+		t.Error("an unknown minted token took a place in the token cache")
 	}
 	if code, _ := through(s, bearerReq(src, throttleTestLegacy)); code != http.StatusTooManyRequests {
 		t.Errorf("the hand-set secret: status %d, want 429", code)

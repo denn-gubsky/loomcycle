@@ -54,18 +54,11 @@ func (p *principalInterceptor) Before(ctx context.Context, callCtx *a2asrv.CallC
 		callCtx.User = &a2asrv.User{Authenticated: false}
 		return ctx, nil, a2asdk.ErrUnauthenticated
 	}
-	// A credential bound to a tenant reaches only that tenant. In a routing
-	// mode the request's host or path names the tenant the run is made in,
-	// and the caller chose it: another tenant's is refused, as an unknown
-	// credential is (no oracle that the token is valid elsewhere). With no
-	// routing the token's tenant is the run's, never one the body names.
+	// In a routing mode the authenticator has checked that the routed tenant is
+	// the credential's (peerAdmitted). With no routing the token's tenant is
+	// the run's, never one the body names.
 	if peer.TenantBound {
-		if routed, authoritative := bridge.RoutedTenantFrom(ctx); authoritative {
-			if routed != peer.Tenant {
-				callCtx.User = &a2asrv.User{Authenticated: false}
-				return ctx, nil, a2asdk.ErrUnauthenticated
-			}
-		} else {
+		if _, authoritative := bridge.RoutedTenantFrom(ctx); !authoritative {
 			ctx = bridge.WithRoutedTenant(ctx, peer.Tenant)
 		}
 	}

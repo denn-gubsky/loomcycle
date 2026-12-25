@@ -644,7 +644,10 @@ func (s *Server) resolvePrincipal(ctx context.Context, bearer string) (auth.Prin
 	// is NOT cacheable: caching it would lock a VALID token out for the whole
 	// TTL after the DB recovered — a blip amplified into a ≤30s sticky
 	// lockout. On an outage we fail closed for THIS request only and re-probe.
-	if cacheable {
+	// An unknown bearer of a minted token's form is not cached either: the
+	// guard checks those from a paused address too, so a flood of random ones
+	// would fill the cache and push the live tokens out of it.
+	if cacheable && (found || !auth.LooksMinted(bearer)) {
 		s.tokenCache.put(hash, p, found, validUntil)
 	}
 	if !found {

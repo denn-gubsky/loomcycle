@@ -4,8 +4,10 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2apb/v1"
 	"google.golang.org/grpc"
@@ -14,13 +16,19 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	bridge "github.com/denn-gubsky/loomcycle/internal/a2a"
 	lcgrpc "github.com/denn-gubsky/loomcycle/internal/api/grpc"
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authguard"
+	"github.com/denn-gubsky/loomcycle/internal/authguard/authguardtest"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 const wrongBearersToBlock = authguard.FailureLimit
+
+// answerTime is the clock second an A2A error carries.
+var answerTime = regexp.MustCompile(`"timestamp":"[^"]*"`)
 
 func paused(srv *lchttp.Server, ip string) bool {
 	return srv.AuthGuard().Before(context.Background(), &authguard.Attempt{Surface: authguard.SurfaceHTTP, Source: ip, Credential: "x"}) == authguard.Refuse
@@ -56,7 +64,7 @@ func TestA2A_WrongBearersBlockTheAddressEverywhere(t *testing.T) {
 	if !paused(srv, "127.0.0.1") {
 		t.Error("the API's other surfaces do not see the block")
 	}
-	if out := sendA2A(t, ts, "member"); out != wrong || prov.calls.Load() != 0 {
+	if out := sendA2A(t, ts, "member"); answerTime.ReplaceAllString(out, "") != answerTime.ReplaceAllString(wrong, "") || prov.calls.Load() != 0 {
 		t.Errorf("a right bearer from the blocked address: %d model call(s), answer %s, want a wrong bearer's %s", prov.calls.Load(), out, wrong)
 	}
 }
@@ -151,5 +159,40 @@ func TestA2A_AMintedTokenWorksFromAPausedAddress(t *testing.T) {
 	}
 	if out := sendA2A(t, ts, minted); strings.Contains(out, `"error"`) || prov.calls.Load() != 1 {
 		t.Errorf("a minted token from a paused address: %s", out)
+	}
+}
+
+// A real secret this plane refuses gets a wrong one's answer, so it must take
+// as long and count as one too, or a guesser learns that it is real. A real
+// minted token was no guess: its refusal counts against nobody.
+func TestFrontier_ARefusedRealSecretLooksLikeAWrongOne(t *testing.T) {
+	minted, _, err := auth.MintToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := []string{auth.ScopeRunsCreate}
+	principals := map[string]auth.Principal{
+		"no-run-scope": {TenantID: "acme", Scopes: []string{auth.ScopeMetricsRead}},
+		"other-tenant": {TenantID: "globex", Scopes: runs},
+		"no-trace":     {TenantID: "acme", Scopes: runs, Restrictions: auth.Restrictions{Retention: "none"}},
+		minted:         {TenantID: "globex", Scopes: runs},
+	}
+	resolve := func(_ context.Context, b string) (auth.Principal, bool) { p, ok := principals[b]; return p, ok }
+	for secret, counted := range map[string]int{"wrong-guess": 1, "no-run-scope": 1, "other-tenant": 1, "no-trace": 1, minted: 0} {
+		guard, failures := authguardtest.New()
+		authn := FrontierAuthenticator(func(context.Context) bool { return true }, resolve, false, guard)
+		ctx := bridge.WithRoutedTenant(authz.WithSourceIP(context.Background(), net.ParseIP("203.0.113.7")), "acme")
+		began := time.Now()
+		_, ok := authn(ctx, http.Header{"Authorization": {"Bearer " + secret}})
+		took := time.Since(began)
+		if ok {
+			t.Errorf("%s was admitted", secret[:8])
+		}
+		if n := failures.Failures("203.0.113.7"); n != counted {
+			t.Errorf("%s: %d failure(s) counted, want %d", secret[:8], n, counted)
+		}
+		if counted == 1 && took < authguard.MinRefusal {
+			t.Errorf("%s: refused after %v, want at least %v", secret[:8], took, authguard.MinRefusal)
+		}
 	}
 }
