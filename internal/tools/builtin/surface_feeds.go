@@ -132,6 +132,9 @@ func feedToolSource(ctx context.Context, tool string) fluid.FeedSource {
 	if eff := tools.PolicyOf(ctx).ACL; eff != nil {
 		s := eff.Subject
 		src.ACL = &fluid.FeedACLSubject{TenantID: s.TenantID, ID: s.ID, Groups: slices.Clone(s.Groups), TokenDefID: s.TokenDefID, Class: s.Class}
+		for _, h := range eff.HeldTo() {
+			src.ACL.HeldTo = append(src.ACL.HeldTo, fluid.FeedACLSubject{TenantID: h.TenantID, ID: h.Subject, TokenDefID: h.TokenDefID, Class: h.Class})
+		}
 	}
 	return src
 }

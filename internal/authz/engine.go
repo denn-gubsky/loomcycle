@@ -231,7 +231,7 @@ func (e *Effective) HeldTo() []SubjectRef {
 	var out []SubjectRef
 	for c := e.ceiling; c != nil; c = c.ceiling {
 		ref := RefOf(c.Subject)
-		if ref == nil || (own != nil && *ref == *own) || slices.Contains(out, *ref) {
+		if ref == nil || (own != nil && ref.Same(*own)) || slices.ContainsFunc(out, ref.Same) {
 			continue
 		}
 		out = append(out, *ref)

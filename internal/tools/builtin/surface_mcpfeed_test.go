@@ -183,7 +183,24 @@ func TestSurface_MCPFeedHeldToTheCallersRules(t *testing.T) {
 	f.surfaceOK(t, ctx, `{"op":"feeds","workspace":"board","feeds":`+flightFeed+`}`)
 	s, _ := f.storedFeeds(t, ctx, "board")
 	got := s.Feeds["flight"].Source.ACL
-	if got == nil || got.TenantID != "acme" || got.ID != "alice" || len(got.Groups) != 1 || got.Class != "user" {
+	if got == nil || got.TenantID != "acme" || got.ID != "alice" || len(got.Groups) != 1 || got.Class != "user" || len(got.HeldTo) != 0 {
 		t.Fatalf("stored rules subject = %+v", got)
+	}
+
+	// Held to a webhook author's rules too, the run's feed is as well.
+	author, err := authz.Compile(authz.Input{Subject: authz.Subject{TenantID: "acme", ID: "ops", Class: "member"},
+		Bindings: []authz.Binding{{ACL: "a", SubjectKind: authz.SubjectTenant}},
+		ACLs: map[string]authz.ACLVersion{"a": {ACL: authz.ACL{Name: "a", Rules: []authz.Rule{
+			{Effect: authz.Allow, Actions: []string{"invoke"}, Resources: []string{"mcp:flights/status"}},
+		}}}}, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol.ACL = allow.Within(author)
+	ctx = tools.WithRunPolicy(ctx, pol)
+	f.surfaceOK(t, ctx, `{"op":"feeds","workspace":"board","feeds":`+flightFeed+`}`)
+	s, _ = f.storedFeeds(t, ctx, "board")
+	if got := s.Feeds["flight"].Source.ACL; got == nil || got.ID != "alice" || len(got.HeldTo) != 1 || got.HeldTo[0].ID != "ops" || got.HeldTo[0].Class != "member" {
+		t.Fatalf("stored rules subject of a held run = %+v", got)
 	}
 }
