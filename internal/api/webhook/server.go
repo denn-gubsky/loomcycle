@@ -514,6 +514,11 @@ func (rec *Receiver) knownUser(ctx context.Context, wd config.Webhook, subject s
 	if subject == "" || (len(wd.ActAsUsers) > 0 && !slices.Contains(wd.ActAsUsers, subject)) {
 		return false, nil
 	}
+	// A row that did not pass the authoring check (a hand edit, a restore)
+	// starts nothing as a user.
+	if err := config.CheckWebhookActAsUser(wd); err != nil {
+		return false, err
+	}
 	if rec.userActive == nil {
 		return false, errors.New("this server cannot look users up")
 	}

@@ -789,9 +789,13 @@ reads that user's own stored credentials. An admin can let it:
   listed gets the same `400 unknown_user`.
 - It needs `auth.kind: hmac`: the signature covers the body that names the
   user. A bearer secret can be sent again with another body.
+- The secret must be `signing_secret_env`. One stored as a credential
+  (`auth.secret`) is refused: whoever may write the tenant's credentials could
+  replace it and sign as any user.
 - Only an **admin** outside a run may set it, or the operator's yaml. A fork by
   anyone else drops it, keeps the user check on, and answers
-  `act_as_user_dropped`.
+  `act_as_user_dropped`. Anyone who may retire such a version can switch it off;
+  only an admin brings it back.
 - Each run it starts writes a `trigger_acts_as_user` audit record: the webhook,
   its version, the user and the run.
 - `delivery: spawn` and `team` only. A team's own webhooks do not have it.

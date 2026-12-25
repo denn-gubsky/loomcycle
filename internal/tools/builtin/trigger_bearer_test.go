@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -295,5 +296,47 @@ func TestWebhookDefTool_OnlyAnAdminOutsideARunWritesActAsUser(t *testing.T) {
 	fork(admin, `{"act_as_user":false}`)
 	if w := acmeWebhook(t, tool, "w"); w.ActAsUser || w.ActAsUsers != nil {
 		t.Errorf("an admin turned it off: %+v", w)
+	}
+}
+
+// Bringing back a retired act_as_user version is an admin's, as writing one
+// is; anyone who may retire it may still switch it off, and a version without
+// act_as_user comes back as before.
+func TestWebhookDefTool_OnlyAnAdminBringsBackARetiredActAsUser(t *testing.T) {
+	tool, operator, _ := storedSecretFixture(t)
+	admin := auth.WithPrincipal(operator, auth.Principal{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}})
+	const mapped = `,"payload_mapping":{"user_id":"$.user"}`
+	id := func(name, overlay string) string {
+		t.Helper()
+		if text, isErr := webhookCreate(t, tool, admin, name, overlay); isErr {
+			t.Fatal(text)
+		}
+		return acmeWebhook(t, tool, name).DefID
+	}
+	retire := func(ctx context.Context, defID string, retired bool) string {
+		t.Helper()
+		res, err := tool.Execute(ctx, json.RawMessage(fmt.Sprintf(`{"op":"retire","def_id":%q,"retired":%v}`, defID, retired)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsError {
+			return res.Text
+		}
+		return ""
+	}
+	act, plain := id("act", bearerOverlay(mapped+`,"act_as_user":true`)), id("plain", bearerOverlay(mapped))
+	for _, d := range []string{act, plain} {
+		if text := retire(operator, d, true); text != "" {
+			t.Fatalf("a tenant operator could not switch it off: %s", text)
+		}
+	}
+	if text := retire(operator, act, false); !strings.Contains(text, "act_as_user") {
+		t.Errorf("a tenant operator brought back act_as_user: %q", text)
+	}
+	if text := retire(operator, plain, false); text != "" {
+		t.Errorf("a plain version: %s", text)
+	}
+	if text := retire(admin, act, false); text != "" {
+		t.Errorf("an admin: %s", text)
 	}
 }

@@ -21,6 +21,8 @@ func TestCheckWebhookActAsUser_NeedsASignedBodyThatNamesTheUser(t *testing.T) {
 		{"bearer", Webhook{ActAsUser: true, Auth: WebhookAuth{Kind: "bearer"}, PayloadMapping: mapped}, "hmac"},
 		{"none", Webhook{ActAsUser: true, Auth: WebhookAuth{Kind: "none"}, PayloadMapping: mapped}, "hmac"},
 		{"a provider that sends a bearer", Webhook{ActAsUser: true, Provider: "gitlab", PayloadMapping: mapped}, "hmac"},
+		{"a stored secret", Webhook{ActAsUser: true, Auth: WebhookAuth{Secret: "$cred:s"}, PayloadMapping: mapped}, "signing_secret_env"},
+		{"a stored previous secret", Webhook{ActAsUser: true, Auth: WebhookAuth{Kind: "hmac", PreviousSecret: "$cred:s"}, PayloadMapping: mapped}, "signing_secret_env"},
 		{"no mapped user", Webhook{ActAsUser: true}, "user_id"},
 		{"channel", Webhook{ActAsUser: true, Delivery: "channel", PayloadMapping: mapped}, "delivery"},
 	} {

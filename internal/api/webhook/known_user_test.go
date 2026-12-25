@@ -105,3 +105,19 @@ func TestReceiver_ActAsUser_StartsTheRunAsItsUser(t *testing.T) {
 		})
 	}
 }
+
+// A stored act_as_user row whose secret is a credential did not pass the
+// authoring check: whoever may write that credential could sign as any user,
+// so nothing starts even for a listed one.
+func TestReceiver_KnownUser_RefusesActAsUserWithAStoredSecret(t *testing.T) {
+	rec := newTestReceiver(t, nil, &fakeRunner{}, nil, nil, nil, time.Unix(1_700_000_000, 0))
+	rec.userActive = func(context.Context, string, string) (bool, error) { return true, nil }
+	wd := config.Webhook{ActAsUser: true, PayloadMapping: map[string]string{"user_id": "$.user"}}
+	if ok, err := rec.knownUser(context.Background(), wd, "alice"); !ok || err != nil {
+		t.Fatalf("an environment secret: %v, %v", ok, err)
+	}
+	wd.Auth.Secret = "$cred:s"
+	if ok, err := rec.knownUser(context.Background(), wd, "alice"); ok || err == nil {
+		t.Errorf("a stored secret: %v, %v, want a refusal", ok, err)
+	}
+}

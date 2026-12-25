@@ -9724,8 +9724,9 @@ export interface WebhookDefOverlay {
   require_known_user?: boolean;
   /** The run acts as its mapped user: it reads that user's own stored
    *  credentials too, and the user's access rules bind it beside the
-   *  author's. Implies `require_known_user`; needs `auth.kind: hmac`. Only an
-   *  admin outside a run may set it, and a fork by anyone else drops it. */
+   *  author's. Implies `require_known_user`; needs `auth.kind: hmac` with
+   *  `signing_secret_env`, never a stored secret. Only an admin outside a run
+   *  may set it, and a fork by anyone else drops it. */
   act_as_user?: boolean;
   /** The only users `act_as_user` accepts; empty or left out, every active
    *  user of the tenant. */

@@ -8617,8 +8617,9 @@ func (w Webhook) ChecksUser() bool { return w.RequireKnownUser || w.ActAsUser }
 
 // CheckWebhookActAsUser refuses act_as_user where a delivery could not be
 // trusted to name the user, or names none: it needs a signature over the body
-// (a bearer secret can be sent again with another body), a mapped user_id and
-// a delivery that runs as a user.
+// (a bearer secret can be sent again with another body) by a key only the
+// operator sets, a mapped user_id and a delivery that runs as a user. Asked
+// when the webhook is written and again at each delivery.
 func CheckWebhookActAsUser(w Webhook) error {
 	if !w.ActAsUser {
 		if len(w.ActAsUsers) > 0 {
@@ -8633,6 +8634,9 @@ func CheckWebhookActAsUser(w Webhook) error {
 	}
 	if kind := w.WithProviderDefaults().Auth.Kind; kind != "" && kind != "hmac" {
 		return fmt.Errorf("act_as_user needs auth.kind: hmac, whose signature covers the body that names the user; this webhook's is %q", kind)
+	}
+	if w.Auth.Secret != "" || w.Auth.PreviousSecret != "" {
+		return fmt.Errorf("act_as_user needs auth.signing_secret_env: a secret stored as a credential can be replaced by anyone who may write the tenant's credentials, who could then sign a delivery as any user")
 	}
 	if w.PayloadMapping["user_id"] == "" {
 		return fmt.Errorf("act_as_user needs payload_mapping.user_id: without it no delivery names a user")
