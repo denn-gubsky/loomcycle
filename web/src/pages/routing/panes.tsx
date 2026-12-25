@@ -400,7 +400,7 @@ export function OverviewPane({ p }: { p: PaneProps }) {
       </div>
       <MetaGrid
         rows={[
-          [t("cost.routing.edit.defaultModel"), <code key="d">{candidateLabel(p.view.defaults)}</code>],
+          [t("cost.routing.edit.defaultModel"), <DefaultModel key="d" view={p.view} />],
           [
             t("cost.routing.edit.agents"),
             <button key="a" type="button" className="routing-use" onClick={() => p.select({ kind: "agents" })}>
@@ -790,6 +790,13 @@ export function ProviderPane({ p, id }: { p: PaneProps; id: string }) {
 
 // --- the default model, provider order ---
 
+const hasDefault = (view: ModelConfigView): boolean => candidateLabel(view.defaults) !== "/";
+
+function DefaultModel({ view }: { view: ModelConfigView }) {
+  const t = useCostT();
+  return hasDefault(view) ? <code>{candidateLabel(view.defaults)}</code> : <span className="settings-muted">{t("cost.routing.edit.defaultNone")}</span>;
+}
+
 export function SettingsPane({ p }: { p: PaneProps }) {
   const t = useCostT();
   return (
@@ -798,8 +805,8 @@ export function SettingsPane({ p }: { p: PaneProps }) {
       <p className="settings-help">{t("cost.routing.edit.defaultHelp")}</p>
       <Problem text={problemAt(p.problems, "defaults") ?? p.view.defaults.problem} />
       <p>
-        <code>{candidateLabel(p.view.defaults)}</code>{" "}
-        <span className="settings-muted">{t("cost.routing.edit.setBy", { source: sourceText(t, p.view.defaults.source) })}</span>{" "}
+        <DefaultModel view={p.view} />{" "}
+        {hasDefault(p.view) && <span className="settings-muted">{t("cost.routing.edit.setBy", { source: sourceText(t, p.view.defaults.source) })}</span>}{" "}
         {p.canEdit && p.draft.defaults && (
           <button type="button" className="console-btn" onClick={() => p.edit(setDefaults(p.draft, null))}>
             {t("cost.routing.edit.reset")}

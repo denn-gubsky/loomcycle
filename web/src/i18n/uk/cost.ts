@@ -473,6 +473,7 @@ export const cost: Translations<typeof en> = {
   "cost.routing.edit.credential": "облікові дані",
   "cost.routing.edit.defaultHelp": "На чому працює агент, у якого не вказано ні рівня, ні моделі.",
   "cost.routing.edit.defaultModel": "типова модель",
+  "cost.routing.edit.defaultNone": "не задана",
   "cost.routing.edit.delete": "Видалити",
   "cost.routing.edit.deployment": "Розгортання",
   "cost.routing.edit.discard": "Відкинути",
