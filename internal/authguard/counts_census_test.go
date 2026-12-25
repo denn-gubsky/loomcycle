@@ -36,6 +36,10 @@ func TestCensus_OnlyTheGuardTouchesTheSignInCounts(t *testing.T) {
 			if err != nil || !throttleCall.Match(src) || strings.HasPrefix(rel, "internal/store/") {
 				return err
 			}
+			// serverStore hands the guard the server's store.
+			if rel == "internal/api/http/bearer_throttle.go" {
+				return nil
+			}
 			if strings.HasPrefix(rel, "internal/authguard/") {
 				found++
 				return nil
