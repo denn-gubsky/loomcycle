@@ -138,7 +138,7 @@ These tools need a scope of their own:
 | Tool | Scope |
 |---|---|
 | `spawn_run`, `spawn_runs`, `cancel_run`, `compact_run`, `retune_run`, `review_run`, `configured_run`, `interruption_resolve` | `runs:create` |
-| `get_run`, `list_runs`, `stream_user_run_states` | `runs:read` |
+| `get_run`, `list_runs`, `list_walks`, `stream_user_run_states` | `runs:read` |
 | `delete_run_tree` | `runs:delete` (a member token has it only if it was granted at mint) |
 | `publish_channel`, `ack_channel` | `channel:publish` |
 | `subscribe_channel`, `peek_channel` | `channel:read` |

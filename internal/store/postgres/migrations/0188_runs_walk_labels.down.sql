@@ -1,0 +1,4 @@
+DROP INDEX IF EXISTS runs_walk_labels;
+DROP INDEX IF EXISTS runs_walks;
+ALTER TABLE runs DROP COLUMN IF EXISTS walk_labels;
+ALTER TABLE runs DROP COLUMN IF EXISTS walk_team;

@@ -92,7 +92,7 @@ func mcpTools(names ...string) []string {
 // outboundwebhookdef, designsystemdef, fontdef).
 var memberMCPTools = []string{
 	"spawn_run", "spawn_runs", "cancel_run", "get_run", "compact_run", "retune_run", "review_run",
-	"configured_run", "list_runs", "delete_run_tree", "register_agent", "unregister_agent", "list_agents",
+	"configured_run", "list_runs", "list_walks", "delete_run_tree", "register_agent", "unregister_agent", "list_agents",
 	"agentdef", "skilldef", "teamdef", "list_team_channels", "peek_team_channel", "release_team_channel",
 	"hookdef", "mcpserverdef", "scheduledef", "a2aservercarddef", "a2aagentdef", "webhookdef",
 	"memorybackenddef", "documentsourcedef", "volumedef", "credentialdef", "authz",

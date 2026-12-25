@@ -22,7 +22,7 @@ func TestParentContextFromProto_DropsRuntimeOwnedFields(t *testing.T) {
 		State: "s_victim", StateVisit: 5,
 	})
 	want := store.ParentContext{RootAgentRunID: "r_root", FunctionKey: "fk", TierAtRun: "pro"}
-	if got == nil || *got != want {
+	if got == nil || !reflect.DeepEqual(*got, want) {
 		t.Errorf("parent_context = %+v, want only the caller's fields %+v", got, want)
 	}
 	if got := parentContextFromProto(&loomcyclepb.ParentContext{WalkId: "r_victim_walk", WaveIndex: 3}); got != nil {
@@ -44,6 +44,8 @@ func TestParentContextToProto_CarriesEveryField(t *testing.T) {
 			f.SetString("set-" + fv.Type().Field(i).Name)
 		case reflect.Int:
 			f.SetInt(int64(i + 1))
+		case reflect.Map:
+			f.Set(reflect.ValueOf(map[string]string{"k": "v"}))
 		default:
 			t.Fatalf("ParentContext.%s has kind %s — extend this test for it", fv.Type().Field(i).Name, f.Kind())
 		}

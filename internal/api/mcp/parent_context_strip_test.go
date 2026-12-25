@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -27,7 +28,7 @@ const spawnSegments = `"segments":[{"role":"user","content":[{"type":"trusted-te
 func TestServer_SpawnRun_DropsRuntimeParentContextFields(t *testing.T) {
 	check := func(t *testing.T, where string, got *store.ParentContext) {
 		t.Helper()
-		if got == nil || *got != callerOnlyParentContext {
+		if got == nil || !reflect.DeepEqual(*got, callerOnlyParentContext) {
 			t.Errorf("%s parent_context = %+v, want only the caller's fields %+v", where, got, callerOnlyParentContext)
 		}
 	}

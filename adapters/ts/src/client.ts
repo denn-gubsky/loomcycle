@@ -164,6 +164,8 @@ import type {
   InterruptStatus,
   ListAgentsResponse,
   ListUserAgentsOptions,
+  ListWalksOptions,
+  WalksPage,
   WalkRunsPage,
   AckChannelOptions,
   AwaitChannelsOptions,
@@ -2350,6 +2352,26 @@ export class LoomcycleClient {
     if (opts?.cursor) params.set("cursor", opts.cursor);
     const resp = await jsonFetch<WalkRunsPage>(this.ctx, `/v1/runs?${params.toString()}`, opts);
     return { agents: resp.agents ?? [], next_cursor: resp.next_cursor ?? "" };
+  }
+
+  /** One page of team walks, newest first: find a project's walks by the
+   *  `labels` they were started with, by team or by status. Each row is a
+   *  walk's own run with its `team`, `parent_context.labels`, `team_progress`,
+   *  `awaited_state` and `terminal`; read the run for its final text. You get
+   *  the walks you may read: a tenant operator every walk of its tenant, anyone
+   *  else the walks they started. Pass `next_cursor` back as `cursor`; only ""
+   *  is the end. Mirrors `GET /v1/walks`. */
+  async listWalks(opts?: ListWalksOptions): Promise<WalksPage> {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(opts?.labels ?? {})) params.append("label", `${name}:${value}`);
+    if (opts?.team) params.set("team", opts.team);
+    for (const st of opts?.status === undefined ? [] : [opts.status].flat()) params.append("status", st);
+    if (opts?.tenant) params.set("tenant", opts.tenant);
+    if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
+    if (opts?.cursor) params.set("cursor", opts.cursor);
+    const qs = params.toString();
+    const resp = await jsonFetch<WalksPage>(this.ctx, `/v1/walks${qs ? `?${qs}` : ""}`, opts);
+    return { walks: resp.walks ?? [], next_cursor: resp.next_cursor ?? "" };
   }
 
   /** Aggregated token-usage + cost report (RFC AV). Group by any of
@@ -5422,6 +5444,7 @@ export class LoomcycleClient {
     if (target.idempotencyKey !== undefined) body.idempotency_key = target.idempotencyKey;
     if (target.interruptOnCap !== undefined) body.interrupt_on_cap = target.interruptOnCap;
     if (target.limits !== undefined) body.limits = target.limits;
+    if (target.labels !== undefined) body.labels = target.labels;
     return postJSON<TeamRunResult | TeamRunDetached>(this.ctx, "/v1/_teamdef", body, opts);
   }
 

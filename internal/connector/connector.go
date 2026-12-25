@@ -441,6 +441,12 @@ type Connector interface {
 	// cursor is "" or a previous page's NextCursor. A parent the caller cannot
 	// read is *store.ErrNotFound, as an unknown one is.
 	ListChildRuns(ctx context.Context, parentRunID string, limit int, cursor string) (WalkRuns, error)
+	// ListWalks lists team walks' own runs, newest first, a page at a time: the
+	// connector side of GET /v1/walks. It returns the walks the caller may read
+	// among those the filter matches; a page can be short, or empty, with a
+	// NextCursor that goes on. A bad filter is ErrInvalidWalkFilter, a foreign
+	// cursor store.ErrInvalidRunCursor.
+	ListWalks(ctx context.Context, f WalkFilter) (WalkRuns, error)
 
 	// --- Agent management ---
 

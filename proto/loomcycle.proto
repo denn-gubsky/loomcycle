@@ -289,6 +289,15 @@ service Loomcycle {
   // Mirrors GET /v1/runs?parent_run_id=.
   rpc ListChildRuns(ListChildRunsRequest) returns (ListChildRunsResponse);
 
+  // ListWalks lists team walks, newest first, a page at a time: each row is a
+  // walk's own run, with its team, its labels (parent_context.labels), where it
+  // stands (team_progress) and the end state it reached. Only the walks the
+  // caller may read are in it, so a page can be short, or empty, with a
+  // next_cursor that goes on.
+  //
+  // Mirrors GET /v1/walks.
+  rpc ListWalks(ListWalksRequest) returns (ListWalksResponse);
+
   // UsageReport aggregates the token-usage + cost ledger (RFC AV): summed
   // tokens + cost grouped by the requested dimensions over an optional tenant +
   // time window. Tenant-scoped like the HTTP twin (a substrate:tenant caller is
@@ -2906,8 +2915,13 @@ message Agent {
   HeldReview held_review = 28;
 
   // team_progress is, on a team walk's run, the last state it entered and how
-  // much of its loop limits it has used. GetAgent and GetRun only.
+  // much of its loop limits it has used. GetAgent, GetRun and ListWalks only.
   TeamProgress team_progress = 29;
+
+  // team is a walk's team and terminal the end state it reached, empty while it
+  // runs and when it failed or was cancelled. ListWalks only.
+  string team = 30;
+  string terminal = 31;
 }
 
 // HeldReview is an answer held for an operator's verdict. It is not the run's
@@ -2987,6 +3001,27 @@ message ListWalkRunsRequest {
 // next_cursor is "" on the last page.
 message ListWalkRunsResponse {
   repeated Agent agents = 1;
+  string next_cursor = 2;
+}
+
+// ListWalksRequest filters team walks; an unset field does not filter. A walk
+// has every one of labels, each with exactly that value, and is in any of
+// statuses. tenant focuses an admin's listing and is ignored for a caller with
+// a tenant of its own. limit 0 = 50, at most 100; cursor is "" for the first
+// page, else the previous page's next_cursor.
+message ListWalksRequest {
+  map<string, string> labels = 1;
+  string team = 2;
+  repeated string statuses = 3;
+  string tenant = 4;
+  int32 limit = 5;
+  string cursor = 6;
+}
+
+// ListWalksResponse is one page. next_cursor is "" on the last page, and only
+// there.
+message ListWalksResponse {
+  repeated Agent walks = 1;
   string next_cursor = 2;
 }
 
@@ -4749,6 +4784,9 @@ message ParentContext {
   // it and a revisit of the same state gets a new one. 0 = not a walk member.
   string state = 10;
   int32 state_visit = 11;
+  // The labels the walk was started with, on every run in it. Set by the
+  // runtime: what a caller sends here is ignored.
+  map<string, string> labels = 12;
 }
 
 // ========================

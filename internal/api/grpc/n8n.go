@@ -158,6 +158,7 @@ func parentContextToProto(pc *store.ParentContext) *loomcyclepb.ParentContext {
 		WaveIndex:       int32(pc.WaveIndex),
 		State:           pc.State,
 		StateVisit:      int32(pc.StateVisit),
+		Labels:          pc.Labels,
 	}
 }
 

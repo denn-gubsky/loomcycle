@@ -585,6 +585,33 @@ describe("getAgent / cancelAgent / listUserAgents", () => {
     await expect(client.listChildRuns("r_missing")).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  it("listWalks repeats label and status, and returns the page", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        walks: [{ agent_id: "team:dev", run_id: "r_w", session_id: "s", agent: "team:dev", status: "completed", started_at: "2026-12-25T00:00:01Z", team: "dev", terminal: "done", parent_context: { labels: { project: "p:1" } } }],
+        next_cursor: "run_1_r_w",
+      }),
+      jsonResponse({ next_cursor: "" }),
+    ]);
+    const page = await client.listWalks({ labels: { project: "p:1", item: "7" }, team: "dev", status: ["running", "completed"], limit: 5, cursor: "run_2_r_x" });
+    expect(page.walks.map((w) => [w.run_id, w.team, w.terminal, w.parent_context?.labels])).toEqual([["r_w", "dev", "done", { project: "p:1" }]]);
+    expect(page.next_cursor).toBe("run_1_r_w");
+    const url = new URL(fetchMock.mock.calls[0]![0] as string);
+    expect(url.pathname).toBe("/v1/walks");
+    expect(url.searchParams.getAll("label")).toEqual(["project:p:1", "item:7"]);
+    expect(url.searchParams.getAll("status")).toEqual(["running", "completed"]);
+    expect([url.searchParams.get("team"), url.searchParams.get("limit"), url.searchParams.get("cursor")]).toEqual(["dev", "5", "run_2_r_x"]);
+
+    expect(await client.listWalks({ status: "failed" })).toEqual({ walks: [], next_cursor: "" });
+    expect(fetchMock.mock.calls[1]![0]).toBe("http://test-loomcycle:8787/v1/walks?status=failed");
+  });
+
+  it("runTeam sends labels", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse({ run_id: "r_w", status: "running" })]);
+    await client.runTeam({ name: "dev", input: "go", mode: "detach", labels: { project: "p1" } });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).labels).toEqual({ project: "p1" });
+  });
+
   it("listWalkRuns sends only walk_id by default and throws NotFoundError on 404", async () => {
     const { NotFoundError } = await import("../src/errors.js");
     const { client, fetchMock } = makeClient([

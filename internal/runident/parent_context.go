@@ -1,5 +1,7 @@
 package runident
 
+import "maps"
+
 // ParentContext is the typed caller-tracking lineage attached to a run
 // and propagated to all its sub-agents. The runtime stores and echoes
 // these fields verbatim and never branches on their values — they are
@@ -17,8 +19,8 @@ package runident
 // struct is treated as absent (nil) at wire entry.
 //
 // Two owners share this struct. The CALLER sets RootAgentRunID, FunctionKey
-// and TierAtRun. The RUNTIME alone sets the Board*, Walk/Wave and State fields, on the
-// runs a team walk spawns — consumers group runs by them, so a caller must not
+// and TierAtRun. The RUNTIME alone sets the Board*, Walk/Wave, State and Labels fields,
+// on the runs a team walk spawns — consumers group runs by them, so a caller must not
 // be able to claim them. Every ingress clears the runtime-owned fields through
 // connector.StripRuntimeParentContext; a field added here must be classified
 // there (TestStripRuntimeParentContext_ClassifiesEveryField fails until it is).
@@ -75,6 +77,10 @@ type ParentContext struct {
 	// same number. 0 = not a walk member.
 	State      string `json:"state,omitempty"`
 	StateVisit int    `json:"state_visit,omitempty"`
+	// Labels are the names a team walk was started with (`labels` on TeamDef
+	// op=run), on the walk's own run and on every run under it at any depth.
+	// Fixed at the start. They say what the work is for and grant nothing.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // IsZero reports whether every field is empty (no meaningful tracking
@@ -93,7 +99,7 @@ func (p *ParentContext) IsZero() bool {
 	return p == nil || (p.RootAgentRunID == "" && p.FunctionKey == "" && p.TierAtRun == "" &&
 		p.BoardScope == "" && p.BoardChunkID == "" && p.BoardDocumentID == "" &&
 		p.WalkID == "" && p.WaveID == "" && p.WaveIndex == 0 &&
-		p.State == "" && p.StateVisit == 0)
+		p.State == "" && p.StateVisit == 0 && len(p.Labels) == 0)
 }
 
 // Clone returns a deep copy (nil-safe) so a parent's ParentContext can
@@ -103,5 +109,6 @@ func (p *ParentContext) Clone() *ParentContext {
 		return nil
 	}
 	cp := *p
+	cp.Labels = maps.Clone(p.Labels)
 	return &cp
 }

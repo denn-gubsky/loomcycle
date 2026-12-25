@@ -92,6 +92,9 @@ research, …).
   state's limited transitions allow (those out of it, else those into it).
   `limits` on `op=run` gives one walk other numbers. The walk's run shows the
   counts as `team_progress`: in its read, and as an event at each state entered.
+- **Finding walks.** `labels` on `op=run` (`{"project": "p-17"}`) are carried by
+  every run in the walk; `GET /v1/walks?label=project:p-17` lists the walks that
+  have them, newest first, and so does the `list_walks` MCP tool.
 - **`cancelled`** gives a walk somewhere to go when a person cancels one of its
   members: `{"from": "develop", "to": "stopped", "on": "cancelled"}`. Without it
   the walk fails, as any walk with a cancelled member did before.

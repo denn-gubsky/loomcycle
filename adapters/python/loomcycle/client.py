@@ -374,6 +374,43 @@ class LoomcycleClient:
             "next_cursor": resp.next_cursor,
         }
 
+    async def list_walks(
+        self,
+        labels: Mapping[str, str] | None = None,
+        team: str | None = None,
+        statuses: Sequence[str] | None = None,
+        tenant: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Mapping[str, Any]:
+        """One page of team walks, newest first: find a project's walks by the
+        ``labels`` they were started with (all must match), by ``team`` or by
+        ``statuses`` (any of them). Returns ``{"walks": [...], "next_cursor":
+        str}``; each walk is ``get_run``'s dict for the walk's own run, with its
+        ``team``, ``parent_context["labels"]``, ``team_progress`` and
+        ``terminal``. You get the walks you may read, so a page can be short or
+        empty: only ``next_cursor == ""`` is the end. ``limit`` defaults to 50,
+        at most 100. ``tenant`` is an admin's focus and ignored for anyone
+        else."""
+        try:
+            resp = await self._stub.ListWalks(
+                pb.ListWalksRequest(
+                    labels=dict(labels or {}),
+                    team=team or "",
+                    statuses=list(statuses or []),
+                    tenant=tenant or "",
+                    limit=limit or 0,
+                    cursor=cursor or "",
+                ),
+                metadata=self._auth_metadata(),
+            )
+        except grpc.aio.AioRpcError as e:
+            _raise_from_grpc(e)
+        return {
+            "walks": [_agent_to_dict(a) for a in resp.walks],
+            "next_cursor": resp.next_cursor,
+        }
+
     async def usage_report(
         self,
         *,
@@ -5412,7 +5449,7 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
             "answer": a.held_review.answer,
         } if a.HasField("held_review") else None,
         # On a team walk's run: the last state it entered and its loop counts.
-        # get_agent / get_run only; None on every other run.
+        # get_agent / get_run / list_walks only; None on every other run.
         "team_progress": {
             "state": a.team_progress.state,
             "visit": a.team_progress.visit,
@@ -5424,6 +5461,9 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
                 for t in a.team_progress.takes
             ],
         } if a.HasField("team_progress") else None,
+        # A walk's team and the end state it reached. list_walks only.
+        "team": a.team,
+        "terminal": a.terminal,
         # Where a "queued" run stands now: 1 is the next to start; the reason
         # is "user_cap" or "global_cap". get_agent / get_run only, from the
         # replica holding the run's wait; 0 / "" on every other run.
@@ -5991,6 +6031,8 @@ def _parent_context_to_dict(e: "pb.RunStateEvent | pb.Agent") -> Optional[Mappin
         "wave_index": pc.wave_index,
         "state": pc.state,
         "state_visit": pc.state_visit,
+        # What the team walk was started with; {} outside a labelled walk.
+        "labels": dict(pc.labels),
     }
 
 

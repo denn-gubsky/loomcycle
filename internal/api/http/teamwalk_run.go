@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"strings"
 	"sync"
@@ -40,7 +41,7 @@ import (
 // the runs list shows `team:triage` rather than a bare id. It is a run's
 // `agent` label, never a resolvable AgentDef — the walk spawns its members
 // through their own defs.
-const teamWalkAgentPrefix = "team:"
+const teamWalkAgentPrefix = store.TeamWalkAgentPrefix
 
 // openTeamWalkRun gives one op=run walk its own run. Wired into the TeamDef
 // tool by SetTeamDefTool.
@@ -60,6 +61,14 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	// walk was started from; before, only an enclosing run carried one.
 	ctx = stampWalkStarterACL(ctx)
 	ident := tools.RunIdentity(ctx)
+	// A label is shown to everyone who can read the walk and copied onto every
+	// run in it, so a value holding a secret is refused rather than masked: a
+	// masked one would file the walk under a name nobody asked for.
+	for name, v := range spec.Labels {
+		if s.redactor.String(v) != v {
+			return ctx, "", func(builtin.WalkEnd) {}, fmt.Errorf("the value of label %q holds a secret, or what looks like one: label the walk with something else", name)
+		}
+	}
 	agent := teamWalkAgentPrefix + spec.Name
 	detach := spec.Detach
 	// The walk is a run and carries the definition's own hooks. Resolved before
@@ -78,6 +87,22 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	// record the walk itself: they spawn under walkCtx, whose run id is the
 	// walk's.
 	parentRunID := tools.RunID(ctx)
+	rowContext := store.StampWalkLineage(ctx, nil)
+	if len(spec.Labels) > 0 {
+		if rowContext == nil {
+			rowContext = &store.ParentContext{}
+		}
+		rowContext.Labels = maps.Clone(spec.Labels)
+		// Every run in the walk copies its starter's lineage, so the labels go
+		// on the identity the members spawn under.
+		pc := ident.ParentContext.Clone()
+		if pc == nil {
+			pc = &store.ParentContext{}
+		}
+		pc.Labels = maps.Clone(spec.Labels)
+		ident.ParentContext = pc
+		ctx = tools.WithRunIdentity(ctx, ident)
+	}
 	// The walk's row carries the confinement its members run under: admission
 	// (admitTeamRun) has already put the caller's, or a subscription's
 	// promoter's, on ident. Without them the walk's own row read as
@@ -101,7 +126,7 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 		// A walk a member of another walk started is that member's descendant,
 		// like any run the member starts, so the outer walk's listing and
 		// stream show it. Its own members carry this walk, not the outer one.
-		ParentContext: store.StampWalkLineage(ctx, nil),
+		ParentContext: rowContext,
 	}
 	// A walk a webhook delivery started carries that delivery's dedup keys, as
 	// a spawned run does, so a redelivery finds this row instead of starting a

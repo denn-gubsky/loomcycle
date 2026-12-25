@@ -1614,6 +1614,45 @@ func RunWalkID(p *ParentContext) string {
 	return p.WalkID
 }
 
+// TeamWalkAgentPrefix begins the agent id of a team walk's own run
+// ("team:<name>"). No caller can claim it: an agent id sent over the wire may
+// not contain a colon.
+const TeamWalkAgentPrefix = "team:"
+
+// WalkTeam is the value both backends write to runs.walk_team: the team whose
+// walk a run IS. "" (written NULL) for every other run, a walk's members
+// included. Read from the agent id, so a run restored from a snapshot and one
+// backfilled by the migration get what a new one gets.
+func WalkTeam(agentID string) string {
+	team, ok := strings.CutPrefix(agentID, TeamWalkAgentPrefix)
+	if !ok {
+		return ""
+	}
+	return team
+}
+
+// EncodeWalkLabels is the value both backends write to runs.walk_labels: the
+// labels of a walk's own run as a JSON object, "" (written NULL) for a walk
+// without any and for every other run. Members carry the labels in their
+// parent_context only: the column exists to filter a listing of walks.
+func EncodeWalkLabels(agentID string, p *ParentContext) (string, error) {
+	if p == nil || len(p.Labels) == 0 || WalkTeam(agentID) == "" {
+		return "", nil
+	}
+	b, err := json.Marshal(p.Labels)
+	return string(b), err
+}
+
+// WalkFilter narrows ListWalks. A zero field does not filter.
+type WalkFilter struct {
+	TenantID string
+	UserID   string
+	Team     string
+	Statuses []RunStatus
+	// Labels must all be on the walk, each with exactly this value.
+	Labels map[string]string
+}
+
 // ErrInvalidRunCursor is returned for a ListRunsByWalk cursor this build did
 // not issue. Transports map it to a 400 / InvalidArgument.
 var ErrInvalidRunCursor = errors.New("invalid run cursor")
@@ -2191,6 +2230,11 @@ type RunStore interface {
 	// tenantID scopes the result to one tenant; "" returns all tenants — the
 	// ListActiveRunsByUser convention. The caller authorizes the walk itself.
 	ListRunsByWalk(ctx context.Context, tenantID, walkID string, limit int, cursor string) (runs []Run, nextCursor string, err error)
+
+	// ListWalks returns team walks' own runs (never their members) that pass
+	// the filter, in (started_at, id) DESC order, one keyset page at a time.
+	// limit, cursor and nextCursor are ListRunsByUser's.
+	ListWalks(ctx context.Context, f WalkFilter, limit int, cursor string) (runs []Run, nextCursor string, err error)
 
 	// ListRunsByParentAgentID returns the runs whose parent_agent_id
 	// matches the given value. Drives cascade-cancel discovery.

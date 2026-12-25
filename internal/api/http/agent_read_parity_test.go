@@ -59,7 +59,7 @@ func declaredNames(re *regexp.Regexp, blk string) map[string]bool {
 
 var (
 	tsFieldRe    = regexp.MustCompile(`(?m)^\s*([a-z0-9_]+)\??:`)
-	protoFieldRe = regexp.MustCompile(`(?m)^\s*(?:repeated\s+)?[\w.]+\s+([a-z0-9_]+)\s*=\s*\d+;`)
+	protoFieldRe = regexp.MustCompile(`(?m)^\s*(?:repeated\s+)?(?:map<[^>]+>|[\w.]+)\s+([a-z0-9_]+)\s*=\s*\d+;`)
 )
 
 // The TS Agent is a hand-written mirror of agentResponse. Every field the HTTP
