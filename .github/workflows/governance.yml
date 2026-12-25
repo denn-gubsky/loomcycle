@@ -1,9 +1,9 @@
 name: Governance
 
 # Weekly checks that the repository's own controls still hold: the `main`
-# ruleset matches .github/rulesets/main-protect.json (and the tag ruleset its
-# tags-protect.json, once exported), no ruleset version of the past week
-# allowed a bypass, and no code-scanning alert sits open untriaged. None of
+# ruleset matches .github/rulesets/main-protect.json and the tag ruleset its
+# tags-protect.json, no ruleset version of the past week allowed a bypass its
+# file does not declare, and no code-scanning alert sits open untriaged. None of
 # them changes with a commit, so a push-driven job would never see the drift;
 # the schedule is what does.
 #
@@ -38,8 +38,6 @@ jobs:
         run: scripts/ci/ruleset-check.sh main-protect
         env:
           GH_TOKEN: ${{ secrets.RULESET_READ_TOKEN || github.token }}
-      # Skipped with a note until the owner creates the tag ruleset and
-      # exports it to .github/rulesets/tags-protect.json.
       - name: tags-protect
         run: scripts/ci/ruleset-check.sh tags-protect
         env:
@@ -50,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: No bypass in the past week
+      - name: No undeclared bypass in the past week
         env:
           GH_TOKEN: ${{ secrets.RULESET_READ_TOKEN }}
         run: |
