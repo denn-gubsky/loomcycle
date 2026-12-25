@@ -69,6 +69,7 @@ skilldef	-	false
 spawn_run	runs:create	true
 spawn_runs	runs:create	true
 stream_user_run_states	runs:read	true
+stream_walks	runs:read	true
 subscribe_channel	channel:read	false
 teamdef	-	false
 telemetry	substrate:tenant	false

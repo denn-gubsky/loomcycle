@@ -1188,6 +1188,9 @@ type StreamUserRunStatesRequest struct {
 	// in it, nor its grandchildren's: it is the live twin of the listing by
 	// parent run. With WalkID, an event must pass both.
 	ParentRunID string `json:"parent_run_id,omitempty"`
+	// Labels narrows the stream to the runs of walks that carry every one of
+	// these labels.
+	Labels map[string]string `json:"labels,omitempty"`
 	// TenantID + TenantScoped enforce RFC L/N tenant isolation on the stream.
 	// When TenantScoped is true, only events whose run TenantID == TenantID are
 	// yielded (a tenant principal must not see another tenant's run
@@ -1223,6 +1226,10 @@ type RunStateEvent struct {
 	AwaitedState  string `json:"awaited_state,omitempty"`
 	AwaitedOn     string `json:"awaited_on,omitempty"`
 	HoldExpiresAt string `json:"hold_expires_at,omitempty"`
+	// NeedsPerson, on StreamWalks only: which runs in this walk wait for a
+	// person now. Sent on the walk's own row when it changes, with a count of 0
+	// when nobody is needed any more. Nil says nothing about it.
+	NeedsPerson *awaited.PersonNeeded `json:"needs_person,omitempty"`
 }
 
 // RunOverrides is the per-run override set carried by a RETUNE — the shared

@@ -874,6 +874,15 @@ type Connector interface {
 	ListChannels(ctx context.Context) (ListChannelsResponse, error)
 	StreamUserRunStates(ctx context.Context, req StreamUserRunStatesRequest, visit RunStateVisitor) error
 
+	// StreamWalks streams the transitions of many team walks: those the caller
+	// may read, by ListWalks' rule, narrowed by label and team. The caller's
+	// authority comes from the principal on ctx. Ends like StreamUserRunStates.
+	//
+	// Typed errors:
+	//   ErrRunStateStreamUnavailable — as for StreamUserRunStates.
+	//   ErrInvalidWalkFilter         — before the first frame. Bad request.
+	StreamWalks(ctx context.Context, req WalkStreamRequest, visit WalkStreamVisitor) error
+
 	// --- RFC AI interactive sessions ---
 	//
 	// SteerRun pushes an operator steering message into a LIVE interactive run

@@ -16,6 +16,7 @@
 //
 //	?status=running,completed,failed,cancelled   — comma-separated allowlist
 //	?agent=<name>                                 — exact-match agent name
+//	?label=name:value                             — repeated; runs of walks with every one
 //
 // Filters apply at the handler (not the bus) so the bus stays
 // uniform across all subscribers and the same Subscription is
@@ -103,6 +104,15 @@ func (s *Server) handleStreamUserAgents(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	labels, err := connector.ParseWalkLabels(r.URL.Query()["label"])
+	if err == nil {
+		err = connector.ValidateWalkLabels(labels)
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_filter", err.Error())
+		return
+	}
+
 	stream, ok := newSSE(w)
 	if !ok {
 		writeJSONError(w, http.StatusInternalServerError, "sse_not_supported", "response writer does not support streaming")
@@ -110,6 +120,7 @@ func (s *Server) handleStreamUserAgents(w http.ResponseWriter, r *http.Request) 
 	}
 
 	req := parseStreamFilter(userID, r.URL.Query())
+	req.Labels = labels
 	// RFC L/N tenant isolation: a tenant principal sees only its own tenant's
 	// run transitions (run_ids/user_ids aren't secret, so without this a token
 	// could stream another tenant's run states by passing its user_id).
@@ -140,6 +151,7 @@ func (s *Server) handleStreamUserAgents(w http.ResponseWriter, r *http.Request) 
 		// like right up until it isn't.
 		"filter_walk_id":       req.WalkID,
 		"filter_parent_run_id": req.ParentRunID,
+		"filter_labels":        req.Labels,
 		"keepalive_interval":   int(streamKeepaliveInterval.Seconds()),
 	})
 

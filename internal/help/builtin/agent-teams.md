@@ -97,6 +97,7 @@ research, …).
   have them, newest first, and so does the `list_walks` MCP tool. A row's
   `needs_person` names the runs in the walk that wait for a person: a paused
   walk, a question, a run parked for a message, an answer held for review.
+  `GET /v1/walks/stream` (MCP `stream_walks`) sends their changes live.
 - **`cancelled`** gives a walk somewhere to go when a person cancels one of its
   members: `{"from": "develop", "to": "stopped", "on": "cancelled"}`. Without it
   the walk fails, as any walk with a cancelled member did before.

@@ -615,8 +615,10 @@ POST /v1/_memory/sql/x/exec	any	false	write sqlmem:x
 POST /v1/_memory/sql/x/query	any	false	read sqlmem:x
 GET /v1/_memory/sql/x/schema	any	false	read sqlmem:x
 GET /v1/walks	runs:read	true	read run:*
+GET /v1/walks/stream	runs:read	true	read run:*
 HEAD /v1/_memory/sql/x/schema	any	false	read sqlmem:x
 HEAD /v1/walks	runs:read	true	read run:*
+HEAD /v1/walks/stream	runs:read	true	read run:*
 POST /v1/_memorybackenddef	substrate:tenant	false	read def:memorybackend/*
 POST /v1/_oauth/credential/callback	substrate:admin	false	-
 POST /v1/_oauth/revoke	substrate:admin	false	-

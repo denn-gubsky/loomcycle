@@ -165,6 +165,8 @@ import type {
   ListAgentsResponse,
   ListUserAgentsOptions,
   ListWalksOptions,
+  StreamWalksOptions,
+  WalkStreamItem,
   WalksPage,
   WalkRunsPage,
   AckChannelOptions,
@@ -6675,37 +6677,21 @@ export class LoomcycleClient {
     if (opts?.parentRunId) {
       params.set("parent_run_id", opts.parentRunId);
     }
+    for (const [name, value] of Object.entries(opts?.labels ?? {})) params.append("label", `${name}:${value}`);
     const qs = params.toString();
     const path =
       `/v1/users/${encodeURIComponent(userId)}/agents/stream` +
       (qs ? `?${qs}` : "");
 
-    const headers: Record<string, string> = {
-      Accept: "text/event-stream",
-    };
-    if (this.ctx.authToken) {
-      headers.Authorization = `Bearer ${this.ctx.authToken}`;
-    }
-
-    const resp = await this.ctx.fetchImpl(this.ctx.baseUrl + path, {
-      method: "GET",
-      headers,
-      signal: opts?.signal,
-    });
-
-    if (!resp.ok) {
-      await raiseFromResponse(resp);
-    }
-    if (!resp.body) {
-      throw new Error("loomcycle: streamUserRunStates response has no body");
-    }
+    const body = await this.openRunStateStream(path, "streamUserRunStates", opts?.signal);
 
     const parentFilter = opts?.parentAgentId ?? "";
     const debug = opts?.debug === true;
 
     let closeReason = "eof";
     try {
-      for await (const item of parseRunStateSSE(resp.body.getReader())) {
+      for await (const item of parseRunStateSSE(body.getReader())) {
+        if (item.kind === "gap") continue; // streamWalks only
         // Client-side parent_agent_id filter. Pre-v1 the server has no
         // ?parent_agent_id= query param; n8n-style consumers that need
         // a narrow view get a smaller iterator at the cost of
@@ -6718,7 +6704,7 @@ export class LoomcycleClient {
         ) {
           continue;
         }
-        yield item;
+        yield item as RunStateStreamItem;
       }
     } catch (e) {
       closeReason =
@@ -6733,6 +6719,41 @@ export class LoomcycleClient {
     if (debug) {
       yield { kind: "close", payload: { reason: closeReason } };
     }
+  }
+
+  /** Watch many team walks at once: every transition of a matching walk's own
+   *  run and of the runs in it, for the walks you may read (as
+   *  {@link LoomcycleClient.listWalks} decides it). Mirrors
+   *  `GET /v1/walks/stream`.
+   *
+   *  Open the stream first and list when `open` arrives: nothing falls between.
+   *  List again on `gap`, and after a reconnect (the server closes the stream
+   *  after 30 minutes).
+   *
+   *  ```ts
+   *  for await (const item of client.streamWalks({ labels: { project: "p-17" }, walksOnly: true })) {
+   *    if (item.kind === "event") update(item.payload);
+   *    else reload(await client.listWalks({ labels: { project: "p-17" } })); // open, gap
+   *  }
+   *  ``` */
+  async *streamWalks(opts?: StreamWalksOptions): AsyncIterable<WalkStreamItem> {
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(opts?.labels ?? {})) params.append("label", `${name}:${value}`);
+    if (opts?.team) params.set("team", opts.team);
+    if (opts?.walksOnly) params.set("walks_only", "true");
+    if (opts?.tenant) params.set("tenant", opts.tenant);
+    const qs = params.toString();
+    const body = await this.openRunStateStream(`/v1/walks/stream${qs ? `?${qs}` : ""}`, "streamWalks", opts?.signal);
+    for await (const item of parseRunStateSSE(body.getReader())) yield item as WalkStreamItem;
+  }
+
+  private async openRunStateStream(path: string, method: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+    const headers: Record<string, string> = { Accept: "text/event-stream" };
+    if (this.ctx.authToken) headers.Authorization = `Bearer ${this.ctx.authToken}`;
+    const resp = await this.ctx.fetchImpl(this.ctx.baseUrl + path, { method: "GET", headers, signal });
+    if (!resp.ok) await raiseFromResponse(resp);
+    if (!resp.body) throw new Error(`loomcycle: ${method} response has no body`);
+    return resp.body;
   }
 
   /** Tail the caller's tenant's MEMORY change feed (RFC CD Part C) — one
@@ -7474,7 +7495,7 @@ function dispositionFilename(header: string | null): string | undefined {
  *  Comment lines (": keepalive") are ignored. */
 async function* parseRunStateSSE(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-): AsyncIterable<RunStateStreamItem> {
+): AsyncIterable<RunStateStreamItem | WalkStreamItem> {
   const decoder = new TextDecoder("utf-8");
   let buf = "";
   let event = "";
@@ -7508,6 +7529,8 @@ async function* parseRunStateSSE(
                   ? RunStateStreamItem["payload"]
                   : never,
               } as RunStateStreamItem;
+            } else if (event === "stream_gap") {
+              yield { kind: "gap", payload: parsed as { lost: number } };
             }
           } catch {
             // Drop malformed frame silently — same posture as parseSSE.

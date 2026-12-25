@@ -976,6 +976,9 @@ func (m *mockConnector) InterruptionResolve(context.Context, connector.Interrupt
 func (m *mockConnector) ListChannels(context.Context) (connector.ListChannelsResponse, error) {
 	return connector.ListChannelsResponse{}, nil
 }
+func (m *mockConnector) StreamWalks(context.Context, connector.WalkStreamRequest, connector.WalkStreamVisitor) error {
+	return nil
+}
 func (m *mockConnector) StreamUserRunStates(context.Context, connector.StreamUserRunStatesRequest, connector.RunStateVisitor) error {
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
+	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -261,6 +262,8 @@ func TestGrpcStreamUserRunStates_CarriesEveryConnectorField(t *testing.T) {
 			*v = "v_" + rv.Type().Field(i).Name
 		case **store.ParentContext:
 			*v = &store.ParentContext{WalkID: "r_walk"}
+		case **awaited.PersonNeeded:
+			*v = &awaited.PersonNeeded{Count: 1}
 		default:
 			t.Fatalf("field %s is a %s this test does not know how to fill", rv.Type().Field(i).Name, rv.Field(i).Type())
 		}

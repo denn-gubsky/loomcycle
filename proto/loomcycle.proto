@@ -1086,6 +1086,14 @@ service Loomcycle {
   // until ctx cancels or the client closes the stream.
   rpc StreamUserRunStates(StreamUserRunStatesRequest) returns (stream RunStateEvent);
 
+  // StreamWalks streams the run-state transitions of many team walks: each
+  // matching walk's own run and the runs in it, for the walks the caller may
+  // read (ListWalks' rule). The first frame is `open`: list the walks after it
+  // and nothing falls between. `gap` says events were lost: list them again.
+  //
+  // Mirrors GET /v1/walks/stream.
+  rpc StreamWalks(StreamWalksRequest) returns (stream WalkStreamFrame);
+
   // ----- v0.9.x Channel CRUD (admin + per-user) -----
   //
   // Mirrors the four HTTP routes:
@@ -4742,6 +4750,34 @@ message StreamUserRunStatesRequest {
   // parent_run_id is this run id. The run's own transitions are not in it.
   // With walk_id, an event must pass both. Server-side, like walk_id.
   string parent_run_id = 5;
+  // Optional filter — only the runs of team walks that carry every one of
+  // these labels.
+  map<string, string> labels = 6;
+}
+
+// StreamWalksRequest narrows the stream; an empty field does not filter.
+// tenant is an admin's focus and ignored for anyone else.
+message StreamWalksRequest {
+  map<string, string> labels = 1;
+  string team = 2;
+  bool walks_only = 3;  // the walks' own rows, not their members'
+  string tenant = 4;
+}
+
+message WalkStreamFrame {
+  oneof frame {
+    WalkStreamOpen open = 1;
+    RunStateEvent run_state = 2;
+    WalkStreamGap gap = 3;
+  }
+}
+
+message WalkStreamOpen {}
+
+// WalkStreamGap: this many events were lost here because the reader fell
+// behind.
+message WalkStreamGap {
+  int64 lost = 1;
 }
 
 // RunStateEvent mirrors the SSE wire shape from the HTTP transport.
@@ -4775,6 +4811,10 @@ message RunStateEvent {
   // The run that spawned this one; empty for a top-level run. Unlike
   // parent_agent_id, which every run of an agent reuses, it names one run.
   string parent_run_id = 14;
+  // StreamWalks only: which runs in this walk wait for a person now, on the
+  // walk's own row when it changes, with a count of 0 when nobody is needed
+  // any more. Unset says nothing about it.
+  NeedsPerson needs_person = 15;
 }
 
 // ParentContext mirrors the lineage the HTTP transport emits as the SSE

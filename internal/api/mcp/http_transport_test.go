@@ -174,6 +174,9 @@ func (m *httpMockConnector) ResolveInterrupt(context.Context, string, string, st
 func (m *httpMockConnector) ListChannels(context.Context) (connector.ListChannelsResponse, error) {
 	return connector.ListChannelsResponse{}, errors.New("not implemented")
 }
+func (m *httpMockConnector) StreamWalks(context.Context, connector.WalkStreamRequest, connector.WalkStreamVisitor) error {
+	return nil
+}
 func (m *httpMockConnector) StreamUserRunStates(context.Context, connector.StreamUserRunStatesRequest, connector.RunStateVisitor) error {
 	return errors.New("not implemented")
 }

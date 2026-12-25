@@ -70,9 +70,10 @@ var handlersByName = map[string]toolHandler{
 	// (ontology.go).
 	"ontology": handleOntology,
 	// The statement review queue, bulk rulings and their undo (review.go).
-	"review":     handleReview,
-	"list_runs":  handleListRuns,
-	"list_walks": handleListWalks,
+	"review":       handleReview,
+	"list_runs":    handleListRuns,
+	"list_walks":   handleListWalks,
+	"stream_walks": handleStreamWalks,
 	// Removes a run tree and what is stored about it (delete_run_tree.go).
 	"delete_run_tree": handleDeleteRunTree,
 
@@ -1217,8 +1218,10 @@ type streamUserRunStatesArgs struct {
 	WalkID   string   `json:"walk_id,omitempty"`
 	// ParentRunID: only this run's direct children.
 	ParentRunID string `json:"parent_run_id,omitempty"`
-	MaxEvents   int    `json:"max_events,omitempty"`
-	TimeoutMS   int    `json:"timeout_ms,omitempty"`
+	// Labels: only the runs of walks that carry every one of these.
+	Labels    map[string]string `json:"labels,omitempty"`
+	MaxEvents int               `json:"max_events,omitempty"`
+	TimeoutMS int               `json:"timeout_ms,omitempty"`
 }
 
 // handleStreamUserRunStates has two code paths analogous to spawn_run:
@@ -1263,6 +1266,7 @@ func handleStreamUserRunStates(ctx context.Context, env *handlerEnv, args json.R
 		WalkID:   a.WalkID,
 		// One run's direct children; with walk_id an event must pass both.
 		ParentRunID: a.ParentRunID,
+		Labels:      a.Labels,
 	}
 	if ok && !p.Legacy && !auth.HasScope(p.Scopes, auth.ScopeAdmin) {
 		req.TenantID, req.TenantScoped = p.TenantID, true
@@ -1295,6 +1299,9 @@ func handleStreamUserRunStates(ctx context.Context, env *handlerEnv, args json.R
 	}
 
 	err := env.connector.StreamUserRunStates(streamCtx, req, visit)
+	if errors.Is(err, connector.ErrInvalidWalkFilter) {
+		return toolErrValidation("stream_user_run_states: "+err.Error(), walkLabelsHint), nil
+	}
 	if err != nil {
 		return toolErrFrom("stream_user_run_states", err), nil
 	}
@@ -1302,6 +1309,78 @@ func handleStreamUserRunStates(ctx context.Context, env *handlerEnv, args json.R
 		Events []connector.RunStateEvent `json:"events"`
 		Count  int                       `json:"count"`
 	}{Events: collected, Count: count}), nil
+}
+
+const walkLabelsHint = "Send labels as {name: value}, exactly as the walk was started with."
+
+// One stream_walks call holds a concurrency slot, and its events in memory,
+// for no longer and no more than this. A longer wait is another call.
+const (
+	streamWalksMaxEvents    = 1000
+	streamWalksMaxTimeoutMS = 5 * 60 * 1000
+)
+
+// handleStreamWalks collects the transitions of many walks for a bounded time,
+// or forwards them as notifications to a session that opted into runEvents, as
+// handleStreamUserRunStates does. gap says that events were lost.
+func handleStreamWalks(ctx context.Context, env *handlerEnv, args json.RawMessage) (*loommcp.CallToolResult, error) {
+	if env.connector == nil {
+		return nil, fmt.Errorf("stream_walks: no connector wired")
+	}
+	var a struct {
+		connector.WalkStreamRequest
+		MaxEvents int `json:"max_events,omitempty"`
+		TimeoutMS int `json:"timeout_ms,omitempty"`
+	}
+	if len(args) > 0 {
+		if err := json.Unmarshal(args, &a); err != nil {
+			return toolErr("invalid stream_walks arguments: " + err.Error()), nil
+		}
+	}
+	if a.MaxEvents <= 0 {
+		a.MaxEvents = 16
+	}
+	if a.TimeoutMS <= 0 {
+		a.TimeoutMS = 30000
+	}
+	a.MaxEvents = min(a.MaxEvents, streamWalksMaxEvents)
+	a.TimeoutMS = min(a.TimeoutMS, streamWalksMaxTimeoutMS)
+	streamCtx, cancel := context.WithTimeout(ctx, time.Duration(a.TimeoutMS)*time.Millisecond)
+	defer cancel()
+	useStreaming := env.session != nil && env.session.RunEventsEnabled()
+	out := struct {
+		Events []connector.RunStateEvent `json:"events"`
+		Count  int                       `json:"count"`
+		Gap    bool                      `json:"gap,omitempty"`
+	}{Events: []connector.RunStateEvent{}}
+	err := env.connector.StreamWalks(streamCtx, a.WalkStreamRequest, func(f connector.WalkStreamFrame) error {
+		if f.Lost > 0 {
+			out.Gap = true
+			if useStreaming {
+				env.notify("notifications/loomcycle/stream_gap", map[string]int64{"lost": f.Lost})
+			}
+		}
+		if f.Event == nil {
+			return nil
+		}
+		out.Count++
+		if useStreaming {
+			env.notify("notifications/loomcycle/run_state", f.Event)
+		} else {
+			out.Events = append(out.Events, *f.Event)
+		}
+		if out.Count >= a.MaxEvents {
+			return connector.ErrStopStreaming
+		}
+		return nil
+	})
+	if errors.Is(err, connector.ErrInvalidWalkFilter) {
+		return toolErrValidation("stream_walks: "+err.Error(), walkLabelsHint), nil
+	}
+	if err != nil {
+		return toolErrFrom("stream_walks", err), nil
+	}
+	return toolResultJSON(out), nil
 }
 
 // --- v0.9.x Channel CRUD handlers ---

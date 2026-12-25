@@ -50,6 +50,7 @@ var twins = map[string][]Twin{
 	"ListWalkRuns":        {{Method: http.MethodGet, Path: "/v1/runs"}},
 	"ListChildRuns":       {{Method: http.MethodGet, Path: "/v1/runs"}},
 	"ListWalks":           {{Method: http.MethodGet, Path: "/v1/walks"}},
+	"StreamWalks":         {{Method: http.MethodGet, Path: "/v1/walks/stream"}},
 	"StreamUserRunStates": {{Method: http.MethodGet, Path: "/v1/users/u/agents/stream"}},
 	// Decisions and the instance's configuration.
 	"Decide":             {{Method: http.MethodPost, Path: "/v1/_decide"}},

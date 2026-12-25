@@ -74,6 +74,10 @@ type RunStateEvent struct {
 	// HoldExpiresAt (RFC 3339, UTC) is when a review hold ends as rejected if
 	// nobody rules on it. Empty when the wait has no deadline.
 	HoldExpiresAt string `json:"hold_expires_at,omitempty"`
+	// Lost > 0 makes this no transition at all but a mark, on a
+	// SubscribeMatching subscription only: this many events were dropped at
+	// this place in the sequence. Every other field is empty.
+	Lost int64 `json:"-"`
 }
 
 // subscription is one active subscriber's state.
@@ -81,6 +85,41 @@ type subscription struct {
 	userID  string
 	ch      chan RunStateEvent
 	dropped int64 // atomic counter incremented on buffer overflow
+
+	// SubscribeMatching only. match picks the events that take a place in the
+	// buffer; lost counts those dropped since the last mark, under Bus.mu.
+	match func(RunStateEvent) bool
+	lost  int64
+}
+
+// send delivers one event without blocking, under Bus.mu.
+func (s *subscription) send(evt RunStateEvent) {
+	if s.match != nil {
+		if !s.match(evt) {
+			return
+		}
+		if s.lost > 0 {
+			// The mark goes where the events are missing, ahead of the next
+			// one, and only with room for both. Told early, a subscriber that
+			// reads the current state would then apply the older events still
+			// buffered on top of it.
+			if cap(s.ch)-len(s.ch) < 2 {
+				s.lost++
+				atomic.AddInt64(&s.dropped, 1)
+				return
+			}
+			s.ch <- RunStateEvent{Lost: s.lost}
+			s.lost = 0
+		}
+	}
+	select {
+	case s.ch <- evt:
+	default:
+		atomic.AddInt64(&s.dropped, 1)
+		if s.match != nil {
+			s.lost++
+		}
+	}
 }
 
 // DroppedEvents returns the cumulative number of events that were
@@ -165,6 +204,39 @@ func (b *Bus) Subscribe(userID string) *Subscription {
 	return &Subscription{bus: b, sub: sub, C: sub.ch}
 }
 
+// SubscribeMatching is Subscribe for a subscriber that must know when it
+// missed something. Only events match accepts take a place in its buffer, of
+// the given size (at least 2), and dropped events are reported: by an event
+// whose Lost is set, where they are missing, or by TakeLost when nothing came
+// after them.
+//
+// match runs under the bus's lock, on the publisher's goroutine: it must be
+// fast and must not block or call the bus.
+func (b *Bus) SubscribeMatching(userID string, buffer int, match func(RunStateEvent) bool) *Subscription {
+	sub := &subscription{userID: userID, ch: make(chan RunStateEvent, max(2, buffer)), match: match}
+	b.mu.Lock()
+	b.byUser[userID] = append(b.byUser[userID], sub)
+	b.mu.Unlock()
+	return &Subscription{bus: b, sub: sub, C: sub.ch}
+}
+
+// TakeLost returns how many events were dropped after the last one received,
+// and forgets them. 0 while events are still buffered: their mark comes with
+// the next event, or here once the buffer is empty.
+func (s *Subscription) TakeLost() int64 {
+	if s == nil || s.bus == nil {
+		return 0
+	}
+	s.bus.mu.Lock()
+	defer s.bus.mu.Unlock()
+	if len(s.sub.ch) > 0 {
+		return 0
+	}
+	n := s.sub.lost
+	s.sub.lost = 0
+	return n
+}
+
 // Publish fans out an event to every matching subscriber.
 //
 // "Matching" means: the subscriber's userID equals event.UserID, OR
@@ -216,20 +288,13 @@ func (b *Bus) publishLocal(evt RunStateEvent) {
 	// delivery is cheap and makes send-vs-close mutually exclusive.
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	deliver := func(sub *subscription) {
-		select {
-		case sub.ch <- evt:
-		default:
-			atomic.AddInt64(&sub.dropped, 1)
-		}
-	}
 	for _, sub := range b.byUser[evt.UserID] {
-		deliver(sub)
+		sub.send(evt)
 	}
 	if evt.UserID != "" {
 		// Global (user="") subscribers also see every user-scoped event.
 		for _, sub := range b.byUser[""] {
-			deliver(sub)
+			sub.send(evt)
 		}
 	}
 }
