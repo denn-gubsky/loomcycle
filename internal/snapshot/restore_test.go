@@ -575,7 +575,7 @@ func TestRoundTrip_PreservesParentContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRun on dst: %v", err)
 	}
-	if got.ParentContext == nil || *got.ParentContext != *pc {
+	if got.ParentContext == nil || !reflect.DeepEqual(got.ParentContext, pc) {
 		t.Errorf("restored ParentContext = %+v, want %+v", got.ParentContext, pc)
 	}
 }

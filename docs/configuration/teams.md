@@ -330,6 +330,45 @@ walk reached — absent when it failed or was cancelled — so a team with two e
 (say `published` and `abandoned`) tells you which one it took. Member rows leave
 `result` out, like every listing.
 
+### Finding a project's walks
+
+Give a walk labels when you start it, and find it by them later:
+
+```json
+{"op": "run", "name": "dev-team", "input": "…", "mode": "detach",
+ "labels": {"project": "p-17", "plan.item": "7"}}
+```
+
+```sh
+curl "…/v1/walks?label=project:p-17&status=running"
+# → {"walks":[{"run_id":"r_4325…","team":"dev-team","status":"running",
+#     "parent_context":{"labels":{"project":"p-17","plan.item":"7"}},
+#     "team_progress":{…}, …}], "next_cursor":""}
+```
+
+- **Labels** are at most 8. A name is lower-case letters, digits, `_`, `.` and
+  `-`, starting with a letter, at most 63 characters; a value is 1 to 128 bytes
+  of printable text. They are fixed once the walk starts, and every run in the walk
+  carries them in `parent_context.labels`, a member's sub-agents too. A walk that
+  a member starts keeps the outer walk's labels and may add its own, but not
+  change one.
+- **A label grants nothing, and anyone who starts a walk can write any label.** Do not
+  decide by a label who may do what. Everyone who can read the walk reads its labels, so
+  a value holding a secret the server knows is refused.
+- **The listing** is newest first. `label` is repeatable and every one must match;
+  `team`, `status` (repeatable, any of them), `limit` (1 to 100, default 50) and
+  `cursor` narrow and page it. Without a label it lists every walk you may read, walks
+  a schedule, webhook or subscription started included: those have no labels.
+- **Who sees a walk** is the rule of `GET /v1/runs/{run_id}`: a tenant operator sees its
+  tenant's walks, anyone else the walks they started. An admin may name a `tenant`.
+- A page can be short, or empty, while `next_cursor` is not: only an empty
+  `next_cursor` is the end.
+- A row has the walk's `terminal`, not its final text: read the run for that.
+
+It is `list_walks` over MCP and in Python, the `ListWalks` RPC over gRPC and
+`listWalks` in the TypeScript client. In a cluster, upgrade every replica before
+you use labels: an older one starts the walk without them.
+
 ### One run's children
 
 Any run, in a walk or not, can be asked for the runs it started itself:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -131,7 +132,7 @@ func TestParentContext_RuntimeFieldsDroppedAtEveryIngress(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GetRun: %v", err)
 			}
-			if run.ParentContext == nil || *run.ParentContext != callerOnlyParentContext {
+			if run.ParentContext == nil || !reflect.DeepEqual(*run.ParentContext, callerOnlyParentContext) {
 				t.Errorf("stored parent_context = %+v, want only the caller's fields %+v", run.ParentContext, callerOnlyParentContext)
 			}
 		})
@@ -165,7 +166,7 @@ func TestSubRun_StillStampsWaveAndBoardFields(t *testing.T) {
 	}
 	want := store.ParentContext{WalkID: "r_walk", WaveID: "wav_1", WaveIndex: 2,
 		BoardScope: "user", BoardChunkID: "c1", BoardDocumentID: "d1"}
-	if run.ParentContext == nil || *run.ParentContext != want {
+	if run.ParentContext == nil || !reflect.DeepEqual(*run.ParentContext, want) {
 		t.Errorf("stored parent_context = %+v, want the runtime's stamp %+v", run.ParentContext, want)
 	}
 }

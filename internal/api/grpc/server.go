@@ -720,6 +720,58 @@ func (s *Server) ListChildRuns(ctx context.Context, req *loomcyclepb.ListChildRu
 	return out, nil
 }
 
+// ListWalks mirrors HTTP's GET /v1/walks: team walks, newest first, a page at a
+// time, those the caller may read.
+func (s *Server) ListWalks(ctx context.Context, req *loomcyclepb.ListWalksRequest) (*loomcyclepb.ListWalksResponse, error) {
+	in := connector.WalkFilter{Team: req.GetTeam(), Labels: req.GetLabels(), Statuses: req.GetStatuses(), Limit: int(req.GetLimit()), Cursor: req.GetCursor()}
+	f, limit, err := in.ForStore()
+	if errors.Is(err, store.ErrInvalidRunCursor) {
+		return nil, status.Error(codes.InvalidArgument, "cursor must be a next_cursor this RPC returned")
+	}
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if s.store == nil {
+		return nil, status.Error(codes.FailedPrecondition, "listing walks requires persistence (no store configured)")
+	}
+	p, ok := auth.PrincipalFromContext(ctx)
+	tenant, all := grpcTenantScope(ctx)
+	if all {
+		// Only a caller who sees every tenant may name one.
+		tenant = req.GetTenant()
+		all = tenant == ""
+	}
+	if !all {
+		f.TenantID = tenant
+	}
+	out := &loomcyclepb.ListWalksResponse{}
+	if auth.OwnRowsOnly(p, ok) {
+		if p.Subject == "" {
+			return out, nil // it started nothing it could be told by
+		}
+		f.UserID = p.Subject
+	}
+	tree := s.runTree(ctx)
+	// Asked of every row: the store reads tenant "" as every tenant.
+	runs, next, err := store.CollectWalks(ctx, s.store, f, func(r store.Run) bool {
+		return auth.OwnedRowVisible(p, ok, r.TenantID, r.UserID) && tree.ReachesKnown(runLink(r))
+	}, limit, req.GetCursor())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "store: %v", err)
+	}
+	out.NextCursor = next
+	for _, r := range runs {
+		a := runToProto(r, s.runLive(r))
+		s.fillAwaitedState(ctx, a)
+		a.Team, a.Terminal = store.WalkTeam(r.AgentID), connector.WalkTerminal(r.Result)
+		if s.teamProgress != nil {
+			a.TeamProgress = teamProgressToProto(s.teamProgress(ctx, r))
+		}
+		out.Walks = append(out.Walks, a)
+	}
+	return out, nil
+}
+
 // UsageReport is the gRPC twin of GET /v1/_usage (RFC AV): grouped token-usage +
 // cost aggregation over the ledger ∪ archive. group_by is whitelist-validated;
 // tenant scope mirrors principalTenantScope — an admin/legacy caller honors the

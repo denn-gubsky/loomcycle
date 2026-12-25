@@ -97,6 +97,7 @@ var tenantConfinableTools = map[string]bool{
 	// through the connector's tenant gate and keeps the draft's identity.
 	"configured_run": true,
 	"list_runs":      true,
+	"list_walks":     true,
 	// delete_run_tree: the connector requires read access to the root through
 	// the tenant gate and refuses a tree that leaves the root's tenant. It
 	// additionally needs runs:delete (toolScope), which a member holds
@@ -501,6 +502,7 @@ var mcpToolTwins = map[string]mcpToolTwin{
 	"cancel_run":             {Method: "POST", Path: "/v1/runs/r/cancel"},
 	"get_run":                {Method: "GET", Path: "/v1/runs/r"},
 	"list_runs":              {Method: "GET", Path: "/v1/runs"},
+	"list_walks":             {Method: "GET", Path: "/v1/walks"},
 	"stream_user_run_states": {Method: "GET", Path: "/v1/users/u/agents/stream"},
 	"compact_run":            {Method: "POST", Path: "/v1/runs/r/compact"},
 	"retune_run":             {Method: "POST", Path: "/v1/runs/r/retune"},

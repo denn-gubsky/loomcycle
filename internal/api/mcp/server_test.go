@@ -35,12 +35,15 @@ import (
 // the ones explicitly exercised. Lets tests focus on what they care
 // about without faking unrelated surfaces.
 type mockConnector struct {
-	retentionReq   connector.RetentionOverrideRequest
-	retentionRes   connector.RetentionOverrideResult
-	retentionErr   error
-	modelConfigReq connector.ModelConfigRequest
-	modelConfigRes connector.ModelConfigResult
-	modelConfigErr error
+	listWalksFilter atomic.Value // connector.WalkFilter
+	listWalksResult connector.WalkRuns
+	listWalksErr    error
+	retentionReq    connector.RetentionOverrideRequest
+	retentionRes    connector.RetentionOverrideResult
+	retentionErr    error
+	modelConfigReq  connector.ModelConfigRequest
+	modelConfigRes  connector.ModelConfigResult
+	modelConfigErr  error
 
 	telemetryReq connector.TenantTelemetryRequest
 	telemetryRes connector.TenantTelemetryResult
@@ -251,6 +254,11 @@ func (m *mockConnector) ListWalkRuns(_ context.Context, walkID string, limit int
 
 // ListChildRuns records its call where ListWalkRuns does, under a marker, so
 // a test can tell which listing the handler chose.
+func (m *mockConnector) ListWalks(_ context.Context, f connector.WalkFilter) (connector.WalkRuns, error) {
+	m.listWalksFilter.Store(f)
+	return m.listWalksResult, m.listWalksErr
+}
+
 func (m *mockConnector) ListChildRuns(_ context.Context, parentRunID string, limit int, cursor string) (connector.WalkRuns, error) {
 	m.listWalkArgs.Store(listWalkCall{"parent:" + parentRunID, limit, cursor})
 	return m.listWalkResult, m.listWalkErr
@@ -641,8 +649,8 @@ func TestServer_ToolsList_ReturnsFullCatalogue(t *testing.T) {
 	if err := json.Unmarshal(resps[0].Result, &result); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(result.Tools) != 76 {
-		t.Errorf("got %d tools, want 76 (+modelconfig; +fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
+	if len(result.Tools) != 77 {
+		t.Errorf("got %d tools, want 77 (+list_walks; +modelconfig; +fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
 	}
 	names := map[string]bool{}
 	for _, td := range result.Tools {

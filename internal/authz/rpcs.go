@@ -124,6 +124,7 @@ var grpcRPCs = map[string]RPC{
 	"ListUserAgents":      rpc(ScopeRunsRead, true, typeLevel("read", "run")),
 	"ListWalkRuns":        rpc(ScopeRunsRead, true, typeLevel("read", "run")),
 	"ListChildRuns":       rpc(ScopeRunsRead, true, typeLevel("read", "run")),
+	"ListWalks":           rpc(ScopeRunsRead, true, typeLevel("read", "run")),
 	"StreamUserRunStates": rpc(ScopeRunsRead, true, typeLevel("read", "run")),
 	// Instance configuration: any authenticated principal, as GET /v1/config;
 	// the report emits only what the caller's own scopes allow.
@@ -329,6 +330,7 @@ var mcpToolRows = map[string]MCPTool{
 	// Reading runs.
 	"get_run":                {ScopeRunsRead, true},
 	"list_runs":              {ScopeRunsRead, true},
+	"list_walks":             {ScopeRunsRead, true},
 	"stream_user_run_states": {ScopeRunsRead, true},
 	"file":                   {ScopeRunsRead, false},
 	// The per-user channel surface, and a team's own channels (a channel read,

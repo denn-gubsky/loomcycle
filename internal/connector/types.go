@@ -491,6 +491,10 @@ type Run struct {
 	// TeamProgress is, on a team walk's run, the state it is in and how much of
 	// its loop limits it has used. Set by the single-run reads.
 	TeamProgress *providers.TeamProgressInfo `json:"team_progress,omitempty"`
+	// Team and Terminal are a walk's team and the end state it reached. Set by
+	// ListWalks.
+	Team     string `json:"team,omitempty"`
+	Terminal string `json:"terminal,omitempty"`
 	// QueuePosition / QueueReason: where a QUEUED run stands now — 1 is the
 	// next to start — and why it waits ("user_cap" or "global_cap"; for
 	// user_cap the position counts only the same user's waiting runs). Set by

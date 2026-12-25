@@ -73,6 +73,7 @@ const (
 	Loomcycle_ListUserAgents_FullMethodName               = "/loomcycle.v1.Loomcycle/ListUserAgents"
 	Loomcycle_ListWalkRuns_FullMethodName                 = "/loomcycle.v1.Loomcycle/ListWalkRuns"
 	Loomcycle_ListChildRuns_FullMethodName                = "/loomcycle.v1.Loomcycle/ListChildRuns"
+	Loomcycle_ListWalks_FullMethodName                    = "/loomcycle.v1.Loomcycle/ListWalks"
 	Loomcycle_UsageReport_FullMethodName                  = "/loomcycle.v1.Loomcycle/UsageReport"
 	Loomcycle_TokenLimit_FullMethodName                   = "/loomcycle.v1.Loomcycle/TokenLimit"
 	Loomcycle_RetentionOverride_FullMethodName            = "/loomcycle.v1.Loomcycle/RetentionOverride"
@@ -391,6 +392,14 @@ type LoomcycleClient interface {
 	//
 	// Mirrors GET /v1/runs?parent_run_id=.
 	ListChildRuns(ctx context.Context, in *ListChildRunsRequest, opts ...grpc.CallOption) (*ListChildRunsResponse, error)
+	// ListWalks lists team walks, newest first, a page at a time: each row is a
+	// walk's own run, with its team, its labels (parent_context.labels), where it
+	// stands (team_progress) and the end state it reached. Only the walks the
+	// caller may read are in it, so a page can be short, or empty, with a
+	// next_cursor that goes on.
+	//
+	// Mirrors GET /v1/walks.
+	ListWalks(ctx context.Context, in *ListWalksRequest, opts ...grpc.CallOption) (*ListWalksResponse, error)
 	// UsageReport aggregates the token-usage + cost ledger (RFC AV): summed
 	// tokens + cost grouped by the requested dimensions over an optional tenant +
 	// time window. Tenant-scoped like the HTTP twin (a substrate:tenant caller is
@@ -1543,6 +1552,16 @@ func (c *loomcycleClient) ListChildRuns(ctx context.Context, in *ListChildRunsRe
 	return out, nil
 }
 
+func (c *loomcycleClient) ListWalks(ctx context.Context, in *ListWalksRequest, opts ...grpc.CallOption) (*ListWalksResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListWalksResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_ListWalks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *loomcycleClient) UsageReport(ctx context.Context, in *UsageReportRequest, opts ...grpc.CallOption) (*UsageReportResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(UsageReportResponse)
@@ -2579,6 +2598,14 @@ type LoomcycleServer interface {
 	//
 	// Mirrors GET /v1/runs?parent_run_id=.
 	ListChildRuns(context.Context, *ListChildRunsRequest) (*ListChildRunsResponse, error)
+	// ListWalks lists team walks, newest first, a page at a time: each row is a
+	// walk's own run, with its team, its labels (parent_context.labels), where it
+	// stands (team_progress) and the end state it reached. Only the walks the
+	// caller may read are in it, so a page can be short, or empty, with a
+	// next_cursor that goes on.
+	//
+	// Mirrors GET /v1/walks.
+	ListWalks(context.Context, *ListWalksRequest) (*ListWalksResponse, error)
 	// UsageReport aggregates the token-usage + cost ledger (RFC AV): summed
 	// tokens + cost grouped by the requested dimensions over an optional tenant +
 	// time window. Tenant-scoped like the HTTP twin (a substrate:tenant caller is
@@ -3429,6 +3456,9 @@ func (UnimplementedLoomcycleServer) ListWalkRuns(context.Context, *ListWalkRunsR
 func (UnimplementedLoomcycleServer) ListChildRuns(context.Context, *ListChildRunsRequest) (*ListChildRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListChildRuns not implemented")
 }
+func (UnimplementedLoomcycleServer) ListWalks(context.Context, *ListWalksRequest) (*ListWalksResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListWalks not implemented")
+}
 func (UnimplementedLoomcycleServer) UsageReport(context.Context, *UsageReportRequest) (*UsageReportResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UsageReport not implemented")
 }
@@ -4260,6 +4290,24 @@ func _Loomcycle_ListChildRuns_Handler(srv interface{}, ctx context.Context, dec 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).ListChildRuns(ctx, req.(*ListChildRunsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_ListWalks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListWalksRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).ListWalks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_ListWalks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).ListWalks(ctx, req.(*ListWalksRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5797,6 +5845,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListChildRuns",
 			Handler:    _Loomcycle_ListChildRuns_Handler,
+		},
+		{
+			MethodName: "ListWalks",
+			Handler:    _Loomcycle_ListWalks_Handler,
 		},
 		{
 			MethodName: "UsageReport",

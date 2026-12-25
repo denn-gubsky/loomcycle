@@ -413,6 +413,10 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	if pcOK {
 		pcVal = pcJSON
 	}
+	walkLabels, err := store.EncodeWalkLabels(identity.AgentID, identity.ParentContext)
+	if err != nil {
+		return store.Run{}, fmt.Errorf("create run: encode walk labels: %w", err)
+	}
 	if err := retryOnTransientConn(ctx, func() error {
 		// A run with a retention mode records it on its session in the SAME
 		// statement. The two must not be able to disagree: a session read
@@ -425,8 +429,8 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 			)
 			INSERT INTO runs (
 				id, session_id, status, started_at,
-				agent_id, parent_agent_id, parent_run_id, user_id, tenant_id, user_tier, agent_def_id, model, replica_id, parent_context, idempotency_key, interactive, operator_key_restricted, isolated, run_config, draft, walk_id, delivery_alt_key, retention, credentials_no_user_scope, user_slot, credential_lend, lend_eligible
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb, $20::jsonb, $21, $22, $23::text, $24, $25, $26, $27)`,
+				agent_id, parent_agent_id, parent_run_id, user_id, tenant_id, user_tier, agent_def_id, model, replica_id, parent_context, idempotency_key, interactive, operator_key_restricted, isolated, run_config, draft, walk_id, delivery_alt_key, retention, credentials_no_user_scope, user_slot, credential_lend, lend_eligible, walk_team, walk_labels
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb, $20::jsonb, $21, $22, $23::text, $24, $25, $26, $27, $28, $29::jsonb)`,
 			id, sessionID, string(status), now,
 			nullableText(identity.AgentID),
 			nullableText(identity.ParentAgentID),
@@ -451,6 +455,8 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 			identity.UserSlot,
 			store.EncodeCredentialLend(identity.CredentialLend),
 			identity.LendEligible,
+			nullableText(store.WalkTeam(identity.AgentID)),
+			nullableText(walkLabels),
 		)
 		return err
 	}); err != nil {
@@ -2174,6 +2180,76 @@ func (s *Store) ListRunsByUser(ctx context.Context, tenantID, userID string, sta
 	return out, next, nil
 }
 
+// ListWalks returns team walks' own runs in (started_at, id) DESC order, one
+// keyset page at a time. See store.Store.
+func (s *Store) ListWalks(ctx context.Context, f store.WalkFilter, limit int, cursor string) ([]store.Run, string, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	where := `r.walk_team IS NOT NULL`
+	var args []any
+	for _, eq := range []struct{ column, value string }{
+		{"tenant_id", f.TenantID}, {"user_id", f.UserID}, {"walk_team", f.Team},
+	} {
+		if eq.value != "" {
+			args = append(args, eq.value)
+			where += fmt.Sprintf(` AND r.%s = $%d`, eq.column, len(args))
+		}
+	}
+	if len(f.Labels) > 0 {
+		want, err := json.Marshal(f.Labels)
+		if err != nil {
+			return nil, "", err
+		}
+		args = append(args, string(want))
+		where += fmt.Sprintf(` AND r.walk_labels @> $%d::jsonb`, len(args))
+	}
+	if in := store.RunStatusFilter(f.Statuses); len(in) > 0 {
+		args = append(args, in)
+		where += fmt.Sprintf(` AND r.status = ANY($%d)`, len(args))
+	}
+	if cursor != "" {
+		before, beforeID, err := store.DecodeRunCursor(cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		args = append(args, before, beforeID)
+		where += fmt.Sprintf(` AND (r.started_at, r.id) < ($%d, $%d)`, len(args)-1, len(args))
+	}
+	// One extra row says whether another page follows.
+	args = append(args, limit+1)
+	rows, err := s.pool.Query(ctx,
+		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
+		        r.model, r.provider, r.error,
+		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
+		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
+		        r.cost, r.cost_currency, r.credential_source, r.credential_scope_id, r.trace_id,
+		        r.run_config::text, r.result::text,
+		        s.agent
+		 FROM runs r LEFT JOIN sessions s ON r.session_id = s.id
+		 WHERE `+where+`
+		 ORDER BY r.started_at DESC, r.id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, "", fmt.Errorf("list walks: %w", err)
+	}
+	defer rows.Close()
+	out, err := scanRunRows(rows)
+	if err != nil {
+		return nil, "", fmt.Errorf("list walks: %w", err)
+	}
+	next := ""
+	if len(out) > limit {
+		out = out[:limit]
+		last := out[len(out)-1]
+		next = store.EncodeRunCursor(last.StartedAt, last.ID)
+	}
+	return out, next, nil
+}
+
 // ListRunsByWalk returns a walk's own run and its members in (started_at, id)
 // order, one keyset page at a time. See store.Store.
 func (s *Store) ListRunsByWalk(ctx context.Context, tenantID, walkID string, limit int, cursor string) ([]store.Run, string, error) {
@@ -3399,6 +3475,10 @@ func (s *Store) SnapshotRestoreRun(ctx context.Context, r store.Run) (bool, erro
 	if pcOK {
 		pcVal = pcJSON
 	}
+	walkLabels, err := store.EncodeWalkLabels(r.AgentID, r.ParentContext)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore run: encode walk labels: %w", err)
+	}
 	tag, err := s.pool.Exec(ctx,
 		`INSERT INTO runs(
 			id, session_id, status, started_at, completed_at, stop_reason,
@@ -3407,8 +3487,8 @@ func (s *Store) SnapshotRestoreRun(ctx context.Context, r store.Run) (bool, erro
 			agent_id, parent_agent_id, parent_run_id, user_id, last_heartbeat_at,
 			user_tier, agent_def_id, pause_state, parent_context, interactive, operator_key_restricted, isolated, run_config, walk_id, tenant_id,
 			idempotency_key, delivery_alt_key, retention, replica_id, credentials_no_user_scope, credential_lend, lend_eligible,
-			cache_write_long_tokens
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36)
+			cache_write_long_tokens, walk_team, walk_labels
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38::jsonb)
 		 ON CONFLICT (id) DO NOTHING`,
 		r.ID, r.SessionID, status, startedAt, completedAt, nullIfEmpty(r.StopReason),
 		r.InputTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens,
@@ -3426,6 +3506,7 @@ func (s *Store) SnapshotRestoreRun(ctx context.Context, r store.Run) (bool, erro
 		store.EncodeCredentialLend(r.CredentialLend),
 		r.LendEligible,
 		r.CacheWriteLongTokens,
+		nullIfEmpty(store.WalkTeam(r.AgentID)), nullIfEmpty(walkLabels),
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore run: %w", err)

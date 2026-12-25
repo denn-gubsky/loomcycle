@@ -346,7 +346,9 @@ var pinnedEntryKeys = map[string][]string{
 		"idempotency_key", "delivery_alt_key", "queued_input", "secrets_dropped", "transcript_events"},
 	"TranscriptEvent": {"seq", "ts_ns", "type", "payload"},
 	"runident.ParentContext": {"root_agent_run_id", "function_key", "tier_at_run", "board_scope", "board_chunk_id",
-		"board_document_id", "walk_id", "wave_id", "wave_index", "state", "state_visit"},
+		"board_document_id", "walk_id", "wave_id", "wave_index", "state", "state_visit",
+		// A walk's labels: refused at start when a value holds a known secret.
+		"labels"},
 
 	"SqlMemScope":        {"tenant", "scope", "scope_id", "ddl", "post_ddl", "tables", "doc_tail"},
 	"SqlMemDocTail":      {"ddl", "post_ddl", "tables"},

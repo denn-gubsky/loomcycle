@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -754,7 +755,7 @@ func TestSubAgent_InheritsParentContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRunByAgentID(parent-1): %v", err)
 	}
-	if parentRun.ParentContext == nil || *parentRun.ParentContext != *want {
+	if parentRun.ParentContext == nil || !reflect.DeepEqual(parentRun.ParentContext, want) {
 		t.Errorf("parent ParentContext = %+v, want %+v", parentRun.ParentContext, want)
 	}
 
@@ -772,7 +773,7 @@ func TestSubAgent_InheritsParentContext(t *testing.T) {
 			t.Errorf("child run %s ParentContext = nil; the parent's lineage did not propagate", cr.ID)
 			continue
 		}
-		if *cr.ParentContext != *want {
+		if !reflect.DeepEqual(cr.ParentContext, want) {
 			t.Errorf("child run %s ParentContext = %+v, want %+v", cr.ID, cr.ParentContext, want)
 		}
 	}

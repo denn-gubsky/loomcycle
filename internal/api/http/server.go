@@ -4647,6 +4647,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("GET /v1/runs/{run_id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleGetRun))))
 	// List one team walk's runs (?walk_id=, paged by ?cursor=) — the walk's own
 	// run and every member it spawned, which a user listing caps at 100 rows.
+	// List team walks, newest first, by label, team or status.
+	mux.Handle("GET /v1/walks", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListWalks))))
 	mux.Handle("GET /v1/runs", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListRuns))))
 	// RFC DI D5: configured (created, not started) runs.
 	mux.Handle("PATCH /v1/runs/{run_id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handlePatchConfiguredRun))))
@@ -7994,6 +7996,10 @@ type agentResponse struct {
 	// TeamProgress is, on a team walk's run, the state it is in and how much of
 	// its loop limits it has used. Single-run read only.
 	TeamProgress *providers.TeamProgressInfo `json:"team_progress,omitempty"`
+	// Team and Terminal are a walk's team and the end state it reached. Set by
+	// the listing of walks.
+	Team     string `json:"team,omitempty"`
+	Terminal string `json:"terminal,omitempty"`
 	// QueuePosition / QueueReason: where a QUEUED run stands now (RFC EI
 	// P3) — 1 is the next to start — and why it waits: "user_cap" (its user
 	// has its cap of runs active; the position then counts only that user's

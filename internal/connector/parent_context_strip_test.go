@@ -17,6 +17,7 @@ var (
 		"BoardScope": true, "BoardChunkID": true, "BoardDocumentID": true,
 		"WalkID": true, "WaveID": true, "WaveIndex": true,
 		"State": true, "StateVisit": true,
+		"Labels": true,
 	}
 )
 
@@ -47,6 +48,8 @@ func TestStripRuntimeParentContext_ClassifiesEveryField(t *testing.T) {
 			f.SetString("set-" + name)
 		case reflect.Int, reflect.Int64:
 			f.SetInt(7)
+		case reflect.Map:
+			f.Set(reflect.ValueOf(map[string]string{"k": "set-" + name}))
 		default:
 			t.Fatalf("ParentContext.%s has kind %s — extend this test for it", name, f.Kind())
 		}
@@ -84,6 +87,7 @@ func TestStripRuntimeParentContext_RuntimeOnlyContextBecomesNil(t *testing.T) {
 		{WalkID: "r_walk", WaveID: "wav_1", WaveIndex: 2},
 		{BoardScope: "user", BoardChunkID: "c1", BoardDocumentID: "d1"},
 		{State: "review", StateVisit: 4},
+		{Labels: map[string]string{"project": "p1"}},
 	} {
 		if got := StripRuntimeParentContext(pc); got != nil {
 			t.Errorf("StripRuntimeParentContext(%+v) = %+v, want nil", pc, got)

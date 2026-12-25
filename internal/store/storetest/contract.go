@@ -114,6 +114,9 @@ func Run(t *testing.T, factory Factory) {
 		{"ListRunsByWalkRefusesForeignCursor", testListRunsByWalkRefusesForeignCursor},
 		{"ListChildRunsPagesEveryChildOnceInOrder", testListChildRunsPagesEveryChildOnceInOrder},
 		{"ListChildRunsTenantFilterAndCursor", testListChildRunsTenantFilterAndCursor},
+		{"ListWalksPagesNewestFirst", testListWalksPagesNewestFirst},
+		{"ListWalksFilters", testListWalksFilters},
+		{"ListWalksShowsARestoredWalk", testListWalksShowsARestoredWalk},
 		{"DeleteRunSetRemovesExactlyTheSetsRows", testDeleteRunSetRemovesExactlyTheSetsRows},
 		{"DeleteRunSetRefusesALiveSet", testDeleteRunSetRefusesALiveSet},
 		{"DeleteRunSetRemovesANamedSessionOnlyWhenEmpty", testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty},
@@ -3414,14 +3417,14 @@ func testCreateRunParentContextRoundTrip(t *testing.T, s store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.ParentContext == nil || *run.ParentContext != *pc {
+	if run.ParentContext == nil || !reflect.DeepEqual(run.ParentContext, pc) {
 		t.Errorf("CreateRun did not return ParentContext: %+v", run.ParentContext)
 	}
 	got, err := s.GetRun(ctx, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ParentContext == nil || *got.ParentContext != *pc {
+	if got.ParentContext == nil || !reflect.DeepEqual(got.ParentContext, pc) {
 		t.Errorf("ParentContext not preserved through GetRun: got %+v want %+v", got.ParentContext, pc)
 	}
 

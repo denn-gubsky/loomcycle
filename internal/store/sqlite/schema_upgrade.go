@@ -203,6 +203,10 @@ func columnsSection2() schemaPlan {
 		// indexable column, backfilled below. See
 		// internal/store/postgres/migrations/0086_runs_walk_id.
 		`ALTER TABLE runs ADD COLUMN walk_id TEXT`,
+		// The team whose walk a run IS, and that walk's labels as a JSON
+		// object: what a listing of walks filters on. Mirrors postgres 0188.
+		`ALTER TABLE runs ADD COLUMN walk_team TEXT`,
+		`ALTER TABLE runs ADD COLUMN walk_labels TEXT`,
 		// A webhook delivery's second durable dedup key, beside
 		// idempotency_key. NULL on legacy rows + runs with one key. Its
 		// partial unique index is created in addIndexes. See
@@ -529,6 +533,8 @@ func indexesSection() schemaPlan {
 		// ListRunsByWalk: a walk's members in (started_at, id) order. Here, after
 		// addColumns, so an upgraded DB has the column before its index.
 		`CREATE INDEX IF NOT EXISTS runs_by_walk            ON runs(walk_id, started_at, id) WHERE walk_id IS NOT NULL`,
+		// ListWalks: a tenant's walks, newest first. Mirrors postgres 0188.
+		`CREATE INDEX IF NOT EXISTS runs_walks              ON runs(tenant_id, started_at DESC, id DESC) WHERE walk_team IS NOT NULL`,
 		// RFC DT: the boot seed reads the latest timed calls per (provider,
 		// model). Here, after addColumns, so an upgraded DB has duration_ms
 		// before an index names it; partial, so untimed history costs nothing.

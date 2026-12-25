@@ -52,6 +52,10 @@ It has three modes:
   lower, each 1 to 1000: `{"max_iterations": 5, "states": {"develop": 4},
   "transitions": [{"from": "review", "on": "pushback:rework", "max_takes": 1}]}`.
   A state or transition the team does not have is refused.
+- `labels` — names to find this walk by later, name to value:
+  `{"project": "p-17"}`. At most 8, fixed once it starts, on every run in the
+  walk. Inside another walk you keep that walk's labels and may only add. Never
+  put a secret in one.
 - `breakpoints` — starter states to pause at before they dispatch; each pause
   asks a person to release or abort. Turning the breakpoint off while the walk
   waits at it releases the walk.

@@ -2106,6 +2106,9 @@ export interface ParentContext {
    *  share it, and a revisit of the same state gets a new one. Absent outside
    *  a walk. */
   state_visit?: number;
+  /** The labels the team walk was started with, on every run in it. Set by
+   *  the runtime: what a caller sends here is ignored. */
+  labels?: Record<string, string>;
 }
 
 export interface ContinueOptions extends RunOverrideOptions {
@@ -2281,8 +2284,14 @@ export interface Agent {
    *  held. */
   held_review?: HeldReview;
   /** On a team walk's run: the last state it entered and its loop counts.
-   *  {@link LoomcycleClient.getAgent} / getRun only. */
+   *  {@link LoomcycleClient.getAgent} / getRun / listWalks only. */
   team_progress?: TeamProgressInfo;
+  /** A walk's team. {@link LoomcycleClient.listWalks} only. */
+  team?: string;
+  /** The end state a walk reached; absent while it runs, and when it failed or
+   *  was cancelled. {@link LoomcycleClient.listWalks} only (a single run read
+   *  has it in `result.terminal`). */
+  terminal?: string;
   /** Where a `queued` run stands now: 1 is the next to start. For
    *  `queue_reason: "user_cap"` it counts only the same user's waiting runs.
    *  {@link LoomcycleClient.getAgent} / getRun only, from the replica that
@@ -2615,6 +2624,30 @@ export type AgentList = Agent[] & { truncated?: boolean };
 
 /** One page of a team walk's runs ({@link LoomcycleClient.listWalkRuns}),
  *  ordered by started_at then run id. `next_cursor` is "" on the last page. */
+export interface WalksPage {
+  /** The walks' own runs, newest first. */
+  walks: Agent[];
+  /** Pass back as `cursor`. "" on the last page, and only there: a page can be
+   *  short, or empty, and still go on. */
+  next_cursor: string;
+}
+
+/** What {@link LoomcycleClient.listWalks} filters on. An unset field does not
+ *  filter. */
+export interface ListWalksOptions {
+  /** A walk must have every one of these labels, each with exactly this value. */
+  labels?: Record<string, string>;
+  team?: string;
+  /** One status or several (a walk in any of them). Omitted: every status. */
+  status?: AgentStatus | AgentStatus[];
+  /** Admin only: one tenant's walks. Ignored for everyone else. */
+  tenant?: string;
+  /** Page size, 1 to 100. Default 50. */
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
 export interface WalkRunsPage {
   agents: Agent[];
   next_cursor: string;
@@ -6122,6 +6155,12 @@ export interface TeamRunTarget {
   /** Loop limits for this walk in place of the definition's, higher or lower.
    *  A state or transition the team does not have is refused. */
   limits?: TeamRunLimits;
+  /** Names to find this walk by later with {@link LoomcycleClient.listWalks},
+   *  name to value: at most 8, a name of lower-case letters, digits, `_`, `.`
+   *  and `-` starting with a letter, a value of 1 to 128 bytes. Fixed once the
+   *  walk starts, and on every run in it as `parent_context.labels`. Everyone
+   *  who can read the walk sees them: never put a secret in one. */
+  labels?: Record<string, string>;
 }
 
 /** What {@link LoomcycleClient.runTeam} returns for `mode: "detach"` — the

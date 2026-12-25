@@ -376,6 +376,21 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 				}
 			}`),
 		},
+		{
+			Name:        "list_walks",
+			Description: "List team walks, newest first, one page at a time: find a project's walks without already holding their run ids. Each row is a walk's own run with its `team`, its labels (`parent_context.labels`), its status, where it stands (`team_progress`), what it waits for (`awaited_state`), and `terminal`, the end state it reached. Filter by `labels` (the ones the walk was started with; all must match), `team` and `statuses`; with no filter it lists every walk you may read. A page can be short or even empty while `next_cursor` is not: only an empty `next_cursor` is the end. Do NOT use it to see the runs inside one walk (list_runs with walk_id) or to poll one walk you hold the run_id of (get_run). It returns no final text.",
+			InputSchema: rawJSON(`{
+				"type": "object",
+				"properties": {
+					"labels":   {"type": "object", "additionalProperties": {"type": "string"}, "maxProperties": 8, "description": "Label name to value; a walk must have every one, with exactly that value."},
+					"team":     {"type": "string", "description": "Only this team's walks."},
+					"statuses": {"type": "array", "items": {"type": "string", "enum": ["queued", "running", "completed", "failed", "cancelled"]}, "description": "Walks in any of these. Omitted: every status."},
+					"tenant":   {"type": "string", "description": "Admin only: one tenant's walks. Ignored for everyone else."},
+					"limit":    {"type": "integer", "minimum": 1, "maximum": 100, "description": "Page size, default 50."},
+					"cursor":   {"type": "string", "description": "The next_cursor of the previous page."}
+				}
+			}`),
+		},
 
 		// --- Agent management ---
 		{

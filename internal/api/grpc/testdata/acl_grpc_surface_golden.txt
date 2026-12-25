@@ -66,6 +66,7 @@ ListTeamChannels	substrate:tenant	false	subscribe channel:*
 ListUserAgents	runs:read	true	read run:*
 ListUserAppSignIns	substrate:tenant	false	read principal:user:*
 ListWalkRuns	runs:read	true	read run:*
+ListWalks	runs:read	true	read run:*
 MCPServerDef	substrate:tenant	false	read def:mcpserver/*
 Memory	substrate:tenant	false	read memory:*
 MemoryBackendDef	substrate:tenant	false	read def:memorybackend/*
