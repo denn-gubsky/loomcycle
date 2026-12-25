@@ -99,6 +99,7 @@ func (rs *runStartStream) run(in runner.RunInput, refuse func(error)) {
 				"agent_id":        agentID,
 				"run_id":          runID,
 				"session_id":      sessionID,
+				"user_id":         rs.s.userOfRun(rs.r.Context(), runID),
 				"parent_agent_id": nil,
 				"parent_context":  rs.parent,
 			})
