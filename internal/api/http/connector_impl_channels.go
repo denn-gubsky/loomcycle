@@ -56,7 +56,7 @@ func resolveChannelScope(ctx context.Context, scopeStr, scopeID string) (store.M
 		if scopeID == "" {
 			return "", "", fmt.Errorf("%w: scope=user requires scope_id", connector.ErrChannelScopeInvalid)
 		}
-		if p, ok := auth.PrincipalFromContext(ctx); auth.OwnRowsOnly(p, ok) && scopeID != p.Subject {
+		if p, ok := auth.PrincipalFromContext(ctx); !auth.UserChannelAllowed(p, ok, scopeID) {
 			return "", "", fmt.Errorf("%w: no such channel", connector.ErrChannelNotDeclared)
 		}
 		return store.MemoryScopeUser, scopeID, nil

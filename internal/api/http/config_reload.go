@@ -144,6 +144,12 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 		return ReloadResult{}, fmt.Errorf("%w: %v", config.ErrReloadInvalid, err)
 	}
 
+	// A reload puts principals live at once, so a short secret is refused here
+	// as at boot.
+	if err := candidate.ShortSecretRefusal(); err != nil {
+		return ReloadResult{}, fmt.Errorf("%w: %v", config.ErrReloadInvalid, err)
+	}
+
 	// A sign-in gate needs a credential, as at boot (gatesWithoutAuthRefusal):
 	// a reload must not put a login page in front of open mode.
 	if gates := candidate.ResolvedAuth.SignInGateNames(); len(gates) > 0 {

@@ -124,9 +124,14 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	// A hand-set secret short enough to guess (ruling R10, A-7). A WARN, not
-	// a FAIL: refusing would stop existing installs on upgrade.
+	// A hand-set secret short enough to guess: the server refuses to start with
+	// one on a listener beyond loopback (config.Config.ShortSecretRefusal), so that is a FAIL.
+	public := cfg.NonLoopbackListeners()
 	for _, name := range cfg.ShortAuthSecrets() {
+		if len(public) > 0 && !cfg.AllowShortSecrets() {
+			r.fail("Secret length", fmt.Sprintf("%s is shorter than %d characters and %s binds beyond loopback: the server refuses to start. Replace it with `openssl rand -hex 32`, bind to 127.0.0.1, or set LOOMCYCLE_ALLOW_SHORT_SECRETS=1", name, config.MinHandSetSecretLen, strings.Join(public, ", ")))
+			continue
+		}
 		r.warn("Secret length", fmt.Sprintf("%s is shorter than %d characters, which can be guessed on a server others can reach. Use a minted token: `openssl rand -hex 32`", name, config.MinHandSetSecretLen))
 	}
 
@@ -402,6 +407,8 @@ type configForDoctor interface {
 	NonLoopbackListeners() []string
 	// AllowOpenMode reports LOOMCYCLE_ALLOW_OPEN_MODE=1.
 	AllowOpenMode() bool
+	// AllowShortSecrets reports LOOMCYCLE_ALLOW_SHORT_SECRETS=1.
+	AllowShortSecrets() bool
 	// DeclaredPrincipals counts the config `principals:`, inert ones included;
 	// any at all turns authentication on.
 	DeclaredPrincipals() int

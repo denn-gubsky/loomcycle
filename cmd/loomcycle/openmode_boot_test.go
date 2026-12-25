@@ -53,6 +53,24 @@ func TestBoot_OpenModeOnNonLoopbackRefused(t *testing.T) {
 	}
 }
 
+// A bearer secret short enough to guess stops the boot on a public listener;
+// the operator can opt in.
+func TestBoot_ShortSecretOnNonLoopbackRefused(t *testing.T) {
+	b := newOpenModeBoot(t)
+	short := map[string]string{"LOOMCYCLE_AUTH_TOKEN": "legacy-test-bearer"}
+	res := b.boot(t, "0.0.0.0", short)
+	if res.served || res.exitErr == nil || !strings.Contains(res.log, "LOOMCYCLE_ALLOW_SHORT_SECRETS=1") {
+		t.Fatalf("a short secret on 0.0.0.0: served=%v exit=%v; want a refused boot naming the opt-in\n%s", res.served, res.exitErr, res.log)
+	}
+	if strings.Contains(res.log, "legacy-test-bearer") {
+		t.Error("the log shows the secret")
+	}
+	short["LOOMCYCLE_ALLOW_SHORT_SECRETS"] = "1"
+	if res := b.boot(t, "0.0.0.0", short); !res.served {
+		t.Fatalf("a short secret, opted in, did not serve /healthz\n%s", res.log)
+	}
+}
+
 // A non-loopback gRPC listener is refused the same way, even with the HTTP
 // listener on loopback: it serves the same routes under the same open-mode
 // decision.
@@ -142,7 +160,7 @@ func TestBoot_DeclaredPrincipalsWithoutLegacySecretIsNotOpenMode(t *testing.T) {
 	if err := os.WriteFile(b.cfgPath, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res := b.boot(t, "0.0.0.0", map[string]string{"LOOMCYCLE_ALICE_TOKEN": "lct_boot_test_alice"})
+	res := b.boot(t, "0.0.0.0", map[string]string{"LOOMCYCLE_ALICE_TOKEN": "boot-test-alice-boot-test-alice-boot"})
 	if !res.served {
 		t.Fatalf("auth by config principals on 0.0.0.0 did not serve /healthz\n%s", res.log)
 	}

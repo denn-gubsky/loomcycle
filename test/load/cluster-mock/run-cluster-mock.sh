@@ -16,7 +16,7 @@
 # from N to keep N × pool under the container's max_connections.
 #
 # Prereqs:
-#   export LOOMCYCLE_AUTH_TOKEN=loomcycle   # shared bearer + Web UI token
+#   export LOOMCYCLE_AUTH_TOKEN=$(openssl rand -hex 32) # shared bearer + Web UI token
 #
 # Usage (from repo root):
 #   ./test/load/cluster-mock/run-cluster-mock.sh --replicas 2 --scale 100
@@ -78,7 +78,7 @@ require docker
 require go
 require jq
 require psql
-: "${LOOMCYCLE_AUTH_TOKEN:?LOOMCYCLE_AUTH_TOKEN must be set (e.g. export LOOMCYCLE_AUTH_TOKEN=loomcycle)}"
+: "${LOOMCYCLE_AUTH_TOKEN:?LOOMCYCLE_AUTH_TOKEN must be set (openssl rand -hex 32)}"
 
 case "$SCENARIO" in none|cancel|crash) ;; *) echo "✗ unknown --scenario $SCENARIO (none|cancel|crash)" >&2; exit 1 ;; esac
 if ! [[ "$REPLICAS" =~ ^[1-9][0-9]*$ ]]; then echo "✗ --replicas must be a positive integer" >&2; exit 1; fi

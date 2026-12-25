@@ -4805,7 +4805,11 @@ type Env struct {
 	// is unauthenticated — on a listener beyond loopback. Without it such a boot
 	// is refused (RFC ES #8); on loopback open mode needs no opt-in.
 	AllowOpenMode bool
-	DataDir       string
+	// AllowShortSecrets (LOOMCYCLE_ALLOW_SHORT_SECRETS=1) lets the server start
+	// on a listener beyond loopback with a hand-set bearer secret under
+	// MinHandSetSecretLen characters. Without it such a boot is refused.
+	AllowShortSecrets bool
+	DataDir           string
 	// HTTPHostAllowlist is the comma-separated list of hostnames the
 	// HTTP and WebFetch tools may reach. Empty = both tools refuse all
 	// calls. Suffix-matched: an entry "example.com" matches both
@@ -5834,6 +5838,7 @@ func applyEnvCore(cfg *Config) {
 		TokenAuthorityInherit:    os.Getenv("LOOMCYCLE_TOKEN_AUTHORITY_INHERIT") == "1",
 		PublicConfig:             os.Getenv("LOOMCYCLE_PUBLIC_CONFIG") == "1",
 		AllowOpenMode:            os.Getenv("LOOMCYCLE_ALLOW_OPEN_MODE") == "1",
+		AllowShortSecrets:        os.Getenv("LOOMCYCLE_ALLOW_SHORT_SECRETS") == "1",
 		DataDir:                  getenvDefault("LOOMCYCLE_DATA_DIR", "./data"),
 		HTTPHostAllowlist:        splitCSV(os.Getenv("LOOMCYCLE_HTTP_HOST_ALLOWLIST")),
 		HTTPPrivateHostAllowlist: splitCSV(os.Getenv("LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST")),

@@ -319,8 +319,8 @@ networks:
 Don't expose `8787` publicly. The compose publishes it on every interface of the
 host in plain HTTP, so on your LAN the bearer and the Web UI cookie travel
 unencrypted. Reach the app through TLS: a tunnel or TLS proxy, or a tailnet. A
-hand-set `LOOMCYCLE_AUTH_TOKEN` should be at least 32 characters (`openssl rand -hex 32`);
-the server warns at start about a shorter one, and a source that sends 20 wrong
+hand-set `LOOMCYCLE_AUTH_TOKEN` must be at least 32 characters (`openssl rand -hex 32`);
+the server refuses to start with a shorter one, and a source that sends 20 wrong
 bearers in 15 minutes is refused for 15 minutes.
 
 Point your existing `cloudflared` tunnel at the app's
@@ -704,6 +704,7 @@ runtime's image needs no ffmpeg or poppler, so any of the runtime images works.
 | A file is refused because it crashed the converter | Converting it killed a worker (usually memory), so it is refused for an hour rather than take the next worker down. Raise the workers' `mem_limit` if the file is legitimate. |
 | `no config found` at boot | Image predates RFC AQ — pin `denngubsky/loomcycle:1.6.0` or newer. |
 | Crash-loop ending `auth: refusing to start in open mode on LOOMCYCLE_LISTEN_ADDR=0.0.0.0:8787` | No `LOOMCYCLE_AUTH_TOKEN` reached the container, so the server would serve every route unauthenticated on the LAN, and it refuses to. The `env_file` didn't load or lacks the token (Phase 4) — fix that; don't set `LOOMCYCLE_ALLOW_OPEN_MODE`. |
+| Crash-loop ending `auth: refusing to start on LOOMCYCLE_LISTEN_ADDR=0.0.0.0:8787 with a bearer secret shorter than 32 characters` | The hand-set token named in the message can be guessed. Replace it with `openssl rand -hex 32` in the `env_file` and in every client that sends it. To start while you do that, set `LOOMCYCLE_ALLOW_SHORT_SECRETS=1` for the time being. |
 | (browser) pinchtab crash-loops `mkdir: can't create directory '/data/.config': Permission denied` | `pinchtab-data` dataset not owned by 1000 — `chown -R 1000:1000 /mnt/APPS2/loomcycle/pinchtab-data`. |
 | (browser) `dev/exec` expose → `network loom-dev not found` | The sidecar image predates 1.43.0 (no expose seam), or nothing created `loom-dev` — use `docker-compose.browser.yaml` (declares the network + a multi-arch sidecar). |
 | (browser) browser step → `navigation blocked by IDPI: Domain not in allowlist` | Add the alias to PinchTab's allowlist (step 5 above) and restart the sidecar. |

@@ -17,9 +17,8 @@ services:
     ports:
       - "8787:8787"
     environment:
-      # Bearer token for the demo. ROTATE before production — see
-      # README "Production deployment" section.
-      LOOMCYCLE_AUTH_TOKEN: ${LOOMCYCLE_AUTH_TOKEN:-demo-token-change-me}
+      # Bearer token, from .env (openssl rand -hex 32).
+      LOOMCYCLE_AUTH_TOKEN: ${LOOMCYCLE_AUTH_TOKEN:?set it in .env, see .env.example}
 
       # OTEL — send spans to the local collector.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318

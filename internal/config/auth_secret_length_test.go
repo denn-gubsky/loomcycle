@@ -2,6 +2,7 @@ package config
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -36,5 +37,43 @@ func TestShortAuthSecrets_NamesEachHandSetSecretUnder32Characters(t *testing.T) 
 	}
 	if got := (&Config{}).ShortAuthSecrets(); len(got) != 0 {
 		t.Fatalf("open mode reported a secret: %q", got)
+	}
+}
+
+// A short hand-set secret stops the boot only where others can reach the
+// listener and the operator has not opted in, and the refusal names the
+// variable, never the value.
+func TestShortSecretRefusal_OnlyOnAPublicListenerWithoutOptIn(t *testing.T) {
+	const short, long = "guess-me", "0123456789abcdef0123456789abcdef"
+	cases := []struct {
+		name string
+		env  Env
+		want bool
+	}{
+		{"short, public", Env{AuthToken: short, ListenAddr: "0.0.0.0:8787"}, true},
+		{"short, public gRPC only", Env{AuthToken: short, ListenAddr: "127.0.0.1:8787", GrpcAddr: ":8788"}, true},
+		{"short, loopback", Env{AuthToken: short, ListenAddr: "127.0.0.1:8787"}, false},
+		{"short, opted in", Env{AuthToken: short, ListenAddr: "0.0.0.0:8787", AllowShortSecrets: true}, false},
+		{"32 characters, public", Env{AuthToken: long, ListenAddr: "0.0.0.0:8787"}, false},
+		{"no hand-set secret", Env{ListenAddr: "0.0.0.0:8787"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := (&Config{Env: tc.env}).ShortSecretRefusal()
+			if (err != nil) != tc.want {
+				t.Fatalf("ShortSecretRefusal = %v, want refused=%v", err, tc.want)
+			}
+			if err == nil {
+				return
+			}
+			for _, w := range []string{"LOOMCYCLE_AUTH_TOKEN", "LOOMCYCLE_ALLOW_SHORT_SECRETS=1"} {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("the refusal does not name %s: %v", w, err)
+				}
+			}
+			if strings.Contains(err.Error(), short) {
+				t.Errorf("the refusal shows the secret: %v", err)
+			}
+		})
 	}
 }
