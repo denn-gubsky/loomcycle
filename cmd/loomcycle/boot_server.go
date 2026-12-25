@@ -93,7 +93,7 @@ func (b *boot) buildServer() {
 		// The deployment guides quote this refusal's text; keep it.
 		fatal(fmt.Sprintf("auth: %v", err))
 	}
-	if err := shortSecretRefusal(cfg); err != nil {
+	if err := cfg.ShortSecretRefusal(); err != nil {
 		fatal(fmt.Sprintf("auth: %v", err))
 	}
 	if err := strictModeRefusal(bootAuthConfigured, cfg); err != nil {
@@ -129,7 +129,7 @@ func (b *boot) buildServer() {
 	if w := lchttp.ProxyThrottleWarning(cfg); w != "" {
 		slog.Warn(w)
 	}
-	// A hand-set secret short enough to guess that shortSecretRefusal let
+	// A hand-set secret short enough to guess that ShortSecretRefusal let
 	// through: on loopback, which a tunnel can still publish, or opted in. The
 	// variable's name only.
 	for _, name := range cfg.ShortAuthSecrets() {

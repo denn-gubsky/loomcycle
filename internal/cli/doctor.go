@@ -125,7 +125,7 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// A hand-set secret short enough to guess: the server refuses to start with
-	// one on a listener beyond loopback (shortSecretRefusal), so that is a FAIL.
+	// one on a listener beyond loopback (config.Config.ShortSecretRefusal), so that is a FAIL.
 	public := cfg.NonLoopbackListeners()
 	for _, name := range cfg.ShortAuthSecrets() {
 		if len(public) > 0 && !cfg.AllowShortSecrets() {

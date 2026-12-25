@@ -49,24 +49,6 @@ func openModeRefusal(authConfigured bool, authErr error, env *config.Env) error 
 		strings.Join(public, ", "))
 }
 
-// shortSecretRefusal returns the error that stops a boot on a listener beyond
-// loopback with a hand-set bearer secret short enough to guess, or nil. The
-// limit on wrong bearers slows one address, not many of them, so length is what
-// protects such a secret. LOOMCYCLE_ALLOW_SHORT_SECRETS=1 lifts it. The message
-// names the variables, never a value or a length.
-func shortSecretRefusal(cfg *config.Config) error {
-	short := cfg.ShortAuthSecrets()
-	public := cfg.Env.NonLoopbackListeners()
-	if len(short) == 0 || len(public) == 0 || cfg.Env.AllowShortSecrets {
-		return nil
-	}
-	return fmt.Errorf("refusing to start on %s with a bearer secret shorter than %d characters: %s. "+
-		"This address is reachable beyond this machine, and a short secret can be guessed. "+
-		"Replace it with `openssl rand -hex 32` here and in every client that sends it, "+
-		"bind to 127.0.0.1, or set LOOMCYCLE_ALLOW_SHORT_SECRETS=1 to start anyway",
-		strings.Join(public, ", "), config.MinHandSetSecretLen, strings.Join(short, ", "))
-}
-
 // strictModeRefusal returns the error that stops a boot in strict mode with no
 // credential configured, or nil. Strict mode (RFC FA §4) means a person signs
 // in only through a configured gate, while open mode serves every route with

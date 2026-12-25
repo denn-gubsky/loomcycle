@@ -35,6 +35,7 @@ func tokenAuthServer(t *testing.T, legacy string) (*Server, store.Store) {
 	hookReg := hooks.NewSet()
 	cfg := &config.Config{}
 	cfg.Env.AuthToken = legacy
+	cfg.Env.ListenAddr = "127.0.0.1:8787" // the default; an empty one counts as public
 	cfg.Env.OperatorTokenPepper = testTokenPepper
 	s := &Server{
 		cfgHolder:      config.NewHolder(cfg),
