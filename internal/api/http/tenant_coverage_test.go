@@ -34,7 +34,7 @@ import (
 //	GET  /v1/runs/{run_id}/interrupts                tenantStore.InterruptListByRun (this table + TestHandleListRunInterrupts_RejectsCrossTenant)
 //	GET  /v1/users/{user_id}/interrupts              tenantStore.InterruptListByUser (this table + TestHandleListUserInterrupts_RejectsCrossTenant)
 //	GET  /v1/users/{user_id}/agents/stream           StreamUserRunStates tenant filter (TestConnector_StreamUserRunStates_TenantScopedDropsCrossTenant)
-//	*    /v1/users/{user_id}/channels/{name}/*        requirePrincipalOwnsPathUser  (TestHandleUserChannelPeek_RejectsCrossSubject)
+//	*    /v1/users/{user_id}/channels/{name}/*        auth.UserChannelAllowed       (TestHandleUserChannelPeek_RejectsCrossSubject, TestUserChannels_TenantOperator*)
 //
 // The /v1/_* admin surfaces are OUT of scope (requiredScopeFor gates them at
 // substrate:admin; super-admin sees all tenants by design).

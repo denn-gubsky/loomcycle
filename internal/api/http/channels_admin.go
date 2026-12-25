@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -348,21 +349,19 @@ func (s *Server) handleAdminChannelBroadcast(w http.ResponseWriter, r *http.Requ
 // may proceed. On a bad id or a cross-subject access it writes the response and
 // returns ("", false).
 //
-// Ownership gate: channel_messages carry NO tenant column (the whole-tenant
-// isolation that runs/sessions get would need the deferred tenant_id
-// denormalisation), so the safe no-schema mitigation is per-SUBJECT — a
-// non-admin principal may act ONLY on its own subject's channels. Without it a
-// channel-scoped tenant token could read/write any user's channel by changing
-// the path (user_ids aren't secret). Opaque 404 on mismatch (no existence
-// oracle — same posture sessionOwnershipOK gives). Admin / legacy / open mode
-// are unrestricted.
+// Ownership gate (auth.UserChannelAllowed): a member acts only on its own
+// subject's channels. Without it a channel-scoped token could read/write any
+// user's channel by changing the path (user_ids aren't secret). Opaque 404 on
+// mismatch (no existence oracle — same posture sessionOwnershipOK gives). A
+// tenant operator acts on any user's in its own tenant, which the store keys
+// by the principal's tenant. Admin / legacy / open mode are unrestricted.
 func (s *Server) userChannelScopeID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	userID := r.PathValue("user_id")
 	if !connector.ValidUserID(userID) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_user_id", connector.UserIDRule)
 		return "", false
 	}
-	if !requirePrincipalOwnsPathUser(r.Context(), userID) {
+	if p, ok := auth.PrincipalFromContext(r.Context()); !auth.UserChannelAllowed(p, ok, userID) {
 		writeJSONError(w, http.StatusNotFound, "unknown_channel", "no such channel")
 		return "", false
 	}
