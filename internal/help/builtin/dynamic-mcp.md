@@ -60,7 +60,7 @@ name, description, transport ("http" | "streamable-http" |
 "stdio" [opt-in]), url, headers (map<string,string>),
 command/args/env (stdio only), binary_results,
 binary_results_min_bytes, discovery, call_timeout_seconds,
-discovered_tools (cached;
+image_results, discovered_tools (cached;
 refreshed via rediscover)
 ```
 
@@ -83,6 +83,17 @@ refused at `create` / `fork`. Both keys are content (part of
 `content_sha256`); `passthrough` and `4096` hash as their absence. A
 `fork` that sets `binary_results: passthrough` drops an inherited
 minimum. A yaml `mcp_servers.<name>` entry takes the same two keys.
+
+**Pictures.** A picture the server returns (an MCP `image` block) is kept
+in the run's inbox and the model reads a one-line reference to it.
+`image_results: model` also shows it to a model that can see images: at
+most 4 a call, scaled to 1568 px on the long side. Each costs context on
+every later turn. A picture that cannot be shown, or a model that cannot
+see images, leaves the reference and a line saying why; the call still
+succeeds. A failed call shows none. Set it only for a server you trust to
+put pictures in front of the model: text in a picture can try to instruct
+it, as text in a result can. The key is content; `inbox`, the default,
+hashes as its absence. A yaml `mcp_servers.<name>` entry takes it too.
 
 **Whose credential lists the tools.** `discovery: tenant` (the default)
 reads the tool list with the tenant's stored credential, never a user's

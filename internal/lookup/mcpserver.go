@@ -65,6 +65,8 @@ type MCPServerSpec struct {
 	// CallTimeoutSeconds is the server's call_timeout_seconds (0 = the
 	// transport's own limit).
 	CallTimeoutSeconds int
+	// ImageResults is the server's image_results ("", inbox or model).
+	ImageResults string
 }
 
 // MCPServer resolves an MCP server NAME to its effective runtime spec
@@ -132,6 +134,7 @@ func MCPServer(cfg *config.Config, dyn MCPDynamicRegistry, tenantID, name string
 				BinaryResultsMinBytes: srv.BinaryResultsMinBytes,
 				Discovery:             srv.Discovery,
 				CallTimeoutSeconds:    srv.CallTimeoutSeconds,
+				ImageResults:          srv.ImageResults,
 			}, true
 		}
 	}
@@ -172,6 +175,8 @@ type SubstrateMCPServer struct {
 	Discovery string `json:"discovery,omitempty"`
 	// CallTimeoutSeconds mirrors mcpServerOverlay's call_timeout_seconds.
 	CallTimeoutSeconds int `json:"call_timeout_seconds,omitempty"`
+	// ImageResults mirrors mcpServerOverlay's image_results.
+	ImageResults string `json:"image_results,omitempty"`
 	// OperatorAuthored is server-stamped on create and fork, never taken from
 	// an overlay: true when the version was saved with operator authority, or
 	// keeps an operator's connection fields unchanged. Only such a version may

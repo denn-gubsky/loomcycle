@@ -107,3 +107,21 @@ func TestLoad_MCPCallTimeout(t *testing.T) {
 		}
 	}
 }
+
+// image_results reaches the server's config, and an unknown value refuses the
+// load.
+func TestLoad_MCPImageResults(t *testing.T) {
+	for _, v := range []string{"inbox", "model"} {
+		cfg, err := loadYAMLString(t, binaryResultsYAMLHead+"    image_results: "+v+"\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.MCPServers["ms365"].ImageResults; got != v {
+			t.Errorf("image_results = %q, want %q", got, v)
+		}
+	}
+	_, err := loadYAMLString(t, binaryResultsYAMLHead+"    image_results: both\n")
+	if err == nil || !strings.Contains(err.Error(), "mcp_servers.ms365") || !strings.Contains(err.Error(), "image_results") {
+		t.Errorf("err = %v", err)
+	}
+}

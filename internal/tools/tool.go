@@ -87,6 +87,11 @@ type Result struct {
 	// loop sends them with the tool_result, or refuses them for a model that
 	// cannot see images.
 	Images []Image
+	// ImagesOptional says the result stands without its pictures: one that
+	// cannot be sent, or a model that cannot see them, leaves a line in Text
+	// and the call a success. For a tool that did something and also returned
+	// a picture, where a failed call would be made again.
+	ImagesOptional bool
 
 	// Untrusted names, for a successful call, the stored or fetched content
 	// the result carries ("Memory get", "WebFetch"); empty for any other

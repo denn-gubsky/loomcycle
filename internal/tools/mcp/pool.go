@@ -677,9 +677,12 @@ func (t *mcpTool) Execute(ctx context.Context, input json.RawMessage) (tools.Res
 	if res.IsError {
 		lcotel.SetToolIsError(span)
 	}
+	pol := t.pool.policyFor(ctx, t.server)
 	return tools.Result{
-		Text:    withUpstreamStructured(renderResult(ctx, t.server, t.toolName, input, res, t.pool.policyFor(ctx, t.server)), res.StructuredContent),
-		IsError: res.IsError,
+		Text:           withUpstreamStructured(renderResult(ctx, t.server, t.toolName, input, res, pol), res.StructuredContent),
+		IsError:        res.IsError,
+		Images:         resultImages(res, pol),
+		ImagesOptional: true, // the call is done; failing it would have it made again
 	}, nil
 }
 

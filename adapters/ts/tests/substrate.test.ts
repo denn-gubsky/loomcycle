@@ -567,7 +567,7 @@ describe("ensureMcpServer / mcpServerDefVerify (v0.18.0)", () => {
     expect(body.overlay.binary_results).toBe("capture");
   });
 
-  it("binaryResultsMinBytes, callTimeoutSeconds: sent as the overlay's keys", async () => {
+  it("binaryResultsMinBytes, callTimeoutSeconds, imageResults: sent as the overlay's keys", async () => {
     const { client, fetchMock } = makeClient([
       jsonResponse({
         def_id: "mdf_3",
@@ -585,11 +585,13 @@ describe("ensureMcpServer / mcpServerDefVerify (v0.18.0)", () => {
       binaryResults: "capture",
       binaryResultsMinBytes: 256,
       callTimeoutSeconds: 900,
+      imageResults: "model",
     });
     const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
     expect(body.overlay.binary_results).toBe("capture");
     expect(body.overlay.binary_results_min_bytes).toBe(256);
     expect(body.overlay.call_timeout_seconds).toBe(900);
+    expect(body.overlay.image_results).toBe("model");
   });
 
   it("auto-discovery: surfaces discoveredToolCount from the create response (no rediscover)", async () => {

@@ -4447,6 +4447,28 @@ type MCPServer struct {
 	// (the default) leaves an http server its built-in 5 minutes and a stdio
 	// server no limit of its own. See ValidateMCPCallTimeout.
 	CallTimeoutSeconds int `yaml:"call_timeout_seconds"`
+	// ImageResults is where a picture the server returns goes: "inbox" (the
+	// default, also "") keeps it in the run's inbox and hands the model a
+	// reference; "model" also shows it to a model that can see images. See
+	// ValidateMCPImageResults.
+	ImageResults string `yaml:"image_results"`
+}
+
+// The values of an MCP server's image_results.
+const (
+	MCPImageResultsInbox = "inbox"
+	MCPImageResultsModel = "model"
+)
+
+// ValidateMCPImageResults refuses an image_results value that is neither inbox
+// nor model. "" is inbox. Shared by the yaml loader and the MCPServerDef
+// substrate.
+func ValidateMCPImageResults(v string) error {
+	switch v {
+	case "", MCPImageResultsInbox, MCPImageResultsModel:
+		return nil
+	}
+	return fmt.Errorf("image_results %q is not one of %q, %q", v, MCPImageResultsInbox, MCPImageResultsModel)
 }
 
 // MaxMCPCallTimeoutSeconds is the longest call_timeout_seconds a server may

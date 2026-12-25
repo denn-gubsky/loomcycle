@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 )
 
@@ -142,16 +143,46 @@ func callArgName(args json.RawMessage) string {
 // MCP says standard base64; the URL alphabet and missing padding are taken
 // too, because servers send both.
 func captureBase64(ctx context.Context, it inbox.Item, data string) string {
-	data = strings.TrimSpace(data)
-	var raw []byte
-	var err error
-	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
-		if raw, err = enc.DecodeString(data); err == nil {
-			break
-		}
-	}
+	raw, err := decodeBlock(data)
 	if err != nil {
 		return fmt.Sprintf("[file not kept: its base64 did not decode · from %s]", it.Origin)
 	}
 	return inbox.Capture(ctx, it, raw).Stub
+}
+
+func decodeBlock(data string) (raw []byte, err error) {
+	data = strings.TrimSpace(data)
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if raw, err = enc.DecodeString(data); err == nil {
+			return raw, nil
+		}
+	}
+	return nil, err
+}
+
+// resultImages is the pictures of a result the model is shown under the
+// server's image_results: model, beside the reference renderResult leaves for
+// each. Image blocks only: a resource is a file, whatever it holds. A failed
+// call shows none, since a provider may refuse a picture in a failed result.
+// One that does not decode is left out here and named in the text.
+func resultImages(res *CallToolResult, pol ResultPolicy) []tools.Image {
+	if !pol.ShowImages || res == nil || res.IsError {
+		return nil
+	}
+	var out []tools.Image
+	for _, b := range res.Content {
+		if b.Type != "image" {
+			continue
+		}
+		var blk struct {
+			Data string `json:"data"`
+		}
+		if json.Unmarshal(b.Raw, &blk) != nil {
+			continue
+		}
+		if raw, err := decodeBlock(blk.Data); err == nil {
+			out = append(out, tools.Image{Data: raw})
+		}
+	}
+	return out
 }

@@ -59,6 +59,9 @@ func (d *Dispatcher) checkImages(ctx context.Context, res Result) Result {
 	if len(res.Images) == 0 {
 		return res
 	}
+	if res.ImagesOptional {
+		return d.fitOptionalImages(ctx, res)
+	}
 	if len(res.Images) > MaxResultImages {
 		return refusePictures(res, fmt.Sprintf("the tool returned %d pictures; a call may return at most %d", len(res.Images), MaxResultImages))
 	}
@@ -72,6 +75,42 @@ func (d *Dispatcher) checkImages(ctx context.Context, res Result) Result {
 	}
 	res.Images = out
 	return res
+}
+
+// fitOptionalImages is checkImages for a result that stands without its
+// pictures: the first MaxResultImages that can be sent are, and a line in the
+// text says why each other one was not.
+func (d *Dispatcher) fitOptionalImages(ctx context.Context, res Result) Result {
+	var out []Image
+	for i, im := range res.Images {
+		if len(out) == MaxResultImages {
+			res.Text = withPictureNote(res.Text, fmt.Sprintf("%d more not shown: a call may show at most %d", len(res.Images)-i, MaxResultImages))
+			break
+		}
+		fitted, err := d.fitImage(ctx, im)
+		if err != nil {
+			res.Text = withPictureNote(res.Text, fmt.Sprintf("picture %d not shown: %v", i+1, err))
+			continue
+		}
+		out = append(out, fitted)
+	}
+	res.Images = out
+	return res
+}
+
+// WithoutImages is a result that stands without its pictures, sent without
+// them, its text saying why.
+func (r Result) WithoutImages(why string) Result {
+	r.Text = withPictureNote(r.Text, why)
+	r.Images = nil
+	return r
+}
+
+func withPictureNote(text, note string) string {
+	if text != "" {
+		text += "\n"
+	}
+	return text + "[" + note + "]"
 }
 
 func (d *Dispatcher) fitImage(ctx context.Context, im Image) (Image, error) {

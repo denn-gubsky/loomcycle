@@ -30,10 +30,14 @@ func visionGateFor(opts *RunOptions) visionGate {
 // admit refuses a result's pictures to a model that cannot see them, before
 // the call they would ride in: the call fails saying so, and the run goes on.
 // The same gate as a user's image (RFC AT), but here the model asked for the
-// picture, so the model is told rather than the run ended.
+// picture, so the model is told rather than the run ended. A result that
+// stands without its pictures loses them and stays a success.
 func (g visionGate) admit(res tools.Result) tools.Result {
 	if len(res.Images) == 0 || g.sees {
 		return res
+	}
+	if res.ImagesOptional {
+		return res.WithoutImages(fmt.Sprintf("%d picture(s) not shown: model %q on provider %q cannot see images", len(res.Images), g.model, g.provider))
 	}
 	text := fmt.Sprintf("the tool returned %d picture(s), but model %q on provider %q cannot see images, so they were not sent", len(res.Images), g.model, g.provider)
 	if res.Text != "" {
