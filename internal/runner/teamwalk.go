@@ -60,8 +60,8 @@ type TeamWalkInput struct {
 	Isolated              bool
 	// CredentialsNoUserScope is RunInput.CredentialsNoUserScope for the walk:
 	// every member it spawns resolves $cred: for its agent and tenant only,
-	// never in UserID's own scope. A webhook sets it always (its user can
-	// come from the delivery); a schedule unless its author could act as its
+	// never in UserID's own scope. A webhook sets it unless it acts as its
+	// user (its user can come from the delivery); a schedule unless its author could act as its
 	// user.
 	CredentialsNoUserScope bool
 	// ACLOwner is RunInput.ACLOwner for the walk: the trigger definition's
@@ -72,6 +72,8 @@ type TeamWalkInput struct {
 	// before. An unreadable set refuses the start with ErrACLUnavailable; a
 	// deny, with an error that Is ErrAgentNotAllowed.
 	ACLOwner *authz.SubjectRef
+	// ActsAsUser is RunInput.ActsAsUser for the walk and every member it spawns.
+	ActsAsUser *ActsAsUser
 
 	// IdempotencyKey and DeliveryAltKey are the durable dedup identities of
 	// the delivery that asked for this walk (see RunInput.IdempotencyKey).

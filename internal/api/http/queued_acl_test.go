@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -103,7 +104,7 @@ func TestQueuedRun_RecordsItsCallersACLOrigin(t *testing.T) {
 	// SourceIP: the starting request's client, re-stamped on a resume or a
 	// restart (RFC FY Part E); the test server's client is loopback.
 	want := aclOriginRecord{TenantID: "acme", Subject: "dev", TokenDefID: "def_worker", Class: "member", Transport: "http", SourceIP: "127.0.0.1"}
-	if rec.ACLOrigin == nil || *rec.ACLOrigin != want {
+	if rec.ACLOrigin == nil || !reflect.DeepEqual(*rec.ACLOrigin, want) {
 		t.Errorf("queued record acl_origin = %+v, want %+v", rec.ACLOrigin, want)
 	}
 	releaseOnce.Do(func() { close(release) })

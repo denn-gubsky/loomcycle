@@ -44,7 +44,7 @@ func TestBuildRunInput_NoGoalMapping_SegmentIsRawBody(t *testing.T) {
 	body := []byte(`{"action":"opened","number":7}`)
 	w := config.Webhook{Agent: "a"}
 	proj := projectResult{Fields: map[string]string{}, RawBody: body}
-	in := buildRunInput(w, proj, map[string]bool{}, func(string) string { return "" }, nil)
+	in := buildRunInput("w", w, proj, map[string]bool{}, func(string) string { return "" }, nil)
 	if len(in.Segments) != 1 || len(in.Segments[0].Content) != 1 {
 		t.Fatalf("unexpected segment shape: %+v", in.Segments)
 	}

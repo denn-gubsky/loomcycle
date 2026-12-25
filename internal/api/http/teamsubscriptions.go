@@ -317,7 +317,7 @@ func (s *Server) subscriptionOwnerCtx(ctx context.Context, sub teamSubscription)
 		}
 		return ctx, nil
 	}
-	return s.triggerWalkOwnerCtx(ctx, p.ACLOwner, sub.Name)
+	return s.triggerWalkOwnerCtx(ctx, p.ACLOwner, nil, sub.Name)
 }
 
 // warnOnce reports true the first time it sees a key. The zero value works,

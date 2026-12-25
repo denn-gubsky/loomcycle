@@ -2,6 +2,8 @@ package http
 
 import (
 	"context"
+	"slices"
+	"sync"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
@@ -171,10 +173,51 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 // the set its parent held when it was spawned — so a narrowing is reported
 // on the transcript of each run it reaches.
 func (s *Server) liveACLFor(acl *authz.Effective) *tools.LiveACL {
-	if acl == nil || s.aclResolver == nil || !s.aclLiveOn(acl.Subject.TenantID) {
+	if acl == nil || s.aclResolver == nil {
 		return nil
 	}
-	return tools.NewLiveACL(acl, s.aclResolver.ResolveSubject)
+	held := acl.HeldTo()
+	live := s.aclLiveOn(acl.Subject.TenantID)
+	for _, h := range held {
+		live = live || s.aclLiveOn(h.TenantID)
+	}
+	if !live {
+		return nil
+	}
+	if len(held) == 0 {
+		return tools.NewLiveACL(acl, s.aclResolver.ResolveSubject)
+	}
+	return tools.NewLiveACL(acl, s.liveHeld(held))
+}
+
+// liveHeld reads a subject's current set held to those of held, for a run that
+// several subjects' rules bind. An unchanged reading is the same pointer, as
+// the resolver's is: the live view reports a change by it.
+func (s *Server) liveHeld(held []authz.SubjectRef) tools.LiveResolveFunc {
+	var mu sync.Mutex
+	var parts []*authz.Effective
+	var last *authz.Effective
+	return func(ctx context.Context, subject authz.Subject) (*authz.Effective, error) {
+		now := make([]*authz.Effective, 0, len(held)+1)
+		eff, err := s.aclResolver.ResolveSubject(ctx, subject)
+		if err != nil {
+			return nil, err
+		}
+		now = append(now, eff)
+		for _, h := range held {
+			ceiling, err := s.aclResolver.ResolveSubject(ctx, h.AsSubject())
+			if err != nil {
+				return nil, err
+			}
+			now, eff = append(now, ceiling), eff.Within(ceiling)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(now, parts) {
+			parts, last = now, eff
+		}
+		return last, nil
+	}
 }
 
 // aclLiveOn reports whether a run of tenant follows its caller's rules as they

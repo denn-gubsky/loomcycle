@@ -1477,6 +1477,7 @@ describe("v0.9.x Channel CRUD — publish / subscribe / peek / ack", () => {
         messages: [
           { id: "msg_1", value: { x: 1 }, published_at: "2026-05-22T12:00:00.000Z" },
         ],
+        next_cursor: "cur_1",
       }),
     ]);
     const resp = await client.peekChannel("team-updates", {
@@ -1485,6 +1486,7 @@ describe("v0.9.x Channel CRUD — publish / subscribe / peek / ack", () => {
       fromCursor: "cur_0",
     });
     expect(resp.messages).toHaveLength(1);
+    expect(resp.next_cursor).toBe("cur_1");
     expect(fetchMock.mock.calls[0]![0]).toBe(
       "http://test-loomcycle:8787/v1/_channels/team-updates/peek?from_cursor=cur_0&max_messages=5",
     );

@@ -2376,6 +2376,12 @@ export interface RunSpec {
    *  `maxWallSeconds`: past it the run ends `cancelled` with
    *  `stop_reason: "wall_limit"`. Absent when the run has no such limit. */
   max_wall_seconds?: number;
+  /** The metadata the run was started with: its caller's, or its webhook's or
+   *  schedule's. Never what a webhook took from a payload. Secrets the server
+   *  knows are masked. */
+  metadata?: Record<string, unknown>;
+  /** The run was started with metadata over 16 KiB, which is not kept. */
+  metadata_omitted?: boolean;
   /** The run started with its tree's ephemeral volumes read-only: its own
    *  definition, or an ancestor's, says `ephemeral_volumes: "ro"`. A resume
    *  restores it whatever the definition says by then. */
@@ -8095,6 +8101,10 @@ export interface PeekChannelOptions {
 export interface ChannelPeekResult {
   channel: string;
   messages: ChannelMessageItem[];
+  /** Pass it as `fromCursor` to read only what came after this answer. When
+   *  nothing is new it is the cursor you asked with. Nothing is consumed.
+   *  Absent from a server older than this field. */
+  next_cursor?: string;
 }
 
 /** Where one of a team's own channels is declared, among the team's stored
@@ -8159,13 +8169,16 @@ export interface PeekTeamChannelOptions {
 }
 
 /** Response shape for {@link LoomcycleClient.peekTeamChannel}. Like
- *  {@link ChannelPeekResult} it carries no cursor: a peek never advances one. */
+ *  {@link ChannelPeekResult} it says where to read on from and consumes
+ *  nothing. */
 export interface TeamChannelPeekResult {
   team: string;
   name: string;
   scope: "tenant" | "user";
   declared_in: TeamChannelDeclaredIn;
   messages: ChannelMessageItem[];
+  /** As {@link ChannelPeekResult}'s. */
+  next_cursor?: string;
 }
 
 /** Options for {@link LoomcycleClient.releaseTeamChannel}. */
@@ -8661,6 +8674,16 @@ export interface EnsureMcpServerOptions {
    *  run's own. Part of the registration's content. Sent as the overlay's
    *  `discovery`. */
   discovery?: "tenant" | "anonymous";
+  /** How long one tool call to the server may take, in seconds: 1 to 3600.
+   *  Left out, a call ends after 5 minutes. Part of the registration's
+   *  content. Sent as the overlay's `call_timeout_seconds`. */
+  callTimeoutSeconds?: number;
+  /** Where a picture the server returns goes. `"inbox"` (the default) keeps
+   *  it in the run's inbox and hands the model a one-line reference.
+   *  `"model"` also shows it to a model that can see images, at most 4 a
+   *  call; each costs context. Part of the registration's content. Sent as
+   *  the overlay's `image_results`. */
+  imageResults?: "inbox" | "model";
   /** Force a `tools/list` refresh after registering. Default false.
    *
    *  You usually do NOT need this: registration auto-discovers the upstream's
@@ -9768,6 +9791,15 @@ export interface WebhookDefOverlay {
    *  tenant the run executes in (400 `unknown_user`). Off by default. Needs
    *  `payload_mapping.user_id`; `spawn` and `team` only. */
   require_known_user?: boolean;
+  /** The run acts as its mapped user: it reads that user's own stored
+   *  credentials too, and the user's access rules bind it beside the
+   *  author's. Implies `require_known_user`; needs `auth.kind: hmac` with
+   *  `signing_secret_env`, never a stored secret. Only an admin outside a run
+   *  may set it, and a fork by anyone else drops it. */
+  act_as_user?: boolean;
+  /** The only users `act_as_user` accepts; empty or left out, every active
+   *  user of the tenant. */
+  act_as_users?: string[];
   /** Non-secret metadata the agent receives as trusted. */
   metadata?: Record<string, unknown>;
   /** The tenant spawned runs execute in — taken from the def, never from the

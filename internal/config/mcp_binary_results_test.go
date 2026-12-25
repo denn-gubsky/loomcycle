@@ -89,3 +89,39 @@ func TestLoad_MCPBinaryResultsMinBytesRefused(t *testing.T) {
 		t.Errorf("the floor itself: %v", err)
 	}
 }
+
+// call_timeout_seconds reaches the server's config, and one outside 1..3600
+// refuses the load.
+func TestLoad_MCPCallTimeout(t *testing.T) {
+	cfg, err := loadYAMLString(t, binaryResultsYAMLHead+"    call_timeout_seconds: 3600\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.MCPServers["ms365"].CallTimeoutSeconds; got != 3600 {
+		t.Errorf("call_timeout_seconds = %d, want 3600", got)
+	}
+	for _, v := range []string{"-1", "3601"} {
+		_, err := loadYAMLString(t, binaryResultsYAMLHead+"    call_timeout_seconds: "+v+"\n")
+		if err == nil || !strings.Contains(err.Error(), "mcp_servers.ms365") || !strings.Contains(err.Error(), "call_timeout_seconds") {
+			t.Errorf("%s: err = %v", v, err)
+		}
+	}
+}
+
+// image_results reaches the server's config, and an unknown value refuses the
+// load.
+func TestLoad_MCPImageResults(t *testing.T) {
+	for _, v := range []string{"inbox", "model"} {
+		cfg, err := loadYAMLString(t, binaryResultsYAMLHead+"    image_results: "+v+"\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.MCPServers["ms365"].ImageResults; got != v {
+			t.Errorf("image_results = %q, want %q", got, v)
+		}
+	}
+	_, err := loadYAMLString(t, binaryResultsYAMLHead+"    image_results: both\n")
+	if err == nil || !strings.Contains(err.Error(), "mcp_servers.ms365") || !strings.Contains(err.Error(), "image_results") {
+		t.Errorf("err = %v", err)
+	}
+}

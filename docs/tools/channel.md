@@ -60,6 +60,7 @@ Wildcards are anchored at the end (`findings/*` matches `findings/alpha` but NOT
 
 // Peek — non-consuming read (debugging or at-least-once consumer pattern):
 { "op": "peek", "channel": "findings", "from_cursor": "cur_0", "max_messages": 10 }
+//   → { "messages": [...], "next_cursor": "cur_...", "channel": "findings" }; pass next_cursor as the next from_cursor
 
 // Release — hand the oldest N messages held on a `hold:` channel to
 // subscribers. Needs the PUBLISH allowlist (it completes a publish):

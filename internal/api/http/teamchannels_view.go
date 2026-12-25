@@ -240,7 +240,8 @@ func (s *Server) PeekTeamChannel(ctx context.Context, req connector.TeamChannelP
 	}
 	out := connector.TeamChannelPeekResult{
 		Team: req.Team, Name: d.local, Scope: d.def.Scope, DeclaredIn: d.declaredIn,
-		Messages: make([]connector.ChannelMessage, 0, len(msgs)),
+		Messages:   make([]connector.ChannelMessage, 0, len(msgs)),
+		NextCursor: store.ChannelPeekNextCursor(msgs, req.FromCursor),
 	}
 	for _, m := range msgs {
 		out.Messages = append(out.Messages, connector.ChannelMessage{

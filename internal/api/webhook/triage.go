@@ -245,8 +245,8 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The user a real delivery would be refused for (require_known_user).
-	if wd.RequireKnownUser {
+	// The user a real delivery would be refused for (require_known_user, act_as_user).
+	if wd.ChecksUser() {
 		if known, kerr := rec.knownUser(r.Context(), wd, proj.Fields["user_id"]); kerr != nil || !known {
 			verdict := verdictRejectedUnknownUser
 			if kerr != nil {
@@ -262,7 +262,7 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 	// the team exists and declares these variables is known only to a real
 	// start, which a dry-run must not make.
 	if wd.Delivery == "team" {
-		in, terr := buildTeamWalkInput(wd, proj, body)
+		in, terr := buildTeamWalkInput(name, wd, proj, body)
 		if terr != nil {
 			verdict := "rejected_mapping"
 			if errors.Is(terr, errTeamVarRefused) {
@@ -289,7 +289,7 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 	//    so the preview matches exactly what a delivery would produce, then
 	//    project ONLY the non-sensitive fields — credential VALUES are
 	//    dropped, keys retained.
-	in := buildRunInput(wd, proj, rec.envAllowlist, rec.getenv, rec.logger)
+	in := buildRunInput(name, wd, proj, rec.envAllowlist, rec.getenv, rec.logger)
 	keys := make([]string, 0, len(in.UserCredentials))
 	for k := range in.UserCredentials {
 		keys = append(keys, k)

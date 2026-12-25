@@ -5856,7 +5856,17 @@ func dispatchHooked(
 	// the model with no classification. Keep the tool's structured fields;
 	// a hook that turns a failure into a success takes the failure's
 	// classification with it, since Error is nil on success by contract.
+	//
+	// Pictures are not on that wire, so a hook that fails the call takes them
+	// with what it refused. One that rewrites the text takes them too where the
+	// result stands without them (an MCP server's): nothing else tells it they
+	// are there. A built-in tool's stay, since the picture is the answer and a
+	// hook that only wraps text would lose it.
+	drop := post.Result.IsError || r.ImagesOptional && r.Text != post.Result.Text
 	r.Text, r.IsError = post.Result.Text, post.Result.IsError
+	if drop && len(r.Images) > 0 {
+		r = r.WithoutImages(fmt.Sprintf("%d picture(s) not shown: a hook changed this result", len(r.Images)))
+	}
 	if !r.IsError {
 		r.Error = nil
 	}

@@ -764,6 +764,47 @@ accept only your own users:
 - It changes only which deliveries are accepted. The run still does not use
   that user's own stored credentials.
 
+## A run that acts as its user — `act_as_user`
+
+A webhook's run is recorded under the user a delivery names, but it never
+reads that user's own stored credentials. An admin can let it:
+
+```yaml
+  tracker-task:
+    delivery: spawn
+    agent: worker
+    tenant_id: acme
+    act_as_user: true
+    act_as_users: ["alice", "bob"]   # optional: nobody else
+    auth: { kind: hmac, header: X-Signature, signing_secret_env: LOOMCYCLE_TRACKER_SECRET }
+    payload_mapping:
+      user_id: "$.assignee"
+```
+
+- A `$cred:` the run resolves is looked up for its agent, then **its user**,
+  then the tenant, as in a run the user started.
+- The run is held to two sets of access rules: the user's and the webhook
+  author's. What either denies is denied. An isolated user's run is isolated.
+- It implies `require_known_user`. With `act_as_users`, a user who is not
+  listed gets the same `400 unknown_user`.
+- It needs `auth.kind: hmac`: the signature covers the body that names the
+  user. A bearer secret can be sent again with another body.
+- The secret must be `signing_secret_env`. One stored as a credential
+  (`auth.secret`) is refused: whoever may write the tenant's credentials could
+  replace it and sign as any user.
+- Only an **admin** outside a run may set it, or the operator's yaml. A fork by
+  anyone else drops it, keeps the user check on, and answers
+  `act_as_user_dropped`. Anyone who may retire such a version can switch it off;
+  only an admin brings it back.
+- Each run it starts writes a `trigger_acts_as_user` audit record: the webhook,
+  its version, the user and the run.
+- `delivery: spawn` and `team` only. A team's own webhooks do not have it.
+
+**The risk.** Whoever holds the signing secret can start this agent as any user
+the webhook accepts, with text of their own in the prompt and that user's
+credentials within reach of the agent's tools. Give the agent few tools, list
+the users, and keep the secret as carefully as a password.
+
 ## `tenant_id` — which tenant the spawned run executes as
 
 Set `tenant_id:` on a webhook def to make its **spawn** run execute as that

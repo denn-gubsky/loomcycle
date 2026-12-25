@@ -182,3 +182,36 @@ func TestToolImages_EdgeIsTheVisionPathEdge(t *testing.T) {
 		t.Errorf("tools.MaxImageEdge = %d, vision.MaxImageEdge = %d", MaxImageEdge, vision.MaxImageEdge)
 	}
 }
+
+// A result that stands without its pictures stays a success whatever happens
+// to them: what fits is sent, up to the bound, and the text says why each
+// other one was not.
+func TestToolImages_OptionalPicturesNeverFailTheCall(t *testing.T) {
+	ok, bad := Image{Data: encodePNG(t, 8, 6)}, Image{Data: []byte("not a picture")}
+	for name, tc := range map[string]struct {
+		in    []Image
+		sent  int
+		notes []string
+	}{
+		"all fit":         {[]Image{ok, ok}, 2, nil},
+		"one cannot":      {[]Image{bad, ok}, 1, []string{"picture 1 not shown"}},
+		"none can":        {[]Image{bad}, 0, []string{"picture 1 not shown"}},
+		"over the bound":  {[]Image{ok, ok, ok, ok, ok, ok}, MaxResultImages, []string{"2 more not shown"}},
+		"over, first bad": {[]Image{bad, ok, ok, ok, ok}, MaxResultImages - 1, []string{"picture 1 not shown", "1 more not shown"}},
+		"over the edge":   {[]Image{{Data: encodePNG(t, MaxImageEdge+1, 2)}, ok}, 1, []string{"picture 1 not shown"}},
+	} {
+		d := NewDispatcher([]Tool{&pictureTool{res: Result{Text: "clicked", Images: tc.in, ImagesOptional: true}}})
+		res := callPic(t, d)
+		if res.IsError || len(res.Images) != tc.sent || !strings.HasPrefix(res.Text, "clicked") {
+			t.Errorf("%s: %d sent, IsError %v: %s", name, len(res.Images), res.IsError, res.Text)
+		}
+		if tc.notes == nil && res.Text != "clicked" {
+			t.Errorf("%s: %s", name, res.Text)
+		}
+		for _, n := range tc.notes {
+			if !strings.Contains(res.Text, n) {
+				t.Errorf("%s: %q does not say %q", name, res.Text, n)
+			}
+		}
+	}
+}

@@ -59,7 +59,8 @@ A row in `mcp_server_defs` carries the substrate's content fields:
 name, description, transport ("http" | "streamable-http" |
 "stdio" [opt-in]), url, headers (map<string,string>),
 command/args/env (stdio only), binary_results,
-binary_results_min_bytes, discovery, discovered_tools (cached;
+binary_results_min_bytes, discovery, call_timeout_seconds,
+image_results, discovered_tools (cached;
 refreshed via rediscover)
 ```
 
@@ -83,6 +84,17 @@ refused at `create` / `fork`. Both keys are content (part of
 `fork` that sets `binary_results: passthrough` drops an inherited
 minimum. A yaml `mcp_servers.<name>` entry takes the same two keys.
 
+**Pictures.** A picture the server returns (an MCP `image` block) is kept
+in the run's inbox and the model reads a one-line reference to it.
+`image_results: model` also shows it to a model that can see images: at
+most 4 a call, scaled to 1568 px on the long side. Each costs context on
+every later turn. A picture that cannot be shown, or a model that cannot
+see images, leaves the reference and a line saying why; the call still
+succeeds. A failed call shows none. Set it only for a server you trust to
+put pictures in front of the model: text in a picture can try to instruct
+it, as text in a result can. The key is content; `inbox`, the default,
+hashes as its absence. A yaml `mcp_servers.<name>` entry takes it too.
+
 **Whose credential lists the tools.** `discovery: tenant` (the default)
 reads the tool list with the tenant's stored credential, never a user's
 or an agent's, because the list is shown to the whole tenant. A per-run
@@ -96,6 +108,16 @@ server that lists its tools without sign-in. Tool calls always use the
 run's own credential. The key is content; `tenant` hashes as its
 absence. A yaml `mcp_servers.<name>` entry takes it too, and a stdio
 server has no headers for it to act on.
+
+**How long a call may take.** `call_timeout_seconds` (1 to 3600) is the
+limit for one tool call to the server. Left out, a call to an http
+server ends after 5 minutes, and one to a stdio server has no limit of
+its own. The run waits, and holds its slot, for as long as the call
+takes. A call that passes the limit comes back to the model as a failed
+call, and the run goes on; the server may still be working on it, so a
+tool that changes something should be safe to call twice. The handshake
+keeps its own, shorter limits. The key is content, and a yaml
+`mcp_servers.<name>` entry takes it too.
 
 Plus the standard substrate metadata: `def_id`, `version`,
 `parent_def_id`, `created_at`, `created_by_*`, `retired`,

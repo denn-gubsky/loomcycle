@@ -54,6 +54,15 @@ type runConfigRecord struct {
 	// a resumed run is still bound by it, and so the run's spec shows it.
 	MaxWallSeconds int `json:"max_wall_seconds,omitempty"`
 
+	// Metadata is the run's trusted metadata (RunInput.Metadata: the caller's,
+	// or its webhook's or schedule's), so whoever may read the run can tell
+	// what it was started for. Never the part a webhook projected from a
+	// payload, which is anyone's text. Masked as a walk's input is, and absent
+	// past runMetadataCap, which MetadataOmitted then says. For reading only:
+	// a resume and a continuation do not take it back.
+	Metadata        json.RawMessage `json:"metadata,omitempty"`
+	MetadataOmitted bool            `json:"metadata_omitted,omitempty"`
+
 	// EphemeralReadOnly is true when the run started with its tree's
 	// ephemeral volumes read-only: its own definition said
 	// `ephemeral_volumes: ro`, or an ancestor's did. It is recorded, and a
@@ -591,6 +600,24 @@ func teamWalkRecordOf(r *redact.Redactor, spec builtin.WalkRunSpec) *teamWalkRec
 	return rec
 }
 
+// runMetadataCap bounds the metadata a run record keeps. The record is decoded
+// on many reads, and metadata is meant for a repository name or a policy.
+const runMetadataCap = 16 << 10
+
+// runMetadataRecord is a run's trusted metadata as its record keeps it, the
+// secrets r knows masked. omitted reports metadata too large to keep: a part of
+// it would read as the whole.
+func runMetadataRecord(r *redact.Redactor, m map[string]any) (kept json.RawMessage, omitted bool) {
+	if len(m) == 0 {
+		return nil, false
+	}
+	b, err := json.Marshal(m)
+	if err != nil || len(b) > runMetadataCap {
+		return nil, true
+	}
+	return r.Bytes(b), false
+}
+
 // cutUTF8 returns at most n bytes of s, ending on a rune boundary so the cut
 // never leaves half a character that JSON would turn into U+FFFD.
 func cutUTF8(s string, n int) string {
@@ -792,6 +819,10 @@ type aclOriginRecord struct {
 	// condition reads what it read at the start. "" for a run with no client
 	// (a schedule's fire) or one recorded before it was kept.
 	SourceIP string `json:"source_ip,omitempty"`
+	// HeldTo is the other subjects whose rules bind the run too: the author of
+	// a webhook whose run acts as its user (Subject). Their sets are compiled
+	// again beside Subject's wherever it is.
+	HeldTo []authz.SubjectRef `json:"held_to,omitempty"`
 }
 
 // noClientTransports are the origins that have no client by nature.
@@ -829,6 +860,7 @@ func aclOriginOf(ctx context.Context, eff *authz.Effective) *aclOriginRecord {
 	return &aclOriginRecord{
 		TenantID: eff.Subject.TenantID, Subject: eff.Subject.ID, TokenDefID: eff.Subject.TokenDefID,
 		Class: eff.Subject.Class, Transport: authz.TransportFrom(ctx), SourceIP: sourceIPString(ctx),
+		HeldTo: eff.HeldTo(),
 	}
 }
 

@@ -79,6 +79,12 @@ type DynamicMCPServerSpec struct {
 	// Discovery is the def's discovery ("", tenant or anonymous), read when
 	// the pool builds the server's client.
 	Discovery string
+	// CallTimeoutSeconds is the def's call_timeout_seconds (0 = the
+	// transport's own limit), read by the result policy at each call.
+	CallTimeoutSeconds int
+	// ImageResults is the def's image_results ("", inbox or model), read
+	// likewise.
+	ImageResults string
 }
 
 // DynamicRegistry holds runtime-registered MCP server specs. One

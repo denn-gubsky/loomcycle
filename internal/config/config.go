@@ -4141,6 +4141,17 @@ type Webhook struct {
 	// RequireKnownUser refuses a delivery whose mapped user_id is not an
 	// active user of TenantID. Off, the name is a label nobody checks.
 	RequireKnownUser bool `json:"require_known_user,omitempty" yaml:"require_known_user"`
+	// ActAsUser makes a delivery's run act as its mapped user: a $cred: it
+	// resolves is looked up in that user's own scope too, and the user's
+	// access rules bind it beside the author's. Implies RequireKnownUser.
+	// Only operator yaml and an admin outside a run may set it. See
+	// CheckWebhookActAsUser.
+	ActAsUser bool `json:"act_as_user,omitempty" yaml:"act_as_user"`
+	// ActAsUsers, when set, are the only users ActAsUser accepts.
+	ActAsUsers []string `json:"act_as_users,omitempty" yaml:"act_as_users"`
+	// DefID is the stored version this was read from, for an audit record;
+	// "" for operator yaml. Set by the lookup, never read from a definition.
+	DefID string `json:"-" yaml:"-"`
 	// Team is the team whose walk a delivery=team webhook starts, detached,
 	// with the raw request body as its input. Looked up in TenantID only, when
 	// a delivery arrives (teams are runtime definitions).
@@ -4446,6 +4457,46 @@ type MCPServer struct {
 	// credential is sent. A tool call always uses the run's own. No effect on
 	// a stdio server, which has no headers. See ValidateMCPDiscovery.
 	Discovery string `yaml:"discovery"`
+	// CallTimeoutSeconds is how long one tool call to the server may take: 0
+	// (the default) leaves an http server its built-in 5 minutes and a stdio
+	// server no limit of its own. See ValidateMCPCallTimeout.
+	CallTimeoutSeconds int `yaml:"call_timeout_seconds"`
+	// ImageResults is where a picture the server returns goes: "inbox" (the
+	// default, also "") keeps it in the run's inbox and hands the model a
+	// reference; "model" also shows it to a model that can see images. See
+	// ValidateMCPImageResults.
+	ImageResults string `yaml:"image_results"`
+}
+
+// The values of an MCP server's image_results.
+const (
+	MCPImageResultsInbox = "inbox"
+	MCPImageResultsModel = "model"
+)
+
+// ValidateMCPImageResults refuses an image_results value that is neither inbox
+// nor model. "" is inbox. Shared by the yaml loader and the MCPServerDef
+// substrate.
+func ValidateMCPImageResults(v string) error {
+	switch v {
+	case "", MCPImageResultsInbox, MCPImageResultsModel:
+		return nil
+	}
+	return fmt.Errorf("image_results %q is not one of %q, %q", v, MCPImageResultsInbox, MCPImageResultsModel)
+}
+
+// MaxMCPCallTimeoutSeconds is the longest call_timeout_seconds a server may
+// set. The call holds its run, and the run's slot, for as long as it takes.
+const MaxMCPCallTimeoutSeconds = 3600
+
+// ValidateMCPCallTimeout refuses a call_timeout_seconds outside
+// 1..MaxMCPCallTimeoutSeconds. 0 is unset. Shared by the yaml loader and the
+// MCPServerDef substrate.
+func ValidateMCPCallTimeout(n int) error {
+	if n < 0 || n > MaxMCPCallTimeoutSeconds {
+		return fmt.Errorf("call_timeout_seconds %d is not between 1 and %d", n, MaxMCPCallTimeoutSeconds)
+	}
+	return nil
 }
 
 // The values of an MCP server's discovery.
@@ -8545,6 +8596,9 @@ func validateStaticWebhook(name string, w Webhook) error {
 	if err := CheckWebhookKnownUser(w); err != nil {
 		return fmt.Errorf("webhooks.%s: %w", name, err)
 	}
+	if err := CheckWebhookActAsUser(w); err != nil {
+		return fmt.Errorf("webhooks.%s: %w", name, err)
+	}
 	if err := CheckWebhookAuthoring(w); err != nil {
 		return fmt.Errorf("webhooks.%s: %w", name, err)
 	}
@@ -8594,6 +8648,41 @@ func CheckWebhookKnownUser(w Webhook) error {
 	}
 	if w.PayloadMapping["user_id"] == "" {
 		return fmt.Errorf("require_known_user needs payload_mapping.user_id: without it no delivery names a user")
+	}
+	return nil
+}
+
+// ChecksUser reports whether a delivery's user must be a user of the tenant.
+func (w Webhook) ChecksUser() bool { return w.RequireKnownUser || w.ActAsUser }
+
+// CheckWebhookActAsUser refuses act_as_user where a delivery could not be
+// trusted to name the user, or names none: it needs a signature over the body
+// (a bearer secret can be sent again with another body) by a key only the
+// operator sets, a mapped user_id and a delivery that runs as a user. Asked
+// when the webhook is written and again at each delivery.
+func CheckWebhookActAsUser(w Webhook) error {
+	if !w.ActAsUser {
+		if len(w.ActAsUsers) > 0 {
+			return fmt.Errorf("act_as_users limits act_as_user, which is not set")
+		}
+		return nil
+	}
+	switch w.Delivery {
+	case "", "spawn", "team":
+	default:
+		return fmt.Errorf("act_as_user is read only by delivery: spawn and team; delivery %q runs as no user", w.Delivery)
+	}
+	if kind := w.WithProviderDefaults().Auth.Kind; kind != "" && kind != "hmac" {
+		return fmt.Errorf("act_as_user needs auth.kind: hmac, whose signature covers the body that names the user; this webhook's is %q", kind)
+	}
+	if w.Auth.Secret != "" || w.Auth.PreviousSecret != "" {
+		return fmt.Errorf("act_as_user needs auth.signing_secret_env: a secret stored as a credential can be replaced by anyone who may write the tenant's credentials, who could then sign a delivery as any user")
+	}
+	if w.PayloadMapping["user_id"] == "" {
+		return fmt.Errorf("act_as_user needs payload_mapping.user_id: without it no delivery names a user")
+	}
+	if slices.Contains(w.ActAsUsers, "") {
+		return fmt.Errorf("act_as_users holds an empty user id")
 	}
 	return nil
 }

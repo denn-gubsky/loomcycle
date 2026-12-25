@@ -101,11 +101,13 @@ async def test_subscribe_channel_decodes_messages_and_cursor():
 async def test_peek_channel_decodes_messages():
     client = _make_client()
     resp = pb.PeekChannelResponse(
+        next_cursor="cur_1",
         channel="c", messages=[pb.ChannelMessage(id="m1", value=b"{}")]
     )
     fake, _ = _async_returning(resp)
     client._stub.PeekChannel = fake  # type: ignore[attr-defined]
     out = await client.peek_channel("c")
+    assert out["next_cursor"] == "cur_1"
     assert out["channel"] == "c"
     assert out["messages"][0]["id"] == "m1"
 

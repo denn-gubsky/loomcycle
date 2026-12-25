@@ -115,6 +115,12 @@ func validateMCPServers(c *Config) error {
 		if err := ValidateMCPDiscovery(srv.Discovery); err != nil {
 			return fmt.Errorf("mcp_servers.%s: %w", name, err)
 		}
+		if err := ValidateMCPCallTimeout(srv.CallTimeoutSeconds); err != nil {
+			return fmt.Errorf("mcp_servers.%s: %w", name, err)
+		}
+		if err := ValidateMCPImageResults(srv.ImageResults); err != nil {
+			return fmt.Errorf("mcp_servers.%s: %w", name, err)
+		}
 	}
 	return nil
 }
