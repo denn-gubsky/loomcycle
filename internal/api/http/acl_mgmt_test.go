@@ -48,6 +48,7 @@ func aclMgmtServerWith(t *testing.T, mode authz.Mode, edit func(*config.Config))
 	cfg := makeBaseConfig()
 	cfg.Defaults.Provider = "scripted"
 	cfg.Env.AuthToken = "legacy-admin-secret"
+	cfg.Env.ListenAddr = "127.0.0.1:8787"
 	cfg.Env.OperatorTokenPepper = testTokenPepper
 	cfg.Agents = map[string]config.AgentDef{"chat": {Model: "stub-model", Tools: []string{}, SystemPrompt: "chat"}}
 	if edit != nil {

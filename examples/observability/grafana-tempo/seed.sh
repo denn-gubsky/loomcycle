@@ -8,7 +8,13 @@
 
 set -euo pipefail
 
-TOKEN="${LOOMCYCLE_AUTH_TOKEN:-demo-token-change-me}"
+# The token comes from the environment, else from the .env compose reads.
+env_file="$(dirname "$0")/.env"
+TOKEN="${LOOMCYCLE_AUTH_TOKEN:-}"
+if [ -z "$TOKEN" ] && [ -f "$env_file" ]; then
+  TOKEN="$(sed -n 's/^LOOMCYCLE_AUTH_TOKEN=//p' "$env_file" | tail -1)"
+fi
+: "${TOKEN:?set LOOMCYCLE_AUTH_TOKEN in .env (openssl rand -hex 32)}"
 BASE="${LOOMCYCLE_URL:-http://localhost:8787}"
 RUNS="${SEED_RUNS:-30}"
 USERS=("alice" "bob" "carol" "dan")

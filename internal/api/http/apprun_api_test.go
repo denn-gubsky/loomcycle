@@ -701,6 +701,7 @@ func TestReload_AddingAPrincipalBesideAStoredTokenIsRefusedWithAllowHostEngine(t
 	s.SetAppHostEngineAtBoot(true)
 	cand := &config.Config{}
 	cand.Env.AuthToken = "legacy-x"
+	cand.Env.ListenAddr = s.cfg().Env.ListenAddr
 	cand.Env.OperatorTokenPepper = testTokenPepper
 	cand.Workspace.Mode = config.WorkspaceModeRemote
 	cand.Workspace.App = config.WorkspaceAppConfig{Enabled: true, AllowHostEngine: true}
@@ -735,6 +736,7 @@ func TestReload_ARaceWithAMintUnderAllowHostEngineIsRefused(t *testing.T) {
 	s.SetAppHostEngineAtBoot(true)
 	cand := &config.Config{}
 	cand.Env.AuthToken = "legacy-x"
+	cand.Env.ListenAddr = s.cfg().Env.ListenAddr
 	cand.Env.OperatorTokenPepper = testTokenPepper
 	cand.Workspace.Mode = config.WorkspaceModeRemote
 	cand.Workspace.App = config.WorkspaceAppConfig{Enabled: true, AllowHostEngine: true}

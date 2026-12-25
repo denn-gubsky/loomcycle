@@ -21,7 +21,7 @@
 # per-replica when needed.
 #
 # Prereqs:
-#   export LOOMCYCLE_AUTH_TOKEN=loomcycle
+#   export LOOMCYCLE_AUTH_TOKEN=$(openssl rand -hex 32)
 #
 # Usage (from repo root):
 #   ./test/load/cluster-mock/run-cluster-otel.sh                       # default: r=4, 1000:10,2000:10,1000:10 = 30 min

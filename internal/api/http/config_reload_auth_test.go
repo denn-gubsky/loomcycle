@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -26,6 +27,34 @@ func TestReloadConfig_RefusesDroppingPrincipalsIntoOpenMode(t *testing.T) {
 	}
 	if on, _ := s.AuthConfiguredErr(context.Background()); !on {
 		t.Error("the refused reload still turned auth off")
+	}
+}
+
+// A reload cannot add a principal whose secret is short enough to guess to a
+// server others can reach: principals go live at once, as at boot.
+func TestReloadConfig_RefusesAShortSecretOnAPublicListener(t *testing.T) {
+	const short = "guess-me"
+	s := declaredOnlyServer(t)
+	candidate := &config.Config{
+		Principals: map[string]config.PrincipalDef{"alice": {TokenEnv: "LOOMCYCLE_ALICE_TOKEN"}},
+		ResolvedPrincipals: []auth.DeclaredPrincipal{{Secret: short, Principal: auth.Principal{
+			TokenDefID: "cfg:alice", TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeAdmin}}}},
+	}
+	candidate.Env = s.cfg().Env
+	candidate.Env.ListenAddr = "0.0.0.0:8787"
+	s.SetConfigReloader(func() (*config.Config, error) { return candidate, nil })
+	for _, dry := range []bool{true, false} {
+		_, err := s.ReloadConfig(context.Background(), dry)
+		if !errors.Is(err, config.ErrReloadInvalid) || !strings.Contains(err.Error(), "LOOMCYCLE_ALICE_TOKEN") {
+			t.Fatalf("reload (dry=%v) adding a short secret: err = %v, want ErrReloadInvalid naming the variable", dry, err)
+		}
+	}
+	if _, ok := s.resolvePrincipal(context.Background(), short); ok {
+		t.Error("the refused reload still made the short secret live")
+	}
+	candidate.Env.ListenAddr = "127.0.0.1:8787"
+	if _, err := s.ReloadConfig(context.Background(), true); err != nil {
+		t.Errorf("the same reload on loopback: %v", err)
 	}
 }
 

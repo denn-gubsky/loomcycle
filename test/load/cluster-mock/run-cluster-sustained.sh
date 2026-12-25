@@ -18,7 +18,7 @@
 # muddy both. Two scripts, two contracts.
 #
 # Prereqs:
-#   export LOOMCYCLE_AUTH_TOKEN=loomcycle
+#   export LOOMCYCLE_AUTH_TOKEN=$(openssl rand -hex 32)
 #
 # Usage (from repo root):
 #   ./test/load/cluster-mock/run-cluster-sustained.sh

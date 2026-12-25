@@ -122,6 +122,7 @@ func (r *realConfig) NonLoopbackListeners() []string {
 	return r.cfg.Env.NonLoopbackListeners()
 }
 func (r *realConfig) AllowOpenMode() bool     { return r.cfg.Env.AllowOpenMode }
+func (r *realConfig) AllowShortSecrets() bool { return r.cfg.Env.AllowShortSecrets }
 func (r *realConfig) DeclaredPrincipals() int { return len(r.cfg.Principals) }
 func (r *realConfig) LoginPrincipals() int    { return len(r.cfg.ResolvedPrincipals) }
 func (r *realConfig) ShortAuthSecrets() []string {

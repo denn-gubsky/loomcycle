@@ -9,8 +9,8 @@ Locked at [`rfcs/observability-profiles.md`](../../../doc-internal/rfcs/observab
 ```sh
 cd examples/observability/grafana-tempo
 cp .env.example .env
-# Edit .env: set at least one provider API key (ANTHROPIC_API_KEY /
-# OPENAI_API_KEY / DEEPSEEK_API_KEY).
+# Edit .env: set LOOMCYCLE_AUTH_TOKEN (openssl rand -hex 32) and at least
+# one provider API key (ANTHROPIC_API_KEY / OPENAI_API_KEY / DEEPSEEK_API_KEY).
 docker compose up -d
 ```
 
@@ -34,7 +34,7 @@ Open the UIs:
 | Service | URL | Login |
 |---|---|---|
 | Loomcycle health | http://localhost:8787/healthz | (none) |
-| Loomcycle Web UI | http://localhost:8787/ui?token=demo-token-change-me | (token in URL) |
+| Loomcycle Web UI | http://localhost:8787/ui | paste `LOOMCYCLE_AUTH_TOKEN` from `.env` |
 | **Grafana** | **http://localhost:3001** | **anonymous Viewer, or `admin` / `admin`** |
 | Prometheus | http://localhost:9090 | (none) |
 | Tempo HTTP | http://localhost:3200 | (none — datasource only) |

@@ -32,6 +32,7 @@ type stubConfig struct {
 	tokenEnv       config.Env
 	grpc           string
 	allowOpen      bool
+	allowShort     bool
 	principals     int
 	loginable      int
 	embedder       *DoctorEmbedder
@@ -57,6 +58,7 @@ func (s *stubConfig) NonLoopbackListeners() []string {
 	return (&config.Env{ListenAddr: configListenAddr(s), GrpcAddr: s.grpc}).NonLoopbackListeners()
 }
 func (s *stubConfig) AllowOpenMode() bool     { return s.allowOpen }
+func (s *stubConfig) AllowShortSecrets() bool { return s.allowShort }
 func (s *stubConfig) DeclaredPrincipals() int { return s.principals }
 func (s *stubConfig) LoginPrincipals() int    { return s.loginable }
 func (s *stubConfig) ShortAuthSecrets() []string {
