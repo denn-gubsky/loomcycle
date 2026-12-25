@@ -39,4 +39,5 @@ The rest of this guide is one page per topic in [`tools/`](tools/). Describe a c
 | [Vector search in Memory](tools/memory-vector-search.md) | Embedders, consolidation bands and verified writes. |
 | <a id="the-skill-tool--on-demand-skills-with-a-per-agent-allowlist-rfc-ba"></a>[The `Skill` tool](tools/skill.md) | On-demand skills. |
 | [The `Surface` tool](tools/surface.md) | FluidUI surfaces. |
+| [The `Webhook` tool](tools/webhook.md) | Call an endpoint with a stored credential. |
 | [Tools a workspace program calls](tools/workspace-app.md) | The app grant and `Llm`. |
