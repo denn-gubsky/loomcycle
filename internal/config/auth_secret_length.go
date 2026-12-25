@@ -6,10 +6,10 @@ import (
 )
 
 // MinHandSetSecretLen is the length under which a hand-set bearer secret is
-// reported at boot and by doctor (ruling R10 of the 2026-12-06 re-grade, A-7).
+// refused on a listener beyond loopback, and reported at boot and by doctor on
+// any other.
 // A minted token is 64 hex characters (256 bits); a short secret an owner
-// typed is the one guessable credential on a server others can reach. It is a
-// warning, never a refusal: refusing would stop existing installs on upgrade.
+// typed is the one guessable credential on a server others can reach.
 const MinHandSetSecretLen = 32
 
 // ShortAuthSecrets names each hand-set bearer secret shorter than

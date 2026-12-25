@@ -93,6 +93,9 @@ func (b *boot) buildServer() {
 		// The deployment guides quote this refusal's text; keep it.
 		fatal(fmt.Sprintf("auth: %v", err))
 	}
+	if err := shortSecretRefusal(cfg); err != nil {
+		fatal(fmt.Sprintf("auth: %v", err))
+	}
 	if err := strictModeRefusal(bootAuthConfigured, cfg); err != nil {
 		fatal(fmt.Sprintf("auth: %v", err))
 	}
@@ -126,8 +129,9 @@ func (b *boot) buildServer() {
 	if w := lchttp.ProxyThrottleWarning(cfg); w != "" {
 		slog.Warn(w)
 	}
-	// A hand-set secret short enough to guess (ruling R10, A-7): warned, not
-	// refused, so an existing install still starts. The variable's name only.
+	// A hand-set secret short enough to guess that shortSecretRefusal let
+	// through: on loopback, which a tunnel can still publish, or opted in. The
+	// variable's name only.
 	for _, name := range cfg.ShortAuthSecrets() {
 		slog.Warn("auth: a hand-set bearer secret is shorter than 32 characters and can be guessed on a server others can reach; use `openssl rand -hex 32`", "secret", name)
 	}

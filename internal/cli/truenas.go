@@ -65,12 +65,13 @@ var envKnobRe = regexp.MustCompile(`^([A-Z][A-Z0-9_]*)=(.*)$`)
 // envSkip are knobs the catalog form already covers via dedicated questions (so
 // they must not appear twice) or that the container fixes.
 var envSkip = map[string]bool{
-	"LOOMCYCLE_LISTEN_ADDR":     true, // fixed 0.0.0.0:8787 in the container
-	"LOOMCYCLE_DATA_DIR":        true, // fixed /data
-	"LOOMCYCLE_CONFIG_DIR":      true, // fixed /config
-	"LOOMCYCLE_PRESETS":         true, // the presets multiselect
-	"LOOMCYCLE_PG_AUTOMIGRATE":  true, // the auto-migrate toggle
-	"LOOMCYCLE_ALLOW_OPEN_MODE": true, // the app always sets auth_token; never offer open mode
+	"LOOMCYCLE_LISTEN_ADDR":         true, // fixed 0.0.0.0:8787 in the container
+	"LOOMCYCLE_DATA_DIR":            true, // fixed /data
+	"LOOMCYCLE_CONFIG_DIR":          true, // fixed /config
+	"LOOMCYCLE_PRESETS":             true, // the presets multiselect
+	"LOOMCYCLE_PG_AUTOMIGRATE":      true, // the auto-migrate toggle
+	"LOOMCYCLE_ALLOW_OPEN_MODE":     true, // the app always sets auth_token; never offer open mode
+	"LOOMCYCLE_ALLOW_SHORT_SECRETS": true, // set a longer auth_token instead
 }
 
 // envSecretSuffix mirrors the CLAUDE.md secret-name patterns. A knob whose name

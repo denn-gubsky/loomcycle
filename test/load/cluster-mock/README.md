@@ -30,7 +30,7 @@ piece of cross-replica coordination through real traffic:
 ## Quickstart
 
 ```sh
-export LOOMCYCLE_AUTH_TOKEN=loomcycle   # bearer + Web UI token
+export LOOMCYCLE_AUTH_TOKEN=$(openssl rand -hex 32) # bearer + Web UI token
 
 # Smoke — 2 replicas × 100 circuits, no failure injection.
 ./test/load/cluster-mock/run-cluster-mock.sh --replicas 2 --scale 100

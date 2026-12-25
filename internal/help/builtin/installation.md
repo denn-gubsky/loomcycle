@@ -49,7 +49,9 @@ docker run -d --name loomcycle \
 `LOOMCYCLE_AUTH_TOKEN` is required here: with no auth configured the
 server refuses to listen on `0.0.0.0` (open mode would serve every route
 unauthenticated). `LOOMCYCLE_ALLOW_OPEN_MODE=1` overrides that, for a
-throwaway test only.
+throwaway test only. The token must be at least 32 characters
+(`openssl rand -hex 32`): the server also refuses a shorter hand-set secret
+there, unless `LOOMCYCLE_ALLOW_SHORT_SECRETS=1`.
 
 The image sets `LOOMCYCLE_DATA_DIR` to `/home/nonroot/.local/share/loomcycle`
 (the data mount above); a value you pass with `-e` replaces it.
