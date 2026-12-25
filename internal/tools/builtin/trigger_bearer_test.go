@@ -229,3 +229,27 @@ func TestScheduleDefTool_UserBearerIsACredentialTheAuthorHolds(t *testing.T) {
 		}
 	}
 }
+
+// A fork keeps require_known_user, and an explicit false turns it off; a
+// webhook that maps no user cannot ask for one.
+func TestWebhookDefTool_AForkKeepsOrTurnsOffRequireKnownUser(t *testing.T) {
+	tool, ctx, _ := storedSecretFixture(t)
+	if text, isErr := webhookCreate(t, tool, ctx, "unmapped", bearerOverlay(`,"require_known_user":true`)); !isErr || !strings.Contains(text, "payload_mapping.user_id") {
+		t.Errorf("without a mapped user: %s", text)
+	}
+	if text, isErr := webhookCreate(t, tool, ctx, "w", bearerOverlay(`,"require_known_user":true,"payload_mapping":{"user_id":"$.user"}`)); isErr {
+		t.Fatal(text)
+	}
+	for _, step := range []struct {
+		overlay string
+		want    bool
+	}{{`{"rate_limit":{"requests_per_minute":10}}`, true}, {`{"require_known_user":false}`, false}} {
+		res, err := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"w","overlay":`+step.overlay+`}`))
+		if err != nil || res.IsError {
+			t.Fatalf("fork %s: %v %s", step.overlay, err, res.Text)
+		}
+		if got := acmeWebhook(t, tool, "w").RequireKnownUser; got != step.want {
+			t.Errorf("after fork %s: %v, want %v", step.overlay, got, step.want)
+		}
+	}
+}
