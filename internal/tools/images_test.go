@@ -197,7 +197,7 @@ func TestToolImages_OptionalPicturesNeverFailTheCall(t *testing.T) {
 		"one cannot":      {[]Image{bad, ok}, 1, []string{"picture 1 not shown"}},
 		"none can":        {[]Image{bad}, 0, []string{"picture 1 not shown"}},
 		"over the bound":  {[]Image{ok, ok, ok, ok, ok, ok}, MaxResultImages, []string{"2 more not shown"}},
-		"over, first bad": {[]Image{bad, ok, ok, ok, ok}, MaxResultImages, []string{"picture 1 not shown"}},
+		"over, first bad": {[]Image{bad, ok, ok, ok, ok}, MaxResultImages - 1, []string{"picture 1 not shown", "1 more not shown"}},
 		"over the edge":   {[]Image{{Data: encodePNG(t, MaxImageEdge+1, 2)}, ok}, 1, []string{"picture 1 not shown"}},
 	} {
 		d := NewDispatcher([]Tool{&pictureTool{res: Result{Text: "clicked", Images: tc.in, ImagesOptional: true}}})

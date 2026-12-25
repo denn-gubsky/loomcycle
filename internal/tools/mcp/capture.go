@@ -164,7 +164,8 @@ func decodeBlock(data string) (raw []byte, err error) {
 // server's image_results: model, beside the reference renderResult leaves for
 // each. Image blocks only: a resource is a file, whatever it holds. A failed
 // call shows none, since a provider may refuse a picture in a failed result.
-// One that does not decode is left out here and named in the text.
+// One that does not decode is left out here and named in the text. Past what a
+// call may show they are counted, not decoded: the dispatcher says how many.
 func resultImages(res *CallToolResult, pol ResultPolicy) []tools.Image {
 	if !pol.ShowImages || res == nil || res.IsError {
 		return nil
@@ -172,6 +173,10 @@ func resultImages(res *CallToolResult, pol ResultPolicy) []tools.Image {
 	var out []tools.Image
 	for _, b := range res.Content {
 		if b.Type != "image" {
+			continue
+		}
+		if len(out) >= tools.MaxResultImages {
+			out = append(out, tools.Image{})
 			continue
 		}
 		var blk struct {

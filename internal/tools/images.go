@@ -78,12 +78,13 @@ func (d *Dispatcher) checkImages(ctx context.Context, res Result) Result {
 }
 
 // fitOptionalImages is checkImages for a result that stands without its
-// pictures: the first MaxResultImages that can be sent are, and a line in the
-// text says why each other one was not.
+// pictures: of the first MaxResultImages, those that can be sent are, and a
+// line in the text says why any other was not. No more are looked at, so a
+// server cannot make the runtime scale, or the text list, any number of them.
 func (d *Dispatcher) fitOptionalImages(ctx context.Context, res Result) Result {
 	var out []Image
 	for i, im := range res.Images {
-		if len(out) == MaxResultImages {
+		if i == MaxResultImages {
 			res.Text = withPictureNote(res.Text, fmt.Sprintf("%d more not shown: a call may show at most %d", len(res.Images)-i, MaxResultImages))
 			break
 		}
@@ -98,8 +99,7 @@ func (d *Dispatcher) fitOptionalImages(ctx context.Context, res Result) Result {
 	return res
 }
 
-// WithoutImages is a result that stands without its pictures, sent without
-// them, its text saying why.
+// WithoutImages is r without its pictures, its text saying why.
 func (r Result) WithoutImages(why string) Result {
 	r.Text = withPictureNote(r.Text, why)
 	r.Images = nil

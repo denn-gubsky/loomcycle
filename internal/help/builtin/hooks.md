@@ -373,7 +373,9 @@ What the body returns:
   the model sees); `{updated_input}` rewrites the input; `{allow_hosts}` is
   the same gated per-call grant as a webhook's.
 - **post / post_failure:** `{updated_output: {text, is_error}}` replaces the
-  result; `{additional_context}` is appended to it.
+  result; `{additional_context}` is appended to it. A picture in the result
+  is not sent to the hook. It is dropped when the hook answers `is_error:
+  true`, and, for an MCP server's, when the hook changes the text.
 
 A field that does not apply to the phase, or a misspelt field, counts as the
 hook failing, and `fail_mode` decides — a mistake is reported, not ignored.

@@ -29,11 +29,12 @@ func TestMCPTool_ImageResultsShowsPicturesOnlyWhereAsked(t *testing.T) {
 		show   bool
 		want   int
 	}{
-		"shown":             {`{"content":[` + text + `,` + pic + `,` + pic + `]}`, true, 2},
-		"by default":        {`{"content":[` + text + `,` + pic + `]}`, false, 0},
-		"a failed call":     {`{"content":[` + text + `,` + pic + `],"isError":true}`, true, 0},
-		"a resource's blob": {`{"content":[` + text + `,` + blob + `]}`, true, 0},
-		"not base64":        {`{"content":[` + text + `,{"type":"image","data":"%%"}]}`, true, 0},
+		"shown":                     {`{"content":[` + text + `,` + pic + `,` + pic + `]}`, true, 2},
+		"more than a call may show": {`{"content":[` + text + strings.Repeat(`,`+pic, 9) + `]}`, true, tools.MaxResultImages},
+		"by default":                {`{"content":[` + text + `,` + pic + `]}`, false, 0},
+		"a failed call":             {`{"content":[` + text + `,` + pic + `],"isError":true}`, true, 0},
+		"a resource's blob":         {`{"content":[` + text + `,` + blob + `]}`, true, 0},
+		"not base64":                {`{"content":[` + text + `,{"type":"image","data":"%%"}]}`, true, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := &scriptCaller{list: flightsList, result: tc.result}
