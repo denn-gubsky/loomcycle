@@ -1723,7 +1723,10 @@ type SpawnResult struct {
 	Error      string                 `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
 	// Set when the child's idempotency_key was already held by a run: the ids,
 	// status and result are that run's, and this request started nothing.
-	Deduplicated  bool `protobuf:"varint,9,opt,name=deduplicated,proto3" json:"deduplicated,omitempty"`
+	Deduplicated bool `protobuf:"varint,9,opt,name=deduplicated,proto3" json:"deduplicated,omitempty"`
+	// The user the run belongs to. The token decides it, not the request's
+	// user_id, so compare the two. Empty for a run that never started.
+	UserId        string `protobuf:"bytes,10,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1819,6 +1822,13 @@ func (x *SpawnResult) GetDeduplicated() bool {
 		return x.Deduplicated
 	}
 	return false
+}
+
+func (x *SpawnResult) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
 }
 
 // BatchSpawnResult is the combined outcome; results is index-aligned with
@@ -23833,7 +23843,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x06spawns\x18\x01 \x03(\v2\x18.loomcycle.v1.RunRequestR\x06spawns\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +
 	"\n" +
-	"timeout_ms\x18\x03 \x01(\x03R\ttimeoutMs\"\x9b\x02\n" +
+	"timeout_ms\x18\x03 \x01(\x03R\ttimeoutMs\"\xb4\x02\n" +
 	"\vSpawnResult\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x1d\n" +
@@ -23846,7 +23856,9 @@ const file_loomcycle_proto_rawDesc = "" +
 	"final_text\x18\x06 \x01(\tR\tfinalText\x12)\n" +
 	"\x05usage\x18\a \x01(\v2\x13.loomcycle.v1.UsageR\x05usage\x12\x14\n" +
 	"\x05error\x18\b \x01(\tR\x05error\x12\"\n" +
-	"\fdeduplicated\x18\t \x01(\bR\fdeduplicated\"a\n" +
+	"\fdeduplicated\x18\t \x01(\bR\fdeduplicated\x12\x17\n" +
+	"\auser_id\x18\n" +
+	" \x01(\tR\x06userId\"a\n" +
 	"\x10BatchSpawnResult\x123\n" +
 	"\aresults\x18\x01 \x03(\v2\x19.loomcycle.v1.SpawnResultR\aresults\x12\x18\n" +
 	"\aspawned\x18\x02 \x01(\x05R\aspawned\"\x17\n" +

@@ -1529,6 +1529,9 @@ export interface AgentEvent {
   agent_id?: string;
   run_id?: string;
   session_id?: string;
+  /** On the `agent` frame: the user the run belongs to, which the token
+   *  decides, not the request's `userId`. Absent from an older loomcycle. */
+  user_id?: string;
   parent_agent_id?: string | null;
   /** On the `agent` frame: the request's `idempotencyKey` was already held by
    *  a run, and this stream is that existing run's. */
@@ -2655,6 +2658,10 @@ export interface SpawnRunResult {
   agent_id: string;
   run_id: string;
   session_id: string;
+  /** The user the run belongs to. The token decides it: a `userId` in the
+   *  request that names someone else is ignored, so compare the two. Absent
+   *  for a run that never started, and from an older loomcycle. */
+  user_id?: string;
   status: AgentStatus;
   stop_reason?: string;
   final_text?: string;
