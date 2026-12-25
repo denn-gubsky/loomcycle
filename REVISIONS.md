@@ -8,6 +8,64 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.193.0
+
+*An MCP server can now be told which user, agent and run each tool call comes from, may take longer than five minutes to answer, and can show its pictures to the model. A webhook can refuse a user it does not know and, when an admin allows it, start a run that acts as the user it names. Team walks can be labelled, found by label and watched on one stream, and each says which of its runs needs a person. A run's answer names the user it belongs to, its metadata can be read back, and a channel can be read on from the last message without consuming it. A server that others can reach no longer starts with a short hand-set secret, and the limit on wrong bearers now covers A2A and the workspace worker endpoint.*
+
+The v1.193 line: #3735 to #3754.
+- `@loomcycle/client` moves to 1.193.0 with `listWalks`, `streamWalks`, `labels` on `runTeam` and on the per-user stream, and `needs_person`, `team` and `terminal` on a run (#3744, #3745, #3746); `callTimeoutSeconds` and `imageResults` for an MCP server (#3741, #3742); `require_known_user`, `act_as_user` and `act_as_users` on a webhook definition (#3739, #3740); `user_id` on a started run (#3737); `next_cursor` on a channel peek (#3738); `metadata` on a run's `spec` (#3743); and `subject_known` on an access answer (#3739). The Python adapter moves to 1.193.0 (`python-v1.193.0`) with `list_walks`, `stream_walks`, `labels` on the per-user stream, `needs_person` and `next_cursor`.
+- Migration 0188 (`walk_team` and `walk_labels` on `runs`, #3744). It fills in `walk_team` for existing walks with one `UPDATE` over `runs`. SQLite is mirrored.
+- Proto: the RPCs `ListWalks` (#3744) and `StreamWalks` (#3746); `SpawnResult.user_id` (10) (#3737); `Agent.team` (30), `Agent.terminal` (31) and `ParentContext.labels` (12) (#3744); `Agent.needs_person` (32) (#3745); `RunStateEvent.needs_person` (15) and `StreamUserRunStatesRequest.labels` (6) (#3746); `next_cursor` on `PeekChannelResponse` (3) and `PeekTeamChannelResponse` (6) (#3738). Code-js ABI unchanged (1.5.0). The workspace worker protocol is unchanged (7).
+- New routes: `GET /v1/walks` (#3744) and `GET /v1/walks/stream` (#3746). New MCP tools: `list_walks` and `stream_walks`.
+- New environment variable: `LOOMCYCLE_ALLOW_SHORT_SECRETS` (off, #3751).
+
+### Upgrade notes
+
+- **A server that listens beyond loopback does not start with a hand-set secret under 32 characters (#3751).** This is `LOOMCYCLE_AUTH_TOKEN` and the secret behind a principal's `token_env`. The error names the variable, never its value, and a config reload refuses the same. Run the new version's `loomcycle doctor` before you upgrade: it reports this as a FAIL. Replace the secret with `openssl rand -hex 32`, in every client that sends it too. `LOOMCYCLE_ALLOW_SHORT_SECRETS=1` starts anyway while you do that. On loopback it is still only a warning.
+- **The observability and cluster examples no longer ship a token (#3751).** Set `LOOMCYCLE_AUTH_TOKEN` in their `.env`. If you started a deployment from one of them with the published value, replace it.
+- **Upgrade every replica before you use the new settings.** An older replica starts a labelled walk without its labels, and does not know the new settings of webhooks and MCP servers.
+- **A2A callers and workspace workers can now be paused for wrong bearers (#3749).** 20 in 15 minutes pause the address for 15 minutes. A worker with a hand-set secret that may not attach now keeps retrying instead of stopping; the reason is in the server's log. With a minted token it still stops and says why.
+- **A refused bearer is answered after at least 100 ms (#3753).** Accepted requests do not wait.
+- **A post hook that refuses a tool's result now drops its pictures too (#3742).** They reached the model before.
+
+### MCP servers
+
+- **Tell the server who calls (#3736).** The headers of an http server may name `${run.user_id}`, `${run.agent}`, `${run.run_id}` and `${run.session_id}`. The runtime fills them in for each request and the model cannot change them. The user is empty when the run may not use its user's own credentials. A server whose headers name the user gets an MCP session per caller. The headers are plain text, as trustworthy as the secret that arrives with them.
+- **A tool call may take longer, or less (#3741).** `call_timeout_seconds` (1 to 3600) on a server sets how long one call may take. Without it an http server keeps its five minutes and a stdio server has no limit. A call that passes it is a failed call the model reads, and the run goes on.
+- **Show a server's pictures to the model (#3742).** `image_results: model` shows them to a model that can see images, at most 4 a call. Text in a picture can try to instruct the model, so set it only for a server you trust. The default, `inbox`, keeps them as files, as before.
+- **Progress before the answer no longer fails a call (#3735).** A server that sent progress or a log line first got "response id 0 does not match request id 1".
+- The guide is [`docs/MCP_INTEGRATION.md`](docs/MCP_INTEGRATION.md).
+
+### Whose run it is
+
+- **The answer names the user (#3737).** With an authenticated token a `user_id` in the request that names someone else is ignored, and only the server's log said so. `user_id` is now on the result of `spawn_run`, on each child of a batch and on the `agent` frame of a streamed run.
+- **A webhook can refuse unknown users (#3739).** With `require_known_user` a delivery whose user is missing, or is not an active user of the tenant, answers `400 unknown_user` and starts nothing. Off by default.
+- **An admin's webhook can act as the user it names (#3740, #3748).** With `act_as_user` the run may use that user's own stored credentials. It is held to the user's access rules and to the webhook author's, and so is what it leaves behind, such as a schedule. Only an admin outside a run may set it, or the operator's yaml. It needs an HMAC signature with a secret from `signing_secret_env`. Whoever holds that secret can start the agent as any active user of the tenant: `act_as_users` narrows it to a list.
+- **An access question says when the subject is no user (#3739)**, with `subject_known: false` beside the unchanged decision.
+- **A run's metadata can be read back (#3743).** The single-run read returns it in `spec.metadata`, with the secrets the server knows masked. Metadata over 16 KiB is not kept, and `metadata_omitted` says so.
+
+### Team walks
+
+- **Label a walk and find it (#3744).** `labels` on `op=run` takes up to 8 names with a value, and every run in the walk carries them. `GET /v1/walks` lists walks by label, team and status. A label grants nothing: the listing shows the walks the caller may already read.
+- **Which walks need a person (#3745).** `needs_person` on a walk names each pause, question, parked run and held answer in it, with the run and the question to answer.
+- **Watch many walks on one stream (#3746).** `GET /v1/walks/stream` sends every change of the matching walks. When a client fell behind and events were lost, `stream_gap` says so.
+- The guide is [`docs/configuration/teams.md`](docs/configuration/teams.md).
+
+### Channels
+
+- **Read on from the last message (#3738).** A peek answers `next_cursor`. Pass it as the next `from_cursor` to get only what came after. Nothing is consumed.
+- **A tenant operator uses its users' channels over HTTP and gRPC (#3752)**, as it already could over MCP. A subscribe or an ack moves that user's own cursor; use a peek to look.
+
+### Security and fixes
+
+- **Wrong bearers are limited on A2A over REST and JSON-RPC and on the workspace worker endpoint (#3749).** Neither had a limit, so a short hand-set secret could be guessed there at full speed. A minted token could not be guessed and was not at risk.
+- **One guard decides for every surface that takes a bearer (#3753).** A minted token is now checked from a paused address too, so one person's wrong tries no longer lock out everyone with a minted token behind the same office address.
+- **A tenant's own provider key works while the operator's is refused (#3754).** Such a run got a 503.
+- **`can_edit` is right in every answer about the model configuration (#3754).** It was `false` in three of them for a caller who may edit. The routing page now says when no default model is set.
+- The weekly settings check also covers the rules for release tags (#3747).
+
+The new parts were tested with stand-in providers and servers. The webhook, MCP and channel changes were not tried against a live server.
+
 ## What's in v1.192.0
 
 *A team's loops can now be limited one by one: a transition or a state gets its own number, and the definition says where the walk goes when it is used up. One run may be given other numbers without a fork, and the walk's run shows the round and the counts as it goes. A person can step into a team walk: park one member, talk to it and let it go on, pause before an agent or parallel state, or cancel one member and have the walk go on. A program can read what a walk is paused on as data and answer it with a typed action. A review verdict can name the round it rules on. Fixes for FluidUI in Safari and for team walks.*
