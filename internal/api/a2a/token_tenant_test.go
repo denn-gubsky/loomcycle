@@ -36,7 +36,7 @@ func startA2AServerWithAuth(t *testing.T, backend *scriptedBackend, cfg *config.
 		Store: backend,
 		Conn:  integrationConnector{},
 		Run:   backend,
-		Auth:  FrontierAuthenticator(func(context.Context) bool { return true }, resolve, false),
+		Auth:  FrontierAuthenticator(func(context.Context) bool { return true }, resolve, false, auth.BearerThrottle{}),
 	})
 	if err != nil || srv == nil {
 		t.Fatalf("New: %v", err)

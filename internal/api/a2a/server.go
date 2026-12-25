@@ -295,7 +295,8 @@ func (s *Server) Mount(mux *http.ServeMux, adminAuth func(http.Handler) http.Han
 	//   - path: the tenant segment is stripped by PathTenantWrapper at
 	//     the http.Server.Handler level BEFORE the request reaches this
 	//     mux, so the concrete paths still match. See PathTenantWrapper.
-	mux.Handle("GET "+pathWellKnown, s.hostTenantWrap(card))
+	// withClient: ?extended=true judges a bearer, which is limited by address.
+	mux.Handle("GET "+pathWellKnown, s.hostTenantWrap(s.withClient(card)))
 	// capBody bounds the binding request bodies. These endpoints are NOT
 	// wrapped by the bearer authMiddleware (auth is an SDK CallInterceptor
 	// that runs AFTER the transport decodes the body), and the SDK decodes
@@ -317,9 +318,9 @@ func (s *Server) Mount(mux *http.ServeMux, adminAuth func(http.Handler) http.Han
 	}
 }
 
-// withClient stamps the call's client address on its ctx, which the run it
-// starts inherits, for an access-control source_cidr condition (RFC FY Part
-// E): these routes are not behind authMiddleware, which stamps it elsewhere.
+// withClient stamps the call's client address on its ctx, for the limit on
+// wrong bearers and, inherited by the run it starts, for an access-control
+// source_cidr condition (RFC FY Part E): these routes are not behind authMiddleware, which stamps it elsewhere.
 func (s *Server) withClient(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var ip net.IP

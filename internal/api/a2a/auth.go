@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
 // FrontierAuthenticator builds the A2A frontier Authenticator so the A2A auth
@@ -24,7 +25,8 @@ import (
 //     The name is run-attribution only — never an authz allowlist (CLAUDE.md §8).
 //   - auth configured + missing/invalid bearer → ("", false); the
 //     principalInterceptor then rejects with ErrUnauthenticated before any run
-//     spawns.
+//     spawns. An invalid bearer counts against the client address, in the
+//     count the API's other surfaces share (throttle).
 //
 // This fixes the gap where the authenticator was built ONLY from the legacy
 // LOOMCYCLE_AUTH_TOKEN: an operator-token-only deployment (no legacy secret —
@@ -36,6 +38,7 @@ func FrontierAuthenticator(
 	authConfigured func(context.Context) bool,
 	resolve func(context.Context, string) (auth.Principal, bool),
 	operatorKeyGateOn bool,
+	throttle auth.BearerThrottle,
 ) Authenticator {
 	return func(ctx context.Context, h http.Header) (Peer, bool) {
 		// Per-request open-mode check: no auth configured ⇒ anonymous, matching
@@ -52,8 +55,20 @@ func FrontierAuthenticator(
 		if resolve == nil {
 			return Peer{}, false
 		}
+		// The API's limit on wrong bearers, which authMiddleware applies
+		// elsewhere. A blocked address gets a wrong bearer's answer: A2A has
+		// no "too many requests". Over gRPC the shared server's interceptor
+		// has already refused and counted, before this runs.
+		src := ""
+		if ip := authz.SourceIPFrom(ctx); ip != nil {
+			src = ip.String()
+		}
+		if throttle.IsBlocked(src) {
+			return Peer{}, false
+		}
 		p, ok := resolve(ctx, got[len(pfx):])
 		if !ok {
+			throttle.RecordFailure(ctx, src)
 			return Peer{}, false
 		}
 		// A credential limited to certain agents is refused here outright.
