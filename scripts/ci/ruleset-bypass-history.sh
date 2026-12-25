@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Fails when any version of any repository ruleset saved in the last
-# LOOKBACK_DAYS (default 8: the weekly governance run plus a day) had a
-# non-empty bypass list.
+# LOOKBACK_DAYS (default 8: the weekly governance run plus a day) had a bypass
+# list other than an empty one or the one its .github/rulesets/<name>.json
+# declares. main-protect declares none; tags-protect declares the admin bypass
+# that lets the owner push a release tag.
 #
 # The drift check (ruleset-check.sh) compares only the ruleset as it is now, so
 # a bypass switched on for half a minute to merge a pull request, and off
@@ -22,6 +24,7 @@
 set -euo pipefail
 
 repo="${GITHUB_REPOSITORY:-denn-gubsky/loomcycle}"
+rulesets="$(dirname "$0")/../../.github/rulesets"
 days="${LOOKBACK_DAYS:-8}"
 case "$days" in
 '' | *[!0-9]*)
@@ -44,17 +47,22 @@ failed=0
 checked=0
 for id in $(gh api "repos/$repo/rulesets?includes_parents=false" --jq '.[].id'); do
   name=$(gh api "repos/$repo/rulesets/$id" --jq .name)
+  # A ruleset with no file here declares no bypass.
+  declared="[]"
+  if [ -f "$rulesets/$name.json" ]; then
+    declared=$(jq -cS '.bypass_actors // [] | sort' "$rulesets/$name.json")
+  fi
   versions=$(gh api --paginate "repos/$repo/rulesets/$id/history?per_page=100" |
     jq -r --argjson since "$since" "$epoch"' .[] | select((.updated_at | epoch) >= $since) | .version_id')
   for v in $versions; do
     checked=$((checked + 1))
     state=$(gh api "repos/$repo/rulesets/$id/history/$v")
-    bypass=$(jq -c '.state.bypass_actors' <<<"$state")
+    bypass=$(jq -cS '.state.bypass_actors | if . == null then null else sort end' <<<"$state")
     at=$(jq -r '.updated_at' <<<"$state")
     if [ "$bypass" = "null" ]; then
       echo "::error::ruleset $name version $v ($at): this token cannot read bypass_actors; give RULESET_READ_TOKEN Administration: read" >&2
       failed=1
-    elif [ "$bypass" != "[]" ]; then
+    elif [ "$bypass" != "[]" ] && [ "$bypass" != "$declared" ]; then
       echo "::error::ruleset $name version $v ($at) allowed a bypass: $bypass. Record why in docs/SECURITY-TRIAGE.md; do not leave it on." >&2
       failed=1
     fi
