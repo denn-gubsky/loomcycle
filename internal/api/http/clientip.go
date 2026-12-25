@@ -92,7 +92,7 @@ func throttleSourceKey(ip string) string {
 }
 
 // ProxyThrottleWarning is the boot warning for a gate that throttles sign-in
-// by client address (password, awsiam, external) evidently behind a
+// by client address (token, password, awsiam, external) evidently behind a
 // TLS-terminating proxy (an https LOOMCYCLE_PUBLIC_URL, which the server
 // itself does not serve) with no auth.trusted_proxies: every request then
 // comes from the proxy's address, so one client's failed logins slow every
@@ -104,7 +104,7 @@ func ProxyThrottleWarning(cfg *config.Config) string {
 	throttled := ""
 	for _, g := range cfg.ResolvedAuth.Gates {
 		switch g.Kind {
-		case config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal:
+		case config.AuthGateKindToken, config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal:
 			throttled = g.Kind
 		}
 	}

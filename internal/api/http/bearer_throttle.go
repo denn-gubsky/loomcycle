@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 )
 
 // The failed-bearer throttle (ruling R10 of the 2026-12-06 re-grade, A-7).
 // A minted token cannot be guessed, but a hand-set LOOMCYCLE_AUTH_TOKEN or
 // principal secret can be short, and nothing paced the guesses: HTTP (MCP
-// over /v1/_mcp included), gRPC and the paste login answered every wrong
+// over /v1/_mcp included), gRPC, A2A and the paste login answered every wrong
 // bearer at once. Now a source address that sends bearerFailureLimit wrong
 // bearers in bearerFailureWindow is refused with 429 for the window, before
 // any compare, a right bearer included (else the block would pace nothing).
@@ -78,33 +80,61 @@ func (b *bearerBlocks) block(key string, until, now time.Time) {
 	b.until[key] = until
 }
 
-// bearerSourceKey is the throttle key of a client address.
-func (s *Server) bearerSourceKey(src string) string {
+// The counts a wrong bearer can go to. The API's surfaces share one. The
+// workspace worker endpoint has its own: a machine whose worker holds a stale
+// secret retries it for ever, and must not block the API clients beside it.
+const (
+	apiBearerCount    = "bearersrc:"
+	workerBearerCount = "workersrc:"
+)
+
+// bearerSourceKey is the throttle key of a client address in one count.
+func (s *Server) bearerSourceKey(count, src string) string {
 	src = throttleSourceKey(src)
 	if h, err := s.hasher(); err == nil {
-		return "bearersrc:" + h.Hash("failed-bearer-source\x00"+src)
+		return count + h.Hash("failed-bearer-source\x00"+src)
 	}
-	return "bearersrc:" + src
+	return count + src
+}
+
+// BearerThrottle is the API's failed-bearer throttle, for the A2A surface.
+func (s *Server) BearerThrottle() auth.BearerThrottle {
+	return auth.BearerThrottle{Blocked: s.BearerThrottled, Failed: s.RecordBearerFailure}
+}
+
+// WorkerBearerThrottle is the same limit under the workspace worker endpoint's
+// own count.
+func (s *Server) WorkerBearerThrottle() auth.BearerThrottle {
+	return auth.BearerThrottle{
+		Blocked: func(src string) bool { return s.sourceThrottled(workerBearerCount, src) },
+		Failed:  func(ctx context.Context, src string) { s.recordSourceBearerFailure(ctx, workerBearerCount, src) },
+	}
 }
 
 // BearerThrottled reports whether the client address src is blocked for
 // sending too many wrong bearers. The gRPC server asks it before resolving a
 // bearer.
-func (s *Server) BearerThrottled(src string) bool {
+func (s *Server) BearerThrottled(src string) bool { return s.sourceThrottled(apiBearerCount, src) }
+
+func (s *Server) sourceThrottled(count, src string) bool {
 	if src == "" {
 		return false
 	}
-	return s.bearerBlocks.blocked(s.bearerSourceKey(src), time.Now())
+	return s.bearerBlocks.blocked(s.bearerSourceKey(count, src), time.Now())
 }
 
 // RecordBearerFailure counts one wrong bearer from src. Recorded under the
 // request's values but not its cancellation (recordingContext): a client
 // that hangs up has still had its guess checked.
 func (s *Server) RecordBearerFailure(ctx context.Context, src string) {
+	s.recordSourceBearerFailure(ctx, apiBearerCount, src)
+}
+
+func (s *Server) recordSourceBearerFailure(ctx context.Context, count, src string) {
 	if s.store == nil || src == "" {
 		return
 	}
-	key := s.bearerSourceKey(src)
+	key := s.bearerSourceKey(count, src)
 	ctx, cancel := recordingContext(ctx)
 	defer cancel()
 	now := time.Now()

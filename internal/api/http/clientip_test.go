@@ -63,7 +63,7 @@ func TestSourceIP_TrustsOnlyAConfiguredProxysWord(t *testing.T) {
 }
 
 // The proxy warning is for every gate that throttles sign-in by client
-// address (password, awsiam, external), and only when one is configured.
+// address (token, password, awsiam, external), and only when one is configured.
 func TestProxyThrottleWarning_NamesEverySourceThrottledGateAndOnlyThose(t *testing.T) {
 	withGates := func(kinds ...string) *config.Config {
 		c := &config.Config{}
@@ -73,12 +73,12 @@ func TestProxyThrottleWarning_NamesEverySourceThrottledGateAndOnlyThose(t *testi
 		}
 		return c
 	}
-	for _, k := range []string{config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal} {
+	for _, k := range []string{config.AuthGateKindToken, config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal} {
 		if ProxyThrottleWarning(withGates(k)) == "" {
 			t.Errorf("kind %s behind an https proxy with no trusted_proxies: no warning", k)
 		}
 	}
-	for _, kinds := range [][]string{nil, {config.AuthGateKindToken}, {config.AuthGateKindOIDC, config.AuthGateKindHeader}} {
+	for _, kinds := range [][]string{nil, {config.AuthGateKindOIDC, config.AuthGateKindHeader}} {
 		if w := ProxyThrottleWarning(withGates(kinds...)); w != "" {
 			t.Errorf("kinds %v throttle nothing by source, yet: %s", kinds, w)
 		}

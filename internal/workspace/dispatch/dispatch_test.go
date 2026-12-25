@@ -433,7 +433,7 @@ var _ io.Reader = (*countingZeros)(nil)
 // no longer placed, its attachment ends with a refusal the worker treats as
 // permanent, and a new Op stream on the token is refused.
 func TestAttach_ATokenThatStopsHoldingDetachesTheWorker(t *testing.T) {
-	const tok = "tok-revocable"
+	const tok = auth.TokenPrefix + "RevocabRevocabRevocabRevocabRevocabRevocab" // minted form: refusals name their reason
 	acme := principals[tokAcme]
 	acme.TokenDefID = "def-revocable"
 	rebound := acme
