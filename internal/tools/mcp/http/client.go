@@ -567,6 +567,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 		credCtx = tenantScope(ctx, runIdent)
 	}
 	note := credentialNoteOf(ctx)
+	ids := callerIDs(ctx)
 	for k, v := range c.headers {
 		if anonymous && NamesCredential(v) {
 			continue
@@ -633,11 +634,10 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 			}
 			subV = resolvedV
 		}
-		// RFC BI P2b — non-secret run identifiers (${run.root_run_id} /
-		// ${run.tenant_id}) an operator forwards to a downstream MCP server for
-		// attribution (e.g. the sandbox sidecar tagging a session for
-		// run-liveness GC). Never drops (empty when the run carries none).
-		subV = substituteRunIDs(subV, runIdent.RootRunID, runIdent.TenantID)
+		// RFC BI P2b — non-secret run identifiers (${run.root_run_id},
+		// ${run.user_id}, …) an operator forwards to a downstream MCP server so
+		// it knows who calls. Never drops (empty when the run carries none).
+		subV = substituteRunIDs(subV, ids)
 		req.Header.Set(k, subV)
 		note.sent = note.sent.With(credentialKinds(v))
 	}
