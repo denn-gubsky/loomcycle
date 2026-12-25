@@ -165,7 +165,7 @@ func TestOverrideLock_EveryRequestFieldIsClassified(t *testing.T) {
 		"CredentialsNoUserScope": "set by a trigger, never by a request; it only narrows",
 		"LendEligible":           "set by a webhook or schedule trigger, never by a request (RFC IK)",
 		"ACLOwner":               "set by a trigger from its definition's recorded owner, never by a request; it only narrows",
-		"ActsAsUser":             "set by a webhook an admin let act as its users, never by a request; it adds the user\'s own rules",
+		"ActsAsUser":             "set by a webhook an admin let act as its users, never by a request; it adds the user's own rules",
 		"ConfiguredRunID":        "which draft to start", "ConfiguredDraft": "the stored draft", "Detached": "delivery",
 		"QueuedRunID":               "which queued run a restart starts; set by the boot, never by a request",
 		"Admission":                 "delivery: wait for a run slot or be refused at once; it takes no capacity the caps do not already bound",
