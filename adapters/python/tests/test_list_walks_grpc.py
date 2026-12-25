@@ -18,7 +18,7 @@ async def test_list_walks_sends_the_filter_and_decodes_the_page():
     async def fake(req, metadata=None):
         seen.append(req)
         return pb.ListWalksResponse(
-            walks=[pb.Agent(run_id="r_w", team="dev", terminal="done", parent_context=pb.ParentContext(labels={"project": "p1"}))],
+            walks=[pb.Agent(run_id="r_w", team="dev", terminal="done", needs_person=pb.NeedsPerson(count=1, waits=[pb.PersonWait(kind="review", run_id="r_m", state="a")]), parent_context=pb.ParentContext(labels={"project": "p1"}))],
             next_cursor="run_1_r_w",
         )
 
@@ -28,6 +28,7 @@ async def test_list_walks_sends_the_filter_and_decodes_the_page():
     assert (dict(req.labels), req.team, list(req.statuses), req.limit, req.cursor) == ({"project": "p1"}, "dev", ["running", "failed"], 5, "c")
     walk = page["walks"][0]
     assert (walk["run_id"], walk["team"], walk["terminal"], walk["parent_context"]["labels"]) == ("r_w", "dev", "done", {"project": "p1"})
+    assert (walk["needs_person"]["count"], walk["needs_person"]["waits"][0]["kind"], walk["needs_person"]["partial"]) == (1, "review", False)
     assert page["next_cursor"] == "run_1_r_w"
 
     await client.list_walks()

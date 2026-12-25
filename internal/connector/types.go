@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/decision"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
@@ -495,6 +496,10 @@ type Run struct {
 	// ListWalks.
 	Team     string `json:"team,omitempty"`
 	Terminal string `json:"terminal,omitempty"`
+	// NeedsPerson is, on a team walk's run, which runs in the walk wait for a
+	// person now. Set by the single-run reads and the listing of walks, and
+	// only while somebody is needed.
+	NeedsPerson *awaited.PersonNeeded `json:"needs_person,omitempty"`
 	// QueuePosition / QueueReason: where a QUEUED run stands now — 1 is the
 	// next to start — and why it waits ("user_cap" or "global_cap"; for
 	// user_cap the position counts only the same user's waiting runs). Set by

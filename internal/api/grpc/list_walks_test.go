@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -92,5 +93,32 @@ func TestGrpcListWalks_RefusesMalformedArguments(t *testing.T) {
 	}
 	if got := requiredScopeForRPC(grpcMethodPrefix + "ListWalks"); got != auth.ScopeRunsRead {
 		t.Errorf("ListWalks scope = %q, want %q", got, auth.ScopeRunsRead)
+	}
+}
+
+// A walk's row says who waits for a person, in the listing and in GetRun.
+func TestGrpcWalkRead_CarriesNeedsPerson(t *testing.T) {
+	adapter, st := tenantTestServer(t)
+	ctx := context.Background()
+	walk := seedLabelledWalk(t, st, "acme", "alice", "dev", "p")
+	if _, err := st.InterruptCreate(ctx, store.InterruptRow{InterruptID: "intr_1", RunID: walk, Kind: store.InterruptKindQuestion, Status: store.InterruptStatusPending,
+		Priority: "normal", Question: "?", CreatedAt: time.Now(), WalkPause: &store.WalkPause{Type: store.WalkPauseIterationCap, State: "qa"}}); err != nil {
+		t.Fatal(err)
+	}
+	op := scopedCtx("acme", "op", auth.ScopeTenant)
+	list, err := adapter.ListWalks(op, &loomcyclepb.ListWalksRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, err := adapter.GetRun(op, &loomcyclepb.GetRunRequest{RunId: walk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for where, a := range map[string]*loomcyclepb.Agent{"ListWalks": list.GetWalks()[0], "GetRun": one} {
+		n := a.GetNeedsPerson()
+		if n.GetCount() != 1 || n.GetWaits()[0].GetKind() != "pause" || n.GetWaits()[0].GetInterruptId() != "intr_1" ||
+			n.GetWaits()[0].GetPauseType() != "iteration_cap" || n.GetWaits()[0].GetState() != "qa" {
+			t.Errorf("%s: needs_person = %v, want the walk's pause", where, n)
+		}
 	}
 }

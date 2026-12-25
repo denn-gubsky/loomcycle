@@ -19,6 +19,7 @@ func RunWalks(t *testing.T, factory Factory) {
 		{"ListWalksPagesNewestFirst", testListWalksPagesNewestFirst},
 		{"ListWalksFilters", testListWalksFilters},
 		{"ListWalksShowsARestoredWalk", testListWalksShowsARestoredWalk},
+		{"ListRunningRunsOfWalks", testListRunningRunsOfWalks},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, cleanup := factory(t)
@@ -155,5 +156,50 @@ func testListWalksShowsARestoredWalk(t *testing.T, s store.Store) {
 	rows, _, err := s.ListWalks(ctx, store.WalkFilter{TenantID: "t", Team: "dev", Labels: map[string]string{"project": "p1"}}, 10, "")
 	if err != nil || len(rows) != 1 || rows[0].ID != "r_restored" {
 		t.Errorf("listed %v, %v; want the restored walk", runIDs(rows), err)
+	}
+}
+
+// The running runs of the named walks, their own and those in them, oldest
+// first, and whether some were left out.
+func testListRunningRunsOfWalks(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	mk := walkMaker(t, s)
+	member := func(walkID string) store.Run {
+		t.Helper()
+		sess, err := s.CreateSession(ctx, "t", "writer", "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "writer", UserID: "alice", TenantID: "t",
+			ParentContext: &store.ParentContext{WalkID: walkID, State: "a", StateVisit: 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	a, b, c := mk("t", "alice", "team:a", nil), mk("t", "alice", "team:b", nil), mk("t", "alice", "team:c", nil)
+	a1, b1, ended := member(a.ID), member(b.ID), member(a.ID)
+	member(c.ID)
+	if err := s.FinishRun(ctx, ended.ID, store.RunCompleted, "", store.Usage{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, more, err := s.ListRunningRunsOfWalks(ctx, []string{a.ID, b.ID}, 10)
+	want := []string{a.ID, b.ID, a1.ID, b1.ID}
+	ids := runIDs(got)
+	for i := 1; i < len(got); i++ {
+		if !runBefore(got[i-1], got[i]) {
+			t.Errorf("row %d is not older than row %d", i-1, i)
+		}
+	}
+	slices.Sort(ids)
+	slices.Sort(want)
+	if err != nil || more || !slices.Equal(ids, want) {
+		t.Errorf("listed %v (more %v, %v), want %v", ids, more, err, want)
+	}
+	if got, more, err := s.ListRunningRunsOfWalks(ctx, []string{a.ID, b.ID}, 3); err != nil || !more || len(got) != 3 {
+		t.Errorf("limit 3 = %d rows, more %v, %v; want 3 and more", len(got), more, err)
+	}
+	if got, more, err := s.ListRunningRunsOfWalks(ctx, nil, 3); err != nil || more || len(got) != 0 {
+		t.Errorf("no walks = %d rows, more %v, %v; want nothing", len(got), more, err)
 	}
 }

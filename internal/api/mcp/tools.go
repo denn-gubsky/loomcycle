@@ -378,7 +378,7 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 		},
 		{
 			Name:        "list_walks",
-			Description: "List team walks, newest first, one page at a time: find a project's walks without already holding their run ids. Each row is a walk's own run with its `team`, its labels (`parent_context.labels`), its status, where it stands (`team_progress`), what it waits for (`awaited_state`), and `terminal`, the end state it reached. Filter by `labels` (the ones the walk was started with; all must match), `team` and `statuses`; with no filter it lists every walk you may read. A page can be short or even empty while `next_cursor` is not: only an empty `next_cursor` is the end. Do NOT use it to see the runs inside one walk (list_runs with walk_id) or to poll one walk you hold the run_id of (get_run). It returns no final text.",
+			Description: "List team walks, newest first, one page at a time: find a project's walks without already holding their run ids. Each row is a walk's own run with its `team`, its labels (`parent_context.labels`), its status, where it stands (`team_progress`), which runs in it wait for a person (`needs_person`: a pause, a question, a message or a review, with the run to answer), and `terminal`, the end state it reached. Filter by `labels` (the ones the walk was started with; all must match), `team` and `statuses`; with no filter it lists every walk you may read. A page can be short or even empty while `next_cursor` is not: only an empty `next_cursor` is the end. Do NOT use it to see the runs inside one walk (list_runs with walk_id) or to poll one walk you hold the run_id of (get_run). It returns no final text.",
 			InputSchema: rawJSON(`{
 				"type": "object",
 				"properties": {

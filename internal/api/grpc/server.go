@@ -398,6 +398,7 @@ func (s *Server) singleRunProto(ctx context.Context, run store.Run, live bool) *
 	if s.teamProgress != nil {
 		out.TeamProgress = teamProgressToProto(s.teamProgress(ctx, run))
 	}
+	out.NeedsPerson = needsPersonToProto(awaited.PersonNeededBy(ctx, s.store, run)[run.ID])
 	if s.heldReview != nil {
 		if h := s.heldReview(ctx, run); h != nil {
 			out.HeldReview = &loomcyclepb.HeldReview{Round: int32(h.Round), HeldBy: h.HeldBy, ExpiresAt: h.ExpiresAt, Answer: h.Answer}
@@ -760,10 +761,12 @@ func (s *Server) ListWalks(ctx context.Context, req *loomcyclepb.ListWalksReques
 		return nil, status.Errorf(codes.Internal, "store: %v", err)
 	}
 	out.NextCursor = next
+	needs := awaited.PersonNeededBy(ctx, s.store, runs...)
 	for _, r := range runs {
 		a := runToProto(r, s.runLive(r))
 		s.fillAwaitedState(ctx, a)
 		a.Team, a.Terminal = store.WalkTeam(r.AgentID), connector.WalkTerminal(r.Result)
+		a.NeedsPerson = needsPersonToProto(needs[r.ID])
 		if s.teamProgress != nil {
 			a.TeamProgress = teamProgressToProto(s.teamProgress(ctx, r))
 		}
@@ -3158,6 +3161,18 @@ func configuredErrToStatus(err error) error {
 		return mapRunnerErr(err)
 	}
 	return withErrorDetails(status.New(code, err.Error()), err)
+}
+
+func needsPersonToProto(n *awaited.PersonNeeded) *loomcyclepb.NeedsPerson {
+	if n == nil {
+		return nil
+	}
+	out := &loomcyclepb.NeedsPerson{Count: int32(n.Count), Partial: n.Partial}
+	for _, w := range n.Waits {
+		out.Waits = append(out.Waits, &loomcyclepb.PersonWait{Kind: w.Kind, RunId: w.RunID, State: w.State, Agent: w.Agent,
+			InterruptId: w.InterruptID, PauseType: w.PauseType, ExpiresAt: w.ExpiresAt})
+	}
+	return out
 }
 
 func teamProgressToProto(p *providers.TeamProgressInfo) *loomcyclepb.TeamProgress {

@@ -94,7 +94,9 @@ research, …).
   counts as `team_progress`: in its read, and as an event at each state entered.
 - **Finding walks.** `labels` on `op=run` (`{"project": "p-17"}`) are carried by
   every run in the walk; `GET /v1/walks?label=project:p-17` lists the walks that
-  have them, newest first, and so does the `list_walks` MCP tool.
+  have them, newest first, and so does the `list_walks` MCP tool. A row's
+  `needs_person` names the runs in the walk that wait for a person: a paused
+  walk, a question, a run parked for a message, an answer held for review.
 - **`cancelled`** gives a walk somewhere to go when a person cancels one of its
   members: `{"from": "develop", "to": "stopped", "on": "cancelled"}`. Without it
   the walk fails, as any walk with a cancelled member did before.

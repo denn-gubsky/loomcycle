@@ -82,10 +82,11 @@ func (s *Server) handleListWalks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]agentResponse, 0, len(runs))
+	needs := awaited.PersonNeededBy(r.Context(), s.store, runs...)
 	for _, run := range runs {
 		a := runToAgentResponse(run, s.RunLive(run.AgentID, run.ID))
 		a.Team, a.Terminal = store.WalkTeam(run.AgentID), connector.WalkTerminal(run.Result)
-		a.TeamProgress = s.TeamProgress(r.Context(), run)
+		a.TeamProgress, a.NeedsPerson = s.TeamProgress(r.Context(), run), needs[run.ID]
 		out = append(out, a)
 	}
 	fillAwaitedStateForRunning(r.Context(), s.store, out)
@@ -103,10 +104,11 @@ func (s *Server) ListWalks(ctx context.Context, f connector.WalkFilter) (connect
 		return connector.WalkRuns{}, err
 	}
 	out := make([]connector.Run, 0, len(runs))
+	needs := awaited.PersonNeededBy(ctx, s.store, runs...)
 	for _, r := range runs {
 		c := storeRunToConnector(r)
 		c.Team, c.Terminal = store.WalkTeam(r.AgentID), connector.WalkTerminal(r.Result)
-		c.TeamProgress = s.TeamProgress(ctx, r)
+		c.TeamProgress, c.NeedsPerson = s.TeamProgress(ctx, r), needs[r.ID]
 		if r.Status == store.RunRunning {
 			c.AwaitedState, c.AwaitedOn = awaited.ForRun(ctx, s.store, r.ID)
 		}

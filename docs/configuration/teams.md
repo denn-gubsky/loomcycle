@@ -365,6 +365,29 @@ curl "…/v1/walks?label=project:p-17&status=running"
   `next_cursor` is the end.
 - A row has the walk's `terminal`, not its final text: read the run for that.
 
+**Which walks need a person.** A walk's row, here and in `GET /v1/runs/{run_id}`, has
+`needs_person` while a run in the walk waits for one:
+
+```json
+{"count": 2, "waits": [
+  {"kind": "pause", "run_id": "r_4325…", "state": "qa", "interrupt_id": "intr_…", "pause_type": "transition_cap"},
+  {"kind": "review", "run_id": "r_24…", "state": "review", "agent": "reviewer", "expires_at": "2026-12-25T14:00:00Z"}]}
+```
+
+| `kind` | Meaning | How to answer |
+|---|---|---|
+| `pause` | the walk itself is paused: a breakpoint, or a used-up limit | resolve the interrupt |
+| `question` | a run in the walk asked a person | resolve the interrupt |
+| `input` | a run is parked for a message | `POST /v1/runs/{run_id}/input` |
+| `review` | an answer is held for a verdict | `POST /v1/runs/{run_id}/review` |
+
+`waits` names at most 20, oldest run first, and `count` has them all. The field is absent
+when nobody is needed; waiting for a channel or for child runs does not count. It is worked
+out when it is read. `partial: true` says that not every running run was looked at (a page of
+walks with more than 500 of them, or a failed read), so there may be more waits: with a
+`count` of 0 it means "not known". A walk started inside another shows its own pause on the
+outer walk's row too, and its members' waits on its own row only.
+
 It is `list_walks` over MCP and in Python, the `ListWalks` RPC over gRPC and
 `listWalks` in the TypeScript client. In a cluster, upgrade every replica before
 you use labels: an older one starts the walk without them.

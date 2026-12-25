@@ -8000,6 +8000,10 @@ type agentResponse struct {
 	// the listing of walks.
 	Team     string `json:"team,omitempty"`
 	Terminal string `json:"terminal,omitempty"`
+	// NeedsPerson is, on a team walk's run, which runs in the walk wait for a
+	// person now. Set by the single-run reads and the listing of walks, and
+	// only while somebody is needed.
+	NeedsPerson *awaited.PersonNeeded `json:"needs_person,omitempty"`
 	// QueuePosition / QueueReason: where a QUEUED run stands now (RFC EI
 	// P3) — 1 is the next to start — and why it waits: "user_cap" (its user
 	// has its cap of runs active; the position then counts only that user's
@@ -8237,6 +8241,7 @@ func (s *Server) singleRunResponse(ctx context.Context, run store.Run, live bool
 	}
 	resp.HeldReview = s.HeldReview(ctx, run)
 	resp.TeamProgress = s.TeamProgress(ctx, run)
+	resp.NeedsPerson = awaited.PersonNeededBy(ctx, s.store, run)[run.ID]
 	resp.Result = run.Result
 	resp.Spec = connector.ServedRunSpec(run.RunConfig)
 	if run.Status == store.RunConfigured {

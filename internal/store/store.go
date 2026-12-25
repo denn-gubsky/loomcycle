@@ -2236,6 +2236,12 @@ type RunStore interface {
 	// limit, cursor and nextCursor are ListRunsByUser's.
 	ListWalks(ctx context.Context, f WalkFilter, limit int, cursor string) (runs []Run, nextCursor string, err error)
 
+	// ListRunningRunsOfWalks returns the running runs of the given walks: each
+	// walk's own run and every run in it, oldest first, at most limit. more
+	// says some were left out. No tenant filter: the caller has cleared the
+	// walks.
+	ListRunningRunsOfWalks(ctx context.Context, walkIDs []string, limit int) (runs []Run, more bool, err error)
+
 	// ListRunsByParentAgentID returns the runs whose parent_agent_id
 	// matches the given value. Drives cascade-cancel discovery.
 	ListRunsByParentAgentID(ctx context.Context, parentAgentID string) ([]Run, error)

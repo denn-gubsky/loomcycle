@@ -2286,6 +2286,10 @@ export interface Agent {
   /** On a team walk's run: the last state it entered and its loop counts.
    *  {@link LoomcycleClient.getAgent} / getRun / listWalks only. */
   team_progress?: TeamProgressInfo;
+  /** On a team walk's run: which runs in the walk wait for a person now.
+   *  {@link LoomcycleClient.getAgent} / getRun / listWalks only, and absent
+   *  when nobody is needed. */
+  needs_person?: NeedsPerson;
   /** A walk's team. {@link LoomcycleClient.listWalks} only. */
   team?: string;
   /** The end state a walk reached; absent while it runs, and when it failed or
@@ -2630,6 +2634,37 @@ export type AgentList = Agent[] & { truncated?: boolean };
 
 /** One page of a team walk's runs ({@link LoomcycleClient.listWalkRuns}),
  *  ordered by started_at then run id. `next_cursor` is "" on the last page. */
+/** Which runs of a team walk wait for a person. Waiting for a channel or for
+ *  child runs is not waiting for a person. */
+export interface NeedsPerson {
+  /** All the waits, also those `waits` leaves out. */
+  count: number;
+  /** At most 20, oldest run first. */
+  waits?: PersonWait[];
+  /** Not every running run was looked at: there may be more waits than
+   *  `count`. With a count of 0 it means "not known", never "nobody". */
+  partial?: boolean;
+}
+
+/** One run that waits for a person, and where to answer it. */
+export interface PersonWait {
+  /** `pause`: the walk itself is paused; answer its interrupt. `question`: a run
+   *  asked; answer its interrupt. `input`: a run is parked for a message; send
+   *  it one. `review`: an answer is held; review the run. */
+  kind: "pause" | "question" | "input" | "review";
+  run_id: string;
+  /** The walk's state the wait is in. */
+  state?: string;
+  /** The agent that waits; absent on a pause. */
+  agent?: string;
+  /** On a pause and a question. */
+  interrupt_id?: string;
+  /** On a pause: why the walk paused. */
+  pause_type?: "breakpoint" | "iteration_cap" | "transition_cap";
+  /** RFC 3339; absent when the wait has no deadline. */
+  expires_at?: string;
+}
+
 export interface WalksPage {
   /** The walks' own runs, newest first. */
   walks: Agent[];
