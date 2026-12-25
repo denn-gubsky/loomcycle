@@ -325,8 +325,9 @@ type RunInput struct {
 	// UserCredentials, substituted only at the MCP transport.
 	//
 	// PER-CALL, not session state: like the agent's system prompt (re-derived
-	// from the AgentDef on every call), Metadata is NOT persisted on the run
-	// or session and is NOT replayed on a continuation. A
+	// from the AgentDef on every call), Metadata is NOT replayed on a
+	// continuation. The run's record keeps a copy for whoever reads the run
+	// (runConfigRecord.Metadata); nothing takes it back from there. A
 	// /v1/sessions/{id}/messages continuation that needs the same metadata
 	// must re-supply it (same as it re-supplies the prompt). This keeps the
 	// channel a per-invocation input rather than sticky session state.
