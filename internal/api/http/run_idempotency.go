@@ -118,6 +118,7 @@ func (s *Server) existingRunResult(ctx context.Context, dup *runner.DuplicateRun
 			return res
 		}
 		res.Status, res.StopReason, res.Error = string(run.Status), run.StopReason, run.ErrorMsg
+		res.UserID = run.UserID
 		if store.IsTerminalRunStatus(run.Status) {
 			res.Usage = storeRunToConnector(run).Usage
 			var rec runResultRecord

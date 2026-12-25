@@ -576,14 +576,16 @@ func spawnRunStreaming(ctx context.Context, env *handlerEnv, req connector.Spawn
 	// its max_wall_seconds — returns no error and emits no event saying so,
 	// and would be reported here as completed.
 	if regAgentID != "" && env.connector != nil {
-		if run, err := env.connector.GetRun(context.WithoutCancel(ctx), regAgentID); err == nil &&
-			run.RunID == regRunID && store.IsTerminalRunStatus(store.RunStatus(run.Status)) && run.Status != result.Status {
-			result.Status = run.Status
-			if run.StopReason != "" {
-				result.StopReason = run.StopReason
-			}
-			if result.Error == "" {
-				result.Error = run.Error
+		if run, err := env.connector.GetRun(context.WithoutCancel(ctx), regAgentID); err == nil && run.RunID == regRunID {
+			result.UserID = run.UserID
+			if store.IsTerminalRunStatus(store.RunStatus(run.Status)) && run.Status != result.Status {
+				result.Status = run.Status
+				if run.StopReason != "" {
+					result.StopReason = run.StopReason
+				}
+				if result.Error == "" {
+					result.Error = run.Error
+				}
 			}
 		}
 	}

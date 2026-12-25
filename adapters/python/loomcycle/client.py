@@ -5824,6 +5824,9 @@ def _spawn_result_to_dict(r: "pb.SpawnResult") -> Mapping[str, Any]:
         # True when the child's idempotency_key was already held: the ids,
         # status and result are that existing run's.
         "deduplicated": r.deduplicated,
+        # The user the run belongs to: the token decides it, not the
+        # request's user_id. "" for a run that never started.
+        "user_id": r.user_id,
     }
 
 

@@ -1,8 +1,12 @@
 package http
 
 import (
+	"context"
+	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // runBearerRe matches the v0.8.x per-run MCP bearer template tokens
@@ -121,10 +125,15 @@ func substituteCredentialRefs(s string, creds map[string]string) (out string, dr
 	return out, drop, missing
 }
 
-// runIDRe matches the NON-secret per-run identifier tokens (RFC BI P2b):
+// runIDRe matches the NON-secret per-run identifier tokens (RFC BI P2b, and
+// the caller's own since):
 //
 //	${run.root_run_id}   — the top-level run id of this spawn tree
 //	${run.tenant_id}     — the run's tenant
+//	${run.user_id}       — the run's user (see callerIDs)
+//	${run.agent}         — the agent whose loop makes the call
+//	${run.run_id}        — that agent's own run
+//	${run.session_id}    — that run's session
 //
 // Unlike the bearer/credential tokens, these are non-secret identifiers an
 // operator forwards to a downstream MCP server so it can attribute a request to
@@ -132,24 +141,66 @@ func substituteCredentialRefs(s string, creds map[string]string) (out string, dr
 // An unresolved token therefore substitutes to EMPTY rather than dropping the
 // whole header — an empty identifier is harmless (the server treats it as
 // "unknown"), whereas dropping would silently strip a header the operator wired.
-var runIDRe = regexp.MustCompile(`\$\{run\.(root_run_id|tenant_id)\}`)
+var runIDRe = regexp.MustCompile(`\$\{run\.(root_run_id|tenant_id|user_id|agent|run_id|session_id)\}`)
 
-// substituteRunIDs replaces ${run.root_run_id} / ${run.tenant_id} in s with the
-// run's (non-secret) identifiers, or empty when the run carries none. Pure
-// function; never drops. Runs after the bearer/credential passes (the regexes
-// are disjoint, so order is irrelevant).
-func substituteRunIDs(s, rootRunID, tenantID string) string {
+// runIDs are the values of the identifier tokens, by token name.
+type runIDs map[string]string
+
+// callerIDs are the identifiers a request made on ctx sends.
+//
+// The user is left empty when the run may not use its user's own credentials
+// (NoUserScope): a webhook's user can come from the delivery, whose sender is
+// not that user. A server reads the header as "this person is asking", the same
+// authority as their credential, so both follow one rule.
+//
+// A discovery sends none of the caller's own: what it lists is shown to the
+// whole tenant, whoever is on ctx.
+func callerIDs(ctx context.Context) runIDs {
+	ident := tools.RunIdentity(ctx)
+	ids := runIDs{"root_run_id": ident.RootRunID, "tenant_id": ident.TenantID}
+	if tools.IsMCPDiscovery(ctx) {
+		return ids
+	}
+	if !ident.NoUserScope() {
+		ids["user_id"] = headerSafe(ident.UserID)
+	}
+	ids["agent"] = headerSafe(tools.AgentName(ctx))
+	ids["run_id"] = headerSafe(tools.RunID(ctx))
+	ids["session_id"] = headerSafe(ident.SessionID)
+	return ids
+}
+
+// NamesUser reports whether a header value names the run's user. A server that
+// ties an identity to its MCP session needs one per user then, as it does when
+// a header names a credential.
+func NamesUser(headerValue string) bool {
+	return strings.Contains(headerValue, "${run.user_id}")
+}
+
+// headerSafe percent-encodes every byte outside printable ASCII, and '%', so a
+// name chosen elsewhere can neither break a header nor add one.
+func headerSafe(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c > 0x7e || c == '%' {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// substituteRunIDs replaces the identifier tokens in s with ids, or empty for
+// one the run does not carry. Pure function; never drops. It runs last and in
+// one pass, so a value is never itself read as a token or a credential
+// reference.
+func substituteRunIDs(s string, ids runIDs) string {
 	if !strings.Contains(s, "${run.") {
 		return s
 	}
 	return runIDRe.ReplaceAllStringFunc(s, func(m string) string {
-		switch m {
-		case "${run.root_run_id}":
-			return rootRunID
-		case "${run.tenant_id}":
-			return tenantID
-		}
-		return ""
+		return ids[strings.TrimSuffix(strings.TrimPrefix(m, "${run."), "}")]
 	})
 }
 

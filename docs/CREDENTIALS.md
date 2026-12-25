@@ -310,6 +310,21 @@ neither is an unauthenticated request. The tool result is classified `business`
 and not retryable, so an agent stops instead of retrying a call that cannot
 succeed.
 
+**Having a `user_id` is not always enough.** Who started the run decides whether
+that user's own credentials are looked up. When they are not, `$cred:` resolves at
+agent and tenant scope only, so the tenant's credential of the same name is sent:
+
+| The run was started by | The user's own scope is looked up |
+|---|---|
+| a token of that user, one an operator minted for them included | yes |
+| a schedule whose current version that user or an admin wrote, or one in the operator's yaml | yes |
+| a schedule a tenant operator wrote with another user's `user_id` | no |
+| a webhook | never: its `user_id` can come from the delivery, which the sender writes |
+| a tenant operator or admin who continues another user's session | no |
+
+A tenant operator who needs a run with a user's own credentials mints a short-lived
+token for that user (`POST /v1/_users/{subject}/tokens`) and starts the run with it.
+
 **Listing the server's tools is not a call.** The tool list is shown to the whole
 tenant, so discovery resolves `$cred:`, `$oauth:` and `$ghapp:` at **tenant**
 scope only: never a user's or an agent's credential, whoever starts it. When the

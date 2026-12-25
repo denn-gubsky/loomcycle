@@ -245,9 +245,14 @@ type SpawnRunRequest struct {
 // only after the run completes — use streaming notifications at the
 // transport layer for live progress).
 type SpawnRunResult struct {
-	AgentID    string           `json:"agent_id"`
-	RunID      string           `json:"run_id"`
-	SessionID  string           `json:"session_id"`
+	AgentID   string `json:"agent_id"`
+	RunID     string `json:"run_id"`
+	SessionID string `json:"session_id"`
+	// UserID is the user the run belongs to, read from its row. An
+	// authenticated token decides it: the request's user_id is ignored for one
+	// that names another user, and this is where the caller sees that. Empty
+	// for a run that never started, and for one no user started.
+	UserID     string           `json:"user_id,omitempty"`
 	Status     string           `json:"status"` // "completed" | "failed" | "cancelled"; "running" for a detached batch child
 	StopReason string           `json:"stop_reason,omitempty"`
 	FinalText  string           `json:"final_text,omitempty"`

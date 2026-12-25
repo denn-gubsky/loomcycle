@@ -1819,6 +1819,7 @@ func spawnResultToProto(r connector.SpawnRunResult) *loomcyclepb.SpawnResult {
 		Error:      r.Error,
 
 		Deduplicated: r.Deduplicated,
+		UserId:       r.UserID,
 	}
 }
 

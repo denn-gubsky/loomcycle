@@ -30,7 +30,7 @@ body: tool_choice.mode "sometimes" is not one of auto, none, required, tool
 status: 200
 content-type: text/event-stream
 event: session {"text":"<id:2>","type":"session"}
-event: agent {"agent_id":"<id:3>","parent_agent_id":null,"parent_context":null,"run_id":"<id:4>","session_id":"<id:2>"}
+event: agent {"agent_id":"<id:3>","parent_agent_id":null,"parent_context":null,"run_id":"<id:4>","session_id":"<id:2>","user_id":""}
 event: started {"type":"started"}
 event: text {"text":"hello","type":"text"}
 event: usage {"type":"usage","usage":{"input_tokens":3,"output_tokens":2,"provider":"stub","timing":{}}}
