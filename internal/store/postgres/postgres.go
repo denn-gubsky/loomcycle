@@ -2250,6 +2250,37 @@ func (s *Store) ListWalks(ctx context.Context, f store.WalkFilter, limit int, cu
 	return out, next, nil
 }
 
+// ListRunningRunsOfWalks: see store.Store.
+func (s *Store) ListRunningRunsOfWalks(ctx context.Context, walkIDs []string, limit int) ([]store.Run, bool, error) {
+	if len(walkIDs) == 0 {
+		return nil, false, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
+		        r.model, r.provider, r.error,
+		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
+		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
+		        r.cost, r.cost_currency, r.credential_source, r.credential_scope_id, r.trace_id,
+		        r.run_config::text, r.result::text,
+		        s.agent
+		 FROM runs r LEFT JOIN sessions s ON r.session_id = s.id
+		 WHERE (r.id = ANY($1) OR r.walk_id = ANY($1)) AND r.status = $2
+		 ORDER BY r.started_at ASC, r.id ASC LIMIT $3`, walkIDs, string(store.RunRunning), limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("list running runs of walks: %w", err)
+	}
+	defer rows.Close()
+	out, err := scanRunRows(rows)
+	if err != nil {
+		return nil, false, fmt.Errorf("list running runs of walks: %w", err)
+	}
+	if len(out) > limit {
+		return out[:limit], true, nil
+	}
+	return out, false, nil
+}
+
 // ListRunsByWalk returns a walk's own run and its members in (started_at, id)
 // order, one keyset page at a time. See store.Store.
 func (s *Store) ListRunsByWalk(ctx context.Context, tenantID, walkID string, limit int, cursor string) ([]store.Run, string, error) {

@@ -2248,6 +2248,42 @@ func (s *Store) ListWalks(ctx context.Context, f store.WalkFilter, limit int, cu
 	return out, next, nil
 }
 
+// ListRunningRunsOfWalks: see store.Store.
+func (s *Store) ListRunningRunsOfWalks(ctx context.Context, walkIDs []string, limit int) ([]store.Run, bool, error) {
+	if len(walkIDs) == 0 {
+		return nil, false, nil
+	}
+	ids, err := json.Marshal(walkIDs)
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+runColumns+` FROM `+runFromTable+`
+		 WHERE (r.id IN (SELECT value FROM json_each(?)) OR r.walk_id IN (SELECT value FROM json_each(?)))
+		   AND r.status = ?
+		 ORDER BY r.started_at ASC, r.id ASC LIMIT ?`,
+		string(ids), string(ids), string(store.RunRunning), limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("list running runs of walks: %w", err)
+	}
+	defer rows.Close()
+	var out []store.Run
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if len(out) > limit {
+		return out[:limit], true, nil
+	}
+	return out, false, nil
+}
+
 // ListRunsByWalk returns a walk's own run and its members in (started_at, id)
 // order, one keyset page at a time. See store.Store.
 func (s *Store) ListRunsByWalk(ctx context.Context, tenantID, walkID string, limit int, cursor string) ([]store.Run, string, error) {

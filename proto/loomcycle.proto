@@ -2922,6 +2922,35 @@ message Agent {
   // runs and when it failed or was cancelled. ListWalks only.
   string team = 30;
   string terminal = 31;
+
+  // needs_person is, on a team walk's run, which runs in the walk wait for a
+  // person now. GetAgent, GetRun and ListWalks only, and unset when nobody is
+  // needed.
+  NeedsPerson needs_person = 32;
+}
+
+// NeedsPerson says which runs of a team walk wait for a person. count is all of
+// them; waits names at most 20, oldest run first. partial: not every running
+// run was looked at, so there may be more waits than count; with a count of 0
+// it means "not known", never "nobody".
+message NeedsPerson {
+  int32 count = 1;
+  repeated PersonWait waits = 2;
+  bool partial = 3;
+}
+
+// PersonWait is one run that waits for a person.
+message PersonWait {
+  // kind is "pause" (the walk itself, answered through its interrupt),
+  // "question" (a run asked; its interrupt), "input" (a run parked for a
+  // message; SendRunInput) or "review" (an answer held; ReviewRun).
+  string kind = 1;
+  string run_id = 2;
+  string state = 3;         // the walk's state the wait is in
+  string agent = 4;         // empty on a pause
+  string interrupt_id = 5;  // on a pause and a question
+  string pause_type = 6;    // on a pause: breakpoint | iteration_cap | transition_cap
+  string expires_at = 7;    // RFC 3339; empty when the wait has no deadline
 }
 
 // HeldReview is an answer held for an operator's verdict. It is not the run's

@@ -5461,6 +5461,24 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
                 for t in a.team_progress.takes
             ],
         } if a.HasField("team_progress") else None,
+        # On a team walk's run: which runs in the walk wait for a person now.
+        # get_agent / get_run / list_walks only; None when nobody is needed.
+        "needs_person": {
+            "count": a.needs_person.count,
+            "waits": [
+                {
+                    "kind": w.kind,
+                    "run_id": w.run_id,
+                    "state": w.state,
+                    "agent": w.agent,
+                    "interrupt_id": w.interrupt_id,
+                    "pause_type": w.pause_type,
+                    "expires_at": w.expires_at,
+                }
+                for w in a.needs_person.waits
+            ],
+            "partial": a.needs_person.partial,
+        } if a.HasField("needs_person") else None,
         # A walk's team and the end state it reached. list_walks only.
         "team": a.team,
         "terminal": a.terminal,

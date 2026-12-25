@@ -325,6 +325,8 @@ export type {
   ListUserAgentsOptions,
   AgentList,
   ListWalksOptions,
+  NeedsPerson,
+  PersonWait,
   WalksPage,
   WalkRunsPage,
   // Fan-out (RFC Y) + compaction
