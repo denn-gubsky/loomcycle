@@ -1183,6 +1183,7 @@ func grpcPeerIP(ctx context.Context) net.IP {
 	if err != nil {
 		host = pr.Addr.String()
 	}
+	host, _, _ = strings.Cut(host, "%") // net.ParseIP refuses an IPv6 zone
 	return net.ParseIP(host)
 }
 

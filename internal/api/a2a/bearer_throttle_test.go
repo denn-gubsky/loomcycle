@@ -3,6 +3,7 @@ package a2a
 import (
 	"context"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -102,5 +103,26 @@ func TestA2A_OverGRPCAWrongBearerCountsOnce(t *testing.T) {
 	}
 	if err := call("member"); status.Code(err) != codes.ResourceExhausted {
 		t.Errorf("a right bearer from the blocked address: %v, want ResourceExhausted", err)
+	}
+}
+
+// The public card's ?extended=true form judges a bearer too, so guesses there
+// count, and a right bearer from a blocked address reads only the base card.
+func TestA2A_TheExtendedCardQueryIsPaced(t *testing.T) {
+	ts, _, _, srv := realA2AServer(t, auth.RateLimit{}, memberToken())
+	for i := 0; i < wrongBearersToBlock; i++ {
+		req, err := http.NewRequest(http.MethodGet, ts.URL+pathWellKnown+"?extended=true", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer wrong-guess")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	if !srv.BearerThrottled("127.0.0.1") {
+		t.Error("wrong bearers on the card route are not counted")
 	}
 }

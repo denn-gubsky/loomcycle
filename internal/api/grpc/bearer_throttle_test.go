@@ -53,3 +53,12 @@ func TestGrpcAuthenticate_SharesTheFailedBearerThrottle(t *testing.T) {
 		t.Fatalf("a good bearer was recorded as a failure: %v", failures)
 	}
 }
+
+// A link-local peer's address comes with a zone, which must not hide it from
+// the throttle.
+func TestGrpcPeerIP_AZonedPeerKeepsItsAddress(t *testing.T) {
+	ctx := peer.NewContext(context.Background(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("fe80::1"), Zone: "en0", Port: 4242}})
+	if got := grpcPeerIP(ctx); !got.Equal(net.ParseIP("fe80::1")) {
+		t.Errorf("grpcPeerIP = %v, want fe80::1", got)
+	}
+}
