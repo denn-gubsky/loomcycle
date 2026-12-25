@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
@@ -117,6 +118,24 @@ func TestMCPResultPolicy_MinBytesLeavesOpaqueIDs(t *testing.T) {
 		}
 		if evs := r.Events(); len(evs) != 0 {
 			t.Errorf("a %d-character id was kept as a file: %+v", n, evs)
+		}
+	}
+}
+
+// call_timeout_seconds is read for the server that is called, from the yaml
+// (stdio and http) and from an MCPServerDef alike.
+func TestMCPResultPolicy_CallTimeoutIsTheServersOwn(t *testing.T) {
+	cfg := &config.Config{MCPServers: map[string]config.MCPServer{
+		"yaml-stdio": {Transport: "stdio", Command: "x", CallTimeoutSeconds: 900},
+		"yaml-http":  {Transport: "http", URL: "https://a.example/mcp", CallTimeoutSeconds: 900},
+		"plain":      {Transport: "http", URL: "https://a.example/mcp"},
+	}}
+	reg := mcp.NewDynamicRegistry()
+	reg.Set(mcp.DynamicMCPServerSpec{Name: "def", Transport: "http", URL: "https://b.example/mcp", CallTimeoutSeconds: 900})
+	policy := mcpResultPolicy(cfg, mcpLookupView{reg})
+	for server, want := range map[string]time.Duration{"yaml-stdio": 15 * time.Minute, "yaml-http": 15 * time.Minute, "def": 15 * time.Minute, "plain": 0} {
+		if got := policy("", server).CallTimeout; got != want {
+			t.Errorf("%s: %s, want %s", server, got, want)
 		}
 	}
 }

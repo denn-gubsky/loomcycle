@@ -4446,6 +4446,24 @@ type MCPServer struct {
 	// credential is sent. A tool call always uses the run's own. No effect on
 	// a stdio server, which has no headers. See ValidateMCPDiscovery.
 	Discovery string `yaml:"discovery"`
+	// CallTimeoutSeconds is how long one tool call to the server may take: 0
+	// (the default) leaves an http server its built-in 5 minutes and a stdio
+	// server no limit of its own. See ValidateMCPCallTimeout.
+	CallTimeoutSeconds int `yaml:"call_timeout_seconds"`
+}
+
+// MaxMCPCallTimeoutSeconds is the longest call_timeout_seconds a server may
+// set. The call holds its run, and the run's slot, for as long as it takes.
+const MaxMCPCallTimeoutSeconds = 3600
+
+// ValidateMCPCallTimeout refuses a call_timeout_seconds outside
+// 1..MaxMCPCallTimeoutSeconds. 0 is unset. Shared by the yaml loader and the
+// MCPServerDef substrate.
+func ValidateMCPCallTimeout(n int) error {
+	if n < 0 || n > MaxMCPCallTimeoutSeconds {
+		return fmt.Errorf("call_timeout_seconds %d is not between 1 and %d", n, MaxMCPCallTimeoutSeconds)
+	}
+	return nil
 }
 
 // The values of an MCP server's discovery.

@@ -85,7 +85,7 @@ func (s *SyncTools) Call(ctx context.Context, server, tool string, args json.Raw
 	if err != nil {
 		return SyncResult{}, syncReachError(ctx, server, err)
 	}
-	res, err := CallTool(ctx, caller, tool, args)
+	res, err := s.Pool.callTool(ctx, caller, server, tool, args)
 	if err != nil {
 		return SyncResult{}, syncCallError(ctx, err)
 	}
@@ -124,7 +124,7 @@ func syncCallError(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, tools.ErrRunCredentialUnavailable):
 		return fmt.Errorf("the MCP server needs a credential the binding's subject does not hold: %w", tools.ErrRunCredentialUnavailable)
-	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil:
+	case errors.Is(err, errCallTimeout), errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil:
 		return fmt.Errorf("the MCP tool did not answer in time: %w", context.DeadlineExceeded)
 	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("the MCP call was cancelled: %w", context.Canceled)

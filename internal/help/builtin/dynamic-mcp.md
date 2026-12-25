@@ -59,7 +59,8 @@ A row in `mcp_server_defs` carries the substrate's content fields:
 name, description, transport ("http" | "streamable-http" |
 "stdio" [opt-in]), url, headers (map<string,string>),
 command/args/env (stdio only), binary_results,
-binary_results_min_bytes, discovery, discovered_tools (cached;
+binary_results_min_bytes, discovery, call_timeout_seconds,
+discovered_tools (cached;
 refreshed via rediscover)
 ```
 
@@ -96,6 +97,16 @@ server that lists its tools without sign-in. Tool calls always use the
 run's own credential. The key is content; `tenant` hashes as its
 absence. A yaml `mcp_servers.<name>` entry takes it too, and a stdio
 server has no headers for it to act on.
+
+**How long a call may take.** `call_timeout_seconds` (1 to 3600) is the
+limit for one tool call to the server. Left out, a call to an http
+server ends after 5 minutes, and one to a stdio server has no limit of
+its own. The run waits, and holds its slot, for as long as the call
+takes. A call that passes the limit comes back to the model as a failed
+call, and the run goes on; the server may still be working on it, so a
+tool that changes something should be safe to call twice. The handshake
+keeps its own, shorter limits. The key is content, and a yaml
+`mcp_servers.<name>` entry takes it too.
 
 Plus the standard substrate metadata: `def_id`, `version`,
 `parent_def_id`, `created_at`, `created_by_*`, `retired`,

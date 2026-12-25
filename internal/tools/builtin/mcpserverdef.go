@@ -110,7 +110,7 @@ const mcpServerDefInputSchema = `{
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork)."},
     "overlay": {
       "type": "object",
-      "description": "Mutable subset for create/fork: transport, url, headers, description, binary_results, binary_results_min_bytes, discovery.",
+      "description": "Mutable subset for create/fork: transport, url, headers, description, binary_results, binary_results_min_bytes, discovery, call_timeout_seconds.",
       "properties": {
         "transport": {"type": "string", "enum": ["http","streamable-http"]},
         "url":       {"type": "string", "format": "uri"},
@@ -118,7 +118,8 @@ const mcpServerDefInputSchema = `{
         "description": {"type": "string"},
         "binary_results": {"type": "string", "enum": ["passthrough","capture"], "description": "passthrough (default) hands the server's text to the model as it came. capture keeps a file the server returns as base64 inside a text block (whole, or as a JSON string field) in the run's inbox and hands the model a one-line reference instead. Opt in only for a server that returns files that way: a long opaque token could otherwise look like one."},
         "binary_results_min_bytes": {"type": "integer", "minimum": 128, "description": "Under capture: the shortest base64 string (in characters) considered a file. Default 4096. Lower it (at least 128) for a server that returns small files, such as short text notes, as base64; only with binary_results: capture. A candidate is kept only when it decodes to a recognisable file or readable text, so an opaque id is left alone."},
-        "discovery": {"type": "string", "enum": ["tenant","anonymous"], "description": "Whose credential lists the server's tools (initialize and tools/list). tenant (default): a stored one resolves for the tenant, never for a user or an agent, because the list is shown to the whole tenant; a header with a per-run value (${run.user_bearer}, ${run.credentials.<name>}) sends that of the run that starts the discovery, and the whole tenant sees what it lists. anonymous: none, for a server that lists its tools without sign-in; headers that name a credential are left out, plain ones are sent. Tool calls always use the run's own credential."}
+        "discovery": {"type": "string", "enum": ["tenant","anonymous"], "description": "Whose credential lists the server's tools (initialize and tools/list). tenant (default): a stored one resolves for the tenant, never for a user or an agent, because the list is shown to the whole tenant; a header with a per-run value (${run.user_bearer}, ${run.credentials.<name>}) sends that of the run that starts the discovery, and the whole tenant sees what it lists. anonymous: none, for a server that lists its tools without sign-in; headers that name a credential are left out, plain ones are sent. Tool calls always use the run's own credential."},
+        "call_timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 3600, "description": "How long one tool call to the server may take. Default: 5 minutes for an http server. Raise it for a slow tool; the run waits, and holds its slot, for that long. A call that passes it comes back to the model as a failed call."}
       }
     },
     "description":   {"type": "string"},
@@ -167,6 +168,10 @@ type mcpServerOverlay struct {
 	// the server's tools (RFC IJ). Content: part of content_sha256. Mirrored
 	// on lookup.SubstrateMCPServer.
 	Discovery string `json:"discovery,omitempty"`
+	// CallTimeoutSeconds is how long one tool call may take (0 = the
+	// transport's own limit). Content: part of content_sha256. Mirrored on
+	// lookup.SubstrateMCPServer.
+	CallTimeoutSeconds int `json:"call_timeout_seconds,omitempty"`
 	// OperatorAuthored is server authority, set by bindOperatorEnv on every
 	// create and fork; applyOverlay never copies it, so an overlay can neither
 	// set nor clear it. Excluded from content_sha256 (signFromMCPServerOverlay
@@ -217,6 +222,9 @@ func (a *mcpServerOverlay) applyOverlay(ov mcpServerOverlay) {
 	}
 	if ov.Discovery != "" {
 		a.Discovery = ov.Discovery
+	}
+	if ov.CallTimeoutSeconds != 0 {
+		a.CallTimeoutSeconds = ov.CallTimeoutSeconds
 	}
 	// DiscoveredTools is never overlaid — refreshed only via rediscover.
 }
@@ -738,6 +746,8 @@ func specFromOverlay(tenantID, name string, ov mcpServerOverlay) loommcp.Dynamic
 		BinaryResultsMinBytes: ov.BinaryResultsMinBytes,
 
 		Discovery: ov.Discovery,
+
+		CallTimeoutSeconds: ov.CallTimeoutSeconds,
 	}
 }
 
@@ -1107,6 +1117,9 @@ func (m *MCPServerDef) validateOverlay(ov mcpServerOverlay) error {
 	if err := config.ValidateMCPDiscovery(ov.Discovery); err != nil {
 		return err
 	}
+	if err := config.ValidateMCPCallTimeout(ov.CallTimeoutSeconds); err != nil {
+		return err
+	}
 	switch ov.Transport {
 	case "http", "streamable-http":
 		// ok — validated against the URL + host allowlist below.
@@ -1256,6 +1269,8 @@ func signFromMCPServerOverlay(name string, ov mcpServerOverlay) string {
 		BinaryResultsMinBytes: ov.BinaryResultsMinBytes,
 
 		Discovery: ov.Discovery,
+
+		CallTimeoutSeconds: ov.CallTimeoutSeconds,
 	})
 }
 

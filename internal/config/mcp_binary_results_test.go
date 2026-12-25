@@ -89,3 +89,21 @@ func TestLoad_MCPBinaryResultsMinBytesRefused(t *testing.T) {
 		t.Errorf("the floor itself: %v", err)
 	}
 }
+
+// call_timeout_seconds reaches the server's config, and one outside 1..3600
+// refuses the load.
+func TestLoad_MCPCallTimeout(t *testing.T) {
+	cfg, err := loadYAMLString(t, binaryResultsYAMLHead+"    call_timeout_seconds: 3600\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.MCPServers["ms365"].CallTimeoutSeconds; got != 3600 {
+		t.Errorf("call_timeout_seconds = %d, want 3600", got)
+	}
+	for _, v := range []string{"-1", "3601"} {
+		_, err := loadYAMLString(t, binaryResultsYAMLHead+"    call_timeout_seconds: "+v+"\n")
+		if err == nil || !strings.Contains(err.Error(), "mcp_servers.ms365") || !strings.Contains(err.Error(), "call_timeout_seconds") {
+			t.Errorf("%s: err = %v", v, err)
+		}
+	}
+}

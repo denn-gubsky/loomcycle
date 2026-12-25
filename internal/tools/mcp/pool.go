@@ -228,6 +228,31 @@ func (p *Pool) policyFor(ctx context.Context, name string) ResultPolicy {
 	return fn(p.tenantFor(ctx), name)
 }
 
+// errCallTimeout is a tool call the server did not answer within its
+// call_timeout_seconds, while the caller itself was still waiting.
+var errCallTimeout = errors.New("the MCP server did not answer in time")
+
+// callTool calls server's tool within the server's own time limit. Passing it
+// is errCallTimeout and leaves ctx as it was, so a run reads it as a failed
+// call and goes on; the caller's own deadline or cancellation comes back as
+// it did before.
+//
+// Whether the server did the work is unknown: it may still be running, and
+// the error says so, since a model that retries would run it twice.
+func (p *Pool) callTool(ctx context.Context, caller Caller, server, tool string, args json.RawMessage) (*CallToolResult, error) {
+	limit := p.policyFor(ctx, server).CallTimeout
+	if limit <= 0 {
+		return CallTool(ctx, caller, tool, args)
+	}
+	cctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	res, err := CallTool(cctx, caller, tool, args)
+	if err != nil && ctx.Err() == nil && cctx.Err() != nil {
+		return nil, fmt.Errorf("tools/call %s: %w: no answer after %s (call_timeout_seconds); the server may still be working on the call", tool, errCallTimeout, limit)
+	}
+	return res, err
+}
+
 // tenantFor derives the cache tenant for a run ctx. Nil-safe.
 func (p *Pool) tenantFor(ctx context.Context) string {
 	if p.tenantOf == nil {
@@ -388,9 +413,16 @@ func (p *Pool) dropAll(match func(serverKey) bool) bool {
 	return len(dropped) > 0
 }
 
+// initTimeout bounds one handshake whatever its caller allows. An http client
+// used to do that itself; with a long call_timeout_seconds it no longer does,
+// and that setting is about tool calls.
+const initTimeout = 5 * time.Minute
+
 // initEntry runs build → Initialize → ListTools without any pool locks held.
 // On failure the caller (Get) removes the half-built entry from the map.
 func (p *Pool) initEntry(ctx context.Context, tenant, name string) (Caller, []ToolDescriptor, error) {
+	ctx, cancel := context.WithTimeout(ctx, initTimeout)
+	defer cancel()
 	caller, err := p.build(tenant, name)
 	if err != nil {
 		return nil, nil, connectError{fmt.Errorf("mcp pool: build %q: %w", name, err)}
@@ -623,7 +655,7 @@ func (t *mcpTool) Execute(ctx context.Context, input json.RawMessage) (tools.Res
 		}
 		return classifiedMCPFailure(err), nil
 	}
-	res, err := CallTool(ctx, caller, t.toolName, input)
+	res, err := t.pool.callTool(ctx, caller, t.server, t.toolName, input)
 	if err != nil {
 		setMCPSpanError(ctx, span, err, "mcp call failed")
 		// Distinguish two failure modes:

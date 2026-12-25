@@ -8622,6 +8622,10 @@ export interface EnsureMcpServerOptions {
    *  run's own. Part of the registration's content. Sent as the overlay's
    *  `discovery`. */
   discovery?: "tenant" | "anonymous";
+  /** How long one tool call to the server may take, in seconds: 1 to 3600.
+   *  Left out, a call ends after 5 minutes. Part of the registration's
+   *  content. Sent as the overlay's `call_timeout_seconds`. */
+  callTimeoutSeconds?: number;
   /** Force a `tools/list` refresh after registering. Default false.
    *
    *  You usually do NOT need this: registration auto-discovers the upstream's
