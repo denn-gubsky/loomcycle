@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -180,6 +181,9 @@ type Dispatcher struct {
 	onReady func(context.Context, store.WorkspaceRow)
 	// deps are the store and the token resolver, set by Activate.
 	deps atomic.Pointer[deps]
+	// guard limits wrong bearers by client address (SetBearerThrottle); nil
+	// limits nothing.
+	guard atomic.Pointer[bearerGuard]
 	// egress answers the Egress streams (SetEgress); nil refuses them.
 	egress atomic.Pointer[EgressFunc]
 	git    atomic.Pointer[GitEgressFunc]
@@ -269,6 +273,12 @@ type opStream struct {
 	cancel context.CancelFunc
 }
 
+// bearerGuard is the limit on wrong bearers and how a call's address is read.
+type bearerGuard struct {
+	throttle auth.BearerThrottle
+	clientIP func(peer netip.Addr, header func(name string) []string) net.IP
+}
+
 type deps struct {
 	store   Store
 	resolve Resolver
@@ -310,6 +320,42 @@ func New(opt Options) *Dispatcher {
 // do; until then an attach is answered Unavailable and the worker tries
 // again.
 func (d *Dispatcher) Activate(st Store, r Resolver) { d.deps.Store(&deps{store: st, resolve: r}) }
+
+// SetBearerThrottle limits wrong bearers on the network endpoint by client
+// address; clientIP names the client of a call from its peer and metadata.
+func (d *Dispatcher) SetBearerThrottle(t auth.BearerThrottle, clientIP func(peer netip.Addr, header func(name string) []string) net.IP) {
+	d.guard.Store(&bearerGuard{throttle: t, clientIP: clientIP})
+}
+
+// source is the call's client address, "" when it has none.
+func (g *bearerGuard) source(ctx context.Context, md metadata.MD) string {
+	pr, ok := peer.FromContext(ctx)
+	if !ok || pr.Addr == nil {
+		return ""
+	}
+	ap, err := netip.ParseAddrPort(pr.Addr.String())
+	if err != nil {
+		return ""
+	}
+	if ip := g.clientIP(ap.Addr(), md.Get); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
+// errUnverified is the one answer to a bearer that cannot be verified, is a
+// hand-set secret that may not attach, or comes from a blocked address, so
+// a guesser cannot tell them apart. It is retried by a worker.
+func errUnverified() error {
+	return status.Error(codes.Unavailable, "the runtime could not verify this worker's token")
+}
+
+// bearerRefusal is an authorize error that depends on what the bearer is: one
+// that resolves to nothing, or to a principal that may not attach.
+type bearerRefusal struct{ error }
+
+// GRPCStatus keeps the wrapped error's code and message on the wire.
+func (r bearerRefusal) GRPCStatus() *status.Status { return status.Convert(r.error) }
 
 // store is the activated store; nil before Activate.
 func (d *Dispatcher) store() Store {
@@ -435,7 +481,35 @@ func (d *Dispatcher) authenticate(ctx context.Context) (owner string, att auth.W
 		return "", att, "", status.Error(codes.Unauthenticated, "missing bearer token")
 	}
 	bearer = vals[0][len(pfx):]
+	// The limit on wrong bearers, on the network endpoint only. A bearer of a
+	// minted token's form is left out: it cannot be guessed, and a healthy
+	// worker opens streams all the time, so a block earned by its neighbour
+	// must not cut it off. The recheck of an attached worker (stillAuthorized)
+	// does not come this way.
+	if isLocal(ctx) || auth.LooksMinted(bearer) {
+		owner, att, err = d.authorize(ctx, bearer)
+		return owner, att, bearer, err
+	}
+	src := ""
+	var throttle auth.BearerThrottle
+	if g := d.guard.Load(); g != nil {
+		src, throttle = g.source(ctx, md), g.throttle
+	}
+	if throttle.IsBlocked(src) {
+		return "", att, "", errUnverified()
+	}
 	owner, att, err = d.authorize(ctx, bearer)
+	var refusal bearerRefusal
+	if errors.As(err, &refusal) {
+		// Counted and answered alike whether the secret is unknown or real
+		// and may not attach: the difference would confirm a guess. The
+		// operator finds the reason here.
+		throttle.RecordFailure(ctx, src)
+		if status.Code(refusal.error) == codes.PermissionDenied {
+			d.log.WarnContext(ctx, "a hand-set secret may not attach a worker", "err", status.Convert(refusal.error).Message())
+		}
+		err = errUnverified()
+	}
 	return owner, att, bearer, err
 }
 
@@ -565,11 +639,11 @@ func (d *Dispatcher) authorize(ctx context.Context, bearer string) (owner string
 		// retries with its backoff. A token that never resolves is refused
 		// at every attach and so never served; one that recovers attaches
 		// afresh. Only a principal that did resolve is refused for good.
-		return "", att, status.Error(codes.Unavailable, "the runtime could not verify this worker's token")
+		return "", att, bearerRefusal{errUnverified()}
 	}
 	att, err = auth.WorkerAttachment(p)
 	if err != nil {
-		return "", att, status.Error(codes.PermissionDenied, err.Error())
+		return "", att, bearerRefusal{status.Error(codes.PermissionDenied, err.Error())}
 	}
 	// A personal worker (RFC GW P13) attaches only where the operator turned
 	// personal workers on, read at every attach and recheck, and only from
@@ -577,11 +651,11 @@ func (d *Dispatcher) authorize(ctx context.Context, bearer string) (owner string
 	// a proxy or a later listener change cannot carry a remote one in.
 	if att.Personal {
 		if d.opt.PersonalWorkers == nil || !d.opt.PersonalWorkers() {
-			return "", att, status.Error(codes.PermissionDenied, "personal workers are off on this runtime (workspace.personal_workers)")
+			return "", att, bearerRefusal{status.Error(codes.PermissionDenied, "personal workers are off on this runtime (workspace.personal_workers)")}
 		}
 		pr, ok := peer.FromContext(ctx)
 		if !ok || !LoopbackPeer(pr.Addr) {
-			return "", att, status.Error(codes.PermissionDenied, "a personal worker attaches only from this machine (a loopback address)")
+			return "", att, bearerRefusal{status.Error(codes.PermissionDenied, "a personal worker attaches only from this machine (a loopback address)")}
 		}
 	}
 	return grantKey(att), att, nil

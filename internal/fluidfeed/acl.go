@@ -39,7 +39,7 @@ func Authority(ctx context.Context, resolve RulesResolver, mode authz.Mode, f fl
 			return ctx, nil, errors.New("the caller's access-control rules cannot be read on this server")
 		}
 		var err error
-		eff, err = resolve(ctx, authz.Subject{TenantID: s.TenantID, ID: s.ID, Groups: s.Groups, TokenDefID: s.TokenDefID, Class: s.Class})
+		eff, err = authz.ResolveHeld(ctx, resolve, authz.Subject{TenantID: s.TenantID, ID: s.ID, Groups: s.Groups, TokenDefID: s.TokenDefID, Class: s.Class}, heldTo(f))
 		if err != nil {
 			return ctx, nil, errors.New("the caller's access-control rules could not be read; tried again at the next interval")
 		}
@@ -52,6 +52,24 @@ func Authority(ctx context.Context, resolve RulesResolver, mode authz.Mode, f fl
 		return ctx, nil, fmt.Errorf("the caller's access-control rules no longer let it call %s", f.Source.Tool)
 	}
 	return ctx, eff, nil
+}
+
+// heldTo is the other subjects whose rules bind f's calls.
+func heldTo(f fluid.StoredFeed) []authz.SubjectRef {
+	if f.Source.ACL == nil {
+		return nil
+	}
+	var out []authz.SubjectRef
+	for _, h := range f.Source.ACL.HeldTo {
+		out = append(out, authz.SubjectRef{TenantID: h.TenantID, Subject: h.ID, TokenDefID: h.TokenDefID, Class: h.Class})
+	}
+	return out
+}
+
+// ModeOf is the rollout mode f's calls are judged in on a surface of tenant:
+// the strictest of that tenant's and those of the subjects f is held to.
+func ModeOf(modeFor func(tenant string) authz.Mode, tenant string, f fluid.StoredFeed) authz.Mode {
+	return authz.StrictestMode(modeFor, tenant, heldTo(f))
 }
 
 // withOrigin stamps ctx with the declaring run as a condition reads it. Of a

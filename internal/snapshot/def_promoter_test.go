@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -133,7 +134,7 @@ func TestRoundTrip_DefPromoterKeepsEachStateAcrossCaptureAndRestore(t *testing.T
 				t.Fatalf("%s %s: read restored pointer: %v", fam, state, err)
 			}
 			if got == nil || got.Class != want.Class || (got.Subject == nil) != (want.Subject == nil) ||
-				(want.Subject != nil && *got.Subject != *want.Subject) {
+				(want.Subject != nil && !reflect.DeepEqual(*got.Subject, *want.Subject)) {
 				t.Errorf("%s %s: restored promoter %+v, want %+v", fam, state, got, want)
 			}
 		}

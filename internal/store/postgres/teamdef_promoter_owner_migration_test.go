@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -101,7 +102,7 @@ func TestMigrate0121_ExistingTeamPromoterReadsWithAnUnrecordedACLOwner(t *testin
 	if err := st.TeamDefSetActive(ctx, "acme", "armed-team", "tdf_armed", "a_new", store.TeamDefPromoter{OperatorKeyRestricted: true, ACLOwner: owner}); err != nil {
 		t.Fatalf("re-promote after migrating: %v", err)
 	}
-	if p := listed(); p == nil || p.ACLOwner == nil || *p.ACLOwner != *owner || p.ACLOwnerUnrecorded {
+	if p := listed(); p == nil || p.ACLOwner == nil || !reflect.DeepEqual(*p.ACLOwner, *owner) || p.ACLOwnerUnrecorded {
 		t.Errorf("after re-promoting: promoter %+v, want owner %+v recorded", p, *owner)
 	}
 

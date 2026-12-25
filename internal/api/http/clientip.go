@@ -33,11 +33,12 @@ func sourceIP(policy config.AuthPolicy, r *http.Request) string {
 // clientIP is sourceIP's rule over any transport: the peer, unless it is in
 // proxies, in which case the client it names in header (one bare address in
 // clientHeader when set, else the right-most X-Forwarded-For hop that is not
-// itself in proxies).
+// itself in proxies). It carries no IPv6 zone: net.ParseIP refuses one, and a
+// caller that then had no address would skip its limit.
 func clientIP(proxies []netip.Prefix, clientHeader string, peer netip.Addr, header func(name string) []string) string {
 	trusted := func(a netip.Addr) bool { return authgate.InPrefixes(a, proxies) }
 	if !trusted(peer) {
-		return peer.String()
+		return peer.WithZone("").String()
 	}
 	if h := clientHeader; h != "" {
 		// One value, a bare address. Anything else (two copies of the
@@ -45,10 +46,10 @@ func clientIP(proxies []netip.Prefix, clientHeader string, peer netip.Addr, head
 		vals := header(h)
 		if len(vals) == 1 {
 			if a, err := netip.ParseAddr(strings.TrimSpace(vals[0])); err == nil {
-				return a.Unmap().String()
+				return a.Unmap().WithZone("").String()
 			}
 		}
-		return peer.String()
+		return peer.WithZone("").String()
 	}
 	hops := strings.Split(strings.Join(header("X-Forwarded-For"), ","), ",")
 	for i := len(hops) - 1; i >= 0; i-- {
@@ -58,10 +59,10 @@ func clientIP(proxies []netip.Prefix, clientHeader string, peer netip.Addr, head
 			break
 		}
 		if a = a.Unmap(); !trusted(a) {
-			return a.String()
+			return a.WithZone("").String()
 		}
 	}
-	return peer.String()
+	return peer.WithZone("").String()
 }
 
 // GRPCClientIP is the client address of a gRPC call: its peer, unless the
@@ -92,7 +93,7 @@ func throttleSourceKey(ip string) string {
 }
 
 // ProxyThrottleWarning is the boot warning for a gate that throttles sign-in
-// by client address (password, awsiam, external) evidently behind a
+// by client address (token, password, awsiam, external) evidently behind a
 // TLS-terminating proxy (an https LOOMCYCLE_PUBLIC_URL, which the server
 // itself does not serve) with no auth.trusted_proxies: every request then
 // comes from the proxy's address, so one client's failed logins slow every
@@ -104,7 +105,7 @@ func ProxyThrottleWarning(cfg *config.Config) string {
 	throttled := ""
 	for _, g := range cfg.ResolvedAuth.Gates {
 		switch g.Kind {
-		case config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal:
+		case config.AuthGateKindToken, config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal:
 			throttled = g.Kind
 		}
 	}

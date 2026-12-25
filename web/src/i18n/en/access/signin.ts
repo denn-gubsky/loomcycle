@@ -28,6 +28,7 @@ export const accessSignin = {
   "access.signin.token.refusal.invalid_credentials": "That token was not accepted — check it and try again.",
   "access.signin.token.refusal.insecure_transport":
     "This server only signs you in over HTTPS. Open it through its https:// address, or ask the operator to enable sign-in over plain HTTP for this network.",
+  "access.signin.token.refusal.throttled": "Too many wrong tokens from this address. Wait 15 minutes, then try again.",
   "access.signin.token.refusal.gate_unavailable": "This server does not accept a pasted token.",
   "access.signin.token.refusal.cross_site_login_refused": "Sign-in must start from this page.",
   "access.signin.failed": "Sign-in failed — try again.",

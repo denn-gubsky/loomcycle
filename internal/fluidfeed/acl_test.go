@@ -113,3 +113,33 @@ func TestAuthority_JudgesAsTheDeclaringRun(t *testing.T) {
 		}
 	}
 }
+
+// A feed declared by a run held to a webhook author's rules too is held to
+// both, in the stricter of the two tenants' modes.
+func TestMayCall_IsHeldToEverySubjectTheDeclaringRunWas(t *testing.T) {
+	f := mcpStored(&fluid.FeedACLSubject{TenantID: "t", ID: "alice", HeldTo: []fluid.FeedACLSubject{{TenantID: "ops-tenant", ID: "ops", Class: "member"}}})
+	allow := rulesFor(t, authz.Rule{Effect: authz.Allow, Actions: []string{"invoke"}, Resources: []string{"mcp:flights/status"}})
+	author := allow
+	resolve := func(_ context.Context, s authz.Subject) (*authz.Effective, error) {
+		if s.TenantID == "ops-tenant" && s.ID == "ops" && s.Class == "member" {
+			return author, nil
+		}
+		return allow, nil
+	}
+	if err := MayCall(context.Background(), resolve, authz.ModeCompat, f); err != nil {
+		t.Fatalf("both allow it: %v", err)
+	}
+	author = rulesFor(t, authz.Rule{Effect: authz.Deny, Actions: []string{"invoke"}, Resources: []string{"mcp:flights/status"}})
+	if err := MayCall(context.Background(), resolve, authz.ModeCompat, f); err == nil {
+		t.Error("the author's deny did not stop the call")
+	}
+	modes := func(tenant string) authz.Mode {
+		if tenant == "ops-tenant" {
+			return authz.ModeEnforce
+		}
+		return authz.ModeCompat
+	}
+	if m := ModeOf(modes, "t", f); m != authz.ModeEnforce {
+		t.Errorf("mode = %v, want the stricter tenant's", m)
+	}
+}

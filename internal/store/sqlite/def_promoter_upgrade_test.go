@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
@@ -134,7 +135,7 @@ func TestMigrate_ExistingActivePointersReadWithAnUnrecordedPromoter(t *testing.T
 		}
 	}
 	for fam, p := range read() {
-		if p == nil || p.Class != store.DefPromoterMember || p.Subject == nil || *p.Subject != *member.Subject {
+		if p == nil || p.Class != store.DefPromoterMember || p.Subject == nil || !reflect.DeepEqual(*p.Subject, *member.Subject) {
 			t.Errorf("after re-promoting: %s promoter %+v, want %+v", fam, p, member)
 		}
 	}

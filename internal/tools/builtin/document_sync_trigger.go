@@ -93,7 +93,7 @@ func (d *Document) SyncFromTrigger(ctx context.Context, t SyncTarget) (tools.Res
 	}
 	var id syncIdentity
 	if t.Actor != nil {
-		id = syncIdentity{TenantID: t.Actor.TenantID, Subject: t.Actor.Subject, Class: t.Actor.Class, Token: t.Actor.TokenDefID}
+		id = syncIdentity{TenantID: t.Actor.TenantID, Subject: t.Actor.Subject, Class: t.Actor.Class, Token: t.Actor.TokenDefID, HeldTo: t.Actor.HeldTo}
 		if id.TenantID != t.TenantID {
 			return tools.Result{}, fmt.Errorf("%w: the author's tenant is not the target's", ErrSyncTargetInvalid)
 		}
@@ -150,6 +150,8 @@ func (d *Document) SyncFromTrigger(ctx context.Context, t SyncTarget) (tools.Res
 // syncIdentity is who a trigger's sync acts as.
 type syncIdentity struct {
 	TenantID, Subject, Class, Token string
+	// HeldTo is authz.SubjectRef.HeldTo.
+	HeldTo []authz.SubjectRef
 }
 
 // triggerBinding reads the target's binding without provisioning anything: a
@@ -196,7 +198,7 @@ func (d *Document) triggerCtx(ctx context.Context, id syncIdentity, scope string
 			return nil, fmt.Errorf("%w: %q has no recorded token class (bind the document again as an authenticated caller)", ErrSyncIdentityUnverifiable, id.Subject)
 		}
 		var err error
-		eff, err = d.SubjectACL(ctx, authz.Subject{TenantID: id.TenantID, ID: id.Subject, TokenDefID: id.Token, Class: id.Class})
+		eff, err = authz.ResolveHeld(ctx, d.SubjectACL, authz.Subject{TenantID: id.TenantID, ID: id.Subject, TokenDefID: id.Token, Class: id.Class}, id.HeldTo)
 		if err != nil || eff == nil {
 			return nil, fmt.Errorf("%w: %q's rights could not be read", ErrSyncIdentityUnverifiable, id.Subject)
 		}
@@ -208,7 +210,7 @@ func (d *Document) triggerCtx(ctx context.Context, id syncIdentity, scope string
 	}
 	mode := authz.ModeCompat
 	if d.ACLMode != nil {
-		mode = d.ACLMode(id.TenantID)
+		mode = authz.StrictestMode(d.ACLMode, id.TenantID, id.HeldTo)
 	}
 	ctx = authz.WithMode(ctx, mode)
 	ctx = tools.WithCallerTier(ctx, tier)

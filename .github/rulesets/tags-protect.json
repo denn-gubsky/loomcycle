@@ -1,0 +1,32 @@
+{
+  "_note": "The tag ruleset as code: only repository admins create, move or delete a tag, since a release is published from one. Checked weekly against the live API by .github/workflows/governance.yml (scripts/ci/ruleset-check.sh). Keys starting with an underscore are ignored by the comparison. The admin bypass is intended: it is what lets the owner push a release tag. scripts/ci/ruleset-bypass-history.sh accepts exactly the bypass_actors listed here and no other. Change the ruleset in the GitHub UI or API first, then export it here with `scripts/ci/ruleset-check.sh --export tags-protect`.",
+  "bypass_actors": [
+    {
+      "actor_id": 5,
+      "actor_type": "RepositoryRole",
+      "bypass_mode": "always"
+    }
+  ],
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": [
+        "~ALL"
+      ]
+    }
+  },
+  "enforcement": "active",
+  "name": "tags-protect",
+  "rules": [
+    {
+      "type": "creation"
+    },
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "update"
+    }
+  ],
+  "target": "tag"
+}

@@ -785,6 +785,9 @@ reads that user's own stored credentials. An admin can let it:
   then the tenant, as in a run the user started.
 - The run is held to two sets of access rules: the user's and the webhook
   author's. What either denies is denied. An isolated user's run is isolated.
+  What the run writes to start later (a schedule, a webhook, a team's
+  subscription, a surface or its feeds) is held to both sets too. It may not bind a
+  document to a remote: a binding records one subject.
 - It implies `require_known_user`. With `act_as_users`, a user who is not
   listed gets the same `400 unknown_user`.
 - It needs `auth.kind: hmac`: the signature covers the body that names the

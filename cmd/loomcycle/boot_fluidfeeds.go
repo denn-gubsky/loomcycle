@@ -75,7 +75,7 @@ func (b *boot) startFluidFeeds() {
 	}
 	if ft := b.mcpFeedTools; ft != nil {
 		r.Call = func(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed) ([]byte, error) {
-			if err := fluidfeed.MayCall(ctx, resolve, modeFor(exp.TenantID), f); err != nil {
+			if err := fluidfeed.MayCall(ctx, resolve, fluidfeed.ModeOf(modeFor, exp.TenantID, f), f); err != nil {
 				return nil, err
 			}
 			return ft.Call(feedRunCtx(ctx, exp, f), f.MCP.Server, f.MCP.Tool, f.MCP.Args)
@@ -85,7 +85,7 @@ func (b *boot) startFluidFeeds() {
 	// its caller's rules read again before each.
 	if st := b.surfaceTool; st != nil {
 		r.Read = func(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed) ([]byte, error) {
-			ctx, eff, err := fluidfeed.Authority(ctx, resolve, modeFor(exp.TenantID), f)
+			ctx, eff, err := fluidfeed.Authority(ctx, resolve, fluidfeed.ModeOf(modeFor, exp.TenantID, f), f)
 			if err != nil {
 				return nil, err
 			}

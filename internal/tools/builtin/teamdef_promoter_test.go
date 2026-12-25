@@ -170,7 +170,7 @@ func TestTeamDef_PromoteInARunRecordsTheRunsCallerAsACLOwner(t *testing.T) {
 	createTeam(t, tool, ctx, "armed", validTeamGraph)
 	got := activePromoter(t, tool.Store, "acme", "armed")
 	want := authz.SubjectRef{TenantID: "acme", Subject: "carol", TokenDefID: "def_carol", Class: "member"}
-	if got == nil || got.ACLOwner == nil || *got.ACLOwner != want || got.ACLOwnerUnrecorded {
+	if got == nil || got.ACLOwner == nil || !got.ACLOwner.Same(want) || got.ACLOwnerUnrecorded {
 		t.Errorf("recorded promoter %+v, want acl owner %+v", got, want)
 	}
 }

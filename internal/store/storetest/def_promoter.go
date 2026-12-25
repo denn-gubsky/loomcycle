@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -217,10 +218,7 @@ func promoterFamilies() []promoterFamily {
 }
 
 func samePromoterRecord(a, b store.DefPromoter) bool {
-	if (a.Subject == nil) != (b.Subject == nil) || (a.Subject != nil && *a.Subject != *b.Subject) {
-		return false
-	}
-	return a.Class == b.Class
+	return reflect.DeepEqual(a.Subject, b.Subject) && a.Class == b.Class
 }
 
 // testDefActivePointerRecordsItsPromoter (RFC HP §2): every family's active

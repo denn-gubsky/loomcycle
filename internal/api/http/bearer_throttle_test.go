@@ -119,3 +119,23 @@ func TestAuthMiddleware_ASessionCookieIsNotThrottled(t *testing.T) {
 		t.Fatalf("the signed-in session from the throttled source: status %d reached=%v, want 200", code, reached)
 	}
 }
+
+// TestWorkerBearerThrottle_HasItsOwnCount: a worker retrying a stale secret
+// blocks its address on the worker endpoint, never the API clients beside it.
+func TestWorkerBearerThrottle_HasItsOwnCount(t *testing.T) {
+	s, _ := tokenAuthServer(t, throttleTestLegacy)
+	const src = "203.0.113.7"
+	w := s.WorkerBearerThrottle()
+	for i := 0; i < bearerFailureLimit; i++ {
+		if w.IsBlocked(src) {
+			t.Fatalf("blocked after %d failures", i)
+		}
+		w.RecordFailure(t.Context(), src)
+	}
+	if !w.IsBlocked(src) {
+		t.Error("the worker endpoint's count never blocks")
+	}
+	if s.BearerThrottled(src) {
+		t.Error("a worker's failures blocked the API")
+	}
+}

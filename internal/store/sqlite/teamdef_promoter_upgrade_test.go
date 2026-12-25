@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
@@ -167,7 +168,7 @@ func TestMigrate_ExistingTeamPromoterReadsWithAnUnrecordedACLOwner(t *testing.T)
 	if err := s.TeamDefSetActive(ctx, "acme", "armed-team", "tdf_armed", "a_new", store.TeamDefPromoter{ACLOwner: owner}); err != nil {
 		t.Fatalf("re-promote after migrating: %v", err)
 	}
-	if p := listed(); p == nil || p.ACLOwner == nil || *p.ACLOwner != *owner || p.ACLOwnerUnrecorded {
+	if p := listed(); p == nil || p.ACLOwner == nil || !reflect.DeepEqual(*p.ACLOwner, *owner) || p.ACLOwnerUnrecorded {
 		t.Errorf("after re-promoting: promoter %+v, want owner %+v recorded", p, *owner)
 	}
 }
