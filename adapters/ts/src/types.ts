@@ -9718,6 +9718,10 @@ export interface WebhookDefOverlay {
   /** How long a `dedup_key` is held, in seconds: default 604800 (7 days),
    *  at most 90 days. Only beside `dedup_key`. */
   dedup_ttl_seconds?: number;
+  /** Refuse a delivery whose mapped `user_id` is not an active user of the
+   *  tenant the run executes in (400 `unknown_user`). Off by default. Needs
+   *  `payload_mapping.user_id`; `spawn` and `team` only. */
+  require_known_user?: boolean;
   /** Non-secret metadata the agent receives as trusted. */
   metadata?: Record<string, unknown>;
   /** The tenant spawned runs execute in — taken from the def, never from the
@@ -12067,6 +12071,9 @@ export interface AuthzDecision {
   /** The request crossed a tenant and no rule was read. */
   tenant_floor?: boolean;
   mode: AclMode;
+  /** `false` when the question names a subject the tenant has no user for;
+   *  the decision is then what any member would get. Absent otherwise. */
+  subject_known?: boolean;
 }
 
 /** The request context a rule's `when` is judged against. Omitted fields take

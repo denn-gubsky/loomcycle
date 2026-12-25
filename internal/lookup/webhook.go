@@ -174,6 +174,8 @@ type SubstrateWebhookDef struct {
 	// DedupKey / DedupTTLSeconds mirror config.Webhook's.
 	DedupKey        []string `json:"dedup_key,omitempty"`
 	DedupTTLSeconds int      `json:"dedup_ttl_seconds,omitempty"`
+	// RequireKnownUser mirrors config.Webhook's.
+	RequireKnownUser bool `json:"require_known_user,omitempty"`
 	// Team / Vars are the delivery=team target: the team whose walk a delivery
 	// starts, and its variables as JSONPaths into the body.
 	Team string            `json:"team,omitempty"`
@@ -271,6 +273,7 @@ func (s SubstrateWebhookDef) ToConfigDef() config.Webhook {
 		Filters:               s.Filters,
 		DedupKey:              s.DedupKey,
 		DedupTTLSeconds:       s.DedupTTLSeconds,
+		RequireKnownUser:      s.RequireKnownUser,
 		Team:                  s.Team,
 		Vars:                  s.Vars,
 		DocumentSync:          s.DocumentSync,

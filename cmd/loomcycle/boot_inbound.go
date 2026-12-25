@@ -120,6 +120,7 @@ func (b *boot) mountWebhooks() {
 			// auth.trusted_proxies like every HTTP request.
 			ClientIP:      srv.RequestClientIP,
 			UserTierKnown: srv.UserTierKnown,
+			UserActive:    srv.UserActive, // require_known_user
 		})
 		webhookReceiver = rec
 		srv.SetWebhookMux(func(reg lchttp.MuxRegistrar, adminAuth func(http.Handler) http.Handler) {

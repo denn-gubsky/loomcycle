@@ -248,6 +248,7 @@ func TestWebhook_DriftDetection(t *testing.T) {
 		"filters":                   true, // conditions on the signed body every delivery must meet
 		"dedup_key":                 true, // signed fields that name one event
 		"dedup_ttl_seconds":         true, // how long that name is held
+		"require_known_user":        true, // the mapped user_id must be an active user of the tenant
 		"team":                      true, // delivery=team: the team whose walk a delivery starts
 		"vars":                      true, // delivery=team: the walk's variables, as JSONPaths into the body
 		"document_sync":             true, // delivery=sync (RFC IC P4): the bound document or folder a delivery syncs

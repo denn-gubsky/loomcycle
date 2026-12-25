@@ -171,6 +171,7 @@ type Receiver struct {
 	logger               *slog.Logger
 	clientIP             func(*http.Request) net.IP
 	userTierKnown        func(ctx context.Context, tenant, name string) bool
+	userActive           func(ctx context.Context, tenant, subject string) (bool, error)
 
 	dedup   *dedupCache
 	limiter *rateLimiter
@@ -232,6 +233,9 @@ type Deps struct {
 	// UserTierKnown reports whether the runs of a tenant may name a user tier
 	// (each tenant can have its own, RFC IU). Nil: any name is passed on.
 	UserTierKnown func(ctx context.Context, tenant, name string) bool
+	// UserActive reports whether subject is an active user of tenant, for a
+	// webhook with require_known_user. Nil: such a webhook answers 503.
+	UserActive func(ctx context.Context, tenant, subject string) (bool, error)
 	// Logger receives the receiver's log lines. Nil discards them.
 	Logger *slog.Logger
 	// Counts stores each definition's delivery counters (RFC EK §9). May be
@@ -281,6 +285,7 @@ func New(d Deps) *Receiver {
 		allowUnauthenticated: d.AllowUnauthenticated,
 		clientIP:             d.ClientIP,
 		userTierKnown:        d.UserTierKnown,
+		userActive:           d.UserActive,
 		logger:               logger,
 		dedup:                newDedupCache(now),
 		limiter:              newRateLimiter(now),
@@ -470,6 +475,12 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 7. The user the delivery names, for a webhook that asks. After the rate
+	//    limit, which so bounds how fast a sender can try names.
+	if wd.RequireKnownUser && !rec.checkKnownUser(ctx, w, span, name, whKey, did, held, wd, proj.Fields["user_id"]) {
+		return
+	}
+
 	// Accepted at the trust boundary — fork on delivery mode.
 	switch wd.Delivery {
 	case "channel":
@@ -486,6 +497,35 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 		rec.logger.Warn("webhook: unknown delivery mode", "webhook", name, "delivery_mode", wd.Delivery)
 		writeError(w, http.StatusBadRequest, "bad_delivery", "")
 	}
+}
+
+// checkKnownUser answers a delivery whose user is not an active user of the
+// tenant the run executes in, and reports whether it may proceed. The sender
+// and the log are told the same for a missing, a disabled and an unnamed user;
+// a failed lookup starts nothing either, and is worth a retry.
+func (rec *Receiver) checkKnownUser(ctx context.Context, w http.ResponseWriter, span trace.Span, name, whKey, did string, held *heldKeys, wd config.Webhook, subject string) bool {
+	var active bool
+	err := errors.New("this server cannot look users up")
+	switch {
+	case subject == "":
+		err = nil
+	case rec.userActive != nil:
+		active, err = rec.userActive(ctx, wd.TenantID, subject)
+	}
+	if active && err == nil {
+		return true
+	}
+	rec.releaseHeld(ctx, name, held)
+	if err != nil {
+		rec.finish(span, whKey, did, "rejected_user_lookup", "")
+		rec.logger.Warn("webhook: could not look up the delivery's user", "webhook", name, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "")
+		return false
+	}
+	rec.finish(span, whKey, did, "rejected_unknown_user", "")
+	rec.logger.Warn("webhook: the delivery's user_id is not an active user of the tenant (require_known_user)", "webhook", name, "tenant", wd.TenantID)
+	writeError(w, http.StatusBadRequest, "unknown_user", "")
+	return false
 }
 
 // authenticate verifies a delivery's raw body against auth, before anything

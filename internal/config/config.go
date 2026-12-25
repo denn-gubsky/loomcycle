@@ -4138,6 +4138,9 @@ type Webhook struct {
 	// DedupTTLSeconds is how long a dedup_key is held: 0 is 7 days, and the
 	// most is 90.
 	DedupTTLSeconds int `json:"dedup_ttl_seconds,omitempty" yaml:"dedup_ttl_seconds"`
+	// RequireKnownUser refuses a delivery whose mapped user_id is not an
+	// active user of TenantID. Off, the name is a label nobody checks.
+	RequireKnownUser bool `json:"require_known_user,omitempty" yaml:"require_known_user"`
 	// Team is the team whose walk a delivery=team webhook starts, detached,
 	// with the raw request body as its input. Looked up in TenantID only, when
 	// a delivery arrives (teams are runtime definitions).
@@ -8539,6 +8542,9 @@ func validateStaticWebhook(name string, w Webhook) error {
 	if err := CheckWebhookDedupKey(w); err != nil {
 		return fmt.Errorf("webhooks.%s: %w", name, err)
 	}
+	if err := CheckWebhookKnownUser(w); err != nil {
+		return fmt.Errorf("webhooks.%s: %w", name, err)
+	}
 	if err := CheckWebhookAuthoring(w); err != nil {
 		return fmt.Errorf("webhooks.%s: %w", name, err)
 	}
@@ -8571,6 +8577,23 @@ func CheckWebhookSecretRefs(a WebhookAuth) error {
 	}
 	if a.SigningSecretEnv != "" || a.BearerTokenEnv != "" {
 		return fmt.Errorf("auth.secret replaces auth.signing_secret_env and auth.bearer_token_env: set one of the two forms, not both")
+	}
+	return nil
+}
+
+// CheckWebhookKnownUser refuses require_known_user on a webhook that names no
+// user: every delivery would be refused, or the setting would check nothing.
+func CheckWebhookKnownUser(w Webhook) error {
+	if !w.RequireKnownUser {
+		return nil
+	}
+	switch w.Delivery {
+	case "", "spawn", "team":
+	default:
+		return fmt.Errorf("require_known_user is read only by delivery: spawn and team; delivery %q runs as no user", w.Delivery)
+	}
+	if w.PayloadMapping["user_id"] == "" {
+		return fmt.Errorf("require_known_user needs payload_mapping.user_id: without it no delivery names a user")
 	}
 	return nil
 }
