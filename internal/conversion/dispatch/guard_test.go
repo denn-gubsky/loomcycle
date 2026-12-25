@@ -84,7 +84,11 @@ func TestGuard_AnAttachedWorkerKeepsItsSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(t, d, 1)
-	if err := open("wrong"); status.Code(err) != codes.Unauthenticated {
-		t.Errorf("a wrong token: %v, want Unauthenticated", err)
+	start := time.Now()
+	if err := open("wrong"); status.Code(err) != codes.Unavailable {
+		t.Errorf("a wrong token: %v, want the paused address's answer", err)
+	}
+	if took := time.Since(start); took < authguard.MinRefusal {
+		t.Errorf("refused after %v, want at least %v", took, authguard.MinRefusal)
 	}
 }

@@ -368,14 +368,14 @@ func (d *Dispatcher) admit(ctx context.Context, slot bool) (source string, err e
 		return "", d.authorize(ctx)
 	}
 	try := authguard.Attempt{Surface: authguard.SurfaceConversion, Source: workerlink.Source(ctx, g.clientIP)}
-	// A slot of a worker that is attached already is checked even while its
-	// address is paused, or a neighbour's stale token would leave a healthy
-	// worker attached and unable to work.
-	paused := false
-	if !slot || !d.attachedFrom(try.Source) {
-		paused = g.guard.Before(ctx, &try) == authguard.Refuse
-	}
-	if paused {
+	if g.guard.Before(ctx, &try) == authguard.Refuse {
+		// A worker that is attached already keeps its slots, or a
+		// neighbour's stale token would leave it attached and unable to
+		// work. Before has held the answer, so a slot opens that much
+		// later; a wrong token gets the paused address's answer.
+		if slot && d.attachedFrom(try.Source) && d.authorize(ctx) == nil {
+			return try.Source, nil
+		}
 		return "", status.Error(codes.Unavailable, "workers from this address are not admitted right now; try again later")
 	}
 	err = d.authorize(ctx)
