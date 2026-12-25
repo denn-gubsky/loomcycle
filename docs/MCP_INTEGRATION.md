@@ -154,7 +154,7 @@ Authorization: Bearer <substituted-from-${run.user_bearer}>
 }
 ```
 
-The `Accept` header lists **both** JSON and SSE — strict servers (e.g., the official `@modelcontextprotocol/sdk`'s `WebStandardStreamableHTTPServerTransport`) return HTTP 406 otherwise. This was a v0.4.x hardening point. Loomcycle parses whichever the server replies with (`(*Client).Call` and `extractSSEData` in `internal/tools/mcp/http/client.go`).
+The `Accept` header lists **both** JSON and SSE — strict servers (e.g., the official `@modelcontextprotocol/sdk`'s `WebStandardStreamableHTTPServerTransport`) return HTTP 406 otherwise. This was a v0.4.x hardening point. Loomcycle parses whichever the server replies with (`(*Client).Call` and `sseAnswer` in `internal/tools/mcp/http/client.go`).
 
 The per-request header construction is in `(*Client).do` in `client.go`. The substitution loop:
 
@@ -249,7 +249,7 @@ data: {"jsonrpc":"2.0","id":"...","result":{"content":[{"type":"text","text":"..
 
 ```
 
-Loomcycle's `extractSSEData()` peels off the `data:` prefix and parses the embedded JSON. Servers that conform to the Streamable HTTP spec pick per-request based on response shape; loomcycle handles either. The bare JSON shape is fine for short responses; SSE is useful when the server wants to stream progress events back (loomcycle currently only consumes the final `result` frame, but the transport is open for future streaming).
+Loomcycle's `sseAnswer()` peels off the `data:` prefix and parses the embedded JSON. Servers that conform to the Streamable HTTP spec pick per-request based on response shape; loomcycle handles either. The bare JSON shape is fine for short responses; SSE lets the server send notifications (progress, log lines) before the answer. Loomcycle passes over them, and over requests the server sends, and reads the answer; it does not show progress to the run. The whole call still has to end within 5 minutes.
 
 **Session id**: the server may include `Mcp-Session-Id: <id>` in the initial `initialize` response. Loomcycle captures it (in `(*Client).Call`) and echoes it on every subsequent request. If the server returns **404** mid-session (same function), loomcycle marks the client dead (`c.dead`) and the pool evicts it; the next call to the same server triggers a fresh handshake.
 
