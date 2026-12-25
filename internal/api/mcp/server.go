@@ -305,6 +305,7 @@ var longRunningTools = map[string]bool{
 	"subscribe_channel":      true,
 	"peek_channel":           true,
 	"stream_user_run_states": true,
+	"stream_walks":           true,
 }
 
 func isLongRunningTool(name string) bool { return longRunningTools[name] }

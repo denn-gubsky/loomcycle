@@ -49,7 +49,7 @@ sub-agent spawning, Evaluation aggregates).
 4. n8n auto-discovers loomcycle's 28 meta-tools (`memory`,
    `channel`, `agentdef`, `skilldef`, `evaluation`, `context`,
    `interruption_resolve`, `spawn_run`, `cancel_run`, `get_run`,
-   `list_runs`, `list_walks`, `register_agent`, `unregister_agent`,
+   `list_runs`, `list_walks`, `stream_walks`, `register_agent`, `unregister_agent`,
    `list_agents`, `hookdef`,
    `pause_runtime`, `resume_runtime`, `get_runtime_state`,
    `create_snapshot` / `list_snapshots` / `get_snapshot` /

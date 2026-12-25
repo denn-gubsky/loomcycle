@@ -19,6 +19,10 @@ import (
 // not carry it, so a subscriber is never told which tenant a run is in.
 var busOnlyRunStateFields = map[string]bool{"tenant_id": true}
 
+// streamAddedRunStateFields are fields no publisher sets: StreamWalks reads
+// them itself. Every wire mirror still has to declare them.
+var streamAddedRunStateFields = []string{"needs_person"}
+
 // runStateWireFields is what every transport's run-state event carries: the bus
 // event's fields, less the bus-only ones. Derived, not listed, so a field added
 // to the bus event is a field every mirror below must declare.
@@ -30,6 +34,7 @@ func runStateWireFields(t *testing.T) []string {
 			out = append(out, f)
 		}
 	}
+	out = append(out, streamAddedRunStateFields...)
 	if len(out) < 10 {
 		t.Fatalf("only %d fields read from runstate.RunStateEvent — the reflection has stopped matching", len(out))
 	}
@@ -87,6 +92,9 @@ func TestRunStateEventToConnector_CopiesEveryField(t *testing.T) {
 	rv := reflect.ValueOf(&in).Elem()
 	for i := 0; i < rv.NumField(); i++ {
 		f := rv.Field(i)
+		if rv.Type().Field(i).Tag.Get("json") == "-" {
+			continue // Lost: a mark, never an event a transport sends
+		}
 		switch v := f.Addr().Interface().(type) {
 		case *string:
 			*v = "v_" + rv.Type().Field(i).Name

@@ -34,6 +34,7 @@ var mcpHTTPTwin = map[string]struct{ method, path, noTwin string }{
 	"configured_run":         {method: http.MethodPost, path: "/v1/runs"},
 	"list_runs":              {method: http.MethodGet, path: "/v1/runs"},
 	"list_walks":             {method: http.MethodGet, path: "/v1/walks"},
+	"stream_walks":           {method: http.MethodGet, path: "/v1/walks/stream"},
 	"delete_run_tree":        {method: http.MethodDelete, path: "/v1/runs/r/tree"},
 	"register_agent":         {noTwin: "MCP only: a session-registered agent"},
 	"unregister_agent":       {noTwin: "MCP only: a session-registered agent"},

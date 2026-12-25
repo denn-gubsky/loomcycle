@@ -144,6 +144,7 @@ const (
 	Loomcycle_Memory_FullMethodName                       = "/loomcycle.v1.Loomcycle/Memory"
 	Loomcycle_ListChannels_FullMethodName                 = "/loomcycle.v1.Loomcycle/ListChannels"
 	Loomcycle_StreamUserRunStates_FullMethodName          = "/loomcycle.v1.Loomcycle/StreamUserRunStates"
+	Loomcycle_StreamWalks_FullMethodName                  = "/loomcycle.v1.Loomcycle/StreamWalks"
 	Loomcycle_PublishChannel_FullMethodName               = "/loomcycle.v1.Loomcycle/PublishChannel"
 	Loomcycle_SubscribeChannel_FullMethodName             = "/loomcycle.v1.Loomcycle/SubscribeChannel"
 	Loomcycle_PeekChannel_FullMethodName                  = "/loomcycle.v1.Loomcycle/PeekChannel"
@@ -1094,6 +1095,13 @@ type LoomcycleClient interface {
 	// Server-streams one RunStateEvent per matching state transition
 	// until ctx cancels or the client closes the stream.
 	StreamUserRunStates(ctx context.Context, in *StreamUserRunStatesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RunStateEvent], error)
+	// StreamWalks streams the run-state transitions of many team walks: each
+	// matching walk's own run and the runs in it, for the walks the caller may
+	// read (ListWalks' rule). The first frame is `open`: list the walks after it
+	// and nothing falls between. `gap` says events were lost: list them again.
+	//
+	// Mirrors GET /v1/walks/stream.
+	StreamWalks(ctx context.Context, in *StreamWalksRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WalkStreamFrame], error)
 	// ----- v0.9.x Channel CRUD (admin + per-user) -----
 	//
 	// Mirrors the four HTTP routes:
@@ -2271,6 +2279,25 @@ func (c *loomcycleClient) StreamUserRunStates(ctx context.Context, in *StreamUse
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Loomcycle_StreamUserRunStatesClient = grpc.ServerStreamingClient[RunStateEvent]
 
+func (c *loomcycleClient) StreamWalks(ctx context.Context, in *StreamWalksRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WalkStreamFrame], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Loomcycle_ServiceDesc.Streams[8], Loomcycle_StreamWalks_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamWalksRequest, WalkStreamFrame]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Loomcycle_StreamWalksClient = grpc.ServerStreamingClient[WalkStreamFrame]
+
 func (c *loomcycleClient) PublishChannel(ctx context.Context, in *PublishChannelRequest, opts ...grpc.CallOption) (*PublishChannelResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PublishChannelResponse)
@@ -3300,6 +3327,13 @@ type LoomcycleServer interface {
 	// Server-streams one RunStateEvent per matching state transition
 	// until ctx cancels or the client closes the stream.
 	StreamUserRunStates(*StreamUserRunStatesRequest, grpc.ServerStreamingServer[RunStateEvent]) error
+	// StreamWalks streams the run-state transitions of many team walks: each
+	// matching walk's own run and the runs in it, for the walks the caller may
+	// read (ListWalks' rule). The first frame is `open`: list the walks after it
+	// and nothing falls between. `gap` says events were lost: list them again.
+	//
+	// Mirrors GET /v1/walks/stream.
+	StreamWalks(*StreamWalksRequest, grpc.ServerStreamingServer[WalkStreamFrame]) error
 	// ----- v0.9.x Channel CRUD (admin + per-user) -----
 	//
 	// Mirrors the four HTTP routes:
@@ -3668,6 +3702,9 @@ func (UnimplementedLoomcycleServer) ListChannels(context.Context, *ListChannelsR
 }
 func (UnimplementedLoomcycleServer) StreamUserRunStates(*StreamUserRunStatesRequest, grpc.ServerStreamingServer[RunStateEvent]) error {
 	return status.Error(codes.Unimplemented, "method StreamUserRunStates not implemented")
+}
+func (UnimplementedLoomcycleServer) StreamWalks(*StreamWalksRequest, grpc.ServerStreamingServer[WalkStreamFrame]) error {
+	return status.Error(codes.Unimplemented, "method StreamWalks not implemented")
 }
 func (UnimplementedLoomcycleServer) PublishChannel(context.Context, *PublishChannelRequest) (*PublishChannelResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PublishChannel not implemented")
@@ -5565,6 +5602,17 @@ func _Loomcycle_StreamUserRunStates_Handler(srv interface{}, stream grpc.ServerS
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Loomcycle_StreamUserRunStatesServer = grpc.ServerStreamingServer[RunStateEvent]
 
+func _Loomcycle_StreamWalks_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamWalksRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(LoomcycleServer).StreamWalks(m, &grpc.GenericServerStream[StreamWalksRequest, WalkStreamFrame]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Loomcycle_StreamWalksServer = grpc.ServerStreamingServer[WalkStreamFrame]
+
 func _Loomcycle_PublishChannel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PublishChannelRequest)
 	if err := dec(in); err != nil {
@@ -6202,6 +6250,11 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "StreamUserRunStates",
 			Handler:       _Loomcycle_StreamUserRunStates_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "StreamWalks",
+			Handler:       _Loomcycle_StreamWalks_Handler,
 			ServerStreams: true,
 		},
 	},

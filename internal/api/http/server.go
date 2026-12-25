@@ -4648,6 +4648,7 @@ func (s *Server) routes() *http.ServeMux {
 	// List one team walk's runs (?walk_id=, paged by ?cursor=) — the walk's own
 	// run and every member it spawned, which a user listing caps at 100 rows.
 	// List team walks, newest first, by label, team or status.
+	mux.Handle("GET /v1/walks/stream", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleStreamWalks))))
 	mux.Handle("GET /v1/walks", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListWalks))))
 	mux.Handle("GET /v1/runs", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListRuns))))
 	// RFC DI D5: configured (created, not started) runs.

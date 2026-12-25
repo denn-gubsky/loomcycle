@@ -388,8 +388,32 @@ walks with more than 500 of them, or a failed read), so there may be more waits:
 `count` of 0 it means "not known". A walk started inside another shows its own pause on the
 outer walk's row too, and its members' waits on its own row only.
 
-It is `list_walks` over MCP and in Python, the `ListWalks` RPC over gRPC and
-`listWalks` in the TypeScript client. In a cluster, upgrade every replica before
+**Watch them live.** `GET /v1/walks/stream` sends every change of the matching walks as
+server-sent events: each walk's own run, and the runs in it.
+
+```sh
+curl -N "…/v1/walks/stream?label=project:p-17&walks_only=true"
+```
+
+- `label`, `team` and `tenant` narrow it as they narrow the listing, and the same walks are
+  visible. `walks_only=true` leaves out the runs inside the walks.
+- `stream_open` comes first. Open the stream, then list the walks when it arrives: nothing
+  falls between the two.
+- `run_state` is one transition, with the fields of the per-user stream
+  (`GET /v1/users/{user_id}/agents/stream`).
+- When the runs that wait for a person change, the walk's own row is sent again with the new
+  `needs_person`, about 0.2 seconds later (up to 2 for a run's question). `{"count": 0}` means
+  that nobody is needed any more. An event without the field says nothing about it, so keep
+  what you had. The end of a walk ends its waits.
+- `stream_gap` says that your client fell behind and events were lost, with their number in
+  `lost`. List the walks again.
+- The server closes the stream after 30 minutes. Reconnect, and list again.
+
+The per-user stream takes `label` too.
+
+The listing is `list_walks` over MCP and in Python, the `ListWalks` RPC over gRPC and
+`listWalks` in the TypeScript client. The stream is `stream_walks` (over MCP it collects
+events for a bounded time), `StreamWalks` and `streamWalks`. In a cluster, upgrade every replica before
 you use labels: an older one starts the walk without them.
 
 ### One run's children

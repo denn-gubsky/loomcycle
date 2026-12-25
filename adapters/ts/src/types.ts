@@ -8460,6 +8460,11 @@ export interface RunStateEvent {
   /** RFC3339: when a review hold ends as rejected if nobody rules on it.
    *  Absent when the wait has no deadline. */
   hold_expires_at?: string;
+  /** {@link LoomcycleClient.streamWalks} only: which runs in this walk wait
+   *  for a person now. Sent on the walk's own row when it changes, with a
+   *  `count` of 0 when nobody is needed any more. Absent says nothing about
+   *  it: keep what you had. */
+  needs_person?: NeedsPerson;
 }
 
 /** Initial stream_open frame emitted before the first run_state. */
@@ -8495,12 +8500,43 @@ export type RunStateStreamItem =
   // Never on the wire; synthesized client-side at stream-close time.
   | { kind: "close"; payload: RunStateStreamClose };
 
+/** The first frame of {@link LoomcycleClient.streamWalks}, with the filter the
+ *  server applied. */
+export interface WalkStreamOpen {
+  filter_labels: Record<string, string> | null;
+  filter_team: string;
+  walks_only: boolean;
+  keepalive_interval: number;
+}
+
+/** Yielded by {@link LoomcycleClient.streamWalks}: `open` first, then `event`
+ *  per transition. `gap` says that `lost` events were dropped because the
+ *  reader fell behind: list the walks again. */
+export type WalkStreamItem =
+  | { kind: "open"; payload: WalkStreamOpen }
+  | { kind: "event"; payload: RunStateEvent }
+  | { kind: "gap"; payload: { lost: number } };
+
+export interface StreamWalksOptions {
+  /** Only walks with every one of these labels, each with exactly this value. */
+  labels?: Record<string, string>;
+  team?: string;
+  /** Only the walks' own rows, not those of the runs in them. */
+  walksOnly?: boolean;
+  /** Admin only: one tenant's walks. Ignored for everyone else. */
+  tenant?: string;
+  signal?: AbortSignal;
+}
+
 /** Optional filter for {@link LoomcycleClient.streamUserRunStates}. */
 export interface StreamUserRunStatesOptions {
   /** Subset of states to receive. Empty means all states. */
   statuses?: string[];
   /** Filter to one agent name. Empty means any. */
   agent?: string;
+  /** SERVER-side filter: only the runs of team walks with every one of these
+   *  labels. */
+  labels?: Record<string, string>;
   /** v1.78.0 — SERVER-side filter: only one team walk — the walk's own run
    *  (the event's `run_id`) and the runs it spawned (each event's
    *  `parent_context.walk_id`).

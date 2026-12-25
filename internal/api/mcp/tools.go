@@ -110,7 +110,7 @@ func filterProps(fragment string, keep []string) string {
 // builtin wrappers (memory, channel, agentdef, skilldef, evaluation, context)
 // whose inner `op` field already discriminates the operation.
 func toolDescriptors() []loommcp.ToolDescriptor {
-	return append(append(baseToolDescriptors(), aclToolDescriptors()...), clientDefToolDescriptor(), egressRouteDefToolDescriptor(), outboundWebhookDefToolDescriptor(), designSystemDefToolDescriptor(), fontDefToolDescriptor(), telemetryToolDescriptor(), modelConfigToolDescriptor(), calcToolDescriptor(), workspaceToolDescriptor())
+	return append(append(baseToolDescriptors(), aclToolDescriptors()...), clientDefToolDescriptor(), egressRouteDefToolDescriptor(), outboundWebhookDefToolDescriptor(), designSystemDefToolDescriptor(), fontDefToolDescriptor(), telemetryToolDescriptor(), modelConfigToolDescriptor(), calcToolDescriptor(), workspaceToolDescriptor(), streamWalksToolDescriptor())
 }
 
 // reviewRunSchema is review_run's input.
@@ -714,6 +714,7 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 					"agent":      {"type": "string"},
 					"walk_id":    {"type": "string", "description": "Only this team walk (its run_id): the walk's own run and the runs it spawned."},
 					"parent_run_id": {"type": "string", "description": "Only this run's direct children: the runs whose parent_run_id is this run_id. Not the run itself."},
+					"labels":     {"type": "object", "additionalProperties": {"type": "string"}, "maxProperties": 8, "description": "Only the runs of team walks that carry every one of these labels, each with exactly that value."},
 					"max_events": {"type": "integer", "minimum": 1, "default": 16},
 					"timeout_ms": {"type": "integer", "minimum": 100, "default": 30000}
 				}

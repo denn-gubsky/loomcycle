@@ -93,6 +93,7 @@ func (s *Server) StreamUserRunStates(req *loomcyclepb.StreamUserRunStatesRequest
 		WalkID: req.GetWalkId(),
 		// One run's direct children, by each event's parent_run_id.
 		ParentRunID:  req.GetParentRunId(),
+		Labels:       req.GetLabels(),
 		TenantID:     tenantID,
 		TenantScoped: !allTenants,
 	}
@@ -101,30 +102,68 @@ func (s *Server) StreamUserRunStates(req *loomcyclepb.StreamUserRunStatesRequest
 		// Translate Connector event into the proto event. Send error
 		// propagates as a non-sentinel error from the visitor; the
 		// connector loop will treat it as a real error and unwind.
-		return stream.Send(&loomcyclepb.RunStateEvent{
-			RunId:         evt.RunID,
-			AgentId:       evt.AgentID,
-			Agent:         evt.Agent,
-			UserId:        evt.UserID,
-			ParentAgentId: evt.ParentAgentID,
-			ParentRunId:   evt.ParentRunID,
-			Status:        evt.Status,
-			StopReason:    evt.StopReason,
-			Error:         evt.Error,
-			Ts:            evt.TS,
-			ParentContext: parentContextToProto(evt.ParentContext),
-			AwaitedState:  evt.AwaitedState,
-			AwaitedOn:     evt.AwaitedOn,
-			HoldExpiresAt: evt.HoldExpiresAt,
-		})
+		return stream.Send(runStateEventToProto(evt))
 	}
 
 	err := s.connector.StreamUserRunStates(stream.Context(), cReq, visit)
 	if err != nil {
-		if errors.Is(err, connector.ErrRunStateStreamUnavailable) {
-			return status.Error(codes.Unavailable, err.Error())
+		return runStateStreamError(err)
+	}
+	return nil
+}
+
+func runStateStreamError(err error) error {
+	switch {
+	case errors.Is(err, connector.ErrRunStateStreamUnavailable):
+		return status.Error(codes.Unavailable, err.Error())
+	case errors.Is(err, connector.ErrInvalidWalkFilter):
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	return status.Error(codes.Internal, err.Error())
+}
+
+func runStateEventToProto(evt connector.RunStateEvent) *loomcyclepb.RunStateEvent {
+	return &loomcyclepb.RunStateEvent{
+		RunId:         evt.RunID,
+		AgentId:       evt.AgentID,
+		Agent:         evt.Agent,
+		UserId:        evt.UserID,
+		ParentAgentId: evt.ParentAgentID,
+		ParentRunId:   evt.ParentRunID,
+		Status:        evt.Status,
+		StopReason:    evt.StopReason,
+		Error:         evt.Error,
+		Ts:            evt.TS,
+		ParentContext: parentContextToProto(evt.ParentContext),
+		AwaitedState:  evt.AwaitedState,
+		AwaitedOn:     evt.AwaitedOn,
+		HoldExpiresAt: evt.HoldExpiresAt,
+		NeedsPerson:   needsPersonToProto(evt.NeedsPerson),
+	}
+}
+
+// StreamWalks mirrors HTTP's GET /v1/walks/stream. The connector decides from
+// the principal on the ctx which walks the caller sees.
+func (s *Server) StreamWalks(req *loomcyclepb.StreamWalksRequest, stream loomcyclepb.Loomcycle_StreamWalksServer) error {
+	if s.connector == nil {
+		return status.Error(codes.Unavailable, "connector not wired")
+	}
+	err := s.connector.StreamWalks(stream.Context(), connector.WalkStreamRequest{
+		Labels: req.GetLabels(), Team: req.GetTeam(), WalksOnly: req.GetWalksOnly(), Tenant: req.GetTenant(),
+	}, func(f connector.WalkStreamFrame) error {
+		out := &loomcyclepb.WalkStreamFrame{}
+		switch {
+		case f.Open:
+			out.Frame = &loomcyclepb.WalkStreamFrame_Open{Open: &loomcyclepb.WalkStreamOpen{}}
+		case f.Event != nil:
+			out.Frame = &loomcyclepb.WalkStreamFrame_RunState{RunState: runStateEventToProto(*f.Event)}
+		default:
+			out.Frame = &loomcyclepb.WalkStreamFrame_Gap{Gap: &loomcyclepb.WalkStreamGap{Lost: f.Lost}}
 		}
-		return status.Error(codes.Internal, err.Error())
+		return stream.Send(out)
+	})
+	if err != nil {
+		return runStateStreamError(err)
 	}
 	return nil
 }

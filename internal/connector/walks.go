@@ -37,8 +37,8 @@ type WalkFilter struct {
 // ForStore checks the filter and turns it into the store's, with the page
 // size to use. The caller adds the tenant and the user it is confined to.
 func (f WalkFilter) ForStore() (store.WalkFilter, int, error) {
-	if err := runident.ValidateLabels(f.Labels); err != nil {
-		return store.WalkFilter{}, 0, fmt.Errorf("%w: %w", ErrInvalidWalkFilter, err)
+	if err := ValidateWalkLabels(f.Labels); err != nil {
+		return store.WalkFilter{}, 0, err
 	}
 	out := store.WalkFilter{Team: f.Team, Labels: f.Labels}
 	for _, v := range f.Statuses {
@@ -61,6 +61,41 @@ func (f WalkFilter) ForStore() (store.WalkFilter, int, error) {
 	}
 	return out, limit, nil
 }
+
+// ValidateWalkLabels refuses labels no walk can carry.
+func ValidateWalkLabels(labels map[string]string) error {
+	if err := runident.ValidateLabels(labels); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidWalkFilter, err)
+	}
+	return nil
+}
+
+// WalkStreamRequest is the input of StreamWalks. A zero field does not filter.
+type WalkStreamRequest struct {
+	// Labels must all be on the walk, each with exactly this value.
+	Labels map[string]string `json:"labels,omitempty"`
+	Team   string            `json:"team,omitempty"`
+	// WalksOnly sends the walks' own rows and not those of the runs in them.
+	WalksOnly bool `json:"walks_only,omitempty"`
+	// Tenant focuses an admin's stream on one tenant. Ignored for a caller who
+	// has a tenant of its own.
+	Tenant string `json:"tenant,omitempty"`
+}
+
+// WalkStreamFrame is one thing StreamWalks says; exactly one field is set.
+type WalkStreamFrame struct {
+	// Open is the first frame: from here on nothing is missed, so list the
+	// walks now.
+	Open  bool
+	Event *RunStateEvent
+	// Lost is how many events were dropped here because the reader fell
+	// behind: what it knows may be wrong, so list the walks again.
+	Lost int64
+}
+
+// WalkStreamVisitor is called once per frame. ErrStopStreaming ends the stream
+// cleanly; any other error is returned.
+type WalkStreamVisitor func(WalkStreamFrame) error
 
 // ParseWalkLabels reads labels written "name:value", as a query string has
 // them. The value is everything after the first colon.

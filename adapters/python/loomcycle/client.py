@@ -5013,6 +5013,7 @@ class LoomcycleClient:
         agent: str = "",
         walk_id: str = "",
         parent_run_id: str = "",
+        labels: Mapping[str, str] | None = None,
     ) -> AsyncIterator[Mapping[str, Any]]:
         """Stream run-state transitions for a user's runs (mirror of the
         gRPC ``StreamUserRunStates`` / HTTP
@@ -5042,6 +5043,9 @@ class LoomcycleClient:
         run's own transitions are not in it. With ``walk_id``, an event must
         pass both.
 
+        ``labels`` narrows it, server-side, to the runs of team walks that carry
+        every one of them.
+
         Sync-returning — consume with ``async for`` (see
         :meth:`run_streaming`)."""
         req = pb.StreamUserRunStatesRequest(
@@ -5050,10 +5054,44 @@ class LoomcycleClient:
             agent=agent,
             walk_id=walk_id,
             parent_run_id=parent_run_id,
+            labels=dict(labels or {}),
         )
         return self._drive_run_state_stream(
             self._stub.StreamUserRunStates(req, metadata=self._auth_metadata())
         )
+
+    async def stream_walks(
+        self,
+        *,
+        labels: Mapping[str, str] | None = None,
+        team: str = "",
+        walks_only: bool = False,
+        tenant: str = "",
+    ) -> AsyncIterator[Mapping[str, Any]]:
+        """Watch many team walks at once: every transition of a matching walk's
+        own run and of the runs in it, for the walks you may read (as
+        ``list_walks`` decides it). ``walks_only`` leaves out the runs in them;
+        ``tenant`` is an admin's focus.
+
+        Yields ``{"kind": "open"}`` first, then ``{"kind": "event", "event":
+        {...}}`` per transition (``stream_user_run_states``' dict), and
+        ``{"kind": "gap", "lost": n}`` where events were lost. Start the stream
+        first and call ``list_walks`` on ``open``, so nothing falls between; call
+        it again on ``gap``. Consume with ``async for``."""
+        req = pb.StreamWalksRequest(
+            labels=dict(labels or {}), team=team, walks_only=walks_only, tenant=tenant
+        )
+        try:
+            async for f in self._stub.StreamWalks(req, metadata=self._auth_metadata()):
+                kind = f.WhichOneof("frame")
+                if kind == "open":
+                    yield {"kind": "open"}
+                elif kind == "run_state":
+                    yield {"kind": "event", "event": _run_state_event_to_dict(f.run_state)}
+                elif kind == "gap":
+                    yield {"kind": "gap", "lost": f.gap.lost}
+        except grpc.aio.AioRpcError as e:
+            _raise_from_grpc(e)
 
     # ---- Internal ----
 
@@ -5463,22 +5501,7 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
         } if a.HasField("team_progress") else None,
         # On a team walk's run: which runs in the walk wait for a person now.
         # get_agent / get_run / list_walks only; None when nobody is needed.
-        "needs_person": {
-            "count": a.needs_person.count,
-            "waits": [
-                {
-                    "kind": w.kind,
-                    "run_id": w.run_id,
-                    "state": w.state,
-                    "agent": w.agent,
-                    "interrupt_id": w.interrupt_id,
-                    "pause_type": w.pause_type,
-                    "expires_at": w.expires_at,
-                }
-                for w in a.needs_person.waits
-            ],
-            "partial": a.needs_person.partial,
-        } if a.HasField("needs_person") else None,
+        "needs_person": _needs_person_to_dict(a),
         # A walk's team and the end state it reached. list_walks only.
         "team": a.team,
         "terminal": a.terminal,
@@ -6025,6 +6048,32 @@ def _run_state_event_to_dict(e: "pb.RunStateEvent") -> Mapping[str, Any]:
         "awaited_state": e.awaited_state,
         "awaited_on": e.awaited_on,
         "hold_expires_at": e.hold_expires_at,
+        # stream_walks only: which runs in this walk wait for a person now, on
+        # the walk's own row when it changes ("count" 0: nobody any more).
+        # None says nothing about it: keep what you had.
+        "needs_person": _needs_person_to_dict(e),
+    }
+
+
+def _needs_person_to_dict(m: "pb.RunStateEvent | pb.Agent") -> Optional[Mapping[str, Any]]:
+    if not m.HasField("needs_person"):
+        return None
+    n = m.needs_person
+    return {
+        "count": n.count,
+        "waits": [
+            {
+                "kind": w.kind,
+                "run_id": w.run_id,
+                "state": w.state,
+                "agent": w.agent,
+                "interrupt_id": w.interrupt_id,
+                "pause_type": w.pause_type,
+                "expires_at": w.expires_at,
+            }
+            for w in n.waits
+        ],
+        "partial": n.partial,
     }
 
 

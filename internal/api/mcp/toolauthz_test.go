@@ -114,7 +114,7 @@ func member(scopes ...string) context.Context {
 // over MCP, as it cannot over HTTP or gRPC.
 func TestPrincipalMayCallTool_AMemberNeedsTheToolsOwnScope(t *testing.T) {
 	runWrites := []string{"spawn_run", "spawn_runs", "cancel_run", "compact_run", "retune_run", "review_run", "configured_run", "interruption_resolve"}
-	runReads := []string{"get_run", "list_runs", "list_walks", "stream_user_run_states"}
+	runReads := []string{"get_run", "list_runs", "list_walks", "stream_walks", "stream_user_run_states"}
 	chanWrites := []string{"publish_channel", "ack_channel", "release_team_channel"}
 	chanReads := []string{"subscribe_channel", "peek_channel", "list_team_channels", "peek_team_channel"}
 

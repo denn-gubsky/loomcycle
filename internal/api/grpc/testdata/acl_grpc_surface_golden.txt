@@ -106,6 +106,7 @@ SpawnRunBatch	runs:create	true	run agent:*
 StartConfiguredRun	runs:create	true	run agent:*
 StreamRun	runs:read	true	read run:*
 StreamUserRunStates	runs:read	true	read run:*
+StreamWalks	runs:read	true	read run:*
 SubscribeChannel	channel:read	false	subscribe channel:*
 TeamDef	substrate:tenant	false	read def:team/*
 TenantTelemetry	substrate:tenant	false	read runtime:telemetry

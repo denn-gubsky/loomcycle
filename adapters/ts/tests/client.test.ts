@@ -606,6 +606,28 @@ describe("getAgent / cancelAgent / listUserAgents", () => {
     expect(fetchMock.mock.calls[1]![0]).toBe("http://test-loomcycle:8787/v1/walks?status=failed");
   });
 
+  it("streamWalks sends its filter and yields the open, event and gap frames", async () => {
+    const sse = [
+      ["stream_open", { filter_labels: { project: "p:1" }, filter_team: "dev", walks_only: true, keepalive_interval: 25 }],
+      ["run_state", { run_id: "r_w", status: "running", needs_person: { count: 0 } }],
+      ["stream_gap", { lost: 3 }],
+    ].map(([e, d]) => `event: ${e as string}\ndata: ${JSON.stringify(d)}\n\n`).join("");
+    const { client, fetchMock } = makeClient([
+      () => new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      () => new Response("", { status: 200 }),
+    ]);
+    const items = [];
+    for await (const item of client.streamWalks({ labels: { project: "p:1" }, team: "dev", walksOnly: true })) items.push(item);
+    expect(items.map((i) => i.kind)).toEqual(["open", "event", "gap"]);
+    expect(items[1]).toMatchObject({ payload: { run_id: "r_w", needs_person: { count: 0 } } });
+    expect(items[2]).toEqual({ kind: "gap", payload: { lost: 3 } });
+    const url = new URL(fetchMock.mock.calls[0]![0] as string);
+    expect([url.pathname, url.search]).toEqual(["/v1/walks/stream", "?label=project%3Ap%3A1&team=dev&walks_only=true"]);
+
+    for await (const item of client.streamUserRunStates("u", { labels: { project: "p1" } })) void item;
+    expect(fetchMock.mock.calls[1]![0]).toBe("http://test-loomcycle:8787/v1/users/u/agents/stream?label=project%3Ap1");
+  });
+
   it("runTeam sends labels", async () => {
     const { client, fetchMock } = makeClient([jsonResponse({ run_id: "r_w", status: "running" })]);
     await client.runTeam({ name: "dev", input: "go", mode: "detach", labels: { project: "p1" } });

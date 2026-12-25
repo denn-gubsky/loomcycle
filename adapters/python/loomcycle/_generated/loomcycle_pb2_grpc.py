@@ -568,6 +568,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.StreamUserRunStatesRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.RunStateEvent.FromString,
                 _registered_method=True)
+        self.StreamWalks = channel.unary_stream(
+                '/loomcycle.v1.Loomcycle/StreamWalks',
+                request_serializer=loomcycle__pb2.StreamWalksRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.WalkStreamFrame.FromString,
+                _registered_method=True)
         self.PublishChannel = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/PublishChannel',
                 request_serializer=loomcycle__pb2.PublishChannelRequest.SerializeToString,
@@ -2114,6 +2119,18 @@ class LoomcycleServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def StreamWalks(self, request, context):
+        """StreamWalks streams the run-state transitions of many team walks: each
+        matching walk's own run and the runs in it, for the walks the caller may
+        read (ListWalks' rule). The first frame is `open`: list the walks after it
+        and nothing falls between. `gap` says events were lost: list them again.
+
+        Mirrors GET /v1/walks/stream.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def PublishChannel(self, request, context):
         """----- v0.9.x Channel CRUD (admin + per-user) -----
 
@@ -2731,6 +2748,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.StreamUserRunStates,
                     request_deserializer=loomcycle__pb2.StreamUserRunStatesRequest.FromString,
                     response_serializer=loomcycle__pb2.RunStateEvent.SerializeToString,
+            ),
+            'StreamWalks': grpc.unary_stream_rpc_method_handler(
+                    servicer.StreamWalks,
+                    request_deserializer=loomcycle__pb2.StreamWalksRequest.FromString,
+                    response_serializer=loomcycle__pb2.WalkStreamFrame.SerializeToString,
             ),
             'PublishChannel': grpc.unary_unary_rpc_method_handler(
                     servicer.PublishChannel,
@@ -5644,6 +5666,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/StreamUserRunStates',
             loomcycle__pb2.StreamUserRunStatesRequest.SerializeToString,
             loomcycle__pb2.RunStateEvent.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StreamWalks(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/StreamWalks',
+            loomcycle__pb2.StreamWalksRequest.SerializeToString,
+            loomcycle__pb2.WalkStreamFrame.FromString,
             options,
             channel_credentials,
             insecure,

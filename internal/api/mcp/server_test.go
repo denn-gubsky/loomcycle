@@ -136,11 +136,13 @@ type mockConnector struct {
 	listCallback func()
 
 	// v0.9.x n8n RFC Phase 0 injection points.
-	listChannelsResp connector.ListChannelsResponse
-	listChannelsErr  error
-	streamEvents     []connector.RunStateEvent
-	streamErr        error
-	lastStreamReq    connector.StreamUserRunStatesRequest
+	listChannelsResp  connector.ListChannelsResponse
+	listChannelsErr   error
+	streamEvents      []connector.RunStateEvent
+	streamErr         error
+	lastStreamReq     connector.StreamUserRunStatesRequest
+	lastWalkStreamReq connector.WalkStreamRequest
+	walkFrames        []connector.WalkStreamFrame
 
 	// RFC Y fan-out (spawn_runs) injection points.
 	batchReq    atomic.Value // connector.BatchSpawnRequest (last)
@@ -340,6 +342,18 @@ func (m *mockConnector) ListChannels(context.Context) (connector.ListChannelsRes
 		return m.listChannelsResp, m.listChannelsErr
 	}
 	return connector.ListChannelsResponse{}, m.listChannelsErr
+}
+func (m *mockConnector) StreamWalks(_ context.Context, req connector.WalkStreamRequest, visit connector.WalkStreamVisitor) error {
+	m.lastWalkStreamReq = req
+	for _, f := range m.walkFrames {
+		if err := visit(f); err != nil {
+			if errors.Is(err, connector.ErrStopStreaming) {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
 }
 func (m *mockConnector) StreamUserRunStates(_ context.Context, req connector.StreamUserRunStatesRequest, visit connector.RunStateVisitor) error {
 	m.lastStreamReq = req
@@ -649,8 +663,8 @@ func TestServer_ToolsList_ReturnsFullCatalogue(t *testing.T) {
 	if err := json.Unmarshal(resps[0].Result, &result); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(result.Tools) != 77 {
-		t.Errorf("got %d tools, want 77 (+list_walks; +modelconfig; +fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
+	if len(result.Tools) != 78 {
+		t.Errorf("got %d tools, want 78 (+stream_walks; +list_walks; +modelconfig; +fontdef; +designsystemdef; +outboundwebhookdef; +egressroutedef; +workspace; +calc; +telemetry; +review; +ontology; +clientdef; +file; +groupdef, +acldef, +aclbinding, +authz; +crypto, +retention_override, +delete_run_tree, +list_team_channels, +peek_team_channel, +release_team_channel; register_hook, list_hooks and delete_hook removed; +hookdef, +review_run, +configured_run, +decision on top of retune_run and the identity (was directory)/erasure/history/teamdef/credentialdef/path/document/volumedef/documentsourcedef list)", len(result.Tools))
 	}
 	names := map[string]bool{}
 	for _, td := range result.Tools {

@@ -240,6 +240,10 @@ func (s *Server) StreamUserRunStates(ctx context.Context, req connector.StreamUs
 		return connector.ErrRunStateStreamUnavailable
 	}
 
+	if err := connector.ValidateWalkLabels(req.Labels); err != nil {
+		return err
+	}
+
 	statusSet := make(map[string]bool, len(req.Statuses))
 	for _, st := range req.Statuses {
 		if st != "" {
@@ -278,6 +282,9 @@ func (s *Server) StreamUserRunStates(ctx context.Context, req connector.StreamUs
 			// anything else is filtered out rather than passed through — a walk
 			// view that also showed unrelated runs would not be a walk view.
 			if !walkIDMatches(req.WalkID, evt.RunID, evt.ParentContext) {
+				continue
+			}
+			if !labelsMatch(req.Labels, evt.ParentContext) {
 				continue
 			}
 			// One run's direct children. A top-level run has no parent run
