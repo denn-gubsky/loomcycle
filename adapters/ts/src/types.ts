@@ -8062,6 +8062,10 @@ export interface PeekChannelOptions {
 export interface ChannelPeekResult {
   channel: string;
   messages: ChannelMessageItem[];
+  /** Pass it as `fromCursor` to read only what came after this answer. When
+   *  nothing is new it is the cursor you asked with. Nothing is consumed.
+   *  Absent from a server older than this field. */
+  next_cursor?: string;
 }
 
 /** Where one of a team's own channels is declared, among the team's stored
@@ -8126,13 +8130,16 @@ export interface PeekTeamChannelOptions {
 }
 
 /** Response shape for {@link LoomcycleClient.peekTeamChannel}. Like
- *  {@link ChannelPeekResult} it carries no cursor: a peek never advances one. */
+ *  {@link ChannelPeekResult} it says where to read on from and consumes
+ *  nothing. */
 export interface TeamChannelPeekResult {
   team: string;
   name: string;
   scope: "tenant" | "user";
   declared_in: TeamChannelDeclaredIn;
   messages: ChannelMessageItem[];
+  /** As {@link ChannelPeekResult}'s. */
+  next_cursor?: string;
 }
 
 /** Options for {@link LoomcycleClient.releaseTeamChannel}. */

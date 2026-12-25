@@ -71,7 +71,7 @@ A blocking spawn now reports how its run really ended. A run cancelled from outs
 **A team's own channels: `list_team_channels`, `peek_team_channel`, `release_team_channel`.** A channel a team declares under `local.channels` is written and read only from inside the team: `list_channels` never shows it, and `peek_channel` refuses it by its stored name and by `./name`. These tools are how the person who runs the team sees it, and how they let a held message through.
 
 - `list_team_channels {team}` returns each channel's definition, which version declares it (`declared_in`: `active`, `inactive` or `retired`) and its counts: `message_count`, `held_count`, `awaiting_hooks_count`.
-- `peek_team_channel {team, name}` returns its messages and advances no cursor, so the team still reads every one. Held messages are counted by the list, not shown by the peek.
+- `peek_team_channel {team, name}` returns its messages and advances no cursor, so the team still reads every one. Its `next_cursor`, passed as `from_cursor`, reads only what came after. Held messages are counted by the list, not shown by the peek.
 - The team is resolved in the caller's tenant. An unknown team, or one in another tenant, is not found.
 - A member's token needs `channel:read` for the list and the peek, as `peek_channel` does, and `channel:publish` for a release; a tenant operator's token implies both. The HTTP routes ask the same.
 - A user-scoped channel is read at the caller's own user. `user_id` reads another user's only for a caller who may read any user's channel. The list's counts for such a channel are summed over every user.

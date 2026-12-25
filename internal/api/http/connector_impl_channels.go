@@ -467,8 +467,9 @@ func (s *Server) PeekChannel(ctx context.Context, req connector.ChannelPeekReque
 	}
 
 	out := connector.ChannelPeekResult{
-		Channel:  req.Channel,
-		Messages: make([]connector.ChannelMessage, 0, len(msgs)),
+		Channel:    req.Channel,
+		Messages:   make([]connector.ChannelMessage, 0, len(msgs)),
+		NextCursor: store.ChannelPeekNextCursor(msgs, req.FromCursor),
 	}
 	for _, m := range msgs {
 		out.Messages = append(out.Messages, connector.ChannelMessage{

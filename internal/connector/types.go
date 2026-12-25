@@ -990,11 +990,13 @@ type ChannelPeekRequest struct {
 	MaxMessages int    `json:"max_messages,omitempty"`
 }
 
-// ChannelPeekResult mirrors ChannelSubscribeResult minus NextCursor —
-// peek never advances the cursor.
+// ChannelPeekResult mirrors ChannelSubscribeResult. NextCursor is where the
+// next peek reads on from (never empty; the cursor asked with when nothing is
+// new). It is only handed back: a peek commits nothing.
 type ChannelPeekResult struct {
-	Channel  string           `json:"channel"`
-	Messages []ChannelMessage `json:"messages"`
+	Channel    string           `json:"channel"`
+	Messages   []ChannelMessage `json:"messages"`
+	NextCursor string           `json:"next_cursor"`
 }
 
 // ChannelAckRequest advances the committed cursor for a subscriber.
@@ -1389,13 +1391,14 @@ type TeamChannelPeekRequest struct {
 }
 
 // TeamChannelPeekResult is the result of Connector.PeekTeamChannel. Like
-// ChannelPeekResult it carries no cursor: a peek never advances one.
+// ChannelPeekResult it says where to read on from and commits nothing.
 type TeamChannelPeekResult struct {
 	Team       string           `json:"team"`
 	Name       string           `json:"name"`
 	Scope      string           `json:"scope"`
 	DeclaredIn string           `json:"declared_in"`
 	Messages   []ChannelMessage `json:"messages"`
+	NextCursor string           `json:"next_cursor"`
 }
 
 // TeamChannelReleaseRequest is the input to Connector.ReleaseTeamChannel: the

@@ -140,8 +140,9 @@ func (s *Server) PeekChannel(ctx context.Context, req *loomcyclepb.PeekChannelRe
 		return nil, channelErrCode(err)
 	}
 	out := &loomcyclepb.PeekChannelResponse{
-		Channel:  resp.Channel,
-		Messages: make([]*loomcyclepb.ChannelMessage, 0, len(resp.Messages)),
+		Channel:    resp.Channel,
+		Messages:   make([]*loomcyclepb.ChannelMessage, 0, len(resp.Messages)),
+		NextCursor: resp.NextCursor,
 	}
 	for _, m := range resp.Messages {
 		out.Messages = append(out.Messages, &loomcyclepb.ChannelMessage{
@@ -201,7 +202,8 @@ func (s *Server) PeekTeamChannel(ctx context.Context, req *loomcyclepb.PeekTeamC
 	}
 	out := &loomcyclepb.PeekTeamChannelResponse{
 		Team: resp.Team, Name: resp.Name, Scope: resp.Scope, DeclaredIn: resp.DeclaredIn,
-		Messages: make([]*loomcyclepb.ChannelMessage, 0, len(resp.Messages)),
+		Messages:   make([]*loomcyclepb.ChannelMessage, 0, len(resp.Messages)),
+		NextCursor: resp.NextCursor,
 	}
 	for _, m := range resp.Messages {
 		out.Messages = append(out.Messages, &loomcyclepb.ChannelMessage{Id: m.ID, Value: m.Value, PublishedAt: m.PublishedAt})
