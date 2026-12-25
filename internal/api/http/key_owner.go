@@ -187,7 +187,7 @@ func (s *Server) keyOwnersOf(k *runKeys, providerIDs ...string) map[string]strin
 				continue
 			}
 		}
-		if s.credHolder == nil || !s.resolver.HasFeedback(id) && !s.resolver.OwnKeyOnly(id) {
+		if s.credHolder == nil || !s.resolver.HasFeedback(id) && !s.resolver.OwnKeyDecides(id) {
 			continue
 		}
 		if owner := s.keyOwner(k, id); owner != "" {

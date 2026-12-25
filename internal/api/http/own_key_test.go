@@ -12,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	_ "github.com/denn-gubsky/loomcycle/internal/providers/openai"
 )
@@ -144,4 +145,64 @@ func TestCallerSnapshot_OwnKeyOnlyProviderIsUsableToItsHolder(t *testing.T) {
 
 func withPrincipalCtx(tenant string) context.Context {
 	return auth.WithPrincipal(context.Background(), keyOwnerPrincipal(tenant))
+}
+
+// The operator's key is set but the provider refuses it: a tenant with its own
+// key still runs, by tier and by pin, and is shown the provider as usable; one
+// without is refused before the provider is called.
+func TestRun_OwnKeyServesAProviderThatRefusesTheOperatorsKey(t *testing.T) {
+	srv, _, calls := ownKeyServer(t, completes)
+	srv.resolver.SetReachable("keyed", true, []string{"km"}, "")
+	srv.resolver.SetKeyRefused("keyed", "operator key refused: 401")
+	for _, agent := range []string{"tiered", "pinned"} {
+		if rr := postRun(srv, keyOwnerPrincipal("own-a"), runOf(agent)); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "hello") {
+			t.Errorf("%s with its own key: status %d body %s", agent, rr.Code, rr.Body.String())
+		}
+	}
+	served := calls.Load()
+	if served != 2 {
+		t.Fatalf("%d provider calls, want 2", served)
+	}
+	if rr := postRun(srv, keyOwnerPrincipal("other"), tieredRun); rr.Code != http.StatusServiceUnavailable {
+		t.Errorf("without a key: status %d, want 503; body %s", rr.Code, rr.Body.String())
+	}
+	if calls.Load() != served {
+		t.Error("a run without a key reached the provider")
+	}
+	for tenant, want := range map[string]bool{"own-a": true, "other": false} {
+		for _, model := range []string{"km", "unlisted"} {
+			if got, _, _, _ := availStatus(srv.callerSnapshot(withPrincipalCtx(tenant), false), "keyed", model); got != want {
+				t.Errorf("%s is shown %s available = %v, want %v", tenant, model, got, want)
+			}
+		}
+	}
+}
+
+// The model configuration agrees: the provider is up for the tenant whose key
+// it takes, and down for the one that would use the operator's.
+func TestModelConfigAPI_ARefusedOperatorKeyLeavesTheTenantsProviderReachable(t *testing.T) {
+	srv, _, prov := tenantModelsServer(t)
+	srv.providers = &stubResolver{p: keyedRecordingProvider{prov}}
+	srv.credHolder = func(_ context.Context, tenant, _, _, name string) (string, string, bool) {
+		return "tenant", tenant, tenant == "acme" && name == "PRIMARY_API_KEY"
+	}
+	srv.resolver.SetKeyRefused("primary", "401")
+	for tenant, want := range map[string]bool{"acme": true, "beta": false} {
+		res, err := srv.ModelConfig(modelCaller(tenant, auth.ScopeTenant), connector.ModelConfigRequest{Op: "get"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, p := range res.Providers {
+			if p.ID == "primary" {
+				found = true
+				if p.Reachable == nil || *p.Reachable != want {
+					t.Errorf("%s: reachable = %v, want %v", tenant, p.Reachable, want)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s: primary is not listed", tenant)
+		}
+	}
 }
