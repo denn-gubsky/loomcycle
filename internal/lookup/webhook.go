@@ -133,7 +133,9 @@ func resolveWebhookSubstrate(ctx context.Context, s WebhookStore, tenantID, name
 	if wd.TenantID == "" && activeRow.TenantID != "" {
 		wd.TenantID = activeRow.TenantID
 	}
-	return wd.ToConfigDef(), true
+	out := wd.ToConfigDef()
+	out.DefID = activeRow.DefID
+	return out, true
 }
 
 // SubstrateWebhookDef mirrors the JSON shape `WebhookDef` create/fork
@@ -176,6 +178,9 @@ type SubstrateWebhookDef struct {
 	DedupTTLSeconds int      `json:"dedup_ttl_seconds,omitempty"`
 	// RequireKnownUser mirrors config.Webhook's.
 	RequireKnownUser bool `json:"require_known_user,omitempty"`
+	// ActAsUser / ActAsUsers mirror config.Webhook's.
+	ActAsUser  bool     `json:"act_as_user,omitempty"`
+	ActAsUsers []string `json:"act_as_users,omitempty"`
 	// Team / Vars are the delivery=team target: the team whose walk a delivery
 	// starts, and its variables as JSONPaths into the body.
 	Team string            `json:"team,omitempty"`
@@ -274,6 +279,8 @@ func (s SubstrateWebhookDef) ToConfigDef() config.Webhook {
 		DedupKey:              s.DedupKey,
 		DedupTTLSeconds:       s.DedupTTLSeconds,
 		RequireKnownUser:      s.RequireKnownUser,
+		ActAsUser:             s.ActAsUser,
+		ActAsUsers:            s.ActAsUsers,
 		Team:                  s.Team,
 		Vars:                  s.Vars,
 		DocumentSync:          s.DocumentSync,

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -55,7 +56,15 @@ func (s *Server) StartTeamWalk(ctx context.Context, in runner.TeamWalkInput) (st
 	}
 	// After the team is known to exist, as an agent run asks `run agent:`
 	// once its agent is resolved: the owner's set narrows the walk's members.
-	ctx, err := s.triggerWalkOwnerCtx(ctx, in.ACLOwner, in.Team)
+	var acting *authz.SubjectRef
+	if in.ActsAsUser != nil {
+		ref, isolated, err := s.actingUser(ctx, in.TenantID, in.UserID)
+		if err != nil {
+			return "", err
+		}
+		acting, in.Isolated = ref, in.Isolated || isolated
+	}
+	ctx, err := s.triggerWalkOwnerCtx(ctx, in.ACLOwner, acting, in.Team)
 	if err != nil {
 		return "", err
 	}
@@ -89,6 +98,9 @@ func (s *Server) StartTeamWalk(ctx context.Context, in runner.TeamWalkInput) (st
 	}
 	if err := json.Unmarshal([]byte(res.Text), &out); err != nil || out.RunID == "" {
 		return "", fmt.Errorf("%w: the walk of team %q started but reported no run id", runner.ErrInternal, in.Team)
+	}
+	if in.ActsAsUser != nil {
+		s.auditActsAsUser(in.ActsAsUser, in.ACLOwner, in.TenantID, in.UserID, out.RunID)
 	}
 	return out.RunID, nil
 }

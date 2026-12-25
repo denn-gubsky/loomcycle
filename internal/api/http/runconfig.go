@@ -792,6 +792,10 @@ type aclOriginRecord struct {
 	// condition reads what it read at the start. "" for a run with no client
 	// (a schedule's fire) or one recorded before it was kept.
 	SourceIP string `json:"source_ip,omitempty"`
+	// HeldTo is the other subjects whose rules bind the run too: the author of
+	// a webhook whose run acts as its user (Subject). Their sets are compiled
+	// again beside Subject's wherever it is.
+	HeldTo []authz.SubjectRef `json:"held_to,omitempty"`
 }
 
 // noClientTransports are the origins that have no client by nature.
@@ -829,6 +833,7 @@ func aclOriginOf(ctx context.Context, eff *authz.Effective) *aclOriginRecord {
 	return &aclOriginRecord{
 		TenantID: eff.Subject.TenantID, Subject: eff.Subject.ID, TokenDefID: eff.Subject.TokenDefID,
 		Class: eff.Subject.Class, Transport: authz.TransportFrom(ctx), SourceIP: sourceIPString(ctx),
+		HeldTo: eff.HeldTo(),
 	}
 }
 

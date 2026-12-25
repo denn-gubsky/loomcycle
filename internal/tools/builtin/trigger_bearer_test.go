@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -251,5 +252,48 @@ func TestWebhookDefTool_AForkKeepsOrTurnsOffRequireKnownUser(t *testing.T) {
 		if got := acmeWebhook(t, tool, "w").RequireKnownUser; got != step.want {
 			t.Errorf("after fork %s: %v, want %v", step.overlay, got, step.want)
 		}
+	}
+}
+
+// Only an admin outside a run writes act_as_user. A tenant operator is refused
+// when it asks for it; its fork of an admin's webhook loses it, says so, and
+// still checks the user.
+func TestWebhookDefTool_OnlyAnAdminOutsideARunWritesActAsUser(t *testing.T) {
+	tool, operator, _ := storedSecretFixture(t)
+	admin := auth.WithPrincipal(operator, auth.Principal{TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}})
+	const act = `,"act_as_user":true,"act_as_users":["alice"],"payload_mapping":{"user_id":"$.user"}`
+	for name, ctx := range map[string]context.Context{"a tenant operator": operator, "an admin's run": tools.WithRunID(admin, "run_1")} {
+		if text, isErr := webhookCreate(t, tool, ctx, "refused", bearerOverlay(act)); !isErr || !strings.Contains(text, "admin") {
+			t.Errorf("%s wrote act_as_user: %s", name, text)
+		}
+	}
+	if text, isErr := webhookCreate(t, tool, admin, "w", bearerOverlay(act)); isErr {
+		t.Fatal(text)
+	}
+	fork := func(ctx context.Context, overlay string) string {
+		t.Helper()
+		res, err := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"w","overlay":`+overlay+`}`))
+		if err != nil || res.IsError {
+			t.Fatalf("fork %s: %v %s", overlay, err, res.Text)
+		}
+		return res.Text
+	}
+	const other = `{"rate_limit":{"requests_per_minute":10}}`
+	if text := fork(admin, other); strings.Contains(text, "act_as_user_dropped") {
+		t.Errorf("an admin's fork dropped it: %s", text)
+	}
+	if w := acmeWebhook(t, tool, "w"); !w.ActAsUser || !slices.Equal(w.ActAsUsers, []string{"alice"}) || w.DefID == "" || w.ACLOwner == nil || w.ACLOwner.Subject != "root" {
+		t.Errorf("an admin's fork: %+v", w)
+	}
+	if text := fork(operator, other); !strings.Contains(text, "act_as_user_dropped") {
+		t.Errorf("the answer does not say act_as_user was dropped: %s", text)
+	}
+	if w := acmeWebhook(t, tool, "w"); w.ActAsUser || w.ActAsUsers != nil || !w.RequireKnownUser {
+		t.Errorf("a tenant operator's fork: %+v", w)
+	}
+	fork(admin, `{"act_as_user":true,"act_as_users":["alice"]}`)
+	fork(admin, `{"act_as_user":false}`)
+	if w := acmeWebhook(t, tool, "w"); w.ActAsUser || w.ActAsUsers != nil {
+		t.Errorf("an admin turned it off: %+v", w)
 	}
 }

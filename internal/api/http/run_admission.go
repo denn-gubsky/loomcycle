@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
@@ -400,7 +401,19 @@ func (a *runAdmission) stampOwner() error {
 	// started draft its row's), so this covers all three.
 	// (A continuation's agent was checked with its session, above.)
 	var err error
-	a.ctx, err = s.triggerOwnerCtx(a.ctx, a.in.ACLOwner, a.effectiveAgentName)
+	var acting *authz.SubjectRef
+	// A restarted run carries the rules, and the isolation, it was accepted
+	// under (queuedRunCtx).
+	if _, live := auth.PrincipalFromContext(a.ctx); a.in.ActsAsUser != nil && !live && !a.restarting {
+		var isolated bool
+		acting, isolated, err = s.actingUser(a.ctx, a.effectiveTenantID, a.effectiveUserID)
+		if err != nil {
+			return err
+		}
+		a.isolated = a.isolated || isolated
+		a.in.Isolated = a.isolated // stored with a queued run's request
+	}
+	a.ctx, err = s.triggerOwnerCtx(a.ctx, a.in.ACLOwner, acting, a.effectiveAgentName)
 	if err != nil {
 		return err
 	}

@@ -41,7 +41,7 @@ var errTeamVarRefused = errors.New("projected variable value refused")
 // What comes from the DEF and nowhere else: which team, which variable NAMES
 // may be set, the tenant the walk runs in and looks its team up in, and the
 // author's captured restriction bits. There is no payload path to any of them.
-func buildTeamWalkInput(w config.Webhook, proj projectResult, body []byte) (runner.TeamWalkInput, error) {
+func buildTeamWalkInput(name string, w config.Webhook, proj projectResult, body []byte) (runner.TeamWalkInput, error) {
 	varsProj, err := projectPayload(w.Vars, body)
 	if err != nil {
 		return runner.TeamWalkInput{}, err
@@ -71,7 +71,8 @@ func buildTeamWalkInput(w config.Webhook, proj projectResult, body []byte) (runn
 		OperatorKeyRestricted: w.OperatorKeyRestricted,
 		Isolated:              w.Isolated,
 		// The user can come from the delivery, as for a spawned run.
-		CredentialsNoUserScope: true,
+		CredentialsNoUserScope: !w.ActAsUser,
+		ActsAsUser:             actsAsUser(name, w),
 		// RFC EZ §1.5: the def author's set binds the walk, as buildRunInput
 		// carries it for a spawned run.
 		ACLOwner: w.ACLOwner,
@@ -103,7 +104,7 @@ func (rec *Receiver) deliverTeam(ctx context.Context, w http.ResponseWriter, spa
 		writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "")
 		return
 	}
-	in, err := buildTeamWalkInput(wd, proj, body)
+	in, err := buildTeamWalkInput(name, wd, proj, body)
 	if err != nil {
 		rec.releaseHeld(ctx, name, held)
 		if errors.Is(err, errTeamVarRefused) {

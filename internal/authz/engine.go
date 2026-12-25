@@ -3,6 +3,7 @@ package authz
 import (
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -217,6 +218,25 @@ func (e *Effective) Within(ceiling *Effective) *Effective {
 		out.ceiling = e.ceiling.Within(ceiling)
 	}
 	return &out
+}
+
+// HeldTo is the other subjects whose sets e is held to (Within), outermost
+// first, each once: what a record of whose rules bind a run must name besides
+// e.Subject. A ceiling that is an earlier set of the same subject is not one.
+func (e *Effective) HeldTo() []SubjectRef {
+	if e == nil || e.ceiling == nil {
+		return nil
+	}
+	own := RefOf(e.Subject)
+	var out []SubjectRef
+	for c := e.ceiling; c != nil; c = c.ceiling {
+		ref := RefOf(c.Subject)
+		if ref == nil || (own != nil && *ref == *own) || slices.Contains(out, *ref) {
+			continue
+		}
+		out = append(out, *ref)
+	}
+	return out
 }
 
 // meet is the answer of two sets asked the same question: a deny from either

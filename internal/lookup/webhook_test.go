@@ -138,6 +138,10 @@ func TestWebhook_EquivalenceYamlVsSubstrate(t *testing.T) {
 	if !ok {
 		t.Fatal("resolver returned !ok")
 	}
+	if resolved.DefID != "wh_v1" {
+		t.Errorf("def id = %q, want the stored version it was read from", resolved.DefID)
+	}
+	resolved.DefID = "" // operator yaml has none
 	if !reflect.DeepEqual(resolved, yamlHook) {
 		t.Errorf("substrate-resolved webhook != yaml webhook:\n got %+v\nwant %+v", resolved, yamlHook)
 	}
@@ -249,6 +253,8 @@ func TestWebhook_DriftDetection(t *testing.T) {
 		"dedup_key":                 true, // signed fields that name one event
 		"dedup_ttl_seconds":         true, // how long that name is held
 		"require_known_user":        true, // the mapped user_id must be an active user of the tenant
+		"act_as_user":               true, // the run acts as the mapped user
+		"act_as_users":              true, // the only users act_as_user accepts
 		"team":                      true, // delivery=team: the team whose walk a delivery starts
 		"vars":                      true, // delivery=team: the walk's variables, as JSONPaths into the body
 		"document_sync":             true, // delivery=sync (RFC IC P4): the bound document or folder a delivery syncs

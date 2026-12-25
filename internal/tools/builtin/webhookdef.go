@@ -89,7 +89,7 @@ const webhookDefInputSchema = `{
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork — when absent, forks the active def of the name, or bootstraps from a yaml template)."},
     "overlay": {
       "type": "object",
-      "description": "Mutable subset of the webhook definition for create/fork. delivery is spawn (default — start a run of agent), channel (publish the body to channel) or team (start a detached walk of the team named in team, as TeamDef op=run mode=detach does, with the raw request body as the walk's input). For team, vars maps a variable the team declares to a JSONPath into the body ($, .key and [N] only), e.g. {\"delivery\":\"team\",\"team\":\"pr-review\",\"vars\":{\"repo\":\"$.repository.full_name\",\"pr\":\"$.pull_request.number\"}}; a path the body lacks leaves that variable at the team's default. delivery=team forbids agent, channel, credentials, metadata, on_complete, sync_response and every payload_mapping target except user_id; team and vars are refused on the other deliveries. The team is looked up in the webhook's tenant when a delivery arrives: a missing or retired team, a variable it does not declare, or a projected value it refuses (too long, or containing {{ or }}) starts no walk and answers 400 invalid_run. An accepted delivery answers 202 with the walk's run_id. tenant_id (where spawned runs execute) may name only your own tenant unless you are an admin; omit it to use yours. user_tier pins the tier a spawned run is routed and billed under; a delivery never chooses it, and it must be one of the server's tiers. body_size_limit_bytes may not exceed the server's request limit. The verification secret is named either by an env var (auth.signing_secret_env for hmac, auth.bearer_token_env for bearer; never one of loomcycle's own secrets) or by auth.secret, a stored credential written \"$cred:<name>\" that must be a tenant-level credential of your tenant, read when a delivery arrives and kept for 5 seconds, so a rotation needs no restart and takes effect within 5 seconds; a literal secret is refused. While rotating, auth.previous_secret names the old credential and a delivery signed with either is accepted; naming a new auth.secret in a fork drops the previous one unless the fork names it too, and naming one form of the secret drops the other. Store such a credential with allowed_urls: [] so it can be compared but never sent. provider (github, gitea or gitlab) supplies defaults for auth.kind, auth.header, auth.delivery_id_header and event_header, applied when a delivery arrives; a field you set overrides it. events lists the only events that start anything, by the name the event header carries (gitlab's Push Hook is listed as push, Merge Request Hook as merge_request): with events set, a delivery whose event header is missing, repeated or malformed answers 400 bad_event, the provider's ping (github) answers 200 and starts nothing, an event not listed answers 202 ignored, and a listed event whose signed body lacks one of its shape's paths answers 400 event_shape_mismatch — the header is not signed, so the body must look like the event. Every listed event needs a shape: a list of rules its signed body must meet, each a JSONPath the body holds, !path for one it must not hold (missing or null), or path == value for a field equal to a JSON string, number or boolean (typed; a string is quoted, e.g. $.object_kind == \"push\"); at least one rule must not be an absence, and ! and == do not combine. A shape lets through any signed body that meets its rules, whatever event it came from: github has shapes for push, pull_request, issues, issue_comment, create, delete, release, pull_request_review, pull_request_review_comment and workflow_run, gitea for push, issue_comment, pull_request_comment, create, delete and release, gitlab (which signs nothing) for push, tag_push, merge_request, note, issue and pipeline; gitea's issues and pull_request have none because other events send the same body; event_shapes, a map from an event to its rules, gives one for any other event or replaces the provider's, and a fork merges it key by key ([] removes one). Without events every delivery is handled as before. filters is a list of conditions on the signed body that every delivery must meet before anything starts, each {path, op, value} or {path, op, value_from}: op is eq, ne, glob (a string pattern in which * matches any run of characters, / included, and ? exactly one; nothing else is special) or in (value is a list); a value is a string, number or boolean, and value_from metadata.<key> reads that key of the definition's own metadata instead. Comparison is typed, so a string never equals a number, and a path that is missing, null or of another type than the value misses for every op, ne included. A delivery that misses a filter answers 202 filtered and starts nothing; filters runs after the event check, and a fork replaces the whole list ([] removes it). dedup_key is a list of 1 to 16 JSONPaths into the signed body whose values together name one event (for a github push: $.repository.id, $.ref, $.after): a delivery with the same values is answered as a duplicate (200, deduped, with the run it started) whatever its delivery id or bytes, on every replica and across restarts, for dedup_ttl_seconds (default 604800, 7 days; at most 90 days). A delivery whose body lacks one of the paths, or holds null there, answers 400 dedup_key_unresolvable. The key records the run it started, and is taken again by the next delivery only when that run ended failed; a run that completed or was cancelled, or whose row is gone, keeps it held. A key whose run has not registered within 15 minutes is taken by the next delivery of the event, which is answered as a duplicate of the run that carries the first delivery's keys if one exists and otherwise starts the run; a setup that registers later is refused before it starts. A fork replaces the whole list ([] removes it and its lifetime). require_known_user: true (delivery spawn or team, with payload_mapping.user_id) refuses a delivery whose user_id is not an active user of the tenant the run executes in: it answers 400 unknown_user and starts nothing; off by default, when the name is a label nobody checks, and a fork turns it off with false. user_bearer sets the spawned run's bearer (what ${run.user_bearer} in an MCP server's headers becomes) and takes only a stored credential written \"$cred:<name>\": it is not opened when the delivery arrives but resolved for each MCP request, for that server's URL, as a tenant-level credential of the run's tenant (never a user's or an agent's), so a credential restricted by allowed_urls works. It must exist at tenant level in your tenant when written, and is refused on delivery channel or team. A fork keeps the parent's user_bearer unless it names one; \"user_bearer\": \"\" removes it. A run of a webhook that lists events gets {provider, event, delivery_id} under its trusted metadata key webhook (delivery_id is the sender's unsigned label: a UUID, a hex digest or a number, else absent); such a definition may not set metadata.webhook itself. on_complete lists hooks fired after a spawned run completes, each {kind: channel.publish|memory.set, channel|scope+key, payload}; a channel.publish hook may set include_result: true to add the run's final output to the message as result (parsed when the whole output is one JSON value, else text; at most 64 KiB, past that cut with result_truncated: true), refused on other kinds. Every payload_mapping path must parse ($, .key and [N] only); a shape, filter or dedup_key path whose key holds whitespace, = or a quote is refused, as is a number compared with past 9007199254740991 in magnitude. Keys are read as written: a key the definition does not have, a key repeated, a key that matches a field only by ignoring case, and a server-set key (operator_key_restricted, isolated, capture_disabled) are refused.",
+      "description": "Mutable subset of the webhook definition for create/fork. delivery is spawn (default — start a run of agent), channel (publish the body to channel) or team (start a detached walk of the team named in team, as TeamDef op=run mode=detach does, with the raw request body as the walk's input). For team, vars maps a variable the team declares to a JSONPath into the body ($, .key and [N] only), e.g. {\"delivery\":\"team\",\"team\":\"pr-review\",\"vars\":{\"repo\":\"$.repository.full_name\",\"pr\":\"$.pull_request.number\"}}; a path the body lacks leaves that variable at the team's default. delivery=team forbids agent, channel, credentials, metadata, on_complete, sync_response and every payload_mapping target except user_id; team and vars are refused on the other deliveries. The team is looked up in the webhook's tenant when a delivery arrives: a missing or retired team, a variable it does not declare, or a projected value it refuses (too long, or containing {{ or }}) starts no walk and answers 400 invalid_run. An accepted delivery answers 202 with the walk's run_id. tenant_id (where spawned runs execute) may name only your own tenant unless you are an admin; omit it to use yours. user_tier pins the tier a spawned run is routed and billed under; a delivery never chooses it, and it must be one of the server's tiers. body_size_limit_bytes may not exceed the server's request limit. The verification secret is named either by an env var (auth.signing_secret_env for hmac, auth.bearer_token_env for bearer; never one of loomcycle's own secrets) or by auth.secret, a stored credential written \"$cred:<name>\" that must be a tenant-level credential of your tenant, read when a delivery arrives and kept for 5 seconds, so a rotation needs no restart and takes effect within 5 seconds; a literal secret is refused. While rotating, auth.previous_secret names the old credential and a delivery signed with either is accepted; naming a new auth.secret in a fork drops the previous one unless the fork names it too, and naming one form of the secret drops the other. Store such a credential with allowed_urls: [] so it can be compared but never sent. provider (github, gitea or gitlab) supplies defaults for auth.kind, auth.header, auth.delivery_id_header and event_header, applied when a delivery arrives; a field you set overrides it. events lists the only events that start anything, by the name the event header carries (gitlab's Push Hook is listed as push, Merge Request Hook as merge_request): with events set, a delivery whose event header is missing, repeated or malformed answers 400 bad_event, the provider's ping (github) answers 200 and starts nothing, an event not listed answers 202 ignored, and a listed event whose signed body lacks one of its shape's paths answers 400 event_shape_mismatch — the header is not signed, so the body must look like the event. Every listed event needs a shape: a list of rules its signed body must meet, each a JSONPath the body holds, !path for one it must not hold (missing or null), or path == value for a field equal to a JSON string, number or boolean (typed; a string is quoted, e.g. $.object_kind == \"push\"); at least one rule must not be an absence, and ! and == do not combine. A shape lets through any signed body that meets its rules, whatever event it came from: github has shapes for push, pull_request, issues, issue_comment, create, delete, release, pull_request_review, pull_request_review_comment and workflow_run, gitea for push, issue_comment, pull_request_comment, create, delete and release, gitlab (which signs nothing) for push, tag_push, merge_request, note, issue and pipeline; gitea's issues and pull_request have none because other events send the same body; event_shapes, a map from an event to its rules, gives one for any other event or replaces the provider's, and a fork merges it key by key ([] removes one). Without events every delivery is handled as before. filters is a list of conditions on the signed body that every delivery must meet before anything starts, each {path, op, value} or {path, op, value_from}: op is eq, ne, glob (a string pattern in which * matches any run of characters, / included, and ? exactly one; nothing else is special) or in (value is a list); a value is a string, number or boolean, and value_from metadata.<key> reads that key of the definition's own metadata instead. Comparison is typed, so a string never equals a number, and a path that is missing, null or of another type than the value misses for every op, ne included. A delivery that misses a filter answers 202 filtered and starts nothing; filters runs after the event check, and a fork replaces the whole list ([] removes it). dedup_key is a list of 1 to 16 JSONPaths into the signed body whose values together name one event (for a github push: $.repository.id, $.ref, $.after): a delivery with the same values is answered as a duplicate (200, deduped, with the run it started) whatever its delivery id or bytes, on every replica and across restarts, for dedup_ttl_seconds (default 604800, 7 days; at most 90 days). A delivery whose body lacks one of the paths, or holds null there, answers 400 dedup_key_unresolvable. The key records the run it started, and is taken again by the next delivery only when that run ended failed; a run that completed or was cancelled, or whose row is gone, keeps it held. A key whose run has not registered within 15 minutes is taken by the next delivery of the event, which is answered as a duplicate of the run that carries the first delivery's keys if one exists and otherwise starts the run; a setup that registers later is refused before it starts. A fork replaces the whole list ([] removes it and its lifetime). require_known_user: true (delivery spawn or team, with payload_mapping.user_id) refuses a delivery whose user_id is not an active user of the tenant the run executes in: it answers 400 unknown_user and starts nothing; off by default, when the name is a label nobody checks, and a fork turns it off with false. act_as_user: true makes the run act as that user: it reads the user's own stored credentials too, and the user's access rules bind it beside the author's. It implies require_known_user, needs auth.kind hmac, and only an admin outside a run may set it; a fork by anyone else drops it and the answer says so. act_as_users limits it to the listed user ids. user_bearer sets the spawned run's bearer (what ${run.user_bearer} in an MCP server's headers becomes) and takes only a stored credential written \"$cred:<name>\": it is not opened when the delivery arrives but resolved for each MCP request, for that server's URL, as a tenant-level credential of the run's tenant (never a user's or an agent's), so a credential restricted by allowed_urls works. It must exist at tenant level in your tenant when written, and is refused on delivery channel or team. A fork keeps the parent's user_bearer unless it names one; \"user_bearer\": \"\" removes it. A run of a webhook that lists events gets {provider, event, delivery_id} under its trusted metadata key webhook (delivery_id is the sender's unsigned label: a UUID, a hex digest or a number, else absent); such a definition may not set metadata.webhook itself. on_complete lists hooks fired after a spawned run completes, each {kind: channel.publish|memory.set, channel|scope+key, payload}; a channel.publish hook may set include_result: true to add the run's final output to the message as result (parsed when the whole output is one JSON value, else text; at most 64 KiB, past that cut with result_truncated: true), refused on other kinds. Every payload_mapping path must parse ($, .key and [N] only); a shape, filter or dedup_key path whose key holds whitespace, = or a quote is refused, as is a number compared with past 9007199254740991 in magnitude. Keys are read as written: a key the definition does not have, a key repeated, a key that matches a field only by ignoring case, and a server-set key (operator_key_restricted, isolated, capture_disabled) are refused.",
       "additionalProperties": true
     },
     "description":   {"type": "string", "description": "Free-text rationale for create/fork."},
@@ -179,6 +179,10 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	}
 
 	def, err := s.buildDefinition(in.Name, "", in.Overlay)
+	if err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
+	actDropped, err := settleActAsUser(ctx, &def, in.Overlay)
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
@@ -283,8 +287,39 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	}
 	resp := webhookRowResponse(created, promote)
 	resupply.annotate(resp)
+	if actDropped {
+		resp["act_as_user_dropped"] = actAsUserDropped
+	}
 	return okJSON(resp)
 }
+
+// settleActAsUser holds act_as_user to its rule: only an admin outside a run
+// may write a version that has it. Anyone else is refused when their overlay
+// asks for it, and a fork that only inherits it loses it — dropped is then
+// true, for the answer to say — while the user is still checked.
+func settleActAsUser(ctx context.Context, def *mergedWebhookDef, overlay json.RawMessage) (dropped bool, err error) {
+	if callerHasOperatorAuthority(ctx) {
+		return false, nil
+	}
+	var asked struct {
+		ActAsUser  bool     `json:"act_as_user"`
+		ActAsUsers []string `json:"act_as_users"`
+	}
+	if len(overlay) > 0 {
+		_ = json.Unmarshal(overlay, &asked) // buildDefinition parsed it already
+	}
+	if asked.ActAsUser || len(asked.ActAsUsers) > 0 {
+		return false, errors.New("act_as_user and act_as_users may be set only by an admin, outside a run: the webhook's runs then use their users' own credentials")
+	}
+	if !def.ActAsUser {
+		return false, nil
+	}
+	def.ActAsUser, def.ActAsUsers, def.RequireKnownUser = false, nil, true
+	return true, nil
+}
+
+// actAsUserDropped is what an answer says of a version settleActAsUser changed.
+const actAsUserDropped = "act_as_user was not carried over from the parent: only an admin outside a run may write a version that has it. This version's runs do not use their users' own credentials; require_known_user stays on."
 
 // inheritCaptureDisabled gives a create the capture_disabled marker of the def
 // it supersedes — the caller's tenant's active version of the name, else its
@@ -426,6 +461,10 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 		slog.WarnContext(ctx, "webhookdef: fork stays disabled — it did not re-supply the credential keys a snapshot stripped",
 			"webhook", in.Name, "missing_keys", strings.Join(resupply.Missing, ", "))
 	}
+	actDropped, err := settleActAsUser(ctx, &def, in.Overlay)
+	if err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
 	if err := validateWebhookDef(def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
@@ -506,6 +545,9 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	}
 	resp := webhookRowResponse(created, promote)
 	resupply.annotate(resp)
+	if actDropped {
+		resp["act_as_user_dropped"] = actAsUserDropped
+	}
 	return okJSON(resp)
 }
 
@@ -672,6 +714,15 @@ func (s *WebhookDef) buildDefinition(name, parentJSON string, overlay json.RawMe
 		// the parent's.
 		if _, sent := inputKeys(overlay)["require_known_user"]; sent {
 			base.RequireKnownUser = ov.RequireKnownUser
+		}
+		if _, sent := inputKeys(overlay)["act_as_user"]; sent {
+			base.ActAsUser = ov.ActAsUser
+			if !ov.ActAsUser {
+				base.ActAsUsers = nil // the parent's list limits nothing now
+			}
+		}
+		if _, sent := inputKeys(overlay)["act_as_users"]; sent {
+			base.ActAsUsers = ov.ActAsUsers
 		}
 	}
 	// Unlike A2AServerCardDef, config.Webhook carries no Name field — the
@@ -948,7 +999,13 @@ func validateWebhookDef(def mergedWebhookDef) error {
 	if err := config.CheckWebhookDedupKey(events); err != nil {
 		return err
 	}
-	if err := config.CheckWebhookKnownUser(config.Webhook{RequireKnownUser: def.RequireKnownUser, Delivery: def.Delivery, PayloadMapping: def.PayloadMapping}); err != nil {
+	user := events
+	user.Delivery, user.PayloadMapping = def.Delivery, def.PayloadMapping
+	user.RequireKnownUser, user.ActAsUser, user.ActAsUsers = def.RequireKnownUser, def.ActAsUser, def.ActAsUsers
+	if err := config.CheckWebhookKnownUser(user); err != nil {
+		return err
+	}
+	if err := config.CheckWebhookActAsUser(user); err != nil {
 		return err
 	}
 
@@ -1159,6 +1216,10 @@ type mergedWebhookDef struct {
 	// RequireKnownUser mirrors config.Webhook's: the mapped user_id must be an
 	// active user of the tenant.
 	RequireKnownUser bool `json:"require_known_user,omitempty"`
+	// ActAsUser / ActAsUsers mirror config.Webhook's. A version that has them
+	// was written by an admin, whom acl_owner names (settleActAsUser).
+	ActAsUser  bool     `json:"act_as_user,omitempty"`
+	ActAsUsers []string `json:"act_as_users,omitempty"`
 	// UserBearer mirrors config.Webhook's: the spawned run's bearer, a
 	// "$cred:<name>" reference resolved for each MCP request.
 	UserBearer string `json:"user_bearer,omitempty"`
@@ -1521,6 +1582,8 @@ func staticToMergedWebhookDef(w config.Webhook) mergedWebhookDef {
 		// leaves both out keeps both.
 		DedupTTLSeconds:  w.DedupTTLSeconds,
 		RequireKnownUser: w.RequireKnownUser,
+		ActAsUser:        w.ActAsUser,
+		ActAsUsers:       w.ActAsUsers,
 		UserBearer:       w.UserBearer,
 		Team:             w.Team,
 		Vars:             w.Vars,

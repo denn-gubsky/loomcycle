@@ -60,3 +60,48 @@ func TestReceiver_RequireKnownUser_StartsOnlyForAnActiveUser(t *testing.T) {
 		})
 	}
 }
+
+// act_as_user checks the user whatever require_known_user says, takes only a
+// listed one, and starts the run as that user: its own credentials within
+// reach, the trigger named for the audit record.
+func TestReceiver_ActAsUser_StartsTheRunAsItsUser(t *testing.T) {
+	const secret = "shhh"
+	for name, tc := range map[string]struct {
+		only []string
+		user string
+		want int
+	}{
+		"an active user":          {nil, "alice", http.StatusAccepted},
+		"no such user":            {nil, "mallory", http.StatusBadRequest},
+		"a listed user":           {[]string{"alice"}, "alice", http.StatusAccepted},
+		"an active user unlisted": {[]string{"bob"}, "alice", http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fr := &fakeRunner{runID: "run-1", agentID: "agent-1"}
+			rec := newTestReceiver(t, map[string]config.Webhook{"w": {
+				Enabled: true, Agent: "worker", TenantID: "acme", ActAsUser: true, ActAsUsers: tc.only,
+				Auth:           config.WebhookAuth{Header: "X-Hub-Signature-256", SigningSecretEnv: "WH_SECRET"},
+				PayloadMapping: map[string]string{"user_id": "$.user"},
+			}}, fr, nil, map[string]string{"WH_SECRET": secret}, []string{"WH_SECRET"}, time.Unix(1_700_000_000, 0))
+			rec.userActive = func(_ context.Context, tenant, subject string) (bool, error) {
+				return tenant == "acme" && subject != "mallory", nil
+			}
+			body := []byte(`{"user":"` + tc.user + `"}`)
+			h := http.Header{}
+			h.Set("X-Hub-Signature-256", githubSig(secret, body))
+			if w := doPost(rec, "w", body, h); w.Code != tc.want {
+				t.Fatalf("status = %d, want %d; body=%s", w.Code, tc.want, w.Body.String())
+			}
+			if tc.want != http.StatusAccepted {
+				if fr.called {
+					t.Error("a refused delivery started a run")
+				}
+				return
+			}
+			in := fr.lastIn
+			if in.UserID != "alice" || in.CredentialsNoUserScope || in.LendEligible || in.ActsAsUser == nil || in.ActsAsUser.Trigger != "webhook:w" {
+				t.Errorf("the run does not act as its user: %+v", in)
+			}
+		})
+	}
+}

@@ -126,6 +126,15 @@ func effectiveGoal(w config.Webhook, proj projectResult) string {
 	return string(proj.RawBody)
 }
 
+// actsAsUser names the webhook on the runs it starts as their users; nil when
+// it does not (act_as_user).
+func actsAsUser(name string, w config.Webhook) *runner.ActsAsUser {
+	if !w.ActAsUser {
+		return nil
+	}
+	return &runner.ActsAsUser{Trigger: "webhook:" + name, DefID: w.DefID}
+}
+
 // buildRunInput converts a resolved webhook Def + projected payload into the
 // RunInput the runner consumes. It MIRRORS the scheduler's buildRunInput
 // credential pattern (env-allowlist gate over user_credentials_from_env)
@@ -137,7 +146,7 @@ func effectiveGoal(w config.Webhook, proj projectResult) string {
 //
 // getenv is injected so tests drive the env branches deterministically.
 // logger may be nil (nothing is logged).
-func buildRunInput(w config.Webhook, proj projectResult, envAllowlist map[string]bool, getenv func(string) string, logger *slog.Logger) runner.RunInput {
+func buildRunInput(name string, w config.Webhook, proj projectResult, envAllowlist map[string]bool, getenv func(string) string, logger *slog.Logger) runner.RunInput {
 	creds := make(map[string]string)
 
 	// 1. Env-resolved credentials, gated by the allowlist (scheduler parity).
@@ -229,11 +238,13 @@ func buildRunInput(w config.Webhook, proj projectResult, envAllowlist map[string
 		// request, for that server's URL.
 		UserBearer: w.UserBearer,
 		// The run's user can come from the delivery, so a $cred: it resolves
-		// is never looked up in that user's own scope.
-		CredentialsNoUserScope: true,
+		// is never looked up in that user's own scope — unless an admin let
+		// this webhook act as its users.
+		CredentialsNoUserScope: !w.ActAsUser,
+		ActsAsUser:             actsAsUser(name, w),
 		// RFC IK: a run with no person behind it, so a parent in its tree may
 		// lend a child its credentials.
-		LendEligible: true,
+		LendEligible: !w.ActAsUser,
 		// Metadata is the static, operator-authored def blob → TRUSTED.
 		// PayloadMetadata is projected from the inbound body → UNTRUSTED.
 		Metadata:        w.Metadata,
