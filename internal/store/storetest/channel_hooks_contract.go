@@ -688,6 +688,7 @@ func channelWebhookTests() []struct {
 		fn   func(*testing.T, store.Store)
 	}{
 		{"ChannelsWebhooksRoundTrip", testChannelsWebhooksRoundTrip},
+		{"ChannelActiveScopeIDsListsStreamsWithNewMessages", testChannelActiveScopeIDsListsStreamsWithNewMessages},
 	}
 }
 
