@@ -22,6 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authgate"
 	"github.com/denn-gubsky/loomcycle/internal/authgate/awsiam"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/webui"
@@ -394,8 +395,9 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A pasted token is a bearer guess: the same throttle as the API's.
-	src := s.clientSource(r)
-	if s.BearerThrottled(src) {
+	bearer, _ := extractBearer(r, s.cfg().ResolvedAuth.Strict())
+	try := authguard.Attempt{Surface: authguard.SurfaceUIToken, Source: s.clientSource(r), Credential: bearer}
+	if s.AuthGuard().Before(r.Context(), &try) == authguard.Refuse {
 		writeBearerThrottled(w)
 		return
 	}
@@ -411,8 +413,8 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "missing_bearer", "Authorization: Bearer <token> required")
 		return
 	case err != nil:
-		s.RecordBearerFailure(r.Context(), src)
-		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: cfgGate.Name, SourceAddr: src})
+		s.AuthGuard().After(r.Context(), &try, false)
+		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: cfgGate.Name, SourceAddr: try.Source})
 		writeJSONError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
 		return
 	}
@@ -421,6 +423,7 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "session_failed", "sign-in failed")
 		return
 	}
+	s.AuthGuard().After(r.Context(), &try, true)
 	p := a.Credential.Principal
 	// A scrape credential is no person's sign-in: a session would only be a
 	// second, cookie-borne copy of a token that reaches GET /metrics alone.

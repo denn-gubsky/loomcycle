@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"strings"
 
+	bridge "github.com/denn-gubsky/loomcycle/internal/a2a"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 )
 
@@ -26,7 +28,7 @@ import (
 //   - auth configured + missing/invalid bearer → ("", false); the
 //     principalInterceptor then rejects with ErrUnauthenticated before any run
 //     spawns. An invalid bearer counts against the client address, in the
-//     count the API's other surfaces share (throttle).
+//     count the API's other surfaces share (guard).
 //
 // This fixes the gap where the authenticator was built ONLY from the legacy
 // LOOMCYCLE_AUTH_TOKEN: an operator-token-only deployment (no legacy secret —
@@ -38,7 +40,7 @@ func FrontierAuthenticator(
 	authConfigured func(context.Context) bool,
 	resolve func(context.Context, string) (auth.Principal, bool),
 	operatorKeyGateOn bool,
-	throttle auth.BearerThrottle,
+	guard *authguard.Guard,
 ) Authenticator {
 	return func(ctx context.Context, h http.Header) (Peer, bool) {
 		// Per-request open-mode check: no auth configured ⇒ anonymous, matching
@@ -55,41 +57,24 @@ func FrontierAuthenticator(
 		if resolve == nil {
 			return Peer{}, false
 		}
-		// The API's limit on wrong bearers, which authMiddleware applies
-		// elsewhere. A blocked address gets a wrong bearer's answer: A2A has
-		// no "too many requests". Over gRPC the shared server's interceptor
-		// has already refused and counted, before this runs.
-		src := ""
+		// A paused address gets a wrong bearer's answer: A2A has no "too many
+		// requests". Over gRPC the shared server's interceptor has already
+		// refused and counted, before this runs.
+		try := authguard.Attempt{Surface: authguard.SurfaceA2A, Credential: got[len(pfx):]}
 		if ip := authz.SourceIPFrom(ctx); ip != nil {
-			src = ip.String()
+			try.Source = ip.String()
 		}
-		if throttle.IsBlocked(src) {
+		if guard.Before(ctx, &try) == authguard.Refuse {
 			return Peer{}, false
 		}
-		p, ok := resolve(ctx, got[len(pfx):])
-		if !ok {
-			throttle.RecordFailure(ctx, src)
-			return Peer{}, false
-		}
-		// A credential limited to certain agents is refused here outright.
-		// This plane starts whichever agent a card exposes and carries no
-		// principal to the run for an allowlist to be checked against, so the
-		// only safe answer for a restricted token is no.
-		if p.Restrictions.RunPlaneOnly() {
-			return Peer{}, false
-		}
-		// The same holds for a retention mode: it is read off the run's
-		// principal, which this plane does not put on the run, so a
-		// no-trace token's task would be stored. A rate is held here (the
-		// executor takes each fresh run from it, see Peer.Principal), and an
-		// override lock holds by construction: a message carries no per-run
-		// overrides.
-		if p.Restrictions.Retention != "" {
-			return Peer{}, false
-		}
-		// Every peer call is part of starting or following a run this plane
-		// starts, so it needs the scope that starts runs.
-		if !auth.HasScope(p.Scopes, auth.ScopeRunsCreate) {
+		p, ok := resolve(ctx, try.Credential)
+		admitted := ok && peerAdmitted(ctx, p)
+		// The guard hears the final answer: a real secret this plane refuses
+		// gets a wrong one's answer, and must not get it sooner or go
+		// uncounted, or a guesser learns that it is real. A real minted token
+		// was no guess, so it does not count against its address.
+		guard.After(ctx, &try, admitted || ok && auth.LooksMinted(try.Credential))
+		if !admitted {
 			return Peer{}, false
 		}
 		// RFC AX: derive the operator-key restriction from the peer's OWN
@@ -109,7 +94,7 @@ func FrontierAuthenticator(
 			Restricted:  restricted,
 			Isolated:    isolated,
 			Tenant:      p.TenantID,
-			TenantBound: !p.Legacy && !auth.HasScope(p.Scopes, auth.ScopeAdmin),
+			TenantBound: tenantBound(p),
 			Principal:   &p,
 		}
 		if p.Legacy || p.Subject == "" {
@@ -117,4 +102,42 @@ func FrontierAuthenticator(
 		}
 		return peer, true
 	}
+}
+
+// tenantBound reports whether p reaches only its own tenant.
+func tenantBound(p auth.Principal) bool {
+	return !p.Legacy && !auth.HasScope(p.Scopes, auth.ScopeAdmin)
+}
+
+// peerAdmitted reports whether a resolved credential may use this plane.
+func peerAdmitted(ctx context.Context, p auth.Principal) bool {
+	// A credential limited to certain agents is refused here outright.
+	// This plane starts whichever agent a card exposes and carries no
+	// principal to the run for an allowlist to be checked against, so the
+	// only safe answer for a restricted token is no.
+	if p.Restrictions.RunPlaneOnly() {
+		return false
+	}
+	// The same holds for a retention mode: it is read off the run's
+	// principal, which this plane does not put on the run, so a
+	// no-trace token's task would be stored. A rate is held here (the
+	// executor takes each fresh run from it, see Peer.Principal), and an
+	// override lock holds by construction: a message carries no per-run
+	// overrides.
+	if p.Restrictions.Retention != "" {
+		return false
+	}
+	// Every peer call is part of starting or following a run this plane
+	// starts, so it needs the scope that starts runs.
+	if !auth.HasScope(p.Scopes, auth.ScopeRunsCreate) {
+		return false
+	}
+	// A credential bound to a tenant reaches only that tenant. In a routing
+	// mode the request's host or path names the tenant the run is made in,
+	// and the caller chose it: another tenant's is refused, as an unknown
+	// credential is (no oracle that the token is valid elsewhere).
+	if routed, authoritative := bridge.RoutedTenantFrom(ctx); authoritative && tenantBound(p) {
+		return routed == p.TenantID
+	}
+	return true
 }

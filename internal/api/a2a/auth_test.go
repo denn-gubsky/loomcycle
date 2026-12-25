@@ -22,7 +22,7 @@ func TestFrontierAuthenticator_OperatorTokenOnlyIsGated(t *testing.T) {
 		}
 		return auth.Principal{}, false
 	}
-	authn := FrontierAuthenticator(authConfigured, resolve, false, auth.BearerThrottle{})
+	authn := FrontierAuthenticator(authConfigured, resolve, false, nil)
 
 	// No credential → rejected (the interceptor turns this into ErrUnauthenticated).
 	if _, ok := authn(context.Background(), http.Header{}); ok {
@@ -60,7 +60,7 @@ func TestFrontierAuthenticator_RestrictionDerivedFromScopes(t *testing.T) {
 	authConfigured := func(context.Context) bool { return true }
 
 	// Gate ON: granular peer is restricted; keyed peer is not.
-	on := FrontierAuthenticator(authConfigured, resolve, true, auth.BearerThrottle{})
+	on := FrontierAuthenticator(authConfigured, resolve, true, nil)
 	if peer, ok := on(context.Background(), hdr("granular")); !ok || !peer.Restricted {
 		t.Errorf("gate on, granular peer: (restricted=%v, ok=%v), want (true, true)", peer.Restricted, ok)
 	}
@@ -69,7 +69,7 @@ func TestFrontierAuthenticator_RestrictionDerivedFromScopes(t *testing.T) {
 	}
 
 	// Gate OFF: nobody is restricted (byte-identical to pre-RFC-AX).
-	off := FrontierAuthenticator(authConfigured, resolve, false, auth.BearerThrottle{})
+	off := FrontierAuthenticator(authConfigured, resolve, false, nil)
 	if peer, ok := off(context.Background(), hdr("granular")); !ok || peer.Restricted {
 		t.Errorf("gate off, granular peer: (restricted=%v, ok=%v), want (false, true)", peer.Restricted, ok)
 	}
@@ -79,7 +79,7 @@ func TestFrontierAuthenticator_RestrictionDerivedFromScopes(t *testing.T) {
 // open dev mode), the authenticator passes requests through as anonymous,
 // mirroring the HTTP authMiddleware.
 func TestFrontierAuthenticator_OpenModeAnonymous(t *testing.T) {
-	authn := FrontierAuthenticator(func(context.Context) bool { return false }, nil, true, auth.BearerThrottle{})
+	authn := FrontierAuthenticator(func(context.Context) bool { return false }, nil, true, nil)
 	peer, ok := authn(context.Background(), http.Header{})
 	if !ok || peer.Name != "anonymous" || peer.Restricted {
 		t.Errorf("open mode: name=%q restricted=%v ok=%v, want (\"anonymous\", false, true)", peer.Name, peer.Restricted, ok)
@@ -98,7 +98,7 @@ func TestFrontierAuthenticator_LegacyPeerKeepsName(t *testing.T) {
 		return auth.Principal{}, false
 	}
 	// Gate ON to also prove a legacy peer is never restricted (fail-open).
-	authn := FrontierAuthenticator(func(context.Context) bool { return true }, resolve, true, auth.BearerThrottle{})
+	authn := FrontierAuthenticator(func(context.Context) bool { return true }, resolve, true, nil)
 	peer, ok := authn(context.Background(), http.Header{"Authorization": []string{"Bearer legacy-secret"}})
 	if !ok || peer.Name != "a2a-peer" || peer.Restricted {
 		t.Errorf("legacy peer: name=%q restricted=%v ok=%v, want (\"a2a-peer\", false, true)", peer.Name, peer.Restricted, ok)
@@ -119,7 +119,7 @@ func TestFrontierAuthenticator_RefusesATokenWithAnAgentAllowlist(t *testing.T) {
 		}
 		return auth.Principal{}, false
 	}
-	authn := FrontierAuthenticator(func(context.Context) bool { return true }, resolve, false, auth.BearerThrottle{})
+	authn := FrontierAuthenticator(func(context.Context) bool { return true }, resolve, false, nil)
 	if _, ok := authn(context.Background(), http.Header{"Authorization": []string{"Bearer restricted"}}); ok {
 		t.Error("a restricted token was accepted as an A2A peer")
 	}
@@ -150,7 +150,7 @@ func TestFrontierAuthenticator_RefusesWhatThisPlaneCannotHold(t *testing.T) {
 		p, ok := principals[bearer]
 		return p, ok
 	}
-	authn := FrontierAuthenticator(func(context.Context) bool { return true }, resolve, false, auth.BearerThrottle{})
+	authn := FrontierAuthenticator(func(context.Context) bool { return true }, resolve, false, nil)
 	for bearer, want := range map[string]bool{
 		"quiet": false, "readonly": false,
 		"rated": true, "locked": true, "isolated": true, "operator": true, "unlimited": true,

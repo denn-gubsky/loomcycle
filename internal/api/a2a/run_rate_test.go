@@ -112,7 +112,7 @@ func realA2AServer(t *testing.T, defaultRate auth.RateLimit, tokens map[string]s
 	cfg.Env.A2APublicBaseURL = ts.URL
 	a2aSrv, err := New(context.Background(), Deps{
 		Cfg: cfg, Store: st, Conn: srv, Run: srv,
-		Auth:     FrontierAuthenticator(srv.AuthConfigured, srv.ResolvePrincipal, false, srv.BearerThrottle()),
+		Auth:     FrontierAuthenticator(srv.AuthConfigured, srv.ResolvePrincipal, false, srv.AuthGuard()),
 		ClientIP: srv.RequestClientIP,
 	})
 	if err != nil || a2aSrv == nil {

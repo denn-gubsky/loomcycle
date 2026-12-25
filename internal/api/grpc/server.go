@@ -38,6 +38,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/api/memberpath"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
@@ -129,10 +130,8 @@ type Server struct {
 	aclModeFor func(tenant string) authz.Mode
 	// authConfigured reports whether auth is active (open-mode decision).
 	authConfigured func(context.Context) bool
-	// bearerThrottled / recordBearerFailure: the failed-bearer throttle
-	// (Config.BearerThrottled).
-	bearerThrottled     func(src string) bool
-	recordBearerFailure func(ctx context.Context, src string)
+	// guard is Config.Guard.
+	guard *authguard.Guard
 
 	// Build identifiers (set at link time in main.go). Surfaced via
 	// Health(). Empty fallbacks are fine — adapters don't depend on
@@ -199,15 +198,11 @@ type Config struct {
 	// PrincipalResolver so gRPC shares HTTP's open-mode decision: when it
 	// returns false the interceptors pass through (dev). Nil → fall back to AuthToken != "".
 	AuthConfigured func(context.Context) bool
-	// BearerThrottled and RecordBearerFailure are the failed-bearer throttle
-	// (ruling R10 of the 2026-12-06 re-grade, A-7), the HTTP server's own, so a
-	// source's wrong bearers count across both transports. BearerThrottled is
-	// asked before a bearer is resolved; RecordBearerFailure counts a wrong
-	// one. Both take the caller's address. Nil turns the throttle off.
-	BearerThrottled     func(src string) bool
-	RecordBearerFailure func(ctx context.Context, src string)
-	BuildCommit         string
-	BuildTime           string
+	// Guard is the HTTP server's limit on wrong bearers, so an address's
+	// failures count across both transports. nil limits nothing.
+	Guard       *authguard.Guard
+	BuildCommit string
+	BuildTime   string
 	// RunLive reports whether a run is in flight on this replica — HTTP's
 	// RunLive, which also sees team walks (they are not in the cancel
 	// registry). Used by GetRun. Nil → the cancel registry alone.
@@ -231,28 +226,27 @@ type Config struct {
 // (in cmd/loomcycle/main.go) and starts the listener.
 func New(cfg Config) *Server {
 	return &Server{
-		store:               cfg.Store,
-		cancelReg:           cfg.CancelReg,
-		connector:           cfg.Connector,
-		runner:              cfg.Runner,
-		limits:              cfg.Limits,
-		usageDetailSince:    cfg.UsageDetailSince,
-		gitAuthorOf:         cfg.GitAuthorOf,
-		liveRun:             cfg.RunLive,
-		heldReview:          cfg.HeldReview,
-		teamProgress:        cfg.TeamProgress,
-		queuePosition:       cfg.QueuePosition,
-		authToken:           cfg.AuthToken,
-		principalResolver:   cfg.PrincipalResolver,
-		clientIP:            cfg.ClientIP,
-		aclMode:             cfg.ACLMode,
-		aclModeFor:          cfg.ACLModeFor,
-		authConfigured:      cfg.AuthConfigured,
-		bearerThrottled:     cfg.BearerThrottled,
-		recordBearerFailure: cfg.RecordBearerFailure,
-		buildCommit:         cfg.BuildCommit,
-		buildTime:           cfg.BuildTime,
-		startedAt:           time.Now(),
+		store:             cfg.Store,
+		cancelReg:         cfg.CancelReg,
+		connector:         cfg.Connector,
+		runner:            cfg.Runner,
+		limits:            cfg.Limits,
+		usageDetailSince:  cfg.UsageDetailSince,
+		gitAuthorOf:       cfg.GitAuthorOf,
+		liveRun:           cfg.RunLive,
+		heldReview:        cfg.HeldReview,
+		teamProgress:      cfg.TeamProgress,
+		queuePosition:     cfg.QueuePosition,
+		authToken:         cfg.AuthToken,
+		principalResolver: cfg.PrincipalResolver,
+		clientIP:          cfg.ClientIP,
+		aclMode:           cfg.ACLMode,
+		aclModeFor:        cfg.ACLModeFor,
+		authConfigured:    cfg.AuthConfigured,
+		guard:             cfg.Guard,
+		buildCommit:       cfg.BuildCommit,
+		buildTime:         cfg.BuildTime,
+		startedAt:         time.Now(),
 	}
 }
 
@@ -1100,19 +1094,19 @@ func (s *Server) authenticate(ctx context.Context) (context.Context, error) {
 	if !ok {
 		return nil, status.Error(codes.Unauthenticated, "missing authorization header")
 	}
-	// A source that sent too many wrong bearers is refused before its bearer
-	// is resolved, a right one included (the HTTP server's throttle).
-	var src string
+	// An address paused for its wrong bearers is refused before its bearer is
+	// resolved.
+	try := authguard.Attempt{Surface: authguard.SurfaceGRPC, Credential: bearer}
 	if ip := s.callerIP(ctx); ip != nil {
-		src = ip.String()
+		try.Source = ip.String()
 	}
-	if s.bearerThrottled != nil && s.bearerThrottled(src) {
+	if s.guard.Before(ctx, &try) == authguard.Refuse {
 		return nil, status.Error(codes.ResourceExhausted, "too many failed sign-ins from this address; try again later")
 	}
 	if s.principalResolver != nil {
 		p, ok := s.principalResolver(ctx, bearer)
+		s.guard.After(ctx, &try, ok)
 		if !ok {
-			s.countBearerFailure(ctx, src)
 			return nil, status.Error(codes.Unauthenticated, "invalid bearer token")
 		}
 		ctx = authz.WithTransport(authz.WithMode(ctx, s.modeFor(p.TenantID)), "grpc")
@@ -1122,19 +1116,12 @@ func (s *Server) authenticate(ctx context.Context) (context.Context, error) {
 		return auth.WithPrincipal(withInboundTrace(ctx), p), nil
 	}
 	// Legacy-only fallback (no resolver wired — e.g. test harnesses).
-	if !auth.CompareBearer(bearer, s.authToken) {
-		s.countBearerFailure(ctx, src)
+	ok = auth.CompareBearer(bearer, s.authToken)
+	s.guard.After(ctx, &try, ok)
+	if !ok {
 		return nil, status.Error(codes.Unauthenticated, "invalid bearer token")
 	}
 	return withInboundTrace(authz.WithMode(ctx, authz.ModeCompat)), nil
-}
-
-// countBearerFailure counts one wrong bearer from src, when the throttle is
-// wired.
-func (s *Server) countBearerFailure(ctx context.Context, src string) {
-	if s.recordBearerFailure != nil {
-		s.recordBearerFailure(ctx, src)
-	}
 }
 
 // withInboundTrace reads the caller's traceparent/tracestate metadata into

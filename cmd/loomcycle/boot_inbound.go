@@ -41,7 +41,7 @@ func (b *boot) mountA2AServer() {
 		// unauthenticated (deps.Auth nil → anonymous-but-authenticated).
 		// RFC AX: pass the deployment gate so the frontier derives each peer's
 		// operator-key restriction from its own scopes (anti-bypass for A2A).
-		a2aAuth := a2aapi.FrontierAuthenticator(srv.AuthConfigured, srv.ResolvePrincipal, cfg.Env.OperatorKeyRestriction, srv.BearerThrottle())
+		a2aAuth := a2aapi.FrontierAuthenticator(srv.AuthConfigured, srv.ResolvePrincipal, cfg.Env.OperatorKeyRestriction, srv.AuthGuard())
 		a2aServer, err = a2aapi.New(context.Background(), a2aapi.Deps{
 			Cfg:   cfg,
 			Store: storeIface,

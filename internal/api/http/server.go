@@ -27,6 +27,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/breakpoints"
@@ -106,9 +107,9 @@ type Server struct {
 	// it against the live stored tokens (SetAppHostEngineAtBoot); a reload
 	// does not change it.
 	appHostEngine atomic.Bool
-	// bearerBlocks caches the sources the failed-bearer throttle blocked
-	// (bearer_throttle.go).
-	bearerBlocks bearerBlocks
+	// guard is AuthGuard's, built on first use.
+	guard     *authguard.Guard
+	guardOnce sync.Once
 	// surfaceRunner starts a run a parked surface's event asks for (RFC IH
 	// P4b); nil is RunOnce. Tests stand in for it.
 	surfaceRunner func(context.Context, runner.RunInput, runner.RunCallbacks) error
