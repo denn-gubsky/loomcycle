@@ -378,8 +378,11 @@ func runCallerACL(ctx context.Context) *authz.Effective {
 // request carries no set either (enrichPrincipal); every boot wires one. A set
 // that cannot be compiled refuses the run with ErrACLUnavailable — logged and
 // audited by recordedCallerACL — never runs it without the set.
-func (s *Server) triggerOwnerCtx(ctx context.Context, owner *authz.SubjectRef, agent string) (context.Context, error) {
-	if owner == nil || s.aclResolver == nil {
+//
+// acting is the user the trigger's run acts as (actingUser), nil for every
+// other run: its set binds beside the owner's (triggerOrigin).
+func (s *Server) triggerOwnerCtx(ctx context.Context, owner, acting *authz.SubjectRef, agent string) (context.Context, error) {
+	if (owner == nil && acting == nil) || s.aclResolver == nil {
 		return ctx, nil
 	}
 	if _, ok := auth.PrincipalFromContext(ctx); ok {
@@ -388,11 +391,11 @@ func (s *Server) triggerOwnerCtx(ctx context.Context, owner *authz.SubjectRef, a
 	if _, ok := recordedCallerFrom(ctx); ok {
 		return ctx, nil
 	}
-	o := aclOriginRecord{TenantID: owner.TenantID, Subject: owner.Subject, TokenDefID: owner.TokenDefID, Class: owner.Class, Transport: authz.TransportFrom(ctx), SourceIP: sourceIPString(ctx)}
+	o := triggerOrigin(ctx, owner, acting)
 	ctx, eff, err := s.recordedCallerACL(ctx, &o, agent)
 	if err != nil {
-		return ctx, fmt.Errorf("%w: the access-control rules of the owner of the trigger that fired %q (tenant %q, subject %q) could not be read (%v); the run is refused rather than run without them",
-			runner.ErrACLUnavailable, agent, owner.TenantID, owner.Subject, err)
+		return ctx, fmt.Errorf("%w: the access-control rules of the owner of the trigger that fired %q, or of the user it acts as (tenant %q, subject %q) could not be read (%v); the run is refused rather than run without them",
+			runner.ErrACLUnavailable, agent, o.TenantID, o.Subject, err)
 	}
 	return withRecordedCaller(ctx, o, eff), nil
 }
@@ -411,16 +414,16 @@ func (s *Server) triggerOwnerCtx(ctx context.Context, owner *authz.SubjectRef, a
 // No owner, or no resolver wired: ctx as it is, as triggerOwnerCtx. A set
 // that cannot be compiled refuses the start with ErrACLUnavailable; a deny,
 // with an *errACLDenied (which Is ErrAgentNotAllowed). Both are audited.
-func (s *Server) triggerWalkOwnerCtx(ctx context.Context, owner *authz.SubjectRef, team string) (context.Context, error) {
-	if owner == nil || s.aclResolver == nil {
+func (s *Server) triggerWalkOwnerCtx(ctx context.Context, owner, acting *authz.SubjectRef, team string) (context.Context, error) {
+	if (owner == nil && acting == nil) || s.aclResolver == nil {
 		return ctx, nil
 	}
 	surface := authz.Surface{Action: "run", Type: "team", Name: team}
-	o := aclOriginRecord{TenantID: owner.TenantID, Subject: owner.Subject, TokenDefID: owner.TokenDefID, Class: owner.Class, Transport: authz.TransportFrom(ctx), SourceIP: sourceIPString(ctx)}
+	o := triggerOrigin(ctx, owner, acting)
 	ctx, eff, err := s.recordedCallerACLFor(ctx, &o, surface)
 	if err != nil {
-		return ctx, fmt.Errorf("%w: the access-control rules of the owner of the trigger that started team %q (tenant %q, subject %q) could not be read (%v); the walk is refused rather than run without them",
-			runner.ErrACLUnavailable, team, owner.TenantID, owner.Subject, err)
+		return ctx, fmt.Errorf("%w: the access-control rules of the owner of the trigger that started team %q, or of the user it acts as (tenant %q, subject %q) could not be read (%v); the walk is refused rather than run without them",
+			runner.ErrACLUnavailable, team, o.TenantID, o.Subject, err)
 	}
 	p := o.principal()
 	p.Effective = eff
@@ -428,6 +431,85 @@ func (s *Server) triggerWalkOwnerCtx(ctx context.Context, owner *authz.SubjectRe
 		return ctx, err
 	}
 	return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.ACL = eff }), nil
+}
+
+// triggerOrigin records whose rules bind a run a trigger fires: the owner's,
+// or, when the run acts as a user, that user's held to the owner's — so acting
+// as a user never widens what the owner could start, and a definition the run
+// writes is bound as one its user wrote.
+func triggerOrigin(ctx context.Context, owner, acting *authz.SubjectRef) aclOriginRecord {
+	who, held := owner, []authz.SubjectRef(nil)
+	if acting != nil {
+		who = acting
+		if owner != nil && *owner != *acting {
+			held = []authz.SubjectRef{*owner}
+		}
+	}
+	return aclOriginRecord{TenantID: who.TenantID, Subject: who.Subject, TokenDefID: who.TokenDefID, Class: who.Class,
+		Transport: authz.TransportFrom(ctx), SourceIP: sourceIPString(ctx), HeldTo: held}
+}
+
+// resolveHeld compiles subject's CURRENT set, held to that of each of heldTo.
+func (s *Server) resolveHeld(ctx context.Context, subject authz.Subject, heldTo []authz.SubjectRef) (*authz.Effective, error) {
+	eff, err := s.aclResolver.ResolveSubject(ctx, subject)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range heldTo {
+		ceiling, err := s.aclResolver.ResolveSubject(ctx, h.AsSubject())
+		if err != nil {
+			return nil, err
+		}
+		eff = eff.Within(ceiling)
+	}
+	return eff, nil
+}
+
+// strictestACLMode is the rollout mode of a run of tenant that heldTo's rules
+// bind too: the strictest of their tenants' modes.
+func (s *Server) strictestACLMode(tenant string, heldTo []authz.SubjectRef) authz.Mode {
+	mode := s.ACLModeFor(tenant)
+	for _, h := range heldTo {
+		if m := s.ACLModeFor(h.TenantID); m.Strictness() > mode.Strictness() {
+			mode = m
+		}
+	}
+	return mode
+}
+
+// actingUser reads the user a trigger's run acts as (runner.RunInput.
+// ActsAsUser): its reference, compiled as the user its row makes it, and
+// whether it is isolated. The receiver asked before it started the run; this
+// is the read the run is bound by. A user who is not active refuses the run
+// with ErrAgentNotAllowed; one who cannot be read, with ErrACLUnavailable.
+func (s *Server) actingUser(ctx context.Context, tenant, subject string) (*authz.SubjectRef, bool, error) {
+	if s.store == nil || subject == "" {
+		return nil, false, fmt.Errorf("%w: the trigger acts as its user, and names none this server can look up", runner.ErrAgentNotAllowed)
+	}
+	u, err := s.store.UserGet(ctx, tenant, subject)
+	if err != nil && !isNotFound(err) {
+		return nil, false, fmt.Errorf("%w: the user the trigger acts as could not be read (%v)", runner.ErrACLUnavailable, err)
+	}
+	if err != nil || u.Status != "active" {
+		return nil, false, fmt.Errorf("%w: the user the trigger acts as is not an active user of the tenant", runner.ErrAgentNotAllowed)
+	}
+	return aclres.RefOf(aclres.RowPrincipal(tenant, subject, u.AccessMode)), u.AccessMode == "isolated", nil
+}
+
+// auditActsAsUser records that a trigger started runID as its user.
+func (s *Server) auditActsAsUser(by *runner.ActsAsUser, owner *authz.SubjectRef, tenant, subject, runID string) {
+	slog.Info("run: a trigger started a run as its user", "trigger", by.Trigger, "def_id", by.DefID, "tenant", tenant, "subject", subject, "run_id", runID)
+	if s.tokenAudit == nil {
+		return
+	}
+	ev := audit.Event{Action: "trigger_acts_as_user", TargetName: by.Trigger, TargetDefID: by.DefID,
+		TargetTenant: tenant, TargetSubject: subject, AclRunID: runID}
+	if owner != nil {
+		ev.ActorTenant, ev.ActorSubject = owner.TenantID, owner.Subject
+	}
+	if err := s.tokenAudit.Record(ev); err != nil {
+		slog.Error("authz: audit write failed", "err", err)
+	}
 }
 
 // aclAdmitSpawn is the `spawn agent:<name>` question a parent asks before it

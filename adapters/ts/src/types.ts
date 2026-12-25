@@ -9746,6 +9746,15 @@ export interface WebhookDefOverlay {
    *  tenant the run executes in (400 `unknown_user`). Off by default. Needs
    *  `payload_mapping.user_id`; `spawn` and `team` only. */
   require_known_user?: boolean;
+  /** The run acts as its mapped user: it reads that user's own stored
+   *  credentials too, and the user's access rules bind it beside the
+   *  author's. Implies `require_known_user`; needs `auth.kind: hmac` with
+   *  `signing_secret_env`, never a stored secret. Only an admin outside a run
+   *  may set it, and a fork by anyone else drops it. */
+  act_as_user?: boolean;
+  /** The only users `act_as_user` accepts; empty or left out, every active
+   *  user of the tenant. */
+  act_as_users?: string[];
   /** Non-secret metadata the agent receives as trusted. */
   metadata?: Record<string, unknown>;
   /** The tenant spawned runs execute in — taken from the def, never from the

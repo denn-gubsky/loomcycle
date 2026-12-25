@@ -286,6 +286,9 @@ func (a *runAdmission) createRows() error {
 			return a.runRowErr(sessErr)
 		}
 	}
+	if a.in.ActsAsUser != nil {
+		s.auditActsAsUser(a.in.ActsAsUser, a.in.ACLOwner, a.effectiveTenantID, a.effectiveUserID, a.runID)
+	}
 	return nil
 }
 

@@ -180,6 +180,15 @@ var (
 	ErrDraftChanged = errors.New("the draft was edited while this start waited")
 )
 
+// ActsAsUser names the trigger that starts a run as its user, for the audit
+// record of the run.
+type ActsAsUser struct {
+	// Trigger is "webhook:<name>".
+	Trigger string
+	// DefID is the definition's version; "" for operator yaml.
+	DefID string
+}
+
 // RunInput is the unified input shape both wire surfaces translate
 // into. Field semantics match POST /v1/runs (when SessionID is
 // empty) and POST /v1/sessions/{id}/messages (when SessionID is
@@ -484,6 +493,13 @@ type RunInput struct {
 	// parent in its tree may lend a child its credentials (RFC IK). Set only
 	// where the trigger sets CredentialsNoUserScope for that reason.
 	LendEligible bool
+
+	// ActsAsUser, set by a trigger an admin let act as its deliveries' users (a
+	// webhook's act_as_user), makes UserID more than a label: RunOnce looks the
+	// user up, refuses the run unless it is active, holds the run to that
+	// user's current access-control set as well as ACLOwner's, and confines it
+	// as an isolated user's. Ignored when a principal is on ctx.
+	ActsAsUser *ActsAsUser
 
 	// Isolated is the RFC BX P2b confinement bit for the NON-principal trigger
 	// paths (scheduler / webhook / A2A). Those paths capture the creating

@@ -21,14 +21,14 @@ func TestWebhookBuildRunInput_TenantFromDefNotPayload(t *testing.T) {
 		"tenant_id":           "attacker", // not a real mapping target, but pin it can't leak
 		"run_metadata.tenant": "attacker", // projected metadata is UNTRUSTED — must not become the tenant
 	}}
-	in := buildRunInput(w, proj, map[string]bool{}, func(string) string { return "" }, nil)
+	in := buildRunInput("w", w, proj, map[string]bool{}, func(string) string { return "" }, nil)
 	if in.TenantID != "acme" {
 		t.Errorf("def tenant must win and payload cannot set it: got %q, want %q", in.TenantID, "acme")
 	}
 
 	// Empty def tenant: payload tenant-ish fields still cannot inject a tenant.
 	noTenant := config.Webhook{Agent: "reviewer"}
-	got := buildRunInput(noTenant, proj, map[string]bool{}, func(string) string { return "" }, nil).TenantID
+	got := buildRunInput("w", noTenant, proj, map[string]bool{}, func(string) string { return "" }, nil).TenantID
 	if got != "" {
 		t.Errorf("empty def tenant must stay \"\" (shared/default); payload must not inject %q", got)
 	}

@@ -102,13 +102,13 @@ func TestBuildRunInput_CredEnv_NoNamespaceAutoAllow(t *testing.T) {
 	proj := projectResult{Fields: map[string]string{}}
 
 	// Not allowlisted → dropped despite the LOOMCYCLE_ prefix.
-	in := buildRunInput(w, proj, map[string]bool{}, env, nil)
+	in := buildRunInput("w", w, proj, map[string]bool{}, env, nil)
 	if _, ok := in.UserCredentials["tok"]; ok {
 		t.Fatalf("LOOMCYCLE_-prefixed credential must NOT be auto-allowed for injection; got %v", in.UserCredentials)
 	}
 
 	// Explicitly allowlisted (as BuildEnvAllowlist would for a STATIC decl) → used.
-	in = buildRunInput(w, proj, map[string]bool{"LOOMCYCLE_RUNTIME_CRED": true}, env, nil)
+	in = buildRunInput("w", w, proj, map[string]bool{"LOOMCYCLE_RUNTIME_CRED": true}, env, nil)
 	if in.UserCredentials["tok"] != "value" {
 		t.Fatalf("allowlisted credential should be injected; got %v", in.UserCredentials)
 	}

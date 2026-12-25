@@ -47,6 +47,8 @@ function WebhookDefinition({ row }: { row: DefRow }) {
           ["user_bearer", str(d.user_bearer)],
           ["user_tier", str(d.user_tier)],
           ["require_known_user", d.require_known_user === true ? "true" : ""],
+          ["act_as_user", d.act_as_user === true ? "true" : ""],
+          ["act_as_users", Array.isArray(d.act_as_users) ? d.act_as_users.join(", ") : ""],
           ["dedup_ttl_seconds", numStr(d.dedup_ttl_seconds)],
           ["rate_limit.rpm", numStr(rl.requests_per_minute)],
           ["rate_limit.burst", numStr(rl.burst)],

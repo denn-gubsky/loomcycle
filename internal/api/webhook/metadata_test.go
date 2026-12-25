@@ -21,7 +21,7 @@ func TestBuildRunInput_MetadataTrustedAndPayloadUntrusted(t *testing.T) {
 		"run_metadata.repo": "acme/app",
 		"run_metadata.pr":   "42",
 	}}
-	in := buildRunInput(w, proj, map[string]bool{}, func(string) string { return "" }, nil)
+	in := buildRunInput("w", w, proj, map[string]bool{}, func(string) string { return "" }, nil)
 
 	if in.Metadata["policy"] != "strict" {
 		t.Errorf("static def metadata not carried as trusted Metadata: %v", in.Metadata)
@@ -48,7 +48,7 @@ func TestBuildRunInput_EmptyProjectedValuesSkipped(t *testing.T) {
 	}}
 	env := map[string]bool{"SLACK_ENV": true}
 	getenv := func(k string) string { return map[string]string{"SLACK_ENV": "env-slack"}[k] }
-	in := buildRunInput(w, proj, env, getenv, nil)
+	in := buildRunInput("w", w, proj, env, getenv, nil)
 
 	if _, ok := in.PayloadMetadata["pr"]; ok {
 		t.Errorf("empty run_metadata.pr must be skipped, not injected as \"\": %v", in.PayloadMetadata)
@@ -75,7 +75,7 @@ func TestBuildRunInput_UserCredentialsPrecedence(t *testing.T) {
 	getenv := func(k string) string {
 		return map[string]string{"SLACK_ENV": "env-slack", "JOBS_ENV": "env-jobs"}[k]
 	}
-	in := buildRunInput(w, proj, env, getenv, nil)
+	in := buildRunInput("w", w, proj, env, getenv, nil)
 
 	if in.UserCredentials["slack"] != "payload-slack" {
 		t.Errorf("slack: payload must win over fork-time + env; got %q", in.UserCredentials["slack"])

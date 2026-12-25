@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -477,7 +478,7 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 
 	// 7. The user the delivery names, for a webhook that asks. After the rate
 	//    limit, which so bounds how fast a sender can try names.
-	if wd.RequireKnownUser && !rec.checkKnownUser(ctx, w, span, name, whKey, did, held, wd, proj.Fields["user_id"]) {
+	if wd.ChecksUser() && !rec.checkKnownUser(ctx, w, span, name, whKey, did, held, wd, proj.Fields["user_id"]) {
 		return
 	}
 
@@ -506,11 +507,17 @@ const (
 	verdictRejectedUserLookup  = "rejected_user_lookup"
 )
 
-// knownUser reports whether subject is a user a require_known_user webhook
-// starts a run for. The dry-run asks it too.
+// knownUser reports whether subject is a user a webhook that checks its users
+// starts a run for: active, and one act_as_users lists when it lists any. The
+// dry-run asks it too.
 func (rec *Receiver) knownUser(ctx context.Context, wd config.Webhook, subject string) (bool, error) {
-	if subject == "" {
+	if subject == "" || (len(wd.ActAsUsers) > 0 && !slices.Contains(wd.ActAsUsers, subject)) {
 		return false, nil
+	}
+	// A row that did not pass the authoring check (a hand edit, a restore)
+	// starts nothing as a user.
+	if err := config.CheckWebhookActAsUser(wd); err != nil {
+		return false, err
 	}
 	if rec.userActive == nil {
 		return false, errors.New("this server cannot look users up")
@@ -535,7 +542,7 @@ func (rec *Receiver) checkKnownUser(ctx context.Context, w http.ResponseWriter, 
 		return false
 	}
 	rec.finish(span, whKey, did, verdictRejectedUnknownUser, "")
-	rec.logger.Warn("webhook: the delivery's user_id is not an active user of the tenant (require_known_user)", "webhook", name, "tenant", wd.TenantID)
+	rec.logger.Warn("webhook: the delivery's user_id is not a user this webhook accepts (require_known_user, act_as_user)", "webhook", name, "tenant", wd.TenantID)
 	writeError(w, http.StatusBadRequest, "unknown_user", "")
 	return false
 }
@@ -705,7 +712,7 @@ func (rec *Receiver) deliverSpawn(ctx context.Context, w http.ResponseWriter, sp
 		writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "")
 		return
 	}
-	in := buildRunInput(wd, proj, rec.envAllowlist, rec.getenv, rec.logger)
+	in := buildRunInput(name, wd, proj, rec.envAllowlist, rec.getenv, rec.logger)
 	// The delivery as the receiver saw it, beside the definition's own metadata
 	// (a webhook that lists events only).
 	in.Metadata = withWebhookMetadata(in.Metadata, wd, event, did)

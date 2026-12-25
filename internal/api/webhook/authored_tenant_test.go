@@ -64,7 +64,7 @@ func TestReceiver_NonAdminAuthoredWebhookSpawnsInTheAuthorsTenant(t *testing.T) 
 		if !ok {
 			t.Fatalf("lookup.Webhook(acme, %s): not found", n.Name)
 		}
-		in := buildRunInput(wd, projectResult{}, map[string]bool{}, func(string) string { return "" }, nil)
+		in := buildRunInput("w", wd, projectResult{}, map[string]bool{}, func(string) string { return "" }, nil)
 		spawned++
 		if in.TenantID != "acme" {
 			t.Errorf("webhook %q, active in acme and authored by an acme tenant operator, spawns its run in tenant %q", n.Name, in.TenantID)
