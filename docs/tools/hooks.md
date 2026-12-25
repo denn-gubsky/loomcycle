@@ -43,6 +43,8 @@ A webhook hook is a `POST` of JSON to its `url`, with the hook's configured `hea
 → {} or 204                                          // no change
 ```
 
+A picture in a tool's result is not sent to a post hook. It is dropped when the hook answers `is_error: true`. An MCP server's picture (`image_results: model`) is also dropped when the hook changes the text.
+
 **Run hooks** (`agent_start`, `agent_stop`, `subagent_start`, `subagent_stop`, `pre_compact`, `post_compact`, `run_end`) receive the same identity fields plus what the phase is about: `final_text` and `stop_reason` for `agent_stop`, `subagent` and `subagent_run_id` for the sub-agent phases, `status` and `error` for how a child or the run ended, and the token counts for a compaction. They answer with `{"decision": ..., "reason": ..., "additional_context": ...}`: `agent_start`, `subagent_start`, `subagent_stop` and `pre_compact` may `deny`; `agent_stop` may `block` (the reason goes back to the model) or `hold` (the answer waits for a person's review). `post_compact` and `run_end` only observe.
 
 **`channel_publish`** hooks belong to a channel, not an agent (`owner` is `channel:<name>`). They receive the message (`channel`, `scope`, `message_id`, `published_at`, `attempt`, `body`) and answer `release` (optionally with `updated_body`), `drop` or `hold`.

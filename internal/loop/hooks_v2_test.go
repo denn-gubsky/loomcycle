@@ -245,3 +245,36 @@ func TestLoop_APostHookSeesTheInputTheToolRanWith(t *testing.T) {
 		t.Errorf("the post hook saw the input %s, want the one the tool ran with", got)
 	}
 }
+
+// Pictures are not on the hook wire. A hook that fails the call drops them for
+// every tool; one that rewrites the text drops them only where the result
+// stands without them; one that changes nothing leaves them.
+func TestDispatchOneTool_AHookThatRefusesOrRewritesDropsPictures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer   string
+		optional bool
+		want     int
+	}{
+		"no change":                    {`{}`, true, 1},
+		"context added":                {`{"additional_context":"note"}`, true, 1},
+		"refused, built-in":            {`{"result":{"is_error":true,"text":"withheld"}}`, false, 0},
+		"refused, optional":            {`{"result":{"is_error":true,"text":"withheld"}}`, true, 0},
+		"refused, the text unchanged":  {`{"result":{"is_error":true,"text":"page"}}`, false, 0},
+		"text rewritten, a built-in's": {`{"result":{"is_error":false,"text":"<u>page</u>"}}`, false, 1},
+		"text rewritten, optional":     {`{"result":{"is_error":false,"text":"[redacted]"}}`, true, 0},
+	} {
+		reg := hooks.NewSet()
+		if _, err := reg.Register(&hooks.Hook{OperatorConfig: true, Owner: "sec", Name: "dlp", Phase: hooks.PhasePost, CallbackURL: newHookServer(t, tc.answer).srv.URL}); err != nil {
+			t.Fatal(err)
+		}
+		tool := &fakeWebFetch{result: tools.Result{Text: "page", Images: []tools.Image{{Data: smallPNG(t)}}, ImagesOptional: tc.optional}}
+		res := dispatchOneTool(t.Context(), tools.NewDispatcher([]tools.Tool{tool}), providers.ToolUse{ID: "c1", Name: "WebFetch", Input: json.RawMessage(`{}`)},
+			hooks.NewDispatcher(reg, nil), hooks.Identity{Agent: "a"}, nil)
+		if len(res.Images) != tc.want {
+			t.Errorf("%s: %d pictures, want %d: %s", name, len(res.Images), tc.want, res.Text)
+		}
+		if gone := strings.Contains(res.Text, "a hook changed this result"); gone != (tc.want == 0) {
+			t.Errorf("%s: text = %q", name, res.Text)
+		}
+	}
+}

@@ -14,7 +14,8 @@
 //	before the field keeps its hash), binary_results_min_bytes (likewise;
 //	4096, the default, normalises to absent), discovery (RFC IJ: it changes
 //	what the server is sent; "tenant", the default, normalises to absent),
-//	call_timeout_seconds (absent = the transport's own limit)
+//	call_timeout_seconds (absent = the transport's own limit),
+//	image_results ("inbox", the default, normalises to absent)
 //
 // Explicitly excluded:
 //   - def_id, version, parent_def_id, created_at, created_by_*,
@@ -54,6 +55,7 @@ type MCPServerContent struct {
 	Description           string            `json:"description,omitempty"`
 	Discovery             string            `json:"discovery,omitempty"`
 	Headers               map[string]string `json:"headers,omitempty"`
+	ImageResults          string            `json:"image_results,omitempty"`
 	Name                  string            `json:"name,omitempty"`
 	Transport             string            `json:"transport,omitempty"`
 	URL                   string            `json:"url,omitempty"`
@@ -91,6 +93,9 @@ func normalize(c *MCPServerContent) {
 	}
 	if c.Discovery == "tenant" {
 		c.Discovery = "" // likewise
+	}
+	if c.ImageResults == "inbox" {
+		c.ImageResults = "" // likewise
 	}
 }
 

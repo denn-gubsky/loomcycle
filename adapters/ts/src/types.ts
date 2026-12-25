@@ -8639,6 +8639,12 @@ export interface EnsureMcpServerOptions {
    *  Left out, a call ends after 5 minutes. Part of the registration's
    *  content. Sent as the overlay's `call_timeout_seconds`. */
   callTimeoutSeconds?: number;
+  /** Where a picture the server returns goes. `"inbox"` (the default) keeps
+   *  it in the run's inbox and hands the model a one-line reference.
+   *  `"model"` also shows it to a model that can see images, at most 4 a
+   *  call; each costs context. Part of the registration's content. Sent as
+   *  the overlay's `image_results`. */
+  imageResults?: "inbox" | "model";
   /** Force a `tools/list` refresh after registering. Default false.
    *
    *  You usually do NOT need this: registration auto-discovers the upstream's

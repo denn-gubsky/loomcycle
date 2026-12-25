@@ -171,3 +171,17 @@ func TestToolImage_HistoryPictureCountsForTheImageGates(t *testing.T) {
 		t.Error("messagesHaveImage must count a tool result's picture")
 	}
 }
+
+// A model that cannot see a picture the result stands without is told so, and
+// the call is still a success: failing one that did something would have it
+// made again.
+func TestVisionGate_OptionalPicturesLeaveTheCallASuccess(t *testing.T) {
+	res := tools.Result{Text: "clicked", Images: []tools.Image{{Data: smallPNG(t)}}, ImagesOptional: true}
+	got := visionGate{model: "m", provider: "p"}.admit(res)
+	if got.IsError || len(got.Images) != 0 || !strings.HasPrefix(got.Text, "clicked\n") || !strings.Contains(got.Text, "cannot see images") {
+		t.Errorf("a text-only model: %+v", got)
+	}
+	if got := (visionGate{sees: true}).admit(res); len(got.Images) != 1 || got.Text != "clicked" {
+		t.Errorf("a model that sees: %+v", got)
+	}
+}

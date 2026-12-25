@@ -1318,6 +1318,7 @@ func (v mcpLookupView) Get(tenantID, name string) (lookup.MCPServerSpec, bool) {
 		BinaryResultsMinBytes: s.BinaryResultsMinBytes,
 		Discovery:             s.Discovery,
 		CallTimeoutSeconds:    s.CallTimeoutSeconds,
+		ImageResults:          s.ImageResults,
 	}, true
 }
 
@@ -1416,18 +1417,18 @@ func (oauthUnavailable) Substitute(_ context.Context, _, _, _, s, _ string, _ fu
 	return s, credential.OAuthRefNames(s), nil
 }
 
-// mcpResultPolicy resolves a server's binary_results (RFC FF) and
-// call_timeout_seconds the way
+// mcpResultPolicy resolves a server's binary_results (RFC FF),
+// image_results and call_timeout_seconds the way
 // mcpPoolBuild resolves the server it dials, so the setting a call renders
 // with belongs to the server that answered it: a static stdio server from the
 // yaml, any other through lookup.MCPServer in the run's tenant.
 func mcpResultPolicy(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, name string) mcp.ResultPolicy {
 	return func(tenant, name string) mcp.ResultPolicy {
-		mode, minBytes, timeout := "", 0, 0
+		mode, minBytes, timeout, images := "", 0, 0, ""
 		if srv, ok := cfg.MCPServers[name]; ok && srv.Transport == "stdio" {
-			mode, minBytes, timeout = srv.BinaryResults, srv.BinaryResultsMinBytes, srv.CallTimeoutSeconds
+			mode, minBytes, timeout, images = srv.BinaryResults, srv.BinaryResultsMinBytes, srv.CallTimeoutSeconds, srv.ImageResults
 		} else if spec, ok := lookup.MCPServer(cfg, mcpDynView, tenant, name); ok {
-			mode, minBytes, timeout = spec.BinaryResults, spec.BinaryResultsMinBytes, spec.CallTimeoutSeconds
+			mode, minBytes, timeout, images = spec.BinaryResults, spec.BinaryResultsMinBytes, spec.CallTimeoutSeconds, spec.ImageResults
 		}
 		if minBytes <= 0 {
 			minBytes = mcp.DefaultBase64MinBytes
@@ -1435,6 +1436,7 @@ func mcpResultPolicy(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, 
 		return mcp.ResultPolicy{
 			CaptureBase64:  mode == config.BinaryResultsCapture,
 			Base64MinBytes: int64(minBytes),
+			ShowImages:     images == config.MCPImageResultsModel,
 			CallTimeout:    time.Duration(timeout) * time.Second,
 		}
 	}

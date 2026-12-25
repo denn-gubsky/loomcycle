@@ -152,6 +152,7 @@ func TestMCPServer_DriftDetection(t *testing.T) {
 		"binary_results_min_bytes": true, // capture's per-server minimum
 		"discovery":                true, // whose credential lists the tools
 		"call_timeout_seconds":     true, // how long one tool call may take
+		"image_results":            true, // whether the model is shown pictures
 	}
 	have := jsonTagsOf(reflect.TypeOf(lookup.SubstrateMCPServer{}))
 	for tag := range want {

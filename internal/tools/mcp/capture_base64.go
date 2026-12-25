@@ -26,6 +26,9 @@ type ResultPolicy struct {
 	// Base64MinBytes is the shortest string considered a file: the server's
 	// binary_results_min_bytes; 0 takes DefaultBase64MinBytes.
 	Base64MinBytes int64
+	// ShowImages is the server's image_results: model. A picture the server
+	// returns is shown to a model that can see images, as well as kept.
+	ShowImages bool
 	// CallTimeout is how long one tool call may take: the server's
 	// call_timeout_seconds; 0 leaves the transport's own limit (see callTool).
 	CallTimeout time.Duration
