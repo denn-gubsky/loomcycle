@@ -478,16 +478,15 @@ func TestOIDC_UserinfoJunkTokensDoNotLockOutAValidOne(t *testing.T) {
 	}
 }
 
-// prompt and max_age are refused, never silently ignored: a relying party
-// that asks for a fresh sign-in must not get an old session's.
-func TestOIDC_AuthorizeRefusesPromptAndMaxAge(t *testing.T) {
+// max_age and any prompt but login and select_account are refused, never
+// silently ignored.
+func TestOIDC_AuthorizeRefusesMaxAgeAndOtherPrompts(t *testing.T) {
 	f := newAppFixture(t, "tenant")
 	f.withOIDC(t)
 	for _, c := range []struct{ param, value, want string }{
 		{"prompt", "none", "login_required"},
-		{"prompt", "login", "invalid_request"},
 		{"prompt", "consent", "invalid_request"},
-		{"prompt", "select_account", "invalid_request"},
+		{"prompt", "login consent", "invalid_request"},
 		{"max_age", "0", "invalid_request"},
 		{"max_age", "3600", "invalid_request"},
 	} {
@@ -500,8 +499,8 @@ func TestOIDC_AuthorizeRefusesPromptAndMaxAge(t *testing.T) {
 		}
 	}
 	_, d := f.get(t, f.s.handleOIDCDiscovery, "/.well-known/openid-configuration", "")
-	if v, ok := d["prompt_values_supported"].([]any); !ok || len(v) != 0 {
-		t.Fatalf("prompt_values_supported = %v, want an empty list", d["prompt_values_supported"])
+	if v, _ := d["prompt_values_supported"].([]any); !slices.Equal(v, []any{"login", "select_account"}) {
+		t.Fatalf("prompt_values_supported = %v", d["prompt_values_supported"])
 	}
 	if l, _ := d["claims_supported"].([]any); slices.Contains(l, any("auth_time")) {
 		t.Fatal("auth_time is not a claim this server makes")

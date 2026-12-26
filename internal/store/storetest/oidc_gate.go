@@ -31,6 +31,12 @@ func testAuthLoginStateConsumesOnceAndRoundTrips(t *testing.T, s store.Store) {
 		t.Fatalf("duplicate state: %v", err)
 	}
 	now := pwgT0.Add(time.Minute)
+	// A read leaves the state usable, twice over.
+	for range 2 {
+		if r, err := s.AuthLoginStateGet(ctx, "st-1", now); err != nil || r.ReturnTo != "/ui/account" || !r.CreatedAt.Equal(pwgT0) || !r.ConsumedAt.IsZero() {
+			t.Fatalf("read = %+v, %v", r, err)
+		}
+	}
 	got, err := s.AuthLoginStateConsume(ctx, "st-1", now)
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +52,9 @@ func testAuthLoginStateConsumesOnceAndRoundTrips(t *testing.T, s store.Store) {
 	}
 	if _, err := s.AuthLoginStateConsume(ctx, "never", now); !errors.As(err, &nf) {
 		t.Fatalf("unknown state: %v", err)
+	}
+	if _, err := s.AuthLoginStateGet(ctx, "st-1", now); !errors.As(err, &nf) {
+		t.Fatalf("read of a used state: %v", err)
 	}
 	// Run from here rather than the contract table, which the function-length
 	// ratchet holds at its size.
@@ -81,6 +90,9 @@ func testAuthLoginStateExpiredIsRefusedAndSwept(t *testing.T, s store.Store) {
 		t.Fatal(err)
 	}
 	var nf *store.ErrNotFound
+	if _, err := s.AuthLoginStateGet(ctx, "st-old", pwgT0.Add(10*time.Minute)); !errors.As(err, &nf) {
+		t.Fatalf("read of an expired state: %v", err)
+	}
 	if _, err := s.AuthLoginStateConsume(ctx, "st-old", pwgT0.Add(10*time.Minute)); !errors.As(err, &nf) {
 		t.Fatalf("expired state consumed: %v", err)
 	}

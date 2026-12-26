@@ -162,6 +162,9 @@ type loginStart struct {
 	purpose  string
 	returnTo string
 	reauth   bool
+	// prompt asks the provider for a new sign-in or an account choice
+	// (authgate.LoginState.Prompt).
+	prompt string
 	// link target, for purpose link.
 	linkTenant, linkSubject, linkSession string
 	// app request, for purpose app.
@@ -184,7 +187,9 @@ func (s *Server) beginRedirectLogin(w http.ResponseWriter, r *http.Request, cfg 
 	if err := s.store.AuthLoginStateCreate(ctx, row); err != nil {
 		return "", err
 	}
-	u, err := gate.AuthURL(ctx, codeflow.State(l.Secret, l.State, gateRedirectURI(cfg), st.reauth, now))
+	ls := codeflow.State(l.Secret, l.State, gateRedirectURI(cfg), st.reauth, now)
+	ls.Prompt = st.prompt
+	u, err := gate.AuthURL(ctx, ls)
 	if err != nil {
 		return "", err
 	}
@@ -224,7 +229,7 @@ func (s *Server) handleRedirectLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.beginRedirectLogin(w, r, cfg, gate, loginStart{purpose: store.LoginPurposeLogin, returnTo: returnTo,
-		reauth: r.URL.Query().Get("reauth") == "1"})
+		reauth: r.URL.Query().Get("reauth") == "1", prompt: returnToPrompt(returnTo)})
 	if err != nil {
 		slog.Error("auth: starting a sign-in failed", "gate", name, "err", err)
 		loginRedirect(w, r, name, "gate_unavailable")

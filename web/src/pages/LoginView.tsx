@@ -441,7 +441,7 @@ export default function LoginView() {
   // names them.
   const [otherGate, setOtherGate] = useState(false);
   useEffect(() => {
-    if (!oauth || config === null) return;
+    if (!oauth || config === null || config.app?.signInAgain) return;
     let storage: Storage | null = null;
     try {
       storage = window.sessionStorage;
@@ -509,6 +509,11 @@ export default function LoginView() {
                   destination: config.app.destination,
                 })
               : t.rich("access.signin.login.toApp", { app: <strong>{config.app.label}</strong> })}
+          </p>
+        )}
+        {config?.app?.signInAgain && (
+          <p className="login-sub" role="status">
+            {t("access.signin.login.appNeedsNewSignIn", { app: config.app.label })}
           </p>
         )}
         {otherGate && config?.app && (

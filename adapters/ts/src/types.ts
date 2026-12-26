@@ -12467,6 +12467,10 @@ export interface BeginAuthorizeOptions {
   /** For an OpenID Connect client: the value the id_token's `nonce` claim
    *  must carry back. At most 512 printable ASCII characters. */
   nonce?: string;
+  /** Ask for a new sign-in: only a session made after this request gets a
+   *  code, for example after the person signed out of the app. The identity
+   *  provider may still sign them in without asking for a password. */
+  prompt?: "login" | "select_account";
 }
 
 /** What `LoomcycleOAuth.beginAuthorize` returns. Persist `verifier` and

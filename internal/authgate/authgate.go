@@ -34,6 +34,12 @@ type Gate interface {
 	Verify(ctx context.Context, r *http.Request) (Assertion, error)
 }
 
+// The values of LoginState.Prompt.
+const (
+	PromptLogin         = "login"
+	PromptSelectAccount = "select_account"
+)
+
 // LoginState is the per-login state an interactive gate carries from Begin to
 // Complete. The token and password gates need none. A redirect gate (OIDC,
 // OAuth, external) gets it from the server's login-state machinery
@@ -52,6 +58,10 @@ type LoginState struct {
 	// Reauth asks the provider for a fresh authentication (prompt=login,
 	// max_age=0): an account link must not ride an old provider session.
 	Reauth bool
+	// Prompt is "login" or "select_account" when an app asked for a new
+	// sign-in, "" otherwise. It is passed on to the provider as far as the
+	// provider documents it; unlike Reauth, nothing is proven by it.
+	Prompt string
 	// StartedAt is when the login began; with Reauth the provider's
 	// auth_time must not be earlier.
 	StartedAt time.Time

@@ -130,6 +130,7 @@ describe.skipIf(!haveGo)("app sign-in types and parameters match the Go server",
       gate: "g",
       scope: "openid",
       nonce: "n",
+      prompt: "login",
     });
     const sent = [...new URL(req.url).searchParams.keys()].sort();
     expect(sent).toEqual(paramsRead(goFunc(SERVER, "handleOAuthAuthorize"), "q").sort());

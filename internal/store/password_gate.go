@@ -222,6 +222,10 @@ const (
 	// LoginPurposeApp is an app's sign-in started from the OAuth authorize
 	// endpoint with a gate hint: the callback issues the app's code itself.
 	LoginPurposeApp = "app"
+	// LoginPurposeFresh is not a login: it marks when an app asked the
+	// authorize step for a new sign-in (prompt=login or select_account).
+	// ReturnTo holds the hash of that request.
+	LoginPurposeFresh = "fresh"
 )
 
 // AuthLoginStateRow is one started redirect login (RFC FA §3.5, §5): an OIDC
@@ -265,6 +269,10 @@ type AuthLoginStateStore interface {
 	// replayed callback finds nothing. *ErrNotFound{Kind:"auth_login_state"}
 	// otherwise.
 	AuthLoginStateConsume(ctx context.Context, stateHash string, now time.Time) (AuthLoginStateRow, error)
+	// AuthLoginStateGet reads a state without using it, under the same rule:
+	// one that is unconsumed and unexpired at now, else
+	// *ErrNotFound{Kind:"auth_login_state"}.
+	AuthLoginStateGet(ctx context.Context, stateHash string, now time.Time) (AuthLoginStateRow, error)
 	// AuthLoginStateDeleteExpired removes states that expired or were used
 	// before `before`.
 	AuthLoginStateDeleteExpired(ctx context.Context, before time.Time) (int, error)

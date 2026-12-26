@@ -271,7 +271,13 @@ func (g *Gate) AuthURL(_ context.Context, ls authgate.LoginState) (string, error
 	if ls.Reauth {
 		return "", ErrReauthUnsupported
 	}
-	return g.client.AuthCodeURL(ls, false, nil)
+	var extra map[string]string
+	if ls.Prompt != "" {
+		// The one value GitHub documents. prompt is no part of plain OAuth, so
+		// no provider here is sent another.
+		extra = map[string]string{"prompt": authgate.PromptSelectAccount}
+	}
+	return g.client.AuthCodeURL(ls, false, extra)
 }
 
 // EndSessionURL: OAuth providers have no RP-initiated logout; signing out of

@@ -249,6 +249,22 @@ func TestOAuth_BeginRedirectsWithPKCEAndState(t *testing.T) {
 	}
 }
 
+// GitHub documents one prompt value, select_account.
+func TestOAuth_AnAppsPromptIsSentAsSelectAccount(t *testing.T) {
+	g := githubGate(t, newFakeForge().server(t).URL, nil, false)
+	for prompt, want := range map[string]string{"login": "select_account", "select_account": "select_account", "": ""} {
+		ls, _ := startLogin(t)
+		ls.Prompt = prompt
+		u, err := g.AuthURL(context.Background(), ls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pu, _ := url.Parse(u); pu.Query().Get("prompt") != want {
+			t.Errorf("prompt %q: sent %s, want %q", prompt, u, want)
+		}
+	}
+}
+
 func TestOAuthGeneric_EmailNeedsAJSONTrueVerifiedClaim(t *testing.T) {
 	var info map[string]any
 	mux := http.NewServeMux()

@@ -13,8 +13,7 @@ import (
 // RFC FA P1: started redirect logins (auth_login_states) and the insert-only
 // group create an identity provider's group sync uses.
 
-const loginStateCols = `state_hash, gate, binding_hash, purpose, return_to, reauth, link_tenant, link_subject,
-	link_session_hash, app_client_id, app_redirect_uri, app_code_challenge, app_state, created_at, expires_at, consumed_at`
+const loginStateCols = loginStateReadCols + `, consumed_at`
 
 // AuthLoginStateCreate inserts a login state.
 func AuthLoginStateCreate(ctx context.Context, db DB, row store.AuthLoginStateRow) error {
@@ -59,14 +58,36 @@ func AuthLoginStateConsume(ctx context.Context, db DB, stateHash string, now tim
 			return &store.ErrNotFound{Kind: "auth_login_state", ID: "<hash>"}
 		}
 		// consumed_at was set just above, so it scans as a NOT NULL time.
-		return tx.QueryRow(ctx, `SELECT `+loginStateCols+` FROM auth_login_states WHERE state_hash = ?`, stateHash).Scan(
-			&out.StateHash, &out.Gate, &out.BindingHash, &out.Purpose, &out.ReturnTo, &out.Reauth,
-			&out.LinkTenant, &out.LinkSubject, &out.LinkSessionHash, &out.AppClientID, &out.AppRedirectURI,
-			&out.AppCodeChallenge, &out.AppState, d.TimeDest(&out.CreatedAt),
-			d.TimeDest(&out.ExpiresAt), d.TimeDest(&out.ConsumedAt))
+		return tx.QueryRow(ctx, `SELECT `+loginStateReadCols+`, consumed_at FROM auth_login_states WHERE state_hash = ?`, stateHash).Scan(
+			append(loginStateDest(d, &out), d.TimeDest(&out.ConsumedAt))...)
 	})
 	if err != nil {
 		return store.AuthLoginStateRow{}, err
+	}
+	return out, nil
+}
+
+// loginStateReadCols and loginStateDest are a row without its consumed_at.
+const loginStateReadCols = `state_hash, gate, binding_hash, purpose, return_to, reauth, link_tenant, link_subject,
+	link_session_hash, app_client_id, app_redirect_uri, app_code_challenge, app_state, created_at, expires_at`
+
+func loginStateDest(d Dialect, out *store.AuthLoginStateRow) []any {
+	return []any{&out.StateHash, &out.Gate, &out.BindingHash, &out.Purpose, &out.ReturnTo, &out.Reauth,
+		&out.LinkTenant, &out.LinkSubject, &out.LinkSessionHash, &out.AppClientID, &out.AppRedirectURI,
+		&out.AppCodeChallenge, &out.AppState, d.TimeDest(&out.CreatedAt), d.TimeDest(&out.ExpiresAt)}
+}
+
+// AuthLoginStateGet reads a live state and leaves it unused.
+func AuthLoginStateGet(ctx context.Context, q Querier, stateHash string, now time.Time) (store.AuthLoginStateRow, error) {
+	var out store.AuthLoginStateRow
+	d := q.Dialect()
+	err := q.QueryRow(ctx, `SELECT `+loginStateReadCols+` FROM auth_login_states
+		WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ?`, stateHash, d.TimeArg(now)).Scan(loginStateDest(d, &out)...)
+	if IsNoRows(err) {
+		return store.AuthLoginStateRow{}, &store.ErrNotFound{Kind: "auth_login_state", ID: "<hash>"}
+	}
+	if err != nil {
+		return store.AuthLoginStateRow{}, fmt.Errorf("auth_login_state get: %w", err)
 	}
 	return out, nil
 }

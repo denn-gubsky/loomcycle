@@ -19,6 +19,10 @@ func (s *Store) AuthLoginStateConsume(ctx context.Context, stateHash string, now
 	return sqlshared.AuthLoginStateConsume(ctx, s.shared(), stateHash, now)
 }
 
+func (s *Store) AuthLoginStateGet(ctx context.Context, stateHash string, now time.Time) (store.AuthLoginStateRow, error) {
+	return sqlshared.AuthLoginStateGet(ctx, s.shared(), stateHash, now)
+}
+
 func (s *Store) AuthLoginStateDeleteExpired(ctx context.Context, before time.Time) (int, error) {
 	return sqlshared.AuthLoginStateDeleteExpired(ctx, s.shared(), before)
 }
