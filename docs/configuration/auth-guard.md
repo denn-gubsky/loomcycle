@@ -37,6 +37,7 @@ All of it is for an admin (`substrate:admin`). An attack crosses tenants, so a t
 |---|---|
 | `GET /v1/_authguard` | The mode, the attacks (running first), the caught addresses and the alarms, at most 200 of each. |
 | `POST /v1/_authguard/release` | Ends the catch of one address, `{"address": "203.0.113.7"}` or `{"id": "…"}`, and keeps it from being caught for 7 days. |
+| `POST /v1/_authguard/email/test` | Sends a test email ([below](#alarms-by-email)). |
 | `POST /v1/_authguard/alarms/{id}/seen` | Marks an alarm as seen, for every admin. The first one to do it is recorded. |
 
 An attack shows `would_refuse`, the attempts `block` would have refused without checking them, and `would_refuse_right`, how many of those held the right secret. The second number is people who would have been locked out. During an attack `block` lets through 300 guesses per 15 minutes from all unknown addresses together. Each replica counts that alone, so with several replicas both numbers are estimates.
@@ -46,6 +47,36 @@ There are three alarms: an attack started, an attack ended, and `caught_source_r
 **Audit** ([audit trail](audit-trail.md)): `auth_attack_started`, `auth_attack_ended`, `auth_source_caught`, `auth_caught_source_real_credential`, `auth_source_released`. Each is also a warning in the log, except the release.
 
 **Metrics:** `loomcycle_auth_attempts_total{surface,outcome}`, `loomcycle_auth_guard_events_total{event}` and `loomcycle_auth_guard_dropped_total`. No label holds an address.
+
+## Alarms by email
+
+```yaml
+auth:
+  guard:
+    alarm:
+      email:
+        host: smtp.example.com
+        username: loomcycle
+        password_env: LOOMCYCLE_SMTP_PASSWORD   # the variable's name, never the password
+        from: loomcycle@example.com
+        to: [ops@example.com]
+```
+
+| Setting | Meaning |
+|---|---|
+| `host`, `port` | The mail server. The port is 587, or 465 with `tls: implicit`. |
+| `tls` | `starttls` (the default) or `implicit`. The server's certificate is checked. `none` works only for a mail server on this machine. |
+| `username`, `password_env` | Sign-in to the mail server (`AUTH PLAIN`), both or neither. Name the variable `LOOMCYCLE_…`. |
+| `from`, `to` | The sender and 1 to 10 recipients. |
+
+- **One alarm is in one email, and there are at most 6 emails an hour** over all replicas. Alarms above that wait and go out together, attacks first. Two of the six are kept for the start or end of an attack, because anyone with an account can raise the third alarm on purpose. Any replica may send an alarm; only the one that saw an address can name it, and the audit trail has it otherwise. An alarm older than a day is not sent.
+- An email holds times, counts, interface and gate names, and at most 10 addresses. Nothing an attacker typed is in it.
+- One try takes at most 10 seconds. There are three, over two and a half minutes. After that the alarm shows `email.state: failed` with the reason, and it is not tried again. The same goes, after one try, for a message the mail server took but did not confirm: it may have arrived. No sign-in waits for a mail server.
+- `GET /v1/_authguard` shows these settings under `email`, whether the password variable is set (`password_set`), and how the last email went.
+- `POST /v1/_authguard/email/test` sends a test email at once and answers with the number of recipients, or with `502` and the reason.
+- Metric: `loomcycle_auth_guard_emails_total{result}`, `sent` or `failed`.
+
+With `mode: limits` no attack is found and no address is caught. An attack that was running at the switch still sends its end.
 
 ## What is stored
 

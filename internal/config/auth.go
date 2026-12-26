@@ -321,6 +321,9 @@ type AuthPolicy struct {
 	// GuardMode is the validated auth.guard.mode (read it through
 	// AuthGuardMode).
 	GuardMode string
+	// GuardEmail is the validated auth.guard.alarm.email, nil when alarms are
+	// not emailed.
+	GuardEmail *AuthGuardEmail
 }
 
 // Strict reports whether the deployment is in strict mode.
@@ -541,6 +544,9 @@ func resolveAuth(c *Config) error {
 		return err
 	}
 	if p.GuardMode, err = resolveGuardMode(c.Auth.Guard.Mode); err != nil {
+		return err
+	}
+	if p.GuardEmail, err = resolveGuardEmail(c); err != nil {
 		return err
 	}
 	if p.TrustedProxies, err = proxyPrefixes(c, "auth.trusted_proxies", c.Auth.TrustedProxies); err != nil {

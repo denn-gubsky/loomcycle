@@ -286,7 +286,7 @@ func AuthAttackAdvance(ctx context.Context, q Querier, id string, p store.AuthAt
 
 // AuthAttackEndIdle implements store.AuthGuardStore. The update returns the
 // rows it changed, so of two replicas one gets each attack.
-func AuthAttackEndIdle(ctx context.Context, db DB, idleBefore, now time.Time, newID func() string) ([]store.AuthAttackRow, error) {
+func AuthAttackEndIdle(ctx context.Context, db DB, idleBefore, now time.Time, newAlarm func(store.AuthAttackRow) store.AuthAlarmRow) ([]store.AuthAttackRow, error) {
 	var ended []store.AuthAttackRow
 	err := db.InTx(ctx, func(tx Querier) error {
 		d := tx.Dialect()
@@ -297,8 +297,7 @@ func AuthAttackEndIdle(ctx context.Context, db DB, idleBefore, now time.Time, ne
 			return err
 		}
 		for _, a := range ended {
-			if err := insertAuthAlarm(ctx, tx, store.AuthAlarmRow{ID: newID(), Kind: store.AuthAlarmAttackEnded,
-				AttackID: a.ID, Target: a.Target, CreatedAt: now}); err != nil {
+			if err := insertAuthAlarm(ctx, tx, newAlarm(a)); err != nil {
 				return err
 			}
 		}
@@ -320,22 +319,24 @@ func AuthAttackList(ctx context.Context, q Querier, limit int) ([]store.AuthAtta
 	return out, nil
 }
 
-const authAlarmCols = `alarm_id, kind, attack_id, source, target, account, created_at, seen_at, seen_by`
+const authAlarmCols = `alarm_id, kind, attack_id, source, target, account, created_at, seen_at, seen_by, mail_state, mail_at, mail_error`
 
 func scanAuthAlarm(d Dialect, r Row) (store.AuthAlarmRow, error) {
 	var out store.AuthAlarmRow
 	if err := r.Scan(&out.ID, &out.Kind, &out.AttackID, &out.Source, &out.Target, &out.Account, d.TimeDest(&out.CreatedAt),
-		d.TimeDest(&out.SeenAt), &out.SeenBy); err != nil {
+		d.TimeDest(&out.SeenAt), &out.SeenBy, &out.MailState, d.TimeDest(&out.MailAt), &out.MailError); err != nil {
 		return store.AuthAlarmRow{}, err
 	}
 	outboundUnzero(&out.SeenAt)
+	outboundUnzero(&out.MailAt)
 	return out, nil
 }
 
 func insertAuthAlarm(ctx context.Context, q Querier, a store.AuthAlarmRow) error {
 	d := q.Dialect()
-	_, err := q.Exec(ctx, `INSERT INTO auth_guard_alarms (`+authAlarmCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Kind, a.AttackID, a.Source, a.Target, a.Account, d.TimeArg(a.CreatedAt), outboundTimeArg(d, a.SeenAt), a.SeenBy)
+	_, err := q.Exec(ctx, `INSERT INTO auth_guard_alarms (`+authAlarmCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Kind, a.AttackID, a.Source, a.Target, a.Account, d.TimeArg(a.CreatedAt), outboundTimeArg(d, a.SeenAt), a.SeenBy,
+		a.MailState, outboundTimeArg(d, a.MailAt), a.MailError)
 	return err
 }
 
@@ -359,6 +360,34 @@ func AuthAlarmSeen(ctx context.Context, q Querier, id, by string, at time.Time) 
 		return false, fmt.Errorf("auth alarm seen: %w", err)
 	}
 	return n > 0, nil
+}
+
+// AuthAlarmMailClaim implements store.AuthGuardStore. One statement, so each
+// alarm goes to one email; replicas asking in the same instant may each
+// take the last place under Max.
+func AuthAlarmMailClaim(ctx context.Context, q Querier, mailID string, c store.AuthAlarmMailClaim) ([]store.AuthAlarmRow, error) {
+	d := q.Dialect()
+	out, err := authGuardRows(ctx, q, scanAuthAlarm, `UPDATE auth_guard_alarms SET mail_state = ?, mail_id = ?, mail_at = ?, mail_error = ''
+		WHERE ((mail_state = ? AND created_at <= ?) OR (mail_state = ? AND mail_at <= ?)) AND created_at > ?
+		AND (SELECT COUNT(DISTINCT m.mail_id) FROM auth_guard_alarms m WHERE m.mail_id <> '' AND m.mail_at > ?)
+			< CASE WHEN kind = ? THEN CAST(? AS INTEGER) ELSE CAST(? AS INTEGER) END
+		RETURNING `+authAlarmCols,
+		store.AuthAlarmMailSending, mailID, d.TimeArg(c.Now), store.AuthAlarmMailPending, d.TimeArg(c.CreatedUntil),
+		store.AuthAlarmMailSending, d.TimeArg(c.StaleBefore), d.TimeArg(c.CreatedAfter), d.TimeArg(c.CountAfter),
+		store.AuthAlarmRealCredential, c.Max-c.ForAttacks, c.Max)
+	if err != nil {
+		return nil, fmt.Errorf("auth alarm mail claim: %w", err)
+	}
+	return out, nil
+}
+
+// AuthAlarmMailDone implements store.AuthGuardStore.
+func AuthAlarmMailDone(ctx context.Context, q Querier, mailID, state, detail string, at time.Time) error {
+	if _, err := q.Exec(ctx, `UPDATE auth_guard_alarms SET mail_state = ?, mail_error = ?, mail_at = ? WHERE mail_id = ?`,
+		state, detail, q.Dialect().TimeArg(at), mailID); err != nil {
+		return fmt.Errorf("auth alarm mail done: %w", err)
+	}
+	return nil
 }
 
 // AuthGuardDeleteExpired implements store.AuthGuardStore. An alarm of an

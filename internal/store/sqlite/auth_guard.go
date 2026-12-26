@@ -63,8 +63,8 @@ func (s *Store) AuthAttackAdvance(ctx context.Context, id string, p store.AuthAt
 	return sqlshared.AuthAttackAdvance(ctx, s.shared(), id, p)
 }
 
-func (s *Store) AuthAttackEndIdle(ctx context.Context, idleBefore, now time.Time, newID func() string) ([]store.AuthAttackRow, error) {
-	return sqlshared.AuthAttackEndIdle(ctx, s.shared(), idleBefore, now, newID)
+func (s *Store) AuthAttackEndIdle(ctx context.Context, idleBefore, now time.Time, newAlarm func(store.AuthAttackRow) store.AuthAlarmRow) ([]store.AuthAttackRow, error) {
+	return sqlshared.AuthAttackEndIdle(ctx, s.shared(), idleBefore, now, newAlarm)
 }
 
 func (s *Store) AuthAttackList(ctx context.Context, limit int) ([]store.AuthAttackRow, error) {
@@ -77,6 +77,14 @@ func (s *Store) AuthAlarmList(ctx context.Context, limit int) ([]store.AuthAlarm
 
 func (s *Store) AuthAlarmSeen(ctx context.Context, id, by string, at time.Time) (bool, error) {
 	return sqlshared.AuthAlarmSeen(ctx, s.shared(), id, by, at)
+}
+
+func (s *Store) AuthAlarmMailClaim(ctx context.Context, mailID string, claim store.AuthAlarmMailClaim) ([]store.AuthAlarmRow, error) {
+	return sqlshared.AuthAlarmMailClaim(ctx, s.shared(), mailID, claim)
+}
+
+func (s *Store) AuthAlarmMailDone(ctx context.Context, mailID, state, detail string, at time.Time) error {
+	return sqlshared.AuthAlarmMailDone(ctx, s.shared(), mailID, state, detail, at)
 }
 
 func (s *Store) AuthGuardDeleteExpired(ctx context.Context, now, guessesBefore, recordsBefore time.Time) (int, error) {

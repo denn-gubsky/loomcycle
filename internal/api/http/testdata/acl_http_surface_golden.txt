@@ -152,6 +152,7 @@ HEAD /v1/_model_config/providers/x/models	substrate:tenant	false	manage runtime:
 HEAD /v1/_model_config/revisions	substrate:tenant	false	read runtime:routing
 PATCH /v1/_model_config	substrate:tenant	false	manage runtime:routing
 POST /v1/_authguard/alarms/x/seen	substrate:admin	false	manage runtime:config
+POST /v1/_authguard/email/test	substrate:admin	false	manage runtime:config
 POST /v1/_authguard/release	substrate:admin	false	manage runtime:config
 POST /v1/_model_config:restore	substrate:tenant	false	manage runtime:routing
 POST /v1/_model_config:test	substrate:tenant	false	manage runtime:routing

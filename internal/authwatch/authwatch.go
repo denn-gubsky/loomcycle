@@ -92,6 +92,8 @@ type Options struct {
 	SourceKey   func(addr string) string
 	Fingerprint func(target, credential string) string
 	Audit       func(audit.Event)
+	// Mailer emails the alarms; nil when nothing can.
+	Mailer *Mailer
 	// Now is time.Now when nil.
 	Now func() time.Time
 }
@@ -243,9 +245,13 @@ func (d *Detector) Flush(ctx context.Context) {
 			batch = append(batch, <-d.queue)
 		}
 		left -= len(batch)
+		before := d.started.Load() + d.real.Load()
 		bctx, cancel := context.WithTimeout(ctx, storeTimeout)
 		err := d.judge(bctx, batch)
 		cancel()
+		if d.started.Load()+d.real.Load() != before {
+			d.mail()
+		}
 		if err != nil {
 			d.warn(ctx, err)
 			// The sign-ins of this batch may not have been written: look at
@@ -373,8 +379,8 @@ func (d *Detector) judgeTarget(ctx context.Context, st store.AuthGuardStore, tar
 	}
 	a := store.AuthAttackRow{ID: "atk_" + rand.Text(), Target: target, StartedAt: now, ActiveAt: now, Running: true,
 		Surfaces: surfaces, Credentials: creds, Sources: sources, Guesses: int64(creds)}
-	opened, err := st.AuthAttackOpen(ctx, a, store.AuthAlarmRow{ID: newAlarmID(), Kind: store.AuthAlarmAttackStarted,
-		AttackID: a.ID, Target: target, CreatedAt: now})
+	opened, err := st.AuthAttackOpen(ctx, a, d.alarm(store.AuthAlarmRow{Kind: store.AuthAlarmAttackStarted,
+		AttackID: a.ID, Target: target, CreatedAt: now}))
 	if err != nil {
 		return none, false, err
 	}
@@ -512,8 +518,8 @@ func (d *Detector) judgeRight(ctx context.Context, st store.AuthGuardStore, sour
 		switch {
 		case ev.result == authguard.Wrong:
 		case caught && !ev.unguessable:
-			first, err := st.AuthSourceReal(ctx, store.AuthAlarmRow{ID: newAlarmID(), Kind: store.AuthAlarmRealCredential,
-				Source: source, Target: ev.target, Account: ev.account, CreatedAt: now})
+			first, err := st.AuthSourceReal(ctx, d.alarm(store.AuthAlarmRow{Kind: store.AuthAlarmRealCredential,
+				Source: source, Target: ev.target, Account: ev.account, CreatedAt: now}))
 			if err != nil {
 				return err
 			}
@@ -546,7 +552,9 @@ func (d *Detector) EndQuiet(ctx context.Context) {
 	now := d.opt.Now()
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	ended, err := d.opt.Store().AuthAttackEndIdle(ctx, now.Add(-quiet), now, newAlarmID)
+	ended, err := d.opt.Store().AuthAttackEndIdle(ctx, now.Add(-quiet), now, func(a store.AuthAttackRow) store.AuthAlarmRow {
+		return d.alarm(store.AuthAlarmRow{Kind: store.AuthAlarmAttackEnded, AttackID: a.ID, Target: a.Target, CreatedAt: now})
+	})
 	if err != nil {
 		slog.WarnContext(ctx, "auth guard: ending quiet attacks failed", "err", err)
 		return
@@ -554,6 +562,9 @@ func (d *Detector) EndQuiet(ctx context.Context) {
 	for _, a := range ended {
 		d.ended.Add(1)
 		d.report(ctx, "auth guard: attack ended", attackEvent("auth_attack_ended", a))
+	}
+	if len(ended) > 0 {
+		d.mail()
 	}
 }
 
@@ -569,7 +580,24 @@ func (d *Detector) report(ctx context.Context, msg string, ev audit.Event) {
 	d.opt.Audit(ev)
 }
 
-func newAlarmID() string { return "alm_" + rand.Text() }
+// alarm completes a new alarm: its id, and whether it is to be emailed.
+func (d *Detector) alarm(a store.AuthAlarmRow) store.AuthAlarmRow {
+	a.ID = "alm_" + rand.Text()
+	if d.opt.Mailer != nil {
+		if _, ok := d.opt.Mailer.opt.Server(); ok {
+			a.MailState = store.AuthAlarmMailPending
+		}
+	}
+	return a
+}
+
+// mail has the alarms recorded so far emailed. It is called when a batch is
+// done, so that the email can name the addresses caught in it.
+func (d *Detector) mail() {
+	if d.opt.Mailer != nil {
+		d.opt.Mailer.Kick()
+	}
+}
 
 func later(a, b time.Time) time.Time {
 	if a.After(b) {
