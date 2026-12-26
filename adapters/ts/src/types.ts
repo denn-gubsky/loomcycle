@@ -10740,7 +10740,7 @@ export interface CryptoKeyExport {
 /** A crypto key's type. AEAD (`aes-256-gcm`, `xchacha20-poly1305`):
  *  encrypt / decrypt / rewrap. HMAC (`hmac-sha256`, `hmac-sha512`): mac /
  *  verify_mac, and sign / verify as a JWS. Signing (`ed25519`, `ecdsa-p256`,
- *  `rsa-pss-*`): sign / verify / public_key. Recipient: encrypt (to its public
+ *  `rsa-pss-*`, and the post-quantum `ml-dsa-*`): sign / verify / public_key. Recipient: encrypt (to its public
  *  half) / decrypt / rewrap / public_key; `mlkem768-x25519` and
  *  `mlkem1024-p384` are post-quantum hybrids and make an envelope or a JWE,
  *  `x25519` and `rsa-oaep-*` only a JWE.
@@ -10755,6 +10755,9 @@ export type CryptoKeyType =
   | "totp"
   | "mlkem768-x25519"
   | "mlkem1024-p384"
+  | "ml-dsa-44"
+  | "ml-dsa-65"
+  | "ml-dsa-87"
   | "x25519"
   | "rsa-oaep-2048"
   | "rsa-oaep-3072"

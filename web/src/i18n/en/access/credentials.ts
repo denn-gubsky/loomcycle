@@ -180,7 +180,7 @@ export const accessCredentials = {
   "access.credentials.key.importExisting": "Import existing key…",
   "access.credentials.key.quantum": "not quantum-safe",
   "access.credentials.key.quantum.title":
-    "A quantum computer could break this key type. For encryption, make an mlkem768-x25519 key and move the data to it with the Crypto tool: rewrap with to_key.",
+    "A quantum computer could break this key type. For encryption, make an mlkem768-x25519 key and move the data to it with the Crypto tool: rewrap with to_key. For signatures, make an ml-dsa-65 key.",
   "access.credentials.key.pill.title": "crypto key — its material is never shown",
   "access.credentials.key.expiredAt": "expired {date}",
   "access.credentials.key.expiresAt": "expires {date}",

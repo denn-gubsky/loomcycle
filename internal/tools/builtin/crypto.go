@@ -110,7 +110,7 @@ const cryptoInputSchema = `{
     "cred":       {"type": "string", "description": "An ordinary stored credential, by name, used as key material. Needs key_type."},
     "run":        {"type": "string", "description": "A credential your run's caller passed with the run, by name, used as key material. Needs key_type."},
     "key_scope":  {"type": "string", "enum": ["agent","user","tenant"], "description": "key and cred only: which scope's key to use. Needed only when more than one scope your run may use holds one of that name; an envelope already records it."},
-    "key_type":   {"type": "string", "enum": ["aes-256-gcm","xchacha20-poly1305","hmac-sha256","hmac-sha512","ed25519","ecdsa-p256","totp","mlkem768-x25519","mlkem1024-p384","x25519","rsa-oaep-2048","rsa-oaep-3072","rsa-oaep-4096","rsa-pss-2048","rsa-pss-3072","rsa-pss-4096"], "description": "cred and run only: what kind of key the value is."},
+    "key_type":   {"type": "string", "enum": ["aes-256-gcm","xchacha20-poly1305","hmac-sha256","hmac-sha512","ed25519","ecdsa-p256","totp","mlkem768-x25519","mlkem1024-p384","ml-dsa-44","ml-dsa-65","ml-dsa-87","x25519","rsa-oaep-2048","rsa-oaep-3072","rsa-oaep-4096","rsa-pss-2048","rsa-pss-3072","rsa-pss-4096"], "description": "cred and run only: what kind of key the value is."},
     "key_encoding": {"type": "string", "enum": ["raw","base64","hex","base32","pem"], "description": "cred and run only: how the value is written (default by key_type: base64 for AEAD, HMAC and mlkem types, base32 for totp, pem for the other asymmetric types)."},
     "derive":     {"type": "boolean", "description": "cred and run only: true derives an AEAD or HMAC key from any secret instead of reading the value as a key."},
     "version":    {"type": "integer", "description": "key only: a version of the crypto key, for public_key or a raw ciphertext. Default: the current version (decrypt of raw ciphertext tries every usable version)."},
@@ -799,7 +799,7 @@ func aclRefusesKey(ctx context.Context, env *cryptoops.Envelope, scope, userID, 
 // caller named.
 func keyFromSecret(src string, ref keyRef, scope string, secret []byte) (*cryptoKey, tools.Result, bool) {
 	if ref.KeyType == "" {
-		return nil, errValidation("key_type is required for a "+sourceWord(src)+" key", "Add key_type: aes-256-gcm, xchacha20-poly1305, hmac-sha256, hmac-sha512, ed25519, ecdsa-p256, mlkem768-x25519 or totp."), false
+		return nil, errValidation("key_type is required for a "+sourceWord(src)+" key", "Add key_type: aes-256-gcm, xchacha20-poly1305, hmac-sha256, hmac-sha512, ed25519, ecdsa-p256, ml-dsa-65, mlkem768-x25519 or totp."), false
 	}
 	kt, err := cryptoops.ParseKeyType(ref.KeyType)
 	if err != nil {
@@ -1212,7 +1212,7 @@ func (c *Crypto) verify(k *cryptoKey, in cryptoInput) tools.Result {
 func (c *Crypto) verifyWithPublicKey(in cryptoInput) tools.Result {
 	kt, pub, err := cryptoops.ParsePublicKey(in.PublicKey)
 	if err != nil {
-		return errValidation("verify: public_key is not a PEM or JWK Ed25519, P-256 or RSA (2048, 3072 or 4096-bit) public key", "")
+		return errValidation("verify: public_key is not a PEM or JWK ML-DSA, Ed25519, P-256 or RSA (2048, 3072 or 4096-bit) public key", "")
 	}
 	if strings.Count(in.Signature, ".") == 2 && in.Data == "" {
 		payload, kid, ok := cryptoops.VerifyJWS(kt, nil, pub, in.Signature)
@@ -1259,6 +1259,8 @@ func publicKeyResult(k *cryptoKey, pub crypto.PublicKey, v int, kid string) tool
 		jwk["use"], jwk["alg"] = "enc", "ECDH-ES"
 	case k.keyType.IsHybridKEM():
 		jwk["use"] = "enc" // its "alg" is part of the key
+	case k.keyType.IsMLDSA():
+		jwk["use"] = "sig"
 	case k.keyType.IsRecipient():
 		jwk["use"], jwk["alg"] = "enc", "RSA-OAEP-256"
 	case strings.HasPrefix(string(k.keyType), "rsa-pss-"):

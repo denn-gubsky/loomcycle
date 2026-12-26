@@ -24,6 +24,12 @@ func jwsAlg(k KeyType) (string, error) {
 		return "ES256", nil
 	case RSAPSS2048, RSAPSS3072, RSAPSS4096:
 		return "PS256", nil
+	case MLDSA44:
+		return "ML-DSA-44", nil
+	case MLDSA65:
+		return "ML-DSA-65", nil
+	case MLDSA87:
+		return "ML-DSA-87", nil
 	}
 	return "", fmt.Errorf("cryptoops: %s cannot sign a JWS", k)
 }

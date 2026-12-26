@@ -179,7 +179,7 @@ export const accessCredentials: Translations<typeof en> = {
   "access.credentials.key.importExisting": "Импортировать существующий ключ…",
   "access.credentials.key.quantum": "не защищён от квантовых атак",
   "access.credentials.key.quantum.title":
-    "Квантовый компьютер сможет взломать ключ этого типа. Для шифрования создайте ключ mlkem768-x25519 и перенесите на него данные инструментом Crypto: rewrap с to_key.",
+    "Квантовый компьютер сможет взломать ключ этого типа. Для шифрования создайте ключ mlkem768-x25519 и перенесите на него данные инструментом Crypto: rewrap с to_key. Для подписей создайте ключ ml-dsa-65.",
   "access.credentials.key.pill.title": "криптографический ключ — его материал никогда не показывается",
   "access.credentials.key.expiredAt": "срок истек {date}",
   "access.credentials.key.expiresAt": "действует до {date}",

@@ -44,21 +44,23 @@ func (p PostQuantumPolicy) refusesNew(op string, k cryptoops.KeyType) (tools.Res
 	return errPermission(fmt.Sprintf("%s: this deployment requires post-quantum keys, and a quantum computer would break %s", op, k), replacementHint(k)), true
 }
 
-// warning is the note a new vulnerable key carries, "" for none. Only a type
-// with a replacement gets one: a warning nobody can act on is noise.
+// warning is the note a new vulnerable key carries, "" for none.
 func (p PostQuantumPolicy) warning(k cryptoops.KeyType) string {
 	r := k.Replacement()
 	if p == config.PostQuantumAllow || r == "" {
 		return ""
 	}
+	if k.IsSigning() {
+		return fmt.Sprintf("a quantum computer could forge %s signatures, which matters for one that must hold for years; use %s unless the other side cannot verify it (Git hosts cannot)", k, r)
+	}
 	return fmt.Sprintf("a quantum computer would break %s, and what is encrypted to it today can be kept until then; use %s unless the other side cannot", k, r)
 }
 
 func replacementHint(k cryptoops.KeyType) string {
-	if r := k.Replacement(); r != "" {
-		return fmt.Sprintf("Use an %s key. Move what an old key encrypted with rewrap and to_key; decrypt still works.", r)
+	if k.IsSigning() {
+		return fmt.Sprintf("Use an %s key; verify still works with the old one.", k.Replacement())
 	}
-	return "A symmetric key (hmac-sha256) signs a JWS both sides hold the key for; verify still works."
+	return fmt.Sprintf("Use an %s key. Move what an old key encrypted with rewrap and to_key; decrypt still works.", k.Replacement())
 }
 
 // rewrapTo moves a ciphertext to another crypto key: it is opened with its own

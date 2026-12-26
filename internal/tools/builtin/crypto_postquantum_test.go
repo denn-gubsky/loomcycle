@@ -205,7 +205,7 @@ func TestPostQuantumPolicy_WarnAllowRequire(t *testing.T) {
 	if w, _ := out["warning"].(string); !strings.Contains(w, "mlkem768-x25519") || out["quantum_vulnerable"] != true {
 		t.Errorf("generate rsa = %v", out)
 	}
-	if out := genKey(t, cd, ctx, "tenant", "sig", "ed25519"); out["warning"] != nil || out["quantum_vulnerable"] != true {
+	if out := genKey(t, cd, ctx, "tenant", "sig", "ed25519"); !strings.Contains(out["warning"].(string), "ml-dsa-65") || out["quantum_vulnerable"] != true {
 		t.Errorf("generate ed25519 = %v: no replacement to name yet, but it is vulnerable", out)
 	}
 	genKey(t, cd, ctx, "tenant", "aes", "aes-256-gcm")
@@ -314,9 +314,11 @@ func TestCrypto_RewrapToKeyFromACredentialAndAKMSKey(t *testing.T) {
 
 func TestCryptoKMS_APostQuantumTypeIsRefusedByName(t *testing.T) {
 	_, cd, ctx, _, addr := kmsFixture(t, "tenant")
-	_, res := credExec(t, cd, ctx, vaultKeyBody("x", "mlkem768-x25519", addr, "orders"))
-	if !res.IsError || !strings.Contains(res.Text, "cannot be held in a KMS") {
-		t.Errorf("%s, want a refusal naming the type", res.Text)
+	for _, kt := range []string{"mlkem768-x25519", "ml-dsa-65"} {
+		_, res := credExec(t, cd, ctx, vaultKeyBody("x", kt, addr, "orders"))
+		if !res.IsError || !strings.Contains(res.Text, "cannot be held in a KMS") {
+			t.Errorf("%s: %s, want a refusal naming the type", kt, res.Text)
+		}
 	}
 
 	cd.PostQuantum = config.PostQuantumRequire
@@ -355,6 +357,57 @@ func TestCrypto_ACiphertextAtTheCapIsReadBack(t *testing.T) {
 			if err := os.Remove(filepath.Join(root, "out")); err != nil {
 				t.Fatal(err)
 			}
+		}
+	}
+}
+
+// An ML-DSA key signs raw and as a JWS under require, and whoever has its
+// public half, as PEM or JWK, verifies both without holding a key.
+func TestCrypto_MLDSAKeySignsUnderRequire(t *testing.T) {
+	c, cd, ctx := cryptoFixture(t, "tenant")
+	c.PostQuantum, cd.PostQuantum = config.PostQuantumRequire, config.PostQuantumRequire
+	_, _, noScope := cryptoFixture(t)
+	for _, kt := range []string{"ml-dsa-44", "ml-dsa-65", "ml-dsa-87"} {
+		if out := genKey(t, cd, ctx, "tenant", "s", kt); out["warning"] != nil || out["quantum_vulnerable"] != nil {
+			t.Errorf("%s: a warning on a post-quantum key: %v", kt, out)
+		}
+		pub, res := cryptoExec(t, c, ctx, `{"op":"public_key","key":"s"}`)
+		mustOK(t, "public_key", res)
+		jwk := pub["jwk"].(map[string]any)
+		if jwk["kty"] != "AKP" || jwk["use"] != "sig" || jwk["alg"] != strings.ToUpper(kt) || jwk["kid"] != "s.v1" {
+			t.Errorf("%s: jwk alg %v use %v kid %v", kt, jwk["alg"], jwk["use"], jwk["kid"])
+		}
+		jwkText, _ := json.Marshal(jwk)
+		for _, format := range []string{"raw", "jws"} {
+			out, res := cryptoExec(t, c, ctx, `{"op":"sign","key":"s","data":"report","format":"`+format+`"}`)
+			mustOK(t, "sign", res)
+			sig, data := out["signature"].(string), `"data":"report",`
+			if format == "jws" {
+				data = ""
+			}
+			for who, key := range map[string]string{"held": `"key":"s"`, "pem": `"public_key":` + quoted(pub["pem"].(string)), "jwk": `"public_key":` + quoted(string(jwkText))} {
+				vctx := ctx
+				if who != "held" {
+					vctx = noScope
+				}
+				got, res := cryptoExec(t, c, vctx, `{"op":"verify",`+data+key+`,"signature":"`+sig+`"}`)
+				mustOK(t, "verify", res)
+				if got["valid"] != true || (format == "jws" && got["payload"] != "report") {
+					t.Errorf("%s %s with the %s key: %v", kt, format, who, got)
+				}
+			}
+			if format == "raw" {
+				if got, _ := cryptoExec(t, c, ctx, `{"op":"verify","data":"rep0rt","key":"s","signature":"`+sig+`"}`); got["valid"] != false {
+					t.Errorf("%s: other data verifies", kt)
+				}
+			}
+		}
+		if _, res := cryptoExec(t, c, ctx, `{"op":"encrypt","key":"s","plaintext":"x"}`); !res.IsError {
+			t.Errorf("%s: a signing key encrypts", kt)
+		}
+		for _, body := range []string{`{"op":"set_min_version","scope":"tenant","name":"s","min_version":2}`, `{"op":"delete","scope":"tenant","name":"s"}`} {
+			_, res := credExec(t, cd, ctx, body)
+			mustOK(t, body, res)
 		}
 	}
 }

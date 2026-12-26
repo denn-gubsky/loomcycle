@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/hpke"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -70,7 +71,7 @@ func VerifyMAC(k KeyType, key, data, mac []byte) bool {
 }
 
 // Sign produces a raw signature: 64 bytes for Ed25519 (RFC 8032, over data
-// itself) and a 64-byte r||s for ECDSA P-256 over SHA-256(data). MAC types are
+// itself), ML-DSA over data itself (2,420 to 4,627 bytes) and a 64-byte r||s for ECDSA P-256 over SHA-256(data). MAC types are
 // refused here — they sign only through SignJWS, where the alg is pinned.
 func Sign(k KeyType, key, data []byte) ([]byte, error) {
 	if !k.IsSigning() {
@@ -81,6 +82,9 @@ func Sign(k KeyType, key, data []byte) ([]byte, error) {
 	}
 	if k == Ed25519 {
 		return ed25519.Sign(ed25519.NewKeyFromSeed(key), data), nil
+	}
+	if k.IsMLDSA() {
+		return signMLDSA(k, key, data)
 	}
 	if k.isRSAPSS() {
 		priv, err := parseRSAPrivate(k, key)
@@ -106,7 +110,7 @@ func Sign(k KeyType, key, data []byte) ([]byte, error) {
 }
 
 // Verify checks a raw signature from Sign against pub. pub must be the key
-// kind k implies (ed25519.PublicKey or a P-256 *ecdsa.PublicKey); a mismatch
+// kind k implies (such as ed25519.PublicKey or a P-256 *ecdsa.PublicKey); a mismatch
 // is false, never a cross-algorithm attempt.
 func Verify(k KeyType, pub crypto.PublicKey, data, sig []byte) bool {
 	switch k {
@@ -125,6 +129,9 @@ func Verify(k KeyType, pub crypto.PublicKey, data, sig []byte) bool {
 		r := new(big.Int).SetBytes(sig[:32])
 		s := new(big.Int).SetBytes(sig[32:])
 		return ecdsa.Verify(pk, digest[:], r, s)
+	}
+	if k.IsMLDSA() {
+		return verifyMLDSA(k, pub, data, sig)
 	}
 	if k.isRSAPSS() {
 		pk, ok := pub.(*rsa.PublicKey)
@@ -145,7 +152,7 @@ func pssOptions() *rsa.PSSOptions {
 
 // PublicKeyOf returns the public half of an asymmetric key: ed25519.PublicKey,
 // *ecdsa.PublicKey, *ecdh.PublicKey (X25519), hpke.PublicKey (the ML-KEM
-// hybrids) or *rsa.PublicKey. This is the
+// hybrids), *mldsa.PublicKey or *rsa.PublicKey. This is the
 // only key-derived value safe to show a model.
 func PublicKeyOf(k KeyType, key []byte) (crypto.PublicKey, error) {
 	if !k.IsSigning() && !k.IsRecipient() {
@@ -171,6 +178,12 @@ func PublicKeyOf(k KeyType, key []byte) (crypto.PublicKey, error) {
 		return priv.PublicKey(), nil
 	case k.IsHybridKEM():
 		priv, err := hybridPrivate(k, key)
+		if err != nil {
+			return nil, err
+		}
+		return priv.PublicKey(), nil
+	case k.IsMLDSA():
+		priv, err := mldsaPrivate(k, key)
 		if err != nil {
 			return nil, err
 		}
@@ -201,8 +214,8 @@ func PublicKeyPEM(pub crypto.PublicKey) (string, error) {
 }
 
 // PublicKeyJWK encodes pub as a JWK (RFC 7517): OKP/Ed25519 or OKP/X25519
-// (RFC 8037), EC/P-256, RSA, or AKP (RFC 9964) for an ML-KEM hybrid, whose
-// "alg" is part of the key. kid is included only when non-empty. An RSA
+// (RFC 8037), EC/P-256, RSA, or AKP (RFC 9964) for ML-DSA and the ML-KEM
+// hybrids, whose "alg" is part of the key. kid is included only when non-empty. An RSA
 // key's purpose is not in the key, so its JWK carries no "alg"; the caller
 // that knows the type may add one.
 func PublicKeyJWK(pub crypto.PublicKey, kid string) (map[string]any, error) {
@@ -223,6 +236,12 @@ func PublicKeyJWK(pub crypto.PublicKey, kid string) (map[string]any, error) {
 			return nil, err
 		}
 		jwk = map[string]any{"kty": "AKP", "alg": alg, "pub": b64(pub.(hpke.PublicKey).Bytes())}
+	case MLDSA44, MLDSA65, MLDSA87:
+		alg, err := jwsAlg(kt)
+		if err != nil {
+			return nil, err
+		}
+		jwk = map[string]any{"kty": "AKP", "alg": alg, "pub": b64(pub.(*mldsa.PublicKey).Bytes())}
 	case rsaFamily:
 		pk := pub.(*rsa.PublicKey)
 		jwk = map[string]any{"kty": "RSA", "n": b64(pk.N.Bytes()), "e": b64(big.NewInt(int64(pk.E)).Bytes())}
@@ -241,9 +260,9 @@ func PublicKeyJWK(pub crypto.PublicKey, kid string) (map[string]any, error) {
 
 // ParsePublicKey reads a PKIX "PUBLIC KEY" PEM or a JWK JSON object holding a
 // key that VERIFIES signatures, and returns the signing type it implies: an
-// Ed25519 or P-256 key, or an RSA key as rsa-pss-<bits>. An X25519 key is
+// ML-DSA, Ed25519 or P-256 key, or an RSA key as rsa-pss-<bits>. An X25519 key is
 // refused (it cannot verify). A JWK "alg" or "use" member is ignored, since
-// the type comes from kty/crv and the size.
+// the type comes from kty/crv and the size; only an AKP key's type is its "alg".
 func ParsePublicKey(s string) (KeyType, crypto.PublicKey, error) {
 	kt, pub, err := parsePublicAny(s)
 	if err != nil {
@@ -261,7 +280,7 @@ func ParsePublicKey(s string) (KeyType, crypto.PublicKey, error) {
 // ParseRecipientKey reads a PEM or JWK public key to ENCRYPT to, and returns
 // the recipient type it implies: x25519, an ML-KEM hybrid, or an RSA key as
 // rsa-oaep-<bits>. A
-// signature key (Ed25519, P-256) is refused.
+// signature key (ML-DSA, Ed25519, P-256) is refused.
 func ParseRecipientKey(s string) (KeyType, crypto.PublicKey, error) {
 	kt, pub, err := parsePublicAny(s)
 	if err != nil {
@@ -351,9 +370,21 @@ func parseJWK(s string) (KeyType, crypto.PublicKey, error) {
 		return ECDSAP256, pub, nil
 	case j.Kty == "AKP":
 		// Here "alg" is the key's type, not a hint: RFC 9964 requires it.
+		if kt := mldsaTypeByAlg(j.Alg); kt != "" {
+			raw, err := dec(j.Pub)
+			if err != nil {
+				return "", nil, errors.New("cryptoops: AKP JWK \"pub\" is not base64url")
+			}
+			params, _ := kt.mldsaParams()
+			pub, err := mldsa.NewPublicKey(params, raw)
+			if err != nil {
+				return "", nil, fmt.Errorf("cryptoops: AKP JWK \"pub\" is not a valid %s public key", kt)
+			}
+			return kt, pub, nil
+		}
 		kt := map[string]KeyType{jweAlgHPKE9: MLKEM768X25519, jweAlgHPKE10: MLKEM1024P384}[j.Alg]
 		if kt == "" {
-			return "", nil, fmt.Errorf("cryptoops: unsupported AKP JWK alg=%q (want HPKE-9 or HPKE-10)", j.Alg)
+			return "", nil, fmt.Errorf("cryptoops: unsupported AKP JWK alg=%q (want ML-DSA-44, ML-DSA-65, ML-DSA-87, HPKE-9 or HPKE-10)", j.Alg)
 		}
 		raw, err := dec(j.Pub)
 		if err != nil {
