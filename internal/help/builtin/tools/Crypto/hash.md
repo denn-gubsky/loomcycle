@@ -8,6 +8,7 @@ description: "Crypto op=hash — SHA-256, SHA-512, SHA3-256 or SHA3-512 digest o
 
 - `data` (required) — what to hash. Text, or base64 with
   `input_encoding: "base64"`.
+- `input_encoding` — `text` (default), or `base64` when `data` is base64 bytes.
 - `from` — read the data from a store instead: `volume:<path>`,
   `memory:<scope>/<key>`, `document:<scope>/<chunk_id>` or
   `workspace:<name>:<path>`.
