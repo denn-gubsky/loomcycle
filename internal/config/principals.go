@@ -274,6 +274,15 @@ func denyDeclaredPrincipalBearers(layers []Layer) {
 				Gates map[string]struct {
 					HMACSecretEnv string `yaml:"hmac_secret_env"`
 				} `yaml:"gates"`
+				// The alarm email's password, which no server but the mail
+				// server may see.
+				Guard struct {
+					Alarm struct {
+						Email struct {
+							PasswordEnv string `yaml:"password_env"`
+						} `yaml:"email"`
+					} `yaml:"alarm"`
+				} `yaml:"guard"`
 			} `yaml:"auth"`
 		}
 		// A partial decode still yields the names it reached.
@@ -282,6 +291,9 @@ func denyDeclaredPrincipalBearers(layers []Layer) {
 			if p.TokenEnv != "" {
 				principalBearerEnvs.add(p.TokenEnv)
 			}
+		}
+		if env := doc.Auth.Guard.Alarm.Email.PasswordEnv; env != "" {
+			principalBearerEnvs.add(env)
 		}
 		for _, g := range doc.Auth.Gates {
 			if g.HMACSecretEnv != "" {

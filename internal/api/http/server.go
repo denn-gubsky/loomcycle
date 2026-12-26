@@ -113,6 +113,7 @@ type Server struct {
 	guardOnce sync.Once
 	// authWatchDetector is authWatch's, built on first use.
 	authWatchDetector *authwatch.Detector
+	authWatchMailer   *authwatch.Mailer
 	authWatchOnce     sync.Once
 	// surfaceRunner starts a run a parked surface's event asks for (RFC IH
 	// P4b); nil is RunOnce. Tests stand in for it.
@@ -4334,10 +4335,7 @@ func (s *Server) routes() *http.ServeMux {
 	// optional type + date-range filter. Drives the Web UI's
 	// /ui/audit page. Bearer-authed admin surface.
 	mux.Handle("GET /v1/_events", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListEvents))))
-	// RFC JB: attacks on sign-in and caught addresses (auth_watch.go).
-	mux.Handle("GET /v1/_authguard", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardGet))))
-	mux.Handle("POST /v1/_authguard/release", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardRelease))))
-	mux.Handle("POST /v1/_authguard/alarms/{id}/seen", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardAlarmSeen))))
+	s.authGuardRoutes(mux)
 	// RFC FZ Part E — the store-backed audit chain as JSONL. Not the run event
 	// log above. ScopeTenant (the route table, authz.HTTPRoute), carved out of the member path.
 	mux.Handle("GET /v1/_audit", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuditExport))))

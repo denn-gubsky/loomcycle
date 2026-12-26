@@ -346,6 +346,7 @@ var httpRoutes = []Route{
 	// RFC JB: attacks on sign-in and caught addresses, across every tenant.
 	row("GET /v1/_authguard", ScopeAdmin, false, q("read", "runtime", "audit")),
 	row("POST /v1/_authguard/alarms/{id}/seen", ScopeAdmin, false, q("manage", "runtime", "config")),
+	row("POST /v1/_authguard/email/test", ScopeAdmin, false, q("manage", "runtime", "config")),
 	row("POST /v1/_authguard/release", ScopeAdmin, false, q("manage", "runtime", "config")),
 	// The password gate's management API: the tenant operator's, and an
 	// auth:manage credential's (admitted by the HTTP gate). Every route asks

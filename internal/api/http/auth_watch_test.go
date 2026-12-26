@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/alertmail"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auditchain"
 	"github.com/denn-gubsky/loomcycle/internal/authguard"
@@ -220,5 +221,28 @@ func TestGuessFingerprint_IsKeyedWithoutAPepper(t *testing.T) {
 	s.cfg().Env.OperatorTokenPepper = testTokenPepper
 	if a("t", "x") != b("t", "x") {
 		t.Error("two replicas with one pepper disagree")
+	}
+}
+
+func TestAuthGuard_EmailSettingsNeverShowThePassword(t *testing.T) {
+	f := watchedFixture(t)
+	f.srv.cfg().ResolvedAuth.GuardEmail = nil
+	if code, _ := bearerCall(t, f.ts, bAdmin, "POST", "/v1/_authguard/email/test", ""); code != http.StatusConflict {
+		t.Fatalf("a test with no mail server: %d", code)
+	}
+	// Port 1 on this machine: nothing listens there.
+	f.srv.cfg().ResolvedAuth.GuardEmail = &config.AuthGuardEmail{PasswordEnv: "LOOMCYCLE_SMTP_PASSWORD", Server: alertmail.Server{Host: "127.0.0.1", Port: 1,
+		TLS: alertmail.TLSNone, Username: "loom", Password: "hunter2", From: "a@b.c", To: []string{"ops@example.com"}}}
+	code, raw := bearerCall(t, f.ts, bAdmin, "GET", "/v1/_authguard", "")
+	if code != http.StatusOK || strings.Contains(raw, "hunter2") || !strings.Contains(raw, `"password_set":true`) || !strings.Contains(raw, "LOOMCYCLE_SMTP_PASSWORD") {
+		t.Fatalf("GET: %d %s", code, raw)
+	}
+	if code, raw := bearerCall(t, f.ts, bAdmin, "POST", "/v1/_authguard/email/test", ""); code != http.StatusBadGateway || !strings.Contains(raw, "email_failed") || strings.Contains(raw, "hunter2") {
+		t.Fatalf("a test with a dead mail server: %d %s", code, raw)
+	}
+	f.guessBearers(20, 6)
+	f.srv.authWatch().Flush(context.Background())
+	if v := f.guardView(t); len(v.Alarms) != 1 || v.Alarms[0].Email == nil || v.Alarms[0].Email.State != "pending" {
+		t.Fatalf("alarms = %+v", v.Alarms)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/alertmail"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authgate"
@@ -38,12 +39,24 @@ const authGuardListMax = 200
 
 func (s *Server) authWatch() *authwatch.Detector {
 	s.authWatchOnce.Do(func() {
+		s.authWatchMailer = authwatch.NewMailer(authwatch.MailOptions{
+			Store: func() store.AuthGuardStore { return s.store },
+			Server: func() (alertmail.Server, bool) {
+				e := s.cfg().ResolvedAuth.GuardEmail
+				if e == nil {
+					return alertmail.Server{}, false
+				}
+				return e.Server, true
+			},
+			Address: func(source string) string { return s.authWatchDetector.Address(source) },
+		})
 		s.authWatchDetector = authwatch.New(authwatch.Options{
 			Store:       func() store.AuthGuardStore { return s.store },
 			Enabled:     func() bool { return s.cfg().ResolvedAuth.AuthGuardMode() != config.AuthGuardLimits },
 			SourceKey:   s.watchedSourceKey,
 			Fingerprint: s.guessFingerprint(),
 			Audit:       s.recordAuthAudit,
+			Mailer:      s.authWatchMailer,
 		})
 	})
 	return s.authWatchDetector
@@ -58,6 +71,17 @@ func (s *Server) StartAuthWatch(ctx context.Context) {
 	d := s.authWatch()
 	s.AuthGuard().SetWatcher(d)
 	safego.Go(ctx, "auth.watch", func() { d.Run(ctx) })
+	// On its own: a mail server that does not answer must not hold up the
+	// search.
+	safego.Go(ctx, "auth.watch.mail", func() { s.authWatchMailer.Run(ctx) })
+}
+
+// authGuardRoutes registers the guard's admin routes.
+func (s *Server) authGuardRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /v1/_authguard", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardGet))))
+	mux.Handle("POST /v1/_authguard/release", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardRelease))))
+	mux.Handle("POST /v1/_authguard/email/test", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardEmailTest))))
+	mux.Handle("POST /v1/_authguard/alarms/{id}/seen", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardAlarmSeen))))
 }
 
 // watchedSourceKey names a client address in the guard's records: keyed as the
@@ -116,6 +140,11 @@ func (s *Server) writeAuthGuardMetrics(w io.Writer, replicaLabels string) {
 	fmt.Fprintln(w, "# HELP loomcycle_auth_guard_dropped_total Sign-in attempts the search for attacks did not look at because its queue was full; the limit on one address still counted them.")
 	fmt.Fprintln(w, "# TYPE loomcycle_auth_guard_dropped_total counter")
 	fmt.Fprintf(w, "loomcycle_auth_guard_dropped_total%s %d\n", replicaLabels, c.Dropped)
+	sent, failed := s.authWatchMailer.Counts()
+	fmt.Fprintln(w, "# HELP loomcycle_auth_guard_emails_total Alarm emails this replica sent, and those it gave up on after three tries.")
+	fmt.Fprintln(w, "# TYPE loomcycle_auth_guard_emails_total counter")
+	fmt.Fprintf(w, "loomcycle_auth_guard_emails_total%s %d\n", mergeLabels(replicaLabels, map[string]string{"result": "sent"}), sent)
+	fmt.Fprintf(w, "loomcycle_auth_guard_emails_total%s %d\n", mergeLabels(replicaLabels, map[string]string{"result": "failed"}), failed)
 }
 
 type authGuardAttack struct {
@@ -155,6 +184,75 @@ type authGuardAlarm struct {
 	CreatedAt time.Time  `json:"created_at"`
 	SeenAt    *time.Time `json:"seen_at,omitempty"`
 	SeenBy    string     `json:"seen_by,omitempty"`
+	// Email is what became of its email, absent when none was wanted.
+	Email *authGuardEmailState `json:"email,omitempty"`
+}
+
+type authGuardEmailState struct {
+	// State is pending, sending, sent or failed.
+	State string     `json:"state"`
+	At    *time.Time `json:"at,omitempty"`
+	Error string     `json:"error,omitempty"`
+}
+
+// authGuardEmailView is auth.guard.alarm.email as an admin sees it. The
+// password is never in it.
+type authGuardEmailView struct {
+	Host        string   `json:"host"`
+	Port        int      `json:"port"`
+	TLS         string   `json:"tls"`
+	Username    string   `json:"username,omitempty"`
+	PasswordEnv string   `json:"password_env,omitempty"`
+	PasswordSet bool     `json:"password_set"`
+	From        string   `json:"from"`
+	To          []string `json:"to"`
+	// Last is how the latest email went, on any replica.
+	Last *authGuardEmailState `json:"last,omitempty"`
+}
+
+func (s *Server) authGuardEmail(alarms []store.AuthAlarmRow) *authGuardEmailView {
+	e := s.cfg().ResolvedAuth.GuardEmail
+	if e == nil {
+		return nil
+	}
+	out := &authGuardEmailView{Host: e.Host, Port: e.Port, TLS: e.TLS, Username: e.Username, PasswordEnv: e.PasswordEnv,
+		PasswordSet: e.Password != "", From: e.From, To: e.To}
+	var last store.AuthAlarmRow
+	for _, a := range alarms {
+		if (a.MailState == store.AuthAlarmMailSent || a.MailState == store.AuthAlarmMailFailed) && a.MailAt.After(last.MailAt) {
+			last = a
+		}
+	}
+	out.Last = emailState(last)
+	return out
+}
+
+func emailState(a store.AuthAlarmRow) *authGuardEmailState {
+	if a.MailState == "" {
+		return nil
+	}
+	return &authGuardEmailState{State: a.MailState, At: timeOrNil(a.MailAt), Error: a.MailError}
+}
+
+// handleAuthGuardEmailTest serves POST /v1/_authguard/email/test: it sends a
+// test email to the configured recipients and says how it went.
+func (s *Server) handleAuthGuardEmailTest(w http.ResponseWriter, r *http.Request) {
+	e := s.cfg().ResolvedAuth.GuardEmail
+	if e == nil {
+		writeJSONError(w, http.StatusConflict, "email_not_configured", "set auth.guard.alarm.email first")
+		return
+	}
+	s.authWatch()
+	refused, err := s.authWatchMailer.Test(r.Context(), e.Server)
+	if errors.Is(err, authwatch.ErrTestRunning) {
+		writeJSONError(w, http.StatusTooManyRequests, "test_running", err.Error())
+		return
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, "email_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"sent_to": len(e.To) - refused, "refused": refused})
 }
 
 // passwordResult is how a password check that ended in err went; false when
@@ -208,7 +306,9 @@ func (s *Server) handleAuthGuardGet(w http.ResponseWriter, r *http.Request) {
 		Attacks  []authGuardAttack `json:"attacks"`
 		Caught   []authGuardSource `json:"caught"`
 		Alarms   []authGuardAlarm  `json:"alarms"`
-	}{Mode: s.cfg().ResolvedAuth.AuthGuardMode(), Attacks: []authGuardAttack{}, Caught: []authGuardSource{}, Alarms: []authGuardAlarm{}}
+		// Email is absent when alarms are not emailed.
+		Email *authGuardEmailView `json:"email,omitempty"`
+	}{Mode: s.cfg().ResolvedAuth.AuthGuardMode(), Email: s.authGuardEmail(alarms), Attacks: []authGuardAttack{}, Caught: []authGuardSource{}, Alarms: []authGuardAlarm{}}
 	for _, a := range attacks {
 		out.Attacks = append(out.Attacks, authGuardAttack{ID: a.ID, Target: a.Target, Running: a.Running, StartedAt: a.StartedAt,
 			ActiveAt: a.ActiveAt, EndedAt: timeOrNil(a.EndedAt), Surfaces: append([]string{}, a.Surfaces...), Credentials: a.Credentials,
@@ -220,7 +320,7 @@ func (s *Server) handleAuthGuardGet(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, a := range alarms {
 		out.Alarms = append(out.Alarms, authGuardAlarm{ID: a.ID, Kind: a.Kind, AttackID: a.AttackID, SourceID: a.Source,
-			Address: d.Address(a.Source), Target: a.Target, CreatedAt: a.CreatedAt, SeenAt: timeOrNil(a.SeenAt), SeenBy: a.SeenBy})
+			Address: d.Address(a.Source), Target: a.Target, CreatedAt: a.CreatedAt, SeenAt: timeOrNil(a.SeenAt), SeenBy: a.SeenBy, Email: emailState(a)})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
