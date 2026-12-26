@@ -21,6 +21,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/cryptoops"
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 )
 
 // doctor_postquantum.go — RFC JD §5.4: what a quantum computer could open.
@@ -226,12 +227,13 @@ func checkKeyExchange(r *doctorRun, cfg configForDoctor, providers []string) {
 	defer cancel()
 	var wg sync.WaitGroup
 	for i, id := range ids {
+		answers[i] = answer{id: id, err: errors.New("the check failed")} // what a panic leaves
 		wg.Add(1)
-		go func() {
+		safego.Go(ctx, "doctor.key_exchange", func() {
 			defer wg.Done()
 			curve, err := keyExchangeForDoctor(ctx, origins[i])
 			answers[i] = answer{id, curve, err}
-		}()
+		})
 	}
 	wg.Wait()
 	for _, a := range answers {
