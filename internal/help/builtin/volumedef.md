@@ -53,7 +53,9 @@ the create fails instead of following it out of the dynamic root.
   the agents it spawns. It is **auto-purged when the top-level run completes** (a
   singleton sweeper backstops crashes). A team walk started with `mode: "detach"` uses
   its starter's ephemeral volumes and keeps them until it ends, even past the
-  top-level run. Requires an active run; refused if the name
+  top-level run. A walk that no run started (over HTTP or MCP, by a schedule, a
+  webhook or a subscription) is a top-level run itself: its agents share its
+  ephemeral volumes, and its end removes them. Requires an active run; refused if the name
   collides with a static volume or already exists in this run. There is no
   `delete`/`purge` for ephemeral volumes — lifetime is the run.
 - **create** `{name, ephemeral: true, mode, source: {git: {...}}}` — make a

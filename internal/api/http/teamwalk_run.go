@@ -21,6 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/teamrun"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 )
 
 // A team walk is a RUN.
@@ -189,6 +190,15 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 		heldRoot = ident.RootRunID
 		s.runTrees.hold(heldRoot)
 	}
+	// A walk no run tree started (over HTTP or MCP, by a schedule, a webhook or
+	// a subscription) is the root of its own, as a top-level run is: its
+	// members share ephemeral volumes, the file inbox and run-scope SQL Memory,
+	// and an MCP server's ${run.root_run_id} names the walk (RFC JC, L13).
+	// Without it they had no tree at all. finish tears the tree down.
+	ownsTree := ident.RootRunID == ""
+	if ownsTree {
+		walkCtx = s.withOwnRunTree(walkCtx, runID)
+	}
 	if trigger != nil {
 		// The keys name THIS row. A walk a member of this one starts is its
 		// own run and must not claim them again.
@@ -257,8 +267,33 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 		if heldRoot != "" && s.runTrees.release(heldRoot) {
 			s.purgeEphemeralVolumesForRun(heldRoot)
 		}
+		if ownsTree {
+			// A background run a member left behind holds the tree; the purge
+			// is then its to make.
+			s.purgeEphemeralVolumesForRun(runID)
+		}
 	}
 	return walkCtx, runID, finish, nil
+}
+
+// withOwnRunTree makes runID the root of the run tree started under ctx, with
+// the state a top-level run gives its tree: one ephemeral volume set and one
+// file inbox, shared by every run below it. A walk is never interactive, so its
+// inbox is the tree's own and not a chat's. The caller purges the tree when the
+// run ends (purgeEphemeralVolumesForRun).
+func (s *Server) withOwnRunTree(ctx context.Context, runID string) context.Context {
+	ident := tools.RunIdentity(ctx)
+	ident.RootRunID = runID
+	ctx = tools.WithRunIdentity(ctx, ident)
+	set, _ := s.treeSets.acquire(runID) // dropped with the tree's purge
+	ctx = tools.WithEphemeralVolumes(ctx, set)
+	ctx = inbox.With(ctx, s.inboxService(), s.treeInbox(ctx, runID, ""))
+	// A walk has no AgentDef to make its tree's volumes read-only, and the
+	// request it came from is no run, so its policy says nothing about them.
+	// Left at that, members inherited "read-only" for the volumes they make.
+	// An agent whose definition says `ephemeral_volumes: ro` still has them so.
+	ctx = tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) { p.EphemeralWritable = true })
+	return s.withEphemeralRecord(ctx, runID)
 }
 
 // heartbeatWalk pulses the walk run's heartbeat until the returned stop is

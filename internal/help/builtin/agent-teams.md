@@ -822,6 +822,13 @@ starter's top-level run ends first. Stop it by its own `run_id` —
 the walk started. A walk run without `mode` belongs to its caller, and
 cancelling the caller cancels it.
 
+A walk that no run started — over HTTP or MCP, by a schedule, a webhook or a
+subscription — is the top of its own run tree. Its agents share one set of
+ephemeral volumes, one file inbox and run-scope SQL Memory, and the limits
+counted per run tree (generated media, ontology proposals) count for the whole
+walk. When the walk ends these are removed; documents, named volumes and
+workspaces are not.
+
 ## Running a team in poll mode
 
 `TeamDef op=run` waits for the walk by default: your call returns its whole
