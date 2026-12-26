@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.193) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.194) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,18 +214,20 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.193.0) tells an MCP server which user, agent and run
-each tool call comes from, gives its calls a time limit of their own and can
-show its pictures to the model. An admin's webhook can start a run that acts as
-the user it names. Team walks can be labelled, listed and watched together, and
-say which of them need a person. A server that others can reach no longer starts
-with a hand-set secret under 32 characters: read the upgrade notes in
+The most recent line (v1.194.0) notices when somebody guesses passwords or tokens
+from many addresses at once, and tells an admin in the Web UI, by email and in
+the audit trail; it does not block them yet. An application can ask for a new
+sign-in, a user's channel can deliver to that user's own webhook, and a tool
+server can be told which team walk a call belongs to. Read the upgrade notes in
 [`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.192.0 let a team limit each of its loops by itself and say where
-the work goes when the rounds are used up, and let a person step into a team
-walk: park a member and talk to it, pause before a state, or cancel a member and
-have the walk go on.
+Before it, v1.193.0 told an MCP server which user, agent and run each tool call
+comes from, and let an admin's webhook start a run that acts as the user it
+names. Team walks can be labelled, listed and watched together. A server that
+others can reach no longer starts with a hand-set secret under 32 characters.
+
+v1.192.0 let a team limit each of its loops by itself and say where the work
+goes when the rounds are used up, and let a person step into a team walk.
 
 v1.191.0 let you change which models agents run on while the service runs, for
 the deployment or for one tenant, let agents make pictures, drawings, sounds and

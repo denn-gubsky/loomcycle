@@ -8,6 +8,61 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.194.0
+
+*loomcycle now notices when somebody guesses passwords or tokens from many addresses at once, and tells an admin in the Web UI, by email and in the audit trail. It does not block them yet. An application can ask for a new sign-in, so a person who signed out can choose another account. A user's channel can deliver to that user's own webhook, and outbound webhooks have a page in the Web UI and methods in both clients. A tool server can be told which team walk a call belongs to, and a walk started directly gives its members the shared files and volumes that a walk started by an agent already had.*
+
+The v1.194 line: #3756 to #3771.
+- `@loomcycle/client` moves to 1.194.0 with `outboundWebhookDef`, `createOutboundWebhookDef` and `forkOutboundWebhookDef` (#3756); `prompt` on `beginAuthorize` (#3767); `root_run_id` on a single run (#3765); and `subject_known` on a channel publish and broadcast (#3764). The Python adapter moves to 1.194.0 (`python-v1.194.0`) with `outbound_webhook_def`, `root_run_id` and `subject_known`.
+- Migrations 0189 (an index on `channel_messages`, #3757), 0190 (four tables of the auth guard, #3763) and 0191 (the state of an alarm's email, #3768). SQLite is mirrored.
+- Proto: `ChannelDescriptor.webhooks_json` (17) (#3756), `subject_known` on the channel publish (8) and broadcast (4) responses (#3764), and `Agent.root_run_id` (33) (#3765). Code-js ABI unchanged (1.5.0). The workspace worker protocol is unchanged (7).
+- New routes, admin only: `GET /v1/_authguard`, `POST /v1/_authguard/release`, `POST /v1/_authguard/alarms/{id}/seen` (#3763) and `POST /v1/_authguard/email/test` (#3768).
+- New settings: `auth.guard.mode` (`observe`, #3763) and `auth.guard.alarm.email` (off, #3768).
+
+### Upgrade notes
+
+- **Coming from before v1.193.0, read its upgrade notes first.** A server that others can reach does not start with a hand-set secret under 32 characters. Run `loomcycle doctor` of the new version before you upgrade.
+- **Migration 0189 blocks channel publishing on Postgres while it builds its index (#3757).** On a large `channel_messages` table, upgrade at a quiet time.
+- **The search for attacks on sign-in is on (#3763).** It refuses nothing that was not refused before. It stores wrong credentials as keyed hashes for 24 hours, never as text. `auth.guard.mode: limits` turns it off. Behind a reverse proxy, set `auth.trusted_proxies`: without it every request has the proxy's address and no such attack can be seen.
+- **Stop the conversion workers before you change `LOOMCYCLE_WORKER_TOKEN` (#3760).** Their endpoint now limits wrong tokens, so workers still sending the old one can keep new workers at the same address out for up to 15 minutes.
+- **A refused sign-in is answered after at least 100 ms (#3760)**, at every route that takes a credential.
+- **A malformed channel cursor answers `400 channel_cursor_invalid`, no longer a 500 (#3764).** Over gRPC it is `InvalidArgument`.
+- **`prompt=login` and `prompt=select_account` are honoured on an app's sign-in (#3767).** An app that already sent one of them was ignored; its users are now asked to sign in again.
+- **Limits per run tree count for a whole walk started directly (#3766)**, for example on generated media. Before, each member had its own count.
+- **Upgrade every replica before you bind a webhook to a user-scope channel (#3757).** An older replica refuses such a channel.
+
+### Attacks on sign-in
+
+- **Guessing spread over many addresses is seen (#3763).** The limit on wrong credentials is per address, so somebody with 1,000 addresses had 1,000 times as many guesses and nobody was told. An attack is at least 100 different wrong credentials from at least 10 addresses in 15 minutes, or 1,000 from 50 in a day. A client that repeats one expired token does not count.
+- **Three alarms.** An attack started, an attack ended, and a right password or hand-set secret from an address that was guessing. The last one can mean that the secret has leaked.
+- **In the Web UI (#3771).** An admin sees a banner on every page until somebody marks the alarm as seen. The page compliance → sign-in attacks shows the alarms, the attacks and the addresses.
+- **By email (#3768).** Name a mail server and the recipients under `auth.guard.alarm.email`. At most 6 emails an hour, over TLS, with nothing in them that an attacker typed. A button sends a test.
+- **It only watches.** Refusing what it finds is planned, once there is data from real use. The numbers above are first guesses.
+- The guide is [`docs/configuration/auth-guard.md`](docs/configuration/auth-guard.md).
+
+### Apps and their users
+
+- **Ask for a new sign-in (#3767).** With `prompt=login` or `prompt=select_account` only a sign-in made after the app asked gets a code. The browser's old session stays, so a link cannot sign anybody out. The identity provider may still sign the person in without asking for a password.
+- **A publish says when the user is unknown (#3764)**, with `subject_known: false`. The message is stored all the same.
+
+### Webhooks to other systems
+
+- **A user's channel can deliver to that user's own webhook (#3757)**, else to the tenant's. A user with neither gets a refusal in the audit log. Agent-scope channels are still refused.
+- **Manage them in the Web UI and from code (#3756).** The Integrations page creates, tests and retires them and shows their deliveries.
+- The guide is now in the repository: [`docs/OUTBOUND_WEBHOOKS.md`](docs/OUTBOUND_WEBHOOKS.md) (#3758).
+
+### Team walks
+
+- **A tool server can be told the walk (#3765).** `${run.walk_id}` in an http server's headers names the walk a call belongs to, for a member and for the agents it starts. A single run's answer now has `root_run_id`.
+- **A walk started over HTTP or MCP, or by a schedule or a webhook, has its own run tree (#3766).** Its members can make ephemeral volumes, receive files from tools and share run-scope SQL Memory. Before, only a walk started by an agent gave them that.
+
+### Security and fixes
+
+- **The sign-in gates and the conversion workers use the shared guard (#3760).** The conversion worker endpoint had no limit on wrong tokens. Hand-set secrets sent at the same moment were all checked before the first failure counted; now fewer than 40 are.
+- Clearer Russian and Ukrainian webhook texts (#3762), a note on which MCP requests carry the caller's headers (#3770), and two test fixes (#3759, #3761).
+
+The search for attacks was tried on a real server with 1,000 simulated guesses from 200 addresses, and the emails against a stand-in mail server. The new sign-in prompt was not tried against a live identity provider, nor the walk header against a live tool server.
+
 ## What's in v1.193.0
 
 *An MCP server can now be told which user, agent and run each tool call comes from, may take longer than five minutes to answer, and can show its pictures to the model. A webhook can refuse a user it does not know and, when an admin allows it, start a run that acts as the user it names. Team walks can be labelled, found by label and watched on one stream, and each says which of its runs needs a person. A run's answer names the user it belongs to, its metadata can be read back, and a channel can be read on from the last message without consuming it. A server that others can reach no longer starts with a short hand-set secret, and the limit on wrong bearers now covers A2A and the workspace worker endpoint.*
