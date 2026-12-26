@@ -4894,6 +4894,9 @@ message PublishChannelResponse {
   bool held = 5;            // stored, not delivered until released (a hold: channel)
   bool awaiting_hooks = 6;  // stored, delivered only if the channel's hooks release it
   int32 dropped_oldest = 7; // oldest messages trimmed to stay within max_messages
+  // false: the tenant has no user record for the user addressed; the message
+  // is stored all the same. Unset otherwise.
+  optional bool subject_known = 8;
 }
 
 message SubscribeChannelRequest {
@@ -5072,6 +5075,7 @@ message BroadcastChannelsResponse {
   int32 published = 1;
   int32 failed = 2;
   repeated BroadcastChannelEntry results = 3;
+  optional bool subject_known = 4;  // as on PublishChannelResponse
 }
 
 // ========================

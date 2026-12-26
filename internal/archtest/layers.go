@@ -250,6 +250,9 @@ var layers = []layer{
 			// and prunes rows the store keeps. Package audit (the event and
 			// the file sink) stays in L0 so everything may record to it.
 			"internal/auditchain",
+			// Finds attacks in the sign-in attempts authguard reports, from
+			// rows every replica writes (RFC JB §4.2).
+			"internal/authwatch",
 			"internal/awaited",
 			"internal/channels",
 			"internal/coord",
@@ -433,6 +436,7 @@ var allowedSideways = []subsystemEdge{
 	// L3: store is the base of the layer; coord sits on it, and the run-state
 	// services sit on both.
 	{"internal/auditchain", "internal/store"},
+	{"internal/authwatch", "internal/store"},
 	{"internal/awaited", "internal/store"},
 	{"internal/channels", "internal/coord"},
 	{"internal/channels", "internal/store"},

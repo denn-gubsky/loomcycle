@@ -95,6 +95,7 @@ GET /v1/_authgate/x/identities	substrate:tenant	false	manage principal:user:*
 GET /v1/_authgate/x/invites	substrate:tenant	false	manage principal:user:*
 GET /v1/_authgate/x/tenant-status	substrate:tenant	false	manage principal:user:*
 GET /v1/_authgate/x/users/x/groups	substrate:tenant	false	manage principal:user:*
+GET /v1/_authguard	substrate:admin	false	read runtime:audit
 GET /v1/_channels	substrate:tenant	false	subscribe channel:*
 GET /v1/_channels/_workspace/x/x/peek	substrate:tenant	false	subscribe channel:*
 GET /v1/_channels/c/peek	substrate:tenant	false	subscribe channel:c
@@ -144,11 +145,14 @@ GET /v1/_model_config	substrate:tenant	false	read runtime:routing
 GET /v1/_model_config/providers/p/models	substrate:tenant	false	manage runtime:routing
 GET /v1/_model_config/providers/x/models	substrate:tenant	false	manage runtime:routing
 GET /v1/_model_config/revisions	substrate:tenant	false	read runtime:routing
+HEAD /v1/_authguard	substrate:admin	false	read runtime:audit
 HEAD /v1/_model_config	substrate:tenant	false	read runtime:routing
 HEAD /v1/_model_config/providers/p/models	substrate:tenant	false	manage runtime:routing
 HEAD /v1/_model_config/providers/x/models	substrate:tenant	false	manage runtime:routing
 HEAD /v1/_model_config/revisions	substrate:tenant	false	read runtime:routing
 PATCH /v1/_model_config	substrate:tenant	false	manage runtime:routing
+POST /v1/_authguard/alarms/x/seen	substrate:admin	false	manage runtime:config
+POST /v1/_authguard/release	substrate:admin	false	manage runtime:config
 POST /v1/_model_config:restore	substrate:tenant	false	manage runtime:routing
 POST /v1/_model_config:test	substrate:tenant	false	manage runtime:routing
 PUT /v1/_model_config/policy	substrate:admin	false	manage runtime:routing

@@ -7,6 +7,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // Typed errors returned by the Connector's Pause/Snapshot methods.
@@ -125,6 +127,12 @@ var (
 	// boundary so transports can surface it without importing
 	// internal/store. Transports map to FailedPrecondition / HTTP 409.
 	ErrChannelCursorRegression = errors.New("connector: channel ack cursor is older than committed")
+
+	// ErrChannelCursorInvalid is wrapped by the error of any channel read or
+	// ack given a malformed cursor. It is the store's own value, so an error
+	// passed through with %w needs no translation. Transports map to
+	// InvalidArgument / HTTP 400.
+	ErrChannelCursorInvalid error = store.ErrChannelCursorInvalid
 
 	// ErrSystemPublisherUnwired is returned by PublishChannel when the
 	// underlying server has no SystemPublisher wired (operator

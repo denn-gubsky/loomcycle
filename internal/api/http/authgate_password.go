@@ -219,12 +219,19 @@ type secondFactor struct {
 	webauthn *passkeyAnswer
 }
 
-// verifyPassword checks a login. An unknown login, a wrong password, a
+// verifyPassword is checkPassword, with the result reported to the auth guard.
+func (s *Server) verifyPassword(ctx context.Context, pw *passwordGate, login, pass string, f secondFactor, ip string) (store.UserIdentityRow, []string, error) {
+	id, amr, err := s.checkPassword(ctx, pw, login, pass, f, ip)
+	s.sawPassword(pw.g.Name, login, pass, f, ip, err)
+	return id, amr, err
+}
+
+// checkPassword checks a login. An unknown login, a wrong password, a
 // locked account and a disabled user all answer ErrInvalidCredential after
 // one Argon2id verify's worth of work, so neither the answer nor its time says
 // which. Only once the password is right does it say a second factor is
 // needed (a *secondFactorChallenge when the account has a passkey) or wrong.
-func (s *Server) verifyPassword(ctx context.Context, pw *passwordGate, login, pass string, f secondFactor, ip string) (store.UserIdentityRow, []string, error) {
+func (s *Server) checkPassword(ctx context.Context, pw *passwordGate, login, pass string, f secondFactor, ip string) (store.UserIdentityRow, []string, error) {
 	loginN, lerr := password.NormalizeLogin(login)
 	loginKey := loginN
 	if lerr != nil {

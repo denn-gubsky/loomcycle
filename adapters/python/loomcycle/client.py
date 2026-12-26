@@ -4444,8 +4444,11 @@ class LoomcycleClient:
         bytes (the server validates ``json.Valid`` + the size cap).
         ``deliver_at`` (RFC3339Nano) defers visibility; empty publishes
         immediately. Returns ``{msg_id, channel, created_at, visible_at, held,
-        awaiting_hooks, dropped_oldest}`` — ``held``: the channel holds it;
-        ``awaiting_hooks``: its hooks decide whether it is delivered."""
+        awaiting_hooks, dropped_oldest, subject_known}`` — ``held``: the
+        channel holds it; ``awaiting_hooks``: its hooks decide whether it is
+        delivered; ``subject_known``: ``False`` when the tenant has no user
+        record for the user addressed (the message is stored all the same),
+        ``None`` otherwise."""
         req = pb.PublishChannelRequest(
             channel=channel,
             scope=scope,
@@ -4465,6 +4468,7 @@ class LoomcycleClient:
             "held": resp.held,
             "awaiting_hooks": resp.awaiting_hooks,
             "dropped_oldest": resp.dropped_oldest,
+            "subject_known": resp.subject_known if resp.HasField("subject_known") else None,
         }
 
     async def subscribe_channel(
@@ -4693,7 +4697,8 @@ class LoomcycleClient:
         JSON bytes) to every channel in ``channels``. Atomic at the
         declare pre-flight (one undeclared channel → nothing published).
         Returns ``{published, failed, results: [{channel, msg_id,
-        created_at, visible_at, error, held, awaiting_hooks}, …]}``."""
+        created_at, visible_at, error, held, awaiting_hooks}, …],
+        subject_known}`` (``subject_known`` as on :meth:`publish_channel`)."""
         req = pb.BroadcastChannelsRequest(
             channels=list(channels),
             scope=scope,
@@ -4720,6 +4725,7 @@ class LoomcycleClient:
                 }
                 for r in resp.results
             ],
+            "subject_known": resp.subject_known if resp.HasField("subject_known") else None,
         }
 
     # ---- Streaming RPCs ----

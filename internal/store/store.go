@@ -167,22 +167,22 @@ func ChannelPeekNextCursor(msgs []ChannelMessage, fromCursor string) string {
 //
 // Malformed cursors return an error so the tool layer surfaces a
 // clear "invalid cursor" rejection rather than treating garbage as
-// "from oldest".
+// "from oldest". Every such error wraps ErrChannelCursorInvalid.
 func DecodeChannelCursor(token string) (visibleAt time.Time, msgID string, fromOldest bool, err error) {
 	if token == "" || token == "cur_0" {
 		return time.Time{}, "", true, nil
 	}
 	const prefix = "cur_"
 	if len(token) < len(prefix)+16+1 || token[:len(prefix)] != prefix {
-		return time.Time{}, "", false, fmt.Errorf("invalid channel cursor %q: expected `cur_<16hex>_<msg_id>` or `cur_0`", token)
+		return time.Time{}, "", false, fmt.Errorf("%w %q: expected `cur_<16hex>_<msg_id>` or `cur_0`", ErrChannelCursorInvalid, token)
 	}
 	hex16 := token[len(prefix) : len(prefix)+16]
 	if token[len(prefix)+16] != '_' {
-		return time.Time{}, "", false, fmt.Errorf("invalid channel cursor %q: missing `_` after timestamp", token)
+		return time.Time{}, "", false, fmt.Errorf("%w %q: missing `_` after timestamp", ErrChannelCursorInvalid, token)
 	}
 	msgID = token[len(prefix)+16+1:]
 	if msgID == "" {
-		return time.Time{}, "", false, fmt.Errorf("invalid channel cursor %q: empty msg_id", token)
+		return time.Time{}, "", false, fmt.Errorf("%w %q: empty msg_id", ErrChannelCursorInvalid, token)
 	}
 	// msg_id format check: MintChannelMessageID produces exactly
 	// `msg_<16hex-unixNanos><8hex-rand>` = 4 + 24 = 28 chars. Without
@@ -193,17 +193,17 @@ func DecodeChannelCursor(token string) (visibleAt time.Time, msgID string, fromO
 	// silently stall forever. Accept only the well-formed shape.
 	const msgIDLen = 4 + 16 + 8 // "msg_" + nanos-hex + rand-hex
 	if len(msgID) != msgIDLen || msgID[:4] != "msg_" {
-		return time.Time{}, "", false, fmt.Errorf("invalid channel cursor %q: malformed msg_id %q (want `msg_<24hex>`)", token, msgID)
+		return time.Time{}, "", false, fmt.Errorf("%w %q: malformed msg_id %q (want `msg_<24hex>`)", ErrChannelCursorInvalid, token, msgID)
 	}
 	for i := 4; i < len(msgID); i++ {
 		c := msgID[i]
 		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return time.Time{}, "", false, fmt.Errorf("invalid channel cursor %q: msg_id contains non-hex char", token)
+			return time.Time{}, "", false, fmt.Errorf("%w %q: msg_id contains non-hex char", ErrChannelCursorInvalid, token)
 		}
 	}
 	var nanos uint64
 	if _, err := fmt.Sscanf(hex16, "%016x", &nanos); err != nil {
-		return time.Time{}, "", false, fmt.Errorf("invalid channel cursor %q: timestamp parse: %w", token, err)
+		return time.Time{}, "", false, fmt.Errorf("%w %q: timestamp parse: %w", ErrChannelCursorInvalid, token, err)
 	}
 	return time.Unix(0, int64(nanos)), msgID, false, nil
 }
@@ -1962,6 +1962,7 @@ type Store interface {
 	UserStore
 	AuthIdentityStore
 	PasswordGateStore
+	AuthGuardStore
 	AuthLoginStateStore
 	AuthLifecycleStore
 	PasskeyStore
@@ -6436,6 +6437,11 @@ type ChannelStats struct {
 // Protects against buggy agents accidentally rewinding delivery —
 // the cursor is monotonic by design.
 var ErrChannelCursorRegression = &ChannelError{Code: "cursor_regression", Msg: "channel: ack cursor older than committed"}
+
+// ErrChannelCursorInvalid is wrapped by every error for a cursor that is not
+// one a read handed out (or cur_0): the caller's mistake, so a transport
+// answers it as a bad request and not as its own failure.
+var ErrChannelCursorInvalid = &ChannelError{Code: "cursor_invalid", Msg: "invalid channel cursor"}
 
 // ErrChannelBusy is returned by a channel read that could not take its
 // place in the stream's order in time: a writer on the stream has been

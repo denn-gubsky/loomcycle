@@ -36,6 +36,8 @@ func channelErrCode(err error) error {
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, connector.ErrChannelScopeInvalid):
 		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, connector.ErrChannelCursorInvalid):
+		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, connector.ErrChannelCursorRegression):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, connector.ErrSystemPublisherUnwired):
@@ -80,6 +82,7 @@ func (s *Server) PublishChannel(ctx context.Context, req *loomcyclepb.PublishCha
 		Held:          resp.Held,
 		AwaitingHooks: resp.AwaitingHooks,
 		DroppedOldest: int32(resp.DroppedOldest),
+		SubjectKnown:  resp.SubjectKnown,
 	}, nil
 }
 
@@ -332,9 +335,10 @@ func (s *Server) BroadcastChannels(ctx context.Context, req *loomcyclepb.Broadca
 		return nil, channelErrCode(err)
 	}
 	out := &loomcyclepb.BroadcastChannelsResponse{
-		Published: int32(resp.Published),
-		Failed:    int32(resp.Failed),
-		Results:   make([]*loomcyclepb.BroadcastChannelEntry, 0, len(resp.Results)),
+		Published:    int32(resp.Published),
+		Failed:       int32(resp.Failed),
+		Results:      make([]*loomcyclepb.BroadcastChannelEntry, 0, len(resp.Results)),
+		SubjectKnown: resp.SubjectKnown,
 	}
 	for _, e := range resp.Results {
 		out.Results = append(out.Results, &loomcyclepb.BroadcastChannelEntry{

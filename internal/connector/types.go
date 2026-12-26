@@ -968,6 +968,10 @@ type ChannelPublishResult struct {
 	// DroppedOldest is how many of the channel's oldest messages the write
 	// trimmed to stay within max_messages.
 	DroppedOldest int `json:"dropped_oldest,omitempty"`
+	// SubjectKnown is false when the message was addressed to a user the
+	// tenant has no user record for: it is stored all the same, for an
+	// application may use user ids of its own. Absent otherwise.
+	SubjectKnown *bool `json:"subject_known,omitempty"`
 }
 
 // ChannelSubscribeRequest is the input to Connector.SubscribeChannel.
@@ -1110,6 +1114,8 @@ type ChannelBroadcastResult struct {
 	Published int                     `json:"published"`
 	Failed    int                     `json:"failed"`
 	Results   []ChannelBroadcastEntry `json:"results"`
+	// SubjectKnown: as on a single publish; one broadcast addresses one user.
+	SubjectKnown *bool `json:"subject_known,omitempty"`
 }
 
 // --- Channel admin CRUD (v0.11.5) ---

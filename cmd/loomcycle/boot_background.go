@@ -9,6 +9,7 @@ import (
 
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	webhookapi "github.com/denn-gubsky/loomcycle/internal/api/webhook"
+	"github.com/denn-gubsky/loomcycle/internal/authwatch"
 	"github.com/denn-gubsky/loomcycle/internal/changesub"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
@@ -616,19 +617,20 @@ const authGateLinkRetention = 7 * 24 * time.Hour
 // The steps run in this order, each starting its own goroutine (if its
 // settings enable it) before the next step runs:
 //
-//	expired_token > ui_session > auth_gate > auth_lifecycle > memory >
-//	memory_pending > memory_changes > change_subscriptions > deadlink >
+//	expired_token > ui_session > auth_gate > auth_watch >
+//	auth_lifecycle > memory > memory_pending > memory_changes > change_subscriptions > deadlink >
 //	document_boot_pass > projection > channels > interrupts > fluid_feeds
 //
 // The steps share no in-memory state, and each periodic sweeper takes its
-// own advisory lock key, so one replica per cluster runs a tick. Their
+// own advisory lock key, so one replica per cluster runs a tick (auth_watch
+// takes none: every replica writes what it saw itself). Their
 // first tick fires one interval after the start (runAdvisoryGatedSweeper),
 // so the order sets the boot log's order, not which tick runs first. One
 // position is still kept on purpose: document_boot_pass is the one step that
 // works at once (the sqlite document-plane split, then the ontology identity
 // pass); it starts after the dead-link GC goroutine, whose first tick waits
 // a full interval (config.DeadLinkGCInterval). The whole function runs after
-// buildServer: auth_lifecycle checks b.srv when it starts.
+// buildServer: auth_watch and auth_lifecycle check b.srv when they start.
 func (b *boot) startStoreSweepers() {
 	b.runStoreSweeperSteps(nil)
 }
@@ -644,6 +646,7 @@ func (b *boot) runStoreSweeperSteps(sweeperStepHook func(step string)) {
 		{"expired_token", b.startExpiredTokenSweeper},
 		{"ui_session", b.startUISessionSweeper},
 		{"auth_gate", b.startAuthGateSweeper},
+		{"auth_watch", b.startAuthWatch},
 		{"auth_lifecycle", b.startAuthLifecycleSweeper},
 		{"memory", b.startMemorySweeper},
 		{"memory_pending", b.startMemoryPendingSweeper},
@@ -780,6 +783,12 @@ func (b *boot) startAuthGateSweeper() {
 					dev, err = storeIface.DeviceAuthDeleteExpired(ctx, now)
 					inv += dev
 				}
+				// RFC JB P3: what the auth guard keeps.
+				if err == nil {
+					var seen int
+					seen, err = storeIface.AuthGuardDeleteExpired(ctx, now, now.Add(-24*time.Hour), now.Add(-authwatch.Retention))
+					thr += seen
+				}
 				if err != nil {
 					slog.Error("auth-gate sweep: failed", "err", err)
 					return
@@ -788,6 +797,14 @@ func (b *boot) startAuthGateSweeper() {
 					slog.Info("auth-gate sweep: deleted dead links and idle counters", "links", inv, "counters", thr)
 				}
 			})
+	}
+}
+
+// startAuthWatch starts the search for guessing spread over many addresses
+// (RFC JB). Every replica runs it: each writes what it saw itself.
+func (b *boot) startAuthWatch() {
+	if b.srv != nil {
+		b.srv.StartAuthWatch(b.bgCtx)
 	}
 }
 
