@@ -810,7 +810,7 @@ An app built on this client does not need a pasted token: it can send the person
 
 | Method | Route | Returns |
 |---|---|---|
-| `beginAuthorize({clientId, redirectUri, state?, gate?, scope?, nonce?})` | — (builds `GET /v1/_oauth/authorize?…`) | `{url, verifier, state}` — persist `verifier` and `state`, then send the person to `url` |
+| `beginAuthorize({clientId, redirectUri, state?, gate?, scope?, nonce?, prompt?})` | — (builds `GET /v1/_oauth/authorize?…`) | `{url, verifier, state}` — persist `verifier` and `state`, then send the person to `url`. `prompt: "login"` or `"select_account"` asks for a new sign-in |
 | `completeAuthorize({...parseAuthorizeResponse(href), expectedState, verifier, clientId, redirectUri})` | `POST /v1/_oauth/token` | `OAuthTokenSet` — `{access_token, refresh_token, token_type, expires_in, expires_at}` (`expires_at` in ms since the epoch) |
 | `refresh({refreshToken, clientId})` | `POST /v1/_oauth/token` | a new `OAuthTokenSet`; the old refresh token is spent |
 | `revoke({token, clientId})` | `POST /v1/_oauth/revoke` | void — a refresh token ends the whole sign-in |
