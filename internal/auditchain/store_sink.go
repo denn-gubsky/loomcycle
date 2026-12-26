@@ -90,7 +90,11 @@ func classify(action string) eventClass {
 		"oauth_client_auth_failed",
 		// A stale code or refresh token presented again after its sign-in
 		// was already ended: the alarm was written once, these only count.
-		"oauth_code_reuse_repeat", "oauth_refresh_reuse_repeat", "oauth_revoke_repeat":
+		"oauth_code_reuse_repeat", "oauth_refresh_reuse_repeat", "oauth_revoke_repeat",
+		// One per address the auth guard catches: an attacker with many
+		// addresses causes as many. The attack itself (auth_attack_started,
+		// auth_attack_ended) is written once and waited for.
+		"auth_source_caught":
 		return classAnonymous
 	case "auth_link_refused",
 		"acl_denied", "acl_unavailable", "acl_shadow_diverged", "acl_resolution_failed",

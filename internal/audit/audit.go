@@ -314,6 +314,20 @@ type Event struct {
 	AuthGroupsRemoved    []string `json:"auth_groups_removed,omitempty"`
 	AuthTargetAccessMode string   `json:"auth_target_access_mode,omitempty"`
 
+	// --- Auth guard (Action = "auth_attack_started" | "auth_attack_ended" |
+	// "auth_source_caught" | "auth_caught_source_real_credential" |
+	// "auth_source_released") ---
+	//
+	// What was guessed at (AuthTarget: "bearer" or "password:<gate>"), through
+	// which interfaces, and how much. An attack's id travels in AuthRecordID, a
+	// caught address in SourceAddr. Never a credential, a login or a
+	// fingerprint of one.
+	AuthTarget      string   `json:"auth_target,omitempty"`
+	AuthSurfaces    []string `json:"auth_surfaces,omitempty"`
+	AuthCredentials int      `json:"auth_credentials,omitempty"`
+	AuthSources     int      `json:"auth_sources,omitempty"`
+	AuthGuesses     int64    `json:"auth_guesses,omitempty"`
+
 	// --- Statement review (Action = "statement_ruling" |
 	// "statement_ruling_revert" | "statement_policy_ruling") ---
 	//
