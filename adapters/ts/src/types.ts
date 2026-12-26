@@ -10555,6 +10555,12 @@ export interface CredentialMeta {
   oauth?: OAuthCredentialStatus;
   /** The crypto key's type, fixed for its life. */
   key_type?: CryptoKeyType;
+  /** True for a key type a quantum computer would break (every elliptic-curve
+   *  and RSA type); absent otherwise. */
+  quantum_vulnerable?: true;
+  /** On a new key of such a type that has a replacement: which type to use
+   *  instead. Absent under `crypto.post_quantum: allow`. */
+  warning?: string;
   /** The external KMS holding the key; absent for a key held by loomcycle.
    *  Such a key's versions are the KMS's, rotated and retired there. */
   key_backend?: CryptoKeyBackend;
@@ -10734,8 +10740,10 @@ export interface CryptoKeyExport {
 /** A crypto key's type. AEAD (`aes-256-gcm`, `xchacha20-poly1305`):
  *  encrypt / decrypt / rewrap. HMAC (`hmac-sha256`, `hmac-sha512`): mac /
  *  verify_mac, and sign / verify as a JWS. Signing (`ed25519`, `ecdsa-p256`,
- *  `rsa-pss-*`): sign / verify / public_key. Recipient (`x25519`,
- *  `rsa-oaep-*`): encrypt (a JWE to its public half) / decrypt / public_key.
+ *  `rsa-pss-*`): sign / verify / public_key. Recipient: encrypt (to its public
+ *  half) / decrypt / rewrap / public_key; `mlkem768-x25519` and
+ *  `mlkem1024-p384` are post-quantum hybrids and make an envelope or a JWE,
+ *  `x25519` and `rsa-oaep-*` only a JWE.
  *  `totp`: totp. An RSA key either signs or decrypts, never both. */
 export type CryptoKeyType =
   | "aes-256-gcm"
@@ -10745,6 +10753,8 @@ export type CryptoKeyType =
   | "ed25519"
   | "ecdsa-p256"
   | "totp"
+  | "mlkem768-x25519"
+  | "mlkem1024-p384"
   | "x25519"
   | "rsa-oaep-2048"
   | "rsa-oaep-3072"
@@ -10853,11 +10863,12 @@ export interface CryptoEncryptRequest extends CryptoRequestBase, CryptoKeyRef {
   /** Associated data: the ciphertext decrypts only with the same context.
    *  Not with a JWE, which carries none. */
   context?: string;
-  /** `envelope` (default for symmetric keys, names its key), `raw` (base64
-   *  nonce+ct+tag) or `jwe` (aes-256-gcm; the only form for an x25519 or
-   *  rsa-oaep key and for `public_key`). */
+  /** `envelope` (default for symmetric and mlkem keys, names its key), `raw`
+   *  (base64 of the sealed bytes) or `jwe` (aes-256-gcm and mlkem keys; the
+   *  only form for an x25519 or rsa-oaep key and for `public_key`). An mlkem
+   *  JWE uses HPKE-9 / HPKE-10 of an IETF draft: a preview. */
   format?: "envelope" | "raw" | "jwe";
-  /** A PEM or JWK X25519 or RSA public key to encrypt to, in place of a held
+  /** An mlkem key's JWK, or a PEM or JWK X25519 or RSA public key, to encrypt to, in place of a held
    *  key: the result is a JWE only that key's holder can open. */
   public_key?: string;
 }
@@ -10877,9 +10888,17 @@ export interface CryptoDecryptRequest extends CryptoRequestBase, CryptoKeyRef {
 
 export interface CryptoRewrapRequest extends CryptoRequestBase, CryptoKeyRef {
   op: "rewrap";
-  /** A crypto key's ciphertext; `key` is needed only for a raw one. */
+  /** A crypto key's ciphertext; `key` is needed only for a raw one or a JWE.
+   *  With `to_key` it may also be one made with a `cred`. */
   ciphertext: string;
   context?: string;
+  /** Move it to this other crypto key instead of its own key's current
+   *  version, e.g. from an `rsa-oaep` key to an `mlkem768-x25519` one. */
+  to_key?: string;
+  /** Which scope's `to_key`, when more than one holds the name. */
+  to_key_scope?: "agent" | "user" | "tenant";
+  /** With `to_key`: the new ciphertext's form, as encrypt with that key. */
+  format?: "envelope" | "raw" | "jwe";
 }
 
 export interface CryptoMacRequest extends CryptoRequestBase, CryptoKeyRef {
@@ -11002,11 +11021,15 @@ export interface CryptoDecryptResult {
 }
 
 export interface CryptoRewrapResult {
-  /** Store it in place of the old ciphertext. A JWE stays a JWE. */
+  /** Store it in place of the old ciphertext. Without `to_key` a JWE stays a
+   *  JWE. */
   ciphertext: string;
   format?: "jwe";
   from_version: number;
   key_version: number;
+  /** With `to_key`: the key it was sealed with, and the one it is now. */
+  from_key?: string;
+  key?: string;
 }
 
 export interface CryptoMacResult {
@@ -11033,22 +11056,24 @@ export interface CryptoSignResult {
 }
 
 /** A public key as a JWK: `OKP`/`Ed25519` or `OKP`/`X25519` (x), `EC`/`P-256`
- *  (x, y) or `RSA` (n, e). The `kid` matches the `kid` in tokens the key signs
+ *  (x, y), `RSA` (n, e) or `AKP` (pub) for an mlkem key. The `kid` matches the `kid` in tokens the key signs
  *  or JWEs made to it; an RSA or X25519 key also names its `use` and `alg`. */
 export interface CryptoPublicJWK {
-  kty: "OKP" | "EC" | "RSA";
+  kty: "OKP" | "EC" | "RSA" | "AKP";
   crv?: "Ed25519" | "X25519" | "P-256";
   x?: string;
   y?: string;
   n?: string;
   e?: string;
+  pub?: string;
   use?: "sig" | "enc";
-  alg?: "PS256" | "RSA-OAEP-256" | "ECDH-ES";
+  alg?: "PS256" | "RSA-OAEP-256" | "ECDH-ES" | "HPKE-9" | "HPKE-10";
   kid?: string;
 }
 
 export interface CryptoPublicKeyResult {
-  pem: string;
+  /** Absent for an mlkem key, which has no registered PEM form: use `jwk`. */
+  pem?: string;
   jwk: CryptoPublicJWK;
   key_version: number;
 }

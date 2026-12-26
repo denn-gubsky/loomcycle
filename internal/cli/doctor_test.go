@@ -39,6 +39,18 @@ type stubConfig struct {
 	embedderErr    error
 	edgeProbes     []DoctorEdgeProbe
 	workspaces     DoctorWorkspaces
+	endpoints      map[string]string
+	postQuantum    string
+	keyTypes       map[string]int
+	keyTypesErr    error
+}
+
+func (s *stubConfig) ProviderEndpoint(id string) string { return s.endpoints[id] }
+func (s *stubConfig) PostQuantum() string {
+	return config.CryptoConfig{PostQuantum: s.postQuantum}.ResolvedPostQuantum()
+}
+func (s *stubConfig) StoredKeyTypes(context.Context) (map[string]int, error) {
+	return s.keyTypes, s.keyTypesErr
 }
 
 func (s *stubConfig) Workspaces() DoctorWorkspaces {

@@ -70,6 +70,7 @@ const userCreds: CredentialMeta[] = [
     scope: "user",
     usage: "crypto",
     key_type: "ed25519",
+    quantum_vulnerable: true,
     current_version: 4,
     min_version: 2,
     expires_at: "2027-01-01T00:00:00Z",

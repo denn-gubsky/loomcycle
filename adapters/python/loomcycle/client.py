@@ -2106,7 +2106,8 @@ class LoomcycleClient:
         ``encrypt`` / ``decrypt`` / ``rewrap`` / ``mac`` / ``verify_mac`` /
         ``sign`` / ``verify`` / ``public_key`` / ``totp`` / ``hash`` /
         ``random``. A value encrypted here decrypts in your tenant's runs, and
-        the reverse.
+        the reverse. ``rewrap`` with ``to_key`` moves a ciphertext to another
+        key, such as a post-quantum ``mlkem768-x25519`` one.
 
         Keys: your tenant's keys and your own user keys, resolved server-side
         from the authenticated principal, never the wire. An agent's keys are

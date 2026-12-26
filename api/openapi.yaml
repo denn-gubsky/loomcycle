@@ -4767,7 +4767,7 @@ components:
         key_scope: { type: string, enum: [agent, user, tenant], description: "key and cred: which scope's key, when more than one holds the name. agent is refused here." }
         key_type:
           type: string
-          enum: [aes-256-gcm, xchacha20-poly1305, hmac-sha256, hmac-sha512, ed25519, ecdsa-p256, totp, x25519, rsa-oaep-2048, rsa-oaep-3072, rsa-oaep-4096, rsa-pss-2048, rsa-pss-3072, rsa-pss-4096]
+          enum: [aes-256-gcm, xchacha20-poly1305, hmac-sha256, hmac-sha512, ed25519, ecdsa-p256, totp, mlkem768-x25519, mlkem1024-p384, x25519, rsa-oaep-2048, rsa-oaep-3072, rsa-oaep-4096, rsa-pss-2048, rsa-pss-3072, rsa-pss-4096]
           description: "cred only: what kind of key the value is."
         key_encoding: { type: string, enum: [raw, base64, hex, base32, pem] }
         derive: { type: boolean, description: "cred only: derive an AEAD or HMAC key from any secret." }
@@ -4782,7 +4782,9 @@ components:
         sensitive: { type: boolean }
         mac: { type: string, description: "verify_mac: hex or base64." }
         signature: { type: string, description: "verify: a raw signature (base64) or a JWS token." }
-        public_key: { type: string, description: "verify: a PEM or JWK public key, in place of key. encrypt: an X25519 or RSA public key to encrypt to (a JWE)." }
+        public_key: { type: string, description: "verify: a PEM or JWK public key, in place of key. encrypt: an mlkem key's JWK, or an X25519 or RSA public key, to encrypt to (a JWE)." }
+        to_key: { type: string, description: "rewrap: another crypto key to move the ciphertext to, instead of its own key's current version." }
+        to_key_scope: { type: string, enum: [agent, user, tenant], description: "rewrap with to_key: which scope's key, when more than one holds the name. agent is refused here." }
         from: { type: string, description: "A store to read the input from (volume:, memory:, document:). Refused outside a run, so always refused here." }
         to: { type: string, description: "A store to write the output to. Refused outside a run, so always refused here." }
         password: { type: string, description: "hash_password, verify_password: the password." }

@@ -7,9 +7,12 @@ encryptions of the same text differ. It works three ways:
 
 - with a held symmetric key (`aes-256-gcm`, `xchacha20-poly1305`): an envelope
   by default, or `raw`, or (`aes-256-gcm` only) `jwe`;
-- with a held recipient key (`x25519`, `rsa-oaep-*`): a JWE to that key's own
-  public half, which only its holder decrypts;
-- with `public_key`: a JWE to someone else's X25519 or RSA public key. This
+- with a held post-quantum recipient key (`mlkem768-x25519`, `mlkem1024-p384`):
+  an envelope by default, or `raw` or `jwe`, sealed to that key's public half;
+- with a held `x25519` or `rsa-oaep-*` key: a JWE to that key's own public
+  half, which only its holder decrypts;
+- with `public_key`: a JWE to someone else's public key: the JWK of an `mlkem`
+  key, or an X25519 or RSA key as JWK or PEM. This
   holds no key, so it needs no crypto scope.
 
 ## Arguments
@@ -27,7 +30,7 @@ encryptions of the same text differ. It works three ways:
 - `context` — associated data. The ciphertext decrypts only with the same
   `context`. Use it to tie the value to the record or field it belongs to. A
   JWE carries none, so `context` is refused with it.
-- `format` — `envelope` (default for symmetric keys), `raw` or `jwe`.
+- `format` — `envelope` (default for symmetric and `mlkem` keys), `raw` or `jwe`.
 
 ## Returns
 
