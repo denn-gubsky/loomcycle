@@ -12460,8 +12460,9 @@ export interface OAuthTokenResponse {
    *  Presenting a spent one ends the whole sign-in. Absent only from an
    *  OpenID Connect sign-in that did not ask for `offline_access`. */
   refresh_token: string;
-  /** An OpenID Connect client's sign-in (RFC ID part C): the ES256 id_token,
-   *  to verify against the server's JWKS. `access_token` is then good only
+  /** An OpenID Connect client's sign-in (RFC ID part C): the id_token, to
+   *  verify against its issuer's JWKS (ES256, or ML-DSA-65 for a client set
+   *  to it). `access_token` is then good only
    *  for the userinfo endpoint, never the loomcycle API. */
   id_token?: string;
   /** An OpenID Connect sign-in's granted scope. */

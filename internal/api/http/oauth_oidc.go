@@ -36,8 +36,8 @@ import (
 //   - sub is the tenant and the subject together (section 5c), so one
 //     subject in two tenants is two people at the relying party.
 //
-// The access token is a JWT signed with the same key, with aud the userinfo
-// endpoint: an id_token (aud the client) is never accepted there, and the
+// The access token is a JWT with aud the userinfo endpoint, always signed with
+// the ES256 key: an id_token (aud the client) is never accepted there, and the
 // auth middleware never accepts either, since it knows only stored bearers.
 
 const (
@@ -76,9 +76,9 @@ const (
 // oidcSigner is one id_token algorithm: its JOSE name, its key type, and the
 // issuer and key set that go with it. ML-DSA-65 has its own of both because
 // one key set for all would break clients that never asked for it: a parser
-// that does not know the key's type often refuses the whole set (go-jose
-// before 4.1.9, and so many Go relying parties), and any tenant may register
-// a client.
+// that does not know the key's type often refuses the whole set (go-jose 4.0.5
+// and 4.1.3 do, 4.1.9 does not, and many Go relying parties use it), and any
+// tenant may register a client.
 type oidcSigner struct {
 	alg        string
 	keyType    cryptoops.KeyType

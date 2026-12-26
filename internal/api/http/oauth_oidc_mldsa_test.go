@@ -136,3 +136,39 @@ func TestOIDC_AnMLDSAClientLeavesTheES256IssuerAlone(t *testing.T) {
 		t.Errorf("ES256 keys = %+v %v", keys, err)
 	}
 }
+
+// Another algorithm is another issuer, and a refreshed id_token must keep the
+// issuer of its sign-in, so the change ends a runtime client's sign-ins. Any
+// other change leaves them.
+func TestClientDef_ChangingTheIDTokenAlgorithmEndsItsSignIns(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	f.withOIDC(t)
+	f.s.cfg().ResolvedAuth.Clients = slices.DeleteFunc(f.s.cfg().ResolvedAuth.Clients, func(c config.AppClient) bool { return c.ID == "rp" })
+	ctx := clientOperatorCtx("acme", "op-a")
+	def := func(op, alg, label string) {
+		t.Helper()
+		client := map[string]any{"kind": "public", "oidc": true, "label": label, "redirect_uris": []string{rpRedirect}}
+		if alg != "" {
+			client["oidc_id_token_alg"] = alg
+		}
+		mustClientDef(t, f.s, ctx, map[string]any{"op": op, "name": "rp", "client": client})
+	}
+	refresh := func(body map[string]any) (int, map[string]any) {
+		rec, next := f.post(t, "/v1/_oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {body["refresh_token"].(string)}, "client_id": {"rp"}})
+		return rec.Code, next
+	}
+	def("create", "", "One")
+	signIn := f.rpSignIn(t, "openid offline_access")
+	def("update", "ES256", "Two") // the default, spelled out
+	code, signIn := refresh(signIn)
+	if code != http.StatusOK {
+		t.Fatalf("refresh after an unrelated change = %d %v", code, signIn)
+	}
+	def("update", "ML-DSA-65", "Two")
+	if code, body := refresh(signIn); code != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Errorf("refresh after the algorithm changed = %d %v, want invalid_grant", code, body)
+	}
+	if _, err := f.idTokenOK(t, oidcMLDSA65(), mldsaIssuer, f.rpSignIn(t, "openid")["id_token"].(string)); err != nil {
+		t.Errorf("a new sign-in: %v", err)
+	}
+}

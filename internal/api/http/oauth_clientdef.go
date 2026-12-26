@@ -194,7 +194,14 @@ func (s *Server) clientDefWrite(ctx context.Context, caller clientDefCaller, in 
 	// A confidential client turned public: the sign-ins it issued were bound
 	// to a client that authenticated, and must not become refreshable with
 	// no secret. They end, as at retire.
-	wasConfidential := exists && in.Op == "update" && decodeClientDef(cur).Confidential
+	// So with an OIDC client that changed what signs its id_tokens: that is
+	// another issuer, and a refreshed id_token must keep the one its sign-in
+	// had (OpenID Connect Core 12.2).
+	var endsSignIns bool
+	if exists && in.Op == "update" {
+		was := decodeClientDef(cur)
+		endsSignIns = was.Confidential && !cl.Confidential || was.OIDC && cl.OIDC && was.OIDCMLDSA != cl.OIDCMLDSA
+	}
 	var tenant string
 	switch {
 	case op == "update":
@@ -251,7 +258,7 @@ func (s *Server) clientDefWrite(ctx context.Context, caller clientDefCaller, in 
 		if _, err := s.store.OAuthCodeInvalidateClient(ctx, in.Name, time.Now().UTC()); err != nil {
 			slog.Error("clientdef: voiding a changed client's codes failed", "client", in.Name, "err", err)
 		}
-		if wasConfidential && !cl.Confidential {
+		if endsSignIns {
 			s.endClientSignIns(ctx, in.Name, time.Now().UTC())
 		}
 	}
