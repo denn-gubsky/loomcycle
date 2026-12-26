@@ -24,7 +24,8 @@
 #     environment or log, the sessions' environment, the run streams, the
 #     store or the audit log, which holds one workspace_egress line per API
 #     request with the path and no query.
-# The API part needs port 443 on 127.0.0.1 (and 127.0.0.2) and SSL_CERT_FILE
+# The API part needs port 443 on a loopback address (two on the container
+# engine; it takes any free ones in 127.0.0.1-20) and SSL_CERT_FILE
 # honoured (Linux); without them it is skipped, unless EGRESS_REQUIRE_API=1.
 # Needs python3, openssl and network access to pypi.org and
 # registry.npmjs.org; the container variant needs a Linux container daemon
@@ -90,42 +91,49 @@ CANARY2="canary2-$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')
 
 # --- the API upstreams --------------------------------------------------------
 API=0
-# bind443 checks that port 443 on $1 is free, waiting up to 30 seconds while it
-# is busy: the host-engine run can end just before this one starts, and the
-# port has been seen busy then. Any other error (no permission) is final. Its
-# stderr says why it failed.
-bind443() {
+# free443 prints the first $1 loopback addresses whose port 443 is free. It
+# looks past a busy one, since something else on a CI machine may hold one for
+# good (127.0.0.2:443 on GitHub's runners, now and then). Its stderr says why
+# it found too few.
+free443() {
   python3 -I -c '
-import errno, socket, sys, time
-end = time.monotonic() + 30
-while True:
+import socket, sys
+want, free, why = int(sys.argv[1]), [], []
+for n in range(1, 21):
+    addr = "127.0.0.%d" % n
     s = socket.socket()
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        s.bind((sys.argv[1], 443))
+        s.bind((addr, 443))
         s.listen()
-        break
+        free.append(addr)
     except OSError as e:
-        if e.errno != errno.EADDRINUSE or time.monotonic() > end:
-            sys.exit("port 443 on %s: %s" % (sys.argv[1], e))
+        why.append("port 443 on %s: %s" % (addr, e))
     finally:
         s.close()
-    time.sleep(0.2)
+    if len(free) == want:
+        print(*free)
+        sys.exit()
+sys.exit("\n".join(why))
 ' "$1"
 }
-if [[ "$(uname)" == Linux ]] && bind443 127.0.0.1 && { [[ "$ENGINE" == host ]] || bind443 127.0.0.2; }; then
+UP1=""; UP2=""
+WANT=1; [[ "$ENGINE" == container ]] && WANT=2
+if [[ "$(uname)" == Linux ]] && ADDRS="$(free443 "$WANT")"; then
   API=1
+  read -r UP1 UP2 <<<"$ADDRS"
+  echo "      the API upstreams: $ADDRS"
 elif [[ "${EGRESS_REQUIRE_API:-}" == 1 ]]; then
   echo "sockets on local port 443:"
   ss -tanp 'sport = :443' 2>/dev/null || true
-  fail "the API part needs port 443 on 127.0.0.1 and 127.0.0.2 and Linux (sysctl net.ipv4.ip_unprivileged_port_start=0)"
+  fail "the API part needs port 443 on $WANT loopback address(es) and Linux (sysctl net.ipv4.ip_unprivileged_port_start=0)"
 else
   echo "      the API part is skipped: it needs port 443 on loopback and Linux's SSL_CERT_FILE"
 fi
 CORE_ENV=()
 if [[ "$API" == 1 ]]; then
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=loomcycle-egress-e2e \
-    -addext "subjectAltName=IP:127.0.0.1,IP:127.0.0.2" \
+    -addext "subjectAltName=IP:$UP1${UP2:+,IP:$UP2}" \
     -keyout "$TEST_DIR/up.key" -out "$TEST_DIR/up.crt" 2>/dev/null
   # The core trusts the system roots (pypi.org, npm) and this certificate.
   SYSTEM_ROOTS=""
@@ -140,8 +148,8 @@ if [[ "$API" == 1 ]]; then
     PIDS+=($!)
     wait_until 10 grep -q ready "$TEST_DIR/$1.out" || fail "upstream $1 did not start: $(cat "$TEST_DIR/$1.out")"
   }
-  start_upstream upstream1 127.0.0.1
-  [[ "$ENGINE" == container ]] && start_upstream upstream2 127.0.0.2
+  start_upstream upstream1 "$UP1"
+  [[ "$ENGINE" == container ]] && start_upstream upstream2 "$UP2"
 fi
 
 # --- the runtime ------------------------------------------------------------
@@ -203,7 +211,7 @@ start_server() {
   LOOMCYCLE_LISTEN_ADDR="127.0.0.1:$PORT" \
   LOOMCYCLE_AUTH_TOKEN="$TOKEN" \
   LOOMCYCLE_SECRET_KEY="$SECRET_KEY" \
-  LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST="127.0.0.1/32,127.0.0.2/32" \
+  LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST="127.0.0.1/32${UP1:+,$UP1/32}${UP2:+,$UP2/32}" \
   LOOMCYCLE_AUDIT_LOG_PATH="$TEST_DIR/audit.jsonl" \
   LOOMCYCLE_AUDIT_STORE=1 \
   LOOMCYCLE_WORKSPACE_HOST_EGRESS=1 \
@@ -365,12 +373,12 @@ if [[ "$API" == 1 ]]; then
     api "$1" /v1/_egressroutedef "{\"op\":\"create\",\"name\":\"crm\",\"url\":\"https://$2/api/\",\"credential\":\"\$cred:crm_token\"}" > /dev/null ||
       fail "creating the tenant route failed"
   }
-  route_for "$T1_TOKEN" 127.0.0.1 "$CANARY1"
+  route_for "$T1_TOKEN" "$UP1" "$CANARY1"
   run_cmd route1 wsegress "$TEST_DIR/route.cmd" "$RUN_TOKEN" "$RUN_USER"
   want_in route1 "crm/deals?since=2026 200 upstream1 /api/deals?since=2026"
   grep -qF "Bearer $CANARY1" "$TEST_DIR/upstream1.requests" || fail "upstream1 did not receive tenant 1's token"
   if [[ "$ENGINE" == container ]]; then
-    route_for "$T2_TOKEN" 127.0.0.2 "$CANARY2"
+    route_for "$T2_TOKEN" "$UP2" "$CANARY2"
     run_cmd route2 wsegress "$TEST_DIR/route.cmd" "$T2_TOKEN" op2
     want_in route2 "crm/deals?since=2026 200 upstream2 /api/deals?since=2026"
     grep -qF "Bearer $CANARY2" "$TEST_DIR/upstream2.requests" || fail "upstream2 did not receive tenant 2's token"

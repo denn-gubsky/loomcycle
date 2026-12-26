@@ -68,7 +68,6 @@ func TestRuntimeChannel_WebhooksValidatedOnWrite(t *testing.T) {
 		{"tenant", []config.ChannelWebhook{chBind("call-only", nil)}, "does not allow send"},
 		{"tenant", []config.ChannelWebhook{chBind("crm", nil)}, "params.topic: required"},
 		{"tenant", []config.ChannelWebhook{chBind("crm", map[string]any{"topic": "o", "extra": "x"})}, `"extra" is not a parameter`},
-		{"user", good, "user-scope channel cannot deliver"},
 		{"agent", good, "agent-scope channel cannot deliver"},
 	} {
 		name := "c" + string(rune('a'+i))
@@ -79,6 +78,18 @@ func TestRuntimeChannel_WebhooksValidatedOnWrite(t *testing.T) {
 		if _, err := st.ChannelGet(context.Background(), "acme", name); err == nil {
 			t.Errorf("%d: a refused channel was stored", i)
 		}
+	}
+
+	// A user-scope channel is accepted, even naming a webhook with no
+	// tenant-level definition (a user's own may be the only one); a
+	// tenant-level definition that exists is still checked.
+	if _, err := srv.CreateChannel(ctx, connector.ChannelCreateRequest{Name: "inbox", Scope: "user",
+		Webhooks: []config.ChannelWebhook{chBind("personal", nil), chBind("crm", map[string]any{"topic": "inbox"})}}); err != nil {
+		t.Errorf("user-scope binding: %v", err)
+	}
+	if _, err := srv.CreateChannel(ctx, connector.ChannelCreateRequest{Name: "inbox2", Scope: "user",
+		Webhooks: []config.ChannelWebhook{chBind("crm", nil)}}); err == nil || !strings.Contains(err.Error(), "params.topic: required") {
+		t.Errorf("user-scope binding to a tenant webhook missing a param: err = %v, want refused", err)
 	}
 
 	// A tenant's global channel cannot be bound: the forwarder delivers a
@@ -163,7 +174,7 @@ func TestRestoredChannelDefValidator_ChecksWebhooksAsACreateDoes(t *testing.T) {
 	for what, raw := range map[string]json.RawMessage{
 		"another tenant's webhook": entry("beta", "tenant", `[{"name":"crm","params":{"topic":"orders"}}]`),
 		"a missing param":          entry("acme", "tenant", `[{"name":"crm"}]`),
-		"a user-scope channel":     entry("acme", "user", `[{"name":"crm","params":{"topic":"orders"}}]`),
+		"an agent-scope channel":   entry("acme", "agent", `[{"name":"crm","params":{"topic":"orders"}}]`),
 		"an unknown key":           entry("acme", "tenant", `[{"name":"crm","parms":{}}]`),
 	} {
 		if err := validate(raw); err == nil {
@@ -202,6 +213,38 @@ func TestRuntimeChannel_UnbindingDeletesTheForwardingCursor(t *testing.T) {
 	}
 	if got, _ := st.ChannelCommittedCursorAs(context.Background(), keyOf("audit")); got != cursor {
 		t.Errorf("the kept webhook's cursor = %q, want %q", got, cursor)
+	}
+}
+
+// Unbinding a user-scope channel's webhook clears every user's forwarding
+// cursor and the binding's start (its anchor, scope_id ""), so binding it
+// again starts afresh for every user.
+func TestRuntimeChannel_UnbindingAUserChannelClearsEveryUsersCursor(t *testing.T) {
+	srv, st := channelHooksFixture(t)
+	putOutboundDef(t, st, "acme", "crm", crmWebhook)
+	ctx := tenantCtx("acme")
+	ws := []config.ChannelWebhook{chBind("crm", map[string]any{"topic": "inbox"})}
+	if _, err := srv.CreateChannel(ctx, connector.ChannelCreateRequest{Name: "inbox", Scope: "user", Webhooks: ws}); err != nil {
+		t.Fatal(err)
+	}
+	cursor := store.EncodeChannelCursor(time.Unix(1_800_000_000, 0), "msg_"+strings.Repeat("a", 24))
+	sub := webhookout.ChannelSubscriber("acme", "inbox", "crm")
+	keys := []store.ChannelCursorKey{}
+	for _, user := range []string{"", "u1", "u2"} { // "" is the binding's anchor
+		k := store.ChannelCursorKey{TenantID: "acme", Channel: "inbox", Scope: store.MemoryScopeUser, ScopeID: user, Subscriber: sub}
+		if err := st.ChannelAckAs(context.Background(), k, cursor); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, k)
+	}
+	none := []config.ChannelWebhook{}
+	if _, err := srv.UpdateChannel(ctx, "inbox", connector.ChannelUpdateRequest{Webhooks: &none}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if got, _ := st.ChannelCommittedCursorAs(context.Background(), k); got != "" {
+			t.Errorf("cursor for %q survived the unbind: %q", k.ScopeID, got)
+		}
 	}
 }
 

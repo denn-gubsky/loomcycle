@@ -48,12 +48,13 @@ func (b *ChannelWebhook) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ChannelWebhooksScopes are the channel scopes a binding is accepted on: the
-// ones whose stream is the tenant's own (tenant), or the operator's (global,
-// whose operator layer is delivered). A user- or agent-scope channel has one
-// stream per user or agent, which nothing enumerates cheaply, so a binding
-// there is refused rather than delivering some streams and not others.
-var channelWebhooksScopes = map[string]bool{"tenant": true, "global": true}
+// channelWebhooksScopes are the channel scopes a binding is accepted on: a
+// tenant's own stream (tenant), the operator's (global, whose operator layer
+// is delivered), and each user's own stream (user, delivered to that user's
+// webhook of the name, else the tenant's — RFC HX P4b). An agent-scope
+// channel has a stream per agent and no user to resolve a webhook for; it
+// stays refused.
+var channelWebhooksScopes = map[string]bool{"tenant": true, "global": true, "user": true}
 
 // ValidateChannelWebhooks checks a channel's webhooks where the channel is
 // declared — the operator's yaml at load (static true), a runtime channel on
@@ -75,7 +76,7 @@ func ValidateChannelWebhooks(channel, scope string, ws []ChannelWebhook, static 
 		return errors.New("webhooks: a documents/ channel cannot deliver to a webhook")
 	}
 	if !channelWebhooksScopes[scope] {
-		return fmt.Errorf("webhooks: a %s-scope channel cannot deliver to a webhook; only a tenant- or global-scope channel can (a %s-scope channel has a stream per %s)", scope, scope, scope)
+		return fmt.Errorf("webhooks: a %s-scope channel cannot deliver to a webhook; only a tenant-, user- or global-scope channel can (a %s-scope channel has a stream per %s and no user to deliver for)", scope, scope, scope)
 	}
 	seen := make(map[string]bool, len(ws))
 	for i, w := range ws {

@@ -18,6 +18,9 @@ channels:
     webhooks:
       - {name: crm, params: {topic: orders, limit: 3, live: true}}
       - name: audit-sink
+  inbox:
+    scope: user
+    webhooks: [{name: crm, params: {topic: inbox}}]
   _system/heartbeat/1m:
     scope: global
     publisher: system
@@ -26,6 +29,9 @@ channels:
 `)
 	if err != nil {
 		t.Fatalf("load: %v", err)
+	}
+	if ws := cfg.Channels["inbox"].Webhooks; len(ws) != 1 || ws[0].Name != "crm" {
+		t.Fatalf("a user-scope channel's webhooks = %+v, want accepted", ws)
 	}
 	ws := cfg.Channels["orders"].Webhooks
 	if len(ws) != 2 || ws[0].Name != "crm" || ws[0].Params["topic"] != "orders" || ws[1].Name != "audit-sink" {
@@ -46,7 +52,6 @@ channels:
 		"scope: tenant\n    webhooks: [{name: crm}, {name: crm}]":          "listed twice",
 		"scope: tenant\n    webhooks: [{name: crm, params: {topic: [a]}}]": "string, a number or a boolean",
 		"scope: tenant\n    webhooks: [{name: crm, params: {Topic: a}}]":   "not a parameter name",
-		"scope: user\n    webhooks: [{name: crm}]":                         "user-scope channel cannot deliver",
 		"scope: agent\n    webhooks: [{name: crm}]":                        "agent-scope channel cannot deliver",
 	} {
 		if _, err := loadYAMLString(t, "channels:\n  orders:\n    "+body+"\n"); err == nil || !strings.Contains(err.Error(), want) {
