@@ -184,4 +184,20 @@ export const shell: Translations<typeof en> = {
   "errors.list_has_exemptions": "Привязка этого списка имеет группы-исключения, поэтому список не может разрешать",
   "errors.group_is_manager_group": "Эта группа — группа менеджера способа входа",
   "errors.manager_group_not_inert": "У этой группы менеджера есть привязка, вложенность или внешний идентификатор",
+
+  // The sign-in attack banner (RFC JB).
+  "errors.email_failed": "Письмо не отправлено.",
+  "errors.email_not_configured": "Письма с тревогами не настроены.",
+  "errors.test_running": "Пробное письмо уже отправляется.",
+  "errors.not_caught": "Этот адрес уже не пойман.",
+  "banner.attack.running": "Атака на вход.",
+  "banner.attack.ended": "Атака на вход закончилась.",
+  "banner.attack.figures": "С {since}, интерфейсы: {surfaces}. Попыток: {guesses}, адресов: {sources}.",
+  "banner.attack.observe": "Сервер только наблюдает: кроме обычного лимита на один адрес он ничего не заблокировал.",
+  "banner.attack.leak": { one: "С пойманных адресов пришёл верный секрет ({count} раз).", few: "С пойманных адресов пришёл верный секрет ({count} раза).", many: "С пойманных адресов пришёл верный секрет ({count} раз).", other: "С пойманных адресов пришёл верный секрет ({count} раза)." },
+  "banner.attack.leakAdvice": "Если владелец не ошибся перед этим несколько раз сам, секрет, вероятно, утёк: смените его.",
+  "banner.attack.emailFailed": "Последнее письмо с тревогой не отправлено: {error}",
+  "banner.attack.seenFailed": "Не все тревоги удалось отметить как просмотренные. Попробуйте ещё раз.",
+  "banner.attack.view": "Подробнее",
+  "banner.attack.seen": "Просмотрено",
 };

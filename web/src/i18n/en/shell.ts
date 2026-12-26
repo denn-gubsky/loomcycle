@@ -183,4 +183,20 @@ export const shell = {
   "errors.list_has_exemptions": "A binding of this list has exempt groups, so the list may not allow",
   "errors.group_is_manager_group": "This group is a sign-in gate's manager group",
   "errors.manager_group_not_inert": "This manager group carries a binding, nesting or an external id",
+
+  // The sign-in attack banner (RFC JB).
+  "errors.email_failed": "The email was not sent.",
+  "errors.email_not_configured": "No alarm email is configured.",
+  "errors.test_running": "A test email is already being sent.",
+  "errors.not_caught": "That address is no longer caught.",
+  "banner.attack.running": "Attack on sign-in.",
+  "banner.attack.ended": "An attack on sign-in ended.",
+  "banner.attack.figures": "Since {since}, on {surfaces}: {guesses} guesses from {sources} addresses.",
+  "banner.attack.observe": "The server only observes: it blocked nothing beyond its limit on one address.",
+  "banner.attack.leak": { one: "A right secret came from a caught address.", other: "Right secrets came from caught addresses ({count} times)." },
+  "banner.attack.leakAdvice": "Unless its owner mistyped it a few times first, it has probably leaked: change it.",
+  "banner.attack.emailFailed": "The last alarm email was not sent: {error}",
+  "banner.attack.seenFailed": "Not every alarm could be marked as seen. Try again.",
+  "banner.attack.view": "View",
+  "banner.attack.seen": "Seen",
 } as const satisfies Catalog;

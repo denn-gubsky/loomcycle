@@ -14,6 +14,7 @@ import ErasureView from "./ErasureView";
 import PresetsView from "./PresetsView";
 import MaintenanceView from "./MaintenanceView";
 import RuntimeView from "./RuntimeView";
+import SignInAttacksView from "./SignInAttacksView";
 import HealthView from "./HealthView";
 import { useSystemT } from "../i18n/system";
 import { navItemKey } from "../i18n/en/nav";
@@ -42,11 +43,12 @@ export const SECTION_IDS = [
   "lanes",
   "maintenance",
   "health",
+  "sign-in-attacks",
 ] as const;
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
-const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "taxonomy-studio", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "presets", "maintenance", "health"]);
+const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "taxonomy-studio", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "presets", "maintenance", "health", "sign-in-attacks"]);
 
 // SettingsRedirect keeps the hub's old addresses working: /settings/<section> is
 // now /<section>. A bare /settings, or a section that no longer exists there,
@@ -104,6 +106,7 @@ export default function SectionPage({ id }: { id: SectionId }) {
         {id === "lanes" && <LanesView />}
         {id === "maintenance" && <MaintenanceView />}
         {id === "health" && <HealthView />}
+        {id === "sign-in-attacks" && <SignInAttacksView />}
       </div>
     </div>
   );

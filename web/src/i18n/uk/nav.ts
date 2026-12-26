@@ -28,6 +28,7 @@ export const nav: Record<string, string> = {
   "nav.item.limits": "ліміти",
   "nav.item.routing": "маршрутизація",
   "nav.item.audit": "аудит",
+  "nav.item.sign-in-attacks": "атаки на вхід",
   "nav.item.telemetry": "телеметрія",
   "nav.item.retention": "зберігання",
   "nav.item.erasure": "видалення даних",

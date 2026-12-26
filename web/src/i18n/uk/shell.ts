@@ -184,4 +184,20 @@ export const shell: Translations<typeof en> = {
   "errors.list_has_exemptions": "Прив’язка цього списку має групи-винятки, тож список не може дозволяти",
   "errors.group_is_manager_group": "Ця група — група менеджера способу входу",
   "errors.manager_group_not_inert": "Ця група менеджера має прив’язку, вкладеність або зовнішній ідентифікатор",
+
+  // The sign-in attack banner (RFC JB).
+  "errors.email_failed": "Лист не надіслано.",
+  "errors.email_not_configured": "Листи з тривогами не налаштовано.",
+  "errors.test_running": "Пробний лист уже надсилається.",
+  "errors.not_caught": "Цю адресу вже не спіймано.",
+  "banner.attack.running": "Атака на вхід.",
+  "banner.attack.ended": "Атака на вхід закінчилася.",
+  "banner.attack.figures": "З {since}, інтерфейси: {surfaces}. Спроб: {guesses}, адрес: {sources}.",
+  "banner.attack.observe": "Сервер лише спостерігає: крім звичайного ліміту на одну адресу він нічого не заблокував.",
+  "banner.attack.leak": { one: "Зі спійманих адрес надійшов правильний секрет ({count} раз).", few: "Зі спійманих адрес надійшов правильний секрет ({count} рази).", many: "Зі спійманих адрес надійшов правильний секрет ({count} разів).", other: "Зі спійманих адрес надійшов правильний секрет ({count} раза)." },
+  "banner.attack.leakAdvice": "Якщо власник не помилився перед цим кілька разів сам, секрет, імовірно, витік: змініть його.",
+  "banner.attack.emailFailed": "Останній лист із тривогою не надіслано: {error}",
+  "banner.attack.seenFailed": "Не всі тривоги вдалося позначити як переглянуті. Спробуйте ще раз.",
+  "banner.attack.view": "Докладніше",
+  "banner.attack.seen": "Переглянуто",
 };

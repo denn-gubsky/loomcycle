@@ -1622,6 +1622,98 @@ async function postJSON<T>(path: string, body: string | undefined): Promise<T> {
   return resp.json() as Promise<T>;
 }
 
+// The auth guard (RFC JB): attacks on sign-in, for an admin only.
+export interface AuthGuardAttack {
+  id: string;
+  target: string;
+  running: boolean;
+  started_at: string;
+  active_at: string;
+  ended_at?: string;
+  surfaces: string[];
+  credentials: number;
+  sources: number;
+  guesses: number;
+  would_refuse: number;
+  would_refuse_right: number;
+}
+
+export interface AuthGuardSource {
+  id: string;
+  /** Known only while the answering replica remembers it. */
+  address?: string;
+  caught_at: string;
+  caught_until: string;
+  target: string;
+  credentials: number;
+  real_credential_at?: string;
+}
+
+export interface AuthGuardEmailState {
+  state: "pending" | "sending" | "sent" | "failed";
+  at?: string;
+  error?: string;
+}
+
+export interface AuthGuardAlarm {
+  id: string;
+  kind: "attack_started" | "attack_ended" | "caught_source_real_credential";
+  attack_id?: string;
+  source_id?: string;
+  address?: string;
+  target: string;
+  created_at: string;
+  seen_at?: string;
+  seen_by?: string;
+  email?: AuthGuardEmailState;
+}
+
+export interface AuthGuardView {
+  mode: string;
+  blocking: boolean;
+  attacks: AuthGuardAttack[];
+  caught: AuthGuardSource[];
+  alarms: AuthGuardAlarm[];
+  email?: {
+    host: string;
+    port: number;
+    tls: string;
+    username?: string;
+    password_env?: string;
+    password_set: boolean;
+    from: string;
+    to: string[];
+    last?: AuthGuardEmailState;
+  };
+}
+
+export async function getAuthGuard(): Promise<AuthGuardView> {
+  return jsonFetch<AuthGuardView>("/v1/_authguard");
+}
+
+// postNoContent sends a POST that answers 204.
+async function postNoContent(path: string, body?: unknown): Promise<void> {
+  const resp = await fetch(baseURL + path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+  if (!resp.ok) throw apiError(resp.status, resp.statusText, await resp.text());
+}
+
+export async function markAuthAlarmSeen(id: string): Promise<void> {
+  return postNoContent(`/v1/_authguard/alarms/${encodeURIComponent(id)}/seen`);
+}
+
+export async function releaseAuthSource(id: string): Promise<void> {
+  return postNoContent("/v1/_authguard/release", { id });
+}
+
+export async function sendAuthGuardTestEmail(): Promise<{ sent_to: number; refused: number }> {
+  return postJSON("/v1/_authguard/email/test", undefined);
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // RFC AM — Path + Document console (off-run substrate endpoints).
 //

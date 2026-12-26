@@ -95,6 +95,7 @@ var navSurfaces = []navSurface{
 	{ID: "retention", Method: "GET", Path: "/v1/_retention"},
 	{ID: "erasure", Method: "GET", Path: "/v1/_erasure"},
 	{ID: "presets", Method: "GET", Path: "/v1/_presets"},
+	{ID: "sign-in-attacks", Method: "GET", Path: "/v1/_authguard"},
 	{ID: "runtime", Method: "GET", Path: "/v1/_state"},
 	{ID: "lanes", Method: "GET", Path: "/v1/_concurrency/stats"},
 	{ID: "maintenance", Method: "POST", Path: "/v1/_memory/repair-tenant"},
