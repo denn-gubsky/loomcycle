@@ -21,6 +21,8 @@ the crypto scope of both keys.
 - `to` — write the new ciphertext to a store instead of returning it.
 - `key` — needed only for a `raw` ciphertext or a JWE; an envelope names its
   key.
+- `version` — the crypto key's version that made a `raw` ciphertext, when you
+  know it; an envelope and a JWE say theirs.
 - `context` — the same `context` it was encrypted with, if any. The new
   ciphertext keeps it. A JWE has none: with `to_key`, what you give here
   binds the new ciphertext only.

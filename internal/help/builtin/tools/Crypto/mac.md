@@ -13,6 +13,7 @@ system expects on a webhook you send it.
 - `data` (required) — the exact bytes to MAC. Text, or base64 with
   `input_encoding: "base64"`. A single changed byte, such as a re-serialized
   JSON body, gives a different MAC.
+- `input_encoding` — `text` (default), or `base64` when `data` is base64 bytes.
 - `from` — read the data from a store instead: `volume:<path>`,
   `memory:<scope>/<key>`, `document:<scope>/<chunk_id>` or
   `workspace:<name>:<path>`.
