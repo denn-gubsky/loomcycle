@@ -607,6 +607,7 @@ func (c *CredentialDef) execCreateExternal(ctx context.Context, id credential.Id
 		return errValidation("create: "+err.Error(), "A crypto key needs key_type."), nil
 	}
 	if res, refused := c.PostQuantum.refusesNew("create", kt); refused {
+		res.Error.Description += kmsReplacementNote
 		return res, nil
 	}
 	ref, err := externalRef(in.Backend, in.External)
@@ -652,5 +653,13 @@ func (c *CredentialDef) execCreateExternal(ctx context.Context, id credential.Id
 	if err != nil {
 		return keyOpFailure("crypto_key_create", id.Name, id.Scope, err), nil
 	}
-	return jsonResult(c.newKeyMeta(m, kt))
+	meta := c.newKeyMeta(m, kt)
+	if w, ok := meta["warning"].(string); ok {
+		meta["warning"] = w + kmsReplacementNote
+	}
+	return jsonResult(meta)
 }
+
+// kmsReplacementNote follows the advice to use a post-quantum type when the
+// key asked for is a KMS's: no KMS key of those types can be used yet.
+const kmsReplacementNote = " (a key loomcycle holds: generate it without backend; a KMS key of that type is not supported yet)"

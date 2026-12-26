@@ -160,6 +160,19 @@ func TestJWS_NoTypeAcceptsAnothersToken(t *testing.T) {
 	}
 }
 
+// A key no parser returned must fail, not panic: crypto/mldsa panics on the
+// parameters of a zero key.
+func TestMLDSA_AnEmptyKeyIsRefused(t *testing.T) {
+	for _, pub := range []*mldsa.PublicKey{nil, {}} {
+		if Verify(MLDSA65, pub, []byte("x"), []byte("y")) {
+			t.Error("an empty key verified")
+		}
+		if _, err := PublicKeyJWK(pub, "k"); err == nil {
+			t.Error("an empty key has a JWK")
+		}
+	}
+}
+
 func TestMLDSA_KeyFormats(t *testing.T) {
 	seed, _ := Generate(MLDSA65)
 	priv, err := mldsaPrivate(MLDSA65, seed)

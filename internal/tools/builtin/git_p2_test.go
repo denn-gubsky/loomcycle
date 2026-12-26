@@ -112,8 +112,17 @@ func TestGit_SigningNeedsAReachableEd25519Key(t *testing.T) {
 	}
 	// A deployment with no Crypto tool cannot sign at all.
 	// crypto.post_quantum: require refuses an elliptic-curve signature here too.
+	// An ML-DSA key gets the same way out, not the advice to use ed25519.
+	_, res = credExec(t, cd, ctx, `{"op":"generate","scope":"tenant","name":"pq","key_type":"ml-dsa-65"}`)
+	mustOK(t, "generate", res)
 	g.Crypto.PostQuantum = config.PostQuantumRequire
-	wantGitClass(t, g, ctx, map[string]any{"op": "commit", "message": "m", "sign_key": "ed"}, "sign_key_refused")
+	for _, k := range []string{"ed", "pq"} {
+		body := map[string]any{"op": "commit", "message": "m", "sign_key": k}
+		wantGitClass(t, g, ctx, body, "sign_key_refused")
+		if _, _, err := g.Crypto.signForGit(ctx, k, "", []byte("m")); err == nil || !strings.Contains(err.Error(), "commit without sign_key") {
+			t.Errorf("%s under require: %v, want the way out", k, err)
+		}
+	}
 	g.Crypto.PostQuantum = ""
 	wantGitClass(t, &Git{}, ctx, map[string]any{"op": "commit", "message": "m", "sign_key": "ed"}, "signing_unavailable")
 }

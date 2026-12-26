@@ -169,7 +169,7 @@ export const accessCredentials: Translations<typeof en> = {
   "access.credentials.key.material": "матеріал ключа — лише для запису, ніколи не показується",
   "access.credentials.key.encoding": "кодування",
   "access.credentials.key.encoding.title":
-    "як записано матеріал; за замовчуванням: base64 для симетричних ключів, base32 для totp, pem для ed25519 / ecdsa-p256",
+    "як записано матеріал; за замовчуванням: base64 для симетричних ключів, mlkem і ml-dsa, base32 для totp, pem для решти",
   "access.credentials.key.encoding.default": "за замовчуванням",
   "access.credentials.key.importing": "Імпорт…",
   "access.credentials.key.generating": "Генерація…",

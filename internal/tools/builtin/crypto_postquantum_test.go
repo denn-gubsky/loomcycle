@@ -206,7 +206,7 @@ func TestPostQuantumPolicy_WarnAllowRequire(t *testing.T) {
 		t.Errorf("generate rsa = %v", out)
 	}
 	if out := genKey(t, cd, ctx, "tenant", "sig", "ed25519"); !strings.Contains(out["warning"].(string), "ml-dsa-65") || out["quantum_vulnerable"] != true {
-		t.Errorf("generate ed25519 = %v: no replacement to name yet, but it is vulnerable", out)
+		t.Errorf("generate ed25519 = %v: want its replacement named", out)
 	}
 	genKey(t, cd, ctx, "tenant", "aes", "aes-256-gcm")
 	genKey(t, cd, ctx, "tenant", "pq", "mlkem768-x25519")
@@ -322,8 +322,17 @@ func TestCryptoKMS_APostQuantumTypeIsRefusedByName(t *testing.T) {
 	}
 
 	cd.PostQuantum = config.PostQuantumRequire
-	if _, res := credExec(t, cd, ctx, vaultKeyBody("y", "rsa-oaep-2048", addr, "inbox")); !res.IsError || !strings.Contains(res.Text, "post-quantum") {
+	if _, res := credExec(t, cd, ctx, vaultKeyBody("y", "rsa-oaep-2048", addr, "inbox")); !res.IsError || !strings.Contains(res.Text, "post-quantum") || !strings.Contains(res.Error.Description, "without backend") {
 		t.Errorf("a KMS's RSA key under require: %s", res.Text)
+	}
+}
+
+// OpenSSL's default ML-DSA file is refused with the way to convert it.
+func TestCredentialDef_AnMLDSAImportSaysWhatItTakes(t *testing.T) {
+	_, cd, ctx := signCtx(t, t.TempDir(), "tenant")
+	_, res := credExec(t, cd, ctx, `{"op":"create","usage":"crypto","scope":"tenant","name":"x","key_type":"ml-dsa-65","value":"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"}`)
+	if !res.IsError || !strings.Contains(res.Error.Description, "output_formats=seed-only") {
+		t.Errorf("import: %s %+v", res.Text, res.Error)
 	}
 }
 

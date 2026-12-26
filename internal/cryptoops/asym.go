@@ -121,7 +121,8 @@ func checkPublic(pub crypto.PublicKey) (KeyType, error) {
 			return kt, nil
 		}
 	case *mldsa.PublicKey:
-		if pk != nil {
+		// Parameters panics on the zero value.
+		if pk != nil && *pk != (mldsa.PublicKey{}) {
 			if kt := mldsaTypeOf(pk); kt != "" {
 				return kt, nil
 			}

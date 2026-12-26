@@ -136,8 +136,8 @@ func (r *realConfig) StoredKeyTypes(ctx context.Context) (map[string]int, error)
 }
 
 // checkCryptoKeys reports the stored crypto keys a quantum computer would
-// break. A recipient key is a WARN, because its data can move to an existing
-// replacement; a signing key has none yet, so it is only named.
+// break. A recipient key is a WARN, because what is encrypted to it today can be
+// kept and opened later; a signing key is only named.
 func checkCryptoKeys(r *doctorRun, cfg configForDoctor) {
 	const label = "Crypto keys"
 	ctx, cancel := timeoutContext(5 * time.Second)
