@@ -83,7 +83,7 @@ func (c *CredentialDef) execCreateKey(ctx context.Context, tenantID, scope, scop
 	}
 	material, err := cryptoops.ParseMaterial(kt, in.Value, in.KeyEncoding)
 	if err != nil {
-		return errValidation(fmt.Sprintf("create: value is not a valid %s key", kt), "Name its key_encoding, or generate a key instead."), nil
+		return errValidation(fmt.Sprintf("create: value is not a valid %s key", kt), materialHint(kt)), nil
 	}
 	expires, res, ok := parseExpiry("create", in.ExpiresAt)
 	if !ok {
@@ -221,6 +221,15 @@ func (c *CredentialDef) putKey(ctx context.Context, action string, id credential
 		return keyOpFailure(action, id.Name, id.Scope, err), nil
 	}
 	return jsonResult(c.newKeyMeta(m, kt))
+}
+
+// materialHint says what a value of key type kt may be. The parser's own error
+// is not passed on, since it could describe the material.
+func materialHint(kt cryptoops.KeyType) string {
+	if kt.IsMLDSA() {
+		return "Give the 32-byte seed as base64, or a PEM that holds only the seed. OpenSSL's default file also holds the expanded key; convert it with: openssl pkey -in key.pem -provparam ml-dsa.output_formats=seed-only"
+	}
+	return "Name its key_encoding, or generate a key instead."
 }
 
 // newKeyMeta is a new crypto key's result, with a warning when a quantum

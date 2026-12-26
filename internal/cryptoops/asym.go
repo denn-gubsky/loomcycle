@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hpke"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"errors"
@@ -119,12 +120,19 @@ func checkPublic(pub crypto.PublicKey) (KeyType, error) {
 		if kt := hybridTypeOf(pk); kt != "" {
 			return kt, nil
 		}
+	case *mldsa.PublicKey:
+		// Parameters panics on the zero value.
+		if pk != nil && *pk != (mldsa.PublicKey{}) {
+			if kt := mldsaTypeOf(pk); kt != "" {
+				return kt, nil
+			}
+		}
 	case *rsa.PublicKey:
 		if rsaPublicBits(pk) != 0 {
 			return rsaFamily, nil
 		}
 	}
-	return "", fmt.Errorf("cryptoops: unsupported public key %T (want Ed25519, ECDSA P-256, X25519, an ML-KEM hybrid, or RSA 2048/3072/4096 with e=65537)", pub)
+	return "", fmt.Errorf("cryptoops: unsupported public key %T (want ML-DSA, Ed25519, ECDSA P-256, X25519, an ML-KEM hybrid, or RSA 2048/3072/4096 with e=65537)", pub)
 }
 
 // publicMatches reports whether pub is a public key of exactly type k — for an

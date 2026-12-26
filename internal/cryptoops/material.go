@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hkdf"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -36,7 +37,7 @@ const (
 // Generate creates fresh canonical material for k from crypto/rand.
 func Generate(k KeyType) ([]byte, error) {
 	switch k {
-	case AES256GCM, XChaCha20Poly1305, HMACSHA256, Ed25519, MLKEM768X25519, MLKEM1024P384:
+	case AES256GCM, XChaCha20Poly1305, HMACSHA256, Ed25519, MLKEM768X25519, MLKEM1024P384, MLDSA44, MLDSA65, MLDSA87:
 		return RandomBytes(32)
 	case HMACSHA512:
 		return RandomBytes(64)
@@ -112,6 +113,10 @@ func ValidateMaterial(k KeyType, m []byte) error {
 		if _, err := hybridPrivate(k, m); err != nil {
 			return err
 		}
+	case MLDSA44, MLDSA65, MLDSA87:
+		if _, err := mldsaPrivate(k, m); err != nil {
+			return err
+		}
 	default:
 		if k.rsaBits() == 0 {
 			return unknownType(k)
@@ -126,9 +131,10 @@ func ValidateMaterial(k KeyType, m []byte) error {
 // ParseMaterial reads a stored or operator-supplied value into canonical
 // material for k, then validates its shape.
 //
-// encoding is one of "" (auto: base64 for AEAD/HMAC and the ML-KEM hybrids
-// (the seed; also a JWK's "priv"), base32 for TOTP, PEM for the other
-// asymmetric types — the form each kind is usually handed around in),
+// encoding is one of "" (auto: base64 for AEAD/HMAC, the ML-KEM hybrids and
+// ML-DSA (the seed; also a JWK's "priv"), though an ML-DSA PEM is recognised;
+// base32 for TOTP; PEM for the other asymmetric types — the form each kind is
+// usually handed around in),
 // "raw", "base64", "hex", "base32" or "pem". Non-raw values are trimmed of
 // surrounding whitespace, which copy-paste routinely adds.
 //
@@ -143,6 +149,8 @@ func ParseMaterial(k KeyType, value string, encoding string) ([]byte, error) {
 	if encoding == "" {
 		switch {
 		case k.IsAEAD(), k.IsMAC(), k.IsHybridKEM():
+			encoding = "base64"
+		case k.IsMLDSA() && !strings.HasPrefix(strings.TrimSpace(value), "-----BEGIN"):
 			encoding = "base64"
 		case k == TOTP:
 			encoding = "base32"
@@ -266,6 +274,15 @@ func parsePrivatePEM(k KeyType, s string) ([]byte, error) {
 		priv, ok := key.(*ecdh.PrivateKey)
 		if !ok || priv.Curve() != ecdh.X25519() {
 			return nil, fmt.Errorf("PEM holds a %T, not an X25519 key", key)
+		}
+		return priv.Bytes(), nil
+	case MLDSA44, MLDSA65, MLDSA87:
+		priv, ok := key.(*mldsa.PrivateKey)
+		if !ok {
+			return nil, fmt.Errorf("PEM holds a %T, not an ML-DSA key", key)
+		}
+		if got := mldsaTypeOf(priv.PublicKey()); got != k {
+			return nil, fmt.Errorf("PEM holds an %s key, not %s", got, k)
 		}
 		return priv.Bytes(), nil
 	}
