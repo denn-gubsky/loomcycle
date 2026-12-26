@@ -67,6 +67,7 @@ func TestAuthGuardEmail_DefaultsAndLimits(t *testing.T) {
 		lines []string
 	}{
 		{".host", []string{"from: a@b.c", "to: [d@e.f]"}},
+		{".host", []string{"host: \"h:587\"", "from: a@b.c", "to: [d@e.f]"}},
 		{".from", []string{"host: h", "to: [d@e.f]"}},
 		{".to", []string{"host: h", "from: a@b.c"}},
 		{".to", []string{"host: h", "from: a@b.c", "to: [a@b1.c, a@b2.c, a@b3.c, a@b4.c, a@b5.c, a@b6.c, a@b7.c, a@b8.c, a@b9.c, a@b10.c, a@b11.c]"}},

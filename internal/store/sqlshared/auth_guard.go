@@ -363,15 +363,18 @@ func AuthAlarmSeen(ctx context.Context, q Querier, id, by string, at time.Time) 
 }
 
 // AuthAlarmMailClaim implements store.AuthGuardStore. One statement, so each
-// alarm goes to one email; two replicas in the same instant may pass Max by one.
+// alarm goes to one email; replicas asking in the same instant may each
+// take the last place under Max.
 func AuthAlarmMailClaim(ctx context.Context, q Querier, mailID string, c store.AuthAlarmMailClaim) ([]store.AuthAlarmRow, error) {
 	d := q.Dialect()
 	out, err := authGuardRows(ctx, q, scanAuthAlarm, `UPDATE auth_guard_alarms SET mail_state = ?, mail_id = ?, mail_at = ?, mail_error = ''
 		WHERE ((mail_state = ? AND created_at <= ?) OR (mail_state = ? AND mail_at <= ?)) AND created_at > ?
-		AND (SELECT COUNT(DISTINCT m.mail_id) FROM auth_guard_alarms m WHERE m.mail_id <> '' AND m.mail_at > ?) < ?
+		AND (SELECT COUNT(DISTINCT m.mail_id) FROM auth_guard_alarms m WHERE m.mail_id <> '' AND m.mail_at > ?)
+			< CASE WHEN kind = ? THEN CAST(? AS INTEGER) ELSE CAST(? AS INTEGER) END
 		RETURNING `+authAlarmCols,
 		store.AuthAlarmMailSending, mailID, d.TimeArg(c.Now), store.AuthAlarmMailPending, d.TimeArg(c.CreatedUntil),
-		store.AuthAlarmMailSending, d.TimeArg(c.StaleBefore), d.TimeArg(c.CreatedAfter), d.TimeArg(c.CountAfter), c.Max)
+		store.AuthAlarmMailSending, d.TimeArg(c.StaleBefore), d.TimeArg(c.CreatedAfter), d.TimeArg(c.CountAfter),
+		store.AuthAlarmRealCredential, c.Max-c.ForAttacks, c.Max)
 	if err != nil {
 		return nil, fmt.Errorf("auth alarm mail claim: %w", err)
 	}

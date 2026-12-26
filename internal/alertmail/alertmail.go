@@ -5,7 +5,6 @@ package alertmail
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -49,21 +48,35 @@ type Server struct {
 	RootCAs *x509.CertPool
 }
 
+// Message is one email. ID names it: a second try with the same ID is the same
+// email to a receiver that drops copies.
+type Message struct {
+	ID, Subject, Body string
+	Date              time.Time
+}
+
+// ErrUnconfirmed is a message the server was given whole and did not answer
+// for. It may have arrived, so sending it again may make a copy.
+var ErrUnconfirmed = errors.New("the mail server did not confirm the message; it may have arrived")
+
 // Send delivers one message. It returns how many recipients the server
 // refused; an error means that nobody got it. An error never holds the
 // password, and is one short line.
-func Send(ctx context.Context, s Server, subject, body string, now time.Time) (refused int, err error) {
+func Send(ctx context.Context, s Server, m Message) (refused int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	refused, err = send(ctx, s, subject, body, now)
+	refused, err = send(ctx, s, m)
+	if errors.Is(err, ErrUnconfirmed) {
+		return refused, ErrUnconfirmed
+	}
 	if err != nil {
 		return refused, errors.New(oneLine(err.Error()))
 	}
 	return refused, nil
 }
 
-func send(ctx context.Context, s Server, subject, body string, now time.Time) (int, error) {
-	msg, err := message(s, subject, body, now)
+func send(ctx context.Context, s Server, m Message) (int, error) {
+	msg, err := message(s, m)
 	if err != nil {
 		return 0, err
 	}
@@ -132,6 +145,10 @@ func send(ctx context.Context, s Server, subject, body string, now time.Time) (i
 		return refused, fmt.Errorf("message: %w", err)
 	}
 	if err := w.Close(); err != nil {
+		var said *textproto.Error
+		if !errors.As(err, &said) {
+			return refused, ErrUnconfirmed
+		}
 		return refused, fmt.Errorf("message: %w", err)
 	}
 	// The server has it. A failed goodbye must not send it again.
@@ -146,17 +163,17 @@ func withoutText(err error) error {
 	if errors.As(err, &p) {
 		return fmt.Errorf("the server answered %d", p.Code)
 	}
-	return err
+	return errors.New("the server gave no valid answer")
 }
 
-func message(s Server, subject, body string, now time.Time) ([]byte, error) {
+func message(s Server, m Message) ([]byte, error) {
 	var b bytes.Buffer
 	for _, h := range [][2]string{
 		{"From", s.From},
 		{"To", strings.Join(s.To, ", ")},
-		{"Subject", mime.QEncoding.Encode("utf-8", subject)},
-		{"Date", now.Format(time.RFC1123Z)},
-		{"Message-ID", "<" + rand.Text() + "@" + domainOf(s.From) + ">"},
+		{"Subject", mime.QEncoding.Encode("utf-8", m.Subject)},
+		{"Date", m.Date.Format(time.RFC1123Z)},
+		{"Message-ID", "<" + m.ID + "@" + domainOf(s.From) + ">"},
 		{"Auto-Submitted", "auto-generated"},
 		{"MIME-Version", "1.0"},
 		{"Content-Type", "text/plain; charset=utf-8"},
@@ -169,7 +186,7 @@ func message(s Server, subject, body string, now time.Time) ([]byte, error) {
 	}
 	b.WriteString("\r\n")
 	q := quotedprintable.NewWriter(&b)
-	_, _ = q.Write([]byte(strings.ReplaceAll(body, "\n", "\r\n")))
+	_, _ = q.Write([]byte(strings.ReplaceAll(m.Body, "\n", "\r\n")))
 	_ = q.Close()
 	return b.Bytes(), nil
 }
@@ -177,7 +194,7 @@ func message(s Server, subject, body string, now time.Time) ([]byte, error) {
 // Address returns the bare address of a config value, "Name <a@b>" included.
 func Address(v string) (string, error) {
 	a, err := mail.ParseAddress(strings.TrimSpace(v))
-	if err != nil || domainOf(a.Address) == "" || strings.ContainsFunc(a.Address, func(r rune) bool { return r <= ' ' || r > '~' }) {
+	if err != nil || domainOf(a.Address) == "" || strings.ContainsFunc(a.Address, func(r rune) bool { return r <= ' ' || r > '~' || strings.ContainsRune(`"(),:;<>[\]`, r) }) {
 		return "", fmt.Errorf("%q is not an email address", v)
 	}
 	return a.Address, nil
@@ -186,7 +203,8 @@ func Address(v string) (string, error) {
 func domainOf(addr string) string { return addr[strings.LastIndexByte(addr, '@')+1:] }
 
 func oneLine(s string) string {
-	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
+	// A store may refuse text that is not UTF-8, and mail servers send any.
+	s = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(s, "?"), func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
 	if r := []rune(s); len(r) > 300 {
 		s = string(r[:300]) + "…"
 	}

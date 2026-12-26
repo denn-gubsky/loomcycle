@@ -104,10 +104,11 @@ const (
 
 // AuthAlarmMailClaim says which alarms one email may take: pending ones made
 // in (CreatedAfter, CreatedUntil], and those a sender took before StaleBefore
-// and never finished. None when Max emails were taken after CountAfter.
+// and never finished. None when Max emails were taken after CountAfter, or
+// Max less ForAttacks for an alarm that is not about an attack.
 type AuthAlarmMailClaim struct {
 	Now, CreatedAfter, CreatedUntil, StaleBefore, CountAfter time.Time
-	Max                                                      int
+	Max, ForAttacks                                          int
 }
 
 // AuthGuardStore keeps the detection records. Several replicas write them at

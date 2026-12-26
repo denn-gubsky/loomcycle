@@ -60,7 +60,7 @@ func resolveGuardEmail(c *Config) (*AuthGuardEmail, error) {
 	const where = "auth.guard.alarm.email"
 	out := &AuthGuardEmail{Server: alertmail.Server{Host: strings.TrimSpace(e.Host), Port: e.Port, TLS: strings.ToLower(strings.TrimSpace(e.TLS)),
 		Username: strings.TrimSpace(e.Username)}, PasswordEnv: strings.TrimSpace(e.PasswordEnv)}
-	if out.Host == "" || strings.ContainsAny(out.Host, " /@[]\r\n") {
+	if _, ipErr := netip.ParseAddr(out.Host); out.Host == "" || strings.ContainsAny(out.Host, " /@[]\r\n") || (ipErr != nil && strings.Contains(out.Host, ":")) {
 		return nil, fmt.Errorf("%s.host: %q is not a host name", where, e.Host)
 	}
 	switch out.TLS {

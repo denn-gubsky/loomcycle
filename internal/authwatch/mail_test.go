@@ -17,14 +17,15 @@ type mailFixture struct {
 	*fixture
 	m      *Mailer
 	on     bool
-	fail   int // sends that fail
+	fail   int // sends that fail with err
+	err    error
 	tries  int
 	mails  []string
 	waited time.Duration
 }
 
 func newMailFixture(t *testing.T) *mailFixture {
-	f := &mailFixture{fixture: newFixture(t), on: true}
+	f := &mailFixture{fixture: newFixture(t), on: true, err: errors.New("connect: refused")}
 	f.m = f.mailer(f.Detector)
 	f.opt.Mailer = f.m
 	return f
@@ -37,13 +38,13 @@ func (f *mailFixture) mailer(d *Detector) *Mailer {
 		Address: d.Address,
 		Now:     d.opt.Now,
 		Wait:    func(_ context.Context, d time.Duration) { f.waited += d },
-		Send: func(_ context.Context, _ alertmail.Server, subject, body string, _ time.Time) (int, error) {
+		Send: func(_ context.Context, _ alertmail.Server, m alertmail.Message) (int, error) {
 			f.tries++
 			if f.fail > 0 {
 				f.fail--
-				return 0, errors.New("connect: refused")
+				return 0, f.err
 			}
-			f.mails = append(f.mails, subject+"\n"+body)
+			f.mails = append(f.mails, m.Subject+"\n"+m.Body)
 			return 0, nil
 		},
 	})
@@ -89,28 +90,48 @@ func TestMailer_OneAttackIsOneStartedEmail(t *testing.T) {
 	}
 }
 
-func TestMailer_SixAnHourAndTheRestTogether(t *testing.T) {
+// The alarm anyone with an account can raise neither uses up the hour nor
+// pushes an attack out of the email.
+func TestMailer_AFloodOfAlarmsDoesNotHideAnAttack(t *testing.T) {
 	f, ctx := newMailFixture(t), context.Background()
-	alarm := func(i int) {
-		src := addr(i)
-		for g := range 10 {
-			f.guess(src, fmt.Sprint("w", i, "-", g))
+	flood := func(from, to int) {
+		for i := from; i < to; i++ {
+			src := addr(i)
+			for g := range 10 {
+				f.guess(src, fmt.Sprint("same-", g)) // too few different ones for an attack
+			}
+			f.Flush(ctx)
+			f.Saw(bearer(src, "own", authguard.Accepted))
+			f.Flush(ctx)
+			f.m.SendDue(ctx, 0)
 		}
-		f.Flush(ctx)
-		f.Saw(bearer(src, "right", authguard.Accepted))
-		f.Flush(ctx)
-		f.m.SendDue(ctx, 0)
 	}
-	for i := range 9 { // 90 guesses: below an attack
-		alarm(i)
+	flood(0, 9)
+	if want := mailsPerHour - mailsForAttacks; len(f.mails) != want {
+		t.Fatalf("%d emails, want %d", len(f.mails), want)
 	}
-	if len(f.mails) != mailsPerHour {
-		t.Fatalf("%d emails, want %d", len(f.mails), mailsPerHour)
+	flood(9, 34)
+	f.attack(200, 4)
+	f.m.SendDue(ctx, 0)
+	if n := len(f.mails); n != mailsPerHour-mailsForAttacks+1 || !strings.HasPrefix(f.mails[n-1], "[loomcycle] Attack on sign-in started\n") {
+		t.Fatalf("the attack was not emailed at once: %d emails, last:\n%s", n, f.mails[n-1])
 	}
 	f.now = f.now.Add(61 * time.Minute)
-	f.m.SendDue(ctx, mailOthersAfter)
-	if len(f.mails) != mailsPerHour+1 || !strings.HasPrefix(f.mails[mailsPerHour], "[loomcycle] 3 sign-in alarms\n") {
-		t.Fatalf("%d emails, last:\n%s", len(f.mails), f.mails[len(f.mails)-1])
+	f.EndQuiet(ctx)
+	f.m.SendDue(ctx, 0)
+	last := f.mails[len(f.mails)-1]
+	if !strings.HasPrefix(last, "[loomcycle] Attack on sign-in ended (and 30 more)\nAttack on sign-in ended\n") || !strings.Contains(last, "And 11 more: A right secret") {
+		t.Fatalf("last email:\n%s", last)
+	}
+}
+
+func TestMailer_DoesNotRepeatWhatMayHaveArrived(t *testing.T) {
+	f, ctx := newMailFixture(t), context.Background()
+	f.fail, f.err = 99, alertmail.ErrUnconfirmed
+	f.attack(50, 4)
+	f.m.SendDue(ctx, 0)
+	if a := f.alarms(t)[0]; f.tries != 1 || a.MailState != store.AuthAlarmMailFailed || !strings.Contains(a.MailError, "may have arrived") {
+		t.Fatalf("%d tries, alarm %+v", f.tries, a)
 	}
 }
 

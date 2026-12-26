@@ -1,11 +1,13 @@
 package authwatch
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +23,10 @@ const (
 	// mailsPerHour is over all replicas. Alarms above it wait for the next
 	// email.
 	mailsPerHour = 6
+	// mailsForAttacks of them are only for the start or end of an attack.
+	// Anyone with one account can raise the other alarm at will, and must not
+	// use up the hour with it.
+	mailsForAttacks = 2
 	// mailOthersAfter is when a replica takes an alarm another one recorded:
 	// that one stopped, or the hour was full.
 	mailOthersAfter = 2 * time.Minute
@@ -47,7 +53,7 @@ type MailOptions struct {
 	// Address turns a source back into its address, "" when unknown.
 	Address func(source string) string
 	// Send is alertmail.Send, Wait a sleep and Now time.Now when nil.
-	Send func(ctx context.Context, s alertmail.Server, subject, body string, now time.Time) (int, error)
+	Send func(ctx context.Context, s alertmail.Server, m alertmail.Message) (int, error)
 	Wait func(ctx context.Context, d time.Duration)
 	Now  func() time.Time
 }
@@ -116,7 +122,7 @@ func (m *Mailer) SendDue(ctx context.Context, minAge time.Duration) {
 	claimCtx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
 	alarms, err := st.AuthAlarmMailClaim(claimCtx, id, store.AuthAlarmMailClaim{Now: now, CreatedUntil: now.Add(-minAge),
-		CreatedAfter: now.Add(-mailMaxAge), StaleBefore: now.Add(-mailStaleAfter), CountAfter: now.Add(-time.Hour), Max: mailsPerHour})
+		CreatedAfter: now.Add(-mailMaxAge), StaleBefore: now.Add(-mailStaleAfter), CountAfter: now.Add(-time.Hour), Max: mailsPerHour, ForAttacks: mailsForAttacks})
 	if err != nil {
 		slog.WarnContext(ctx, "auth guard: reading the alarms to email failed", "err", err)
 		return
@@ -131,10 +137,13 @@ func (m *Mailer) SendDue(ctx context.Context, minAge time.Duration) {
 		if ctx.Err() != nil {
 			return // another replica, or this one started again, takes them
 		}
-		if refused, err = m.opt.Send(ctx, srv, subject, body, m.opt.Now()); err == nil {
+		if refused, err = m.opt.Send(ctx, srv, alertmail.Message{ID: id, Subject: subject, Body: body, Date: now}); err == nil {
 			break
 		}
 		slog.WarnContext(ctx, "auth guard: an alarm email was not sent", "err", err)
+		if errors.Is(err, alertmail.ErrUnconfirmed) {
+			break
+		}
 	}
 	state, detail := store.AuthAlarmMailSent, ""
 	switch {
@@ -163,14 +172,17 @@ func (m *Mailer) Test(ctx context.Context, srv alertmail.Server) (int, error) {
 		return 0, ErrTestRunning
 	}
 	defer m.testing.Unlock()
-	return m.opt.Send(ctx, srv, "[loomcycle] Test email",
-		"This is a test. loomcycle will send alarms about attacks on sign-in to this address.\n", m.opt.Now())
+	return m.opt.Send(ctx, srv, alertmail.Message{ID: "test_" + rand.Text(), Subject: "[loomcycle] Test email", Date: m.opt.Now(),
+		Body: "This is a test. loomcycle will send alarms about attacks on sign-in to this address.\n"})
 }
 
 // compose writes one email about alarms. Nothing in it was written by whoever
 // attacks: only times, counts, configured names and addresses.
 func (m *Mailer) compose(ctx context.Context, st store.AuthGuardStore, alarms []store.AuthAlarmRow) (subject, body string) {
-	slices.SortFunc(alarms, func(a, b store.AuthAlarmRow) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	// Attacks first: only so many alarms are written out.
+	slices.SortFunc(alarms, func(a, b store.AuthAlarmRow) int {
+		return cmp.Or(cmp.Compare(alarmRank(a.Kind), alarmRank(b.Kind)), a.CreatedAt.Compare(b.CreatedAt))
+	})
 	attacks := map[string]store.AuthAttackRow{}
 	// An email without the figures is better than none.
 	if rows, err := st.AuthAttackList(ctx, 200); err == nil {
@@ -180,15 +192,22 @@ func (m *Mailer) compose(ctx context.Context, st store.AuthGuardStore, alarms []
 	}
 	caught, _ := st.AuthSourceListCaught(ctx, m.opt.Now(), 200)
 
-	subject = fmt.Sprintf("[loomcycle] %d sign-in alarms", len(alarms))
-	if len(alarms) == 1 {
-		subject = "[loomcycle] " + alarmTitle(alarms[0].Kind)
+	subject = "[loomcycle] " + alarmTitle(alarms[0].Kind)
+	if n := len(alarms) - 1; n > 0 {
+		subject += fmt.Sprintf(" (and %d more)", n)
 	}
 	var b strings.Builder
 	addresses := mailMaxAddresses
 	for i, a := range alarms {
 		if i == mailMaxAlarms {
-			fmt.Fprintf(&b, "And %d more alarms.\n\n", len(alarms)-i)
+			more := map[string]int{}
+			for _, a := range alarms[i:] {
+				more[alarmTitle(a.Kind)]++
+			}
+			for _, title := range slices.Sorted(maps.Keys(more)) {
+				fmt.Fprintf(&b, "And %d more: %s\n", more[title], title)
+			}
+			b.WriteString("\n")
 			break
 		}
 		fmt.Fprintf(&b, "%s\n%s, target %s\n", alarmTitle(a.Kind), utc(a.CreatedAt), a.Target)
@@ -201,6 +220,8 @@ func (m *Mailer) compose(ctx context.Context, st store.AuthGuardStore, alarms []
 			if addr := m.opt.Address(a.Source); addr != "" && addresses > 0 {
 				addresses--
 				fmt.Fprintf(&b, "Address: %s\n", addr)
+			} else {
+				b.WriteString("Address: see the audit trail, auth_caught_source_real_credential\n")
 			}
 		}
 		if a.Kind == store.AuthAlarmAttackStarted {
@@ -220,6 +241,10 @@ func (m *Mailer) compose(ctx context.Context, st store.AuthGuardStore, alarms []
 	b.WriteString("The server only observes: it blocked nothing beyond its limit on one address.\n" +
 		"An admin sees everything it recorded at /v1/_authguard.\n")
 	return subject, b.String()
+}
+
+func alarmRank(kind string) int {
+	return slices.Index([]string{store.AuthAlarmAttackStarted, store.AuthAlarmAttackEnded, store.AuthAlarmRealCredential}, kind)
 }
 
 func alarmTitle(kind string) string {

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // fakeServer is a mail server that keeps what it was sent.
@@ -26,6 +28,7 @@ type fakeServer struct {
 	authSays string // the answer to AUTH, "235 ok" when empty
 	refuse   string // a recipient it does not take
 	silent   bool   // never answers
+	mute     bool   // takes the message and says nothing
 
 	mu    sync.Mutex
 	lines []string // commands and data, "TLS " before those that came encrypted
@@ -114,6 +117,9 @@ func (f *fakeServer) serve(c net.Conn) {
 				f.lines = append(f.lines, l)
 				f.mu.Unlock()
 			}
+			if f.mute {
+				return
+			}
 			say("250 kept")
 		case "QUIT":
 			return // without a goodbye
@@ -138,13 +144,13 @@ func TestSend_SignsInAndSendsOnlyOverTLS(t *testing.T) {
 			s.TLS = TLSImplicit
 		}
 		s.Username, s.Password = "loom", "hunter2"
-		if refused, err := Send(context.Background(), s, "Attack ✱ started", "first\n.\nlast\n", noon); refused != 0 || err != nil {
+		if refused, err := Send(context.Background(), s, Message{ID: "id1", Subject: "Attack ✱ started", Body: "first\n.\nlast\n", Date: noon}); refused != 0 || err != nil {
 			t.Fatalf("implicit %v: %d refused, %v", implicit, refused, err)
 		}
 		got := f.got()
 		cred := base64.StdEncoding.EncodeToString([]byte("\x00loom\x00hunter2"))
 		for _, want := range []string{"TLS AUTH PLAIN " + cred, "TLS MAIL FROM:<loom@example.com>", "TLS RCPT TO:<ops@example.com>",
-			"TLS RCPT TO:<sec@example.com>", "Subject: =?utf-8?q?Attack_=E2=9C=B1_started?=", "Date: Sat, 26 Dec 2026 12:00:00 +0000", "first\n..\nlast"} {
+			"TLS RCPT TO:<sec@example.com>", "Subject: =?utf-8?q?Attack_=E2=9C=B1_started?=", "Message-ID: <id1@example.com>", "Date: Sat, 26 Dec 2026 12:00:00 +0000", "first\n..\nlast"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("implicit %v: no %q in:\n%s", implicit, want, got)
 			}
@@ -155,7 +161,7 @@ func TestSend_SignsInAndSendsOnlyOverTLS(t *testing.T) {
 func TestSend_NeverFallsBackToPlainText(t *testing.T) {
 	f, s := startServer(t, &fakeServer{noTLS: true})
 	s.Username, s.Password = "loom", "hunter2"
-	if _, err := Send(context.Background(), s, "x", "y", noon); err == nil || !strings.Contains(err.Error(), "does not offer it") {
+	if _, err := Send(context.Background(), s, Message{ID: "id1", Subject: "x", Body: "y", Date: noon}); err == nil || !strings.Contains(err.Error(), "does not offer it") {
 		t.Fatalf("err = %v", err)
 	}
 	if got := f.got(); strings.Contains(got, "AUTH") || strings.Contains(got, "MAIL") {
@@ -163,7 +169,7 @@ func TestSend_NeverFallsBackToPlainText(t *testing.T) {
 	}
 	_, s = startServer(t, &fakeServer{})
 	s.RootCAs = x509.NewCertPool()
-	if _, err := Send(context.Background(), s, "x", "y", noon); err == nil || !strings.Contains(err.Error(), "certificate") {
+	if _, err := Send(context.Background(), s, Message{ID: "id1", Subject: "x", Body: "y", Date: noon}); err == nil || !strings.Contains(err.Error(), "certificate") {
 		t.Fatalf("an unknown certificate: %v", err)
 	}
 }
@@ -171,18 +177,18 @@ func TestSend_NeverFallsBackToPlainText(t *testing.T) {
 func TestSend_PlainTextToThisMachine(t *testing.T) {
 	f, s := startServer(t, &fakeServer{noTLS: true})
 	s.TLS = TLSNone
-	if _, err := Send(context.Background(), s, "x", "y", noon); err != nil || !strings.Contains(f.got(), "Subject: x") {
+	if _, err := Send(context.Background(), s, Message{ID: "id1", Subject: "x", Body: "y", Date: noon}); err != nil || !strings.Contains(f.got(), "Subject: x") {
 		t.Fatalf("%v\n%s", err, f.got())
 	}
 }
 
 func TestSend_OneRefusedRecipientDoesNotStopTheOthers(t *testing.T) {
 	f, s := startServer(t, &fakeServer{refuse: "ops@"})
-	if refused, err := Send(context.Background(), s, "x", "y", noon); refused != 1 || err != nil || !strings.Contains(f.got(), "Subject: x") {
+	if refused, err := Send(context.Background(), s, Message{ID: "id1", Subject: "x", Body: "y", Date: noon}); refused != 1 || err != nil || !strings.Contains(f.got(), "Subject: x") {
 		t.Fatalf("%d refused, %v", refused, err)
 	}
 	_, s = startServer(t, &fakeServer{refuse: "@example.com"})
-	if refused, err := Send(context.Background(), s, "x", "y", noon); refused != 2 || err == nil {
+	if refused, err := Send(context.Background(), s, Message{ID: "id1", Subject: "x", Body: "y", Date: noon}); refused != 2 || err == nil {
 		t.Fatalf("nobody took it: %d refused, %v", refused, err)
 	}
 }
@@ -190,19 +196,42 @@ func TestSend_OneRefusedRecipientDoesNotStopTheOthers(t *testing.T) {
 func TestSend_AnErrorNeverHoldsThePassword(t *testing.T) {
 	_, s := startServer(t, &fakeServer{authSays: "535 bad password hunter2"})
 	s.Username, s.Password = "loom", "hunter2"
-	_, err := Send(context.Background(), s, "x", "y", noon)
+	_, err := Send(context.Background(), s, Message{ID: "id1", Subject: "x", Body: "y", Date: noon})
 	if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "535") {
 		t.Fatalf("err = %v", err)
+	}
+	_, s = startServer(t, &fakeServer{authSays: "hunter2 is wrong"}) // not an SMTP answer
+	s.Username, s.Password = "loom", "hunter2"
+	if _, err = Send(context.Background(), s, Message{}); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("err = %v", err)
+	}
+	f, s := startServer(t, &fakeServer{})
+	s.Username = "loom"
+	if _, err = Send(context.Background(), s, Message{}); err == nil || !strings.Contains(err.Error(), "not set") || strings.Contains(f.got(), "MAIL") {
+		t.Fatalf("no password: %v", err)
+	}
+}
+
+func TestSend_AMessageTheServerDoesNotConfirm(t *testing.T) {
+	_, s := startServer(t, &fakeServer{mute: true})
+	if _, err := Send(context.Background(), s, Message{ID: "id1", Date: noon}); !errors.Is(err, ErrUnconfirmed) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOneLine_IsShortValidText(t *testing.T) {
+	if got := oneLine("550 ung\xfcltig\r\nzwei\x00" + strings.Repeat("x", 400)); !utf8.ValidString(got) || strings.ContainsAny(got, "\r\n\x00") || len(got) > 310 || !strings.HasPrefix(got, "550 ung?ltig zwei ") {
+		t.Fatalf("%q", got)
 	}
 }
 
 func TestSend_RefusesALineBreakInAHeader(t *testing.T) {
 	for _, s := range []Server{{From: "a@b.c\r\nBcc: x@y.z", To: []string{"o@b.c"}}, {From: "a@b.c", To: []string{"o@b.c\nX: y"}}} {
-		if _, err := message(s, "x", "y", noon); err == nil {
+		if _, err := message(s, Message{Subject: "x"}); err == nil {
 			t.Errorf("%+v was accepted", s)
 		}
 	}
-	if m, err := message(Server{From: "a@b.c", To: []string{"o@b.c"}}, "x\r\nBcc: z@y.x", "y", noon); err == nil && strings.Contains(string(m), "\nBcc") {
+	if m, err := message(Server{From: "a@b.c", To: []string{"o@b.c"}}, Message{Subject: "x\r\nBcc: z@y.x"}); err == nil && strings.Contains(string(m), "\nBcc") {
 		t.Errorf("the subject made a header:\n%s", m)
 	}
 }
@@ -212,7 +241,7 @@ func TestSend_GivesUpOnASilentServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, err := Send(ctx, s, "x", "y", noon); done <- err }()
+	go func() { _, err := Send(ctx, s, Message{ID: "id1", Subject: "x", Body: "y", Date: noon}); done <- err }()
 	select {
 	case err := <-done:
 		if err == nil {
@@ -224,7 +253,7 @@ func TestSend_GivesUpOnASilentServer(t *testing.T) {
 }
 
 func TestAddress(t *testing.T) {
-	for in, want := range map[string]string{"a@b.c": "a@b.c", " Ops <a@b.c> ": "a@b.c", "": "", "ops": "", "a@b.c, d@e.f": "", "a@b.c\r\nX: y": "", "ä@b.c": ""} {
+	for in, want := range map[string]string{"a@b.c": "a@b.c", " Ops <a@b.c> ": "a@b.c", "": "", "ops": "", "a@b.c, d@e.f": "", "a@b.c\r\nX: y": "", "ä@b.c": "", `"a,b"@c.d`: "", `"a>b"@c.d`: ""} {
 		if got, err := Address(in); got != want || (err == nil) != (want != "") {
 			t.Errorf("Address(%q) = %q, %v; want %q", in, got, err, want)
 		}
