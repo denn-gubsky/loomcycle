@@ -30,6 +30,7 @@ import {
   Radio,
   ScrollText,
   Server,
+  Siren,
   Shapes,
   ShieldCheck,
   Split,
@@ -149,6 +150,7 @@ export const NAV_ITEMS: NavItem[] = [
   // explicitly admin because it rewrites rows across every scope in one statement.
   { id: "activity", to: "/activity", label: "activity", Icon: Activity, vis: "admin" },
   { id: "snapshots", to: "/snapshots", label: "snapshots", Icon: Camera, vis: "admin" },
+  { id: "sign-in-attacks", to: "/sign-in-attacks", label: "sign-in attacks", Icon: Siren, vis: "admin" },
   { id: "runtime", to: "/runtime", label: "runtime", Icon: Power, vis: "admin" },
   { id: "lanes", to: "/lanes", label: "lanes", Icon: Layers, vis: "admin" },
   { id: "presets", to: "/presets", label: "presets", Icon: Package, vis: "admin" },
@@ -210,7 +212,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "compliance",
     Icon: ScrollText,
     zone: "admin",
-    items: ["audit", "telemetry", "retention", "erasure"],
+    items: ["audit", "sign-in-attacks", "telemetry", "retention", "erasure"],
   },
   {
     key: "g-system",

@@ -860,6 +860,26 @@ textarea::placeholder {
   border-bottom: 1px solid var(--failed);
   font-size: var(--lc-text-sm);
 }
+.sign-in-attack-banner {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 8px 16px;
+  background: rgba(255, 93, 104, 0.12);
+  border-bottom: 1px solid var(--failed);
+  font-size: var(--lc-text-sm);
+}
+.sign-in-attack-banner p {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.sign-in-attack-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-shrink: 0;
+}
 .no-trace-transcript {
   margin: 12px 0;
   padding: 10px 12px;

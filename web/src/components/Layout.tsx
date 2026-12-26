@@ -8,6 +8,7 @@ import { useTheme } from "../hooks/useTheme";
 import PauseControls from "./PauseControls";
 import NoTraceOverrideBanner from "./NoTraceOverrideBanner";
 import OpenModeBanner from "./OpenModeBanner";
+import SignInAttackBanner from "./SignInAttackBanner";
 import OAuthReauthBanner from "./OAuthReauthBanner";
 import { type UserOption, appliedUserId, filterUsers, userOptions } from "../lib/userOptions";
 import { visibleNavTree } from "./navItems";
@@ -355,6 +356,7 @@ export default function Layout() {
         </header>
         <TenantRefusedBanner />
         <OpenModeBanner principal={principal} />
+        {isAdmin && <SignInAttackBanner />}
         {(isAdmin || hasTenantScope) && <NoTraceOverrideBanner />}
         {principal && <OAuthReauthBanner canManageTenant={isAdmin || hasTenantScope} />}
         <main className="content">

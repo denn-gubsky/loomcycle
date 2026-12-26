@@ -33,6 +33,8 @@ Behind a reverse proxy, set `auth.trusted_proxies` ([the client address behind a
 
 All of it is for an admin (`substrate:admin`). An attack crosses tenants, so a tenant operator gets `403`.
 
+In the Web UI every page shows an admin a banner until an alarm is marked as seen. The page **compliance → sign-in attacks** (`/ui/sign-in-attacks`) lists the alarms, the attacks and the caught addresses, releases an address, shows the email settings and sends a test email. The settings are changed in the config file.
+
 | Request | What it does |
 |---|---|
 | `GET /v1/_authguard` | The mode, the attacks (running first), the caught addresses and the alarms, at most 200 of each. |
