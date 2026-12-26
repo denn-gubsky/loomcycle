@@ -177,12 +177,15 @@ func signCardIfConfigured(generated *a2asdk.AgentCard, cardCfg config.A2AServerC
 		logger.Warn("a2a card: signing key env is unset/empty — serving card unsigned", "env", envName)
 		return
 	}
-	keys, err := sign.ParsePrivateKeys([]byte(pem))
+	keys, ignored, err := sign.ParsePrivateKeys([]byte(pem))
 	if err != nil {
 		// err carries no key material (it describes the parse failure),
 		// so logging it is safe.
 		logger.Warn("a2a card: signing key env failed to parse — serving card unsigned", "env", envName, "err", err)
 		return
+	}
+	if ignored != nil {
+		logger.Warn("a2a card: a key beside the ES256 one is not usable and is ignored", "env", envName, "err", ignored)
 	}
 	// Self-contained signing embeds the matching public key in the JWS
 	// protected header so a peer (or loomcycle's own client when

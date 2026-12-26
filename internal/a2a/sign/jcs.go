@@ -8,7 +8,7 @@
 // The signature is an RFC 7515 JWS in the AgentCard.Signatures slice,
 // computed over the RFC 8785 JSON Canonicalization (JCS) of the card
 // WITH its signatures field cleared, using ES256 (ECDSA P-256 + SHA-256)
-// per RFC G.
+// per RFC G and, when the operator adds a key for it, ML-DSA-65 per RFC JD.
 package sign
 
 import (

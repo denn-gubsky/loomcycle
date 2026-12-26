@@ -3,6 +3,7 @@ package sign
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
@@ -149,6 +150,7 @@ func TestVerifyCardSelfContained_ChecksEverySignatureItKnows(t *testing.T) {
 	}
 	unknown := a2asdk.AgentCardSignature{Protected: base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"k"}`)), Signature: "AAAA"}
 	noKey := a2asdk.AgentCardSignature{Protected: base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"ES256","kid":"k"}`)), Signature: "AAAA"}
+	crit := a2asdk.AgentCardSignature{Protected: base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"ES256","crit":["x"],"x":1,"jwk":{}}`)), Signature: "AAAA"}
 	other := twoSignatureCard(t)
 	for name, tc := range map[string]struct {
 		edit func(c *a2asdk.AgentCard)
@@ -162,6 +164,7 @@ func TestVerifyCardSelfContained_ChecksEverySignatureItKnows(t *testing.T) {
 			c.Signatures = append([]a2asdk.AgentCardSignature{unknown}, c.Signatures...)
 		}, true},
 		"after one with no key":  {func(c *a2asdk.AgentCard) { c.Signatures = append([]a2asdk.AgentCardSignature{noKey}, c.Signatures...) }, true},
+		"only a crit one":        {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{crit} }, false},
 		"only an unknown one":    {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{unknown} }, false},
 		"only one with no key":   {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{noKey} }, false},
 		"a changed card":         {func(c *a2asdk.AgentCard) { c.Name = "spoofed" }, false},
@@ -203,28 +206,41 @@ func TestParsePrivateKeys_ReadsBothKeysInEitherOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	junk := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")}))
-	params := string(pem.EncodeToMemory(&pem.Block{Type: "EC PARAMETERS", Bytes: []byte("x")}))
+	_, ed, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := func(label string, der []byte) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: label, Bytes: der}))
+	}
+	ecDER, _ := pem.Decode([]byte(ec))
+	// What a second key was for must not decide whether the first one signs.
 	for name, tc := range map[string]struct {
-		pem     string
-		ok, two bool
+		pem              string
+		ok, two, ignored bool
 	}{
-		"both":                        {ec + ml, true, true},
-		"the other order":             {ml + ec, true, true},
-		"EC alone":                    {ec, true, false},
-		"EC with a certificate after": {ec + junk, true, false},
-		"EC after its parameters":     {params + ec, true, false},
-		"EC with an RSA key after":    {ec + pkcs8(t, rsaKey), true, false},
-		"EC with a second EC key":     {ec + pkcs8(t, testKey(t)), true, false},
-		"ML-DSA alone":                {ml, false, false},
-		"ML-DSA-44 beside":            {ec + pkcs8(t, small), false, false},
-		"RSA alone":                   {pkcs8(t, rsaKey), false, false},
-		"a certificate alone":         {junk, false, false},
-		"nothing":                     {"", false, false},
+		"both":                         {ec + ml, true, true, false},
+		"the other order":              {ml + ec, true, true, false},
+		"EC alone":                     {ec, true, false, false},
+		"EC with another label":        {block("EC KEY", ecDER.Bytes), true, false, false},
+		"EC with a certificate after":  {ec + block("CERTIFICATE", []byte("x")), true, false, false},
+		"EC after its parameters":      {block("EC PARAMETERS", []byte("x")) + ec, true, false, false},
+		"EC with a second EC key":      {ec + pkcs8(t, testKey(t)), true, false, false},
+		"EC with an RSA key":           {ec + pkcs8(t, rsaKey), true, false, true},
+		"EC with a PKCS#1 RSA key":     {ec + block("RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(rsaKey)), true, false, true},
+		"EC with an Ed25519 key":       {ec + pkcs8(t, ed), true, false, true},
+		"EC with an encrypted key":     {ec + block("ENCRYPTED PRIVATE KEY", []byte("x")), true, false, true},
+		"EC with an unreadable ML-DSA": {ec + block("PRIVATE KEY", []byte("x")), true, false, true},
+		"EC with ML-DSA-44":            {ec + pkcs8(t, small), true, false, true},
+		"both and an unusable one":     {ec + pkcs8(t, small) + ml, true, true, true},
+		"ML-DSA alone":                 {ml, false, false, false},
+		"RSA alone":                    {pkcs8(t, rsaKey), false, false, false},
+		"a certificate alone":          {block("CERTIFICATE", []byte("x")), false, false, false},
+		"nothing":                      {"", false, false, false},
 	} {
-		got, err := ParsePrivateKeys([]byte(tc.pem))
-		if (err == nil) != tc.ok {
-			t.Errorf("%s: err = %v, want ok = %v", name, err, tc.ok)
+		got, ignored, err := ParsePrivateKeys([]byte(tc.pem))
+		if (err == nil) != tc.ok || (ignored != nil) != tc.ignored {
+			t.Errorf("%s: err = %v, ignored = %v, want ok = %v, ignored = %v", name, err, ignored, tc.ok, tc.ignored)
 			continue
 		}
 		if !tc.ok {

@@ -78,6 +78,9 @@ func publicKeyFromJWK(raw json.RawMessage) (*ecdsa.PublicKey, error) {
 type es256ProtectedWithJWK struct {
 	Alg string          `json:"alg"`
 	JWK json.RawMessage `json:"jwk,omitempty"`
+	// Crit names header extensions a verifier must understand (RFC 7515
+	// §4.1.11). None is written, and none is understood on reading.
+	Crit json.RawMessage `json:"crit,omitempty"`
 }
 
 // SignCardSelfContained signs card like SignCard but embeds the matching
@@ -116,8 +119,8 @@ func SignCardSelfContained(card *a2asdk.AgentCard, key *ecdsa.PrivateKey) error 
 // It checks the first signature of each algorithm it knows (ES256, ML-DSA-65)
 // that embeds a key. Each of those must verify, so a card whose ML-DSA
 // signature is broken is refused even though its ES256 one holds; and there
-// must be at least one. A signature by any other algorithm, or with no
-// embedded key, is passed over: it cannot be judged here.
+// must be at least one. A signature by any other algorithm, with no
+// embedded key or with a crit header is passed over: it cannot be judged here.
 //
 // This is the verification path the OUTBOUND client uses when an
 // A2AAgentDef sets verify_signed_card=true: it proves the card was
@@ -148,6 +151,9 @@ func VerifyCardSelfContained(card *a2asdk.AgentCard) error {
 		switch {
 		case hdr.Alg != algES256 && hdr.Alg != algMLDSA65:
 			passedOver = cmp.Or(passedOver, fmt.Errorf("a2a sign: unsupported alg %q (want %s or %s)", hdr.Alg, algES256, algMLDSA65))
+			continue
+		case len(hdr.Crit) != 0:
+			passedOver = cmp.Or(passedOver, errors.New("a2a sign: signature header has a crit extension, and none is known here"))
 			continue
 		case len(hdr.JWK) == 0:
 			passedOver = cmp.Or(passedOver, errors.New("a2a sign: signature carries no embedded jwk to verify against"))

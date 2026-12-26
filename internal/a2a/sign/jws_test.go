@@ -139,7 +139,7 @@ func TestParsePrivateKeys_RoundTripsSEC1AndPKCS8(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			key := testKey(t)
-			parsed, err := ParsePrivateKeys(tc.pem(key))
+			parsed, _, err := ParsePrivateKeys(tc.pem(key))
 			if err != nil {
 				t.Fatalf("ParsePrivateKeys(%s): %v", tc.name, err)
 			}
@@ -157,7 +157,7 @@ func TestParsePrivateKeys_RoundTripsSEC1AndPKCS8(t *testing.T) {
 // TestParsePrivateKeys_RejectsNonPEM asserts a clear error for garbage
 // input (no key material leaks into the error — it just reports no PEM).
 func TestParsePrivateKeys_RejectsNonPEM(t *testing.T) {
-	if _, err := ParsePrivateKeys([]byte("not a pem")); err == nil {
+	if _, _, err := ParsePrivateKeys([]byte("not a pem")); err == nil {
 		t.Fatal("ParsePrivateKeys accepted non-PEM input; want error")
 	}
 }

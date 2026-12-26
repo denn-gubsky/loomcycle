@@ -22,8 +22,7 @@ import (
 // refuses any algorithm but ES256 there.
 //
 // Its signing input is the RFC 7515 form, base64url(header) "."
-// base64url(canonical card), which is what the A2A specification asks for and
-// the A2A libraries check. The ES256 signature here signs the canonical bytes
+// base64url(canonical card), which the A2A specification asks for. The ES256 signature here signs the canonical bytes
 // unencoded, and must go on doing so for the loomcycles that verify it that way.
 
 const (
@@ -38,44 +37,49 @@ type Keys struct {
 	MLDSA65 *mldsa.PrivateKey
 }
 
-// ParsePrivateKeys reads the PEM of a card's signing keys: an ECDSA P-256 key
-// and, optionally, an ML-DSA-65 one, in either order. The P-256 key is
-// required, since peers that know no ML-DSA check only its signature. A block
-// that is no private key (EC PARAMETERS, a certificate) is passed over, as is
-// a second key of a kind: the first one signs.
-func ParsePrivateKeys(pemBytes []byte) (Keys, error) {
-	var keys Keys
+// ParsePrivateKeys reads the PEM of a card's signing keys: an EC P-256 key and,
+// optionally, an ML-DSA-65 one, in either order. Of several of a kind the
+// first signs. The P-256 key is required, since peers that know no ML-DSA check
+// only its signature.
+//
+// A key that cannot be used beside a good P-256 one does not cost the card that
+// key's signature: keys then holds the P-256 key alone and ignored says what was
+// wrong with the other. err is a PEM with no usable P-256 key.
+func ParsePrivateKeys(pemBytes []byte) (keys Keys, ignored, err error) {
 	found := false
 	for block, rest := pem.Decode(pemBytes); block != nil; block, rest = pem.Decode(rest) {
-		if !strings.HasSuffix(block.Type, "PRIVATE KEY") {
-			continue
-		}
 		found = true
 		key, err := parsePrivateKeyDER(block.Bytes)
 		if err != nil {
-			return Keys{}, err
+			// A block that is no private key (EC PARAMETERS, a certificate)
+			// is nothing to report.
+			if strings.HasSuffix(block.Type, "PRIVATE KEY") {
+				ignored = cmp.Or(ignored, err)
+			}
+			continue
 		}
 		switch k := key.(type) {
 		case *ecdsa.PrivateKey:
 			keys.ES256 = cmp.Or(keys.ES256, k)
 		case *mldsa.PrivateKey:
 			if k.PublicKey().Parameters() != mldsa.MLDSA65() {
-				return Keys{}, errors.New("a2a sign: the ML-DSA signing key must be ML-DSA-65")
+				ignored = cmp.Or(ignored, fmt.Errorf("a2a sign: the post-quantum key is %s, want ML-DSA-65", k.PublicKey().Parameters()))
+				continue
 			}
 			keys.MLDSA65 = cmp.Or(keys.MLDSA65, k)
 		default:
-			if keys.ES256 == nil {
-				return Keys{}, fmt.Errorf("a2a sign: signing key is %T, want an EC P-256 key", key)
-			}
+			ignored = cmp.Or(ignored, fmt.Errorf("a2a sign: a signing key is %T, want an EC P-256 or an ML-DSA-65 key", key))
 		}
 	}
 	switch {
 	case !found:
-		return Keys{}, errors.New("a2a sign: no private key PEM block in signing key")
+		return Keys{}, nil, errors.New("a2a sign: no PEM block in signing key")
+	case keys.ES256 == nil && ignored != nil:
+		return Keys{}, nil, ignored
 	case keys.ES256 == nil:
-		return Keys{}, errors.New("a2a sign: the signing key PEM has no EC P-256 key; an ML-DSA-65 key signs beside one, not alone")
+		return Keys{}, nil, errors.New("a2a sign: the signing key PEM has no EC P-256 key; an ML-DSA-65 key signs beside one, not alone")
 	}
-	return keys, nil
+	return keys, ignored, nil
 }
 
 func parsePrivateKeyDER(der []byte) (any, error) {
