@@ -126,10 +126,10 @@ func TestVerifyCardSelfContained_UnsignedReturnsErrNoSignature(t *testing.T) {
 	}
 }
 
-// TestParseECPrivateKey_RoundTripsSEC1AndPKCS8 asserts the key parser
+// TestParsePrivateKeys_RoundTripsSEC1AndPKCS8 asserts the key parser
 // accepts both PEM encodings the signing-key env var may hold, and that a
 // parsed key actually signs.
-func TestParseECPrivateKey_RoundTripsSEC1AndPKCS8(t *testing.T) {
+func TestParsePrivateKeys_RoundTripsSEC1AndPKCS8(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		pem  func(*ecdsa.PrivateKey) []byte
@@ -139,12 +139,12 @@ func TestParseECPrivateKey_RoundTripsSEC1AndPKCS8(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			key := testKey(t)
-			parsed, err := ParseECPrivateKey(tc.pem(key))
+			parsed, _, err := ParsePrivateKeys(tc.pem(key))
 			if err != nil {
-				t.Fatalf("ParseECPrivateKey(%s): %v", tc.name, err)
+				t.Fatalf("ParsePrivateKeys(%s): %v", tc.name, err)
 			}
 			card := testCard()
-			if err := SignCard(card, parsed); err != nil {
+			if err := SignCard(card, parsed.ES256); err != nil {
 				t.Fatalf("SignCard with parsed key: %v", err)
 			}
 			if err := VerifyCard(card, &key.PublicKey); err != nil {
@@ -154,10 +154,10 @@ func TestParseECPrivateKey_RoundTripsSEC1AndPKCS8(t *testing.T) {
 	}
 }
 
-// TestParseECPrivateKey_RejectsNonPEM asserts a clear error for garbage
+// TestParsePrivateKeys_RejectsNonPEM asserts a clear error for garbage
 // input (no key material leaks into the error — it just reports no PEM).
-func TestParseECPrivateKey_RejectsNonPEM(t *testing.T) {
-	if _, err := ParseECPrivateKey([]byte("not a pem")); err == nil {
-		t.Fatal("ParseECPrivateKey accepted non-PEM input; want error")
+func TestParsePrivateKeys_RejectsNonPEM(t *testing.T) {
+	if _, _, err := ParsePrivateKeys([]byte("not a pem")); err == nil {
+		t.Fatal("ParsePrivateKeys accepted non-PEM input; want error")
 	}
 }
