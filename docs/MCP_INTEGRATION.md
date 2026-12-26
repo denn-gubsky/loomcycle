@@ -296,6 +296,7 @@ A header can name the run that makes the call. loomcycle fills in the value for 
 | `${run.run_id}` | That agent's own run |
 | `${run.session_id}` | That run's session |
 | `${run.root_run_id}` | The run at the top of the spawn tree |
+| `${run.walk_id}` | The team walk the run belongs to, a member's sub-agents included. In a walk started inside another walk, the inner one. Empty outside a walk |
 | `${run.tenant_id}` | The run's tenant |
 
 ```yaml

@@ -286,8 +286,8 @@ func TestSubAgentLend_APersonsRunWithTheWithheldLatchAndItsTreeRecordNothing(t *
 	if !person.NoUserScope() {
 		t.Fatal("fixture: the latch should withhold the user scope")
 	}
-	child := subRunIdentityValue(person, config.AgentDef{}, "a_child", "s_child", "", &atomic.Bool{}, "")
-	grandchild := subRunIdentityValue(child, config.AgentDef{}, "a_grand", "s_grand", "", &atomic.Bool{}, "")
+	child := subRunIdentityValue(person, config.AgentDef{}, "a_child", "s_child", "", "", &atomic.Bool{}, "")
+	grandchild := subRunIdentityValue(child, config.AgentDef{}, "a_grand", "s_grand", "", "", &atomic.Bool{}, "")
 	for _, tc := range []struct {
 		name   string
 		parent tools.RunIdentityValue
@@ -305,7 +305,7 @@ func TestSubAgentLend_APersonsRunWithTheWithheldLatchAndItsTreeRecordNothing(t *
 	}
 	// A webhook run's tree lends, down to the grandchild's parent.
 	hook := tools.RunIdentityValue{TenantID: "acme", UserID: "hook-user", CredentialsNoUserScope: true, LendEligible: true}
-	hookChild := subRunIdentityValue(hook, config.AgentDef{}, "a_hc", "s_hc", "", &atomic.Bool{}, "")
+	hookChild := subRunIdentityValue(hook, config.AgentDef{}, "a_hc", "s_hc", "", "", &atomic.Bool{}, "")
 	for name, parent := range map[string]tools.RunIdentityValue{"a webhook run": hook, "its child": hookChild} {
 		ctx := tools.WithAgentName(context.Background(), "x/orchestrator")
 		if lend, err := s.childCredentialLend(ctx, parent, policy, nameFromAgentTool, "x/next"); err != nil || lend == nil {

@@ -129,6 +129,7 @@ func substituteCredentialRefs(s string, creds map[string]string) (out string, dr
 // the caller's own since):
 //
 //	${run.root_run_id}   — the top-level run id of this spawn tree
+//	${run.walk_id}       — the team walk the run belongs to, empty outside one
 //	${run.tenant_id}     — the run's tenant
 //	${run.user_id}       — the run's user (see callerIDs)
 //	${run.agent}         — the agent whose loop makes the call
@@ -141,7 +142,7 @@ func substituteCredentialRefs(s string, creds map[string]string) (out string, dr
 // An unresolved token therefore substitutes to EMPTY rather than dropping the
 // whole header — an empty identifier is harmless (the server treats it as
 // "unknown"), whereas dropping would silently strip a header the operator wired.
-var runIDRe = regexp.MustCompile(`\$\{run\.(root_run_id|tenant_id|user_id|agent|run_id|session_id)\}`)
+var runIDRe = regexp.MustCompile(`\$\{run\.(root_run_id|walk_id|tenant_id|user_id|agent|run_id|session_id)\}`)
 
 // runIDs are the values of the identifier tokens, by token name.
 type runIDs map[string]string
@@ -167,6 +168,9 @@ func callerIDs(ctx context.Context) runIDs {
 	ids["agent"] = headerSafe(tools.AgentName(ctx))
 	ids["run_id"] = headerSafe(tools.RunID(ctx))
 	ids["session_id"] = headerSafe(ident.SessionID)
+	// A sub-agent of a walk member carries the member's walk; a member of a walk
+	// started inside another walk carries the inner one.
+	ids["walk_id"] = headerSafe(ident.WalkID)
 	return ids
 }
 

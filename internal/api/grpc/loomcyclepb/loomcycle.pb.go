@@ -9558,7 +9558,11 @@ type Agent struct {
 	// needs_person is, on a team walk's run, which runs in the walk wait for a
 	// person now. GetAgent, GetRun and ListWalks only, and unset when nobody is
 	// needed.
-	NeedsPerson   *NeedsPerson `protobuf:"bytes,32,opt,name=needs_person,json=needsPerson,proto3" json:"needs_person,omitempty"`
+	NeedsPerson *NeedsPerson `protobuf:"bytes,32,opt,name=needs_person,json=needsPerson,proto3" json:"needs_person,omitempty"`
+	// root_run_id is the run at the top of this one's spawn tree, the run itself
+	// when it is top-level. GetAgent and GetRun only, and empty when the tree's
+	// rows are gone and the root cannot be told.
+	RootRunId     string `protobuf:"bytes,33,opt,name=root_run_id,json=rootRunId,proto3" json:"root_run_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9815,6 +9819,13 @@ func (x *Agent) GetNeedsPerson() *NeedsPerson {
 		return x.NeedsPerson
 	}
 	return nil
+}
+
+func (x *Agent) GetRootRunId() string {
+	if x != nil {
+		return x.RootRunId
+	}
+	return ""
 }
 
 // NeedsPerson says which runs of a team walk wait for a person. count is all of
@@ -25206,7 +25217,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x0fGetAgentRequest\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\"&\n" +
 	"\rGetRunRequest\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId\"\xa0\t\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\"\xc0\t\n" +
 	"\x05Agent\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x1d\n" +
@@ -25246,7 +25257,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\rteam_progress\x18\x1d \x01(\v2\x1a.loomcycle.v1.TeamProgressR\fteamProgress\x12\x12\n" +
 	"\x04team\x18\x1e \x01(\tR\x04team\x12\x1a\n" +
 	"\bterminal\x18\x1f \x01(\tR\bterminal\x12<\n" +
-	"\fneeds_person\x18  \x01(\v2\x19.loomcycle.v1.NeedsPersonR\vneedsPerson\"m\n" +
+	"\fneeds_person\x18  \x01(\v2\x19.loomcycle.v1.NeedsPersonR\vneedsPerson\x12\x1e\n" +
+	"\vroot_run_id\x18! \x01(\tR\trootRunId\"m\n" +
 	"\vNeedsPerson\x12\x14\n" +
 	"\x05count\x18\x01 \x01(\x05R\x05count\x12.\n" +
 	"\x05waits\x18\x02 \x03(\v2\x18.loomcycle.v1.PersonWaitR\x05waits\x12\x18\n" +

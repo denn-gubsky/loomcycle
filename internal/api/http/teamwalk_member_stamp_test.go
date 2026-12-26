@@ -25,7 +25,11 @@ import (
 // says DELEGATE, which first calls the Agent tool once, so a walk member has a
 // sub-agent of its own. "DELEGATE:<agent>" names the agent it calls; a bare
 // DELEGATE calls helper.
-type delegatingProvider struct{}
+type delegatingProvider struct {
+	// onCall, when set, sees the context of every model call: a run's identity
+	// as its tools see it.
+	onCall func(context.Context)
+}
 
 func (p *delegatingProvider) ID() string                  { return "stub" }
 func (p *delegatingProvider) Probe(context.Context) error { return nil }
@@ -35,7 +39,10 @@ func (p *delegatingProvider) ListModels(context.Context) ([]string, error) {
 func (p *delegatingProvider) Capabilities() providers.Capabilities {
 	return providers.Capabilities{Streaming: true}
 }
-func (p *delegatingProvider) Call(_ context.Context, req providers.Request) (<-chan providers.Event, error) {
+func (p *delegatingProvider) Call(ctx context.Context, req providers.Request) (<-chan providers.Event, error) {
+	if p.onCall != nil {
+		p.onCall(ctx)
+	}
 	delegates, answered, to := false, false, "helper"
 	for _, b := range req.System {
 		delegates = delegates || strings.Contains(b.Text, "DELEGATE")
@@ -71,6 +78,11 @@ func (p *delegatingProvider) Call(_ context.Context, req providers.Request) (<-c
 // for the consolidating states.
 func newStampHarness(t *testing.T) *walkHarness {
 	t.Helper()
+	return newStampHarnessWith(t, &delegatingProvider{})
+}
+
+func newStampHarnessWith(t *testing.T, p *delegatingProvider) *walkHarness {
+	t.Helper()
 	cfg := &config.Config{
 		Defaults: config.Defaults{Provider: "stub", Model: "stub-model"},
 		Agents: map[string]config.AgentDef{
@@ -95,7 +107,7 @@ func newStampHarness(t *testing.T) *walkHarness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	srv := New(cfg, &stubResolver{p: &delegatingProvider{}}, []tools.Tool{}, concurrency.New(8, 8, time.Second), st)
+	srv := New(cfg, &stubResolver{p: p}, []tools.Tool{}, concurrency.New(8, 8, time.Second), st)
 	srv.SetSteerRegistry(steer.NewRegistry(0))
 	bus := runstate.NewBus()
 	srv.SetRunStateBus(bus)

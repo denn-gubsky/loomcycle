@@ -202,7 +202,7 @@ func (s *Server) resumedAncestorNeverCaptures(ctx context.Context, run store.Run
 	cur, seen := run, map[string]bool{run.ID: true}
 	for hops := 0; cur.ParentRunID != ""; hops++ {
 		id := cur.ParentRunID
-		if hops == maxResumeAncestry || seen[id] {
+		if hops == store.MaxRunAncestry || seen[id] {
 			return true
 		}
 		seen[id] = true

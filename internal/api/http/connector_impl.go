@@ -672,6 +672,7 @@ func (s *Server) GetRunByRunID(ctx context.Context, runID string) (connector.Run
 // both GetRun paths answer alike, and like singleRunResponse on HTTP.
 func (s *Server) singleRunToConnector(ctx context.Context, r store.Run) connector.Run {
 	out := storeRunToConnector(r)
+	out.RootRunID = store.ServedRootRunID(ctx, s.store.GetRun, r)
 	out.Result = r.Result
 	out.Spec = connector.ServedRunSpec(r.RunConfig)
 	out.TeamProgress = s.TeamProgress(ctx, r)

@@ -593,15 +593,16 @@ func (s *Server) persistSubRunInput(ctx context.Context, subRunID string, segs [
 }
 
 // subRunIdentityValue is the child's run identity on its ctx.
-func subRunIdentityValue(parentIdentity tools.RunIdentityValue, def config.AgentDef, subAgentID, subSessionID, defID string, subLatch *atomic.Bool, subRetention string) tools.RunIdentityValue {
+func subRunIdentityValue(parentIdentity tools.RunIdentityValue, def config.AgentDef, subAgentID, subSessionID, defID, walkID string, subLatch *atomic.Bool, subRetention string) tools.RunIdentityValue {
 	subRID := tools.RunIdentityValue{
 		UserID:          parentIdentity.UserID,
 		TenantID:        parentIdentity.TenantID, // RFC L: sub-agents inherit the parent's authoritative tenant (same isolation boundary)
 		AgentID:         subAgentID,
 		RootRunID:       parentIdentity.RootRunID, // RFC AH Phase 2b: INHERIT the tree's root id (do NOT overwrite)
-		SessionID:       subSessionID,             // its OWN chat, not the parent's — a sub-agent gets a session of its own
-		UserTier:        parentIdentity.UserTier,  // v0.8.2: sub-agents inherit parent's user_tier
-		ModelTier:       usageModelTier(def),      // its own agent's tier, not the parent's
+		WalkID:          walkID,
+		SessionID:       subSessionID,            // its OWN chat, not the parent's — a sub-agent gets a session of its own
+		UserTier:        parentIdentity.UserTier, // v0.8.2: sub-agents inherit parent's user_tier
+		ModelTier:       usageModelTier(def),     // its own agent's tier, not the parent's
 		InternalAgent:   def.Internal,
 		AgentDefID:      defID,                                // v0.8.7: surface pinned def_id via Context.self
 		UserBearer:      parentIdentity.UserBearer,            // v0.8.x: bearer inherited identically (same end-user)

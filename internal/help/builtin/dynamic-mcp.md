@@ -158,7 +158,7 @@ expands every `${NAME}` in `url`, `headers` and a stdio server's
   resolve per request for the run's own tenant. `${run.user_bearer}`
   and the run's identifiers (`${run.tenant_id}`, `${run.user_id}`,
   `${run.agent}`, `${run.run_id}`, `${run.root_run_id}`,
-  `${run.session_id}`) stay allowed.
+  `${run.session_id}`, `${run.walk_id}`) stay allowed.
 - A non-admin may still keep the **operator's own connection**: a
   definition whose transport, url, headers and command/args/env are
   exactly the yaml entry for that name, or exactly an admin-saved fork

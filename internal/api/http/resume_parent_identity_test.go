@@ -342,7 +342,7 @@ func TestResumedRootRunID_WalksToTheTopOrFallsBackToTheRunItself(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reads = 0
-			got, err := resumedRootRunID(context.Background(), getRun, tc.run)
+			got, err := store.RootRunID(context.Background(), getRun, tc.run)
 			if got != tc.want || (err != nil) != tc.wantErr {
 				t.Errorf("root = %q, err = %v; want %q, err=%v", got, err, tc.want, tc.wantErr)
 			}
@@ -354,15 +354,15 @@ func TestResumedRootRunID_WalksToTheTopOrFallsBackToTheRunItself(t *testing.T) {
 
 	// A chain longer than the bound stops rather than walking it all.
 	deep := map[string]store.Run{}
-	for i := 0; i <= maxResumeAncestry+1; i++ {
+	for i := 0; i <= store.MaxRunAncestry+1; i++ {
 		deep[fmt.Sprint(i)] = store.Run{ID: fmt.Sprint(i), ParentRunID: fmt.Sprint(i + 1)}
 	}
 	calls := 0
-	got, err := resumedRootRunID(context.Background(), func(_ context.Context, id string) (store.Run, error) {
+	got, err := store.RootRunID(context.Background(), func(_ context.Context, id string) (store.Run, error) {
 		calls++
 		return deep[id], nil
 	}, deep["0"])
-	if got != "0" || err == nil || calls > maxResumeAncestry {
-		t.Errorf("deep chain: root = %q, err = %v, reads = %d; want own id, an error, at most %d reads", got, err, calls, maxResumeAncestry)
+	if got != "0" || err == nil || calls > store.MaxRunAncestry {
+		t.Errorf("deep chain: root = %q, err = %v, reads = %d; want own id, an error, at most %d reads", got, err, calls, store.MaxRunAncestry)
 	}
 }

@@ -1167,50 +1167,6 @@ func (s *Server) agentVersionRow(ctx context.Context, run store.Run, defID strin
 	return row, false, nil
 }
 
-// maxResumeAncestry bounds the walk from a resumed run up to its tree's root.
-// Far deeper than any spawn tree; it exists so a corrupt chain cannot stall a
-// resume.
-const maxResumeAncestry = 64
-
-// resumedRootRunID is the id of the top-level run at the root of run's spawn
-// tree, found by following parent_run_id up the stored rows — the id a live
-// sub-run inherits from its parent's identity, which a resume has no parent to
-// inherit from. A top-level run is its own root.
-//
-// When the chain cannot be followed to a top-level run (a pre-parent_run_id
-// row's parent is unknown, a restored run's parent was not restored, a store
-// fault, a cycle, another tenant's run), it returns run's own id with the
-// reason: the run then keeps its tree state to itself, as every resumed run
-// did before, rather than guessing whose tree it joins.
-func resumedRootRunID(ctx context.Context, getRun func(context.Context, string) (store.Run, error), run store.Run) (string, error) {
-	cur := run
-	seen := map[string]bool{run.ID: true}
-	for hops := 0; cur.ParentRunID != ""; hops++ {
-		id := cur.ParentRunID
-		if hops == maxResumeAncestry {
-			return run.ID, fmt.Errorf("spawn tree deeper than %d runs above it", maxResumeAncestry)
-		}
-		if seen[id] {
-			return run.ID, fmt.Errorf("its ancestry loops back to run %s", id)
-		}
-		seen[id] = true
-		parent, err := getRun(ctx, id)
-		if err != nil {
-			return run.ID, fmt.Errorf("read ancestor run %s: %w", id, err)
-		}
-		if parent.ID != id {
-			return run.ID, fmt.Errorf("ancestor run %s not found", id)
-		}
-		// A sub-run always shares its parent's tenant; a row that does not is
-		// not one this run may share tree state with.
-		if parent.TenantID != run.TenantID {
-			return run.ID, fmt.Errorf("ancestor run %s is in another tenant", id)
-		}
-		cur = parent
-	}
-	return cur.ID, nil
-}
-
 // resumedIdleTimeout is how long a resumed run waits parked for its operator
 // before it ends (InteractiveIdleTimeout): as long as a live top-level run
 // does, counted from its resume. A sub-run, a resident child among them,

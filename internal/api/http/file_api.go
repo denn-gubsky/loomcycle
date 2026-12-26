@@ -270,7 +270,7 @@ func (s *Server) fileTwinHoldInbox(ctx context.Context, run store.Run) (fileTwin
 	// A sub-run shares its tree's inbox. A chain that cannot be followed
 	// leaves the run its own root, where no inbox is found: never a guess at
 	// another tree's.
-	root, _ := resumedRootRunID(ctx, s.store.GetRun, run)
+	root, _ := store.RootRunID(ctx, s.store.GetRun, run)
 	// The root's id names a folder under dynamic_root. The run's own id was
 	// checked at the wire, but a parent's comes from a stored row, so check it
 	// again here rather than trust the store with a path segment.
