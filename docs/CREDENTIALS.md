@@ -794,7 +794,9 @@ To move existing data: `generate` an `mlkem768-x25519` key, then call `rewrap` w
 |---|---|
 | `allow` | nothing is refused and nothing warns |
 | `warn` (default) | making a key of an old recipient type succeeds with a `warning` that names the replacement |
-| `require` | refuses to generate, import with `create`, reference in a KMS or rotate a key of a type that is not quantum-safe, and to `encrypt` or `sign` with one. `decrypt`, `verify`, `public_key`, `rewrap` with `to_key`, and `import_key` go on working, so existing data stays readable. Until post-quantum signatures ship, this leaves HMAC as the only way to sign |
+| `require` | refuses to generate, import with `create`, reference in a KMS or rotate a key of a type that is not quantum-safe, and to `encrypt` or `sign` with one. `decrypt`, `verify`, `public_key`, `rewrap` with `to_key`, and `import_key` go on working, so existing data stays readable. Until post-quantum signatures ship, this leaves HMAC as the only way to sign, and the Git tool's `sign_key` is refused, because Git hosts accept no post-quantum signature |
+
+The policy covers keys stored here for the Crypto and Git tools. It does not change the keys of loomcycle's own sign-in and OpenID provider, or TLS.
 
 `loomcycle doctor` counts the stored keys of each old type (it opens the store read-only and reads only the types), and says which key exchange each configured provider's TLS uses, so you can see whether recorded traffic to it would be safe.
 

@@ -21,6 +21,8 @@ the crypto scope of both keys.
 - `to` — write the new ciphertext to a store instead of returning it.
 - `key` — needed only for a `raw` ciphertext or a JWE; an envelope names its
   key.
+- `cred` or `run` — with `to_key` only: the key the ciphertext was made with,
+  with its `key_type` as for `decrypt`.
 - `version` — the crypto key's version that made a `raw` ciphertext, when you
   know it; an envelope and a JWE say theirs.
 - `context` — the same `context` it was encrypted with, if any. The new
@@ -34,8 +36,7 @@ the crypto scope of both keys.
 ## Returns
 
 `{ciphertext, from_version, key_version}`, plus `from_key` and `key` with
-`to_key`. Store the new ciphertext in place
-of the old one.
+`to_key`. Store the new ciphertext in place of the old one.
 
 ## Examples
 
