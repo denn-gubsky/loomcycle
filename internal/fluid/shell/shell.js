@@ -1558,6 +1558,9 @@
   }
 
   function watchDialogs() {
+    // The last element that got the focus.
+    let lastFocus = null;
+    document.addEventListener("focusin", (e) => { lastFocus = e.target; }, true);
     document.addEventListener("keydown", (e) => {
       if (!e.isTrusted || e.defaultPrevented || e.isComposing) return;
       const d = topDialog();
@@ -1579,10 +1582,14 @@
       if (!fs.length) { e.preventDefault(); return; }
       // A player's own controls are the browser's to step through. Where its
       // Tab then leaves the dialog, the focus goes to the control beside.
-      const player = at < 0 && d.contains(document.activeElement) && document.activeElement.closest("audio, video");
+      // A player can also take away the control that has the focus, which
+      // leaves it on nothing: Tab then goes on from the player.
+      const lost = document.activeElement === document.body && lastFocus instanceof Element && d.contains(lastFocus) ? lastFocus : null;
+      const player = at < 0 && d.contains(lost || document.activeElement) && (lost || document.activeElement).closest("audio, video");
       if (player) {
         const after = (f) => !!(player.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING);
         const beside = e.shiftKey ? fs.filter((f) => !after(f)).pop() || fs[fs.length - 1] : fs.find(after) || fs[0];
+        if (lost) { e.preventDefault(); beside.focus(); return; }
         setTimeout(() => { if (topDialog() === d && document.activeElement === document.body) beside.focus(); }, 0);
         return;
       }
