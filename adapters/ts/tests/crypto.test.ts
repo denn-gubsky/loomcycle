@@ -279,3 +279,20 @@ describe("crypto()", () => {
     expect((err as RateLimitedError).retryable).toBe(true);
   });
 });
+
+describe("post-quantum keys (RFC JD)", () => {
+  it("generates an mlkem key and moves a ciphertext to it with to_key", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ ...keyMeta, name: "vault", key_type: "mlkem768-x25519", current_version: 1, status: "stored" }),
+      jsonResponse({ ciphertext: "lcx1:kt:vault:1:AA", from_version: 1, key_version: 1, from_key: "old", key: "vault" }),
+      jsonResponse({ jwk: { kty: "AKP", alg: "HPKE-9", pub: "AA", use: "enc", kid: "vault.v1" }, key_version: 1 }),
+    ]);
+    await client.generateCryptoKey({ scope: "tenant", name: "vault", key_type: "mlkem768-x25519" });
+    const moved = await client.crypto({ op: "rewrap", key: "old", ciphertext: "a.b.c.d.e", to_key: "vault", to_key_scope: "tenant" });
+    expect(sent(fetchMock, 1).body).toEqual({ op: "rewrap", key: "old", ciphertext: "a.b.c.d.e", to_key: "vault", to_key_scope: "tenant" });
+    expect(moved.from_key).toBe("old");
+    const pub = await client.crypto({ op: "public_key", key: "vault" });
+    expect(pub.pem).toBeUndefined();
+    expect(pub.jwk.alg).toBe("HPKE-9");
+  });
+});

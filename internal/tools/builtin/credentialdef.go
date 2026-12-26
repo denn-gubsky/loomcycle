@@ -11,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/cryptoops"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -49,6 +50,8 @@ type CredentialDef struct {
 	// declared or runtime-defined: the agent a credential is placed for (RFC
 	// ID amendment 1). Nil: no credential can be placed for an agent.
 	Agents func(ctx context.Context, tenantID, name string) bool
+	// PostQuantum is crypto.post_quantum; the empty value is warn.
+	PostQuantum PostQuantumPolicy
 }
 
 // UserLookup is what placing a credential needs of the users table.
@@ -92,7 +95,7 @@ const credentialDefInputSchema = `{
     "usage":      {"type": "string", "enum": ["secret","crypto","oauth"], "description": "create only: secret (default) stores a value other config sends as $cred:<name>; crypto stores a key for the Crypto tool, never sent anywhere. A crypto key needs key_type. oauth stores the config of a connection to an OAuth authorization server (with oauth), named as $oauth:<name> once connected."},
     "oauth":      {"type": "object", "description": "create with usage oauth: resource is the https URL of the protected resource (an MCP server) the access token is for; issuer the authorization server, needed when the resource lists more than one and always with a static client; client.registration is dynamic (the default; the runtime registers itself) or static (a client the owner registered by hand, e.g. in the Google Cloud console: client.client_id, and client.client_secret unless token_endpoint_auth is none; the secret is sealed and never returned); client.token_endpoint_auth is none (default; client_secret_post for a static client given a secret), client_secret_basic or client_secret_post; client.flow fixes the connect flow, code or device (default: code for a static client, device for a dynamic one; the code flow needs LOOMCYCLE_PUBLIC_URL, and a dynamic client then registers its callback as the redirect URI); scopes are the scopes to ask for; authorize_params adds access_type, prompt, include_granted_scopes, login_hint or hd to the code flow's authorization URL (for Google: {\"access_type\": \"offline\", \"prompt\": \"consent\"}). allowed_urls defaults to [resource]. Create-only: to change it, delete it and create it again.", "properties": {"resource": {"type": "string"}, "issuer": {"type": "string"}, "client": {"type": "object", "properties": {"registration": {"type": "string", "enum": ["dynamic","static"]}, "token_endpoint_auth": {"type": "string", "enum": ["none","client_secret_basic","client_secret_post"]}, "client_id": {"type": "string"}, "client_secret": {"type": "string", "description": "Write-only: sealed at create, masked from the persisted transcript, never returned."}, "flow": {"type": "string", "enum": ["code","device"]}}, "additionalProperties": false}, "scopes": {"type": "array", "items": {"type": "string"}}, "authorize_params": {"type": "object", "properties": {"access_type": {"type": "string"}, "prompt": {"type": "string"}, "include_granted_scopes": {"type": "string"}, "login_hint": {"type": "string"}, "hd": {"type": "string"}}, "additionalProperties": false}}, "additionalProperties": false},
     "flow":       {"type": "string", "enum": ["code","device"], "description": "oauth_connect_start only: the connect flow (default: the credential's client.flow, else code for a static client and device for a dynamic one). code answers an authorization_url to open in a browser; device a user_code and verification_uri."},
-    "key_type":   {"type": "string", "enum": ["aes-256-gcm","xchacha20-poly1305","hmac-sha256","hmac-sha512","ed25519","ecdsa-p256","totp","x25519","rsa-oaep-2048","rsa-oaep-3072","rsa-oaep-4096","rsa-pss-2048","rsa-pss-3072","rsa-pss-4096"], "description": "create (usage crypto) and generate: what kind of key. Fixed for the key's life. An rsa-oaep key encrypts and an rsa-pss key signs, never both."},
+    "key_type":   {"type": "string", "enum": ["aes-256-gcm","xchacha20-poly1305","hmac-sha256","hmac-sha512","ed25519","ecdsa-p256","totp","mlkem768-x25519","mlkem1024-p384","x25519","rsa-oaep-2048","rsa-oaep-3072","rsa-oaep-4096","rsa-pss-2048","rsa-pss-3072","rsa-pss-4096"], "description": "create (usage crypto) and generate: what kind of key. Fixed for the key's life. An rsa-oaep key encrypts and an rsa-pss key signs, never both."},
     "key_encoding": {"type": "string", "enum": ["raw","base64","hex","base32","pem"], "description": "create (usage crypto) and rotate with a value: how value is written (default by key_type: base64 for AEAD and HMAC, base32 for totp, pem for the asymmetric types)."},
     "min_version": {"type": "integer", "description": "set_min_version: the lowest version still used. Versions below it are retired: nothing decrypts or verifies with them, and only they can be deleted. It can only go up."},
     "version":    {"type": "integer", "description": "delete_version: the retired version to delete."},
@@ -425,6 +428,11 @@ func credentialMeta(row credential.Meta, note string) map[string]any {
 	if row.Usage == credential.UsageCrypto {
 		m["usage"] = row.Usage
 		m["key_type"] = row.KeyType
+		// A key type a quantum computer would break (RFC JD); absent for the
+		// others.
+		if cryptoops.KeyType(row.KeyType).QuantumVulnerable() {
+			m["quantum_vulnerable"] = true
+		}
 		if row.KeyBackend != "" {
 			// Held in an external KMS: its versions are the KMS's, not listed here.
 			m["key_backend"] = row.KeyBackend

@@ -65,6 +65,9 @@ type Crypto struct {
 	// refused.
 	Workspaces *lifecycle.Manager
 
+	// PostQuantum is crypto.post_quantum; the empty value is warn.
+	PostQuantum PostQuantumPolicy
+
 	budget runBudget
 	stats  cryptoStats
 }
@@ -107,8 +110,8 @@ const cryptoInputSchema = `{
     "cred":       {"type": "string", "description": "An ordinary stored credential, by name, used as key material. Needs key_type."},
     "run":        {"type": "string", "description": "A credential your run's caller passed with the run, by name, used as key material. Needs key_type."},
     "key_scope":  {"type": "string", "enum": ["agent","user","tenant"], "description": "key and cred only: which scope's key to use. Needed only when more than one scope your run may use holds one of that name; an envelope already records it."},
-    "key_type":   {"type": "string", "enum": ["aes-256-gcm","xchacha20-poly1305","hmac-sha256","hmac-sha512","ed25519","ecdsa-p256","totp","x25519","rsa-oaep-2048","rsa-oaep-3072","rsa-oaep-4096","rsa-pss-2048","rsa-pss-3072","rsa-pss-4096"], "description": "cred and run only: what kind of key the value is."},
-    "key_encoding": {"type": "string", "enum": ["raw","base64","hex","base32","pem"], "description": "cred and run only: how the value is written (default by key_type: base64 for AEAD and HMAC, base32 for totp, pem for the asymmetric types)."},
+    "key_type":   {"type": "string", "enum": ["aes-256-gcm","xchacha20-poly1305","hmac-sha256","hmac-sha512","ed25519","ecdsa-p256","totp","mlkem768-x25519","mlkem1024-p384","x25519","rsa-oaep-2048","rsa-oaep-3072","rsa-oaep-4096","rsa-pss-2048","rsa-pss-3072","rsa-pss-4096"], "description": "cred and run only: what kind of key the value is."},
+    "key_encoding": {"type": "string", "enum": ["raw","base64","hex","base32","pem"], "description": "cred and run only: how the value is written (default by key_type: base64 for AEAD, HMAC and mlkem types, base32 for totp, pem for the other asymmetric types)."},
     "derive":     {"type": "boolean", "description": "cred and run only: true derives an AEAD or HMAC key from any secret instead of reading the value as a key."},
     "version":    {"type": "integer", "description": "key only: a version of the crypto key, for public_key or a raw ciphertext. Default: the current version (decrypt of raw ciphertext tries every usable version)."},
     "plaintext":  {"type": "string", "description": "encrypt: what to encrypt. Text, or base64 bytes with input_encoding base64. Masked from the stored transcript."},
@@ -117,11 +120,13 @@ const cryptoInputSchema = `{
     "input_encoding":  {"type": "string", "enum": ["text","base64"], "description": "How plaintext / data is written (default text)."},
     "output_encoding": {"type": "string", "enum": ["hex","base64","text"], "description": "decrypt: text (default when the result is valid UTF-8) or base64. mac, hash, random bytes: hex (default) or base64."},
     "context":    {"type": "string", "description": "encrypt, decrypt, rewrap: optional associated data. A ciphertext made with a context decrypts only with the same context. Use it to tie a value to the record or field it belongs to. Not with format jwe."},
-    "format":     {"type": "string", "enum": ["envelope","raw","jws","jwe"], "description": "encrypt: envelope (default for symmetric keys, self-describing), raw (base64 of nonce, ciphertext and tag) or jwe (aes-256-gcm; the only form for x25519, rsa-oaep and public_key). sign: raw (default for signing keys) or jws (the only form for a MAC key)."},
+    "format":     {"type": "string", "enum": ["envelope","raw","jws","jwe"], "description": "encrypt: envelope (default for symmetric and mlkem keys, self-describing), raw (base64 of the sealed bytes) or jwe (aes-256-gcm and mlkem keys; the only form for x25519, rsa-oaep and public_key). rewrap with to_key: the new ciphertext's form, as encrypt with that key. sign: raw (default for signing keys) or jws (the only form for a MAC key)."},
     "sensitive":  {"type": "boolean", "description": "decrypt: true keeps the plaintext out of the stored transcript. You still read it in this turn."},
     "mac":        {"type": "string", "description": "verify_mac: the MAC to check, hex or base64."},
     "signature":  {"type": "string", "description": "verify: a raw signature (base64) or a JWS token (pass the token here and leave data empty)."},
-    "public_key": {"type": "string", "description": "verify: a PEM or JWK public key, in place of key, for a signer whose key this deployment does not hold. encrypt: a PEM or JWK X25519 or RSA public key to encrypt to (the result is a JWE only that key's holder can open)."},
+    "public_key": {"type": "string", "description": "verify: a PEM or JWK public key, in place of key, for a signer whose key this deployment does not hold. encrypt: a JWK (AKP, HPKE-9 or HPKE-10) of an mlkem key, or a PEM or JWK X25519 or RSA public key, to encrypt to (the result is a JWE only that key's holder can open)."},
+    "to_key":     {"type": "string", "description": "rewrap: move the ciphertext to this other crypto key instead of its own key's current version, for example from an rsa-oaep key to an mlkem768-x25519 one. Your run needs the scopes of both keys."},
+    "to_key_scope": {"type": "string", "enum": ["agent","user","tenant"], "description": "rewrap with to_key: which scope's key, when more than one your run may use holds that name."},
     "from":       {"type": "string", "description": "Read the op's input from a store instead of plaintext, ciphertext or data: volume:<path> (or volume:<name>:<path>), memory:<scope>/<key>, document:<scope>/<chunk_id>, workspace:<name>:<path> (a workspace this run opened). Needs the matching tool (Read, Memory, Document), or for a workspace the workspace grant."},
     "to":         {"type": "string", "description": "encrypt, decrypt, rewrap: write the result there instead of returning it, so it never passes through you. Same forms as from; a volume needs Write, a workspace the workspace grant write."},
     "password":   {"type": "string", "description": "hash_password, verify_password: the password. Masked from the stored transcript."},
@@ -158,6 +163,8 @@ type cryptoInput struct {
 	MAC            string `json:"mac"`
 	Signature      string `json:"signature"`
 	PublicKey      string `json:"public_key"`
+	ToKey          string `json:"to_key"`
+	ToKeyScope     string `json:"to_key_scope"`
 	From           string `json:"from"`
 	To             string `json:"to"`
 	Password       string `json:"password"`
@@ -315,6 +322,12 @@ const (
 // checkSizes refuses an argument past its cap before anything is decoded.
 // Every string argument has one: the data arguments the operator's cap (with
 // room for their base64 or envelope text), the rest a fixed one.
+// ciphertextCap is the longest ciphertext accepted, inline or through from,
+// when plaintext is capped at limit: whatever encrypt makes can be decrypted.
+// It is base64 plus a header, and for an ML-KEM hybrid key an encapsulated key
+// of up to 2.2 KB of base64.
+func ciphertextCap(limit int) int { return limit/3*4 + 4096 }
+
 func (c *Crypto) checkSizes(in cryptoInput) (tools.Result, bool) {
 	limit := c.MaxBytes
 	if limit <= 0 {
@@ -327,7 +340,7 @@ func (c *Crypto) checkSizes(in cryptoInput) (tools.Result, bool) {
 		max  int
 	}{
 		{"plaintext", in.Plaintext, dataCap},
-		{"ciphertext", in.Ciphertext, dataCap},
+		{"ciphertext", in.Ciphertext, ciphertextCap(limit)},
 		{"data", in.Data, dataCap},
 		{"signature", in.Signature, dataCap},
 		{"context", in.Context, cryptoMaxContextBytes},
@@ -518,7 +531,16 @@ func (c *Crypto) execKeyed(ctx context.Context, in cryptoInput) (tools.Result, *
 		return errValidation(fmt.Sprintf("%s: a %s key cannot do %s (it can: %s)", in.Op, key.keyType, in.Op, strings.Join(key.keyType.Ops(), ", ")),
 			"Use a key of a type that does this operation."), ev
 	}
+	if in.ToKey == "" && in.ToKeyScope != "" || in.Op != "rewrap" && in.ToKey != "" {
+		return errValidation("to_key applies only to rewrap, and to_key_scope only with to_key", "Drop it."), ev
+	}
 	tenant := ident.TenantID
+	if in.Op == "rewrap" && in.ToKey != "" {
+		return c.rewrapTo(ctx, key, tenant, in, env, ref, ev), ev
+	}
+	if res, refused := c.PostQuantum.refusesUse(key.keyType, in.Op); refused {
+		return res, ev
+	}
 	if key.ext != nil {
 		return c.execExternal(ctx, key, tenant, in, env, ref, ev), ev
 	}
@@ -777,7 +799,7 @@ func aclRefusesKey(ctx context.Context, env *cryptoops.Envelope, scope, userID, 
 // caller named.
 func keyFromSecret(src string, ref keyRef, scope string, secret []byte) (*cryptoKey, tools.Result, bool) {
 	if ref.KeyType == "" {
-		return nil, errValidation("key_type is required for a "+sourceWord(src)+" key", "Add key_type: aes-256-gcm, xchacha20-poly1305, hmac-sha256, hmac-sha512, ed25519, ecdsa-p256 or totp."), false
+		return nil, errValidation("key_type is required for a "+sourceWord(src)+" key", "Add key_type: aes-256-gcm, xchacha20-poly1305, hmac-sha256, hmac-sha512, ed25519, ecdsa-p256, mlkem768-x25519 or totp."), false
 	}
 	kt, err := cryptoops.ParseKeyType(ref.KeyType)
 	if err != nil {
@@ -836,7 +858,7 @@ func (c *Crypto) encrypt(k *cryptoKey, tenant string, in cryptoInput, ev *audit.
 		return errBusiness("the key's current version is not usable", "")
 	}
 	ev.CryptoVersion = v
-	if k.keyType.IsRecipient() || in.Format == "jwe" {
+	if in.Format == "jwe" || k.keyType.IsRecipient() && !k.keyType.IsHybridKEM() {
 		return c.encryptJWE(k, m, v, pt, in)
 	}
 	body, err := cryptoops.Seal(k.keyType, m, pt, cryptoops.AAD(tenant, k.source, k.name, v, in.Context))
@@ -855,7 +877,7 @@ func (c *Crypto) encrypt(k *cryptoKey, tenant string, in cryptoInput, ev *audit.
 }
 
 // encryptJWE seals as a compact JWE: to a recipient key's own public half
-// (x25519, rsa-oaep-*), or under an aes-256-gcm key with alg dir. A JWE has
+// (mlkem768-x25519, mlkem1024-p384, x25519, rsa-oaep-*), or under an aes-256-gcm key with alg dir. A JWE has
 // no associated data, so a context is refused rather than silently dropped.
 func (c *Crypto) encryptJWE(k *cryptoKey, m []byte, v int, pt []byte, in cryptoInput) tools.Result {
 	if in.Format != "" && in.Format != "jwe" {
@@ -864,30 +886,31 @@ func (c *Crypto) encryptJWE(k *cryptoKey, m []byte, v int, pt []byte, in cryptoI
 	if in.Context != "" {
 		return errValidation("encrypt: a JWE carries no context", "Drop context, or use an aes-256-gcm key with the default envelope to bind the value to a record.")
 	}
-	var (
-		tok string
-		err error
-	)
-	switch {
-	case k.keyType.IsRecipient():
-		pub, perr := cryptoops.PublicKeyOf(k.keyType, m)
-		if perr != nil {
-			return errTransient("encrypt failed", "Try again.")
-		}
-		tok, err = cryptoops.EncryptJWETo(k.keyType, pub, pt, kidOf(k, v))
-	case k.keyType == cryptoops.AES256GCM:
-		tok, err = cryptoops.EncryptJWEDirect(m, pt, kidOf(k, v))
-	default:
+	if !k.keyType.IsRecipient() && k.keyType != cryptoops.AES256GCM {
 		return errValidation(fmt.Sprintf("encrypt: a %s key has no JWE form", k.keyType), "Use an aes-256-gcm key for jwe, or the default envelope.")
 	}
+	tok, err := sealHeldJWE(k, m, v, pt)
 	if err != nil {
 		return errTransient("encrypt failed", "Try again.")
 	}
 	return cryptoJSON(map[string]any{"ciphertext": tok, "format": "jwe", "key_version": v})
 }
 
-// encryptToPublicKey seals plaintext to someone else's public key (X25519 or
-// RSA, PEM or JWK) as a JWE only that key's holder can open. It holds no key,
+// sealHeldJWE makes a JWE under version v of a held key: to a recipient key's
+// own public half, or with alg dir under an aes-256-gcm key.
+func sealHeldJWE(k *cryptoKey, m []byte, v int, pt []byte) (string, error) {
+	if !k.keyType.IsRecipient() {
+		return cryptoops.EncryptJWEDirect(m, pt, kidOf(k, v))
+	}
+	pub, err := cryptoops.PublicKeyOf(k.keyType, m)
+	if err != nil {
+		return "", err
+	}
+	return cryptoops.EncryptJWETo(k.keyType, pub, pt, kidOf(k, v))
+}
+
+// encryptToPublicKey seals plaintext to someone else's public key (an ML-KEM
+// hybrid JWK, or X25519 or RSA as PEM or JWK) as a JWE only that key's holder can open. It holds no key,
 // so it needs no crypto scope.
 func (c *Crypto) encryptToPublicKey(in cryptoInput, ev *audit.Event) tools.Result {
 	if in.Format != "" && in.Format != "jwe" {
@@ -898,7 +921,10 @@ func (c *Crypto) encryptToPublicKey(in cryptoInput, ev *audit.Event) tools.Resul
 	}
 	kt, pub, err := cryptoops.ParseRecipientKey(in.PublicKey)
 	if err != nil {
-		return errValidation("encrypt: public_key is not a PEM or JWK X25519 or RSA (2048, 3072 or 4096-bit) public key", "")
+		return errValidation("encrypt: public_key is not an ML-KEM hybrid JWK (AKP, HPKE-9 or HPKE-10), nor a PEM or JWK X25519 or RSA (2048, 3072 or 4096-bit) public key", "")
+	}
+	if res, refused := c.PostQuantum.refusesUse(kt, in.Op); refused {
+		return res
 	}
 	pt, res, ok := decodeInput(in.Plaintext, in.InputEncoding, "plaintext")
 	if !ok {
@@ -1030,7 +1056,7 @@ func decryptOutput(ctx context.Context, in cryptoInput, pt []byte, v int) tools.
 
 func (c *Crypto) rewrap(k *cryptoKey, tenant string, in cryptoInput, env *cryptoops.Envelope, ref keyRef, ev *audit.Event) tools.Result {
 	if !isKeySource(k.source) {
-		return errValidation("rewrap works on a crypto key's ciphertext", "A cred or run key has no versions to move between.")
+		return errValidation("rewrap works on a crypto key's ciphertext", "A cred or run key has no versions to move between; to move to a crypto key, name it with to_key.")
 	}
 	isJWE := cryptoops.IsJWE(strings.TrimSpace(in.Ciphertext))
 	if isJWE && in.Context != "" {
@@ -1046,7 +1072,7 @@ func (c *Crypto) rewrap(k *cryptoKey, tenant string, in cryptoInput, env *crypto
 	}
 	if isJWE {
 		// A JWE stays a JWE, under the current version.
-		tok, err := cryptoops.EncryptJWEDirect(m, pt, kidOf(k, k.current))
+		tok, err := sealHeldJWE(k, m, k.current, pt)
 		if err != nil {
 			return errTransient("rewrap failed", "Try again.")
 		}
@@ -1219,12 +1245,9 @@ func (c *Crypto) publicKey(k *cryptoKey, ref keyRef) tools.Result {
 	return publicKeyResult(k, pub, v, kidOf(k, v))
 }
 
-// publicKeyResult is public_key's result: the key as PEM and as a JWK.
+// publicKeyResult is public_key's result: the key as a JWK and, where it has
+// one, as PEM.
 func publicKeyResult(k *cryptoKey, pub crypto.PublicKey, v int, kid string) tools.Result {
-	pemStr, err := cryptoops.PublicKeyPEM(pub)
-	if err != nil {
-		return errTransient("public_key failed", "")
-	}
 	jwk, err := cryptoops.PublicKeyJWK(pub, kid)
 	if err != nil {
 		return errTransient("public_key failed", "")
@@ -1234,12 +1257,21 @@ func publicKeyResult(k *cryptoKey, pub crypto.PublicKey, v int, kid string) tool
 	switch {
 	case k.keyType == cryptoops.X25519:
 		jwk["use"], jwk["alg"] = "enc", "ECDH-ES"
+	case k.keyType.IsHybridKEM():
+		jwk["use"] = "enc" // its "alg" is part of the key
 	case k.keyType.IsRecipient():
 		jwk["use"], jwk["alg"] = "enc", "RSA-OAEP-256"
 	case strings.HasPrefix(string(k.keyType), "rsa-pss-"):
 		jwk["use"], jwk["alg"] = "sig", "PS256"
 	}
-	return cryptoJSON(map[string]any{"pem": pemStr, "jwk": jwk, "key_version": v})
+	out := map[string]any{"jwk": jwk, "key_version": v}
+	// An ML-KEM hybrid key has no registered PEM form: the JWK is the key.
+	if !k.keyType.IsHybridKEM() {
+		if out["pem"], err = cryptoops.PublicKeyPEM(pub); err != nil {
+			return errTransient("public_key failed", "")
+		}
+	}
+	return cryptoJSON(out)
 }
 
 func (c *Crypto) totp(k *cryptoKey, in cryptoInput) tools.Result {
@@ -1304,9 +1336,11 @@ func (c *Crypto) record(ctx context.Context, ev *audit.Event, failed bool) {
 	if c.Audit == nil {
 		return
 	}
-	ev.CryptoOutcome = "ok"
-	if failed {
-		ev.CryptoOutcome = "refused"
+	if ev.CryptoOutcome == "" { // rewrapTo has already said how its key did
+		ev.CryptoOutcome = "ok"
+		if failed {
+			ev.CryptoOutcome = "refused"
+		}
 	}
 	_ = c.Audit.Record(*ev) // best effort: audit never blocks the op
 }

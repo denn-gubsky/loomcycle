@@ -19,7 +19,7 @@ func TestArgumentCheck_AcceptsEveryArgumentACryptoOpReads(t *testing.T) {
 	for op, args := range map[string]string{
 		"encrypt":    held + "public_key plaintext from to input_encoding context format",
 		"decrypt":    held + "version ciphertext from to context sensitive output_encoding",
-		"rewrap":     "key key_scope version ciphertext from to context",
+		"rewrap":     held + "version ciphertext from to context to_key to_key_scope format",
 		"mac":        held + "data from input_encoding output_encoding",
 		"verify_mac": held + "data from input_encoding mac",
 		"sign":       held + "data from input_encoding format",

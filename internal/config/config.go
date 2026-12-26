@@ -240,6 +240,8 @@ type Config struct {
 	// Git is operator policy for the commits the Git tool and git workspaces
 	// make: the commit author (RFC ID part A).
 	Git GitConfig `yaml:"git,omitempty"`
+	// Crypto is operator policy for the keys the Crypto tool uses (RFC JD).
+	Crypto CryptoConfig `yaml:"crypto,omitempty"`
 
 	// Volumes is the RFC AH registry of named filesystem volumes — the
 	// universe of ro/rw roots an AgentDef may bind to (the filesystem
@@ -9027,6 +9029,9 @@ func validateAccess(c *Config) error {
 	}
 	// After the gates resolve: an email gate auth.gates does not declare
 	// is warned about.
+	if err := validateCrypto(c); err != nil {
+		return err
+	}
 	if err := validateGitAuthor(c); err != nil {
 		return err
 	}

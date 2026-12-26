@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/hpke"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -143,7 +144,8 @@ func pssOptions() *rsa.PSSOptions {
 }
 
 // PublicKeyOf returns the public half of an asymmetric key: ed25519.PublicKey,
-// *ecdsa.PublicKey, *ecdh.PublicKey (X25519) or *rsa.PublicKey. This is the
+// *ecdsa.PublicKey, *ecdh.PublicKey (X25519), hpke.PublicKey (the ML-KEM
+// hybrids) or *rsa.PublicKey. This is the
 // only key-derived value safe to show a model.
 func PublicKeyOf(k KeyType, key []byte) (crypto.PublicKey, error) {
 	if !k.IsSigning() && !k.IsRecipient() {
@@ -167,6 +169,12 @@ func PublicKeyOf(k KeyType, key []byte) (crypto.PublicKey, error) {
 			return nil, err
 		}
 		return priv.PublicKey(), nil
+	case k.IsHybridKEM():
+		priv, err := hybridPrivate(k, key)
+		if err != nil {
+			return nil, err
+		}
+		return priv.PublicKey(), nil
 	}
 	priv, err := parseRSAPrivate(k, key)
 	if err != nil {
@@ -175,10 +183,15 @@ func PublicKeyOf(k KeyType, key []byte) (crypto.PublicKey, error) {
 	return &priv.PublicKey, nil
 }
 
-// PublicKeyPEM encodes pub as a PKIX "PUBLIC KEY" PEM block.
+// PublicKeyPEM encodes pub as a PKIX "PUBLIC KEY" PEM block. An ML-KEM hybrid
+// key has no registered PKIX form, so it is refused: use its JWK.
 func PublicKeyPEM(pub crypto.PublicKey) (string, error) {
-	if _, err := checkPublic(pub); err != nil {
+	kt, err := checkPublic(pub)
+	if err != nil {
 		return "", err
+	}
+	if kt.IsHybridKEM() {
+		return "", fmt.Errorf("cryptoops: a %s public key has no PEM form", kt)
 	}
 	der, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
@@ -188,7 +201,8 @@ func PublicKeyPEM(pub crypto.PublicKey) (string, error) {
 }
 
 // PublicKeyJWK encodes pub as a JWK (RFC 7517): OKP/Ed25519 or OKP/X25519
-// (RFC 8037), EC/P-256, or RSA. kid is included only when non-empty. An RSA
+// (RFC 8037), EC/P-256, RSA, or AKP (RFC 9964) for an ML-KEM hybrid, whose
+// "alg" is part of the key. kid is included only when non-empty. An RSA
 // key's purpose is not in the key, so its JWK carries no "alg"; the caller
 // that knows the type may add one.
 func PublicKeyJWK(pub crypto.PublicKey, kid string) (map[string]any, error) {
@@ -203,6 +217,12 @@ func PublicKeyJWK(pub crypto.PublicKey, kid string) (map[string]any, error) {
 		jwk = map[string]any{"kty": "OKP", "crv": "Ed25519", "x": b64(pub.(ed25519.PublicKey))}
 	case X25519:
 		jwk = map[string]any{"kty": "OKP", "crv": "X25519", "x": b64(pub.(*ecdh.PublicKey).Bytes())}
+	case MLKEM768X25519, MLKEM1024P384:
+		alg, err := jweAlg(kt)
+		if err != nil {
+			return nil, err
+		}
+		jwk = map[string]any{"kty": "AKP", "alg": alg, "pub": b64(pub.(hpke.PublicKey).Bytes())}
 	case rsaFamily:
 		pk := pub.(*rsa.PublicKey)
 		jwk = map[string]any{"kty": "RSA", "n": b64(pk.N.Bytes()), "e": b64(big.NewInt(int64(pk.E)).Bytes())}
@@ -230,8 +250,8 @@ func ParsePublicKey(s string) (KeyType, crypto.PublicKey, error) {
 		return "", nil, err
 	}
 	switch kt {
-	case X25519:
-		return "", nil, errors.New("cryptoops: an X25519 key encrypts, it cannot verify a signature")
+	case X25519, MLKEM768X25519, MLKEM1024P384:
+		return "", nil, fmt.Errorf("cryptoops: a %s key encrypts, it cannot verify a signature", kt)
 	case rsaFamily:
 		return rsaPSSType(rsaPublicBits(pub.(*rsa.PublicKey))), pub, nil
 	}
@@ -239,7 +259,8 @@ func ParsePublicKey(s string) (KeyType, crypto.PublicKey, error) {
 }
 
 // ParseRecipientKey reads a PEM or JWK public key to ENCRYPT to, and returns
-// the recipient type it implies: x25519, or an RSA key as rsa-oaep-<bits>. A
+// the recipient type it implies: x25519, an ML-KEM hybrid, or an RSA key as
+// rsa-oaep-<bits>. A
 // signature key (Ed25519, P-256) is refused.
 func ParseRecipientKey(s string) (KeyType, crypto.PublicKey, error) {
 	kt, pub, err := parsePublicAny(s)
@@ -247,12 +268,12 @@ func ParseRecipientKey(s string) (KeyType, crypto.PublicKey, error) {
 		return "", nil, err
 	}
 	switch kt {
-	case X25519:
-		return X25519, pub, nil
+	case X25519, MLKEM768X25519, MLKEM1024P384:
+		return kt, pub, nil
 	case rsaFamily:
 		return rsaOAEPType(rsaPublicBits(pub.(*rsa.PublicKey))), pub, nil
 	}
-	return "", nil, fmt.Errorf("cryptoops: a %s key verifies signatures, it cannot be encrypted to (want X25519 or RSA)", kt)
+	return "", nil, fmt.Errorf("cryptoops: a %s key verifies signatures, it cannot be encrypted to (want an ML-KEM hybrid, X25519 or RSA)", kt)
 }
 
 // parsePublicAny reads any supported public key, RSA as rsaFamily.
@@ -285,14 +306,18 @@ func parseJWK(s string) (KeyType, crypto.PublicKey, error) {
 		N   string `json:"n"`
 		E   string `json:"e"`
 		D   string `json:"d"`
+		// AKP (RFC 9964): an algorithm key pair.
+		Alg  string `json:"alg"`
+		Pub  string `json:"pub"`
+		Priv string `json:"priv"`
 	}
 	if err := json.Unmarshal([]byte(s), &j); err != nil {
 		return "", nil, errors.New("cryptoops: JWK is not a valid JSON object")
 	}
-	if j.D != "" {
+	if j.D != "" || j.Priv != "" {
 		// A private JWK pasted where a public one belongs: refuse rather than
 		// quietly accept (and possibly persist) private material.
-		return "", nil, errors.New("cryptoops: JWK contains a private key (\"d\"); supply the public key only")
+		return "", nil, errors.New("cryptoops: JWK contains a private key (\"d\" or \"priv\"); supply the public key only")
 	}
 	dec := base64.RawURLEncoding.Strict().DecodeString
 	switch {
@@ -324,6 +349,25 @@ func parseJWK(s string) (KeyType, crypto.PublicKey, error) {
 			return "", nil, errors.New("cryptoops: P-256 JWK point is not on the curve")
 		}
 		return ECDSAP256, pub, nil
+	case j.Kty == "AKP":
+		// Here "alg" is the key's type, not a hint: RFC 9964 requires it.
+		kt := map[string]KeyType{jweAlgHPKE9: MLKEM768X25519, jweAlgHPKE10: MLKEM1024P384}[j.Alg]
+		if kt == "" {
+			return "", nil, fmt.Errorf("cryptoops: unsupported AKP JWK alg=%q (want HPKE-9 or HPKE-10)", j.Alg)
+		}
+		raw, err := dec(j.Pub)
+		if err != nil {
+			return "", nil, errors.New("cryptoops: AKP JWK \"pub\" is not base64url")
+		}
+		kem, err := kt.hpkeKEM()
+		if err != nil {
+			return "", nil, err
+		}
+		pub, err := kem.NewPublicKey(raw)
+		if err != nil {
+			return "", nil, fmt.Errorf("cryptoops: AKP JWK \"pub\" is not a valid %s public key", kt)
+		}
+		return kt, pub, nil
 	case j.Kty == "RSA":
 		n, errN := dec(j.N)
 		e, errE := dec(j.E)
@@ -336,5 +380,5 @@ func parseJWK(s string) (KeyType, crypto.PublicKey, error) {
 		}
 		return rsaFamily, pub, nil
 	}
-	return "", nil, fmt.Errorf("cryptoops: unsupported JWK kty=%q crv=%q (want OKP/Ed25519, OKP/X25519, EC/P-256 or RSA)", j.Kty, j.Crv)
+	return "", nil, fmt.Errorf("cryptoops: unsupported JWK kty=%q crv=%q (want OKP/Ed25519, OKP/X25519, EC/P-256, AKP or RSA)", j.Kty, j.Crv)
 }
