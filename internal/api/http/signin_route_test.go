@@ -31,13 +31,15 @@ var publicRoutes = map[string]string{
 	"GET /.well-known/oauth-authorization-server": "public metadata",
 	"GET /.well-known/openid-configuration":       "public metadata",
 	"GET /v1/_oauth/jwks":                         "public keys",
-	"GET /v1/_oauth/clients/{id}/logo":            "a public picture",
-	"GET /v1/config":                              "public or through authMiddleware",
-	"GET /v1/openapi.yaml":                        "public contract",
-	"GET /v1/openapi.json":                        "public contract",
-	"GET /v1/docs":                                "public contract",
-	"GET /v1/docs/{file}":                         "public contract",
-	"GET /v1/fluid/component-host":                "a public page",
+	"GET /v1/_oauth/ml-dsa-65/.well-known/openid-configuration": "public metadata",
+	"GET /v1/_oauth/ml-dsa-65/jwks":                             "public keys",
+	"GET /v1/_oauth/clients/{id}/logo":                          "a public picture",
+	"GET /v1/config":                                            "public or through authMiddleware",
+	"GET /v1/openapi.yaml":                                      "public contract",
+	"GET /v1/openapi.json":                                      "public contract",
+	"GET /v1/docs":                                              "public contract",
+	"GET /v1/docs/{file}":                                       "public contract",
+	"GET /v1/fluid/component-host":                              "a public page",
 }
 
 var routeRe = regexp.MustCompile(`mux\.Handle(?:Func)?\("([^"]+)",(.*)`)

@@ -584,6 +584,9 @@ func configClientView(cl config.AppClient) map[string]any {
 		if cl.OIDCFallbackEmail {
 			v["oidc_fallback_email"] = true
 		}
+		if cl.OIDCMLDSA {
+			v["oidc_id_token_alg"] = config.OIDCAlgMLDSA65
+		}
 	}
 	return v
 }

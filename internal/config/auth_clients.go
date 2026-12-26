@@ -43,6 +43,7 @@ import (
 //	      oidc_groups: true                               # the groups claim (absent: none)
 //	      oidc_email_gates: [entra]                       # gates whose verified address fills email
 //	      oidc_fallback_email: true                       # else the git.author fallback, email_verified false
+//	      oidc_id_token_alg: ML-DSA-65                    # default ES256; its own issuer, <public url>/v1/_oauth/ml-dsa-65
 //
 // A client is also authored at runtime as a ClientDef, with the same fields;
 // ResolveAppClient validates both, so a runtime client can never be looser
@@ -134,6 +135,11 @@ type AuthClientConfig struct {
 	// git.author (RFC IF Q6), marked email_verified false, so the account a
 	// forge creates holds the address its commits are made under.
 	OIDCFallbackEmail bool `yaml:"oidc_fallback_email,omitempty" json:"oidc_fallback_email,omitempty"`
+	// OIDCIDTokenAlg is the algorithm of the client's id_token: ES256 (the
+	// default) or ML-DSA-65 (RFC JD), which a quantum computer could not
+	// forge. An ML-DSA-65 client has an issuer of its own, since a key set
+	// with such a key in it is refused whole by many clients.
+	OIDCIDTokenAlg string `yaml:"oidc_id_token_alg,omitempty" json:"oidc_id_token_alg,omitempty"`
 	// GuestTenants lets the app sign a person in to a tenant that admitted
 	// them as a guest (`tenant=` on authorize, RFC IP). The app must show
 	// which tenant it is in, so it opts in. Config only: a ClientDef belongs
@@ -147,6 +153,12 @@ type AuthClientRefresh struct {
 	Idle     string `yaml:"idle,omitempty" json:"idle,omitempty"`
 	Absolute string `yaml:"absolute,omitempty" json:"absolute,omitempty"`
 }
+
+// The values of oidc_id_token_alg.
+const (
+	OIDCAlgES256   = "ES256"
+	OIDCAlgMLDSA65 = "ML-DSA-65"
+)
 
 // AppClient is a validated client.
 type AppClient struct {
@@ -183,6 +195,8 @@ type AppClient struct {
 	OIDCGroups        bool
 	OIDCEmailGates    []string
 	OIDCFallbackEmail bool
+	// OIDCMLDSA is an oidc_id_token_alg of ML-DSA-65.
+	OIDCMLDSA bool
 	// GuestTenants is AuthClientConfig's; set only on a config client.
 	GuestTenants bool
 }
@@ -406,10 +420,19 @@ func resolveAppClientOIDC(where string, cc AuthClientConfig, c *AppClient) error
 			return fmt.Errorf("%s.oidc_email_gates: needs oidc: true", where)
 		case cc.OIDCFallbackEmail:
 			return fmt.Errorf("%s.oidc_fallback_email: needs oidc: true", where)
+		case cc.OIDCIDTokenAlg != "":
+			return fmt.Errorf("%s.oidc_id_token_alg: needs oidc: true", where)
 		}
 		return nil
 	}
 	c.OIDC, c.OIDCGroups, c.OIDCFallbackEmail = true, cc.OIDCGroups, cc.OIDCFallbackEmail
+	switch cc.OIDCIDTokenAlg {
+	case "", OIDCAlgES256:
+	case OIDCAlgMLDSA65:
+		c.OIDCMLDSA = true
+	default:
+		return fmt.Errorf("%s.oidc_id_token_alg: %q is not ES256 or ML-DSA-65", where, cc.OIDCIDTokenAlg)
+	}
 	if cc.OIDCEmailGates == nil {
 		return nil
 	}

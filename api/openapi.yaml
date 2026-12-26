@@ -2970,6 +2970,33 @@ paths:
       responses:
         "200": { description: The discovery document. }
         "404": { description: "`oidc_unavailable`." }
+  /v1/_oauth/ml-dsa-65/.well-known/openid-configuration:
+    get:
+      tags: [oauth]
+      summary: OpenID Connect discovery of the ML-DSA-65 issuer (RFC JD).
+      description: |
+        For clients registered with `oidc_id_token_alg: ML-DSA-65`. The
+        issuer is `<LOOMCYCLE_PUBLIC_URL>/v1/_oauth/ml-dsa-65`; its id_tokens
+        are signed with ML-DSA-65. The endpoints are the ones of the ES256
+        issuer, except the key set.
+      operationId: oidcDiscoveryMLDSA65
+      security: []
+      responses:
+        "200": { description: The discovery document. }
+        "404": { description: "`oidc_unavailable`." }
+  /v1/_oauth/ml-dsa-65/jwks:
+    get:
+      tags: [oauth]
+      summary: The ML-DSA-65 id_token signing keys (JWKS, kty AKP).
+      description: |
+        Published and rotated as `/v1/_oauth/jwks`. Apart from it because
+        many parsers refuse a whole key set for one key type they do not
+        know.
+      operationId: oidcJWKSMLDSA65
+      security: []
+      responses:
+        "200": { description: The key set. }
+        "404": { description: "`oidc_unavailable`." }
   /v1/_oauth/jwks:
     get:
       tags: [oauth]
@@ -3005,7 +3032,7 @@ paths:
         Op-dispatched: `create`, `update`, `get`, `list`, `retire`,
         `verify`, `rotate_secret`. `client` is an `auth.clients` entry (kind, label,
         redirect_uris, allowed_origins, access_token_ttl, refresh,
-        restrictions, allowed_gates, oidc, oidc_groups, oidc_email_gates, oidc_fallback_email). An admin registers for any tenant (`tenant`) or for
+        restrictions, allowed_gates, oidc, oidc_groups, oidc_email_gates, oidc_fallback_email, oidc_id_token_alg). An admin registers for any tenant (`tenant`) or for
         every tenant (no `tenant`); a tenant operator for its own tenant
         only. Config clients are listed read-only and never changed. `update`
         voids the client's unused codes; `retire` also revokes every sign-in

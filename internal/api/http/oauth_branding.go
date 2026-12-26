@@ -110,8 +110,7 @@ func (s *Server) oauthPublicRoutes(mux *http.ServeMux) {
 	// RFC ID part C: OpenID Connect for clients declared oidc: true. The
 	// discovery document and the JWKS are public; userinfo is authenticated
 	// by the OIDC access token itself, never a loomcycle bearer.
-	mux.Handle("GET /.well-known/openid-configuration", recoveryMiddleware(http.HandlerFunc(s.handleOIDCDiscovery)))
-	mux.Handle("GET /v1/_oauth/jwks", recoveryMiddleware(http.HandlerFunc(s.handleOIDCJWKS)))
+	s.oidcPublicRoutes(mux)
 	mux.Handle("GET /v1/_oauth/userinfo", s.signIn(s.handleOIDCUserinfo))
 	// RFC IM: an OAuth credential's code flow returns here from the
 	// authorization server (GET, a confirmation page) and completes from

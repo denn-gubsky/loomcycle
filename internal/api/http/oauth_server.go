@@ -217,7 +217,7 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		oauthErrorPage(w, r, http.StatusBadRequest, "oauth.invalid.title", "oauth.invalid.state")
 		return
 	}
-	back := func(code, desc string) { s.oauthRedirectError(w, r, redirectURI, state, code, desc) }
+	back := func(code, desc string) { s.oauthRedirectError(w, r, client, redirectURI, state, code, desc) }
 	if q["response_type"] != "code" {
 		back("unsupported_response_type", "only response_type=code is supported")
 		return
@@ -341,7 +341,7 @@ type appCodeRequest struct {
 func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCodeRequest, p auth.Principal, ui uiAuth) {
 	ctx := r.Context()
 	client, redirectURI, state := req.client, req.redirectURI, req.state
-	back := func(code, desc string) { s.oauthRedirectError(w, r, redirectURI, state, code, desc) }
+	back := func(code, desc string) { s.oauthRedirectError(w, r, client, redirectURI, state, code, desc) }
 	sess := ui.session
 	refuse := func(reason string) {
 		s.recordAuthEvent(audit.Event{Action: "oauth_refused", ActorTenant: sess.TenantID, ActorSubject: sess.Subject,
@@ -439,12 +439,12 @@ func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCod
 	}
 	s.recordAuthEvent(audit.Event{Action: "oauth_code_issued", ActorTenant: sess.TenantID, ActorSubject: sess.Subject,
 		AuthGate: sess.Gate, AuthAMR: sess.AMR, AuthClient: client.ID, GuestTenant: entered, SourceAddr: s.clientSource(r)})
-	s.oauthRedirect(w, r, redirectURI, url.Values{"code": {code}}, state)
+	s.oauthRedirect(w, r, client, redirectURI, url.Values{"code": {code}}, state)
 }
 
 // oauthRedirect sends the browser to the app's registered redirect_uri with
 // params added to its query (RFC 6749 §3.1.2 keeps the registered query).
-func (s *Server) oauthRedirect(w http.ResponseWriter, r *http.Request, redirectURI string, params url.Values, state string) {
+func (s *Server) oauthRedirect(w http.ResponseWriter, r *http.Request, client config.AppClient, redirectURI string, params url.Values, state string) {
 	u, err := url.Parse(redirectURI)
 	if err != nil {
 		// A registered URI always parses; refuse rather than guess.
@@ -458,7 +458,7 @@ func (s *Server) oauthRedirect(w http.ResponseWriter, r *http.Request, redirectU
 	if state != "" {
 		q.Set("state", state)
 	}
-	if iss := s.oauthIssuer(); iss != "" {
+	if iss := s.clientIssuer(client); iss != "" {
 		q.Set("iss", iss)
 	}
 	u.RawQuery = q.Encode()
@@ -468,12 +468,12 @@ func (s *Server) oauthRedirect(w http.ResponseWriter, r *http.Request, redirectU
 	w.WriteHeader(http.StatusSeeOther)
 }
 
-func (s *Server) oauthRedirectError(w http.ResponseWriter, r *http.Request, redirectURI, state, code, desc string) {
+func (s *Server) oauthRedirectError(w http.ResponseWriter, r *http.Request, client config.AppClient, redirectURI, state, code, desc string) {
 	p := url.Values{"error": {code}}
 	if desc != "" {
 		p.Set("error_description", desc)
 	}
-	s.oauthRedirect(w, r, redirectURI, p, state)
+	s.oauthRedirect(w, r, client, redirectURI, p, state)
 }
 
 // oauthErrorPage is loomcycle's own page for an authorize error that must not
