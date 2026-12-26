@@ -182,9 +182,7 @@ func testAuthAttackOneRunsPerTarget(t *testing.T, s store.Store) {
 	var opened atomic.Int32
 	var wg sync.WaitGroup
 	for i := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			ok, err := s.AuthAttackOpen(ctx, store.AuthAttackRow{ID: fmt.Sprint("a", i), Target: "bearer", StartedAt: pwgT0, ActiveAt: pwgT0, Credentials: 100, Sources: 10},
 				store.AuthAlarmRow{ID: fmt.Sprint("alm", i), Kind: store.AuthAlarmAttackStarted, AttackID: fmt.Sprint("a", i), CreatedAt: pwgT0})
 			if err != nil {
@@ -193,7 +191,7 @@ func testAuthAttackOneRunsPerTarget(t *testing.T, s store.Store) {
 			if ok {
 				opened.Add(1)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if n := opened.Load(); n != 1 {
