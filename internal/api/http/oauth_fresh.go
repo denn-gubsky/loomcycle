@@ -137,7 +137,9 @@ func (s *Server) sessionAnswersFreshRequest(w http.ResponseWriter, r *http.Reque
 		}
 		return false, err
 	}
-	http.SetCookie(w, s.transportCookie(r, s.freshCookieName(r), "", -1))
+	c := s.transportCookie(r, s.freshCookieName(r), "", -1)
+	c.Secure = true
+	http.SetCookie(w, c)
 	return true, nil
 }
 
@@ -153,7 +155,9 @@ func (s *Server) markFreshRequest(w http.ResponseWriter, r *http.Request, q map[
 		ReturnTo: freshRequestHash(q), CreatedAt: now, ExpiresAt: now.Add(codeflow.TTL)}); err != nil {
 		return err
 	}
-	http.SetCookie(w, s.transportCookie(r, s.freshCookieName(r), l.State, int(codeflow.TTL/time.Second)))
+	c := s.transportCookie(r, s.freshCookieName(r), l.State, int(codeflow.TTL/time.Second))
+	c.Secure = true
+	http.SetCookie(w, c)
 	return nil
 }
 
