@@ -87,6 +87,8 @@ var layers = []layer{
 		subsystems: []string{
 			"api",
 			"internal/a2a/sign",
+			// Sends an alarm over SMTP; knows no alarm.
+			"internal/alertmail",
 			"internal/audit",
 			"internal/authgate/jwtverify",
 			"internal/authz",
