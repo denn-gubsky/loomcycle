@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,11 +19,11 @@ func TestDoctor_ReportsEachProvidersKeyExchange(t *testing.T) {
 	t.Cleanup(func() { keyExchangeForDoctor = orig })
 	keyExchangeForDoctor = func(_ context.Context, url string) (tls.CurveID, error) {
 		switch url {
-		case "https://pq.example":
+		case "https://pq.example/":
 			return tls.X25519MLKEM768, nil
-		case "https://old.example":
+		case "https://old.example/":
 			return tls.X25519, nil
-		case "https://down.example":
+		case "https://down.example/":
 			return 0, errors.New("i/o timeout")
 		}
 		t.Errorf("asked %s", url)
@@ -33,7 +34,7 @@ func TestDoctor_ReportsEachProvidersKeyExchange(t *testing.T) {
 	env := map[string]string{"pq": "K_SET", "old": "K_SET", "down": "K_SET", "plain": "K_SET", "nokey": "K_UNSET"}
 	out, code := runDoctorWith(t, &stubConfig{
 		providers: []string{"pq", "old", "down", "plain", "nokey"}, providerKeyEnv: env,
-		endpoints: map[string]string{"pq": "https://pq.example", "old": "https://old.example", "down": "https://down.example",
+		endpoints: map[string]string{"pq": "https://user:pass@pq.example/v1?key=s", "old": "https://old.example", "down": "https://down.example",
 			"plain": "http://plain.example", "nokey": "https://nokey.example"},
 	})
 	if code != 0 {
@@ -96,5 +97,50 @@ func TestStoredKeyTypes_CountsASQLiteStoreAndMakesNone(t *testing.T) {
 	got, err := rc.StoredKeyTypes(context.Background())
 	if err != nil || len(got) != 2 || got["x25519"] != 2 || got["aes-256-gcm"] != 1 {
 		t.Errorf("counts = %v, %v", got, err)
+	}
+}
+
+// A crashed server leaves its last writes in the WAL. doctor reads them and
+// folds nothing into the database file.
+func TestStoredKeyTypes_LeavesACrashedStoresFilesAlone(t *testing.T) {
+	live, dir := t.TempDir(), t.TempDir()
+	st, err := sqlite.Open(filepath.Join(live, "loomcycle.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.CredentialDefPut(context.Background(), credentialdef.Row{TenantID: "t", Scope: "tenant", Name: "a", Backend: "local",
+		Definition: []byte(`{"usage":"crypto","key_type":"x25519"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"loomcycle.db", "loomcycle.db-wal"}
+	before := map[string]string{}
+	for _, f := range files {
+		b, err := os.ReadFile(filepath.Join(live, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[f] = string(b)
+		if err := os.WriteFile(filepath.Join(dir, f), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rc := &realConfig{cfg: &config.Config{}}
+	rc.cfg.Env.DataDir = dir
+	got, err := rc.StoredKeyTypes(context.Background())
+	if err != nil || got["x25519"] != 1 {
+		t.Fatalf("counts = %v, %v", got, err)
+	}
+	for _, f := range files {
+		if b, err := os.ReadFile(filepath.Join(dir, f)); err != nil || string(b) != before[f] {
+			t.Errorf("%s changed (%v)", f, err)
+		}
+	}
+}
+
+func TestKeyExchange_AFailureDoesNotRepeatTheURL(t *testing.T) {
+	_, err := keyExchangeForDoctor(context.Background(), "https://127.0.0.1:1/SEKRET")
+	if err == nil || strings.Contains(err.Error(), "SEKRET") {
+		t.Errorf("err = %v", err)
 	}
 }

@@ -322,6 +322,12 @@ const (
 // checkSizes refuses an argument past its cap before anything is decoded.
 // Every string argument has one: the data arguments the operator's cap (with
 // room for their base64 or envelope text), the rest a fixed one.
+// ciphertextCap is the longest ciphertext accepted, inline or through from,
+// when plaintext is capped at limit: whatever encrypt makes can be decrypted.
+// It is base64 plus a header, and for an ML-KEM hybrid key an encapsulated key
+// of up to 2.2 KB of base64.
+func ciphertextCap(limit int) int { return limit/3*4 + 4096 }
+
 func (c *Crypto) checkSizes(in cryptoInput) (tools.Result, bool) {
 	limit := c.MaxBytes
 	if limit <= 0 {
@@ -334,7 +340,7 @@ func (c *Crypto) checkSizes(in cryptoInput) (tools.Result, bool) {
 		max  int
 	}{
 		{"plaintext", in.Plaintext, dataCap},
-		{"ciphertext", in.Ciphertext, dataCap + 3072}, // an ML-KEM encapsulated key is up to 2.2 KB of base64
+		{"ciphertext", in.Ciphertext, ciphertextCap(limit)},
 		{"data", in.Data, dataCap},
 		{"signature", in.Signature, dataCap},
 		{"context", in.Context, cryptoMaxContextBytes},
@@ -1330,9 +1336,11 @@ func (c *Crypto) record(ctx context.Context, ev *audit.Event, failed bool) {
 	if c.Audit == nil {
 		return
 	}
-	ev.CryptoOutcome = "ok"
-	if failed {
-		ev.CryptoOutcome = "refused"
+	if ev.CryptoOutcome == "" { // rewrapTo has already said how its key did
+		ev.CryptoOutcome = "ok"
+		if failed {
+			ev.CryptoOutcome = "refused"
+		}
 	}
 	_ = c.Audit.Record(*ev) // best effort: audit never blocks the op
 }

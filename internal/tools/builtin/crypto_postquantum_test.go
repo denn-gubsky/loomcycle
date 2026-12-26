@@ -1,8 +1,12 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -154,6 +158,24 @@ func TestCrypto_RewrapToKeyNeedsBothKeys(t *testing.T) {
 			t.Errorf("%s: %s, want a refusal", name, res.Text)
 		}
 	}
+	// A refused to_key is named in the audit log, and a key that did open its
+	// ciphertext is not recorded as refused because the other one was.
+	for body, want := range map[string]string{
+		to("nope"):   "rewrap old refused,rewrap_to nope refused",
+		to("signer"): "rewrap old refused,rewrap_to signer refused",
+		strings.Replace(to("old"), `"to_key"`, `"context":"c","to_key"`, 1): "rewrap old ok,rewrap_to old refused",
+	} {
+		sink.events = nil
+		cryptoExec(t, c, ctx, body)
+		var got []string
+		for _, ev := range sink.events {
+			got = append(got, ev.CryptoOp+" "+ev.TargetName+" "+ev.CryptoOutcome)
+		}
+		sort.Strings(got)
+		if strings.Join(got, ",") != want {
+			t.Errorf("audit = %v, want %s", got, want)
+		}
+	}
 	sink.events = nil
 	_, res = cryptoExec(t, c, ctx, to("mine"))
 	mustOK(t, "rewrap with both", res)
@@ -300,5 +322,39 @@ func TestCryptoKMS_APostQuantumTypeIsRefusedByName(t *testing.T) {
 	cd.PostQuantum = config.PostQuantumRequire
 	if _, res := credExec(t, cd, ctx, vaultKeyBody("y", "rsa-oaep-2048", addr, "inbox")); !res.IsError || !strings.Contains(res.Text, "post-quantum") {
 		t.Errorf("a KMS's RSA key under require: %s", res.Text)
+	}
+}
+
+// Whatever encrypt writes at the size cap, decrypt and rewrap read back, from
+// a file as from the call itself.
+func TestCrypto_ACiphertextAtTheCapIsReadBack(t *testing.T) {
+	root := t.TempDir()
+	c, cd, ctx := signCtx(t, root, "tenant")
+	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
+		rp.Tools = append(rp.Tools, "Read", "Write")
+	})
+	c.MaxBytes = 4096
+	want := bytes.Repeat([]byte("x"), c.MaxBytes)
+	if err := os.WriteFile(filepath.Join(root, "in"), want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, kt := range []string{"aes-256-gcm", "mlkem768-x25519", "mlkem1024-p384"} {
+		genKey(t, cd, ctx, "tenant", kt, kt)
+		for _, format := range []string{"envelope", "raw", "jwe"} {
+			for _, body := range []string{
+				`{"op":"encrypt","key":"` + kt + `","format":"` + format + `","from":"volume:in","to":"volume:ct"}`,
+				`{"op":"decrypt","key":"` + kt + `","format":"` + format + `","from":"volume:ct","to":"volume:out"}`,
+			} {
+				if _, res := cryptoExec(t, c, ctx, body); res.IsError {
+					t.Fatalf("%s: %s", body, res.Text)
+				}
+			}
+			if got, err := os.ReadFile(filepath.Join(root, "out")); err != nil || !bytes.Equal(got, want) {
+				t.Errorf("%s %s: read back %d bytes, %v", kt, format, len(got), err)
+			}
+			if err := os.Remove(filepath.Join(root, "out")); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

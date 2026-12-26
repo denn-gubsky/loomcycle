@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/cryptoops"
@@ -68,11 +70,21 @@ func (r *realConfig) StoredKeyTypes(ctx context.Context) (map[string]int, error)
 		}
 		// The driver's error can carry the connection's host and user; say
 		// what failed without it.
-		conn, err := pgx.Connect(ctx, r.cfg.Storage.PgDSN)
+		// pgxpool reads the DSN as the store does: pgx alone would send pool_*
+		// settings to the server, which refuses them.
+		pc, err := pgxpool.ParseConfig(r.cfg.Storage.PgDSN)
+		if err != nil {
+			return nil, errors.New("the Postgres connection string is not valid")
+		}
+		conn, err := pgx.ConnectConfig(ctx, pc.ConnConfig)
 		if err != nil {
 			return nil, errors.New("the Postgres store did not accept a connection")
 		}
-		defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+		defer func() {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			_ = conn.Close(cctx)
+		}()
 		rows, err := conn.Query(ctx, `SELECT COALESCE(definition->>'key_type', ''), COUNT(*) FROM credential_defs WHERE definition->>'usage' = 'crypto' GROUP BY 1`)
 		if err != nil {
 			return nil, errors.New("the Postgres store has no readable credential table")
@@ -99,7 +111,9 @@ func (r *realConfig) StoredKeyTypes(ctx context.Context) (map[string]int, error)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	db, err := sql.Open("sqlite", path+"?_pragma=query_only(1)&_pragma=busy_timeout(2000)")
+	// mode=ro, not query_only: that one would still fold a crashed server's
+	// WAL into the file.
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
 		return nil, err
 	}
@@ -162,11 +176,11 @@ func checkCryptoKeys(r *doctorRun, cfg configForDoctor) {
 		detail, strings.Join(movable, ", "), cryptoops.MLKEM768X25519))
 }
 
-// keyExchangeForDoctor makes one request to url, with no credentials, and
+// keyExchangeForDoctor makes one request to origin, with no credentials, and
 // returns the key exchange its TLS connection used. It goes through the
 // environment's proxy as the server's calls do. A seam for tests.
-var keyExchangeForDoctor = func(ctx context.Context, url string) (tls.CurveID, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+var keyExchangeForDoctor = func(ctx context.Context, origin string) (tls.CurveID, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -176,6 +190,10 @@ var keyExchangeForDoctor = func(ctx context.Context, url string) (tls.CurveID, e
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		var ue *url.Error // its text repeats the URL
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return 0, err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -195,10 +213,12 @@ func checkKeyExchange(r *doctorRun, cfg configForDoctor, providers []string) {
 		curve tls.CurveID
 		err   error
 	}
-	var ids []string
+	var ids, origins []string
 	for _, id := range providers {
-		if strings.HasPrefix(cfg.ProviderEndpoint(id), "https://") {
+		// The host alone: a base_url can carry a user, a password or a key.
+		if u, err := url.Parse(cfg.ProviderEndpoint(id)); err == nil && u.Scheme == "https" && u.Host != "" {
 			ids = append(ids, id)
+			origins = append(origins, "https://"+u.Host+"/")
 		}
 	}
 	answers := make([]answer, len(ids))
@@ -209,7 +229,7 @@ func checkKeyExchange(r *doctorRun, cfg configForDoctor, providers []string) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			curve, err := keyExchangeForDoctor(ctx, cfg.ProviderEndpoint(id))
+			curve, err := keyExchangeForDoctor(ctx, origins[i])
 			answers[i] = answer{id, curve, err}
 		}()
 	}

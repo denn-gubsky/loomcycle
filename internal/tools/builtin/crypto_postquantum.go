@@ -73,15 +73,26 @@ func (c *Crypto) rewrapTo(ctx context.Context, k *cryptoKey, tenant string, in c
 	if !ok {
 		return res
 	}
+	// The second key's use is its own audit record, a refused one included:
+	// rewrapping is a decrypt with one key and an encrypt with the other.
+	toEv := *ev
+	toEv.CryptoOp, toEv.TargetName = "rewrap_to", in.ToKey
+	toEv.CryptoSource, toEv.CryptoScope, toEv.CryptoKeyType, toEv.CryptoVersion = "", in.ToKeyScope, "", 0
+	refuse := func(r tools.Result) tools.Result {
+		c.record(ctx, &toEv, true)
+		return r
+	}
 	to, res, ok := c.resolveKey(ctx, toRef, nil)
 	if !ok {
-		return res
+		return refuse(res)
 	}
+	toEv.CryptoSource, toEv.CryptoScope = sourceWord(to.source), to.scope
+	toEv.CryptoKeyType, toEv.CryptoVersion = string(to.keyType), to.current
 	if !to.keyType.Allows(cryptoops.OpEncrypt) {
-		return errValidation(fmt.Sprintf("rewrap: to_key %q is a %s key, which cannot encrypt", in.ToKey, to.keyType), "Name a key that encrypts.")
+		return refuse(errValidation(fmt.Sprintf("rewrap: to_key %q is a %s key, which cannot encrypt", in.ToKey, to.keyType), "Name a key that encrypts."))
 	}
 	if res, refused := c.PostQuantum.refusesUse(to.keyType, cryptoops.OpRewrap); refused {
-		return res
+		return refuse(res)
 	}
 	if in.Ciphertext == "" {
 		return errValidation("rewrap: ciphertext is required", "")
@@ -102,14 +113,9 @@ func (c *Crypto) rewrapTo(ctx context.Context, k *cryptoKey, tenant string, in c
 	} else if pt, from, ok = c.open(k, tenant, src, env, ref); !ok {
 		return didNotDecrypt()
 	}
-	ev.CryptoVersion = from
+	// This key did its part, whatever the new one says below.
+	ev.CryptoVersion, ev.CryptoOutcome = from, "ok"
 
-	// The second key's use is its own audit record: rewrapping is a decrypt
-	// with one key and an encrypt with the other.
-	toEv := *ev
-	toEv.CryptoOp, toEv.TargetName = "rewrap_to", to.name
-	toEv.CryptoSource, toEv.CryptoScope = sourceWord(to.source), to.scope
-	toEv.CryptoKeyType, toEv.CryptoVersion = string(to.keyType), to.current
 	enc := cryptoInput{Op: cryptoops.OpEncrypt, Plaintext: base64.StdEncoding.EncodeToString(pt), InputEncoding: "base64",
 		Context: in.Context, Format: in.Format}
 	if to.ext != nil {

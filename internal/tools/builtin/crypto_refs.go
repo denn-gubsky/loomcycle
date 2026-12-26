@@ -530,7 +530,7 @@ func (c *Crypto) readFrom(ctx context.Context, in cryptoInput) (cryptoInput, too
 		limit = defaultCryptoMaxBytes
 	}
 	if field == "ciphertext" {
-		limit = limit/3*4 + 1024 // a ciphertext is text: base64 or an envelope
+		limit = ciphertextCap(limit)
 	}
 	var b []byte
 	var res tools.Result

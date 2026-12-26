@@ -8,7 +8,9 @@ after the key was rotated, so the old version can be retired.
 
 With `to_key` it moves the ciphertext to **another crypto key** instead, for
 example from an `rsa-oaep-2048` key to an `mlkem768-x25519` one. Your run needs
-the crypto scope of both keys.
+the crypto scope of both keys. It proves nothing new about where the value came
+from: what someone encrypted to your public key is still theirs under any
+`to_key`. Data under a symmetric key is already quantum-safe and need not move.
 
 ## Arguments
 

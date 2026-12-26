@@ -31,7 +31,9 @@ encryptions of the same text differ. It works three ways:
 - `input_encoding` — `text` (default) or `base64`.
 - `context` — associated data. The ciphertext decrypts only with the same
   `context`. Use it to tie the value to the record or field it belongs to. A
-  JWE carries none, so `context` is refused with it.
+  JWE carries none, so `context` is refused with it. With an `mlkem` key it does
+  not prove who made the ciphertext: anyone with the public key can make one.
+  For data you write and read yourself, use a symmetric key.
 - `format` — `envelope` (default for symmetric and `mlkem` keys), `raw` or `jwe`.
 
 ## Returns
