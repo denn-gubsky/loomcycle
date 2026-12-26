@@ -42,6 +42,8 @@ type Sighting struct {
 	// Credential is what was presented. A Watcher keeps no more of it than a
 	// keyed fingerprint.
 	Credential string
+	// Account is the login a password was tried for, "" for a bearer.
+	Account string
 	// Unguessable: the credential is of a kind nobody finds by guessing (a
 	// minted token, a passkey, a provider's sign-in). A wrong one is a stale
 	// one.

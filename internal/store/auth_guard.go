@@ -83,9 +83,11 @@ type AuthAlarmRow struct {
 	// AttackID is set for an attack's alarms, Source for a caught source's.
 	AttackID, Source string
 	Target           string
-	CreatedAt        time.Time
-	SeenAt           time.Time
-	SeenBy           string
+	// Account is a keyed hash of the login a right password was for.
+	Account   string
+	CreatedAt time.Time
+	SeenAt    time.Time
+	SeenBy    string
 }
 
 // AuthGuardStore keeps the detection records. Several replicas write them at
@@ -98,8 +100,8 @@ type AuthGuardStore interface {
 	// target after since.
 	AuthGuessTally(ctx context.Context, target string, since time.Time) (credentials, sources int, err error)
 	// AuthGuessSourceTally counts the different credentials source tried at
-	// any target after since.
-	AuthGuessSourceTally(ctx context.Context, source string, since time.Time) (int, error)
+	// target after since, at any target when it is "".
+	AuthGuessSourceTally(ctx context.Context, source, target string, since time.Time) (int, error)
 
 	// AuthSourceGet returns source's row, the zero one when there is none.
 	AuthSourceGet(ctx context.Context, source string) (AuthSourceRow, error)
@@ -111,7 +113,8 @@ type AuthGuardStore interface {
 	AuthSourceCatch(ctx context.Context, row AuthSourceRow, max int) (bool, error)
 	// AuthSourceReal records that a right credential came from a source that
 	// is caught at alarm.CreatedAt, and writes alarm; false when it is not
-	// caught or it was recorded before.
+	// caught, or this catch has an alarm for the same target and account. An
+	// attacker's own account must not use up the alarm for somebody else's.
 	AuthSourceReal(ctx context.Context, alarm AuthAlarmRow) (bool, error)
 	// AuthSourceRelease ends a catch and marks the source known until then;
 	// false when it is not caught at now.

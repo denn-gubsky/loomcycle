@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/auditchain"
 	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
@@ -158,8 +160,9 @@ func TestAuthGuard_ReleaseAndSeen(t *testing.T) {
 	if v.Alarms[0].SeenAt == nil {
 		t.Errorf("alarm = %+v, want it seen", v.Alarms[0])
 	}
-	if !slices.Contains(f.audit.actions(), "auth_source_released") {
-		t.Error("a release was not audited")
+	i := slices.IndexFunc(f.audit.evs, func(ev audit.Event) bool { return ev.Action == "auth_source_released" })
+	if i < 0 || auditchain.ChainTenant(f.audit.evs[i]) != "" {
+		t.Error("a release was not audited in the operator's chain")
 	}
 }
 

@@ -49,8 +49,11 @@ const (
 	// quiet ends an attack: this long with the guessing below the rule. Below
 	// means neither the fast rule nor activeCredentials different ones in
 	// quiet, which is the slow rule's own rate.
-	quiet             = 30 * time.Minute
+	quiet = 30 * time.Minute
+	// They must come from activeSources addresses, or one address could keep an
+	// attack going for ever below its own limit.
 	activeCredentials = 20
+	activeSources     = 5
 	// unknownBudget is how many guesses `block` would check per Window from
 	// all unknown addresses together during an attack. Counted by this
 	// process alone, as an estimate.
@@ -72,7 +75,10 @@ const (
 	memoryMax = 16384
 	// acceptedEvery is how often one address's sign-ins are looked at.
 	acceptedEvery = time.Hour
-	storeTimeout  = 20 * time.Second
+	// catchLogsPerMinute bounds the log lines and audit records of catches; an
+	// attacker with many addresses causes as many. The metric counts them all.
+	catchLogsPerMinute = 100
+	storeTimeout       = 20 * time.Second
 )
 
 // Options are what a Detector needs from the server.
@@ -109,11 +115,12 @@ type Detector struct {
 	flushing sync.Mutex
 	budgets  map[string]budget
 	warned   time.Time
+	catchLog budget
 }
 
 type lookedKey struct {
-	addr      string
-	guessable bool
+	addr, target, account string
+	guessable             bool
 }
 
 type budget struct {
@@ -124,7 +131,7 @@ type budget struct {
 type event struct {
 	surface              authguard.Surface
 	target, source, addr string
-	fingerprint          string
+	fingerprint, account string
 	result               authguard.Result
 	unguessable          bool
 	at                   time.Time
@@ -146,7 +153,7 @@ func (d *Detector) Saw(s authguard.Sighting) {
 	}
 	now := d.opt.Now()
 	ev := event{surface: s.Surface, target: s.Target, addr: s.Source, result: s.Result, unguessable: s.Unguessable, at: now}
-	key := lookedKey{addr: s.Source, guessable: !s.Unguessable}
+	key := lookedKey{addr: s.Source, target: s.Target, account: s.Account, guessable: !s.Unguessable}
 	if s.Result == authguard.Wrong {
 		// A wrong minted token is a stale one, from a client and not from
 		// somebody who guesses.
@@ -158,6 +165,9 @@ func (d *Detector) Saw(s authguard.Sighting) {
 		return
 	}
 	ev.source = d.opt.SourceKey(s.Source)
+	if s.Result != authguard.Wrong && s.Account != "" {
+		ev.account = d.opt.Fingerprint(s.Target, "account\x00"+s.Account)
+	}
 	select {
 	case d.queue <- ev:
 	default:
@@ -238,6 +248,11 @@ func (d *Detector) Flush(ctx context.Context) {
 		cancel()
 		if err != nil {
 			d.warn(ctx, err)
+			// The sign-ins of this batch may not have been written: look at
+			// the next ones.
+			d.mu.Lock()
+			clear(d.looked)
+			d.mu.Unlock()
 		}
 	}
 }
@@ -259,9 +274,13 @@ func (d *Detector) judge(ctx context.Context, batch []event) error {
 			guesses = append(guesses, store.AuthGuess{Target: ev.target, Source: ev.source, Fingerprint: ev.fingerprint, At: ev.at})
 		}
 	}
-	if err := st.AuthGuessRecord(ctx, guesses, store.AuthGuessLimits{PerSource: guessesPerSource, SourceSince: now.Add(-Window),
-		PerTarget: guessesPerTarget}); err != nil {
-		return err
+	limits := store.AuthGuessLimits{PerSource: guessesPerSource, SourceSince: now.Add(-Window), PerTarget: guessesPerTarget}
+	if err := st.AuthGuessRecord(ctx, guesses, limits); err != nil {
+		// Once more: Postgres may have ended it to break a deadlock with
+		// another replica's trim. Writing a guess twice changes nothing.
+		if err = st.AuthGuessRecord(ctx, guesses, limits); err != nil {
+			return err
+		}
 	}
 	attacks := map[string]store.AuthAttackRow{}
 	for _, target := range targetsOf(batch) {
@@ -271,6 +290,21 @@ func (d *Detector) judge(ctx context.Context, batch []event) error {
 		}
 		if running {
 			attacks[target] = a
+		}
+	}
+	// A right credential matters to an attack in a second without a wrong one.
+	asked := targetsOf(batch)
+	for _, ev := range batch {
+		if ev.result == authguard.Wrong || ev.unguessable || slices.Contains(asked, ev.target) {
+			continue
+		}
+		asked = append(asked, ev.target)
+		a, running, err := st.AuthAttackRunning(ctx, ev.target)
+		if err != nil {
+			return err
+		}
+		if running {
+			attacks[ev.target] = a
 		}
 	}
 	return d.judgeSources(ctx, st, batch, attacks, now)
@@ -307,11 +341,11 @@ func (d *Detector) judgeTarget(ctx context.Context, st store.AuthGuardStore, tar
 	surfaces = slices.Compact(surfaces)
 	if running {
 		p := store.AuthAttackProgress{Surfaces: surfaces, Guesses: wrong}
-		creds, _, err := st.AuthGuessTally(ctx, target, now.Add(-quiet))
+		creds, sources, err := st.AuthGuessTally(ctx, target, now.Add(-quiet))
 		if err != nil {
 			return none, false, err
 		}
-		if creds >= activeCredentials {
+		if creds >= activeCredentials && sources >= activeSources {
 			p.ActiveAt = now
 		}
 		if p.Credentials, p.Sources, err = st.AuthGuessTally(ctx, target, later(run.StartedAt.Add(-Window), now.Add(-slowWindow))); err != nil {
@@ -372,14 +406,8 @@ func (d *Detector) judgeSources(ctx context.Context, st store.AuthGuardStore, ba
 			return err
 		}
 		known, caught := row.KnownUntil.After(now), row.CaughtUntil.After(now)
-		// A sign-in ahead of the guesses made the address known before them.
-		// One that comes after them may be the guess that hit.
-		if !known && !caught && evs[0].result == authguard.Accepted {
-			if err := st.AuthSourceKnow(ctx, source, now.Add(KnownFor)); err != nil {
-				return err
-			}
-			known = true
-		}
+		// What `block` would do is judged by what was known before this batch: it
+		// would have refused a new address its first right sign-in too.
 		for _, ev := range evs {
 			if _, attacked := attacks[ev.target]; !attacked || known || ev.unguessable {
 				continue
@@ -392,6 +420,14 @@ func (d *Detector) judgeSources(ctx context.Context, st store.AuthGuardStore, ba
 				}
 				would[ev.target] = p
 			}
+		}
+		// A sign-in ahead of the guesses made the address known before them.
+		// One that comes after them may be the guess that hit.
+		if !known && !caught && evs[0].result == authguard.Accepted {
+			if err := st.AuthSourceKnow(ctx, source, now.Add(KnownFor)); err != nil {
+				return err
+			}
+			known = true
 		}
 		if !known && !caught {
 			if caught, err = d.catch(ctx, st, source, evs, attacks, now); err != nil {
@@ -414,34 +450,58 @@ func (d *Detector) judgeSources(ctx context.Context, st store.AuthGuardStore, ba
 // catch marks source caught when it tried enough different credentials, and
 // reports whether it now is.
 func (d *Detector) catch(ctx context.Context, st store.AuthGuardStore, source string, evs []event, attacks map[string]store.AuthAttackRow, now time.Time) (bool, error) {
-	limit, at := caughtAt, event{}
+	at, tries := event{}, map[string]event{}
 	for _, ev := range evs {
 		if ev.result != authguard.Wrong {
 			continue
 		}
-		if _, attacked := attacks[ev.target]; attacked {
-			limit = caughtAtInAttack
-		}
 		at = ev
+		if _, attacked := attacks[ev.target]; attacked {
+			tries[ev.target] = ev
+		}
 	}
 	if at.target == "" {
 		return false, nil
 	}
-	n, err := st.AuthGuessSourceTally(ctx, source, now.Add(-Window))
-	if err != nil || n < limit {
-		return false, err
-	}
-	first, err := st.AuthSourceCatch(ctx, store.AuthSourceRow{Source: source, CaughtAt: now, CaughtUntil: now.Add(CaughtFor),
-		Target: at.target, Credentials: n}, caughtMax)
+	n, err := st.AuthGuessSourceTally(ctx, source, "", now.Add(-Window))
 	if err != nil {
 		return false, err
 	}
+	if n < caughtAt {
+		// Fewer are enough at a target under attack.
+		at = event{}
+		for target, ev := range tries {
+			if n, err = st.AuthGuessSourceTally(ctx, source, target, now.Add(-Window)); err != nil {
+				return false, err
+			}
+			if n >= caughtAtInAttack {
+				at = ev
+				break
+			}
+		}
+		if at.target == "" {
+			return false, nil
+		}
+	}
+	first, err := st.AuthSourceCatch(ctx, store.AuthSourceRow{Source: source, CaughtAt: now, CaughtUntil: now.Add(CaughtFor),
+		Target: at.target, Credentials: n}, caughtMax)
 	if first {
 		d.caught.Add(1)
+	}
+	if first && d.mayLogCatch(now) {
 		d.report(ctx, "auth guard: address caught; nothing more is refused in observe mode", audit.Event{Action: "auth_source_caught",
 			SourceAddr: at.addr, AuthTarget: at.target, AuthSurfaces: []string{string(at.surface)}, AuthCredentials: n})
 	}
-	return true, nil
+	// The catch may stand although dropping older ones failed.
+	return first || err == nil, err
+}
+
+func (d *Detector) mayLogCatch(now time.Time) bool {
+	if !d.catchLog.end.After(now) {
+		d.catchLog = budget{end: now.Add(time.Minute)}
+	}
+	d.catchLog.n++
+	return d.catchLog.n <= catchLogsPerMinute
 }
 
 // judgeRight looks at the right credentials of evs. From a caught address a
@@ -453,13 +513,13 @@ func (d *Detector) judgeRight(ctx context.Context, st store.AuthGuardStore, sour
 		case ev.result == authguard.Wrong:
 		case caught && !ev.unguessable:
 			first, err := st.AuthSourceReal(ctx, store.AuthAlarmRow{ID: newAlarmID(), Kind: store.AuthAlarmRealCredential,
-				Source: source, Target: ev.target, CreatedAt: now})
+				Source: source, Target: ev.target, Account: ev.account, CreatedAt: now})
 			if err != nil {
 				return err
 			}
 			if first {
 				d.real.Add(1)
-				d.report(ctx, "auth guard: a right secret came from a caught address; it may have leaked, change it", audit.Event{
+				d.report(ctx, "auth guard: a right secret came from a caught address; unless its owner mistyped it first, change it", audit.Event{
 					Action: "auth_caught_source_real_credential", SourceAddr: ev.addr, AuthTarget: ev.target, AuthSurfaces: []string{string(ev.surface)}})
 			}
 		case ev.result == authguard.Accepted && !caught:

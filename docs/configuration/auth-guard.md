@@ -20,8 +20,8 @@ auth:
 ## What counts
 
 - **An attack** is at least 100 different wrong credentials from at least 10 addresses within 15 minutes, or at least 1,000 from at least 50 addresses within 24 hours. It is counted per target. Every interface that takes a bearer (HTTP, MCP, gRPC, A2A, the Web UI's token sign-in, the worker endpoints) is one target, `bearer`. Each password gate is one target, `password:<gate>`.
-- **An attack ends** after 30 minutes with fewer than 20 different wrong credentials.
-- **An address is caught** for 24 hours when it sends 10 different wrong credentials within 15 minutes, or 3 while its target is under attack. IPv6 addresses are taken by /64.
+- **An attack ends** 30 minutes after the guessing last held at least 20 different wrong credentials from at least 5 addresses within 30 minutes, so up to an hour after it stops.
+- **An address is caught** for 24 hours when it sends 10 different wrong credentials within 15 minutes, or 3 at one target while that target is under attack. IPv6 addresses are taken by /64.
 - **An address somebody signed in from** in the last 7 days is never caught.
 - **Not counted:** the same credential sent again (a client with one expired token is broken, not attacking), and a wrong token of a minted form (nobody finds one by guessing).
 
@@ -41,7 +41,7 @@ All of it is for an admin (`substrate:admin`). An attack crosses tenants, so a t
 
 An attack shows `would_refuse`, the attempts `block` would have refused without checking them, and `would_refuse_right`, how many of those held the right secret. The second number is people who would have been locked out. During an attack `block` lets through 300 guesses per 15 minutes from all unknown addresses together. Each replica counts that alone, so with several replicas both numbers are estimates.
 
-There are three alarms: an attack started, an attack ended, and `caught_source_real_credential`. **The last one means that a right password or hand-set secret came from a caught address. Assume it has leaked and change it.** A minted token does not raise it.
+There are three alarms: an attack started, an attack ended, and `caught_source_real_credential`. **The last one means that a right password or hand-set secret came from a caught address. Unless you know that its owner mistyped it a few times first, assume it has leaked and change it.** It is raised once for each password account in a catch. A minted token does not raise it.
 
 **Audit** ([audit trail](audit-trail.md)): `auth_attack_started`, `auth_attack_ended`, `auth_source_caught`, `auth_caught_source_real_credential`, `auth_source_released`. Each is also a warning in the log, except the release.
 
@@ -50,7 +50,7 @@ There are three alarms: an attack started, an attack ended, and `caught_source_r
 ## What is stored
 
 - A wrong credential is stored only as a keyed hash, for 24 hours, at most 20 for one address at one target in 15 minutes and 20,000 for one target. It is often somebody's right password for something else, so the server never logs or stores the credential itself. With no `LOOMCYCLE_SECRET_KEY` and no `LOOMCYCLE_OPERATOR_TOKEN_PEPPER` the hash key is random and lasts as long as the process.
-- An address is stored as a hash too, keyed with the same secret when there is one. `GET /v1/_authguard` shows the plain address only while the replica that answers remembers it. The audit record of the catch always has it.
+- An address is stored as a hash too, keyed with the same secret when there is one. `GET /v1/_authguard` shows the plain address only while the replica that answers remembers it. The audit record of the catch has it, for at most 100 catches a minute on each replica.
 - Ended attacks and alarms are kept for 30 days. Snapshots carry none of this.
 
 Sign-ins do not wait for any of it. What was seen is queued and looked at once a second. When the queue is full or the store fails, the search misses some attempts; the limit on one address still counts them.

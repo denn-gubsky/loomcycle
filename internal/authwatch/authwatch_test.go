@@ -298,3 +298,78 @@ func TestDetector_FullQueueAndBrokenStoreNeverBlockASignIn(t *testing.T) {
 		t.Fatal("a failing store left the queue full")
 	}
 }
+
+func TestDetector_CountsTheRightSignInsBlockWouldRefuse(t *testing.T) {
+	f, ctx := newFixture(t), context.Background()
+	f.Saw(bearer("192.0.2.1", "right", authguard.Accepted)) // known before the attack
+	f.attack(200, 3)                                        // starts it
+	f.attack(200, 3)                                        // uses the budget up
+	f.now = f.now.Add(2 * time.Minute)
+	for i := range 50 {
+		f.Saw(bearer(addr(1000+i), "right", authguard.Accepted))
+	}
+	f.Flush(ctx) // no wrong credential in this batch
+	a, _, err := f.st.AuthAttackRunning(ctx, authguard.TargetBearer)
+	if err != nil || a.WouldRefuseRight != 50 {
+		t.Fatalf("would refuse %d right sign-ins, %v; want 50", a.WouldRefuseRight, err)
+	}
+	f.now = f.now.Add(2 * acceptedEvery)
+	f.Saw(bearer("192.0.2.1", "right", authguard.Accepted))
+	f.Flush(ctx)
+	if a, _, _ = f.st.AuthAttackRunning(ctx, authguard.TargetBearer); a.WouldRefuseRight != 50 {
+		t.Fatal("a known address was counted")
+	}
+}
+
+func TestDetector_OneAddressDoesNotKeepAnAttackGoing(t *testing.T) {
+	f, ctx := newFixture(t), context.Background()
+	f.attack(50, 4)
+	for i := range 120 { // two hours, one guess a minute
+		f.now = f.now.Add(time.Minute)
+		f.guess("198.51.100.30", fmt.Sprint("slow", i))
+		f.Flush(ctx)
+		f.EndQuiet(ctx)
+	}
+	if n := f.count("auth_attack_ended"); n != 1 {
+		t.Fatalf("%d ends, want 1", n)
+	}
+}
+
+func TestDetector_AnotherAccountsPasswordRaisesItsOwnAlarm(t *testing.T) {
+	f, ctx := newFixture(t), context.Background()
+	const src = "198.51.100.31"
+	for i := range 10 {
+		f.guess(src, fmt.Sprint("w", i))
+	}
+	f.Flush(ctx)
+	for _, account := range []string{"own", "own", "victim"} {
+		s := bearer(src, "pass-of-"+account, authguard.Accepted)
+		s.Target, s.Account = authguard.PasswordTarget("web"), account
+		f.Saw(s)
+		f.Flush(ctx)
+	}
+	if n := f.count("auth_caught_source_real_credential"); n != 2 {
+		t.Fatalf("%d alarms, want one for each account", n)
+	}
+}
+
+func TestDetector_ASignInLostToAFailingStoreIsLookedAtAgain(t *testing.T) {
+	f, ctx := newFixture(t), context.Background()
+	f.opt.Store = func() store.AuthGuardStore { return brokenStore{} }
+	f.Saw(bearer("198.51.100.32", "right", authguard.Accepted))
+	f.Flush(ctx)
+	f.opt.Store = func() store.AuthGuardStore { return f.st }
+	f.Saw(bearer("198.51.100.32", "right", authguard.Accepted))
+	f.Flush(ctx)
+	if row, err := f.st.AuthSourceGet(ctx, "k:198.51.100.32"); err != nil || row.KnownUntil.IsZero() {
+		t.Fatalf("source = %+v, %v", row, err)
+	}
+}
+
+func TestDetector_CatchesAreLoggedUpToABound(t *testing.T) {
+	f := newFixture(t)
+	f.attack(200, 10)
+	if logged, all := f.count("auth_source_caught"), f.Counts().Caught; logged != catchLogsPerMinute || all != 200 {
+		t.Fatalf("logged %d of %d catches, want %d of 200", logged, all, catchLogsPerMinute)
+	}
+}

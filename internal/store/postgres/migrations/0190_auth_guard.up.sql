@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS auth_guard_alarms (
 	attack_id  TEXT NOT NULL DEFAULT '',
 	source     TEXT NOT NULL DEFAULT '',
 	target     TEXT NOT NULL DEFAULT '',
+	account    TEXT NOT NULL DEFAULT '',
 	created_at TIMESTAMPTZ NOT NULL,
 	seen_at    TIMESTAMPTZ NOT NULL,
 	seen_by    TEXT NOT NULL DEFAULT ''

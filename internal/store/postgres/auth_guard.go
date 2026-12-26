@@ -19,8 +19,8 @@ func (s *Store) AuthGuessTally(ctx context.Context, target string, since time.Ti
 	return sqlshared.AuthGuessTally(ctx, s.shared(), target, since)
 }
 
-func (s *Store) AuthGuessSourceTally(ctx context.Context, source string, since time.Time) (int, error) {
-	return sqlshared.AuthGuessSourceTally(ctx, s.shared(), source, since)
+func (s *Store) AuthGuessSourceTally(ctx context.Context, source, target string, since time.Time) (int, error) {
+	return sqlshared.AuthGuessSourceTally(ctx, s.shared(), source, target, since)
 }
 
 func (s *Store) AuthSourceGet(ctx context.Context, source string) (store.AuthSourceRow, error) {

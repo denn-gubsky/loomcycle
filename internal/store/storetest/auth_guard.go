@@ -51,8 +51,11 @@ func testAuthGuessCountsDifferentCredentialsWithinItsCaps(t *testing.T, s store.
 	if c, n, err := s.AuthGuessTally(ctx, "t1", pwgT0); c != 2 || n != 2 || err != nil {
 		t.Fatalf("t1 = %d credentials, %d sources, %v", c, n, err)
 	}
-	if n, err := s.AuthGuessSourceTally(ctx, "a", pwgT0); n != 3 || err != nil {
+	if n, err := s.AuthGuessSourceTally(ctx, "a", "", pwgT0); n != 3 || err != nil {
 		t.Fatalf("source a = %d, %v; want 3 over both targets", n, err)
+	}
+	if n, err := s.AuthGuessSourceTally(ctx, "a", "t1", pwgT0); n != 2 || err != nil {
+		t.Fatalf("source a at t1 = %d, %v; want 2", n, err)
 	}
 	// The repeat moved the time forward.
 	if c, n, _ := s.AuthGuessTally(ctx, "t1", at(5)); c != 1 || n != 1 {
@@ -61,7 +64,7 @@ func testAuthGuessCountsDifferentCredentialsWithinItsCaps(t *testing.T, s store.
 	// A source is full at one target after three credentials, and what it
 	// sent there does not hide what it sends to another.
 	must0(t, s.AuthGuessRecord(ctx, []store.AuthGuess{guessAt("t1", "a", "v", at(10)), guessAt("t1", "a", "w", at(10)), guessAt("t2", "a", "w2", at(10))}, lim))
-	if n, _ := s.AuthGuessSourceTally(ctx, "a", pwgT0); n != 5 {
+	if n, _ := s.AuthGuessSourceTally(ctx, "a", "", pwgT0); n != 5 {
 		t.Fatalf("source a = %d; want 3 at t1 and 2 at t2", n)
 	}
 	// Past the target's cap the oldest rows go.
@@ -141,8 +144,17 @@ func testAuthSourceRealCredentialRaisesOneAlarm(t *testing.T, s store.Store) {
 	if ok, _ := s.AuthSourceReal(ctx, alarm("alm_2", pwgT0.Add(2*time.Minute))); ok {
 		t.Fatal("a second right credential raised a second alarm")
 	}
+	// Another account's password is another alarm.
+	theirs := alarm("alm_3", pwgT0.Add(3*time.Minute))
+	theirs.Account = "victim"
+	if ok, err := s.AuthSourceReal(ctx, theirs); !ok || err != nil {
+		t.Fatalf("a second account = %v, %v", ok, err)
+	}
+	if ok, err := s.AuthAlarmSeen(ctx, "alm_3", "ann", pwgT0.Add(time.Hour)); !ok || err != nil {
+		t.Fatalf("seen = %v, %v", ok, err)
+	}
 	list, err := s.AuthAlarmList(ctx, 10)
-	if err != nil || len(list) != 1 || list[0].ID != "alm_1" || list[0].Source != "bad" || !list[0].SeenAt.IsZero() {
+	if err != nil || len(list) != 2 || list[1].Account != "victim" || list[0].ID != "alm_1" || list[0].Source != "bad" || !list[0].SeenAt.IsZero() {
 		t.Fatalf("alarms = %+v, %v", list, err)
 	}
 	if ok, err := s.AuthAlarmSeen(ctx, "alm_1", "ann", pwgT0.Add(time.Hour)); !ok || err != nil {

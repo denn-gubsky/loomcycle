@@ -1,6 +1,7 @@
 package http
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -20,6 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authgate"
+	"github.com/denn-gubsky/loomcycle/internal/authgate/password"
 	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/authwatch"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -261,7 +263,10 @@ func (s *Server) handleAuthGuardRelease(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p, _ := auth.PrincipalFromContext(r.Context())
-	s.recordAuthAudit(audit.Event{Action: "auth_source_released", ActorTenant: p.TenantID, ActorSubject: p.Subject,
+	// No actor tenant: the record belongs to the operator's chain, not to that
+	// of the tenant the admin's token happens to be in, whose operator may not
+	// see these addresses.
+	s.recordAuthAudit(audit.Event{Action: "auth_source_released", ActorSubject: p.Subject,
 		ActorTokenSuffix: p.TokenSuffix, AuthRecordID: source, SourceAddr: addr})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -273,7 +278,8 @@ func (s *Server) handleAuthGuardAlarmSeen(w http.ResponseWriter, r *http.Request
 		return
 	}
 	p, _ := auth.PrincipalFromContext(r.Context())
-	if _, err := s.store.AuthAlarmSeen(r.Context(), r.PathValue("id"), p.Subject, time.Now()); err != nil {
+	by := cmp.Or(p.Subject, "admin") // the legacy token may name nobody
+	if _, err := s.store.AuthAlarmSeen(r.Context(), r.PathValue("id"), by, time.Now()); err != nil {
 		writeAuthGuardFailed(w, r, err)
 		return
 	}
@@ -296,13 +302,17 @@ func writeAuthGuardFailed(w http.ResponseWriter, r *http.Request, err error) {
 // sawPassword reports a password check to the guard. A request held back
 // before its password was looked at says nothing about the password.
 func (s *Server) sawPassword(gate, login, pass string, f secondFactor, ip string, err error) {
+	if norm, nerr := password.NormalizeLogin(login); nerr == nil {
+		login = norm
+	}
 	sight := authguard.Sighting{Surface: authguard.SurfacePassword, Target: authguard.PasswordTarget(gate), Source: ip,
-		Credential: login + "\x00" + pass}
+		Credential: login + "\x00" + pass, Account: login}
 	result, ok := passwordResult(err)
 	if !ok {
 		return
 	}
-	if result == authguard.Wrong && f.otp != "" {
+	// The password was right: what was guessed at is the code.
+	if errors.Is(err, errOTPInvalid) {
 		sight.Credential += "\x00" + f.otp
 	}
 	sight.Result = result

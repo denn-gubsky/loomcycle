@@ -18,7 +18,9 @@ import (
 // its write lock at once.
 
 // AuthGuessRecord implements store.AuthGuardStore. Guesses are written in key
-// order, so two replicas never wait for each other's rows in a circle.
+// order, so two replicas recording never wait for each other's rows in a circle.
+// The trim takes its locks in another order: it runs on its own, and a caller
+// that loses to it may simply record again.
 func AuthGuessRecord(ctx context.Context, db DB, guesses []store.AuthGuess, limits store.AuthGuessLimits) error {
 	if len(guesses) == 0 {
 		return nil
@@ -28,9 +30,10 @@ func AuthGuessRecord(ctx context.Context, db DB, guesses []store.AuthGuess, limi
 		return cmp.Or(cmp.Compare(a.Target, b.Target), cmp.Compare(a.Source, b.Source),
 			cmp.Compare(a.Fingerprint, b.Fingerprint), a.At.Compare(b.At))
 	})
+	var targets []string
 	err := db.InTx(ctx, func(tx Querier) error {
 		d := tx.Dialect()
-		var targets []string
+		targets = nil
 		for _, g := range guesses {
 			if len(targets) == 0 || targets[len(targets)-1] != g.Target {
 				targets = append(targets, g.Target)
@@ -56,17 +59,17 @@ func AuthGuessRecord(ctx context.Context, db DB, guesses []store.AuthGuess, limi
 				return err
 			}
 		}
-		for _, t := range targets {
-			if _, err := tx.Exec(ctx, `DELETE FROM auth_guard_guesses WHERE target = ? AND seen_at <=
-				(SELECT seen_at FROM auth_guard_guesses WHERE target = ? ORDER BY seen_at DESC LIMIT 1 OFFSET ?)`,
-				t, t, limits.PerTarget); err != nil {
-				return err
-			}
-		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("auth guess record: %w", err)
+	}
+	for _, t := range targets {
+		if _, err := db.Exec(ctx, `DELETE FROM auth_guard_guesses WHERE target = ? AND seen_at <=
+			(SELECT seen_at FROM auth_guard_guesses WHERE target = ? ORDER BY seen_at DESC LIMIT 1 OFFSET ?)`,
+			t, t, limits.PerTarget); err != nil {
+			return fmt.Errorf("auth guess record: trim: %w", err)
+		}
 	}
 	return nil
 }
@@ -82,10 +85,10 @@ func AuthGuessTally(ctx context.Context, q Querier, target string, since time.Ti
 }
 
 // AuthGuessSourceTally implements store.AuthGuardStore.
-func AuthGuessSourceTally(ctx context.Context, q Querier, source string, since time.Time) (int, error) {
+func AuthGuessSourceTally(ctx context.Context, q Querier, source, target string, since time.Time) (int, error) {
 	var n int
-	if err := q.QueryRow(ctx, `SELECT COUNT(DISTINCT fingerprint) FROM auth_guard_guesses WHERE source = ? AND seen_at > ?`,
-		source, q.Dialect().TimeArg(since)).Scan(&n); err != nil {
+	if err := q.QueryRow(ctx, `SELECT COUNT(DISTINCT fingerprint) FROM auth_guard_guesses
+		WHERE source = ? AND (target = ? OR ? = '') AND seen_at > ?`, source, target, target, q.Dialect().TimeArg(since)).Scan(&n); err != nil {
 		return 0, fmt.Errorf("auth guess source tally: %w", err)
 	}
 	return n, nil
@@ -130,27 +133,24 @@ func AuthSourceKnow(ctx context.Context, q Querier, source string, until time.Ti
 
 // AuthSourceCatch implements store.AuthGuardStore.
 func AuthSourceCatch(ctx context.Context, db DB, row store.AuthSourceRow, max int) (bool, error) {
-	caught := false
-	err := db.InTx(ctx, func(tx Querier) error {
-		d := tx.Dialect()
-		none, at := d.TimeArg(outboundEpoch), d.TimeArg(row.CaughtAt)
-		n, err := tx.Exec(ctx, `INSERT INTO auth_guard_sources (`+authSourceCols+`) VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (source) DO UPDATE SET caught_at = excluded.caught_at, caught_until = excluded.caught_until,
-				target = excluded.target, credentials = excluded.credentials, real_at = excluded.real_at
-			WHERE auth_guard_sources.known_until <= ? AND auth_guard_sources.caught_until <= ?`,
-			row.Source, none, at, d.TimeArg(row.CaughtUntil), row.Target, row.Credentials, none, at, at)
-		if err != nil || n == 0 {
-			return err
-		}
-		caught = true
-		_, err = tx.Exec(ctx, `DELETE FROM auth_guard_sources WHERE known_until <= ? AND caught_at <=
-			(SELECT caught_at FROM auth_guard_sources ORDER BY caught_at DESC LIMIT 1 OFFSET ?)`, at, max)
-		return err
-	})
+	d := db.Dialect()
+	none, at := d.TimeArg(outboundEpoch), d.TimeArg(row.CaughtAt)
+	n, err := db.Exec(ctx, `INSERT INTO auth_guard_sources (`+authSourceCols+`) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (source) DO UPDATE SET caught_at = excluded.caught_at, caught_until = excluded.caught_until,
+			target = excluded.target, credentials = excluded.credentials, real_at = excluded.real_at
+		WHERE auth_guard_sources.known_until <= ? AND auth_guard_sources.caught_until <= ?`,
+		row.Source, none, at, d.TimeArg(row.CaughtUntil), row.Target, row.Credentials, none, at, at)
 	if err != nil {
 		return false, fmt.Errorf("auth source catch: %w", err)
 	}
-	return caught, nil
+	if n == 0 {
+		return false, nil
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM auth_guard_sources WHERE known_until <= ? AND caught_at <=
+		(SELECT caught_at FROM auth_guard_sources ORDER BY caught_at DESC LIMIT 1 OFFSET ?)`, at, max); err != nil {
+		return true, fmt.Errorf("auth source catch: trim: %w", err)
+	}
+	return true, nil
 }
 
 // AuthSourceReal implements store.AuthGuardStore.
@@ -159,9 +159,15 @@ func AuthSourceReal(ctx context.Context, db DB, alarm store.AuthAlarmRow) (bool,
 	err := db.InTx(ctx, func(tx Querier) error {
 		d := tx.Dialect()
 		at := d.TimeArg(alarm.CreatedAt)
-		n, err := tx.Exec(ctx, `UPDATE auth_guard_sources SET real_at = ? WHERE source = ? AND caught_until > ? AND real_at = ?`,
-			at, alarm.Source, at, d.TimeArg(outboundEpoch))
+		n, err := tx.Exec(ctx, `UPDATE auth_guard_sources SET real_at = ? WHERE source = ? AND caught_until > ?`,
+			at, alarm.Source, at)
 		if err != nil || n == 0 {
+			return err
+		}
+		// The update above holds the row, so two replicas ask in turn.
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM auth_guard_alarms WHERE kind = ? AND source = ? AND target = ? AND account = ?
+			AND created_at >= (SELECT caught_at FROM auth_guard_sources WHERE source = ?)`,
+			alarm.Kind, alarm.Source, alarm.Target, alarm.Account, alarm.Source).Scan(&n); err != nil || n > 0 {
 			return err
 		}
 		first = true
@@ -314,11 +320,11 @@ func AuthAttackList(ctx context.Context, q Querier, limit int) ([]store.AuthAtta
 	return out, nil
 }
 
-const authAlarmCols = `alarm_id, kind, attack_id, source, target, created_at, seen_at, seen_by`
+const authAlarmCols = `alarm_id, kind, attack_id, source, target, account, created_at, seen_at, seen_by`
 
 func scanAuthAlarm(d Dialect, r Row) (store.AuthAlarmRow, error) {
 	var out store.AuthAlarmRow
-	if err := r.Scan(&out.ID, &out.Kind, &out.AttackID, &out.Source, &out.Target, d.TimeDest(&out.CreatedAt),
+	if err := r.Scan(&out.ID, &out.Kind, &out.AttackID, &out.Source, &out.Target, &out.Account, d.TimeDest(&out.CreatedAt),
 		d.TimeDest(&out.SeenAt), &out.SeenBy); err != nil {
 		return store.AuthAlarmRow{}, err
 	}
@@ -328,8 +334,8 @@ func scanAuthAlarm(d Dialect, r Row) (store.AuthAlarmRow, error) {
 
 func insertAuthAlarm(ctx context.Context, q Querier, a store.AuthAlarmRow) error {
 	d := q.Dialect()
-	_, err := q.Exec(ctx, `INSERT INTO auth_guard_alarms (`+authAlarmCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Kind, a.AttackID, a.Source, a.Target, d.TimeArg(a.CreatedAt), outboundTimeArg(d, a.SeenAt), a.SeenBy)
+	_, err := q.Exec(ctx, `INSERT INTO auth_guard_alarms (`+authAlarmCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Kind, a.AttackID, a.Source, a.Target, a.Account, d.TimeArg(a.CreatedAt), outboundTimeArg(d, a.SeenAt), a.SeenBy)
 	return err
 }
 
