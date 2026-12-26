@@ -26,6 +26,7 @@ func schemaSections() []schemaPlan {
 		channelsSection(),        // schema_channels.go
 		authSection(),            // schema_auth.go
 		oauthSection(),           // schema_auth.go
+		authGuardSection(),       // schema_auth_guard.go
 		agentDefsSection(),       // schema_defs.go
 		fontDefsSection(),        // schema_defs.go
 		surfaceMediaSection(),    // schema_defs.go
