@@ -69,13 +69,13 @@ func (s *Server) startAppGateLogin(w http.ResponseWriter, r *http.Request, req a
 	// A start that cannot go ahead goes back to the app (its redirect URI is
 	// validated by now), not to a login page that has lost the app request.
 	if !s.loginStartAllowed(r.Context(), r) {
-		s.oauthRedirectError(w, r, req.redirectURI, req.state, "temporarily_unavailable", "")
+		s.oauthRedirectError(w, r, req.client, req.redirectURI, req.state, "temporarily_unavailable", "")
 		return true
 	}
 	u, err := s.beginRedirectLogin(w, r, cfg, gate, loginStart{purpose: store.LoginPurposeApp, app: req, prompt: req.prompt})
 	if err != nil {
 		slog.Error("oauth: starting an app's gate sign-in failed", "gate", hint, "client", req.client.ID, "err", err)
-		s.oauthRedirectError(w, r, req.redirectURI, req.state, "temporarily_unavailable", "")
+		s.oauthRedirectError(w, r, req.client, req.redirectURI, req.state, "temporarily_unavailable", "")
 		return true
 	}
 	// #nosec G710 -- u is the configured gate's own authorization URL (operator config), not request input
@@ -123,7 +123,7 @@ func (s *Server) completeAppLogin(w http.ResponseWriter, r *http.Request, cfg co
 	// principal, pending flag and restrictions.
 	p, ui, ok := s.sessionPrincipal(r, id)
 	if !ok || ui.session == nil {
-		s.oauthRedirectError(w, r, req.redirectURI, req.state, "server_error", "")
+		s.oauthRedirectError(w, r, req.client, req.redirectURI, req.state, "server_error", "")
 		return
 	}
 	s.issueAppCode(w, r, req, p, ui)
@@ -163,5 +163,5 @@ func (s *Server) appLoginBack(w http.ResponseWriter, r *http.Request, row store.
 	if !ok {
 		return
 	}
-	s.oauthRedirectError(w, r, req.redirectURI, req.state, code, "")
+	s.oauthRedirectError(w, r, req.client, req.redirectURI, req.state, code, "")
 }

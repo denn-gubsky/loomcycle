@@ -5161,13 +5161,15 @@ type OAuthStore interface {
 	// refresh tokens. Nothing it deletes could still authenticate.
 	OAuthDeleteExpired(ctx context.Context, before time.Time) (int, error)
 	// OIDCSigningKeyCreate inserts an id_token signing key. ErrConflict when
-	// the kid or the generation exists.
+	// the kid or the algorithm's generation exists.
 	OIDCSigningKeyCreate(ctx context.Context, row OIDCSigningKeyRow) error
-	// OIDCSigningKeyList returns every signing key, by ActiveAt then kid. A
-	// deployment holds a handful: rotation deletes keys past their overlap.
-	OIDCSigningKeyList(ctx context.Context) ([]OIDCSigningKeyRow, error)
-	// OIDCSigningKeyDelete removes a signing key; an unknown kid is no error.
-	OIDCSigningKeyDelete(ctx context.Context, kid string) error
+	// OIDCSigningKeyList returns the signing keys of alg, by ActiveAt then
+	// kid. A deployment holds a handful: rotation deletes keys past their
+	// overlap.
+	OIDCSigningKeyList(ctx context.Context, alg string) ([]OIDCSigningKeyRow, error)
+	// OIDCSigningKeyDelete removes a signing key of alg; an unknown kid is no
+	// error.
+	OIDCSigningKeyDelete(ctx context.Context, alg, kid string) error
 }
 
 // ClientDefStore persists runtime-registered app clients (RFC FL P0b). A
@@ -7703,18 +7705,23 @@ type OAuthFamilyRow struct {
 	OIDCScope string
 }
 
-// OIDCSigningKeyRow is one id_token signing key (RFC ID part C): ES256,
-// runtime-wide. PublicJWK is the public half as a JWK (what JWKS serves);
+// OIDCAlgES256 is the algorithm whose keys are in the store's first signing
+// key table; every other one's share a second.
+const OIDCAlgES256 = "ES256"
+
+// OIDCSigningKeyRow is one id_token signing key (RFC ID part C), runtime-wide.
+// Alg is its JOSE algorithm. PublicJWK is the public half as a JWK (what JWKS serves);
 // PrivateSealed is the private half sealed under LOOMCYCLE_SECRET_KEY, as
 // the JSON of a credential.Sealed. A key signs from ActiveAt until a newer
 // key's ActiveAt, and is published before and after that window.
 type OIDCSigningKeyRow struct {
+	Alg           string
 	KID           string
 	PublicJWK     string
 	PrivateSealed string
 	CreatedAt     time.Time
 	ActiveAt      time.Time
-	// Generation numbers the keys in the order they were made, unique: two
+	// Generation numbers an algorithm's keys in the order they were made, unique: two
 	// replicas rotating at once both try the next one and only one row is
 	// written, so a rotation mints one key.
 	Generation int64

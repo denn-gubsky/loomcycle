@@ -514,6 +514,8 @@ var httpRoutes = []Route{
 	// RFC ID part C: the public signing keys, and userinfo, authenticated
 	// by an OIDC access token the handler verifies, not a bearer.
 	rowOpen("GET /v1/_oauth/jwks", ScopeAdmin, false),
+	rowOpen("GET /v1/_oauth/ml-dsa-65/.well-known/openid-configuration", ScopeAdmin, false),
+	rowOpen("GET /v1/_oauth/ml-dsa-65/jwks", ScopeAdmin, false),
 	rowOpen("GET /v1/_oauth/userinfo", ScopeAdmin, false),
 	rowOpen("OPTIONS /v1/_oauth/revoke", ScopeAdmin, false),
 	rowOpen("POST /v1/_oauth/revoke", ScopeAdmin, false),

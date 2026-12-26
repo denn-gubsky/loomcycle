@@ -12611,6 +12611,10 @@ export interface AppClientConfig {
    *  with the `git.author` fallback address, `email_verified: false`
    *  (RFC IF). */
   oidc_fallback_email?: boolean;
+  /** With `oidc`: what signs the `id_token`, `ES256` (the default) or
+   *  `ML-DSA-65`, which a quantum computer could not forge (RFC JD). An
+   *  `ML-DSA-65` app uses the issuer `<public url>/v1/_oauth/ml-dsa-65`. */
+  oidc_id_token_alg?: "ES256" | "ML-DSA-65";
 }
 
 /** A method an egress route may allow (RFC GW P4). */
@@ -13112,6 +13116,8 @@ export interface ConfigAppClient {
   oidc_email_gates?: string[];
   /** Present (true) only on an OpenID Connect client that sets it. */
   oidc_fallback_email?: true;
+  /** Present only on an OpenID Connect client that asks for it. */
+  oidc_id_token_alg?: "ML-DSA-65";
   access_token_ttl: string;
   refresh_idle: string;
   refresh_absolute: string;
