@@ -213,6 +213,41 @@ func TestPage_DrawsDialogsInsideThePage(t *testing.T) {
 	}
 }
 
+// A player may take away the control that has the focus (it lays its
+// controls out by itself). The browser then puts the focus on nothing, and
+// the next Tab goes on from the player, not from the dialog's start.
+func TestShell_TabGoesOnFromAPlayerThatLostTheFocus(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a browser")
+	}
+	p := openInputsPage(t, `"use strict";
+window.__emit("snapshot", { fluid: 1, rev: 1, closed: false, tree: { id: "s", type: "screen", children: [
+  { id: "d", type: "dialog", title: "D", open: true, children: [
+    { id: "why", type: "text_input", label: "Why" },
+    { id: "before", type: "button", text: "Before", on: { press: { event: "before" } } },
+    { id: "v", type: "video", label: "V", src: { media: "`+harnessClip+`" } },
+    { id: "ok", type: "button", text: "OK", on: { press: { event: "ok" } } } ] } ] } });`)
+	waitFor(p.ctx, t, p.c, `!!document.querySelector("video") && document.activeElement.closest('[data-fl-id="why"]') !== null`)
+	for _, dir := range []struct {
+		name      string
+		modifiers int
+		want      string
+	}{{"Tab", 0, "ok"}, {"Shift+Tab", 8, "before"}} {
+		p.c.eval(p.ctx, t, `document.querySelector('[data-fl-id="before"]').focus()`)
+		p.key("Tab", 9, "", 0)
+		waitFor(p.ctx, t, p.c, `document.activeElement.tagName === "VIDEO"`)
+		p.c.eval(p.ctx, t, `document.querySelector("video").controls = false`)
+		waitFor(p.ctx, t, p.c, `document.activeElement === document.body`)
+		p.c.eval(p.ctx, t, `document.querySelector("video").controls = true`)
+		p.key("Tab", 9, "", dir.modifiers)
+		var at string
+		p.c.evalInto(p.ctx, t, `(() => { const n = document.activeElement.closest("[data-fl-id]"); return n ? n.dataset.flId : "none"; })()`, &at)
+		if at != dir.want {
+			t.Errorf("%s after the player lost the focus went to %q, want %q", dir.name, at, dir.want)
+		}
+	}
+}
+
 // Tab in an open dialog stops where the browser's own would: once in a
 // group of radio buttons, at the picked tab only, and in a clip's player,
 // which the page cannot step over.
@@ -234,6 +269,12 @@ window.__emit("snapshot", { fluid: 1, rev: 1, closed: false, tree: { id: "s", ty
 		p.key("Tab", 9, "", 0)
 		var at string
 		p.c.evalInto(p.ctx, t, `(() => { const a = document.activeElement, n = a.closest("[data-fl-id]"); return (n ? n.dataset.flId : "none"); })()`, &at)
+		// The player can take away its focused control, which leaves the
+		// focus on nothing until the next Tab
+		// (TestShell_TabGoesOnFromAPlayerThatLostTheFocus).
+		if at == "none" && len(order) > 0 && order[len(order)-1] == "v" {
+			continue
+		}
 		if len(order) == 0 || order[len(order)-1] != at {
 			order = append(order, at)
 		}
