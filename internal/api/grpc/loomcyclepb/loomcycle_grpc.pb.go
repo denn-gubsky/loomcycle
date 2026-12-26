@@ -1105,13 +1105,12 @@ type LoomcycleClient interface {
 	// ----- v0.9.x Channel CRUD (admin + per-user) -----
 	//
 	// Mirrors the four HTTP routes:
-	//
-	//	PublishChannel   → POST /v1/_channels/{name}/publish (and the
-	//	                    /v1/users/{user_id}/channels/... variant)
-	//	SubscribeChannel → POST /v1/_channels/{name}/subscribe (single-
-	//	                    round-trip long-poll; not streaming)
-	//	PeekChannel      → GET  /v1/_channels/{name}/peek (non-destructive)
-	//	AckChannel       → POST /v1/_channels/{name}/ack
+	//   PublishChannel   → POST /v1/_channels/{name}/publish (and the
+	//                       /v1/users/{user_id}/channels/... variant)
+	//   SubscribeChannel → POST /v1/_channels/{name}/subscribe (single-
+	//                       round-trip long-poll; not streaming)
+	//   PeekChannel      → GET  /v1/_channels/{name}/peek (non-destructive)
+	//   AckChannel       → POST /v1/_channels/{name}/ack
 	//
 	// Scope + scope_id select the cursor namespace: scope="global" with
 	// empty scope_id addresses the admin surface; scope="user" with a
@@ -3337,13 +3336,12 @@ type LoomcycleServer interface {
 	// ----- v0.9.x Channel CRUD (admin + per-user) -----
 	//
 	// Mirrors the four HTTP routes:
-	//
-	//	PublishChannel   → POST /v1/_channels/{name}/publish (and the
-	//	                    /v1/users/{user_id}/channels/... variant)
-	//	SubscribeChannel → POST /v1/_channels/{name}/subscribe (single-
-	//	                    round-trip long-poll; not streaming)
-	//	PeekChannel      → GET  /v1/_channels/{name}/peek (non-destructive)
-	//	AckChannel       → POST /v1/_channels/{name}/ack
+	//   PublishChannel   → POST /v1/_channels/{name}/publish (and the
+	//                       /v1/users/{user_id}/channels/... variant)
+	//   SubscribeChannel → POST /v1/_channels/{name}/subscribe (single-
+	//                       round-trip long-poll; not streaming)
+	//   PeekChannel      → GET  /v1/_channels/{name}/peek (non-destructive)
+	//   AckChannel       → POST /v1/_channels/{name}/ack
 	//
 	// Scope + scope_id select the cursor namespace: scope="global" with
 	// empty scope_id addresses the admin surface; scope="user" with a
