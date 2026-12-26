@@ -70,6 +70,7 @@ Four terms are used with one meaning throughout:
 | <a id="app-sign-in--authclients-and-clientdef-rfc-fl"></a>[App sign-in](configuration/app-sign-in.md) | `auth.clients` and ClientDef. |  |
 | [Guests](configuration/guests.md) | A user of another tenant works in yours. |  |
 | [Gate invitations](configuration/gate-invitations.md) | Invite a person to an OIDC gate by address. |  |
+| [Auth guard](configuration/auth-guard.md) | Spot guessing spread over many addresses: `auth.guard`. |  |
 
 ## Files and workers
 
