@@ -151,6 +151,21 @@ card, JWS detached) when `sign_with_key_env` names an env var that is
 matching public key (a self-contained JWS) so a verifier needs no
 separate key fetch.
 
+**A second, post-quantum signature.** Put an ML-DSA-65 private key in the
+same env var, after the P-256 one, and the card carries two signatures:
+ES256 first, then `ML-DSA-65` (RFC 9964). A quantum computer could forge
+the first, not the second. Peers that know only ES256 keep working: they
+check the signature they know. The P-256 key is still required. To make
+both keys (OpenSSL 3.5 or later; the option writes the key as its seed, the
+only form loomcycle reads):
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 > card-keys.pem
+openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only >> card-keys.pem
+```
+
+The second signature adds about 8 KB to the card.
+
 Signing is best-effort and **never fails card serving**: no key
 configured, a non-allowlisted env name, an unset var, or a malformed
 key all serve the card **unsigned** with a single trace line (the key
@@ -161,7 +176,10 @@ allowlist is the floor.
 Inbound verification is **tolerant by default**: when a registered peer
 sets `verify_signed_card: false`, loomcycle accepts an unsigned or
 unverifiable card. Set `verify_signed_card: true` to *require* a valid
-signature on the fetched peer card before any call is made.
+signature on the fetched peer card before any call is made. loomcycle
+checks the first ES256 and the first ML-DSA-65 signature that embed their
+key: each one present must verify, and there must be at least one.
+Signatures it cannot check are passed over.
 
 **What `verify_signed_card` does and does not prove.** The JWS is
 self-contained: the signature verifies against a public key embedded in
@@ -171,7 +189,8 @@ altered after signing — but **not** the peer's **identity**. Peer
 identity rests on TLS: the card is fetched over HTTPS from the peer's own
 well-known URI, so the transport authenticates the origin. Treat the flag
 as tamper-evidence on top of TLS, not as a replacement for it; pinning a
-peer's key out-of-band is a future enhancement.
+peer's key out-of-band is a future enhancement. For the same reason it
+cannot tell that a signature was removed from the card.
 
 **Auth-scheme support.** Outbound peer auth currently wires the
 bearer-style schemes (`http`, `apiKey`) via a `bearer_credential_ref`
