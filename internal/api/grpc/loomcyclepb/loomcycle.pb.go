@@ -22098,6 +22098,9 @@ type PublishChannelResponse struct {
 	Held          bool                   `protobuf:"varint,5,opt,name=held,proto3" json:"held,omitempty"`                                        // stored, not delivered until released (a hold: channel)
 	AwaitingHooks bool                   `protobuf:"varint,6,opt,name=awaiting_hooks,json=awaitingHooks,proto3" json:"awaiting_hooks,omitempty"` // stored, delivered only if the channel's hooks release it
 	DroppedOldest int32                  `protobuf:"varint,7,opt,name=dropped_oldest,json=droppedOldest,proto3" json:"dropped_oldest,omitempty"` // oldest messages trimmed to stay within max_messages
+	// false: the tenant has no user record for the user addressed; the message
+	// is stored all the same. Unset otherwise.
+	SubjectKnown  *bool `protobuf:"varint,8,opt,name=subject_known,json=subjectKnown,proto3,oneof" json:"subject_known,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -22179,6 +22182,13 @@ func (x *PublishChannelResponse) GetDroppedOldest() int32 {
 		return x.DroppedOldest
 	}
 	return 0
+}
+
+func (x *PublishChannelResponse) GetSubjectKnown() bool {
+	if x != nil && x.SubjectKnown != nil {
+		return *x.SubjectKnown
+	}
+	return false
 }
 
 type SubscribeChannelRequest struct {
@@ -23636,6 +23646,7 @@ type BroadcastChannelsResponse struct {
 	Published     int32                    `protobuf:"varint,1,opt,name=published,proto3" json:"published,omitempty"`
 	Failed        int32                    `protobuf:"varint,2,opt,name=failed,proto3" json:"failed,omitempty"`
 	Results       []*BroadcastChannelEntry `protobuf:"bytes,3,rep,name=results,proto3" json:"results,omitempty"`
+	SubjectKnown  *bool                    `protobuf:"varint,4,opt,name=subject_known,json=subjectKnown,proto3,oneof" json:"subject_known,omitempty"` // as on PublishChannelResponse
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -23689,6 +23700,13 @@ func (x *BroadcastChannelsResponse) GetResults() []*BroadcastChannelEntry {
 		return x.Results
 	}
 	return nil
+}
+
+func (x *BroadcastChannelsResponse) GetSubjectKnown() bool {
+	if x != nil && x.SubjectKnown != nil {
+		return *x.SubjectKnown
+	}
+	return false
 }
 
 // DecideRequest is one call: every question is answered about the same state.
@@ -26337,7 +26355,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\bscope_id\x18\x03 \x01(\tR\ascopeId\x12\x18\n" +
 	"\apayload\x18\x04 \x01(\fR\apayload\x12\x1d\n" +
 	"\n" +
-	"deliver_at\x18\x05 \x01(\tR\tdeliverAt\"\xe9\x01\n" +
+	"deliver_at\x18\x05 \x01(\tR\tdeliverAt\"\xa5\x02\n" +
 	"\x16PublishChannelResponse\x12\x15\n" +
 	"\x06msg_id\x18\x01 \x01(\tR\x05msgId\x12\x18\n" +
 	"\achannel\x18\x02 \x01(\tR\achannel\x12\x1d\n" +
@@ -26347,7 +26365,9 @@ const file_loomcycle_proto_rawDesc = "" +
 	"visible_at\x18\x04 \x01(\tR\tvisibleAt\x12\x12\n" +
 	"\x04held\x18\x05 \x01(\bR\x04held\x12%\n" +
 	"\x0eawaiting_hooks\x18\x06 \x01(\bR\rawaitingHooks\x12%\n" +
-	"\x0edropped_oldest\x18\a \x01(\x05R\rdroppedOldest\"\xc1\x01\n" +
+	"\x0edropped_oldest\x18\a \x01(\x05R\rdroppedOldest\x12(\n" +
+	"\rsubject_known\x18\b \x01(\bH\x00R\fsubjectKnown\x88\x01\x01B\x10\n" +
+	"\x0e_subject_known\"\xc1\x01\n" +
 	"\x17SubscribeChannelRequest\x12\x18\n" +
 	"\achannel\x18\x01 \x01(\tR\achannel\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x19\n" +
@@ -26479,11 +26499,13 @@ const file_loomcycle_proto_rawDesc = "" +
 	"visible_at\x18\x04 \x01(\tR\tvisibleAt\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x12\n" +
 	"\x04held\x18\x06 \x01(\bR\x04held\x12%\n" +
-	"\x0eawaiting_hooks\x18\a \x01(\bR\rawaitingHooks\"\x90\x01\n" +
+	"\x0eawaiting_hooks\x18\a \x01(\bR\rawaitingHooks\"\xcc\x01\n" +
 	"\x19BroadcastChannelsResponse\x12\x1c\n" +
 	"\tpublished\x18\x01 \x01(\x05R\tpublished\x12\x16\n" +
 	"\x06failed\x18\x02 \x01(\x05R\x06failed\x12=\n" +
-	"\aresults\x18\x03 \x03(\v2#.loomcycle.v1.BroadcastChannelEntryR\aresults\",\n" +
+	"\aresults\x18\x03 \x03(\v2#.loomcycle.v1.BroadcastChannelEntryR\aresults\x12(\n" +
+	"\rsubject_known\x18\x04 \x01(\bH\x00R\fsubjectKnown\x88\x01\x01B\x10\n" +
+	"\x0e_subject_known\",\n" +
 	"\vCalcRequest\x12\x1d\n" +
 	"\n" +
 	"input_json\x18\x01 \x01(\fR\tinputJson\"/\n" +
@@ -27479,6 +27501,8 @@ func file_loomcycle_proto_init() {
 		(*WalkStreamFrame_RunState)(nil),
 		(*WalkStreamFrame_Gap)(nil),
 	}
+	file_loomcycle_proto_msgTypes[258].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[278].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

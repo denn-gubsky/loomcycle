@@ -78,6 +78,15 @@ an admin any user, on HTTP, gRPC and MCP. `subscribe` and `ack` move the
 user's own cursor, which that user's agents read from: to look without taking
 messages away from them, use `peek`.
 
+An operator's publish to a user the tenant has no record of is stored all the
+same, because an application may use user ids of its own. The answer then
+carries `"subject_known": false`; the field is absent otherwise. `broadcast`
+answers the same way.
+
+A cursor is a `next_cursor` a read returned, or `cur_0`. Anything else, a bare
+message id included, answers `400 channel_cursor_invalid` (gRPC
+`InvalidArgument`).
+
 `{name}` is a single URL segment. Channel names containing slashes
 (e.g. `findings/alpha`) URL-encode the slash (`findings%2Falpha`).
 

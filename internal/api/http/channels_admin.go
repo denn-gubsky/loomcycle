@@ -84,6 +84,8 @@ func writeChannelError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusNotFound, "channel_not_declared", err.Error())
 	case errors.Is(err, connector.ErrChannelScopeInvalid):
 		writeJSONError(w, http.StatusBadRequest, "channel_scope_invalid", err.Error())
+	case errors.Is(err, connector.ErrChannelCursorInvalid):
+		writeJSONError(w, http.StatusBadRequest, "channel_cursor_invalid", err.Error())
 	case errors.Is(err, connector.ErrChannelCursorRegression):
 		writeJSONError(w, http.StatusConflict, "channel_cursor_regression", err.Error())
 	case errors.Is(err, connector.ErrSystemPublisherUnwired):

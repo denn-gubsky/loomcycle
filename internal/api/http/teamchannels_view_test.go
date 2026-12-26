@@ -135,6 +135,7 @@ func TestTeamChannels_AreReadOnlyByTheTeamsOwnTenant(t *testing.T) {
 		"a team that does not exist":                  {acmeUser("alice"), "/v1/_teamdef/nosuch/channels", 404, "team_not_found"},
 		"a channel the team does not declare":         {acmeUser("alice"), "/v1/_teamdef/intake/channels/nosuch/peek", 404, "team_channel_not_declared"},
 		"another user's keyspace, as a tenant member": {acmeUser("bob"), "/v1/_teamdef/intake/channels/events/peek?user_id=alice", 404, "team_channel_not_declared"},
+		"a malformed cursor":                          {acmeUser("alice"), "/v1/_teamdef/intake/channels/events/peek?from_cursor=msg_1", 400, "channel_cursor_invalid"},
 		"a malformed user id":                         {acmeAdmin, "/v1/_teamdef/intake/channels/events/peek?user_id=a%20b", 400, "user_id_required"},
 	} {
 		t.Run(name, func(t *testing.T) {

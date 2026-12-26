@@ -177,6 +177,7 @@ func (s *Server) PublishChannel(ctx context.Context, req connector.ChannelPublis
 		Held:          res.Held,
 		AwaitingHooks: res.AwaitingHooks,
 		DroppedOldest: res.Dropped,
+		SubjectKnown:  s.channelSubjectKnown(ctx, scope, scopeID),
 	}
 	// A held or hook-held message's reserved instant is an implementation
 	// marker, not a promise about when it is coming: the flags say that.
@@ -184,6 +185,23 @@ func (s *Server) PublishChannel(ctx context.Context, req connector.ChannelPublis
 		out.VisibleAt = msg.VisibleAt.UTC().Format(time.RFC3339Nano)
 	}
 	return out, nil
+}
+
+// channelSubjectKnown is a publish answer's subject_known: false when a
+// user-scoped message is addressed to a user the caller's tenant has no record
+// of, nil (said nothing) otherwise. The caller itself is never unknown, open
+// mode has no user records to look in, and a lookup that failed proves nothing
+// and must not fail a message already accepted.
+func (s *Server) channelSubjectKnown(ctx context.Context, scope store.MemoryScope, scopeID string) *bool {
+	p, ok := auth.PrincipalFromContext(ctx)
+	if scope != store.MemoryScopeUser || !ok || s.store == nil || scopeID == p.Subject {
+		return nil
+	}
+	if _, err := s.store.UserGet(ctx, tenantFromCtx(ctx), scopeID); !isNotFound(err) {
+		return nil
+	}
+	known := false
+	return &known
 }
 
 // The publisher ids of an external publish that no subject names (H-N2):
@@ -576,7 +594,10 @@ func (s *Server) BroadcastChannels(ctx context.Context, req connector.ChannelBro
 	}
 
 	publishedBy := externalPublisher(ctx) // the caller, as for a publish (H-N2)
-	out := connector.ChannelBroadcastResult{Results: make([]connector.ChannelBroadcastEntry, 0, len(targets))}
+	out := connector.ChannelBroadcastResult{
+		Results:      make([]connector.ChannelBroadcastEntry, 0, len(targets)),
+		SubjectKnown: s.channelSubjectKnown(ctx, scope, scopeID),
+	}
 	for _, t := range targets {
 		res, perr := s.writeChannel(ctx, channels.WriteRequest{
 			// RFC N: the tenant is the authoritative principal's.
