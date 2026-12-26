@@ -247,3 +247,71 @@ func TestRuntimeChannel_UnbindingAUserChannelClearsEveryUsersCursor(t *testing.T
 		}
 	}
 }
+
+// A runtime channel's binding reads back on the listing and on the write
+// that made it, so an operator can see where a channel's messages go; and
+// only to the channel's own tenant, as the channel itself.
+func TestListChannels_ARuntimeChannelShowsItsWebhooksToItsTenantOnly(t *testing.T) {
+	srv, st := channelHooksFixture(t)
+	putOutboundDef(t, st, "acme", "crm", crmWebhook)
+	good := []config.ChannelWebhook{chBind("crm", map[string]any{"topic": "orders"})}
+	created, err := srv.CreateChannel(tenantCtx("acme"), connector.ChannelCreateRequest{Name: "orders", Scope: "tenant", Webhooks: good})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created.Webhooks) != 1 || created.Webhooks[0].Name != "crm" {
+		t.Fatalf("create returned webhooks %+v", created.Webhooks)
+	}
+
+	resp, err := srv.ListChannels(tenantCtx("acme"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, ok := findChannel(t, resp, "orders")
+	if !ok {
+		t.Fatal("orders is not listed to its tenant")
+	}
+	raw, _ := json.Marshal(ch.Webhooks)
+	if string(raw) != `[{"name":"crm","params":{"topic":"orders"}}]` {
+		t.Fatalf("listed webhooks = %s", raw)
+	}
+
+	resp, err = srv.ListChannels(tenantCtx("globex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findChannel(t, resp, "orders"); ok {
+		t.Fatal("another tenant is shown acme's channel")
+	}
+}
+
+// An operator yaml channel's binding shows which webhooks it delivers to;
+// the values the operator bound are the operator's, as a yaml hook's
+// endpoint is, so a tenant operator sees the names only.
+func TestListChannels_ATenantSeesAYamlChannelsWebhookNamesNotParams(t *testing.T) {
+	srv, _ := channelHooksFixture(t)
+	cfg := *srv.cfg()
+	cfg.Channels = map[string]config.Channel{
+		"notify": {Scope: "global", Semantic: "queue",
+			Webhooks: []config.ChannelWebhook{chBind("crm", map[string]any{"topic": "param-secret"})}},
+	}
+	srv.cfgHolder = config.NewHolder(&cfg)
+
+	resp, err := srv.ListChannels(tenantCtx("acme"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := findChannel(t, resp, "notify")
+	if raw, _ := json.Marshal(ch.Webhooks); string(raw) != `[{"name":"crm"}]` {
+		t.Fatalf("a tenant sees the webhooks as %s", raw)
+	}
+
+	resp, err = srv.ListChannels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, _ = findChannel(t, resp, "notify")
+	if raw, _ := json.Marshal(ch.Webhooks); !strings.Contains(string(raw), "param-secret") {
+		t.Fatalf("the operator sees the webhooks as %s", raw)
+	}
+}

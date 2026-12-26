@@ -126,6 +126,10 @@ type ctxStore struct {
 	err    error
 }
 
+func (s *ctxStore) AuthThrottleGet(context.Context, string, time.Time) (int, time.Time, error) {
+	return 0, time.Time{}, nil
+}
+
 func (s *ctxStore) AuthThrottleRecordFailure(ctx context.Context, _ string, _ time.Time, _ time.Duration, _ func(int) time.Duration) (int, time.Time, error) {
 	s.called, s.err = true, ctx.Err()
 	return 0, time.Time{}, errors.New("store down")

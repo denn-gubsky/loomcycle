@@ -1,7 +1,9 @@
 package http
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authguard"
 )
@@ -20,11 +22,22 @@ func (s *Server) AuthGuard() *authguard.Guard {
 		// A nil store.Store must stay a nil authguard.Store.
 		var st authguard.Store
 		if s.store != nil {
-			st = s.store
+			st = serverStore{s}
 		}
 		s.guard = authguard.New(st, s.bearerSourceKey)
 	})
 	return s.guard
+}
+
+// serverStore is the server's store as it is at each call.
+type serverStore struct{ s *Server }
+
+func (g serverStore) AuthThrottleGet(ctx context.Context, key string, now time.Time) (int, time.Time, error) {
+	return g.s.store.AuthThrottleGet(ctx, key, now)
+}
+
+func (g serverStore) AuthThrottleRecordFailure(ctx context.Context, key string, now time.Time, window time.Duration, blockFor func(int) time.Duration) (int, time.Time, error) {
+	return g.s.store.AuthThrottleRecordFailure(ctx, key, now, window, blockFor)
 }
 
 // bearerSourceKey is the throttle key of a client address in one count.

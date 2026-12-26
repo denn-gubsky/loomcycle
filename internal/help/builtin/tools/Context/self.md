@@ -28,6 +28,9 @@ Always present:
   which case Read/Write/Edit/Glob/Grep will refuse. A volume is named,
   never located: pass paths relative to it (`src/main.go`) and pick it with
   the `volume` argument.
+- `webhooks` — the names of the outbound webhooks your Webhook tool may
+  call, `[]` for none. `Webhook` `list` describes each one; a name not here
+  is refused.
 
 Present when they apply:
 

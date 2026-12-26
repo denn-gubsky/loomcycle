@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
@@ -54,8 +55,10 @@ func (s *Server) ListChannels(ctx context.Context) (connector.ListChannelsRespon
 	out := make([]connector.ChannelDescriptor, 0, len(s.cfg().Channels))
 	for name, ch := range s.cfg().Channels {
 		yamlHooks := ch.Hooks
+		yamlWebhooks := ch.Webhooks
 		if !all {
 			yamlHooks = hooks.WithoutEndpoints(ch.Hooks)
+			yamlWebhooks = channelWebhooksWithoutParams(ch.Webhooks)
 		}
 		desc := connector.ChannelDescriptor{
 			Name:        name,
@@ -68,6 +71,7 @@ func (s *Server) ListChannels(ctx context.Context) (connector.ListChannelsRespon
 			MaxMessages: ch.MaxMessages,
 			Hold:        ch.Hold,
 			Hooks:       yamlHooks,
+			Webhooks:    yamlWebhooks,
 			Source:      "yaml",
 		}
 		// A yaml channel's messages are keyed by the writer's tenant (and a
@@ -423,4 +427,20 @@ func (ix statsIndex) runtimeStats(r store.ChannelRow, all bool) (store.ChannelSt
 		return ix.acrossTenants(r.Name)
 	}
 	return ix.forReader(r.Name, r.TenantID, store.MemoryScope(r.Scope))
+}
+
+// channelWebhooksWithoutParams is an operator yaml channel's webhooks as a
+// tenant operator sees them: which webhooks it delivers to, never the values
+// the operator bound. A param fills a URL's path or query, the part of an
+// endpoint a tenant operator is not shown for a yaml hook either (it may
+// carry an expanded ${LOOMCYCLE_*} value).
+func channelWebhooksWithoutParams(ws []config.ChannelWebhook) []config.ChannelWebhook {
+	if len(ws) == 0 {
+		return nil
+	}
+	out := make([]config.ChannelWebhook, len(ws))
+	for i, w := range ws {
+		out[i] = config.ChannelWebhook{Name: w.Name}
+	}
+	return out
 }

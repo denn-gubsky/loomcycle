@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
+  getOutboundWebhookDef,
   listA2AAgentDefNames,
   listA2AServerCardDefNames,
   listDocumentSourceDefNames,
   listMemoryBackendDefNames,
+  listOutboundWebhookNames,
   listWebhookDefNames,
   retireDef,
   type DefRow,
+  type OutboundLevel,
+  type OutboundWebhookDefRow,
   type Principal,
 } from "../api";
 import IntegrationEditModal, { type ModalMode } from "../components/IntegrationEditModal";
@@ -15,6 +19,8 @@ import { usePrincipal } from "../components/Layout";
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import { FamilyOverview, IntegrationDetail } from "./integrations/IntegrationDetail";
+import OutboundWebhookEditModal from "./integrations/OutboundWebhookEditModal";
+import { OutboundDetail, OutboundOverview, type OutboundEntry } from "./integrations/OutboundWebhooks";
 import { useIntegrationsT } from "../i18n/integrations";
 import { FAMILIES, familyFromPath, matchesName, toEntries, type FamilyKey, type IntegrationEntry } from "./integrations/model";
 
@@ -35,7 +41,18 @@ export function canDeclareTrust(p: Principal | null | undefined): boolean {
 
 const REFRESH_MS = 10_000;
 
-type Selection = { family: FamilyKey; key?: string } | null;
+// The outbound webhooks (RFC HX) are a section of the list beside the inbound
+// ones, not a sixth family: they are owned at a level (the tenant's or one
+// user's), have their own tool, and their pane tests and lists deliveries.
+const OUTBOUND = "outbound";
+type SectionKey = FamilyKey | typeof OUTBOUND;
+
+type Selection = { family: SectionKey; key?: string } | null;
+
+function sectionFromPath(pathname: string): SectionKey | undefined {
+  if (/\/integrations\/outbound(?:[/?#]|$)/.test(pathname)) return OUTBOUND;
+  return familyFromPath(pathname);
+}
 
 export default function IntegrationsView() {
   const t = useIntegrationsT();
@@ -55,12 +72,51 @@ export default function IntegrationsView() {
   const refreshNow = useCallback(() => setRefreshKey((k) => k + 1), []);
   const [filter, setFilter] = useState("");
   const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.integrations.collapsed.tree");
-  const [closed, setClosed] = useState<ReadonlySet<FamilyKey>>(new Set());
+  const [closed, setClosed] = useState<ReadonlySet<SectionKey>>(new Set());
   const [selection, setSelection] = useState<Selection>(() => {
-    const f = familyFromPath(loc.pathname);
+    const f = sectionFromPath(loc.pathname);
     return f ? { family: f } : null;
   });
   const [modal, setModal] = useState<{ family: FamilyKey; mode: ModalMode; forkSource?: DefRow } | null>(null);
+  const [outLevel, setOutLevel] = useState<OutboundLevel>({ level: "tenant" });
+  const [outEntries, setOutEntries] = useState<OutboundEntry[]>([]);
+  const [outErr, setOutErr] = useState<string | null>(null);
+  const [outModal, setOutModal] = useState<{ mode: "create" | "fork"; source?: OutboundWebhookDefRow } | null>(null);
+
+  // The outbound webhooks at the level shown, each with its active version read
+  // whole for the table. Apart from the families' fetch: a caller who may not
+  // list them (or a server without them) still sees the rest of the page.
+  useEffect(() => {
+    let cancelled = false;
+    const fetchOutbound = async () => {
+      try {
+        const names = await listOutboundWebhookNames(outLevel);
+        const entries = await Promise.all(
+          names.map(async (n): Promise<OutboundEntry> => {
+            if (!n.active_def_id) return n;
+            try {
+              return { ...n, active: await getOutboundWebhookDef(n.active_def_id) };
+            } catch {
+              return n;
+            }
+          }),
+        );
+        if (cancelled) return;
+        setOutEntries(entries.sort((a, b) => a.name.localeCompare(b.name)));
+        setOutErr(null);
+      } catch (e) {
+        if (cancelled) return;
+        setOutEntries([]);
+        setOutErr(e instanceof Error ? e.message : String(e));
+      }
+    };
+    void fetchOutbound();
+    const t = setInterval(fetchOutbound, REFRESH_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, [refreshKey, outLevel]);
 
   useEffect(() => {
     let cancelled = false;
@@ -103,12 +159,14 @@ export default function IntegrationsView() {
   };
 
   const all = useMemo(() => FAMILIES.flatMap((f) => byFamily[f.key]), [byFamily]);
-  const selectedEntry = selection?.key ? all.find((e) => e.key === selection.key) : undefined;
+  const selectedEntry = selection?.key && selection.family !== OUTBOUND ? all.find((e) => e.key === selection.key) : undefined;
+  const selectedOutbound = selection?.family === OUTBOUND && selection.key ? outEntries.find((e) => e.name === selection.key) : undefined;
+  const shownOutbound = outEntries.filter((e) => e.name.toLowerCase().includes(filter.trim().toLowerCase()));
   // A tenant column only matters when the list holds more than one tenant.
   const showTenant = useMemo(() => new Set(all.map((e) => e.tenant_id ?? "")).size > 1, [all]);
   const filtering = filter.trim() !== "";
 
-  const toggle = (k: FamilyKey) =>
+  const toggle = (k: SectionKey) =>
     setClosed((cur) => {
       const n = new Set(cur);
       if (n.has(k)) n.delete(k);
@@ -127,11 +185,65 @@ export default function IntegrationsView() {
     }
   };
 
+  const outboundTotal = outEntries.length;
+  const outboundSelected = selection?.family === OUTBOUND && !selection.key;
+  const outboundLabel = t("integrations.family.outbound");
+  const outboundSection =
+    filtering && shownOutbound.length === 0 ? null : (
+      <TreeItem
+        key={OUTBOUND}
+        depth={0}
+        className={`onto-section${outboundTotal === 0 ? " console-section-empty" : ""}`}
+        expandable={outboundTotal > 0}
+        expanded={filtering || !closed.has(OUTBOUND)}
+        onToggle={() => toggle(OUTBOUND)}
+        selected={outboundSelected}
+        onSelect={() => select({ family: OUTBOUND })}
+        tabbable={outboundSelected}
+        name={outboundLabel}
+        title={t("integrations.family.outbound.about")}
+        count={
+          <span className="etree-count" aria-label={t("integrations.familyCount", { count: outboundTotal, family: outboundLabel })}>
+            {outboundTotal}
+          </span>
+        }
+      >
+        {shownOutbound.map((e) => (
+          <TreeItem
+            key={`${OUTBOUND}:${e.name}`}
+            depth={1}
+            expandable={false}
+            expanded={false}
+            onToggle={() => {}}
+            selected={selection?.family === OUTBOUND && selection.key === e.name}
+            onSelect={() => select({ family: OUTBOUND, key: e.name })}
+            tabbable={selection?.family === OUTBOUND && selection.key === e.name}
+            name={e.name}
+            title={
+              e.active_def_id
+                ? t("integrations.rowTitleActive", { name: e.name, count: e.version_count, latest: String(e.latest_version) })
+                : t("integrations.rowTitleNoActive", { name: e.name, count: e.version_count })
+            }
+            marks={
+              <span className="etree-marks">
+                {!e.active_def_id && <span className="console-mark console-mark-warn">{t("integrations.noActive")}</span>}
+              </span>
+            }
+            count={
+              <span className="etree-count" aria-label={t("integrations.versionCount", { count: e.version_count })}>
+                {`v${e.latest_version}`}
+              </span>
+            }
+          />
+        ))}
+      </TreeItem>
+    );
+
   const tree = (
     <div className="console-pane">
       <div className="console-toolbar">
         <span className="console-tree-count">
-          {t("integrations.count", { count: all.length })}
+          {t("integrations.count", { count: all.length + outEntries.length })}
         </span>
         <div className="console-toolbar-actions">
           <button
@@ -159,64 +271,67 @@ export default function IntegrationsView() {
         <ul className="etree" role="tree" aria-label={t("integrations.title")} onKeyDown={treeKeyDown}>
           {FAMILIES.map((f) => {
             const rows = byFamily[f.key].filter((e) => matchesName(e, filter));
-            if (filtering && rows.length === 0) return null;
+            const outbound = f.key === "webhooks" ? outboundSection : null;
+            if (filtering && rows.length === 0) return outbound;
             const total = byFamily[f.key].length;
             const sectionSelected = selection?.family === f.key && !selection.key;
             const label = t(`integrations.family.${f.key}`);
             return (
-              <TreeItem
-                key={f.key}
-                depth={0}
-                className={`onto-section${total === 0 ? " console-section-empty" : ""}`}
-                expandable={total > 0}
-                expanded={filtering || !closed.has(f.key)}
-                onToggle={() => toggle(f.key)}
-                selected={sectionSelected}
-                onSelect={() => select({ family: f.key })}
-                tabbable={sectionSelected || (!selection && f.key === "webhooks")}
-                name={label}
-                title={t(`integrations.family.${f.key}.about`)}
-                count={
-                  <span className="etree-count" aria-label={t("integrations.familyCount", { count: total, family: label })}>
-                    {total}
-                  </span>
-                }
-              >
-                {rows.map((e) => (
-                  <TreeItem
-                    key={e.key}
-                    depth={1}
-                    expandable={false}
-                    expanded={false}
-                    onToggle={() => {}}
-                    selected={selection?.key === e.key}
-                    onSelect={() => select({ family: f.key, key: e.key })}
-                    tabbable={selection?.key === e.key}
-                    name={e.name}
-                    title={
-                      e.active_def_id
-                        ? t("integrations.rowTitleActive", { name: e.name, count: e.version_count, latest: String(e.latest_version) })
-                        : t("integrations.rowTitleNoActive", { name: e.name, count: e.version_count })
-                    }
-                    marks={
-                      <span className="etree-marks">
-                        {showTenant && e.tenant_id && <span className="console-mark">{e.tenant_id}</span>}
-                        {!e.active_def_id && <span className="console-mark console-mark-warn">{t("integrations.noActive")}</span>}
-                      </span>
-                    }
-                    count={
-                      <span className="etree-count" aria-label={t("integrations.versionCount", { count: e.version_count })}>
-                        {/* A version mark, the same in every language. */}
-                        {`v${e.latest_version}`}
-                      </span>
-                    }
-                  />
-                ))}
-              </TreeItem>
+              <Fragment key={f.key}>
+                <TreeItem
+                  depth={0}
+                  className={`onto-section${total === 0 ? " console-section-empty" : ""}`}
+                  expandable={total > 0}
+                  expanded={filtering || !closed.has(f.key)}
+                  onToggle={() => toggle(f.key)}
+                  selected={sectionSelected}
+                  onSelect={() => select({ family: f.key })}
+                  tabbable={sectionSelected || (!selection && f.key === "webhooks")}
+                  name={label}
+                  title={t(`integrations.family.${f.key}.about`)}
+                  count={
+                    <span className="etree-count" aria-label={t("integrations.familyCount", { count: total, family: label })}>
+                      {total}
+                    </span>
+                  }
+                >
+                  {rows.map((e) => (
+                    <TreeItem
+                      key={e.key}
+                      depth={1}
+                      expandable={false}
+                      expanded={false}
+                      onToggle={() => {}}
+                      selected={selection?.key === e.key}
+                      onSelect={() => select({ family: f.key, key: e.key })}
+                      tabbable={selection?.key === e.key}
+                      name={e.name}
+                      title={
+                        e.active_def_id
+                          ? t("integrations.rowTitleActive", { name: e.name, count: e.version_count, latest: String(e.latest_version) })
+                          : t("integrations.rowTitleNoActive", { name: e.name, count: e.version_count })
+                      }
+                      marks={
+                        <span className="etree-marks">
+                          {showTenant && e.tenant_id && <span className="console-mark">{e.tenant_id}</span>}
+                          {!e.active_def_id && <span className="console-mark console-mark-warn">{t("integrations.noActive")}</span>}
+                        </span>
+                      }
+                      count={
+                        <span className="etree-count" aria-label={t("integrations.versionCount", { count: e.version_count })}>
+                          {/* A version mark, the same in every language. */}
+                          {`v${e.latest_version}`}
+                        </span>
+                      }
+                    />
+                  ))}
+                </TreeItem>
+                {outbound}
+              </Fragment>
             );
           })}
         </ul>
-        {filtering && FAMILIES.every((f) => !byFamily[f.key].some((e) => matchesName(e, filter))) && (
+        {filtering && shownOutbound.length === 0 && FAMILIES.every((f) => !byFamily[f.key].some((e) => matchesName(e, filter))) && (
           <p className="console-tree-note" role="status">
             {t("integrations.noMatch")}
           </p>
@@ -225,9 +340,32 @@ export default function IntegrationsView() {
     </div>
   );
 
-  const selectedFamily = selection ? FAMILIES.find((f) => f.key === selection.family)! : undefined;
+  const selectedFamily = selection && selection.family !== OUTBOUND ? FAMILIES.find((f) => f.key === selection.family)! : undefined;
   let detail;
-  if (selectedEntry) {
+  if (selection?.family === OUTBOUND) {
+    detail = selectedOutbound ? (
+      <OutboundDetail
+        key={selectedOutbound.name}
+        level={outLevel}
+        entry={selectedOutbound}
+        onSelectSection={() => select({ family: OUTBOUND })}
+        onNewVersion={(from) => setOutModal({ mode: "fork", source: from })}
+        onChanged={refreshNow}
+      />
+    ) : (
+      <OutboundOverview
+        level={outLevel}
+        onLevel={(l) => {
+          setOutLevel(l);
+          select({ family: OUTBOUND });
+        }}
+        entries={outEntries}
+        err={outErr}
+        onCreate={() => setOutModal({ mode: "create" })}
+        onOpen={(name) => select({ family: OUTBOUND, key: name })}
+      />
+    );
+  } else if (selectedEntry) {
     detail = (
       <IntegrationDetail
         key={selectedEntry.key}
@@ -255,12 +393,22 @@ export default function IntegrationsView() {
           {loaded && (
             <ul className="integ-overview">
               {FAMILIES.map((f) => (
-                <li key={f.key}>
-                  <button type="button" className="console-btn" onClick={() => select({ family: f.key })}>
-                    {t(`integrations.family.${f.key}`)} {byFamily[f.key].length}
-                  </button>
-                  <span className="settings-help">{t(`integrations.family.${f.key}.about`)}</span>
-                </li>
+                <Fragment key={f.key}>
+                  <li>
+                    <button type="button" className="console-btn" onClick={() => select({ family: f.key })}>
+                      {t(`integrations.family.${f.key}`)} {byFamily[f.key].length}
+                    </button>
+                    <span className="settings-help">{t(`integrations.family.${f.key}.about`)}</span>
+                  </li>
+                  {f.key === "webhooks" && (
+                    <li>
+                      <button type="button" className="console-btn" onClick={() => select({ family: OUTBOUND })}>
+                        {t("integrations.family.outbound")} {outEntries.length}
+                      </button>
+                      <span className="settings-help">{t("integrations.family.outbound.about")}</span>
+                    </li>
+                  )}
+                </Fragment>
               ))}
             </ul>
           )}
@@ -300,6 +448,19 @@ export default function IntegrationsView() {
           onSaved={() => {
             setModal(null);
             refreshNow();
+          }}
+        />
+      )}
+      {outModal && (
+        <OutboundWebhookEditModal
+          level={outLevel}
+          mode={outModal.mode}
+          source={outModal.source}
+          onClose={() => setOutModal(null)}
+          onSaved={(row) => {
+            setOutModal(null);
+            refreshNow();
+            select({ family: OUTBOUND, key: row.name });
           }}
         />
       )}

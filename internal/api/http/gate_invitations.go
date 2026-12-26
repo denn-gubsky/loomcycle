@@ -27,6 +27,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authgate"
 	"github.com/denn-gubsky/loomcycle/internal/authgate/identity"
 	"github.com/denn-gubsky/loomcycle/internal/authgate/password"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -578,24 +579,17 @@ func (s *Server) invitationAllowed(w http.ResponseWriter, ctx context.Context) b
 		return false
 	}
 	key := "gateinvite:" + h.Hash("gate-invite\x00"+p.TenantID+"\x00"+p.Subject)
-	now := time.Now()
-	_, until, err := s.store.AuthThrottleGet(ctx, key, now)
-	n := 0
-	if err == nil && !until.After(now) {
-		rctx, cancel := recordingContext(ctx)
-		defer cancel()
-		n, _, err = s.store.AuthThrottleRecordFailure(rctx, key, now, invitationWindow, func(n int) time.Duration {
-			if n >= invitationLimit {
-				return invitationWindow
-			}
-			return 0
-		})
+	guard := s.AuthGuard()
+	_, until, err := guard.Standing(ctx, key)
+	held, n := until.After(time.Now()), 0
+	if err == nil && !held {
+		n, err = guard.Count(ctx, key, invitationWindow, authguard.After(invitationLimit, invitationWindow))
 	}
 	switch {
 	case err != nil:
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return false
-	case until.After(now) || n > invitationLimit:
+	case held || n > invitationLimit:
 		writeJSONError(w, http.StatusTooManyRequests, "too_many_invitations",
 			fmt.Sprintf("an operator makes at most %d invitations an hour", invitationLimit))
 		return false

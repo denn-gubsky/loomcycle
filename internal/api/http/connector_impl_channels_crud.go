@@ -62,8 +62,24 @@ func rowToBareDescriptor(row store.ChannelRow) connector.ChannelDescriptor {
 		MaxMessages: row.MaxMessages,
 		Hold:        row.Hold,
 		Hooks:       decodeChannelHooks(row.Hooks),
+		Webhooks:    decodeChannelWebhooks(row.Webhooks),
 		Source:      "runtime",
 	}
+}
+
+// decodeChannelWebhooks reads a runtime channel's stored webhooks for a
+// listing. Like its hooks, they were checked before they were written, so a
+// row that does not decode is shown with none; the forwarder, which must not
+// guess, refuses on it instead.
+func decodeChannelWebhooks(raw json.RawMessage) []config.ChannelWebhook {
+	if store.NoChannelWebhooks(raw) {
+		return nil
+	}
+	var ws []config.ChannelWebhook
+	if json.Unmarshal(raw, &ws) != nil {
+		return nil
+	}
+	return ws
 }
 
 // decodeChannelHooks reads a runtime channel's stored hooks. They were

@@ -606,6 +606,36 @@ const { entries } = await client.listVolumes();
 
 Refusals throw `SubstrateToolRefusedError` (collision with a static volume name, no `dynamic_root` configured, cross-tenant); transport failures throw the usual typed errors.
 
+### Outbound webhooks (RFC HX)
+
+The endpoints a tenant's agents may call (an agent's `webhooks` grant names them) and its channels may deliver to. Versioned, owned at `level` `"tenant"` (default) or `"user"` (with `user_id`). Tenant operators only (`substrate:tenant`).
+
+| Method | Returns | Notes |
+|---|---|---|
+| `outboundWebhookDef(input)` | `Promise<SubstrateToolResponse>` | Op-discriminated (`create` / `fork` / `get` / `list` / `promote` / `retire` / `delete` / `test` / `deliveries`); annotate as `OutboundWebhookDefInput` to check each op's fields. Mirrors `POST /v1/_outboundwebhookdef`. |
+| `createOutboundWebhookDef(name, definition, opts?)` | `Promise<OutboundWebhookDefRow>` | `definition` is the CLOSED `OutboundWebhookDefinition`: the server refuses an unknown key, so a misspelt one does not compile. `opts`: `level`, `userId`, `description`, `promote`. |
+| `forkOutboundWebhookDef(name, definition?, opts?)` | `Promise<OutboundWebhookDefRow>` | A new version; `definition` replaces the parent's whole, omitted it is kept. `opts.parentDefId` picks the parent (default the active version). |
+
+```ts
+await client.createOutboundWebhookDef("tickets", {
+  url: "https://tickets.example/v1/queues/{queue}/tickets",
+  auth: { kind: "bearer", credential: "$cred:tickets" }, // a stored credential, never a literal
+  params: { queue: { in: "path", enum: ["support", "billing"] } },
+});
+
+// One real request through the active version.
+const t = (await client.outboundWebhookDef({
+  op: "test", name: "tickets", params: { queue: "support" }, body: { title: "printer" },
+})) as OutboundWebhookTestResult;
+
+// Queued sends, newest first; never a body or a parameter.
+const page = (await client.outboundWebhookDef({
+  op: "deliveries", name: "tickets", state: "dead",
+})) as OutboundWebhookDeliveriesResponse;
+```
+
+A channel delivers to webhooks through its own `webhooks` binding (`[{name, params}]` on `createChannel` / `updateChannel`), which `listChannels()` reads back on each `ChannelDescriptor`.
+
 ### Schedules admin
 
 The schedules surface the Web UI drives: one merged list, a schedule's runtime state, and run-now / pause / resume. Authoring stays on `scheduleDef(input)`. Tenant-confined: a `substrate:tenant` token sees and acts on its own tenant's ScheduleDefs only, and another tenant's `def_id` answers 404 like an unknown one.

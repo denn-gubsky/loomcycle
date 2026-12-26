@@ -14,7 +14,7 @@ import (
 // CheckRegisteredAgent holds a register_agent definition to what an AgentDef
 // create is held to, for the caller on ctx: a run resolves a registered agent
 // exactly as a defined one (lookup.Agent), with its own crypto, statement
-// method, evaluation and git grants. The operator plane is not narrowed; any
+// method, evaluation, git and webhook grants. The operator plane is not narrowed; any
 // other caller is judged by the member ceiling, and may not take a name an
 // operator's agent holds (operatorHoldsAgentName: the tenant's or the shared
 // tier's operator version, or a static agent) or any definition of its tenant
@@ -69,5 +69,6 @@ func CheckRegisteredAgent(ctx context.Context, cfg *config.Config, st store.Stor
 		DocumentSync:     req.DocumentSync,
 		Workspace:        req.Workspace,
 		StatementMethods: req.StatementMethods,
+		Webhooks:         req.Webhooks,
 	}, nil)
 }

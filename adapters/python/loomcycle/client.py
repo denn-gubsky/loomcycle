@@ -1503,6 +1503,24 @@ class LoomcycleClient:
         :meth:`agent_def`."""
         return await self._dispatch_substrate("FontDef", input)
 
+    async def outbound_webhook_def(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Invoke the OutboundWebhookDef tool — the outbound webhooks this
+        tenant's agents may call (an agent's ``webhooks`` grant names them)
+        and its channels may deliver to (RFC HX). Versioned, owned at
+        ``level`` ``"tenant"`` (default) or ``"user"`` (with ``user_id``).
+        Op-discriminated: ``create`` / ``fork`` (``name``, ``definition`` —
+        the WHOLE definition, decoded strictly; a fork without one keeps the
+        parent's — ``description``, ``promote``), ``get`` / ``promote`` /
+        ``delete`` (``def_id``), ``retire`` (``def_id``, ``retired``),
+        ``list`` (the level's names, or with ``name`` its versions), ``test``
+        (one real request through ``def_id`` or the active version of
+        ``name``, with ``params`` and ``body``) and ``deliveries`` (``name``'s
+        queued sends, newest first: ``state``, ``limit``, ``before``; never a
+        body). A credential is a ``"$cred:<name>"`` reference. Tenant
+        operators only (``substrate:tenant``). Mirror of :meth:`agent_def`;
+        same error contract."""
+        return await self._dispatch_substrate("OutboundWebhookDef", input)
+
     async def team_def(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
         """Invoke the TeamDef substrate tool — agent-team workflow graphs
         (RFC AP). Op-discriminated: create / fork / get / list / retire /
@@ -5955,6 +5973,9 @@ def _channel_descriptor_to_dict(c: "pb.ChannelDescriptor") -> Mapping[str, Any]:
         "hooks_json": c.hooks_json,
         "held_count": c.held_count,
         "awaiting_hooks_count": c.awaiting_hooks_count,
+        # The outbound webhooks each message is delivered to (RFC HX), JSON
+        # bytes ([{"name", "params"}]; b"" when none); decode with json.loads.
+        "webhooks_json": c.webhooks_json,
     }
 
 

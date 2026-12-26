@@ -371,6 +371,8 @@ func main() {
 	b.wireAuth()
 	b.wireTenantTelemetry()
 	b.wireServerCatalog()
+	// Only now does the guard on wrong worker tokens exist.
+	b.serveWorkerEndpoint()
 	b.wireBuses()
 	b.buildModelResolver()
 	b.mountA2AServer()

@@ -68,10 +68,15 @@ func TestWalkRead_AHeldMemberShowsOnItsWalk(t *testing.T) {
 		`"transitions":[{"from":"a","to":"done","on":"success"}]}`)
 	walkID := h.postTeamDef(alicePrincipal, `{"op":"run","name":"one","input":"go","mode":"detach","review":["a"],"review_ttl_seconds":600}`)
 
-	var n *awaited.PersonNeeded
-	for deadline := time.Now().Add(5 * time.Second); n == nil && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		n = h.needsOnEveryRead(walkID)
+	// Wait on one read, then compare them all: the member may be held between
+	// two of the four reads, which then rightly differ.
+	op := principalCtx("acme", "op", auth.ScopeTenant)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, run := getRun(t, h.srv.Mux(), op, walkID); run.NeedsPerson != nil {
+			break
+		}
 	}
+	n := h.needsOnEveryRead(walkID)
 	if n == nil || n.Count != 1 || n.Waits[0].Kind != "review" || n.Waits[0].State != "a" || n.Waits[0].Agent != "writer" || n.Waits[0].RunID == walkID || n.Waits[0].ExpiresAt == "" {
 		t.Fatalf("needs_person = %+v, want the held member with its deadline", n)
 	}

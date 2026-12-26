@@ -154,21 +154,7 @@ func (s *Server) loginStartAllowed(ctx context.Context, r *http.Request) bool {
 		return false
 	}
 	key := "loginstart:" + h.Hash("login-start-source\x00"+throttleSourceKey(s.clientSource(r)))
-	now := time.Now()
-	if _, until, err := s.store.AuthThrottleGet(ctx, key, now); err != nil || until.After(now) {
-		return false
-	}
-	// Recorded detached (recordingContext): a client that hangs up here must
-	// still have its start counted, or hanging up is how the limit is dodged.
-	rctx, cancel := recordingContext(ctx)
-	defer cancel()
-	n, _, err := s.store.AuthThrottleRecordFailure(rctx, key, now, loginStartWindow, func(n int) time.Duration {
-		if n >= loginStartLimit {
-			return loginStartWindow
-		}
-		return 0
-	})
-	return err == nil && n <= loginStartLimit
+	return s.AuthGuard().Spend(ctx, key, loginStartWindow, loginStartLimit)
 }
 
 // loginStart is what a started login is for.

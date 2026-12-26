@@ -31,7 +31,10 @@ const wrongBearersToBlock = authguard.FailureLimit
 var answerTime = regexp.MustCompile(`"timestamp":"[^"]*"`)
 
 func paused(srv *lchttp.Server, ip string) bool {
-	return srv.AuthGuard().Before(context.Background(), &authguard.Attempt{Surface: authguard.SurfaceHTTP, Source: ip, Credential: "x"}) == authguard.Refuse
+	// Ending ctx gives the check's place back: nothing is reported After.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	return srv.AuthGuard().Before(ctx, &authguard.Attempt{Surface: authguard.SurfaceHTTP, Source: ip, Credential: "x"}) == authguard.Refuse
 }
 
 func fail(srv *lchttp.Server, ip string) {

@@ -54,6 +54,7 @@ Four terms are used with one meaning throughout:
 | <a id="suggested-next-message"></a>[Suggested next message](configuration/suggested-next-message.md) | Offer the user a next message after a turn. |  |
 | <a id="9o-teams-in-the-configuration-teams"></a>[Teams](configuration/teams.md) | Teams in yaml, watching a walk, armed subscriptions. | 9o |
 | <a id="9q-channel-listening-channel_listen"></a>[Channel listening](configuration/channel-listening.md) | `channel_listen:` | 9q |
+| [Outbound webhooks](configuration/outbound-webhooks.md) | `outbound_webhooks:` | 9s |
 
 ## Access and sign-in
 

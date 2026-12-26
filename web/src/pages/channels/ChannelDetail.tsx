@@ -6,6 +6,7 @@ import { AwaitForm, BroadcastForm, PublishForm, ReleaseForm } from "./forms";
 import { MessageList } from "./MessageList";
 import { displayName, editable, readOnly, sectionOf, sectionText } from "./sections";
 import { useChannelsT, type ChannelsT } from "../../i18n/channels";
+import { bindingLabel } from "../../lib/channelWebhooks";
 
 // ChannelDetail is the Channels console's right pane: one header line (the section,
 // the channel, then its actions), what the channel is, and tabs — the recent
@@ -143,6 +144,12 @@ export default function ChannelDetail({
                     ? t("channels.detail.hooksAwaiting", { count: channel.awaiting_hooks_count ?? 0 })
                     : ""}
                 </span>
+              ) : null,
+            ],
+            [
+              t("channels.detail.key.webhooks"),
+              channel.webhooks && channel.webhooks.length > 0 ? (
+                <span title={t("channels.detail.webhooksTitle")}>{channel.webhooks.map(bindingLabel).join("; ")}</span>
               ) : null,
             ],
             [t("channels.detail.key.messages"), f.number(channel.message_count)],

@@ -12,7 +12,9 @@ import (
 )
 
 // credentialChecks are the functions that say whether a presented credential is
-// good, and the names the resolver is passed around under.
+// good, and the names the resolver is passed around under. A surface that
+// compares a secret of its own (the conversion service's admit) is not found by
+// these: add it to guarded by hand.
 var credentialChecks = map[string]bool{
 	"resolvePrincipal": true, "ResolvePrincipal": true,
 	"principalResolver": true, "PrincipalResolver": true,
@@ -29,6 +31,7 @@ var guarded = map[string]bool{
 	"internal/api/grpc/server.go:authenticate":             true,
 	"internal/api/a2a/auth.go:FrontierAuthenticator":       true,
 	"internal/workspace/dispatch/dispatch.go:authenticate": true,
+	"internal/conversion/dispatch/dispatch.go:admit":       true,
 }
 
 // unguarded are the functions that use a credential check and do not ask the
@@ -40,7 +43,7 @@ var unguarded = map[string]string{
 	"internal/api/http/token_rewrap.go:tokenRowByBearer":                 "the resolver itself",
 	"internal/api/http/document_feed.go:reauthenticateFeed":              "asks again about the credential authMiddleware admitted",
 	"internal/api/http/document_feed.go:credentialExpiry":                "reads the expiry of the credential authMiddleware admitted",
-	"internal/api/http/oauth_server.go:handleOAuthRevoke":                "answers 200 whether or not the token exists, and finds only minted tokens",
+	"internal/api/http/oauth_server.go:handleOAuthRevoke":                "finds only minted tokens; the client secret is counted per client and address (oauthAllowed), and signIn holds the refusal",
 	"internal/auth/declared.go:MatchDeclared":                            "the resolver itself",
 	"internal/api/http/auth_principal.go:authenticateRequest":            "called by authMiddleware, which asks",
 	"internal/api/http/ui_session.go:gateFor":                            "the token gate, which handleUILogin asks for",
