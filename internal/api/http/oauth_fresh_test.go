@@ -19,6 +19,9 @@ type appBrowser struct {
 
 func (b *appBrowser) keep(cs ...*http.Cookie) {
 	for _, c := range cs {
+		if c.Secure { // these requests are plain HTTP, where a browser drops it
+			continue
+		}
 		if c.MaxAge < 0 {
 			delete(b.cookies, c.Name)
 			continue
@@ -152,6 +155,25 @@ func TestOAuthPrompt_TheRequestLeavesTheSessionStanding(t *testing.T) {
 	b.authorize(t, appAuthorizeParams(func(v url.Values) { v.Set("prompt", "login") }).Encode())
 	if b.authorize(t, appAuthorizeParams().Encode()) == "" {
 		t.Fatal("asking for a new sign-in ended the old session")
+	}
+}
+
+// The mark follows the session cookie's transport rule: Secure and __Host- over
+// HTTPS; neither over plain HTTP, where a browser would drop it and the person
+// would be sent back to the login page every time.
+func TestOAuthPrompt_TheMarksCookieFollowsTheTransport(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	q := appAuthorizeParams(func(v url.Values) { v.Set("prompt", "login") }).Encode()
+	for _, tc := range []struct {
+		target, name string
+		secure       bool
+	}{{"http://192.168.1.5:8787", freshCookiePlain, false}, {"https://lc.example", freshCookieSecure, true}} {
+		rec := httptest.NewRecorder()
+		f.s.handleOAuthAuthorize(rec, httptest.NewRequest(http.MethodGet, tc.target+"/v1/_oauth/authorize?"+q, nil))
+		c := cookieNamed(rec, tc.name)
+		if c == nil || c.Secure != tc.secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+			t.Errorf("%s: cookie = %+v", tc.target, c)
+		}
 	}
 }
 
