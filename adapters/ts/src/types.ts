@@ -2252,6 +2252,10 @@ export interface Agent {
    *  parent_agent_id it names one run: an agent id is reused by every run of
    *  that agent. */
   parent_run_id?: string;
+  /** The run at the top of this one's spawn tree; the run itself when it is
+   *  top-level. On a single-run read only, and absent when the tree's rows are
+   *  gone and the root cannot be told. */
+  root_run_id?: string;
   user_id: string;
   status: AgentStatus;
   started_at: string;

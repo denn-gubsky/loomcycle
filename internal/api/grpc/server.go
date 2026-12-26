@@ -387,6 +387,7 @@ func (s *Server) runLive(run store.Run) bool {
 // HTTP's singleRunResponse.
 func (s *Server) singleRunProto(ctx context.Context, run store.Run, live bool) *loomcyclepb.Agent {
 	out := runToProto(run, live)
+	out.RootRunId = store.ServedRootRunID(ctx, s.store.GetRun, run)
 	s.fillAwaitedState(ctx, out)
 	s.fillQueuePosition(out)
 	if s.teamProgress != nil {

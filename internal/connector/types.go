@@ -440,17 +440,21 @@ type ReplaySessionResult struct {
 // Run is the status snapshot returned by GetRun / GetRunByRunID / ListRuns. Distinct
 // from store.Run — this is the wire shape (no internal-only fields).
 type Run struct {
-	AgentID       string     `json:"agent_id"`
-	RunID         string     `json:"run_id"`
-	SessionID     string     `json:"session_id"`
-	UserID        string     `json:"user_id,omitempty"`
-	Agent         string     `json:"agent"`
-	ParentAgentID string     `json:"parent_agent_id,omitempty"`
-	ParentRunID   string     `json:"parent_run_id,omitempty"`
-	Status        string     `json:"status"` // "queued" | "running" | "completed" | "failed" | "cancelled"
-	StartedAt     time.Time  `json:"started_at"`
-	CompletedAt   *time.Time `json:"completed_at,omitempty"`
-	StopReason    string     `json:"stop_reason,omitempty"`
+	AgentID       string `json:"agent_id"`
+	RunID         string `json:"run_id"`
+	SessionID     string `json:"session_id"`
+	UserID        string `json:"user_id,omitempty"`
+	Agent         string `json:"agent"`
+	ParentAgentID string `json:"parent_agent_id,omitempty"`
+	ParentRunID   string `json:"parent_run_id,omitempty"`
+	// RootRunID is the run at the top of this one's spawn tree, the run itself
+	// when it is top-level. Single-run reads only; absent when the tree's rows
+	// are gone and the root cannot be told.
+	RootRunID   string     `json:"root_run_id,omitempty"`
+	Status      string     `json:"status"` // "queued" | "running" | "completed" | "failed" | "cancelled"
+	StartedAt   time.Time  `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	StopReason  string     `json:"stop_reason,omitempty"`
 	// Retention is "none" for a no-trace run, whose content was not stored.
 	Retention string `json:"retention,omitempty"`
 	// TraceID is the OpenTelemetry trace the run was recorded in; empty when

@@ -7825,7 +7825,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 			s.releaseUserScopeLatch(subRunID)
 		}
 	}()
-	subRID := subRunIdentityValue(parentIdentity, def, subAgentID, subSessionID, defID, subLatch, subRetention)
+	subRID := subRunIdentityValue(parentIdentity, def, subAgentID, subSessionID, defID, store.RunWalkID(subIdentity.ParentContext), subLatch, subRetention)
 	subRID.CredentialLend = credLend
 	subEmit := s.startSubRunEmit(ctx, subRunID, subRID, subSessionID, subMeta, fwd, sp.mcpFailed)
 
@@ -7956,14 +7956,18 @@ type agentResponse struct {
 	// SQL JOIN so consumers don't have to fetch the session row
 	// separately. Empty when the session row is missing (manual
 	// pruning / very-old data).
-	Agent         string          `json:"agent,omitempty"`
-	UserID        string          `json:"user_id,omitempty"`
-	ParentAgentID string          `json:"parent_agent_id,omitempty"`
-	ParentRunID   string          `json:"parent_run_id,omitempty"` // the run that spawned this one; empty for a top-level run
-	Status        store.RunStatus `json:"status"`
-	StartedAt     time.Time       `json:"started_at"`
-	CompletedAt   *time.Time      `json:"completed_at,omitempty"`
-	StopReason    string          `json:"stop_reason,omitempty"`
+	Agent         string `json:"agent,omitempty"`
+	UserID        string `json:"user_id,omitempty"`
+	ParentAgentID string `json:"parent_agent_id,omitempty"`
+	ParentRunID   string `json:"parent_run_id,omitempty"` // the run that spawned this one; empty for a top-level run
+	// RootRunID is the run at the top of this one's spawn tree, the run itself
+	// when it is top-level. Single-run reads only; absent when the tree's rows
+	// are gone and the root cannot be told.
+	RootRunID   string          `json:"root_run_id,omitempty"`
+	Status      store.RunStatus `json:"status"`
+	StartedAt   time.Time       `json:"started_at"`
+	CompletedAt *time.Time      `json:"completed_at,omitempty"`
+	StopReason  string          `json:"stop_reason,omitempty"`
 	// Retention is "none" for a no-trace run: its transcript holds markers
 	// and its result reads "content not retained". Absent otherwise.
 	Retention string `json:"retention,omitempty"`
@@ -8241,6 +8245,7 @@ func (s *Server) singleRunResponse(ctx context.Context, run store.Run, live bool
 		fillAwaitedStateForRunning(ctx, s.store, single)
 		resp = single[0]
 	}
+	resp.RootRunID = store.ServedRootRunID(ctx, s.store.GetRun, run)
 	resp.HeldReview = s.HeldReview(ctx, run)
 	resp.TeamProgress = s.TeamProgress(ctx, run)
 	resp.NeedsPerson = awaited.PersonNeededBy(ctx, s.store, run)[run.ID]

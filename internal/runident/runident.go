@@ -38,6 +38,12 @@ type Identity struct {
 	// completes. Empty for a run started outside the volume-aware run-start
 	// path (the ephemeral VolumeDef create op then refuses — no active run).
 	RootRunID string
+	// WalkID is the team walk this run belongs to, as a member or as a
+	// member's descendant: the walk_id of the run's own row. ParentContext
+	// cannot say it here, for it holds the ROOT's lineage, copied down before
+	// a run's walk is stamped on its row. Each run sets its own; empty outside
+	// a walk.
+	WalkID string
 	// SessionID is the CHAT this run belongs to. It exists so a write made
 	// during a run can record WHERE it came from: `Memory op=add` enqueues a
 	// consolidation item, the fact distilled from it inherits the pointer, and a

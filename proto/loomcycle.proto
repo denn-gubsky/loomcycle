@@ -2935,6 +2935,11 @@ message Agent {
   // person now. GetAgent, GetRun and ListWalks only, and unset when nobody is
   // needed.
   NeedsPerson needs_person = 32;
+
+  // root_run_id is the run at the top of this one's spawn tree, the run itself
+  // when it is top-level. GetAgent and GetRun only, and empty when the tree's
+  // rows are gone and the root cannot be told.
+  string root_run_id = 33;
 }
 
 // NeedsPerson says which runs of a team walk wait for a person. count is all of

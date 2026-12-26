@@ -184,3 +184,37 @@ func TestGetAgent_CarriesTheParentRunID(t *testing.T) {
 		t.Errorf("top-level run's parent_run_id = %q, want empty", parent.GetParentRunId())
 	}
 }
+
+// A single-run read names the top of the run's spawn tree, as the HTTP read
+// does: the run itself when it is top-level.
+func TestRunReads_NameTheRootRun(t *testing.T) {
+	client, _, st, cleanup := startTestServer(t, "")
+	defer cleanup()
+	ctx := context.Background()
+	sess, err := st.CreateSession(ctx, "t", "qa-agent", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	parent := ""
+	for _, name := range []string{"a_top", "a_mid", "a_leaf"} {
+		run, err := st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: name, UserID: "alice", ParentRunID: parent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name], parent = run.ID, run.ID
+	}
+	for name, id := range ids {
+		byAgent, err := client.GetAgent(ctx, &loomcyclepb.GetAgentRequest{AgentId: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		byRun, err := client.GetRun(ctx, &loomcyclepb.GetRunRequest{RunId: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if byAgent.GetRootRunId() != ids["a_top"] || byRun.GetRootRunId() != ids["a_top"] {
+			t.Errorf("%s: root_run_id = %q by agent, %q by run; want %q", name, byAgent.GetRootRunId(), byRun.GetRootRunId(), ids["a_top"])
+		}
+	}
+}

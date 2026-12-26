@@ -130,7 +130,7 @@ func (s *Server) PutInboxFile(ctx context.Context, req connector.InboxPutRequest
 			"no dynamic_root volume is configured, so no run keeps files")
 	}
 
-	root, _ := resumedRootRunID(ctx, s.store.GetRun, run)
+	root, _ := store.RootRunID(ctx, s.store.GetRun, run)
 	if !validIdent(root) {
 		return connector.InboxPutResult{}, inboxPutRefused(connector.InboxPutNotFound, "not_found", fileTwinNotFound(req.RunID).Text)
 	}

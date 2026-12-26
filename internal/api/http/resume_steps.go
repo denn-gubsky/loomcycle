@@ -609,7 +609,7 @@ func (r *resumeAttempt) openRunContext() {
 	// A resumed sub-run is still its parent's child: it reports the same parent
 	// and belongs to the same spawn tree as it did before the pause. The row
 	// holds the parent; the tree's root is found by walking up from it.
-	rootRunID, rootErr := resumedRootRunID(ctx, s.store.GetRun, run)
+	rootRunID, rootErr := store.RootRunID(ctx, s.store.GetRun, run)
 	if rootErr != nil {
 		slog.Warn("resume: the run resumes as the root of its own tree", "run_id", run.ID, "err", rootErr)
 	}
@@ -719,6 +719,7 @@ func (r *resumeAttempt) runIdentity() {
 		UserID:        run.UserID,
 		TenantID:      run.TenantID,
 		AgentID:       run.AgentID,
+		WalkID:        store.RunWalkID(run.ParentContext),
 		RootRunID:     rootRunID,     // the tree it was spawned into, not a new one
 		SessionID:     run.SessionID, // restored from the run row, like every other durable field here
 		UserTier:      run.UserTier,
