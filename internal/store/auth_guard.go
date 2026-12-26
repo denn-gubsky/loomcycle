@@ -88,6 +88,26 @@ type AuthAlarmRow struct {
 	CreatedAt time.Time
 	SeenAt    time.Time
 	SeenBy    string
+	// MailState is what became of its email: "" when none was wanted, else
+	// one of the states below. MailAt is when that was, MailError why not.
+	MailState, MailError string
+	MailAt               time.Time
+}
+
+// The states of an alarm's email.
+const (
+	AuthAlarmMailPending = "pending"
+	AuthAlarmMailSending = "sending"
+	AuthAlarmMailSent    = "sent"
+	AuthAlarmMailFailed  = "failed"
+)
+
+// AuthAlarmMailClaim says which alarms one email may take: pending ones made
+// in (CreatedAfter, CreatedUntil], and those a sender took before StaleBefore
+// and never finished. None when Max emails were taken after CountAfter.
+type AuthAlarmMailClaim struct {
+	Now, CreatedAfter, CreatedUntil, StaleBefore, CountAfter time.Time
+	Max                                                      int
 }
 
 // AuthGuardStore keeps the detection records. Several replicas write them at
@@ -133,8 +153,8 @@ type AuthGuardStore interface {
 	// AuthAttackAdvance adds p to a running attack.
 	AuthAttackAdvance(ctx context.Context, id string, p AuthAttackProgress) error
 	// AuthAttackEndIdle ends every attack last active before idleBefore,
-	// writes an alarm for each with an id from newID, and returns them.
-	AuthAttackEndIdle(ctx context.Context, idleBefore, now time.Time, newID func() string) ([]AuthAttackRow, error)
+	// writes the alarm newAlarm makes of each, and returns them.
+	AuthAttackEndIdle(ctx context.Context, idleBefore, now time.Time, newAlarm func(AuthAttackRow) AuthAlarmRow) ([]AuthAttackRow, error)
 	// AuthAttackList lists attacks: running first, then newest first.
 	AuthAttackList(ctx context.Context, limit int) ([]AuthAttackRow, error)
 
@@ -144,6 +164,11 @@ type AuthGuardStore interface {
 	// AuthAlarmSeen records who saw an alarm; false when it does not exist or
 	// was seen before.
 	AuthAlarmSeen(ctx context.Context, id, by string, at time.Time) (bool, error)
+	// AuthAlarmMailClaim gives the email mailID the alarms claim names. Of two
+	// replicas asking at once, one gets each alarm.
+	AuthAlarmMailClaim(ctx context.Context, mailID string, claim AuthAlarmMailClaim) ([]AuthAlarmRow, error)
+	// AuthAlarmMailDone records how the email mailID went.
+	AuthAlarmMailDone(ctx context.Context, mailID, state, detail string, at time.Time) error
 
 	// AuthGuardDeleteExpired removes guesses seen before guessesBefore,
 	// sources neither known nor caught at now, and ended attacks and alarms

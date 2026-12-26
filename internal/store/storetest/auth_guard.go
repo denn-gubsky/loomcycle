@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,6 +27,7 @@ func authGuardTests() []struct {
 		{"AuthSourceRealCredentialRaisesOneAlarm", testAuthSourceRealCredentialRaisesOneAlarm},
 		{"AuthAttackOneRunsPerTarget", testAuthAttackOneRunsPerTarget},
 		{"AuthAttackEndsWhenIdleOnce", testAuthAttackEndsWhenIdleOnce},
+		{"AuthAlarmMailGoesToOneEmail", testAuthAlarmMail},
 		{"AuthGuardDeleteExpiredKeepsWhatIsLive", testAuthGuardDeleteExpiredKeepsWhatIsLive},
 	}
 }
@@ -223,7 +225,10 @@ func testAuthAttackEndsWhenIdleOnce(t *testing.T, s store.Store) {
 	now, n := pwgT0.Add(80*time.Minute), 0
 	end := func() []store.AuthAttackRow {
 		t.Helper()
-		out, err := s.AuthAttackEndIdle(ctx, now.Add(-30*time.Minute), now, func() string { n++; return fmt.Sprint("end", n) })
+		out, err := s.AuthAttackEndIdle(ctx, now.Add(-30*time.Minute), now, func(a store.AuthAttackRow) store.AuthAlarmRow {
+			n++
+			return store.AuthAlarmRow{ID: fmt.Sprint("end", n), Kind: store.AuthAlarmAttackEnded, AttackID: a.ID, Target: a.Target, CreatedAt: now}
+		})
 		must0(t, err)
 		return out
 	}
@@ -255,7 +260,9 @@ func testAuthGuardDeleteExpiredKeepsWhatIsLive(t *testing.T, s store.Store) {
 	must0(t, s.AuthSourceKnow(ctx, "gone", pwgT0))
 	must0(t, s.AuthSourceKnow(ctx, "live", now.Add(time.Hour)))
 	openAttack(t, s, "ended", "bearer", pwgT0)
-	if _, err := s.AuthAttackEndIdle(ctx, pwgT0.Add(time.Hour), pwgT0.Add(time.Hour), func() string { return "alm_end" }); err != nil {
+	if _, err := s.AuthAttackEndIdle(ctx, pwgT0.Add(time.Hour), pwgT0.Add(time.Hour), func(a store.AuthAttackRow) store.AuthAlarmRow {
+		return store.AuthAlarmRow{ID: "alm_end", Kind: store.AuthAlarmAttackEnded, AttackID: a.ID, Target: a.Target, CreatedAt: pwgT0.Add(time.Hour)}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	openAttack(t, s, "long", "password:web", pwgT0)
@@ -269,5 +276,81 @@ func testAuthGuardDeleteExpiredKeepsWhatIsLive(t *testing.T, s store.Store) {
 	}
 	if list, _ := s.AuthAlarmList(ctx, 10); len(list) != 1 || list[0].AttackID != "long" {
 		t.Fatalf("alarms = %+v; want the running attack's", list)
+	}
+}
+
+func testAuthAlarmMail(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	at := func(m int) time.Time { return pwgT0.Add(time.Duration(m) * time.Minute) }
+	add := func(id, state string, created time.Time) {
+		t.Helper()
+		// One attack at its own target for each alarm.
+		ok, err := s.AuthAttackOpen(ctx, store.AuthAttackRow{ID: "atk_" + id, Target: id, StartedAt: created, ActiveAt: created},
+			store.AuthAlarmRow{ID: id, Kind: store.AuthAlarmAttackStarted, AttackID: "atk_" + id, Target: id, CreatedAt: created, MailState: state})
+		if !ok || err != nil {
+			t.Fatalf("add %s = %v, %v", id, ok, err)
+		}
+	}
+	claim := func(mail string, now time.Time, max int) []string {
+		t.Helper()
+		rows, err := s.AuthAlarmMailClaim(ctx, mail, store.AuthAlarmMailClaim{Now: now, CreatedUntil: now, CreatedAfter: now.Add(-24 * time.Hour),
+			StaleBefore: now.Add(-10 * time.Minute), CountAfter: now.Add(-time.Hour), Max: max})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, r := range rows {
+			if r.MailState != store.AuthAlarmMailSending {
+				t.Fatalf("claimed %+v", r)
+			}
+			ids = append(ids, r.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	add("unwanted", "", at(0))
+	add("old", store.AuthAlarmMailPending, at(-25*60))
+	add("a", store.AuthAlarmMailPending, at(0))
+	add("b", store.AuthAlarmMailPending, at(0))
+	add("later", store.AuthAlarmMailPending, at(5))
+
+	var wg sync.WaitGroup
+	var got atomic.Int32
+	for i := range 6 {
+		wg.Go(func() {
+			rows, err := s.AuthAlarmMailClaim(ctx, fmt.Sprint("m", i), store.AuthAlarmMailClaim{Now: at(1), CreatedUntil: at(1), CreatedAfter: at(-60),
+				StaleBefore: at(-9), CountAfter: at(-59), Max: 6})
+			if err != nil {
+				t.Error(err)
+			}
+			got.Add(int32(len(rows)))
+		})
+	}
+	wg.Wait()
+	if got.Load() != 2 {
+		t.Fatalf("%d alarms went to an email, want a and b once each", got.Load())
+	}
+	// At most max emails an hour, whichever alarm they are for.
+	if ids := claim("n1", at(6), 1); len(ids) != 0 {
+		t.Fatalf("over the limit: %v", ids)
+	}
+	if ids := claim("n2", at(6), 6); !slices.Equal(ids, []string{"later"}) {
+		t.Fatalf("claimed %v, want later", ids)
+	}
+	must0(t, s.AuthAlarmMailDone(ctx, "n2", store.AuthAlarmMailFailed, "connect: refused", at(7)))
+	// a and b were taken and never finished; the failed one is not tried again.
+	if ids := claim("n3", at(12), 6); !slices.Equal(ids, []string{"a", "b"}) {
+		t.Fatalf("claimed %v, want the two nobody finished", ids)
+	}
+	must0(t, s.AuthAlarmMailDone(ctx, "n3", store.AuthAlarmMailSent, "", at(13)))
+	list, err := s.AuthAlarmList(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range list {
+		want := map[string]string{"unwanted": "", "old": store.AuthAlarmMailPending, "a": store.AuthAlarmMailSent, "b": store.AuthAlarmMailSent, "later": store.AuthAlarmMailFailed}[a.ID]
+		if a.MailState != want || (a.ID == "later") != (a.MailError == "connect: refused") || (a.ID == "unwanted" || a.ID == "old") != a.MailAt.IsZero() {
+			t.Errorf("alarm %+v, want state %q", a, want)
+		}
 	}
 }

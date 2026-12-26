@@ -50,5 +50,12 @@ func authGuardSection() schemaPlan {
 			seen_at    INTEGER NOT NULL,
 			seen_by    TEXT NOT NULL DEFAULT ''
 		)`,
+	}, columns: []string{
+		// What became of an alarm's email (RFC JB §8.1); mail_id names the
+		// email that carried it. Mirrors postgres 0191.
+		`ALTER TABLE auth_guard_alarms ADD COLUMN mail_state TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE auth_guard_alarms ADD COLUMN mail_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE auth_guard_alarms ADD COLUMN mail_at INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE auth_guard_alarms ADD COLUMN mail_error TEXT NOT NULL DEFAULT ''`,
 	}}
 }
