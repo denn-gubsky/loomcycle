@@ -41,6 +41,7 @@ var AsymmetricAlgorithms = []jose.SignatureAlgorithm{
 	jose.PS256, jose.PS384, jose.PS512,
 	jose.ES256, jose.ES384, jose.ES512,
 	jose.EdDSA,
+	jose.MLDSA44, jose.MLDSA65, jose.MLDSA87, // post-quantum (RFC 9964)
 }
 
 // ErrInvalid is wrapped by every refusal. The detail is for logs; callers

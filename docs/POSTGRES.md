@@ -192,7 +192,7 @@ Two background goroutines (covered in [PLAN.md v0.5.0 section](PLAN.md)) run alo
 
 **Connection pool sizing.** Default `MaxConns=32` is right for a single-replica deployment hitting hundreds of concurrent agents. Each agent run holds at most one connection during a query (CreateRun, AppendEvent, etc.); parallel `AppendEvent` from the loop can briefly need more. If you see `pgxpool: ErrAcquireTimedOut` in the loomcycle log under burst, raise `LOOMCYCLE_PG_MAX_OPEN_CONNS`.
 
-**SSL.** Operators connecting across a network should use `sslmode=require` or stronger. The example yaml uses `sslmode=require`; the `make pg-up` local fixture uses `sslmode=disable` because the container is loopback-bound.
+**SSL.** A database on another host needs `sslmode=verify-full` (with `sslrootcert` for a private authority): `require` encrypts but does not check who answers, so anyone on the path can pose as the database. The examples here use `sslmode=require`, which is enough only on a network you control; the `make pg-up` local fixture uses `sslmode=disable` because the container is loopback-bound.
 
 **TLS termination.** Loomcycle doesn't expose Postgres traffic; the connection is its own concern. If your Postgres is behind a TLS-terminating proxy (Cloud SQL Auth Proxy, AWS RDS Proxy), point the DSN at the proxy.
 

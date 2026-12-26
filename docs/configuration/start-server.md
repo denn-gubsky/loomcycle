@@ -78,7 +78,37 @@ What the server profile leaves for you to decide:
 | Durable memory | `scheduled_runs.memory-consolidation.enabled: true` in the yaml. The agents are loaded; their hourly schedule is off | [`MEMORY-ARCHITECTURE.md`](../MEMORY-ARCHITECTURE.md) |
 | Whose provider keys a tenant's runs spend | `LOOMCYCLE_OPERATOR_KEY_RESTRICTION=1` confines a tenant to the keys it supplied itself. It is off by default, so every tenant's runs use your provider keys | [`CREDENTIALS.md`](../CREDENTIALS.md) |
 | A reverse proxy in front | `auth.trusted_proxies` in the yaml. Sign-in throttling counts per client address, and without this every person has the proxy's address | [Web UI sign-in](web-ui-sign-in.md#web-ui-sign-in--sessions-authmode-and-gates-rfc-fa) |
+| Whether traffic recorded today stays closed later | The proxy and the database connection, in [Recorded traffic](#recorded-traffic) below | |
 | A proxy that limits how long a response may take | Nothing to set; choose how runs are started. A run started with `POST /v1/runs` and not interactive streams its answer to that request and is cancelled when its client goes away, by design, so a run that takes longer than the proxy's limit is cut off. Start a long run so it outlives the request: `interactive: true` (or `review: true`) on `POST /v1/runs` runs it in the background, and `GET /v1/runs/{run_id}/stream` attaches to it again; over MCP, `spawn_runs` with `mode: "detach"` returns at once and `get_run` reads the run later. A session whose run was cut off mid-tool-call continues normally: its next turn answers the cancelled calls | [`MCP_SERVER.md`](../MCP_SERVER.md) |
 | Access-control rules | `LOOMCYCLE_ACL=shadow`, then `enforce` once the log is quiet | [Config-declared access control](access-control.md#config-declared-access-control-rfc-ey) |
 | What the agents' tools may reach | `LOOMCYCLE_HTTP_HOST_ALLOWLIST` for web access. On a server with more than one tenant, run commands only on workspace workers with the `container` engine | [`WORKSPACES.md`](../WORKSPACES.md), [`TOOLS.md`](../TOOLS.md) |
 | More than one replica | `LOOMCYCLE_REPLICA_ID` on each process | [`MULTI-REPLICA.md`](../MULTI-REPLICA.md) |
+
+## Recorded traffic
+
+Someone who records encrypted traffic today could open it once a large quantum computer exists. TLS 1.3 with a hybrid key exchange (`X25519MLKEM768`) closes that. loomcycle's own calls to providers and MCP servers offer it already, and the worker link uses it. Two connections depend on your deployment.
+
+**The proxy in front.** It ends the browser's TLS, so it decides:
+
+| Proxy | Hybrid key exchange |
+|---|---|
+| Caddy | On by default from 2.10 |
+| Traefik | On by default in current versions. A `curvePreferences` list of your own replaces the default, so it must name `X25519MLKEM768` |
+| nginx | On by default with OpenSSL 3.5 or later. An `ssl_ecdh_curve` list without `X25519MLKEM768` turns it off, with no warning |
+| AWS Application or Network Load Balancer | Only with a security policy that has `PQ` in its name, such as `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` |
+| Cloudflare | On for visitors that offer it |
+
+A distribution's own package may be built without it, so check the running server (OpenSSL 3.5 or later):
+
+```sh
+openssl s_client -connect loomcycle.example.com:443 -servername loomcycle.example.com </dev/null 2>/dev/null | grep 'group'
+# Negotiated TLS1.3 group: X25519MLKEM768
+```
+
+**Postgres on another host.** Set `sslmode=verify-full` in both connection strings, with `sslrootcert` when the server's certificate is not from a public authority. `sslmode=require` encrypts but does not check who answers, so anyone between the two hosts can pose as the database. Postgres does not use the hybrid key exchange by default. From Postgres 18, on OpenSSL 3.5 or later, turn it on in `postgresql.conf` and reload:
+
+```ini
+ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
+```
+
+Check it with the command above, adding `-starttls postgres` and the database's address and port.
