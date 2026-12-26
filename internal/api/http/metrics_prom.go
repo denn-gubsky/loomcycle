@@ -273,6 +273,9 @@ func (s *Server) renderMetricsProm(w http.ResponseWriter, view promView) {
 	s.writeAuditUnrecordedMetric(w, replicaLabels)
 	fmt.Fprintln(w)
 
+	s.writeAuthGuardMetrics(w, replicaLabels)
+	fmt.Fprintln(w)
+
 	// Tool calls recovered from a panic, by tool: each is a bug in that tool
 	// that cost one call instead of the process. The tool set is the
 	// configured one, so the series stay bounded.

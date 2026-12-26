@@ -591,6 +591,10 @@ func (s *Server) establishSessionID(w http.ResponseWriter, r *http.Request, iden
 		Action: "auth_login", ActorTenant: ident.TenantID, ActorSubject: ident.Subject,
 		AuthGate: ident.Gate, AuthAMR: ident.AMR, SourceAddr: s.clientSource(r),
 	})
+	// Whatever the gate, the address is one a person signs in from. A
+	// guessable credential was reported where it was checked.
+	s.AuthGuard().Saw(authguard.Sighting{Surface: authguard.SurfaceSession, Target: "gate:" + ident.Gate, Source: s.clientSource(r),
+		Unguessable: true, Result: authguard.Accepted})
 	return id, nil
 }
 

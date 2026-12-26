@@ -9,6 +9,7 @@ import (
 
 	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
 	webhookapi "github.com/denn-gubsky/loomcycle/internal/api/webhook"
+	"github.com/denn-gubsky/loomcycle/internal/authwatch"
 	"github.com/denn-gubsky/loomcycle/internal/changesub"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
@@ -644,6 +645,7 @@ func (b *boot) runStoreSweeperSteps(sweeperStepHook func(step string)) {
 		{"expired_token", b.startExpiredTokenSweeper},
 		{"ui_session", b.startUISessionSweeper},
 		{"auth_gate", b.startAuthGateSweeper},
+		{"auth_watch", b.startAuthWatch},
 		{"auth_lifecycle", b.startAuthLifecycleSweeper},
 		{"memory", b.startMemorySweeper},
 		{"memory_pending", b.startMemoryPendingSweeper},
@@ -780,6 +782,12 @@ func (b *boot) startAuthGateSweeper() {
 					dev, err = storeIface.DeviceAuthDeleteExpired(ctx, now)
 					inv += dev
 				}
+				// RFC JB P3: what the auth guard keeps.
+				if err == nil {
+					var seen int
+					seen, err = storeIface.AuthGuardDeleteExpired(ctx, now, now.Add(-24*time.Hour), now.Add(-authwatch.Retention))
+					thr += seen
+				}
 				if err != nil {
 					slog.Error("auth-gate sweep: failed", "err", err)
 					return
@@ -788,6 +796,14 @@ func (b *boot) startAuthGateSweeper() {
 					slog.Info("auth-gate sweep: deleted dead links and idle counters", "links", inv, "counters", thr)
 				}
 			})
+	}
+}
+
+// startAuthWatch starts the search for guessing spread over many addresses
+// (RFC JB). Every replica runs it: each writes what it saw itself.
+func (b *boot) startAuthWatch() {
+	if b.srv != nil {
+		b.srv.StartAuthWatch(b.bgCtx)
 	}
 }
 
