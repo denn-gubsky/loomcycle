@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -45,6 +46,7 @@ type transitKey struct {
 	aes     map[int][]byte
 	ec      map[int]*ecdsa.PrivateKey
 	rsa     map[int]*rsa.PrivateKey
+	ml      *mldsa.PrivateKey // typ ml-dsa, parameter set 65, one version
 	latest  int
 	minDecr int
 }
@@ -139,6 +141,9 @@ func (f *transitFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				pub = &k.ec[v].PublicKey
 			case k.rsa != nil:
 				pub = &k.rsa[v].PublicKey
+			case k.ml != nil:
+				pubs[strconv.Itoa(v)] = map[string]string{"hybrid_public_key": b64.EncodeToString(k.ml.PublicKey().Bytes())}
+				continue
 			default:
 				pubs[strconv.Itoa(v)] = 0
 				continue
@@ -146,7 +151,11 @@ func (f *transitFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			der, _ := x509.MarshalPKIXPublicKey(pub)
 			pubs[strconv.Itoa(v)] = map[string]string{"public_key": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))}
 		}
-		reply(map[string]any{"type": k.typ, "latest_version": k.latest, "min_decryption_version": k.minDecr, "keys": pubs})
+		meta := map[string]any{"type": k.typ, "latest_version": k.latest, "min_decryption_version": k.minDecr, "keys": pubs}
+		if k.ml != nil {
+			meta["parameter_set"] = "65"
+		}
+		reply(meta)
 	case "encrypt":
 		pt, _ := b64.DecodeString(in["plaintext"])
 		aad, _ := b64.DecodeString(in["associated_data"])
@@ -178,6 +187,11 @@ func (f *transitFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]string{"plaintext": b64.EncodeToString(pt)})
 	case "sign":
 		data, _ := b64.DecodeString(in["input"])
+		if k.ml != nil {
+			sig, _ := k.ml.Sign(nil, data, &mldsa.Options{})
+			reply(map[string]string{"signature": "vault:v1:" + b64.EncodeToString(sig)})
+			return
+		}
 		d := sha256.Sum256(data)
 		sig, _ := ecdsa.SignASN1(rand.Reader, k.ec[k.latest], d[:])
 		reply(map[string]string{"signature": fmt.Sprintf("vault:v%d:%s", k.latest, b64.EncodeToString(sig))})

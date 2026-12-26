@@ -3,6 +3,7 @@ package kms
 import (
 	"context"
 	"crypto"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -25,6 +26,7 @@ type awsClient struct {
 
 	mu  sync.Mutex
 	pub crypto.PublicKey // cached GetPublicKey result
+	arn string           // the key it belongs to: an alias may be moved to another
 }
 
 func newAWS(b base, r Ref, endpoint string) *awsClient {
@@ -269,26 +271,41 @@ func (c *awsClient) VerifyMAC(ctx context.Context, data, mac []byte, _ int) (boo
 }
 
 func (c *awsClient) sigAlg() string {
-	if c.keyType == ECDSAP256 {
+	switch {
+	case c.keyType == ECDSAP256:
 		return "ECDSA_SHA_256"
+	case isMLDSA(c.keyType):
+		return "ML_DSA_SHAKE_256"
 	}
 	return "RSASSA_PSS_SHA_256"
 }
 
-// Sign sends the SHA-256 digest (MessageType DIGEST): it signs data of any
-// size in one call, and is what ECDSA_SHA_256 and RSASSA_PSS_SHA_256 sign
-// anyway. An ECDSA signature comes back as DER and is returned as r||s.
+// Sign sends the SHA-256 digest (MessageType DIGEST) for ECDSA and RSA: it
+// signs data of any size in one call, and is what ECDSA_SHA_256 and
+// RSASSA_PSS_SHA_256 sign anyway. For ML-DSA see signMessage. An ECDSA signature comes back as DER and is returned as r||s.
 func (c *awsClient) Sign(ctx context.Context, data []byte) ([]byte, int, error) {
 	const op = "sign"
 	if err := c.need(op, isSigning(c.keyType)); err != nil {
 		return nil, 0, err
 	}
-	d := sha256.Sum256(data)
+	message, messageType, muARN, err := c.signMessage(ctx, data)
+	if err != nil {
+		return nil, 0, err
+	}
 	var out struct {
+		KeyId     string
 		Signature string
 	}
-	if err := c.call(ctx, op, "Sign", map[string]any{"KeyId": c.keyID, "Message": b64(d[:]), "MessageType": "DIGEST", "SigningAlgorithm": c.sigAlg()}, &out, false); err != nil {
+	if err := c.call(ctx, op, "Sign", map[string]any{"KeyId": c.keyID, "Message": b64(message), "MessageType": messageType, "SigningAlgorithm": c.sigAlg()}, &out, false); err != nil {
 		return nil, 0, err
+	}
+	if muARN != "" && out.KeyId != muARN {
+		// The alias moved after its public key was cached, so this is a
+		// signature of nothing: forget the key, and a retry reads the new one.
+		c.mu.Lock()
+		c.pub, c.arn = nil, ""
+		c.mu.Unlock()
+		return nil, 0, errf(c.kind, op, ErrUnavailable, 0, "the alias now names another key")
 	}
 	sig, err := base64.StdEncoding.DecodeString(out.Signature)
 	if err != nil || len(sig) == 0 {
@@ -299,7 +316,32 @@ func (c *awsClient) Sign(ctx context.Context, data []byte) ([]byte, int, error) 
 			return nil, 0, errf(c.kind, op, ErrUnavailable, 0, "malformed signature in response")
 		}
 	}
+	if err := c.checkMLDSASignature(sig); err != nil {
+		return nil, 0, err
+	}
 	return sig, 0, nil
+}
+
+// awsRawLimit is the longest message AWS signs as is.
+const awsRawLimit = 4096
+
+// signMessage is what Sign sends for data. ML-DSA signs the data itself, so it
+// goes as is while AWS takes it (1 to 4096 bytes) and otherwise as the
+// external mu, which needs the public key: muARN is then the key it was read
+// from.
+func (c *awsClient) signMessage(ctx context.Context, data []byte) (message []byte, messageType, muARN string, err error) {
+	if !isMLDSA(c.keyType) {
+		d := sha256.Sum256(data)
+		return d[:], "DIGEST", "", nil
+	}
+	if len(data) > 0 && len(data) <= awsRawLimit {
+		return data, "RAW", "", nil
+	}
+	pub, arn, err := c.publicKey(ctx)
+	if err != nil {
+		return nil, "", "", err
+	}
+	return externalMu(pub.(*mldsa.PublicKey), data), "EXTERNAL_MU", arn, nil
 }
 
 // Verify checks locally against the key's public half (one cached
@@ -317,34 +359,41 @@ func (c *awsClient) Verify(ctx context.Context, data, sig []byte, _ int) (bool, 
 }
 
 func (c *awsClient) PublicKey(ctx context.Context, _ int) (crypto.PublicKey, int, error) {
-	const op = "public_key"
-	if err := c.need(op, hasPublicKey(c.keyType)); err != nil {
+	if err := c.need("public_key", hasPublicKey(c.keyType)); err != nil {
 		return nil, 0, err
 	}
+	pub, _, err := c.publicKey(ctx)
+	return pub, 0, err
+}
+
+// publicKey returns the (cached) public key and the ARN of the key it is of.
+func (c *awsClient) publicKey(ctx context.Context) (crypto.PublicKey, string, error) {
+	const op = "public_key"
 	c.mu.Lock()
-	cached := c.pub
+	cached, arn := c.pub, c.arn
 	c.mu.Unlock()
 	if cached != nil {
-		return cached, 0, nil
+		return cached, arn, nil
 	}
 	var out struct {
+		KeyId     string
 		PublicKey string
 	}
 	if err := c.call(ctx, op, "GetPublicKey", map[string]any{"KeyId": c.keyID}, &out, false); err != nil {
-		return nil, 0, err
+		return nil, "", err
 	}
 	der, err := base64.StdEncoding.DecodeString(out.PublicKey)
 	if err != nil {
-		return nil, 0, errf(c.kind, op, ErrUnavailable, 0, "malformed public key in response")
+		return nil, "", errf(c.kind, op, ErrUnavailable, 0, "malformed public key in response")
 	}
 	pub, err := x509.ParsePKIXPublicKey(der)
 	if err != nil || !checkPublic(c.keyType, pub) {
-		return nil, 0, errf(c.kind, op, ErrMismatch, 0, "public key is not a "+c.keyType+" key")
+		return nil, "", errf(c.kind, op, ErrMismatch, 0, "public key is not a "+c.keyType+" key")
 	}
 	c.mu.Lock()
-	c.pub = pub
+	c.pub, c.arn = pub, out.KeyId
 	c.mu.Unlock()
-	return pub, 0, nil
+	return pub, out.KeyId, nil
 }
 
 func (c *awsClient) Describe(ctx context.Context) (KeyInfo, error) {
@@ -375,6 +424,12 @@ func awsKeyType(spec, usage string) string {
 		return HMACSHA512
 	case spec == "ECC_NIST_P256" && usage == "SIGN_VERIFY":
 		return ECDSAP256
+	case spec == "ML_DSA_44" && usage == "SIGN_VERIFY":
+		return MLDSA44
+	case spec == "ML_DSA_65" && usage == "SIGN_VERIFY":
+		return MLDSA65
+	case spec == "ML_DSA_87" && usage == "SIGN_VERIFY":
+		return MLDSA87
 	}
 	bits := map[string]string{"RSA_2048": "2048", "RSA_3072": "3072", "RSA_4096": "4096"}[spec]
 	switch {

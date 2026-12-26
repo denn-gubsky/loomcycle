@@ -312,21 +312,6 @@ func TestCrypto_RewrapToKeyFromACredentialAndAKMSKey(t *testing.T) {
 	}
 }
 
-func TestCryptoKMS_APostQuantumTypeIsRefusedByName(t *testing.T) {
-	_, cd, ctx, _, addr := kmsFixture(t, "tenant")
-	for _, kt := range []string{"mlkem768-x25519", "ml-dsa-65"} {
-		_, res := credExec(t, cd, ctx, vaultKeyBody("x", kt, addr, "orders"))
-		if !res.IsError || !strings.Contains(res.Text, "cannot be held in a KMS") {
-			t.Errorf("%s: %s, want a refusal naming the type", kt, res.Text)
-		}
-	}
-
-	cd.PostQuantum = config.PostQuantumRequire
-	if _, res := credExec(t, cd, ctx, vaultKeyBody("y", "rsa-oaep-2048", addr, "inbox")); !res.IsError || !strings.Contains(res.Text, "post-quantum") || !strings.Contains(res.Error.Description, "without backend") {
-		t.Errorf("a KMS's RSA key under require: %s", res.Text)
-	}
-}
-
 // OpenSSL's default ML-DSA file is refused with the way to convert it.
 func TestCredentialDef_AnMLDSAImportSaysWhatItTakes(t *testing.T) {
 	_, cd, ctx := signCtx(t, t.TempDir(), "tenant")

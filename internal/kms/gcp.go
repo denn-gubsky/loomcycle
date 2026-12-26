@@ -3,6 +3,7 @@ package kms
 import (
 	"context"
 	"crypto"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -429,11 +430,13 @@ func (c *gcpClient) Sign(ctx context.Context, data []byte) ([]byte, int, error) 
 	if err != nil {
 		return nil, 0, err
 	}
-	d := sha256.Sum256(data)
+	in, err := c.signInput(ctx, data, v)
+	if err != nil {
+		return nil, 0, err
+	}
 	var out struct {
 		Signature string `json:"signature"`
 	}
-	in := map[string]any{"digest": map[string]string{"sha256": b64(d[:])}}
 	if err := c.call(ctx, op, http.MethodPost, c.versionName(v)+":asymmetricSign", in, &out, false); err != nil {
 		return nil, 0, err
 	}
@@ -446,7 +449,69 @@ func (c *gcpClient) Sign(ctx context.Context, data []byte) ([]byte, int, error) 
 			return nil, 0, errf(c.kind, op, ErrUnavailable, 0, "malformed signature in response")
 		}
 	}
+	if err := c.checkMLDSASignature(sig); err != nil {
+		return nil, 0, err
+	}
 	return sig, v, nil
+}
+
+// gcpDataLimit is the longest message Cloud KMS signs as is.
+const gcpDataLimit = 64 << 10
+
+// signInput is the asymmetricSign request for data under version v: the
+// SHA-256 digest for ECDSA and RSA. ML-DSA signs the data itself, sent as is up
+// to Cloud KMS's limit and past it as the external mu.
+func (c *gcpClient) signInput(ctx context.Context, data []byte, v int) (map[string]any, error) {
+	if !isMLDSA(c.keyType) {
+		d := sha256.Sum256(data)
+		return map[string]any{"digest": map[string]string{"sha256": b64(d[:])}}, nil
+	}
+	if len(data) > 0 && len(data) <= gcpDataLimit {
+		return map[string]any{"data": b64(data)}, nil
+	}
+	pub, _, err := c.PublicKey(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"digest": map[string]string{"externalMu": b64(externalMu(pub.(*mldsa.PublicKey), data))}}, nil
+}
+
+func (c *gcpClient) DecapsulationVersions(ctx context.Context) ([]int, error) {
+	const op = "decrypt"
+	if err := c.need(op, c.keyType == MLKEM768X25519); err != nil {
+		return nil, err
+	}
+	return c.candidateVersions(ctx, op)
+}
+
+// Decapsulate asks Cloud KMS for the shared secret of an X-Wing encapsulated
+// key. A pinned Ref decapsulates with its version only.
+func (c *gcpClient) Decapsulate(ctx context.Context, enc []byte, version int) ([]byte, int, error) {
+	const op = "decrypt"
+	if err := c.need(op, c.keyType == MLKEM768X25519); err != nil {
+		return nil, 0, err
+	}
+	if version == 0 {
+		v, err := c.currentVersion(ctx, op)
+		if err != nil {
+			return nil, 0, err
+		}
+		version = v
+	}
+	if len(enc) != xwingEncSize || version < 0 || (c.pinned != 0 && version != c.pinned) {
+		return nil, 0, errf(c.kind, op, ErrDecrypt, 0, "")
+	}
+	var out struct {
+		SharedSecret string `json:"sharedSecret"`
+	}
+	if err := c.call(ctx, op, http.MethodPost, c.versionName(version)+":decapsulate", map[string]string{"ciphertext": b64(enc)}, &out, true); err != nil {
+		return nil, 0, err
+	}
+	secret, err := base64.StdEncoding.DecodeString(out.SharedSecret)
+	if err != nil || len(secret) != xwingSecretSize {
+		return nil, 0, errf(c.kind, op, ErrUnavailable, 0, "malformed shared secret in response")
+	}
+	return secret, version, nil
 }
 
 // Verify checks locally against each candidate version's public key.
@@ -489,20 +554,57 @@ func (c *gcpClient) PublicKey(ctx context.Context, version int) (crypto.PublicKe
 	if cached != nil {
 		return cached, version, nil
 	}
-	var out struct {
-		Pem string `json:"pem"`
-	}
-	if err := c.call(ctx, op, http.MethodGet, c.versionName(version)+"/publicKey", nil, &out, false); err != nil {
+	pub, err := c.fetchPublicKey(ctx, op, version)
+	if err != nil {
 		return nil, 0, err
 	}
-	pub, err := parsePublicPEM(out.Pem)
-	if err != nil || !checkPublic(c.keyType, pub) {
+	if !checkPublic(c.keyType, pub) {
 		return nil, 0, errf(c.kind, op, ErrMismatch, 0, "public key is not a "+c.keyType+" key")
 	}
 	c.mu.Lock()
 	c.pubs[version] = pub
 	c.mu.Unlock()
 	return pub, version, nil
+}
+
+// fetchPublicKey reads version's public key. Cloud KMS gives a post-quantum
+// key only when the request names a format; the ones asked for here are the
+// bare FIPS 204 and X-Wing encodings. A key that does not parse is nil, which
+// the caller's type check refuses.
+func (c *gcpClient) fetchPublicKey(ctx context.Context, op string, version int) (crypto.PublicKey, error) {
+	path := c.versionName(version) + "/publicKey"
+	switch {
+	case isMLDSA(c.keyType):
+		path += "?publicKeyFormat=NIST_PQC"
+	case c.keyType == MLKEM768X25519:
+		path += "?publicKeyFormat=XWING_RAW_BYTES"
+	}
+	var out struct {
+		Pem       string `json:"pem"`
+		PublicKey struct {
+			Data string `json:"data"`
+		} `json:"publicKey"`
+	}
+	if err := c.call(ctx, op, http.MethodGet, path, nil, &out, false); err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(out.PublicKey.Data)
+	if err != nil {
+		return nil, errf(c.kind, op, ErrUnavailable, 0, "malformed public key in response")
+	}
+	var pub crypto.PublicKey
+	switch {
+	case isMLDSA(c.keyType):
+		pub, err = mldsaPublic(c.keyType, raw)
+	case c.keyType == MLKEM768X25519:
+		pub, err = xwingPublic(raw)
+	default:
+		pub, err = parsePublicPEM(out.Pem)
+	}
+	if err != nil {
+		return nil, nil
+	}
+	return pub, nil
 }
 
 func (c *gcpClient) Describe(ctx context.Context) (KeyInfo, error) {
@@ -537,6 +639,15 @@ func gcpKeyType(alg string) string {
 		return HMACSHA512
 	case "EC_SIGN_P256_SHA256":
 		return ECDSAP256
+	// The _EXTERNAL_MU names are older ones for the same keys.
+	case "PQ_SIGN_ML_DSA_44", "PQ_SIGN_ML_DSA_44_EXTERNAL_MU":
+		return MLDSA44
+	case "PQ_SIGN_ML_DSA_65", "PQ_SIGN_ML_DSA_65_EXTERNAL_MU":
+		return MLDSA65
+	case "PQ_SIGN_ML_DSA_87", "PQ_SIGN_ML_DSA_87_EXTERNAL_MU":
+		return MLDSA87
+	case "KEM_XWING":
+		return MLKEM768X25519
 	}
 	for _, bits := range []string{"2048", "3072", "4096"} {
 		switch alg {

@@ -267,14 +267,16 @@ operation on the key is a call to the KMS.
 - `aws_kms`: `region`, `key_id` (a key id, key ARN, `alias/<name>` or alias
   ARN), `access_key_id`, `secret_access_key`, optional `session_token`.
 - `gcp_kms`: `key` (`projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>`,
-  optionally `/cryptoKeyVersions/<n>` for a signing or RSA key) and
+  optionally `/cryptoKeyVersions/<n>` for any type but aes-256-gcm) and
   `service_account` (a service-account key JSON).
 
 Each credential field is `$cred:<name>`: an ordinary credential stored in the
 **same scope as the key** (a user key reads the user's, a tenant key the
 tenant's), without `allowed_urls`. The KMS is asked at `create` that the key
-exists, is enabled and is of `key_type` (ed25519 is Vault only). Such a key is
-added outside a run. Its versions live in the KMS: `rotate`,
+exists, is enabled and is of `key_type` (ed25519 is Vault only; `ml-dsa-44`,
+`-65` and `-87` work in all three; `mlkem768-x25519` is Google only, as a
+`KEM_XWING` key; `mlkem1024-p384` works in none). Such a key is added outside a
+run. Its versions live in the KMS: `rotate`,
 `set_min_version`, `delete_version` and `export_key` refuse it, and `delete`
 removes only the reference.
 
