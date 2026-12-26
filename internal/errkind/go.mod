@@ -1,5 +1,5 @@
 module github.com/denn-gubsky/loomcycle/internal/errkind
 
-go 1.26.2
+go 1.27.0
 
-toolchain go1.26.11
+toolchain go1.27.5
