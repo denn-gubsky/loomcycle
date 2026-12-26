@@ -109,6 +109,9 @@ type AuthConfig struct {
 	// Strict holds what strict mode refuses beyond its defaults
 	// (auth_strict.go).
 	Strict AuthStrictConfig `yaml:"strict,omitempty"`
+	// Guard is what the server does about guessed credentials beyond the
+	// limit on one address (auth_guard.go).
+	Guard AuthGuardConfig `yaml:"guard,omitempty"`
 }
 
 // AuthSessionConfig holds Go durations ("8h", "15m").
@@ -315,6 +318,9 @@ type AuthPolicy struct {
 	// UserTokensGateOnly is auth.strict.user_tokens: gate_only — in strict
 	// mode, a per-user token no gate issued is refused on the API too.
 	UserTokensGateOnly bool
+	// GuardMode is the validated auth.guard.mode (read it through
+	// AuthGuardMode).
+	GuardMode string
 }
 
 // Strict reports whether the deployment is in strict mode.
@@ -461,6 +467,23 @@ func parseSessionDuration(where, v string, def time.Duration) (time.Duration, er
 	return d, nil
 }
 
+// resolveSession validates auth.session into p.
+func resolveSession(c AuthSessionConfig, p *AuthPolicy) (err error) {
+	if p.Idle, err = parseSessionDuration("auth.session.idle", c.Idle, DefaultSessionIdle); err != nil {
+		return err
+	}
+	if p.Absolute, err = parseSessionDuration("auth.session.absolute", c.Absolute, DefaultSessionAbsolute); err != nil {
+		return err
+	}
+	if p.ReauthWindow, err = parseSessionDuration("auth.session.reauth_window", c.ReauthWindow, DefaultSessionReauthWindow); err != nil {
+		return err
+	}
+	if p.Idle > p.Absolute {
+		return fmt.Errorf("auth.session: idle (%s) is longer than absolute (%s)", p.Idle, p.Absolute)
+	}
+	return nil
+}
+
 // resolveAuth validates c.Auth and fills c.ResolvedAuth.
 //
 // The mode is the stricter of auth.mode and LOOMCYCLE_AUTH_MODE (token when
@@ -505,13 +528,7 @@ func resolveAuth(c *Config) error {
 			c.Warnings = append(c.Warnings, w)
 		}
 	}
-	if p.Idle, err = parseSessionDuration("auth.session.idle", c.Auth.Session.Idle, DefaultSessionIdle); err != nil {
-		return err
-	}
-	if p.Absolute, err = parseSessionDuration("auth.session.absolute", c.Auth.Session.Absolute, DefaultSessionAbsolute); err != nil {
-		return err
-	}
-	if p.ReauthWindow, err = parseSessionDuration("auth.session.reauth_window", c.Auth.Session.ReauthWindow, DefaultSessionReauthWindow); err != nil {
+	if err := resolveSession(c.Auth.Session, &p); err != nil {
 		return err
 	}
 	if p.Lifecycle, err = resolveLifecycle(c.Auth.Lifecycle); err != nil {
@@ -523,8 +540,8 @@ func resolveAuth(c *Config) error {
 	if p.Guests, err = resolveGuests(c.Auth.Guests); err != nil {
 		return err
 	}
-	if p.Idle > p.Absolute {
-		return fmt.Errorf("auth.session: idle (%s) is longer than absolute (%s)", p.Idle, p.Absolute)
+	if p.GuardMode, err = resolveGuardMode(c.Auth.Guard.Mode); err != nil {
+		return err
 	}
 	if p.TrustedProxies, err = proxyPrefixes(c, "auth.trusted_proxies", c.Auth.TrustedProxies); err != nil {
 		return err

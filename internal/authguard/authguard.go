@@ -24,6 +24,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -125,6 +126,11 @@ type Guard struct {
 	store Store
 	key   func(count, source string) string
 
+	// watcher is told of every finished attempt (SetWatcher).
+	watcher atomic.Pointer[Watcher]
+	// counts is by surface; the map itself never changes.
+	counts map[Surface]*outcomes
+
 	// held has a place for each refusal that waits.
 	held chan struct{}
 
@@ -156,7 +162,7 @@ type places struct {
 // New builds a guard. key makes the store key of an address in one count; it
 // should not reveal the address.
 func New(store Store, key func(count, source string) string) *Guard {
-	return &Guard{store: store, key: key, held: make(chan struct{}, maxHeld), paused: map[string]time.Time{}, failed: map[string]tally{}, checking: map[string]*places{}}
+	return &Guard{store: store, key: key, counts: newCounts(), held: make(chan struct{}, maxHeld), paused: map[string]time.Time{}, failed: map[string]tally{}, checking: map[string]*places{}}
 }
 
 // Before decides whether a's credential is checked. A hand-set one may wait for
@@ -181,6 +187,7 @@ func (g *Guard) Before(ctx context.Context, a *Attempt) Decision {
 		}
 		release()
 	}
+	g.count(a.Surface, refused)
 	g.hold(ctx, a.began)
 	return Refuse
 }
@@ -226,6 +233,7 @@ func (g *Guard) After(ctx context.Context, a *Attempt, accepted bool) {
 	if a.release != nil {
 		a.release()
 	}
+	g.saw(a, accepted)
 	if accepted {
 		return
 	}

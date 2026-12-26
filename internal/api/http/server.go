@@ -28,6 +28,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authguard"
+	"github.com/denn-gubsky/loomcycle/internal/authwatch"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
 	"github.com/denn-gubsky/loomcycle/internal/breakpoints"
@@ -110,6 +111,9 @@ type Server struct {
 	// guard is AuthGuard's, built on first use.
 	guard     *authguard.Guard
 	guardOnce sync.Once
+	// authWatchDetector is authWatch's, built on first use.
+	authWatchDetector *authwatch.Detector
+	authWatchOnce     sync.Once
 	// surfaceRunner starts a run a parked surface's event asks for (RFC IH
 	// P4b); nil is RunOnce. Tests stand in for it.
 	surfaceRunner func(context.Context, runner.RunInput, runner.RunCallbacks) error
@@ -4330,6 +4334,10 @@ func (s *Server) routes() *http.ServeMux {
 	// optional type + date-range filter. Drives the Web UI's
 	// /ui/audit page. Bearer-authed admin surface.
 	mux.Handle("GET /v1/_events", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListEvents))))
+	// RFC JB: attacks on sign-in and caught addresses (auth_watch.go).
+	mux.Handle("GET /v1/_authguard", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardGet))))
+	mux.Handle("POST /v1/_authguard/release", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardRelease))))
+	mux.Handle("POST /v1/_authguard/alarms/{id}/seen", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthGuardAlarmSeen))))
 	// RFC FZ Part E — the store-backed audit chain as JSONL. Not the run event
 	// log above. ScopeTenant (the route table, authz.HTTPRoute), carved out of the member path.
 	mux.Handle("GET /v1/_audit", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuditExport))))

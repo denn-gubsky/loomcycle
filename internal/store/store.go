@@ -1962,6 +1962,7 @@ type Store interface {
 	UserStore
 	AuthIdentityStore
 	PasswordGateStore
+	AuthGuardStore
 	AuthLoginStateStore
 	AuthLifecycleStore
 	PasskeyStore
