@@ -92,6 +92,20 @@ async def test_publish_channel_threads_payload_bytes_and_decodes():
     assert req.scope_id == "u1"
     assert req.payload == b'{"x":1}'
     assert out["msg_id"] == "m1"
+    assert out["subject_known"] is None
+
+
+@pytest.mark.asyncio
+async def test_publish_and_broadcast_say_when_the_user_is_unknown():
+    client = _make_client()
+    fake, _ = _async_returning(pb.PublishChannelResponse(msg_id="m1", subject_known=False))
+    client._stub.PublishChannel = fake  # type: ignore[attr-defined]
+    out = await client.publish_channel("c", payload=b"{}", scope="user", scope_id="nobody")
+    assert out["subject_known"] is False
+    fake, _ = _async_returning(pb.BroadcastChannelsResponse(published=1, subject_known=False))
+    client._stub.BroadcastChannels = fake  # type: ignore[attr-defined]
+    out = await client.broadcast_channels(["c"], payload=b"{}", scope="user", scope_id="nobody")
+    assert out["subject_known"] is False
 
 
 @pytest.mark.asyncio

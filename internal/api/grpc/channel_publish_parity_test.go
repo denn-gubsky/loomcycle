@@ -2,24 +2,29 @@ package grpc
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // publishingConnector answers a publish and a broadcast with every flag set.
 type publishingConnector struct{ *mockConnector }
 
 func (publishingConnector) PublishChannel(context.Context, connector.ChannelPublishRequest) (connector.ChannelPublishResult, error) {
-	return connector.ChannelPublishResult{MsgID: "m1", Channel: "inbox", Held: true, AwaitingHooks: true, DroppedOldest: 3}, nil
+	return connector.ChannelPublishResult{MsgID: "m1", Channel: "inbox", Held: true, AwaitingHooks: true, DroppedOldest: 3, SubjectKnown: new(bool)}, nil
 }
 
 func (publishingConnector) BroadcastChannels(context.Context, connector.ChannelBroadcastRequest) (connector.ChannelBroadcastResult, error) {
-	return connector.ChannelBroadcastResult{Published: 1, Results: []connector.ChannelBroadcastEntry{
+	return connector.ChannelBroadcastResult{Published: 1, SubjectKnown: new(bool), Results: []connector.ChannelBroadcastEntry{
 		{Channel: "inbox", MsgID: "m1", Held: true, AwaitingHooks: true}}}, nil
 }
 
@@ -31,15 +36,23 @@ func TestPublishChannel_CarriesWhatThePublishDid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !resp.GetHeld() || !resp.GetAwaitingHooks() || resp.GetDroppedOldest() != 3 {
+	if !resp.GetHeld() || !resp.GetAwaitingHooks() || resp.GetDroppedOldest() != 3 || resp.SubjectKnown == nil || resp.GetSubjectKnown() {
 		t.Fatalf("resp = %+v", resp)
 	}
 	bresp, err := srv.BroadcastChannels(context.Background(), &loomcyclepb.BroadcastChannelsRequest{Channels: []string{"inbox"}, Scope: "global", Payload: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := bresp.GetResults(); len(r) != 1 || !r[0].GetHeld() || !r[0].GetAwaitingHooks() {
+	if r := bresp.GetResults(); len(r) != 1 || !r[0].GetHeld() || !r[0].GetAwaitingHooks() || bresp.SubjectKnown == nil || bresp.GetSubjectKnown() {
 		t.Fatalf("broadcast = %+v", bresp)
+	}
+}
+
+// A malformed cursor is the caller's mistake, not the server's failure.
+func TestChannelErrCode_MalformedCursorIsInvalidArgument(t *testing.T) {
+	_, _, _, derr := store.DecodeChannelCursor("msg_18c0a1b2c3d4e5f600112233")
+	if got := status.Code(channelErrCode(fmt.Errorf("peek: %w", derr))); got != codes.InvalidArgument {
+		t.Fatalf("code = %s, want InvalidArgument", got)
 	}
 }
 

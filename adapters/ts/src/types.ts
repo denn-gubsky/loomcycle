@@ -8099,6 +8099,9 @@ export interface ChannelPublishResult {
   /** How many of the channel's oldest messages the write trimmed to stay
    *  within max_messages. */
   dropped_oldest?: number;
+  /** `false` when the message was addressed to a user the tenant has no user
+   *  record for; it is stored all the same. Absent otherwise. */
+  subject_known?: boolean;
 }
 
 /** Options for {@link LoomcycleClient.subscribeChannel}. The call is a
@@ -8342,6 +8345,9 @@ export interface ChannelBroadcastResult {
   published: number;
   failed: number;
   results: ChannelBroadcastEntry[];
+  /** `false` when the message was addressed to a user the tenant has no user
+   *  record for; it is stored all the same. Absent otherwise. */
+  subject_known?: boolean;
 }
 
 // ---- v0.11.5 Channel admin CRUD types ----

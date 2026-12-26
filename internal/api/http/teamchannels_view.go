@@ -292,6 +292,8 @@ func writeTeamChannelError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusNotFound, "team_channel_not_declared", err.Error())
 	case errors.Is(err, connector.ErrTeamChannelUserRequired):
 		writeJSONError(w, http.StatusBadRequest, "user_id_required", err.Error())
+	case errors.Is(err, connector.ErrChannelCursorInvalid):
+		writeJSONError(w, http.StatusBadRequest, "channel_cursor_invalid", err.Error())
 	case errors.Is(err, connector.ErrTeamChannelBadCount):
 		writeJSONError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:
