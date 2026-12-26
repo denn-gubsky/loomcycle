@@ -617,19 +617,20 @@ const authGateLinkRetention = 7 * 24 * time.Hour
 // The steps run in this order, each starting its own goroutine (if its
 // settings enable it) before the next step runs:
 //
-//	expired_token > ui_session > auth_gate > auth_lifecycle > memory >
-//	memory_pending > memory_changes > change_subscriptions > deadlink >
+//	expired_token > ui_session > auth_gate > auth_watch >
+//	auth_lifecycle > memory > memory_pending > memory_changes > change_subscriptions > deadlink >
 //	document_boot_pass > projection > channels > interrupts > fluid_feeds
 //
 // The steps share no in-memory state, and each periodic sweeper takes its
-// own advisory lock key, so one replica per cluster runs a tick. Their
+// own advisory lock key, so one replica per cluster runs a tick (auth_watch
+// takes none: every replica writes what it saw itself). Their
 // first tick fires one interval after the start (runAdvisoryGatedSweeper),
 // so the order sets the boot log's order, not which tick runs first. One
 // position is still kept on purpose: document_boot_pass is the one step that
 // works at once (the sqlite document-plane split, then the ontology identity
 // pass); it starts after the dead-link GC goroutine, whose first tick waits
 // a full interval (config.DeadLinkGCInterval). The whole function runs after
-// buildServer: auth_lifecycle checks b.srv when it starts.
+// buildServer: auth_watch and auth_lifecycle check b.srv when they start.
 func (b *boot) startStoreSweepers() {
 	b.runStoreSweeperSteps(nil)
 }

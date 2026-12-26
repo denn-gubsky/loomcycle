@@ -11,8 +11,8 @@ import (
 // storeSweeperStepOrder is the order startStoreSweepers starts its sweepers
 // in (see the comment above startStoreSweepers).
 var storeSweeperStepOrder = []string{
-	"expired_token", "ui_session", "auth_gate", "auth_lifecycle", "memory",
-	"memory_pending", "memory_changes", "change_subscriptions", "document_sync_push", "deadlink",
+	"expired_token", "ui_session", "auth_gate", "auth_watch", "auth_lifecycle",
+	"memory", "memory_pending", "memory_changes", "change_subscriptions", "document_sync_push", "deadlink",
 	"document_boot_pass", "projection", "channels", "interrupts", "fluid_feeds",
 }
 
