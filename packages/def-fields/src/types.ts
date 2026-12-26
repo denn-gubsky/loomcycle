@@ -54,7 +54,10 @@ export interface FieldSpec {
    *  folded list, so it is written once here and never duplicated per surface. */
   hint: string;
   placeholder?: string;
-  /** enum: the allowed values. hook-events: the events that may be added. */
+  /** enum: the allowed values. hook-events: the events that may be added.
+   *  string-list: names offered as suggestions (a host that can list them
+   *  sets this on its copy of the registry); any other value may still be
+   *  typed, and the server decides. */
   options?: readonly string[];
   /** int / float only: inclusive bounds, surfaced to the control and to validation. */
   min?: number;

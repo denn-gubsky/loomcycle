@@ -901,6 +901,9 @@ func (s *Server) RegisterAgent(ctx context.Context, req connector.RegisterAgentR
 	if err := config.ValidateAgentWorkspace(req.Workspace); err != nil {
 		return connector.AgentDescriptor{}, err
 	}
+	if err := config.ValidateAgentWebhooks(req.Webhooks); err != nil {
+		return connector.AgentDescriptor{}, err
+	}
 	if err := config.ValidateStatementMethods(req.Provider, req.StatementMethods); err != nil {
 		return connector.AgentDescriptor{}, err
 	}
@@ -958,6 +961,7 @@ func (s *Server) RegisterAgent(ctx context.Context, req connector.RegisterAgentR
 		DocumentSync:     req.DocumentSync,
 		Workspace:        req.Workspace.Clone(),
 		StatementMethods: req.StatementMethods,
+		Webhooks:         req.Webhooks,
 	}
 	defJSON, err := json.Marshal(def)
 	if err != nil {

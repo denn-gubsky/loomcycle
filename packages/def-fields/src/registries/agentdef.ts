@@ -343,6 +343,9 @@ export const agentDefRegistry: DefRegistry = {
     { key: "release_scopes", label: "Document releases", group: "capabilities", type: "string-list",
       hint: "Which scopes (agent, user, tenant) the agent may take and delete document releases in (Document take_release and delete_release). Writing to a scope is not enough. A sub-agent holds only what its parent also holds.",
       placeholder: "tenant", unsetMeans: "none — the agent takes and deletes no release" },
+    // Exact names, like volumes. A host that can list the tenant's outbound
+    // webhooks offers them by giving this field `options` in its copy of the
+    // registry; the server refuses a name that is not a webhook name.
     { key: "webhooks", label: "Outbound webhooks", group: "capabilities", type: "string-list",
       hint: "The outbound webhook definitions, by exact name, the agent's Webhook tool may call. A sub-agent holds only the names its parent also holds.",
       placeholder: "notify-team", unsetMeans: "none — the Webhook tool calls nothing" },

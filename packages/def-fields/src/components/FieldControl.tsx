@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useDefT } from "../i18n/text";
 import type { FieldSpec } from "../types";
 import { HookEventsControl, ToolHooksControl } from "./HookControls";
@@ -100,7 +100,15 @@ export function FieldControl({ spec, value, onChange, disabled, renderChild }: F
       );
 
     case "string-list":
-      return <StringListControl value={asStringList(value)} disabled={disabled} placeholder={spec.placeholder} onChange={onChange} />;
+      return (
+        <StringListControl
+          value={asStringList(value)}
+          disabled={disabled}
+          placeholder={spec.placeholder}
+          suggestions={spec.options}
+          onChange={onChange}
+        />
+      );
 
     case "kv":
       return <KeyValueControl value={asRecord(value)} disabled={disabled} onChange={onChange} />;
@@ -151,10 +159,19 @@ export function FieldControl({ spec, value, onChange, disabled, renderChild }: F
 // beat a comma-joined text input because several of these lists hold values
 // that may themselves contain commas (tool patterns, stop sequences).
 function StringListControl({
-  value, onChange, disabled, placeholder,
-}: { value: string[]; onChange: (v: unknown) => void; disabled?: boolean; placeholder?: string }) {
+  value, onChange, disabled, placeholder, suggestions,
+}: {
+  value: string[];
+  onChange: (v: unknown) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  /** Offered in the add box; a name not listed may still be typed. */
+  suggestions?: readonly string[];
+}) {
   const t = useDefT();
   const [draft, setDraft] = useState("");
+  const listId = useId();
+  const offered = (suggestions ?? []).filter((s) => !value.includes(s));
   const commit = () => {
     const v = draft.trim();
     if (v === "") return;
@@ -184,12 +201,18 @@ function StringListControl({
         value={draft}
         placeholder={placeholder ?? t("control.add")}
         disabled={disabled}
+        list={offered.length > 0 ? listId : undefined}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") { e.preventDefault(); commit(); }
         }}
       />
+      {offered.length > 0 && (
+        <datalist id={listId}>
+          {offered.map((o) => <option key={o} value={o} />)}
+        </datalist>
+      )}
     </div>
   );
 }

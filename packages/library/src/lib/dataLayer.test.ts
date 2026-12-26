@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import type { LoomcycleClient } from "@loomcycle/client";
-import { dataLayerFromClient } from "./dataLayer";
+import { dataLayerFromClient, dataLayerFromConnection } from "./dataLayer";
 
 // A recording stub for the three op-discriminated substrate methods + the three
 // library-list methods. Each returns a marker so we can assert routing.
@@ -93,5 +93,28 @@ describe("dataLayerFromClient — @loomcycle/client → wire mapping", () => {
     expect(() =>
       dataLayerFromClient(s.client).createDef("webhookdef" as never, "x", {}, true),
     ).toThrow(/not supported/);
+  });
+});
+
+describe("dataLayerFromConnection — outbound webhook names", () => {
+  it("lists the tenant level's names with the connection's token, sorted and distinct", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ names: [{ name: "open-ticket" }, { name: "notify-crm" }, { name: "notify-crm" }, {}] }), { status: 200 }),
+    );
+    const dl = dataLayerFromConnection(
+      { baseUrl: "http://rt", token: "tok", fetch: fetchMock as unknown as typeof fetch },
+      stubClient().client,
+    );
+    expect(await dl.listOutboundWebhookNames!()).toEqual(["notify-crm", "open-ticket"]);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://rt/v1/_outboundwebhookdef");
+    expect(JSON.parse(String(init.body))).toEqual({ op: "list" });
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok");
+  });
+
+  it("throws on a refusal, so the editor offers nothing", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 403 }));
+    const dl = dataLayerFromConnection({ baseUrl: "", fetch: fetchMock as unknown as typeof fetch }, stubClient().client);
+    await expect(dl.listOutboundWebhookNames!()).rejects.toThrow("HTTP 403");
   });
 });

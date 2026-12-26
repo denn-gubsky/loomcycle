@@ -12,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -74,6 +75,32 @@ func TestGrpcListChannels_HappyPath(t *testing.T) {
 	}
 	if resp.GetChannels()[0].GetName() != "alpha" || resp.GetChannels()[0].GetMessageCount() != 3 {
 		t.Errorf("channel[0] = %+v", resp.GetChannels()[0])
+	}
+}
+
+// A channel's webhook binding crosses the wire as the JSON the HTTP listing
+// carries, params and all; a channel with none carries nothing.
+func TestGrpcListChannels_CarriesTheWebhookBinding(t *testing.T) {
+	mc := &n8nMock{
+		listChannelsResp: connector.ListChannelsResponse{
+			Channels: []connector.ChannelDescriptor{
+				{Name: "orders", Scope: "tenant", Webhooks: []config.ChannelWebhook{{Name: "crm", Params: map[string]any{"topic": "orders"}}}},
+				{Name: "plain"},
+			},
+		},
+	}
+	client, cleanup := startTestServerWithConnector(t, mc)
+	defer cleanup()
+
+	resp, err := client.ListChannels(context.Background(), &loomcyclepb.ListChannelsRequest{})
+	if err != nil {
+		t.Fatalf("ListChannels: %v", err)
+	}
+	if got := string(resp.GetChannels()[0].GetWebhooksJson()); got != `[{"name":"crm","params":{"topic":"orders"}}]` {
+		t.Errorf("orders webhooks_json = %s", got)
+	}
+	if got := resp.GetChannels()[1].GetWebhooksJson(); len(got) != 0 {
+		t.Errorf("plain webhooks_json = %s, want empty", got)
 	}
 }
 

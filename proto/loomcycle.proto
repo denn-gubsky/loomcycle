@@ -4726,6 +4726,9 @@ message ChannelDescriptor {
   bytes hooks_json = 14;       // the channel's hooks, JSON ({"channel_publish": [...]}); empty when none
   int64 held_count = 15;       // messages held for a release (in message_count)
   int64 awaiting_hooks_count = 16; // messages waiting for the channel's hooks (in message_count)
+  // The outbound webhooks each message is delivered to (RFC HX §5A), JSON
+  // ([{"name": ..., "params": {...}}]); empty when none.
+  bytes webhooks_json = 17;
 }
 
 message StreamUserRunStatesRequest {

@@ -103,6 +103,28 @@ describe("updateChannel", () => {
   });
 });
 
+describe("channel webhooks (RFC HX)", () => {
+  it("createChannel sends the binding and the descriptor reads it back", async () => {
+    const webhooks = [{ name: "crm", params: { topic: "orders", urgent: true } }];
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ name: "orders", scope: "tenant", message_count: 0, source: "runtime", webhooks }, 201),
+    ]);
+
+    const desc = await client.createChannel({ name: "orders", scope: "tenant", webhooks });
+
+    expect(desc.webhooks).toEqual(webhooks);
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string);
+    expect(body).toEqual({ name: "orders", scope: "tenant", webhooks });
+  });
+
+  it("updateChannel sends [] to remove the binding", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse({ name: "orders", message_count: 0 })]);
+    await client.updateChannel("orders", { webhooks: [] });
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string);
+    expect(body).toEqual({ webhooks: [] });
+  });
+});
+
 describe("deleteChannel", () => {
   it("DELETEs the name path", async () => {
     const { client, fetchMock } = makeClient([noContentResponse()]);

@@ -253,7 +253,7 @@ function DocumentSourceDefinition({ row }: { row: DefRow }) {
 
 // ---- small render helpers (local; mirror LibraryView's DefMetaRow) ----
 
-function Field({ label, value }: { label: string; value: string }) {
+export function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="def-field">
       <span className="def-field-label">{label}</span>
@@ -263,7 +263,7 @@ function Field({ label, value }: { label: string; value: string }) {
 }
 
 // ident marks a label that is the definition's own field key, kept as written.
-function Pills({ label, items, ident }: { label: string; items: string[]; ident?: boolean }) {
+export function Pills({ label, items, ident }: { label: string; items: string[]; ident?: boolean }) {
   return (
     <div className="def-field">
       <span className="def-field-label" data-i18n-ignore={ident || undefined}>
@@ -281,7 +281,7 @@ function Pills({ label, items, ident }: { label: string; items: string[]; ident?
 }
 
 // A KVField's label is always a field key of the definition.
-function KVField({ label, map }: { label: string; map: Record<string, string> }) {
+export function KVField({ label, map }: { label: string; map: Record<string, string> }) {
   const entries = Object.entries(map);
   if (entries.length === 0) return null;
   return (
@@ -296,7 +296,7 @@ function KVField({ label, map }: { label: string; map: Record<string, string> })
   );
 }
 
-function MetaRow({ items }: { items: [string, string | undefined][] }) {
+export function MetaRow({ items }: { items: [string, string | undefined][] }) {
   const present = items.filter(([, v]) => v !== undefined && v !== "");
   if (present.length === 0) return null;
   return (
@@ -313,21 +313,21 @@ function MetaRow({ items }: { items: [string, string | undefined][] }) {
   );
 }
 
-function obj(v: unknown): Record<string, unknown> {
+export function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : {};
 }
 
-function str(v: unknown): string {
+export function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
-function numStr(v: unknown): string {
+export function numStr(v: unknown): string {
   return typeof v === "number" && Number.isFinite(v) && v !== 0 ? String(v) : "";
 }
 
-function strMap(v: unknown): Record<string, string> {
+export function strMap(v: unknown): Record<string, string> {
   const o = obj(v);
   const out: Record<string, string> = {};
   for (const [k, val] of Object.entries(o)) {

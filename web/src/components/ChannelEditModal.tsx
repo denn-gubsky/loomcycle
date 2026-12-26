@@ -6,9 +6,13 @@ import {
   type ChannelUpdateRequest,
   createChannel,
   listHookDefNames,
+  listOutboundWebhookNames,
   updateChannel,
 } from "../api";
 import { useChannelsT, type ChannelsT } from "../i18n/channels";
+import { ApiError } from "../lib/apiError";
+import { bindingsChanged, bindingsFromRows, rowsFromBindings, type BindingRow } from "../lib/channelWebhooks";
+import ChannelWebhooksControl from "./ChannelWebhooksControl";
 
 // ChannelEditModal — v0.11.5 runtime-substrate channel CRUD.
 //
@@ -59,6 +63,21 @@ export default function ChannelEditModal({
     );
     return () => { cancelled = true; };
   }, []);
+  // Outbound webhook bindings (RFC HX). The tenant's webhook names are
+  // offered, best effort: a caller who may not list them types the name.
+  const [webhooks, setWebhooks] = useState<BindingRow[]>(() => rowsFromBindings(existing?.webhooks));
+  const [webhookNames, setWebhookNames] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    listOutboundWebhookNames({ level: "tenant" }).then(
+      (r) => { if (!cancelled) setWebhookNames(r.map((n) => n.name)); },
+      () => {},
+    );
+    return () => { cancelled = true; };
+  }, []);
+  // An agent-scope channel has a stream per agent, which nothing delivers;
+  // the server refuses a binding there, so the control says so instead.
+  const webhooksBlocked = scope === "agent";
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -80,6 +99,8 @@ export default function ChannelEditModal({
           hold,
         };
         if (hooks) req.hooks = hooks;
+        const ws = bindingsFromRows(webhooks);
+        if (ws.length > 0) req.webhooks = ws;
         saved = await createChannel(req);
       } else {
         if (!existing) throw new Error(t("channels.modal.noExisting"));
@@ -92,11 +113,16 @@ export default function ChannelEditModal({
           // Always sent on edit: {} is how the last hook is removed.
           hooks: hooks ?? {},
         };
+        // Sent only when changed: the server checks every binding it is sent,
+        // so an unrelated edit must not trip over a webhook changed since.
+        if (bindingsChanged(existing.webhooks, webhooks)) patch.webhooks = bindingsFromRows(webhooks);
         saved = await updateChannel(existing.name, patch);
       }
       onSaved(saved);
     } catch (e) {
-      setErr(explainChannelRefusal(e instanceof Error ? e.message : String(e), t));
+      // A binding's refusal names the webhook and the field: shown as written.
+      if (e instanceof ApiError && e.code === "invalid_request" && e.detail) setErr(e.detail);
+      else setErr(explainChannelRefusal(e instanceof Error ? e.message : String(e), t));
     } finally {
       setSubmitting(false);
     }
@@ -200,6 +226,17 @@ export default function ChannelEditModal({
               hookNames={hookNames}
               disabled={submitting}
               onChange={(v) => setHooks(v as EventHooks | undefined)}
+            />
+          </div>
+
+          <div className="library-modal-field">
+            <span>{t("channels.modal.webhooks")}</span>
+            <small>{webhooksBlocked ? t("channels.modal.webhooks.agentScope") : t("channels.modal.webhooks.hint")}</small>
+            <ChannelWebhooksControl
+              rows={webhooks}
+              onChange={setWebhooks}
+              names={webhookNames}
+              disabled={submitting || webhooksBlocked}
             />
           </div>
         </div>

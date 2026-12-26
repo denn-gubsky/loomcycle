@@ -2684,6 +2684,17 @@ button.primary:disabled {
   white-space: pre-wrap;
   word-break: break-all;
 }
+/* A channel's outbound webhook bindings in its edit form (RFC HX): a row per
+   webhook, its parameters indented under it. */
+.channel-webhooks,
+.channel-webhook-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lc-space-1);
+}
+.channel-webhook-param {
+  margin-left: var(--lc-space-3);
+}
 .channel-description {
   margin: 0;
   line-height: 1.5;
@@ -9932,6 +9943,36 @@ button.danger:disabled {
   margin-left: auto;
   color: var(--fg-soft);
   font-size: var(--lc-text-xs);
+}
+/* Outbound webhooks (RFC HX): whose webhooks are shown, a test request, the
+   deliveries. The fieldsets keep their legend for screen readers and lose the
+   browser's frame. */
+.integ-outbound-level,
+.integ-outbound-user {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lc-space-2);
+  margin: var(--lc-space-2) 0;
+}
+.integ-outbound-level fieldset,
+.integ-outbound-test fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lc-space-2);
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+.integ-outbound-test,
+.integ-outbound-deliveries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lc-space-2);
+  margin-top: var(--lc-space-3);
+}
+.integ-outbound-test summary {
+  cursor: pointer;
 }
 .integ-overview {
   list-style: none;

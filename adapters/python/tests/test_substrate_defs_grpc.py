@@ -57,6 +57,8 @@ _CASES = [
     ("design_system_def", "DesignSystemDef"),
     # RFC HM Amendment 5 — a tenant's own WOFF2 fonts.
     ("font_def", "FontDef"),
+    # RFC HX — the outbound webhooks a tenant's agents and channels send to.
+    ("outbound_webhook_def", "OutboundWebhookDef"),
     ("team_def", "TeamDef"),
     ("hook_def", "HookDef"),
     # RFC BE History — not a versioned def, but shares the op-discriminated

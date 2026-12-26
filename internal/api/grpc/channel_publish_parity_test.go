@@ -109,7 +109,7 @@ func TestChannelDescriptor_ThreeWayDrift(t *testing.T) {
 		name, _, _ := strings.Cut(rt.Field(i).Tag.Get("json"), ",")
 		fields = append(fields, name)
 	}
-	rename := map[string]string{"hooks": "hooks_json"}
+	rename := map[string]string{"hooks": "hooks_json", "webhooks": "webhooks_json"}
 	grpcDropped := map[string]bool{"workspace": true}
 	for _, surface := range []struct {
 		what, path, start, end string

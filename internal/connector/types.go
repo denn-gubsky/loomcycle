@@ -597,6 +597,9 @@ type RegisterAgentRequest struct {
 	// [rule], [extractor] or both. Refused on any other provider. Absent or
 	// [] = none.
 	StatementMethods []string `json:"statement_methods,omitempty"`
+	// Webhooks names the outbound webhooks the agent's Webhook tool may call
+	// (config.AgentDef.Webhooks, RFC HX): exact names. Absent or [] = none.
+	Webhooks []string `json:"webhooks,omitempty"`
 
 	// TTLSeconds is how long this dynamic agent should live. When
 	// 0, the agent lives 24h. A value of -1 means "no expiry" (operator
@@ -815,8 +818,13 @@ type ChannelDescriptor struct {
 	MaxMessages int    `json:"max_messages,omitempty"`
 	Hold        bool   `json:"hold,omitempty"` // stores without delivering until released
 	// Hooks decide each message before any reader sees it.
-	Hooks        hooks.EventHooks `json:"hooks,omitempty"`
-	MessageCount int64            `json:"message_count"`
+	Hooks hooks.EventHooks `json:"hooks,omitempty"`
+	// Webhooks are the outbound webhooks each message is delivered to (RFC
+	// HX §5A), as the channel's definition binds them. Shown wherever the
+	// channel is shown; an operator yaml channel's params are left out for a
+	// caller confined to one tenant, as its hooks' endpoints are.
+	Webhooks     []config.ChannelWebhook `json:"webhooks,omitempty"`
+	MessageCount int64                   `json:"message_count"`
 	// HeldCount counts the messages held for a release, AwaitingHooksCount
 	// those waiting for the channel's hooks; both are in MessageCount.
 	HeldCount          int64  `json:"held_count,omitempty"`

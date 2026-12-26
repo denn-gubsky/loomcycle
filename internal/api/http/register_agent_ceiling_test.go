@@ -37,6 +37,7 @@ func TestRegisterAgent_AMemberIsHeldToTheCapabilityCeiling(t *testing.T) {
 		{"git_remote", connector.RegisterAgentRequest{GitRemote: []string{"fetch", "push"}}},
 		{"document_sync", connector.RegisterAgentRequest{DocumentSync: []string{"pull", "push"}}},
 		{"workspace", connector.RegisterAgentRequest{Workspace: &config.AgentWorkspace{Ops: []string{"exec"}}}},
+		{"webhooks", connector.RegisterAgentRequest{Webhooks: []string{"deploy"}}},
 	} {
 		for who, ctx := range map[string]context.Context{"member": member, "operator": operator} {
 			req := c.req

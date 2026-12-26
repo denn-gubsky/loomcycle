@@ -13,6 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -51,6 +52,7 @@ func (s *Server) ListChannels(ctx context.Context, _ *loomcyclepb.ListChannelsRe
 			Hold:               c.Hold,
 			Source:             c.Source,
 			HooksJson:          hooksJSON(c.Hooks),
+			WebhooksJson:       channelWebhooksJSON(c.Webhooks),
 			HeldCount:          c.HeldCount,
 			AwaitingHooksCount: c.AwaitingHooksCount,
 		})
@@ -208,6 +210,21 @@ func hooksJSON(h hooks.EventHooks) []byte {
 		return nil
 	}
 	b, err := json.Marshal(h)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// channelWebhooksJSON is a channel's webhooks on the wire, as JSON
+// ([{"name": ..., "params": {...}}]) like its hooks: a param may be a
+// string, a number or a boolean, which a typed proto message would have to
+// spell as a oneof for no reader's benefit. Empty when there are none.
+func channelWebhooksJSON(ws []config.ChannelWebhook) []byte {
+	if len(ws) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(ws)
 	if err != nil {
 		return nil
 	}
