@@ -3953,6 +3953,17 @@ type ChannelStore interface {
 	// cursor, so it is still delivered.
 	ChannelTailCursor(ctx context.Context, tenantID, channel string, scope MemoryScope, scopeID string) (string, error)
 
+	// ChannelActiveScopeIDs returns, in scope_id order, up to limit
+	// distinct non-empty scope ids of (tenantID, channel, scope) above
+	// afterScopeID that hold a message visible now with visible_at after
+	// `after`, unexpired: the streams with something new since a watermark.
+	// Held messages and messages awaiting hooks (a reserved future
+	// visible_at) are not visible, so they do not name a stream until
+	// released. One tenant's keyspace only, whatever the scope. Backed by an
+	// index on (tenant_id, channel, scope, visible_at, scope_id), so it reads
+	// only the messages after the watermark (RFC HX P4b).
+	ChannelActiveScopeIDs(ctx context.Context, tenantID, channel string, scope MemoryScope, after time.Time, afterScopeID string, limit int) ([]string, error)
+
 	// ChannelDeleteSubscriber removes every cursor a named subscriber
 	// holds, on every channel and in every tenant, and returns how many.
 	// The shared subscriber is refused: it is every reader's.

@@ -7140,6 +7140,36 @@ func (s *Store) ChannelTailCursor(ctx context.Context, tenantID, channel string,
 	return store.EncodeChannelCursor(visibleAt, id), nil
 }
 
+// ChannelActiveScopeIDs lists the streams with a message newer than after;
+// see store.ChannelStore.
+func (s *Store) ChannelActiveScopeIDs(ctx context.Context, tenantID, channel string, scope store.MemoryScope, after time.Time, afterScopeID string, limit int) ([]string, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT DISTINCT scope_id FROM channel_messages
+		  WHERE tenant_id = $1 AND channel = $2 AND scope = $3
+		    AND visible_at > $4 AND visible_at <= NOW()
+		    AND (expires_at IS NULL OR expires_at > NOW())
+		    AND scope_id > $5
+		  ORDER BY scope_id
+		  LIMIT $6`,
+		tenantID, channel, string(scope), after.UTC(), afterScopeID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("channel active scope ids: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // ChannelDeleteSubscriber removes a named subscriber's cursors.
 func (s *Store) ChannelDeleteSubscriber(ctx context.Context, subscriber string) (int, error) {
 	if subscriber == store.ChannelSharedSubscriber {

@@ -1129,7 +1129,8 @@ type ChannelCreateRequest struct {
 	Hooks hooks.EventHooks `json:"hooks,omitempty"`
 	// Webhooks are the outbound webhooks each message published to the
 	// channel is delivered to (RFC HX §5A). Written outside a run only; a
-	// tenant- or global-scope channel only.
+	// tenant-, user- or global-scope channel only (on a user-scope channel
+	// each user's messages go to that user's webhook, else the tenant's).
 	Webhooks []config.ChannelWebhook `json:"webhooks,omitempty"`
 }
 
