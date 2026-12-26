@@ -59,7 +59,7 @@ func TestAuthGuardEmail_DefaultsAndLimits(t *testing.T) {
 		t.Fatalf("a server on this machine: %v", err)
 	}
 	cfg, err = loadYAMLString(t, guardEmailYAML(append(good, "username: loom", "password_env: LOOMCYCLE_TEST_SMTP_UNSET")...))
-	if err != nil || !slices.ContainsFunc(cfg.Warnings, func(w string) bool { return strings.Contains(w, "LOOMCYCLE_TEST_SMTP_UNSET") }) {
+	if err != nil || !slices.ContainsFunc(cfg.Warnings, func(w string) bool { return strings.Contains(w, "auth.guard.alarm.email.password_env") }) {
 		t.Fatalf("an unset password: %v, %v", err, cfg)
 	}
 	for _, c := range []struct {

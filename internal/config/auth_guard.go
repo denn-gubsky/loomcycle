@@ -113,7 +113,7 @@ func resolveGuardEmail(c *Config) (*AuthGuardEmail, error) {
 	principalBearerEnvs.add(out.PasswordEnv)
 	if out.Password = os.Getenv(out.PasswordEnv); out.Password == "" {
 		// Not fatal: a missing mail password must not keep sign-in down.
-		w := fmt.Sprintf("%s.password_env: %s is empty or unset, so no alarm can be emailed", where, out.PasswordEnv)
+		w := where + ".password_env: the variable it names is empty or unset, so no alarm can be emailed"
 		if !slices.Contains(c.Warnings, w) {
 			c.Warnings = append(c.Warnings, w)
 		}
