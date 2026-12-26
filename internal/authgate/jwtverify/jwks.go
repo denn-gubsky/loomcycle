@@ -2,11 +2,16 @@ package jwtverify
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/mldsa"
+	"crypto/rsa"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -170,6 +175,10 @@ func pickKey(keys []jose.JSONWebKey, kid string, alg jose.SignatureAlgorithm) (j
 		if k.Algorithm != "" && k.Algorithm != string(alg) {
 			continue
 		}
+		// One kid may name keys of several types (RFC 7517 §4.5).
+		if !keyFitsAlg(k.Key, string(alg)) {
+			continue
+		}
 		if kid != "" {
 			if k.KeyID == kid {
 				return k, true
@@ -182,6 +191,22 @@ func pickKey(keys []jose.JSONWebKey, kid string, alg jose.SignatureAlgorithm) (j
 		return match[0], true
 	}
 	return jose.JSONWebKey{}, false
+}
+
+// keyFitsAlg reports whether a key of this type could verify alg. It only
+// narrows the choice of key; the signature check decides.
+func keyFitsAlg(key any, alg string) bool {
+	switch key.(type) {
+	case *rsa.PublicKey:
+		return strings.HasPrefix(alg, "RS") || strings.HasPrefix(alg, "PS")
+	case *ecdsa.PublicKey:
+		return strings.HasPrefix(alg, "ES")
+	case ed25519.PublicKey:
+		return alg == string(jose.EdDSA)
+	case *mldsa.PublicKey:
+		return strings.HasPrefix(alg, "ML-DSA-")
+	}
+	return true
 }
 
 // StaticKeys is a fixed key set (an external gate's registered key).

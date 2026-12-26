@@ -88,21 +88,23 @@ What the server profile leaves for you to decide:
 
 Someone who records encrypted traffic today could open it once a large quantum computer exists. TLS 1.3 with a hybrid key exchange (`X25519MLKEM768`) closes that. loomcycle's own calls to providers and MCP servers offer it already, and the worker link uses it. Two connections depend on your deployment.
 
-**The proxy in front.** It ends the browser's TLS, so it decides:
+**The proxy in front.** It ends the browser's TLS, so it decides. If it reaches loomcycle over a network, as Cloudflare does, that second connection needs the hybrid too, so check both addresses.
 
 | Proxy | Hybrid key exchange |
 |---|---|
 | Caddy | On by default from 2.10 |
 | Traefik | On by default in current versions. A `curvePreferences` list of your own replaces the default, so it must name `X25519MLKEM768` |
-| nginx | On by default with OpenSSL 3.5 or later. An `ssl_ecdh_curve` list without `X25519MLKEM768` turns it off, with no warning |
+| nginx | On by default with OpenSSL 3.5 or later and TLS 1.3. An `ssl_ecdh_curve` list without `X25519MLKEM768` turns it off, with no warning |
 | AWS Application or Network Load Balancer | Only with a security policy that has `PQ` in its name, such as `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` |
-| Cloudflare | On for visitors that offer it |
+| Cloudflare | On for visitors that offer it. Its connection to your server uses it only if your server supports it |
 
 A distribution's own package may be built without it, so check the running server (OpenSSL 3.5 or later):
 
 ```sh
-openssl s_client -connect loomcycle.example.com:443 -servername loomcycle.example.com </dev/null 2>/dev/null | grep 'group'
-# Negotiated TLS1.3 group: X25519MLKEM768
+openssl s_client -connect loomcycle.example.com:443 -servername loomcycle.example.com </dev/null 2>/dev/null | grep -E 'group|Temp Key'
+# Negotiated TLS1.3 group: X25519MLKEM768   the hybrid is on
+# Peer Temp Key: X25519, 253 bits           it is off
+# (nothing)                                 the connection failed
 ```
 
 **Postgres on another host.** Set `sslmode=verify-full` in both connection strings, with `sslrootcert` when the server's certificate is not from a public authority. `sslmode=require` encrypts but does not check who answers, so anyone between the two hosts can pose as the database. Postgres does not use the hybrid key exchange by default. From Postgres 18, on OpenSSL 3.5 or later, turn it on in `postgresql.conf` and reload:
@@ -111,4 +113,4 @@ openssl s_client -connect loomcycle.example.com:443 -servername loomcycle.exampl
 ssl_groups = 'X25519MLKEM768:X25519:prime256v1'
 ```
 
-Check it with the command above, adding `-starttls postgres` and the database's address and port.
+Check it with the command above, adding `-starttls postgres` and the database's address and port. Read the server's log after the reload: with an older OpenSSL the setting is refused there, and Postgres would not start again with it.
