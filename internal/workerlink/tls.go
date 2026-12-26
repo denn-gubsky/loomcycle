@@ -16,8 +16,11 @@ import (
 // certFile and keyFile, set together, are the worker's own certificate for an
 // endpoint that requires one. serverName overrides the name the certificate
 // is checked against (default: the host the worker dials).
+//
+// Both ends are loomcycle, so TLS 1.3 is the floor: only it has the
+// post-quantum key exchange (X25519MLKEM768), which Go offers by default.
 func ClientTLS(caFile, certFile, keyFile, serverName string) (*tls.Config, error) {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, ServerName: serverName}
 	if caFile != "" {
 		// The operator's LOOMCYCLE_WORKER_TLS_CA, never a path from a job.
 		pem, err := os.ReadFile(filepath.Clean(caFile))
@@ -75,7 +78,7 @@ func ServerTLS(certFile, keyFile, clientCAFile string) (*tls.Config, error) {
 	}
 	cfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
+		MinVersion:   tls.VersionTLS13,
 		// gRPC is HTTP/2; a client checks the protocol was agreed.
 		NextProtos: []string{"h2"},
 	}
