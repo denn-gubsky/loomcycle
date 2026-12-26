@@ -9,7 +9,7 @@ Set `LOOMCYCLE_REPLICA_ID` on each replica (a UUID or short label like `replica-
 ```yaml
 storage:
   backend: postgres
-  pg_dsn: "postgres://loomcycle:secret@db.example.com:5432/loomcycle?sslmode=require"
+  pg_dsn: "postgres://loomcycle:secret@db.example.com:5432/loomcycle?sslmode=verify-full"
 ```
 
 ```bash

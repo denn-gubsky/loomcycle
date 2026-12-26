@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -89,6 +90,23 @@ func ecSigner(t *testing.T) signer {
 	return signer{alg: jose.ES256, key: priv, pub: k}
 }
 
+func mldsaSigner(t *testing.T, params mldsa.Parameters) signer {
+	t.Helper()
+	priv, err := mldsa.GenerateKey(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(jose.JSONWebKey{Key: priv.PublicKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := ParsePublicJWK(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer{alg: jose.SignatureAlgorithm(k.Algorithm()), key: priv, pub: k}
+}
+
 func hmacSigner(t *testing.T) signer {
 	t.Helper()
 	secret := []byte(strings.Repeat("s", 40))
@@ -128,7 +146,8 @@ func verifier(gate string, k Key, rc ReplayCache) *Verifier {
 }
 
 func TestVerify_AcceptsAnAssertionUnderEachKeyKind(t *testing.T) {
-	for name, s := range map[string]signer{"ed25519": edSigner(t), "es256": ecSigner(t), "hmac": hmacSigner(t)} {
+	for name, s := range map[string]signer{"ed25519": edSigner(t), "es256": ecSigner(t), "hmac": hmacSigner(t),
+		"ml-dsa-44": mldsaSigner(t, mldsa.MLDSA44()), "ml-dsa-65": mldsaSigner(t, mldsa.MLDSA65()), "ml-dsa-87": mldsaSigner(t, mldsa.MLDSA87())} {
 		t.Run(name, func(t *testing.T) {
 			v := verifier("tg", s.pub, &memReplay{})
 			tok := s.sign(t, claimsFor("tg", time.Now()), map[string]any{
@@ -277,6 +296,29 @@ func TestVerify_TheKeyDecidesTheAlgorithmNotTheHeader(t *testing.T) {
 	unsigned := "eyJhbGciOiJub25lIn0." + parts[1] + "."
 	if _, err := v.Verify(context.Background(), unsigned, UseAssert); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("alg none verified: %v", err)
+	}
+}
+
+// The same for an ML-DSA gate, whose algorithm comes from the pinned JWK: a
+// token of another kind of key, of another ML-DSA size, or of another key of
+// its size is refused.
+func TestVerify_AnMLDSAGateTakesOnlyItsOwnKey(t *testing.T) {
+	gate := mldsaSigner(t, mldsa.MLDSA65())
+	pub := gate.pub.VerificationKey().(*mldsa.PublicKey).Bytes()
+	v := verifier("tg", gate.pub, &memReplay{})
+	for name, s := range map[string]signer{
+		"ed25519": edSigner(t), "es256": ecSigner(t), "hmac of the public key": {alg: jose.HS256, key: pub},
+		"ml-dsa-44": mldsaSigner(t, mldsa.MLDSA44()), "ml-dsa-87": mldsaSigner(t, mldsa.MLDSA87()),
+		"another ml-dsa-65": mldsaSigner(t, mldsa.MLDSA65()),
+	} {
+		tok := s.sign(t, claimsFor("tg", time.Now()), map[string]any{"lc_use": "assert"})
+		if _, err := v.Verify(context.Background(), tok, UseAssert); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+		own := gate.sign(t, claimsFor("tg", time.Now()), map[string]any{"lc_use": "assert"})
+		if _, err := verifier("tg", s.pub, &memReplay{}).Verify(context.Background(), own, UseAssert); !errors.Is(err, ErrInvalid) {
+			t.Errorf("an ML-DSA-65 token under %s: %v", name, err)
+		}
 	}
 }
 

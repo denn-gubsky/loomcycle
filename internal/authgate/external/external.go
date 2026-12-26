@@ -8,8 +8,8 @@
 // on is checked here, once, for every route that takes one:
 //
 //   - the signature, under the gate's own key and only the algorithm that key
-//     is for (Ed25519 → EdDSA, P-256 → ES256, an HMAC secret → HS256), so one
-//     gate's key never verifies another gate's assertion and no `alg` header
+//     is for (Ed25519 → EdDSA, P-256 → ES256, ML-DSA → its own size, an HMAC
+//     secret → HS256), so one gate's key never verifies another gate's assertion and no `alg` header
 //     chooses the check;
 //   - `iss` names the gate, `aud` is this deployment's issuer URL and nothing
 //     else, `lc_use` is the purpose the route serves (a login assertion is not

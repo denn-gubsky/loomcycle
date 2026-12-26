@@ -186,6 +186,35 @@ func TestComplete_KeyRotationVerifiesAfterOneRefresh(t *testing.T) {
 	}
 }
 
+// RFC JD: an ID token signed with ML-DSA-65 is taken from a provider that lists
+// the algorithm and publishes the key, and from no other.
+func TestComplete_AcceptsMLDSAFromAProviderThatListsIt(t *testing.T) {
+	k := oidctest.NewMLDSAKey("pq1")
+	for name, tc := range map[string]struct {
+		algs []string
+		keys []oidctest.Key
+		ok   bool
+	}{
+		"listed":        {[]string{"ES256", "ML-DSA-65"}, []oidctest.Key{oidctest.NewECKey("e1"), k}, true},
+		"not listed":    {nil, []oidctest.Key{k}, false},
+		"another size":  {[]string{"ML-DSA-87"}, []oidctest.Key{k}, false},
+		"another's key": {[]string{"ML-DSA-65"}, []oidctest.Key{oidctest.NewMLDSAKey("pq1")}, false},
+		"no key for it": {[]string{"ML-DSA-65"}, []oidctest.Key{oidctest.NewECKey("pq1")}, false},
+	} {
+		p := newProvider(t)
+		p.Set(func(p *oidctest.Provider) { p.Algs, p.Keys, p.Signing = tc.algs, tc.keys, k })
+		g := New("idp", generic(p), p.Server.Client())
+		r, ls := login(t, g, false)
+		a, err := g.Complete(context.Background(), r, ls)
+		if (err == nil) != tc.ok || (tc.ok && a.Subject != "u-1") {
+			t.Errorf("%s: subject %q, err %v; want ok = %v", name, a.Subject, err, tc.ok)
+		}
+		if !tc.ok && !errors.Is(err, authgate.ErrInvalidCredential) {
+			t.Errorf("%s: err = %v, want an invalid credential", name, err)
+		}
+	}
+}
+
 func googleGate(p *oidctest.Provider) *Gate {
 	p.Set(func(p *oidctest.Provider) { p.Issuer = config.GoogleIssuer })
 	cfg := generic(p)

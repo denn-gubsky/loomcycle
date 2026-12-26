@@ -488,7 +488,7 @@ change.
 The account (`connected_as`) is display-only and comes from, in order: the
 server's userinfo endpoint (when it advertises one and the grant includes
 `openid`); else the OpenID Connect `id_token` in the token response, used
-only once verified — signed (RS/PS/ES/EdDSA, never `none` or HS*) by a key
+only once verified — signed (RS/PS/ES/EdDSA/ML-DSA, never `none` or HS*) by a key
 from the `jwks_uri` the server's metadata names on its own or the resource's
 https host, issued by that exact issuer to this client, and unexpired (60 s
 leeway) — taking `email` (unless `email_verified` is false), else

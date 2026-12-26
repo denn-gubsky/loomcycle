@@ -8,6 +8,7 @@ package oidctest
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -49,12 +50,23 @@ func NewECKey(id string) Key {
 	return Key{ID: id, Alg: jose.ES256, Priv: k}
 }
 
+// NewMLDSAKey makes an ML-DSA-65 key.
+func NewMLDSAKey(id string) Key {
+	k, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		panic(err)
+	}
+	return Key{ID: id, Alg: jose.MLDSA65, Priv: k}
+}
+
 func (k Key) public() jose.JSONWebKey {
 	switch p := k.Priv.(type) {
 	case *rsa.PrivateKey:
 		return jose.JSONWebKey{Key: &p.PublicKey, KeyID: k.ID, Algorithm: string(k.Alg), Use: "sig"}
 	case *ecdsa.PrivateKey:
 		return jose.JSONWebKey{Key: &p.PublicKey, KeyID: k.ID, Algorithm: string(k.Alg), Use: "sig"}
+	case *mldsa.PrivateKey:
+		return jose.JSONWebKey{Key: p.PublicKey(), KeyID: k.ID, Algorithm: string(k.Alg), Use: "sig"}
 	}
 	panic("key type")
 }
@@ -78,6 +90,9 @@ type Provider struct {
 	// Keys publishes in the JWKS; Signing signs ID tokens.
 	Keys    []Key
 	Signing Key
+	// Algs are the ID token algorithms the discovery document lists; nil is
+	// RS256 and ES256.
+	Algs []string
 	// Claims are the next authorization's identity claims (sub, email …).
 	Claims map[string]any
 	// Mutate edits an ID token's claims just before signing (a test's
@@ -122,13 +137,16 @@ func (p *Provider) Set(f func(p *Provider)) {
 
 func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	p.mu.Lock()
-	iss := p.Issuer
+	iss, algs := p.Issuer, p.Algs
 	p.mu.Unlock()
+	if algs == nil {
+		algs = []string{"RS256", "ES256"}
+	}
 	base := p.Server.URL
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"issuer": iss, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
 		"jwks_uri": base + "/jwks", "end_session_endpoint": base + "/logout",
-		"id_token_signing_alg_values_supported": []string{"RS256", "ES256"},
+		"id_token_signing_alg_values_supported": algs,
 		"code_challenge_methods_supported":      []string{"S256"},
 	})
 }
