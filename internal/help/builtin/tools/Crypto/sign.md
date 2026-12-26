@@ -10,6 +10,7 @@ description: "Crypto op=sign — sign data with an Ed25519, ECDSA P-256, RSA-PSS
   `rsa-pss-*` key, or an `hmac-sha256` / `hmac-sha512` key for a JWS token.
 - `data` (required) — what to sign. Text, or base64 with
   `input_encoding: "base64"`. For a JWS it becomes the token's payload.
+- `input_encoding` — `text` (default), or `base64` when `data` is base64 bytes.
 - `from` — read the data from a store instead: `volume:<path>`,
   `memory:<scope>/<key>`, `document:<scope>/<chunk_id>` or
   `workspace:<name>:<path>`.

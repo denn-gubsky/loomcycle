@@ -16,6 +16,8 @@ encryptions of the same text differ. It works three ways:
 
 - `key`, `cred` or `run` — the key. With `cred` or `run`, also `key_type` and,
   if needed, `key_encoding` or `derive`. Or `public_key` instead of all three.
+- `public_key` — someone else's X25519 or RSA public key, as PEM or JWK, in
+  place of a held key.
 - `plaintext` — what to encrypt. Text, or base64 bytes with
   `input_encoding: "base64"`. It is never stored in the transcript.
 - `from` — read the plaintext from a store instead: `volume:<path>`,

@@ -10,6 +10,7 @@ partner's webhook signature header.
 - `key`, `cred` or `run` (one is required) — the `hmac-sha256` or
   `hmac-sha512` key it was made with.
 - `data` (required) — the exact bytes that were MACed, as received.
+- `input_encoding` — `text` (default), or `base64` when `data` is base64 bytes.
 - `from` — read the data from a store instead: `volume:<path>`,
   `memory:<scope>/<key>`, `document:<scope>/<chunk_id>` or
   `workspace:<name>:<path>`.

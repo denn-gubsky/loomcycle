@@ -18,6 +18,8 @@ JWE.
   JWE needs the key named; `version` picks a crypto key's version (by default
   a JWE's own key id decides, and a raw ciphertext tries every usable
   version).
+- `version` — the crypto key's version that made a `raw` ciphertext, when you
+  know it; an envelope and a JWE say theirs.
 - `context` — the same `context` it was encrypted with, if any. Not with a
   JWE.
 - `to` — write the plaintext to a store instead of returning it, so it never
