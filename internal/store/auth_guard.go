@@ -18,8 +18,8 @@ type AuthGuess struct {
 }
 
 // AuthGuessLimits bounds what AuthGuessRecord keeps, so guesses cannot fill
-// the table: PerSource different credentials of one source since SourceSince,
-// and PerTarget rows of one target, the oldest dropped first.
+// the table: PerSource different credentials of one source at one target since
+// SourceSince, and PerTarget rows of one target, the oldest dropped first.
 type AuthGuessLimits struct {
 	PerSource   int
 	SourceSince time.Time

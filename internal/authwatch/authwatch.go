@@ -154,7 +154,7 @@ func (d *Detector) Saw(s authguard.Sighting) {
 			return
 		}
 		ev.fingerprint = d.opt.Fingerprint(s.Target, s.Credential)
-	} else if d.lookedAt(key, now) {
+	} else if s.Result == authguard.Accepted && d.lookedAt(key, now) {
 		return
 	}
 	ev.source = d.opt.SourceKey(s.Source)
@@ -171,6 +171,11 @@ func (d *Detector) Saw(s authguard.Sighting) {
 			clear(d.addrs)
 		}
 		d.addrs[ev.source] = s.Source
+		return
+	}
+	// A password whose second factor is owed makes nothing known, so the next
+	// one is looked at too: its address may be caught by then.
+	if s.Result != authguard.Accepted {
 		return
 	}
 	if len(d.looked) >= memoryMax {

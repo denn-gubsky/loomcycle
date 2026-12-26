@@ -44,8 +44,8 @@ func AuthGuessRecord(ctx context.Context, db DB, guesses []store.AuthGuess, limi
 				continue
 			}
 			var have int
-			if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM auth_guard_guesses WHERE source = ? AND seen_at > ?`,
-				g.Source, d.TimeArg(limits.SourceSince)).Scan(&have); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM auth_guard_guesses WHERE target = ? AND source = ? AND seen_at > ?`,
+				g.Target, g.Source, d.TimeArg(limits.SourceSince)).Scan(&have); err != nil {
 				return err
 			}
 			if have >= limits.PerSource {

@@ -58,10 +58,11 @@ func testAuthGuessCountsDifferentCredentialsWithinItsCaps(t *testing.T, s store.
 	if c, n, _ := s.AuthGuessTally(ctx, "t1", at(5)); c != 1 || n != 1 {
 		t.Fatalf("after 5s = %d, %d; want the repeated guess only", c, n)
 	}
-	// a is full; its fourth credential is not kept.
-	must0(t, s.AuthGuessRecord(ctx, []store.AuthGuess{guessAt("t1", "a", "w", at(10))}, lim))
-	if n, _ := s.AuthGuessSourceTally(ctx, "a", pwgT0); n != 3 {
-		t.Fatalf("source a over its cap = %d", n)
+	// A source is full at one target after three credentials, and what it
+	// sent there does not hide what it sends to another.
+	must0(t, s.AuthGuessRecord(ctx, []store.AuthGuess{guessAt("t1", "a", "v", at(10)), guessAt("t1", "a", "w", at(10)), guessAt("t2", "a", "w2", at(10))}, lim))
+	if n, _ := s.AuthGuessSourceTally(ctx, "a", pwgT0); n != 5 {
+		t.Fatalf("source a = %d; want 3 at t1 and 2 at t2", n)
 	}
 	// Past the target's cap the oldest rows go.
 	var many []store.AuthGuess
@@ -72,7 +73,7 @@ func testAuthGuessCountsDifferentCredentialsWithinItsCaps(t *testing.T, s store.
 	if c, n, _ := s.AuthGuessTally(ctx, "t1", pwgT0); c != 5 || n != 5 {
 		t.Fatalf("t1 over its cap = %d, %d; want 5, 5", c, n)
 	}
-	if c, _, _ := s.AuthGuessTally(ctx, "t2", pwgT0); c != 1 {
+	if c, _, _ := s.AuthGuessTally(ctx, "t2", pwgT0); c != 2 {
 		t.Fatalf("t2 lost a guess to t1's cap: %d", c)
 	}
 }

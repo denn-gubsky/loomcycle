@@ -188,6 +188,8 @@ func TestDetector_AddressIsCaughtAtTenAndAtThreeInAnAttack(t *testing.T) {
 func TestDetector_RightSecretFromACaughtAddress(t *testing.T) {
 	f, ctx := newFixture(t), context.Background()
 	const src = "198.51.100.9"
+	f.Saw(bearer(src, "right", authguard.RightSecret)) // before it is caught
+	f.Flush(ctx)
 	for i := range 10 {
 		f.guess(src, fmt.Sprint("w", i))
 	}
@@ -201,6 +203,9 @@ func TestDetector_RightSecretFromACaughtAddress(t *testing.T) {
 	}
 	f.Saw(bearer(src, "right", authguard.RightSecret)) // its second factor is still owed
 	f.Flush(ctx)
+	if n := f.count("auth_caught_source_real_credential"); n != 1 {
+		t.Fatalf("a right password from a caught address: %d alarms, want 1", n)
+	}
 	f.now = f.now.Add(2 * acceptedEvery)
 	f.Saw(bearer(src, "right", authguard.Accepted))
 	f.Flush(ctx)

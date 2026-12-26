@@ -49,7 +49,7 @@ There are three alarms: an attack started, an attack ended, and `caught_source_r
 
 ## What is stored
 
-- A wrong credential is stored only as a keyed hash, for 24 hours, at most 20 for one address in 15 minutes and 20,000 for one target. It is often somebody's right password for something else, so the server never logs or stores the credential itself. With no `LOOMCYCLE_SECRET_KEY` and no `LOOMCYCLE_OPERATOR_TOKEN_PEPPER` the hash key is random and lasts as long as the process.
+- A wrong credential is stored only as a keyed hash, for 24 hours, at most 20 for one address at one target in 15 minutes and 20,000 for one target. It is often somebody's right password for something else, so the server never logs or stores the credential itself. With no `LOOMCYCLE_SECRET_KEY` and no `LOOMCYCLE_OPERATOR_TOKEN_PEPPER` the hash key is random and lasts as long as the process.
 - An address is stored as a hash too, keyed with the same secret when there is one. `GET /v1/_authguard` shows the plain address only while the replica that answers remembers it. The audit record of the catch always has it.
 - Ended attacks and alarms are kept for 30 days. Snapshots carry none of this.
 
