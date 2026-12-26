@@ -87,6 +87,14 @@ The `document` tool's `delete_document` and `delete_chunk` keep what they delete
 
 The `document` tool's `take_release` records a set of documents (`under_path` or `document_ids`) as a named, immutable release, refused whole when the caller may not read every document of it; `list_releases` and `get_release` read the headers; `release_snapshot` reads one release in `graph_snapshot`'s shape, paged by whole documents; `get_chunk`, `get_document` and `export_md` take `release` to read one chunk, one document or its Markdown as the release recorded it; `release_diff` compares two releases, or one with the live documents (`to_release: "current"`), matching documents, chunks and statements by id; none of them writes, and a release the caller may not read in full is answered as missing; and `delete_release` removes one (off-run, the scope's owner, the tenant's operator and the admin). A release is never pruned on its own; the operator's `storage.document_releases` limits refuse a take instead. `register_agent` takes `release_scopes`, the scopes a run of the registered agent may take and delete releases in, held to the caller's own grant like `restore_scopes`. A complete take publishes `{release_id, name, root_path, scope, actor}` on the scope's system-published `documents/released` channel. The operator's `delete_document` with `purge: true` takes `purge_releases: true` to redact the document from every release of the scope; a subject erasure redacts bound subjects' documents from the releases of the tenant and agent scopes.
 
+### The `outboundwebhookdef` tool: endpoints agents may call
+
+`outboundwebhookdef` manages a tenant's outbound webhooks: remote endpoints that agents call through the `Webhook` tool, or that a channel delivers its messages to, with a credential the agent never sees. It is the same operation as `POST /v1/_outboundwebhookdef`.
+
+Its operations are `create`, `fork`, `get`, `list`, `promote`, `retire`, `delete`, `test` (sends one real request) and `deliveries` (the queued deliveries of one webhook, never a body or a parameter). It is for tenant operators and admins.
+
+A definition names credentials as `$cred:<name>` and never holds a value; store the value first with `credentialdef`, with `allowed_urls` covering the webhook's URL. The full description is [Outbound webhooks](OUTBOUND_WEBHOOKS.md).
+
 ## Single-runtime invariant: embedded vs thin-client (`--upstream`)
 
 **Never run two loomcycle runtimes against the same state.** A runtime owns the providers, scheduler, sweepers, and an *in-process event bus* that wakes blocked runs (e.g. an agent parked on `Interruption.ask`). Two runtimes sharing one `./data` each have their own bus, so a signal raised on one — a resolved interruption, a cancel — never reaches a run owned by the other: the state row flips, but the agent never wakes. That two-runtime topology is the root of the cross-process interruption hang and the "wedged session" failures.
