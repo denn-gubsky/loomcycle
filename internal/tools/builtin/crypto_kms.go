@@ -325,6 +325,13 @@ func (c *Crypto) openExternalHybrid(ctx context.Context, k *cryptoKey, tenant st
 		if ok {
 			return pt, v, tools.Result{}, true
 		}
+		if errors.Is(err, kms.ErrNotFound) && version != 0 {
+			// Whoever made the ciphertext chose the version it names. One that
+			// was never there is a wrong ciphertext, unless the key is gone.
+			if _, verr := k.ext.DecapsulationVersions(ctx); verr == nil {
+				continue
+			}
+		}
 		if err != nil && !errors.Is(err, cryptoops.ErrDecrypt) {
 			return nil, 0, kmsFailure(in.Op, err), false
 		}

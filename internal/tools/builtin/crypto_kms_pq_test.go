@@ -158,7 +158,10 @@ func TestCryptoKMS_AnXWingKeyWorksAsAHeldOne(t *testing.T) {
 	for name, call := range map[string]string{
 		"another context": `{"op":"decrypt","ciphertext":"` + envelope + `","context":"acct:10"}`,
 		"another version": `{"op":"decrypt","ciphertext":"` + strings.Replace(envelope, ":1:", ":2:", 1) + `","context":"acct:9"}`,
-		"cut short":       `{"op":"decrypt","key":"inbox","ciphertext":"` + base64.StdEncoding.EncodeToString(make([]byte, 100)) + `"}`,
+		// Whoever made the ciphertext chose the version it names.
+		"no such version":        `{"op":"decrypt","ciphertext":"` + strings.Replace(envelope, ":1:", ":99:", 1) + `","context":"acct:9"}`,
+		"no such version in kid": `{"op":"decrypt","key":"inbox","ciphertext":"` + withKid(t, jwe, "inbox.v99") + `"}`,
+		"cut short":              `{"op":"decrypt","key":"inbox","ciphertext":"` + base64.StdEncoding.EncodeToString(make([]byte, 100)) + `"}`,
 	} {
 		if _, res := cryptoExec(t, c, ctx, call); !res.IsError || !strings.Contains(res.Text, "did not decrypt") {
 			t.Errorf("%s = %s, want \"did not decrypt\"", name, res.Text)
@@ -167,11 +170,36 @@ func TestCryptoKMS_AnXWingKeyWorksAsAHeldOne(t *testing.T) {
 	if _, res := cryptoExec(t, c, ctx, `{"op":"encrypt","key":"inbox","plaintext":"x","format":"jwe","context":"c"}`); !res.IsError {
 		t.Error("a JWE took a context")
 	}
-	f.status = http.StatusServiceUnavailable
-	if _, res := cryptoExec(t, c, ctx, `{"op":"decrypt","ciphertext":"`+envelope+`","context":"acct:9"}`); !res.IsError || strings.Contains(res.Text, "did not decrypt") {
-		t.Errorf("a KMS that is down = %s, want it named, not a wrong ciphertext", res.Text)
+	if _, res := cryptoExec(t, c, ctx, `{"op":"encrypt","key":"inbox","plaintext":"x","format":"pem"}`); !res.IsError {
+		t.Error("encrypt took an unknown format")
+	}
+	if _, res := cryptoExec(t, c, ctx, `{"op":"decrypt","key":"inbox","ciphertext":"`+jwe+`","context":"c"}`); !res.IsError || strings.Contains(res.Text, "did not decrypt") {
+		t.Errorf("decrypt a JWE with a context = %s, want the context refused", res.Text)
+	}
+	// 400 is what a disabled key version answers.
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusBadRequest} {
+		f.status = status
+		if _, res := cryptoExec(t, c, ctx, `{"op":"decrypt","ciphertext":"`+envelope+`","context":"acct:9"}`); !res.IsError || strings.Contains(res.Text, "did not decrypt") {
+			t.Errorf("a KMS that answers %d = %s, want it named, not a wrong ciphertext", status, res.Text)
+		}
 	}
 	f.status = 0
+
+	// The audit record names the version each call used.
+	sink := &recSink{}
+	c.Audit = sink
+	encrypt("")
+	_, res = cryptoExec(t, c, ctx, `{"op":"decrypt",`+forms["envelope"].in+forms["envelope"].context+`}`)
+	mustOK(t, "decrypt", res)
+	_, res = cryptoExec(t, c, ctx, `{"op":"rewrap",`+forms["envelope"].in+forms["envelope"].context+`}`)
+	mustOK(t, "rewrap", res)
+	var used []string
+	for _, ev := range sink.events {
+		used = append(used, fmt.Sprintf("%s %d %s", ev.CryptoOp, ev.CryptoVersion, ev.CryptoOutcome))
+	}
+	if got := strings.Join(used, ", "); got != "encrypt 2 ok, decrypt 1 ok, rewrap 2 ok" {
+		t.Errorf("audit = %s", got)
+	}
 
 	// The published JWK is one anyone can encrypt to, and a later rotation does
 	// not strand what they made, though their token need not name a version.
@@ -188,6 +216,20 @@ func TestCryptoKMS_AnXWingKeyWorksAsAHeldOne(t *testing.T) {
 	if out["plaintext"] != "from outside" {
 		t.Errorf("a stranger's JWE = %v", out)
 	}
+}
+
+// withKid is a JWE with its header's kid replaced.
+func withKid(t *testing.T, tok, kid string) string {
+	t.Helper()
+	head, rest, _ := strings.Cut(tok, ".")
+	raw, err := base64.RawURLEncoding.DecodeString(head)
+	var h map[string]any
+	if err != nil || json.Unmarshal(raw, &h) != nil {
+		t.Fatalf("header %q", head)
+	}
+	h["kid"] = kid
+	raw, _ = json.Marshal(h)
+	return base64.RawURLEncoding.EncodeToString(raw) + "." + rest
 }
 
 // An ml-dsa key in Transit signs raw and as a JWS, and a key outside the KMS

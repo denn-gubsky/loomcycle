@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -200,6 +201,31 @@ func TestAWS_AMovedAliasDoesNotGiveABadSignature(t *testing.T) {
 	}
 }
 
+// A small message is signed without the public key, so it must also notice that
+// the alias moved: or verify and public_key go on with the old key for good.
+func TestAWS_VerifyFollowsAMovedAlias(t *testing.T) {
+	f := &pqAWS{t: t, key: mldsaKey(t, mldsa.MLDSA65()), arn: "arn:1", spec: "ML_DSA_65"}
+	c, ctx, data := pqAWSFor(t, f, MLDSA65), context.Background(), []byte("small")
+	if _, _, err := c.PublicKey(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.key, f.arn = mldsaKey(t, mldsa.MLDSA65()), "arn:2"
+	sig, _, err := c.Sign(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := c.Verify(ctx, data, sig, 0); err != nil || !ok {
+		t.Errorf("our own signature after the alias moved = %v %v", ok, err)
+	}
+	if _, _, err := c.Sign(ctx, data); err != nil || f.pubs != 2 {
+		t.Errorf("read the public key %d times, %v; want once for each key", f.pubs, err)
+	}
+	f.arn = ""
+	if _, _, err := pqAWSFor(t, f, MLDSA65).Sign(ctx, nil); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a mu made with an unnamed key = %v, want ErrUnavailable", err)
+	}
+}
+
 // pqVault answers as Transit does: type and parameter_set with the key in
 // hybrid_public_key (Vault Enterprise), or the set in the type and the key in
 // public_key (OpenBao). signCtx is the context it signs with, "" for pure
@@ -287,6 +313,8 @@ type pqGCP struct {
 	sign  *mldsa.PrivateKey
 	xwing map[int][]byte // seeds by version
 	inner *fakeGCP
+	// off are disabled versions: not listed as enabled, no public key, no use.
+	off map[int]bool
 }
 
 func (f *pqGCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -308,8 +336,15 @@ func (f *pqGCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "":
 		reply(map[string]any{"purpose": "X", "versionTemplate": map[string]string{"algorithm": f.alg}})
 	case path == "/cryptoKeyVersions":
-		reply(map[string]any{"cryptoKeyVersions": []map[string]string{
-			{"name": gcpKey + "/cryptoKeyVersions/1", "state": "ENABLED"}, {"name": gcpKey + "/cryptoKeyVersions/2", "state": "ENABLED"}}})
+		vs := []map[string]string{}
+		for v := 1; v <= 2; v++ {
+			if !f.off[v] {
+				vs = append(vs, map[string]string{"name": fmt.Sprintf("%s/cryptoKeyVersions/%d", gcpKey, v), "state": "ENABLED"})
+			}
+		}
+		reply(map[string]any{"cryptoKeyVersions": vs})
+	case f.off[version]:
+		bad()
 	case strings.HasSuffix(path, "/publicKey"):
 		var raw []byte
 		switch format := r.URL.Query().Get("publicKeyFormat"); {
@@ -445,5 +480,57 @@ func TestGCP_XWingDecapsulatesWithTheNamedVersion(t *testing.T) {
 	}
 	if _, _, err := pinned.Decapsulate(ctx, enc, 2); !errors.Is(err, ErrDecrypt) {
 		t.Errorf("another version under a pin = %v, want ErrDecrypt", err)
+	}
+}
+
+// What is done with a disabled version is the KMS's refusal, never "did not
+// decrypt", and a pin does not go on sealing to a key nobody can open.
+func TestGCP_ADisabledVersionIsNamed(t *testing.T) {
+	f := &pqGCP{t: t, alg: "KEM_XWING", off: map[int]bool{}, xwing: map[int][]byte{1: bytes.Repeat([]byte{1}, 32), 2: bytes.Repeat([]byte{2}, 32)}}
+	g := *f // the same key and states, with a token endpoint of its own
+	ctx := context.Background()
+	c, pinned := pqGCPFor(t, f, MLKEM768X25519, gcpKey), pqGCPFor(t, &g, MLKEM768X25519, gcpKey+"/cryptoKeyVersions/1")
+	if info, err := pinned.Describe(ctx); err != nil || !info.Enabled || info.Version != 1 {
+		t.Errorf("describe a pin = %+v %v", info, err)
+	}
+	if _, _, err := pinned.PublicKey(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.off[1] = true
+	if _, _, err := pinned.PublicKey(ctx, 0); !errors.Is(err, ErrRejected) {
+		t.Errorf("the public key of a disabled pin = %v, want ErrRejected", err)
+	}
+	if _, err := pinned.Describe(ctx); !errors.Is(err, ErrRejected) {
+		t.Errorf("describe a disabled pin = %v, want ErrRejected", err)
+	}
+	if _, _, err := c.Decapsulate(ctx, make([]byte, 1120), 1); !errors.Is(err, ErrRejected) {
+		t.Errorf("decapsulate with a disabled version = %v, want ErrRejected", err)
+	}
+	if vs, err := c.DecapsulationVersions(ctx); err != nil || len(vs) != 1 || vs[0] != 2 {
+		t.Errorf("versions = %v %v, want the enabled one", vs, err)
+	}
+	f.off[2] = true
+	if _, err := c.DecapsulationVersions(ctx); !errors.Is(err, ErrRejected) {
+		t.Errorf("versions with none enabled = %v, want ErrRejected", err)
+	}
+	if info, err := c.Describe(ctx); err == nil && info.Enabled {
+		t.Errorf("describe with none enabled = %+v, want it not enabled", info)
+	}
+}
+
+// A signature under a pin stops verifying once its version is disabled.
+func TestGCP_ADisabledPinVerifiesNothing(t *testing.T) {
+	f := &pqGCP{t: t, alg: "PQ_SIGN_ML_DSA_65", sign: mldsaKey(t, mldsa.MLDSA65())}
+	c, ctx, data := pqGCPFor(t, f, MLDSA65, gcpKey+"/cryptoKeyVersions/1"), context.Background(), []byte("d")
+	sig, _, err := c.Sign(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := c.Verify(ctx, data, sig, 0); err != nil || !ok {
+		t.Fatalf("verify = %v %v", ok, err)
+	}
+	f.off = map[int]bool{1: true}
+	if ok, _, err := c.Verify(ctx, data, sig, 0); err != nil || ok {
+		t.Errorf("verify under a disabled pin = %v %v, want false", ok, err)
 	}
 }

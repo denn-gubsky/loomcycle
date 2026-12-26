@@ -481,11 +481,19 @@ func (c *gcpClient) DecapsulationVersions(ctx context.Context) ([]int, error) {
 	if err := c.need(op, c.keyType == MLKEM768X25519); err != nil {
 		return nil, err
 	}
-	return c.candidateVersions(ctx, op)
+	vs, err := c.candidateVersions(ctx, op)
+	if err == nil && len(vs) == 0 {
+		err = errf(c.kind, op, ErrRejected, 0, "the key has no enabled version")
+	}
+	return vs, err
 }
 
 // Decapsulate asks Cloud KMS for the shared secret of an X-Wing encapsulated
 // key. A pinned Ref decapsulates with its version only.
+//
+// A 400 is ErrRejected, not ErrDecrypt: a wrong enc of the right size still
+// decapsulates, to a secret that opens nothing (implicit rejection), so what
+// Cloud KMS refuses is the key version, a disabled one say.
 func (c *gcpClient) Decapsulate(ctx context.Context, enc []byte, version int) ([]byte, int, error) {
 	const op = "decrypt"
 	if err := c.need(op, c.keyType == MLKEM768X25519); err != nil {
@@ -504,7 +512,7 @@ func (c *gcpClient) Decapsulate(ctx context.Context, enc []byte, version int) ([
 	var out struct {
 		SharedSecret string `json:"sharedSecret"`
 	}
-	if err := c.call(ctx, op, http.MethodPost, c.versionName(version)+":decapsulate", map[string]string{"ciphertext": b64(enc)}, &out, true); err != nil {
+	if err := c.call(ctx, op, http.MethodPost, c.versionName(version)+":decapsulate", map[string]string{"ciphertext": b64(enc)}, &out, false); err != nil {
 		return nil, 0, err
 	}
 	secret, err := base64.StdEncoding.DecodeString(out.SharedSecret)
@@ -526,8 +534,11 @@ func (c *gcpClient) Verify(ctx context.Context, data, sig []byte, version int) (
 	}
 	for _, v := range versions {
 		pub, _, err := c.PublicKey(ctx, v)
-		if err != nil {
-			continue
+		switch {
+		case errors.Is(err, ErrRejected), errors.Is(err, ErrNotFound):
+			continue // the version is disabled or gone
+		case err != nil:
+			return false, 0, err
 		}
 		if verifyLocal(c.keyType, pub, data, sig) {
 			return true, v, nil
@@ -536,6 +547,10 @@ func (c *gcpClient) Verify(ctx context.Context, data, sig []byte, version int) (
 	return false, 0, nil
 }
 
+// PublicKey caches a version's key, except under a pin. Without one the version
+// comes from a list of those enabled now. A pinned version is on no list, and
+// Cloud KMS gives a public key only while its version is enabled, so asking is
+// the check: a cached key would go on sealing data that nobody can open.
 func (c *gcpClient) PublicKey(ctx context.Context, version int) (crypto.PublicKey, int, error) {
 	const op = "public_key"
 	if err := c.need(op, hasPublicKey(c.keyType)); err != nil {
@@ -551,7 +566,7 @@ func (c *gcpClient) PublicKey(ctx context.Context, version int) (crypto.PublicKe
 	c.mu.Lock()
 	cached := c.pubs[version]
 	c.mu.Unlock()
-	if cached != nil {
+	if cached != nil && c.pinned == 0 {
 		return cached, version, nil
 	}
 	pub, err := c.fetchPublicKey(ctx, op, version)
@@ -624,8 +639,32 @@ func (c *gcpClient) Describe(ctx context.Context) (KeyInfo, error) {
 	info := KeyInfo{KeyType: gcpKeyType(out.VersionTemplate.Algorithm), Native: out.VersionTemplate.Algorithm, Enabled: true}
 	if out.Primary.Name != "" {
 		info.Version, info.Enabled = versionOf(out.Primary.Name), out.Primary.State == "ENABLED"
+		return c.describeResult(info)
 	}
-	return c.describeResult(info)
+	// Only a symmetric key has a primary; any other is as enabled as the
+	// version it would be used with. Reading a pinned version's state needs a
+	// permission that using it does not, so its public key is read instead. A
+	// pinned MAC key has none and is not checked here.
+	res, err := c.describeResult(info)
+	if err != nil {
+		return res, err
+	}
+	if c.pinned == 0 {
+		vs, err := c.enabledVersions(ctx, "describe")
+		if err != nil {
+			return KeyInfo{}, err
+		}
+		if len(vs) == 0 {
+			info.Enabled = false
+			return c.describeResult(info)
+		}
+		res.Version = vs[0]
+	} else if res.Version = c.pinned; hasPublicKey(c.keyType) {
+		if _, _, err := c.PublicKey(ctx, c.pinned); err != nil {
+			return KeyInfo{}, err
+		}
+	}
+	return res, nil
 }
 
 // gcpKeyType maps a Cloud KMS algorithm onto loomcycle's type.

@@ -371,6 +371,13 @@ func TestCryptoKMS_MACAndAnRSAOAEPJWEThroughTheKMS(t *testing.T) {
 	if out["format"] != "jwe" || cryptoops.JWEKid(tok) != "inbox.v1" {
 		t.Fatalf("encrypt = %v, want a JWE with kid inbox.v1", out)
 	}
+	// Neither may be dropped in silence: a JWE carries no context, and an RSA
+	// key makes nothing else.
+	for _, extra := range []string{`"context":"c"`, `"format":"raw"`, `"format":"envelope"`} {
+		if _, res := cryptoExec(t, c, ctx, `{"op":"encrypt","key":"inbox","plaintext":"x",`+extra+`}`); !res.IsError {
+			t.Errorf("an rsa-oaep key took %s", extra)
+		}
+	}
 	// The KMS rotates; the token names v1, and v1 unwraps it.
 	f.rotate("inbox")
 	out, res = cryptoExec(t, c, ctx, `{"op":"decrypt","key":"inbox","ciphertext":"`+tok+`"}`)

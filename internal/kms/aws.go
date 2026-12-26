@@ -282,7 +282,8 @@ func (c *awsClient) sigAlg() string {
 
 // Sign sends the SHA-256 digest (MessageType DIGEST) for ECDSA and RSA: it
 // signs data of any size in one call, and is what ECDSA_SHA_256 and
-// RSASSA_PSS_SHA_256 sign anyway. For ML-DSA see signMessage. An ECDSA signature comes back as DER and is returned as r||s.
+// RSASSA_PSS_SHA_256 sign anyway. For ML-DSA see signMessage. An ECDSA
+// signature comes back as DER and is returned as r||s.
 func (c *awsClient) Sign(ctx context.Context, data []byte) ([]byte, int, error) {
 	const op = "sign"
 	if err := c.need(op, isSigning(c.keyType)); err != nil {
@@ -299,12 +300,16 @@ func (c *awsClient) Sign(ctx context.Context, data []byte) ([]byte, int, error) 
 	if err := c.call(ctx, op, "Sign", map[string]any{"KeyId": c.keyID, "Message": b64(message), "MessageType": messageType, "SigningAlgorithm": c.sigAlg()}, &out, false); err != nil {
 		return nil, 0, err
 	}
-	if muARN != "" && out.KeyId != muARN {
-		// The alias moved after its public key was cached, so this is a
-		// signature of nothing: forget the key, and a retry reads the new one.
-		c.mu.Lock()
+	// An alias moved after its public key was cached: forget the key, or
+	// verify and public_key would go on with the old one.
+	c.mu.Lock()
+	if c.arn != out.KeyId {
 		c.pub, c.arn = nil, ""
-		c.mu.Unlock()
+	}
+	c.mu.Unlock()
+	if muARN != "" && out.KeyId != muARN {
+		// The mu was made with the old key, so this is a signature of nothing.
+		// A retry reads the new key.
 		return nil, 0, errf(c.kind, op, ErrUnavailable, 0, "the alias now names another key")
 	}
 	sig, err := base64.StdEncoding.DecodeString(out.Signature)
@@ -340,6 +345,9 @@ func (c *awsClient) signMessage(ctx context.Context, data []byte) (message []byt
 	pub, arn, err := c.publicKey(ctx)
 	if err != nil {
 		return nil, "", "", err
+	}
+	if arn == "" {
+		return nil, "", "", errf(c.kind, "sign", ErrUnavailable, 0, "the public key came without its key id")
 	}
 	return externalMu(pub.(*mldsa.PublicKey), data), "EXTERNAL_MU", arn, nil
 }

@@ -111,7 +111,10 @@ func hpkeKeyAndNonce(kemID uint16, sharedSecret, info []byte) (key, nonce []byte
 		label      = "secret"
 	)
 	u16 := binary.BigEndian.AppendUint16
-	b := u16(nil, 0)
+	// Big enough from the start: growing it would leave copies of the secret
+	// behind that the clear below does not reach.
+	b := make([]byte, 0, 128+len(sharedSecret)+len(info))
+	b = u16(b, 0)
 	b = u16(b, uint16(len(sharedSecret)))
 	b = append(b, sharedSecret...)
 	b = append(b, "HPKE-v1"...)
@@ -128,5 +131,6 @@ func hpkeKeyAndNonce(kemID uint16, sharedSecret, info []byte) (key, nonce []byte
 	b = append(b, info...)
 	defer clear(b)
 	out := sha3.SumSHAKE256(b, nk+nn+nh)
+	clear(out[nk+nn:]) // the exporter secret, not used
 	return out[:nk], out[nk : nk+nn]
 }
