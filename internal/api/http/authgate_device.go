@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authgate/device"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -59,17 +60,6 @@ const (
 	maxDeviceFormBytes = 4 << 10
 )
 
-// deviceThrottleBlock blocks a key for the rest of the window once it reaches
-// limit.
-func deviceThrottleBlock(limit int) func(int) time.Duration {
-	return func(n int) time.Duration {
-		if n >= limit {
-			return deviceWindow
-		}
-		return 0
-	}
-}
-
 // deviceKey is a throttle key whose identifying part is MAC'd, so the
 // throttle table holds no address or subject.
 func deviceKey(h auth.TokenHasher, scope, id string) string {
@@ -78,20 +68,11 @@ func deviceKey(h auth.TokenHasher, scope, id string) string {
 
 // deviceThrottled reports whether key is blocked; a store error fails closed.
 func (s *Server) deviceThrottled(ctx context.Context, key string) bool {
-	_, until, err := s.store.AuthThrottleGet(ctx, key, time.Now())
-	if err != nil {
-		slog.Warn("auth: device throttle read failed (refusing)", "err", err)
-		return true
-	}
-	return until.After(time.Now())
+	return s.AuthGuard().Held(ctx, key)
 }
 
 func (s *Server) deviceCount(ctx context.Context, key string, limit int) {
-	ctx, cancel := recordingContext(ctx)
-	defer cancel()
-	if _, _, err := s.store.AuthThrottleRecordFailure(ctx, key, time.Now(), deviceWindow, deviceThrottleBlock(limit)); err != nil {
-		slog.Warn("auth: recording a device throttle count failed", "err", err)
-	}
+	_, _ = s.AuthGuard().Count(ctx, key, deviceWindow, authguard.After(limit, deviceWindow))
 }
 
 // userCodeHash is a user code's stored form: keyed under the token pepper (a

@@ -4689,7 +4689,7 @@ func (s *Server) routes() *http.ServeMux {
 	// throttled per source; info/approve need a Web UI session, through
 	// authMiddleware (whose CSRF check covers the cookie-authenticated write).
 	mux.Handle("POST /v1/_auth/device", recoveryMiddleware(http.HandlerFunc(s.handleDeviceAuthorize)))
-	mux.Handle("POST /v1/_auth/device/token", recoveryMiddleware(http.HandlerFunc(s.handleDeviceToken)))
+	mux.Handle("POST /v1/_auth/device/token", s.signIn(s.handleDeviceToken))
 	mux.Handle("POST /v1/_auth/device/info", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleDeviceInfo))))
 	mux.Handle("POST /v1/_auth/device/approve", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleDeviceApprove))))
 	// RFC FA P5 — per-tenant gate policies (admin; ScopeAdmin in scopeGate).
@@ -4704,25 +4704,25 @@ func (s *Server) routes() *http.ServeMux {
 	// the X-Loomcycle-UI header, and is throttled per source, code and
 	// account. The self-service routes need a password-gate session, through
 	// authMiddleware (whose CSRF check covers cookie-authenticated writes).
-	mux.Handle("POST /v1/_auth/complete/{gate}", recoveryMiddleware(http.HandlerFunc(s.handleAuthComplete)))
+	mux.Handle("POST /v1/_auth/complete/{gate}", s.signIn(s.handleAuthComplete))
 	// RFC FA P1: redirect logins (OIDC, and external gates with a
 	// callback_url). Unauthenticated: the start is throttled per source and
 	// the callback needs this browser's login cookie plus a single-use state
 	// (authgate_oidc.go, authgate_external.go).
 	mux.Handle("GET /v1/_auth/login/{gate}", recoveryMiddleware(http.HandlerFunc(s.handleRedirectLogin)))
-	mux.Handle("GET /v1/_auth/complete/{gate}", recoveryMiddleware(http.HandlerFunc(s.handleRedirectComplete)))
+	mux.Handle("GET /v1/_auth/complete/{gate}", s.signIn(s.handleRedirectComplete))
 	// RFC FA P4 — external gates' non-browser routes, and P3's AWS IAM
 	// machine login on assert. No bearer: the gate's own credential (a
 	// signature under its pinned key, a signed GetCallerIdentity) is the
 	// authentication.
-	mux.Handle("POST /v1/_auth/assert", recoveryMiddleware(http.HandlerFunc(s.handleAuthAssert)))
-	mux.Handle("POST /v1/_auth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleAuthRevoke)))
-	mux.Handle("POST /v1/_auth/sync", recoveryMiddleware(http.HandlerFunc(s.handleAuthSync)))
+	mux.Handle("POST /v1/_auth/assert", s.signIn(s.handleAuthAssert))
+	mux.Handle("POST /v1/_auth/revoke", s.signIn(s.handleAuthRevoke))
+	mux.Handle("POST /v1/_auth/sync", s.signIn(s.handleAuthSync))
 	mux.Handle("GET /v1/_authgate", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuthgateList))))
-	mux.Handle("POST /v1/_auth/invite/info", recoveryMiddleware(http.HandlerFunc(s.handleInviteInfo)))
-	mux.Handle("POST /v1/_auth/invite", recoveryMiddleware(http.HandlerFunc(s.handleRedeemInvite)))
-	mux.Handle("POST /v1/_auth/reset/info", recoveryMiddleware(http.HandlerFunc(s.handleResetInfo)))
-	mux.Handle("POST /v1/_auth/reset", recoveryMiddleware(http.HandlerFunc(s.handleCompleteReset)))
+	mux.Handle("POST /v1/_auth/invite/info", s.signIn(s.handleInviteInfo))
+	mux.Handle("POST /v1/_auth/invite", s.signIn(s.handleRedeemInvite))
+	mux.Handle("POST /v1/_auth/reset/info", s.signIn(s.handleResetInfo))
+	mux.Handle("POST /v1/_auth/reset", s.signIn(s.handleCompleteReset))
 	mux.Handle("GET /v1/_auth/account", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAccountInfo))))
 	mux.Handle("POST /v1/_auth/password", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleChangePassword))))
 	mux.Handle("POST /v1/_auth/totp/begin", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleTOTPBegin))))
@@ -4743,9 +4743,9 @@ func (s *Server) routes() *http.ServeMux {
 	// the code (with its PKCE verifier) or the refresh token itself; the
 	// metadata is public. Each is throttled per client and source.
 	mux.Handle("GET /v1/_oauth/authorize", recoveryMiddleware(http.HandlerFunc(s.handleOAuthAuthorize)))
-	mux.Handle("POST /v1/_oauth/token", recoveryMiddleware(http.HandlerFunc(s.handleOAuthToken)))
+	mux.Handle("POST /v1/_oauth/token", s.signIn(s.handleOAuthToken))
 	mux.Handle("OPTIONS /v1/_oauth/token", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
-	mux.Handle("POST /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthRevoke)))
+	mux.Handle("POST /v1/_oauth/revoke", s.signIn(s.handleOAuthRevoke))
 	mux.Handle("OPTIONS /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
 	s.oauthPublicRoutes(mux)
 	// OpenAPI contract (RFC CD Part A) — served UNAUTHENTICATED, like /ui:

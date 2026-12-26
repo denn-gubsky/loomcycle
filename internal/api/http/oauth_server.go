@@ -154,17 +154,7 @@ func (s *Server) oauthAllowed(ctx context.Context, r *http.Request, client strin
 		return false
 	}
 	key := "oauth:" + h.Hash("oauth-client-source\x00"+client+"\x00"+throttleSourceKey(s.clientSource(r)))
-	now := time.Now()
-	if _, until, err := s.store.AuthThrottleGet(ctx, key, now); err != nil || until.After(now) {
-		return false
-	}
-	n, _, err := s.store.AuthThrottleRecordFailure(ctx, key, now, oauthThrottleWindow, func(n int) time.Duration {
-		if n >= oauthThrottleLimit {
-			return oauthThrottleWindow
-		}
-		return 0
-	})
-	return err == nil && n <= oauthThrottleLimit
+	return s.AuthGuard().Spend(ctx, key, oauthThrottleWindow, oauthThrottleLimit)
 }
 
 // singleParams reads a form or query, refusing a parameter sent twice (RFC

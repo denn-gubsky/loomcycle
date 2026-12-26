@@ -428,7 +428,6 @@ func (b *boot) buildToolsFiles(httpTool *builtin.HTTP) {
 		b.conversion = d
 		fileTool.Convert = d.Client()
 	}
-	b.serveWorkerEndpoint()
 	b.allTools = append(b.allTools, fileTool)
 
 	// RFC FB — the Git tool: repository work inside bound volumes through

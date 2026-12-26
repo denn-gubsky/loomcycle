@@ -112,13 +112,13 @@ func (s *Server) oauthPublicRoutes(mux *http.ServeMux) {
 	// by the OIDC access token itself, never a loomcycle bearer.
 	mux.Handle("GET /.well-known/openid-configuration", recoveryMiddleware(http.HandlerFunc(s.handleOIDCDiscovery)))
 	mux.Handle("GET /v1/_oauth/jwks", recoveryMiddleware(http.HandlerFunc(s.handleOIDCJWKS)))
-	mux.Handle("GET /v1/_oauth/userinfo", recoveryMiddleware(http.HandlerFunc(s.handleOIDCUserinfo)))
+	mux.Handle("GET /v1/_oauth/userinfo", s.signIn(s.handleOIDCUserinfo))
 	// RFC IM: an OAuth credential's code flow returns here from the
 	// authorization server (GET, a confirmation page) and completes from
 	// that page (POST). No bearer: the one-time state binds it to the
 	// credential, the Web UI session to the person who started it.
-	mux.Handle("GET /v1/_oauth/credential/callback", recoveryMiddleware(http.HandlerFunc(s.handleOAuthCredentialCallback)))
-	mux.Handle("POST /v1/_oauth/credential/callback", recoveryMiddleware(http.HandlerFunc(s.handleOAuthCredentialCallbackPost)))
+	mux.Handle("GET /v1/_oauth/credential/callback", s.signIn(s.handleOAuthCredentialCallback))
+	mux.Handle("POST /v1/_oauth/credential/callback", s.signIn(s.handleOAuthCredentialCallbackPost))
 }
 
 // handleOAuthClientLogo serves GET /v1/_oauth/clients/{id}/logo: a config

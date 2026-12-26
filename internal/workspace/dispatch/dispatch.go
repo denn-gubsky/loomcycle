@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -277,7 +276,7 @@ type opStream struct {
 // bearerGuard is the limit on wrong bearers and how a call's address is read.
 type bearerGuard struct {
 	guard    *authguard.Guard
-	clientIP func(peer netip.Addr, header func(name string) []string) net.IP
+	clientIP workerlink.ClientIP
 }
 
 type deps struct {
@@ -324,24 +323,8 @@ func (d *Dispatcher) Activate(st Store, r Resolver) { d.deps.Store(&deps{store: 
 
 // SetGuard limits wrong bearers on the network endpoint by client
 // address; clientIP names the client of a call from its peer and metadata.
-func (d *Dispatcher) SetGuard(g *authguard.Guard, clientIP func(peer netip.Addr, header func(name string) []string) net.IP) {
+func (d *Dispatcher) SetGuard(g *authguard.Guard, clientIP workerlink.ClientIP) {
 	d.guard.Store(&bearerGuard{guard: g, clientIP: clientIP})
-}
-
-// source is the call's client address, "" when it has none.
-func (g *bearerGuard) source(ctx context.Context, md metadata.MD) string {
-	pr, ok := peer.FromContext(ctx)
-	if !ok || pr.Addr == nil {
-		return ""
-	}
-	ap, err := netip.ParseAddrPort(pr.Addr.String())
-	if err != nil {
-		return ""
-	}
-	if ip := g.clientIP(ap.Addr(), md.Get); ip != nil {
-		return ip.String()
-	}
-	return ""
 }
 
 // errUnverified is the one answer to a bearer that cannot be verified, is a
@@ -491,7 +474,7 @@ func (d *Dispatcher) authenticate(ctx context.Context) (owner string, att auth.W
 	try := authguard.Attempt{Surface: authguard.SurfaceWorker, Credential: bearer}
 	var guard *authguard.Guard
 	if g := d.guard.Load(); g != nil {
-		try.Source, guard = g.source(ctx, md), g.guard
+		try.Source, guard = workerlink.Source(ctx, g.clientIP), g.guard
 	}
 	if guard.Before(ctx, &try) == authguard.Refuse {
 		return "", att, "", errUnverified()

@@ -27,7 +27,7 @@ A worker is handed bytes and returns bytes. It is never handed a path, a tenant,
 
 ## Running remote workers
 
-1. Pick a token: `openssl rand -hex 32`. Put it in the runtime's environment as `LOOMCYCLE_WORKER_TOKEN` (with the runtime's other secrets) and give the workers the same value. The runtime refuses to start a network endpoint with no token or one under 32 characters.
+1. Pick a token: `openssl rand -hex 32`. Put it in the runtime's environment as `LOOMCYCLE_WORKER_TOKEN` (with the runtime's other secrets) and give the workers the same value. The runtime refuses to start a network endpoint with no token or one under 32 characters. A worker with a wrong token stops. After 20 wrong tokens in 15 minutes from one address, new workers from that address are told to try again for up to 15 minutes, the right token included; workers already attached keep working. So when you change the token, stop the workers that hold the old one first.
 2. Turn the endpoint on in the runtime's config:
 
    ```yaml
