@@ -14,6 +14,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authgate"
 	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
@@ -542,17 +543,16 @@ func (s *Server) oidcUserinfoFailKey(r *http.Request) (string, bool) {
 }
 
 // oidcRefusedAuthorize refuses what an OIDC authorize request asks that this
-// server does not do, rather than ignore it: prompt (none, login, consent,
-// select_account) and max_age both ask for something about the sign-in, a
-// fresh one or none at all, that it would not honour. A code from an old
-// session must not answer a relying party that asked for a new one. code is
-// "" when the request may go on.
+// server does not do, rather than ignore it: a prompt other than login and
+// select_account (which freshPrompt reads), and max_age, both ask for
+// something about the sign-in that it would not honour. code is "" when the
+// request may go on.
 func oidcRefusedAuthorize(q map[string]string) (code, desc string) {
 	switch {
 	case q["prompt"] == "none":
 		return "login_required", "prompt=none is not supported: the person must sign in"
-	case q["prompt"] != "":
-		return "invalid_request", "prompt is not supported"
+	case q["prompt"] != "" && freshPrompt(q["prompt"]) == "":
+		return "invalid_request", "prompt must be login or select_account"
 	case q["max_age"] != "":
 		return "invalid_request", "max_age is not supported"
 	}
@@ -582,8 +582,8 @@ func (s *Server) handleOIDCDiscovery(w http.ResponseWriter, r *http.Request) {
 		"subject_types_supported":               []string{"public"},
 		"id_token_signing_alg_values_supported": []string{"ES256"},
 		"scopes_supported":                      oidcScopesSupported,
-		// prompt and max_age are refused (oidcRefusedAuthorize).
-		"prompt_values_supported": []string{},
+		// Any other prompt, and max_age, are refused (oidcRefusedAuthorize).
+		"prompt_values_supported": []string{authgate.PromptLogin, authgate.PromptSelectAccount},
 		"claims_supported": []string{"sub", "iss", "aud", "exp", "iat", "nonce", "name", "email", "email_verified",
 			"groups", "loomcycle_tenant"},
 		"code_challenge_methods_supported":               []string{"S256"},

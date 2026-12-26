@@ -72,7 +72,7 @@ func (s *Server) startAppGateLogin(w http.ResponseWriter, r *http.Request, req a
 		s.oauthRedirectError(w, r, req.redirectURI, req.state, "temporarily_unavailable", "")
 		return true
 	}
-	u, err := s.beginRedirectLogin(w, r, cfg, gate, loginStart{purpose: store.LoginPurposeApp, app: req})
+	u, err := s.beginRedirectLogin(w, r, cfg, gate, loginStart{purpose: store.LoginPurposeApp, app: req, prompt: req.prompt})
 	if err != nil {
 		slog.Error("oauth: starting an app's gate sign-in failed", "gate", hint, "client", req.client.ID, "err", err)
 		s.oauthRedirectError(w, r, req.redirectURI, req.state, "temporarily_unavailable", "")

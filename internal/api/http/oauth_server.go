@@ -277,8 +277,19 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		p, ui, ok = s.sessionPrincipal(r, id)
 	}
 	req := appCodeRequest{client: client, redirectURI: redirectURI, challenge: q["code_challenge"], state: state,
-		oidcScope: oidcScope, nonce: nonce, guestTenant: s.guestTenantAsked(client, q)}
-	if !ok || ui.session == nil {
+		oidcScope: oidcScope, nonce: nonce, guestTenant: s.guestTenantAsked(client, q), prompt: freshPrompt(q["prompt"])}
+	fresh := true
+	if req.prompt != "" {
+		// The app wants a sign-in made for this request; a session from
+		// before it, live or not, is not one (oauth_fresh.go).
+		var err error
+		if fresh, err = s.sessionAnswersFreshRequest(w, r, q, ui.session); err != nil {
+			slog.ErrorContext(ctx, "oauth: reading a new sign-in request failed", "err", err)
+			back("temporarily_unavailable", "")
+			return
+		}
+	}
+	if !ok || ui.session == nil || !fresh {
 		// A gate hint starts that gate's login here, so the person sees only
 		// the provider and the app; any other hint is ignored. An OIDC
 		// request skips it: the gate's waiting login keeps no scope or
@@ -314,6 +325,9 @@ type appCodeRequest struct {
 	// oidcScope and nonce are an OIDC client's granted scope and nonce.
 	oidcScope string
 	nonce     string
+	// prompt is "login" or "select_account" when the app asked for a new
+	// sign-in, "" otherwise.
+	prompt string
 	// guestTenant is the tenant the person asks to enter as a guest; "" for
 	// their own (guestTenantAsked).
 	guestTenant string

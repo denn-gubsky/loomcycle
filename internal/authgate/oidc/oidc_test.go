@@ -227,6 +227,34 @@ func TestComplete_GoogleRequiresHDAndVerifiedEmail(t *testing.T) {
 	}
 }
 
+// An app's request for a new sign-in reaches the provider as far as it
+// documents prompt: Google has no "login".
+func TestAuthURL_PassesThePromptTheProviderDocuments(t *testing.T) {
+	p := newProvider(t)
+	gen := New("idp", generic(p), p.Server.Client())
+	for _, c := range []struct {
+		gate         *Gate
+		prompt, want string
+	}{{gen, "login", "login"}, {gen, "select_account", "select_account"}, {gen, "", ""}} {
+		assertPrompt(t, c.gate, c.prompt, c.want)
+	}
+	google := googleGate(newProvider(t))
+	assertPrompt(t, google, "login", "select_account")
+	assertPrompt(t, google, "select_account", "select_account")
+}
+
+func assertPrompt(t *testing.T, g *Gate, prompt, want string) {
+	t.Helper()
+	u, err := g.AuthURL(context.Background(), authgate.LoginState{State: "s", Nonce: "n", CodeVerifier: "v", RedirectURI: "https://lc.example/cb", Prompt: prompt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pu, _ := url.Parse(u)
+	if got := pu.Query().Get("prompt"); got != want || pu.Query().Has("max_age") {
+		t.Errorf("%s, prompt %q: sent %q in %s, want %q", g.name, prompt, got, u, want)
+	}
+}
+
 // allow_any_account admits a personal Google account (no hd claim) whose
 // e-mail is verified; an unverified address is still refused, and no hd hint
 // narrows Google's account chooser.

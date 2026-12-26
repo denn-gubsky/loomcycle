@@ -94,6 +94,7 @@ describe("parseLoginConfig", () => {
       logoUrl: "",
       accent: "",
       allowedGates: null,
+      signInAgain: false,
     });
     expect(
       parseLoginConfig({ app: { label: "loomboard", destination: "", allowed_gates: ["entra", 3, "people"] } }).app

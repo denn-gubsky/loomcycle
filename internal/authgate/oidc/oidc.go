@@ -215,6 +215,13 @@ func (g *Gate) AuthURL(ctx context.Context, ls authgate.LoginState) (string, err
 		// checked.
 		extra["hd"] = g.cfg.AllowedDomains[0]
 	}
+	switch {
+	case ls.Prompt == authgate.PromptLogin && g.cfg.Preset == config.OIDCPresetGoogle:
+		// Google documents none, consent and select_account, and no login.
+		extra["prompt"] = authgate.PromptSelectAccount
+	case ls.Prompt != "":
+		extra["prompt"] = ls.Prompt
+	}
 	return g.client(m).AuthCodeURL(ls, true, extra)
 }
 

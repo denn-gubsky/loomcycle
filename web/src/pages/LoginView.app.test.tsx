@@ -74,4 +74,11 @@ describe("LoginView for an app that names its gates", () => {
     await mount();
     expect(window.location.pathname).toBe("/v1/_oauth/authorize");
   });
+
+  it("waits for a new sign-in when the app asks for one, whatever session the browser has", async () => {
+    stubServer({ label: "Board", destination: "board.example", sign_in_again: true }, [entra], "entra");
+    const el = await mount();
+    expect(window.location.pathname).toBe("/ui/login");
+    expect(el.textContent).toContain("Board asks you to sign in again");
+  });
 });

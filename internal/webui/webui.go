@@ -55,6 +55,9 @@ type LoginApp struct {
 	// AllowedGates are the gates the app accepts sign-ins through (its
 	// allowed_gates); absent when it accepts every gate.
 	AllowedGates []string `json:"allowed_gates,omitempty"`
+	// SignInAgain: the app asked for a new sign-in and this browser has not
+	// made one since, so the page must not continue with the session it has.
+	SignInAgain bool `json:"sign_in_again,omitempty"`
 }
 
 // LoginGate is one sign-in option on the login page.
