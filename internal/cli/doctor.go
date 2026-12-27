@@ -148,6 +148,7 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 		r.warn("Providers", msg)
 	}
 	awsProviders := cfg.AWSAuthProviders()
+	var keyed []string // the providers this environment can call
 	for _, p := range providers {
 		if _, ok := awsProviders[p]; ok {
 			continue // checked below, by its AWS identity
@@ -171,9 +172,11 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 			r.warn(fmt.Sprintf("Provider %s", p), fmt.Sprintf("%s not set", envVar))
 		} else {
 			r.pass(fmt.Sprintf("Provider %s", p), fmt.Sprintf("%s set", envVar))
+			keyed = append(keyed, p)
 		}
 	}
 
+	checkKeyExchange(r, cfg, keyed)
 	checkAWSProviders(r, cfg)
 	checkEmbedder(r, cfg)
 	checkEdgeGates(r, cfg)
@@ -185,9 +188,10 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 		r.fail("Storage backend", storageDetail)
 	}
 	checkSecretFileModes(r, cfg, stack)
+	checkCryptoKeys(r, cfg)
 
-	// doctor reads the configuration only and opens no database, so it cannot
-	// see the grant; on a Postgres store with several principals it says what
+	// Beyond counting crypto keys doctor asks the database nothing, so it does
+	// not see the grant; on a Postgres store with several principals it says what
 	// to check (the running server's /healthz reports it when missing).
 	if cfg.StorageBackend() == "postgres" && cfg.DeclaredPrincipals() > 1 {
 		r.warn("SQL Memory temp_file_limit", "several principals on Postgres: check that the SQL Memory admin role holds GRANT SET ON PARAMETER temp_file_limit (Postgres 15+); without it one tenant's spilled sorts can fill the database server's disk. The running server reports a missing grant in /healthz warnings")
@@ -440,6 +444,13 @@ type configForDoctor interface {
 	// Embedder describes the memory embedder the server would build, or nil
 	// when none is configured. An error is what would stop the server at boot.
 	Embedder() (*DoctorEmbedder, error)
+	// ProviderEndpoint is where a provider's calls go, "" when unknown.
+	ProviderEndpoint(id string) string
+	// PostQuantum is crypto.post_quantum, resolved (RFC JD).
+	PostQuantum() string
+	// StoredKeyTypes counts the store's crypto keys by type; nil when there is
+	// no store yet.
+	StoredKeyTypes(ctx context.Context) (map[string]int, error)
 	// EdgeGateProbes lists the endpoints the configured header and awsiam
 	// sign-in gates reach at sign-in time (RFC FA P3).
 	EdgeGateProbes() []DoctorEdgeProbe

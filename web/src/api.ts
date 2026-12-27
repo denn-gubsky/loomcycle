@@ -5940,6 +5940,8 @@ export interface CredentialMeta {
   usage?: "crypto" | "oauth";
   oauth?: OAuthCredentialInfo;
   key_type?: string;
+  // True for a key type a quantum computer would break (elliptic-curve, RSA).
+  quantum_vulnerable?: boolean;
   // The external KMS holding the key (vault, aws_kms, gcp_kms); absent for a
   // key held here. Its versions are the KMS's, rotated and retired there.
   key_backend?: string;

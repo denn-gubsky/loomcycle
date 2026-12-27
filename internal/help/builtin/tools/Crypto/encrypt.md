@@ -7,17 +7,20 @@ encryptions of the same text differ. It works three ways:
 
 - with a held symmetric key (`aes-256-gcm`, `xchacha20-poly1305`): an envelope
   by default, or `raw`, or (`aes-256-gcm` only) `jwe`;
-- with a held recipient key (`x25519`, `rsa-oaep-*`): a JWE to that key's own
-  public half, which only its holder decrypts;
-- with `public_key`: a JWE to someone else's X25519 or RSA public key. This
+- with a held post-quantum recipient key (`mlkem768-x25519`, `mlkem1024-p384`):
+  an envelope by default, or `raw` or `jwe`, sealed to that key's public half;
+- with a held `x25519` or `rsa-oaep-*` key: a JWE to that key's own public
+  half, which only its holder decrypts;
+- with `public_key`: a JWE to someone else's public key: the JWK of an `mlkem`
+  key, or an X25519 or RSA key as JWK or PEM. This
   holds no key, so it needs no crypto scope.
 
 ## Arguments
 
 - `key`, `cred` or `run` — the key. With `cred` or `run`, also `key_type` and,
   if needed, `key_encoding` or `derive`. Or `public_key` instead of all three.
-- `public_key` — someone else's X25519 or RSA public key, as PEM or JWK, in
-  place of a held key.
+- `public_key` — someone else's public key, in place of a held key: the JWK of
+  an `mlkem` key, or an X25519 or RSA key as PEM or JWK.
 - `plaintext` — what to encrypt. Text, or base64 bytes with
   `input_encoding: "base64"`. It is never stored in the transcript.
 - `from` — read the plaintext from a store instead: `volume:<path>`,
@@ -28,8 +31,10 @@ encryptions of the same text differ. It works three ways:
 - `input_encoding` — `text` (default) or `base64`.
 - `context` — associated data. The ciphertext decrypts only with the same
   `context`. Use it to tie the value to the record or field it belongs to. A
-  JWE carries none, so `context` is refused with it.
-- `format` — `envelope` (default for symmetric keys), `raw` or `jwe`.
+  JWE carries none, so `context` is refused with it. With an `mlkem` key it does
+  not prove who made the ciphertext: anyone with the public key can make one.
+  For data you write and read yourself, use a symmetric key.
+- `format` — `envelope` (default for symmetric and `mlkem` keys), `raw` or `jwe`.
 
 ## Returns
 

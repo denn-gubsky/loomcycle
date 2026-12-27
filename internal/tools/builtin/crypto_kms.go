@@ -200,13 +200,80 @@ func extVersion(k *cryptoKey, ref keyRef, kid string) int {
 	return 0
 }
 
+// externalBody is the sealed bytes of a symmetric ciphertext a KMS made: an
+// envelope's body, or the base64 of a raw one.
+func externalBody(in cryptoInput, env *cryptoops.Envelope) ([]byte, tools.Result, bool) {
+	tok := strings.TrimSpace(in.Ciphertext)
+	switch {
+	case tok == "":
+		return nil, errValidation(in.Op+": ciphertext is required", ""), false
+	case env != nil:
+		return env.Body, tools.Result{}, true
+	case cryptoops.IsJWE(tok):
+		if in.Context != "" {
+			return nil, errValidation(in.Op+": a JWE carries no context", "Drop context."), false
+		}
+		return nil, didNotDecrypt(), false
+	}
+	b, err := base64.StdEncoding.DecodeString(tok)
+	if err != nil {
+		return nil, didNotDecrypt(), false
+	}
+	return b, tools.Result{}, true
+}
+
+// openExternal decrypts a ciphertext with a key an external KMS holds and
+// reports the version used.
+func (c *Crypto) openExternal(ctx context.Context, k *cryptoKey, tenant string, in cryptoInput, env *cryptoops.Envelope, ref keyRef) ([]byte, int, tools.Result, bool) {
+	cl := k.ext
+	if !strings.HasPrefix(string(k.keyType), "rsa-oaep-") {
+		body, res, ok := externalBody(in, env)
+		if !ok {
+			return nil, 0, res, false
+		}
+		pt, v, err := cl.Decrypt(ctx, body, cryptoops.AAD(tenant, k.source, k.name, 0, in.Context))
+		if err != nil {
+			return nil, 0, kmsFailure(in.Op, err), false
+		}
+		if v == 0 && env != nil {
+			v = env.Version
+		}
+		return pt, v, tools.Result{}, true
+	}
+	tok := strings.TrimSpace(in.Ciphertext)
+	switch {
+	case tok == "":
+		return nil, 0, errValidation(in.Op+": ciphertext is required", ""), false
+	case env != nil || !cryptoops.IsJWE(tok):
+		return nil, 0, didNotDecrypt(), false
+	case in.Context != "":
+		return nil, 0, errValidation(in.Op+": a JWE carries no context", "Drop context."), false
+	}
+	v := extVersion(k, ref, cryptoops.JWEKid(tok))
+	used := v
+	pt, _, ok, err := cryptoops.DecryptJWEUnwrap(k.keyType, tok, func(ek []byte) ([]byte, error) {
+		cek, uv, err := cl.DecryptOAEP(ctx, ek, v)
+		if errors.Is(err, kms.ErrDecrypt) {
+			return nil, nil // opaque, as a wrong key is
+		}
+		used = uv
+		return cek, err
+	})
+	if err != nil {
+		return nil, 0, kmsFailure(in.Op, err), false
+	}
+	if !ok {
+		return nil, 0, didNotDecrypt(), false
+	}
+	return pt, used, tools.Result{}, true
+}
+
 // execExternal runs a keyed op on a key an external KMS holds. The op is
 // already allowed for the key type. The associated data is the held key's,
 // with version 0: the KMS's ciphertext carries its own version.
 func (c *Crypto) execExternal(ctx context.Context, k *cryptoKey, tenant string, in cryptoInput, env *cryptoops.Envelope, ref keyRef, ev *audit.Event) tools.Result {
 	cl := k.ext
 	aad := func() []byte { return cryptoops.AAD(tenant, k.source, k.name, 0, in.Context) }
-	isJWE := cryptoops.IsJWE(strings.TrimSpace(in.Ciphertext))
 	oaep := strings.HasPrefix(string(k.keyType), "rsa-oaep-")
 
 	switch in.Op {
@@ -250,61 +317,36 @@ func (c *Crypto) execExternal(ctx context.Context, k *cryptoKey, tenant string, 
 		}
 		return errValidation(fmt.Sprintf("encrypt: format %q", in.Format), "Use envelope or raw.")
 
-	case "decrypt", "rewrap":
-		if in.Ciphertext == "" {
-			return errValidation(in.Op+": ciphertext is required", "")
+	case "decrypt":
+		pt, v, res, ok := c.openExternal(ctx, k, tenant, in, env, ref)
+		if !ok {
+			return res
 		}
-		if isJWE && in.Context != "" {
-			return errValidation(in.Op+": a JWE carries no context", "Drop context.")
-		}
+		ev.CryptoVersion = v
+		return decryptOutput(ctx, in, pt, v)
+
+	case "rewrap":
 		if oaep {
-			if !isJWE || env != nil {
-				return didNotDecrypt()
-			}
-			tok := strings.TrimSpace(in.Ciphertext)
-			v := extVersion(k, ref, cryptoops.JWEKid(tok))
-			used := v
-			pt, _, ok, err := cryptoops.DecryptJWEUnwrap(k.keyType, tok, func(ek []byte) ([]byte, error) {
-				cek, uv, err := cl.DecryptOAEP(ctx, ek, v)
-				if errors.Is(err, kms.ErrDecrypt) {
-					return nil, nil // opaque, as a wrong key is
-				}
-				used = uv
-				return cek, err
-			})
-			if err != nil {
-				return kmsFailure(in.Op, err)
-			}
+			// The KMS rewraps only its own symmetric ciphertexts: open the JWE
+			// and seal it again to the key's current public half.
+			pt, from, res, ok := c.openExternal(ctx, k, tenant, in, env, ref)
 			if !ok {
-				return didNotDecrypt()
+				return res
 			}
-			ev.CryptoVersion = used
-			// Only decrypt gets here: a recipient key has no rewrap.
-			return decryptOutput(ctx, in, pt, used)
-		}
-		if isJWE {
-			return didNotDecrypt()
-		}
-		var body []byte
-		if env != nil {
-			body = env.Body
-		} else {
-			b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(in.Ciphertext))
+			pub, v, err := cl.PublicKey(ctx, 0)
 			if err != nil {
-				return didNotDecrypt()
+				return kmsFailure("rewrap", err)
 			}
-			body = b
-		}
-		if in.Op == "decrypt" {
-			pt, v, err := cl.Decrypt(ctx, body, aad())
+			tok, err := cryptoops.EncryptJWETo(k.keyType, pub, pt, extKid(k, v))
 			if err != nil {
-				return kmsFailure("decrypt", err)
-			}
-			if v == 0 && env != nil {
-				v = env.Version
+				return errTransient("rewrap failed", "Try again.")
 			}
 			ev.CryptoVersion = v
-			return decryptOutput(ctx, in, pt, v)
+			return cryptoJSON(map[string]any{"ciphertext": tok, "format": "jwe", "from_version": from, "key_version": v})
+		}
+		body, res, ok := externalBody(in, env)
+		if !ok {
+			return res
 		}
 		nb, v, err := cl.Rewrap(ctx, body, aad())
 		if err != nil {
@@ -564,6 +606,9 @@ func (c *CredentialDef) execCreateExternal(ctx context.Context, id credential.Id
 	if err != nil {
 		return errValidation("create: "+err.Error(), "A crypto key needs key_type."), nil
 	}
+	if res, refused := c.PostQuantum.refusesNew("create", kt); refused {
+		return res, nil
+	}
 	ref, err := externalRef(in.Backend, in.External)
 	if err != nil {
 		return errValidation("create: "+err.Error(), "See Context op=help topic=credentials for each backend's fields."), nil
@@ -607,5 +652,5 @@ func (c *CredentialDef) execCreateExternal(ctx context.Context, id credential.Id
 	if err != nil {
 		return keyOpFailure("crypto_key_create", id.Name, id.Scope, err), nil
 	}
-	return jsonResult(credentialMeta(m, "stored"))
+	return jsonResult(c.newKeyMeta(m, kt))
 }

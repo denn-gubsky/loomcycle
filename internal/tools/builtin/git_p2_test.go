@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -110,6 +111,10 @@ func TestGit_SigningNeedsAReachableEd25519Key(t *testing.T) {
 		t.Errorf("a refused signature still committed: head %v", h)
 	}
 	// A deployment with no Crypto tool cannot sign at all.
+	// crypto.post_quantum: require refuses an elliptic-curve signature here too.
+	g.Crypto.PostQuantum = config.PostQuantumRequire
+	wantGitClass(t, g, ctx, map[string]any{"op": "commit", "message": "m", "sign_key": "ed"}, "sign_key_refused")
+	g.Crypto.PostQuantum = ""
 	wantGitClass(t, &Git{}, ctx, map[string]any{"op": "commit", "message": "m", "sign_key": "ed"}, "signing_unavailable")
 }
 

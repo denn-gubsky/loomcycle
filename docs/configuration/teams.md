@@ -81,8 +81,8 @@ holds the name) or `not_written` (the boot refused it, or the active version is
 retired). `detail` gives the reason. The reason a team was refused is known only
 to the replica that ran the reconcile; another replica's `detail` says so, and
 `reconciled_at` is present only on the replica that ran it. The Web UI's Health
-page shows the same table. `loomcycle doctor` does not report it, because it
-does not open the store.
+page shows the same table. `loomcycle doctor` does not report it: it
+reads no definitions from the store.
 
 ```sh
 curl -H "Authorization: Bearer $LOOMCYCLE_AUTH_TOKEN" http://localhost:8787/v1/_config/teams

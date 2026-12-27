@@ -51,8 +51,8 @@ func TestNewKeyTypes_OpsAndPredicates(t *testing.T) {
 		k   KeyType
 		ops []string
 	}{
-		{X25519, []string{OpEncrypt, OpDecrypt, OpPublicKey}},
-		{RSAOAEP3072, []string{OpEncrypt, OpDecrypt, OpPublicKey}},
+		{X25519, []string{OpEncrypt, OpDecrypt, OpRewrap, OpPublicKey}},
+		{RSAOAEP3072, []string{OpEncrypt, OpDecrypt, OpRewrap, OpPublicKey}},
 		{RSAPSS4096, []string{OpSign, OpVerify, OpPublicKey}},
 	} {
 		if strings.Join(c.k.Ops(), ",") != strings.Join(c.ops, ",") {

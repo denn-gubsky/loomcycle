@@ -39,7 +39,13 @@ func newAEAD(k KeyType, key []byte) (cipher.AEAD, error) {
 // nonce||ciphertext||tag with a fresh random nonce (12 bytes for AES-256-GCM,
 // 24 for XChaCha20-Poly1305). A random 96-bit GCM nonce is safe for well under
 // 2^32 messages per key; callers expecting more should prefer XChaCha20.
+//
+// For an ML-KEM hybrid type key is the private seed, and the result is
+// enc||ciphertext||tag under a content key made for this one message.
 func Seal(k KeyType, key, plaintext, aad []byte) ([]byte, error) {
+	if k.IsHybridKEM() {
+		return sealHybrid(k, key, plaintext, aad)
+	}
 	a, err := newAEAD(k, key)
 	if err != nil {
 		return nil, err
@@ -67,6 +73,9 @@ func sealWithNonce(k KeyType, key, nonce, plaintext, aad []byte) ([]byte, error)
 
 // Open reverses Seal. Every failure returns ErrDecrypt and nothing else.
 func Open(k KeyType, key, sealed, aad []byte) ([]byte, error) {
+	if k.IsHybridKEM() {
+		return openHybrid(k, key, sealed, aad)
+	}
 	a, err := newAEAD(k, key)
 	if err != nil {
 		return nil, ErrDecrypt

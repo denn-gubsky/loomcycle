@@ -476,13 +476,14 @@ func (b *boot) buildToolsFiles(httpTool *builtin.HTTP) {
 	// key (LOOMCYCLE_SECRET_KEY) are available. In-loop with tenant/user/agent
 	// scope isolation; the plaintext value is masked from the persisted
 	// transcript at store time (see maskCredentialCreateValue).
-	credentialDefTool := &builtin.CredentialDef{}
+	postQuantum := builtin.PostQuantumPolicy(cfg.Crypto.ResolvedPostQuantum())
+	credentialDefTool := &builtin.CredentialDef{PostQuantum: postQuantum}
 	b.allTools = append(b.allTools, credentialDefTool)
 
 	// RFC EP — the Crypto tool: encrypt / sign / MAC / TOTP with keys the
 	// runtime holds. Engine late-bound with CredentialDef's; an agent uses keys
 	// only from the scopes its crypto_scopes grants (RunPolicy.Crypto).
-	cryptoTool := &builtin.Crypto{}
+	cryptoTool := &builtin.Crypto{PostQuantum: postQuantum}
 	b.allTools = append(b.allTools, cryptoTool)
 
 	// RFC AL — the Path tool (Unix-like VFS over the dirents substrate). Store

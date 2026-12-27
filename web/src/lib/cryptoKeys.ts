@@ -18,6 +18,8 @@ export const CRYPTO_KEY_TYPES = [
   "ed25519",
   "ecdsa-p256",
   "totp",
+  "mlkem768-x25519",
+  "mlkem1024-p384",
   "x25519",
   "rsa-oaep-2048",
   "rsa-oaep-3072",

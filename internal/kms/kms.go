@@ -177,7 +177,7 @@ func New(ref Ref, keyType string, opts Options) (Client, error) {
 		return nil, err
 	}
 	if !knownType(keyType) {
-		return nil, fmt.Errorf("kms: unknown key type %q", keyType)
+		return nil, fmt.Errorf("kms: a key of type %q cannot be held in a KMS", keyType)
 	}
 	if !kindSupports(ref.Kind, keyType) {
 		return nil, fmt.Errorf("kms: %s does not support key type %s: %w", ref.Kind, keyType, ErrUnsupported)

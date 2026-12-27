@@ -53,9 +53,19 @@ Each key type does certain operations:
   as a JWS token
 - `ed25519`, `ecdsa-p256`, `rsa-pss-2048` / `-3072` / `-4096` — `sign`,
   `verify`, `public_key`
-- `x25519`, `rsa-oaep-2048` / `-3072` / `-4096` — `encrypt` (to the key's own
-  public half), `decrypt`, `public_key`
+- `mlkem768-x25519`, `mlkem1024-p384` — `encrypt` (to the key's own public
+  half), `decrypt`, `rewrap`, `public_key`. **Use these to encrypt to a public
+  key**: they combine a post-quantum algorithm (ML-KEM) with an elliptic curve,
+  so the data stays safe as long as either one holds
+- `x25519`, `rsa-oaep-2048` / `-3072` / `-4096` — the same ops, for a partner
+  that cannot use an `mlkem` key. A quantum computer could break them
 - `totp` — `totp`
+
+A symmetric key (`aes-256-gcm`, `xchacha20-poly1305`, HMAC) is already safe
+against quantum computers. `CredentialDef op=list` marks a key type that is not
+with `quantum_vulnerable: true`. To move data to a new key, use `rewrap` with
+`to_key`. An operator may set the runtime to refuse new use of such keys; it
+still decrypts and verifies with them.
 
 An RSA key either signs (`rsa-pss-*`) or decrypts (`rsa-oaep-*`), never both.
 
@@ -71,7 +81,7 @@ rotates and retires it in the KMS, not with CredentialDef.
 
 ## Formats and context
 
-`encrypt` with a symmetric key returns an **envelope** by default:
+`encrypt` with a symmetric or an `mlkem` key returns an **envelope** by default:
 `lcx1:<source>:<name>:<version>:…`. It names its key and that key's scope, so
 `decrypt` of a crypto key's envelope needs only the ciphertext (for a `cred` or
 `run` key, name it again with its `key_type`). Ask for `format: "raw"` (base64
@@ -79,8 +89,10 @@ of nonce, ciphertext and tag) only for a system that reads that form.
 
 A **JWE** (`format: "jwe"`) is the standard JOSE form other systems read. It
 is the only form for an `x25519` or `rsa-oaep` key and for `encrypt` with a
-`public_key`; an `aes-256-gcm` key can make one too. Decrypting a JWE needs the
-key named.
+`public_key`; an `aes-256-gcm` or `mlkem` key can make one too. Decrypting a JWE
+needs the key named. An `mlkem` JWE follows an IETF draft (`HPKE-9`,
+`HPKE-10`), so few other systems read it yet; for your own data prefer the
+envelope.
 
 `context` ties a ciphertext to what it belongs to, such as `invoice:1234`. It
 decrypts only with the same `context`. Use it whenever a value belongs to one

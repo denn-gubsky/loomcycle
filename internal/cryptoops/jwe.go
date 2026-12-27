@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/hpke"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -16,10 +17,11 @@ import (
 	"strings"
 )
 
-// JWE compact serialization (RFC 7516) for the three things a JWE is used for
+// JWE compact serialization (RFC 7516) for the things a JWE is used for
 // here: a symmetric key (alg "dir"), an X25519 recipient (alg "ECDH-ES",
-// RFC 8037) and an RSA recipient (alg "RSA-OAEP-256"). The content encryption
-// is always A256GCM. As with JWS, the algorithm comes from the key type, never
+// RFC 8037), an RSA recipient (alg "RSA-OAEP-256") and an ML-KEM hybrid
+// recipient (alg "HPKE-9" / "HPKE-10", see hpke.go). The content encryption
+// is always AES-256-GCM. As with JWS, the algorithm comes from the key type, never
 // from the token: decrypt computes the one alg its key allows and refuses any
 // token naming another, plus any zip or crit header, so a token cannot steer
 // how it is opened.
@@ -43,17 +45,24 @@ func jweAlg(k KeyType) (string, error) {
 		return jweAlgECDHES, nil
 	case k.isRSAOAEP():
 		return jweAlgRSA, nil
+	case k == MLKEM768X25519:
+		return jweAlgHPKE9, nil
+	case k == MLKEM1024P384:
+		return jweAlgHPKE10, nil
 	}
-	return "", fmt.Errorf("cryptoops: %s has no JWE algorithm (JWE needs aes-256-gcm, x25519 or rsa-oaep-*)", k)
+	return "", fmt.Errorf("cryptoops: %s has no JWE algorithm (JWE needs aes-256-gcm, mlkem768-x25519, mlkem1024-p384, x25519 or rsa-oaep-*)", k)
 }
 
 // jweHeader marshals with a fixed field order, so the same inputs give the
 // same header bytes.
 type jweHeader struct {
 	Alg string         `json:"alg"`
-	Enc string         `json:"enc"`
+	Enc string         `json:"enc,omitempty"` // absent only for HPKE
 	Kid string         `json:"kid,omitempty"`
 	Epk map[string]any `json:"epk,omitempty"`
+	// Ek is read only to refuse it: the encapsulated key of a mode not used
+	// here (HPKE key encryption).
+	Ek any `json:"ek,omitempty"`
 }
 
 // EncryptJWEDirect seals plaintext under a 32-byte aes-256-gcm key as a JWE
@@ -66,11 +75,14 @@ func EncryptJWEDirect(key, plaintext []byte, kid string) (string, error) {
 }
 
 // EncryptJWETo seals plaintext to a recipient's public key: an X25519 key
-// (ECDH-ES, an ephemeral key per token) or an RSA key (RSA-OAEP-256 wrapping a
-// random content key). k is the recipient type, which pub must match exactly.
+// (ECDH-ES, an ephemeral key per token), an RSA key (RSA-OAEP-256 wrapping a
+// random content key) or an ML-KEM hybrid key (HPKE). k is the recipient type, which pub must match exactly.
 func EncryptJWETo(k KeyType, pub crypto.PublicKey, plaintext []byte, kid string) (string, error) {
 	if !k.IsRecipient() || !publicMatches(k, pub) {
 		return "", fmt.Errorf("cryptoops: cannot encrypt to a %T as %s", pub, k)
+	}
+	if k.IsHybridKEM() {
+		return sealHPKEJWE(k, pub.(hpke.PublicKey), plaintext, kid)
 	}
 	if k == X25519 {
 		eph, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -96,13 +108,20 @@ func EncryptJWETo(k KeyType, pub crypto.PublicKey, plaintext []byte, kid string)
 	return sealJWE(jweHeader{Alg: jweAlgRSA, Enc: jweEnc, Kid: kid}, ek, cek, plaintext)
 }
 
-func sealJWE(h jweHeader, encryptedKey, cek, plaintext []byte) (string, error) {
+func encodeJWEHeader(h jweHeader) (string, error) {
 	hb, err := json.Marshal(h)
 	if err != nil {
 		return "", err
 	}
+	return base64.RawURLEncoding.EncodeToString(hb), nil
+}
+
+func sealJWE(h jweHeader, encryptedKey, cek, plaintext []byte) (string, error) {
+	protected, err := encodeJWEHeader(h)
+	if err != nil {
+		return "", err
+	}
 	b64 := base64.RawURLEncoding.EncodeToString
-	protected := b64(hb)
 	gcm, err := newJWEGCM(cek)
 	if err != nil {
 		return "", err
@@ -135,7 +154,8 @@ func JWEKid(token string) string {
 }
 
 // DecryptJWE opens a compact JWE with held key material for k (a 32-byte
-// aes-256-gcm key, an X25519 private scalar, or an RSA-OAEP PKCS#8 key) and
+// aes-256-gcm key, an X25519 private scalar, an RSA-OAEP PKCS#8 key, or an
+// ML-KEM hybrid seed) and
 // returns the plaintext and the header's kid. Any failure is ok == false with
 // no detail, so the function is no oracle for which part was wrong.
 func DecryptJWE(k KeyType, key []byte, token string) (plaintext []byte, kid string, ok bool) {
@@ -144,7 +164,17 @@ func DecryptJWE(k KeyType, key []byte, token string) (plaintext []byte, kid stri
 		return nil, "", false
 	}
 	h, parts, ok := jweParseHeader(token)
-	if !ok || h.Alg != wantAlg || h.Enc != jweEnc {
+	if !ok || h.Alg != wantAlg {
+		return nil, "", false
+	}
+	if k.IsHybridKEM() {
+		pt, ok := openHPKEJWE(k, key, h, parts)
+		if !ok {
+			return nil, "", false
+		}
+		return pt, h.Kid, true
+	}
+	if h.Enc != jweEnc {
 		return nil, "", false
 	}
 	dec := base64.RawURLEncoding.Strict().DecodeString

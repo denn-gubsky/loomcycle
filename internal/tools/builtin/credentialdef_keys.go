@@ -75,6 +75,9 @@ func (c *CredentialDef) execCreateKey(ctx context.Context, tenantID, scope, scop
 	if err != nil {
 		return errValidation("create: "+err.Error(), "A crypto key needs key_type."), nil
 	}
+	if res, refused := c.PostQuantum.refusesNew("create", kt); refused {
+		return res, nil
+	}
 	if in.Value == "" {
 		return errValidation("create: value is required (the key material to import)", "Use op generate to make a new key nobody sees."), nil
 	}
@@ -111,6 +114,9 @@ func (c *CredentialDef) execKeyOp(ctx context.Context, tenantID, scope, scopeID 
 		if err != nil {
 			return errValidation("generate: "+err.Error(), "Name the key_type."), nil
 		}
+		if res, refused := c.PostQuantum.refusesNew("generate", kt); refused {
+			return res, nil
+		}
 		expires, res, ok := parseExpiry("generate", in.ExpiresAt)
 		if !ok {
 			return res, nil
@@ -135,6 +141,9 @@ func (c *CredentialDef) execKeyOp(ctx context.Context, tenantID, scope, scopeID 
 		kt, err := cryptoops.ParseKeyType(meta.KeyType)
 		if err != nil {
 			return errBusiness("rotate: the key has a type this build does not know", ""), nil
+		}
+		if res, refused := c.PostQuantum.refusesNew("rotate", kt); refused {
+			return res, nil
 		}
 		var material []byte
 		if in.Value != "" {
@@ -186,6 +195,9 @@ func (c *CredentialDef) execKeyOp(ctx context.Context, tenantID, scope, scopeID 
 		if in.Blob == "" {
 			return errValidation("import_key: blob is required", "Pass what export_key returned."), nil
 		}
+		// crypto.post_quantum does not refuse an import: a key of an old type
+		// moves with the data it decrypts, and encrypting or signing with it is
+		// refused where that is the policy.
 		m, err := c.Engine.ImportCryptoKey(ctx, id, in.Blob, in.Passphrase)
 		c.recordKey(ctx, "crypto_key_import", id, m.KeyType, m.CurrentVersion, err)
 		if err != nil {
@@ -208,7 +220,17 @@ func (c *CredentialDef) putKey(ctx context.Context, action string, id credential
 	if err != nil {
 		return keyOpFailure(action, id.Name, id.Scope, err), nil
 	}
-	return jsonResult(credentialMeta(m, "stored"))
+	return jsonResult(c.newKeyMeta(m, kt))
+}
+
+// newKeyMeta is a new crypto key's result, with a warning when a quantum
+// computer would break its type and there is another to use.
+func (c *CredentialDef) newKeyMeta(m credential.Meta, kt cryptoops.KeyType) map[string]any {
+	out := credentialMeta(m, "stored")
+	if w := c.PostQuantum.warning(kt); w != "" {
+		out["warning"] = w
+	}
+	return out
 }
 
 // refuseShadow refuses a crypto key under a name another scope this caller

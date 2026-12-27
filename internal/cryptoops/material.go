@@ -36,7 +36,7 @@ const (
 // Generate creates fresh canonical material for k from crypto/rand.
 func Generate(k KeyType) ([]byte, error) {
 	switch k {
-	case AES256GCM, XChaCha20Poly1305, HMACSHA256, Ed25519:
+	case AES256GCM, XChaCha20Poly1305, HMACSHA256, Ed25519, MLKEM768X25519, MLKEM1024P384:
 		return RandomBytes(32)
 	case HMACSHA512:
 		return RandomBytes(64)
@@ -108,6 +108,10 @@ func ValidateMaterial(k KeyType, m []byte) error {
 		if _, err := ecdh.X25519().NewPrivateKey(m); err != nil {
 			return fmt.Errorf("cryptoops: %s key is not a valid X25519 private key", k)
 		}
+	case MLKEM768X25519, MLKEM1024P384:
+		if _, err := hybridPrivate(k, m); err != nil {
+			return err
+		}
 	default:
 		if k.rsaBits() == 0 {
 			return unknownType(k)
@@ -122,8 +126,9 @@ func ValidateMaterial(k KeyType, m []byte) error {
 // ParseMaterial reads a stored or operator-supplied value into canonical
 // material for k, then validates its shape.
 //
-// encoding is one of "" (auto: base64 for AEAD/HMAC, base32 for TOTP, PEM for
-// the asymmetric types — the form each kind is usually handed around in),
+// encoding is one of "" (auto: base64 for AEAD/HMAC and the ML-KEM hybrids
+// (the seed; also a JWK's "priv"), base32 for TOTP, PEM for the other
+// asymmetric types — the form each kind is usually handed around in),
 // "raw", "base64", "hex", "base32" or "pem". Non-raw values are trimmed of
 // surrounding whitespace, which copy-paste routinely adds.
 //
@@ -137,7 +142,7 @@ func ParseMaterial(k KeyType, value string, encoding string) ([]byte, error) {
 	}
 	if encoding == "" {
 		switch {
-		case k.IsAEAD(), k.IsMAC():
+		case k.IsAEAD(), k.IsMAC(), k.IsHybridKEM():
 			encoding = "base64"
 		case k == TOTP:
 			encoding = "base32"
@@ -209,6 +214,9 @@ func decodeBase32Lenient(s string) ([]byte, error) {
 func parsePrivatePEM(k KeyType, s string) ([]byte, error) {
 	if !k.IsSigning() && !k.IsRecipient() {
 		return nil, errors.New("PEM is only accepted for asymmetric key types")
+	}
+	if k.IsHybridKEM() {
+		return nil, fmt.Errorf("a %s key has no PEM form; give its 32-byte seed as base64 or hex", k)
 	}
 	block, rest := pem.Decode([]byte(s))
 	if block == nil {

@@ -1004,6 +1004,14 @@ function CryptoKeyDetails({ r }: { r: CredentialMeta }) {
       <span className="status-pill status-ok" title={t("access.credentials.key.pill.title")}>
         {t("access.credentials.kind.crypto", { type: r.key_type ?? "?" })}
       </span>
+      {r.quantum_vulnerable && (
+        <>
+          {" "}
+          <span className="status-pill status-warn" title={t("access.credentials.key.quantum.title")}>
+            {t("access.credentials.key.quantum")}
+          </span>
+        </>
+      )}
       <div className="settings-muted">
         {versionSummary(r, t)}
         {r.expires_at &&
