@@ -227,7 +227,7 @@ func resolveExternalGate(c *Config, name string, g AuthGateConfig, deployment Au
 		}
 		out.HMACSecretEnv = env
 	default:
-		return nil, fmt.Errorf("%s: public_key (an Ed25519 or P-256 public JWK) or hmac_secret_env is required", where)
+		return nil, fmt.Errorf("%s: public_key (an Ed25519, P-256 or ML-DSA public JWK) or hmac_secret_env is required", where)
 	}
 	var err error
 	if out.MaxSyncRemovals, out.MaxSyncRemovalsPercent, err = parseMaxSyncRemovals(where, e.MaxSyncRemovals); err != nil {

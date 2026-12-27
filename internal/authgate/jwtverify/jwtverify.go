@@ -28,8 +28,9 @@ import (
 // DefaultSkew is the clock skew tolerated on exp, nbf and iat (RFC FA §8).
 const DefaultSkew = 5 * time.Minute
 
-// MaxTokenBytes bounds a token before it is parsed.
-const MaxTokenBytes = 16 << 10
+// MaxTokenBytes bounds a token before it is parsed. An ML-DSA-87 signature
+// takes about 6 KB of it, beside up to 200 group ids.
+const MaxTokenBytes = 32 << 10
 
 // AsymmetricAlgorithms are the signature algorithms a gate may allow. A
 // shared-secret HMAC (HS*) is never one: a verifier keyed by a provider's
@@ -41,6 +42,7 @@ var AsymmetricAlgorithms = []jose.SignatureAlgorithm{
 	jose.PS256, jose.PS384, jose.PS512,
 	jose.ES256, jose.ES384, jose.ES512,
 	jose.EdDSA,
+	jose.MLDSA44, jose.MLDSA65, jose.MLDSA87, // post-quantum (RFC 9964)
 }
 
 // ErrInvalid is wrapped by every refusal. The detail is for logs; callers

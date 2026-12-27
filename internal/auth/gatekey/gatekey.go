@@ -10,6 +10,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	_ "crypto/sha256" // registers crypto.SHA256 for the thumbprint
 	"crypto/subtle"
 	"encoding/base64"
@@ -31,7 +32,8 @@ type Key struct {
 	thumb  string
 }
 
-// Algorithm is the JWS algorithm this key verifies (EdDSA, ES256 or HS256).
+// Algorithm is the JWS algorithm this key verifies (EdDSA, ES256,
+// ML-DSA-44/65/87 or HS256).
 func (k Key) Algorithm() string { return string(k.alg) }
 
 // KeyID is the JWK's kid, when it had one.
@@ -63,13 +65,13 @@ func (k Key) Same(o Key) bool {
 // Symmetric reports whether the key is a shared HMAC secret.
 func (k Key) Symmetric() bool { return k.alg == jose.HS256 }
 
-// ParsePublicJWK parses the operator's pinned key: an Ed25519 (kty OKP) or a
-// P-256 (kty EC) PUBLIC JWK. A private key is refused — config holds only what
+// ParsePublicJWK parses the operator's pinned key: an Ed25519 (kty OKP), a
+// P-256 (kty EC) or an ML-DSA (kty AKP, RFC 9964) PUBLIC JWK. A private key is refused — config holds only what
 // verifies, and a private key there would let anyone who reads the config
 // mint assertions.
 func ParsePublicJWK(raw []byte) (Key, error) {
 	if hasPrivatePart(raw) {
-		return Key{}, errors.New("the JWK holds a private key (\"d\"); register only the public key")
+		return Key{}, errors.New("the JWK holds a private key; register only the public key")
 	}
 	var jwk jose.JSONWebKey
 	if err := jwk.UnmarshalJSON(raw); err != nil {
@@ -87,8 +89,12 @@ func ParsePublicJWK(raw []byte) (Key, error) {
 			return Key{}, errors.New("an EC key must be on P-256 (ES256)")
 		}
 		alg = jose.ES256
+	case *mldsa.PublicKey:
+		// The parser took the parameter set from the JWK's required alg and
+		// checked the key's length against it.
+		alg = jose.SignatureAlgorithm(jwk.Algorithm)
 	default:
-		return Key{}, errors.New("the key must be Ed25519 (kty OKP) or P-256 (kty EC)")
+		return Key{}, errors.New("the key must be Ed25519 (kty OKP), P-256 (kty EC) or ML-DSA (kty AKP)")
 	}
 	if jwk.Algorithm != "" && jwk.Algorithm != string(alg) {
 		return Key{}, fmt.Errorf("the JWK says alg %q but the key is for %s", jwk.Algorithm, alg)
@@ -111,7 +117,7 @@ func hasPrivatePart(raw []byte) bool {
 	if json.Unmarshal(raw, &m) != nil {
 		return false
 	}
-	for _, k := range []string{"d", "p", "q", "dp", "dq", "qi", "k"} {
+	for _, k := range []string{"d", "p", "q", "dp", "dq", "qi", "k", "priv"} {
 		if _, ok := m[k]; ok {
 			return true
 		}

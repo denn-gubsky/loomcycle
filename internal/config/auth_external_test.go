@@ -2,8 +2,10 @@ package config
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/base64"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +52,56 @@ func TestResolveExternalGate_LoadsAKeyAnIdentityMapAndTheTokenCeiling(t *testing
 	// No callback_url: an assert-only gate, not on the login page.
 	if x.Interactive() || len(c.ResolvedAuth.LoginGates()) != 1 /* the implicit token gate */ {
 		t.Fatalf("login gates = %+v", c.ResolvedAuth.LoginGates())
+	}
+}
+
+func mldsaJWK(t *testing.T) (pub map[string]any, seed string) {
+	t.Helper()
+	k, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{"kty": "AKP", "alg": "ML-DSA-65", "pub": base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())},
+		base64.RawURLEncoding.EncodeToString(k.Bytes())
+}
+
+func TestResolveExternalGate_TakesAnMLDSAPublicKey(t *testing.T) {
+	pub, seed := mldsaJWK(t)
+	edit := func(k string, v any) map[string]any {
+		m := maps.Clone(pub)
+		if v == nil {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+		return m
+	}
+	for name, tc := range map[string]struct {
+		key  map[string]any
+		want string // "" loads
+	}{
+		"public":            {pub, ""},
+		"private":           {edit("priv", seed), "private key"},
+		"no alg":            {edit("alg", nil), "not a JWK"},
+		"another size":      {edit("alg", "ML-DSA-87"), "not a JWK"},
+		"another algorithm": {edit("alg", "ES256"), "not a JWK"},
+		"for encryption":    {edit("use", "enc"), "not sig"},
+	} {
+		g := AuthGateConfig{Kind: "external", IdentityMap: &AuthIdentityMapConfig{Tenant: "acme"}}
+		g.External.PublicKey, g.External.IssuedToken = tc.key, unrestricted()
+		c := externalCfg(g)
+		err := resolveAuth(c)
+		if tc.want != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), seed) {
+				t.Errorf("%s: err = %v, want it to mention %q", name, err, tc.want)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if alg := c.ResolvedAuth.Gates[0].External.Key.Algorithm(); alg != "ML-DSA-65" {
+			t.Errorf("%s: algorithm %q", name, alg)
+		}
 	}
 }
 
