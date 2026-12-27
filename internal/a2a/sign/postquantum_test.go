@@ -31,7 +31,9 @@ func testKeys(t *testing.T) Keys {
 	return Keys{ES256: testKey(t), MLDSA65: ml}
 }
 
-func twoSignatureCard(t *testing.T) *a2asdk.AgentCard {
+// signedCard carries, in order: ES256 in the older form, ES256 in the standard
+// one, ML-DSA-65.
+func signedCard(t *testing.T) *a2asdk.AgentCard {
 	t.Helper()
 	card := testCard()
 	if err := SignCardSelfContainedKeys(card, testKeys(t)); err != nil {
@@ -46,8 +48,8 @@ func twoSignatureCard(t *testing.T) *a2asdk.AgentCard {
 	if err := json.Unmarshal(raw, got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Signatures) != 2 {
-		t.Fatalf("got %d signatures, want 2", len(got.Signatures))
+	if len(got.Signatures) != 3 {
+		t.Fatalf("got %d signatures, want 3", len(got.Signatures))
 	}
 	return got
 }
@@ -99,9 +101,9 @@ func verifyAsV1194(card *a2asdk.AgentCard) error {
 }
 
 func TestSignCardSelfContainedKeys_AnOldPeerAcceptsTheCard(t *testing.T) {
-	card := twoSignatureCard(t)
+	card := signedCard(t)
 	if err := verifyAsV1194(card); err != nil {
-		t.Fatalf("a v1.194.0 peer refuses a card with an ML-DSA signature: %v", err)
+		t.Fatalf("a v1.194.0 peer refuses the card: %v", err)
 	}
 	// The order is what makes it so.
 	slices.Reverse(card.Signatures)
@@ -110,36 +112,79 @@ func TestSignCardSelfContainedKeys_AnOldPeerAcceptsTheCard(t *testing.T) {
 	}
 }
 
-// The ML-DSA signature must be one any JOSE library checks: go-jose does here,
-// given the card's canonical bytes and the header's own key.
-func TestSignCardSelfContainedKeys_TheMLDSASignatureIsAStandardJWS(t *testing.T) {
-	card := twoSignatureCard(t)
-	sig := card.Signatures[1]
+// The standard signatures must be ones any JOSE library checks: go-jose does
+// here, given the card's canonical bytes and the header's own key.
+func TestSignCardSelfContainedKeys_TheOthersAreStandardJWS(t *testing.T) {
+	card := signedCard(t)
 	clone := *card
 	clone.Signatures = nil
 	canon, err := Canonicalize(&clone)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jws, err := jose.ParseSignedCompact(sig.Protected+"."+base64.RawURLEncoding.EncodeToString(canon)+"."+sig.Signature,
-		[]jose.SignatureAlgorithm{jose.MLDSA65})
+	check := func(sig a2asdk.AgentCardSignature, alg jose.SignatureAlgorithm) error {
+		jws, err := jose.ParseSignedCompact(sig.Protected+"."+base64.RawURLEncoding.EncodeToString(canon)+"."+sig.Signature,
+			[]jose.SignatureAlgorithm{alg})
+		if err != nil {
+			return err
+		}
+		h := jws.Signatures[0].Protected
+		if h.JSONWebKey == nil || !h.JSONWebKey.IsPublic() {
+			return fmt.Errorf("embedded key = %v", h.JSONWebKey)
+		}
+		if _, err := jws.Verify(h.JSONWebKey); err != nil {
+			return err
+		}
+		thumb, err := h.JSONWebKey.Thumbprint(crypto.SHA256)
+		if err != nil {
+			return err
+		}
+		if h.KeyID != base64.RawURLEncoding.EncodeToString(thumb) {
+			return fmt.Errorf("kid %q is not the key's thumbprint", h.KeyID)
+		}
+		if typ := h.ExtraHeaders[jose.HeaderType]; typ != "JOSE" {
+			return fmt.Errorf("typ = %v", typ)
+		}
+		return nil
+	}
+	if err := check(card.Signatures[1], jose.ES256); err != nil {
+		t.Errorf("ES256: %v", err)
+	}
+	if err := check(card.Signatures[2], jose.MLDSA65); err != nil {
+		t.Errorf("ML-DSA-65: %v", err)
+	}
+	if err := check(card.Signatures[0], jose.ES256); err == nil {
+		t.Error("the first signature is a standard one now; the comment on the older form is stale")
+	}
+}
+
+// es256Form signs card with a fresh key: over its base64url (standard) or as it
+// is, with kid in the header unless empty.
+func es256Form(t *testing.T, card *a2asdk.AgentCard, kid string, standard bool) a2asdk.AgentCardSignature {
+	t.Helper()
+	key := testKey(t)
+	jwk, err := PublicJWK(&key.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := jws.Signatures[0].Protected.JSONWebKey
-	if key == nil || !key.IsPublic() {
-		t.Fatalf("embedded key = %v", key)
-	}
-	if _, err := jws.Verify(key); err != nil {
-		t.Fatal(err)
-	}
-	thumb, err := key.Thumbprint(crypto.SHA256)
+	h, err := json.Marshal(es256ProtectedWithJWK{Alg: "ES256", JWK: jwk, KID: kid})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kid := jws.Signatures[0].Protected.KeyID; kid != base64.RawURLEncoding.EncodeToString(thumb) {
-		t.Fatalf("kid %q is not the key's thumbprint", kid)
+	only := *card
+	only.Signatures = nil
+	payload, err := Canonicalize(&only)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if standard {
+		payload = []byte(base64.RawURLEncoding.EncodeToString(payload))
+	}
+	protected := base64.RawURLEncoding.EncodeToString(h)
+	if err := signWith(&only, key, protected, append([]byte(protected+"."), payload...)); err != nil {
+		t.Fatal(err)
+	}
+	return only.Signatures[0]
 }
 
 func TestVerifyCardSelfContained_ChecksEverySignatureItKnows(t *testing.T) {
@@ -151,34 +196,39 @@ func TestVerifyCardSelfContained_ChecksEverySignatureItKnows(t *testing.T) {
 	unknown := a2asdk.AgentCardSignature{Protected: base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"k"}`)), Signature: "AAAA"}
 	noKey := a2asdk.AgentCardSignature{Protected: base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"ES256","kid":"k"}`)), Signature: "AAAA"}
 	crit := a2asdk.AgentCardSignature{Protected: base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"ES256","crit":["x"],"x":1,"jwk":{}}`)), Signature: "AAAA"}
-	other := twoSignatureCard(t)
+	other := signedCard(t)
 	for name, tc := range map[string]struct {
 		edit func(c *a2asdk.AgentCard)
 		ok   bool
 	}{
-		"as signed":          {func(*a2asdk.AgentCard) {}, true},
-		"in the other order": {func(c *a2asdk.AgentCard) { slices.Reverse(c.Signatures) }, true},
-		"ES256 alone":        {func(c *a2asdk.AgentCard) { c.Signatures = c.Signatures[:1] }, true},
-		"ML-DSA alone":       {func(c *a2asdk.AgentCard) { c.Signatures = c.Signatures[1:] }, true},
+		"as signed":                {func(*a2asdk.AgentCard) {}, true},
+		"in the other order":       {func(c *a2asdk.AgentCard) { slices.Reverse(c.Signatures) }, true},
+		"the older ES256 alone":    {func(c *a2asdk.AgentCard) { c.Signatures = c.Signatures[:1] }, true},
+		"the standard ES256 alone": {func(c *a2asdk.AgentCard) { c.Signatures = c.Signatures[1:2] }, true},
+		"ML-DSA alone":             {func(c *a2asdk.AgentCard) { c.Signatures = c.Signatures[2:] }, true},
 		"after an unknown one": {func(c *a2asdk.AgentCard) {
 			c.Signatures = append([]a2asdk.AgentCardSignature{unknown}, c.Signatures...)
 		}, true},
 		"after one with no key":  {func(c *a2asdk.AgentCard) { c.Signatures = append([]a2asdk.AgentCardSignature{noKey}, c.Signatures...) }, true},
+		"standard with no kid":   {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{es256Form(t, c, "", true)} }, true},
+		"the older form, a kid":  {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{es256Form(t, c, "k", false)} }, false},
 		"only a crit one":        {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{crit} }, false},
 		"only an unknown one":    {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{unknown} }, false},
 		"only one with no key":   {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{noKey} }, false},
 		"a changed card":         {func(c *a2asdk.AgentCard) { c.Name = "spoofed" }, false},
-		"a changed card, ML-DSA": {func(c *a2asdk.AgentCard) { c.Name = "spoofed"; c.Signatures = c.Signatures[1:] }, false},
-		"a broken ES256":         {func(c *a2asdk.AgentCard) { c.Signatures[0].Signature = flip(c.Signatures[0].Signature) }, false},
-		"a broken ML-DSA":        {func(c *a2asdk.AgentCard) { c.Signatures[1].Signature = flip(c.Signatures[1].Signature) }, false},
-		"a cut ML-DSA":           {func(c *a2asdk.AgentCard) { c.Signatures[1].Signature = c.Signatures[1].Signature[:100] }, false},
-		"another card's ML-DSA":  {func(c *a2asdk.AgentCard) { c.Signatures[1].Signature = other.Signatures[1].Signature }, false},
+		"a changed card, ES256":  {func(c *a2asdk.AgentCard) { c.Name = "spoofed"; c.Signatures = c.Signatures[1:2] }, false},
+		"a changed card, ML-DSA": {func(c *a2asdk.AgentCard) { c.Name = "spoofed"; c.Signatures = c.Signatures[2:] }, false},
+		"a broken older ES256":   {func(c *a2asdk.AgentCard) { c.Signatures[0].Signature = flip(c.Signatures[0].Signature) }, false},
+		"a broken ES256":         {func(c *a2asdk.AgentCard) { c.Signatures[1].Signature = flip(c.Signatures[1].Signature) }, false},
+		"a broken ML-DSA":        {func(c *a2asdk.AgentCard) { c.Signatures[2].Signature = flip(c.Signatures[2].Signature) }, false},
+		"a cut ML-DSA":           {func(c *a2asdk.AgentCard) { c.Signatures[2].Signature = c.Signatures[2].Signature[:100] }, false},
+		"another card's ML-DSA":  {func(c *a2asdk.AgentCard) { c.Signatures[2].Signature = other.Signatures[2].Signature }, false},
 		"an EC key under ML-DSA": {func(c *a2asdk.AgentCard) {
 			h, _ := base64.RawURLEncoding.DecodeString(c.Signatures[0].Protected)
-			c.Signatures[1].Protected = base64.RawURLEncoding.EncodeToString([]byte(strings.Replace(string(h), `"ES256"`, `"ML-DSA-65"`, 1)))
+			c.Signatures[2].Protected = base64.RawURLEncoding.EncodeToString([]byte(strings.Replace(string(h), `"ES256"`, `"ML-DSA-65"`, 1)))
 		}, false},
 	} {
-		card := twoSignatureCard(t)
+		card := signedCard(t)
 		tc.edit(card)
 		if err := VerifyCardSelfContained(card); (err == nil) != tc.ok {
 			t.Errorf("%s: err = %v, want ok = %v", name, err, tc.ok)

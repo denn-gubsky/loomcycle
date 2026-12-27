@@ -9,6 +9,7 @@
 package a2a
 
 import (
+	"cmp"
 	"log/slog"
 	"os"
 
@@ -59,7 +60,7 @@ func buildAgentCard(card config.A2AServerCard, baseURL, tenantPrefix string, ext
 
 	out := &a2asdk.AgentCard{
 		Name:        card.Name,
-		Description: card.Description,
+		Description: cmp.Or(card.Description, card.Name), // required, see skillsFromExposedAgents
 		Version:     "1.0.0",
 		Capabilities: a2asdk.AgentCapabilities{
 			Streaming: card.Capabilities.Streaming,
@@ -89,14 +90,27 @@ func buildAgentCard(card config.A2AServerCard, baseURL, tenantPrefix string, ext
 // AgentCard skill. The skill id is the routing key a peer echoes back in
 // Message.Metadata["skillId"] to select which loomcycle agent handles
 // the request (see internal/a2a Executor.agentFor).
+//
+// A2A requires a skill's name, description and tags, so one left out gets a
+// value. An empty one would also break the card's signature for others: the
+// Python and JavaScript libraries drop empty values before they check it, and
+// the Go one does not.
 func skillsFromExposedAgents(exposed []config.A2AExposedAgent) []a2asdk.AgentSkill {
 	skills := make([]a2asdk.AgentSkill, 0, len(exposed))
 	for _, e := range exposed {
+		if e.SkillID == "" || e.AgentName == "" {
+			continue // not served either, see NewServer
+		}
+		name := cmp.Or(e.SkillName, e.SkillID)
+		tags := e.Tags
+		if len(tags) == 0 {
+			tags = []string{e.SkillID}
+		}
 		skills = append(skills, a2asdk.AgentSkill{
 			ID:          e.SkillID,
-			Name:        e.SkillName,
-			Description: e.Description,
-			Tags:        e.Tags,
+			Name:        name,
+			Description: cmp.Or(e.Description, name),
+			Tags:        tags,
 			InputModes:  e.InputModes,
 			OutputModes: e.OutputModes,
 		})

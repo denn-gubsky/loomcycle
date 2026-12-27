@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -78,14 +79,27 @@ func publicKeyFromJWK(raw json.RawMessage) (*ecdsa.PublicKey, error) {
 type es256ProtectedWithJWK struct {
 	Alg string          `json:"alg"`
 	JWK json.RawMessage `json:"jwk,omitempty"`
+	// KID and Typ are in a signature of the standard form. One without a KID
+	// may be of the older form (see SignCardSelfContained).
+	KID string `json:"kid,omitempty"`
+	Typ string `json:"typ,omitempty"`
 	// Crit names header extensions a verifier must understand (RFC 7515
 	// §4.1.11). None is written, and none is understood on reading.
 	Crit json.RawMessage `json:"crit,omitempty"`
 }
 
-// SignCardSelfContained signs card like SignCard but embeds the matching
-// public key as a `jwk` protected-header param, so a verifier can call
-// VerifyCardSelfContained without a separately-distributed key.
+// SignCardSelfContained signs card with key twice, each signature embedding the
+// public key as a `jwk` protected-header param, so a verifier needs no key
+// from elsewhere:
+//
+//   - first in loomcycle's own older form, over the canonical card as it is. A
+//     loomcycle up to v1.194.0 checks the first signature only, and only that
+//     form;
+//   - then as RFC 7515 and the A2A specification say, over the canonical card
+//     in base64url, with a kid and a typ. Any other implementation checks this
+//     one; the A2A libraries try each signature until one holds.
+//
+// On an error the card keeps no signature of this call.
 func SignCardSelfContained(card *a2asdk.AgentCard, key *ecdsa.PrivateKey) error {
 	if card == nil {
 		return errors.New("a2a sign: nil card")
@@ -97,29 +111,54 @@ func SignCardSelfContained(card *a2asdk.AgentCard, key *ecdsa.PrivateKey) error 
 	if err != nil {
 		return err
 	}
-	protected, err := json.Marshal(es256ProtectedWithJWK{Alg: "ES256", JWK: jwk})
-	if err != nil {
-		return fmt.Errorf("a2a sign: marshal protected header: %w", err)
-	}
-	protectedB64 := base64.RawURLEncoding.EncodeToString(protected)
-
 	clone := *card
 	clone.Signatures = nil
 	canon, err := Canonicalize(&clone)
 	if err != nil {
 		return err
 	}
-	return signWith(card, key, protectedB64, append([]byte(protectedB64+"."), canon...))
+	before := card.Signatures
+	for _, hdr := range []es256ProtectedWithJWK{
+		{Alg: algES256, JWK: jwk},
+		{Alg: algES256, JWK: jwk, KID: es256Thumbprint(jwk), Typ: "JOSE"},
+	} {
+		protected, err := json.Marshal(hdr)
+		if err != nil {
+			card.Signatures = before
+			return fmt.Errorf("a2a sign: marshal protected header: %w", err)
+		}
+		protectedB64 := base64.RawURLEncoding.EncodeToString(protected)
+		payload := canon
+		if hdr.KID != "" {
+			payload = []byte(base64.RawURLEncoding.EncodeToString(canon))
+		}
+		if err := signWith(card, key, protectedB64, append([]byte(protectedB64+"."), payload...)); err != nil {
+			card.Signatures = before
+			return err
+		}
+	}
+	return nil
+}
+
+// es256Thumbprint is the RFC 7638 thumbprint of a key PublicJWK made. Its input
+// is the required members in lexical order (crv, kty, x, y), which a map
+// marshals in.
+func es256Thumbprint(jwk json.RawMessage) string {
+	var m map[string]string
+	_ = json.Unmarshal(jwk, &m) // PublicJWK's own output
+	in, _ := json.Marshal(m)
+	sum := sha256.Sum256(in)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // VerifyCardSelfContained verifies card's signatures using the public key
 // embedded in each one's protected header (the `jwk` param written by
 // SignCardSelfContained). Returns ErrNoSignature for an unsigned card.
 //
-// It checks the first signature of each algorithm it knows (ES256, ML-DSA-65)
-// that embeds a key. Each of those must verify, so a card whose ML-DSA
-// signature is broken is refused even though its ES256 one holds; and there
-// must be at least one. A signature by any other algorithm, with no
+// It checks the first signature of each kind it knows (ES256 without a kid,
+// ES256 with one, ML-DSA-65) that embeds a key. Each of those must verify, so a
+// card whose ML-DSA signature is broken is refused even though its ES256 one
+// holds; and there must be at least one. A signature by any other algorithm, with no
 // embedded key or with a crit header is passed over: it cannot be judged here.
 //
 // This is the verification path the OUTBOUND client uses when an
@@ -158,14 +197,19 @@ func VerifyCardSelfContained(card *a2asdk.AgentCard) error {
 		case len(hdr.JWK) == 0:
 			passedOver = cmp.Or(passedOver, errors.New("a2a sign: signature carries no embedded jwk to verify against"))
 			continue
-		case checked[hdr.Alg]:
+		}
+		kind := hdr.Alg
+		if hdr.Alg == algES256 && hdr.KID != "" {
+			kind += "+kid"
+		}
+		if checked[kind] {
 			continue
 		}
-		checked[hdr.Alg] = true
+		checked[kind] = true
 		if hdr.Alg == algMLDSA65 {
 			err = verifyMLDSA65(card, sig, hdr.JWK)
 		} else {
-			err = verifyES256SelfContained(card, sig, hdr.JWK)
+			err = verifyES256SelfContained(card, sig, hdr)
 		}
 		if err != nil {
 			return err
@@ -177,9 +221,20 @@ func VerifyCardSelfContained(card *a2asdk.AgentCard) error {
 	return nil
 }
 
-func verifyES256SelfContained(card *a2asdk.AgentCard, sig a2asdk.AgentCardSignature, jwk json.RawMessage) error {
-	pub, err := publicKeyFromJWK(jwk)
+// verifyES256SelfContained takes the standard form and, from a signer that wrote
+// no kid, loomcycle's older form too. No bytes are a signing input of both: a
+// canonical card starts with "{", which base64url never has.
+func verifyES256SelfContained(card *a2asdk.AgentCard, sig a2asdk.AgentCardSignature, hdr es256ProtectedWithJWK) error {
+	pub, err := publicKeyFromJWK(hdr.JWK)
 	if err != nil {
+		return err
+	}
+	input, err := jwsSigningInput(card, sig.Protected)
+	if err != nil {
+		return err
+	}
+	err = verifyES256(pub, input, sig.Signature)
+	if err == nil || hdr.KID != "" {
 		return err
 	}
 	only := *card

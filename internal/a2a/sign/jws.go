@@ -30,11 +30,10 @@ type es256Protected struct {
 // card.Signatures. The key is an ECDSA P-256 private key. The card is
 // mutated in place.
 //
-// The signing input is base64url(protected) + "." + base64url(JCS(card
-// without signatures)) per RFC 7515 §5.1, except the payload is the
-// canonical card bytes rather than a separate document — this is the
-// "detached-over-canonical-card" convention A2A uses so a verifier can
-// re-derive the payload from the card it received.
+// This is loomcycle's older form: the signing input is base64url(protected) +
+// "." + JCS(card without signatures), without the base64url of the payload that
+// RFC 7515 §5.1 asks for. Only loomcycle checks it. A served card carries the
+// standard form too, see SignCardSelfContained.
 func SignCard(card *a2asdk.AgentCard, key *ecdsa.PrivateKey) error {
 	if card == nil {
 		return errors.New("a2a sign: nil card")
@@ -68,7 +67,8 @@ func signWith(card *a2asdk.AgentCard, key *ecdsa.PrivateKey, protectedB64 string
 	return nil
 }
 
-// VerifyCard verifies the FIRST signature on card against pub. It
+// VerifyCard verifies the FIRST signature on card, of the older form (see
+// SignCard), against pub. It
 // re-derives the signing input from the card's current fields (with
 // signatures cleared) and the signature's own protected header, so a
 // verifier validates exactly the bytes a signer would have produced for
@@ -98,7 +98,12 @@ func VerifyCard(card *a2asdk.AgentCard, pub *ecdsa.PublicKey) error {
 	}
 	signingInput := append([]byte(candidate.Protected+"."), canon...)
 
-	sig, err := base64.RawURLEncoding.DecodeString(candidate.Signature)
+	return verifyES256(pub, signingInput, candidate.Signature)
+}
+
+// verifyES256 checks a base64url R||S signature over signingInput.
+func verifyES256(pub *ecdsa.PublicKey, signingInput []byte, signature string) error {
+	sig, err := base64.RawURLEncoding.DecodeString(signature)
 	if err != nil {
 		return fmt.Errorf("a2a sign: decode signature: %w", err)
 	}
@@ -106,7 +111,6 @@ func VerifyCard(card *a2asdk.AgentCard, pub *ecdsa.PublicKey) error {
 	if err != nil {
 		return err
 	}
-
 	digest := sha256.Sum256(signingInput)
 	if !ecdsa.Verify(pub, digest[:], r, s) {
 		return errors.New("a2a sign: signature does not verify (card tampered or wrong key)")

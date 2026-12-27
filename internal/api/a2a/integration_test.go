@@ -408,8 +408,8 @@ func TestIntegration_SignedCardFetchVerifiesClientSide(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve signed card: %v", err)
 	}
-	if len(card.Signatures) != 1 {
-		t.Fatalf("fetched card has %d signatures, want 1 (signed)", len(card.Signatures))
+	if len(card.Signatures) != 2 {
+		t.Fatalf("fetched card has %d signatures, want 2 (both ES256 forms)", len(card.Signatures))
 	}
 	if err := bridgesign.VerifyCardSelfContained(card); err != nil {
 		t.Fatalf("fetched card signature does not verify client-side: %v", err)

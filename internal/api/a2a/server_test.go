@@ -215,8 +215,8 @@ func TestWellKnownCard_ServedSignedWhenKeyAllowlisted(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	if len(card.Signatures) != 1 {
-		t.Fatalf("served card has %d signatures, want 1 (signed)", len(card.Signatures))
+	if len(card.Signatures) != 2 {
+		t.Fatalf("served card has %d signatures, want 2 (both ES256 forms)", len(card.Signatures))
 	}
 	if err := sign.VerifyCardSelfContained(card); err != nil {
 		t.Fatalf("served signature does not verify: %v", err)
