@@ -21,9 +21,7 @@ import (
 // a loomcycle before this change checks only the first signature of a card and
 // refuses any algorithm but ES256 there.
 //
-// Its signing input is the RFC 7515 form, base64url(header) "."
-// base64url(canonical card), which the A2A specification asks for. The ES256 signature here signs the canonical bytes
-// unencoded, and must go on doing so for the loomcycles that verify it that way.
+// Its signing input is the standard one, see jwsSigningInput.
 
 const (
 	algES256   = "ES256"
@@ -109,8 +107,8 @@ type mldsaProtected struct {
 	Typ string `json:"typ"`
 }
 
-// SignCardSelfContainedKeys signs card with every key given: ES256 first, then
-// ML-DSA-65 when there is one. On an error the card keeps no signature of
+// SignCardSelfContainedKeys signs card with every key given: ES256 first, in
+// both its forms, then ML-DSA-65 when there is one. On an error the card keeps no signature of
 // this call.
 func SignCardSelfContainedKeys(card *a2asdk.AgentCard, keys Keys) error {
 	if card == nil {
@@ -145,7 +143,7 @@ func signMLDSA65(card *a2asdk.AgentCard, key *mldsa.PrivateKey) error {
 		return fmt.Errorf("a2a sign: marshal protected header: %w", err)
 	}
 	protected := base64.RawURLEncoding.EncodeToString(header)
-	input, err := mldsaSigningInput(card, protected)
+	input, err := jwsSigningInput(card, protected)
 	if err != nil {
 		return err
 	}
@@ -160,7 +158,9 @@ func signMLDSA65(card *a2asdk.AgentCard, key *mldsa.PrivateKey) error {
 	return nil
 }
 
-func mldsaSigningInput(card *a2asdk.AgentCard, protected string) ([]byte, error) {
+// jwsSigningInput is the RFC 7515 signing input of card under a header, which the
+// A2A specification asks for: base64url(header) "." base64url(canonical card).
+func jwsSigningInput(card *a2asdk.AgentCard, protected string) ([]byte, error) {
 	clone := *card
 	clone.Signatures = nil
 	canon, err := Canonicalize(&clone)
@@ -190,7 +190,7 @@ func verifyMLDSA65(card *a2asdk.AgentCard, sig a2asdk.AgentCardSignature, rawJWK
 	if err != nil {
 		return fmt.Errorf("a2a sign: decode signature: %w", err)
 	}
-	input, err := mldsaSigningInput(card, sig.Protected)
+	input, err := jwsSigningInput(card, sig.Protected)
 	if err != nil {
 		return err
 	}

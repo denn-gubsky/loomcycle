@@ -151,10 +151,21 @@ card, JWS detached) when `sign_with_key_env` names an env var that is
 matching public key (a self-contained JWS) so a verifier needs no
 separate key fetch.
 
-**A second, post-quantum signature.** Put an ML-DSA-65 private key in the
-same env var, after the P-256 one, and the card carries two signatures:
-ES256 first, then `ML-DSA-65` (RFC 9964). A quantum computer could forge
-the first, not the second. A loomcycle peer that knows only ES256 keeps working:
+The card carries **two ES256 signatures** by that key. The first is in an
+older form that only loomcycle checks, for peers up to v1.194.0, which look at
+the first signature alone. The second is the one RFC 7515 and the A2A
+specification describe (with `typ`), so the A2A libraries for Go, Python and
+JavaScript can check it. Both name the key by its RFC 7638 thumbprint as `kid`.
+The libraries ask you for the key of a `kid`: give them the P-256 public key, as
+they do not take it from the card. The Python and JavaScript libraries refuse the
+signature of a card that holds an empty value, so in `provider` set both
+`organization` and `url` or neither, and do not leave a running card with no
+`exposed_agents` entry that has a `skill_id` and an `agent_name`.
+
+**A post-quantum signature too.** Put an ML-DSA-65 private key in the
+same env var, after the P-256 one, and the card carries an `ML-DSA-65`
+signature (RFC 9964) after the ES256 ones. A quantum computer could forge
+those, not this one. A loomcycle peer that knows only ES256 keeps working:
 it checks the signature it knows. The P-256 key is still required. To make
 both keys (OpenSSL 3.5 or later; the option writes the key as its seed, the
 only form loomcycle reads):
@@ -164,12 +175,8 @@ openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 > card-keys.pem
 openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only >> card-keys.pem
 ```
 
-The second signature adds about 8 KB to the card. If the second key cannot
-be used, the card keeps its ES256 signature and a WARN line says why.
-
-loomcycle signs the card as RFC 7515 describes only in the ML-DSA
-signature. Its ES256 signature is of an older form that other A2A
-libraries do not check.
+The ML-DSA signature adds about 8 KB to the card. If its key cannot
+be used, the card keeps its ES256 signatures and a WARN line says why.
 
 Signing is best-effort and **never fails card serving**: no key
 configured, a non-allowlisted env name, an unset var, or a malformed
@@ -182,8 +189,8 @@ Inbound verification is **tolerant by default**: when a registered peer
 sets `verify_signed_card: false`, loomcycle accepts an unsigned or
 unverifiable card. Set `verify_signed_card: true` to *require* a valid
 signature on the fetched peer card before any call is made. loomcycle
-checks the first ES256 and the first ML-DSA-65 signature that embed their
-key: each one present must verify, and there must be at least one.
+checks the first ES256 signature with a `typ`, the first without one and the
+first ML-DSA-65 one that embed their key: each one present must verify, and there must be at least one.
 Signatures it cannot check are passed over.
 A card from another implementation can fail the check when it leaves out
 optional fields or has fields loomcycle does not know.
