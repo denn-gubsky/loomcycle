@@ -376,9 +376,10 @@ func (c *awsClient) PublicKey(ctx context.Context, _ int) (crypto.PublicKey, int
 }
 
 // publicKey returns the public key and the ARN of the key it is of. It is cached,
-// except for a KEM key: only encrypting asks for that one, and AWS refuses it for
-// a key that is disabled, and gives the new one when an alias has moved. Under a
-// cached key data would go on being sealed that decrypt cannot open.
+// except for a KEM key: AWS gives the new one when an alias has moved, and none
+// for a key that is to be deleted, while under a cached one data would go on
+// being sealed that nothing can open. AWS does give that of a disabled key,
+// which opens its data again once enabled.
 func (c *awsClient) publicKey(ctx context.Context) (crypto.PublicKey, string, error) {
 	const op = "public_key"
 	c.mu.Lock()

@@ -22,7 +22,8 @@ type kemAWS struct {
 	key   crypto.Decapsulator
 	spec  string
 	oid   int    // the last arc of the key's algorithm
-	fail  string // when set, every call answers this error type
+	state string // "", or the key state it is in
+	fail  string // when set, Decapsulate answers this error type
 	short bool   // answer a secret of the wrong size
 	pubs  int
 }
@@ -50,11 +51,20 @@ func (f *kemAWS) client(t *testing.T, keyType string) Client {
 			w.WriteHeader(http.StatusBadRequest)
 			reply(map[string]string{"__type": typ})
 		}
-		if f.fail != "" {
+		// AWS's table of key states: a disabled key still gives its public half.
+		op := strings.TrimPrefix(r.Header.Get("X-Amz-Target"), "TrentService.")
+		switch {
+		case f.state == "PendingDeletion" && op != "DescribeKey":
+			refuse("KMSInvalidStateException")
+			return
+		case f.state == "Disabled" && op == "Decapsulate":
+			refuse("DisabledException")
+			return
+		case f.fail != "" && op == "Decapsulate":
 			refuse(f.fail)
 			return
 		}
-		switch strings.TrimPrefix(r.Header.Get("X-Amz-Target"), "TrentService.") {
+		switch op {
 		case "DescribeKey":
 			reply(map[string]any{"KeyMetadata": map[string]any{"KeySpec": f.spec, "KeyUsage": "ENCAPSULATE_DECAPSULATE", "KeyState": "Enabled", "Enabled": true}})
 		case "GetPublicKey":
@@ -139,10 +149,15 @@ func TestAWS_MLKEMDecapsulatesWhatItsPublicKeySealed(t *testing.T) {
 		if _, _, err := c.Decapsulate(t.Context(), enc, 0); !errors.Is(err, ErrUnavailable) {
 			t.Errorf("%s: a short secret = %v", typ, err)
 		}
-		// A disabled key is named, not taken for a wrong ciphertext.
-		f.fail = "DisabledException"
+		// What AWS refuses for another reason is named, not taken for a wrong
+		// ciphertext.
+		f.state = "Disabled"
 		if _, _, err := c.Decapsulate(t.Context(), enc, 0); !errors.Is(err, ErrRejected) {
 			t.Errorf("%s: a disabled key = %v", typ, err)
+		}
+		f.state, f.fail = "", "ValidationException"
+		if _, _, err := c.Decapsulate(t.Context(), enc, 0); err == nil || errors.Is(err, ErrDecrypt) {
+			t.Errorf("%s: a request AWS does not take = %v", typ, err)
 		}
 	}
 	f := newKEMAWS(t, MLKEM1024)
@@ -158,8 +173,8 @@ func TestAWS_MLKEMDecapsulatesWhatItsPublicKeySealed(t *testing.T) {
 	}
 }
 
-// Data sealed under a key since disabled, or one an alias no longer names, could
-// not be opened, so encrypting asks AWS for the key each time.
+// Data sealed under a key that is to be deleted, or one an alias no longer names,
+// could not be opened, so encrypting asks AWS for the key each time.
 func TestAWS_AnMLKEMPublicKeyIsNotCached(t *testing.T) {
 	f := newKEMAWS(t, MLKEM768)
 	c := f.client(t, MLKEM768)
@@ -171,9 +186,9 @@ func TestAWS_AnMLKEMPublicKeyIsNotCached(t *testing.T) {
 	if err != nil || !bytes.Equal(pub.(hpke.PublicKey).Bytes(), f.key.Encapsulator().Bytes()) {
 		t.Errorf("after the alias moved: the old key, or %v", err)
 	}
-	f.fail = "DisabledException"
+	f.state = "PendingDeletion"
 	if _, _, err := c.PublicKey(t.Context(), 0); !errors.Is(err, ErrRejected) {
-		t.Errorf("a disabled key's public half = %v, want ErrRejected", err)
+		t.Errorf("the public half of a key to be deleted = %v, want ErrRejected", err)
 	}
 	if f.pubs != 2 {
 		t.Errorf("AWS gave the key %d times, want 2", f.pubs)

@@ -24,7 +24,7 @@ func TestCryptoKMS_AnAWSMLKEMKeyEncryptsAndDecrypts(t *testing.T) {
 	}
 	var calls []string
 	var sent strings.Builder
-	disabled := false
+	state := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&in)
@@ -33,9 +33,10 @@ func TestCryptoKMS_AnAWSMLKEMKeyEncryptsAndDecrypts(t *testing.T) {
 		reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 		op := strings.TrimPrefix(r.Header.Get("X-Amz-Target"), "TrentService.")
 		calls = append(calls, op)
-		if disabled {
+		// AWS's table of key states: a disabled key still gives its public half.
+		if state == "PendingDeletion" || state == "Disabled" && op == "Decapsulate" {
 			w.WriteHeader(http.StatusBadRequest)
-			reply(map[string]string{"__type": "DisabledException"})
+			reply(map[string]string{"__type": map[string]string{"Disabled": "DisabledException", "PendingDeletion": "KMSInvalidStateException"}[state]})
 			return
 		}
 		switch op {
@@ -105,16 +106,31 @@ func TestCryptoKMS_AnAWSMLKEMKeyEncryptsAndDecrypts(t *testing.T) {
 				t.Errorf("%s = %s, want \"did not decrypt\"", name, res.Text)
 			}
 		}
-		disabled = true
-		for _, call := range []string{`{"op":"decrypt","ciphertext":"` + ct + `","context":"acct:9"}`, `{"op":"encrypt","key":"inbox","plaintext":"x"}`} {
-			if _, res := cryptoExec(t, c, ctx, call); !res.IsError || strings.Contains(res.Text, "did not decrypt") {
-				t.Errorf("with the key disabled, %.30s = %s, want AWS's refusal", call, res.Text)
+		dec, enc := `{"op":"decrypt","ciphertext":"`+ct+`","context":"acct:9"}`, `{"op":"encrypt","key":"inbox","plaintext":"x"}`
+		for _, tc := range []struct{ state, call string }{{"Disabled", dec}, {"PendingDeletion", dec}, {"PendingDeletion", enc}} {
+			state = tc.state
+			if _, res := cryptoExec(t, c, ctx, tc.call); !res.IsError || strings.Contains(res.Text, "did not decrypt") {
+				t.Errorf("%s, %.30s = %s, want AWS's refusal", tc.state, tc.call, res.Text)
 			}
 		}
-		disabled = false
+		state = ""
 	}
 	if s := sent.String(); strings.Contains(s, "iban") || strings.Contains(s, "acct") || strings.Contains(s, base64.StdEncoding.EncodeToString([]byte("iban-1"))) {
 		t.Error("AWS was sent the data or its context")
+	}
+
+	// Data moves to it from another key, and away again.
+	mustOK(t, "generate", second(credExec(t, cd, ctx, `{"op":"generate","scope":"tenant","name":"local","key_type":"mlkem768-x25519"}`)))
+	out, res = cryptoExec(t, c, ctx, `{"op":"encrypt","key":"local","plaintext":"moved"}`)
+	mustOK(t, "encrypt under the local key", res)
+	for _, to := range []string{"inbox", "local"} {
+		out, res = cryptoExec(t, c, ctx, `{"op":"rewrap","to_key":"`+to+`","ciphertext":"`+out["ciphertext"].(string)+`"}`)
+		mustOK(t, "rewrap to "+to, res)
+		dec, res := cryptoExec(t, c, ctx, `{"op":"decrypt","ciphertext":"`+out["ciphertext"].(string)+`"}`)
+		mustOK(t, "decrypt under "+to, res)
+		if dec["plaintext"] != "moved" {
+			t.Errorf("moved to %s = %v", to, dec)
+		}
 	}
 
 	out, res = cryptoExec(t, c, ctx, `{"op":"public_key","key":"inbox"}`)
