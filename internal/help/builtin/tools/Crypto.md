@@ -61,6 +61,8 @@ Each key type does certain operations:
   half), `decrypt`, `rewrap`, `public_key`. **Use these to encrypt to a public
   key**: they combine a post-quantum algorithm (ML-KEM) with an elliptic curve,
   so the data stays safe as long as either one holds
+- `mlkem768`, `mlkem1024` — the same ops, only for a key AWS KMS holds. ML-KEM
+  without the elliptic curve, so prefer `mlkem768-x25519` elsewhere
 - `x25519`, `rsa-oaep-2048` / `-3072` / `-4096` — the same ops, for a partner
   that cannot use an `mlkem` key. A quantum computer could break them
 - `totp` — `totp`

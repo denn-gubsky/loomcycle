@@ -801,7 +801,7 @@ func keyFromSecret(src string, ref keyRef, scope string, secret []byte) (*crypto
 	if ref.KeyType == "" {
 		return nil, errValidation("key_type is required for a "+sourceWord(src)+" key", "Add key_type: aes-256-gcm, xchacha20-poly1305, hmac-sha256, hmac-sha512, ed25519, ecdsa-p256, ml-dsa-65, mlkem768-x25519 or totp."), false
 	}
-	kt, err := cryptoops.ParseKeyType(ref.KeyType)
+	kt, err := cryptoops.ParseHeldKeyType(ref.KeyType)
 	if err != nil {
 		return nil, errValidation(err.Error(), ""), false
 	}
@@ -1257,7 +1257,7 @@ func publicKeyResult(k *cryptoKey, pub crypto.PublicKey, v int, kid string) tool
 	switch {
 	case k.keyType == cryptoops.X25519:
 		jwk["use"], jwk["alg"] = "enc", "ECDH-ES"
-	case k.keyType.IsHybridKEM():
+	case k.keyType.IsMLKEM():
 		jwk["use"] = "enc" // its "alg" is part of the key
 	case k.keyType.IsMLDSA():
 		jwk["use"] = "sig"
@@ -1267,8 +1267,9 @@ func publicKeyResult(k *cryptoKey, pub crypto.PublicKey, v int, kid string) tool
 		jwk["use"], jwk["alg"] = "sig", "PS256"
 	}
 	out := map[string]any{"jwk": jwk, "key_version": v}
-	// An ML-KEM hybrid key has no registered PEM form: the JWK is the key.
-	if !k.keyType.IsHybridKEM() {
+	// An ML-KEM hybrid key has no registered PEM form: the JWK is the key, for
+	// ML-KEM alone too.
+	if !k.keyType.IsMLKEM() {
 		if out["pem"], err = cryptoops.PublicKeyPEM(pub); err != nil {
 			return errTransient("public_key failed", "")
 		}

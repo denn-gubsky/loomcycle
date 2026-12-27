@@ -9,7 +9,9 @@
 import type { CredentialMeta, CryptoKeyVersion } from "../api";
 import { englishAccessT, type AccessT } from "../i18n/access";
 
-// The key types and import encodings the server accepts. Order is the select's.
+// The key types and import encodings the server generates or imports. Order is the
+// select's. mlkem768 and mlkem1024 are not here: such a key only refers to one in
+// AWS KMS, and this form makes none of those.
 export const CRYPTO_KEY_TYPES = [
   "aes-256-gcm",
   "xchacha20-poly1305",

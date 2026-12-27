@@ -5,7 +5,9 @@ description: "Crypto op=public_key — get the PEM and JWK public key of an asym
 `public_key` returns the public half of an asymmetric key. It is not secret:
 give it to whoever must verify what you sign (`ml-dsa-*`, `ed25519`,
 `ecdsa-p256`, `rsa-pss-*`), or to whoever should encrypt to you
-(`mlkem768-x25519`, `mlkem1024-p384`, `x25519`, `rsa-oaep-*`).
+(`mlkem768-x25519`, `mlkem1024-p384`, `x25519`, `rsa-oaep-*`). An `mlkem768` or
+`mlkem1024` key (AWS KMS) gives a JWK too, but another loomcycle does not encrypt
+to it.
 
 ## Arguments
 

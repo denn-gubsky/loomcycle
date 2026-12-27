@@ -77,7 +77,7 @@ func TestHybrid_SealOpenBindsKeyAndContext(t *testing.T) {
 		if _, err := Open(k, seed, a, AAD("t2", SourceKeyTenant, "vault", 1, "rec:1")); err != ErrDecrypt {
 			t.Errorf("%s: another tenant: %v", k, err)
 		}
-		for _, n := range []int{0, 1, k.hybridEncSize() - 1, k.hybridEncSize(), len(a) - 1} {
+		for _, n := range []int{0, 1, k.kemEncSize() - 1, k.kemEncSize(), len(a) - 1} {
 			if _, err := Open(k, seed, a[:n], aad); err != ErrDecrypt {
 				t.Errorf("%s: cut to %d bytes: %v", k, n, err)
 			}
@@ -98,7 +98,7 @@ func TestHybrid_AChangeInEitherHalfFails(t *testing.T) {
 		for where, i := range map[string]int{
 			"ML-KEM first": 0, "ML-KEM last": mlkemSize[k] - 1,
 			"curve first": mlkemSize[k], "curve middle": mlkemSize[k] + 10,
-			"ciphertext": k.hybridEncSize(), "tag": len(sealed) - 1,
+			"ciphertext": k.kemEncSize(), "tag": len(sealed) - 1,
 		} {
 			bad := bytes.Clone(sealed)
 			bad[i] ^= 1
@@ -199,7 +199,7 @@ func TestHybrid_MaterialAndPublicKeyForms(t *testing.T) {
 
 func TestQuantumVulnerable_IsEveryCurveAndRSAType(t *testing.T) {
 	safe := map[KeyType]bool{AES256GCM: true, XChaCha20Poly1305: true, HMACSHA256: true, HMACSHA512: true, TOTP: true,
-		MLKEM768X25519: true, MLKEM1024P384: true, MLDSA44: true, MLDSA65: true, MLDSA87: true}
+		MLKEM768X25519: true, MLKEM1024P384: true, MLDSA44: true, MLDSA65: true, MLDSA87: true, MLKEM768: true, MLKEM1024: true}
 	for _, k := range allKeyTypes {
 		if k.QuantumVulnerable() == safe[k] {
 			t.Errorf("%s: QuantumVulnerable = %v", k, k.QuantumVulnerable())

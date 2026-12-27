@@ -71,6 +71,11 @@ func TestSupports_PostQuantumTypes(t *testing.T) {
 		if got := Supports(k, MLKEM768X25519); got != (k == KindGCP) {
 			t.Errorf("%s: mlkem768-x25519 supported = %v", k, got)
 		}
+		for _, typ := range []string{MLKEM768, MLKEM1024} {
+			if got := Supports(k, typ); got != (k == KindAWS) {
+				t.Errorf("%s: %s supported = %v", k, typ, got)
+			}
+		}
 		if Supports(k, "mlkem1024-p384") {
 			t.Errorf("%s: mlkem1024-p384 is supported", k)
 		}

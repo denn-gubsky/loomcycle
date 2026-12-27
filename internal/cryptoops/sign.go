@@ -197,14 +197,14 @@ func PublicKeyOf(k KeyType, key []byte) (crypto.PublicKey, error) {
 }
 
 // PublicKeyPEM encodes pub as a PKIX "PUBLIC KEY" PEM block. An ML-KEM hybrid
-// key has no registered PKIX form, so it is refused: use its JWK.
+// key has no registered PKIX form, so any ML-KEM key is refused: use its JWK.
 func PublicKeyPEM(pub crypto.PublicKey) (string, error) {
 	kt, err := checkPublic(pub)
 	if err != nil {
 		return "", err
 	}
-	if kt.IsHybridKEM() {
-		return "", fmt.Errorf("cryptoops: a %s public key has no PEM form", kt)
+	if kt.IsMLKEM() {
+		return "", fmt.Errorf("cryptoops: a %s public key is given only as a JWK", kt)
 	}
 	der, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
@@ -230,7 +230,7 @@ func PublicKeyJWK(pub crypto.PublicKey, kid string) (map[string]any, error) {
 		jwk = map[string]any{"kty": "OKP", "crv": "Ed25519", "x": b64(pub.(ed25519.PublicKey))}
 	case X25519:
 		jwk = map[string]any{"kty": "OKP", "crv": "X25519", "x": b64(pub.(*ecdh.PublicKey).Bytes())}
-	case MLKEM768X25519, MLKEM1024P384:
+	case MLKEM768X25519, MLKEM1024P384, MLKEM768, MLKEM1024:
 		alg, err := jweAlg(kt)
 		if err != nil {
 			return nil, err
@@ -383,6 +383,8 @@ func parseJWK(s string) (KeyType, crypto.PublicKey, error) {
 			return kt, pub, nil
 		}
 		kt := map[string]KeyType{jweAlgHPKE9: MLKEM768X25519, jweAlgHPKE10: MLKEM1024P384}[j.Alg]
+		// ML-KEM alone (HPKE-12, HPKE-13) is only for a key in this deployment's
+		// own AWS KMS, so a stranger's is refused with the rest.
 		if kt == "" {
 			return "", nil, fmt.Errorf("cryptoops: unsupported AKP JWK alg=%q (want ML-DSA-44, ML-DSA-65, ML-DSA-87, HPKE-9 or HPKE-10)", j.Alg)
 		}

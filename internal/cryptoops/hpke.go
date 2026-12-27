@@ -17,11 +17,17 @@ import (
 // One suite per type, matching the JOSE algorithms HPKE-9 and HPKE-10
 // (draft-ietf-jose-hpke-pq-pqt-02): KDF SHAKE256, AEAD AES-256-GCM. The
 // private key is the KEM's 32-byte seed, from which both halves are derived.
+//
+// The exception is a key AWS KMS holds: AWS has ML-KEM alone, without the
+// curve, so MLKEM768 and MLKEM1024 (HPKE-12 and HPKE-13) exist for such a key
+// only. If ML-KEM is broken, so is what was sealed to one.
 
 const (
 	hybridSeedSize = 32
 	jweAlgHPKE9    = "HPKE-9"  // MLKEM768-X25519
 	jweAlgHPKE10   = "HPKE-10" // MLKEM1024-P384
+	jweAlgHPKE12   = "HPKE-12" // ML-KEM-768
+	jweAlgHPKE13   = "HPKE-13" // ML-KEM-1024
 )
 
 // hpkeEnvelopeInfo separates an envelope (which binds a tenant, a key and a
@@ -32,11 +38,15 @@ var hpkeEnvelopeInfo = []byte("loomcycle/crypto/hpke/v1")
 // IsHybridKEM reports whether k is a post-quantum hybrid encryption type.
 func (k KeyType) IsHybridKEM() bool { return k == MLKEM768X25519 || k == MLKEM1024P384 }
 
+// IsMLKEM reports whether k encrypts with HPKE over ML-KEM: a hybrid, or ML-KEM
+// alone in AWS KMS.
+func (k KeyType) IsMLKEM() bool { return k.IsHybridKEM() || k.HeldOnlyByKMS() }
+
 // QuantumVulnerable reports whether a quantum computer running Shor's
 // algorithm would break k: every elliptic-curve and RSA type. The symmetric
-// types (256-bit keys), the hybrids and ML-DSA are not.
+// types (256-bit keys), ML-KEM and ML-DSA are not.
 func (k KeyType) QuantumVulnerable() bool {
-	return (k.IsSigning() || k.IsRecipient()) && !k.IsHybridKEM() && !k.IsMLDSA()
+	return (k.IsSigning() || k.IsRecipient()) && !k.IsMLKEM() && !k.IsMLDSA()
 }
 
 // Replacement is the type to use instead of a quantum-vulnerable k, or "" when
@@ -57,18 +67,26 @@ func (k KeyType) hpkeKEM() (hpke.KEM, error) {
 		return hpke.MLKEM768X25519(), nil
 	case MLKEM1024P384:
 		return hpke.MLKEM1024P384(), nil
+	case MLKEM768:
+		return hpke.MLKEM768(), nil
+	case MLKEM1024:
+		return hpke.MLKEM1024(), nil
 	}
 	return nil, unknownType(k)
 }
 
-// hybridTypeOf is the type of an HPKE public key, or "" for a KEM this package
+// mlkemTypeOf is the type of an HPKE public key, or "" for a KEM this package
 // does not offer.
-func hybridTypeOf(pub hpke.PublicKey) KeyType {
+func mlkemTypeOf(pub hpke.PublicKey) KeyType {
 	switch pub.KEM().ID() {
 	case hpke.MLKEM768X25519().ID():
 		return MLKEM768X25519
 	case hpke.MLKEM1024P384().ID():
 		return MLKEM1024P384
+	case hpke.MLKEM768().ID():
+		return MLKEM768
+	case hpke.MLKEM1024().ID():
+		return MLKEM1024
 	}
 	return ""
 }
@@ -115,14 +133,18 @@ func openHPKE(k KeyType, seed, info, aad, enc, ct []byte) ([]byte, error) {
 	return pt, nil
 }
 
-// hybridEncSize is the length of the encapsulated key: ML-KEM's ciphertext
-// followed by the curve's ephemeral public key.
-func (k KeyType) hybridEncSize() int {
+// kemEncSize is the length of the encapsulated key: ML-KEM's ciphertext,
+// followed in a hybrid by the curve's ephemeral public key.
+func (k KeyType) kemEncSize() int {
 	switch k {
 	case MLKEM768X25519:
 		return 1088 + 32
 	case MLKEM1024P384:
 		return 1568 + 97
+	case MLKEM768:
+		return 1088
+	case MLKEM1024:
+		return 1568
 	}
 	return 0
 }
@@ -141,7 +163,7 @@ func sealHybrid(k KeyType, seed, plaintext, aad []byte) ([]byte, error) {
 }
 
 func openHybrid(k KeyType, seed, sealed, aad []byte) ([]byte, error) {
-	n := k.hybridEncSize()
+	n := k.kemEncSize()
 	if n == 0 || len(sealed) < n {
 		return nil, ErrDecrypt
 	}
@@ -189,7 +211,7 @@ func splitHPKEJWE(k KeyType, h jweHeader, parts []string) (enc, ct []byte, ok bo
 	dec := base64.RawURLEncoding.Strict().DecodeString
 	enc, err1 := dec(parts[1])
 	ct, err2 := dec(parts[3])
-	if err1 != nil || err2 != nil || len(enc) != k.hybridEncSize() {
+	if err1 != nil || err2 != nil || len(enc) != k.kemEncSize() {
 		return nil, nil, false
 	}
 	return enc, ct, true

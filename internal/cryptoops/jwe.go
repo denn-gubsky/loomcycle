@@ -49,6 +49,10 @@ func jweAlg(k KeyType) (string, error) {
 		return jweAlgHPKE9, nil
 	case k == MLKEM1024P384:
 		return jweAlgHPKE10, nil
+	case k == MLKEM768:
+		return jweAlgHPKE12, nil
+	case k == MLKEM1024:
+		return jweAlgHPKE13, nil
 	}
 	return "", fmt.Errorf("cryptoops: %s has no JWE algorithm (JWE needs aes-256-gcm, mlkem768-x25519, mlkem1024-p384, x25519 or rsa-oaep-*)", k)
 }
@@ -76,12 +80,13 @@ func EncryptJWEDirect(key, plaintext []byte, kid string) (string, error) {
 
 // EncryptJWETo seals plaintext to a recipient's public key: an X25519 key
 // (ECDH-ES, an ephemeral key per token), an RSA key (RSA-OAEP-256 wrapping a
-// random content key) or an ML-KEM hybrid key (HPKE). k is the recipient type, which pub must match exactly.
+// random content key) or an ML-KEM key (HPKE).
+// k is the recipient type, which pub must match exactly.
 func EncryptJWETo(k KeyType, pub crypto.PublicKey, plaintext []byte, kid string) (string, error) {
 	if !k.IsRecipient() || !publicMatches(k, pub) {
 		return "", fmt.Errorf("cryptoops: cannot encrypt to a %T as %s", pub, k)
 	}
-	if k.IsHybridKEM() {
+	if k.IsMLKEM() {
 		return sealHPKEJWE(k, pub.(hpke.PublicKey), plaintext, kid)
 	}
 	if k == X25519 {

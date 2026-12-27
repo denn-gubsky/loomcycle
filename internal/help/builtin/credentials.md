@@ -275,7 +275,9 @@ Each credential field is `$cred:<name>`: an ordinary credential stored in the
 tenant's), without `allowed_urls`. The KMS is asked at `create` that the key
 exists, is enabled and is of `key_type` (ed25519 is Vault only; `ml-dsa-44`,
 `-65` and `-87` work in all three; `mlkem768-x25519` is Google only, as a
-`KEM_XWING` key; `mlkem1024-p384` works in none). Such a key is added outside a
+`KEM_XWING` key; `mlkem768` and `mlkem1024` are AWS only, as an `ML_KEM_768` or
+`ML_KEM_1024` key, and have no elliptic curve beside ML-KEM; `mlkem1024-p384`
+works in none). Such a key is added outside a
 run. Its versions live in the KMS: `rotate`,
 `set_min_version`, `delete_version` and `export_key` refuse it, and `delete`
 removes only the reference.

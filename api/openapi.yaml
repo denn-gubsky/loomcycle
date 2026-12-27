@@ -4809,7 +4809,7 @@ components:
         sensitive: { type: boolean }
         mac: { type: string, description: "verify_mac: hex or base64." }
         signature: { type: string, description: "verify: a raw signature (base64) or a JWS token." }
-        public_key: { type: string, description: "verify: a PEM or JWK public key, in place of key. encrypt: an mlkem key's JWK, or an X25519 or RSA public key, to encrypt to (a JWE)." }
+        public_key: { type: string, description: "verify: a PEM or JWK public key, in place of key. encrypt: an mlkem768-x25519 or mlkem1024-p384 key's JWK, or an X25519 or RSA public key, to encrypt to (a JWE)." }
         to_key: { type: string, description: "rewrap: another crypto key to move the ciphertext to, instead of its own key's current version." }
         to_key_scope: { type: string, enum: [agent, user, tenant], description: "rewrap with to_key: which scope's key, when more than one holds the name. agent is refused here." }
         from: { type: string, description: "A store to read the input from (volume:, memory:, document:). Refused outside a run, so always refused here." }

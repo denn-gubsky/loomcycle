@@ -56,6 +56,8 @@ const (
 	MLDSA65        = "ml-dsa-65"
 	MLDSA87        = "ml-dsa-87"
 	MLKEM768X25519 = "mlkem768-x25519" // X-Wing; Google only
+	MLKEM768       = "mlkem768"        // ML-KEM alone; AWS only
+	MLKEM1024      = "mlkem1024"       // likewise
 )
 
 // Operation names, matching internal/cryptoops' Op* strings so a grant can be
@@ -157,8 +159,8 @@ type Client interface {
 	// JWE's encrypted key carries it) with key version version, 0 meaning the
 	// current one. RSA-OAEP keys only.
 	DecryptOAEP(ctx context.Context, ct []byte, version int) (plaintext []byte, usedVersion int, err error)
-	// Decapsulate returns the shared secret of an X-Wing encapsulated key, with
-	// key version version, 0 meaning the current one. mlkem768-x25519 keys
+	// Decapsulate returns the shared secret of an encapsulated key, with key
+	// version version, 0 meaning the current one. X-Wing and ML-KEM keys
 	// only: HPKE itself runs at the caller, so Encrypt, Decrypt and Rewrap are
 	// not available for one. An enc made to another key gives a secret that
 	// opens nothing, not an error.
@@ -244,21 +246,24 @@ func knownType(t string) bool {
 	switch t {
 	case AES256GCM, HMACSHA256, HMACSHA512, ECDSAP256, Ed25519,
 		RSAPSS2048, RSAPSS3072, RSAPSS4096, RSAOAEP2048, RSAOAEP3072, RSAOAEP4096,
-		MLDSA44, MLDSA65, MLDSA87, MLKEM768X25519:
+		MLDSA44, MLDSA65, MLDSA87, MLKEM768X25519, MLKEM768, MLKEM1024:
 		return true
 	}
 	return false
 }
 
 // Supports reports whether a key of type t can be held in a KMS of kind k.
-// Ed25519 is Vault only here. X-Wing is Google only: AWS offers ML-KEM alone,
-// without the elliptic curve that keeps a hybrid safe if ML-KEM is broken.
+// Ed25519 is Vault only here. X-Wing is Google only, and ML-KEM alone AWS only:
+// AWS has no elliptic curve beside it, which would keep the data safe if ML-KEM
+// were broken, so a KMS that has the hybrid is held to that.
 func Supports(k Kind, t string) bool {
 	switch t {
 	case Ed25519:
 		return k == KindVault
 	case MLKEM768X25519:
 		return k == KindGCP
+	case MLKEM768, MLKEM1024:
+		return k == KindAWS
 	}
 	return knownType(t)
 }
@@ -273,7 +278,11 @@ func isRSAPSS(t string) bool {
 }
 func isSigning(t string) bool    { return t == ECDSAP256 || t == Ed25519 || isRSAPSS(t) || isMLDSA(t) }
 func isEncrypting(t string) bool { return isAEAD(t) || isRSAOAEP(t) }
-func hasPublicKey(t string) bool { return isSigning(t) || isRSAOAEP(t) || t == MLKEM768X25519 }
+func hasPublicKey(t string) bool { return isSigning(t) || isRSAOAEP(t) || isKEM(t) }
+
+// isKEM reports whether the KMS only decapsulates for t, and HPKE runs at the
+// caller.
+func isKEM(t string) bool { return t == MLKEM768X25519 || isMLKEMAlone(t) }
 
 // rsaBits is the modulus size an RSA key type names, or 0.
 func rsaBits(t string) int {
@@ -293,7 +302,7 @@ func opsFor(t string) []string {
 	switch {
 	case isAEAD(t):
 		return []string{OpEncrypt, OpDecrypt, OpRewrap}
-	case isRSAOAEP(t), t == MLKEM768X25519:
+	case isRSAOAEP(t), isKEM(t):
 		return []string{OpEncrypt, OpDecrypt, OpRewrap, OpPublicKey}
 	case isMAC(t):
 		return []string{OpMAC, OpVerifyMAC}
