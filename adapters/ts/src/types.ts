@@ -10743,7 +10743,8 @@ export interface CryptoKeyExport {
  *  `rsa-pss-*`, and the post-quantum `ml-dsa-*`): sign / verify / public_key. Recipient: encrypt (to its public
  *  half) / decrypt / rewrap / public_key; `mlkem768-x25519` and
  *  `mlkem1024-p384` are post-quantum hybrids and make an envelope or a JWE,
- *  `x25519` and `rsa-oaep-*` only a JWE.
+ *  `x25519` and `rsa-oaep-*` only a JWE. `mlkem768` and `mlkem1024` are
+ *  ML-KEM without the elliptic curve, for a key AWS KMS holds only.
  *  `totp`: totp. An RSA key either signs or decrypts, never both. */
 export type CryptoKeyType =
   | "aes-256-gcm"
@@ -10764,7 +10765,9 @@ export type CryptoKeyType =
   | "rsa-oaep-4096"
   | "rsa-pss-2048"
   | "rsa-pss-3072"
-  | "rsa-pss-4096";
+  | "rsa-pss-4096"
+  | "mlkem768"
+  | "mlkem1024";
 
 /** An external KMS that can hold a crypto key. */
 export type CryptoKeyBackend = "vault" | "aws_kms" | "gcp_kms";

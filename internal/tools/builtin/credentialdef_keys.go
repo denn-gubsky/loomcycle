@@ -71,7 +71,7 @@ func (c *CredentialDef) execCreateKey(ctx context.Context, tenantID, scope, scop
 	if in.AllowedURLs != nil || in.Username != nil {
 		return errValidation("create: allowed_urls and username do not apply to a crypto key", "A crypto key is never sent anywhere; drop them."), nil
 	}
-	kt, err := cryptoops.ParseKeyType(in.KeyType)
+	kt, err := cryptoops.ParseHeldKeyType(in.KeyType)
 	if err != nil {
 		return errValidation("create: "+err.Error(), "A crypto key needs key_type."), nil
 	}
@@ -110,7 +110,7 @@ func (c *CredentialDef) execKeyOp(ctx context.Context, tenantID, scope, scopeID 
 	}
 	switch in.Op {
 	case "generate":
-		kt, err := cryptoops.ParseKeyType(in.KeyType)
+		kt, err := cryptoops.ParseHeldKeyType(in.KeyType)
 		if err != nil {
 			return errValidation("generate: "+err.Error(), "Name the key_type."), nil
 		}

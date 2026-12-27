@@ -226,8 +226,8 @@ func externalBody(in cryptoInput, env *cryptoops.Envelope) ([]byte, tools.Result
 // reports the version used.
 func (c *Crypto) openExternal(ctx context.Context, k *cryptoKey, tenant string, in cryptoInput, env *cryptoops.Envelope, ref keyRef) ([]byte, int, tools.Result, bool) {
 	cl := k.ext
-	if k.keyType.IsHybridKEM() {
-		return c.openExternalHybrid(ctx, k, tenant, in, env, ref)
+	if k.keyType.IsMLKEM() {
+		return c.openExternalKEM(ctx, k, tenant, in, env, ref)
 	}
 	if !k.keyType.IsRecipient() {
 		body, res, ok := externalBody(in, env)
@@ -271,11 +271,11 @@ func (c *Crypto) openExternal(ctx context.Context, k *cryptoKey, tenant string, 
 	return pt, used, tools.Result{}, true
 }
 
-// openExternalHybrid opens an envelope, a raw ciphertext or a JWE sealed to a
-// hybrid key's public half. The KMS decapsulates; HPKE runs here. The key
+// openExternalKEM opens an envelope, a raw ciphertext or a JWE sealed to an
+// ML-KEM key's public half. The KMS decapsulates; HPKE runs here. The key
 // version is the envelope's, the call's or the JWE kid's; with none, each
 // version the KMS still uses is tried, as for a held key.
-func (c *Crypto) openExternalHybrid(ctx context.Context, k *cryptoKey, tenant string, in cryptoInput, env *cryptoops.Envelope, ref keyRef) ([]byte, int, tools.Result, bool) {
+func (c *Crypto) openExternalKEM(ctx context.Context, k *cryptoKey, tenant string, in cryptoInput, env *cryptoops.Envelope, ref keyRef) ([]byte, int, tools.Result, bool) {
 	tok := strings.TrimSpace(in.Ciphertext)
 	jwe := env == nil && cryptoops.IsJWE(tok)
 	var body []byte
@@ -340,16 +340,16 @@ func (c *Crypto) openExternalHybrid(ctx context.Context, k *cryptoKey, tenant st
 }
 
 // sealExternal encrypts pt to the public half of a recipient key a KMS holds,
-// as a held key of the type does: a JWE, or for a hybrid key an envelope or a
+// as a held key of the type does: a JWE, or for an ML-KEM key an envelope or a
 // raw ciphertext too. No secret is used, so the KMS is asked only for the key.
 func (c *Crypto) sealExternal(ctx context.Context, k *cryptoKey, tenant string, pt []byte, in cryptoInput, format string) (map[string]any, int, tools.Result, bool) {
-	hybrid := k.keyType.IsHybridKEM()
+	kem := k.keyType.IsMLKEM()
 	switch {
-	case format == "" && hybrid:
+	case format == "" && kem:
 		format = "envelope"
 	case format == "":
 		format = "jwe"
-	case format != "jwe" && !hybrid:
+	case format != "jwe" && !kem:
 		return nil, 0, errValidation(fmt.Sprintf("%s: a %s key encrypts only as jwe", in.Op, k.keyType), "Drop format, or use format jwe."), false
 	case format != "jwe" && format != "envelope" && format != "raw":
 		return nil, 0, errValidation(fmt.Sprintf("%s: format %q", in.Op, format), "Use envelope, raw or jwe."), false
@@ -770,5 +770,9 @@ func kmsReplacementNote(backend string, kt cryptoops.KeyType) string {
 	if r == "" || kms.Supports(kms.Kind(backend), r) {
 		return ""
 	}
-	return fmt.Sprintf(" (%s has no %s key: generate it without backend, so loomcycle holds it)", backend, r)
+	note := fmt.Sprintf("%s has no %s key: generate it without backend, so loomcycle holds it", backend, r)
+	if alone := cryptoops.MLKEM768; r == string(cryptoops.MLKEM768X25519) && kms.Supports(kms.Kind(backend), string(alone)) {
+		note += fmt.Sprintf(", or make an ML_KEM_768 key there and use %s, which is post-quantum but has no elliptic curve to fall back on", alone)
+	}
+	return " (" + note + ")"
 }

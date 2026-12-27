@@ -48,6 +48,11 @@ const (
 	MLKEM768X25519 KeyType = "mlkem768-x25519"
 	MLKEM1024P384  KeyType = "mlkem1024-p384"
 
+	// ML-KEM with no elliptic curve beside it, for a key AWS KMS holds, which
+	// offers nothing else. Never held here (see HeldOnlyByKMS).
+	MLKEM768  KeyType = "mlkem768"
+	MLKEM1024 KeyType = "mlkem1024"
+
 	// Post-quantum signature types: ML-DSA (see mldsa.go).
 	MLDSA44 KeyType = "ml-dsa-44"
 	MLDSA65 KeyType = "ml-dsa-65"
@@ -67,18 +72,38 @@ var allKeyTypes = []KeyType{
 	AES256GCM, XChaCha20Poly1305, HMACSHA256, HMACSHA512, Ed25519, ECDSAP256, TOTP,
 	MLKEM768X25519, MLKEM1024P384, MLDSA44, MLDSA65, MLDSA87,
 	X25519, RSAOAEP2048, RSAOAEP3072, RSAOAEP4096, RSAPSS2048, RSAPSS3072, RSAPSS4096,
+	MLKEM768, MLKEM1024,
 }
+
+// HeldOnlyByKMS reports whether a key of type k can only be a reference to one
+// in an external KMS: loomcycle makes, imports and derives none.
+func (k KeyType) HeldOnlyByKMS() bool { return k == MLKEM768 || k == MLKEM1024 }
 
 // ParseKeyType maps a user-supplied name to a KeyType. Surrounding space and
 // case are forgiven (they carry no meaning); anything else unknown is an error
 // that lists the valid set.
-func ParseKeyType(s string) (KeyType, error) {
+func ParseKeyType(s string) (KeyType, error) { return parseKeyType(s, allKeyTypes) }
+
+// ParseHeldKeyType is ParseKeyType for a key whose material loomcycle is to
+// have, so a type only a KMS holds is refused.
+func ParseHeldKeyType(s string) (KeyType, error) {
+	k, err := ParseKeyType(s)
+	if err == nil && k.HeldOnlyByKMS() {
+		return "", fmt.Errorf("cryptoops: a %s key can only be one that AWS KMS holds; use %s, which adds an elliptic curve", k, MLKEM768X25519)
+	}
+	if err != nil {
+		return parseKeyType(s, slices.DeleteFunc(slices.Clone(allKeyTypes), KeyType.HeldOnlyByKMS))
+	}
+	return k, nil
+}
+
+func parseKeyType(s string, valid []KeyType) (KeyType, error) {
 	k := KeyType(strings.ToLower(strings.TrimSpace(s)))
-	if slices.Contains(allKeyTypes, k) {
+	if slices.Contains(valid, k) {
 		return k, nil
 	}
-	names := make([]string, len(allKeyTypes))
-	for i, t := range allKeyTypes {
+	names := make([]string, len(valid))
+	for i, t := range valid {
 		names[i] = string(t)
 	}
 	return "", fmt.Errorf("cryptoops: unknown key type %q (valid: %s)", s, strings.Join(names, ", "))
@@ -138,7 +163,7 @@ func (k KeyType) IsSigning() bool {
 // IsRecipient reports whether k is an asymmetric encryption type: it encrypts
 // to its public key and decrypts with its private key. X25519 and RSA-OAEP do
 // so only as a compact JWE; a hybrid type also through Seal/Open.
-func (k KeyType) IsRecipient() bool { return k == X25519 || k.isRSAOAEP() || k.IsHybridKEM() }
+func (k KeyType) IsRecipient() bool { return k == X25519 || k.isRSAOAEP() || k.IsMLKEM() }
 
 func (k KeyType) isRSAOAEP() bool { return k == RSAOAEP2048 || k == RSAOAEP3072 || k == RSAOAEP4096 }
 

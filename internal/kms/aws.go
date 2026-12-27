@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/mldsa"
+	"crypto/mlkem"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -374,13 +375,16 @@ func (c *awsClient) PublicKey(ctx context.Context, _ int) (crypto.PublicKey, int
 	return pub, 0, err
 }
 
-// publicKey returns the (cached) public key and the ARN of the key it is of.
+// publicKey returns the public key and the ARN of the key it is of. It is cached,
+// except for a KEM key: only encrypting asks for that one, and AWS refuses it for
+// a key that is disabled, and gives the new one when an alias has moved. Under a
+// cached key data would go on being sealed that decrypt cannot open.
 func (c *awsClient) publicKey(ctx context.Context) (crypto.PublicKey, string, error) {
 	const op = "public_key"
 	c.mu.Lock()
 	cached, arn := c.pub, c.arn
 	c.mu.Unlock()
-	if cached != nil {
+	if cached != nil && !isKEM(c.keyType) {
 		return cached, arn, nil
 	}
 	var out struct {
@@ -394,7 +398,12 @@ func (c *awsClient) publicKey(ctx context.Context) (crypto.PublicKey, string, er
 	if err != nil {
 		return nil, "", errf(c.kind, op, ErrUnavailable, 0, "malformed public key in response")
 	}
-	pub, err := x509.ParsePKIXPublicKey(der)
+	var pub crypto.PublicKey
+	if isKEM(c.keyType) {
+		pub, err = mlkemPublic(c.keyType, der)
+	} else {
+		pub, err = x509.ParsePKIXPublicKey(der)
+	}
 	if err != nil || !checkPublic(c.keyType, pub) {
 		return nil, "", errf(c.kind, op, ErrMismatch, 0, "public key is not a "+c.keyType+" key")
 	}
@@ -402,6 +411,39 @@ func (c *awsClient) publicKey(ctx context.Context) (crypto.PublicKey, string, er
 	c.pub, c.arn = pub, out.KeyId
 	c.mu.Unlock()
 	return pub, out.KeyId, nil
+}
+
+// DecapsulationVersions: an AWS key has the one version, 0.
+func (c *awsClient) DecapsulationVersions(context.Context) ([]int, error) {
+	if err := c.need("decrypt", isKEM(c.keyType)); err != nil {
+		return nil, err
+	}
+	return []int{0}, nil
+}
+
+// Decapsulate asks AWS for the shared secret of an ML-KEM ciphertext. AWS
+// refuses one only for its length, which is checked here; any other gives a
+// secret, and a wrong one opens nothing (implicit rejection).
+func (c *awsClient) Decapsulate(ctx context.Context, enc []byte, version int) ([]byte, int, error) {
+	const op = "decrypt"
+	if err := c.need(op, isKEM(c.keyType)); err != nil {
+		return nil, 0, err
+	}
+	if len(enc) != mlkemEncSize(c.keyType) || version != 0 {
+		return nil, 0, errf(c.kind, op, ErrDecrypt, 0, "")
+	}
+	var out struct {
+		SharedSecret string
+	}
+	in := map[string]any{"KeyId": c.keyID, "SharedSecretCiphertextBlob": b64(enc), "EncapsulationAlgorithm": "ML_KEM"}
+	if err := c.call(ctx, op, "Decapsulate", in, &out, false); err != nil {
+		return nil, 0, err
+	}
+	secret, err := base64.StdEncoding.DecodeString(out.SharedSecret)
+	if err != nil || len(secret) != mlkem.SharedKeySize {
+		return nil, 0, errf(c.kind, op, ErrUnavailable, 0, "malformed shared secret in response")
+	}
+	return secret, 0, nil
 }
 
 func (c *awsClient) Describe(ctx context.Context) (KeyInfo, error) {
@@ -438,6 +480,10 @@ func awsKeyType(spec, usage string) string {
 		return MLDSA65
 	case spec == "ML_DSA_87" && usage == "SIGN_VERIFY":
 		return MLDSA87
+	case spec == "ML_KEM_768" && usage == "ENCAPSULATE_DECAPSULATE":
+		return MLKEM768
+	case spec == "ML_KEM_1024" && usage == "ENCAPSULATE_DECAPSULATE":
+		return MLKEM1024
 	}
 	bits := map[string]string{"RSA_2048": "2048", "RSA_3072": "3072", "RSA_4096": "4096"}[spec]
 	switch {

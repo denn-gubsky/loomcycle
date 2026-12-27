@@ -45,7 +45,7 @@ describe("isCryptoKey", () => {
 });
 
 describe("key type and encoding lists", () => {
-  it("mirror the server's accepted values", () => {
+  it("mirror what the server generates or imports", () => {
     expect([...CRYPTO_KEY_TYPES]).toEqual([
       "aes-256-gcm",
       "xchacha20-poly1305",
