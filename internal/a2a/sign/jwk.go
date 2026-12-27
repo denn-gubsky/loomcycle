@@ -79,9 +79,9 @@ func publicKeyFromJWK(raw json.RawMessage) (*ecdsa.PublicKey, error) {
 type es256ProtectedWithJWK struct {
 	Alg string          `json:"alg"`
 	JWK json.RawMessage `json:"jwk,omitempty"`
-	// KID and Typ are in a signature of the standard form. One without a KID
-	// may be of the older form (see SignCardSelfContained).
-	KID string `json:"kid,omitempty"`
+	KID string          `json:"kid,omitempty"`
+	// Typ is in a signature of the standard form. One without it may be of the
+	// older form (see SignCardSelfContained).
 	Typ string `json:"typ,omitempty"`
 	// Crit names header extensions a verifier must understand (RFC 7515
 	// §4.1.11). None is written, and none is understood on reading.
@@ -96,8 +96,12 @@ type es256ProtectedWithJWK struct {
 //     loomcycle up to v1.194.0 checks the first signature only, and only that
 //     form;
 //   - then as RFC 7515 and the A2A specification say, over the canonical card
-//     in base64url, with a kid and a typ. Any other implementation checks this
-//     one; the A2A libraries try each signature until one holds.
+//     in base64url, with a typ. Any other implementation checks this one; the
+//     A2A libraries try each signature until one holds.
+//
+// Both have a kid. Only the second needs one, but those libraries ask their user
+// for the key of every signature they try, and a lookup of no kid can raise an
+// error that ends the check before the second.
 //
 // On an error the card keeps no signature of this call.
 func SignCardSelfContained(card *a2asdk.AgentCard, key *ecdsa.PrivateKey) error {
@@ -118,9 +122,10 @@ func SignCardSelfContained(card *a2asdk.AgentCard, key *ecdsa.PrivateKey) error 
 		return err
 	}
 	before := card.Signatures
+	kid := es256Thumbprint(jwk)
 	for _, hdr := range []es256ProtectedWithJWK{
-		{Alg: algES256, JWK: jwk},
-		{Alg: algES256, JWK: jwk, KID: es256Thumbprint(jwk), Typ: "JOSE"},
+		{Alg: algES256, JWK: jwk, KID: kid},
+		{Alg: algES256, JWK: jwk, KID: kid, Typ: "JOSE"},
 	} {
 		protected, err := json.Marshal(hdr)
 		if err != nil {
@@ -129,7 +134,7 @@ func SignCardSelfContained(card *a2asdk.AgentCard, key *ecdsa.PrivateKey) error 
 		}
 		protectedB64 := base64.RawURLEncoding.EncodeToString(protected)
 		payload := canon
-		if hdr.KID != "" {
+		if hdr.Typ != "" {
 			payload = []byte(base64.RawURLEncoding.EncodeToString(canon))
 		}
 		if err := signWith(card, key, protectedB64, append([]byte(protectedB64+"."), payload...)); err != nil {
@@ -155,7 +160,7 @@ func es256Thumbprint(jwk json.RawMessage) string {
 // embedded in each one's protected header (the `jwk` param written by
 // SignCardSelfContained). Returns ErrNoSignature for an unsigned card.
 //
-// It checks the first signature of each kind it knows (ES256 without a kid,
+// It checks the first signature of each kind it knows (ES256 without a typ,
 // ES256 with one, ML-DSA-65) that embeds a key. Each of those must verify, so a
 // card whose ML-DSA signature is broken is refused even though its ES256 one
 // holds; and there must be at least one. A signature by any other algorithm, with no
@@ -199,8 +204,8 @@ func VerifyCardSelfContained(card *a2asdk.AgentCard) error {
 			continue
 		}
 		kind := hdr.Alg
-		if hdr.Alg == algES256 && hdr.KID != "" {
-			kind += "+kid"
+		if hdr.Alg == algES256 && hdr.Typ != "" {
+			kind += "+typ"
 		}
 		if checked[kind] {
 			continue
@@ -222,7 +227,7 @@ func VerifyCardSelfContained(card *a2asdk.AgentCard) error {
 }
 
 // verifyES256SelfContained takes the standard form and, from a signer that wrote
-// no kid, loomcycle's older form too. No bytes are a signing input of both: a
+// no typ, loomcycle's older form too. No bytes are a signing input of both: a
 // canonical card starts with "{", which base64url never has.
 func verifyES256SelfContained(card *a2asdk.AgentCard, sig a2asdk.AgentCardSignature, hdr es256ProtectedWithJWK) error {
 	pub, err := publicKeyFromJWK(hdr.JWK)
@@ -234,7 +239,7 @@ func verifyES256SelfContained(card *a2asdk.AgentCard, sig a2asdk.AgentCardSignat
 		return err
 	}
 	err = verifyES256(pub, input, sig.Signature)
-	if err == nil || hdr.KID != "" {
+	if err == nil || hdr.Typ != "" {
 		return err
 	}
 	only := *card

@@ -153,21 +153,37 @@ func TestSignCardSelfContainedKeys_TheOthersAreStandardJWS(t *testing.T) {
 	if err := check(card.Signatures[2], jose.MLDSA65); err != nil {
 		t.Errorf("ML-DSA-65: %v", err)
 	}
+	if older, std := kidOf(t, card.Signatures[0]), kidOf(t, card.Signatures[1]); older == "" || older != std {
+		t.Errorf("kids %q and %q: a verifier that looks the key up by kid must find it for both", older, std)
+	}
 	if err := check(card.Signatures[0], jose.ES256); err == nil {
 		t.Error("the first signature is a standard one now; the comment on the older form is stale")
 	}
 }
 
+func kidOf(t *testing.T, sig a2asdk.AgentCardSignature) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(sig.Protected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h es256ProtectedWithJWK
+	if err := json.Unmarshal(raw, &h); err != nil {
+		t.Fatal(err)
+	}
+	return h.KID
+}
+
 // es256Form signs card with a fresh key: over its base64url (standard) or as it
-// is, with kid in the header unless empty.
-func es256Form(t *testing.T, card *a2asdk.AgentCard, kid string, standard bool) a2asdk.AgentCardSignature {
+// is, with typ in the header unless empty.
+func es256Form(t *testing.T, card *a2asdk.AgentCard, typ string, standard bool) a2asdk.AgentCardSignature {
 	t.Helper()
 	key := testKey(t)
 	jwk, err := PublicJWK(&key.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := json.Marshal(es256ProtectedWithJWK{Alg: "ES256", JWK: jwk, KID: kid})
+	h, err := json.Marshal(es256ProtectedWithJWK{Alg: "ES256", JWK: jwk, KID: "k", Typ: typ})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,8 +226,8 @@ func TestVerifyCardSelfContained_ChecksEverySignatureItKnows(t *testing.T) {
 			c.Signatures = append([]a2asdk.AgentCardSignature{unknown}, c.Signatures...)
 		}, true},
 		"after one with no key":  {func(c *a2asdk.AgentCard) { c.Signatures = append([]a2asdk.AgentCardSignature{noKey}, c.Signatures...) }, true},
-		"standard with no kid":   {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{es256Form(t, c, "", true)} }, true},
-		"the older form, a kid":  {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{es256Form(t, c, "k", false)} }, false},
+		"standard with no typ":   {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{es256Form(t, c, "", true)} }, true},
+		"the older form, a typ":  {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{es256Form(t, c, "JOSE", false)} }, false},
 		"only a crit one":        {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{crit} }, false},
 		"only an unknown one":    {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{unknown} }, false},
 		"only one with no key":   {func(c *a2asdk.AgentCard) { c.Signatures = []a2asdk.AgentCardSignature{noKey} }, false},

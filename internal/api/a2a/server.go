@@ -1,6 +1,7 @@
 package a2a
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -455,6 +456,7 @@ func (s *Server) writeCard(w http.ResponseWriter, r *http.Request, tenant string
 		http.Error(w, "a2a server card unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	card.Name = cmp.Or(card.Name, s.cardName) // a yaml card may leave it out
 	base, prefix := s.cardURLAnchors(tenant)
 	generated := buildAgentCard(card, base, prefix, extended, s.grpcEnabled)
 	signCardIfConfigured(generated, card, s.signEnvAllowlist, slog.Default())

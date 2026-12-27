@@ -154,11 +154,13 @@ separate key fetch.
 The card carries **two ES256 signatures** by that key. The first is in an
 older form that only loomcycle checks, for peers up to v1.194.0, which look at
 the first signature alone. The second is the one RFC 7515 and the A2A
-specification describe (with `kid`, the key's RFC 7638 thumbprint, and `typ`),
-so the A2A libraries for Go, Python and JavaScript can check it. They ask you
-for the key of a `kid`: give them the P-256 public key, as they do not take it
-from the card. In `provider`, set both `organization` and `url` or neither: the
-Python and JavaScript libraries refuse the signature of a card with one empty.
+specification describe (with `typ`), so the A2A libraries for Go, Python and
+JavaScript can check it. Both name the key by its RFC 7638 thumbprint as `kid`.
+The libraries ask you for the key of a `kid`: give them the P-256 public key, as
+they do not take it from the card. The Python and JavaScript libraries refuse the
+signature of a card that holds an empty value, so in `provider` set both
+`organization` and `url` or neither, and do not leave a running card with no
+`exposed_agents` entry that has a `skill_id` and an `agent_name`.
 
 **A post-quantum signature too.** Put an ML-DSA-65 private key in the
 same env var, after the P-256 one, and the card carries an `ML-DSA-65`
@@ -187,8 +189,8 @@ Inbound verification is **tolerant by default**: when a registered peer
 sets `verify_signed_card: false`, loomcycle accepts an unsigned or
 unverifiable card. Set `verify_signed_card: true` to *require* a valid
 signature on the fetched peer card before any call is made. loomcycle
-checks the first ES256 signature of each form and the first ML-DSA-65 one
-that embed their key: each one present must verify, and there must be at least one.
+checks the first ES256 signature with a `typ`, the first without one and the
+first ML-DSA-65 one that embed their key: each one present must verify, and there must be at least one.
 Signatures it cannot check are passed over.
 A card from another implementation can fail the check when it leaves out
 optional fields or has fields loomcycle does not know.

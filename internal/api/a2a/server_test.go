@@ -188,6 +188,19 @@ func TestWellKnownCard_ServedWithCacheControl(t *testing.T) {
 	}
 }
 
+// A yaml card may leave its name out, and A2A requires one: it is served under
+// the name it is configured by.
+func TestWellKnownCard_WithNoNameTakesItsConfiguredOne(t *testing.T) {
+	srv := newTestServer(t, "none", "https://agents.example")
+	unnamed := fixtureCard()
+	unnamed.Name, unnamed.Description = "", ""
+	srv.deps.Cfg.A2AServerCards["loomcycle-fleet"] = unnamed
+	rec, card := fetchCard(t, mountedHandler(srv), "/.well-known/agent-card.json", "")
+	if rec.Code != http.StatusOK || card.Name != "loomcycle-fleet" || card.Description != "loomcycle-fleet" {
+		t.Errorf("status %d, name %q, description %q", rec.Code, card.Name, card.Description)
+	}
+}
+
 // TestWellKnownCard_ServedSignedWhenKeyAllowlisted asserts the full
 // served-card path signs the card end-to-end when sign_with_key_env names
 // an allowlisted var holding a usable key — the signature is present on

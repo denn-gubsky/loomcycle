@@ -12,6 +12,7 @@ import (
 	"cmp"
 	"log/slog"
 	"os"
+	"slices"
 
 	a2asdk "github.com/a2aproject/a2a-go/v2/a2a"
 
@@ -102,7 +103,7 @@ func skillsFromExposedAgents(exposed []config.A2AExposedAgent) []a2asdk.AgentSki
 			continue // not served either, see NewServer
 		}
 		name := cmp.Or(e.SkillName, e.SkillID)
-		tags := e.Tags
+		tags := notEmpty(e.Tags)
 		if len(tags) == 0 {
 			tags = []string{e.SkillID}
 		}
@@ -111,11 +112,15 @@ func skillsFromExposedAgents(exposed []config.A2AExposedAgent) []a2asdk.AgentSki
 			Name:        name,
 			Description: cmp.Or(e.Description, name),
 			Tags:        tags,
-			InputModes:  e.InputModes,
-			OutputModes: e.OutputModes,
+			InputModes:  notEmpty(e.InputModes),
+			OutputModes: notEmpty(e.OutputModes),
 		})
 	}
 	return skills
+}
+
+func notEmpty(in []string) []string {
+	return slices.DeleteFunc(slices.Clone(in), func(s string) bool { return s == "" })
 }
 
 // securitySchemesFor maps the config security schemes onto the SDK's

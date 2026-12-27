@@ -268,6 +268,7 @@ func TestWriteCard_TheGoA2ALibraryVerifiesIt(t *testing.T) {
 func TestBuildAgentCard_HasNoEmptyValue(t *testing.T) {
 	cardCfg := config.A2AServerCard{Name: "bare", ExposedAgents: []config.A2AExposedAgent{
 		{AgentName: "writer", SkillID: "write"},
+		{AgentName: "reader", SkillID: "read", Tags: []string{""}, InputModes: []string{""}, OutputModes: []string{"text/plain", ""}},
 		{AgentName: "not-served"},
 	}}
 	raw, err := json.Marshal(buildAgentCard(cardCfg, "https://agents.example", "", false, true))
@@ -275,7 +276,7 @@ func TestBuildAgentCard_HasNoEmptyValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, empty := range []string{`""`, "null", "[]", "{}"} {
-		if strings.Contains(string(raw), ":"+empty) {
+		if strings.Contains(string(raw), ":"+empty) || strings.Contains(string(raw), "["+empty) || strings.Contains(string(raw), ","+empty) {
 			t.Errorf("the card holds %s: %s", empty, raw)
 		}
 	}
