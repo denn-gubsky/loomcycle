@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -138,7 +139,7 @@ func checkPublic(keyType string, pub crypto.PublicKey) bool {
 	case *rsa.PublicKey:
 		return pk != nil && rsaBits(keyType) != 0 && pk.N.BitLen() == rsaBits(keyType)
 	}
-	return false
+	return checkPQPublic(keyType, pub)
 }
 
 // verifyLocal checks a loomcycle-format signature against a public key. It is
@@ -159,6 +160,8 @@ func verifyLocal(keyType string, pub crypto.PublicKey, data, sig []byte) bool {
 		r := new(big.Int).SetBytes(sig[:32])
 		s := new(big.Int).SetBytes(sig[32:])
 		return ecdsa.Verify(pub.(*ecdsa.PublicKey), d[:], r, s)
+	case isMLDSA(keyType):
+		return mldsa.Verify(pub.(*mldsa.PublicKey), data, sig, nil) == nil
 	case isRSAPSS(keyType):
 		d := sha256.Sum256(data)
 		// Auto accepts any salt length: AWS and GCP use the hash length; a

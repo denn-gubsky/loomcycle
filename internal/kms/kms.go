@@ -37,7 +37,8 @@ const (
 // Key types, using loomcycle's names (the same strings internal/cryptoops
 // persists). The algorithm of each is fixed: RSA-PSS signs SHA-256 digests
 // (salt length = hash length), RSA-OAEP uses SHA-256 for hash and MGF1, ECDSA
-// signs SHA-256(data) and returns a raw 64-byte r||s, Ed25519 signs data as is.
+// signs SHA-256(data) and returns a raw 64-byte r||s, Ed25519 signs data as is,
+// ML-DSA is the pure form with an empty context.
 const (
 	AES256GCM   = "aes-256-gcm"
 	HMACSHA256  = "hmac-sha256"
@@ -50,6 +51,11 @@ const (
 	RSAOAEP2048 = "rsa-oaep-2048"
 	RSAOAEP3072 = "rsa-oaep-3072"
 	RSAOAEP4096 = "rsa-oaep-4096"
+
+	MLDSA44        = "ml-dsa-44"
+	MLDSA65        = "ml-dsa-65"
+	MLDSA87        = "ml-dsa-87"
+	MLKEM768X25519 = "mlkem768-x25519" // X-Wing; Google only
 )
 
 // Operation names, matching internal/cryptoops' Op* strings so a grant can be
@@ -151,6 +157,15 @@ type Client interface {
 	// JWE's encrypted key carries it) with key version version, 0 meaning the
 	// current one. RSA-OAEP keys only.
 	DecryptOAEP(ctx context.Context, ct []byte, version int) (plaintext []byte, usedVersion int, err error)
+	// Decapsulate returns the shared secret of an X-Wing encapsulated key, with
+	// key version version, 0 meaning the current one. mlkem768-x25519 keys
+	// only: HPKE itself runs at the caller, so Encrypt, Decrypt and Rewrap are
+	// not available for one. An enc made to another key gives a secret that
+	// opens nothing, not an error.
+	Decapsulate(ctx context.Context, enc []byte, version int) (secret []byte, usedVersion int, err error)
+	// DecapsulationVersions lists the versions such a key may decapsulate with,
+	// newest first and bounded, for a ciphertext that names none.
+	DecapsulationVersions(ctx context.Context) ([]int, error)
 	MAC(ctx context.Context, data []byte) (mac []byte, version int, err error)
 	VerifyMAC(ctx context.Context, data, mac []byte, version int) (valid bool, usedVersion int, err error)
 	Sign(ctx context.Context, data []byte) (sig []byte, version int, err error)
@@ -179,7 +194,7 @@ func New(ref Ref, keyType string, opts Options) (Client, error) {
 	if !knownType(keyType) {
 		return nil, fmt.Errorf("kms: a key of type %q cannot be held in a KMS", keyType)
 	}
-	if !kindSupports(ref.Kind, keyType) {
+	if !Supports(ref.Kind, keyType) {
 		return nil, fmt.Errorf("kms: %s does not support key type %s: %w", ref.Kind, keyType, ErrUnsupported)
 	}
 	if opts.Secrets == nil {
@@ -228,15 +243,24 @@ func noRedirect(c *http.Client) *http.Client {
 func knownType(t string) bool {
 	switch t {
 	case AES256GCM, HMACSHA256, HMACSHA512, ECDSAP256, Ed25519,
-		RSAPSS2048, RSAPSS3072, RSAPSS4096, RSAOAEP2048, RSAOAEP3072, RSAOAEP4096:
+		RSAPSS2048, RSAPSS3072, RSAPSS4096, RSAOAEP2048, RSAOAEP3072, RSAOAEP4096,
+		MLDSA44, MLDSA65, MLDSA87, MLKEM768X25519:
 		return true
 	}
 	return false
 }
 
-// kindSupports: every type works on Vault; AWS and GCP lack Ed25519 here.
-func kindSupports(k Kind, t string) bool {
-	return t != Ed25519 || k == KindVault
+// Supports reports whether a key of type t can be held in a KMS of kind k.
+// Ed25519 is Vault only here. X-Wing is Google only: AWS offers ML-KEM alone,
+// without the elliptic curve that keeps a hybrid safe if ML-KEM is broken.
+func Supports(k Kind, t string) bool {
+	switch t {
+	case Ed25519:
+		return k == KindVault
+	case MLKEM768X25519:
+		return k == KindGCP
+	}
+	return knownType(t)
 }
 
 func isAEAD(t string) bool { return t == AES256GCM }
@@ -247,9 +271,9 @@ func isRSAOAEP(t string) bool {
 func isRSAPSS(t string) bool {
 	return t == RSAPSS2048 || t == RSAPSS3072 || t == RSAPSS4096
 }
-func isSigning(t string) bool    { return t == ECDSAP256 || t == Ed25519 || isRSAPSS(t) }
+func isSigning(t string) bool    { return t == ECDSAP256 || t == Ed25519 || isRSAPSS(t) || isMLDSA(t) }
 func isEncrypting(t string) bool { return isAEAD(t) || isRSAOAEP(t) }
-func hasPublicKey(t string) bool { return isSigning(t) || isRSAOAEP(t) }
+func hasPublicKey(t string) bool { return isSigning(t) || isRSAOAEP(t) || t == MLKEM768X25519 }
 
 // rsaBits is the modulus size an RSA key type names, or 0.
 func rsaBits(t string) int {
@@ -269,7 +293,7 @@ func opsFor(t string) []string {
 	switch {
 	case isAEAD(t):
 		return []string{OpEncrypt, OpDecrypt, OpRewrap}
-	case isRSAOAEP(t):
+	case isRSAOAEP(t), t == MLKEM768X25519:
 		return []string{OpEncrypt, OpDecrypt, OpRewrap, OpPublicKey}
 	case isMAC(t):
 		return []string{OpMAC, OpVerifyMAC}

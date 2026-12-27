@@ -172,16 +172,25 @@ func sealHPKEJWE(k KeyType, pub hpke.PublicKey, plaintext []byte, kid string) (s
 // openHPKEJWE opens one. parts and h are the token's, already parsed; the
 // caller has checked h.Alg is k's.
 func openHPKEJWE(k KeyType, seed []byte, h jweHeader, parts []string) ([]byte, bool) {
-	// "enc" and "ek" belong to other modes; an IV or a tag has no place here.
-	if h.Enc != "" || h.Ek != nil || parts[2] != "" || parts[4] != "" {
+	enc, ct, ok := splitHPKEJWE(k, h, parts)
+	if !ok {
 		return nil, false
+	}
+	pt, err := openHPKE(k, seed, nil, []byte(parts[0]), enc, ct)
+	return pt, err == nil
+}
+
+// splitHPKEJWE reads the encapsulated key and the ciphertext of one, refusing
+// what belongs to other modes: "enc" and "ek", an IV or a tag.
+func splitHPKEJWE(k KeyType, h jweHeader, parts []string) (enc, ct []byte, ok bool) {
+	if h.Enc != "" || h.Ek != nil || parts[2] != "" || parts[4] != "" {
+		return nil, nil, false
 	}
 	dec := base64.RawURLEncoding.Strict().DecodeString
 	enc, err1 := dec(parts[1])
 	ct, err2 := dec(parts[3])
 	if err1 != nil || err2 != nil || len(enc) != k.hybridEncSize() {
-		return nil, false
+		return nil, nil, false
 	}
-	pt, err := openHPKE(k, seed, nil, []byte(parts[0]), enc, ct)
-	return pt, err == nil
+	return enc, ct, true
 }
