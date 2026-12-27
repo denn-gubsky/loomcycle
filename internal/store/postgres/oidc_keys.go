@@ -14,10 +14,10 @@ func (s *Store) OIDCSigningKeyCreate(ctx context.Context, row store.OIDCSigningK
 	return sqlshared.OIDCSigningKeyCreate(ctx, s.shared(), row)
 }
 
-func (s *Store) OIDCSigningKeyList(ctx context.Context) ([]store.OIDCSigningKeyRow, error) {
-	return sqlshared.OIDCSigningKeyList(ctx, s.shared())
+func (s *Store) OIDCSigningKeyList(ctx context.Context, alg string) ([]store.OIDCSigningKeyRow, error) {
+	return sqlshared.OIDCSigningKeyList(ctx, s.shared(), alg)
 }
 
-func (s *Store) OIDCSigningKeyDelete(ctx context.Context, kid string) error {
-	return sqlshared.OIDCSigningKeyDelete(ctx, s.shared(), kid)
+func (s *Store) OIDCSigningKeyDelete(ctx context.Context, alg, kid string) error {
+	return sqlshared.OIDCSigningKeyDelete(ctx, s.shared(), alg, kid)
 }

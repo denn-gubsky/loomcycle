@@ -48,7 +48,8 @@ func clientDefToolDescriptor() loommcp.ToolDescriptor {
         "oidc":             {"type": "boolean", "description": "OpenID Connect: an id_token and a userinfo-only access token instead of this server's API token."},
         "oidc_groups":      {"type": "boolean", "description": "With oidc: put the person's groups in the groups claim."},
         "oidc_email_gates": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "With oidc: the sign-in gates whose verified address may fill email. Omit for every gate; an empty list is refused."},
-        "oidc_fallback_email": {"type": "boolean", "description": "With oidc: with no verified address from those gates, fill email with the address commits name the person by (git.author), email_verified false."}
+        "oidc_fallback_email": {"type": "boolean", "description": "With oidc: with no verified address from those gates, fill email with the address commits name the person by (git.author), email_verified false."},
+        "oidc_id_token_alg": {"type": "string", "enum": ["ES256", "ML-DSA-65"], "description": "With oidc: the algorithm that signs the id_token, ES256 (default) or ML-DSA-65, which a quantum computer could not forge. An ML-DSA-65 app must use the issuer <public url>/v1/_oauth/ml-dsa-65 and know the algorithm."}
       },
       "required": ["kind", "redirect_uris"]
     },
