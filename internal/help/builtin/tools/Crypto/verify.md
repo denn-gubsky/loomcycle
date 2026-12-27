@@ -15,8 +15,8 @@ description: "Crypto op=verify — check a signature or a JWS token with a key t
 - `input_encoding` — `text` (default), or `base64` when `data` is base64 bytes.
 - `key`, `cred` or `run` — a key the runtime holds. For a signing key its
   public half is used; every usable version of a crypto key is tried.
-- `public_key` — instead of a held key: a PEM or JWK Ed25519, P-256 or RSA
-  public key (an RSA key verifies RSA-PSS / PS256), for a signer whose key this
+- `public_key` — instead of a held key: a PEM or JWK ML-DSA, Ed25519, P-256 or
+  RSA public key (an RSA key verifies RSA-PSS / PS256), for a signer whose key this
   deployment does not hold.
 
 ## Returns

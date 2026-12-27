@@ -10558,7 +10558,7 @@ export interface CredentialMeta {
   /** True for a key type a quantum computer would break (every elliptic-curve
    *  and RSA type); absent otherwise. */
   quantum_vulnerable?: true;
-  /** On a new key of such a type that has a replacement: which type to use
+  /** On a new key of such a type: which type to use
    *  instead. Absent under `crypto.post_quantum: allow`. */
   warning?: string;
   /** The external KMS holding the key; absent for a key held by loomcycle.
@@ -10740,7 +10740,7 @@ export interface CryptoKeyExport {
 /** A crypto key's type. AEAD (`aes-256-gcm`, `xchacha20-poly1305`):
  *  encrypt / decrypt / rewrap. HMAC (`hmac-sha256`, `hmac-sha512`): mac /
  *  verify_mac, and sign / verify as a JWS. Signing (`ed25519`, `ecdsa-p256`,
- *  `rsa-pss-*`): sign / verify / public_key. Recipient: encrypt (to its public
+ *  `rsa-pss-*`, and the post-quantum `ml-dsa-*`): sign / verify / public_key. Recipient: encrypt (to its public
  *  half) / decrypt / rewrap / public_key; `mlkem768-x25519` and
  *  `mlkem1024-p384` are post-quantum hybrids and make an envelope or a JWE,
  *  `x25519` and `rsa-oaep-*` only a JWE.
@@ -10755,6 +10755,9 @@ export type CryptoKeyType =
   | "totp"
   | "mlkem768-x25519"
   | "mlkem1024-p384"
+  | "ml-dsa-44"
+  | "ml-dsa-65"
+  | "ml-dsa-87"
   | "x25519"
   | "rsa-oaep-2048"
   | "rsa-oaep-3072"
@@ -10803,7 +10806,8 @@ export type CryptoKeyExternal =
     };
 
 /** How key material handed in as a string is written. Default by key type:
- *  base64 for AEAD and HMAC, base32 for totp, pem for the asymmetric types. */
+ *  base64 for AEAD, HMAC, mlkem and ml-dsa types, base32 for totp, pem for the
+ *  other asymmetric types. */
 export type CryptoKeyEncoding = "raw" | "base64" | "hex" | "base32" | "pem";
 
 /** The Crypto tool's operations. */
@@ -10932,7 +10936,7 @@ export interface CryptoVerifyRequest extends CryptoRequestBase, CryptoKeyRef {
   signature: string;
   data?: string;
   input_encoding?: "text" | "base64";
-  /** A PEM or JWK Ed25519, P-256 or RSA (PS256) public key, in place of a
+  /** A PEM or JWK Ed25519, P-256, RSA (PS256) or ML-DSA public key, in place of a
    *  held key. */
   public_key?: string;
 }
@@ -11056,8 +11060,9 @@ export interface CryptoSignResult {
 }
 
 /** A public key as a JWK: `OKP`/`Ed25519` or `OKP`/`X25519` (x), `EC`/`P-256`
- *  (x, y), `RSA` (n, e) or `AKP` (pub) for an mlkem key. The `kid` matches the `kid` in tokens the key signs
- *  or JWEs made to it; an RSA or X25519 key also names its `use` and `alg`. */
+ *  (x, y), `RSA` (n, e) or `AKP` (pub) for an mlkem or ml-dsa key. The `kid` matches the
+ *  `kid` in tokens the key signs or JWEs made to it; an RSA, X25519 or AKP key
+ *  also names its `use` and `alg`. */
 export interface CryptoPublicJWK {
   kty: "OKP" | "EC" | "RSA" | "AKP";
   crv?: "Ed25519" | "X25519" | "P-256";
@@ -11067,7 +11072,7 @@ export interface CryptoPublicJWK {
   e?: string;
   pub?: string;
   use?: "sig" | "enc";
-  alg?: "PS256" | "RSA-OAEP-256" | "ECDH-ES" | "HPKE-9" | "HPKE-10";
+  alg?: "PS256" | "RSA-OAEP-256" | "ECDH-ES" | "HPKE-9" | "HPKE-10" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
   kid?: string;
 }
 

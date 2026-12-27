@@ -34,18 +34,21 @@ func (k KeyType) IsHybridKEM() bool { return k == MLKEM768X25519 || k == MLKEM10
 
 // QuantumVulnerable reports whether a quantum computer running Shor's
 // algorithm would break k: every elliptic-curve and RSA type. The symmetric
-// types (256-bit keys) and the hybrids are not.
+// types (256-bit keys), the hybrids and ML-DSA are not.
 func (k KeyType) QuantumVulnerable() bool {
-	return (k.IsSigning() || k.IsRecipient()) && !k.IsHybridKEM()
+	return (k.IsSigning() || k.IsRecipient()) && !k.IsHybridKEM() && !k.IsMLDSA()
 }
 
 // Replacement is the type to use instead of a quantum-vulnerable k, or "" when
 // there is none.
 func (k KeyType) Replacement() KeyType {
-	if k.QuantumVulnerable() && k.IsRecipient() {
-		return MLKEM768X25519
+	switch {
+	case !k.QuantumVulnerable():
+		return ""
+	case k.IsSigning():
+		return MLDSA65
 	}
-	return ""
+	return MLKEM768X25519
 }
 
 func (k KeyType) hpkeKEM() (hpke.KEM, error) {
