@@ -270,8 +270,8 @@ func (c *vaultClient) Sign(ctx context.Context, data []byte) ([]byte, int, error
 	in := map[string]string{"input": b64(data)}
 	suffix := "sha2-256"
 	switch {
-	case c.keyType == Ed25519:
-		suffix = "" // Ed25519 signs the input itself; Vault ignores a hash choice
+	case c.keyType == Ed25519, isMLDSA(c.keyType):
+		suffix = "" // these sign the input itself: no hash choice applies
 	case isRSAPSS(c.keyType):
 		in["signature_algorithm"] = "pss"
 		in["salt_length"] = "hash" // match AWS and GCP: salt = 32 bytes
@@ -294,7 +294,27 @@ func (c *vaultClient) Sign(ctx context.Context, data []byte) ([]byte, int, error
 			return nil, 0, errf(c.kind, op, ErrUnavailable, 0, "malformed signature in response")
 		}
 	}
+	if isMLDSA(c.keyType) {
+		if err := c.checkOwnMLDSA(ctx, data, sig, v); err != nil {
+			return nil, 0, err
+		}
+	}
 	return sig, v, nil
+}
+
+// checkOwnMLDSA verifies a signature Vault just made. Vault Enterprise does
+// not document whether an ml-dsa key signs in the pure form (its signing code
+// is closed), and a signature in the pre-hash form is one no verifier of ours
+// or of RFC 9964 accepts, so it is refused here rather than handed on.
+func (c *vaultClient) checkOwnMLDSA(ctx context.Context, data, sig []byte, v int) error {
+	pub, _, err := c.PublicKey(ctx, v)
+	if err != nil {
+		return err
+	}
+	if !verifyLocal(c.keyType, pub, data, sig) {
+		return errf(c.kind, "sign", ErrUnsupported, 0, "the signature is not pure ML-DSA with an empty context")
+	}
+	return nil
 }
 
 // Verify checks locally against the public keys Vault publishes for each
@@ -361,7 +381,11 @@ func (c *vaultClient) Describe(ctx context.Context) (KeyInfo, error) {
 	if err != nil {
 		return KeyInfo{}, err
 	}
-	info := KeyInfo{KeyType: c.mapVaultType(k.Type), Native: k.Type, Version: k.LatestVersion, Enabled: true}
+	native := k.Type
+	if k.ParameterSet != "" {
+		native += "-" + k.ParameterSet
+	}
+	info := KeyInfo{KeyType: c.mapVaultType(native), Native: native, Version: k.LatestVersion, Enabled: true}
 	if k.Derived {
 		// A derived key needs a per-call context loomcycle never sends.
 		info.Ops = opsFor(info.KeyType)
@@ -392,6 +416,14 @@ func (c *vaultClient) mapVaultType(t string) string {
 			return "rsa-oaep-" + bits
 		}
 		return "rsa-pss-" + bits
+	// Vault Enterprise: type ml-dsa with a parameter_set. OpenBao, which has
+	// the same API: the set in the type.
+	case "ml-dsa-44", "mldsa-44":
+		return MLDSA44
+	case "ml-dsa-65", "mldsa-65":
+		return MLDSA65
+	case "ml-dsa-87", "mldsa-87":
+		return MLDSA87
 	}
 	return ""
 }
@@ -399,6 +431,7 @@ func (c *vaultClient) mapVaultType(t string) string {
 // vaultKey is the subset of GET <mount>/keys/<key> this package reads.
 type vaultKey struct {
 	Type                 string                     `json:"type"`
+	ParameterSet         string                     `json:"parameter_set"` // ml-dsa: "44", "65" or "87"
 	LatestVersion        int                        `json:"latest_version"`
 	MinDecryptionVersion int                        `json:"min_decryption_version"`
 	Derived              bool                       `json:"derived"`
@@ -435,24 +468,41 @@ func (k *vaultKey) usableVersions() []int {
 }
 
 // publicKey reads version v's public key. Transit publishes ECDSA and RSA
-// keys as PKIX PEM and Ed25519 keys as base64 of the raw 32 bytes.
+// keys as PKIX PEM, and Ed25519 and ML-DSA keys as base64 of the raw key, which
+// its length tells apart. Vault Enterprise has an ML-DSA key in
+// hybrid_public_key, OpenBao in public_key.
 func (k *vaultKey) publicKey(v int) (crypto.PublicKey, error) {
 	raw, ok := k.Keys[strconv.Itoa(v)]
 	if !ok {
 		return nil, errors.New("no such version")
 	}
 	var entry struct {
-		PublicKey string `json:"public_key"`
+		PublicKey       string `json:"public_key"`
+		HybridPublicKey string `json:"hybrid_public_key"`
 	}
-	if err := json.Unmarshal(raw, &entry); err != nil || entry.PublicKey == "" {
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return nil, errors.New("no public key")
+	}
+	if entry.PublicKey == "" {
+		entry.PublicKey = entry.HybridPublicKey
+	}
+	if entry.PublicKey == "" {
 		return nil, errors.New("no public key")
 	}
 	if strings.HasPrefix(strings.TrimSpace(entry.PublicKey), "-----BEGIN") {
 		return parsePublicPEM(entry.PublicKey)
 	}
 	b, err := base64.StdEncoding.DecodeString(entry.PublicKey)
-	if err != nil || len(b) != ed25519.PublicKeySize {
+	if err != nil {
 		return nil, errors.New("unrecognised public key encoding")
 	}
-	return ed25519.PublicKey(b), nil
+	if len(b) == ed25519.PublicKeySize {
+		return ed25519.PublicKey(b), nil
+	}
+	for _, t := range []string{MLDSA44, MLDSA65, MLDSA87} {
+		if pub, err := mldsaPublic(t, b); err == nil {
+			return pub, nil
+		}
+	}
+	return nil, errors.New("unrecognised public key encoding")
 }

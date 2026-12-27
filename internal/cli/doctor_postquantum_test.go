@@ -58,7 +58,7 @@ func TestDoctor_CountsStoredKeysAQuantumComputerWouldBreak(t *testing.T) {
 		absent string
 	}{
 		"old recipient keys": {stubConfig{keyTypes: map[string]int{"aes-256-gcm": 3, "rsa-oaep-2048": 2, "ed25519": 1}},
-			"[WARN]  Crypto keys           : 6 stored; crypto.post_quantum warn; signing keys a quantum computer could forge with, no replacement here yet: 1 ed25519; encryption keys a quantum computer could break: 2 rsa-oaep-2048", "3 aes"},
+			"[WARN]  Crypto keys           : 6 stored; crypto.post_quantum warn; signing keys a quantum computer could forge with: 1 ed25519 (sign new data with ml-dsa-65 where the other side can verify it); encryption keys a quantum computer could break: 2 rsa-oaep-2048", "3 aes"},
 		"allowed":       {stubConfig{postQuantum: "allow", keyTypes: map[string]int{"x25519": 1}}, "[PASS]  Crypto keys", "could break"},
 		"only safe":     {stubConfig{keyTypes: map[string]int{"mlkem768-x25519": 1}}, "[PASS]  Crypto keys           : 1 stored", "quantum computer"},
 		"none":          {stubConfig{}, "[PASS]", "Crypto keys"},

@@ -288,6 +288,8 @@ var tableCoverageMap = map[string]tableCoverage{
 	// a target makes its own on first use.
 	"oidc_signing_keys": {Kind: coverNever, Backends: onBoth,
 		Reason: "id_token signing keys of THIS deployment; carried, the target could sign tokens relying parties trust as the source's"},
+	"oidc_alg_signing_keys": {Kind: coverNever, Backends: onBoth,
+		Reason: "id_token signing keys of THIS deployment, as oidc_signing_keys"},
 	"oauth_refresh_tokens": {Kind: coverNever, Backends: onBoth,
 		Reason: "hashes of app refresh tokens; carried, one would authenticate a source app on the target"},
 	"token_usage": {Kind: coverNever, Backends: onBoth,

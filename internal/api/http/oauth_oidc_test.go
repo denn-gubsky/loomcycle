@@ -121,7 +121,7 @@ func verifyAgainst(t *testing.T, jwks map[string]any, tok string) (map[string]an
 
 func (f *appFixture) jwks(t *testing.T) map[string]any {
 	t.Helper()
-	rec, body := f.get(t, f.s.handleOIDCJWKS, "/v1/_oauth/jwks", "")
+	rec, body := f.get(t, f.s.handleOIDCJWKS(oidcES256()), "/v1/_oauth/jwks", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("jwks = %d %s", rec.Code, rec.Body.String())
 	}
@@ -132,11 +132,11 @@ func TestOIDC_DiscoveryNamesTheEndpointsAndES256(t *testing.T) {
 	f := newAppFixture(t, "tenant")
 	// No signing key can be kept without LOOMCYCLE_SECRET_KEY: no discovery.
 	f.s.cfg().Env.PublicURL = rpIssuer
-	if rec, _ := f.get(t, f.s.handleOIDCDiscovery, "/.well-known/openid-configuration", ""); rec.Code != http.StatusNotFound {
+	if rec, _ := f.get(t, f.s.handleOIDCDiscovery(oidcES256()), "/.well-known/openid-configuration", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("discovery with no sealer = %d, want 404", rec.Code)
 	}
 	f.withOIDC(t)
-	rec, d := f.get(t, f.s.handleOIDCDiscovery, "/.well-known/openid-configuration", "")
+	rec, d := f.get(t, f.s.handleOIDCDiscovery(oidcES256()), "/.well-known/openid-configuration", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("discovery = %d %s", rec.Code, rec.Body.String())
 	}
@@ -267,7 +267,7 @@ func TestOIDC_UserinfoRefusesAMissingForgedIDOrRevokedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	claims["aud"] = "rp"
-	wrongAud, err := f.s.oidcSign(context.Background(), time.Now().UTC(), claims)
+	wrongAud, err := f.s.oidcSign(context.Background(), oidcES256(), time.Now().UTC(), claims)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,14 +291,14 @@ func TestOIDC_AnIDTokenVerifiesAcrossAKeyRotation(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Now().UTC()
 	jwksAt := func(at time.Time) map[string]any {
-		keys, err := f.s.oidcPublishedJWKS(ctx, at)
+		keys, err := f.s.oidcPublishedJWKS(ctx, oidcES256(), at)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return map[string]any{"keys": keys}
 	}
 	sign := func(at time.Time) string {
-		tok, err := f.s.oidcSign(ctx, at, map[string]any{"iss": rpIssuer, "at": at.Unix()})
+		tok, err := f.s.oidcSign(ctx, oidcES256(), at, map[string]any{"iss": rpIssuer, "at": at.Unix()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -344,7 +344,7 @@ func TestOIDC_AnIDTokenVerifiesAcrossAKeyRotation(t *testing.T) {
 		t.Fatal("the retired key is still published past its overlap")
 	}
 	// Each key's private half is stored sealed, never in the clear.
-	keys, _ := f.st.OIDCSigningKeyList(ctx)
+	keys, _ := f.st.OIDCSigningKeyList(ctx, store.OIDCAlgES256)
 	for _, k := range keys {
 		if !strings.Contains(k.PrivateSealed, `"ciphertext"`) || strings.Contains(k.PrivateSealed, "BEGIN") {
 			t.Fatalf("key %s is not stored sealed: %s", k.KID, k.PrivateSealed)
@@ -498,7 +498,7 @@ func TestOIDC_AuthorizeRefusesMaxAgeAndOtherPrompts(t *testing.T) {
 			t.Errorf("%s=%s: %d %s, want %s at the redirect URI", c.param, c.value, rec.Code, rec.Header().Get("Location"), c.want)
 		}
 	}
-	_, d := f.get(t, f.s.handleOIDCDiscovery, "/.well-known/openid-configuration", "")
+	_, d := f.get(t, f.s.handleOIDCDiscovery(oidcES256()), "/.well-known/openid-configuration", "")
 	if v, _ := d["prompt_values_supported"].([]any); !slices.Equal(v, []any{"login", "select_account"}) {
 		t.Fatalf("prompt_values_supported = %v", d["prompt_values_supported"])
 	}
@@ -515,7 +515,7 @@ func TestOIDC_AKeyThatCannotBeOpenedIsReplacedAtOnce(t *testing.T) {
 	f.withOIDC(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
-	if _, err := f.s.oidcSign(ctx, now, map[string]any{"iss": rpIssuer}); err != nil {
+	if _, err := f.s.oidcSign(ctx, oidcES256(), now, map[string]any{"iss": rpIssuer}); err != nil {
 		t.Fatal(err)
 	}
 	other, err := credential.NewSealer("AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=", "")
@@ -523,7 +523,7 @@ func TestOIDC_AKeyThatCannotBeOpenedIsReplacedAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.s.SetOIDCKeySealer(other)
-	tok, err := f.s.oidcSign(ctx, now.Add(oidcKeyReplaceAfter+time.Minute), map[string]any{"iss": rpIssuer})
+	tok, err := f.s.oidcSign(ctx, oidcES256(), now.Add(oidcKeyReplaceAfter+time.Minute), map[string]any{"iss": rpIssuer})
 	if err != nil {
 		t.Fatalf("signing after the secret key changed: %v, want a fresh key", err)
 	}
