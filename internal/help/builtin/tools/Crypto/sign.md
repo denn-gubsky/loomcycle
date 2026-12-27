@@ -1,13 +1,13 @@
 ---
 name: Crypto/sign
-description: "Crypto op=sign — sign data with an Ed25519, ECDSA P-256, RSA-PSS or HMAC key the runtime holds; a raw base64 signature or a compact JWS token."
+description: "Crypto op=sign — sign data with an ML-DSA, Ed25519, ECDSA P-256, RSA-PSS or HMAC key the runtime holds; a raw base64 signature or a compact JWS token."
 ---
 `sign` signs `data` so someone else can check it came from you.
 
 ## Arguments
 
-- `key`, `cred` or `run` (one is required) — an `ed25519`, `ecdsa-p256` or
-  `rsa-pss-*` key, or an `hmac-sha256` / `hmac-sha512` key for a JWS token.
+- `key`, `cred` or `run` (one is required) — an `ml-dsa-*`,
+  `ed25519`, `ecdsa-p256` or `rsa-pss-*` key, or an `hmac-sha256` / `hmac-sha512` key for a JWS token.
 - `data` (required) — what to sign. Text, or base64 with
   `input_encoding: "base64"`. For a JWS it becomes the token's payload.
 - `input_encoding` — `text` (default), or `base64` when `data` is base64 bytes.
@@ -16,7 +16,7 @@ description: "Crypto op=sign — sign data with an Ed25519, ECDSA P-256, RSA-PSS
   `workspace:<name>:<path>`.
 - `format` — `raw` (default for signing keys: a base64 signature) or `jws` (a
   compact JWS token, the only form for an HMAC key). The token's algorithm
-  comes from the key: EdDSA, ES256, PS256, HS256 or HS512.
+  comes from the key: ML-DSA-65, EdDSA, ES256, PS256, HS256 and so on.
 
 ## Returns
 

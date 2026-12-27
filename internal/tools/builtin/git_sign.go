@@ -100,8 +100,10 @@ func (c *Crypto) signForGit(ctx context.Context, name, scope string, message []b
 	}
 	ev.CryptoSource, ev.CryptoScope = sourceWord(key.source), key.scope
 	ev.CryptoKeyType, ev.CryptoVersion = string(key.keyType), key.current
-	if res, refused := c.PostQuantum.refusesUse(key.keyType, cryptoops.OpSign); refused {
-		return nil, "", fmt.Errorf("%w: %s; commit without sign_key", errGitSignKey, res.Text)
+	// For every type: an ML-DSA key would be told to be an ed25519 one, which
+	// this deployment refuses too.
+	if c.PostQuantum.requires() {
+		return nil, "", fmt.Errorf("%w: this deployment requires post-quantum keys, and Git hosts verify none yet; commit without sign_key", errGitSignKey)
 	}
 	if key.keyType != cryptoops.Ed25519 || key.ext != nil {
 		return nil, "", fmt.Errorf("%w: git signing needs an ed25519 key the runtime holds (this one is %s)", errGitSignKey, key.keyType)

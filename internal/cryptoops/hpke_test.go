@@ -199,16 +199,18 @@ func TestHybrid_MaterialAndPublicKeyForms(t *testing.T) {
 
 func TestQuantumVulnerable_IsEveryCurveAndRSAType(t *testing.T) {
 	safe := map[KeyType]bool{AES256GCM: true, XChaCha20Poly1305: true, HMACSHA256: true, HMACSHA512: true, TOTP: true,
-		MLKEM768X25519: true, MLKEM1024P384: true}
+		MLKEM768X25519: true, MLKEM1024P384: true, MLDSA44: true, MLDSA65: true, MLDSA87: true}
 	for _, k := range allKeyTypes {
 		if k.QuantumVulnerable() == safe[k] {
 			t.Errorf("%s: QuantumVulnerable = %v", k, k.QuantumVulnerable())
 		}
-		if r := k.Replacement(); r != "" && (r.QuantumVulnerable() || !r.Allows(OpEncrypt)) {
-			t.Errorf("%s: replacement %s", k, r)
+		// A vulnerable type always has a safe replacement that does the same.
+		r := k.Replacement()
+		if (r == "") == k.QuantumVulnerable() || r.QuantumVulnerable() || (r != "" && r.IsSigning() != k.IsSigning()) {
+			t.Errorf("%s: replacement %q", k, r)
 		}
 	}
-	if X25519.Replacement() != MLKEM768X25519 || RSAOAEP4096.Replacement() != MLKEM768X25519 || AES256GCM.Replacement() != "" {
+	if X25519.Replacement() != MLKEM768X25519 || RSAOAEP4096.Replacement() != MLKEM768X25519 || AES256GCM.Replacement() != "" || Ed25519.Replacement() != MLDSA65 {
 		t.Error("replacements")
 	}
 }

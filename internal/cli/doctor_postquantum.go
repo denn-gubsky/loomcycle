@@ -136,8 +136,8 @@ func (r *realConfig) StoredKeyTypes(ctx context.Context) (map[string]int, error)
 }
 
 // checkCryptoKeys reports the stored crypto keys a quantum computer would
-// break. A recipient key is a WARN, because its data can move to an existing
-// replacement; a signing key has none yet, so it is only named.
+// break. A recipient key is a WARN, because what is encrypted to it today can be
+// kept and opened later; a signing key is only named.
 func checkCryptoKeys(r *doctorRun, cfg configForDoctor) {
 	const label = "Crypto keys"
 	ctx, cancel := timeoutContext(5 * time.Second)
@@ -154,7 +154,7 @@ func checkCryptoKeys(r *doctorRun, cfg configForDoctor) {
 		t := cryptoops.KeyType(kt)
 		switch {
 		case !t.QuantumVulnerable():
-		case t.Replacement() != "":
+		case t.IsRecipient():
 			movable = append(movable, fmt.Sprintf("%d %s", n, kt))
 		default:
 			signing = append(signing, fmt.Sprintf("%d %s", n, kt))
@@ -167,7 +167,7 @@ func checkCryptoKeys(r *doctorRun, cfg configForDoctor) {
 	sort.Strings(signing)
 	detail := fmt.Sprintf("%d stored; crypto.post_quantum %s", total, cfg.PostQuantum())
 	if len(signing) > 0 {
-		detail += fmt.Sprintf("; signing keys a quantum computer could forge with, no replacement here yet: %s", strings.Join(signing, ", "))
+		detail += fmt.Sprintf("; signing keys a quantum computer could forge with: %s (sign new data with %s where the other side can verify it)", strings.Join(signing, ", "), cryptoops.MLDSA65)
 	}
 	if len(movable) == 0 || cfg.PostQuantum() == config.PostQuantumAllow {
 		r.pass(label, detail)

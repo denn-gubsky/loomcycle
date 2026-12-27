@@ -51,8 +51,12 @@ Each key type does certain operations:
 - `aes-256-gcm`, `xchacha20-poly1305` — `encrypt`, `decrypt`, `rewrap`
 - `hmac-sha256`, `hmac-sha512` — `mac`, `verify_mac`, and `sign` / `verify`
   as a JWS token
-- `ed25519`, `ecdsa-p256`, `rsa-pss-2048` / `-3072` / `-4096` — `sign`,
-  `verify`, `public_key`
+- `ml-dsa-44` / `-65` / `-87` — `sign`, `verify`, `public_key`. **Use
+  `ml-dsa-65` to sign** when the other side can verify it: it is post-quantum.
+  Its signature is long (about 4,400 characters of base64)
+- `ed25519`, `ecdsa-p256`, `rsa-pss-2048` / `-3072` / `-4096` — the same ops,
+  with short signatures every system can verify. A quantum computer could forge
+  them
 - `mlkem768-x25519`, `mlkem1024-p384` — `encrypt` (to the key's own public
   half), `decrypt`, `rewrap`, `public_key`. **Use these to encrypt to a public
   key**: they combine a post-quantum algorithm (ML-KEM) with an elliptic curve,

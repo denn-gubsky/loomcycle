@@ -48,6 +48,11 @@ const (
 	MLKEM768X25519 KeyType = "mlkem768-x25519"
 	MLKEM1024P384  KeyType = "mlkem1024-p384"
 
+	// Post-quantum signature types: ML-DSA (see mldsa.go).
+	MLDSA44 KeyType = "ml-dsa-44"
+	MLDSA65 KeyType = "ml-dsa-65"
+	MLDSA87 KeyType = "ml-dsa-87"
+
 	// RSA signature types. The purpose is part of the type: one RSA key either
 	// signs (PSS) or decrypts (OAEP), never both, so a decryption oracle can
 	// never be turned into a signing oracle or the reverse.
@@ -60,7 +65,8 @@ const (
 // an operator who typos a type sees every accepted spelling.
 var allKeyTypes = []KeyType{
 	AES256GCM, XChaCha20Poly1305, HMACSHA256, HMACSHA512, Ed25519, ECDSAP256, TOTP,
-	MLKEM768X25519, MLKEM1024P384, X25519, RSAOAEP2048, RSAOAEP3072, RSAOAEP4096, RSAPSS2048, RSAPSS3072, RSAPSS4096,
+	MLKEM768X25519, MLKEM1024P384, MLDSA44, MLDSA65, MLDSA87,
+	X25519, RSAOAEP2048, RSAOAEP3072, RSAOAEP4096, RSAPSS2048, RSAPSS3072, RSAPSS4096,
 }
 
 // ParseKeyType maps a user-supplied name to a KeyType. Surrounding space and
@@ -123,9 +129,11 @@ func (k KeyType) IsAEAD() bool { return k == AES256GCM || k == XChaCha20Poly1305
 func (k KeyType) IsMAC() bool { return k == HMACSHA256 || k == HMACSHA512 }
 
 // IsSigning reports whether k is an asymmetric signature type: Ed25519, ECDSA
-// P-256 or RSA-PSS. Its material is not always a 32-byte seed — an RSA-PSS key
+// P-256, ML-DSA or RSA-PSS. Its material is not always a 32-byte seed — an RSA-PSS key
 // is PKCS#8 DER — so callers must not assume a shape from this predicate.
-func (k KeyType) IsSigning() bool { return k == Ed25519 || k == ECDSAP256 || k.isRSAPSS() }
+func (k KeyType) IsSigning() bool {
+	return k == Ed25519 || k == ECDSAP256 || k.IsMLDSA() || k.isRSAPSS()
+}
 
 // IsRecipient reports whether k is an asymmetric encryption type: it encrypts
 // to its public key and decrypts with its private key. X25519 and RSA-OAEP do
