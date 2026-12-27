@@ -72,6 +72,7 @@ var aclUngovernedRoutes = map[string]bool{
 	// RFC ID part C: OpenID Connect discovery and keys are public; userinfo
 	// is authenticated by the OIDC access token the handler verifies.
 	"GET /.well-known/openid-configuration": true, "GET /v1/_oauth/jwks": true, "GET /v1/_oauth/userinfo": true,
+	"GET /v1/_oauth/ml-dsa-65/.well-known/openid-configuration": true, "GET /v1/_oauth/ml-dsa-65/jwks": true,
 	// The evaluate / explain / simulate questions are answered FOR a subject
 	// and confined to it by the handler; they are not themselves governed.
 	"POST /v1/_authz/evaluation": true, "POST /v1/_authz/evaluations": true, "POST /v1/_authz/explain": true, "POST /v1/_authz/simulate": true,

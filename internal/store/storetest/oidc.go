@@ -45,13 +45,33 @@ func testOAuthCodeAndFamilyCarryTheOIDCScopeAndNonce(t *testing.T, s store.Store
 }
 
 func testOIDCSigningKeysListInActiveOrderAndDelete(t *testing.T, s store.Store) {
+	for _, alg := range []string{store.OIDCAlgES256, "ML-DSA-65"} {
+		t.Run(alg, func(t *testing.T) { testOIDCSigningKeys(t, s, alg) })
+	}
+	// What ES256 kept and what ML-DSA-65 kept are apart, the generation
+	// included: both runs above used 1 and 2.
+	for alg, kid := range map[string]string{store.OIDCAlgES256: "ES256-k2", "ML-DSA-65": "ML-DSA-65-k2", "ML-DSA-87": ""} {
+		keys, err := s.OIDCSigningKeyList(context.Background(), alg)
+		if err != nil || (kid == "" && len(keys) != 0) || (kid != "" && (len(keys) != 1 || keys[0].KID != kid)) {
+			t.Errorf("%s keys = %+v err=%v, want only its own", alg, keys, err)
+		}
+	}
+	if err := s.OIDCSigningKeyDelete(context.Background(), store.OIDCAlgES256, "ML-DSA-65-k2"); err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := s.OIDCSigningKeyList(context.Background(), "ML-DSA-65"); err != nil || len(keys) != 1 {
+		t.Errorf("a delete for ES256 took another algorithm's key: %+v %v", keys, err)
+	}
+}
+
+func testOIDCSigningKeys(t *testing.T, s store.Store, alg string) {
 	ctx := context.Background()
-	if keys, err := s.OIDCSigningKeyList(ctx); err != nil || len(keys) != 0 {
+	if keys, err := s.OIDCSigningKeyList(ctx, alg); err != nil || len(keys) != 0 {
 		t.Fatalf("empty list = %+v err=%v", keys, err)
 	}
-	newer := store.OIDCSigningKeyRow{KID: "k2", PublicJWK: `{"kty":"EC","kid":"k2"}`, PrivateSealed: `{"key_id":"x"}`,
+	newer := store.OIDCSigningKeyRow{Alg: alg, KID: alg + "-k2", PublicJWK: `{"kty":"EC","kid":"k2"}`, PrivateSealed: `{"key_id":"x"}`,
 		CreatedAt: pwgT0.Add(time.Hour), ActiveAt: pwgT0.Add(25 * time.Hour), Generation: 2}
-	older := store.OIDCSigningKeyRow{KID: "k1", PublicJWK: `{"kty":"EC","kid":"k1"}`, PrivateSealed: `{"key_id":"y"}`,
+	older := store.OIDCSigningKeyRow{Alg: alg, KID: alg + "-k1", PublicJWK: `{"kty":"EC","kid":"k1"}`, PrivateSealed: `{"key_id":"y"}`,
 		CreatedAt: pwgT0, ActiveAt: pwgT0, Generation: 1}
 	for _, k := range []store.OIDCSigningKeyRow{newer, older} {
 		if err := s.OIDCSigningKeyCreate(ctx, k); err != nil {
@@ -64,23 +84,23 @@ func testOIDCSigningKeysListInActiveOrderAndDelete(t *testing.T, s store.Store) 
 	}
 	// Two replicas minting the same generation: one row wins, the other
 	// gets a conflict, so at most one key is made per rotation.
-	race := store.OIDCSigningKeyRow{KID: "k3", PublicJWK: `{"kty":"EC","kid":"k3"}`, PrivateSealed: `{"key_id":"z"}`,
+	race := store.OIDCSigningKeyRow{Alg: alg, KID: alg + "-k3", PublicJWK: `{"kty":"EC","kid":"k3"}`, PrivateSealed: `{"key_id":"z"}`,
 		CreatedAt: pwgT0.Add(time.Hour), ActiveAt: pwgT0.Add(25 * time.Hour), Generation: 2}
 	if err := s.OIDCSigningKeyCreate(ctx, race); !errors.As(err, &conflict) {
 		t.Fatalf("a duplicate generation: %v, want a conflict", err)
 	}
-	keys, err := s.OIDCSigningKeyList(ctx)
+	keys, err := s.OIDCSigningKeyList(ctx, alg)
 	same := func(a, b store.OIDCSigningKeyRow) bool {
-		return a.KID == b.KID && a.PublicJWK == b.PublicJWK && a.PrivateSealed == b.PrivateSealed &&
+		return a.Alg == b.Alg && a.KID == b.KID && a.PublicJWK == b.PublicJWK && a.PrivateSealed == b.PrivateSealed &&
 			a.CreatedAt.Equal(b.CreatedAt) && a.ActiveAt.Equal(b.ActiveAt) && a.Generation == b.Generation
 	}
 	if err != nil || len(keys) != 2 || !same(keys[0], older) || !same(keys[1], newer) {
 		t.Fatalf("list = %+v err=%v, want k1 then k2 as written", keys, err)
 	}
-	if err := s.OIDCSigningKeyDelete(ctx, "k1"); err != nil {
+	if err := s.OIDCSigningKeyDelete(ctx, alg, alg+"-k1"); err != nil {
 		t.Fatal(err)
 	}
-	if keys, err := s.OIDCSigningKeyList(ctx); err != nil || len(keys) != 1 || keys[0].KID != "k2" {
+	if keys, err := s.OIDCSigningKeyList(ctx, alg); err != nil || len(keys) != 1 || keys[0].KID != alg+"-k2" {
 		t.Fatalf("after delete = %+v err=%v", keys, err)
 	}
 }

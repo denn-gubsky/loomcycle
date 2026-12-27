@@ -12460,8 +12460,9 @@ export interface OAuthTokenResponse {
    *  Presenting a spent one ends the whole sign-in. Absent only from an
    *  OpenID Connect sign-in that did not ask for `offline_access`. */
   refresh_token: string;
-  /** An OpenID Connect client's sign-in (RFC ID part C): the ES256 id_token,
-   *  to verify against the server's JWKS. `access_token` is then good only
+  /** An OpenID Connect client's sign-in (RFC ID part C): the id_token, to
+   *  verify against its issuer's JWKS (ES256, or ML-DSA-65 for a client set
+   *  to it). `access_token` is then good only
    *  for the userinfo endpoint, never the loomcycle API. */
   id_token?: string;
   /** An OpenID Connect sign-in's granted scope. */
@@ -12611,6 +12612,10 @@ export interface AppClientConfig {
    *  with the `git.author` fallback address, `email_verified: false`
    *  (RFC IF). */
   oidc_fallback_email?: boolean;
+  /** With `oidc`: what signs the `id_token`, `ES256` (the default) or
+   *  `ML-DSA-65`, which a quantum computer could not forge (RFC JD). An
+   *  `ML-DSA-65` app uses the issuer `<public url>/v1/_oauth/ml-dsa-65`. */
+  oidc_id_token_alg?: "ES256" | "ML-DSA-65";
 }
 
 /** A method an egress route may allow (RFC GW P4). */
@@ -13112,6 +13117,8 @@ export interface ConfigAppClient {
   oidc_email_gates?: string[];
   /** Present (true) only on an OpenID Connect client that sets it. */
   oidc_fallback_email?: true;
+  /** Present only on an OpenID Connect client that asks for it. */
+  oidc_id_token_alg?: "ML-DSA-65";
   access_token_ttl: string;
   refresh_idle: string;
   refresh_absolute: string;

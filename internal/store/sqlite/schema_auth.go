@@ -378,6 +378,19 @@ func oauthSection() schemaPlan {
 			active_at      INTEGER NOT NULL,
 			generation     INTEGER NOT NULL UNIQUE
 		)`,
+		// RFC JD id_token signing keys of other algorithms. Mirrors postgres
+		// migration 0192 (see 0192_oidc_alg_signing_keys.up.sql for why they
+		// have their own table).
+		`CREATE TABLE IF NOT EXISTS oidc_alg_signing_keys (
+			kid            TEXT    PRIMARY KEY,
+			alg            TEXT    NOT NULL,
+			public_jwk     TEXT    NOT NULL,
+			private_sealed TEXT    NOT NULL,
+			created_at     INTEGER NOT NULL,
+			active_at      INTEGER NOT NULL,
+			generation     INTEGER NOT NULL,
+			UNIQUE (alg, generation)
+		)`,
 		// RFC IF Q3a deployment id, one row. Mirrors postgres migration
 		// 0170 (see 0170_deployment_identity.up.sql for the design).
 		`CREATE TABLE IF NOT EXISTS deployment_identity (

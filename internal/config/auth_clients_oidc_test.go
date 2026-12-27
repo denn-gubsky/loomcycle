@@ -18,6 +18,7 @@ auth:
       oidc_groups: true
       oidc_email_gates: [entra, entra, people]
       oidc_fallback_email: true
+      oidc_id_token_alg: ML-DSA-65
       redirect_uris: [https://forge.example/cb]
     board:
       kind: public
@@ -27,11 +28,11 @@ auth:
 		t.Fatalf("load: %v", err)
 	}
 	forge, _ := c.ResolvedAuth.Client("forge")
-	if !forge.OIDC || !forge.OIDCGroups || !forge.OIDCFallbackEmail || !slices.Equal(forge.OIDCEmailGates, []string{"entra", "people"}) {
+	if !forge.OIDC || !forge.OIDCGroups || !forge.OIDCFallbackEmail || !forge.OIDCMLDSA || !slices.Equal(forge.OIDCEmailGates, []string{"entra", "people"}) {
 		t.Fatalf("forge = %+v", forge)
 	}
 	board, _ := c.ResolvedAuth.Client("board")
-	if board.OIDC || board.OIDCGroups || board.OIDCEmailGates != nil || board.OIDCFallbackEmail {
+	if board.OIDC || board.OIDCGroups || board.OIDCEmailGates != nil || board.OIDCFallbackEmail || board.OIDCMLDSA {
 		t.Fatalf("board is not an OIDC client: %+v", board)
 	}
 }
@@ -43,6 +44,8 @@ func TestAuthClients_RefusesOIDCSettingsThatDecideNothing(t *testing.T) {
 	}{
 		"groups without oidc":      {AuthClientConfig{OIDCGroups: true}, "oidc_groups: needs oidc: true"},
 		"email gates without oidc": {AuthClientConfig{OIDCEmailGates: []string{"entra"}}, "oidc_email_gates: needs oidc: true"},
+		"alg without oidc":         {AuthClientConfig{OIDCIDTokenAlg: "ES256"}, "oidc_id_token_alg: needs oidc: true"},
+		"another alg":              {AuthClientConfig{OIDC: true, OIDCIDTokenAlg: "ML-DSA-87"}, "is not ES256 or ML-DSA-65"},
 		"fallback without oidc":    {AuthClientConfig{OIDCFallbackEmail: true}, "oidc_fallback_email: needs oidc: true"},
 		"empty email gates":        {AuthClientConfig{OIDC: true, OIDCEmailGates: []string{}}, "an empty list"},
 		"bad gate name":            {AuthClientConfig{OIDC: true, OIDCEmailGates: []string{"Not A Gate"}}, "invalid gate name"},
