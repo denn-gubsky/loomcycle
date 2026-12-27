@@ -728,9 +728,11 @@ func TestFluidStream_ErasedMembersEndingWritesNoPresence(t *testing.T) {
 	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
 	w.waitFor(t, `"rev":3`)
 	bg := context.Background()
-	if n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol"); err != nil || n == 0 {
-		t.Fatalf("carol's open page recorded %d rows, %v; want her page row", n, err)
-	}
+	// The stream records it after sending its first frame.
+	waitUntil(t, "carol's open page to record her page row", func() bool {
+		n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol")
+		return err == nil && n > 0
+	})
 	// The erasure's two steps on this surface: her rows, then her entry.
 	if _, err := f.st.WorkspaceExposurePresenceDeleteSubject(bg, "acme", "carol"); err != nil {
 		t.Fatal(err)
@@ -766,9 +768,11 @@ func TestFluidStream_ErasedMemberClosingTheirTabWritesNoPresence(t *testing.T) {
 	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
 	w.waitFor(t, `"rev":3`)
 	bg := context.Background()
-	if n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol"); err != nil || n == 0 {
-		t.Fatalf("carol's open page recorded %d rows, %v; want her page row", n, err)
-	}
+	// The stream records it after sending its first frame.
+	waitUntil(t, "carol's open page to record her page row", func() bool {
+		n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol")
+		return err == nil && n > 0
+	})
 	// The erasure's two steps on this surface: her entry, then her rows.
 	if _, err := f.st.WorkspaceExposureMemberDelete(bg, "acme", sharedID, []store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
 		t.Fatal(err)
