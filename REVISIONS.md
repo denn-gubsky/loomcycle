@@ -8,6 +8,55 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.195.0
+
+*The Crypto tool can encrypt and sign with keys that a quantum computer could not break, held by loomcycle or in a KMS, and can move what an old key encrypted to a new one without showing it. A new elliptic-curve or RSA key comes with a warning, and an admin can refuse them altogether. ID tokens and A2A agent cards can carry a post-quantum signature, sign-in checks accept one, and `loomcycle doctor` says where a deployment still depends on the old kinds. Checking a signature with a stored key works again, and other A2A libraries can now check the signature on an agent card.*
+
+The v1.195 line: #3773 to #3785 (RFC JD). #3777, #3780 and #3781 reached `main` with #3783.
+- `@loomcycle/client` moves to 1.195.0 with the new key types, `to_key`, `to_key_scope` and `format` on a rewrap, `quantum_vulnerable` and `warning` on a key (#3776, #3777, #3785), and `oidc_id_token_alg` on an app client (#3780). The Python adapter moves to 1.195.0 (`python-v1.195.0`); only its descriptions change, since it passes these fields through.
+- Migration 0192 (a new, empty table for ML-DSA ID token keys, #3780). SQLite is mirrored.
+- Proto unchanged. Code-js ABI unchanged (1.5.0). The workspace worker protocol is unchanged (7).
+- New routes, public like the ES256 ones: `GET /v1/_oauth/ml-dsa-65/.well-known/openid-configuration` and `GET /v1/_oauth/ml-dsa-65/jwks` (#3780).
+- New settings: `crypto.post_quantum` (`warn`, #3776) and `oidc_id_token_alg` on an app client (`ES256`, #3780).
+- Built with Go 1.27 (#3774). Building from source needs it too.
+
+### Upgrade notes
+
+- **Coming from before v1.194.0, read the older upgrade notes first**, those of v1.193.0 above all: a server that others can reach does not start with a hand-set secret under 32 characters.
+- **The worker link is TLS 1.3 only (#3774).** This matters only if a proxy between a worker and the endpoint ends TLS: it must speak TLS 1.3. Workers of the last release already do.
+- **Making an elliptic-curve or RSA key now returns a `warning` (#3776, #3777).** The key is made and works as before. `crypto.post_quantum: allow` turns the warning off. `require` refuses new keys of these types, and `encrypt` and `sign` with the ones you have, signing Git commits included; `decrypt` and `verify` go on.
+- **Set `oidc_id_token_alg` only when every replica runs v1.195.0, and unset it before you go back (#3780).** An older server ignores the field and signs ES256 under the main issuer. The app refuses that token, so nobody can sign in to it.
+- **Upgrade every replica before you make a key of a new type or set `crypto.post_quantum: require` (#3776, #3777).** An older server cannot use such a key, so before you go back, move what it encrypted to an older type with `rewrap` and `to_key`. An older server also does not know the policy.
+- **Going back leaves the table of migration 0192 in place.** It is separate so that an older server does not pick up an ML-DSA key as its ES256 one.
+- **An A2A card has two ES256 signatures instead of one (#3784)**, and an `exposed_agents` entry without `skill_id` or `agent_name` is no longer on it; the server never routed such an entry. A skill or card with no description, and a skill with no name or tags, now gets one from its name or id. Peers on v1.194.0 or older go on accepting the card.
+- **`verify_signed_card: true` checks more (#3778, #3784).** It checks the first signature of each kind it knows, and each one present must hold. Before, it looked at the first signature only.
+- **`pem` on a public key is optional in the TypeScript client (#3776)**, because an ML-KEM key has no PEM form. Code that reads it may need a check.
+- **`loomcycle doctor` does more (#3776).** It opens the store read-only to count crypto keys by type, and makes one request without credentials to each provider that has a key set.
+
+### Encryption
+
+- **Hybrid keys (#3776).** `mlkem768-x25519` and `mlkem1024-p384` combine ML-KEM (FIPS 203) with an elliptic curve, so a ciphertext is safe while either half holds. AES-256, XChaCha20 and HMAC keys need no change.
+- **The JWE form is a preview.** It uses `HPKE-9` and `HPKE-10` from an IETF draft, which can still change. The default envelope does not depend on that draft.
+- **Move old data (#3776).** `rewrap` with `to_key` seals a ciphertext to another key and never shows the plaintext. It needs the rights to both keys and is audited for each. `CredentialDef op=list` and the Web UI mark the old types.
+- **In a KMS (#3781, #3785).** Google Cloud KMS can hold `mlkem768-x25519`, a preview at Google. AWS KMS has ML-KEM only without the elliptic curve, as `mlkem768` and `mlkem1024`: a flaw found in ML-KEM would open that data, which a hybrid key would still protect. Use them only when the key must be in AWS.
+
+### Signatures and sign-in
+
+- **Signing keys (#3777, #3781).** `ml-dsa-44`, `ml-dsa-65` and `ml-dsa-87` (FIPS 204) sign, verify and make a JWS with the names of RFC 9964. AWS KMS, Google Cloud KMS and Vault Transit (Enterprise, or OpenBao 2.7 and later) can hold them. Git hosts verify none yet, so commits are still signed with the older types.
+- **ID tokens (#3780).** An app set to `ML-DSA-65` uses an issuer of its own, `<LOOMCYCLE_PUBLIC_URL>/v1/_oauth/ml-dsa-65`, because some libraries refuse a whole key set that holds one key they do not know. An app that ties accounts to the issuer will see new accounts. Nothing changes for other apps.
+- **Sign-in checks (#3779).** An identity provider's ID token and an external gate's key may be ML-DSA. A token may be 32 KiB, up from 16.
+- **Agent cards (#3778).** Put an ML-DSA-65 key after the P-256 one in the same variable and the card carries that signature too.
+
+### Fixes
+
+- **`verify` with a stored key was refused in v1.194.0 (#3775)**, for agents and over HTTP; only a `public_key` passed in the call worked. Also refused, and fixed: base64 data (`input_encoding`) on `mac`, `verify_mac`, `sign`, `verify` and `hash`, and `version` on `decrypt` and `rewrap`.
+- **The signature on an A2A card could be checked only by loomcycle (#3784).** The A2A libraries for Go, Python and JavaScript accept it now. You give them the public key, since the card names no address for it.
+- **A Google KMS key pinned to a version is asked for its public key at each use (#3781).** Before, `encrypt` went on sealing data to a version that was disabled or destroyed.
+- **Tab goes on from a media player that drops its focused control (#3773)** in a dialog of a FluidUI surface. Before, it went back to the dialog's first control.
+- A test fix (#3782). The guides now say which proxies and Postgres settings protect traffic that is recorded today: [`docs/configuration/start-server.md`](docs/configuration/start-server.md) (#3779).
+
+**Not tested:** the real AWS KMS, Google Cloud KMS and Vault Enterprise (their clients follow the vendors' documentation and were tried against stand-ins; the ML-DSA keys also against a real OpenBao 2.7.0), an app that takes ML-DSA ID tokens (we know of none), and an exchange of the hybrid encryption with OpenSSL. ML-DSA signatures were exchanged with OpenSSL 3.5 both ways.
+
 ## What's in v1.194.0
 
 *loomcycle now notices when somebody guesses passwords or tokens from many addresses at once, and tells an admin in the Web UI, by email and in the audit trail. It does not block them yet. An application can ask for a new sign-in, so a person who signed out can choose another account. A user's channel can deliver to that user's own webhook, and outbound webhooks have a page in the Web UI and methods in both clients. A tool server can be told which team walk a call belongs to, and a walk started directly gives its members the shared files and volumes that a walk started by an agent already had.*
