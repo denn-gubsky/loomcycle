@@ -1,6 +1,7 @@
 package sign
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"encoding/base64"
@@ -77,6 +78,9 @@ func publicKeyFromJWK(raw json.RawMessage) (*ecdsa.PublicKey, error) {
 type es256ProtectedWithJWK struct {
 	Alg string          `json:"alg"`
 	JWK json.RawMessage `json:"jwk,omitempty"`
+	// Crit names header extensions a verifier must understand (RFC 7515
+	// §4.1.11). None is written, and none is understood on reading.
+	Crit json.RawMessage `json:"crit,omitempty"`
 }
 
 // SignCardSelfContained signs card like SignCard but embeds the matching
@@ -108,17 +112,22 @@ func SignCardSelfContained(card *a2asdk.AgentCard, key *ecdsa.PrivateKey) error 
 	return signWith(card, key, protectedB64, append([]byte(protectedB64+"."), canon...))
 }
 
-// VerifyCardSelfContained verifies the first signature on card using the
-// public key embedded in that signature's protected header (the `jwk`
-// param written by SignCardSelfContained). Returns ErrNoSignature for an
-// unsigned card; a descriptive error when the signature is present but
-// the embedded key is missing/malformed or the signature does not
-// verify.
+// VerifyCardSelfContained verifies card's signatures using the public key
+// embedded in each one's protected header (the `jwk` param written by
+// SignCardSelfContained). Returns ErrNoSignature for an unsigned card.
+//
+// It checks the first signature of each algorithm it knows (ES256, ML-DSA-65)
+// that embeds a key. Each of those must verify, so a card whose ML-DSA
+// signature is broken is refused even though its ES256 one holds; and there
+// must be at least one. A signature by any other algorithm, with no
+// embedded key or with a crit header is passed over: it cannot be judged here.
 //
 // This is the verification path the OUTBOUND client uses when an
 // A2AAgentDef sets verify_signed_card=true: it proves the card was
 // signed by whoever holds the private key matching the embedded public
-// key, and that the card bytes were not tampered after signing.
+// key, and that the card bytes were not tampered after signing. It does not
+// prove that a signature was not REMOVED: with no key known beforehand,
+// nothing says how many a card should have.
 func VerifyCardSelfContained(card *a2asdk.AgentCard) error {
 	if card == nil {
 		return errors.New("a2a sign: nil card")
@@ -126,25 +135,54 @@ func VerifyCardSelfContained(card *a2asdk.AgentCard) error {
 	if len(card.Signatures) == 0 {
 		return ErrNoSignature
 	}
-	candidate := card.Signatures[0]
+	checked := map[string]bool{}
+	var passedOver error
+	for _, sig := range card.Signatures {
+		protectedJSON, err := base64.RawURLEncoding.DecodeString(sig.Protected)
+		if err != nil {
+			passedOver = cmp.Or(passedOver, fmt.Errorf("a2a sign: decode protected header: %w", err))
+			continue
+		}
+		var hdr es256ProtectedWithJWK
+		if err := json.Unmarshal(protectedJSON, &hdr); err != nil {
+			passedOver = cmp.Or(passedOver, fmt.Errorf("a2a sign: parse protected header: %w", err))
+			continue
+		}
+		switch {
+		case hdr.Alg != algES256 && hdr.Alg != algMLDSA65:
+			passedOver = cmp.Or(passedOver, fmt.Errorf("a2a sign: unsupported alg %q (want %s or %s)", hdr.Alg, algES256, algMLDSA65))
+			continue
+		case len(hdr.Crit) != 0:
+			passedOver = cmp.Or(passedOver, errors.New("a2a sign: signature header has a crit extension, and none is known here"))
+			continue
+		case len(hdr.JWK) == 0:
+			passedOver = cmp.Or(passedOver, errors.New("a2a sign: signature carries no embedded jwk to verify against"))
+			continue
+		case checked[hdr.Alg]:
+			continue
+		}
+		checked[hdr.Alg] = true
+		if hdr.Alg == algMLDSA65 {
+			err = verifyMLDSA65(card, sig, hdr.JWK)
+		} else {
+			err = verifyES256SelfContained(card, sig, hdr.JWK)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if len(checked) == 0 {
+		return passedOver
+	}
+	return nil
+}
 
-	protectedJSON, err := base64.RawURLEncoding.DecodeString(candidate.Protected)
-	if err != nil {
-		return fmt.Errorf("a2a sign: decode protected header: %w", err)
-	}
-	var hdr es256ProtectedWithJWK
-	if err := json.Unmarshal(protectedJSON, &hdr); err != nil {
-		return fmt.Errorf("a2a sign: parse protected header: %w", err)
-	}
-	if hdr.Alg != "ES256" {
-		return fmt.Errorf("a2a sign: unsupported alg %q (want ES256)", hdr.Alg)
-	}
-	if len(hdr.JWK) == 0 {
-		return errors.New("a2a sign: signature carries no embedded jwk to verify against")
-	}
-	pub, err := publicKeyFromJWK(hdr.JWK)
+func verifyES256SelfContained(card *a2asdk.AgentCard, sig a2asdk.AgentCardSignature, jwk json.RawMessage) error {
+	pub, err := publicKeyFromJWK(jwk)
 	if err != nil {
 		return err
 	}
-	return VerifyCard(card, pub)
+	only := *card
+	only.Signatures = []a2asdk.AgentCardSignature{sig}
+	return VerifyCard(&only, pub)
 }

@@ -4,10 +4,8 @@ import (
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"math/big"
@@ -157,25 +155,4 @@ func decodeES256Signature(sig []byte) (r, s *big.Int, err error) {
 	r = new(big.Int).SetBytes(sig[:half])
 	s = new(big.Int).SetBytes(sig[half:])
 	return r, s, nil
-}
-
-// ParseECPrivateKey parses a PEM-encoded ECDSA P-256 private key (PKCS#8
-// or SEC1). This is the shape the signing-key env var holds.
-func ParseECPrivateKey(pemBytes []byte) (*ecdsa.PrivateKey, error) {
-	block, _ := pem.Decode(pemBytes)
-	if block == nil {
-		return nil, errors.New("a2a sign: no PEM block in signing key")
-	}
-	if k, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-		return k, nil
-	}
-	keyAny, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("a2a sign: parse private key: %w", err)
-	}
-	k, ok := keyAny.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf("a2a sign: signing key is %T, want *ecdsa.PrivateKey", keyAny)
-	}
-	return k, nil
 }

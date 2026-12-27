@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
@@ -60,6 +61,33 @@ func TestSignCardIfConfigured_AllowlistedKeySignsAndVerifies(t *testing.T) {
 	}
 	if len(traced) != 0 {
 		t.Errorf("happy-path signing emitted unexpected trace lines: %v", traced)
+	}
+}
+
+// A PEM with an ML-DSA-65 key beside the P-256 one serves a card with two
+// signatures, both good.
+func TestSignCardIfConfigured_AnMLDSAKeyBesideAddsASecondSignature(t *testing.T) {
+	_, pemStr := ecKeyPEM(t)
+	ml, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(ml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const envName = "LOOMCYCLE_A2A_SIGNING_KEY"
+	t.Setenv(envName, pemStr+string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})))
+	generated := buildAgentCard(fixtureCard(), "https://agents.example", "", false, true)
+	cardCfg := fixtureCard()
+	cardCfg.SignWithKeyEnv = envName
+	var logs bytes.Buffer
+	signCardIfConfigured(generated, cardCfg, map[string]bool{envName: true}, captureLogger(&logs))
+	if len(generated.Signatures) != 2 || logs.Len() != 0 {
+		t.Fatalf("%d signatures, log %q; want 2 and no log", len(generated.Signatures), logs.String())
+	}
+	if err := sign.VerifyCardSelfContained(generated); err != nil {
+		t.Fatal(err)
 	}
 }
 

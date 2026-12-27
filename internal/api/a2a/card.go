@@ -147,7 +147,8 @@ func securitySchemesFor(in []config.A2ASecurityScheme) a2asdk.NamedSecuritySchem
 
 // signCardIfConfigured signs generated in place with the key named by
 // cardCfg.SignWithKeyEnv, when (and only when) that env var is on the
-// operator's allowlist AND holds a usable ECDSA P-256 PEM key. Any
+// operator's allowlist AND holds a usable ECDSA P-256 PEM key (with an
+// ML-DSA-65 key beside it, the card carries a second signature). Any
 // problem — no key configured, env var not allowlisted, var unset, or a
 // malformed/wrong-type key — leaves the card UNSIGNED and emits a single
 // WARN line via logger (nil → silent). Card serving NEVER fails on a signing problem
@@ -176,18 +177,21 @@ func signCardIfConfigured(generated *a2asdk.AgentCard, cardCfg config.A2AServerC
 		logger.Warn("a2a card: signing key env is unset/empty — serving card unsigned", "env", envName)
 		return
 	}
-	key, err := sign.ParseECPrivateKey([]byte(pem))
+	keys, ignored, err := sign.ParsePrivateKeys([]byte(pem))
 	if err != nil {
 		// err carries no key material (it describes the parse failure),
 		// so logging it is safe.
 		logger.Warn("a2a card: signing key env failed to parse — serving card unsigned", "env", envName, "err", err)
 		return
 	}
+	if ignored != nil {
+		logger.Warn("a2a card: a key beside the ES256 one is not usable and is ignored", "env", envName, "err", ignored)
+	}
 	// Self-contained signing embeds the matching public key in the JWS
 	// protected header so a peer (or loomcycle's own client when
 	// verify_signed_card=true) can verify without separately fetching
-	// the key — see internal/a2a/sign.SignCardSelfContained.
-	if err := sign.SignCardSelfContained(generated, key); err != nil {
+	// the key — see internal/a2a/sign.SignCardSelfContainedKeys.
+	if err := sign.SignCardSelfContainedKeys(generated, keys); err != nil {
 		logger.Warn("a2a card: signing failed — serving card unsigned", "env", envName, "err", err)
 		return
 	}
