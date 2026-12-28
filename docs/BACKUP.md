@@ -29,6 +29,19 @@ Contents: [What to back up](#what-to-back-up) · [Personal profile](#personal-pr
 
 `<data>/conversion-spool/` and `<data>/webui/` are working copies. The runtime makes them again.
 
+**If you moved any of these, back up the place you moved it to.** The commands below archive the default places only.
+
+| Setting | What is there | Default |
+|---|---|---|
+| `LOOMCYCLE_SQLMEM_ROOT`, `storage.sqlmem_root` | SQL Memory and Documents on SQLite | `<data>/sqlmem` |
+| `workspace.local.root` | Workspaces with `workspace.mode: local` | `<data>/workspaces` |
+| The `path` of the volume with `dynamic_root: true` | Runtime-made volumes | none; the server profile uses `./dynamic` |
+| `LOOMCYCLE_CONFIG_DIR`, and each file named with `--config` | Your yaml | the profile's config directory |
+| `LOOMCYCLE_AGENTS_ROOT`, `LOOMCYCLE_SKILLS_ROOT`, `LOOMCYCLE_HELP_ROOT` | Agent, skill and help files | `agents/`, `skills/` and `help/` in `LOOMCYCLE_CONFIG_DIR` |
+| `LOOMCYCLE_CODE_AGENTS_ROOT` | The code of `code-js` agents | `agent_code/` in the directory loomcycle starts in, so **outside** the data and config directories |
+| `LOOMCYCLE_AUDIT_LOG_PATH`, `retention.export_dir` | The files those settings write | none |
+| Files your yaml names: certificates and keys, a `system_prompt_file`, a `logo_file`, a `denylist_file` | Config | none |
+
 Two things live outside loomcycle and need a backup of their own: the state of a chat bridge (its own data volume), and copies of traces or logs you sent elsewhere.
 
 ### The secret key
@@ -69,7 +82,7 @@ cp -R "$HOME/.config/loomcycle" "$b/config"
 Start loomcycle again.
 
 - `config` holds `auth.env`, your secrets file. Move it to your password manager, or keep the whole backup on an encrypted disk.
-- Directories you named under `volumes:` are not in this archive. Back them up as you do your other files.
+- Directories you named under `volumes:` are not in this archive, and neither is anything from the ["if you moved"](#what-to-back-up) list that is outside these two directories. Archive each one beside `data.tar.gz`, before you start loomcycle again. `agent_code/` is one to look for.
 - Do not copy `loomcycle.db` alone while loomcycle runs. The latest writes are in `loomcycle.db-wal`, and the copy misses them.
 
 ### Restore
@@ -85,7 +98,7 @@ find "$LOOMCYCLE_DATA_DIR" -name '*.db' -exec sqlite3 {} 'PRAGMA integrity_check
 loomcycle doctor
 ```
 
-`sqlite3` prints `ok` once for each database file. `loomcycle doctor` must end with `0 failures`. Then start `loomcycle` and open a document and a chat you know.
+Unpack anything you archived separately to where it was. `sqlite3` prints `ok` once for each database file. `loomcycle doctor` must end with `0 failures`. Then start `loomcycle` and open a document and a chat you know.
 
 ## Server profile (Postgres in compose)
 
@@ -158,7 +171,7 @@ until dc exec -T postgres pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; do
 dc exec -T postgres psql -q -U postgres -d postgres < "$b/roles.sql"
 ```
 
-**4. Both databases.** Each command replaces the empty database with the one in the dump. It must print nothing and return 0.
+**4. Both databases.** Each command **drops** the database of that name and makes it again from the dump. Here that is the empty one. It must print nothing and return 0.
 
 ```sh
 dc exec -T postgres pg_restore -U postgres -d postgres --clean --if-exists --create --exit-on-error < "$b/loomcycle.dump"
@@ -187,7 +200,7 @@ dc exec -T loomcycle /usr/local/bin/loomcycle audit verify --all
 
 **Before you start a restored copy, think about the original.** A restored deployment is live. It fires its schedules, answers its webhooks and holds the same credentials. Do not run it beside the original on a network where both can act. It also brings back everything as it was: a user you erased, a token you retired and a permission you took away since the backup are all back. Do those again.
 
-If the copy shares a Postgres cluster with the original, its SQL Memory database needs [`loomcycle sqlmem new-installation`](SQL_MEMORY.md#postgres-tier--per-installation-names) first. Use a separate cluster if you can.
+**Never run the restore commands on the Postgres cluster that holds the original.** The dumps carry the original's database names, so `--clean --create` drops the original's databases and puts the backup in their place, and `roles.sql` sets its passwords back. Give a copy a Postgres cluster of its own. This guide has no steps for a copy under other names on the same cluster: that was not tested.
 
 ## Other deployments
 
@@ -196,21 +209,36 @@ If the copy shares a Postgres cluster with the original, its SQL Memory database
 Run the client tools from any machine that reaches the server. Their version must be at least the server's: an older `pg_dump` refuses. Connect as a superuser, and stop the runtime first.
 
 ```sh
+#!/bin/sh
+# Backs up a Postgres reached over the network. Stop the runtime first.
+set -eu
+umask 077
 export PGHOST=db.example.com PGUSER=postgres     # the password: PGPASSWORD or ~/.pgpass
-pg_dumpall --roles-only           > roles.sql
-pg_dump -Fc loomcycle             > loomcycle.dump
-pg_dump -Fc loomcycle_sqlmem      > loomcycle_sqlmem.dump
+
+b="backups/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$b"
+pg_dumpall --roles-only      > "$b/roles.sql"
+pg_dump -Fc loomcycle        > "$b/loomcycle.dump"
+pg_dump -Fc loomcycle_sqlmem > "$b/loomcycle_sqlmem.dump"
+pg_restore --list "$b/loomcycle.dump"        > /dev/null
+pg_restore --list "$b/loomcycle_sqlmem.dump" > /dev/null
+echo "backup complete: $b"
 ```
 
-To restore into an empty cluster:
+Use your own database names if they differ. The files, the config and the secrets file are backed up beside this, as for the server profile.
+
+To restore into an **empty** cluster, with `PGHOST` and `PGUSER` naming it and `b` set to the backup's directory:
 
 ```sh
-psql -q -d postgres < roles.sql
-pg_restore -d postgres --clean --if-exists --create --exit-on-error loomcycle.dump
-pg_restore -d postgres --clean --if-exists --create --exit-on-error loomcycle_sqlmem.dump
+psql -q -d postgres < "$b/roles.sql"
+pg_restore -d postgres --clean --if-exists --create --exit-on-error "$b/loomcycle.dump"
+pg_restore -d postgres --clean --if-exists --create --exit-on-error "$b/loomcycle_sqlmem.dump"
 ```
 
-- `roles.sql` holds the roles of **every** application on the cluster, and sets the superuser's password too: after it, the old server's superuser password is the valid one. On a cluster with other applications, take out the lines that are not loomcycle's before you restore it: keep the runtime's role and the `sqlmem_…` roles, with their `GRANT` lines.
+- **Check `PGHOST` first.** On the cluster that holds the original, these commands [replace it](#restore-into-an-empty-deployment). The one time you want that is to [go back](#go-back) after an upgrade.
+- `psql` reports `role "postgres" already exists`. On an empty cluster that is the only expected error.
+- `roles.sql` also carries the grant that lets the runtime cap each scope's temporary files (`GRANT SET ON PARAMETER temp_file_limit`, Postgres 15 and later). You need not give it again.
+- `roles.sql` holds the roles of **every** application on the cluster, and sets the superuser's password too: after it, the old server's superuser password is the valid one. Give `pg_restore` that one. On a cluster with other applications, take out the lines that are not loomcycle's before you restore it: keep the runtime's role and the `sqlmem_…` roles, with their `ALTER ROLE` and `GRANT` lines, `GRANT SET ON PARAMETER` too.
 - pgvector must be installed on the new server if the old one had it.
 - A managed service that gives you no superuser cannot run this for the SQL Memory database. Use the provider's own backup of the whole instance. This is not tested.
 
@@ -219,9 +247,19 @@ pg_restore -d postgres --clean --if-exists --create --exit-on-error loomcycle_sq
 The app has no database of its own, so a TrueNAS backup is two things:
 
 1. **The Postgres you connected it to**: both databases and the roles, as above.
-2. **The datasets**: `data`, `config`, `work` and `dynamic` under the app's directory. A ZFS snapshot of them covers the files. It covers the database only if Postgres keeps its data in the same snapshot.
+2. **The app's storage.** A ZFS snapshot covers the files. It covers the database only if Postgres keeps its data in the same snapshot.
 
-`config` holds the secrets file, so a copy of that dataset is a copy of your keys. Stop the app in the TrueNAS UI before you take both parts. The Postgres commands were tested against a server over the network; the dataset steps were not tested on TrueNAS.
+The secrets are in a different place on each install route:
+
+| | Pasted compose ([`INSTALL.md`](../deploy/truenas/INSTALL.md)) | Catalog app (the install form) |
+|---|---|---|
+| **Storage** | The datasets `data`, `config`, `work` and `dynamic` | What you chose for *Data storage* and *Config overlay*, and every entry of *Agent Volumes*. A choice of *ixVolume* is a dataset TrueNAS made, not one under your own directory |
+| **`LOOMCYCLE_SECRET_KEY`**, the tokens, the connection strings, the provider keys | `config/loomcycle.secrets.env`, with other `*.env` files beside it. A copy of `config` is a copy of your keys | The form's own fields: *Secret key*, *Auth token*, *Operator-token pepper*, *Postgres DSN*, *SQL Memory DSN* and the provider keys. **They are in none of the datasets above** |
+| **Other settings** | The compose text you pasted | The form's other fields |
+
+**With the catalog app, copy *Secret key* and the other secret fields into your secrets store when you fill in the form, and again when you change one.** Without that copy, a restore from the database and the datasets has no key. Write down the other fields too.
+
+Stop the app in the TrueNAS UI before you take both parts. The Postgres commands were tested against a server over the network. Nothing here was tested on TrueNAS, and the catalog column is read from the app's form and template.
 
 ### The cloud-deployment stack
 
@@ -234,8 +272,9 @@ The app has no database of its own, so a TrueNAS backup is two things:
 **Take a backup before every upgrade.** Restoring it is the only supported way back.
 
 - `loomcycle migrate down` is not a way back. It undoes **every** migration, not the last one, and drops every table with the data in it.
-- **An older version may start on the newer data without a warning.** On Postgres the runtime accepts a main database whose schema is newer than its own. SQLite has no schema version, so nothing is compared. A clean start does not mean the old version understands the data. Some releases have changed data in a way that an older one damages: see [`SQL_MEMORY.md`](SQL_MEMORY.md) on the `.doc.db` files.
+- **An older version may start on the newer data without a warning.** On Postgres, with `LOOMCYCLE_PG_AUTOMIGRATE` off (the default), the runtime accepts a main database whose schema is newer than its own. SQLite has no schema version, so nothing is compared. A clean start does not mean the old version understands the data. Some releases have changed data in a way that an older one damages: see [`SQL_MEMORY.md`](SQL_MEMORY.md) on the `.doc.db` files.
 - In the server profile you usually are stopped: the `loomcycle-migrate` service of the older release ends with `no migration found for version …`, and the runtime is not started. Do not work around it by starting the runtime alone.
+- With `LOOMCYCLE_PG_AUTOMIGRATE=1`, which the TrueNAS catalog app sets by default, the older runtime itself stops at start with that same message. It changes nothing in the database.
 - SQL Memory on Postgres refuses a version older than the first one that served the database, and only that.
 
 ### Upgrade the server profile
@@ -255,11 +294,30 @@ docker compose --env-file env.local down
 mv pgdata pgdata.failed
 mv data data.failed
 mv dynamic dynamic.failed
+mv config config.failed
 ```
 
-Set `LOOMCYCLE_VERSION` in `env.local` back to the old release, and do the [restore](#restore-into-an-empty-deployment) in the same directory. Delete the `.failed` directories when you no longer need them.
+`config` must move too. Unpacking over it would keep every yaml file added since the backup, and each `*.yaml` there is read.
 
-On the personal profile: stop loomcycle, move the data directory and `~/.config/loomcycle` aside, install the old version, and [restore](#restore).
+Set `LOOMCYCLE_VERSION` in `env.local` back to the old release, and do the [restore](#restore-into-an-empty-deployment) in the same directory. It also puts back the backup's `docker-compose.yaml`, `postgres-init.sh` and `env.insecure`. Delete the `.failed` directories when you no longer need them.
+
+**With a Postgres of your own**, on the same cluster (here, replacing the databases is what you want):
+
+1. Stop the runtime, and take one more backup, of the failed state.
+2. Drop the SQL Memory database and then its scope roles. Without this, a scope made since the backup is refused afterwards (`this scope's database role was created by another deployment`).
+
+   ```sh
+   psql -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE loomcycle_sqlmem'
+   psql -d postgres <<'SQL'
+   SELECT format('DROP ROLE %I', rolname) FROM pg_roles WHERE rolname LIKE 'sqlmem\_%' \gexec
+   SQL
+   ```
+
+   If another loomcycle uses the cluster, its roles own data and Postgres refuses to drop them (`cannot be dropped because some objects depend on it`). That is right: leave them.
+3. Run the [restore commands](#a-postgres-of-your-own). `psql` reports `already exists` for `postgres` and `loomcycle`, and for the roles of any other application.
+4. Put the files and the config back, with the present ones moved aside as above, and start the old version.
+
+**On the personal profile:** stop loomcycle, move the data directory and `~/.config/loomcycle` aside, install the old version, and [restore](#restore).
 
 ## Snapshots are not the backup
 
@@ -306,10 +364,10 @@ On 2026-12-28, with v1.195.0, on small test data:
 
 - **Server profile:** the shipped compose file and role layout on Postgres 18. A document with text, a SQL Memory table, a file in a volume, a Crypto key and a minted token were made. `backup.sh` ran, the deployment was wiped, and the steps above were done in an empty directory. The document, the row and the file read back, a value encrypted before the backup decrypted, the token signed in, and the audit chains verified. New writes to the restored scope and to a new one worked.
 - **The failures in the table above:** each was made on purpose.
-- **Going back:** v1.194.0 with data, upgraded to v1.195.0, then returned by restoring the backup.
+- **Going back:** v1.194.0 with data, upgraded to v1.195.0, then returned by restoring the backup in the same directory; a yaml file added after the backup was gone again. With the Postgres commands, the same on one cluster, with a scope made after the backup and with another role that owns data elsewhere on the cluster. v1.194.0 with auto-migrate on, against the newer schema: it stopped, and the schema version did not change.
 - **Personal profile:** backed up, wiped and restored on macOS.
 - **The cloud-deployment role layout:** Postgres and the runtime only, not the full stack.
-- **A Postgres reached over the network:** dump and restore with Postgres 18 tools.
+- **A Postgres reached over the network:** dump and restore into an empty cluster with Postgres 18 tools. The runtime then opened the document, and a new scope got its temporary-file limit without a new grant.
 - **Snapshots:** a restore into a live SQLite deployment (the lost document stayed lost) and into an empty one (it came back).
 
-Not tested: a large database, several replicas, a backup taken while the runtime writes, TrueNAS itself, managed Postgres services, and workspace workers' files.
+Not tested: a large database, several replicas, a backup taken while the runtime writes, TrueNAS itself, managed Postgres services, and workspace workers' files, the moved directories of the "if you moved" list, and a copy beside the original on one Postgres cluster.
