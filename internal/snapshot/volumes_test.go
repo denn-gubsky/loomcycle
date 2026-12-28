@@ -89,6 +89,54 @@ func TestVolumeDefs_RoundTripKeepsTheCreator(t *testing.T) {
 	}
 }
 
+// TestVolumeDefs_ARestoreLeavesFilesOnDiskWhoseTheyWere: a volume restored
+// onto a directory that holds files is not the snapshot's creator's. It is the
+// creator's of the volume deleted from over them, or unknown when none was
+// recorded. An empty directory is nobody's to protect.
+func TestVolumeDefs_ARestoreLeavesFilesOnDiskWhoseTheyWere(t *testing.T) {
+	ctx := context.Background()
+	src, srcClose := newTestStore(t)
+	defer srcClose()
+	dst, dstClose := newTestStore(t)
+	defer dstClose()
+	root := volumeRoot(t)
+	by := func(subject string) store.DefPromoter {
+		return store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: subject, Class: "member"}, Class: store.DefPromoterMember}
+	}
+	row := func(name string, c store.DefPromoter) store.VolumeDefRow {
+		return store.VolumeDefRow{TenantID: "acme", Name: name, Definition: json.RawMessage(`{"path":"/x","mode":"rw"}`), Creator: c}
+	}
+	want := map[string]store.DefPromoter{"left": by("carol"), "unknown": {}, "empty": by("dev")}
+	for name := range want {
+		if _, err := src.VolumeDefCreate(ctx, row(name, by("dev"))); err != nil {
+			t.Fatal(err)
+		}
+		dir, _, err := dynvol.Provision(root, "acme", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name != "empty" {
+			if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, name := range []string{"left", "empty"} {
+		if _, err := dst.VolumeDefCreate(ctx, row(name, by("carol"))); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dst.VolumeDefDelete(ctx, "acme", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustRestore(t, dst, mustCapture(t, src), volumeOpts(root))
+	for name, w := range want {
+		if r, err := dst.VolumeDefGetByName(ctx, "acme", name); err != nil || !reflect.DeepEqual(r.Creator, w) {
+			t.Errorf("%s: creator %+v (%v), want %+v", name, r.Creator, err, w)
+		}
+	}
+}
+
 func warningWith(warnings []string, parts ...string) bool {
 	for _, w := range warnings {
 		all := true

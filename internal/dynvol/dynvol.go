@@ -15,7 +15,9 @@
 package dynvol
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -259,6 +261,19 @@ func Provision(dynRoot, tenantID, name string) (path string, created bool, err e
 		return "", false, err
 	}
 	return path, created, nil
+}
+
+// MayHoldFiles reports whether dir has anything in it, which whoever maps a
+// volume onto it takes over. One that cannot be read counts as holding files;
+// a missing one does not.
+func MayHoldFiles(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	defer f.Close()
+	_, err = f.Readdirnames(1)
+	return !errors.Is(err, io.EOF)
 }
 
 // ProvisionEphemeral derives a run-scoped ephemeral volume's path, fences it

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -714,7 +713,7 @@ func (v *VolumeDef) creatorForCreate(ctx context.Context, dynRoot, tenantID, nam
 	case !isNotFound(err):
 		return self, fmt.Errorf("create: looking up volume %q: %w", name, err)
 	}
-	if !mayHoldFiles(dynvol.DerivedPath(dynRoot, tenantID, name)) {
+	if !dynvol.MayHoldFiles(dynvol.DerivedPath(dynRoot, tenantID, name)) {
 		return self, nil
 	}
 	left, err := v.Store.VolumeDefLeftoverCreator(ctx, tenantID, name)
@@ -728,18 +727,6 @@ func (v *VolumeDef) creatorForCreate(ctx context.Context, dynRoot, tenantID, nam
 		return left, nil
 	}
 	return self, nil
-}
-
-// mayHoldFiles reports whether dir has anything in it. One that cannot be read
-// counts as holding files; a missing one does not.
-func mayHoldFiles(dir string) bool {
-	f, err := os.Open(dir)
-	if err != nil {
-		return !errors.Is(err, os.ErrNotExist)
-	}
-	defer f.Close()
-	_, err = f.Readdirnames(1)
-	return !errors.Is(err, io.EOF)
 }
 
 // validateName enforces the charset (no path components) + the optional
