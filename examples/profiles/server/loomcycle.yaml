@@ -80,17 +80,26 @@ auth:
 
 # ─── Tenants ───────────────────────────────────────────────────────────
 # A tenant is a name carried by a token; there is nothing to create first.
-# Mint one token per person or service, with the operator's token. For an
-# ordinary person, a member token:
+# Mint one token per person or service, with the operator's token:
 #
 #     loomcycle operator-token create --name alice --tenant example \
-#       --subject alice --scopes runs:create,runs:read,channel:publish,channel:read
+#       --subject alice --scopes substrate:user
 #
-# The token is shown once. Its holder sees no other tenant, reads only their
-# own runs, and shares the tenant's memory and documents. The scope
-# substrate:tenant is different: it is the tenant's operator, with full power
-# inside the tenant (every member's chats, agents, tools, users and access
-# rules). Give it only to whoever runs the tenant. (Do not mint
+# The token is shown once. Pick the narrowest scopes that do the job. No level
+# sees another tenant.
+#
+#   substrate:user    isolated member: chats, and sees only their own runs,
+#                     documents and memory.
+#   runs:create,runs:read,channel:publish,channel:read
+#                     member: reads only their own runs, but reads, changes and
+#                     deletes the tenant's shared documents and memory, adds
+#                     agents, skills, MCP servers, hooks and schedules, uses the
+#                     tenant's credentials and can remove some of what the
+#                     operator made.
+#   substrate:tenant  tenant operator: full control of the tenant, every
+#                     member's chats included.
+#
+# The README beside this file lists what each level can do. (Do not mint
 # substrate:admin unless you mean to replace LOOMCYCLE_AUTH_TOKEN: the first
 # admin token retires it.)
 #

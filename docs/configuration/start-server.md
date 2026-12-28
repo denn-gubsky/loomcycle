@@ -69,7 +69,7 @@ What the server profile leaves for you to decide:
 | Decision | Set | Details |
 |---|---|---|
 | Who signs in | One interactive gate under `auth.gates`: `password` or `oidc` | [Web UI sign-in](web-ui-sign-in.md#web-ui-sign-in--sessions-authmode-and-gates-rfc-fa) |
-| Tenants | A tenant is a name carried by a token. Mint one token per person or service with `loomcycle operator-token create` (member scopes for a person; `substrate:tenant` is full power inside the tenant), or declare a fixed one under `principals:` | [9b](operator-tokens.md#9b-multi-tenant-authentication-rfc-l) |
+| Tenants | A tenant is a name carried by a token. Mint one token per person or service with `loomcycle operator-token create` (`substrate:user` for someone who should only see their own things, member scopes for a teammate; `substrate:tenant` is full power inside the tenant), or declare a fixed one under `principals:` | [9b](operator-tokens.md#9b-multi-tenant-authentication-rfc-l) |
 | Chat bridges | One `kind: external` gate per bridge; each bridge is a service of its own with its own settings | [External gate](external-gate.md#external-gate--kind-external-rfc-fa-p4), [`packages/bridge-telegram`](../../packages/bridge-telegram/) |
 | Models | A key in the secrets file for each cloud provider; `OLLAMA_BASE_URL` for local models, which are then tried first in the low and middle tiers (the high tier has no local candidate) | [`PROVIDERS.md`](../PROVIDERS.md), [6b](local-models.md#6b-local-models-ollama--configuring--slow-model-advice) |
 | Traces | `OTEL_EXPORTER_OTLP_ENDPOINT` in the non-secret environment file; collector credentials in `OTEL_EXPORTER_OTLP_HEADERS` in the secrets file | [Observability](observability.md#observability) |
