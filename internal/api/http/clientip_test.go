@@ -1,11 +1,13 @@
 package http
 
 import (
-	"fmt"
+	"bytes"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -63,31 +65,57 @@ func TestSourceIP_TrustsOnlyAConfiguredProxysWord(t *testing.T) {
 	}
 }
 
-// The proxy warning is for every gate that throttles sign-in by client
-// address (token, password, awsiam, external), and only when one is configured.
-func TestProxyThrottleWarning_NamesEverySourceThrottledGateAndOnlyThose(t *testing.T) {
-	withGates := func(kinds ...string) *config.Config {
-		c := &config.Config{}
-		c.Env.PublicURL = "https://lc.example"
-		for i, k := range kinds {
-			c.ResolvedAuth.Gates = append(c.ResolvedAuth.Gates, config.AuthGate{Name: fmt.Sprintf("g%d", i), Kind: k})
-		}
-		return c
-	}
-	for _, k := range []string{config.AuthGateKindToken, config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal} {
-		if ProxyThrottleWarning(withGates(k)) == "" {
-			t.Errorf("kind %s behind an https proxy with no trusted_proxies: no warning", k)
-		}
-	}
-	for _, kinds := range [][]string{nil, {config.AuthGateKindOIDC, config.AuthGateKindHeader}} {
-		if w := ProxyThrottleWarning(withGates(kinds...)); w != "" {
-			t.Errorf("kinds %v throttle nothing by source, yet: %s", kinds, w)
-		}
-	}
-	c := withGates(config.AuthGateKindAWSIAM)
-	c.ResolvedAuth.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
-	if w := ProxyThrottleWarning(c); w != "" {
-		t.Errorf("trusted_proxies set, yet: %s", w)
+// A forwarding header from a peer that auth.trusted_proxies does not list is
+// the sign of a proxy missing from the list. It is logged with the setting and
+// the peer, not again for every request, and never with the header's value.
+func TestClientSource_WarnsOfAForwardingHeaderFromAnUnlistedPeer(t *testing.T) {
+	listed := []netip.Prefix{netip.MustParsePrefix("10.0.0.2/32")}
+	for _, c := range []struct {
+		name, peer, header string
+		proxies            []netip.Prefix
+		want               bool
+	}{
+		{"X-Forwarded-For, no list", "10.0.0.2:1", "X-Forwarded-For", nil, true},
+		{"Forwarded, no list", "10.0.0.2:1", "Forwarded", nil, true},
+		{"X-Real-IP, no list", "10.0.0.2:1", "X-Real-IP", nil, true},
+		{"a list without this peer", "10.0.0.3:1", "X-Forwarded-For", listed, true},
+		{"a listed peer", "10.0.0.2:1", "X-Forwarded-For", listed, false},
+		{"no header", "10.0.0.2:1", "", nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			s, _, _ := sessionTestServer(t, "legacy")
+			s.cfg().ResolvedAuth.TrustedProxies = c.proxies
+			for range 3 {
+				r := httptest.NewRequest("GET", "/v1/_me", nil)
+				r.RemoteAddr = c.peer
+				if c.header != "" {
+					r.Header.Set(c.header, "198.51.100.77")
+				}
+				r.Header.Set("Authorization", "Bearer legacy")
+				rec := httptest.NewRecorder()
+				s.Mux().ServeHTTP(rec, r)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("request = %d %s", rec.Code, rec.Body)
+				}
+			}
+			want := 0
+			if c.want {
+				want = 1
+			}
+			if got := strings.Count(buf.String(), "setting=auth.trusted_proxies"); got != want {
+				t.Fatalf("%d warnings, want %d:\n%s", got, want, buf.String())
+			}
+			if c.want && !strings.Contains(buf.String(), "peer="+strings.TrimSuffix(c.peer, ":1")) {
+				t.Errorf("the peer is not named:\n%s", buf.String())
+			}
+			if strings.Contains(buf.String(), "198.51.100.77") {
+				t.Errorf("the header's value is logged:\n%s", buf.String())
+			}
+		})
 	}
 }
 

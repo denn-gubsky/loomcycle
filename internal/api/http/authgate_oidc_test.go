@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -206,6 +207,98 @@ func TestOIDCLogin_StartIsThrottledPerSource(t *testing.T) {
 	}
 	if rec := f.start(t, "", "203.0.113.9:1000"); cookieNamed(rec, loginCookiePlain) == nil {
 		t.Fatal("another source was held back")
+	}
+}
+
+// startVia starts a login from peer with the given X-Forwarded-For ("" none).
+func (f *oidcFixture) startVia(peer, xff string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodGet, "/v1/_auth/login/idp", nil)
+	r.SetPathValue("gate", "idp")
+	r.RemoteAddr = peer
+	if xff != "" {
+		r.Header.Set("X-Forwarded-For", xff)
+	}
+	rec := httptest.NewRecorder()
+	f.s.handleRedirectLogin(rec, r)
+	return rec
+}
+
+// An office signs in from one address: far more than 30 people within the
+// window all complete.
+func TestOIDCLogin_AnOfficeBehindOneAddressSignsIn(t *testing.T) {
+	f := newOIDCFixture(t, config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionAuto}, nil)
+	for i := range 60 {
+		if rec, _, _ := f.login(t, ""); rec.Header().Get("Location") != "/ui/" {
+			t.Fatalf("sign-in %d = %d %q", i+1, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+}
+
+// Behind a proxy nobody listed in auth.trusted_proxies, one client's flood of
+// starts uses up its own limit and not its neighbours'.
+func TestOIDCLogin_AFloodThroughAnUnlistedProxyLeavesOthersSigningIn(t *testing.T) {
+	f := newOIDCFixture(t, config.AuthIdentityMap{Tenant: "acme"}, nil)
+	const proxy = "10.0.0.2:1000"
+	refused := 0
+	// The flooder writes hops of their own; the proxy appends the real one.
+	for i := range loginStartProxyLimit + loginStartLimit {
+		if cookieNamed(f.startVia(proxy, fmt.Sprintf("192.0.2.%d, 198.51.100.7", i%250)), loginCookiePlain) == nil {
+			refused++
+		}
+	}
+	if refused != loginStartProxyLimit {
+		t.Fatalf("%d of the flood's starts refused, want all but its %d", refused, loginStartLimit)
+	}
+	if rec := f.startVia(proxy, "203.0.113.9"); cookieNamed(rec, loginCookiePlain) == nil {
+		t.Fatalf("another client of the proxy was refused: %q", rec.Header().Get("Location"))
+	}
+}
+
+// Anyone can write the header, so a peer that names a new client each time is
+// still bounded, and past its bound costs no throttle row either.
+func TestOIDCLogin_MadeUpClientsAreBoundedByTheirPeer(t *testing.T) {
+	f := newOIDCFixture(t, config.AuthIdentityMap{Tenant: "acme"}, nil)
+	const peer = "198.51.100.7:1000"
+	name := func(i int) string { return fmt.Sprintf("10.1.%d.%d", i/250, i%250) }
+	for i := range loginStartProxyLimit {
+		if cookieNamed(f.startVia(peer, name(i)), loginCookiePlain) == nil {
+			t.Fatalf("start %d refused", i+1)
+		}
+	}
+	counted := &countingThrottle{Store: f.st}
+	f.s.store = counted
+	if code := loginErrorCode(t, f.startVia(peer, name(loginStartProxyLimit))); code != "too_many_attempts" {
+		t.Fatalf("over the peer's limit = %q", code)
+	}
+	if counted.n != 0 {
+		t.Errorf("a refused made-up client wrote %d throttle rows", counted.n)
+	}
+	if cookieNamed(f.startVia("203.0.113.9:1000", ""), loginCookiePlain) == nil {
+		t.Fatal("another peer was held back")
+	}
+}
+
+// countingThrottle counts the writes to the throttle table.
+type countingThrottle struct {
+	store.Store
+	n int
+}
+
+func (c *countingThrottle) AuthThrottleRecordFailure(ctx context.Context, key string, now time.Time, window time.Duration, blockFor func(int) time.Duration) (int, time.Time, error) {
+	c.n++
+	return c.Store.AuthThrottleRecordFailure(ctx, key, now, window, blockFor)
+}
+
+// The state row keeps return_to, so an anonymous caller may not choose its
+// size.
+func TestOIDCLogin_AnOversizedReturnToIsRefused(t *testing.T) {
+	f := newOIDCFixture(t, config.AuthIdentityMap{Tenant: "acme"}, nil)
+	at := "/ui/?q=" + strings.Repeat("a", loginReturnToMax-len("/ui/?q="))
+	if rec := f.start(t, "?return_to="+url.QueryEscape(at), ""); cookieNamed(rec, loginCookiePlain) == nil {
+		t.Fatalf("a return_to at the bound was refused: %q", rec.Header().Get("Location"))
+	}
+	if code := loginErrorCode(t, f.start(t, "?return_to="+url.QueryEscape(at+"a"), "")); code != "return_to_refused" {
+		t.Fatalf("over the bound = %q", code)
 	}
 }
 

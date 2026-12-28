@@ -487,6 +487,8 @@ export const agents: Translations<typeof en> = {
   "agents.schedule.retired": "архивировано",
   "agents.schedule.template": "шаблон yaml — создайте его форк, чтобы запустить",
   "agents.schedule.error": "Ошибка: {error}",
+  "agents.schedule.redacted":
+    "Это расписание принадлежит кому-то другому. Вы видите, что оно есть, но не его содержимое; прочитать его может владелец или оператор.",
   "agents.schedule.ownerRetired":
     "Срабатывает от имени {subject}; токен, которым его создали, архивирован. Архивируйте расписание, чтобы остановить его, или создайте его заново под другой учетной записью.",
   "agents.schedule.section.schedule": "расписание",

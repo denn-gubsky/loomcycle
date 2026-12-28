@@ -126,6 +126,7 @@ func endedMidTurnEvent(ctx context.Context) providers.Event {
 // tool_result events — under a ctx a shutdown interrupts (RFC ES F1), so the
 // run parks at its next boundary.
 func dispatchInterruptible(ctx context.Context, opts *RunOptions, pending []providers.ToolUse, parallelism int, hookIdent hooks.Identity, emit func(providers.Event)) []providers.ContentBlock {
+	ctx = tools.WithPersonWait(ctx, opts.personWait(ctx, pending))
 	ctx, stopInterrupt := interruptibleTools(ctx, opts.PauseGate)
 	blocks := executePendingTools(ctx, opts.Dispatcher, pending, parallelism, opts.Hooks, hookIdent, visionGateFor(opts), emit)
 	stopInterrupt()

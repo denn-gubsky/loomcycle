@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/providers/codeslots"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -53,6 +54,7 @@ func TestServer_ARecoveredGoroutinePanicIsCountedOnMetrics(t *testing.T) {
 	// panic (a repeated run, -count=2, starts above zero).
 	want := safego.Panics()["test.metrics_goroutine"] + 1
 	safego.Run(context.Background(), "test.metrics_goroutine", func() { panic("boom") })
+	srv.SetCodeSlots(codeslots.New())
 
 	rec := httptest.NewRecorder()
 	srv.handleMetricsProm(rec, httptest.NewRequest("GET", "/metrics", nil))

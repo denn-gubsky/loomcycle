@@ -100,7 +100,7 @@ func TestRuntimeChannel_RefusesHooksThatCannotRun(t *testing.T) {
 func TestRuntimeChannel_EachTenantsHooksDecideItsOwnMessages(t *testing.T) {
 	srv, st := channelHooksFixture(t)
 	disp := hooks.NewDispatcher(nil, nil)
-	disp.SetCodeRunner(codehook.New(nil))
+	disp.SetCodeRunner(codehook.New(nil, nil))
 	srv.hookDispatcher = disp
 	putHookDef(t, st, "acme", "screen", codeDef(`function hook(ev){ return {updated_body: {by: "acme"}}; }`))
 	putHookDef(t, st, "globex", "screen", codeDef(`function hook(ev){ return {decision: "drop", reason: "globex says no"}; }`))

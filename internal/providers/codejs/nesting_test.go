@@ -63,18 +63,25 @@ var deepBodies = map[string]struct{ src, want string }{
 	"regexp after newline": {"var x\n/\"/.y+(" + nested("(a=", ")=>1", 40) + ")", "parameter defaults"},
 	"open class":           {"x = /[/*\n(" + nested("(a=", ")=>1", 40) + ")", "parameter defaults"},
 	"no-break space":       {"x={}\u00a0/(" + nested("(a=", ")=>1", 40) + ")/1", "parameter defaults"},
-	"after regexp":         {`x = /["'` + "`" + `/]/g;` + strings.Repeat("[", 79_000), "levels deep"},
+	// goja takes U+0085 for a space, and an escape for a part of a name.
+	"next line":        {"x=\u0085/\"/.y+(" + nested("(a=", ")=>1", 60) + ")//\"", "parameter defaults"},
+	"escaped name":     {`x=\u{61}do/(` + nested("(a=", ")=>1", 60) + ")/g", "parameter defaults"},
+	"escaped keyword":  {`x=\u{69}f/(` + nested("(a=", ")=>1", 60) + ")/g", "parameter defaults"},
+	"private yields":   {"class A{#x;*g(){" + strings.Repeat("yield#x in ", 40) + "a}}", "yield"},
+	"separated number": {`x=1\u{61}/"/.y+(` + nested("(a=", ")=>1", 60) + `)//"`, "not allowed here"},
+	"after regexp":     {`x = /["'` + "`" + `/]/g;` + strings.Repeat("[", 79_000), "levels deep"},
 }
 
 func TestCompileBody_RefusesDeepNesting(t *testing.T) {
 	if name := os.Getenv(crashCaseEnv); name != "" {
+		hangGuard()
 		if _, err := Validate(deepBodies[name].src); err == nil {
 			t.Fatal("accepted")
 		}
 		return
 	}
-	// These two end the process on code without the check.
-	for _, name := range []string{"brackets", "parens"} {
+	// Without the check two of these end the process, and the others never end.
+	for _, name := range []string{"brackets", "parens", "next line", "escaped name"} {
 		if out, err := runCrashCase(t, name); err != nil {
 			t.Fatalf("%s: validating the body ended the process: %v\n%s", name, err, out)
 		}
@@ -129,7 +136,9 @@ func TestCompileBody_AcceptsHonestCode(t *testing.T) {
 	for i := range 2000 {
 		fmt.Fprintf(&cases, "case C%d:\n", i)
 		fmt.Fprintf(&asi, "var f%d = a => b => a + b\nlabel%d: for (;;) { break label%d }\n", i, i, i)
-		fmt.Fprintf(&elseIf, "if (x === %d) { y = %d } else ", i, i)
+		if i < 1900 {
+			fmt.Fprintf(&elseIf, "if (x === %d) { y = %d } else ", i, i)
+		}
 		fmt.Fprintf(&table, "[%d, [1, {a: 1}]],\n", i)
 	}
 	for name, src := range map[string]string{
@@ -139,8 +148,12 @@ func TestCompileBody_AcceptsHonestCode(t *testing.T) {
 		"no semicolons":     asi.String(),
 		"else if chain":     elseIf.String() + "{ y = 0 }",
 		"data table":        "var t = [" + table.String() + "]",
-		"concatenation":     `"a"` + strings.Repeat(` + "a"`, 20_000),
-		"ternary chain":     strings.Repeat("x ? 1 : ", 2000) + "0",
+		"concatenation":     `"a"` + strings.Repeat(` + "a"`, 1900),
+		"ternary chain":     strings.Repeat("x ? 1 : ", 1900) + "0",
+		"names":             "var été = 1, \\u0061b = été, 变量 = {\\u{69}f: 1}; class A { #x = 1; has(o) { return #x in o } }",
+		"numbers":           "x = [0, .5, 1., 1.5e+3, 0x1F, 0b1, 0o7, 1_000, 10n, 017, 1..toString(), 1.5.toFixed(1), 0.1.a]",
+		"counted repeats":   strings.Repeat("x = /^(?:[a-z0-9-]{1,63}\\.){1,8}[a-z]{2,63}$/i.test(s);\n", 30),
+		"long texts":        "x = [/^.{1,5000}$/, /^[\\s\\S]{0,100000}$/, /[\\u4e00-\\u9fff\\u0400-\\u04ff]{1,1000}/i]",
 		"unbalanced text":   strings.Repeat(`x = "((([[["; x = '{{{'; /* ((( */ // [[[`+"\n", 1000),
 		"unbalanced regexp": strings.Repeat(`x = s.replace(/[(\[{"'/]/g, "").split(/\(/); if (x) /[(]"/.test(s);`+"\n", 1000),
 		"divisions":         strings.Repeat("x = (a) / b / c[0] / 2; x /= 2; x = a++ / 2;\n", 1000),
@@ -253,6 +266,7 @@ func TestCheckNesting_SeesWhatGojaParses(t *testing.T) {
 	tokens := []string{"/", "/", "/", `"`, "'", "`", `/"/`, `/'/g`, "/`/", "/[/]/", "/[(]/", "/[", `/\//`, "/=", "//", "/*", "*/", "\n", "\n", " ", "\u00a0", "\u2028",
 		"x", "y", "1", ".5", "1.", "=", "+", "++", "--", "!", "?", ":", "=>", ",", ";", ".", "?.", "...", "`${", "(", ")", "[", "]", "{", "}",
 		"function(){}", "function f(){}", "class{}", "class A{}", "class A extends ", "{}", "x={}", "()=>{}", "if(x)", "while(x)", "for(x of ", "else ", "do ", "do x\nwhile(y)",
+		"\u0085", "\ufeff", "\u3000", "/*\u2028*/", "/*\n*/", `\u{61}`, `\u0061`, `\u{69}f`, `\u006ff`, "\u00e9", "a\u200c", `\u{61`, `\u00`, "#x", "#x in ", "yield#x in ", "\u2022", "@", "0x1f", "1_0n", "1e", "08", "1.a",
 		"yield ", "await ", "of", "return ", "typeof ", "var x", "let ", "async ", "static ", "get ", "break", "case 1:", "switch(x){", "x:", "x.if", "function*g(){", "async function h(){"}
 	limit := nested("(a=", ")=>1", maxRereads+1)
 	const mark = "(m=>1)"
@@ -355,7 +369,8 @@ func TestMaxOpeners_KeepsGojaWithinItsStack(t *testing.T) {
 	}
 	if name := os.Getenv(crashCaseEnv); name != "" {
 		if prog, err := parseOrPanic(sources[name]); err == nil {
-			stopFolding(prog)
+			// A refusal leaves a part of the constants; the depth is the same.
+			_ = prepare(prog)
 			_, _ = goja.CompileAST(prog, false)
 		}
 		return
@@ -365,6 +380,13 @@ func TestMaxOpeners_KeepsGojaWithinItsStack(t *testing.T) {
 			t.Errorf("%s: the process died: %v\n%s", name, err, out)
 		}
 	}
+}
+
+// hangGuard ends a child process that would never end by itself. It is no
+// timing check, so LOOMCYCLE_TEST_SKIP_TIMING does not turn it off: the cases
+// under it take milliseconds or years.
+func hangGuard() {
+	time.AfterFunc(20*time.Second, func() { panic("still compiling after 20 s") })
 }
 
 // goja's compiler works out constant expressions itself, with no limit: a short
@@ -387,7 +409,7 @@ func TestCompileBody_WorksOutNoConstantExpression(t *testing.T) {
 	}
 	if name := os.Getenv(crashCaseEnv); name != "" {
 		debug.SetMemoryLimit(1 << 30)
-		time.AfterFunc(20*time.Second, func() { panic("still compiling after 20 s") })
+		hangGuard()
 		if _, err := CompileBody("index.js", bodies[name]); err != nil {
 			t.Error(err)
 		}
@@ -409,7 +431,13 @@ func TestCompileBody_WorksOutNoConstantExpression(t *testing.T) {
 func TestCompileBody_ConstantExpressionsKeepTheirValue(t *testing.T) {
 	src := `"use strict"; [1 + 2 * 3 - -4, "a" + 1 + null, !0, !"", typeof 1, typeof null, void 0, ~5, +"7", -2 ** 0 || 8,
 		1 ?? 2, null ?? 2, 0 || "x", 1 && "y", 2n ** 10n, 1 << 4, -8 >>> 28, 1 < 2, "a" in {a: 1}, delete 1, (1, 2), 5 % 3, 1 === 1.0,
-		(function () { return this === undefined })()].map(String).join()`
+		(function () { return this === undefined })(),
+		// Computed keys, whose constants give a function its name and "__proto__" its meaning.
+		Object.keys({["__proto__" + ""]: null}), Object.getPrototypeOf({["__proto__" + ""]: null}) === Object.prototype,
+		new (class { ["a" + "b"] = function () {} })().ab.name, new (class { ["a" + 1] = () => 1 })().a1.name,
+		(class { static ["a" + "b"] = function () {} }).ab.name, (class { static [-1] = () => 1 })[-1].name,
+		({["a" + "b"]: () => 1}).ab.name, ({["a" + "b"]() {}}).ab.name, (class { static ["a" + "b"]() {} }).ab.name,
+		Object.getOwnPropertyDescriptor({get ["a" + "b"]() { return 1 }}, "ab").get.name].map(String).join()`
 	src = strings.Replace(src, "-2 ** 0", "(-2) ** 0", 1)
 	folded, err := goja.New().RunString(src)
 	if err != nil {
@@ -425,6 +453,49 @@ func TestCompileBody_ConstantExpressionsKeepTheirValue(t *testing.T) {
 	}
 	if got.String() != folded.String() {
 		t.Errorf("got  %s\nwant %s", got, folded)
+	}
+}
+
+// The compiler's time grows with the square of a chain's length, so the length
+// is bounded. Every shape here took it 0.5 s to 6 s at a quarter of the size a
+// body may have.
+func TestCompileBody_BoundsChains(t *testing.T) {
+	shapes := map[string]struct {
+		first, link string
+		nodes       int // that a link takes in the AST
+	}{
+		"addition":        {"a", "+a", 1},
+		"concatenation":   {`"a"`, `+"a"`, 1},
+		"logical":         {"a", "&&a", 1},
+		"nullish":         {"a", "??a", 1},
+		"optional member": {"a", "?.a", 2},
+		"optional call":   {"a", "?.()", 2},
+	}
+	for name, sh := range shapes {
+		if _, err := CompileBody("index.js", sh.first+strings.Repeat(sh.link, 2*maxLinks)); err == nil || !strings.Contains(err.Error(), "chain") {
+			t.Errorf("%s: err = %v, want the chain refused", name, err)
+		}
+		// The most work the limit allows: chains of the full length, up to the
+		// size of a body. It takes up to 1.5 s, and ten times that with -race.
+		one := sh.first + strings.Repeat(sh.link, maxLinks/sh.nodes-10) + ";"
+		src := strings.Repeat(one, MaxSource/len(one))
+		start := time.Now()
+		if _, err := CompileBody("index.js", src); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		d := time.Since(start)
+		t.Logf("%s: %d bytes in %s", name, len(src), d)
+		if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && d > time.Minute {
+			t.Errorf("%s: compiling took %s", name, d)
+		}
+	}
+	for name, src := range map[string]string{
+		"unary": strings.Repeat("- ", 2*maxLinks) + "a",
+		"void":  strings.Repeat("void ", 2*maxLinks) + "a",
+	} {
+		if _, err := CompileBody("index.js", src); err == nil || !strings.Contains(err.Error(), "chain") {
+			t.Errorf("%s: err = %v, want the chain refused", name, err)
+		}
 	}
 }
 

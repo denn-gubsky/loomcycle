@@ -186,7 +186,7 @@ var (
 	// LockKeyExpiredTokenSweeper gates the hourly delete of token rows whose
 	// fixed lifetime ran out long enough ago.
 	LockKeyExpiredTokenSweeper int64
-	// LockKeyUISessionSweeper gates the hourly delete of Web UI session rows
+	// LockKeyUISessionSweeper gates the regular delete of Web UI session rows
 	// that are revoked or expired (RFC FA §5).
 	LockKeyUISessionSweeper int64
 	// LockKeyAuthGateSweeper gates the hourly delete of the password gate's

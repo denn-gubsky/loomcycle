@@ -334,7 +334,12 @@ type parkedRun struct {
 
 func startParkedRun(t *testing.T, mutate func(*RunOptions)) *parkedRun {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	return startParkedRunCtx(t, context.Background(), mutate)
+}
+
+func startParkedRunCtx(t *testing.T, ctx context.Context, mutate func(*RunOptions)) *parkedRun {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
 	r := &parkedRun{q: make(chan steer.Message, 8), prov: &steerProvider{}, parked: make(chan struct{}, 8), done: make(chan struct{}), cancel: cancel}
 	opts := RunOptions{
 		Provider: r.prov, Model: "x",

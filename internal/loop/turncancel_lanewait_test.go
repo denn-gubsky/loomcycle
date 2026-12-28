@@ -191,9 +191,9 @@ func TestRun_TurnCancelWhileItsCallWaitsTakesTheRunSlotBackBeforeItComputes(t *t
 	if lent[0] {
 		t.Fatal("the continued turn computed with the run's global slot still lent")
 	}
-	if st := sem.Stats(); st.Active != 1 {
-		t.Errorf("runtime active = %d, want the run's one", st.Active)
-	}
+	// Parked again, it lent the slot it computed under, and nothing else is
+	// counted for it.
+	waitSlotStats(t, sem, 0, 0, 1)
 
 	cancel()
 	select {

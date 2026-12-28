@@ -92,7 +92,8 @@ const scheduleDefDescription = `Author, fork, retire, and inspect schedule defin
 	`enabled: true. A key counts as a non-blank user_credentials value, or a user_credentials_from_env variable ` +
 	`that is on LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST and set (the scheduler skips any other). Either keeps the fire ` +
 	`count already spent. While keys are missing, the create/fork result lists them in ` +
-	`disabled_until_credentials_supplied, and unusable_credentials says why a key you named did not count.`
+	`disabled_until_credentials_supplied, and unusable_credentials says why a key you named did not count. ` +
+	triggerDefReadDescription
 
 const scheduleDefInputSchema = `{
   "type": "object",
@@ -323,7 +324,8 @@ func (s *ScheduleDef) execCreate(ctx context.Context, policy tools.ScheduleDefPo
 		// the state row is missing.
 		_ = s.Store.ScheduleRunStateSeed(ctx, created.DefID, computeInitialNextRunAt(def, time.Now()))
 	}
-	resp := scheduleRowResponse(created, promote)
+	resp, _ := s.rowResponse(s.reader(ctx), created)
+	resp["promoted"] = promote
 	resupply.annotate(resp)
 	return okJSON(resp)
 }
@@ -476,7 +478,12 @@ func (s *ScheduleDef) execFork(ctx context.Context, policy tools.ScheduleDefPoli
 		}
 	}
 
-	def, err := s.buildDefinition(in.Name, string(parent.Definition), in.Overlay)
+	reader := s.reader(ctx)
+	parentBody, dropped, err := reader.inheritedBody(scheduleTriggerRow(parent))
+	if err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	def, err := s.buildDefinition(in.Name, string(parentBody), in.Overlay)
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
@@ -512,11 +519,12 @@ func (s *ScheduleDef) execFork(ctx context.Context, policy tools.ScheduleDefPoli
 	// A parent restored without its literal credentials carries a marker;
 	// this fork clears it only by re-supplying every stripped key, and
 	// inherits the parent's fire count either way.
+	parentMarked := def.CaptureDisabled != nil
+	def.markDropped(dropped)
 	resupply, err := resolveCaptureDisabled(&def, in.Overlay, scheduleEnvGate(s.Cfg))
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	parentMarked := resupply.Marked
 	fireCount := 0
 	if parentMarked {
 		if fireCount, err = s.parentFireCount(ctx, parentDefID); err != nil {
@@ -583,7 +591,8 @@ func (s *ScheduleDef) execFork(ctx context.Context, policy tools.ScheduleDefPoli
 		// Seed schedule_run_state — see commentary in execCreate.
 		_ = s.Store.ScheduleRunStateSeed(ctx, created.DefID, computeInitialNextRunAt(def, time.Now()))
 	}
-	resp := scheduleRowResponse(created, promote)
+	resp, _ := s.rowResponse(reader, created)
+	resp["promoted"] = promote
 	resupply.annotate(resp)
 	return okJSON(resp)
 }
@@ -610,11 +619,16 @@ func (s *ScheduleDef) execGet(ctx context.Context, policy tools.ScheduleDefPolic
 	if err := s.checkScopeForName(policy, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
-	out := scheduleRowResponse(row, false)
-	if rs := s.runStateResponse(ctx, row.DefID); rs != nil {
-		out["run_state"] = rs
+	out, whole := s.rowResponse(s.reader(ctx), row)
+	out["promoted"] = false
+	if whole {
+		// The run state names runs and quotes their errors, and the owner is
+		// a person: both go with the body.
+		if rs := s.runStateResponse(ctx, row.DefID); rs != nil {
+			out["run_state"] = rs
+		}
+		s.addOwners(ctx, []store.ScheduleDefRow{row}, []map[string]any{out})
 	}
-	s.addOwners(ctx, []store.ScheduleDefRow{row}, []map[string]any{out})
 	return okJSON(out)
 }
 
@@ -675,15 +689,20 @@ func (s *ScheduleDef) execList(ctx context.Context, policy tools.ScheduleDefPoli
 	// a substrate:admin sees all.
 	tenantID := tools.RunIdentity(ctx).TenantID
 	out := make([]map[string]any, 0, len(rows))
-	kept := make([]store.ScheduleDefRow, 0, len(rows))
+	// The rows answered whole, and their answers: what addOwners works on.
+	whole, wholeOut := make([]store.ScheduleDefRow, 0, len(rows)), make([]map[string]any, 0, len(rows))
+	reader := s.reader(ctx)
 	for _, r := range rows {
 		if !defCallerIsAdmin(ctx) && r.TenantID != tenantID {
 			continue
 		}
-		out = append(out, scheduleRowResponseMap(r))
-		kept = append(kept, r)
+		m, ok := s.rowResponse(reader, r)
+		out = append(out, m)
+		if ok {
+			whole, wholeOut = append(whole, r), append(wholeOut, m)
+		}
 	}
-	s.addOwners(ctx, kept, out)
+	s.addOwners(ctx, whole, wholeOut)
 	return okJSONCount(map[string]any{"name": in.Name, "versions": out}, len(out))
 }
 
@@ -863,16 +882,32 @@ func (s *ScheduleDef) persistForkFromHookEdit(ctx context.Context, parent store.
 	if r := triggerSyncWriteRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync, def.UserID); r != nil {
 		return *r, nil
 	}
-	if err := assertRequiredCredentials(def); err != nil {
-		return errResult(fmt.Sprintf("%s: %s", opLabel, err)), nil
-	}
 	// A hook edit supplies no credentials, so a marker on the parent carries
 	// over unchanged (it is in the decoded body) — and so must the parent's
 	// fire count, or a hook edit would be a way to reset a max_fires budget.
 	parentMarked := def.CaptureDisabled != nil
+	// Nor may the editor carry over a literal another member wrote, on the
+	// rule a fork follows.
+	reader := s.reader(ctx)
+	_, dropped, err := reader.inheritedBody(scheduleTriggerRow(parent))
+	if err != nil {
+		return errResult(fmt.Sprintf("%s: %s", opLabel, err)), nil
+	}
+	var resupply credentialResupply
+	if len(dropped) > 0 {
+		for _, k := range dropped {
+			delete(def.UserCredentials, k)
+		}
+		def.markDropped(dropped)
+		if resupply, err = resolveCaptureDisabled(&def, nil, scheduleEnvGate(s.Cfg)); err != nil {
+			return errResult(fmt.Sprintf("%s: %s", opLabel, err)), nil
+		}
+	}
+	if err := assertRequiredCredentials(def); err != nil {
+		return errResult(fmt.Sprintf("%s: %s", opLabel, err)), nil
+	}
 	fireCount := 0
 	if parentMarked {
-		var err error
 		if fireCount, err = s.parentFireCount(ctx, parent.DefID); err != nil {
 			return errResult(fmt.Sprintf("%s: read the parent's fire count: %s", opLabel, err)), nil
 		}
@@ -914,7 +949,10 @@ func (s *ScheduleDef) persistForkFromHookEdit(ctx context.Context, parent store.
 	} else {
 		_ = s.Store.ScheduleRunStateSeed(ctx, created.DefID, computeInitialNextRunAt(def, time.Now()))
 	}
-	return okJSON(scheduleRowResponse(created, true))
+	resp, _ := s.rowResponse(reader, created)
+	resp["promoted"] = true
+	resupply.annotate(resp)
+	return okJSON(resp)
 }
 
 // ---- helpers ----
@@ -1023,6 +1061,9 @@ func (s *ScheduleDef) buildDefinition(name, parentJSON string, overlay json.RawM
 		var ov mergedScheduleDef
 		if err := json.Unmarshal(overlay, &ov); err != nil {
 			return mergedScheduleDef{}, fmt.Errorf("parse overlay: %w", err)
+		}
+		if err := settleMaskedCredentials(base.UserCredentials, ov.UserCredentials); err != nil {
+			return mergedScheduleDef{}, err
 		}
 		base.applyOverlay(ov)
 		if overlayClearsUserBearer(overlay, ov.UserBearer) {
@@ -1518,7 +1559,7 @@ func credentialsStillMissing(stripped []string, overlay json.RawMessage, gate cr
 	for _, k := range stripped {
 		literal, hasLiteral := ov.UserCredentials[k]
 		envName := ov.UserCredentialsFromEnv[k]
-		if strings.TrimSpace(literal) != "" || (envName != "" && gate.resolves(envName)) {
+		if (strings.TrimSpace(literal) != "" && literal != literalCredentialMask) || (envName != "" && gate.resolves(envName)) {
 			continue
 		}
 		r.Missing = append(r.Missing, k)
@@ -1548,14 +1589,22 @@ func (s *ScheduleDef) parentFireCount(ctx context.Context, parentDefID string) (
 
 // ---- response shape ----
 
-func scheduleRowResponse(row store.ScheduleDefRow, promoted bool) map[string]any {
-	m := scheduleRowResponseMap(row)
-	m["promoted"] = promoted
-	return m
+func (s *ScheduleDef) reader(ctx context.Context) *triggerDefReader {
+	return newTriggerDefReader(ctx, s.Store, defFamilySchedule, s.staticSchedule, func(id string) (triggerDefRow, error) {
+		row, err := s.Store.ScheduleDefGet(ctx, id)
+		return scheduleTriggerRow(row), err
+	})
 }
 
-func scheduleRowResponseMap(row store.ScheduleDefRow) map[string]any {
-	return map[string]any{
+func scheduleTriggerRow(row store.ScheduleDefRow) triggerDefRow {
+	return triggerDefRow{DefID: row.DefID, Name: row.Name, TenantID: row.TenantID, ParentDefID: row.ParentDefID,
+		Definition: row.Definition, BootstrappedFromStatic: row.BootstrappedFromStatic}
+}
+
+// rowResponse is a row as v's caller may read it, and whether the body is in
+// it. Every answer that carries a row goes through it.
+func (s *ScheduleDef) rowResponse(v *triggerDefReader, row store.ScheduleDefRow) (map[string]any, bool) {
+	m := map[string]any{
 		"def_id":                   row.DefID,
 		"name":                     row.Name,
 		"version":                  row.Version,
@@ -1565,8 +1614,9 @@ func scheduleRowResponseMap(row store.ScheduleDefRow) map[string]any {
 		"created_by_agent_id":      row.CreatedByAgentID,
 		"retired":                  row.Retired,
 		"bootstrapped_from_static": row.BootstrappedFromStatic,
-		"definition":               row.Definition,
 	}
+	whole := v.shape(m, scheduleTriggerRow(row))
+	return m, whole
 }
 
 // ---- mergedScheduleDef: the JSON-tagged persistence shape ----
@@ -1701,8 +1751,22 @@ func (d mergedScheduleDef) hasTeamFields() bool {
 	return d.Team != "" || len(d.Vars) > 0 || d.Input != ""
 }
 
-// mergedScheduleCaptureDisabled lists the credential keys a snapshot stripped
-// and a fork has not yet re-supplied.
+// markDropped lists credential keys this version did not take over from its
+// parent on the capture_disabled marker. Only a run takes credentials; a def
+// with another delivery lost nothing.
+func (d *mergedScheduleDef) markDropped(dropped []string) {
+	if len(dropped) == 0 || (d.Delivery != "" && d.Delivery != "run") {
+		return
+	}
+	var listed []string
+	if d.CaptureDisabled != nil {
+		listed = d.CaptureDisabled.StrippedCredentials
+	}
+	d.CaptureDisabled = &mergedScheduleCaptureDisabled{StrippedCredentials: withDropped(listed, dropped)}
+}
+
+// mergedScheduleCaptureDisabled lists the credential keys a snapshot stripped,
+// or a fork may not carry over, and no version has supplied since.
 type mergedScheduleCaptureDisabled struct {
 	StrippedCredentials []string `json:"stripped_credentials,omitempty"`
 }

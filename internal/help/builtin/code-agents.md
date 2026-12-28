@@ -280,9 +280,13 @@ goja's capability surface IS the boundary. There is **no** ambient `fetch`
 / XHR, no direct filesystem, no `require`, no `setTimeout` / `setInterval`.
 `eval` and the `Function` constructor are deleted from the runtime before
 your code runs, and the constructor every function inherits throws an
-`EvalError`: a body cannot build code from a string. Code of more than
-256 KiB, or that nests more than 500 levels deep, is refused when the agent is
-created, and functions that call each other more than 2,000 deep fail the run.
+`EvalError`: a body cannot build code from a string. When the agent is
+created, code is refused that is over 256 KiB, nests more than 500 levels deep,
+chains more than 2,000 operators, calls or members (`a + b + c`), or has
+regular expressions that would take more than about 64 MB to compile, all of
+them together: counted repeats are written out, so `(?:...){1000}` takes a
+thousand times what is in it. Functions that call each other more than 2,000
+deep fail the run.
 Capabilities reach the JS **only** as `tools`
 bindings dispatched by the loop: outbound HTTP via the `WebFetch` / `HTTP`
 built-ins (or an MCP server) under the agent's `allowed_hosts`; filesystem
@@ -292,6 +296,11 @@ via ScheduleDef. A capability not in `tools` is simply absent.
 > The sandbox protects loomcycle from the *runtime* handing the JS more
 > capability than `tools` granted. It does **not** protect you
 > from your own code's logic — that is the operator's trust posture.
+>
+> Nor does it protect the server from a body that means harm: a body runs
+> inside the loomcycle process and can end it, for every tenant. Who may write
+> one, and what limits that, is in
+> [`docs/security/posture.md`](https://github.com/denn-gubsky/loomcycle/blob/main/docs/security/posture.md).
 
 ## Determinism
 

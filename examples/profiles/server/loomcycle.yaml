@@ -73,9 +73,11 @@ auth:
     #   issued_token: { ttl: 12h, agents: [chat/medium], rate: { per_minute: 6, burst: 10 } }
     #   identity_map: { tenant: example, provision: auto, new_user: { status: pending } }
 
-  # Behind a reverse proxy: which peers may say who the client is. Sign-in
-  # throttling counts per client address, so without this every person shares
-  # the proxy's.
+  # SET THIS BEHIND A REVERSE PROXY: the proxy's own address, as loomcycle sees
+  # it. The limits on sign-in count per client address, so without this every
+  # person shares the proxy's, and one person's wrong passwords or tokens block
+  # the others. The server logs a warning that names the peer when it sees a
+  # proxy that is not listed. The address below is an example.
   # trusted_proxies: ["10.0.0.2/32"]
 
 # ─── Tenants ───────────────────────────────────────────────────────────
