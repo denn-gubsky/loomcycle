@@ -241,3 +241,46 @@ func TestRunInterruption_AQuestionLendsTheRunSlot(t *testing.T) {
 	}
 	waitSlots(t, srv.sem, 0, 0, 0)
 }
+
+// A chat's slot is the run's, not its client's: with the client gone it is
+// still lent while the chat waits and taken back for each turn, so the turn
+// counts as the work it is, and its readers are not told it queued when a slot
+// was free. For a fresh chat and for a continuation.
+func TestInteractiveRun_KeepsItsRunSlotAfterItsClientLeaves(t *testing.T) {
+	for name, start := range map[string]func(*goldenServer) *goldenResp{
+		"fresh": func(g *goldenServer) *goldenResp {
+			return g.post("/v1/runs", goldenRunBody("term", "hi", `"interactive":true`))
+		},
+		"continuation": func(g *goldenServer) *goldenResp {
+			sid := g.completedSession("term")
+			return g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("hi again", `"interactive":true`))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGoldenServer(t, goldenOpts{maxRuns: 2})
+			r := start(g)
+			agentID, runID, sid := r.ids(t)
+			g.parkedThenClientGone(t, r)
+			waitSlots(t, g.srv.sem, 0, 0, 1)
+
+			g.post("/v1/runs/"+runID+"/input", `{"text":"HOLD this turn"}`).drain(t)
+			waitFor(t, "the turn to reach its model", func() bool { _, ok := g.prov.sawCall("HOLD this turn"); return ok })
+			waitSlots(t, g.srv.sem, 1, 0, 0)
+			g.gate <- struct{}{}
+			waitSlots(t, g.srv.sem, 0, 0, 1)
+
+			evs, err := g.st.GetTranscript(context.Background(), sid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, ev := range evs {
+				if ev.Type == string(providers.EventQueued) || ev.Type == string(providers.EventAdmitted) {
+					t.Errorf("the transcript has a %s event: a slot was free", ev.Type)
+				}
+			}
+			g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
+			waitRunStatus(t, g.st, runID, store.RunCancelled)
+			waitSlots(t, g.srv.sem, 0, 0, 0)
+		})
+	}
+}
