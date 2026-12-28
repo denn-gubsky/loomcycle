@@ -49,9 +49,7 @@ const (
 	loginStartWindow = 10 * time.Minute
 	loginStartLimit  = 300
 	// loginStartProxyLimit bounds a peer that names its clients but is not in
-	// auth.trusted_proxies: loginStartLimit then holds each client it names, so
-	// one of them cannot use up the starts of all, and this holds a caller who
-	// makes the names up.
+	// auth.trusted_proxies (startLimit.perPeer).
 	loginStartProxyLimit = 10 * loginStartLimit
 	// loginReturnToMax bounds the return_to a state row keeps. The longest
 	// honest one carries an app's whole authorize request.
@@ -157,29 +155,10 @@ func loginRedirect(w http.ResponseWriter, r *http.Request, gate, code string) {
 }
 
 // loginStartAllowed counts one login start for the client source and
-// reports whether it may go ahead. A throttle read failure refuses.
+// reports whether it may go ahead.
 func (s *Server) loginStartAllowed(ctx context.Context, r *http.Request) bool {
-	h, err := s.hasher()
-	if err != nil {
-		return false
-	}
-	source := throttleSourceKey(s.clientSource(r))
-	spend := func(name string, limit int) bool {
-		return s.AuthGuard().Spend(ctx, "loginstart:"+h.Hash(name), loginStartWindow, limit)
-	}
-	claimed := s.claimedClient(r)
-	if claimed == "" {
-		return spend("login-start-source\x00"+source, loginStartLimit)
-	}
-	// The peer's hold is read first: past it, a made-up client must not cost a
-	// row of the throttle table either. The peer is counted last, so a client
-	// over its own limit does not use up the peer's.
-	proxy := "login-start-proxy\x00" + source
-	if s.AuthGuard().Held(ctx, "loginstart:"+h.Hash(proxy)) {
-		return false
-	}
-	return spend("login-start-claimed\x00"+source+"\x00"+throttleSourceKey(claimed), loginStartLimit) &&
-		spend(proxy, loginStartProxyLimit)
+	return s.startAllowed(ctx, r, startLimit{name: "login", window: loginStartWindow,
+		perClient: loginStartLimit, perPeer: loginStartProxyLimit})
 }
 
 // loginStart is what a started login is for.

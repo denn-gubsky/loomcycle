@@ -137,21 +137,3 @@ func forwardingHeader(h http.Header) string {
 	}
 	return ""
 }
-
-// claimedClient is the client an unlisted peer names in the right-most
-// X-Forwarded-For hop, the one a proxy adds itself; "" when the peer is
-// listed (sourceIP is the client then) or names none. Anyone can write the
-// header, so the only use it may have is to split a count that a count on the
-// peer itself still bounds.
-func (s *Server) claimedClient(r *http.Request) string {
-	peer, ok := authgate.PeerAddr(r)
-	if !ok || authgate.InPrefixes(peer, s.cfg().ResolvedAuth.TrustedProxies) {
-		return ""
-	}
-	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
-	a, err := netip.ParseAddr(strings.TrimSpace(hops[len(hops)-1]))
-	if err != nil {
-		return ""
-	}
-	return a.Unmap().WithZone("").String()
-}
