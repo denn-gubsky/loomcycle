@@ -3,6 +3,8 @@ package skybits
 import (
 	"strings"
 	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
 
 // probeHTML is read_document's answer for the P0 scratch document (RFC IC
@@ -161,6 +163,65 @@ func TestDocID_TakesAnIDOrADocumentURLOnly(t *testing.T) {
 	for _, bad := range []string{"", "../x", "a b", "http://skybits.ai/documents/x", "https://skybits.ai/other/x", "https://x/documents/a%2Fb"} {
 		if _, err := DocID(bad); err == nil {
 			t.Fatalf("DocID(%q) was taken", bad)
+		}
+	}
+}
+
+// An embed is text to Skybits, whatever its target holds, and text typed there
+// reads back as text: what it reads as and its canonical form are one.
+func TestCanonical_AnEmbedIsTheTextItIs(t *testing.T) {
+	for src, want := range map[string]string{
+		"see ![[/kb/my_doc]] and [[/kb/link]]": `see !\[\[/kb/my_doc\]\] and \[\[/kb/link\]\]`,
+		"![[/kb/_drafts/x_]] end":              `!\[\[/kb/\_drafts/x\_\]\] end`,
+		"![[a*b*]] **![[Q&A]]**":               `!\[\[a\*b\*\]\] **!\[\[Q&A\]\]**`,
+		"![[/kb/a]](x)":                        `!\[\[/kb/a\]\](x)`,
+		"![[a&amp;b <i>]]":                     `!\[\[a\&amp;b \<i>\]\]`,
+		"`![[/kb/a]]`":                         "`![[/kb/a]]`",
+	} {
+		if got := Canonical(src); got != want || Canonical(got) != got {
+			t.Errorf("Canonical(%q) = %q (again %q), want %q", src, got, Canonical(got), want)
+		}
+	}
+}
+
+// An embed split over nodes, and text outside a paragraph, read as text.
+func TestToMarkdown_TypedEmbedsReadAsTextInTheirCanonicalForm(t *testing.T) {
+	for in, want := range map[string]string{
+		"<p>![[/kb/a]]<u></u>(x)</p>":         `!\[\[/kb/a\]\](x)`,
+		"<p>!<span>[[/kb/a]]</span></p>":      `!\[\[/kb/a\]\]`,
+		`<p>\![[/kb/a]]</p>`:                  `\\!\[\[/kb/a\]\]`,
+		"<blockquote>![[/kb/a]]</blockquote>": `> !\[\[/kb/a\]\]`,
+	} {
+		got, err := ToMarkdown(in)
+		if err != nil || got != want || Canonical(got) != got {
+			t.Errorf("ToMarkdown(%q) = %q %v (canonical %q), want %q", in, got, err, Canonical(got), want)
+		}
+	}
+}
+
+// Restore gives back only what this side's version of the part holds: as an
+// embed, and as often. What it gives still compares as the remote's text.
+func TestRestore_GivesBackThePartsOwnEmbeds(t *testing.T) {
+	const table = "\n\n| h |\n| --- |\n| "
+	for name, c := range map[string]struct{ local, body, want string }{
+		"odd targets":       {"![[/kb/_drafts/x]] b ![[Q&A]](x)", `a !\[\[/kb/\_drafts/x\]\] b !\[\[Q&A\]\](x) c`, "a ![[/kb/_drafts/x]] b ![[Q&A]](x) c"},
+		"typed there":       {"![[/a]]", `!\[\[/a\]\] !\[\[/b\]\]`, `![[/a]] !\[\[/b\]\]`},
+		"typed there again": {"![[/a]]", `!\[\[/a\]\] !\[\[/a\]\]`, `![[/a]] !\[\[/a\]\]`},
+		"shown as text":     {`show !\[\[/a\]\]`, `show !\[\[/a\]\] more`, `show !\[\[/a\]\] more`},
+		"held in code only": {"`![[/a]]` " + `!\[\[/a\]\]`, "`![[/a]]` " + `!\[\[/a\]\] more`, "`![[/a]]` " + `!\[\[/a\]\] more`},
+		"after a backslash": {`\![[/a]]`, `!\[\[/a\]\] more`, `!\[\[/a\]\] more`},
+		"text, then embed":  {`!\[\[/a\]\] ![[/a]]`, `!\[\[/a\]\] !\[\[/a\]\] more`, `!\[\[/a\]\] ![[/a]] more`},
+		"one of them gone":  {`!\[\[/a\]\] ![[/a]]`, `!\[\[/a\]\] more`, `!\[\[/a\]\] more`},
+		"escaped in code":   {"![[/a]]", "`!\\[\\[/a\\]\\]` " + `!\[\[/a\]\]`, "`!\\[\\[/a\\]\\]` ![[/a]]"},
+		"in a table":        {"x" + table + "![[/a]] |", "x" + table + `!\[\[/a\]\] edited |`, "x" + table + "![[/a]] edited |"},
+		"beside a table":    {"![[/a]]" + table + "c |", `!\[\[/a\]\] edited` + table + "c |", "![[/a]] edited" + table + "c |"},
+	} {
+		got := embed.Restore(c.body, c.local, Canonical)
+		if got != c.want {
+			t.Errorf("%s: Restore = %q, want %q", name, got, c.want)
+		}
+		if Canonical(got) != c.body {
+			t.Errorf("%s: the restored text compares as %q, want the remote's %q", name, Canonical(got), c.body)
 		}
 	}
 }
