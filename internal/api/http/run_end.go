@@ -65,7 +65,9 @@ func (s *Server) writeRunEnd(end runEnd) {
 		defer s.detached.Done()
 		for time.Now().Before(giveUp) {
 			time.Sleep(delay)
-			delay = min(2*delay, maxRunEndRetryDelay)
+			if delay *= 2; delay > maxRunEndRetryDelay {
+				delay = maxRunEndRetryDelay
+			}
 			if err = s.tryRunEnd(end); err == nil {
 				s.logRetriedEnd(end)
 				return
@@ -148,8 +150,8 @@ func (s *Server) stopRunEndedElsewhere(ctx context.Context, runID string) {
 		return
 	default:
 		reason = fmt.Sprintf("already recorded as %s", run.Status)
-		if run.Error != "" {
-			reason += ": " + run.Error
+		if run.ErrorMsg != "" {
+			reason += ": " + run.ErrorMsg
 		}
 	}
 	stopped := s.stopLocalWalk(runID, reason)
