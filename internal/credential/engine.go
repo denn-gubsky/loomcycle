@@ -69,6 +69,8 @@ type Engine struct {
 	// nothing. Set once at boot (SetAudit).
 	auditMu sync.Mutex
 	audit   audit.Sink
+	// holdsAgent says whether a member still holds an agent (holder.go).
+	holdsAgent HoldsAgent
 }
 
 // EngineOption configures an Engine at construction.
@@ -182,6 +184,10 @@ type Meta struct {
 	// Expired reports that ExpiresAt has passed: the credential no longer
 	// resolves, and is kept only so it can be seen and rotated.
 	Expired bool
+	// FormerHolder reports that a member wrote this agent-scope credential as
+	// the agent's holder and no longer is: it does not resolve. Set by Get and
+	// List only.
+	FormerHolder bool
 
 	// The crypto-key fields (RFC EP), read from the row without opening
 	// anything; all zero for an ordinary credential. Usage is UsageCrypto for
@@ -235,17 +241,19 @@ func (e *Engine) PutInline(ctx context.Context, id Identity, plaintext string, e
 // rotation keeps it; a write that takes over a placed credential drops the
 // placer's lend. A pointer to an empty list lends to no one.
 func (e *Engine) PutInlineLendTo(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string) (Meta, error) {
-	return e.putOwn(ctx, id, plaintext, expiresAt, allowedURLs, username, lendTo, false)
+	return e.putOwn(ctx, id, plaintext, expiresAt, allowedURLs, username, lendTo, false, nil)
 }
 
 // PutInlineUnplaced is PutInlineLendTo for a writer that may not take over a
 // credential an operator placed: over one it is refused with
-// ErrPlacementConflict, checked under the same lock as the write.
-func (e *Engine) PutInlineUnplaced(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string) (Meta, error) {
-	return e.putOwn(ctx, id, plaintext, expiresAt, allowedURLs, username, lendTo, true)
+// ErrPlacementConflict, checked under the same lock as the write. writer, when
+// not nil, is the member who may write it only by holding the agent: the
+// credential then stops resolving once they no longer do (ErrFormerHolder).
+func (e *Engine) PutInlineUnplaced(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string, writer *Writer) (Meta, error) {
+	return e.putOwn(ctx, id, plaintext, expiresAt, allowedURLs, username, lendTo, true, writer)
 }
 
-func (e *Engine) putOwn(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string, keepPlaced bool) (Meta, error) {
+func (e *Engine) putOwn(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string, keepPlaced bool, writer *Writer) (Meta, error) {
 	if !e.sealer.Enabled() {
 		return Meta{}, ErrNoKey
 	}
@@ -265,7 +273,7 @@ func (e *Engine) putOwn(ctx context.Context, id Identity, plaintext string, expi
 	if existed && keepPlaced && prev.PlacedBy != "" {
 		return Meta{}, ErrPlacementConflict
 	}
-	m, err := e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, "", lendTo)
+	m, err := e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, "", lendTo, writer)
 	if err != nil {
 		return Meta{}, err
 	}
@@ -317,11 +325,15 @@ func (e *Engine) PlaceInlineLendTo(ctx context.Context, id Identity, plaintext s
 	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
 	switch {
 	case err == nil && row.PlacedBy != placedBy:
-		return Meta{}, ErrPlacementConflict
+		// One a former holder of the agent wrote is nobody's own any more, and
+		// an operator may have no other way to replace it.
+		if former, ferr := e.formerHolder(ctx, row); ferr != nil || !former {
+			return Meta{}, ErrPlacementConflict
+		}
 	case err != nil && !isNotFound(err):
 		return Meta{}, err
 	}
-	return e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo)
+	return e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo, nil)
 }
 
 // DeletePlaced deletes a credential a placer placed (RFC ID part B) and
@@ -346,7 +358,7 @@ func (e *Engine) DeletePlaced(ctx context.Context, id Identity) (found bool, pla
 
 // putInlineLocked is the shared body of PutInline and PlaceInline; the caller
 // holds cryptoMu.
-func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string, lendTo *[]string) (Meta, error) {
+func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string, lendTo *[]string, writer *Writer) (Meta, error) {
 	// The upsert would replace a crypto key's every version with one secret,
 	// destroying material that may still protect data; or an OAuth
 	// credential's grant with a value nothing refreshes.
@@ -356,6 +368,19 @@ func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext str
 			return Meta{}, fmt.Errorf("%w (%q in %s scope is a crypto key; rotate it instead)", ErrKeyExists, id.Name, id.Scope)
 		case kindOAuth:
 			return Meta{}, fmt.Errorf("%w (%q in %s scope is an OAuth credential; delete it first)", ErrKeyExists, id.Name, id.Scope)
+		}
+		// A former holder's choices do not pass to the new value: whom it is
+		// lent to and the user name go. The URL restriction is kept, as ever:
+		// it only narrows.
+		former, err := e.formerHolder(ctx, row)
+		if err != nil {
+			return Meta{}, err
+		}
+		if former && lendTo == nil {
+			lendTo = &[]string{}
+		}
+		if former && username == nil {
+			username = new(string)
 		}
 	}
 	if lendTo != nil && len(*lendTo) > 0 && id.Scope != "agent" {
@@ -386,7 +411,7 @@ func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext str
 		}
 		name = kept
 	}
-	def, err := e.inline.sealInline(plaintext, id, allowedURLs, name)
+	def, err := e.inline.sealInline(plaintext, id, allowedURLs, name, writer)
 	if err != nil {
 		return Meta{}, err
 	}
@@ -465,7 +490,11 @@ func (e *Engine) Get(ctx context.Context, id Identity) (Meta, error) {
 	if err != nil {
 		return Meta{}, err
 	}
-	return e.metaOf(row), nil
+	m := e.metaOf(row)
+	// A holder that cannot be read is not reported as a former one; a use of
+	// the credential still refuses.
+	m.FormerHolder, _ = e.formerHolder(ctx, row)
+	return m, nil
 }
 
 // List returns metadata for a single (tenant, scope, scope_id) bucket.
@@ -477,6 +506,7 @@ func (e *Engine) List(ctx context.Context, tenantID, scope, scopeID string) ([]M
 	out := make([]Meta, len(rows))
 	for i := range rows {
 		out[i] = e.metaOf(rows[i])
+		out[i].FormerHolder, _ = e.formerHolder(ctx, rows[i])
 	}
 	return out, nil
 }
@@ -485,33 +515,40 @@ func (e *Engine) List(ctx context.Context, tenantID, scope, scopeID string) ([]M
 // refused with ErrKeyInUse while any of its versions is at or above
 // min_version: deleting it would destroy material that may still protect
 // data.
-func (e *Engine) Delete(ctx context.Context, id Identity) (bool, error) {
+//
+// The Meta is the row as read under the write's own lock, so a caller records
+// what was deleted and not what it read before; zero when there was none.
+func (e *Engine) Delete(ctx context.Context, id Identity) (Meta, bool, error) {
 	return e.deleteOwn(ctx, id, false)
 }
 
 // DeleteUnplaced is Delete for a caller that may not remove a credential an
 // operator placed: one is refused with ErrPlacementConflict and kept.
-func (e *Engine) DeleteUnplaced(ctx context.Context, id Identity) (bool, error) {
+func (e *Engine) DeleteUnplaced(ctx context.Context, id Identity) (Meta, bool, error) {
 	return e.deleteOwn(ctx, id, true)
 }
 
-func (e *Engine) deleteOwn(ctx context.Context, id Identity, keepPlaced bool) (bool, error) {
+func (e *Engine) deleteOwn(ctx context.Context, id Identity, keepPlaced bool) (Meta, bool, error) {
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
 	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
-	if err == nil && keepPlaced && row.PlacedBy != "" {
-		return true, ErrPlacementConflict
+	if err != nil {
+		if isNotFound(err) {
+			return Meta{}, false, nil
+		}
+		return Meta{}, false, err
 	}
-	if err == nil && isCryptoDef(row.Definition) {
+	m := e.metaOf(row)
+	if keepPlaced && row.PlacedBy != "" {
+		return m, true, ErrPlacementConflict
+	}
+	if isCryptoDef(row.Definition) {
 		if err := cryptoDeleteRefusal(row); err != nil {
-			return true, err
-		}
-	} else if err != nil {
-		if !isNotFound(err) {
-			return false, err
+			return m, true, err
 		}
 	}
-	return e.store.CredentialDefDelete(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+	found, err := e.store.CredentialDefDelete(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+	return m, found, err
 }
 
 // Resolved is a successful credential resolution: the plaintext plus the scope
@@ -693,7 +730,7 @@ func (e *Engine) findIn(ctx context.Context, tenantID, scope, scopeID, name stri
 		}
 		return credentialdef.Row{}, false, err
 	}
-	if err := e.expiredErr(row, name); err != nil {
+	if err := e.usableErr(ctx, row, name); err != nil {
 		return row, true, err
 	}
 	return row, true, nil
@@ -884,6 +921,7 @@ func (e *Engine) Holder(ctx context.Context, tenantID, agentName, userID, name s
 
 // HeldButUnusable reports whether err, from a by-name lookup, means the run
 // HOLDS a credential of that name that may not be used here: expired,
+// written by a member who no longer holds the agent,
 // restricted to URLs this use does not name or cover, or stored but not
 // openable (no key, a wrong key, a corrupt seal), or of the wrong kind for
 // the use (a crypto key on a secret path, an ordinary credential where a
@@ -894,7 +932,7 @@ func (e *Engine) Holder(ctx context.Context, tenantID, agentName, userID, name s
 // not do so for it: the tenant's credential would be quietly replaced by the
 // operator's, and the tenant never told.
 func HeldButUnusable(err error) bool {
-	return errors.Is(err, ErrExpired) || errors.Is(err, ErrRestricted) ||
+	return errors.Is(err, ErrExpired) || errors.Is(err, ErrFormerHolder) || errors.Is(err, ErrRestricted) ||
 		errors.Is(err, ErrURLNotAllowed) || errors.Is(err, ErrNotPinnable) ||
 		errors.Is(err, ErrUnopenable) || errors.Is(err, ErrCryptoKey) ||
 		errors.Is(err, ErrNotCryptoKey) || errors.Is(err, ErrUseKeyName) ||

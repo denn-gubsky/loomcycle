@@ -116,10 +116,10 @@ func TestEngine_UnplacedWritesKeepAPlacedCredential(t *testing.T) {
 	if _, err := e.PlaceInline(ctx, id, "placed", nil, placedURLs(), nil, "op"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.PutInlineUnplaced(ctx, id, "own", nil, nil, nil, nil); !errors.Is(err, ErrPlacementConflict) {
+	if _, err := e.PutInlineUnplaced(ctx, id, "own", nil, nil, nil, nil, nil); !errors.Is(err, ErrPlacementConflict) {
 		t.Errorf("put over a placed credential = %v, want ErrPlacementConflict", err)
 	}
-	if _, err := e.DeleteUnplaced(ctx, id); !errors.Is(err, ErrPlacementConflict) {
+	if _, _, err := e.DeleteUnplaced(ctx, id); !errors.Is(err, ErrPlacementConflict) {
 		t.Errorf("delete of a placed credential = %v, want ErrPlacementConflict", err)
 	}
 	res, found, err := e.ResolveFor(netguard.WithPinnable(ctx), "t", "keeper", "", "forge", "https://forge.example/acme/app.git")
@@ -129,17 +129,17 @@ func TestEngine_UnplacedWritesKeepAPlacedCredential(t *testing.T) {
 
 	id.Name = "own"
 	for _, v := range []string{"v1", "v2"} {
-		if _, err := e.PutInlineUnplaced(ctx, id, v, nil, nil, nil, nil); err != nil {
+		if _, err := e.PutInlineUnplaced(ctx, id, v, nil, nil, nil, nil, nil); err != nil {
 			t.Fatalf("put %s: %v", v, err)
 		}
 	}
 	if res, _, _ := e.Resolve(ctx, "t", "keeper", "", "own"); res.Value != "v2" {
 		t.Errorf("own resolves %q, want v2", res.Value)
 	}
-	if found, err := e.DeleteUnplaced(ctx, id); err != nil || !found {
+	if _, found, err := e.DeleteUnplaced(ctx, id); err != nil || !found {
 		t.Errorf("delete own: found=%v err=%v", found, err)
 	}
-	if found, err := e.DeleteUnplaced(ctx, id); err != nil || found {
+	if _, found, err := e.DeleteUnplaced(ctx, id); err != nil || found {
 		t.Errorf("delete a missing one: found=%v err=%v", found, err)
 	}
 }
@@ -155,7 +155,7 @@ func TestEngine_PutReportsWhetherItReplacedOne(t *testing.T) {
 			t.Errorf("put %d: replaced=%v err=%v, want %v", i, m.Replaced, err, want)
 		}
 	}
-	if _, err := e.Delete(ctx, id); err != nil {
+	if _, _, err := e.Delete(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	if m, err := e.PutInline(ctx, id, "v", nil, nil, nil); err != nil || m.Replaced {

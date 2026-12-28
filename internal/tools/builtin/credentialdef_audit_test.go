@@ -136,3 +136,42 @@ func TestCredentialDefAudit_AFailedRecordIsLoggedAndTheChangeStands(t *testing.T
 		t.Errorf("log = %q, want the miss named and no value", out)
 	}
 }
+
+// The user a trigger's run runs as may be named by the delivery: a change is
+// recorded as made by whoever the run is held to, and by nobody when the run
+// records no one, for a secret and for a key alike.
+func TestCredentialDefAudit_ADeliverysUserIsNeverTheActor(t *testing.T) {
+	c, base := agentCredFixture(t)
+	c.AuthConfigured = noAuthConfigured
+	base = tools.WithRunIdentity(base, tools.RunIdentityValue{AgentID: "a", UserID: "delivered", TenantID: "tnt"})
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want string
+	}{
+		"held to its author": {credRun(base, credCaller(t, "alice", "member"), "alices"), "alice"},
+		"records nobody":     {credRun(base, nil, "bobs"), ""},
+	} {
+		rec := &placedAudit{}
+		c.Audit = rec
+		for _, body := range []string{
+			`{"op":"create","scope":"agent","name":"S","value":"v"}`,
+			`{"op":"delete","scope":"agent","name":"S"}`,
+			`{"op":"generate","scope":"agent","name":"K","key_type":"hmac-sha256"}`,
+			`{"op":"set_min_version","scope":"agent","name":"K","min_version":2}`,
+			`{"op":"delete","scope":"agent","name":"K"}`,
+		} {
+			if _, res := credExec(t, c, tc.ctx, body); res.IsError {
+				t.Fatalf("%s, %s: %s", name, body, res.Text)
+			}
+		}
+		evs := rec.actions()
+		if len(evs) != 5 || evs[4].Action != "crypto_key_delete" {
+			t.Fatalf("%s: recorded %+v, want five, the last a key delete", name, evs)
+		}
+		for _, e := range evs {
+			if e.ActorSubject != tc.want || e.ActorTenant != "tnt" {
+				t.Errorf("%s: %s is recorded as made by %q, want %q", name, e.Action, e.ActorSubject, tc.want)
+			}
+		}
+	}
+}

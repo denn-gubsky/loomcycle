@@ -81,12 +81,17 @@ or an admin.
 
 An `agent` credential is used by everyone's runs of the agent, before their own
 and the tenant's. A run changes one only when an operator started it, or the
-member who holds the agent did (whoever made its active version the active one;
-a yaml, bundled or shared agent is an operator's). Any other member's run is
+member who holds the agent did (who made its active version the active one,
+outside a run; a yaml, bundled or shared agent is an operator's). Any other member's run is
 refused, in every `LOOMCYCLE_ACL` mode: pass `"scope":"user"` to store the value
 as the user's own, or have an operator place it for the agent. A rule that allows
 `manage` on `credential:agent:<name>` lets a member's runs write that credential
 name for any agent.
+
+What a holder's run stored is used only while that member holds the agent. After
+that every use is refused, with nothing in its place, and `get` and `list` show
+`former_holder: true`, until the new holder or an operator stores it again,
+deletes it, or an operator places one over it.
 
 A run that records nobody who started it is refused both too once sign-in is
 configured; [which runs those are, and what to do](security/credentials.md).
@@ -104,7 +109,7 @@ Every change is recorded, never the value, a hash of it, or `allowed_urls`:
 | a crypto key is made, changed or deleted | `crypto_key_*` | |
 | an OAuth credential is made or deleted | `oauth_create`, `oauth_delete` | |
 
-A `credential_*` record names the caller (whoever started the run, in a run), the tenant,
+A `credential_*` record names the caller (whoever started the run, in a run; empty when the run records nobody), the tenant,
 `credential_scope`, the credential's name, the user of a user-scope one, and in
 a run `credential_run_id` and `credential_agent` (for an agent-scope credential,
 always the agent it belongs to). The record is written after the change; if the

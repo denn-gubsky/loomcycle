@@ -1,0 +1,123 @@
+package credential
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"testing"
+)
+
+// A credential a member wrote as the agent's holder resolves while they hold
+// it and is refused once they do not, on every path that uses one, with
+// nothing used in its place. One an operator wrote never asks.
+func TestEngine_AFormerHoldersAgentCredentialIsRefused(t *testing.T) {
+	e := newEngine(t, testKey(1))
+	ctx := context.Background()
+	id := Identity{TenantID: "t", Scope: "agent", ScopeID: "helper", Name: "K"}
+	if _, err := e.PutInline(ctx, Identity{TenantID: "t", Scope: "tenant", Name: "K"}, "tenant-value", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	secret := base64.StdEncoding.EncodeToString([]byte("member-value-0123456789abcdef0123"))
+	if _, err := e.PutInlineUnplaced(ctx, id, secret, nil, nil, nil, nil, &Writer{TenantID: "t", Subject: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	asked, holder := 0, "alice"
+	var fault error
+	check := func(_ context.Context, tenant, agent string, w Writer) (bool, error) {
+		asked++
+		return tenant == "t" && agent == "helper" && w == Writer{TenantID: "t", Subject: holder}, fault
+	}
+
+	agentOnly := Scopes{Agent: true}
+	uses := map[string]func() error{
+		"resolve":      func() error { _, _, err := e.Resolve(ctx, "t", "helper", "", "K"); return err },
+		"has key":      func() error { _, err := e.HasKey(ctx, "t", "helper", "", "K"); return err },
+		"key material": func() error { _, _, err := e.ResolveKeyMaterial(ctx, "t", "helper", "", "K", agentOnly); return err },
+		"kms secret":   func() error { _, _, err := e.ResolveKMSSecret(ctx, id); return err },
+	}
+	refused := func(when string, want, former bool) {
+		t.Helper()
+		for name, use := range uses {
+			err := use()
+			if errors.Is(err, ErrFormerHolder) != want || (err != nil) != want || HeldButUnusable(err) != want {
+				t.Errorf("%s, %s: %v, want refused %v", when, name, err, want)
+			}
+		}
+		m, err := e.Get(ctx, id)
+		list, lerr := e.List(ctx, "t", "agent", "helper")
+		if err != nil || lerr != nil || len(list) != 1 || m.FormerHolder != former || list[0].FormerHolder != former {
+			t.Errorf("%s: former holder get=%v (%v) list=%+v (%v), want %v", when, m.FormerHolder, err, list, lerr, former)
+		}
+	}
+	refused("nothing can say who holds it", true, false)
+	e.SetHoldsAgent(check)
+	refused("the writer holds the agent", false, false)
+	fault = errors.New("store down")
+	refused("the holder cannot be read", true, false)
+	fault, holder = nil, "bob"
+	refused("another holds it", true, true)
+
+	// An operator's write replaces it, and asks nothing.
+	if _, err := e.PutInline(ctx, id, secret, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	asked = 0
+	refused("an operator wrote it", false, false)
+	if asked != 0 {
+		t.Errorf("an operator's credential asked who holds the agent %d times", asked)
+	}
+}
+
+// Delete answers with the row it deleted, or refused to, as read under its own
+// lock: what the caller's audit record is made from.
+func TestEngine_DeleteReturnsTheRowItJudged(t *testing.T) {
+	e := newEngine(t, testKey(1))
+	ctx := context.Background()
+	mustPutKey(t, e, tenantKey("key"), "hmac-sha256", "key-material")
+	if m, found, err := e.Delete(ctx, tenantKey("key")); !errors.Is(err, ErrKeyInUse) || !found || m.Usage != UsageCrypto || m.KeyType != "hmac-sha256" {
+		t.Errorf("a key in use: %+v found=%v err=%v", m, found, err)
+	}
+	placed := Identity{TenantID: "t", Scope: "user", ScopeID: "ana", Name: "forge"}
+	if _, err := e.PlaceInline(ctx, placed, "v", nil, placedURLs(), nil, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if m, found, err := e.Delete(ctx, placed); err != nil || !found || m.PlacedBy != "op" || m.Definition != nil {
+		t.Errorf("a placed one: %+v found=%v err=%v", m, found, err)
+	}
+	if m, found, err := e.Delete(ctx, placed); err != nil || found || m.Name != "" {
+		t.Errorf("a missing one: %+v found=%v err=%v", m, found, err)
+	}
+}
+
+// What a former holder wrote may be replaced by an operator's placement, where
+// a current holder's is a conflict, and neither the lend nor the user name the
+// former holder chose passes to the new value.
+func TestEngine_AFormerHoldersCredentialGivesWayToAPlacement(t *testing.T) {
+	e := newEngine(t, testKey(1))
+	ctx := context.Background()
+	id := Identity{TenantID: "t", Scope: "agent", ScopeID: "helper", Name: "K"}
+	holds := true
+	e.SetHoldsAgent(func(context.Context, string, string, Writer) (bool, error) { return holds, nil })
+	user := "alice"
+	put := func() {
+		t.Helper()
+		if _, err := e.PutInlineUnplaced(ctx, id, "v", nil, nil, &user, &[]string{"child"}, &Writer{TenantID: "t", Subject: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put()
+	if _, err := e.PlaceInline(ctx, id, "op", nil, placedURLs(), nil, "op"); !errors.Is(err, ErrPlacementConflict) {
+		t.Fatalf("placing over the holder's = %v, want a conflict", err)
+	}
+	holds = false
+	if m, err := e.PutInline(ctx, id, "op", nil, nil, nil); err != nil || len(m.LendTo) != 0 || m.Username != "" {
+		t.Errorf("an operator's write over it: %+v err=%v, want no lend and no user name", m, err)
+	}
+	holds = true
+	put()
+	holds = false
+	m, err := e.PlaceInline(ctx, id, "op", nil, placedURLs(), nil, "op")
+	if err != nil || m.PlacedBy != "op" || len(m.LendTo) != 0 || m.Username != "" {
+		t.Errorf("placing over a former holder's: %+v err=%v", m, err)
+	}
+}

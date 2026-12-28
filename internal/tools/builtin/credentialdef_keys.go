@@ -312,22 +312,20 @@ func (c *CredentialDef) recordKey(ctx context.Context, action string, id credent
 	if c.Audit == nil {
 		return
 	}
-	ident := tools.RunIdentity(ctx)
+	tenant, subject, suffix := auditActor(ctx)
 	ev := audit.Event{
-		Action:        action,
-		ActorTenant:   ident.TenantID,
-		ActorSubject:  ident.UserID,
-		TargetTenant:  id.TenantID,
-		TargetName:    id.Name,
-		CryptoScope:   id.Scope,
-		CryptoKeyType: keyType,
-		CryptoVersion: version,
-		CryptoRunID:   tools.RunID(ctx),
-		CryptoAgent:   tools.AgentName(ctx),
-		CryptoOutcome: "ok",
-	}
-	if p, ok := auth.PrincipalFromContext(ctx); ok {
-		ev.ActorTenant, ev.ActorSubject, ev.ActorTokenSuffix = p.TenantID, p.Subject, p.TokenSuffix
+		Action:           action,
+		ActorTenant:      tenant,
+		ActorSubject:     subject,
+		ActorTokenSuffix: suffix,
+		TargetTenant:     id.TenantID,
+		TargetName:       id.Name,
+		CryptoScope:      id.Scope,
+		CryptoKeyType:    keyType,
+		CryptoVersion:    version,
+		CryptoRunID:      tools.RunID(ctx),
+		CryptoAgent:      tools.AgentName(ctx),
+		CryptoOutcome:    "ok",
 	}
 	if err != nil {
 		ev.CryptoOutcome = "refused"

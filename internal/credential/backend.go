@@ -56,6 +56,10 @@ type inlineDefinition struct {
 	// clear and NOT part of what the value is sealed with: it is not secret,
 	// and changing it cannot send the value anywhere new.
 	Username string `json:"username,omitempty"`
+	// WrittenBy is the member whose hold on the agent let its run write this
+	// agent-scope credential (holder.go); nil for every other write. In the
+	// clear and not sealed, like Username.
+	WrittenBy *Writer `json:"written_by,omitempty"`
 }
 
 // usernameOf reads the user name out of a stored definition ("" for none).
@@ -100,7 +104,7 @@ func (b inlineBackend) Resolve(_ context.Context, def json.RawMessage, id Identi
 
 // sealInline builds the stored definition for a plaintext secret, its URL
 // restriction (nil for none) and its user name ("" for none).
-func (b inlineBackend) sealInline(plaintext string, id Identity, allowedURLs *[]string, username string) (json.RawMessage, error) {
+func (b inlineBackend) sealInline(plaintext string, id Identity, allowedURLs *[]string, username string, writer *Writer) (json.RawMessage, error) {
 	// A pointer to a nil slice would be written as JSON null and read back
 	// as "no restriction", while the value was sealed as "sent nowhere": a
 	// credential that can never be opened. Store an empty list as one.
@@ -112,7 +116,7 @@ func (b inlineBackend) sealInline(plaintext string, id Identity, allowedURLs *[]
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(inlineDefinition{Value: sealed, AllowedURLs: allowedURLs, Username: username})
+	return json.Marshal(inlineDefinition{Value: sealed, AllowedURLs: allowedURLs, Username: username, WrittenBy: writer})
 }
 
 // externalStub is a placeholder for the Phase-4 external backends: the pointer

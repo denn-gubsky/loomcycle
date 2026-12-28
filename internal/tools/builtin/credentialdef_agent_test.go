@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,7 @@ func agentCredFixture(t *testing.T) (*CredentialDef, context.Context) {
 	// A version alice holds of a name the operator's yaml also declares.
 	f.seed(t, st, "tnt", staticName, by("alice", "member", store.DefPromoterMember))
 	c.AgentDefs = &AgentDef{Store: st, Cfg: &config.Config{Agents: map[string]config.AgentDef{staticName: {}}}}
+	c.Engine.SetHoldsAgent(c.AgentDefs.HoldsAgent)
 	return c, base
 }
 
@@ -79,7 +81,7 @@ func TestCredentialDefAgent_AMembersRunWritesOnlyForAnAgentItHolds(t *testing.T)
 			t.Fatalf("%s: seed: %s", mode, res.Text)
 		}
 		for agent, holder := range map[string]string{
-			"alices": "", "alices-run": "",
+			"alices": "", "alices-run": "a run",
 			"bobs": "another member", "operators": "an operator", staticName: "an operator", "shared": "an operator",
 			"unrecorded": "an unknown holder", "no-such-agent": "an unknown holder",
 		} {
@@ -248,5 +250,69 @@ func TestCredentialDefAgent_AMembersRunNeverTakesOverAPlacedCredential(t *testin
 	}
 	if out, res := credExec(t, c, credRun(base, credCaller(t, "ops", "tenant"), "alices"), `{"op":"create","scope":"agent","name":"forge","value":"op"}`); res.IsError || out["placed_by"] != nil {
 		t.Errorf("an operator's run over it = %s, want replaced", res.Text)
+	}
+}
+
+// A run may promote over a version any run promoted, so a run's promote is no
+// hold on the agent's credentials: alice's run takes bob's run-made agent and
+// is still refused, and so is bob's.
+func TestCredentialDefAgent_ARunsPromoteOverAColleaguesDoesNotGiveItTheCredentials(t *testing.T) {
+	c, base := agentCredFixture(t)
+	st := c.AgentDefs.Store
+	byRun := func(subject string) store.DefPromoter {
+		return store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "tnt", Subject: subject, Class: "member"}, Class: store.DefPromoterRun}
+	}
+	holderFixtureFamilies()[0].seed(t, st, "tnt", "bobs-run-made", byRun("bob"))
+	alice := credRun(base, credCaller(t, "alice", "member"), "bobs-run-made")
+	if err := memberPromoteGuard(alice, st, defFamilyAgent, nil, "promote", "tnt", "bobs-run-made"); err != nil {
+		t.Fatalf("alice's run could not promote over a run's version, so this scenario is gone: %v", err)
+	}
+	row, err := st.AgentDefGetActive(base, "tnt", "bobs-run-made")
+	must(t, err)
+	must(t, st.AgentDefSetActive(base, "tnt", "bobs-run-made", row.DefID, "", byRun("alice")))
+	for who, ctx := range map[string]context.Context{"alice": alice, "bob": credRun(base, credCaller(t, "bob", "member"), "bobs-run-made")} {
+		_, res := credExec(t, c, ctx, `{"op":"create","scope":"agent","name":"S","value":"v"}`)
+		if !res.IsError || !strings.Contains(res.Text, "held by a run") {
+			t.Errorf("%s's run after alice's run promoted over bob's = %s, want refused", who, res.Text)
+		}
+	}
+}
+
+// A member's value stops being used when someone else takes the agent, and
+// nothing stands in for it; a list says so, and an operator replaces it.
+func TestCredentialDefAgent_AFormerHoldersCredentialIsNoLongerUsed(t *testing.T) {
+	c, base := agentCredFixture(t)
+	operator := credRun(base, credCaller(t, "ops", "tenant"), "alices")
+	if _, res := credExec(t, c, operator, `{"op":"create","scope":"tenant","name":"S","value":"tenant-value"}`); res.IsError {
+		t.Fatal(res.Text)
+	}
+	const create = `{"op":"create","scope":"agent","name":"S","value":"%"}`
+	if _, res := credExec(t, c, credRun(base, credCaller(t, "alice", "member"), "alices"), strings.Replace(create, "%", "alice-value", 1)); res.IsError {
+		t.Fatal(res.Text)
+	}
+	uses := func() (string, error) {
+		r, _, err := c.Engine.Resolve(context.Background(), "tnt", "alices", "bob", "S")
+		return r.Value, err
+	}
+	if v, err := uses(); err != nil || v != "alice-value" {
+		t.Fatalf("while alice holds the agent bob's run sends %q (%v)", v, err)
+	}
+
+	st := c.AgentDefs.Store
+	row, err := st.AgentDefGetActive(base, "tnt", "alices")
+	must(t, err)
+	must(t, st.AgentDefSetActive(base, "tnt", "alices", row.DefID, "", store.DefPromoter{
+		Subject: &authz.SubjectRef{TenantID: "tnt", Subject: "ops", Class: "tenant"}, Class: store.DefPromoterOperator}))
+	if v, err := uses(); !errors.Is(err, credential.ErrFormerHolder) || v != "" {
+		t.Errorf("after an operator took the agent bob's run sends %q (%v), want a refusal", v, err)
+	}
+	if _, res := credExec(t, c, operator, `{"op":"list","scope":"agent"}`); res.IsError || !strings.Contains(res.Text, `"former_holder":true`) {
+		t.Errorf("list = %s, want former_holder", res.Text)
+	}
+	if _, res := credExec(t, c, operator, strings.Replace(create, "%", "op-value", 1)); res.IsError {
+		t.Fatal(res.Text)
+	}
+	if v, err := uses(); err != nil || v != "op-value" {
+		t.Errorf("after the operator stored it bob's run sends %q (%v)", v, err)
 	}
 }

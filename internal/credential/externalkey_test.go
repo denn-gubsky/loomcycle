@@ -43,7 +43,7 @@ func TestExternalCryptoKey_ResolvesToItsReferenceAndRefusesMaterialOps(t *testin
 		t.Errorf("export = %v, want ErrExternalKey", err)
 	}
 	// Delete removes the reference with nothing to retire first.
-	if found, err := e.Delete(ctx, id); err != nil || !found {
+	if _, found, err := e.Delete(ctx, id); err != nil || !found {
 		t.Errorf("delete = %v, %v", found, err)
 	}
 }

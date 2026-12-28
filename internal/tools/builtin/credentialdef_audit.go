@@ -25,7 +25,7 @@ func (c *CredentialDef) recordSet(ctx context.Context, id credential.Identity, m
 }
 
 // recordDelete writes the audit record of a delete, under the action family of
-// what was deleted. m is the row as read before the delete. A refused delete
+// what was deleted. m is the row the delete itself read. A refused delete
 // is recorded for a key and an OAuth credential, whose other changes record
 // their refusals too, and not for a secret, whose do not.
 func (c *CredentialDef) recordDelete(ctx context.Context, id credential.Identity, m credential.Meta, found bool, err error) {
@@ -53,9 +53,9 @@ func (c *CredentialDef) recordCredential(ctx context.Context, action string, id 
 	if c.Audit == nil {
 		return
 	}
-	ident := tools.RunIdentity(ctx)
+	tenant, subject, suffix := auditActor(ctx)
 	ev := audit.Event{
-		Action: action, ActorTenant: ident.TenantID, ActorSubject: ident.UserID,
+		Action: action, ActorTenant: tenant, ActorSubject: subject, ActorTokenSuffix: suffix,
 		TargetTenant: id.TenantID, TargetName: id.Name,
 		CredentialScope: id.Scope, CredentialPlacedBy: placedBy, CredentialReason: reason,
 	}
@@ -69,14 +69,26 @@ func (c *CredentialDef) recordCredential(ctx context.Context, action string, id 
 	case "agent":
 		ev.CredentialAgent = id.ScopeID
 	}
-	// Whoever started the run, not the user it runs as: a trigger's run may
-	// carry the user id its delivery named.
-	if p, ok := auth.PrincipalFromContext(ctx); ok {
-		ev.ActorTenant, ev.ActorSubject, ev.ActorTokenSuffix = p.TenantID, p.Subject, p.TokenSuffix
-	} else if owner := tools.AuthorACLOwner(ctx); owner != nil {
-		ev.ActorTenant, ev.ActorSubject = owner.TenantID, owner.Subject
-	}
 	c.writeAudit(ctx, ev)
+}
+
+// auditActor is who a credential, key or OAuth change is recorded as made by:
+// the principal, else whoever started the run, else, outside a run, the
+// caller's own identity. In a run that records nobody the subject is left
+// empty. The user a run runs as is not the actor: a webhook's or an A2A
+// peer's delivery names it, and nothing has checked the name.
+func auditActor(ctx context.Context) (tenant, subject, tokenSuffix string) {
+	if p, ok := auth.PrincipalFromContext(ctx); ok {
+		return p.TenantID, p.Subject, p.TokenSuffix
+	}
+	if owner := tools.AuthorACLOwner(ctx); owner != nil {
+		return owner.TenantID, owner.Subject, ""
+	}
+	ident := tools.RunIdentity(ctx)
+	if callInRun(ctx) {
+		return ident.TenantID, "", ""
+	}
+	return ident.TenantID, ident.UserID, ""
 }
 
 // writeAudit records ev. The change it describes is already made, so a record

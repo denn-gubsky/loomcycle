@@ -308,11 +308,13 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 		}
 	}
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
-	put := c.Engine.PutInlineLendTo
+	var row credential.Meta
+	var err error
 	if c.heldToAgent(ctx, scope) {
-		put = c.Engine.PutInlineUnplaced
+		row, err = c.Engine.PutInlineUnplaced(ctx, id, in.Value, expires, allowed, in.Username, lendTo, agentWriter(ctx, id))
+	} else {
+		row, err = c.Engine.PutInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, lendTo)
 	}
-	row, err := put(ctx, id, in.Value, expires, allowed, in.Username, lendTo)
 	if errors.Is(err, credential.ErrPlacementConflict) {
 		return placedForAgent("create", in.Name), nil
 	}
@@ -364,8 +366,13 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 		return errResult("delete: name is required"), nil
 	}
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
-	m, gerr := c.Engine.Get(ctx, id)
-	if gerr == nil && m.Usage == credential.UsageOAuth {
+	// Which kind it is decides who may delete it, so a row that cannot be read
+	// is not deleted.
+	prev, err := c.Engine.Get(ctx, id)
+	if err != nil && !isNotFound(err) {
+		return errResult("delete: " + err.Error()), nil
+	}
+	if prev.Usage == credential.UsageOAuth {
 		// Managed outside a run, by whoever may connect it.
 		if res, ok := oauthScopeAllowed(ctx, "delete", scope); !ok {
 			return res, nil
@@ -380,7 +387,7 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 	if c.heldToAgent(ctx, scope) {
 		del = c.Engine.DeleteUnplaced
 	}
-	found, err := del(ctx, id)
+	m, found, err := del(ctx, id)
 	if errors.Is(err, credential.ErrPlacementConflict) {
 		return placedForAgent("delete", in.Name), nil
 	}
@@ -432,6 +439,11 @@ func credentialMeta(row credential.Meta, note string) map[string]any {
 	// Present only for a restricted credential; [] means "sent nowhere".
 	if row.AllowedURLs != nil {
 		m["allowed_urls"] = *row.AllowedURLs
+	}
+	// A member wrote it as the agent's holder and no longer is: it does not
+	// resolve until the holder or an operator stores it again.
+	if row.FormerHolder {
+		m["former_holder"] = true
 	}
 	if row.Username != "" {
 		m["username"] = row.Username

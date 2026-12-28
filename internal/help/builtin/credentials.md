@@ -14,8 +14,9 @@ Use the `CredentialDef` tool: `op=create` a named secret at a **scope**, `op=get
 keyed by `(scope, name)`:
 - `agent` — visible only to that agent, and used by **everyone's** runs of it.
   A run changes one only when an operator started it, or the member who holds
-  the agent did (who made its active version the active one). Otherwise pass
-  `scope: "user"`, or ask an operator to place it for the agent;
+  the agent did (who made its active version active, outside a run). Otherwise
+  pass `scope: "user"`, or ask an operator to place it for the agent. One a
+  former holder stored is refused at use (`former_holder: true` in `list`);
 - `user` — the end-user behind the run;
 - `tenant` — shared across the tenant. Only an operator, or a run an operator
   started, creates, changes or deletes one; anyone else may use it by name.

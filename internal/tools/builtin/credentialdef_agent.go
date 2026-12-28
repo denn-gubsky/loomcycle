@@ -6,6 +6,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -17,11 +18,11 @@ import (
 // holds this tool could store ANTHROPIC_API_KEY there, and every other user's
 // run would send that member's value.
 //
-// Whose the agent is, is what the promote guard reads (nameHolderOf): the
-// member that made its active version the active one, in its own call or in a
-// run it started. A static, bundled or shared-tier agent is an operator's. The
-// member baseline allows `manage` on every agent credential, so it cannot be
-// the answer here; a rule somebody wrote is honoured.
+// Whose the agent is, is what the promote guard reads (nameHolderOf), but only
+// a member's own promote outside a run counts (AgentDef.HoldsAgent). A static,
+// bundled or shared-tier agent is an operator's. The member baseline allows
+// `manage` on every agent credential, so it cannot be the answer here; a rule
+// somebody wrote is honoured.
 //
 // Off a run, scope agent is the transport's own synthetic name, which no run
 // resolves, so there is nothing to hold.
@@ -29,9 +30,7 @@ func (c *CredentialDef) refuseAgentWrite(ctx context.Context, in credentialDefIn
 	if !credentialOpWrites(in.Op) || !c.heldToAgent(ctx, scope) {
 		return tools.Result{}, false
 	}
-	eff := tools.CallerACL(ctx)
-	if eff != nil && actsInTenant(eff, tenantID) &&
-		authz.GrantsBeyond(ctx, eff, "manage", credentialACLResource(scope, agent, in.Name), authz.BaselineMember) {
+	if agentWriteRule(ctx, tenantID, agent, in.Name) {
 		return tools.Result{}, false
 	}
 	holder, err := c.agentHolder(ctx, tenantID, agent)
@@ -42,7 +41,51 @@ func (c *CredentialDef) refuseAgentWrite(ctx context.Context, in credentialDefIn
 		return tools.Result{}, false
 	}
 	return errPermission(fmt.Sprintf("%s: agent %q is held by %s, and its credentials are used in everyone's runs of it; a run changes them only for the agent's holder or an operator",
-		in.Op, agent, holder.refusalWords()), agentWriteHint(ctx, in)), true
+		in.Op, agent, holder.refusalWords()), agentWriteHint(ctx, in, holder)), true
+}
+
+// agentWriteRule reports whether a rule beside the member baseline lets the
+// caller change the credential name of any agent it runs.
+func agentWriteRule(ctx context.Context, tenantID, agent, name string) bool {
+	eff := tools.CallerACL(ctx)
+	return eff != nil && actsInTenant(eff, tenantID) &&
+		authz.GrantsBeyond(ctx, eff, "manage", credentialACLResource("agent", agent, name), authz.BaselineMember)
+}
+
+// agentWriter is whom to store as the writer of a held run's agent
+// credential, so that it stops resolving once they no longer hold the agent.
+// Nil for one a rule let it write: that authority is not the hold.
+func agentWriter(ctx context.Context, id credential.Identity) *credential.Writer {
+	owner := tools.AuthorACLOwner(ctx)
+	if owner == nil || agentWriteRule(ctx, id.TenantID, id.ScopeID, id.Name) {
+		return nil
+	}
+	return &credential.Writer{TenantID: owner.TenantID, Subject: owner.Subject}
+}
+
+// HoldsAgent reports whether w holds agent in tenantID as far as its
+// credentials go: the agent is not a static one, and its active version was
+// made active by w outside a run.
+//
+// A promote inside a run is not enough, though the promote guard reads it as
+// that member's. A run may promote over any version a run promoted, whoever
+// started that one (RFC HP addendum 2026-12-10, runPromoteHolder), so by it a
+// member's run could take a colleague's run-made agent and then write what
+// everyone's runs of it send.
+func (a *AgentDef) HoldsAgent(ctx context.Context, tenantID, agent string, w credential.Writer) (bool, error) {
+	if a.Store == nil {
+		return false, fmt.Errorf("no definition store to read the holder of %q", agent)
+	}
+	// "" is the shared tier, an operator's.
+	if tenantID == "" || a.staticAgent(agent) {
+		return false, nil
+	}
+	p, found, err := activeDefPromoter(ctx, a.Store, defFamilyAgent, tenantID, agent)
+	if err != nil || !found {
+		return false, err
+	}
+	return p.Class == store.DefPromoterMember && p.Subject != nil && w.Subject != "" &&
+		p.Subject.TenantID == w.TenantID && p.Subject.Subject == w.Subject, nil
 }
 
 // heldToAgent reports whether the caller is one refuseAgentWrite holds: a run
@@ -68,6 +111,17 @@ func (c *CredentialDef) agentHolder(ctx context.Context, tenantID, agent string)
 	if err != nil || h != holderCaller {
 		return h, err
 	}
+	owner := tools.AuthorACLOwner(ctx)
+	if owner == nil {
+		return holderUnknown, nil
+	}
+	holds, err := c.AgentDefs.HoldsAgent(ctx, tenantID, agent, credential.Writer{TenantID: owner.TenantID, Subject: owner.Subject})
+	switch {
+	case err != nil:
+		return holderUnknown, err
+	case !holds:
+		return holderRun, nil
+	}
 	// A run held to someone else's rules too (a webhook that acts as its user)
 	// is only as free as each of them: nobody writes to a holder's agent by
 	// acting as the holder.
@@ -86,10 +140,12 @@ func (c *CredentialDef) agentHolder(ctx context.Context, tenantID, agent string)
 }
 
 // agentWriteHint says where the caller can put what it was refused.
-func agentWriteHint(ctx context.Context, in credentialDefInput) string {
+func agentWriteHint(ctx context.Context, in credentialDefInput, holder nameHolder) string {
 	switch {
 	case namesNoCaller(ctx):
 		return "Nothing records who started this run, so it does not count as an operator's or the holder's. Ask an operator to place the credential for the agent outside a run (scope_id)."
+	case holder == holderRun:
+		return "A version made active inside a run holds the agent for nobody. Its promoter may promote it outside a run and then hold it; until then ask an operator, or pass scope \"user\" for a secret of the user's own."
 	case in.Op == "create" && (in.Usage == "" || in.Usage == "secret"):
 		return "Pass scope \"user\" to store it as the user's own: that user's runs find it after a credential of the agent's and before one lent to the agent or the tenant's. For everyone's runs of the agent, ask an operator to place it."
 	case in.Op == "delete" || in.Op == "set_lend_to":

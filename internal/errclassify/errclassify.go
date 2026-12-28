@@ -273,6 +273,11 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			"A stored credential this needs has passed its expiry and is no longer sent. Retrying will not help; the credential must be rotated by creating it again with the same name.",
 		), true
 
+	case errors.Is(err, credential.ErrFormerHolder):
+		return business(
+			"A stored credential this needs was written by a member who no longer holds the agent, and nothing is used in its place. Retrying will not help; the agent's holder or an operator must store it again, or delete it.",
+		), true
+
 	// A stored credential the server cannot open (no LOOMCYCLE_SECRET_KEY, a
 	// key rotated without _PREVIOUS, a corrupt seal). Ahead of the generic
 	// ErrCredentialUnusable, which wraps it on the provider-key path.
