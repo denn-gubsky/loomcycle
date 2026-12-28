@@ -323,12 +323,25 @@ Set `LOOMCYCLE_VERSION` in `env.local` back to the old release, and do the [rest
 
 `loomcycle snapshot` writes running state into one JSON file. Use it to **move definitions, memory and documents to a new, empty deployment**, or to another version. It leaves out, among others:
 
-- chats: the `include_history` option adds an empty section today, and a restore writes no chats back. Only the transcripts of paused runs travel;
+- chats: the `include_history` option adds an empty section today, and a restore writes no chats back. Only the transcripts of paused and queued runs travel;
 - stored credentials (an OAuth credential travels without its tokens and must be connected again), operator tokens, passwords and other sign-in data, and sessions;
 - the files of volumes: a restored volume is an empty directory;
 - app client definitions, guest memberships, open questions to a person (interrupts), uploaded fonts, egress routes, workspace files, the usage ledger and the audit trail.
 
-**It does not repair a running deployment.** Each SQL Memory scope is restored whole or not at all. If you lost some documents and restore yesterday's snapshot, the documents table still holds rows but not all of the snapshot's, so nothing in that scope is changed and the lost documents do not come back. The restore says so: the scope counts in `sqlmem_scopes_skipped`, not in `sqlmem_scopes`, and `sqlmem_skipped` and a warning name the scope and the tables in the way.
+**It does not repair a running deployment.** Each SQL Memory scope is restored whole or not at all. If you lost some documents and restore yesterday's snapshot, the documents table still holds rows but not all of the snapshot's, so nothing in that scope is changed and the lost documents do not come back. The restore says so: the scope counts in `sqlmem_scopes_skipped`, not in `sqlmem_scopes`, and `sqlmem_skipped` and a warning name the scope and the tables in the way. A scope an error stopped counts in `sqlmem_scopes_failed` and is in the same list. Its warning holds the database's own error text, which can quote a value of a row; the server's log has the error's code and the table instead.
+
+**Memory is not part of that rule.** The `memory` section is restored first, row by row, and it holds the text of documents. So when a scope is left as it was, the text of its lost documents is back in Memory with no document around it. The dead-link cleanup (on by default) deletes it on a later pass. It does not touch a scope that has no documents at all.
+
+**Check how the restore ended.** `loomcycle restore` exits with:
+
+| Code | Meaning |
+|---|---|
+| 0 | Everything the snapshot holds is here, or was here already. Definitions this host's rules refused, and workspaces it already has, are on the `not restored` line but do not change the code |
+| 1 | The restore failed. Part of it may be written |
+| 2 | Wrong use, such as a file that is not there |
+| 3 | The restore ran and left something out: a SQL Memory scope (skipped, failed, or left out when the snapshot was made), a section this version does not know, or rows of a team's channels. The last line on stderr says what |
+
+The server finishes a restore it has begun even when the command gives up waiting (`--http-timeout`, 3 hours by default). Then look in the server's log for `snapshot restore finished` (with the counts) or `snapshot restore stopped`, and for one line per SQL Memory scope that was not restored. The warnings are only in the answer; run the restore again to see them.
 
 For one deleted document, use `Document op=restore_document` while it is still listed by `op=list_deleted`. For more, restore a backup into an empty deployment and copy what you need out of it.
 
