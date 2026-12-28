@@ -12,9 +12,9 @@ import (
 )
 
 // subjectTrace is one table of a family. In where, {t} stands for the tenant
-// and {s} for the subject, each as often as needed; {user_id} and {acl_owner}
-// for a JSON document that names the subject under that key. set is what clears
-// the name ("" deletes the row, or keeps it for a kept family).
+// and {s} for the subject, {s+x} for the subject after the prefix x, each as
+// often as needed; {user_id} and {acl_owner} for a JSON document that names the
+// subject under that key. set is what clears the name ("" deletes the row, or keeps it for a kept family).
 type subjectTrace struct {
 	family, table, where, set string
 }
@@ -70,8 +70,16 @@ func subjectTraceClears() []subjectTrace {
 	)
 	return []subjectTrace{
 		{family: store.SubjectTraceChannelPublisher, table: "channel_messages",
-			where: "tenant_id = {t} AND published_by_user_id = {s} AND NOT (scope = 'user' AND scope_id = {s})",
+			// The second form is a publish over the API by a subject whose id
+			// looks like one of the runtime's own. A person's act on a workspace
+			// page (_person:<subject>) is on its owner's channel and is reported.
+			where: "tenant_id = {t} AND (published_by_user_id = {s} OR published_by_user_id = {s+principal:}) AND NOT (scope = 'user' AND scope_id = {s})",
 			set:   "published_by_user_id = NULL"},
+		// An agent member of a shared page acts for a person, whom the origin
+		// names (wsspec.SurfaceAgentOrigin). It stays an agent's act.
+		{family: store.SubjectTraceChannelPublisher, table: "channel_messages",
+			where: "tenant_id = {t} AND origin = {s+surface_agent:} AND NOT (scope = 'user' AND scope_id = {s})",
+			set:   "origin = 'surface_role:agent'"},
 		authorOfOthers("acl_bindings", "created_by", "subject_kind = 'user' AND subject_id = {s}"),
 		author("acl_defs", "created_by"),
 		authorOfOthers("auth_invites", "created_by", ownSubject+" OR COALESCE(redeemed_subject, '') = {s}"),
@@ -157,7 +165,11 @@ func bindSubject(where, tenantID, subject string) (string, []any, error) {
 		token := where[i+1 : i+j]
 		where = where[i+j+1:]
 		key, column, isJSON := strings.Cut(token, ":")
+		prefix, hasPrefix := strings.CutPrefix(token, "s+")
 		switch {
+		case hasPrefix:
+			out.WriteString("?")
+			args = append(args, prefix+subject)
 		case token == "t":
 			out.WriteString("?")
 			args = append(args, tenantID)
@@ -180,18 +192,37 @@ func bindSubject(where, tenantID, subject string) (string, []any, error) {
 // jsonNames is the condition that the JSON in column names subject under key:
 // user_id itself, or acl_owner's subject. It compares text, with and without
 // the space postgres prints after a colon: the sqlite column is TEXT and the
-// postgres one JSONB or TEXT, and no one JSON function reads both.
+// postgres one JSONB or TEXT, and no one JSON function reads both. The writer
+// escapes <, > and & and JSONB prints them plain, so both spellings are looked
+// for.
 func jsonNames(column, key, subject string) (string, []any, error) {
 	if key == "acl_owner" {
 		key = "subject"
 	}
-	quoted, err := json.Marshal(subject)
+	escaped, err := json.Marshal(subject)
 	if err != nil {
 		return "", nil, err
 	}
+	var plain strings.Builder
+	enc := json.NewEncoder(&plain)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(subject); err != nil {
+		return "", nil, err
+	}
+	spellings := []string{string(escaped)}
+	if p := strings.TrimSuffix(plain.String(), "\n"); p != spellings[0] {
+		spellings = append(spellings, p)
+	}
 	text := "CAST(" + column + " AS TEXT)"
-	return "(replace(" + text + ", ?, '') <> " + text + " OR replace(" + text + ", ?, '') <> " + text + ")",
-		[]any{`"` + key + `":` + string(quoted), `"` + key + `": ` + string(quoted)}, nil
+	var conds []string
+	var args []any
+	for _, quoted := range spellings {
+		for _, sep := range []string{":", ": "} {
+			conds = append(conds, "replace("+text+", ?, '') <> "+text)
+			args = append(args, `"`+key+`"`+sep+quoted)
+		}
+	}
+	return "(" + strings.Join(conds, " OR ") + ")", args, nil
 }
 
 // subjectHolderTables are the active pointers that record who promoted the
@@ -334,50 +365,62 @@ func countSubjectTraces(ctx context.Context, q Querier, traces []subjectTrace, t
 	return nil
 }
 
-// SubjectTraceErase deletes and clears, in one transaction.
+// SubjectTraceErase deletes and clears, one transaction per table. The clear of
+// channel_messages has no index to use and reads the tenant's messages, so one
+// transaction for all would hold SQLite's only writer for the whole list. The
+// steps do not depend on each other, and each finds only what is left.
 func SubjectTraceErase(ctx context.Context, db DB, tenantID, subject string) (map[string]int, error) {
 	if err := checkSubjectTraceArgs(subject); err != nil {
 		return nil, err
 	}
-	var out map[string]int
-	err := db.InTx(ctx, func(tx Querier) error {
-		out = map[string]int{}
-		for _, f := range store.SubjectTraceErasedFamilies() {
-			out[f] = 0
+	out := map[string]int{}
+	for _, f := range store.SubjectTraceErasedFamilies() {
+		out[f] = 0
+	}
+	var errs []error
+	step := func(family, table string, fn func(tx Querier) (int, error)) {
+		var n int
+		err := db.InTx(ctx, func(tx Querier) (err error) {
+			n, err = fn(tx)
+			return err
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("subject trace erase: %s: %w", table, err))
+			return
 		}
-		for _, t := range append(subjectTraceDeletes(), subjectTraceClears()...) {
+		out[family] += n
+	}
+	for _, t := range append(subjectTraceDeletes(), subjectTraceClears()...) {
+		step(t.family, t.table, func(tx Querier) (int, error) {
 			where, args, err := bindSubject(t.where, tenantID, subject)
 			if err != nil {
-				return err
+				return 0, err
 			}
 			stmt := `DELETE FROM ` + t.table + ` WHERE ` + where
 			if t.set != "" {
 				stmt = `UPDATE ` + t.table + ` SET ` + t.set + ` WHERE ` + where
 			}
 			n, err := tx.Exec(ctx, stmt, args...)
-			if err != nil {
-				return fmt.Errorf("%s: %w", t.table, err)
-			}
-			out[t.family] += int(n)
-		}
-		for _, table := range subjectHolderTables {
+			return int(n), err
+		})
+	}
+	for _, table := range subjectHolderTables {
+		step(store.SubjectTraceDefinitionHolders, table, func(tx Querier) (int, error) {
 			holders, err := subjectHolders(ctx, tx, table, tenantID, subject)
 			if err != nil {
-				return fmt.Errorf("%s: %w", table, err)
+				return 0, err
 			}
+			total := 0
 			for _, h := range holders {
 				n, err := tx.Exec(ctx, `UPDATE `+table+` SET `+h.set+` WHERE tenant_id = ? AND promoter_subject = ?`,
 					append(append([]any{}, h.args...), tenantID, h.stored)...)
 				if err != nil {
-					return fmt.Errorf("%s: %w", table, err)
+					return 0, err
 				}
-				out[store.SubjectTraceDefinitionHolders] += int(n)
+				total += int(n)
 			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("subject trace erase: %w", err)
+			return total, nil
+		})
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }

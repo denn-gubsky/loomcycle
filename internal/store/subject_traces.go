@@ -19,10 +19,13 @@ type SubjectTraceStore interface {
 	// something about every tenant: give them to an admin only.
 	SubjectTraceCountDeployment(ctx context.Context, subject string) (map[string]int, error)
 	// SubjectTraceErase deletes the rows of the erased families and clears the
-	// subject's name from the rows of the cleared ones, in one transaction,
-	// and returns how many it changed. The kept families are left alone and
+	// subject's name from the rows of the cleared ones, and returns how many
+	// it changed. Each table is a transaction of its own, so no one of them
+	// holds the store for all; a table that fails does not stop the others.
+	// The counts are then returned with the error, and a second call finishes
+	// what is left. The kept families are left alone and
 	// are not in the result. It reads the subject's runs and sessions, so it
-	// must run before those are deleted.
+	// must run before those are deleted, and they must stay when it fails.
 	SubjectTraceErase(ctx context.Context, tenantID, subject string) (map[string]int, error)
 }
 

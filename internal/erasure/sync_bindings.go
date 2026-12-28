@@ -27,6 +27,10 @@ const retainedSyncRemote = "document and folder sync bindings keep their rows wi
 // bindings of the tenant's scopes that act as subject: a document's and a
 // folder's, which records the same identity.
 func (s *Service) syncBindingRows(ctx context.Context, tenant, subject string, clear bool) (int, error) {
+	return s.docPlaneSweep(ctx, tenant, clear, syncBindingStmts(tenant, subject))
+}
+
+func syncBindingStmts(tenant, subject string) []docPlaneStmt {
 	var stmts []docPlaneStmt
 	for _, table := range []string{"document_sync_bindings", "document_sync_folders"} {
 		args := []any{tenant, subject}
@@ -36,5 +40,5 @@ func (s *Service) syncBindingRows(ctx context.Context, tenant, subject string, c
 				WHERE tenant_id = ? AND subject = ?`,
 			countArgs: args, clearArgs: args})
 	}
-	return s.docPlaneSweep(ctx, tenant, clear, stmts)
+	return stmts
 }

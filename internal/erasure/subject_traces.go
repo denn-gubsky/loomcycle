@@ -22,9 +22,10 @@ const subjectTracePlane = "subject_traces"
 var retainedTrace = map[string]string{
 	store.SubjectTraceKeptTeamOwners: "%d team subscription(s) keep this subject as the person whose access rules bind the " +
 		"walks they start. Clearing the name would let those walks run under nobody's rules. Promote the team again as " +
-		"someone else, or retire it.",
+		"someone else, or delete it. Retiring it keeps the name.",
 	store.SubjectTraceKeptDefinitions: "%d stored version(s) of schedules and webhooks name this subject in the definition " +
-		"(who a run acts for, or whose access rules bind it). A version is not edited after it is written. Retire the definition, or make a version that names someone else.",
+		"(who a run acts for, or whose access rules bind it). A version is not edited after it is written, and nothing removes " +
+		"one today: retiring the definition or making a new version stops its use and keeps the name.",
 	store.SubjectTraceKeptPlacedBy: "%d credential(s) placed for other people keep this subject as who placed them: that name " +
 		"decides who may replace the credential, so it is not cleared. Place the credential again as another operator, " +
 		"or delete it.",
@@ -83,15 +84,36 @@ const retainedMessageContent = "messages this subject published to channels that
 	"cleared from the publisher field. What a message says is not read or changed; it goes by the channel's own bounds " +
 	"(max_messages, ttl) or when the channel is deleted."
 
-// retainedOtherTenants is always given: whether another tenant names the subject
-// is not this tenant's to learn, so the answer does not depend on it.
+// retainedNotLookedAt is said on every erasure: places that can hold the person
+// and that no erasure reads, so there is no count to give. The response calls
+// itself the only record of what was not reached, so it has to name them.
+var retainedNotLookedAt = []struct{ key, text string }{
+	{"written_text", "text the subject wrote in the tenant's or an agent's documents, and in other people's, stays: their name is " +
+		"cleared as its author and the words are the document's. The same holds for rows an agent keeps in its own SQL tables, and for " +
+		"the note on an invitation, a guest membership or a release. " +
+		"Edit or purge the document to remove them."},
+	{"volume_files", "files the subject uploaded, or their runs wrote, to a shared volume or workspace stay as they are; only the " +
+		"record of who wrote them is cleared. Delete the files in the volume."},
+	{"definition_text", "a subject id written inside an access rule, an agent's, skill's or team's definition, or a config file " +
+		"was not looked for. Edit the definition; its stored earlier versions keep the text."},
+	{"evaluations_written", "evaluations the subject's runs wrote about other people's runs stay with those runs."},
+	{"rows_of_deleted_chats", "evaluations of, and memory queued from, a chat that was deleted before this erasure (by retention or by " +
+		"hand) can no longer be traced to the subject and were not looked for."},
+	{"outside_deployment", "server logs, exported traces and metrics, database backups, retention exports, what model providers and " +
+		"other services were sent: an erasure reaches none of them. Each goes by its own retention."},
+	// Whether another tenant names the subject is not this tenant's to learn, so
+	// the answer does not depend on it.
+	{"other_tenants", retainedOtherTenants},
+}
+
 const retainedOtherTenants = "an erasure covers one tenant. What another tenant holds about the same person was not looked at " +
 	"and is not reported here: a guest membership made there for this account, and the name of an operator who worked " +
 	"across tenants, on what they made or promoted there. Erase the person in that tenant too."
 
 // eraseSubjectTraces deletes and clears on a live run and counts on a dry one.
-// It reads the subject's chats and runs, so it goes before they are deleted.
-func (s *Service) eraseSubjectTraces(ctx context.Context, tenant, subject string, dryRun bool, res *Result, fail func(string, error)) {
+// It reads the subject's chats and runs, so it goes before they are deleted;
+// false means it did not finish, and the chats have to stay for the re-run.
+func (s *Service) eraseSubjectTraces(ctx context.Context, tenant, subject string, dryRun bool, res *Result, fail func(string, error)) bool {
 	var (
 		n   map[string]int
 		err error
@@ -103,20 +125,23 @@ func (s *Service) eraseSubjectTraces(ctx context.Context, tenant, subject string
 	}
 	if err != nil {
 		fail(subjectTracePlane, err)
-		return
 	}
+	// Each table is its own transaction, so a failed erase still says what went.
 	for _, f := range store.SubjectTraceErasedFamilies() {
 		res.Deleted[f] = n[f]
 	}
 	if n[store.SubjectTraceChannelPublisher] > 0 {
 		res.Retained["channel_messages_elsewhere"] = retainedMessageContent
 	}
+	return err == nil
 }
 
 // retainSubjectTraces names what is left. Execute calls it last, so it counts
 // what the erasure really left.
 func (s *Service) retainSubjectTraces(ctx context.Context, tenant, subject string, res *Result, fail func(string, error)) {
-	res.Retained["other_tenants"] = retainedOtherTenants
+	for _, r := range retainedNotLookedAt {
+		res.Retained[r.key] = r.text
+	}
 	n, err := s.Store.SubjectTraceCount(ctx, tenant, subject)
 	if err != nil {
 		fail(subjectTracePlane, err)
@@ -149,6 +174,9 @@ func (s *Service) retainSubjectTraces(ctx context.Context, tenant, subject strin
 // removes in tier 1, what it keeps as notes.
 func (s *Service) reportSubjectTraces(ctx context.Context, tenant, subject string, set func(string, int64), fail func(string, error)) []string {
 	var notes []string
+	for _, r := range retainedNotLookedAt {
+		notes = append(notes, r.text)
+	}
 	for _, f := range store.SubjectTraceDeploymentFamilies() {
 		notes = append(notes, retainedDeployment[f])
 	}

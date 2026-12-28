@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ func RunSubjectTraces(t *testing.T, factory Factory) {
 		"EraseDeletesTheSubjectsRowsAndOnlyThose": testSubjectTracesDelete,
 		"EraseClearsNamesWithoutFreeingAnything":  testSubjectTracesClear,
 		"CountSaysWhatIsKept":                     testSubjectTracesKept,
+		"ASubjectWithEscapedCharactersIsFound":    testSubjectTracesEscapedSubject,
 		"ASubjectIsRequired":                      testSubjectTracesNeedASubject,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -124,6 +126,9 @@ func testSubjectTracesDelete(t *testing.T, s store.Store) {
 func testSubjectTracesClear(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: "bob", PublishedByUserID: "alice"})
+	tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: "bob", PublishedByUserID: "principal:alice"})
+	tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: "bob", PublishedByUserID: "helper", Origin: "surface_agent:alice"})
+	tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: "bob", PublishedByUserID: "principal:alice2", Origin: "surface_agent:alice2"})
 	ref := func(subject string) *authz.SubjectRef {
 		return &authz.SubjectRef{TenantID: "acme", Subject: subject, Class: "member"}
 	}
@@ -146,12 +151,16 @@ func testSubjectTracesClear(t *testing.T, s store.Store) {
 		}
 	}
 	done := traceErase(t, s, "acme", "alice")
-	if done[store.SubjectTraceDefinitionHolders] != 4 || done[store.SubjectTraceChannelPublisher] != 1 {
-		t.Errorf("cleared %v, want 4 holders and 1 publisher", done)
+	if done[store.SubjectTraceDefinitionHolders] != 4 || done[store.SubjectTraceChannelPublisher] != 3 {
+		t.Errorf("cleared %v, want 4 holders and 3 publishers", done)
 	}
 	msgs := traceMessages(t, s, "acme", store.MemoryScopeUser, "bob")
-	if len(msgs) != 1 || msgs[0].PublishedByUserID != "" {
-		t.Errorf("the message = %+v, want it kept with no publisher", msgs)
+	var names []string
+	for _, m := range msgs {
+		names = append(names, m.PublishedByUserID+"|"+m.Origin)
+	}
+	if want := []string{"|", "|", "helper|surface_role:agent", "principal:alice2|surface_agent:alice2"}; !slices.Equal(names, want) {
+		t.Errorf("publisher and origin of the messages = %q, want %q", names, want)
 	}
 	// A name the subject held is held by nobody on record, which only an
 	// operator may replace; one a run promoted stays a run's.
@@ -230,6 +239,24 @@ func testSubjectTracesKept(t *testing.T, s store.Store) {
 		if _, ok := wide[f]; !ok {
 			t.Errorf("%s is not counted", f)
 		}
+	}
+}
+
+// A definition is written with <, > and & escaped; Postgres' JSONB prints them
+// plain. Either way it names the subject.
+func testSubjectTracesEscapedSubject(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	const who = `r&d <"lead"> é`
+	def, err := json.Marshal(map[string]string{"agent": "a", "user_id": who})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "sd-1", TenantID: "acme", Name: "n", Definition: def}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.SubjectTraceCount(ctx, "acme", who)
+	if err != nil || n[store.SubjectTraceKeptDefinitions] != 1 {
+		t.Errorf("%d definitions name %q (%v), want 1", n[store.SubjectTraceKeptDefinitions], who, err)
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 
 // deploymentWideTables are the tables a subject trace may read without a
 // tenant. They have no tenant column, and only an admin is given their counts
-// (erasure.deploymentTraces). Add one only for a table that has none.
+// (erasure.Service.deploymentNotes). Add one only for a table that has none.
 var deploymentWideTables = []string{
 	"auth_guard_alarms", // the sign-in guard's alarms, about the deployment's gates
 	"snapshots",         // whole-instance snapshots

@@ -3,7 +3,9 @@ package erasure_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -267,5 +269,82 @@ func TestService_DeploymentWideCountsGoToAnAdminOnly(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(byAdmin.Notes, "\n"), "3 snapshot(s) are stored") {
 		t.Errorf("a live erasure's notes %v do not give an admin the number", byAdmin.Notes)
+	}
+}
+
+// failOnce is a store whose first live trace step fails.
+type failOnce struct {
+	store.Store
+	failed bool
+}
+
+func (f *failOnce) SubjectTraceErase(ctx context.Context, tenant, subject string) (map[string]int, error) {
+	if !f.failed {
+		f.failed = true
+		return nil, errors.New("database is locked")
+	}
+	return f.Store.SubjectTraceErase(ctx, tenant, subject)
+}
+
+// Evaluations and queued memory are found through the subject's chats. When
+// their step fails the chats stay, so the re-run the error asks for finds and
+// removes them, instead of reporting a clean erasure over what is left.
+func TestService_AFailedTraceStepKeepsTheChatsForTheRerun(t *testing.T) {
+	s := newSvc(t)
+	s.Store = &failOnce{Store: s.Store}
+	ctx := context.Background()
+	sess, err := s.Store.CreateSession(ctx, "acme", "chat", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.Store.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a1", UserID: "alice", TenantID: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.EvaluationSubmit(ctx, store.EvaluationRow{EvalID: "e1", RunID: run.ID, Score: 1, Rationale: "about alice", EmitterRole: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.MemoryPendingEnqueue(ctx, store.MemoryPendingRow{ID: "m1", TenantID: "acme", Scope: store.MemoryScopeAgent, ScopeID: "chat",
+		Payload: json.RawMessage(`{"said":"by alice"}`), SourceSessionID: sess.ID, SourceRunID: run.ID}); err != nil {
+		t.Fatal(err)
+	}
+	erase := func() erasure.Result {
+		t.Helper()
+		res, err := s.Execute(ctx, erasure.ExecuteRequest{Tenant: "acme", Subject: "alice", Confirm: "alice"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	first := erase()
+	if first.Deleted["chats"] != 0 || !strings.Contains(strings.Join(first.Errors, "\n"), "the chats were left in place") {
+		t.Errorf("the failed erasure deleted %d chats with errors %v, want them left and said so", first.Deleted["chats"], first.Errors)
+	}
+	second := erase()
+	if len(second.Errors) > 0 || second.Deleted["evaluations"] != 1 || second.Deleted["memory_queue_from_chats"] != 1 || second.Deleted["chats"] != 1 {
+		t.Errorf("the re-run deleted %v with errors %v, want the evaluation, the queued memory and the chat", second.Deleted, second.Errors)
+	}
+}
+
+// The response says it is the only record of what was not reached, so the
+// places no erasure reads are named every time, by a dry run and a report too.
+func TestService_AlwaysNamesThePlacesItDoesNotRead(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	rep, err := s.Report(ctx, "acme", "nobody")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dry := range []bool{true, false} {
+		res, err := s.Execute(ctx, erasure.ExecuteRequest{Tenant: "acme", Subject: "nobody", DryRun: dry, Confirm: "nobody"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"written_text", "volume_files", "definition_text", "evaluations_written", "rows_of_deleted_chats",
+			"outside_deployment", "other_tenants"} {
+			if text := res.Retained[key]; text == "" || !slices.Contains(rep.Notes, text) {
+				t.Errorf("dry run %v: retained[%q] = %q, want it said here and in the report's notes", dry, key, text)
+			}
+		}
 	}
 }

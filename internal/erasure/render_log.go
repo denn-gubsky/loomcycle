@@ -22,12 +22,14 @@ import (
 // renderActorPlane is the plane key in the report and the result.
 const renderActorPlane = "document_render_actors"
 
+const renderActorClear = `UPDATE document_renders SET actor = '' WHERE actor = ?`
+
 // renderActorRows counts (clear false) or clears (clear true) the render log
 // rows of the tenant's tenant and agent scopes whose actor is subject.
 func (s *Service) renderActorRows(ctx context.Context, tenant, subject string, clear bool) (int, error) {
 	return s.docPlaneRows(ctx, tenant, "document_renders", clear,
 		`SELECT COUNT(*) FROM document_renders WHERE actor = ?`,
-		`UPDATE document_renders SET actor = '' WHERE actor = ?`, subject)
+		renderActorClear, subject)
 }
 
 // docPlaneStmt counts and clears one table of the document plane.

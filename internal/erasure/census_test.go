@@ -104,6 +104,17 @@ var storeCensus = map[string]decision{
 	"channel_hook_state.lease_owner":        replica,
 	"channel_messages.scope_id":             {erased, store.SubjectTraceChannelMessages, userScope},
 	"channel_messages.published_by_user_id": {cleared, store.SubjectTraceChannelPublisher, map[string]any{"scope": "global"}},
+	"channel_messages.origin":               {cleared, store.SubjectTraceChannelPublisher, map[string]any{"scope": "global"}},
+	"channel_cursors.subscriber":            {noName, "a run that listens for itself, or empty for the shared cursor", nil},
+	"auth_invites.invite_id":                {noName, "the invite's id", nil},
+	"gate_invitations.note":                 {kept, "written_text", nil},
+	"guest_memberships.note":                {kept, "written_text", nil},
+	"memory.origin":                         kind,
+	"memory_pending.origin":                 kind,
+	"memory_prev.origin":                    kind,
+	"operator_token_defs.rotated_from":      {noName, "the id of the token it replaced", nil},
+	"token_usage.origin":                    kind,
+	"usage_archive.origin":                  kind,
 	"channels.publisher":                    {noName, "who may publish: system or an agent", nil},
 
 	"client_defs.created_by":                {cleared, store.SubjectTraceConfigAuthors, map[string]any{"created_by_tenant": "acme", "tenant_id": "acme", "name": "app"}},
@@ -218,9 +229,12 @@ var storeNoColumn = map[string]decision{
 
 // personColumn is a column name that can hold a person's id or name. Names
 // ending in _agent_id and _run_id are an agent's and a run's.
-var personColumn = regexp.MustCompile(`subject|user|account|login|email|author|actor|principal|holder|owner|publisher|_by$|^set_by$|^scope_id$|^member_id$|credential_scope_id|^display_name$|^source$|^target$`)
+var personColumn = regexp.MustCompile(`subject|user|account|login|email|author|actor|principal|holder|owner|publisher|` +
+	`approv|review|assign|recipient|participant|subscriber|request(er|ed_from)|invite|guest|sender|editor|writer|reader|creator|` +
+	`promoter|person|claimant|behalf|origin|_by$|_for$|_from$|_as$|^set_by$|^scope_id$|^member_id$|credential_scope_id|` +
+	`^display_name$|^source$|^target$|^note$`)
 
-var notPersonColumn = regexp.MustCompile(`_agent_id$|_run_id$|_run$|_authored$|authority`)
+var notPersonColumn = regexp.MustCompile(`_agent_id$|_run_id$|_run$|_authored$|authority|^promoter_(class|isolated|operator_key_restricted)$`)
 
 func namesAPerson(column string) bool {
 	return personColumn.MatchString(column) && !notPersonColumn.MatchString(column)
@@ -297,47 +311,69 @@ func TestCensus_EveryStoreColumnThatNamesAPersonHasADecision(t *testing.T) {
 	}
 }
 
-// documentCensus is the document plane's part, by the source file that declares
-// the column and its name: the plane is created by internal/tools/builtin, one
-// database per scope.
+// documentCensus is the document plane's part, by table and column. The plane is
+// created by internal/tools/builtin, one database per scope, so its columns are
+// read from that package's source.
 var documentCensus = map[string]decision{
-	"document.go actor":                         {cleared, "document_actor_names", nil},
-	"document.go judged_by":                     {noName, "operator or an agent's name", nil},
-	"document.go subject":                       {noName, "what a fact is about, by its key in the knowledge base; a principal's binding is in subject_bindings", nil},
-	"document_annotations.go written_by":        {cleared, "document_actor_names", nil},
-	"document_deleted.go deleted_by":            {cleared, "document_actor_names", nil},
-	"document_lease.go owner":                   {cleared, "document_actor_names", nil},
-	"document_ontology_release.go actor":        {cleared, "document_actor_names", nil},
-	"document_release.go actor":                 {cleared, "document_actor_names", nil},
-	"document_render.go actor":                  {cleared, "document_render_actors", nil},
-	"document_review.go actor":                  {cleared, "document_actor_names", nil},
-	"document_review.go ruled_by":               {cleared, "document_actor_names", nil},
-	"document_review.go reverted_by":            {noName, "the id of the ruling that reverted it", nil},
-	"document_statements.go actor":              {cleared, "document_actor_names", nil},
-	"document_statements.go ruled_by":           {cleared, "document_actor_names", nil},
-	"document_statements.go judged_by":          {noName, "operator or an agent's name", nil},
-	"document_sync_binding.go subject":          {cleared, "document_sync_binding_subjects", nil},
-	"document_sync_binding.go subject_class":    {cleared, "document_sync_binding_subjects", nil},
-	"document_sync_binding.go subject_token":    {cleared, "document_sync_binding_subjects", nil},
-	"document_sync_git_folder.go subject":       {cleared, "document_sync_binding_subjects", nil},
-	"document_sync_git_folder.go subject_class": {cleared, "document_sync_binding_subjects", nil},
-	"document_sync_git_folder.go subject_token": {cleared, "document_sync_binding_subjects", nil},
-	"document_measure.go subject_id":            {noName, "the chunk a measure is of", nil},
-	"document_measure_declared.go subject_id":   {noName, "the chunk a measure is of", nil},
+	"chunk_annotations.written_by":         {cleared, "document_actor_names", nil},
+	"chunk_assets.generated_by":            {cleared, "document_picture_requests", nil},
+	"chunk_edges.actor":                    {cleared, "document_actor_names", nil},
+	"chunk_edges.ruled_by":                 {cleared, "document_actor_names", nil},
+	"chunk_edges.judged_by":                {noName, "operator or an agent's name", nil},
+	"chunk_memory_meta.judged_by":          {noName, "operator or an agent's name", nil},
+	"chunk_memory_meta.subject":            {noName, "what a fact is about, by its key in the knowledge base; a principal's binding is in subject_bindings", nil},
+	"chunk_memory_meta.origin":             kind,
+	"document_releases.note":               {kept, "written_text", nil},
+	"chunk_revisions.actor":                {cleared, "document_actor_names", nil},
+	"chunks.deleted_by":                    {cleared, "document_actor_names", nil},
+	"document_leases.owner":                {cleared, "document_actor_names", nil},
+	"document_releases.actor":              {cleared, "document_actor_names", nil},
+	"document_renders.actor":               {cleared, "document_render_actors", nil},
+	"document_sync_bindings.subject":       {cleared, "document_sync_binding_subjects", nil},
+	"document_sync_bindings.subject_class": {cleared, "document_sync_binding_subjects", nil},
+	"document_sync_bindings.subject_token": {cleared, "document_sync_binding_subjects", nil},
+	"document_sync_folders.subject":        {cleared, "document_sync_binding_subjects", nil},
+	"document_sync_folders.subject_class":  {cleared, "document_sync_binding_subjects", nil},
+	"document_sync_folders.subject_token":  {cleared, "document_sync_binding_subjects", nil},
+	"documents.deleted_by":                 {cleared, "document_actor_names", nil},
+	"measure_points.subject_id":            {noName, "the chunk a measure is of", nil},
+	"measure_point_terms.subject_id":       {noName, "the chunk a measure is of", nil},
+	"ontology_releases.actor":              {cleared, "document_actor_names", nil},
+	"statement_rulings.actor":              {cleared, "document_actor_names", nil},
+	"statement_rulings.ruled_by":           {cleared, "document_actor_names", nil},
+	"statement_rulings.reverted_by":        {noName, "the id of the ruling that reverted it", nil},
 }
 
-// documentColumn is a column in a CREATE or ALTER statement, or in a Go list of
-// columns to add ("deleted_by", "TEXT"). It does not see a column whose type is
-// written apart from its name, as chunk_assets.generated_by is
-// (picture_requests.go clears that one).
-var documentColumn = regexp.MustCompile("\\b([a-z_]+)(?:\",\\s*\"|\\s+)(?:TEXT|JSONB)\\b")
+// computedColumns are the ALTER statements whose table or column is a Go value,
+// by file and statement, with the text columns they add. A new one fails the
+// test until it is listed.
+var computedColumns = map[string][]string{
+	"document_asset_file.go ALTER TABLE chunk_assets ADD COLUMN `+col+` TEXT":             {"chunk_assets.generated", "chunk_assets.generated_input", "chunk_assets.generated_by"},
+	"document_deleted.go ALTER TABLE `+c.table+` ADD COLUMN `+c.col+` `+c.typ":            {"documents.deleted_by", "chunks.deleted_by"},
+	"document_editions.go ALTER TABLE chunks ADD COLUMN `+col+` TEXT":                     {"chunks.anchor", "chunks.stable_id"},
+	"document_ontology_content.go ALTER TABLE `+table+` ADD COLUMN ontology_content TEXT": nil,
+	"document_sync_git_images.go ALTER TABLE `+table+` ADD COLUMN images TEXT":            nil,
+	"document.go ALTER TABLE chunk_memory_meta ADD COLUMN `+col+` BIGINT":                 nil,
+	"document.go ALTER TABLE chunks ADD COLUMN `+col+` BIGINT":                            nil,
+}
 
-func TestCensus_EveryDocumentColumnThatNamesAPersonHasADecision(t *testing.T) {
+var (
+	goConst      = regexp.MustCompile("(\\w+)\\s*=\\s*`([^`]*)`")
+	constInDDL   = regexp.MustCompile("` \\+ (\\w+) \\+ `")
+	createTable  = regexp.MustCompile(`CREATE TABLE (?:IF NOT EXISTS )?(\w+) \(`)
+	ddlColumn    = regexp.MustCompile(`(?:^|,)\s*(\w+)\s+(?:TEXT|JSONB)\b`)
+	alterColumn  = regexp.MustCompile("ALTER TABLE (\\w+) ADD COLUMN (\\w+) (\\w+)")
+	computedStmt = regexp.MustCompile("ALTER TABLE [^\n]* ADD COLUMN [^\n]*")
+)
+
+// documentColumns reads the text columns the package declares, as table.column.
+func documentColumns(t *testing.T) map[string]bool {
+	t.Helper()
 	files, err := filepath.Glob("../tools/builtin/*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]bool{}
+	src, consts := map[string]string{}, map[string]string{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -346,24 +382,111 @@ func TestCensus_EveryDocumentColumnThatNamesAPersonHasADecision(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range documentColumn.FindAllStringSubmatch(string(b), -1) {
-			if !namesAPerson(m[1]) || m[1] == "source" {
+		src[filepath.Base(f)] = string(b)
+		for _, m := range goConst.FindAllStringSubmatch(string(b), -1) {
+			consts[m[1]] = m[2]
+		}
+	}
+	out, computed := map[string]bool{}, map[string]bool{}
+	for file, text := range src {
+		text = constInDDL.ReplaceAllStringFunc(text, func(s string) string {
+			if v, ok := consts[constInDDL.FindStringSubmatch(s)[1]]; ok {
+				return v
+			}
+			return s
+		})
+		for _, loc := range createTable.FindAllStringSubmatchIndex(text, -1) {
+			table, depth, end := text[loc[2]:loc[3]], 1, loc[1]
+			for ; end < len(text) && depth > 0; end++ {
+				switch text[end] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+				}
+			}
+			// The rebuild of chunk_edges makes it under this name.
+			table = strings.TrimSuffix(table, "_statements")
+			for _, m := range ddlColumn.FindAllStringSubmatch(text[loc[1]:end], -1) {
+				out[table+"."+m[1]] = true
+			}
+		}
+		for _, stmt := range computedStmt.FindAllString(text, -1) {
+			if m := alterColumn.FindStringSubmatch(stmt); m != nil {
+				if m[3] == "TEXT" || m[3] == "JSONB" {
+					out[m[1]+"."+m[2]] = true
+				}
 				continue
 			}
-			key := filepath.Base(f) + " " + m[1]
-			seen[key] = true
-			if _, ok := documentCensus[key]; !ok {
-				t.Errorf("%s: this document column can name a person and has no decision: say in documentCensus whether an erasure "+
-					"clears it or reports it, and make the erasure do so", key)
+			found := false
+			for known, columns := range computedColumns {
+				knownFile, knownStmt, _ := strings.Cut(known, " ")
+				if knownFile != file || !strings.HasPrefix(stmt, knownStmt) {
+					continue
+				}
+				found, computed[known] = true, true
+				for _, c := range columns {
+					if _, column, _ := strings.Cut(c, "."); !strings.Contains(text, `"`+column+`"`) {
+						t.Errorf("%s: computedColumns says %q adds %s, which the file does not name", file, knownStmt, c)
+					}
+					out[c] = true
+				}
+			}
+			if !found && strings.Contains(stmt, "`+") {
+				t.Errorf("%s: %s: list the text columns this adds in computedColumns", file, stmt)
 			}
 		}
 	}
-	if len(seen) < 15 {
-		t.Errorf("the scan found %d document columns that can name a person; it has stopped looking", len(seen))
+	for known := range computedColumns {
+		if !computed[known] {
+			t.Errorf("computedColumns: no statement %q is left", known)
+		}
 	}
-	for key := range documentCensus {
-		if !seen[key] {
-			t.Errorf("%s has a decision and no such column is declared there", key)
+	return out
+}
+
+func TestCensus_EveryDocumentColumnThatNamesAPersonHasADecision(t *testing.T) {
+	columns := documentColumns(t)
+	// Tables as they are declared: in one literal, with a shared constant, by an
+	// ALTER of its own and by one over a list.
+	for _, c := range []string{"documents.title", "chunk_edges.actor", "chunk_edges.ruled_by", "chunks.deleted_by", "measure_points.subject_id"} {
+		if !columns[c] {
+			t.Errorf("the scan does not find %s; it has stopped looking", c)
+		}
+	}
+	for c := range columns {
+		_, name, _ := strings.Cut(c, ".")
+		if _, ok := documentCensus[c]; !ok && namesAPerson(name) && name != "source" {
+			t.Errorf("%s can name a person and has no decision: say in documentCensus whether an erasure clears it or reports it, "+
+				"and make the erasure do so", c)
+		}
+	}
+	clears, err := erasure.DocumentPlaneClears()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for c, d := range documentCensus {
+		if !columns[c] {
+			t.Errorf("%s has a decision and no such column is declared", c)
+		}
+		if (d.fate == cleared) != clears[c] {
+			t.Errorf("%s: the census says %s, and an erasure's statement clears it: %v", c, d.fate, clears[c])
+		}
+	}
+}
+
+// A new column is caught by its name, so the names have to be the ones people
+// give a column that holds a person.
+func TestCensus_TheNamePatternKnowsHowAPersonIsNamed(t *testing.T) {
+	for _, name := range []string{"subject", "user_id", "created_by", "approver", "reviewer", "assignee", "recipient", "participant",
+		"subscriber", "created_for", "requested_from", "origin", "sender", "editor", "invitee", "on_behalf_of", "acting_as", "claimant"} {
+		if !namesAPerson(name) {
+			t.Errorf("a column called %q would be added without a decision", name)
+		}
+	}
+	for _, name := range []string{"payload", "created_at", "run_id", "def_id", "created_by_agent_id", "content_sha256"} {
+		if namesAPerson(name) {
+			t.Errorf("%q does not name a person", name)
 		}
 	}
 }
@@ -377,6 +500,9 @@ type censusRow struct {
 
 // nameIn is how column holds subject.
 func nameIn(column, subject string) string {
+	if column == "origin" {
+		return "surface_agent:" + subject
+	}
 	if column == "promoter_subject" || column == "promoter_acl_owner" {
 		return fmt.Sprintf(`{"tenant_id":"acme","subject":%q,"class":"member"}`, subject)
 	}

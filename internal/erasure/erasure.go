@@ -1285,20 +1285,10 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	s.eraseDurableWorkspaces(ctx, tenant, subject, req.DryRun, &res, fail)
 	s.eraseSurfaceTraces(ctx, tenant, subject, media, req.DryRun, &res, fail)
 
-	s.eraseSubjectTraces(ctx, tenant, subject, req.DryRun, &res, fail)
+	tracesGone := s.eraseSubjectTraces(ctx, tenant, subject, req.DryRun, &res, fail)
 
 	// ---- chats LAST ----
-	if req.DryRun {
-		res.Deleted["chats"] = len(sessions)
-	} else {
-		for _, id := range sessions {
-			if err := s.Store.DeleteSessionCascade(ctx, id); err != nil {
-				fail("chats", err)
-				continue
-			}
-			res.Deleted["chats"]++
-		}
-	}
+	s.eraseChats(ctx, sessions, tracesGone, req.DryRun, &res, fail)
 
 	// After every plane, so the event follows the erasure rather than racing it:
 	// a consumer re-checks the subject against what is left.
@@ -1338,6 +1328,31 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 				"the operation is idempotent.")
 	}
 	return res, nil
+}
+
+// eraseChats deletes the subject's chats, once what is found through them is
+// gone (tracesGone). The evaluations of the subject's runs and what was queued
+// from their chats are found only that way: with the chats gone too, a re-run
+// would find neither and report a clean erasure.
+func (s *Service) eraseChats(ctx context.Context, sessions []string, tracesGone, dryRun bool, res *Result, fail func(string, error)) {
+	if dryRun {
+		res.Deleted["chats"] = len(sessions)
+		return
+	}
+	if !tracesGone {
+		if len(sessions) > 0 {
+			fail("chats", errors.New("the chats were left in place because the rows found through them could not all be "+
+				"removed; re-run the erasure"))
+		}
+		return
+	}
+	for _, id := range sessions {
+		if err := s.Store.DeleteSessionCascade(ctx, id); err != nil {
+			fail("chats", err)
+			continue
+		}
+		res.Deleted["chats"]++
+	}
 }
 
 // retainedAccountTombstone names the users row an erasure keeps.
