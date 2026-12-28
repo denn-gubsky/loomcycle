@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -137,6 +138,33 @@ func TestRunner_TheTimeoutStopsALoopingBody(t *testing.T) {
 	_, err := New(nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 	if err == nil || !strings.Contains(err.Error(), "timeout") {
 		t.Fatalf("err = %v, want a timeout", err)
+	}
+}
+
+// One regular-expression match of some 20 seconds, which goja cannot interrupt:
+// the call and the registration are left soon after their time is up.
+func TestRunner_ABodyStuckInAMatchIsAbandoned(t *testing.T) {
+	const match = `/^(?=a)(a+)+$/.test("a".repeat(28) + "b")`
+	r := New(nil)
+	h := codeHook(`function hook(ev) { ` + match + ` }`)
+	h.Timeout = 20 * time.Millisecond
+	for i, stuck := range []func() error{
+		func() error {
+			_, err := r.Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
+			return err
+		},
+		func() error { return r.Compile(match + `; function hook(ev) {}`) },
+	} {
+		start := time.Now()
+		if err := stuck(); err == nil || !strings.Contains(err.Error(), "ran longer than") {
+			t.Errorf("err = %v, want a timeout", err)
+		}
+		if took := time.Since(start); took > 8*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
+			t.Errorf("left after %s, want about 2s after the timeout", took)
+		}
+		if n := r.bodies.Abandoned(); n != int64(i+1) {
+			t.Errorf("%d abandoned bodies counted, want %d", n, i+1)
+		}
 	}
 }
 

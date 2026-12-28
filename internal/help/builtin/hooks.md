@@ -407,6 +407,9 @@ characters, an array from `Array(n)` / `Array.from` — and `join` / `fill` on
 one — at 65,536 elements, an `ArrayBuffer` or typed array at 1 MiB. Past a cap
 the call throws a `RangeError`. These caps are a backstop, not a memory limit:
 a body that grows a string in a loop is bounded only by its time budget.
+A built-in call that runs on past the budget, such as a regular expression that
+backtracks, is left after about 2 seconds more: the hook has then timed out, and
+the call keeps a processor core until it is done.
 
 ## Channel hooks
 

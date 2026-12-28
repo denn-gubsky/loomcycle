@@ -76,6 +76,8 @@ type Runner struct {
 	mu    sync.Mutex
 	cache map[string]*list.Element // sha256 of the body → its entry in lru
 	lru   *list.List               // of *cached, most recently run first
+
+	bodies codejs.Abandoner
 }
 
 // cached is one compiled body in the cache.
@@ -104,15 +106,29 @@ func (r *Runner) Compile(src string) error {
 	}
 	rt := newRuntime(0, 0)
 	_ = rt.Set("Interruption", rt.NewDynamicObject(unavailableTool{rt}))
-	timer := time.AfterFunc(compileTimeout, func() { rt.Interrupt(errTopLevelTimeout) })
+	interrupted := make(chan struct{})
+	timer := time.AfterFunc(compileTimeout, func() {
+		rt.Interrupt(errTopLevelTimeout)
+		close(interrupted)
+	})
 	defer timer.Stop()
-	if _, err := rt.RunProgram(prog); err != nil {
+	var evalErr error // the body's until Run returns without ErrAbandoned
+	err = r.bodies.Run(context.Background(), "hook registration", interrupted, func() {
+		if _, err := rt.RunProgram(prog); err != nil {
+			evalErr = fmt.Errorf("evaluating the body: %w", err)
+			return
+		}
+		if _, ok := goja.AssertFunction(rt.Get("hook")); !ok {
+			evalErr = errors.New("the body defines no top-level hook(ev) function")
+		}
+	})
+	switch {
+	case errors.Is(err, codejs.ErrAbandoned):
+		return fmt.Errorf("evaluating the body: %w", errTopLevelTimeout)
+	case err != nil:
 		return fmt.Errorf("evaluating the body: %w", err)
 	}
-	if _, ok := goja.AssertFunction(rt.Get("hook")); !ok {
-		return errors.New("the body defines no top-level hook(ev) function")
-	}
-	return nil
+	return evalErr
 }
 
 var errTopLevelTimeout = errors.New("the body's top level ran longer than 1s")
@@ -206,7 +222,7 @@ func (r *Runner) Run(ctx context.Context, h *hooks.Hook, event string, payload a
 		}
 	}
 	for {
-		ret, next, err := r.runOnce(ctx, prog, ev, recorded, seed, anchor, h.Timeout)
+		ret, next, err := r.runOnce(ctx, h.Name, prog, ev, recorded, seed, anchor, h.Timeout)
 		if err != nil {
 			return hooks.CodeDecision{}, err
 		}
@@ -277,14 +293,21 @@ type call struct{ input json.RawMessage }
 
 // runOnce runs the body once, replaying recorded. It returns the value hook(ev)
 // returned, or the next call to make.
-func (r *Runner) runOnce(ctx context.Context, prog *goja.Program, ev map[string]any, recorded []record, seed uint32, anchor int64, budget time.Duration) (json.RawMessage, *call, error) {
+func (r *Runner) runOnce(ctx context.Context, name string, prog *goja.Program, ev map[string]any, recorded []record, seed uint32, anchor int64, budget time.Duration) (json.RawMessage, *call, error) {
 	rt := newRuntime(seed, anchor)
 	st := &replay{rt: rt, recorded: recorded}
 	_ = rt.Set("Interruption", rt.NewDynamicObject(&interruptionTool{rt: rt, st: st}))
 
 	stop := make(chan struct{})
 	defer close(stop)
+	interrupted := make(chan struct{})
 	safego.Go(ctx, "codehook.watch", func() {
+		defer func() {
+			// Every way out of the watcher but stop has interrupted the body.
+			if interruptCause(st.cause.Load()) != causeNone {
+				close(interrupted)
+			}
+		}()
 		// A watcher that panicked would leave a looping body with no time
 		// limit: stop the body instead (fail closed), as the run's own
 		// lifetime watcher does. The interrupt is retried under its own
@@ -300,36 +323,55 @@ func (r *Runner) runOnce(ctx context.Context, prog *goja.Program, ev map[string]
 		watched = true
 	})
 
-	ret, err := func() (goja.Value, error) {
-		if _, err := rt.RunProgram(prog); err != nil {
-			return nil, err
+	// The body's until Run returns without ErrAbandoned.
+	var (
+		out      json.RawMessage
+		returned bool
+		bodyErr  error
+	)
+	err := r.bodies.Run(ctx, "hook "+name, interrupted, func() {
+		var ret goja.Value
+		ret, bodyErr = func() (goja.Value, error) {
+			if _, err := rt.RunProgram(prog); err != nil {
+				return nil, err
+			}
+			fn, ok := goja.AssertFunction(rt.Get("hook"))
+			if !ok {
+				return nil, errors.New("the body defines no top-level hook(ev) function")
+			}
+			return fn(goja.Undefined(), codejs.StableJSValue(rt, ev))
+		}()
+		if bodyErr == nil {
+			returned = true
+			out, bodyErr = exportDecision(ret)
 		}
-		fn, ok := goja.AssertFunction(rt.Get("hook"))
-		if !ok {
-			return nil, errors.New("the body defines no top-level hook(ev) function")
-		}
-		return fn(goja.Undefined(), codejs.StableJSValue(rt, ev))
-	}()
-	if err == nil {
+	})
+	abandoned := errors.Is(err, codejs.ErrAbandoned)
+	if err != nil && !abandoned {
+		return nil, nil, fmt.Errorf("the hook failed: %w", err)
+	}
+	if !abandoned && returned {
 		// The body returned. The watcher may still fire in the instant after
 		// (an interrupt then lands on a runtime nobody uses), so a finished body
 		// is never reported as timed out or cancelled.
-		out, err := exportDecision(ret)
-		return out, nil, err
+		return out, nil, bodyErr
 	}
-	switch cause := interruptCause(st.cause.Load()); {
-	case cause == causeCancel:
+	switch interruptCause(st.cause.Load()) {
+	case causeCancel:
 		return nil, nil, ctx.Err()
-	case cause == causeTimeout:
+	case causeTimeout:
 		return nil, nil, fmt.Errorf("the hook ran longer than its %s timeout", budget)
-	case cause == causeWatcherFailed:
+	case causeWatcherFailed:
 		return nil, nil, errWatcherFailed
+	}
+	// Not interrupted, so not abandoned: st is the caller's again.
+	switch {
 	case st.diverged != "":
 		return nil, nil, errors.New(st.diverged)
 	case st.next != nil:
 		return nil, st.next, nil
 	default:
-		return nil, nil, thrown(err)
+		return nil, nil, thrown(bodyErr)
 	}
 }
 

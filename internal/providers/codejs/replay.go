@@ -74,9 +74,10 @@ type replayState struct {
 type interruptCause int32
 
 const (
-	causeNone    interruptCause = iota
-	causeCancel                 // ctx cancelled (operator/parent)
-	causeTimeout                // whole-run budget of active time elapsed
+	causeNone      interruptCause = iota
+	causeCancel                   // ctx cancelled (operator/parent)
+	causeTimeout                  // whole-run budget of active time elapsed
+	causeTurnLimit                // this turn ran for maxTurn with budget left
 )
 
 // interruptCause reads the authoritative stop reason set by interruptWatch.
