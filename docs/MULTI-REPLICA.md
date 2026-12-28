@@ -43,7 +43,7 @@ LB: round-robin or least-connections, any HTTP load balancer. **No sticky sessio
 | **Session-continuation lock** | `pg_try_advisory_lock(hash(session_id))` on a pinned conn | **v0.12.5** |
 | **Cross-replica steering + turn cancel** | `loomcycle.steer` / `loomcycle.turncancel` LISTEN/NOTIFY, routed to the replica that owns the run; same ack timeout as cancel | **v0.26.1**; every steering surface since **v1.100.0** |
 | **Token-limit ceilings** | each replica re-reads the `token_limits` rows every minute, so a budget written on one replica (`PUT /v1/_limits`, a gate's new-user budget) is enforced on all | **v1.142.0** |
-| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total in the shared `token_usage` ledger; a budget can be passed by what the other replicas spent in about the last minute | unreleased |
+| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total in the shared usage ledger, for the tenants that have a budget; a budget can be passed by what the other replicas spent in about the last minute | unreleased |
 | **Audit trail** | `audit_events`: one hash chain per tenant, appended by every replica through the store under a lock on the chain's head, so replicas never fork a chain (`docs/CONFIGURATION.md`, Audit trail) | **v1.142.0** |
 
 ## What stays per-replica
@@ -189,7 +189,11 @@ A run it was working on when it was reaped is recorded `failed` ("owner replica 
 
 ### A run ends while Postgres is unreachable
 
-The replica tries the run's final write again in the background for five minutes, so the status, the answer and the usage are recorded once Postgres is back. Until then the run reads `running`. If the replica stops in that time, the write is lost, and the run is later failed by the sweepers.
+The replica tries the run's final write again in the background for five minutes. Until it lands the run reads `running`. Once Postgres is back the write records the status, the answer and the usage, unless something else has ended the run by then: a cancel, or a sweeper that took the replica for dead. A run that has ended is never written over, so the answer is then lost, and the log says so (`a run's end came too late`). It is also lost if the replica stops in that time.
+
+### Postgres comes back after an outage
+
+Every replica's heartbeat is old at that moment, though every replica lives. So a replica sweeps for dead ones only if it reached Postgres on its previous sweep tick too (60 seconds apart by default) and its own heartbeat is fresh. The first tick after an outage does nothing, and the others have sent a heartbeat (every 30 seconds) before the next. A replica that did die in the outage is reaped one tick later. The stale-run sweeper waits one tick in the same way, on a single server as well, where it also covers a machine that was asleep.
 
 ## Limitations + sharp edges
 

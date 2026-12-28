@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -167,6 +168,10 @@ func TestWriteRunEnd_ARetryDoesNotReplaceAnotherEnd(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	logs := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	defer slog.SetDefault(prev)
 	srv.writeRunEnd(runEnd{runID: runID, status: store.RunCompleted, stopReason: "end_turn"})
 	waitRunEnds(t, srv)
 	run, err := srv.store.GetRun(context.Background(), runID)
@@ -175,6 +180,9 @@ func TestWriteRunEnd_ARetryDoesNotReplaceAnotherEnd(t *testing.T) {
 	}
 	if run.Status != store.RunCancelled {
 		t.Errorf("status = %s, want the cancel kept", run.Status)
+	}
+	if out := logs.String(); !strings.Contains(out, "came too late") || strings.Contains(out, "was written after a retry") {
+		t.Errorf("the log must say the answer was not recorded:\n%s", out)
 	}
 }
 

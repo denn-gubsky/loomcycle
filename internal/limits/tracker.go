@@ -18,6 +18,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -119,12 +121,22 @@ func tokensOf(a store.UsageAggregate) int64 {
 //
 // Only non-zero totals are returned.
 func MonthToDate(ctx context.Context, st MonthToDateStore, month time.Time) (map[UsageKey]int64, error) {
-	aggs, err := st.UsageReport(ctx, store.UsageQuery{
-		From:    month,
-		GroupBy: []store.UsageDimension{store.UsageByTenant, store.UsageByUser},
-	})
-	if err != nil {
-		return nil, err
+	return monthToDate(ctx, st, month, []string{""})
+}
+
+// monthToDate reads the ledger once per tenant given; "" reads every tenant's.
+func monthToDate(ctx context.Context, st MonthToDateStore, month time.Time, tenants []string) (map[UsageKey]int64, error) {
+	var aggs []store.UsageAggregate
+	for _, tenant := range tenants {
+		got, err := st.UsageReport(ctx, store.UsageQuery{
+			TenantID: tenant,
+			From:     month,
+			GroupBy:  []store.UsageDimension{store.UsageByTenant, store.UsageByUser},
+		})
+		if err != nil {
+			return nil, err
+		}
+		aggs = append(aggs, got...)
 	}
 	carried, err := st.UsageCarryForMonth(ctx, month)
 	if err != nil {
@@ -249,13 +261,13 @@ func (t *Tracker) ReloadUsage(ctx context.Context) error {
 		return nil
 	}
 	t.mu.RLock()
-	budgets := len(t.limits)
+	tenants := t.budgetedTenantsLocked()
 	t.mu.RUnlock()
-	if budgets == 0 {
+	if len(tenants) == 0 {
 		return nil
 	}
 	month := MonthStart(t.now())
-	mtd, err := MonthToDate(ctx, t.store, month)
+	mtd, err := monthToDate(ctx, t.store, month, tenants)
 	if err != nil {
 		return err
 	}
@@ -276,6 +288,33 @@ func (t *Tracker) ReloadUsage(ctx context.Context) error {
 	return nil
 }
 
+// maxTenantReads is how many tenants a usage reload reads one by one before
+// one read of the whole ledger is the cheaper way.
+const maxTenantReads = 20
+
+// budgetedTenantsLocked is which tenants' usage a reload has to read: those a
+// ceiling is set for, found by the ledger's (tenant, time) index. {""} is every
+// tenant: an operator ceiling counts them all, and the shared tenant "" cannot
+// be asked for by itself. The counters of a tenant left out are not compared
+// with anything.
+func (t *Tracker) budgetedTenantsLocked() []string {
+	seen := map[string]bool{}
+	for k := range t.limits {
+		scope, rest, _ := strings.Cut(k, "|")
+		// A scope id may hold the separator; a tenant with one in its name reads
+		// as a shorter name, so its reload falls back to every tenant.
+		tenant, id, _ := strings.Cut(rest, "|")
+		if scope == "operator" || tenant == "" || (scope == "tenant" && id != "") {
+			return []string{""}
+		}
+		seen[tenant] = true
+	}
+	if len(seen) > maxTenantReads {
+		return []string{""}
+	}
+	return slices.Collect(maps.Keys(seen))
+}
+
 // scopeTotals sums per-(tenant, user) usage into the three scopes' counters,
 // keyed as Tracker keeps them.
 func scopeTotals(mtd map[UsageKey]int64) (operator int64, tenant, user map[string]int64) {
@@ -286,6 +325,16 @@ func scopeTotals(mtd map[UsageKey]int64) (operator int64, tenant, user map[strin
 		user[userKey(k.TenantID, k.UserID)] += tok
 	}
 	return operator, tenant, user
+}
+
+// reloadTimeout bounds each reload by itself: a ledger read that hangs must not
+// keep the ceilings from being read again.
+const reloadTimeout = 30 * time.Second
+
+func withReloadTimeout(ctx context.Context, reload func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, reloadTimeout)
+	defer cancel()
+	return reload(ctx)
 }
 
 // RunLimitsReloader reloads tr's ceilings every interval until ctx ends, and,
@@ -301,13 +350,13 @@ func RunLimitsReloader(ctx context.Context, tr *Tracker, interval time.Duration,
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if err := tr.ReloadLimits(ctx); err != nil && ctx.Err() == nil {
+			if err := withReloadTimeout(ctx, tr.ReloadLimits); err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "limits: reload failed; the cached limits stay in force", "err", err)
 			}
 			if !sharedLedger {
 				continue
 			}
-			if err := tr.ReloadUsage(ctx); err != nil && ctx.Err() == nil {
+			if err := withReloadTimeout(ctx, tr.ReloadUsage); err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "limits: usage reload failed; other replicas' latest calls are not counted here", "err", err)
 			}
 		}

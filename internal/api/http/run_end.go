@@ -67,12 +67,29 @@ func (s *Server) writeRunEnd(end runEnd) {
 			time.Sleep(delay)
 			delay = min(2*delay, maxRunEndRetryDelay)
 			if err = s.tryRunEnd(end); err == nil {
-				slog.Info("store: a run's end was written after a retry", "run_id", end.runID, "status", string(end.status))
+				s.logRetriedEnd(end)
 				return
 			}
 		}
 		slog.Error("store: a run's end could not be written; its answer is lost and the stale-run sweeper will fail it", "run_id", end.runID, "status", string(end.status), "err", err)
 	})
+}
+
+// logRetriedEnd says what a retry that returned no error came to. The store
+// leaves a run that has ended as it is and does not say so, and between the
+// first try and this one a sweeper may well have failed it.
+func (s *Server) logRetriedEnd(end runEnd) {
+	ctx, cancel := context.WithTimeout(context.Background(), runEndWriteTimeout)
+	defer cancel()
+	run, err := s.store.GetRun(ctx, end.runID)
+	switch {
+	case err != nil:
+		slog.Warn("store: a run's end was tried again without an error, but its row could not be read back", "run_id", end.runID, "status", string(end.status), "err", err)
+	case run.Status != end.status || run.StopReason != end.stopReason:
+		slog.Error("store: a run's end came too late: something else had ended it, and its answer is not recorded", "run_id", end.runID, "status", string(end.status), "recorded_status", string(run.Status), "recorded_stop_reason", run.StopReason)
+	default:
+		slog.Info("store: a run's end was written after a retry", "run_id", end.runID, "status", string(end.status))
+	}
 }
 
 func (s *Server) tryRunEnd(end runEnd) error {

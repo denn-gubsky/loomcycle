@@ -309,6 +309,7 @@ func (b *boot) startCluster() {
 		advisoryLock = coord.NewAdvisoryLock(pgStore.Pool())
 		replicasSweeper := coord.NewReplicasSweeper(pgStore.Pool(), coord.ReplicasSweeperConfig{
 			Lock:       advisoryLock,
+			ReplicaID:  cfg.Env.ReplicaID,
 			Interval:   cfg.Env.ReplicasSweepInterval,
 			StaleAfter: cfg.Env.ReplicasStaleAfter,
 		})

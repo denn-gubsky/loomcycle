@@ -482,6 +482,7 @@ func (s *Scheduler) fireSlot(ctx context.Context, row store.ScheduleDueRow, def 
 	if def.Delivery == "sync" && !disabled {
 		var full bool
 		if freeSync, syncRunning, full = s.syncs.take(row.DefID, def.TenantID, s.cfg.MaxConcurrentFires); full {
+			s.logger.Info("scheduler: schedule: as many document syncs are running here as may at once — its slot stays due for a later tick", "schedule", row.Name, "tenant", def.TenantID)
 			return row, false
 		}
 	}

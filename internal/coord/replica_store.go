@@ -202,6 +202,7 @@ type HeartbeatConfig struct {
 const (
 	defaultHeartbeatInterval = 30 * time.Second
 	defaultShutdownTimeout   = 5 * time.Second
+	beatTimeout              = 10 * time.Second
 )
 
 // Heartbeat is the background goroutine that keeps this replica's row
@@ -283,6 +284,10 @@ func (h *Heartbeat) Claim(ctx context.Context, startedBefore time.Time) error {
 // of its own that the reap would take for the earlier process's. Those are
 // left to the run-heartbeat sweeper and the slot recount.
 func (h *Heartbeat) beat(ctx context.Context) {
+	// Bounded, or a write left hanging on a connection that died with the
+	// database holds up the heartbeats that would follow its return.
+	ctx, cancel := context.WithTimeout(ctx, beatTimeout)
+	defer cancel()
 	if !h.claimed {
 		previous, err := h.store.Claim(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce)
 		if err != nil {

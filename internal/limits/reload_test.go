@@ -3,6 +3,8 @@ package limits
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -240,4 +242,83 @@ func (c *countingLedger) UsageReport(ctx context.Context, q store.UsageQuery) ([
 func (c *countingLedger) TokenLimitsAll(ctx context.Context) ([]store.TokenLimitRow, error) {
 	c.ceilings.Add(1)
 	return c.fakeStore.TokenLimitsAll(ctx)
+}
+
+// tenantLedger answers a usage read for the tenant asked, as the stores do,
+// and notes whom it was asked for and whether the read was bounded.
+type tenantLedger struct {
+	fakeStore
+	asked     []string
+	unbounded bool
+}
+
+func (l *tenantLedger) UsageReport(ctx context.Context, q store.UsageQuery) ([]store.UsageAggregate, error) {
+	l.asked = append(l.asked, q.TenantID)
+	if _, ok := ctx.Deadline(); !ok {
+		l.unbounded = true
+	}
+	var out []store.UsageAggregate
+	for _, a := range l.aggs {
+		if q.TenantID == "" || a.TenantID == q.TenantID {
+			out = append(out, a)
+		}
+	}
+	return out, l.err
+}
+
+// TestTracker_AUsageReloadReadsOnlyTheTenantsWithABudget: the ledger is found
+// by tenant, so a reload does not add up everybody's month to enforce one
+// tenant's budget. An operator budget, the shared tenant's and a long list
+// need the whole.
+func TestTracker_AUsageReloadReadsOnlyTheTenantsWithABudget(t *testing.T) {
+	many := []store.TokenLimitRow{}
+	for i := range maxTenantReads + 1 {
+		many = append(many, store.TokenLimitRow{TenantID: fmt.Sprintf("t%d", i), Scope: "tenant", HardLimit: i64(500)})
+	}
+	user := store.TokenLimitRow{TenantID: "acme", Scope: "user", ScopeID: "u|1", HardLimit: i64(500)}
+	tenant := store.TokenLimitRow{TenantID: "beta", Scope: "tenant", HardLimit: i64(500)}
+	for name, tc := range map[string]struct {
+		limits []store.TokenLimitRow
+		want   []string
+	}{
+		"two tenants": {[]store.TokenLimitRow{user, tenant}, []string{"acme", "beta"}},
+		"operator":    {[]store.TokenLimitRow{user, {Scope: "operator", HardLimit: i64(500)}}, []string{""}},
+		"shared":      {[]store.TokenLimitRow{user, {Scope: "user", ScopeID: "u1", HardLimit: i64(500)}}, []string{""}},
+		"many":        {many, []string{""}},
+		"none":        {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := &tenantLedger{fakeStore: fakeStore{limits: tc.limits}}
+			tr := New(l)
+			if err := tr.Seed(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			l.asked = nil
+			l.aggs = []store.UsageAggregate{agg("acme", "u|1", 600, 0), agg("beta", "u2", 600, 0)}
+			if err := tr.ReloadUsage(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(l.asked)
+			if !slices.Equal(l.asked, tc.want) {
+				t.Errorf("read the usage of %q, want %q", l.asked, tc.want)
+			}
+			if name == "two tenants" && (tr.Check("acme", "u|1").Allowed || tr.Check("beta", "u2").Allowed) {
+				t.Error("a tenant over its budget is still admitted")
+			}
+		})
+	}
+}
+
+// TestRunLimitsReloader_BoundsEachReload: a ledger read that hangs must not
+// stop the ceilings from being read again.
+func TestRunLimitsReloader_BoundsEachReload(t *testing.T) {
+	l := &tenantLedger{fakeStore: fakeStore{limits: []store.TokenLimitRow{{Scope: "operator", HardLimit: i64(500)}}}}
+	tr := New(l)
+	if err := tr.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l.unbounded = false
+	if err := withReloadTimeout(context.Background(), tr.ReloadUsage); err != nil || l.unbounded {
+		t.Errorf("reload = %v, without a deadline = %v; want a bounded read", err, l.unbounded)
+	}
 }
