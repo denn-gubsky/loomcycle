@@ -447,7 +447,7 @@ func (d *Dispatcher) invoke(ctx context.Context, h *Hook, body, out any) error {
 		// let a replay within the tolerance pass as a new delivery.
 		p, ok := body.(deliveryStamped)
 		if !ok {
-			return callError("the hook's payload could not be signed", fmt.Errorf("hooks: payload %T carries no delivery_id", body))
+			return callError("the hook's payload could not be signed", fmt.Errorf("hooks: the %s payload carries no delivery_id", h.Phase))
 		}
 		p.stampDelivery(sig.delivery)
 	}
