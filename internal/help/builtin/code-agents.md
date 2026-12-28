@@ -283,9 +283,10 @@ your code runs, and the constructor every function inherits throws an
 `EvalError`: a body cannot build code from a string. When the agent is
 created, code is refused that is over 256 KiB, nests more than 500 levels deep,
 chains more than 2,000 operators, calls or members (`a + b + c`), or has
-regular expressions of more than 400,000 characters in all, counted with their
-repeats written out (`(?:ab){1000}` is 2,000). Functions that call each other
-more than 2,000 deep fail the run.
+regular expressions that would take more than about 64 MB to compile, all of
+them together: counted repeats are written out, so `(?:...){1000}` takes a
+thousand times what is in it. Functions that call each other more than 2,000
+deep fail the run.
 Capabilities reach the JS **only** as `tools`
 bindings dispatched by the loop: outbound HTTP via the `WebFetch` / `HTTP`
 built-ins (or an MCP server) under the agent's `allowed_hosts`; filesystem
