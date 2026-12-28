@@ -252,6 +252,7 @@ func endAppBinding(a appAddr) {
 	delete(e.bindings, a.key.Gen)
 	e.mu.Unlock()
 	if b != nil {
+		b.over()
 		e.emitUnrecorded(b, b.records.close())
 	}
 }

@@ -3740,7 +3740,7 @@ func (s *Server) trySessionLock(id string) (*sessionHold, bool) {
 		return nil, false
 	}
 	h := &sessionHold{cluster: s.sessionLockPG, id: id, local: local}
-	if !h.reacquire() {
+	if !h.reacquire(context.Background()) {
 		local()
 		return nil, false
 	}
@@ -3771,12 +3771,12 @@ type sessionHold struct {
 }
 
 // reacquire takes the cluster lock, if it is not held. It reports false when
-// another replica holds the session.
-func (h *sessionHold) reacquire() bool {
+// another replica holds the session, or ctx ended first. The lock outlives ctx.
+func (h *sessionHold) reacquire(ctx context.Context) bool {
 	if h == nil || h.cluster == nil || h.remote != nil {
 		return true
 	}
-	release, ok := h.cluster.TryLock(context.Background(), h.id)
+	release, ok := h.cluster.TryLock(ctx, h.id)
 	if !ok {
 		return false
 	}
@@ -5775,13 +5775,9 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	// review waits for a verdict: either can take far longer than a client
 	// keeps its stream, so neither stops when the client leaves (RFC ET P1
 	// decision D4, owner 2026-10-21), and a client re-attaches through
-	// GET /v1/runs/{run_id}/stream. Each holds its session until it ends
-	// (RunOnce hands the session lock to the detached run). Its run slot is
-	// held as a fresh detached run's is — until this request returns — except
-	// a review's: this request waits for the verdict, keeping the slot the
-	// held run runs in, as it always has.
+	// GET /v1/runs/{run_id}/stream. Each holds its session and its run slot
+	// until it ends (RunOnce hands both to the detached run).
 	in.Detached = body.Interactive || body.Review
-	in.HoldUntilEnd = body.Review
 
 	rs := &runStartStream{s: s, w: w, r: r, parent: connector.StripRuntimeParentContext(body.ParentContext)}
 	rs.run(in, func(err error) { s.writeRunStartError(w, r, err, true) })
@@ -8908,6 +8904,23 @@ func (s *Server) CompactRun(ctx context.Context, runID string) (connector.Compac
 	return s.compactRunWithSource(ctx, runID, store.InterruptResolvedByAPI)
 }
 
+// summarizeHoldingSlot makes a manual compaction's summary call. A parked run
+// has lent its slot, and the summary computes for it: the slot is taken back for
+// the call, so summaries stay under the global cap.
+func (s *Server) summarizeHoldingSlot(ctx context.Context, runID string, summarize func() (string, error)) (string, error) {
+	letGo, err := s.holdSlotOf(ctx, runID)
+	if err != nil {
+		return "", &compactErr{status: http.StatusTooManyRequests, code: "no_run_slot",
+			msg: "no run slot came free for the summary; retry shortly", retryAfter: 5}
+	}
+	defer letGo() // also when a driver panics: a lost hold keeps the slot for the run's life
+	summary, err := summarize()
+	if err != nil {
+		return "", &compactErr{status: http.StatusBadGateway, msg: "summarize: " + err.Error()}
+	}
+	return summary, nil
+}
+
 // compactRunWithSource is the shared compaction core. It returns a *compactErr
 // on every failure path (carrying the status/code the HTTP handler maps) and a
 // CompactResult on success — including the Compacted:false "noop" outcome for a
@@ -9113,9 +9126,11 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 		ParentContext: run.ParentContext})
 	summCtx = tools.WithAgentName(summCtx, run.Agent)
 	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
-	summary, serr := loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)
+	summary, serr := s.summarizeHoldingSlot(ctx, runID, func() (string, error) {
+		return loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)
+	})
 	if serr != nil {
-		return connector.CompactResult{}, &compactErr{status: http.StatusBadGateway, msg: "summarize: " + serr.Error()}
+		return connector.CompactResult{}, serr
 	}
 	summary = strings.TrimSpace(summary)
 	if summary == "" {

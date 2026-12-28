@@ -63,7 +63,8 @@ func translateEvent(ev providers.Event, info a2asdk.TaskInfoProvider) []a2asdk.E
 		// A run waiting for a slot is still what A2A calls SUBMITTED, the
 		// state the task already has; the EventStarted that follows the
 		// admission is what moves it to WORKING. A status event here would
-		// claim WORKING for a run that has not started.
+		// claim WORKING for a run that has not started. A running run that
+		// waits to take back the slot it lent stays WORKING.
 		return nil
 
 	default:

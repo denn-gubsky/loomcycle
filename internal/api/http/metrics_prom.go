@@ -141,11 +141,11 @@ func (s *Server) renderMetricsProm(w http.ResponseWriter, view promView) {
 	writeGauge(w, "loomcycle_concurrency_queued",
 		"Runs waiting in the queue for a slot (semaphore queued count).",
 		replicaLabels, float64(semStats.Queued))
-	// A lent run holds no slot and is not queued, yet counts against the queue
-	// bound with the queued ones: without this series the queue looks to have
-	// room that admission refuses.
+	// A lent run holds no slot and is not queued, yet is alive, and one waiting
+	// for a lane counts against the queue bound with the queued ones: without
+	// this series the queue looks to have room that admission refuses.
 	writeGauge(w, "loomcycle_concurrency_lent",
-		"Admitted runs that lent their slot while a model call waits for a provider lane; they count against the queue bound with the queued runs.",
+		"Admitted runs that lent their slot while they wait: for a provider lane (these count against the queue bound with the queued runs) or for a person (these do not).",
 		replicaLabels, float64(semStats.Lent))
 
 	// TODO(RFC BL): per-scope memory footprint gauge (row count / bytes per

@@ -207,19 +207,23 @@ func TestHandleMessages_HeldContinuationKeepsItsSessionAfterTheClientLeaves(t *t
 	g.approve(t, runID)
 }
 
-// ...and keeps its run slot: with one slot, a run that refuses to wait is
-// refused while the continuation is held, client gone or not.
-func TestHandleMessages_HeldContinuationKeepsItsRunSlotAfterTheClientLeaves(t *testing.T) {
+// ...and stays counted as a run that lent its slot: the client leaving must not
+// end the run's accounting. Held for a person it computes nothing, so with one
+// slot another run still gets through (H-4).
+func TestHandleMessages_HeldContinuationKeepsItsSlotLentAfterTheClientLeaves(t *testing.T) {
 	g := newGoldenServer(t, goldenOpts{maxRuns: 1})
 	sid := g.completedSession("plain")
 	_, runID := g.heldContinuationClientGone(t, sid)
+	waitSlots(t, g.srv.sem, 0, 0, 1)
 
-	r := g.post("/v1/runs", goldenRunBody("plain", "no room", `"admission":"reject"`))
+	r := g.post("/v1/runs", goldenRunBody("plain", "room", `"admission":"reject"`))
 	r.drain(t)
-	if r.status != http.StatusTooManyRequests {
-		t.Errorf("a reject-admission run while the continuation is held: %d %s, want 429", r.status, r.body)
+	if r.status != http.StatusOK {
+		t.Errorf("a reject-admission run while the continuation is held: %d %s, want 200", r.status, r.body)
 	}
+	waitSlots(t, g.srv.sem, 0, 0, 1)
 	g.approve(t, runID)
+	waitSlots(t, g.srv.sem, 0, 0, 0)
 }
 
 // heldContinuationClientGone starts a review continuation of sid, waits until

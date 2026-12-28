@@ -22,7 +22,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	runcancel "github.com/denn-gubsky/loomcycle/internal/cancel"
-	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/contextplugin"
 	"github.com/denn-gubsky/loomcycle/internal/fence"
@@ -260,6 +259,23 @@ type RunOptions struct {
 	// OnInputPark, when non-nil, is told when a park for input begins (true)
 	// and ends (false): OnReviewHold's twin, for the same clock.
 	OnInputPark func(parked bool)
+	// SlotInUse, when non-nil, reports work outside the loop that computes
+	// under this run's slot while the run itself waits: a resident sub-agent,
+	// a workspace program that may call models. The run then keeps its slot.
+	// Asked under the slot's lock (concurrency.RunSlot.LendParkedUnless).
+	SlotInUse func() bool
+	// OnSlotIdle, when non-nil, is told that the run holds no slot: it lent it
+	// to wait for a person, or waits for one to go on. What a run without a
+	// slot must not keep is let go there. It may be told again; it must not
+	// wait for other runs.
+	OnSlotIdle func()
+	// OnSlotBack, when non-nil, is asked before each turn, the run holding its
+	// slot or about to wait for it, for what takes back what was let go
+	// meanwhile; nil for nothing. What it returns runs once the run holds its
+	// slot, may wait until its ctx ends (the run cancelled, the turn stopped),
+	// and refuses the turn with an error: ErrTurnCancelled (TurnCancelCause)
+	// parks an interactive run again, any other ends the run.
+	OnSlotBack func() (take func(context.Context) error)
 	// IdleExtend, when non-nil, is asked when a park's IdleTimeout deadline
 	// passes, and only then (never on a timer): a time after now extends the
 	// wait to it, where it is asked again; the zero time, or one not after
@@ -1622,6 +1638,9 @@ func (o *RunOptions) endTurnOrIdle() string {
 // suggested, when non-nil, is the park's suggestion call's result (RFC IS):
 // it ends the park with parkSuggestion so the caller emits it on the run's
 // goroutine and parks again.
+//
+// The run's slot is lent for the park (lendSlot), but not while the park's
+// suggestion call is out, which computes under it.
 func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Time, pp *parkPause, cw *childWatch, suggested <-chan string) (steer.Message, parkEnd) {
 	defer providers.BeginWait(ctx)()
 	t := time.NewTicker(parkHeartbeatInterval)
@@ -1643,8 +1662,21 @@ func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Ti
 	if opts.childWakeRefused {
 		changed = nil
 	}
+	lend := func() <-chan struct{} {
+		if suggested != nil {
+			return nil // the caller parks again once the call has ended
+		}
+		return lendSlotToPark(ctx, opts)
+	}
+	lendRetry := lend()
 	for {
 		select {
+		case <-lendRetry:
+			// The same change may wake the run: then it needs its slot.
+			if !pp.recording() && cw.wakes(ctx, opts) {
+				return steer.Message{}, parkChildEnded
+			}
+			lendRetry = lend()
 		case m, ok := <-opts.SteerQueue:
 			if !ok {
 				return steer.Message{}, parkGone
@@ -1664,6 +1696,7 @@ func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Ti
 			if opts.OnHeartbeat != nil {
 				opts.OnHeartbeat()
 			}
+			lendRetry = lend() // what kept the slot in use may have ended
 		case <-pp.declared():
 			pp.onDeclared()
 		case <-pp.lifted():
@@ -4411,6 +4444,21 @@ func (s *runState) beginIteration(ctx, iterCtx context.Context, iterSpan trace.S
 		iterSpan.End()
 		return iterCtx, exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: s.totalUsage}, err)
 	}
+	// Before anything below computes or reads a provider's queue.
+	if err := takeSlotBack(ctx, s.opts, s.opts.ArmTurnCancel, s.emit); err != nil {
+		iterSpan.End()
+		if errors.Is(err, ErrTurnCancelled) {
+			// Stopped before its turn computed anything: it parks again, as
+			// for a turn stopped while its call waits (callFailed).
+			var resumed bool
+			s.messages, s.lastCtxTokens, resumed = finishTurnCancel(ctx, s.opts, s.messages, iter, s.lastCtxTokens, s.preambleTokens, reasonFromCause(err), s.emit, func() {})
+			if !resumed {
+				return iterCtx, loopExit{ctl: loopEnd}
+			}
+			return iterCtx, loopExit{ctl: loopNext}
+		}
+		return iterCtx, exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: s.totalUsage}, err)
+	}
 	// Queue-aware routing after the start (queueMoveAt). First here, before
 	// steer: the stateful loop moves after its steer instead, because its
 	// move needs the step's rebuilt conversation.
@@ -4914,15 +4962,9 @@ func (s *runState) callFailed(ctx, turnCtx context.Context, iterSpan trace.Span,
 		if !resumed {
 			return loopExit{ctl: loopEnd}
 		}
-		// A call waiting for its lane lends the run's global slot, and
-		// it could not take it back under the cancelled turn when none
-		// was free. Take it back under the run's own ctx before the run
-		// computes again: the next turn may be routed to a provider no
-		// lane gates, which would never take it back on its own. A
-		// no-op when the slot is not lent.
-		if concurrency.RunSlotFrom(ctx).Reclaim(ctx) != nil {
-			return loopExit{ctl: loopEnd}
-		}
+		// The slot this call lent while it waited for its lane is taken
+		// back at the top of the next iteration (takeSlotBack), whatever
+		// provider the next turn goes to.
 		return loopExit{ctl: loopNext}
 	}
 	// The run's own ctx ended while the call was out (blocked in a provider's
@@ -5638,10 +5680,9 @@ func (s *runState) finishAnswer(ctx context.Context, iterSpan trace.Span, iter i
 	// The turn has ended: children started to stop with it do now.
 	s.bg.EndTurn(runcancel.CauseWithReason("its parent ended its turn (on_parent_end: cancel)"))
 	// Persistent interactive run: park instead of terminating. Wait
-	// for the operator's next instruction (or Cancel). The run holds
-	// its concurrency slot while idle — the documented fairness
-	// trade-off of an always-on terminal agent (bounded by the
-	// existing per-user / global run caps).
+	// for the operator's next instruction (or Cancel). The run lends
+	// its concurrency slot while idle (lendSlot) and keeps its place
+	// in its user's cap.
 	if s.opts.interactiveAtBoundary(ctx) && s.opts.SteerQueue != nil && !s.closingTurn {
 		if s.opts.OnTurnEnd != nil {
 			s.opts.OnTurnEnd(iterStop)

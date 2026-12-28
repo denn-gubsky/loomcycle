@@ -96,14 +96,14 @@ func (s *Sampler) Run(ctx context.Context) {
 // (errors are NOT fatal — a transient store outage shouldn't
 // crash loomcycle).
 func (s *Sampler) sampleOnce(ctx context.Context, now time.Time) error {
-	// 1. Idle gate. If nothing is running AND nothing is queued,
-	//    skip — no /proc read, no DB write.
-	active, queued := 0, 0
+	// 1. Idle gate. If nothing is running, queued or waiting with its
+	//    slot lent (an idle chat is still a live run), skip — no /proc read, no DB write.
+	active, queued, lent := 0, 0, 0
 	if s.sem != nil {
 		st := s.sem.Stats()
-		active, queued = st.Active, st.Queued
+		active, queued, lent = st.Active, st.Queued, st.Lent
 	}
-	if active == 0 && queued == 0 {
+	if active == 0 && queued == 0 && lent == 0 {
 		return nil
 	}
 
