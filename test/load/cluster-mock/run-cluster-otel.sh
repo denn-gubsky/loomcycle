@@ -191,7 +191,7 @@ services:
       POSTGRES_DB: loomcycle
     ports: ["127.0.0.1:$PG_PORT:5432"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d loomcycle"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d loomcycle"]
       interval: 2s
       retries: 30
 

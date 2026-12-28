@@ -702,10 +702,13 @@ Requirements / notes:
   replica writes there is dropped, with a warning, the next time the scope is
   checked, and is not copied. A scope that holds documents needs two roles, so allow for twice
   the roles in any role-count limit.
-- **Backups:** SQL Memory is included in the runtime JSON snapshot — see
-  *Snapshot integration* below. A database-level backup of the aux DB / the
-  sqlmem root is still recommended for large datasets (the snapshot is built
-  in-memory under a 512 MB cap). On sqlite back up the whole sqlmem root
+- **Backups:** back up the aux database itself, with the main one and the
+  cluster's roles; [`BACKUP.md`](BACKUP.md) has the commands. Dump it as a
+  **superuser**: the scope roles own their tables, so `pg_dump` as the admin
+  role fails with `permission denied for table …`. The runtime JSON snapshot
+  includes SQL Memory too (see *Snapshot integration* below), but it is not a
+  backup: it is built in memory under a 512 MB cap, and a restore does not write
+  a scope whose own rows are in the way. On sqlite back up the whole sqlmem root
   (`<DataDir>/sqlmem/`, or `sqlmem_root`): each scope is a `<scope>.db` and a
   `<scope>.doc.db` (with their `-wal`/`-shm` sidecars), and the documents live
   only in the `.doc.db` files. A backup rule that matches `*.db` already covers
@@ -729,12 +732,13 @@ to one the runtime created itself. `run` scopes are never snapshotted.
   SQL Memory schema name in them to the target's name for that scope, so a dump
   from another installation, or one taken before `migrate-names`, lands under
   the target's own names. Table data is not rewritten.
-- **Whole or not at all:** a scope is restored only if each table of the snapshot
-  is missing or empty, or already holds every row the snapshot has for it. If not,
-  nothing in the scope is changed, it counts in `sqlmem_scopes_skipped`, and
-  `sqlmem_skipped` and a warning name the tables in the way. So a second restore
-  of the same snapshot succeeds, and a restore into a scope in use does not bring
-  lost rows back.
+- **Whole or not at all, and not a repair:** a scope is restored only if each table
+  of the snapshot is missing or empty, or already holds every row the snapshot has
+  for it. If not, nothing in the scope is changed, it counts in
+  `sqlmem_scopes_skipped`, and `sqlmem_skipped` and a warning name the tables in
+  the way. So a second restore of the same snapshot succeeds, and a restore into a
+  scope in use does not bring lost rows or lost documents back. Restore into an
+  empty deployment, or from a [backup](BACKUP.md).
 - **Per-scope cap:** set `sqlmem_snapshot_max_scope_bytes` (off by default) and a
   scope whose serialized dump exceeds it is **excluded** from the snapshot and
   recorded in the section's `skipped_scopes` (capture and restore both warn) — so one

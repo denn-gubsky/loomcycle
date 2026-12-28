@@ -37,7 +37,7 @@ services:
     volumes:
       - cluster-pg-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U loomcycle -d loomcycle"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U loomcycle -d loomcycle"]
       interval: 5s
       retries: 12
 
