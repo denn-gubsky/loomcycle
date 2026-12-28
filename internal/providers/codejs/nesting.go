@@ -23,12 +23,15 @@ const (
 	// In 5,462 published npm files the deepest reached 41.
 	maxNesting = 500
 
-	// maxOpeners bounds the opening brackets in the whole source, wherever they
-	// stand: the bound that holds however the source is read (see checkNesting).
-	// One opening bracket costs the parser at most about 4 KiB of stack
-	// (measured), so this many stay under the 512 MiB a goroutine can use. In
-	// the same files the densest of at most 256 KiB, a body's size limit, has
-	// 6,500.
+	// maxOpeners bounds the opening brackets in the whole source, counted
+	// without regard to what is code and what is text. This count, not the scan,
+	// is what keeps the parser within its stack: however goja reads the source,
+	// each level it goes down consumes a token, a level that costs more than a
+	// few hundred bytes starts with a bracket of its own, and no reading has
+	// more brackets than the source has. Measured on goja alone, this many take
+	// under 256 MiB, and 256 KiB of anything else (a body's size limit) under
+	// 64, of the 512 MiB a goroutine can use. In the same files the densest of
+	// at most 256 KiB has 6,500.
 	maxOpeners = 80_000
 
 	// maxRereads bounds the nesting of what goja's parser may read twice, since
@@ -135,10 +138,10 @@ type nestingScan struct {
 // source with no whole reading (a bracket or a string is left open, or closed
 // by the wrong one) is refused here: goja would go on parsing after the error.
 //
-// What is left is a source whose brackets match and that has another syntax
-// error. goja goes on after it and may take the rest for something else than
-// the scan does. What it nests then is bounded by maxOpeners alone, which keeps
-// the stack but not the time.
+// The stack does not depend on any of this (see maxOpeners); the time to parse
+// does. A source with another syntax error, whose brackets match, may still take
+// very long: goja goes on after the error and may take the rest for something
+// else than the scan does, and it can be neither interrupted nor given a limit.
 func checkNesting(src string) error {
 	openers := 0
 	for i := 0; i < len(src); i++ {
@@ -154,7 +157,13 @@ func checkNesting(src string) error {
 		return fmt.Errorf("line %d: %w", 1+strings.Count(src[:min(pos, len(src))], "\n"), err)
 	}
 	furthest := 0
-	readings := []*nestingScan{{src: src, frames: []frame{{block: true, closed: -1}}}}
+	first := &nestingScan{src: src, frames: []frame{{block: true, closed: -1}}}
+	if strings.HasPrefix(src, "#!") { // goja skips this line
+		for first.pos < len(src) && !first.lineEnd(first.pos) {
+			first.pos++
+		}
+	}
+	readings := []*nestingScan{first}
 	for len(readings) > 0 {
 		// The reading furthest behind goes on, so that two that have come to
 		// agree meet at one place and one of them can be dropped.
@@ -495,8 +504,12 @@ func (s *nestingScan) slash() {
 		s.broken = true
 		return
 	}
+	if s.prev.operand() && !s.ended {
+		s.operator(1)
+		return
+	}
 	end := s.regexpEnd()
-	if end < 0 || s.prev.operand() && !s.ended {
+	if end < 0 {
 		s.operator(1)
 		return
 	}

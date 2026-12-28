@@ -55,6 +55,7 @@ var deepBodies = map[string]struct{ src, want string }{
 	"divided class":    {"x=class{}/(" + nested("(a=", ")=>1", 40) + ")/1", "parameter defaults"},
 	"divided await":    {"await/(" + nested("(a=", ")=>1", 40) + ")/1", "parameter defaults"},
 	"divided yield":    {"yield/(" + nested("[", "]", 600) + ")/1", "levels deep"},
+	"hashbang":         {"#!`\n(" + nested("(a=", ")=>1", 40) + ")//`", "parameter defaults"},
 	// And here it starts a regular expression.
 	"regexp after ++":      {`++/"/.x+(` + nested("(a=", ")=>1", 40) + ")", "parameter defaults"},
 	"regexp after newline": {"var x\n/\"/.y+(" + nested("(a=", ")=>1", 40) + ")", "parameter defaults"},
@@ -263,6 +264,9 @@ func TestCheckNesting_SeesWhatGojaParses(t *testing.T) {
 	seen := 0
 	for range n {
 		var b strings.Builder
+		if rng.IntN(8) == 0 {
+			b.WriteString("#!")
+		}
 		soup(&b)
 		at := b.Len()
 		b.WriteString(mark)
@@ -325,4 +329,28 @@ func parseOrPanic(src string) (prog *ast.Program, err error) {
 		}
 	}()
 	return goja.Parse("x", src)
+}
+
+// The bound on the parser's stack must hold for goja alone, whatever the scan
+// makes of a source, so the scan is left out here.
+func TestMaxOpeners_KeepsTheParserWithinItsStack(t *testing.T) {
+	const size = 256 << 10
+	sources := map[string]string{
+		"open brackets":    strings.Repeat("[", maxOpeners) + strings.Repeat("!", size-maxOpeners),
+		"open parentheses": strings.Repeat("(", maxOpeners) + strings.Repeat("a=", (size-maxOpeners)/2),
+		"matched brackets": strings.Repeat("[", maxOpeners) + strings.Repeat("!", size-2*maxOpeners-1) + "1" + strings.Repeat("]", maxOpeners),
+		"objects":          "x=" + strings.Repeat("{a:", 65_000) + "1" + strings.Repeat("}", 65_000),
+		"templates":        strings.Repeat("`${", 52_000) + "1" + strings.Repeat("}`", 52_000),
+	}
+	if name := os.Getenv(crashCaseEnv); name != "" {
+		if prog, err := parseOrPanic(sources[name]); err == nil {
+			_, _ = goja.CompileAST(prog, false)
+		}
+		return
+	}
+	for name := range sources {
+		if out, err := runCrashCase(t, name); err != nil {
+			t.Errorf("%s: the process died: %v\n%s", name, err, out)
+		}
+	}
 }
