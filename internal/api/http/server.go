@@ -56,6 +56,7 @@ import (
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codeslots"
 	"github.com/denn-gubsky/loomcycle/internal/recall"
 	"github.com/denn-gubsky/loomcycle/internal/redact"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -513,6 +514,10 @@ type Server struct {
 	// codeHooks runs code-js hook bodies; nil unless code hooks are enabled,
 	// in which case registering one is refused.
 	codeHooks hooks.CodeRunner
+
+	// codeSlots limits the code-js bodies that run at once; read by /metrics
+	// only. Nil without the boot wiring (tests).
+	codeSlots *codeslots.Set
 
 	// sessionLockPG is the v0.12.5 Phase 6 cluster-mode session lock.
 	// When set, trySessionLock takes it as well as sessionLocks
@@ -3820,6 +3825,10 @@ func (s *Server) SetCodeHookRunner(r hooks.CodeRunner) {
 	s.codeHooks = r
 	s.hookDispatcher.SetCodeRunner(r)
 }
+
+// SetCodeSlots gives /metrics the limits on code-js bodies to report on. Call
+// during boot wiring.
+func (s *Server) SetCodeSlots(slots *codeslots.Set) { s.codeSlots = slots }
 
 // SetPgSessionLocker installs the v0.12.5 Phase 6 cluster-wide
 // session lock. When non-nil, trySessionLock takes it as well as the

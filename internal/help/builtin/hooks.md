@@ -410,10 +410,23 @@ a body that grows a string in a loop is bounded only by its time budget.
 A built-in call that runs on past the budget, such as a regular expression that
 backtracks, is left after about 2 seconds more: the hook has then timed out, and
 the call keeps a processor core until it is done. At most 8 code
-hook calls of a tenant run at once on a server, such calls included. A hook
-over that waits up to 2 seconds and is then not run, and **a code hook that was
-not run fails closed, whatever its `fail_mode`**: other bodies can cause it, and
-a gate must not open because of them.
+hook calls of a tenant run at once on a server, such calls included; on one with
+fewer than 16 processor cores, half as many as it has cores, but at least 4. A
+hook over that waits up to 2 seconds and is then not run, and **a code hook that
+was not run fails closed, whatever its `fail_mode`**: other bodies can cause it,
+and a gate must not open because of them. Slow hooks cause it too, also on a
+server with one tenant: while that many calls run for 2 seconds or longer,
+further tool calls with a code hook are denied, even where the hook is `open`.
+
+The sandbox does not protect the server from a body that means harm: a hook body
+can end the whole process, also while it is saved. Let only people you trust with
+the server write hooks. What is limited and what is not:
+[posture.md](https://github.com/denn-gubsky/loomcycle/blob/main/docs/security/posture.md).
+
+A body stored before a limit existed can be over it (more than 2,000 operators in
+one chain, very large regular expressions). It then fails on every call, and its
+`fail_mode` decides: `open` lets the call through without the hook. The server
+log has a warning for each such call that names the hook.
 
 ## Channel hooks
 
@@ -547,7 +560,9 @@ publisher's, and a tenant's webhook cannot reach a private address.
   letting payloads through would be the bug.
 
 One failure ignores `fail_mode`: a code hook the server did not run because too
-many code bodies run already always counts as `closed`.
+many code bodies run already always counts as `closed`. On a channel this means
+that the message is tried again until the deadline for its hooks, 15 minutes
+after it was published, and then dropped.
 
 A security check must be `fail_mode: closed`. Under `open`, whatever makes the
 hook fail skips the check — and the model controls the input: an oversized

@@ -1,43 +1,28 @@
-package codejs
+// Package codeslots limits how many code-js bodies run at once.
+//
+// goja looks at an interrupt between JavaScript instructions only. One long call
+// into native code (a regular expression that backtracks, JSON.stringify of a
+// very deep value) runs on after the budget ends or the run is cancelled, and so
+// does goja's parser, which knows no interrupt at all. Go cannot stop the
+// goroutine they run on. So a body runs on its own goroutine, whoever waits for
+// it stops waiting a moment after the interrupt, and the slot it holds until it
+// has really ended is what bounds the harm.
+package codeslots
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"runtime/debug"
 	"sync"
 	"time"
-
-	"github.com/dlclark/regexp2"
 )
 
-// goja looks at an interrupt between JavaScript instructions only. One long call
-// into native code (a regular expression that backtracks, JSON.stringify of a
-// very deep value) runs on after the budget ends or the run is cancelled, and
-// Go cannot stop the goroutine it runs on. So the body runs on its own
-// goroutine, and whoever waits for it stops waiting a moment after the
-// interrupt.
-const (
-	// abandonGrace is how long an interrupted body may take to stop before
-	// nobody waits for it any more.
-	abandonGrace = 2 * time.Second
-
-	// maxStretch bounds the JavaScript between two tool calls. It holds however
-	// large the run's budget is, for the sake of matchTimeout. A turn replays the
-	// stretches before the new one, and each has this long again.
-	maxStretch = 5 * time.Minute
-
-	// matchTimeout ends a match of goja's backtracking regular-expression
-	// engine, so an abandoned one frees its core. goja reports a match that
-	// timed out as "no match", which a body would act on, so it must end only
-	// after the turn was interrupted and abandoned: later than maxStretch.
-	matchTimeout = maxStretch + abandonGrace + 3*time.Second
-)
-
-// The engine reads its default when goja compiles a pattern, and goja offers no
-// way to set it for one runtime. Nothing else in the process uses the engine.
-func init() { regexp2.DefaultMatchTimeout = matchTimeout }
+// Grace is how long an interrupted body may take to stop before nobody waits
+// for it any more.
+const Grace = 2 * time.Second
 
 // ErrAbandoned: the body was interrupted and did not stop.
 var ErrAbandoned = errors.New("the body did not stop when it was interrupted")
@@ -45,43 +30,54 @@ var ErrAbandoned = errors.New("the body did not stop when it was interrupted")
 // ErrNoSlot: the body was not started, since too many already run.
 var ErrNoSlot = errors.New("not started: too many code bodies run")
 
-// The pools of the process. A body takes a slot before it starts and gives it
-// back when it has really ended, so a pool's limits hold for running and
-// abandoned bodies together. An abandoned body holds a core, some for good, and
-// only a restart ends those.
+// Set holds the pools of a server. A body takes a slot before it is compiled or
+// started and gives it back when it has really ended, so a pool's limits hold
+// for running and abandoned bodies together. An abandoned body holds a core,
+// some for good, and only a restart ends those.
 //
 // Each kind has a pool of its own, so that agents cannot use up the slots of
 // hooks, which may be what guards a tool call. In each, one tenant has at most a
-// quarter of the slots. 8 is the number of runs a server admits at once by
-// default, so a turn waits for a slot only beyond that; an honest body holds one
-// for milliseconds.
+// quarter of the slots.
 //
-// They are global on purpose, like internal/safego's panic counter: the cores
-// are the process's, and a server may build several code-js providers, also
-// while it runs. A pool in each would multiply the limits.
-var pools = map[string]*Pool{
-	"agent":             NewPool(8, 32),
-	"hook":              NewPool(8, 32),
-	"hook_registration": NewPool(2, 8),
+// A server makes one set and gives it to everything that runs a body: the cores
+// are shared, so a set per provider, of which there may be several, would
+// multiply the limits.
+type Set struct {
+	Agents      *Pool // agent turns
+	Hooks       *Pool // hook calls
+	Definitions *Pool // compiling an agent's or a hook's code when it is saved
 }
 
-// AgentPool, HookPool and RegistrationPool hold agent turns, hook calls and the
-// evaluation of a hook body that is being registered.
-func AgentPool() *Pool        { return pools["agent"] }
-func HookPool() *Pool         { return pools["hook"] }
-func RegistrationPool() *Pool { return pools["hook_registration"] }
+// New returns the pools for this machine. A tenant has 8 slots for agent turns
+// and 8 for hooks: that many runs a server admits at once by default, so a turn
+// waits for a slot only beyond that, and an honest body holds one for
+// milliseconds. On fewer than 16 cores it has half as many slots as there are
+// cores, since each may turn into a core that is busy for good, but no fewer
+// than 4: with fewer, two or three slow hooks of an honest tenant would have its
+// next tool call refused.
+func New() *Set {
+	perTenant := tenantSlots(runtime.GOMAXPROCS(0))
+	return &Set{
+		Agents:      NewPool("agent", perTenant, 4*perTenant),
+		Hooks:       NewPool("hook", perTenant, 4*perTenant),
+		Definitions: NewPool("definition", 2, 8),
+	}
+}
 
-// AbandonedBodies is how many abandoned bodies run now, by kind.
-func AbandonedBodies() map[string]int {
-	n := make(map[string]int, len(pools))
-	for kind, p := range pools {
-		n[kind] = p.Abandoned()
+func tenantSlots(cores int) int { return min(max(cores/2, 4), 8) }
+
+// Abandoned is how many abandoned bodies run now, by kind.
+func (s *Set) Abandoned() map[string]int {
+	n := map[string]int{}
+	for _, p := range []*Pool{s.Agents, s.Hooks, s.Definitions} {
+		n[p.kind] = p.Abandoned()
 	}
 	return n
 }
 
 // Pool limits the bodies of one kind that run at once, per tenant and in all.
 type Pool struct {
+	kind             string
 	perTenant, total int
 
 	mu      sync.Mutex
@@ -94,8 +90,8 @@ type Pool struct {
 type usage struct{ running, abandoned int }
 
 // NewPool returns a pool with these limits.
-func NewPool(perTenant, total int) *Pool {
-	return &Pool{perTenant: perTenant, total: total, tenants: map[string]usage{}, changed: make(chan struct{})}
+func NewPool(kind string, perTenant, total int) *Pool {
+	return &Pool{kind: kind, perTenant: perTenant, total: total, tenants: map[string]usage{}, changed: make(chan struct{})}
 }
 
 // add changes the counts of a tenant and of the pool. p.mu is held.
@@ -151,6 +147,13 @@ func (p *Pool) Acquire(ctx context.Context, tenant string, wait time.Duration) (
 	}
 }
 
+// Running is how many slots are taken, by abandoned bodies too.
+func (p *Pool) Running() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.all.running
+}
+
 // Slot is the right to run one body.
 type Slot struct {
 	pool   *Pool
@@ -172,12 +175,12 @@ func (s *Slot) add(running, abandoned int) {
 	s.pool.add(s.tenant, running, abandoned)
 }
 
-// Run calls body, which uses one goja runtime, on its own goroutine and waits
-// for it. interrupted must be closed once that runtime has been interrupted.
-// When body does not end within abandonGrace after that, Run returns
-// ErrAbandoned and body keeps its goroutine, a processor core, its memory and
-// the slot until the native call it is in returns: the caller must not touch
-// anything body writes. A panic in body is returned as an error.
+// Run calls body on its own goroutine and waits for it. interrupted must be
+// closed once body was told to stop, or should not be waited for any more. When
+// body does not end within Grace after that, Run returns ErrAbandoned and body
+// keeps its goroutine, a processor core, its memory and the slot until the
+// native call it is in returns: the caller must neither read nor write anything
+// body writes. A panic in body is returned as an error.
 func (s *Slot) Run(ctx context.Context, what string, interrupted <-chan struct{}, body func()) error {
 	s.used = true
 	start := time.Now()
@@ -201,7 +204,7 @@ func (s *Slot) Run(ctx context.Context, what string, interrupted <-chan struct{}
 		return err
 	case <-interrupted:
 	}
-	grace := time.NewTimer(abandonGrace)
+	grace := time.NewTimer(Grace)
 	defer grace.Stop()
 	select {
 	case err := <-done:
