@@ -101,3 +101,24 @@ func TestRestore_IsLinearInTheRemotesText(t *testing.T) {
 		t.Errorf("Restore took %s", took)
 	}
 }
+
+// Embeds a remote puts where each breaks its table do not make Restore read
+// the whole text again for each of them.
+func TestRestore_ReadsTheTextABoundedNumberOfTimes(t *testing.T) {
+	const n = 1_000
+	local := strings.Repeat("![[/a|b]] ", n) + "![[/c]]"
+	body := `!\[\[/c\]\]` + "\n\n| h |\n| --- |\n" + strings.Repeat(`| !\[\[/a\|b\]\] |`+"\n", n)
+	scans := 0
+	got := restore(body, local, esc, func(s string) reading {
+		if s != local {
+			scans++
+		}
+		return scan(s)
+	})
+	if scans > 1+maxTries {
+		t.Errorf("Restore read the text %d times, want at most %d", scans, 1+maxTries)
+	}
+	if want := strings.Replace(body, `!\[\[/c\]\]`, "![[/c]]", 1); got != want {
+		t.Errorf("Restore gave back %d embeds, want the one outside the table only", strings.Count(got, "![["))
+	}
+}

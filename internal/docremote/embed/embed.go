@@ -18,6 +18,9 @@
 // The text of code is the exception: it cannot be escaped, so an embed line
 // typed there inside code comes in as written. A writer of the remote can make
 // this side embed a document that way.
+//
+// Worst case: Restore parses the remote's text 33 times (1 + maxTries), and
+// this side's once, with one short canonical call per different embed in it.
 package embed
 
 import (
@@ -190,6 +193,11 @@ func Escape(src string, escape func(string) string) string {
 	return src
 }
 
+// maxTries bounds how often Restore reads body with embeds given back in it.
+// It finds one that does not fit among thousands; where many do not, the rest
+// stays text.
+const maxTries = 32
+
 // edit writes to over from at a place of a text.
 type edit struct {
 	at       int
@@ -218,8 +226,13 @@ func apply(s string, edits []edit) string {
 // in body, so they are matched by their order, and only while body has as many
 // as local: a text its author wrote as text is not made an embed.
 //
-// The remote decides how long body is: the work grows with its size only.
+// The remote decides how long body is and what stands where in it, so the work
+// is bounded: body is parsed at most 1 + maxTries times, whatever it holds.
 func Restore(body, local string, canonical func(string) string) string {
+	return restore(body, local, canonical, scan)
+}
+
+func restore(body, local string, canonical func(string) string, scan func(string) reading) string {
 	held := map[string][]occurrence{} // by the text the reader gives
 	literal, embeds := map[string]bool{}, false
 	forms := map[string]string{}
@@ -262,10 +275,15 @@ func Restore(body, local string, canonical func(string) string) string {
 	want := spaced(was.text)
 	// An embed that would change what the text says where it stands (a `|` in
 	// a table's cell) stays as it is. Halving finds the few there are.
+	tries := 0
 	var keep func(done, more []edit) []edit
 	keep = func(done, more []edit) []edit {
+		if len(more) == 0 || tries == maxTries {
+			return done
+		}
+		tries++
 		all := append(done[:len(done):len(done)], more...)
-		if len(more) == 0 || spaced(scan(apply(body, all)).text) == want {
+		if spaced(scan(apply(body, all)).text) == want {
 			return all
 		}
 		if len(more) == 1 {
