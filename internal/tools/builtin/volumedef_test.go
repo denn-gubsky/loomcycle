@@ -44,7 +44,7 @@ func volumeDefFixture(t *testing.T, scopes ...string) (*VolumeDef, context.Conte
 	if len(scopes) == 0 {
 		scopes = []string{"any"}
 	}
-	ctx := tools.WithRunIdentity(ephemeralWritable(context.Background()), tools.RunIdentityValue{AgentID: "a_admin"})
+	ctx := tools.WithRunIdentity(ephemeralWritable(authz.WithMode(context.Background(), authz.ModeCompat)), tools.RunIdentityValue{AgentID: "a_admin"})
 	// As the operator: whose volume a caller may remove is
 	// volumedef_creator_test.go's subject.
 	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
