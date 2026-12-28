@@ -360,12 +360,13 @@ tests and snapshot equality.
   on turns remains as a pure runaway backstop; reaching it means a
   non-terminating tool-call loop, not a too-small cap.) One stretch of
   JavaScript between two tool calls may take at most 5 minutes, however large
-  the budget is.
+  the budget is; the time starts again at every tool call.
 - **A built-in call is not interrupted, but it is not waited for.** The
   interrupt works between instructions. A single call that runs on, such as a
   regular expression that backtracks, is left about 2 seconds after the budget
   ends or the run is cancelled: the run ends, and the call keeps a processor
-  core until it is done.
+  core until it is done. While 4 such calls still run, the server starts no
+  code agent and no code hook (`code_agent_refused`).
 - **Waiting does not spend the budget.** While `run()` is blocked waiting, the
   run is parked and its budget clock stops. Every wait counts:
   - `Agent` `spawn` and `parallel_spawn`, while the children run (in

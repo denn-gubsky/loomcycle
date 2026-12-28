@@ -42,6 +42,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/convert"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/throughput"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -312,6 +313,10 @@ func (s *Server) renderMetricsProm(w http.ResponseWriter, view promView) {
 	for _, n := range gnames {
 		fmt.Fprintf(w, "loomcycle_goroutine_panics_total%s %d\n", mergeLabels(replicaLabels, map[string]string{"goroutine": n}), gpanics[n])
 	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "# HELP loomcycle_codejs_abandoned_bodies Code agent and code hook bodies on this replica that did not stop when their time was up and still use a processor core.")
+	fmt.Fprintln(w, "# TYPE loomcycle_codejs_abandoned_bodies gauge")
+	fmt.Fprintf(w, "loomcycle_codejs_abandoned_bodies%s %d\n", replicaLabels, codejs.ProcessBodies().Abandoned())
 	fmt.Fprintln(w)
 	writeOTELCounters(w, replicaLabels, lcotel.Stats())
 

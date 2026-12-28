@@ -409,7 +409,8 @@ the call throws a `RangeError`. These caps are a backstop, not a memory limit:
 a body that grows a string in a loop is bounded only by its time budget.
 A built-in call that runs on past the budget, such as a regular expression that
 backtracks, is left after about 2 seconds more: the hook has then timed out, and
-the call keeps a processor core until it is done.
+the call keeps a processor core until it is done. While 4 such calls still run,
+the server starts no code hook and no code agent: the hook has then failed.
 
 ## Channel hooks
 

@@ -3,6 +3,7 @@ package codejs
 import (
 	"encoding/json"
 	"sync/atomic"
+	"time"
 
 	"github.com/dop251/goja"
 
@@ -66,6 +67,19 @@ type replayState struct {
 	// would otherwise be masked by state.frontier (the run would dispatch one
 	// more tool call past its deadline). atomic — crosses the two goroutines.
 	cause atomic.Int32
+
+	// begun is when this turn began, and lastCall how long after it run() last
+	// made a tool call, replayed or new. The runtime goroutine writes lastCall
+	// and interruptWatch reads it.
+	begun    time.Time
+	lastCall atomic.Int64
+}
+
+// sinceLastCall is how long the code has run without a tool call. A turn runs
+// all the code of the turns before it again, so this, and not the turn's own
+// length, says how long one stretch of it takes.
+func (s *replayState) sinceLastCall() time.Duration {
+	return time.Since(s.begun) - time.Duration(s.lastCall.Load())
 }
 
 // interruptCause enumerates why interruptWatch stopped the runtime. causeNone
@@ -74,10 +88,10 @@ type replayState struct {
 type interruptCause int32
 
 const (
-	causeNone      interruptCause = iota
-	causeCancel                   // ctx cancelled (operator/parent)
-	causeTimeout                  // whole-run budget of active time elapsed
-	causeTurnLimit                // this turn ran for maxTurn with budget left
+	causeNone         interruptCause = iota
+	causeCancel                      // ctx cancelled (operator/parent)
+	causeTimeout                     // whole-run budget of active time elapsed
+	causeStretchLimit                // maxStretch without a tool call, with budget left
 )
 
 // interruptCause reads the authoritative stop reason set by interruptWatch.
@@ -87,6 +101,7 @@ func (s *replayState) interruptCause() interruptCause { return interruptCause(s.
 // It either fast-forwards a recorded result, or stops at the frontier — both
 // without dispatching anything (the provider/loop dispatches the frontier).
 func (s *replayState) emit(name string, input json.RawMessage) (string, bool, error) {
+	s.lastCall.Store(int64(time.Since(s.begun)))
 	idx := s.k
 	s.k++
 	if idx < len(s.recorded) {

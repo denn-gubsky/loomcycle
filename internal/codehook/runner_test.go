@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -146,17 +147,30 @@ func TestRunner_TheTimeoutStopsALoopingBody(t *testing.T) {
 func TestRunner_ABodyStuckInAMatchIsAbandoned(t *testing.T) {
 	const match = `/^(?=a)(a+)+$/.test("a".repeat(28) + "b")`
 	r := New(nil)
+	r.bodies = new(codejs.Abandoner)
 	h := codeHook(`function hook(ev) { ` + match + ` }`)
-	h.Timeout = 20 * time.Millisecond
+	h.Timeout = 10 * time.Millisecond
 	for i, stuck := range []func() error{
 		func() error {
+			h.Timeout *= 2
 			_, err := r.Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 			return err
 		},
 		func() error { return r.Compile(match + `; function hook(ev) {}`) },
 	} {
-		start := time.Now()
-		if err := stuck(); err == nil || !strings.Contains(err.Error(), "ran longer than") {
+		// On a busy machine the time may run out before the body reaches the
+		// match. It is then stopped, not abandoned, and shows nothing: try again.
+		var (
+			start time.Time
+			err   error
+		)
+		for range 10 {
+			start = time.Now()
+			if err = stuck(); r.bodies.Abandoned() > int64(i) {
+				break
+			}
+		}
+		if err == nil || !strings.Contains(err.Error(), "ran longer than") {
 			t.Errorf("err = %v, want a timeout", err)
 		}
 		if took := time.Since(start); took > 8*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
@@ -410,5 +424,13 @@ func TestRunner_AFaultWhileReadingTheDecisionFailsTheHook(t *testing.T) {
 	}
 	if err := New(nil).Compile(`Object.defineProperty(globalThis, "hook", {get() { throw new Error("g") }})`); err == nil {
 		t.Error("a body whose hook cannot be read was registered")
+	}
+}
+
+// The cores abandoned bodies hold are the process's, so hooks and agents share
+// one count and one limit.
+func TestNew_CountsAbandonedBodiesWithTheProcess(t *testing.T) {
+	if New(nil).bodies != codejs.ProcessBodies() {
+		t.Error("the runner has a count of its own")
 	}
 }
