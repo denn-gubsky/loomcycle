@@ -2,6 +2,7 @@ package concurrency
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -45,18 +46,28 @@ import (
 // wait in, alternating there with that user's own new runs. So of the slots
 // that go to that queue, while N users wait each gets one in every N, and a
 // user's oldest woken run and oldest new run each start within 2N.
+//
+// Work beside the run's own goroutine that computes under its slot (a workspace
+// program's model call) takes it with Hold: the slot is not lent while such
+// work runs, and work that finds it lent waits for it in the same turn a woken
+// run takes, never ahead of one.
 
 // maxParked bounds the runs parked for a person with their slot lent, and those
-// woken and waiting for one. Such a run is a goroutine and its conversation in memory; past the bound a parking
-// run keeps its slot, so runs alive stay bounded.
+// woken and waiting for one, whoever's they are. Such a run is a goroutine and
+// its conversation in memory; past the bound a parking run keeps its slot, so
+// runs alive stay bounded.
 const maxParked = 512
+
+// ErrSlotUnavailable is Hold's answer when as many runs as maxParked allows
+// already wait: the caller is told at once, not queued.
+var ErrSlotUnavailable = errors.New("no run slot is free, and too many runs wait for one")
 
 // RunSlot is an admitted run's hold on its global slot. Bind one with
 // AdmitRequest.Slot; the release Admit returns then ends it. A nil *RunSlot
-// lends nothing. Its methods are for the run's own goroutine: end waits for a
-// Reclaim in progress.
+// lends nothing. Its methods are for the run's own goroutine, except Hold, for
+// work beside it.
 type RunSlot struct {
-	mu sync.Mutex // serializes Lend, Reclaim and the run's end
+	mu sync.Mutex // never held while waiting for a slot
 	s  *Semaphore
 	// who is whose run it is, for its turn in the queue; key is what its end
 	// gives back for the user, empty for a run no per-user cap counts.
@@ -67,6 +78,19 @@ type RunSlot struct {
 	// rather than s.lent. Meaningful only while lent.
 	parked bool
 	ended  bool
+	// holds is the work beside the run's goroutine that computes under the
+	// slot, or waits to (Hold): the slot is not lent under it.
+	holds int
+	// pending is the one wait to take the slot back, nil while none waits.
+	pending *slotWait
+}
+
+// slotWait is a lent slot's place in the queue. The goroutine that queued it
+// settles it; the others that want the slot wait for done and look again.
+type slotWait struct {
+	w    *semWaiter
+	own  bool          // the run's own (Reclaim), not a Hold's
+	done chan struct{} // closed once settled, whichever way
 }
 
 // lentCount is the counter a lent slot is in. Caller holds rs.mu and s.mu.
@@ -111,6 +135,7 @@ func (rs *RunSlot) end() {
 		return
 	}
 	rs.ended = true
+	rs.settle()
 	if rs.lent {
 		rs.s.mu.Lock()
 		*rs.lentCount()--
@@ -125,7 +150,8 @@ func (rs *RunSlot) end() {
 // next waiting run, or work Wait serves, takes it. The run keeps its per-user
 // count. It reports whether the slot is lent now: lending is refused while
 // queued and lent runs are at the queue bound, and the run then waits holding
-// its slot, as without lending.
+// its slot, as without lending. Refused too under work that holds the slot
+// (Hold).
 func (rs *RunSlot) Lend() bool {
 	if rs == nil {
 		return false
@@ -137,6 +163,9 @@ func (rs *RunSlot) Lend() bool {
 	}
 	if rs.lent {
 		return true
+	}
+	if rs.holds > 0 {
+		return false
 	}
 	s := rs.s
 	s.mu.Lock()
@@ -158,17 +187,22 @@ func (rs *RunSlot) Lend() bool {
 // sub-agents share it.
 func (rs *RunSlot) LendParked() bool { return rs.LendParkedUnless(nil) }
 
-// LendParkedUnless is LendParked, refused while inUse reports true. It is asked
-// under the slot's lock, so work that first makes itself visible to inUse and
-// then calls TryHold never runs beside a lent slot: either inUse sees it, or
-// TryHold sees the slot lent. inUse must not touch the slot.
+// LendParkedUnless is LendParked, refused while inUse reports true, for work
+// that computes under the slot without a Hold of its own. inUse is asked under
+// the slot's lock and must not touch the slot.
 func (rs *RunSlot) LendParkedUnless(inUse func() bool) bool {
 	if rs == nil {
 		return false
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if rs.s == nil || rs.ended || (inUse != nil && inUse()) {
+	if rs.s == nil || rs.ended {
+		return false
+	}
+	if rs.holds > 0 || rs.pending != nil {
+		return rs.lent // work beside the run holds the slot, or waits for it
+	}
+	if inUse != nil && inUse() {
 		return false
 	}
 	s := rs.s
@@ -210,23 +244,109 @@ func (rs *RunSlot) TryReclaim() bool {
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	return rs.tryReclaimLocked()
+	// A Hold's wait may have been granted the slot this moment. If not, it
+	// loses its place, which it could not have used: the caller goes on to
+	// Reclaim, and the Hold shares the slot that brings.
+	rs.settle()
+	return rs.takeFree()
 }
 
-// TryHold is TryReclaim for work beside the run's own goroutine: it also
-// reports false, without waiting, while the run itself waits in Reclaim.
-func (rs *RunSlot) TryHold() bool {
+// Hold makes sure the run holds its slot for work beside its own goroutine that
+// computes under it, and keeps it from being lent until the returned release is
+// called. A slot the run has lent is taken back: at once when one is free, else
+// in the turn a woken run of the run's user takes, or with the run's own
+// Reclaim when that waits already. It waits as long as ctx allows and then
+// returns ctx.Err(). ErrSlotUnavailable is a wait refused at the bound on
+// waiting runs. Call it holding no lane slot (see the package comment).
+func (rs *RunSlot) Hold(ctx context.Context) (release func(), err error) {
 	if rs == nil {
-		return true
+		return func() {}, nil
 	}
-	if !rs.mu.TryLock() {
-		return false
+	count := func(n int) {
+		rs.mu.Lock()
+		rs.holds += n
+		rs.mu.Unlock()
 	}
-	defer rs.mu.Unlock()
-	return rs.tryReclaimLocked()
+	// Counted before the wait: a slot granted to it is not lent again before
+	// this goroutine has seen it.
+	count(1)
+	if err := rs.wait(ctx, false); err != nil {
+		count(-1)
+		return nil, err
+	}
+	var once sync.Once
+	return func() { once.Do(func() { count(-1) }) }, nil
 }
 
-func (rs *RunSlot) tryReclaimLocked() bool {
+// Reclaim takes a global slot back for a run that lent its own: at once when
+// one is free. Else a run that lent it for a lane waits ahead of every new run,
+// in FIFO order with the work Wait serves, and one that waited for a person
+// waits its user's turn (see the package comment). It never refuses — the run
+// was admitted. It returns ctx.Err() when ctx ends first; the slot then stays
+// lent, and the run's end gives back no global slot. Call it holding no lane
+// slot (see the package comment). A no-op unless the slot is lent.
+func (rs *RunSlot) Reclaim(ctx context.Context) error {
+	if rs == nil {
+		return nil
+	}
+	return rs.wait(ctx, true)
+}
+
+// wait takes a lent slot back; own is Reclaim's wait, else Hold's. At most one
+// wait of a run is queued. The run's own displaces a Hold's, which has another
+// place in the queue and another bound; everything else joins the one there is.
+func (rs *RunSlot) wait(ctx context.Context, own bool) error {
+	for {
+		rs.mu.Lock()
+		if p := rs.pending; p != nil && own && !p.own {
+			rs.settle()
+		}
+		p := rs.pending
+		mine := p == nil
+		if mine {
+			if rs.takeFree() {
+				rs.mu.Unlock()
+				return nil
+			}
+			if p = rs.enqueue(own); p == nil {
+				rs.mu.Unlock()
+				return ErrSlotUnavailable
+			}
+		}
+		rs.mu.Unlock()
+
+		if mine {
+			select {
+			case <-p.w.ch:
+			case <-p.done:
+			case <-ctx.Done():
+			}
+		} else {
+			select {
+			case <-p.done:
+			case <-ctx.Done():
+			}
+		}
+
+		rs.mu.Lock()
+		if mine && rs.pending == p {
+			rs.settle()
+		}
+		// Also when the slot was handed over as ctx ended: it is the run's.
+		held := !rs.lent
+		rs.mu.Unlock()
+		if held {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+}
+
+// takeFree takes a lent slot back if one is free, and reports whether the run
+// holds one. Caller holds rs.mu, with nothing pending.
+func (rs *RunSlot) takeFree() bool {
 	if rs.s == nil || !rs.lent {
 		return true
 	}
@@ -242,62 +362,51 @@ func (rs *RunSlot) tryReclaimLocked() bool {
 	return true
 }
 
-// Reclaim takes a global slot back for a run that lent its own: at once when
-// one is free. Else a run that lent it for a lane waits ahead of every new run,
-// in FIFO order with the work Wait serves, and one that waited for a person
-// waits its user's turn (see the package comment). It never refuses — the run
-// was admitted. It returns ctx.Err() when ctx ends first; the slot then stays
-// lent, and the run's end gives back no global slot. Call it holding no lane
-// slot (see the package comment). A no-op unless the slot is lent.
-func (rs *RunSlot) Reclaim(ctx context.Context) error {
-	if rs == nil {
-		return nil
+// enqueue queues for the lent slot, counted in woken or queued and no longer as
+// lent. nil is a Hold's wait refused at maxParked: only one that finds the slot
+// lent for a lane adds to those counts. Caller holds rs.mu, with nothing pending.
+func (rs *RunSlot) enqueue(own bool) *slotWait {
+	s := rs.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w := &semWaiter{ch: make(chan struct{}, 1), key: rs.who, woken: rs.parked || !own}
+	if w.woken {
+		if !rs.parked && s.parked+s.woken >= maxParked {
+			return nil
+		}
+		s.woken++
+		s.queue.push(w)
+	} else {
+		s.queued++
+		s.admitted = append(s.admitted, w)
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	if rs.s == nil || !rs.lent {
-		return nil
+	*rs.lentCount()--
+	rs.pending = &slotWait{w: w, own: own, done: make(chan struct{})}
+	return rs.pending
+}
+
+// settle ends the pending wait, if any: the run holds the slot when the wait
+// was granted one, and else has it lent as before. Caller holds rs.mu.
+func (rs *RunSlot) settle() {
+	p := rs.pending
+	if p == nil {
+		return
 	}
 	s := rs.s
 	s.mu.Lock()
-	if s.active < s.maxConcurrent {
-		s.active++
-		*rs.lentCount()--
-		s.mu.Unlock()
-		rs.lent = false
-		return nil
-	}
-	// Waiting now: counted in woken or queued, not as lent.
-	w := &semWaiter{ch: make(chan struct{}, 1), key: rs.who, woken: rs.parked}
-	waiting := &s.queued
-	if w.woken {
-		waiting = &s.woken
-		s.queue.push(w)
-	} else {
-		s.admitted = append(s.admitted, w)
-	}
-	*waiting++
-	*rs.lentCount()--
-	s.mu.Unlock()
-
-	select {
-	case <-w.ch:
-		rs.lent = false
-		return nil
-	case <-ctx.Done():
-		s.mu.Lock()
-		if s.removeWaiter(w) {
-			*waiting--
-			*rs.lentCount()++
-			s.mu.Unlock()
-			return ctx.Err()
+	if s.removeWaiter(p.w) {
+		if p.w.woken {
+			s.woken--
+		} else {
+			s.queued--
 		}
-		// The slot was handed over as ctx ended: it is the run's now.
-		s.mu.Unlock()
-		<-w.ch
-		rs.lent = false
-		return nil
+		*rs.lentCount()++
+	} else {
+		rs.lent = false // granted: whoever freed the slot counted it active
 	}
+	s.mu.Unlock()
+	rs.pending = nil
+	close(p.done)
 }
 
 type runSlotKey struct{}

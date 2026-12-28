@@ -2,6 +2,7 @@ package concurrency
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -461,43 +462,252 @@ func TestRunSlot_AnEndedSlotIsNotLent(t *testing.T) {
 	wantSlots(t, s, 0, 0, 0, 0)
 }
 
-// Work beside a parked run takes its slot back when one is free, and is told
-// so at once when none is, also while the run itself queues for one. Work that
-// is under way keeps the slot from being lent.
-func TestRunSlot_TryHoldNeverWaitsAndNeverRunsBesideALentSlot(t *testing.T) {
+// holdWithin is a Hold that waits at most d.
+func holdWithin(rs *RunSlot, d time.Duration) (func(), error) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	return rs.Hold(ctx)
+}
+
+// Work beside a run that holds its slot is never refused, however many pieces
+// of it ask at once and whatever else touches the slot.
+func TestRunSlot_HoldsAtOnceUnderAHeldSlotAreAllServed(t *testing.T) {
 	s := New(1, 8, 0)
 	rs, end := admitWithSlot(t, s, "", "alice")
-	busy := true
-	inUse := func() bool { return busy }
-	if rs.LendParkedUnless(inUse) {
-		t.Fatal("lent while in use")
-	}
-	busy = false
-	if !rs.LendParkedUnless(inUse) {
-		t.Fatal("not lent")
-	}
-	_, endOther := admitWithSlot(t, s, "", "bob")
-	if rs.TryHold() {
-		t.Fatal("held with every slot taken")
-	}
-	done := make(chan error, 1)
-	go func() { done <- rs.Reclaim(context.Background()) }()
-	waitQueued(t, s, 1)
-	if rs.TryHold() {
-		t.Fatal("held while the run itself waits for a slot")
-	}
-	endOther()
-	if err := <-done; err != nil {
+	defer end()
+	first, err := rs.Hold(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	rs.LendParked()
-	if !rs.TryHold() || rs.Lent() {
-		t.Fatal("a free slot was not taken back")
+	defer first()
+	var wg sync.WaitGroup
+	var refused atomic.Int64
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 5000 {
+				release, err := holdWithin(rs, 0)
+				if err != nil {
+					refused.Add(1)
+					continue
+				}
+				release()
+			}
+		}()
 	}
-	wantSlots(t, s, 1, 0, 0, 0)
-	end()
-	wantSlots(t, s, 0, 0, 0, 0)
-	if !(*RunSlot)(nil).TryHold() {
+	for range 5000 {
+		if rs.LendParked() || rs.Lend() || !rs.TryReclaim() {
+			t.Error("the slot was lent under work that holds it")
+			break
+		}
+	}
+	wg.Wait()
+	if n := refused.Load(); n != 0 {
+		t.Errorf("%d of 20000 holds of a held slot refused", n)
+	}
+}
+
+// Work beside a run whose slot is lent, for a person or for a lane, waits for
+// one, gives up when its time is over, and leaves the counters as they were.
+func TestRunSlot_HoldWaitsForALentSlotAsLongAsItsCtx(t *testing.T) {
+	for name, lend := range map[string]func(*RunSlot) bool{"parked": (*RunSlot).LendParked, "lane": (*RunSlot).Lend} {
+		t.Run(name, func(t *testing.T) {
+			parked := 0
+			if name == "parked" {
+				parked = 1
+			}
+			s := New(1, 8, 0)
+			rs, end := admitWithSlot(t, s, "", "alice")
+			if !lend(rs) {
+				t.Fatal("not lent")
+			}
+			_, endOther := admitWithSlot(t, s, "", "bob")
+			if _, err := holdWithin(rs, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Hold with no slot free = %v, want its deadline", err)
+			}
+			wantSlots(t, s, 1, 0, 1, parked)
+
+			type held struct {
+				release func()
+				err     error
+			}
+			got := make(chan held, 2)
+			for range 2 { // the second joins the first's wait
+				go func() { r, err := rs.Hold(context.Background()); got <- held{r, err} }()
+			}
+			waitQueued(t, s, 1)
+			wantSlots(t, s, 1, 1, 0, 0)
+			endOther()
+			for range 2 {
+				h := <-got
+				if h.err != nil {
+					t.Fatal(h.err)
+				}
+				defer h.release()
+			}
+			wantSlots(t, s, 1, 0, 0, 0)
+			if rs.LendParked() {
+				t.Error("lent under the work that waited for it")
+			}
+			end()
+			wantSlots(t, s, 0, 0, 0, 0)
+		})
+	}
+	if release, err := (*RunSlot)(nil).Hold(context.Background()); err != nil {
 		t.Error("a run with no slot of its own was refused")
+	} else {
+		release()
 	}
+}
+
+// Work that waits for a slot takes its user's turn: a freed slot goes to
+// another user's woken run that waited before it.
+func TestRunSlot_AHoldNeverOutranksAnotherUsersWokenRun(t *testing.T) {
+	s := New(1, 8, 0)
+	alice, endAlice := admitWithSlot(t, s, "", "alice")
+	defer endAlice()
+	alice.LendParked()
+	bob, endBob := admitWithSlot(t, s, "", "bob")
+	bob.LendParked()
+	_, endCarol := admitWithSlot(t, s, "", "carol")
+	order := make(chan string, 2)
+	go func() { _ = bob.Reclaim(context.Background()); order <- "bob" }()
+	waitQueued(t, s, 1)
+	go func() {
+		release, err := alice.Hold(context.Background())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer release()
+		order <- "alice"
+	}()
+	waitQueued(t, s, 2)
+	endCarol()
+	if who := <-order; who != "bob" {
+		t.Fatalf("%s got the slot first, want bob", who)
+	}
+	endBob()
+	if who := <-order; who != "alice" {
+		t.Fatalf("%s got the second slot", who)
+	}
+}
+
+// A run that wants its slot back while its program waits for it does not wait
+// in the program's place: after a lane wait it is ahead of new runs as ever.
+// The program shares the slot the run is given.
+func TestRunSlot_TheRunsOwnReclaimDisplacesAHoldsWait(t *testing.T) {
+	s := New(1, 8, 0)
+	rs, end := admitWithSlot(t, s, "", "alice")
+	defer end()
+	rs.Lend()
+	_, endOther := admitWithSlot(t, s, "", "bob")
+	fresh := make(chan func(), 1)
+	go func() {
+		e, err := s.Admit(context.Background(), AdmitRequest{UserID: "carol"})
+		if err != nil {
+			t.Error(err)
+		}
+		fresh <- e
+	}()
+	waitQueued(t, s, 1)
+	held := make(chan error, 1)
+	go func() { _, err := rs.Hold(context.Background()); held <- err }()
+	waitQueued(t, s, 2)
+	reclaimed := make(chan error, 1)
+	go func() { reclaimed <- rs.Reclaim(context.Background()) }()
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
+		s.mu.Lock()
+		n := len(s.admitted)
+		s.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run's own wait is not ahead of the new runs")
+		}
+	}
+	wantSlots(t, s, 1, 2, 0, 0)
+	endOther()
+	if err := <-reclaimed; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	wantSlots(t, s, 1, 1, 0, 0)
+	end()
+	(<-fresh)()
+	wantSlots(t, s, 0, 0, 0, 0)
+}
+
+// The waits for a slot of runs whose slot is lent for a lane count within
+// maxParked: at the bound one is refused at once.
+func TestRunSlot_AHoldIsRefusedAtTheBoundOnWaitingRuns(t *testing.T) {
+	s := New(1, 8, 0)
+	rs, end := admitWithSlot(t, s, "", "alice")
+	defer end()
+	rs.Lend()
+	_, endOther := admitWithSlot(t, s, "", "bob")
+	defer endOther()
+	s.mu.Lock()
+	s.parked = maxParked
+	s.mu.Unlock()
+	if _, err := holdWithin(rs, time.Minute); !errors.Is(err, ErrSlotUnavailable) {
+		t.Fatalf("Hold at the bound = %v, want ErrSlotUnavailable", err)
+	}
+	s.mu.Lock()
+	s.parked = 0
+	s.mu.Unlock()
+	wantSlots(t, s, 1, 0, 1, 0)
+}
+
+// A run may end, be woken and have its program call all at once: no slot is
+// lost or counted twice.
+func TestRunSlot_HoldsReclaimsAndEndsLeaveNothingCounted(t *testing.T) {
+	s := New(2, 1000, 0)
+	var wg sync.WaitGroup
+	for i := range 40 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rs := &RunSlot{}
+			end, err := s.Admit(context.Background(), AdmitRequest{UserID: string(rune('a' + i%5)), Slot: rs})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			var calls sync.WaitGroup
+			for range 3 {
+				calls.Add(1)
+				go func() {
+					defer calls.Done()
+					for n := range 20 {
+						if release, err := holdWithin(rs, time.Duration(n%4)*100*time.Microsecond); err == nil {
+							release()
+						}
+					}
+				}()
+			}
+			for n := range 40 {
+				if n%2 == 0 {
+					rs.LendParked()
+				} else {
+					rs.Lend()
+				}
+				if !rs.TryReclaim() {
+					_ = rs.Reclaim(context.Background())
+				}
+			}
+			rs.LendParked()
+			if i%2 == 0 {
+				calls.Wait()
+			}
+			end()
+			calls.Wait()
+		}()
+	}
+	wg.Wait()
+	wantSlots(t, s, 0, 0, 0, 0)
 }

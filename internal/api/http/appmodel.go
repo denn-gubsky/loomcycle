@@ -9,6 +9,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
@@ -260,9 +261,9 @@ func (m *appMeter) spendFloor(est int64, definite bool) {
 }
 
 // admitModel admits one model call of binding b: the run's tenant and user
-// must be under their hard token limits, the call's estimate must fit in what
-// the budget has left, and the run must hold its run slot. It returns the
-// estimate and the release of what the call holds.
+// must be under their hard token limits, and the call's estimate must fit in
+// what the budget has left. It returns the estimate and the release of what the
+// call holds of the budget.
 func (r *appRuns) admitModel(e *appLiveRun, b *appBinding, tool string, input json.RawMessage, llm appLlmInput) (int64, func(), *appgrant.Error) {
 	if r.limitCheck != nil {
 		rid := tools.RunIdentity(e.live.Ctx)
@@ -285,36 +286,53 @@ func (r *appRuns) admitModel(e *appLiveRun, b *appBinding, tool string, input js
 	} else {
 		est += appModelCallReserve
 	}
-	unreserve, refusal := b.budget.reserve(est)
-	if refusal != nil {
-		return est, nil, refusal
-	}
-	letGo, refusal := e.holdSlot()
-	if refusal != nil {
-		unreserve()
-		return est, nil, refusal
-	}
-	return est, func() { letGo(); unreserve() }, nil
+	release, refusal := b.budget.reserve(est)
+	return est, release, refusal
 }
 
-// holdSlot makes sure the run holds its run slot for a model call of its
-// program, which computes under it: a run that waits for a person may have lent
-// the slot before the program's first call. The slot is taken back if one is
-// free; if not the call is refused, to be tried again, and never queued, since
-// it must not hold the run's own turn up. The call is counted before the slot
-// is looked at, so the run cannot lend it in between (LendParkedUnless).
-func (e *appLiveRun) holdSlot() (func(), *appgrant.Error) {
-	count := func(n int) {
-		e.mu.Lock()
-		e.modelCalls += n
-		e.mu.Unlock()
+// appSlotWait is how long work beside a run waits for the run's slot when the
+// run has lent it: a program's model call, and a manual compaction's summary.
+// Short beside a model call, so a caller that expects one to take a while is
+// not surprised, and long enough that a freed slot reaches it.
+const appSlotWait = 10 * time.Second
+
+// holdSlot holds the run's slot for a model call of its program, which computes
+// under it. The run may have lent it, while it waits for a person, a provider's
+// lane or a slot of its own: the call then waits for one in its user's turn, at
+// most slotWait, and is refused after that, to be tried again. The wait ends
+// with the call, the run and the binding. waited reports that the slot was lent.
+func (r *appRuns) holdSlot(callCtx context.Context, e *appLiveRun, b *appBinding) (letGo func(), waited bool, refusal *appgrant.Error) {
+	rs := concurrency.RunSlotFrom(e.live.Ctx)
+	waited = rs.Lent()
+	ctx, cancel := context.WithTimeout(callCtx, r.slotWait)
+	defer cancel()
+	defer context.AfterFunc(b.standing, cancel)()
+	letGo, err := rs.Hold(ctx)
+	switch {
+	case err == nil:
+		return letGo, waited, nil
+	case b.standing.Err() != nil:
+		return nil, waited, appRefused(AppBindingEnded, "the binding ended while the call waited for a run slot")
+	case callCtx.Err() != nil:
+		return nil, waited, appRefused(AppRunNotLive, "the run or the call ended while the call waited for a run slot")
 	}
-	count(1)
-	if !concurrency.RunSlotFrom(e.live.Ctx).TryHold() {
-		count(-1)
-		return nil, appRefused(AppRateLimited, "the run is waiting and no run slot is free; try again")
+	return nil, waited, appRefused(AppRateLimited, "the run is waiting and no run slot came free for this call; try again")
+}
+
+// holdSlotOf holds the slot of a run live on this server for work done for it
+// outside its loop, waiting at most appSlotWait. A run that is not live here
+// holds nothing.
+func (s *Server) holdSlotOf(ctx context.Context, runID string) (letGo func(), err error) {
+	if s.appRuns == nil {
+		return func() {}, nil
 	}
-	return func() { count(-1) }, nil
+	e, ok := s.appRuns.live(runID)
+	if !ok {
+		return func() {}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.appRuns.slotWait)
+	defer cancel()
+	return concurrency.RunSlotFrom(e.live.Ctx).Hold(ctx)
 }
 
 // appLlmInput is a program's chat call (RFC IO §5.1): messages, max_tokens,

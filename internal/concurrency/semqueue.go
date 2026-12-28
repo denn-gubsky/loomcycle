@@ -12,7 +12,8 @@ type semWaiter struct {
 	reason string
 	pos    int
 	// woken marks a run taking back the slot it lent while it waited for a
-	// person (RunSlot.Reclaim): counted in Semaphore.woken, not in queued.
+	// person (RunSlot.Reclaim), or work beside a run doing so (RunSlot.Hold):
+	// counted in Semaphore.woken, not in queued.
 	woken bool
 }
 

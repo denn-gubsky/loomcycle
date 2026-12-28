@@ -145,7 +145,7 @@ type Semaphore struct {
 	// a person (RunSlot.LendParked). Not against maxQueue; see maxParked.
 	parked int
 	// woken counts those of them that wait in queue to take a slot back
-	// (RunSlot.Reclaim). Not against maxQueue either, or a person returning to
+	// (RunSlot.Reclaim), or whose program does (RunSlot.Hold). Not against maxQueue either, or a person returning to
 	// many chats at once would have every other user's new run refused.
 	woken int
 	// perUser tracks active+queued runs per non-empty user_id.
