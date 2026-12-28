@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -70,6 +71,7 @@ const volumeDefDescription = `Provision, inspect, and remove CONFINED dynamic fi
 	`operator's ground truth and cannot be created over. Operations: create, get, list, delete, purge, set_mode. ` +
 	`delete removes the mapping but LEAVES files on disk; purge removes the mapping AND deletes the ` +
 	`directory tree (fenced: it can only ever delete a runtime-derived path strictly inside the dynamic root). ` +
+	`Re-create with another mode, delete and purge are for whoever created the volume, or an operator; inside a run, only for one a run of the same user created. ` +
 	`set_mode {name, mode: "ro"} makes one of this run's EPHEMERAL volumes read-only for every agent of the run, ` +
 	`yourself included, and cannot be undone. create with ephemeral: true and a source {git: {url, commit, credential}} ` +
 	`fills the new volume with one commit of a repository: the runtime fetches it, so the token never reaches an agent.`
@@ -214,6 +216,12 @@ func (v *VolumeDef) execCreate(ctx context.Context, in volumeDefInput) (tools.Re
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
 	tenantID := tools.RunIdentity(ctx).TenantID
+	// A re-create changes the mode of the volume that is there. Asked before
+	// any filesystem side effect.
+	creator, err := v.creatorForCreate(ctx, dynRoot, tenantID, in.Name)
+	if err != nil {
+		return errResult(err.Error()), nil
+	}
 	// Derive + fence + MkdirAll through the one provisioning helper snapshot
 	// restore also uses, so a restored volume lands exactly where this would.
 	path, created, err := dynvol.Provision(dynRoot, tenantID, in.Name)
@@ -246,6 +254,7 @@ func (v *VolumeDef) execCreate(ctx context.Context, in volumeDefInput) (tools.Re
 		TenantID:   tenantID,
 		Name:       in.Name,
 		Definition: body,
+		Creator:    creator,
 	})
 	if err != nil {
 		undo()
@@ -535,6 +544,9 @@ func (v *VolumeDef) execDelete(ctx context.Context, in volumeDefInput) (tools.Re
 		return errResult("delete: missing required field: name"), nil
 	}
 	tenantID := tools.RunIdentity(ctx).TenantID
+	if err := v.guardVolumeCreator(ctx, "delete", tenantID, in.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	// VolumeDefDelete is tenant-scoped, so a cross-tenant name affects no
 	// rows (found=false) — a tenant can only delete its own. NON-destructive:
 	// the on-disk directory is left intact (that is purge's job).
@@ -596,6 +608,10 @@ func (v *VolumeDef) execPurge(ctx context.Context, in volumeDefInput) (tools.Res
 	if _, err := v.Store.VolumeDefGetByName(ctx, tenantID, in.Name); err != nil {
 		return errResult(fmt.Sprintf("purge: volume %q not found", in.Name)), nil
 	}
+	// Tenant ownership is not enough: the files are the creator's.
+	if err := v.guardVolumeCreator(ctx, "purge", tenantID, in.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 
 	dynRoot, err := v.dynamicRoot()
 	if err != nil {
@@ -623,10 +639,108 @@ func (v *VolumeDef) execPurge(ctx context.Context, in volumeDefInput) (tools.Res
 	if err != nil {
 		return errResult(fmt.Sprintf("purge: delete row (files already removed=%v): %s", removed, err)), nil
 	}
+	// No files are left to own. A record that stays is harmless: it counts
+	// only while the directory holds something.
+	if err := v.Store.VolumeDefForgetLeftover(ctx, tenantID, in.Name); err != nil {
+		slog.WarnContext(ctx, "volumedef: purge: dropping the deleted volume's creator record failed", "tenant", tenantID, "volume", in.Name, "err", err)
+	}
 	return okJSON(map[string]any{"name": in.Name, "deleted": found, "files_removed": removed})
 }
 
 // ---- helpers ----
+
+// guardVolumeCreator refuses to let a caller change, delete or purge a volume
+// somebody else created. A volume has no versions, so there is no proposal to
+// leave for the creator as memberPromoteGuard does; the rest is its rule:
+//
+//   - an operator's own off-run call is not narrowed;
+//   - a member, off a run, may act on a volume it created, itself or through a
+//     run of its own;
+//   - a run may act on a volume a run of the same person created (or, with
+//     nobody behind either, any such run's). It reads the web, so it may not
+//     touch one a person made by hand, the operator's own run included.
+//
+// A volume whose creator was not recorded is an operator's to change. A name
+// with no volume passes: there is nothing to protect, and the op answers for
+// itself. A store fault refuses.
+func (v *VolumeDef) guardVolumeCreator(ctx context.Context, op, tenantID, name string) error {
+	if tools.IsOperatorPlane(ctx) {
+		return nil
+	}
+	row, err := v.Store.VolumeDefGetByName(ctx, tenantID, name)
+	switch {
+	case isNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%s: reading who created volume %q: %w", op, name, err)
+	}
+	return creatorOnly(ctx, op, name, row.Creator)
+}
+
+// creatorOnly is guardVolumeCreator's rule for a creator already read.
+func creatorOnly(ctx context.Context, op, name string, creator store.DefPromoter) error {
+	if tools.IsOperatorPlane(ctx) {
+		return nil
+	}
+	caller := tools.AuthorACLOwner(ctx)
+	h := classifyHolder(creator, caller)
+	if !tools.IsOffRunPlane(ctx) {
+		switch {
+		case creator.Class == store.DefPromoterRun && caller == nil && creator.Subject == nil:
+			h = holderCaller
+		case creator.Class == store.DefPromoterMember:
+			h = holderAMember
+		}
+	}
+	if h == holderCaller {
+		return nil
+	}
+	return fmt.Errorf("%s: volume %q was created by %s; only its creator or an operator may change, delete or purge it, and a run only one that a run of the same user created", op, name, h.refusalWords())
+}
+
+// creatorForCreate is guardVolumeCreator for a create, and who the volume then
+// belongs to. A name with no volume can still have files: a delete leaves
+// them, and a directory can predate its row. Creating the name hands them
+// over, so they stay whose they were: the deleted volume's creator, who may
+// take the name again, and for files nobody is recorded for, an operator's.
+// An operator's create does not take a recorded creator's files over.
+func (v *VolumeDef) creatorForCreate(ctx context.Context, dynRoot, tenantID, name string) (store.DefPromoter, error) {
+	self := tools.AuthorDefPromoter(ctx)
+	_, err := v.Store.VolumeDefGetByName(ctx, tenantID, name)
+	switch {
+	case err == nil:
+		// The row keeps the creator it has, whatever is passed.
+		return self, v.guardVolumeCreator(ctx, "create", tenantID, name)
+	case !isNotFound(err):
+		return self, fmt.Errorf("create: looking up volume %q: %w", name, err)
+	}
+	if !mayHoldFiles(dynvol.DerivedPath(dynRoot, tenantID, name)) {
+		return self, nil
+	}
+	left, err := v.Store.VolumeDefLeftoverCreator(ctx, tenantID, name)
+	if err != nil {
+		return self, fmt.Errorf("create: reading who created the files left under %q: %w", name, err)
+	}
+	if err := creatorOnly(ctx, "create", name, left); err != nil {
+		return self, fmt.Errorf("%w (it was deleted and its files are still there)", err)
+	}
+	if left.Recorded() {
+		return left, nil
+	}
+	return self, nil
+}
+
+// mayHoldFiles reports whether dir has anything in it. One that cannot be read
+// counts as holding files; a missing one does not.
+func mayHoldFiles(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	defer f.Close()
+	_, err = f.Readdirnames(1)
+	return !errors.Is(err, io.EOF)
+}
 
 // validateName enforces the charset (no path components) + the optional
 // MaxNameLen cap.
