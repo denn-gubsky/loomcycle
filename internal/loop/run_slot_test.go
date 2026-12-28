@@ -436,7 +436,7 @@ func TestDispatch_AQuestionLendsAgainAfterAProgramTookTheSlotBack(t *testing.T) 
 	ends := (&RunOptions{}).personWait(ctx, []providers.ToolUse{{Name: interruptionToolName}})()
 	waitSlotStats(t, sem, 0, 0, 1)
 	time.Sleep(50 * time.Millisecond) // several ticks: the wait must outlast its first lend
-	letGo, err := concurrency.RunSlotFrom(ctx).Hold(ctx)
+	letGo, _, err := concurrency.RunSlotFrom(ctx).Hold(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

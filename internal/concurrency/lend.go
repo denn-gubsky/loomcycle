@@ -257,10 +257,13 @@ func (rs *RunSlot) TryReclaim() bool {
 // in the turn a woken run of the run's user takes, or with the run's own
 // Reclaim when that waits already. It waits as long as ctx allows and then
 // returns ctx.Err(). ErrSlotUnavailable is a wait refused at the bound on
-// waiting runs. Call it holding no lane slot (see the package comment).
-func (rs *RunSlot) Hold(ctx context.Context) (release func(), err error) {
+// waiting runs. waited reports that it queued, or joined a wait: what the
+// caller checked before may have changed. It is decided under the slot's lock,
+// so a caller must use it and not look at Lent first. Call it holding no lane
+// slot (see the package comment).
+func (rs *RunSlot) Hold(ctx context.Context) (release func(), waited bool, err error) {
 	if rs == nil {
-		return func() {}, nil
+		return func() {}, false, nil
 	}
 	count := func(n int) {
 		rs.mu.Lock()
@@ -270,12 +273,13 @@ func (rs *RunSlot) Hold(ctx context.Context) (release func(), err error) {
 	// Counted before the wait: a slot granted to it is not lent again before
 	// this goroutine has seen it.
 	count(1)
-	if err := rs.wait(ctx, false); err != nil {
+	waited, err = rs.wait(ctx, false)
+	if err != nil {
 		count(-1)
-		return nil, err
+		return nil, waited, err
 	}
 	var once sync.Once
-	return func() { once.Do(func() { count(-1) }) }, nil
+	return func() { once.Do(func() { count(-1) }) }, waited, nil
 }
 
 // Reclaim takes a global slot back for a run that lent its own: at once when
@@ -289,13 +293,15 @@ func (rs *RunSlot) Reclaim(ctx context.Context) error {
 	if rs == nil {
 		return nil
 	}
-	return rs.wait(ctx, true)
+	_, err := rs.wait(ctx, true)
+	return err
 }
 
 // wait takes a lent slot back; own is Reclaim's wait, else Hold's. At most one
 // wait of a run is queued. The run's own displaces a Hold's, which has another
 // place in the queue and another bound; everything else joins the one there is.
-func (rs *RunSlot) wait(ctx context.Context, own bool) error {
+// waited reports that it did either, rather than find the slot held or free.
+func (rs *RunSlot) wait(ctx context.Context, own bool) (waited bool, err error) {
 	for {
 		rs.mu.Lock()
 		if p := rs.pending; p != nil && own && !p.own {
@@ -306,13 +312,14 @@ func (rs *RunSlot) wait(ctx context.Context, own bool) error {
 		if mine {
 			if rs.takeFree() {
 				rs.mu.Unlock()
-				return nil
+				return waited, nil
 			}
 			if p = rs.enqueue(own); p == nil {
 				rs.mu.Unlock()
-				return ErrSlotUnavailable
+				return waited, ErrSlotUnavailable
 			}
 		}
+		waited = true
 		rs.mu.Unlock()
 
 		if mine {
@@ -336,10 +343,10 @@ func (rs *RunSlot) wait(ctx context.Context, own bool) error {
 		held := !rs.lent
 		rs.mu.Unlock()
 		if held {
-			return nil
+			return waited, nil
 		}
 		if err := ctx.Err(); err != nil {
-			return err
+			return waited, err
 		}
 	}
 }

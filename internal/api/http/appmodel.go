@@ -300,14 +300,13 @@ const appSlotWait = 10 * time.Second
 // under it. The run may have lent it, while it waits for a person, a provider's
 // lane or a slot of its own: the call then waits for one in its user's turn, at
 // most slotWait, and is refused after that, to be tried again. The wait ends
-// with the call, the run and the binding. waited reports that the slot was lent.
+// with the call, the run and the binding. waited reports that it waited, so what
+// was checked before must be checked again.
 func (r *appRuns) holdSlot(callCtx context.Context, e *appLiveRun, b *appBinding) (letGo func(), waited bool, refusal *appgrant.Error) {
-	rs := concurrency.RunSlotFrom(e.live.Ctx)
-	waited = rs.Lent()
 	ctx, cancel := context.WithTimeout(callCtx, r.slotWait)
 	defer cancel()
 	defer context.AfterFunc(b.standing, cancel)()
-	letGo, err := rs.Hold(ctx)
+	letGo, waited, err := concurrency.RunSlotFrom(e.live.Ctx).Hold(ctx)
 	switch {
 	case err == nil:
 		return letGo, waited, nil
@@ -332,7 +331,8 @@ func (s *Server) holdSlotOf(ctx context.Context, runID string) (letGo func(), er
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.appRuns.slotWait)
 	defer cancel()
-	return concurrency.RunSlotFrom(e.live.Ctx).Hold(ctx)
+	letGo, _, err = concurrency.RunSlotFrom(e.live.Ctx).Hold(ctx)
+	return letGo, err
 }
 
 // appLlmInput is a program's chat call (RFC IO §5.1): messages, max_tokens,

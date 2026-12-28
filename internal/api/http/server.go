@@ -9101,8 +9101,10 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 		return connector.CompactResult{}, &compactErr{status: http.StatusTooManyRequests, code: "no_run_slot",
 			msg: "no run slot came free for the summary; retry shortly", retryAfter: 5}
 	}
-	summary, serr := loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)
-	letGo()
+	summary, serr := func() (string, error) {
+		defer letGo() // also when a driver panics: a lost hold keeps the slot for the run's life
+		return loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)
+	}()
 	if serr != nil {
 		return connector.CompactResult{}, &compactErr{status: http.StatusBadGateway, msg: "summarize: " + serr.Error()}
 	}

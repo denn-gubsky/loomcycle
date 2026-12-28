@@ -554,6 +554,46 @@ func TestHandleCompactRun_TheSummaryOfAParkedRunNeedsARunSlot(t *testing.T) {
 	}
 }
 
+// panicProvider panics in every call.
+type panicProvider struct{ *scriptedProvider }
+
+func (panicProvider) Call(context.Context, providers.Request) (<-chan providers.Event, error) {
+	panic("driver")
+}
+
+// A summary that panics lets go of the parked run's slot: the run lends it again.
+func TestCompactRun_ASummaryThatPanicsLetsGoOfTheRunSlot(t *testing.T) {
+	srv, prov := compactFixture(t)
+	sessID, runID := seedConversation(t, srv, false)
+	_, dereg := srv.steerReg.Register(steer.Entry{RunID: runID, SessionID: sessID, UserID: "alice"})
+	defer dereg()
+	srv.steerReg.SetParked(runID, true)
+	srv.providers = &stubResolver{p: panicProvider{prov}}
+	sem := concurrency.New(1, 8, 0)
+	rs := &concurrency.RunSlot{}
+	end, err := sem.Admit(context.Background(), concurrency.AdmitRequest{UserID: "alice", Slot: rs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer end()
+	ctx := concurrency.WithRunSlot(tools.WithRunID(context.Background(), runID), rs)
+	defer srv.appRuns.register(loop.LiveRun{Ctx: ctx, AgentName: "compactor", Dispatcher: tools.NewDispatcher(nil)})()
+	rs.LendParked()
+
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the summary did not panic")
+			}
+		}()
+		_, _ = srv.CompactRun(context.Background(), runID)
+	}()
+	if !rs.LendParked() {
+		t.Error("the slot is still held after the summary panicked")
+	}
+	waitSlots(t, sem, 0, 0, 1)
+}
+
 // A program's first model call may arrive when its run waits for a person and
 // has lent its slot. It does not compute without one: it takes the slot back,
 // and is refused, to try again, when none comes free in time. While it may
@@ -722,5 +762,54 @@ func TestCallApp_AModelCallWaitsForTheRunSlot(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// lendingCtx runs onDone at its first Done: holdSlot asks a binding's ctx for
+// it after it has begun and before it holds the slot.
+type lendingCtx struct {
+	context.Context
+	once   sync.Once
+	onDone func()
+}
+
+func (c *lendingCtx) Done() <-chan struct{} {
+	c.once.Do(c.onDone)
+	return c.Context.Done()
+}
+
+// A slot lent in the last moment before a call asks for it makes the call wait
+// all the same, and what was checked before that wait is checked again.
+func TestCallApp_ASlotLentAsACallAsksForItStillMeansTheGrantIsReadAgain(t *testing.T) {
+	h, decision, sem, rs, end := newModelCallHarness(t)
+	defer end()
+	h.r.slotWait = time.Minute
+	k := h.bind(t)
+	e, _ := h.r.live("run_p")
+	b := e.bindings[k.Gen]
+	var freeSlot func()
+	b.standing = &lendingCtx{Context: b.standing, onDone: func() {
+		if !rs.LendParked() {
+			t.Error("not lent")
+			return
+		}
+		var err error
+		if freeSlot, err = sem.Admit(context.Background(), concurrency.AdmitRequest{UserID: "bob", Reject: true}); err != nil {
+			t.Error(err)
+		}
+	}}
+	answer := make(chan tools.Result, 1)
+	go func() { answer <- h.decide(k) }()
+	waitSlots(t, sem, 1, 1, 0)
+	h.enabled.Store(false)
+	freeSlot()
+	select {
+	case r := <-answer:
+		wantAppCode(t, "a call whose switch went off while it waited", r, AppBindingEnded)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call still waits")
+	}
+	if n := decision.ran.Load(); n != 0 {
+		t.Errorf("the refused call ran its tool %d times", n)
 	}
 }

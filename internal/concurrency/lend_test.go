@@ -466,7 +466,8 @@ func TestRunSlot_AnEndedSlotIsNotLent(t *testing.T) {
 func holdWithin(rs *RunSlot, d time.Duration) (func(), error) {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
-	return rs.Hold(ctx)
+	release, _, err := rs.Hold(ctx)
+	return release, err
 }
 
 // Work beside a run that holds its slot is never refused, however many pieces
@@ -475,9 +476,9 @@ func TestRunSlot_HoldsAtOnceUnderAHeldSlotAreAllServed(t *testing.T) {
 	s := New(1, 8, 0)
 	rs, end := admitWithSlot(t, s, "", "alice")
 	defer end()
-	first, err := rs.Hold(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	first, waited, err := rs.Hold(context.Background())
+	if err != nil || waited {
+		t.Fatalf("Hold of a held slot: waited %v, %v", waited, err)
 	}
 	defer first()
 	var wg sync.WaitGroup
@@ -530,19 +531,20 @@ func TestRunSlot_HoldWaitsForALentSlotAsLongAsItsCtx(t *testing.T) {
 
 			type held struct {
 				release func()
+				waited  bool
 				err     error
 			}
 			got := make(chan held, 2)
 			for range 2 { // the second joins the first's wait
-				go func() { r, err := rs.Hold(context.Background()); got <- held{r, err} }()
+				go func() { r, w, err := rs.Hold(context.Background()); got <- held{r, w, err} }()
 			}
 			waitQueued(t, s, 1)
 			wantSlots(t, s, 1, 1, 0, 0)
 			endOther()
 			for range 2 {
 				h := <-got
-				if h.err != nil {
-					t.Fatal(h.err)
+				if h.err != nil || !h.waited {
+					t.Fatalf("Hold that waited: waited %v, %v", h.waited, h.err)
 				}
 				defer h.release()
 			}
@@ -554,7 +556,7 @@ func TestRunSlot_HoldWaitsForALentSlotAsLongAsItsCtx(t *testing.T) {
 			wantSlots(t, s, 0, 0, 0, 0)
 		})
 	}
-	if release, err := (*RunSlot)(nil).Hold(context.Background()); err != nil {
+	if release, _, err := (*RunSlot)(nil).Hold(context.Background()); err != nil {
 		t.Error("a run with no slot of its own was refused")
 	} else {
 		release()
@@ -575,7 +577,7 @@ func TestRunSlot_AHoldNeverOutranksAnotherUsersWokenRun(t *testing.T) {
 	go func() { _ = bob.Reclaim(context.Background()); order <- "bob" }()
 	waitQueued(t, s, 1)
 	go func() {
-		release, err := alice.Hold(context.Background())
+		release, _, err := alice.Hold(context.Background())
 		if err != nil {
 			t.Error(err)
 			return
@@ -613,7 +615,7 @@ func TestRunSlot_TheRunsOwnReclaimDisplacesAHoldsWait(t *testing.T) {
 	}()
 	waitQueued(t, s, 1)
 	held := make(chan error, 1)
-	go func() { _, err := rs.Hold(context.Background()); held <- err }()
+	go func() { _, _, err := rs.Hold(context.Background()); held <- err }()
 	waitQueued(t, s, 2)
 	reclaimed := make(chan error, 1)
 	go func() { reclaimed <- rs.Reclaim(context.Background()) }()
