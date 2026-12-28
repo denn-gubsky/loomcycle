@@ -1,6 +1,7 @@
-// Package composepin holds a test over the repository's compose files: every
+// Package composepin holds tests over the repository's compose files: every
 // third-party image is pinned by digest, so a republished tag cannot change
-// what an operator who copies the file runs.
+// what an operator who copies the file runs, and every Postgres health check
+// asks over TCP.
 package composepin
 
 import (

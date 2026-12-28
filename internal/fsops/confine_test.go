@@ -160,10 +160,10 @@ func TestGlobAndGrep_RefuseAnEscapingPath(t *testing.T) {
 			if d := filepath.Dir(p); d != "." {
 				p = d
 			}
-			if got, _, err := Glob(root, "", GlobRequest{Pattern: "**", Path: p}); err == nil {
+			if got, _, err := Glob(context.Background(), root, "", GlobRequest{Pattern: "**", Path: p}); err == nil {
 				t.Errorf("glob of %s: got %q, want a refusal", p, got)
 			}
-			if got, _, err := Grep(root, "", GrepRequest{Pattern: secret, Path: p, OutputMode: "content"}); err == nil {
+			if got, _, err := Grep(context.Background(), root, "", GrepRequest{Pattern: secret, Path: p, OutputMode: "content"}); err == nil {
 				t.Errorf("grep of %s: got %q, want a refusal", p, got)
 			}
 		})
@@ -179,11 +179,11 @@ func TestGlobAndGrep_WalkFromTheRootStaysInside(t *testing.T) {
 			c.setup(t, root, outside)
 		}
 	}
-	got, _, err := Glob(root, "", GlobRequest{Pattern: "**/secret.txt"})
+	got, _, err := Glob(context.Background(), root, "", GlobRequest{Pattern: "**/secret.txt"})
 	if err != nil || got != GlobEmpty {
 		t.Errorf("glob: got %q, err %v; want no match", got, err)
 	}
-	got, _, err = Grep(root, "", GrepRequest{Pattern: "SECRET|inside", OutputMode: "content"})
+	got, _, err = Grep(context.Background(), root, "", GrepRequest{Pattern: "SECRET|inside", OutputMode: "content"})
 	if err != nil || strings.Contains(got, secret) || !strings.Contains(got, "inside.txt:1:inside") {
 		t.Errorf("grep: got %q, err %v; want only the inside match", got, err)
 	}
@@ -209,10 +209,10 @@ func TestOperations_RefuseThePathInTheFence(t *testing.T) {
 			t.Errorf("edit %s: not refused", p)
 		}
 	}
-	if got, _, _ := Grep(root, fence, GrepRequest{Pattern: secret}); strings.Contains(got, "f.txt") {
+	if got, _, _ := Grep(context.Background(), root, fence, GrepRequest{Pattern: secret}); strings.Contains(got, "f.txt") {
 		t.Errorf("grep searched the fence: %q", got)
 	}
-	if got, _, _ := Glob(root, fence, GlobRequest{Pattern: "**/f.txt"}); got != GlobEmpty {
+	if got, _, _ := Glob(context.Background(), root, fence, GlobRequest{Pattern: "**/f.txt"}); got != GlobEmpty {
 		t.Errorf("glob listed the fence: %q", got)
 	}
 }
@@ -233,10 +233,10 @@ func TestOperations_WorkUnderASymlinkedRoot(t *testing.T) {
 	if got, err := Read(ctx, root, "", ReadRequest{Path: "new.txt"}); err != nil || got != "hello there\n" {
 		t.Fatalf("read: %q, %v", got, err)
 	}
-	if got, n, err := Glob(root, "", GlobRequest{Pattern: "*.txt"}); err != nil || n != 2 {
+	if got, n, err := Glob(context.Background(), root, "", GlobRequest{Pattern: "*.txt"}); err != nil || n != 2 {
 		t.Fatalf("glob: %q (%d), %v", got, n, err)
 	}
-	if got, n, err := Grep(root, "", GrepRequest{Pattern: "there"}); err != nil || n != 1 || got != "new.txt\n" {
+	if got, n, err := Grep(context.Background(), root, "", GrepRequest{Pattern: "there"}); err != nil || n != 1 || got != "new.txt\n" {
 		t.Fatalf("grep: %q (%d), %v", got, n, err)
 	}
 }

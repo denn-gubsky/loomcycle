@@ -152,11 +152,11 @@ func TestGlobAndGrep_StopAtTheirLimits(t *testing.T) {
 	for _, n := range []string{"a", "b", "c"} {
 		writeFile(t, filepath.Join(root, n+".log"), "hit\n")
 	}
-	got, n, err := Glob(root, "", GlobRequest{Pattern: "*.log", MaxResults: 2})
+	got, n, err := Glob(context.Background(), root, "", GlobRequest{Pattern: "*.log", MaxResults: 2})
 	if err != nil || n != 2 || !strings.Contains(got, "[truncated at max_results=2; 3 total matches]") {
 		t.Errorf("glob: %q (%d), %v", got, n, err)
 	}
-	got, n, err = Grep(root, "", GrepRequest{Pattern: "hit", HeadLimit: 2})
+	got, n, err = Grep(context.Background(), root, "", GrepRequest{Pattern: "hit", HeadLimit: 2})
 	if err != nil || n != 2 || !strings.Contains(got, "[truncated at head_limit=2") {
 		t.Errorf("grep: %q (%d), %v", got, n, err)
 	}
@@ -174,10 +174,10 @@ func TestOperations_RefuseAnEmptyPathOrPattern(t *testing.T) {
 	if _, err := Edit(ctx, root, "", EditRequest{OldString: "a", NewString: "b"}); !errors.Is(err, ErrPathRequired) {
 		t.Errorf("edit: %v", err)
 	}
-	if _, _, err := Glob(root, "", GlobRequest{}); !errors.Is(err, ErrPatternRequired) {
+	if _, _, err := Glob(context.Background(), root, "", GlobRequest{}); !errors.Is(err, ErrPatternRequired) {
 		t.Errorf("glob: %v", err)
 	}
-	if _, _, err := Grep(root, "", GrepRequest{}); !errors.Is(err, ErrPatternRequired) {
+	if _, _, err := Grep(context.Background(), root, "", GrepRequest{}); !errors.Is(err, ErrPatternRequired) {
 		t.Errorf("grep: %v", err)
 	}
 }
