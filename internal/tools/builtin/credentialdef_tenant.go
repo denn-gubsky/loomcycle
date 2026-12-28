@@ -29,8 +29,13 @@ func (c *CredentialDef) refuseTenantWrite(ctx context.Context, in credentialDefI
 	if c.managesTenantCredential(ctx, in.Name) {
 		return tools.Result{}, false
 	}
-	return errPermission(fmt.Sprintf("%s: a tenant credential is managed by a tenant operator", in.Op),
-		"Pass scope \"user\" for a credential of your own, or ask an operator to store it for the tenant."), true
+	hint := "Pass scope \"user\" for a credential of your own, or ask an operator to store it for the tenant."
+	if callInRun(ctx) && tools.CallerACL(ctx) == nil {
+		if _, ok := auth.PrincipalFromContext(ctx); !ok {
+			hint = "Nothing records who started this run, so it does not count as an operator's. Ask an operator to store the credential outside a run."
+		}
+	}
+	return errPermission(fmt.Sprintf("%s: a tenant credential is managed by a tenant operator", in.Op), hint), true
 }
 
 // managesTenantCredential reports whether the caller may change the tenant
@@ -49,7 +54,8 @@ func (c *CredentialDef) managesTenantCredential(ctx context.Context, name string
 		return true
 	}
 	if eff := tools.CallerACL(ctx); eff != nil {
-		return isOperatorSet(eff) || authz.Grants(ctx, eff, "manage", credentialACLResource("tenant", "", name))
+		return actsInTenant(eff, tools.RunIdentity(ctx).TenantID) &&
+			(isOperatorSet(eff) || authz.Grants(ctx, eff, "manage", credentialACLResource("tenant", "", name)))
 	}
 	if tools.AuthorIsolated(ctx) {
 		return false
@@ -70,6 +76,22 @@ func isOperatorSet(eff *authz.Effective) bool {
 	}
 	for _, h := range eff.HeldTo() {
 		if !aclres.IsOperatorClass(h.Class) {
+			return false
+		}
+	}
+	return true
+}
+
+// actsInTenant reports whether everyone eff answers for belongs to tenant,
+// the one whose credential is written; an admin acts in any. No caller reaches
+// a run of another tenant today: this holds if one ever does, as
+// TierForPrincipal does for a caller with no compiled set.
+func actsInTenant(eff *authz.Effective, tenant string) bool {
+	if eff.Subject.Class != "admin" && eff.Subject.TenantID != tenant {
+		return false
+	}
+	for _, h := range eff.HeldTo() {
+		if h.Class != "admin" && h.TenantID != tenant {
 			return false
 		}
 	}
