@@ -3,15 +3,20 @@ package codejs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/dop251/goja/ast"
+	"github.com/dop251/goja/file"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 )
@@ -41,7 +46,21 @@ var deepBodies = map[string]struct{ src, want string }{
 	"labels":       {nested("a:", "", 100_000), "levels deep"},
 	"label blocks": {nested("a:if(1)", "", 30_000), "levels deep"},
 	"parameters":   {nested("(a=", ")=>1", 40), "parameter defaults"},
-	"after regexp": {`x = /["'` + "`" + `/]/g;` + strings.Repeat("[", 79_000), "levels deep"},
+	"async params": {nested("async(a=", ")=>1", 40), "parameter defaults"},
+	"param member": {nested("(a=", ").b=>1", 40), "parameter defaults"},
+	"yields":       {"function*g(){" + nested("[yield ++++", "", 40), "yield"},
+	// Each / divides here, though the token before it can also come before a
+	// regular expression.
+	"divided function": {"x=function(){}/(" + nested("(a=", ")=>1", 40) + ")/1", "parameter defaults"},
+	"divided class":    {"x=class{}/(" + nested("(a=", ")=>1", 40) + ")/1", "parameter defaults"},
+	"divided await":    {"await/(" + nested("(a=", ")=>1", 40) + ")/1", "parameter defaults"},
+	"divided yield":    {"yield/(" + nested("[", "]", 600) + ")/1", "levels deep"},
+	// And here it starts a regular expression.
+	"regexp after ++":      {`++/"/.x+(` + nested("(a=", ")=>1", 40) + ")", "parameter defaults"},
+	"regexp after newline": {"var x\n/\"/.y+(" + nested("(a=", ")=>1", 40) + ")", "parameter defaults"},
+	"open class":           {"x = /[/*\n(" + nested("(a=", ")=>1", 40) + ")", "parameter defaults"},
+	"no-break space":       {"x={}\u00a0/(" + nested("(a=", ")=>1", 40) + ")/1", "parameter defaults"},
+	"after regexp":         {`x = /["'` + "`" + `/]/g;` + strings.Repeat("[", 79_000), "levels deep"},
 }
 
 func TestCompileBody_RefusesDeepNesting(t *testing.T) {
@@ -86,18 +105,15 @@ func runCrashCase(t *testing.T, name string) (string, error) {
 	return s[:min(len(s), 400)], err
 }
 
-// After a syntax error goja reads this "/" as the start of a regular
-// expression, the scan as a division: the brackets are inside a string for the
-// scan and code for goja. The count of brackets holds either way.
-func TestCompileBody_BracketsHiddenFromTheScanStayBounded(t *testing.T) {
-	hidden := func(n int) string { return `a b /"/` + strings.Repeat("[", n) }
-	if err := checkNesting(hidden(maxOpeners)); err != nil {
-		t.Fatalf("the scan sees the brackets (%v); the case no longer tests the count", err)
+// A source whose brackets do not match is not handed to the parser, which would
+// go on after the error and nest what the check read otherwise.
+func TestCompileBody_RefusesUnmatchedBracketsBeforeTheParser(t *testing.T) {
+	for _, src := range []string{"f(", "f)", "f(]", "{ [1, 2 }", "`${a", "`a", "'a\n'", "/* a", "(;=>1)", "a = {b: (1}", "var [...["} {
+		if err := checkNesting(src); !errors.Is(err, errUnclosed) {
+			t.Errorf("checkNesting(%q) = %v, want %v", src, err, errUnclosed)
+		}
 	}
-	if _, err := Validate(hidden(maxOpeners)); err == nil {
-		t.Error("a body with a syntax error was accepted")
-	}
-	if _, err := Validate(hidden(maxOpeners + 1)); err == nil || !strings.Contains(err.Error(), "opening brackets") {
+	if err := checkNesting(strings.Repeat("[", maxOpeners+1)); err == nil || !strings.Contains(err.Error(), "opening brackets") {
 		t.Errorf("err = %v, want the bracket count refused", err)
 	}
 }
@@ -123,6 +139,9 @@ func TestCompileBody_AcceptsHonestCode(t *testing.T) {
 		"unbalanced regexp": strings.Repeat(`x = s.replace(/[(\[{"'/]/g, "").split(/\(/); if (x) /[(]"/.test(s);`+"\n", 1000),
 		"divisions":         strings.Repeat("x = (a) / b / c[0] / 2; x /= 2; x = a++ / 2;\n", 1000),
 		"template text":     "x = `" + strings.Repeat("((( ${a + `[[[ ${b}`} }", 1000) + "`",
+		"regexps after }":   strings.Repeat("if (x) { y() }\n/[a-z(]+['\"]/.test(s) && z()\n", 500),
+		"wrapped divisions": strings.Repeat("x = total(a)\n  / count(b) / 2\n", 500),
+		"generators":        strings.Repeat("function* g() { const a = yield f(yield 1); yield* h(function* () { yield a }) }\n", 200),
 		"default params":    "f((a, b = (c) => c) => b(a))",
 	} {
 		if _, err := Validate(src); err != nil {
@@ -178,7 +197,7 @@ func TestCodeJS_RunawayRecursionFailsTheRun(t *testing.T) {
 		t.Fatalf("the body ended the process: %v\n%s", err, out)
 	}
 	for name := range recursions {
-		if got := runRecursion(t, name); !strings.HasPrefix(got, "code_agent_threw:") || !strings.Contains(got, "more than 10000 deep") {
+		if got := runRecursion(t, name); !strings.HasPrefix(got, "code_agent_threw:") || !strings.Contains(got, "more than 2000 deep") {
 			t.Errorf("%s: err = %q, want the call-depth limit", name, got)
 		}
 	}
@@ -187,7 +206,7 @@ func TestCodeJS_RunawayRecursionFailsTheRun(t *testing.T) {
 func TestCodeJS_DeepHonestRecursionRuns(t *testing.T) {
 	p := New(Config{})
 	ctx := providers.WithRunMeta(context.Background(), providers.RunMeta{AgentName: "sum",
-		CodeBody: `function sum(n) { return n === 0 ? 0 : n + sum(n - 1); } function run() { return String(sum(5000)); }`})
+		CodeBody: `function sum(n) { return n === 0 ? 0 : n + sum(n - 1); } function run() { return String(sum(1500)); }`})
 	ch, err := p.Call(ctx, providers.Request{})
 	if err != nil {
 		t.Fatal(err)
@@ -196,8 +215,8 @@ func TestCodeJS_DeepHonestRecursionRuns(t *testing.T) {
 	for ev := range ch {
 		text += ev.Text + ev.Error
 	}
-	if text != "12502500" {
-		t.Errorf("got %q, want 12502500", text)
+	if text != "1125750" {
+		t.Errorf("got %q, want 1125750", text)
 	}
 }
 
@@ -217,4 +236,93 @@ func TestSandbox_InheritedFunctionConstructorsRefuse(t *testing.T) {
 	if err != nil || v.String() != "AsyncFunction,true,Function" {
 		t.Errorf("got %v, %v", v, err)
 	}
+}
+
+// The check must see whatever goja sees in a source that parses. So put
+// parameter lists nested past the limit between random tokens, most of them
+// chosen to confuse a "/" with a string's or a regular expression's end: when
+// goja parses the source and finds the arrow functions in it, the check must
+// have refused it.
+func TestCheckNesting_SeesWhatGojaParses(t *testing.T) {
+	tokens := []string{"/", "/", "/", `"`, "'", "`", `/"/`, `/'/g`, "/`/", "/[/]/", "/[(]/", "/[", `/\//`, "/=", "//", "/*", "*/", "\n", "\n", " ", "\u00a0", "\u2028",
+		"x", "y", "1", ".5", "1.", "=", "+", "++", "--", "!", "?", ":", "=>", ",", ";", ".", "?.", "...", "`${", "(", ")", "[", "]", "{", "}",
+		"function(){}", "function f(){}", "class{}", "class A{}", "class A extends ", "{}", "x={}", "()=>{}", "if(x)", "while(x)", "for(x of ", "else ", "do ", "do x\nwhile(y)",
+		"yield ", "await ", "of", "return ", "typeof ", "var x", "let ", "async ", "static ", "get ", "break", "case 1:", "switch(x){", "x:", "x.if", "function*g(){", "async function h(){"}
+	limit := nested("(a=", ")=>1", maxRereads+1)
+	const mark = "(m=>1)"
+	rng := rand.New(rand.NewPCG(1, 2))
+	soup := func(b *strings.Builder) {
+		for range rng.IntN(7) {
+			b.WriteString(tokens[rng.IntN(len(tokens))])
+		}
+	}
+	n := 100_000
+	if testing.Short() {
+		n = 30_000
+	}
+	seen := 0
+	for range n {
+		var b strings.Builder
+		soup(&b)
+		at := b.Len()
+		b.WriteString(mark)
+		soup(&b)
+		src := b.String()
+		prog, err := parseOrPanic(src)
+		if err == nil {
+			// goja takes a switch that is never closed for a whole one.
+			_, open := parseOrPanic(src + "\n}")
+			if err := checkNesting(src); err != nil && open != nil {
+				t.Fatalf("goja parses %q; the check refuses it: %v", src, err)
+			}
+		}
+		if err != nil || !holdsArrowAt(reflect.ValueOf(prog.Body), at+2) {
+			continue
+		}
+		seen++
+		if deep := strings.Replace(src, mark, "("+limit+")", 1); checkNesting(deep) == nil {
+			t.Fatalf("goja reads the code in %q; the check does not", src)
+		}
+	}
+	if seen < n/200 {
+		t.Errorf("only %d of %d sources parsed; the test proves little", seen, n)
+	}
+	t.Logf("%d of %d sources parsed with the code in place", seen, n)
+}
+
+// holdsArrowAt reports whether an AST holds an arrow function starting at idx.
+func holdsArrowAt(v reflect.Value, idx int) bool {
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() || v.Type() == reflect.TypeFor[*file.File]() {
+			return false
+		}
+		if fn, ok := v.Interface().(*ast.ArrowFunctionLiteral); ok && int(fn.Start) == idx {
+			return true
+		}
+		return holdsArrowAt(v.Elem(), idx)
+	case reflect.Slice:
+		for i := range v.Len() {
+			if holdsArrowAt(v.Index(i), idx) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() && holdsArrowAt(v.Field(i), idx) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parseOrPanic is goja.Parse with its panics on malformed sources as errors.
+func parseOrPanic(src string) (prog *ast.Program, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return goja.Parse("x", src)
 }

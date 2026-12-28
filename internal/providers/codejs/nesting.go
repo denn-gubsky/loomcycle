@@ -1,7 +1,12 @@
 package codejs
 
 import (
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dop251/goja"
 	"github.com/dop251/goja/parser"
@@ -19,30 +24,40 @@ const (
 	maxNesting = 500
 
 	// maxOpeners bounds the opening brackets in the whole source, wherever they
-	// stand. checkNesting reads a "/" as goja does in a program that parses,
-	// but after a syntax error goja goes on parsing and may read a regular
-	// expression as a division, and so see brackets the scan took for text.
-	// This count does not depend on how the source is read. One opening
-	// bracket costs the parser at most about 4 KiB of stack (measured), so
-	// this many stay under the 512 MiB a goroutine can use. In the same files
-	// the densest of at most 256 KiB, a body's size limit, has 6,500.
+	// stand: the bound that holds however the source is read (see checkNesting).
+	// One opening bracket costs the parser at most about 4 KiB of stack
+	// (measured), so this many stay under the 512 MiB a goroutine can use. In
+	// the same files the densest of at most 256 KiB, a body's size limit, has
+	// 6,500.
 	maxOpeners = 80_000
 
-	// maxParamNesting bounds arrow functions in the parameter defaults of
-	// arrow functions: (a = (b = (c) => 1) => 1) => 1. goja reads such a
-	// parameter list twice, so each level doubles the time to parse. The same
-	// files reach 2.
-	maxParamNesting = 8
+	// maxRereads bounds the nesting of what goja's parser may read twice, since
+	// each level doubles the time to parse: a parameter list of an arrow
+	// function, (a = (b = (c) => 1) => 1) => 1, and the operand of a yield. The
+	// same files reach 4.
+	maxRereads = 8
+
+	// maxReadings bounds the ways to read one source the scan follows at once.
+	maxReadings = 64
 )
 
 // CompileBody parses and compiles operator JavaScript, the only way a body may
 // reach goja's parser: it first refuses one nested deeply enough to exhaust
 // the stack. Source maps are off: goja's default loader reads the path a
 // "//# sourceMappingURL=" comment names from the server's own filesystem.
-func CompileBody(name, src string) (*goja.Program, error) {
+//
+// goja's parser can panic on a malformed source. The ones known have unmatched
+// brackets, which checkNesting refuses; any other is an error here too, since
+// the caller may be a goroutine whose panic would end the process.
+func CompileBody(name, src string) (prog *goja.Program, err error) {
 	if err := checkNesting(src); err != nil {
 		return nil, err
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			prog, err = nil, fmt.Errorf("%s: the JavaScript parser failed on this code: %v", name, r)
+		}
+	}()
 	ast, err := goja.Parse(name, src, parser.WithDisableSourceMaps)
 	if err != nil {
 		return nil, err
@@ -60,8 +75,8 @@ const (
 	tokOperator                   // an operand must follow
 	tokOperand                    // a value just ended: a "/" divides it
 	tokWord                       // an identifier, which is an operand too
+	tokEither                     // a value may have ended or not: ++, yield, a closing }
 	tokArrow                      // =>
-	tokBlockEnd                   // the } of a block: a statement may start
 	tokHead                       // the ) of if (…), for (…), while (…), with (…)
 	tokStmtWord                   // else, do, try, finally: a { opens a block
 	tokDot                        // . or ?.: the next word is a property name
@@ -77,16 +92,28 @@ type frame struct {
 	head     bool // the ( of if, for, while or with
 	ternary  int  // ? waiting for its :
 	pending  int  // arrow functions and labels not finished in this frame
-	paramMax int  // deepest nesting of arrow parameter lists seen inside
+	yields   int  // yields whose operand is not finished in this frame
+	yieldMax int  // the most yields was
+	rereads  int  // deepest nesting of what may be read twice, seen inside
+	// closed is the deepest rereads of the brackets closed in the current
+	// expression, -1 without any: a => after them makes goja read them again.
+	closed int
 }
 
-// nestingScan is one pass over a source. It holds its own stack, so its depth
+// nestingScan is one reading of a source. It holds its own stack, so its depth
 // costs the goroutine nothing.
 type nestingScan struct {
 	src    string
 	pos    int
 	frames []frame
 	depth  int // open brackets plus every frame's pending
+	yields int // every frame's yields
+
+	// other is the second reading of a "/" just read, when it has two.
+	other *nestingScan
+	// broken: this reading met a string that is not closed, a bracket that does
+	// not match or a => after no parameters, so no program that parses reads so.
+	broken bool
 
 	prev tokenKind
 	// headWord: the last token was if, for, while or with (or for await).
@@ -94,13 +121,24 @@ type nestingScan struct {
 	// ended: the last statement may have ended (a newline after a value, or a
 	// closed block), so a token that starts a statement finishes what is pending.
 	ended bool
-	// closedParams is the paramMax of the ( ) that just closed, -1 when the
-	// last token was not one: a => after it makes it a parameter list.
-	closedParams int
+	// blockEnd: the last token closed a block, so a statement may start.
+	blockEnd bool
 }
 
 // checkNesting refuses a source whose nesting could exhaust the stack or make
-// parsing take minutes. It reads the source as goja's lexer does.
+// parsing take minutes.
+//
+// Whether a "/" divides or starts a regular expression decides what is code and
+// what is text, and goja's parser knows it from the grammar. Where the token
+// before leaves both open, the scan follows both readings and holds each to the
+// limits. So for a source that parses, one of its readings is goja's own, and a
+// source with no whole reading (a bracket or a string is left open, or closed
+// by the wrong one) is refused here: goja would go on parsing after the error.
+//
+// What is left is a source whose brackets match and that has another syntax
+// error. goja goes on after it and may take the rest for something else than
+// the scan does. What it nests then is bounded by maxOpeners alone, which keeps
+// the stack but not the time.
 func checkNesting(src string) error {
 	openers := 0
 	for i := 0; i < len(src); i++ {
@@ -112,24 +150,53 @@ func checkNesting(src string) error {
 	if openers > maxOpeners {
 		return fmt.Errorf("the code has %d opening brackets; the limit is %d", openers, maxOpeners)
 	}
-	s := nestingScan{src: src, frames: []frame{{block: true}}, closedParams: -1}
-	for s.pos < len(s.src) {
-		if err := s.token(); err != nil {
-			line := 1
-			for i := 0; i < s.pos && i < len(src); i++ {
-				if src[i] == '\n' {
-					line++
-				}
-			}
-			return fmt.Errorf("line %d: %w", line, err)
-		}
+	at := func(pos int, err error) error {
+		return fmt.Errorf("line %d: %w", 1+strings.Count(src[:min(pos, len(src))], "\n"), err)
 	}
-	return nil
+	furthest := 0
+	readings := []*nestingScan{{src: src, frames: []frame{{block: true, closed: -1}}}}
+	for len(readings) > 0 {
+		// The reading furthest behind goes on, so that two that have come to
+		// agree meet at one place and one of them can be dropped.
+		s := slices.MinFunc(readings, func(a, b *nestingScan) int { return a.pos - b.pos })
+		if s.pos >= len(src) {
+			if slices.ContainsFunc(readings, func(o *nestingScan) bool { return len(o.frames) == 1 }) {
+				return nil
+			}
+			return at(len(src), errUnclosed)
+		}
+		if err := s.token(); err != nil {
+			return at(s.pos, err)
+		}
+		furthest = max(furthest, s.pos)
+		if s.other != nil {
+			if len(readings) == maxReadings {
+				return at(s.pos, errTooManyReadings)
+			}
+			readings = append(readings, s.other)
+			s.other = nil
+		}
+		readings = slices.DeleteFunc(readings, func(o *nestingScan) bool {
+			if s.broken {
+				return o == s
+			}
+			return o != s && o.agrees(s)
+		})
+	}
+	return at(furthest, errUnclosed)
+}
+
+// agrees reports whether two readings are in the same state at the same place.
+func (s *nestingScan) agrees(o *nestingScan) bool {
+	return s.pos == o.pos && s.prev == o.prev && s.headWord == o.headWord && s.ended == o.ended &&
+		s.blockEnd == o.blockEnd && slices.Equal(s.frames, o.frames)
 }
 
 var (
-	errTooNested     = fmt.Errorf("the code nests more than %d levels deep", maxNesting)
-	errParamsTooDeep = fmt.Errorf("arrow functions nest more than %d deep in parameter defaults", maxParamNesting)
+	errTooNested       = fmt.Errorf("the code nests more than %d levels deep", maxNesting)
+	errUnclosed        = errors.New("syntax error: a bracket, a string, a template or a comment is not closed, or closed by the wrong one")
+	errRereads         = fmt.Errorf("yield, and arrow functions in parameter defaults, nest more than %d deep", maxRereads)
+	errTooManyReadings = fmt.Errorf("too many places where a / may be a division or a regular expression; put the regular expressions in parentheses")
 )
 
 func (s *nestingScan) top() *frame { return &s.frames[len(s.frames)-1] }
@@ -150,17 +217,28 @@ func (s *nestingScan) deeper() error {
 	return nil
 }
 
-// finish ends the arrow functions and labels pending in the current frame.
+// finish ends the arrow functions, labels and yields pending in the current
+// frame.
 func (s *nestingScan) finish() {
 	f := s.top()
 	s.depth -= f.pending
-	f.pending = 0
+	s.yields -= f.yields
+	f.pending, f.yields, f.closed = 0, 0, -1
 	s.ended = false
+}
+
+// reread checks the nesting of what may be read twice: what the current frame
+// has seen, inside every yield still open around it.
+func (s *nestingScan) reread() error {
+	if s.top().rereads+s.yields > maxRereads {
+		return errRereads
+	}
+	return nil
 }
 
 // set records the token just read.
 func (s *nestingScan) set(k tokenKind) {
-	s.prev, s.headWord, s.closedParams = k, false, -1
+	s.prev, s.headWord, s.blockEnd = k, false, false
 }
 
 // startsStatement is called before a token that can start a statement.
@@ -181,9 +259,17 @@ func (s *nestingScan) token() error {
 	case c == ' ' || c == '\t' || c == '\v' || c == '\f':
 		s.pos++
 		return nil
+	case c >= utf8.RuneSelf:
+		if r, width := s.space(); width > 0 {
+			if r == '\u2028' || r == '\u2029' {
+				s.newline()
+			}
+			s.pos += width
+			return nil
+		}
+		return s.word()
 	case isWordByte(c):
-		s.word()
-		return nil
+		return s.word()
 	}
 	// Not a word: only an operator can carry on the statement a newline ended.
 	switch c {
@@ -200,7 +286,7 @@ func (s *nestingScan) token() error {
 	case '(', '[', '{':
 		return s.opening(c)
 	case ')', ']', '}':
-		s.closing(c)
+		return s.closing(c)
 	case ';', ',':
 		s.finish()
 		s.pos++
@@ -225,14 +311,14 @@ func (s *nestingScan) token() error {
 			s.set(tokDot)
 		default:
 			s.top().ternary++
+			s.top().closed = -1
 			s.operator(1)
 		}
 	case ':':
 		return s.colon()
 	case '.':
 		if s.at(1) >= '0' && s.at(1) <= '9' {
-			s.word()
-			return nil
+			return s.word()
 		}
 		if s.at(1) == '.' && s.at(2) == '.' {
 			s.operator(3)
@@ -243,10 +329,8 @@ func (s *nestingScan) token() error {
 		s.set(tokDot)
 	case '+', '-':
 		if s.at(1) == c {
-			// a++ ends a value; ++a is followed by one, never by a regular
-			// expression.
 			s.pos += 2
-			s.set(tokOperand)
+			s.set(tokEither)
 			return nil
 		}
 		s.operator(1)
@@ -263,52 +347,79 @@ func (s *nestingScan) operator(width int) {
 }
 
 func (s *nestingScan) newline() {
-	if s.prev.operand() || s.prev == tokBlockEnd {
+	if s.prev.operand() || s.prev == tokEither {
 		s.ended = true
 	}
 }
 
-// isWordByte: identifiers, numbers, private names and escapes. Every byte of a
-// character outside ASCII counts, so a Unicode space joins a word; that changes
-// nothing a level is counted by.
+// space returns the space or line terminator outside ASCII at the scan's
+// position and its width, which is 0 when there is none.
+func (s *nestingScan) space() (rune, int) {
+	r, width := utf8.DecodeRuneInString(s.src[s.pos:])
+	if r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r) {
+		return r, width
+	}
+	return r, 0
+}
+
+// isWordByte: identifiers, numbers, private names and escapes, and every byte
+// of a character outside ASCII, of which the caller has ruled out the spaces.
 func isWordByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
 		c == '_' || c == '$' || c == '#' || c == '\\' || c >= 0x80
 }
 
 // word reads an identifier, a keyword or a number.
-func (s *nestingScan) word() {
+func (s *nestingScan) word() error {
 	start := s.pos
 	number := s.src[start] >= '0' && s.src[start] <= '9' || s.src[start] == '.'
-	for s.pos < len(s.src) && (isWordByte(s.src[s.pos]) || number && s.src[s.pos] == '.') {
+	for s.pos < len(s.src) {
+		c := s.src[s.pos]
+		if !isWordByte(c) && !(number && c == '.') {
+			break
+		}
+		if c >= utf8.RuneSelf {
+			if _, width := s.space(); width > 0 {
+				break
+			}
+		}
 		s.pos++
 	}
 	w := s.src[start:s.pos]
 	if s.prev == tokDot { // a property name, whatever it spells
 		s.set(tokOperand)
-		return
+		return nil
 	}
 	switch w {
 	case "in", "instanceof": // carry on a statement
 		s.ended = false
 		s.set(tokOperator)
-		return
+		return nil
 	}
 	s.startsStatement()
 	switch w {
 	case "if", "for", "while", "with":
 		s.set(tokOperator)
 		s.headWord = true
+	case "yield":
+		f := s.top()
+		f.yields++
+		s.yields++
+		f.yieldMax = max(f.yieldMax, f.yields)
+		s.set(tokEither) // an identifier outside a generator
+		return s.reread()
 	case "await":
 		head := s.headWord // for await (
-		s.set(tokOperator)
+		s.set(tokEither)
 		s.headWord = head
+	case "of", "break", "continue", "debugger":
+		s.set(tokEither)
 	case "case", "default": // the clauses of a switch do not nest
 		s.finish()
 		s.set(tokOperator)
 	case "else", "do", "try", "finally":
 		s.set(tokStmtWord)
-	case "return", "typeof", "new", "delete", "void", "throw", "yield":
+	case "return", "typeof", "new", "delete", "void", "throw", "extends":
 		s.set(tokOperator)
 	default:
 		if number {
@@ -317,6 +428,7 @@ func (s *nestingScan) word() {
 			s.set(tokWord)
 		}
 	}
+	return nil
 }
 
 // str skips a string. One that is not closed ends at the end of its line.
@@ -327,6 +439,7 @@ func (s *nestingScan) str(quote byte) {
 			s.pos++
 			return
 		case '\n', '\r':
+			s.broken = true
 			return
 		case '\\':
 			s.pos++
@@ -335,6 +448,7 @@ func (s *nestingScan) str(quote byte) {
 			}
 		}
 	}
+	s.broken = true
 }
 
 // template skips template text up to its end or its next substitution.
@@ -350,25 +464,21 @@ func (s *nestingScan) template() error {
 		case '$':
 			if s.at(1) == '{' {
 				s.pos += 2
-				s.frames = append(s.frames, frame{open: '$'})
+				s.frames = append(s.frames, frame{open: '$', closed: -1})
 				s.set(tokOperator)
 				return s.deeper()
 			}
 		}
 	}
-	return nil // not closed: goja reports it
+	s.broken = true
+	return nil
 }
 
 // slash reads a comment, a division or a regular expression.
 func (s *nestingScan) slash() {
 	switch s.at(1) {
 	case '/':
-		for s.pos < len(s.src) && s.src[s.pos] != '\n' && s.src[s.pos] != '\r' {
-			// U+2028 and U+2029 end a line too.
-			if s.src[s.pos] == 0xE2 && s.at(1) == 0x80 && (s.at(2) == 0xA8 || s.at(2) == 0xA9) {
-				s.newline()
-				return
-			}
+		for s.pos < len(s.src) && !s.lineEnd(s.pos) {
 			s.pos++
 		}
 		return
@@ -382,37 +492,73 @@ func (s *nestingScan) slash() {
 				return
 			}
 		}
+		s.broken = true
 		return
 	}
-	if s.prev.operand() {
+	end := s.regexpEnd()
+	if end < 0 || s.prev.operand() && !s.ended {
 		s.operator(1)
 		return
 	}
+	if s.prev == tokEither || s.ended {
+		division := *s
+		division.frames = slices.Clone(s.frames)
+		division.operator(1)
+		s.other = &division
+	}
+	s.startsStatement()
+	s.pos = end
+	s.set(tokOperand) // flags read as a word, which is one too
+}
+
+// regexpEnd returns where a regular expression that starts here ends, or -1
+// when goja would refuse it. An open [ class is the odd case: goja ends the
+// expression at the end of the line then, and reports nothing.
+func (s *nestingScan) regexpEnd() int {
 	class := false
 	for end := s.pos + 1; end < len(s.src); end++ {
 		switch s.src[end] {
 		case '\\':
 			end++
+			if !class && end < len(s.src) && s.lineEnd(end) {
+				return -1
+			}
+			if s.src[end-1:min(end+2, len(s.src))] == "\\\r\n" {
+				end++
+			}
 		case '[':
 			class = true
 		case ']':
 			class = false
 		case '/':
 			if !class {
-				s.startsStatement()
-				s.pos = end + 1
-				s.set(tokOperand) // flags read as a word, which is one too
-				return
+				return end + 1
 			}
 		case '\n', '\r':
-			end = len(s.src)
+			if class {
+				return end + 1
+			}
+			return -1
+		case 0xE2:
+			if !class && s.lineEnd(end) {
+				return -1
+			}
 		}
 	}
-	s.operator(1) // not closed on its line, so not a regular expression
+	if class {
+		return len(s.src)
+	}
+	return -1
+}
+
+// lineEnd reports whether a line terminator stands at i.
+func (s *nestingScan) lineEnd(i int) bool {
+	rest := s.src[i:]
+	return rest[0] == '\n' || rest[0] == '\r' || strings.HasPrefix(rest, "\u2028") || strings.HasPrefix(rest, "\u2029")
 }
 
 func (s *nestingScan) opening(c byte) error {
-	if s.prev == tokBlockEnd || c == '{' {
+	if s.blockEnd || c == '{' {
 		// A newline does not end a statement before ( or [, unless the line
 		// before it closed a block.
 		s.startsStatement()
@@ -422,7 +568,8 @@ func (s *nestingScan) opening(c byte) error {
 		open: c,
 		head: c == '(' && s.headWord,
 		// After an operator a { is an object; anywhere else it is a body.
-		block: c == '{' && s.prev != tokOperator,
+		block:  c == '{' && s.prev != tokOperator && (s.prev != tokEither || s.blockEnd),
+		closed: -1,
 	})
 	s.pos++
 	if c == '{' && s.top().block {
@@ -433,52 +580,66 @@ func (s *nestingScan) opening(c byte) error {
 	return s.deeper()
 }
 
-func (s *nestingScan) closing(c byte) {
+func (s *nestingScan) closing(c byte) error {
 	s.pos++
 	f := *s.top()
 	switch {
 	case c == ')' && f.open == '(', c == ']' && f.open == '[', c == '}' && (f.open == '{' || f.open == '$'):
 	default:
-		return // goja reports the mismatch; keeping the level only counts too high
+		s.broken = true
+		return nil
 	}
 	s.frames = s.frames[:len(s.frames)-1]
 	s.depth -= 1 + f.pending
+	s.yields -= f.yields
 	parent := s.top()
-	parent.paramMax = max(parent.paramMax, f.paramMax)
+	inside := f.rereads + f.yieldMax
+	parent.rereads = max(parent.rereads, inside)
+	if !f.head {
+		parent.closed = max(parent.closed, inside)
+	}
 	s.ended = false
 	switch {
 	case f.open == '$':
-		s.template()
-	case f.block:
-		s.set(tokBlockEnd)
-		s.ended = true
+		if err := s.template(); err != nil {
+			return err
+		}
+	case c == '}':
+		// A body or an object: after a function or class expression, or an
+		// object, a "/" divides; after a block it starts a regular expression.
+		s.set(tokEither)
+		s.blockEnd, s.ended = f.block, f.block
 	case f.head:
 		s.set(tokHead)
 	default:
 		s.set(tokOperand)
-		if c == ')' {
-			s.closedParams = f.paramMax
-		}
 	}
+	return s.reread()
 }
 
 func (s *nestingScan) arrow() error {
-	if s.closedParams >= 0 {
-		n := s.closedParams + 1
-		if n > maxParamNesting {
-			return errParamsTooDeep
-		}
-		s.top().paramMax = max(s.top().paramMax, n)
+	if !s.prev.operand() && s.prev != tokEither { // yield, await and of name parameters too
+		s.broken = true
+		return nil
+	}
+	f := s.top()
+	if f.closed >= 0 {
+		f.rereads = max(f.rereads, f.closed+1)
+		f.closed = -1
 	}
 	s.pos += 2
 	s.ended = false
 	s.set(tokArrow)
-	s.top().pending++
-	return s.deeper()
+	f.pending++
+	if err := s.deeper(); err != nil {
+		return err
+	}
+	return s.reread()
 }
 
 func (s *nestingScan) colon() error {
 	f := s.top()
+	f.closed = -1
 	s.pos++
 	s.ended = false
 	if f.ternary > 0 {

@@ -38,12 +38,18 @@ const DefaultRunTimeout = 120 * time.Second
 // goroutine, its admission slot and whatever its children spend.
 const DefaultMaxWall = 24 * time.Hour
 
-// maxCallStack bounds how deep an agent body's functions call each other, about
-// what Node allows. A call that goes through native code (a toJSON method, a
-// map callback, a getter) uses the goroutine's stack, and outgrowing that ends
-// the process, not the run. It cannot bound native code that calls only native
-// code: goja does not count those calls.
-const maxCallStack = 10_000
+// maxCallStack bounds how deep an agent body's functions call each other. A call
+// that goes through native code (a toJSON method, a map callback, a getter)
+// uses the goroutine's stack, and outgrowing that ends the process, not the
+// run. The limit leaves each call 256 KiB of the 512 MiB a goroutine can use;
+// one such call takes about 2 KiB. Hooks get 512; an agent body may walk a list
+// or a tree of its data with a recursive function, and plain calls between
+// JavaScript functions use no goroutine stack at all.
+//
+// It is not a bound on the stack. goja does not count the levels native code
+// goes down by itself: JSON.stringify of a deep value, a long prototype chain,
+// a native function that calls itself.
+const maxCallStack = 2_000
 
 // fixedEpochMs / fixedSeed pin the clock + RNG across ALL runs under
 // providers.code-js.options.deterministic: true (cross-run reproducibility for
