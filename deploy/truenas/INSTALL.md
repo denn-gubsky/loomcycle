@@ -10,7 +10,7 @@ Replace `APPS2` with your pool name, `PG_HOST` with your Postgres host,
 you use local models), and fill the `CHANGE_ME` / `PASTE_…` placeholders throughout. **All secrets live in an external env file (Phase 4) —
 never in the YAML you paste into the TrueNAS UI.**
 
-> **Image.** This walkthrough uses the distroless **`denngubsky/loomcycle:1.153.0`**
+> **Image.** This walkthrough uses the distroless **`denngubsky/loomcycle:1.195.0`**
 > image: no shell and no toolchain. Agents do not run commands in the runtime's
 > container; they run them in a workspace on a workspace worker (the `Workspace`
 > tool). The [browser + workspace variant](#browser--workspace-variant) below adds a
@@ -124,7 +124,9 @@ openssl rand -base64 32   # → LOOMCYCLE_SECRET_KEY (signs the audit trail, enc
 change it without keeping the old one as `LOOMCYCLE_SECRET_KEY_PREVIOUS`, stored
 credentials cannot be read and tokens minted under it stop working. The app does not start without it, because the compose sets
 `LOOMCYCLE_ACL: "shadow"`. On an existing install that already has a key, keep
-that one.
+that one. An install that already sets `LOOMCYCLE_OPERATOR_TOKEN_PEPPER` keeps it
+when adding the key: tokens hashed under it stop working if it is removed, until
+the boot log reports none left under it.
 
 Then write **all** secrets — the two tokens, the secret key, the Postgres DSNs (they embed the DB
 password), and every provider key — into a root-protected env file on the `config`
@@ -203,14 +205,14 @@ Notes:
 name: loomcycle
 services:
   loomcycle-migrate:
-    image: denngubsky/loomcycle:1.153.0
+    image: denngubsky/loomcycle:1.195.0
     user: "65532:65532"
     restart: "no"
     command: ["migrate", "up"]
     env_file:
       - /mnt/APPS2/loomcycle/config/loomcycle.secrets.env   # PG DSNs come from here
   loomcycle:
-    image: denngubsky/loomcycle:1.153.0
+    image: denngubsky/loomcycle:1.195.0
     user: "65532:65532"
     restart: unless-stopped
     depends_on:
@@ -272,7 +274,7 @@ services:
       retries: 5
       start_period: 20s
   conversion-worker:                # file conversion, out of the runtime (see "Conversion workers")
-    image: denngubsky/loomcycle-worker:1.153.0   # same release as the runtime
+    image: denngubsky/loomcycle-worker:1.195.0   # same release as the runtime
     restart: unless-stopped
     depends_on:
       loomcycle:
@@ -313,8 +315,13 @@ networks:
 4. **Mint a tenant operator token** (no shell): the left menu → **Access → Tokens** →
    Generate (name, tenant, `substrate:tenant`) → copy the once-shown secret. This
    token has full power inside its tenant: it reads every user's chats and changes
-   agents, tools and access rules. Use it for yourself. For another person, grant
-   `runs:create`, `runs:read`, `channel:publish` and `channel:read` instead.
+   anything in the tenant. Use it for yourself.
+   For another person, **untick `substrate:tenant`** (the form ticks it for you).
+   Tick `substrate:user` for someone who should only chat and see their own things.
+   For a teammate, tick `runs:create`, `runs:read`, `channel:publish` and
+   `channel:read`: they can also read, change and delete the tenant's shared
+   documents and memory, add agents and schedules, and use the tenant's
+   credentials. See [what each level can do](../../examples/profiles/server/README.md#what-each-token-level-can-do).
 5. **Conversion workers**: both are attached.
    ```sh
    curl -s -H "Authorization: Bearer <LOOMCYCLE_AUTH_TOKEN>" http://<truenas>:8787/metrics \
@@ -622,7 +629,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
    and its `--id`, so one `workers:attach` token serves both), with its own `--id`:
    ```yaml
      workspace-worker-dev:
-       image: denngubsky/loomcycle-ws-worker:1.175.0   # the same release as workspace-worker
+       image: denngubsky/loomcycle-ws-worker:1.195.0   # the same release as workspace-worker
        command: [--role, workspace, --id, ws-dev]      # keep the id across restarts
        restart: unless-stopped
        depends_on:
@@ -650,7 +657,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
        networks: [workers, dockerapi-dev]
 
      docker-filter-dev:
-       image: denngubsky/loomcycle-ws-worker:1.175.0
+       image: denngubsky/loomcycle-ws-worker:1.195.0
        command: [--role, docker-filter, --id, ws-dev]   # the dev worker's own id
        restart: unless-stopped
        environment: *wsdev-settings

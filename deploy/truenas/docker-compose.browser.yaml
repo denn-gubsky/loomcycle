@@ -50,6 +50,8 @@
 #          Make LOOMCYCLE_SECRET_KEY with `openssl rand -base64 32` and keep a copy:
 #          losing it loses stored credentials, and once a second token exists (step
 #          "workspace.worker.env") the app does not start without it.
+#          An install that already sets LOOMCYCLE_OPERATOR_TOKEN_PEPPER keeps it
+#          too: tokens hashed under it stop working if it is removed.
 #        • browser.secrets.env    — ONLY PINCHTAB_TOKEN=<openssl rand -hex 32>, so the
 #          Chromium container never sees the PG DSN or provider keys.
 #        • loomcycle.worker.env   — ONLY LOOMCYCLE_WORKER_TOKEN (the same value as in

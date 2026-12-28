@@ -21,6 +21,8 @@
 #          provider keys.
 #          Make LOOMCYCLE_SECRET_KEY with `openssl rand -base64 32` and keep a copy:
 #          the app does not start without it, and losing it loses stored credentials.
+#          An install that already sets LOOMCYCLE_OPERATOR_TOKEN_PEPPER keeps it
+#          too: tokens hashed under it stop working if it is removed.
 #        • loomcycle.worker.env — ONLY LOOMCYCLE_WORKER_TOKEN (the same value), so
 #          the conversion workers never see the DSNs or provider keys.
 #      Secrets go in THOSE files, never here — TrueNAS's "Install via YAML" cannot

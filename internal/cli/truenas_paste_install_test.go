@@ -75,14 +75,16 @@ func TestTrueNASPasteInstall_TheDocumentedEnvPassesTheConfigCheck(t *testing.T) 
 	if m == nil {
 		t.Fatal("INSTALL.md: the Phase 5 compose block was not found")
 	}
-	composes := map[string]string{
-		"docker-compose.yaml": truenasFile(t, "docker-compose.yaml"),
-		"INSTALL.md Phase 5":  m[1],
+	const plain, browser = "loomcycle.overlay.example.yaml", "loomcycle.overlay.browser.example.yaml"
+	composes := []struct{ name, body, overlay string }{
+		{"docker-compose.yaml", truenasFile(t, "docker-compose.yaml"), plain},
+		{"INSTALL.md Phase 5", m[1], plain},
+		{"docker-compose.browser.yaml", truenasFile(t, "docker-compose.browser.yaml"), browser},
 	}
-	overlay := truenasFile(t, "loomcycle.overlay.example.yaml")
 	secrets := documentedSecretNames(t)
 
-	for name, body := range composes {
+	for _, c := range composes {
+		name, body, overlay := c.name, c.body, truenasFile(t, c.overlay)
 		t.Run(name, func(t *testing.T) {
 			var compose struct {
 				Services map[string]struct {
