@@ -2,13 +2,15 @@ package sqlshared
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
+	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// RFC JE: the deployment-wide reads behind `loomcycle secrets`. Sealed
-// values are returned sealed; nothing here opens one.
+// RFC JE: the deployment-wide reads and the reseals behind `loomcycle
+// secrets`. Sealed values are read and written sealed; nothing here opens one.
 
 // queuedSecretsExpr is the JSON text of runs.queued_input's `secrets`
 // object, or NULL when there is none. The CASE keeps SQLite's JSON functions
@@ -152,4 +154,55 @@ func pepperHolders(ctx context.Context, db DB, kidExpr, from string) ([]store.Pe
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// CredentialDefReseal replaces a credential's definition only while it is
+// still the one row was read with.
+func CredentialDefReseal(ctx context.Context, db DB, row credentialdef.Row, definition json.RawMessage) (bool, error) {
+	arg := db.Dialect().JSONArg()
+	n, err := db.Exec(ctx, `UPDATE credential_defs SET definition = `+arg+`
+		WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND name = ? AND definition = `+arg,
+		string(definition), row.TenantID, row.Scope, row.ScopeID, row.Name, string(row.Definition))
+	return written(n, err, "credential")
+}
+
+// UserTOTPReseal replaces a sealed TOTP secret only while it is still row's.
+func UserTOTPReseal(ctx context.Context, db DB, row store.TOTPSealedRow, sealed string) (bool, error) {
+	n, err := db.Exec(ctx, `UPDATE user_totp SET sealed = ? WHERE tenant_id = ? AND subject = ? AND sealed = ?`,
+		sealed, row.TenantID, row.Subject, row.Sealed)
+	return written(n, err, "user totp")
+}
+
+// OIDCSigningKeyReseal replaces a sealed signing key only while it is still
+// row's.
+func OIDCSigningKeyReseal(ctx context.Context, db DB, row store.OIDCSigningKeyRow, sealed string) (bool, error) {
+	if row.Alg != store.OIDCAlgES256 {
+		n, err := db.Exec(ctx, `UPDATE oidc_alg_signing_keys SET private_sealed = ? WHERE alg = ? AND kid = ? AND private_sealed = ?`,
+			sealed, row.Alg, row.KID, row.PrivateSealed)
+		return written(n, err, "oidc_signing_key")
+	}
+	n, err := db.Exec(ctx, `UPDATE oidc_signing_keys SET private_sealed = ? WHERE kid = ? AND private_sealed = ?`,
+		sealed, row.KID, row.PrivateSealed)
+	return written(n, err, "oidc_signing_key")
+}
+
+// QueuedSecretsReseal replaces the secrets inside a queued run's request only
+// while they are still row's. A run that started or ended meanwhile has no
+// stored request any more, so nothing matches.
+func QueuedSecretsReseal(ctx context.Context, db DB, row store.QueuedSecretsRow, secrets string) (bool, error) {
+	d := db.Dialect()
+	set, same := `json_set(queued_input, '$.secrets', json(?))`, `(`+d.queuedSecretsExpr()+`) = ?`
+	if d == Postgres {
+		set, same = `jsonb_set(queued_input, '{secrets}', ?::jsonb)`, `queued_input->'secrets' = ?::jsonb`
+	}
+	n, err := db.Exec(ctx, `UPDATE runs SET queued_input = `+set+` WHERE id = ? AND queued_input IS NOT NULL AND `+same,
+		secrets, row.RunID, row.Secrets)
+	return written(n, err, "queued secrets")
+}
+
+func written(n int64, err error, what string) (bool, error) {
+	if err != nil {
+		return false, fmt.Errorf("%s reseal: %w", what, err)
+	}
+	return n > 0, nil
 }

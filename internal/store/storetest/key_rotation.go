@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -143,6 +144,94 @@ func testPepperCountsAndHolders(t *testing.T, s store.Store) {
 	}
 }
 
+// Each reseal writes only over the value it was read with, changes only that
+// value, and brings no deleted row back.
+func testResealWritesAreCompareAndSet(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	oldV, newV := sealedText("k1", "YQ=="), sealedText("k2", "Yg==")
+	wrote := func(what string, want bool) func(bool, error) {
+		return func(got bool, err error) {
+			t.Helper()
+			if err != nil || got != want {
+				t.Errorf("%s: wrote = %v err=%v, want %v", what, got, err, want)
+			}
+		}
+	}
+
+	exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if _, err := s.CredentialDefPut(ctx, credentialdef.Row{TenantID: "acme", Scope: "user", ScopeID: "alice", Name: "gh",
+		Backend: "inline", Definition: json.RawMessage(`{"value":` + oldV + `}`), ExpiresAt: &exp}); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := s.CredentialDefGet(ctx, "acme", "user", "alice", "gh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond) // an updated_at that moved would show
+	def := json.RawMessage(`{"value":` + newV + `}`)
+	wrote("credential", true)(s.CredentialDefReseal(ctx, cred, def))
+	wrote("credential, stale", false)(s.CredentialDefReseal(ctx, cred, json.RawMessage(`{"value":"other"}`)))
+	got, err := s.CredentialDefGet(ctx, "acme", "user", "alice", "gh")
+	if err != nil || !sameJSON(t, string(got.Definition), string(def)) {
+		t.Fatalf("credential = %s err=%v, want the first write", got.Definition, err)
+	}
+	got.Definition, cred.Definition = nil, nil
+	if !reflect.DeepEqual(got, cred) {
+		t.Errorf("the reseal changed the row: %+v, was %+v", got, cred)
+	}
+
+	if err := s.UserTOTPPut(ctx, store.UserTOTPRow{TenantID: "acme", Subject: "alice", Sealed: oldV, CreatedAt: pwgT0}); err != nil {
+		t.Fatal(err)
+	}
+	totp := store.TOTPSealedRow{TenantID: "acme", Subject: "alice", Sealed: oldV}
+	wrote("totp", true)(s.UserTOTPReseal(ctx, totp, newV))
+	wrote("totp, stale", false)(s.UserTOTPReseal(ctx, totp, "other"))
+	wrote("totp of another tenant", false)(s.UserTOTPReseal(ctx, store.TOTPSealedRow{TenantID: "globex", Subject: "alice", Sealed: newV}, "other"))
+
+	for i, alg := range []string{store.OIDCAlgES256, "ML-DSA-65"} {
+		k := store.OIDCSigningKeyRow{Alg: alg, KID: "kid", PublicJWK: `{}`, PrivateSealed: oldV, CreatedAt: pwgT0, ActiveAt: pwgT0, Generation: int64(i + 1)}
+		if err := s.OIDCSigningKeyCreate(ctx, k); err != nil {
+			t.Fatal(err)
+		}
+		wrote(alg, true)(s.OIDCSigningKeyReseal(ctx, k, newV+alg))
+		wrote(alg+", stale", false)(s.OIDCSigningKeyReseal(ctx, k, "other"))
+	}
+	keys, err := s.OIDCSigningKeyListAll(ctx)
+	if err != nil || len(keys) != 2 || keys[0].PrivateSealed != newV+keys[0].Alg || keys[1].PrivateSealed != newV+keys[1].Alg {
+		t.Errorf("signing keys = %+v err=%v, want each its own write", keys, err)
+	}
+
+	// Keys in the prompt that look like paths, and numbers JSON readers round.
+	run := queuedRunWith(t, s, "acme", "a_je_cas", `{"input":{"a.b":"$.secrets","n":12345678901234567890},"secrets":`+oldV+`,"z":[1,null]}`)
+	queued, err := s.QueuedSecretsList(ctx)
+	if err != nil || len(queued) != 1 {
+		t.Fatalf("queued = %+v err=%v", queued, err)
+	}
+	wrote("queued", true)(s.QueuedSecretsReseal(ctx, queued[0], newV))
+	wrote("queued, stale", false)(s.QueuedSecretsReseal(ctx, queued[0], `{}`))
+	list, err := s.ListQueuedRuns(ctx, "", time.Now().Add(time.Hour))
+	if err != nil || len(list) != 1 || !sameJSON(t, string(list[0].Input), `{"input":{"a.b":"$.secrets","n":12345678901234567890},"secrets":`+newV+`,"z":[1,null]}`) {
+		t.Fatalf("queued request = %+v err=%v, want only its secrets changed", list, err)
+	}
+	if !strings.Contains(string(list[0].Input), "12345678901234567890") {
+		t.Errorf("a number in the request changed: %s", list[0].Input)
+	}
+	queued, err = s.QueuedSecretsList(ctx)
+	if err != nil || len(queued) != 1 {
+		t.Fatalf("queued = %+v err=%v", queued, err)
+	}
+	if err := s.EndQueuedRun(ctx, run, store.RunCancelled, "cancelled", ""); err != nil {
+		t.Fatal(err)
+	}
+	wrote("queued, ended", false)(s.QueuedSecretsReseal(ctx, queued[0], oldV))
+
+	if _, err := s.CredentialDefDelete(ctx, "acme", "user", "alice", "gh"); err != nil {
+		t.Fatal(err)
+	}
+	got.Definition = def
+	wrote("credential, deleted", false)(s.CredentialDefReseal(ctx, got, def))
+}
+
 // keyRotationTests are the RFC JE cases, appended to Run's table (kept out
 // of it so Run stays within its length allowance).
 func keyRotationTests() []struct {
@@ -157,5 +246,6 @@ func keyRotationTests() []struct {
 		{"OIDCSigningKeyListAllReadsBothTables", testOIDCSigningKeyListAllReadsBothTables},
 		{"QueuedSecretsListReturnsOnlyTheSealedPart", testQueuedSecretsListReturnsOnlyTheSealedPart},
 		{"PepperCountsAndHolders", testPepperCountsAndHolders},
+		{"ResealWritesAreCompareAndSet", testResealWritesAreCompareAndSet},
 	}
 }
