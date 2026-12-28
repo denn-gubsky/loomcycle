@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ func resealCases() []contractCase {
 		{"ResealGoesOnAfterACrash", testResealGoesOnAfterACrash},
 		{"ResealNeverOverwritesAConcurrentWrite", testResealNeverOverwritesAConcurrentWrite},
 		{"ResealLeavesWhatDoesNotOpen", testResealLeavesWhatDoesNotOpen},
+		{"ResealIsNotHeldByARetiredVersion", testResealIsNotHeldByARetiredVersion},
 		{"ResealLeavesAnOAuthCredentialInUse", testResealLeavesAnOAuthCredentialInUse},
 	}
 }
@@ -75,7 +77,7 @@ func Opens(t *testing.T, st store.Store, key string, r Rows) {
 	// to a third key opens it, with the binding it was sealed with.
 	third, err := credential.NewSealer(Key('z'), key)
 	ok(t, err)
-	if _, err := third.ResealRow(oauth, time.Now()); err != nil {
+	if _, _, err := third.ResealRow(oauth, time.Now()); err != nil {
 		t.Errorf("the OAuth credential does not open under the key alone: %v", err)
 	}
 	totp, err := st.UserTOTPGet(ctx, Tenant, r.Subject)
@@ -359,13 +361,84 @@ func testResealLeavesWhatDoesNotOpen(t *testing.T, st store.Store) {
 		ok(t, err)
 		return string(row.Definition)
 	}
-	plain, crypto := get("tenant", "", r.Plain), get("user", r.Subject, r.Crypto)
+	plain, before := get("tenant", "", r.Plain), versionValues(t, get("user", r.Subject, r.Crypto))
 	done := reseal(t, st, Keys(t, b, a), true)
 	if got := result(done, keyrotation.StoreCredentials); got.Unopened != 2 || got.Moved != SealedRows[keyrotation.StoreCredentials]-2 {
 		t.Errorf("credentials: %+v, want 2 unopened and the rest moved", got)
 	}
-	if get("tenant", "", r.Plain) != plain || get("user", r.Subject, r.Crypto) != crypto {
+	if get("tenant", "", r.Plain) != plain {
 		t.Error("a row that does not open was rewritten")
+	}
+	// The crypto key's good version moved, the damaged one is as it was and,
+	// being in use, still holds the old key.
+	after := versionValues(t, get("user", r.Subject, r.Crypto))
+	if after[0] == before[0] || after[1] != before[1] {
+		t.Errorf("versions moved: %v and %v, want only the first", after[0] != before[0], after[1] != before[1])
+	}
+	want := []keyrotation.UnopenedVersion{{Tenant: Tenant, Scope: "user", ScopeID: r.Subject, Name: r.Crypto, Version: 2}}
+	if got := result(done, keyrotation.StoreCredentials).Versions; !slices.Equal(got, want) {
+		t.Errorf("versions that do not open = %+v, want %+v", got, want)
+	}
+	if s := survey(t, st, Keys(t, b, a)); !slices.Contains(s.Needs, keyrotation.NeedReseal) {
+		t.Errorf("needs = %v, want reseal: a version in use names the old key", s.Needs)
+	}
+}
+
+// versionValues returns the sealed value of each version of a crypto key's
+// definition, as text.
+func versionValues(t *testing.T, def string) []string {
+	t.Helper()
+	var d struct {
+		Versions []struct{ Value credential.Sealed }
+	}
+	ok(t, json.Unmarshal([]byte(def), &d))
+	var out []string
+	for _, v := range d.Versions {
+		b, err := json.Marshal(v.Value)
+		ok(t, err)
+		out = append(out, string(b))
+	}
+	return out
+}
+
+// A retired version that no key opens, whether its key was lost two rotations
+// ago or its bytes are damaged, does not keep the rest of the key back.
+func testResealIsNotHeldByARetiredVersion(t *testing.T, st store.Store) {
+	ctx := context.Background()
+	a, b := Key('a'), Key('b')
+	for name, spoil := range map[string]func(value map[string]any){
+		"its key is lost": func(v map[string]any) { v["key_id"] = "00000000000000ff" },
+		"it is damaged":   func(v map[string]any) { v["ciphertext"] = "AAAA" },
+	} {
+		r := Fill(t, st, a, strings.ReplaceAll(name, " ", "-"))
+		putDefinition(t, st, r.Crypto, func(d map[string]any) {
+			spoil(d["versions"].([]any)[0].(map[string]any)["value"].(map[string]any))
+			d["min_version"] = 2
+		})
+		get := func() []string {
+			row, err := st.CredentialDefGet(ctx, Tenant, "user", r.Subject, r.Crypto)
+			ok(t, err)
+			return versionValues(t, string(row.Definition))
+		}
+		before := get()
+		keys := Keys(t, b, a)
+		got := result(reseal(t, st, keys, true), keyrotation.StoreCredentials)
+		want := []keyrotation.UnopenedVersion{{Tenant: Tenant, Scope: "user", ScopeID: r.Subject, Name: r.Crypto, Version: 1, Retired: true}}
+		if got.Moved != SealedRows[keyrotation.StoreCredentials] || got.Unopened != 0 || !slices.Contains(got.Versions, want[0]) {
+			t.Errorf("%s: %+v, want every row moved and %+v named", name, got, want)
+		}
+		if after := get(); after[0] != before[0] || after[1] == before[1] {
+			t.Errorf("%s: want the second version moved and the first as it was", name)
+		}
+		if s := survey(t, st, keys); slices.Contains(s.Needs, keyrotation.NeedReseal) || s.Retired.Previous+s.Retired.Other == 0 {
+			t.Errorf("%s: needs = %v, retired = %+v, want the rotation done and the version still reported", name, s.Needs, s.Retired)
+		}
+		sealer, err := credential.NewSealer(b, "")
+		ok(t, err)
+		k, _, err := credential.NewEngine(st, sealer).ResolveCryptoKey(ctx, Tenant, "", r.Subject, r.Crypto, credential.Scopes{User: true})
+		if err != nil || !bytes.Equal(k.Versions[2], r.V2) {
+			t.Errorf("%s: the key does not work under the new key alone: %v", name, err)
+		}
 	}
 }
 
@@ -386,7 +459,7 @@ func testResealLeavesAnOAuthCredentialInUse(t *testing.T, st store.Store) {
 	sealer, err := credential.NewSealer(b, a)
 	ok(t, err)
 	putDefinition(t, st, r.OAuth, lease(time.Now().Add(time.Minute)))
-	if _, err := sealer.ResealRow(row(), time.Now()); !errors.Is(err, credential.ErrOAuthBusy) {
+	if _, _, err := sealer.ResealRow(row(), time.Now()); !errors.Is(err, credential.ErrOAuthBusy) {
 		t.Fatalf("a credential being refreshed: err = %v, want ErrOAuthBusy", err)
 	}
 	// The plan counts it, and does not wait for it.

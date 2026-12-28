@@ -18,11 +18,10 @@ const secretsResealUsage = "Usage: loomcycle secrets reseal [--server-key <key i
 // the operator copies the id from the server, not from here.
 func runSecretsReseal(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("secrets reseal", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	open := secretsStoreFlags(fs)
 	serverKey := fs.String("server-key", "", "write the changes; the current key's id as the running server gives it (its boot log, or GET /v1/_secrets/status)")
 	asJSON := fs.Bool("json", false, "print one JSON object")
-	fs.Usage = func() {
+	usage := func() {
 		fmt.Fprintln(stderr, secretsResealUsage)
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Seals stored secrets (credentials, authenticator secrets, OIDC signing keys, secrets")
@@ -31,15 +30,13 @@ func runSecretsReseal(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "would do. Run it with the server's own config and environment, after every replica")
 		fmt.Fprintln(stderr, "has restarted with both keys. It is safe while servers run, and safe to stop and run")
 		fmt.Fprintln(stderr, "again. It does not move tokens, passwords, recovery codes or the audit chain; see")
-		fmt.Fprintln(stderr, "`loomcycle secrets status`. It prints key ids and counts, never a key or a name.")
+		fmt.Fprintln(stderr, "`loomcycle secrets status`. It prints key ids and counts, never a key, and a name only")
+		fmt.Fprintln(stderr, "for a Crypto key with a version that does not open.")
 		fmt.Fprintln(stderr)
+		fs.SetOutput(stderr)
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "loomcycle: error: unexpected argument %q\n", fs.Arg(0))
+	if !parseSecretsArgs(fs, args, secretsResealUsage, usage, stderr) {
 		return 2
 	}
 	write := false
@@ -53,8 +50,10 @@ func runSecretsReseal(args []string, stdout, stderr io.Writer) int {
 	// --server-key "" (an unset shell variable) is a wrong key, not a dry run.
 	if write && *serverKey != db.keys.CurrentID() {
 		// The value is not repeated: someone may have pasted the key itself.
-		fmt.Fprintf(stderr, "loomcycle: refused: --server-key is not the id of this command's current key (%s). Nothing was changed.\n"+
-			"Run it with the environment of the server whose boot log or status route gave you that id.\n", db.keys.CurrentID())
+		// Nor is the right id given: copied from here it would pass, and
+		// prove nothing about the server.
+		fmt.Fprintln(stderr, "loomcycle: refused: --server-key is not the id of this command's current key. Nothing was changed.\n"+
+			"Copy current_key from the running server's boot log or status route, and run this with that server's environment.")
 		return 2
 	}
 	ctx := context.Background()
@@ -134,9 +133,32 @@ func printResealed(w io.Writer, done []keyrotation.Resealed, write bool, current
 		unopened += r.Unopened
 		busy += r.Busy
 	}
+	inUse, retired := map[string]bool{}, 0
+	for _, r := range done {
+		for _, v := range r.Versions {
+			state := "in use"
+			if v.Retired {
+				state = "retired"
+				retired++
+			} else {
+				inUse[fmt.Sprintf("%q %q %q %q", v.Tenant, v.Scope, v.ScopeID, v.Name)] = true
+			}
+			fmt.Fprintf(w, "Crypto key %q (tenant %q, scope %q %q): version %d does not open (%s)\n", v.Name, v.Tenant, v.Scope, v.ScopeID, v.Version, state)
+		}
+	}
+	if len(inUse) > 0 {
+		fmt.Fprintln(w, "A Crypto key with a version in use that does not open does not work now. Do not delete the key: its other\n"+
+			"versions are kept and may be all that can decrypt older data. Restore it from a backup, or retire the bad\n"+
+			"version and every one below it for good (CredentialDef op=set_min_version, one above the bad version).")
+	}
+	if retired > 0 {
+		fmt.Fprintln(w, "A retired version is used by nothing, so one that does not open keeps no key needed. Remove it when you like\n"+
+			"(CredentialDef op=delete_version). It is no reason to delete the key.")
+	}
 	if unopened > 0 {
-		fmt.Fprintln(w, "A row that does not open names the previous key but is damaged, or was copied from another row. It is left as\n"+
-			"it is and does not work now either. Set that credential again, or delete it.")
+		fmt.Fprintln(w, "A row that does not open holds a value that names the previous key but is damaged, or was copied from another\n"+
+			"row. That value is left as it is and does not work now either. If it is not one of the Crypto keys named above,\n"+
+			"set it again.")
 	}
 	if busy > 0 {
 		fmt.Fprintln(w, "A row in use changed while this ran, or is an OAuth credential being refreshed or connected. Run the command\n"+

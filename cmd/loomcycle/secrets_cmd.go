@@ -243,8 +243,8 @@ func printSecretsStatus(w io.Writer, st keyrotation.Status, left []keyrotation.L
 
 	if n := st.Retired.Previous + st.Retired.Other; n > 0 {
 		fmt.Fprintf(w, "Crypto keys also hold %d retired versions under the previous key and %d under an unknown one. They are not in the\n"+
-			"counts: nothing uses a retired version. Without its key a version is lost, and its Crypto key cannot be exported\n"+
-			"until that version is removed (CredentialDef op=delete_version).\n\n", st.Retired.Previous, st.Retired.Other)
+			"counts: nothing uses a retired version. `loomcycle secrets reseal` moves those that open. Without its key a version is\n"+
+			"lost, and its Crypto key cannot be exported until that version is removed (CredentialDef op=delete_version).\n\n", st.Retired.Previous, st.Retired.Other)
 	}
 	switch {
 	case len(st.Needs) > 0:

@@ -80,29 +80,51 @@ func (s *Sealer) ResealEnvelope(envelope string, id Identity) (string, error) {
 	return string(b), err
 }
 
+// UnopenedVersion is a version of a crypto key that no key held here opens.
+type UnopenedVersion struct {
+	Version int
+	// Retired: below min_version, so nothing uses it any more.
+	Retired bool
+	// KeyID is the master key its envelope names.
+	KeyID string
+}
+
 // ResealRow returns a credential row's definition with every value in it
 // sealed again under the current key, and everything else in it unchanged,
-// fields this release does not know included. It is all or nothing: a crypto
-// key with one version that does not open is ErrDecrypt as a whole. An OAuth
-// credential with a refresh or connect under way is ErrOAuthBusy: that ends
-// in a conditional write over the definition as it is now, and losing that
-// write loses the grant, because the authorization server has already
-// retired the old refresh token.
-func (s *Sealer) ResealRow(row credentialdef.Row, now time.Time) (json.RawMessage, error) {
+// fields this release does not know included. A nil definition means there is
+// nothing to write.
+//
+// A crypto key holds a value per version, and they do not stand or fall
+// together: a retired version sealed under a key lost long ago is normal, and
+// must not hold the others under the previous key. So each version that opens
+// is moved and the others stay as they are and are returned. A row with one
+// value that does not open is ErrDecrypt.
+//
+// An OAuth credential with a refresh or connect under way is ErrOAuthBusy:
+// that ends in a conditional write over the definition as it is now, and
+// losing that write loses the grant, because the authorization server has
+// already retired the old refresh token.
+func (s *Sealer) ResealRow(row credentialdef.Row, now time.Time) (json.RawMessage, []UnopenedVersion, error) {
 	if row.Backend != BackendInline {
-		return nil, fmt.Errorf("credential: a %s credential holds no sealed value", row.Backend)
+		return nil, nil, fmt.Errorf("credential: a %s credential holds no sealed value", row.Backend)
 	}
 	id := Identity{TenantID: row.TenantID, Scope: row.Scope, ScopeID: row.ScopeID, Name: row.Name}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(row.Definition, &fields); err != nil {
-		return nil, ErrDecrypt
+		return nil, nil, ErrDecrypt
 	}
+	moved := false
+	var unopened []UnopenedVersion
 	replace := func(in map[string]json.RawMessage, field string, sealed Sealed, bound []byte) error {
+		if !s.NeedsReseal(sealed) {
+			return nil
+		}
 		id.Bound = bound
 		out, err := s.reseal(sealed, id)
 		if err != nil {
 			return err
 		}
+		moved = true
 		in[field], err = json.Marshal(out)
 		return err
 	}
@@ -110,48 +132,57 @@ func (s *Sealer) ResealRow(row credentialdef.Row, now time.Time) (json.RawMessag
 	case kindCrypto:
 		d, err := parseCryptoDef(row.Definition)
 		if err != nil {
-			return nil, ErrDecrypt
+			return nil, nil, ErrDecrypt
 		}
 		if d.External != nil {
 			if err := replace(fields, "external", *d.External, externalBound(d.Usage, d.KeyType, d.Backend)); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			break
 		}
 		var versions []map[string]json.RawMessage
 		if err := json.Unmarshal(fields["versions"], &versions); err != nil || len(versions) != len(d.Versions) {
-			return nil, ErrDecrypt
+			return nil, nil, ErrDecrypt
 		}
 		for i, v := range d.Versions {
 			if versions[i] == nil {
-				return nil, ErrDecrypt
+				return nil, nil, ErrDecrypt
 			}
-			if err := replace(versions[i], "value", v.Value, cryptoBound(d.Usage, d.KeyType, v.Version)); err != nil {
-				return nil, err
+			err := replace(versions[i], "value", v.Value, cryptoBound(d.Usage, d.KeyType, v.Version))
+			if errors.Is(err, ErrDecrypt) {
+				unopened = append(unopened, UnopenedVersion{Version: v.Version, Retired: v.Version < d.MinVersion, KeyID: v.Value.KeyID})
+				continue
+			}
+			if err != nil {
+				return nil, nil, err
 			}
 		}
 		if fields["versions"], err = json.Marshal(versions); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	case kindOAuth:
 		d, err := parseOAuthDef(row.Definition)
 		if err != nil || d.Secret == nil {
-			return nil, ErrDecrypt
+			return nil, nil, ErrDecrypt
 		}
 		if d.Lease != nil && now.Before(d.Lease.Until.Add(oauthLeaseMargin)) {
-			return nil, ErrOAuthBusy
+			return nil, nil, ErrOAuthBusy
 		}
 		if err := replace(fields, "secret", *d.Secret, oauthBound(d.Config, d.AllowedURLs)); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	default:
 		var d inlineDefinition
 		if err := json.Unmarshal(row.Definition, &d); err != nil {
-			return nil, ErrDecrypt
+			return nil, nil, ErrDecrypt
 		}
 		if err := replace(fields, "value", d.Value, boundURLs(d.AllowedURLs)); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return json.Marshal(fields)
+	if !moved {
+		return nil, unopened, nil
+	}
+	def, err := json.Marshal(fields)
+	return def, unopened, err
 }

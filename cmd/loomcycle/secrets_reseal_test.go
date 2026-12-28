@@ -32,6 +32,10 @@ func TestSecretsReseal_FinishesARotationWithTheServersKeyID(t *testing.T) {
 		if code != 2 || !strings.Contains(errOut, "refused: --server-key") {
 			t.Errorf("--server-key of another key: exit %d (%s), want 2", code, errOut)
 		}
+		// The right id is not given away: it must come from the server.
+		if strings.Contains(out+errOut, keys.CurrentID()) {
+			t.Errorf("the refusal gives the id it asked for: %s", errOut)
+		}
 		wantNoneOf(t, "the refusal", out+errOut, []string{a, b}) // b: the key pasted for its id
 	}
 	keyrotationtest.Opens(t, st, a, rows)
@@ -100,4 +104,34 @@ func TestSecretsReseal_ReportsARowThatDoesNotOpenAndExitsOne(t *testing.T) {
 		t.Fatalf("exit %d %s\n%s", code, errOut, out)
 	}
 	wantNoneOf(t, "the output", out+errOut, rows.Private(a, b))
+}
+
+// Deleting a Crypto key destroys the only thing that can decrypt what it
+// encrypted, so the report must never send an operator there.
+func TestSecretsReseal_NamesACryptoVersionThatDoesNotOpenAndNeverAdvisesDeletingTheKey(t *testing.T) {
+	report := func(v keyrotation.UnopenedVersion, unopened int64) string {
+		var b strings.Builder
+		printResealed(&b, []keyrotation.Resealed{{Store: keyrotation.StoreCredentials, Unopened: unopened, Versions: []keyrotation.UnopenedVersion{v}}}, true, "k")
+		return b.String()
+	}
+	v := keyrotation.UnopenedVersion{Tenant: "acme", Scope: "tenant", Name: "fields\x1b", Version: 3}
+	used := report(v, 1)
+	v.Retired = true
+	retired := report(v, 0)
+	for _, tc := range []struct {
+		out  string
+		want []string
+	}{
+		{used, []string{`Crypto key "fields\x1b" (tenant "acme"`, "version 3 does not open (in use)", "Do not delete the key", "op=set_min_version"}},
+		{retired, []string{"version 3 does not open (retired)", "op=delete_version", "no reason to delete the key"}},
+	} {
+		for _, w := range tc.want {
+			if !strings.Contains(tc.out, w) {
+				t.Errorf("the report lacks %q:\n%s", w, tc.out)
+			}
+		}
+		if strings.Contains(tc.out, "or delete it") || strings.Contains(tc.out, "\x1b") {
+			t.Errorf("the report advises a delete or prints a raw escape:\n%s", tc.out)
+		}
+	}
 }
