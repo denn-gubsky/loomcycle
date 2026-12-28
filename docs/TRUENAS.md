@@ -77,7 +77,9 @@ not source `.env.local` in a container — only real env + the mounted overlay.
 
 1. Edit [`deploy/truenas/docker-compose.yaml`](../deploy/truenas/docker-compose.yaml):
    put your **secrets** (`LOOMCYCLE_AUTH_TOKEN` — required: with none, the server
-   refuses to start on the container's `0.0.0.0` listener — the Postgres DSNs, provider keys) in
+   refuses to start on the container's `0.0.0.0` listener; `LOOMCYCLE_SECRET_KEY`, from
+   `openssl rand -base64 32` — required: the compose sets `LOOMCYCLE_ACL: "shadow"`, keep
+   a copy, losing it loses stored credentials; the Postgres DSNs, provider keys) in
    the root-only `loomcycle.secrets.env` the compose's `env_file:` points at — never
    inline (TrueNAS's paste-YAML can't resolve `${VAR}`); set the non-secret env
    (`LOOMCYCLE_PRESETS`, `LOOMCYCLE_PUBLIC_URL`, the pool/host placeholders) inline;
@@ -185,6 +187,8 @@ datasets must be `chown`ed to 65532:65532.**
   tier). Browse them with `loomcycle presets` or the Web UI's **Presets** page.
 - **Mint tenant tokens from the Web UI** (no shell needed): sign in with the admin
   (root) token, open **Access → Tokens** in the left menu ([`operator-tokens`](../internal/help/builtin/operator-tokens.md)).
+  A `substrate:tenant` token has full power inside its tenant. For an ordinary
+  person, grant `runs:create`, `runs:read`, `channel:publish` and `channel:read`.
 
 ## Access control
 

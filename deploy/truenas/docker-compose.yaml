@@ -16,9 +16,11 @@
 #      `volumes:` block and the `conversion:` block) — copy
 #      loomcycle.overlay.example.yaml.
 #   4. Two root-only env files under /mnt/tank/loomcycle/config/ (INSTALL.md Phase 4):
-#        • loomcycle.secrets.env — LOOMCYCLE_AUTH_TOKEN, LOOMCYCLE_OPERATOR_TOKEN_PEPPER,
+#        • loomcycle.secrets.env — LOOMCYCLE_AUTH_TOKEN, LOOMCYCLE_SECRET_KEY,
 #          LOOMCYCLE_PG_DSN, LOOMCYCLE_SQLMEM_PG_DSN, LOOMCYCLE_WORKER_TOKEN and your
 #          provider keys.
+#          Make LOOMCYCLE_SECRET_KEY with `openssl rand -base64 32` and keep a copy:
+#          the app does not start without it, and losing it loses stored credentials.
 #        • loomcycle.worker.env — ONLY LOOMCYCLE_WORKER_TOKEN (the same value), so
 #          the conversion workers never see the DSNs or provider keys.
 #      Secrets go in THOSE files, never here — TrueNAS's "Install via YAML" cannot

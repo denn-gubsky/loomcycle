@@ -44,9 +44,12 @@
 #        (copy loomcycle.overlay.browser.example.yaml).
 #   4. Secret env files under /mnt/tank/loomcycle/config/ (absolute paths; TrueNAS
 #      "Install via YAML" cannot resolve ${VAR}, so env_file is the mechanism):
-#        • loomcycle.secrets.env  — LOOMCYCLE_AUTH_TOKEN, _OPERATOR_TOKEN_PEPPER,
+#        • loomcycle.secrets.env  — LOOMCYCLE_AUTH_TOKEN, LOOMCYCLE_SECRET_KEY,
 #          LOOMCYCLE_PG_DSN, LOOMCYCLE_SQLMEM_PG_DSN, LOOMCYCLE_WORKER_TOKEN,
 #          provider keys. (INSTALL.md Phase 4.)
+#          Make LOOMCYCLE_SECRET_KEY with `openssl rand -base64 32` and keep a copy:
+#          losing it loses stored credentials, and once a second token exists (step
+#          "workspace.worker.env") the app does not start without it.
 #        • browser.secrets.env    — ONLY PINCHTAB_TOKEN=<openssl rand -hex 32>, so the
 #          Chromium container never sees the PG DSN or provider keys.
 #        • loomcycle.worker.env   — ONLY LOOMCYCLE_WORKER_TOKEN (the same value as in
