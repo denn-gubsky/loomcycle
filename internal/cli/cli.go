@@ -146,7 +146,7 @@ func PrintHelp(w io.Writer, metaToolCount int) {
 	fmt.Fprintln(w, "  snapshot [--description S]       POST /v1/_snapshots — capture a snapshot")
 	fmt.Fprintln(w, "           [--include-history --since RFC3339]")
 	fmt.Fprintln(w, "  snapshots list [--limit N]       GET  /v1/_snapshots — list captured snapshots")
-	fmt.Fprintln(w, "  snapshots export <id> [--out F]  GET  /v1/_snapshots/<id>/export — write envelope")
+	fmt.Fprintln(w, "  snapshots export [--out F] <id>  GET  /v1/_snapshots/<id>/export — write envelope")
 	fmt.Fprintln(w, "  snapshots delete <id>            DELETE /v1/_snapshots/<id>")
 	fmt.Fprintln(w, "  restore <file.json>              POST /v1/_snapshots/inline/restore — import")
 	fmt.Fprintln(w, "  operator-token create --name N --tenant T [--subject S] [--scopes a,b]")

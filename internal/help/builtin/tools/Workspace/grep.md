@@ -9,7 +9,8 @@ the Grep tool does.
 
 - `name` (required) — the workspace.
 - `pattern` (required); `path`, `glob`, `output_mode`, `case_insensitive`,
-  `multiline`, `head_limit`, `-A`, `-B`, `-C` as Grep takes them.
+  `multiline`, `head_limit`, `-A`, `-B`, `-C` as Grep takes them
+  (at most 1000 context lines each way).
 
 ## Returns
 

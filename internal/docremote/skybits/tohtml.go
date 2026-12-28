@@ -14,6 +14,8 @@ import (
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
 
 // MaxMarkdownBytes bounds the Markdown ToHTML renders.
@@ -24,7 +26,7 @@ const MaxMarkdownBytes = 8 << 20
 // default): a chunk's text goes out as text, whoever wrote it.
 var md = goldmark.New(
 	goldmark.WithExtensions(east.Table, east.Strikethrough, east.TaskList),
-	goldmark.WithParserOptions(parser.WithASTTransformers(util.Prioritized(skybitsShape{}, 100))),
+	goldmark.WithParserOptions(embed.Parser(), parser.WithASTTransformers(util.Prioritized(skybitsShape{}, 100))),
 	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(skybitsRender{}, 100))),
 )
 

@@ -50,7 +50,7 @@ func readLines(ctx context.Context, r io.Reader, w lineWindow) tools.Result {
 // grepWalk searches searchRoot under root as the Grep tool does with re's
 // pattern and no flags.
 func grepWalk(root, fence, searchRoot string, re *regexp.Regexp, glob, mode string, headLimit, maxBytes, before, after int) (string, int, error) {
-	return fsops.Grep(root, fence, fsops.GrepRequest{
+	return fsops.Grep(context.Background(), root, fence, fsops.GrepRequest{
 		Pattern: re.String(), Path: searchRoot, Glob: glob, OutputMode: mode,
 		HeadLimit: headLimit, MaxOutputBytes: maxBytes, Before: before, After: after,
 	})

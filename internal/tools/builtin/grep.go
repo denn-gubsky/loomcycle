@@ -32,7 +32,7 @@ func (g *Grep) Name() string { return "Grep" }
 func (g *Grep) Description() string {
 	return "Search file CONTENTS on a volume with an RE2 regular expression. " +
 		"Takes `pattern` (RE2 — no backreferences or lookaround); optional `path` narrows the subtree, `glob` filters which files are searched, " +
-		"`output_mode` selects paths / matching lines / per-file counts, `-i` `-n` `-A` `-B` `-C` mirror the grep flags, " +
+		"`output_mode` selects paths / matching lines / per-file counts, `-i` `-n` `-A` `-B` `-C` mirror the grep flags (at most 1000 context lines each way), " +
 		"`head_limit` caps results (default 100) and `volume` picks a non-default one. " +
 		"Use this to find WHERE something appears — a symbol, an error string, a config key. " +
 		"Prefer it over reading files one by one: locate with Grep, then Read the file it names. " +
@@ -52,9 +52,9 @@ func (g *Grep) InputSchema() json.RawMessage {
 			"case_insensitive": {"type": "boolean", "description": "If true, applies the (?i) RE2 flag."},
 			"multiline":         {"type": "boolean", "description": "If true, applies (?s)(?m) so . matches newlines and ^/$ match line boundaries."},
 			"head_limit":        {"type": "integer", "description": "Maximum number of results to return. Default 100."},
-			"-A":                {"type": "integer", "description": "Lines AFTER each match (content mode)."},
-			"-B":                {"type": "integer", "description": "Lines BEFORE each match (content mode)."},
-			"-C":                {"type": "integer", "description": "Lines BEFORE+AFTER each match (content mode); overrides -A/-B when set."}
+			"-A":                {"type": "integer", "description": "Lines AFTER each match (content mode), at most 1000."},
+			"-B":                {"type": "integer", "description": "Lines BEFORE each match (content mode), at most 1000."},
+			"-C":                {"type": "integer", "description": "Lines BEFORE+AFTER each match (content mode), at most 1000 each way; overrides -A/-B when set."}
 		},
 		"required": ["pattern"]
 	}`)
@@ -86,7 +86,7 @@ func (g *Grep) Execute(ctx context.Context, input json.RawMessage) (tools.Result
 	if rootErr != nil {
 		return errResult(rootErr.Error()), nil
 	}
-	res, n, err := fsops.Grep(root, fence, fsops.GrepRequest{
+	res, n, err := fsops.Grep(ctx, root, fence, fsops.GrepRequest{
 		Pattern:         args.Pattern,
 		Path:            args.Path,
 		Glob:            args.Glob,
