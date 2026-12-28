@@ -38,6 +38,9 @@ var (
 	lineRe = regexp.MustCompile(`^!\[\[[^\[\]\r\n]+\]\]`)
 	// textRe is an embed's text anywhere in a parsed text.
 	textRe = regexp.MustCompile(`!\[\[[^\[\]\r\n\x00]+\]\]`)
+	// shownRe is that text as a remote's reader writes it, its brackets escaped.
+	shownRe = regexp.MustCompile(`!\\\[\\\[(?:\\[^\[\]\r\n]|[^\\\[\]\r\n])+\\\]\\\]`)
+	spaceRe = regexp.MustCompile(`[ \t]+`)
 
 	md = goldmark.New(goldmark.WithExtensions(east.Table, east.Strikethrough, east.TaskList), goldmark.WithParserOptions(Parser())).Parser()
 )
@@ -105,7 +108,9 @@ type occurrence struct {
 // reading is a Markdown source as scan reads it.
 type reading struct {
 	occs []occurrence
-	code [][2]int // the source's code, as byte ranges
+	// plain is the source's text, as byte ranges in order: no code, no raw
+	// HTML, no link's URL, no code block's info line.
+	plain [][2]int
 	// text is all the source says, its blocks and styles marked: two sources
 	// with one text differ only in what is written as an embed.
 	text string
@@ -117,7 +122,6 @@ func scan(src string) reading {
 	real := map[int]int{} // offset in b: start in src
 	b0 := []byte(src)
 	code := func(seg text.Segment) {
-		r.code = append(r.code, [2]int{seg.Start, seg.Stop})
 		// No embed's text is found in code.
 		b.WriteString(strings.ReplaceAll(string(seg.Value(b0)), "[", "\x01"))
 	}
@@ -125,6 +129,12 @@ func scan(src string) reading {
 		switch v := n.(type) {
 		case *gast.Text:
 			if entering {
+				// goldmark cuts a text where it tried a delimiter.
+				if n := len(r.plain); n > 0 && r.plain[n-1][1] == v.Segment.Start {
+					r.plain[n-1][1] = v.Segment.Stop
+				} else {
+					r.plain = append(r.plain, [2]int{v.Segment.Start, v.Segment.Stop})
+				}
 				b.WriteString(UnescapeText(v.Segment.Value(b0)))
 				if v.SoftLineBreak() || v.HardLineBreak() {
 					b.WriteByte('\n')
@@ -168,15 +178,6 @@ func scan(src string) reading {
 	return r
 }
 
-func (r reading) inCode(at int) bool {
-	for _, c := range r.code {
-		if at >= c[0] && at < c[1] {
-			return true
-		}
-	}
-	return false
-}
-
 // Escape is src with each embed written as plain text: escape's form of it.
 // It is for a text a canonical form cannot be made of otherwise.
 func Escape(src string, escape func(string) string) string {
@@ -189,6 +190,25 @@ func Escape(src string, escape func(string) string) string {
 	return src
 }
 
+// edit writes to over from at a place of a text.
+type edit struct {
+	at       int
+	from, to string
+}
+
+// apply is s with edits, which stand in order, made.
+func apply(s string, edits []edit) string {
+	var b strings.Builder
+	last := 0
+	for _, e := range edits {
+		b.WriteString(s[last:e.at])
+		b.WriteString(e.to)
+		last = e.at + len(e.from)
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
 // Restore is body, a part's text as the remote's reader gives it, with the
 // embeds that local, this side's version of the part, holds written as embeds
 // again. canonical is the form that reader gives a text.
@@ -197,64 +217,62 @@ func Escape(src string, escape func(string) string) string {
 // Where local also shows the same embed as text, the two cannot be told apart
 // in body, so they are matched by their order, and only while body has as many
 // as local: a text its author wrote as text is not made an embed.
+//
+// The remote decides how long body is: the work grows with its size only.
 func Restore(body, local string, canonical func(string) string) string {
 	held := map[string][]occurrence{} // by the text the reader gives
 	literal, embeds := map[string]bool{}, false
+	forms := map[string]string{}
 	for _, o := range scan(local).occs {
-		plain := canonical(o.text)
-		held[plain] = append(held[plain], o)
-		literal[plain] = literal[plain] || !o.real
+		form, ok := forms[o.text]
+		if !ok {
+			form = canonical(o.text)
+			forms[o.text] = form
+		}
+		held[form] = append(held[form], o)
+		literal[form] = literal[form] || !o.real
 		embeds = embeds || o.real
 	}
 	if !embeds {
 		return body
 	}
-	type edit struct {
-		at       int
-		from, to string
+	was := scan(body)
+	shown := map[string][]int{} // where body shows each
+	for _, p := range was.plain {
+		for _, m := range shownRe.FindAllStringIndex(body[p[0]:p[1]], -1) {
+			form := body[p[0]+m[0] : p[0]+m[1]]
+			shown[form] = append(shown[form], p[0]+m[0])
+		}
 	}
 	var edits []edit
-	was := scan(body)
-	for plain, occs := range held {
-		if plain == "" {
-			continue
-		}
-		var at []int
-		for from := 0; ; {
-			i := strings.Index(body[from:], plain)
-			if i < 0 {
-				break
-			}
-			if !was.inCode(from + i) {
-				at = append(at, from+i)
-			}
-			from += i + len(plain)
-		}
-		if literal[plain] && len(at) != len(occs) {
+	for form, occs := range held {
+		at := shown[form]
+		if literal[form] && len(at) != len(occs) {
 			continue
 		}
 		for i := 0; i < min(len(at), len(occs)); i++ {
 			if occs[i].real {
-				edits = append(edits, edit{at[i], plain, occs[i].text})
+				edits = append(edits, edit{at[i], form, occs[i].text})
 			}
 		}
 	}
-	// From the end, so that the places before stay right.
-	sort.Slice(edits, func(i, j int) bool { return edits[i].at > edits[j].at })
-	apply := func(s string, e edit) string { return s[:e.at] + e.to + s[e.at+len(e.from):] }
-	all := body
-	for _, e := range edits {
-		all = apply(all, e)
-	}
-	if scan(all).text == was.text {
-		return all
-	}
-	// One of them would change what the text says where it stands (a `|` in a
-	// table's cell): that one stays as it is.
-	for _, e := range edits {
-		if one := apply(body, e); scan(one).text == was.text {
-			body = one
+	sort.Slice(edits, func(i, j int) bool { return edits[i].at < edits[j].at })
+	// Spaces are no change: a remote may collapse those in a target.
+	spaced := func(s string) string { return spaceRe.ReplaceAllString(s, " ") }
+	want := spaced(was.text)
+	// An embed that would change what the text says where it stands (a `|` in
+	// a table's cell) stays as it is. Halving finds the few there are.
+	var keep func(done, more []edit) []edit
+	keep = func(done, more []edit) []edit {
+		all := append(done[:len(done):len(done)], more...)
+		if len(more) == 0 || spaced(scan(apply(body, all)).text) == want {
+			return all
 		}
+		if len(more) == 1 {
+			return done
+		}
+		half := len(more) / 2
+		return keep(keep(done, more[:half]), more[half:])
 	}
-	return body
+	return apply(body, keep(nil, edits))
 }

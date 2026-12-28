@@ -89,7 +89,7 @@ func TestScan_ReadsCodeAndRawHTML(t *testing.T) {
 
 // The remote decides how long body is, so the work grows with its size only.
 func TestRestore_IsLinearInTheRemotesText(t *testing.T) {
-	body := strings.Repeat("`c` !\\[\\[/a\\]\\] ", 200_000) // 3.4 MB
+	body := strings.Repeat("`c` !\\[\\[/a\\]\\] ", 400_000) // 6.8 MB
 	local := strings.Repeat("![[/a]] ", 2_000)
 	start := time.Now()
 	got := Restore(body, local, esc)
@@ -97,7 +97,7 @@ func TestRestore_IsLinearInTheRemotesText(t *testing.T) {
 	if n := strings.Count(got, "![[/a]]"); n != 2_000 {
 		t.Errorf("Restore gave back %d embeds, want the 2000 held", n)
 	}
-	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 20*time.Second {
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 30*time.Second {
 		t.Errorf("Restore took %s", took)
 	}
 }
