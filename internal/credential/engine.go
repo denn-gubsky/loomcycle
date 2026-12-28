@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"net/url"
 	"sync"
 	"time"
@@ -275,14 +276,24 @@ var ErrRowChanged = errors.New("credential: this credential is being changed by 
 // success, so running out takes that many of them on one credential.
 const maxWriteTries = 10
 
+// writeRetryPause scales the pause between tries.
+const writeRetryPause = 5 * time.Millisecond
+
 // retryChanged runs op, which reads a row, decides and writes conditionally,
 // again from its read while the write finds the row changed (ErrRowChanged).
 // Deciding again is the point: what the other writer did may refuse op.
 func retryChanged[T any](ctx context.Context, op func() (T, error)) (T, error) {
 	for try := 1; ; try++ {
 		out, err := op()
-		if !errors.Is(err, ErrRowChanged) || try == maxWriteTries || ctx.Err() != nil {
+		if !errors.Is(err, ErrRowChanged) || try == maxWriteTries {
 			return out, err
+		}
+		// A short pause of a random length, longer each time, so writers that
+		// lost together do not meet again.
+		select {
+		case <-ctx.Done():
+			return out, err
+		case <-time.After(rand.N(time.Duration(try) * writeRetryPause)):
 		}
 	}
 }
@@ -308,7 +319,7 @@ func (e *Engine) insertRow(ctx context.Context, row credentialdef.Row) (Meta, er
 	if !ok {
 		return Meta{}, fmt.Errorf("%w (%q in %s scope)", ErrKeyExists, row.Name, row.Scope)
 	}
-	return e.Get(ctx, Identity{TenantID: row.TenantID, Scope: row.Scope, ScopeID: row.ScopeID, Name: row.Name})
+	return e.metaOfWritten(row, nil), nil
 }
 
 // ErrPlacementConflict refuses a placement over a credential the scope's
@@ -452,7 +463,7 @@ func (e *Engine) putInlineOver(ctx context.Context, prev *credentialdef.Row, id 
 	if !ok {
 		return Meta{}, ErrRowChanged
 	}
-	return e.Get(ctx, id)
+	return e.metaOfWritten(row, prev), nil
 }
 
 // checkExpiresAt refuses an expires_at a credential cannot be created with.
@@ -971,4 +982,21 @@ func (e *Engine) metaOf(row credentialdef.Row) Meta {
 	row.Definition = nil
 	m.Row = row
 	return m
+}
+
+// metaOfWritten is the Meta of a row this engine has just written over prev
+// (nil for a new one). It is built from what was written, never read back:
+// another replica may have written since, and its version is not this
+// caller's; and a read that fails must not turn a stored write into an error,
+// or the caller sends it again. The times are this process's, a moment from
+// the ones the store stamped.
+func (e *Engine) metaOfWritten(row credentialdef.Row, prev *credentialdef.Row) Meta {
+	row.UpdatedAt = e.now()
+	row.CreatedAt = row.UpdatedAt
+	if prev != nil {
+		row.CreatedAt = prev.CreatedAt
+	}
+	// As a read returns it: an empty list is no lend.
+	row.LendTo = credentialdef.DecodeLendTo(credentialdef.EncodeLendTo(row.LendTo))
+	return e.metaOf(row)
 }

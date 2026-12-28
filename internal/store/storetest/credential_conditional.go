@@ -3,6 +3,9 @@ package storetest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
@@ -93,4 +96,43 @@ func testCredentialDefReplaceAndDeleteIfNeedTheRowAsRead(t *testing.T, s store.S
 	if ok, err := s.CredentialDefDeleteIf(ctx, got); err != nil || ok {
 		t.Errorf("delete of a deleted row: ok=%v err=%v, want refused", ok, err)
 	}
+}
+
+// Of writers racing with one read, or for one name, exactly one lands.
+func testCredentialDefConditionalWritesHaveOneWinner(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	race := func(name string, write func(i int) (bool, error)) {
+		t.Helper()
+		var wins atomic.Int32
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Go(func() {
+				if ok, err := write(i); err != nil {
+					t.Errorf("racing %s: %v", name, err)
+				} else if ok {
+					wins.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if wins.Load() != 1 {
+			t.Errorf("%s: %d racing writers landed, want exactly 1", name, wins.Load())
+		}
+	}
+	row := func(i int) credentialdef.Row {
+		return mkCredentialDef("t", "tenant", "", "raced", fmt.Sprintf("writer-%d", i))
+	}
+	read := func() credentialdef.Row {
+		t.Helper()
+		r, err := s.CredentialDefGet(ctx, "t", "tenant", "", "raced")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	race("insert", func(i int) (bool, error) { return s.CredentialDefInsert(ctx, row(i)) })
+	prev := read()
+	race("replace", func(i int) (bool, error) { return s.CredentialDefReplace(ctx, row(i+8), prev) })
+	prev = read()
+	race("delete", func(int) (bool, error) { return s.CredentialDefDeleteIf(ctx, prev) })
 }

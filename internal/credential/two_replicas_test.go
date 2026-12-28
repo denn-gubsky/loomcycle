@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // betweenStore runs another replica's operation right after this one's first
@@ -176,5 +178,123 @@ func TestRotateCryptoKey_GivesUpAfterABoundedNumberOfLostWrites(t *testing.T) {
 	_, err := NewEngine(st, b.sealer).RotateCryptoKey(context.Background(), tenantKey("k"), []byte("x"))
 	if !errors.Is(err, ErrRowChanged) || st.tries != maxWriteTries {
 		t.Errorf("err = %v after %d tries, want ErrRowChanged after %d", err, st.tries, maxWriteTries)
+	}
+}
+
+// afterStore runs after once a conditional write has landed, and then fails
+// every read: the moment between a write and any read back of it.
+type afterStore struct {
+	Store
+	after  func()
+	landed bool
+}
+
+func (s *afterStore) wrote(ok bool, err error) (bool, error) {
+	if ok && !s.landed {
+		s.landed = true
+		s.after()
+	}
+	return ok, err
+}
+
+func (s *afterStore) CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, name string) (credentialdef.Row, error) {
+	if s.landed {
+		return credentialdef.Row{}, errors.New("the database went away")
+	}
+	return s.Store.CredentialDefGet(ctx, tenantID, scope, scopeID, name)
+}
+
+func (s *afterStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error) {
+	return s.wrote(s.Store.CredentialDefPutIf(ctx, row, prev))
+}
+
+func (s *afterStore) CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error) {
+	return s.wrote(s.Store.CredentialDefInsert(ctx, row))
+}
+
+func (s *afterStore) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error) {
+	return s.wrote(s.Store.CredentialDefReplace(ctx, row, prev))
+}
+
+// A stored write is answered from what was stored: not from a version another
+// replica added a moment later, and not with an error because the row could
+// not be read again.
+func TestWrites_AreAnsweredFromTheRowTheyWrote(t *testing.T) {
+	ctx, id := context.Background(), tenantKey("k")
+	b := newEngine(t, testKey(1))
+	mustPutKey(t, b, id, "hmac-sha256", "first")
+	a := NewEngine(&afterStore{Store: b.store, after: func() { mustRotate(t, b, id, "from-b") }}, b.sealer)
+	m, err := a.RotateCryptoKey(ctx, id, []byte("from-a"))
+	if err != nil || m.CurrentVersion != 2 {
+		t.Errorf("rotate = version %d, %v; want 2, the version it added", m.CurrentVersion, err)
+	}
+
+	plain := Identity{TenantID: "t", Scope: "tenant", Name: "plain"}
+	for _, value := range []string{"inserted", "replaced"} {
+		e := NewEngine(&afterStore{Store: b.store, after: func() {}}, b.sealer)
+		m, err := e.PutInline(ctx, plain, value, nil, nil, nil)
+		if err != nil || m.Name != "plain" || m.CreatedAt.IsZero() || m.UpdatedAt.Before(m.CreatedAt) {
+			t.Errorf("put = %+v, %v; want it stored", m.Row, err)
+		}
+	}
+	e := NewEngine(&afterStore{Store: b.store, after: func() {}}, b.sealer)
+	if m, err := e.PutCryptoKey(ctx, tenantKey("new"), "hmac-sha256", []byte("x"), nil); err != nil || m.CurrentVersion != 1 {
+		t.Errorf("create key = version %d, %v; want 1", m.CurrentVersion, err)
+	}
+}
+
+// A rotation and `secrets reseal` that meet on one row each keep what the
+// other wrote: the rotation adds its version to the resealed key, and a reseal
+// of a row a rotation changed is refused.
+func TestRotateCryptoKey_MeetingAReseal(t *testing.T) {
+	ctx, id := context.Background(), tenantKey("k")
+	b := newEngine(t, testKey(1))
+	mustPutKey(t, b, id, "hmac-sha256", "first")
+	moved := mustSealer(t, testKey(2), testKey(1))
+	st := b.store.(store.Store)
+	reseal := func(row credentialdef.Row) bool {
+		t.Helper()
+		def, _, err := moved.ResealRow(row, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := st.CredentialDefReseal(ctx, row, def)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	read := func() credentialdef.Row {
+		t.Helper()
+		row, err := st.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+
+	a := NewEngine(&betweenStore{Store: b.store, between: func() {
+		if !reseal(read()) {
+			t.Error("the reseal did not land")
+		}
+	}}, moved)
+	if m := mustRotate(t, a, id, "second"); m.CurrentVersion != 2 {
+		t.Errorf("current version %d, want 2", m.CurrentVersion)
+	}
+
+	before := read()
+	mustRotate(t, a, id, "third")
+	if reseal(before) {
+		t.Error("a reseal of the row as it was before a rotation landed over it")
+	}
+	// Under the new key alone, every version opens.
+	k, _, err := NewEngine(b.store, mustSealer(t, testKey(2), "")).ResolveCryptoKey(ctx, "t", "", "", "k", allScopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v, want := range map[int]string{1: "first", 2: "second", 3: "third"} {
+		if got := string(k.Versions[v]); got != want {
+			t.Errorf("version %d opens to %q, want %q", v, got, want)
+		}
 	}
 }

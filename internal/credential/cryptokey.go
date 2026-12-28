@@ -365,7 +365,7 @@ func (e *Engine) updateCryptoKey(ctx context.Context, id Identity, change func(d
 		if !ok {
 			return Meta{}, ErrRowChanged
 		}
-		return e.Get(ctx, id)
+		return e.metaOfWritten(next, &row), nil
 	})
 }
 
