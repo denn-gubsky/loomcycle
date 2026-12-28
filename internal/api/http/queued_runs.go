@@ -322,12 +322,6 @@ type queuedSecrets struct {
 	UserCredentials map[string]string `json:"user_credentials,omitempty"`
 }
 
-// queuedSecretsIdentity binds sealed secrets to one run of one tenant: a
-// ciphertext copied onto another row does not open.
-func queuedSecretsIdentity(tenantID, runID string) credential.Identity {
-	return credential.Identity{TenantID: tenantID, Scope: "queued_run", ScopeID: runID, Name: "run_secrets"}
-}
-
 const (
 	lostNoTrace = "a no-trace run stores its prompt nowhere, so a restart cannot start it again; start it again"
 	lostNoKey   = "the run carried per-run secrets and LOOMCYCLE_SECRET_KEY is not set, so they were not stored and a restart cannot start it again; start it again"
@@ -358,7 +352,7 @@ func (s *Server) recordQueuedInput(ctx context.Context, runID, tenantID, retenti
 			slog.Error("queue: could not encode the run's secrets", "run_id", runID, "err", err)
 			return
 		}
-		sealed, err := s.queueSealer.Seal(pt, queuedSecretsIdentity(tenantID, runID))
+		sealed, err := s.queueSealer.Seal(pt, credential.QueuedSecretsIdentity(tenantID, runID))
 		if err != nil {
 			slog.Error("queue: could not seal the run's secrets", "run_id", runID, "err", err)
 			return
@@ -449,7 +443,7 @@ func (s *Server) restartInput(q store.QueuedRun) (runner.RunInput, string) {
 		if s.queueSealer == nil || !s.queueSealer.Enabled() {
 			return runner.RunInput{}, "the run's sealed secrets cannot be opened: LOOMCYCLE_SECRET_KEY is not set; start it again"
 		}
-		pt, err := s.queueSealer.Open(*rec.Secrets, queuedSecretsIdentity(r.TenantID, r.ID))
+		pt, err := s.queueSealer.Open(*rec.Secrets, credential.QueuedSecretsIdentity(r.TenantID, r.ID))
 		if err != nil {
 			return runner.RunInput{}, "the run's sealed secrets cannot be opened with this LOOMCYCLE_SECRET_KEY; start it again"
 		}
