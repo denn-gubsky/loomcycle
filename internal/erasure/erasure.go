@@ -661,6 +661,11 @@ func (s *Service) eraseSQLMemory(ctx context.Context, tenant, subject string, dr
 	} else {
 		deleted[pictureRequestPlane] = n
 	}
+	if n, err := s.documentNameRows(ctx, tenant, subject, !dryRun); err != nil {
+		fail(documentNamesPlane, err)
+	} else {
+		deleted[documentNamesPlane] = n
+	}
 }
 
 // ExecuteRequest carries a resolved erasure. Tenant is authoritative and comes
@@ -819,6 +824,11 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 		} else {
 			rep.Tier1.set(pictureRequestPlane, int64(n))
 		}
+		if n, err := s.documentNameRows(ctx, tenant, subject, false); err != nil {
+			fail(documentNamesPlane, err)
+		} else {
+			rep.Tier1.set(documentNamesPlane, int64(n))
+		}
 	} else {
 		sqlMemUnexamined = true
 	}
@@ -850,6 +860,7 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 	} else {
 		keptTemplates = n
 	}
+	traceNotes := s.reportSubjectTraces(ctx, tenant, subject, rep.Tier1.set, fail)
 
 	// ---- tier 2 ----
 	if counts, err := s.Store.AuthSubjectCount(ctx, tenant, subject); err != nil {
@@ -972,6 +983,7 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 		"counts are live rows: expired and superseded rows are excluded, because they are invisible to every read and counting them would overstate what is held.",
 	}
 	rep.Notes = append(rep.Notes, aclNotes...)
+	rep.Notes = append(rep.Notes, traceNotes...)
 	if keptTemplates > 0 {
 		rep.Notes = append(rep.Notes, keptTenantTemplates(keptTemplates))
 	}
@@ -1049,7 +1061,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 		"acl_memberships", "acl_bindings", "acl_token_bindings",
 		"credentials", "token_limits", "usage_carry", "interrupts", outboundDeliveryPlane, surfacePresencePlane, surfaceMembersPlane,
 		surfaceMediaPlane,
-	}, store.AuthSubjectFamilies()...) {
+	}, append(store.AuthSubjectFamilies(), store.SubjectTraceErasedFamilies()...)...) {
 		res.Deleted[plane] = 0
 	}
 	if s.SqlMem != nil {
@@ -1057,6 +1069,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 		res.Deleted[renderActorPlane] = 0
 		res.Deleted[syncBindingPlane] = 0
 		res.Deleted[pictureRequestPlane] = 0
+		res.Deleted[documentNamesPlane] = 0
 	}
 	if s.ListTokens != nil && s.RetireTokens != nil {
 		res.Deleted["operator_tokens"] = 0
@@ -1272,6 +1285,8 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	s.eraseDurableWorkspaces(ctx, tenant, subject, req.DryRun, &res, fail)
 	s.eraseSurfaceTraces(ctx, tenant, subject, media, req.DryRun, &res, fail)
 
+	s.eraseSubjectTraces(ctx, tenant, subject, req.DryRun, &res, fail)
+
 	// ---- chats LAST ----
 	if req.DryRun {
 		res.Deleted["chats"] = len(sessions)
@@ -1293,6 +1308,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 
 	res.Retained["usage_ledger"] = retainedUsageLedger
 	res.Retained["audit_chain"] = retainedAuditChain
+	s.retainSubjectTraces(ctx, tenant, subject, &res, fail)
 	if line, err := s.telemetryContentResidue(ctx, tenant); err != nil {
 		fail("tenant_telemetry_content", err)
 	} else if line != "" {

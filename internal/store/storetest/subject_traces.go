@@ -1,0 +1,231 @@
+package storetest
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// RunSubjectTraces runs the subject erasure's part of the contract
+// (store.SubjectTraceStore). It is its own runner, as RunDefPromoter is.
+func RunSubjectTraces(t *testing.T, factory Factory) {
+	t.Helper()
+	for name, fn := range map[string]func(*testing.T, store.Store){
+		"EraseDeletesTheSubjectsRowsAndOnlyThose": testSubjectTracesDelete,
+		"EraseClearsNamesWithoutFreeingAnything":  testSubjectTracesClear,
+		"CountSaysWhatIsKept":                     testSubjectTracesKept,
+		"ASubjectIsRequired":                      testSubjectTracesNeedASubject,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, cleanup := factory(t)
+			defer cleanup()
+			fn(t, s)
+		})
+	}
+}
+
+func traceRun(t *testing.T, s store.Store, tenant, user string) (store.Session, store.Run) {
+	t.Helper()
+	ctx := context.Background()
+	sess, err := s.CreateSession(ctx, tenant, "chat", user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_" + tenant + user, UserID: user, TenantID: tenant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess, run
+}
+
+func tracePublish(t *testing.T, s store.Store, m store.ChannelMessage) {
+	t.Helper()
+	m.Payload = json.RawMessage(`{"text":"hello"}`)
+	if _, _, err := s.ChannelPublish(context.Background(), m, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func traceMessages(t *testing.T, s store.Store, tenant string, scope store.MemoryScope, id string) []store.ChannelMessage {
+	t.Helper()
+	msgs, err := s.ChannelPeek(context.Background(), tenant, "news", scope, id, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return msgs
+}
+
+// traceErase counts, erases and holds the two to the same numbers.
+func traceErase(t *testing.T, s store.Store, tenant, subject string) map[string]int {
+	t.Helper()
+	ctx := context.Background()
+	before, err := s.SubjectTraceCount(ctx, tenant, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := s.SubjectTraceErase(ctx, tenant, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.SubjectTraceCount(ctx, tenant, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range store.SubjectTraceErasedFamilies() {
+		n, ok := done[f]
+		if !ok || n != before[f] || after[f] != 0 {
+			t.Errorf("%s: counted %d, erased %d (present %v), left %d", f, before[f], n, ok, after[f])
+		}
+	}
+	return done
+}
+
+func testSubjectTracesDelete(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	runs := map[string]store.Run{}
+	for _, who := range [][2]string{{"acme", "alice"}, {"acme", "bob"}, {"globex", "alice"}} {
+		tenant, user := who[0], who[1]
+		sess, run := traceRun(t, s, tenant, user)
+		runs[tenant+user] = run
+		tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: tenant, Scope: store.MemoryScopeUser, ScopeID: user})
+		if _, err := s.EvaluationSubmit(ctx, store.EvaluationRow{EvalID: "ev-" + tenant + user, RunID: run.ID, Score: 1,
+			Rationale: "about " + user, EmitterRole: "operator"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MemoryPendingEnqueue(ctx, store.MemoryPendingRow{ID: "mp-" + tenant + user, TenantID: tenant, Scope: store.MemoryScopeAgent,
+			ScopeID: "chat", Payload: json.RawMessage(`{"said":"by ` + user + `"}`), SourceSessionID: sess.ID, SourceRunID: run.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := traceErase(t, s, "acme", "alice")
+	for _, f := range []string{store.SubjectTraceChannelMessages, store.SubjectTraceEvaluations, store.SubjectTraceMemoryQueue} {
+		if done[f] != 1 {
+			t.Errorf("%s = %d, want 1", f, done[f])
+		}
+	}
+	for who, want := range map[string]int{"acmealice": 0, "acmebob": 1, "globexalice": 1} {
+		evs, err := s.EvaluationListForRun(ctx, runs[who].ID, 10)
+		if err != nil || len(evs) != want {
+			t.Errorf("%s: %d evaluations (%v), want %d", who, len(evs), err, want)
+		}
+	}
+	if n := len(traceMessages(t, s, "acme", store.MemoryScopeUser, "alice")); n != 0 {
+		t.Errorf("%d of the subject's channel messages survived", n)
+	}
+	if len(traceMessages(t, s, "acme", store.MemoryScopeUser, "bob")) != 1 || len(traceMessages(t, s, "globex", store.MemoryScopeUser, "alice")) != 1 {
+		t.Error("another person's channel messages were deleted")
+	}
+}
+
+func testSubjectTracesClear(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: "bob", PublishedByUserID: "alice"})
+	ref := func(subject string) *authz.SubjectRef {
+		return &authz.SubjectRef{TenantID: "acme", Subject: subject, Class: "member"}
+	}
+	held := ref("bob")
+	held.HeldTo = []authz.SubjectRef{*ref("alice"), *ref("carol")}
+	promoters := map[string]store.DefPromoter{
+		"by-member":   {Subject: ref("alice"), Class: store.DefPromoterMember},
+		"by-operator": {Subject: ref("alice"), Class: store.DefPromoterOperator},
+		"by-run":      {Subject: ref("alice"), Class: store.DefPromoterRun},
+		"by-bob":      {Subject: ref("bob"), Class: store.DefPromoterMember},
+		"held":        {Subject: held, Class: store.DefPromoterMember},
+	}
+	for name, p := range promoters {
+		row, err := s.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "sd-" + name, TenantID: "acme", Name: name, Definition: json.RawMessage(`{"agent":"a"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ScheduleDefSetActive(ctx, "acme", name, row.DefID, "", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := traceErase(t, s, "acme", "alice")
+	if done[store.SubjectTraceDefinitionHolders] != 4 || done[store.SubjectTraceChannelPublisher] != 1 {
+		t.Errorf("cleared %v, want 4 holders and 1 publisher", done)
+	}
+	msgs := traceMessages(t, s, "acme", store.MemoryScopeUser, "bob")
+	if len(msgs) != 1 || msgs[0].PublishedByUserID != "" {
+		t.Errorf("the message = %+v, want it kept with no publisher", msgs)
+	}
+	// A name the subject held is held by nobody on record, which only an
+	// operator may replace; one a run promoted stays a run's.
+	entries, err := s.SnapshotReadScheduleDefActive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]store.DefPromoter{}
+	for _, e := range entries {
+		got[e.Name] = e.Promoter
+	}
+	for name, wantClass := range map[string]string{"by-member": "", "by-operator": "", "by-run": store.DefPromoterRun} {
+		if p := got[name]; p.Class != wantClass || p.Subject != nil {
+			t.Errorf("%s: promoter = %+v, want class %q and no subject", name, p, wantClass)
+		}
+	}
+	for _, name := range []string{"by-bob", "held"} {
+		if p := got[name]; p.Class != store.DefPromoterMember || p.Subject == nil || p.Subject.Subject != "bob" {
+			t.Errorf("%s: promoter = %+v, want bob's kept", name, p)
+		}
+	}
+	if p := got["held"]; p.Subject != nil && (len(p.Subject.HeldTo) != 1 || p.Subject.HeldTo[0].Subject != "carol") {
+		t.Errorf("held to %+v, want carol only", p.Subject.HeldTo)
+	}
+}
+
+func testSubjectTracesKept(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	if err := s.SnapshotCreate(ctx, store.SnapshotRow{ID: "snap-1", CreatedAt: time.Now().UTC(), SchemaVersion: 1, ByteSize: 2, JSONContent: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	for name, def := range map[string]string{
+		"owned":  `{"agent":"a","acl_owner":{"tenant_id":"acme","subject":"alice","class":"member"}}`,
+		"as":     `{"agent":"a","user_id":"alice"}`,
+		"bobs":   `{"agent":"a","user_id":"bob"}`,
+		"longer": `{"agent":"alice","user_id":"alice2"}`,
+	} {
+		if _, err := s.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "sd-" + name, TenantID: "acme", Name: name, Definition: json.RawMessage(def)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A run of alice's in bob's chat stays with bob's chat.
+	sess, err := s.CreateSession(ctx, "acme", "chat", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_guest", UserID: "alice", TenantID: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	traceErase(t, s, "acme", "alice")
+	n, err := s.SubjectTraceCount(ctx, "acme", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for f, want := range map[string]int{
+		store.SubjectTraceKeptStoredSnapshots: 1, store.SubjectTraceKeptDefinitions: 2, store.SubjectTraceKeptRunsElsewhere: 1,
+		store.SubjectTraceKeptTeamOwners: 0,
+	} {
+		if n[f] != want {
+			t.Errorf("%s = %d, want %d", f, n[f], want)
+		}
+	}
+	for _, f := range store.SubjectTraceKeptFamilies() {
+		if _, ok := n[f]; !ok {
+			t.Errorf("%s is not counted", f)
+		}
+	}
+}
+
+func testSubjectTracesNeedASubject(t *testing.T, s store.Store) {
+	if _, err := s.SubjectTraceCount(context.Background(), "acme", ""); err == nil {
+		t.Error("a count of no subject was answered")
+	}
+	if _, err := s.SubjectTraceErase(context.Background(), "acme", ""); err == nil {
+		t.Error("an erase of no subject ran")
+	}
+}

@@ -1960,6 +1960,7 @@ type Store interface {
 	TokenLimitStore
 	RetentionStore
 	UserStore
+	SubjectTraceStore
 	AuthIdentityStore
 	PasswordGateStore
 	AuthGuardStore

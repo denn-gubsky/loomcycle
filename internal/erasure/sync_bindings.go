@@ -19,15 +19,22 @@ import "context"
 const syncBindingPlane = "document_sync_binding_subjects"
 
 // retainedSyncRemote says what clearing the name cannot reach.
-const retainedSyncRemote = "document sync bindings keep their rows with the subject's name cleared, so each refuses " +
-	"to sync until the document is bound again. What earlier syncs pushed to an outside copy (a peer loomcycle, a " +
+const retainedSyncRemote = "document and folder sync bindings keep their rows with the subject's name cleared, so each refuses " +
+	"to sync until the document or folder is bound again. What earlier syncs pushed to an outside copy (a peer loomcycle, a " +
 	"repository) is outside this deployment and is not touched."
 
 // syncBindingRows counts (clear false) or clears (clear true) the sync
-// bindings of the tenant's scopes that act as subject.
+// bindings of the tenant's scopes that act as subject: a document's and a
+// folder's, which records the same identity.
 func (s *Service) syncBindingRows(ctx context.Context, tenant, subject string, clear bool) (int, error) {
-	return s.docPlaneRows(ctx, tenant, "document_sync_bindings", clear,
-		`SELECT COUNT(*) FROM document_sync_bindings WHERE tenant_id = ? AND subject = ?`,
-		`UPDATE document_sync_bindings SET subject = '', subject_class = NULL, subject_token = NULL
-			WHERE tenant_id = ? AND subject = ?`, tenant, subject)
+	var stmts []docPlaneStmt
+	for _, table := range []string{"document_sync_bindings", "document_sync_folders"} {
+		args := []any{tenant, subject}
+		stmts = append(stmts, docPlaneStmt{table: table,
+			count: `SELECT COUNT(*) FROM ` + table + ` WHERE tenant_id = ? AND subject = ?`,
+			clear: `UPDATE ` + table + ` SET subject = '', subject_class = NULL, subject_token = NULL
+				WHERE tenant_id = ? AND subject = ?`,
+			countArgs: args, clearArgs: args})
+	}
+	return s.docPlaneSweep(ctx, tenant, clear, stmts)
 }
