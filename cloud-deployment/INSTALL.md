@@ -158,6 +158,8 @@ LOOMCYCLE_AUTH_TOKEN=REPLACE_ME              # openssl rand -hex 32
 # LOOMCYCLE_ADMIN_TOKEN=SAME_AS_AUTH_TOKEN   # per-person mode only (LANDING_TENANT empty): the landing mints with it
 LOOMCYCLE_AUTH_MANAGE_TOKEN=REPLACE_ME       # the landing's auth:manage token — see "Enabling accounts" below
 LOOMCYCLE_SECRET_KEY=REPLACE_ME              # required (password gate, audit chain, credentials); openssl rand -base64 32
+# LOOMCYCLE_SECRET_KEY_PREVIOUS=             # only while changing the key: the old one. Remove it when `loomcycle secrets status`
+#                                            # says so — docs/CREDENTIALS.md, "Changing the secret key"
 LOOMCYCLE_WORKER_TOKEN=REPLACE_ME            # required (the conversion workers' token); openssl rand -hex 32
 # ── Postgres (this password MUST equal the one in the two DSNs) ──
 POSTGRES_PASSWORD=REPLACE_ME_STRONG
