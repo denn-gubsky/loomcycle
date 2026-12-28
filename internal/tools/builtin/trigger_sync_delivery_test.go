@@ -20,12 +20,12 @@ const syncScheduleOverlay = `"delivery":"sync","schedule":"*/15 * * * *","docume
 const syncWebhookOverlay = `"enabled":true,"delivery":"sync","document_sync":{"scope":"tenant","document_id":"d1","direction":"pull"},"auth":{"kind":"hmac","signing_secret_env":"LOOMCYCLE_S"}`
 
 // withAuthorSet is ctx with a compiled access-control set, so a definition
-// written through it records its author (acl_owner).
+// written through it records its author (acl_owner). It is a run's ctx.
 func withAuthorSet(t *testing.T, ctx context.Context) context.Context {
 	t.Helper()
 	eff := aclSet(t, authz.Rule{Effect: authz.Allow, Actions: []string{"read", "write", "sync"}, Resources: []string{"document:*"}})
 	eff.Subject.Class = "member"
-	return tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) { p.ACL = eff })
+	return tools.WithCallerTier(tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) { p.ACL = eff }), tools.TierRun)
 }
 
 func TestScheduleDefTool_SyncDeliveryRoundTripsAndNeedsTheRunsSyncGrant(t *testing.T) {

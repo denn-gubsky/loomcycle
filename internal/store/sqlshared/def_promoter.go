@@ -8,9 +8,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// The promoter of a definition's active version (RFC HP §2, migration 0150)
-// is two columns on agent_def_active, skill_def_active, hook_def_active and
-// mcp_server_def_active, which both stores read and write through these
+// The promoter of a definition's active version (RFC HP §2, migrations 0150
+// and 0193) is two columns on the active pointer of every family a tenant
+// member may write (teams aside, below), which both stores read and write through these
 // helpers so they cannot drift:
 //
 //	promoter_class   NULL      — promoted before the record existed: unknown.

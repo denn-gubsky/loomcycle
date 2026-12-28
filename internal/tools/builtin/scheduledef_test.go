@@ -55,6 +55,9 @@ func scheduleDefFixture(t *testing.T) (*ScheduleDef, context.Context, func()) {
 	}
 	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "scheduler-orchestrator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
+	// Off a run, as the operator: whom the promote guard lets through is
+	// def_guard_trigger_families_test.go's subject.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	ctx = tools.WithScheduleDefPolicy(ctx, tools.ScheduleDefPolicyValue{
 		Scopes:   []string{"any"},
 		SelfName: "scheduler-orchestrator",
