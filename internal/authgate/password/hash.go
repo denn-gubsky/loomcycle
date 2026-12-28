@@ -53,8 +53,17 @@ type pepper struct {
 }
 
 func newPepper(key []byte) pepper {
+	return pepper{key: key, kid: PepperID(key)}
+}
+
+// PepperID is the id a hash keyed by this pepper is stored with; "" for no
+// pepper. It identifies the pepper without revealing it.
+func PepperID(key []byte) string {
+	if len(key) == 0 {
+		return ""
+	}
 	sum := sha256.Sum256(key)
-	return pepper{key: key, kid: pepperTag + ":" + hex.EncodeToString(sum[:8])}
+	return pepperTag + ":" + hex.EncodeToString(sum[:8])
 }
 
 // Hasher hashes and verifies passwords. The digest stored in the PHC string
