@@ -800,25 +800,28 @@ type RestoreSnapshotResult struct {
 	TranscriptEventsRestored   int            `json:"transcript_events_restored"`
 	InteractionHistoryRestored int            `json:"interaction_history_restored"`
 	Warnings                   []string       `json:"warnings,omitempty"`
-	// SqlMemSkipped lists the SQL Memory scopes the restore left as they were,
-	// with the live tables that stood in the way. Restored["sqlmem_scopes_skipped"]
-	// is its length.
+	// SqlMemSkipped lists the SQL Memory scopes the restore did not bring back, and
+	// why. Restored["sqlmem_scopes_skipped"] and ["sqlmem_scopes_failed"] add up to
+	// its length.
 	SqlMemSkipped    []SqlMemSkippedRestore `json:"sqlmem_skipped,omitempty"`
 	FormatMigrations []string               `json:"format_migrations,omitempty"`
 	FeatureStatus    string                 `json:"feature_status,omitempty"`
 }
 
-// SqlMemSkippedRestore is one SQL Memory scope a restore did not write, with the
-// live tables that stood in the way (snapshot.SqlMemSkippedRestore on the wire).
+// SqlMemSkippedRestore is one SQL Memory scope a restore did not bring back
+// (snapshot.SqlMemSkippedRestore on the wire). Reason is "rows_in_the_way" (Tables
+// names the live tables), "failed", "partly_written", "wrong_tier", "sqlmem_off"
+// or "not_in_snapshot".
 type SqlMemSkippedRestore struct {
 	Tenant  string               `json:"tenant"`
 	Scope   string               `json:"scope"`
 	ScopeID string               `json:"scope_id"`
+	Reason  string               `json:"reason"`
 	Tables  []SqlMemSkippedTable `json:"tables"`
 }
 
 // SqlMemSkippedTable is one such table. Reason is "has_rows",
-// "documents_moved" or "not_a_table".
+// "documents_moved", "not_a_table" or "columns_differ".
 type SqlMemSkippedTable struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
