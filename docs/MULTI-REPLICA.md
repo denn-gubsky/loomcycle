@@ -95,6 +95,41 @@ curl -H "Authorization: Bearer $TOKEN" https://lb.example.com/healthz | jq
 
 If `replicas[]` shows only one entry, the other replica isn't healthy — check its logs for boot errors.
 
+### Health and readiness probes
+
+Two routes answer a probe. Neither takes a token.
+
+| Route | Answers | Use it to |
+|---|---|---|
+| `GET /healthz` | always `200` while the process lives, with details | restart a process that no longer answers |
+| `GET /readyz` | `200` `{"status":"ready"}` or `503` `{"status":"not_ready"}`, and nothing else | send traffic only to a replica that can serve it |
+
+A replica is ready when its boot has finished, its shutdown has not begun, and the database answers within two seconds. The reason it is not ready goes to its log (`readyz: not ready`), not to the caller. The database is asked at most once a second, however often the route is. On a stop signal the listener closes at once, so a probe sees either `503` or a refused connection; both mean not ready.
+
+`/readyz` stays `200` in two states where new runs are refused with `503`: while the cluster is paused, so that the resume call still gets through the load balancer, and on a replica whose id another process has claimed.
+
+Kubernetes:
+
+```yaml
+livenessProbe:
+  httpGet: { path: /healthz, port: 8787 }
+  periodSeconds: 30
+  timeoutSeconds: 5
+readinessProbe:
+  httpGet: { path: /readyz, port: 8787 }
+  periodSeconds: 5
+  timeoutSeconds: 3          # above the two seconds the database is given
+  failureThreshold: 2
+```
+
+Do not use `/readyz` as the liveness probe: a database outage would then restart every replica, and each restart interrupts its runs.
+
+Docker Compose has one `healthcheck` per service and no readiness of its own. Keep `loomcycle health` there (it asks `/healthz`, and the image has no `curl`), and point the load balancer's own check at `/readyz`. For a script or another container that must wait for the runtime:
+
+```sh
+until curl -fsS http://loomcycle:8787/readyz; do sleep 1; done
+```
+
 ## Operator runbook
 
 ### Rolling upgrade

@@ -135,6 +135,7 @@ func Run(t *testing.T, factory Factory) {
 		{"ListRunsByParentAgentID", testListRunsByParentAgentID},
 		{"ListRunsByParentRunID", testListRunsByParentRunID},
 		{"UpdateHeartbeat", testUpdateHeartbeat},
+		{"PingAnswersWhileTheContextLives", testPing},
 		{"FinishRunCancelledTerminal", testFinishRunCancelledTerminal},
 		{"TranscriptOrderedAcrossRuns", testTranscriptOrderedAcrossRuns},
 		{"SweepStaleRuns", testSweepStaleRuns},
@@ -4625,6 +4626,17 @@ func testListRunsByParentRunID(t *testing.T, s store.Store) {
 	}
 	if none, err := s.ListRunsByParentRunID(ctx, "r_no_such_run"); err != nil || len(none) != 0 {
 		t.Errorf("children of an unknown run = %+v, %v; want none", none, err)
+	}
+}
+
+func testPing(t *testing.T, s store.Store) {
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := s.Ping(ctx); err != nil {
+		t.Errorf("ping of an open store: %v", err)
+	}
+	cancel()
+	if err := s.Ping(ctx); err == nil {
+		t.Error("ping with an ended context answered as if the store were reached")
 	}
 }
 

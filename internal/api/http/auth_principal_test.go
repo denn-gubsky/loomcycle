@@ -355,6 +355,7 @@ func TestRequiredScopeFor(t *testing.T) {
 		{"POST", "/v1/chat/completions", auth.ScopeLLMGateway},
 		{"POST", "/v1/embeddings", auth.ScopeLLMGateway},
 		{"GET", "/healthz", ""},
+		{"GET", "/readyz", ""},
 		// S2 default-deny: an UNLISTED mutating route falls through to
 		// ScopeAdmin (not any-authenticated), so a forgotten new state-changing
 		// endpoint can't silently ship reachable by a narrow tenant token. An
