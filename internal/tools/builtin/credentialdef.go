@@ -74,7 +74,7 @@ func (c *CredentialDef) Description() string {
 	return "Store and manage encrypted API credentials (see Context op=help topic=credentials). Named secrets scoped tenant | user | agent, " +
 		"encrypted at rest, that other config references as $cred:<name> and the runtime binds server-side — the " +
 		"model never sees the value. user scope keys on YOUR subject (per-user tokens, e.g. a personal Telegram/Slack " +
-		"bot token); tenant scope is shared across the tenant. Ops: create (store/rotate a value), get + list (metadata " +
+		"bot token); tenant scope is shared across the tenant and changed only by an operator. Ops: create (store/rotate a value), get + list (metadata " +
 		"only, never the secret), delete. allowed_urls on create restricts where the value may be sent: a restricted " +
 		"credential is given only to a caller that names a matching destination, and an empty list means it is sent nowhere. " +
 		"Requires LOOMCYCLE_SECRET_KEY for the inline backend. It also holds crypto keys for the Crypto tool (usage crypto): " +
@@ -102,7 +102,7 @@ const credentialDefInputSchema = `{
     "passphrase": {"type": "string", "description": "export_key and import_key: at least 16 characters; the exported key is encrypted with it. Operators only, outside a run. Masked from the persisted transcript."},
     "blob":       {"type": "string", "description": "import_key: what export_key returned on the deployment the key comes from."},
     "name":       {"type": "string", "description": "Credential name (charset ^[A-Za-z0-9_-]{1,128}$). Referenced elsewhere as $cred:<name>. Required for create/get/delete."},
-    "scope":      {"type": "string", "enum": ["tenant","user","agent"], "description": "Which bucket (default tenant). user = the calling principal's own subject (per-user tokens); agent = the calling agent. scope_id is derived from your identity unless an operator names one (below)."},
+    "scope":      {"type": "string", "enum": ["tenant","user","agent"], "description": "Which bucket (default tenant, which only an operator changes). user = the calling principal's own subject (per-user tokens); agent = the calling agent. scope_id is derived from your identity unless an operator names one (below)."},
     "scope_id":   {"type": "string", "description": "An operator's placement, outside a run only: the user (scope user) or agent (scope agent) to create, delete or list a credential for (or set_lend_to on one placed for an agent), in the operator's own tenant. allowed_urls is then required; the row records placed_by, its user or agent resolves it as its own, and a name it wrote itself is never overwritten (conflict). Refused inside a run; a target you may not name reads as not found."},
     "tenant":     {"type": "string", "description": "With scope_id, ADMIN ONLY: the tenant the user or agent is in. Leave it out otherwise."},
     "value":      {"type": "string", "description": "create only: the plaintext secret to encrypt (inline backend). Masked from the persisted transcript; never returned."},
@@ -188,6 +188,9 @@ func (c *CredentialDef) Execute(ctx context.Context, raw json.RawMessage) (tools
 			return errPermission(fmt.Sprintf("%s: the caller's access-control rules do not allow %s on %s:%s", in.Op, verb, res.Type, res.Name),
 				"This credential is outside what the caller may "+verb+"; do not retry it."), nil
 		}
+	}
+	if res, refused := refuseTenantWrite(ctx, in, scope); refused {
+		return res, nil
 	}
 	switch in.Op {
 	case "create":

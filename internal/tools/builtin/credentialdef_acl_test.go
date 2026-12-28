@@ -23,7 +23,10 @@ func TestCredentialDefACL_ManageDenyRefusesRotateOfThatName(t *testing.T) {
 			t.Fatalf("seed %s: %s", body, res.Text)
 		}
 	}
-	eff := aclSet(t, authz.Rule{Effect: authz.Deny, Actions: []string{"manage"}, Resources: []string{"credential:tenant:X", "credential:tenant:S"}})
+	// The allow is what an operator's baseline grants: with no rule for it, a
+	// tenant credential is not the caller's to change.
+	eff := aclSet(t, authz.Rule{Effect: authz.Allow, Actions: []string{"manage"}, Resources: []string{"credential:tenant:*"}},
+		authz.Rule{Effect: authz.Deny, Actions: []string{"manage"}, Resources: []string{"credential:tenant:X", "credential:tenant:S"}})
 	// Off a run (an operator surface): the principal's set.
 	offRun := auth.WithPrincipal(base, auth.Principal{TenantID: "tnt", Subject: "u1", Effective: eff})
 	// In a run's policy (a run started by that principal).
@@ -76,7 +79,8 @@ func TestCredentialDefACL_ExternalKeyRefusesACredentialRefTheCallerMayNotUse(t *
 	c, base := credFixture(t, "u1", testKEK())
 	create := `{"op":"create","usage":"crypto","key_type":"aes-256-gcm","scope":"tenant","name":"K","backend":"aws_kms",` +
 		`"external":{"region":"us-east-1","key_id":"alias/k","access_key_id":"$cred:AK","secret_access_key":"$cred:SECRET"}}`
-	deny := aclSet(t, authz.Rule{Effect: authz.Deny, Actions: []string{"use"}, Resources: []string{"credential:tenant:SECRET"}})
+	deny := aclSet(t, authz.Rule{Effect: authz.Allow, Actions: []string{"manage"}, Resources: []string{"credential:tenant:*"}},
+		authz.Rule{Effect: authz.Deny, Actions: []string{"use"}, Resources: []string{"credential:tenant:SECRET"}})
 	_, res := credExec(t, c, auth.WithPrincipal(base, auth.Principal{TenantID: "tnt", Subject: "u1", Effective: deny}), create)
 	refusedByACL(t, "create referencing a use-denied credential", res)
 

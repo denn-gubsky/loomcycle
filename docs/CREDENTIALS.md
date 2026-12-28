@@ -69,6 +69,14 @@ Scope is `tenant` | `user` | `agent`; `scope_id` is derived from your identity,
 never supplied — except by an operator placing a credential for someone else
 ([below](#placing-a-credential-for-a-user-or-an-agent-operator)). `create` is create-or-rotate (re-supplying the value re-seals it).
 
+A `tenant` credential is changed only by an operator (an admin, or a
+`substrate:tenant` token), or by a run an operator started. A member may use one
+and read its metadata; its `create`, `delete`, `rotate` and the other writes at
+tenant scope are refused, a new name included, in every `LOOMCYCLE_ACL` mode. The
+scope defaults to `tenant`, so a member passes `"scope":"user"` for its own. To
+let a member manage one tenant credential, bind it a rule that allows `manage` on
+`credential:tenant:<name>`.
+
 ### Expiry — `expires_at`
 
 `create` takes an optional RFC3339 `expires_at`. It is **enforced**: from that

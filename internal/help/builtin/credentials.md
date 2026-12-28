@@ -14,7 +14,8 @@ Use the `CredentialDef` tool: `op=create` a named secret at a **scope**, `op=get
 keyed by `(scope, name)`:
 - `agent` — visible only to that agent;
 - `user` — the end-user behind the run;
-- `tenant` — shared across the tenant.
+- `tenant` — shared across the tenant. Only an operator, or a run an operator
+  started, creates, changes or deletes one; anyone else may use it by name.
 
 Secrets are encrypted at rest with a per-tenant key derived from the server's
 master key; resolution is tenant-isolated (one tenant can never read another's).
