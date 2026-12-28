@@ -4652,7 +4652,12 @@ func testUpdateHeartbeat(t *testing.T, s store.Store) {
 	_ = s.FinishRun(ctx, run.ID, store.RunCompleted, "end_turn", store.Usage{}, "")
 	final, _ := s.GetRunByAgentID(ctx, "a_hb")
 	time.Sleep(2 * time.Millisecond)
-	_ = s.UpdateHeartbeat(ctx, run.ID)
+	if err := s.UpdateHeartbeat(ctx, run.ID); !errors.Is(err, store.ErrRunNotRunning) {
+		t.Errorf("heartbeat of a finished run = %v, want ErrRunNotRunning", err)
+	}
+	if err := s.UpdateHeartbeat(ctx, "r_no_such_run"); !errors.Is(err, store.ErrRunNotRunning) {
+		t.Errorf("heartbeat of a run with no row = %v, want ErrRunNotRunning", err)
+	}
 	afterFinish, _ := s.GetRunByAgentID(ctx, "a_hb")
 	if !afterFinish.LastHeartbeatAt.Equal(final.LastHeartbeatAt) {
 		t.Errorf("heartbeat advanced after run terminal: %v vs %v",

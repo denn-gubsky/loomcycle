@@ -120,7 +120,8 @@ func (s *ReplicaStore) DeleteReplica(ctx context.Context, id, nonce string) erro
 }
 
 // IsReplicaAlive returns true when the replica's last_heartbeat_at
-// is within staleThreshold of now. Returns false + nil error when
+// is within staleThreshold of now, both by Postgres's clock (the one
+// heartbeats are written with). Returns false + nil error when
 // the row doesn't exist (never-seen replica is treated as dead).
 // Used by Phase 3's CancelCoordinator to short-circuit broadcast
 // when the owning replica is known dead — saves a 5s ack-timeout
@@ -129,10 +130,11 @@ func (s *ReplicaStore) IsReplicaAlive(ctx context.Context, id string, staleThres
 	if id == "" {
 		return false, nil
 	}
-	var lastHB time.Time
+	var alive bool
 	err := s.pool.QueryRow(ctx,
-		`SELECT last_heartbeat_at FROM replicas WHERE id = $1`, id,
-	).Scan(&lastHB)
+		`SELECT last_heartbeat_at > now() - make_interval(secs => $2) FROM replicas WHERE id = $1`,
+		id, staleThreshold.Seconds(),
+	).Scan(&alive)
 	if err != nil {
 		// pgx.ErrNoRows means the replica row never existed (e.g. it
 		// crashed before its first heartbeat upsert, or the table was
@@ -142,7 +144,7 @@ func (s *ReplicaStore) IsReplicaAlive(ctx context.Context, id string, staleThres
 		}
 		return false, fmt.Errorf("IsReplicaAlive %s: %w", id, err)
 	}
-	return time.Since(lastHB) < staleThreshold, nil
+	return alive, nil
 }
 
 // ListReplicas returns every row, ordered by started_at ascending.

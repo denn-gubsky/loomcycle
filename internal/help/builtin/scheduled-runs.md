@@ -159,8 +159,12 @@ scheduled_runs:
   refused.
 - Refused here: `agent`, `prompt`, `channel`, `team`/`vars`/`input`,
   `on_complete`, credentials, `metadata` and `concurrency_policy`. Missed
-  slots collapse into one tick. A refused or failed sync is a failed fire;
-  the tick waits for the sync, at most two minutes.
+  slots collapse into one tick. A refused or failed sync is a failed fire,
+  and so is one that takes longer than two minutes.
+- Other schedules do not wait for a sync. A slot that comes due while the
+  schedule's previous sync is still running is skipped (`skipped_overlap`). A
+  tenant has at most four scheduled syncs running at once on a replica;
+  further ones stay due and start on a later tick.
 
 ## `max_fires` — bounded / one-shot schedules
 

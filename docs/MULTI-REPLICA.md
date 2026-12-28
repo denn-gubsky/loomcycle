@@ -42,7 +42,8 @@ LB: round-robin or least-connections, any HTTP load balancer. **No sticky sessio
 | **Singleton sweepers** | `pg_try_advisory_lock` wrapping heartbeat/memory/channels/interrupts/metrics/dynamic_agents | **v0.12.4** |
 | **Session-continuation lock** | `pg_try_advisory_lock(hash(session_id))` on a pinned conn | **v0.12.5** |
 | **Cross-replica steering + turn cancel** | `loomcycle.steer` / `loomcycle.turncancel` LISTEN/NOTIFY, routed to the replica that owns the run; same ack timeout as cancel | **v0.26.1**; every steering surface since **v1.100.0** |
-| **Token-limit ceilings** | each replica re-reads the `token_limits` rows every minute, so a budget written on one replica (`PUT /v1/_limits`, a gate's new-user budget) is enforced on all; usage counters stay per replica | **v1.142.0** |
+| **Token-limit ceilings** | each replica re-reads the `token_limits` rows every minute, so a budget written on one replica (`PUT /v1/_limits`, a gate's new-user budget) is enforced on all | **v1.142.0** |
+| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total in the shared `token_usage` ledger; a budget can be passed by what the other replicas spent in about the last minute | unreleased |
 | **Audit trail** | `audit_events`: one hash chain per tenant, appended by every replica through the store under a lock on the chain's head, so replicas never fork a chain (`docs/CONFIGURATION.md`, Audit trail) | **v1.142.0** |
 
 ## What stays per-replica
@@ -159,11 +160,19 @@ Session-locked continuations pin one `pgxpool.Conn` per active session. With `Ma
 
 ### Clock skew
 
-The replicas TTL sweeper uses `now() - 90s` computed on the **Postgres side** for the staleness cutoff. Replica's local clock skew vs the DB does NOT cause false stale-marks. Heartbeats also write `now()` from the DB. No NTP requirement beyond what Postgres itself wants.
+The replicas TTL sweeper uses `now() - 90s` computed on the **Postgres side** for the staleness cutoff. Replica's local clock skew vs the DB does NOT cause false stale-marks. Heartbeats also write `now()` from the DB. The check for a live owner before a cross-replica cancel or steer works the same way.
+
+The stale-run sweeper (a run with no heartbeat for 10 minutes) still compares two replicas' own clocks, so keep them within a few minutes of each other, with NTP or the host's time sync.
 
 ### Cluster split-brain
 
 There is no split-brain scenario: Postgres is the single source of truth. If the network partition isolates a replica from the DB, its heartbeats stop landing → other replicas reap it within 90s. The isolated replica's local in-process state stays alive but its DB writes fail, so any operator-issued cancel/pause/run-creation against it errors out cleanly.
+
+A run it was working on when it was reaped is recorded `failed` ("owner replica died"), and its caller may have started it again. When the replica reaches Postgres again, the run's next heartbeat (every 30 seconds for as long as the run lives) finds that and cancels the run there, with its sub-agents. What a tool call did before that is not undone.
+
+### A run ends while Postgres is unreachable
+
+The replica tries the run's final write again in the background for five minutes, so the status, the answer and the usage are recorded once Postgres is back. Until then the run reads `running`. If the replica stops in that time, the write is lost, and the run is later failed by the sweepers.
 
 ## Limitations + sharp edges
 

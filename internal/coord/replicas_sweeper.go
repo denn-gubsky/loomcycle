@@ -149,11 +149,12 @@ func (s *ReplicasSweeper) sweepOnce(ctx context.Context) (int, error) {
 	swctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	// Step 1: identify stale replicas.
-	cutoff := time.Now().Add(-s.staleAfter)
+	// Step 1: identify stale replicas. The cutoff is Postgres's own now(), as
+	// the heartbeats are: with this process's clock, a host running ahead
+	// would reap every live replica and fail its runs.
 	rows, err := s.pool.Query(swctx, `
-		SELECT id FROM replicas WHERE last_heartbeat_at < $1
-	`, cutoff)
+		SELECT id FROM replicas WHERE last_heartbeat_at < now() - make_interval(secs => $1)
+	`, s.staleAfter.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("query stale replicas: %w", err)
 	}

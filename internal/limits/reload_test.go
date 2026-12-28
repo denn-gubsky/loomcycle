@@ -106,7 +106,7 @@ func TestRunLimitsReloader_ReloadsOnEveryTickUntilCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		RunLimitsReloader(ctx, tr, 5*time.Millisecond)
+		RunLimitsReloader(ctx, tr, 5*time.Millisecond, false)
 		close(done)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
@@ -122,4 +122,122 @@ func TestRunLimitsReloader_ReloadsOnEveryTickUntilCancelled(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("reloader did not stop when its context was cancelled")
 	}
+}
+
+// TestTracker_AUsageReloadCountsWhatAnotherReplicaSpent: tokens spent through
+// another replica are in the shared ledger only; after a reload they count
+// against this replica's budgets, in every scope.
+func TestTracker_AUsageReloadCountsWhatAnotherReplicaSpent(t *testing.T) {
+	for _, scope := range []store.TokenLimitRow{
+		{TenantID: "acme", Scope: "user", ScopeID: "u1", HardLimit: i64(500)},
+		{TenantID: "acme", Scope: "tenant", HardLimit: i64(500)},
+		{Scope: "operator", HardLimit: i64(500)},
+	} {
+		t.Run(scope.Scope, func(t *testing.T) {
+			fs := &fakeStore{limits: []store.TokenLimitRow{scope}}
+			tr := New(fs)
+			if err := tr.Seed(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			tr.Add("acme", "u1", 100)
+			fs.aggs = []store.UsageAggregate{agg("acme", "u1", 600, 0)}
+			if dec := tr.Check("acme", "u1"); !dec.Allowed {
+				t.Fatalf("before the reload: want allowed, got %+v", dec)
+			}
+			if err := tr.ReloadUsage(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if dec := tr.Check("acme", "u1"); dec.Allowed {
+				t.Fatalf("600 of 500 spent across the replicas: want refused, got %+v", dec)
+			}
+		})
+	}
+}
+
+// TestTracker_AUsageReloadNeverLowersACounter: the ledger read can miss a call
+// this replica has counted (it landed during the read, or its row failed to
+// write), and the counter keeps it.
+func TestTracker_AUsageReloadNeverLowersACounter(t *testing.T) {
+	fs := &fakeStore{limits: []store.TokenLimitRow{{TenantID: "acme", Scope: "user", ScopeID: "u1", HardLimit: i64(500)}}}
+	tr := New(fs)
+	if err := tr.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tr.Add("acme", "u1", 600)
+	fs.aggs = []store.UsageAggregate{agg("acme", "u1", 50, 0)}
+	if err := tr.ReloadUsage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if dec := tr.Check("acme", "u1"); dec.Allowed {
+		t.Fatalf("the reload forgot this replica's own 600 tokens: %+v", dec)
+	}
+}
+
+// TestTracker_AUsageReloadDropsLastMonthsRead: a ledger read the month boundary
+// passed does not fill the new month's counters.
+func TestTracker_AUsageReloadDropsLastMonthsRead(t *testing.T) {
+	now := time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)
+	fs := &fakeStore{
+		aggs:   []store.UsageAggregate{agg("acme", "u1", 900, 0)},
+		limits: []store.TokenLimitRow{{TenantID: "acme", Scope: "user", ScopeID: "u1", HardLimit: i64(500)}},
+	}
+	tr := New(fs)
+	tr.now = func() time.Time { return now }
+	if err := tr.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The clock passes midnight once the reload has chosen January.
+	calls := 0
+	tr.now = func() time.Time {
+		if calls++; calls > 1 {
+			return now.Add(2 * time.Second)
+		}
+		return now
+	}
+	if err := tr.ReloadUsage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if dec := tr.Check("acme", "u1"); !dec.Allowed {
+		t.Fatalf("January's usage counted in February: %+v", dec)
+	}
+}
+
+// TestRunLimitsReloader_ReadsTheLedgerOnlyWhenItIsShared: one process already
+// counts every call it makes, so it does not sum the ledger each interval.
+func TestRunLimitsReloader_ReadsTheLedgerOnlyWhenItIsShared(t *testing.T) {
+	for _, shared := range []bool{true, false} {
+		fs := &countingLedger{fakeStore: fakeStore{limits: []store.TokenLimitRow{{Scope: "operator", HardLimit: i64(500)}}}}
+		tr := New(fs)
+		if err := tr.Seed(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		seeded, reloads := fs.usage.Load(), fs.ceilings.Load()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); RunLimitsReloader(ctx, tr, time.Millisecond, shared) }()
+		for fs.ceilings.Load() < reloads+3 {
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+		<-done
+		if read := fs.usage.Load() > seeded; read != shared {
+			t.Errorf("shared ledger %v: usage re-read = %v", shared, read)
+		}
+	}
+}
+
+// countingLedger counts the reads a reload makes.
+type countingLedger struct {
+	fakeStore
+	usage, ceilings atomic.Int64
+}
+
+func (c *countingLedger) UsageReport(ctx context.Context, q store.UsageQuery) ([]store.UsageAggregate, error) {
+	c.usage.Add(1)
+	return c.fakeStore.UsageReport(ctx, q)
+}
+
+func (c *countingLedger) TokenLimitsAll(ctx context.Context) ([]store.TokenLimitRow, error) {
+	c.ceilings.Add(1)
+	return c.fakeStore.TokenLimitsAll(ctx)
 }
