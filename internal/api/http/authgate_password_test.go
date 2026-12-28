@@ -327,6 +327,27 @@ func TestPasswordGate_RequiredTOTPIsEnrolledAndEnforcedWithoutReplay(t *testing.
 	if code, _ := f.browser(t).login("mfa", "hank@example.com", "eight+ok", rc); code != http.StatusUnauthorized {
 		t.Fatalf("a recovery code worked twice: %d", code)
 	}
+
+	// Codes are stored with their pepper's id, and one stored before that
+	// was kept still works, once.
+	counts, err := f.st.UserRecoveryCodePepperCounts(context.Background())
+	if err != nil || len(counts) != 1 || counts[f.srv.pwGates.p.Load().hasher.PepperKID()] != password.RecoveryCodeCount-1 {
+		t.Fatalf("stored codes by pepper = %v err=%v, want every unused one under the current pepper", counts, err)
+	}
+	holders, err := f.st.UserRecoveryCodePepperHolders(context.Background())
+	if err != nil || len(holders) != 1 {
+		t.Fatalf("holders = %+v err=%v", holders, err)
+	}
+	h := f.srv.pwGates.p.Load().hasher
+	older := strings.TrimPrefix(h.RecoveryHash(recovery[1].(string)), h.PepperKID()+":")
+	if err := f.st.UserRecoveryCodesReplace(context.Background(), holders[0].TenantID, holders[0].Subject, []string{older}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{http.StatusNoContent, http.StatusUnauthorized} {
+		if code, _ := f.browser(t).login("mfa", "hank@example.com", "eight+ok", recovery[1].(string)); code != want {
+			t.Fatalf("a code stored in the older form, use %d: %d, want %d", i+1, code, want)
+		}
+	}
 }
 
 func totpB32Decode(s string) ([]byte, error) {

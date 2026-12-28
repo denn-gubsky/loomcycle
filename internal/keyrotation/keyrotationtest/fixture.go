@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,10 +160,8 @@ func Fill(t *testing.T, st store.Store, key, suffix string) Rows {
 	ok(t, err)
 	ok(t, st.UserCredentialSet(ctx, store.UserCredentialRow{TenantID: Tenant, Subject: r.Subject, Kind: store.CredentialKindPassword,
 		PHC: phc, PepperKID: kid, UpdatedAt: now}))
-	mac := func(code string) string {
-		return hasher.MAC(password.RecoveryPurpose, password.NormalizeRecoveryCode(code))
-	}
-	ok(t, st.UserRecoveryCodesReplace(ctx, Tenant, r.Subject, []string{mac(r.RecoveryBare), hasher.PepperKID() + ":" + mac(r.RecoveryTagged)}, now))
+	bare := strings.TrimPrefix(hasher.RecoveryHash(r.RecoveryBare), hasher.PepperKID()+":")
+	ok(t, st.UserRecoveryCodesReplace(ctx, Tenant, r.Subject, []string{bare, hasher.RecoveryHash(r.RecoveryTagged)}, now))
 
 	Record(t, st, key, r.AuditEvents)
 	return r
