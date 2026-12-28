@@ -26,7 +26,7 @@ func (c *CredentialDef) refuseTenantWrite(ctx context.Context, in credentialDefI
 	if scope != "tenant" || in.Op == "" || in.Op == "list" || credentialACLVerb(in.Op) != "manage" {
 		return tools.Result{}, false
 	}
-	if managesTenantCredential(ctx, in.Name) {
+	if c.managesTenantCredential(ctx, in.Name) {
 		return tools.Result{}, false
 	}
 	return errPermission(fmt.Sprintf("%s: a tenant credential is managed by a tenant operator", in.Op),
@@ -36,20 +36,30 @@ func (c *CredentialDef) refuseTenantWrite(ctx context.Context, in credentialDefI
 // managesTenantCredential reports whether the caller may change the tenant
 // credential name. In a run the caller is whoever started its tree (or the
 // owner of the trigger that did), so an operator's run may and a member's may
-// not. A caller with no principal and no rules is open mode, the stdio MCP or
-// an operator-declared trigger.
-func managesTenantCredential(ctx context.Context, name string) bool {
+// not.
+//
+// A run needs evidence of that operator: its set, or the principal that
+// started it. With neither (a run resumed from a record that names no caller,
+// a schedule with no recorded owner) it is refused while auth is configured.
+// TierForPrincipal cannot be asked about it: it reads no principal as open
+// mode, which is right off a run, where the transport has turned an
+// unauthenticated call away, and wrong in one.
+func (c *CredentialDef) managesTenantCredential(ctx context.Context, name string) bool {
 	if tools.IsOperatorPlane(ctx) {
 		return true
 	}
 	if eff := tools.CallerACL(ctx); eff != nil {
 		return isOperatorSet(eff) || authz.Grants(ctx, eff, "manage", credentialACLResource("tenant", "", name))
 	}
-	// No compiled set: its class decides, so a store that could not be read
-	// never opens the scope to a member.
-	p, ok := auth.PrincipalFromContext(ctx)
-	return !tools.AuthorIsolated(ctx) &&
-		tools.TierForPrincipal(p, ok, tools.RunIdentity(ctx).TenantID) == tools.TierOperatorPlane
+	if tools.AuthorIsolated(ctx) {
+		return false
+	}
+	// No compiled set: the starter's class decides, so a store that could not
+	// be read never opens the scope to a member.
+	if p, ok := auth.PrincipalFromContext(ctx); ok {
+		return tools.TierForPrincipal(p, true, tools.RunIdentity(ctx).TenantID) == tools.TierOperatorPlane
+	}
+	return c.AuthConfigured != nil && !c.AuthConfigured(ctx)
 }
 
 // isOperatorSet reports whether eff is an operator's, and is held to no one
