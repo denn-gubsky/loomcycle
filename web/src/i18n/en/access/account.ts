@@ -66,7 +66,7 @@ export const accessAccount = {
   "access.account.passkeys.add": "Add a passkey",
 
   // LinkedSignIns.
-  "access.account.links.confirmUnlink": "Unlink {label}? You will no longer be able to sign in with it.",
+  "access.account.links.confirmUnlink": "Unlink {label}? Everything signed in with it is signed out. If your user was created by {label}, signing in with it again links it again.",
   "access.account.links.linked": "Linked {label}.",
   "access.account.links.signInAgainWith": "Sign in again with {label}",
   "access.account.links.signOutAndIn": "Sign out and sign in again, then link the account within a few minutes.",

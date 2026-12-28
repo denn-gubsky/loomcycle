@@ -790,6 +790,12 @@ func (s *Server) codeSessionLive(ctx context.Context, code store.OAuthCodeRow, n
 		_, err := s.sessionIdentityRow(ctx, row.TenantID, row.Subject, row.Gate)
 		return err == nil
 	}
+	// A session from a pasted token stands only while that token does, as on
+	// its own requests: a retired one signs in to no app.
+	if row.CredKind == credKindToken {
+		tr, err := s.store.OperatorTokenDefGet(ctx, row.CredRef)
+		return err == nil && tr.ValidAt(now)
+	}
 	return true
 }
 

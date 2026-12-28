@@ -3068,8 +3068,10 @@ export class LoomcycleClient {
   }
 
   /** Unlink one identity-provider account from a user
-   *  (`DELETE /v1/_users/{subject}/identities/{gate}`, 204). Sessions made
-   *  through it end on their next request. For a tenant operator or an admin;
+   *  (`DELETE /v1/_users/{subject}/identities/{gate}`, 204). Web UI
+   *  sessions, app sign-ins and tokens made through it end. It does not bar
+   *  the provider account: a user whose subject was made by that gate is
+   *  linked again by the next sign-in with it. For a tenant operator or an admin;
    *  a user unlinking its own account must do it from a recently
    *  signed-in Web UI session, so a bearer is refused (403
    *  `link_needs_own_session`). A password gate's login is removed with

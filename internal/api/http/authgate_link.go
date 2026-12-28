@@ -306,8 +306,10 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 // handleUnlinkUserIdentity serves DELETE /v1/_users/{subject}/identities/{gate}.
 // The password gate's logins are its own routes' (DELETE
 // /v1/_authgate/{gate}/credentials); this unlinks identity-gate accounts.
-// Every sign-in made through the identity ends with it: Web UI sessions, app
-// sign-ins and the tokens issued through the gate (endGateIdentityAccess). The
+// The sign-ins made through the identity end with it: Web UI sessions, app
+// sign-ins and the tokens issued through the gate (endGateIdentityAccess). It
+// does not bar the provider account: when the gate would name this same user
+// for it, the next sign-in with it links it again (resolveAssertion). The
 // user's group memberships stay: an operator did not ask for them to go, and a
 // person must not shed a group that restricts them by unlinking their own
 // account.
@@ -361,17 +363,20 @@ func (s *Server) handleUnlinkUserIdentity(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusNotFound, "identity_not_found", "no linked account of that gate")
 		return
 	}
-	removed, err := s.endGateIdentityAccess(r.Context(), tenant, subject, gate)
-	if removed {
-		p, _ := auth.PrincipalFromContext(r.Context())
-		s.recordAuthEvent(audit.Event{Action: "auth_identity_unlinked", AuthGate: gate, TargetTenant: tenant, TargetSubject: subject,
-			ActorTenant: p.TenantID, ActorSubject: p.Subject, SourceAddr: s.clientSource(r)})
-	}
-	if err != nil {
+	done, err := s.endGateIdentityAccess(r.Context(), tenant, subject, gate)
+	p, _ := auth.PrincipalFromContext(r.Context())
+	s.recordIdentityUnlink(audit.Event{AuthGate: gate, TargetTenant: tenant, TargetSubject: subject,
+		ActorTenant: p.TenantID, ActorSubject: p.Subject, SourceAddr: s.clientSource(r)}, done, err)
+	switch {
+	case err != nil && done.removed:
+		writeJSONError(w, http.StatusInternalServerError, "identity_delete_failed",
+			"the account was unlinked, but a sign-in made through it at the same moment may still stand; check the user's app sign-ins")
+		return
+	case err != nil:
 		writeJSONError(w, http.StatusInternalServerError, "identity_delete_failed", err.Error())
 		return
 	}
-	if !removed {
+	if !done.removed {
 		writeJSONError(w, http.StatusNotFound, "identity_not_found", "no linked account of that gate")
 		return
 	}
