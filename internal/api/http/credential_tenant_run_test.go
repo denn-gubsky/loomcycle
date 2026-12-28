@@ -51,7 +51,8 @@ func newKeeperEnv(t *testing.T, scopes []string, scripts ...[]providers.Event) *
 	e := &keeperEnv{engine: credential.NewEngine(st, sealer)}
 	cfg := makeBaseConfig()
 	cfg.Defaults.Provider = "scripted"
-	cfg.Agents = map[string]config.AgentDef{"keeper": {Model: "stub-model", Tools: []string{"CredentialDef"}, SystemPrompt: "keeper"}}
+	cfg.Agents = map[string]config.AgentDef{"keeper": {Model: "stub-model", Tools: []string{"CredentialDef"}, SystemPrompt: "keeper"},
+		"boss": {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "boss"}}
 	if scopes != nil {
 		e.tenant = "acme"
 		cfg.Env.AuthToken = "legacy-admin-secret"
@@ -217,14 +218,46 @@ func TestCredentialDefRun_AResumedRunNeedsARecordOfItsOperator(t *testing.T) {
 	}
 }
 
-// A schedule's run is its author's: a member's changes no tenant credential,
-// and neither does one that records no owner.
+// A sub-agent's run is held to whoever started the tree, not to its parent
+// agent: a member's writes no tenant credential through a child it starts.
+func TestCredentialDefRun_ASubAgentActsAsWhoeverStartedTheTree(t *testing.T) {
+	for name, tc := range map[string]struct {
+		scopes  []string
+		written bool
+	}{"a member's": {memberScopes, false}, "an operator's": {operatorScopes, true}} {
+		t.Run(name, func(t *testing.T) {
+			spawn := toolCallTurn("tu_0", "Agent", `{"name":"keeper","prompt":"go"}`)
+			e := newKeeperEnv(t, tc.scopes, append([][]providers.Event{spawn}, tenantWriteTurns()...)...)
+			boss := e.startAs(t, "boss", "a_boss")
+			children, err := e.st.ListRunsByParentRunID(context.Background(), boss.ID)
+			if err != nil || len(children) != 1 {
+				t.Fatalf("the run started %d sub-agents (%v), want 1", len(children), err)
+			}
+			e.assertTenantWrites(t, children[0].ID, tc.written)
+		})
+	}
+}
+
+// A schedule's run is its author's: an operator's stored schedule still writes
+// a tenant credential, a member's does not, and neither does one that records
+// no owner.
 func TestCredentialDefRun_AScheduleActsAsItsAuthor(t *testing.T) {
 	t.Run("a member's", func(t *testing.T) {
 		e := newKeeperEnv(t, memberScopes, tenantWriteTurns()...)
 		defID := e.createScheduleAsDev(t, "nightly", "keeper")
 		e.startScheduler(t)
 		e.assertTenantWrites(t, e.waitScheduleStatus(t, defID, "completed").LastRunID, false)
+	})
+	t.Run("an operator's", func(t *testing.T) {
+		e := newKeeperEnv(t, operatorScopes, tenantWriteTurns()...)
+		op, err := e.srv.ACLResolver().Resolve(context.Background(), auth.Principal{TenantID: "acme", Subject: "dev", TokenDefID: "def_worker", Scopes: operatorScopes})
+		if err != nil || op.Effective == nil {
+			t.Fatalf("resolve the operator: %v", err)
+		}
+		author := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme", UserID: "dev"})
+		defID := e.createSchedule(t, auth.WithPrincipal(author, op), "nightly", "keeper")
+		e.startScheduler(t)
+		e.assertTenantWrites(t, e.waitScheduleStatus(t, defID, "completed").LastRunID, true)
 	})
 	t.Run("one with no owner", func(t *testing.T) {
 		e := newKeeperEnv(t, memberScopes, tenantWriteTurns()...)

@@ -41,6 +41,9 @@ func TestTenantCredential_AMemberCannotChangeOneInAnyModeOnAnyTransport(t *testi
 					`{"op":"set_min_version","scope":"tenant","name":"K","min_version":1}`,
 					`{"op":"delete_version","scope":"tenant","name":"K","version":1}`,
 					`{"op":"export_key","scope":"tenant","name":"K","passphrase":"a-long-enough-passphrase"}`,
+					`{"op":"import_key","scope":"tenant","name":"K4","blob":"x","passphrase":"a-long-enough-passphrase"}`,
+					`{"op":"oauth_connect_start","scope":"tenant","name":"O"}`,
+					`{"op":"oauth_disconnect","scope":"tenant","name":"O"}`,
 				} {
 					o := via(member, cred(body))
 					if o.allowed || !(strings.Contains(o.raw, "managed by a tenant operator") || strings.Contains(o.raw, aclRefusal)) {
