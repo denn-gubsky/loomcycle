@@ -12,7 +12,8 @@ goes away.
 Two limits decide whether a run waits:
 
 - **The global cap** (`concurrency.max_concurrent_runs`): every run slot
-  is taken. The run waits with reason `global_cap`.
+  is taken. The run waits with reason `global_cap`. Only runs that work
+  hold a slot: see "A run that waits for a person" below.
 - **The per-user cap** (`concurrency.max_concurrent_runs_per_user`, off
   by default): its (tenant, user) already has that many runs running or
   waiting for a slot. The run waits with reason `user_cap` until one of
@@ -108,6 +109,20 @@ turns with runs, with no timeout; it is not a run, so it has no row and no
   the pause keeps it, stays `queued`, and starts on the resume. A
   snapshot carries the queued runs, without their per-run secrets; a
   restore queues them again, and they run without those secrets.
+
+## A run that waits for a person lends its slot
+
+An interactive run waiting for its next message, a run held for review,
+and a run waiting for the answer to an Interruption question hold no run
+slot: other runs use it. Before such a run goes on it takes a slot back.
+When none is free it waits, ahead of every new run, and is never refused,
+whatever the queue bound: its status stays `running`, and its stream
+carries `queued` (reason `global_cap`, no position) and then `admitted`.
+
+It still counts against its user's cap while it waits for the person. It
+keeps its slot while a background child of it runs, while it has a
+resident sub-agent open, or when its agent grants a workspace program
+model calls: those work under its slot.
 
 ## Anonymous calls bypass the per-user cap
 
