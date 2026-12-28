@@ -139,6 +139,14 @@ backends: a **different** definition on a name and version the target
 already has (its own yaml bootstrap, say) is not written, and the restore
 warns, naming it. The live definition stands.
 
+**A SQL Memory scope is restored whole or not at all.** Each table of the
+snapshot must be missing or empty on the target, or already hold every row
+the snapshot has for it. If one table holds rows but lacks some of the
+snapshot's, nothing in that scope is changed and the restore says so. So a
+second restore of the same snapshot succeeds, and a restore does not bring
+back documents lost from a scope in use: restore into an empty deployment
+and copy them from there.
+
 ### What restore reports
 
 Every transport returns a `restored` map with every counter by name
@@ -148,7 +156,17 @@ written. A few count what the restore held back instead:
 - each `<section>_refused` and `active_pointers_refused` count rows this
   host refused, which were not written;
 - `defs_disabled_for_credentials` counts schedules and webhooks written
-  **disabled** because the snapshot stripped their literal credentials.
+  **disabled** because the snapshot stripped their literal credentials;
+- each `<section>_skipped` counts what was left as it was on the target,
+  or could not be carried.
+
+`sqlmem_scopes_skipped` counts the SQL Memory scopes that were not
+restored. `sqlmem_skipped` lists them: `tenant`, `scope`, `scope_id`, and
+`tables`, each with a `name` and a `reason`. `has_rows` means the table
+holds rows and lacks some of the snapshot's. `documents_moved` means the
+snapshot is from before documents had a store of their own, and this scope
+already has one. A warning names each scope too. The field is absent when
+no scope was skipped.
 
 The CLI prints those on a separate `not restored` line, and the Web UI
 shows them as a warning. `paused_runs_resumed` counts the restored paused
