@@ -61,15 +61,15 @@ type appHarness struct {
 	allowShared atomic.Bool
 	// shared: a surface of its workspaces is shared.
 	shared atomic.Bool
-	maxIn       int
-	defMu       sync.Mutex
-	defApp      *config.AgentWorkspaceApp
-	defErr      error
-	holds       bool
-	clock       time.Time
-	runCtx      context.Context
-	end         context.CancelFunc
-	done        func()
+	maxIn  int
+	defMu  sync.Mutex
+	defApp *config.AgentWorkspaceApp
+	defErr error
+	holds  bool
+	clock  time.Time
+	runCtx context.Context
+	end    context.CancelFunc
+	done   func()
 }
 
 func appGrant() *config.AgentWorkspaceApp {
