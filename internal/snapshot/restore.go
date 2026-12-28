@@ -175,9 +175,12 @@ type RestoreOptions struct {
 // own channels not written because that team is not defined in their tenant
 // here (team_channels.go); the warnings name each team.
 //
-// SqlMemScopesSkipped counts the SQL Memory scopes left as they were because the
-// live scope holds rows that are not the snapshot's: a scope is restored whole or
-// not at all. SqlMemSkipped names each one and the tables.
+// SqlMemScopesSkipped counts the SQL Memory scopes left as they were, most often
+// because the live scope holds rows that are not the snapshot's: a scope is
+// restored whole or not at all. SqlMemScopesFailed counts those an error stopped.
+// SqlMemSkipped names each scope of both, and why.
+//
+// SectionsSkipped counts the sections this reader does not know.
 //
 // VolumeDirsCreated counts the dynamic volume directories this restore
 // created under the host's dynamic root; a restored volume whose directory
@@ -247,6 +250,8 @@ type RestoreResult struct {
 	InteractionHistoryRestored     int      `json:"interaction_history_restored"`
 	SqlMemScopesRestored           int      `json:"sqlmem_scopes_restored"`
 	SqlMemScopesSkipped            int      `json:"sqlmem_scopes_skipped"`
+	SqlMemScopesFailed             int      `json:"sqlmem_scopes_failed"`
+	SectionsSkipped                int      `json:"sections_skipped"`
 	DirentsRestored                int      `json:"dirents_restored"`
 	MCPServerDefsActivated         int      `json:"mcp_server_defs_activated"` // set by the caller's post-restore refresh, not by Restore
 	PausedRunsResumed              int      `json:"paused_runs_resumed"`       // set by the caller's post-restore resume, not by Restore
@@ -260,8 +265,8 @@ type RestoreResult struct {
 	OutboundWebhookDefActiveRestored int `json:"outbound_webhook_def_active_restored"`
 	OutboundWebhookDefsRefused       int `json:"outbound_webhook_defs_refused"`
 
-	// SqlMemSkipped lists the SQL Memory scopes counted in SqlMemScopesSkipped,
-	// each with the tables that stood in the way.
+	// SqlMemSkipped lists the SQL Memory scopes counted in SqlMemScopesSkipped and
+	// SqlMemScopesFailed, each with the reason.
 	SqlMemSkipped []SqlMemSkippedRestore `json:"sqlmem_skipped,omitempty"`
 
 	// Refresh is what the caller's post-restore refresh pushes into the
@@ -401,6 +406,7 @@ func Restore(ctx context.Context, s store.Store, raw []byte, opts RestoreOptions
 		}
 	}
 	sort.Strings(unknown)
+	result.SectionsSkipped = len(unknown)
 	for _, name := range unknown {
 		result.Warnings = append(result.Warnings, fmt.Sprintf(
 			"section %s present but not understood by this reader; upgrade loomcycle to restore it", name))
