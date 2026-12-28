@@ -3,13 +3,13 @@ package fsops
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 )
 
 // The default bounds of a grep, when GrepRequest leaves them unset.
@@ -17,6 +17,16 @@ const (
 	DefaultGrepMaxOutputBytes = 256 * 1024 // assembled output
 	DefaultGrepHeadLimit      = 100        // result items
 )
+
+// MaxGrepContext is the most lines Before, After and Context may each ask
+// for; a larger number is lowered to it. It is far more than a reader needs
+// around one match, and at ordinary line lengths still a fraction of
+// DefaultGrepMaxOutputBytes.
+const MaxGrepContext = 1000
+
+// maxGrepLine is the longest line a grep reads. Minified code passes
+// bufio.Scanner's own 64 KiB limit.
+const maxGrepLine = 1024 * 1024
 
 // grepEmpty is the text of a grep that matched nothing. An empty result is a
 // SUCCESS, and has to read like one: "no matches" alone is a fragment that an
@@ -27,7 +37,8 @@ const grepEmpty = "no matches — the search completed successfully and the patt
 // it to a file or directory under the root; Glob filters file names (one
 // segment). OutputMode is files_with_matches (default), content or count.
 // HeadLimit <= 0 means DefaultGrepHeadLimit, MaxOutputBytes <= 0
-// DefaultGrepMaxOutputBytes. Context > 0 sets both Before and After.
+// DefaultGrepMaxOutputBytes. Context > 0 sets both Before and After; none of
+// the three goes above MaxGrepContext.
 type GrepRequest struct {
 	Pattern         string
 	Path            string
@@ -47,11 +58,19 @@ type GrepRequest struct {
 // files_with_matches and count, matching lines for content.
 //
 // Bounds: at most HeadLimit items, and output stops growing once it reaches
-// MaxOutputBytes (a truncation line says so); a file holding a line longer
-// than 1 MiB, or with a NUL byte in its first 8 KiB (binary), yields no
-// matches. A symlinked file is followed only when it resolves inside the root
-// and outside the fence; a symlinked directory is never descended.
-func Grep(root, fence string, req GrepRequest) (string, int, error) {
+// MaxOutputBytes (a truncation line says so). The files are streamed and the
+// search ends at the first match past a limit, so memory does not grow with
+// the files, the matches or the context: at most the output, the lines around
+// the current match (cut at MaxOutputBytes on each side) and one line over
+// each of those limits, plus the names in the directories being walked. A file
+// holding a line longer than 1 MiB, or with a NUL byte in its first 8 KiB
+// (binary), yields no matches; the first is known only once that line is read,
+// so a search that ended earlier keeps its matches. A symlinked file is
+// followed only when it resolves inside the root and outside the fence; a
+// symlinked directory is never descended.
+//
+// Errors: ctx's error when it ends before the search does.
+func Grep(ctx context.Context, root, fence string, req GrepRequest) (string, int, error) {
 	if req.Pattern == "" {
 		return "", 0, ErrPatternRequired
 	}
@@ -125,220 +144,221 @@ func Grep(root, fence string, req GrepRequest) (string, int, error) {
 	if req.Context > 0 {
 		before, after = req.Context, req.Context
 	}
+	clamped := mode == "content" && max(before, after) > MaxGrepContext
+	before, after = min(before, MaxGrepContext), min(after, MaxGrepContext)
 
 	vfs, err := openResolved(rootResolved, fence)
 	if err != nil {
 		return "", 0, err
 	}
 	defer vfs.Close()
-	return grepWalk(vfs, fence, searchRoot, re, req.Glob, mode, headLimit, maxBytes, before, after)
-}
-
-// grepWalk walks start (a symlink-free path under the root) and renders the
-// matches. Every walked file is opened through vfs; a symlinked entry is
-// re-checked against the root and the fence before it is opened, so an
-// in-root symlink pointing outside the root can't leak out-of-root file
-// contents.
-func grepWalk(vfs *VolumeFS, fence, start string, re *regexp.Regexp, glob, mode string, headLimit, maxBytes, before, after int) (string, int, error) {
-	startRel, err := vfs.Rel(start)
+	startRel, err := vfs.Rel(searchRoot)
+	if err != nil {
+		return "", 0, err
+	}
+	g := &grepSearch{re: re, mode: mode, headLimit: headLimit, maxBytes: maxBytes, before: before, after: after}
+	// The walk visits files in the order of their paths, which is the order of
+	// the output, so each file is rendered as it is read.
+	err = vfs.WalkPaths(ctx, startRel, func(dir *os.Root, path string, d fs.DirEntry) bool {
+		if req.Glob != "" {
+			if matched, gerr := filepath.Match(req.Glob, d.Name()); gerr != nil || !matched {
+				return true
+			}
+		}
+		f, ok := openWalked(vfs, fence, searchRoot, dir, path, d)
+		if !ok {
+			return true // skip silently: permission / disappeared / swapped / outside
+		}
+		defer f.Close()
+		g.file(ctx, f, path)
+		return !g.truncated
+	})
 	if err != nil {
 		return "", 0, err
 	}
 
-	var (
-		out      bytes.Buffer
-		results  int
-		truncate = false
-	)
-
-	type fileMatch struct {
-		path    string
-		matches []grepMatch
+	if clamped && g.results > 0 {
+		fmt.Fprintf(&g.out, "\n[context limited to %d lines before and after each match]\n", MaxGrepContext)
 	}
-	var perFile []fileMatch
-
-	vfs.Walk(startRel, func(dir *os.Root, path string, d fs.DirEntry) {
-		if glob != "" {
-			matched, gerr := filepath.Match(glob, d.Name())
-			if gerr != nil || !matched {
-				return
-			}
-		}
-		var (
-			f    *os.File
-			oerr error
-		)
-		if d.Type()&fs.ModeSymlink != 0 {
-			// Symlink containment: the walk never descends a symlinked DIR,
-			// but it still yields a symlinked FILE entry. An in-root symlink
-			// to /etc/passwd (plantable via a rw volume, or pre-existing
-			// in a mounted dir) must not leak out-of-root file CONTENTS.
-			// Resolve the entry and re-assert it is inside the root: an
-			// in-root symlink resolves to its real in-root path (still
-			// grepped, opened through the root); one that escapes is skipped,
-			// never opened.
-			abs := filepath.Join(start, path)
-			resolved, rerr := filepath.EvalSymlinks(abs)
-			if rerr != nil {
-				return // dangling / unreadable symlink → skip
-			}
-			if RelInsideRoot(vfs.dir, abs, resolved) != nil {
-				return // escapes the root → skip, never open
-			}
-			if OutsideFence(fence, resolved) != nil {
-				return // a symlink into the fence → skip, never open
-			}
-			rel, rerr := vfs.Rel(resolved)
-			if rerr != nil {
-				return
-			}
-			f, oerr = vfs.Open(rel)
-		} else {
-			f, oerr = vfs.OpenIn(dir, d.Name())
-		}
-		if oerr != nil {
-			return // skip silently — permission / disappeared / swapped
-		}
-		matches := grepFile(f, re, mode == "content", before, after)
-		f.Close()
-		if len(matches) == 0 {
-			return
-		}
-		perFile = append(perFile, fileMatch{path: path, matches: matches})
-	})
-
-	// Deterministic ordering on path. The walk already sorts but be
-	// explicit so the contract is testable.
-	sort.Slice(perFile, func(i, j int) bool { return perFile[i].path < perFile[j].path })
-
-	// Render per mode. The headLimit/maxBytes checks fire BEFORE
-	// writing each entry so a result set that exactly fills the cap
-	// doesn't get a spurious truncation marker.
-	for _, fm := range perFile {
-		rel := fm.path
-		switch mode {
-		case "files_with_matches":
-			if results >= headLimit {
-				truncate = true
-				break
-			}
-			out.WriteString(rel + "\n")
-			results++
-		case "count":
-			if results >= headLimit {
-				truncate = true
-				break
-			}
-			fmt.Fprintf(&out, "%s:%d\n", rel, len(fm.matches))
-			results++
-		case "content":
-			for _, m := range fm.matches {
-				if results >= headLimit {
-					truncate = true
-					break
-				}
-				if out.Len() >= maxBytes {
-					truncate = true
-					break
-				}
-				for _, line := range m.contextBefore {
-					fmt.Fprintf(&out, "%s-%d-%s\n", rel, line.num, line.text)
-				}
-				fmt.Fprintf(&out, "%s:%d:%s\n", rel, m.lineNum, m.line)
-				for _, line := range m.contextAfter {
-					fmt.Fprintf(&out, "%s-%d-%s\n", rel, line.num, line.text)
-				}
-				results++
-			}
-		}
-		if truncate {
-			break
-		}
-		if out.Len() >= maxBytes {
-			truncate = true
-			break
-		}
+	if g.truncated {
+		fmt.Fprintf(&g.out, "\n[truncated at head_limit=%d or max_bytes=%d]\n", headLimit, maxBytes)
 	}
-
-	if truncate {
-		out.WriteString(fmt.Sprintf("\n[truncated at head_limit=%d or max_bytes=%d]\n", headLimit, maxBytes))
-	}
-	if out.Len() == 0 {
+	if g.out.Len() == 0 {
 		return grepEmpty, 0, nil
 	}
-	return out.String(), results, nil
+	return g.out.String(), g.results, nil
 }
 
-type grepMatch struct {
-	lineNum       int
-	line          string
-	contextBefore []grepContextLine
-	contextAfter  []grepContextLine
+// openWalked opens one walked file through vfs. A symlinked entry is
+// re-checked against the root and the fence before it is opened, so an
+// in-root symlink pointing outside the root can't leak out-of-root file
+// contents. start is the walk's symlink-free starting path.
+func openWalked(vfs *VolumeFS, fence, start string, dir *os.Root, path string, d fs.DirEntry) (*os.File, bool) {
+	if d.Type()&fs.ModeSymlink == 0 {
+		f, err := vfs.OpenIn(dir, d.Name())
+		return f, err == nil
+	}
+	// Symlink containment: the walk never descends a symlinked DIR, but it
+	// still yields a symlinked FILE entry. An in-root symlink to /etc/passwd
+	// (plantable via a rw volume, or pre-existing in a mounted dir) must not
+	// leak out-of-root file CONTENTS. Resolve the entry and re-assert it is
+	// inside the root: an in-root symlink resolves to its real in-root path
+	// (still grepped, opened through the root); one that escapes is skipped,
+	// never opened.
+	abs := filepath.Join(start, path)
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return nil, false // dangling / unreadable symlink
+	}
+	if RelInsideRoot(vfs.dir, abs, resolved) != nil {
+		return nil, false // escapes the root
+	}
+	if OutsideFence(fence, resolved) != nil {
+		return nil, false // a symlink into the fence
+	}
+	rel, err := vfs.Rel(resolved)
+	if err != nil {
+		return nil, false
+	}
+	f, err := vfs.Open(rel)
+	return f, err == nil
 }
 
-type grepContextLine struct {
-	num  int
-	text string
+// grepSearch is one search's limits and what it has rendered so far.
+type grepSearch struct {
+	re            *regexp.Regexp
+	mode          string
+	headLimit     int
+	maxBytes      int
+	before, after int
+
+	out       bytes.Buffer
+	results   int
+	truncated bool // a limit was reached; the search is over
 }
 
-// grepFile matches one opened file. wantContent=true → return full match
-// objects with optional before/after context. wantContent=false →
-// return at least one match (we only need to know "any match"). A file it
-// cannot read is skipped silently (no matches).
-func grepFile(f io.ReadSeeker, re *regexp.Regexp, wantContent bool, before, after int) []grepMatch {
+// file searches one opened file and renders its matches under the name rel. A
+// file it cannot read to where the search ends is skipped silently: what it
+// rendered is taken back.
+func (g *grepSearch) file(ctx context.Context, f io.ReadSeeker, rel string) {
 	// Binary detection: peek the first 8 KiB; refuse if NUL byte
 	// present. Mirrors ripgrep's heuristic.
 	peek := make([]byte, 8*1024)
 	n, _ := f.Read(peek)
 	if bytes.IndexByte(peek[:n], 0) >= 0 {
-		return nil
+		return
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil
+		return
 	}
+	sc := bufio.NewScanner(ctxReader{ctx, f})
+	sc.Buffer(make([]byte, 64*1024), maxGrepLine)
 
-	// Read all lines into a slice so we can render -A/-B context.
-	// For large files we'd want a sliding buffer; the head_limit +
-	// max_bytes caps above keep total memory bounded.
-	scanner := bufio.NewScanner(f)
-	// Allow long lines up to 1 MiB; default 64 KiB chokes on
-	// minified JS.
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-	var lines []string
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	if err := scanner.Err(); err != nil {
-		return nil
-	}
-
-	var out []grepMatch
-	for i, line := range lines {
-		if !re.MatchString(line) {
-			continue
-		}
-		m := grepMatch{lineNum: i + 1, line: line}
-		if wantContent {
-			if before > 0 {
-				start := i - before
-				if start < 0 {
-					start = 0
-				}
-				for j := start; j < i; j++ {
-					m.contextBefore = append(m.contextBefore, grepContextLine{num: j + 1, text: lines[j]})
-				}
-			}
-			if after > 0 {
-				end := i + after + 1
-				if end > len(lines) {
-					end = len(lines)
-				}
-				for j := i + 1; j < end; j++ {
-					m.contextAfter = append(m.contextAfter, grepContextLine{num: j + 1, text: lines[j]})
-				}
+	outLen, results := g.out.Len(), g.results
+	matched := false
+	if g.mode == "content" {
+		matched = g.content(sc, rel)
+	} else {
+		count := 0
+		for sc.Scan() {
+			// One match is all files_with_matches needs, but the file is still
+			// read to its end: a line too long further on skips it.
+			if (count == 0 || g.mode == "count") && g.re.Match(sc.Bytes()) {
+				count++
 			}
 		}
-		out = append(out, m)
+		if matched = count > 0 && sc.Err() == nil; matched {
+			// The limits are checked BEFORE a write so a result set that
+			// exactly fills head_limit gets no spurious truncation marker.
+			switch {
+			case g.results >= g.headLimit:
+				g.truncated = true
+				return
+			case g.mode == "count":
+				fmt.Fprintf(&g.out, "%s:%d\n", rel, count)
+			default:
+				g.out.WriteString(rel + "\n")
+			}
+			g.results++
+		}
 	}
-	return out
+	if sc.Err() != nil {
+		g.out.Truncate(outLen)
+		g.results, g.truncated = results, false
+		return
+	}
+	if matched && g.out.Len() >= g.maxBytes {
+		g.truncated = true
+	}
+}
+
+// content renders sc's matching lines with their context, and reports whether
+// there was one. It holds only the lines around the current one. Each side
+// stops growing once it alone fills maxBytes: output ends there, so a line
+// farther out would not be shown.
+func (g *grepSearch) content(sc *bufio.Scanner, rel string) bool {
+	var (
+		prev, next           []string // the lines before, and from, the current one
+		prevBytes, nextBytes int
+		matched              bool
+	)
+	read := func() bool {
+		if !sc.Scan() {
+			return false
+		}
+		next = append(next, sc.Text())
+		nextBytes += len(sc.Bytes())
+		return true
+	}
+	for num := 1; len(next) > 0 || read(); num++ {
+		line := next[0]
+		next[0] = "" // the array outlives the reslice; the line must not
+		next = next[1:]
+		nextBytes -= len(line)
+
+		if g.re.MatchString(line) {
+			matched = true
+			if g.results >= g.headLimit || g.out.Len() >= g.maxBytes {
+				g.truncated = true
+				return matched
+			}
+			for len(next) < g.after && nextBytes < g.maxBytes && read() {
+			}
+			for i, l := range prev {
+				fmt.Fprintf(&g.out, "%s-%d-%s\n", rel, num-len(prev)+i, l)
+			}
+			fmt.Fprintf(&g.out, "%s:%d:%s\n", rel, num, line)
+			for i, l := range next[:max(0, min(g.after, len(next)))] {
+				if g.out.Len() >= g.maxBytes {
+					break // file marks the cut
+				}
+				fmt.Fprintf(&g.out, "%s-%d-%s\n", rel, num+1+i, l)
+			}
+			g.results++
+		}
+
+		if g.before > 0 {
+			prev = append(prev, line)
+			prevBytes += len(line)
+			for len(prev) > g.before || prevBytes-len(prev[0]) >= g.maxBytes {
+				prevBytes -= len(prev[0])
+				prev[0] = ""
+				prev = prev[1:]
+			}
+		}
+	}
+	return matched
+}
+
+// ctxReader ends a read of a large file when ctx does.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }

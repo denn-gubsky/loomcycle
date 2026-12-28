@@ -1,6 +1,7 @@
 package fsops
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -251,6 +252,31 @@ func CreateTemp(dir *os.Root, prefix string) (*os.File, string, error) {
 // path ".". A start that cannot be opened yields nothing, as a WalkDir whose
 // callback ignores errors does.
 func (v *VolumeFS) Walk(rel string, fn func(dir *os.Root, path string, d fs.DirEntry)) {
+	v.walk(rel, func(e fs.DirEntry) string { return e.Name() }, func(dir *os.Root, path string, d fs.DirEntry) bool {
+		fn(dir, path, d)
+		return true
+	})
+}
+
+// WalkPaths is Walk in the order of the files' whole paths (Walk goes by the
+// name within each directory, so it visits a/b before a.txt), ending when fn
+// returns false or ctx ends. It returns ctx's error.
+func (v *VolumeFS) WalkPaths(ctx context.Context, rel string, fn func(dir *os.Root, path string, d fs.DirEntry) bool) error {
+	key := func(e fs.DirEntry) string {
+		if e.IsDir() {
+			return e.Name() + string(filepath.Separator)
+		}
+		return e.Name()
+	}
+	v.walk(rel, key, func(dir *os.Root, path string, d fs.DirEntry) bool {
+		return ctx.Err() == nil && fn(dir, path, d)
+	})
+	return ctx.Err()
+}
+
+// walk visits each directory's entries in the order of key, until fn returns
+// false.
+func (v *VolumeFS) walk(rel string, key func(fs.DirEntry) string, fn func(dir *os.Root, path string, d fs.DirEntry) bool) {
 	parent, err := v.OpenDir(filepath.Dir(rel))
 	if err != nil {
 		return
@@ -270,31 +296,37 @@ func (v *VolumeFS) Walk(rel string, fn func(dir *os.Root, path string, d fs.DirE
 		return
 	}
 	defer start.Close()
-	v.walkDir(start, "", fn)
+	v.walkDir(start, "", key, fn)
 }
 
-func (v *VolumeFS) walkDir(dir *os.Root, prefix string, fn func(dir *os.Root, path string, d fs.DirEntry)) {
+func (v *VolumeFS) walkDir(dir *os.Root, prefix string, key func(fs.DirEntry) string, fn func(dir *os.Root, path string, d fs.DirEntry) bool) bool {
 	f, err := dir.Open(".")
 	if err != nil {
-		return
+		return true
 	}
 	// A partial listing is still walked, as filepath.WalkDir does.
 	ents, _ := f.ReadDir(-1)
 	f.Close()
-	slices.SortFunc(ents, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	slices.SortFunc(ents, func(a, b fs.DirEntry) int { return strings.Compare(key(a), key(b)) })
 	for _, e := range ents {
 		p := filepath.Join(prefix, e.Name())
 		if !e.IsDir() {
-			fn(dir, p, e)
+			if !fn(dir, p, e) {
+				return false
+			}
 			continue
 		}
 		sub, err := v.Step(dir, e.Name())
 		if err != nil {
 			continue
 		}
-		v.walkDir(sub, p, fn)
+		more := v.walkDir(sub, p, key, fn)
 		sub.Close()
+		if !more {
+			return false
+		}
 	}
+	return true
 }
 
 // special reports a mode that is neither a regular file, a directory nor a
