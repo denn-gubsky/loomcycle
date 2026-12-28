@@ -20,13 +20,15 @@ LOOMCYCLE_SECRET_KEY=$(openssl rand -base64 32)   # 32 bytes, base64
 
 - **Fail-closed:** with no `LOOMCYCLE_SECRET_KEY`, inline credentials can't be
   created (the runtime never stores plaintext). External backends aren't affected.
-- **Rotation:** set `LOOMCYCLE_SECRET_KEY_PREVIOUS` to the old key during a grace
-  window — rows sealed under it still decrypt while new writes use the new key.
+- **Rotation:** set `LOOMCYCLE_SECRET_KEY_PREVIOUS` to the old key. Rows sealed
+  under it still open while new writes use the new key. Then follow
+  [Changing the secret key](#changing-the-secret-key).
 - **It also keys operator tokens.** The token-hash pepper is derived from this
   key (the legacy `LOOMCYCLE_OPERATOR_TOKEN_PEPPER` only lets its own tokens
   log in until they move), so removing it logs out every
   operator token, and `LOOMCYCLE_SECRET_KEY_PREVIOUS` must stay until every
-  token has logged in once under the new key (each is rehashed at that login).
+  token has logged in once under the new key (each is rehashed at that login),
+  and until everything else under the old key has moved too (below).
   Tokens minted with no pepper (before v1.119.0, or before the key was set)
   are refused until you review them and rewrap the ones you minted with
   `loomcycle tokens rewrap`. See CONFIGURATION.md, "Token pepper".
@@ -50,6 +52,97 @@ with the ciphertext bound to its row (a row copied to another tenant/name won't
 decrypt). Credentials are **excluded from snapshots** (secrets don't ride out on
 backups; a restore re-provisions). The one exception is an OAuth credential's
 settings, never its secrets — see [Connecting through OAuth](#connecting-through-oauth--oauthname).
+
+### Changing the secret key
+
+`LOOMCYCLE_SECRET_KEY` protects more than credentials. After you change it, some
+values still need the old key, which you keep in `LOOMCYCLE_SECRET_KEY_PREVIOUS`.
+Two commands help. Both run with the server's own config and environment, on the
+server's host or in its container:
+
+- `loomcycle secrets status` counts, per store, what is under each key, and says
+  what still needs the previous one. It opens no secret and changes no data.
+- `loomcycle secrets reseal` seals stored secrets again under the new key.
+
+They print key ids, never a key. A key id is 16 hex characters made from the
+key's SHA-256. The server logs both ids at boot while a previous key is set.
+
+| What depends on the key | How it moves to the new key |
+| --- | --- |
+| Credentials, OAuth connections, Crypto tool keys and KMS references; authenticator (TOTP) secrets; OpenID Connect signing keys; the secrets of queued runs | `loomcycle secrets reseal` |
+| Operator tokens | At the token's next use. A token nobody uses must be minted again |
+| Passwords | At the person's next sign-in, or by a reset |
+| Recovery codes | They do not move. The person makes a new set |
+| Audit chain signatures | **They do not move in this release** (see below) |
+
+**If the old key leaked,** `reseal` does not undo that. Whoever had the old key and
+a copy of the database can still read that copy. Change the secrets themselves
+too: credentials, provider keys, Crypto tool keys. Until the previous key is
+removed, its holder can also forge rows if they can write the database.
+
+**The steps:**
+
+1. Take a database backup. If the store-backed audit trail is on, run
+   `loomcycle audit verify --all` and keep an export.
+2. Set the new key as `LOOMCYCLE_SECRET_KEY` and the old one as
+   `LOOMCYCLE_SECRET_KEY_PREVIOUS`, on every replica.
+3. **Stop all replicas, then start them.** Do not restart them one by one: the
+   audit chain then fails `audit verify` and the retention prune stops, and this
+   release cannot repair it. Everyone signs in to the Web UI again.
+4. Check that every replica logs the same two key ids. Run
+   `loomcycle secrets reseal`: a dry run that writes nothing. Then run it again with
+   `--server-key <key id>`, where the id is `current_key` in the **server's** boot
+   log. Copy it from there and not from the dry run: it proves that you are not
+   sealing values under a key the server does not have.
+5. Run `loomcycle secrets status`. Remove the previous key and restart only when it
+   says "The previous key is no longer needed by this database."
+   `--list` names the tokens and people that are left, so you can ask them to sign
+   in. `--check` exits 1 while the previous key is needed, for a script.
+
+A backup from before the change still needs the old key. Keep that key offline for
+as long as you keep the backup.
+
+**What `reseal` does.** It is safe while servers run, once every replica has both
+keys, and safe to stop and run again. Each row is one write, made only if the row
+has not changed since it was read. A row that changed, or an OAuth credential that
+is being refreshed or connected, is counted as in use: run the command again. A
+row that does not open is counted and left as it is. A Crypto key with one version
+that does not open stays under the old key as a whole. `updated_at` does not change.
+It exits 1 when rows are left under the previous key, and 2 when it refuses. An
+OAuth sign-in that a person is completing at that very second can fail; they start
+it again.
+
+**What this release does not do.** It does not move the audit chain. The audit
+trail is on by itself when there is more than one principal, so on such a
+deployment the previous key must stay, or `loomcycle audit verify` reports a break and
+the retention prune refuses. `status` tells you if old signatures are left. With
+`LOOMCYCLE_AUDIT_RETENTION_DAYS` set they age out, but a quiet chain can keep one.
+For the same reason do not change the key a second time while `status` still says
+that the audit chain needs the previous one.
+
+**Going back to an older release** after new recovery codes were made: that release
+does not accept them. People make a new set. Everything else is read as before.
+
+**Over HTTP.** `GET /v1/_secrets/status` gives the same counts to an operator with no
+shell. It needs `substrate:admin`; a tenant operator gets 403, because the counts
+cover the whole deployment. It returns no name, hash or secret:
+
+```json
+{"replica_id":"r1","current_key":"<key id>","previous_key":"<key id>",
+ "stores":[{"store":"credentials","counts":[{"key":"previous","key_id":"<key id>","rows":2}]},
+           {"store":"audit_chain","partial":true,"counts":[{"key":"previous","rows":3}]}],
+ "needs":["reseal","audit"]}
+```
+
+`key` is `current`, `previous`, `other` (neither key opens it) or `not_recorded`
+(recovery codes stored by an older release). `needs` lists what still holds the
+previous key: `reseal` (run the command), `audit` (keep the key), `people` (tokens,
+passwords, recovery codes). The audit check is partial: it reads three signatures per
+chain, not every row. So an empty `needs` means that this check found nothing, not
+that the key can go; only `loomcycle secrets status` answers that. The key ids are
+those of the replica that answers, so ask each replica at its own address to compare
+them. If the count fails or takes more than 30 seconds the answer is 503. There is no
+gRPC, MCP or client-library twin, and no route that reseals.
 
 ## Managing credentials (tenant)
 
