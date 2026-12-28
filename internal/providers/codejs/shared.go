@@ -2,6 +2,7 @@ package codejs
 
 import (
 	"encoding/json"
+	"errors"
 
 	"github.com/dop251/goja"
 )
@@ -15,6 +16,13 @@ import (
 // runs. See hardenSandbox.
 func HardenSandbox(rt *goja.Runtime, seed uint32, anchorMs int64) {
 	hardenSandbox(rt, seed, anchorMs)
+}
+
+// IsStackOverflow reports whether a body was stopped by its call-stack limit.
+// goja's own error carries no message.
+func IsStackOverflow(err error) bool {
+	var so *goja.StackOverflowError
+	return errors.As(err, &so)
 }
 
 // StableJSValue converts a Go value into a JS value whose object keys are in

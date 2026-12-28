@@ -245,3 +245,38 @@ func formatAny(v any) string {
 	}
 	return ""
 }
+
+// guideImage matches an image line of a compose block in a guide, with its
+// repository and its whole version.
+var guideImage = regexp.MustCompile(`(?m)^\s*image:\s*(denngubsky/loomcycle[a-z-]*):(\d+\.\d+\.\d+)`)
+
+// TestComposeVersionDrift_TheTrueNASGuideNamesTheComposeFilesImages: INSTALL.md
+// repeats the paste composes, and the check above reads compose files only, so
+// the guide stayed at 1.153.0 while they moved on. It runs here so the release's
+// notes pull request, which moves the compose tags, sees it.
+func TestComposeVersionDrift_TheTrueNASGuideNamesTheComposeFilesImages(t *testing.T) {
+	dir := filepath.Join("..", "..", "..", "deploy", "truenas")
+	read := func(name string) [][]string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return guideImage.FindAllStringSubmatch(string(raw), -1)
+	}
+	shipped := map[string]string{}
+	for _, f := range []string{"docker-compose.yaml", "docker-compose.browser.yaml"} {
+		for _, m := range read(f) {
+			shipped[m[1]] = m[2]
+		}
+	}
+	guide := read("INSTALL.md")
+	if len(shipped) < 3 || len(guide) < 3 {
+		t.Fatalf("found %d compose images and %d guide image lines: the pattern no longer matches", len(shipped), len(guide))
+	}
+	for _, m := range guide {
+		if want := shipped[m[1]]; m[2] != want {
+			t.Errorf("deploy/truenas/INSTALL.md: %s:%s; the compose files pin %q", m[1], m[2], want)
+		}
+	}
+}

@@ -14,11 +14,10 @@ import (
 // fetch/XHR, no require, no filesystem, no setTimeout/setInterval (those only
 // exist via goja_nodejs, which we do NOT wire). The active step is removing
 // the dynamic-code-evaluation globals: eval and the Function constructor are
-// deleted, so eval("…") / Function("…") throw ReferenceError. (Known limit,
-// documented in the help topic: the Function constructor is still reachable
-// via (function(){}).constructor; the delete stops the naive paths. The real
-// boundary is that reconstructed code still cannot reach any capability we
-// did not bind — no fetch, no fs, no process to escape TO.)
+// deleted, so eval("…") / Function("…") throw ReferenceError, and the
+// constructor every function inherits, (function(){}).constructor, is replaced
+// by one that throws EvalError. Code built from a string would reach goja's
+// parser unchecked, and a deeply nested one ends the process (see CompileBody).
 //
 // Ambient determinism (always on). The replay execution model (Appendix B)
 // re-executes the pure-JS portion of run() every turn. For replay to be
@@ -43,8 +42,28 @@ func hardenSandbox(rt *goja.Runtime, seed uint32, anchorMs int64) {
 	g := rt.GlobalObject()
 	_ = g.Delete("eval")
 	_ = g.Delete("Function")
+	if _, err := rt.RunProgram(noDynamicCode); err != nil {
+		panic(fmt.Sprintf("codejs: dynamic-code prelude failed: %v", err))
+	}
 	installAmbientHooks(rt, seed, anchorMs)
 }
+
+// noDynamicCode replaces the constructor of each kind of function. The
+// stand-ins keep the name and the prototype, so a body that asks what kind of
+// function it holds still gets its answer.
+var noDynamicCode = goja.MustCompile("sandbox", `
+(function () {
+	function refuse() { throw new EvalError("a body cannot build code from a string"); }
+	function Function() { refuse(); }
+	function GeneratorFunction() { refuse(); }
+	function AsyncFunction() { refuse(); }
+	[[function () {}, Function], [function* () {}, GeneratorFunction], [async function () {}, AsyncFunction]].forEach(function (p) {
+		var proto = Object.getPrototypeOf(p[0]);
+		p[1].prototype = proto;
+		Object.defineProperty(proto, "constructor", {value: p[1], writable: true, configurable: true, enumerable: false});
+	});
+})();
+`, false)
 
 // ambientPrelude is the JS installed on every runtime to make the clock + RNG
 // deterministic. %d slots: seed (uint32), anchorMs (int64). The LCG constants

@@ -77,12 +77,12 @@ func (w *worker) inWorkspaceOf(ctx context.Context, id, dir, op string, args, in
 	case workspace.OpGlob:
 		var in workspace.GlobArgs
 		if a = decodeArgs(raw, &in); a.class == "" {
-			a = countedAnswer(fsops.Glob(real, "", fsops.GlobRequest{Pattern: in.Pattern, Path: in.Path}))
+			a = countedAnswer(fsops.Glob(ctx, real, "", fsops.GlobRequest{Pattern: in.Pattern, Path: in.Path}))
 		}
 	case workspace.OpGrep:
 		var in workspace.GrepArgs
 		if a = decodeArgs(raw, &in); a.class == "" {
-			a = countedAnswer(fsops.Grep(real, "", fsops.GrepRequest{
+			a = countedAnswer(fsops.Grep(ctx, real, "", fsops.GrepRequest{
 				Pattern: in.Pattern, Path: in.Path, Glob: in.Glob, OutputMode: in.OutputMode,
 				CaseInsensitive: in.CaseInsensitive, Multiline: in.Multiline, HeadLimit: in.HeadLimit,
 				Before: in.Before, After: in.After, Context: in.Context,
