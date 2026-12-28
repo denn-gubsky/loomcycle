@@ -303,7 +303,7 @@ func (r *statefulLoop) gates(ctx context.Context, iter int) loopExit {
 	if err := ctx.Err(); err != nil {
 		return exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: r.total, State: r.sigma}, err)
 	}
-	if err := takeSlotBack(ctx, &r.opts, r.emit); err != nil {
+	if err := takeSlotBack(ctx, &r.opts, nil, r.emit); err != nil {
 		return exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: r.total, State: r.sigma}, err)
 	}
 	// The same per-iteration pulse and cooperative pause the append loop

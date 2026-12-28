@@ -261,7 +261,7 @@ type RunOptions struct {
 	OnInputPark func(parked bool)
 	// SlotInUse, when non-nil, reports work outside the loop that computes
 	// under this run's slot while the run itself waits: a resident sub-agent,
-	// a workspace program's model calls. The run then keeps its slot.
+	// a workspace program that may call models. The run then keeps its slot.
 	SlotInUse func() bool
 	// OnSlotIdle, when non-nil, is told true when the run holds no slot (it
 	// lent it to wait for a person, or waits for one to go on) and false once
@@ -4438,8 +4438,18 @@ func (s *runState) beginIteration(ctx, iterCtx context.Context, iterSpan trace.S
 		return iterCtx, exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: s.totalUsage}, err)
 	}
 	// Before anything below computes or reads a provider's queue.
-	if err := takeSlotBack(ctx, s.opts, s.emit); err != nil {
+	if err := takeSlotBack(ctx, s.opts, s.opts.ArmTurnCancel, s.emit); err != nil {
 		iterSpan.End()
+		if errors.Is(err, ErrTurnCancelled) {
+			// Stopped before its turn computed anything: it parks again, as
+			// for a turn stopped while its call waits (callFailed).
+			var resumed bool
+			s.messages, s.lastCtxTokens, resumed = finishTurnCancel(ctx, s.opts, s.messages, iter, s.lastCtxTokens, s.preambleTokens, reasonFromCause(err), s.emit, func() {})
+			if !resumed {
+				return iterCtx, loopExit{ctl: loopEnd}
+			}
+			return iterCtx, loopExit{ctl: loopNext}
+		}
 		return iterCtx, exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: s.totalUsage}, err)
 	}
 	// Queue-aware routing after the start (queueMoveAt). First here, before

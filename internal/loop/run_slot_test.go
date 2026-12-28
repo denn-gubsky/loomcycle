@@ -172,7 +172,7 @@ func (a askTool) Name() string                 { return a.name }
 func (a askTool) Description() string          { return "asks" }
 func (a askTool) InputSchema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
 func (a askTool) Execute(ctx context.Context, _ json.RawMessage) (tools.Result, error) {
-	tools.PersonWaitBegins(ctx)
+	defer tools.PersonWaitBegins(ctx)()
 	a.asked <- struct{}{}
 	select {
 	case <-a.answer:
@@ -214,7 +214,7 @@ func TestDispatch_OnlyALoneQuestionLendsTheRunSlot(t *testing.T) {
 			waitSlotStats(t, sem, 1-tc.lent, 0, tc.lent)
 			close(ask.answer)
 			<-done
-			if err := takeSlotBack(ctx, opts, func(providers.Event) {}); err != nil {
+			if err := takeSlotBack(ctx, opts, nil, func(providers.Event) {}); err != nil {
 				t.Fatal(err)
 			}
 			waitSlotStats(t, sem, 1, 0, 0)
@@ -254,4 +254,142 @@ func TestRun_Stateful_AnIdleRunLendsItsSlotAndTakesItBack(t *testing.T) {
 	waitSlotStats(t, sem, 0, 0, 1)
 	cancel()
 	<-done
+}
+
+// A question asked while a background child runs keeps the slot for the child,
+// and lends it as the child ends, not only when the answer comes.
+func TestDispatch_AQuestionLendsTheSlotWhenTheLastChildEnds(t *testing.T) {
+	ctx, sem, release := slotCtx(t)
+	defer release()
+	bg := tools.NewBackground(ctx)
+	ctx = tools.WithBackground(ctx, bg)
+	if _, err := bg.Start(ctx, tools.ChildSpec{RunID: "r_child", Agent: "child"}); err != nil {
+		t.Fatal(err)
+	}
+	ask := askTool{name: interruptionToolName, asked: make(chan struct{}, 1), answer: make(chan struct{})}
+	opts := &RunOptions{Dispatcher: tools.NewDispatcher([]tools.Tool{ask})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatchInterruptible(ctx, opts, []providers.ToolUse{{ID: "a", Name: interruptionToolName, Input: json.RawMessage(`{}`)}},
+			1, HookIdentity(ctx, "a", 0), func(providers.Event) {})
+	}()
+	<-ask.asked
+	waitSlotStats(t, sem, 1, 0, 0)
+	bg.Finish("r_child", tools.ChildCompleted, tools.ChildResult{})
+	waitSlotStats(t, sem, 0, 0, 1)
+	close(ask.answer)
+	<-done
+	if err := takeSlotBack(ctx, opts, nil, func(providers.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	waitSlotStats(t, sem, 1, 0, 0)
+}
+
+// A question answered while its child still runs lends nothing afterwards: the
+// run is computing again.
+func TestDispatch_AnAnsweredQuestionLendsNothingLater(t *testing.T) {
+	ctx, sem, release := slotCtx(t)
+	defer release()
+	bg := tools.NewBackground(ctx)
+	ctx = tools.WithBackground(ctx, bg)
+	if _, err := bg.Start(ctx, tools.ChildSpec{RunID: "r_child", Agent: "child"}); err != nil {
+		t.Fatal(err)
+	}
+	ends := (&RunOptions{}).personWait(ctx, []providers.ToolUse{{Name: interruptionToolName}})()
+	ends()
+	bg.Finish("r_child", tools.ChildCompleted, tools.ChildResult{})
+	time.Sleep(50 * time.Millisecond)
+	waitSlotStats(t, sem, 1, 0, 0)
+}
+
+// wakeTakesTheSlotBack has another run hold the only slot, wakes the parked
+// run, and checks it does not call its model until it has a slot.
+func wakeTakesTheSlotBack(t *testing.T, sem *concurrency.Semaphore, calls func() int, wake func()) {
+	t.Helper()
+	waitSlotStats(t, sem, 0, 0, 1)
+	before := calls()
+	endOther, err := sem.Admit(context.Background(), concurrency.AdmitRequest{UserID: "bob", Reject: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake()
+	waitSlotStats(t, sem, 1, 1, 0)
+	if n := calls(); n != before {
+		t.Errorf("the woken run called its model without a slot")
+	}
+	endOther()
+	waitFor(t, func() bool { return calls() == before+1 })
+	waitSlotStats(t, sem, 0, 0, 1)
+}
+
+func TestRun_AChannelWakeTakesTheRunSlotBack(t *testing.T) {
+	ctx, sem, release := slotCtx(t)
+	defer release()
+	var log settleLog
+	r := startParkedRunCtx(t, ctx, nil)
+	wakeTakesTheSlotBack(t, sem, r.calls, func() { r.q <- log.delivery("alerts", true, "server down") })
+}
+
+// A child keeps the slot in use until it ends, and its end wakes the run at
+// once, so the wake finds the slot lent only when a pause held it back.
+func TestRun_AChildWakeAfterAPauseTakesTheRunSlotBack(t *testing.T) {
+	ctx, sem, release := slotCtx(t)
+	defer release()
+	gate := newIdleGate()
+	r := startChildWakeRunCtx(t, ctx, [][]providers.Event{
+		toolTurn(spawnCall("s1", `{"ids":["r_1"],"notify":true}`)),
+		endTurn("waiting"),
+		endTurn("the helper is done"),
+	}, func(o *RunOptions, _ *childWakeRun) { o.PauseGate = gate })
+	r.waitParks(t, 1)
+	waitSlotStats(t, sem, 1, 0, 0)
+	gate.declare()
+	waitCount(t, "paused records", gate.paused.Load, 1)
+	r.tool.finish("r_1")
+	wakeTakesTheSlotBack(t, sem, r.calls, gate.lift)
+	if n := len(r.wakeNotes()); n != 1 {
+		t.Errorf("wake notes = %d, want the turn to be the child's", n)
+	}
+}
+
+// A stop reaches a woken run while it waits for a slot: its turn ends before it
+// computes, the run parks again with its slot lent, and its next message is
+// answered.
+func TestRun_TurnCancelWhileWaitingForTheRunSlotParksTheRun(t *testing.T) {
+	ctx, sem, release := slotCtx(t)
+	defer release()
+	q := make(chan steer.Message, 4)
+	armed := make(chan context.CancelCauseFunc, 8)
+	sink := newEventSink()
+	prov := &reviewProvider{}
+	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		defer close(done)
+		_, _ = Run(ctx, turnCancelOpts(prov, nil, q, armed, sink))
+	}()
+	defer func() { cancel(); <-done }()
+	sink.waitFor(t, providers.EventAwaitingInput, 3*time.Second)
+	waitSlotStats(t, sem, 0, 0, 1)
+	<-armed // the first turn's
+	endOther, err := sem.Admit(context.Background(), concurrency.AdmitRequest{Reject: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q <- steer.Message{Text: "go on"}
+	sink.waitFor(t, providers.EventQueued, 3*time.Second)
+	(<-armed)(TurnCancelCause("stopped"))
+	sink.waitFor(t, providers.EventTurnCancelled, 3*time.Second)
+	sink.waitFor(t, providers.EventAwaitingInput, 3*time.Second)
+	waitSlotStats(t, sem, 1, 0, 1)
+	if n := prov.calls(); n != 1 {
+		t.Errorf("calls = %d: the stopped turn reached the model", n)
+	}
+	endOther()
+	q <- steer.Message{Text: "now go on"}
+	sink.waitFor(t, providers.EventAwaitingInput, 3*time.Second)
+	if n := prov.calls(); n != 2 {
+		t.Errorf("calls = %d, want the next message answered", n)
+	}
 }

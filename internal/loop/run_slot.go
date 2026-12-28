@@ -59,26 +59,55 @@ func lendSlotToPark(ctx context.Context, opts *RunOptions) (retry <-chan struct{
 // personWait is what a tool call calls as it starts to wait for a person
 // (tools.WithPersonWait): nil unless the turn made exactly that one call. A
 // call beside it may be computing under the slot, and a tool that runs others
-// (a team walk) must not lend it for one of them.
-func (o *RunOptions) personWait(ctx context.Context, pending []providers.ToolUse) func() {
-	if len(pending) != 1 || pending[0].Name != interruptionToolName || concurrency.RunSlotFrom(ctx) == nil {
+// (a team walk) must not lend it for one of them. What keeps the slot in use as
+// the question is asked (a background child) may end long before the answer, so
+// lending is tried again until the wait ends, as a park does.
+func (o *RunOptions) personWait(ctx context.Context, pending []providers.ToolUse) func() func() {
+	rs := concurrency.RunSlotFrom(ctx)
+	if len(pending) != 1 || pending[0].Name != interruptionToolName || rs == nil {
 		return nil
 	}
-	return func() { lendSlot(ctx, o) }
+	return func() func() {
+		retry := lendSlot(ctx, o)
+		if rs.Lent() {
+			return func() {}
+		}
+		again := time.NewTicker(parkHeartbeatInterval)
+		stop, stopped := make(chan struct{}), make(chan struct{})
+		safego.Go(ctx, "loop.slot_lend_retry", func() {
+			defer close(stopped)
+			for !rs.Lent() {
+				select {
+				case <-retry:
+				case <-again.C:
+				case <-stop:
+					return
+				}
+				retry = lendSlot(ctx, o)
+			}
+		})
+		return func() {
+			again.Stop()
+			close(stop)
+			<-stopped // it must not lend once the run goes on
+		}
+	}
 }
 
 // takeSlotBack takes the run's slot back before it computes, waiting for one
 // when none is free. It is never refused: neither the queue bound nor the
-// per-user cap applies to a run already admitted, and it goes ahead of every
-// new run, so the message that woke it is not dropped. An error means the run
-// was cancelled and must not go on. A no-op for a run holding its slot.
-func takeSlotBack(ctx context.Context, opts *RunOptions, emit func(providers.Event)) error {
+// per-user cap applies to a run already admitted, so the message that woke it is
+// not dropped; it waits its user's turn with the new runs. An error means it
+// must not go on: the run was cancelled or, with armStop (RunOptions.
+// ArmTurnCancel), its operator stopped the turn while it waited, which the
+// error's ErrTurnCancelled says. A no-op for a run holding its slot.
+func takeSlotBack(ctx context.Context, opts *RunOptions, armStop func(context.CancelCauseFunc) func(), emit func(providers.Event)) error {
 	rs := concurrency.RunSlotFrom(ctx)
 	if !rs.Lent() {
 		return nil
 	}
 	if !rs.TryReclaim() {
-		if err := waitForSlot(ctx, opts, rs, emit); err != nil {
+		if err := waitForSlot(ctx, opts, rs, armStop, emit); err != nil {
 			return err
 		}
 	}
@@ -92,7 +121,7 @@ func takeSlotBack(ctx context.Context, opts *RunOptions, emit func(providers.Eve
 // new run uses. Like the parks it is a clean boundary, so a runtime pause
 // records the run as paused while it waits: without that the pause would wait
 // for this run, and this run for a slot no paused run gives up.
-func waitForSlot(ctx context.Context, opts *RunOptions, rs *concurrency.RunSlot, emit func(providers.Event)) error {
+func waitForSlot(ctx context.Context, opts *RunOptions, rs *concurrency.RunSlot, armStop func(context.CancelCauseFunc) func(), emit func(providers.Event)) error {
 	if opts.OnSlotIdle != nil {
 		opts.OnSlotIdle(true)
 	}
@@ -101,17 +130,27 @@ func waitForSlot(ctx context.Context, opts *RunOptions, rs *concurrency.RunSlot,
 	defer providers.BeginWait(ctx)()
 	pp := newParkPause(ctx, opts.PauseGate)
 	defer pp.done()
+	waitCtx, stopTurn := context.WithCancelCause(ctx)
+	defer stopTurn(nil)
+	if armStop != nil {
+		defer armStop(stopTurn)()
+	}
 	got := make(chan error, 1)
 	safego.Go(ctx, "loop.slot_wait", func() {
 		err := errors.New("waiting for a run slot failed")
 		defer func() { got <- err }() // also when Reclaim panics: the loop below waits for it
-		err = rs.Reclaim(ctx)
+		err = rs.Reclaim(waitCtx)
 	})
 	for {
 		// No ctx case: Reclaim ends with ctx, and the run must not touch its
 		// slot again before Reclaim has let go of it.
 		select {
 		case err := <-got:
+			// Also when a slot came as the turn was stopped: the run parks,
+			// and lends it again.
+			if cause := context.Cause(waitCtx); ctx.Err() == nil && errors.Is(cause, ErrTurnCancelled) {
+				return cause
+			}
 			if err != nil {
 				return err
 			}
