@@ -983,6 +983,17 @@ describe("snapshot lifecycle", () => {
     expect(r.restored?.mcp_server_defs_activated).toBe(1);
   });
 
+  it("restoreSnapshot returns the SQL Memory scopes that were not restored", async () => {
+    const skipped = [
+      { tenant: "t", scope: "user", scope_id: "u", tables: [{ name: "documents", reason: "has_rows" }] },
+    ];
+    const { client } = makeClient([
+      jsonResponse({ restored: { sqlmem_scopes_skipped: 1 }, sqlmem_skipped: skipped }),
+    ]);
+    const r = await client.restoreSnapshot({ snapshotId: "snap_xyz" });
+    expect(r.sqlmem_skipped).toEqual(skipped);
+  });
+
   it("restoreSnapshot reports the paused runs the server resumed", async () => {
     const { client } = makeClient([
       jsonResponse({ paused_runs_restored: 2, paused_runs_resumed: 1 }),

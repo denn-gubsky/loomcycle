@@ -180,7 +180,20 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req *loomcyclepb.RestoreSn
 		Warnings:                   res.Warnings,
 		FormatMigrations:           res.FormatMigrations,
 		Restored:                   restoredToProto(res.Restored),
+		SqlmemSkipped:              sqlmemSkippedToProto(res.SqlMemSkipped),
 	}, nil
+}
+
+func sqlmemSkippedToProto(in []connector.SqlMemSkippedRestore) []*loomcyclepb.SqlMemSkippedRestore {
+	var out []*loomcyclepb.SqlMemSkippedRestore
+	for _, s := range in {
+		p := &loomcyclepb.SqlMemSkippedRestore{Tenant: s.Tenant, Scope: s.Scope, ScopeId: s.ScopeID}
+		for _, t := range s.Tables {
+			p.Tables = append(p.Tables, &loomcyclepb.SqlMemSkippedTable{Name: t.Name, Reason: t.Reason})
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // restoredToProto narrows the connector's counter map to the proto's int32

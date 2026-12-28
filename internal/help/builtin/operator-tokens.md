@@ -70,8 +70,9 @@ Skill / MCPServer / Schedule / Webhook / MemoryBackend / A2AAgent /
 A2AServerCard, where MCPServerDef is the "dynamic MCP tools ingestion"
 surface), and registering tool-use hooks — but NOT the operator plane: no
 token minting beyond its own tenant's scrape tokens (below), no runtime admin (pause / resume /
-snapshot), no loomcycle-as-MCP-server transport (`/v1/_mcp`), and no
-cross-tenant access. It satisfies the within-tenant scopes (`runs:*`,
+snapshot), and no cross-tenant access. It may open a loomcycle-as-MCP-server
+session (`/v1/_mcp`) confined to its own tenant, where the admin-only tools
+are withheld. It satisfies the within-tenant scopes (`runs:*`,
 `channel:*`, the def/hook gate) but never `substrate:admin`. Mint a
 self-provisioning tenant (e.g. an app that syncs its own AgentDefs + hooks
 at boot) with `--scopes substrate:tenant` instead of handing it admin.

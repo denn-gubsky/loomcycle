@@ -2,6 +2,7 @@ package fsops
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -37,8 +38,9 @@ const GlobEmpty = "no matches — the search completed successfully and no file 
 // then by path), and how many entries it holds: at most MaxResults, followed
 // by a truncation line when there were more. An absolute pattern is matched
 // relative to the search directory; one outside it matches nothing. The walk
-// never follows a symlinked directory and skips the fence.
-func Glob(root, fence string, req GlobRequest) (string, int, error) {
+// never follows a symlinked directory and skips the fence. It returns ctx's
+// error when ctx ends first.
+func Glob(ctx context.Context, root, fence string, req GlobRequest) (string, int, error) {
 	if req.Pattern == "" {
 		return "", 0, ErrPatternRequired
 	}
@@ -122,12 +124,12 @@ func Glob(root, fence string, req GlobRequest) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	vfs.Walk(startRel, func(dir *os.Root, path string, d fs.DirEntry) {
+	err = vfs.WalkPaths(ctx, startRel, func(dir *os.Root, path string, d fs.DirEntry) bool {
 		// On Windows paths use `\`; normalise so the pattern language is
 		// `/`-only regardless of host OS.
 		rel := filepath.ToSlash(path)
 		if !doublestarMatch(patSegments, strings.Split(rel, "/")) {
-			return
+			return true
 		}
 		info, statErr := dir.Lstat(d.Name())
 		var mt int64
@@ -135,7 +137,11 @@ func Glob(root, fence string, req GlobRequest) (string, int, error) {
 			mt = info.ModTime().UnixNano()
 		}
 		matches = append(matches, fileInfo{rel: rel, mtime: mt})
+		return true
 	})
+	if err != nil {
+		return "", 0, err
+	}
 
 	// mtime DESC; tie-break on path ASC for determinism.
 	sort.Slice(matches, func(i, j int) bool {
@@ -191,30 +197,35 @@ func relativizeToRoot(root, pattern string) (string, bool) {
 // path. `**` matches zero or more segments. All other segments fall
 // through to stdlib filepath.Match (single-segment glob).
 //
-// Algorithm: backtracking over (pattern-index, path-index). Small enough for
-// typical agent workloads — patterns rarely exceed 5 segments and paths
-// rarely exceed 10. If profiling ever flags this, switch to memoised DP.
+// Only the last `**` seen is ever widened. An earlier one need not be: the
+// segments between the two already matched at their first possible place, and
+// moving them later leaves the later `**` less to match. So the work is at
+// most len(pat) x len(path), where trying every split of every `**` grew
+// exponentially with their number.
 func doublestarMatch(pat, path []string) bool {
-	// Empty pattern matches empty path only.
-	if len(pat) == 0 {
-		return len(path) == 0
-	}
-	if pat[0] == "**" {
-		// `**` consumes zero or more path segments. Try each prefix
-		// length until one matches the remaining pattern.
-		for i := 0; i <= len(path); i++ {
-			if doublestarMatch(pat[1:], path[i:]) {
-				return true
+	p, s := 0, 0
+	star, starEnd := -1, 0 // the last `**`, and the path segment it extends to
+	for s < len(path) {
+		if p < len(pat) && pat[p] == "**" {
+			star, starEnd = p, s
+			p++
+			continue
+		}
+		if p < len(pat) {
+			if ok, err := filepath.Match(pat[p], path[s]); err == nil && ok {
+				p++
+				s++
+				continue
 			}
 		}
-		return false
+		if star < 0 {
+			return false
+		}
+		starEnd++
+		p, s = star+1, starEnd
 	}
-	if len(path) == 0 {
-		return false
+	for p < len(pat) && pat[p] == "**" {
+		p++
 	}
-	ok, err := filepath.Match(pat[0], path[0])
-	if err != nil || !ok {
-		return false
-	}
-	return doublestarMatch(pat[1:], path[1:])
+	return p == len(pat)
 }

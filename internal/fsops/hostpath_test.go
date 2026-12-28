@@ -61,9 +61,9 @@ func TestRefusals_EscapesNameOnlyThePathTheCallerWrote(t *testing.T) {
 			assertNoHostPath(t, err, root, p)
 			_, err = Edit(ctx, root, "", EditRequest{Path: p, OldString: secret, NewString: "x"})
 			assertNoHostPath(t, err, root, p)
-			_, _, err = Glob(root, "", GlobRequest{Pattern: "**", Path: dir})
+			_, _, err = Glob(context.Background(), root, "", GlobRequest{Pattern: "**", Path: dir})
 			assertNoHostPath(t, err, root, dir)
-			_, _, err = Grep(root, "", GrepRequest{Pattern: secret, Path: dir})
+			_, _, err = Grep(context.Background(), root, "", GrepRequest{Pattern: secret, Path: dir})
 			assertNoHostPath(t, err, root, dir)
 			// Last: a write over a link replaces it with a file in the root.
 			if _, err = Write(ctx, root, "", p, "x", 0); !replacesLink {
@@ -125,9 +125,9 @@ func TestRefusals_MissingFileIsNotExistWithoutAHostPath(t *testing.T) {
 		}
 		_, err = Edit(ctx, root, "", EditRequest{Path: p, OldString: "a", NewString: "b"})
 		assertNoHostPath(t, err, root, p)
-		_, _, err = Glob(root, "", GlobRequest{Pattern: "*", Path: p})
+		_, _, err = Glob(context.Background(), root, "", GlobRequest{Pattern: "*", Path: p})
 		assertNoHostPath(t, err, root, p)
-		_, _, err = Grep(root, "", GrepRequest{Pattern: "a", Path: p})
+		_, _, err = Grep(context.Background(), root, "", GrepRequest{Pattern: "a", Path: p})
 		assertNoHostPath(t, err, root, p)
 	}
 	_, err := Read(ctx, root, "", ReadRequest{Path: "missing.txt"})
@@ -168,9 +168,9 @@ func TestRefusals_BrokenRootNamesNoPath(t *testing.T) {
 	assertNoHostPath(t, err, root, "f.txt")
 	_, err = Write(ctx, gone, "", "f.txt", "x", 0)
 	assertNoHostPath(t, err, root, "f.txt")
-	_, _, err = Glob(gone, "", GlobRequest{Pattern: "*"})
+	_, _, err = Glob(context.Background(), gone, "", GlobRequest{Pattern: "*"})
 	assertNoHostPath(t, err, root, "")
-	_, _, err = Grep(gone, "", GrepRequest{Pattern: "a"})
+	_, _, err = Grep(context.Background(), gone, "", GrepRequest{Pattern: "a"})
 	assertNoHostPath(t, err, root, "")
 }
 

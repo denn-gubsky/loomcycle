@@ -175,6 +175,10 @@ type RestoreOptions struct {
 // own channels not written because that team is not defined in their tenant
 // here (team_channels.go); the warnings name each team.
 //
+// SqlMemScopesSkipped counts the SQL Memory scopes left as they were because the
+// live scope holds rows that are not the snapshot's: a scope is restored whole or
+// not at all. SqlMemSkipped names each one and the tables.
+//
 // VolumeDirsCreated counts the dynamic volume directories this restore
 // created under the host's dynamic root; a restored volume whose directory
 // was already there is in VolumeDefsRestored but not here.
@@ -242,6 +246,7 @@ type RestoreResult struct {
 	TranscriptEventsRestored       int      `json:"transcript_events_restored"`
 	InteractionHistoryRestored     int      `json:"interaction_history_restored"`
 	SqlMemScopesRestored           int      `json:"sqlmem_scopes_restored"`
+	SqlMemScopesSkipped            int      `json:"sqlmem_scopes_skipped"`
 	DirentsRestored                int      `json:"dirents_restored"`
 	MCPServerDefsActivated         int      `json:"mcp_server_defs_activated"` // set by the caller's post-restore refresh, not by Restore
 	PausedRunsResumed              int      `json:"paused_runs_resumed"`       // set by the caller's post-restore resume, not by Restore
@@ -254,6 +259,10 @@ type RestoreResult struct {
 	OutboundWebhookDefsRestored      int `json:"outbound_webhook_defs_restored"`
 	OutboundWebhookDefActiveRestored int `json:"outbound_webhook_def_active_restored"`
 	OutboundWebhookDefsRefused       int `json:"outbound_webhook_defs_refused"`
+
+	// SqlMemSkipped lists the SQL Memory scopes counted in SqlMemScopesSkipped,
+	// each with the tables that stood in the way.
+	SqlMemSkipped []SqlMemSkippedRestore `json:"sqlmem_skipped,omitempty"`
 
 	// Refresh is what the caller's post-restore refresh pushes into the
 	// in-process caches. Never serialized.
@@ -312,7 +321,9 @@ func (r RestoreResult) Counts() map[string]int {
 // definition the key is its def_id alone, so a DIFFERENT definition on a
 // (tenant, name, version) the target already holds is a conflict: the
 // section reports it as a warning and the live row stands. A usage carry
-// keeps the larger of the stored and the incoming month-to-date total.
+// keeps the larger of the stored and the incoming month-to-date total. A SQL
+// Memory scope is one unit: it is written whole, or left alone and reported
+// when it holds rows the snapshot does not account for.
 //
 // Critical correctness detail (the architect's catch in PR 3
 // planning): the snapshot's paused_runs section references

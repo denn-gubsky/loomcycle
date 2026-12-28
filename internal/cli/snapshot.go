@@ -19,7 +19,7 @@ import (
 //
 //   loomcycle snapshot [--description ...] [--include-history --since RFC3339]
 //   loomcycle snapshots list [--limit N] [--label-contains S]
-//   loomcycle snapshots export <snapshot_id> [--out file.json]
+//   loomcycle snapshots export [--out file.json] <snapshot_id>
 //   loomcycle snapshots delete <snapshot_id>
 //   loomcycle restore <file.json>
 //
@@ -77,6 +77,20 @@ type snapshotRestoreResp struct {
 	// Restored is every counter by name; absent from a server that predates
 	// it, which then prints the typed subset as before.
 	Restored map[string]int `json:"restored,omitempty"`
+
+	// SqlMemSkipped names the SQL Memory scopes left as they were, and the
+	// tables in the way.
+	SqlMemSkipped []snapshotSkippedScope `json:"sqlmem_skipped,omitempty"`
+}
+
+type snapshotSkippedScope struct {
+	Tenant  string `json:"tenant"`
+	Scope   string `json:"scope"`
+	ScopeID string `json:"scope_id"`
+	Tables  []struct {
+		Name   string `json:"name"`
+		Reason string `json:"reason"`
+	} `json:"tables"`
 }
 
 // RunSnapshot — POST /v1/_snapshots. Captures a new snapshot and
@@ -317,6 +331,13 @@ func RunRestore(args []string, stdout, stderr io.Writer) int {
 			out.ChannelMessagesRestored, out.ChannelCursorsRestored, out.EvaluationsRestored,
 			out.PausedRunsRestored, out.TranscriptEventsRestored, out.SynthesizedSessions)
 	}
+	for _, s := range out.SqlMemSkipped {
+		tables := make([]string, len(s.Tables))
+		for i, t := range s.Tables {
+			tables[i] = t.Name + " (" + t.Reason + ")"
+		}
+		fmt.Fprintf(stdout, "not restored sqlmem scope %s/%s/%s: %s\n", s.Tenant, s.Scope, s.ScopeID, strings.Join(tables, ", "))
+	}
 	for _, w := range out.Warnings {
 		fmt.Fprintf(stderr, "warning: %s\n", w)
 	}
@@ -325,9 +346,10 @@ func RunRestore(args []string, stdout, stderr io.Writer) int {
 
 // heldBackCounter reports whether a `restored` map key counts rows the restore
 // held back rather than wrote live: a refused definition or active pointer
-// (`*_refused`), or a trigger written disabled because the snapshot stripped
+// (`*_refused`), a workspace, team channel row or SQL Memory scope left out
+// (`*_skipped`), or a trigger written disabled because the snapshot stripped
 // its literal credentials. The web UI's restoreSummary.ts splits the map the
 // same way.
 func heldBackCounter(key string) bool {
-	return strings.HasSuffix(key, "_refused") || key == "defs_disabled_for_credentials"
+	return strings.HasSuffix(key, "_refused") || strings.HasSuffix(key, "_skipped") || key == "defs_disabled_for_credentials"
 }

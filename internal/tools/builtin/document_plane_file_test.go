@@ -2,9 +2,11 @@ package builtin
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -163,6 +165,49 @@ func assertMoved(t *testing.T, d *Document, ctx context.Context, root string, s 
 	}
 }
 
+// plantAgentTables writes a dump's document tables and rows into the agent file.
+// The agent's own table never left it.
+func plantAgentTables(t *testing.T, d *Document, ctx context.Context, key sqlmem.ScopeKey, dump *sqlmem.ScopeDump) {
+	t.Helper()
+	exec := func(stmt string, args []any) {
+		if _, err := d.SqlMem.Exec(ctx, key.AgentPlane(), stmt, args, 0); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	for _, stmt := range dump.DDL {
+		if !strings.HasPrefix(stmt, "CREATE TABLE notes ") {
+			exec(stmt, nil)
+		}
+	}
+	for _, tb := range dump.Tables {
+		if tb.Name == "notes" {
+			continue
+		}
+		stmt := `INSERT INTO "` + tb.Name + `" ("` + strings.Join(tb.Columns, `", "`) + `") VALUES (?` + strings.Repeat(", ?", len(tb.Columns)-1) + `)`
+		for _, row := range tb.Rows {
+			args := make([]any, len(row))
+			for i, v := range row {
+				args[i] = v
+				tagged, ok := v.(map[string]any)
+				if !ok {
+					continue
+				}
+				// An INTEGER or a BLOB, as a dump holds it.
+				var err error
+				if b64, ok := tagged["$b64"].(string); ok {
+					args[i], err = base64.StdEncoding.DecodeString(b64)
+				} else {
+					args[i], err = strconv.ParseInt(fmt.Sprint(tagged["$int"]), 10, 64)
+				}
+				if err != nil {
+					t.Fatalf("%s: value %v: %v", tb.Name, v, err)
+				}
+			}
+			exec(stmt, args)
+		}
+	}
+}
+
 // A scope from before the split is moved into its own document file by the
 // Document tool's next provisioning, from every point a move can stop at.
 func TestSqlmem_UpgradeMovesDocumentTablesToTheirOwnFile(t *testing.T) {
@@ -199,10 +244,9 @@ func TestSqlmem_UpgradeMovesDocumentTablesToTheirOwnFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The leftovers: the old tables back in the agent file, plus a forged
-		// statement ruling.
-		if err := d.SqlMem.RestoreScope(ctx, s.key, s.oldLayoutDump); err != nil {
-			t.Fatal(err)
-		}
+		// statement ruling. Written there directly: a restore finds every row on
+		// the document plane and puts none back.
+		plantAgentTables(t, d, ctx, s.key, s.oldLayoutDump)
 		if _, err := d.SqlMem.Exec(ctx, s.key.AgentPlane(), `UPDATE chunk_edges SET status = 'asserted'`, nil, 0); err != nil {
 			t.Fatal(err)
 		}

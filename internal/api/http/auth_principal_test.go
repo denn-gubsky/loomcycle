@@ -233,6 +233,7 @@ func TestRequiredScopeFor(t *testing.T) {
 		{"POST", "/v1/_operatortokendef", auth.ScopeTenant},
 		{"GET", "/v1/_operatortokendef/names", auth.ScopeAdmin},
 		{"GET", "/v1/_resolver", auth.ScopeAdmin},
+		{"GET", "/v1/_secrets/status", auth.ScopeAdmin},
 		{"POST", "/v1/_pause", auth.ScopeAdmin},
 		{"GET", "/metrics", auth.ScopeAdmin},
 		// RFC AG Phase 2: /v1/_mcp (the loomcycle-as-MCP-server HTTP transport) is
