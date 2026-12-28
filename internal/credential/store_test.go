@@ -6,8 +6,15 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
+
+// putRaw writes a row behind the engine's back, as a database writer could.
+// The engine's own Store has no unconditional write.
+func putRaw(ctx context.Context, e *Engine, row credentialdef.Row) (credentialdef.Row, error) {
+	return e.store.(store.CredentialDefStore).CredentialDefPut(ctx, row)
+}
 
 // The store the runtime hands NewEngine satisfies Store. Asserted here, not in
 // internal/store: these tests open a real store, so the store importing this

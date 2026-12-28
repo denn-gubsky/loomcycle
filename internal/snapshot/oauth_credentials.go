@@ -124,11 +124,16 @@ func restoreOAuthCredentials(ctx context.Context, s store.Store, sec *OAuthCrede
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: skipped: %v", where, err))
 			continue
 		}
-		if _, err := s.CredentialDefPut(ctx, credentialdef.Row{
+		created, err := s.CredentialDefInsert(ctx, credentialdef.Row{
 			TenantID: e.TenantID, Scope: e.Scope, ScopeID: e.ScopeID, Name: e.Name,
 			Backend: credential.BackendInline, Definition: def,
-		}); err != nil {
+		})
+		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: skipped: %v", where, err))
+			continue
+		}
+		if !created {
+			result.Warnings = append(result.Warnings, where+": a credential of this name is already on this host; left as it is")
 			continue
 		}
 		result.OAuthCredentialsRestored++
