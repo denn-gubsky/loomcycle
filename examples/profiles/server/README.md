@@ -113,21 +113,20 @@ level sees another tenant.
 their own runs, chats, documents and memory, and manage only their own
 credentials. They cannot add agents or other definitions.
 
-**A member** also reads only their own runs and chats, but shares the rest of
-the tenant. A member can:
+**A member** also reads only their own runs and chats, but shares the
+tenant's data. A member can:
 
 - read, change and delete the tenant's shared documents and memory;
-- add agents, skills, teams, MCP servers, hooks, schedules, webhooks and
-  volumes;
-- use the tenant's stored credentials, and, unless access control is in
-  `enforce` mode, replace or delete them;
-- delete the tenant's channels and volumes, and retire its schedules,
-  webhooks, memory backends, document sources and A2A agents, including ones
-  the operator made;
+- add their own agents, skills, teams, MCP servers, hooks, schedules,
+  webhooks and volumes;
+- use the tenant's stored credentials;
+- manage the tenant's channels;
 - call the raw model endpoints.
 
-A member cannot replace or retire an agent, skill, team, hook or MCP server
-that the operator holds.
+A member is trusted with the tenant's shared data, so give that level only to
+people you would trust with it. The
+[access control](../../../docs/security/access-control.md) page says what is
+protected from members.
 
 **A tenant operator** has full control of the tenant.
 

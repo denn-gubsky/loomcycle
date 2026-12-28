@@ -321,7 +321,8 @@ networks:
    For a teammate, tick `runs:create`, `runs:read`, `channel:publish` and
    `channel:read`: they can also read, change and delete the tenant's shared
    documents and memory, add agents and schedules, and use the tenant's
-   credentials. See [what each level can do](../../examples/profiles/server/README.md#what-each-token-level-can-do).
+   credentials. Give that level only to people you would trust with that data. See
+   [what each level can do](../../examples/profiles/server/README.md#what-each-token-level-can-do).
 5. **Conversion workers**: both are attached.
    ```sh
    curl -s -H "Authorization: Bearer <LOOMCYCLE_AUTH_TOKEN>" http://<truenas>:8787/metrics \

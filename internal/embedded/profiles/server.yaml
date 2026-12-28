@@ -93,9 +93,9 @@ auth:
 #   runs:create,runs:read,channel:publish,channel:read
 #                     member: reads only their own runs, but reads, changes and
 #                     deletes the tenant's shared documents and memory, adds
-#                     agents, skills, MCP servers, hooks and schedules, uses the
-#                     tenant's credentials and can remove some of what the
-#                     operator made.
+#                     their own agents, skills, MCP servers, hooks and
+#                     schedules, uses the tenant's credentials and manages its
+#                     channels. Give it only to people you trust with that data.
 #   substrate:tenant  tenant operator: full control of the tenant, every
 #                     member's chats included.
 #

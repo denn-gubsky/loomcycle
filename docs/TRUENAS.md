@@ -192,7 +192,7 @@ datasets must be `chown`ed to 65532:65532.**
   untick `substrate:tenant` (the form ticks it for you). Tick `substrate:user` for
   someone who should only chat and see their own things, or `runs:create`,
   `runs:read`, `channel:publish` and `channel:read` for a teammate who may also
-  change the tenant's shared data. See
+  change the tenant's shared data, so only to someone you trust with it. See
   [what each level can do](../examples/profiles/server/README.md#what-each-token-level-can-do).
 
 ## Access control
