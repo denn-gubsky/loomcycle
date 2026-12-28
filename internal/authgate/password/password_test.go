@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,15 +114,25 @@ func TestHasher_RefusesAStoredHashWithOutOfBoundsParameters(t *testing.T) {
 	}
 }
 
-func TestHasher_RecoveryMACsCoverThePreviousPepper(t *testing.T) {
+// A recovery code is stored with its pepper's id, and found in that form and
+// the older bare one, under the current pepper and the previous one.
+func TestHasher_RecoveryHashesCoverBothFormsAndBothPeppers(t *testing.T) {
 	old := mustHasher(t, testPepper(1), nil)
-	stored := old.MAC(RecoveryPurpose, "abcdefghij")
-	rotated := mustHasher(t, testPepper(2), testPepper(1))
-	macs := rotated.MACs(RecoveryPurpose, "abcdefghij")
-	if len(macs) != 2 || macs[1] != stored || macs[0] == stored {
-		t.Fatalf("MACs = %v, want [current, previous=%s]", macs, stored)
+	tagged := old.RecoveryHash("ABCDE-fghij")
+	kid, bare, ok := strings.Cut(tagged, ":"+old.MAC(recoveryPurpose, "abcdefghij"))
+	if !ok || bare != "" || kid != old.PepperKID() {
+		t.Fatalf("stored form = %q, want the pepper's id and the MAC", tagged)
 	}
-	if old.MAC("other", "abcdefghij") == stored {
+	bare = strings.TrimPrefix(tagged, old.PepperKID()+":")
+	rotated := mustHasher(t, testPepper(2), testPepper(1))
+	forms := rotated.RecoveryHashes("abcdefghij")
+	if len(forms) != 4 || !slices.Contains(forms, tagged) || !slices.Contains(forms, bare) || forms[0] != rotated.RecoveryHash("abcdefghij") {
+		t.Fatalf("forms = %v, want both forms under both peppers, the current stored form first", forms)
+	}
+	if got := mustHasher(t, testPepper(2), nil).RecoveryHashes("abcdefghij"); len(got) != 2 || slices.Contains(got, tagged) || slices.Contains(got, bare) {
+		t.Fatalf("forms without the previous pepper = %v, want none of its", got)
+	}
+	if old.MAC("other", "abcdefghij") == bare {
 		t.Fatal("purposes share a MAC key")
 	}
 }
