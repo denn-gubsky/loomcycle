@@ -179,6 +179,7 @@ func (b *boot) wireAuth() {
 	storeIface := b.storeIface
 	srv := b.srv
 	agentDefTool.TenantConfig = srv.TenantConfig
+	credentialDefTool.AuthConfigured = srv.AuthConfigured
 	hookDefTool := b.hookDefTool
 
 	// RFC L OSS multi-tenant authorization — wire the OperatorTokenDef

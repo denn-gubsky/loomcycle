@@ -22,7 +22,7 @@ import (
 // asked here whatever the mode, as DefineDeniedScopesByACL does for a tenant's
 // tables. A rule of the operator's that allows a member `manage` on the name
 // is honoured in every mode too.
-func refuseTenantWrite(ctx context.Context, in credentialDefInput, scope string) (tools.Result, bool) {
+func (c *CredentialDef) refuseTenantWrite(ctx context.Context, in credentialDefInput, scope string) (tools.Result, bool) {
 	if scope != "tenant" || in.Op == "" || in.Op == "list" || credentialACLVerb(in.Op) != "manage" {
 		return tools.Result{}, false
 	}

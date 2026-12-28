@@ -16,6 +16,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
+// noAuthConfigured is open mode: a call that names no caller is the operator's.
+func noAuthConfigured(context.Context) bool { return false }
+
 func credFixture(t *testing.T, userID string, kek string) (*CredentialDef, context.Context) {
 	t.Helper()
 	st, err := sqlite.Open(":memory:")
@@ -27,7 +30,7 @@ func credFixture(t *testing.T, userID string, kek string) (*CredentialDef, conte
 	if err != nil {
 		t.Fatalf("NewSealer: %v", err)
 	}
-	tool := &CredentialDef{Engine: credential.NewEngine(st, sealer)}
+	tool := &CredentialDef{Engine: credential.NewEngine(st, sealer), AuthConfigured: noAuthConfigured}
 	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "agent-1")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: userID, TenantID: "tnt"})
 	return tool, ctx
@@ -229,7 +232,7 @@ func TestCredentialDefTool_GetAndListFlagAnExpiredCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &CredentialDef{Engine: credential.NewEngine(st, sealer)}
+	c := &CredentialDef{Engine: credential.NewEngine(st, sealer), AuthConfigured: noAuthConfigured}
 	_, ctx := credFixture(t, "u1", testKEK())
 	for _, body := range []string{
 		`{"op":"create","name":"old","value":"v1","expires_at":"2200-01-01T00:00:00Z"}`,

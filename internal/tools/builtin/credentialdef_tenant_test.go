@@ -36,19 +36,28 @@ func TestCredentialDef_TenantWriteFollowsWhoeverStartedTheRun(t *testing.T) {
 			return auth.WithPrincipal(ctx, auth.Principal{TenantID: "tnt", Subject: "u1", Scopes: scopes})
 		}
 	}
+	noCaller := func(ctx context.Context) context.Context { return ctx }
+	open, configured := noAuthConfigured, func(context.Context) bool { return true }
 	for name, tc := range map[string]struct {
 		as   func(context.Context) context.Context
+		auth func(context.Context) bool
 		want bool
 	}{
-		"an operator's set":                        {underSet(operator), true},
-		"a member's set":                           {underSet(member), false},
-		"an operator's trigger acting as a member": {underSet(member.Within(operator)), false},
-		"a member's trigger acting as an operator": {underSet(operator.Within(member)), false},
-		"no set, a member's token":                 {underToken(auth.ScopeRunsCreate), false},
-		"no set, a tenant operator's token":        {underToken(auth.ScopeTenant), true},
-		"no set, no token (open mode)":             {func(ctx context.Context) context.Context { return ctx }, true},
+		"an operator's set":                        {underSet(operator), configured, true},
+		"a member's set":                           {underSet(member), configured, false},
+		"an operator's trigger acting as a member": {underSet(member.Within(operator)), configured, false},
+		"a member's trigger acting as an operator": {underSet(operator.Within(member)), configured, false},
+		"no set, a member's token":                 {underToken(auth.ScopeRunsCreate), configured, false},
+		"no set, a tenant operator's token":        {underToken(auth.ScopeTenant), configured, true},
+		"no caller, open mode":                     {noCaller, open, true},
+		"no caller, auth configured":               {noCaller, configured, false},
+		"no caller, nothing says whether auth is":  {noCaller, nil, false},
+		"no caller but an operator plane's stamp": {func(ctx context.Context) context.Context {
+			return tools.WithCallerTier(ctx, tools.TierOperatorPlane)
+		}, configured, false},
 	} {
 		c, base := credFixture(t, "u1", testKEK())
+		c.AuthConfigured = tc.auth
 		ctx := tools.WithRunID(tc.as(base), "r_run")
 		_, res := credExec(t, c, ctx, `{"op":"create","scope":"tenant","name":"S","value":"v"}`)
 		if !res.IsError != tc.want {

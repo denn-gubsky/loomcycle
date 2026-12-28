@@ -52,6 +52,10 @@ type CredentialDef struct {
 	Agents func(ctx context.Context, tenantID, name string) bool
 	// PostQuantum is crypto.post_quantum; the empty value is warn.
 	PostQuantum PostQuantumPolicy
+	// AuthConfigured reports whether callers must authenticate. Only when it
+	// says no may a run that names no caller change a tenant credential. Nil
+	// reads as configured.
+	AuthConfigured func(context.Context) bool
 }
 
 // UserLookup is what placing a credential needs of the users table.
@@ -189,7 +193,7 @@ func (c *CredentialDef) Execute(ctx context.Context, raw json.RawMessage) (tools
 				"This credential is outside what the caller may "+verb+"; do not retry it."), nil
 		}
 	}
-	if res, refused := refuseTenantWrite(ctx, in, scope); refused {
+	if res, refused := c.refuseTenantWrite(ctx, in, scope); refused {
 		return res, nil
 	}
 	switch in.Op {
