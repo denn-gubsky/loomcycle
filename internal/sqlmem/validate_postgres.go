@@ -328,6 +328,12 @@ func pgTokens(statement string, backslashStrings bool) ([]widthToken, error) {
 			}
 			i--
 		case c == '\'':
+			// Postgres reads '…' <line break> '…' as one literal, with the first
+			// part's escapes. Reading each part alone would end it elsewhere, and
+			// so take code for text. Without the line break it is a syntax error.
+			if n := len(out); n > 0 && out[n-1].kind == tokString {
+				return nil, unclear("a string straight after another string")
+			}
 			escapes := backslashStrings || prefixed
 			var b strings.Builder
 			j := i + 1
