@@ -67,6 +67,8 @@ export const integrations = {
   "integrations.detail.retire": "Retire",
   "integrations.detail.loadFailed": "Failed to load the versions: {error}",
   "integrations.detail.loading": "loading…",
+  "integrations.detail.redacted":
+    "Someone else holds this webhook. You see that it exists, not what is in it; its holder or an operator can read it.",
   "integrations.detail.noVersions": "No versions are visible for this name.",
   "integrations.detail.active": "active",
   "integrations.detail.retired": "retired",

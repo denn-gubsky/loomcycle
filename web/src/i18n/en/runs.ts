@@ -362,7 +362,7 @@ export const runs = {
   // CaptureDisabledBadge.
   "runs.capture.disabled": "Disabled until credentials are re-supplied: {keys}",
   "runs.capture.hint":
-    "A snapshot restore stripped these literal credentials. Fork this definition with enabled: true and every listed key, as a user_credentials value or a user_credentials_from_env variable the operator has allowlisted and set.",
+    "These literal credentials did not come with this version: a snapshot restore leaves them out, and so does a fork by anyone but the person who set them. Fork this definition with enabled: true and every listed key, as a user_credentials value or a user_credentials_from_env variable the operator has allowlisted and set.",
 
   // InterruptInbox.
   "runs.interrupts.title": "Interrupts",
