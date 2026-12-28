@@ -405,10 +405,11 @@ func TestUnlink_TheNextSignInWithTheAccountLinksItAgain(t *testing.T) {
 }
 
 // A session opened by pasting a token stands only while the token does, for a
-// code it approved too: the unlink retires the token the gate issued.
-func TestUnlink_ACodeApprovedFromAPastedGateTokenIsRefused(t *testing.T) {
+// code it approved too: the unlink retires the token the gate issued. An app
+// sign-in already made from it lives no longer than the token would have.
+func TestUnlink_AnAppSignInFromAPastedGateTokenEndsWithTheToken(t *testing.T) {
 	f := newAppFixture(t, "tenant")
-	tok, _, err := f.s.issueGateToken(context.Background(), "acme", "google:100", "google", time.Hour, auth.Restrictions{})
+	tok, row, err := f.s.issueGateToken(context.Background(), "acme", "google:100", "google", time.Hour, auth.Restrictions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,6 +417,15 @@ func TestUnlink_ACodeApprovedFromAPastedGateTokenIsRefused(t *testing.T) {
 	before, after := pasted.code(t), pasted.code(t)
 	if rec, body := f.exchange(t, before); rec.Code != http.StatusOK {
 		t.Fatalf("a code exchanged before the unlink = %d %v", rec.Code, body)
+	}
+	// The unlink does not find that sign-in, so it must not outlive the token.
+	fams, err := f.st.OAuthFamilyList(context.Background(), "acme", "google:100", time.Now())
+	if err != nil || len(fams) != 1 {
+		t.Fatalf("families = %+v, %v; want one", fams, err)
+	}
+	if end := row.ExpiresAt; end.IsZero() || fams[0].AbsoluteExpiresAt.After(end) || fams[0].IdleExpiresAt.After(end) {
+		t.Errorf("the sign-in ends at %v (idle %v), want no later than the pasted token's %v",
+			fams[0].AbsoluteExpiresAt, fams[0].IdleExpiresAt, end)
 	}
 	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
 		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())

@@ -324,9 +324,13 @@ type gateAccessEnd struct {
 // identity on its own re-check (oauthCodeGrant, codeSessionLive) and ends
 // itself. An external gate's assertion has no such re-check: one that passed
 // its identity lookup before the unlink and issues after the last pass
-// (handleExternalAssert) yields a token that lives to the gate's token TTL. So
-// does an app sign-in approved from a pasted gate token: its family records the
-// gate the token was pasted at, not the one that issued it.
+// (handleExternalAssert) yields a token that lives to the gate's token TTL.
+//
+// One sign-in is not found: an app sign-in approved from a session that was
+// opened by pasting a token this gate issued. Its family records the gate the
+// token was pasted at, not the issuing one. It refreshes until the pasted
+// token would have expired (pastedGateTokenEnd), and its last access token
+// runs out on its own TTL.
 //
 // It runs past the request's end, within a bound of its own: a closed tab must
 // not leave an unlink half done.

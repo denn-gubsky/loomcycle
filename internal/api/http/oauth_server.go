@@ -732,10 +732,25 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		refused("guest_" + reason)
 		return
 	}
+	idleEnd, absEnd := now.Add(client.RefreshIdle), now.Add(client.RefreshAbs)
+	tokenEnd, err := s.pastedGateTokenEnd(ctx, code)
+	if err != nil {
+		slog.ErrorContext(ctx, "oauth: reading the token behind the approving session failed", "err", err)
+		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
+		return
+	}
+	if !tokenEnd.IsZero() {
+		if tokenEnd.Before(absEnd) {
+			absEnd = tokenEnd
+		}
+		if tokenEnd.Before(idleEnd) {
+			idleEnd = tokenEnd
+		}
+	}
 	fam := store.OAuthFamilyRow{
 		FamilyID: famID, ClientID: client.ID, TenantID: code.TenantID, Subject: code.Subject, Gate: code.Gate,
 		AMR: code.AMR, ScopeCap: code.ScopeCap, RestrictionsJSON: code.RestrictionsJSON, CreatedAt: now, LastUsedAt: now,
-		IdleExpiresAt: now.Add(client.RefreshIdle), AbsoluteExpiresAt: now.Add(client.RefreshAbs),
+		IdleExpiresAt: idleEnd, AbsoluteExpiresAt: absEnd,
 		ClientConfidential: client.Confidential, OIDCScope: code.OIDCScope,
 	}
 	if err := s.store.OAuthFamilyCreate(ctx, fam); err != nil {
@@ -759,6 +774,30 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		return
 	}
 	s.oauthIssue(w, r, client, fam, "authorization_code", code.Nonce)
+}
+
+// pastedGateTokenEnd is when the gate-issued token behind the approving
+// session expires, zero when the session was not opened with one (or it never
+// expires). The sign-in ends no later (pinDeviceApproval holds a device
+// approval the same way): it records the gate the token was pasted at, not the
+// one that issued it, so ending the person's identity at the issuing gate does
+// not find it, and this is what bounds how long it stands.
+func (s *Server) pastedGateTokenEnd(ctx context.Context, code store.OAuthCodeRow) (time.Time, error) {
+	sess, err := s.store.UISessionGet(ctx, code.SessionHash)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if sess.CredKind != credKindToken {
+		return time.Time{}, nil
+	}
+	tr, err := s.store.OperatorTokenDefGet(ctx, sess.CredRef)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if tr.IssuedByGate == "" {
+		return time.Time{}, nil
+	}
+	return tr.ExpiresAt, nil
 }
 
 // codeSessionLive reports whether the session that approved code still
