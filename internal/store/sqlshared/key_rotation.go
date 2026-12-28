@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -36,6 +37,26 @@ func UserTOTPSealedList(ctx context.Context, db DB) ([]store.TOTPSealedRow, erro
 	for rows.Next() {
 		var r store.TOTPSealedRow
 		if err := rows.Scan(&r.TenantID, &r.Subject, &r.Sealed); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// OperatorTokenHashList returns every token valid at now.
+func OperatorTokenHashList(ctx context.Context, db DB, now time.Time) ([]store.TokenHashRow, error) {
+	at := db.Dialect().TimeArg(now)
+	rows, err := db.Query(ctx, `SELECT def_id, tenant_id, subject, token_hash FROM operator_token_defs
+		WHERE (retired_at IS NULL OR retired_at > ?) AND (expires_at IS NULL OR expires_at > ?) ORDER BY def_id`, at, at)
+	if err != nil {
+		return nil, fmt.Errorf("operator token hash list: %w", err)
+	}
+	defer rows.Close()
+	var out []store.TokenHashRow
+	for rows.Next() {
+		var r store.TokenHashRow
+		if err := rows.Scan(&r.DefID, &r.TenantID, &r.Subject, &r.TokenHash); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

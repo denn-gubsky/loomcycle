@@ -327,7 +327,7 @@ func testResealNeverOverwritesAConcurrentWrite(t *testing.T, st store.Store) {
 	}
 	crypto, err := st.CredentialDefGet(ctx, Tenant, "user", r.Subject, r.Crypto)
 	ok(t, err)
-	if ids := credential.RowKeyIDs(crypto); len(ids) != 3 {
+	if ids, _ := credential.RowKeyIDs(crypto); len(ids) != 3 {
 		t.Errorf("the crypto key has %d versions, want the 3 the rotation left", len(ids))
 	}
 	totp, err := st.UserTOTPGet(ctx, Tenant, r.Subject)

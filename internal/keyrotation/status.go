@@ -7,7 +7,8 @@
 // secrets reseal` only.
 //
 // Every store that depends on the key must be counted here. census_test.go
-// fails on a new use of the sealer or of a key derivation until it is.
+// fails on a new use of the key until it is, for the ways of using it that it
+// knows (its own comment lists them).
 package keyrotation
 
 import (
@@ -102,6 +103,16 @@ type Status struct {
 	// Audit is the detail behind the audit chain's counts. The overlap in it
 	// is known only from a full read, so it stays off the route's answer.
 	Audit auditchain.KeySurvey `json:"-"`
+	// Retired counts the retired versions of Crypto keys apart from their
+	// rows. They keep no key needed, but a key removed while it is on one
+	// loses that version, so `secrets status` says so.
+	Retired RetiredVersions `json:"-"`
+}
+
+// RetiredVersions counts retired versions of Crypto keys, which nothing uses
+// again, by the key they name.
+type RetiredVersions struct {
+	Previous, Other int64
 }
 
 // Store returns the named store's counts.
@@ -197,7 +208,6 @@ func classify(id, current, previous string) Class {
 // SurveyStore is what a survey reads.
 type SurveyStore interface {
 	store.CredentialDefStore
-	store.OperatorTokenStore
 	store.KeyRotationStore
 	store.AuditStore
 }
@@ -211,7 +221,9 @@ func Survey(ctx context.Context, st SurveyStore, keys Keys, fullAudit bool) (Sta
 		name  string
 		count func(context.Context, SurveyStore, *tally) error
 	}{
-		{StoreCredentials, keys.countCredentials},
+		{StoreCredentials, func(ctx context.Context, st SurveyStore, t *tally) error {
+			return keys.countCredentials(ctx, st, t, &res.Retired)
+		}},
 		{StoreTOTPSecrets, keys.countTOTP},
 		{StoreOIDCSigningKeys, keys.countOIDC},
 		{StoreQueuedSecrets, keys.countQueued},
@@ -266,13 +278,22 @@ func needs(s Status) []string {
 	return out
 }
 
-func (k Keys) countCredentials(ctx context.Context, st SurveyStore, t *tally) error {
+func (k Keys) countCredentials(ctx context.Context, st SurveyStore, t *tally, old *RetiredVersions) error {
 	rows, err := st.CredentialDefListAll(ctx)
 	if err != nil {
 		return err
 	}
 	for _, r := range rows {
-		t.addSealed(k, credential.RowKeyIDs(r)...)
+		inUse, retired := credential.RowKeyIDs(r)
+		t.addSealed(k, inUse...)
+		for _, id := range retired {
+			switch classify(id, k.currentID, k.previousID) {
+			case ClassPrevious:
+				old.Previous++
+			case ClassOther:
+				old.Other++
+			}
+		}
 	}
 	return nil
 }
@@ -311,7 +332,7 @@ func (k Keys) countQueued(ctx context.Context, st SurveyStore, t *tally) error {
 }
 
 func (k Keys) countTokens(ctx context.Context, st SurveyStore, t *tally) error {
-	rows, err := liveTokens(ctx, st)
+	rows, err := st.OperatorTokenHashList(ctx, time.Now())
 	if err != nil {
 		return err
 	}
@@ -341,35 +362,6 @@ func (k Keys) tokenClass(hash string) (Class, bool) {
 		// key it is under that pepper; without, no key here can use it.
 		return ClassOther, !k.tokens.HasLegacy()
 	}
-}
-
-// liveTokens reads the token rows that can still authenticate. The table has
-// no list-all: names, then rows per name, which span tenants, so each name
-// is read once.
-func liveTokens(ctx context.Context, st store.OperatorTokenStore) ([]store.OperatorTokenDefRow, error) {
-	names, err := st.OperatorTokenDefListNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	now := time.Now()
-	seen := make(map[string]bool, len(names))
-	var out []store.OperatorTokenDefRow
-	for _, n := range names {
-		if seen[n.Name] {
-			continue
-		}
-		seen[n.Name] = true
-		rows, err := st.OperatorTokenDefListByName(ctx, n.Name)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range rows {
-			if r.ValidAt(now) {
-				out = append(out, r)
-			}
-		}
-	}
-	return out, nil
 }
 
 func (k Keys) countPasswords(ctx context.Context, st SurveyStore, t *tally) error {

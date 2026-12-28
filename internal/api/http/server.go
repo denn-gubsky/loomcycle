@@ -267,9 +267,9 @@ type Server struct {
 	// sessionLockPG advisory lock in provisionUserRootDoc.
 	userRootProvisionSF singleflight.Group
 
-	// secretsStatusSF makes concurrent GET /v1/_secrets/status requests share
-	// one count of the database.
-	secretsStatusSF singleflight.Group
+	// secretsStatusLast spaces the database counts GET /v1/_secrets/status
+	// makes and answers the requests in between.
+	secretsStatusLast secretsStatusCache
 
 	// redactor masks secret-shaped substrings in tool I/O before it is
 	// persisted to events.payload (F32). Built in New() from the secret-

@@ -62,12 +62,11 @@ const secretsStatusUsage = "Usage: loomcycle secrets status [--list] [--check] [
 
 func runSecretsStatus(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("secrets status", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	open := secretsStoreFlags(fs)
 	list := fs.Bool("list", false, "also name each token, and the tenant and subject of each password and set of recovery codes, that still needs the previous key")
 	check := fs.Bool("check", false, "exit 1 while anything still needs the previous key")
 	asJSON := fs.Bool("json", false, "print one JSON object")
-	fs.Usage = func() {
+	usage := func() {
 		fmt.Fprintln(stderr, secretsStatusUsage)
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Counts, per store, the rows under LOOMCYCLE_SECRET_KEY and under")
@@ -76,13 +75,10 @@ func runSecretsStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "applies its schema, as the server does), opens no sealed value and prints key ids,")
 		fmt.Fprintln(stderr, "never a key. It reads every audit row. Safe while servers are running.")
 		fmt.Fprintln(stderr)
+		fs.SetOutput(stderr)
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "loomcycle: error: unexpected argument %q\n", fs.Arg(0))
+	if !parseSecretsArgs(fs, args, secretsStatusUsage, usage, stderr) {
 		return 2
 	}
 	db, code := open(stderr)
@@ -118,6 +114,29 @@ func runSecretsStatus(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// parseSecretsArgs parses a `secrets` command's arguments. These commands are
+// about keys, so a key pasted in the wrong place is a likely mistake, and
+// stderr often ends up in a log: nothing that was typed is repeated, not even
+// by the flag package, whose errors quote it. help prints the whole help.
+func parseSecretsArgs(fs *flag.FlagSet, args []string, usageLine string, help func(), stderr io.Writer) bool {
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	err := fs.Parse(args)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		help()
+		return false
+	case err != nil:
+		fmt.Fprintln(stderr, "loomcycle: error: an unknown flag, or a flag without a valid value (not repeated here, in case it is a key)")
+	case fs.NArg() > 0:
+		fmt.Fprintln(stderr, "loomcycle: error: unexpected argument (not repeated here, in case it is a key)")
+	default:
+		return true
+	}
+	fmt.Fprintln(stderr, usageLine)
+	return false
 }
 
 // secretsDB is the server's store and keys, opened for a `secrets` command.
@@ -222,6 +241,11 @@ func printSecretsStatus(w io.Writer, st keyrotation.Status, left []keyrotation.L
 		fmt.Fprintln(w)
 	}
 
+	if n := st.Retired.Previous + st.Retired.Other; n > 0 {
+		fmt.Fprintf(w, "Crypto keys also hold %d retired versions under the previous key and %d under an unknown one. They are not in the\n"+
+			"counts: nothing uses a retired version. Without its key a version is lost, and its Crypto key cannot be exported\n"+
+			"until that version is removed (CredentialDef op=delete_version).\n\n", st.Retired.Previous, st.Retired.Other)
+	}
 	switch {
 	case len(st.Needs) > 0:
 		fmt.Fprintln(w, "The previous key is still needed:")

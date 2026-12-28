@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 )
@@ -34,12 +35,21 @@ type PepperHolder struct {
 	Rows      int64
 }
 
+// TokenHashRow is one operator token that still authenticates, with the
+// stored hash (never the token) and whose it is.
+type TokenHashRow struct {
+	DefID     string
+	TenantID  string
+	Subject   string
+	TokenHash string
+}
+
 // KeyRotationStore reads, across every tenant, the rows that depend on
 // LOOMCYCLE_SECRET_KEY (RFC JE), so an operator can see what still needs the
 // previous key, and moves the sealed ones. These are deployment-wide on
-// purpose and take no tenant: only `loomcycle secrets` and the admin-only status route may use
-// them. Credentials come from CredentialDefListAll, tokens from
-// OperatorTokenStore and the audit chain from AuditStore.
+// purpose and take no tenant: only `loomcycle secrets` and the admin-only
+// status route may use them. Credentials come from CredentialDefListAll and
+// the audit chain from AuditStore.
 type KeyRotationStore interface {
 	// UserTOTPSealedList returns every user's sealed TOTP secret, by tenant
 	// and subject.
@@ -47,6 +57,10 @@ type KeyRotationStore interface {
 	// OIDCSigningKeyListAll returns the id_token signing keys of every
 	// algorithm, by algorithm then kid.
 	OIDCSigningKeyListAll(ctx context.Context) ([]OIDCSigningKeyRow, error)
+	// OperatorTokenHashList returns every token that authenticates at now
+	// (OperatorTokenDefRow.ValidAt), by def id. One query, because a
+	// deployment holds a token name per person.
+	OperatorTokenHashList(ctx context.Context, now time.Time) ([]TokenHashRow, error)
 	// QueuedSecretsList returns the sealed secrets of every run that has
 	// some stored, by run id.
 	QueuedSecretsList(ctx context.Context) ([]QueuedSecretsRow, error)

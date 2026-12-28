@@ -171,7 +171,7 @@ func (k Keys) sealedRows(ctx context.Context, st SurveyStore) ([]sealedRow, erro
 		return nil, fmt.Errorf("%s: %w", StoreCredentials, err)
 	}
 	for _, r := range creds {
-		if !k.needsPrevious(credential.RowKeyIDs(r)...) {
+		if inUse, retired := credential.RowKeyIDs(r); !k.needsPrevious(append(inUse, retired...)...) {
 			continue
 		}
 		out = append(out, sealedRow{StoreCredentials, fmt.Sprintf("%q %q %q %q", r.TenantID, r.Scope, r.ScopeID, r.Name), func() (func(context.Context) (bool, error), error) {

@@ -128,6 +128,84 @@ func TestSecretsStatusRoute_IsForAdminsAndReadOnly(t *testing.T) {
 	}
 }
 
+// Every other kind of credential loomcycle issues. A run holds none: a
+// workspace program's calls carry no bearer and reach only the run's tools,
+// so the run-plane token is the nearest thing to one.
+func TestSecretsStatusRoute_RefusesEveryLesserCredential(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	appToken, _ := f.signIn(t)
+	seedToken(t, f.st, "lct_isolated", "acme", "ivy", []string{auth.ScopeUser}, time.Time{})
+	seedToken(t, f.st, "lct_runs_only", "acme", "rex", []string{auth.ScopeRunsCreate}, time.Time{})
+	seedToken(t, f.st, "lct_scraper", "acme", "prom", []string{auth.ScopeMetricsRead}, time.Time{})
+	seedToken(t, f.st, "lct_admin", "acme", "root", []string{auth.ScopeAdmin}, time.Time{})
+	if _, err := f.st.OperatorTokenDefCreate(context.Background(), store.OperatorTokenDefRow{DefID: "def_confined", Name: "confined",
+		TenantID: "acme", Subject: "bot", TokenHash: auth.HashToken(testTokenPepper, "lct_confined_admin"),
+		AllowedScopes: []string{auth.ScopeAdmin}, RestrictionsJSON: `{"agents":["chat"]}`}); err != nil {
+		t.Fatal(err)
+	}
+	mux := f.s.Mux()
+	do := func(path, bearer string) int {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if bearer == "" {
+			r = sessionReq(http.MethodGet, path, f.cookie)
+		} else {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	// The app token and the session are good ones, so what follows is a
+	// refusal of the route and not of a broken fixture.
+	for who, bearer := range map[string]string{"app token": appToken, "gate session": ""} {
+		if code := do("/v1/_me", bearer); code != http.StatusOK {
+			t.Fatalf("precondition: the %s does not authenticate: %d", who, code)
+		}
+	}
+	for _, tc := range []struct{ who, bearer string }{
+		{"an isolated member", "lct_isolated"},
+		{"an app token of a tenant operator", appToken},
+		{"a tenant operator's gate session", ""},
+		{"an admin token confined to an agent", "lct_confined_admin"},
+		{"a runs-only token", "lct_runs_only"},
+		{"a metrics token", "lct_scraper"},
+	} {
+		if code := do(secretsStatusPath, tc.bearer); code != http.StatusForbidden {
+			t.Errorf("%s: %d, want 403", tc.who, code)
+		}
+	}
+	// This server has no LOOMCYCLE_SECRET_KEY, and an admin still gets in.
+	if code := do(secretsStatusPath, "lct_admin"); code == http.StatusForbidden || code == http.StatusUnauthorized {
+		t.Errorf("an unconfined admin: %d, want it let through", code)
+	}
+}
+
+func TestSecretsStatusRoute_SpacesTheCountsAndTellsTheirAge(t *testing.T) {
+	srv, _, st := secretsStatusServer(t, keyrotationtest.Key('b'), "")
+	cs := &countingStore{Store: st}
+	srv.store = cs
+	for range 3 {
+		rec := httptest.NewRecorder()
+		srv.handleSecretsStatus(rec, httptest.NewRequest(http.MethodGet, secretsStatusPath, nil))
+		if rec.Code != http.StatusOK || rec.Header().Get("Age") == "" {
+			t.Fatalf("%d, Age %q, want 200 with an age", rec.Code, rec.Header().Get("Age"))
+		}
+	}
+	if n := cs.calls.Load(); n != 1 {
+		t.Fatalf("%d counts for 3 requests in a row, want 1", n)
+	}
+	later := func() time.Time { return time.Now().Add(secretsStatusInterval) }
+	cs.err = errors.New("down")
+	for range 2 {
+		if _, _, err := srv.secretsStatusCached(later); err == nil {
+			t.Fatal("a failed count was answered with the one before it")
+		}
+	}
+	if n := cs.calls.Load(); n != 2 {
+		t.Errorf("%d counts, want one more after the interval, and a failure spaced too", n)
+	}
+}
+
 // countingStore counts the credential listings, which each count makes once,
 // and can hold or fail them.
 type countingStore struct {

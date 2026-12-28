@@ -32,6 +32,7 @@ func Run(t *testing.T, factory Factory) {
 	for _, tc := range append([]contractCase{
 		{"StatusCountsEveryStoreByKey", testStatusCountsEveryStoreByKey},
 		{"StatusCountsARowWithSeveralValuesOnce", testStatusCountsARowWithSeveralValuesOnce},
+		{"StatusCountsRetiredVersionsApart", testStatusCountsRetiredVersionsApart},
 		{"StatusRepeatsNoTextOfADamagedRow", testStatusRepeatsNoTextOfADamagedRow},
 		{"StatusLeavesOutTokensUnderAnExplicitPepper", testStatusLeavesOutTokensUnderAnExplicitPepper},
 		{"StatusSeesARestartOverlapOnlyInAFullRead", testStatusSeesARestartOverlapOnlyInAFullRead},
@@ -152,6 +153,28 @@ func testStatusCountsARowWithSeveralValuesOnce(t *testing.T, st store.Store) {
 	// Under b and c, one version opens and one does not: the row is not fine.
 	s = survey(t, st, Keys(t, b, c))
 	wantRows(t, s, keyrotation.StoreCredentials, keyrotation.ClassOther, SealedRows[keyrotation.StoreCredentials])
+}
+
+// A retired version of a Crypto key keeps no key needed: nothing resolves it
+// again, so a survey reports it beside the counts.
+func testStatusCountsRetiredVersionsApart(t *testing.T, st store.Store) {
+	a, b, c := Key('a'), Key('b'), Key('c')
+	r := Fill(t, st, a, "old")
+	bID, err := credential.KeyID(b)
+	ok(t, err)
+	putDefinition(t, st, r.Crypto, func(d map[string]any) {
+		d["versions"].([]any)[1].(map[string]any)["value"].(map[string]any)["key_id"] = bID
+		d["min_version"] = 2
+	})
+	s := survey(t, st, Keys(t, b, a))
+	wantRows(t, s, keyrotation.StoreCredentials, keyrotation.ClassPrevious, SealedRows[keyrotation.StoreCredentials]-1)
+	wantRows(t, s, keyrotation.StoreCredentials, keyrotation.ClassCurrent, 1)
+	if want := (keyrotation.RetiredVersions{Previous: 1}); s.Retired != want {
+		t.Errorf("retired = %+v, want %+v", s.Retired, want)
+	}
+	if s = survey(t, st, Keys(t, b, c)); s.Retired != (keyrotation.RetiredVersions{Other: 1}) {
+		t.Errorf("under an unknown key: retired = %+v, want 1 other", s.Retired)
+	}
 }
 
 func testStatusRepeatsNoTextOfADamagedRow(t *testing.T, st store.Store) {
