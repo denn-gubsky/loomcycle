@@ -379,7 +379,12 @@ func TestRun_TurnCancelWhileWaitingForTheRunSlotParksTheRun(t *testing.T) {
 	}
 	q <- steer.Message{Text: "go on"}
 	sink.waitFor(t, providers.EventQueued, 3*time.Second)
-	(<-armed)(TurnCancelCause("stopped"))
+	select {
+	case stop := <-armed:
+		stop(TurnCancelCause("stopped"))
+	case <-time.After(3 * time.Second):
+		t.Fatal("nothing to stop while the run waits for its slot")
+	}
 	sink.waitFor(t, providers.EventTurnCancelled, 3*time.Second)
 	sink.waitFor(t, providers.EventAwaitingInput, 3*time.Second)
 	waitSlotStats(t, sem, 1, 0, 1)
