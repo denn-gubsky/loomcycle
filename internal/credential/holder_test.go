@@ -121,3 +121,28 @@ func TestEngine_AFormerHoldersCredentialGivesWayToAPlacement(t *testing.T) {
 		t.Errorf("placing over a former holder's: %+v err=%v", m, err)
 	}
 }
+
+// A rotation keeps the lend and the user name of the writer's own credential,
+// and another writer's value starts without them: whom the member lent theirs
+// to is not whom an operator lends one to, even while the member holds the
+// agent.
+func TestEngine_AMembersLendDoesNotPassToAnotherWritersValue(t *testing.T) {
+	alice, bob := &Writer{TenantID: "t", Subject: "alice"}, &Writer{TenantID: "t", Subject: "bob"}
+	for name, tc := range map[string]struct {
+		next *Writer
+		kept bool
+	}{"the same member": {alice, true}, "another member": {bob, false}, "an operator": {nil, false}} {
+		e := newEngine(t, testKey(1))
+		ctx := context.Background()
+		e.SetHoldsAgent(func(context.Context, string, string, Writer) (bool, error) { return true, nil })
+		id := Identity{TenantID: "t", Scope: "agent", ScopeID: "helper", Name: "K"}
+		user := "alice"
+		if _, err := e.PutInlineUnplaced(ctx, id, "v1", nil, nil, &user, &[]string{"child"}, alice); err != nil {
+			t.Fatal(err)
+		}
+		m, err := e.PutInlineUnplaced(ctx, id, "v2", nil, nil, nil, nil, tc.next)
+		if err != nil || (len(m.LendTo) == 1) != tc.kept || (m.Username == "alice") != tc.kept {
+			t.Errorf("%s: lend_to %v, username %q, err %v, want kept %v", name, m.LendTo, m.Username, err, tc.kept)
+		}
+	}
+}

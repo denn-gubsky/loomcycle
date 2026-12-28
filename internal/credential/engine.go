@@ -369,18 +369,17 @@ func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext str
 		case kindOAuth:
 			return Meta{}, fmt.Errorf("%w (%q in %s scope is an OAuth credential; delete it first)", ErrKeyExists, id.Name, id.Scope)
 		}
-		// A former holder's choices do not pass to the new value: whom it is
-		// lent to and the user name go. The URL restriction is kept, as ever:
-		// it only narrows.
-		former, err := e.formerHolder(ctx, row)
-		if err != nil {
-			return Meta{}, err
-		}
-		if former && lendTo == nil {
-			lendTo = &[]string{}
-		}
-		if former && username == nil {
-			username = new(string)
+		// What a member chose does not pass to another writer's value: whom it
+		// is lent to and the user name go, whether or not the member still
+		// holds the agent. The URL restriction is kept, as ever: it only
+		// narrows.
+		if w := writerOf(row.Definition); w != nil && (writer == nil || *writer != *w) {
+			if lendTo == nil {
+				lendTo = &[]string{}
+			}
+			if username == nil {
+				username = new(string)
+			}
 		}
 	}
 	if lendTo != nil && len(*lendTo) > 0 && id.Scope != "agent" {

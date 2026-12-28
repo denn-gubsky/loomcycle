@@ -319,7 +319,7 @@ it starts.
 
   An agent's `set_lend_to` on a credential placed for it is refused; its own
   `create` of the same name, in a run an operator started, replaces the placed
-  value and drops the placer's lend. A rotation that leaves `lend_to` out keeps it. `get` and `list`,
+  value and drops the placer's lend. A rotation that leaves `lend_to` out keeps it, except when it replaces a value another member's run stored: then `lend_to` and `username` start empty. `get` and `list`,
   including the placer's list of placements, return `lend_to`.
 - **`Context op=self`** in the child shows `credentials_lent`: the parent and
   the names, never a value.
