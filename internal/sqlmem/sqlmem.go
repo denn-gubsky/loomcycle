@@ -152,14 +152,17 @@ type backend interface {
 	// in-use scopes (inUse>0) and the run scope; returns how many were dropped.
 	sweepBudget(budget int64) (dropped int, err error)
 	// listScopes enumerates every DURABLE scope for snapshot capture (RFC AA
-	// Phase 3e); exportScope/restoreScope move one scope's logical dump in/out.
+	// Phase 3e); exportScope/restorePlanes move one scope's logical dump in/out.
 	// tenant, when not empty, limits the listing to that tenant's scopes.
 	listScopes(ctx context.Context, tenant string) ([]ScopeKey, error)
 	// scopeExists reports whether one DURABLE scope is provisioned, without
 	// provisioning it (every other entry point creates the scope on first use).
 	scopeExists(ctx context.Context, key ScopeKey) (bool, error)
 	exportScope(ctx context.Context, key ScopeKey) (*ScopeDump, error)
-	restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error
+	// restorePlanes loads a dump's agent part and document part (either may be
+	// nil) and records the split with the latter. Nothing is committed until both
+	// are loaded; an error after the first commit is a *RestorePartialError.
+	restorePlanes(ctx context.Context, key ScopeKey, agent, doc *ScopeDump) error
 	// tableStates compares each dumped table with the plane's live one of the
 	// same name, index-aligned. It never creates the plane: one that does not
 	// exist, or does not count yet, has no tables.

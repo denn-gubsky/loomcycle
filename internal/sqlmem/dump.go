@@ -38,6 +38,10 @@ type ScopeDump struct {
 	// always did. A runtime that does restores the tail straight into the document
 	// plane: the document tables never pass through the agent's reach.
 	DocTail *DocTail `json:"DocTail,omitempty"`
+	// LeftOut says, in words, what the scope holds that the dump does not carry
+	// (postgres views, triggers, functions; the index of a contentless FTS5
+	// table). Whoever writes the dump down must pass it on.
+	LeftOut []string `json:"LeftOut,omitempty"`
 }
 
 // DocTail counts the trailing entries of a ScopeDump that belong to the
@@ -55,7 +59,7 @@ type DocTail struct {
 // Rows hold JSON-round-trippable values: the postgres tier reads every column
 // as ::text so each value is a string or nil; the sqlite tier keeps native
 // values (string / float64 / nil) and wraps a non-UTF-8 BLOB as the tagged
-// form map[string]any{"$b64": <base64>} so it survives JSON.
+// form map[string]any{"$b64": <base64>} so it survives JSON (see the keys below).
 type TableDump struct {
 	Name        string
 	Columns     []string
@@ -70,9 +74,16 @@ type TableDump struct {
 // {"$int": "<decimal>"} / {"$b64": "<base64>"} object round-trips exactly and
 // preserves the storage class. Used only by the sqlite tier (postgres reads
 // every column as ::text, so its values are already plain strings).
+//
+// textKey tags TEXT that is not valid UTF-8 (JSON would turn every bad byte into
+// U+FFFD, and two different values into one) and realKey an infinite REAL, which
+// JSON cannot hold at all. A runtime from before these two refuses such a value,
+// and with it the scope, where it used to write a changed one.
 const (
-	b64Key = "$b64"
-	intKey = "$int"
+	b64Key  = "$b64"
+	intKey  = "$int"
+	textKey = "$text64"
+	realKey = "$real"
 )
 
 // Tier reports the storage tier backing this Manager — "sqlite" or "postgres".
@@ -114,6 +125,16 @@ func (m *Manager) ExportScope(ctx context.Context, key ScopeKey) (*ScopeDump, er
 	if err := key.validate(); err != nil {
 		return nil, err
 	}
+	bounded, cancel := context.WithTimeout(ctx, exportScopeTimeout)
+	defer cancel()
+	dump, err := m.exportScope(bounded, key)
+	if err != nil && bounded.Err() != nil && ctx.Err() == nil {
+		return nil, fmt.Errorf("%w after %s: %w", ErrExportStopped, exportScopeTimeout, err)
+	}
+	return dump, err
+}
+
+func (m *Manager) exportScope(ctx context.Context, key ScopeKey) (*ScopeDump, error) {
 	dump, err := m.backend.exportScope(ctx, key.wholeScope())
 	if err != nil {
 		return nil, err
@@ -134,6 +155,7 @@ func (m *Manager) ExportScope(ctx context.Context, key ScopeKey) (*ScopeDump, er
 	if err != nil {
 		return nil, err
 	}
+	dump.LeftOut = append(dump.LeftOut, doc.LeftOut...)
 	if m.dialect != dialectPostgres {
 		dump.DDL = append(dump.DDL, doc.DDL...)
 		dump.Tables = append(dump.Tables, doc.Tables...)
@@ -175,10 +197,15 @@ func (m *Manager) ExportScope(ctx context.Context, key ScopeKey) (*ScopeDump, er
 // a table that holds rows but not every row of the dump makes it return a
 // *RestoreSkippedError with nothing written. A second restore of the same dump
 // finds every row there and succeeds. A write to the scope between the check and
-// the load is caught by the load's own check, which rolls that plane back.
+// the load is caught by the load's own check, which rolls everything back.
 //
-// It takes at most restoreScopeTimeout. A restore stopped there may have finished
-// one plane; a second restore of the same dump goes on from it.
+// Any other error leaves the scope's rows and tables as they were too, but for one
+// case: the two planes are two transactions, committed one after the other once
+// both are loaded, and an error from there on is a *RestorePartialError. A second
+// restore of the same dump goes on from what was written. (An absent scope may be
+// left provisioned and empty, and a postgres sequence may have moved forward.)
+//
+// It takes at most restoreScopeTimeout.
 func (m *Manager) RestoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error {
 	if dump == nil {
 		return nil
@@ -217,49 +244,14 @@ func (m *Manager) restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDum
 	// Whatever lands on the agent plane, the Document tool's next use of the
 	// scope in this process provisions again and so moves it or drops it.
 	defer m.ForgetEnsured(key)
-	if docPart == nil {
-		return m.backend.restoreScope(ctx, key.wholeScope(), agent)
+	if docPart != nil && m.dialect != dialectPostgres && len(agent.DDL)+len(agent.PostDDL)+len(agent.Tables) == 0 {
+		// A sqlite scope that only ever held documents has no agent file; restoring
+		// its empty agent part would create one.
+		agent = nil
 	}
-	// A sqlite scope that only ever held documents has no agent file; restoring
-	// its empty agent part would create one.
-	if m.dialect == dialectPostgres || len(agent.DDL)+len(agent.PostDDL)+len(agent.Tables) > 0 {
-		if err := m.backend.restoreScope(ctx, key.wholeScope(), agent); err != nil {
-			return err
-		}
-	}
-	docKey := key
-	docKey.plane = planeDoc
-	if m.dialect != dialectPostgres {
-		// sqlite DDL is unqualified: the document file takes it as it is, and the
-		// restore marks the split in the transaction that writes the rows.
-		return m.backend.restoreScope(ctx, docKey, docPart)
-	}
-	agentSchema, _, err := m.pgNames(key.wholeScope())
-	if err != nil {
-		return err
-	}
-	docSchema, _, err := m.pgNames(docKey)
-	if err != nil {
-		return err
-	}
-	rename := func(stmts []string) []string {
-		out := make([]string, len(stmts))
-		for i, s := range stmts {
-			out[i] = strings.ReplaceAll(s, agentSchema, docSchema)
-		}
-		return out
-	}
-	doc := &ScopeDump{
-		DDL:     rename(docPart.DDL),
-		PostDDL: rename(docPart.PostDDL),
-		Tables:  docPart.Tables,
-	}
-	if err := m.backend.restoreScope(ctx, docKey, doc); err != nil {
-		return err
-	}
-	// The scope now has its document plane: what appears on its agent plane under
-	// a document table's name from here on is never copied across.
-	return m.backend.markSplit(ctx, key)
+	// The document part's statements are written for the agent plane; the postgres
+	// backend rewrites every schema name to the plane's own, and sqlite has none.
+	return m.backend.restorePlanes(ctx, key, agent, docPart)
 }
 
 // pgNames derives a scope's schema and role on the postgres tier, with the

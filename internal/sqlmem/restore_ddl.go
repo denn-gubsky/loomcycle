@@ -12,8 +12,8 @@ import (
 // open a file outside the scope. The agent's own statement floor refuses those;
 // the restore goes further and takes CREATE only.
 //
-// Postgres needs no twin: there the statements run as the scope's own login role,
-// which can reach nothing but the scope.
+// Postgres checks less (pgDumpStmtRe): there the statements run as the scope's own
+// login role, which can reach nothing but the scope.
 func checkSQLiteDumpDDL(dump *ScopeDump) error {
 	for _, stmts := range [][]string{dump.DDL, dump.PostDDL} {
 		for i, stmt := range stmts {
