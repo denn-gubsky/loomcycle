@@ -127,9 +127,8 @@ func Run(t *testing.T, factory Factory) {
 		{"SessionEmbedUpsertSearch", testSessionEmbedUpsertSearch},
 		{"SessionEmbedSearchTenantFold", testSessionEmbedSearchTenantFold},
 		{"ListUsers", testListUsers},
-		// RFC BX P2a: the tenant-owned first-class users table (create / get /
-		// list / update / delete + enum validation, and (tenant, subject) PK
-		// isolation). sqlite always; Postgres when a DSN is set.
+		// RFC BX P2a: the tenant-owned first-class users table (CRUD + enum
+		// validation, and (tenant, subject) PK isolation).
 		{"UserCRUD", testUserCRUD},
 		{"UserTenantIsolation", testUserTenantIsolation},
 		{"ListRunsByParentAgentID", testListRunsByParentAgentID},
