@@ -41,13 +41,21 @@ func logSecretKeyRotation(current, previous string) {
 // runSecrets is `loomcycle secrets <verb>` (RFC JE). It lives here and not in
 // internal/cli because it opens the store exactly as the server does, like
 // runTokens. Exit codes: 0 ok, 1 an operational failure (or, with --check, a
-// previous key still needed), 2 a usage or configuration error.
+// previous key still needed), 2 a usage or configuration error or a refusal.
 func runSecrets(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "status" {
-		fmt.Fprintln(stderr, secretsStatusUsage)
-		return 2
+	verb := ""
+	if len(args) > 0 {
+		verb = args[0]
 	}
-	return runSecretsStatus(args[1:], stdout, stderr)
+	switch verb {
+	case "status":
+		return runSecretsStatus(args[1:], stdout, stderr)
+	case "reseal":
+		return runSecretsReseal(args[1:], stdout, stderr)
+	}
+	fmt.Fprintln(stderr, secretsStatusUsage)
+	fmt.Fprintln(stderr, secretsResealUsage)
+	return 2
 }
 
 const secretsStatusUsage = "Usage: loomcycle secrets status [--list] [--check] [--json] [--config <yaml>]... [--preset <name>]..."
@@ -224,11 +232,12 @@ func printSecretsStatus(w io.Writer, st keyrotation.Status, left []keyrotation.L
 		fmt.Fprintln(w, "A backup taken before now may still need it: keep it offline for as long as you keep that backup.")
 	}
 	if slices.Contains(st.Needs, keyrotation.NeedReseal) {
-		fmt.Fprintln(w, "- Sealed values are left. This release cannot move them. A credential moves when it is written again.")
+		fmt.Fprintln(w, "- Sealed values are left. Run `loomcycle secrets reseal`.")
 	}
 	if slices.Contains(st.Needs, keyrotation.NeedPeople) {
 		fmt.Fprintf(w, "- Tokens (%d), passwords (%d) and recovery codes (%d) are left. A token moves at its next use and a password\n"+
-			"  at the next sign-in. Recovery codes do not move: people make a new set. Mint again, or reset, what is not used.\n",
+			"  at the next sign-in. Mint again, or reset, what is not used. A recovery code does not move: people make a new\n"+
+			"  set. A code stored by an older release does not say which key it is under, so it counts while a previous key is set.\n",
 			st.Store(keyrotation.StoreOperatorTokens).Rows(keyrotation.ClassPrevious),
 			st.Store(keyrotation.StorePasswords).Rows(keyrotation.ClassPrevious),
 			st.Store(keyrotation.StoreRecoveryCodes).Rows(keyrotation.ClassPrevious)+st.Store(keyrotation.StoreRecoveryCodes).Rows(keyrotation.ClassNotRecorded))
