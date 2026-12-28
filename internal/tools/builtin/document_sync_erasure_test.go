@@ -81,10 +81,12 @@ func TestDocumentSyncErasure_AnErasedFirstWriterLeavesALegacyBindingWithNoSubjec
 	second := tools.WithRunIdentity(ctx, ident)
 	docID := asStr(syncDo(t, d, ctx, `{"op":"create_document","scope":"tenant","title":"Old","path":"/kb/old"}`)["document_id"])
 	root := asStr(syncDo(t, d, ctx, fmt.Sprintf(`{"op":"get_document","scope":"tenant","id":%q}`, docID))["root_chunk_id"])
+	// Only a body records its writer, so each writes a part: u1 first.
 	for _, writer := range []context.Context{ctx, second} {
-		rev := syncDo(t, d, writer, fmt.Sprintf(`{"op":"get_chunk","scope":"tenant","id":%q}`, root))["revision"]
-		syncDo(t, d, writer, fmt.Sprintf(`{"op":"update_chunk","scope":"tenant","id":%q,"revision":%v,"fields":{"_remote":{"source":"peerA","ref":"/docs/r"}}}`, root, rev))
+		syncDo(t, d, writer, fmt.Sprintf(`{"op":"create_chunk","scope":"tenant","document_id":%q,"title":"Part","body":"text"}`, docID))
 	}
+	rev := syncDo(t, d, ctx, fmt.Sprintf(`{"op":"get_chunk","scope":"tenant","id":%q}`, root))["revision"]
+	syncDo(t, d, ctx, fmt.Sprintf(`{"op":"update_chunk","scope":"tenant","id":%q,"revision":%v,"fields":{"_remote":{"source":"peerA","ref":"/docs/r"}}}`, root, rev))
 	binding := func() map[string]any {
 		return syncDo(t, d, ctx, fmt.Sprintf(`{"op":"get_binding","scope":"tenant","id":%q}`, docID))
 	}
