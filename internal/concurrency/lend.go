@@ -156,13 +156,19 @@ func (rs *RunSlot) Lend() bool {
 // bound. It reports whether the slot is lent now; false leaves the run holding
 // it. The caller makes sure nothing computes under the slot meanwhile: a run's
 // sub-agents share it.
-func (rs *RunSlot) LendParked() bool {
+func (rs *RunSlot) LendParked() bool { return rs.LendParkedUnless(nil) }
+
+// LendParkedUnless is LendParked, refused while inUse reports true. It is asked
+// under the slot's lock, so work that first makes itself visible to inUse and
+// then calls TryHold never runs beside a lent slot: either inUse sees it, or
+// TryHold sees the slot lent. inUse must not touch the slot.
+func (rs *RunSlot) LendParkedUnless(inUse func() bool) bool {
 	if rs == nil {
 		return false
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if rs.s == nil || rs.ended {
+	if rs.s == nil || rs.ended || (inUse != nil && inUse()) {
 		return false
 	}
 	s := rs.s
@@ -204,6 +210,23 @@ func (rs *RunSlot) TryReclaim() bool {
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	return rs.tryReclaimLocked()
+}
+
+// TryHold is TryReclaim for work beside the run's own goroutine: it also
+// reports false, without waiting, while the run itself waits in Reclaim.
+func (rs *RunSlot) TryHold() bool {
+	if rs == nil {
+		return true
+	}
+	if !rs.mu.TryLock() {
+		return false
+	}
+	defer rs.mu.Unlock()
+	return rs.tryReclaimLocked()
+}
+
+func (rs *RunSlot) tryReclaimLocked() bool {
 	if rs.s == nil || !rs.lent {
 		return true
 	}
@@ -222,10 +245,10 @@ func (rs *RunSlot) TryReclaim() bool {
 // Reclaim takes a global slot back for a run that lent its own: at once when
 // one is free. Else a run that lent it for a lane waits ahead of every new run,
 // in FIFO order with the work Wait serves, and one that waited for a person
-// waits its user's turn (see the package comment). It never refuses — the run was admitted. It returns ctx.Err() when ctx
-// ends first; the slot then stays lent, and the run's end gives back no global
-// slot. Call it holding no lane slot (see the package comment). A no-op unless
-// the slot is lent.
+// waits its user's turn (see the package comment). It never refuses — the run
+// was admitted. It returns ctx.Err() when ctx ends first; the slot then stays
+// lent, and the run's end gives back no global slot. Call it holding no lane
+// slot (see the package comment). A no-op unless the slot is lent.
 func (rs *RunSlot) Reclaim(ctx context.Context) error {
 	if rs == nil {
 		return nil

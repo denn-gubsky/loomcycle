@@ -460,3 +460,44 @@ func TestRunSlot_AnEndedSlotIsNotLent(t *testing.T) {
 	end()
 	wantSlots(t, s, 0, 0, 0, 0)
 }
+
+// Work beside a parked run takes its slot back when one is free, and is told
+// so at once when none is, also while the run itself queues for one. Work that
+// is under way keeps the slot from being lent.
+func TestRunSlot_TryHoldNeverWaitsAndNeverRunsBesideALentSlot(t *testing.T) {
+	s := New(1, 8, 0)
+	rs, end := admitWithSlot(t, s, "", "alice")
+	busy := true
+	inUse := func() bool { return busy }
+	if rs.LendParkedUnless(inUse) {
+		t.Fatal("lent while in use")
+	}
+	busy = false
+	if !rs.LendParkedUnless(inUse) {
+		t.Fatal("not lent")
+	}
+	_, endOther := admitWithSlot(t, s, "", "bob")
+	if rs.TryHold() {
+		t.Fatal("held with every slot taken")
+	}
+	done := make(chan error, 1)
+	go func() { done <- rs.Reclaim(context.Background()) }()
+	waitQueued(t, s, 1)
+	if rs.TryHold() {
+		t.Fatal("held while the run itself waits for a slot")
+	}
+	endOther()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	rs.LendParked()
+	if !rs.TryHold() || rs.Lent() {
+		t.Fatal("a free slot was not taken back")
+	}
+	wantSlots(t, s, 1, 0, 0, 0)
+	end()
+	wantSlots(t, s, 0, 0, 0, 0)
+	if !(*RunSlot)(nil).TryHold() {
+		t.Error("a run with no slot of its own was refused")
+	}
+}

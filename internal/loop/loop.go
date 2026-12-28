@@ -262,6 +262,7 @@ type RunOptions struct {
 	// SlotInUse, when non-nil, reports work outside the loop that computes
 	// under this run's slot while the run itself waits: a resident sub-agent,
 	// a workspace program that may call models. The run then keeps its slot.
+	// Asked under the slot's lock (concurrency.RunSlot.LendParkedUnless).
 	SlotInUse func() bool
 	// OnSlotIdle, when non-nil, is told true when the run holds no slot (it
 	// lent it to wait for a person, or waits for one to go on) and false once

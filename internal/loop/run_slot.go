@@ -38,10 +38,7 @@ func lendSlot(ctx context.Context, opts *RunOptions) (retry <-chan struct{}) {
 			return changed
 		}
 	}
-	if opts.SlotInUse != nil && opts.SlotInUse() {
-		return nil
-	}
-	if rs.LendParked() && opts.OnSlotIdle != nil {
+	if rs.LendParkedUnless(opts.SlotInUse) && opts.OnSlotIdle != nil {
 		opts.OnSlotIdle(true)
 	}
 	return nil
@@ -100,10 +97,11 @@ func (o *RunOptions) personWait(ctx context.Context, pending []providers.ToolUse
 // not dropped; it waits its user's turn with the new runs. An error means it
 // must not go on: the run was cancelled or, with armStop (RunOptions.
 // ArmTurnCancel), its operator stopped the turn while it waited, which the
-// error's ErrTurnCancelled says. A no-op for a run holding its slot.
+// error's ErrTurnCancelled says. A run that holds its slot is told so all the
+// same (OnSlotIdle): work beside it may have taken the slot back during the wait.
 func takeSlotBack(ctx context.Context, opts *RunOptions, armStop func(context.CancelCauseFunc) func(), emit func(providers.Event)) error {
 	rs := concurrency.RunSlotFrom(ctx)
-	if !rs.Lent() {
+	if rs == nil {
 		return nil
 	}
 	if !rs.TryReclaim() {

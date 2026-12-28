@@ -143,7 +143,9 @@ work under it:
 - the one that waits is its sub-agent, or a member of its team walk.
 
 In the first two cases it lends the slot later, while it still waits, if
-that work ends.
+that work ends. A program whose first model call comes after the run lent
+its slot takes the slot back; with no slot free the call is refused with
+`rate_limited`, to be tried again.
 
 ## Anonymous calls bypass the per-user cap
 

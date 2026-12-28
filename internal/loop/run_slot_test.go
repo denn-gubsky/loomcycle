@@ -398,3 +398,23 @@ func TestRun_TurnCancelWhileWaitingForTheRunSlotParksTheRun(t *testing.T) {
 		t.Errorf("calls = %d, want the next message answered", n)
 	}
 }
+
+// Work beside a parked run may take its slot back. The run still says it is
+// about to compute, or it would go on without what it let go meanwhile.
+func TestTakeSlotBack_ReportsASlotTakenBackDuringTheWait(t *testing.T) {
+	ctx, sem, release := slotCtx(t)
+	defer release()
+	idle := false
+	opts := &RunOptions{OnSlotIdle: func(b bool) { idle = b }}
+	lendSlot(ctx, opts)
+	if !idle || !concurrency.RunSlotFrom(ctx).TryHold() {
+		t.Fatal("the slot was not lent and taken back")
+	}
+	if err := takeSlotBack(ctx, opts, nil, func(ev providers.Event) { t.Errorf("event %s", ev.Type) }); err != nil {
+		t.Fatal(err)
+	}
+	if idle {
+		t.Error("not told the run computes again")
+	}
+	waitSlotStats(t, sem, 1, 0, 0)
+}

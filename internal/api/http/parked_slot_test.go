@@ -379,3 +379,79 @@ func TestReleaseSessionWhileParked_ASlotWaitThatCannotRetakeTheLockStopsTheTurn(
 		t.Errorf("cancelled %q with %d locks held, want the run to have its lock back", *cancelled, locker.holding())
 	}
 }
+
+// A program's first model call may arrive when its run waits for a person and
+// has lent its slot. It does not compute without one: it takes the slot back
+// when one is free, and is refused, to try again, when none is. While it may
+// call models the slot stays the run's. A call that needs no model runs as ever.
+func TestCallApp_AModelCallAfterTheRunParkedNeedsTheRunSlot(t *testing.T) {
+	h := newAppHarness(t)
+	h.done()
+	decision := &appFakeTool{name: "Decision"}
+	grant := &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}, "Decision": {"call"}},
+		Scopes: []string{"tenant"}, RatePerS: 100, ModelBudget: &config.AppModelBudget{Tokens: 100000}}
+	h.defApp = grant
+
+	sem := concurrency.New(1, 8, 0)
+	rs := &concurrency.RunSlot{}
+	end, err := sem.Admit(context.Background(), concurrency.AdmitRequest{UserID: "u1", Slot: rs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := concurrency.WithRunSlot(tools.UpdateRunPolicy(h.runCtx, func(p *tools.RunPolicy) {
+		p.Tools = []string{"Workspace", "Path", "Decision"}
+		p.Workspace.App = grant
+	}), rs)
+	h.done = h.r.register(loop.LiveRun{Ctx: ctx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{h.path, decision})})
+	s := &Server{appRuns: h.r, residentReg: newResidentRegistry()}
+	inUse := func() bool { return s.slotInUse(ctx) }
+
+	// Parked before any program was bound: an idle chat of such an agent
+	// blocks nobody.
+	if !rs.LendParkedUnless(inUse) {
+		t.Fatal("the run keeps its slot with no program bound")
+	}
+	endOther, err := sem.Admit(context.Background(), concurrency.AdmitRequest{UserID: "bob", Reject: true})
+	if err != nil {
+		t.Fatalf("another run beside the idle chat: %v", err)
+	}
+	k := h.bind(t)
+	decide := func() tools.Result {
+		return h.r.call(context.Background(), k, "Decision", json.RawMessage(`{}`))
+	}
+	wantAppCode(t, "a model call with every slot taken", decide(), AppRateLimited)
+	if n := decision.ran.Load(); n != 0 {
+		t.Errorf("the refused call ran its tool %d times", n)
+	}
+	if r := h.call(k, appLs); r.IsError {
+		t.Errorf("a call that needs no model: %s", r.Text)
+	}
+
+	endOther()
+	if r := decide(); r.IsError {
+		t.Fatalf("a model call with a slot free: %s", r.Text)
+	}
+	if decision.ran.Load() != 1 {
+		t.Error("the call did not reach its tool")
+	}
+	waitSlots(t, sem, 1, 0, 0)
+	if rs.LendParkedUnless(inUse) {
+		t.Error("lent again with a program bound that may call models")
+	}
+	// Its binding gone, the run lends again, but not under a running call.
+	e, _ := h.r.live("run_p")
+	letGo, refusal := e.holdSlot()
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	e.end(k.Gen)
+	if rs.LendParkedUnless(inUse) {
+		t.Error("lent while a model call of an ended binding still runs")
+	}
+	letGo()
+	if !rs.LendParkedUnless(inUse) {
+		t.Error("not lent once nothing may call models")
+	}
+	end()
+	waitSlots(t, sem, 0, 0, 0)
+}

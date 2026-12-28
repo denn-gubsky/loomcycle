@@ -260,9 +260,9 @@ func (m *appMeter) spendFloor(est int64, definite bool) {
 }
 
 // admitModel admits one model call of binding b: the run's tenant and user
-// must be under their hard token limits, and the call's estimate must fit
-// in what the budget has left. It returns the estimate and the release of
-// its reservation.
+// must be under their hard token limits, the call's estimate must fit in what
+// the budget has left, and the run must hold its run slot. It returns the
+// estimate and the release of what the call holds.
 func (r *appRuns) admitModel(e *appLiveRun, b *appBinding, tool string, input json.RawMessage, llm appLlmInput) (int64, func(), *appgrant.Error) {
 	if r.limitCheck != nil {
 		rid := tools.RunIdentity(e.live.Ctx)
@@ -285,8 +285,36 @@ func (r *appRuns) admitModel(e *appLiveRun, b *appBinding, tool string, input js
 	} else {
 		est += appModelCallReserve
 	}
-	release, refusal := b.budget.reserve(est)
-	return est, release, refusal
+	unreserve, refusal := b.budget.reserve(est)
+	if refusal != nil {
+		return est, nil, refusal
+	}
+	letGo, refusal := e.holdSlot()
+	if refusal != nil {
+		unreserve()
+		return est, nil, refusal
+	}
+	return est, func() { letGo(); unreserve() }, nil
+}
+
+// holdSlot makes sure the run holds its run slot for a model call of its
+// program, which computes under it: a run that waits for a person may have lent
+// the slot before the program's first call. The slot is taken back if one is
+// free; if not the call is refused, to be tried again, and never queued, since
+// it must not hold the run's own turn up. The call is counted before the slot
+// is looked at, so the run cannot lend it in between (LendParkedUnless).
+func (e *appLiveRun) holdSlot() (func(), *appgrant.Error) {
+	count := func(n int) {
+		e.mu.Lock()
+		e.modelCalls += n
+		e.mu.Unlock()
+	}
+	count(1)
+	if !concurrency.RunSlotFrom(e.live.Ctx).TryHold() {
+		count(-1)
+		return nil, appRefused(AppRateLimited, "the run is waiting and no run slot is free; try again")
+	}
+	return func() { count(-1) }, nil
 }
 
 // appLlmInput is a program's chat call (RFC IO §5.1): messages, max_tokens,

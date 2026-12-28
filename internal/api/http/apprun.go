@@ -41,7 +41,8 @@ const (
 	// AppBindingEnded: the binding is gone, or what it was made with changed
 	// (the grant, the Workspace tool, the operator switch).
 	AppBindingEnded = "binding_ended"
-	// AppRateLimited: the binding's rate or concurrent calls are used up.
+	// AppRateLimited: the binding's rate or concurrent calls are used up, or
+	// a model call found no run slot free (holdSlot). Try again.
 	AppRateLimited = "rate_limited"
 	// AppTooLarge: the request is over the binding's size bound.
 	AppTooLarge = "too_large"
@@ -139,6 +140,9 @@ type appLiveRun struct {
 	mu       sync.Mutex
 	ended    bool
 	bindings map[uint64]*appBinding
+	// modelCalls is the model calls admitted and not yet returned. Their
+	// binding may end before they do.
+	modelCalls int
 
 	emitMu sync.Mutex
 	closed bool
@@ -277,8 +281,8 @@ func (r *appRuns) live(runID string) (*appLiveRun, bool) {
 	return e, ok
 }
 
-// mayCallModels reports whether the live run runID has a binding with a model
-// budget: its program can make a model call at any moment.
+// mayCallModels reports whether the live run runID has a model call running, or
+// a binding with a model budget: its program can make one at any moment.
 func (r *appRuns) mayCallModels(runID string) bool {
 	e, ok := r.live(runID)
 	if !ok {
@@ -286,6 +290,9 @@ func (r *appRuns) mayCallModels(runID string) bool {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.modelCalls > 0 {
+		return true
+	}
 	for _, b := range e.bindings {
 		if b.budget != nil {
 			return true
@@ -798,7 +805,8 @@ func (s *Server) runLoop(ctx context.Context, opts loop.RunOptions) (loop.RunRes
 // bound to the run with a model_budget (model calls require one), which calls
 // as the run at any time. Neither takes a slot of its own, so the run keeps
 // its. A program not bound yet does not count: most chats of an agent that may
-// start one never do.
+// start one never do. One that makes its first call once the slot is lent takes
+// it back (appLiveRun.holdSlot).
 func (s *Server) slotInUse(ctx context.Context) bool {
 	rid := tools.RunIdentity(ctx)
 	if s.residentReg != nil && rid.AgentID != "" && s.residentReg.countByParent(rid.AgentID) > 0 {
