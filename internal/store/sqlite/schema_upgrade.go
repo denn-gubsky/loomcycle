@@ -510,11 +510,12 @@ func columnsSection3() schemaPlan {
 		`ALTER TABLE interrupts ADD COLUMN walk_pause TEXT`,
 		// Who made the active version active (RFC HP), for the families the
 		// first promoter columns left out; NULL = the holder is unknown.
-		// Mirrors postgres 0193.
+		// A schedule's and a webhook's is filled from its author
+		// (addPromoterClassFromAuthor). Mirrors postgres 0193.
 		`ALTER TABLE schedule_def_active ADD COLUMN promoter_subject TEXT`,
-		`ALTER TABLE schedule_def_active ADD COLUMN promoter_class TEXT`,
+		addPromoterClassFromAuthor("schedule"),
 		`ALTER TABLE webhook_def_active ADD COLUMN promoter_subject TEXT`,
-		`ALTER TABLE webhook_def_active ADD COLUMN promoter_class TEXT`,
+		addPromoterClassFromAuthor("webhook"),
 		`ALTER TABLE a2a_agent_def_active ADD COLUMN promoter_subject TEXT`,
 		`ALTER TABLE a2a_agent_def_active ADD COLUMN promoter_class TEXT`,
 		`ALTER TABLE a2a_server_card_def_active ADD COLUMN promoter_subject TEXT`,
@@ -767,4 +768,33 @@ func indexesSection() schemaPlan {
 		// messages only. Mirrors postgres 0189.
 		`CREATE INDEX IF NOT EXISTS channel_messages_by_scope_visible ON channel_messages(tenant_id, channel, scope, visible_at, scope_id)`,
 	}}
+}
+
+// addPromoterClassFromAuthor adds family's promoter_class and, in the same
+// call, records each existing pointer's holder from its active version's
+// author (acl_owner). Postgres 0193 states the rule. The column add fails on a
+// database that has the column, which skips the UPDATE, so it runs once: a
+// pointer restored later from an older snapshot stays unknown, as on
+// postgres. A crash between the two leaves the holders unknown, which only
+// narrows. The CASE keeps json_extract off a body that is not JSON.
+func addPromoterClassFromAuthor(family string) string {
+	owner := func(path string) string {
+		return `(SELECT CASE WHEN json_valid(d.definition) THEN json_extract(d.definition, '$.acl_owner` + path + `') END
+			FROM ` + family + `_defs d WHERE d.def_id = ` + family + `_def_active.def_id)`
+	}
+	ownerType := func(path string) string {
+		return `(SELECT CASE WHEN json_valid(d.definition) THEN json_type(d.definition, '$.acl_owner` + path + `') END
+			FROM ` + family + `_defs d WHERE d.def_id = ` + family + `_def_active.def_id)`
+	}
+	return `ALTER TABLE ` + family + `_def_active ADD COLUMN promoter_class TEXT;
+		UPDATE ` + family + `_def_active
+		   SET promoter_subject = ` + owner("") + `,
+		       promoter_class = CASE
+		         WHEN ` + owner(".class") + ` IN ('admin', 'tenant') OR ` + owner(".class") + ` LIKE 'admin+%' OR ` + owner(".class") + ` LIKE 'tenant+%'
+		         THEN 'operator' ELSE 'member' END
+		 WHERE promoter_class IS NULL
+		   AND ` + ownerType("") + ` = 'object'
+		   AND ` + ownerType(".tenant_id") + ` = 'text'
+		   AND ` + ownerType(".subject") + ` = 'text' AND ` + owner(".subject") + ` <> ''
+		   AND ` + ownerType(".class") + ` = 'text' AND ` + owner(".class") + ` <> ''`
 }

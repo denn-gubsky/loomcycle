@@ -9,6 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 )
 
 // TestMigrate0150_ExistingActivePointersReadWithAnUnrecordedPromoter: a
@@ -154,7 +155,9 @@ func TestMigrate0150_ExistingActivePointersReadWithAnUnrecordedPromoter(t *testi
 }
 
 // TestMigrate0193_ExistingTriggerPointersReadWithAnUnrecordedPromoter is the
-// 0150 case for the families that gained the record in 0193.
+// 0150 case for the families that gained the record in 0193, a schedule and a
+// webhook with no stored author included. One that stores its author takes it as
+// its holder.
 func TestMigrate0193_ExistingTriggerPointersReadWithAnUnrecordedPromoter(t *testing.T) {
 	dsn := pgDSNFromEnv(t)
 	ctx := context.Background()
@@ -200,6 +203,24 @@ func TestMigrate0193_ExistingTriggerPointersReadWithAnUnrecordedPromoter(t *test
 			if _, err := seed.Exec(ctx, q); err != nil {
 				seed.Close()
 				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	}
+	// A schedule and a webhook store their author: the migration records it.
+	cases := storetest.PromoterBackfillCases()
+	for _, fam := range []string{"schedule_def", "webhook_def"} {
+		for _, c := range cases {
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO ` + fam + `s(def_id, name, version, definition, created_at, tenant_id) VALUES ($1, $2, 1, $3::jsonb, now(), 'acme')`, []any{fam + c.Name, c.Name, c.Definition}},
+				{`INSERT INTO ` + fam + `_active(tenant_id, name, def_id, promoted_at) VALUES ('acme', $1, $2, now())`, []any{c.Name, fam + c.Name}},
+			} {
+				if _, err := seed.Exec(ctx, q.sql, q.args...); err != nil {
+					seed.Close()
+					t.Fatalf("%s: %v", q.sql, err)
+				}
 			}
 		}
 	}
@@ -255,6 +276,18 @@ func TestMigrate0193_ExistingTriggerPointersReadWithAnUnrecordedPromoter(t *test
 		}
 	}
 	unrecorded("after migrating")
+	for _, c := range cases {
+		sc, err := st.ScheduleDefGetActive(ctx, "acme", c.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		storetest.CheckPromoterBackfill(t, "schedule", c, sc.ActivePromoter)
+		wh, err := st.WebhookDefGetActive(ctx, "acme", c.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		storetest.CheckPromoterBackfill(t, "webhook", c, wh.ActivePromoter)
+	}
 
 	member := store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: "dev", Class: "member"}, Class: store.DefPromoterMember}
 	for _, err := range []error{

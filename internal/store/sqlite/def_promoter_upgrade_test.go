@@ -8,6 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 )
 
 // TestMigrate_ExistingActivePointersReadWithAnUnrecordedPromoter is the
@@ -243,5 +244,72 @@ func TestMigrate_ExistingTriggerPointersReadWithAnUnrecordedPromoter(t *testing.
 		if p == nil || p.Class != store.DefPromoterMember || p.Subject == nil || !reflect.DeepEqual(*p.Subject, *member.Subject) {
 			t.Errorf("after re-promoting: %s promoter %+v, want %+v", fam, p, member)
 		}
+	}
+}
+
+// TestMigrate_ExistingScheduleAndWebhookPointersTakeTheirAuthorAsHolder: a
+// schedule and a webhook store their author, so the upgrade records it as the
+// holder. It runs once: a pointer whose holder is unknown afterwards, as a
+// restored older snapshot leaves it, is not filled by a later boot.
+func TestMigrate_ExistingScheduleAndWebhookPointersTakeTheirAuthorAsHolder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy_author.db")
+	ctx := context.Background()
+	cases := storetest.PromoterBackfillCases()
+	reopen := func(change func(exec func(string, ...any))) *Store {
+		t.Helper()
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(func(q string, args ...any) {
+			t.Helper()
+			if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		})
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if s, err = Open(path); err != nil {
+			t.Fatalf("reopen (the migration): %v", err)
+		}
+		return s
+	}
+	s := reopen(func(exec func(string, ...any)) {
+		for _, fam := range []string{"schedule_def", "webhook_def"} {
+			exec(`ALTER TABLE ` + fam + `_active DROP COLUMN promoter_subject`)
+			exec(`ALTER TABLE ` + fam + `_active DROP COLUMN promoter_class`)
+			for _, c := range append(cases, storetest.PromoterBackfillCase{Name: "not-json", Definition: `{`}) {
+				exec(`INSERT INTO `+fam+`s(def_id, name, version, definition, created_at, tenant_id) VALUES (?, ?, 1, ?, 1, 'acme')`, fam+c.Name, c.Name, c.Definition)
+				exec(`INSERT INTO `+fam+`_active(name, def_id, promoted_at, tenant_id) VALUES (?, ?, 1, 'acme')`, c.Name, fam+c.Name)
+			}
+		}
+	})
+	for _, c := range cases {
+		sc, err := s.ScheduleDefGetActive(ctx, "acme", c.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		storetest.CheckPromoterBackfill(t, "schedule", c, sc.ActivePromoter)
+		wh, err := s.WebhookDefGetActive(ctx, "acme", c.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		storetest.CheckPromoterBackfill(t, "webhook", c, wh.ActivePromoter)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s = reopen(func(exec func(string, ...any)) {
+		exec(`UPDATE schedule_def_active SET promoter_subject = NULL, promoter_class = NULL WHERE name = 'by-member'`)
+	})
+	defer s.Close()
+	sc, err := s.ScheduleDefGetActive(ctx, "acme", "by-member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.ActivePromoter.Recorded() {
+		t.Errorf("a later boot filled an unknown holder: %+v", sc.ActivePromoter)
 	}
 }
