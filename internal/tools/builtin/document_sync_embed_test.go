@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/docremote/gdocs/gdocstest"
 )
 
 // No sync expands an `![[target]]` embed: the line crosses as it is, both ways,
@@ -105,13 +105,21 @@ func TestDocumentSyncGit_AFolderNeverExpandsAnEmbed(t *testing.T) {
 			file := "# A\n\n## Part\n\nalpha\n\n" + embedLine + "\n"
 			remoteCommit(t, e.f, "docs", map[string]string{"book/a.md": file})
 			e.do(t, e.ctx, `{"op":"set_remote","scope":"user","under_path":"/kb/book","source":"repo","remote_ref":"docs:book","direction":"both"}`)
-			// The pull makes the document; the sync under test follows a remote edit
-			// it then holds.
+			// The pull makes the document, holding the embed the file has.
 			e.do(t, e.ctx, `{"op":"sync","scope":"user","under_path":"/kb/book","direction":"pull"}`)
 			head := e.docsHead(t)
 			out := e.do(t, e.ctx, fmt.Sprintf(`{"op":"sync","scope":"user","under_path":"/kb/book","direction":%q}`, direction))
 			if e.docsHead(t) != head {
 				t.Errorf("a folder sync with no edit made a commit: %v", out)
+			}
+			if direction == "both" {
+				// The sync that takes an edit there is the one that wrote the text out.
+				remoteCommit(t, e.f, "docs", map[string]string{"book/a.md": file + "\n## Added\n\n" + embedLine + "\n"})
+				head = e.docsHead(t)
+				e.do(t, e.ctx, `{"op":"sync","scope":"user","under_path":"/kb/book"}`)
+				if e.docsHead(t) != head {
+					t.Error("a folder sync that only took an edit made a commit")
+				}
 			}
 			// A document made here, holding an embed, is written as a new file.
 			e.do(t, e.ctx, fmt.Sprintf(`{"op":"import_md","scope":"user","path":"/kb/book/b","markdown":"# B\n\n## Part\n\n%s\n"}`, embedLine))
@@ -291,9 +299,9 @@ func TestDocumentSyncGit_ManyExpandedEmbedsWaitForTheMassChangeGuard(t *testing.
 	}
 }
 
-// The pusher hashes the text a sync records, so a document with an embed is
-// not synced again for its own sync.
-func TestDocumentSyncPush_ThePushersHashIsTheSyncsForADocumentWithAnEmbed(t *testing.T) {
+// The pusher hashes the text a sync writes, so an edit to the document an
+// embed names is no change of the document holding it.
+func TestDocumentSyncPush_AnEditToAnEmbedsTargetIsNoChange(t *testing.T) {
 	e, p := newSyncPushEnv(t)
 	embedTarget(t, e.d, e.ctx)
 	docID := e.bindPushed(t, "embeds", "push", true)
@@ -304,120 +312,210 @@ func TestDocumentSyncPush_ThePushersHashIsTheSyncsForADocumentWithAnEmbed(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	target := asStr(e.do(t, e.ctx, `{"op":"get_document","scope":"user","path":"/kb/secret_plan"}`)["document_id"])
+	e.setBody(t, target, "Secret", "another text")
+	if got := e.exportClean(t, docID); !strings.Contains(got, "another text") {
+		t.Fatalf("export_md = %q, want the target's new text: the test proves nothing", got)
+	}
 	h, ok := p.localHash(context.Background(), "tnt", key, mscope, docID)
 	if want := asStr(e.binding(t, docID)["local_hash"]); !ok || h != want {
 		t.Errorf("the pusher's hash = %s (%v), the sync's %s", h, ok, want)
 	}
 }
 
-func TestDocumentSyncSkybits_AnEmbedCrossesAsItsLineBothWays(t *testing.T) {
-	// In code an embed line is served unescaped, so it is an embed here too.
-	e := newSkybitsEnv(t, sbIntro, sbUsage, "<h1>Code</h1>\n<p><code>"+embedLine+"</code></p>", "<h1>More</h1>\n<p>see "+embedLine+" end</p>")
-	embedTarget(t, e.d, e.ctx)
-	docID := e.bind(t, e.ctx, "Guide", "/kb/guide", "both", "local")
-	before := e.f.html()
-	if out := e.sync(t, docID, "both"); out["state"] != syncStateInSync || len(out["conflicts"].([]any)) != 0 {
-		t.Errorf("first sync = %v", out)
-	}
-	if got := e.f.html(); got != before {
-		t.Errorf("the doc is %q, want it as its writer left it", got)
-	}
-	wantLiteralEmbed(t, "the document", storedBodies(t, e.d, e.ctx, docID))
+// oddEmbeds are embed lines whose target reads as other Markdown.
+var oddEmbeds = []string{"![[/kb/Q&A]]", "![[/kb/_drafts/x_]]", "![[a*b* c]]", "![[/kb/a]](x)", "![[A &amp; <b> ~~c~~]]"}
 
-	// An edit there beside the embed leaves the document's line an embed.
-	e.f.edit(t, "end", "edited there")
-	e.sync(t, docID, "both")
-	if got := storedBodies(t, e.d, e.ctx, docID); !strings.Contains(got, "see "+embedLine+" edited there") {
-		t.Errorf("the document = %q, want the edit and the embed line", got)
-	}
-	// An embed made here goes out as its line, and does not come back changed.
-	e.setBody(t, docID, "Usage", "from here "+embedLine)
-	if out := e.sync(t, docID, "both"); out["state"] != syncStateInSync || out["outgoing"] != float64(1) {
-		t.Errorf("sync of an embed made here = %v", out)
-	}
-	if got := e.f.html(); strings.Contains(got, embedSecret) || !strings.Contains(got, "from here "+embedLine) {
-		t.Errorf("the doc is %q", got)
-	}
-	edits := e.f.toolCalls(skybitsToolEdit)
+// embedLines is a Markdown body holding embedLine and every odd one.
+func embedLines(tail string) string {
+	return "see " + embedLine + " and " + strings.Join(oddEmbeds, " and ") + " " + tail
+}
+
+// richDoc is a bound Skybits or Google doc as the tests below use it.
+type richDoc struct {
+	d       *Document
+	ctx     context.Context
+	docID   string
+	setBody func(title, body string)
+	sync    func(direction string) map[string]any
+	do      func(raw string) map[string]any
+	text    func() string // the remote's text
+	edit    func(from, to string)
+	writes  func() int
+}
+
+func onRichDocs(t *testing.T, rule string, run func(t *testing.T, r richDoc)) {
+	t.Run("skybits", func(t *testing.T) {
+		e := newSkybitsEnv(t, sbIntro, sbUsage)
+		embedTarget(t, e.d, e.ctx)
+		id := e.bind(t, e.ctx, "Guide", "/kb/guide", "both", rule)
+		e.sync(t, id, "both")
+		run(t, richDoc{d: e.d, ctx: e.ctx, docID: id,
+			setBody: func(title, body string) { t.Helper(); e.setBody(t, id, title, body) },
+			sync:    func(dir string) map[string]any { t.Helper(); return e.sync(t, id, dir) },
+			do:      func(raw string) map[string]any { t.Helper(); return syncDo(t, e.d, e.ctx, raw) },
+			text:    func() string { return html.UnescapeString(e.f.html()) },
+			edit:    func(from, to string) { t.Helper(); e.f.edit(t, from, to) },
+			writes:  func() int { return e.f.toolCalls(skybitsToolEdit) }})
+	})
+	t.Run("gdocs", func(t *testing.T) {
+		e := newGDocsEnv(t)
+		embedTarget(t, e.d, e.ctx)
+		id := e.bind(t, e.ctx, "both", rule)
+		e.sync(t, id, "both")
+		run(t, richDoc{d: e.d, ctx: e.ctx, docID: id,
+			setBody: func(title, body string) { t.Helper(); e.setBody(t, id, title, body) },
+			sync:    func(dir string) map[string]any { t.Helper(); return e.sync(t, id, dir) },
+			do:      func(raw string) map[string]any { t.Helper(); return syncDo(t, e.d, e.ctx, raw) },
+			text:    e.paraText,
+			edit: func(from, to string) {
+				t.Helper()
+				if !e.g.ReplaceText(from, to) {
+					t.Fatalf("no %q to edit", from)
+				}
+			},
+			writes: func() int { return e.f.toolCalls(gdocsToolUpdate) }})
+	})
+}
+
+func (r richDoc) quiet(t *testing.T) {
+	t.Helper()
+	n := r.writes()
 	for _, dir := range []string{"pull", "push", "both"} {
-		if out := e.sync(t, docID, dir); out["written"] != false || out["state"] != syncStateInSync {
+		if out := r.sync(dir); out["written"] != false || out["state"] != syncStateInSync {
 			t.Errorf("%s with no edit = %v", dir, out)
 		}
 	}
-	if e.f.toolCalls(skybitsToolEdit) != edits {
+	if r.writes() != n {
 		t.Error("a sync with no edit wrote the doc")
 	}
 }
 
-func TestDocumentSyncGDocs_AnEmbedCrossesAsItsLineBothWays(t *testing.T) {
-	e := newGDocsEnv(t)
-	embedTarget(t, e.d, e.ctx)
-	e.g.Heading(1, "More")
-	e.g.Text("see " + embedLine + " end")
-	e.g.Heading(1, "Code")
-	e.g.Para(gdocstest.Run{Text: "x "}, gdocstest.Run{Text: "y"})
-	e.g.Code(embedLine)
-	docID := e.bind(t, e.ctx, "both", "local")
-	before := e.paraText()
-	if out := e.sync(t, docID, "both"); out["state"] != syncStateInSync || len(out["conflicts"].([]any)) != 0 {
-		t.Errorf("first sync = %v", out)
-	}
-	if got := e.paraText(); got != before {
-		t.Errorf("the doc is %q, want it as its writer left it", got)
-	}
-	wantLiteralEmbed(t, "the document", storedBodies(t, e.d, e.ctx, docID))
-
-	if !e.g.ReplaceText("end", "edited there") {
-		t.Fatal("no text to edit")
-	}
-	e.sync(t, docID, "both")
-	if got := storedBodies(t, e.d, e.ctx, docID); !strings.Contains(got, "see "+embedLine+" edited there") {
-		t.Errorf("the document = %q, want the edit and the embed line", got)
-	}
-	e.setBody(t, docID, "Usage", "from here "+embedLine)
-	if out := e.sync(t, docID, "both"); out["state"] != syncStateInSync || out["outgoing"] != float64(1) {
-		t.Errorf("sync of an embed made here = %v", out)
-	}
-	if got := e.paraText(); strings.Contains(got, embedSecret) || !strings.Contains(got, "from here "+embedLine) {
-		t.Errorf("the doc is %q", got)
-	}
-	writes := e.f.toolCalls(gdocsToolUpdate)
-	for _, dir := range []string{"pull", "push", "both"} {
-		if out := e.sync(t, docID, dir); out["written"] != false || out["state"] != syncStateInSync {
-			t.Errorf("%s with no edit = %v", dir, out)
+// An embed made here goes out as its line whatever its target holds, and an
+// edit there beside it leaves the document's line an embed.
+func TestDocumentSyncRichDocs_AnEmbedSurvivesARemoteEditBesideIt(t *testing.T) {
+	onRichDocs(t, "local", func(t *testing.T, r richDoc) {
+		r.setBody("Usage", embedLines("tail"))
+		if out := r.sync("both"); out["state"] != syncStateInSync || out["outgoing"] != float64(1) {
+			t.Errorf("sync of embeds made here = %v", out)
 		}
-	}
-	if e.f.toolCalls(gdocsToolUpdate) != writes {
-		t.Error("a sync with no edit wrote the doc")
+		if got := r.text(); !strings.Contains(got, embedLines("tail")) || strings.Contains(got, embedSecret) {
+			t.Errorf("the doc is %q, want %q in it", got, embedLines("tail"))
+		}
+		r.quiet(t)
+		for _, dir := range []string{"pull", "both"} {
+			r.edit("tail", "tail edited by "+dir)
+			if out := r.sync(dir); out["state"] != syncStateInSync || out["updated"] != float64(1) {
+				t.Errorf("%s of an edit there = %v", dir, out)
+			}
+			r.quiet(t)
+		}
+		if got := storedBodies(t, r.d, r.ctx, r.docID); !strings.Contains(got, embedLines("tail edited by both edited by pull")) {
+			t.Errorf("the document = %q, want the edits and every embed line", got)
+		}
+	})
+}
+
+// An embed line typed there is text here: a writer of the remote cannot make
+// this side embed a document. The same line here is still one to its author.
+func TestDocumentSyncRichDocs_AnEmbedTypedThereIsText(t *testing.T) {
+	onRichDocs(t, "local", func(t *testing.T, r richDoc) {
+		r.setBody("Usage", "see ![[/kb/other]] tail")
+		r.sync("both")
+		r.edit("tail", embedLine)
+		if out := r.sync("both"); out["state"] != syncStateInSync || len(out["conflicts"].([]any)) != 0 {
+			t.Errorf("sync = %v", out)
+		}
+		got := storedBodies(t, r.d, r.ctx, r.docID)
+		if strings.Contains(got, embedLine) || !strings.Contains(got, `see ![[/kb/other]] !\[\[/kb/secret\_plan\]\]`) {
+			t.Errorf("the document = %q, want the typed line as text beside the embed", got)
+		}
+		if out := r.do(fmt.Sprintf(`{"op":"export_md","scope":"user","document_id":%q,"include_metadata":false}`, r.docID)); strings.Contains(asStr(out["markdown"]), embedSecret) {
+			t.Errorf("export_md expands a line typed there: %v", out)
+		}
+		if !strings.Contains(r.text(), embedLine) {
+			t.Errorf("the doc is %q, want the typed line left as it is", r.text())
+		}
+		r.quiet(t)
+	})
+}
+
+// A conflict that takes the remote's part keeps the document's embeds, when
+// the rule decides and when a person does; the record shows them as written.
+func TestDocumentSyncRichDocs_TakingTheRemotesPartKeepsTheEmbeds(t *testing.T) {
+	for _, rule := range []string{syncConflictRemote, syncConflictHold} {
+		t.Run(rule, func(t *testing.T) {
+			onRichDocs(t, rule, func(t *testing.T, r richDoc) {
+				r.setBody("Usage", embedLines("tail"))
+				r.sync("both")
+				r.setBody("Usage", embedLines("changed here"))
+				r.edit("tail", "changed there")
+				if out := r.sync("both"); len(out["conflicts"].([]any)) != 1 {
+					t.Fatalf("sync = %v, want one conflict", out)
+				}
+				recs := r.do(fmt.Sprintf(`{"op":"list_conflicts","scope":"user","id":%q}`, r.docID))["conflicts"].([]any)
+				if len(recs) != 1 {
+					t.Fatalf("records = %v", recs)
+				}
+				rec := recs[0].(map[string]any)
+				for side, want := range map[string]string{"base": "tail", "local": "changed here", "remote": "changed there"} {
+					if got := asStr(rec[side].(map[string]any)["body"]); got != embedLines(want) {
+						t.Errorf("the record's %s = %q, want %q", side, got, embedLines(want))
+					}
+				}
+				if rule == syncConflictHold {
+					r.do(fmt.Sprintf(`{"op":"resolve_conflict","scope":"user","id":%q,"conflict_id":%q,"take":"remote"}`, r.docID, rec["id"]))
+				}
+				if got := storedBodies(t, r.d, r.ctx, r.docID); !strings.Contains(got, embedLines("changed there")) {
+					t.Errorf("the document = %q, want %q", got, embedLines("changed there"))
+				}
+				r.sync("both")
+				r.quiet(t)
+			})
+		})
 	}
 }
 
-// A base stored when an embed line was still escaped there: an edit to the
-// part on one side is that side's edit, not a conflict.
-func TestDocumentSyncSkybits_ABaseHoldingAnEscapedEmbedIsNoConflict(t *testing.T) {
-	e := newSkybitsEnv(t, "<h1>More</h1>\n<p>see "+embedLine+" end</p>")
-	embedTarget(t, e.d, e.ctx)
-	docID := e.bind(t, e.ctx, "Guide", "/kb/guide", "both", "local")
-	e.sync(t, docID, "both")
-	key, _, err := e.d.resolveScope(e.ctx, "user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	base, err := e.d.loadSyncBase(e.ctx, key, docID)
-	if err != nil || len(base) != 1 {
-		t.Fatalf("base = %v %v", base, err)
-	}
-	base[0].body = `see !\[\[/kb/secret_plan\]\] end`
-	if err := e.d.saveSyncBase(e.ctx, key, docID, base); err != nil {
-		t.Fatal(err)
-	}
-	e.setBody(t, docID, "More", "see "+embedLine+" edited here")
-	if out := e.sync(t, docID, "both"); out["state"] != syncStateInSync || len(out["conflicts"].([]any)) != 0 || out["outgoing"] != float64(1) {
-		t.Errorf("sync = %v, want one outgoing part and no conflict", out)
-	}
-	if got := e.f.html(); !strings.Contains(got, "see "+embedLine+" edited here") {
-		t.Errorf("the doc is %q", got)
-	}
+// The opening text is a part like any other.
+func TestDocumentSyncRichDocs_AnEmbedInTheOpeningTextSurvives(t *testing.T) {
+	onRichDocs(t, "local", func(t *testing.T, r richDoc) {
+		root := r.do(fmt.Sprintf(`{"op":"get_document","scope":"user","document_id":%q}`, r.docID))["root_chunk_id"]
+		c := r.do(fmt.Sprintf(`{"op":"get_chunk","scope":"user","id":%q}`, root))
+		r.do(fmt.Sprintf(`{"op":"update_chunk","scope":"user","id":%q,"revision":%v,"body":%q}`, root, c["revision"], embedLines("opening")))
+		if out := r.sync("both"); out["state"] != syncStateInSync {
+			t.Errorf("sync = %v", out)
+		}
+		r.edit("opening", "edited there")
+		r.sync("both")
+		if got := storedBodies(t, r.d, r.ctx, r.docID); !strings.Contains(got, embedLines("edited there")) {
+			t.Errorf("the document = %q, want %q", got, embedLines("edited there"))
+		}
+		r.quiet(t)
+	})
+}
+
+// The first sync after a release that wrote the target's text there.
+func TestDocumentSyncRichDocs_ABindingSyncedWithExpandedEmbedsGetsItsLineBack(t *testing.T) {
+	onRichDocs(t, "local", func(t *testing.T, r richDoc) {
+		// As a release that expanded embeds left it: the copy there and in the base.
+		r.setBody("Usage", "see "+embedSecret)
+		r.sync("both")
+		key, _, err := r.d.resolveScope(r.ctx, "user")
+		if err != nil {
+			t.Fatal(err)
+		}
+		base, err := r.d.loadSyncBase(r.ctx, key, r.docID)
+		if err != nil || !strings.Contains(fmt.Sprint(base), embedSecret) {
+			t.Fatalf("base = %v %v, want the copy", base, err)
+		}
+		r.setBody("Usage", "see "+embedLine)
+		if out := r.sync("both"); out["state"] != syncStateInSync || out["outgoing"] != float64(1) || len(out["conflicts"].([]any)) != 0 {
+			t.Errorf("sync = %v, want one outgoing part and no conflict", out)
+		}
+		if got := r.text(); strings.Contains(got, embedSecret) || !strings.Contains(got, "see "+embedLine) {
+			t.Errorf("the doc is %q, want the embed line back", got)
+		}
+	})
 }
 
 // A peer binding carries bodies as they are stored.

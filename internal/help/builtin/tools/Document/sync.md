@@ -79,8 +79,11 @@ state, and a link a judge refuted or an operator rejected stays where it is.
 
 ## Embeds
 
-A `![[target]]` line crosses as that line, in both directions, on every kind
-of binding. A sync never writes the target's text to the other side.
+A sync never writes an embed's target text to the other side, on any kind of
+binding: a `![[target]]` line goes out as that line. A line added in a git file
+or on a peer becomes an embed here. A line typed in Skybits or Google Docs comes
+in as plain text, unless this document already holds that embed or the line is
+inside code.
 
 ## Arguments
 

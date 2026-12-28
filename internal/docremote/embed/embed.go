@@ -1,61 +1,105 @@
-// Package embed keeps a loomcycle embed line, `![[target]]`, as it is written
-// when a remote document's text is read as Markdown.
+// Package embed carries a loomcycle embed, `![[target]]`, across a remote that
+// keeps rich text (a Skybits doc, a Google Doc), which holds it as plain text.
 //
-// A remote that keeps rich text (a Skybits doc, a Google Doc) holds an embed as
-// plain text, and its reader escapes the brackets of plain text so they cannot
-// make a link. An escaped embed is no embed any more: a pull would then write
-// `!\[\[target\]\]` over the document's own line. A sync never expands an embed
-// either (internal/tools/builtin gitLocalSnapshot), so the line crosses as it
-// is, both ways.
+// Out: Parser makes the sync's Markdown reader take an embed as the text it
+// is, whatever its target holds (`_drafts`, `a*b*`), instead of reading
+// emphasis, an image or an entity inside it.
+//
+// In: the remote's reader escapes all plain text, so an embed comes back as
+// `!\[\[target\]\]`, which embeds nothing. That is right for text someone typed
+// there: a writer of the remote cannot make this side embed a document.
+// Restore gives back the embeds this side's document already holds, so an edit
+// made there beside one does not turn it into plain text.
 package embed
 
 import (
 	"regexp"
 	"strings"
-	"unicode"
-	"unicode/utf8"
+
+	gast "github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
-var re = regexp.MustCompile(`!\[\[([^\[\]\r\n\v]+)\]\]`)
+var (
+	// re is what the Document tool expands (internal/tools/builtin embedRe).
+	re = regexp.MustCompile(`!\[\[[^\[\]]+\]\]`)
+	// lineRe is an embed at the start of what is left of a line.
+	lineRe = regexp.MustCompile(`^!\[\[[^\[\]\r\n]+\]\]`)
+)
 
-// EscapeAround is s with escape applied to the text around its embeds and each
-// embed left as written. An embed whose own text would read as other inline
-// Markdown is escaped like the rest: leaving it would change what it says on
-// the next read.
-func EscapeAround(s string, escape func(string) string) string {
-	var b strings.Builder
-	last := 0
-	for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
-		if !plain(s[m[2]:m[3]]) || strings.HasPrefix(s[m[1]:], "(") {
-			continue
-		}
-		b.WriteString(escape(s[last:m[0]]))
-		b.WriteString(s[m[0]:m[1]])
-		last = m[1]
-	}
-	b.WriteString(escape(s[last:]))
-	return b.String()
+// Parser is the option that makes goldmark read an embed as literal text. It
+// runs before the link parser (200), which would read `![[a]](b)` as an image,
+// and leaves code spans alone.
+func Parser() parser.Option {
+	return parser.WithInlineParsers(util.Prioritized(inline{}, 150))
 }
 
-// plain reports whether target reads as plain text in Markdown: none of the
-// characters that open inline syntax, and an underscore only inside a word.
-func plain(target string) bool {
-	if strings.ContainsAny(target, "\\*`<>~&|") {
-		return false
+type inline struct{}
+
+func (inline) Trigger() []byte { return []byte{'!'} }
+
+func (inline) Parse(_ gast.Node, block text.Reader, _ parser.Context) gast.Node {
+	line, _ := block.PeekLine()
+	m := lineRe.Find(line)
+	if m == nil {
+		return nil
 	}
-	for i, r := range target {
-		if r != '_' {
-			continue
-		}
-		prev, _ := utf8.DecodeLastRuneInString(target[:i])
-		next, _ := utf8.DecodeRuneInString(target[i+1:])
-		if !word(prev) || !word(next) {
-			return false
-		}
-	}
-	return true
+	s := gast.NewString(append([]byte(nil), m...))
+	s.SetRaw(true) // no entity or backslash in it is resolved
+	block.Advance(len(m))
+	return s
 }
 
-func word(r rune) bool {
-	return r == '_' || (r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r)))
+// In is the embeds in texts, each once.
+func In(texts ...string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range texts {
+		for _, e := range re.FindAllString(t, -1) {
+			if !seen[e] {
+				seen[e] = true
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// Restore is body, a text in canonical's form, with each of embeds that it
+// holds as plain text written as an embed again. A place where that would
+// change what the text says there (inside code) is left as it is, so the
+// result always has body's canonical form.
+func Restore(body string, embeds []string, canonical func(string) string) string {
+	want := ""
+	same := func(s string) bool {
+		if want == "" {
+			want = canonical(body)
+		}
+		return canonical(s) == want
+	}
+	for _, e := range embeds {
+		plain := canonical(e)
+		if plain == e || plain == "" || !strings.Contains(body, plain) {
+			continue
+		}
+		if all := strings.ReplaceAll(body, plain, e); same(all) {
+			body = all
+			continue
+		}
+		for from := 0; ; {
+			i := strings.Index(body[from:], plain)
+			if i < 0 {
+				break
+			}
+			i += from
+			if one := body[:i] + e + body[i+len(plain):]; same(one) {
+				body, from = one, i+len(e)
+			} else {
+				from = i + len(plain)
+			}
+		}
+	}
+	return body
 }

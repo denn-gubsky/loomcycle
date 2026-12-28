@@ -255,6 +255,7 @@ func (d *Document) prepareSkybitsDoc(ctx context.Context, key sqlmem.ScopeKey, m
 		return nil, err
 	}
 	w.local = canonicalSkybits(local)
+	w.restore = restoreEmbeds(local, skybits.Canonical)
 	if w.base, err = d.loadSyncBase(ctx, key, b.DocumentID); err != nil {
 		return nil, err
 	}
@@ -263,7 +264,6 @@ func (d *Document) prepareSkybitsDoc(ctx context.Context, key sqlmem.ScopeKey, m
 	}
 	// The title does not cross: it is this side's on both sides, in the base too.
 	w.headBase.title = w.local.headTitle
-	recanonBase(w.gitDocWork, skybits.Canonical)
 	w.hasBase = len(w.base) > 0 || w.hasHeadBase || b.RemoteRevision != ""
 	if !r.exists {
 		return w, nil
@@ -800,7 +800,7 @@ func (d *Document) resolveSkybitsConflict(ctx context.Context, key sqlmem.ScopeK
 	chosen := local
 	switch in.Take {
 	case conflictTakeRemote:
-		chosen = remote
+		chosen = mdChunk{title: remote.title, body: w.taken(remote.body)}
 	case conflictTakeText:
 		chosen = mdChunk{title: local.title, body: in.Body}
 		if strings.TrimSpace(in.Title) != "" {

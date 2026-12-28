@@ -41,6 +41,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -335,6 +336,29 @@ type gitDocWork struct {
 	// is compared in (a Skybits binding's canonical Markdown, RFC IC P5); nil
 	// compares the document's text as it is (git).
 	canon func(gitLocalDoc) gitLocalDoc
+	// restore, when set, gives a text read from the remote the embeds this
+	// document holds, which the remote's reader answers as plain text; nil takes
+	// the text as it is (git).
+	restore func(string) string
+}
+
+// taken is a text of the remote's as this side stores it.
+func (w *gitDocWork) taken(body string) string {
+	if w.restore == nil {
+		return body
+	}
+	return w.restore(body)
+}
+
+// restoreEmbeds is a gitDocWork's restore for a document (as stored, not yet
+// canonical) and the canonical form of its remote.
+func restoreEmbeds(l gitLocalDoc, canonical func(string) string) func(string) string {
+	texts := []string{l.headBody}
+	for _, p := range l.parts {
+		texts = append(texts, p.c.body)
+	}
+	embeds := embed.In(texts...)
+	return func(body string) string { return embed.Restore(body, embeds, canonical) }
 }
 
 // snapshotFor reads the document again for w, in the form w compares in.

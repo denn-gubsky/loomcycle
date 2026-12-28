@@ -80,7 +80,7 @@ func unrenderable(what string) error { return &UnrenderableError{What: what} }
 // MaxMarkdownBytes bounds the Markdown the writer reads.
 const MaxMarkdownBytes = 8 << 20
 
-var mdParser = goldmark.New(goldmark.WithExtensions(east.Table, east.Strikethrough)).Parser()
+var mdParser = goldmark.New(goldmark.WithExtensions(east.Table, east.Strikethrough), goldmark.WithParserOptions(embed.Parser())).Parser()
 
 // toModel reads a part's Markdown as paragraphs.
 func toModel(src string) ([]para, error) {
@@ -206,7 +206,7 @@ func inlinesToModel(n gast.Node, src []byte, st run) ([]run, error) {
 		switch v := c.(type) {
 		case *gast.Text:
 			r := st
-			r.text = string(util.UnescapePunctuations(util.ResolveNumericReferences(util.ResolveEntityNames(v.Segment.Value(src)))))
+			r.text = unescapeText(v.Segment.Value(src))
 			switch {
 			case v.HardLineBreak():
 				r.text += "\v"
@@ -283,6 +283,25 @@ func inlinesToModel(n gast.Node, src []byte, st run) ([]run, error) {
 		}
 	}
 	return out, nil
+}
+
+// unescapeText is a text node as the text it stands for. An escaped `&` starts
+// no entity, so `\&amp;`, which escapeText writes for the text "&amp;", reads
+// back as that text.
+func unescapeText(b []byte) string {
+	var out strings.Builder
+	resolve := func(s []byte) { out.Write(util.ResolveNumericReferences(util.ResolveEntityNames(s))) }
+	last := 0
+	for i := 0; i+1 < len(b); i++ {
+		if b[i] == '\\' && util.IsPunct(b[i+1]) {
+			resolve(b[last:i])
+			out.WriteByte(b[i+1])
+			i++
+			last = i + 1
+		}
+	}
+	resolve(b[last:])
+	return out.String()
 }
 
 // linkable is a link destination a Google Doc takes: an absolute http(s) or
@@ -533,7 +552,7 @@ func renderRuns(rs []run, s int) string {
 func plainMD(s string) string {
 	parts := strings.Split(s, "\v")
 	for i, p := range parts {
-		parts[i] = embed.EscapeAround(p, escapeText)
+		parts[i] = escapeText(p)
 	}
 	return strings.Join(parts, "\\\n")
 }

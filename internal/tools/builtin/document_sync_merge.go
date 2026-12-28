@@ -212,17 +212,6 @@ func gitHeadMerge(local, remote, base mdChunk, hasBase, firstSync bool, rule str
 	return "", true
 }
 
-// recanonBase puts a base in the form canonical gives now. The base was stored
-// in the form its sync compared in; without this a release that changes that
-// form (an embed line is no longer escaped) would make every part it touches
-// read as changed on both sides.
-func recanonBase(w *gitDocWork, canonical func(string) string) {
-	for i := range w.base {
-		w.base[i].body = canonical(w.base[i].body)
-	}
-	w.headBase.body = canonical(w.headBase.body)
-}
-
 // massChangeLimit is the most parts a sync with a base may change before the
 // guard stops it: a share of the base's parts (storage.sync_max_change_percent,
 // default 30%), and never fewer than three.
@@ -465,8 +454,15 @@ func (d *Document) mergeGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	if headTake == conflictKeptRemote {
 		rep.TitleUpdated = true
 	}
+	// A record shows, and a person may copy back, an embed as it is written here.
+	for i := range plan.conflicts {
+		c := &plan.conflicts[i]
+		c.baseBody, c.local.c.body, c.remote.c.body = w.taken(c.baseBody), w.taken(c.local.c.body), w.taken(c.remote.c.body)
+	}
 	res := &gitMergeResult{after: w.local, plan: plan, headTake: headTake, headClash: headClash,
-		headLocal: mdChunk{title: w.local.headTitle, body: w.local.headBody}, headRemote: w.remoteHead, headBase: headBase}
+		headLocal:  mdChunk{title: w.local.headTitle, body: w.taken(w.local.headBody)},
+		headRemote: mdChunk{title: w.remoteHead.title, body: w.taken(w.remoteHead.body)},
+		headBase:   mdChunk{title: headBase.title, body: w.taken(headBase.body)}}
 
 	// The guard: a sync with a base that would change too much of the document.
 	remoteLocal := map[int]string{}
@@ -502,7 +498,7 @@ func (d *Document) mergeGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope 
 
 	for _, u := range plan.updates {
 		lp, rp := w.local.parts[u[0]], w.remoteOff[u[1]]
-		if err := d.writeGitPart(ctx, key, mscope, lp.c.oldID, w.local.revision[lp.c.oldID], rp.c.title, rp.c.body); err != nil {
+		if err := d.writeGitPart(ctx, key, mscope, lp.c.oldID, w.local.revision[lp.c.oldID], rp.c.title, w.taken(rp.c.body)); err != nil {
 			return res, fmt.Errorf("update part %q: %w", lp.anchor, err)
 		}
 		rep.Written = true
@@ -520,7 +516,7 @@ func (d *Document) mergeGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope 
 		}
 	}
 	if headTake == conflictKeptRemote {
-		if err := d.writeGitPart(ctx, key, mscope, w.local.rootID, w.local.revision[w.local.rootID], w.remoteHead.title, w.remoteHead.body); err != nil {
+		if err := d.writeGitPart(ctx, key, mscope, w.local.rootID, w.local.revision[w.local.rootID], w.remoteHead.title, w.taken(w.remoteHead.body)); err != nil {
 			return res, fmt.Errorf("update the title: %w", err)
 		}
 		rep.Written = true
@@ -544,7 +540,7 @@ func (d *Document) mergeGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope 
 				break
 			}
 		}
-		in := docInput{DocumentID: w.b.DocumentID, ParentID: parent, AfterID: after, Title: rp.c.title, Body: rp.c.body}
+		in := docInput{DocumentID: w.b.DocumentID, ParentID: parent, AfterID: after, Title: rp.c.title, Body: w.taken(rp.c.body)}
 		if after == "" {
 			zero := 0
 			in.Position = &zero

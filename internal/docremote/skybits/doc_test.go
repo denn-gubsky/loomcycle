@@ -3,6 +3,8 @@ package skybits
 import (
 	"strings"
 	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
 
 // probeHTML is read_document's answer for the P0 scratch document (RFC IC
@@ -165,11 +167,49 @@ func TestDocID_TakesAnIDOrADocumentURLOnly(t *testing.T) {
 	}
 }
 
-// An embed line is no Markdown for Skybits: it crosses as the text it is.
-func TestCanonical_KeepsAnEmbedLineAsWritten(t *testing.T) {
-	const src = "see ![[/kb/my_doc]] and [[/kb/link]]\n\n- ![[Some title]]"
-	const want = "see ![[/kb/my_doc]] and \\[\\[/kb/link\\]\\]\n\n- ![[Some title]]"
-	if got := Canonical(src); got != want || Canonical(got) != got {
-		t.Errorf("Canonical = %q (again %q), want %q", got, Canonical(got), want)
+// An embed is text to Skybits, whatever its target holds, and text typed there
+// reads back as text: what it reads as and its canonical form are one.
+func TestCanonical_AnEmbedIsTheTextItIs(t *testing.T) {
+	for src, want := range map[string]string{
+		"see ![[/kb/my_doc]] and [[/kb/link]]": `see !\[\[/kb/my_doc\]\] and \[\[/kb/link\]\]`,
+		"![[/kb/_drafts/x_]] end":              `!\[\[/kb/\_drafts/x\_\]\] end`,
+		"![[a*b*]] **![[Q&A]]**":               `!\[\[a\*b\*\]\] **!\[\[Q&A\]\]**`,
+		"![[/kb/a]](x)":                        `!\[\[/kb/a\]\](x)`,
+		"![[a&amp;b <i>]]":                     `!\[\[a\&amp;b \<i>\]\]`,
+		"`![[/kb/a]]`":                         "`![[/kb/a]]`",
+	} {
+		if got := Canonical(src); got != want || Canonical(got) != got {
+			t.Errorf("Canonical(%q) = %q (again %q), want %q", src, got, Canonical(got), want)
+		}
+	}
+}
+
+// An embed split over nodes, and text outside a paragraph, read as text.
+func TestToMarkdown_TypedEmbedsReadAsTextInTheirCanonicalForm(t *testing.T) {
+	for in, want := range map[string]string{
+		"<p>![[/kb/a]]<u></u>(x)</p>":         `!\[\[/kb/a\]\](x)`,
+		"<p>!<span>[[/kb/a]]</span></p>":      `!\[\[/kb/a\]\]`,
+		`<p>\![[/kb/a]]</p>`:                  `\\!\[\[/kb/a\]\]`,
+		"<blockquote>![[/kb/a]]</blockquote>": `> !\[\[/kb/a\]\]`,
+	} {
+		got, err := ToMarkdown(in)
+		if err != nil || got != want || Canonical(got) != got {
+			t.Errorf("ToMarkdown(%q) = %q %v (canonical %q), want %q", in, got, err, Canonical(got), want)
+		}
+	}
+}
+
+func TestRestore_GivesBackOnlyTheEmbedsNamed(t *testing.T) {
+	embeds := []string{"![[/kb/_drafts/x]]", "![[Q&A]]"}
+	for in, want := range map[string]string{
+		"a ![[/kb/_drafts/x]] b ![[Q&A]] ![[/kb/typed]]": `a ![[/kb/_drafts/x]] b ![[Q&A]] !\[\[/kb/typed\]\]`,
+		"![[Q&A]](x)": "![[Q&A]](x)",
+		// The escaped text inside code is code, not an embed to give back.
+		"![[Q&A]] `!\\[\\[Q&A\\]\\]`": "![[Q&A]] `!\\[\\[Q&A\\]\\]`",
+	} {
+		c := Canonical(in)
+		if got := embed.Restore(c, embeds, Canonical); got != want || Canonical(got) != c {
+			t.Errorf("Restore(%q) = %q, want %q", c, got, want)
+		}
 	}
 }

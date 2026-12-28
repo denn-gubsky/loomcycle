@@ -210,13 +210,13 @@ func (d *Document) prepareGDocsDoc(ctx context.Context, key sqlmem.ScopeKey, msc
 		return nil, err
 	}
 	w.local = canonicalGDocs(local)
+	w.restore = restoreEmbeds(local, gdocs.Canonical)
 	if w.base, err = d.loadSyncBase(ctx, key, b.DocumentID); err != nil {
 		return nil, err
 	}
 	if w.headBase, w.hasHeadBase, err = d.loadSyncHead(ctx, key, b.DocumentID); err != nil {
 		return nil, err
 	}
-	recanonBase(w.gitDocWork, gdocs.Canonical)
 	w.hasBase = len(w.base) > 0 || w.hasHeadBase || b.RemoteRevision != ""
 	remoteTitle := w.headBase.title
 	if r.exists {
@@ -728,7 +728,7 @@ func (d *Document) resolveGDocsConflict(ctx context.Context, key sqlmem.ScopeKey
 	chosen := local
 	switch in.Take {
 	case conflictTakeRemote:
-		chosen = remote
+		chosen = mdChunk{title: remote.title, body: w.taken(remote.body)}
 	case conflictTakeText:
 		chosen = mdChunk{title: local.title, body: in.Body}
 		if strings.TrimSpace(in.Title) != "" {
