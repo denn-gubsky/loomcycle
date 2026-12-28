@@ -68,7 +68,14 @@ questions:
       private: true
   - variable: secret_key
     label: Secret key (LOOMCYCLE_SECRET_KEY)
-    description: 'Base64 of 32 random bytes (`openssl rand -base64 32`). Required once more than one principal exists — a tenant token minted in Settings beside the auth token, a sign-in gate, or LOOMCYCLE_ACL shadow/enforce — because the audit trail is signed with it; without it the app stops booting. Also encrypts stored credentials. Keep it: changing it needs LOOMCYCLE_SECRET_KEY_PREVIOUS.'
+    description: 'Base64 of 32 random bytes (`openssl rand -base64 32`). Required once more than one principal exists — a tenant token minted in Settings beside the auth token, a sign-in gate, or LOOMCYCLE_ACL shadow/enforce — because the audit trail is signed with it; without it the app stops booting. Also encrypts stored credentials. Keep it: to change it, put the old key in the next field.'
+    group: Secrets
+    schema:
+      type: string
+      private: true
+  - variable: secret_key_previous
+    label: Previous secret key (LOOMCYCLE_SECRET_KEY_PREVIOUS)
+    description: 'Only while you change the secret key: the old key, so what was stored under it still opens. Leave empty otherwise. After the change run `loomcycle secrets reseal` in the app shell, and clear this field only when `loomcycle secrets status` says that the previous key is no longer needed.'
     group: Secrets
     schema:
       type: string
