@@ -205,6 +205,11 @@ func (m *Manager) restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDum
 	if key.Scope == runScope {
 		return fmt.Errorf("sqlmem: the run scope is not restorable")
 	}
+	if m.dialect == dialectSQLite {
+		if err := checkSQLiteDumpDDL(dump); err != nil {
+			return err
+		}
+	}
 	agent, docPart, err := m.planRestore(ctx, key, dump)
 	if err != nil {
 		return err
