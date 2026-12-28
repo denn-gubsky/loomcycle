@@ -143,9 +143,17 @@ work under it:
 - the one that waits is its sub-agent, or a member of its team walk.
 
 In the first two cases it lends the slot later, while it still waits, if
-that work ends. A program whose first model call comes after the run lent
-its slot takes the slot back; with no slot free the call is refused with
-`rate_limited`, to be tried again.
+that work ends. A model call of a program that finds the slot lent (its
+first call may come after the run has parked) takes it back. With no slot
+free the call waits up to 10 seconds, in its user's turn, and is then
+refused with `rate_limited`, to be tried again. Compacting an idle chat by
+hand needs a slot too, for the summary: with none free in 10 seconds it is
+refused (429, `no_run_slot`).
+
+At most 512 waiting runs per process lend their slots, whoever's they are;
+past that a run that waits keeps its slot. So one user with more open
+chats than that can still hold every slot. A per-user cap
+(`max_concurrent_runs_per_user`) is the remedy.
 
 ## Anonymous calls bypass the per-user cap
 
