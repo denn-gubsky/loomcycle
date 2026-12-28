@@ -36,7 +36,7 @@ call is refused whatever the grant says.
 | Document | `agent`, `user`, `tenant` | `user` | `agent` and `user` are open; `tenant` needs BOTH `memory_scopes` and `sql_scopes` to include `tenant` |
 | Path | `agent`, `user`, `tenant` | `agent` | open; the tree you name must match where the resource lives |
 | History | `self`, `user`, `tenant`, `global` | `user` when granted, else `self` | the agent's `history_scope`; unset means `user` |
-| CredentialDef | `tenant`, `user`, `agent` | `tenant` | open |
+| CredentialDef | `tenant`, `user`, `agent` | `tenant` | `user` and `agent` are open; a `tenant` credential is changed only by an operator, or a run an operator started (anyone in the tenant may use it and read its metadata) |
 
 Two traps in that table:
 
