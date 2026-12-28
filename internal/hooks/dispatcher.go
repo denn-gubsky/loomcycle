@@ -237,7 +237,7 @@ func (d *Dispatcher) RunPre(ctx context.Context, ident Identity, tu ToolCall) Pr
 			// Fail-mode branch: open → pass through, closed → synthesize
 			// a deny error so the loop short-circuits.
 			decisions = append(decisions, Decision{Owner: h.Owner, Name: h.Name, Phase: PhasePre,
-				Kind: "unavailable", FailMode: failModeOf(h), Reason: DecisionReason(err)})
+				Kind: "unavailable", FailMode: FailModeFor(h, err), Reason: DecisionReason(err)})
 			if ctx.Err() != nil {
 				slog.WarnContext(ctx, "hooks: pre hook failed (run ended)", "hook", h.Owner+"/"+h.Name, "err", err)
 				// The run was cancelled while the hook ran (a code hook can be
@@ -245,7 +245,7 @@ func (d *Dispatcher) RunPre(ctx context.Context, ident Identity, tu ToolCall) Pr
 				// of a run that is already over.
 				return PreOutcome{Deny: &ToolResult{IsError: true, Text: "tool_call cancelled: the run ended while hook " + h.Owner + "/" + h.Name + " was deciding"}, Decisions: decisions}
 			}
-			if h.FailMode == FailClosed {
+			if FailModeFor(h, err) == FailClosed {
 				slog.WarnContext(ctx, "hooks: pre hook failed (fail_mode=closed)", "hook", h.Owner+"/"+h.Name, "err", err)
 				return PreOutcome{Deny: &ToolResult{
 					IsError: true,
@@ -388,8 +388,8 @@ func (d *Dispatcher) RunPost(ctx context.Context, ident Identity, tu ToolCall, o
 		var res PostHookResult
 		if err := d.invoke(ctx, h, &call, &res); err != nil {
 			out.Decisions = append(out.Decisions, Decision{Owner: h.Owner, Name: h.Name, Phase: h.Phase,
-				Kind: "unavailable", FailMode: failModeOf(h), Reason: DecisionReason(err)})
-			if h.FailMode == FailClosed {
+				Kind: "unavailable", FailMode: FailModeFor(h, err), Reason: DecisionReason(err)})
+			if FailModeFor(h, err) == FailClosed {
 				slog.WarnContext(ctx, "hooks: "+string(h.Phase)+" hook failed (fail_mode=closed)", "hook", h.Owner+"/"+h.Name, "err", err)
 				out.Result = ToolResult{
 					IsError: true,
@@ -588,9 +588,9 @@ func (d *Dispatcher) RunGate(ctx context.Context, ident Identity, phase Phase, i
 		res, err := d.invokeLifecycle(ctx, h, ident, info)
 		if err != nil {
 			out.Decisions = append(out.Decisions, Decision{Owner: h.Owner, Name: h.Name, Phase: h.Phase,
-				Kind: "unavailable", FailMode: failModeOf(h), Reason: DecisionReason(err)})
-			if h.FailMode == FailClosed || ctx.Err() != nil {
-				slog.WarnContext(ctx, "hooks: "+string(phase)+" hook failed", "hook", h.Owner+"/"+h.Name, "fail_mode", string(failModeOf(h)), "err", err)
+				Kind: "unavailable", FailMode: FailModeFor(h, err), Reason: DecisionReason(err)})
+			if FailModeFor(h, err) == FailClosed || ctx.Err() != nil {
+				slog.WarnContext(ctx, "hooks: "+string(phase)+" hook failed", "hook", h.Owner+"/"+h.Name, "fail_mode", string(FailModeFor(h, err)), "err", err)
 				out.Denied, out.Reason = true, "hook "+h.Owner+"/"+h.Name+" is unavailable"
 				out.AdditionalContext = nil
 				return out
@@ -717,7 +717,7 @@ func (d *Dispatcher) RunAgentStop(ctx context.Context, ident Identity, stop Life
 		res, err := d.invokeLifecycle(ctx, h, ident, stop)
 		if err != nil {
 			out.Decisions = append(out.Decisions, Decision{Owner: h.Owner, Name: h.Name, Phase: h.Phase,
-				Kind: "unavailable", FailMode: failModeOf(h), Reason: DecisionReason(err)})
+				Kind: "unavailable", FailMode: FailModeFor(h, err), Reason: DecisionReason(err)})
 			if ctx.Err() != nil {
 				// The run ended while the hook was deciding. Reported as allow,
 				// the loop left normally and recorded an answer nobody approved
@@ -726,7 +726,7 @@ func (d *Dispatcher) RunAgentStop(ctx context.Context, ident Identity, stop Life
 				out.Kind, out.Reason, out.By = StopCancelled, "the run ended while hook "+name+" was deciding", name
 				return out
 			}
-			if h.FailMode == FailClosed {
+			if FailModeFor(h, err) == FailClosed {
 				slog.WarnContext(ctx, "hooks: agent_stop hook failed (fail_mode=closed, holding)", "hook", name, "err", err)
 				if out.Kind == StopAllow {
 					out.Kind, out.Reason, out.By = StopHold, "hook "+name+" is unavailable", name

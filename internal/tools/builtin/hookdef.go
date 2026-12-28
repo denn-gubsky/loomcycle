@@ -52,7 +52,7 @@ type HookDef struct {
 
 	// CompileCode parses a code-js body. nil (no runner wired) refuses a
 	// code body: one nothing compiled must not be stored.
-	CompileCode func(src string) error
+	CompileCode func(ctx context.Context, src string) error
 
 	// MaxDescriptionBytes caps the free-text rationale on create/fork. 0 = no
 	// cap. (The hook's own description is capped by hooks.MaxDescriptionBytes.)
@@ -238,7 +238,7 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 		if h.CompileCode == nil {
 			return errResult(fmt.Sprintf("%s: a code-js body cannot be compiled here (no code-hook runner is wired)", op)), nil
 		}
-		if err := h.CompileCode(def.Body.Code); err != nil {
+		if err := h.CompileCode(ctx, def.Body.Code); err != nil {
 			return errResult(fmt.Sprintf("%s: body.code: %s", op, err)), nil
 		}
 	}

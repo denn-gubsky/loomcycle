@@ -2,6 +2,7 @@ package codejs
 
 import (
 	"context"
+	"errors"
 	"os"
 	"runtime"
 	"strings"
@@ -37,7 +38,7 @@ func TestCodeJS_BudgetEndsATurnStuckInAMatch(t *testing.T) {
 	// The body is then stopped, not abandoned, and shows nothing: try a larger one.
 	for budget := 20 * time.Millisecond; ; budget *= 2 {
 		p := New(Config{CodeRoot: root, RunTimeout: budget})
-		p.bodies = new(Abandoner)
+		p.bodies = NewPool(4, 4)
 		start := time.Now()
 		got := runErr(t, p, providers.RunMeta{AgentName: "stuck", StartedAt: start})
 		if !strings.Contains(got, "code_agent_timeout") {
@@ -56,7 +57,7 @@ func TestCodeJS_BudgetEndsATurnStuckInAMatch(t *testing.T) {
 func TestCodeJS_CancelEndsATurnStuckInAMatch(t *testing.T) {
 	root := writeAgent(t, "stuck", slowMatch+`; function run(){ return {}; }`)
 	p := New(Config{CodeRoot: root, RunTimeout: time.Minute})
-	p.bodies = new(Abandoner)
+	p.bodies = NewPool(4, 4)
 	ctx, cancel := context.WithCancel(providers.WithRunMeta(context.Background(), providers.RunMeta{AgentName: "stuck", StartedAt: time.Now()}))
 	defer cancel()
 	before := matching()
@@ -120,25 +121,75 @@ func TestCodeJS_TheStretchLimitStartsAgainAtEveryToolCall(t *testing.T) {
 	}
 }
 
-func TestCodeJS_TooManyAbandonedBodiesRefuseTheNext(t *testing.T) {
-	root := writeAgent(t, "ok", `function run(){ return {final_text: "ran"}; }`)
-	p := New(Config{CodeRoot: root})
-	if p.bodies != ProcessBodies() {
-		t.Error("the provider has a count of its own")
+func TestCodeJS_ATenantAtItsLimitIsRefusedAndNoOtherIs(t *testing.T) {
+	p := New(Config{CodeRoot: writeAgent(t, "ok", `function run(){ return {final_text: "ran"}; }`)})
+	if p.bodies != AgentPool() {
+		t.Error("the provider has a pool of its own")
 	}
-	p.bodies = new(Abandoner)
-	release := make(chan struct{})
+	p.bodies = NewPool(2, 8)
+	release, interrupted := make(chan struct{}), make(chan struct{})
 	defer close(release)
-	interrupted := make(chan struct{})
 	close(interrupted)
 	var wg sync.WaitGroup
-	for range maxAbandoned {
-		wg.Go(func() { _ = p.bodies.Run(context.Background(), "test", interrupted, func() { <-release }) })
+	for range 2 {
+		slot, err := p.bodies.Acquire(context.Background(), "a", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Go(func() { _ = slot.Run(context.Background(), "test", interrupted, func() { <-release }) })
 	}
 	wg.Wait()
-	got := runErr(t, p, providers.RunMeta{AgentName: "ok", StartedAt: time.Now()})
-	if !strings.Contains(got, "code_agent_refused") || !strings.Contains(got, "restarts") {
-		t.Errorf("error = %q, want a refusal", got)
+	if got := runErr(t, p, providers.RunMeta{AgentName: "ok", TenantID: "a", StartedAt: time.Now()}); !strings.Contains(got, "code_agent_refused") || !strings.Contains(got, "restarts") {
+		t.Errorf("tenant a: error = %q, want a refusal", got)
+	}
+	if got := runErr(t, p, providers.RunMeta{AgentName: "ok", TenantID: "b", StartedAt: time.Now()}); got != "" {
+		t.Errorf("tenant b: error = %q, want none", got)
+	}
+}
+
+// The slot is taken before a body starts, so bodies admitted together cannot
+// pass the limits when they are all abandoned later.
+func TestPool_LimitsHoldForRunningBodies(t *testing.T) {
+	p := NewPool(2, 3)
+	take := func(tenant string) (*Slot, error) { return p.Acquire(context.Background(), tenant, time.Millisecond) }
+	var slots []*Slot
+	for _, tenant := range []string{"a", "a", "b"} {
+		s, err := take(tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slots = append(slots, s)
+	}
+	for _, tenant := range []string{"a", "b", "c"} {
+		if _, err := take(tenant); !errors.Is(err, ErrNoSlot) {
+			t.Errorf("tenant %s: err = %v, want %v", tenant, err, ErrNoSlot)
+		}
+	}
+	slots[2].Close()
+	if _, err := take("a"); !errors.Is(err, ErrNoSlot) {
+		t.Errorf("tenant a passed its own limit: %v", err)
+	}
+	// A waiter gets the slot of a body that ends.
+	got := make(chan error, 1)
+	go func() {
+		_, err := p.Acquire(context.Background(), "a", time.Minute)
+		got <- err
+	}()
+	if err := slots[0].Run(context.Background(), "test", nil, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	slots[0].Close() // nothing after Run
+	if err := <-got; err != nil {
+		t.Errorf("the waiter got %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := p.Acquire(ctx, "a", time.Minute); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want the cancel", err)
+	}
+	slots[1].Close()
+	if p.all.running != 1 || len(p.tenants) != 1 {
+		t.Errorf("%d running, %d tenants, want 1 and 1", p.all.running, len(p.tenants))
 	}
 }
 
@@ -146,7 +197,7 @@ func TestCodeJS_TooManyAbandonedBodiesRefuseTheNext(t *testing.T) {
 func TestCodeJS_AnInterruptedLoopIsNotAbandoned(t *testing.T) {
 	root := writeAgent(t, "spin", `function run(){ while(true){} }`)
 	p := New(Config{CodeRoot: root, RunTimeout: 50 * time.Millisecond})
-	p.bodies = new(Abandoner)
+	p.bodies = NewPool(4, 4)
 	got := runErr(t, p, providers.RunMeta{AgentName: "spin", StartedAt: time.Now()})
 	if !strings.Contains(got, "code_agent_timeout") {
 		t.Errorf("error = %q, want code_agent_timeout", got)
@@ -168,29 +219,45 @@ func TestMatchTimeout_EndsOnlyAnAbandonedMatch(t *testing.T) {
 	}
 }
 
-func TestAbandoner_CountsUntilTheBodyEnds(t *testing.T) {
-	var a Abandoner
-	release := make(chan struct{})
-	interrupted := make(chan struct{})
+func TestPool_ABodyHoldsItsSlotUntilItEnds(t *testing.T) {
+	p := NewPool(1, 1)
+	slot, err := p.Acquire(context.Background(), "a", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, interrupted := make(chan struct{}), make(chan struct{})
 	close(interrupted)
-	if err := a.Run(context.Background(), "test", interrupted, func() { <-release }); err != ErrAbandoned {
+	if err := slot.Run(context.Background(), "test", interrupted, func() { <-release }); err != ErrAbandoned {
 		t.Fatalf("err = %v, want ErrAbandoned", err)
 	}
-	if n := a.Abandoned(); n != 1 {
+	slot.Close()
+	if n := p.Abandoned(); n != 1 {
 		t.Errorf("%d counted while the body runs, want 1", n)
 	}
+	if _, err := p.Acquire(context.Background(), "b", time.Minute); !errors.Is(err, ErrNoSlot) {
+		t.Errorf("err = %v, want %v at once", err, ErrNoSlot)
+	}
 	close(release)
-	for deadline := time.Now().Add(30 * time.Second); a.Abandoned() != 0; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); p.Abandoned() != 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the body ended and is still counted")
 		}
 	}
+	if _, err := p.Acquire(context.Background(), "a", 0); err != nil {
+		t.Errorf("the body ended and still holds its slot: %v", err)
+	}
 }
 
-func TestAbandoner_APanicIsAnError(t *testing.T) {
-	var a Abandoner
-	err := a.Run(context.Background(), "test", nil, func() { panic("boom") })
-	if err == nil || !strings.Contains(err.Error(), "boom") {
+func TestSlot_APanicIsAnError(t *testing.T) {
+	p := NewPool(1, 1)
+	slot, err := p.Acquire(context.Background(), "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := slot.Run(context.Background(), "test", nil, func() { panic("boom") }); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("err = %v, want the panic", err)
+	}
+	if p.all.running != 0 {
+		t.Error("the slot was not given back")
 	}
 }

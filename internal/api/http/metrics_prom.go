@@ -30,9 +30,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -316,7 +318,10 @@ func (s *Server) renderMetricsProm(w http.ResponseWriter, view promView) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "# HELP loomcycle_codejs_abandoned_bodies Code agent and code hook bodies on this replica that did not stop when their time was up and still use a processor core.")
 	fmt.Fprintln(w, "# TYPE loomcycle_codejs_abandoned_bodies gauge")
-	fmt.Fprintf(w, "loomcycle_codejs_abandoned_bodies%s %d\n", replicaLabels, codejs.ProcessBodies().Abandoned())
+	bodies := codejs.AbandonedBodies()
+	for _, kind := range slices.Sorted(maps.Keys(bodies)) {
+		fmt.Fprintf(w, "loomcycle_codejs_abandoned_bodies%s %d\n", mergeLabels(replicaLabels, map[string]string{"kind": kind}), bodies[kind])
+	}
 	fmt.Fprintln(w)
 	writeOTELCounters(w, replicaLabels, lcotel.Stats())
 

@@ -57,7 +57,7 @@ func TestServer_ARecoveredGoroutinePanicIsCountedOnMetrics(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.handleMetricsProm(rec, httptest.NewRequest("GET", "/metrics", nil))
 	body := rec.Body.String()
-	if !strings.Contains(body, "# TYPE loomcycle_codejs_abandoned_bodies gauge\nloomcycle_codejs_abandoned_bodies") {
+	if !strings.Contains(body, "# TYPE loomcycle_codejs_abandoned_bodies gauge\nloomcycle_codejs_abandoned_bodies{kind=\"agent\"} ") {
 		t.Errorf("/metrics misses the abandoned code bodies:\n%s", body)
 	}
 	if !strings.Contains(body, "# TYPE loomcycle_goroutine_panics_total counter") || !strings.Contains(body, fmt.Sprintf(`loomcycle_goroutine_panics_total{goroutine="test.metrics_goroutine"} %d`, want)) {

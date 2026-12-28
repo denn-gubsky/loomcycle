@@ -92,7 +92,7 @@ type Provider struct {
 	capsPatch *providers.CapabilityPatch
 
 	counter atomic.Uint64 // mints unique tool_use IDs for the transcript
-	bodies  *Abandoner
+	bodies  *Pool
 	// maxStretch is the constant of that name, shorter in a test.
 	maxStretch time.Duration
 }
@@ -118,7 +118,7 @@ func New(cfg Config) *Provider {
 		maxWall:       cfg.MaxWall,
 		logger:        logger,
 		id:            providerID,
-		bodies:        ProcessBodies(),
+		bodies:        AgentPool(),
 		maxStretch:    maxStretch,
 	}
 }
@@ -232,7 +232,7 @@ func (p *Provider) Call(ctx context.Context, req providers.Request) (<-chan prov
 		Kind:     "synthetic-code",
 		CodeHash: prog.hash,
 	})
-	go p.runTurn(spanCtx, out, span, meta.AgentName, prog.prog, buildInput(req, meta), extractRecorded(req), toolNames(req), seed, anchorMs, budget, total, clock)
+	go p.runTurn(spanCtx, out, span, meta, prog.prog, buildInput(req, meta), extractRecorded(req), toolNames(req), seed, anchorMs, budget, total, clock)
 	return out, nil
 }
 
@@ -243,7 +243,7 @@ func (p *Provider) Call(ctx context.Context, req providers.Request) (<-chan prov
 // not stop when interrupted is abandoned, so the turn still ends and the run
 // frees its slot. clock is the run's (nil without one), read only to report
 // the time spent waiting when the budget runs out.
-func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span trace.Span, agent string, prog *goja.Program, input map[string]any, recorded []toolRecord, allowed []string, seed uint32, anchorMs int64, budget, total time.Duration, clock *providers.RunClock) {
+func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span trace.Span, meta providers.RunMeta, prog *goja.Program, input map[string]any, recorded []toolRecord, allowed []string, seed uint32, anchorMs int64, budget, total time.Duration, clock *providers.RunClock) {
 	defer close(out)
 	defer span.End()
 	defer func() {
@@ -263,6 +263,21 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 		return
 	}
 
+	// The slot comes before anything that takes time or memory. The wait for it
+	// spends the budget: the run's clock does not stop.
+	asked := time.Now()
+	slot, err := p.bodies.Acquire(ctx, meta.TenantID, budget)
+	if err != nil {
+		msg := "code_agent_refused: " + err.Error()
+		if !errors.Is(err, ErrNoSlot) {
+			msg = stopMessage(ctx, causeCancel, total, clock)
+		}
+		out <- errorEvent(msg)
+		return
+	}
+	defer slot.Close()
+	budget -= time.Since(asked)
+
 	rt := goja.New()
 	rt.SetFieldNameMapper(goja.TagFieldNameMapper("json", true))
 	hardenSandbox(rt, seed, anchorMs)
@@ -281,15 +296,13 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 	go p.interruptWatch(ctx, state, stop, interrupted, budget)
 
 	var events []providers.Event // the body's until Run returns without ErrAbandoned
-	err := p.bodies.Run(ctx, "agent "+agent, interrupted, func() {
+	err = slot.Run(ctx, "agent "+meta.AgentName, interrupted, func() {
 		events = p.evaluate(ctx, state, prog, input, total, clock)
 	})
 	switch {
 	case errors.Is(err, ErrAbandoned):
 		// state still belongs to the body, except the cause, which is atomic.
 		events = []providers.Event{errorEvent(stopMessage(ctx, state.interruptCause(), total, clock))}
-	case errors.Is(err, ErrTooManyAbandoned):
-		events = []providers.Event{errorEvent("code_agent_refused: " + err.Error())}
 	case err != nil:
 		events = []providers.Event{errorEvent("code_agent_threw: " + err.Error())}
 	}

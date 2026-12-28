@@ -365,8 +365,9 @@ tests and snapshot equality.
   interrupt works between instructions. A single call that runs on, such as a
   regular expression that backtracks, is left about 2 seconds after the budget
   ends or the run is cancelled: the run ends, and the call keeps a processor
-  core until it is done. While 4 such calls still run, the server starts no
-  code agent and no code hook (`code_agent_refused`).
+  core until it is done. At most 8 code-agent turns of a tenant run at once
+  on a server, such calls included. A turn over that waits, and when such calls
+  hold all 8 it fails with `code_agent_refused`.
 - **Waiting does not spend the budget.** While `run()` is blocked waiting, the
   run is parked and its budget clock stops. Every wait counts:
   - `Agent` `spawn` and `parallel_spawn`, while the children run (in
