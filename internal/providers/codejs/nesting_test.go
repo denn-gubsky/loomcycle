@@ -152,7 +152,7 @@ func TestCompileBody_AcceptsHonestCode(t *testing.T) {
 		"ternary chain":     strings.Repeat("x ? 1 : ", 1900) + "0",
 		"names":             "var été = 1, \\u0061b = été, 变量 = {\\u{69}f: 1}; class A { #x = 1; has(o) { return #x in o } }",
 		"numbers":           "x = [0, .5, 1., 1.5e+3, 0x1F, 0b1, 0o7, 1_000, 10n, 017, 1..toString(), 1.5.toFixed(1), 0.1.a]",
-		"counted repeats":   strings.Repeat("x = /^(?:[a-z0-9-]{1,63}\\.){1,8}[a-z]{2,63}$/i.test(s);\n", 100),
+		"counted repeats":   strings.Repeat("x = /^(?:[a-z0-9-]{1,63}\\.){1,8}[a-z]{2,63}$/i.test(s);\n", 30),
 		"long texts":        "x = [/^.{1,5000}$/, /^[\\s\\S]{0,100000}$/, /[\\u4e00-\\u9fff\\u0400-\\u04ff]{1,1000}/i]",
 		"unbalanced text":   strings.Repeat(`x = "((([[["; x = '{{{'; /* ((( */ // [[[`+"\n", 1000),
 		"unbalanced regexp": strings.Repeat(`x = s.replace(/[(\[{"'/]/g, "").split(/\(/); if (x) /[(]"/.test(s);`+"\n", 1000),

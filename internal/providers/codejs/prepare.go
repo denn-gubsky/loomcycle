@@ -17,7 +17,7 @@ const maxFoldedKey = 100
 // prepare makes a parsed source safe to hand to goja's compiler, which has no
 // limits of its own and cannot be interrupted. It refuses a source with too long
 // a chain (see maxLinks) or with regular expressions too large to compile (see
-// regexpSize), and makes the compiler leave every operator for run time.
+// regexpCost), and makes the compiler leave every operator for run time.
 //
 // The compiler works out an operator whose operands are constant on a runtime
 // of its own. One short expression, such as a power of BigInt literals, can take
@@ -44,7 +44,7 @@ func prepare(prog *ast.Program) error {
 			seen[reflect.ValueOf(e).Pointer()] = true
 		}
 	}
-	regexps := 0
+	var regexps regexpCost
 	todo := []node{{reflect.ValueOf(prog), 0}}
 	for len(todo) > 0 {
 		v, links := todo[len(todo)-1].v, todo[len(todo)-1].links
@@ -73,8 +73,8 @@ func prepare(prog *ast.Program) error {
 			case *ast.MethodDefinition:
 				key(n.Key, n.Computed)
 			case *ast.RegExpLiteral:
-				if regexps += regexpSize(n.Pattern, n.Flags); regexps > maxRegexpSize {
-					return fmt.Errorf("the regular expressions are too large once their counted repeats, such as (...){100}, are written out; the limit for all of them together is %d characters", maxRegexpSize)
+				if err := regexps.add(n.Pattern, n.Flags); err != nil {
+					return err
 				}
 			}
 			if links++; links > maxLinks {
