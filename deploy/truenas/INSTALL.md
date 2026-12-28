@@ -10,7 +10,7 @@ Replace `APPS2` with your pool name, `PG_HOST` with your Postgres host,
 you use local models), and fill the `CHANGE_ME` / `PASTE_…` placeholders throughout. **All secrets live in an external env file (Phase 4) —
 never in the YAML you paste into the TrueNAS UI.**
 
-> **Image.** This walkthrough uses the distroless **`denngubsky/loomcycle:1.153.0`**
+> **Image.** This walkthrough uses the distroless **`denngubsky/loomcycle:1.195.0`**
 > image: no shell and no toolchain. Agents do not run commands in the runtime's
 > container; they run them in a workspace on a workspace worker (the `Workspace`
 > tool). The [browser + workspace variant](#browser--workspace-variant) below adds a
@@ -112,14 +112,23 @@ conversion:               # file conversion in the worker containers (Phase 5)
 ## Phase 4 — Secrets & the secure env file
 
 Keep **every** secret out of the pasted compose. First generate the two runtime
-tokens:
+tokens and the secret key:
 
 ```sh
-openssl rand -hex 32   # → LOOMCYCLE_AUTH_TOKEN (Web UI + API bearer)
-openssl rand -hex 32   # → LOOMCYCLE_WORKER_TOKEN (the conversion workers present it)
+openssl rand -hex 32      # → LOOMCYCLE_AUTH_TOKEN (Web UI + API bearer)
+openssl rand -hex 32      # → LOOMCYCLE_WORKER_TOKEN (the conversion workers present it)
+openssl rand -base64 32   # → LOOMCYCLE_SECRET_KEY (signs the audit trail, encrypts stored credentials)
 ```
 
-Then write **all** secrets — the two tokens, the Postgres DSNs (they embed the DB
+**Keep a copy of `LOOMCYCLE_SECRET_KEY`** in a password manager. If you lose it, or
+change it without keeping the old one as `LOOMCYCLE_SECRET_KEY_PREVIOUS`, stored
+credentials cannot be read and tokens minted under it stop working. The app does not start without it, because the compose sets
+`LOOMCYCLE_ACL: "shadow"`. On an existing install that already has a key, keep
+that one. An install that already sets `LOOMCYCLE_OPERATOR_TOKEN_PEPPER` keeps it
+when adding the key: tokens hashed under it stop working if it is removed, until
+the boot log reports none left under it.
+
+Then write **all** secrets — the two tokens, the secret key, the Postgres DSNs (they embed the DB
 password), and every provider key — into a root-protected env file on the `config`
 dataset. The compose `env_file:` directive (Phase 5) reads it and injects each
 entry into the container as a real environment variable at deploy time, so nothing
@@ -141,6 +150,7 @@ cat > /mnt/APPS2/loomcycle/config/loomcycle.secrets.env <<'EOF'
 # Write the host + password out in full (e.g. @truenas.local, not @${PG_HOST}).
 LOOMCYCLE_AUTH_TOKEN=PASTE_TOKEN_FROM_ABOVE
 LOOMCYCLE_WORKER_TOKEN=PASTE_WORKER_TOKEN_FROM_ABOVE
+LOOMCYCLE_SECRET_KEY=PASTE_SECRET_KEY_FROM_ABOVE
 LOOMCYCLE_PG_DSN=postgres://loomcycle:CHANGE_ME_STRONG@PG_HOST:5432/loomcycle?sslmode=disable
 LOOMCYCLE_SQLMEM_PG_DSN=postgres://loomcycle:CHANGE_ME_STRONG@PG_HOST:5432/loomcycle_sqlmem?sslmode=disable
 ANTHROPIC_API_KEY=PASTE_PROVIDER_KEY
@@ -195,14 +205,14 @@ Notes:
 name: loomcycle
 services:
   loomcycle-migrate:
-    image: denngubsky/loomcycle:1.153.0
+    image: denngubsky/loomcycle:1.195.0
     user: "65532:65532"
     restart: "no"
     command: ["migrate", "up"]
     env_file:
       - /mnt/APPS2/loomcycle/config/loomcycle.secrets.env   # PG DSNs come from here
   loomcycle:
-    image: denngubsky/loomcycle:1.153.0
+    image: denngubsky/loomcycle:1.195.0
     user: "65532:65532"
     restart: unless-stopped
     depends_on:
@@ -264,7 +274,7 @@ services:
       retries: 5
       start_period: 20s
   conversion-worker:                # file conversion, out of the runtime (see "Conversion workers")
-    image: denngubsky/loomcycle-worker:1.153.0   # same release as the runtime
+    image: denngubsky/loomcycle-worker:1.195.0   # same release as the runtime
     restart: unless-stopped
     depends_on:
       loomcycle:
@@ -302,8 +312,17 @@ networks:
 2. **Health**: the app reports healthy (the `loomcycle health` check passes).
 3. **Web UI**: browse `http://<truenas>:8787/ui`, sign in with `LOOMCYCLE_AUTH_TOKEN`
    → super-admin.
-4. **Mint a tenant token** (no shell): the left menu → **Access → Tokens** →
-   Generate (name, tenant, `substrate:tenant`) → copy the once-shown secret.
+4. **Mint a tenant operator token** (no shell): the left menu → **Access → Tokens** →
+   Generate (name, tenant, `substrate:tenant`) → copy the once-shown secret. This
+   token has full power inside its tenant: it reads every user's chats and changes
+   anything in the tenant. Use it for yourself.
+   For another person, **untick `substrate:tenant`** (the form ticks it for you).
+   Tick `substrate:user` for someone who should only chat and see their own things.
+   For a teammate, tick `runs:create`, `runs:read`, `channel:publish` and
+   `channel:read`: they can also read, change and delete the tenant's shared
+   documents and memory, add agents and schedules, and use the tenant's
+   credentials. Give that level only to people you would trust with that data. See
+   [what each level can do](../../examples/profiles/server/README.md#what-each-token-level-can-do).
 5. **Conversion workers**: both are attached.
    ```sh
    curl -s -H "Authorization: Bearer <LOOMCYCLE_AUTH_TOKEN>" http://<truenas>:8787/metrics \
@@ -611,7 +630,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
    and its `--id`, so one `workers:attach` token serves both), with its own `--id`:
    ```yaml
      workspace-worker-dev:
-       image: denngubsky/loomcycle-ws-worker:1.175.0   # the same release as workspace-worker
+       image: denngubsky/loomcycle-ws-worker:1.195.0   # the same release as workspace-worker
        command: [--role, workspace, --id, ws-dev]      # keep the id across restarts
        restart: unless-stopped
        depends_on:
@@ -639,7 +658,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
        networks: [workers, dockerapi-dev]
 
      docker-filter-dev:
-       image: denngubsky/loomcycle-ws-worker:1.175.0
+       image: denngubsky/loomcycle-ws-worker:1.195.0
        command: [--role, docker-filter, --id, ws-dev]   # the dev worker's own id
        restart: unless-stopped
        environment: *wsdev-settings
@@ -702,6 +721,7 @@ runtime's image needs no ffmpeg or poppler, so any of the runtime images works.
 | `loomcycle_conversion_workers 0`, and the worker logs repeat a failed or refused attach | The token differs between `loomcycle.secrets.env` and `loomcycle.worker.env`, the overlay lacks `conversion: mode: remote`, or the runtime is not on the `workers` network. Fix it and redeploy the app. |
 | The runtime crash-loops naming `conversion.listen` | The endpoint is set to the app's own port (8787), or off the loopback without `insecure: true` or `tls:`. Use `0.0.0.0:7788` with `insecure: true` on the internal network. |
 | A file is refused because it crashed the converter | Converting it killed a worker (usually memory), so it is refused for an hour rather than take the next worker down. Raise the workers' `mem_limit` if the file is legitimate. |
+| Crash-loop naming `LOOMCYCLE_SECRET_KEY: the store-backed audit stream is on (…) … which is not set` | The secrets file has no `LOOMCYCLE_SECRET_KEY`. Generate one with `openssl rand -base64 32`, add it to `loomcycle.secrets.env` (Phase 4), keep a copy, and redeploy. |
 | `no config found` at boot | Image predates RFC AQ — pin `denngubsky/loomcycle:1.6.0` or newer. |
 | Crash-loop ending `auth: refusing to start in open mode on LOOMCYCLE_LISTEN_ADDR=0.0.0.0:8787` | No `LOOMCYCLE_AUTH_TOKEN` reached the container, so the server would serve every route unauthenticated on the LAN, and it refuses to. The `env_file` didn't load or lacks the token (Phase 4) — fix that; don't set `LOOMCYCLE_ALLOW_OPEN_MODE`. |
 | Crash-loop ending `auth: refusing to start on LOOMCYCLE_LISTEN_ADDR=0.0.0.0:8787 with a bearer secret shorter than 32 characters` | The hand-set token named in the message can be guessed. Replace it with `openssl rand -hex 32` in the `env_file` and in every client that sends it. To start while you do that, set `LOOMCYCLE_ALLOW_SHORT_SECRETS=1` for the time being. |

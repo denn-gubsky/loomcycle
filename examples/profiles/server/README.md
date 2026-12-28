@@ -53,20 +53,9 @@ provider). A chat bridge or a website adds one `kind: external` gate; the
 bridge is its own service with its own settings, described in
 [`packages/bridge-telegram`](../../../packages/bridge-telegram/).
 
-**Tenants.** A tenant is a name carried by a token. Mint a token per person or
-service with the operator's token:
-
-```sh
-docker compose --env-file env.local exec loomcycle \
-  /usr/local/bin/loomcycle operator-token create --name alice --tenant example \
-  --subject alice --scopes substrate:tenant,runs:create,runs:read
-```
-
-The token is printed once. Its holder sees that tenant's agents, runs,
-documents and memory, and no other tenant's. People who sign in through a gate
-get their tenant from the gate's `identity_map`. Do not mint a
-`substrate:admin` token unless you mean it to replace `LOOMCYCLE_AUTH_TOKEN`:
-the first one retires it.
+**Tenants.** A tenant is a name carried by a token. Mint one token per person
+or service, at one of the levels in
+[What each token level can do](#what-each-token-level-can-do).
 
 **Models.** Every provider is wired; one with no key is skipped. To add local
 models, set `OLLAMA_BASE_URL` in `env.insecure`; they are tried first.
@@ -100,6 +89,68 @@ run commands on workspace workers on the `container` engine, never
 user, able to read its data and secrets (`docs/WORKERS.md`, "Workspace
 workers"). The `Bash` and
 `Bashbox` tools were removed in v1.172.0.
+
+### What each token level can do
+
+Pick the narrowest level that does the job.
+
+| Level | `--scopes` | Meant for |
+|---|---|---|
+| Isolated member | `substrate:user` | Someone who should only chat and see their own things |
+| Member | `runs:create,runs:read,channel:publish,channel:read` | A teammate you trust with the tenant's shared data |
+| Tenant operator | `substrate:tenant` | Whoever runs the tenant |
+
+```sh
+docker compose --env-file env.local exec loomcycle \
+  /usr/local/bin/loomcycle operator-token create --name alice --tenant example \
+  --subject alice --scopes substrate:user
+```
+
+The token is printed once. For the other two levels, change `--scopes`. No
+level sees another tenant.
+
+**An isolated member** starts runs with the tenant's agents. They see only
+their own runs, chats, documents and memory, and manage only their own
+credentials. They cannot add agents or other definitions.
+
+**A member** also reads only their own runs and chats, but shares the
+tenant's data. A member can:
+
+- read, change and delete the tenant's shared documents and memory;
+- add their own agents, skills, teams, MCP servers, hooks, schedules,
+  webhooks and volumes;
+- use the tenant's stored credentials;
+- manage the tenant's channels;
+- call the raw model endpoints.
+
+A member is trusted with the tenant's shared data, so give that level only to
+people you would trust with it. The
+[access control](../../../docs/security/access-control.md) page says what is
+protected from members.
+
+**A tenant operator** has full control of the tenant.
+
+> **Warning.** `substrate:tenant` reads every member's runs and chats and
+> changes anything in the tenant.
+
+Only a tenant operator (or the server's admin) can manage users, their tokens,
+invites, groups and access rules; erase a person's data; set budgets; rule on
+the ontology; set the model providers, telemetry, egress routes, outbound
+webhooks, app clients, fonts and design systems; use the crypto routes; export
+the audit trail; read the change feeds; and run the maintenance jobs.
+
+Access rules can narrow a member further. A `deny` rule holds in the default
+`compat` mode and in `enforce` mode
+([access control](../../../docs/security/access-control.md)).
+
+People who sign in through a gate get their tenant from the gate's
+`identity_map`. Their user's `access_mode` makes them a member (`tenant`) or an
+isolated member (`isolated`), not an operator. The one exception is the first
+owner of a new tenant at a password gate
+([Password gate](../../../docs/configuration/password-gate.md)).
+
+Do not mint a `substrate:admin` token unless you mean it to replace
+`LOOMCYCLE_AUTH_TOKEN`: the first one retires it.
 
 ## Traces and metrics
 
