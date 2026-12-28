@@ -363,10 +363,9 @@ func (p *DocumentSyncPusher) lastAfter(k syncPushDoc, bindingHash string) string
 // the same as the text this pusher saw after its first sync, and was skipped
 // until a restart cleared that memory.
 //
-// The hash is taken with no access-control set, so every embed expands, while
-// a sync hashes under its subject's set. For a document embedding text its
-// subject cannot read the two differ, and each change to it costs one sync that
-// writes nothing: harmless, so they are not aligned.
+// This ctx carries no access-control set either, and needs none: the snapshot
+// leaves every embed literal, so no rule set changes the text, and this hash is
+// the one a sync records whoever runs it.
 func (p *DocumentSyncPusher) localHash(ctx context.Context, tenant string, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string) (string, bool) {
 	ctx = tools.WithRunIdentity(noWrites(ctx), tools.RunIdentityValue{TenantID: tenant})
 	local, err := p.d.gitLocalSnapshot(ctx, key, mscope, docID, p.d.bindingImagesNoProvision(ctx, key, docID))

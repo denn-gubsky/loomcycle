@@ -23,7 +23,7 @@ type compiled struct {
 
 // compiler resolves, reads, hashes, and parse-compiles a code-agent's JS —
 // either an inline body (substrate code_body, RFC J) or the filesystem
-// agent_code/<name>/index.js fallback. goja.Compile parses without executing,
+// agent_code/<name>/index.js fallback. CompileBody parses without executing,
 // so a syntactically broken source is caught here (at AgentDef load via Cache,
 // and again — cached — at first Call) rather than at first scheduled fire.
 //
@@ -161,7 +161,7 @@ func (c *compiler) loadSource(name, src string) (*compiled, error) {
 	return c.compileCached(name, src)
 }
 
-// compileCached is the shared hash → cache → goja.Compile core for both the
+// compileCached is the shared hash → cache → CompileBody core for both the
 // filesystem and inline paths. Keyed by sha256 of the source bytes.
 func (c *compiler) compileCached(name, src string) (*compiled, error) {
 	sum := sha256.Sum256([]byte(src))
@@ -174,9 +174,9 @@ func (c *compiler) compileCached(name, src string) (*compiled, error) {
 	}
 	c.mu.RUnlock()
 
-	// goja.Compile parses without executing — strict mode off matches ES5.1
-	// authoring; the sandbox (sandbox.go) removes eval/Function regardless.
-	prog, err := goja.Compile(name, src, false)
+	// CompileBody parses without executing; the sandbox (sandbox.go) removes
+	// eval/Function regardless.
+	prog, err := CompileBody(name, src)
 	if err != nil {
 		return nil, fmt.Errorf("code-agent %q: parse: %w", name, err)
 	}

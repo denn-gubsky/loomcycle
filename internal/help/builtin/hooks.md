@@ -408,6 +408,13 @@ characters, an array from `Array(n)` / `Array.from` — and `join` / `fill` on
 one — at 65,536 elements, an `ArrayBuffer` or typed array at 1 MiB. Past a cap
 the call throws a `RangeError`. These caps are a backstop, not a memory limit:
 a body that grows a string in a loop is bounded only by its time budget.
+A built-in call that runs on past the budget, such as a regular expression that
+backtracks, is left after about 2 seconds more: the hook has then timed out, and
+the call keeps a processor core until it is done. At most 8 code
+hook calls of a tenant run at once on a server, such calls included. A hook
+over that waits up to 2 seconds and is then not run, and **a code hook that was
+not run fails closed, whatever its `fail_mode`**: other bodies can cause it, and
+a gate must not open because of them.
 
 ## Channel hooks
 
@@ -539,6 +546,9 @@ publisher's, and a tenant's webhook cannot reach a private address.
 - **`closed`** — the tool call fails with `is_error=true`. Right for
   security-shaped hooks (an injection or DLP scanner) where a down hook
   letting payloads through would be the bug.
+
+One failure ignores `fail_mode`: a code hook the server did not run because too
+many code bodies run already always counts as `closed`.
 
 A security check must be `fail_mode: closed`. Under `open`, whatever makes the
 hook fail skips the check — and the model controls the input: an oversized
