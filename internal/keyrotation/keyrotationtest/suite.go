@@ -21,13 +21,15 @@ import (
 // Factory opens a fresh, empty database and returns its cleanup.
 type Factory func(t *testing.T) (store.Store, func())
 
+type contractCase struct {
+	name string
+	fn   func(*testing.T, store.Store)
+}
+
 // Run runs the key rotation contract against a backend.
 func Run(t *testing.T, factory Factory) {
 	t.Helper()
-	for _, tc := range []struct {
-		name string
-		fn   func(*testing.T, store.Store)
-	}{
+	for _, tc := range append([]contractCase{
 		{"StatusCountsEveryStoreByKey", testStatusCountsEveryStoreByKey},
 		{"StatusCountsARowWithSeveralValuesOnce", testStatusCountsARowWithSeveralValuesOnce},
 		{"StatusCountsRetiredVersionsApart", testStatusCountsRetiredVersionsApart},
@@ -36,7 +38,7 @@ func Run(t *testing.T, factory Factory) {
 		{"StatusSeesARestartOverlapOnlyInAFullRead", testStatusSeesARestartOverlapOnlyInAFullRead},
 		{"StatusReadsThePrunedChainsAnchor", testStatusReadsThePrunedChainsAnchor},
 		{"ListLeftNamesOnlyWhatPeopleMustMove", testListLeftNamesOnlyWhatPeopleMustMove},
-	} {
+	}, resealCases()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			st, cleanup := factory(t)
 			defer cleanup()

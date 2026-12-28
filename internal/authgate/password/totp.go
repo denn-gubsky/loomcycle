@@ -119,11 +119,17 @@ func OpenTOTP(s *credential.Sealer, tenantID, subject, sealedJSON string) ([]byt
 	return s.Open(sealed, totpIdentity(tenantID, subject))
 }
 
+// ResealTOTP seals a user_totp row's secret again under the sealer's current
+// key. A value that does not open for this row is credential.ErrDecrypt.
+func ResealTOTP(s *credential.Sealer, tenantID, subject, sealedJSON string) (string, error) {
+	return s.ResealEnvelope(sealedJSON, totpIdentity(tenantID, subject))
+}
+
 // Recovery codes: ten single-use codes of 50 random bits each, shown once at
-// enrolment and stored as peppered MACs (Hasher.MAC with RecoveryPurpose).
+// enrolment and stored as peppered MACs (Hasher.RecoveryHash).
 const (
 	RecoveryCodeCount = 10
-	RecoveryPurpose   = "recovery-code"
+	recoveryPurpose   = "recovery-code"
 	recoveryCodeLen   = 10
 )
 
