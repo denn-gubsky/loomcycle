@@ -2,8 +2,10 @@ package sqlmem
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -407,9 +409,187 @@ func pgIndexDDL(ctx context.Context, tx *sql.Tx, schema, table string) ([]string
 	return out, rows.Err()
 }
 
+// isSplit reads the scope's split record.
+func (b *postgresBackend) isSplit(ctx context.Context, key ScopeKey) (bool, error) {
+	schema, _, err := b.names.names(key.wholeScope())
+	if err != nil {
+		return false, err
+	}
+	var split bool
+	if err := b.admin.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sqlmem_meta.scope_split WHERE schema_name = $1)`, schema).Scan(&split); err != nil {
+		return false, fmt.Errorf("sqlmem: read the scope's split: %w", err)
+	}
+	return split, nil
+}
+
+// tableStates compares dumped tables with the plane's schema, reading as the
+// scope's own role (the admin never reads a scope's table, dropAgentTable).
+func (b *postgresBackend) tableStates(ctx context.Context, key ScopeKey, tables []TableDump) ([]tableState, error) {
+	out := make([]tableState, len(tables)) // tableAbsent
+	schema, role, err := b.names.names(key)
+	if err != nil {
+		return nil, err
+	}
+	var there bool
+	if err := b.admin.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)`, schema).Scan(&there); err != nil {
+		return nil, fmt.Errorf("sqlmem: scope exists: %w", err)
+	}
+	if !there || len(tables) == 0 {
+		return out, nil
+	}
+	if err := b.provision(ctx, schema, role, key); err != nil {
+		return nil, err
+	}
+	sc, err := b.acquireScope(role)
+	if err != nil {
+		return nil, err
+	}
+	defer b.releaseScope(sc)
+	tx, err := sc.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, b.healAuth(schema, role, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = 0`); err != nil {
+		return nil, err
+	}
+	for i, t := range tables {
+		if out[i], err = pgTableState(ctx, tx, schema, t); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// pgTableState compares one dumped table with the schema's. Values compare as
+// ::text. The text of a value can depend on the session it was dumped in (a
+// timestamptz's zone), so a dumped row found nowhere is compared once more as
+// this session would print it.
+func pgTableState(ctx context.Context, tx *sql.Tx, schema string, t TableDump) (tableState, error) {
+	live, err := pgColumns(ctx, tx, schema, t.Name)
+	if err != nil {
+		return 0, fmt.Errorf("sqlmem: columns of %q: %w", t.Name, err)
+	}
+	if len(live) == 0 {
+		return tableAbsent, nil
+	}
+	var n int64
+	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM %s.%s`, q(schema), q(t.Name))).Scan(&n); err != nil {
+		return 0, fmt.Errorf("sqlmem: check table %q: %w", t.Name, err)
+	}
+	if n == 0 {
+		return tableEmpty, nil
+	}
+	if n < int64(len(t.Rows)) {
+		return tableDiffers, nil
+	}
+	if len(t.Rows) == 0 {
+		return tableSuperset, nil
+	}
+	if len(t.ColumnTypes) != len(t.Columns) {
+		return 0, fmt.Errorf("sqlmem: table %q dump has %d columns but %d types", t.Name, len(t.Columns), len(t.ColumnTypes))
+	}
+	have := make(map[string]bool, len(live))
+	for _, c := range live {
+		have[c.name] = true
+	}
+	sel := make([]string, len(t.Columns))
+	cast := make([]string, len(t.Columns))
+	for i, c := range t.Columns {
+		if !have[c] {
+			return tableDiffers, nil
+		}
+		sel[i] = q(c) + "::text"
+		// #nosec G201 -- the type comes from the dump whose DDL the restore runs on this same role
+		cast[i] = fmt.Sprintf("($%d::%s)::text", i+1, t.ColumnTypes[i])
+	}
+	want, err := newRowSet(t.Rows)
+	if err != nil {
+		return 0, err
+	}
+	// Live rows no dumped row equals as text. Kept as keys, for the second pass.
+	extra := map[[sha256.Size]byte]int{}
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM %s.%s`, strings.Join(sel, ", "), q(schema), q(t.Name)))
+	if err != nil {
+		return 0, fmt.Errorf("sqlmem: compare table %q: %w", t.Name, err)
+	}
+	defer rows.Close()
+	cells := make([]sql.NullString, len(sel))
+	ptrs := make([]any, len(sel))
+	for i := range cells {
+		ptrs[i] = &cells[i]
+	}
+	row := make([]any, len(sel))
+	read := func() {
+		for i, c := range cells {
+			row[i] = nullable(c)
+		}
+	}
+	for rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			return 0, err
+		}
+		read()
+		if want.tick(row) {
+			continue
+		}
+		if k, ok := rowKey(row); ok {
+			extra[k]++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	rows.Close()
+	if want.total == 0 {
+		return stateFor(n, len(t.Rows), 0), nil
+	}
+	reprint := `SELECT ` + strings.Join(cast, ", ")
+	for _, r := range t.Rows {
+		k, _ := rowKey(r)
+		if want.want[k] == 0 {
+			continue
+		}
+		if err := tx.QueryRowContext(ctx, reprint, r...).Scan(ptrs...); err != nil {
+			return 0, fmt.Errorf("sqlmem: compare a row of %q: %w", t.Name, err)
+		}
+		read()
+		again, _ := rowKey(row)
+		if extra[again] == 0 {
+			return tableDiffers, nil
+		}
+		extra[again]--
+		want.want[k]--
+		want.total--
+	}
+	return stateFor(n, len(t.Rows), want.total), nil
+}
+
+// pgSetvalRe matches the setval pgSequenceDDL writes into a dump.
+var pgSetvalRe = regexp.MustCompile(`^SELECT pg_catalog\.setval\('((?:[^']|'')+)', (-?[0-9]+), (true|false)\)$`)
+
+// pgSetvalForwardOnly makes a dump's setval leave a live sequence that is
+// already past it alone: a scope that has gone on since the snapshot would
+// otherwise hand out ids it has used.
+func pgSetvalForwardOnly(stmt string) string {
+	m := pgSetvalRe.FindStringSubmatch(stmt)
+	if m == nil {
+		return stmt
+	}
+	return fmt.Sprintf(`%s FROM %s WHERE last_value < %s OR (last_value = %s AND NOT is_called)`,
+		stmt, strings.ReplaceAll(m[1], `''`, `'`), m[2], m[2])
+}
+
 // restoreScope provisions the scope, replays the DDL as the scope role
 // (already-exists tolerated → idempotent schema), loads each empty table, then
 // applies the deferred FK constraints.
+//
+// The rows go in as one transaction, so a restore that stops leaves the plane's
+// tables empty, never part loaded: a part-loaded table would stop every later
+// restore. A table that already holds every dumped row is left as it is, and one
+// that holds others rolls the plane back (restore_check.go).
 func (b *postgresBackend) restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error {
 	schema, role, err := b.names.names(key)
 	if err != nil {
@@ -430,26 +610,48 @@ func (b *postgresBackend) restoreScope(ctx context.Context, key ScopeKey, dump *
 	ddl := pgRewriteSchemaNames(dump.DDL, schema)
 	postDDL := pgRewriteSchemaNames(dump.PostDDL, schema)
 	for _, stmt := range ddl {
-		if _, err := sc.db.ExecContext(ctx, stmt); err != nil && !isAlreadyExists(err) {
+		if _, err := sc.db.ExecContext(ctx, pgSetvalForwardOnly(stmt)); err != nil && !isAlreadyExists(err) {
 			return fmt.Errorf("sqlmem: restore DDL: %w", b.healAuth(schema, role, err))
 		}
 	}
-	for _, t := range dump.Tables {
-		empty, err := pgTableIsEmpty(ctx, sc.db, schema, t.Name)
-		if err != nil {
-			return err
-		}
-		if !empty {
-			continue // already populated → idempotent skip
-		}
-		if err := insertRowsPG(ctx, sc.db, schema, t); err != nil {
-			return err
-		}
+	if err := pgLoadTables(ctx, sc.db, schema, dump.Tables); err != nil {
+		return err
 	}
 	for _, stmt := range postDDL {
 		if _, err := sc.db.ExecContext(ctx, stmt); err != nil && !isAlreadyExists(err) {
 			return fmt.Errorf("sqlmem: restore FK: %w", err)
 		}
+	}
+	return nil
+}
+
+// pgLoadTables loads a plane's dumped rows in one transaction.
+func pgLoadTables(ctx context.Context, db *sql.DB, schema string, tables []TableDump) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlmem: restore: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = 0`); err != nil {
+		return fmt.Errorf("sqlmem: restore: %w", err)
+	}
+	for _, t := range tables {
+		state, err := pgTableState(ctx, tx, schema, t)
+		if err != nil {
+			return err
+		}
+		if state == tableDiffers {
+			return &RestoreSkippedError{Tables: []SkippedTable{{t.Name, SkipHasRows}}}
+		}
+		if !state.loadable() {
+			continue // every dumped row is already there
+		}
+		if err := insertRowsPG(ctx, tx, schema, t); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlmem: restore commit: %w", err)
 	}
 	return nil
 }
@@ -470,7 +672,7 @@ func pgTableIsEmpty(ctx context.Context, db *sql.DB, schema, table string) (bool
 // insertRowsPG inserts the dumped rows with per-column ::type casts so each text
 // value is coerced back into its column's real type (int / vector / jsonb /
 // timestamptz / …). A nil cell binds SQL NULL.
-func insertRowsPG(ctx context.Context, db *sql.DB, schema string, t TableDump) error {
+func insertRowsPG(ctx context.Context, db execer, schema string, t TableDump) error {
 	if len(t.Rows) == 0 {
 		return nil
 	}

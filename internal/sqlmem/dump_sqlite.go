@@ -238,18 +238,7 @@ func (b *sqliteBackend) exportTableSQLite(ctx context.Context, db *sql.DB, table
 			return nil, err
 		}
 		for i, v := range scan {
-			switch x := v.(type) {
-			case []byte:
-				if utf8.Valid(x) {
-					scan[i] = string(x)
-				} else {
-					scan[i] = map[string]any{b64Key: base64.StdEncoding.EncodeToString(x)}
-				}
-			case int64:
-				// Tag so the value survives JSON exactly (a bare number would
-				// decode to float64 — precision loss + INTEGER→REAL drift).
-				scan[i] = map[string]any{intKey: strconv.FormatInt(x, 10)}
-			}
+			scan[i] = dumpValue(v)
 		}
 		td.Rows = append(td.Rows, scan)
 	}
@@ -259,9 +248,132 @@ func (b *sqliteBackend) exportTableSQLite(ctx context.Context, db *sql.DB, table
 	return td, nil
 }
 
+// dumpValue is a scanned value in the form a dump's row holds it.
+func dumpValue(v any) any {
+	switch x := v.(type) {
+	case []byte:
+		if utf8.Valid(x) {
+			return string(x)
+		}
+		return map[string]any{b64Key: base64.StdEncoding.EncodeToString(x)}
+	case int64:
+		// Tag so the value survives JSON exactly (a bare number would
+		// decode to float64 — precision loss + INTEGER→REAL drift).
+		return map[string]any{intKey: strconv.FormatInt(x, 10)}
+	}
+	return v
+}
+
+// isSplit reads the document file's mark, without creating the file.
+func (b *sqliteBackend) isSplit(ctx context.Context, key ScopeKey) (bool, error) {
+	key.plane = planeDoc
+	return b.scopeExists(ctx, key)
+}
+
+// tableStates compares dumped tables with the plane's file. A document file
+// without the split mark does not count: a restore clears it.
+func (b *sqliteBackend) tableStates(ctx context.Context, key ScopeKey, tables []TableDump) ([]tableState, error) {
+	out := make([]tableState, len(tables)) // tableAbsent
+	path, err := key.keyPath(b.cfg.Root)
+	if err != nil {
+		return nil, err
+	}
+	there, err := statExists(path)
+	if key.isDoc() {
+		there, err = b.isSplit(ctx, key)
+	}
+	if err != nil || !there {
+		return out, err
+	}
+	db, err := b.acquire(path)
+	if err != nil {
+		return nil, err
+	}
+	defer b.release(path)
+	shadow, err := shadowTables(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	for i, t := range tables {
+		if shadow[t.Name] {
+			continue // never loaded (restoreScope), so nothing to compare
+		}
+		if out[i], err = sqliteTableState(ctx, db, t); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// sqliteTableState compares one dumped table with the file's.
+func sqliteTableState(ctx context.Context, r planeReader, t TableDump) (tableState, error) {
+	live, err := tableColumns(ctx, r, "main", t.Name)
+	if err != nil {
+		return 0, err
+	}
+	if len(live) == 0 {
+		return tableAbsent, nil
+	}
+	var n int64
+	// #nosec G202 -- the name is quoted
+	if err := r.QueryRowContext(ctx, `SELECT count(*) FROM `+quoteIdent(t.Name)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("sqlmem: check table %q: %w", t.Name, err)
+	}
+	if n == 0 {
+		return tableEmpty, nil
+	}
+	if n < int64(len(t.Rows)) {
+		return tableDiffers, nil
+	}
+	if len(t.Rows) == 0 {
+		return tableSuperset, nil
+	}
+	have := make(map[string]bool, len(live))
+	for _, c := range live {
+		have[strings.ToLower(c)] = true
+	}
+	cols := make([]string, len(t.Columns))
+	for i, c := range t.Columns {
+		if !have[strings.ToLower(c)] {
+			return tableDiffers, nil
+		}
+		cols[i] = quoteIdent(c)
+	}
+	want, err := newRowSet(t.Rows)
+	if err != nil {
+		return 0, err
+	}
+	// #nosec G202 -- the names are quoted
+	rows, err := r.QueryContext(ctx, `SELECT `+strings.Join(cols, ", ")+` FROM `+quoteIdent(t.Name))
+	if err != nil {
+		return 0, fmt.Errorf("sqlmem: compare table %q: %w", t.Name, err)
+	}
+	defer rows.Close()
+	scan := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range scan {
+		ptrs[i] = &scan[i]
+	}
+	for want.total > 0 && rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			return 0, err
+		}
+		for i, v := range scan {
+			scan[i] = dumpValue(v)
+		}
+		want.tick(scan)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	return stateFor(n, len(t.Rows), want.total), nil
+}
+
 // restoreScope materializes the scope: acquire (creates the .db file), replay
 // the DDL (already-exists tolerated), then load each table that is currently
-// empty (so a re-restore is a no-op). The data load runs in one transaction
+// empty. One that already holds every dumped row is left as it is (so a
+// re-restore is a no-op), and one that holds others rolls the plane back
+// (restore_check.go). The data load runs in one transaction
 // with PRAGMA defer_foreign_keys=ON so cross-table insert order can't trip a
 // foreign-key check before its parent row lands (verified at COMMIT instead).
 //
@@ -335,12 +447,15 @@ func (b *sqliteBackend) restoreScope(ctx context.Context, key ScopeKey, dump *Sc
 				return fmt.Errorf("sqlmem: clear %q in the unmarked document file: %w", t.Name, err)
 			}
 		}
-		empty, err := tableIsEmpty(ctx, tx, t.Name)
+		state, err := sqliteTableState(ctx, tx, t)
 		if err != nil {
 			return err
 		}
-		if !empty {
-			continue // already populated → idempotent skip
+		if state == tableDiffers {
+			return &RestoreSkippedError{Tables: []SkippedTable{{t.Name, SkipHasRows}}}
+		}
+		if !state.loadable() {
+			continue // every dumped row is already there
 		}
 		if err := insertRows(ctx, tx, t, "?"); err != nil {
 			return err
@@ -393,19 +508,6 @@ func isSQLiteReservedName(err error) bool {
 // string (the pure-Go driver surfaces it as text, not a typed code).
 func isSQLiteAlreadyExists(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "already exists")
-}
-
-// tableIsEmpty reports whether the named table currently has zero rows.
-func tableIsEmpty(ctx context.Context, q rowQueryer, table string) (bool, error) {
-	var one int
-	err := q.QueryRowContext(ctx, `SELECT 1 FROM "`+strings.ReplaceAll(table, `"`, `""`)+`" LIMIT 1`).Scan(&one)
-	if err == sql.ErrNoRows {
-		return true, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("sqlmem: check table %q: %w", table, err)
-	}
-	return false, nil
 }
 
 // insertRows inserts every dumped row into the table. placeholder is "?"

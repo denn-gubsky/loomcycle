@@ -166,10 +166,15 @@ func (m *Manager) ExportScope(ctx context.Context, key ScopeKey) (*ScopeDump, er
 
 // RestoreScope materializes a scope from a dump: it provisions the scope (so
 // the schema/role/file exist exactly as a live op would create them), replays
-// the DDL (already-exists tolerated → idempotent schema), and loads each
-// table's data — skipping any table that is already non-empty so a second
-// Restore on the same archive is a clean no-op. The dump's statements run
-// through the same per-scope isolation a live agent's SQL does.
+// the DDL (already-exists tolerated → idempotent schema), and loads the rows.
+// The dump's statements run through the same per-scope isolation a live agent's
+// SQL does.
+//
+// Into a scope that already holds rows it is all or nothing (restore_check.go):
+// a table that holds rows but not every row of the dump makes it return a
+// *RestoreSkippedError with nothing written. A second restore of the same dump
+// finds every row there and succeeds. A write to the scope between the check and
+// the load is caught by the load's own check, which rolls that plane back.
 func (m *Manager) RestoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error {
 	if dump == nil {
 		return nil
@@ -182,21 +187,15 @@ func (m *Manager) RestoreScope(ctx context.Context, key ScopeKey, dump *ScopeDum
 	if key.Scope == runScope {
 		return fmt.Errorf("sqlmem: the run scope is not restorable")
 	}
+	agent, docPart, err := m.planRestore(ctx, key, dump)
+	if err != nil {
+		return err
+	}
 	// Whatever lands on the agent plane, the Document tool's next use of the
 	// scope in this process provisions again and so moves it or drops it.
 	defer m.ForgetEnsured(key)
-	tail := dump.DocTail
-	if tail == nil {
-		return m.backend.restoreScope(ctx, key.wholeScope(), dump)
-	}
-	if tail.DDL < 0 || tail.PostDDL < 0 || tail.Tables < 0 ||
-		tail.DDL > len(dump.DDL) || tail.PostDDL > len(dump.PostDDL) || tail.Tables > len(dump.Tables) {
-		return fmt.Errorf("sqlmem: the dump's document part does not fit the dump")
-	}
-	agent := &ScopeDump{
-		DDL:     dump.DDL[:len(dump.DDL)-tail.DDL],
-		PostDDL: dump.PostDDL[:len(dump.PostDDL)-tail.PostDDL],
-		Tables:  dump.Tables[:len(dump.Tables)-tail.Tables],
+	if docPart == nil {
+		return m.backend.restoreScope(ctx, key.wholeScope(), agent)
 	}
 	// A sqlite scope that only ever held documents has no agent file; restoring
 	// its empty agent part would create one.
@@ -207,11 +206,6 @@ func (m *Manager) RestoreScope(ctx context.Context, key ScopeKey, dump *ScopeDum
 	}
 	docKey := key
 	docKey.plane = planeDoc
-	docPart := &ScopeDump{
-		DDL:     dump.DDL[len(dump.DDL)-tail.DDL:],
-		PostDDL: dump.PostDDL[len(dump.PostDDL)-tail.PostDDL:],
-		Tables:  dump.Tables[len(dump.Tables)-tail.Tables:],
-	}
 	if m.dialect != dialectPostgres {
 		// sqlite DDL is unqualified: the document file takes it as it is, and the
 		// restore marks the split in the transaction that writes the rows.
