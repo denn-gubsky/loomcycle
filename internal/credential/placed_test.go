@@ -105,3 +105,41 @@ func TestEngine_DeletePlacedRefusesAUserWrittenCredential(t *testing.T) {
 		t.Errorf("deleting it again: found=%v err=%v, want not found", found, err)
 	}
 }
+
+// A writer that may not take a placed credential over is refused under the
+// write's own lock, whatever it read before, and changes nothing. It writes
+// and deletes every other credential as PutInlineLendTo and Delete do.
+func TestEngine_UnplacedWritesKeepAPlacedCredential(t *testing.T) {
+	e := newEngine(t, testKey(1))
+	ctx := context.Background()
+	id := Identity{TenantID: "t", Scope: "agent", ScopeID: "keeper", Name: "forge"}
+	if _, err := e.PlaceInline(ctx, id, "placed", nil, placedURLs(), nil, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PutInlineUnplaced(ctx, id, "own", nil, nil, nil, nil); !errors.Is(err, ErrPlacementConflict) {
+		t.Errorf("put over a placed credential = %v, want ErrPlacementConflict", err)
+	}
+	if _, err := e.DeleteUnplaced(ctx, id); !errors.Is(err, ErrPlacementConflict) {
+		t.Errorf("delete of a placed credential = %v, want ErrPlacementConflict", err)
+	}
+	res, found, err := e.ResolveFor(netguard.WithPinnable(ctx), "t", "keeper", "", "forge", "https://forge.example/acme/app.git")
+	if err != nil || !found || res.Value != "placed" {
+		t.Fatalf("after the refusals the agent resolves %q (found %v, err %v), want placed", res.Value, found, err)
+	}
+
+	id.Name = "own"
+	for _, v := range []string{"v1", "v2"} {
+		if _, err := e.PutInlineUnplaced(ctx, id, v, nil, nil, nil, nil); err != nil {
+			t.Fatalf("put %s: %v", v, err)
+		}
+	}
+	if res, _, _ := e.Resolve(ctx, "t", "keeper", "", "own"); res.Value != "v2" {
+		t.Errorf("own resolves %q, want v2", res.Value)
+	}
+	if found, err := e.DeleteUnplaced(ctx, id); err != nil || !found {
+		t.Errorf("delete own: found=%v err=%v", found, err)
+	}
+	if found, err := e.DeleteUnplaced(ctx, id); err != nil || found {
+		t.Errorf("delete a missing one: found=%v err=%v", found, err)
+	}
+}

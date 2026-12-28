@@ -79,7 +79,16 @@ let a member manage one tenant credential, bind it a rule that allows `manage` o
 creating, connecting, disconnecting and deleting one always take `substrate:tenant`
 or an admin.
 
-A run that records nobody who started it is refused too once sign-in is
+An `agent` credential is used by everyone's runs of the agent, before their own
+and the tenant's. A run changes one only when an operator started it, or the
+member who holds the agent did (whoever made its active version the active one;
+a yaml, bundled or shared agent is an operator's). Any other member's run is
+refused, in every `LOOMCYCLE_ACL` mode: pass `"scope":"user"` to store the value
+as the user's own, or have an operator place it for the agent. A rule that allows
+`manage` on `credential:agent:<name>` lets a member's runs write that credential
+name for any agent.
+
+A run that records nobody who started it is refused both too once sign-in is
 configured; [which runs those are, and what to do](security/credentials.md).
 
 ### Expiry — `expires_at`
@@ -204,7 +213,9 @@ naming the target.
   A placer deletes only placements, never the target's own credential.
 - **`placed_by`.** The row records the placer (its subject), shown in `get` and
   `list`, including the user's own. The user may delete a placed credential, and
-  a user's own `create` of the same name replaces it and clears `placed_by`.
+  a user's own `create` of the same name replaces it and clears `placed_by`. One
+  placed for an agent is replaced or deleted from that agent's runs only when an
+  operator started the run.
 - **Audit.** Each placement and rotation is recorded as `credential_placed`,
   each removal (by the placer, by the user, or the user's replacing create) as
   `credential_place_deleted`, with the tenant, the scope, the user or agent,
@@ -274,7 +285,8 @@ it starts.
   in snapshots. Pooled MCP sessions are keyed by it, so two children lent the
   same name by different parents never share a session.
 - **Who may set it.** Whoever may write the row: the agent for a credential it
-  wrote itself (even from inside a run), the placer for one an operator placed
+  wrote itself (from inside a run that an operator or the agent's holder
+  started), the placer for one an operator placed
   for the agent (outside a run). `set_lend_to` changes it without the value:
 
   ```json
@@ -282,8 +294,8 @@ it starts.
   ```
 
   An agent's `set_lend_to` on a credential placed for it is refused; its own
-  `create` of the same name replaces the placed value and drops the placer's
-  lend. A rotation that leaves `lend_to` out keeps it. `get` and `list`,
+  `create` of the same name, in a run an operator started, replaces the placed
+  value and drops the placer's lend. A rotation that leaves `lend_to` out keeps it. `get` and `list`,
   including the placer's list of placements, return `lend_to`.
 - **`Context op=self`** in the child shows `credentials_lent`: the parent and
   the names, never a value.
@@ -817,7 +829,7 @@ The policy covers keys stored here for the Crypto and Git tools. It does not cha
 
 `loomcycle doctor` counts the stored keys of each old type (it opens the store read-only and reads only the types), and says which key exchange each configured provider's TLS uses, so you can see whether recorded traffic to it would be safe.
 
-Inside a run, an agent creates and changes crypto keys **only in its own agent scope**; tenant and user keys are made by an operator or the user, outside a run. Snapshots never carry credentials (an OAuth credential's settings aside), crypto keys included: move a key with `export_key` / `import_key`.
+Inside a run, an agent creates and changes crypto keys **only in its own agent scope**, and only when an operator or the agent's holder started the run; tenant and user keys are made by an operator or the user, outside a run. Snapshots never carry credentials (an OAuth credential's settings aside), crypto keys included: move a key with `export_key` / `import_key`.
 
 **Using keys.** The `Crypto` tool takes a crypto key by name (`key`), an ordinary credential as key material (`cred`, with its `key_type`; one restricted by `allowed_urls` is refused), or a credential the run's caller passed (`run`). An agent may use only the scopes its `crypto_scopes` grants; with none it can still `hash` and make `random` values. Unlike a `$cred:` secret, where a narrower scope wins, a key name has **no precedence**: a `key` is used only when exactly one of the run's scopes holds a crypto key of that name, and a `cred` only when exactly one holds an ordinary credential of that name (the other kind is ignored either way). When more than one does, the call is refused until it names the scope with `key_scope` (`agent`, `user` or `tenant`), so a key or secret someone stores under another's name can never stand in for it (a user's own value under the tenant's webhook-secret name would otherwise verify MACs they forged). CredentialDef also refuses to create a crypto key under a name another scope the caller sees already holds as one. An envelope records its key's kind and scope (`lcx1:kt:` crypto key in tenant scope, `ku` user, `ka` agent; `ct` / `cu` / `ca` for an ordinary credential; `r` for a run credential), and that is part of the associated data, so a ciphertext decrypts only with the key of the scope that sealed it; a same-named key that appears later can neither open it nor block it. Decrypt and verify failures never say why. `decrypt` with `sensitive: true` keeps the plaintext out of the stored transcript, and the plaintext an agent encrypts is never stored. Every keyed op and every key change is written to the audit log (`LOOMCYCLE_AUDIT_LOG_PATH`), never with data or key material.
 

@@ -71,6 +71,7 @@ func newKeeperEnv(t *testing.T, scopes []string, scripts ...[]providers.Event) *
 	srv := New(cfg, &stubResolver{p: &scriptedProvider{defaultS: endTurn(), scripts: scripts}}, []tools.Tool{tool}, concurrency.New(8, 8, 5*time.Second), st)
 	stopDetachedOnCleanup(t, srv)
 	tool.AuthConfigured = srv.AuthConfigured // as boot wires it
+	tool.AgentDefs = &builtin.AgentDef{Store: st, Cfg: cfg}
 	srv.SetACLResolver(aclres.New(st, authz.ModeCompat, 0))
 	ts := httptest.NewServer(srv.Mux())
 	t.Cleanup(ts.Close)
@@ -152,9 +153,10 @@ var operatorScopes = []string{auth.ScopeTenant}
 
 // An agent holding CredentialDef writes a tenant credential for the operator
 // who started its run and for nobody else: a member's and an isolated user's
-// run is refused in the default mode, for a stored name and a new one, while
-// the agent's own scope stays writable for a member's run. With no auth
-// configured the caller is the operator.
+// run is refused in the default mode, for a stored name and a new one. The
+// agent is the operator's, so its own scope is refused to them too: everyone's
+// runs of it use what is stored there. With no auth configured the caller is
+// the operator.
 func TestCredentialDefRun_OnlyAnOperatorsRunChangesATenantCredential(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -171,8 +173,8 @@ func TestCredentialDefRun_OnlyAnOperatorsRunChangesATenantCredential(t *testing.
 			e := newKeeperEnv(t, tc.scopes, scripts...)
 			run := e.start(t)
 			e.assertTenantWrites(t, run.ID, tc.operator)
-			if tc.name == "member" && e.value(t, "keeper", "OWN") != "run-value" {
-				t.Error("a member's run could not store its agent's own credential")
+			if got := e.value(t, "keeper", "OWN"); (got == "run-value") != tc.operator {
+				t.Errorf("the agent's credential = %q after the run, want it written: %v", got, tc.operator)
 			}
 		})
 	}
@@ -287,4 +289,37 @@ func TestCredentialDefRun_AScheduleActsAsItsAuthor(t *testing.T) {
 		e.startScheduler(t)
 		e.assertTenantWrites(t, e.waitScheduleStatus(t, row.DefID, "completed").LastRunID, false)
 	})
+}
+
+// A member's run writes the credentials of an agent that member holds, and of
+// no colleague's agent.
+func TestCredentialDefRun_AMembersRunWritesOnlyTheAgentsItHolds(t *testing.T) {
+	for name, tc := range map[string]struct {
+		holder  string
+		written bool
+	}{"its own agent": {"dev", true}, "a colleague's agent": {"carol", false}} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e := newKeeperEnv(t, memberScopes, toolCallTurn("tu_1", "CredentialDef", `{"op":"create","scope":"agent","name":"OWN","value":"run-value"}`))
+			if _, err := e.st.AgentDefCreate(ctx, store.AgentDefRow{DefID: "def_helper", Name: "helper", TenantID: "acme",
+				Definition: []byte(workerDef("helper", "CredentialDef"))}); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.st.AgentDefSetActive(ctx, "acme", "helper", "def_helper", "", store.DefPromoter{Class: store.DefPromoterMember,
+				Subject: &authz.SubjectRef{TenantID: "acme", Subject: tc.holder, Class: "member"}}); err != nil {
+				t.Fatal(err)
+			}
+			run := e.startAs(t, "helper", "a_helper")
+			if got := e.value(t, "helper", "OWN"); (got == "run-value") != tc.written {
+				t.Errorf("the agent's credential = %q after the run, want it written: %v", got, tc.written)
+			}
+			evs, err := e.st.GetRunEventsSince(ctx, run.ID, 0, 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := hasEvent(evs, "tool_result", "is held by another member"); got == tc.written {
+				t.Errorf("the run was told another member holds the agent: %v, want %v", got, !tc.written)
+			}
+		})
+	}
 }

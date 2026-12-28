@@ -56,6 +56,10 @@ type CredentialDef struct {
 	// says no may a run that names no caller change a tenant credential. Nil
 	// reads as configured.
 	AuthConfigured func(context.Context) bool
+	// AgentDefs says who holds an agent: a member's run changes the
+	// credentials of an agent that member holds and of no other. Nil: a
+	// member's run changes no agent's.
+	AgentDefs *AgentDef
 }
 
 // UserLookup is what placing a credential needs of the users table.
@@ -78,7 +82,7 @@ func (c *CredentialDef) Description() string {
 	return "Store and manage encrypted API credentials (see Context op=help topic=credentials). Named secrets scoped tenant | user | agent, " +
 		"encrypted at rest, that other config references as $cred:<name> and the runtime binds server-side — the " +
 		"model never sees the value. user scope keys on YOUR subject (per-user tokens, e.g. a personal Telegram/Slack " +
-		"bot token); tenant scope is shared across the tenant and changed only by an operator. Ops: create (store/rotate a value), get + list (metadata " +
+		"bot token); tenant scope is shared across the tenant and changed only by an operator; agent scope is used in everyone's runs of the agent, and a run changes it only for the agent's holder or an operator. Ops: create (store/rotate a value), get + list (metadata " +
 		"only, never the secret), delete. allowed_urls on create restricts where the value may be sent: a restricted " +
 		"credential is given only to a caller that names a matching destination, and an empty list means it is sent nowhere. " +
 		"Requires LOOMCYCLE_SECRET_KEY for the inline backend. It also holds crypto keys for the Crypto tool (usage crypto): " +
@@ -106,7 +110,7 @@ const credentialDefInputSchema = `{
     "passphrase": {"type": "string", "description": "export_key and import_key: at least 16 characters; the exported key is encrypted with it. Operators only, outside a run. Masked from the persisted transcript."},
     "blob":       {"type": "string", "description": "import_key: what export_key returned on the deployment the key comes from."},
     "name":       {"type": "string", "description": "Credential name (charset ^[A-Za-z0-9_-]{1,128}$). Referenced elsewhere as $cred:<name>. Required for create/get/delete."},
-    "scope":      {"type": "string", "enum": ["tenant","user","agent"], "description": "Which bucket (default tenant, which only an operator changes). user = the calling principal's own subject (per-user tokens); agent = the calling agent. scope_id is derived from your identity unless an operator names one (below)."},
+    "scope":      {"type": "string", "enum": ["tenant","user","agent"], "description": "Which bucket (default tenant, which only an operator changes). user = the calling principal's own subject (per-user tokens); agent = the calling agent (in a run, changed only when whoever started it holds the agent or is an operator). scope_id is derived from your identity unless an operator names one (below)."},
     "scope_id":   {"type": "string", "description": "An operator's placement, outside a run only: the user (scope user) or agent (scope agent) to create, delete or list a credential for (or set_lend_to on one placed for an agent), in the operator's own tenant. allowed_urls is then required; the row records placed_by, its user or agent resolves it as its own, and a name it wrote itself is never overwritten (conflict). Refused inside a run; a target you may not name reads as not found."},
     "tenant":     {"type": "string", "description": "With scope_id, ADMIN ONLY: the tenant the user or agent is in. Leave it out otherwise."},
     "value":      {"type": "string", "description": "create only: the plaintext secret to encrypt (inline backend). Masked from the persisted transcript; never returned."},
@@ -194,6 +198,9 @@ func (c *CredentialDef) Execute(ctx context.Context, raw json.RawMessage) (tools
 		}
 	}
 	if res, refused := c.refuseTenantWrite(ctx, in, scope); refused {
+		return res, nil
+	}
+	if res, refused := c.refuseAgentWrite(ctx, in, tenantID, scope, scopeID); refused {
 		return res, nil
 	}
 	switch in.Op {
@@ -301,7 +308,14 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 		}
 	}
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
-	row, err := c.Engine.PutInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, lendTo)
+	put := c.Engine.PutInlineLendTo
+	if c.heldToAgent(ctx, scope) {
+		put = c.Engine.PutInlineUnplaced
+	}
+	row, err := put(ctx, id, in.Value, expires, allowed, in.Username, lendTo)
+	if errors.Is(err, credential.ErrPlacementConflict) {
+		return placedForAgent("create", in.Name), nil
+	}
 	if err != nil {
 		return errResult("create: " + err.Error()), nil
 	}
@@ -365,7 +379,14 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 			c.OAuth.RevokeBeforeDelete(ctx, id)
 		}
 	}
-	found, err := c.Engine.Delete(ctx, id)
+	del := c.Engine.Delete
+	if c.heldToAgent(ctx, scope) {
+		del = c.Engine.DeleteUnplaced
+	}
+	found, err := del(ctx, id)
+	if errors.Is(err, credential.ErrPlacementConflict) {
+		return placedForAgent("delete", in.Name), nil
+	}
 	if err != nil {
 		return errResult("delete: " + err.Error()), nil
 	}

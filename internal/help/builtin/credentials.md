@@ -12,7 +12,10 @@ the runtime without ever appearing in a config file, a prompt, or a transcript.
 Use the `CredentialDef` tool: `op=create` a named secret at a **scope**, `op=get`
 (metadata only — never the plaintext), `op=list`, `op=delete`. Each credential is
 keyed by `(scope, name)`:
-- `agent` — visible only to that agent;
+- `agent` — visible only to that agent, and used by **everyone's** runs of it.
+  A run changes one only when an operator started it, or the member who holds
+  the agent did (who made its active version the active one). Otherwise pass
+  `scope: "user"`, or ask an operator to place it for the agent;
 - `user` — the end-user behind the run;
 - `tenant` — shared across the tenant. Only an operator, or a run an operator
   started, creates, changes or deletes one; anyone else may use it by name.
@@ -31,8 +34,9 @@ back.
 An operator can place a credential in a user's or an agent's scope from outside
 any run (a placement): it carries `placed_by` in `get` and `list`, and resolves
 for that user's or agent's runs as their own. A user may delete it, and its own
-`create` of the same name replaces it. A run can never place one: `scope_id` in
-a call made inside a run is refused.
+`create` of the same name replaces it. One placed for an agent is replaced or
+deleted from the agent's runs only when an operator started the run. A run can
+never place one: `scope_id` in a call made inside a run is refused.
 
 ### Lending your credential to the agents you start — `lend_to`
 
@@ -47,7 +51,7 @@ the tenant's: if your credential is gone, expired, no longer names it, or its
 lend added after the child started does not reach it; a grandchild never
 resolves through you. `Context op=self` in the child lists `credentials_lent`
 (your name and the names, never values). Only whoever may write the credential
-sets `lend_to`: you, for one you wrote; for one an operator placed for you,
+sets `lend_to`: you, for one you wrote, in a run that may change it; for one an operator placed for you,
 only that operator, from outside a run. `lend_to` on a tenant or user
 credential, a crypto key or an OAuth credential is refused.
 

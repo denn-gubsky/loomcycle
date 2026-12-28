@@ -3,6 +3,7 @@ package authz
 import (
 	"context"
 	"net"
+	"slices"
 	"time"
 )
 
@@ -213,6 +214,28 @@ func Grants(ctx context.Context, eff *Effective, action string, res Resource) bo
 		Context:  ContextFrom(ctx),
 	})
 	return d.Outcome == Allowed
+}
+
+// GrantsBeyond is Grants counting only the rules of lists other than baseline:
+// whether someone wrote a rule that gives eff action on res, as opposed to the
+// built-in list every subject of a class has. A set held to others (Within)
+// needs such a rule in each of them. A deny still wins.
+func GrantsBeyond(ctx context.Context, eff *Effective, action string, res Resource, baseline string) bool {
+	if eff == nil {
+		return false
+	}
+	if res.TenantID == "" {
+		res.TenantID = eff.Subject.TenantID
+	}
+	req := Request{Subject: eff.Subject, Action: action, Resource: res, Context: ContextFrom(ctx)}
+	for e := eff; e != nil; e = e.ceiling {
+		d := e.decideOwn(req)
+		written := func(r Reason) bool { return r.Effect == Allow && r.ACL != baseline }
+		if d.Outcome != Allowed || !slices.ContainsFunc(d.Reasons, written) {
+			return false
+		}
+	}
+	return true
 }
 
 // GrantsSomewhere reports whether eff could allow action on some instance of

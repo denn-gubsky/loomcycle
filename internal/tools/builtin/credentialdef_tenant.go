@@ -23,39 +23,58 @@ import (
 // tables. A rule of the operator's that allows a member `manage` on the name
 // is honoured in every mode too.
 func (c *CredentialDef) refuseTenantWrite(ctx context.Context, in credentialDefInput, scope string) (tools.Result, bool) {
-	if scope != "tenant" || in.Op == "" || in.Op == "list" || credentialACLVerb(in.Op) != "manage" {
+	if scope != "tenant" || !credentialOpWrites(in.Op) {
 		return tools.Result{}, false
 	}
 	if c.managesTenantCredential(ctx, in.Name) {
 		return tools.Result{}, false
 	}
 	hint := "Pass scope \"user\" for a credential of your own, or ask an operator to store it for the tenant."
-	if callInRun(ctx) && tools.CallerACL(ctx) == nil {
-		if _, ok := auth.PrincipalFromContext(ctx); !ok {
-			hint = "Nothing records who started this run, so it does not count as an operator's. Ask an operator to store the credential outside a run."
-		}
+	if namesNoCaller(ctx) {
+		hint = "Nothing records who started this run, so it does not count as an operator's. Ask an operator to store the credential outside a run."
 	}
 	return errPermission(fmt.Sprintf("%s: a tenant credential is managed by a tenant operator", in.Op), hint), true
 }
 
+// credentialOpWrites reports whether op changes a credential.
+func credentialOpWrites(op string) bool {
+	return op != "" && op != "list" && credentialACLVerb(op) == "manage"
+}
+
+// namesNoCaller reports a run that records nobody who started it: no compiled
+// set and no principal.
+func namesNoCaller(ctx context.Context) bool {
+	_, ok := auth.PrincipalFromContext(ctx)
+	return callInRun(ctx) && !ok && tools.CallerACL(ctx) == nil
+}
+
 // managesTenantCredential reports whether the caller may change the tenant
-// credential name. In a run the caller is whoever started its tree (or the
-// owner of the trigger that did), so an operator's run may and a member's may
-// not.
+// credential name: an operator, or one a rule allows.
+func (c *CredentialDef) managesTenantCredential(ctx context.Context, name string) bool {
+	if c.callerIsOperator(ctx) {
+		return true
+	}
+	eff := tools.CallerACL(ctx)
+	return eff != nil && actsInTenant(eff, tools.RunIdentity(ctx).TenantID) &&
+		authz.Grants(ctx, eff, "manage", credentialACLResource("tenant", "", name))
+}
+
+// callerIsOperator reports whether the caller is an operator of the tenant it
+// acts in. In a run the caller is whoever started its tree (or the owner of
+// the trigger that did), so an operator's run is one and a member's is not.
 //
 // A run needs evidence of that operator: its set, or the principal that
 // started it. With neither (a run resumed from a record that names no caller,
-// a schedule with no recorded owner) it is refused while auth is configured.
-// TierForPrincipal cannot be asked about it: it reads no principal as open
-// mode, which is right off a run, where the transport has turned an
+// a schedule with no recorded owner) it is no operator's while auth is
+// configured. TierForPrincipal cannot be asked about it: it reads no principal
+// as open mode, which is right off a run, where the transport has turned an
 // unauthenticated call away, and wrong in one.
-func (c *CredentialDef) managesTenantCredential(ctx context.Context, name string) bool {
+func (c *CredentialDef) callerIsOperator(ctx context.Context) bool {
 	if tools.IsOperatorPlane(ctx) {
 		return true
 	}
 	if eff := tools.CallerACL(ctx); eff != nil {
-		return actsInTenant(eff, tools.RunIdentity(ctx).TenantID) &&
-			(isOperatorSet(eff) || authz.Grants(ctx, eff, "manage", credentialACLResource("tenant", "", name)))
+		return actsInTenant(eff, tools.RunIdentity(ctx).TenantID) && isOperatorSet(eff)
 	}
 	if tools.AuthorIsolated(ctx) {
 		return false
@@ -75,12 +94,14 @@ func isOperatorSet(eff *authz.Effective) bool {
 		return false
 	}
 	for _, h := range eff.HeldTo() {
-		if !aclres.IsOperatorClass(h.Class) {
+		if !isOperatorRef(h) {
 			return false
 		}
 	}
 	return true
 }
+
+func isOperatorRef(r authz.SubjectRef) bool { return aclres.IsOperatorClass(r.Class) }
 
 // actsInTenant reports whether everyone eff answers for belongs to tenant,
 // the one whose credential is written; an admin acts in any. No caller reaches

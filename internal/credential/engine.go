@@ -232,6 +232,17 @@ func (e *Engine) PutInline(ctx context.Context, id Identity, plaintext string, e
 // rotation keeps it; a write that takes over a placed credential drops the
 // placer's lend. A pointer to an empty list lends to no one.
 func (e *Engine) PutInlineLendTo(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string) (Meta, error) {
+	return e.putOwn(ctx, id, plaintext, expiresAt, allowedURLs, username, lendTo, false)
+}
+
+// PutInlineUnplaced is PutInlineLendTo for a writer that may not take over a
+// credential an operator placed: over one it is refused with
+// ErrPlacementConflict, checked under the same lock as the write.
+func (e *Engine) PutInlineUnplaced(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string) (Meta, error) {
+	return e.putOwn(ctx, id, plaintext, expiresAt, allowedURLs, username, lendTo, true)
+}
+
+func (e *Engine) putOwn(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string, keepPlaced bool) (Meta, error) {
 	if !e.sealer.Enabled() {
 		return Meta{}, ErrNoKey
 	}
@@ -243,22 +254,29 @@ func (e *Engine) PutInlineLendTo(ctx context.Context, id Identity, plaintext str
 	// The caller's own write replaces a credential an operator placed for it
 	// (RFC ID part B), and the row is its own from then on: the write carries
 	// no placed_by. Which placement it replaced is reported for the audit.
-	var replaced string
-	if row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name); err == nil {
-		replaced = row.PlacedBy
+	prev, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+	if err != nil && !isNotFound(err) {
+		return Meta{}, err
+	}
+	existed := err == nil
+	if existed && keepPlaced && prev.PlacedBy != "" {
+		return Meta{}, ErrPlacementConflict
 	}
 	m, err := e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, "", lendTo)
 	if err != nil {
 		return Meta{}, err
 	}
-	m.ReplacedPlacement = replaced
+	if existed {
+		m.ReplacedPlacement = prev.PlacedBy
+	}
 	return m, nil
 }
 
 // ErrPlacementConflict refuses a placement over a credential the scope's
 // owner (the user or the agent) wrote itself, or that another operator
-// placed; and a placer's delete of a credential the owner wrote. Nothing is
-// changed.
+// placed; a placer's delete of a credential the owner wrote; and a write or
+// delete of a placed credential by a caller that may not take one over
+// (PutInlineUnplaced, DeleteUnplaced). Nothing is changed.
 var ErrPlacementConflict = errors.New("credential: conflict: the credential of this name in that scope was not placed by you")
 
 // ErrPlacementNeedsURLs refuses a placement with no allowed_urls: a
@@ -464,9 +482,22 @@ func (e *Engine) List(ctx context.Context, tenantID, scope, scopeID string) ([]M
 // min_version: deleting it would destroy material that may still protect
 // data.
 func (e *Engine) Delete(ctx context.Context, id Identity) (bool, error) {
+	return e.deleteOwn(ctx, id, false)
+}
+
+// DeleteUnplaced is Delete for a caller that may not remove a credential an
+// operator placed: one is refused with ErrPlacementConflict and kept.
+func (e *Engine) DeleteUnplaced(ctx context.Context, id Identity) (bool, error) {
+	return e.deleteOwn(ctx, id, true)
+}
+
+func (e *Engine) deleteOwn(ctx context.Context, id Identity, keepPlaced bool) (bool, error) {
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
 	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+	if err == nil && keepPlaced && row.PlacedBy != "" {
+		return true, ErrPlacementConflict
+	}
 	if err == nil && isCryptoDef(row.Definition) {
 		if err := cryptoDeleteRefusal(row); err != nil {
 			return true, err
