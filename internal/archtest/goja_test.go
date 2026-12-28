@@ -163,7 +163,7 @@ func gojaRuntimeSites(file string, src []byte) (int, []string, error) {
 var gojaCompileSites = map[string]int{
 	"internal/providers/codejs/nesting.go": 2, // CompileBody: goja.Parse, goja.CompileAST
 	"internal/providers/codejs/limits.go":  1,
-	"internal/providers/codejs/sandbox.go": 1,
+	"internal/providers/codejs/sandbox.go": 2, // the two preludes, with numbers filled in
 }
 
 // gojaCompilers are goja's functions and methods that take source text, or an
