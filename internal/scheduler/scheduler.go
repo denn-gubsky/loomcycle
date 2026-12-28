@@ -792,17 +792,18 @@ func (y *syncSlots) take(defID, tenant string, total int) (free func(), running,
 // tenant's schedules, and must not wait for one tenant's remote.
 func (s *Scheduler) startSyncDelivery(ctx context.Context, row store.ScheduleDueRow, def scheduleDef, now time.Time, free func()) {
 	s.sweeps.Add(1)
-	go func() {
+	safego.Go(ctx, "scheduler.document_sync", func() {
 		defer s.sweeps.Done()
 		defer free()
+		returned := false
 		defer func() {
-			if r := recover(); r != nil {
-				s.logger.Error("scheduler: panic in document sync", "def_id", row.DefID, "panic", r)
+			if !returned { // a panic, which safego recovers and logs
 				s.recordFireFailure(context.WithoutCancel(ctx), row.DefID, "", "failed", fmt.Errorf("panic in document sync"), now)
 			}
 		}()
 		s.fireSyncDelivery(ctx, row, def, now)
-	}()
+		returned = true
+	})
 }
 
 // fireSyncDelivery is the RFC IC P4 tick that syncs a bound document or
