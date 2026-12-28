@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/docremote/gdocs/gdocstest"
 )
 
 // No sync expands an `![[target]]` embed: the line crosses as it is, both ways,
@@ -345,6 +346,8 @@ type richDoc struct {
 	// table adds a table with one cell of text after the Usage section's text
 	// (a paragraph ending in "tail"), as another writer would.
 	table func(cell string)
+	// link adds a paragraph after it holding one link, as another writer would.
+	link func(url string)
 }
 
 func onRichDocs(t *testing.T, rule string, run func(t *testing.T, r richDoc)) {
@@ -363,6 +366,10 @@ func onRichDocs(t *testing.T, rule string, run func(t *testing.T, r richDoc)) {
 			table: func(cell string) {
 				t.Helper()
 				e.f.edit(t, "tail</p>", "tail</p>\n<table>\n<tbody>\n<tr><th><p>h</p></th></tr>\n<tr><td><p>"+cell+"</p></td></tr>\n</tbody>\n</table>")
+			},
+			link: func(url string) {
+				t.Helper()
+				e.f.edit(t, "tail</p>", "tail</p>\n<p><a href=\""+url+"\">t</a></p>")
 			}})
 	})
 	t.Run("gdocs", func(t *testing.T) {
@@ -383,7 +390,8 @@ func onRichDocs(t *testing.T, rule string, run func(t *testing.T, r richDoc)) {
 			},
 			writes: func() int { return e.f.toolCalls(gdocsToolUpdate) },
 			// Usage is the doc's last section.
-			table: func(cell string) { e.g.Table([][]string{{"h"}, {cell}}) }})
+			table: func(cell string) { e.g.Table([][]string{{"h"}, {cell}}) },
+			link:  func(url string) { e.g.Para(gdocstest.Run{Text: "t", Style: gdocstest.Style{Link: url}}) }})
 	})
 }
 
@@ -548,6 +556,27 @@ func TestDocumentSyncRichDocs_AnEmbedSurvivesATableInItsSection(t *testing.T) {
 			}
 			r.quiet(t)
 		}
+	})
+}
+
+// An embed in the URL of a link made there is no embed here: a reader of this
+// document gets no other document's text through it.
+func TestDocumentSyncRichDocs_AnEmbedInALinksURLIsNoEmbed(t *testing.T) {
+	onRichDocs(t, "local", func(t *testing.T, r richDoc) {
+		r.setBody("Usage", "see ![[/kb/other]] tail")
+		r.sync("both")
+		r.link("https://example.com/" + embedLine)
+		if out := r.sync("both"); out["state"] != syncStateInSync || out["updated"] != float64(1) {
+			t.Errorf("sync = %v", out)
+		}
+		const want = "see ![[/kb/other]] tail\n\n[t](https://example.com/!%5B%5B/kb/secret_plan%5D%5D)"
+		if got := storedBodies(t, r.d, r.ctx, r.docID); !strings.Contains(got, want) {
+			t.Errorf("the document = %q, want %q in it", got, want)
+		}
+		if out := r.do(fmt.Sprintf(`{"op":"export_md","scope":"user","document_id":%q,"include_metadata":false}`, r.docID)); strings.Contains(asStr(out["markdown"]), embedSecret) {
+			t.Errorf("export_md expands an embed in a link's URL: %v", out)
+		}
+		r.quiet(t)
 	})
 }
 

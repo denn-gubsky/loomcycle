@@ -1,8 +1,10 @@
 package embed
 
 import (
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func esc(s string) string {
@@ -41,5 +43,61 @@ func TestRestore_KeepsAnEmbedThatWouldBreakItsTableAsText(t *testing.T) {
 	const want = "![[/a]]\n\n| h |\n| --- |\n| !\\[\\[/a\\|b\\]\\] |"
 	if got := Restore(body, "![[/a]] ![[/a|b]]", esc); got != want {
 		t.Errorf("Restore = %q, want %q", got, want)
+	}
+}
+
+// Only text is given back as an embed: not a link's URL, a fence's info line,
+// code or raw HTML, whose text is no embed's.
+func TestRestore_LeavesWhatIsNotText(t *testing.T) {
+	const shown = `!\[\[/a\]\]`
+	for name, before := range map[string]string{
+		"a link's URL":        "[t](https://e.com/" + shown + ") and ",
+		"an image's URL":      "![t](https://e.com/" + shown + ") and ",
+		"a link's title":      "[t](https://e.com \"" + shown + "\") and ",
+		"an autolink":         "<https://e.com/" + shown + "> and ",
+		"a definition":        "[t]: https://e.com/" + shown + "\n\n",
+		"a fence's info line": "```" + shown + "\nx\n```\n\n",
+		"a code span":         "`" + shown + "` and ",
+		"raw HTML":            "<b title='" + shown + "'> and ",
+		"an HTML block":       "<div>\n" + shown + "\n</div>\n\n",
+	} {
+		if got := Restore(before+shown, "![[/a]]", esc); got != before+"![[/a]]" {
+			t.Errorf("%s: Restore = %q, want only the text's embed back", name, got)
+		}
+	}
+}
+
+// Where the part holds a target as an embed and as text and one of the two is
+// gone, nothing says which: it stays text.
+func TestRestore_LeavesATextThatMayBeTheShownOne(t *testing.T) {
+	const body = `!\[\[/a\]\] more`
+	for _, local := range []string{`![[/a]] !\[\[/a\]\]`, `!\[\[/a\]\] ![[/a]]`} {
+		if got := Restore(body, local, esc); got != body {
+			t.Errorf("local %q: Restore = %q, want the text as it is", local, got)
+		}
+	}
+}
+
+// Two texts differ when only their code or their raw HTML does.
+func TestScan_ReadsCodeAndRawHTML(t *testing.T) {
+	for _, form := range []string{"<div>\n%\n</div>", "```\n%\n```", "    %", "`%`"} {
+		if scan(strings.Replace(form, "%", "one", 1)).text == scan(strings.Replace(form, "%", "two", 1)).text {
+			t.Errorf("scan does not read what %q holds", form)
+		}
+	}
+}
+
+// The remote decides how long body is, so the work grows with its size only.
+func TestRestore_IsLinearInTheRemotesText(t *testing.T) {
+	body := strings.Repeat("`c` !\\[\\[/a\\]\\] ", 200_000) // 3.4 MB
+	local := strings.Repeat("![[/a]] ", 2_000)
+	start := time.Now()
+	got := Restore(body, local, esc)
+	took := time.Since(start)
+	if n := strings.Count(got, "![[/a]]"); n != 2_000 {
+		t.Errorf("Restore gave back %d embeds, want the 2000 held", n)
+	}
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 20*time.Second {
+		t.Errorf("Restore took %s", took)
 	}
 }
