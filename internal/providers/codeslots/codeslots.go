@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"runtime"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -48,23 +47,18 @@ type Set struct {
 	Definitions *Pool // compiling an agent's or a hook's code when it is saved
 }
 
-// New returns the pools for this machine. A tenant has 8 slots for agent turns
-// and 8 for hooks: that many runs a server admits at once by default, so a turn
-// waits for a slot only beyond that, and an honest body holds one for
-// milliseconds. On fewer than 16 cores it has half as many slots as there are
-// cores, since each may turn into a core that is busy for good, but no fewer
-// than 4: with fewer, two or three slow hooks of an honest tenant would have its
-// next tool call refused.
+// New returns the pools of a server. A tenant has 8 slots for agent turns and 8
+// for hook calls, whatever the machine: that many runs a server admits at once
+// by default, so a turn waits for a slot only beyond that, and an honest body
+// holds one for milliseconds. With the 2 for bodies being saved, one tenant can
+// keep 18 cores busy.
 func New() *Set {
-	perTenant := tenantSlots(runtime.GOMAXPROCS(0))
 	return &Set{
-		Agents:      NewPool("agent", perTenant, 4*perTenant),
-		Hooks:       NewPool("hook", perTenant, 4*perTenant),
+		Agents:      NewPool("agent", 8, 32),
+		Hooks:       NewPool("hook", 8, 32),
 		Definitions: NewPool("definition", 2, 8),
 	}
 }
-
-func tenantSlots(cores int) int { return min(max(cores/2, 4), 8) }
 
 // Abandoned is how many abandoned bodies run now, by kind.
 func (s *Set) Abandoned() map[string]int {

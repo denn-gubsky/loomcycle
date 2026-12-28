@@ -410,13 +410,12 @@ a body that grows a string in a loop is bounded only by its time budget.
 A built-in call that runs on past the budget, such as a regular expression that
 backtracks, is left after about 2 seconds more: the hook has then timed out, and
 the call keeps a processor core until it is done. At most 8 code
-hook calls of a tenant run at once on a server, such calls included; on one with
-fewer than 16 processor cores, half as many as it has cores, but at least 4. A
-hook over that waits up to 2 seconds and is then not run, and **a code hook that
-was not run fails closed, whatever its `fail_mode`**: other bodies can cause it,
-and a gate must not open because of them. Slow hooks cause it too, also on a
-server with one tenant: while that many calls run for 2 seconds or longer,
-further tool calls with a code hook are denied, even where the hook is `open`.
+hook calls of a tenant run at once on a server, such calls included. A hook
+over that waits up to 2 seconds and is then not run, and **a code hook that was
+not run fails closed, whatever its `fail_mode`**: other bodies can cause it, and
+a gate must not open because of them. Slow hooks cause it too, also on a server
+with one tenant: while 8 calls run for 2 seconds or longer, further tool calls
+with a code hook are denied, even where the hook is `open`.
 
 The sandbox does not protect the server from a body that means harm: a hook body
 can end the whole process, also while it is saved. Let only people you trust with

@@ -97,17 +97,17 @@ func TestSlot_APanicIsAnError(t *testing.T) {
 	}
 }
 
-// A slot may turn into a core that is busy for good, so a small machine has
-// fewer; below four, a few slow hooks would have honest tool calls refused.
-func TestNew_ATenantsSlotsFollowTheCores(t *testing.T) {
-	for cores, want := range map[int]int{1: 4, 4: 4, 8: 4, 12: 6, 16: 8, 64: 8} {
-		if got := tenantSlots(cores); got != want {
-			t.Errorf("%d cores: %d slots, want %d", cores, got, want)
-		}
-	}
+// The guide and posture.md state these limits.
+func TestNew_TheLimitsAreFixed(t *testing.T) {
 	s := New()
-	if s.Agents == s.Hooks || s.Hooks == s.Definitions {
-		t.Error("two kinds share a pool")
+	for _, tc := range []struct {
+		pool             *Pool
+		kind             string
+		perTenant, total int
+	}{{s.Agents, "agent", 8, 32}, {s.Hooks, "hook", 8, 32}, {s.Definitions, "definition", 2, 8}} {
+		if tc.pool.kind != tc.kind || tc.pool.perTenant != tc.perTenant || tc.pool.total != tc.total {
+			t.Errorf("%s: %q with %d for a tenant and %d in all, want %d and %d", tc.kind, tc.pool.kind, tc.pool.perTenant, tc.pool.total, tc.perTenant, tc.total)
+		}
 	}
 	if got := s.Abandoned(); len(got) != 3 {
 		t.Errorf("Abandoned() = %v, want the three kinds", got)
