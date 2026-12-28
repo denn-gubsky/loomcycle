@@ -246,15 +246,10 @@ func imageOf(n *html.Node) string {
 	return "![" + alt + "](" + linkDest(src) + ")"
 }
 
-// linkDest is a URL as a Markdown destination: escaped as ToHTML writes it, so
-// that a link compares as itself, and in angle brackets when it holds a
-// parenthesis. No URL brings in an embed: its brackets are escaped.
+// linkDest is a URL as a Markdown destination, escaped as ToHTML writes it, so
+// that a link compares as itself.
 func linkDest(u string) string {
-	u = embed.EscapeURL(string(util.URLEscape([]byte(u), false)))
-	if strings.ContainsAny(u, " ()<>") {
-		return "<" + strings.NewReplacer("<", "%3C", ">", "%3E").Replace(u) + ">"
-	}
-	return u
+	return embed.LinkDest(string(util.URLEscape([]byte(u), false)))
 }
 
 func codeSpan(s string) string {

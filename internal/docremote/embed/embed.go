@@ -13,7 +13,7 @@
 //
 // The Document tool expands an embed wherever it finds one in a body, so what a
 // reader copies outside its text must not hold one either: a URL goes through
-// EscapeURL, and a code block's language with brackets is dropped.
+// LinkDest, and a code block's language with brackets is dropped.
 //
 // The text of code is the exception: it cannot be escaped, so an embed line
 // typed there inside code comes in as written. A writer of the remote can make
@@ -76,17 +76,41 @@ func (inline) Parse(_ gast.Node, block text.Reader, _ parser.Context) gast.Node 
 	return s
 }
 
+var (
+	// hostRe is an escaped IPv6 host: the one place a URL needs its brackets.
+	hostRe = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@\[\]]*@)?)%5[Bb]([0-9A-Fa-f:.]+)%5[Dd]`)
+	// entityRe is what a Markdown reader takes for an HTML entity.
+	entityRe = regexp.MustCompile(`&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[A-Za-z][A-Za-z0-9]*;)`)
+)
+
 // EscapeURL is a URL with its square brackets percent-encoded, so that no embed
-// stands in it.
+// stands in it. An IPv6 host keeps its own: it cannot hold one.
 func EscapeURL(u string) string {
-	return strings.NewReplacer("[", "%5B", "]", "%5D").Replace(u)
+	u = strings.NewReplacer("[", "%5B", "]", "%5D").Replace(u)
+	return hostRe.ReplaceAllString(u, "${1}[${2}]")
+}
+
+// LinkDest is a URL as a Markdown destination, which reads back as that URL: in
+// angle brackets when it holds a space or a parenthesis. It holds no embed.
+func LinkDest(u string) string {
+	u = strings.NewReplacer(`\`, "%5C", "<", "%3C", ">", "%3E").Replace(EscapeURL(u))
+	u = entityRe.ReplaceAllString(u, "&amp;$1")
+	if strings.ContainsAny(u, " ()") {
+		return "<" + u + ">"
+	}
+	return u
 }
 
 // UnescapeText is a Markdown text node as the text it stands for. An escaped
 // `&` starts no entity, so `\&amp;` is the text "&amp;".
 func UnescapeText(b []byte) string {
 	var out strings.Builder
-	resolve := func(s []byte) { out.Write(util.ResolveNumericReferences(util.ResolveEntityNames(s))) }
+	resolve := func(s []byte) {
+		// One by one: what an entity stands for starts no other.
+		out.Write(entityRe.ReplaceAllFunc(s, func(e []byte) []byte {
+			return util.ResolveNumericReferences(util.ResolveEntityNames(e))
+		}))
+	}
 	last := 0
 	for i := 0; i+1 < len(b); i++ {
 		if b[i] == '\\' && util.IsPunct(b[i+1]) {

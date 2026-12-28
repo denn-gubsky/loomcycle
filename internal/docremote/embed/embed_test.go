@@ -133,3 +133,31 @@ func TestRestore_PastTheLimitTheRestStaysText(t *testing.T) {
 		t.Errorf("Restore gave back %d embeds past its limit", strings.Count(got, "![["))
 	}
 }
+
+// Each entity is read once: what one stands for starts no other.
+func TestUnescapeText_ReadsAnEntityOnce(t *testing.T) {
+	for in, want := range map[string]string{
+		`&amp;#91; &#38;amp; &amp;copy;`: `&#91; &amp; &copy;`,
+		`&copy; &#33; \&amp; &nosuch;`:   `© ! &amp; &nosuch;`,
+	} {
+		if got := UnescapeText([]byte(in)); got != want {
+			t.Errorf("UnescapeText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestLinkDest_IsAURLsOneSpelling(t *testing.T) {
+	for in, want := range map[string]string{
+		`https://e.com/<a>`:          `https://e.com/%3Ca%3E`,
+		`https://e.com/(<a>)`:        `<https://e.com/(%3Ca%3E)>`,
+		`http://[::1]/![[/a]]`:       `http://[::1]/!%5B%5B/a%5D%5D`,
+		`http://![[/a]]/`:            `http://!%5B%5B/a%5D%5D/`,
+		`![[::1]]`:                   `!%5B%5B::1%5D%5D`,
+		`https://e.com/&#91;&b\`:     `https://e.com/&amp;#91;&b%5C`,
+		`https://e.com/?u=//[::1]/x`: `https://e.com/?u=//%5B::1%5D/x`,
+	} {
+		if got := LinkDest(in); got != want {
+			t.Errorf("LinkDest(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
