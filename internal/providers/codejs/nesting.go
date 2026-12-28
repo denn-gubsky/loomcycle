@@ -138,10 +138,10 @@ type nestingScan struct {
 // source with no whole reading (a bracket or a string is left open, or closed
 // by the wrong one) is refused here: goja would go on parsing after the error.
 //
-// The stack does not depend on any of this (see maxOpeners); the time to parse
-// does. A source with another syntax error, whose brackets match, may still take
-// very long: goja goes on after the error and may take the rest for something
-// else than the scan does, and it can be neither interrupted nor given a limit.
+// The stack does not depend on any of this (see maxOpeners). The time does, and
+// is not bounded in general: after another syntax error goja goes on and may
+// take the rest for something else than the scan does, and its compiler works
+// out constant expressions, which can take any time. Neither can be interrupted.
 func checkNesting(src string) error {
 	openers := 0
 	for i := 0; i < len(src); i++ {
