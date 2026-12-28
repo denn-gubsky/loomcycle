@@ -117,6 +117,23 @@ curl -X POST -H "Authorization: Bearer $TOKEN" https://lb.example.com/v1/_snapsh
 curl -X POST -H "Authorization: Bearer $TOKEN" https://lb.example.com/v1/_resume
 ```
 
+### Changing `LOOMCYCLE_SECRET_KEY`
+
+Do not use a rolling restart for this. A replica that still has the old key cannot
+open what the others seal under the new one, and with the store-backed audit trail
+on it signs rows that make the chain fail `loomcycle audit verify`. This release
+cannot repair that.
+
+1. Set the new key, and the old one as `LOOMCYCLE_SECRET_KEY_PREVIOUS`, on every replica.
+2. Stop all replicas, then start them.
+3. Compare the two key ids in every replica's boot log, or ask each replica at its own
+   address with `GET /v1/_secrets/status`.
+4. Run `loomcycle secrets reseal` once, from one replica.
+5. When `loomcycle secrets status` says that the previous key is no longer needed,
+   remove it. This restart can be rolling.
+
+The full procedure is in [CREDENTIALS.md](CREDENTIALS.md#changing-the-secret-key).
+
 ### Crashed-replica recovery
 
 If a replica crashes (process kill, host outage), the survivors auto-recover:

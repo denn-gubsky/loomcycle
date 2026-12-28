@@ -242,15 +242,28 @@ func decodePHC(phc string) (Params, []byte, []byte, bool) {
 // code's 50 bits offline. purpose separates the sub-keys.
 func (h *Hasher) MAC(purpose, msg string) string { return macUnder(h.cur, purpose, msg) }
 
-// MACs is msg's MAC under the current pepper and, during a key rotation, the
-// previous one: a code stored before the rotation is still found.
-func (h *Hasher) MACs(purpose, msg string) []string {
-	out := []string{macUnder(h.cur, purpose, msg)}
-	if h.prev.kid != "" {
-		out = append(out, macUnder(h.prev, purpose, msg))
+// RecoveryHash is what a recovery code is stored as: `<pepper id>:<MAC>`. The
+// id is what lets an operator see which codes still need a previous key.
+func (h *Hasher) RecoveryHash(code string) string { return taggedRecovery(h.cur, code) }
+
+// RecoveryHashes is every form a presented code may be stored in: under the
+// current pepper and, during a key rotation, the previous one, each with its
+// pepper's id and, as codes were stored before that id was kept, without.
+func (h *Hasher) RecoveryHashes(code string) []string {
+	var out []string
+	for _, p := range []pepper{h.cur, h.prev} {
+		if p.kid != "" {
+			out = append(out, taggedRecovery(p, code), recoveryMAC(p, code))
+		}
 	}
 	return out
 }
+
+func recoveryMAC(p pepper, code string) string {
+	return macUnder(p, recoveryPurpose, NormalizeRecoveryCode(code))
+}
+
+func taggedRecovery(p pepper, code string) string { return p.kid + ":" + recoveryMAC(p, code) }
 
 func macUnder(p pepper, purpose, msg string) string {
 	sub := hmac.New(sha256.New, p.key)
