@@ -90,10 +90,12 @@ func TestScopeKey_EveryEntryPointValidates(t *testing.T) {
 	// first, so it inherits the guarantee rather than restating it — and it returns
 	// nothing, so it could not report a violation anyway.
 	scopeKeyValidationExempt := map[string]string{
-		"touch":       "internal; reached only from Query/Exec/BeginTxn, which validate first",
-		"onPlane":     "internal; stamps the plane on a key its caller has already validated",
-		"pgNames":     "internal; derives through pgNamer.names, which validates the key",
-		"planRestore": "internal; reached only from RestoreScope, which validates first",
+		"touch":         "internal; reached only from Query/Exec/BeginTxn, which validate first",
+		"onPlane":       "internal; stamps the plane on a key its caller has already validated",
+		"pgNames":       "internal; derives through pgNamer.names, which validates the key",
+		"planRestore":   "internal; reached only from RestoreScope, which validates first",
+		"restoreWithin": "internal; reached only from RestoreScope, which validates first",
+		"restoreScope":  "internal; reached only from RestoreScope, which validates first",
 	}
 
 	fset := token.NewFileSet()

@@ -145,7 +145,8 @@ the snapshot has for it. If one table holds rows but lacks some of the
 snapshot's, nothing in that scope is changed and the restore says so. So a
 second restore of the same snapshot succeeds, and a restore does not bring
 back documents lost from a scope in use: restore into an empty deployment
-and copy them from there.
+and copy them from there. A restore spends at most 30 minutes on one
+scope; one stopped there is named in a warning, and the others go on.
 
 ### What restore reports
 
@@ -165,7 +166,8 @@ restored. `sqlmem_skipped` lists them: `tenant`, `scope`, `scope_id`, and
 `tables`, each with a `name` and a `reason`. `has_rows` means the table
 holds rows and lacks some of the snapshot's. `documents_moved` means the
 snapshot is from before documents had a store of their own, and this scope
-already has one. A warning names each scope too. The field is absent when
+already has one. `not_a_table` means a view, or a table with row security
+in force, has the table's name. A warning names each scope too. The field is absent when
 no scope was skipped.
 
 The CLI prints those on a separate `not restored` line, and the Web UI

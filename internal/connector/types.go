@@ -817,7 +817,8 @@ type SqlMemSkippedRestore struct {
 	Tables  []SqlMemSkippedTable `json:"tables"`
 }
 
-// SqlMemSkippedTable is one such table. Reason is "has_rows" or "documents_moved".
+// SqlMemSkippedTable is one such table. Reason is "has_rows",
+// "documents_moved" or "not_a_table".
 type SqlMemSkippedTable struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`

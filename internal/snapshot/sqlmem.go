@@ -152,9 +152,10 @@ type SqlMemSkippedRestore struct {
 }
 
 // SqlMemSkippedTable names a live table that stopped its scope's restore.
-// Reason is "has_rows" (it holds rows and lacks some of the snapshot's) or
+// Reason is "has_rows" (it holds rows and lacks some of the snapshot's),
 // "documents_moved" (the snapshot is from before documents had a store of their
-// own, and this scope has one).
+// own, and this scope has one) or "not_a_table" (a view, or a table with row
+// security in force, has the name).
 type SqlMemSkippedTable struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
@@ -180,6 +181,9 @@ func (e SqlMemSkippedRestore) warning() string {
 	}
 	if names := byReason[sqlmem.SkipDocumentsMoved]; len(names) > 0 {
 		why = append(why, "the snapshot is from before documents had a store of their own, which this scope already has: "+list(names))
+	}
+	if names := byReason[sqlmem.SkipNotATable]; len(names) > 0 {
+		why = append(why, "a view, or a table with row security in force, has the name of: "+list(names))
 	}
 	return fmt.Sprintf("sqlmem scope %s/%s/%s: NOT restored, nothing in it was changed; %s", e.Tenant, e.Scope, e.ScopeID, strings.Join(why, "; "))
 }

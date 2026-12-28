@@ -5144,7 +5144,8 @@ export interface SqlMemSkippedRestore {
   /** The live tables that stood in the way. `reason` is `has_rows` (the table
    *  holds rows and lacks some of the snapshot's) or `documents_moved` (the
    *  snapshot is from before documents had a store of their own, and this
-   *  scope has one). */
+   *  scope has one) or `not_a_table` (a view, or a table with row security in
+   *  force, has the name). */
   tables: { name: string; reason: string }[];
 }
 

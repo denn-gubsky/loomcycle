@@ -307,12 +307,21 @@ func (b *sqliteBackend) tableStates(ctx context.Context, key ScopeKey, tables []
 
 // sqliteTableState compares one dumped table with the file's.
 func sqliteTableState(ctx context.Context, r planeReader, t TableDump) (tableState, error) {
+	// Anything but a table under the name is not read: a view would run a query of
+	// its author's.
+	var kind string
+	err := r.QueryRowContext(ctx, `SELECT type FROM pragma_table_list WHERE schema = 'main' AND name = ? COLLATE NOCASE`, t.Name).Scan(&kind)
+	switch {
+	case err == sql.ErrNoRows:
+		return tableAbsent, nil
+	case err != nil:
+		return 0, fmt.Errorf("sqlmem: check what %q is: %w", t.Name, err)
+	case kind == "view":
+		return tableBlocked, nil
+	}
 	live, err := tableColumns(ctx, r, "main", t.Name)
 	if err != nil {
 		return 0, err
-	}
-	if len(live) == 0 {
-		return tableAbsent, nil
 	}
 	var n int64
 	// #nosec G202 -- the name is quoted
@@ -451,8 +460,8 @@ func (b *sqliteBackend) restoreScope(ctx context.Context, key ScopeKey, dump *Sc
 		if err != nil {
 			return err
 		}
-		if state == tableDiffers {
-			return &RestoreSkippedError{Tables: []SkippedTable{{t.Name, SkipHasRows}}}
+		if why := state.inTheWay(); why != "" {
+			return &RestoreSkippedError{Tables: []SkippedTable{{t.Name, why}}}
 		}
 		if !state.loadable() {
 			continue // every dumped row is already there

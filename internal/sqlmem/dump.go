@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // dump.go — RFC AA Phase 3e: logical export/import of a scope's schema + data,
@@ -175,6 +176,9 @@ func (m *Manager) ExportScope(ctx context.Context, key ScopeKey) (*ScopeDump, er
 // *RestoreSkippedError with nothing written. A second restore of the same dump
 // finds every row there and succeeds. A write to the scope between the check and
 // the load is caught by the load's own check, which rolls that plane back.
+//
+// It takes at most restoreScopeTimeout. A restore stopped there may have finished
+// one plane; a second restore of the same dump goes on from it.
 func (m *Manager) RestoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error {
 	if dump == nil {
 		return nil
@@ -184,6 +188,20 @@ func (m *Manager) RestoreScope(ctx context.Context, key ScopeKey, dump *ScopeDum
 	if err := key.validate(); err != nil {
 		return err
 	}
+	return m.restoreWithin(ctx, key, dump, restoreScopeTimeout)
+}
+
+func (m *Manager) restoreWithin(ctx context.Context, key ScopeKey, dump *ScopeDump, limit time.Duration) error {
+	bounded, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	err := m.restoreScope(bounded, key, dump)
+	if err != nil && bounded.Err() != nil && ctx.Err() == nil {
+		return fmt.Errorf("sqlmem: the scope's restore was stopped after %s, before it was done: %w", limit, err)
+	}
+	return err
+}
+
+func (m *Manager) restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error {
 	if key.Scope == runScope {
 		return fmt.Errorf("sqlmem: the run scope is not restorable")
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // restore_check.go decides whether a dump may be restored into a scope that
@@ -31,7 +32,16 @@ const (
 	// their own and the live scope already has one, so the table's rows would
 	// land where nothing reads them.
 	SkipDocumentsMoved = "documents_moved"
+	// SkipNotATable: a view, or a table with row security in force, holds the
+	// table's name. It is not read, because reading it runs what its author wrote.
+	SkipNotATable = "not_a_table"
 )
+
+// restoreScopeTimeout bounds one scope's restore, the comparison included. The
+// scope's agent wrote what is compared (a huge table, a lock held open), so no
+// scope may hold up the others without end. A snapshot holds at most 512 MB, all
+// scopes together.
+const restoreScopeTimeout = 30 * time.Minute
 
 // SkippedTable is one table that stopped its scope's restore, and why.
 type SkippedTable struct {
@@ -60,7 +70,19 @@ const (
 	tableSame     // exactly the dump's rows
 	tableSuperset // every row of the dump, and others
 	tableDiffers  // rows, but not every row of the dump
+	tableBlocked  // something that is not an ordinary table has the name
 )
+
+// inTheWay is the reason the state stops the scope's restore, "" if it does not.
+func (s tableState) inTheWay() string {
+	switch s {
+	case tableDiffers:
+		return SkipHasRows
+	case tableBlocked:
+		return SkipNotATable
+	}
+	return ""
+}
 
 // loadable reports whether the dump's rows are to be inserted.
 func (s tableState) loadable() bool { return s == tableAbsent || s == tableEmpty }
@@ -93,8 +115,8 @@ func (m *Manager) planRestore(ctx context.Context, key ScopeKey, dump *ScopeDump
 		return nil, nil, err
 	}
 	for i, t := range agent.Tables {
-		if states[i] == tableDiffers {
-			skipped = append(skipped, SkippedTable{t.Name, SkipHasRows})
+		if why := states[i].inTheWay(); why != "" {
+			skipped = append(skipped, SkippedTable{t.Name, why})
 		}
 	}
 	switch {
@@ -113,8 +135,15 @@ func (m *Manager) planRestore(ctx context.Context, key ScopeKey, dump *ScopeDump
 			}
 		}
 		for i, t := range doc.Tables {
-			if docStates[i] == tableDiffers || left[i] == tableDiffers || left[i] == tableSuperset {
-				skipped = append(skipped, SkippedTable{t.Name, SkipHasRows})
+			why := docStates[i].inTheWay()
+			if why == "" {
+				why = left[i].inTheWay()
+			}
+			if why == "" && left[i] == tableSuperset {
+				why = SkipHasRows
+			}
+			if why != "" {
+				skipped = append(skipped, SkippedTable{t.Name, why})
 			}
 		}
 	case split:
@@ -131,8 +160,8 @@ func (m *Manager) planRestore(ctx context.Context, key ScopeKey, dump *ScopeDump
 			switch st := docStates[i]; {
 			case st == tableAbsent:
 				tables = append(tables, t)
-			case st == tableDiffers:
-				skipped = append(skipped, SkippedTable{t.Name, SkipHasRows})
+			case st.inTheWay() != "":
+				skipped = append(skipped, SkippedTable{t.Name, st.inTheWay()})
 			case st == tableEmpty && len(t.Rows) > 0:
 				skipped = append(skipped, SkippedTable{t.Name, SkipDocumentsMoved})
 			}

@@ -20950,6 +20950,7 @@ type SqlMemSkippedTable struct {
 	// "has_rows": the table holds rows and lacks some of the snapshot's.
 	// "documents_moved": the snapshot is from before documents had a store of
 	// their own, and this scope has one.
+	// "not_a_table": a view, or a table with row security in force, has the name.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

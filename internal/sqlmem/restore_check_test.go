@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 // The restore rule (restore_check.go), run on both tiers: a scope is restored
@@ -272,4 +274,100 @@ func TestRestoreScope_PostgresNeverWindsASequenceBack(t *testing.T) {
 	if got := column(t, m, key, `SELECT id FROM n ORDER BY id`); !reflect.DeepEqual(got, []string{"1", "2", "3", "4"}) {
 		t.Errorf("ids = %v", got)
 	}
+}
+
+// A view under a table's name runs its author's query when it is read. It is
+// reported and never read: this one fails if it is.
+func TestRestoreScope_AViewUnderATableNameIsNotRead(t *testing.T) {
+	for tier, view := range map[string]string{
+		"sqlite":   `CREATE VIEW docs AS SELECT abs(-9223372036854775808) AS id`,
+		"postgres": `CREATE VIEW docs AS SELECT (1 / (random() * 0)::int)::text AS id`,
+	} {
+		t.Run(tier, func(t *testing.T) {
+			var m *Manager
+			if tier == "sqlite" {
+				m = newTestManager(t, Config{})
+			} else {
+				m, _ = pgTestManager(t, Config{})
+			}
+			key := agentKey("t1", "writer")
+			mustExec(t, m, key, `CREATE TABLE docs (id TEXT)`, `CREATE TABLE tags (doc TEXT)`, `INSERT INTO docs VALUES ('a')`, `INSERT INTO tags VALUES ('a')`)
+			dump := mustExport(t, m, key)
+			mustExec(t, m, key, `DROP TABLE docs`, `DELETE FROM tags`, view)
+			if _, err := m.Query(context.Background(), key, `SELECT * FROM docs`, nil); err == nil {
+				t.Fatal("reading the view succeeds; this test needs one that fails")
+			}
+			wantSkipped(t, m.RestoreScope(context.Background(), key, dump), SkippedTable{"docs", SkipNotATable})
+			if got := column(t, m, key, `SELECT doc FROM tags`); len(got) != 0 {
+				t.Errorf("tags = %v, want nothing written", got)
+			}
+		})
+	}
+}
+
+// Row security that applies to the scope's own role hides rows and runs a policy,
+// so such a table is not read. Without FORCE none applies to the owner.
+func TestRestoreScope_PostgresRowSecurityInForceIsNotRead(t *testing.T) {
+	m, _ := pgTestManager(t, Config{})
+	ctx, key := context.Background(), agentKey("t1", "writer")
+	mustExec(t, m, key, `CREATE TABLE docs (id TEXT)`, `INSERT INTO docs VALUES ('a')`)
+	dump := mustExport(t, m, key)
+	mustExec(t, m, key, `ALTER TABLE docs ENABLE ROW LEVEL SECURITY`)
+	if err := m.RestoreScope(ctx, key, dump); err != nil {
+		t.Fatalf("no policy applies to the owner: %v", err)
+	}
+	mustExec(t, m, key, `ALTER TABLE docs FORCE ROW LEVEL SECURITY`)
+	wantSkipped(t, m.RestoreScope(ctx, key, dump), SkippedTable{"docs", SkipNotATable})
+}
+
+// A scope cannot hold a restore up without end: its time is bounded, the error
+// says so, and nothing is written.
+func TestRestoreScope_StopsAtItsDeadline(t *testing.T) {
+	restoreRuleManagers(t, func(t *testing.T, m *Manager) {
+		ctx, key := context.Background(), agentKey("t1", "writer")
+		mustExec(t, m, key, `CREATE TABLE docs (id TEXT)`, `INSERT INTO docs VALUES ('a')`)
+		dump := mustExport(t, m, key)
+		mustExec(t, m, key, `DELETE FROM docs`)
+		limit := time.Nanosecond
+		if b, ok := m.backend.(*postgresBackend); ok {
+			// Someone holds the table locked: only the deadline ends the wait.
+			schema, role, err := b.names.names(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sc, err := b.acquireScope(role)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.releaseScope(sc)
+			tx, err := sc.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			if _, err := tx.ExecContext(ctx, `LOCK TABLE `+q(schema)+`.docs IN ACCESS EXCLUSIVE MODE`); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				_ = tx.Rollback()
+				if err := m.RestoreScope(ctx, key, dump); err != nil {
+					t.Errorf("the restore after the lock is gone: %v", err)
+				}
+			}()
+			limit = 2 * time.Second
+		}
+		err := m.restoreWithin(ctx, key, dump, limit)
+		if err == nil || !strings.Contains(err.Error(), "was stopped after") {
+			t.Fatalf("restore = %v, want it stopped at its deadline", err)
+		}
+		var skipped *RestoreSkippedError
+		if errors.As(err, &skipped) {
+			t.Error("a restore out of time is reported as skipped for its rows")
+		}
+		if _, ok := m.backend.(*sqliteBackend); ok {
+			if got := column(t, m, key, `SELECT id FROM docs`); len(got) != 0 {
+				t.Errorf("docs = %v, want nothing written", got)
+			}
+		}
+	})
 }

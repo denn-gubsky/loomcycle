@@ -2,7 +2,6 @@ package sqlmem
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"regexp"
@@ -452,7 +451,7 @@ func (b *postgresBackend) tableStates(ctx context.Context, key ScopeKey, tables 
 		return nil, b.healAuth(schema, role, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = 0`); err != nil {
+	if _, err := tx.ExecContext(ctx, pgRestoreStatementTimeout); err != nil {
 		return nil, err
 	}
 	for i, t := range tables {
@@ -463,17 +462,43 @@ func (b *postgresBackend) tableStates(ctx context.Context, key ScopeKey, tables 
 	return out, nil
 }
 
+// pgBlocked reports whether what holds the name is anything but an ordinary table
+// read as it is: a view runs a query of its author's when it is read, and row
+// security runs a policy. row_security_active is false for an owner that no
+// policy applies to.
+func pgBlocked(ctx context.Context, tx *sql.Tx, schema, table string) (there, blocked bool, err error) {
+	err = tx.QueryRowContext(ctx,
+		`SELECT c.relkind NOT IN ('r','p') OR pg_catalog.row_security_active(c.oid)
+		   FROM pg_catalog.pg_class c
+		   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		  WHERE n.nspname = $1 AND c.relname = $2`, schema, table).Scan(&blocked)
+	if err == sql.ErrNoRows {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("sqlmem: check what %q is: %w", table, err)
+	}
+	return true, blocked, nil
+}
+
 // pgTableState compares one dumped table with the schema's. Values compare as
 // ::text. The text of a value can depend on the session it was dumped in (a
-// timestamptz's zone), so a dumped row found nowhere is compared once more as
-// this session would print it.
+// timestamptz's zone), so when a dumped row is found nowhere, the rows not found
+// are printed by this session and the table is read once more. The live rows are
+// streamed; memory holds a hash per DUMPED row, never per live row.
 func pgTableState(ctx context.Context, tx *sql.Tx, schema string, t TableDump) (tableState, error) {
+	there, blocked, err := pgBlocked(ctx, tx, schema, t.Name)
+	switch {
+	case err != nil:
+		return 0, err
+	case !there:
+		return tableAbsent, nil
+	case blocked:
+		return tableBlocked, nil
+	}
 	live, err := pgColumns(ctx, tx, schema, t.Name)
 	if err != nil {
 		return 0, fmt.Errorf("sqlmem: columns of %q: %w", t.Name, err)
-	}
-	if len(live) == 0 {
-		return tableAbsent, nil
 	}
 	var n int64
 	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM %s.%s`, q(schema), q(t.Name))).Scan(&n); err != nil {
@@ -505,67 +530,82 @@ func pgTableState(ctx context.Context, tx *sql.Tx, schema string, t TableDump) (
 		// #nosec G201 -- the type comes from the dump whose DDL the restore runs on this same role
 		cast[i] = fmt.Sprintf("($%d::%s)::text", i+1, t.ColumnTypes[i])
 	}
+	read := fmt.Sprintf(`SELECT %s FROM %s.%s`, strings.Join(sel, ", "), q(schema), q(t.Name))
 	want, err := newRowSet(t.Rows)
 	if err != nil {
 		return 0, err
 	}
-	// Live rows no dumped row equals as text. Kept as keys, for the second pass.
-	extra := map[[sha256.Size]byte]int{}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM %s.%s`, strings.Join(sel, ", "), q(schema), q(t.Name)))
-	if err != nil {
+	if err := pgTickOff(ctx, tx, read, len(sel), want); err != nil {
 		return 0, fmt.Errorf("sqlmem: compare table %q: %w", t.Name, err)
 	}
-	defer rows.Close()
-	cells := make([]sql.NullString, len(sel))
-	ptrs := make([]any, len(sel))
-	for i := range cells {
-		ptrs[i] = &cells[i]
-	}
-	row := make([]any, len(sel))
-	read := func() {
-		for i, c := range cells {
-			row[i] = nullable(c)
-		}
-	}
-	for rows.Next() {
-		if err := rows.Scan(ptrs...); err != nil {
-			return 0, err
-		}
-		read()
-		if want.tick(row) {
-			continue
-		}
-		if k, ok := rowKey(row); ok {
-			extra[k]++
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	rows.Close()
 	if want.total == 0 {
 		return stateFor(n, len(t.Rows), 0), nil
 	}
+	// The dump's rows again, those not found as this session prints them.
 	reprint := `SELECT ` + strings.Join(cast, ", ")
-	for _, r := range t.Rows {
+	again := make([][]any, len(t.Rows))
+	for i, r := range t.Rows {
+		again[i] = r
 		k, _ := rowKey(r)
 		if want.want[k] == 0 {
 			continue
 		}
+		want.want[k]--
+		cells, ptrs := textCells(len(sel))
 		if err := tx.QueryRowContext(ctx, reprint, r...).Scan(ptrs...); err != nil {
 			return 0, fmt.Errorf("sqlmem: compare a row of %q: %w", t.Name, err)
 		}
-		read()
-		again, _ := rowKey(row)
-		if extra[again] == 0 {
-			return tableDiffers, nil
+		again[i] = textRow(cells)
+		if now, _ := rowKey(again[i]); now == k {
+			return tableDiffers, nil // printed the same, and not there
 		}
-		extra[again]--
-		want.want[k]--
-		want.total--
+	}
+	if want, err = newRowSet(again); err != nil {
+		return 0, err
+	}
+	if err := pgTickOff(ctx, tx, read, len(sel), want); err != nil {
+		return 0, fmt.Errorf("sqlmem: compare table %q: %w", t.Name, err)
 	}
 	return stateFor(n, len(t.Rows), want.total), nil
 }
+
+// pgTickOff streams a table's rows past want, until every wanted row was seen.
+func pgTickOff(ctx context.Context, tx *sql.Tx, read string, cols int, want *rowSet) error {
+	rows, err := tx.QueryContext(ctx, read)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	cells, ptrs := textCells(cols)
+	for want.total > 0 && rows.Next() {
+		if err := rows.Scan(ptrs...); err != nil {
+			return err
+		}
+		want.tick(textRow(cells))
+	}
+	return rows.Err()
+}
+
+func textCells(n int) ([]sql.NullString, []any) {
+	cells, ptrs := make([]sql.NullString, n), make([]any, n)
+	for i := range cells {
+		ptrs[i] = &cells[i]
+	}
+	return cells, ptrs
+}
+
+func textRow(cells []sql.NullString) []any {
+	row := make([]any, len(cells))
+	for i, c := range cells {
+		row[i] = nullable(c)
+	}
+	return row
+}
+
+// pgRestoreStatementTimeout lifts the role's own statement timeout, which is
+// sized for an agent's statement, to the restore's. The server then stops a
+// statement by itself even when the runtime that sent it is gone.
+var pgRestoreStatementTimeout = fmt.Sprintf(`SET LOCAL statement_timeout = %d`, restoreScopeTimeout.Milliseconds())
 
 // pgSetvalRe matches the setval pgSequenceDDL writes into a dump.
 var pgSetvalRe = regexp.MustCompile(`^SELECT pg_catalog\.setval\('((?:[^']|'')+)', (-?[0-9]+), (true|false)\)$`)
@@ -632,7 +672,7 @@ func pgLoadTables(ctx context.Context, db *sql.DB, schema string, tables []Table
 		return fmt.Errorf("sqlmem: restore: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = 0`); err != nil {
+	if _, err := tx.ExecContext(ctx, pgRestoreStatementTimeout); err != nil {
 		return fmt.Errorf("sqlmem: restore: %w", err)
 	}
 	for _, t := range tables {
@@ -640,8 +680,8 @@ func pgLoadTables(ctx context.Context, db *sql.DB, schema string, tables []Table
 		if err != nil {
 			return err
 		}
-		if state == tableDiffers {
-			return &RestoreSkippedError{Tables: []SkippedTable{{t.Name, SkipHasRows}}}
+		if why := state.inTheWay(); why != "" {
+			return &RestoreSkippedError{Tables: []SkippedTable{{t.Name, why}}}
 		}
 		if !state.loadable() {
 			continue // every dumped row is already there
