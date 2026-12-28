@@ -46,6 +46,9 @@ func documentSourceDefFixture(t *testing.T) (*DocumentSourceDef, context.Context
 	}
 	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "document-orchestrator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
+	// Off a run, as the operator: whom the promote guard lets through is
+	// def_guard_trigger_families_test.go's subject.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	ctx = tools.WithDocumentSourceDefPolicy(ctx, tools.DocumentSourceDefPolicyValue{
 		Scopes:   []string{"any"},
 		SelfName: "document-orchestrator",

@@ -21,6 +21,129 @@ var promoterSetActive = map[string]int{
 	"HookDefSetActive":              2,
 	"MCPServerDefSetActive":         2,
 	"TeamDefSetActive":              4,
+	"ScheduleDefSetActive":          4,
+	"WebhookDefSetActive":           3,
+	"A2AAgentDefSetActive":          2,
+	"A2AServerCardDefSetActive":     2,
+	"MemoryBackendDefSetActive":     2,
+	"DocumentSourceDefSetActive":    2,
+}
+
+// operatorOnlyFamilies are the families no member and no run can write, so
+// their pointers record no promoter and ask no guard: the reason each may stay
+// off the map above.
+var operatorOnlyFamilies = map[string]string{
+	"OutboundWebhookDef": "refused to every caller below the operator plane",
+	"FontDef":            "refused to every caller below the operator plane",
+	"DesignSystemDef":    "refused to every caller below the operator plane",
+}
+
+// retiresWithoutAsking are the functions that retire a guarded family's
+// version and ask nobody: the reason each may.
+var retiresWithoutAsking = map[string]string{
+	"retireRemovedConfigTeams": "the server retires teams its own yaml wrote and no longer has; no caller reaches it",
+}
+
+// storeDefMethods lists the methods of the store interfaces whose name matches.
+func storeDefMethods(t *testing.T, match func(string) bool) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "..", "store", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			it, ok := n.(*ast.InterfaceType)
+			if !ok {
+				return true
+			}
+			for _, m := range it.Methods.List {
+				for _, name := range m.Names {
+					if match(name.Name) {
+						out = append(out, name.Name)
+					}
+				}
+			}
+			return true
+		})
+	}
+	sort.Strings(out)
+	return out
+}
+
+// TestDefPromoterCensus_EveryFamilyOfTheStoreIsGuardedOrOperatorOnly takes the
+// families from the store interface, not from a list: six families once had a
+// pointer any member could move because the list above did not name them. A
+// new *DefSetActive must be guarded, or be named operator-only with a reason.
+func TestDefPromoterCensus_EveryFamilyOfTheStoreIsGuardedOrOperatorOnly(t *testing.T) {
+	methods := storeDefMethods(t, func(n string) bool { return strings.Contains(n, "DefSetActive") })
+	if len(methods) < len(promoterSetActive)+len(operatorOnlyFamilies) {
+		t.Fatalf("the store interface shows %d *DefSetActive methods, fewer than are listed here: %v", len(methods), methods)
+	}
+	for _, m := range methods {
+		_, guarded := promoterSetActive[m]
+		_, exempt := operatorOnlyFamilies[strings.TrimSuffix(m, "SetActive")]
+		if guarded == exempt {
+			t.Errorf("%s: want it in exactly one of promoterSetActive and operatorOnlyFamilies (guarded=%v, operator-only=%v)", m, guarded, exempt)
+		}
+	}
+}
+
+// TestDefPromoterCensus_EveryRetireOfAGuardedFamilyAsksTheGuard: every tool
+// function that retires a version of a guarded family asks whose version it
+// is, since retiring the active one switches the name off for the tenant.
+func TestDefPromoterCensus_EveryRetireOfAGuardedFamilyAsksTheGuard(t *testing.T) {
+	retires := map[string]bool{}
+	for _, m := range storeDefMethods(t, func(n string) bool { return strings.HasSuffix(n, "DefSetRetired") }) {
+		if _, exempt := operatorOnlyFamilies[strings.TrimSuffix(m, "SetRetired")]; !exempt {
+			retires[m] = false
+		}
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			for m := range retires {
+				if !callsFunc(fn.Body, m) {
+					continue
+				}
+				retires[m] = true
+				if _, exempt := retiresWithoutAsking[fn.Name.Name]; exempt {
+					continue
+				}
+				if !callsFunc(fn.Body, "guardRetireOfActive") && !callsFunc(fn.Body, "guardRetireOfActiveDef") && !callsFunc(fn.Body, "memberPromoteGuard") {
+					t.Errorf("%s %s calls %s without asking who holds the name", file, fn.Name.Name, m)
+				}
+			}
+		}
+	}
+	for m, seen := range retires {
+		if !seen {
+			t.Errorf("no tool function calls %s: has the census stopped seeing them?", m)
+		}
+	}
 }
 
 // promoterArgFromEnd is how far from the end of the argument list the
@@ -31,8 +154,8 @@ var promoterArgFromEnd = map[string]int{
 }
 
 // TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter (RFC HP
-// §2): every production write of an agent, skill, hook, MCP server or team
-// active pointer passes the promoter derived from its ctx —
+// §2): every production write of a guarded family's active pointer
+// passes the promoter derived from its ctx —
 // tools.AuthorDefPromoter, or TeamDef.promoter, which reads it. A caller that
 // passed a literal (store.DefPromoter{}, a hand-built class) would record a
 // holder the member guard trusts without it being who promoted, or leave the
@@ -197,6 +320,12 @@ var nameFreeingOps = []struct{ file, fn, guard string }{
 	{"hookdef.go", "execRetire", "guardRetireOfActiveDef"},
 	{"mcpserverdef.go", "execRetire", "guardRetireOfActiveDef"},
 	{"teamdef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"scheduledef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"webhookdef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"a2aagentdef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"a2aservercarddef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"memorybackenddef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"documentsourcedef.go", "execRetire", "guardRetireOfActiveDef"},
 	{"def_holder.go", "guardRetireOfActiveDef", "memberPromoteGuard"},
 }
 

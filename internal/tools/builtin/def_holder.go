@@ -15,11 +15,17 @@ import (
 type defFamily string
 
 const (
-	defFamilyAgent     defFamily = "agent"
-	defFamilyTeam      defFamily = "team"
-	defFamilySkill     defFamily = "skill"
-	defFamilyHook      defFamily = "hook"
-	defFamilyMCPServer defFamily = "MCP server"
+	defFamilyAgent          defFamily = "agent"
+	defFamilyTeam           defFamily = "team"
+	defFamilySkill          defFamily = "skill"
+	defFamilyHook           defFamily = "hook"
+	defFamilyMCPServer      defFamily = "MCP server"
+	defFamilySchedule       defFamily = "schedule"
+	defFamilyWebhook        defFamily = "webhook"
+	defFamilyA2AAgent       defFamily = "A2A agent"
+	defFamilyA2AServerCard  defFamily = "A2A server card"
+	defFamilyMemoryBackend  defFamily = "memory backend"
+	defFamilyDocumentSource defFamily = "document source"
 )
 
 // nameHolder is who holds a name: whose version a run of it resolves to.
@@ -200,6 +206,30 @@ func activeDefPromoter(ctx context.Context, st store.Store, fam defFamily, tenan
 		r, err = st.TeamDefGetActive(ctx, tenantID, name)
 		h := r.ActivePromoter.Holder()
 		p = &h
+	case defFamilySchedule:
+		var r store.ScheduleDefRow
+		r, err = st.ScheduleDefGetActive(ctx, tenantID, name)
+		p = r.ActivePromoter
+	case defFamilyWebhook:
+		var r store.WebhookDefRow
+		r, err = st.WebhookDefGetActive(ctx, tenantID, name)
+		p = r.ActivePromoter
+	case defFamilyA2AAgent:
+		var r store.A2AAgentDefRow
+		r, err = st.A2AAgentDefGetActive(ctx, tenantID, name)
+		p = r.ActivePromoter
+	case defFamilyA2AServerCard:
+		var r store.A2AServerCardDefRow
+		r, err = st.A2AServerCardDefGetActive(ctx, tenantID, name)
+		p = r.ActivePromoter
+	case defFamilyMemoryBackend:
+		var r store.MemoryBackendDefRow
+		r, err = st.MemoryBackendDefGetActive(ctx, tenantID, name)
+		p = r.ActivePromoter
+	case defFamilyDocumentSource:
+		var r store.DocumentSourceDefRow
+		r, err = st.DocumentSourceDefGetActive(ctx, tenantID, name)
+		p = r.ActivePromoter
 	default:
 		return store.DefPromoter{}, false, fmt.Errorf("no holder read for family %q", fam)
 	}
@@ -240,7 +270,7 @@ func classifyHolder(p store.DefPromoter, caller *authz.SubjectRef) nameHolder {
 
 // guardRetireOfActiveDef holds retiring, or restoring, the tenant's ACTIVE
 // version of name to the promote guard, for the families whose retire keeps
-// the pointer (skill, hook, MCP server, team). The pointer stays on a retired
+// the pointer (all but AgentDef). The pointer stays on a retired
 // version, so retiring it disables the name for every run in the tenant, and
 // restoring it brings that version back: both change what the name resolves
 // to, as a promote does, so a member may do neither over a name another holds
@@ -285,6 +315,30 @@ func activeDefID(ctx context.Context, st store.Store, fam defFamily, tenantID, n
 	case defFamilyTeam:
 		var r store.TeamDefRow
 		r, err = st.TeamDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	case defFamilySchedule:
+		var r store.ScheduleDefRow
+		r, err = st.ScheduleDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	case defFamilyWebhook:
+		var r store.WebhookDefRow
+		r, err = st.WebhookDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	case defFamilyA2AAgent:
+		var r store.A2AAgentDefRow
+		r, err = st.A2AAgentDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	case defFamilyA2AServerCard:
+		var r store.A2AServerCardDefRow
+		r, err = st.A2AServerCardDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	case defFamilyMemoryBackend:
+		var r store.MemoryBackendDefRow
+		r, err = st.MemoryBackendDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	case defFamilyDocumentSource:
+		var r store.DocumentSourceDefRow
+		r, err = st.DocumentSourceDefGetActive(ctx, tenantID, name)
 		id = r.DefID
 	default:
 		return "", false, fmt.Errorf("no active read for family %q", fam)

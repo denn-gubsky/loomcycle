@@ -45,6 +45,7 @@ func TestDocumentSourceDef_UnknownKindIsRefused(t *testing.T) {
 func TestDocumentSourceDef_GitKindTakesARepositoryAndAGitCredential(t *testing.T) {
 	tool, run, cleanup := documentSourceDefFixture(t)
 	defer cleanup()
+	run = tools.WithCallerTier(run, tools.TierRun)
 	exec := func(body string) (bool, string) {
 		t.Helper()
 		res, err := tool.Execute(run, json.RawMessage(body))
