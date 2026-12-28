@@ -196,7 +196,7 @@ type Event struct {
 	// --- OAuth credential (RFC GB; Action = "oauth_create" |
 	// "oauth_connect_start" | "oauth_connected" | "oauth_connect_failed" |
 	// "oauth_needs_reauth" | "oauth_reregistered" | "oauth_disconnect" |
-	// "oauth_refused", a code flow callback refused, RFC IM) ---
+	// "oauth_delete" | "oauth_refused", a code flow callback refused, RFC IM) ---
 	//
 	// Who connected or disconnected which OAuth credential, and what came of
 	// a connect or a refresh: never a token, a device or user code, or a
@@ -212,19 +212,25 @@ type Event struct {
 	// OAuthFlow is the connect flow (RFC IM): device or code.
 	OAuthFlow string `json:"oauth_flow,omitempty"`
 
-	// --- A credential placed for a user or an agent (RFC ID part B; Action =
-	// "credential_placed" | "credential_place_deleted") ---
+	// --- A change to a credential (Action = "credential_set" |
+	// "credential_deleted" | "credential_lend_set", and for one an operator
+	// placed for a user or an agent, RFC ID part B, "credential_placed" |
+	// "credential_place_deleted") ---
 	//
-	// Who placed, rotated or removed a credential in a user's or an agent's scope: never
-	// its value (no field holds one). The credential's name travels in
-	// TargetName, its tenant and user in TargetTenant / TargetSubject, the
-	// caller in the Actor fields; an agent's name travels in CredentialAgent.
-	CredentialScope    string `json:"credential_scope,omitempty"` // user | agent
+	// Who changed which credential: never its value or a hash of it (no field
+	// holds one), nor where it may be sent. The name travels in TargetName,
+	// its tenant and user in TargetTenant / TargetSubject, the caller in the
+	// Actor fields. CredentialAgent is the agent an agent-scope credential
+	// belongs to, else the agent whose run (CredentialRunID) made the change.
+	// A crypto key and an OAuth credential have their own actions, above.
+	CredentialScope    string `json:"credential_scope,omitempty"` // tenant | user | agent
 	CredentialAgent    string `json:"credential_agent,omitempty"`
 	CredentialPlacedBy string `json:"credential_placed_by,omitempty"`
-	// CredentialReason is placed | rotated for credential_placed,
-	// deleted_by_placer | deleted_by_user | replaced_by_user for
-	// credential_place_deleted, and used | refused for credential_lent_use.
+	// CredentialReason is created | replaced for credential_set, deleted for
+	// credential_deleted, placed | rotated for credential_placed,
+	// deleted_by_placer | deleted_by_owner | replaced_by_owner for
+	// credential_place_deleted, lend_to_changed for credential_lend_set, and
+	// used | refused for credential_lent_use.
 	CredentialReason string `json:"credential_reason,omitempty"`
 
 	// --- A use of a credential one agent lent to another (RFC IK; Action =

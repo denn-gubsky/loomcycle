@@ -34,7 +34,7 @@ import (
 type CredentialDef struct {
 	// Engine is the credential domain layer (store + crypto). Required.
 	Engine *credential.Engine
-	// Audit records every crypto-key change (RFC EP). Nil: not recorded.
+	// Audit records every credential and key change. Nil: not recorded.
 	Audit audit.Sink
 	// KMS reaches external KMSs, for a crypto key held in one (shared with
 	// the Crypto tool). Nil: such keys cannot be created.
@@ -319,10 +319,7 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 	if err != nil {
 		return errResult("create: " + err.Error()), nil
 	}
-	if row.ReplacedPlacement != "" {
-		// The owner's own write took over a placed credential (RFC ID part B).
-		c.recordPlacementBy(ctx, "credential_place_deleted", id, row.ReplacedPlacement, "replaced_by_owner")
-	}
+	c.recordSet(ctx, id, row)
 	return jsonResult(credentialMeta(row, "stored"))
 }
 
@@ -387,12 +384,9 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 	if errors.Is(err, credential.ErrPlacementConflict) {
 		return placedForAgent("delete", in.Name), nil
 	}
+	c.recordDelete(ctx, id, m, found, err)
 	if err != nil {
 		return errResult("delete: " + err.Error()), nil
-	}
-	if found && gerr == nil && m.PlacedBy != "" {
-		// The owner removed a credential placed for it (RFC ID part B).
-		c.recordPlacementBy(ctx, "credential_place_deleted", id, m.PlacedBy, "deleted_by_owner")
 	}
 	return jsonResult(map[string]any{"name": in.Name, "scope": scope, "deleted": found})
 }

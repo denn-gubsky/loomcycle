@@ -29,6 +29,10 @@ replaced by anything else: a provider call naming it fails instead of using
 the operator's key, a header or webhook secret refuses the call. Only a name with no stored credential falls
 back.
 
+Every change is written to the audit trail, by whom and in which run, never the
+value: `credential_set`, `credential_deleted`, and for keys and OAuth
+credentials `crypto_key_*` and `oauth_*`.
+
 ### A credential placed for you
 
 An operator can place a credential in a user's or an agent's scope from outside

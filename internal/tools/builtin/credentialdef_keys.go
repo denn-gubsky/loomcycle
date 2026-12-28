@@ -332,5 +332,5 @@ func (c *CredentialDef) recordKey(ctx context.Context, action string, id credent
 	if err != nil {
 		ev.CryptoOutcome = "refused"
 	}
-	_ = c.Audit.Record(ev)
+	c.writeAudit(ctx, ev)
 }

@@ -143,3 +143,22 @@ func TestEngine_UnplacedWritesKeepAPlacedCredential(t *testing.T) {
 		t.Errorf("delete a missing one: found=%v err=%v", found, err)
 	}
 }
+
+// PutInline says whether a credential of the name was there before.
+func TestEngine_PutReportsWhetherItReplacedOne(t *testing.T) {
+	e := newEngine(t, testKey(1))
+	ctx := context.Background()
+	id := Identity{TenantID: "t", Scope: "tenant", Name: "k"}
+	for i, want := range []bool{false, true} {
+		m, err := e.PutInline(ctx, id, "v", nil, nil, nil)
+		if err != nil || m.Replaced != want {
+			t.Errorf("put %d: replaced=%v err=%v, want %v", i, m.Replaced, err, want)
+		}
+	}
+	if _, err := e.Delete(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := e.PutInline(ctx, id, "v", nil, nil, nil); err != nil || m.Replaced {
+		t.Errorf("put after a delete: replaced=%v err=%v, want a new one", m.Replaced, err)
+	}
+}

@@ -244,7 +244,7 @@ func (c *CredentialDef) recordOAuth(ctx context.Context, action string, id crede
 	if err != nil {
 		ev.OAuthOutcome = "refused"
 	}
-	_ = c.Audit.Record(ev)
+	c.writeAudit(ctx, ev)
 }
 
 // oauthMetaFields renders an OAuth credential's config and status — never

@@ -91,6 +91,25 @@ name for any agent.
 A run that records nobody who started it is refused both too once sign-in is
 configured; [which runs those are, and what to do](security/credentials.md).
 
+### What the audit trail records
+
+Every change is recorded, never the value, a hash of it, or `allowed_urls`:
+
+| change | action | `credential_reason` |
+|---|---|---|
+| a secret is stored or rotated | `credential_set` | `created` or `replaced` |
+| a secret is deleted | `credential_deleted` | `deleted` |
+| an operator places or removes one, or its owner takes it over | `credential_placed`, `credential_place_deleted` | [below](#placing-a-credential-for-a-user-or-an-agent-operator) |
+| `lend_to` is changed | `credential_lend_set` | `lend_to_changed` |
+| a crypto key is made, changed or deleted | `crypto_key_*` | |
+| an OAuth credential is made or deleted | `oauth_create`, `oauth_delete` | |
+
+A `credential_*` record names the caller (whoever started the run, in a run), the tenant,
+`credential_scope`, the credential's name, the user of a user-scope one, and in
+a run `credential_run_id` and `credential_agent` (for an agent-scope credential,
+always the agent it belongs to). The record is written after the change; if the
+audit store cannot take it, the change stands and the miss is logged at error.
+
 ### Expiry — `expires_at`
 
 `create` takes an optional RFC3339 `expires_at`. It is **enforced**: from that

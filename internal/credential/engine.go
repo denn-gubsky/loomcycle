@@ -203,6 +203,9 @@ type Meta struct {
 	// credential this write replaced (RFC ID part B), "" when it replaced
 	// none. Read for the audit record.
 	ReplacedPlacement string
+	// Replaced is set by PutInline only: a credential of that name was there
+	// before. Read for the audit record.
+	Replaced bool
 }
 
 // PutInline seals plaintext and upserts the row (create / update / rotate —
@@ -266,6 +269,7 @@ func (e *Engine) putOwn(ctx context.Context, id Identity, plaintext string, expi
 	if err != nil {
 		return Meta{}, err
 	}
+	m.Replaced = existed
 	if existed {
 		m.ReplacedPlacement = prev.PlacedBy
 	}
