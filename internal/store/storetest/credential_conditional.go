@@ -12,6 +12,15 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
+// One entry of the contract table, which is at its length limit. Each test
+// uses a credential of its own.
+func testCredentialDefConditionalWrites(t *testing.T, s store.Store) {
+	t.Run("PutIfMissingRowIsNotFound", func(t *testing.T) { testCredentialDefPutIfMissingRowIsNotFound(t, s) })
+	t.Run("InsertRefusesATakenName", func(t *testing.T) { testCredentialDefInsertRefusesATakenName(t, s) })
+	t.Run("ReplaceAndDeleteIfNeedTheRowAsRead", func(t *testing.T) { testCredentialDefReplaceAndDeleteIfNeedTheRowAsRead(t, s) })
+	t.Run("HaveOneWinner", func(t *testing.T) { testCredentialDefConditionalWritesHaveOneWinner(t, s) })
+}
+
 // A create-only credential write lands once: the second writer is told, and
 // what the first wrote stays.
 func testCredentialDefInsertRefusesATakenName(t *testing.T, s store.Store) {
