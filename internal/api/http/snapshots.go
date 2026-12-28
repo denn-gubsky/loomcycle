@@ -393,7 +393,7 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool) snapshot.RestoreOptions {
 	var compileCode func(string) error
 	if s.codeHooks != nil {
-		compileCode = s.codeHooks.Compile
+		compileCode = func(src string) error { return s.codeHooks.Compile(ctx, src) }
 	}
 	opts := snapshot.RestoreOptions{
 		IncludeHistory: includeHistory,
