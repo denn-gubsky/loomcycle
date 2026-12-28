@@ -350,9 +350,12 @@ var pinnedEntryKeys = map[string][]string{
 		// A walk's labels: refused at start when a value holds a known secret.
 		"labels"},
 
-	"SqlMemScope":        {"tenant", "scope", "scope_id", "ddl", "post_ddl", "tables", "doc_tail"},
-	"SqlMemDocTail":      {"ddl", "post_ddl", "tables"},
-	"SqlMemSkippedScope": {"tenant", "scope", "scope_id", "bytes"},
+	// left_out is counts of object kinds, and names of tables whose DDL the scope
+	// carries anyway: no definition and no row value.
+	"SqlMemScope":   {"tenant", "scope", "scope_id", "ddl", "post_ddl", "tables", "doc_tail", "left_out"},
+	"SqlMemDocTail": {"ddl", "post_ddl", "tables"},
+	// reason is one of the runtime's own words, never an error's text.
+	"SqlMemSkippedScope": {"tenant", "scope", "scope_id", "bytes", "reason"},
 	"SqlMemTable":        {"name", "columns", "column_types", "rows"},
 
 	// A finding names a location. It must never gain a key for the value, a
