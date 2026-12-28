@@ -162,6 +162,9 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
   };
   const held = Boolean(entry.active_def_id);
   const retired = Boolean(substrateRow?.retired);
+  // Someone else's schedule: the server answers that it exists and leaves its
+  // definition and run state out, so there is nothing to act on or draw.
+  const redacted = Boolean(substrateRow?.redacted);
   const credKeys = def?.user_credentials ? Object.keys(def.user_credentials as Record<string, string>) : [];
 
   return (
@@ -173,7 +176,7 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
         ]}
         actions={
           <>
-            {held && (
+            {held && !redacted && (
               <button
                 type="button"
                 className="console-primary"
@@ -185,6 +188,7 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
               </button>
             )}
             {held &&
+              !redacted &&
               (isPaused ? (
                 <button type="button" onClick={handleResume} disabled={busy}>
                   {t("agents.schedule.resume")}
@@ -200,6 +204,7 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
               </button>
             )}
             {held &&
+              !redacted &&
               (retired ? (
                 <button type="button" onClick={handleUnretire} disabled={busy}>
                   {t("agents.schedule.unretire")}
@@ -229,21 +234,26 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
           </p>
         )}
 
-        <div className="console-section-label">{t("agents.schedule.section.schedule")}</div>
-        <MetaGrid
-          rows={[
-            ["cron", def?.schedule ? <code>{String(def.schedule)}</code> : def?.user_tier_schedules != null ? null : t("agents.schedule.none")],
-            ["user_tier", def?.user_tier_schedules != null ? (def.user_tier as string) || t("agents.schedule.notSet") : null],
-            ["user_tier_schedules", def?.user_tier_schedules != null ? <code>{JSON.stringify(def.user_tier_schedules)}</code> : null],
-            ["timezone", (def?.timezone as string) || "UTC"],
-            ["enabled", def?.enabled === false ? t("agents.schedule.disabled") : "true"],
-            ["max_fires", def?.max_fires != null ? (Number(def.max_fires) === 0 ? t("agents.schedule.unbounded") : String(def.max_fires)) : null],
-            ["concurrency_policy", def?.delivery !== "channel" ? (def?.concurrency_policy as string) || "forbid" : null],
-            ["catch_up_max", Number(def?.catch_up_max ?? 0) === 0 ? t("agents.schedule.collapse") : String(def?.catch_up_max)],
-          ]}
-        />
+        {redacted && <p className="settings-help">{t("agents.schedule.redacted")}</p>}
+        {!redacted && (
+          <>
+            <div className="console-section-label">{t("agents.schedule.section.schedule")}</div>
+            <MetaGrid
+              rows={[
+                ["cron", def?.schedule ? <code>{String(def.schedule)}</code> : def?.user_tier_schedules != null ? null : t("agents.schedule.none")],
+                ["user_tier", def?.user_tier_schedules != null ? (def.user_tier as string) || t("agents.schedule.notSet") : null],
+                ["user_tier_schedules", def?.user_tier_schedules != null ? <code>{JSON.stringify(def.user_tier_schedules)}</code> : null],
+                ["timezone", (def?.timezone as string) || "UTC"],
+                ["enabled", def?.enabled === false ? t("agents.schedule.disabled") : "true"],
+                ["max_fires", def?.max_fires != null ? (Number(def.max_fires) === 0 ? t("agents.schedule.unbounded") : String(def.max_fires)) : null],
+                ["concurrency_policy", def?.delivery !== "channel" ? (def?.concurrency_policy as string) || "forbid" : null],
+                ["catch_up_max", Number(def?.catch_up_max ?? 0) === 0 ? t("agents.schedule.collapse") : String(def?.catch_up_max)],
+              ]}
+            />
+          </>
+        )}
 
-        {held && (
+        {held && !redacted && (
           <>
             <div className="console-section-label">{t("agents.schedule.section.runs")}</div>
             <MetaGrid
@@ -305,23 +315,27 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
           </>
         )}
 
-        <div className="console-section-label">{t("agents.schedule.section.identity")}</div>
-        <MetaGrid
-          rows={[
-            ["user_id", (def?.user_id as string) || "—"],
-            ["user_credentials", credKeys.length > 0 ? credKeys.map((k) => `${k}: ••••`).join(", ") : null],
-            [t("agents.schedule.row.owner"), entry.acl_owner ? entry.acl_owner.subject : null],
-            ["def_id", entry.active_def_id ? <code>{entry.active_def_id}</code> : null],
-          ]}
-        />
+        {!redacted && (
+          <>
+            <div className="console-section-label">{t("agents.schedule.section.identity")}</div>
+            <MetaGrid
+              rows={[
+                ["user_id", (def?.user_id as string) || "—"],
+                ["user_credentials", credKeys.length > 0 ? credKeys.map((k) => `${k}: ••••`).join(", ") : null],
+                [t("agents.schedule.row.owner"), entry.acl_owner ? entry.acl_owner.subject : null],
+                ["def_id", entry.active_def_id ? <code>{entry.active_def_id}</code> : null],
+              ]}
+            />
 
-        {/* on_complete hooks — editable when the schedule has a substrate-side
-            def_id; display-only otherwise. */}
-        <ScheduleHookList
-          hooks={(Array.isArray(def?.on_complete) ? def.on_complete : []) as Array<Record<string, unknown>>}
-          activeDefID={entry.in_substrate ? entry.active_def_id : undefined}
-          onMutated={onMutated}
-        />
+            {/* on_complete hooks — editable when the schedule has a substrate-side
+                def_id; display-only otherwise. */}
+            <ScheduleHookList
+              hooks={(Array.isArray(def?.on_complete) ? def.on_complete : []) as Array<Record<string, unknown>>}
+              activeDefID={entry.in_substrate ? entry.active_def_id : undefined}
+              onMutated={onMutated}
+            />
+          </>
+        )}
 
         {/* Every version of this name; an older one can be made active again. */}
         {substrateVersions.length > 1 && (
@@ -338,7 +352,7 @@ export default function ScheduleDetailPane({ entry, onMutated, onForkTemplate }:
                   {v.def_id === entry.active_def_id && <span className="console-mark">{t("agents.schedule.active")}</span>}
                   {v.bootstrapped_from_static && <span className="console-mark">{t("agents.schedule.bootstrapped")}</span>}
                   {v.retired && <span className="console-mark console-mark-warn">{t("agents.schedule.retired")}</span>}
-                  {v.def_id !== entry.active_def_id && !v.retired && (
+                  {v.def_id !== entry.active_def_id && !v.retired && !redacted && (
                     <button
                       type="button"
                       className="console-btn"

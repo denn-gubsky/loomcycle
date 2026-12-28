@@ -465,6 +465,8 @@ export const agents = {
   "agents.schedule.retired": "retired",
   "agents.schedule.template": "a yaml template — fork it to run it",
   "agents.schedule.error": "Error: {error}",
+  "agents.schedule.redacted":
+    "Someone else holds this schedule. You see that it exists, not what is in it; its holder or an operator can read it.",
   "agents.schedule.ownerRetired":
     "Fires as {subject}; the token that wrote it is retired. Retire the schedule to stop it, or re-create it under another principal.",
   "agents.schedule.section.schedule": "schedule",

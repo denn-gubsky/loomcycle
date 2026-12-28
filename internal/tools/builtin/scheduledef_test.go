@@ -334,21 +334,20 @@ func TestScheduleDefTool_ForkPartialCredentialMerge(t *testing.T) {
 	}
 	// Verify the v3 row's persisted definition includes both jobs
 	// (preserved from v2) + slack (rotated from v2's s1 → s2).
-	// ScheduleDefRow.Definition is json.RawMessage; once decoded
-	// through decodeResult's map[string]any path it nests directly
-	// as a sub-map (no base64 wrapping).
+	// Read from the store: an answer shows a mask in place of a literal.
 	out2 := decodeResult(t, res.Text)
 	if out2["parent_def_id"].(string) != v1DefID {
 		t.Errorf("parent_def_id = %q, want %q (rotation should chain)", out2["parent_def_id"], v1DefID)
 	}
-	def, ok := out2["definition"].(map[string]any)
-	if !ok {
-		t.Fatalf("definition not a JSON object: %T %v", out2["definition"], out2["definition"])
+	row, err := tool.Store.ScheduleDefGet(ctx, out2["def_id"].(string))
+	if err != nil {
+		t.Fatal(err)
 	}
-	creds, ok := def["user_credentials"].(map[string]any)
-	if !ok {
-		t.Fatalf("user_credentials missing or not a map: %T %v", def["user_credentials"], def["user_credentials"])
+	var def mergedScheduleDef
+	if err := json.Unmarshal(row.Definition, &def); err != nil {
+		t.Fatal(err)
 	}
+	creds := def.UserCredentials
 	if creds["jobs"] != "j1" {
 		t.Errorf("jobs not preserved from parent fork; got %v, want j1 (RFC E §6: partial merge)", creds["jobs"])
 	}
