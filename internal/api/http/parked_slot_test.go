@@ -1,0 +1,243 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// waitSlots waits until the semaphore reads want (its counters only), and
+// fails with what it reads when it never does.
+func waitSlots(t *testing.T, sem *concurrency.Semaphore, active, queued, lent int) {
+	t.Helper()
+	var st concurrency.Stats
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		st = sem.Stats()
+		if st.Active == active && st.Queued == queued && st.Lent == lent {
+			return
+		}
+	}
+	t.Fatalf("slots: active=%d queued=%d lent=%d, want %d/%d/%d", st.Active, st.Queued, st.Lent, active, queued, lent)
+}
+
+// parkChat starts an interactive run and returns once it waits for its
+// operator.
+func (g *goldenServer) parkChat() *goldenResp {
+	g.t.Helper()
+	r := g.post("/v1/runs", goldenRunBody("term", "first turn", `"interactive":true`))
+	r.until(g.t, "awaiting_input", 1)
+	return r
+}
+
+// H-4: as many idle chats as there are run slots do not stop another run. An
+// interactive run waiting for its operator computes nothing, so it lends its
+// slot for as long as it waits.
+func TestHandleRuns_IdleChatsDoNotStopAnotherRun(t *testing.T) {
+	g := newGoldenServer(t, goldenOpts{maxRuns: 2})
+	for range 2 {
+		g.parkChat()
+	}
+	next := g.post("/v1/runs", goldenRunBody("plain", "hi", ""))
+	next.until(t, "done", 1)
+	next.drain(t)
+	if next.status != http.StatusOK {
+		t.Fatalf("a run started beside idle chats: %d %s", next.status, next.body)
+	}
+	_, runID, _ := next.ids(t)
+	waitRunStatus(t, g.st, runID, store.RunCompleted)
+	waitSlots(t, g.srv.sem, 0, 0, 2)
+}
+
+// Idle chats past max_queue_depth do not refuse new runs either: they do not
+// count against the queue bound.
+func TestHandleRuns_IdleChatsPastTheQueueBoundDoNotRefuseANewRun(t *testing.T) {
+	g := newGoldenServer(t, goldenOpts{maxRuns: 1})
+	g.srv.sem.SetCaps(1, 2)
+	for range 4 {
+		g.parkChat()
+	}
+	next := g.post("/v1/runs", goldenRunBody("plain", "hi", ""))
+	next.until(t, "done", 1)
+	next.drain(t)
+	waitSlots(t, g.srv.sem, 0, 0, 4)
+}
+
+// A chat woken while every slot is busy waits for one, says so with the queued
+// and admitted events a new run uses, and then answers the message it took:
+// the message is never dropped, whatever the queue bound.
+func TestHandleRuns_AChatWokenWithNoSlotFreeWaitsAndThenAnswers(t *testing.T) {
+	g := newGoldenServer(t, goldenOpts{maxRuns: 1})
+	chat := g.parkChat()
+	_, chatID, _ := chat.ids(t)
+	waitSlots(t, g.srv.sem, 0, 0, 1)
+	holder := g.post("/v1/runs", goldenRunBody("plain", "HOLD", ""))
+	holder.until(t, "text", 1)
+	// The queue bound is reached: a new run would be refused now, a woken
+	// chat is not.
+	g.srv.sem.SetCaps(1, 0)
+
+	in := g.post("/v1/runs/"+chatID+"/input", `{"text":"second turn"}`)
+	in.drain(t)
+	if in.status != http.StatusOK && in.status != http.StatusAccepted {
+		t.Fatalf("input to the idle chat: %d %s", in.status, in.body)
+	}
+	chat.until(t, "queued", 1)
+	waitSlots(t, g.srv.sem, 1, 1, 0)
+	if run, err := g.st.GetRun(context.Background(), chatID); err != nil || run.Status != store.RunRunning {
+		t.Errorf("the waiting chat's status = %q (%v), want running", run.Status, err)
+	}
+	if _, ok := g.prov.sawCall("second turn"); ok {
+		t.Error("the chat called its model without a run slot")
+	}
+
+	g.gate <- struct{}{}
+	holder.drain(t)
+	chat.until(t, "admitted", 1)
+	chat.until(t, "awaiting_input", 2)
+	if _, ok := g.prov.sawCall("second turn"); !ok {
+		t.Error("the message the chat took was never answered")
+	}
+	waitSlots(t, g.srv.sem, 0, 0, 1)
+}
+
+// Every way an idle chat can end gives back exactly what it holds.
+func TestHandleRuns_EveryEndOfAnIdleChatLeavesNoSlotHeld(t *testing.T) {
+	t.Run("cancelled while idle", func(t *testing.T) {
+		g := newGoldenServer(t, goldenOpts{maxRuns: 1})
+		chat := g.parkChat()
+		agentID, runID, _ := chat.ids(t)
+		waitSlots(t, g.srv.sem, 0, 0, 1)
+		g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
+		waitRunStatus(t, g.st, runID, store.RunCancelled)
+		waitSlots(t, g.srv.sem, 0, 0, 0)
+	})
+	t.Run("cancelled while waiting for a slot", func(t *testing.T) {
+		g := newGoldenServer(t, goldenOpts{maxRuns: 1})
+		chat := g.parkChat()
+		agentID, runID, _ := chat.ids(t)
+		waitSlots(t, g.srv.sem, 0, 0, 1)
+		holder := g.post("/v1/runs", goldenRunBody("plain", "HOLD", ""))
+		holder.until(t, "text", 1)
+		g.post("/v1/runs/"+runID+"/input", `{"text":"second turn"}`).drain(t)
+		waitSlots(t, g.srv.sem, 1, 1, 0)
+		g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
+		waitRunStatus(t, g.st, runID, store.RunCancelled)
+		waitSlots(t, g.srv.sem, 1, 0, 0)
+		g.gate <- struct{}{}
+		holder.drain(t)
+		waitSlots(t, g.srv.sem, 0, 0, 0)
+	})
+	t.Run("idle timeout", func(t *testing.T) {
+		g := newGoldenServer(t, goldenOpts{maxRuns: 1})
+		g.srv.cfg().Env.InteractiveIdleTimeout = 200 * time.Millisecond
+		chat := g.parkChat()
+		chat.until(t, "done", 1)
+		chat.drain(t)
+		waitSlots(t, g.srv.sem, 0, 0, 0)
+	})
+	t.Run("its next turn fails", func(t *testing.T) {
+		g := newGoldenServer(t, goldenOpts{maxRuns: 1})
+		chat := g.parkChat()
+		_, runID, _ := chat.ids(t)
+		g.post("/v1/runs/"+runID+"/input", `{"text":"FAIL"}`).drain(t)
+		chat.drain(t)
+		waitSlots(t, g.srv.sem, 0, 0, 0)
+	})
+}
+
+// A chat restored after a restart lends its slot as a live one does.
+func TestResume_ARestoredIdleChatLendsItsSlot(t *testing.T) {
+	srv, _, _, run := parkedRunFixture(t, true)
+	if n, warns := srv.ResumePausedRuns(context.Background()); n != 1 {
+		t.Fatalf("resumed %d, want 1 (warnings: %v)", n, warns)
+	}
+	waitSlots(t, srv.sem, 0, 0, 1)
+	srv.cancelReg.CancelLocalRun(run.AgentID, run.ID, "test")
+	waitRunStatus(t, srv.store, run.ID, store.RunCancelled)
+	waitSlots(t, srv.sem, 0, 0, 0)
+}
+
+// A woken continuation keeps no cluster session lock while it waits for its
+// slot: the lock pins a database connection, and a queue of woken chats could
+// pin every one the working runs need. It has the lock again for its turn.
+func TestHandleMessages_AWokenContinuationHoldsNoClusterLockWhileItWaits(t *testing.T) {
+	g := newGoldenServer(t, goldenOpts{maxRuns: 1})
+	sid := g.completedSession("term")
+	locker := newFakeClusterLocker()
+	g.srv.sessionLockPG = locker
+
+	chat := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("hi again", `"interactive":true`))
+	_, runID, _ := chat.ids(t)
+	chat.until(t, "awaiting_input", 1)
+	waitSlots(t, g.srv.sem, 0, 0, 1)
+	holder := g.post("/v1/runs", goldenRunBody("plain", "HOLD", ""))
+	holder.until(t, "text", 1)
+
+	g.post("/v1/runs/"+runID+"/input", `{"text":"HOLD this turn"}`).drain(t)
+	chat.until(t, "queued", 1)
+	waitSlots(t, g.srv.sem, 1, 1, 0)
+	if n := locker.holding(); n != 0 {
+		t.Errorf("cluster locks held while the chat waits for a slot = %d, want 0", n)
+	}
+	g.gate <- struct{}{}
+	holder.drain(t)
+	chat.until(t, "admitted", 1)
+	waitFor(t, "the chat's turn to reach its model", func() bool { _, ok := g.prov.sawCall("HOLD this turn"); return ok })
+	if n := locker.holding(); n != 1 {
+		t.Errorf("cluster locks held during the turn = %d, want 1", n)
+	}
+	g.gate <- struct{}{}
+	chat.until(t, "awaiting_input", 2)
+	waitSlots(t, g.srv.sem, 0, 0, 1)
+}
+
+// questionProvider asks one Interruption question, then answers.
+type questionProvider struct{ *askingProvider }
+
+func (p questionProvider) Call(ctx context.Context, req providers.Request) (<-chan providers.Event, error) {
+	if _, ok := lastToolResult(req); ok {
+		return p.askingProvider.Call(ctx, req)
+	}
+	ch := make(chan providers.Event, 2)
+	ch <- providers.Event{Type: providers.EventToolCall, ToolUse: &providers.ToolUse{ID: "tu_ask", Name: "Interruption",
+		Input: json.RawMessage(`{"op":"ask","kind":"question","question":"go on?"}`)}}
+	ch <- providers.Event{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}}
+	close(ch)
+	return ch, nil
+}
+
+// A run blocked on a question to a person lends its slot until it is answered.
+func TestRunInterruption_AQuestionLendsTheRunSlot(t *testing.T) {
+	srv, ts, prov, st := interruptionServer(t)
+	srv.providers = &stubResolver{p: questionProvider{prov}}
+	ended := make(chan string, 1)
+	go func() { ended <- postRunToEnd(t, ts, "/v1/runs", goldenRunBody("asker", "hi", `"agent_id":"a_ask"`)) }()
+	waitSlots(t, srv.sem, 0, 0, 1)
+
+	var pending []store.InterruptRow
+	waitFor(t, "the question to be stored", func() bool {
+		run, err := st.GetRunByAgentID(context.Background(), "a_ask")
+		if err != nil {
+			return false
+		}
+		pending, err = st.InterruptListByRun(context.Background(), run.ID, store.InterruptStatusPending)
+		return err == nil && len(pending) == 1
+	})
+	resp := postStream(t, ts.URL+"/v1/runs/"+pending[0].RunID+"/interrupts/"+pending[0].InterruptID+"/resolve", `{"answer":"yes"}`)
+	resp.Body.Close()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answered run did not end")
+	}
+	if got := prov.waitResult(t, 0); got == "" {
+		t.Error("the model was not handed the answer")
+	}
+	waitSlots(t, srv.sem, 0, 0, 0)
+}
