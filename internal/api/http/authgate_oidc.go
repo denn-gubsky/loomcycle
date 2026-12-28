@@ -43,9 +43,19 @@ const (
 	loginCookiePlain  = "lc_login"
 	// loginStartWindow / loginStartLimit bound how many logins one client
 	// source may start: each start writes a state row, so an unauthenticated
-	// caller must not be able to fill the table.
+	// caller must not be able to fill the table. A start checks no secret, so
+	// the limit guards storage and not guessing, and leaves room for an office
+	// signing in from one address. Failed attempts have limits of their own.
 	loginStartWindow = 10 * time.Minute
-	loginStartLimit  = 30
+	loginStartLimit  = 300
+	// loginStartProxyLimit bounds a peer that names its clients but is not in
+	// auth.trusted_proxies: loginStartLimit then holds each client it names, so
+	// one of them cannot use up the starts of all, and this holds a caller who
+	// makes the names up.
+	loginStartProxyLimit = 10 * loginStartLimit
+	// loginReturnToMax bounds the return_to a state row keeps. The longest
+	// honest one carries an app's whole authorize request.
+	loginReturnToMax = 16 << 10
 )
 
 // redirectGate is a gate whose interactive login is a redirect to a
@@ -153,8 +163,23 @@ func (s *Server) loginStartAllowed(ctx context.Context, r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	key := "loginstart:" + h.Hash("login-start-source\x00"+throttleSourceKey(s.clientSource(r)))
-	return s.AuthGuard().Spend(ctx, key, loginStartWindow, loginStartLimit)
+	source := throttleSourceKey(s.clientSource(r))
+	spend := func(name string, limit int) bool {
+		return s.AuthGuard().Spend(ctx, "loginstart:"+h.Hash(name), loginStartWindow, limit)
+	}
+	claimed := s.claimedClient(r)
+	if claimed == "" {
+		return spend("login-start-source\x00"+source, loginStartLimit)
+	}
+	// The peer's hold is read first: past it, a made-up client must not cost a
+	// row of the throttle table either. The peer is counted last, so a client
+	// over its own limit does not use up the peer's.
+	proxy := "login-start-proxy\x00" + source
+	if s.AuthGuard().Held(ctx, "loginstart:"+h.Hash(proxy)) {
+		return false
+	}
+	return spend("login-start-claimed\x00"+source+"\x00"+throttleSourceKey(claimed), loginStartLimit) &&
+		spend(proxy, loginStartProxyLimit)
 }
 
 // loginStart is what a started login is for.
@@ -220,7 +245,7 @@ func (s *Server) handleRedirectLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	returnTo, ok := identity.SafeReturnTo(r.URL.Query().Get("return_to"), gateAllowedReturnTo(cfg))
-	if !ok {
+	if !ok || len(returnTo) > loginReturnToMax {
 		loginRedirect(w, r, name, "return_to_refused")
 		return
 	}

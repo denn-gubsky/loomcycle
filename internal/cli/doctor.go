@@ -135,6 +135,10 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 		r.warn("Secret length", fmt.Sprintf("%s is shorter than %d characters, which can be guessed on a server others can reach. Use a minted token: `openssl rand -hex 32`", name, config.MinHandSetSecretLen))
 	}
 
+	if w := cfg.ProxyThrottleWarning(); w != "" {
+		r.warn("Reverse proxy", strings.TrimPrefix(w, "auth: "))
+	}
+
 	checkTokenPepper(r, cfg, legacySet || principals > 0)
 
 	providers := providerListFromConfig(cfg)
@@ -431,6 +435,9 @@ type configForDoctor interface {
 	// common "why is my agent not doing that" went unmentioned by the command
 	// people run precisely to be told what is wrong.
 	ConfigWarnings() []string
+	// ProxyThrottleWarning is the server's boot warning for a reverse proxy
+	// that auth.trusted_proxies does not list, "" for none.
+	ProxyThrottleWarning() string
 	// AWSAuthProviders returns the declared providers that authenticate with
 	// AWS credentials (an `auth:` block, RFC EM), by id.
 	AWSAuthProviders() map[string]AWSAuthProvider

@@ -92,32 +92,6 @@ func throttleSourceKey(ip string) string {
 	return a.String()
 }
 
-// ProxyThrottleWarning is the boot warning for a gate that throttles sign-in
-// by client address (token, password, awsiam, external) evidently behind a
-// TLS-terminating proxy (an https LOOMCYCLE_PUBLIC_URL, which the server
-// itself does not serve) with no auth.trusted_proxies: every request then
-// comes from the proxy's address, so one client's failed logins slow every
-// client's. "" when there is nothing to say.
-func ProxyThrottleWarning(cfg *config.Config) string {
-	if len(cfg.ResolvedAuth.TrustedProxies) > 0 || !strings.HasPrefix(strings.ToLower(cfg.Env.PublicURL), "https://") {
-		return ""
-	}
-	throttled := ""
-	for _, g := range cfg.ResolvedAuth.Gates {
-		switch g.Kind {
-		case config.AuthGateKindToken, config.AuthGateKindPassword, config.AuthGateKindAWSIAM, config.AuthGateKindExternal:
-			throttled = g.Kind
-		}
-	}
-	if throttled == "" {
-		return ""
-	}
-	return "auth: a " + throttled + " gate is configured and LOOMCYCLE_PUBLIC_URL is https, so the server is probably " +
-		"behind a TLS-terminating proxy, but auth.trusted_proxies is not set: sign-in throttling then sees every " +
-		"client as the proxy's address. Set auth.trusted_proxies (and auth.client_ip_header, e.g. CF-Connecting-IP " +
-		"behind a Cloudflare tunnel)"
-}
-
 // RequestClientIP is the client address of an HTTP request served outside
 // authMiddleware (an inbound webhook delivery, an A2A call), under the same
 // auth.trusted_proxies rule, for a source_cidr condition (RFC FY Part E).
@@ -127,5 +101,57 @@ func (s *Server) RequestClientIP(r *http.Request) net.IP {
 
 // clientSource is sourceIP under the live config.
 func (s *Server) clientSource(r *http.Request) string {
-	return sourceIP(s.cfg().ResolvedAuth, r)
+	policy := s.cfg().ResolvedAuth
+	s.warnUnlistedProxy(policy, r)
+	return sourceIP(policy, r)
+}
+
+// warnUnlistedProxy logs that a request with a forwarding header came from a
+// peer auth.trusted_proxies does not list: a proxy missing from the list,
+// whose clients then all share its address in every per-address limit. It logs
+// the peer and the header's name, never its value, which is the client's word.
+// It repeats, because the request that draws the first one may be a stranger's
+// who wrote the header themselves.
+func (s *Server) warnUnlistedProxy(policy config.AuthPolicy, r *http.Request) {
+	name := forwardingHeader(r.Header)
+	if name == "" {
+		return
+	}
+	peer, ok := authgate.PeerAddr(r)
+	if !ok || authgate.InPrefixes(peer, policy.TrustedProxies) {
+		return
+	}
+	warnEvery(&s.unlistedProxyWarnedAt, "auth: a request with a forwarding header came from a peer that auth.trusted_proxies does not list; "+
+		"if the peer is your reverse proxy, add its address there: until then the limits on sign-in attempts see all of its clients as one. "+
+		"If it is not, a client sent the header itself and it was not believed",
+		"setting", "auth.trusted_proxies", "peer", peer.WithZone("").String(), "header", name)
+}
+
+// forwardingHeader is the header in h by which a reverse proxy names its
+// client, "" for none.
+func forwardingHeader(h http.Header) string {
+	for _, name := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip"} {
+		if len(h.Values(name)) > 0 {
+			return name
+		}
+	}
+	return ""
+}
+
+// claimedClient is the client an unlisted peer names in the right-most
+// X-Forwarded-For hop, the one a proxy adds itself; "" when the peer is
+// listed (sourceIP is the client then) or names none. Anyone can write the
+// header, so the only use it may have is to split a count that a count on the
+// peer itself still bounds.
+func (s *Server) claimedClient(r *http.Request) string {
+	peer, ok := authgate.PeerAddr(r)
+	if !ok || authgate.InPrefixes(peer, s.cfg().ResolvedAuth.TrustedProxies) {
+		return ""
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	a, err := netip.ParseAddr(strings.TrimSpace(hops[len(hops)-1]))
+	if err != nil {
+		return ""
+	}
+	return a.Unmap().WithZone("").String()
 }

@@ -14,7 +14,7 @@ import (
 // holds no address. A source is the client address (through
 // auth.trusted_proxies), an IPv6 address by its /64. Behind a proxy that is
 // not listed every client shares the proxy's address, as for the password
-// gates (ProxyThrottleWarning).
+// gates (config.Config.ProxyThrottleWarning).
 
 // AuthGuard is the limit on wrong bearers.
 func (s *Server) AuthGuard() *authguard.Guard {

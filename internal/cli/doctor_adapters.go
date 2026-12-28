@@ -24,6 +24,8 @@ func (r *realConfig) ProviderPriorityList() []string { return r.cfg.ProviderPrio
 // ConfigWarnings are the load's advisories.
 func (r *realConfig) ConfigWarnings() []string { return r.cfg.Warnings }
 
+func (r *realConfig) ProxyThrottleWarning() string { return r.cfg.ProxyThrottleWarning() }
+
 func (r *realConfig) AgentProviderHints() []string {
 	out := []string{}
 	for _, def := range r.cfg.Agents {
