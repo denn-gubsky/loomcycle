@@ -144,8 +144,14 @@ func Fill(t *testing.T, st store.Store, key, suffix string) Rows {
 	run, err := st.CreateQueuedRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_" + suffix, UserID: r.Subject, TenantID: Tenant})
 	ok(t, err)
 	r.RunID = run.ID
-	ok(t, st.SetQueuedInput(ctx, run.ID, json.RawMessage(`{"input":{"Agent":"chat"},"secrets":`+
-		seal([]byte(r.QueuedSecrets), credential.Identity{TenantID: Tenant, Scope: "queued_run", ScopeID: run.ID, Name: "run_secrets"})+`,"acl_origin":{}}`)))
+	input, err := json.Marshal(map[string]any{
+		"input": map[string]string{"Agent": "chat"},
+		"secrets": json.RawMessage(seal([]byte(r.QueuedSecrets),
+			credential.Identity{TenantID: Tenant, Scope: "queued_run", ScopeID: run.ID, Name: "run_secrets"})),
+		"acl_origin": map[string]any{},
+	})
+	ok(t, err)
+	ok(t, st.SetQueuedInput(ctx, run.ID, input))
 
 	// Keyed hashes: a token, a password, and recovery codes of both forms.
 	_, err = st.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{DefID: r.TokenDefID, Name: "token-" + suffix, TenantID: Tenant,
