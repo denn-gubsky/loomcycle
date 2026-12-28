@@ -102,7 +102,7 @@ Loomcycle refuses to start unless the embedded migration set is at-or-behind the
 
 - **Migration is decoupled from binary deploy.** Apply migrations in their own change-management window before flipping the new binary live.
 - **A backup point.** The schema changes when you say so, so you can take a backup right before it. Restoring that backup is the only supported way back to the older release: see [`BACKUP.md`](BACKUP.md#upgrading-and-going-back).
-- **Forward compat.** The new binary's `VerifySchemaCurrent` accepts a database whose version is ≥ the embedded set, so a parallel-deploy scenario where the new schema lands first doesn't break the older replicas. The other side of this: an older binary started on a newer schema gives no warning. That is meant for the minutes of a rollout, not as a way to go back to an older release.
+- **Forward compat.** The new binary's `VerifySchemaCurrent` accepts a database whose version is ≥ the embedded set, so a parallel-deploy scenario where the new schema lands first doesn't break the older replicas. The other side of this: an older binary started on a newer schema gives no warning. (With `LOOMCYCLE_PG_AUTOMIGRATE=1` it does not start: `no migration found for version …`.) That is meant for the minutes of a rollout, not as a way to go back to an older release.
 
 ### Subcommands
 

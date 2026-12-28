@@ -370,4 +370,4 @@ On 2026-12-28, with v1.195.0, on small test data:
 - **A Postgres reached over the network:** dump and restore into an empty cluster with Postgres 18 tools. The runtime then opened the document, and a new scope got its temporary-file limit without a new grant.
 - **Snapshots:** a restore into a live SQLite deployment (the lost document stayed lost) and into an empty one (it came back).
 
-Not tested: a large database, several replicas, a backup taken while the runtime writes, TrueNAS itself, managed Postgres services, and workspace workers' files, the moved directories of the "if you moved" list, and a copy beside the original on one Postgres cluster.
+Not tested: a large database, several replicas, a backup taken while the runtime writes, TrueNAS itself, managed Postgres services, workspace workers' files, the moved directories of the "if you moved" list, and a copy beside the original on one Postgres cluster.
