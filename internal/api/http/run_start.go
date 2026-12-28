@@ -253,8 +253,9 @@ func continuationRefusal(err error) error {
 }
 
 // parkLock lets the cluster half of a continuation's session lock go while
-// the run is parked — waiting for its operator's next message, or for a
-// review's verdict — and takes it back for the run's next turn. The cluster
+// the run is parked — waiting for its operator's next message, a review's
+// verdict or an answer to its question, or for a run slot to go on with — and
+// takes it back for the run's next turn. The cluster
 // lock is a Postgres advisory lock, which pins a pool connection, and a
 // parked run holds no run slot: kept through the park, it would let a user
 // pin a connection per parked session, outside every cap. While the lock is
@@ -262,7 +263,8 @@ func continuationRefusal(err error) error {
 // the session's live run (sessionHasLiveRun), and on this one by the
 // in-process lock, which the run keeps until it ends.
 //
-// Used only on the run's goroutine (the loop's park, steer and turn hooks).
+// Used only on the run's goroutine (the loop's park, steer, slot and turn
+// hooks), or on that of the one tool call it is waiting for.
 type parkLock struct {
 	hold      *sessionHold
 	sessionID string
@@ -438,6 +440,10 @@ func (s *Server) sessionLiveForResume(ctx context.Context, sessionID, except str
 // OnSteer that is not ending a park (a message drained mid-turn) finds the
 // lock held and takes nothing.
 //
+// It is let go too for as long as the run holds no run slot (OnSlotIdle): lent
+// for a question to a person, or waited for after a park, however long the
+// other runs take.
+//
 // A turn that cannot take the lock back does not run. An interactive run's
 // turn is cancelled as it is armed (ArmTurnCancel, wired for every
 // continuation here; it never fires otherwise) with the busy reason, and the
@@ -463,11 +469,9 @@ func (s *Server) releaseSessionWhileParked(opts *loop.RunOptions, p *parkLock, l
 		}
 		return opts.Interactive
 	}
-	onSteer := opts.OnSteer
-	opts.OnSteer = func(m steer.Message) {
-		if onSteer != nil {
-			onSteer(m)
-		}
+	// retake takes the lock back for the turn about to run, or sees to it
+	// that the turn does not run.
+	retake := func() {
 		if p.resume(loopCtx) {
 			return
 		}
@@ -476,6 +480,21 @@ func (s *Server) releaseSessionWhileParked(opts *loop.RunOptions, p *parkLock, l
 			return
 		}
 		p.retakeFailed = true
+	}
+	onSteer := opts.OnSteer
+	opts.OnSteer = func(m steer.Message) {
+		if onSteer != nil {
+			onSteer(m)
+		}
+		retake()
+	}
+	opts.OnSlotIdle = func(idle bool) {
+		switch {
+		case idle:
+			p.park()
+		case !p.retakeFailed: // else this turn is already refused as busy
+			retake()
+		}
 	}
 	arm := opts.ArmTurnCancel
 	opts.ArmTurnCancel = func(turnCancel context.CancelCauseFunc) func() {

@@ -771,7 +771,25 @@ func (s *Server) runLoop(ctx context.Context, opts loop.RunOptions) (loop.RunRes
 	if s.appRuns != nil {
 		opts.OnLive = s.appRuns.register
 	}
+	opts.SlotInUse = func() bool { return s.slotInUse(ctx, opts.AgentName) }
 	return loop.Run(ctx, opts)
+}
+
+// slotInUse reports work that may compute under a waiting run's slot without
+// the loop knowing (loop.RunOptions.SlotInUse): a resident sub-agent, which an
+// operator or its parent's next turn can set to work, and a workspace program
+// granted model calls (a model_budget is required for those), which calls as
+// the run at any time. Neither takes a slot of its own, so the run keeps its.
+func (s *Server) slotInUse(ctx context.Context, agentName string) bool {
+	rid := tools.RunIdentity(ctx)
+	if s.residentReg != nil && rid.AgentID != "" && s.residentReg.countByParent(rid.AgentID) > 0 {
+		return true
+	}
+	if s.appRuns == nil || !s.appRuns.enabled() {
+		return false
+	}
+	def, ok := s.lookupAgent(ctx, rid.TenantID, agentName)
+	return ok && def.Workspace != nil && def.Workspace.App != nil && def.Workspace.App.ModelBudget != nil
 }
 
 // appDefGrant reads the run's agent definition as a new run of it would
