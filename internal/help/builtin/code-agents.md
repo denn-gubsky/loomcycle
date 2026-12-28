@@ -279,7 +279,10 @@ A tool the loop returns as an error surfaces as a **catchable** JS
 goja's capability surface IS the boundary. There is **no** ambient `fetch`
 / XHR, no direct filesystem, no `require`, no `setTimeout` / `setInterval`.
 `eval` and the `Function` constructor are deleted from the runtime before
-your code runs. Capabilities reach the JS **only** as `tools`
+your code runs, and the constructor every function inherits throws an
+`EvalError`: a body cannot build code from a string. Code that nests more than
+500 levels deep is refused when the agent is created, and functions that call
+each other more than 10,000 deep fail the run. Capabilities reach the JS **only** as `tools`
 bindings dispatched by the loop: outbound HTTP via the `WebFetch` / `HTTP`
 built-ins (or an MCP server) under the agent's `allowed_hosts`; filesystem
 via the `Read` tool with operator-configured roots; time-based scheduling

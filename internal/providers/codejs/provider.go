@@ -38,6 +38,13 @@ const DefaultRunTimeout = 120 * time.Second
 // goroutine, its admission slot and whatever its children spend.
 const DefaultMaxWall = 24 * time.Hour
 
+// maxCallStack bounds how deep an agent body's functions call each other, about
+// what Node allows. A call that goes through native code (a toJSON method, a
+// map callback, a getter) uses the goroutine's stack, and outgrowing that ends
+// the process, not the run. It cannot bound native code that calls only native
+// code: goja does not count those calls.
+const maxCallStack = 10_000
+
 // fixedEpochMs / fixedSeed pin the clock + RNG across ALL runs under
 // providers.code-js.options.deterministic: true (cross-run reproducibility for
 // testing / snapshot equality). 2023-11-14T22:13:20Z.
@@ -237,6 +244,7 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 	rt.SetFieldNameMapper(goja.TagFieldNameMapper("json", true))
 	hardenSandbox(rt, seed, anchorMs)
 	InstallLimits(rt, agentLimitsProgram)
+	rt.SetMaxCallStackSize(maxCallStack)
 
 	state := &replayState{rt: rt, recorded: recorded}
 	buildBindFunc(allowed)(rt, state.emit)
@@ -312,6 +320,8 @@ func (p *Provider) classifyRunErr(state *replayState, ctx context.Context, cause
 		// is NOT a throw at `where` — the replay was merely interrupted there —
 		// so attribute no source line.
 		return timeoutMessage(total, clock)
+	case IsStackOverflow(err):
+		return fmt.Sprintf("code_agent_threw: %s: functions call each other more than %d deep", where, maxCallStack)
 	default:
 		return fmt.Sprintf("code_agent_threw: %s: %s", where, err)
 	}

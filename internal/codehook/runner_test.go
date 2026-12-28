@@ -343,3 +343,22 @@ func TestRunner_OneCallAllocatorsAreBounded(t *testing.T) {
 		t.Errorf("at the bounds: %+v, %v", d, err)
 	}
 }
+
+// Registration parses the body and runs its top level, so a body that nests or
+// recurses without end must fail there and not end the process.
+func TestCompile_RefusesDeepNestingAndRunawayRecursion(t *testing.T) {
+	r := New(nil)
+	for name, tc := range map[string]struct{ src, want string }{
+		"nesting":     {strings.Repeat("[", 250_000), "opening brackets"},
+		"arrows":      {strings.Repeat("a=>", 60_000) + "1", "levels deep"},
+		"constructor": {`(function () {}).constructor("[")`, "EvalError"},
+	} {
+		if err := r.Compile(tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want one that says %q", name, err, tc.want)
+		}
+	}
+	const recurse = `function f() { return JSON.stringify({toJSON: f}); }`
+	if err := r.Compile(recurse + ` f(); function hook(ev) {}`); err == nil {
+		t.Error("a top level that recurses without end was registered")
+	}
+}

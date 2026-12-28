@@ -122,7 +122,7 @@ func compile(src string) (*goja.Program, error) {
 	if len(src) > hooks.MaxCodeBytes {
 		return nil, fmt.Errorf("the body is %d bytes; the limit is %d", len(src), hooks.MaxCodeBytes)
 	}
-	prog, err := goja.Compile("hook", src, false)
+	prog, err := codejs.CompileBody("hook", src)
 	if err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
@@ -576,6 +576,9 @@ func decode(raw json.RawMessage) (hooks.CodeDecision, error) {
 // thrown describes an error the body threw. A reference to any other tool is
 // a ReferenceError, and says so: Interruption is the only tool a hook has.
 func thrown(err error) error {
+	if codejs.IsStackOverflow(err) {
+		return fmt.Errorf("the hook threw: its functions call each other more than %d deep", maxCallStack)
+	}
 	msg := err.Error()
 	var ex *goja.Exception
 	if errors.As(err, &ex) {
