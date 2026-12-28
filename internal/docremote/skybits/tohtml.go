@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"html"
+	"regexp"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -40,8 +41,16 @@ func ToHTML(src string) (string, error) {
 		return "", fmt.Errorf("skybits: render Markdown: %w", err)
 	}
 	out := strings.ReplaceAll(b.String(), "<!-- raw HTML omitted -->", "")
+	out = urlAttrRe.ReplaceAllStringFunc(out, func(m string) string {
+		i := strings.IndexByte(m, '"') + 1
+		return m[:i] + embed.EscapeURL(m[i:])
+	})
 	return strings.TrimSpace(out), nil
 }
+
+// urlAttrRe is a URL in goldmark's output up to an IPv6 host, whose brackets
+// goldmark escapes. Text cannot match: it holds no plain quote.
+var urlAttrRe = regexp.MustCompile(` (?:href|src)="[A-Za-z][A-Za-z0-9+.-]*://[^/?#"]*%5[Dd]`)
 
 // SectionHTML is a whole section: its heading at level (clamped to 1..6), then
 // its body.
