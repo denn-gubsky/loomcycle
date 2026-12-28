@@ -34,7 +34,7 @@ services:
       # data directory.
       - ./postgres-init.sh:/docker-entrypoint-initdb.d/00-init.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U loomcycle -d loomcycle"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U loomcycle -d loomcycle"]
       interval: 5s
       timeout: 3s
       retries: 20

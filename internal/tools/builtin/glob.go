@@ -72,7 +72,7 @@ func (g *Glob) Execute(ctx context.Context, input json.RawMessage) (tools.Result
 	if rootErr != nil {
 		return errResult(rootErr.Error()), nil
 	}
-	text, n, err := fsops.Glob(root, fence, fsops.GlobRequest{Pattern: args.Pattern, Path: args.Path, MaxResults: g.MaxResults})
+	text, n, err := fsops.Glob(ctx, root, fence, fsops.GlobRequest{Pattern: args.Pattern, Path: args.Path, MaxResults: g.MaxResults})
 	if err != nil {
 		return errResult(err.Error()), nil
 	}

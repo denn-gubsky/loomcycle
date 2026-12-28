@@ -77,7 +77,10 @@ not source `.env.local` in a container — only real env + the mounted overlay.
 
 1. Edit [`deploy/truenas/docker-compose.yaml`](../deploy/truenas/docker-compose.yaml):
    put your **secrets** (`LOOMCYCLE_AUTH_TOKEN` — required: with none, the server
-   refuses to start on the container's `0.0.0.0` listener — the Postgres DSNs, provider keys) in
+   refuses to start on the container's `0.0.0.0` listener; `LOOMCYCLE_SECRET_KEY`, also
+   required because the compose sets `LOOMCYCLE_ACL: "shadow"`, made with
+   `openssl rand -base64 32`, and worth keeping a copy of since losing it loses stored
+   credentials; the Postgres DSNs, provider keys) in
    the root-only `loomcycle.secrets.env` the compose's `env_file:` points at — never
    inline (TrueNAS's paste-YAML can't resolve `${VAR}`); set the non-secret env
    (`LOOMCYCLE_PRESETS`, `LOOMCYCLE_PUBLIC_URL`, the pool/host placeholders) inline;
@@ -135,6 +138,9 @@ generate the `trains/` output, and point TrueNAS at the catalog.
   to loomcycle's own `/v1/_snapshots`. If SQL Memory runs on the sqlite tier (no
   `LOOMCYCLE_SQLMEM_PG_DSN`), each scope under `data/sqlmem/` is two files,
   `<scope>.db` and `<scope>.doc.db` (the documents); a dataset snapshot covers both.
+- A dataset snapshot does **not** cover the Postgres databases unless Postgres keeps
+  its data in it. Dump both databases and the roles as well, as a superuser:
+  [`BACKUP.md`](BACKUP.md#truenas).
 
 ## Web search (SearXNG sidecar)
 
@@ -185,6 +191,12 @@ datasets must be `chown`ed to 65532:65532.**
   tier). Browse them with `loomcycle presets` or the Web UI's **Presets** page.
 - **Mint tenant tokens from the Web UI** (no shell needed): sign in with the admin
   (root) token, open **Access → Tokens** in the left menu ([`operator-tokens`](../internal/help/builtin/operator-tokens.md)).
+  A `substrate:tenant` token has full power inside its tenant. For another person,
+  untick `substrate:tenant` (the form ticks it for you). Tick `substrate:user` for
+  someone who should only chat and see their own things, or `runs:create`,
+  `runs:read`, `channel:publish` and `channel:read` for a teammate who may also
+  change the tenant's shared data, so only to someone you trust with it. See
+  [what each level can do](../examples/profiles/server/README.md#what-each-token-level-can-do).
 
 ## Access control
 
@@ -214,7 +226,7 @@ reference is the `LOOMCYCLE_ACL` row in
 
 - **Health:** the container `HEALTHCHECK` is `loomcycle health` (GETs the unauth
   `/healthz` — distroless has no `curl`).
-- **Upgrade:** bump the image tag → new binary → refreshed embedded presets
+- **Upgrade:** [back up](BACKUP.md#truenas) first; then bump the image tag → new binary → refreshed embedded presets
   automatically; your form answers / overlay persist. Run `migrate up` (or leave
   auto-migrate on) if the new version bumped the Postgres schema.
 - **Existing installs, upgrading to the release that moved settings to the yaml:**

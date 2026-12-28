@@ -68,7 +68,7 @@ func blockOf(n *html.Node, depth int) []string {
 	}
 	switch n.Type {
 	case html.TextNode:
-		if t := strings.TrimSpace(escapeLines(collapseSpace(n.Data))); t != "" {
+		if t := strings.TrimSpace(escapeLines(escapeText(collapseSpace(n.Data)))); t != "" {
 			return []string{t}
 		}
 		return nil

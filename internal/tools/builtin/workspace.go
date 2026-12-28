@@ -157,9 +157,9 @@ func (w *Workspace) InputSchema() json.RawMessage {
 			"case_insensitive": {"type": "boolean", "description": "grep: match without regard to case."},
 			"multiline":        {"type": "boolean", "description": "grep: . matches newlines, ^ and $ match at line boundaries."},
 			"head_limit":       {"type": "integer", "description": "grep: at most this many results (default 100)."},
-			"-A":               {"type": "integer", "description": "grep content: lines after each match."},
-			"-B":               {"type": "integer", "description": "grep content: lines before each match."},
-			"-C":               {"type": "integer", "description": "grep content: lines before and after each match."}
+			"-A":               {"type": "integer", "description": "grep content: lines after each match, at most 1000."},
+			"-B":               {"type": "integer", "description": "grep content: lines before each match, at most 1000."},
+			"-C":               {"type": "integer", "description": "grep content: lines before and after each match, at most 1000."}
 		},
 		"required": ["op"]
 	}`)
