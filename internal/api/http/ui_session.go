@@ -67,7 +67,7 @@ const (
 	// sessionTouchEvery bounds how often a request writes last_seen_at; the
 	// idle timeout is hours, so a minute of slack costs nothing.
 	sessionTouchEvery = time.Minute
-	// uiWarnEvery spaces the deprecation and plain-HTTP warnings.
+	// uiWarnEvery spaces the warnings a request draws (warnEvery).
 	uiWarnEvery = 10 * time.Minute
 
 	credKindToken     = "token"

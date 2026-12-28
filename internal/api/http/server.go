@@ -842,6 +842,8 @@ type Server struct {
 	// legacy bearer cookie, and sessions issued over plain HTTP.
 	legacyCookieWarnedAt atomic.Int64
 	plainSessionWarnedAt atomic.Int64
+	// unlistedProxyWarnedAt (unix nanos) rate-limits warnUnlistedProxy.
+	unlistedProxyWarnedAt atomic.Int64
 	// wrappedTokens reports whether a token row may be on the wrapped form
 	// (RFC ES F3/C2, token_rewrap.go): set by the boot scan, true when it
 	// found a wrapped row or an untagged one the rewrap command may wrap, so
