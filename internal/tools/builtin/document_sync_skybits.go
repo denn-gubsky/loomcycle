@@ -255,7 +255,7 @@ func (d *Document) prepareSkybitsDoc(ctx context.Context, key sqlmem.ScopeKey, m
 		return nil, err
 	}
 	w.local = canonicalSkybits(local)
-	w.restore = restoreEmbeds(local, skybits.Canonical)
+	w.raw, w.readForm = rawParts(local), skybits.Canonical
 	if w.base, err = d.loadSyncBase(ctx, key, b.DocumentID); err != nil {
 		return nil, err
 	}
@@ -800,7 +800,7 @@ func (d *Document) resolveSkybitsConflict(ctx context.Context, key sqlmem.ScopeK
 	chosen := local
 	switch in.Take {
 	case conflictTakeRemote:
-		chosen = mdChunk{title: remote.title, body: w.taken(remote.body)}
+		chosen = mdChunk{title: remote.title, body: w.taken(localID, remote.body)}
 	case conflictTakeText:
 		chosen = mdChunk{title: local.title, body: in.Body}
 		if strings.TrimSpace(in.Title) != "" {

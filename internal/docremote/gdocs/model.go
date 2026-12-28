@@ -12,7 +12,6 @@ import (
 	east "github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
 
 	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
@@ -206,7 +205,7 @@ func inlinesToModel(n gast.Node, src []byte, st run) ([]run, error) {
 		switch v := c.(type) {
 		case *gast.Text:
 			r := st
-			r.text = unescapeText(v.Segment.Value(src))
+			r.text = embed.UnescapeText(v.Segment.Value(src))
 			switch {
 			case v.HardLineBreak():
 				r.text += "\v"
@@ -283,25 +282,6 @@ func inlinesToModel(n gast.Node, src []byte, st run) ([]run, error) {
 		}
 	}
 	return out, nil
-}
-
-// unescapeText is a text node as the text it stands for. An escaped `&` starts
-// no entity, so `\&amp;`, which escapeText writes for the text "&amp;", reads
-// back as that text.
-func unescapeText(b []byte) string {
-	var out strings.Builder
-	resolve := func(s []byte) { out.Write(util.ResolveNumericReferences(util.ResolveEntityNames(s))) }
-	last := 0
-	for i := 0; i+1 < len(b); i++ {
-		if b[i] == '\\' && util.IsPunct(b[i+1]) {
-			resolve(b[last:i])
-			out.WriteByte(b[i+1])
-			i++
-			last = i + 1
-		}
-	}
-	resolve(b[last:])
-	return out.String()
 }
 
 // linkable is a link destination a Google Doc takes: an absolute http(s) or
@@ -633,14 +613,15 @@ func escapeLineStart(line string) string {
 
 // Canonical is a part's Markdown as it reads back after a trip to a Google
 // Doc: the form a sync compares in. A text the writer cannot render is its
-// own form (it is refused when it would be written). The form is a fixed
+// own form but for its embeds (it is refused when it would be written). The form is a fixed
 // point: Canonical(Canonical(x)) == Canonical(x).
 func Canonical(src string) string {
 	cur := strings.TrimSpace(src)
 	for i := 0; i < 4; i++ {
 		ps, err := toModel(cur)
 		if err != nil {
-			return cur
+			// The reader still gives an embed as text (beside or in a table).
+			return embed.Escape(cur, escapeText)
 		}
 		next := fromModel(ps)
 		if next == cur {

@@ -336,29 +336,29 @@ type gitDocWork struct {
 	// is compared in (a Skybits binding's canonical Markdown, RFC IC P5); nil
 	// compares the document's text as it is (git).
 	canon func(gitLocalDoc) gitLocalDoc
-	// restore, when set, gives a text read from the remote the embeds this
-	// document holds, which the remote's reader answers as plain text; nil takes
-	// the text as it is (git).
-	restore func(string) string
+	// raw is each part's text as stored (the head's under the root's id), and
+	// readForm the form the remote's reader gives a text: set for a remote whose
+	// reader answers an embed as plain text, nil for git.
+	raw      map[string]string
+	readForm func(string) string
 }
 
-// taken is a text of the remote's as this side stores it.
-func (w *gitDocWork) taken(body string) string {
-	if w.restore == nil {
+// taken is a text the remote holds for the part id, as this side stores it:
+// with the embeds the part holds here.
+func (w *gitDocWork) taken(id, body string) string {
+	if w.readForm == nil {
 		return body
 	}
-	return w.restore(body)
+	return embed.Restore(body, w.raw[id], w.readForm)
 }
 
-// restoreEmbeds is a gitDocWork's restore for a document (as stored, not yet
-// canonical) and the canonical form of its remote.
-func restoreEmbeds(l gitLocalDoc, canonical func(string) string) func(string) string {
-	texts := []string{l.headBody}
+// rawParts is a document's texts as stored, by chunk id.
+func rawParts(l gitLocalDoc) map[string]string {
+	raw := map[string]string{l.rootID: l.headBody}
 	for _, p := range l.parts {
-		texts = append(texts, p.c.body)
+		raw[p.c.oldID] = p.c.body
 	}
-	embeds := embed.In(texts...)
-	return func(body string) string { return embed.Restore(body, embeds, canonical) }
+	return raw
 }
 
 // snapshotFor reads the document again for w, in the form w compares in.

@@ -210,7 +210,7 @@ func (d *Document) prepareGDocsDoc(ctx context.Context, key sqlmem.ScopeKey, msc
 		return nil, err
 	}
 	w.local = canonicalGDocs(local)
-	w.restore = restoreEmbeds(local, gdocs.Canonical)
+	w.raw, w.readForm = rawParts(local), gdocs.Canonical
 	if w.base, err = d.loadSyncBase(ctx, key, b.DocumentID); err != nil {
 		return nil, err
 	}
@@ -728,7 +728,7 @@ func (d *Document) resolveGDocsConflict(ctx context.Context, key sqlmem.ScopeKey
 	chosen := local
 	switch in.Take {
 	case conflictTakeRemote:
-		chosen = mdChunk{title: remote.title, body: w.taken(remote.body)}
+		chosen = mdChunk{title: remote.title, body: w.taken(localID, remote.body)}
 	case conflictTakeText:
 		chosen = mdChunk{title: local.title, body: in.Body}
 		if strings.TrimSpace(in.Title) != "" {

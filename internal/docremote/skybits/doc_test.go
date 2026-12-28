@@ -199,17 +199,29 @@ func TestToMarkdown_TypedEmbedsReadAsTextInTheirCanonicalForm(t *testing.T) {
 	}
 }
 
-func TestRestore_GivesBackOnlyTheEmbedsNamed(t *testing.T) {
-	embeds := []string{"![[/kb/_drafts/x]]", "![[Q&A]]"}
-	for in, want := range map[string]string{
-		"a ![[/kb/_drafts/x]] b ![[Q&A]] ![[/kb/typed]]": `a ![[/kb/_drafts/x]] b ![[Q&A]] !\[\[/kb/typed\]\]`,
-		"![[Q&A]](x)": "![[Q&A]](x)",
-		// The escaped text inside code is code, not an embed to give back.
-		"![[Q&A]] `!\\[\\[Q&A\\]\\]`": "![[Q&A]] `!\\[\\[Q&A\\]\\]`",
+// Restore gives back only what this side's version of the part holds: as an
+// embed, and as often. What it gives still compares as the remote's text.
+func TestRestore_GivesBackThePartsOwnEmbeds(t *testing.T) {
+	const table = "\n\n| h |\n| --- |\n| "
+	for name, c := range map[string]struct{ local, body, want string }{
+		"odd targets":       {"![[/kb/_drafts/x]] b ![[Q&A]](x)", `a !\[\[/kb/\_drafts/x\]\] b !\[\[Q&A\]\](x) c`, "a ![[/kb/_drafts/x]] b ![[Q&A]](x) c"},
+		"typed there":       {"![[/a]]", `!\[\[/a\]\] !\[\[/b\]\]`, `![[/a]] !\[\[/b\]\]`},
+		"typed there again": {"![[/a]]", `!\[\[/a\]\] !\[\[/a\]\]`, `![[/a]] !\[\[/a\]\]`},
+		"shown as text":     {`show !\[\[/a\]\]`, `show !\[\[/a\]\] more`, `show !\[\[/a\]\] more`},
+		"held in code only": {"`![[/a]]` " + `!\[\[/a\]\]`, "`![[/a]]` " + `!\[\[/a\]\] more`, "`![[/a]]` " + `!\[\[/a\]\] more`},
+		"after a backslash": {`\![[/a]]`, `!\[\[/a\]\] more`, `!\[\[/a\]\] more`},
+		"text, then embed":  {`!\[\[/a\]\] ![[/a]]`, `!\[\[/a\]\] !\[\[/a\]\] more`, `!\[\[/a\]\] ![[/a]] more`},
+		"one of them gone":  {`!\[\[/a\]\] ![[/a]]`, `!\[\[/a\]\] more`, `!\[\[/a\]\] more`},
+		"escaped in code":   {"![[/a]]", "`!\\[\\[/a\\]\\]` " + `!\[\[/a\]\]`, "`!\\[\\[/a\\]\\]` ![[/a]]"},
+		"in a table":        {"x" + table + "![[/a]] |", "x" + table + `!\[\[/a\]\] edited |`, "x" + table + "![[/a]] edited |"},
+		"beside a table":    {"![[/a]]" + table + "c |", `!\[\[/a\]\] edited` + table + "c |", "![[/a]] edited" + table + "c |"},
 	} {
-		c := Canonical(in)
-		if got := embed.Restore(c, embeds, Canonical); got != want || Canonical(got) != c {
-			t.Errorf("Restore(%q) = %q, want %q", c, got, want)
+		got := embed.Restore(c.body, c.local, Canonical)
+		if got != c.want {
+			t.Errorf("%s: Restore = %q, want %q", name, got, c.want)
+		}
+		if Canonical(got) != c.body {
+			t.Errorf("%s: the restored text compares as %q, want the remote's %q", name, Canonical(got), c.body)
 		}
 	}
 }

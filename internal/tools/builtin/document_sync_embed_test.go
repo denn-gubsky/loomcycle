@@ -342,6 +342,9 @@ type richDoc struct {
 	text    func() string // the remote's text
 	edit    func(from, to string)
 	writes  func() int
+	// table adds a table with one cell of text after the Usage section's text
+	// (a paragraph ending in "tail"), as another writer would.
+	table func(cell string)
 }
 
 func onRichDocs(t *testing.T, rule string, run func(t *testing.T, r richDoc)) {
@@ -356,7 +359,11 @@ func onRichDocs(t *testing.T, rule string, run func(t *testing.T, r richDoc)) {
 			do:      func(raw string) map[string]any { t.Helper(); return syncDo(t, e.d, e.ctx, raw) },
 			text:    func() string { return html.UnescapeString(e.f.html()) },
 			edit:    func(from, to string) { t.Helper(); e.f.edit(t, from, to) },
-			writes:  func() int { return e.f.toolCalls(skybitsToolEdit) }})
+			writes:  func() int { return e.f.toolCalls(skybitsToolEdit) },
+			table: func(cell string) {
+				t.Helper()
+				e.f.edit(t, "tail</p>", "tail</p>\n<table>\n<tbody>\n<tr><th><p>h</p></th></tr>\n<tr><td><p>"+cell+"</p></td></tr>\n</tbody>\n</table>")
+			}})
 	})
 	t.Run("gdocs", func(t *testing.T) {
 		e := newGDocsEnv(t)
@@ -374,7 +381,9 @@ func onRichDocs(t *testing.T, rule string, run func(t *testing.T, r richDoc)) {
 					t.Fatalf("no %q to edit", from)
 				}
 			},
-			writes: func() int { return e.f.toolCalls(gdocsToolUpdate) }})
+			writes: func() int { return e.f.toolCalls(gdocsToolUpdate) },
+			// Usage is the doc's last section.
+			table: func(cell string) { e.g.Table([][]string{{"h"}, {cell}}) }})
 	})
 }
 
@@ -416,8 +425,8 @@ func TestDocumentSyncRichDocs_AnEmbedSurvivesARemoteEditBesideIt(t *testing.T) {
 	})
 }
 
-// An embed line typed there is text here: a writer of the remote cannot make
-// this side embed a document. The same line here is still one to its author.
+// An embed line typed there as text is text here. (Inside code it comes in as
+// written, and is an embed: code cannot be escaped.)
 func TestDocumentSyncRichDocs_AnEmbedTypedThereIsText(t *testing.T) {
 	onRichDocs(t, "local", func(t *testing.T, r richDoc) {
 		r.setBody("Usage", "see ![[/kb/other]] tail")
@@ -494,28 +503,91 @@ func TestDocumentSyncRichDocs_AnEmbedInTheOpeningTextSurvives(t *testing.T) {
 	})
 }
 
-// The first sync after a release that wrote the target's text there.
-func TestDocumentSyncRichDocs_ABindingSyncedWithExpandedEmbedsGetsItsLineBack(t *testing.T) {
+// A part that shows an embed's syntax as text, or in code, keeps it so, and an
+// embed line the remote puts in another part than the one that holds it here
+// comes in as text.
+func TestDocumentSyncRichDocs_TextShowingAnEmbedStaysText(t *testing.T) {
 	onRichDocs(t, "local", func(t *testing.T, r richDoc) {
-		// As a release that expanded embeds left it: the copy there and in the base.
-		r.setBody("Usage", "see "+embedSecret)
+		const usage = "embed ![[/kb/other]] shown !\\[\\[/kb/other\\]\\] code `![[/kb/other]]` "
+		r.setBody("Usage", usage+"tail")
+		r.setBody("Intro", "syntax !\\[\\[/kb/other\\]\\] opening")
 		r.sync("both")
-		key, _, err := r.d.resolveScope(r.ctx, "user")
-		if err != nil {
-			t.Fatal(err)
+		r.quiet(t)
+		r.edit("tail", "edited there")
+		r.edit("opening", "and ![[/kb/other]] typed")
+		if out := r.sync("both"); out["state"] != syncStateInSync || out["updated"] != float64(2) {
+			t.Errorf("sync = %v", out)
 		}
-		base, err := r.d.loadSyncBase(r.ctx, key, r.docID)
-		if err != nil || !strings.Contains(fmt.Sprint(base), embedSecret) {
-			t.Fatalf("base = %v %v, want the copy", base, err)
+		got := storedBodies(t, r.d, r.ctx, r.docID)
+		for _, want := range []string{usage + "edited there", "syntax !\\[\\[/kb/other\\]\\] and !\\[\\[/kb/other\\]\\] typed"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the document = %q, want %q in it", got, want)
+			}
 		}
-		r.setBody("Usage", "see "+embedLine)
-		if out := r.sync("both"); out["state"] != syncStateInSync || out["outgoing"] != float64(1) || len(out["conflicts"].([]any)) != 0 {
-			t.Errorf("sync = %v, want one outgoing part and no conflict", out)
-		}
-		if got := r.text(); strings.Contains(got, embedSecret) || !strings.Contains(got, "see "+embedLine) {
-			t.Errorf("the doc is %q, want the embed line back", got)
+		r.quiet(t)
+	})
+}
+
+// A table in the section (which a sync cannot write to a Google Doc) does not
+// cost the part its embeds, and the sides still compare as equal.
+func TestDocumentSyncRichDocs_AnEmbedSurvivesATableInItsSection(t *testing.T) {
+	onRichDocs(t, "local", func(t *testing.T, r richDoc) {
+		r.setBody("Usage", "see ![[/kb/other]] tail")
+		r.sync("both")
+		r.table("cell ![[/kb/typed]]")
+		for _, tail := range []string{"tail", "edited there"} {
+			if tail != "tail" {
+				r.edit("tail", tail)
+			}
+			if out := r.sync("both"); out["state"] != syncStateInSync || out["updated"] != float64(1) {
+				t.Errorf("sync = %v", out)
+			}
+			got := storedBodies(t, r.d, r.ctx, r.docID)
+			if !strings.Contains(got, "see ![[/kb/other]] "+tail) || !strings.Contains(got, "| cell !\\[\\[/kb/typed\\]\\] |") {
+				t.Errorf("the document = %q, want its embed, and the cell's as text", got)
+			}
+			r.quiet(t)
 		}
 	})
+}
+
+// The first sync after a release that wrote the target's text there.
+func TestDocumentSyncRichDocs_ABindingSyncedWithExpandedEmbedsGetsItsLineBack(t *testing.T) {
+	for _, direction := range []string{"pull", "push", "both"} {
+		t.Run(direction, func(t *testing.T) {
+			onRichDocs(t, "local", func(t *testing.T, r richDoc) {
+				// As a release that expanded embeds left it: the copy there and in the base.
+				r.setBody("Usage", "see "+embedSecret)
+				r.sync("both")
+				key, _, err := r.d.resolveScope(r.ctx, "user")
+				if err != nil {
+					t.Fatal(err)
+				}
+				base, err := r.d.loadSyncBase(r.ctx, key, r.docID)
+				if err != nil || !strings.Contains(fmt.Sprint(base), embedSecret) {
+					t.Fatalf("base = %v %v, want the copy", base, err)
+				}
+				r.setBody("Usage", "see "+embedLine)
+				out := r.sync(direction)
+				if len(out["conflicts"].([]any)) != 0 || out["updated"] != float64(0) {
+					t.Errorf("sync = %v, want no conflict and nothing pulled", out)
+				}
+				wantLiteralEmbed(t, "the document", storedBodies(t, r.d, r.ctx, r.docID))
+				if direction == "pull" {
+					if out["state"] != syncStateLocalAhead || !strings.Contains(r.text(), embedSecret) {
+						t.Errorf("a pull = %v, the doc %q; want local_ahead and the doc untouched", out, r.text())
+					}
+					return
+				}
+				if out["state"] != syncStateInSync || out["outgoing"] != float64(1) {
+					t.Errorf("sync = %v, want one outgoing part and in_sync", out)
+				}
+				if got := r.text(); strings.Contains(got, embedSecret) || !strings.Contains(got, "see "+embedLine) {
+					t.Errorf("the doc is %q, want the embed line back", got)
+				}
+			})
+		})
+	}
 }
 
 // A peer binding carries bodies as they are stored.
