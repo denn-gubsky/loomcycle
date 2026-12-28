@@ -804,10 +804,13 @@ func (s *Server) pastedTokenEnd(ctx context.Context, code store.OAuthCodeRow) (t
 // expiry stamped a moment later stays inside the end.
 func appAccessTTL(client config.AppClient, fam store.OAuthFamilyRow, now time.Time) time.Duration {
 	left := fam.AbsoluteExpiresAt.Sub(now).Truncate(time.Second) - time.Second
-	if left <= 0 {
+	switch {
+	case left <= 0:
 		return 0
+	case left < client.AccessTTL:
+		return left
 	}
-	return min(client.AccessTTL, left)
+	return client.AccessTTL
 }
 
 // codeSessionLive reports whether the session that approved code still
