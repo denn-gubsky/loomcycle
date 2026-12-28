@@ -260,10 +260,6 @@ func sameSubject(a, b *authz.SubjectRef) bool {
 // whether the body is in it. A field that goes is an optional one of the
 // clients' row types.
 func (v *triggerDefReader) shape(resp map[string]any, r triggerDefRow) bool {
-	if v != nil {
-		resp["definition"] = r.Definition
-		return true
-	}
 	body, masked, ok := eachLiteralCredential(r.Definition, func(creds map[string]string, k string) {
 		creds[k] = literalCredentialMask
 	})
@@ -303,9 +299,6 @@ func (h nameHolder) class() string {
 // name nobody holds, or accept a colleague's proposal, and neither makes the
 // colleague's token theirs to hand to an agent they pick.
 func (v *triggerDefReader) inheritsLiterals(r triggerDefRow) bool {
-	if v != nil {
-		return true
-	}
 	ownTenant := r.TenantID == tools.RunIdentity(v.ctx).TenantID
 	if tools.IsOperatorPlane(v.ctx) {
 		// The shared tier's values are the deployment operator's, not a
