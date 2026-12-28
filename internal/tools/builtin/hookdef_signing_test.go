@@ -101,3 +101,55 @@ func TestHookDef_SigningSecretIsStoredAsTheReference(t *testing.T) {
 		t.Fatalf("stored %+v, hash %s", def.Body, row.ContentSHA256)
 	}
 }
+
+// A header credential is sent as it is, so a non-admin author's must be a
+// tenant credential restricted to URLs that cover the hook's own.
+func TestHookDef_HeaderCredentialMustBeRestrictedToTheHooksURL(t *testing.T) {
+	create := func(value string) string {
+		return `{"op":"create","name":"h","overlay":{"event":"pre","body":{"kind":"http","url":"https://hooks.example/gate","headers":{"Authorization":"` + value + `"}}}}`
+	}
+	for _, c := range []struct {
+		name   string
+		admin  bool
+		tenant string
+		value  string
+		ok     bool
+	}{
+		{"no credential", false, "acme", "literal", true},
+		{"restricted to the hook's url", false, "acme", "Bearer $cred:scoped", true},
+		{"restricted to other urls", false, "acme", "Bearer $cred:elsewhere", false},
+		{"not restricted", false, "acme", "Bearer $cred:open", false},
+		{"a second one not restricted", false, "acme", "$cred:scoped $cred:open", false},
+		{"one the tenant does not have", false, "acme", "$cred:absent", false},
+		{"another tenant's", false, "acme", "$cred:globex", false},
+		{"author with no tenant", false, "", "$cred:scoped", false},
+		{"admin, not restricted", true, "acme", "$cred:open", true},
+		{"admin, created later", true, "acme", "$cred:absent", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tool, s := hookDefFixture(t)
+			tool.Credentials = peerCredsOver(t, s,
+				tenantCred("acme", "open", "v1"),
+				storedCred{tenant: "globex", scope: "tenant", name: "globex", value: "v2", allowed: []string{"https://hooks.example"}},
+				storedCred{tenant: "acme", scope: "tenant", name: "scoped", value: "v3", allowed: []string{"https://hooks.example"}},
+				storedCred{tenant: "acme", scope: "tenant", name: "elsewhere", value: "v4", allowed: []string{"https://other.example"}},
+			)
+			ctx := hookTenantCtx(c.tenant)
+			if c.admin {
+				ctx = auth.WithPrincipal(ctx, auth.Principal{TenantID: c.tenant, Subject: "op", Scopes: []string{auth.ScopeAdmin}})
+			}
+			if _, text, isErr := runHookDef(t, tool, ctx, create(c.value)); isErr == c.ok {
+				t.Fatalf("ok = %v, want %v: %s", !isErr, c.ok, text)
+			}
+		})
+	}
+
+	// A fork is checked again: moving the url would otherwise send the
+	// credential somewhere new.
+	tool, s := hookDefFixture(t)
+	tool.Credentials = peerCredsOver(t, s, storedCred{tenant: "acme", scope: "tenant", name: "scoped", value: "v", allowed: []string{"https://hooks.example"}})
+	mustHookDef(t, tool, hookTenantCtx("acme"), create("$cred:scoped"))
+	if _, text, isErr := runHookDef(t, tool, hookTenantCtx("acme"), `{"op":"fork","name":"h","overlay":{"body":{"kind":"http","url":"https://elsewhere.example","headers":{"Authorization":"$cred:scoped"}}}}`); !isErr {
+		t.Fatalf("a fork moved the hook off the credential's urls: %s", text)
+	}
+}
