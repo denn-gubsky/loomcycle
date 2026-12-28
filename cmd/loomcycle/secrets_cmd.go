@@ -228,7 +228,8 @@ func printSecretsStatus(w io.Writer, st keyrotation.Status, left []keyrotation.L
 	}
 	if slices.Contains(st.Needs, keyrotation.NeedPeople) {
 		fmt.Fprintf(w, "- Tokens (%d), passwords (%d) and recovery codes (%d) are left. A token moves at its next use and a password\n"+
-			"  at the next sign-in. Recovery codes do not move: people make a new set. Mint again, or reset, what is not used.\n",
+			"  at the next sign-in. Mint again, or reset, what is not used. A recovery code does not move, and this release\n"+
+			"  does not record which key it is under, so codes are counted here while a previous key is set.\n",
 			st.Store(keyrotation.StoreOperatorTokens).Rows(keyrotation.ClassPrevious),
 			st.Store(keyrotation.StorePasswords).Rows(keyrotation.ClassPrevious),
 			st.Store(keyrotation.StoreRecoveryCodes).Rows(keyrotation.ClassPrevious)+st.Store(keyrotation.StoreRecoveryCodes).Rows(keyrotation.ClassNotRecorded))
