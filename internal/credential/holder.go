@@ -48,7 +48,7 @@ func (e *Engine) holderErr(ctx context.Context, row credentialdef.Row) error {
 	case err != nil:
 		return fmt.Errorf("%w, or may have been (%q of agent %q): %v", ErrFormerHolder, row.Name, row.ScopeID, err)
 	case former:
-		return fmt.Errorf("%w (%q of agent %q); the agent's holder or an operator stores it again, or deletes it", ErrFormerHolder, row.Name, row.ScopeID)
+		return fmt.Errorf("%w (%q of agent %q); the agent's holder stores it again in a run, or an operator deletes it (scope_id, outside a run) or stores it again in a run", ErrFormerHolder, row.Name, row.ScopeID)
 	}
 	return nil
 }
@@ -56,6 +56,13 @@ func (e *Engine) holderErr(ctx context.Context, row credentialdef.Row) error {
 // formerHolder reports whether row was written by a member as the agent's
 // holder who no longer is. Only a row that names such a writer costs the
 // check's store read.
+//
+// A row that names none is not checked, and that means "unknown", not "an
+// operator's": everything stored before the writer was recorded, values
+// written by an operator's run or under a rule, and every crypto key. A key is
+// left out on purpose, since refusing it would lock the data it protects;
+// covering one would need a writer per version, as a member may add a version
+// to an operator's key.
 func (e *Engine) formerHolder(ctx context.Context, row credentialdef.Row) (bool, error) {
 	if row.Scope != "agent" {
 		return false, nil

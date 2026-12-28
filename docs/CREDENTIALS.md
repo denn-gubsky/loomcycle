@@ -90,20 +90,24 @@ name for any agent.
 
 What a holder's run stored is used only while that member holds the agent. After
 that every use is refused, with nothing in its place, and `get` and `list` show
-`former_holder: true`, until the new holder or an operator stores it again,
-deletes it, or an operator places one over it.
+`former_holder: true`. An operator deletes it from outside a run (`delete` with
+the agent's `scope_id`; the operator's `list` shows it), and the next scope's
+credential is used again; or the new holder or an operator stores it again in a
+run. Placing one over it works too, but not for a provider key, since a placed
+credential always has `allowed_urls`. What the rule does not cover, and what to
+check on upgrade: [credentials](security/credentials.md).
 
 A run that records nobody who started it is refused both too once sign-in is
 configured; [which runs those are, and what to do](security/credentials.md).
 
 ### What the audit trail records
 
-Every change is recorded, never the value, a hash of it, or `allowed_urls`:
+Every change made through `CredentialDef` is recorded, never the value, a hash of it, or `allowed_urls`:
 
 | change | action | `credential_reason` |
 |---|---|---|
 | a secret is stored or rotated | `credential_set` | `created` or `replaced` |
-| a secret is deleted | `credential_deleted` | `deleted` |
+| a secret is deleted | `credential_deleted` | `deleted`, or `deleted_former_holder` when an operator clears one from outside a run |
 | an operator places or removes one, or its owner takes it over | `credential_placed`, `credential_place_deleted` | [below](#placing-a-credential-for-a-user-or-an-agent-operator) |
 | `lend_to` is changed | `credential_lend_set` | `lend_to_changed` |
 | a crypto key is made, changed or deleted | `crypto_key_*` | |
@@ -234,7 +238,12 @@ naming the target.
 - **No silent overwrite.** A placement over a credential of that name the user
   (or the agent's own runs) wrote is refused with a conflict, and so is a
   placement over another operator's placement; the placer may rotate its own.
-  A placer deletes only placements, never the target's own credential.
+  A placer deletes only placements, never the target's own credential. The one
+  exception is a credential a former holder of the agent stored: the operator's
+  `list` shows it (`former_holder: true`), and `delete` or a placement removes
+  it (recorded as `credential_deleted` with `deleted_former_holder`, or
+  `credential_placed` with `replaced_former_holder`). The check and the write
+  are one step within a replica, not across replicas.
 - **`placed_by`.** The row records the placer (its subject), shown in `get` and
   `list`, including the user's own. The user may delete a placed credential, and
   a user's own `create` of the same name replaces it and clears `placed_by`. One

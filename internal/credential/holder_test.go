@@ -117,6 +117,12 @@ func TestEngine_AFormerHoldersCredentialGivesWayToAPlacement(t *testing.T) {
 	put()
 	holds = false
 	m, err := e.PlaceInline(ctx, id, "op", nil, placedURLs(), nil, "op")
+	if !m.Replaced || m.ReplacedPlacement != "" {
+		t.Errorf("placing over it reports replaced=%v by %q, want a value nobody placed", m.Replaced, m.ReplacedPlacement)
+	}
+	if m, err := e.PlaceInline(ctx, id, "op2", nil, placedURLs(), nil, "op"); err != nil || m.ReplacedPlacement != "op" {
+		t.Errorf("rotating the placement reports %q (%v), want op", m.ReplacedPlacement, err)
+	}
 	if err != nil || m.PlacedBy != "op" || len(m.LendTo) != 0 || m.Username != "" {
 		t.Errorf("placing over a former holder's: %+v err=%v", m, err)
 	}
@@ -144,5 +150,32 @@ func TestEngine_AMembersLendDoesNotPassToAnotherWritersValue(t *testing.T) {
 		if err != nil || (len(m.LendTo) == 1) != tc.kept || (m.Username == "alice") != tc.kept {
 			t.Errorf("%s: lend_to %v, username %q, err %v, want kept %v", name, m.LendTo, m.Username, err, tc.kept)
 		}
+	}
+}
+
+// An operator outside a run clears what a former holder wrote, and not what a
+// current one did, nor one whose holder cannot be read.
+func TestEngine_DeletePlacedClearsAFormerHoldersCredentialOnly(t *testing.T) {
+	e := newEngine(t, testKey(1))
+	ctx := context.Background()
+	id := Identity{TenantID: "t", Scope: "agent", ScopeID: "helper", Name: "K"}
+	holds, down := true, error(nil)
+	e.SetHoldsAgent(func(context.Context, string, string, Writer) (bool, error) { return holds, down })
+	if _, err := e.PutInlineUnplaced(ctx, id, "v", nil, nil, nil, nil, &Writer{TenantID: "t", Subject: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.DeletePlaced(ctx, id); !errors.Is(err, ErrPlacementConflict) {
+		t.Errorf("the holder's = %v, want a conflict", err)
+	}
+	down = errors.New("store down")
+	if _, _, err := e.DeletePlaced(ctx, id); err == nil || errors.Is(err, ErrPlacementConflict) {
+		t.Errorf("with the holder unread = %v, want the fault", err)
+	}
+	holds, down = false, nil
+	if found, by, err := e.DeletePlaced(ctx, id); err != nil || !found || by != "" {
+		t.Errorf("a former holder's = found %v, by %q, err %v, want it deleted", found, by, err)
+	}
+	if _, found, err := e.Resolve(ctx, "t", "helper", "", "K"); err != nil || found {
+		t.Errorf("after the delete found=%v err=%v", found, err)
 	}
 }

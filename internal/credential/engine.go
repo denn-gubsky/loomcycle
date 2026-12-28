@@ -205,13 +205,13 @@ type Meta struct {
 	// other. Usage is UsageOAuth for one. Never a token.
 	OAuth *OAuthMeta
 
-	// ReplacedPlacement is set by PutInline only: the placer of the placed
-	// credential this write replaced (RFC ID part B), "" when it replaced
-	// none. Read for the audit record.
-	ReplacedPlacement string
-	// Replaced is set by PutInline only: a credential of that name was there
+	// Replaced is set by a write only: a credential of that name was there
 	// before. Read for the audit record.
 	Replaced bool
+	// ReplacedPlacement is set with Replaced: the placer of the credential the
+	// write replaced (RFC ID part B), "" when it was not a placed one. After a
+	// placement, "" then means a former holder's.
+	ReplacedPlacement string
 }
 
 // PutInline seals plaintext and upserts the row (create / update / rotate —
@@ -333,12 +333,24 @@ func (e *Engine) PlaceInlineLendTo(ctx context.Context, id Identity, plaintext s
 	case err != nil && !isNotFound(err):
 		return Meta{}, err
 	}
-	return e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo, nil)
+	existed := err == nil
+	m, err := e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo, nil)
+	if err != nil {
+		return Meta{}, err
+	}
+	m.Replaced = existed
+	if existed {
+		m.ReplacedPlacement = row.PlacedBy
+	}
+	return m, nil
 }
 
 // DeletePlaced deletes a credential a placer placed (RFC ID part B) and
-// reports who placed it; a row the user wrote is refused with
-// ErrPlacementConflict and kept. (false, "", nil) when there is no such row.
+// reports who placed it, or one a former holder of the agent wrote (placedBy
+// ""): that one resolves for nobody and stands in the way of the next scope's,
+// so an operator can clear it without starting a run. Any other row its owner
+// wrote is refused with ErrPlacementConflict and kept. (false, "", nil) when
+// there is no such row.
 func (e *Engine) DeletePlaced(ctx context.Context, id Identity) (found bool, placedBy string, err error) {
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
@@ -350,7 +362,13 @@ func (e *Engine) DeletePlaced(ctx context.Context, id Identity) (found bool, pla
 		return false, "", err
 	}
 	if row.PlacedBy == "" {
-		return true, "", ErrPlacementConflict
+		former, err := e.formerHolder(ctx, row)
+		if err != nil {
+			return true, "", fmt.Errorf("credential: %q was not deleted: %w", id.Name, err)
+		}
+		if !former {
+			return true, "", ErrPlacementConflict
+		}
 	}
 	found, err = e.store.CredentialDefDelete(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
 	return found, row.PlacedBy, err

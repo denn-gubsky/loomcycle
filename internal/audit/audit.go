@@ -227,7 +227,9 @@ type Event struct {
 	CredentialAgent    string `json:"credential_agent,omitempty"`
 	CredentialPlacedBy string `json:"credential_placed_by,omitempty"`
 	// CredentialReason is created | replaced for credential_set, deleted for
-	// credential_deleted, placed | rotated for credential_placed,
+	// credential_deleted (deleted_former_holder when an operator cleared one
+	// a former holder of the agent wrote), placed | rotated |
+	// replaced_former_holder for credential_placed,
 	// deleted_by_placer | deleted_by_owner | replaced_by_owner for
 	// credential_place_deleted, lend_to_changed for credential_lend_set, and
 	// used | refused for credential_lent_use.

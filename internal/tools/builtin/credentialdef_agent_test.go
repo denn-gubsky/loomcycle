@@ -316,3 +316,58 @@ func TestCredentialDefAgent_AFormerHoldersCredentialIsNoLongerUsed(t *testing.T)
 		t.Errorf("after the operator stored it bob's run sends %q (%v)", v, err)
 	}
 }
+
+// An operator outside a run sees and clears what a former holder stored, and
+// nothing a current holder did: until it is gone every run that needs the name
+// fails, and a placement, always restricted to URLs, cannot be a provider key.
+func TestCredentialPlace_AnOperatorSeesAndClearsAFormerHoldersCredential(t *testing.T) {
+	f := newPlacedFixture(t)
+	const list = `{"op":"list","scope":"agent","scope_id":"orchestrator"}`
+	const del = `{"op":"delete","scope":"agent","scope_id":"orchestrator","name":"forge"}`
+	id := credential.Identity{TenantID: "tnt", Scope: "agent", ScopeID: "orchestrator", Name: "forge"}
+	promote := func(subject, class, promoter string) {
+		t.Helper()
+		row, err := f.st.AgentDefGetActive(f.admin, "tnt", "orchestrator")
+		must(t, err)
+		must(t, f.st.AgentDefSetActive(f.admin, "tnt", "orchestrator", row.DefID, "", store.DefPromoter{
+			Subject: &authz.SubjectRef{TenantID: "tnt", Subject: subject, Class: class}, Class: promoter}))
+	}
+	anaStores := func() {
+		t.Helper()
+		promote("ana", "member", store.DefPromoterMember)
+		_, err := f.tool.Engine.PutInlineUnplaced(f.admin, id, "ana-value", nil, nil, nil, nil, &credential.Writer{TenantID: "tnt", Subject: "ana"})
+		must(t, err)
+	}
+
+	anaStores()
+	if _, res := credExec(t, f.tool, f.tenantOp(), list); res.IsError || strings.Contains(res.Text, "forge") {
+		t.Errorf("list while ana holds the agent = %s, want her credential left out", res.Text)
+	}
+	if _, res := credExec(t, f.tool, f.tenantOp(), del); !res.IsError || !strings.Contains(res.Text, "conflict") {
+		t.Errorf("delete while ana holds the agent = %s, want a conflict", res.Text)
+	}
+
+	promote("top", "tenant", store.DefPromoterOperator)
+	if _, res := credExec(t, f.tool, f.tenantOp(), list); res.IsError || !strings.Contains(res.Text, `"former_holder":true`) {
+		t.Errorf("list after the agent changed hands = %s, want it marked former_holder", res.Text)
+	}
+	if out, res := credExec(t, f.tool, f.tenantOp(), del); res.IsError || out["deleted"] != true {
+		t.Fatalf("delete after the agent changed hands = %s", res.Text)
+	}
+	if e := f.audit.last(t); e.Action != "credential_deleted" || e.CredentialReason != "deleted_former_holder" || e.ActorSubject != "top" || e.CredentialAgent != "orchestrator" || e.CredentialPlacedBy != "" {
+		t.Errorf("the delete's record = %+v", e)
+	}
+	if _, found, err := f.tool.Engine.Resolve(f.admin, "tnt", "orchestrator", "", "forge"); found || err != nil {
+		t.Errorf("after the delete found=%v err=%v, want the name free", found, err)
+	}
+
+	// A placement over one says in its record that it replaced a member's value.
+	anaStores()
+	promote("top", "tenant", store.DefPromoterOperator)
+	if _, res := credExec(t, f.tool, f.tenantOp(), agentPlace); res.IsError {
+		t.Fatalf("placing over it = %s", res.Text)
+	}
+	if e := f.audit.last(t); e.Action != "credential_placed" || e.CredentialReason != "replaced_former_holder" {
+		t.Errorf("the placement's record = %+v", e)
+	}
+}

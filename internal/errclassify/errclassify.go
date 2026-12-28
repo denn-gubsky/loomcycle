@@ -275,7 +275,7 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 
 	case errors.Is(err, credential.ErrFormerHolder):
 		return business(
-			"A stored credential this needs was written by a member who no longer holds the agent, and nothing is used in its place. Retrying will not help; the agent's holder or an operator must store it again, or delete it.",
+			"A stored credential this needs was written by a member who no longer holds the agent, and nothing is used in its place. Retrying will not help; the agent's holder must store it again in a run, or an operator must delete it (CredentialDef delete with scope_id, outside a run) or store it again in a run.",
 		), true
 
 	// A stored credential the server cannot open (no LOOMCYCLE_SECRET_KEY, a
