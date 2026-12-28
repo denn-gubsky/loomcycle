@@ -29,18 +29,43 @@ import (
 //
 // A reclaiming run goes ahead of every new run, with the already-admitted work
 // Wait serves.
+//
+// A run parked for a person (its operator's next message, a review's verdict,
+// an answer to a question) lends its slot too (LendParked), or as many idle
+// chats as there are slots would stop every other run for as long as people
+// are away. It is counted apart (Semaphore.parked) and NOT against maxQueue: a
+// lane wait ends by itself, a person may take an hour, and counted there
+// maxQueue idle chats would refuse every new run. maxParked bounds them
+// instead. The run keeps its per-user count, so a per-user cap still bounds
+// how many chats one person may hold open.
+
+// maxParked bounds the runs parked for a person with their slot lent. A parked
+// run is a goroutine and its conversation in memory; past the bound a parking
+// run keeps its slot, so runs alive stay bounded.
+const maxParked = 512
 
 // RunSlot is an admitted run's hold on its global slot. Bind one with
 // AdmitRequest.Slot; the release Admit returns then ends it. A nil *RunSlot
 // lends nothing. Its methods are for the run's own goroutine: end waits for a
 // Reclaim in progress.
 type RunSlot struct {
-	mu    sync.Mutex // serializes Lend, Reclaim and the run's end
-	s     *Semaphore
-	key   userKey
-	qs    userQuotaGate
-	lent  bool
-	ended bool
+	mu   sync.Mutex // serializes Lend, Reclaim and the run's end
+	s    *Semaphore
+	key  userKey
+	qs   userQuotaGate
+	lent bool
+	// parked: lent while the run waits for a person, so counted in s.parked
+	// rather than s.lent. Meaningful only while lent.
+	parked bool
+	ended  bool
+}
+
+// lentCount is the counter a lent slot is in. Caller holds rs.mu and s.mu.
+func (rs *RunSlot) lentCount() *int {
+	if rs.parked {
+		return &rs.s.parked
+	}
+	return &rs.s.lent
 }
 
 // runRelease is the release of an admitted run: plain releaseFn, or one bound
@@ -77,7 +102,7 @@ func (rs *RunSlot) end() {
 	rs.ended = true
 	if rs.lent {
 		rs.s.mu.Lock()
-		rs.s.lent--
+		*rs.lentCount()--
 		rs.s.mu.Unlock()
 	}
 	rs.s.endRun(rs.key, rs.qs, !rs.lent)
@@ -106,9 +131,44 @@ func (rs *RunSlot) Lend() bool {
 	if s.queued+s.lent >= s.maxQueue {
 		return false
 	}
-	rs.lent = true
+	rs.lent, rs.parked = true, false
 	s.lent++
 	s.active--
+	s.wakeNextLocked()
+	return true
+}
+
+// LendParked gives the run's global slot back while the run waits for a
+// person. Like Lend, but counted against maxParked and not against the queue
+// bound. It reports whether the slot is lent now; false leaves the run holding
+// it. The caller makes sure nothing computes under the slot meanwhile: a run's
+// sub-agents share it.
+func (rs *RunSlot) LendParked() bool {
+	if rs == nil {
+		return false
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.s == nil || rs.ended {
+		return false
+	}
+	s := rs.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rs.lent && rs.parked {
+		return true
+	}
+	if s.parked >= maxParked {
+		return rs.lent
+	}
+	if rs.lent {
+		// Lent for a lane by a call that ended without taking it back.
+		s.lent--
+	} else {
+		s.active--
+	}
+	rs.lent, rs.parked = true, true
+	s.parked++
 	s.wakeNextLocked()
 	return true
 }
@@ -144,7 +204,7 @@ func (rs *RunSlot) TryReclaim() bool {
 		return false
 	}
 	s.active++
-	s.lent--
+	*rs.lentCount()--
 	rs.lent = false
 	return true
 }
@@ -168,16 +228,16 @@ func (rs *RunSlot) Reclaim(ctx context.Context) error {
 	s.mu.Lock()
 	if s.active < s.maxConcurrent {
 		s.active++
-		s.lent--
+		*rs.lentCount()--
 		s.mu.Unlock()
 		rs.lent = false
 		return nil
 	}
-	// Waiting now: counted in queued, not in lent.
+	// Waiting now: counted in queued, not as lent.
 	w := &semWaiter{ch: make(chan struct{}, 1)}
 	s.admitted = append(s.admitted, w)
 	s.queued++
-	s.lent--
+	*rs.lentCount()--
 	s.mu.Unlock()
 
 	select {
@@ -188,7 +248,7 @@ func (rs *RunSlot) Reclaim(ctx context.Context) error {
 		s.mu.Lock()
 		if s.removeWaiter(w) {
 			s.queued--
-			s.lent++
+			*rs.lentCount()++
 			s.mu.Unlock()
 			return ctx.Err()
 		}

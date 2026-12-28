@@ -141,6 +141,9 @@ type Semaphore struct {
 	// so they count against maxQueue with queued: runs alive stay within
 	// maxConcurrent + maxQueue, as without lending.
 	lent int
+	// parked counts the admitted runs that lent their slot while they wait for
+	// a person (RunSlot.LendParked). Not against maxQueue; see maxParked.
+	parked int
 	// perUser tracks active+queued runs per non-empty user_id.
 	// Both Acquire (with empty userID) and AcquireForUser write to
 	// the same global active/queued counters; only AcquireForUser
@@ -183,10 +186,12 @@ type Semaphore struct {
 type Stats struct {
 	Active int
 	Queued int
-	// Lent is the admitted runs holding no global slot while a call of theirs
-	// waits for a provider lane (RunSlot). They count against the queue bound
-	// with Queued.
+	// Lent is the admitted runs holding no global slot (RunSlot): a call of
+	// theirs waits for a provider lane, or they wait for a person.
 	Lent int
+	// Parked is those of Lent that wait for a person. The others count
+	// against the queue bound with Queued; these do not.
+	Parked int
 	// PerUser is Users keyed by the display key ("tenant/user", or the bare
 	// user with no tenant) for the stats route. The key is for reading, not
 	// parsing back: a user id may hold a "/".
@@ -637,7 +642,7 @@ const (
 func (s *Semaphore) Stats() Stats {
 	s.mu.Lock()
 	qs := s.quotaStore
-	out := Stats{Active: s.active, Queued: s.queued, Lent: s.lent}
+	out := Stats{Active: s.active, Queued: s.queued, Lent: s.lent + s.parked, Parked: s.parked}
 	// In-memory perUser is only authoritative in single-replica mode.
 	// Cluster mode reads from the DB below (after releasing s.mu so
 	// the round-trip doesn't block Acquire callers).

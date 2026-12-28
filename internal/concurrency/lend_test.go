@@ -248,3 +248,118 @@ func TestRunSlot_LentRunsCountAgainstTheQueueBound(t *testing.T) {
 		t.Errorf("a run that ended lent left active = %d", st.Active)
 	}
 }
+
+func wantSlots(t *testing.T, s *Semaphore, active, queued, lent, parked int) {
+	t.Helper()
+	if st := s.Stats(); st.Active != active || st.Queued != queued || st.Lent != lent || st.Parked != parked {
+		t.Fatalf("active=%d queued=%d lent=%d parked=%d, want %d/%d/%d/%d",
+			st.Active, st.Queued, st.Lent, st.Parked, active, queued, lent, parked)
+	}
+}
+
+// Runs parked for a person do not count against the queue bound: with more of
+// them than max_queue_depth, a new run still starts and another still queues.
+func TestRunSlot_ParkedRunsDoNotCountAgainstTheQueueBound(t *testing.T) {
+	s := New(1, 1, 0)
+	var ends []func()
+	for range 3 {
+		rs, end := admitWithSlot(t, s, "", "alice")
+		if !rs.LendParked() {
+			t.Fatal("LendParked refused")
+		}
+		ends = append(ends, end)
+	}
+	wantSlots(t, s, 0, 0, 3, 3)
+	_, endNew := admitWithSlot(t, s, "", "bob")
+	queued := startRunAsync(s, "carol")
+	waitQueued(t, s, 1)
+	endNew()
+	endQueued, ok := admittedWithin(t, queued, time.Second)
+	if !ok {
+		t.Fatal("the queued run did not start")
+	}
+	endQueued()
+	for _, end := range ends {
+		end()
+		end() // idempotent
+	}
+	wantSlots(t, s, 0, 0, 0, 0)
+}
+
+// Past maxParked a parking run keeps its slot, and the room a parked run
+// leaves is used again.
+func TestRunSlot_ParkedRunsAreBounded(t *testing.T) {
+	s := New(1, 1, 0)
+	s.parked = maxParked - 1
+	first, endFirst := admitWithSlot(t, s, "", "alice")
+	if !first.LendParked() {
+		t.Fatal("the last place was refused")
+	}
+	second, endSecond := admitWithSlot(t, s, "", "bob")
+	if second.LendParked() || second.Lent() {
+		t.Fatal("lent past maxParked")
+	}
+	wantSlots(t, s, 1, 0, maxParked, maxParked)
+	endFirst()
+	if !second.LendParked() {
+		t.Fatal("refused with a place free")
+	}
+	endSecond()
+	wantSlots(t, s, 0, 0, maxParked-1, maxParked-1)
+}
+
+// A parked run takes its slot back with the queue full, keeps its per-user
+// count throughout, and a reclaim that is cancelled puts it back among the
+// parked.
+func TestRunSlot_AParkedRunReclaimsPastAFullQueueAndUserCap(t *testing.T) {
+	s := New(1, 0, 0).WithPerUserCap(1)
+	rs, end := admitWithSlot(t, s, "", "alice")
+	rs.LendParked()
+	if got := s.Stats().PerUser["alice"]; got != 1 {
+		t.Fatalf("a parked run's per-user count = %d, want 1", got)
+	}
+	_, endOther := admitWithSlot(t, s, "", "bob")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- rs.Reclaim(ctx) }()
+	waitQueued(t, s, 1)
+	wantSlots(t, s, 1, 1, 0, 0)
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a cancelled Reclaim returned nil")
+	}
+	wantSlots(t, s, 1, 0, 1, 1)
+
+	go func() { done <- rs.Reclaim(context.Background()) }()
+	waitQueued(t, s, 1)
+	endOther()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	wantSlots(t, s, 1, 0, 0, 0)
+	end()
+	wantSlots(t, s, 0, 0, 0, 0)
+	if got := s.Stats().PerUser["alice"]; got != 0 {
+		t.Fatalf("per-user count after the end = %d, want 0", got)
+	}
+}
+
+// A slot left lent for a lane becomes a parked one when the run parks, and is
+// counted once.
+func TestRunSlot_ParkingMovesASlotLentForALane(t *testing.T) {
+	s := New(1, 1, 0)
+	rs, end := admitWithSlot(t, s, "", "alice")
+	rs.Lend()
+	wantSlots(t, s, 0, 0, 1, 0)
+	if !rs.LendParked() || !rs.LendParked() {
+		t.Fatal("LendParked = false")
+	}
+	wantSlots(t, s, 0, 0, 1, 1)
+	if !rs.TryReclaim() {
+		t.Fatal("TryReclaim = false with a slot free")
+	}
+	wantSlots(t, s, 1, 0, 0, 0)
+	end()
+	wantSlots(t, s, 0, 0, 0, 0)
+}
