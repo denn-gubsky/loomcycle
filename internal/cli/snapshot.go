@@ -19,7 +19,7 @@ import (
 //
 //   loomcycle snapshot [--description ...] [--include-history --since RFC3339]
 //   loomcycle snapshots list [--limit N] [--label-contains S]
-//   loomcycle snapshots export <snapshot_id> [--out file.json]
+//   loomcycle snapshots export [--out file.json] <snapshot_id>
 //   loomcycle snapshots delete <snapshot_id>
 //   loomcycle restore <file.json>
 //

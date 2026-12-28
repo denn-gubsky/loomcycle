@@ -70,7 +70,7 @@ services:
       # Runs ONCE on first init: creates loomcycle_sqlmem + the sqlmem pgvector schema.
       - ./postgres/initdb.d:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U loomcycle -d loomcycle"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U loomcycle -d loomcycle"]
       interval: 5s
       timeout: 3s
       retries: 20
