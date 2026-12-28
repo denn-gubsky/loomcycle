@@ -53,20 +53,37 @@ provider). A chat bridge or a website adds one `kind: external` gate; the
 bridge is its own service with its own settings, described in
 [`packages/bridge-telegram`](../../../packages/bridge-telegram/).
 
-**Tenants.** A tenant is a name carried by a token. Mint a token per person or
-service with the operator's token:
+**Tenants.** A tenant is a name carried by a token. Mint one token per person
+or service with the operator's token. An ordinary person gets a member token:
 
 ```sh
 docker compose --env-file env.local exec loomcycle \
   /usr/local/bin/loomcycle operator-token create --name alice --tenant example \
-  --subject alice --scopes substrate:tenant,runs:create,runs:read
+  --subject alice --scopes runs:create,runs:read,channel:publish,channel:read
 ```
 
-The token is printed once. Its holder sees that tenant's agents, runs,
-documents and memory, and no other tenant's. People who sign in through a gate
-get their tenant from the gate's `identity_map`. Do not mint a
-`substrate:admin` token unless you mean it to replace `LOOMCYCLE_AUTH_TOKEN`:
-the first one retires it.
+The token is printed once. Its holder starts runs with the tenant's agents and
+sees no other tenant. They read only their own runs and chats. They share the
+tenant's memory and documents with its other members. For a person who must not
+see that shared data, use `--scopes substrate:user` instead. People who sign in
+through a gate get their tenant from the gate's `identity_map`, and member
+access, not operator access. The one exception is the first owner of a new
+tenant at a password gate ([Password gate](../../../docs/configuration/password-gate.md)).
+
+**Tenant operator.** Give this only to the person who runs the tenant:
+
+```sh
+docker compose --env-file env.local exec loomcycle \
+  /usr/local/bin/loomcycle operator-token create --name example-ops --tenant example \
+  --subject example-ops --scopes substrate:tenant
+```
+
+> **Warning.** `substrate:tenant` is full power inside the tenant. Its holder
+> reads every member's runs and chats, changes the tenant's agents, tools, MCP
+> servers and hooks, and manages its users, groups and access rules.
+
+Do not mint a `substrate:admin` token unless you mean it to replace
+`LOOMCYCLE_AUTH_TOKEN`: the first one retires it.
 
 **Models.** Every provider is wired; one with no key is skipped. To add local
 models, set `OLLAMA_BASE_URL` in `env.insecure`; they are tried first.

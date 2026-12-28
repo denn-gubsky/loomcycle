@@ -9,7 +9,7 @@ principals:
   marketing:                                   # informational handle (the map key)
     tenant: acme                               # authoritative tenant — required unless the principal is substrate:admin
     subject: marketing                         # authoritative user id (= scope_id for user-scoped tools)
-    scopes: [runs:create, runs:read, substrate:tenant]
+    scopes: [runs:create, runs:read]           # member access
     token_env: LOOMCYCLE_TOKEN_MARKETING       # env var holding the SECRET (in .env.local)
   ops-admin:
     subject: ops
@@ -17,6 +17,7 @@ principals:
     token_env: LOOMCYCLE_TOKEN_OPS
 ```
 
+- **Give `substrate:tenant` only to the tenant's operator.** It is full power inside the tenant ([scope catalog](operator-tokens.md)). The `marketing` principal above has member access.
 - **The yaml carries only `token_env` (a name), never the secret.** The bearer value lives in `.env.local` (e.g. `LOOMCYCLE_TOKEN_MARKETING=lct_…`). `token_env` must be `LOOMCYCLE_*`-prefixed (or an allowlisted third-party name) and may **not** name one of loomcycle's own infra secrets (the DSN / pepper / `LOOMCYCLE_AUTH_TOKEN` / upstream MCP token).
 - **`tenant` / `subject` / `scopes`** become the resolved `Principal` — authoritative, server-side, never from the wire. `tenant` may be omitted only for a `substrate:admin` principal (whose empty tenant is the all-tenants view); any other principal without one is a config-load error, because list queries read an empty tenant as *every* tenant. `scopes` is validated against the closed [scope catalog](operator-tokens.md); an empty/missing `scopes` authenticates but is gated out of everything.
 - **A `subject` may not start with `_`.** That prefix is reserved for the runtime's own names (`_system`, `_admin`, `_operator`); such a principal fails config load.
