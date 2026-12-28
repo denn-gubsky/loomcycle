@@ -13,11 +13,17 @@ import (
 // store. Its own runner, not a row of Run, as RunDefPromoter is.
 func RunVolumeCreator(t *testing.T, factory Factory) {
 	t.Helper()
-	t.Run("VolumeDefCreatorIsKept", func(t *testing.T) {
-		s, cleanup := factory(t)
-		defer cleanup()
-		testVolumeDefCreatorIsKept(t, s)
-	})
+	for name, test := range map[string]func(*testing.T, store.Store){
+		"VolumeDefCreatorIsKept":         testVolumeDefCreatorIsKept,
+		"VolumeDefLeftover":              testVolumeDefLeftover,
+		"VolumeDefDeleteNamesTheRowRead": testVolumeDefDeleteNamesTheRowRead,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, cleanup := factory(t)
+			defer cleanup()
+			test(t, s)
+		})
+	}
 }
 
 // testVolumeDefCreatorIsKept: a volume keeps the creator its first create
@@ -25,8 +31,7 @@ func RunVolumeCreator(t *testing.T, factory Factory) {
 // restore; one never recorded reads back unrecorded, not as nobody's.
 func testVolumeDefCreatorIsKept(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	dev := store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: "dev", Class: "member"}, Class: store.DefPromoterMember}
-	other := store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: "carol", Class: "member"}, Class: store.DefPromoterMember}
+	dev, other := volumeMember("dev"), volumeMember("carol")
 	made := mkVolumeDef("acme", "a", "/pool/acme/a", "rw")
 	made.Creator = dev
 	unknown := mkVolumeDef("acme", "b", "/pool/acme/b", "rw")
@@ -60,37 +65,100 @@ func testVolumeDefCreatorIsKept(t *testing.T, s store.Store) {
 	check("list", rows, err)
 	rows, err = s.SnapshotReadVolumeDefs(ctx)
 	check("snapshot read", rows, err)
+}
 
-	// A delete keeps the creator as the name's leftover until it is forgotten,
-	// and each delete records its own.
-	leftover := func(what, name string, want store.DefPromoter) {
+// testVolumeDefLeftover: a delete that leaves files keeps the creator as the
+// name's leftover, each delete its own; a live volume, restored or created, has
+// none, and neither has a name deleted with nothing on disk.
+func testVolumeDefLeftover(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	dev, carol := volumeMember("dev"), volumeMember("carol")
+	leftover := func(what string, want store.DefPromoter) {
 		t.Helper()
-		if got, err := s.VolumeDefLeftoverCreator(ctx, "acme", name); err != nil || !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: leftover of %s = %+v (%v), want %+v", what, name, got, err, want)
+		if got, err := s.VolumeDefLeftoverCreator(ctx, "acme", "a"); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: leftover = %+v (%v), want %+v", what, got, err, want)
 		}
 	}
-	leftover("live", "a", store.DefPromoter{})
-	for _, name := range []string{"a", "b"} {
-		if found, err := s.VolumeDefDelete(ctx, "acme", name); err != nil || !found {
-			t.Fatalf("delete %s: %v %v", name, found, err)
+	create := func(by store.DefPromoter) store.VolumeDefRow {
+		t.Helper()
+		r := mkVolumeDef("acme", "a", "/pool/acme/a", "rw")
+		r.Creator = by
+		r, err := s.VolumeDefCreate(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	del := func(r store.VolumeDefRow, filesLeft bool) {
+		t.Helper()
+		if found, err := s.VolumeDefDelete(ctx, r, filesLeft); err != nil || !found {
+			t.Fatalf("delete: %v %v", found, err)
 		}
 	}
-	leftover("deleted", "a", dev)
-	leftover("deleted", "b", store.DefPromoter{})
-	made.Creator = other
-	if _, err := s.VolumeDefCreate(ctx, made); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.VolumeDefDelete(ctx, "acme", "a"); err != nil {
-		t.Fatal(err)
-	}
-	leftover("deleted again", "a", other)
-	if found, err := s.VolumeDefDelete(ctx, "acme", "a"); err != nil || found {
+	r := create(dev)
+	leftover("live", store.DefPromoter{})
+	del(r, true)
+	leftover("deleted", dev)
+	if found, err := s.VolumeDefDelete(ctx, r, true); err != nil || found {
 		t.Fatalf("a second delete: %v %v", found, err)
 	}
-	leftover("a delete of nothing", "a", other)
-	if err := s.VolumeDefForgetLeftover(ctx, "acme", "a"); err != nil {
+	leftover("a delete of nothing", dev)
+	r = create(carol)
+	leftover("created again", store.DefPromoter{})
+	del(r, true)
+	leftover("deleted again", carol)
+	r.Creator = dev
+	if ok, err := s.SnapshotRestoreVolumeDef(ctx, r); err != nil || !ok {
+		t.Fatalf("restore: %v %v", ok, err)
+	}
+	leftover("restored", store.DefPromoter{})
+	del(r, false)
+	leftover("deleted with no files", store.DefPromoter{})
+	del(create(store.DefPromoter{}), true)
+	leftover("deleted, creator not recorded", store.DefPromoter{})
+}
+
+// testVolumeDefDeleteNamesTheRowRead: a delete removes the volume the caller
+// read and no other. One that took the name since, or was restored under the
+// same creation time by somebody else, stays, and no leftover is recorded.
+func testVolumeDefDeleteNamesTheRowRead(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	read := mkVolumeDef("acme", "a", "/pool/acme/a", "rw")
+	read.Creator = volumeMember("dev")
+	read, err := s.VolumeDefCreate(ctx, read)
+	if err != nil {
 		t.Fatal(err)
 	}
-	leftover("forgotten", "a", store.DefPromoter{})
+	bobs := read
+	bobs.Creator = volumeMember("bob")
+	for what, put := range map[string]func() error{
+		"created":                               func() error { _, err := s.VolumeDefCreate(ctx, bobs); return err },
+		"restored under the same creation time": func() error { _, err := s.SnapshotRestoreVolumeDef(ctx, bobs); return err },
+	} {
+		live, err := s.VolumeDefGetByName(ctx, "acme", "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.VolumeDefDelete(ctx, live, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := put(); err != nil {
+			t.Fatal(err)
+		}
+		for _, filesLeft := range []bool{true, false} {
+			if found, err := s.VolumeDefDelete(ctx, read, filesLeft); err != nil || found {
+				t.Errorf("%s: the stale delete: %v %v", what, found, err)
+			}
+		}
+		if got, err := s.VolumeDefGetByName(ctx, "acme", "a"); err != nil || !reflect.DeepEqual(got.Creator, bobs.Creator) {
+			t.Errorf("%s: the new volume after a stale delete: %+v %v", what, got.Creator, err)
+		}
+		if got, err := s.VolumeDefLeftoverCreator(ctx, "acme", "a"); err != nil || got.Recorded() {
+			t.Errorf("%s: a stale delete recorded a leftover: %+v %v", what, got, err)
+		}
+	}
+}
+
+func volumeMember(subject string) store.DefPromoter {
+	return store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: subject, Class: "member"}, Class: store.DefPromoterMember}
 }

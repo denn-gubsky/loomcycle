@@ -89,11 +89,11 @@ func TestVolumeDefs_RoundTripKeepsTheCreator(t *testing.T) {
 	}
 }
 
-// TestVolumeDefs_ARestoreLeavesFilesOnDiskWhoseTheyWere: a volume restored
-// onto a directory that holds files is not the snapshot's creator's. It is the
-// creator's of the volume deleted from over them, or unknown when none was
-// recorded. An empty directory is nobody's to protect.
-func TestVolumeDefs_ARestoreLeavesFilesOnDiskWhoseTheyWere(t *testing.T) {
+// TestVolumeDefs_ARestoreTakesOverFilesOnDiskAndSaysSo: a volume restored onto
+// a directory that holds files is the snapshot's creator's, as any other, and a
+// warning names it: only an operator restores. The record of whose the files
+// were is dropped. An empty directory needs no warning.
+func TestVolumeDefs_ARestoreTakesOverFilesOnDiskAndSaysSo(t *testing.T) {
 	ctx := context.Background()
 	src, srcClose := newTestStore(t)
 	defer srcClose()
@@ -106,8 +106,8 @@ func TestVolumeDefs_ARestoreLeavesFilesOnDiskWhoseTheyWere(t *testing.T) {
 	row := func(name string, c store.DefPromoter) store.VolumeDefRow {
 		return store.VolumeDefRow{TenantID: "acme", Name: name, Definition: json.RawMessage(`{"path":"/x","mode":"rw"}`), Creator: c}
 	}
-	want := map[string]store.DefPromoter{"left": by("carol"), "unknown": {}, "empty": by("dev")}
-	for name := range want {
+	names := []string{"left", "unknown", "empty"}
+	for _, name := range names {
 		if _, err := src.VolumeDefCreate(ctx, row(name, by("dev"))); err != nil {
 			t.Fatal(err)
 		}
@@ -122,17 +122,24 @@ func TestVolumeDefs_ARestoreLeavesFilesOnDiskWhoseTheyWere(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"left", "empty"} {
-		if _, err := dst.VolumeDefCreate(ctx, row(name, by("carol"))); err != nil {
+		r, err := dst.VolumeDefCreate(ctx, row(name, by("carol")))
+		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := dst.VolumeDefDelete(ctx, "acme", name); err != nil {
+		if _, err := dst.VolumeDefDelete(ctx, r, true); err != nil {
 			t.Fatal(err)
 		}
 	}
-	mustRestore(t, dst, mustCapture(t, src), volumeOpts(root))
-	for name, w := range want {
-		if r, err := dst.VolumeDefGetByName(ctx, "acme", name); err != nil || !reflect.DeepEqual(r.Creator, w) {
-			t.Errorf("%s: creator %+v (%v), want %+v", name, r.Creator, err, w)
+	res := mustRestore(t, dst, mustCapture(t, src), volumeOpts(root))
+	for _, name := range names {
+		if r, err := dst.VolumeDefGetByName(ctx, "acme", name); err != nil || !reflect.DeepEqual(r.Creator, by("dev")) {
+			t.Errorf("%s: creator %+v (%v), want the snapshot's", name, r.Creator, err)
+		}
+		if got := warningWith(res.Warnings, name, "files that were already on this host"); got != (name != "empty") {
+			t.Errorf("%s: warned of the files taken over = %v: %v", name, got, res.Warnings)
+		}
+		if l, err := dst.VolumeDefLeftoverCreator(ctx, "acme", name); err != nil || l.Recorded() {
+			t.Errorf("%s: leftover after the restore: %+v %v", name, l, err)
 		}
 	}
 }

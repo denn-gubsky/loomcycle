@@ -15056,7 +15056,7 @@ func testVolumeDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Errorf("tenant B clobbered: %s", gotB.Definition)
 	}
 	// Deleting A's row leaves B's untouched.
-	found, err := s.VolumeDefDelete(ctx, "tenant-a", "work")
+	found, err := s.VolumeDefDelete(ctx, gotA, true)
 	if err != nil || !found {
 		t.Fatalf("delete A: found=%v err=%v", found, err)
 	}
@@ -15145,10 +15145,11 @@ func testCredentialDefScopeIsolation(t *testing.T, s store.Store) {
 
 func testVolumeDefDelete(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	if _, err := s.VolumeDefCreate(ctx, mkVolumeDef("", "scratch", "/pool/_shared/scratch", "rw")); err != nil {
+	row, err := s.VolumeDefCreate(ctx, mkVolumeDef("", "scratch", "/pool/_shared/scratch", "rw"))
+	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	found, err := s.VolumeDefDelete(ctx, "", "scratch")
+	found, err := s.VolumeDefDelete(ctx, row, true)
 	if err != nil || !found {
 		t.Fatalf("delete: found=%v err=%v", found, err)
 	}
@@ -15156,7 +15157,7 @@ func testVolumeDefDelete(t *testing.T, s store.Store) {
 		t.Error("row still present after delete")
 	}
 	// Idempotent: deleting a missing row returns (false, nil).
-	found, err = s.VolumeDefDelete(ctx, "", "scratch")
+	found, err = s.VolumeDefDelete(ctx, row, true)
 	if err != nil || found {
 		t.Errorf("second delete: found=%v err=%v, want (false, nil)", found, err)
 	}

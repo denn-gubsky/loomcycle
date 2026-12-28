@@ -20,7 +20,7 @@ ALTER TABLE volume_defs ADD COLUMN IF NOT EXISTS creator_class   TEXT;
 
 -- A delete leaves the volume's files on disk, so it must not leave them to
 -- whoever takes the name next: the creator of a deleted volume is kept here
--- until a purge removes the files. A table of its own, not a mark on
+-- until a volume is created there again. A table of its own, not a mark on
 -- volume_defs, so a replica still on the previous release does not read a
 -- deleted volume as a live one.
 CREATE TABLE IF NOT EXISTS volume_def_leftovers (

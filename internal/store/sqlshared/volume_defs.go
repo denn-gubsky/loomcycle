@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -35,25 +36,34 @@ func volumeDefInsert(d Dialect) string {
 // The creator is written by the insert only. A volume keeps the one it has,
 // whoever re-creates it, so two creates of one name racing past the tool's
 // check cannot hand the first one's files to the second.
-func VolumeDefCreate(ctx context.Context, q Querier, row store.VolumeDefRow) (store.VolumeDefRow, error) {
-	d := q.Dialect()
+//
+// It also drops the name's leftover record: the live row says whose the files
+// are from here on, and a delete records it again.
+func VolumeDefCreate(ctx context.Context, db DB, row store.VolumeDefRow) (store.VolumeDefRow, error) {
+	d := db.Dialect()
 	now := d.TimeArg(time.Now().UTC())
 	subject, class, err := DefPromoterArgs(row.Creator)
 	if err != nil {
 		return store.VolumeDefRow{}, fmt.Errorf("volume_defs creator: %w", err)
 	}
-	if _, err := q.Exec(ctx,
-		volumeDefInsert(d)+`
-		 ON CONFLICT (tenant_id, name) DO UPDATE SET
-		     definition = excluded.definition,
-		     updated_at = excluded.updated_at`,
-		row.TenantID, row.Name, string(row.Definition), now, now, subject, class,
-	); err != nil {
+	err = db.InTx(ctx, func(q Querier) error {
+		if _, err := q.Exec(ctx,
+			volumeDefInsert(d)+`
+			 ON CONFLICT (tenant_id, name) DO UPDATE SET
+			     definition = excluded.definition,
+			     updated_at = excluded.updated_at`,
+			row.TenantID, row.Name, string(row.Definition), now, now, subject, class,
+		); err != nil {
+			return err
+		}
+		return volumeDefForgetLeftover(ctx, q, row.TenantID, row.Name)
+	})
+	if err != nil {
 		return store.VolumeDefRow{}, err
 	}
 	// Re-read so created_at reflects the original create on an update (the
 	// ON CONFLICT branch does not touch created_at).
-	return VolumeDefGetByName(ctx, q, row.TenantID, row.Name)
+	return VolumeDefGetByName(ctx, db, row.TenantID, row.Name)
 }
 
 func scanVolumeDef(d Dialect, sc Row) (store.VolumeDefRow, error) {
@@ -108,23 +118,51 @@ func VolumeDefList(ctx context.Context, q Querier, tenantID string) ([]store.Vol
 	return collectVolumeDefs(d, rows)
 }
 
-// VolumeDefDelete records the creator as the leftover first, so a fault between
-// the two statements leaves a live volume (whose own creator counts), never
-// files with no owner.
-func VolumeDefDelete(ctx context.Context, q Querier, tenantID, name string) (bool, error) {
-	if _, err := q.Exec(ctx,
-		`INSERT INTO volume_def_leftovers (tenant_id, name, creator_subject, creator_class)
-		 SELECT tenant_id, name, creator_subject, creator_class FROM volume_defs WHERE tenant_id = ? AND name = ?
-		 ON CONFLICT (tenant_id, name) DO UPDATE SET
-		     creator_subject = excluded.creator_subject,
-		     creator_class   = excluded.creator_class`, tenantID, name); err != nil {
-		return false, fmt.Errorf("volume_def_leftovers: %w", err)
-	}
-	n, err := q.Exec(ctx, `DELETE FROM volume_defs WHERE tenant_id = ? AND name = ?`, tenantID, name)
-	if err != nil {
+// errVolumeReplaced rolls VolumeDefDelete back; it never leaves it.
+var errVolumeReplaced = errors.New("volume_defs: the row is another volume's")
+
+// VolumeDefDelete removes the row the caller read, and no other: the volume may
+// have been deleted since and its name taken by somebody else, whose row would
+// then go with this delete and whose files with the leftover record. So the
+// DELETE itself matches the row's creation time and hands back the creator it
+// removed. One statement, because on Postgres a read and a delete in one READ
+// COMMITTED transaction may see two different rows. A snapshot restore keeps
+// the source's creation time, so the creator is compared too.
+func VolumeDefDelete(ctx context.Context, db DB, row store.VolumeDefRow, filesLeft bool) (bool, error) {
+	err := db.InTx(ctx, func(q Querier) error {
+		var subject, class sql.NullString
+		if err := q.QueryRow(ctx,
+			`DELETE FROM volume_defs WHERE tenant_id = ? AND name = ? AND created_at = ? RETURNING creator_subject, creator_class`,
+			row.TenantID, row.Name, q.Dialect().TimeArg(row.CreatedAt)).Scan(&subject, &class); err != nil {
+			return NotFound(err, "volume_def", row.Name)
+		}
+		creator, err := DefPromoterFromColumns(subject.Valid, subject.String, class.Valid, class.String)
+		if err != nil {
+			return fmt.Errorf("volume_defs %q creator: %w", row.Name, err)
+		}
+		if !reflect.DeepEqual(creator, row.Creator) {
+			return errVolumeReplaced
+		}
+		if !filesLeft {
+			return volumeDefForgetLeftover(ctx, q, row.TenantID, row.Name)
+		}
+		if _, err := q.Exec(ctx,
+			`INSERT INTO volume_def_leftovers (tenant_id, name, creator_subject, creator_class) VALUES (?, ?, ?, ?)
+			 ON CONFLICT (tenant_id, name) DO UPDATE SET
+			     creator_subject = excluded.creator_subject,
+			     creator_class   = excluded.creator_class`, row.TenantID, row.Name, subject, class); err != nil {
+			return fmt.Errorf("volume_def_leftovers: %w", err)
+		}
+		return nil
+	})
+	var nf *store.ErrNotFound
+	switch {
+	case errors.As(err, &nf), errors.Is(err, errVolumeReplaced):
+		return false, nil
+	case err != nil:
 		return false, err
 	}
-	return n > 0, nil
+	return true, nil
 }
 
 func VolumeDefLeftoverCreator(ctx context.Context, q Querier, tenantID, name string) (store.DefPromoter, error) {
@@ -140,7 +178,7 @@ func VolumeDefLeftoverCreator(ctx context.Context, q Querier, tenantID, name str
 	return DefPromoterFromColumns(subject.Valid, subject.String, class.Valid, class.String)
 }
 
-func VolumeDefForgetLeftover(ctx context.Context, q Querier, tenantID, name string) error {
+func volumeDefForgetLeftover(ctx context.Context, q Querier, tenantID, name string) error {
 	_, err := q.Exec(ctx, `DELETE FROM volume_def_leftovers WHERE tenant_id = ? AND name = ?`, tenantID, name)
 	return err
 }
@@ -163,12 +201,13 @@ func SnapshotReadVolumeDefs(ctx context.Context, q Querier) ([]store.VolumeDefRo
 // SnapshotRestoreVolumeDef inserts one volume row keeping both timestamps; a
 // volume already on (tenant_id, name) is left alone. The conflict target is
 // the key, not SQLite's INSERT OR IGNORE, which would also swallow a NOT NULL
-// failure as "already here".
-func SnapshotRestoreVolumeDef(ctx context.Context, q Querier, row store.VolumeDefRow) (bool, error) {
+// failure as "already here". A row that lands drops the name's leftover record,
+// as VolumeDefCreate does.
+func SnapshotRestoreVolumeDef(ctx context.Context, db DB, row store.VolumeDefRow) (bool, error) {
 	if row.Name == "" {
 		return false, fmt.Errorf("snapshot restore volume_defs: name required")
 	}
-	d := q.Dialect()
+	d := db.Dialect()
 	created, updated := row.CreatedAt, row.UpdatedAt
 	if created.IsZero() {
 		created = time.Now().UTC()
@@ -180,11 +219,17 @@ func SnapshotRestoreVolumeDef(ctx context.Context, q Querier, row store.VolumeDe
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore volume_defs: creator: %w", err)
 	}
-	n, err := q.Exec(ctx,
-		volumeDefInsert(d)+`
-		 ON CONFLICT (tenant_id, name) DO NOTHING`,
-		row.TenantID, row.Name, string(row.Definition), d.TimeArg(created), d.TimeArg(updated), subject, class,
-	)
+	var n int64
+	err = db.InTx(ctx, func(q Querier) error {
+		if n, err = q.Exec(ctx,
+			volumeDefInsert(d)+`
+			 ON CONFLICT (tenant_id, name) DO NOTHING`,
+			row.TenantID, row.Name, string(row.Definition), d.TimeArg(created), d.TimeArg(updated), subject, class,
+		); err != nil || n == 0 {
+			return err
+		}
+		return volumeDefForgetLeftover(ctx, q, row.TenantID, row.Name)
+	})
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore volume_defs: %w", err)
 	}

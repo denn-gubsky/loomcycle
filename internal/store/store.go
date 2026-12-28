@@ -4555,17 +4555,17 @@ type VolumeDefStore interface {
 	VolumeDefCreate(ctx context.Context, row VolumeDefRow) (VolumeDefRow, error)
 	VolumeDefGetByName(ctx context.Context, tenantID, name string) (VolumeDefRow, error)
 	VolumeDefList(ctx context.Context, tenantID string) ([]VolumeDefRow, error)
-	// VolumeDefDelete removes the (tenant_id, name) row. Returns
-	// (found, error): found=false when no row existed (idempotent delete).
+	// VolumeDefDelete removes the volume the caller read as row (its tenant,
+	// name, creation time and creator). Returns (found, error): found=false
+	// when it is gone, or when another volume has taken its name since.
 	// It NEVER touches the on-disk directory — that is the tool's `purge`
-	// op, which deletes the row AND the files behind a four-way fence. The
-	// files outlive the row, so its creator is kept as the name's leftover.
-	VolumeDefDelete(ctx context.Context, tenantID, name string) (bool, error)
-	// VolumeDefLeftoverCreator is who created the volume last deleted under
-	// the name; unrecorded when none was, or when it was not known.
+	// op, which deletes the row AND the files behind a four-way fence. With
+	// filesLeft the files outlive the row, so its creator is kept as the
+	// name's leftover until a volume is created there again.
+	VolumeDefDelete(ctx context.Context, row VolumeDefRow, filesLeft bool) (bool, error)
+	// VolumeDefLeftoverCreator is who created the volume whose files are left
+	// under a name no volume has; unrecorded when nobody is known.
 	VolumeDefLeftoverCreator(ctx context.Context, tenantID, name string) (DefPromoter, error)
-	// VolumeDefForgetLeftover drops that record, once the files are gone.
-	VolumeDefForgetLeftover(ctx context.Context, tenantID, name string) error
 }
 
 // EgressRouteDefStore persists the egress routes a tenant writes (RFC GW
