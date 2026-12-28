@@ -165,8 +165,12 @@ Prometheus.
 
 ## Upgrading
 
-Change `LOOMCYCLE_VERSION` in `env.local` and run `up -d` again. The `loomcycle-migrate`
-service applies the new schema before the runtime starts.
+Take a backup first: restoring it is the only supported way back.
+[`docs/BACKUP.md`](../../../docs/BACKUP.md) has the script and the restore. (Dump as
+`postgres`, not as `loomcycle`, which cannot read the Documents database.)
+
+Then change `LOOMCYCLE_VERSION` in `env.local` and run `up -d` again. The
+`loomcycle-migrate` service applies the new schema before the runtime starts.
 
 ## The database role
 

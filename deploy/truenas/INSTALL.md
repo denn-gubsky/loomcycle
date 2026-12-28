@@ -353,6 +353,10 @@ internal address and gate it behind Cloudflare Access:
 
 ## Phase 8 — Upgrade
 
+Take a backup first: the Postgres databases, the roles and the datasets
+([`docs/BACKUP.md`](../../docs/BACKUP.md#truenas)). Restoring it is the only supported
+way back to the older version.
+
 Bump the image tag → new binary → refreshed embedded presets automatically; your env
 + overlay persist. If the new version bumped the Postgres schema, the
 `loomcycle-migrate` step re-runs `migrate up` on redeploy. Bump all three tags
