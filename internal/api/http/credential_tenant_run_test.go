@@ -233,11 +233,15 @@ func TestCredentialDefRun_AScheduleActsAsItsAuthor(t *testing.T) {
 			Agent: "keeper", Schedule: "0 9 * * 1", Enabled: true,
 			Prompt: []config.ScheduledRunSegment{{Role: "user", Content: []config.ScheduledRunSegmentContent{{Type: "trusted-text", Text: "tick"}}}},
 		}}
-		acme := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme"})
-		if _, err := (&builtin.ScheduleDef{Store: e.st, Cfg: cfg}).BootstrapStaticSchedules(acme); err != nil {
+		// The yaml's schedules run in the shared tenant.
+		e.tenant = ""
+		if _, err := e.engine.PutInline(context.Background(), credential.Identity{Scope: "tenant", Name: "S"}, "operator-value", nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		row, err := e.st.ScheduleDefGetActive(context.Background(), "acme", "yaml-nightly")
+		if _, err := (&builtin.ScheduleDef{Store: e.st, Cfg: cfg}).BootstrapStaticSchedules(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		row, err := e.st.ScheduleDefGetActive(context.Background(), "", "yaml-nightly")
 		if err != nil {
 			t.Fatal(err)
 		}
