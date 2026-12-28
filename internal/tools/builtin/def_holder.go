@@ -83,6 +83,11 @@ func (h nameHolder) refusalWords() string {
 // static reports a static or bundled definition of the name (nil: the family
 // has none). A store fault refuses: the guard does not pass on a check that
 // did not run.
+//
+// For a create or a fork the guard and the pointer write are not one
+// transaction, as for guardRetireOfActiveDef: a promote that lands between
+// them is overwritten by a caller the guard passed on the earlier holder.
+// Closing that takes a compare-and-set on the pointer in the store.
 func memberPromoteGuard(ctx context.Context, st store.Store, fam defFamily, static func(string) bool, op, tenantID, name string) error {
 	if tools.IsOperatorPlane(ctx) {
 		return nil
