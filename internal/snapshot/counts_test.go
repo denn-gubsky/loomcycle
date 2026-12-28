@@ -34,6 +34,7 @@ func TestRestoreCounts_CarriesEveryCounter(t *testing.T) {
 		"mcp_server_defs":           "MCPServerDefsRestored",
 		"channel_defs":              "ChannelDefsRestored",
 		"sqlmem_scopes":             "SqlMemScopesRestored",
+		"sqlmem_scopes_skipped":     "SqlMemScopesSkipped",
 		"synthesized_sessions":      "SynthesizedSessions",
 		"mcp_server_defs_activated": "MCPServerDefsActivated",
 		"paused_runs_resumed":       "PausedRunsResumed",

@@ -272,6 +272,11 @@ type snapshotRestoreResponse struct {
 	// above stay frozen at the subset they always carried; a new section adds
 	// a key here and touches no transport.
 	Restored map[string]int `json:"restored"`
+
+	// SqlMemSkipped lists the SQL Memory scopes left as they were, with the
+	// live tables that stood in the way; restored["sqlmem_scopes_skipped"] is
+	// its length.
+	SqlMemSkipped []snapshot.SqlMemSkippedRestore `json:"sqlmem_skipped,omitempty"`
 }
 
 func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
@@ -361,6 +366,7 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 		TranscriptEventsRestored:   result.TranscriptEventsRestored,
 		InteractionHistoryRestored: result.InteractionHistoryRestored,
 		Warnings:                   result.Warnings,
+		SqlMemSkipped:              result.SqlMemSkipped,
 	})
 }
 

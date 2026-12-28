@@ -3,7 +3,10 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 )
@@ -25,7 +28,9 @@ type SqlMemSnapshotter interface {
 	ListScopes(ctx context.Context) ([]sqlmem.ScopeKey, error)
 	// ExportScope produces one scope's logical dump (DDL + data).
 	ExportScope(ctx context.Context, key sqlmem.ScopeKey) (*sqlmem.ScopeDump, error)
-	// RestoreScope materializes a scope from a dump (idempotent).
+	// RestoreScope materializes a scope from a dump, whole or not at all: a
+	// *sqlmem.RestoreSkippedError says the live scope's own rows are in the way
+	// and nothing was written. Idempotent.
 	RestoreScope(ctx context.Context, key sqlmem.ScopeKey, dump *sqlmem.ScopeDump) error
 }
 
@@ -84,7 +89,9 @@ func captureSqlMem(ctx context.Context, snap SqlMemSnapshotter, maxScopeBytes in
 
 // restoreSqlMem replays each scope's dump through the manager. A tier mismatch
 // skips the whole section (logical dumps don't move across tiers); a per-scope
-// failure is a warning, not fatal, so one bad scope can't abort a restore.
+// failure is a warning, not fatal, so one bad scope can't abort a restore. A
+// scope the live rows stand in the way of is reported in SqlMemSkipped as well,
+// and never counted as restored.
 func restoreSqlMem(ctx context.Context, snap SqlMemSnapshotter, sec *SqlMemSection, result *RestoreResult) {
 	target := snap.Tier()
 	if sec.Tier != target {
@@ -112,11 +119,67 @@ func restoreSqlMem(ctx context.Context, snap SqlMemSnapshotter, sec *SqlMemSecti
 			})
 		}
 		key := sqlmem.ScopeKey{Tenant: sc.Tenant, Scope: sc.Scope, ScopeID: sc.ScopeID}
-		if err := snap.RestoreScope(ctx, key, dump); err != nil {
+		err := snap.RestoreScope(ctx, key, dump)
+		var skipped *sqlmem.RestoreSkippedError
+		if errors.As(err, &skipped) {
+			entry := SqlMemSkippedRestore{Tenant: sc.Tenant, Scope: sc.Scope, ScopeID: sc.ScopeID}
+			for _, t := range skipped.Tables {
+				entry.Tables = append(entry.Tables, SqlMemSkippedTable{Name: t.Name, Reason: t.Reason})
+			}
+			result.SqlMemSkipped = append(result.SqlMemSkipped, entry)
+			result.SqlMemScopesSkipped++
+			w := entry.warning()
+			result.Warnings = append(result.Warnings, w)
+			slog.WarnContext(ctx, "snapshot restore: a SQL Memory scope was not restored", "tenant", sc.Tenant, "scope", sc.Scope, "scope_id", sc.ScopeID, "tables", len(entry.Tables), "warning", w)
+			continue
+		}
+		if err != nil {
 			result.Warnings = append(result.Warnings,
 				fmt.Sprintf("sqlmem scope %s/%s/%s: %v", sc.Tenant, sc.Scope, sc.ScopeID, err))
 			continue
 		}
 		result.SqlMemScopesRestored++
 	}
+}
+
+// SqlMemSkippedRestore is one SQL Memory scope a restore left as it was, with
+// the live tables that stood in the way. Nothing of the scope was written.
+type SqlMemSkippedRestore struct {
+	Tenant  string               `json:"tenant"`
+	Scope   string               `json:"scope"`
+	ScopeID string               `json:"scope_id"`
+	Tables  []SqlMemSkippedTable `json:"tables"`
+}
+
+// SqlMemSkippedTable names a live table that stopped its scope's restore.
+// Reason is "has_rows" (it holds rows and lacks some of the snapshot's) or
+// "documents_moved" (the snapshot is from before documents had a store of their
+// own, and this scope has one).
+type SqlMemSkippedTable struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// maxWarnedTables bounds the tables one warning names; the result lists all.
+const maxWarnedTables = 8
+
+func (e SqlMemSkippedRestore) warning() string {
+	byReason := map[string][]string{}
+	for _, t := range e.Tables {
+		byReason[t.Reason] = append(byReason[t.Reason], t.Name)
+	}
+	list := func(names []string) string {
+		if len(names) > maxWarnedTables {
+			return fmt.Sprintf("%s and %d more", strings.Join(names[:maxWarnedTables], ", "), len(names)-maxWarnedTables)
+		}
+		return strings.Join(names, ", ")
+	}
+	var why []string
+	if names := byReason[sqlmem.SkipHasRows]; len(names) > 0 {
+		why = append(why, "these tables already hold rows and lack some of the snapshot's: "+list(names))
+	}
+	if names := byReason[sqlmem.SkipDocumentsMoved]; len(names) > 0 {
+		why = append(why, "the snapshot is from before documents had a store of their own, which this scope already has: "+list(names))
+	}
+	return fmt.Sprintf("sqlmem scope %s/%s/%s: NOT restored, nothing in it was changed; %s", e.Tenant, e.Scope, e.ScopeID, strings.Join(why, "; "))
 }
