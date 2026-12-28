@@ -448,7 +448,9 @@ is defense-in-depth):
   setting the role cannot change; `work_mem` is a default the role can change
   in its own session (a function body can `EXECUTE 'SET …'`), so it is advisory:
   `set_config()`, a function or procedure with a `SET` clause and `U&"…"`
-  identifiers are refused, as a best effort. An agent's read is wrapped so the
+  identifiers are refused, as a best effort. A string straight after another
+  string (`'a'`, a line break, `'b'`) is refused too: Postgres joins them into one,
+  so the check could not be sure where the text ends. Use `||`. An agent's read is wrapped so the
   server refuses a row whose text is over twice the result cap before sending
   it, and a `repeat`/`lpad`/`rpad` length that is not a constant is refused.
 - The runtime runs the agent's SQL on a **dedicated connection authenticated AS
