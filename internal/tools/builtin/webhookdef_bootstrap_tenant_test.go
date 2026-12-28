@@ -59,18 +59,28 @@ func TestWebhookDefTool_ForkBootstrapNeverLandsInTheCallersTenant(t *testing.T) 
 	if activeInAcme() {
 		t.Error("an unpromoted fork left the bootstrapped yaml active in the caller's tenant")
 	}
-	shared, err := tool.Store.WebhookDefGetActive(ctx, "", "gh-push")
-	if err != nil || !shared.BootstrappedFromStatic {
-		t.Errorf("the bootstrap is not the shared tenant's (%+v, %v)", shared, err)
+	// The bootstrap is the shared tenant's row, and not its active version:
+	// the yaml still answers for the name there.
+	var nf *store.ErrNotFound
+	if _, err := tool.Store.WebhookDefGetActive(ctx, "", "gh-push"); !errors.As(err, &nf) {
+		t.Errorf("a tenant's fork moved the shared tenant's active pointer (%v)", err)
 	}
 	rows, err := tool.Store.WebhookDefListByName(ctx, "gh-push")
 	if err != nil {
 		t.Fatal(err)
 	}
+	bootstrapped := 0
 	for _, r := range rows {
-		if r.BootstrappedFromStatic && r.TenantID != "" {
+		if !r.BootstrappedFromStatic {
+			continue
+		}
+		bootstrapped++
+		if r.TenantID != "" {
 			t.Errorf("a bootstrapped row is stored under tenant %q", r.TenantID)
 		}
+	}
+	if bootstrapped == 0 {
+		t.Error("the fork stored no bootstrapped parent")
 	}
 }
 
@@ -84,7 +94,7 @@ func TestResolveWebhook_TenantBootstrappedRowRunsInItsTenant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tool.Store.WebhookDefSetActive(ctx, "acme", "x", row.DefID, "a"); err != nil {
+	if err := tool.Store.WebhookDefSetActive(ctx, "acme", "x", row.DefID, "a", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	wd, ok := lookup.Webhook(ctx, tool.Store, nil, "acme", "x")

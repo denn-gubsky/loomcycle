@@ -1824,7 +1824,20 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req connector.RestoreSnaps
 		TranscriptEventsRestored:   result.TranscriptEventsRestored,
 		InteractionHistoryRestored: result.InteractionHistoryRestored,
 		Warnings:                   result.Warnings,
+		SqlMemSkipped:              sqlMemSkippedForConnector(result.SqlMemSkipped),
 	}, nil
+}
+
+func sqlMemSkippedForConnector(in []snapshot.SqlMemSkippedRestore) []connector.SqlMemSkippedRestore {
+	var out []connector.SqlMemSkippedRestore
+	for _, s := range in {
+		c := connector.SqlMemSkippedRestore{Tenant: s.Tenant, Scope: s.Scope, ScopeID: s.ScopeID}
+		for _, t := range s.Tables {
+			c.Tables = append(c.Tables, connector.SqlMemSkippedTable(t))
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // DeleteSnapshot delegates to Store.SnapshotDelete. Idempotent —

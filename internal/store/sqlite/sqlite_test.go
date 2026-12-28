@@ -832,10 +832,10 @@ func TestMigrate_UpgradeFromLegacyRemainingDefPlanesTenantUpserts(t *testing.T) 
 		if _, err := s.MemoryBackendDefCreate(ctx, store.MemoryBackendDefRow{DefID: "mb2", Name: "up", Definition: def}); err != nil {
 			t.Fatalf("create v2: %v", err)
 		}
-		if err := s.MemoryBackendDefSetActive(ctx, "", "up", "mb1", ""); err != nil {
+		if err := s.MemoryBackendDefSetActive(ctx, "", "up", "mb1", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("setactive: %v", err)
 		}
-		if err := s.MemoryBackendDefSetActive(ctx, "", "up", "mb2", ""); err != nil {
+		if err := s.MemoryBackendDefSetActive(ctx, "", "up", "mb2", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("re-setactive: %v", err)
 		}
 	})
@@ -846,10 +846,10 @@ func TestMigrate_UpgradeFromLegacyRemainingDefPlanesTenantUpserts(t *testing.T) 
 		if _, err := s.A2AAgentDefCreate(ctx, store.A2AAgentDefRow{DefID: "aa2", Name: "up", Definition: def}); err != nil {
 			t.Fatalf("create v2: %v", err)
 		}
-		if err := s.A2AAgentDefSetActive(ctx, "", "up", "aa1", ""); err != nil {
+		if err := s.A2AAgentDefSetActive(ctx, "", "up", "aa1", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("setactive: %v", err)
 		}
-		if err := s.A2AAgentDefSetActive(ctx, "", "up", "aa2", ""); err != nil {
+		if err := s.A2AAgentDefSetActive(ctx, "", "up", "aa2", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("re-setactive: %v", err)
 		}
 	})
@@ -860,10 +860,10 @@ func TestMigrate_UpgradeFromLegacyRemainingDefPlanesTenantUpserts(t *testing.T) 
 		if _, err := s.A2AServerCardDefCreate(ctx, store.A2AServerCardDefRow{DefID: "sc2", Name: "up", Definition: def}); err != nil {
 			t.Fatalf("create v2: %v", err)
 		}
-		if err := s.A2AServerCardDefSetActive(ctx, "", "up", "sc1", ""); err != nil {
+		if err := s.A2AServerCardDefSetActive(ctx, "", "up", "sc1", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("setactive: %v", err)
 		}
-		if err := s.A2AServerCardDefSetActive(ctx, "", "up", "sc2", ""); err != nil {
+		if err := s.A2AServerCardDefSetActive(ctx, "", "up", "sc2", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("re-setactive: %v", err)
 		}
 	})
@@ -874,10 +874,10 @@ func TestMigrate_UpgradeFromLegacyRemainingDefPlanesTenantUpserts(t *testing.T) 
 		if _, err := s.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "sd2", Name: "up", Definition: def}); err != nil {
 			t.Fatalf("create v2: %v", err)
 		}
-		if err := s.ScheduleDefSetActive(ctx, "", "up", "sd1", ""); err != nil {
+		if err := s.ScheduleDefSetActive(ctx, "", "up", "sd1", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("setactive: %v", err)
 		}
-		if err := s.ScheduleDefSetActive(ctx, "", "up", "sd2", ""); err != nil {
+		if err := s.ScheduleDefSetActive(ctx, "", "up", "sd2", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("re-setactive: %v", err)
 		}
 	})
@@ -888,10 +888,10 @@ func TestMigrate_UpgradeFromLegacyRemainingDefPlanesTenantUpserts(t *testing.T) 
 		if _, err := s.WebhookDefCreate(ctx, store.WebhookDefRow{DefID: "wh2", Name: "up", Definition: def}); err != nil {
 			t.Fatalf("create v2: %v", err)
 		}
-		if err := s.WebhookDefSetActive(ctx, "", "up", "wh1", ""); err != nil {
+		if err := s.WebhookDefSetActive(ctx, "", "up", "wh1", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("setactive: %v", err)
 		}
-		if err := s.WebhookDefSetActive(ctx, "", "up", "wh2", ""); err != nil {
+		if err := s.WebhookDefSetActive(ctx, "", "up", "wh2", "", store.DefPromoter{}); err != nil {
 			t.Fatalf("re-setactive: %v", err)
 		}
 	})

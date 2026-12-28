@@ -31,7 +31,7 @@ func holderFixtureFamilies() []holderFixtureFamily {
 	staticOnly := func(name string) bool { return name == staticName }
 	n := 0
 	id := func(prefix string) string { n++; return prefix + "_" + strings.Repeat("x", n) }
-	return []holderFixtureFamily{
+	return append([]holderFixtureFamily{
 		{fam: defFamilyAgent, static: staticOnly, seed: func(t *testing.T, st store.Store, tenant, name string, p store.DefPromoter) {
 			r, err := st.AgentDefCreate(context.Background(), store.AgentDefRow{DefID: id("adf"), Name: name, TenantID: tenant, Definition: json.RawMessage(`{"system_prompt":"x"}`)})
 			must(t, err)
@@ -76,6 +76,73 @@ func holderFixtureFamilies() []holderFixtureFamily {
 			r, err := st.TeamDefCreate(context.Background(), store.TeamDefRow{DefID: id("tdf"), Name: name, TenantID: tenant, Definition: json.RawMessage(`{"entry":"a"}`)})
 			must(t, err)
 			must(t, st.TeamDefSetActive(context.Background(), tenant, name, r.DefID, "", store.TeamDefPromoter{ACLOwner: p.Subject, Class: p.Class}))
+		}},
+	}, triggerHolderFixtureFamilies(id, staticOnly)...)
+}
+
+// triggerHolderFixtureFamilies are the schedule, webhook, A2A, memory backend
+// and document source families, all of which have static yaml definitions.
+func triggerHolderFixtureFamilies(id func(string) string, staticOnly func(string) bool) []holderFixtureFamily {
+	return []holderFixtureFamily{
+		{fam: defFamilySchedule, static: staticOnly, seed: func(t *testing.T, st store.Store, tenant, name string, p store.DefPromoter) {
+			r, err := st.ScheduleDefCreate(context.Background(), store.ScheduleDefRow{DefID: id("trg"), Name: name, TenantID: tenant, Definition: json.RawMessage(`{"agent":"a","schedule":"0 6 * * *"}`)})
+			must(t, err)
+			if p.Recorded() {
+				must(t, st.ScheduleDefSetActive(context.Background(), tenant, name, r.DefID, "", p))
+				return
+			}
+			_, err = st.SnapshotRestoreScheduleDefActive(context.Background(), store.ScheduleDefActiveEntry{Name: name, TenantID: tenant, DefID: r.DefID})
+			must(t, err)
+		}},
+		{fam: defFamilyWebhook, static: staticOnly, seed: func(t *testing.T, st store.Store, tenant, name string, p store.DefPromoter) {
+			r, err := st.WebhookDefCreate(context.Background(), store.WebhookDefRow{DefID: id("trg"), Name: name, TenantID: tenant, Definition: json.RawMessage(`{"agent":"a"}`)})
+			must(t, err)
+			if p.Recorded() {
+				must(t, st.WebhookDefSetActive(context.Background(), tenant, name, r.DefID, "", p))
+				return
+			}
+			_, err = st.SnapshotRestoreWebhookDefActive(context.Background(), store.WebhookDefActiveEntry{Name: name, TenantID: tenant, DefID: r.DefID})
+			must(t, err)
+		}},
+		{fam: defFamilyA2AAgent, static: staticOnly, seed: func(t *testing.T, st store.Store, tenant, name string, p store.DefPromoter) {
+			r, err := st.A2AAgentDefCreate(context.Background(), store.A2AAgentDefRow{DefID: id("trg"), Name: name, TenantID: tenant, Definition: json.RawMessage(`{"endpoint":"https://x"}`)})
+			must(t, err)
+			if p.Recorded() {
+				must(t, st.A2AAgentDefSetActive(context.Background(), tenant, name, r.DefID, "", p))
+				return
+			}
+			_, err = st.SnapshotRestoreA2AAgentDefActive(context.Background(), store.A2AAgentDefActiveEntry{Name: name, TenantID: tenant, DefID: r.DefID})
+			must(t, err)
+		}},
+		{fam: defFamilyA2AServerCard, static: staticOnly, seed: func(t *testing.T, st store.Store, tenant, name string, p store.DefPromoter) {
+			r, err := st.A2AServerCardDefCreate(context.Background(), store.A2AServerCardDefRow{DefID: id("trg"), Name: name, TenantID: tenant, Definition: json.RawMessage(`{"name":"c"}`)})
+			must(t, err)
+			if p.Recorded() {
+				must(t, st.A2AServerCardDefSetActive(context.Background(), tenant, name, r.DefID, "", p))
+				return
+			}
+			_, err = st.SnapshotRestoreA2AServerCardDefActive(context.Background(), store.A2AServerCardDefActiveEntry{Name: name, TenantID: tenant, DefID: r.DefID})
+			must(t, err)
+		}},
+		{fam: defFamilyMemoryBackend, static: staticOnly, seed: func(t *testing.T, st store.Store, tenant, name string, p store.DefPromoter) {
+			r, err := st.MemoryBackendDefCreate(context.Background(), store.MemoryBackendDefRow{DefID: id("trg"), Name: name, TenantID: tenant, Definition: json.RawMessage(`{"kind":"inprocess"}`)})
+			must(t, err)
+			if p.Recorded() {
+				must(t, st.MemoryBackendDefSetActive(context.Background(), tenant, name, r.DefID, "", p))
+				return
+			}
+			_, err = st.SnapshotRestoreMemoryBackendDefActive(context.Background(), store.MemoryBackendDefActiveEntry{Name: name, TenantID: tenant, DefID: r.DefID})
+			must(t, err)
+		}},
+		{fam: defFamilyDocumentSource, static: staticOnly, seed: func(t *testing.T, st store.Store, tenant, name string, p store.DefPromoter) {
+			r, err := st.DocumentSourceDefCreate(context.Background(), store.DocumentSourceDefRow{DefID: id("trg"), Name: name, TenantID: tenant, Definition: json.RawMessage(`{"kind":"remote"}`)})
+			must(t, err)
+			if p.Recorded() {
+				must(t, st.DocumentSourceDefSetActive(context.Background(), tenant, name, r.DefID, "", p))
+				return
+			}
+			_, err = st.SnapshotRestoreDocumentSourceDefActive(context.Background(), store.DocumentSourceDefActiveEntry{Name: name, TenantID: tenant, DefID: r.DefID})
+			must(t, err)
 		}},
 	}
 }

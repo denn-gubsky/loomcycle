@@ -157,7 +157,7 @@ type pgColumn struct{ name, typ string }
 
 // pgColumns lists a table's live, non-generated columns in order. Empty when the
 // table does not exist.
-func pgColumns(ctx context.Context, db *sql.DB, schema, table string) ([]pgColumn, error) {
+func pgColumns(ctx context.Context, db queryer, schema, table string) ([]pgColumn, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT a.attname, format_type(a.atttypid, a.atttypmod)
 		   FROM pg_attribute a

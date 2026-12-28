@@ -58,6 +58,7 @@ func captureMemorySources(ctx context.Context, s store.Store, sec *Sections) err
 	for _, p := range backendPtrs {
 		sec.MemoryBackendDefActive.Entries = append(sec.MemoryBackendDefActive.Entries, MemoryBackendDefActiveEntry{
 			Name: p.Name, TenantID: p.TenantID, DefID: p.DefID, PromotedAt: p.PromotedAt.UTC(), PromotedByAgentID: p.PromotedByAgentID,
+			Promoter: defPromoterEntry(p.Promoter),
 		})
 	}
 
@@ -82,6 +83,7 @@ func captureMemorySources(ctx context.Context, s store.Store, sec *Sections) err
 	for _, p := range sourcePtrs {
 		sec.DocSourceDefActive.Entries = append(sec.DocSourceDefActive.Entries, DocSourceDefActiveEntry{
 			Name: p.Name, TenantID: p.TenantID, DefID: p.DefID, PromotedAt: p.PromotedAt.UTC(), PromotedByAgentID: p.PromotedByAgentID,
+			Promoter: defPromoterEntry(p.Promoter),
 		})
 	}
 	return nil
@@ -201,6 +203,7 @@ func restoreMemoryBackendDefActive(ctx context.Context, s store.Store, sec *Memo
 		if restoreActivePointer(ctx, s, memoryBackendDefOwner, migrations.SectionMemoryBackendDefActive, e.TenantID, e.Name, e.DefID, func() (bool, error) {
 			return s.SnapshotRestoreMemoryBackendDefActive(ctx, store.MemoryBackendDefActiveEntry{
 				Name: e.Name, TenantID: e.TenantID, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+				Promoter: defPromoterRow(e.Promoter),
 			})
 		}, result) {
 			result.MemoryBackendDefActiveRestored++
@@ -232,6 +235,7 @@ func restoreDocSourceDefActive(ctx context.Context, s store.Store, sec *DocSourc
 		if restoreActivePointer(ctx, s, docSourceDefOwner, migrations.SectionDocSourceDefActive, e.TenantID, e.Name, e.DefID, func() (bool, error) {
 			return s.SnapshotRestoreDocumentSourceDefActive(ctx, store.DocumentSourceDefActiveEntry{
 				Name: e.Name, TenantID: e.TenantID, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+				Promoter: defPromoterRow(e.Promoter),
 			})
 		}, result) {
 			result.DocSourceDefActiveRestored++

@@ -24,7 +24,7 @@ func seedDue(t *testing.T, st store.Store, n int) {
 		if _, err := st.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: defID, Name: name, Definition: defJSON}); err != nil {
 			t.Fatalf("def create: %v", err)
 		}
-		if err := st.ScheduleDefSetActive(ctx, "", name, defID, "test"); err != nil {
+		if err := st.ScheduleDefSetActive(ctx, "", name, defID, "test", store.DefPromoter{}); err != nil {
 			t.Fatalf("set active: %v", err)
 		}
 		if err := st.ScheduleRunStateSeed(ctx, defID, time.Now().Add(-time.Minute)); err != nil {
