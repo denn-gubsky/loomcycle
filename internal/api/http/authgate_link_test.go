@@ -194,6 +194,75 @@ func TestUnlink_EndsTheIdentitysSessions(t *testing.T) {
 	}
 }
 
+// Unlinking also ends what was signed in through the identity outside the Web
+// UI: an app's access and refresh tokens, a device login's token (issued with
+// the approving session's gate, as issueDeviceToken does) and a code not yet
+// exchanged. Sign-ins through another gate stand, and naming a gate the user
+// has no identity at ends nothing.
+func TestUnlink_EndsTheAppAndDeviceSignInsMadeThroughTheIdentity(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := context.Background()
+	unlink := func(gate string) *httptest.ResponseRecorder {
+		r := sessionReq(http.MethodDelete, "/v1/_users/google:100/identities/"+gate, f.cookie)
+		r.SetPathValue("subject", "google:100")
+		r.SetPathValue("gate", gate)
+		r.Pattern = "DELETE /v1/_users/{subject}/identities/{gate}"
+		rec := httptest.NewRecorder()
+		f.s.authMiddleware(http.HandlerFunc(f.s.handleUnlinkUserIdentity)).ServeHTTP(rec, r)
+		return rec
+	}
+	access, refresh := f.signIn(t)
+	deviceTok, _, err := f.s.issueGateToken(ctx, "acme", "google:100", "google", time.Hour, auth.Restrictions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := f.code(t)
+	now := time.Now().UTC()
+	if err := f.st.OAuthFamilyCreate(ctx, store.OAuthFamilyRow{FamilyID: "fam-entra", ClientID: "board", TenantID: "acme",
+		Subject: "google:100", Gate: "entra", CreatedAt: now, LastUsedAt: now, IdleExpiresAt: now.Add(time.Hour),
+		AbsoluteExpiresAt: now.Add(24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	entraStands := func(when string) {
+		t.Helper()
+		if fam, err := f.st.OAuthFamilyGet(ctx, "fam-entra"); err != nil || !fam.RevokedAt.IsZero() {
+			t.Fatalf("%s ended the sign-in made through another gate: %+v %v", when, fam, err)
+		}
+	}
+
+	if rec := unlink("entra"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unlink of a gate with no identity = %d %s, want 404", rec.Code, rec.Body.String())
+	}
+	entraStands("a 404")
+	for name, tok := range map[string]string{"app": access, "device": deviceTok} {
+		if code, _ := f.bearerMe(t, tok); code != http.StatusOK {
+			t.Fatalf("the %s token before the unlink = %d", name, code)
+		}
+	}
+
+	if rec := unlink("google"); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
+	}
+	for name, tok := range map[string]string{"app": access, "device": deviceTok} {
+		if code, _ := f.bearerMe(t, tok); code != http.StatusUnauthorized {
+			t.Errorf("the %s token after the unlink = %d, want 401", name, code)
+		}
+	}
+	if rec, body := f.refresh(t, refresh); rec.Code != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Errorf("refresh after the unlink = %d %v, want invalid_grant", rec.Code, body)
+	}
+	if rec, body := f.exchange(t, code); rec.Code != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Errorf("a code from before the unlink = %d %v, want invalid_grant", rec.Code, body)
+	}
+	entraStands("the unlink")
+	if u, err := f.st.UserGet(ctx, "acme", "google:100"); err != nil || u.Status != "active" {
+		t.Errorf("the user after the unlink = %+v %v, want active", u, err)
+	}
+	if ev := lastEvent(t, f.sink, "auth_identity_unlinked"); ev.AuthGate != "google" || ev.ActorSubject != "google:100" {
+		t.Errorf("audit = %+v", ev)
+	}
+}
+
 func TestIdentityRoutes_AreSelfServiceButNotOtherUsers(t *testing.T) {
 	alice := auth.Principal{TenantID: "acme", Subject: "a", Scopes: []string{auth.ScopeRunsRead}}
 	req := func(pattern, subject string) *http.Request {

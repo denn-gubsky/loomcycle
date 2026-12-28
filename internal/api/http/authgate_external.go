@@ -281,15 +281,10 @@ func (s *Server) holdsOtherGateIdentity(ctx context.Context, tenant, subject, ga
 }
 
 // unlinkThroughGate ends what the gate gave the user and nothing else: the
-// app sign-ins made through it, the tokens it issued, the memberships of its
-// own groups, the Web UI sessions it signed in (and with them every
-// unredeemed code those sessions approved), and the identity. Sign-ins and
-// tokens go first and again last, so one a code exchange or an assertion made
-// while the unlink ran does not outlive it; a code exchange that writes its
-// family after the last pass meets a dead session and a gone identity on its
-// own re-check (oauthCodeGrant, codeSessionLive) and ends itself. The
-// identity goes before the second pass, so a retried revoke still finds it
-// when an earlier step failed.
+// memberships of its own groups and everything endGateIdentityAccess ends. The
+// sign-ins and tokens end before the groups are read, so a fault there leaves
+// no way in working, and the groups before the identity, so a retried revoke
+// still finds them.
 func (s *Server) unlinkThroughGate(ctx context.Context, g config.AuthGate, tenant, subject, reason string) error {
 	if err := s.endGateAppSignIns(ctx, tenant, subject, g.Name); err != nil {
 		return err
@@ -300,30 +295,50 @@ func (s *Server) unlinkThroughGate(ctx context.Context, g config.AuthGate, tenan
 	if _, _, err := s.syncGroups(ctx, g, tenant, subject, nil); err != nil {
 		return err
 	}
-	if _, err := s.store.UISessionRevokeSubjectGate(ctx, tenant, subject, g.Name, time.Now().UTC()); err != nil {
-		return err
-	}
-	// The same gate's sign-ins in the tenants that admitted the person (RFC
-	// IP). One pass is enough: the sessions are gone, so no code becomes a
-	// new one.
-	if err := s.endGuestGateSignIns(ctx, tenant, subject, g.Name); err != nil {
-		return err
-	}
-	removed, err := s.store.UserIdentityDelete(ctx, tenant, subject, g.Name)
-	if err != nil {
-		return err
-	}
-	if err := s.endGateAppSignIns(ctx, tenant, subject, g.Name); err != nil {
-		return err
-	}
-	if err := s.retireGateTokensBeyond(ctx, tenant, subject, g.Name, 0); err != nil {
-		return err
-	}
+	removed, err := s.endGateIdentityAccess(ctx, tenant, subject, g.Name)
 	if removed {
 		s.recordAuthEvent(audit.Event{Action: "auth_identity_unlinked", AuthGate: g.Name, TargetTenant: tenant,
 			TargetSubject: subject, ActorSubject: "gate:" + g.Name, AuthReason: reason})
 	}
-	return nil
+	return err
+}
+
+// endGateIdentityAccess removes the user's identity at gate and every sign-in
+// made through it: the app sign-ins, the tokens issued through the gate (a
+// device login's among them), the Web UI sessions it signed in (and with them
+// every unredeemed code those sessions approved), and the same gate's sign-ins
+// in the tenants that admitted the person as a guest. Both unlinks use it: an
+// external gate's revoke and a person's or operator's own. Sign-ins and
+// tokens go first and again last, so one a code exchange or an assertion made
+// while the unlink ran does not outlive it; a code exchange that writes its
+// family after the last pass meets a dead session and a gone identity on its
+// own re-check (oauthCodeGrant, codeSessionLive) and ends itself. The
+// identity goes before the second pass, so a retried unlink still finds it
+// when an earlier step failed. removed is true once the identity is gone, also
+// beside an error from the second pass.
+func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gate string) (removed bool, err error) {
+	if err := s.endGateAppSignIns(ctx, tenant, subject, gate); err != nil {
+		return false, err
+	}
+	if err := s.retireGateTokensBeyond(ctx, tenant, subject, gate, 0); err != nil {
+		return false, err
+	}
+	if _, err := s.store.UISessionRevokeSubjectGate(ctx, tenant, subject, gate, time.Now().UTC()); err != nil {
+		return false, err
+	}
+	// The same gate's sign-ins in the tenants that admitted the person (RFC
+	// IP). One pass is enough: the sessions are gone, so no code becomes a
+	// new one.
+	if err := s.endGuestGateSignIns(ctx, tenant, subject, gate); err != nil {
+		return false, err
+	}
+	if removed, err = s.store.UserIdentityDelete(ctx, tenant, subject, gate); err != nil {
+		return removed, err
+	}
+	if err := s.endGateAppSignIns(ctx, tenant, subject, gate); err != nil {
+		return removed, err
+	}
+	return removed, s.retireGateTokensBeyond(ctx, tenant, subject, gate, 0)
 }
 
 // endGateAppSignIns revokes the user's app sign-ins (refresh-token families)
