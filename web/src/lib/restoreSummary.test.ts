@@ -37,10 +37,12 @@ describe("summarizeRestore", () => {
 });
 
 describe("isHeldBack", () => {
-  it("counts only refusals and credential-disabled triggers as held back", () => {
+  it("counts refusals, skips and credential-disabled triggers as held back", () => {
     expect(isHeldBack("paused_runs_resumed")).toBe(false);
     expect(isHeldBack("mcp_server_defs_activated")).toBe(false);
     expect(isHeldBack("paused_runs_already_live")).toBe(false);
     expect(isHeldBack("active_pointers_refused")).toBe(true);
+    expect(isHeldBack("sqlmem_scopes")).toBe(false);
+    expect(isHeldBack("sqlmem_scopes_skipped")).toBe(true);
   });
 });
