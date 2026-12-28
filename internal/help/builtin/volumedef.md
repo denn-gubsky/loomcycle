@@ -128,6 +128,16 @@ the create fails instead of following it out of the dynamic root.
   root under your tenant segment — so it can only ever delete your own
   volume's directory.
 
+**Whose volume it is.** The runtime records who created a persistent volume.
+Only its creator or an operator may re-create it with another mode, `delete`
+it or `purge` it. Inside a run it must be a volume that a run of the same user
+created: a run cannot remove one a person made by hand, not even that person's
+own run. A volume made before the creator was recorded is an operator's to
+change. A deleted volume's files stay its creator's too: while they are on disk,
+only that creator or an operator may `create` the name again (to `purge` them,
+create it first). Everyone in the tenant can still `get`, `list` and bind it, and an
+agent bound to it `rw` can change the files in it.
+
 ## Capability gate
 
 The tool is default-deny. The operator grants it per-agent via

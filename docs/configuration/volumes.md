@@ -74,13 +74,15 @@ At most one volume may set `dynamic_root` (config-load error otherwise), and lik
 
 **The path is runtime-derived — never caller-supplied.** `create` takes a name + mode only; the path is derived. Names must match `^[a-z0-9][a-z0-9_-]{0,63}$` (no slashes/dots), so a name can't inject a path component. `purge` re-derives the path (it never trusts the stored value), `EvalSymlinks` it, and refuses unless the resolved real path is strictly inside the dynamic root under the tenant's segment — so a recursive delete can only ever target the tenant's own volume directory.
 
+**Only the creator or an operator changes or removes a volume.** The runtime records who created a persistent volume. Re-creating it with another mode, `delete` and `purge` are refused for anyone else in the tenant. Inside a run the volume must be one that a run of the same user created, so a run cannot remove a volume a person made by hand, whoever started the run. A volume created before the release that records the creator (migration 0194) has an unknown creator: only an operator, off a run, changes or removes it. The rule covers the volume, not its files: every member can still bind it to an agent, and an agent bound to it `rw` can change or delete files in it. A `delete` leaves the files on disk, and they stay whose they were: until they are purged, only that creator or an operator may create the name again. Files found under a name with no recorded creator are an operator's to take over.
+
 **Capability gate — `volume_def_scopes`.** The tool is default-deny. Grant it per-agent (closed set: `any` or `named:<volume>`):
 
 ```yaml
 agents:
   ensemble-launcher:
     tools: [VolumeDef, Agent, Read, Write]
-    volume_def_scopes: [any]        # may create/delete/purge any dynamic volume
+    volume_def_scopes: [any]        # any name; a volume someone else created stays theirs
     # volume_def_scopes: [named:repo-a]   # or only the named volume(s)
 ```
 
