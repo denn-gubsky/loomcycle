@@ -733,7 +733,7 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		return
 	}
 	idleEnd, absEnd := now.Add(client.RefreshIdle), now.Add(client.RefreshAbs)
-	tokenEnd, err := s.pastedGateTokenEnd(ctx, code)
+	tokenEnd, err := s.pastedTokenEnd(ctx, code)
 	if err != nil {
 		slog.ErrorContext(ctx, "oauth: reading the token behind the approving session failed", "err", err)
 		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
@@ -776,13 +776,13 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 	s.oauthIssue(w, r, client, fam, "authorization_code", code.Nonce)
 }
 
-// pastedGateTokenEnd is when the gate-issued token behind the approving
-// session expires, zero when the session was not opened with one (or it never
-// expires). The sign-in ends no later (pinDeviceApproval holds a device
-// approval the same way): it records the gate the token was pasted at, not the
-// one that issued it, so ending the person's identity at the issuing gate does
-// not find it, and this is what bounds how long it stands.
-func (s *Server) pastedGateTokenEnd(ctx context.Context, code store.OAuthCodeRow) (time.Time, error) {
+// pastedTokenEnd is when the token behind the approving session expires, zero
+// when the session was not opened with one or the token never expires. The
+// sign-in ends no later (pinDeviceApproval holds a device approval the same
+// way): it records the gate the token was pasted at, not one that issued it,
+// so ending the person's identity at an issuing gate does not find it, and
+// this is what bounds how long it stands.
+func (s *Server) pastedTokenEnd(ctx context.Context, code store.OAuthCodeRow) (time.Time, error) {
 	sess, err := s.store.UISessionGet(ctx, code.SessionHash)
 	if err != nil {
 		return time.Time{}, err
@@ -794,10 +794,20 @@ func (s *Server) pastedGateTokenEnd(ctx context.Context, code store.OAuthCodeRow
 	if err != nil {
 		return time.Time{}, err
 	}
-	if tr.IssuedByGate == "" {
-		return time.Time{}, nil
-	}
 	return tr.ExpiresAt, nil
+}
+
+// appAccessTTL is how long an access token of fam minted now may live: the
+// client's lifetime, held to the sign-in's own end so no token outlives it.
+// Zero means the sign-in is ending and must be refused: issueGateTokenFor
+// reads a zero lifetime as "the gate's longest". A second is kept back, so an
+// expiry stamped a moment later stays inside the end.
+func appAccessTTL(client config.AppClient, fam store.OAuthFamilyRow, now time.Time) time.Duration {
+	left := fam.AbsoluteExpiresAt.Sub(now).Truncate(time.Second) - time.Second
+	if left <= 0 {
+		return 0
+	}
+	return min(client.AccessTTL, left)
 }
 
 // codeSessionLive reports whether the session that approved code still
@@ -983,8 +993,15 @@ func (s *Server) oauthIssue(w http.ResponseWriter, r *http.Request, client confi
 	if scopeCap == nil {
 		scopeCap = []string{}
 	}
+	ttl := appAccessTTL(client, fam, time.Now())
+	if ttl <= 0 {
+		s.recordAuthEvent(audit.Event{Action: "oauth_token_refused", TargetTenant: fam.TenantID, TargetSubject: fam.Subject,
+			AuthGate: fam.Gate, AuthClient: client.ID, AuthRecordID: fam.FamilyID, AuthReason: "expired", SourceAddr: s.clientSource(r)})
+		oauthTokenError(w, http.StatusBadRequest, "invalid_grant", "")
+		return
+	}
 	access, row, err := s.issueGateTokenFor(ctx, gateTokenSpec{
-		tenant: fam.TenantID, subject: fam.Subject, gate: fam.Gate, ttl: client.AccessTTL, restrictions: restr,
+		tenant: fam.TenantID, subject: fam.Subject, gate: fam.Gate, ttl: ttl, restrictions: restr,
 		scopeCap: scopeCap, oauthClient: client.ID, oauthFamily: fam.FamilyID,
 	})
 	if err != nil {

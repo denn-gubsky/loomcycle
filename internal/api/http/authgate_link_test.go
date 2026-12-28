@@ -415,7 +415,8 @@ func TestUnlink_AnAppSignInFromAPastedGateTokenEndsWithTheToken(t *testing.T) {
 	}
 	pasted := &appFixture{s: f.s, st: f.st, sink: f.sink, cookie: mustSession(t, f.s, tok)}
 	before, after := pasted.code(t), pasted.code(t)
-	if rec, body := f.exchange(t, before); rec.Code != http.StatusOK {
+	rec, body := f.exchange(t, before)
+	if rec.Code != http.StatusOK {
 		t.Fatalf("a code exchanged before the unlink = %d %v", rec.Code, body)
 	}
 	// The unlink does not find that sign-in, so it must not outlive the token.

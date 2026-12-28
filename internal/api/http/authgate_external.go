@@ -328,9 +328,8 @@ type gateAccessEnd struct {
 //
 // One sign-in is not found: an app sign-in approved from a session that was
 // opened by pasting a token this gate issued. Its family records the gate the
-// token was pasted at, not the issuing one. It refreshes until the pasted
-// token would have expired (pastedGateTokenEnd), and its last access token
-// runs out on its own TTL.
+// token was pasted at, not the issuing one. It stands, its access
+// tokens too, until the pasted token would have expired (pastedTokenEnd).
 //
 // It runs past the request's end, within a bound of its own: a closed tab must
 // not leave an unlink half done.
