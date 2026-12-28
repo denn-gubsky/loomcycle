@@ -111,6 +111,9 @@ func TestCheckPGDumpStmt(t *testing.T) {
 		`ALTER TABLE a OWNER TO other`,
 		`CREATE TABLE b (x text DEFAULT set_config('a.b', 'c', false))`,
 		`COMMIT`,
+		`CREATE INDEX i ON a (x)`,
+		`ALTER TABLE a ADD CONSTRAINT c`,
+		"ALTER TABLE a ADD CONSTRAINT c CHECK (x <> E'a'\n'b\\''), DROP COLUMN x, ADD CONSTRAINT d CHECK (x <> '')",
 		`CREATE TABLE b (x int`,
 	} {
 		if err := checkPGDumpStmt(bad); err == nil {

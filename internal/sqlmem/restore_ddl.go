@@ -72,9 +72,10 @@ func checkPGDumpDDL(dump *ScopeDump) error {
 }
 
 // checkPGDumpStmt takes CREATE TYPE … AS ENUM (…), CREATE SEQUENCE, CREATE TABLE
-// with a column list and nothing after it, CREATE [UNIQUE] INDEX, and ALTER TABLE …
-// ADD CONSTRAINT with no second action. The sequence positions (pgSetvalRe) are
-// the caller's.
+// with a column list and nothing after it, CREATE [UNIQUE] INDEX … ON … USING …,
+// and ALTER TABLE … ADD CONSTRAINT with one of the five kinds and no second action.
+// The sequence positions (pgSetvalRe) are the caller's. That is the check; the
+// denied functions are a second line, for the expressions inside these forms.
 //
 // The statement is read with standard_conforming_strings on, as the load sets it.
 func checkPGDumpStmt(stmt string) error {
@@ -84,6 +85,9 @@ func checkPGDumpStmt(stmt string) error {
 	}
 	depth := 0
 	for i, t := range toks {
+		if err := pgDeniedNameAt(toks, i); err != nil {
+			return err
+		}
 		switch {
 		case t.is(";"):
 			return refuse("it holds more than one statement")
@@ -91,8 +95,6 @@ func checkPGDumpStmt(stmt string) error {
 			depth++
 		case t.is(")"):
 			depth--
-		case t.kind == tokIdent && i+1 < len(toks) && toks[i+1].is("(") && pgDeniedFns[strings.ToLower(t.text)]:
-			return refuse("it calls a denied server-side function")
 		}
 		if depth < 0 {
 			return refuse("its parentheses do not match")
@@ -115,9 +117,14 @@ func pgDumpForm(toks []widthToken) bool {
 	case f.words("create", "table"):
 		return f.name() && f.onlyAList()
 	case f.words("create", "index"), f.words("create", "unique", "index"):
-		return f.name() && f.words("on")
+		if !f.name() || !f.words("on") {
+			return false
+		}
+		f.words("only")
+		return f.name() && f.words("using") && f.name() && len(f.toks) > 0 && f.toks[0].is("(")
 	case f.words("alter", "table"):
-		if !f.name() || !f.words("add", "constraint") {
+		if !f.name() || !f.words("add", "constraint") || !f.name() ||
+			!f.words("primary", "key") && !f.words("unique") && !f.words("check") && !f.words("exclude") && !f.words("foreign", "key") {
 			return false
 		}
 		depth := 0

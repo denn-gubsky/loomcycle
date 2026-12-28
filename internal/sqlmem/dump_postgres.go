@@ -773,8 +773,11 @@ func (b *postgresBackend) restorePlanes(ctx context.Context, key ScopeKey, agent
 	}
 	// No rollback takes a setval back, so they wait until every row is loaded.
 	for _, l := range loads {
+		if err := l.plainStrings(ctx); err != nil {
+			return err
+		}
 		for _, stmt := range l.setvals {
-			if _, err := l.tx.ExecContext(ctx, stmt); err != nil {
+			if err := l.runOne(ctx, stmt); err != nil {
 				return fmt.Errorf("sqlmem: restore a sequence: %w", err)
 			}
 		}
@@ -809,9 +812,8 @@ func (l *pgLoad) load(ctx context.Context, schema string, dump *ScopeDump) error
 	if _, err := l.tx.ExecContext(ctx, pgStatementTimeout(restoreScopeTimeout)); err != nil {
 		return fmt.Errorf("sqlmem: restore: %w", err)
 	}
-	// checkPGDumpStmt reads the statements this way; the agent's session may not.
-	if _, err := l.tx.ExecContext(ctx, `SET LOCAL standard_conforming_strings = on`); err != nil {
-		return fmt.Errorf("sqlmem: restore: %w", err)
+	if err := l.plainStrings(ctx); err != nil {
+		return err
 	}
 	// The statements name the schema they were exported from: another
 	// installation's, or this one's under the other names version (RFC HY §5).
@@ -834,6 +836,9 @@ func (l *pgLoad) load(ctx context.Context, schema string, dump *ScopeDump) error
 	if _, err := l.tx.ExecContext(ctx, `SET CONSTRAINTS ALL IMMEDIATE`); err != nil {
 		return fmt.Errorf("sqlmem: restore: %w", err)
 	}
+	if err := l.plainStrings(ctx); err != nil {
+		return err
+	}
 	for _, stmt := range pgRewriteSchemaNames(dump.PostDDL, schema) {
 		if err := l.replay(ctx, stmt); err != nil {
 			return fmt.Errorf("sqlmem: restore FK: %w", err)
@@ -843,9 +848,7 @@ func (l *pgLoad) load(ctx context.Context, schema string, dump *ScopeDump) error
 }
 
 // replay runs one schema statement. One whose object is already there is undone
-// alone: the error would otherwise end the whole transaction. It is prepared first
-// because the driver sends a plain one without arguments in the protocol that runs
-// every statement of the string.
+// alone: the error would otherwise end the whole transaction.
 func (l *pgLoad) replay(ctx context.Context, stmt string) error {
 	if err := checkPGDumpStmt(stmt); err != nil {
 		return fmt.Errorf("a schema statement of the dump is refused: %w", err)
@@ -853,12 +856,7 @@ func (l *pgLoad) replay(ctx context.Context, stmt string) error {
 	if _, err := l.tx.ExecContext(ctx, `SAVEPOINT lc_ddl`); err != nil {
 		return err
 	}
-	ps, err := l.tx.PrepareContext(ctx, stmt)
-	if err == nil {
-		defer ps.Close()
-		_, err = ps.ExecContext(ctx)
-	}
-	if err != nil {
+	if err := l.runOne(ctx, stmt); err != nil {
 		if !isAlreadyExists(err) {
 			return err
 		}
@@ -866,8 +864,31 @@ func (l *pgLoad) replay(ctx context.Context, stmt string) error {
 			return err
 		}
 	}
-	_, err = l.tx.ExecContext(ctx, `RELEASE SAVEPOINT lc_ddl`)
+	_, err := l.tx.ExecContext(ctx, `RELEASE SAVEPOINT lc_ddl`)
 	return err
+}
+
+// runOne runs a statement of the dump as a prepared one: the server then refuses
+// more than one. The driver sends a plain one without arguments in the protocol
+// that runs every statement of the string.
+func (l *pgLoad) runOne(ctx context.Context, stmt string) error {
+	ps, err := l.tx.PrepareContext(ctx, stmt)
+	if err != nil {
+		return err
+	}
+	defer ps.Close()
+	_, err = ps.ExecContext(ctx)
+	return err
+}
+
+// plainStrings makes the session read '…' as checkPGDumpStmt reads it. A function
+// of the scope, called by a DEFAULT or a CHECK, could have changed that, so it is
+// set again before each group of statements.
+func (l *pgLoad) plainStrings(ctx context.Context) error {
+	if _, err := l.tx.ExecContext(ctx, `SET LOCAL standard_conforming_strings = on`); err != nil {
+		return fmt.Errorf("sqlmem: restore: %w", err)
+	}
+	return nil
 }
 
 // loadTable inserts a table's dumped rows if the live one is empty. It locks an
