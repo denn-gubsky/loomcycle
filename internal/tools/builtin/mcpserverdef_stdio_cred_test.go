@@ -130,3 +130,27 @@ func TestMCPServerDef_CredRefNeedsACredentialRestrictedToTheURL(t *testing.T) {
 		}
 	})
 }
+
+// A $ghapp:<name> in a header is resolved and sent like a $cred: one (the token
+// minted from the stored GitHub App), so the same rule holds for it.
+func TestMCPServerDef_GitHubAppRefNeedsACredentialRestrictedToTheURL(t *testing.T) {
+	const create = `{"op":"create","name":"peer","overlay":{"transport":"http","url":"https://n8n.example.com/mcp","headers":{"Authorization":"Bearer $ghapp:app"}}}`
+	for name, c := range map[string]struct {
+		creds   fakeRouteCreds
+		allowed bool
+	}{
+		"no such credential":      {creds: fakeRouteCreds{}},
+		"unrestricted credential": {creds: fakeRouteCreds{"acme/tenant//app": {}}},
+		"restricted elsewhere":    {creds: fakeRouteCreds{"acme/tenant//app": restrictedTo("https://internal.example")}},
+		"restricted to the URL":   {creds: fakeRouteCreds{"acme/tenant//app": restrictedTo("https://n8n.example.com")}, allowed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tool, done := mcpEnvRuleFixture(t)
+			defer done()
+			tool.Credentials = c.creds
+			if res := execDef(t, tool, mcpTenantOperatorCtx("acme"), create); res.IsError == c.allowed {
+				t.Fatalf("create allowed = %v, want %v: %s", !res.IsError, c.allowed, res.Text)
+			}
+		})
+	}
+}

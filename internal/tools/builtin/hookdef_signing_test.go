@@ -122,6 +122,10 @@ func TestHookDef_HeaderCredentialMustBeRestrictedToTheHooksURL(t *testing.T) {
 		{"one the tenant does not have", false, "acme", "$cred:absent", false},
 		{"another tenant's", false, "acme", "$cred:globex", false},
 		{"author with no tenant", false, "", "$cred:scoped", false},
+		{"GitHub App, restricted to the hook's url", false, "acme", "Bearer $ghapp:scoped", true},
+		{"GitHub App, restricted to other urls", false, "acme", "Bearer $ghapp:elsewhere", false},
+		{"GitHub App, not restricted", false, "acme", "Bearer $ghapp:open", false},
+		{"GitHub App, author with no tenant", false, "", "Bearer $ghapp:scoped", false},
 		{"admin, not restricted", true, "acme", "$cred:open", true},
 		{"admin, created later", true, "acme", "$cred:absent", true},
 	} {
