@@ -2020,6 +2020,7 @@ type Store interface {
 	InterruptStore
 	ChannelDefStore
 	AuditStore
+	KeyRotationStore
 	io.Closer
 }
 
