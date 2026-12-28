@@ -183,8 +183,10 @@ func TestDispatcher_ACodeHookThatWasNotRunFailsClosed(t *testing.T) {
 	if out := run(PhasePost).RunPost(ctx, ident, call, ToolResult{Text: "secret"}); !out.Result.IsError || strings.Contains(out.Result.Text, "secret") {
 		t.Errorf("post: result = %+v, want it discarded", out.Result)
 	}
-	if out := run(PhaseAgentStart).RunGate(ctx, ident, PhaseAgentStart, LifecycleInfo{}); !out.Denied {
-		t.Error("agent_start: the run started")
+	for _, phase := range []Phase{PhaseAgentStart, PhaseSubagentStart, PhaseSubagentStop, PhasePreCompact} {
+		if out := run(phase).RunGate(ctx, ident, phase, LifecycleInfo{}); !out.Denied {
+			t.Errorf("%s: what it guards went ahead", phase)
+		}
 	}
 	if out := run(PhaseAgentStop).RunAgentStop(ctx, ident, LifecycleInfo{}); out.Kind != StopHold {
 		t.Errorf("agent_stop: %s, want a hold", out.Kind)

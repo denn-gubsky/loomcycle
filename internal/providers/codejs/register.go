@@ -23,6 +23,9 @@ func init() {
 // LOOMCYCLE_CODE_AGENTS_* env (an explicit `providers:` entry overrides that).
 func newFromOptions(o providers.DriverOptions) (providers.Provider, error) {
 	cfg := Config{Logger: o.Logger}
+	if o.CodeSlots != nil {
+		cfg.Bodies = o.CodeSlots.Agents
+	}
 	if root, ok := providers.StringOption(o.Options, "code_root"); ok {
 		cfg.CodeRoot = root
 	}

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/denn-gubsky/loomcycle/internal/providers/codeslots"
 	"github.com/denn-gubsky/loomcycle/internal/providers/streamhttp"
 )
 
@@ -110,6 +111,9 @@ type DriverOptions struct {
 	KeySource KeySource
 	// HTTPClient sends the driver's requests in place of one it makes itself.
 	HTTPClient *http.Client
+	// CodeSlots limits the code-js bodies that run at once, over all providers
+	// of the server; nil gives the code-js driver limits of its own.
+	CodeSlots *codeslots.Set
 }
 
 // RequestAuth authenticates an outgoing provider request with something other

@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/files/extract"
 	"github.com/denn-gubsky/loomcycle/internal/help"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
 	"github.com/denn-gubsky/loomcycle/internal/skills"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -347,6 +348,9 @@ func (b *boot) buildToolsDefs() {
 		MaxDefinitionBytes:  builtin.AgentDefMaxDefinitionBytes,
 		MaxDescriptionBytes: builtin.DefMaxDescriptionBytes,
 		MaxCodeBytes:        builtin.AgentDefMaxCodeBytes,
+		CompileCode: func(ctx context.Context, src string) error {
+			return codejs.ValidateSlot(ctx, b.pr.codeSlots.Definitions, tools.RunIdentity(ctx).TenantID, src)
+		},
 	}
 	b.allTools = append(b.allTools, agentDefTool)
 

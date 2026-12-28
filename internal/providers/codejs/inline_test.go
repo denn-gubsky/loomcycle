@@ -144,12 +144,19 @@ func TestProvider_InlineBodyNeedsNoFilesystem(t *testing.T) {
 // returned the first program for the second (different) body.
 func TestCompiler_CacheKeyedByContentHashNotName(t *testing.T) {
 	c := newCompiler(t.TempDir())
+	loadSource := func(name, text string) (*compiled, error) {
+		src, err := c.find(name, text)
+		if err != nil {
+			return nil, err
+		}
+		return c.compile(src)
+	}
 
-	a, err := c.loadSource("agent", `function run(){ return {final_text:"A"}; }`)
+	a, err := loadSource("agent", `function run(){ return {final_text:"A"}; }`)
 	if err != nil {
 		t.Fatalf("loadSource A: %v", err)
 	}
-	b, err := c.loadSource("agent", `function run(){ return {final_text:"B"}; }`)
+	b, err := loadSource("agent", `function run(){ return {final_text:"B"}; }`)
 	if err != nil {
 		t.Fatalf("loadSource B: %v", err)
 	}
@@ -160,7 +167,7 @@ func TestCompiler_CacheKeyedByContentHashNotName(t *testing.T) {
 		t.Fatal("different bodies must compile to distinct programs (by-name cache regression)")
 	}
 	// Identical bytes under a different name share the cached program (hash key).
-	a2, err := c.loadSource("other-agent", `function run(){ return {final_text:"A"}; }`)
+	a2, err := loadSource("other-agent", `function run(){ return {final_text:"A"}; }`)
 	if err != nil {
 		t.Fatalf("loadSource A2: %v", err)
 	}
