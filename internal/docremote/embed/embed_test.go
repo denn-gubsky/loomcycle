@@ -122,3 +122,14 @@ func TestRestore_ReadsTheTextABoundedNumberOfTimes(t *testing.T) {
 		t.Errorf("Restore gave back %d embeds, want the one outside the table only", strings.Count(got, "![["))
 	}
 }
+
+// Past the limit an embed that would fit stays text too: nothing is lost, and
+// nothing is made an embed that this side does not hold.
+func TestRestore_PastTheLimitTheRestStaysText(t *testing.T) {
+	const bad, good = 2 * maxTries, 40
+	local := strings.Repeat("![[/a|b]] ", bad) + strings.Repeat("![[/c]] ", good)
+	body := "| h |\n| --- |\n" + strings.Repeat(`| !\[\[/a\|b\]\] |`+"\n", bad) + "\n" + strings.Repeat(`!\[\[/c\]\] `, good)
+	if got := Restore(body, local, esc); got != body {
+		t.Errorf("Restore gave back %d embeds past its limit", strings.Count(got, "![["))
+	}
+}

@@ -34,6 +34,9 @@ func TestParse_NoEmbedComesInOutsideCode(t *testing.T) {
 	for name, c := range map[string]struct{ content, want string }{
 		"link":                {para("", "t", url), link},
 		"mailto":              {para("", "t", `"link":{"url":"mailto:a@e.com?subject=![[/kb/secret]]"}`), `[t](mailto:a@e.com?subject=!%5B%5B/kb/secret%5D%5D)`},
+		"IPv6 host":           {para("", "t", `"link":{"url":"http://[::1]:80/a[1]"}`), `[t](http://[::1]:80/a%5B1%5D)`},
+		"entity in a URL":     {para("", "t", `"link":{"url":"https://e.com/?a=1&copy;=2&b=3"}`), `[t](https://e.com/?a=1&amp;copy;=2&b=3)`},
+		"backslash in a URL":  {para("", "t", `"link":{"url":"https://e.com/(a)\\"}`), `[t](<https://e.com/(a)%5C>)`},
 		"styled link":         {para("", "t", url+`,"bold":true`), `[**t**](https://e.com/!%5B%5B/kb/secret%5D%5D)`},
 		"link in a list":      {para(`"bullet":{"listId":"l"},`, "t", url), "- " + link},
 		"link in a quote":     {para(`"paragraphStyle":{"indentStart":{"magnitude":30}},`, "t", url), "> " + link},
@@ -63,6 +66,23 @@ func TestCanonical_ALinksBracketsHaveOneForm(t *testing.T) {
 	for _, in := range []string{"[t](https://e.com/a[1])", "[t](https://e.com/a%5B1%5D)", "<https://e.com/a[1]>"} {
 		if got := Canonical(in); !strings.HasSuffix(got, "](https://e.com/a%5B1%5D)") || Canonical(got) != got {
 			t.Errorf("Canonical(%q) = %q", in, got)
+		}
+	}
+}
+
+// A URL is written to the doc as it is, not as Markdown spells it.
+func TestToModel_ReadsAURLsEscapes(t *testing.T) {
+	for in, want := range map[string]string{
+		`[t](https://e.com/?a=1&amp;copy;=2)`: `https://e.com/?a=1&copy;=2`,
+		`[t](https://e.com/\(a\)\_b)`:         `https://e.com/(a)_b`,
+		`[t](http://[::1]/)`:                  `http://[::1]/`,
+	} {
+		ps, err := toModel(in)
+		if err != nil || len(ps) != 1 || len(ps[0].runs) != 1 || ps[0].runs[0].link != want {
+			t.Errorf("toModel(%q) = %+v %v, want the link %q", in, ps, err, want)
+		}
+		if c := Canonical(in); Canonical(c) != c {
+			t.Errorf("Canonical(%q) = %q is not a fixed point (%q)", in, c, Canonical(c))
 		}
 	}
 }
