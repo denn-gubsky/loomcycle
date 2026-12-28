@@ -77,7 +77,7 @@ Each section carries its own version. The envelope is stored in the
 | Resume from where each run left off | `loomcycle resume` |
 | Pre-backup quiesce | `loomcycle pause`, run your backup tool, `loomcycle resume` |
 | Capture state for archival or debugging | `loomcycle snapshot --description "..."` |
-| Migrate to a new VM or new loomcycle version | `loomcycle snapshot` → `loomcycle snapshots export <id> --out file.json` → on the destination: `loomcycle restore file.json` |
+| Migrate to a new VM or new loomcycle version | `loomcycle snapshot` → `loomcycle snapshots export --out file.json <id>` → on the destination: `loomcycle restore file.json` |
 | Inspect current state | `loomcycle state` (or `GET /v1/_state`) |
 
 Pause and snapshot are independent operations. Compose them as
@@ -106,6 +106,8 @@ POST   /v1/_snapshots/{id}/restore        body: {"include_history?": false, "jso
 The CLI subcommands (`loomcycle pause / resume / state / snapshot
 / snapshots list/export/delete / restore`) are thin HTTP clients
 that default to `LOOMCYCLE_BASE_URL` + `LOOMCYCLE_AUTH_TOKEN` env.
+Put flags before the id or the file name. A flag written after it is
+ignored.
 
 Web UI surface: PauseControls in the topbar shows the current
 state pill + Pause/Resume button; `/ui/snapshots` is the admin
