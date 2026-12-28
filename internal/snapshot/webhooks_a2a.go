@@ -61,6 +61,7 @@ func captureWebhooks(ctx context.Context, s store.Store, defs *WebhookDefsSectio
 	for _, p := range pointers {
 		active.Entries = append(active.Entries, WebhookDefActiveEntry{
 			Name: p.Name, TenantID: p.TenantID, DefID: p.DefID, PromotedAt: p.PromotedAt.UTC(), PromotedByAgentID: p.PromotedByAgentID,
+			Promoter: defPromoterEntry(p.Promoter),
 		})
 	}
 	return nil
@@ -95,6 +96,7 @@ func captureA2A(ctx context.Context, s store.Store, sec *Sections) error {
 	for _, p := range agentPtrs {
 		sec.A2AAgentDefActive.Entries = append(sec.A2AAgentDefActive.Entries, A2AAgentDefActiveEntry{
 			Name: p.Name, TenantID: p.TenantID, DefID: p.DefID, PromotedAt: p.PromotedAt.UTC(), PromotedByAgentID: p.PromotedByAgentID,
+			Promoter: defPromoterEntry(p.Promoter),
 		})
 	}
 
@@ -119,6 +121,7 @@ func captureA2A(ctx context.Context, s store.Store, sec *Sections) error {
 	for _, p := range cardPtrs {
 		sec.A2AServerCardDefActive.Entries = append(sec.A2AServerCardDefActive.Entries, A2AServerCardDefActiveEntry{
 			Name: p.Name, TenantID: p.TenantID, DefID: p.DefID, PromotedAt: p.PromotedAt.UTC(), PromotedByAgentID: p.PromotedByAgentID,
+			Promoter: defPromoterEntry(p.Promoter),
 		})
 	}
 	return nil
@@ -214,6 +217,7 @@ func restoreWebhookDefActive(ctx context.Context, s store.Store, sec *WebhookDef
 		if restoreActivePointer(ctx, s, webhookDefOwner, migrations.SectionWebhookDefActive, e.TenantID, e.Name, e.DefID, func() (bool, error) {
 			return s.SnapshotRestoreWebhookDefActive(ctx, store.WebhookDefActiveEntry{
 				Name: e.Name, TenantID: e.TenantID, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+				Promoter: defPromoterRow(e.Promoter),
 			})
 		}, result) {
 			result.WebhookDefActiveRestored++
@@ -248,6 +252,7 @@ func restoreA2AAgentDefActive(ctx context.Context, s store.Store, sec *A2AAgentD
 		if restoreActivePointer(ctx, s, a2aAgentDefOwner, migrations.SectionA2AAgentDefActive, e.TenantID, e.Name, e.DefID, func() (bool, error) {
 			return s.SnapshotRestoreA2AAgentDefActive(ctx, store.A2AAgentDefActiveEntry{
 				Name: e.Name, TenantID: e.TenantID, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+				Promoter: defPromoterRow(e.Promoter),
 			})
 		}, result) {
 			result.A2AAgentDefActiveRestored++
@@ -290,6 +295,7 @@ func restoreA2AServerCardDefActive(ctx context.Context, s store.Store, sec *A2AS
 		if !restoreActivePointer(ctx, s, a2aServerCardDefOwner, migrations.SectionA2AServerCardDefActive, e.TenantID, e.Name, e.DefID, func() (bool, error) {
 			return s.SnapshotRestoreA2AServerCardDefActive(ctx, store.A2AServerCardDefActiveEntry{
 				Name: e.Name, TenantID: e.TenantID, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+				Promoter: defPromoterRow(e.Promoter),
 			})
 		}, result) {
 			continue

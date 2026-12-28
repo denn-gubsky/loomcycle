@@ -462,6 +462,8 @@ func serviceDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 		// schedule_run_state — sweeper's runtime view of last/next
@@ -530,6 +532,8 @@ func serviceDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 		`CREATE TABLE IF NOT EXISTS a2a_agent_defs (
@@ -559,6 +563,8 @@ func serviceDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 	}}
@@ -602,6 +608,8 @@ func integrationDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 		// RFC I MR-3a MemoryBackendDef substrate — a faithful mirror of
@@ -638,6 +646,8 @@ func integrationDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 		// DocumentSourceDef substrate — a faithful structural mirror of
@@ -674,6 +684,8 @@ func integrationDefsSection() schemaPlan {
 			promoted_at           INTEGER NOT NULL,
 			promoted_by_agent_id  TEXT,
 			tenant_id             TEXT    NOT NULL DEFAULT '',
+			promoter_subject      TEXT,
+			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 	}}

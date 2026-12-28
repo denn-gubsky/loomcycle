@@ -280,6 +280,9 @@ var layers = []layer{
 			"internal/directory",
 			"internal/docremote",
 			"internal/erasure",
+			// What in the store still needs the previous LOOMCYCLE_SECRET_KEY
+			// (RFC JE), counted across every tenant.
+			"internal/keyrotation",
 			"internal/memory",
 			"internal/retention",
 			// A person's verified sign-in address, picked from the store's

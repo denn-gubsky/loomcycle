@@ -111,6 +111,84 @@ func TestRoundTrip_DefPromoterKeepsEachStateAcrossCaptureAndRestore(t *testing.T
 				return &h, nil
 			},
 		},
+		"schedule": {
+			seed: func(name string, p store.DefPromoter) error {
+				r, err := src.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "chd_" + name, Name: name, Definition: json.RawMessage(`{"agent":"a","schedule":"0 9 * * *"}`)})
+				if err != nil {
+					return err
+				}
+				return src.ScheduleDefSetActive(ctx, "", name, r.DefID, "a_test", p)
+			},
+			read: func(s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.ScheduleDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+		},
+		"webhook": {
+			seed: func(name string, p store.DefPromoter) error {
+				r, err := src.WebhookDefCreate(ctx, store.WebhookDefRow{DefID: "whd_" + name, Name: name, Definition: json.RawMessage(`{"enabled":true,"agent":"a","delivery":"spawn","auth":{"kind":"hmac","signing_secret_env":"LOOMCYCLE_WH_SECRET"}}`)})
+				if err != nil {
+					return err
+				}
+				return src.WebhookDefSetActive(ctx, "", name, r.DefID, "a_test", p)
+			},
+			read: func(s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.WebhookDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+		},
+		"a2a_agent": {
+			seed: func(name string, p store.DefPromoter) error {
+				r, err := src.A2AAgentDefCreate(ctx, store.A2AAgentDefRow{DefID: "aad_" + name, Name: name, Definition: json.RawMessage(`{"url":"https://peer.example/a2a","binding":"jsonrpc"}`)})
+				if err != nil {
+					return err
+				}
+				return src.A2AAgentDefSetActive(ctx, "", name, r.DefID, "a_test", p)
+			},
+			read: func(s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.A2AAgentDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+		},
+		"a2a_server_card": {
+			seed: func(name string, p store.DefPromoter) error {
+				r, err := src.A2AServerCardDefCreate(ctx, store.A2AServerCardDefRow{DefID: "acd_" + name, Name: name, Definition: json.RawMessage(`{"name":"card","exposed_agents":[{"agent_name":"a"}]}`)})
+				if err != nil {
+					return err
+				}
+				return src.A2AServerCardDefSetActive(ctx, "", name, r.DefID, "a_test", p)
+			},
+			read: func(s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.A2AServerCardDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+		},
+		"memory_backend": {
+			seed: func(name string, p store.DefPromoter) error {
+				r, err := src.MemoryBackendDefCreate(ctx, store.MemoryBackendDefRow{DefID: "mbd_" + name, Name: name, Definition: json.RawMessage(`{"kind":"inprocess"}`)})
+				if err != nil {
+					return err
+				}
+				return src.MemoryBackendDefSetActive(ctx, "", name, r.DefID, "a_test", p)
+			},
+			read: func(s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.MemoryBackendDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+		},
+		"document_source": {
+			seed: func(name string, p store.DefPromoter) error {
+				r, err := src.DocumentSourceDefCreate(ctx, store.DocumentSourceDefRow{DefID: "dsd_" + name, Name: name, Definition: json.RawMessage(`{"kind":"remote","config":{"base_url":"https://example.test"}}`)})
+				if err != nil {
+					return err
+				}
+				return src.DocumentSourceDefSetActive(ctx, "", name, r.DefID, "a_test", p)
+			},
+			read: func(s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.DocumentSourceDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+		},
 	}
 	for fam, f := range families {
 		for state, p := range states {
@@ -124,7 +202,7 @@ func TestRoundTrip_DefPromoterKeepsEachStateAcrossCaptureAndRestore(t *testing.T
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
-	if _, err := Restore(ctx, dst, raw, RestoreOptions{}); err != nil {
+	if _, err := Restore(ctx, dst, raw, RestoreOptions{Validators: passValidators()}); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 	for fam, f := range families {

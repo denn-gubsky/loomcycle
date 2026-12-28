@@ -35,7 +35,7 @@ func plantFired(t *testing.T, st store.Store, defID, name string, body map[strin
 	if _, err := st.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: defID, Name: name, Definition: raw}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ScheduleDefSetActive(ctx, "", name, defID, "test"); err != nil {
+	if err := st.ScheduleDefSetActive(ctx, "", name, defID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	due := time.Now().Add(-time.Minute)

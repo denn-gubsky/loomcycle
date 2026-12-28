@@ -155,3 +155,117 @@ func gojaRuntimeSites(file string, src []byte) (int, []string, error) {
 	})
 	return sites, problems, nil
 }
+
+// gojaCompileSites are the only calls that may hand source text to goja's
+// parser or compiler. codejs.CompileBody bounds what a body can do to them: one
+// nested deep enough ends the process, and so did a short constant expression.
+// The others compile a constant of the package's own.
+var gojaCompileSites = map[string]int{
+	"internal/providers/codejs/nesting.go": 2, // CompileBody: goja.Parse, goja.CompileAST
+	"internal/providers/codejs/limits.go":  1,
+	"internal/providers/codejs/sandbox.go": 2, // the two preludes, with numbers filled in
+}
+
+// gojaCompilers are goja's functions and methods that take source text, or an
+// AST made from it.
+var gojaCompilers = map[string]bool{
+	"Parse": true, "ParseFile": true, "ParseFunction": true, "Compile": true, "MustCompile": true, "CompileAST": true,
+	"RunString": true, "RunScript": true,
+}
+
+// TestGojaCompile_BodiesGoThroughCompileBody holds that no code under internal/
+// or cmd/ compiles JavaScript past CompileBody.
+func TestGojaCompile_BodiesGoThroughCompileBody(t *testing.T) {
+	root := moduleRoot(t)
+	found := map[string]int{}
+	for _, p := range listForProcesses(t, root, inTreeModules(t, root)) {
+		if !underCoreTree(p.path) {
+			continue
+		}
+		for _, f := range p.files {
+			src, err := os.ReadFile(filepath.Join(p.dir, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := p.path + "/" + f
+			calls, err := gojaCompileCalls(file, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(calls) == 0 {
+				continue
+			}
+			found[file] = len(calls)
+			if len(calls) != gojaCompileSites[file] {
+				t.Errorf("%s hands JavaScript to goja %d times (%s), %d allowed; compile a body with codejs.CompileBody",
+					file, len(calls), strings.Join(calls, ", "), gojaCompileSites[file])
+			}
+		}
+	}
+	for f := range gojaCompileSites {
+		if found[f] == 0 {
+			t.Errorf("%s no longer hands JavaScript to goja; remove it from the list", f)
+		}
+	}
+}
+
+// TestGojaCompile_ReportsACallPastCompileBody shows the rule can fail.
+func TestGojaCompile_ReportsACallPastCompileBody(t *testing.T) {
+	calls, err := gojaCompileCalls("f.go", []byte(`package fixture
+
+import (
+	"regexp"
+	js "github.com/dop251/goja"
+	"github.com/dop251/goja/parser"
+)
+
+var re = regexp.MustCompile("a")
+
+func f(rt *js.Runtime) { js.Compile("", "", false); parser.ParseFile(nil, "", "", 0); rt.RunString(""); rt.RunProgram(nil) }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(calls, " "); got != "js.Compile parser.ParseFile rt.RunString" {
+		t.Errorf("calls = %q", got)
+	}
+}
+
+// gojaCompileCalls names the calls in one file that hand JavaScript to goja. A
+// file that does not import goja has none. A call through a package counts when
+// the package is goja's; RunString and RunScript count on any value.
+func gojaCompileCalls(file string, src []byte) ([]string, error) {
+	f, err := parser.ParseFile(token.NewFileSet(), file, src, 0)
+	if err != nil {
+		return nil, err
+	}
+	pkgs := map[string]bool{} // import name to whether it is goja's
+	usesGoja := false
+	for _, imp := range f.Imports {
+		p, _ := strconv.Unquote(imp.Path.Value)
+		name := p[strings.LastIndex(p, "/")+1:]
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		pkgs[name] = p == gojaImport || strings.HasPrefix(p, gojaImport+"/")
+		usesGoja = usesGoja || pkgs[name]
+	}
+	if !usesGoja {
+		return nil, nil
+	}
+	var calls []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		s, ok := n.(*ast.SelectorExpr)
+		if !ok || !gojaCompilers[s.Sel.Name] {
+			return true
+		}
+		x, _ := s.X.(*ast.Ident)
+		if x == nil {
+			calls = append(calls, "(…)."+s.Sel.Name)
+		} else if goja, isPkg := pkgs[x.Name]; goja || !isPkg {
+			calls = append(calls, x.Name+"."+s.Sel.Name)
+		}
+		return true
+	})
+	return calls, nil
+}

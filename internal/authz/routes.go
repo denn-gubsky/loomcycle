@@ -560,6 +560,7 @@ var httpRoutes = []Route{
 	row("POST /v1/_resident/{run_id}/close", ScopeTenant, false, q("cancel", "run", "*")),
 	row("POST /v1/_resolve/probe", ScopeAdmin, false, q("manage", "runtime", "config")),
 	row("GET /v1/_resolver", ScopeAdmin, false, q("read", "runtime", "config")),
+	row("GET /v1/_secrets/status", ScopeAdmin, false, q("read", "runtime", "config")),
 	row("POST /v1/_resume", ScopeAdmin, false, q("manage", "runtime", "pause")),
 	row("GET /v1/_retention", ScopeTenant, false, q("read", "runtime", "retention")),
 	row("DELETE /v1/_retention/overrides", ScopeTenant, false, q("manage", "runtime", "retention")),

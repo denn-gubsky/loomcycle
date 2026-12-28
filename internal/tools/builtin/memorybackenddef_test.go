@@ -47,6 +47,9 @@ func memoryBackendDefFixture(t *testing.T) (*MemoryBackendDef, context.Context, 
 	}
 	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "memory-orchestrator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
+	// Off a run, as the operator: whom the promote guard lets through is
+	// def_guard_trigger_families_test.go's subject.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	ctx = tools.WithMemoryBackendDefPolicy(ctx, tools.MemoryBackendDefPolicyValue{
 		Scopes:   []string{"any"},
 		SelfName: "memory-orchestrator",

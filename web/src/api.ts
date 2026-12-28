@@ -1528,6 +1528,9 @@ export interface SnapshotCreateResponse {
 export interface SnapshotRestoreResponse {
   restored: Record<string, number>;
   warnings?: string[];
+  // SQL Memory scopes left as they were, with the tables in the way. The page
+  // shows them through the count and the warning each one also has.
+  sqlmem_skipped?: { tenant: string; scope: string; scope_id: string; tables: { name: string; reason: string }[] }[];
 }
 
 export function listSnapshots(limit = 200, labelContains = ""): Promise<SnapshotListResponse> {

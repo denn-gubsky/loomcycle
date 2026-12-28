@@ -158,6 +158,13 @@ func (s *MemoryBackendDef) execCreate(ctx context.Context, policy tools.MemoryBa
 	if _, ok := s.Cfg.MemoryBackends[in.Name]; ok {
 		return errResult(fmt.Sprintf("create: name %q matches a static cfg.MemoryBackends entry — use `fork` to derive a new version", in.Name)), nil
 	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilyMemoryBackend, s.staticBackend, "create", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 
 	def, err := s.buildDefinition(in.Name, "", in.Overlay)
 	if err != nil {
@@ -196,12 +203,8 @@ func (s *MemoryBackendDef) execCreate(ctx context.Context, policy tools.MemoryBa
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.MemoryBackendDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.MemoryBackendDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
@@ -213,6 +216,17 @@ func (s *MemoryBackendDef) execCreate(ctx context.Context, policy tools.MemoryBa
 func (s *MemoryBackendDef) execFork(ctx context.Context, policy tools.MemoryBackendDefPolicyValue, in memoryBackendDefInput) (tools.Result, error) {
 	if in.Name == "" {
 		return errResult("fork: missing required field: name"), nil
+	}
+	// Before the parent is resolved: resolving it can bootstrap one.
+	if err := s.checkScopeForName(policy, in.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilyMemoryBackend, s.staticBackend, "fork", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
 	}
 
 	// RFC N: fork resolves the parent within the caller's own tenant first
@@ -293,10 +307,6 @@ func (s *MemoryBackendDef) execFork(ctx context.Context, policy tools.MemoryBack
 		}
 	}
 
-	if err := s.checkScopeForName(policy, in.Name); err != nil {
-		return errResult(err.Error()), nil
-	}
-
 	def, err := s.buildDefinition(in.Name, string(parent.Definition), in.Overlay)
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
@@ -331,12 +341,8 @@ func (s *MemoryBackendDef) execFork(ctx context.Context, policy tools.MemoryBack
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.MemoryBackendDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.MemoryBackendDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -419,6 +425,9 @@ func (s *MemoryBackendDef) execRetire(ctx context.Context, policy tools.MemoryBa
 	if err := s.checkScopeForName(policy, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
+	if err := guardRetireOfActiveDef(ctx, s.Store, defFamilyMemoryBackend, s.staticBackend, row.DefID, row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if err := s.Store.MemoryBackendDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
@@ -426,6 +435,16 @@ func (s *MemoryBackendDef) execRetire(ctx context.Context, policy tools.MemoryBa
 }
 
 // ---- helpers ----
+
+// staticBackend reports a static yaml memory_backends entry of name, which a member's
+// promote may not take over in any tenant (RFC HP D4).
+func (s *MemoryBackendDef) staticBackend(name string) bool {
+	if s.Cfg == nil {
+		return false
+	}
+	_, ok := s.Cfg.MemoryBackends[name]
+	return ok
+}
 
 func (s *MemoryBackendDef) checkScopeForName(policy tools.MemoryBackendDefPolicyValue, name string) error {
 	if len(policy.Scopes) == 0 {
@@ -486,6 +505,10 @@ func (s *MemoryBackendDef) buildDefinition(name, parentJSON string, overlay json
 	return base, nil
 }
 
+// bootstrapStatic writes the yaml entry as the lineage's first version, for a
+// fork that finds no parent. It does not make the version active: the yaml
+// already answers for the name, and moving the pointer would put the forking
+// caller down as the holder of the operator's definition.
 func (s *MemoryBackendDef) bootstrapStatic(ctx context.Context, name string, static config.MemoryBackend) (store.MemoryBackendDefRow, error) {
 	def := staticToMergedMemoryBackendDef(static)
 	def.Name = name
@@ -509,11 +532,6 @@ func (s *MemoryBackendDef) bootstrapStatic(ctx context.Context, name string, sta
 	created, err := s.Store.MemoryBackendDefCreate(ctx, row)
 	if err != nil {
 		return store.MemoryBackendDefRow{}, err
-	}
-	if err := s.Store.MemoryBackendDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID); err != nil {
-		// Bootstrap succeeded but couldn't promote — return the row;
-		// the next fork iteration finds it via the active-pointer retry.
-		return created, fmt.Errorf("promote bootstrap: %w", err)
 	}
 	return created, nil
 }

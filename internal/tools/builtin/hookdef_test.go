@@ -129,7 +129,7 @@ func TestHookDef_CodeBodyIsRefusedWithoutACompiler(t *testing.T) {
 func TestHookDef_CodeBodyIsCompiledOnWrite(t *testing.T) {
 	tool, _ := hookDefFixture(t)
 	var compiled []string
-	tool.CompileCode = func(src string) error {
+	tool.CompileCode = func(_ context.Context, src string) error {
 		compiled = append(compiled, src)
 		if strings.Contains(src, "broken") {
 			return errors.New("SyntaxError: unexpected token")
