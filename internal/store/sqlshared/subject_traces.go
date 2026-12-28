@@ -78,7 +78,7 @@ func subjectTraceClears() []subjectTrace {
 		author("auth_removals", "created_by"),
 		authorOfOthers("auth_resets", "created_by", ownSubject),
 		{family: store.SubjectTraceConfigAuthors, table: "client_defs",
-			where: "created_by_tenant = {t} AND created_by = {s}", set: "created_by = ''"},
+			where: "tenant_id = {t} AND created_by_tenant = {t} AND created_by = {s}", set: "created_by = ''"},
 		{family: store.SubjectTraceConfigAuthors, table: "client_secrets",
 			where: "created_by = {s} AND client_id IN (SELECT name FROM client_defs WHERE tenant_id = {t})", set: "created_by = ''"},
 		author("egress_route_defs", "created_by"),
@@ -114,15 +114,27 @@ func subjectTraceKeeps() []subjectTrace {
 		{family: store.SubjectTraceKeptDefinitions, table: "webhook_defs", where: "tenant_id = {t} AND ({acl_owner:definition} OR {user_id:definition})"},
 		{family: store.SubjectTraceKeptPlacedBy, table: "credential_defs",
 			where: "tenant_id = {t} AND placed_by = {s} AND NOT (scope = 'user' AND scope_id = {s})"},
-		{family: store.SubjectTraceKeptAlarmReaders, table: "auth_guard_alarms", where: "seen_by = {s}"},
 		{family: store.SubjectTraceKeptMemoryChanges, table: "memory_changes", where: "tenant_id = {t} AND scope = 'user' AND scope_id = {s}"},
 		{family: store.SubjectTraceKeptRunsElsewhere, table: "runs",
 			where: "tenant_id = {t} AND user_id = {s} AND session_id NOT IN " + subjectSessions},
 		{family: store.SubjectTraceKeptSurfacePages, table: "workspace_exposures", where: "tenant_id = {t} AND user_id = {s}"},
 		{family: store.SubjectTraceKeptRunWorkspaces, table: "workspaces",
 			where: "tenant_id = {t} AND user_id = {s} AND lifetime <> '" + store.WorkspaceLifetimeDurable + "'"},
-		// Snapshots hold the whole instance, so every one stored may hold the
-		// subject; which do is not asked, and none is this tenant's alone.
+	}
+}
+
+// subjectTraceDeployment are the kept rows of tables that belong to the whole
+// deployment and have no tenant. Their counts say something about every tenant,
+// so SubjectTraceCount leaves them out and only an admin is given them. This is
+// the one list whose conditions name no tenant
+// (TestSubjectTraces_EveryConditionNamesTheTenant).
+func subjectTraceDeployment() []subjectTrace {
+	return []subjectTrace{
+		// The sign-in guard watches the deployment's gates. seen_by is a bare
+		// subject id, which another tenant may have too.
+		{family: store.SubjectTraceKeptAlarmReaders, table: "auth_guard_alarms", where: "seen_by = {s}"},
+		// A snapshot holds the whole instance, so every one stored may hold the
+		// subject; which do is not asked.
 		{family: store.SubjectTraceKeptStoredSnapshots, table: "snapshots", where: "1 = 1"},
 	}
 }
@@ -200,15 +212,18 @@ type subjectHolder struct {
 }
 
 // subjectHolders reads the distinct promoters of table that name the subject.
-// The record is matched by the promoter's own tenant, whatever tenant the
-// pointer is in, because that is who it names.
+// Only pointers of the subject's tenant are read, and in them the promoter is
+// matched by its own tenant: an operator of another tenant with the same id is
+// someone else. What the subject promoted in another tenant is that tenant's,
+// and an erasure says it did not look there.
 //
 // Clearing never frees a name. An operator's or a member's promote becomes "not
 // recorded", which only an operator may replace; a run's stays a run's with no
 // subject, which is a state the guard already reads. A promoter that only lists
 // the subject among the people it is held to loses that entry.
 func subjectHolders(ctx context.Context, q Querier, table, tenantID, subject string) ([]subjectHolder, error) {
-	rows, err := q.Query(ctx, `SELECT DISTINCT promoter_subject FROM `+table+` WHERE promoter_subject IS NOT NULL AND promoter_subject <> ''`)
+	rows, err := q.Query(ctx, `SELECT DISTINCT promoter_subject FROM `+table+`
+		WHERE tenant_id = ? AND promoter_subject IS NOT NULL AND promoter_subject <> ''`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +273,8 @@ func checkSubjectTraceArgs(subject string) error {
 	return nil
 }
 
-// SubjectTraceCount counts every family's rows.
+// SubjectTraceCount counts the rows of every family but the deployment-wide
+// ones.
 func SubjectTraceCount(ctx context.Context, db DB, tenantID, subject string) (map[string]int, error) {
 	if err := checkSubjectTraceArgs(subject); err != nil {
 		return nil, err
@@ -267,16 +283,9 @@ func SubjectTraceCount(ctx context.Context, db DB, tenantID, subject string) (ma
 	for _, f := range append(store.SubjectTraceErasedFamilies(), store.SubjectTraceKeptFamilies()...) {
 		out[f] = 0
 	}
-	for _, t := range append(append(subjectTraceDeletes(), subjectTraceClears()...), subjectTraceKeeps()...) {
-		where, args, err := bindSubject(t.where, tenantID, subject)
-		if err != nil {
-			return nil, err
-		}
-		var n int
-		if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM `+t.table+` WHERE `+where, args...).Scan(&n); err != nil {
-			return nil, fmt.Errorf("subject trace count: %s: %w", t.table, err)
-		}
-		out[t.family] += n
+	if err := countSubjectTraces(ctx, db, append(append(subjectTraceDeletes(), subjectTraceClears()...), subjectTraceKeeps()...),
+		tenantID, subject, out); err != nil {
+		return nil, err
 	}
 	for _, table := range subjectHolderTables {
 		holders, err := subjectHolders(ctx, db, table, tenantID, subject)
@@ -285,13 +294,44 @@ func SubjectTraceCount(ctx context.Context, db DB, tenantID, subject string) (ma
 		}
 		for _, h := range holders {
 			var n int
-			if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM `+table+` WHERE promoter_subject = ?`, h.stored).Scan(&n); err != nil {
+			if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM `+table+` WHERE tenant_id = ? AND promoter_subject = ?`, tenantID, h.stored).Scan(&n); err != nil {
 				return nil, fmt.Errorf("subject trace count: %s: %w", table, err)
 			}
 			out[store.SubjectTraceDefinitionHolders] += n
 		}
 	}
 	return out, nil
+}
+
+// SubjectTraceCountDeployment counts the deployment-wide families.
+func SubjectTraceCountDeployment(ctx context.Context, db DB, subject string) (map[string]int, error) {
+	if err := checkSubjectTraceArgs(subject); err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for _, f := range store.SubjectTraceDeploymentFamilies() {
+		out[f] = 0
+	}
+	if err := countSubjectTraces(ctx, db, subjectTraceDeployment(), "", subject, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// countSubjectTraces adds the rows of each entry to its family in out.
+func countSubjectTraces(ctx context.Context, q Querier, traces []subjectTrace, tenantID, subject string, out map[string]int) error {
+	for _, t := range traces {
+		where, args, err := bindSubject(t.where, tenantID, subject)
+		if err != nil {
+			return err
+		}
+		var n int
+		if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM `+t.table+` WHERE `+where, args...).Scan(&n); err != nil {
+			return fmt.Errorf("subject trace count: %s: %w", t.table, err)
+		}
+		out[t.family] += n
+	}
+	return nil
 }
 
 // SubjectTraceErase deletes and clears, in one transaction.
@@ -326,7 +366,8 @@ func SubjectTraceErase(ctx context.Context, db DB, tenantID, subject string) (ma
 				return fmt.Errorf("%s: %w", table, err)
 			}
 			for _, h := range holders {
-				n, err := tx.Exec(ctx, `UPDATE `+table+` SET `+h.set+` WHERE promoter_subject = ?`, append(append([]any{}, h.args...), h.stored)...)
+				n, err := tx.Exec(ctx, `UPDATE `+table+` SET `+h.set+` WHERE tenant_id = ? AND promoter_subject = ?`,
+					append(append([]any{}, h.args...), tenantID, h.stored)...)
 				if err != nil {
 					return fmt.Errorf("%s: %w", table, err)
 				}

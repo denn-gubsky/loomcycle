@@ -8,11 +8,16 @@ import "context"
 // and the erase, so a dry run says exactly what the erasure does.
 //
 // Results are keyed by family (the SubjectTrace constants); every family is
-// always present, zero included.
+// always present, zero included. Everything is confined to the tenant but
+// SubjectTraceCountDeployment.
 type SubjectTraceStore interface {
 	// SubjectTraceCount counts, per family, the rows an erasure would delete
 	// or clear, and the rows it keeps.
 	SubjectTraceCount(ctx context.Context, tenantID, subject string) (map[string]int, error)
+	// SubjectTraceCountDeployment counts the kept rows of tables that belong
+	// to the whole deployment (SubjectTraceDeploymentFamilies). They say
+	// something about every tenant: give them to an admin only.
+	SubjectTraceCountDeployment(ctx context.Context, subject string) (map[string]int, error)
 	// SubjectTraceErase deletes the rows of the erased families and clears the
 	// subject's name from the rows of the cleared ones, in one transaction,
 	// and returns how many it changed. The kept families are left alone and
@@ -42,14 +47,16 @@ const (
 
 // The families whose rows stay as they are: an erasure reports them.
 const (
-	SubjectTraceKeptTeamOwners      = "team_subscription_owners"
-	SubjectTraceKeptDefinitions     = "definitions_naming_subject"
-	SubjectTraceKeptPlacedBy        = "credentials_placed_for_others"
+	SubjectTraceKeptTeamOwners    = "team_subscription_owners"
+	SubjectTraceKeptDefinitions   = "definitions_naming_subject"
+	SubjectTraceKeptPlacedBy      = "credentials_placed_for_others"
+	SubjectTraceKeptMemoryChanges = "memory_change_log"
+	SubjectTraceKeptRunsElsewhere = "runs_in_other_chats"
+	SubjectTraceKeptSurfacePages  = "workspace_pages_closed"
+	SubjectTraceKeptRunWorkspaces = "run_workspaces"
+
+	// The deployment-wide ones (SubjectTraceDeploymentFamilies).
 	SubjectTraceKeptAlarmReaders    = "auth_alarm_readers"
-	SubjectTraceKeptMemoryChanges   = "memory_change_log"
-	SubjectTraceKeptRunsElsewhere   = "runs_in_other_chats"
-	SubjectTraceKeptSurfacePages    = "workspace_pages_closed"
-	SubjectTraceKeptRunWorkspaces   = "run_workspaces"
 	SubjectTraceKeptStoredSnapshots = "stored_snapshots"
 )
 
@@ -63,11 +70,18 @@ func SubjectTraceErasedFamilies() []string {
 	}
 }
 
-// SubjectTraceKeptFamilies lists the families an erasure only reports.
+// SubjectTraceKeptFamilies lists the families of the tenant an erasure only
+// reports.
 func SubjectTraceKeptFamilies() []string {
 	return []string{
 		SubjectTraceKeptTeamOwners, SubjectTraceKeptDefinitions, SubjectTraceKeptPlacedBy,
-		SubjectTraceKeptAlarmReaders, SubjectTraceKeptMemoryChanges, SubjectTraceKeptRunsElsewhere,
-		SubjectTraceKeptSurfacePages, SubjectTraceKeptRunWorkspaces, SubjectTraceKeptStoredSnapshots,
+		SubjectTraceKeptMemoryChanges, SubjectTraceKeptRunsElsewhere,
+		SubjectTraceKeptSurfacePages, SubjectTraceKeptRunWorkspaces,
 	}
+}
+
+// SubjectTraceDeploymentFamilies lists the kept families whose tables have no
+// tenant.
+func SubjectTraceDeploymentFamilies() []string {
+	return []string{SubjectTraceKeptAlarmReaders, SubjectTraceKeptStoredSnapshots}
 }

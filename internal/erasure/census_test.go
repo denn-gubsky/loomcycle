@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -430,7 +431,10 @@ func TestCensus_TheErasureDoesWhatTheCensusSays(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var mine, others []censusRow
+	var mine, others, elsewhere []censusRow
+	hasTenant := func(table string) bool {
+		return slices.ContainsFunc(tables[table], func(c column) bool { return c.name == "tenant_id" })
+	}
 	for i, key := range keys {
 		d := storeCensus[key]
 		if d.seed == nil {
@@ -441,14 +445,26 @@ func TestCensus_TheErasureDoesWhatTheCensusSays(t *testing.T) {
 		for k, v := range d.seed {
 			with[k] = v
 		}
-		mine = append(mine, censusRow{table, col, d, seedCensusRow(t, db, tables[table], table, col, "alice", with, 2*i+2)})
+		mine = append(mine, censusRow{table, col, d, seedCensusRow(t, db, tables[table], table, col, "alice", with, 3*i+3)})
 		if table == "client_defs" {
 			with["name"], with["def_id"] = "app2", "app2"
 		}
 		if table == "model_config_policies" || table == "tenant_auth_policies" || table == "tenant_telemetry_policies" {
 			with["tenant_id"] = "globex" // one row per tenant
 		}
-		others = append(others, censusRow{table, col, d, seedCensusRow(t, db, tables[table], table, col, "bob", with, 2*i+3)})
+		others = append(others, censusRow{table, col, d, seedCensusRow(t, db, tables[table], table, col, "bob", with, 3*i+4)})
+		// alice's name in another tenant's row, her own promotions included.
+		if hasTenant(table) || table == "client_secrets" {
+			with["tenant_id"] = "initech"
+			switch table {
+			case "client_defs":
+				with["name"], with["def_id"] = "app3", "app3"
+			case "client_secrets":
+				delete(with, "tenant_id")
+				with["client_id"] = "app3"
+			}
+			elsewhere = append(elsewhere, censusRow{table, col, d, seedCensusRow(t, db, tables[table], table, col, "alice", with, 3*i+5)})
+		}
 	}
 	if len(mine) < 45 {
 		t.Fatalf("only %d columns are seeded", len(mine))
@@ -507,6 +523,11 @@ func TestCensus_TheErasureDoesWhatTheCensusSays(t *testing.T) {
 	for _, r := range others {
 		if v, ok := value(r); !ok || v != nameIn(r.column, "bob") {
 			t.Errorf("%s.%s of another person = %q, %v; want it untouched", r.table, r.column, v, ok)
+		}
+	}
+	for _, r := range elsewhere {
+		if v, ok := value(r); !ok || v != nameIn(r.column, "alice") {
+			t.Errorf("%s.%s in another tenant = %q, %v; want it untouched", r.table, r.column, v, ok)
 		}
 	}
 	for plane, n := range res.Deleted {

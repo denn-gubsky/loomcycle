@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -27,8 +28,6 @@ var retainedTrace = map[string]string{
 	store.SubjectTraceKeptPlacedBy: "%d credential(s) placed for other people keep this subject as who placed them: that name " +
 		"decides who may replace the credential, so it is not cleared. Place the credential again as another operator, " +
 		"or delete it.",
-	store.SubjectTraceKeptAlarmReaders: "%d sign-in alarm(s) keep this subject id as who marked them read. They go when the " +
-		"alarm is pruned.",
 	store.SubjectTraceKeptMemoryChanges: "%d entr(ies) of the memory change log name this subject's memory scope and the keys " +
 		"that changed, never a value. They tell a subscriber what was deleted, this erasure included, so they stay until " +
 		"the log's own retention prunes them.",
@@ -39,11 +38,45 @@ var retainedTrace = map[string]string{
 		"next purge of closed pages.",
 	store.SubjectTraceKeptRunWorkspaces: "%d workspace(s) of this subject's runs are not deleted here: each goes with its run, " +
 		"and the erasure ends the runs that are live.",
-	store.SubjectTraceKeptStoredSnapshots: "%d snapshot(s) are stored on this deployment. A snapshot holds the whole instance " +
-		"as it was, so one taken before this erasure still holds this subject's data, and restoring it brings the data " +
-		"back. An erasure does not edit or delete snapshots. An admin lists them with GET /v1/_snapshots and deletes one " +
-		"with DELETE /v1/_snapshots/{id}; exported snapshot files are outside this deployment and are deleted where they " +
-		"are kept.",
+}
+
+// retainedDeployment is said to every caller, whatever is stored: these tables
+// belong to the whole deployment, so a count, or a sentence that appears only
+// when there is something to count, would tell one tenant about the others.
+var retainedDeployment = map[string]string{
+	store.SubjectTraceKeptAlarmReaders: "a sign-in alarm keeps the id of the operator who marked it read, and goes when it is pruned. " +
+		"Alarms belong to the whole deployment and were not changed.",
+	store.SubjectTraceKeptStoredSnapshots: "a snapshot holds the whole instance as it was, so one taken before this erasure " +
+		"still holds this subject's data, and restoring it brings the data back. An erasure does not edit or delete " +
+		"snapshots, and any stored on this deployment were left as they are. An admin lists them with GET /v1/_snapshots " +
+		"and deletes one with DELETE /v1/_snapshots/{id}; exported snapshot files are outside this deployment and are " +
+		"deleted where they are kept.",
+}
+
+// deploymentCount is the sentence an admin gets after retainedDeployment's.
+var deploymentCount = map[string]string{
+	store.SubjectTraceKeptAlarmReaders:    " %d alarm(s) carry this subject id, of whatever tenant.",
+	store.SubjectTraceKeptStoredSnapshots: " Stored now: %d.",
+}
+
+// deploymentTraces is what to say about each deployment-wide family. A caller
+// with no principal (open mode) is not known to be an admin and gets no number.
+func (s *Service) deploymentTraces(ctx context.Context, subject string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, f := range store.SubjectTraceDeploymentFamilies() {
+		out[f] = retainedDeployment[f]
+	}
+	if p, ok := auth.PrincipalFromContext(ctx); !ok || !auth.HasScope(p.Scopes, auth.ScopeAdmin) {
+		return out, nil
+	}
+	n, err := s.Store.SubjectTraceCountDeployment(ctx, subject)
+	if err != nil {
+		return out, err
+	}
+	for f := range out {
+		out[f] += fmt.Sprintf(deploymentCount[f], n[f])
+	}
+	return out, nil
 }
 
 // retainedMessageContent goes with cleared publisher names.
@@ -55,7 +88,7 @@ const retainedMessageContent = "messages this subject published to channels that
 // is not this tenant's to learn, so the answer does not depend on it.
 const retainedOtherTenants = "an erasure covers one tenant. What another tenant holds about the same person was not looked at " +
 	"and is not reported here: a guest membership made there for this account, and the name of an operator who worked " +
-	"across tenants. Erase the person in that tenant too."
+	"across tenants, on what they made or promoted there. Erase the person in that tenant too."
 
 // eraseSubjectTraces deletes and clears on a live run and counts on a dry one.
 // It reads the subject's chats and runs, so it goes before they are deleted.
@@ -94,6 +127,13 @@ func (s *Service) retainSubjectTraces(ctx context.Context, tenant, subject strin
 			res.Retained[f] = fmt.Sprintf(retainedTrace[f], n[f])
 		}
 	}
+	deployment, err := s.deploymentTraces(ctx, subject)
+	if err != nil {
+		fail(subjectTracePlane, err)
+	}
+	for f, text := range deployment {
+		res.Retained[f] = text
+	}
 	if s.SqlMem == nil {
 		return
 	}
@@ -108,15 +148,22 @@ func (s *Service) retainSubjectTraces(ctx context.Context, tenant, subject strin
 // reportSubjectTraces is the report's count of every family: what an erasure
 // removes in tier 1, what it keeps as notes.
 func (s *Service) reportSubjectTraces(ctx context.Context, tenant, subject string, set func(string, int64), fail func(string, error)) []string {
+	var notes []string
+	deployment, err := s.deploymentTraces(ctx, subject)
+	if err != nil {
+		fail(subjectTracePlane, err)
+	}
+	for _, f := range store.SubjectTraceDeploymentFamilies() {
+		notes = append(notes, deployment[f])
+	}
 	n, err := s.Store.SubjectTraceCount(ctx, tenant, subject)
 	if err != nil {
 		fail(subjectTracePlane, err)
-		return nil
+		return notes
 	}
 	for _, f := range store.SubjectTraceErasedFamilies() {
 		set(f, int64(n[f]))
 	}
-	var notes []string
 	for _, f := range store.SubjectTraceKeptFamilies() {
 		if n[f] > 0 {
 			notes = append(notes, fmt.Sprintf(retainedTrace[f], n[f]))

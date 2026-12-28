@@ -3,9 +3,11 @@ package erasure_test
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -191,5 +193,58 @@ func TestService_NamesStoredSnapshotsAndDeletesEvaluations(t *testing.T) {
 	}
 	if evs, _ := s.Store.EvaluationListForRun(ctx, run.ID, 10); len(evs) != 0 {
 		t.Error("the evaluation survived the erasure")
+	}
+}
+
+// Snapshots and sign-in alarms belong to the whole deployment. A tenant
+// operator reads the same report, dry run and erasure whether there are any or
+// not; only an admin is given the numbers.
+func TestService_DeploymentWideCountsGoToAnAdminOnly(t *testing.T) {
+	st, db, tables := openCensusStore(t)
+	s := &erasure.Service{Store: st}
+	as := func(scopes ...string) context.Context {
+		return auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "op", Scopes: scopes})
+	}
+	callers := map[string]context.Context{"a tenant operator": as(auth.ScopeTenant), "open mode": context.Background()}
+	type answer struct {
+		notes    []string
+		retained map[string]string
+	}
+	ask := func(ctx context.Context) answer {
+		t.Helper()
+		rep, err := s.Report(ctx, "acme", "alice")
+		if err != nil || len(rep.Errors) > 0 {
+			t.Fatalf("report: %v %v", err, rep.Errors)
+		}
+		dry, err := s.Execute(ctx, erasure.ExecuteRequest{Tenant: "acme", Subject: "alice", DryRun: true})
+		if err != nil || len(dry.Errors) > 0 {
+			t.Fatalf("dry run: %v %v", err, dry.Errors)
+		}
+		return answer{rep.Notes, dry.Retained}
+	}
+	before := map[string]answer{}
+	for name, ctx := range callers {
+		before[name] = ask(ctx)
+	}
+	for i := range 3 {
+		if err := st.SnapshotCreate(context.Background(), store.SnapshotRow{ID: string(rune('a' + i)), SchemaVersion: 1, JSONContent: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedCensusRow(t, db, tables["auth_guard_alarms"], "auth_guard_alarms", "seen_by", "alice", nil, 1)
+	for name, ctx := range callers {
+		after := ask(ctx)
+		if !reflect.DeepEqual(after, before[name]) {
+			t.Errorf("%s learns that the deployment has snapshots or alarms:\n%v\n%v", name, before[name], after)
+		}
+		for _, f := range store.SubjectTraceDeploymentFamilies() {
+			if after.retained[f] == "" {
+				t.Errorf("%s is not told that %s are kept", name, f)
+			}
+		}
+	}
+	admin := ask(as(auth.ScopeAdmin))
+	if !strings.HasSuffix(admin.retained["stored_snapshots"], "Stored now: 3.") || !strings.Contains(admin.retained["auth_alarm_readers"], " 1 alarm(s)") {
+		t.Errorf("an admin reads %q and %q, want the numbers", admin.retained["stored_snapshots"], admin.retained["auth_alarm_readers"])
 	}
 }

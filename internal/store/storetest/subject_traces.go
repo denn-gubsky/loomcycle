@@ -207,7 +207,7 @@ func testSubjectTracesKept(t *testing.T, s store.Store) {
 		t.Fatal(err)
 	}
 	for f, want := range map[string]int{
-		store.SubjectTraceKeptStoredSnapshots: 1, store.SubjectTraceKeptDefinitions: 2, store.SubjectTraceKeptRunsElsewhere: 1,
+		store.SubjectTraceKeptDefinitions: 2, store.SubjectTraceKeptRunsElsewhere: 1,
 		store.SubjectTraceKeptTeamOwners: 0,
 	} {
 		if n[f] != want {
@@ -216,6 +216,18 @@ func testSubjectTracesKept(t *testing.T, s store.Store) {
 	}
 	for _, f := range store.SubjectTraceKeptFamilies() {
 		if _, ok := n[f]; !ok {
+			t.Errorf("%s is not counted", f)
+		}
+	}
+	wide, err := s.SubjectTraceCountDeployment(ctx, "alice")
+	if err != nil || wide[store.SubjectTraceKeptStoredSnapshots] != 1 {
+		t.Errorf("deployment-wide count = %v (%v), want one snapshot", wide, err)
+	}
+	for _, f := range store.SubjectTraceDeploymentFamilies() {
+		if _, ok := n[f]; ok {
+			t.Errorf("%s belongs to the whole deployment and is in a tenant's count", f)
+		}
+		if _, ok := wide[f]; !ok {
 			t.Errorf("%s is not counted", f)
 		}
 	}
