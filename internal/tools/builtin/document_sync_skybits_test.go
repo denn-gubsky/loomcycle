@@ -67,11 +67,16 @@ func (f *fakeSkybits) html() string {
 	return strings.Join(parts, "\n\n")
 }
 
-// edit changes one section as another Skybits user would.
+// edit changes the opening text or one section as another Skybits user would.
 func (f *fakeSkybits) edit(t *testing.T, from, to string) {
 	t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if strings.Contains(f.pre, from) {
+		f.pre = strings.Replace(f.pre, from, to, 1)
+		f.revision++
+		return
+	}
 	for i, s := range f.secs {
 		if strings.Contains(s.raw, from) {
 			f.secs[i].raw = strings.Replace(s.raw, from, to, 1)
@@ -79,7 +84,7 @@ func (f *fakeSkybits) edit(t *testing.T, from, to string) {
 			return
 		}
 	}
-	t.Fatalf("fake skybits: no section holds %q", from)
+	t.Fatalf("fake skybits: nothing holds %q", from)
 }
 
 func (f *fakeSkybits) ids() []string {
