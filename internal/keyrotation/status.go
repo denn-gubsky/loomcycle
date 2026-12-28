@@ -166,7 +166,15 @@ func deriveIDs(secretKey string) (derived, error) {
 	if err != nil {
 		return derived{}, err
 	}
-	return derived{id: id, pw: password.PepperID(pepper), chain: chain}, nil
+	d := derived{id: id, chain: chain}
+	if len(pepper) > 0 { // no key: no hashes under it either
+		h, err := password.NewHasher(pepper, nil)
+		if err != nil {
+			return derived{}, err
+		}
+		d.pw = h.PepperKID()
+	}
+	return d, nil
 }
 
 // CurrentID and PreviousID are the two keys' ids; "" for a key not set.
