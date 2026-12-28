@@ -17,6 +17,7 @@ import (
 
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codeslots"
 )
 
 // providerID is the stable wire identity of the synthetic code provider.
@@ -69,6 +70,9 @@ type Config struct {
 	RunTimeout    time.Duration
 	MaxWall       time.Duration // a run's lifetime limit, waits included; 0 → DefaultMaxWall
 	Logger        *slog.Logger  // nil → discarded
+	// Bodies limits the turns that run at once. A server gives every provider
+	// the same pool; nil makes one for this provider alone.
+	Bodies *codeslots.Pool
 }
 
 // Provider is the RFC J synthetic code-js Provider, Appendix-B replay model.
@@ -92,7 +96,7 @@ type Provider struct {
 	capsPatch *providers.CapabilityPatch
 
 	counter atomic.Uint64 // mints unique tool_use IDs for the transcript
-	bodies  *Pool
+	bodies  *codeslots.Pool
 	// maxStretch is the constant of that name, shorter in a test.
 	maxStretch time.Duration
 }
@@ -111,6 +115,10 @@ func New(cfg Config) *Provider {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	bodies := cfg.Bodies
+	if bodies == nil {
+		bodies = codeslots.New().Agents
+	}
 	return &Provider{
 		compiler:      newCompiler(cfg.CodeRoot),
 		deterministic: cfg.Deterministic,
@@ -118,7 +126,7 @@ func New(cfg Config) *Provider {
 		maxWall:       cfg.MaxWall,
 		logger:        logger,
 		id:            providerID,
-		bodies:        AgentPool(),
+		bodies:        bodies,
 		maxStretch:    maxStretch,
 	}
 }
@@ -180,13 +188,7 @@ func (p *Provider) Call(ctx context.Context, req providers.Request) (<-chan prov
 	// Inline body (substrate code_body, RFC J) wins over the filesystem
 	// fallback — the symmetry that lets a code agent run with no host FS
 	// bind. Empty body ⇒ agent_code/<name>/index.js as before.
-	var prog *compiled
-	var err error
-	if meta.CodeBody != "" {
-		prog, err = p.compiler.loadSource(meta.AgentName, meta.CodeBody)
-	} else {
-		prog, err = p.compiler.load(meta.AgentName)
-	}
+	src, err := p.compiler.find(meta.AgentName, meta.CodeBody)
 	if err != nil {
 		go emitErr(out, "code_agent_load: "+err.Error())
 		return out, nil
@@ -230,9 +232,9 @@ func (p *Provider) Call(ctx context.Context, req providers.Request) (<-chan prov
 		Provider: providerID,
 		Model:    syntheticModel,
 		Kind:     "synthetic-code",
-		CodeHash: prog.hash,
+		CodeHash: src.hash,
 	})
-	go p.runTurn(spanCtx, out, span, meta, prog.prog, buildInput(req, meta), extractRecorded(req), toolNames(req), seed, anchorMs, budget, total, clock)
+	go p.runTurn(spanCtx, out, span, meta, src, buildInput(req, meta), extractRecorded(req), toolNames(req), seed, anchorMs, budget, total, clock)
 	return out, nil
 }
 
@@ -243,7 +245,7 @@ func (p *Provider) Call(ctx context.Context, req providers.Request) (<-chan prov
 // not stop when interrupted is abandoned, so the turn still ends and the run
 // frees its slot. clock is the run's (nil without one), read only to report
 // the time spent waiting when the budget runs out.
-func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span trace.Span, meta providers.RunMeta, prog *goja.Program, input map[string]any, recorded []toolRecord, allowed []string, seed uint32, anchorMs int64, budget, total time.Duration, clock *providers.RunClock) {
+func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span trace.Span, meta providers.RunMeta, src *source, input map[string]any, recorded []toolRecord, allowed []string, seed uint32, anchorMs int64, budget, total time.Duration, clock *providers.RunClock) {
 	defer close(out)
 	defer span.End()
 	defer func() {
@@ -263,13 +265,14 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 		return
 	}
 
-	// The slot comes before anything that takes time or memory. The wait for it
-	// spends the budget: the run's clock does not stop.
+	// The slot comes before anything that takes much time or memory: compiling
+	// the body, which can take a second and more and cannot be interrupted, and
+	// running it. The wait for it spends the budget: the run's clock does not stop.
 	asked := time.Now()
 	slot, err := p.bodies.Acquire(ctx, meta.TenantID, budget)
 	if err != nil {
 		msg := "code_agent_refused: " + err.Error()
-		if !errors.Is(err, ErrNoSlot) {
+		if !errors.Is(err, codeslots.ErrNoSlot) {
 			msg = stopMessage(ctx, causeCancel, total, clock)
 		}
 		out <- errorEvent(msg)
@@ -295,28 +298,38 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 	interrupted := make(chan struct{})
 	go p.interruptWatch(ctx, state, stop, interrupted, budget)
 
-	var events []providers.Event // the body's until Run returns without ErrAbandoned
+	// An abandoned body still writes its result, at any time later, so events is
+	// another variable.
+	var result []providers.Event
 	err = slot.Run(ctx, "agent "+meta.AgentName, interrupted, func() {
-		events = p.evaluate(ctx, state, prog, input, total, clock)
+		result = p.evaluate(ctx, state, src, input, total, clock)
 	})
+	var events []providers.Event
 	switch {
-	case errors.Is(err, ErrAbandoned):
+	case errors.Is(err, codeslots.ErrAbandoned):
 		// state still belongs to the body, except the cause, which is atomic.
 		events = []providers.Event{errorEvent(stopMessage(ctx, state.interruptCause(), total, clock))}
 	case err != nil:
 		events = []providers.Event{errorEvent("code_agent_threw: " + err.Error())}
+	default:
+		events = result
 	}
 	for _, ev := range events {
 		out <- ev
 	}
 }
 
-// evaluate runs the body for one turn and returns the turn's events.
-func (p *Provider) evaluate(ctx context.Context, state *replayState, prog *goja.Program, input map[string]any, total time.Duration, clock *providers.RunClock) []providers.Event {
+// evaluate compiles the body when it is new, runs it for one turn and returns
+// the turn's events.
+func (p *Provider) evaluate(ctx context.Context, state *replayState, src *source, input map[string]any, total time.Duration, clock *providers.RunClock) []providers.Event {
+	code, err := p.compiler.compile(src)
+	if err != nil {
+		return []providers.Event{errorEvent("code_agent_load: " + err.Error())}
+	}
 	rt := state.rt
 	var runFn goja.Callable
-	err := Guard(rt, func() error {
-		_, err := rt.RunProgram(prog)
+	err = Guard(rt, func() error {
+		_, err := rt.RunProgram(code.prog)
 		if err == nil {
 			runFn, _ = goja.AssertFunction(rt.Get("run"))
 		}

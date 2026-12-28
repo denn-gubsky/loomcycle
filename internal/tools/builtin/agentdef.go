@@ -94,6 +94,11 @@ type AgentDef struct {
 	// 0 = no cap.
 	MaxCodeBytes int
 
+	// CompileCode checks that an inline code body compiles. The server sets one
+	// that limits how many do so at once (codejs.ValidateSlot): a parse can take
+	// a core for good. Nil (tests): codejs.Validate, with no such limit.
+	CompileCode func(ctx context.Context, src string) error
+
 	// Audit records an operator taking an agent's no-trace mode or its
 	// override lock off (the deployment audit sink). Nil = no audit sink: the process log line
 	// is then the record.
@@ -576,7 +581,7 @@ func (a *AgentDef) gateNewDef(ctx context.Context, policy tools.AgentDefPolicyVa
 	if err := a.checkCapabilityCeiling(ctx, name, def, nil); err != nil {
 		return mergedDef{}, nil, fmt.Errorf("%s: %s", op, err)
 	}
-	if err := a.validateInlineCode(op, def); err != nil {
+	if err := a.validateInlineCode(ctx, op, def); err != nil {
 		return mergedDef{}, nil, err
 	}
 	def.normalize()
@@ -835,7 +840,7 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	}
 	// Before the ceilings: a body nothing could run is refused for that,
 	// whoever would hold it.
-	if err := a.validateInlineCode("fork", def); err != nil {
+	if err := a.validateInlineCode(ctx, "fork", def); err != nil {
 		return errResult(err.Error()), nil
 	}
 	// Tools ceiling enforcement — fork may narrow, never widen.
@@ -2803,7 +2808,7 @@ func signFromMergedDef(name string, def mergedDef) string {
 //     provider to run it.
 //   - SIZE: enforce MaxCodeBytes (a tighter, clearer cap than the
 //     whole-definition MaxDefinitionBytes).
-//   - PARSE: compile via the shared codejs.Validate so a syntax error
+//   - PARSE: compile via CompileCode (codejs.Validate) so a syntax error
 //     is rejected at authorship — mirrors boot validateCodeAgents,
 //     using the provider's exact compile flags (single source of truth).
 //
@@ -2840,7 +2845,7 @@ func definitionSizeForCap(def mergedDef, defJSON []byte) (int, error) {
 	return len(b), nil
 }
 
-func (a *AgentDef) validateInlineCode(op string, def mergedDef) error {
+func (a *AgentDef) validateInlineCode(ctx context.Context, op string, def mergedDef) error {
 	if def.Code == "" {
 		return nil
 	}
@@ -2853,7 +2858,11 @@ func (a *AgentDef) validateInlineCode(op string, def mergedDef) error {
 	if a.MaxCodeBytes > 0 && len(def.Code) > a.MaxCodeBytes {
 		return fmt.Errorf("%s: code_body (%d bytes) exceeds max %d", op, len(def.Code), a.MaxCodeBytes)
 	}
-	if _, err := codejs.Validate(def.Code); err != nil {
+	check := a.CompileCode
+	if check == nil {
+		check = func(_ context.Context, src string) error { _, err := codejs.Validate(src); return err }
+	}
+	if err := check(ctx, def.Code); err != nil {
 		return fmt.Errorf("%s: code_body does not compile: %s", op, err)
 	}
 	return nil

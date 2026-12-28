@@ -2290,6 +2290,8 @@ export interface DefRow {
   created_by_agent_id?: string;
   created_by_run_id?: string;
   definition?: unknown;
+  // A webhook's version the caller may not read: no definition.
+  redacted?: boolean;
 }
 
 export interface DefListByNameResponse {
@@ -2546,6 +2548,8 @@ export interface ScheduleDefRow {
   bootstrapped_from_static: boolean;
   promoted?: boolean;
   definition?: Record<string, unknown>;
+  // A version the caller may not read: no definition.
+  redacted?: boolean;
 }
 
 export interface ScheduleDefListResponse {

@@ -27,7 +27,7 @@ func TestCodeHook_AChannelDecisionDecodes(t *testing.T) {
 		if (ev.body.text.indexOf("spam") >= 0) return {decision: "drop", reason: "spam in " + ev.message_id};
 		return {decision: "release", updated_body: {text: ev.body.text.replace("secret", "[redacted]")}};
 	}`)
-	r := New(nil)
+	r := New(nil, nil)
 	got, err := r.Run(context.Background(), h, "channel_publish", message("m1", `{"text":"buy spam"}`))
 	if err != nil || got.Decision != "drop" || got.Reason != "spam in m1" {
 		t.Fatalf("drop: got %+v, %v", got, err)
@@ -43,7 +43,7 @@ func TestCodeHook_AChannelDecisionDecodes(t *testing.T) {
 // without the message id every message drew the same numbers.
 func TestCodeHook_EachMessageHasItsOwnSeed(t *testing.T) {
 	h := channelHook(`function hook(ev) { return {decision: "release", updated_body: {r: Math.random()}}; }`)
-	r := New(nil)
+	r := New(nil, nil)
 	draw := func(id string) string {
 		t.Helper()
 		got, err := r.Run(context.Background(), h, "channel_publish", message(id, `{}`))
@@ -100,7 +100,7 @@ func TestCodeHook_AskedAnswerReplaysFromTheJournal(t *testing.T) {
 		Input: json.RawMessage(`{"op":"ask","options":["yes","no"],"question":"deliver m1?"}`),
 		Text:  `{"interrupt_id":"int_old","answer":"yes"}`,
 	}}}
-	got, err := New(fi).Run(hooks.WithAskSession(context.Background(), sess), h, "channel_publish", message("m1", `{}`))
+	got, err := New(fi, nil).Run(hooks.WithAskSession(context.Background(), sess), h, "channel_publish", message("m1", `{}`))
 	if err != nil || got.Decision != "release" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -119,7 +119,7 @@ func TestCodeHook_ANewAskGoesThroughTheSession(t *testing.T) {
 	}`)
 	fi := &fakeInterruption{answer: func(int, string) tools.Result { return answered("yes") }}
 	sess := &fakeSession{}
-	got, err := New(fi).Run(hooks.WithAskSession(context.Background(), sess), h, "channel_publish", message("m1", `{}`))
+	got, err := New(fi, nil).Run(hooks.WithAskSession(context.Background(), sess), h, "channel_publish", message("m1", `{}`))
 	if err != nil || got.Decision != "release" {
 		t.Fatalf("got %+v, %v", got, err)
 	}

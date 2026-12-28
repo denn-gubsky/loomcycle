@@ -45,14 +45,26 @@ const (
 	// same files reach 4.
 	maxRereads = 8
 
+	// maxLinks bounds how deep the parsed code goes, whether by brackets or by
+	// links of a chain: a + b + c, a?.b?.c, - - -a. The compiler goes down the
+	// rest of a chain for most of its links, so its time grows with the square of
+	// the length. In 14,860 published npm files the longest chain is 780.
+	maxLinks = 2000
+
 	// maxReadings bounds the ways to read one source the scan follows at once.
 	maxReadings = 64
 )
 
 // CompileBody parses and compiles operator JavaScript, the only way a body may
-// reach goja's parser: it first refuses one nested deeply enough to exhaust
-// the stack. Source maps are off: goja's default loader reads the path a
-// "//# sourceMappingURL=" comment names from the server's own filesystem.
+// reach goja's parser. It first refuses one nested deeply enough to exhaust the
+// stack, and between the parser and the compiler what the compiler would need
+// too much time or memory for (see prepare). Source maps are off: goja's default
+// loader reads the path a "//# sourceMappingURL=" comment names from the
+// server's own filesystem.
+//
+// The largest source that parses takes about 1.5 s of one core here, nearly all
+// of it for operator chains just under maxLinks. A source that does not parse
+// has no such bound: see checkNesting.
 //
 // goja's parser can panic on a malformed source. The ones known have unmatched
 // brackets, which checkNesting refuses; any other is an error here too, since
@@ -73,7 +85,9 @@ func CompileBody(name, src string) (prog *goja.Program, err error) {
 	if err != nil {
 		return nil, err
 	}
-	stopFolding(ast)
+	if err := prepare(ast); err != nil {
+		return nil, err
+	}
 	// Strict mode off matches ES5.1 authoring.
 	return goja.CompileAST(ast, false)
 }
@@ -148,8 +162,11 @@ type nestingScan struct {
 // by the wrong one) is refused here: goja would go on parsing after the error.
 //
 // The stack does not depend on any of this (see maxOpeners). The time does, and
-// is not bounded in general: after another syntax error goja goes on and may
-// take the rest for something else than the scan does. It cannot be interrupted.
+// is not bounded in general: after a syntax error the scan does not know, goja
+// goes on and may take the rest for something else than the scan does. Nor can a
+// parse be interrupted. So the scan reads tokens exactly as goja's lexer does
+// and refuses what is not one; what it still misses costs the caller a core for
+// as long as goja takes.
 func checkNesting(src string) error {
 	openers := 0
 	for i := 0; i < len(src); i++ {
@@ -215,6 +232,7 @@ var (
 	errTooNested       = fmt.Errorf("the code nests more than %d levels deep", maxNesting)
 	errUnclosed        = errors.New("syntax error: a bracket, a string, a template or a comment is not closed, or closed by the wrong one")
 	errArrow           = errors.New("syntax error: no parameters before =>")
+	errIllegal         = errors.New("syntax error: a character or an escape that is not allowed here")
 	errRereads         = fmt.Errorf("yield, and arrow functions in parameter defaults, nest more than %d deep", maxRereads)
 	errTooManyReadings = fmt.Errorf("too many places where a / may be a division or a regular expression; on one line, most likely; split the line")
 )
@@ -288,7 +306,10 @@ func (s *nestingScan) token() error {
 			return nil
 		}
 		return s.word()
-	case isWordByte(c):
+	case c >= '0' && c <= '9':
+		s.number(false)
+		return nil
+	case isWordByte(c) || c == '#':
 		return s.word()
 	}
 	// Not a word: only an operator can carry on the statement a newline ended.
@@ -338,9 +359,13 @@ func (s *nestingScan) token() error {
 		return s.colon()
 	case '.':
 		if s.at(1) >= '0' && s.at(1) <= '9' {
-			return s.word()
+			s.number(true)
+			return nil
 		}
-		if s.at(1) == '.' && s.at(2) == '.' {
+		if s.at(1) == '.' {
+			if s.at(2) != '.' {
+				s.broken = errIllegal
+			}
 			s.operator(3)
 			return nil
 		}
@@ -354,8 +379,10 @@ func (s *nestingScan) token() error {
 			return nil
 		}
 		s.operator(1)
-	default:
+	case '<', '>', '!', '&', '|', '~', '%', '^', '*':
 		s.operator(1)
+	default:
+		s.broken = errIllegal
 	}
 	return nil
 }
@@ -376,36 +403,183 @@ func (s *nestingScan) newline() {
 // position and its width, which is 0 when there is none.
 func (s *nestingScan) space() (rune, int) {
 	r, width := utf8.DecodeRuneInString(s.src[s.pos:])
-	if r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r) {
+	if r == '\ufeff' || unicode.IsSpace(r) {
 		return r, width
 	}
 	return r, 0
 }
 
-// isWordByte: identifiers, numbers, private names and escapes, and every byte
-// of a character outside ASCII, of which the caller has ruled out the spaces.
+// isWordByte: what an identifier is made of, a "\" that starts an escape and
+// every byte of a character outside ASCII included.
 func isWordByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-		c == '_' || c == '$' || c == '#' || c == '\\' || c >= 0x80
+		c == '_' || c == '$' || c == '\\' || c >= utf8.RuneSelf
 }
 
-// word reads an identifier, a keyword or a number.
-func (s *nestingScan) word() error {
+// identifier reads an identifier or a private name. It returns the empty string
+// for one written with an escape: such a word is never a keyword.
+func (s *nestingScan) identifier() string {
 	start := s.pos
-	number := s.src[start] >= '0' && s.src[start] <= '9' || s.src[start] == '.'
-	for s.pos < len(s.src) {
-		c := s.src[s.pos]
-		if !isWordByte(c) && !(number && c == '.') {
-			break
-		}
-		if c >= utf8.RuneSelf {
-			if _, width := s.space(); width > 0 {
-				break
+	if s.src[s.pos] == '#' {
+		s.pos++
+	}
+	name := s.pos
+	var unescaped strings.Builder // the name up to the end of its last escape
+	plain := s.pos                // where the text after that escape starts
+	for s.pos < len(s.src) && isWordByte(s.src[s.pos]) {
+		switch c := s.src[s.pos]; {
+		case c == '\\':
+			unescaped.WriteString(s.src[plain:s.pos])
+			r, width := unicodeEscape(s.src[s.pos:])
+			if width == 0 {
+				s.broken = errIllegal
+				return ""
 			}
+			unescaped.WriteRune(r)
+			s.pos += width
+			plain = s.pos
+			continue
+		case c >= utf8.RuneSelf:
+			_, width := utf8.DecodeRuneInString(s.src[s.pos:])
+			if _, space := s.space(); space > 0 {
+				goto end
+			}
+			s.pos += width
+			continue
 		}
 		s.pos++
 	}
-	w := s.src[start:s.pos]
+end:
+	unescaped.WriteString(s.src[plain:s.pos])
+	word := unescaped.String()
+	if start < name && word != "" {
+		word = "_" + word // goja lets a private name start with a digit
+	}
+	// goja's own rule decides which characters may stand in a name.
+	if !parser.IsIdentifier(word) {
+		s.broken = errIllegal
+	}
+	if plain > name {
+		return ""
+	}
+	return s.src[start:s.pos]
+}
+
+// unicodeEscape reads \uXXXX or \u{X…} at the start of src. The width is 0 when
+// there is none that is whole.
+func unicodeEscape(src string) (rune, int) {
+	if !strings.HasPrefix(src, `\u`) {
+		return 0, 0
+	}
+	start, most := 2, 6
+	braces := strings.HasPrefix(src, `\u{`)
+	if braces {
+		start, most = 3, len(src)
+	}
+	v, end := rune(0), start
+	for ; end < min(most, len(src)) && digitOf(src[end]) < 16; end++ {
+		v = min(v<<4|rune(digitOf(src[end])), utf8.MaxRune+1)
+	}
+	if braces {
+		if end == start || end == len(src) || src[end] != '}' {
+			return 0, 0
+		}
+		end++
+	} else if end != most {
+		return 0, 0
+	}
+	if v > utf8.MaxRune || v == '\\' {
+		return 0, 0
+	}
+	return v, end
+}
+
+// number reads a number the way goja does; dot says that it starts with one.
+func (s *nestingScan) number(dot bool) {
+	s.startsStatement()
+	s.set(tokOperand)
+	digits := func(base byte, separator bool) {
+		for {
+			c := s.at(0)
+			if d := digitOf(c); d >= base && !(separator && c == '_') {
+				return
+			}
+			s.pos++
+		}
+	}
+	decimal := true
+	switch {
+	case dot:
+		s.pos++
+		digits(10, true)
+	case s.src[s.pos] == '0':
+		s.pos++
+		switch c := s.at(0); c {
+		case 'x', 'X', 'o', 'O', 'b', 'B':
+			base := map[byte]byte{'x': 16, 'o': 8, 'b': 2}[c|0x20]
+			decimal = false
+			s.pos++
+			if digitOf(s.at(0)) >= base {
+				s.broken = errIllegal
+				return
+			}
+			digits(base, true)
+		case '.', 'e', 'E':
+		default: // an octal number of old
+			decimal = false
+			digits(8, false)
+		}
+	default:
+		digits(10, true)
+	}
+	if decimal {
+		if !dot && s.at(0) == '.' {
+			s.pos++
+			digits(10, true)
+		}
+		if s.at(0)|0x20 == 'e' {
+			s.pos++
+			if s.at(0) == '+' || s.at(0) == '-' {
+				s.pos++
+			}
+			if digitOf(s.at(0)) > 9 {
+				s.broken = errIllegal
+				return
+			}
+			digits(10, true)
+		}
+	}
+	if s.at(0)|0x20 == 'n' {
+		s.pos++
+		return
+	}
+	if s.pos < len(s.src) && isWordByte(s.src[s.pos]) {
+		if s.src[s.pos] >= utf8.RuneSelf {
+			if _, width := s.space(); width > 0 {
+				return
+			}
+		}
+		s.broken = errIllegal
+	}
+}
+
+// digitOf returns the value of a digit, or 16.
+func digitOf(c byte) byte {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0'
+	case c|0x20 >= 'a' && c|0x20 <= 'f':
+		return c | 0x20 - 'a' + 10
+	}
+	return 16
+}
+
+// word reads an identifier or a keyword.
+func (s *nestingScan) word() error {
+	w := s.identifier()
+	if s.broken != nil {
+		return nil
+	}
 	if s.prev == tokDot { // a property name, whatever it spells
 		s.set(tokOperand)
 		return nil
@@ -442,11 +616,7 @@ func (s *nestingScan) word() error {
 	case "return", "typeof", "new", "delete", "void", "throw", "extends":
 		s.set(tokOperator)
 	default:
-		if number {
-			s.set(tokOperand)
-		} else {
-			s.set(tokWord)
-		}
+		s.set(tokWord)
 	}
 	return nil
 }
@@ -505,7 +675,7 @@ func (s *nestingScan) slash() {
 	case '*':
 		for s.pos += 2; s.pos < len(s.src); s.pos++ {
 			switch {
-			case s.src[s.pos] == '\n' || s.src[s.pos] == '\r':
+			case s.lineEnd(s.pos):
 				s.newline()
 			case s.src[s.pos] == '*' && s.at(1) == '/':
 				s.pos += 2

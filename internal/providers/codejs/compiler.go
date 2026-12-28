@@ -12,6 +12,13 @@ import (
 	"github.com/dop251/goja"
 )
 
+// source is an agent's code and where its program is cached.
+type source struct {
+	name, text, hash string
+	byName           bool      // from the filesystem: cached by name as well
+	cached           *compiled // nil: not compiled yet
+}
+
 // compiled is one agent's parsed JS program plus the content hash of its
 // source. The hash is the provider.code_hash OTEL attribute (Decision 9) and
 // the AgentDef lineage field — it is what lets an operator answer "which code
@@ -64,14 +71,31 @@ func (c *compiler) agentFile(name string) string {
 	return filepath.Join(c.root, name, "index.js")
 }
 
-// load returns the compiled program for an agent, reading + parsing on the
-// first request and serving the cache thereafter. Errors are fail-loud:
+// load is find and compile in one, for the check at start: the operator's own
+// files, before the server runs anything.
+func (c *compiler) load(name string) (*compiled, error) {
+	src, err := c.find(name, "")
+	if err != nil {
+		return nil, err
+	}
+	return c.compile(src)
+}
+
+// find returns an agent's code: the inline body when there is one, else its
+// file, read on the first request and served from the cache thereafter. It does
+// not compile, which takes a slot (see Provider.runTurn). Errors are fail-loud:
 //   - the file is missing  → "code-agent <name>: no index.js at <path>"
-//   - the file won't parse  → the goja SyntaxError, wrapped with the path
+//   - the file won't parse  → the goja SyntaxError, wrapped with the path (compile)
 //
 // Both are surfaced at AgentDef load time (so a broken code-agent fails the
 // load, not the first fire) AND defended again here for the direct-Call path.
-func (c *compiler) load(name string) (*compiled, error) {
+func (c *compiler) find(name, inline string) (*source, error) {
+	if inline != "" {
+		// Unlike a file this is hashed on every turn rather than cached by name:
+		// a code_body is versioned (a new AgentDef version ships new bytes under
+		// the same name), so a by-name cache would serve a stale program.
+		return c.sourceOf(name, inline, false), nil
+	}
 	// By-name cache check FIRST so replay turns 2..N skip the disk read +
 	// hash entirely (the per-turn regression a content-hash-only lookup
 	// would introduce). Only valid names are ever stored, so an invalid
@@ -79,7 +103,7 @@ func (c *compiler) load(name string) (*compiled, error) {
 	c.mu.RLock()
 	if got, ok := c.fsCache[name]; ok {
 		c.mu.RUnlock()
-		return got, nil
+		return &source{name: name, hash: got.hash, cached: got}, nil
 	}
 	c.mu.RUnlock()
 
@@ -129,66 +153,47 @@ func (c *compiler) load(name string) (*compiled, error) {
 		}
 		return nil, fmt.Errorf("code-agent %q: reading %s: %w", name, path, err)
 	}
-	got, err := c.compileCached(name, string(src))
-	if err != nil {
-		return nil, err
-	}
-	// Memoize by name so subsequent turns skip the read+hash above.
-	c.mu.Lock()
-	if existing, ok := c.fsCache[name]; ok {
-		c.mu.Unlock()
-		return existing, nil
-	}
-	c.fsCache[name] = got
-	c.mu.Unlock()
-	return got, nil
+	return c.sourceOf(name, string(src), true), nil
 }
 
-// loadSource compiles an inline code-js body (substrate code_body), caching
-// by its content hash. name is used only for error messages — the cache key
-// is the hash, so two agents with byte-identical bodies share one compiled
-// program and a re-registered identical body is a no-op.
-//
-// Unlike the filesystem path this re-hashes the body on every turn rather than
-// caching by name: a code_body is versioned (a new AgentDef version ships new
-// bytes under the same name), so a by-name cache would serve a stale program.
-// The per-turn sha256 of a small body is cheap CPU (no I/O); a per-run resolve
-// that hashes once is the deferred optimization (see the review's altitude note).
-func (c *compiler) loadSource(name, src string) (*compiled, error) {
-	if src == "" {
-		return nil, fmt.Errorf("code-agent %q: empty inline code_body", name)
-	}
-	return c.compileCached(name, src)
-}
-
-// compileCached is the shared hash → cache → CompileBody core for both the
-// filesystem and inline paths. Keyed by sha256 of the source bytes.
-func (c *compiler) compileCached(name, src string) (*compiled, error) {
-	sum := sha256.Sum256([]byte(src))
-	key := hex.EncodeToString(sum[:])
-
-	c.mu.RLock()
-	if got, ok := c.cache[key]; ok {
+// sourceOf names a text by its hash and looks its program up.
+func (c *compiler) sourceOf(name, text string, byName bool) *source {
+	sum := sha256.Sum256([]byte(text))
+	src := &source{name: name, text: text, hash: hex.EncodeToString(sum[:]), byName: byName}
+	if !byName {
+		c.mu.RLock()
+		src.cached = c.cache[src.hash]
 		c.mu.RUnlock()
-		return got, nil
 	}
+	return src
+}
+
+// compile returns the program of src, compiling it once. Two agents with the
+// same bytes share it. CompileBody parses without executing; the sandbox
+// (sandbox.go) removes eval/Function regardless.
+func (c *compiler) compile(src *source) (*compiled, error) {
+	if src.cached != nil {
+		return src.cached, nil
+	}
+	c.mu.RLock()
+	got := c.cache[src.hash]
 	c.mu.RUnlock()
-
-	// CompileBody parses without executing; the sandbox (sandbox.go) removes
-	// eval/Function regardless.
-	prog, err := CompileBody(name, src)
-	if err != nil {
-		return nil, fmt.Errorf("code-agent %q: parse: %w", name, err)
+	if got == nil {
+		prog, err := CompileBody(src.name, src.text)
+		if err != nil {
+			return nil, fmt.Errorf("code-agent %q: parse: %w", src.name, err)
+		}
+		got = &compiled{prog: prog, hash: src.hash}
 	}
-	got := &compiled{prog: prog, hash: key}
-
 	c.mu.Lock()
-	// Re-check under the write lock: a concurrent loader may have won.
-	if existing, ok := c.cache[key]; ok {
-		c.mu.Unlock()
-		return existing, nil
+	defer c.mu.Unlock()
+	// Re-check under the write lock: a concurrent caller may have won.
+	if existing := c.cache[src.hash]; existing != nil {
+		got = existing
 	}
-	c.cache[key] = got
-	c.mu.Unlock()
+	c.cache[src.hash] = got
+	if src.byName {
+		c.fsCache[src.name] = got
+	}
 	return got, nil
 }
