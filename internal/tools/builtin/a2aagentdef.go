@@ -184,7 +184,7 @@ func (s *A2AAgentDef) execCreate(ctx context.Context, policy tools.A2AAgentDefPo
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.A2AAgentDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.A2AAgentDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
@@ -314,7 +314,7 @@ func (s *A2AAgentDef) execFork(ctx context.Context, policy tools.A2AAgentDefPoli
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.A2AAgentDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.A2AAgentDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -473,7 +473,7 @@ func (s *A2AAgentDef) bootstrapStatic(ctx context.Context, name string, static c
 	if err != nil {
 		return store.A2AAgentDefRow{}, err
 	}
-	if err := s.Store.A2AAgentDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID); err != nil {
+	if err := s.Store.A2AAgentDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 		// Bootstrap succeeded but couldn't promote — return the row;
 		// the next fork iteration finds it via the active-pointer retry.
 		return created, fmt.Errorf("promote bootstrap: %w", err)

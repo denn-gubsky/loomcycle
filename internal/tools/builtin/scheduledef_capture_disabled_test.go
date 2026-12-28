@@ -225,7 +225,7 @@ func TestScheduleDefTool_SnapshotRestoredDefReEnabledByForkKeepsCount(t *testing
 	if _, err := src.ScheduleDefCreate(bg, store.ScheduleDefRow{DefID: "sd_src", Name: "digest", Definition: body}); err != nil {
 		t.Fatal(err)
 	}
-	if err := src.ScheduleDefSetActive(bg, "", "digest", "sd_src", "t"); err != nil {
+	if err := src.ScheduleDefSetActive(bg, "", "digest", "sd_src", "t", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := src.ScheduleRunStateSeed(bg, "sd_src", time.Now()); err != nil {

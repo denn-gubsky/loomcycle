@@ -84,7 +84,7 @@ func TestResolveWebhook_TenantBootstrappedRowRunsInItsTenant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tool.Store.WebhookDefSetActive(ctx, "acme", "x", row.DefID, "a"); err != nil {
+	if err := tool.Store.WebhookDefSetActive(ctx, "acme", "x", row.DefID, "a", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	wd, ok := lookup.Webhook(ctx, tool.Store, nil, "acme", "x")

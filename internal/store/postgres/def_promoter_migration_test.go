@@ -152,3 +152,139 @@ func TestMigrate0150_ExistingActivePointersReadWithAnUnrecordedPromoter(t *testi
 	}
 	unrecorded("after down + up")
 }
+
+// TestMigrate0193_ExistingTriggerPointersReadWithAnUnrecordedPromoter is the
+// 0150 case for the families that gained the record in 0193.
+func TestMigrate0193_ExistingTriggerPointersReadWithAnUnrecordedPromoter(t *testing.T) {
+	dsn := pgDSNFromEnv(t)
+	ctx := context.Background()
+	schema := uniqueSchemaName(t)
+
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("dial postgres: %v", err)
+	}
+	defer admin.Close()
+	if _, err := admin.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	defer func() { _, _ = admin.Exec(ctx, `DROP SCHEMA `+schema+` CASCADE`) }()
+	storeDSN := appendOption(dsn, "search_path", schema+",public")
+
+	m, err := newMigrator(storeDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Migrate(192); err != nil {
+		closeMigrator(m)
+		t.Fatalf("migrate to 192: %v", err)
+	}
+	closeMigrator(m)
+
+	seed, err := pgxpool.New(ctx, storeDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tbl := range []struct{ defs, active, name, id string }{
+		{"schedule_defs", "schedule_def_active", "old-schedule", "chd_old"},
+		{"webhook_defs", "webhook_def_active", "old-webhook", "whd_old"},
+		{"a2a_agent_defs", "a2a_agent_def_active", "old-a2a_agent", "aad_old"},
+		{"a2a_server_card_defs", "a2a_server_card_def_active", "old-a2a_server_card", "acd_old"},
+		{"memory_backend_defs", "memory_backend_def_active", "old-memory_backend", "mbd_old"},
+		{"document_source_defs", "document_source_def_active", "old-document_source", "dsd_old"},
+	} {
+		for _, q := range []string{
+			`INSERT INTO ` + tbl.defs + `(def_id, name, version, definition, created_at, tenant_id) VALUES ('` + tbl.id + `', '` + tbl.name + `', 1, '{}', now(), 'acme')`,
+			`INSERT INTO ` + tbl.active + `(tenant_id, name, def_id, promoted_at) VALUES ('acme', '` + tbl.name + `', '` + tbl.id + `', now())`,
+		} {
+			if _, err := seed.Exec(ctx, q); err != nil {
+				seed.Close()
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	}
+	seed.Close()
+
+	st, err := Open(ctx, Config{DSN: storeDSN, MaxOpenConns: 4, AutoMigrate: true})
+	if err != nil {
+		t.Fatalf("Open (migrating up from 192): %v", err)
+	}
+	defer st.Close()
+
+	read := func() map[string]*store.DefPromoter {
+		t.Helper()
+		out := map[string]*store.DefPromoter{}
+		rScheduleDef, err := st.ScheduleDefGetActive(ctx, "acme", "old-schedule")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out["schedule"] = rScheduleDef.ActivePromoter
+		rWebhookDef, err := st.WebhookDefGetActive(ctx, "acme", "old-webhook")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out["webhook"] = rWebhookDef.ActivePromoter
+		rA2AAgentDef, err := st.A2AAgentDefGetActive(ctx, "acme", "old-a2a_agent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out["a2a_agent"] = rA2AAgentDef.ActivePromoter
+		rA2AServerCardDef, err := st.A2AServerCardDefGetActive(ctx, "acme", "old-a2a_server_card")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out["a2a_server_card"] = rA2AServerCardDef.ActivePromoter
+		rMemoryBackendDef, err := st.MemoryBackendDefGetActive(ctx, "acme", "old-memory_backend")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out["memory_backend"] = rMemoryBackendDef.ActivePromoter
+		rDocumentSourceDef, err := st.DocumentSourceDefGetActive(ctx, "acme", "old-document_source")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out["document_source"] = rDocumentSourceDef.ActivePromoter
+		return out
+	}
+	unrecorded := func(what string) {
+		t.Helper()
+		for fam, p := range read() {
+			if p == nil || p.Recorded() || p.Subject != nil {
+				t.Errorf("%s: %s promoter %+v, want unrecorded", what, fam, p)
+			}
+		}
+	}
+	unrecorded("after migrating")
+
+	member := store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: "dev", Class: "member"}, Class: store.DefPromoterMember}
+	for _, err := range []error{
+		st.ScheduleDefSetActive(ctx, "acme", "old-schedule", "chd_old", "a_new", member),
+		st.WebhookDefSetActive(ctx, "acme", "old-webhook", "whd_old", "a_new", member),
+		st.A2AAgentDefSetActive(ctx, "acme", "old-a2a_agent", "aad_old", "a_new", member),
+		st.A2AServerCardDefSetActive(ctx, "acme", "old-a2a_server_card", "acd_old", "a_new", member),
+		st.MemoryBackendDefSetActive(ctx, "acme", "old-memory_backend", "mbd_old", "a_new", member),
+		st.DocumentSourceDefSetActive(ctx, "acme", "old-document_source", "dsd_old", "a_new", member),
+	} {
+		if err != nil {
+			t.Fatalf("re-promote after migrating: %v", err)
+		}
+	}
+	for fam, p := range read() {
+		if p == nil || p.Class != store.DefPromoterMember || p.Subject == nil || !reflect.DeepEqual(*p.Subject, *member.Subject) {
+			t.Errorf("after re-promoting: %s promoter %+v, want %+v", fam, p, member)
+		}
+	}
+
+	down, err := newMigrator(storeDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeMigrator(down)
+	if err := down.Migrate(192); err != nil {
+		t.Fatalf("migrate down to 192: %v", err)
+	}
+	if err := down.Up(); err != nil {
+		t.Fatalf("migrate up again: %v", err)
+	}
+	unrecorded("after down + up")
+}

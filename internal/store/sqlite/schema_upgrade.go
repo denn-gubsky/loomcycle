@@ -508,6 +508,21 @@ func columnsSection3() schemaPlan {
 		// What a team walk's pause is about, as data; NULL for every row before
 		// and for a question no walk asked. Mirrors postgres 0187.
 		`ALTER TABLE interrupts ADD COLUMN walk_pause TEXT`,
+		// Who made the active version active (RFC HP), for the families the
+		// first promoter columns left out; NULL = the holder is unknown.
+		// Mirrors postgres 0193.
+		`ALTER TABLE schedule_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE schedule_def_active ADD COLUMN promoter_class TEXT`,
+		`ALTER TABLE webhook_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE webhook_def_active ADD COLUMN promoter_class TEXT`,
+		`ALTER TABLE a2a_agent_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE a2a_agent_def_active ADD COLUMN promoter_class TEXT`,
+		`ALTER TABLE a2a_server_card_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE a2a_server_card_def_active ADD COLUMN promoter_class TEXT`,
+		`ALTER TABLE memory_backend_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE memory_backend_def_active ADD COLUMN promoter_class TEXT`,
+		`ALTER TABLE document_source_def_active ADD COLUMN promoter_subject TEXT`,
+		`ALTER TABLE document_source_def_active ADD COLUMN promoter_class TEXT`,
 	}}
 }
 

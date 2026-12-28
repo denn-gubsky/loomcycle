@@ -201,7 +201,7 @@ func (s *MemoryBackendDef) execCreate(ctx context.Context, policy tools.MemoryBa
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.MemoryBackendDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.MemoryBackendDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
@@ -336,7 +336,7 @@ func (s *MemoryBackendDef) execFork(ctx context.Context, policy tools.MemoryBack
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.MemoryBackendDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.MemoryBackendDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -510,7 +510,7 @@ func (s *MemoryBackendDef) bootstrapStatic(ctx context.Context, name string, sta
 	if err != nil {
 		return store.MemoryBackendDefRow{}, err
 	}
-	if err := s.Store.MemoryBackendDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID); err != nil {
+	if err := s.Store.MemoryBackendDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 		// Bootstrap succeeded but couldn't promote — return the row;
 		// the next fork iteration finds it via the active-pointer retry.
 		return created, fmt.Errorf("promote bootstrap: %w", err)

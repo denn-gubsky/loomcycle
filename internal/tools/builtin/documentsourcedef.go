@@ -214,7 +214,7 @@ func (s *DocumentSourceDef) execCreate(ctx context.Context, policy tools.Documen
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.DocumentSourceDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.DocumentSourceDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
@@ -355,7 +355,7 @@ func (s *DocumentSourceDef) execFork(ctx context.Context, policy tools.DocumentS
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.DocumentSourceDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.DocumentSourceDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -527,7 +527,7 @@ func (s *DocumentSourceDef) bootstrapStatic(ctx context.Context, name string, st
 	if err != nil {
 		return store.DocumentSourceDefRow{}, err
 	}
-	if err := s.Store.DocumentSourceDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID); err != nil {
+	if err := s.Store.DocumentSourceDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 		// Bootstrap succeeded but couldn't promote — return the row;
 		// the next fork iteration finds it via the active-pointer retry.
 		return created, fmt.Errorf("promote bootstrap: %w", err)

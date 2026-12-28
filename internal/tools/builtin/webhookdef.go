@@ -281,7 +281,7 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
@@ -539,7 +539,7 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 		promote = *in.Promote
 	}
 	if promote {
-		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -820,7 +820,7 @@ func (s *WebhookDef) bootstrapStatic(ctx context.Context, name string, static co
 	if err != nil {
 		return store.WebhookDefRow{}, err
 	}
-	if err := s.Store.WebhookDefSetActive(ctx, "", name, created.DefID, ident.AgentID); err != nil {
+	if err := s.Store.WebhookDefSetActive(ctx, "", name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 		// Bootstrap succeeded but couldn't promote — return the row;
 		// the next fork iteration finds it via the active-pointer retry.
 		return created, fmt.Errorf("promote bootstrap: %w", err)

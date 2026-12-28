@@ -11719,14 +11719,14 @@ func testScheduleDefActivePointerIdempotent(t *testing.T, s store.Store) {
 	r1, _ := s.ScheduleDefCreate(ctx, mkScheduleDef("sd-active-1", "sched-active", ""))
 	r2, _ := s.ScheduleDefCreate(ctx, mkScheduleDef("sd-active-2", "sched-active", ""))
 
-	if err := s.ScheduleDefSetActive(ctx, "", "sched-active", r1.DefID, "test"); err != nil {
+	if err := s.ScheduleDefSetActive(ctx, "", "sched-active", r1.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.ScheduleDefGetActive(ctx, "", "sched-active")
 	if got.DefID != r1.DefID {
 		t.Errorf("active = %s, want %s", got.DefID, r1.DefID)
 	}
-	if err := s.ScheduleDefSetActive(ctx, "", "sched-active", r2.DefID, "test"); err != nil {
+	if err := s.ScheduleDefSetActive(ctx, "", "sched-active", r2.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.ScheduleDefGetActive(ctx, "", "sched-active")
@@ -11756,10 +11756,10 @@ func testScheduleDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Fatalf("create B: %v", err)
 	}
 
-	if err := s.ScheduleDefSetActive(ctx, "tenant-a", name, aRow.DefID, ""); err != nil {
+	if err := s.ScheduleDefSetActive(ctx, "tenant-a", name, aRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote A: %v", err)
 	}
-	if err := s.ScheduleDefSetActive(ctx, "tenant-b", name, bRow.DefID, ""); err != nil {
+	if err := s.ScheduleDefSetActive(ctx, "tenant-b", name, bRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote B: %v", err)
 	}
 
@@ -11778,7 +11778,7 @@ func testScheduleDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Errorf("tenant-b clobbered: got def_id=%q tenant=%q def=%s", gotB.DefID, gotB.TenantID, gotB.Definition)
 	}
 
-	if err := s.ScheduleDefSetActive(ctx, "tenant-b", name, aRow.DefID, ""); err == nil {
+	if err := s.ScheduleDefSetActive(ctx, "tenant-b", name, aRow.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (A's def under tenant-b) unexpectedly succeeded")
 	}
 }
@@ -11910,14 +11910,14 @@ func testA2AServerCardDefActivePointerIdempotent(t *testing.T, s store.Store) {
 	r1, _ := s.A2AServerCardDefCreate(ctx, mkA2AServerCardDef("ascd-active-1", "card-active", ""))
 	r2, _ := s.A2AServerCardDefCreate(ctx, mkA2AServerCardDef("ascd-active-2", "card-active", ""))
 
-	if err := s.A2AServerCardDefSetActive(ctx, "", "card-active", r1.DefID, "test"); err != nil {
+	if err := s.A2AServerCardDefSetActive(ctx, "", "card-active", r1.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.A2AServerCardDefGetActive(ctx, "", "card-active")
 	if got.DefID != r1.DefID {
 		t.Errorf("active = %s, want %s", got.DefID, r1.DefID)
 	}
-	if err := s.A2AServerCardDefSetActive(ctx, "", "card-active", r2.DefID, "test"); err != nil {
+	if err := s.A2AServerCardDefSetActive(ctx, "", "card-active", r2.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.A2AServerCardDefGetActive(ctx, "", "card-active")
@@ -11947,10 +11947,10 @@ func testA2AServerCardDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Fatalf("create B: %v", err)
 	}
 
-	if err := s.A2AServerCardDefSetActive(ctx, "tenant-a", name, aRow.DefID, ""); err != nil {
+	if err := s.A2AServerCardDefSetActive(ctx, "tenant-a", name, aRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote A: %v", err)
 	}
-	if err := s.A2AServerCardDefSetActive(ctx, "tenant-b", name, bRow.DefID, ""); err != nil {
+	if err := s.A2AServerCardDefSetActive(ctx, "tenant-b", name, bRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote B: %v", err)
 	}
 
@@ -11969,7 +11969,7 @@ func testA2AServerCardDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Errorf("tenant-b clobbered: got def_id=%q tenant=%q def=%s", gotB.DefID, gotB.TenantID, gotB.Definition)
 	}
 
-	if err := s.A2AServerCardDefSetActive(ctx, "tenant-b", name, aRow.DefID, ""); err == nil {
+	if err := s.A2AServerCardDefSetActive(ctx, "tenant-b", name, aRow.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (A's def under tenant-b) unexpectedly succeeded")
 	}
 }
@@ -12095,14 +12095,14 @@ func testA2AAgentDefActivePointerIdempotent(t *testing.T, s store.Store) {
 	r1, _ := s.A2AAgentDefCreate(ctx, mkA2AAgentDef("aad-active-1", "peer-active", ""))
 	r2, _ := s.A2AAgentDefCreate(ctx, mkA2AAgentDef("aad-active-2", "peer-active", ""))
 
-	if err := s.A2AAgentDefSetActive(ctx, "", "peer-active", r1.DefID, "test"); err != nil {
+	if err := s.A2AAgentDefSetActive(ctx, "", "peer-active", r1.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.A2AAgentDefGetActive(ctx, "", "peer-active")
 	if got.DefID != r1.DefID {
 		t.Errorf("active = %s, want %s", got.DefID, r1.DefID)
 	}
-	if err := s.A2AAgentDefSetActive(ctx, "", "peer-active", r2.DefID, "test"); err != nil {
+	if err := s.A2AAgentDefSetActive(ctx, "", "peer-active", r2.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.A2AAgentDefGetActive(ctx, "", "peer-active")
@@ -12132,10 +12132,10 @@ func testA2AAgentDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Fatalf("create B: %v", err)
 	}
 
-	if err := s.A2AAgentDefSetActive(ctx, "tenant-a", name, aRow.DefID, ""); err != nil {
+	if err := s.A2AAgentDefSetActive(ctx, "tenant-a", name, aRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote A: %v", err)
 	}
-	if err := s.A2AAgentDefSetActive(ctx, "tenant-b", name, bRow.DefID, ""); err != nil {
+	if err := s.A2AAgentDefSetActive(ctx, "tenant-b", name, bRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote B: %v", err)
 	}
 
@@ -12154,7 +12154,7 @@ func testA2AAgentDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Errorf("tenant-b clobbered: got def_id=%q tenant=%q def=%s", gotB.DefID, gotB.TenantID, gotB.Definition)
 	}
 
-	if err := s.A2AAgentDefSetActive(ctx, "tenant-b", name, aRow.DefID, ""); err == nil {
+	if err := s.A2AAgentDefSetActive(ctx, "tenant-b", name, aRow.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (A's def under tenant-b) unexpectedly succeeded")
 	}
 }
@@ -12284,14 +12284,14 @@ func testWebhookDefActivePointerIdempotent(t *testing.T, s store.Store) {
 	r1, _ := s.WebhookDefCreate(ctx, mkWebhookDef("wh-active-1", "hook-active", ""))
 	r2, _ := s.WebhookDefCreate(ctx, mkWebhookDef("wh-active-2", "hook-active", ""))
 
-	if err := s.WebhookDefSetActive(ctx, "", "hook-active", r1.DefID, "test"); err != nil {
+	if err := s.WebhookDefSetActive(ctx, "", "hook-active", r1.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.WebhookDefGetActive(ctx, "", "hook-active")
 	if got.DefID != r1.DefID {
 		t.Errorf("active = %s, want %s", got.DefID, r1.DefID)
 	}
-	if err := s.WebhookDefSetActive(ctx, "", "hook-active", r2.DefID, "test"); err != nil {
+	if err := s.WebhookDefSetActive(ctx, "", "hook-active", r2.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.WebhookDefGetActive(ctx, "", "hook-active")
@@ -12321,10 +12321,10 @@ func testWebhookDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Fatalf("create B: %v", err)
 	}
 
-	if err := s.WebhookDefSetActive(ctx, "tenant-a", name, aRow.DefID, ""); err != nil {
+	if err := s.WebhookDefSetActive(ctx, "tenant-a", name, aRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote A: %v", err)
 	}
-	if err := s.WebhookDefSetActive(ctx, "tenant-b", name, bRow.DefID, ""); err != nil {
+	if err := s.WebhookDefSetActive(ctx, "tenant-b", name, bRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote B: %v", err)
 	}
 
@@ -12343,7 +12343,7 @@ func testWebhookDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Errorf("tenant-b clobbered: got def_id=%q tenant=%q def=%s", gotB.DefID, gotB.TenantID, gotB.Definition)
 	}
 
-	if err := s.WebhookDefSetActive(ctx, "tenant-b", name, aRow.DefID, ""); err == nil {
+	if err := s.WebhookDefSetActive(ctx, "tenant-b", name, aRow.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (A's def under tenant-b) unexpectedly succeeded")
 	}
 }
@@ -12473,14 +12473,14 @@ func testMemoryBackendDefActivePointerIdempotent(t *testing.T, s store.Store) {
 	r1, _ := s.MemoryBackendDefCreate(ctx, mkMemoryBackendDef("mb-active-1", "backend-active", ""))
 	r2, _ := s.MemoryBackendDefCreate(ctx, mkMemoryBackendDef("mb-active-2", "backend-active", ""))
 
-	if err := s.MemoryBackendDefSetActive(ctx, "", "backend-active", r1.DefID, "test"); err != nil {
+	if err := s.MemoryBackendDefSetActive(ctx, "", "backend-active", r1.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.MemoryBackendDefGetActive(ctx, "", "backend-active")
 	if got.DefID != r1.DefID {
 		t.Errorf("active = %s, want %s", got.DefID, r1.DefID)
 	}
-	if err := s.MemoryBackendDefSetActive(ctx, "", "backend-active", r2.DefID, "test"); err != nil {
+	if err := s.MemoryBackendDefSetActive(ctx, "", "backend-active", r2.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.MemoryBackendDefGetActive(ctx, "", "backend-active")
@@ -12514,10 +12514,10 @@ func testMemoryBackendDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Fatalf("create B: %v", err)
 	}
 
-	if err := s.MemoryBackendDefSetActive(ctx, "tenant-a", name, aRow.DefID, ""); err != nil {
+	if err := s.MemoryBackendDefSetActive(ctx, "tenant-a", name, aRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote A: %v", err)
 	}
-	if err := s.MemoryBackendDefSetActive(ctx, "tenant-b", name, bRow.DefID, ""); err != nil {
+	if err := s.MemoryBackendDefSetActive(ctx, "tenant-b", name, bRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote B: %v", err)
 	}
 
@@ -12537,7 +12537,7 @@ func testMemoryBackendDefTenantIsolation(t *testing.T, s store.Store) {
 	}
 
 	// A def can only be promoted within its own tenant.
-	if err := s.MemoryBackendDefSetActive(ctx, "tenant-b", name, aRow.DefID, ""); err == nil {
+	if err := s.MemoryBackendDefSetActive(ctx, "tenant-b", name, aRow.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (A's def under tenant-b) unexpectedly succeeded")
 	}
 }
@@ -12668,14 +12668,14 @@ func testDocumentSourceDefActivePointerIdempotent(t *testing.T, s store.Store) {
 	r1, _ := s.DocumentSourceDefCreate(ctx, mkDocumentSourceDef("ds-active-1", "source-active", ""))
 	r2, _ := s.DocumentSourceDefCreate(ctx, mkDocumentSourceDef("ds-active-2", "source-active", ""))
 
-	if err := s.DocumentSourceDefSetActive(ctx, "", "source-active", r1.DefID, "test"); err != nil {
+	if err := s.DocumentSourceDefSetActive(ctx, "", "source-active", r1.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.DocumentSourceDefGetActive(ctx, "", "source-active")
 	if got.DefID != r1.DefID {
 		t.Errorf("active = %s, want %s", got.DefID, r1.DefID)
 	}
-	if err := s.DocumentSourceDefSetActive(ctx, "", "source-active", r2.DefID, "test"); err != nil {
+	if err := s.DocumentSourceDefSetActive(ctx, "", "source-active", r2.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.DocumentSourceDefGetActive(ctx, "", "source-active")
@@ -12706,10 +12706,10 @@ func testDocumentSourceDefTenantIsolation(t *testing.T, s store.Store) {
 		t.Fatalf("create B: %v", err)
 	}
 
-	if err := s.DocumentSourceDefSetActive(ctx, "tenant-a", name, aRow.DefID, ""); err != nil {
+	if err := s.DocumentSourceDefSetActive(ctx, "tenant-a", name, aRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote A: %v", err)
 	}
-	if err := s.DocumentSourceDefSetActive(ctx, "tenant-b", name, bRow.DefID, ""); err != nil {
+	if err := s.DocumentSourceDefSetActive(ctx, "tenant-b", name, bRow.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote B: %v", err)
 	}
 
@@ -12729,7 +12729,7 @@ func testDocumentSourceDefTenantIsolation(t *testing.T, s store.Store) {
 	}
 
 	// A def can only be promoted within its own tenant.
-	if err := s.DocumentSourceDefSetActive(ctx, "tenant-b", name, aRow.DefID, ""); err == nil {
+	if err := s.DocumentSourceDefSetActive(ctx, "tenant-b", name, aRow.DefID, "", store.DefPromoter{}); err == nil {
 		t.Error("cross-tenant promote (A's def under tenant-b) unexpectedly succeeded")
 	}
 }
@@ -12819,7 +12819,7 @@ func scheduleRuntimeFixture(t *testing.T, s store.Store, name string) string {
 	if _, err := s.ScheduleDefCreate(ctx, mkScheduleDef(defID, name, "")); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := s.ScheduleDefSetActive(ctx, "", name, defID, "test"); err != nil {
+	if err := s.ScheduleDefSetActive(ctx, "", name, defID, "test", store.DefPromoter{}); err != nil {
 		t.Fatalf("set active: %v", err)
 	}
 	return defID
@@ -12918,7 +12918,7 @@ func testScheduleRunStateListDueCarriesOwnerAndProvenance(t *testing.T, s store.
 		if _, err := s.ScheduleDefCreate(ctx, row); err != nil {
 			t.Fatalf("create %s: %v", r.id, err)
 		}
-		if err := s.ScheduleDefSetActive(ctx, r.owner, r.name, r.id, "test"); err != nil {
+		if err := s.ScheduleDefSetActive(ctx, r.owner, r.name, r.id, "test", store.DefPromoter{}); err != nil {
 			t.Fatalf("set active %s: %v", r.id, err)
 		}
 		if err := s.ScheduleRunStateSeed(ctx, r.id, now.Add(-time.Minute)); err != nil {

@@ -127,6 +127,7 @@ func captureSchedules(ctx context.Context, s store.Store, defs *ScheduleDefsSect
 			DefID:             p.DefID,
 			PromotedAt:        p.PromotedAt.UTC(),
 			PromotedByAgentID: p.PromotedByAgentID,
+			Promoter:          defPromoterEntry(p.Promoter),
 		})
 	}
 	return nil
@@ -424,6 +425,7 @@ func restoreScheduleDefActive(ctx context.Context, s store.Store, sec *ScheduleD
 			DefID:             e.DefID,
 			PromotedAt:        e.PromotedAt,
 			PromotedByAgentID: e.PromotedByAgentID,
+			Promoter:          defPromoterRow(e.Promoter),
 		})
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("schedule_def_active %s: %v", qualifiedName(e.TenantID, e.Name), err))
