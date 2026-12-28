@@ -53,15 +53,18 @@ var keyUses = map[string]struct {
 	"internal/api/http/queued_runs.go:recordQueuedInput Seal":          {StoreQueuedSecrets, 1},
 	"internal/cryptoops/hpke.go:sealHPKE Seal":                         {noStore + "an HPKE sender, not the credential sealer", 1},
 
+	"internal/credential/reseal.go:reseal Seal": {noStore + "moves a value already in one of the stores above", 1},
+
 	// The sealers those are made with.
+	"internal/keyrotation/status.go:NewKeys NewSealer":                       {noStore + "Reseal, over the stores above", 1},
 	"cmd/loomcycle/boot_wire.go:wireCredentials NewSealer":                   {noStore + "opens and seals the stores above", 1},
 	"internal/api/http/authgate_manage.go:PasswordGatesFromConfig NewSealer": {noStore + "opens and seals the TOTP secrets above", 1},
 
 	// Keyed hashes.
 	"internal/config/token_pepper.go:TokenHasher DeriveTokenPepper":                     {StoreOperatorTokens, 2},
 	"internal/api/http/authgate_manage.go:PasswordGatesFromConfig DerivePasswordPepper": {StorePasswords, 2},
-	"internal/api/http/authgate_password.go:secondFactorRows MAC":                       {StoreRecoveryCodes, 1},
-	"internal/api/http/authgate_password.go:checkSecondFactor MACs":                     {StoreRecoveryCodes, 1},
+	"internal/api/http/authgate_password.go:secondFactorRows RecoveryHash":              {StoreRecoveryCodes, 1},
+	"internal/api/http/authgate_password.go:checkSecondFactor RecoveryHashes":           {StoreRecoveryCodes, 1},
 	"internal/api/http/authgate_password.go:sourceKey MAC":                              {shortLived + "a sign-in throttle counter's name", 1},
 	"internal/api/http/authgate_password.go:sourceLoginKey MAC":                         {shortLived + "a sign-in throttle counter's name", 1},
 	"internal/api/http/authgate_password.go:loginTurnKey MAC":                           {shortLived + "one sign-in check at a time per login", 1},
@@ -263,13 +266,13 @@ func keyCall(call *ast.CallExpr) string {
 	switch {
 	case name == "Seal" && len(call.Args) == 2:
 		return name
-	case (name == "MAC" || name == "MACs") && len(call.Args) == 2:
+	case name == "MAC" && len(call.Args) == 2:
 		return name
 	case name == "Hash" && len(call.Args) > 0:
 		return name
 	case name == "Wrap" && len(call.Args) == 1:
 		return name
-	case name == "SealTOTP", name == "NewSealer":
+	case name == "SealTOTP", name == "NewSealer", name == "RecoveryHash", name == "RecoveryHashes":
 		return name
 	case strings.HasPrefix(name, "Derive") && len(call.Args) == 1:
 		return name

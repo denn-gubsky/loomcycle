@@ -181,3 +181,36 @@ func TestRestoreFailure_NamesNoValue(t *testing.T) {
 		t.Errorf("RestoreFailure = %q, %q", code, table)
 	}
 }
+
+// An agent's statement and a dump's go by the same rule for denied names.
+func TestDeniedFunctions_NoSpellingPassesEitherCheck(t *testing.T) {
+	for _, call := range []string{
+		`pg_read_file('x')`,
+		`PG_Read_File ('x')`,
+		`pg_catalog.pg_read_file('x')`,
+		`"pg_read_file"('x')`,
+		`"pg_catalog" . "pg_read_file" ('x')`,
+		"pg_read_file /* a (b */ -- c (\n ('x')",
+		`U&"pg_r\0065ad_file"('x')`,
+		`u&"pg_read_file"('x')`,
+		`pg_catalog.U&"pg_r!0065ad_file" UESCAPE '!' ('x')`,
+		`concat($$'$$, pg_read_file('x'))`,
+		`concat($a$ ' -- $a$, pg_read_file('x'))`,
+		`concat(E'\'', pg_read_file('x'), '')`,
+		"concat(E'a'\n'b\\'', pg_read_file(chr(97)), '')",
+	} {
+		if err := checkPGDumpStmt(`CREATE TABLE "s"."b" (x text DEFAULT ` + call + `)`); err == nil {
+			t.Errorf("dump: %s: taken", call)
+		}
+		stmt := `SELECT ` + call
+		if pgCheckWrappable(stmt) == nil && validateStatementForDialect(stmt, true, dialectPostgres) == nil {
+			t.Errorf("agent: %s: taken", call)
+		}
+	}
+	// A name with a doubled quote in it is another name, and text is not a call.
+	for _, ok := range []string{`"pg_read""_file"('x')`, `concat('pg_read_file(', $$pg_read_file('x')$$)`} {
+		if err := checkPGDumpStmt(`CREATE TABLE "s"."b" (x text DEFAULT ` + ok + `)`); err != nil {
+			t.Errorf("dump: %s: %v", ok, err)
+		}
+	}
+}
