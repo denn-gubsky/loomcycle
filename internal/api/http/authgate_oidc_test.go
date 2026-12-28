@@ -226,7 +226,7 @@ func (f *oidcFixture) startVia(peer, xff string) *httptest.ResponseRecorder {
 // An office signs in from one address: far more than 30 people within the
 // window all complete.
 func TestOIDCLogin_AnOfficeBehindOneAddressSignsIn(t *testing.T) {
-	f := newOIDCFixture(t, config.AuthIdentityMap{Tenant: "acme"}, nil)
+	f := newOIDCFixture(t, config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionAuto}, nil)
 	for i := range 60 {
 		if rec, _, _ := f.login(t, ""); rec.Header().Get("Location") != "/ui/" {
 			t.Fatalf("sign-in %d = %d %q", i+1, rec.Code, rec.Header().Get("Location"))
