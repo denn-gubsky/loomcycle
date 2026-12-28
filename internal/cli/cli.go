@@ -8,6 +8,7 @@
 //	loomcycle migrate up|down|status [--config Y]   — run Postgres schema migrations
 //	loomcycle migrate sqlite-to-postgres            — copy data between adapters
 //	loomcycle tokens rewrap [--def-id ID@FP]...     — list, then rewrap, pre-pepper tokens (cmd/loomcycle)
+//	loomcycle secrets status [--list] [--check]     — what still needs the previous secret key (cmd/loomcycle)
 //	loomcycle mcp [--config <yaml>]                 — run as MCP server (stdio, v0.8.15+)
 //
 // Each subcommand exposes a Run* function returning an exit code so the
@@ -80,6 +81,9 @@ func PrintHelp(w io.Writer, metaToolCount int) {
 	fmt.Fprintln(w, "    | [--all-listed <digest>]      or exactly the set the listing showed")
 	fmt.Fprintln(w, "  audit verify --tenant <t> | --operator | --all [--config <y>]")
 	fmt.Fprintln(w, "                                   check the store-backed audit chains")
+	fmt.Fprintln(w, "  secrets status [--list] [--check] [--json] [--config <y>]")
+	fmt.Fprintln(w, "                                   what still needs LOOMCYCLE_SECRET_KEY_PREVIOUS")
+	fmt.Fprintln(w, "                                   (writes nothing)")
 	fmt.Fprintln(w, "  otel user-hash <tenant> <user>   the loomcycle.user_hash this user's spans")
 	fmt.Fprintln(w, "                                   carry (needs LOOMCYCLE_SECRET_KEY)")
 	fmt.Fprintln(w, "  worker [--dispatcher <addrs>]    run a conversion worker that attaches to the")
