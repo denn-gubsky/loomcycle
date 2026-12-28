@@ -77,6 +77,11 @@ state, and a link a judge refuted or an operator rejected stays where it is.
   when it refuses one, the link is sent again without its title quotes, and
   those are counted in `evidence_dropped`.
 
+## Embeds
+
+A `![[target]]` line crosses as that line, in both directions, on every kind
+of binding. A sync never writes the target's text to the other side.
+
 ## Arguments
 
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document, as

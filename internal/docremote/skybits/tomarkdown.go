@@ -7,6 +7,8 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
 
 // splitSection cuts a section's own HTML into its heading and the HTML after
@@ -168,7 +170,7 @@ func inlineOf(n *html.Node, depth int) string {
 		return ""
 	}
 	if n.Type == html.TextNode {
-		return escapeText(collapseSpace(n.Data))
+		return embed.EscapeAround(collapseSpace(n.Data), escapeText)
 	}
 	if n.Type != html.ElementNode {
 		return ""

@@ -212,6 +212,17 @@ func gitHeadMerge(local, remote, base mdChunk, hasBase, firstSync bool, rule str
 	return "", true
 }
 
+// recanonBase puts a base in the form canonical gives now. The base was stored
+// in the form its sync compared in; without this a release that changes that
+// form (an embed line is no longer escaped) would make every part it touches
+// read as changed on both sides.
+func recanonBase(w *gitDocWork, canonical func(string) string) {
+	for i := range w.base {
+		w.base[i].body = canonical(w.base[i].body)
+	}
+	w.headBase.body = canonical(w.headBase.body)
+}
+
 // massChangeLimit is the most parts a sync with a base may change before the
 // guard stops it: a share of the base's parts (storage.sync_max_change_percent,
 // default 30%), and never fewer than three.

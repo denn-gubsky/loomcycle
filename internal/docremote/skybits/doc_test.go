@@ -164,3 +164,12 @@ func TestDocID_TakesAnIDOrADocumentURLOnly(t *testing.T) {
 		}
 	}
 }
+
+// An embed line is no Markdown for Skybits: it crosses as the text it is.
+func TestCanonical_KeepsAnEmbedLineAsWritten(t *testing.T) {
+	const src = "see ![[/kb/my_doc]] and [[/kb/link]]\n\n- ![[Some title]]"
+	const want = "see ![[/kb/my_doc]] and \\[\\[/kb/link\\]\\]\n\n- ![[Some title]]"
+	if got := Canonical(src); got != want || Canonical(got) != got {
+		t.Errorf("Canonical = %q (again %q), want %q", got, Canonical(got), want)
+	}
+}

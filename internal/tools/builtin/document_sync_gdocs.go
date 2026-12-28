@@ -216,6 +216,7 @@ func (d *Document) prepareGDocsDoc(ctx context.Context, key sqlmem.ScopeKey, msc
 	if w.headBase, w.hasHeadBase, err = d.loadSyncHead(ctx, key, b.DocumentID); err != nil {
 		return nil, err
 	}
+	recanonBase(w.gitDocWork, gdocs.Canonical)
 	w.hasBase = len(w.base) > 0 || w.hasHeadBase || b.RemoteRevision != ""
 	remoteTitle := w.headBase.title
 	if r.exists {

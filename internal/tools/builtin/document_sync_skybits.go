@@ -263,6 +263,7 @@ func (d *Document) prepareSkybitsDoc(ctx context.Context, key sqlmem.ScopeKey, m
 	}
 	// The title does not cross: it is this side's on both sides, in the base too.
 	w.headBase.title = w.local.headTitle
+	recanonBase(w.gitDocWork, skybits.Canonical)
 	w.hasBase = len(w.base) > 0 || w.hasHeadBase || b.RemoteRevision != ""
 	if !r.exists {
 		return w, nil

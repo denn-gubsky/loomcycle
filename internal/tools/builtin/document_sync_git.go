@@ -4,7 +4,8 @@ package builtin
 // repository, one direction per sync.
 //
 // A document crosses as its clean Markdown (export_md include_metadata:false,
-// without the provenance line an imported document's export carries) and comes
+// without the provenance line an imported document's export carries, and with
+// every `![[target]]` embed left as that line, never expanded) and comes
 // back split into parts by heading, keyed by heading path as import_md reimport
 // keys them (incomingEditionParts). Both sides are matched against the binding's
 // base, the parts as they were when the two last agreed (document_sync_base.go),
@@ -75,11 +76,18 @@ type gitLocalDoc struct {
 var errGitSyncNoRoundTrip = errors.New("the document's Markdown does not read back as the same parts (a body holding a heading line?), so it cannot be synced by part")
 
 // gitLocalSnapshot renders the document's parts in force as clean Markdown and
-// keys them. The render is export_md's (embeds expanded, no metadata, no
-// provenance line); the parts are that text read back, each paired with the
-// chunk it was rendered from. With omitImages an image's asset is rendered as
-// a link to its chunk (RFC IC Amendment 1), so the text, its parts and its hash
-// do not move when only the image does.
+// keys them. The render is export_md's without its metadata, its provenance
+// line and its embed expansion; the parts are that text read back, each paired
+// with the chunk it was rendered from. With omitImages an image's asset is
+// rendered as a link to its chunk (RFC IC Amendment 1), so the text, its parts
+// and its hash do not move when only the image does.
+//
+// EMBEDS STAY LITERAL. A remote's writer can add an `![[target]]` line, and the
+// person who made the binding may not be the one who runs the sync: expanding
+// one would send the remote a document the sync was never about, picked by the
+// first or read with the rights of the second. It would also replace the
+// author's embed in the remote with a copy of the text. Every sync kind that
+// works on text (git, Skybits, Google Docs) reads the document through here.
 func (d *Document) gitLocalSnapshot(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string, omitImages bool) (gitLocalDoc, error) {
 	roots, byParent, err := d.loadChunkTree(ctx, key, docID)
 	if err != nil {
@@ -90,7 +98,7 @@ func (d *Document) gitLocalSnapshot(ctx context.Context, key sqlmem.ScopeKey, ms
 		return gitLocalDoc{}, fmt.Errorf("document %s has no root", docID)
 	}
 	var b strings.Builder
-	if err := renderChunkTreeImages(d.liveTreeSource(ctx, key, mscope), &b, roots[:1], byParent, 0, false, omitImages); err != nil {
+	if err := renderChunkTreeWith(d.liveTreeSource(ctx, key, mscope), &b, roots[:1], byParent, 0, treeRender{omitImages: omitImages}); err != nil {
 		return gitLocalDoc{}, err
 	}
 	type walked struct{ id, parent, title string }

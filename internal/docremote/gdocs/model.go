@@ -13,6 +13,8 @@ import (
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
 
 // The model is the shape both sides meet in: a body as a list of paragraphs,
@@ -531,7 +533,7 @@ func renderRuns(rs []run, s int) string {
 func plainMD(s string) string {
 	parts := strings.Split(s, "\v")
 	for i, p := range parts {
-		parts[i] = escapeText(p)
+		parts[i] = embed.EscapeAround(p, escapeText)
 	}
 	return strings.Join(parts, "\\\n")
 }
