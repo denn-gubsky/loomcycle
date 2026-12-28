@@ -144,6 +144,10 @@ type Semaphore struct {
 	// parked counts the admitted runs that lent their slot while they wait for
 	// a person (RunSlot.LendParked). Not against maxQueue; see maxParked.
 	parked int
+	// woken counts those of them that wait in queue to take a slot back
+	// (RunSlot.Reclaim). Not against maxQueue either, or a person returning to
+	// many chats at once would have every other user's new run refused.
+	woken int
 	// perUser tracks active+queued runs per non-empty user_id.
 	// Both Acquire (with empty userID) and AcquireForUser write to
 	// the same global active/queued counters; only AcquireForUser
@@ -155,10 +159,10 @@ type Semaphore struct {
 	// v0.10.1 did.
 	perUser map[userKey]int
 	// admitted holds Wait-ers (work that was already admitted) in FIFO order;
-	// they are served before any new request. queue holds Acquire waiters,
-	// round-robin across (tenant, user): when a slot frees, the next user in
-	// turn gets it, so one user's burst cannot hold every other user back for
-	// the length of that burst.
+	// they are served before any new request. queue holds Acquire waiters and
+	// woken runs, round-robin across (tenant, user): when a slot frees, the
+	// next user in turn gets it, so one user's burst cannot hold every other
+	// user back for the length of that burst.
 	admitted []*semWaiter
 	queue    semQueue
 
@@ -185,6 +189,9 @@ type Semaphore struct {
 // the call signature.
 type Stats struct {
 	Active int
+	// Queued is the runs waiting for a slot. It includes the runs taking one
+	// back after a wait for a person, which do not count against the queue
+	// bound.
 	Queued int
 	// Lent is the admitted runs holding no global slot (RunSlot): a call of
 	// theirs waits for a provider lane, or they wait for a person.
@@ -494,7 +501,7 @@ func (s *Semaphore) Wait(ctx context.Context, rs *RunSlot, onQueue func()) (rele
 	if s.active < s.maxConcurrent {
 		s.active++
 		s.mu.Unlock()
-		return s.runRelease(key, nil, rs), false, nil
+		return s.runRelease(key, key, nil, rs), false, nil
 	}
 	w := &semWaiter{ch: make(chan struct{}, 1)}
 	s.admitted = append(s.admitted, w)
@@ -506,7 +513,7 @@ func (s *Semaphore) Wait(ctx context.Context, rs *RunSlot, onQueue func()) (rele
 
 	select {
 	case <-w.ch:
-		return s.runRelease(key, nil, rs), true, nil
+		return s.runRelease(key, key, nil, rs), true, nil
 	case <-ctx.Done():
 		s.cancelWaiter(w, key, nil)
 		return nil, true, ctx.Err()
@@ -556,7 +563,7 @@ func (s *Semaphore) WaitForUser(ctx context.Context, tenantID, userID string, rs
 	if s.active < s.maxConcurrent {
 		s.active++
 		s.mu.Unlock()
-		return s.runRelease(relKey, relQS, rs), shared, false, nil
+		return s.runRelease(key, relKey, relQS, rs), shared, false, nil
 	}
 	w := &semWaiter{ch: make(chan struct{}, 1)}
 	s.admitted = append(s.admitted, w)
@@ -568,7 +575,7 @@ func (s *Semaphore) WaitForUser(ctx context.Context, tenantID, userID string, rs
 
 	select {
 	case <-w.ch:
-		return s.runRelease(relKey, relQS, rs), shared, true, nil
+		return s.runRelease(key, relKey, relQS, rs), shared, true, nil
 	case <-ctx.Done():
 		s.cancelWaiter(w, relKey, relQS)
 		return nil, false, true, ctx.Err()
@@ -642,7 +649,7 @@ const (
 func (s *Semaphore) Stats() Stats {
 	s.mu.Lock()
 	qs := s.quotaStore
-	out := Stats{Active: s.active, Queued: s.queued, Lent: s.lent + s.parked, Parked: s.parked}
+	out := Stats{Active: s.active, Queued: s.queued + s.woken, Lent: s.lent + s.parked, Parked: s.parked}
 	// In-memory perUser is only authoritative in single-replica mode.
 	// Cluster mode reads from the DB below (after releasing s.mu so
 	// the round-trip doesn't block Acquire callers).
@@ -713,8 +720,8 @@ func (s *Semaphore) endRun(key userKey, qs userQuotaGate, holdsGlobal bool) {
 	}
 }
 
-// wakeNextLocked hands free global slots to waiters, oldest first, until the
-// slots or the waiters run out. Caller holds s.mu. Checking the cap here, not
+// wakeNextLocked hands free global slots to waiters, in nextWaiter's order,
+// until the slots or the waiters run out. Caller holds s.mu. Checking the cap here, not
 // in the callers, is what makes a reload hold: a lowered cap leaves a freed
 // slot unfilled while more than the cap still run, and a raised one fills
 // every new slot at once (SetCaps).
@@ -724,7 +731,11 @@ func (s *Semaphore) wakeNextLocked() {
 		if w == nil {
 			return
 		}
-		s.queued--
+		if w.woken {
+			s.woken--
+		} else {
+			s.queued--
+		}
 		s.active++
 		select {
 		case w.ch <- struct{}{}:

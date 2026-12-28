@@ -363,3 +363,100 @@ func TestRunSlot_ParkingMovesASlotLentForALane(t *testing.T) {
 	end()
 	wantSlots(t, s, 0, 0, 0, 0)
 }
+
+// One person returns to 40 idle chats at once, under the default caps. The
+// woken chats do not fill the queue, so no new run is refused, and they take
+// turns with the new ones: with three users waiting, each gets a slot within
+// three grants, and a new run of the same person's within six.
+func TestRunSlot_WokenRunsNeitherRefuseNorStarveNewRuns(t *testing.T) {
+	s := New(8, 32, 0).WithQueuedPerUserCap(16)
+	type grant struct {
+		who string
+		end func()
+	}
+	granted := make(chan grant, 64)
+	var chats []*RunSlot
+	var ends []func()
+	for range 40 {
+		rs, end := admitWithSlot(t, s, "", "alice")
+		if !rs.LendParked() {
+			t.Fatal("LendParked = false")
+		}
+		chats, ends = append(chats, rs), append(ends, end)
+	}
+	var busy []func()
+	for range 8 {
+		_, end := admitWithSlot(t, s, "", "busy")
+		busy = append(busy, end)
+	}
+	for i, rs := range chats {
+		go func() {
+			if rs.Reclaim(context.Background()) == nil {
+				granted <- grant{"alice's chat", ends[i]}
+			}
+		}()
+	}
+	waitQueued(t, s, 40)
+	for i, who := range []string{"bob", "", "alice"} { // "" is a schedule that names no user
+		go func() {
+			end, err := s.Admit(context.Background(), AdmitRequest{UserID: who, Ticket: "new " + who})
+			if err != nil {
+				t.Errorf("a new run of %q beside the woken chats: %v", who, err)
+				return
+			}
+			granted <- grant{"new " + who, end}
+		}()
+		waitQueued(t, s, 41+i)
+	}
+	pos := map[string]int{}
+	for _, who := range []string{"new bob", "new ", "new alice"} {
+		q, ok := s.Position(who)
+		if !ok {
+			t.Fatalf("%q has no position", who)
+		}
+		pos[who] = q.Position
+	}
+
+	// One slot frees at a time, so the order of the grants is the queue's.
+	at := map[string]int{}
+	next := busy[0]
+	for n := 1; n <= 43; n++ {
+		next()
+		select {
+		case g := <-granted:
+			if at[g.who] == 0 {
+				at[g.who] = n
+			}
+			next = g.end
+		case <-time.After(2 * time.Second):
+			t.Fatalf("grant %d never came: %+v", n, s.Stats())
+		}
+	}
+	for who, within := range map[string]int{"alice's chat": 3, "new bob": 3, "new ": 3, "new alice": 6} {
+		if at[who] == 0 || at[who] > within {
+			t.Errorf("%q started at grant %d, want within %d", who, at[who], within)
+		}
+		if p, ok := pos[who]; ok && p != at[who] {
+			t.Errorf("%q was told position %d and started at grant %d", who, p, at[who])
+		}
+	}
+	next()
+	for _, end := range busy[1:] {
+		end()
+	}
+	wantSlots(t, s, 0, 0, 0, 0)
+}
+
+// A run whose release fired early lends and waits for nothing any more: it is
+// not told to queue for a slot it can never hold.
+func TestRunSlot_AnEndedSlotIsNotLent(t *testing.T) {
+	s := New(1, 1, 0)
+	rs, end := admitWithSlot(t, s, "", "alice")
+	rs.LendParked()
+	end()
+	if rs.Lent() || !rs.TryReclaim() || rs.Reclaim(context.Background()) != nil || rs.LendParked() {
+		t.Error("an ended slot still counts as lent")
+	}
+	end()
+	wantSlots(t, s, 0, 0, 0, 0)
+}
