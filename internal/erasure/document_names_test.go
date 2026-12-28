@@ -207,7 +207,7 @@ func TestService_DeploymentWideCountsGoToAnAdminOnly(t *testing.T) {
 	}
 	callers := map[string]context.Context{"a tenant operator": as(auth.ScopeTenant), "open mode": context.Background()}
 	type answer struct {
-		notes    []string
+		notes    []string // the report's, then the dry run's
 		retained map[string]string
 	}
 	ask := func(ctx context.Context) answer {
@@ -220,7 +220,7 @@ func TestService_DeploymentWideCountsGoToAnAdminOnly(t *testing.T) {
 		if err != nil || len(dry.Errors) > 0 {
 			t.Fatalf("dry run: %v %v", err, dry.Errors)
 		}
-		return answer{rep.Notes, dry.Retained}
+		return answer{append(rep.Notes, dry.Notes...), dry.Retained}
 	}
 	before := map[string]answer{}
 	for name, ctx := range callers {
@@ -244,7 +244,28 @@ func TestService_DeploymentWideCountsGoToAnAdminOnly(t *testing.T) {
 		}
 	}
 	admin := ask(as(auth.ScopeAdmin))
-	if !strings.HasSuffix(admin.retained["stored_snapshots"], "Stored now: 3.") || !strings.Contains(admin.retained["auth_alarm_readers"], " 1 alarm(s)") {
-		t.Errorf("an admin reads %q and %q, want the numbers", admin.retained["stored_snapshots"], admin.retained["auth_alarm_readers"])
+	for _, want := range []string{"3 snapshot(s) are stored", "1 sign-in alarm(s) of this deployment"} {
+		if n := strings.Count(strings.Join(admin.notes, "\n"), want); n != 2 {
+			t.Errorf("an admin reads %q %d times, want it in the report's notes and the dry run's", want, n)
+		}
+	}
+	// What the audit record copies is the same whoever erased: the subject's
+	// tenant reads it.
+	live := func(ctx context.Context) *erasure.Result {
+		t.Helper()
+		res, err := s.Execute(ctx, erasure.ExecuteRequest{Tenant: "acme", Subject: "alice", Confirm: "alice"})
+		if err != nil || len(res.Errors) > 0 {
+			t.Fatalf("erasure: %v %v", err, res.Errors)
+		}
+		return &res
+	}
+	byAdmin, byOperator := live(as(auth.ScopeAdmin)), live(as(auth.ScopeTenant))
+	for _, f := range store.SubjectTraceDeploymentFamilies() {
+		if byAdmin.Retained[f] == "" || byAdmin.Retained[f] != byOperator.Retained[f] || byAdmin.Retained[f] != admin.retained[f] {
+			t.Errorf("retained %s = %q for an admin and %q for a tenant operator, want one text", f, byAdmin.Retained[f], byOperator.Retained[f])
+		}
+	}
+	if !strings.Contains(strings.Join(byAdmin.Notes, "\n"), "3 snapshot(s) are stored") {
+		t.Errorf("a live erasure's notes %v do not give an admin the number", byAdmin.Notes)
 	}
 }

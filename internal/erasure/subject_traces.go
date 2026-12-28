@@ -53,30 +53,29 @@ var retainedDeployment = map[string]string{
 		"deleted where they are kept.",
 }
 
-// deploymentCount is the sentence an admin gets after retainedDeployment's.
+// deploymentCount is an admin's note beside retainedDeployment.
 var deploymentCount = map[string]string{
-	store.SubjectTraceKeptAlarmReaders:    " %d alarm(s) carry this subject id, of whatever tenant.",
-	store.SubjectTraceKeptStoredSnapshots: " Stored now: %d.",
+	store.SubjectTraceKeptAlarmReaders:    "%d sign-in alarm(s) of this deployment carry this subject id as who read them, of whatever tenant.",
+	store.SubjectTraceKeptStoredSnapshots: "%d snapshot(s) are stored on this deployment now.",
 }
 
-// deploymentTraces is what to say about each deployment-wide family. A caller
-// with no principal (open mode) is not known to be an admin and gets no number.
-func (s *Service) deploymentTraces(ctx context.Context, subject string) (map[string]string, error) {
-	out := map[string]string{}
-	for _, f := range store.SubjectTraceDeploymentFamilies() {
-		out[f] = retainedDeployment[f]
-	}
+// deploymentNotes counts the deployment-wide families for an admin, and says
+// nothing to anybody else: a caller with no principal (open mode) is not known
+// to be one. The numbers go in the notes only. Deleted, Retained and Errors are
+// copied into the erasure's audit record, which the subject's tenant can read.
+func (s *Service) deploymentNotes(ctx context.Context, subject string) ([]string, error) {
 	if p, ok := auth.PrincipalFromContext(ctx); !ok || !auth.HasScope(p.Scopes, auth.ScopeAdmin) {
-		return out, nil
+		return nil, nil
 	}
 	n, err := s.Store.SubjectTraceCountDeployment(ctx, subject)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
-	for f := range out {
-		out[f] += fmt.Sprintf(deploymentCount[f], n[f])
+	var notes []string
+	for _, f := range store.SubjectTraceDeploymentFamilies() {
+		notes = append(notes, fmt.Sprintf(deploymentCount[f], n[f]))
 	}
-	return out, nil
+	return notes, nil
 }
 
 // retainedMessageContent goes with cleared publisher names.
@@ -127,13 +126,14 @@ func (s *Service) retainSubjectTraces(ctx context.Context, tenant, subject strin
 			res.Retained[f] = fmt.Sprintf(retainedTrace[f], n[f])
 		}
 	}
-	deployment, err := s.deploymentTraces(ctx, subject)
+	for f, text := range retainedDeployment {
+		res.Retained[f] = text
+	}
+	notes, err := s.deploymentNotes(ctx, subject)
 	if err != nil {
 		fail(subjectTracePlane, err)
 	}
-	for f, text := range deployment {
-		res.Retained[f] = text
-	}
+	res.Notes = append(res.Notes, notes...)
 	if s.SqlMem == nil {
 		return
 	}
@@ -149,13 +149,14 @@ func (s *Service) retainSubjectTraces(ctx context.Context, tenant, subject strin
 // removes in tier 1, what it keeps as notes.
 func (s *Service) reportSubjectTraces(ctx context.Context, tenant, subject string, set func(string, int64), fail func(string, error)) []string {
 	var notes []string
-	deployment, err := s.deploymentTraces(ctx, subject)
+	for _, f := range store.SubjectTraceDeploymentFamilies() {
+		notes = append(notes, retainedDeployment[f])
+	}
+	counts, err := s.deploymentNotes(ctx, subject)
 	if err != nil {
 		fail(subjectTracePlane, err)
 	}
-	for _, f := range store.SubjectTraceDeploymentFamilies() {
-		notes = append(notes, deployment[f])
-	}
+	notes = append(notes, counts...)
 	n, err := s.Store.SubjectTraceCount(ctx, tenant, subject)
 	if err != nil {
 		fail(subjectTracePlane, err)

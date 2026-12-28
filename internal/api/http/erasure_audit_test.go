@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/auditchain"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
@@ -209,5 +210,46 @@ func TestErasureConnector_RefusesWithoutAnAuditSink(t *testing.T) {
 	// A rejected request still never reaches the audit question.
 	if _, err := s.ErasureExecute(ctx, erasure.ExecuteRequest{Tenant: "t1", Subject: "alice", Confirm: "bob"}); !errors.Is(err, erasure.ErrConfirmMismatch) {
 		t.Errorf("confirm mismatch err = %v, want ErrConfirmMismatch", err)
+	}
+}
+
+// Snapshots and sign-in alarms belong to the whole deployment. An admin who
+// erases a tenant's user is told how many there are, and the erasure's record
+// goes to that tenant's audit chain, which its operator exports: the record
+// says they are kept and never how many.
+func TestErasure_AnAdminsDeploymentCountsStayOutOfTheTenantsAuditExport(t *testing.T) {
+	s, ts, st := overrideFixture(t)
+	sink, err := auditchain.NewStoreSink(st, auditchain.ChainKeys{Current: []byte("export-test-chain-key-32-bytes!!")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetEraseAudit(sink)
+	for _, id := range []string{"s1", "s2", "s3"} {
+		if err := st.SnapshotCreate(context.Background(), store.SnapshotRow{ID: id, SchemaVersion: 1, JSONContent: []byte(`{}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body := bearerCall(t, ts, adminBearer, "POST", "/v1/_erasure?tenant=acme", `{"subject":"zoe","dry_run":false,"confirm":"zoe"}`)
+	if code != 200 || !strings.Contains(body, "3 snapshot(s) are stored") {
+		t.Fatalf("the admin's erasure: %d %s, want the number of snapshots in its notes", code, body)
+	}
+	code, body = bearerCall(t, ts, opsBearer, "GET", "/v1/_audit", "")
+	if code != 200 || !strings.Contains(body, "erase_result") || !strings.Contains(body, store.SubjectTraceKeptStoredSnapshots) {
+		t.Fatalf("the tenant's export: %d %s, want the erasure's record", code, body)
+	}
+	for _, r := range exportLines(t, body) {
+		var ev audit.Event
+		if err := json.Unmarshal([]byte(r.Payload), &ev); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range store.SubjectTraceDeploymentFamilies() {
+			// The text's only digits are in its /v1/ routes.
+			if text := strings.ReplaceAll(ev.EraseRetained[f], "/v1/", "/"); strings.ContainsAny(text, "0123456789") {
+				t.Errorf("the tenant's audit record gives a deployment-wide number: %q", text)
+			}
+		}
+	}
+	if strings.Contains(body, "snapshot(s) are stored") {
+		t.Errorf("the tenant's audit export carries the admin's note: %s", body)
 	}
 }

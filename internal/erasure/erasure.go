@@ -1321,13 +1321,13 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 				"judgement call about someone else's scope, not a mechanical erasure.",
 			res.Residue.Rows, strings.Join(res.Residue.Scopes, ", "))
 	}
-	res.Notes = []string{
+	res.Notes = append([]string{
 		"tier-3 residue is traceable ONLY through the subject's chats, which this operation " +
 			"deletes. It is measured before anything is removed — but once the chats are gone " +
 			"no later query can find it again, and a report run afterwards will show residue 0 " +
 			"while the facts remain. THIS RESPONSE IS THE ONLY DURABLE RECORD OF WHAT WAS NOT " +
 			"REACHED — retain it.",
-	}
+	}, res.Notes...)
 	if req.DryRun {
 		res.Notes = append(res.Notes,
 			"DRY RUN — nothing was deleted. Re-send with dry_run:false and confirm:<subject> to execute.")

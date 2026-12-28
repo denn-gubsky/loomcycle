@@ -403,7 +403,7 @@ run. Items already consolidated are not carried: their facts are in the
   as it removes their memory. Restoring a snapshot taken before an
   erasure brings them back, as it brings back everything else.
   The erasure's report says so (`retained.stored_snapshots`), and tells
-  an admin how many are stored; after an erasure, delete the older ones
+  an admin how many are stored (`notes`); after an erasure, delete the older ones
   with `DELETE /v1/_snapshots/{id}`, and exported files where they are kept.
 
 ### Path names
