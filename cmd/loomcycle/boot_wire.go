@@ -286,7 +286,7 @@ func (b *boot) wireCredentials() {
 	// this same engine, in the tenant the def was read in.
 	peerCreds := builtin.NewPeerCredentials(credEngine, registerSecret)
 	memoryTool.PeerCredentials = peerCreds
-	agentDefTool.Credentials = peerCreds
+	b.agentDefTool.Credentials = peerCreds
 	documentTool.PeerCredentials = peerCreds
 	// Wire the $cred: header resolver the MCP http pool captured by reference
 	// in buildMCP. Identity comes from the per-request ctx (tenant + user + agent), so
