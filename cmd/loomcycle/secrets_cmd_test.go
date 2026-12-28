@@ -155,6 +155,37 @@ func TestSecretsStatus_RefusesWithoutTheServersKeyOrDatabase(t *testing.T) {
 	}
 }
 
+// A key pasted in the wrong place must not reach stderr, which is often a log.
+func TestSecrets_NeverRepeatsWhatWasTyped(t *testing.T) {
+	_, cfgPath := secretsCmdEnv(t, keyrotationtest.Key('b'), keyrotationtest.Key('a'))
+	const key = "cGFzdGVkLWJ5LW1pc3Rha2UtbWFzdGVyLWtleS0wMDA="
+	for _, args := range [][]string{
+		{key}, {"status", key}, {"status", "--config", cfgPath, key}, {"status", "--" + key}, {"status", "-" + key},
+		{"status", "--json=" + key}, {"status", "--check=" + key}, {"status", "--list", key, "--json"}, {"status", "--=" + key},
+	} {
+		code, out, errOut := runSecretsForTest(args...)
+		if code != 2 || !strings.Contains(errOut, "Usage: loomcycle secrets") {
+			t.Errorf("%d arguments, form %q: exit %d %q, want 2 and the usage", len(args), strings.ReplaceAll(args[len(args)-1], key, "KEY"), code, errOut)
+		}
+		if strings.Contains(out+errOut, "cGFzdGVk") {
+			t.Errorf("form %q: the key was printed", strings.ReplaceAll(strings.Join(args, " "), key, "KEY"))
+		}
+	}
+	if code, _, errOut := runSecretsForTest("status", "--help"); code != 2 || !strings.Contains(errOut, "-check") {
+		t.Errorf("--help: exit %d %q, want the flags", code, errOut)
+	}
+}
+
+func TestSecretsStatus_TellsARetiredCryptoVersionFromWork(t *testing.T) {
+	var b strings.Builder
+	printSecretsStatus(&b, keyrotation.Status{PreviousKey: "p", Retired: keyrotation.RetiredVersions{Previous: 2, Other: 1}}, nil, false)
+	for _, want := range []string{"2 retired versions under the previous key and 1 under an unknown one", "op=delete_version", "no longer needed"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, b.String())
+		}
+	}
+}
+
 func TestLogSecretKeyRotation_NamesBothKeyIDsOnlyDuringARotation(t *testing.T) {
 	a, b := keyrotationtest.Key('a'), keyrotationtest.Key('b')
 	keys := keyrotationtest.Keys(t, b, a)
