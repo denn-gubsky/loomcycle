@@ -58,7 +58,7 @@ func Opens(t *testing.T, st store.Store, key string, r Rows) {
 	}
 	res, _, err := eng.Resolve(ctx, Tenant, "", r.Subject, r.Plain)
 	check("the credential", []byte(res.Value), []byte(r.Secret), err)
-	res, _, err = eng.ResolveFor(netguard.WithPinnable(ctx), Tenant, "", r.Subject, r.Bound, "https://api.example.test/")
+	res, _, err = eng.ResolveFor(netguard.WithPinnable(ctx), Tenant, "", r.Subject, r.Bound, "https://api.example.test/v1")
 	check("the credential with allowed URLs", []byte(res.Value), []byte(r.Secret), err)
 	crypto, _, err := eng.ResolveCryptoKey(ctx, Tenant, "", r.Subject, r.Crypto, credential.Scopes{User: true})
 	check("the crypto key's first version", crypto.Versions[1], r.V1, err)

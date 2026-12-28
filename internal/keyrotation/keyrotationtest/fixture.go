@@ -106,7 +106,7 @@ func Fill(t *testing.T, st store.Store, key, suffix string) Rows {
 	login := "login-name"
 	_, err = eng.PutInline(ctx, credential.Identity{TenantID: Tenant, Scope: "tenant", Name: r.Plain}, r.Secret, nil, nil, nil)
 	ok(t, err)
-	_, err = eng.PutInline(ctx, user(r.Bound), r.Secret, nil, &[]string{"https://api.example.test/"}, &login)
+	_, err = eng.PutInline(ctx, user(r.Bound), r.Secret, nil, &[]string{"https://api.example.test"}, &login)
 	ok(t, err)
 	_, err = eng.PutCryptoKey(ctx, user(r.Crypto), "aes-256-gcm", r.V1, nil)
 	ok(t, err)
