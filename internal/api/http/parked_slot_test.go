@@ -3,13 +3,18 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // waitSlots waits until the semaphore reads want (its counters only), and
@@ -282,5 +287,95 @@ func TestInteractiveRun_KeepsItsRunSlotAfterItsClientLeaves(t *testing.T) {
 			waitRunStatus(t, g.st, runID, store.RunCancelled)
 			waitSlots(t, g.srv.sem, 0, 0, 0)
 		})
+	}
+}
+
+// What computes under a waiting run's slot: a resident sub-agent, and a program
+// bound to the run with a model budget. An agent that only may bind one does
+// not count.
+func TestSlotInUse_ReadsTheRunsResidentsAndLiveBindings(t *testing.T) {
+	h := newAppHarness(t)
+	h.defApp.ModelBudget = &config.AppModelBudget{Tokens: 1000}
+	ctx := tools.UpdateRunPolicy(h.runCtx, func(p *tools.RunPolicy) {
+		app := appGrant()
+		app.ModelBudget = &config.AppModelBudget{Tokens: 1000}
+		p.Workspace.App = app
+	})
+	s := &Server{appRuns: h.r, residentReg: newResidentRegistry()}
+	if s.slotInUse(ctx) {
+		t.Error("in use with nothing bound")
+	}
+	h.bind(t) // the harness's run holds a grant with no budget
+	if s.slotInUse(ctx) {
+		t.Error("in use for a program that may not call models")
+	}
+	h.done()
+	h.done = h.r.register(loop.LiveRun{Ctx: ctx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{h.path})})
+	h.bind(t)
+	if !s.slotInUse(ctx) {
+		t.Error("not in use with a program bound that may call models")
+	}
+	h.enabled.Store(false)
+	if s.slotInUse(ctx) {
+		t.Error("in use with workspace programs switched off")
+	}
+	s.residentReg.add(&residentChild{runID: "r_res", parentAgentID: "a_prog"})
+	if !s.slotInUse(ctx) {
+		t.Error("not in use with a resident sub-agent open")
+	}
+}
+
+// A run that has its slot again but not its session's cluster lock does not
+// compute: an interactive run's turn is stopped as it is armed, and a run with
+// no turn to stop is cancelled. It keeps trying for its patience first.
+func TestReleaseSessionWhileParked_ASlotWaitThatCannotRetakeTheLockStopsTheTurn(t *testing.T) {
+	setup := func(interactive bool, patience time.Duration) (*loop.RunOptions, *fakeClusterLocker, *string) {
+		locker := newFakeClusterLocker()
+		hold := &sessionHold{cluster: locker, id: "s_1", local: func() {}}
+		if !hold.reacquire() {
+			t.Fatal("could not take the lock")
+		}
+		opts := &loop.RunOptions{Interactive: interactive, OnEvent: func(providers.Event) {}}
+		cancelled := new(string)
+		(&Server{}).releaseSessionWhileParked(opts, &parkLock{hold: hold, sessionID: "s_1", slotPatience: patience},
+			context.Background(), false, func(reason string) { *cancelled = reason })
+		return opts, locker, cancelled
+	}
+	busy := "another request is in flight"
+
+	opts, locker, cancelled := setup(true, 0)
+	opts.OnSlotIdle(true)
+	release, ok := locker.TryLock(context.Background(), "s_1")
+	if !ok {
+		t.Fatal("the lock is still held while the run has no slot")
+	}
+	opts.OnSlotIdle(false)
+	turn, stop := context.WithCancelCause(context.Background())
+	opts.ArmTurnCancel(stop)()
+	if cause := context.Cause(turn); !errors.Is(cause, loop.ErrTurnCancelled) || !strings.Contains(cause.Error(), busy) {
+		t.Errorf("the interactive run's turn: cause %v, want it stopped as busy", cause)
+	}
+	if *cancelled != "" {
+		t.Errorf("the interactive run was cancelled: %s", *cancelled)
+	}
+	release()
+
+	opts, locker, cancelled = setup(false, 0)
+	opts.OnSlotIdle(true)
+	release, _ = locker.TryLock(context.Background(), "s_1")
+	opts.OnSlotIdle(false)
+	if !strings.Contains(*cancelled, busy) {
+		t.Errorf("the run that is not interactive: cancelled with %q, want the busy reason", *cancelled)
+	}
+	release()
+
+	// Held for longer than resumeBackoff, then let go: the answered run goes on.
+	opts, locker, cancelled = setup(false, 20*time.Second)
+	opts.OnSlotIdle(true)
+	release, _ = locker.TryLock(context.Background(), "s_1")
+	time.AfterFunc(2500*time.Millisecond, release)
+	opts.OnSlotIdle(false)
+	if *cancelled != "" || locker.holding() != 1 {
+		t.Errorf("cancelled %q with %d locks held, want the run to have its lock back", *cancelled, locker.holding())
 	}
 }

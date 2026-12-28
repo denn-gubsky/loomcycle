@@ -264,11 +264,14 @@ func continuationRefusal(err error) error {
 // in-process lock, which the run keeps until it ends.
 //
 // Used only on the run's goroutine (the loop's park, steer, slot and turn
-// hooks), or on that of the one tool call it is waiting for.
+// hooks), or on those of the one tool call it is waiting for.
 type parkLock struct {
 	hold      *sessionHold
 	sessionID string
 	released  bool
+	// slotPatience is how long the run, with a slot again after a wait, tries
+	// to take the lock back (slotRetakePatience).
+	slotPatience time.Duration
 	// retakeFailed: the operator turn that ended the park could not take the
 	// lock back; the turn it starts is cancelled when it is armed.
 	retakeFailed bool
@@ -292,22 +295,32 @@ func (p *parkLock) park() {
 var resumeBackoff = []time.Duration{25 * time.Millisecond, 50 * time.Millisecond, 100 * time.Millisecond,
 	200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond}
 
+// slotRetakePatience is how long a run that has its slot again after a question
+// or a wait for one keeps trying for the lock. Longer than resumeBackoff: giving
+// up cancels a run that is not interactive, with its person's answer, and no
+// client waits on the other side of this one. A database that cannot answer for
+// a moment reads as a held lock too. Bounded, as the run holds its slot.
+const slotRetakePatience = 30 * time.Second
+
 // resume takes the cluster lock back for the run's next turn, trying again
-// through resumeBackoff. false: another replica held it throughout (or ctx
-// ended), and the turn must not run.
-func (p *parkLock) resume(ctx context.Context) bool {
+// through resumeBackoff and then, at its last interval, until patience has
+// passed. false: another replica held it throughout (or ctx ended), and the
+// turn must not run.
+func (p *parkLock) resume(ctx context.Context, patience time.Duration) bool {
 	if !p.released {
 		return true
 	}
+	deadline := time.Now().Add(patience)
+	last := len(resumeBackoff) - 1
 	for i := 0; ; i++ {
 		if p.hold.reacquire() {
 			p.released = false
 			return true
 		}
-		if i == len(resumeBackoff) {
+		if i > last && !time.Now().Before(deadline) {
 			return false
 		}
-		t := time.NewTimer(resumeBackoff[i])
+		t := time.NewTimer(resumeBackoff[min(i, last)])
 		select {
 		case <-t.C:
 		case <-ctx.Done():
@@ -471,8 +484,8 @@ func (s *Server) releaseSessionWhileParked(opts *loop.RunOptions, p *parkLock, l
 	}
 	// retake takes the lock back for the turn about to run, or sees to it
 	// that the turn does not run.
-	retake := func() {
-		if p.resume(loopCtx) {
+	retake := func(patience time.Duration) {
+		if p.resume(loopCtx, patience) {
 			return
 		}
 		if stateful || !interactiveNow() {
@@ -486,14 +499,14 @@ func (s *Server) releaseSessionWhileParked(opts *loop.RunOptions, p *parkLock, l
 		if onSteer != nil {
 			onSteer(m)
 		}
-		retake()
+		retake(0)
 	}
 	opts.OnSlotIdle = func(idle bool) {
 		switch {
 		case idle:
 			p.park()
 		case !p.retakeFailed: // else this turn is already refused as busy
-			retake()
+			retake(p.slotPatience)
 		}
 	}
 	arm := opts.ArmTurnCancel

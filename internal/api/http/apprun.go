@@ -277,6 +277,23 @@ func (r *appRuns) live(runID string) (*appLiveRun, bool) {
 	return e, ok
 }
 
+// mayCallModels reports whether the live run runID has a binding with a model
+// budget: its program can make a model call at any moment.
+func (r *appRuns) mayCallModels(runID string) bool {
+	e, ok := r.live(runID)
+	if !ok {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, b := range e.bindings {
+		if b.budget != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func appRefused(code, format string, a ...any) *appgrant.Error {
 	return &appgrant.Error{Code: code, Detail: fmt.Sprintf(format, a...)}
 }
@@ -771,25 +788,23 @@ func (s *Server) runLoop(ctx context.Context, opts loop.RunOptions) (loop.RunRes
 	if s.appRuns != nil {
 		opts.OnLive = s.appRuns.register
 	}
-	opts.SlotInUse = func() bool { return s.slotInUse(ctx, opts.AgentName) }
+	opts.SlotInUse = func() bool { return s.slotInUse(ctx) }
 	return loop.Run(ctx, opts)
 }
 
 // slotInUse reports work that may compute under a waiting run's slot without
 // the loop knowing (loop.RunOptions.SlotInUse): a resident sub-agent, which an
 // operator or its parent's next turn can set to work, and a workspace program
-// granted model calls (a model_budget is required for those), which calls as
-// the run at any time. Neither takes a slot of its own, so the run keeps its.
-func (s *Server) slotInUse(ctx context.Context, agentName string) bool {
+// bound to the run with a model_budget (model calls require one), which calls
+// as the run at any time. Neither takes a slot of its own, so the run keeps
+// its. A program not bound yet does not count: most chats of an agent that may
+// start one never do.
+func (s *Server) slotInUse(ctx context.Context) bool {
 	rid := tools.RunIdentity(ctx)
 	if s.residentReg != nil && rid.AgentID != "" && s.residentReg.countByParent(rid.AgentID) > 0 {
 		return true
 	}
-	if s.appRuns == nil || !s.appRuns.enabled() {
-		return false
-	}
-	def, ok := s.lookupAgent(ctx, rid.TenantID, agentName)
-	return ok && def.Workspace != nil && def.Workspace.App != nil && def.Workspace.App.ModelBudget != nil
+	return s.appRuns != nil && s.appRuns.enabled() && s.appRuns.mayCallModels(tools.RunID(ctx))
 }
 
 // appDefGrant reads the run's agent definition as a new run of it would

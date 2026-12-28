@@ -39,7 +39,7 @@ type runAdmission struct {
 	defers []func()
 	// handOff flips true once a detached run's goroutine takes over the
 	// teardown (startDetachedLoop): from then on the defers here leave alone
-	// what it releases — the session lock among them.
+	// what it releases — the session lock and the run slot among them.
 	handOff bool
 
 	startingDraft  bool
@@ -780,7 +780,13 @@ func (a *runAdmission) admitBudgetAtStart() error {
 		}
 		return &tokenLimitError{info: a.limitDec.Refusal}
 	}
-	a.deferToEnd(a.release)
+	a.deferToEnd(func() {
+		// A detached run's slot is the run's until it ends: this call returns
+		// as soon as its caller leaves.
+		if !a.handOff {
+			a.release()
+		}
+	})
 	return nil
 }
 

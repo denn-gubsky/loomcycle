@@ -52,10 +52,9 @@ type startedRun struct {
 // ran inside the tick used to be.
 //
 // The run is an ordinary RunOnce on a ctx that does not end with the tick
-// (context.WithoutCancel), not RunInput.Detached: a Detached RunOnce releases
-// its admission slots when it returns, which here would be at once, leaving
-// the run outside the per-user gate. This way it holds its slots until it
-// ends, like a detached spawn batch's children (spawnDetached).
+// (context.WithoutCancel), not RunInput.Detached: a Detached RunOnce returns
+// when its caller's ctx ends, and this fire records the outcome from the call
+// that ran the run to its end, as a detached spawn batch does (spawnDetached).
 //
 // retry reports a run the full run queue refused: the caller gives the slot
 // back so the next tick fires it again.

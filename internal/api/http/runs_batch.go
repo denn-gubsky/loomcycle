@@ -70,10 +70,9 @@ func (s *Server) handleRunsBatch(w http.ResponseWriter, r *http.Request) {
 // RPC all end when the batch returns. So it runs under context.WithoutCancel —
 // keeping the caller's values (principal, tenant, confinement) — and stops only
 // through the cancel registry, like an interactive run. It is an ordinary
-// RunOnce on that ctx, not RunInput.Detached: a Detached RunOnce releases its
-// admission slots when it returns, which here would be at once, leaving the
-// batch's runs outside the per-user gate. This way each child holds its slots
-// until it ends, exactly as a join child does.
+// RunOnce on that ctx, not RunInput.Detached: a Detached RunOnce returns when
+// its caller's ctx ends, and nothing here ends that ctx. Each child holds its
+// slots until it ends, exactly as a join child does.
 //
 // A child that cannot start at once is registered as a queued run (RFC EI
 // P3) and its handle says "queued": like a started child it outlives the call,

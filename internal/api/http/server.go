@@ -5760,13 +5760,9 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	// review waits for a verdict: either can take far longer than a client
 	// keeps its stream, so neither stops when the client leaves (RFC ET P1
 	// decision D4, owner 2026-10-21), and a client re-attaches through
-	// GET /v1/runs/{run_id}/stream. Each holds its session until it ends
-	// (RunOnce hands the session lock to the detached run). Its run slot is
-	// held as a fresh detached run's is — until this request returns — except
-	// a review's: this request waits for the verdict, keeping the slot the
-	// held run runs in, as it always has.
+	// GET /v1/runs/{run_id}/stream. Each holds its session and its run slot
+	// until it ends (RunOnce hands both to the detached run).
 	in.Detached = body.Interactive || body.Review
-	in.HoldUntilEnd = body.Review
 
 	rs := &runStartStream{s: s, w: w, r: r, parent: connector.StripRuntimeParentContext(body.ParentContext)}
 	rs.run(in, func(err error) { s.writeRunStartError(w, r, err, true) })
