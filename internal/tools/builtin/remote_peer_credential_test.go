@@ -333,7 +333,7 @@ func plantDocumentSource(t *testing.T, s store.Store, tenant, body string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DocumentSourceDefSetActive(context.Background(), tenant, "peer", row.DefID, "planter"); err != nil {
+	if err := s.DocumentSourceDefSetActive(context.Background(), tenant, "peer", row.DefID, "planter", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 }

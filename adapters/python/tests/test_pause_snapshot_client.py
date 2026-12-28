@@ -243,6 +243,25 @@ async def test_restore_snapshot_passes_the_restored_map_through():
 
 
 @pytest.mark.asyncio
+async def test_restore_snapshot_returns_the_sqlmem_scopes_left_as_they_were():
+    client = _make_client()
+    fake, _ = _async_returning(pb.RestoreSnapshotResponse(
+        restored={"sqlmem_scopes_skipped": 1},
+        sqlmem_skipped=[pb.SqlMemSkippedRestore(
+            tenant="t", scope="user", scope_id="u",
+            tables=[pb.SqlMemSkippedTable(name="documents", reason="has_rows")],
+        )],
+    ))
+    client._stub.RestoreSnapshot = fake  # type: ignore[attr-defined]
+
+    result = await client.restore_snapshot(snapshot_id="snap_xyz")
+    assert result["sqlmem_skipped"] == [{
+        "tenant": "t", "scope": "user", "scope_id": "u",
+        "tables": [{"name": "documents", "reason": "has_rows"}],
+    }]
+
+
+@pytest.mark.asyncio
 async def test_restore_snapshot_reports_the_paused_runs_it_resumed():
     client = _make_client()
     fake, _ = _async_returning(pb.RestoreSnapshotResponse(

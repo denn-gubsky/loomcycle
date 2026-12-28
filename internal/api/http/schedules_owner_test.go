@@ -48,7 +48,7 @@ func TestSchedulesList_ReportsRetiredOwnerToken(t *testing.T) {
 		if _, err := st.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: defID, Name: name, TenantID: tenant, Definition: def}); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.ScheduleDefSetActive(ctx, tenant, name, defID, "test"); err != nil {
+		if err := st.ScheduleDefSetActive(ctx, tenant, name, defID, "test", store.DefPromoter{}); err != nil {
 			t.Fatal(err)
 		}
 	}

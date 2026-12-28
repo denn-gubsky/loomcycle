@@ -707,8 +707,8 @@ Requirements / notes:
   **superuser**: the scope roles own their tables, so `pg_dump` as the admin
   role fails with `permission denied for table …`. The runtime JSON snapshot
   includes SQL Memory too (see *Snapshot integration* below), but it is not a
-  backup: it is built in memory under a 512 MB cap, and a restore skips every
-  table that already holds a row. On sqlite back up the whole sqlmem root
+  backup: it is built in memory under a 512 MB cap, and a restore does not write
+  a scope whose own rows are in the way. On sqlite back up the whole sqlmem root
   (`<DataDir>/sqlmem/`, or `sqlmem_root`): each scope is a `<scope>.db` and a
   `<scope>.doc.db` (with their `-wal`/`-shm` sidecars), and the documents live
   only in the `.doc.db` files. A backup rule that matches `*.db` already covers
@@ -732,14 +732,16 @@ to one the runtime created itself. `run` scopes are never snapshotted.
   SQL Memory schema name in them to the target's name for that scope, so a dump
   from another installation, or one taken before `migrate-names`, lands under
   the target's own names. Table data is not rewritten.
-- **Idempotent, not a repair:** a restore skips every table that already holds
-  a row, without a warning, and still counts the scope in `sqlmem_scopes`. So a
-  restore into a scope in use does not bring lost rows or lost documents back,
-  and tables that happen to be empty are filled. Restore into an empty
-  deployment, or from a [backup](BACKUP.md).
+- **Whole or not at all, and not a repair:** a scope is restored only if each table
+  of the snapshot is missing or empty, or already holds every row the snapshot has
+  for it. If not, nothing in the scope is changed, it counts in
+  `sqlmem_scopes_skipped`, and `sqlmem_skipped` and a warning name the tables in
+  the way. So a second restore of the same snapshot succeeds, and a restore into a
+  scope in use does not bring lost rows or lost documents back. Restore into an
+  empty deployment, or from a [backup](BACKUP.md).
 - **Per-scope cap:** set `sqlmem_snapshot_max_scope_bytes` (off by default) and a
   scope whose serialized dump exceeds it is **excluded** from the snapshot and
-  recorded in the section's `skipped_scopes` (restore emits a warning) — so one
+  recorded in the section's `skipped_scopes` (capture and restore both warn) — so one
   runaway scope can't sink the whole capture or blow the 512 MB envelope cap.
   Snapshots are stored as a single row (`json_content`), so the whole envelope is
   materialized in memory regardless; this cap bounds *which* scopes are included,

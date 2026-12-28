@@ -204,13 +204,9 @@ func restoreInteractionHistorySection(ctx context.Context, rs *restoreRun) error
 				return err
 			}
 			// Phase 1 limitation: snapshot.Capture's interaction_history
-			// section is a stub (always empty events). When PR 3.x
-			// or 1.5 adds the store-side bulk event reader and the
-			// snapshot package populates this section, the restore
-			// path here writes events back. Today there's nothing
-			// to write, but we leave the loop in place for forward
-			// compatibility.
-			result.InteractionHistoryRestored = len(sec.Events)
+			// section is a stub (always empty events), and nothing here
+			// writes events back. InteractionHistoryRestored stays 0: it
+			// counts rows written.
 			if len(sec.Events) > 0 {
 				result.Warnings = append(result.Warnings,
 					"interaction_history events in envelope: Phase 1 restore does not write these back yet; see snapshot.go captureInteractionHistory")

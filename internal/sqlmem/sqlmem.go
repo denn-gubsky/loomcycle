@@ -160,6 +160,12 @@ type backend interface {
 	scopeExists(ctx context.Context, key ScopeKey) (bool, error)
 	exportScope(ctx context.Context, key ScopeKey) (*ScopeDump, error)
 	restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error
+	// tableStates compares each dumped table with the plane's live one of the
+	// same name, index-aligned. It never creates the plane: one that does not
+	// exist, or does not count yet, has no tables.
+	tableStates(ctx context.Context, key ScopeKey, tables []TableDump) ([]tableState, error)
+	// isSplit reports whether the scope has its doc plane (see markSplit).
+	isSplit(ctx context.Context, key ScopeKey) (bool, error)
 	// agentTables returns which of the named tables the scope's agent plane
 	// holds; adoptTables moves those into the doc plane (see AdoptAgentTables).
 	agentTables(ctx context.Context, key ScopeKey, tables []string) ([]string, error)
