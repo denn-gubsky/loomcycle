@@ -128,13 +128,21 @@ func TestTriggerDef_AForkCarriesALiteralOnlyForWhoWroteIt(t *testing.T) {
 				return `{"op":"fork","name":"` + name + `","parent_def_id":"` + parent + `","overlay":` + overlay + `}`
 			}
 
+			// A member's schedule runs as itself, so carol's fork of dev's says so.
+			carols := func(overlay string) string {
+				if f.name != "schedule" {
+					return overlay
+				}
+				return strings.Replace(overlay, "{", `{"user_id":"carol",`, 1)
+			}
+
 			name, id := proposal()
-			out, got := must("carol's fork", carol, fork(name, id, f.own))
+			out, got := must("carol's fork", carol, fork(name, id, carols(f.own)))
 			check("a colleague who takes the name", got, false)
 			if missing, _ := out["disabled_until_credentials_supplied"].([]any); len(missing) != 1 || missing[0] != "k" {
 				t.Errorf("the answer does not name the missing key: %v", out)
 			}
-			_, got = must("carol supplies the key", carol, fork(name, id, `{"enabled":true,"user_credentials":{"k":"dummy-2"}}`))
+			_, got = must("carol supplies the key", carol, fork(name, id, carols(`{"enabled":true,"user_credentials":{"k":"dummy-2"}}`)))
 			if body := f.stored(got); strings.Contains(body, "capture_disabled") || !strings.Contains(body, "dummy-2") {
 				t.Errorf("a supplied key: %s", body)
 			}
@@ -144,7 +152,7 @@ func TestTriggerDef_AForkCarriesALiteralOnlyForWhoWroteIt(t *testing.T) {
 			check("the author", got, true)
 			_, got = must("the author's run's fork", tools.WithRunID(signIn(f.base, tools.TierRun, "dev", member), "r1"), `{"op":"fork","name":"`+name+`","promote":false,"overlay":`+f.own+`}`)
 			check("the author's own run", got, true)
-			_, got = must("a colleague's run's fork", tools.WithRunID(signIn(f.base, tools.TierRun, "carol", member), "r2"), `{"op":"fork","name":"`+name+`","promote":false,"overlay":`+f.own+`}`)
+			_, got = must("a colleague's run's fork", tools.WithRunID(signIn(f.base, tools.TierRun, "carol", member), "r2"), `{"op":"fork","name":"`+name+`","promote":false,"overlay":`+carols(f.own)+`}`)
 			check("a colleague's run", got, false)
 
 			name, id = proposal()
@@ -152,7 +160,9 @@ func TestTriggerDef_AForkCarriesALiteralOnlyForWhoWroteIt(t *testing.T) {
 			check("an operator", got, true)
 
 			if f.name == "schedule" {
-				name, id = proposal()
+				// The one version of somebody else's a member may edit the hooks
+				// of: an operator's proposal of a schedule that runs as it.
+				_, id = must("the operator's proposal for carol", ops, `{"op":"create","name":"for-carol","promote":false,"overlay":`+carols(f.overlay)+`}`)
 				hook := `{"op":"add_hook","def_id":"` + id + `","hook":{"kind":"memory.set","scope":"user","key":"x"}}`
 				_, got = must("carol's hook edit", carol, hook)
 				check("a colleague's hook edit", got, false)
