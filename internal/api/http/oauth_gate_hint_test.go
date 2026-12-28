@@ -283,9 +283,14 @@ func TestOAuthGateHint_AClientChangedMeanwhileGetsNoRedirect(t *testing.T) {
 // misconfiguration) stays on loomcycle's page.
 func TestOAuthGateHint_AFailedStartGoesBackToTheApp(t *testing.T) {
 	t.Run("throttled", func(t *testing.T) {
-		_, af := newHintFixture(t, config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionAuto}, nil)
-		for i := 0; i < loginStartLimit; i++ {
-			if rec, lc := hintStart(t, af); rec.Code != http.StatusSeeOther || lc == nil {
+		f, af := newHintFixture(t, config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionAuto}, nil)
+		if rec, lc := hintStart(t, af); rec.Code != http.StatusSeeOther || lc == nil {
+			t.Fatalf("first start refused: %d %q", rec.Code, rec.Header().Get("Location"))
+		}
+		// The rest of the address's starts come from the login page: as many
+		// hinted ones would meet authorize's own throttle first.
+		for i := 1; i < loginStartLimit; i++ {
+			if rec := f.start(t, "", ""); cookieNamed(rec, loginCookiePlain) == nil {
 				t.Fatalf("start %d refused: %d %q", i, rec.Code, rec.Header().Get("Location"))
 			}
 		}
