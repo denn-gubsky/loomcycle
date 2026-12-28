@@ -44,5 +44,6 @@ describe("isHeldBack", () => {
     expect(isHeldBack("active_pointers_refused")).toBe(true);
     expect(isHeldBack("sqlmem_scopes")).toBe(false);
     expect(isHeldBack("sqlmem_scopes_skipped")).toBe(true);
+    expect(isHeldBack("sqlmem_scopes_failed")).toBe(true);
   });
 });

@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	iofs "io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // v0.8.17 PR 4: CLI subcommands for the snapshot HTTP surface.
@@ -78,8 +81,7 @@ type snapshotRestoreResp struct {
 	// it, which then prints the typed subset as before.
 	Restored map[string]int `json:"restored,omitempty"`
 
-	// SqlMemSkipped names the SQL Memory scopes left as they were, and the
-	// tables in the way.
+	// SqlMemSkipped names the SQL Memory scopes not brought back, and why.
 	SqlMemSkipped []snapshotSkippedScope `json:"sqlmem_skipped,omitempty"`
 }
 
@@ -87,6 +89,7 @@ type snapshotSkippedScope struct {
 	Tenant  string `json:"tenant"`
 	Scope   string `json:"scope"`
 	ScopeID string `json:"scope_id"`
+	Reason  string `json:"reason"`
 	Tables  []struct {
 		Name   string `json:"name"`
 		Reason string `json:"reason"`
@@ -102,10 +105,10 @@ func RunSnapshot(args []string, stdout, stderr io.Writer) int {
 	target := fs.String("target", defaultBaseURL(), "loomcycle base URL")
 	token := registerTokenFlag(fs)
 	description := fs.String("description", "", "free-text label stored on snapshots.label (operator's marker)")
-	includeHistory := fs.Bool("include-history", false, "also capture interaction_history (large; opt-in)")
+	includeHistory := fs.Bool("include-history", false, "add an interaction_history section; it is empty today, chats are not captured")
 	since := fs.String("since", "", "RFC3339 timestamp; only honoured with --include-history")
 	maxBytes := fs.Int64("max-bytes", 0, "size cap for this snapshot in bytes; 0 ⇒ the server default, 512 MiB")
-	httpTimeout := fs.Duration("http-timeout", 5*time.Minute, "client-side HTTP timeout (capture reads every section; large stores need this generous)")
+	httpTimeout := fs.Duration("http-timeout", 30*time.Minute, "client-side HTTP timeout (capture reads every section; large stores need this generous)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -134,7 +137,7 @@ func RunSnapshot(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout)
 	for _, w := range out.Warnings {
-		fmt.Fprintf(stderr, "warning: %s\n", w)
+		fmt.Fprintf(stderr, "warning: %s\n", oneLine(w))
 	}
 	return 0
 }
@@ -253,13 +256,16 @@ func RunSnapshotsDelete(args []string, stdout, stderr io.Writer) int {
 // {"json": <envelope>} body. The {id} path segment is ignored when
 // an inline envelope is supplied. Operators use this to import an
 // envelope file onto a fresh loomcycle instance.
+//
+// Exit codes: 0 everything was restored or already there, 1 the restore failed,
+// 2 wrong use, 3 it ran but left something out (restoreIncomplete).
 func RunRestore(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	target := fs.String("target", defaultBaseURL(), "loomcycle base URL")
 	token := registerTokenFlag(fs)
-	includeHistory := fs.Bool("include-history", false, "also restore interaction_history events")
-	httpTimeout := fs.Duration("http-timeout", 10*time.Minute, "client-side HTTP timeout (per-section idempotent inserts, large envelopes take time)")
+	includeHistory := fs.Bool("include-history", false, "read the snapshot's interaction_history section; no chats are written back today")
+	httpTimeout := fs.Duration("http-timeout", 3*time.Hour, "client-side HTTP timeout; the server goes on with a restore the client gave up on, and logs its result")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -287,6 +293,10 @@ func RunRestore(args []string, stdout, stderr io.Writer) int {
 	url := strings.TrimRight(*target, "/") + "/v1/_snapshots/inline/restore"
 	rc, resp, err := doAdminRequest(http.MethodPost, url, *token, body, *httpTimeout)
 	if err != nil {
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() {
+			fmt.Fprintln(stderr, "loomcycle: no answer in time. If the server has begun the restore it goes on, and logs \"snapshot restore finished\" with the result.")
+		}
 		return failOp(stderr, "POST %s: %v", url, err)
 	}
 	if rc != 0 {
@@ -332,24 +342,67 @@ func RunRestore(args []string, stdout, stderr io.Writer) int {
 			out.PausedRunsRestored, out.TranscriptEventsRestored, out.SynthesizedSessions)
 	}
 	for _, s := range out.SqlMemSkipped {
+		// A table's name is an agent's own text.
 		tables := make([]string, len(s.Tables))
 		for i, t := range s.Tables {
-			tables[i] = t.Name + " (" + t.Reason + ")"
+			tables[i] = fmt.Sprintf("%q (%s)", t.Name, oneLine(t.Reason))
 		}
-		fmt.Fprintf(stdout, "not restored sqlmem scope %s/%s/%s: %s\n", s.Tenant, s.Scope, s.ScopeID, strings.Join(tables, ", "))
+		why := oneLine(s.Reason)
+		if len(tables) > 0 {
+			why += ": " + strings.Join(tables, ", ")
+		}
+		fmt.Fprintf(stdout, "not restored sqlmem scope %s/%s/%s: %s\n", oneLine(s.Tenant), oneLine(s.Scope), oneLine(s.ScopeID), why)
 	}
 	for _, w := range out.Warnings {
-		fmt.Fprintf(stderr, "warning: %s\n", w)
+		fmt.Fprintf(stderr, "warning: %s\n", oneLine(w))
+	}
+	if left := restoreIncomplete(out); left != "" {
+		fmt.Fprintf(stderr, "loomcycle: the restore left something out: %s\n", left)
+		return exitRestoreIncomplete
 	}
 	return 0
+}
+
+// exitRestoreIncomplete is RunRestore's code for a restore that ran and left
+// something out; the errors are 1 and 2.
+const exitRestoreIncomplete = 3
+
+// restoreIncomplete lists the counts of what a restore skipped or failed to write,
+// "" when there are none. A row this host's rules refused does not count: that is
+// the restore doing its work. Nor does a workspace: the count includes those the
+// target already holds, as every second restore of a snapshot finds them.
+func restoreIncomplete(out snapshotRestoreResp) string {
+	var left []string
+	for k, n := range out.Restored {
+		if n > 0 && k != "workspaces_skipped" && (strings.HasSuffix(k, "_skipped") || strings.HasSuffix(k, "_failed")) {
+			left = append(left, fmt.Sprintf("%s=%d", k, n))
+		}
+	}
+	sort.Strings(left)
+	return strings.Join(left, " ")
+}
+
+// oneLine escapes what could forge a line of output or drive the terminal: the
+// server's warnings quote names and errors that hold an agent's own text.
+func oneLine(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
 }
 
 // heldBackCounter reports whether a `restored` map key counts rows the restore
 // held back rather than wrote live: a refused definition or active pointer
 // (`*_refused`), a workspace, team channel row or SQL Memory scope left out
-// (`*_skipped`), or a trigger written disabled because the snapshot stripped
+// (`*_skipped`), a SQL Memory scope an error stopped (`*_failed`), or a trigger written disabled because the snapshot stripped
 // its literal credentials. The web UI's restoreSummary.ts splits the map the
 // same way.
 func heldBackCounter(key string) bool {
-	return strings.HasSuffix(key, "_refused") || strings.HasSuffix(key, "_skipped") || key == "defs_disabled_for_credentials"
+	return strings.HasSuffix(key, "_refused") || strings.HasSuffix(key, "_skipped") || strings.HasSuffix(key, "_failed") || key == "defs_disabled_for_credentials"
 }

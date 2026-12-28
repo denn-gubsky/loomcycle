@@ -31,7 +31,7 @@ func TestSnapshotTools_CarryRestoredMapAndCaptureWarnings(t *testing.T) {
 		mockConnector: &mockConnector{},
 		desc:          connector.SnapshotDescriptor{SnapshotID: "snap_1", Warnings: []string{"hook_defs gate: body.headers.X-Api-Key holds a literal value"}},
 		restore: connector.RestoreSnapshotResult{Restored: map[string]int{"hook_defs": 2, "mcp_server_defs_activated": 1},
-			SqlMemSkipped: []connector.SqlMemSkippedRestore{{Tenant: "t", Scope: "user", ScopeID: "u", Tables: []connector.SqlMemSkippedTable{{Name: "documents", Reason: "has_rows"}}}}},
+			SqlMemSkipped: []connector.SqlMemSkippedRestore{{Tenant: "t", Scope: "user", ScopeID: "u", Reason: "rows_in_the_way", Tables: []connector.SqlMemSkippedTable{{Name: "documents", Reason: "has_rows"}}}}},
 	}}
 
 	res, err := handleCreateSnapshot(context.Background(), env, json.RawMessage(`{}`))
@@ -62,7 +62,7 @@ func TestSnapshotTools_CarryRestoredMapAndCaptureWarnings(t *testing.T) {
 	if out.Restored["hook_defs"] != 2 || out.Restored["mcp_server_defs_activated"] != 1 {
 		t.Errorf("restore_snapshot restored = %v, want the connector's map", out.Restored)
 	}
-	if want := `[{"tenant":"t","scope":"user","scope_id":"u","tables":[{"name":"documents","reason":"has_rows"}]}]`; string(out.SqlMemSkipped) != want {
+	if want := `[{"tenant":"t","scope":"user","scope_id":"u","reason":"rows_in_the_way","tables":[{"name":"documents","reason":"has_rows"}]}]`; string(out.SqlMemSkipped) != want {
 		t.Errorf("restore_snapshot sqlmem_skipped = %s, want %s", out.SqlMemSkipped, want)
 	}
 }

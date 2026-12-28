@@ -4661,19 +4661,25 @@ message RestoreSnapshotResponse {
   // is flagged failed and named in warnings instead. Mirrors HTTP's
   // paused_runs_resumed.
   int32 paused_runs_resumed = 14;
-  // The SQL Memory scopes the restore left as they were, because the live
-  // scope holds rows that are not the snapshot's. A scope is restored whole
-  // or not at all. restored["sqlmem_scopes_skipped"] is the count.
+  // The SQL Memory scopes the restore did not bring back, and why. A scope is
+  // restored whole or not at all. restored["sqlmem_scopes_skipped"] and
+  // restored["sqlmem_scopes_failed"] add up to the count.
   repeated SqlMemSkippedRestore sqlmem_skipped = 15;
 }
 
-// SqlMemSkippedRestore is one SQL Memory scope a restore did not write.
+// SqlMemSkippedRestore is one SQL Memory scope a restore did not bring back.
 message SqlMemSkippedRestore {
   string tenant = 1;
   string scope = 2;
   string scope_id = 3;
-  // The live tables that stood in the way.
+  // The live tables that stood in the way; for rows_in_the_way only.
   repeated SqlMemSkippedTable tables = 4;
+  // "rows_in_the_way": the live scope's own rows stand; nothing was changed.
+  // "failed": an error; nothing was changed. "partly_written": an error after
+  // part of the scope was written. "wrong_tier": the snapshot is from the other
+  // storage tier. "sqlmem_off": SQL Memory is off on this host.
+  // "not_in_snapshot": the capture left the scope out.
+  string reason = 5;
 }
 
 message SqlMemSkippedTable {
@@ -4682,6 +4688,7 @@ message SqlMemSkippedTable {
   // "documents_moved": the snapshot is from before documents had a store of
   // their own, and this scope has one.
   // "not_a_table": a view, or a table with row security in force, has the name.
+  // "columns_differ": the table lacks a column of the snapshot's.
   string reason = 2;
 }
 

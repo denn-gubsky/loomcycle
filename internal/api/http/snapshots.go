@@ -22,6 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot/migrations"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -273,9 +274,9 @@ type snapshotRestoreResponse struct {
 	// a key here and touches no transport.
 	Restored map[string]int `json:"restored"`
 
-	// SqlMemSkipped lists the SQL Memory scopes left as they were, with the
-	// live tables that stood in the way; restored["sqlmem_scopes_skipped"] is
-	// its length.
+	// SqlMemSkipped lists the SQL Memory scopes the restore did not bring back, and
+	// why; restored["sqlmem_scopes_skipped"] and ["sqlmem_scopes_failed"] add up
+	// to its length.
 	SqlMemSkipped []snapshot.SqlMemSkippedRestore `json:"sqlmem_skipped,omitempty"`
 }
 
@@ -326,12 +327,16 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeAuditUnavailable(w)
 		return
 	}
-	opts := s.snapshotRestoreOptions(r.Context(), req.IncludeHistory)
+	// From here on the restore changes things, so a caller that hangs up or runs
+	// out of time does not stop it half way. It finishes and logs its result
+	// (finishRestore, restoreFailed), which is then the only place to read it.
+	ctx := context.WithoutCancel(r.Context())
+	opts := s.snapshotRestoreOptions(ctx, req.IncludeHistory)
 	opts.CapturedAt = capturedAt
-	result, err := snapshot.Restore(r.Context(), s.store, rawBytes, opts)
+	result, err := snapshot.Restore(ctx, s.store, rawBytes, opts)
 	if err != nil {
-		s.recordStopped(r.Context(), intent, result.Counts())
-		err = s.restoreFailed(r.Context(), &result, err)
+		s.recordStopped(ctx, intent, result.Counts())
+		err = s.restoreFailed(ctx, &result, err)
 		// Migration / version errors map to 422 (semantically valid
 		// JSON, semantically invalid state). The error message
 		// carries the section + version strings so operators see
@@ -350,7 +355,7 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.finishRestore(r.Context(), &result)
+	s.finishRestore(ctx, &result)
 
 	writeJSON(w, http.StatusOK, snapshotRestoreResponse{
 		Restored:                   result.Counts(),
@@ -620,6 +625,25 @@ func (s *Server) finishRestore(ctx context.Context, result *snapshot.RestoreResu
 	n, warnings := s.requeueRestoredRuns(context.WithoutCancel(ctx), result.Refresh.QueuedRunIDs)
 	result.QueuedRunsRequeued = n
 	result.Warnings = append(result.Warnings, warnings...)
+	logRestore(ctx, result, nil)
+}
+
+// logRestore writes a restore's result down: a caller that gave up waiting has no
+// answer to read. Counts above zero only. No warning or error text: a database's
+// error can quote a row, which is a tenant's data.
+func logRestore(ctx context.Context, result *snapshot.RestoreResult, err error) {
+	counts := map[string]int{}
+	for k, n := range result.Counts() {
+		if n > 0 {
+			counts[k] = n
+		}
+	}
+	attrs := []any{"counts", counts, "warnings", len(result.Warnings)}
+	if err != nil {
+		slog.ErrorContext(ctx, "snapshot restore stopped", append(attrs, "code", sqlmem.SQLState(err))...)
+		return
+	}
+	slog.InfoContext(ctx, "snapshot restore finished", attrs...)
 }
 
 // postRestoreRefresh brings the in-process caches over restored tables in
@@ -735,6 +759,7 @@ func (s *Server) refreshRestoredLimits(ctx context.Context, restored []store.Tok
 // which otherwise dropped them; the error stays unwrappable to its cause.
 func (s *Server) restoreFailed(ctx context.Context, result *snapshot.RestoreResult, err error) error {
 	s.postRestoreRefresh(ctx, result)
+	logRestore(ctx, result, err)
 	if len(result.Warnings) == 0 {
 		return err
 	}

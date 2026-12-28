@@ -187,7 +187,7 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req *loomcyclepb.RestoreSn
 func sqlmemSkippedToProto(in []connector.SqlMemSkippedRestore) []*loomcyclepb.SqlMemSkippedRestore {
 	var out []*loomcyclepb.SqlMemSkippedRestore
 	for _, s := range in {
-		p := &loomcyclepb.SqlMemSkippedRestore{Tenant: s.Tenant, Scope: s.Scope, ScopeId: s.ScopeID}
+		p := &loomcyclepb.SqlMemSkippedRestore{Tenant: s.Tenant, Scope: s.Scope, ScopeId: s.ScopeID, Reason: s.Reason}
 		for _, t := range s.Tables {
 			p.Tables = append(p.Tables, &loomcyclepb.SqlMemSkippedTable{Name: t.Name, Reason: t.Reason})
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -62,7 +63,7 @@ func TestRestoreSnapshot_BothCallSitesNameTheSkippedSqlMemScopes(t *testing.T) {
 		}
 		return out
 	}
-	const want = `[{"tenant":"t1","scope":"user","scope_id":"u1","tables":[{"name":"notes","reason":"has_rows"}]}]`
+	const want = `[{"tenant":"t1","scope":"user","scope_id":"u1","reason":"rows_in_the_way","tables":[{"name":"notes","reason":"has_rows"}]}]`
 	for name, restore := range map[string]func() map[string]json.RawMessage{"http": viaHTTP, "connector": viaConnector} {
 		// Every row is there: restored, and nothing to report.
 		if got, ok := restore()["sqlmem_skipped"]; ok {
@@ -83,5 +84,63 @@ func TestRestoreSnapshot_BothCallSitesNameTheSkippedSqlMemScopes(t *testing.T) {
 		if !strings.Contains(string(out["warnings"]), "sqlmem scope t1/user/u1: NOT restored") {
 			t.Errorf("%s: warnings = %s, want one naming the scope", name, out["warnings"])
 		}
+	}
+}
+
+// A caller that hangs up does not stop a restore half way, and its result is in
+// the log.
+func TestRestoreSnapshot_GoesOnWhenTheCallerIsGone(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	key := sqlmem.ScopeKey{Tenant: "t1", Scope: "user", ScopeID: "u1"}
+	for _, stmt := range []string{`CREATE TABLE notes (id TEXT)`, `INSERT INTO notes VALUES ('a')`} {
+		if _, err := mgr.Exec(ctx, key, stmt, nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src, _ := makeServer(t, completingProvider(), makeBaseConfig())
+	_, raw, err := snapshot.Capture(ctx, src.store, snapshot.CaptureOptions{SqlMem: mgr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, restore := range map[string]func(*Server, context.Context){
+		"http": func(srv *Server, gone context.Context) {
+			body, _ := json.Marshal(map[string]any{"json": json.RawMessage(raw)})
+			req := httptest.NewRequest("POST", "/v1/_snapshots/inline/restore", bytes.NewReader(body)).WithContext(gone)
+			req.SetPathValue("id", "inline")
+			srv.handleRestoreSnapshot(httptest.NewRecorder(), req)
+		},
+		"connector": func(srv *Server, gone context.Context) {
+			_, _ = srv.RestoreSnapshot(gone, connector.RestoreSnapshotRequest{RawJSON: raw})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
+			dst, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = dst.Close() })
+			srv.sqlMem = dst
+			var log bytes.Buffer
+			old := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+			defer slog.SetDefault(old)
+
+			gone, cancel := context.WithCancel(ctx)
+			cancel()
+			restore(srv, gone)
+			srv.detached.Wait() // its rule report may log too
+			if res, err := dst.Query(ctx, key, `SELECT id FROM notes`, nil); err != nil || len(res.Rows) != 1 {
+				t.Errorf("the scope after the caller hung up: %v, %v; want it restored", res, err)
+			}
+			if !strings.Contains(log.String(), "snapshot restore finished") || !strings.Contains(log.String(), "sqlmem_scopes:1") {
+				t.Errorf("log = %s, want the restore's result", log.String())
+			}
+		})
 	}
 }
