@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -237,6 +238,14 @@ func (p *Provider) Call(ctx context.Context, req providers.Request) (<-chan prov
 func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span trace.Span, prog *goja.Program, input map[string]any, recorded []toolRecord, allowed []string, seed uint32, anchorMs int64, budget, total time.Duration, clock *providers.RunClock) {
 	defer close(out)
 	defer span.End()
+	defer func() {
+		// The body's own faults are errors (Guard). A panic here is a fault of
+		// the engine or of this package, and must not end the process.
+		if r := recover(); r != nil {
+			p.logger.ErrorContext(ctx, "code-js turn panicked; recovered", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			out <- errorEvent("code_agent_threw: the JavaScript engine failed on this code")
+		}
+	}()
 
 	// A run already past its budget — a slow tool call, which counts, spent
 	// the rest of it — fails here rather than racing a turn that may finish
@@ -262,17 +271,31 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 	defer close(stop)
 	go p.interruptWatch(ctx, state, stop, budget)
 
-	if _, err := rt.RunProgram(prog); err != nil {
+	var runFn goja.Callable
+	err := Guard(rt, func() error {
+		_, err := rt.RunProgram(prog)
+		if err == nil {
+			runFn, _ = goja.AssertFunction(rt.Get("run"))
+		}
+		return err
+	})
+	if err != nil {
 		out <- errorEvent(p.classifyRunErr(state, ctx, state.interruptCause(), err, "evaluating index.js", total, clock))
 		return
 	}
-	runFn, ok := goja.AssertFunction(rt.Get("run"))
-	if !ok {
+	if runFn == nil {
 		out <- providers.Event{Type: providers.EventError, Error: "code_agent_threw: index.js defines no top-level run(input) function"}
 		return
 	}
 
-	ret, err := runFn(goja.Undefined(), stableJSValue(rt, input))
+	var final string
+	err = Guard(rt, func() error {
+		ret, err := runFn(goja.Undefined(), stableJSValue(rt, input))
+		if err == nil {
+			final = extractFinalText(rt, ret)
+		}
+		return err
+	})
 	if err != nil {
 		// A frontier, divergence, or watcher (timeout/cancel) Interrupt surfaces
 		// here as the error. A watcher interrupt takes PRECEDENCE over a frontier
@@ -293,7 +316,7 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 		return
 	}
 
-	if final := extractFinalText(rt, ret); final != "" {
+	if final != "" {
 		out <- providers.Event{Type: providers.EventText, Text: final}
 	}
 	out <- providers.Event{Type: providers.EventDone, StopReason: "end_turn", Usage: zeroUsage()}

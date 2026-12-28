@@ -106,10 +106,17 @@ func (r *Runner) Compile(src string) error {
 	_ = rt.Set("Interruption", rt.NewDynamicObject(unavailableTool{rt}))
 	timer := time.AfterFunc(compileTimeout, func() { rt.Interrupt(errTopLevelTimeout) })
 	defer timer.Stop()
-	if _, err := rt.RunProgram(prog); err != nil {
+	isHook := false
+	if err := codejs.Guard(rt, func() error {
+		_, err := rt.RunProgram(prog)
+		if err == nil {
+			_, isHook = goja.AssertFunction(rt.Get("hook"))
+		}
+		return err
+	}); err != nil {
 		return fmt.Errorf("evaluating the body: %w", err)
 	}
-	if _, ok := goja.AssertFunction(rt.Get("hook")); !ok {
+	if !isHook {
 		return errors.New("the body defines no top-level hook(ev) function")
 	}
 	return nil
@@ -300,22 +307,29 @@ func (r *Runner) runOnce(ctx context.Context, prog *goja.Program, ev map[string]
 		watched = true
 	})
 
-	ret, err := func() (goja.Value, error) {
+	var (
+		out     json.RawMessage
+		invalid error // the body returned something that is no decision
+	)
+	err := codejs.Guard(rt, func() error {
 		if _, err := rt.RunProgram(prog); err != nil {
-			return nil, err
+			return err
 		}
 		fn, ok := goja.AssertFunction(rt.Get("hook"))
 		if !ok {
-			return nil, errors.New("the body defines no top-level hook(ev) function")
+			return errors.New("the body defines no top-level hook(ev) function")
 		}
-		return fn(goja.Undefined(), codejs.StableJSValue(rt, ev))
-	}()
+		ret, err := fn(goja.Undefined(), codejs.StableJSValue(rt, ev))
+		if err == nil {
+			out, invalid = exportDecision(ret)
+		}
+		return err
+	})
 	if err == nil {
 		// The body returned. The watcher may still fire in the instant after
 		// (an interrupt then lands on a runtime nobody uses), so a finished body
 		// is never reported as timed out or cancelled.
-		out, err := exportDecision(ret)
-		return out, nil, err
+		return out, nil, invalid
 	}
 	switch cause := interruptCause(st.cause.Load()); {
 	case cause == causeCancel:
@@ -580,10 +594,6 @@ func thrown(err error) error {
 		return fmt.Errorf("the hook threw: its functions call each other more than %d deep", maxCallStack)
 	}
 	msg := err.Error()
-	var ex *goja.Exception
-	if errors.As(err, &ex) {
-		msg = ex.Error()
-	}
 	if strings.Contains(msg, "ReferenceError") {
 		return fmt.Errorf("the hook threw: %s (a code hook's only tool is Interruption)", msg)
 	}
