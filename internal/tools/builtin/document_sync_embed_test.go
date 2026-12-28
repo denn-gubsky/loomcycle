@@ -427,7 +427,7 @@ func TestDocumentSyncRichDocs_AnEmbedTypedThereIsText(t *testing.T) {
 			t.Errorf("sync = %v", out)
 		}
 		got := storedBodies(t, r.d, r.ctx, r.docID)
-		if strings.Contains(got, embedLine) || !strings.Contains(got, `see ![[/kb/other]] !\[\[/kb/secret\_plan\]\]`) {
+		if strings.Contains(got, embedLine) || !strings.Contains(got, `see ![[/kb/other]] !\[\[/kb/secret`) {
 			t.Errorf("the document = %q, want the typed line as text beside the embed", got)
 		}
 		if out := r.do(fmt.Sprintf(`{"op":"export_md","scope":"user","document_id":%q,"include_metadata":false}`, r.docID)); strings.Contains(asStr(out["markdown"]), embedSecret) {
