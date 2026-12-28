@@ -80,7 +80,8 @@ The same shape goes in an AgentDef overlay (`tools` entries as
   `headers: {Authorization: "Bearer $cred:hook_secret"}`. A credential that
   does not resolve for the run fails the call (never sent as the literal
   reference), and the hook's `fail_mode` decides. A HookDef's `http` body takes
-  the same `headers`.
+  the same `headers`; unless you are an admin, a credential named there must
+  be a tenant-level one of your own tenant whose `allowed_urls` cover `body.url`.
 - A tool's hooks may use only `pre`, `post`, `post_failure`, and only for a
   tool the agent has; a HookDef under an event it does not answer is refused.
   These are checked when an AgentDef is saved, and again when a run starts.
