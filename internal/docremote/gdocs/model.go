@@ -548,7 +548,10 @@ func wrapInline(delim, s string) string {
 	return lead + delim + t + delim + trail
 }
 
+// linkDest is a URL as a Markdown destination. No URL brings in an embed: its
+// brackets are escaped.
 func linkDest(u string) string {
+	u = embed.EscapeURL(u)
 	if strings.ContainsAny(u, " ()<>") {
 		return "<" + strings.NewReplacer("<", "%3C", ">", "%3E").Replace(u) + ">"
 	}

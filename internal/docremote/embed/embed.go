@@ -11,9 +11,13 @@
 // same part holds, so an edit made there beside one does not turn it into plain
 // text.
 //
-// Code is the exception: it cannot be escaped, so an embed line typed there
-// inside code comes in as written, and the Document tool expands embeds in code
-// too. A writer of the remote can make this side embed a document that way.
+// The Document tool expands an embed wherever it finds one in a body, so what a
+// reader copies outside its text must not hold one either: a URL goes through
+// EscapeURL, and a code block's language with brackets is dropped.
+//
+// The text of code is the exception: it cannot be escaped, so an embed line
+// typed there inside code comes in as written. A writer of the remote can make
+// this side embed a document that way.
 package embed
 
 import (
@@ -64,6 +68,12 @@ func (inline) Parse(_ gast.Node, block text.Reader, _ parser.Context) gast.Node 
 	s.SetAttributeString(startAttr, seg.Start)
 	block.Advance(len(m))
 	return s
+}
+
+// EscapeURL is a URL with its square brackets percent-encoded, so that no embed
+// stands in it.
+func EscapeURL(u string) string {
+	return strings.NewReplacer("[", "%5B", "]", "%5D").Replace(u)
 }
 
 // UnescapeText is a Markdown text node as the text it stands for. An escaped
