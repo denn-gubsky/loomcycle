@@ -79,6 +79,33 @@ func sameJSON(t *testing.T, a, b string) bool {
 	return reflect.DeepEqual(x, y)
 }
 
+func testOperatorTokenHashListReturnsWhatStillAuthenticates(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	now := pwgT0
+	mk := func(id, tenant string, retired, expires time.Time) {
+		t.Helper()
+		// One name in two tenants: a read by name would count it twice.
+		if _, err := s.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{DefID: id, Name: "n-" + id[:1], TenantID: tenant, Subject: "s-" + id,
+			TokenHash: "h-" + id, AllowedScopes: []string{"runs:read"}, CreatedAt: now.Add(-time.Hour), RetiredAt: retired, ExpiresAt: expires}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("a1", "acme", time.Time{}, time.Time{})
+	mk("a2", "globex", time.Time{}, now.Add(time.Hour))
+	mk("b1", "acme", now.Add(time.Hour), time.Time{}) // inside its rotation grace
+	mk("c1", "acme", now.Add(-time.Hour), time.Time{})
+	mk("d1", "acme", time.Time{}, now.Add(-time.Hour))
+	mk("e1", "acme", now, time.Time{}) // retired at this instant
+	var want []store.TokenHashRow
+	for _, r := range [][2]string{{"a1", "acme"}, {"a2", "globex"}, {"b1", "acme"}} {
+		want = append(want, store.TokenHashRow{DefID: r[0], TenantID: r[1], Subject: "s-" + r[0], TokenHash: "h-" + r[0]})
+	}
+	got, err := s.OperatorTokenHashList(ctx, now)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("list = %+v err=%v, want %+v", got, err, want)
+	}
+}
+
 func testQueuedSecretsListReturnsOnlyTheSealedPart(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	const prompt = "the-prompt-text"
@@ -155,6 +182,7 @@ func keyRotationTests() []struct {
 	}{
 		{"UserTOTPSealedListReadsEveryTenant", testUserTOTPSealedListReadsEveryTenant},
 		{"OIDCSigningKeyListAllReadsBothTables", testOIDCSigningKeyListAllReadsBothTables},
+		{"OperatorTokenHashListReturnsWhatStillAuthenticates", testOperatorTokenHashListReturnsWhatStillAuthenticates},
 		{"QueuedSecretsListReturnsOnlyTheSealedPart", testQueuedSecretsListReturnsOnlyTheSealedPart},
 		{"PepperCountsAndHolders", testPepperCountsAndHolders},
 	}

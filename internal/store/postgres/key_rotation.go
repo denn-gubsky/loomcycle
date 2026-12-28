@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
@@ -16,6 +17,10 @@ func (s *Store) UserTOTPSealedList(ctx context.Context) ([]store.TOTPSealedRow, 
 
 func (s *Store) OIDCSigningKeyListAll(ctx context.Context) ([]store.OIDCSigningKeyRow, error) {
 	return sqlshared.OIDCSigningKeyListAll(ctx, s.shared())
+}
+
+func (s *Store) OperatorTokenHashList(ctx context.Context, now time.Time) ([]store.TokenHashRow, error) {
+	return sqlshared.OperatorTokenHashList(ctx, s.shared(), now)
 }
 
 func (s *Store) QueuedSecretsList(ctx context.Context) ([]store.QueuedSecretsRow, error) {

@@ -3,7 +3,7 @@ package keyrotation
 import (
 	"context"
 	"fmt"
-	"sort"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -24,11 +24,10 @@ type Left struct {
 // ListLeft names what only its owner can move: `secrets status --list`.
 func ListLeft(ctx context.Context, st SurveyStore, keys Keys) ([]Left, error) {
 	var out []Left
-	tokens, err := liveTokens(ctx, st)
+	tokens, err := st.OperatorTokenHashList(ctx, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", StoreOperatorTokens, err)
 	}
-	sort.Slice(tokens, func(i, j int) bool { return tokens[i].DefID < tokens[j].DefID })
 	for _, r := range tokens {
 		if c, ok := keys.tokenClass(r.TokenHash); ok && c == ClassPrevious {
 			out = append(out, Left{Store: StoreOperatorTokens, Key: c, DefID: r.DefID, Tenant: r.TenantID, Subject: r.Subject, Rows: 1})

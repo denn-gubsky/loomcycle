@@ -37,44 +37,51 @@ func SealedKeyID(envelope string) string {
 	return s.KeyID
 }
 
-// RowKeyIDs returns the key id of every value sealed in a credential row:
-// one for an ordinary credential, one per version of a crypto key, one for
-// the reference to a KMS key, one for an OAuth credential that holds a
-// secret. A row that seals nothing (an external pointer, an OAuth credential
-// never connected, a crypto key whose versions are all gone) returns none. A
-// definition that cannot be read returns "", which no key matches.
-func RowKeyIDs(row credentialdef.Row) []string {
+// RowKeyIDs returns the key id of every value sealed in a credential row. A
+// row that seals nothing (an external pointer, an OAuth credential never
+// connected, a crypto key whose versions are all gone) has none. A definition
+// that cannot be read gives "", which no key matches.
+//
+// inUse holds what the row needs to work: the value of an ordinary or an
+// OAuth credential, the reference to a KMS key, and each version of a crypto
+// key from min_version on. retired holds a crypto key's versions below it,
+// which nothing resolves again (min_version is only ever raised): one of
+// those that no key opens takes nothing away from the credential.
+func RowKeyIDs(row credentialdef.Row) (inUse, retired []string) {
 	if row.Backend != BackendInline {
-		return nil
+		return nil, nil
 	}
 	switch defKind(row.Definition) {
 	case kindCrypto:
 		var d cryptoDefinition
 		if err := json.Unmarshal(row.Definition, &d); err != nil {
-			return []string{""}
+			return []string{""}, nil
 		}
-		var ids []string
 		for _, v := range d.Versions {
-			ids = append(ids, v.Value.KeyID)
+			if v.Version < d.MinVersion {
+				retired = append(retired, v.Value.KeyID)
+			} else {
+				inUse = append(inUse, v.Value.KeyID)
+			}
 		}
 		if d.External != nil {
-			ids = append(ids, d.External.KeyID)
+			inUse = append(inUse, d.External.KeyID)
 		}
-		return ids
+		return inUse, retired
 	case kindOAuth:
 		var d oauthDefinition
 		if err := json.Unmarshal(row.Definition, &d); err != nil {
-			return []string{""}
+			return []string{""}, nil
 		}
 		if d.Secret == nil {
-			return nil
+			return nil, nil
 		}
-		return []string{d.Secret.KeyID}
+		return []string{d.Secret.KeyID}, nil
 	default:
 		var d inlineDefinition
 		if err := json.Unmarshal(row.Definition, &d); err != nil {
-			return []string{""}
+			return []string{""}, nil
 		}
-		return []string{d.Value.KeyID}
+		return []string{d.Value.KeyID}, nil
 	}
 }
