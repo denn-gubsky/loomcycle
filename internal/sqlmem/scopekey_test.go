@@ -96,6 +96,7 @@ func TestScopeKey_EveryEntryPointValidates(t *testing.T) {
 		"planRestore":   "internal; reached only from RestoreScope, which validates first",
 		"restoreWithin": "internal; reached only from RestoreScope, which validates first",
 		"restoreScope":  "internal; reached only from RestoreScope, which validates first",
+		"exportScope":   "internal; reached only from ExportScope, which validates first",
 	}
 
 	fset := token.NewFileSet()
