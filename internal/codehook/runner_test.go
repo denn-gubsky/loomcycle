@@ -390,3 +390,25 @@ func TestCompile_RefusesDeepNestingAndRunawayRecursion(t *testing.T) {
 		t.Error("a top level that recurses without end was registered")
 	}
 }
+
+// Reading the decision runs the body's code too: a fault there is the hook's
+// error, not a panic in the run that called it.
+func TestRunner_AFaultWhileReadingTheDecisionFailsTheHook(t *testing.T) {
+	for body, want := range map[string]string{
+		`function hook(ev) { return {get decision() { throw new Error("no") }} }`:                "the hook threw: Error: no",
+		`function hook(ev) { return {get decision() { for (;;) {} }} }`:                          "timeout",
+		`function hook(ev) { return {decision: {get a() { throw 1 }}} }`:                         "the hook threw: 1",
+		`function hook(ev) { throw {toString() { throw 1 }} }`:                                   "cannot be shown as text",
+		`var n = 0; Object.defineProperty(globalThis, "hook", {get() { throw new Error("g") }})`: "the hook threw: Error: g",
+	} {
+		h := codeHook(body)
+		h.Timeout = 200 * time.Millisecond
+		_, err := New(nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\nerr = %v, want %q", body, err, want)
+		}
+	}
+	if err := New(nil).Compile(`Object.defineProperty(globalThis, "hook", {get() { throw new Error("g") }})`); err == nil {
+		t.Error("a body whose hook cannot be read was registered")
+	}
+}

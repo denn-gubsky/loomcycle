@@ -23,15 +23,20 @@ const (
 	// In 5,462 published npm files the deepest reached 41.
 	maxNesting = 500
 
+	// MaxSource is the size of the largest body. It matches the limits the
+	// definitions have, and holds for a file or a stored body as well: the bound
+	// on the parser's stack needs it.
+	MaxSource = 256 << 10
+
 	// maxOpeners bounds the opening brackets in the whole source, counted
 	// without regard to what is code and what is text. This count, not the scan,
 	// is what keeps the parser within its stack: however goja reads the source,
 	// each level it goes down consumes a token, a level that costs more than a
 	// few hundred bytes starts with a bracket of its own, and no reading has
-	// more brackets than the source has. Measured on goja alone, this many take
-	// under 256 MiB, and 256 KiB of anything else (a body's size limit) under
-	// 64, of the 512 MiB a goroutine can use. In the same files the densest of
-	// at most 256 KiB has 6,500.
+	// more brackets than the source has. Measured on goja alone, the largest
+	// sources take up to 256 MiB to parse or to compile, of the 512 MiB a
+	// goroutine can use. In the same files the densest of at most 256 KiB has
+	// 6,500.
 	maxOpeners = 80_000
 
 	// maxRereads bounds the nesting of what goja's parser may read twice, since
@@ -53,6 +58,9 @@ const (
 // brackets, which checkNesting refuses; any other is an error here too, since
 // the caller may be a goroutine whose panic would end the process.
 func CompileBody(name, src string) (prog *goja.Program, err error) {
+	if len(src) > MaxSource {
+		return nil, fmt.Errorf("the code is %d bytes; the limit is %d", len(src), MaxSource)
+	}
 	if err := checkNesting(src); err != nil {
 		return nil, err
 	}
@@ -65,6 +73,7 @@ func CompileBody(name, src string) (prog *goja.Program, err error) {
 	if err != nil {
 		return nil, err
 	}
+	stopFolding(ast)
 	// Strict mode off matches ES5.1 authoring.
 	return goja.CompileAST(ast, false)
 }
@@ -116,7 +125,7 @@ type nestingScan struct {
 	other *nestingScan
 	// broken: this reading met a string that is not closed, a bracket that does
 	// not match or a => after no parameters, so no program that parses reads so.
-	broken bool
+	broken error
 
 	prev tokenKind
 	// headWord: the last token was if, for, while or with (or for await).
@@ -140,8 +149,7 @@ type nestingScan struct {
 //
 // The stack does not depend on any of this (see maxOpeners). The time does, and
 // is not bounded in general: after another syntax error goja goes on and may
-// take the rest for something else than the scan does, and its compiler works
-// out constant expressions, which can take any time. Neither can be interrupted.
+// take the rest for something else than the scan does. It cannot be interrupted.
 func checkNesting(src string) error {
 	openers := 0
 	for i := 0; i < len(src); i++ {
@@ -156,7 +164,7 @@ func checkNesting(src string) error {
 	at := func(pos int, err error) error {
 		return fmt.Errorf("line %d: %w", 1+strings.Count(src[:min(pos, len(src))], "\n"), err)
 	}
-	furthest := 0
+	furthest, broken := 0, errUnclosed
 	first := &nestingScan{src: src, frames: []frame{{block: true, closed: -1}}}
 	if strings.HasPrefix(src, "#!") { // goja skips this line
 		for first.pos < len(src) && !first.lineEnd(first.pos) {
@@ -177,7 +185,9 @@ func checkNesting(src string) error {
 		if err := s.token(); err != nil {
 			return at(s.pos, err)
 		}
-		furthest = max(furthest, s.pos)
+		if s.broken != nil && s.pos >= furthest {
+			furthest, broken = s.pos, s.broken
+		}
 		if s.other != nil {
 			if len(readings) == maxReadings {
 				return at(s.pos, errTooManyReadings)
@@ -186,13 +196,13 @@ func checkNesting(src string) error {
 			s.other = nil
 		}
 		readings = slices.DeleteFunc(readings, func(o *nestingScan) bool {
-			if s.broken {
+			if s.broken != nil {
 				return o == s
 			}
 			return o != s && o.agrees(s)
 		})
 	}
-	return at(furthest, errUnclosed)
+	return at(furthest, broken)
 }
 
 // agrees reports whether two readings are in the same state at the same place.
@@ -204,8 +214,9 @@ func (s *nestingScan) agrees(o *nestingScan) bool {
 var (
 	errTooNested       = fmt.Errorf("the code nests more than %d levels deep", maxNesting)
 	errUnclosed        = errors.New("syntax error: a bracket, a string, a template or a comment is not closed, or closed by the wrong one")
+	errArrow           = errors.New("syntax error: no parameters before =>")
 	errRereads         = fmt.Errorf("yield, and arrow functions in parameter defaults, nest more than %d deep", maxRereads)
-	errTooManyReadings = fmt.Errorf("too many places where a / may be a division or a regular expression; put the regular expressions in parentheses")
+	errTooManyReadings = fmt.Errorf("too many places where a / may be a division or a regular expression; on one line, most likely; split the line")
 )
 
 func (s *nestingScan) top() *frame { return &s.frames[len(s.frames)-1] }
@@ -448,7 +459,7 @@ func (s *nestingScan) str(quote byte) {
 			s.pos++
 			return
 		case '\n', '\r':
-			s.broken = true
+			s.broken = errUnclosed
 			return
 		case '\\':
 			s.pos++
@@ -457,7 +468,7 @@ func (s *nestingScan) str(quote byte) {
 			}
 		}
 	}
-	s.broken = true
+	s.broken = errUnclosed
 }
 
 // template skips template text up to its end or its next substitution.
@@ -479,7 +490,7 @@ func (s *nestingScan) template() error {
 			}
 		}
 	}
-	s.broken = true
+	s.broken = errUnclosed
 	return nil
 }
 
@@ -501,7 +512,7 @@ func (s *nestingScan) slash() {
 				return
 			}
 		}
-		s.broken = true
+		s.broken = errUnclosed
 		return
 	}
 	if s.prev.operand() && !s.ended {
@@ -599,7 +610,7 @@ func (s *nestingScan) closing(c byte) error {
 	switch {
 	case c == ')' && f.open == '(', c == ']' && f.open == '[', c == '}' && (f.open == '{' || f.open == '$'):
 	default:
-		s.broken = true
+		s.broken = errUnclosed
 		return nil
 	}
 	s.frames = s.frames[:len(s.frames)-1]
@@ -632,7 +643,7 @@ func (s *nestingScan) closing(c byte) error {
 
 func (s *nestingScan) arrow() error {
 	if !s.prev.operand() && s.prev != tokEither { // yield, await and of name parameters too
-		s.broken = true
+		s.broken = errArrow
 		return nil
 	}
 	f := s.top()
@@ -666,9 +677,9 @@ func (s *nestingScan) colon() error {
 	} else {
 		s.set(tokOperator)
 	}
-	if !named {
-		return nil
+	if !named || !f.block {
+		return nil // a property's value nests by its own bracket
 	}
-	f.pending++ // a label, or a property, which its comma finishes
+	f.pending++ // a label
 	return s.deeper()
 }

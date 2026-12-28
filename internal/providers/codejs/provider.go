@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -91,7 +92,9 @@ type Provider struct {
 	capsPatch *providers.CapabilityPatch
 
 	counter atomic.Uint64 // mints unique tool_use IDs for the transcript
-	bodies  Abandoner
+	bodies  *Abandoner
+	// maxStretch is the constant of that name, shorter in a test.
+	maxStretch time.Duration
 }
 
 // New builds the provider. RunTimeout falls back to DefaultRunTimeout and
@@ -115,7 +118,8 @@ func New(cfg Config) *Provider {
 		maxWall:       cfg.MaxWall,
 		logger:        logger,
 		id:            providerID,
-		bodies:        Abandoner{logger: logger},
+		bodies:        ProcessBodies(),
+		maxStretch:    maxStretch,
 	}
 }
 
@@ -242,6 +246,14 @@ func (p *Provider) Call(ctx context.Context, req providers.Request) (<-chan prov
 func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span trace.Span, agent string, prog *goja.Program, input map[string]any, recorded []toolRecord, allowed []string, seed uint32, anchorMs int64, budget, total time.Duration, clock *providers.RunClock) {
 	defer close(out)
 	defer span.End()
+	defer func() {
+		// The body's own faults are errors (Guard). A panic here is a fault of
+		// the engine or of this package, and must not end the process.
+		if r := recover(); r != nil {
+			p.logger.ErrorContext(ctx, "code-js turn panicked; recovered", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			out <- errorEvent("code_agent_threw: the JavaScript engine failed on this code")
+		}
+	}()
 
 	// A run already past its budget — a slow tool call, which counts, spent
 	// the rest of it — fails here rather than racing a turn that may finish
@@ -257,7 +269,7 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 	InstallLimits(rt, agentLimitsProgram)
 	rt.SetMaxCallStackSize(maxCallStack)
 
-	state := &replayState{rt: rt, recorded: recorded}
+	state := &replayState{rt: rt, recorded: recorded, begun: time.Now()}
 	buildBindFunc(allowed)(rt, state.emit)
 
 	// Interrupt the runtime on ctx cancel / per-turn timeout. A replay turn is
@@ -276,6 +288,8 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 	case errors.Is(err, ErrAbandoned):
 		// state still belongs to the body, except the cause, which is atomic.
 		events = []providers.Event{errorEvent(stopMessage(ctx, state.interruptCause(), total, clock))}
+	case errors.Is(err, ErrTooManyAbandoned):
+		events = []providers.Event{errorEvent("code_agent_refused: " + err.Error())}
 	case err != nil:
 		events = []providers.Event{errorEvent("code_agent_threw: " + err.Error())}
 	}
@@ -287,15 +301,29 @@ func (p *Provider) runTurn(ctx context.Context, out chan providers.Event, span t
 // evaluate runs the body for one turn and returns the turn's events.
 func (p *Provider) evaluate(ctx context.Context, state *replayState, prog *goja.Program, input map[string]any, total time.Duration, clock *providers.RunClock) []providers.Event {
 	rt := state.rt
-	if _, err := rt.RunProgram(prog); err != nil {
+	var runFn goja.Callable
+	err := Guard(rt, func() error {
+		_, err := rt.RunProgram(prog)
+		if err == nil {
+			runFn, _ = goja.AssertFunction(rt.Get("run"))
+		}
+		return err
+	})
+	if err != nil {
 		return []providers.Event{errorEvent(p.classifyRunErr(state, ctx, state.interruptCause(), err, "evaluating index.js", total, clock))}
 	}
-	runFn, ok := goja.AssertFunction(rt.Get("run"))
-	if !ok {
+	if runFn == nil {
 		return []providers.Event{errorEvent("code_agent_threw: index.js defines no top-level run(input) function")}
 	}
 
-	ret, err := runFn(goja.Undefined(), stableJSValue(rt, input))
+	var final string
+	err = Guard(rt, func() error {
+		ret, err := runFn(goja.Undefined(), stableJSValue(rt, input))
+		if err == nil {
+			final = extractFinalText(rt, ret)
+		}
+		return err
+	})
 	if err != nil {
 		// A frontier, divergence, or watcher (timeout/cancel) Interrupt surfaces
 		// here as the error. A watcher interrupt takes PRECEDENCE over a frontier
@@ -317,7 +345,7 @@ func (p *Provider) evaluate(ctx context.Context, state *replayState, prog *goja.
 	}
 
 	var events []providers.Event
-	if final := extractFinalText(rt, ret); final != "" {
+	if final != "" {
 		events = append(events, providers.Event{Type: providers.EventText, Text: final})
 	}
 	return append(events, providers.Event{Type: providers.EventDone, StopReason: "end_turn", Usage: zeroUsage()})
@@ -357,8 +385,8 @@ func stopMessage(ctx context.Context, cause interruptCause, total time.Duration,
 			msg = e.Error()
 		}
 		return "code_agent_cancelled: " + msg
-	case causeTurnLimit:
-		return fmt.Sprintf("code_agent_timeout: the code ran for %s without a tool call; that is the most one stretch may take, whatever the run's budget", maxTurn)
+	case causeStretchLimit:
+		return fmt.Sprintf("code_agent_timeout: the code ran for %s without a tool call; that is the most it may, whatever the run's budget", maxStretch)
 	default:
 		// Whole-run budget elapsed (the timer branch of interruptWatch). This
 		// is NOT a throw at some line — the replay was merely interrupted there —
@@ -378,39 +406,48 @@ func timeoutMessage(total time.Duration, clock *providers.RunClock) string {
 	return fmt.Sprintf("code_agent_timeout: run used up its %s budget of active time (time spent waiting on sub-agents, team runs, channels or answers does not count%s; raise run_timeout_seconds per-agent / per-run, or providers.code-js.options.run_timeout_seconds globally)", total, waited)
 }
 
-// interruptWatch Interrupts the runtime if the turn's ctx is cancelled or the
-// remaining run budget elapses, then exits when the turn finishes (stop
-// closed). budget is the WHOLE RUN's remaining active time (see Call), so the
-// last turn to cross it is interrupted — the run's active total can't exceed
-// its budget even with the loop's iteration cap disabled. budget is positive:
-// runTurn fails a turn that starts with none left. No wait happens inside a
-// turn (tool calls are dispatched between turns), so a plain timer over the
-// turn is exact. A turn stops at maxTurn even with more budget left. interrupted
-// is closed once the runtime has been told to stop.
+// interruptWatch Interrupts the runtime if the turn's ctx is cancelled or
+// the remaining run budget elapses, then exits when the turn finishes (stop
+// closed). budget is the WHOLE RUN's remaining active time (see Call), so
+// the last turn to cross it is interrupted — the run's active total can't
+// exceed its budget even with the loop's iteration cap disabled. budget is
+// positive: runTurn fails a turn that starts with none left. No wait happens
+// inside a turn (tool calls are dispatched between turns), so a plain timer
+// over the turn is exact. It also ends a turn that runs for maxStretch
+// without a tool call. interrupted is closed once the runtime has been told
+// to stop.
 func (p *Provider) interruptWatch(ctx context.Context, state *replayState, stop <-chan struct{}, interrupted chan<- struct{}, budget time.Duration) {
-	overrun := causeTimeout
-	if budget > maxTurn {
-		budget, overrun = maxTurn, causeTurnLimit
+	// Record the cause BEFORE the interrupt, so the runtime goroutine sees it
+	// the instant run() returns the interrupt error: a budget timeout is then
+	// never misreported as a cancel, as a throw at whatever line the replay was
+	// interrupted, or as a tool_use reached in the same instant.
+	interrupt := func(cause interruptCause, why error) {
+		state.cause.Store(int32(cause))
+		state.rt.Interrupt(why)
+		close(interrupted)
 	}
-	timer := time.NewTimer(budget)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		// Record the cause BEFORE the interrupt so the runtime goroutine sees
-		// it the instant run() returns the interrupt error. Distinct from the
-		// timer branch so a budget timeout is never misreported as a cancel.
-		state.cause.Store(int32(causeCancel))
-		state.rt.Interrupt(ctx.Err())
-		close(interrupted)
-	case <-timer.C:
-		// Whole-run budget elapsed — record it BEFORE the interrupt
-		// so classifyRunErr reports code_agent_timeout (not code_agent_threw at
-		// whatever line the replay was interrupted, and not a tool_use if the
-		// run reached a frontier in the same instant).
-		state.cause.Store(int32(overrun))
-		state.rt.Interrupt(context.DeadlineExceeded)
-		close(interrupted)
-	case <-stop:
+	end := time.NewTimer(budget)
+	defer end.Stop()
+	stretch := time.NewTimer(p.maxStretch)
+	defer stretch.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			interrupt(causeCancel, ctx.Err())
+			return
+		case <-end.C:
+			interrupt(causeTimeout, context.DeadlineExceeded)
+			return
+		case <-stretch.C:
+			if left := p.maxStretch - state.sinceLastCall(); left > 0 {
+				stretch.Reset(left)
+				continue
+			}
+			interrupt(causeStretchLimit, context.DeadlineExceeded)
+			return
+		case <-stop:
+			return
+		}
 	}
 }
 

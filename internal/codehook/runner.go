@@ -77,7 +77,7 @@ type Runner struct {
 	cache map[string]*list.Element // sha256 of the body → its entry in lru
 	lru   *list.List               // of *cached, most recently run first
 
-	bodies codejs.Abandoner
+	bodies *codejs.Abandoner
 }
 
 // cached is one compiled body in the cache.
@@ -89,7 +89,7 @@ type cached struct {
 // New returns a Runner whose bodies ask through interruption. A nil tool makes
 // every Interruption call fail, which the hook's fail mode then decides.
 func New(interruption tools.Tool) *Runner {
-	return &Runner{interruption: interruption, cache: make(map[string]*list.Element), lru: list.New()}
+	return &Runner{bodies: codejs.ProcessBodies(), interruption: interruption, cache: make(map[string]*list.Element), lru: list.New()}
 }
 
 var _ hooks.CodeRunner = (*Runner)(nil)
@@ -112,23 +112,29 @@ func (r *Runner) Compile(src string) error {
 		close(interrupted)
 	})
 	defer timer.Stop()
+	var isHook bool
 	var evalErr error // the body's until Run returns without ErrAbandoned
 	err = r.bodies.Run(context.Background(), "hook registration", interrupted, func() {
-		if _, err := rt.RunProgram(prog); err != nil {
-			evalErr = fmt.Errorf("evaluating the body: %w", err)
-			return
-		}
-		if _, ok := goja.AssertFunction(rt.Get("hook")); !ok {
-			evalErr = errors.New("the body defines no top-level hook(ev) function")
-		}
+		evalErr = codejs.Guard(rt, func() error {
+			_, err := rt.RunProgram(prog)
+			if err == nil {
+				_, isHook = goja.AssertFunction(rt.Get("hook"))
+			}
+			return err
+		})
 	})
-	switch {
-	case errors.Is(err, codejs.ErrAbandoned):
-		return fmt.Errorf("evaluating the body: %w", errTopLevelTimeout)
-	case err != nil:
+	if errors.Is(err, codejs.ErrAbandoned) {
+		err = errTopLevelTimeout
+	} else if err == nil {
+		err = evalErr
+	}
+	if err != nil {
 		return fmt.Errorf("evaluating the body: %w", err)
 	}
-	return evalErr
+	if !isHook {
+		return errors.New("the body defines no top-level hook(ev) function")
+	}
+	return nil
 }
 
 var errTopLevelTimeout = errors.New("the body's top level ran longer than 1s")
@@ -325,36 +331,35 @@ func (r *Runner) runOnce(ctx context.Context, name string, prog *goja.Program, e
 
 	// The body's until Run returns without ErrAbandoned.
 	var (
-		out      json.RawMessage
-		returned bool
-		bodyErr  error
+		out     json.RawMessage
+		invalid error // the body returned something that is no decision
+		bodyErr error
 	)
 	err := r.bodies.Run(ctx, "hook "+name, interrupted, func() {
-		var ret goja.Value
-		ret, bodyErr = func() (goja.Value, error) {
+		bodyErr = codejs.Guard(rt, func() error {
 			if _, err := rt.RunProgram(prog); err != nil {
-				return nil, err
+				return err
 			}
 			fn, ok := goja.AssertFunction(rt.Get("hook"))
 			if !ok {
-				return nil, errors.New("the body defines no top-level hook(ev) function")
+				return errors.New("the body defines no top-level hook(ev) function")
 			}
-			return fn(goja.Undefined(), codejs.StableJSValue(rt, ev))
-		}()
-		if bodyErr == nil {
-			returned = true
-			out, bodyErr = exportDecision(ret)
-		}
+			ret, err := fn(goja.Undefined(), codejs.StableJSValue(rt, ev))
+			if err == nil {
+				out, invalid = exportDecision(ret)
+			}
+			return err
+		})
 	})
 	abandoned := errors.Is(err, codejs.ErrAbandoned)
 	if err != nil && !abandoned {
 		return nil, nil, fmt.Errorf("the hook failed: %w", err)
 	}
-	if !abandoned && returned {
+	if !abandoned && bodyErr == nil {
 		// The body returned. The watcher may still fire in the instant after
 		// (an interrupt then lands on a runtime nobody uses), so a finished body
 		// is never reported as timed out or cancelled.
-		return out, nil, bodyErr
+		return out, nil, invalid
 	}
 	switch interruptCause(st.cause.Load()) {
 	case causeCancel:
@@ -622,10 +627,6 @@ func thrown(err error) error {
 		return fmt.Errorf("the hook threw: its functions call each other more than %d deep", maxCallStack)
 	}
 	msg := err.Error()
-	var ex *goja.Exception
-	if errors.As(err, &ex) {
-		msg = ex.Error()
-	}
 	if strings.Contains(msg, "ReferenceError") {
 		return fmt.Errorf("the hook threw: %s (a code hook's only tool is Interruption)", msg)
 	}

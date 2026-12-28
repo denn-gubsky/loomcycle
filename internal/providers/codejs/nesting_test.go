@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +81,7 @@ func TestCompileBody_RefusesDeepNesting(t *testing.T) {
 	}
 	for name, tc := range deepBodies {
 		t.Run(name, func(t *testing.T) {
-			if len(tc.src) > 256<<10 {
+			if len(tc.src) > MaxSource {
 				t.Fatalf("the case is %d bytes, over the size a body may have", len(tc.src))
 			}
 			start := time.Now()
@@ -109,10 +111,13 @@ func runCrashCase(t *testing.T, name string) (string, error) {
 // A source whose brackets do not match is not handed to the parser, which would
 // go on after the error and nest what the check read otherwise.
 func TestCompileBody_RefusesUnmatchedBracketsBeforeTheParser(t *testing.T) {
-	for _, src := range []string{"f(", "f)", "f(]", "{ [1, 2 }", "`${a", "`a", "'a\n'", "/* a", "(;=>1)", "a = {b: (1}", "var [...["} {
+	for _, src := range []string{"f(", "f)", "f(]", "{ [1, 2 }", "`${a", "`a", "'a\n'", "/* a", "a = {b: (1}", "var [...["} {
 		if err := checkNesting(src); !errors.Is(err, errUnclosed) {
 			t.Errorf("checkNesting(%q) = %v, want %v", src, err, errUnclosed)
 		}
+	}
+	if err := checkNesting("x => => 2"); !errors.Is(err, errArrow) {
+		t.Errorf("err = %v, want %v", err, errArrow)
 	}
 	if err := checkNesting(strings.Repeat("[", maxOpeners+1)); err == nil || !strings.Contains(err.Error(), "opening brackets") {
 		t.Errorf("err = %v, want the bracket count refused", err)
@@ -331,11 +336,17 @@ func parseOrPanic(src string) (prog *ast.Program, err error) {
 	return goja.Parse("x", src)
 }
 
-// The bound on the parser's stack must hold for goja alone, whatever the scan
-// makes of a source, so the scan is left out here.
-func TestMaxOpeners_KeepsTheParserWithinItsStack(t *testing.T) {
-	const size = 256 << 10
+// The bound on the stack must hold for goja's parser and compiler alone,
+// whatever the scan makes of a source, so the scan is left out here.
+func TestMaxOpeners_KeepsGojaWithinItsStack(t *testing.T) {
+	const size = MaxSource
 	sources := map[string]string{
+		"unary":            strings.Repeat("!", size-1) + "a",
+		"assignments":      strings.Repeat("a=", size/2-1) + "1",
+		"comparisons":      strings.Repeat("a<", size/2-1) + "1",
+		"tagged templates": "a" + strings.Repeat("``", size/2-1),
+		"calls":            strings.Repeat("a(", maxOpeners) + strings.Repeat(")", maxOpeners),
+		"members":          strings.Repeat("a[", maxOpeners) + "1" + strings.Repeat("]", maxOpeners),
 		"open brackets":    strings.Repeat("[", maxOpeners) + strings.Repeat("!", size-maxOpeners),
 		"open parentheses": strings.Repeat("(", maxOpeners) + strings.Repeat("a=", (size-maxOpeners)/2),
 		"matched brackets": strings.Repeat("[", maxOpeners) + strings.Repeat("!", size-2*maxOpeners-1) + "1" + strings.Repeat("]", maxOpeners),
@@ -344,6 +355,7 @@ func TestMaxOpeners_KeepsTheParserWithinItsStack(t *testing.T) {
 	}
 	if name := os.Getenv(crashCaseEnv); name != "" {
 		if prog, err := parseOrPanic(sources[name]); err == nil {
+			stopFolding(prog)
 			_, _ = goja.CompileAST(prog, false)
 		}
 		return
@@ -352,5 +364,75 @@ func TestMaxOpeners_KeepsTheParserWithinItsStack(t *testing.T) {
 		if out, err := runCrashCase(t, name); err != nil {
 			t.Errorf("%s: the process died: %v\n%s", name, err, out)
 		}
+	}
+}
+
+// goja's compiler works out constant expressions itself, with no limit: a short
+// body could take all memory when it was created, in code that never runs.
+func TestCompileBody_WorksOutNoConstantExpression(t *testing.T) {
+	bodies := map[string]string{
+		"shift left":          `x = 1n << (1n << 36n)`,
+		"shift right":         `x = 1n >> -(1n << 36n)`,
+		"power":               `x = 9n ** 9n ** 9n`,
+		"code that never run": `function run() {} function u() { return 1n << (1n << 41n) }`,
+		"in a condition":      `if (1n << (1n << 36n)) { x = 1 }`,
+		"in a key":            `x = {[1n << (1n << 36n)]: 1}`,
+		"in a class":          `class A { static x = 1n << (1n << 36n); [2n ** (2n ** 40n)]() {} }`,
+		"in a template":       "x = `${1n << (1n << 36n)}`",
+		"in a default":        `var f = (a = 1n << (1n << 36n)) => a`,
+		"under a unary":       `x = !(1n << (1n << 36n))`,
+		"chain of ??":         "x = " + strings.Repeat("1 ?? ", 60) + "1",
+		"chain of ||":         "x = " + strings.Repeat("0 || ", 60) + "1",
+		"chain of &&":         "x = " + strings.Repeat("1 && ", 60) + "1",
+	}
+	if name := os.Getenv(crashCaseEnv); name != "" {
+		debug.SetMemoryLimit(1 << 30)
+		time.AfterFunc(20*time.Second, func() { panic("still compiling after 20 s") })
+		if _, err := CompileBody("index.js", bodies[name]); err != nil {
+			t.Error(err)
+		}
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		if m.TotalAlloc > 1<<30 {
+			t.Errorf("compiling allocated %d MiB", m.TotalAlloc>>20)
+		}
+		return
+	}
+	for name := range bodies {
+		if out, err := runCrashCase(t, name); err != nil {
+			t.Errorf("%s: %v\n%s", name, err, out)
+		}
+	}
+}
+
+// Leaving the operators for run time must not change what they give.
+func TestCompileBody_ConstantExpressionsKeepTheirValue(t *testing.T) {
+	src := `"use strict"; [1 + 2 * 3 - -4, "a" + 1 + null, !0, !"", typeof 1, typeof null, void 0, ~5, +"7", -2 ** 0 || 8,
+		1 ?? 2, null ?? 2, 0 || "x", 1 && "y", 2n ** 10n, 1 << 4, -8 >>> 28, 1 < 2, "a" in {a: 1}, delete 1, (1, 2), 5 % 3, 1 === 1.0,
+		(function () { return this === undefined })()].map(String).join()`
+	src = strings.Replace(src, "-2 ** 0", "(-2) ** 0", 1)
+	folded, err := goja.New().RunString(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog, err := CompileBody("index.js", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := goja.New().RunProgram(prog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != folded.String() {
+		t.Errorf("got  %s\nwant %s", got, folded)
+	}
+}
+
+func TestCompileBody_RefusesASourceOverTheLimit(t *testing.T) {
+	if _, err := CompileBody("index.js", strings.Repeat(" ", MaxSource)); err != nil {
+		t.Errorf("a body of the largest size was refused: %v", err)
+	}
+	if _, err := CompileBody("index.js", strings.Repeat("!", MaxSource)+"a"); err == nil || !strings.Contains(err.Error(), "the limit is") {
+		t.Errorf("err = %v, want the size refused", err)
 	}
 }
