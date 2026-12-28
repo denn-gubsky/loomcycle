@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -156,15 +158,15 @@ func (b *sqliteBackend) exportScope(ctx context.Context, key ScopeKey) (*ScopeDu
 	// excluded (the table DDL recreates them). sqlite_% internal objects skipped,
 	// and so are a virtual table's shadow tables: its own CREATE makes them again.
 	ddlRows, err := db.QueryContext(ctx,
-		`SELECT sql, tbl_name FROM sqlite_master
+		`SELECT sql, tbl_name, type, name FROM sqlite_master
 		   WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
 		   ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name`)
 	if err != nil {
 		return nil, fmt.Errorf("sqlmem: read schema: %w", err)
 	}
 	for ddlRows.Next() {
-		var s, tbl string
-		if err := ddlRows.Scan(&s, &tbl); err != nil {
+		var s, tbl, typ, name string
+		if err := ddlRows.Scan(&s, &tbl, &typ, &name); err != nil {
 			ddlRows.Close()
 			return nil, err
 		}
@@ -172,6 +174,9 @@ func (b *sqliteBackend) exportScope(ctx context.Context, key ScopeKey) (*ScopeDu
 			continue
 		}
 		dump.DDL = append(dump.DDL, s)
+		if typ == "table" && sqliteContentlessRe.MatchString(s) {
+			dump.LeftOut = append(dump.LeftOut, fmt.Sprintf("the search index of the contentless FTS5 table %q, which keeps no text to rebuild it from", name))
+		}
 	}
 	if err := ddlRows.Err(); err != nil {
 		ddlRows.Close()
@@ -217,16 +222,17 @@ func (b *sqliteBackend) exportScope(ctx context.Context, key ScopeKey) (*ScopeDu
 // value (UTF-8 []byte → string; binary []byte → the $b64 tagged form; int64 →
 // the $int tagged form to survive JSON without precision/storage-class drift).
 func (b *sqliteBackend) exportTableSQLite(ctx context.Context, db *sql.DB, table string) (*TableDump, error) {
-	// #nosec G202 -- table comes from the scope's own sqlite_master and is quoted with "" doubling
-	rows, err := db.QueryContext(ctx, `SELECT * FROM "`+strings.ReplaceAll(table, `"`, `""`)+`"`)
+	// Named columns, not *: that includes generated columns, which no INSERT takes.
+	cols, _, err := sqliteColumns(ctx, db, table)
+	if err != nil {
+		return nil, err
+	}
+	// #nosec G202 -- the names come from the scope's own schema and are quoted
+	rows, err := db.QueryContext(ctx, `SELECT `+quoteIdents(cols)+` FROM `+quoteIdent(table))
 	if err != nil {
 		return nil, fmt.Errorf("sqlmem: read table %q: %w", table, err)
 	}
 	defer rows.Close()
-	cols, err := rows.Columns()
-	if err != nil {
-		return nil, err
-	}
 	td := &TableDump{Name: table, Columns: cols}
 	for rows.Next() {
 		scan := make([]any, len(cols))
@@ -260,8 +266,82 @@ func dumpValue(v any) any {
 		// Tag so the value survives JSON exactly (a bare number would
 		// decode to float64 — precision loss + INTEGER→REAL drift).
 		return map[string]any{intKey: strconv.FormatInt(x, 10)}
+	case string:
+		if !utf8.ValidString(x) {
+			return map[string]any{textKey: base64.StdEncoding.EncodeToString([]byte(x))}
+		}
+	case float64:
+		if math.IsInf(x, 0) {
+			return map[string]any{realKey: strconv.FormatFloat(x, 'g', -1, 64)}
+		}
 	}
 	return v
+}
+
+// sqliteContentlessRe matches the CREATE of an FTS5 table that keeps no text of
+// its own and reads none from elsewhere (content=”): its rows read as NULLs.
+var sqliteContentlessRe = regexp.MustCompile(`(?is)^\s*create\s+virtual\s+table\b.*\busing\s+fts5\b.*\bcontent\s*=\s*(?:''|"")`)
+
+// sqliteColumns lists the columns of the file's table that an INSERT takes, in
+// order, and the generated ones, lower-cased. A virtual table's hidden columns are
+// in neither.
+func sqliteColumns(ctx context.Context, r queryer, table string) (cols []string, generated map[string]bool, err error) {
+	rows, err := r.QueryContext(ctx, `SELECT name, hidden FROM pragma_table_xinfo(?, 'main') ORDER BY cid`, table)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sqlmem: columns of %q: %w", table, err)
+	}
+	defer rows.Close()
+	generated = map[string]bool{}
+	for rows.Next() {
+		var name string
+		var hidden int
+		if err := rows.Scan(&name, &hidden); err != nil {
+			return nil, nil, err
+		}
+		switch hidden {
+		case 0:
+			cols = append(cols, name)
+		case 2, 3: // GENERATED ALWAYS … VIRTUAL, … STORED
+			generated[strings.ToLower(name)] = true
+		}
+	}
+	return cols, generated, rows.Err()
+}
+
+// withoutColumns is t without the named (lower-case) columns: a dump from before
+// the export left generated columns out carries them, and the table computes them.
+func withoutColumns(t TableDump, drop map[string]bool) TableDump {
+	var keep []int
+	for i, c := range t.Columns {
+		if !drop[strings.ToLower(c)] {
+			keep = append(keep, i)
+		}
+	}
+	if len(keep) == len(t.Columns) {
+		return t
+	}
+	out := TableDump{Name: t.Name, Columns: make([]string, len(keep)), Rows: make([][]any, len(t.Rows))}
+	for i, from := range keep {
+		out.Columns[i] = t.Columns[from]
+	}
+	for r, row := range t.Rows {
+		out.Rows[r] = make([]any, len(keep))
+		for i, from := range keep {
+			if from < len(row) {
+				out.Rows[r][i] = row[from]
+			}
+		}
+	}
+	return out
+}
+
+// quoteIdents is a quoted column list.
+func quoteIdents(names []string) string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = quoteIdent(n)
+	}
+	return strings.Join(out, ", ")
 }
 
 // isSplit reads the document file's mark, without creating the file.
@@ -319,9 +399,19 @@ func sqliteTableState(ctx context.Context, r planeReader, t TableDump) (tableSta
 	case kind == "view":
 		return tableBlocked, nil
 	}
-	live, err := tableColumns(ctx, r, "main", t.Name)
+	live, generated, err := sqliteColumns(ctx, r, t.Name)
 	if err != nil {
 		return 0, err
+	}
+	t = withoutColumns(t, generated)
+	have := make(map[string]bool, len(live))
+	for _, c := range live {
+		have[strings.ToLower(c)] = true
+	}
+	for _, c := range t.Columns {
+		if !have[strings.ToLower(c)] {
+			return tableMisfit, nil
+		}
 	}
 	var n int64
 	// #nosec G202 -- the name is quoted
@@ -337,35 +427,24 @@ func sqliteTableState(ctx context.Context, r planeReader, t TableDump) (tableSta
 	if len(t.Rows) == 0 {
 		return tableSuperset, nil
 	}
-	have := make(map[string]bool, len(live))
-	for _, c := range live {
-		have[strings.ToLower(c)] = true
-	}
-	cols := make([]string, len(t.Columns))
-	for i, c := range t.Columns {
-		if !have[strings.ToLower(c)] {
-			return tableDiffers, nil
-		}
-		cols[i] = quoteIdent(c)
-	}
 	want, err := newRowSet(t.Rows)
 	if err != nil {
 		return 0, err
 	}
 	// #nosec G202 -- the names are quoted
-	rows, err := r.QueryContext(ctx, `SELECT `+strings.Join(cols, ", ")+` FROM `+quoteIdent(t.Name))
+	rows, err := r.QueryContext(ctx, `SELECT `+quoteIdents(t.Columns)+` FROM `+quoteIdent(t.Name))
 	if err != nil {
 		return 0, fmt.Errorf("sqlmem: compare table %q: %w", t.Name, err)
 	}
 	defer rows.Close()
-	scan := make([]any, len(cols))
-	ptrs := make([]any, len(cols))
+	scan := make([]any, len(t.Columns))
+	ptrs := make([]any, len(t.Columns))
 	for i := range scan {
 		ptrs[i] = &scan[i]
 	}
 	for want.total > 0 && rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
-			return 0, err
+			return 0, fmt.Errorf("sqlmem: compare table %q: %w", t.Name, err)
 		}
 		for i, v := range scan {
 			scan[i] = dumpValue(v)
@@ -373,73 +452,91 @@ func sqliteTableState(ctx context.Context, r planeReader, t TableDump) (tableSta
 		want.tick(scan)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("sqlmem: compare table %q: %w", t.Name, err)
 	}
 	return stateFor(n, len(t.Rows), want.total), nil
 }
 
-// restoreScope materializes the scope: acquire (creates the .db file), replay
-// the DDL (already-exists tolerated), then load each table that is currently
-// empty. One that already holds every dumped row is left as it is (so a
-// re-restore is a no-op), and one that holds others rolls the plane back
-// (restore_check.go). The data load runs in one transaction
-// with PRAGMA defer_foreign_keys=ON so cross-table insert order can't trip a
-// foreign-key check before its parent row lands (verified at COMMIT instead).
+// restorePlanes loads a dump's parts, each into its own file in one transaction:
+// the schema (already-exists tolerated), then each table that is empty. One that
+// already holds every dumped row is left as it is (so a re-restore is a no-op),
+// and one that holds others rolls both files back (restore_check.go). Both files
+// are loaded before the first is committed. sqlite rolls a failed COMMIT back, so
+// only a failure of the second leaves part of the dump behind.
 //
-// Into the document plane it also writes the split mark, in the same
-// transaction as the rows, under the scope's move lock: a restore stopped before
-// it commits leaves an unmarked, empty document file, which never counts, rather
-// than rows that would outrank the agent file's at the next move. A document
-// file not yet marked does not count either way, so its tables are cleared
-// rather than kept.
-func (b *sqliteBackend) restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error {
-	path, err := key.keyPath(b.cfg.Root)
+// The document part runs under the scope's move lock, taken before either file is
+// written: a move takes it first too.
+func (b *sqliteBackend) restorePlanes(ctx context.Context, key ScopeKey, agent, doc *ScopeDump) error {
+	agentPath, docPath, err := key.planeFiles(b.cfg.Root)
 	if err != nil {
 		return err
 	}
-	if key.isDoc() {
-		agentPath, _, err := key.planeFiles(b.cfg.Root)
-		if err != nil {
-			return err
-		}
+	if doc != nil {
 		lk := b.adoptLock(agentPath)
 		lk.Lock()
 		defer lk.Unlock()
 	}
-	db, err := b.acquire(path)
-	if err != nil {
-		return err
+	var loaded []*sql.Tx
+	for _, p := range []struct {
+		path string
+		dump *ScopeDump
+	}{{agentPath, agent}, {docPath, doc}} {
+		if p.dump == nil {
+			continue
+		}
+		db, err := b.acquire(p.path)
+		if err != nil {
+			return err
+		}
+		defer b.release(p.path)
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }() // a no-op once committed
+		if err := b.loadFile(ctx, tx, p.dump, p.path == docPath); err != nil {
+			return err
+		}
+		loaded = append(loaded, tx)
 	}
-	defer b.release(path)
+	for i, tx := range loaded {
+		if err := tx.Commit(); err != nil {
+			err = fmt.Errorf("sqlmem: restore commit: %w", err)
+			if i > 0 {
+				return &RestorePartialError{Err: err}
+			}
+			return err
+		}
+	}
+	return nil
+}
 
+// loadFile replays a dump part's schema and rows inside tx. Foreign keys are
+// checked at COMMIT, so the order of the tables does not matter.
+//
+// Into the document file it also writes the split mark, in the same transaction
+// as the rows: a restore stopped before it commits leaves an unmarked, empty
+// document file, which never counts, rather than rows that would outrank the agent
+// file's at the next move. A document file not yet marked does not count either
+// way, so its tables are cleared rather than kept.
+func (b *sqliteBackend) loadFile(ctx context.Context, tx *sql.Tx, dump *ScopeDump, isDoc bool) error {
+	if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
+		return fmt.Errorf("sqlmem: defer FK: %w", err)
+	}
 	for _, stmt := range append(append([]string{}, dump.DDL...), dump.PostDDL...) {
-		if _, err := db.ExecContext(ctx, stmt); err != nil && !isSQLiteAlreadyExists(err) && !isSQLiteReservedName(err) {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil && !isSQLiteAlreadyExists(err) && !isSQLiteReservedName(err) {
 			return fmt.Errorf("sqlmem: restore DDL: %w", err)
 		}
 	}
 	// An archive from before export left shadow tables out still carries them.
 	// Their rows are the engine's, rebuilt by loading the virtual table itself, and
 	// a defensive connection refuses writes to them anyway.
-	shadow, err := shadowTables(ctx, db)
+	shadow, err := shadowTables(ctx, tx)
 	if err != nil {
 		return err
-	}
-
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-	if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
-		return fmt.Errorf("sqlmem: defer FK: %w", err)
 	}
 	replace := false
-	if key.isDoc() {
+	if isDoc {
 		split, err := docFileSplit(ctx, tx)
 		if err != nil {
 			return err
@@ -466,30 +563,29 @@ func (b *sqliteBackend) restoreScope(ctx context.Context, key ScopeKey, dump *Sc
 		if !state.loadable() {
 			continue // every dumped row is already there
 		}
-		if err := insertRows(ctx, tx, t, "?"); err != nil {
+		_, generated, err := sqliteColumns(ctx, tx, t.Name)
+		if err != nil {
+			return err
+		}
+		if err := insertRows(ctx, tx, withoutColumns(t, generated), "?"); err != nil {
 			return err
 		}
 	}
-	if key.isDoc() {
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA main.user_version = %d`, docFileSplitMark)); err != nil {
-			return fmt.Errorf("sqlmem: record the scope's split: %w", err)
-		}
-		if b.adoptStep != nil {
-			if err := b.adoptStep(adoptStepRestored); err != nil {
-				return err
-			}
-		}
+	if !isDoc {
+		return nil
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("sqlmem: restore commit: %w", err)
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA main.user_version = %d`, docFileSplitMark)); err != nil {
+		return fmt.Errorf("sqlmem: record the scope's split: %w", err)
 	}
-	committed = true
+	if b.adoptStep != nil {
+		return b.adoptStep(adoptStepRestored)
+	}
 	return nil
 }
 
 // shadowTables names the scope's shadow tables: those a virtual table (FTS5,
 // R-tree, …) creates and owns. Runtime code, never agent SQL, reads the pragma.
-func shadowTables(ctx context.Context, db *sql.DB) (map[string]bool, error) {
+func shadowTables(ctx context.Context, db queryer) (map[string]bool, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow'`)
 	if err != nil {
 		return nil, fmt.Errorf("sqlmem: list shadow tables: %w", err)
@@ -570,6 +666,20 @@ func bindValue(v any) (any, error) {
 				return nil, fmt.Errorf("decode binary value: %w", err)
 			}
 			return raw, nil
+		}
+		if enc, ok := m[textKey].(string); ok {
+			raw, err := base64.StdEncoding.DecodeString(enc)
+			if err != nil {
+				return nil, fmt.Errorf("decode text value: %w", err)
+			}
+			return string(raw), nil
+		}
+		if s, ok := m[realKey].(string); ok {
+			f, err := strconv.ParseFloat(s, 64)
+			if err != nil {
+				return nil, fmt.Errorf("decode real value: %w", err)
+			}
+			return f, nil
 		}
 		if s, ok := m[intKey].(string); ok {
 			n, err := strconv.ParseInt(s, 10, 64)
