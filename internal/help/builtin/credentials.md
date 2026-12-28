@@ -20,10 +20,20 @@ Secrets are encrypted at rest with a per-tenant key derived from the server's
 master key; resolution is tenant-isolated (one tenant can never read another's).
 A server without the master key configured can store nothing and resolves
 nothing. A credential that is stored but cannot be decrypted (no master key,
-a key rotated without the previous one, a wrong key, a corrupt row) is never
+a key changed without keeping the previous one, a wrong key, a corrupt row) is never
 replaced by anything else: a provider call naming it fails instead of using
 the operator's key, a header or webhook secret refuses the call. Only a name with no stored credential falls
 back.
+
+### When the operator changes the master key
+
+The operator keeps the old key as `LOOMCYCLE_SECRET_KEY_PREVIOUS`, so stored
+credentials keep opening. `loomcycle secrets reseal` (on the server's host) moves
+them, Crypto keys, authenticator secrets and signing keys to the new key.
+`loomcycle secrets status` says what still needs the old one: also tokens,
+passwords and recovery codes, which move only when people use them or make new
+ones, and audit signatures, which this release cannot move. The old key can go
+only when it says so. `GET /v1/_secrets/status` gives an admin the counts.
 
 ### A credential placed for you
 

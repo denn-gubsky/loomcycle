@@ -162,6 +162,7 @@ func TestSecrets_NeverRepeatsWhatWasTyped(t *testing.T) {
 	for _, args := range [][]string{
 		{key}, {"status", key}, {"status", "--config", cfgPath, key}, {"status", "--" + key}, {"status", "-" + key},
 		{"status", "--json=" + key}, {"status", "--check=" + key}, {"status", "--list", key, "--json"}, {"status", "--=" + key},
+		{"reseal", key}, {"reseal", "--server-key", "0000000000000000", key}, {"reseal", "--" + key}, {"reseal", "--json=" + key},
 	} {
 		code, out, errOut := runSecretsForTest(args...)
 		if code != 2 || !strings.Contains(errOut, "Usage: loomcycle secrets") {
