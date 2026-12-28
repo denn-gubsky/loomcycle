@@ -135,6 +135,9 @@ generate the `trains/` output, and point TrueNAS at the catalog.
   to loomcycle's own `/v1/_snapshots`. If SQL Memory runs on the sqlite tier (no
   `LOOMCYCLE_SQLMEM_PG_DSN`), each scope under `data/sqlmem/` is two files,
   `<scope>.db` and `<scope>.doc.db` (the documents); a dataset snapshot covers both.
+- A dataset snapshot does **not** cover the Postgres databases unless Postgres keeps
+  its data in it. Dump both databases and the roles as well, as a superuser:
+  [`BACKUP.md`](BACKUP.md#truenas).
 
 ## Web search (SearXNG sidecar)
 
@@ -214,7 +217,7 @@ reference is the `LOOMCYCLE_ACL` row in
 
 - **Health:** the container `HEALTHCHECK` is `loomcycle health` (GETs the unauth
   `/healthz` — distroless has no `curl`).
-- **Upgrade:** bump the image tag → new binary → refreshed embedded presets
+- **Upgrade:** [back up](BACKUP.md#truenas) first; then bump the image tag → new binary → refreshed embedded presets
   automatically; your form answers / overlay persist. Run `migrate up` (or leave
   auto-migrate on) if the new version bumped the Postgres schema.
 - **Existing installs, upgrading to the release that moved settings to the yaml:**

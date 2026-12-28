@@ -64,6 +64,8 @@ loomcycle
 
 **6. Sign in** at `<LOOMCYCLE_PUBLIC_URL>/ui` by pasting `LOOMCYCLE_AUTH_TOKEN`.
 
+**7. Set up the backup** before people use it: both databases and the roles (as the Postgres superuser), the files, and a copy of the secrets file kept elsewhere. [`BACKUP.md`](../BACKUP.md#server-profile-postgres-in-compose) has a script, the restore, and how to go back after an upgrade.
+
 What the server profile leaves for you to decide:
 
 | Decision | Set | Details |

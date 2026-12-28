@@ -101,8 +101,8 @@ Loomcycle runs `migrate up` on startup before serving traffic. A fresh DB gets t
 Loomcycle refuses to start unless the embedded migration set is at-or-behind the database. The operator runs `loomcycle migrate up` explicitly. Production rollouts gain:
 
 - **Migration is decoupled from binary deploy.** Apply migrations in their own change-management window before flipping the new binary live.
-- **Rollback safety.** A new binary that adds migrations can be safely rolled back to the old binary as long as the schema isn't ahead of the old code's expectations.
-- **Forward compat.** The new binary's `VerifySchemaCurrent` accepts a database whose version is ≥ the embedded set, so a parallel-deploy scenario where the new schema lands first doesn't break the older replicas.
+- **A backup point.** The schema changes when you say so, so you can take a backup right before it. Restoring that backup is the only supported way back to the older release: see [`BACKUP.md`](BACKUP.md#upgrading-and-going-back).
+- **Forward compat.** The new binary's `VerifySchemaCurrent` accepts a database whose version is ≥ the embedded set, so a parallel-deploy scenario where the new schema lands first doesn't break the older replicas. The other side of this: an older binary started on a newer schema gives no warning. That is meant for the minutes of a rollout, not as a way to go back to an older release.
 
 ### Subcommands
 
@@ -114,7 +114,7 @@ loomcycle migrate status  [--config <yaml>] [--dsn <dsn>]   # version + dirty fl
 
 DSN precedence: `--dsn` flag > `LOOMCYCLE_PG_DSN` env > yaml `storage.pg_dsn`. Exit codes: `0` success, `1` operational failure (migration error, PG unreachable), `2` user error (bad flags, missing DSN).
 
-`migrate down` requires `--yes` because rolling every applied migration back drops every table. Refusing the unconfirmed call is a guardrail against `loomcycle migrate down` getting tab-completed by mistake.
+`migrate down` requires `--yes` because rolling every applied migration back drops every table. Refusing the unconfirmed call is a guardrail against `loomcycle migrate down` getting tab-completed by mistake. It has no single step and no target version, so it is not a way to undo an upgrade.
 
 ## Migrating existing SQLite data
 
@@ -196,6 +196,6 @@ Two background goroutines (covered in [PLAN.md v0.5.0 section](PLAN.md)) run alo
 
 **TLS termination.** Loomcycle doesn't expose Postgres traffic; the connection is its own concern. If your Postgres is behind a TLS-terminating proxy (Cloud SQL Auth Proxy, AWS RDS Proxy), point the DSN at the proxy.
 
-**Logical backups.** Standard `pg_dump` works. Loomcycle has no streaming-replication awareness in v0.5.0; physical replication (e.g. AWS Aurora multi-AZ) is the operator's choice and orthogonal to the runtime.
+**Logical backups.** Dump **both** databases and the cluster's roles, as a **superuser**. As the runtime's own role `pg_dump` works on the main database and fails on the SQL Memory one with `permission denied for table …`, because each scope's own login role owns its tables. Those roles are in no database dump: `pg_dumpall --roles-only` saves them. [`BACKUP.md`](BACKUP.md) has the tested commands and the restore. Loomcycle has no streaming-replication awareness; physical replication (e.g. AWS Aurora multi-AZ) is the operator's choice and orthogonal to the runtime.
 
 **Schema drift detection.** The CLI's `loomcycle migrate status` is the canonical way to read the current schema version. Pipelines can grep for `dirty: false` to assert health before promoting traffic.

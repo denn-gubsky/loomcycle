@@ -9,6 +9,7 @@ This page lists the configuration guides in [`configuration/`](configuration/). 
 | Know whether a setting is an environment variable or a yaml key | [Where each setting lives](configuration/where-settings-live.md#where-each-setting-lives) |
 | Know which value applies when a setting is given twice | [When a setting is in both the environment and the yaml](configuration/where-settings-live.md#when-a-setting-is-in-both-the-environment-and-the-yaml) |
 | Know which file holds your secrets | [The secrets file](configuration/where-settings-live.md#the-secrets-file) |
+| Back up a deployment, restore it, or go back after an upgrade | [`BACKUP.md`](BACKUP.md) |
 | Upgrade from a release that read more environment variables | [`SETTINGS_MIGRATION.md`](SETTINGS_MIGRATION.md) |
 
 Four terms are used with one meaning throughout:
