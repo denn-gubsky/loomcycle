@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -76,10 +75,12 @@ func TestDocumentPlane_ASnapshotRestoreIntoALiveScopeIsReportedNotCounted(t *tes
 			if res.SqlMemScopesRestored != 1 || res.SqlMemScopesSkipped != 0 || res.SqlMemSkipped != nil {
 				t.Fatalf("restore %d into an empty scope: %+v", i, res)
 			}
-			out, r := docExec(t, d, ctx, `{"op":"get_document","scope":"user","path":"/f13/lost"}`)
-			if r.IsError {
-				b, _ := json.Marshal(res.Warnings)
-				t.Fatalf("restore %d: the document at its path: %s (warnings %s, %v)", i, r.Text, b, out)
+			// By id: this restore wires no validator, so it brings no path names back.
+			if _, r := docExec(t, d, ctx, fmt.Sprintf(`{"op":"get_document","scope":"user","id":%q}`, lost)); r.IsError {
+				t.Fatalf("restore %d: the lost document: %s", i, r.Text)
+			}
+			if n := softCount(t, d, ctx, `SELECT count(*) FROM chunk_tags WHERE chunk_id = ?`, c); n != 1 {
+				t.Errorf("restore %d: %d tags on the lost section, want 1", i, n)
 			}
 		}
 	})
