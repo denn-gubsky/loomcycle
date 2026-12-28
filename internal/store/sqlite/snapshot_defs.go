@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
 
 // Snapshot read/restore for the webhook, A2A, memory-backend and
@@ -46,6 +47,7 @@ type snapshotActiveCols struct {
 	TenantID, Name, DefID string
 	PromotedAt            time.Time
 	PromotedByAgentID     string
+	Promoter              store.DefPromoter
 }
 
 // snapshotRestoreDef inserts one def keeping every column. The conflict
@@ -90,11 +92,15 @@ func (s *Store) snapshotRestoreActive(ctx context.Context, table string, e snaps
 	if e.PromotedAt.IsZero() {
 		promotedNs = time.Now().UnixNano()
 	}
+	pSubject, pClass, err := sqlshared.DefPromoterArgs(e.Promoter)
+	if err != nil {
+		return false, fmt.Errorf("snapshot restore %s: %w", table, err)
+	}
 	// #nosec G202 -- table is one of the tbl* constants (every caller passes one); values are bound
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO `+table+`(tenant_id, name, def_id, promoted_at, promoted_by_agent_id) VALUES (?, ?, ?, ?, ?)
+		`INSERT INTO `+table+`(tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class) VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(tenant_id, name) DO NOTHING`,
-		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID),
+		e.TenantID, e.Name, e.DefID, promotedNs, nilIfEmpty(e.PromotedByAgentID), pSubject, pClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore %s: %w", table, err)
@@ -107,7 +113,7 @@ func (s *Store) snapshotRestoreActive(ctx context.Context, table string, e snaps
 func (s *Store) snapshotReadActive(ctx context.Context, table string) ([]snapshotActiveCols, error) {
 	// #nosec G202 -- table is one of the tbl* constants (every caller passes one); no caller input
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id FROM `+table+`
+		`SELECT name, def_id, promoted_at, promoted_by_agent_id, tenant_id, promoter_subject, promoter_class FROM `+table+`
 		 ORDER BY tenant_id ASC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot read %s: %w", table, err)
@@ -119,12 +125,17 @@ func (s *Store) snapshotReadActive(ctx context.Context, table string) ([]snapsho
 			e          snapshotActiveCols
 			promotedNs int64
 			promoter   sql.NullString
+			pSubject   sql.NullString
+			pClass     sql.NullString
 		)
-		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID); err != nil {
+		if err := rows.Scan(&e.Name, &e.DefID, &promotedNs, &promoter, &e.TenantID, &pSubject, &pClass); err != nil {
 			return nil, fmt.Errorf("scan %s: %w", table, err)
 		}
 		e.PromotedAt = time.Unix(0, promotedNs)
 		e.PromotedByAgentID = promoter.String
+		if e.Promoter, err = sqlshared.DefPromoterFromColumns(pSubject.Valid, pSubject.String, pClass.Valid, pClass.String); err != nil {
+			return nil, fmt.Errorf("%s %q: %w", table, e.Name, err)
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -150,7 +161,7 @@ func (s *Store) SnapshotReadWebhookDefActive(ctx context.Context) ([]store.Webho
 	}
 	out := make([]store.WebhookDefActiveEntry, 0, len(cols))
 	for _, c := range cols {
-		out = append(out, store.WebhookDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID})
+		out = append(out, store.WebhookDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID, Promoter: c.Promoter})
 	}
 	return out, nil
 }
@@ -165,7 +176,7 @@ func (s *Store) SnapshotRestoreWebhookDef(ctx context.Context, r store.WebhookDe
 
 func (s *Store) SnapshotRestoreWebhookDefActive(ctx context.Context, e store.WebhookDefActiveEntry) (bool, error) {
 	return s.snapshotRestoreActive(ctx, tblWebhookDefActive, snapshotActiveCols{
-		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID, Promoter: e.Promoter,
 	})
 }
 
@@ -187,7 +198,7 @@ func (s *Store) SnapshotReadA2AAgentDefActive(ctx context.Context) ([]store.A2AA
 	}
 	out := make([]store.A2AAgentDefActiveEntry, 0, len(cols))
 	for _, c := range cols {
-		out = append(out, store.A2AAgentDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID})
+		out = append(out, store.A2AAgentDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID, Promoter: c.Promoter})
 	}
 	return out, nil
 }
@@ -202,7 +213,7 @@ func (s *Store) SnapshotRestoreA2AAgentDef(ctx context.Context, r store.A2AAgent
 
 func (s *Store) SnapshotRestoreA2AAgentDefActive(ctx context.Context, e store.A2AAgentDefActiveEntry) (bool, error) {
 	return s.snapshotRestoreActive(ctx, tblA2AAgentDefActive, snapshotActiveCols{
-		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID, Promoter: e.Promoter,
 	})
 }
 
@@ -224,7 +235,7 @@ func (s *Store) SnapshotReadA2AServerCardDefActive(ctx context.Context) ([]store
 	}
 	out := make([]store.A2AServerCardDefActiveEntry, 0, len(cols))
 	for _, c := range cols {
-		out = append(out, store.A2AServerCardDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID})
+		out = append(out, store.A2AServerCardDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID, Promoter: c.Promoter})
 	}
 	return out, nil
 }
@@ -239,7 +250,7 @@ func (s *Store) SnapshotRestoreA2AServerCardDef(ctx context.Context, r store.A2A
 
 func (s *Store) SnapshotRestoreA2AServerCardDefActive(ctx context.Context, e store.A2AServerCardDefActiveEntry) (bool, error) {
 	return s.snapshotRestoreActive(ctx, tblA2AServerCardDefActive, snapshotActiveCols{
-		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID, Promoter: e.Promoter,
 	})
 }
 
@@ -261,7 +272,7 @@ func (s *Store) SnapshotReadMemoryBackendDefActive(ctx context.Context) ([]store
 	}
 	out := make([]store.MemoryBackendDefActiveEntry, 0, len(cols))
 	for _, c := range cols {
-		out = append(out, store.MemoryBackendDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID})
+		out = append(out, store.MemoryBackendDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID, Promoter: c.Promoter})
 	}
 	return out, nil
 }
@@ -276,7 +287,7 @@ func (s *Store) SnapshotRestoreMemoryBackendDef(ctx context.Context, r store.Mem
 
 func (s *Store) SnapshotRestoreMemoryBackendDefActive(ctx context.Context, e store.MemoryBackendDefActiveEntry) (bool, error) {
 	return s.snapshotRestoreActive(ctx, tblMemoryBackendDefActive, snapshotActiveCols{
-		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID, Promoter: e.Promoter,
 	})
 }
 
@@ -298,7 +309,7 @@ func (s *Store) SnapshotReadDocumentSourceDefActive(ctx context.Context) ([]stor
 	}
 	out := make([]store.DocumentSourceDefActiveEntry, 0, len(cols))
 	for _, c := range cols {
-		out = append(out, store.DocumentSourceDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID})
+		out = append(out, store.DocumentSourceDefActiveEntry{Name: c.Name, DefID: c.DefID, PromotedAt: c.PromotedAt, PromotedByAgentID: c.PromotedByAgentID, TenantID: c.TenantID, Promoter: c.Promoter})
 	}
 	return out, nil
 }
@@ -313,6 +324,6 @@ func (s *Store) SnapshotRestoreDocumentSourceDef(ctx context.Context, r store.Do
 
 func (s *Store) SnapshotRestoreDocumentSourceDefActive(ctx context.Context, e store.DocumentSourceDefActiveEntry) (bool, error) {
 	return s.snapshotRestoreActive(ctx, tblDocSourceDefActive, snapshotActiveCols{
-		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID,
+		TenantID: e.TenantID, Name: e.Name, DefID: e.DefID, PromotedAt: e.PromotedAt, PromotedByAgentID: e.PromotedByAgentID, Promoter: e.Promoter,
 	})
 }

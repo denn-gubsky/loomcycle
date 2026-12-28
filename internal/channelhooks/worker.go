@@ -479,10 +479,7 @@ func (j *job) decide(ctx context.Context) {
 			if ctx.Err() != nil {
 				return // shutting down, or the lease was lost
 			}
-			fm := h.FailMode
-			if fm != hooks.FailClosed {
-				fm = hooks.FailOpen
-			}
+			fm := hooks.FailModeFor(h, err)
 			j.record(providers.HookDecisionInfo{Hook: name, Decision: "unavailable", FailMode: string(fm), Reason: hooks.DecisionReason(err)})
 			slog.WarnContext(ctx, "channelhooks: hook failed", "hook", name, "channel", j.msg.Channel, "message_id", j.msg.ID, "fail_mode", string(fm), "err", err)
 			if fm == hooks.FailOpen {

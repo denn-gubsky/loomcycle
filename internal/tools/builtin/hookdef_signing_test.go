@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ func TestHookDef_SigningSecretMustNameAnAuthorBoundCredential(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			tool, s := hookDefFixture(t)
-			tool.CompileCode = func(string) error { return nil }
+			tool.CompileCode = func(context.Context, string) error { return nil }
 			tool.Credentials = peerCredsOver(t, s,
 				tenantCred("acme", "hook_sign", "v1"),
 				tenantCred("globex", "globex_sign", "v2"),

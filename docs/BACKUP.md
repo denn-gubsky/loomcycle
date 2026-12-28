@@ -323,12 +323,12 @@ Set `LOOMCYCLE_VERSION` in `env.local` back to the old release, and do the [rest
 
 `loomcycle snapshot` writes running state into one JSON file. Use it to **move definitions, memory and documents to a new, empty deployment**, or to another version. It leaves out, among others:
 
-- chats, unless you ask for them on both the capture and the restore;
+- chats: the `include_history` option adds an empty section today, and a restore writes no chats back. Only the transcripts of paused runs travel;
 - stored credentials (an OAuth credential travels without its tokens and must be connected again), operator tokens, passwords and other sign-in data, and sessions;
 - the files of volumes: a restored volume is an empty directory;
 - app client definitions, guest memberships, open questions to a person (interrupts), uploaded fonts, egress routes, workspace files, the usage ledger and the audit trail.
 
-**It does not repair a running deployment.** SQL Memory is restored one table at a time, and a table that already holds any row is skipped. If you lost some documents and restore yesterday's snapshot, the documents table is not empty, so none of the lost ones come back. The restore still counts the scope as restored (`sqlmem_scopes`) and prints no warning. Tables that happen to be empty are filled, so a tag or a link can come back without its document.
+**It does not repair a running deployment.** Each SQL Memory scope is restored whole or not at all. If you lost some documents and restore yesterday's snapshot, the documents table still holds rows but not all of the snapshot's, so nothing in that scope is changed and the lost documents do not come back. The restore says so: the scope counts in `sqlmem_scopes_skipped`, not in `sqlmem_scopes`, and `sqlmem_skipped` and a warning name the scope and the tables in the way.
 
 For one deleted document, use `Document op=restore_document` while it is still listed by `op=list_deleted`. For more, restore a backup into an empty deployment and copy what you need out of it.
 

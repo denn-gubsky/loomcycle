@@ -267,6 +267,10 @@ type Server struct {
 	// sessionLockPG advisory lock in provisionUserRootDoc.
 	userRootProvisionSF singleflight.Group
 
+	// secretsStatusLast spaces the database counts GET /v1/_secrets/status
+	// makes and answers the requests in between.
+	secretsStatusLast secretsStatusCache
+
 	// redactor masks secret-shaped substrings in tool I/O before it is
 	// persisted to events.payload (F32). Built in New() from the secret-
 	// classified env when cfg.Env.RedactSecrets; nil (a no-op) when disabled
@@ -4108,6 +4112,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("GET /v1/users/{user_id}/agents/stream", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleStreamUserAgents))))
 	// v0.7.x resolver introspection — operator-only debug surface.
 	mux.Handle("GET /v1/_resolver", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleResolverSnapshot))))
+	// RFC JE: what still needs LOOMCYCLE_SECRET_KEY_PREVIOUS, counts only.
+	mux.Handle("GET /v1/_secrets/status", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSecretsStatus))))
 	// Routing view: per user_tier × tier, the resolved provider/model cascade
 	// (top → fallbacks). Tenant-readable (config cascade only); admin also gets
 	// live availability + the active-providers header. Scope-gated in

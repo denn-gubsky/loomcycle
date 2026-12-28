@@ -45,6 +45,9 @@ func webhookDefFixture(t *testing.T) (*WebhookDef, context.Context, func()) {
 	}
 	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "webhook-orchestrator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
+	// Off a run, as the operator: whom the promote guard lets through is
+	// def_guard_trigger_families_test.go's subject.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	ctx = tools.WithWebhookDefPolicy(ctx, tools.WebhookDefPolicyValue{
 		Scopes:   []string{"any"},
 		SelfName: "webhook-orchestrator",

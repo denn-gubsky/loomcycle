@@ -141,6 +141,15 @@ backends: a **different** definition on a name and version the target
 already has (its own yaml bootstrap, say) is not written, and the restore
 warns, naming it. The live definition stands.
 
+**A SQL Memory scope is restored whole or not at all.** Each table of the
+snapshot must be missing or empty on the target, or already hold every row
+the snapshot has for it. If one table holds rows but lacks some of the
+snapshot's, nothing in that scope is changed and the restore says so. So a
+second restore of the same snapshot succeeds, and a restore does not bring
+back documents lost from a scope in use: restore into an empty deployment
+and copy them from there. A restore spends at most 30 minutes on one
+scope; one stopped there is named in a warning, and the others go on.
+
 ### What restore reports
 
 Every transport returns a `restored` map with every counter by name
@@ -150,7 +159,18 @@ written. A few count what the restore held back instead:
 - each `<section>_refused` and `active_pointers_refused` count rows this
   host refused, which were not written;
 - `defs_disabled_for_credentials` counts schedules and webhooks written
-  **disabled** because the snapshot stripped their literal credentials.
+  **disabled** because the snapshot stripped their literal credentials;
+- each `<section>_skipped` counts what was left as it was on the target,
+  or could not be carried.
+
+`sqlmem_scopes_skipped` counts the SQL Memory scopes that were not
+restored. `sqlmem_skipped` lists them: `tenant`, `scope`, `scope_id`, and
+`tables`, each with a `name` and a `reason`. `has_rows` means the table
+holds rows and lacks some of the snapshot's. `documents_moved` means the
+snapshot is from before documents had a store of their own, and this scope
+already has one. `not_a_table` means a view, or a table with row security
+in force, has the table's name. A warning names each scope too. The field is absent when
+no scope was skipped.
 
 The CLI prints those on a separate `not restored` line, and the Web UI
 shows them as a warning. `paused_runs_resumed` counts the restored paused
@@ -483,8 +503,8 @@ v0.8.17 RFC.
 - **Not a backup.** Snapshot scope is running-state only (the
   sections listed above). External DB
   backups handle archival history. The optional `include_history`
-  flag adds an interaction-history section but is not how you
-  back up a busy production database.
+  flag adds an interaction-history section, but the section is empty
+  today and a restore writes no chats back.
 - **Not per-tenant.** Pause is runtime-wide. Per-tenant fairness
   defers to v0.9.x.
 - **Not a transactional snapshot.** Sections are read in order;
@@ -496,13 +516,11 @@ v0.8.17 RFC.
 
 ## Pair with the History tool
 
-Restored experiments contain interaction history events
-(opt-in via `include_history=true`). Agents in the restored
-instance read past chats via the `History` tool
-(`History op=get session_id:<id>` for a transcript, or
-`op=list` to browse) to reflect on prior conversations.
-Self-evolving experiments survive cross-version migration with
-their memory intact.
+A snapshot does not carry past chats, so the `History` tool in the
+restored instance does not find them. It finds the transcripts of
+the paused runs the snapshot carried, and what is said from then on.
+Memory and documents travel, so self-evolving experiments keep what
+they learned.
 
 ## State-change signals
 

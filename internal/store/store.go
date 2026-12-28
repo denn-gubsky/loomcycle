@@ -2020,6 +2020,7 @@ type Store interface {
 	InterruptStore
 	ChannelDefStore
 	AuditStore
+	KeyRotationStore
 	io.Closer
 }
 
@@ -4742,7 +4743,9 @@ type ScheduleDefStore interface {
 	// ScheduleDefSetActive UPSERTs the schedule_def_active pointer for
 	// (tenantID, name). RFC N: per-tenant active pointer; a def can only be
 	// promoted within its own tenant. tenantID "" = shared/operator/legacy.
-	ScheduleDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), as for
+	// HookDefSetActive.
+	ScheduleDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 	// ScheduleDefGetActive returns the active row for (tenantID, name).
 	// *ErrNotFound when no pointer exists. RFC N: tenantID "" = shared.
 	ScheduleDefGetActive(ctx context.Context, tenantID, name string) (ScheduleDefRow, error)
@@ -4864,7 +4867,9 @@ type A2ADefStore interface {
 	// can only be promoted within its own tenant. tenantID "" = shared/
 	// operator/legacy (the tenant the operator-configured server surface
 	// resolves under at boot).
-	A2AServerCardDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), as for
+	// HookDefSetActive.
+	A2AServerCardDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 	// A2AServerCardDefGetActive returns the active row for (tenantID, name).
 	// *ErrNotFound when no pointer exists. RFC N: tenantID "" = shared.
 	A2AServerCardDefGetActive(ctx context.Context, tenantID, name string) (A2AServerCardDefRow, error)
@@ -4879,7 +4884,9 @@ type A2ADefStore interface {
 	// A2AAgentDefSetActive UPSERTs the a2a_agent_def_active pointer for
 	// (tenantID, name). RFC N: per-tenant active pointer; a def can only be
 	// promoted within its own tenant. tenantID "" = shared/operator/legacy.
-	A2AAgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), as for
+	// HookDefSetActive.
+	A2AAgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 	// A2AAgentDefGetActive returns the active row for (tenantID, name).
 	// *ErrNotFound when no pointer exists. RFC N: tenantID "" = shared.
 	A2AAgentDefGetActive(ctx context.Context, tenantID, name string) (A2AAgentDefRow, error)
@@ -4905,7 +4912,9 @@ type WebhookDefStore interface {
 	// promoted within its own tenant. tenantID "" = shared/operator/legacy
 	// (reachable via the bare-root inbound route POST /v1/_webhooks/{name};
 	// per-tenant webhooks ride POST /v1/_webhooks/{tenant}/{name}).
-	WebhookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), as for
+	// HookDefSetActive.
+	WebhookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 	// WebhookDefGetActive returns the active row for (tenantID, name).
 	// *ErrNotFound when no pointer exists. RFC N: tenantID "" = shared.
 	WebhookDefGetActive(ctx context.Context, tenantID, name string) (WebhookDefRow, error)
@@ -4932,7 +4941,9 @@ type MemoryBackendDefStore interface {
 	// and a def can only be promoted within its own tenant — implementations
 	// refuse if the def's tenant_id ≠ tenantID. tenantID "" = the shared/
 	// operator/legacy tenant.
-	MemoryBackendDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), as for
+	// HookDefSetActive.
+	MemoryBackendDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 	// MemoryBackendDefGetActive returns the active row for (tenantID, name).
 	// Returns *ErrNotFound when no active pointer exists. RFC N: tenantID
 	// "" = the shared/operator/legacy tenant.
@@ -4958,7 +4969,9 @@ type DocumentSourceDefStore interface {
 	// and a def can only be promoted within its own tenant — implementations
 	// refuse if the def's tenant_id ≠ tenantID. tenantID "" = the shared/
 	// operator/legacy tenant.
-	DocumentSourceDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string) error
+	// promoter is who made the version active (RFC HP §2), as for
+	// HookDefSetActive.
+	DocumentSourceDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
 	// DocumentSourceDefGetActive returns the active row for (tenantID, name).
 	// Returns *ErrNotFound when no active pointer exists. RFC N: tenantID
 	// "" = the shared/operator/legacy tenant.
@@ -6968,7 +6981,8 @@ const (
 
 // DefPromoter is who made a definition's active version active — the
 // version every run of the name in the tenant gets (RFC HP §2). It lives on
-// the active pointer of the agent, skill, hook and MCP server families (the
+// the active pointer of the agent, skill, hook, MCP server, schedule, webhook,
+// A2A agent, A2A server card, memory backend and document source families (the
 // team's is TeamDefPromoter.ACLOwner + Class): promoting is the act, and the
 // same version can be promoted by different callers over time.
 //
@@ -7316,6 +7330,10 @@ type ScheduleDefRow struct {
 	// inside the schedule's `definition` JSON (the tenant the fired run
 	// executes as). Set from the authoritative principal at the write site.
 	TenantID string `json:"tenant_id,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Never served.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // ScheduleDefNameSummary mirrors the AgentDef equivalent.
@@ -7339,6 +7357,9 @@ type ScheduleDefActiveEntry struct {
 	// TenantID is the RFC N tenant-isolation axis (part of the
 	// schedule_def_active PK). "" = the shared/operator/legacy tenant.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // A2AServerCardDefRow mirrors ScheduleDefRow — same identity +
@@ -7361,6 +7382,10 @@ type A2AServerCardDefRow struct {
 	// operator/legacy tenant. UNIQUE(tenant_id, name, version). Set from the
 	// authoritative principal at the write site; never from the wire.
 	TenantID string `json:"tenant_id,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Never served.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // A2AServerCardDefNameSummary mirrors ScheduleDefNameSummary.
@@ -7384,6 +7409,9 @@ type A2AServerCardDefActiveEntry struct {
 	// TenantID is the RFC N tenant-isolation axis (part of the
 	// a2a_server_card_def_active PK). "" = the shared/operator/legacy tenant.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // A2AAgentDefRow mirrors ScheduleDefRow — same identity + lineage +
@@ -7407,6 +7435,10 @@ type A2AAgentDefRow struct {
 	// operator/legacy tenant. UNIQUE(tenant_id, name, version). Set from
 	// the authoritative principal at the write site; never from the wire.
 	TenantID string `json:"tenant_id,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Never served.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // A2AAgentDefNameSummary mirrors ScheduleDefNameSummary.
@@ -7430,6 +7462,9 @@ type A2AAgentDefActiveEntry struct {
 	// TenantID is the RFC N tenant-isolation axis (part of the
 	// a2a_agent_def_active PK). "" = the shared/operator/legacy tenant.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // WebhookDefRow mirrors A2AAgentDefRow — same identity + lineage +
@@ -7453,6 +7488,10 @@ type WebhookDefRow struct {
 	// operator/legacy tenant. UNIQUE(tenant_id, name, version). Set from the
 	// authoritative principal at the write site; never from the wire.
 	TenantID string `json:"tenant_id,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Never served.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // WebhookDefNameSummary mirrors A2AAgentDefNameSummary.
@@ -7476,6 +7515,9 @@ type WebhookDefActiveEntry struct {
 	// TenantID is the RFC N tenant-isolation axis (part of the
 	// webhook_def_active PK). "" = the shared/operator/legacy tenant.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // MemoryBackendDefRow mirrors WebhookDefRow — same identity + lineage +
@@ -7502,6 +7544,10 @@ type MemoryBackendDefRow struct {
 	// wire. (MemoryBackendDef has no content hash, so there is no
 	// content-hash exclusion concern — unlike AgentDefRow.)
 	TenantID string `json:"tenant_id,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Never served.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // MemoryBackendDefNameSummary mirrors WebhookDefNameSummary.
@@ -7540,6 +7586,10 @@ type DocumentSourceDefRow struct {
 	// wire. (DocumentSourceDef has no content hash, so there is no
 	// content-hash exclusion concern — unlike AgentDefRow.)
 	TenantID string `json:"tenant_id,omitempty"`
+	// ActivePromoter is who made this version active (RFC HP §2), set only
+	// on a row read through its active pointer (the *DefGetActive read); nil
+	// on every other read. Never served.
+	ActivePromoter *DefPromoter `json:"-"`
 }
 
 // DocumentSourceDefNameSummary mirrors MemoryBackendDefNameSummary.
@@ -7814,6 +7864,9 @@ type MemoryBackendDefActiveEntry struct {
 	// TenantID is the RFC N tenant-isolation axis (part of the
 	// memory_backend_def_active PK). "" = the shared/operator/legacy tenant.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // DocumentSourceDefActiveEntry mirrors MemoryBackendDefActiveEntry.
@@ -7825,6 +7878,9 @@ type DocumentSourceDefActiveEntry struct {
 	// TenantID is the RFC N tenant-isolation axis (part of the
 	// document_source_def_active PK). "" = the shared/operator/legacy tenant.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2); the zero value
+	// is a pointer promoted before it was recorded.
+	Promoter DefPromoter `json:"promoter"`
 }
 
 // ScheduleRunStateRow is one row in schedule_run_state — the

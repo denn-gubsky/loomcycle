@@ -32,7 +32,7 @@ func TestScheduler_ReplaceCancelsTheRunningRunThroughTheServer(t *testing.T) {
 	if _, err := st.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: defID, Name: "nightly", Definition: body}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ScheduleDefSetActive(ctx, "", "nightly", defID, "test"); err != nil {
+	if err := st.ScheduleDefSetActive(ctx, "", "nightly", defID, "test", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.ScheduleRunStateSeed(ctx, defID, time.Now().Add(-time.Minute)); err != nil {

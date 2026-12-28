@@ -741,7 +741,11 @@ func TestSqlmem_RestoreWritesTheDocumentRowsAndTheMarkTogether(t *testing.T) {
 	b := m.backend.(*sqliteBackend)
 	oldLayoutScope(t, m, key)
 	failAt(b, adoptStepRestored)
-	if err := m.RestoreScope(ctx, key, dump); err == nil {
+	// Straight to the document part's load: RestoreScope refuses this scope
+	// before it, because the old layout holds other documents.
+	docKey := key
+	docKey.plane = planeDoc
+	if err := b.restoreScope(ctx, docKey, dump); err == nil {
 		t.Fatal("the injected stop did not surface")
 	}
 	if ok, _ := m.DocPlane().PlaneExists(ctx, key); ok {

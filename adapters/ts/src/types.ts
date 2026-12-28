@@ -5129,6 +5129,24 @@ export interface SnapshotRestoreResponse {
    *  `mcp_server_defs_activated`, ...) — including the ones the typed fields
    *  above never carried. A new snapshot section adds a key here. */
   restored?: Record<string, number>;
+  /** The SQL Memory scopes the restore left as they were, because the live
+   *  scope holds rows that are not the snapshot's. A scope is restored whole or
+   *  not at all. Omitted when there are none; `restored.sqlmem_scopes_skipped`
+   *  is the count. */
+  sqlmem_skipped?: SqlMemSkippedRestore[];
+}
+
+/** One SQL Memory scope a restore did not write. */
+export interface SqlMemSkippedRestore {
+  tenant: string;
+  scope: string;
+  scope_id: string;
+  /** The live tables that stood in the way. `reason` is `has_rows` (the table
+   *  holds rows and lacks some of the snapshot's) or `documents_moved` (the
+   *  snapshot is from before documents had a store of their own, and this
+   *  scope has one) or `not_a_table` (a view, or a table with row security in
+   *  force, has the name). */
+  tables: { name: string; reason: string }[];
 }
 
 // ---- Memory admin ----

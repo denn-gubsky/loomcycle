@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -217,6 +218,176 @@ func promoterFamilies() []promoterFamily {
 	}
 }
 
+// triggerPromoterFamilies are the families whose pointers gained the promoter
+// record later (migration 0193): a schedule, a webhook, the A2A two, a memory
+// backend and a document source.
+func triggerPromoterFamilies() []promoterFamily {
+	return []promoterFamily{
+		{
+			name: "schedule",
+			create: func(ctx context.Context, s store.Store, id, name string) (string, error) {
+				r, err := s.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: id, Name: name, Definition: json.RawMessage(`{"agent":"a","schedule":"0 9 * * *"}`)})
+				return r.DefID, err
+			},
+			setActive: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				return s.ScheduleDefSetActive(ctx, "", name, defID, "a_test", p)
+			},
+			getActive: func(ctx context.Context, s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.ScheduleDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+			snapshot: func(ctx context.Context, s store.Store, name string) (store.DefPromoter, bool, error) {
+				es, err := s.SnapshotReadScheduleDefActive(ctx)
+				for _, e := range es {
+					if e.Name == name {
+						return e.Promoter, true, err
+					}
+				}
+				return store.DefPromoter{}, false, err
+			},
+			restore: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				_, err := s.SnapshotRestoreScheduleDefActive(ctx, store.ScheduleDefActiveEntry{Name: name, DefID: defID, PromotedAt: time.Now(), Promoter: p})
+				return err
+			},
+		},
+		{
+			name: "webhook",
+			create: func(ctx context.Context, s store.Store, id, name string) (string, error) {
+				r, err := s.WebhookDefCreate(ctx, store.WebhookDefRow{DefID: id, Name: name, Definition: json.RawMessage(`{"enabled":true,"agent":"a","delivery":"spawn","auth":{"kind":"hmac","signing_secret_env":"LOOMCYCLE_WH_SECRET"}}`)})
+				return r.DefID, err
+			},
+			setActive: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				return s.WebhookDefSetActive(ctx, "", name, defID, "a_test", p)
+			},
+			getActive: func(ctx context.Context, s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.WebhookDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+			snapshot: func(ctx context.Context, s store.Store, name string) (store.DefPromoter, bool, error) {
+				es, err := s.SnapshotReadWebhookDefActive(ctx)
+				for _, e := range es {
+					if e.Name == name {
+						return e.Promoter, true, err
+					}
+				}
+				return store.DefPromoter{}, false, err
+			},
+			restore: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				_, err := s.SnapshotRestoreWebhookDefActive(ctx, store.WebhookDefActiveEntry{Name: name, DefID: defID, PromotedAt: time.Now(), Promoter: p})
+				return err
+			},
+		},
+		{
+			name: "a2a_agent",
+			create: func(ctx context.Context, s store.Store, id, name string) (string, error) {
+				r, err := s.A2AAgentDefCreate(ctx, store.A2AAgentDefRow{DefID: id, Name: name, Definition: json.RawMessage(`{"url":"https://peer.example/a2a","binding":"jsonrpc"}`)})
+				return r.DefID, err
+			},
+			setActive: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				return s.A2AAgentDefSetActive(ctx, "", name, defID, "a_test", p)
+			},
+			getActive: func(ctx context.Context, s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.A2AAgentDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+			snapshot: func(ctx context.Context, s store.Store, name string) (store.DefPromoter, bool, error) {
+				es, err := s.SnapshotReadA2AAgentDefActive(ctx)
+				for _, e := range es {
+					if e.Name == name {
+						return e.Promoter, true, err
+					}
+				}
+				return store.DefPromoter{}, false, err
+			},
+			restore: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				_, err := s.SnapshotRestoreA2AAgentDefActive(ctx, store.A2AAgentDefActiveEntry{Name: name, DefID: defID, PromotedAt: time.Now(), Promoter: p})
+				return err
+			},
+		},
+		{
+			name: "a2a_server_card",
+			create: func(ctx context.Context, s store.Store, id, name string) (string, error) {
+				r, err := s.A2AServerCardDefCreate(ctx, store.A2AServerCardDefRow{DefID: id, Name: name, Definition: json.RawMessage(`{"name":"card","exposed_agents":[{"agent_name":"a"}]}`)})
+				return r.DefID, err
+			},
+			setActive: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				return s.A2AServerCardDefSetActive(ctx, "", name, defID, "a_test", p)
+			},
+			getActive: func(ctx context.Context, s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.A2AServerCardDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+			snapshot: func(ctx context.Context, s store.Store, name string) (store.DefPromoter, bool, error) {
+				es, err := s.SnapshotReadA2AServerCardDefActive(ctx)
+				for _, e := range es {
+					if e.Name == name {
+						return e.Promoter, true, err
+					}
+				}
+				return store.DefPromoter{}, false, err
+			},
+			restore: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				_, err := s.SnapshotRestoreA2AServerCardDefActive(ctx, store.A2AServerCardDefActiveEntry{Name: name, DefID: defID, PromotedAt: time.Now(), Promoter: p})
+				return err
+			},
+		},
+		{
+			name: "memory_backend",
+			create: func(ctx context.Context, s store.Store, id, name string) (string, error) {
+				r, err := s.MemoryBackendDefCreate(ctx, store.MemoryBackendDefRow{DefID: id, Name: name, Definition: json.RawMessage(`{"kind":"inprocess"}`)})
+				return r.DefID, err
+			},
+			setActive: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				return s.MemoryBackendDefSetActive(ctx, "", name, defID, "a_test", p)
+			},
+			getActive: func(ctx context.Context, s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.MemoryBackendDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+			snapshot: func(ctx context.Context, s store.Store, name string) (store.DefPromoter, bool, error) {
+				es, err := s.SnapshotReadMemoryBackendDefActive(ctx)
+				for _, e := range es {
+					if e.Name == name {
+						return e.Promoter, true, err
+					}
+				}
+				return store.DefPromoter{}, false, err
+			},
+			restore: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				_, err := s.SnapshotRestoreMemoryBackendDefActive(ctx, store.MemoryBackendDefActiveEntry{Name: name, DefID: defID, PromotedAt: time.Now(), Promoter: p})
+				return err
+			},
+		},
+		{
+			name: "document_source",
+			create: func(ctx context.Context, s store.Store, id, name string) (string, error) {
+				r, err := s.DocumentSourceDefCreate(ctx, store.DocumentSourceDefRow{DefID: id, Name: name, Definition: json.RawMessage(`{"kind":"remote","config":{"base_url":"https://example.test"}}`)})
+				return r.DefID, err
+			},
+			setActive: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				return s.DocumentSourceDefSetActive(ctx, "", name, defID, "a_test", p)
+			},
+			getActive: func(ctx context.Context, s store.Store, name string) (*store.DefPromoter, error) {
+				r, err := s.DocumentSourceDefGetActive(ctx, "", name)
+				return r.ActivePromoter, err
+			},
+			snapshot: func(ctx context.Context, s store.Store, name string) (store.DefPromoter, bool, error) {
+				es, err := s.SnapshotReadDocumentSourceDefActive(ctx)
+				for _, e := range es {
+					if e.Name == name {
+						return e.Promoter, true, err
+					}
+				}
+				return store.DefPromoter{}, false, err
+			},
+			restore: func(ctx context.Context, s store.Store, name, defID string, p store.DefPromoter) error {
+				_, err := s.SnapshotRestoreDocumentSourceDefActive(ctx, store.DocumentSourceDefActiveEntry{Name: name, DefID: defID, PromotedAt: time.Now(), Promoter: p})
+				return err
+			},
+		},
+	}
+}
+
 func samePromoterRecord(a, b store.DefPromoter) bool {
 	return reflect.DeepEqual(a.Subject, b.Subject) && a.Class == b.Class
 }
@@ -235,7 +406,7 @@ func testDefActivePointerRecordsItsPromoter(t *testing.T, s store.Store) {
 	nobody := store.DefPromoter{Class: store.DefPromoterNobody}
 	unrecorded := store.DefPromoter{}
 
-	for _, f := range promoterFamilies() {
+	for _, f := range append(promoterFamilies(), triggerPromoterFamilies()...) {
 		t.Run(f.name, func(t *testing.T) {
 			check := func(what, name string, want store.DefPromoter) {
 				t.Helper()
