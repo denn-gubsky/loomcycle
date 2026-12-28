@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -164,7 +165,8 @@ func assertMoved(t *testing.T, d *Document, ctx context.Context, root string, s 
 	}
 }
 
-// plantAgentTables writes a dump's tables and rows into the agent file.
+// plantAgentTables writes a dump's document tables and rows into the agent file.
+// The agent's own table never left it.
 func plantAgentTables(t *testing.T, d *Document, ctx context.Context, key sqlmem.ScopeKey, dump *sqlmem.ScopeDump) {
 	t.Helper()
 	exec := func(stmt string, args []any) {
@@ -173,20 +175,32 @@ func plantAgentTables(t *testing.T, d *Document, ctx context.Context, key sqlmem
 		}
 	}
 	for _, stmt := range dump.DDL {
-		exec(stmt, nil)
+		if !strings.HasPrefix(stmt, "CREATE TABLE notes ") {
+			exec(stmt, nil)
+		}
 	}
 	for _, tb := range dump.Tables {
+		if tb.Name == "notes" {
+			continue
+		}
 		stmt := `INSERT INTO "` + tb.Name + `" ("` + strings.Join(tb.Columns, `", "`) + `") VALUES (?` + strings.Repeat(", ?", len(tb.Columns)-1) + `)`
 		for _, row := range tb.Rows {
 			args := make([]any, len(row))
 			for i, v := range row {
 				args[i] = v
-				if tagged, ok := v.(map[string]any); ok { // an INTEGER, as a dump holds it
-					n, err := strconv.ParseInt(fmt.Sprint(tagged["$int"]), 10, 64)
-					if err != nil {
-						t.Fatalf("%s: value %v: %v", tb.Name, v, err)
-					}
-					args[i] = n
+				tagged, ok := v.(map[string]any)
+				if !ok {
+					continue
+				}
+				// An INTEGER or a BLOB, as a dump holds it.
+				var err error
+				if b64, ok := tagged["$b64"].(string); ok {
+					args[i], err = base64.StdEncoding.DecodeString(b64)
+				} else {
+					args[i], err = strconv.ParseInt(fmt.Sprint(tagged["$int"]), 10, 64)
+				}
+				if err != nil {
+					t.Fatalf("%s: value %v: %v", tb.Name, v, err)
 				}
 			}
 			exec(stmt, args)
