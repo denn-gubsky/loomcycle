@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
@@ -63,6 +65,28 @@ func storedVolume(t *testing.T, s store.Store, tenant, name string) (dynvol.Body
 		t.Fatalf("stored body %s/%s: %v", tenant, name, err)
 	}
 	return b, true
+}
+
+// TestVolumeDefs_RoundTripKeepsTheCreator: a restored volume is still its
+// creator's, and one with no recorded creator stays unknown.
+func TestVolumeDefs_RoundTripKeepsTheCreator(t *testing.T) {
+	ctx := context.Background()
+	src, srcClose := newTestStore(t)
+	defer srcClose()
+	dst, dstClose := newTestStore(t)
+	defer dstClose()
+	dev := store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: "dev", Class: "member"}, Class: store.DefPromoterMember}
+	for name, c := range map[string]store.DefPromoter{"known": dev, "old": {}} {
+		if _, err := src.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "acme", Name: name, Definition: json.RawMessage(`{"path":"/x","mode":"rw"}`), Creator: c}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustRestore(t, dst, mustCapture(t, src), volumeOpts(volumeRoot(t)))
+	for name, want := range map[string]store.DefPromoter{"known": dev, "old": {}} {
+		if r, err := dst.VolumeDefGetByName(ctx, "acme", name); err != nil || !reflect.DeepEqual(r.Creator, want) {
+			t.Errorf("%s: creator %+v (%v), want %+v", name, r.Creator, err, want)
+		}
+	}
 }
 
 func warningWith(warnings []string, parts ...string) bool {

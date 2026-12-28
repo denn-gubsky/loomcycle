@@ -16,6 +16,17 @@ func volumesSection() schemaPlan {
 			definition  TEXT NOT NULL,
 			created_at  INTEGER NOT NULL,
 			updated_at  INTEGER NOT NULL,
+			creator_subject TEXT,
+			creator_class   TEXT,
+			PRIMARY KEY (tenant_id, name)
+		)`,
+		// Who created a volume that was deleted with its files left on disk.
+		// Mirrors postgres migration 0194.
+		`CREATE TABLE IF NOT EXISTS volume_def_leftovers (
+			tenant_id       TEXT NOT NULL DEFAULT '',
+			name            TEXT NOT NULL,
+			creator_subject TEXT,
+			creator_class   TEXT,
 			PRIMARY KEY (tenant_id, name)
 		)`,
 		// RFC GW P4 — the egress routes a tenant writes (EgressRouteDef).

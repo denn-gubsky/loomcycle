@@ -4557,8 +4557,14 @@ type VolumeDefStore interface {
 	// VolumeDefDelete removes the (tenant_id, name) row. Returns
 	// (found, error): found=false when no row existed (idempotent delete).
 	// It NEVER touches the on-disk directory — that is the tool's `purge`
-	// op, which deletes the row AND the files behind a four-way fence.
+	// op, which deletes the row AND the files behind a four-way fence. The
+	// files outlive the row, so its creator is kept as the name's leftover.
 	VolumeDefDelete(ctx context.Context, tenantID, name string) (bool, error)
+	// VolumeDefLeftoverCreator is who created the volume last deleted under
+	// the name; unrecorded when none was, or when it was not known.
+	VolumeDefLeftoverCreator(ctx context.Context, tenantID, name string) (DefPromoter, error)
+	// VolumeDefForgetLeftover drops that record, once the files are gone.
+	VolumeDefForgetLeftover(ctx context.Context, tenantID, name string) error
 }
 
 // EgressRouteDefStore persists the egress routes a tenant writes (RFC GW
@@ -7223,6 +7229,12 @@ type VolumeDefRow struct {
 	Definition json.RawMessage `json:"definition"`
 	CreatedAt  time.Time       `json:"created_at"`
 	UpdatedAt  time.Time       `json:"updated_at"`
+	// Creator is who created the volume, in the form and with the three
+	// states of a definition's promoter. Written at create and never changed
+	// after; unrecorded for a volume made before it was kept, which only an
+	// operator may then change, delete or purge. Never serialised: it names
+	// a person.
+	Creator DefPromoter `json:"-"`
 }
 
 // EgressRouteDefRow is one tenant-written egress route (RFC GW P4). The

@@ -524,6 +524,9 @@ func columnsSection3() schemaPlan {
 		`ALTER TABLE memory_backend_def_active ADD COLUMN promoter_class TEXT`,
 		`ALTER TABLE document_source_def_active ADD COLUMN promoter_subject TEXT`,
 		`ALTER TABLE document_source_def_active ADD COLUMN promoter_class TEXT`,
+		// Who created a persistent volume; NULL = unknown. Mirrors postgres 0194.
+		`ALTER TABLE volume_defs ADD COLUMN creator_subject TEXT`,
+		`ALTER TABLE volume_defs ADD COLUMN creator_class TEXT`,
 	}}
 }
 

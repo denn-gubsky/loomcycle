@@ -54,6 +54,7 @@ func captureVolumeDefs(ctx context.Context, s store.Store, out *VolumeDefsSectio
 			Mode:      capturedVolumeMode(r.Definition),
 			CreatedAt: r.CreatedAt.UTC(),
 			UpdatedAt: r.UpdatedAt.UTC(),
+			Creator:   defPromoterEntry(r.Creator),
 		})
 	}
 	return nil
@@ -137,6 +138,7 @@ func restoreVolumeDefs(ctx context.Context, s store.Store, sec *VolumeDefsSectio
 		}
 		inserted, err := s.SnapshotRestoreVolumeDef(ctx, store.VolumeDefRow{
 			TenantID: e.TenantID, Name: e.Name, Definition: def, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
+			Creator: defPromoterRow(e.Creator),
 		})
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: not restored: %v", where, err))

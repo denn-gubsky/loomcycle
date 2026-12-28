@@ -26,6 +26,14 @@ func (s *Store) VolumeDefDelete(ctx context.Context, tenantID, name string) (boo
 	return sqlshared.VolumeDefDelete(ctx, s.shared(), tenantID, name)
 }
 
+func (s *Store) VolumeDefLeftoverCreator(ctx context.Context, tenantID, name string) (store.DefPromoter, error) {
+	return sqlshared.VolumeDefLeftoverCreator(ctx, s.shared(), tenantID, name)
+}
+
+func (s *Store) VolumeDefForgetLeftover(ctx context.Context, tenantID, name string) error {
+	return sqlshared.VolumeDefForgetLeftover(ctx, s.shared(), tenantID, name)
+}
+
 func (s *Store) SnapshotReadVolumeDefs(ctx context.Context) ([]store.VolumeDefRow, error) {
 	return sqlshared.SnapshotReadVolumeDefs(ctx, s.shared())
 }
