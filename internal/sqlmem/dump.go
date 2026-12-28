@@ -236,6 +236,8 @@ func (m *Manager) restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDum
 		if err := checkSQLiteDumpDDL(dump); err != nil {
 			return err
 		}
+	} else if err := checkPGDumpDDL(dump); err != nil {
+		return err
 	}
 	agent, docPart, err := m.planRestore(ctx, key, dump)
 	if err != nil {

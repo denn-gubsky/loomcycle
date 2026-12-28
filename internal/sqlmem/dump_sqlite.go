@@ -643,7 +643,7 @@ func insertRows(ctx context.Context, q execer, t TableDump, placeholder string) 
 			args[i] = b
 		}
 		if _, err := q.ExecContext(ctx, stmt, args...); err != nil {
-			return fmt.Errorf("sqlmem: restore insert into %q: %w", t.Name, err)
+			return &restoreRowError{t.Name, err}
 		}
 	}
 	return nil

@@ -608,11 +608,14 @@ func pgTableState(ctx context.Context, tx *sql.Tx, schema string, t TableDump) (
 	if len(t.ColumnTypes) != len(t.Columns) {
 		return 0, fmt.Errorf("sqlmem: table %q dump has %d columns but %d types", t.Name, len(t.Columns), len(t.ColumnTypes))
 	}
+	if err := checkPGColumnTypes(ctx, tx, t); err != nil {
+		return 0, err
+	}
 	sel := make([]string, len(t.Columns))
 	cast := make([]string, len(t.Columns))
 	for i, c := range t.Columns {
 		sel[i] = q(c) + "::text"
-		// #nosec G201 -- the type comes from the dump whose DDL the restore runs on this same role
+		// #nosec G201 -- checkPGColumnTypes took it as a type's name
 		cast[i] = fmt.Sprintf("($%d::%s)::text", i+1, t.ColumnTypes[i])
 	}
 	read := `SELECT ` + strings.Join(sel, ", ") + from
@@ -694,8 +697,10 @@ func pgStatementTimeout(d time.Duration) string {
 	return fmt.Sprintf(`SET LOCAL statement_timeout = %d`, d.Milliseconds())
 }
 
-// pgSetvalRe matches the setval pgSequenceDDL writes into a dump.
-var pgSetvalRe = regexp.MustCompile(`^SELECT pg_catalog\.setval\('((?:[^']|'')+)', (-?[0-9]+), (true|false)\)$`)
+// pgSetvalRe matches the setval pgSequenceDDL writes into a dump, and nothing else:
+// pgSetvalForwardOnly writes the name into a FROM clause, so it must be two quoted
+// names.
+var pgSetvalRe = regexp.MustCompile(`^SELECT pg_catalog\.setval\('("(?:[^"']|""|'')+"\."(?:[^"']|""|'')+")', (-?[0-9]+), (true|false)\)$`)
 
 // pgSetvalForwardOnly makes a dump's setval leave a live sequence that is
 // already past it alone: a scope that has gone on since the snapshot would
@@ -800,12 +805,12 @@ func (b *postgresBackend) restorePlanes(ctx context.Context, key ScopeKey, agent
 	return nil
 }
 
-// pgDumpStmtRe matches the first word of what an export writes. A dump's COMMIT
-// would end the load's transaction half way.
-var pgDumpStmtRe = regexp.MustCompile(`(?i)^\s*(?:create|alter|select)\s`)
-
 func (l *pgLoad) load(ctx context.Context, schema string, dump *ScopeDump) error {
 	if _, err := l.tx.ExecContext(ctx, pgStatementTimeout(restoreScopeTimeout)); err != nil {
+		return fmt.Errorf("sqlmem: restore: %w", err)
+	}
+	// checkPGDumpStmt reads the statements this way; the agent's session may not.
+	if _, err := l.tx.ExecContext(ctx, `SET LOCAL standard_conforming_strings = on`); err != nil {
 		return fmt.Errorf("sqlmem: restore: %w", err)
 	}
 	// The statements name the schema they were exported from: another
@@ -838,15 +843,22 @@ func (l *pgLoad) load(ctx context.Context, schema string, dump *ScopeDump) error
 }
 
 // replay runs one schema statement. One whose object is already there is undone
-// alone: the error would otherwise end the whole transaction.
+// alone: the error would otherwise end the whole transaction. It is prepared first
+// because the driver sends a plain one without arguments in the protocol that runs
+// every statement of the string.
 func (l *pgLoad) replay(ctx context.Context, stmt string) error {
-	if !pgDumpStmtRe.MatchString(stmt) {
-		return fmt.Errorf("a statement of the dump is not one an export writes")
+	if err := checkPGDumpStmt(stmt); err != nil {
+		return fmt.Errorf("a schema statement of the dump is refused: %w", err)
 	}
 	if _, err := l.tx.ExecContext(ctx, `SAVEPOINT lc_ddl`); err != nil {
 		return err
 	}
-	if _, err := l.tx.ExecContext(ctx, stmt); err != nil {
+	ps, err := l.tx.PrepareContext(ctx, stmt)
+	if err == nil {
+		defer ps.Close()
+		_, err = ps.ExecContext(ctx)
+	}
+	if err != nil {
 		if !isAlreadyExists(err) {
 			return err
 		}
@@ -854,7 +866,7 @@ func (l *pgLoad) replay(ctx context.Context, stmt string) error {
 			return err
 		}
 	}
-	_, err := l.tx.ExecContext(ctx, `RELEASE SAVEPOINT lc_ddl`)
+	_, err = l.tx.ExecContext(ctx, `RELEASE SAVEPOINT lc_ddl`)
 	return err
 }
 
@@ -876,6 +888,9 @@ func (l *pgLoad) loadTable(ctx context.Context, schema string, t TableDump) erro
 	}
 	if !state.loadable() {
 		return nil // every dumped row is already there
+	}
+	if err := checkPGColumnTypes(ctx, l.tx, t); err != nil {
+		return err
 	}
 	return insertRowsPG(ctx, l.tx, schema, t)
 }
@@ -909,12 +924,12 @@ func insertRowsPG(ctx context.Context, db execer, schema string, t TableDump) er
 		cols[i] = q(c)
 		marks[i] = fmt.Sprintf("$%d::%s", i+1, t.ColumnTypes[i])
 	}
-	// #nosec G201 -- identifiers go through q(); each ::type cast comes from the same dump whose DDL this restore already runs on the scope's own role, so it reaches nothing that DDL could not
+	// #nosec G201 -- identifiers go through q(); checkPGColumnTypes took each ::type as a type's name
 	stmt := fmt.Sprintf(`INSERT INTO %s.%s (%s) VALUES (%s)`,
 		q(schema), q(t.Name), strings.Join(cols, ", "), strings.Join(marks, ", "))
 	for _, row := range t.Rows {
 		if _, err := db.ExecContext(ctx, stmt, row...); err != nil {
-			return fmt.Errorf("sqlmem: restore insert into %q: %w", t.Name, err)
+			return &restoreRowError{t.Name, err}
 		}
 	}
 	return nil

@@ -137,13 +137,13 @@ func restoreSqlMem(ctx context.Context, snap SqlMemSnapshotter, sec *SqlMemSecti
 	// The scopes the capture left out are NOT in this snapshot (3f.2).
 	for _, sk := range sec.SkippedScopes {
 		result.sqlMemNotRestored(ctx, SqlMemSkippedRestore{Tenant: sk.Tenant, Scope: sk.Scope, ScopeID: sk.ScopeID, Reason: NotRestoredNotInSnapshot},
-			"was SKIPPED at capture ("+sk.why()+"), so the snapshot does not hold it")
+			"was SKIPPED at capture ("+sk.why()+"), so the snapshot does not hold it", nil)
 	}
 	if sec.Tier != target {
 		result.Warnings = append(result.Warnings,
 			fmt.Sprintf("sqlmem section is tier %q but this host is tier %q; skipped (SQL Memory dumps are tier-specific)", sec.Tier, target))
 		for _, sc := range sec.Scopes {
-			result.sqlMemNotRestored(ctx, SqlMemSkippedRestore{Tenant: sc.Tenant, Scope: sc.Scope, ScopeID: sc.ScopeID, Reason: NotRestoredWrongTier}, "")
+			result.sqlMemNotRestored(ctx, SqlMemSkippedRestore{Tenant: sc.Tenant, Scope: sc.Scope, ScopeID: sc.ScopeID, Reason: NotRestoredWrongTier}, "", nil)
 		}
 		return
 	}
@@ -184,13 +184,13 @@ func restoreSqlMem(ctx context.Context, snap SqlMemSnapshotter, sec *SqlMemSecti
 			for _, t := range skipped.Tables {
 				entry.Tables = append(entry.Tables, SqlMemSkippedTable{Name: t.Name, Reason: t.Reason})
 			}
-			result.sqlMemNotRestored(ctx, entry, "NOT restored, nothing in it was changed; "+entry.tablesInWords())
+			result.sqlMemNotRestored(ctx, entry, "NOT restored, nothing in it was changed; "+entry.tablesInWords(), nil)
 		case errors.As(err, &partial):
 			entry.Reason = NotRestoredPartlyWritten
-			result.sqlMemNotRestored(ctx, entry, "FAILED and may be partly written; restore the snapshot again to complete it: "+err.Error())
+			result.sqlMemNotRestored(ctx, entry, "FAILED and may be partly written; restore the snapshot again to complete it: "+err.Error(), err)
 		default:
 			entry.Reason = NotRestoredFailed
-			result.sqlMemNotRestored(ctx, entry, "FAILED, nothing in it was changed: "+err.Error())
+			result.sqlMemNotRestored(ctx, entry, "FAILED, nothing in it was changed: "+err.Error(), err)
 		}
 	}
 }
@@ -212,13 +212,14 @@ func (r *RestoreResult) noteSqlMemSectionOff(ctx context.Context, raw json.RawMe
 		return
 	}
 	for _, s := range append(sec.Scopes, sec.Skipped...) {
-		r.sqlMemNotRestored(ctx, SqlMemSkippedRestore{Tenant: s.Tenant, Scope: s.Scope, ScopeID: s.ScopeID, Reason: NotRestoredSqlMemOff}, "")
+		r.sqlMemNotRestored(ctx, SqlMemSkippedRestore{Tenant: s.Tenant, Scope: s.Scope, ScopeID: s.ScopeID, Reason: NotRestoredSqlMemOff}, "", nil)
 	}
 }
 
 // sqlMemNotRestored records one scope the restore did not write. what is the
-// warning's text after the scope's name; "" when one warning covers the section.
-func (r *RestoreResult) sqlMemNotRestored(ctx context.Context, e SqlMemSkippedRestore, what string) {
+// warning's text after the scope's name; "" when one warning covers the section. It
+// may quote a row (cause's text), so the log gets cause's code and table instead.
+func (r *RestoreResult) sqlMemNotRestored(ctx context.Context, e SqlMemSkippedRestore, what string, cause error) {
 	if e.Tables == nil {
 		e.Tables = []SqlMemSkippedTable{}
 	}
@@ -229,10 +230,17 @@ func (r *RestoreResult) sqlMemNotRestored(ctx context.Context, e SqlMemSkippedRe
 		r.SqlMemScopesSkipped++
 	}
 	if what != "" {
-		what = fmt.Sprintf("sqlmem scope %s/%s/%s: %s", e.Tenant, e.Scope, e.ScopeID, what)
-		r.Warnings = append(r.Warnings, what)
+		r.Warnings = append(r.Warnings, fmt.Sprintf("sqlmem scope %s/%s/%s: %s", e.Tenant, e.Scope, e.ScopeID, what))
 	}
-	slog.WarnContext(ctx, "snapshot restore: a SQL Memory scope was not restored", "tenant", e.Tenant, "scope", e.Scope, "scope_id", e.ScopeID, "reason", e.Reason, "tables", len(e.Tables), "warning", redactWarnings([]string{what})[0])
+	attrs := []any{"tenant", e.Tenant, "scope", e.Scope, "scope_id", e.ScopeID, "reason", e.Reason}
+	if len(e.Tables) > 0 {
+		attrs = append(attrs, "tables", len(e.Tables), "first_table", e.Tables[0].Name)
+	}
+	if cause != nil {
+		code, table := sqlmem.RestoreFailure(cause)
+		attrs = append(attrs, "code", code, "table", table)
+	}
+	slog.WarnContext(ctx, "snapshot restore: a SQL Memory scope was not restored", attrs...)
 }
 
 // Reasons a SQL Memory scope of the snapshot was not restored.

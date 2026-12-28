@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 )
 
@@ -92,7 +94,7 @@ func TestRestore_SqlMemEveryScopeIsAccountedFor(t *testing.T) {
 	log := captureLog(t)
 	res, err := Restore(ctx, s2, captured.JSON, RestoreOptions{SqlMem: &fakeSqlMem{restore: map[string]error{
 		"rows":   &sqlmem.RestoreSkippedError{Tables: []sqlmem.SkippedTable{{Name: "a\nb", Reason: sqlmem.SkipColumnsDiffer}}},
-		"broken": errors.New("no such column"),
+		"broken": fmt.Errorf("restore: %w", &pgconn.PgError{Code: "22P02", TableName: "people", Message: `invalid input syntax for type integer: "a private row"`}),
 		"half":   fmt.Errorf("stopped: %w", &sqlmem.RestorePartialError{Err: errors.New("disk full")}),
 	}}})
 	if err != nil {
@@ -107,7 +109,7 @@ func TestRestore_SqlMemEveryScopeIsAccountedFor(t *testing.T) {
 	for _, want := range []string{
 		"t/agent/ok: restored without 2 view(s)",
 		`t/agent/rows: NOT restored, nothing in it was changed; these tables lack a column of the snapshot's: "a\nb"`,
-		"t/agent/broken: FAILED, nothing in it was changed: no such column",
+		"t/agent/broken: FAILED, nothing in it was changed: restore: : invalid input syntax",
 		"t/agent/half: FAILED and may be partly written",
 	} {
 		if !warningsContain(res.Warnings, want) {
@@ -116,6 +118,13 @@ func TestRestore_SqlMemEveryScopeIsAccountedFor(t *testing.T) {
 	}
 	if n := strings.Count(log.String(), "a SQL Memory scope was not restored"); n != 5 {
 		t.Errorf("%d log lines, want one for each of the 5 scopes:\n%s", n, log)
+	}
+	// The engine's text can quote a tenant's row: the answer has it, the log does not.
+	if strings.Contains(log.String(), "a private row") || strings.Contains(log.String(), "disk full") {
+		t.Errorf("the log quotes an error's text:\n%s", log)
+	}
+	if !strings.Contains(log.String(), "scope_id=broken reason=failed code=22P02 table=people") {
+		t.Errorf("the log does not name the failure:\n%s", log)
 	}
 }
 

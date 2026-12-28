@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"modernc.org/sqlite"
 )
 
 // restore_check.go decides whether a dump may be restored into a scope that
@@ -64,6 +67,39 @@ func (e *RestorePartialError) Error() string {
 }
 
 func (e *RestorePartialError) Unwrap() error { return e.Err }
+
+// restoreRowError is a dumped row the engine refused.
+type restoreRowError struct {
+	table string
+	err   error
+}
+
+func (e *restoreRowError) Error() string {
+	return fmt.Sprintf("sqlmem: restore insert into %q: %s", e.table, e.err)
+}
+
+func (e *restoreRowError) Unwrap() error { return e.err }
+
+// RestoreFailure is what may be logged of a failed restore: the engine's code (a
+// SQLSTATE, or "sqlite N") and the table, each "" when not known. An engine's error
+// text can quote a row's values, which belong to the scope's tenant.
+func RestoreFailure(err error) (code, table string) {
+	var pe *pgconn.PgError
+	var se *sqlite.Error
+	switch {
+	case errors.As(err, &pe):
+		code, table = pe.Code, pe.TableName
+	case errors.As(err, &se):
+		code = fmt.Sprintf("sqlite %d", se.Code())
+	case errors.Is(err, context.DeadlineExceeded):
+		code = "deadline"
+	}
+	var row *restoreRowError
+	if errors.As(err, &row) {
+		table = row.table
+	}
+	return code, table
+}
 
 // SkippedTable is one table that stopped its scope's restore, and why.
 type SkippedTable struct {
