@@ -47,7 +47,7 @@ func plantVolume(t *testing.T, s store.Store, srcRoot, tenant, name, mode string
 		t.Fatalf("provision %s/%s: %v", tenant, name, err)
 	}
 	def, _ := json.Marshal(dynvol.Body{Path: path, Mode: mode})
-	if _, err := s.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: tenant, Name: name, Definition: def}); err != nil {
+	if _, err := s.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: tenant, Name: name, Definition: def}, store.DefPromoter{}); err != nil {
 		t.Fatalf("plant volume %s/%s: %v", tenant, name, err)
 	}
 	return path
@@ -77,7 +77,7 @@ func TestVolumeDefs_RoundTripKeepsTheCreator(t *testing.T) {
 	defer dstClose()
 	dev := store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: "dev", Class: "member"}, Class: store.DefPromoterMember}
 	for name, c := range map[string]store.DefPromoter{"known": dev, "old": {}} {
-		if _, err := src.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "acme", Name: name, Definition: json.RawMessage(`{"path":"/x","mode":"rw"}`), Creator: c}); err != nil {
+		if _, err := src.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "acme", Name: name, Definition: json.RawMessage(`{"path":"/x","mode":"rw"}`), Creator: c}, store.DefPromoter{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -108,7 +108,7 @@ func TestVolumeDefs_ARestoreTakesOverFilesOnDiskAndSaysSo(t *testing.T) {
 	}
 	names := []string{"left", "unknown", "empty"}
 	for _, name := range names {
-		if _, err := src.VolumeDefCreate(ctx, row(name, by("dev"))); err != nil {
+		if _, err := src.VolumeDefCreate(ctx, row(name, by("dev")), store.DefPromoter{}); err != nil {
 			t.Fatal(err)
 		}
 		dir, _, err := dynvol.Provision(root, "acme", name)
@@ -122,7 +122,7 @@ func TestVolumeDefs_ARestoreTakesOverFilesOnDiskAndSaysSo(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"left", "empty"} {
-		r, err := dst.VolumeDefCreate(ctx, row(name, by("carol")))
+		r, err := dst.VolumeDefCreate(ctx, row(name, by("carol")), store.DefPromoter{})
 		if err != nil {
 			t.Fatal(err)
 		}

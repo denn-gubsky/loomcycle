@@ -210,7 +210,22 @@ func (v *VolumeDef) execCreate(ctx context.Context, in volumeDefInput) (tools.Re
 	if in.Ephemeral {
 		return v.execCreateEphemeral(ctx, in, mode)
 	}
+	// Another call can take the name between the check and the write, as when
+	// the agents of one team all make sure of a volume at once. The write then
+	// refuses, and the check is made again on what is there now.
+	for range 3 {
+		res, err := v.createPersistent(ctx, in, mode)
+		if !errors.Is(err, store.ErrVolumeDefChanged) {
+			return res, err
+		}
+	}
+	return errResult(fmt.Sprintf("create: volume %q kept changing while this call ran; try again", in.Name)), nil
+}
 
+// createPersistent is one attempt at a create of a persistent volume. It
+// returns store.ErrVolumeDefChanged, and no other error, when what it judged
+// was no longer so at the write.
+func (v *VolumeDef) createPersistent(ctx context.Context, in volumeDefInput, mode string) (tools.Result, error) {
 	dynRoot, err := v.dynamicRoot()
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
@@ -260,14 +275,21 @@ func (v *VolumeDef) execCreate(ctx context.Context, in volumeDefInput) (tools.Re
 			undo()
 			return errResult(fmt.Sprintf("create: marshal: %s", err)), nil
 		}
-		row, err = v.Store.VolumeDefCreate(ctx, store.VolumeDefRow{
-			TenantID:   tenantID,
-			Name:       in.Name,
-			Definition: body,
-			Creator:    plan.creator,
-		})
+		if plan.change != nil {
+			row, err = v.Store.VolumeDefUpdate(ctx, *plan.change, body)
+		} else {
+			row, err = v.Store.VolumeDefCreate(ctx, store.VolumeDefRow{
+				TenantID:   tenantID,
+				Name:       in.Name,
+				Definition: body,
+				Creator:    plan.creator,
+			}, plan.left)
+		}
 		if err != nil {
 			undo()
+			if errors.Is(err, store.ErrVolumeDefChanged) {
+				return tools.Result{}, store.ErrVolumeDefChanged
+			}
 			return errResult(fmt.Sprintf("create: %s", err)), nil
 		}
 	}
@@ -738,9 +760,12 @@ type volumeCreatePlan struct {
 	// write. mayChange is false when the caller is not one who may change it.
 	same      *store.VolumeDefRow
 	mayChange bool
-	// creator is whose the volume is to be; warning is for the answer.
-	creator store.DefPromoter
-	warning string
+	// change is the volume already there that gets another definition.
+	change *store.VolumeDefRow
+	// creator is whose a new volume is to be, left the leftover creator that
+	// was judged for it, and warning is for the answer.
+	creator, left store.DefPromoter
+	warning       string
 }
 
 // planCreate applies guardVolumeCreator's rule to a create. The same mode again
@@ -768,17 +793,21 @@ func (v *VolumeDef) planCreate(ctx context.Context, dynRoot, tenantID, name, mod
 		if h != holderCaller {
 			return volumeCreatePlan{}, fmt.Errorf("create: volume %q was created by %s; %s", name, h.refusalWords(), whoMayChangeVolume)
 		}
-		return volumeCreatePlan{creator: row.Creator}, nil
+		return volumeCreatePlan{change: &row}, nil
 	case !isNotFound(err):
 		return volumeCreatePlan{}, fmt.Errorf("create: looking up volume %q: %w", name, err)
 	}
-	self := volumeCreatePlan{creator: tools.AuthorDefPromoter(ctx)}
-	if !dynvol.MayHoldFiles(dynvol.DerivedPath(dynRoot, tenantID, name)) {
-		return self, nil
-	}
+	// Read before the directory is looked at: files that land in between come
+	// with a changed record, and the write then refuses. What this cannot see
+	// is a volume created, filled and deleted in between by the very creator
+	// an old record of an emptied directory names.
 	left, err := v.Store.VolumeDefLeftoverCreator(ctx, tenantID, name)
 	if err != nil {
 		return volumeCreatePlan{}, fmt.Errorf("create: reading who created the files left under %q: %w", name, err)
+	}
+	self := volumeCreatePlan{creator: tools.AuthorDefPromoter(ctx), left: left}
+	if !dynvol.MayHoldFiles(dynvol.DerivedPath(dynRoot, tenantID, name)) {
+		return self, nil
 	}
 	if tools.IsOperatorPlane(ctx) {
 		self.warning = fmt.Sprintf("files left by %s were already in its directory and now belong to this volume", leftoverHolder(left).refusalWords())
@@ -786,7 +815,7 @@ func (v *VolumeDef) planCreate(ctx context.Context, dynRoot, tenantID, name, mod
 	}
 	switch h := heldFromCaller(ctx, left); {
 	case h == holderCaller:
-		return volumeCreatePlan{creator: left}, nil
+		return volumeCreatePlan{creator: left, left: left}, nil
 	case h == holderUnknown:
 		return volumeCreatePlan{}, fmt.Errorf("create: files of an unrecorded owner are already under the name %q; ask an operator to create it", name)
 	default:

@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -69,7 +70,7 @@ func TestVolumeDefTool_OnlyTheCreatorOrAnOperatorRemovesAVolume(t *testing.T) {
 					if err := os.MkdirAll(dir, 0o700); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := tool.Store.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: "acme", Name: "work", Definition: []byte(body)}); err != nil {
+					if _, err := tool.Store.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: "acme", Name: "work", Definition: []byte(body)}, store.DefPromoter{}); err != nil {
 						t.Fatal(err)
 					}
 				} else if _, text, no := exec(callers[creator], `{"op":"create","name":"work","mode":"rw"}`); no {
@@ -92,7 +93,14 @@ func TestVolumeDefTool_OnlyTheCreatorOrAnOperatorRemovesAVolume(t *testing.T) {
 					}
 				}
 				// A clean name for the next case: no row and no leftover.
-				row, err := tool.Store.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: "acme", Name: "work", Definition: []byte(body)})
+				left, err := tool.Store.VolumeDefLeftoverCreator(context.Background(), "acme", "work")
+				if err != nil {
+					t.Fatal(err)
+				}
+				row, err := tool.Store.VolumeDefGetByName(context.Background(), "acme", "work")
+				if isNotFound(err) {
+					row, err = tool.Store.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: "acme", Name: "work", Definition: []byte(body)}, left)
+				}
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -292,10 +300,27 @@ type volumeStoreHook struct {
 	store.Store
 	getErr, leftErr error
 	// beforeGet runs ahead of the VolumeDefGetByName with that number, from
-	// 1; beforeDelete once, ahead of the delete.
-	beforeGet    map[int]func()
-	beforeDelete func()
-	gets         int
+	// 1; beforeWrite once, ahead of a create, an update or a delete.
+	beforeGet   map[int]func()
+	beforeWrite func()
+	gets        int
+}
+
+func (h *volumeStoreHook) race() {
+	if f := h.beforeWrite; f != nil {
+		h.beforeWrite = nil
+		f()
+	}
+}
+
+func (h *volumeStoreHook) VolumeDefCreate(ctx context.Context, row store.VolumeDefRow, left store.DefPromoter) (store.VolumeDefRow, error) {
+	h.race()
+	return h.Store.VolumeDefCreate(ctx, row, left)
+}
+
+func (h *volumeStoreHook) VolumeDefUpdate(ctx context.Context, read store.VolumeDefRow, definition json.RawMessage) (store.VolumeDefRow, error) {
+	h.race()
+	return h.Store.VolumeDefUpdate(ctx, read, definition)
 }
 
 func (h *volumeStoreHook) VolumeDefGetByName(ctx context.Context, tenantID, name string) (store.VolumeDefRow, error) {
@@ -317,10 +342,7 @@ func (h *volumeStoreHook) VolumeDefLeftoverCreator(ctx context.Context, tenantID
 }
 
 func (h *volumeStoreHook) VolumeDefDelete(ctx context.Context, row store.VolumeDefRow, filesLeft bool) (bool, error) {
-	if f := h.beforeDelete; f != nil {
-		h.beforeDelete = nil
-		f()
-	}
+	h.race()
 	return h.Store.VolumeDefDelete(ctx, row, filesLeft)
 }
 
@@ -382,7 +404,7 @@ func TestVolumeDefTool_AnUnreadableCreatorRefuses(t *testing.T) {
 // the new volume, and a purge its files as well.
 func TestVolumeDefTool_ARemovalStopsAtAVolumeThatTookTheName(t *testing.T) {
 	for op, arm := range map[string]func(*volumeStoreHook, func()){
-		"delete": func(h *volumeStoreHook, f func()) { h.beforeDelete = f },
+		"delete": func(h *volumeStoreHook, f func()) { h.beforeWrite = f },
 		"purge":  func(h *volumeStoreHook, f func()) { h.beforeGet = map[int]func(){2: f} },
 	} {
 		t.Run(op, func(t *testing.T) {
@@ -419,6 +441,73 @@ func TestVolumeDefTool_ARemovalStopsAtAVolumeThatTookTheName(t *testing.T) {
 			}
 			if _, text, no := meanwhile(carol, `{"op":"purge","name":"work"}`); no {
 				t.Errorf("carol cannot purge the volume carol created: %s", text)
+			}
+		})
+	}
+}
+
+// TestVolumeDefTool_ACreateJudgesAgainWhatChangedBeforeItsWrite: carol acts
+// between dev's check and dev's write. dev's create then answers for what is
+// there by that time and overwrites nothing of carol's.
+func TestVolumeDefTool_ACreateJudgesAgainWhatChangedBeforeItsWrite(t *testing.T) {
+	const create, createRO = `{"op":"create","name":"work"}`, `{"op":"create","name":"work","mode":"ro"}`
+	const del, purge = `{"op":"delete","name":"work"}`, `{"op":"purge","name":"work"}`
+	for name, tc := range map[string]struct {
+		devHas   bool // dev made the volume first, rw
+		devPurge bool // and purges it before carol acts
+		carol    []string
+		write    bool // a file lands after carol's first call
+		dev      string
+		refusal  string // "" is success
+		mode     string // of the volume that stands; "" is none
+	}{
+		"another mode":     {carol: []string{createRO}, dev: create, refusal: "created by another member", mode: "ro"},
+		"the same mode":    {carol: []string{create}, dev: create, mode: "rw"},
+		"files left":       {carol: []string{create, del}, write: true, dev: create, refusal: "files of a deleted volume created by another member"},
+		"a changed volume": {devHas: true, devPurge: true, carol: []string{create}, dev: createRO, refusal: "created by another member", mode: "rw"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tool, base, root, done := volumeDefFixture(t)
+			t.Cleanup(done)
+			st := tool.Store
+			exec, meanwhile := execOn(t)(tool), execOn(t)(&VolumeDef{Store: st, Cfg: tool.Cfg, MaxNameLen: tool.MaxNameLen})
+			member := []string{auth.ScopeRunsCreate}
+			dev, carol := signIn(base, tools.TierMember, "dev", member), signIn(base, tools.TierMember, "carol", member)
+			must := func(ctx context.Context, body string) {
+				t.Helper()
+				if _, text, no := meanwhile(ctx, body); no {
+					t.Fatalf("%s: %s", body, text)
+				}
+			}
+			if tc.devHas {
+				must(dev, create)
+			}
+			ran := false
+			tool.Store = &volumeStoreHook{Store: st, beforeWrite: func() {
+				ran = true
+				if tc.devPurge {
+					must(dev, purge)
+				}
+				for i, body := range tc.carol {
+					must(carol, body)
+					if tc.write && i == 0 {
+						if err := os.WriteFile(filepath.Join(root, "acme", "work", "notes.txt"), []byte("x"), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}}
+			_, text, no := exec(dev, tc.dev)
+			if !ran || no != (tc.refusal != "") || !strings.Contains(text, tc.refusal) {
+				t.Errorf("raced %v, refused %v: %s", ran, no, text)
+			}
+			if tc.mode == "" {
+				must(carol, create) // the files are still carol's to take back
+				return
+			}
+			row, err := st.VolumeDefGetByName(context.Background(), "acme", "work")
+			if err != nil || row.Creator.Subject == nil || row.Creator.Subject.Subject != "carol" || !strings.Contains(string(row.Definition), `"`+tc.mode+`"`) {
+				t.Errorf("the volume that stands: %+v %s %v", row.Creator, row.Definition, err)
 			}
 		})
 	}

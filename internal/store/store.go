@@ -3174,10 +3174,10 @@ type SnapshotRestoreStore interface {
 
 	// SnapshotRestoreVolumeDef inserts one volume_defs row keeping its
 	// created_at and updated_at. A volume already on (tenant_id, name) is
-	// left alone — VolumeDefCreate is an upsert and would overwrite its path
-	// and mode — so `inserted` is true only on the first write. The caller
+	// left alone, so `inserted` is true only on the first write. left is as for
+	// VolumeDefCreate, with the same ErrVolumeDefChanged. The caller
 	// derives Definition's path on this host; the store never checks it.
-	SnapshotRestoreVolumeDef(ctx context.Context, row VolumeDefRow) (bool, error)
+	SnapshotRestoreVolumeDef(ctx context.Context, row VolumeDefRow, left DefPromoter) (bool, error)
 
 	// SnapshotRestoreMemory inserts one memory row preserving
 	// TenantID + CreatedAt + UpdatedAt + ExpiresAt + Value. Idempotent
@@ -4535,6 +4535,10 @@ type MCPServerDefStore interface {
 	BackfillMCPServerDefContentSHA256(ctx context.Context, signFn func(name string, def []byte) (string, error)) (int, error)
 }
 
+// ErrVolumeDefChanged: a volume, its name or the record of whose files are left
+// under it is not what the caller read, so nothing was written. Read again.
+var ErrVolumeDefChanged = errors.New("the volume or the files under its name changed since they were read")
+
 // VolumeDefStore persists filesystem VolumeDefs.
 type VolumeDefStore interface {
 	// ---- RFC AH Phase 2a VolumeDef substrate ----
@@ -4552,7 +4556,16 @@ type VolumeDefStore interface {
 	// shared/operator/legacy tenant. All four methods scope by tenant_id —
 	// tenant isolation is enforced at the store boundary AND re-checked at
 	// the tool layer (opaque-404).
-	VolumeDefCreate(ctx context.Context, row VolumeDefRow) (VolumeDefRow, error)
+	//
+	// VolumeDefCreate inserts a volume under a name that has none; left is the
+	// VolumeDefLeftoverCreator the caller read before it decided. It writes
+	// nothing and returns ErrVolumeDefChanged when the name has a volume or
+	// another leftover by now.
+	VolumeDefCreate(ctx context.Context, row VolumeDefRow, left DefPromoter) (VolumeDefRow, error)
+	// VolumeDefUpdate writes a new definition on the volume the caller read
+	// (its tenant, name, creation time and creator), ErrVolumeDefChanged when
+	// that volume is gone or another has taken its name.
+	VolumeDefUpdate(ctx context.Context, read VolumeDefRow, definition json.RawMessage) (VolumeDefRow, error)
 	VolumeDefGetByName(ctx context.Context, tenantID, name string) (VolumeDefRow, error)
 	VolumeDefList(ctx context.Context, tenantID string) ([]VolumeDefRow, error)
 	// VolumeDefDelete removes the volume the caller read as row (its tenant,

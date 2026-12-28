@@ -143,7 +143,7 @@ func TestVolumeDefTool_ASymlinkedRootStillRefusesAnInnerSymlinkOnCreateAndPurge(
 		t.Fatal(err)
 	}
 	def, _ := json.Marshal(dynvol.Body{Path: filepath.Join(link, "_shared", "evil"), Mode: "rw"})
-	if _, err := tool.Store.VolumeDefCreate(ctx, store.VolumeDefRow{Name: "evil", Definition: def}); err != nil {
+	if _, err := tool.Store.VolumeDefCreate(ctx, store.VolumeDefRow{Name: "evil", Definition: def}, store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, res := vdExec(t, tool, ctx, `{"op":"purge","name":"evil"}`); !res.IsError {

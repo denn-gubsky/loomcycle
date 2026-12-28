@@ -28,7 +28,7 @@ func TestRestore_EveryCallSiteDerivesVolumesUnderItsOwnRoot(t *testing.T) {
 	ctx := context.Background()
 	plant := func(tenant, name, body string) {
 		t.Helper()
-		if _, err := src.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: tenant, Name: name, Definition: json.RawMessage(body)}); err != nil {
+		if _, err := src.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: tenant, Name: name, Definition: json.RawMessage(body)}, store.DefPromoter{}); err != nil {
 			t.Fatal(err)
 		}
 	}

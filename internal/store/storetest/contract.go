@@ -510,7 +510,7 @@ func Run(t *testing.T, factory Factory) {
 		{"CredentialDefListAllSpansTenantsAndScopes", testCredentialDefListAllSpansTenantsAndScopes},
 		{"VolumeDefDelete", testVolumeDefDelete},
 		{"VolumeDefList", testVolumeDefList},
-		{"VolumeDefCreateUpdatesDefinition", testVolumeDefCreateUpdatesDefinition},
+		{"VolumeDefUpdateKeepsTheRow", testVolumeDefUpdateKeepsTheRow},
 		// RFC EY access control — ACL rule lists, groups, bindings, version.
 		{"AclDefPutGetVersionAndRetire", testAclDefPutGetVersionAndRetire},
 		{"AclDefRefusesInvalidRulesAndBuiltinNames", testAclDefRefusesInvalidRulesAndBuiltinNames},
@@ -1836,16 +1836,16 @@ func testSnapshotRestoreVolumeDefKeepsLiveRow(t *testing.T, s store.Store) {
 		{TenantID: "", Name: "shared", Definition: body("/root/_shared/shared", "rw"), CreatedAt: created, UpdatedAt: updated},
 		{TenantID: "acme", Name: "data", Definition: body("/root/acme/data", "rw"), CreatedAt: created, UpdatedAt: updated},
 	} {
-		inserted, err := s.SnapshotRestoreVolumeDef(ctx, r)
+		inserted, err := s.SnapshotRestoreVolumeDef(ctx, r, store.DefPromoter{})
 		if err != nil || !inserted {
 			t.Fatalf("restore %s/%s: inserted=%v err=%v, want inserted", r.TenantID, r.Name, inserted, err)
 		}
 	}
-	if _, err := s.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "live", Name: "data", Definition: body("/root/live/data", "rw")}); err != nil {
+	if _, err := s.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "live", Name: "data", Definition: body("/root/live/data", "rw")}, store.DefPromoter{}); err != nil {
 		t.Fatalf("VolumeDefCreate: %v", err)
 	}
 	inserted, err := s.SnapshotRestoreVolumeDef(ctx, store.VolumeDefRow{TenantID: "live", Name: "data",
-		Definition: body("/elsewhere", "ro"), CreatedAt: created, UpdatedAt: updated})
+		Definition: body("/elsewhere", "ro"), CreatedAt: created, UpdatedAt: updated}, store.DefPromoter{})
 	if err != nil || inserted {
 		t.Fatalf("restore onto a live volume: inserted=%v err=%v, want not inserted", inserted, err)
 	}
@@ -15008,7 +15008,7 @@ func mkVolumeDef(tenantID, name, path, mode string) store.VolumeDefRow {
 
 func testVolumeDefCreateAndGet(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	_, err := s.VolumeDefCreate(ctx, mkVolumeDef("", "repo-a", "/pool/_shared/repo-a", "rw"))
+	_, err := s.VolumeDefCreate(ctx, mkVolumeDef("", "repo-a", "/pool/_shared/repo-a", "rw"), store.DefPromoter{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -15035,10 +15035,10 @@ func testVolumeDefCreateAndGet(t *testing.T, s store.Store) {
 // clobber. The (tenant_id, name) PK is what makes the two coexist.
 func testVolumeDefTenantIsolation(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	if _, err := s.VolumeDefCreate(ctx, mkVolumeDef("tenant-a", "work", "/pool/tenant-a/work", "rw")); err != nil {
+	if _, err := s.VolumeDefCreate(ctx, mkVolumeDef("tenant-a", "work", "/pool/tenant-a/work", "rw"), store.DefPromoter{}); err != nil {
 		t.Fatalf("create A: %v", err)
 	}
-	if _, err := s.VolumeDefCreate(ctx, mkVolumeDef("tenant-b", "work", "/pool/tenant-b/work", "ro")); err != nil {
+	if _, err := s.VolumeDefCreate(ctx, mkVolumeDef("tenant-b", "work", "/pool/tenant-b/work", "ro"), store.DefPromoter{}); err != nil {
 		t.Fatalf("create B: %v", err)
 	}
 	gotA, err := s.VolumeDefGetByName(ctx, "tenant-a", "work")
@@ -15145,7 +15145,7 @@ func testCredentialDefScopeIsolation(t *testing.T, s store.Store) {
 
 func testVolumeDefDelete(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	row, err := s.VolumeDefCreate(ctx, mkVolumeDef("", "scratch", "/pool/_shared/scratch", "rw"))
+	row, err := s.VolumeDefCreate(ctx, mkVolumeDef("", "scratch", "/pool/_shared/scratch", "rw"), store.DefPromoter{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -15166,12 +15166,12 @@ func testVolumeDefDelete(t *testing.T, s store.Store) {
 func testVolumeDefList(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	for _, n := range []string{"beta", "alpha", "gamma"} {
-		if _, err := s.VolumeDefCreate(ctx, mkVolumeDef("t1", n, "/pool/t1/"+n, "rw")); err != nil {
+		if _, err := s.VolumeDefCreate(ctx, mkVolumeDef("t1", n, "/pool/t1/"+n, "rw"), store.DefPromoter{}); err != nil {
 			t.Fatalf("create %s: %v", n, err)
 		}
 	}
 	// A different tenant's row must NOT appear in t1's list.
-	if _, err := s.VolumeDefCreate(ctx, mkVolumeDef("t2", "other", "/pool/t2/other", "rw")); err != nil {
+	if _, err := s.VolumeDefCreate(ctx, mkVolumeDef("t2", "other", "/pool/t2/other", "rw"), store.DefPromoter{}); err != nil {
 		t.Fatalf("create t2: %v", err)
 	}
 	rows, err := s.VolumeDefList(ctx, "t1")
@@ -15187,17 +15187,17 @@ func testVolumeDefList(t *testing.T, s store.Store) {
 	}
 }
 
-// testVolumeDefCreateUpdatesDefinition pins the tool's "re-create with a
-// different mode updates the existing row" semantics (idempotent repoint).
-func testVolumeDefCreateUpdatesDefinition(t *testing.T, s store.Store) {
+// testVolumeDefUpdateKeepsTheRow: an update, which the tool's re-create with a
+// different mode is, changes the definition of the row that is there.
+func testVolumeDefUpdateKeepsTheRow(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	first, err := s.VolumeDefCreate(ctx, mkVolumeDef("", "data", "/pool/_shared/data", "rw"))
+	first, err := s.VolumeDefCreate(ctx, mkVolumeDef("", "data", "/pool/_shared/data", "rw"), store.DefPromoter{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	second, err := s.VolumeDefCreate(ctx, mkVolumeDef("", "data", "/pool/_shared/data", "ro"))
+	second, err := s.VolumeDefUpdate(ctx, first, mkVolumeDef("", "data", "/pool/_shared/data", "ro").Definition)
 	if err != nil {
-		t.Fatalf("re-create: %v", err)
+		t.Fatalf("update: %v", err)
 	}
 	if !jsonEqual(second.Definition, `{"path":"/pool/_shared/data","mode":"ro"}`) {
 		t.Errorf("definition not updated: %s", second.Definition)
