@@ -14,9 +14,9 @@ import (
 // a run (or a member) may author a source only as proposed. A fork inherits its
 // parent's trust, so a run's fork of a trusted source must say proposed.
 func TestDocumentSourceDef_OnlyTheOperatorPlaneDeclaresAssertedTrust(t *testing.T) {
-	tool, run, cleanup := documentSourceDefFixture(t)
+	tool, op, cleanup := documentSourceDefFixture(t)
 	defer cleanup()
-	op := tools.WithCallerTier(run, tools.TierOperatorPlane)
+	run := tools.WithCallerTier(op, tools.TierRun)
 	member := tools.WithCallerTier(run, tools.TierMember)
 	exec := func(ctx context.Context, body string) (bool, string) {
 		t.Helper()
@@ -39,10 +39,10 @@ func TestDocumentSourceDef_OnlyTheOperatorPlaneDeclaresAssertedTrust(t *testing.
 	if ok, text := exec(op, trusted); !ok {
 		t.Fatalf("the operator plane could not declare trust asserted: %s", text)
 	}
-	if ok, text := exec(run, `{"op":"fork","name":"vouched","overlay":{"config":{"api_version":"v2"}}}`); ok {
+	if ok, text := exec(run, `{"op":"fork","name":"vouched","promote":false,"overlay":{"config":{"api_version":"v2"}}}`); ok || !strings.Contains(text, "trust") {
 		t.Errorf("a run's fork kept the parent's asserted trust: %s", text)
 	}
-	ok, text := exec(run, `{"op":"fork","name":"vouched","overlay":{"config":{"api_version":"v2"},"trust":"proposed"}}`)
+	ok, text := exec(run, `{"op":"fork","name":"vouched","promote":false,"overlay":{"config":{"api_version":"v2"},"trust":"proposed"}}`)
 	if !ok {
 		t.Fatalf("a run's fork that declares proposed was refused: %s", text)
 	}

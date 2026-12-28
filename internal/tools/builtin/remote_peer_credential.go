@@ -2,10 +2,12 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // A remote memory backend or document source sends `Authorization: Bearer
@@ -50,6 +52,24 @@ func (p *PeerCredentials) ExistsFor(ctx context.Context, tenantID, name, baseURL
 		return false, false, nil
 	}
 	return p.engine.HasKeyFor(ctx, tenantID, "", "", name, baseURL)
+}
+
+// restrictedFor reports whether tenantID holds a tenant-level credential named
+// name (found), whether it is limited by allowed_urls (restricted), and
+// whether that list covers targetURL (covers). Metadata only.
+func (p *PeerCredentials) restrictedFor(ctx context.Context, tenantID, name, targetURL string) (found, restricted, covers bool, err error) {
+	if p == nil || p.engine == nil {
+		return false, false, false, nil
+	}
+	meta, err := p.engine.Get(ctx, credential.Identity{TenantID: tenantID, Scope: "tenant", Name: name})
+	var nf *store.ErrNotFound
+	switch {
+	case errors.As(err, &nf):
+		return false, false, false, nil
+	case err != nil:
+		return false, false, false, err
+	}
+	return true, meta.AllowedURLs != nil, meta.AllowedURLs != nil && p.engine.URLAllowed(meta.AllowedURLs, targetURL), nil
 }
 
 // Resolve returns the value of the tenant-level credential name in tenantID,

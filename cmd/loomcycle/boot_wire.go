@@ -149,6 +149,7 @@ func (b *boot) wireCredentials() {
 	if credErr != nil {
 		fatal("credential: invalid LOOMCYCLE_SECRET_KEY", "err", credErr)
 	}
+	logSecretKeyRotation(cfg.Env.SecretKey, cfg.Env.SecretKeyPrevious)
 	credEngine := credential.NewEngine(storeIface, credSealer,
 		credential.WithCleartextPolicy(cfg.Env.CredentialCleartextPolicy()))
 	credentialDefTool.Engine = credEngine

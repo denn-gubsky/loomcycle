@@ -31,7 +31,7 @@ func TestOpenIn_RefusesAFIFOWithoutBlocking(t *testing.T) {
 		if _, err := Edit(context.Background(), root, "", EditRequest{Path: "f", OldString: "a", NewString: "b"}); err == nil {
 			t.Error("Edit of a FIFO succeeded")
 		}
-		if out, n, err := Grep(root, "", GrepRequest{Pattern: "needle", OutputMode: "files_with_matches"}); err != nil || n != 1 {
+		if out, n, err := Grep(context.Background(), root, "", GrepRequest{Pattern: "needle", OutputMode: "files_with_matches"}); err != nil || n != 1 {
 			t.Errorf("Grep past a FIFO = %q %d %v", out, n, err)
 		}
 	}()

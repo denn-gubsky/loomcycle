@@ -46,6 +46,9 @@ func a2aServerCardDefFixture(t *testing.T) (*A2AServerCardDef, context.Context, 
 	}
 	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "a2a-orchestrator")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_test"})
+	// Off a run, as the operator: whom the promote guard lets through is
+	// def_guard_trigger_families_test.go's subject.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	ctx = tools.WithA2AServerCardDefPolicy(ctx, tools.A2AServerCardDefPolicyValue{
 		Scopes:   []string{"any"},
 		SelfName: "a2a-orchestrator",

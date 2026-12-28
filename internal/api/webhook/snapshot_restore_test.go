@@ -82,6 +82,8 @@ func TestReceiver_RestoredCredentialStrippedWebhook404sUntilAForkReSuppliesEvery
 	toolCfg.Env.WebhooksEnvAllowlist = []string{"LOOMCYCLE_SLACK"}
 	tool := &builtin.WebhookDef{Store: dst, Cfg: toolCfg}
 	tctx := tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "operator"})
+	// A restored pointer with no recorded holder is the operator's to change.
+	tctx = tools.WithCallerTier(tctx, tools.TierOperatorPlane)
 	tctx = tools.WithWebhookDefPolicy(tctx, tools.WebhookDefPolicyValue{Scopes: []string{"any"}})
 	fork := func(overlay string) {
 		t.Helper()

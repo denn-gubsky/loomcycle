@@ -229,6 +229,13 @@ func TestRunRestore_PrintsRefusedCountsSeparately(t *testing.T) {
 				"not restored active_pointers_refused=1 defs_disabled_for_credentials=1 mcp_server_defs_refused=2\n",
 		},
 		{
+			name: "a SQL Memory scope left as it was",
+			body: `{"restored":{"memory":3,"sqlmem_scopes":1,"sqlmem_scopes_skipped":1,"workspaces_skipped":0},"sqlmem_skipped":[{"tenant":"t","scope":"user","scope_id":"u","tables":[{"name":"chunks","reason":"has_rows"},{"name":"documents","reason":"has_rows"}]}]}`,
+			want: "restored memory=3 sqlmem_scopes=1\n" +
+				"not restored sqlmem_scopes_skipped=1\n" +
+				"not restored sqlmem scope t/user/u: chunks (has_rows), documents (has_rows)\n",
+		},
+		{
 			name: "nothing held back",
 			body: `{"restored":{"memory":3,"mcp_server_defs_refused":0,"defs_disabled_for_credentials":0}}`,
 			want: "restored memory=3\n",

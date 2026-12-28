@@ -42,6 +42,7 @@ var exemptRawGo = map[string]rawGo{
 	"internal/providers/anthropic_oauth_dev/driver.go":  {1, "nested module internal/providers"},
 	"internal/providers/anthropic_oauth_dev/oauth.go":   {1, "nested module internal/providers"},
 	"internal/providers/anthropic_oauth_dev/refresh.go": {1, "nested module internal/providers"},
+	"internal/providers/codejs/abandon.go":              {2, "nested module internal/providers; the body recovers in its own frame, the other only waits"},
 	"internal/providers/codejs/provider.go":             {3, "nested module internal/providers"},
 	"internal/providers/gemini/driver.go":               {1, "nested module internal/providers"},
 	"internal/providers/ollama/driver.go":               {1, "nested module internal/providers"},

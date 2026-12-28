@@ -204,6 +204,13 @@ func (s *ScheduleDef) execCreate(ctx context.Context, policy tools.ScheduleDefPo
 	if _, ok := s.Cfg.ScheduledRuns[in.Name]; ok {
 		return errResult(fmt.Sprintf("create: name %q matches a static cfg.ScheduledRuns entry — use `fork` to derive a new version", in.Name)), nil
 	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilySchedule, s.staticSchedule, "create", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 
 	def, err := s.buildDefinition(in.Name, "", in.Overlay)
 	if err != nil {
@@ -296,12 +303,8 @@ func (s *ScheduleDef) execCreate(ctx context.Context, policy tools.ScheduleDefPo
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.ScheduleDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.ScheduleDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
@@ -385,6 +388,17 @@ func (s *ScheduleDef) execFork(ctx context.Context, policy tools.ScheduleDefPoli
 	if in.Name == "" {
 		return errResult("fork: missing required field: name"), nil
 	}
+	// Before the parent is resolved: resolving it can bootstrap one.
+	if err := s.checkScopeForName(policy, in.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilySchedule, s.staticSchedule, "fork", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 
 	// RFC N: fork resolves the parent within the caller's own tenant first
 	// (then the shared "" base); the new version is ALWAYS stamped under the
@@ -460,10 +474,6 @@ func (s *ScheduleDef) execFork(ctx context.Context, policy tools.ScheduleDefPoli
 				}
 			}
 		}
-	}
-
-	if err := s.checkScopeForName(policy, in.Name); err != nil {
-		return errResult(err.Error()), nil
 	}
 
 	def, err := s.buildDefinition(in.Name, string(parent.Definition), in.Overlay)
@@ -557,12 +567,8 @@ func (s *ScheduleDef) execFork(ctx context.Context, policy tools.ScheduleDefPoli
 	// REPLACES the prior active version. Pass promote:false to leave
 	// the existing pointer in place (rare; the model use-case is
 	// "stage a fork, evaluate, decide whether to swap").
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.ScheduleDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.ScheduleDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -722,6 +728,9 @@ func (s *ScheduleDef) execRetire(ctx context.Context, policy tools.ScheduleDefPo
 	if err := s.checkScopeForName(policy, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
+	if err := guardRetireOfActiveDef(ctx, s.Store, defFamilySchedule, s.staticSchedule, row.DefID, row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if err := s.Store.ScheduleDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
@@ -820,6 +829,10 @@ func (s *ScheduleDef) loadParentForHookOp(ctx context.Context, policy tools.Sche
 // validation chain fork uses, persists as a new version, and
 // auto-promotes. Returns the row response with promoted=true.
 func (s *ScheduleDef) persistForkFromHookEdit(ctx context.Context, parent store.ScheduleDefRow, def mergedScheduleDef, opLabel string) (tools.Result, error) {
+	// A hook edit always makes its version the active one, so it is a promote.
+	if err := memberPromoteGuard(ctx, s.Store, defFamilySchedule, s.staticSchedule, opLabel, parent.TenantID, parent.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	// A hook edit re-mints the parent's body as a new version; a non-admin
 	// must not re-mint (or add hooks to) one whose runs execute elsewhere.
 	if res, refused := refuseForeignExecTenant(ctx, opLabel, def.TenantID); refused {
@@ -891,7 +904,7 @@ func (s *ScheduleDef) persistForkFromHookEdit(ctx context.Context, parent store.
 	// use case for a hook addition the way there might be for a major
 	// definition rewrite. Operators wanting the staged pattern can
 	// use the regular `fork` op with explicit promote:false.
-	if err := s.Store.ScheduleDefSetActive(ctx, parent.TenantID, parent.Name, created.DefID, ident.AgentID); err != nil {
+	if err := s.Store.ScheduleDefSetActive(ctx, parent.TenantID, parent.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 		return errResult(fmt.Sprintf("%s: promote: %s", opLabel, err)), nil
 	}
 	if parentMarked {
@@ -957,6 +970,16 @@ func refuseNonOperatorLayerFanout(op string, def mergedScheduleDef) (tools.Resul
 		"ask an admin to author it; a fan-out authored in a tenant consolidates only that tenant's users"), true
 }
 
+// staticSchedule reports a static yaml scheduled_runs entry of name, which a member's
+// promote may not take over in any tenant (RFC HP D4).
+func (s *ScheduleDef) staticSchedule(name string) bool {
+	if s.Cfg == nil {
+		return false
+	}
+	_, ok := s.Cfg.ScheduledRuns[name]
+	return ok
+}
+
 func (s *ScheduleDef) checkScopeForName(policy tools.ScheduleDefPolicyValue, name string) error {
 	if len(policy.Scopes) == 0 {
 		return fmt.Errorf("ScheduleDef tool: agent has no schedule_def_scopes (default-deny); add `schedule_def_scopes: [...]` to the agent yaml")
@@ -1009,6 +1032,10 @@ func (s *ScheduleDef) buildDefinition(name, parentJSON string, overlay json.RawM
 	return base, nil
 }
 
+// bootstrapStatic writes the yaml entry as the lineage's first version, for a
+// fork that finds no parent. It does not make the version active: the yaml
+// already answers for the name, and moving the pointer would put the forking
+// caller down as the holder of the operator's definition.
 func (s *ScheduleDef) bootstrapStatic(ctx context.Context, name string, static config.ScheduledRun) (store.ScheduleDefRow, error) {
 	def := staticToMergedScheduleDef(static)
 	defJSON, err := json.Marshal(def)
@@ -1031,15 +1058,28 @@ func (s *ScheduleDef) bootstrapStatic(ctx context.Context, name string, static c
 	if err != nil {
 		return store.ScheduleDefRow{}, err
 	}
-	if err := s.Store.ScheduleDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID); err != nil {
-		// Bootstrap succeeded but couldn't promote — return the row;
-		// the next fork iteration finds it via the active pointer
-		// retry. (Same posture as AgentDef.)
-		return created, fmt.Errorf("promote bootstrap: %w", err)
+	return created, nil
+}
+
+// materializeStatic is bootstrapStatic for the boot and the config reload,
+// which also put the version in service: the sweeper fires only an active
+// version with a run state. It asks the guard and records the promoter as
+// every promote does (BootstrapStaticSchedules puts it on the operator plane).
+func (s *ScheduleDef) materializeStatic(ctx context.Context, name string, static config.ScheduledRun) error {
+	ident := tools.RunIdentity(ctx)
+	if err := memberPromoteGuard(ctx, s.Store, defFamilySchedule, s.staticSchedule, "bootstrap", ident.TenantID, name); err != nil {
+		return err
+	}
+	created, err := s.bootstrapStatic(ctx, name, static)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.ScheduleDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
+		return fmt.Errorf("promote bootstrap: %w", err)
 	}
 	// Seed schedule_run_state — see commentary in execCreate.
-	_ = s.Store.ScheduleRunStateSeed(ctx, created.DefID, computeInitialNextRunAt(def, time.Now()))
-	return created, nil
+	_ = s.Store.ScheduleRunStateSeed(ctx, created.DefID, computeInitialNextRunAt(staticToMergedScheduleDef(static), time.Now()))
+	return nil
 }
 
 // BootstrapStaticSchedules materializes every static cfg.ScheduledRuns entry
@@ -1089,6 +1129,9 @@ func (s *ScheduleDef) BootstrapStaticSchedules(ctx context.Context) (int, error)
 	if s.Store == nil || s.Cfg == nil {
 		return 0, nil
 	}
+	// The operator's configuration, written by the server: with no caller tier
+	// the promoter would be recorded as a run, whose name a later run may take.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	names := make([]string, 0, len(s.Cfg.ScheduledRuns))
 	for name := range s.Cfg.ScheduledRuns {
 		names = append(names, name)
@@ -1096,7 +1139,7 @@ func (s *ScheduleDef) BootstrapStaticSchedules(ctx context.Context) (int, error)
 	sort.Strings(names) // deterministic order for logs + tests
 	// RFC N: boot bootstrap operates on the caller's tenant — the
 	// scheduler-bootstrap identity carries "" (the shared base every tenant
-	// inherits). bootstrapStatic stamps the same tenant.
+	// inherits). materializeStatic writes the same tenant.
 	tenantID := tools.RunIdentity(ctx).TenantID
 	seeded := 0
 	for _, name := range names {
@@ -1118,7 +1161,7 @@ func (s *ScheduleDef) BootstrapStaticSchedules(ctx context.Context) (int, error)
 		if !errors.As(err, &nf) {
 			return seeded, fmt.Errorf("bootstrap %q: get active: %w", name, err)
 		}
-		if _, berr := s.bootstrapStatic(ctx, name, static); berr != nil {
+		if berr := s.materializeStatic(ctx, name, static); berr != nil {
 			return seeded, fmt.Errorf("bootstrap %q: %w", name, berr)
 		}
 		seeded++
@@ -1160,7 +1203,7 @@ func (s *ScheduleDef) reconcileStaticSchedule(ctx context.Context, name string, 
 		return false, nil
 	}
 
-	if _, err := s.bootstrapStatic(ctx, name, static); err != nil {
+	if err := s.materializeStatic(ctx, name, static); err != nil {
 		return false, err
 	}
 	slog.InfoContext(ctx, "scheduler: schedule yaml changed since it was materialized — promoted a new version from the yaml",

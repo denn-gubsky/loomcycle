@@ -70,8 +70,9 @@ Skill / MCPServer / Schedule / Webhook / MemoryBackend / A2AAgent /
 A2AServerCard, where MCPServerDef is the "dynamic MCP tools ingestion"
 surface), and registering tool-use hooks — but NOT the operator plane: no
 token minting beyond its own tenant's scrape tokens (below), no runtime admin (pause / resume /
-snapshot), no loomcycle-as-MCP-server transport (`/v1/_mcp`), and no
-cross-tenant access. It satisfies the within-tenant scopes (`runs:*`,
+snapshot), and no cross-tenant access. It may open a loomcycle-as-MCP-server
+session (`/v1/_mcp`) confined to its own tenant, where the admin-only tools
+are withheld. It satisfies the within-tenant scopes (`runs:*`,
 `channel:*`, the def/hook gate) but never `substrate:admin`. Mint a
 self-provisioning tenant (e.g. an app that syncs its own AgentDefs + hooks
 at boot) with `--scopes substrate:tenant` instead of handing it admin.
@@ -366,7 +367,10 @@ re-displayed). Now distribute per-principal tokens at your own pace.
   database: retire it instead. Safe while servers run; a rewrapped token
   logs in without a restart and moves to the current form at its next
   login. A token under the pepper `LOOMCYCLE_SECRET_KEY_PREVIOUS`
-  derives keeps logging in (and is rehashed) while that key is set. Upgrade
+  derives keeps logging in (and is rehashed) while that key is set. Tokens
+  are not all that needs that key: `loomcycle secrets status` counts what is
+  left in every store, and `loomcycle secrets reseal` moves the sealed
+  values (see topic `credentials`). Upgrade
   every replica together: an older release cannot read a rewrapped or
   rehashed token, and rolling back means re-minting tokens.
 - `LOOMCYCLE_AUTH_CACHE_TTL_SECONDS` — per-replica resolution cache TTL

@@ -19,8 +19,9 @@
 //
 // Each ciphertext records the KEK *fingerprint* (key_id) that sealed it, so a
 // KEK rotation (set LOOMCYCLE_SECRET_KEY=new, LOOMCYCLE_SECRET_KEY_PREVIOUS=old)
-// still opens old rows — no version bookkeeping, no schema change; a lazy
-// re-encrypt-on-write sweep migrates them (see NeedsReseal).
+// still opens old rows — no version bookkeeping, no schema change. A row moves
+// to the new key when it is written again; `loomcycle secrets reseal` moves the
+// rest (reseal.go), after which the old key can go (package keyrotation).
 //
 // Fail-closed: with no KEK configured, Seal/Open return ErrNoKey — the inline
 // backend is disabled and the runtime NEVER falls back to storing plaintext.
@@ -235,8 +236,7 @@ func (s *Sealer) Open(sealed Sealed, id Identity) ([]byte, error) {
 }
 
 // NeedsReseal reports whether a sealed value was written under a non-current KEK
-// and should be re-sealed under the current one (lazy re-encrypt-on-write during
-// a KEK rotation).
+// and should be sealed again under the current one (see reseal.go).
 func (s *Sealer) NeedsReseal(sealed Sealed) bool {
 	return s.Enabled() && sealed.KeyID != s.currentID
 }

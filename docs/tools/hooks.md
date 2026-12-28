@@ -12,7 +12,7 @@ A tool's own hooks run before the agent-level ones, each in listed order; `post`
 
 ## Webhook payload
 
-A webhook hook is a `POST` of JSON to its `url`, with the hook's configured `headers`. In a HookDef a header value may be a `$cred:` reference, resolved per call; a hook attached on a run request may not carry one. Every payload names the hook and the run it fires in; none carries the agent's prompt or message history. The Go types in `internal/hooks/types.go` are authoritative, and the `hooks` help topic (`Context op=help topic=hooks`, source `internal/help/builtin/hooks.md`) documents every phase and every answer.
+A webhook hook is a `POST` of JSON to its `url`, with the hook's configured `headers`. In a HookDef a header value may be a `$cred:` reference, resolved per call; a non-admin author may name only a tenant-level credential of its own tenant whose `allowed_urls` cover `body.url`. A hook attached on a run request may not carry one. Every payload names the hook and the run it fires in; none carries the agent's prompt or message history. The Go types in `internal/hooks/types.go` are authoritative, and the `hooks` help topic (`Context op=help topic=hooks`, source `internal/help/builtin/hooks.md`) documents every phase and every answer.
 
 **`pre`**, before a tool runs:
 ```json

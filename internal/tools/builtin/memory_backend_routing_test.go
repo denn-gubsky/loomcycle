@@ -106,7 +106,7 @@ func TestMemoryBackend_Mem9KindDegradesGracefully(t *testing.T) {
 	if _, err := tool.Store.MemoryBackendDefCreate(context.Background(), legacy); err != nil {
 		t.Fatalf("seed legacy def: %v", err)
 	}
-	if err := tool.Store.MemoryBackendDefSetActive(context.Background(), "", "team-remote", "mb_legacy_mem9", "a_test"); err != nil {
+	if err := tool.Store.MemoryBackendDefSetActive(context.Background(), "", "team-remote", "mb_legacy_mem9", "a_test", store.DefPromoter{}); err != nil {
 		t.Fatalf("promote legacy def: %v", err)
 	}
 
