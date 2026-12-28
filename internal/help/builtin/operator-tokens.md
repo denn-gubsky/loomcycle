@@ -366,7 +366,10 @@ re-displayed). Now distribute per-principal tokens at your own pace.
   database: retire it instead. Safe while servers run; a rewrapped token
   logs in without a restart and moves to the current form at its next
   login. A token under the pepper `LOOMCYCLE_SECRET_KEY_PREVIOUS`
-  derives keeps logging in (and is rehashed) while that key is set. Upgrade
+  derives keeps logging in (and is rehashed) while that key is set. Tokens
+  are not all that needs that key: `loomcycle secrets status` counts what is
+  left in every store, and `loomcycle secrets reseal` moves the sealed
+  values (see topic `credentials`). Upgrade
   every replica together: an older release cannot read a rewrapped or
   rehashed token, and rolling back means re-minting tokens.
 - `LOOMCYCLE_AUTH_CACHE_TTL_SECONDS` — per-replica resolution cache TTL

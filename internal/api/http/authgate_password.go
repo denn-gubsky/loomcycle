@@ -408,8 +408,7 @@ func (s *Server) recordAccountFailure(ctx context.Context, pw *passwordGate, id 
 // recovery code (once). It returns the method used.
 func (s *Server) checkSecondFactor(ctx context.Context, pg *PasswordGates, tenant, subject string, row store.UserTOTPRow, otp string) (string, bool, error) {
 	if password.LooksLikeRecoveryCode(otp) {
-		norm := password.NormalizeRecoveryCode(otp)
-		for _, h := range pg.hasher.MACs(password.RecoveryPurpose, norm) {
+		for _, h := range pg.hasher.RecoveryHashes(otp) {
 			ok, err := s.store.UserRecoveryCodeConsume(ctx, tenant, subject, h, time.Now())
 			if err != nil || ok {
 				return amrRecoveryCode, ok, err
@@ -732,7 +731,7 @@ func secondFactorRows(pg *PasswordGates, tenant, subject string, secret []byte, 
 	}
 	hashes := make([]string, len(codes))
 	for i, c := range codes {
-		hashes[i] = pg.hasher.MAC(password.RecoveryPurpose, password.NormalizeRecoveryCode(c))
+		hashes[i] = pg.hasher.RecoveryHash(c)
 	}
 	return &store.AuthSecondFactor{
 		TOTP:           store.UserTOTPRow{TenantID: tenant, Subject: subject, Sealed: sealed, CreatedAt: now, ConfirmedAt: now, LastStep: step},

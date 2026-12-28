@@ -153,6 +153,9 @@ services:
       # and from 1.147.0 a deployment with more than one principal does not
       # start without it (the store-backed audit stream needs it).
       LOOMCYCLE_SECRET_KEY: ${LOOMCYCLE_SECRET_KEY:?set LOOMCYCLE_SECRET_KEY in .env.secure}
+      # Only while the key above is being changed: the old key
+      # (docs/CREDENTIALS.md, "Changing the secret key"). Empty = none.
+      LOOMCYCLE_SECRET_KEY_PREVIOUS: ${LOOMCYCLE_SECRET_KEY_PREVIOUS:-}
       # The Telegram gate's public key (config/loomcycle.yaml auth.gates.telegram).
       # The config does not load without it, whether or not the bridge runs,
       # so a deploy without it stops here instead of crash-looping the runtime.

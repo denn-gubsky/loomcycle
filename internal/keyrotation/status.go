@@ -1,9 +1,10 @@
 // Package keyrotation says what in a database still needs
-// LOOMCYCLE_SECRET_KEY_PREVIOUS (RFC JE). An operator changes the master key
-// by setting the new one and keeping the old one as previous; this package
-// counts, per store, what is under which of the two, so they can tell when
-// the old one can go. `loomcycle secrets status` and GET /v1/_secrets/status
-// share it.
+// LOOMCYCLE_SECRET_KEY_PREVIOUS, and moves the sealed values off it (RFC JE).
+// An operator changes the master key by setting the new one and keeping the
+// old one as previous; this package counts, per store, what is under which of
+// the two, so they can tell when the old one can go. `loomcycle secrets
+// status` and GET /v1/_secrets/status share that count; Reseal is `loomcycle
+// secrets reseal` only.
 //
 // Every store that depends on the key must be counted here. census_test.go
 // fails on a new use of the key until it is, for the ways of using it that it
@@ -130,6 +131,7 @@ type Keys struct {
 	currentPW, previousPW string // password pepper ids
 	chain                 auditchain.ChainKeys
 	tokens                auth.TokenHasher
+	sealer                *credential.Sealer
 }
 
 // NewKeys builds Keys from LOOMCYCLE_SECRET_KEY and its _PREVIOUS. tokens is
@@ -148,6 +150,9 @@ func NewKeys(current, previous string, tokens auth.TokenHasher) (Keys, error) {
 	}
 	if prev.id == cur.id {
 		prev = derived{}
+	}
+	if k.sealer, err = credential.NewSealer(current, previous); err != nil {
+		return Keys{}, err
 	}
 	k.currentID, k.currentPW, k.chain.Current = cur.id, cur.pw, cur.chain
 	k.previousID, k.previousPW, k.chain.Previous = prev.id, prev.pw, prev.chain
@@ -254,11 +259,7 @@ func Survey(ctx context.Context, st SurveyStore, keys Keys, fullAudit bool) (Sta
 
 func needs(s Status) []string {
 	var out []string
-	sealed := int64(0)
-	for _, name := range []string{StoreCredentials, StoreTOTPSecrets, StoreOIDCSigningKeys, StoreQueuedSecrets} {
-		sealed += s.Store(name).Rows(ClassPrevious)
-	}
-	if sealed > 0 {
+	if s.SealedRows(ClassPrevious) > 0 {
 		out = append(out, NeedReseal)
 	}
 	if s.Store(StoreAuditChain).Rows(ClassPrevious) > 0 {
