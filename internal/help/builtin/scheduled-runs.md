@@ -432,6 +432,26 @@ template-side `required_credentials:` list that forks must
 populate; the `fork` op (future) will refuse with
 `ErrCredentialsIncomplete` if any required key is missing.
 
+### Who reads a stored schedule
+
+A literal `user_credentials` value is kept in plain text in the database and
+is never answered, to anyone: `ScheduleDef` shows `[literal value hidden by loomcycle]`
+in its place and lists the key in `masked_credentials`. A `$cred:` reference
+and a `user_credentials_from_env` name are shown as written; prefer them.
+
+- **Editing.** Send the mask back in a `fork` and the stored value stays.
+  Anywhere else the mask is refused, so it is never stored as a value.
+- **Forking someone else's.** A new version carries a literal over only when
+  you wrote the version it is made from, or you are an operator and it is in
+  your own tenant (an admin: any). Otherwise the value is left out, and the new
+  version is disabled with the `capture_disabled` marker until those keys are
+  supplied, as after a snapshot restore. A hook edit follows the same rule.
+- **The definition itself.** An operator reads every one. A member reads the
+  versions of a name it holds, and a version it wrote (a fork only when it may
+  read what it was forked from). Any other version comes back with
+  `redacted: true`, no `definition`, the class of its holder (`holder`) and
+  whether it is the active one (`active`), without its owner or run state.
+
 ### Whose credentials a fired run may use
 
 A `$cred:` reference a fired run resolves — in its `user_credentials`, in an
