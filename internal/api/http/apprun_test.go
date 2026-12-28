@@ -59,6 +59,8 @@ type appHarness struct {
 	enabled atomic.Bool
 	// allowShared is the operator's workspace.app.allow_shared.
 	allowShared atomic.Bool
+	// shared: a surface of its workspaces is shared.
+	shared atomic.Bool
 	maxIn       int
 	defMu       sync.Mutex
 	defApp      *config.AgentWorkspaceApp
@@ -85,7 +87,7 @@ func newAppHarness(t *testing.T) *appHarness {
 	})
 	h.r.now = func() time.Time { return h.clock }
 	// No surface of the harness's workspaces is shared unless a test says.
-	h.r.surfaceShared = func(context.Context, string, string) (bool, error) { return false, nil }
+	h.r.surfaceShared = func(context.Context, string, string) (bool, error) { return h.shared.Load(), nil }
 	// workspace.app.allow_shared is off, as by default; a test turns it on.
 	h.r.allowShared = h.allowShared.Load
 	// The agent id differs from the run id: the registry files a run by its

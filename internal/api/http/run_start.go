@@ -263,8 +263,8 @@ func continuationRefusal(err error) error {
 // the session's live run (sessionHasLiveRun), and on this one by the
 // in-process lock, which the run keeps until it ends.
 //
-// Used only on the run's goroutine (the loop's park, steer, slot and turn
-// hooks), or on those of the one tool call it is waiting for.
+// Used only on the run's goroutine (the loop's park, steer and slot hooks), or
+// on one it is waiting for.
 type parkLock struct {
 	hold      *sessionHold
 	sessionID string
@@ -272,13 +272,15 @@ type parkLock struct {
 	// slotPatience is how long the run, with a slot again after a wait, tries
 	// to take the lock back (slotRetakePatience).
 	slotPatience time.Duration
-	// retakeFailed: the operator turn that ended the park could not take the
-	// lock back; the turn it starts is cancelled when it is armed.
-	retakeFailed bool
+	// steered: an operator's message ended the park, and the run has not
+	// waited for a slot since. Its turn tries resumeBackoff's time only: a
+	// person is waiting to hear, and can send the message again.
+	steered bool
 }
 
 // park lets the cluster lock go, once per park.
 func (p *parkLock) park() {
+	p.steered = false
 	if p.released {
 		return
 	}
@@ -302,10 +304,15 @@ var resumeBackoff = []time.Duration{25 * time.Millisecond, 50 * time.Millisecond
 // a moment reads as a held lock too. Bounded, as the run holds its slot.
 const slotRetakePatience = 30 * time.Second
 
+// lockTryTimeout bounds one try of resume: a try waits for a pool connection
+// and a query, and an exhausted pool would hold it, and the run's slot, for as
+// long as it stays exhausted.
+const lockTryTimeout = 5 * time.Second
+
 // resume takes the cluster lock back for the run's next turn, trying again
 // through resumeBackoff and then, at its last interval, until patience has
-// passed. false: another replica held it throughout (or ctx ended), and the
-// turn must not run.
+// passed. Each try ends with ctx, and after lockTryTimeout. false: another
+// replica held it throughout (or ctx ended), and the turn must not run.
 func (p *parkLock) resume(ctx context.Context, patience time.Duration) bool {
 	if !p.released {
 		return true
@@ -313,7 +320,10 @@ func (p *parkLock) resume(ctx context.Context, patience time.Duration) bool {
 	deadline := time.Now().Add(patience)
 	last := len(resumeBackoff) - 1
 	for i := 0; ; i++ {
-		if p.hold.reacquire() {
+		tryCtx, cancel := context.WithTimeout(ctx, lockTryTimeout)
+		ok := p.hold.reacquire(tryCtx)
+		cancel()
+		if ok {
 			p.released = false
 			return true
 		}
@@ -375,7 +385,7 @@ type sessionLiveFunc func(ctx context.Context, sessionID, except string) (bool, 
 // checks nothing.
 func (s *Server) retakeSession(ctx context.Context, hold *sessionHold, sessionID string, live sessionLiveFunc, except string) error {
 	busy := fmt.Errorf("%w: another request is in flight on session %q", runner.ErrSessionBusy, sessionID)
-	if !hold.reacquire() {
+	if !hold.reacquire(context.Background()) {
 		return busy
 	}
 	if live == nil {
@@ -446,23 +456,20 @@ func (s *Server) sessionLiveForResume(ctx context.Context, sessionID, except str
 //
 // The lock is let go when the run parks for its operator (awaiting_input) or
 // is held for a verdict, and taken back at the start of the turn that ends the
-// park — the operator's message (OnSteer, which both loops' parks and a
-// review's send-back call as that turn begins). It is NOT taken back when a
-// hold ends without a turn — approved, rejected, expired, aborted: an approved
-// interactive run then parks for input, and a run that ends needs no lock. An
-// OnSteer that is not ending a park (a message drained mid-turn) finds the
-// lock held and takes nothing.
+// park, once the run holds its slot (OnSlotBack): many chats woken at once ask
+// the pool for no more connections than there are run slots. It is NOT taken
+// back when a hold ends without a turn — approved, rejected, expired, aborted:
+// an approved interactive run then parks for input, and a run that ends needs
+// no lock.
 //
 // It is let go too for as long as the run holds no run slot (OnSlotIdle): lent
 // for a question to a person, or waited for after a park, however long the
 // other runs take.
 //
 // A turn that cannot take the lock back does not run. An interactive run's
-// turn is cancelled as it is armed (ArmTurnCancel, wired for every
-// continuation here; it never fires otherwise) with the busy reason, and the
-// run parks again. A run with no per-turn cancel — a stateful one, or one that
-// is not interactive (a review's send-back) — is cancelled with the busy
-// reason, which its end records.
+// turn is stopped with the busy reason, and the run parks again. A run with no
+// turn to stop — a stateful one, or one that is not interactive (a review's
+// send-back) — is cancelled with the busy reason, which its end records.
 func (s *Server) releaseSessionWhileParked(opts *loop.RunOptions, p *parkLock, loopCtx context.Context, stateful bool, cancelBusy func(reason string)) {
 	onEvent := opts.OnEvent
 	opts.OnEvent = func(ev providers.Event) {
@@ -482,43 +489,34 @@ func (s *Server) releaseSessionWhileParked(opts *loop.RunOptions, p *parkLock, l
 		}
 		return opts.Interactive
 	}
-	// retake takes the lock back for the turn about to run, or sees to it
-	// that the turn does not run.
-	retake := func(patience time.Duration) {
-		if p.resume(loopCtx, patience) {
-			return
-		}
-		if stateful || !interactiveNow() {
-			cancelBusy(p.busy())
-			return
-		}
-		p.retakeFailed = true
-	}
 	onSteer := opts.OnSteer
 	opts.OnSteer = func(m steer.Message) {
 		if onSteer != nil {
 			onSteer(m)
 		}
-		retake(0)
+		p.steered = true
 	}
-	opts.OnSlotIdle = func(idle bool) {
-		switch {
-		case idle:
-			p.park()
-		case !p.retakeFailed: // else this turn is already refused as busy
-			retake(p.slotPatience)
+	opts.OnSlotIdle = p.park
+	opts.OnSlotBack = func() func(context.Context) error {
+		if !p.released || p.hold.cluster == nil { // a single replica has nothing to take back
+			return nil
 		}
-	}
-	arm := opts.ArmTurnCancel
-	opts.ArmTurnCancel = func(turnCancel context.CancelCauseFunc) func() {
-		if p.retakeFailed {
-			p.retakeFailed = false
-			turnCancel(loop.TurnCancelCause(p.busy()))
+		patience := p.slotPatience
+		if p.steered {
+			patience = 0
 		}
-		if arm == nil {
-			return func() {}
+		return func(ctx context.Context) error {
+			switch {
+			case p.resume(ctx, patience):
+				return nil
+			case ctx.Err() != nil:
+				return ctx.Err()
+			case stateful || !interactiveNow():
+				cancelBusy(p.busy())
+				return errors.New(p.busy())
+			}
+			return loop.TurnCancelCause(p.busy())
 		}
-		return arm(turnCancel)
 	}
 }
 

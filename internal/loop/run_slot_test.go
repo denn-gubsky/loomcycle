@@ -99,7 +99,8 @@ func TestRun_OnSlotIdleBracketsAWaitForTheSlot(t *testing.T) {
 	defer release()
 	var idle atomic.Bool
 	r := startReviewRun(t, ctx, func(o *RunOptions) {
-		o.Review, o.Interactive, o.OnSlotIdle = false, true, idle.Store
+		o.Review, o.Interactive = false, true
+		o.OnSlotIdle = func() { idle.Store(true) }
 	})
 	r.waitFor(t, providers.EventAwaitingInput)
 	waitSlotStats(t, sem, 0, 0, 1)
@@ -405,9 +406,14 @@ func TestTakeSlotBack_ReportsASlotTakenBackDuringTheWait(t *testing.T) {
 	ctx, sem, release := slotCtx(t)
 	defer release()
 	idle := false
-	opts := &RunOptions{OnSlotIdle: func(b bool) { idle = b }}
+	opts := &RunOptions{
+		OnSlotIdle: func() { idle = true },
+		OnSlotBack: func() func(context.Context) error {
+			return func(context.Context) error { idle = false; return nil }
+		},
+	}
 	lendSlot(ctx, opts)
-	if !idle || !concurrency.RunSlotFrom(ctx).TryHold() {
+	if !idle || !concurrency.RunSlotFrom(ctx).TryReclaim() {
 		t.Fatal("the slot was not lent and taken back")
 	}
 	if err := takeSlotBack(ctx, opts, nil, func(ev providers.Event) { t.Errorf("event %s", ev.Type) }); err != nil {
@@ -417,4 +423,112 @@ func TestTakeSlotBack_ReportsASlotTakenBackDuringTheWait(t *testing.T) {
 		t.Error("not told the run computes again")
 	}
 	waitSlotStats(t, sem, 1, 0, 0)
+}
+
+// A program that takes a question's lent slot back, and is done with it, does
+// not leave the slot held until the answer: the wait lends it again.
+func TestDispatch_AQuestionLendsAgainAfterAProgramTookTheSlotBack(t *testing.T) {
+	old := parkHeartbeatInterval
+	parkHeartbeatInterval = 10 * time.Millisecond
+	defer func() { parkHeartbeatInterval = old }()
+	ctx, sem, release := slotCtx(t)
+	defer release()
+	ends := (&RunOptions{}).personWait(ctx, []providers.ToolUse{{Name: interruptionToolName}})()
+	waitSlotStats(t, sem, 0, 0, 1)
+	time.Sleep(50 * time.Millisecond) // several ticks: the wait must outlast its first lend
+	letGo, err := concurrency.RunSlotFrom(ctx).Hold(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	waitSlotStats(t, sem, 1, 0, 0) // not lent under the program's call
+	letGo()
+	waitSlotStats(t, sem, 0, 0, 1)
+	ends()
+}
+
+// What a woken run takes back once it holds its slot (a session's cluster lock)
+// may be a wait of its own. A stop of the turn, a cancel of the run and a
+// runtime pause reach the run during it, as they do while it waits for a slot.
+func TestRun_AWaitForWhatWasLetGoTakesStopsCancelsAndPauses(t *testing.T) {
+	setup := func(t *testing.T) (r *reviewRun, ctxCancel func(), taking <-chan struct{}, grant chan struct{}, armed chan context.CancelCauseFunc, gate *idleGate, sem *concurrency.Semaphore) {
+		ctx, sem, release := slotCtx(t)
+		t.Cleanup(release)
+		ctx, cancel := context.WithCancel(ctx)
+		took, grant := make(chan struct{}, 8), make(chan struct{})
+		armed, gate = make(chan context.CancelCauseFunc, 8), newIdleGate()
+		var lost atomic.Bool
+		r = startReviewRun(t, ctx, func(o *RunOptions) {
+			o.Review, o.Interactive, o.PauseGate = false, true, gate
+			o.ArmTurnCancel = func(c context.CancelCauseFunc) func() { armed <- c; return func() {} }
+			o.OnSlotIdle = func() { lost.Store(true) }
+			o.OnSlotBack = func() func(context.Context) error {
+				if !lost.Load() {
+					return nil
+				}
+				return func(ctx context.Context) error {
+					took <- struct{}{}
+					select {
+					case <-grant:
+						lost.Store(false)
+						return nil
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+			}
+		})
+		r.waitFor(t, providers.EventAwaitingInput)
+		waitSlotStats(t, sem, 0, 0, 1)
+		<-armed // the first turn's
+		r.q <- steer.Message{Text: "go on"}
+		<-took
+		return r, cancel, took, grant, armed, gate, sem
+	}
+	t.Run("stop", func(t *testing.T) {
+		r, _, taking, grant, armed, _, sem := setup(t)
+		select {
+		case stop := <-armed:
+			stop(TurnCancelCause("stopped"))
+		case <-time.After(3 * time.Second):
+			t.Fatal("nothing to stop during the wait")
+		}
+		r.waitFor(t, providers.EventTurnCancelled)
+		r.waitFor(t, providers.EventAwaitingInput)
+		waitSlotStats(t, sem, 0, 0, 1)
+		if n := r.prov.calls(); n != 1 {
+			t.Errorf("calls = %d: the stopped turn reached the model", n)
+		}
+		r.q <- steer.Message{Text: "now go on"}
+		<-taking
+		close(grant)
+		r.waitFor(t, providers.EventAwaitingInput)
+		if n := r.prov.calls(); n != 2 {
+			t.Errorf("calls = %d, want the next message answered", n)
+		}
+	})
+	t.Run("cancel", func(t *testing.T) {
+		r, cancel, _, _, _, _, _ := setup(t)
+		cancel()
+		select {
+		case <-r.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("the cancelled run did not end")
+		}
+		if n := r.prov.calls(); n != 1 {
+			t.Errorf("calls = %d: the cancelled run reached the model", n)
+		}
+	})
+	t.Run("pause", func(t *testing.T) {
+		r, _, _, grant, _, gate, _ := setup(t)
+		gate.declare()
+		waitCount(t, "paused records", gate.paused.Load, 1)
+		gate.lift()
+		waitCount(t, "paused records after the lift", gate.paused.Load, 0)
+		close(grant)
+		r.waitFor(t, providers.EventAwaitingInput)
+		if n := r.prov.calls(); n != 2 {
+			t.Errorf("calls = %d, want the turn answered", n)
+		}
+	})
 }

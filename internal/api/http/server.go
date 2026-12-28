@@ -3731,7 +3731,7 @@ func (s *Server) trySessionLock(id string) (*sessionHold, bool) {
 		return nil, false
 	}
 	h := &sessionHold{cluster: s.sessionLockPG, id: id, local: local}
-	if !h.reacquire() {
+	if !h.reacquire(context.Background()) {
 		local()
 		return nil, false
 	}
@@ -3762,12 +3762,12 @@ type sessionHold struct {
 }
 
 // reacquire takes the cluster lock, if it is not held. It reports false when
-// another replica holds the session.
-func (h *sessionHold) reacquire() bool {
+// another replica holds the session, or ctx ended first. The lock outlives ctx.
+func (h *sessionHold) reacquire(ctx context.Context) bool {
 	if h == nil || h.cluster == nil || h.remote != nil {
 		return true
 	}
-	release, ok := h.cluster.TryLock(context.Background(), h.id)
+	release, ok := h.cluster.TryLock(ctx, h.id)
 	if !ok {
 		return false
 	}
@@ -9094,7 +9094,15 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 		ParentContext: run.ParentContext})
 	summCtx = tools.WithAgentName(summCtx, run.Agent)
 	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
+	// A parked run has lent its slot, and the summary computes for it: it is
+	// taken back for the call, so summaries stay under the global cap.
+	letGo, herr := s.holdSlotOf(ctx, runID)
+	if herr != nil {
+		return connector.CompactResult{}, &compactErr{status: http.StatusTooManyRequests, code: "no_run_slot",
+			msg: "no run slot came free for the summary; retry shortly", retryAfter: 5}
+	}
 	summary, serr := loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)
+	letGo()
 	if serr != nil {
 		return connector.CompactResult{}, &compactErr{status: http.StatusBadGateway, msg: "summarize: " + serr.Error()}
 	}

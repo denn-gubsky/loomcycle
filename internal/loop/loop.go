@@ -264,12 +264,18 @@ type RunOptions struct {
 	// a workspace program that may call models. The run then keeps its slot.
 	// Asked under the slot's lock (concurrency.RunSlot.LendParkedUnless).
 	SlotInUse func() bool
-	// OnSlotIdle, when non-nil, is told true when the run holds no slot (it
-	// lent it to wait for a person, or waits for one to go on) and false once
-	// it holds one again and is about to compute, so what a run without a
-	// slot must not keep is let go meanwhile. It may repeat a value; it must
-	// not wait for other runs.
-	OnSlotIdle func(idle bool)
+	// OnSlotIdle, when non-nil, is told that the run holds no slot: it lent it
+	// to wait for a person, or waits for one to go on. What a run without a
+	// slot must not keep is let go there. It may be told again; it must not
+	// wait for other runs.
+	OnSlotIdle func()
+	// OnSlotBack, when non-nil, is asked before each turn, the run holding its
+	// slot or about to wait for it, for what takes back what was let go
+	// meanwhile; nil for nothing. What it returns runs once the run holds its
+	// slot, may wait until its ctx ends (the run cancelled, the turn stopped),
+	// and refuses the turn with an error: ErrTurnCancelled (TurnCancelCause)
+	// parks an interactive run again, any other ends the run.
+	OnSlotBack func() (take func(context.Context) error)
 	// IdleExtend, when non-nil, is asked when a park's IdleTimeout deadline
 	// passes, and only then (never on a timer): a time after now extends the
 	// wait to it, where it is asked again; the zero time, or one not after

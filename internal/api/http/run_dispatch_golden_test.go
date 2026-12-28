@@ -51,6 +51,7 @@ var updateGoldens = flag.Bool("update", false, "rewrite the golden SSE transcrip
 //	"SPAWN"               → a call to the Agent tool for "child", tool_use
 //	"HOLD"                → "held", then end_turn once the gate opens
 //	"FAIL"                → a stream that closes without a done event
+//	"PANIC"               → a panic in the call
 //	anything else         → "hello", end_turn
 type goldenProvider struct {
 	gate chan struct{}
@@ -119,6 +120,8 @@ func (p *goldenProvider) Call(ctx context.Context, req providers.Request) (<-cha
 			}
 		}()
 		return ch, nil
+	case strings.Contains(last, "PANIC"):
+		panic("golden provider")
 	case strings.Contains(last, "FAIL"):
 		// Closed with no done event: a call that never finished.
 	default:
