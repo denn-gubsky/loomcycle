@@ -25,8 +25,10 @@ Waiting runs are served **round-robin across (tenant, user)**, FIFO
 within one user. When a slot frees, the next user in turn gets it, not
 the oldest request overall: a user who queued a burst of 20 runs first
 does not hold back a user who queued one run after them. A run that was
-already admitted once (a run resumed after a pause or a restart) is
-served first.
+already admitted once (a run resumed after a pause or a restart, a run
+taking back the slot it lent while it waited for a busy provider) is
+served first. An idle chat that wakes is not: see "A run that waits for a
+person" below.
 
 ## What bounds the queue
 
@@ -114,15 +116,34 @@ turns with runs, with no timeout; it is not a run, so it has no row and no
 
 An interactive run waiting for its next message, a run held for review,
 and a run waiting for the answer to an Interruption question hold no run
-slot: other runs use it. Before such a run goes on it takes a slot back.
-When none is free it waits, ahead of every new run, and is never refused,
-whatever the queue bound: its status stays `running`, and its stream
-carries `queued` (reason `global_cap`, no position) and then `admitted`.
+slot: other runs use it. Before such a run goes on it takes a slot back,
+whether or not a client is still attached to it. When none is free it
+waits: its status stays `running`, and its stream carries `queued` (reason
+`global_cap`, no position) and then `admitted`. It is never refused, and
+it does not count against the queue bound, so chats that wake together do
+not get another user's new run refused.
 
-It still counts against its user's cap while it waits for the person. It
-keeps its slot while a background child of it runs, while it has a
-resident sub-agent open, or when its agent grants a workspace program
-model calls: those work under its slot.
+Such runs wait in the same round-robin queue as new runs, and take turns
+there with the same user's new runs. So once the runs that are served
+first have their slots, with N users waiting:
+
+- each user gets one of every N slots that free;
+- a user's oldest woken run and oldest new run each start within 2N slots.
+
+An interactive run counts against its user's cap until it ends, idle or
+working, also after its client has left. To free the place sooner than
+the idle timeout (one hour by default), cancel the run.
+
+A run that waits for a person keeps its slot when something may still
+work under it:
+
+- a background child of it runs, or it has a resident sub-agent open;
+- a workspace program that may make model calls is connected to it;
+- it asked its question in the same turn as another tool call;
+- the one that waits is its sub-agent, or a member of its team walk.
+
+In the first two cases it lends the slot later, while it still waits, if
+that work ends.
 
 ## Anonymous calls bypass the per-user cap
 
