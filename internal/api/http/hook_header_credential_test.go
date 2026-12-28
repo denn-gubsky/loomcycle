@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"net/http"
+	"errors"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
@@ -33,19 +33,24 @@ const (
 	hookCredBob   = "acme-bob-bearer" // a second member; workerBearer is the first
 )
 
-// hookCredEnv is a server over a real credential engine, with every definition
-// tool a webhook can be written through, and a receiver that records the
-// Authorization header each path was called with. The receiver stands for a
-// public host.
-type hookCredEnv struct {
-	srv      *Server
-	ts       *httptest.Server
-	st       store.Store
-	engine   *credential.Engine
-	receiver *httptest.Server
+// hookCredURL is where the hooks here point. Nothing listens on it: a hook
+// sends a credential over https only, and a tenant's hook trusts only the
+// system's certificates, so no test server could take the call. What is
+// observed is the resolver, the last step before the send.
+const hookCredURL = "https://127.0.0.1:1"
 
-	mu  sync.Mutex
-	got map[string][]string
+// hookCredEnv is a server over a real credential engine, with every definition
+// tool a webhook can be written through. It records, per hook url, each
+// resolved header value handed to the hook dispatcher and each refusal.
+type hookCredEnv struct {
+	srv    *Server
+	ts     *httptest.Server
+	st     store.Store
+	engine *credential.Engine
+
+	mu      sync.Mutex
+	handed  map[string][]string
+	refused map[string][]error
 }
 
 func newHookCredEnv(t *testing.T) *hookCredEnv {
@@ -60,10 +65,7 @@ func newHookCredEnv(t *testing.T) *hookCredEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &hookCredEnv{st: st, got: map[string][]string{}}
-	// The receiver speaks http on loopback, so a credential restricted to it
-	// needs the operator's private-host list.
-	e.engine = credential.NewEngine(st, sealer, credential.WithCleartextPolicy(credential.CleartextPolicy{Allowlist: []string{"127.0.0.0/8"}}))
+	e := &hookCredEnv{st: st, engine: credential.NewEngine(st, sealer), handed: map[string][]string{}, refused: map[string][]error{}}
 
 	member, err := auth.GrantableUserScopes("tenant")
 	if err != nil {
@@ -78,26 +80,20 @@ func newHookCredEnv(t *testing.T) *hookCredEnv {
 		}
 	}
 
-	e.receiver = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.mu.Lock()
-		e.got[r.URL.Path] = append(e.got[r.URL.Path], r.Header.Get("Authorization"))
-		e.mu.Unlock()
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	t.Cleanup(e.receiver.Close)
-
 	cfg := makeBaseConfig()
 	cfg.Defaults.Provider = "scripted"
 	cfg.Env.AuthToken = "legacy-admin-secret"
 	cfg.Env.OperatorTokenPepper = testTokenPepper
 	cfg.Hooks.PrivateHostAllowlist = []string{"127.0.0.1"}
-	agents := &builtin.AgentDef{Store: st, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192}
+	creds := builtin.NewPeerCredentials(e.engine, nil)
+	agents := &builtin.AgentDef{Store: st, Cfg: cfg, Credentials: creds, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192}
 	e.srv = New(cfg, &stubResolver{p: &scriptedProvider{defaultS: endTurn()}}, []tools.Tool{agents}, concurrency.New(8, 8, 5*time.Second), st)
 	stopDetachedOnCleanup(t, e.srv)
 	e.srv.SetSteerRegistry(steer.NewRegistry(0))
 	e.srv.SetACLResolver(aclres.New(st, authz.ModeCompat, 0))
-	e.srv.SetHookDefTool(&builtin.HookDef{Store: st, Cfg: cfg, Credentials: builtin.NewPeerCredentials(e.engine, nil)})
-	e.srv.SetTeamDefTool(&builtin.TeamDef{Store: st, Agents: agents})
+	e.srv.SetHookDefTool(&builtin.HookDef{Store: st, Cfg: cfg, Credentials: creds})
+	e.srv.SetHookCredentials(creds)
+	e.srv.SetTeamDefTool(&builtin.TeamDef{Store: st, Agents: agents, Credentials: e.engine})
 	bus := channels.NewBus()
 	e.srv.SetSystemPublisher(&channels.StorePublisher{Store: st, Bus: bus, Scheduler: channels.NewScheduler(bus, 100), Defs: e.srv.ChannelWriteDef})
 	e.srv.SetChannelBus(bus)
@@ -108,7 +104,15 @@ func newHookCredEnv(t *testing.T) *hookCredEnv {
 		if id.NoUserScope() {
 			user = ""
 		}
-		return e.engine.Substitute(ctx, id.TenantID, tools.AgentName(ctx), user, s, targetURL, nil)
+		out, unresolved, err := e.engine.Substitute(ctx, id.TenantID, tools.AgentName(ctx), user, s, targetURL, nil)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if err != nil {
+			e.refused[targetURL] = append(e.refused[targetURL], err)
+		} else {
+			e.handed[targetURL] = append(e.handed[targetURL], out)
+		}
+		return out, unresolved, err
 	})
 	worker := e.srv.NewChannelHookWorker("w1", nil, nil)
 	wctx, cancel := context.WithCancel(ctx)
@@ -121,38 +125,55 @@ func newHookCredEnv(t *testing.T) *hookCredEnv {
 	return e
 }
 
-// put stores a credential of acme; restricted limits it to the receiver.
+// put stores a credential of acme; restricted limits it to hookCredURL. An
+// existing one is replaced, its list too.
 func (e *hookCredEnv) put(t *testing.T, scope, scopeID, name, value string, restricted bool) {
 	t.Helper()
+	id := credential.Identity{TenantID: "acme", Scope: scope, ScopeID: scopeID, Name: name}
+	// A rotation keeps the list, so an old one is deleted first.
+	if _, err := e.engine.Delete(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
 	var list *[]string
 	if restricted {
-		var err error
-		if list, err = e.engine.NormalizeAllowedURLs(&[]string{e.receiver.URL}); err != nil {
-			t.Fatal(err)
-		}
+		list = &[]string{hookCredURL}
 	}
-	if _, err := e.engine.PutInline(context.Background(), credential.Identity{TenantID: "acme", Scope: scope, ScopeID: scopeID, Name: name}, value, nil, list, nil); err != nil {
+	if _, err := e.engine.PutInline(context.Background(), id, value, nil, list, nil); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// webhook is an inline webhook that sends $cred:<cred> to the receiver's path
-// /<name>.
+// webhook is an inline webhook that sends $cred:<cred> to hookCredURL/<name>.
 func (e *hookCredEnv) webhook(name, cred string) string {
-	return `{"name":"` + name + `","url":"` + e.receiver.URL + `/` + name + `","headers":{"Authorization":"Bearer $cred:` + cred + `"}}`
+	return `{"name":"` + name + `","url":"` + hookCredURL + `/` + name + `","headers":{"Authorization":"Bearer $cred:` + cred + `"}}`
 }
 
-// received reports whether /<name> is called with value within wait. Some
-// hooks (run_end, a channel's) fire after the call that caused them returned.
-func (e *hookCredEnv) received(name, value string, wait time.Duration) bool {
-	for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
+// waitFor polls until ok holds: some hooks (run_end, a channel's) fire after
+// the call that caused them returned.
+func (e *hookCredEnv) waitFor(ok func() bool) bool {
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		e.mu.Lock()
-		ok := slices.Contains(e.got["/"+name], "Bearer "+value)
+		done := ok()
 		e.mu.Unlock()
-		if ok || time.Now().After(deadline) {
-			return ok
+		if done || time.Now().After(deadline) {
+			return done
 		}
 	}
+}
+
+// sent reports whether the hook <name> gets value to send.
+func (e *hookCredEnv) sent(name, value string) bool {
+	return e.waitFor(func() bool { return slices.Contains(e.handed[hookCredURL+"/"+name], "Bearer "+value) })
+}
+
+// withheld reports whether the hook <name> is refused its credential for
+// having no allowed_urls, and never got value.
+func (e *hookCredEnv) withheld(name, value string) bool {
+	url := hookCredURL + "/" + name
+	return e.waitFor(func() bool {
+		return slices.ContainsFunc(e.refused[url], func(err error) bool { return errors.Is(err, credential.ErrUnrestricted) }) &&
+			!slices.Contains(e.handed[url], "Bearer "+value)
+	})
 }
 
 func (e *hookCredEnv) call(t *testing.T, bearer, path, body string) string {
@@ -167,13 +188,13 @@ func (e *hookCredEnv) runWithHook(t *testing.T, bearer, name string) string {
 	return e.call(t, bearer, "/v1/runs", strings.TrimSuffix(runBody("default"), "}")+`,"hooks":{"agent_start":["`+name+`"]}}`)
 }
 
-// An inline webhook's header credential is resolved for the run (or for the
-// channel's tenant) and sent to the webhook's url, both named by whoever wrote
-// the definition. Each definition that takes an inline webhook is written over
-// its real route, by an admin and by a member, and then used: the admin's
-// sends a tenant credential that is not restricted to URLs, the member's must
-// not.
-func TestInlineWebhook_AMembersDefinitionIsNotSentAnUnrestrictedTenantCredential(t *testing.T) {
+// A webhook's header credential is resolved for the run (or for the channel's
+// tenant) and sent to the webhook's url, both named by whoever wrote the
+// definition. In every definition a webhook can be written in, over its real
+// route, and for an admin as for a member: one whose credential has no
+// allowed_urls is refused when it is written, and one written while the
+// credential had them stops sending it once it has none.
+func TestHookHeaderCredential_IsHeldToItsURLsInEveryDefinition(t *testing.T) {
 	team := func(name, walkHooks, handlerHooks, agent, local string) string {
 		return `{"op":"create","name":"` + name + `","overlay":{"entry":"a"` + walkHooks + local + `,"states":[` +
 			`{"state":"a","handler":{"kind":"agent","agent":"` + agent + `","input_template":"go"` + handlerHooks + `}},` +
@@ -182,90 +203,92 @@ func TestInlineWebhook_AMembersDefinitionIsNotSentAnUnrestrictedTenantCredential
 	runTeam := func(t *testing.T, e *hookCredEnv, bearer, name string) string {
 		return e.call(t, bearer, "/v1/_teamdef", `{"op":"run","name":"`+name+`","input":"go"}`)
 	}
+	runAgent := func(t *testing.T, e *hookCredEnv, bearer, name string) string {
+		return e.call(t, bearer, "/v1/runs", runBody(name))
+	}
 	families := []struct {
 		name string
-		// use writes a definition named name carrying hook, makes the hook
-		// fire, and returns the answers for a failure message.
-		use func(t *testing.T, e *hookCredEnv, bearer, name, hook string) string
+		// write stores a definition named name that carries hook; fire uses
+		// it so that the hook is called.
+		write func(t *testing.T, e *hookCredEnv, bearer, name, hook string) string
+		fire  func(t *testing.T, e *hookCredEnv, bearer, name string) string
 	}{
+		{"HookDef", func(t *testing.T, e *hookCredEnv, bearer, name, hook string) string {
+			body := `{"kind":"http",` + strings.TrimPrefix(hook, `{"name":"`+name+`",`)
+			return e.call(t, bearer, "/v1/_hookdef", `{"op":"create","name":"`+name+`","overlay":{"event":"agent_start","body":`+body+`}}`)
+		}, func(t *testing.T, e *hookCredEnv, bearer, name string) string { return e.runWithHook(t, bearer, name) }},
 		{"agent", func(t *testing.T, e *hookCredEnv, bearer, name, hook string) string {
-			return e.call(t, bearer, "/v1/_agentdef", `{"op":"create","name":"`+name+`","overlay":{"model":"stub-model","system_prompt":"x","hooks":{"agent_start":[`+hook+`]}}}`) +
-				"\n" + e.call(t, bearer, "/v1/runs", runBody(name))
-		}},
+			return e.call(t, bearer, "/v1/_agentdef", `{"op":"create","name":"`+name+`","overlay":{"model":"stub-model","system_prompt":"x","hooks":{"agent_start":[`+hook+`]}}}`)
+		}, runAgent},
 		{"team state", func(t *testing.T, e *hookCredEnv, bearer, name, hook string) string {
-			return e.call(t, bearer, "/v1/_teamdef", team(name, "", `,"hooks":{"agent_start":[`+hook+`]}`, "default", "")) + "\n" + runTeam(t, e, bearer, name)
-		}},
+			return e.call(t, bearer, "/v1/_teamdef", team(name, "", `,"hooks":{"agent_start":[`+hook+`]}`, "default", ""))
+		}, runTeam},
 		{"team walk", func(t *testing.T, e *hookCredEnv, bearer, name, hook string) string {
-			return e.call(t, bearer, "/v1/_teamdef", team(name, `,"hooks":{"run_end":[`+hook+`]}`, "", "default", "")) + "\n" + runTeam(t, e, bearer, name)
-		}},
+			return e.call(t, bearer, "/v1/_teamdef", team(name, `,"hooks":{"run_end":[`+hook+`]}`, "", "default", ""))
+		}, runTeam},
 		{"team's own agent", func(t *testing.T, e *hookCredEnv, bearer, name, hook string) string {
 			local := `,"local":{"agents":{"own":{"model":"stub-model","system_prompt":"x","hooks":{"agent_start":[` + hook + `]}}}}`
-			return e.call(t, bearer, "/v1/_teamdef", team(name, "", "", "./own", local)) + "\n" + runTeam(t, e, bearer, name)
-		}},
+			return e.call(t, bearer, "/v1/_teamdef", team(name, "", "", "./own", local))
+		}, runTeam},
 		{"channel", func(t *testing.T, e *hookCredEnv, bearer, name, hook string) string {
-			out := e.call(t, bearer, "/v1/_channels", `{"name":"`+name+`","scope":"tenant","hooks":{"channel_publish":[`+hook+`]}}`)
+			return e.call(t, bearer, "/v1/_channels", `{"name":"`+name+`","scope":"tenant","hooks":{"channel_publish":[`+hook+`]}}`)
+		}, func(t *testing.T, e *hookCredEnv, _, name string) string {
 			if _, err := e.srv.PublishChannel(tenantCtx("acme"), connector.ChannelPublishRequest{Channel: name, Scope: "tenant", Payload: json.RawMessage(`{}`)}); err != nil {
-				out += "\npublish: " + err.Error()
+				return "publish: " + err.Error()
 			}
-			return out
+			return ""
 		}},
 	}
 	for _, f := range families {
 		t.Run(f.name, func(t *testing.T) {
 			e := newHookCredEnv(t)
-			e.put(t, "tenant", "", "shared", "tenant-value", false)
-			// First, so that the family's hook is known to fire and resolve.
-			if out := f.use(t, e, hookCredAdmin, "admins", e.webhook("admins", "shared")); !e.received("admins", "tenant-value", 5*time.Second) {
-				t.Fatalf("an admin's webhook was not sent the credential it names: %s", out)
-			}
-			if out := f.use(t, e, workerBearer, "members", e.webhook("members", "shared")); e.received("members", "tenant-value", time.Second) {
-				t.Errorf("a member's webhook was sent a tenant credential that is not restricted to its url: %s", out)
+			for author, bearer := range map[string]string{"admins": hookCredAdmin, "members": workerBearer} {
+				cred := author + "-cred"
+				e.put(t, "tenant", "", cred, "first-value", true)
+				out := f.write(t, e, bearer, author, e.webhook(author, cred))
+				if out += "\n" + f.fire(t, e, bearer, author); !e.sent(author, "first-value") {
+					t.Fatalf("%s: the hook did not get a credential restricted to its url: %s", author, out)
+				}
+				e.put(t, "tenant", "", cred, "second-value", false)
+				if out := f.fire(t, e, bearer, author); !e.withheld(author, "second-value") {
+					t.Errorf("%s: a stored hook was not held to a credential that has no allowed_urls now: %s", author, out)
+				}
+				late := author + "-late"
+				if out := f.write(t, e, bearer, late, e.webhook(late, cred)); !strings.Contains(out, "has no allowed_urls") {
+					t.Errorf("%s: a definition was stored whose hook can never be called: %s", author, out)
+				}
 			}
 		})
 	}
 }
 
-// The check made when a member's hook is written does not settle what its
-// reference resolves to when the hook is called: the credential may have
-// changed, the run's user may hold another of that name, or the hook may be
-// older than the check. None of them may be sent.
-func TestHookDef_AMembersHeaderCredentialIsHeldToItsURLWhenTheHookIsCalled(t *testing.T) {
-	create := func(t *testing.T, e *hookCredEnv) {
+// What a reference resolves to is settled only when the hook is called: the
+// run's user may hold another credential of the name, and the hook may be
+// older than the check made when one is written.
+func TestHookHeaderCredential_IsHeldToItsURLsWhenTheHookIsCalled(t *testing.T) {
+	stored := func(t *testing.T, e *hookCredEnv, name string) {
 		t.Helper()
-		e.put(t, "tenant", "", "scoped", "scoped-value", true)
-		out := e.call(t, workerBearer, "/v1/_hookdef", `{"op":"create","name":"h","overlay":{"event":"agent_start","body":{"kind":"http","url":"`+
-			e.receiver.URL+`/h","headers":{"Authorization":"Bearer $cred:scoped"}}}}`)
-		out += "\n" + e.runWithHook(t, workerBearer, "h")
-		if !e.received("h", "scoped-value", 5*time.Second) {
-			t.Fatalf("a member's hook was not sent a credential restricted to its url: %s", out)
-		}
+		putHookDef(t, e.st, "acme", name, hooks.Def{Event: hooks.PhaseAgentStart, Body: hooks.DefBody{
+			Kind: hooks.BodyKindHTTP, URL: hookCredURL + "/" + name, Headers: map[string]string{"Authorization": "Bearer $cred:shared"}}})
 	}
-	t.Run("the credential lost its restriction", func(t *testing.T) {
-		e := newHookCredEnv(t)
-		create(t, e)
-		if _, err := e.engine.Delete(context.Background(), credential.Identity{TenantID: "acme", Scope: "tenant", Name: "scoped"}); err != nil {
-			t.Fatal(err)
-		}
-		e.put(t, "tenant", "", "scoped", "reopened-value", false)
-		if out := e.runWithHook(t, workerBearer, "h"); e.received("h", "reopened-value", time.Second) {
-			t.Errorf("the hook was sent a credential that is no longer restricted: %s", out)
-		}
-	})
 	t.Run("the run's user holds another of the name", func(t *testing.T) {
 		e := newHookCredEnv(t)
-		create(t, e)
-		e.put(t, "user", "s-"+hookCredBob, "scoped", "bobs-value", false)
-		if out := e.runWithHook(t, hookCredBob, "h"); e.received("h", "bobs-value", time.Second) {
-			t.Errorf("one member's hook was sent another's own credential: %s", out)
+		stored(t, e, "h")
+		e.put(t, "tenant", "", "shared", "tenant-value", true)
+		if out := e.runWithHook(t, hookCredBob, "h"); !e.sent("h", "tenant-value") {
+			t.Fatalf("the hook did not get a credential restricted to its url: %s", out)
+		}
+		e.put(t, "user", "s-"+hookCredBob, "shared", "bobs-value", false)
+		if out := e.runWithHook(t, hookCredBob, "h"); !e.withheld("h", "bobs-value") {
+			t.Errorf("a hook got its caller's own credential, which has no allowed_urls: %s", out)
 		}
 	})
 	t.Run("the hook was stored before the check", func(t *testing.T) {
 		e := newHookCredEnv(t)
+		stored(t, e, "old")
 		e.put(t, "tenant", "", "shared", "tenant-value", false)
-		putHookDef(t, e.st, "acme", "old", hooks.Def{Event: hooks.PhaseAgentStart, Body: hooks.DefBody{
-			Kind: hooks.BodyKindHTTP, URL: e.receiver.URL + "/old", Headers: map[string]string{"Authorization": "Bearer $cred:shared"}}})
-		if out := e.runWithHook(t, workerBearer, "old"); e.received("old", "tenant-value", time.Second) {
-			t.Errorf("a stored hook with no recorded operator was sent an unrestricted credential: %s", out)
+		if out := e.runWithHook(t, workerBearer, "old"); !e.withheld("old", "tenant-value") {
+			t.Errorf("a hook stored before the check got a credential with no allowed_urls: %s", out)
 		}
 	})
 }

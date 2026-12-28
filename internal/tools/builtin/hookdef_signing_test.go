@@ -102,8 +102,9 @@ func TestHookDef_SigningSecretIsStoredAsTheReference(t *testing.T) {
 	}
 }
 
-// A header credential is sent as it is, so a non-admin author's must be a
-// tenant credential restricted to URLs that cover the hook's own.
+// A header credential is sent as it is, so whoever the author is, it must be
+// restricted to URLs that cover the hook's own. An admin may still name one
+// that is stored later; the call checks it.
 func TestHookDef_HeaderCredentialMustBeRestrictedToTheHooksURL(t *testing.T) {
 	create := func(value string) string {
 		return `{"op":"create","name":"h","overlay":{"event":"pre","body":{"kind":"http","url":"https://hooks.example/gate","headers":{"Authorization":"` + value + `"}}}}`
@@ -127,7 +128,10 @@ func TestHookDef_HeaderCredentialMustBeRestrictedToTheHooksURL(t *testing.T) {
 		{"GitHub App, restricted to other urls", false, "acme", "Bearer $ghapp:elsewhere", false},
 		{"GitHub App, not restricted", false, "acme", "Bearer $ghapp:open", false},
 		{"GitHub App, author with no tenant", false, "", "Bearer $ghapp:scoped", false},
-		{"admin, not restricted", true, "acme", "$cred:open", true},
+		{"admin, not restricted", true, "acme", "$cred:open", false},
+		{"admin, GitHub App, not restricted", true, "acme", "$ghapp:open", false},
+		{"admin, restricted to other urls", true, "acme", "$cred:elsewhere", false},
+		{"admin, restricted to the hook's url", true, "acme", "$cred:scoped", true},
 		{"admin, created later", true, "acme", "$cred:absent", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
