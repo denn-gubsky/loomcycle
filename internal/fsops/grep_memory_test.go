@@ -88,8 +88,8 @@ func TestGrep_LongContextLinesStayWithinTheOutputLimit(t *testing.T) {
 	if err != nil || n != 1 || !strings.Contains(out, "f.txt:41:needle\n") {
 		t.Fatalf("the match is missing: %d results, %v", n, err)
 	}
-	if len(out) > 3<<20 {
-		t.Errorf("output is %d MiB, want one long line either side of the match at most", len(out)>>20)
+	if len(out) > DefaultGrepMaxOutputBytes+100 {
+		t.Errorf("output is %d bytes, want at most the limit and the marker", len(out))
 	}
 	if !strings.Contains(out, "[truncated at ") {
 		t.Error("the cut context is not marked")
@@ -110,9 +110,37 @@ func TestGrep_LowersAContextOverTheMaximumAndSaysSo(t *testing.T) {
 	if !strings.Contains(got, "[context limited to 1000 lines") {
 		t.Error("the lowered context is not reported")
 	}
-	got, _, err = Grep(context.Background(), root, "", GrepRequest{Pattern: "needle", OutputMode: "content", Context: MaxGrepContext})
-	if err != nil || strings.Contains(got, "[context limited") {
-		t.Errorf("a context at the maximum is reported as lowered (%v)", err)
+	// No line is missing in these, so nothing is reported.
+	writeFile(t, filepath.Join(root, "full.txt"), strings.Repeat("a\n", MaxGrepContext)+"pin\n"+strings.Repeat("b\n", MaxGrepContext))
+	for _, req := range []GrepRequest{
+		{Pattern: "needle", Context: MaxGrepContext},
+		{Pattern: "pin", Context: 5000},
+	} {
+		req.OutputMode = "content"
+		got, n, err := Grep(context.Background(), root, "", req)
+		if err != nil || n != 1 || strings.Contains(got, "[context limited") {
+			t.Errorf("%s: %d results, %v, or reported as lowered with no line left out", req.Pattern, n, err)
+		}
+	}
+	// One line more, on either side, is.
+	writeFile(t, filepath.Join(root, "over.txt"), strings.Repeat("a\n", MaxGrepContext+1)+"early\n"+strings.Repeat("b\n", MaxGrepContext+1))
+	for _, req := range []GrepRequest{{Before: 5000}, {After: 5000}} {
+		req.Pattern, req.OutputMode = "early", "content"
+		if got, _, err := Grep(context.Background(), root, "", req); err != nil || !strings.Contains(got, "[context limited") {
+			t.Errorf("before %d, after %d: a line was left out and not reported (%v)", req.Before, req.After, err)
+		}
+	}
+}
+
+// The context nearest the match is what a cut keeps, on both sides, and the
+// match itself is always shown.
+func TestGrep_LeavesOutTheContextThatDoesNotFit(t *testing.T) {
+	root, _ := sandbox(t)
+	writeFile(t, filepath.Join(root, "f"), "aaaaaaaaaa\nb\nhit\nc\ndddddddddd\nhit\n")
+	got, n, err := Grep(context.Background(), root, "", GrepRequest{Pattern: "hit", OutputMode: "content", Context: 2, MaxOutputBytes: 25})
+	want := "f-2-b\nf:3:hit\nf-4-c\n\n[truncated at head_limit=100 or max_bytes=25]\n"
+	if err != nil || n != 1 || got != want {
+		t.Errorf("got %q (%d), %v, want %q", got, n, err, want)
 	}
 }
 
@@ -146,16 +174,50 @@ func TestGrep_TakesBackTheMatchesOfAFileWithATooLongLine(t *testing.T) {
 	}
 }
 
-func TestGlobAndGrep_StopWhenTheContextEnds(t *testing.T) {
-	root, _ := sandbox(t)
-	writeFile(t, filepath.Join(root, "f.txt"), "hit\n")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, _, err := Grep(ctx, root, "", GrepRequest{Pattern: "hit"}); !errors.Is(err, context.Canceled) {
-		t.Errorf("grep: err = %v", err)
+// endingCtx is cancelled once it has been asked `left` times, and counts the
+// questions after that: a search that goes on past its end keeps asking.
+type endingCtx struct {
+	context.Context
+	left, late int
+}
+
+func (c *endingCtx) Err() error {
+	if c.left > 0 {
+		c.left--
+		return nil
 	}
-	if _, _, err := Glob(ctx, root, "", GlobRequest{Pattern: "*"}); !errors.Is(err, context.Canceled) {
-		t.Errorf("glob: err = %v", err)
+	c.late++
+	return context.Canceled
+}
+
+func TestGlobAndGrep_StopWhenTheContextEnds(t *testing.T) {
+	files, _ := sandbox(t)
+	dirs, _ := sandbox(t) // directories only: no file for the walk to report
+	for i := range 200 {
+		writeFile(t, filepath.Join(files, fmt.Sprintf("f%03d", i)), "hit\n")
+		if err := os.Mkdir(filepath.Join(dirs, fmt.Sprintf("d%03d", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, root := range map[string]string{"files": files, "directories": dirs} {
+		for tool, search := range map[string]func(context.Context) error{
+			"grep": func(ctx context.Context) error {
+				_, _, err := Grep(ctx, root, "", GrepRequest{Pattern: "hit", HeadLimit: 1000})
+				return err
+			},
+			"glob": func(ctx context.Context) error {
+				_, _, err := Glob(ctx, root, "", GlobRequest{Pattern: "*"})
+				return err
+			},
+		} {
+			ctx := &endingCtx{Context: context.Background(), left: 10}
+			if err := search(ctx); !errors.Is(err, context.Canceled) {
+				t.Errorf("%s over %s: went through all 200 (err = %v)", tool, name, err)
+			}
+			if ctx.late > 5 {
+				t.Errorf("%s over %s: went on after the cancel, %d checks", tool, name, ctx.late)
+			}
+		}
 	}
 }
 

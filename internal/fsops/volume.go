@@ -252,7 +252,7 @@ func CreateTemp(dir *os.Root, prefix string) (*os.File, string, error) {
 // path ".". A start that cannot be opened yields nothing, as a WalkDir whose
 // callback ignores errors does.
 func (v *VolumeFS) Walk(rel string, fn func(dir *os.Root, path string, d fs.DirEntry)) {
-	v.walk(rel, func(e fs.DirEntry) string { return e.Name() }, func(dir *os.Root, path string, d fs.DirEntry) bool {
+	v.walk(context.Background(), rel, func(e fs.DirEntry) string { return e.Name() }, func(dir *os.Root, path string, d fs.DirEntry) bool {
 		fn(dir, path, d)
 		return true
 	})
@@ -268,15 +268,16 @@ func (v *VolumeFS) WalkPaths(ctx context.Context, rel string, fn func(dir *os.Ro
 		}
 		return e.Name()
 	}
-	v.walk(rel, key, func(dir *os.Root, path string, d fs.DirEntry) bool {
+	v.walk(ctx, rel, key, func(dir *os.Root, path string, d fs.DirEntry) bool {
 		return ctx.Err() == nil && fn(dir, path, d)
 	})
 	return ctx.Err()
 }
 
 // walk visits each directory's entries in the order of key, until fn returns
-// false.
-func (v *VolumeFS) walk(rel string, key func(fs.DirEntry) string, fn func(dir *os.Root, path string, d fs.DirEntry) bool) {
+// false or ctx ends. ctx is checked per directory too: a tree of directories
+// with no files never calls fn.
+func (v *VolumeFS) walk(ctx context.Context, rel string, key func(fs.DirEntry) string, fn func(dir *os.Root, path string, d fs.DirEntry) bool) {
 	parent, err := v.OpenDir(filepath.Dir(rel))
 	if err != nil {
 		return
@@ -296,10 +297,13 @@ func (v *VolumeFS) walk(rel string, key func(fs.DirEntry) string, fn func(dir *o
 		return
 	}
 	defer start.Close()
-	v.walkDir(start, "", key, fn)
+	v.walkDir(ctx, start, "", key, fn)
 }
 
-func (v *VolumeFS) walkDir(dir *os.Root, prefix string, key func(fs.DirEntry) string, fn func(dir *os.Root, path string, d fs.DirEntry) bool) bool {
+func (v *VolumeFS) walkDir(ctx context.Context, dir *os.Root, prefix string, key func(fs.DirEntry) string, fn func(dir *os.Root, path string, d fs.DirEntry) bool) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	f, err := dir.Open(".")
 	if err != nil {
 		return true
@@ -320,7 +324,7 @@ func (v *VolumeFS) walkDir(dir *os.Root, prefix string, key func(fs.DirEntry) st
 		if err != nil {
 			continue
 		}
-		more := v.walkDir(sub, p, key, fn)
+		more := v.walkDir(ctx, sub, p, key, fn)
 		sub.Close()
 		if !more {
 			return false

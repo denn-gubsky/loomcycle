@@ -62,7 +62,9 @@ type GrepRequest struct {
 // search ends at the first match past a limit, so memory does not grow with
 // the files, the matches or the context: at most the output, the lines around
 // the current match (cut at MaxOutputBytes on each side) and one line over
-// each of those limits, plus the names in the directories being walked. A file
+// each of those limits, plus the names in the directories being walked. A
+// context line that does not fit in MaxOutputBytes is left out; the matching
+// line itself is not, so the output can pass it by that one line. A file
 // holding a line longer than 1 MiB, or with a NUL byte in its first 8 KiB
 // (binary), yields no matches; the first is known only once that line is read,
 // so a search that ended earlier keeps its matches. A symlinked file is
@@ -144,7 +146,7 @@ func Grep(ctx context.Context, root, fence string, req GrepRequest) (string, int
 	if req.Context > 0 {
 		before, after = req.Context, req.Context
 	}
-	clamped := mode == "content" && max(before, after) > MaxGrepContext
+	moreBefore, moreAfter := before > MaxGrepContext, after > MaxGrepContext
 	before, after = min(before, MaxGrepContext), min(after, MaxGrepContext)
 
 	vfs, err := openResolved(rootResolved, fence)
@@ -156,7 +158,8 @@ func Grep(ctx context.Context, root, fence string, req GrepRequest) (string, int
 	if err != nil {
 		return "", 0, err
 	}
-	g := &grepSearch{re: re, mode: mode, headLimit: headLimit, maxBytes: maxBytes, before: before, after: after}
+	g := &grepSearch{re: re, mode: mode, headLimit: headLimit, maxBytes: maxBytes, before: before, after: after,
+		moreBefore: moreBefore, moreAfter: moreAfter}
 	// The walk visits files in the order of their paths, which is the order of
 	// the output, so each file is rendered as it is read.
 	err = vfs.WalkPaths(ctx, startRel, func(dir *os.Root, path string, d fs.DirEntry) bool {
@@ -177,7 +180,7 @@ func Grep(ctx context.Context, root, fence string, req GrepRequest) (string, int
 		return "", 0, err
 	}
 
-	if clamped && g.results > 0 {
+	if g.lowered {
 		fmt.Fprintf(&g.out, "\n[context limited to %d lines before and after each match]\n", MaxGrepContext)
 	}
 	if g.truncated {
@@ -231,10 +234,13 @@ type grepSearch struct {
 	headLimit     int
 	maxBytes      int
 	before, after int
+	// More context was asked for than before and after allow.
+	moreBefore, moreAfter bool
 
 	out       bytes.Buffer
 	results   int
 	truncated bool // a limit was reached; the search is over
+	lowered   bool // MaxGrepContext left out lines that were asked for
 }
 
 // file searches one opened file and renders its matches under the name rel. A
@@ -254,7 +260,7 @@ func (g *grepSearch) file(ctx context.Context, f io.ReadSeeker, rel string) {
 	sc := bufio.NewScanner(ctxReader{ctx, f})
 	sc.Buffer(make([]byte, 64*1024), maxGrepLine)
 
-	outLen, results := g.out.Len(), g.results
+	outLen, results, lowered := g.out.Len(), g.results, g.lowered
 	matched := false
 	if g.mode == "content" {
 		matched = g.content(sc, rel)
@@ -284,7 +290,7 @@ func (g *grepSearch) file(ctx context.Context, f io.ReadSeeker, rel string) {
 	}
 	if sc.Err() != nil {
 		g.out.Truncate(outLen)
-		g.results, g.truncated = results, false
+		g.results, g.lowered, g.truncated = results, lowered, false
 		return
 	}
 	if matched && g.out.Len() >= g.maxBytes {
@@ -324,17 +330,13 @@ func (g *grepSearch) content(sc *bufio.Scanner, rel string) bool {
 			}
 			for len(next) < g.after && nextBytes < g.maxBytes && read() {
 			}
-			for i, l := range prev {
-				fmt.Fprintf(&g.out, "%s-%d-%s\n", rel, num-len(prev)+i, l)
+			if g.moreBefore && num-1 > g.before || g.moreAfter && len(next) >= g.after && (len(next) > g.after || read()) {
+				g.lowered = true
 			}
-			fmt.Fprintf(&g.out, "%s:%d:%s\n", rel, num, line)
-			for i, l := range next[:max(0, min(g.after, len(next)))] {
-				if g.out.Len() >= g.maxBytes {
-					break // file marks the cut
-				}
-				fmt.Fprintf(&g.out, "%s-%d-%s\n", rel, num+1+i, l)
+			g.match(rel, num, line, prev, next[:max(0, min(g.after, len(next)))])
+			if g.truncated {
+				return matched
 			}
-			g.results++
 		}
 
 		if g.before > 0 {
@@ -348,6 +350,43 @@ func (g *grepSearch) content(sc *bufio.Scanner, rel string) bool {
 		}
 	}
 	return matched
+}
+
+// match renders one matching line with its context. Context that does not fit
+// in maxBytes is left out, the lines farthest from the match first, and ends
+// the search.
+func (g *grepSearch) match(rel string, num int, line string, before, after []string) {
+	hit := fmt.Sprintf("%s:%d:%s\n", rel, num, line)
+	room := g.maxBytes - g.out.Len() - len(hit)
+	fits := func(l string) bool {
+		if len(l) > room {
+			return false
+		}
+		room -= len(l)
+		return true
+	}
+	kept := make([]string, 0, len(before)) // nearest first
+	for i := len(before) - 1; i >= 0; i-- {
+		l := fmt.Sprintf("%s-%d-%s\n", rel, num-len(before)+i, before[i])
+		if !fits(l) {
+			g.truncated = true
+			break
+		}
+		kept = append(kept, l)
+	}
+	for i := len(kept) - 1; i >= 0; i-- {
+		g.out.WriteString(kept[i])
+	}
+	g.out.WriteString(hit)
+	for i, l := range after {
+		l = fmt.Sprintf("%s-%d-%s\n", rel, num+1+i, l)
+		if !fits(l) {
+			g.truncated = true
+			break
+		}
+		g.out.WriteString(l)
+	}
+	g.results++
 }
 
 // ctxReader ends a read of a large file when ctx does.
