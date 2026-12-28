@@ -554,10 +554,10 @@ func TestHandleCompactRun_TheSummaryOfAParkedRunNeedsARunSlot(t *testing.T) {
 	}
 }
 
-// panicProvider panics in every call.
-type panicProvider struct{ *scriptedProvider }
+// panicSummaryProvider panics in every call.
+type panicSummaryProvider struct{ *scriptedProvider }
 
-func (panicProvider) Call(context.Context, providers.Request) (<-chan providers.Event, error) {
+func (panicSummaryProvider) Call(context.Context, providers.Request) (<-chan providers.Event, error) {
 	panic("driver")
 }
 
@@ -568,7 +568,7 @@ func TestCompactRun_ASummaryThatPanicsLetsGoOfTheRunSlot(t *testing.T) {
 	_, dereg := srv.steerReg.Register(steer.Entry{RunID: runID, SessionID: sessID, UserID: "alice"})
 	defer dereg()
 	srv.steerReg.SetParked(runID, true)
-	srv.providers = &stubResolver{p: panicProvider{prov}}
+	srv.providers = &stubResolver{p: panicSummaryProvider{prov}}
 	sem := concurrency.New(1, 8, 0)
 	rs := &concurrency.RunSlot{}
 	end, err := sem.Admit(context.Background(), concurrency.AdmitRequest{UserID: "alice", Slot: rs})

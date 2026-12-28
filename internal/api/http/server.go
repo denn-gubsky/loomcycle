@@ -8889,6 +8889,23 @@ func (s *Server) CompactRun(ctx context.Context, runID string) (connector.Compac
 	return s.compactRunWithSource(ctx, runID, store.InterruptResolvedByAPI)
 }
 
+// summarizeHoldingSlot makes a manual compaction's summary call. A parked run
+// has lent its slot, and the summary computes for it: the slot is taken back for
+// the call, so summaries stay under the global cap.
+func (s *Server) summarizeHoldingSlot(ctx context.Context, runID string, summarize func() (string, error)) (string, error) {
+	letGo, err := s.holdSlotOf(ctx, runID)
+	if err != nil {
+		return "", &compactErr{status: http.StatusTooManyRequests, code: "no_run_slot",
+			msg: "no run slot came free for the summary; retry shortly", retryAfter: 5}
+	}
+	defer letGo() // also when a driver panics: a lost hold keeps the slot for the run's life
+	summary, err := summarize()
+	if err != nil {
+		return "", &compactErr{status: http.StatusBadGateway, msg: "summarize: " + err.Error()}
+	}
+	return summary, nil
+}
+
 // compactRunWithSource is the shared compaction core. It returns a *compactErr
 // on every failure path (carrying the status/code the HTTP handler maps) and a
 // CompactResult on success — including the Compacted:false "noop" outcome for a
@@ -9094,19 +9111,11 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 		ParentContext: run.ParentContext})
 	summCtx = tools.WithAgentName(summCtx, run.Agent)
 	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
-	// A parked run has lent its slot, and the summary computes for it: it is
-	// taken back for the call, so summaries stay under the global cap.
-	letGo, herr := s.holdSlotOf(ctx, runID)
-	if herr != nil {
-		return connector.CompactResult{}, &compactErr{status: http.StatusTooManyRequests, code: "no_run_slot",
-			msg: "no run slot came free for the summary; retry shortly", retryAfter: 5}
-	}
-	summary, serr := func() (string, error) {
-		defer letGo() // also when a driver panics: a lost hold keeps the slot for the run's life
+	summary, serr := s.summarizeHoldingSlot(ctx, runID, func() (string, error) {
 		return loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)
-	}()
+	})
 	if serr != nil {
-		return connector.CompactResult{}, &compactErr{status: http.StatusBadGateway, msg: "summarize: " + serr.Error()}
+		return connector.CompactResult{}, serr
 	}
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
