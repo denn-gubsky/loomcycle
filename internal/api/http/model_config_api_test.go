@@ -265,7 +265,7 @@ func TestModelConfigAPI_AChangeSaysWhatItWillBreak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.WebhookDefSetActive(ctx, "acme", "stored", row.DefID, ""); err != nil {
+	if err := srv.store.WebhookDefSetActive(ctx, "acme", "stored", row.DefID, "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	dry := func(patch string) string {

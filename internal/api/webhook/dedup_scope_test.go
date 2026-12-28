@@ -171,7 +171,7 @@ func TestReceiver_SameNamedWebhookInTwoTenants_EachStartsOwnRun(t *testing.T) {
 		if err != nil {
 			t.Fatalf("WebhookDefCreate(%s): %v", tenant, err)
 		}
-		if err := st.WebhookDefSetActive(ctx, tenant, "gh", row.DefID, "test"); err != nil {
+		if err := st.WebhookDefSetActive(ctx, tenant, "gh", row.DefID, "test", store.DefPromoter{}); err != nil {
 			t.Fatalf("WebhookDefSetActive(%s): %v", tenant, err)
 		}
 	}
@@ -282,7 +282,7 @@ func putWebhookDef(t *testing.T, st store.Store, routeTenant, name string, def m
 	if err != nil {
 		t.Fatalf("WebhookDefCreate(%s/%s): %v", routeTenant, name, err)
 	}
-	if err := st.WebhookDefSetActive(ctx, routeTenant, name, row.DefID, "test"); err != nil {
+	if err := st.WebhookDefSetActive(ctx, routeTenant, name, row.DefID, "test", store.DefPromoter{}); err != nil {
 		t.Fatalf("WebhookDefSetActive(%s/%s): %v", routeTenant, name, err)
 	}
 }

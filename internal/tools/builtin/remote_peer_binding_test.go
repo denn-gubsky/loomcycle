@@ -279,7 +279,7 @@ func TestRemoteDocumentSource_StoredDynamicDefAtUnlistedHostSendsNothing(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DocumentSourceDefSetActive(context.Background(), "tnt", "peer", row.DefID, "planter"); err != nil {
+	if err := s.DocumentSourceDefSetActive(context.Background(), "tnt", "peer", row.DefID, "planter", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	out, _ := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"Local"}`)
@@ -306,7 +306,7 @@ func plantRemoteMemoryBackend(t *testing.T, s store.Store, tenant, body string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MemoryBackendDefSetActive(context.Background(), tenant, "peer", row.DefID, "planter"); err != nil {
+	if err := s.MemoryBackendDefSetActive(context.Background(), tenant, "peer", row.DefID, "planter", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 }

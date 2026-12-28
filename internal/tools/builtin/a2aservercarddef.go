@@ -147,6 +147,13 @@ func (s *A2AServerCardDef) execCreate(ctx context.Context, policy tools.A2AServe
 	if _, ok := s.Cfg.A2AServerCards[in.Name]; ok {
 		return errResult(fmt.Sprintf("create: name %q matches a static cfg.A2AServerCards entry — use `fork` to derive a new version", in.Name)), nil
 	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilyA2AServerCard, s.staticServerCard, "create", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 
 	def, err := s.buildDefinition(in.Name, "", in.Overlay)
 	if err != nil {
@@ -181,12 +188,8 @@ func (s *A2AServerCardDef) execCreate(ctx context.Context, policy tools.A2AServe
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.A2AServerCardDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.A2AServerCardDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
@@ -198,6 +201,17 @@ func (s *A2AServerCardDef) execCreate(ctx context.Context, policy tools.A2AServe
 func (s *A2AServerCardDef) execFork(ctx context.Context, policy tools.A2AServerCardDefPolicyValue, in a2aServerCardDefInput) (tools.Result, error) {
 	if in.Name == "" {
 		return errResult("fork: missing required field: name"), nil
+	}
+	// Before the parent is resolved: resolving it can bootstrap one.
+	if err := s.checkScopeForName(policy, in.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilyA2AServerCard, s.staticServerCard, "fork", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
 	}
 
 	// RFC N: fork resolves the parent within the caller's own tenant first
@@ -276,10 +290,6 @@ func (s *A2AServerCardDef) execFork(ctx context.Context, policy tools.A2AServerC
 		}
 	}
 
-	if err := s.checkScopeForName(policy, in.Name); err != nil {
-		return errResult(err.Error()), nil
-	}
-
 	def, err := s.buildDefinition(in.Name, string(parent.Definition), in.Overlay)
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
@@ -311,12 +321,8 @@ func (s *A2AServerCardDef) execFork(ctx context.Context, policy tools.A2AServerC
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.A2AServerCardDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.A2AServerCardDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -395,6 +401,9 @@ func (s *A2AServerCardDef) execRetire(ctx context.Context, policy tools.A2AServe
 	if err := s.checkScopeForName(policy, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
+	if err := guardRetireOfActiveDef(ctx, s.Store, defFamilyA2AServerCard, s.staticServerCard, row.DefID, row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if err := s.Store.A2AServerCardDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
@@ -402,6 +411,16 @@ func (s *A2AServerCardDef) execRetire(ctx context.Context, policy tools.A2AServe
 }
 
 // ---- helpers ----
+
+// staticServerCard reports a static yaml a2a_server_cards entry of name, which a member's
+// promote may not take over in any tenant (RFC HP D4).
+func (s *A2AServerCardDef) staticServerCard(name string) bool {
+	if s.Cfg == nil {
+		return false
+	}
+	_, ok := s.Cfg.A2AServerCards[name]
+	return ok
+}
 
 func (s *A2AServerCardDef) checkScopeForName(policy tools.A2AServerCardDefPolicyValue, name string) error {
 	if len(policy.Scopes) == 0 {
@@ -459,6 +478,10 @@ func (s *A2AServerCardDef) buildDefinition(name, parentJSON string, overlay json
 	return base, nil
 }
 
+// bootstrapStatic writes the yaml entry as the lineage's first version, for a
+// fork that finds no parent. It does not make the version active: the yaml
+// already answers for the name, and moving the pointer would put the forking
+// caller down as the holder of the operator's definition.
 func (s *A2AServerCardDef) bootstrapStatic(ctx context.Context, name string, static config.A2AServerCard) (store.A2AServerCardDefRow, error) {
 	def := staticToMergedA2AServerCardDef(static)
 	defJSON, err := json.Marshal(def)
@@ -479,11 +502,6 @@ func (s *A2AServerCardDef) bootstrapStatic(ctx context.Context, name string, sta
 	created, err := s.Store.A2AServerCardDefCreate(ctx, row)
 	if err != nil {
 		return store.A2AServerCardDefRow{}, err
-	}
-	if err := s.Store.A2AServerCardDefSetActive(ctx, ident.TenantID, name, created.DefID, ident.AgentID); err != nil {
-		// Bootstrap succeeded but couldn't promote — return the row;
-		// the next fork iteration finds it via the active-pointer retry.
-		return created, fmt.Errorf("promote bootstrap: %w", err)
 	}
 	return created, nil
 }

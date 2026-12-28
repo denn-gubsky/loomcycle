@@ -27,6 +27,32 @@ type guardPathFamily struct {
 	// extra are the family's other ops that free a held name (a delete, or a
 	// retire of the active version): input built from the colleague's def id.
 	extra []func(colleagueDefID, name string) string
+	// forkOverlay is the overlay the member dev forks with; "" is {}.
+	forkOverlay string
+	// noPromoteOp: the family has no promote op, so a proposal is made active
+	// by a fork that names it as the parent.
+	noPromoteOp bool
+	// static is a name the fixture's yaml defines, staticFork an overlay a
+	// member may fork it with, and active reads whether tenant has an active
+	// version of a name.
+	static     string
+	staticFork string
+	active     func(tenant, name string) bool
+}
+
+// makeActive is the input that puts the proposal defID in service.
+func (f guardPathFamily) makeActive(name, defID string) string {
+	if !f.noPromoteOp {
+		return `{"op":"promote","def_id":"` + defID + `"}`
+	}
+	return `{"op":"fork","name":"` + name + `","parent_def_id":"` + defID + `","overlay":` + f.forkBody() + `}`
+}
+
+func (f guardPathFamily) forkBody() string {
+	if f.forkOverlay == "" {
+		return "{}"
+	}
+	return f.forkOverlay
 }
 
 func signIn(base context.Context, tier tools.Tier, subject string, scopes []string) context.Context {
@@ -37,8 +63,10 @@ func signIn(base context.Context, tier tools.Tier, subject string, scopes []stri
 	return tools.WithCallerTier(ctx, tier)
 }
 
-func guardPathFamilies(t *testing.T) []guardPathFamily {
-	run := func(tool tools.Tool) func(ctx context.Context, input string) (map[string]any, string, bool) {
+// execOn runs a tool call and returns its decoded answer, its text and whether
+// it was refused.
+func execOn(t *testing.T) func(tools.Tool) func(ctx context.Context, input string) (map[string]any, string, bool) {
+	return func(tool tools.Tool) func(ctx context.Context, input string) (map[string]any, string, bool) {
 		return func(ctx context.Context, input string) (map[string]any, string, bool) {
 			t.Helper()
 			res, err := tool.Execute(ctx, json.RawMessage(input))
@@ -51,6 +79,10 @@ func guardPathFamilies(t *testing.T) []guardPathFamily {
 			return decodeResult(t, res.Text), res.Text, false
 		}
 	}
+}
+
+func guardPathFamilies(t *testing.T) []guardPathFamily {
+	run := execOn(t)
 	agent, _, agentDone := agentDefFixture(t)
 	t.Cleanup(agentDone)
 	skill, skillCtx, skillDone := skillDefFixture(t)
@@ -117,7 +149,7 @@ func guardPathFamilies(t *testing.T) []guardPathFamily {
 // path.
 func TestMemberPromoteGuard_EveryPromotePathOfEveryFamilyAsksIt(t *testing.T) {
 	member := []string{auth.ScopeRunsCreate}
-	for _, f := range guardPathFamilies(t) {
+	for _, f := range append(guardPathFamilies(t), triggerGuardPathFamilies(t)...) {
 		t.Run(f.name, func(t *testing.T) {
 			carol := signIn(f.base, tools.TierMember, "carol", member)
 			dev := signIn(f.base, tools.TierMember, "dev", member)
@@ -136,7 +168,7 @@ func TestMemberPromoteGuard_EveryPromotePathOfEveryFamilyAsksIt(t *testing.T) {
 				if !promote {
 					p = "false"
 				}
-				return `{"op":"fork","name":"` + name + `","promote":` + p + `,"overlay":{}}`
+				return `{"op":"fork","name":"` + name + `","promote":` + p + `,"overlay":` + f.forkBody() + `}`
 			}
 
 			held, text, refused := f.exec(carol, create(name, true, f.overlay))
@@ -163,7 +195,7 @@ func TestMemberPromoteGuard_EveryPromotePathOfEveryFamilyAsksIt(t *testing.T) {
 			if refused {
 				t.Fatalf("a fork without promote was refused: %s", text)
 			}
-			promote := `{"op":"promote","def_id":"` + proposal["def_id"].(string) + `"}`
+			promote := f.makeActive(name, proposal["def_id"].(string))
 			if _, text, refused := f.exec(dev, promote); !refused || !strings.Contains(text, "held by another member") {
 				t.Errorf("promote over a colleague's name: refused=%v %s", refused, text)
 			}
@@ -188,7 +220,7 @@ func TestMemberPromoteGuard_EveryPromotePathOfEveryFamilyAsksIt(t *testing.T) {
 			if refused {
 				t.Fatalf("a member's fork of its own name: %s", text)
 			}
-			if _, text, refused := f.exec(dev, `{"op":"promote","def_id":"`+inactive["def_id"].(string)+`"}`); refused {
+			if _, text, refused := f.exec(dev, f.makeActive(mine, inactive["def_id"].(string))); refused {
 				t.Errorf("a member's promote over its own name: %s", text)
 			}
 			for _, input := range f.extra {

@@ -177,6 +177,13 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	if _, ok := s.Cfg.Webhooks[in.Name]; ok {
 		return errResult(fmt.Sprintf("create: name %q matches a static cfg.Webhooks entry — use `fork` to derive a new version", in.Name)), nil
 	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilyWebhook, s.staticWebhook, "create", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 
 	def, err := s.buildDefinition(in.Name, "", in.Overlay)
 	if err != nil {
@@ -276,12 +283,8 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
@@ -367,6 +370,13 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	// Before the parent is resolved: resolving it can bootstrap one.
 	if err := s.checkScopeForName(policy, in.Name); err != nil {
 		return errResult(err.Error()), nil
+	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilyWebhook, s.staticWebhook, "fork", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
 	}
 
 	// RFC N: fork resolves the parent within the caller's own tenant first
@@ -534,12 +544,8 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
@@ -656,6 +662,9 @@ func (s *WebhookDef) execRetire(ctx context.Context, policy tools.WebhookDefPoli
 			return errResult("retire: this version has act_as_user, so only an admin, outside a run, may bring it back"), nil
 		}
 	}
+	if err := guardRetireOfActiveDef(ctx, s.Store, defFamilyWebhook, s.staticWebhook, row.DefID, row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if err := s.Store.WebhookDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
@@ -663,6 +672,16 @@ func (s *WebhookDef) execRetire(ctx context.Context, policy tools.WebhookDefPoli
 }
 
 // ---- helpers ----
+
+// staticWebhook reports a static yaml webhooks entry of name, which a member's
+// promote may not take over in any tenant (RFC HP D4).
+func (s *WebhookDef) staticWebhook(name string) bool {
+	if s.Cfg == nil {
+		return false
+	}
+	_, ok := s.Cfg.Webhooks[name]
+	return ok
+}
 
 func (s *WebhookDef) checkScopeForName(policy tools.WebhookDefPolicyValue, name string) error {
 	if len(policy.Scopes) == 0 {
@@ -796,6 +815,10 @@ func (s *WebhookDef) checkServerLimits(ctx context.Context, def mergedWebhookDef
 	return nil
 }
 
+// bootstrapStatic writes the yaml entry as the lineage's first version, for a
+// fork that finds no parent. It does not make the version active: the yaml
+// already answers for the name, and moving the pointer would put the forking
+// caller down as the holder of the operator's definition.
 func (s *WebhookDef) bootstrapStatic(ctx context.Context, name string, static config.Webhook) (store.WebhookDefRow, error) {
 	def := staticToMergedWebhookDef(static)
 	defJSON, err := json.Marshal(def)
@@ -820,12 +843,25 @@ func (s *WebhookDef) bootstrapStatic(ctx context.Context, name string, static co
 	if err != nil {
 		return store.WebhookDefRow{}, err
 	}
-	if err := s.Store.WebhookDefSetActive(ctx, "", name, created.DefID, ident.AgentID); err != nil {
-		// Bootstrap succeeded but couldn't promote — return the row;
-		// the next fork iteration finds it via the active-pointer retry.
-		return created, fmt.Errorf("promote bootstrap: %w", err)
-	}
 	return created, nil
+}
+
+// materializeStatic is bootstrapStatic for the boot, which also makes the
+// version the shared base's active one. It asks the guard and records the
+// promoter as every promote does (BootstrapStaticWebhooks puts it on the
+// operator plane).
+func (s *WebhookDef) materializeStatic(ctx context.Context, name string, static config.Webhook) error {
+	if err := memberPromoteGuard(ctx, s.Store, defFamilyWebhook, s.staticWebhook, "bootstrap", "", name); err != nil {
+		return err
+	}
+	created, err := s.bootstrapStatic(ctx, name, static)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.WebhookDefSetActive(ctx, "", name, created.DefID, tools.RunIdentity(ctx).AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
+		return fmt.Errorf("promote bootstrap: %w", err)
+	}
+	return nil
 }
 
 // BootstrapStaticWebhooks materializes static yaml `webhooks:` into the
@@ -839,6 +875,9 @@ func (s *WebhookDef) BootstrapStaticWebhooks(ctx context.Context) (int, error) {
 	if s.Store == nil || s.Cfg == nil {
 		return 0, nil
 	}
+	// The operator's configuration, written by the server: with no caller tier
+	// the promoter would be recorded as a run, whose name a later run may take.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	names := make([]string, 0, len(s.Cfg.Webhooks))
 	for name := range s.Cfg.Webhooks {
 		names = append(names, name)
@@ -855,7 +894,7 @@ func (s *WebhookDef) BootstrapStaticWebhooks(ctx context.Context) (int, error) {
 		if !errors.As(err, &nf) {
 			return seeded, fmt.Errorf("bootstrap %q: get active: %w", name, err)
 		}
-		if _, berr := s.bootstrapStatic(ctx, name, s.Cfg.Webhooks[name]); berr != nil {
+		if berr := s.materializeStatic(ctx, name, s.Cfg.Webhooks[name]); berr != nil {
 			return seeded, fmt.Errorf("bootstrap %q: %w", name, berr)
 		}
 		seeded++

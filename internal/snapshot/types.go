@@ -720,6 +720,10 @@ type ScheduleDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // WebhookDefsSection carries every tenant's webhook defs.
@@ -763,6 +767,10 @@ type WebhookDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // A2AAgentDefsSection carries every tenant's A2A peer defs.
@@ -799,6 +807,10 @@ type A2AAgentDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // A2AServerCardDefsSection carries every tenant's A2A server-card defs.
@@ -835,6 +847,10 @@ type A2AServerCardDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // VolumeDefsSection carries every tenant's persistent dynamic volumes.
@@ -891,6 +907,10 @@ type MemoryBackendDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // DocSourceDefsSection carries every tenant's document-source defs.
@@ -927,6 +947,10 @@ type DocSourceDefActiveEntry struct {
 	DefID             string    `json:"def_id"`
 	PromotedAt        time.Time `json:"promoted_at"`
 	PromotedByAgentID string    `json:"promoted_by_agent_id,omitempty"`
+	// Promoter is who made the version active (RFC HP §2). Additive: nil —
+	// an older snapshot, or a pointer promoted before it was recorded —
+	// restores a pointer whose holder is unknown, never one held by nobody.
+	Promoter *DefPromoterEntry `json:"promoter,omitempty"`
 }
 
 // MemorySection wraps memory rows. Each entry carries an optional
