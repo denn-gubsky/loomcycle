@@ -187,8 +187,8 @@ func TestVolumeFileReaders_RefuseAFaultWithoutTheStoresError(t *testing.T) {
 		if !res.IsError || strings.Contains(res.Text, "no volume named") || leaksStoreError(res.Text) {
 			t.Errorf("%v: keep = %+v, want a refusal without the cause", tc.err, res)
 		}
-		if res.Error == nil || res.Error.Retryable != tc.again {
-			t.Errorf("%v: keep's refusal is %+v, want retryable = %v", tc.err, res.Error, tc.again)
+		if res.ErrorInfo == nil || res.ErrorInfo.Retryable != tc.again {
+			t.Errorf("%v: keep's refusal is %+v, want retryable = %v", tc.err, res.ErrorInfo, tc.again)
 		}
 
 		resp := f.do(t, "GET", volURL("docs", "minutes.txt"), fileTokOwner, "", nil)
