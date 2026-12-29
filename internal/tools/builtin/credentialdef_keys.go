@@ -154,24 +154,27 @@ func (c *CredentialDef) execKeyOp(ctx context.Context, tenantID, scope, scopeID 
 		} else if material, err = cryptoops.Generate(kt); err != nil {
 			return errTransient("rotate: could not make a key", "Try again."), nil
 		}
-		m, err := c.Engine.RotateCryptoKey(ctx, id, material)
-		c.recordKey(ctx, "crypto_key_rotate", id, meta.KeyType, m.CurrentVersion, err)
+		m, err := c.changeKey(ctx, "crypto_key_rotate", id, meta.KeyType, 0, func(ctx context.Context) (credential.Meta, error) {
+			return c.Engine.RotateCryptoKey(ctx, id, material)
+		})
 		if err != nil {
 			return keyOpFailure("rotate", in.Name, scope, err), nil
 		}
 		return jsonResult(credentialMeta(m, "rotated"))
 
 	case "set_min_version":
-		m, err := c.Engine.SetCryptoMinVersion(ctx, id, in.MinVersion)
-		c.recordKey(ctx, "crypto_key_min_version", id, m.KeyType, in.MinVersion, err)
+		m, err := c.changeKey(ctx, "crypto_key_min_version", id, "", in.MinVersion, func(ctx context.Context) (credential.Meta, error) {
+			return c.Engine.SetCryptoMinVersion(ctx, id, in.MinVersion)
+		})
 		if err != nil {
 			return keyOpFailure("set_min_version", in.Name, scope, err), nil
 		}
 		return jsonResult(credentialMeta(m, "min_version set"))
 
 	case "delete_version":
-		m, err := c.Engine.DeleteCryptoKeyVersion(ctx, id, in.Version)
-		c.recordKey(ctx, "crypto_key_delete_version", id, m.KeyType, in.Version, err)
+		m, err := c.changeKey(ctx, "crypto_key_delete_version", id, "", in.Version, func(ctx context.Context) (credential.Meta, error) {
+			return c.Engine.DeleteCryptoKeyVersion(ctx, id, in.Version)
+		})
 		if err != nil {
 			return keyOpFailure("delete_version", in.Name, scope, err), nil
 		}
@@ -186,7 +189,14 @@ func (c *CredentialDef) execKeyOp(ctx context.Context, tenantID, scope, scopeID 
 		}
 		if in.Op == "export_key" {
 			blob, err := c.Engine.ExportCryptoKey(ctx, id, in.Passphrase)
-			c.recordKey(ctx, "crypto_key_export", id, "", 0, err)
+			if c.Audit != nil {
+				// Not a change: recorded after, with how it went.
+				ev := keyEvent(ctx, "crypto_key_export", id, "", 0)
+				if ev.CryptoOutcome = "ok"; err != nil {
+					ev = refusedEvent(ev)
+				}
+				c.writeAudit(ctx, ev)
+			}
 			if err != nil {
 				return keyOpFailure("export_key", in.Name, scope, err), nil
 			}
@@ -198,8 +208,9 @@ func (c *CredentialDef) execKeyOp(ctx context.Context, tenantID, scope, scopeID 
 		// crypto.post_quantum does not refuse an import: a key of an old type
 		// moves with the data it decrypts, and encrypting or signing with it is
 		// refused where that is the policy.
-		m, err := c.Engine.ImportCryptoKey(ctx, id, in.Blob, in.Passphrase)
-		c.recordKey(ctx, "crypto_key_import", id, m.KeyType, m.CurrentVersion, err)
+		m, err := c.changeKey(ctx, "crypto_key_import", id, "", 0, func(ctx context.Context) (credential.Meta, error) {
+			return c.Engine.ImportCryptoKey(ctx, id, in.Blob, in.Passphrase)
+		})
 		if err != nil {
 			return keyOpFailure("import_key", in.Name, scope, err), nil
 		}
@@ -215,8 +226,9 @@ func (c *CredentialDef) putKey(ctx context.Context, action string, id credential
 	if res, ok := c.refuseShadow(ctx, action, id); !ok {
 		return res, nil
 	}
-	m, err := c.Engine.PutCryptoKey(ctx, id, string(kt), material, expires)
-	c.recordKey(ctx, action, id, string(kt), 1, err)
+	m, err := c.changeKey(ctx, action, id, string(kt), 1, func(ctx context.Context) (credential.Meta, error) {
+		return c.Engine.PutCryptoKey(ctx, id, string(kt), material, expires)
+	})
 	if err != nil {
 		return keyOpFailure(action, id.Name, id.Scope, err), nil
 	}
@@ -308,8 +320,12 @@ func keyOpFailure(op, name, scope string, err error) tools.Result {
 }
 
 // credentialWriteFailure is a failed credential write. One that lost every
-// race with other writers stored nothing and may simply be sent again.
+// race with other writers stored nothing and may simply be sent again; so may
+// one whose audit record could not be written, once it can be.
 func credentialWriteFailure(op string, err error) tools.Result {
+	if errors.Is(err, errAuditUnavailable) {
+		return tools.AuditUnavailable(op)
+	}
 	msg := op + ": " + err.Error()
 	if errors.Is(err, credential.ErrRowChanged) {
 		return errTransient(msg, "Nothing was stored. Send the same operation again.")
@@ -317,28 +333,25 @@ func credentialWriteFailure(op string, err error) tools.Result {
 	return errFrom(msg, err)
 }
 
-// recordKey writes the audit record of one key-management change.
-func (c *CredentialDef) recordKey(ctx context.Context, action string, id credential.Identity, keyType string, version int, err error) {
-	if c.Audit == nil {
-		return
-	}
-	tenant, subject, suffix := auditActor(ctx)
-	ev := audit.Event{
-		Action:           action,
-		ActorTenant:      tenant,
-		ActorSubject:     subject,
-		ActorTokenSuffix: suffix,
-		TargetTenant:     id.TenantID,
-		TargetName:       id.Name,
-		CryptoScope:      id.Scope,
-		CryptoKeyType:    keyType,
-		CryptoVersion:    version,
-		CryptoRunID:      tools.RunID(ctx),
-		CryptoAgent:      tools.AgentName(ctx),
-		CryptoOutcome:    "ok",
-	}
-	if err != nil {
-		ev.CryptoOutcome = "refused"
-	}
-	c.writeAudit(ctx, ev)
+// changeKey makes one change to a crypto key, recorded ahead (recorded).
+// keyType is the type a refusal is recorded with, as far as it is known then,
+// and version the one the change is about: 0 for the current one after it.
+func (c *CredentialDef) changeKey(ctx context.Context, action string, id credential.Identity, keyType string, version int, change func(context.Context) (credential.Meta, error)) (credential.Meta, error) {
+	return c.recorded(ctx, func(m credential.Meta) audit.Event {
+		v := version
+		if v == 0 {
+			v = m.CurrentVersion
+		}
+		return keyEvent(ctx, action, id, m.KeyType, v)
+	}, func(credential.Meta) (audit.Event, bool) {
+		return refusedEvent(keyEvent(ctx, action, id, keyType, version)), true
+	}, change)
+}
+
+// keyEvent is the audit record of one key-management operation.
+func keyEvent(ctx context.Context, action string, id credential.Identity, keyType string, version int) audit.Event {
+	ev := changeEvent(ctx, action, id)
+	ev.CryptoScope, ev.CryptoKeyType, ev.CryptoVersion = id.Scope, keyType, version
+	ev.CryptoRunID, ev.CryptoAgent = tools.RunID(ctx), tools.AgentName(ctx)
+	return ev
 }

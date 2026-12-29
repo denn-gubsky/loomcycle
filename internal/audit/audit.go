@@ -23,14 +23,19 @@ type Event struct {
 	ActorTenant      string    `json:"actor_tenant,omitempty"`
 	ActorSubject     string    `json:"actor_subject,omitempty"`
 	ActorTokenSuffix string    `json:"actor_token_suffix,omitempty"`
-	Action           string    `json:"action"` // create | rotate | retire
-	TargetDefID      string    `json:"target_def_id,omitempty"`
-	TargetTenant     string    `json:"target_tenant,omitempty"`
-	TargetSubject    string    `json:"target_subject,omitempty"`
-	TargetName       string    `json:"target_name,omitempty"`
-	ScopesBefore     []string  `json:"scopes_before,omitempty"`
-	ScopesAfter      []string  `json:"scopes_after,omitempty"`
-	SourceAddr       string    `json:"source_addr,omitempty"`
+	// ActorClass is what the caller was, on a change to a credential, a crypto
+	// key or an OAuth credential: member | operator | admin for a call outside
+	// a run, run for one made in a run (whoever started it, whom the Actor
+	// fields name), nobody where no one signs in.
+	ActorClass    string   `json:"actor_class,omitempty"`
+	Action        string   `json:"action"` // create | rotate | retire
+	TargetDefID   string   `json:"target_def_id,omitempty"`
+	TargetTenant  string   `json:"target_tenant,omitempty"`
+	TargetSubject string   `json:"target_subject,omitempty"`
+	TargetName    string   `json:"target_name,omitempty"`
+	ScopesBefore  []string `json:"scopes_before,omitempty"`
+	ScopesAfter   []string `json:"scopes_after,omitempty"`
+	SourceAddr    string   `json:"source_addr,omitempty"`
 
 	// --- RFC EY access control (Action = "acl_denied" | "acl_unavailable" |
 	// "acl_shadow_diverged") --- the resource travels in TargetName as
@@ -189,7 +194,9 @@ type Event struct {
 	CryptoKeyType string `json:"crypto_key_type,omitempty"`
 	CryptoVersion int    `json:"crypto_version,omitempty"`
 	CryptoBytesIn int    `json:"crypto_bytes_in,omitempty"`
-	CryptoOutcome string `json:"crypto_outcome,omitempty"` // ok | refused | failed
+	// CryptoOutcome is ok | refused | failed; empty on an intent row
+	// (ChangeStatus), which is written before there is one.
+	CryptoOutcome string `json:"crypto_outcome,omitempty"`
 	CryptoRunID   string `json:"crypto_run_id,omitempty"`
 	CryptoAgent   string `json:"crypto_agent,omitempty"`
 
@@ -205,7 +212,7 @@ type Event struct {
 	// scope) in TargetSubject, and the caller in the Actor fields.
 	OAuthScope   string `json:"oauth_scope,omitempty"`   // tenant | user | agent
 	OAuthIssuer  string `json:"oauth_issuer,omitempty"`  // the authorization server
-	OAuthOutcome string `json:"oauth_outcome,omitempty"` // ok | refused | failed
+	OAuthOutcome string `json:"oauth_outcome,omitempty"` // as CryptoOutcome
 	// OAuthReason is why a connect failed or a grant was lost: a fixed
 	// phrase or the authorization server's error code.
 	OAuthReason string `json:"oauth_reason,omitempty"`
@@ -630,6 +637,25 @@ func changeKinds() map[string]ChangeKind {
 		"group_deleted":        ChangeGrants,
 		"group_member_added":   ChangeGrants,
 		"group_member_removed": ChangeGrants,
+		// Credentials, crypto keys and OAuth credentials: one rule for all. A
+		// delete is no pure reduction: with an agent's or a user's credential
+		// gone, its name resolves to the next scope's.
+		"credential_set":            ChangeGrants,
+		"credential_deleted":        ChangeGrants,
+		"credential_placed":         ChangeGrants,
+		"credential_place_deleted":  ChangeGrants,
+		"credential_lend_set":       ChangeGrants,
+		"crypto_key_generate":       ChangeGrants,
+		"crypto_key_create":         ChangeGrants,
+		"crypto_key_import":         ChangeGrants,
+		"crypto_key_rotate":         ChangeGrants,
+		"crypto_key_min_version":    ChangeGrants,
+		"crypto_key_delete_version": ChangeGrants,
+		"crypto_key_delete":         ChangeGrants,
+		"oauth_create":              ChangeGrants,
+		"oauth_connect_start":       ChangeGrants,
+		"oauth_disconnect":          ChangeGrants,
+		"oauth_delete":              ChangeGrants,
 	}
 }
 
@@ -651,8 +677,8 @@ func ChangeActions() []string {
 }
 
 // Sink records audit events. Record must be safe for concurrent use. Most
-// callers log a Record error and proceed; token, access-control and user
-// lifecycle changes record an intent before they are made, and one that
+// callers log a Record error and proceed; token, credential, access-control and
+// user lifecycle changes record an intent before they are made, and one that
 // grants access is refused when it cannot be written (ChangeKindOf).
 type Sink interface {
 	Record(ev Event) error

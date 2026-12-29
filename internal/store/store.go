@@ -4653,11 +4653,6 @@ type CredentialDefStore interface {
 	// CredentialDefDeleteIf deletes prev's row ONLY while its definition and
 	// placed_by are still prev's. false when the row changed or is gone.
 	CredentialDefDeleteIf(ctx context.Context, prev credentialdef.Row) (bool, error)
-	// CredentialDefSetLendTo sets lend_to (RFC IK) on the (tenant_id, scope,
-	// scope_id, name) row ONLY while its placed_by equals placedBy, and
-	// touches nothing else: never the definition, expiry or placed_by.
-	// (false, nil) when no row matches (gone, or placed by someone else).
-	CredentialDefSetLendTo(ctx context.Context, tenantID, scope, scopeID, name string, lendTo []string, placedBy string) (bool, error)
 	// CredentialDefListAll returns every row of every tenant and scope,
 	// ordered by (tenant_id, scope, scope_id, name). For the snapshot
 	// capture only, which keeps an OAuth credential's config and drops

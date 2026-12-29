@@ -2,63 +2,136 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"reflect"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
-// recordSet writes the audit record of a stored secret. Taking over a placed
-// one has its own record, which names the placer; there is one per change.
-func (c *CredentialDef) recordSet(ctx context.Context, id credential.Identity, m credential.Meta) {
+// errAuditUnavailable refuses a change whose audit record could not be written.
+var errAuditUnavailable = errors.New("the audit record of this change could not be written")
+
+// errNothingDeleted settles a delete that was recorded and then found another
+// had made it first. The caller is answered with deleted false, no error.
+var errNothingDeleted = errors.New("nothing was deleted")
+
+// recorded makes one change to a credential with its audit record written
+// ahead: event is what the record says of the change the engine is about to
+// make (credential.WithRecordAhead), written with change_status "intent". A
+// record that cannot be written refuses the change (errAuditUnavailable). A
+// change that then does not happen leaves a second record, "failed", so the
+// trail never claims one that was not made; an intent alone is a change that
+// was.
+//
+// refused is the one record of a change the engine refused before it came to
+// an intent; nil, or an answer of false, for a kind whose refusals are not
+// recorded. It is given what change returned.
+func (c *CredentialDef) recorded(ctx context.Context, event func(credential.Meta) audit.Event, refused func(credential.Meta) (audit.Event, bool),
+	change func(context.Context) (credential.Meta, error)) (credential.Meta, error) {
+	if c.Audit == nil {
+		return change(ctx)
+	}
+	var intent *audit.Event
+	settle := func() {
+		ev := *intent
+		ev.ChangeStatus = audit.ChangeFailed
+		if ev.CryptoScope != "" {
+			ev.CryptoOutcome = "failed"
+		}
+		if ev.OAuthScope != "" {
+			ev.OAuthOutcome = "failed"
+		}
+		c.writeAudit(ctx, ev)
+	}
+	m, err := change(credential.WithRecordAhead(ctx, func(m credential.Meta) error {
+		ev := event(m)
+		ev.ChangeStatus = audit.ChangeIntent
+		if intent != nil {
+			if reflect.DeepEqual(*intent, ev) {
+				return nil // the same change, tried again
+			}
+			settle()
+		}
+		intent = &ev
+		if err := c.Audit.Record(ev); err != nil {
+			slog.ErrorContext(ctx, "audit: a credential change was refused because its audit record could not be written",
+				"action", ev.Action, "tenant", ev.TargetTenant, "name", ev.TargetName, "err", err)
+			return errAuditUnavailable
+		}
+		return nil
+	}))
+	switch {
+	case err == nil:
+	case intent != nil:
+		// Also when the intent's own write answered an error: one of several
+		// sinks, or a store that answered too late, may still hold it.
+		settle()
+	case refused != nil:
+		if ev, ok := refused(m); ok {
+			c.writeAudit(ctx, ev)
+		}
+	}
+	return m, err
+}
+
+// setEvent is the audit record of a stored secret. Taking over a placed one
+// has its own record, which names the placer; there is one per change.
+func setEvent(ctx context.Context, id credential.Identity, m credential.Meta) audit.Event {
 	switch {
 	case m.ReplacedPlacement != "":
 		// The owner's own write took over a placed credential (RFC ID part B).
-		c.recordPlacementBy(ctx, "credential_place_deleted", id, m.ReplacedPlacement, "replaced_by_owner")
+		return credentialEvent(ctx, "credential_place_deleted", id, m.ReplacedPlacement, "replaced_by_owner")
 	case m.Replaced:
-		c.recordCredential(ctx, "credential_set", id, "", "replaced")
-	default:
-		c.recordCredential(ctx, "credential_set", id, "", "created")
+		return credentialEvent(ctx, "credential_set", id, "", "replaced")
 	}
+	return credentialEvent(ctx, "credential_set", id, "", "created")
 }
 
-// recordDelete writes the audit record of a delete, under the action family of
-// what was deleted. m is the row the delete itself read. A refused delete
-// is recorded for a key and an OAuth credential, whose other changes record
-// their refusals too, and not for a secret, whose do not.
-func (c *CredentialDef) recordDelete(ctx context.Context, id credential.Identity, m credential.Meta, found bool, err error) {
-	if !found && err == nil {
-		return
-	}
+// deleteEvent is the audit record of a delete, under the action family of what
+// is deleted. m is the row the delete itself read.
+func deleteEvent(ctx context.Context, id credential.Identity, m credential.Meta) audit.Event {
 	switch {
 	case m.Usage == credential.UsageCrypto:
-		c.recordKey(ctx, "crypto_key_delete", id, m.KeyType, m.CurrentVersion, err)
+		return keyEvent(ctx, "crypto_key_delete", id, m.KeyType, m.CurrentVersion)
 	case m.Usage == credential.UsageOAuth:
-		c.recordOAuth(ctx, "oauth_delete", id, "", "", err)
-	case err != nil:
+		return oauthEvent(ctx, "oauth_delete", id, "", "")
 	case m.PlacedBy != "":
 		// The owner removed a credential placed for it (RFC ID part B).
-		c.recordPlacementBy(ctx, "credential_place_deleted", id, m.PlacedBy, "deleted_by_owner")
-	default:
-		c.recordCredential(ctx, "credential_deleted", id, "", "deleted")
+		return credentialEvent(ctx, "credential_place_deleted", id, m.PlacedBy, "deleted_by_owner")
+	}
+	return credentialEvent(ctx, "credential_deleted", id, "", "deleted")
+}
+
+// deleteRefused is the record of a refused delete: of a key and an OAuth
+// credential, whose other changes record their refusals too, and not of a
+// secret, whose do not.
+func deleteRefused(ctx context.Context, id credential.Identity) func(credential.Meta) (audit.Event, bool) {
+	return func(m credential.Meta) (audit.Event, bool) {
+		return refusedEvent(deleteEvent(ctx, id, m)), m.Usage == credential.UsageCrypto || m.Usage == credential.UsageOAuth
 	}
 }
 
-// recordCredential writes the audit record of one change to a secret: who,
-// from which run, and which credential. Never its value, a hash of it, or
-// where it may be sent. placedBy is "" for one its owner wrote.
-func (c *CredentialDef) recordCredential(ctx context.Context, action string, id credential.Identity, placedBy, reason string) {
-	if c.Audit == nil {
-		return
+// refusedEvent is ev, a key's or an OAuth credential's, for a change refused.
+func refusedEvent(ev audit.Event) audit.Event {
+	if ev.CryptoScope != "" {
+		ev.CryptoOutcome = "refused"
+	} else {
+		ev.OAuthOutcome = "refused"
 	}
-	tenant, subject, suffix := auditActor(ctx)
-	ev := audit.Event{
-		Action: action, ActorTenant: tenant, ActorSubject: subject, ActorTokenSuffix: suffix,
-		TargetTenant: id.TenantID, TargetName: id.Name,
-		CredentialScope: id.Scope, CredentialPlacedBy: placedBy, CredentialReason: reason,
-	}
+	return ev
+}
+
+// credentialEvent is the audit record of one change to a secret: who, from
+// which run, and which credential. Never its value, a hash of it, or where it
+// may be sent. placedBy is "" for one its owner wrote.
+func credentialEvent(ctx context.Context, action string, id credential.Identity, placedBy, reason string) audit.Event {
+	ev := changeEvent(ctx, action, id)
+	ev.CredentialScope, ev.CredentialPlacedBy, ev.CredentialReason = id.Scope, placedBy, reason
 	// In a run, the run and the agent that made the call.
 	if run := tools.RunID(ctx); run != "" {
 		ev.CredentialRunID, ev.CredentialAgent = run, tools.AgentName(ctx)
@@ -69,7 +142,26 @@ func (c *CredentialDef) recordCredential(ctx context.Context, action string, id 
 	case "agent":
 		ev.CredentialAgent = id.ScopeID
 	}
-	c.writeAudit(ctx, ev)
+	return ev
+}
+
+// changeEvent is what the record of every credential, key and OAuth change
+// says: the action, who makes it and as what, and the credential's name.
+func changeEvent(ctx context.Context, action string, id credential.Identity) audit.Event {
+	tenant, subject, suffix := auditActor(ctx)
+	return audit.Event{Action: action, ActorTenant: tenant, ActorSubject: subject, ActorTokenSuffix: suffix, ActorClass: actorClass(ctx),
+		TargetTenant: id.TenantID, TargetName: id.Name}
+}
+
+// actorClass is the caller's class as a definition's promoter is recorded
+// (tools.AuthorDefPromoter), with an admin told from a tenant's operator: the
+// record is also read by the tenant whose credential an admin changed.
+func actorClass(ctx context.Context) string {
+	class := tools.AuthorDefPromoter(ctx).Class
+	if class == store.DefPromoterOperator && isOperatorAdmin(ctx) {
+		return "admin"
+	}
+	return class
 }
 
 // auditActor is who a credential, key or OAuth change is recorded as made by:
@@ -91,11 +183,11 @@ func auditActor(ctx context.Context) (tenant, subject, tokenSuffix string) {
 	return ident.TenantID, ident.UserID, ""
 }
 
-// writeAudit records ev. The change it describes is already made, so a record
-// that could not be written is logged, not returned.
+// writeAudit records ev, best-effort: a refusal, that a change recorded ahead
+// was not made, or a key's export. A miss is logged, not returned.
 func (c *CredentialDef) writeAudit(ctx context.Context, ev audit.Event) {
 	if err := c.Audit.Record(ev); err != nil {
-		slog.ErrorContext(ctx, "credential change is not in the audit trail",
-			"action", ev.Action, "tenant", ev.TargetTenant, "name", ev.TargetName, "err", err)
+		slog.ErrorContext(ctx, "audit: a record about a credential could not be written",
+			"action", ev.Action, "status", ev.ChangeStatus, "tenant", ev.TargetTenant, "name", ev.TargetName, "err", err)
 	}
 }

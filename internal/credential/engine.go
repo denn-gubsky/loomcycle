@@ -198,6 +198,10 @@ type Meta struct {
 	// HolderErr is why FormerHolder is not known (ErrHolderUnknown), nil when
 	// it is. Set by Get and List only.
 	HolderErr error
+	// LendFormerHolder reports that a member set LendTo as the agent's holder
+	// and no longer is: no child may use the credential through it. Set by Get
+	// and List only.
+	LendFormerHolder bool
 
 	// The crypto-key fields (RFC EP), read from the row without opening
 	// anything; all zero for an ordinary credential. Usage is UsageCrypto for
@@ -215,8 +219,9 @@ type Meta struct {
 	// other. Usage is UsageOAuth for one. Never a token.
 	OAuth *OAuthMeta
 
-	// Replaced is set by a write only: a credential of that name was there
-	// before. Read for the audit record.
+	// Replaced is set by a write of a secret, and by what it tells
+	// WithRecordAhead, only: a credential of that name was there before.
+	// Read for the audit record.
 	Replaced bool
 	// ReplacedPlacement is set with Replaced: the placer of the credential the
 	// write replaced (RFC ID part B), "" when it was not a placed one. After a
@@ -280,18 +285,11 @@ func (e *Engine) putOwn(ctx context.Context, id Identity, plaintext string, expi
 		if prev != nil && keepPlaced && prev.PlacedBy != "" {
 			return Meta{}, ErrPlacementConflict
 		}
-		m, err := e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, "", lendTo, writer)
-		if err != nil {
-			return Meta{}, err
-		}
 		// The caller's own write replaces a credential an operator placed for
 		// it (RFC ID part B), and the row is its own from then on: the write
 		// carries no placed_by. Which placement it replaced is reported for
-		// the audit.
-		if prev != nil {
-			m.Replaced, m.ReplacedPlacement = true, prev.PlacedBy
-		}
-		return m, nil
+		// the audit (Meta.ReplacedPlacement).
+		return e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, "", lendTo, writer)
 	})
 }
 
@@ -340,6 +338,10 @@ func (e *Engine) stored(ctx context.Context, id Identity) (*credentialdef.Row, e
 
 // insertRow creates row, or ErrKeyExists when its name is taken.
 func (e *Engine) insertRow(ctx context.Context, row credentialdef.Row) (Meta, error) {
+	m := e.metaOfWritten(row, nil)
+	if err := recordAhead(ctx, m); err != nil {
+		return Meta{}, err
+	}
 	ok, err := e.store.CredentialDefInsert(ctx, row)
 	if err != nil {
 		return Meta{}, err
@@ -347,7 +349,7 @@ func (e *Engine) insertRow(ctx context.Context, row credentialdef.Row) (Meta, er
 	if !ok {
 		return Meta{}, fmt.Errorf("%w (%q in %s scope)", ErrKeyExists, row.Name, row.Scope)
 	}
-	return e.metaOfWritten(row, nil), nil
+	return m, nil
 }
 
 // ErrPlacementConflict refuses a placement over a credential the scope's
@@ -404,14 +406,7 @@ func (e *Engine) PlaceInlineLendTo(ctx context.Context, id Identity, plaintext s
 				return Meta{}, ErrPlacementConflict
 			}
 		}
-		m, err := e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo, nil)
-		if err != nil {
-			return Meta{}, err
-		}
-		if prev != nil {
-			m.Replaced, m.ReplacedPlacement = true, prev.PlacedBy
-		}
-		return m, nil
+		return e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo, nil)
 	})
 }
 
@@ -449,6 +444,9 @@ func (e *Engine) DeletePlaced(ctx context.Context, id Identity) (found bool, pla
 // longer as read. A row that is gone by then reads as ErrRowChanged too, and
 // the retry finds it missing.
 func (e *Engine) deleteRow(ctx context.Context, row credentialdef.Row) (bool, error) {
+	if err := recordAhead(ctx, e.metaOf(row)); err != nil {
+		return false, err
+	}
 	ok, err := e.store.CredentialDefDeleteIf(ctx, row)
 	if err != nil {
 		return false, err
@@ -485,15 +483,22 @@ func (e *Engine) putInlineOver(ctx context.Context, prev *credentialdef.Row, id 
 				username = new(string)
 			}
 		}
+		// Nor whom a member lent another writer's value to.
+		if w := lenderOf(prev.Definition); w != nil && (writer == nil || *writer != *w) && lendTo == nil {
+			lendTo = &[]string{}
+		}
 	}
 	if lendTo != nil && len(*lendTo) > 0 && id.Scope != "agent" {
 		return Meta{}, ErrLendToScope
 	}
 	var lend []string
+	var lender *Writer
 	if lendTo != nil {
-		lend = *lendTo
+		if lend = *lendTo; len(lend) > 0 {
+			lender = writer
+		}
 	} else if prev != nil && prev.PlacedBy == placedBy {
-		lend = prev.LendTo
+		lend, lender = prev.LendTo, lenderOf(prev.Definition)
 	}
 	if allowedURLs == nil && prev != nil {
 		kept, err := e.existingRestriction(ctx, *prev, id)
@@ -508,7 +513,7 @@ func (e *Engine) putInlineOver(ctx context.Context, prev *credentialdef.Row, id 
 	} else if prev != nil {
 		name = usernameOf(prev.Definition)
 	}
-	def, err := e.inline.sealInline(plaintext, id, allowedURLs, name, writer)
+	def, err := e.inline.sealInline(plaintext, id, allowedURLs, name, writer, lender)
 	if err != nil {
 		return Meta{}, err
 	}
@@ -516,19 +521,15 @@ func (e *Engine) putInlineOver(ctx context.Context, prev *credentialdef.Row, id 
 		TenantID: id.TenantID, Scope: id.Scope, ScopeID: id.ScopeID, Name: id.Name,
 		Backend: BackendInline, Definition: def, ExpiresAt: expiresAt, PlacedBy: placedBy, LendTo: lend,
 	}
-	var ok bool
-	if prev == nil {
-		ok, err = e.store.CredentialDefInsert(ctx, row)
-	} else {
-		ok, err = e.store.CredentialDefReplace(ctx, row, *prev)
+	if prev != nil {
+		return e.replaceRow(ctx, row, *prev)
 	}
-	if err != nil {
-		return Meta{}, err
-	}
-	if !ok {
+	m, err := e.insertRow(ctx, row)
+	if errors.Is(err, ErrKeyExists) {
+		// Taken since the caller looked: decide again over what is there now.
 		return Meta{}, ErrRowChanged
 	}
-	return e.metaOfWritten(row, prev), nil
+	return m, err
 }
 
 // checkExpiresAt refuses an expires_at a credential cannot be created with.

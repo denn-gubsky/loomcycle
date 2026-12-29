@@ -263,6 +263,11 @@ func (m *OAuthManager) ConnectStart(ctx context.Context, id Identity, req OAuthC
 	if err := staticClientHeld(r, sec); err != nil {
 		return OAuthConnectStart{}, err
 	}
+	about := m.engine.metaOf(r.row)
+	about.OAuth.Config.Client.Flow = flow // the one this connect takes
+	if err := recordAhead(ctx, about); err != nil {
+		return OAuthConnectStart{}, err
+	}
 	// Mark the connect under way first, so a refresh on another replica
 	// stops using the old grant and a status check does not poll.
 	def := r.def
@@ -687,6 +692,9 @@ func (m *OAuthManager) Disconnect(ctx context.Context, id Identity) (Meta, error
 	if err != nil {
 		return Meta{}, err
 	}
+	if err := recordAhead(ctx, m.engine.metaOf(r.row)); err != nil {
+		return Meta{}, err
+	}
 	m.stopPoller(r.key())
 	for attempt := 0; attempt < 5; attempt++ {
 		sec, oerr := m.engine.openOAuthSecret(r)
@@ -717,16 +725,21 @@ func (m *OAuthManager) Disconnect(ctx context.Context, id Identity) (Meta, error
 
 // RevokeBeforeDelete revokes the grant of the OAuth credential stored
 // exactly under id, best effort, before it is deleted; any other credential
-// is left alone.
-func (m *OAuthManager) RevokeBeforeDelete(ctx context.Context, id Identity) {
+// is left alone. An error is WithRecordAhead's: nothing was revoked, and the
+// credential must not be deleted either.
+func (m *OAuthManager) RevokeBeforeDelete(ctx context.Context, id Identity) error {
 	r, err := m.engine.getOAuth(ctx, id)
 	if err != nil {
-		return
+		return nil
+	}
+	if err := recordAhead(ctx, m.engine.metaOf(r.row)); err != nil {
+		return err
 	}
 	m.stopPoller(r.key())
 	if sec, err := m.engine.openOAuthSecret(r); err == nil {
 		m.revoke(ctx, r, sec)
 	}
+	return nil
 }
 
 // revoke revokes sec's refresh token, bounded, logging (never returning) a
