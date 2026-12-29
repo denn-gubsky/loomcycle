@@ -104,7 +104,8 @@ The same shape goes in an AgentDef overlay (`tools` entries as
   which decide on what it made of the input; a `post` hook added to a run sees
   the result after the agent's own post hooks (a redaction) — resolve in the
   run's tenant, and never widen hosts. An added webhook's headers cannot name
-  a credential, and it cannot list `root_metadata_keys` (use a HookDef); a
+  a credential, and it cannot list `root_metadata_keys` (use a HookDef; the
+  same holds for a webhook in a team that an agent writes from inside a run); a
   `tool_hooks` entry must name a tool the agent has, or the run does not start.
   A resumed run keeps what it added.
 - **A run keeps the hooks it started with.** When it starts it records which

@@ -177,6 +177,7 @@ func (t *TeamDef) authoringIssues(ctx context.Context, op, team string, defJSON 
 	issues = append(issues, spawnAuthorityIssues(ctx, def)...)
 	issues = append(issues, localWebhookIssues(ctx, t.Credentials, team, def)...)
 	issues = append(issues, t.hookCredentialIssues(ctx, def)...)
+	issues = append(issues, hookRootMetadataIssues(ctx, def, parent)...)
 	issues = append(issues, t.preflightChannelIssues(ctx, def)...)
 	issues = append(issues, t.localSkillIssues(ctx, op, team, def)...)
 	issues = append(issues, t.localAgentIssues(ctx, op, team, def, parent)...)
