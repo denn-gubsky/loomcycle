@@ -664,6 +664,11 @@ export const registry: Catalog = {
   "hookdef.match.tools.label": "Инструменты",
   "hookdef.match.tools.hint": "Точные имена инструментов или префикс, оканчивающийся на * (mcp__search__*).",
   "hookdef.match.tools.placeholder": "WebFetch",
+  "hookdef.root_metadata_keys.label": "Ключи метаданных верхнего запуска",
+  "hookdef.root_metadata_keys.hint":
+    "Ключи метаданных, с которыми был начат запуск на вершине дерева. Тогда каждый вызов несёт root_metadata только с этими ключами, не более 16. Ключ, которого у того запуска нет, пропускается, поэтому хук, который что-то охраняет, должен отказывать при его отсутствии. Не для channel_publish.",
+  "hookdef.root_metadata_keys.placeholder": "project",
+  "hookdef.root_metadata_keys.unsetMeans": "метаданные не передаются",
   "hookdef.body.label": "Тело",
   "hookdef.body.hint":
     "Обязательно. Тело code-js определяет function hook(ev) и возвращает решение; тело http отправляет событие POST-запросом на URL и читает решение из ответа.",
@@ -693,7 +698,4 @@ export const registry: Catalog = {
   "hookdef.timeout_ms.label": "Тайм-аут (мс)",
   "hookdef.timeout_ms.hint": "Сколько может длиться один вызов, прежде чем он считается неудавшимся.",
   "hookdef.timeout_ms.unsetMeans": "значение среды выполнения по умолчанию",
-  "hookdef.root_metadata_keys.label": "Ключи метаданных корневого запуска",
-  "hookdef.root_metadata_keys.hint": "Ключи метаданных, с которыми начат запуск на вершине дерева. Каждый вызов несёт только эти ключи; отсутствующий у запуска ключ пропускается, поэтому хук, который что-то охраняет, должен отказывать, если его ключа нет. Не для channel_publish.",
-  "hookdef.root_metadata_keys.unsetMeans": "метаданные не отправляются",
 };
