@@ -81,8 +81,9 @@ func AuthorACLOwner(ctx context.Context) *authz.SubjectRef {
 //
 //   - in a run (or with no stamp: the guard reads that as a run too) it is
 //     DefPromoterRun, whoever started the run and whether or not a subject
-//     reaches it (RFC HP addendum 2026-12-10). A later run may promote over a
-//     run's version and over nothing else held, so an operator's own run
+//     reaches it (RFC HP addendum 2026-12-10). A later run may promote over
+//     such a version (a member's, only over its own subject's: amendment
+//     2026-12-29) and over nothing else held, so an operator's own run
 //     must not record its promote as the operator's: that would let the
 //     operator's next run be refused over its own run's work, and — the
 //     reverse that matters — make a run's version look operator-held.

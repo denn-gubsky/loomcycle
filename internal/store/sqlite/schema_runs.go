@@ -99,6 +99,9 @@ func runsSection() schemaPlan {
 		`CREATE INDEX IF NOT EXISTS token_usage_by_run ON token_usage(run_id)`,
 		`CREATE INDEX IF NOT EXISTS token_usage_tenant_ts ON token_usage(tenant_id, ts)`,
 		`CREATE INDEX IF NOT EXISTS token_usage_source_ts ON token_usage(credential_source, ts)`,
+		// The token-limit reload's read of every tenant's month names no
+		// tenant. Mirrors postgres 0196.
+		`CREATE INDEX IF NOT EXISTS token_usage_ts ON token_usage(ts)`,
 		// RFC AV Phase 2b — the compact usage rollup. The sweeper folds
 		// token_usage rows older than the detail-retention window into one row per
 		// (period × dimension tuple) then deletes the raw rows. period_start is the

@@ -737,7 +737,8 @@ func (v *VolumeDef) guardVolumeCreator(ctx context.Context, op, tenantID, name s
 const whoMayChangeVolume = "only its creator or an operator may change, delete or purge it, and a run only one that a run of the same token subject created"
 
 // heldFromCaller is guardVolumeCreator's rule for a creator already read:
-// holderCaller when the caller may act, else whose it is.
+// holderCaller when the caller may act, else whose it is. runPromoteHolder asks
+// it who promoted a definition.
 func heldFromCaller(ctx context.Context, creator store.DefPromoter) nameHolder {
 	if tools.IsOperatorPlane(ctx) {
 		return holderCaller
