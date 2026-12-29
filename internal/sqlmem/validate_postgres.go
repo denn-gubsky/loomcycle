@@ -113,6 +113,29 @@ var pgDeniedFns = func() map[string]bool {
 	return m
 }()
 
+// pgDeniedNameAt refuses a call of a denied function whose name is the token at i,
+// plain or quoted, schema-qualified or not, and a U&"…" name, whose escapes could
+// spell one. An agent's statement and a dump's (checkPGDumpStmt) both go by it. (A
+// U&'…' string names no function, and ends where a plain one does.)
+func pgDeniedNameAt(toks []widthToken, i int) error {
+	t := toks[i]
+	if t.kind != tokIdent {
+		return nil
+	}
+	name := strings.ToLower(t.text)
+	next := func(p string) bool { return i+1 < len(toks) && toks[i+1].is(p) }
+	if next("(") && pgDeniedFns[name] {
+		if name == "set_config" {
+			return refuse("set_config is denied — the scope's settings (memory, timeouts, search path) are fixed by the runtime")
+		}
+		return refuse("this statement calls a denied server-side function (file / large-object I/O or dblink) — it can read host files or connect to another database")
+	}
+	if !t.quoted && name == "u" && next("&") && i+2 < len(toks) && toks[i+2].kind == tokIdent && toks[i+2].quoted {
+		return refuse(`U&"…" identifiers are denied — write the name plainly`)
+	}
+	return nil
+}
+
 // pgTokenDenies applies postgresStatementDenies' rules to pgTokens' reading
 // of the raw statement. handled is false when the statement does not lex.
 func pgTokenDenies(raw string, readOnly bool) (handled bool, err error) {
@@ -130,9 +153,6 @@ func pgTokenDenies(raw string, readOnly bool) (handled bool, err error) {
 				return strings.ToLower(toks[i].text)
 			}
 			return ""
-		}
-		punct := func(i int, p string) bool {
-			return i >= 0 && i < len(toks) && toks[i].kind == tokPunct && toks[i].text == p
 		}
 		// The leading CREATE/ALTER forms that reach outside table storage.
 		// The object type follows CREATE past OR REPLACE, TRUSTED, PROCEDURAL.
@@ -158,16 +178,8 @@ func pgTokenDenies(raw string, readOnly bool) (handled bool, err error) {
 				continue
 			}
 			name := strings.ToLower(t.text)
-			// A call, by plain or quoted name, schema-qualified or not.
-			if punct(i+1, "(") && pgDeniedFns[name] {
-				if name == "set_config" {
-					return true, refuse("set_config is denied — the scope's settings (memory, timeouts, search path) are fixed by the runtime")
-				}
-				return true, refuse("this statement calls a denied server-side function (file / large-object I/O or dblink) — it can read host files or connect to another database")
-			}
-			// U&"…": a U name, then '&', then a quoted name.
-			if !t.quoted && name == "u" && punct(i+1, "&") && i+2 < len(toks) && toks[i+2].kind == tokIdent && toks[i+2].quoted {
-				return true, refuse(`U&"…" identifiers are denied — write the name plainly`)
+			if err := pgDeniedNameAt(toks, i); err != nil {
+				return true, err
 			}
 			if routine && !t.quoted && name == "set" {
 				return true, refuse("a function or procedure with a SET clause is denied — the scope's settings are fixed by the runtime")

@@ -20732,9 +20732,9 @@ type RestoreSnapshotResponse struct {
 	// is flagged failed and named in warnings instead. Mirrors HTTP's
 	// paused_runs_resumed.
 	PausedRunsResumed int32 `protobuf:"varint,14,opt,name=paused_runs_resumed,json=pausedRunsResumed,proto3" json:"paused_runs_resumed,omitempty"`
-	// The SQL Memory scopes the restore left as they were, because the live
-	// scope holds rows that are not the snapshot's. A scope is restored whole
-	// or not at all. restored["sqlmem_scopes_skipped"] is the count.
+	// The SQL Memory scopes the restore did not bring back, and why. A scope is
+	// restored whole or not at all. restored["sqlmem_scopes_skipped"] and
+	// restored["sqlmem_scopes_failed"] add up to the count.
 	SqlmemSkipped []*SqlMemSkippedRestore `protobuf:"bytes,15,rep,name=sqlmem_skipped,json=sqlmemSkipped,proto3" json:"sqlmem_skipped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -20875,14 +20875,20 @@ func (x *RestoreSnapshotResponse) GetSqlmemSkipped() []*SqlMemSkippedRestore {
 	return nil
 }
 
-// SqlMemSkippedRestore is one SQL Memory scope a restore did not write.
+// SqlMemSkippedRestore is one SQL Memory scope a restore did not bring back.
 type SqlMemSkippedRestore struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Tenant  string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	Scope   string                 `protobuf:"bytes,2,opt,name=scope,proto3" json:"scope,omitempty"`
 	ScopeId string                 `protobuf:"bytes,3,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"`
-	// The live tables that stood in the way.
-	Tables        []*SqlMemSkippedTable `protobuf:"bytes,4,rep,name=tables,proto3" json:"tables,omitempty"`
+	// The live tables that stood in the way; for rows_in_the_way only.
+	Tables []*SqlMemSkippedTable `protobuf:"bytes,4,rep,name=tables,proto3" json:"tables,omitempty"`
+	// "rows_in_the_way": the live scope's own rows stand; nothing was changed.
+	// "failed": an error; nothing was changed. "partly_written": an error after
+	// part of the scope was written. "wrong_tier": the snapshot is from the other
+	// storage tier. "sqlmem_off": SQL Memory is off on this host.
+	// "not_in_snapshot": the capture left the scope out.
+	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -20945,6 +20951,13 @@ func (x *SqlMemSkippedRestore) GetTables() []*SqlMemSkippedTable {
 	return nil
 }
 
+func (x *SqlMemSkippedRestore) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 type SqlMemSkippedTable struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -20952,6 +20965,7 @@ type SqlMemSkippedTable struct {
 	// "documents_moved": the snapshot is from before documents had a store of
 	// their own, and this scope has one.
 	// "not_a_table": a view, or a table with row security in force, has the name.
+	// "columns_differ": the table lacks a column of the snapshot's.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -26392,12 +26406,13 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x0esqlmem_skipped\x18\x0f \x03(\v2\".loomcycle.v1.SqlMemSkippedRestoreR\rsqlmemSkipped\x1a;\n" +
 	"\rRestoredEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\x99\x01\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\xb1\x01\n" +
 	"\x14SqlMemSkippedRestore\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x19\n" +
 	"\bscope_id\x18\x03 \x01(\tR\ascopeId\x128\n" +
-	"\x06tables\x18\x04 \x03(\v2 .loomcycle.v1.SqlMemSkippedTableR\x06tables\"@\n" +
+	"\x06tables\x18\x04 \x03(\v2 .loomcycle.v1.SqlMemSkippedTableR\x06tables\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"@\n" +
 	"\x12SqlMemSkippedTable\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"8\n" +

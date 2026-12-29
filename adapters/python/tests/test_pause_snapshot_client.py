@@ -248,7 +248,7 @@ async def test_restore_snapshot_returns_the_sqlmem_scopes_left_as_they_were():
     fake, _ = _async_returning(pb.RestoreSnapshotResponse(
         restored={"sqlmem_scopes_skipped": 1},
         sqlmem_skipped=[pb.SqlMemSkippedRestore(
-            tenant="t", scope="user", scope_id="u",
+            tenant="t", scope="user", scope_id="u", reason="rows_in_the_way",
             tables=[pb.SqlMemSkippedTable(name="documents", reason="has_rows")],
         )],
     ))
@@ -256,7 +256,7 @@ async def test_restore_snapshot_returns_the_sqlmem_scopes_left_as_they_were():
 
     result = await client.restore_snapshot(snapshot_id="snap_xyz")
     assert result["sqlmem_skipped"] == [{
-        "tenant": "t", "scope": "user", "scope_id": "u",
+        "tenant": "t", "scope": "user", "scope_id": "u", "reason": "rows_in_the_way",
         "tables": [{"name": "documents", "reason": "has_rows"}],
     }]
 
