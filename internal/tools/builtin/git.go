@@ -984,7 +984,8 @@ func (g *Git) network(ctx context.Context, in gitInput, kind gitOpKind) tools.Re
 		need = "push"
 	}
 	if !pol.Allows(need) {
-		return deny("git_remote_not_allowed", fmt.Sprintf("this agent's git_remote does not include %q", need))
+		return deny("git_remote_not_allowed", fmt.Sprintf("this agent's git_remote does not include %q", need)+
+			tools.NarrowedByStarter(tools.PolicyOf(ctx).Declared.GitRemote.Allows(need)))
 	}
 	if e := g.gitNetworkPrecheck(kind == gitPush); e != nil {
 		return deny(e.Class, e.Detail)

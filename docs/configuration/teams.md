@@ -557,6 +557,21 @@ are not checked by the walk. When their output has to pass a review, let the
 member they work for write it: the walk holds a member's answer, not its
 sub-agents'.
 
+## What a member may do
+
+A member runs with its own agent definition's grants. For the workspace, Git
+network, crypto, webhook, document sync, restore, release and design-system
+grants, what started the walk decides whether anything narrows them:
+
+| The walk was started by | A member holds |
+|---|---|
+| a person (HTTP, gRPC, MCP), a schedule or an inbound webhook | its definition's grants, as a direct run of that agent does |
+| a run (`TeamDef op=run` from an agent) | only what both its definition and that run hold |
+| a channel subscription | none of these |
+
+The starter's access-control rules bind every member in each case. When a
+starting run narrowed a workspace or Git grant, the refusal says so.
+
 ## Armed subscriptions — a promoted team that runs itself
 
 `LOOMCYCLE_TEAM_SUBSCRIPTIONS=1` (default **off**) drives a **promoted** team
@@ -593,6 +608,13 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
   before the promoter's confinement was recorded runs isolated, and one promoted
   before the promoter's identity was recorded runs without rules; both log once,
   and promoting the team again fixes either.
+- **A subscribed walk's members hold no grant a starting run would have to
+  hold**: no workspace, Git network, crypto, webhook, document sync, restore,
+  release or design-system grant, whatever their definitions say. Any run that
+  may publish to the channel starts the walk, and it must not gain through a
+  member what it does not hold itself. Start the team by hand, from a schedule or
+  from an inbound webhook for its members to hold their own
+  ([What a member may do](#what-a-member-may-do)).
 - **A failing walk backs off** (exponential, capped at 10 minutes, cleared by a
   success). A failed walk does not ack its source, so without this a poison
   message would drive the same failure every tick.
