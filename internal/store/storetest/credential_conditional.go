@@ -19,6 +19,8 @@ func testCredentialDefConditionalWrites(t *testing.T, s store.Store) {
 	t.Run("InsertRefusesATakenName", func(t *testing.T) { testCredentialDefInsertRefusesATakenName(t, s) })
 	t.Run("ReplaceAndDeleteIfNeedTheRowAsRead", func(t *testing.T) { testCredentialDefReplaceAndDeleteIfNeedTheRowAsRead(t, s) })
 	t.Run("HaveOneWinner", func(t *testing.T) { testCredentialDefConditionalWritesHaveOneWinner(t, s) })
+	t.Run("AnswerTheStoredTimes", func(t *testing.T) { testCredentialDefWritesAnswerTheStoredTimes(t, s) })
+	t.Run("EngineAnswersTheStoredTimes", func(t *testing.T) { testCredentialDefEngineWritesAnswerTheStoredTimes(t, s) })
 }
 
 // A create-only credential write lands once: the second writer is told, and
@@ -27,10 +29,10 @@ func testCredentialDefInsertRefusesATakenName(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	first := mkCredentialDef("t", "user", "ana", "forge", "first")
 	first.PlacedBy = "op"
-	if ok, err := s.CredentialDefInsert(ctx, first); err != nil || !ok {
+	if _, ok, err := s.CredentialDefInsert(ctx, first); err != nil || !ok {
 		t.Fatalf("insert: ok=%v err=%v, want written", ok, err)
 	}
-	if ok, err := s.CredentialDefInsert(ctx, mkCredentialDef("t", "user", "ana", "forge", "second")); err != nil || ok {
+	if _, ok, err := s.CredentialDefInsert(ctx, mkCredentialDef("t", "user", "ana", "forge", "second")); err != nil || ok {
 		t.Fatalf("insert over a taken name: ok=%v err=%v, want refused", ok, err)
 	}
 	got, err := s.CredentialDefGet(ctx, "t", "user", "ana", "forge")
@@ -41,7 +43,7 @@ func testCredentialDefInsertRefusesATakenName(t *testing.T, s store.Store) {
 		t.Errorf("row after a refused insert: %s placed by %q, want the first one", got.Definition, got.PlacedBy)
 	}
 	// The name is taken in its own bucket only.
-	if ok, err := s.CredentialDefInsert(ctx, mkCredentialDef("t", "user", "bob", "forge", "bobs")); err != nil || !ok {
+	if _, ok, err := s.CredentialDefInsert(ctx, mkCredentialDef("t", "user", "bob", "forge", "bobs")); err != nil || !ok {
 		t.Errorf("insert in another user's scope: ok=%v err=%v, want written", ok, err)
 	}
 }
@@ -75,7 +77,7 @@ func testCredentialDefReplaceAndDeleteIfNeedTheRowAsRead(t *testing.T, s store.S
 	owner := differ(func(r *credentialdef.Row) { r.PlacedBy = "" })
 	lend := differ(func(r *credentialdef.Row) { r.LendTo = nil })
 	for name, prev := range map[string]credentialdef.Row{"definition": definition, "placed_by": owner, "lend_to": lend} {
-		if ok, err := s.CredentialDefReplace(ctx, next, prev); err != nil || ok {
+		if _, ok, err := s.CredentialDefReplace(ctx, next, prev); err != nil || ok {
 			t.Errorf("replace with another %s: ok=%v err=%v, want refused", name, ok, err)
 		}
 	}
@@ -88,7 +90,7 @@ func testCredentialDefReplaceAndDeleteIfNeedTheRowAsRead(t *testing.T, s store.S
 		t.Fatalf("a refused write changed the row: %+v", got)
 	}
 
-	if ok, err := s.CredentialDefReplace(ctx, next, read); err != nil || !ok {
+	if _, ok, err := s.CredentialDefReplace(ctx, next, read); err != nil || !ok {
 		t.Fatalf("replace over the row as read: ok=%v err=%v, want written", ok, err)
 	}
 	got := get()
@@ -99,7 +101,7 @@ func testCredentialDefReplaceAndDeleteIfNeedTheRowAsRead(t *testing.T, s store.S
 		t.Fatalf("delete of the row as read: ok=%v err=%v, want deleted", ok, err)
 	}
 	// Gone: neither creates it again nor fails.
-	if ok, err := s.CredentialDefReplace(ctx, next, got); err != nil || ok {
+	if _, ok, err := s.CredentialDefReplace(ctx, next, got); err != nil || ok {
 		t.Errorf("replace of a deleted row: ok=%v err=%v, want refused", ok, err)
 	}
 	if ok, err := s.CredentialDefDeleteIf(ctx, got); err != nil || ok {
@@ -139,9 +141,15 @@ func testCredentialDefConditionalWritesHaveOneWinner(t *testing.T, s store.Store
 		}
 		return r
 	}
-	race("insert", func(i int) (bool, error) { return s.CredentialDefInsert(ctx, row(i)) })
+	race("insert", func(i int) (bool, error) {
+		_, ok, err := s.CredentialDefInsert(ctx, row(i))
+		return ok, err
+	})
 	prev := read()
-	race("replace", func(i int) (bool, error) { return s.CredentialDefReplace(ctx, row(i+8), prev) })
+	race("replace", func(i int) (bool, error) {
+		_, ok, err := s.CredentialDefReplace(ctx, row(i+8), prev)
+		return ok, err
+	})
 	prev = read()
 	race("delete", func(int) (bool, error) { return s.CredentialDefDeleteIf(ctx, prev) })
 }

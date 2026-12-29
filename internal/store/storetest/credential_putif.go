@@ -34,12 +34,12 @@ func testCredentialDefPutIfWritesOnlyWhenDefinitionUnchanged(t *testing.T, s sto
 	next.Definition = json.RawMessage(`{"usage":"oauth","state_version":2}`)
 	exp := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
 	next.ExpiresAt = &exp
-	if ok, err := s.CredentialDefPutIf(ctx, next, read.Definition); err != nil || !ok {
+	if _, ok, err := s.CredentialDefPutIf(ctx, next, read.Definition); err != nil || !ok {
 		t.Fatalf("PutIf over the row as read: ok=%v err=%v, want written", ok, err)
 	}
 	stale := read
 	stale.Definition = json.RawMessage(`{"usage":"oauth","state_version":99}`)
-	if ok, err := s.CredentialDefPutIf(ctx, stale, read.Definition); err != nil || ok {
+	if _, ok, err := s.CredentialDefPutIf(ctx, stale, read.Definition); err != nil || ok {
 		t.Fatalf("PutIf over a stale read: ok=%v err=%v, want refused", ok, err)
 	}
 	got, err := s.CredentialDefGet(ctx, "t", "tenant", "", "docs")
@@ -59,7 +59,7 @@ func testCredentialDefPutIfWritesOnlyWhenDefinitionUnchanged(t *testing.T, s sto
 	// same name, nor creates one.
 	other := got
 	other.TenantID = "u"
-	if _, err := s.CredentialDefPutIf(ctx, other, got.Definition); err == nil {
+	if _, _, err := s.CredentialDefPutIf(ctx, other, got.Definition); err == nil {
 		t.Error("PutIf on another tenant's (absent) row did not report not found")
 	}
 	if _, err := s.CredentialDefGet(ctx, "u", "tenant", "", "docs"); err == nil {
@@ -76,7 +76,7 @@ func testCredentialDefPutIfWritesOnlyWhenDefinitionUnchanged(t *testing.T, s sto
 			defer wg.Done()
 			r := base
 			r.Definition = json.RawMessage(`{"usage":"oauth","state_version":3,"writer":` + string(rune('0'+i)) + `}`)
-			if ok, err := s.CredentialDefPutIf(ctx, r, base.Definition); err != nil {
+			if _, ok, err := s.CredentialDefPutIf(ctx, r, base.Definition); err != nil {
 				t.Errorf("racing PutIf: %v", err)
 			} else if ok {
 				wins.Add(1)
@@ -95,7 +95,7 @@ func testCredentialDefPutIfMissingRowIsNotFound(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	row := credentialdef.Row{TenantID: "t", Scope: "user", ScopeID: "alice", Name: "gone", Backend: "inline",
 		Definition: json.RawMessage(`{"usage":"oauth"}`)}
-	_, err := s.CredentialDefPutIf(ctx, row, row.Definition)
+	_, _, err := s.CredentialDefPutIf(ctx, row, row.Definition)
 	var nf *store.ErrNotFound
 	if !errors.As(err, &nf) {
 		t.Fatalf("err = %v, want *store.ErrNotFound", err)

@@ -34,7 +34,7 @@ func testCredentialDefPlacedByRoundTripsAndAPlainWriteClearsIt(t *testing.T, s s
 	// A conditional write carries the row as read, placed_by included.
 	next := got
 	next.Definition = mkCredentialDef("", "", "", "", "sealed-2").Definition
-	if ok, err := s.CredentialDefPutIf(ctx, next, got.Definition); err != nil || !ok {
+	if _, ok, err := s.CredentialDefPutIf(ctx, next, got.Definition); err != nil || !ok {
 		t.Fatalf("PutIf: ok=%v err=%v", ok, err)
 	}
 	if got, _ = s.CredentialDefGet(ctx, "t", "user", "ana", "forge"); got.PlacedBy != "provisioner" {
