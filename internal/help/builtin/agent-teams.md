@@ -897,7 +897,9 @@ yourself.
   role? Build it with the `agent/assistant` agent first, or declare it in the
   team itself (see "A team's own agents").
 - **Hooks.** A state may carry `hooks` / `tool_hooks`, added to every run it
-  starts; the TeamDef's own `hooks` take `run_end` for the walk. See
+  starts; the TeamDef's own `hooks` take `run_end` for the walk. An agent
+  inside a run cannot add, change or drop them: a team it creates has none, and
+  a fork keeps its parent's, so repeat them when you send `states`. See
   `help(topic="hooks")`.
 
 ## Cross-references

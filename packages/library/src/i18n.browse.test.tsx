@@ -57,6 +57,7 @@ const mcpEntries: LibraryEntry[] = ["jobs", "quiet"].map((name) => ({
 }));
 const hookRows: DefRow[] = [{ def_id: "def-h1", name: "gate", version: 1, created_at: at, definition: {
   description: "Checks calls", event: "pre", match: { tools: ["WebFetch"] }, fail_mode: "closed", timeout_ms: 5000,
+  root_metadata_keys: ["project"],
   body: { kind: "http", url: "https://example.test/hook", headers: { "X-Key": "$cred:hookkey" } },
 } }];
 const hookEntries: LibraryEntry[] = [{ name: "gate", source: "dynamic-only", in_static: false, in_substrate: true,
@@ -92,7 +93,7 @@ const exact = (...s: string[]) => s.map((x) => new RegExp(`^${x.replace(/[.*+?^$
 const ALLOW: ReadonlyArray<string | RegExp> = [
   /^static:[a-z]+$/,
   "chat/high", "chat", "high", "legacy", "gone", "stale", "quiet", "gate", "Talks", "Old one", "Searches jobs", "Checks calls",
-  "https://example.test/hook", "boom-error", "closed",
+  "https://example.test/hook", "boom-error", "closed", "project",
   ...exact(
     "description", "system_prompt", "tools", "skills", "memory_scopes", "tool_modes", "def_id", "body", "transport",
     "url", "headers", "discovered_tools", "event",
@@ -249,6 +250,7 @@ describe("rendering", () => {
     expect(el.textContent).toContain("versions 2 — select one to show it");
     await click(el.querySelectorAll(".library-subtab")[3]);
     expect(el.textContent).toContain("fail closed · timeout 5000 ms");
+    expect(el.textContent).toContain("top run metadata keysproject");
   });
 
   it("TestLibrary_TabLabelInUkrainian", async () => {

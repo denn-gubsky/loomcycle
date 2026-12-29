@@ -116,6 +116,7 @@ export const browse = {
   "def.hook.fail": "fail {mode}",
   "def.hook.failTimeout": "fail {mode} · timeout {ms} ms",
   "def.hook.webhook": "webhook",
+  "def.hook.rootMetadataKeys": "top run metadata keys",
   "def.mcp.unnamedTool": "(unnamed tool #{index})",
   // {rediscover} and {log} are code; {not} is def.mcp.noToolsNot, in bold.
   "def.mcp.noTools":
