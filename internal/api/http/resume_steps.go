@@ -1016,7 +1016,7 @@ func (r *resumeAttempt) armResident() {
 	if hold != nil {
 		// Its session's cluster lock is let go while it is parked, as a
 		// continuation's is.
-		s.releaseSessionWhileParked(&r.runOpts, &parkLock{hold: hold, sessionID: run.SessionID}, loopCtx, stateful,
+		s.releaseSessionWhileParked(&r.runOpts, &parkLock{hold: hold, sessionID: run.SessionID, slotPatience: slotRetakePatience}, loopCtx, stateful,
 			func(reason string) { s.cancelReg.CancelLocalRun(run.AgentID, run.ID, reason) })
 	}
 	r.residentDone = residentDone

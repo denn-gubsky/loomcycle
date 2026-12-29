@@ -62,7 +62,8 @@ export function IntegrationDetail({
       <DetailHeader
         crumbs={[{ label: t(`integrations.family.${family.key}`), onClick: onSelectFamily }, { label: entry.name }]}
         actions={
-          shown && (
+          shown &&
+          !shown.redacted && (
             <>
               <button
                 type="button"
@@ -120,7 +121,11 @@ export function IntegrationDetail({
               ]}
             />
             <div className="console-section-label">{t("integrations.detail.definition")}</div>
-            {RENDERERS[family.key](shown)}
+            {shown.redacted ? (
+              <p className="settings-help">{t("integrations.detail.redacted")}</p>
+            ) : (
+              RENDERERS[family.key](shown)
+            )}
           </>
         )}
         {sorted.length > 1 && (

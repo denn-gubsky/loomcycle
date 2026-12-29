@@ -1281,6 +1281,28 @@ func SteerSignalFromContext(ctx context.Context) SteerSignal {
 	return s
 }
 
+type ctxKeyPersonWait struct{}
+
+// WithPersonWait attaches what a tool calls, through PersonWaitBegins, as it
+// starts to wait for a person: the run then lends its run slot. begins returns
+// what the tool calls as the wait ends. The loop
+// stamps it on every tool call; nil is stored too, so a sub-agent's or a
+// walk's call never lends the slot of the run above it.
+func WithPersonWait(ctx context.Context, begins func() func()) context.Context {
+	return context.WithValue(ctx, ctxKeyPersonWait{}, begins)
+}
+
+// PersonWaitBegins tells the run that this tool call now does nothing but wait
+// for a person, until it calls ends, once. Call both on the tool call's own
+// goroutine. The slot comes back after the call returns, so a caller computes
+// nothing heavy after its wait.
+func PersonWaitBegins(ctx context.Context) (ends func()) {
+	if begins, _ := ctx.Value(ctxKeyPersonWait{}).(func() func()); begins != nil {
+		return begins()
+	}
+	return func() {}
+}
+
 // --- Compaction (context-compaction v2) ----------------------------------
 
 type ctxKeyCompactRequest struct{}

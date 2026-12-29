@@ -12,7 +12,8 @@ goes away.
 Two limits decide whether a run waits:
 
 - **The global cap** (`concurrency.max_concurrent_runs`): every run slot
-  is taken. The run waits with reason `global_cap`.
+  is taken. The run waits with reason `global_cap`. Only runs that work
+  hold a slot: see "A run that waits for a person" below.
 - **The per-user cap** (`concurrency.max_concurrent_runs_per_user`, off
   by default): its (tenant, user) already has that many runs running or
   waiting for a slot. The run waits with reason `user_cap` until one of
@@ -24,8 +25,10 @@ Waiting runs are served **round-robin across (tenant, user)**, FIFO
 within one user. When a slot frees, the next user in turn gets it, not
 the oldest request overall: a user who queued a burst of 20 runs first
 does not hold back a user who queued one run after them. A run that was
-already admitted once (a run resumed after a pause or a restart) is
-served first.
+already admitted once (a run resumed after a pause or a restart, a run
+taking back the slot it lent while it waited for a busy provider) is
+served first. An idle chat that wakes is not: see "A run that waits for a
+person" below.
 
 ## What bounds the queue
 
@@ -108,6 +111,49 @@ turns with runs, with no timeout; it is not a run, so it has no row and no
   the pause keeps it, stays `queued`, and starts on the resume. A
   snapshot carries the queued runs, without their per-run secrets; a
   restore queues them again, and they run without those secrets.
+
+## A run that waits for a person lends its slot
+
+An interactive run waiting for its next message, a run held for review,
+and a run waiting for the answer to an Interruption question hold no run
+slot: other runs use it. Before such a run goes on it takes a slot back,
+whether or not a client is still attached to it. When none is free it
+waits: its status stays `running`, and its stream carries `queued` (reason
+`global_cap`, no position) and then `admitted`. It is never refused, and
+it does not count against the queue bound, so chats that wake together do
+not get another user's new run refused.
+
+Such runs wait in the same round-robin queue as new runs, and take turns
+there with the same user's new runs. So once the runs that are served
+first have their slots, with N users waiting:
+
+- each user gets one of every N slots that free;
+- a user's oldest woken run and oldest new run each start within 2N slots.
+
+An interactive run counts against its user's cap until it ends, idle or
+working, also after its client has left. To free the place sooner than
+the idle timeout (one hour by default), cancel the run.
+
+A run that waits for a person keeps its slot when something may still
+work under it:
+
+- a background child of it runs, or it has a resident sub-agent open;
+- a workspace program that may make model calls is connected to it;
+- it asked its question in the same turn as another tool call;
+- the one that waits is its sub-agent, or a member of its team walk.
+
+In the first two cases it lends the slot later, while it still waits, if
+that work ends. A model call of a program that finds the slot lent (its
+first call may come after the run has parked) takes it back. With no slot
+free the call waits up to 10 seconds, in its user's turn, and is then
+refused with `rate_limited`, to be tried again. Compacting an idle chat by
+hand needs a slot too, for the summary: with none free in 10 seconds it is
+refused (429, `no_run_slot`).
+
+At most 512 waiting runs per process lend their slots, whoever's they are;
+past that a run that waits keeps its slot. So one user with more open
+chats than that can still hold every slot. A per-user cap
+(`max_concurrent_runs_per_user`) is the remedy.
 
 ## Anonymous calls bypass the per-user cap
 

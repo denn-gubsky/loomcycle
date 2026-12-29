@@ -126,7 +126,7 @@ func (b *boot) buildServer() {
 			slog.Warn("auth: a manager group is not inert; grants of it are refused until it is fixed", "violation", v)
 		}
 	}
-	if w := lchttp.ProxyThrottleWarning(cfg); w != "" {
+	if w := cfg.ProxyThrottleWarning(); w != "" {
 		slog.Warn(w)
 	}
 	// A hand-set secret short enough to guess that ShortSecretRefusal let

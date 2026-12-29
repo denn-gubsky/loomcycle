@@ -155,8 +155,9 @@ export type EventType =
   | "prompt_snapshot"
   // Run admission: `queued` = the run was accepted but waits for a run slot
   // (its user already has its cap of runs active, or every slot is taken);
-  // `admitted` = it got its slot and is starting. Server-generated before the
-  // run's loop starts; the payload rides `AgentEvent.admission`.
+  // `admitted` = it got its slot and is starting. A running run that lent its
+  // slot to wait for a person sends the same two when it must wait for a slot
+  // to go on. Server-generated; the payload rides `AgentEvent.admission`.
   | "queued"
   | "admitted"
   // Call admission: `call_queued` = one of the run's model calls waits for its

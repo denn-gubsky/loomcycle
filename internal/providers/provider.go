@@ -983,10 +983,13 @@ const (
 	// slot (RFC EI P3): its user already has its cap of runs active, or every
 	// slot of the runtime is taken. The Admission field carries why and the
 	// place it was given. A run may report it twice: waiting on its user's cap,
-	// then for a slot. SERVER-generated at admission, before the loop starts.
+	// then for a slot. SERVER-generated at admission, before the loop starts,
+	// and again by a running run that lent its slot while it waited for a
+	// person and finds none free to go on with (no Position then).
 	EventQueued EventType = "queued"
 
-	// EventAdmitted reports that a queued run got its slot and is starting;
+	// EventAdmitted reports that a queued run got its slot and is starting,
+	// or going on;
 	// Admission.WaitMs is how long it waited. Sent only for a run that sent
 	// EventQueued. SERVER-generated, like EventQueued.
 	EventAdmitted EventType = "admitted"

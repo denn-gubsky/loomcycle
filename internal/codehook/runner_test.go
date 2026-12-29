@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
-	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codeslots"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -61,7 +61,7 @@ func preCall(tool, input string) hooks.PreHookCall {
 // A body decides from the event it is given: the tool, its input, the event
 // name.
 func TestRunner_TheBodyDecidesFromTheEvent(t *testing.T) {
-	r := New(nil)
+	r := New(nil, nil)
 	h := codeHook(`function hook(ev) {
 		if (ev.event !== "pre_tool_use") return {decision: "deny", reason: "wrong event " + ev.event};
 		if (ev.tool_call.input.path === "/etc/passwd") return {decision: "deny", reason: "not " + ev.tool_call.name};
@@ -82,7 +82,7 @@ func TestRunner_TheBodyDecidesFromTheEvent(t *testing.T) {
 // not what lets it ask.
 func TestRunner_AnAskHoldsTheCallAndTheAnswerDecides(t *testing.T) {
 	f := &fakeInterruption{answer: func(int, string) tools.Result { return answered("deny") }}
-	r := New(f)
+	r := New(f, nil)
 	h := codeHook(`function hook(ev) {
 		var a = Interruption.ask({question: "Allow " + ev.tool_call.name + "?", options: ["allow", "deny"]});
 		return a === "allow" ? {decision: "allow"} : {decision: "deny", reason: "operator said " + a};
@@ -105,7 +105,7 @@ func TestRunner_AnAskHoldsTheCallAndTheAnswerDecides(t *testing.T) {
 // it already has instead of asking again.
 func TestRunner_EarlierAnswersAreReplayedNotAskedAgain(t *testing.T) {
 	f := &fakeInterruption{answer: func(n int, _ string) tools.Result { return answered([]string{"yes", "no"}[n]) }}
-	r := New(f)
+	r := New(f, nil)
 	h := codeHook(`function hook(ev) {
 		var a = Interruption.ask({question: "first"});
 		var b = Interruption.ask({question: "second"});
@@ -124,7 +124,7 @@ func TestRunner_EarlierAnswersAreReplayedNotAskedAgain(t *testing.T) {
 // each run of the code.
 func TestRunner_TheWaitForAnAnswerIsNotCountedAgainstTheTimeout(t *testing.T) {
 	f := &fakeInterruption{delay: 150 * time.Millisecond, answer: func(int, string) tools.Result { return answered("ok") }}
-	r := New(f)
+	r := New(f, nil)
 	h := codeHook(`function hook(ev) { return {decision: "deny", reason: Interruption.ask({question: "q"})}; }`)
 	h.Timeout = 20 * time.Millisecond
 	got, err := r.Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
@@ -137,7 +137,7 @@ func TestRunner_TheWaitForAnAnswerIsNotCountedAgainstTheTimeout(t *testing.T) {
 func TestRunner_TheTimeoutStopsALoopingBody(t *testing.T) {
 	h := codeHook(`function hook(ev) { while (true) {} }`)
 	h.Timeout = 20 * time.Millisecond
-	_, err := New(nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
+	_, err := New(nil, nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 	if err == nil || !strings.Contains(err.Error(), "timeout") {
 		t.Fatalf("err = %v, want a timeout", err)
 	}
@@ -147,9 +147,8 @@ func TestRunner_TheTimeoutStopsALoopingBody(t *testing.T) {
 // the call and the registration are left soon after their time is up.
 func TestRunner_ABodyStuckInAMatchIsAbandoned(t *testing.T) {
 	const match = `/^(?=a)(a+)+$/.test("a".repeat(28) + "b")`
-	r := New(nil)
-	r.calls = codejs.NewPool(2, 2)
-	r.registrations = r.calls
+	bodies := codeslots.NewPool("hook", 2, 2)
+	r := New(nil, &codeslots.Set{Hooks: bodies, Definitions: bodies})
 	h := codeHook(`function hook(ev) { ` + match + ` }`)
 	h.Timeout = 10 * time.Millisecond
 	for i, stuck := range []func() error{
@@ -168,7 +167,7 @@ func TestRunner_ABodyStuckInAMatchIsAbandoned(t *testing.T) {
 		)
 		for range 10 {
 			start = time.Now()
-			if err = stuck(); r.calls.Abandoned() > i {
+			if err = stuck(); bodies.Abandoned() > i {
 				break
 			}
 		}
@@ -178,7 +177,7 @@ func TestRunner_ABodyStuckInAMatchIsAbandoned(t *testing.T) {
 		if took := time.Since(start); took > 8*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
 			t.Errorf("left after %s, want about 2s after the timeout", took)
 		}
-		if n := r.calls.Abandoned(); n != i+1 {
+		if n := bodies.Abandoned(); n != i+1 {
 			t.Errorf("%d abandoned bodies counted, want %d", n, i+1)
 		}
 	}
@@ -191,14 +190,14 @@ func TestRunner_ADeclinedAskIsNullAndATimedOutAskThrows(t *testing.T) {
 		return tools.Result{Text: `{"declined":true,"interrupt_id":"int_1"}`}
 	}}
 	h := codeHook(`function hook(ev) { var a = Interruption.ask({question: "q"}); return {decision: a === null ? "allow" : "deny"}; }`)
-	got, err := New(declined).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
+	got, err := New(declined, nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 	if err != nil || got.Decision != "allow" {
 		t.Fatalf("declined: got %+v, %v", got, err)
 	}
 	timedOut := &fakeInterruption{answer: func(int, string) tools.Result {
 		return tools.Result{IsError: true, Text: "interruption timed_out (id=int_1)"}
 	}}
-	_, err = New(timedOut).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
+	_, err = New(timedOut, nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 	if err == nil || !strings.Contains(err.Error(), "timed_out") {
 		t.Fatalf("timed out: err = %v", err)
 	}
@@ -208,7 +207,7 @@ func TestRunner_ADeclinedAskIsNullAndATimedOutAskThrows(t *testing.T) {
 // at the call and says why.
 func TestRunner_ACallToAnyOtherToolFails(t *testing.T) {
 	h := codeHook(`function hook(ev) { Bash({command: "id"}); return {}; }`)
-	_, err := New(nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
+	_, err := New(nil, nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 	if err == nil || !strings.Contains(err.Error(), "only tool is Interruption") {
 		t.Fatalf("err = %v", err)
 	}
@@ -218,7 +217,7 @@ func TestRunner_ACallToAnyOtherToolFails(t *testing.T) {
 // runtime.
 func TestRunner_NoStateCarriesFromOneCallToTheNext(t *testing.T) {
 	h := codeHook(`var n = 0; function hook(ev) { n++; return {decision: "deny", reason: "call " + n}; }`)
-	r := New(nil)
+	r := New(nil, nil)
 	for i := 0; i < 2; i++ {
 		got, err := r.Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 		if err != nil || got.Reason != "call 1" {
@@ -230,7 +229,7 @@ func TestRunner_NoStateCarriesFromOneCallToTheNext(t *testing.T) {
 // A misspelt field is refused rather than silently ignored.
 func TestRunner_AMisspeltDecisionFieldIsRefused(t *testing.T) {
 	h := codeHook(`function hook(ev) { return {decison: "deny"}; }`)
-	_, err := New(nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
+	_, err := New(nil, nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 	if err == nil || !strings.Contains(err.Error(), "decison") {
 		t.Fatalf("err = %v", err)
 	}
@@ -243,7 +242,7 @@ func TestRunner_ACancelledRunEndsTheWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(20*time.Millisecond, cancel)
 	done := make(chan error, 1)
-	go func() { _, err := New(f).Run(ctx, h, "pre_tool_use", preCall("Read", `{}`)); done <- err }()
+	go func() { _, err := New(f, nil).Run(ctx, h, "pre_tool_use", preCall("Read", `{}`)); done <- err }()
 	select {
 	case err := <-done:
 		if err == nil {
@@ -258,7 +257,7 @@ func TestRunner_ACancelledRunEndsTheWait(t *testing.T) {
 func TestRunner_ABodyThatAsksWithoutEndIsStopped(t *testing.T) {
 	f := &fakeInterruption{answer: func(int, string) tools.Result { return answered("again") }}
 	h := codeHook(`function hook(ev) { for (var i = 0; ; i++) { Interruption.ask({question: "q" + i}); } }`)
-	_, err := New(f).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
+	_, err := New(f, nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 	if err == nil || !strings.Contains(err.Error(), "Interruption calls") {
 		t.Fatalf("err = %v", err)
 	}
@@ -269,7 +268,7 @@ func TestRunner_ABodyThatAsksWithoutEndIsStopped(t *testing.T) {
 
 // Registration refuses a body that would fail on its first call.
 func TestRunner_CompileRefusesABrokenBody(t *testing.T) {
-	r := New(nil)
+	r := New(nil, nil)
 	for name, src := range map[string]string{
 		"syntax":         `function hook(ev) { return {`,
 		"no hook":        `function run(input) { return {}; }`,
@@ -292,7 +291,7 @@ func TestRunner_AnObserveHookMayNotifyButNotAsk(t *testing.T) {
 	ctx := hooks.WithObserve(context.Background())
 	notify := &hooks.Hook{ID: "h", Owner: "ops", Name: "n", Phase: hooks.PhaseRunEnd, Timeout: time.Second,
 		Code: `function hook(ev) { Interruption.notify({message: "run " + ev.run_id + " " + ev.status}); }`}
-	if _, err := New(f).Run(ctx, notify, "run_end", hooks.LifecycleHookCall{RunContext: hooks.RunContext{RunID: "r1"}, Status: "failed"}); err != nil {
+	if _, err := New(f, nil).Run(ctx, notify, "run_end", hooks.LifecycleHookCall{RunContext: hooks.RunContext{RunID: "r1"}, Status: "failed"}); err != nil {
 		t.Fatalf("notify: %v", err)
 	}
 	if len(f.inputs) != 1 || !strings.Contains(f.inputs[0], `"message":"run r1 failed"`) {
@@ -300,7 +299,7 @@ func TestRunner_AnObserveHookMayNotifyButNotAsk(t *testing.T) {
 	}
 	ask := &hooks.Hook{ID: "h", Owner: "ops", Name: "a", Phase: hooks.PhaseRunEnd, Timeout: time.Second,
 		Code: `function hook(ev) { Interruption.ask({question: "?"}); }`}
-	if _, err := New(f).Run(ctx, ask, "run_end", hooks.LifecycleHookCall{}); err == nil || !strings.Contains(err.Error(), "not available to a run_end hook") {
+	if _, err := New(f, nil).Run(ctx, ask, "run_end", hooks.LifecycleHookCall{}); err == nil || !strings.Contains(err.Error(), "not available to a run_end hook") {
 		t.Fatalf("ask: err = %v", err)
 	}
 	if len(f.inputs) != 1 {
@@ -313,7 +312,7 @@ func TestRunner_AnObserveHookMayNotifyButNotAsk(t *testing.T) {
 // parsed. The cache used to keep every body it ever saw, registration's
 // included, forever, and a 10 MB body was parsed before the size check.
 func TestRunner_TheProgramCacheHoldsOnlyRunBodiesAndIsBounded(t *testing.T) {
-	r := New(nil)
+	r := New(nil, nil)
 	for i := 0; i < 10; i++ {
 		_ = r.Compile(context.Background(), fmt.Sprintf("function hook(ev) { return %d; }", i))
 		_ = r.Compile(context.Background(), fmt.Sprintf("function run() { return %d; }", i)) // refused: no hook(ev)
@@ -342,7 +341,7 @@ func TestRunner_TheProgramCacheHoldsOnlyRunBodiesAndIsBounded(t *testing.T) {
 // bounds the same calls work. The probes stay just past each bound, so the
 // unfixed runtime allocates only a few MiB when it lets them through.
 func TestRunner_OneCallAllocatorsAreBounded(t *testing.T) {
-	r := New(nil)
+	r := New(nil, nil)
 	over := map[string]string{
 		"repeat":           `"x".repeat(1048577)`,
 		"repeat, longer":   `"ab".repeat(524289)`,
@@ -391,7 +390,7 @@ func TestRunner_OneCallAllocatorsAreBounded(t *testing.T) {
 // Registration parses the body and runs its top level, so a body that nests or
 // recurses without end must fail there and not end the process.
 func TestCompile_RefusesDeepNestingAndRunawayRecursion(t *testing.T) {
-	r := New(nil)
+	r := New(nil, nil)
 	for name, tc := range map[string]struct{ src, want string }{
 		"nesting":     {strings.Repeat("[", 250_000), "opening brackets"},
 		"arrows":      {strings.Repeat("a=>", 60_000) + "1", "levels deep"},
@@ -419,18 +418,18 @@ func TestRunner_AFaultWhileReadingTheDecisionFailsTheHook(t *testing.T) {
 	} {
 		h := codeHook(body)
 		h.Timeout = 200 * time.Millisecond
-		_, err := New(nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
+		_, err := New(nil, nil).Run(context.Background(), h, "pre_tool_use", preCall("Read", `{}`))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s\nerr = %v, want %q", body, err, want)
 		}
 	}
-	if err := New(nil).Compile(context.Background(), `Object.defineProperty(globalThis, "hook", {get() { throw new Error("g") }})`); err == nil {
+	if err := New(nil, nil).Compile(context.Background(), `Object.defineProperty(globalThis, "hook", {get() { throw new Error("g") }})`); err == nil {
 		t.Error("a body whose hook cannot be read was registered")
 	}
 }
 
 // abandon leaves n bodies of tenant running in p until the test ends.
-func abandon(t *testing.T, p *codejs.Pool, tenant string, n int) {
+func abandon(t *testing.T, p *codeslots.Pool, tenant string, n int) {
 	t.Helper()
 	release, interrupted := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(release) })
@@ -449,9 +448,9 @@ func abandon(t *testing.T, p *codejs.Pool, tenant string, n int) {
 // Whoever makes bodies run on must not switch off a hook that guards a tool,
 // nor touch another tenant's.
 func TestRunner_ATenantAtItsLimitIsDeniedAndNoOtherIs(t *testing.T) {
-	r := New(nil)
-	r.calls = codejs.NewPool(2, 8)
-	abandon(t, r.calls, "a", 2)
+	slots := &codeslots.Set{Hooks: codeslots.NewPool("hook", 2, 8)}
+	r := New(nil, slots)
+	abandon(t, slots.Hooks, "a", 2)
 	h := codeHook(`function hook(ev) { return {decision: "allow"}; }`)
 	h.Phase, h.FailMode, h.Timeout = hooks.PhasePre, hooks.FailOpen, 10*time.Second
 	set := hooks.NewSet()
@@ -475,19 +474,46 @@ func TestRunner_ATenantAtItsLimitIsDeniedAndNoOtherIs(t *testing.T) {
 }
 
 func TestRunner_RegistrationHasSlotsOfItsOwn(t *testing.T) {
-	r := New(nil)
-	if r.calls != codejs.HookPool() || r.registrations != codejs.RegistrationPool() || r.calls == r.registrations || r.calls == codejs.AgentPool() {
-		t.Fatal("the runner does not use the process's pools")
+	slots := &codeslots.Set{Hooks: codeslots.NewPool("hook", 1, 8), Definitions: codeslots.NewPool("definition", 1, 8)}
+	r := New(nil, slots)
+	abandon(t, slots.Definitions, "a", 1)
+	reg := func(tenant, code string) error {
+		return r.Compile(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: tenant}), code)
 	}
-	r.registrations = codejs.NewPool(1, 8)
-	abandon(t, r.registrations, "a", 1)
-	reg := func(tenant string) error {
-		return r.Compile(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: tenant}), `function hook(ev) {}`)
+	// Without a slot the body is not even parsed: this one would not.
+	if err := reg("a", `function hook( {`); !errors.Is(err, codeslots.ErrNoSlot) {
+		t.Errorf("err = %v, want %v", err, codeslots.ErrNoSlot)
 	}
-	if err := reg("a"); !errors.Is(err, codejs.ErrNoSlot) {
-		t.Errorf("err = %v, want %v", err, codejs.ErrNoSlot)
+	if err := reg("b", `function hook( {`); err == nil || !strings.Contains(err.Error(), "syntax error") {
+		t.Errorf("err = %v, want the syntax error", err)
 	}
-	if err := reg("b"); err != nil {
+	if err := reg("b", `function hook(ev) {}`); err != nil {
 		t.Errorf("tenant b: %v", err)
+	}
+	if _, err := r.Run(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "a"}), codeHook(`function hook(ev) {}`), "pre_tool_use", preCall("Read", `{}`)); err != nil {
+		t.Errorf("tenant a's hook call: %v", err)
+	}
+}
+
+// A hook's first call compiles its body, inside the slot of the call.
+func TestRunner_ACallCompilesInItsSlot(t *testing.T) {
+	slots := &codeslots.Set{Hooks: codeslots.NewPool("hook", 1, 8)}
+	r := New(nil, slots)
+	abandon(t, slots.Hooks, "a", 1)
+	h := codeHook(`function hook( {`)
+	call := func(tenant string) error {
+		_, err := r.Run(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: tenant}), h, "pre_tool_use", preCall("Read", `{}`))
+		return err
+	}
+	if err := call("a"); !errors.Is(err, hooks.ErrNotRun) {
+		t.Errorf("err = %v, want no slot", err)
+	}
+	// A stored body that does not compile is the hook's own failure, so its fail
+	// mode decides.
+	if err := call("b"); err == nil || errors.Is(err, hooks.ErrNotRun) || !strings.Contains(err.Error(), "syntax error") {
+		t.Errorf("err = %v, want the syntax error", err)
+	}
+	if n := slots.Hooks.Running(); n != 1 {
+		t.Errorf("%d slots taken, want the abandoned body's", n)
 	}
 }

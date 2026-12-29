@@ -193,8 +193,11 @@ func (s *Server) addScheduleOwners(ctx context.Context, entries []ScheduleListEn
 	if err != nil {
 		slog.WarnContext(ctx, "schedules list: owner token lookup failed", "err", err)
 	}
+	// A member learns that a colleague's schedule exists, not whose it is.
+	p, hasPrincipal := auth.PrincipalFromContext(ctx)
+	ownOnly := auth.OwnRowsOnly(p, hasPrincipal)
 	for i := range entries {
-		if o, ok := owners[entries[i].ActiveDefID]; ok {
+		if o, ok := owners[entries[i].ActiveDefID]; ok && (!ownOnly || (o.TenantID == p.TenantID && o.Subject == p.Subject)) {
 			entries[i].ACLOwner = &o
 		}
 	}

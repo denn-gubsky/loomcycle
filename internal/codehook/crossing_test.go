@@ -46,7 +46,7 @@ func TestCodeHook_AnAskIsAPendingInterruptAndItsAnswerDecides(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := hooks.NewDispatcher(reg, nil)
-	d.SetCodeRunner(New(it))
+	d.SetCodeRunner(New(it, nil))
 
 	runCtx := tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", AgentID: "a1"})
 	runCtx = tools.WithRunID(runCtx, run.ID)

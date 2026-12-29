@@ -213,6 +213,7 @@ func TestRestore_GivesBackThePartsOwnEmbeds(t *testing.T) {
 		"text, then embed":  {`!\[\[/a\]\] ![[/a]]`, `!\[\[/a\]\] !\[\[/a\]\] more`, `!\[\[/a\]\] ![[/a]] more`},
 		"one of them gone":  {`!\[\[/a\]\] ![[/a]]`, `!\[\[/a\]\] more`, `!\[\[/a\]\] more`},
 		"escaped in code":   {"![[/a]]", "`!\\[\\[/a\\]\\]` " + `!\[\[/a\]\]`, "`!\\[\\[/a\\]\\]` ![[/a]]"},
+		"spaces in it":      {"![[A  B]] ![[C\tD]]", `!\[\[A B\]\] !\[\[C D\]\] more`, "![[A  B]] ![[C\tD]] more"},
 		"in a table":        {"x" + table + "![[/a]] |", "x" + table + `!\[\[/a\]\] edited |`, "x" + table + "![[/a]] edited |"},
 		"beside a table":    {"![[/a]]" + table + "c |", `!\[\[/a\]\] edited` + table + "c |", "![[/a]] edited" + table + "c |"},
 	} {

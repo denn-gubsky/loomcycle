@@ -41,7 +41,8 @@ const (
 	// AppBindingEnded: the binding is gone, or what it was made with changed
 	// (the grant, the Workspace tool, the operator switch).
 	AppBindingEnded = "binding_ended"
-	// AppRateLimited: the binding's rate or concurrent calls are used up.
+	// AppRateLimited: the binding's rate or concurrent calls are used up, or
+	// a model call found no run slot free (holdSlot). Try again.
 	AppRateLimited = "rate_limited"
 	// AppTooLarge: the request is over the binding's size bound.
 	AppTooLarge = "too_large"
@@ -93,6 +94,8 @@ type appRuns struct {
 	now      func() time.Time
 	// drain is appDrainTimeout; a test shortens it.
 	drain time.Duration
+	// slotWait is appSlotWait; a test shortens it.
+	slotWait time.Duration
 	// redactJSON and redact mask secrets in a call's input and result
 	// summary, as a tool call's persisted copy is (F32): redactJSON masks
 	// each string of a JSON text after decoding it, so a secret JSON escaped
@@ -196,6 +199,7 @@ func (e *appLiveRun) finish(drain time.Duration) {
 	// What each binding counted and has not summarised goes into the
 	// transcript before the emit closes, so no count is lost at the end.
 	for _, b := range ending {
+		b.over()
 		e.emitUnrecorded(b, b.records.close())
 	}
 	e.emitMu.Lock()
@@ -213,6 +217,10 @@ type appBinding struct {
 	workspace string
 	inflight  chan struct{}
 	calls     atomic.Uint64
+	// standing ends with the binding (over), and with it a call's wait for a
+	// run slot. A call that computes already is not cut off by it.
+	standing context.Context
+	over     context.CancelFunc
 
 	mu     sync.Mutex
 	tokens float64
@@ -227,7 +235,7 @@ type appBinding struct {
 
 func newAppRuns(enabled func() bool, maxRequest func() int,
 	defGrant func(loop.LiveRun) (*config.AgentWorkspaceApp, bool, error)) *appRuns {
-	return &appRuns{enabled: enabled, maxRequest: maxRequest, defGrant: defGrant, now: time.Now, drain: appDrainTimeout,
+	return &appRuns{enabled: enabled, maxRequest: maxRequest, defGrant: defGrant, now: time.Now, drain: appDrainTimeout, slotWait: appSlotWait,
 		runs: map[string]*appLiveRun{}, addrs: map[string]appAddr{}}
 }
 
@@ -277,6 +285,23 @@ func (r *appRuns) live(runID string) (*appLiveRun, bool) {
 	return e, ok
 }
 
+// mayCallModels reports whether the live run runID has a binding with a model
+// budget: its program can make a model call at any moment.
+func (r *appRuns) mayCallModels(runID string) bool {
+	e, ok := r.live(runID)
+	if !ok {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, b := range e.bindings {
+		if b.budget != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func appRefused(code, format string, a ...any) *appgrant.Error {
 	return &appgrant.Error{Code: code, Detail: fmt.Sprintf(format, a...)}
 }
@@ -305,6 +330,7 @@ func (r *appRuns) bind(runID, workspaceID, workspace string) (AppBindingKey, err
 	b := &appBinding{key: k, grant: grant.Clone(), defGrant: defGrant.Clone(), workspace: workspace,
 		inflight: make(chan struct{}, appMaxConcurrentCalls), tokens: float64(grant.Rate()), last: r.now(),
 		budget: newAppBudget(grant.ModelBudget, k)}
+	b.standing, b.over = context.WithCancel(context.Background())
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
@@ -332,6 +358,30 @@ func (r *appRuns) holdsNow(e *appLiveRun, b *appBinding) (*config.AgentWorkspace
 		return nil, appRefused(AppBindingEnded, "the run's app grant changed")
 	}
 	return p.Workspace.App, nil
+}
+
+// stands is the grant binding b was made with, refused once it does not hold as
+// it did: the operator's switch, the run's grant and its definition are read
+// now. The caller ends the binding on a refusal, so the switch coming back on,
+// or a grant changed back, does not revive it (§4.4).
+func (r *appRuns) stands(e *appLiveRun, b *appBinding) (*config.AgentWorkspaceApp, *appgrant.Error) {
+	if !r.enabled() {
+		return nil, appRefused(AppBindingEnded, "workspace.app.enabled is off")
+	}
+	grant, refusal := r.holdsNow(e, b)
+	if refusal != nil {
+		return nil, refusal
+	}
+	app, holds, err := r.defGrant(e.live)
+	switch {
+	case err != nil:
+		return nil, appRefused(AppBindingEnded, "the run's agent definition could not be read")
+	case !holds:
+		return nil, appRefused(AppBindingEnded, "the run's agent definition no longer grants Workspace")
+	case !sameAppGrant(app, b.defGrant):
+		return nil, appRefused(AppBindingEnded, "the run's agent definition changed its app grant")
+	}
+	return grant, nil
 }
 
 // sameAppGrant reports whether two app grants grant the same: an empty list
@@ -394,8 +444,11 @@ func (r *appRuns) sharedRefusal(ctx context.Context, e *appLiveRun, key AppBindi
 func (e *appLiveRun) end(gen uint64) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_, ok := e.bindings[gen]
+	b, ok := e.bindings[gen]
 	delete(e.bindings, gen)
+	if ok {
+		b.over()
+	}
 	return ok
 }
 
@@ -463,10 +516,6 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		rec.outcome, rec.code = "refused", e.Code
 		return tools.AppRefusal(e), rec
 	}
-	// The switch is read here but refused with the other ends below, so a
-	// binding the switch going off refuses is ended, not only refused: the
-	// switch coming back on does not revive it (§4.4).
-	off := !r.enabled()
 	e, ok := r.live(key.RunID)
 	if !ok || e.live.Ctx.Err() != nil || !e.enter() {
 		return refuse(appRefused(AppRunNotLive, "run %s is not running here", key.RunID))
@@ -495,26 +544,7 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	if n := r.maxRequest(); len(input) > n {
 		return refuse(appRefused(AppTooLarge, "the request is %d bytes, over the %d a call may carry", len(input), n))
 	}
-	var (
-		grant   *config.AgentWorkspaceApp
-		refusal *appgrant.Error
-	)
-	if off {
-		refusal = appRefused(AppBindingEnded, "workspace.app.enabled is off")
-	} else {
-		grant, refusal = r.holdsNow(e, b)
-	}
-	if refusal == nil {
-		app, holds, err := r.defGrant(e.live)
-		switch {
-		case err != nil:
-			refusal = appRefused(AppBindingEnded, "the run's agent definition could not be read")
-		case !holds:
-			refusal = appRefused(AppBindingEnded, "the run's agent definition no longer grants Workspace")
-		case !sameAppGrant(app, b.defGrant):
-			refusal = appRefused(AppBindingEnded, "the run's agent definition changed its app grant")
-		}
-	}
+	grant, refusal := r.stands(e, b)
 	if refusal != nil {
 		rec.record = e.end(key.Gen)
 		rec.endedBinding = rec.record
@@ -585,6 +615,21 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 			return refuse(refusal)
 		}
 		defer release()
+		letGo, waited, refusal := r.holdSlot(callCtx, e, b)
+		if refusal != nil {
+			return refuse(refusal)
+		}
+		defer letGo()
+		if waited {
+			// What was checked before the wait may have changed in it.
+			if _, refusal := r.stands(e, b); refusal != nil {
+				rec.endedBinding = e.end(key.Gen)
+				return refuse(refusal)
+			}
+			if refusal := r.sharedRefusal(ctx, e, key, grant); refusal != nil {
+				return refuse(refusal)
+			}
+		}
 	}
 	rec.seq = b.calls.Add(1)
 	id := fmt.Sprintf("app:%d:%d", key.Gen, rec.seq)
@@ -771,7 +816,24 @@ func (s *Server) runLoop(ctx context.Context, opts loop.RunOptions) (loop.RunRes
 	if s.appRuns != nil {
 		opts.OnLive = s.appRuns.register
 	}
+	opts.SlotInUse = func() bool { return s.slotInUse(ctx) }
 	return loop.Run(ctx, opts)
+}
+
+// slotInUse reports work that may start to compute under a waiting run's slot
+// at any time, without the loop knowing (loop.RunOptions.SlotInUse): a resident
+// sub-agent, which an operator or its parent's next turn can set to work, and a
+// workspace program bound to the run with a model_budget (model calls require
+// one), which calls as the run. Neither takes a slot of its own, so the run keeps its. A program
+// not bound yet does not count: most chats of an agent that may start one never
+// do. A model call under way holds the slot itself, and one that finds it lent
+// takes it back (appRuns.holdSlot).
+func (s *Server) slotInUse(ctx context.Context) bool {
+	rid := tools.RunIdentity(ctx)
+	if s.residentReg != nil && rid.AgentID != "" && s.residentReg.countByParent(rid.AgentID) > 0 {
+		return true
+	}
+	return s.appRuns != nil && s.appRuns.enabled() && s.appRuns.mayCallModels(tools.RunID(ctx))
 }
 
 // appDefGrant reads the run's agent definition as a new run of it would
