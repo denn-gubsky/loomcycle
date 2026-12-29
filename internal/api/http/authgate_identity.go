@@ -130,7 +130,7 @@ func (s *Server) resolveAssertion(ctx context.Context, g config.AuthGate, a auth
 	// Asked before anything below could link the account or make a user for
 	// it. Read after the identity: an unlink writes both in one transaction,
 	// so whoever finds the identity gone finds this.
-	if out, err := s.store.UserIdentityUnlinked(ctx, fresh.TenantID, g.Name, a.Issuer, ext); err != nil {
+	if _, out, err := s.store.UserIdentityUnlinked(ctx, fresh.TenantID, g.Name, a.Issuer, ext); err != nil {
 		return identity.Target{}, 0, err
 	} else if out {
 		return identity.Target{}, 0, errAccountUnlinked

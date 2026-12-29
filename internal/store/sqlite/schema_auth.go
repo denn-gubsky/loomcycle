@@ -107,6 +107,7 @@ func authSection() schemaPlan {
 			external_subject TEXT    NOT NULL,
 			subject          TEXT    NOT NULL,
 			unlinked_at      INTEGER NOT NULL,
+			by_operator      INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (tenant_id, gate, issuer, external_subject)
 		)`,
 		`CREATE INDEX IF NOT EXISTS user_identity_unlinks_by_subject ON user_identity_unlinks(tenant_id, subject)`,

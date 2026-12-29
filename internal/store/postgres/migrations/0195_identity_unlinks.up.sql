@@ -7,6 +7,7 @@
 -- explicit link of the account deletes it, in the transaction that writes the
 -- identity. subject is the user it was unlinked from: what a user delete and
 -- an erasure find the row by, and whom an operator links it back to.
+-- by_operator says that somebody other than that user unlinked it.
 --
 -- issuing_gate is the gate that issued the token the approving session was
 -- opened with, '' when there was none and for every row before. gate stays the
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS user_identity_unlinks (
     external_subject TEXT        NOT NULL,
     subject          TEXT        NOT NULL,
     unlinked_at      TIMESTAMPTZ NOT NULL,
+    by_operator      BOOLEAN     NOT NULL DEFAULT FALSE,
     PRIMARY KEY (tenant_id, gate, issuer, external_subject)
 );
 CREATE INDEX IF NOT EXISTS user_identity_unlinks_by_subject ON user_identity_unlinks (tenant_id, subject);

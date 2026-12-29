@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -140,7 +141,13 @@ type UserIdentityUnlinkRow struct {
 	ExternalSubject string
 	Subject         string
 	UnlinkedAt      time.Time
+	// ByOperator: somebody other than Subject unlinked it.
+	ByOperator bool
 }
+
+// ErrIdentityUnlinked: the account was unlinked in the tenant, and whoever
+// links it now may not bring it back (UserIdentityCreate, UserIdentityLink).
+var ErrIdentityUnlinked = errors.New("store: the account was unlinked")
 
 // TenantBootstrapRow is one tenant_bootstraps marker: the tenant had a user
 // at At, first written through Via ("users", "invite:<gate>", "backfill").
@@ -225,15 +232,15 @@ type AuthIdentityStore interface {
 	UserIdentityDelete(ctx context.Context, tenantID, subject, gate string) (bool, error)
 	// UserIdentityUnlink is UserIdentityDelete for a person's or an operator's
 	// unlink: in the same transaction the account is remembered as unlinked,
-	// so the gate does not link it again by itself.
-	UserIdentityUnlink(ctx context.Context, tenantID, subject, gate string, at time.Time) (bool, error)
-	// UserIdentityUnlinked reports whether the account was unlinked in the
-	// tenant, from any user, and not linked again since.
-	UserIdentityUnlinked(ctx context.Context, tenantID, gate, issuer, externalSubject string) (bool, error)
+	// so the gate does not link it again by itself. byOperator is kept with it.
+	UserIdentityUnlink(ctx context.Context, tenantID, subject, gate string, byOperator bool, at time.Time) (ended []GateInvitationRow, removed bool, err error)
+	// UserIdentityUnlinked returns the account's row when it was unlinked in
+	// the tenant, from any user, and not linked again since.
+	UserIdentityUnlinked(ctx context.Context, tenantID, gate, issuer, externalSubject string) (UserIdentityUnlinkRow, bool, error)
 	// UserIdentityLink inserts an identity somebody asked for by name (the
 	// person's own link, an operator's) and forgets that the account was
 	// unlinked. Conflicts as UserIdentityCreate, and then forgets nothing.
-	UserIdentityLink(ctx context.Context, row UserIdentityRow) error
+	UserIdentityLink(ctx context.Context, row UserIdentityRow, byOperator bool) error
 	// UserIdentityUnlinkListSubject returns the accounts unlinked from the
 	// subject, by gate and latest first. Empty slice when there are none.
 	UserIdentityUnlinkListSubject(ctx context.Context, tenantID, subject string) ([]UserIdentityUnlinkRow, error)

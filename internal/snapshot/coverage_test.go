@@ -412,7 +412,7 @@ func plantNeverSnapshotRows(t *testing.T, s store.Store) []plantedRow {
 		Gate: "password", ExternalSubject: markLogin, CreatedAt: now}))
 	must("user_identities", s.UserIdentityCreate(ctx, store.UserIdentityRow{TenantID: "acme", Subject: markUser,
 		Gate: "google", ExternalSubject: markUnlinked, CreatedAt: now}))
-	_, err = s.UserIdentityUnlink(ctx, "acme", markUser, "google", now)
+	_, _, err = s.UserIdentityUnlink(ctx, "acme", markUser, "google", true, now)
 	must("user_identity_unlinks", err)
 	must("user_credentials", s.UserCredentialSet(ctx, store.UserCredentialRow{TenantID: "acme", Subject: markUser,
 		Kind: store.CredentialKindPassword, PHC: markPHC, PepperKID: "kid", UpdatedAt: now}))

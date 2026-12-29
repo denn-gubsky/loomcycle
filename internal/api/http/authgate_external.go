@@ -298,12 +298,23 @@ func (s *Server) unlinkThroughGate(ctx context.Context, g config.AuthGate, tenan
 	}
 	// Not remembered as an unlink of the account: the gate took its own word
 	// back, and may give it again (a bot installed once more).
-	done, err := s.endGateIdentityAccess(ctx, tenant, subject, g.Name, false)
+	done, err := s.endGateIdentityAccess(ctx, tenant, subject, g.Name, unlinkForgotten)
 	done.appSignIns += first
 	s.recordIdentityUnlink(audit.Event{AuthGate: g.Name, TargetTenant: tenant,
 		TargetSubject: subject, ActorSubject: "gate:" + g.Name, AuthReason: reason}, done, err)
 	return err
 }
+
+// unlinkMemory is what an unlink leaves behind of the account.
+type unlinkMemory int
+
+const (
+	// unlinkForgotten: an external gate took back its own word, and may link
+	// the account again.
+	unlinkForgotten unlinkMemory = iota
+	unlinkedByUser
+	unlinkedByOperator
+)
 
 // gateAccessEnd is what endGateIdentityAccess did, also beside an error.
 type gateAccessEnd struct {
@@ -334,12 +345,12 @@ type gateAccessEnd struct {
 // session; both end no later than the pasted token (pastedTokenEnd,
 // pinDeviceApproval).
 //
-// remember keeps the gate from linking the account again by itself
-// (UserIdentityUnlink).
+// memory says whether the gate is kept from linking the account again by
+// itself (UserIdentityUnlink), and whose unlink it was.
 //
 // It runs past the request's end, within a bound of its own: a closed tab must
 // not leave an unlink half done.
-func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gate string, remember bool) (gateAccessEnd, error) {
+func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gate string, memory unlinkMemory) (gateAccessEnd, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), userPagesCloseTimeout)
 	defer cancel()
 	var done gateAccessEnd
@@ -359,10 +370,10 @@ func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gat
 	if err := errors.Join(append(errs, err)...); err != nil {
 		return done, err
 	}
-	if remember {
-		done.removed, err = s.store.UserIdentityUnlink(ctx, tenant, subject, gate, time.Now().UTC())
-	} else {
+	if memory == unlinkForgotten {
 		done.removed, err = s.store.UserIdentityDelete(ctx, tenant, subject, gate)
+	} else {
+		_, done.removed, err = s.store.UserIdentityUnlink(ctx, tenant, subject, gate, memory == unlinkedByOperator, time.Now().UTC())
 	}
 	if err != nil {
 		return done, err

@@ -482,7 +482,7 @@ func TestRelink_SeveralUnlinkedAccountsAreRefused(t *testing.T) {
 		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
 	}
 	if err := f.st.UserIdentityLink(context.Background(), store.UserIdentityRow{TenantID: "acme", Subject: "google:100", Gate: "google",
-		Issuer: testIssuer, ExternalSubject: "666", CreatedAt: time.Now()}); err != nil {
+		Issuer: testIssuer, ExternalSubject: "666", CreatedAt: time.Now()}, true); err != nil {
 		t.Fatal(err)
 	}
 	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
@@ -506,7 +506,7 @@ func TestUnlink_TheLoginPageSaysSoAndThePersonsOwnLinkEndsIt(t *testing.T) {
 	if loc := link(); loc != "/ui/account?linked=idp" {
 		t.Fatalf("link = %q", loc)
 	}
-	if done, err := f.s.endGateIdentityAccess(ctx, "acme", subject, "idp", true); err != nil || !done.removed {
+	if done, err := f.s.endGateIdentityAccess(ctx, "acme", subject, "idp", unlinkedByUser); err != nil || !done.removed {
 		t.Fatalf("unlink = %+v %v", done, err)
 	}
 	// provision: auto would make a new user for the account, too.

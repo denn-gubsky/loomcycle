@@ -106,7 +106,7 @@ func TestRoundTrip_AnUnlinkedAccountStaysUnlinked(t *testing.T) {
 				if err := src.UserIdentityCreate(ctx, ident(sub)); err != nil {
 					t.Fatal(err)
 				}
-				if ok, err := src.UserIdentityUnlink(ctx, "acme", "google:"+sub, "google", triggerBase()); err != nil || !ok {
+				if _, ok, err := src.UserIdentityUnlink(ctx, "acme", "google:"+sub, "google", true, triggerBase()); err != nil || !ok {
 					t.Fatalf("unlink = %v, %v", ok, err)
 				}
 			}
@@ -118,8 +118,8 @@ func TestRoundTrip_AnUnlinkedAccountStaysUnlinked(t *testing.T) {
 				t.Fatalf("warnings = %v", res.Warnings)
 			}
 			for sub, want := range map[string]bool{"1": true, "2": false} {
-				if got, err := dst.UserIdentityUnlinked(ctx, "acme", "google", "https://idp", sub); err != nil || got != want {
-					t.Errorf("account %s unlinked on the target = %v, %v; want %v", sub, got, err, want)
+				if row, got, err := dst.UserIdentityUnlinked(ctx, "acme", "google", "https://idp", sub); err != nil || got != want || row.ByOperator != want {
+					t.Errorf("account %s unlinked on the target = %v (%+v), %v; want %v, by an operator", sub, got, row, err, want)
 				}
 			}
 		})

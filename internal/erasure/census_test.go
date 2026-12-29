@@ -166,6 +166,7 @@ var storeCensus = map[string]decision{
 	// An unlinked account: whom it was unlinked from, and its id at the gate.
 	"user_identity_unlinks.subject":          signIn(store.AuthFamilyUnlinkedAccounts),
 	"user_identity_unlinks.external_subject": signIn(store.AuthFamilyUnlinkedAccounts),
+	"user_identity_unlinks.by_operator":      kind,
 
 	"retention_overrides.set_by":           author,
 	"runs.user_id":                         {erased, "chats", nil},

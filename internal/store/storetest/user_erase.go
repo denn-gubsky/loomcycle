@@ -35,7 +35,7 @@ func seedSignIn(t *testing.T, s store.Store, tenant, subject string, n byte) {
 	}
 	must("identity", s.UserIdentityCreate(ctx, pwgIdentity(tenant, subject, "login-"+id)))
 	must("identity to unlink", s.UserIdentityCreate(ctx, googleSignIn(tenant, subject, "g-"+id, now)))
-	if ok, err := s.UserIdentityUnlink(ctx, tenant, subject, invGate, now); err != nil || !ok {
+	if _, ok, err := s.UserIdentityUnlink(ctx, tenant, subject, invGate, true, now); err != nil || !ok {
 		t.Fatalf("seed unlinked account for %s: %v %v", id, ok, err)
 	}
 	must("password", s.UserCredentialSet(ctx, pwgCredential(tenant, subject, "phc-fake")))

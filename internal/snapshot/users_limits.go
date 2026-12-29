@@ -92,7 +92,7 @@ func captureUsers(ctx context.Context, s store.Store, out *UsersSection) error {
 	}
 	for _, u := range gone {
 		out.UnlinkedAccounts = append(out.UnlinkedAccounts, UnlinkedAccountEntry{TenantID: u.TenantID, Gate: u.Gate, Issuer: u.Issuer,
-			ExternalSubject: u.ExternalSubject, Subject: u.Subject, UnlinkedAt: u.UnlinkedAt.UTC()})
+			ExternalSubject: u.ExternalSubject, Subject: u.Subject, UnlinkedAt: u.UnlinkedAt.UTC(), ByOperator: u.ByOperator})
 	}
 	return nil
 }
@@ -181,7 +181,7 @@ func restoreUnlinkedAccounts(ctx context.Context, s store.Store, sec *UsersSecti
 			return fmt.Errorf("snapshot restore users: an unlinked account of tenant %q lacks its gate, its id or its user", u.TenantID)
 		}
 		if err := s.SnapshotRestoreIdentityUnlink(ctx, store.UserIdentityUnlinkRow{TenantID: u.TenantID, Gate: u.Gate, Issuer: u.Issuer,
-			ExternalSubject: u.ExternalSubject, Subject: u.Subject, UnlinkedAt: u.UnlinkedAt}); err != nil {
+			ExternalSubject: u.ExternalSubject, Subject: u.Subject, UnlinkedAt: u.UnlinkedAt, ByOperator: u.ByOperator}); err != nil {
 			return fmt.Errorf("snapshot restore users: %w", err)
 		}
 	}

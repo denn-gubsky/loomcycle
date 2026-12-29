@@ -1,0 +1,343 @@
+package http
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// completeLinkFrom finishes a link of the provider account sub at the idp gate,
+// asked for by a session of the subject whose credential is credKind, and
+// returns where the browser is sent.
+func (f *oidcFixture) completeLinkFrom(t *testing.T, subject, credKind, sub string) string {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	hash := "sess-" + subject + credKind + now.Format(time.RFC3339Nano)
+	if err := f.st.UISessionCreate(ctx, store.UISessionRow{SessionHash: hash, TenantID: "acme", Subject: subject, Gate: "other",
+		CredKind: credKind, CredRef: subject, CredMAC: "m", CreatedAt: now, LastSeenAt: now, AuthTime: now,
+		IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := f.s.identityGate("idp")
+	rec := httptest.NewRecorder()
+	f.s.completeLink(rec, httptest.NewRequest(http.MethodGet, "/v1/_auth/callback/idp", nil), cfg,
+		store.AuthLoginStateRow{Reauth: true, LinkTenant: "acme", LinkSubject: subject, LinkSessionHash: hash}, assertion(sub, nil))
+	return rec.Header().Get("Location")
+}
+
+func (f *oidcFixture) unlinkIDP(t *testing.T, subject string, by unlinkMemory) {
+	t.Helper()
+	if done, err := f.s.endGateIdentityAccess(context.Background(), "acme", subject, "idp", by); err != nil || !done.removed {
+		t.Fatalf("unlink = %+v %v", done, err)
+	}
+}
+
+// An account an operator unlinked is an operator's to bring back: neither the
+// user's own other sign-ins nor another user of the tenant can link it. One
+// the user unlinked is theirs to link again, and nobody else's.
+func TestLink_WhoMayBringAnUnlinkedAccountBack(t *testing.T) {
+	f := newOIDCFixture(t, config.AuthIdentityMap{Tenant: "acme"}, nil)
+	ctx := context.Background()
+	for _, sub := range []string{"alice", "bob"} {
+		if err := f.st.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: sub, AccessMode: "tenant", Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const linked, refused = "/ui/account?linked=idp", "/ui/account?link_error=account_unlinked"
+	want := func(what, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s = %q, want %q", what, got, want)
+		}
+	}
+	want("the first link", f.completeLinkFrom(t, "alice", credKindPassword, "u-9"), linked)
+	f.unlinkIDP(t, "alice", unlinkedByUser)
+	want("another user's link of an account alice unlinked", f.completeLinkFrom(t, "bob", credKindPassword, "u-9"), refused)
+	want("alice's own link again", f.completeLinkFrom(t, "alice", credKindPassword, "u-9"), linked)
+	if ev := lastEvent(t, f.sink, "auth_identity_linked"); ev.AuthGate != "idp" || !strings.Contains(ev.AuthReason, `unlinked from "alice"`) ||
+		ev.ActorSubject != "alice" || strings.Contains(ev.AuthReason, "u-9") {
+		t.Errorf("audit of the link that ended an unlink = %+v", ev)
+	}
+
+	f.unlinkIDP(t, "alice", unlinkedByOperator)
+	for _, kind := range []string{credKindPassword, credKindPasskey, credKindIdentity} {
+		for _, sub := range []string{"alice", "bob"} {
+			want(sub+"'s link from a "+kind+" session after an operator's unlink", f.completeLinkFrom(t, sub, kind, "u-9"), refused)
+		}
+	}
+	if _, err := f.st.UserIdentityGet(ctx, "idp", testIssuer, "u-9"); !isNotFound(err) {
+		t.Errorf("the account an operator unlinked is linked again: %v", err)
+	}
+	if ev := lastEvent(t, f.sink, "auth_link_refused"); ev.AuthGate != "idp" || !strings.Contains(ev.AuthReason, "unlinked") {
+		t.Errorf("audit of the refusal = %+v", ev)
+	}
+}
+
+// The refused sign-in's record names the gate and the user the account was
+// unlinked from; the operator's link says that it ended an unlink.
+func TestUnlink_TheRecordsNameTheUserAndTheGate(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := f.signInError("100"); !errors.Is(err, errAccountUnlinked) {
+		t.Fatalf("sign-in = %v", err)
+	}
+	if ev := lastEvent(t, f.sink, "auth_login_failed"); ev.AuthGate != "google" || ev.TargetTenant != "acme" || ev.TargetSubject != "google:100" {
+		t.Errorf("the refused sign-in's record = %+v", ev)
+	}
+	if rec := f.relinkAs(opsOf("acme"), `{"gate":"google"}`); rec.Code != http.StatusOK {
+		t.Fatalf("link again = %d %s", rec.Code, rec.Body.String())
+	}
+	if ev := lastEvent(t, f.sink, "auth_identity_linked"); ev.AuthGate != "google" || !strings.Contains(ev.AuthReason, `unlinked from "google:100" by an operator`) {
+		t.Errorf("the link's record = %+v", ev)
+	}
+}
+
+// A request that names the account settles which of several to link; a name the
+// user never held is refused like any other account.
+func TestRelink_TheRequestMayNameTheAccount(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	for _, ext := range []string{"100", "666"} {
+		if ext != "100" {
+			if err := f.st.UserIdentityLink(context.Background(), store.UserIdentityRow{TenantID: "acme", Subject: "google:100", Gate: "google",
+				Issuer: testIssuer, ExternalSubject: ext, CreatedAt: time.Now()}, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+			t.Fatalf("unlink %s = %d %s", ext, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := f.relinkAs(opsOf("acme"), `{"gate":"google","external_subject":"777"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("an account never unlinked from the user = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+	if rec := f.relinkAs(opsOf("acme"), `{"gate":"google","external_subject":"100"}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"external_subject":"100"`) {
+		t.Fatalf("link the named account = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := f.signInError("100"); err != nil {
+		t.Errorf("sign-in with the named account = %v", err)
+	}
+	if err := f.signInError("666"); !errors.Is(err, errAccountUnlinked) {
+		t.Errorf("sign-in with the other one = %v, want still unlinked", err)
+	}
+}
+
+// unlinkBeforeCreate unlinks the account between a sign-in's decision to link
+// it and the insert.
+type unlinkBeforeCreate struct {
+	store.Store
+	t *testing.T
+}
+
+func (u *unlinkBeforeCreate) UserIdentityCreate(ctx context.Context, row store.UserIdentityRow) error {
+	if err := u.Store.UserIdentityCreate(ctx, row); err != nil {
+		u.t.Fatal(err)
+	}
+	if _, ok, err := u.Store.UserIdentityUnlink(ctx, row.TenantID, row.Subject, row.Gate, true, time.Now().UTC()); err != nil || !ok {
+		u.t.Fatalf("unlink = %v, %v", ok, err)
+	}
+	return u.Store.UserIdentityCreate(ctx, row)
+}
+
+func TestUnlink_ASignInThatDecidedBeforeItDoesNotUndoIt(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	f.s.store = &unlinkBeforeCreate{Store: f.st, t: t}
+	if err := f.signInError("102"); !errors.Is(err, errAccountUnlinked) {
+		t.Fatalf("sign-in raced by an unlink = %v, want it refused as unlinked", err)
+	}
+	if _, err := f.st.UserIdentityGet(context.Background(), "google", testIssuer, "102"); !isNotFound(err) {
+		t.Errorf("the account is linked after the unlink: %v", err)
+	}
+}
+
+// The memory is one gate's: a second gate for the same provider that the
+// person linked stays a way in, and one that follows the first gate's users
+// (same_subject_as) no longer finds this user.
+func TestUnlink_ASecondGateOfTheSameProvider(t *testing.T) {
+	ctx := context.Background()
+	for name, linkedBefore := range map[string]bool{"linked before the unlink": true, "never used": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newAppFixture(t, "tenant")
+			second := identityGateCfg("google-eu", config.AuthIdentityMap{Tenant: "acme", SameSubjectAs: "google"})
+			f.s.cfg().ResolvedAuth.Gates = append(f.s.cfg().ResolvedAuth.Gates, second)
+			if linkedBefore {
+				if out, err := f.s.provisionOrRefuse(ctx, second, assertion("100", nil), ""); err != nil || out.Subject != "google:100" {
+					t.Fatalf("the second gate's first sign-in = %+v, %v", out, err)
+				}
+			}
+			if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+				t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
+			}
+			out, err := f.s.provisionOrRefuse(ctx, second, assertion("100", nil), "")
+			if linkedBefore && (err != nil || out.Subject != "google:100") {
+				t.Errorf("the second gate's own link = %+v, %v; want it to stand", out, err)
+			}
+			if !linkedBefore && !errors.Is(err, errIdentityRefused) {
+				t.Errorf("the second gate signed the unlinked account in as %+v (%v), want refused", out, err)
+			}
+			if err := f.signInError("100"); !errors.Is(err, errAccountUnlinked) {
+				t.Errorf("the first gate = %v, want still unlinked", err)
+			}
+		})
+	}
+}
+
+// Deleting the user forgets the unlink with them. Under provision: auto the
+// account then signs in as a new user, with nothing of the old one's.
+func TestUnlink_IsForgottenWithTheUserAndTheAccountReturnsAsANewOne(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := context.Background()
+	if _, err := f.st.GroupCreate(ctx, store.GroupRow{TenantID: "acme", Name: "admins"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: "acme", GroupName: "admins", MemberKind: store.GroupMemberUser, MemberID: "google:100"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := f.st.UserDelete(ctx, "acme", "google:100"); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := f.s.identityGate("google")
+	out, err := f.s.provisionOrRefuse(ctx, g, assertion("100", nil), "")
+	if err != nil || !out.Created {
+		t.Fatalf("sign-in after the user was deleted = %+v, %v; want a new user", out, err)
+	}
+	if groups, err := f.st.GroupsOfSubject(ctx, "acme", out.Subject); err != nil || len(groups) != 0 {
+		t.Errorf("the new user's groups = %v, %v; want none of the old one's", groups, err)
+	}
+}
+
+// What an invitation has to be to let an unlinked account back in through a
+// sign-in: made after the unlink, and an operator's when an operator unlinked.
+func TestInvitedSignIn_WhichInvitationLiftsAnUnlink(t *testing.T) {
+	for name, c := range map[string]struct {
+		by     unlinkMemory
+		invite func(f invitedFixture)
+		as     string // the user it lets in, "" for refused
+	}{
+		"older, for another user at the address": {unlinkedByOperator, func(f invitedFixture) {
+			f.user("mate")
+			f.invite("giv-2", "mate", "ann@gmail.com", time.Hour) // made 48 hours ago
+		}, ""},
+		"later, a manager's":                          {unlinkedByOperator, func(f invitedFixture) { f.managerInvite("giv-2", "cust", "ann@gmail.com") }, ""},
+		"later, an operator's":                        {unlinkedByOperator, func(f invitedFixture) { f.operatorInvite("giv-2", "cust", "ann@gmail.com") }, "cust"},
+		"later, a manager's, after a person's unlink": {unlinkedByUser, func(f invitedFixture) { f.managerInvite("giv-2", "cust", "ann@gmail.com") }, "cust"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newInvitedFixture(t, config.ProvisionKnown, "ann@gmail.com")
+			if rec := f.as("g-1", "ann@gmail.com", nil); !f.signedIn(rec) {
+				t.Fatalf("invited sign-in = %q", rec.Header().Get("Location"))
+			}
+			if done, err := f.s.endGateIdentityAccess(context.Background(), "acme", "cust", "idp", c.by); err != nil || !done.removed {
+				t.Fatalf("unlink = %+v, %v", done, err)
+			}
+			c.invite(f)
+			rec := f.as("g-1", "ann@gmail.com", nil)
+			if got := f.linkedTo("g-1"); got != c.as || f.signedIn(rec) != (c.as != "") {
+				t.Fatalf("sign-in = %q, linked to %q; want %q", rec.Header().Get("Location"), got, c.as)
+			}
+			if c.as == "" {
+				if code := loginErrorCode(t, rec); code != "account_unlinked" {
+					t.Errorf("the page says %q, want account_unlinked", code)
+				}
+				return
+			}
+			if ev := lastEvent(t, f.sink, auditInviteRedeemed); ev.AuthGate != "idp" || !strings.Contains(ev.AuthReason, `unlinked from "cust"`) {
+				t.Errorf("the redemption's record = %+v", ev)
+			}
+		})
+	}
+}
+
+// The user's open invitations at the gate end with the unlink, so a held one is
+// not a way round it.
+func TestUnlink_EndsTheUsersOpenInvitationsAtTheGate(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := f.st.GateInvitationCreate(ctx, store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: "giv-1", TenantID: "acme",
+		Gate: "google", Issuer: testIssuer, EmailNorm: "a@acme.example", Subject: "google:100", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
+	}
+	if inv, err := f.st.GateInvitationGet(ctx, "acme", "giv-1"); err != nil || inv.Open() {
+		t.Errorf("the invitation after the unlink = %+v, %v; want ended", inv, err)
+	}
+	if ev := lastEvent(t, f.sink, auditInviteEnded); ev.AuthRecordID != "giv-1" || ev.ActorSubject != "ops" || ev.TargetSubject != "google:100" {
+		t.Errorf("the ended invitation's record = %+v", ev)
+	}
+}
+
+// A gate that leaves the config takes along the app sign-ins approved from a
+// pasted token of its own, with their access tokens.
+func TestReloadConfig_ARemovedGateEndsPastedTokenSignIns(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := context.Background()
+	tok, _, err := f.s.issueGateToken(ctx, "acme", "google:100", "google", time.Hour, auth.Restrictions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pasted := &appFixture{s: f.s, st: f.st, sink: f.sink, cookie: mustSession(t, f.s, tok)}
+	access, refresh := pasted.signIn(t)
+	if code, _ := f.bearerMe(t, access); code != http.StatusOK {
+		t.Fatalf("the app token before = %d", code)
+	}
+	prev, next := f.s.cfg(), *f.s.cfg()
+	next.ResolvedAuth.Gates = nil
+	for _, g := range prev.ResolvedAuth.Gates {
+		if g.Name != "google" {
+			next.ResolvedAuth.Gates = append(next.ResolvedAuth.Gates, g)
+		}
+	}
+	if failed := f.s.endRemovedGatesAppSignIns(ctx, prev, &next); failed != 0 {
+		t.Fatalf("%d gates failed", failed)
+	}
+	f.wantSignInOver(t, access, refresh)
+}
+
+// A user whose account was unlinked at a SCIM gate: the provider's update is
+// refused for good, not as a fault to repeat, and what it narrows is applied.
+func TestSCIM_AnUpdateOfAnUnlinkedUserIsRefusedAndStillNarrows(t *testing.T) {
+	f := newSCIMFixture(t, scimOpts{trusted: true, authoritative: true})
+	ctx := context.Background()
+	id, subject := f.scimUser(t, bSCIMAcme, "bob@acme.test")
+	mode := func(m string) string {
+		return scimPatchBody(t, map[string]any{"op": "replace", "path": scimSchemaExt + ":accessMode", "value": m})
+	}
+	if code, body := f.call(t, bSCIMAcme, "PATCH", "/scim/v2/Users/"+id, mode("tenant")); code != http.StatusOK {
+		t.Fatalf("raise = %d %v", code, body)
+	}
+	if done, err := f.srv.endGateIdentityAccess(ctx, "acme", subject, "okta", unlinkedByOperator); err != nil || !done.removed {
+		t.Fatalf("unlink = %+v, %v", done, err)
+	}
+	for _, c := range []struct{ asked, want string }{{"isolated", "isolated"}, {"tenant", "isolated"}} {
+		code, body := f.call(t, bSCIMAcme, "PATCH", "/scim/v2/Users/"+id, mode(c.asked))
+		if detail, _ := body["detail"].(string); code != http.StatusForbidden || !strings.Contains(detail, "unlinked") {
+			t.Errorf("accessMode %s = %d %v, want 403 and why", c.asked, code, body)
+		}
+		if u, err := f.st.UserGet(ctx, "acme", subject); err != nil || u.AccessMode != c.want {
+			t.Errorf("after accessMode %s the user is %q (%v), want %s", c.asked, u.AccessMode, err, c.want)
+		}
+	}
+	if ids, err := f.st.UserIdentityListSubject(ctx, "acme", subject); err != nil || len(ids) != 0 {
+		t.Errorf("the updates linked the account again: %+v, %v", ids, err)
+	}
+	off := scimPatchBody(t, map[string]any{"op": "replace", "path": "active", "value": false})
+	if code, body := f.call(t, bSCIMAcme, "PATCH", "/scim/v2/Users/"+id, off); code != http.StatusOK {
+		t.Errorf("deactivating the unlinked user = %d %v, want 200", code, body)
+	}
+}

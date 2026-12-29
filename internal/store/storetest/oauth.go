@@ -591,6 +591,11 @@ func gateSignInTests() []struct {
 		{"UserIdentityUnlinkIsRememberedUntilLinkedAgain", testUserIdentityUnlinkIsRememberedUntilLinkedAgain},
 		{"UserIdentityDeleteIsNotRemembered", testUserIdentityDeleteIsNotRemembered},
 		{"GateInvitationRedeemForgetsTheUnlink", testGateInvitationRedeemForgetsTheUnlink},
+		{"UserIdentityLinkOfAnUnlinkedAccountNeedsWhoUnlinkedIt", testUserIdentityLinkOfAnUnlinkedAccountNeedsWhoUnlinkedIt},
+		{"GateInvitationRedeemNeedsAWordAboutTheUnlink", testGateInvitationRedeemNeedsAWordAboutTheUnlink},
+		{"UserIdentityUnlinkEndsTheUsersOpenInvitationsAtTheGate", testUserIdentityUnlinkEndsTheUsersOpenInvitationsAtTheGate},
+		{"UserIdentityCreateRefusesAnUnlinkedAccount", testUserIdentityCreateRefusesAnUnlinkedAccount},
+		{"OAuthFamilyRevokeGateEndsPastedSignInsAndTokens", testOAuthFamilyRevokeGateEndsPastedSignInsAndTokens},
 		{"SnapshotRestoreIdentityUnlinkYieldsToWhatIsHere", testSnapshotRestoreIdentityUnlinkYieldsToWhatIsHere},
 		{"OAuthIssuingGateRoundTripsAndEndsWithTheGate", testOAuthIssuingGateRoundTripsAndEndsWithTheGate},
 	}

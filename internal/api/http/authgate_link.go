@@ -298,7 +298,7 @@ func (s *Server) relinkByOperator(w http.ResponseWriter, r *http.Request) {
 	// writes what the provider says then.
 	row := store.UserIdentityRow{TenantID: tenant, Subject: subject, Gate: gate, Issuer: gone[0].Issuer,
 		ExternalSubject: gone[0].ExternalSubject, CreatedAt: time.Now().UTC()}
-	if err := s.store.UserIdentityLink(ctx, row); err != nil {
+	if err := s.store.UserIdentityLink(ctx, row, true); err != nil {
 		s.recordFailed(ctx, intent)
 		var conflict *store.ErrConflict
 		if errors.As(err, &conflict) {
@@ -378,7 +378,7 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 		}
 	}
 	err = s.store.UserIdentityLink(ctx, store.UserIdentityRow{TenantID: row.LinkTenant, Subject: row.LinkSubject, Gate: cfg.Name,
-		Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: a.EmailVerified, CreatedAt: time.Now().UTC()})
+		Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: a.EmailVerified, CreatedAt: time.Now().UTC()}, false)
 	var conflict *store.ErrConflict
 	if errors.As(err, &conflict) {
 		refuse("the provider account is linked to another user, or the user has one at this gate")
@@ -453,7 +453,11 @@ func (s *Server) handleUnlinkUserIdentity(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusNotFound, "identity_not_found", "no linked account of that gate")
 		return
 	}
-	done, err := s.endGateIdentityAccess(r.Context(), tenant, subject, gate, true)
+	memory := unlinkedByOperator
+	if self {
+		memory = unlinkedByUser
+	}
+	done, err := s.endGateIdentityAccess(r.Context(), tenant, subject, gate, memory)
 	p, _ := auth.PrincipalFromContext(r.Context())
 	s.recordIdentityUnlink(audit.Event{AuthGate: gate, TargetTenant: tenant, TargetSubject: subject,
 		ActorTenant: p.TenantID, ActorSubject: p.Subject, SourceAddr: s.clientSource(r)}, done, err)

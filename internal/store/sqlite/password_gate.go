@@ -1180,18 +1180,18 @@ func (s *Store) UserIdentityDelete(ctx context.Context, tenantID, subject, gate 
 }
 
 // UserIdentityUnlink implements store.AuthIdentityStore.
-func (s *Store) UserIdentityUnlink(ctx context.Context, tenantID, subject, gate string, at time.Time) (bool, error) {
-	return sqlshared.UserIdentityUnlink(ctx, s.shared(), tenantID, subject, gate, at)
+func (s *Store) UserIdentityUnlink(ctx context.Context, tenantID, subject, gate string, byOperator bool, at time.Time) ([]store.GateInvitationRow, bool, error) {
+	return sqlshared.UserIdentityUnlink(ctx, s.shared(), tenantID, subject, gate, byOperator, at)
 }
 
 // UserIdentityUnlinked implements store.AuthIdentityStore.
-func (s *Store) UserIdentityUnlinked(ctx context.Context, tenantID, gate, issuer, externalSubject string) (bool, error) {
+func (s *Store) UserIdentityUnlinked(ctx context.Context, tenantID, gate, issuer, externalSubject string) (store.UserIdentityUnlinkRow, bool, error) {
 	return sqlshared.UserIdentityUnlinked(ctx, s.shared(), tenantID, gate, issuer, externalSubject)
 }
 
 // UserIdentityLink implements store.AuthIdentityStore.
-func (s *Store) UserIdentityLink(ctx context.Context, row store.UserIdentityRow) error {
-	return sqlshared.UserIdentityLink(ctx, s.shared(), row)
+func (s *Store) UserIdentityLink(ctx context.Context, row store.UserIdentityRow, byOperator bool) error {
+	return sqlshared.UserIdentityLink(ctx, s.shared(), row, byOperator)
 }
 
 // UserIdentityUnlinkListSubject implements store.AuthIdentityStore.
