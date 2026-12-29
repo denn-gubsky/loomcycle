@@ -102,7 +102,7 @@ func TestResume_RefusedChildOfAParentAnotherPassTookIsRetried(t *testing.T) {
 }
 
 // A damaged volume row reads the same on every try, so a child refused for one
-// is not tried again: neither by the pass nor by a retry already running.
+// is not tried again by the pass.
 func TestResume_ChildWithACorruptVolumeIsNotRetried(t *testing.T) {
 	e := fanoutFaultFixture(t)
 	putVolume(t, e.srv.store, "", "stored", `{}`)
@@ -116,11 +116,18 @@ func TestResume_ChildWithACorruptVolumeIsNotRetried(t *testing.T) {
 	if e.retryPending(child.ID) {
 		t.Error("the pass arranged a retry that cannot succeed")
 	}
+}
 
-	e.srv.retryResume(child.ID)
-	waitFor(t, "the retry to stop at the damaged volume", func() bool { return !e.retryPending(child.ID) })
-	if !stillPaused(t, e.srv, child) {
-		t.Error("the child is no longer paused; want it left for the repair")
+// A retry that meets the damage stops there and leaves the run paused, for the
+// repair. The run has no parent: one that ended would have the run cancelled.
+func TestRetryResume_StopsAtACorruptVolume(t *testing.T) {
+	e := fanoutFaultFixture(t)
+	putVolume(t, e.srv.store, "", "stored", `{}`)
+	run := e.pausedRun(t, "worker", "alice", "", runConfigRecord{})
+	e.srv.retryResume(run.ID)
+	waitFor(t, "the retry to stop at the damaged volume", func() bool { return !e.retryPending(run.ID) })
+	if !stillPaused(t, e.srv, run) {
+		t.Error("the run is no longer paused; want it left for the repair")
 	}
 }
 
