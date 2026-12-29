@@ -231,11 +231,12 @@ var storeCensus = map[string]decision{
 
 // storeNoColumn is what holds a person's data with no column that names one.
 var storeNoColumn = map[string]decision{
-	"snapshots.json_content":   {kept, store.SubjectTraceKeptStoredSnapshots, nil},
-	"schedule_defs.definition": {kept, store.SubjectTraceKeptDefinitions, nil},
-	"webhook_defs.definition":  {kept, store.SubjectTraceKeptDefinitions, nil},
-	"memory_pending.payload":   {erased, store.SubjectTraceMemoryQueue, nil},
-	"events.payload":           {erased, "chats", nil},
+	"snapshots.json_content":     {kept, store.SubjectTraceKeptStoredSnapshots, nil},
+	"credential_defs.definition": {cleared, store.SubjectTraceCredentialWriters, nil},
+	"schedule_defs.definition":   {kept, store.SubjectTraceKeptDefinitions, nil},
+	"webhook_defs.definition":    {kept, store.SubjectTraceKeptDefinitions, nil},
+	"memory_pending.payload":     {erased, store.SubjectTraceMemoryQueue, nil},
+	"events.payload":             {erased, "chats", nil},
 }
 
 // personColumn is a column name that can hold a person's id or name. Names

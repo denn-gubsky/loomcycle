@@ -99,6 +99,8 @@ func testCredentialDefEngineWritesAnswerTheStoredTimes(t *testing.T, s store.Sto
 	urls := []string{"https://api.example.test/"}
 	secret := credential.Identity{TenantID: "times", Scope: "tenant", Name: "secret"}
 	placed := credential.Identity{TenantID: "times", Scope: "agent", ScopeID: "x", Name: "placed"}
+	lent := credential.Identity{TenantID: "times", Scope: "agent", ScopeID: "x", Name: "lent"}
+	member := &credential.Writer{TenantID: "times", Subject: "ana"}
 	key := credential.Identity{TenantID: "times", Scope: "tenant", Name: "key"}
 	oauth := credential.Identity{TenantID: "times", Scope: "tenant", Name: "oauth"}
 	put := func(value string, expires *time.Time) func() (credential.Meta, error) {
@@ -118,7 +120,20 @@ func testCredentialDefEngineWritesAnswerTheStoredTimes(t *testing.T, s store.Sto
 		{"replace", secret, put("v2", nil)},
 		{"place", placed, place("v1")},
 		{"place again", placed, place("v2")},
-		{"lend", placed, func() (credential.Meta, error) { return e.SetLendTo(ctx, placed, []string{"x/child"}, "op") }},
+		{"lend", placed, func() (credential.Meta, error) { return e.SetLendTo(ctx, placed, []string{"x/child"}, "op", nil) }},
+		{"write with a lend", lent, func() (credential.Meta, error) {
+			return e.PutInlineUnplaced(ctx, lent, "v1", &exp, nil, nil, &[]string{"x/child"}, member)
+		}},
+		{"change a member's lend", lent, func() (credential.Meta, error) {
+			return e.SetLendTo(ctx, lent, []string{"x/child", "x/other"}, "", member)
+		}},
+		{"rotate, dropping the lend", lent, func() (credential.Meta, error) {
+			m, err := e.PutInline(ctx, lent, "v2", nil, nil, nil)
+			if !m.Replaced || len(m.DroppedLend) != 2 {
+				t.Errorf("the rotation answers replaced %v, dropped lend %v; want both", m.Replaced, m.DroppedLend)
+			}
+			return m, err
+		}},
 		{"create a crypto key", key, func() (credential.Meta, error) {
 			return e.PutCryptoKey(ctx, key, "hmac-sha256", []byte("first"), &exp)
 		}},

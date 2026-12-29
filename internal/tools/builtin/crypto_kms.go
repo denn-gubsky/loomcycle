@@ -753,8 +753,9 @@ func (c *CredentialDef) execCreateExternal(ctx context.Context, id credential.Id
 	if err != nil {
 		return errTransient("create: could not store the reference", "Try again."), nil
 	}
-	m, err := c.Engine.PutExternalCryptoKey(ctx, id, string(kt), credential.ExternalKey{Kind: string(ref.Kind), Ref: stored}, expires)
-	c.recordKey(ctx, "crypto_key_create", id, string(kt), info.Version, err)
+	m, err := c.changeKey(ctx, "crypto_key_create", id, string(kt), info.Version, func(ctx context.Context) (credential.Meta, error) {
+		return c.Engine.PutExternalCryptoKey(ctx, id, string(kt), credential.ExternalKey{Kind: string(ref.Kind), Ref: stored}, expires)
+	})
 	if err != nil {
 		return keyOpFailure("crypto_key_create", id.Name, id.Scope, err), nil
 	}

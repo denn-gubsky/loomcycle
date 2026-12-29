@@ -34,7 +34,8 @@ import (
 type CredentialDef struct {
 	// Engine is the credential domain layer (store + crypto). Required.
 	Engine *credential.Engine
-	// Audit records every credential and key change. Nil: not recorded.
+	// Audit records every credential and key change, before it is made; one
+	// it cannot record is refused. Nil: not recorded, and nothing refused.
 	Audit audit.Sink
 	// KMS reaches external KMSs, for a crypto key held in one (shared with
 	// the Crypto tool). Nil: such keys cannot be created.
@@ -308,21 +309,20 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 		}
 	}
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
-	var row credential.Meta
-	var err error
-	if c.heldToAgent(ctx, scope) {
-		row, err = c.Engine.PutInlineUnplaced(ctx, id, in.Value, expires, allowed, in.Username, lendTo, agentWriter(ctx, id))
-	} else {
-		row, err = c.Engine.PutInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, lendTo)
-	}
+	row, err := c.recorded(ctx, func(m credential.Meta) audit.Event { return setEvent(ctx, id, m) }, nil,
+		func(ctx context.Context) (credential.Meta, error) {
+			if c.heldToAgent(ctx, scope) {
+				return c.Engine.PutInlineUnplaced(ctx, id, in.Value, expires, allowed, in.Username, lendTo, agentWriter(ctx, id))
+			}
+			return c.Engine.PutInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, lendTo)
+		})
 	if errors.Is(err, credential.ErrPlacementConflict) {
 		return placedForAgent("create", in.Name), nil
 	}
 	if err != nil {
 		return credentialWriteFailure("create", err), nil
 	}
-	c.recordSet(ctx, id, row)
-	return jsonResult(credentialMeta(row, "stored"))
+	return jsonResult(storedMeta(row))
 }
 
 func (c *CredentialDef) execGet(ctx context.Context, tenantID, scope, scopeID string, in credentialDefInput) (tools.Result, error) {
@@ -377,21 +377,40 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 		if res, ok := oauthScopeAllowed(ctx, "delete", scope); !ok {
 			return res, nil
 		}
-		// Its grant is revoked first, best effort: deleting the row alone
-		// would leave a live refresh token at the server.
-		if c.OAuth != nil {
-			c.OAuth.RevokeBeforeDelete(ctx, id)
-		}
 	}
 	del := c.Engine.Delete
 	if c.heldToAgent(ctx, scope) {
 		del = c.Engine.DeleteUnplaced
 	}
-	m, found, err := del(ctx, id)
+	var found bool
+	_, err = c.recorded(ctx, func(m credential.Meta) audit.Event { return deleteEvent(ctx, id, m) }, deleteRefused(ctx, id),
+		func(ctx context.Context) (m credential.Meta, err error) {
+			// An OAuth grant is revoked first, best effort: deleting the row
+			// alone would leave a live refresh token at the server.
+			revoked := false
+			if prev.Usage == credential.UsageOAuth && c.OAuth != nil {
+				if revoked, err = c.OAuth.RevokeBeforeDelete(ctx, id); err != nil {
+					return prev, err
+				}
+			}
+			if revoked {
+				// A caller that leaves now does not stop it half-way.
+				ctx = context.WithoutCancel(ctx)
+			}
+			if m, found, err = del(ctx, id); err == nil && !found {
+				err = errNothingDeleted
+			}
+			if err != nil && revoked {
+				err = fmt.Errorf("%w: %w", credential.ErrGrantRevoked, err)
+			}
+			return m, err
+		})
+	if errors.Is(err, errNothingDeleted) {
+		err = nil
+	}
 	if errors.Is(err, credential.ErrPlacementConflict) {
 		return placedForAgent("delete", in.Name), nil
 	}
-	c.recordDelete(ctx, id, m, found, err)
 	if err != nil {
 		return credentialWriteFailure("delete", err), nil
 	}
@@ -444,6 +463,11 @@ func credentialMeta(row credential.Meta, note string) map[string]any {
 	// resolve until the holder or an operator stores it again.
 	if row.FormerHolder {
 		m["former_holder"] = true
+	}
+	// The same of who set lend_to: no child may use it through the lend until
+	// the holder or an operator sets it again.
+	if row.LendFormerHolder {
+		m["lend_former_holder"] = true
 	}
 	if row.Username != "" {
 		m["username"] = row.Username
