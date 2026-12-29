@@ -969,7 +969,7 @@ func (s *Server) scimSyncUser(ctx context.Context, c scimCtx, row store.SCIMUser
 		return nil
 	}
 	if errors.Is(err, errAccountUnlinked) {
-		// scimResync finds the unlink too, and only takes memberships away.
+		// scimResync finds the unlink too: the user leaves groups, joins none.
 		if nerr := errors.Join(s.scimNarrow(ctx, c, row.Subject, st.accessMode), s.scimResync(ctx, c, []string{row.Subject})); nerr != nil {
 			return nerr
 		}
@@ -978,7 +978,7 @@ func (s *Server) scimSyncUser(ctx context.Context, c scimCtx, row store.SCIMUser
 }
 
 // scimAccountUnlinked reports whether the SCIM account behind a user was
-// unlinked from it: the gate may then take access away but give none. An
+// unlinked from it: the gate may then give the user nothing. An
 // account with neither a user nor a recorded unlink (one unlinked before
 // unlinks were recorded) is not: the next update links it again, as
 // resolveAssertion does, and an operator could not, since the link route works
@@ -1352,46 +1352,83 @@ func scimMemberError(w http.ResponseWriter, err error) {
 }
 
 // scimResync re-runs the gate's group sync for subjects whose SCIM
-// memberships changed. A disabled user is skipped: its removal policy owns
-// its memberships (the unbind stage), and a sync must not undo it. A user
-// whose account was unlinked only loses memberships. The tenant's group list
-// is read once for all of them (again only after a sync created a group), not
-// once per member.
+// memberships changed. A member that fails holds none of the others up: the
+// SCIM memberships are stored already, so a repeated push finds no change and
+// would never sync them. The error names the first failure.
 func (s *Server) scimResync(ctx context.Context, c scimCtx, subjects []string) error {
-	var all []store.GroupRow
-	stale := true
+	var groups scimTenantGroups
+	var first error
+	failed := 0
 	for _, sub := range subjects {
-		u, err := s.store.UserGet(ctx, c.tenant, sub)
-		if err != nil {
-			if isNotFound(err) {
-				continue
+		if err := s.scimResyncOne(ctx, c, sub, &groups); err != nil {
+			failed++
+			if first == nil {
+				first = err
 			}
-			return err
-		}
-		if u.Status == "disabled" {
-			continue
-		}
-		groups, err := s.scimAssertedGroups(ctx, c, sub)
-		if err != nil {
-			return err
-		}
-		asserted := identity.AssertedGroups(c.g.Identity, authgate.Assertion{Groups: groups})
-		if stale {
-			if all, err = s.store.GroupList(ctx, c.tenant); err != nil {
-				return err
+			if ctx.Err() != nil {
+				break
 			}
 		}
-		unlinked, err := s.scimAccountUnlinked(ctx, c, sub)
-		if err != nil {
-			return err
-		}
-		_, _, created, err := s.syncGroupsWith(ctx, c.g, c.tenant, sub, asserted, all, unlinked)
-		if err != nil {
-			return err
-		}
-		stale = created
+	}
+	if first != nil {
+		return fmt.Errorf("%d of %d members not fully synced, the first: %w", failed, len(subjects), first)
 	}
 	return nil
+}
+
+// scimTenantGroups is the tenant's group list, read once for all the members
+// of a push (again only after a sync created a group), not once per member.
+type scimTenantGroups struct {
+	all  []store.GroupRow
+	read bool
+}
+
+// scimResyncOne syncs one subject. A disabled user is skipped: its removal
+// policy owns its memberships (the unbind stage), and a sync must not undo it.
+// A user whose account was unlinked, or may have been, leaves groups as any
+// user does and joins none.
+func (s *Server) scimResyncOne(ctx context.Context, c scimCtx, sub string, tenant *scimTenantGroups) error {
+	u, err := s.store.UserGet(ctx, c.tenant, sub)
+	if err != nil {
+		if isNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if u.Status == "disabled" {
+		return nil
+	}
+	groups, err := s.scimAssertedGroups(ctx, c, sub)
+	if err != nil {
+		return err
+	}
+	asserted := identity.AssertedGroups(c.g.Identity, authgate.Assertion{Groups: groups})
+	if !tenant.read {
+		if tenant.all, err = s.store.GroupList(ctx, c.tenant); err != nil {
+			return err
+		}
+	}
+	held := ""
+	unlinked, uerr := s.scimAccountUnlinked(ctx, c, sub)
+	switch {
+	case uerr != nil:
+		held = "whether the user's account is linked to this gate could not be read"
+	case unlinked:
+		held = "the user's account was unlinked from this gate"
+	}
+	_, _, created, err := s.syncGroupsWith(ctx, c.g, c.tenant, sub, asserted, tenant.all, held)
+	tenant.read = !created
+	return errors.Join(uerr, err)
+}
+
+// someNames writes a list of groups for an audit reason, bounded.
+func someNames(names []string) string {
+	const most = 20
+	sorted := slices.Sorted(slices.Values(names))
+	if len(sorted) <= most {
+		return strings.Join(sorted, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(sorted[:most], ", "), len(sorted)-most)
 }
 
 func validSCIMGroup(in *scimGroupIn) (string, error) {

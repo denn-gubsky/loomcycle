@@ -445,17 +445,17 @@ func (s *Server) syncGroups(ctx context.Context, g config.AuthGate, tenant, subj
 	if err != nil {
 		return nil, nil, err
 	}
-	added, removed, _, err = s.syncGroupsWith(ctx, g, tenant, subject, asserted, all, false)
+	added, removed, _, err = s.syncGroupsWith(ctx, g, tenant, subject, asserted, all, "")
 	return added, removed, err
 }
 
 // syncGroupsWith is syncGroups over a group listing the caller read (one
 // listing for many subjects); created reports that it made a group, so the
-// caller's listing is stale. unlinked says the user's account was unlinked from
-// the gate: only what takes a membership away is applied, and what is held back
-// is audited.
+// caller's listing is stale. held says why the gate may give the user nothing
+// (their account was unlinked from it), or is "" when it may: the removals are
+// then made as for any user, and the joins are held and audited.
 func (s *Server) syncGroupsWith(ctx context.Context, g config.AuthGate, tenant, subject string, asserted []string,
-	all []store.GroupRow, unlinked bool) (added, removed []string, created bool, err error) {
+	all []store.GroupRow, held string) (added, removed []string, created bool, err error) {
 	m := g.Identity
 	if m == nil || !m.SyncGroups || !m.Trusted {
 		return nil, nil, false, nil
@@ -469,11 +469,15 @@ func (s *Server) syncGroupsWith(ctx context.Context, g config.AuthGate, tenant, 
 		groups[i] = identity.Group{TenantID: r.TenantID, Name: r.Name, ExternalID: r.ExternalID, Description: r.Description, CreatedBy: r.CreatedBy}
 	}
 	plan := identity.SyncPlan(g.Name, tenant, m, asserted, groups, current)
-	if unlinked && len(plan.Add) > 0 {
-		s.recordAuthEvent(audit.Event{Action: "auth_gate_sync_refused", AuthGate: g.Name, TargetTenant: tenant, TargetSubject: subject,
-			AuthReason: fmt.Sprintf("%d group memberships not added: the user's account was unlinked from this gate", len(plan.Add))})
-	}
-	if unlinked {
+	if held != "" {
+		// Every join, one of a group whose lists only deny included: the
+		// lists do not say all that a group's name opens (an exemption, a
+		// declared measure, a part of a shared surface, an app that reads
+		// the groups claim), and the last two cannot be looked up.
+		if len(plan.Add) > 0 {
+			s.recordAuthEvent(audit.Event{Action: "auth_gate_sync_refused", AuthGate: g.Name, TargetTenant: tenant, TargetSubject: subject,
+				AuthReason: held + "; not added to " + someNames(plan.Add)})
+		}
 		plan.Create, plan.Add = nil, nil
 	}
 	plan, err = s.aclDropExemptGroupClaims(ctx, g.Name, tenant, subject, plan)
