@@ -525,7 +525,7 @@ func TestOAuthConnectStart_RestoredStaticClientWithoutItsSecretIsRefused(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.st.CredentialDefPut(context.Background(), rowWith(oauthID("restored"), def)); err != nil {
+	if _, err := putRaw(context.Background(), h.e, rowWith(oauthID("restored"), def)); err != nil {
 		t.Fatal(err)
 	}
 	_, err = h.m.ConnectStart(context.Background(), oauthID("restored"), starterReq)

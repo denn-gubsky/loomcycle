@@ -4615,6 +4615,19 @@ type CredentialDefStore interface {
 	// row holds something else; *ErrNotFound when there is no row. It never
 	// creates one.
 	CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error)
+	// CredentialDefInsert creates row, and reports false (writing nothing)
+	// when its (tenant_id, scope, scope_id, name) key is already taken: a
+	// create-only write, so of two replicas creating one name one is told.
+	CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error)
+	// CredentialDefReplace writes every field of row (as CredentialDefPut
+	// does over an existing row) ONLY while the stored row still has prev's
+	// definition, placed_by and lend_to. Unlike CredentialDefPutIf it also
+	// moves placed_by and lend_to, so it also compares them. false, and
+	// nothing written, when the row changed or is gone.
+	CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error)
+	// CredentialDefDeleteIf deletes prev's row ONLY while its definition and
+	// placed_by are still prev's. false when the row changed or is gone.
+	CredentialDefDeleteIf(ctx context.Context, prev credentialdef.Row) (bool, error)
 	// CredentialDefSetLendTo sets lend_to (RFC IK) on the (tenant_id, scope,
 	// scope_id, name) row ONLY while its placed_by equals placedBy, and
 	// touches nothing else: never the definition, expiry or placed_by.

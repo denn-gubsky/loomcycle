@@ -199,7 +199,7 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 		return errBusiness(fmt.Sprintf("create: conflict: %q in that %s scope was not placed by you", in.Name, id.Scope),
 			"It is the "+id.Scope+"'s own credential, or another operator's placement; choose another name, or ask whoever placed it."), nil
 	case err != nil:
-		return errFrom("create: "+err.Error(), err), nil
+		return credentialWriteFailure("create", err), nil
 	}
 	c.recordPlacementBy(ctx, "credential_placed", id, placer, reason)
 	return jsonResult(credentialMeta(row, "stored"))
@@ -215,7 +215,7 @@ func (c *CredentialDef) execPlaceDelete(ctx context.Context, id credential.Ident
 		return errBusiness(fmt.Sprintf("delete: conflict: %q in that %s scope was not placed for it", id.Name, id.Scope),
 			"Only a placed credential is deleted this way; its owner deletes its own."), nil
 	case err != nil:
-		return errFrom("delete: "+err.Error(), err), nil
+		return credentialWriteFailure("delete", err), nil
 	}
 	if found {
 		c.recordPlacementBy(ctx, "credential_place_deleted", id, placedBy, "deleted_by_placer")

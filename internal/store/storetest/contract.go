@@ -506,7 +506,7 @@ func Run(t *testing.T, factory Factory) {
 		{"VolumeDefTenantIsolation", testVolumeDefTenantIsolation},
 		{"CredentialDefScopeIsolation", testCredentialDefScopeIsolation},
 		{"CredentialDefPutIfWritesOnlyWhenDefinitionUnchanged", testCredentialDefPutIfWritesOnlyWhenDefinitionUnchanged},
-		{"CredentialDefPutIfMissingRowIsNotFound", testCredentialDefPutIfMissingRowIsNotFound},
+		{"CredentialDefConditionalWrites", testCredentialDefConditionalWrites},
 		{"CredentialDefListAllSpansTenantsAndScopes", testCredentialDefListAllSpansTenantsAndScopes},
 		{"VolumeDefDelete", testVolumeDefDelete},
 		{"VolumeDefList", testVolumeDefList},
