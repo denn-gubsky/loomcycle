@@ -24,7 +24,7 @@ func TestDoctor_ReportsWhoMayAuthorCodeAndWhatIsStored(t *testing.T) {
 	}{
 		"one principal": {stubConfig{}, []string{"[PASS]  Code authoring", "member (LOOMCYCLE_CODEJS_AUTHORING is not set and at most one principal exists)"}},
 		"several": {stubConfig{codeAuthors: codeauthor.Decide("", codeauthor.Count{Principals: 3}), codeReport: member},
-			[]string{"[PASS]  Code authoring", "admin (LOOMCYCLE_CODEJS_AUTHORING is not set and 3 principals exist)", "[WARN]  Stored code", `hook "gate" version 4, tenant acme, author member`}},
+			[]string{"[PASS]  Code authoring", "admin (LOOMCYCLE_CODEJS_AUTHORING is not set and 3 principals exist: closed; set the value explicitly to reopen)", "[WARN]  Stored code", "1 of 2 definitions in force hold code no operator is known to have stored", `hook "gate" version 4, tenant acme, author member`}},
 		"opened": {stubConfig{codeAuthors: codeauthor.Decide(codeauthor.Tenant, codeauthor.Count{Gate: true})},
 			[]string{"[WARN]  Code authoring", "while a sign-in gate is configured"}},
 		"store down": {stubConfig{codeErr: errors.New("no connection")}, []string{"[WARN]  Code authoring", "not checked: no connection"}},
@@ -80,5 +80,33 @@ func TestCodeAuthoring_CountsASQLiteStoreAndMakesNone(t *testing.T) {
 	}
 	if len(rep.Unvouched) != 1 || rep.Unvouched[0].Name != "coded" || rep.Unvouched[0].Author != "member" {
 		t.Errorf("report = %+v", rep)
+	}
+}
+
+// Code stored before the upgrade has no recorded author, whoever the row marks:
+// doctor warns, and does not say an operator stored it.
+func TestCodeAuthoring_CodeFromBeforeTheUpgradeIsAWarning(t *testing.T) {
+	dir, ctx := t.TempDir(), context.Background()
+	st, err := sqlite.Open(filepath.Join(dir, "loomcycle.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.AgentDefCreate(ctx, store.AgentDefRow{DefID: "def_old", Name: "coded", TenantID: "acme", ContentSHA256: "x",
+		Definition: []byte(`{"provider":"code-js","code_body":"SECRETBODY"}`), OperatorAuthored: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AgentDefSetActive(ctx, "acme", "coded", "def_old", "", store.DefPromoter{}); err != nil {
+		t.Fatal(err)
+	}
+	rc := &realConfig{cfg: &config.Config{}}
+	rc.cfg.Env.DataDir = dir
+	d, rep, err := rc.CodeAuthoring(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := runDoctorWith(t, &stubConfig{codeAuthors: d, codeReport: rep})
+	if !strings.Contains(out, "author unknown") || strings.Contains(out, "all stored by an operator") || strings.Contains(out, "SECRETBODY") {
+		t.Errorf("want the old agent named with an unknown author:\n%s", out)
 	}
 }

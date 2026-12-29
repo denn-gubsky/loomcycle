@@ -19,7 +19,7 @@ func TestMigrate_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	row, err := s.AgentDefCreate(ctx, store.AgentDefRow{DefID: "def_old", Name: "old", TenantID: "acme",
-		Definition: []byte(`{"provider":"code-js","code_body":"function run(){}"}`), ContentSHA256: "x", CodeAuthorClass: store.CodeAuthorAdmin})
+		Definition: []byte(`{"provider":"code-js","code_body":"function run(){}"}`), ContentSHA256: "x", CodeAuthorClass: store.CodeAuthorAdmin, OperatorAuthored: true})
 	if err != nil {
 		t.Fatal(err)
 	}

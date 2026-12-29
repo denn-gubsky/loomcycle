@@ -32,7 +32,10 @@ func TestMigrate0197_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown(t *testing.T
 	}
 	defer st.Close()
 	if _, err := st.AgentDefCreate(ctx, store.AgentDefRow{DefID: "def_old", Name: "old", TenantID: "acme",
-		Definition: []byte(`{"provider":"code-js","code_body":"function run(){}"}`), ContentSHA256: "x", CodeAuthorClass: store.CodeAuthorAdmin}); err != nil {
+		Definition: []byte(`{"provider":"code-js","code_body":"function run(){}"}`), ContentSHA256: "x", CodeAuthorClass: store.CodeAuthorAdmin, OperatorAuthored: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AgentDefSetActive(ctx, "acme", "old", "def_old", "", store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	m, err := newMigrator(storeDSN)
@@ -48,5 +51,12 @@ func TestMigrate0197_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown(t *testing.T
 	got, err := st.AgentDefGet(ctx, "def_old")
 	if err != nil || got.CodeAuthorClass != "" {
 		t.Errorf("author %q (%v), want none recorded", got.CodeAuthorClass, err)
+	}
+	var seen []store.ActiveCodeDef
+	if err := st.EachActiveCodeDef(ctx, func(d store.ActiveCodeDef) error { seen = append(seen, d); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0].Name != "old" || seen[0].Author != "" {
+		t.Errorf("active code definitions = %+v, want the old one with no author, though an operator is marked on it", seen)
 	}
 }

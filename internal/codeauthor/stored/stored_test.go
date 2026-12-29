@@ -34,7 +34,7 @@ func TestRead_ListsWhatNoOperatorVouchesFor(t *testing.T) {
 	const agent = `{"code_body":"SECRETBODY"}`
 	r := fakeReader{defs: []store.ActiveCodeDef{
 		def("agent", "admin", store.CodeAuthorAdmin, agent),
-		def("agent", "legacy", store.CodeAuthorOperator, agent),
+		def("agent", "legacy", "operator", agent),
 		def("agent", "tenant-op", store.CodeAuthorTenantOperator, agent),
 		def("agent", "member", store.CodeAuthorMember, agent),
 		def("agent", "old", "", agent),
@@ -62,7 +62,7 @@ func TestRead_ListsWhatNoOperatorVouchesFor(t *testing.T) {
 		}
 		return out
 	}
-	always := []string{"agent member by member", "agent old by unknown", "agent kept by unknown", "team run by run", "hook hook by member"}
+	always := []string{"agent member by member", "agent legacy by unknown", "agent old by unknown", "agent kept by unknown", "team run by run", "hook hook by member"}
 	if got, want := names(codeauthor.Admin), append([]string{"agent tenant-op by tenant_operator"}, always...); !reflect.DeepEqual(got, want) {
 		t.Errorf("admin: %q, want %q", got, want)
 	}

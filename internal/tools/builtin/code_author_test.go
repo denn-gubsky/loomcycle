@@ -428,46 +428,62 @@ func TestCodeAuthoring_CodeInForceAsksForNoAuthor(t *testing.T) {
 	}
 }
 
-// Code stored before the author was recorded stays of an unknown author when an
-// operator of the tenant saves it on: that version is operator-authored, and
-// the report must not take the mark for the code's.
+// Code stored before the author was recorded is of an unknown author, though the
+// row says an operator wrote it: that may be the tenant's. It is listed, and
+// stays unknown when an operator of the tenant saves it on; the deployment's
+// operator saving it vouches for it.
 func TestCodeAuthoring_CodeOfAnUnknownAuthorStaysReported(t *testing.T) {
 	ctx := context.Background()
 	for _, fam := range codeFamilies() {
-		t.Run(fam.name, func(t *testing.T) {
-			f := newCodeAuthorFix(t, fixedCodeAuthors{value: codeauthor.Admin})
-			raw, err := json.Marshal(fam.overlay(t, codeOne))
-			if err != nil {
-				t.Fatal(err)
-			}
-			by := store.DefPromoter{Class: store.DefPromoterMember, Subject: &authz.SubjectRef{TenantID: "acme", Subject: "bob", Class: "member"}}
-			switch fam.name {
-			case "agent":
-				_, err = f.st.AgentDefCreate(ctx, store.AgentDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
-				err = errors.Join(err, f.st.AgentDefSetActive(ctx, "acme", "coded", "old", "", by))
-			case "team":
-				_, err = f.st.TeamDefCreate(ctx, store.TeamDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
-				err = errors.Join(err, f.st.TeamDefSetActive(ctx, "acme", "coded", "old", "", store.TeamDefPromoter{}))
-			case "hook":
-				_, err = f.st.HookDefCreate(ctx, store.HookDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
-				err = errors.Join(err, f.st.HookDefSetActive(ctx, "acme", "coded", "old", "", by))
-			default:
-				t.Fatalf("no row for family %q", fam.name)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			out := mustCall(t, fam.tool(f), callerTenantOp.ctx(t, authz.ModeCompat, false),
-				map[string]any{"op": "fork", "name": "coded", "promote": true, "overlay": fam.other(t, codeOne)})
-			id, _ := out["def_id"].(string)
-			if got := fam.class(t, f, id); id == "" || id == "old" || got != store.CodeAuthorUnknown {
-				t.Errorf("version %q records the author %q, want unknown", id, got)
-			}
-			rep, err := stored.Read(ctx, f.st, codeauthor.Admin)
-			if err != nil || len(rep.Unvouched) != 1 || rep.Unvouched[0].DefID != id {
-				t.Errorf("report = %+v (%v), want the new version listed", rep, err)
-			}
-		})
+		for _, marked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/operator-marked=%v", fam.name, marked), func(t *testing.T) {
+				f := newCodeAuthorFix(t, fixedCodeAuthors{value: codeauthor.Admin})
+				raw, err := json.Marshal(fam.overlay(t, codeOne))
+				if err != nil {
+					t.Fatal(err)
+				}
+				by := store.DefPromoter{Class: store.DefPromoterMember, Subject: &authz.SubjectRef{TenantID: "acme", Subject: "bob", Class: "member"}}
+				if marked {
+					by = store.DefPromoter{Class: store.DefPromoterOperator, Subject: &authz.SubjectRef{TenantID: "acme", Subject: "ops", Class: "operator"}}
+				}
+				switch fam.name {
+				case "agent":
+					_, err = f.st.AgentDefCreate(ctx, store.AgentDefRow{DefID: "old", OperatorAuthored: marked, TenantID: "acme", Name: "coded", Definition: raw})
+					err = errors.Join(err, f.st.AgentDefSetActive(ctx, "acme", "coded", "old", "", by))
+				case "team":
+					_, err = f.st.TeamDefCreate(ctx, store.TeamDefRow{DefID: "old", OperatorAuthored: marked, TenantID: "acme", Name: "coded", Definition: raw})
+					err = errors.Join(err, f.st.TeamDefSetActive(ctx, "acme", "coded", "old", "", store.TeamDefPromoter{}))
+				case "hook":
+					_, err = f.st.HookDefCreate(ctx, store.HookDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
+					err = errors.Join(err, f.st.HookDefSetActive(ctx, "acme", "coded", "old", "", by))
+				default:
+					t.Fatalf("no row for family %q", fam.name)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				listed := func(id string) {
+					t.Helper()
+					rep, err := stored.Read(ctx, f.st, codeauthor.Admin)
+					if err != nil || len(rep.Unvouched) != 1 || rep.Unvouched[0].DefID != id || rep.Unvouched[0].Author != store.CodeAuthorUnknown {
+						t.Errorf("report = %+v (%v), want %q listed as unknown", rep, err, id)
+					}
+				}
+				listed("old")
+				out := mustCall(t, fam.tool(f), callerTenantOp.ctx(t, authz.ModeCompat, false),
+					map[string]any{"op": "fork", "name": "coded", "promote": true, "overlay": fam.other(t, codeOne)})
+				id, _ := out["def_id"].(string)
+				if got := fam.class(t, f, id); id == "" || id == "old" || got != store.CodeAuthorUnknown {
+					t.Errorf("version %q records the author %q, want unknown", id, got)
+				}
+				listed(id)
+				mustCall(t, fam.tool(f), callerAdmin.ctx(t, authz.ModeCompat, false),
+					map[string]any{"op": "fork", "name": "coded", "promote": true, "overlay": fam.field})
+				if rep, err := stored.Read(ctx, f.st, codeauthor.Admin); err != nil || rep.Total != 1 || len(rep.Unvouched) != 0 {
+					t.Errorf("after the operator saved it: %+v (%v), want it vouched for", rep, err)
+				}
+			})
+		}
 	}
 }
 

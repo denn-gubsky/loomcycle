@@ -146,6 +146,8 @@ func TestCodeAuthoring_WhoIsToldWhat(t *testing.T) {
 	resp, raw := e.do(http.MethodGet, "/v1/_code_authoring", legacy, "", nil)
 	if m, _ := decoded(raw).(map[string]any); resp.StatusCode != http.StatusOK || m["value"] != "admin" || m["explicit"] != false || m["principals"] != float64(5) {
 		t.Errorf("the operator's report: %d %s", resp.StatusCode, raw)
+	} else if reason, _ := m["reason"].(string); !strings.Contains(reason, "closed; set the value explicitly to reopen") {
+		t.Errorf("the operator is not told how to reopen it: %q", reason)
 	}
 	_, raw = e.do(http.MethodPost, "/v1/_authz/explain", operator,
 		`{"action":{"name":"author"},"resource":{"type":"def","id":"agent/coded"}}`, nil)

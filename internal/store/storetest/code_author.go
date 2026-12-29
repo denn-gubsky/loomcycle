@@ -133,8 +133,8 @@ func testEachActiveCodeDef(t *testing.T, s store.Store) {
 	want := []string{
 		"agent acme/a-member ca-1 by member",
 		"agent acme/b-unknown ca-3 by ",
-		"agent zeta/a-legacy-operator ca-2 by operator",
-		"hook acme/h-legacy ch-1 by operator",
+		"agent zeta/a-legacy-operator ca-2 by ",
+		"hook acme/h-legacy ch-1 by ",
 		"hook acme/h-member ch-2 by member",
 		"team acme/t ct-1 by tenant_operator",
 	}
