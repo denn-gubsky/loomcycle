@@ -688,4 +688,7 @@ export const registry: Catalog = {
   "hookdef.timeout_ms.label": "Тайм-аут (мс)",
   "hookdef.timeout_ms.hint": "Скільки може тривати один виклик, перш ніж його вважатимуть невдалим.",
   "hookdef.timeout_ms.unsetMeans": "типове значення середовища виконання",
+  "hookdef.root_metadata_keys.label": "Ключі метаданих кореневого запуску",
+  "hookdef.root_metadata_keys.hint": "Ключі метаданих, з якими почато запуск на вершині дерева. Кожен виклик несе лише ці ключі; ключ, якого запуск не має, пропускається, тому хук, що щось охороняє, має відмовляти, якщо його ключа немає. Не для channel_publish.",
+  "hookdef.root_metadata_keys.unsetMeans": "метадані не надсилаються",
 };

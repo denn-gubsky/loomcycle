@@ -45,5 +45,8 @@ export const hookDefRegistry: DefRegistry = {
     { key: "timeout_ms", label: "Timeout (ms)", group: "failure", type: "int", min: 0,
       hint: "How long one call may take before it counts as failed.",
       unsetMeans: "the runtime default" },
+    { key: "root_metadata_keys", label: "Root metadata keys", group: "body", type: "string-list",
+      hint: "Keys of the metadata the run at the top of the tree was started with. Each call carries those keys and no others; a key that run does not have is left out, so a hook that guards something must refuse when its key is missing. Not for channel_publish.",
+      unsetMeans: "no metadata is sent" },
   ],
 };
