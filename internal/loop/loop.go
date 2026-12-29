@@ -5942,6 +5942,7 @@ func HookIdentity(ctx context.Context, agent string, iteration int) hooks.Identi
 		Tenant:      ident.TenantID,
 		RunID:       tools.RunID(ctx),
 		ParentRunID: tools.ParentRunID(ctx),
+		RootRunID:   ident.RootRunID,
 		Iteration:   iteration,
 	}
 }

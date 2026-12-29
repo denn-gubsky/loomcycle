@@ -2,7 +2,7 @@
 
 [Tools and tool policy](../TOOLS.md)
 
-Middleware around an agent's tool dispatch and its run. An agent's definition attaches hooks — per tool (a `tools:` entry `{name, hooks: {pre, post, post_failure}}`) and per agent (`hooks:` for run events and all-tool events) — as inline webhooks `{name, url, fail_mode, timeout_ms}` or HookDef names (`gate`, `gate@3`). A run takes its agent's hooks verbatim when it starts and fires exactly those; there is no global registration. See the `hooks` help topic (`Context op=help topic=hooks`) for the full shape.
+Middleware around an agent's tool dispatch and its run. An agent's definition attaches hooks — per tool (a `tools:` entry `{name, hooks: {pre, post, post_failure}}`) and per agent (`hooks:` for run events and all-tool events) — as inline webhooks `{name, url, fail_mode, timeout_ms, headers, root_metadata_keys}` or HookDef names (`gate`, `gate@3`). A run takes its agent's hooks verbatim when it starts and fires exactly those; there is no global registration. See the `hooks` help topic (`Context op=help topic=hooks`) for the full shape.
 
 The canonical use case is **wrapping untrusted content** from `WebFetch` / `HTTP` / MCP results in trust-boundary markers so a downstream LLM treats payloads as data rather than instructions. Other shapes the seam supports: per-tool quotas, audit logs, content sanitisation, soft-deny patterns ("you tried to fetch X; here's a redacted version instead"), OTEL spans tied to tool invocations.
 
@@ -19,7 +19,7 @@ A webhook hook is a `POST` of JSON to its `url`, with the hook's configured `hea
 {
   "phase": "pre", "owner": "agent:company-researcher", "hook_name": "gate",
   "agent": "company-researcher", "user_id": "...", "agent_id": "...",
-  "run_id": "...", "parent_run_id": "...", "iteration": 3,
+  "run_id": "...", "parent_run_id": "...", "root_run_id": "...", "iteration": 3,
   "tool_call": { "id": "...", "name": "WebFetch", "input": { "url": "..." } }
 }
 → { "input": {...} }                                 // rewrite the input
@@ -33,7 +33,7 @@ A webhook hook is a `POST` of JSON to its `url`, with the hook's configured `hea
 {
   "phase": "post", "owner": "agent:company-researcher", "hook_name": "wrap",
   "agent": "company-researcher", "user_id": "...", "agent_id": "...",
-  "run_id": "...", "parent_run_id": "...", "iteration": 3,
+  "run_id": "...", "parent_run_id": "...", "root_run_id": "...", "iteration": 3,
   "tool_call": { "id": "...", "name": "WebFetch", "input": {...} },
   "tool_result": { "is_error": false, "text": "...page body...",
                    "error": { "category": "...", "retryable": false } }
@@ -41,6 +41,11 @@ A webhook hook is a `POST` of JSON to its `url`, with the hook's configured `hea
 → { "result": { "is_error": false, "text": "<untrusted>...</untrusted>" } }
 → { "additional_context": "..." }                    // appended to the result's text
 → {} or 204                                          // no change
+```
+
+**What the run was started for.** `root_run_id` is the run at the top of the tree (the run itself when nothing spawned it). A hook that lists `root_metadata_keys`, at most 16, also gets `root_metadata`: those keys of the metadata the top run was started with, and no others. See the `hooks` help topic for its limits.
+```json
+"root_run_id": "r_1", "root_metadata": { "project": "atlas" }
 ```
 
 A picture in a tool's result is not sent to a post hook. It is dropped when the hook answers `is_error: true`. An MCP server's picture (`image_results: model`) is also dropped when the hook changes the text.

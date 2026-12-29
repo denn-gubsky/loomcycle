@@ -28,6 +28,7 @@ func (s *Server) resetTestHooks() *hooks.Set {
 	}
 	d := hooks.NewDispatcherWithPrivateHosts(set, nil, allow)
 	d.SetCodeRunner(s.codeHooks)
+	d.SetRootMetadata(s.hookRootMetadata)
 	s.hookDispatcher = d
 	return set
 }

@@ -83,6 +83,9 @@ func (s *Server) resolveRunHooks(ctx context.Context, agentName string, def conf
 	if err := requested.RefuseCredentials(); err != nil {
 		return hooks.FailedSet(fmt.Errorf("the run's hooks: %w", err))
 	}
+	if err := requested.RefuseRootMetadata(); err != nil {
+		return hooks.FailedSet(fmt.Errorf("the run's hooks: %w", err))
+	}
 	set := hooks.NewSet()
 	// The additions are registered FIRST, so they sit outside the agent's own
 	// hooks: a pre chain runs in listed order, so the agent's gates decide on

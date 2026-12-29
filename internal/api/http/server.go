@@ -986,6 +986,7 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		toolPanics:     tools.NewPanicCounter(),
 		deprecatedUse:  newDeprecatedUse(slog.Default()),
 	}
+	s.hookDispatcher.SetRootMetadata(s.hookRootMetadata)
 	// RFC BH: the turn-cancel registry builds its cancel cause via loop.TurnCancelCause
 	// (the loop recognizes it to PARK the run instead of terminating). Injected here
 	// so the leaf turncancel package stays free of internal/loop; wired at
@@ -9100,7 +9101,7 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	}
 	// pre_compact hooks may refuse the compaction — before the summary spends a
 	// model call. Refused as a 409 naming the hook, so the caller knows why.
-	hookIdent := hooks.Identity{Agent: run.Agent, UserID: run.UserID, AgentID: run.AgentID, Tenant: run.TenantID, RunID: runID}
+	hookIdent := s.storedRunHookIdentity(ctx, run)
 	hookCtx := s.withHookRun(ctx, hookIdent)
 	if s.hookDispatcher != nil {
 		gate := s.hookDispatcher.RunGate(hookCtx, hookIdent, hooks.PhasePreCompact,
@@ -10175,11 +10176,18 @@ func (s *Server) observeRunEnd(meta runStateMeta, status store.RunStatus, stopRe
 	}
 	ident := hooks.Identity{
 		Agent: meta.Agent, UserID: meta.UserID, AgentID: meta.AgentID, Tenant: meta.TenantID,
-		RunID: meta.RunID, ParentRunID: meta.ParentRunID,
+		RunID: meta.RunID, ParentRunID: meta.ParentRunID, RootRunID: meta.RootRunID,
 	}
 	// The run is over: its hooks fire this once more and are then forgotten.
 	defer s.runHookSets.Delete(meta.RunID)
-	s.hookDispatcher.Observe(s.withHookRun(context.Background(), ident), ident, hooks.PhaseRunEnd,
+	ctx := s.withHookRun(context.Background(), ident)
+	if ident.RootRunID == "" && s.store != nil && s.hookDispatcher.Matches(ctx, ident, hooks.PhaseRunEnd) {
+		// A walk's meta, and one built to close a lost run, carry no root.
+		if run, err := s.store.GetRun(ctx, meta.RunID); err == nil {
+			ident.RootRunID = store.ServedRootRunID(ctx, s.store.GetRun, run)
+		}
+	}
+	s.hookDispatcher.Observe(ctx, ident, hooks.PhaseRunEnd,
 		hooks.LifecycleInfo{Status: string(status), StopReason: stopReason, Error: errMsg, FinalText: finalText})
 }
 
