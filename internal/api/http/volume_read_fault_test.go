@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -91,7 +92,7 @@ func TestSubRunPolicy_UnreadableVolumeRefusesTheChild(t *testing.T) {
 	failing.Store(true)
 
 	def := srv.cfg().Agents["worker"]
-	_, _, _, err := srv.decideSubRunPolicy(context.Background(), "worker", def, false, tools.RunPolicy{}, runConfigRecord{})
+	_, _, _, err := srv.decideSubRunPolicy(authz.WithMode(context.Background(), srv.aclMode()), "worker", def, false, tools.RunPolicy{}, runConfigRecord{})
 	if !errors.Is(err, store.ErrVolumeUnavailable) {
 		t.Fatalf("err = %v, want ErrVolumeUnavailable", err)
 	}
