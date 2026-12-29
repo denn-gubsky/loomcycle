@@ -98,21 +98,55 @@ func resolveDynamicVolume(ctx context.Context, st VolumeDefStore, tenantID, name
 		if errors.As(err, &nf) {
 			return VolumeSpec{}, false, nil
 		}
-		// The cause is logged and not returned: a database error can name the
-		// server and its user, and this error reaches the run's caller.
-		slog.WarnContext(ctx, "volume: read the stored volume failed", "volume", name, "tenant", tenantID, "err", err)
-		return VolumeSpec{}, false, fmt.Errorf("%w: volume %q could not be read", store.ErrVolumeUnavailable, name)
+		return VolumeSpec{}, false, VolumeReadError(ctx, tenantID, name, err)
 	}
 	var body volumeDefBody
 	if err := json.Unmarshal(row.Definition, &body); err != nil || body.Path == "" {
-		// Not store.ErrVolumeUnavailable: reading it again gives the same row, so
-		// it must not be reported as worth a retry.
-		slog.WarnContext(ctx, "volume: the stored definition cannot be decoded", "volume", name, "tenant", tenantID, "err", err)
-		return VolumeSpec{}, false, fmt.Errorf("volume %q: its stored definition cannot be read", name)
+		return VolumeSpec{}, false, VolumeReadError(ctx, tenantID, name, fmt.Errorf("%w: definition with no usable path: %v", store.ErrVolumeCorrupt, err))
 	}
 	mode := body.Mode
 	if mode == "" {
 		mode = "rw"
 	}
 	return VolumeSpec{Path: body.Path, Mode: mode, Source: "dynamic"}, true, nil
+}
+
+// VolumeReadError is what a caller is told when reading the stored volume name
+// failed with cause, which is anything but "no such row":
+//
+//   - the reader was cancelled: context.Canceled, so that the run it was read
+//     for ends cancelled and not failed on its volume. The ctx is asked too,
+//     since a driver may report the interrupt in its own words;
+//   - the row is there and unusable: store.ErrVolumeCorrupt;
+//   - anything else, a deadline included: store.ErrVolumeUnavailable, worth a
+//     retry.
+//
+// The cause is logged here and is not in the text: a database error can name
+// the server and its user, and this error reaches the run's caller.
+func VolumeReadError(ctx context.Context, tenantID, name string, cause error) error {
+	if errors.Is(cause, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return fmt.Errorf("volume %q was not read: %w", name, context.Canceled)
+	}
+	slog.WarnContext(ctx, "volume: the stored volume cannot be used", "volume", name, "tenant", tenantID, "err", cause)
+	if errors.Is(cause, store.ErrVolumeCorrupt) {
+		return &volumeFault{class: store.ErrVolumeCorrupt, text: fmt.Sprintf("the stored volume %q is damaged; an operator has to repair or remove it", name), cause: cause}
+	}
+	return &volumeFault{class: store.ErrVolumeUnavailable, text: fmt.Sprintf("volume %q could not be read", name), cause: cause}
+}
+
+// volumeFault is a volume that could not be resolved. It unwraps to its class
+// alone: with a deadline in the chain, a reader that takes one for the run's
+// own would record the run as cancelled (endQueuedRun).
+type volumeFault struct {
+	class error
+	text  string
+	cause error
+}
+
+func (e *volumeFault) Error() string { return e.class.Error() + ": " + e.text }
+func (e *volumeFault) Unwrap() error { return e.class }
+
+// LogValue gives a log line the cause that Error keeps from the caller.
+func (e *volumeFault) LogValue() slog.Value {
+	return slog.StringValue(fmt.Sprintf("%s (%v)", e.Error(), e.cause))
 }

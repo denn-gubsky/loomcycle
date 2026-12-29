@@ -14,6 +14,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -481,6 +482,40 @@ func TestReceiver_SpawnSetupError_503(t *testing.T) {
 	w := doPost(rec, "gh", body, h)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 (unknown agent setup error)", w.Code)
+	}
+}
+
+// undecodableVolume is a store whose volume row cannot be decoded.
+type undecodableVolume struct{}
+
+func (undecodableVolume) VolumeDefGetByName(context.Context, string, string) (store.VolumeDefRow, error) {
+	return store.VolumeDefRow{Definition: []byte(`{}`)}, nil
+}
+
+// A sender retries a 5xx. A run refused because its volume could not be read
+// is worth that; one refused by a corrupt volume row is not, and says so.
+func TestReceiver_VolumeFaultsTellASenderWhetherToRetry(t *testing.T) {
+	secret := "shhh"
+	_, _, corrupt := lookup.VolumeDef(context.Background(), nil, undecodableVolume{}, "acme", "work")
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{store.ErrVolumeUnavailable, http.StatusServiceUnavailable, "runtime_unavailable"},
+		{corrupt, http.StatusBadRequest, "volume_corrupt"},
+	} {
+		body := []byte(`{"goal":"a"}`)
+		wh := config.Webhook{Enabled: true, Delivery: "spawn", Agent: "a",
+			Auth: config.WebhookAuth{Kind: "hmac", Header: "X-Hub-Signature-256", SigningSecretEnv: "WH_SECRET"}}
+		rec := newTestReceiver(t, map[string]config.Webhook{"gh": wh}, &fakeRunner{runErr: tc.err}, nil,
+			map[string]string{"WH_SECRET": secret}, []string{"WH_SECRET"}, time.Unix(1_700_000_000, 0))
+		h := http.Header{}
+		h.Set("X-Hub-Signature-256", githubSig(secret, body))
+		w := doPost(rec, "gh", body, h)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) {
+			t.Errorf("%v → %d %s, want %d %s", tc.err, w.Code, w.Body, tc.status, tc.code)
+		}
 	}
 }
 

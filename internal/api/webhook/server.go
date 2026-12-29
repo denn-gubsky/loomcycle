@@ -980,6 +980,10 @@ func (rec *Receiver) spawnSetupErrorResponse(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, runner.ErrUnknownAgent), errors.Is(err, runner.ErrUnknownProvider), errors.Is(err, runner.ErrInvalidArgument):
 		writeError(w, http.StatusBadRequest, "invalid_run", "")
+	case errors.Is(err, store.ErrVolumeCorrupt):
+		// The API answers a 500, but senders retry a 5xx, and a resend is
+		// refused the same way until an operator repairs the volume.
+		writeError(w, http.StatusBadRequest, "volume_corrupt", "")
 	case errors.Is(err, runner.ErrTokenLimitExceeded):
 		// RFC AW: a per-scope hard token budget refused the run at admission.
 		// Mirror the HTTP run endpoint's 429 so a webhook client branches the

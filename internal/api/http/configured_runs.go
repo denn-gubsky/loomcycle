@@ -660,7 +660,7 @@ func (s *Server) handleStartConfiguredRun(w http.ResponseWriter, r *http.Request
 // registered to the status POST /v1/runs answers the same refusal with.
 func writeRunOnceError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, resolve.ErrOperatorKeyRestricted):
+	case errors.Is(err, resolve.ErrOperatorKeyRestricted), volumeFaultCode(err) != "":
 		writeResolveError(w, err)
 	case errors.Is(err, runner.ErrRateLimited):
 		writeRateLimited(w, err)
