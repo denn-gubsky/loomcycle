@@ -528,7 +528,7 @@ func columnsSection3() schemaPlan {
 		`ALTER TABLE volume_defs ADD COLUMN creator_subject TEXT`,
 		`ALTER TABLE volume_defs ADD COLUMN creator_class TEXT`,
 		// Who stored the code a definition carries; '' = no code, or not
-		// recorded. Mirrors postgres 0195.
+		// recorded. Mirrors postgres 0197.
 		`ALTER TABLE agent_defs ADD COLUMN code_author_class TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE teamdefs ADD COLUMN code_author_class TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE hook_defs ADD COLUMN code_author_class TEXT NOT NULL DEFAULT ''`,

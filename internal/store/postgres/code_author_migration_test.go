@@ -9,10 +9,10 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// TestMigrate0195_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown: a definition
+// TestMigrate0197_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown: a definition
 // of an earlier release says nothing about who wrote its code, and must not
 // read as the operator's; the migration goes down and up again.
-func TestMigrate0195_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown(t *testing.T) {
+func TestMigrate0197_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown(t *testing.T) {
 	dsn := pgDSNFromEnv(t)
 	ctx := context.Background()
 	schema := uniqueSchemaName(t)
@@ -40,7 +40,7 @@ func TestMigrate0195_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown(t *testing.T
 		t.Fatal(err)
 	}
 	defer closeMigrator(m)
-	for _, to := range []uint{194, 195} {
+	for _, to := range []uint{194, 197} {
 		if err := m.Migrate(to); err != nil {
 			t.Fatalf("migrate to %d: %v", to, err)
 		}

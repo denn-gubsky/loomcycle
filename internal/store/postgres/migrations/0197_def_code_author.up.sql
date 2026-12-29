@@ -1,4 +1,4 @@
--- 0195_def_code_author.up.sql — who stored the code a definition carries.
+-- 0197_def_code_author.up.sql — who stored the code a definition carries.
 --
 -- A code body runs in the server's own process, and since RFC JF only the
 -- operator of the deployment may store a new one unless the operator opened

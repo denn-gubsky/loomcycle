@@ -10,7 +10,7 @@ import (
 
 // TestMigrate_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown: a definition of
 // an earlier release says nothing about who wrote its code, and must not read
-// as the operator's. Mirrors postgres 0195.
+// as the operator's. Mirrors postgres 0197.
 func TestMigrate_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy_code.db")
 	ctx := context.Background()
