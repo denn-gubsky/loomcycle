@@ -650,7 +650,7 @@ func (e *Engine) findOne(ctx context.Context, tenantID, agentName, userID, name 
 	case 0:
 		return credentialdef.Row{}, false, sawOther, nil
 	case 1:
-		if xerr := e.expiredErr(hits[0], name); xerr != nil {
+		if xerr := e.usableErr(ctx, hits[0], name); xerr != nil {
 			return hits[0], true, sawOther, xerr
 		}
 		return hits[0], true, sawOther, nil
@@ -739,7 +739,7 @@ func (e *Engine) ResolveKMSSecret(ctx context.Context, id Identity) (string, boo
 	if isOAuthDef(row.Definition) {
 		return "", false, oauthCredentialErr(id.Name, row.Scope)
 	}
-	if err := e.expiredErr(row, id.Name); err != nil {
+	if err := e.usableErr(ctx, row, id.Name); err != nil {
 		return "", false, err
 	}
 	if restrictionOf(row.Definition) != nil {

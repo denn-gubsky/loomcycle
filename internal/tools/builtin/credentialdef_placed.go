@@ -79,9 +79,16 @@ func (c *CredentialDef) execPlacement(ctx context.Context, in credentialDefInput
 		}
 		out := make([]map[string]any, 0, len(rows))
 		for _, r := range rows {
-			// The placer sees the placements, never the target's own names.
-			if r.PlacedBy == "" || !tools.ACLFilterAllows(ctx, acl, "place", credentialACLResource(in.Scope, scopeID, r.Name)) {
+			// The placer sees the placements, never the target's own names; and
+			// one a former holder of the agent wrote (former_holder), which is
+			// nobody's own and is theirs to delete.
+			if (r.PlacedBy == "" && !r.FormerHolder && r.HolderErr == nil) || !tools.ACLFilterAllows(ctx, acl, "place", credentialACLResource(in.Scope, scopeID, r.Name)) {
 				continue
+			}
+			if r.HolderErr != nil {
+				// Leaving it out would read as "nothing here to clear". The
+				// answer does not name it: it may be the holder's own.
+				return errFrom("list: who holds the agent could not be read, so it is not known whether a former holder's credential is among them", r.HolderErr), nil
 			}
 			out = append(out, credentialMeta(r, ""))
 		}
@@ -188,10 +195,6 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 		return errBusiness("create: inline credential storage is disabled", "The operator must set LOOMCYCLE_SECRET_KEY."), nil
 	}
 	placer := placerOf(ctx)
-	reason := "placed"
-	if prev, err := c.Engine.Get(ctx, id); err == nil && prev.PlacedBy == placer {
-		reason = "rotated"
-	}
 	row, err := c.Engine.PlaceInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, placer, lendTo)
 	switch {
 	case errors.Is(err, credential.ErrPlacementConflict):
@@ -199,6 +202,14 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 			"It is the "+id.Scope+"'s own credential, or another operator's placement; choose another name, or ask whoever placed it."), nil
 	case err != nil:
 		return credentialWriteFailure("create", err), nil
+	}
+	reason := "placed"
+	switch {
+	case row.Replaced && row.ReplacedPlacement == "":
+		// The engine lets a placement replace no other value of a member's.
+		reason = "replaced_former_holder"
+	case row.Replaced:
+		reason = "rotated"
 	}
 	c.recordPlacementBy(ctx, "credential_placed", id, placer, reason)
 	return jsonResult(credentialMeta(row, "stored"))
@@ -212,11 +223,14 @@ func (c *CredentialDef) execPlaceDelete(ctx context.Context, id credential.Ident
 	switch {
 	case errors.Is(err, credential.ErrPlacementConflict):
 		return errBusiness(fmt.Sprintf("delete: conflict: %q in that %s scope was not placed for it", id.Name, id.Scope),
-			"Only a placed credential is deleted this way; its owner deletes its own."), nil
+			"Only a placed credential, or one a former holder of the agent stored, is deleted this way; its owner deletes its own."), nil
 	case err != nil:
 		return credentialWriteFailure("delete", err), nil
 	}
-	if found {
+	switch {
+	case found && placedBy == "":
+		c.recordCredential(ctx, "credential_deleted", id, "", "deleted_former_holder")
+	case found:
 		c.recordPlacementBy(ctx, "credential_place_deleted", id, placedBy, "deleted_by_placer")
 	}
 	return jsonResult(map[string]any{"name": id.Name, "scope": id.Scope, "scope_id": id.ScopeID, "deleted": found})

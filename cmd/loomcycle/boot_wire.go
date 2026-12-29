@@ -153,6 +153,9 @@ func (b *boot) wireCredentials() {
 	credEngine := credential.NewEngine(storeIface, credSealer,
 		credential.WithCleartextPolicy(cfg.Env.CredentialCleartextPolicy()))
 	credentialDefTool.Engine = credEngine
+	// A credential a member wrote as an agent's holder is used only while
+	// they hold it.
+	credEngine.SetHoldsAgent(b.agentDefTool.HoldsAgent)
 	// RFC ID part B: a credential placed for a user or an agent names one
 	// that exists in the tenant, checked at the placement.
 	credentialDefTool.Users = storeIface

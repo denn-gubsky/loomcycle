@@ -173,7 +173,7 @@ func (e *Engine) findLent(ctx context.Context, tenantID string, lend *runident.C
 	if isCryptoDef(row.Definition) || isOAuthDef(row.Definition) || !LendsTo(row.LendTo, lend.Child) {
 		return row, true, fmt.Errorf("%w (%q from agent %q: it no longer lends to %q)", ErrLendUnavailable, name, lend.Parent, lend.Child)
 	}
-	if err := e.expiredErr(row, name); err != nil {
+	if err := e.usableErr(ctx, row, name); err != nil {
 		return row, true, err
 	}
 	return row, true, nil

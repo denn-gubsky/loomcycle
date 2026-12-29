@@ -174,6 +174,14 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 
 	// --- transient: valid request, try again ---
 
+	// Ahead of whatever cause it wraps, and of ErrCredentialUnusable, which
+	// wraps it on the provider-key path.
+	case errors.Is(err, credential.ErrHolderUnknown):
+		return transient(
+			"Who holds the agent could not be read right now, so a credential a member stored for it was left alone, and nothing is used in its place. The request is valid and should succeed once the holder can be read.",
+			nil,
+		), true
+
 	case errors.Is(err, resolve.ErrTierUnavailable),
 		errors.Is(err, resolve.ErrPinUnavailable):
 		return transient(
@@ -271,6 +279,11 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 	case errors.Is(err, credential.ErrExpired):
 		return business(
 			"A stored credential this needs has passed its expiry and is no longer sent. Retrying will not help; the credential must be rotated by creating it again with the same name.",
+		), true
+
+	case errors.Is(err, credential.ErrFormerHolder):
+		return business(
+			"A stored credential this needs was written by a member who no longer holds the agent, and nothing is used in its place. Retrying will not help; the agent's holder must store it again in a run, or an operator must delete it (CredentialDef delete with scope_id, outside a run) or store it again in a run.",
 		), true
 
 	// A stored credential the server cannot open (no LOOMCYCLE_SECRET_KEY, a

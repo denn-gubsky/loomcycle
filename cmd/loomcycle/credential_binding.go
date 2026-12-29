@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -27,7 +28,9 @@ import (
 // holds a key at all, and this resolver runs on every LLM call of every run,
 // so failing closed would turn a database blip into an outage for every
 // tenant, including the ones that store no keys. Once a row is found, every
-// way it can fail to open is the tenant's key, and fails closed.
+// way it can fail to open is the tenant's key, and fails closed; so does not
+// being able to read who holds the agent it was stored for
+// (credential.ErrHolderUnknown).
 type credentialBinding struct {
 	engine *credential.Engine
 	// register masks a resolved value against a downstream transcript echo,
@@ -127,7 +130,7 @@ func (b credentialBinding) keyable(ctx context.Context, tenantID, agentName, use
 		userID = ""
 	}
 	ok, err := b.engine.HasKey(ctx, tenantID, agentName, userID, name)
-	if credential.HeldButUnusable(err) {
+	if credential.HeldButUnusable(err) && !errors.Is(err, credential.ErrHolderUnknown) {
 		return false
 	}
 	if err != nil {

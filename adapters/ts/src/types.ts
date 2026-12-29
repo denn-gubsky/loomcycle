@@ -10561,6 +10561,10 @@ export interface CredentialMeta {
   /** Who placed this credential for its user or agent (RFC ID part B);
    *  absent for one its owner wrote. */
   placed_by?: string;
+  /** True for an agent-scope credential a member's run stored while that
+   *  member held the agent, and who no longer does: every use is refused
+   *  until it is stored again or deleted. Absent otherwise. */
+  former_holder?: boolean;
   /** The child agents (names or `/`-globs) this agent-scope credential is
    *  lent to (RFC IK): in a run with no person behind it, a child the
    *  agent starts, that its `spawn:` list allows, resolves it from the

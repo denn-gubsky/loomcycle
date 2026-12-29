@@ -56,6 +56,9 @@ func TestCategoryOf_ClassifiesEveryKnownSentinel(t *testing.T) {
 		{"memory quota", store.ErrMemoryQuotaExceeded, tools.CategoryBusiness, false, nil},
 		{"value too large", store.ErrMemoryValueTooLarge, tools.CategoryBusiness, false, nil},
 		{"stored credential expired", credential.ErrExpired, tools.CategoryBusiness, false, nil},
+		{"stored credential of a former holder", credential.ErrFormerHolder, tools.CategoryBusiness, false, nil},
+		{"agent holder unread", fmt.Errorf("%w: %w", credential.ErrHolderUnknown, errors.New("store down")), tools.CategoryTransient, true, nil},
+		{"agent holder unread, for a provider key", fmt.Errorf("%w: %w", providers.ErrCredentialUnusable, credential.ErrHolderUnknown), tools.CategoryTransient, true, nil},
 		{"stored credential unopenable", credential.ErrUnopenable, tools.CategoryBusiness, false, nil},
 		{"own provider key unusable", providers.ErrCredentialUnusable, tools.CategoryBusiness, false, nil},
 		{"sql memory role of another deployment", sqlmem.ErrScopeRoleNotOwned, tools.CategoryBusiness, false, nil},
@@ -104,6 +107,14 @@ func TestCategoryOf_ClassifiesEveryKnownSentinel(t *testing.T) {
 				t.Errorf("RetryAfter = %v, want %v", *got.RetryAfter, *tc.wantHint)
 			}
 		})
+	}
+}
+
+// A holder read cut short because the caller went away has nobody to advise, as
+// any other cancelled call: the cause must reach the classifier.
+func TestCategoryOf_AHolderReadCutByCancellationIsNotClassified(t *testing.T) {
+	if got, ok := CategoryOf(fmt.Errorf("%w: %w", credential.ErrHolderUnknown, context.Canceled)); ok {
+		t.Errorf("classified as %+v, want no category", got)
 	}
 }
 

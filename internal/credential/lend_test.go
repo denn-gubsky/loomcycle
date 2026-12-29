@@ -137,6 +137,16 @@ func TestLend_UnlentCasesResolveAsToday(t *testing.T) {
 	}
 }
 
+// memberStoresParentForge stores the parent's forge as a member who holds the
+// parent does, lent to the child.
+func memberStoresParentForge(t *testing.T, e *Engine) {
+	t.Helper()
+	lendTo := []string{lendChild}
+	if _, err := e.PutInlineUnplaced(context.Background(), parentForge(), "member-token", nil, nil, nil, &lendTo, &Writer{TenantID: "t", Subject: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A recorded lend that can no longer be used is refused, never taken from
 // the tenant.
 func TestLend_UnusableRecordedLendIsRefusedNotTakenFromTheTenant(t *testing.T) {
@@ -167,6 +177,14 @@ func TestLend_UnusableRecordedLendIsRefusedNotTakenFromTheTenant(t *testing.T) {
 			}
 			e.now = func() time.Time { return future.Add(time.Second) }
 		}, ErrExpired},
+		{"a member who no longer holds the parent stored it", func(t *testing.T, e *Engine) {
+			memberStoresParentForge(t, e)
+			e.SetHoldsAgent(func(context.Context, string, string, Writer) (bool, error) { return false, nil })
+		}, ErrFormerHolder},
+		{"a member stored it and who holds the parent cannot be read", func(t *testing.T, e *Engine) {
+			memberStoresParentForge(t, e)
+			e.SetHoldsAgent(func(context.Context, string, string, Writer) (bool, error) { return false, errors.New("store down") })
+		}, ErrHolderUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

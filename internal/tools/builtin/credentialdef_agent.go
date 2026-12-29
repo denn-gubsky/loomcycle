@@ -53,8 +53,7 @@ func agentWriteRule(ctx context.Context, tenantID, agent, name string) bool {
 }
 
 // agentWriter is whom to store as the writer of a held run's agent
-// credential, so that whom they lend it to and its user name do not pass to
-// the value another writer stores over it.
+// credential, so that it stops resolving once they no longer hold the agent.
 // Nil for one a rule let it write: that authority is not the hold.
 func agentWriter(ctx context.Context, id credential.Identity) *credential.Writer {
 	owner := tools.AuthorACLOwner(ctx)

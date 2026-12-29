@@ -5936,6 +5936,9 @@ export interface CredentialMeta {
   // Who placed it for its user or agent (RFC ID part B); absent for one its
   // owner wrote.
   placed_by?: string;
+  // True when the member whose run stored it no longer holds the agent: it is
+  // refused at use until stored again or deleted. Absent otherwise.
+  former_holder?: boolean;
   // The child agents an agent-scope secret is lent to (RFC IK); absent when
   // none. Names and /-globs only, never a value.
   lend_to?: string[];

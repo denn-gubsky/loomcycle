@@ -173,6 +173,8 @@ func kmsFailure(op string, err error) tools.Result {
 		return errValidation(msg, "")
 	case errors.Is(err, kms.ErrRejected):
 		return errBusiness(msg, "Check the key is enabled in the KMS and the input is within its limits.")
+	case errors.Is(err, credential.ErrHolderUnknown):
+		return errTransient(msg, "Try again later.")
 	case credential.HeldButUnusable(err):
 		return errBusiness(msg, "Ask the key's owner to fix the credential its KMS reference names.")
 	}

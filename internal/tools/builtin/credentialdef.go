@@ -440,6 +440,11 @@ func credentialMeta(row credential.Meta, note string) map[string]any {
 	if row.AllowedURLs != nil {
 		m["allowed_urls"] = *row.AllowedURLs
 	}
+	// A member wrote it as the agent's holder and no longer is: it does not
+	// resolve until the holder or an operator stores it again.
+	if row.FormerHolder {
+		m["former_holder"] = true
+	}
 	if row.Username != "" {
 		m["username"] = row.Username
 	}
