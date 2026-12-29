@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -85,5 +86,41 @@ func TestRunHealth_TimeoutFlag(t *testing.T) {
 	rc := RunHealth([]string{"--target", srv.URL, "--timeout", "50ms"}, &stdout, &stderr)
 	if rc == 0 {
 		t.Errorf("rc=0, want non-zero (timeout should trigger)")
+	}
+}
+
+// --ready asks /readyz and fails while it says not ready, although /healthz is
+// 200; without the flag /healthz is asked, as before.
+func TestRunHealth_ReadyFlagAsksReadyz(t *testing.T) {
+	var ready atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/healthz":
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.URL.Path == "/readyz" && ready.Load():
+			_, _ = w.Write([]byte(`{"status":"ready"}`))
+		case r.URL.Path == "/readyz":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"not_ready"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	run := func(extra ...string) (int, string) {
+		var stdout, stderr bytes.Buffer
+		rc := RunHealth(append([]string{"--target", srv.URL}, extra...), &stdout, &stderr)
+		return rc, stdout.String() + stderr.String()
+	}
+	if rc, out := run("--ready"); rc != 1 || !strings.Contains(out, "/readyz -> 503") {
+		t.Errorf("not ready: rc=%d out=%q, want 1 from /readyz", rc, out)
+	}
+	if rc, out := run(); rc != 0 || !strings.Contains(out, "/healthz -> 200") {
+		t.Errorf("without --ready: rc=%d out=%q, want 0 from /healthz", rc, out)
+	}
+	ready.Store(true)
+	if rc, out := run("--ready"); rc != 0 || !strings.Contains(out, "/readyz -> 200") {
+		t.Errorf("ready: rc=%d out=%q, want 0 from /readyz", rc, out)
 	}
 }

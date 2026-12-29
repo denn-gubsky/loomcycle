@@ -126,11 +126,13 @@ readinessProbe:
 
 Do not use `/readyz` as the liveness probe: a database outage would then restart every replica, and each restart interrupts its runs.
 
-Docker Compose has one `healthcheck` per service and no readiness of its own. Keep `loomcycle health` there (it asks `/healthz`, and the image has no `curl`), and point the load balancer's own check at `/readyz`. For a script or another container that must wait for the runtime:
+Docker Compose has one `healthcheck` per service and no readiness of its own. Keep `loomcycle health` there (it asks `/healthz`, and the image has no `curl`), and point the load balancer's own check at `/readyz`. For a script or another container that must wait for the runtime, `loomcycle health --ready` asks `/readyz` and exits non-zero until it answers `200`:
 
 ```sh
-until curl -fsS http://loomcycle:8787/readyz; do sleep 1; done
+until loomcycle health --ready --target http://loomcycle:8787; do sleep 1; done
 ```
+
+Think before making `--ready` a container's own health check: an orchestrator that restarts an unhealthy container would then restart it during a slow first boot or a database outage.
 
 ## Operator runbook
 

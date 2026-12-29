@@ -145,6 +145,8 @@ running in CI should script around the exit code.
 For a load balancer or a Kubernetes readiness probe use `GET /readyz` (no
 token): `200` when boot has finished, no shutdown has begun, the database
 answers and no other process has claimed this replica's id; `503` otherwise.
+From a shell or a script, `loomcycle health --ready [--target <url>]` asks it
+and exits non-zero until the answer is `200` (the image has no `curl`).
 `GET /healthz` is the liveness probe: `200` for as long as the process lives,
 so a database outage does not restart it.
 

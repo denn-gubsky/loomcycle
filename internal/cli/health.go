@@ -10,9 +10,8 @@ import (
 	"time"
 )
 
-// RunHealth GETs /healthz against a running loomcycle instance and
-// reports the result. Exits 0 if the response was 200 OK with a
-// recognisable {"ok":true} body; non-zero otherwise.
+// RunHealth GETs /healthz (with --ready, /readyz) against a running loomcycle
+// instance and reports the result. Exits 0 on 200 OK; non-zero otherwise.
 //
 // Used as a smoke test in deployment pipelines and as the operator's
 // "is the sidecar up?" sanity check.
@@ -21,11 +20,16 @@ func RunHealth(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	target := fs.String("target", defaultHealthTarget(), "loomcycle base URL (default: $LOOMCYCLE_BASE_URL or http://127.0.0.1:8787)")
 	timeout := fs.Duration("timeout", 5*time.Second, "request timeout")
+	ready := fs.Bool("ready", false, "ask /readyz instead: fail until the instance can serve (booted, not shutting down, database answering)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	url := strings.TrimRight(*target, "/") + "/healthz"
+	path := "/healthz"
+	if *ready {
+		path = "/readyz"
+	}
+	url := strings.TrimRight(*target, "/") + path
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
