@@ -421,6 +421,7 @@ func TestClassifyFire_SharedLadder(t *testing.T) {
 		{runner.ErrRuntimePaused, "skipped", false},
 		{modelconfig.ErrUnavailable, "failed", false},
 		{store.ErrVolumeUnavailable, "failed", false},
+		{store.ErrVolumeCorrupt, "failed", true},
 	} {
 		err := tc.err
 		if err != nil {

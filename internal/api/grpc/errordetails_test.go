@@ -131,6 +131,7 @@ func TestErrorDetails_ReasonsAreStable(t *testing.T) {
 		runner.ErrUnknownAgent:          "unknown_agent",
 		modelconfig.ErrUnavailable:      "model_config_unavailable",
 		store.ErrVolumeUnavailable:      "volume_unavailable",
+		store.ErrVolumeCorrupt:          "volume_corrupt",
 	} {
 		if got := viewOf(t, mapRunnerErr(err)).reason; got != want {
 			t.Errorf("reason for %v = %q, want %q", err, got, want)
