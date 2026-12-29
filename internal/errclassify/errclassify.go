@@ -174,6 +174,14 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 
 	// --- transient: valid request, try again ---
 
+	// Ahead of whatever cause it wraps, and of ErrCredentialUnusable, which
+	// wraps it on the provider-key path.
+	case errors.Is(err, credential.ErrHolderUnknown):
+		return transient(
+			"Who holds the agent could not be read right now, so a credential a member stored for it was left alone, and nothing is used in its place. The request is valid and should succeed once the holder can be read.",
+			nil,
+		), true
+
 	case errors.Is(err, resolve.ErrTierUnavailable),
 		errors.Is(err, resolve.ErrPinUnavailable):
 		return transient(

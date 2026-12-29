@@ -195,6 +195,9 @@ type Meta struct {
 	// the agent's holder and no longer is: it does not resolve. Set by Get and
 	// List only.
 	FormerHolder bool
+	// HolderErr is why FormerHolder is not known (ErrHolderUnknown), nil when
+	// it is. Set by Get and List only.
+	HolderErr error
 
 	// The crypto-key fields (RFC EP), read from the row without opening
 	// anything; all zero for an ordinary credential. Usage is UsageCrypto for
@@ -393,7 +396,11 @@ func (e *Engine) PlaceInlineLendTo(ctx context.Context, id Identity, plaintext s
 		if prev != nil && prev.PlacedBy != placedBy {
 			// One a former holder of the agent wrote is nobody's own any more,
 			// and an operator may have no other way to replace it.
-			if former, ferr := e.formerHolder(ctx, *prev); ferr != nil || !former {
+			former, err := e.formerHolder(ctx, *prev)
+			if err != nil {
+				return Meta{}, fmt.Errorf("credential: %q was not placed: %w", id.Name, err)
+			}
+			if !former {
 				return Meta{}, ErrPlacementConflict
 			}
 		}
@@ -570,9 +577,7 @@ func (e *Engine) Get(ctx context.Context, id Identity) (Meta, error) {
 		return Meta{}, err
 	}
 	m := e.metaOf(row)
-	// A holder that cannot be read is not reported as a former one; a use of
-	// the credential still refuses.
-	m.FormerHolder, _ = e.formerHolder(ctx, row)
+	e.markHolder(ctx, &m, row)
 	return m, nil
 }
 
@@ -585,7 +590,7 @@ func (e *Engine) List(ctx context.Context, tenantID, scope, scopeID string) ([]M
 	out := make([]Meta, len(rows))
 	for i := range rows {
 		out[i] = e.metaOf(rows[i])
-		out[i].FormerHolder, _ = e.formerHolder(ctx, rows[i])
+		e.markHolder(ctx, &out[i], rows[i])
 	}
 	return out, nil
 }
@@ -1004,7 +1009,8 @@ func (e *Engine) Holder(ctx context.Context, tenantID, agentName, userID, name s
 
 // HeldButUnusable reports whether err, from a by-name lookup, means the run
 // HOLDS a credential of that name that may not be used here: expired,
-// written by a member who no longer holds the agent,
+// written by a member who no longer holds the agent (or may not: the holder
+// could not be read),
 // restricted to URLs this use does not name or cover, or stored but not
 // openable (no key, a wrong key, a corrupt seal), or of the wrong kind for
 // the use (a crypto key on a secret path, an ordinary credential where a
@@ -1015,7 +1021,8 @@ func (e *Engine) Holder(ctx context.Context, tenantID, agentName, userID, name s
 // not do so for it: the tenant's credential would be quietly replaced by the
 // operator's, and the tenant never told.
 func HeldButUnusable(err error) bool {
-	return errors.Is(err, ErrExpired) || errors.Is(err, ErrFormerHolder) || errors.Is(err, ErrRestricted) ||
+	return errors.Is(err, ErrExpired) || errors.Is(err, ErrFormerHolder) ||
+		errors.Is(err, ErrHolderUnknown) || errors.Is(err, ErrRestricted) ||
 		errors.Is(err, ErrURLNotAllowed) || errors.Is(err, ErrNotPinnable) ||
 		errors.Is(err, ErrUnrestricted) ||
 		errors.Is(err, ErrUnopenable) || errors.Is(err, ErrCryptoKey) ||

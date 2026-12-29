@@ -8,8 +8,10 @@ import (
 )
 
 // A credential a member wrote as the agent's holder resolves while they hold
-// it and is refused once they do not, on every path that uses one, with
-// nothing used in its place. One an operator wrote never asks.
+// it and is refused once they do not, on every path the agent's own run uses
+// one, with nothing used in its place (a child it is lent to:
+// TestLend_UnusableRecordedLendIsRefusedNotTakenFromTheTenant). One an operator
+// wrote never asks.
 func TestEngine_AFormerHoldersAgentCredentialIsRefused(t *testing.T) {
 	e := newEngine(t, testKey(1))
 	ctx := context.Background()
@@ -35,12 +37,15 @@ func TestEngine_AFormerHoldersAgentCredentialIsRefused(t *testing.T) {
 		"key material": func() error { _, _, err := e.ResolveKeyMaterial(ctx, "t", "helper", "", "K", agentOnly); return err },
 		"kms secret":   func() error { _, _, err := e.ResolveKMSSecret(ctx, id); return err },
 	}
-	refused := func(when string, want, former bool) {
+	refused := func(when string, want error, former bool) {
 		t.Helper()
 		for name, use := range uses {
 			err := use()
-			if errors.Is(err, ErrFormerHolder) != want || (err != nil) != want || HeldButUnusable(err) != want {
-				t.Errorf("%s, %s: %v, want refused %v", when, name, err, want)
+			if !errors.Is(err, want) || HeldButUnusable(err) != (want != nil) || errors.Is(err, ErrFormerHolder) != former {
+				t.Errorf("%s, %s: %v, want %v", when, name, err, want)
+			}
+			if fault != nil && !errors.Is(err, fault) {
+				t.Errorf("%s, %s: %v does not carry its cause", when, name, err)
 			}
 		}
 		m, err := e.Get(ctx, id)
@@ -48,21 +53,24 @@ func TestEngine_AFormerHoldersAgentCredentialIsRefused(t *testing.T) {
 		if err != nil || lerr != nil || len(list) != 1 || m.FormerHolder != former || list[0].FormerHolder != former {
 			t.Errorf("%s: former holder get=%v (%v) list=%+v (%v), want %v", when, m.FormerHolder, err, list, lerr, former)
 		}
+		if unknown := want != nil && !former; errors.Is(m.HolderErr, ErrHolderUnknown) != unknown || len(list) == 1 && errors.Is(list[0].HolderErr, ErrHolderUnknown) != unknown {
+			t.Errorf("%s: get and list say the holder is unread = %v, want %v", when, m.HolderErr, unknown)
+		}
 	}
-	refused("nothing can say who holds it", true, false)
+	refused("nothing can say who holds it", ErrHolderUnknown, false)
 	e.SetHoldsAgent(check)
-	refused("the writer holds the agent", false, false)
+	refused("the writer holds the agent", nil, false)
 	fault = errors.New("store down")
-	refused("the holder cannot be read", true, false)
+	refused("the holder cannot be read", ErrHolderUnknown, false)
 	fault, holder = nil, "bob"
-	refused("another holds it", true, true)
+	refused("another holds it", ErrFormerHolder, true)
 
 	// An operator's write replaces it, and asks nothing.
 	if _, err := e.PutInline(ctx, id, secret, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	asked = 0
-	refused("an operator wrote it", false, false)
+	refused("an operator wrote it", nil, false)
 	if asked != 0 {
 		t.Errorf("an operator's credential asked who holds the agent %d times", asked)
 	}
@@ -97,7 +105,8 @@ func TestEngine_AFormerHoldersCredentialGivesWayToAPlacement(t *testing.T) {
 	ctx := context.Background()
 	id := Identity{TenantID: "t", Scope: "agent", ScopeID: "helper", Name: "K"}
 	holds := true
-	e.SetHoldsAgent(func(context.Context, string, string, Writer) (bool, error) { return holds, nil })
+	var down error
+	e.SetHoldsAgent(func(context.Context, string, string, Writer) (bool, error) { return holds, down })
 	user := "alice"
 	put := func() {
 		t.Helper()
@@ -108,6 +117,14 @@ func TestEngine_AFormerHoldersCredentialGivesWayToAPlacement(t *testing.T) {
 	put()
 	if _, err := e.PlaceInline(ctx, id, "op", nil, placedURLs(), nil, "op"); !errors.Is(err, ErrPlacementConflict) {
 		t.Fatalf("placing over the holder's = %v, want a conflict", err)
+	}
+	down = errors.New("store down")
+	if _, err := e.PlaceInline(ctx, id, "op", nil, placedURLs(), nil, "op"); !errors.Is(err, down) || !errors.Is(err, ErrHolderUnknown) || errors.Is(err, ErrPlacementConflict) {
+		t.Errorf("placing with the holder unread = %v, want the fault", err)
+	}
+	down = nil
+	if res, _, err := e.Resolve(ctx, "t", "helper", "", "K"); err != nil || res.Value != "v" {
+		t.Errorf("after the refused placements the holder's value = %q (%v), want it kept", res.Value, err)
 	}
 	holds = false
 	if m, err := e.PutInline(ctx, id, "op", nil, nil, nil); err != nil || len(m.LendTo) != 0 || m.Username != "" {

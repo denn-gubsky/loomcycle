@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -96,6 +98,34 @@ func TestCredentialBinding_AnExpiredKeyIsNotKeyable(t *testing.T) {
 	}
 	if !b.keyable(context.Background(), "t", "", "u", "OPENAI_API_KEY") {
 		t.Error("a live tenant key was reported not keyable")
+	}
+}
+
+// Who holds the agent of a member's stored key cannot be read: the run has a
+// key, so the operator's does not go out in its place and a restricted run is
+// not routed on it. Unlike a normal "not keyable", the fault is logged.
+func TestCredentialBinding_AKeyWhoseHolderCannotBeReadIsNeverReplacedAndLogged(t *testing.T) {
+	b, _ := bindingWith(t, nil)
+	down := errors.New("store down")
+	b.engine.SetHoldsAgent(func(context.Context, string, string, credential.Writer) (bool, error) { return false, down })
+	id := credential.Identity{TenantID: "t", Scope: "agent", ScopeID: "helper", Name: "ANTHROPIC_API_KEY"}
+	if _, err := b.engine.PutInlineUnplaced(context.Background(), id, "member-value", nil, nil, nil, nil, &credential.Writer{TenantID: "t", Subject: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	ctx := providers.WithCredentialResolver(tools.WithAgentName(runCtx(), "helper"), b.providerKey)
+	if key, _, _, err := providers.ResolveKeyOrOperator(ctx, "ANTHROPIC_API_KEY", "sk-operator"); key != "" || !errors.Is(err, credential.ErrHolderUnknown) || !errors.Is(err, down) {
+		t.Errorf("key=%q err=%v, want no key and the fault", key, err)
+	}
+	if b.keyable(ctx, "t", "helper", "u", "ANTHROPIC_API_KEY") {
+		t.Error("reported keyable")
+	}
+	if out := logs.String(); !strings.Contains(out, "keyable check failed") || !strings.Contains(out, "store down") {
+		t.Errorf("log = %q, want the fault", out)
 	}
 }
 

@@ -371,6 +371,32 @@ func TestCredentialPlace_AnOperatorSeesAndClearsAFormerHoldersCredential(t *test
 	}
 }
 
+// While who holds the agent cannot be read, an operator's list says so instead
+// of leaving the credential out, without naming it, and a placement over it is
+// told to try again, not that somebody else placed it.
+func TestCredentialPlace_AnUnreadHolderIsReportedAsAFaultToRetry(t *testing.T) {
+	f := newPlacedFixture(t)
+	id := credential.Identity{TenantID: "tnt", Scope: "agent", ScopeID: "orchestrator", Name: "forge"}
+	_, err := f.tool.Engine.PutInlineUnplaced(f.admin, id, "ana-value", nil, nil, nil, nil, &credential.Writer{TenantID: "tnt", Subject: "ana"})
+	must(t, err)
+	f.tool.Engine.SetHoldsAgent(func(context.Context, string, string, credential.Writer) (bool, error) {
+		return false, errors.New("store down")
+	})
+	for _, body := range []string{
+		`{"op":"list","scope":"agent","scope_id":"orchestrator"}`,
+		agentPlace,
+		`{"op":"delete","scope":"agent","scope_id":"orchestrator","name":"forge"}`,
+	} {
+		_, res := credExec(t, f.tool, f.tenantOp(), body)
+		if !res.IsError || res.Error == nil || res.Error.Category != tools.CategoryTransient || strings.Contains(res.Text, "conflict") {
+			t.Errorf("%s = %s (%+v), want a transient fault", body, res.Text, res.Error)
+		}
+		if strings.Contains(body, `"list"`) && strings.Contains(res.Text, "forge") {
+			t.Errorf("the list names the holder's credential: %s", res.Text)
+		}
+	}
+}
+
 // registeredFault is a store that cannot say whether an agent is registered.
 type registeredFault struct{ store.Store }
 

@@ -82,8 +82,13 @@ func (c *CredentialDef) execPlacement(ctx context.Context, in credentialDefInput
 			// The placer sees the placements, never the target's own names; and
 			// one a former holder of the agent wrote (former_holder), which is
 			// nobody's own and is theirs to delete.
-			if (r.PlacedBy == "" && !r.FormerHolder) || !tools.ACLFilterAllows(ctx, acl, "place", credentialACLResource(in.Scope, scopeID, r.Name)) {
+			if (r.PlacedBy == "" && !r.FormerHolder && r.HolderErr == nil) || !tools.ACLFilterAllows(ctx, acl, "place", credentialACLResource(in.Scope, scopeID, r.Name)) {
 				continue
+			}
+			if r.HolderErr != nil {
+				// Leaving it out would read as "nothing here to clear". The
+				// answer does not name it: it may be the holder's own.
+				return errFrom("list: who holds the agent could not be read, so it is not known whether a former holder's credential is among them", r.HolderErr), nil
 			}
 			out = append(out, credentialMeta(r, ""))
 		}
