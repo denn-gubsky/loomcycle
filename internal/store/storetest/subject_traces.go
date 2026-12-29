@@ -3,12 +3,14 @@ package storetest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -21,6 +23,7 @@ func RunSubjectTraces(t *testing.T, factory Factory) {
 		"EraseClearsNamesWithoutFreeingAnything":  testSubjectTracesClear,
 		"EraseClearsAgentRegistrants":             testSubjectTracesAgentRegistrants,
 		"EraseClearsVolumeCreators":               testSubjectTracesVolumeCreators,
+		"EraseClearsCredentialWriters":            testSubjectTracesCredentialWriters,
 		"CountSaysWhatIsKept":                     testSubjectTracesKept,
 		"ASubjectWithEscapedCharactersIsFound":    testSubjectTracesEscapedSubject,
 		"ASubjectIsRequired":                      testSubjectTracesNeedASubject,
@@ -276,6 +279,46 @@ func testSubjectTracesAgentRegistrants(t *testing.T, s store.Store) {
 		got, err := s.DynamicAgentGet(ctx, c.tenant, c.name)
 		if err != nil || !reflect.DeepEqual(got.Creator, c.want) {
 			t.Errorf("%s/%s: registered by %+v (%v), want %+v", c.tenant, c.name, got.Creator, err, c.want)
+		}
+	}
+}
+
+// A credential the subject stored for an agent, or lent as its holder, loses
+// the subject and keeps that a member wrote it: with no writer at all it would
+// read as one nobody checks, and a former holder's value would be used again.
+func testSubjectTracesCredentialWriters(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	const alice, bob = `{"tenant_id":"acme","subject":"alice"}`, `{"tenant_id":"acme","subject":"bob"}`
+	const erased = `{"tenant_id":"acme","subject":""}`
+	const sealed = `"value":{"key_id":"k","nonce":"bg==","ciphertext":"Yw=="},"a_later_field":[1,2]`
+	rows := []struct{ tenant, name, extra, want string }{
+		{"acme", "wrote", `,"written_by":` + alice, `,"written_by":` + erased},
+		{"acme", "lent", `,"lent_by":` + alice, `,"lent_by":` + erased},
+		{"acme", "both", `,"written_by":` + alice + `,"lent_by":` + alice, `,"written_by":` + erased + `,"lent_by":` + erased},
+		{"acme", "one-each", `,"written_by":` + bob + `,"lent_by":` + alice, `,"written_by":` + bob + `,"lent_by":` + erased},
+		{"acme", "bobs", `,"written_by":` + bob, `,"written_by":` + bob},
+		{"acme", "nobodys", ``, ``},
+		{"acme", "username", `,"username":"alice"`, `,"username":"alice"`},
+		{"globex", "elsewhere", `,"written_by":{"tenant_id":"globex","subject":"alice"}`, `,"written_by":{"tenant_id":"globex","subject":"alice"}`},
+	}
+	for _, r := range rows {
+		if _, err := s.CredentialDefPut(ctx, credentialdef.Row{TenantID: r.tenant, Scope: "agent", ScopeID: "helper", Name: r.name,
+			Backend: "inline", Definition: json.RawMessage("{" + sealed + r.extra + "}"), LendTo: []string{"child"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	traceErase(t, s, "acme", "alice")
+	for _, r := range rows {
+		got, err := s.CredentialDefGet(ctx, r.tenant, "agent", "helper", r.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var have, want any
+		if err := errors.Join(json.Unmarshal(got.Definition, &have), json.Unmarshal([]byte("{"+sealed+r.want+"}"), &want)); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(have, want) || !slices.Equal(got.LendTo, []string{"child"}) {
+			t.Errorf("%s: definition = %s, lend_to = %v, want %s and the lend kept", r.name, got.Definition, got.LendTo, r.want)
 		}
 	}
 }
