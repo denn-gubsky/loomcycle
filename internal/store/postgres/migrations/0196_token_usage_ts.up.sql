@@ -1,0 +1,22 @@
+-- 0196_token_usage_ts.up.sql — the usage ledger by time.
+--
+-- Each replica re-reads the month's token total once a minute for the token
+-- budgets. With an operator budget, a budget in the shared tenant or many
+-- budgeted tenants that read names no tenant, and every index on token_usage
+-- starts with another column, so it scanned the whole table.
+--
+-- The planner still scans when the month is most of the table (a deployment
+-- whose rollup keeps about a month of detail rows); the index is for a ledger
+-- that keeps more than that.
+--
+-- A plain CREATE INDEX, not CONCURRENTLY: a concurrent build waits for the
+-- transactions open in the cluster, which can include another replica waiting
+-- for the migration lock, and a build that fails leaves an invalid index that
+-- IF NOT EXISTS then accepts. This one holds back writes to token_usage (not
+-- reads) while it builds. To avoid that on a large ledger, create it
+-- CONCURRENTLY under this name before the upgrade; this statement then does
+-- nothing.
+--
+-- IF NOT EXISTS also: the memory_embeddings repair test rewinds the version
+-- pointer and replays every later migration.
+CREATE INDEX IF NOT EXISTS token_usage_ts ON token_usage (ts);
