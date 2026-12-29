@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -195,7 +196,19 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 		return errBusiness("create: inline credential storage is disabled", "The operator must set LOOMCYCLE_SECRET_KEY."), nil
 	}
 	placer := placerOf(ctx)
-	row, err := c.Engine.PlaceInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, placer, lendTo)
+	row, err := c.recorded(ctx, func(m credential.Meta) audit.Event {
+		reason := "placed"
+		switch {
+		case m.Replaced && m.ReplacedPlacement == "":
+			// The engine lets a placement replace no other value of a member's.
+			reason = "replaced_former_holder"
+		case m.Replaced:
+			reason = "rotated"
+		}
+		return withDroppedLend(credentialEvent(ctx, "credential_placed", id, placer, reason), m)
+	}, nil, func(ctx context.Context) (credential.Meta, error) {
+		return c.Engine.PlaceInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, placer, lendTo)
+	})
 	switch {
 	case errors.Is(err, credential.ErrPlacementConflict):
 		return errBusiness(fmt.Sprintf("create: conflict: %q in that %s scope was not placed by you", in.Name, id.Scope),
@@ -203,35 +216,34 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 	case err != nil:
 		return credentialWriteFailure("create", err), nil
 	}
-	reason := "placed"
-	switch {
-	case row.Replaced && row.ReplacedPlacement == "":
-		// The engine lets a placement replace no other value of a member's.
-		reason = "replaced_former_holder"
-	case row.Replaced:
-		reason = "rotated"
-	}
-	c.recordPlacementBy(ctx, "credential_placed", id, placer, reason)
-	return jsonResult(credentialMeta(row, "stored"))
+	return jsonResult(storedMeta(row))
 }
 
 func (c *CredentialDef) execPlaceDelete(ctx context.Context, id credential.Identity) (tools.Result, error) {
 	if id.Name == "" {
 		return errValidation("delete: name is required", ""), nil
 	}
-	found, placedBy, err := c.Engine.DeletePlaced(ctx, id)
+	var found bool
+	_, err := c.recorded(ctx, func(m credential.Meta) audit.Event {
+		if m.PlacedBy == "" {
+			return credentialEvent(ctx, "credential_deleted", id, "", "deleted_former_holder")
+		}
+		return credentialEvent(ctx, "credential_place_deleted", id, m.PlacedBy, "deleted_by_placer")
+	}, nil, func(ctx context.Context) (m credential.Meta, err error) {
+		if found, _, err = c.Engine.DeletePlaced(ctx, id); err == nil && !found {
+			err = errNothingDeleted
+		}
+		return m, err
+	})
+	if errors.Is(err, errNothingDeleted) {
+		err = nil
+	}
 	switch {
 	case errors.Is(err, credential.ErrPlacementConflict):
 		return errBusiness(fmt.Sprintf("delete: conflict: %q in that %s scope was not placed for it", id.Name, id.Scope),
 			"Only a placed credential, or one a former holder of the agent stored, is deleted this way; its owner deletes its own."), nil
 	case err != nil:
 		return credentialWriteFailure("delete", err), nil
-	}
-	switch {
-	case found && placedBy == "":
-		c.recordCredential(ctx, "credential_deleted", id, "", "deleted_former_holder")
-	case found:
-		c.recordPlacementBy(ctx, "credential_place_deleted", id, placedBy, "deleted_by_placer")
 	}
 	return jsonResult(map[string]any{"name": id.Name, "scope": id.Scope, "scope_id": id.ScopeID, "deleted": found})
 }
@@ -246,10 +258,4 @@ func placerOf(ctx context.Context) string {
 		return uid
 	}
 	return "operator"
-}
-
-// recordPlacementBy writes the audit record of one change to a placed
-// credential: never its value.
-func (c *CredentialDef) recordPlacementBy(ctx context.Context, action string, id credential.Identity, placedBy, reason string) {
-	c.recordCredential(ctx, action, id, placedBy, reason)
 }

@@ -161,12 +161,12 @@ func TestLend_UnusableRecordedLendIsRefusedNotTakenFromTheTenant(t *testing.T) {
 			}
 		}, ErrLendUnavailable},
 		{"it no longer lends to the child", func(t *testing.T, e *Engine) {
-			if _, err := e.SetLendTo(context.Background(), parentForge(), []string{"x/another"}, ""); err != nil {
+			if _, err := e.SetLendTo(context.Background(), parentForge(), []string{"x/another"}, "", nil); err != nil {
 				t.Fatal(err)
 			}
 		}, ErrLendUnavailable},
 		{"it lends to no one", func(t *testing.T, e *Engine) {
-			if _, err := e.SetLendTo(context.Background(), parentForge(), nil, ""); err != nil {
+			if _, err := e.SetLendTo(context.Background(), parentForge(), nil, "", nil); err != nil {
 				t.Fatal(err)
 			}
 		}, ErrLendUnavailable},
@@ -232,7 +232,7 @@ func TestLend_RemovingTheChildTakesEffectOnItsNextUse(t *testing.T) {
 	if res, _, err := e.ResolveFor(ctx, "t", lendChild, "", "forge", lendTarget); err != nil || res.Value != "parent-token" {
 		t.Fatalf("first use = %q err=%v", res.Value, err)
 	}
-	if _, err := e.SetLendTo(context.Background(), parentForge(), []string{}, ""); err != nil {
+	if _, err := e.SetLendTo(context.Background(), parentForge(), []string{}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := e.ResolveFor(ctx, "t", lendChild, "", "forge", lendTarget); !errors.Is(err, ErrLendUnavailable) {
@@ -286,13 +286,13 @@ func TestLend_SetLendToHasTheWritersAuthorityAndTouchesNothingElse(t *testing.T)
 	if _, err := e.PlaceInline(ctx, id, "placed-token", &expires, &allowed, &user, "ops"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.SetLendTo(ctx, id, []string{lendChild}, ""); !errors.Is(err, ErrLendToNotOwner) {
+	if _, err := e.SetLendTo(ctx, id, []string{lendChild}, "", nil); !errors.Is(err, ErrLendToNotOwner) {
 		t.Errorf("the agent's SetLendTo on a placed credential: err = %v, want ErrLendToNotOwner", err)
 	}
-	if _, err := e.SetLendTo(ctx, id, []string{lendChild}, "other-ops"); !errors.Is(err, ErrLendToNotOwner) {
+	if _, err := e.SetLendTo(ctx, id, []string{lendChild}, "other-ops", nil); !errors.Is(err, ErrLendToNotOwner) {
 		t.Errorf("another placer's SetLendTo: err = %v, want ErrLendToNotOwner", err)
 	}
-	m, err := e.SetLendTo(ctx, id, []string{lendChild}, "ops")
+	m, err := e.SetLendTo(ctx, id, []string{lendChild}, "ops", nil)
 	if err != nil {
 		t.Fatalf("the placer's SetLendTo: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestLend_SetLendToHasTheWritersAuthorityAndTouchesNothingElse(t *testing.T)
 	if err != nil || res.Value != "placed-token" {
 		t.Errorf("the value after SetLendTo = %q err=%v, want it untouched", res.Value, err)
 	}
-	if _, err := e.SetLendTo(ctx, Identity{TenantID: "t", Scope: "tenant", Name: "forge"}, []string{lendChild}, ""); !errors.Is(err, ErrLendToScope) {
+	if _, err := e.SetLendTo(ctx, Identity{TenantID: "t", Scope: "tenant", Name: "forge"}, []string{lendChild}, "", nil); !errors.Is(err, ErrLendToScope) {
 		t.Errorf("SetLendTo on a tenant credential: err = %v, want ErrLendToScope", err)
 	}
 
@@ -313,10 +313,10 @@ func TestLend_SetLendToHasTheWritersAuthorityAndTouchesNothingElse(t *testing.T)
 	if _, err := e.PutInline(ctx, own, "own-token", nil, &allowed, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.SetLendTo(ctx, own, []string{lendChild}, "ops"); !errors.Is(err, ErrLendToNotOwner) {
+	if _, err := e.SetLendTo(ctx, own, []string{lendChild}, "ops", nil); !errors.Is(err, ErrLendToNotOwner) {
 		t.Errorf("a placer's SetLendTo on the agent's own credential: err = %v, want ErrLendToNotOwner", err)
 	}
-	if _, err := e.SetLendTo(ctx, own, []string{lendChild}, ""); err != nil {
+	if _, err := e.SetLendTo(ctx, own, []string{lendChild}, "", nil); err != nil {
 		t.Errorf("the agent's SetLendTo on its own credential: %v", err)
 	}
 }

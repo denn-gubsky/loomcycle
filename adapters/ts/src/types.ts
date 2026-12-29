@@ -10609,11 +10609,19 @@ export interface CredentialMeta {
    *  member held the agent, and who no longer does: every use is refused
    *  until it is stored again or deleted. Absent otherwise. */
   former_holder?: boolean;
+  /** True when a member who held the agent set `lend_to` and no longer holds
+   *  it: a child's use through the lend is refused until it is set again.
+   *  The credential itself stays in use. Absent otherwise. */
+  lend_former_holder?: boolean;
   /** The child agents (names or `/`-globs) this agent-scope credential is
    *  lent to (RFC IK): in a run with no person behind it, a child the
    *  agent starts, that its `spawn:` list allows, resolves it from the
    *  agent's scope. Absent when it is lent to no one. Never a value. */
   lend_to?: string[];
+  /** Only in the answer to a write that stored a value: whom the credential
+   *  was lent to before, when the write ended that lend. Set `lend_to` again
+   *  to keep it. Absent otherwise. */
+  lend_to_dropped?: string[];
   /** Present with `expires_at`: true once that time has passed. An expired
    *  credential is kept so it can be seen and rotated, but resolves nowhere. */
   expired?: boolean;

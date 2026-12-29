@@ -10,8 +10,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 )
 
-// Writer names the member who wrote an agent-scope credential as the agent's
-// holder.
+// Writer names the member who wrote an agent-scope credential, or set its
+// lend_to, as the agent's holder. One with no Subject is a member an erasure
+// removed the name of: it holds nothing, so what it wrote stays refused.
 type Writer struct {
 	TenantID string `json:"tenant_id"`
 	Subject  string `json:"subject"`
@@ -75,7 +76,13 @@ func (e *Engine) formerHolder(ctx context.Context, row credentialdef.Row) (bool,
 	if row.Scope != "agent" {
 		return false, nil
 	}
-	w := writerOf(row.Definition)
+	return e.noLongerHolds(ctx, row, writerOf(row.Definition))
+}
+
+// noLongerHolds reports whether w, a member who acted on row as the holder of
+// its agent, holds it no more; false for nil. ErrHolderUnknown when that could
+// not be read.
+func (e *Engine) noLongerHolds(ctx context.Context, row credentialdef.Row, w *Writer) (bool, error) {
 	if w == nil {
 		return false, nil
 	}
@@ -94,8 +101,14 @@ func (e *Engine) formerHolder(ctx context.Context, row credentialdef.Row) (bool,
 // left in HolderErr for a caller whose answer depends on it.
 func (e *Engine) markHolder(ctx context.Context, m *Meta, row credentialdef.Row) {
 	m.FormerHolder, m.HolderErr = e.formerHolder(ctx, row)
-	if m.HolderErr != nil {
-		slog.WarnContext(ctx, "credential: who holds the agent could not be read", "tenant", row.TenantID, "agent", row.ScopeID, "credential", row.Name, "err", m.HolderErr)
+	lendErr := m.HolderErr
+	if w, l := writerOf(row.Definition), lenderOf(row.Definition); w != nil && l != nil && *w == *l {
+		m.LendFormerHolder = m.FormerHolder // one member, one read
+	} else {
+		m.LendFormerHolder, lendErr = e.noLongerHolds(ctx, row, l)
+	}
+	if err := errors.Join(m.HolderErr, lendErr); err != nil {
+		slog.WarnContext(ctx, "credential: who holds the agent could not be read", "tenant", row.TenantID, "agent", row.ScopeID, "credential", row.Name, "err", err)
 	}
 }
 
@@ -107,4 +120,14 @@ func writerOf(def json.RawMessage) *Writer {
 		return nil
 	}
 	return d.WrittenBy
+}
+
+// lenderOf reads the member who set lend_to out of a stored definition (nil
+// for none).
+func lenderOf(def json.RawMessage) *Writer {
+	var d inlineDefinition
+	if err := json.Unmarshal(def, &d); err != nil {
+		return nil
+	}
+	return d.LentBy
 }

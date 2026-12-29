@@ -2,6 +2,7 @@ package credential
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -26,8 +27,9 @@ import (
 // used is refused. Every other name resolves as it always did.
 
 // ErrLendUnavailable refuses a credential a child was lent at its start when
-// the lend can no longer be used: the parent's credential is gone, or its
-// lend_to no longer names the child. Nothing stands in for it, not the
+// the lend can no longer be used: the parent's credential is gone, its lend_to
+// no longer names the child, or the member who set lend_to as the parent's
+// holder holds it no more. Nothing stands in for it, not the
 // tenant's credential of the same name: a lent name means the parent's.
 var ErrLendUnavailable = errors.New("credential: this credential was lent to this agent by the agent that started it, and the lend can no longer be used")
 
@@ -176,6 +178,14 @@ func (e *Engine) findLent(ctx context.Context, tenantID string, lend *runident.C
 	if err := e.usableErr(ctx, row, name); err != nil {
 		return row, true, err
 	}
+	// The lend may be another member's than the value.
+	former, err := e.noLongerHolds(ctx, row, lenderOf(row.Definition))
+	switch {
+	case err != nil:
+		return row, true, fmt.Errorf("%w (%q from agent %q): %w", ErrLendUnavailable, name, lend.Parent, err)
+	case former:
+		return row, true, fmt.Errorf("%w (%q from agent %q: who set its lend_to no longer holds that agent; the agent's holder or an operator sets it again in a run)", ErrLendUnavailable, name, lend.Parent)
+	}
 	return row, true, nil
 }
 
@@ -223,46 +233,60 @@ func (e *Engine) recordLendUse(ctx context.Context, tenantID string, row credent
 // outside a run; a credential the agent wrote, only by the agent.
 var ErrLendToNotOwner = errors.New("credential: conflict: only whoever may write this credential may change its lend_to")
 
-// lendToStore is the store write SetLendTo needs. Optional, so a Store
-// without it (a test fake) refuses rather than writes some other way.
-type lendToStore interface {
-	CredentialDefSetLendTo(ctx context.Context, tenantID, scope, scopeID, name string, lendTo []string, placedBy string) (bool, error)
-}
-
 // SetLendTo changes the lend_to of an existing agent-scope credential,
 // without its value (RFC IK §3.3). placedBy names the caller's authority: ""
 // for the agent changing its own credential (one no operator placed), the
 // placer's name for a placed one. A row whose placed_by differs is refused
-// with ErrLendToNotOwner, checked again by the store write itself, so the
-// value, its expiry, allowed_urls and placed_by are never touched and a
-// concurrent change of owner cannot slip between the check and the write.
-// *ErrNotFound when there is no such credential.
-func (e *Engine) SetLendTo(ctx context.Context, id Identity, lendTo []string, placedBy string) (Meta, error) {
+// with ErrLendToNotOwner. lender, when not nil, is the member who may set it
+// only by holding the agent: the lend then ends with the hold (findLent).
+//
+// The value, its expiry, allowed_urls and placed_by are never touched. The
+// write lands only on the whole row the decision was made on, and the answer
+// is what was written: another writer's value is never lent by a decision
+// about the one before it. *ErrNotFound when there is no such credential.
+func (e *Engine) SetLendTo(ctx context.Context, id Identity, lendTo []string, placedBy string, lender *Writer) (Meta, error) {
 	if id.Scope != "agent" {
 		return Meta{}, ErrLendToScope
 	}
-	st, ok := e.store.(lendToStore)
-	if !ok {
-		return Meta{}, errors.New("credential: this store cannot change lend_to")
+	if len(lendTo) == 0 {
+		lender = nil // no lend, so nobody's
 	}
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
-	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
-	if err != nil {
-		return Meta{}, err
+	return retryChanged(ctx, func() (Meta, error) {
+		row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+		if err != nil {
+			return Meta{}, err
+		}
+		if isCryptoDef(row.Definition) || isOAuthDef(row.Definition) {
+			return Meta{}, ErrLendToKind
+		}
+		if row.PlacedBy != placedBy {
+			return Meta{}, ErrLendToNotOwner
+		}
+		next := row
+		next.LendTo = lendTo
+		if next.Definition, err = withLender(row.Definition, lender); err != nil {
+			return Meta{}, unopenable(id.Name, id.Scope, err)
+		}
+		return e.replaceRow(ctx, next, row)
+	})
+}
+
+// withLender is def with its lent_by set to lender, or removed for nil.
+// Everything else in it stays, fields this release does not know included.
+func withLender(def json.RawMessage, lender *Writer) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(def, &fields); err != nil || fields == nil {
+		return nil, ErrDecrypt
 	}
-	if isCryptoDef(row.Definition) || isOAuthDef(row.Definition) {
-		return Meta{}, ErrLendToKind
+	delete(fields, "lent_by")
+	if lender != nil {
+		b, err := json.Marshal(lender)
+		if err != nil {
+			return nil, err
+		}
+		fields["lent_by"] = b
 	}
-	if row.PlacedBy != placedBy {
-		return Meta{}, ErrLendToNotOwner
-	}
-	done, err := st.CredentialDefSetLendTo(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name, lendTo, placedBy)
-	if err != nil {
-		return Meta{}, err
-	}
-	if !done {
-		return Meta{}, ErrLendToNotOwner
-	}
-	return e.Get(ctx, id)
+	return json.Marshal(fields)
 }
