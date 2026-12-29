@@ -240,6 +240,12 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			nil,
 		), true
 
+	case errors.Is(err, store.ErrDynamicAgentBusy):
+		return transient(
+			"Other calls are registering or unregistering an agent under this name, so nothing was changed. Call again.",
+			nil,
+		), true
+
 	case errors.Is(err, context.DeadlineExceeded):
 		return transient(
 			"The operation exceeded its time budget before completing. Retrying may succeed, particularly with a smaller request.",

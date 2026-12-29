@@ -1037,7 +1037,7 @@ func (s *Server) changeRegistration(ctx context.Context, tenantID, name string, 
 			return err
 		}
 	}
-	return fmt.Errorf("agent %q is being registered by other calls; try again", name)
+	return fmt.Errorf("agent %q: %w", name, store.ErrDynamicAgentBusy)
 }
 
 // UnregisterAgent removes a dynamic agent. Refuses to operate on

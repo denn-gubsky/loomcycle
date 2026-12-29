@@ -6517,6 +6517,10 @@ var ErrVolumeUnavailable = errors.New("volume_unavailable")
 // Postgres only (see internal/store/postgres/channel_stream_lock.go).
 var ErrChannelBusy = errors.New("channel: busy, a write on this channel is still committing; read again")
 
+// ErrDynamicAgentBusy is a registration that other calls kept changing between
+// the judging and the write. Nothing was written.
+var ErrDynamicAgentBusy = errors.New("agent registration: other calls are changing it; try again")
+
 // ErrChannelValueTooLarge is returned by ChannelPublish when a
 // payload exceeds the per-write byte cap (64 KB). Mirrors
 // ErrMemoryValueTooLarge — same shape, separate type so tool-layer

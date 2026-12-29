@@ -47,6 +47,7 @@ func TestCategoryOf_ClassifiesEveryKnownSentinel(t *testing.T) {
 		{"acl unavailable", runner.ErrACLUnavailable, tools.CategoryTransient, true, nil},
 		{"deadline exceeded", context.DeadlineExceeded, tools.CategoryTransient, true, nil},
 		{"channel busy", store.ErrChannelBusy, tools.CategoryTransient, true, nil},
+		{"agent registration busy", store.ErrDynamicAgentBusy, tools.CategoryTransient, true, nil},
 
 		{"token limit", runner.ErrTokenLimitExceeded, tools.CategoryBusiness, false, nil},
 		{"tier agent not available", resolve.ErrTierAgentNotAvailable, tools.CategoryBusiness, false, nil},

@@ -11,8 +11,10 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/errclassify"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // registerCallers are the callers of the registration tests: two members and an
@@ -183,5 +185,34 @@ func TestRegisterAgent_AnEndedRegistrationFreesTheName(t *testing.T) {
 	}
 	if _, err := h.srv.RegisterAgent(callers["eve"], registerReq("desk", "eve's")); err != nil {
 		t.Errorf("registering a name an operator freed: %v", err)
+	}
+}
+
+// unsettledStore answers every registration write as if another call had
+// changed the name in between.
+type unsettledStore struct{ store.Store }
+
+func (unsettledStore) DynamicAgentPut(context.Context, store.DynamicAgent, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (unsettledStore) DynamicAgentDelete(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+
+// TestRegisterAgent_AWriteThatNeverSettlesMayBeRetried: the caller is told to
+// call again, not that the name is taken.
+func TestRegisterAgent_AWriteThatNeverSettlesMayBeRetried(t *testing.T) {
+	h := newReviewHarness(t)
+	bob := registerCallers(t)["bob"]
+	if _, err := h.srv.RegisterAgent(bob, registerReq("desk", "first")); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.store = unsettledStore{h.st}
+	_, registerErr := h.srv.RegisterAgent(bob, registerReq("desk", "second"))
+	for call, err := range map[string]error{"register": registerErr, "unregister": h.srv.UnregisterAgent(bob, "desk")} {
+		if info, ok := errclassify.CategoryOf(err); !ok || info.Category != tools.CategoryTransient || !info.Retryable {
+			t.Errorf("%s: %v classified as %+v (%v), want transient and retryable", call, err, info, ok)
+		}
 	}
 }
