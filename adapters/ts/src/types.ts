@@ -10565,6 +10565,10 @@ export interface CredentialMeta {
    *  member held the agent, and who no longer does: every use is refused
    *  until it is stored again or deleted. Absent otherwise. */
   former_holder?: boolean;
+  /** True when a member who held the agent set `lend_to` and no longer holds
+   *  it: a child's use through the lend is refused until it is set again.
+   *  The credential itself stays in use. Absent otherwise. */
+  lend_former_holder?: boolean;
   /** The child agents (names or `/`-globs) this agent-scope credential is
    *  lent to (RFC IK): in a run with no person behind it, a child the
    *  agent starts, that its `spawn:` list allows, resolves it from the

@@ -5939,6 +5939,9 @@ export interface CredentialMeta {
   // True when the member whose run stored it no longer holds the agent: it is
   // refused at use until stored again or deleted. Absent otherwise.
   former_holder?: boolean;
+  // The same of who set lend_to: no child may use it through the lend until it
+  // is set again. Absent otherwise.
+  lend_former_holder?: boolean;
   // The child agents an agent-scope secret is lent to (RFC IK); absent when
   // none. Names and /-globs only, never a value.
   lend_to?: string[];
