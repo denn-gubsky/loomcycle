@@ -31,7 +31,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.header.refusal.cross_site_login_refused": "Вхід має починатися з цієї сторінки.",
   "access.signin.header.refusal.network": "Не вдалося зв’язатися із сервером — спробуйте ще раз.",
   "access.signin.redirect.error.login_failed": "У вході відмовлено. Якщо у вас має бути доступ, зверніться до адміністратора.",
-  "access.signin.redirect.error.account_unlinked": "Цей акаунт було від’єднано, тому ввійти через нього не можна. Увійдіть іншим способом і під’єднайте його знову або зверніться до адміністратора.",
+  "access.signin.redirect.error.account_unlinked": "Цей акаунт було від’єднано, тому ввійти через нього не можна. Якщо ви від’єднали його самі, увійдіть іншим способом і під’єднайте його знову; інакше зверніться до адміністратора.",
   "access.signin.redirect.error.login_expired": "Вхід тривав надто довго або вже був використаний. Спробуйте ще раз.",
   "access.signin.redirect.error.access_denied": "Провайдер ідентифікації не дозволив вам увійти.",
   "access.signin.redirect.error.insecure_transport": "Цей сервер дозволяє вхід лише через HTTPS. Відкрийте його за адресою https:// або попросіть оператора дозволити вхід через звичайний HTTP для цієї мережі.",

@@ -71,6 +71,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.links.error.same_gate": "Вы уже вошли этим способом.",
   "access.account.links.error.link_needs_own_session": "Привязывайте учетные записи из своего собственного сеанса в браузере.",
   "access.account.links.error.link_failed": "Не удалось привязать учетную запись. Возможно, она принадлежит кому-то другому, или вход был не недавним.",
+  "access.account.links.error.account_unlinked": "Эта учетная запись была отвязана, и привязать ее снова самостоятельно нельзя. Обратитесь к администратору.",
   "access.account.links.error.too_many_attempts": "Слишком много попыток входа. Подождите несколько минут и попробуйте еще раз.",
   "access.account.links.error.other": "Не удалось привязать учетную запись — попробуйте еще раз.",
 };

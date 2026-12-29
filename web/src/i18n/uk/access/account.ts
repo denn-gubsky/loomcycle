@@ -71,6 +71,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.links.error.same_gate": "Ви вже ввійшли цим способом.",
   "access.account.links.error.link_needs_own_session": "Під’єднуйте облікові записи зі свого власного сеансу в браузері.",
   "access.account.links.error.link_failed": "Не вдалося під’єднати обліковий запис. Можливо, він належить комусь іншому, або вхід був не нещодавній.",
+  "access.account.links.error.account_unlinked": "Цей обліковий запис було від’єднано, і під’єднати його знову самостійно не можна. Зверніться до адміністратора.",
   "access.account.links.error.too_many_attempts": "Забагато спроб входу. Зачекайте кілька хвилин і спробуйте ще раз.",
   "access.account.links.error.other": "Не вдалося під’єднати обліковий запис — спробуйте ще раз.",
 };

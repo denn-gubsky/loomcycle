@@ -81,6 +81,8 @@ export const accessAccount = {
   "access.account.links.error.link_needs_own_session": "Link accounts from your own signed-in browser session.",
   "access.account.links.error.link_failed":
     "The account could not be linked. It may belong to someone else, or the sign-in was not fresh.",
+  "access.account.links.error.account_unlinked":
+    "This account was unlinked, and you cannot link it again yourself. Ask your administrator.",
   "access.account.links.error.too_many_attempts": "Too many sign-in attempts. Wait a few minutes and try again.",
   "access.account.links.error.other": "The account could not be linked — try again.",
 } as const satisfies Catalog;

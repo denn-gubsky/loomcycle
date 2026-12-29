@@ -4383,6 +4383,17 @@ export interface UnlinkedAccount {
   /** The account's subject at the provider. */
   external_subject: string;
   unlinked_at: string;
+  /** An operator unlinked it, so the user cannot link it again themselves. */
+  by_operator?: boolean;
+}
+
+/** The body of `POST /v1/_users/{subject}/identities`: a person links an
+ *  account of `gate` from their own Web UI session, or an operator links one
+ *  again that was unlinked from the user. */
+export interface LinkIdentityBody {
+  gate: string;
+  /** For an operator: which of several unlinked accounts of the gate. */
+  external_subject?: string;
 }
 
 export interface UserIdentitiesResponse {
