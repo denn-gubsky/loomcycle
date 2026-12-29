@@ -265,7 +265,10 @@ is whoever started it), `nobody` in an open-mode install.
 
 The record is written **before** the change, with `change_status: "intent"`. If
 the audit store cannot take it, the change is refused (`audit_unavailable`, HTTP
-503; send it again later) and nothing is stored, deleted, connected or revoked. This
+503; send it again later) and nothing is stored, deleted, connected or revoked. One
+exception: when an OAuth credential is replaced by another while it is being deleted,
+its grant may already be revoked at its server by the time the store fails; the refusal
+then says so, and the credential now stored is left alone. This
 holds for every row above and for the OAuth connect and disconnect. When the change
 then fails, a second record follows with `change_status: "failed"`; or `"partial"`,
 with `change_counts` `{"grants_revoked": 1}`, when an OAuth credential's grant was

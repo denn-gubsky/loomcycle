@@ -51,12 +51,13 @@ func (c *CredentialDef) recordedRevoking(ctx context.Context, event func(credent
 		return change(ctx)
 	}
 	var intent *audit.Event
+	told := false // the revocation is in the trail already
 	settle := func(why error) error {
 		ev := *intent
 		ev.ChangeStatus = audit.ChangeFailed
 		// Of the OAuth credential only: what a change went on with after it
-		// was replaced had no grant.
-		if ev.OAuthScope != "" && (*revoked || errors.Is(why, credential.ErrGrantRevoked)) {
+		// was replaced had no grant, or one that was not revoked.
+		if ev.OAuthScope != "" && !told && (*revoked || errors.Is(why, credential.ErrGrantRevoked)) {
 			ev.ChangeStatus, ev.ChangeCounts = audit.ChangePartial, map[string]int{"grants_revoked": 1}
 		}
 		if ev.CryptoScope != "" {
@@ -82,6 +83,7 @@ func (c *CredentialDef) recordedRevoking(ctx context.Context, event func(credent
 			if settle(nil) != nil {
 				return errAuditUnavailable
 			}
+			told = *revoked
 		}
 		intent = &ev
 		if err := c.Audit.Record(ev); err != nil {
