@@ -35,6 +35,11 @@ const (
 	// operator wrote it, the deployment's or the tenant's. A later version that
 	// carries the same code keeps it.
 	CodeAuthorOperator = "operator"
+	// CodeAuthorUnknown: the version carries code on from a row nobody recorded
+	// an author for. Written out, never left empty: an empty class reads as a
+	// row older than the column, and then the row's other marks, which say who
+	// saved this version and not whose code it is, would answer for the code.
+	CodeAuthorUnknown = "unknown"
 )
 
 // EffectiveCodeAuthor reads a row's class, and for a row older than the column

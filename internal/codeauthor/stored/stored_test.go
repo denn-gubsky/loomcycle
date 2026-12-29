@@ -38,6 +38,7 @@ func TestRead_ListsWhatNoOperatorVouchesFor(t *testing.T) {
 		def("agent", "tenant-op", store.CodeAuthorTenantOperator, agent),
 		def("agent", "member", store.CodeAuthorMember, agent),
 		def("agent", "old", "", agent),
+		def("agent", "kept", store.CodeAuthorUnknown, agent),
 		def("agent", "mentions-it", "", `{"system_prompt":"set \"code_body\" to ..."}`),
 		def("team", "run", store.CodeAuthorRun, `{"local":{"agents":{"a":{"model":"m"},"b":{"code_body":"x"}}}}`),
 		def("team", "no-code", store.CodeAuthorRun, `{"local":{"agents":{"a":{"model":"m"}}}}`),
@@ -49,8 +50,8 @@ func TestRead_ListsWhatNoOperatorVouchesFor(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rep.Total != 7 {
-			t.Errorf("%s: total = %d, want 7", v, rep.Total)
+		if rep.Total != 8 {
+			t.Errorf("%s: total = %d, want 8", v, rep.Total)
 		}
 		b, _ := json.Marshal(rep)
 		if strings.Contains(string(b), "SECRETBODY") {
@@ -61,7 +62,7 @@ func TestRead_ListsWhatNoOperatorVouchesFor(t *testing.T) {
 		}
 		return out
 	}
-	always := []string{"agent member by member", "agent old by unknown", "team run by run", "hook hook by member"}
+	always := []string{"agent member by member", "agent old by unknown", "agent kept by unknown", "team run by run", "hook hook by member"}
 	if got, want := names(codeauthor.Admin), append([]string{"agent tenant-op by tenant_operator"}, always...); !reflect.DeepEqual(got, want) {
 		t.Errorf("admin: %q, want %q", got, want)
 	}

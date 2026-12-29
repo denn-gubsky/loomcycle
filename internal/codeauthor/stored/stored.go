@@ -18,13 +18,10 @@ type Def struct {
 	Name     string `json:"name"`
 	Version  int    `json:"version"`
 	DefID    string `json:"def_id"`
-	// Author is who stored the code: tenant_operator, member, run, or
-	// "unknown" for a version older than the record.
+	// Author is who stored the code: tenant_operator, member, run, or unknown
+	// (store.CodeAuthorUnknown) when no record says.
 	Author string `json:"author"`
 }
-
-// AuthorUnknown is Def.Author for a version nobody recorded an author for.
-const AuthorUnknown = "unknown"
 
 // Report is what is stored.
 type Report struct {
@@ -59,7 +56,7 @@ func Read(ctx context.Context, st Reader, value codeauthor.Value) (Report, error
 			}
 		case store.CodeAuthorMember, store.CodeAuthorRun:
 		default:
-			author = AuthorUnknown
+			author = store.CodeAuthorUnknown
 		}
 		rep.Unvouched = append(rep.Unvouched, Def{TenantID: d.TenantID, Family: d.Family, Name: d.Name,
 			Version: d.Version, DefID: d.DefID, Author: author})

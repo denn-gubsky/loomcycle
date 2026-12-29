@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -416,6 +417,70 @@ func TestCodeAuthoring_CodeInForceAsksForNoAuthor(t *testing.T) {
 				t.Errorf("un-retiring other code: want the refusal, got %s", res.Text)
 			}
 		})
+	}
+}
+
+// Code stored before the author was recorded stays of an unknown author when an
+// operator of the tenant saves it on: that version is operator-authored, and
+// the report must not take the mark for the code's.
+func TestCodeAuthoring_CodeOfAnUnknownAuthorStaysReported(t *testing.T) {
+	ctx := context.Background()
+	for _, fam := range codeFamilies() {
+		t.Run(fam.name, func(t *testing.T) {
+			f := newCodeAuthorFix(t, fixedCodeAuthors{value: codeauthor.Admin})
+			raw, err := json.Marshal(fam.overlay(t, codeOne))
+			if err != nil {
+				t.Fatal(err)
+			}
+			by := store.DefPromoter{Subject: "bob", Class: store.DefPromoterMember}
+			switch fam.name {
+			case "agent":
+				_, err = f.st.AgentDefCreate(ctx, store.AgentDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
+				err = errors.Join(err, f.st.AgentDefSetActive(ctx, "acme", "coded", "old", "", by))
+			case "team":
+				_, err = f.st.TeamDefCreate(ctx, store.TeamDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
+				err = errors.Join(err, f.st.TeamDefSetActive(ctx, "acme", "coded", "old", "", by))
+			case "hook":
+				_, err = f.st.HookDefCreate(ctx, store.HookDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
+				err = errors.Join(err, f.st.HookDefSetActive(ctx, "acme", "coded", "old", "", by))
+			default:
+				t.Fatalf("no row for family %q", fam.name)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := mustCall(t, fam.tool(f), callerTenantOp.ctx(t, authz.ModeCompat, false),
+				map[string]any{"op": "fork", "name": "coded", "promote": true, "overlay": fam.other(t, codeOne)})
+			id, _ := out["def_id"].(string)
+			if got := fam.class(t, f, id); id == "" || id == "old" || got != store.CodeAuthorUnknown {
+				t.Errorf("version %q records the author %q, want unknown", id, got)
+			}
+			rep, err := stored.Read(ctx, f.st, codeauthor.Admin)
+			if err != nil || len(rep.Unvouched) != 1 || rep.Unvouched[0].DefID != id {
+				t.Errorf("report = %+v (%v), want the new version listed", rep, err)
+			}
+		})
+	}
+}
+
+// admitCode admits only what it names: every value it does not know, and every
+// caller the value leaves out, is refused.
+func TestAdmitCode_AnythingItDoesNotNameIsRefused(t *testing.T) {
+	inForce := func(context.Context) (codeInForce, error) {
+		return codeInForce{code: codeOne, author: store.CodeAuthorAdmin}, nil
+	}
+	write := codeWrite{op: "create", family: "agent", name: "coded", code: codeTwo, inForce: inForce}
+	for what, p := range map[string]CodeAuthorPolicy{
+		"no policy":         nil,
+		"an unlisted value": fixedCodeAuthors{value: codeauthor.Value("everyone")},
+		"admin, not one":    fixedCodeAuthors{value: codeauthor.Admin},
+		"tenant, a member":  fixedCodeAuthors{value: codeauthor.Tenant},
+	} {
+		v, err := admitCode(callerMember.ctx(t, authz.ModeCompat, false), p, write)
+		var refused *codeAuthorError
+		if !errors.As(err, &refused) || refused.transient || v != (codeVerdict{}) {
+			t.Errorf("%s: verdict %+v, err %v, want the refusal", what, v, err)
+		}
 	}
 }
 

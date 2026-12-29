@@ -84,16 +84,20 @@ func admitCode(ctx context.Context, p CodeAuthorPolicy, w codeWrite) (codeVerdic
 	now, ferr := w.inForce(ctx)
 	switch {
 	case ferr == nil && now.code == w.code:
-		// Nobody wrote code here, so the record keeps saying who did.
-		return codeVerdict{author: now.author, mayAuthor: may}, nil
+		// Nobody wrote code here, so the record keeps saying who did, or that
+		// nobody knows.
+		author := now.author
+		if author == "" {
+			author = store.CodeAuthorUnknown
+		}
+		return codeVerdict{author: author, mayAuthor: may}, nil
 	case may:
 		return codeVerdict{author: callerCodeAuthor(ctx), mayAuthor: true}, nil
 	case perr != nil, ferr != nil:
 		return codeVerdict{}, &codeAuthorError{family: w.family, name: w.name, transient: true,
 			msg: fmt.Sprintf("%s: could not check who may store code (code_body), so nothing was stored: %v", w.op, errors.Join(perr, ferr))}
 	}
-	_ = value
-	return codeVerdict{author: callerCodeAuthor(ctx), mayAuthor: true}, nil
+	return codeVerdict{}, &codeAuthorError{family: w.family, name: w.name, msg: codeRefusedText(w, value)}
 }
 
 // MayAuthorCode reports whether the caller may store new code under the value
