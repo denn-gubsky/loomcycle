@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -366,5 +367,133 @@ func TestSCIM_AnUpdateOfAnUnlinkedUserIsRefusedAndStillNarrows(t *testing.T) {
 	off := scimPatchBody(t, map[string]any{"op": "replace", "path": "active", "value": false})
 	if code, body := f.call(t, bSCIMAcme, "PATCH", "/scim/v2/Users/"+id, off); code != http.StatusOK {
 		t.Errorf("deactivating the unlinked user = %d %v, want 200", code, body)
+	}
+}
+
+// A SCIM group push reaches a user whose account was unlinked from the gate
+// only where it takes a membership away. The other members sync as they always
+// do, the provider is not told to repeat the push, and once an operator links
+// the account again the next update of the user adds what was held back.
+func TestSCIM_AGroupPushTakesFromAnUnlinkedUserAndNeverGives(t *testing.T) {
+	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
+	ctx := context.Background()
+	bobID, bob := f.scimUser(t, bSCIMAcme, "bob@acme.test")
+	aliceID, alice := f.scimUser(t, bSCIMAcme, "alice@acme.test")
+	push := func(method, path, name string, want int, ids ...string) string {
+		t.Helper()
+		members := []map[string]string{}
+		for _, id := range ids {
+			members = append(members, map[string]string{"value": id})
+		}
+		code, body := f.call(t, bSCIMAcme, method, "/scim/v2/Groups"+path, jsonBody(t, map[string]any{"displayName": name, "members": members}))
+		if code != want {
+			t.Fatalf("%s group %s = %d %v, want %d", method, name, code, body, want)
+		}
+		id, _ := body["id"].(string)
+		return id
+	}
+	in := func(subject, group string) bool {
+		t.Helper()
+		groups, err := f.st.GroupsOfSubject(ctx, "acme", subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(groups, group)
+	}
+	old := push("POST", "", "Old", http.StatusCreated, bobID)
+	sales := push("POST", "", "Sales", http.StatusCreated)
+	if !in(bob, "old") {
+		t.Fatal("a linked member was not added")
+	}
+	if done, err := f.srv.endGateIdentityAccess(ctx, "acme", bob, "okta", unlinkedByOperator); err != nil || !done.removed {
+		t.Fatalf("unlink = %+v, %v", done, err)
+	}
+
+	push("PUT", "/"+sales, "Sales", http.StatusOK, bobID, aliceID)
+	if in(bob, "sales") {
+		t.Error("a group push added a membership to the unlinked user")
+	}
+	if !in(alice, "sales") {
+		t.Error("the linked member of the same push was not added")
+	}
+	push("POST", "", "Fresh", http.StatusCreated, bobID)
+	if _, err := f.st.GroupGet(ctx, "acme", "fresh"); !isNotFound(err) || in(bob, "fresh") {
+		t.Errorf("a group was made for the unlinked user alone: %v", err)
+	}
+	if refused := f.auditOf("auth_gate_sync_refused"); len(refused) == 0 || refused[0].TargetSubject != bob || !strings.Contains(refused[0].AuthReason, "unlinked") {
+		t.Errorf("the memberships held back are not on the record: %+v", refused)
+	}
+	push("PUT", "/"+old, "Old", http.StatusOK, aliceID)
+	if in(bob, "old") {
+		t.Error("a group push did not take the unlinked user's membership away")
+	}
+
+	if err := f.st.UserIdentityLink(ctx, store.UserIdentityRow{TenantID: "acme", Subject: bob, Gate: "okta", ExternalSubject: bobID,
+		CreatedAt: time.Now().UTC()}, true); err != nil {
+		t.Fatal(err)
+	}
+	mode := scimPatchBody(t, map[string]any{"op": "replace", "path": scimSchemaExt + ":accessMode", "value": "isolated"})
+	if code, body := f.call(t, bSCIMAcme, "PATCH", "/scim/v2/Users/"+bobID, mode); code != http.StatusOK || !in(bob, "sales") {
+		t.Errorf("after an operator linked the account again: %d %v, in sales = %v", code, body, in(bob, "sales"))
+	}
+}
+
+// An update of an unlinked user also takes away a membership its SCIM groups
+// no longer give (one a failed push left behind), and adds none.
+func TestSCIM_AnUpdateOfAnUnlinkedUserTakesStaleMembershipsAway(t *testing.T) {
+	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
+	ctx := context.Background()
+	id, subject := f.scimUser(t, bSCIMAcme, "bob@acme.test")
+	if _, err := f.st.GroupCreate(ctx, store.GroupRow{TenantID: "acme", Name: "stale", ExternalID: "okta:stale"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: "acme", GroupName: "stale", MemberKind: store.GroupMemberUser, MemberID: subject}); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := f.srv.endGateIdentityAccess(ctx, "acme", subject, "okta", unlinkedByOperator); err != nil || !done.removed {
+		t.Fatalf("unlink = %+v, %v", done, err)
+	}
+	name := scimPatchBody(t, map[string]any{"op": "replace", "path": "displayName", "value": "Bob"})
+	if code, body := f.call(t, bSCIMAcme, "PATCH", "/scim/v2/Users/"+id, name); code != http.StatusForbidden {
+		t.Errorf("update = %d %v, want 403", code, body)
+	}
+	if groups, err := f.st.GroupsOfSubject(ctx, "acme", subject); err != nil || slices.Contains(groups, "stale") {
+		t.Errorf("the unlinked user kept a membership SCIM no longer gives: %v, %v", groups, err)
+	}
+}
+
+// active: true never re-enables a user whose account was unlinked, though SCIM
+// itself disabled them, and is refused before anything is written.
+func TestSCIM_NeverReEnablesAnUnlinkedUser(t *testing.T) {
+	f := newSCIMFixture(t, scimOpts{trusted: true, authoritative: true})
+	ctx := context.Background()
+	id, subject := f.scimUser(t, bSCIMAcme, "bob@acme.test")
+	active := func(v bool) string {
+		return scimPatchBody(t, map[string]any{"op": "replace", "path": "active", "value": v})
+	}
+	if code, body := f.call(t, bSCIMAcme, "PATCH", "/scim/v2/Users/"+id, active(false)); code != http.StatusOK {
+		t.Fatalf("deactivate = %d %v", code, body)
+	}
+	if done, err := f.srv.endGateIdentityAccess(ctx, "acme", subject, "okta", unlinkedByOperator); err != nil || !done.removed {
+		t.Fatalf("unlink = %+v, %v", done, err)
+	}
+	put := `{"userName":"robert@acme.test","active":true}`
+	for _, c := range []struct{ method, body string }{{"PATCH", active(true)}, {"PUT", put}} {
+		code, body := f.call(t, bSCIMAcme, c.method, "/scim/v2/Users/"+id, c.body)
+		if detail, _ := body["detail"].(string); code != http.StatusForbidden || !strings.Contains(detail, "unlinked") {
+			t.Errorf("%s active:true = %d %v, want 403 and why", c.method, code, body)
+		}
+		if got := f.status(t, "acme", subject); got != "disabled" {
+			t.Errorf("after %s active:true the user is %s, want disabled", c.method, got)
+		}
+	}
+	if evs := f.auditOf("auth_user_reactivated"); len(evs) != 0 {
+		t.Errorf("a re-enable was recorded: %+v", evs)
+	}
+	if row, err := f.st.SCIMUserGet(ctx, "okta", "acme", id); err != nil || row.UserName != "bob@acme.test" {
+		t.Errorf("a refused re-enable wrote the resource: %+v, %v", row, err)
+	}
+	if rm, err := f.st.AuthRemovalGet(ctx, "acme", subject); err != nil || rm.Gate != "okta" {
+		t.Errorf("a refused re-enable touched the removal: %+v, %v", rm, err)
 	}
 }
