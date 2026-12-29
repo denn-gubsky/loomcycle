@@ -267,9 +267,13 @@ The record is written **before** the change, with `change_status: "intent"`. If
 the audit store cannot take it, the change is refused (`audit_unavailable`, HTTP
 503; send it again later) and nothing is stored, deleted, connected or revoked. This
 holds for every row above and for the OAuth connect and disconnect. When the change
-then fails, a second record follows with `change_status: "failed"`. So an intent
-with no `failed` record after it is a change that was made, or one a crash
-interrupted. A key's or an OAuth credential's intent has no `crypto_outcome` or
+then fails, a second record follows with `change_status: "failed"`; or `"partial"`,
+with `change_counts` `{"grants_revoked": 1}`, when an OAuth credential's grant was
+revoked at its server and the credential here could then not be cleared or deleted
+(try it again). So an intent with neither after it is a change that was made, or
+one a crash or a failing audit store left alone
+([more](configuration/audit-trail.md)). A `set_min_version` to the value the key
+already has changes nothing and leaves no record. A key's or an OAuth credential's intent has no `crypto_outcome` or
 `oauth_outcome`; one refused before anything was tried is a single record with
 the outcome `refused`. `crypto_key_export` changes nothing, but it follows the
 same rule: a key that cannot be recorded as exported is not handed out.
