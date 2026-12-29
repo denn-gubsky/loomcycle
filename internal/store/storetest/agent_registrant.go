@@ -152,3 +152,35 @@ func testDynamicAgentPutTakesAnExpired(t *testing.T, s store.Store) {
 		t.Fatalf("put over a live registration = %v %v", ok, err)
 	}
 }
+
+// RunAgentRegistrantOldReplace: a server from before the record replaces a
+// registration and leaves the two columns as they were. The registrant on the
+// row is then of the registration before it, so the row reads as unrecorded.
+// oldReplace is that server's statement for (acme, desk).
+func RunAgentRegistrantOldReplace(t *testing.T, s store.Store, oldReplace func(created time.Time) error) {
+	t.Helper()
+	ctx := context.Background()
+	if ok, err := s.DynamicAgentPut(ctx, registration("desk", "bob"), time.Time{}); err != nil || !ok {
+		t.Fatalf("put = %v %v", ok, err)
+	}
+	if a, err := s.DynamicAgentGet(ctx, "acme", "desk"); err != nil || a.Creator.Subject == nil {
+		t.Fatalf("registered by %+v (%v), want bob", a.Creator, err)
+	}
+	if err := oldReplace(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.DynamicAgentGet(ctx, "acme", "desk")
+	if err != nil || a.Description != "old" {
+		t.Fatalf("the name holds %q (%v), want the old server's", a.Description, err)
+	}
+	if a.Creator.Recorded() || a.Creator.Subject != nil {
+		t.Errorf("registered by %+v, want unrecorded", a.Creator)
+	}
+	// Judged and replaced by this version, it has a registrant again.
+	if ok, err := s.DynamicAgentPut(ctx, registration("desk", "eve"), a.CreatedAt); err != nil || !ok {
+		t.Fatalf("put = %v %v", ok, err)
+	}
+	if a, err := s.DynamicAgentGet(ctx, "acme", "desk"); err != nil || a.Creator.Subject == nil || a.Creator.Subject.Subject != "eve" {
+		t.Errorf("registered by %+v (%v), want eve", a.Creator, err)
+	}
+}
