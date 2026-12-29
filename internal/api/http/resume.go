@@ -2275,11 +2275,12 @@ func (s *Server) recordedCallerACLFor(ctx context.Context, o *aclOriginRecord, s
 // resumedPolicySource is what a resumed run's policy is rebuilt from beyond its
 // definition: its row and its configuration record, which kept what it
 // inherited when it started. The caller adds its tool set and core blocks,
-// re-derived from the definition like its prompt, and its volumes
-// (resumedVolumePolicy, which can fail). A sub-run's policy built
+// re-derived from the definition like its prompt. volumes is what
+// resumedVolumePolicy read, taken as a parameter because that read can fail
+// and no caller may leave it out. A sub-run's policy built
 // from this matches the one Inherit gave it live
 // (TestResume_SubRunPolicyMatchesItsLiveSpawn).
-func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg runConfigRecord, agentDef config.AgentDef) runPolicySource {
+func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg runConfigRecord, agentDef config.AgentDef, volumes tools.VolumePolicyValue) runPolicySource {
 	// RFC DC P2: the resumed run's fan-out width, so its children are as narrow
 	// as the original's were. A sub-run's is the one its spawn recorded — what
 	// it ran with live — narrowed by its definition again, as Inherit narrows
@@ -2311,6 +2312,9 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 		// inherit the same reach the original's did. Zero value (no record)
 		// leaves the operator floor as the only bound, exactly as before.
 		Hosts: runCfg.hostPolicy(),
+		// Volume confinement (RFC AH attach-gap fix): without it a volume-bound
+		// agent would resume with no volume policy at all.
+		Volumes: volumes,
 		// Read-only ephemeral volumes: what the run started with, read from its
 		// record, or what its definition says now. Either is enough, so a
 		// definition that gained the setting during the pause applies, and one

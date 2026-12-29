@@ -821,10 +821,7 @@ func (r *resumeAttempt) loopContext() {
 	loopCtx = providers.WithOperatorKeyAllowed(loopCtx, !run.OperatorKeyRestricted)
 	loopCtx = tools.WithRunIdentity(loopCtx, rid)
 	loopCtx = tools.WithAgentName(loopCtx, run.Agent)
-	src := s.resumedPolicySource(loopCtx, run, runCfg, agentDef)
-	// Volume confinement (RFC AH attach-gap fix): without it a volume-bound
-	// agent would resume with no volume policy at all (resolveVolumes).
-	src.Volumes = r.volumes
+	src := s.resumedPolicySource(loopCtx, run, runCfg, agentDef, r.volumes)
 	src.Tools = allowedTools
 	// The set narrows the volumes, keyspaces and skills in agentRunPolicy and
 	// rides the policy to the run's children, as a live run's does.
