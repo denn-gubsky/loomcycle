@@ -567,7 +567,7 @@ func (r *resumeAttempt) takeSession() error {
 	// A top-level run takes its session as a continuation does: no other turn
 	// on it while it runs. Busy (a paused sibling is not, sessionLiveForResume),
 	// the resume is not settled: the row goes back to paused and is tried again
-	// in this process (retryBusyResume). A sub-run takes none, as live.
+	// in this process (retryResume). A sub-run takes none, as live.
 	s.runPhase("resume.session")
 	var hold *sessionHold
 	if run.ParentRunID == "" {

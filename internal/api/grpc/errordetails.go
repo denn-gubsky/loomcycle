@@ -55,6 +55,8 @@ func reasonFor(err error) string {
 		return "runtime_paused"
 	case errors.Is(err, store.ErrVolumeUnavailable):
 		return "volume_unavailable"
+	case errors.Is(err, store.ErrVolumeCorrupt):
+		return "volume_corrupt"
 	case errors.Is(err, modelconfig.ErrUnavailable):
 		return "model_config_unavailable"
 	case errors.Is(err, resolve.ErrOperatorKeyRestricted),

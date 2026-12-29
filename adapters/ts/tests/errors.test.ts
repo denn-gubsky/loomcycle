@@ -562,6 +562,14 @@ describe("retryable on the other classes", () => {
     expect(e.retryable).toBe(true);
   });
 
+  it("tells a volume that could not be read from one whose row is corrupt", async () => {
+    const passing = await errorFor(503, { code: "volume_unavailable", error: "volume_unavailable: volume \"v\" could not be read" });
+    expect(passing).toBeInstanceOf(UnavailableError);
+    expect(passing.retryable).toBe(true);
+    const corrupt = await errorFor(500, { code: "volume_corrupt", error: "volume_corrupt: volume \"v\"" });
+    expect(corrupt.retryable).toBe(false);
+  });
+
   it("is false on a bare LoomcycleError and read-only", () => {
     const e = new LoomcycleError("x");
     expect(e.retryable).toBe(false);

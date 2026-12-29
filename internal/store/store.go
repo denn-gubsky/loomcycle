@@ -6513,6 +6513,13 @@ var ErrChannelCursorInvalid = &ChannelError{Code: "cursor_invalid", Msg: "invali
 // Retrying may succeed.
 var ErrVolumeUnavailable = errors.New("volume_unavailable")
 
+// ErrVolumeCorrupt is a stored volume whose row was read and does not hold a
+// usable volume: its definition or its recorded creator cannot be decoded.
+// Reading it again gives the same row, so it is not worth a retry; an operator
+// has to repair or remove it. Its text is the reason code every transport
+// answers with.
+var ErrVolumeCorrupt = errors.New("volume_corrupt")
+
 // ErrChannelBusy is returned by a channel read that could not take its
 // place in the stream's order in time: a writer on the stream has been
 // committing for longer than the read may wait. Nothing was read and no
