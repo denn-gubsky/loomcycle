@@ -270,7 +270,8 @@ holds for every row above and for the OAuth connect and disconnect. When the cha
 then fails, a second record follows with `change_status: "failed"`; or `"partial"`,
 with `change_counts` `{"grants_revoked": 1}`, when an OAuth credential's grant was
 revoked at its server and the credential here could then not be cleared or deleted
-(try it again). So an intent with neither after it is a change that was made, or
+(try it again), or had been replaced by another before it was deleted. The delete
+then goes on with the new one under an intent of its own. So an intent with neither after it is a change that was made, or
 one a crash or a failing audit store left alone
 ([more](configuration/audit-trail.md)). A `set_min_version` to the value the key
 already has changes nothing and leaves no record. A key's or an OAuth credential's intent has no `crypto_outcome` or
