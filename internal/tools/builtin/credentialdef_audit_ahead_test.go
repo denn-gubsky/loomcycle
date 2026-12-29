@@ -562,11 +562,15 @@ func TestCredentialDefAudit_ARetryAfterTheRevocationRecordsItAsPartial(t *testin
 		// second is what the store answers to the delete of the secret.
 		second     error
 		settleDown bool
-		want       []string
+		// again: the secret is replaced in turn, by an OAuth credential.
+		again bool
+		want  []string
 	}{
-		{"deleted", nil, false, []string{"oauth_delete intent", "oauth_delete partial failed", "credential_deleted intent"}},
-		{"not deleted", errors.New("disk full"), false, []string{"oauth_delete intent", "oauth_delete partial failed", "credential_deleted intent", "credential_deleted failed"}},
-		{"not settled", nil, true, []string{"oauth_delete intent", "oauth_delete partial failed"}},
+		{"deleted", nil, false, false, []string{"oauth_delete intent", "oauth_delete partial failed", "credential_deleted intent"}},
+		{"not deleted", errors.New("disk full"), false, false, []string{"oauth_delete intent", "oauth_delete partial failed", "credential_deleted intent", "credential_deleted failed"}},
+		{"not settled", nil, true, false, []string{"oauth_delete intent", "oauth_delete partial failed"}},
+		{"replaced twice, not deleted", errors.New("disk full"), false, true, []string{"oauth_delete intent", "oauth_delete partial failed",
+			"credential_deleted intent", "credential_deleted failed", "oauth_delete intent", "oauth_delete failed failed"}},
 	} {
 		f, st, _ := oauthOnFaults(t)
 		var sink interface {
@@ -577,12 +581,21 @@ func TestCredentialDefAudit_ARetryAfterTheRevocationRecordsItAsPartial(t *testin
 			sink = &settleFaults{}
 		}
 		f.tool.Audit = sink
-		var tries atomic.Int32
+		writes := []credentialdef.Row{{TenantID: "tnt", Scope: "tenant", Name: "docs", Backend: "inline", Definition: json.RawMessage(`{"value":{}}`)}}
+		if tc.again {
+			rows, err := f.st.CredentialDefListAll(f.admin)
+			must(t, err)
+			if len(rows) != 1 {
+				t.Fatalf("%s: %d credentials stored, want the OAuth one alone", tc.name, len(rows))
+			}
+			writes = append(writes, rows[0])
+		}
 		st.fault = func() (bool, error) {
-			if tries.Add(1) > 1 {
+			if len(writes) == 0 {
 				return tc.second == nil, tc.second
 			}
-			_, err := f.st.CredentialDefPut(f.admin, credentialdef.Row{TenantID: "tnt", Scope: "tenant", Name: "docs", Backend: "inline", Definition: json.RawMessage(`{"value":{}}`)})
+			_, err := f.st.CredentialDefPut(f.admin, writes[0])
+			writes = writes[1:]
 			return false, err
 		}
 		_, res := credExec(t, f.tool, f.tenantOp(), `{"op":"delete","scope":"tenant","name":"docs"}`)
