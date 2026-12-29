@@ -18,6 +18,7 @@ func RunSubjectTraces(t *testing.T, factory Factory) {
 	for name, fn := range map[string]func(*testing.T, store.Store){
 		"EraseDeletesTheSubjectsRowsAndOnlyThose": testSubjectTracesDelete,
 		"EraseClearsNamesWithoutFreeingAnything":  testSubjectTracesClear,
+		"EraseClearsVolumeCreators":               testSubjectTracesVolumeCreators,
 		"CountSaysWhatIsKept":                     testSubjectTracesKept,
 		"ASubjectWithEscapedCharactersIsFound":    testSubjectTracesEscapedSubject,
 		"ASubjectIsRequired":                      testSubjectTracesNeedASubject,
@@ -184,6 +185,65 @@ func testSubjectTracesClear(t *testing.T, s store.Store) {
 	}
 	if p := got["held"]; p.Subject != nil && (len(p.Subject.HeldTo) != 1 || p.Subject.HeldTo[0].Subject != "carol") {
 		t.Errorf("held to %+v, want carol only", p.Subject.HeldTo)
+	}
+}
+
+// A volume and the files a deleted one left lose their creator. Both become
+// "not recorded", a run's too: only an operator may then remove the volume or
+// take the name.
+func testSubjectTracesVolumeCreators(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	by := func(tenant, subject, class string) store.DefPromoter {
+		return store.DefPromoter{Subject: &authz.SubjectRef{TenantID: tenant, Subject: subject, Class: "member"}, Class: class}
+	}
+	volumes := map[string]struct {
+		tenant  string
+		creator store.DefPromoter
+	}{
+		"by-member": {"acme", by("acme", "alice", store.DefPromoterMember)},
+		"by-run":    {"acme", by("acme", "alice", store.DefPromoterRun)},
+		"by-bob":    {"acme", by("acme", "bob", store.DefPromoterMember)},
+		"elsewhere": {"globex", by("globex", "alice", store.DefPromoterMember)},
+	}
+	creators := func(name, tenant string) (live, left store.DefPromoter) {
+		t.Helper()
+		row, err := s.VolumeDefGetByName(ctx, tenant, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left, err = s.VolumeDefLeftoverCreator(ctx, tenant, "gone-"+name); err != nil {
+			t.Fatal(err)
+		}
+		return row.Creator, left
+	}
+	for name, v := range volumes {
+		for _, n := range []string{name, "gone-" + name} {
+			row, err := s.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: v.tenant, Name: n, Definition: json.RawMessage(`{"mode":"rw"}`), Creator: v.creator}, store.DefPromoter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n == name {
+				continue
+			}
+			if ok, err := s.VolumeDefDelete(ctx, row, true); err != nil || !ok {
+				t.Fatalf("delete %s = %v %v", n, ok, err)
+			}
+		}
+	}
+	if done := traceErase(t, s, "acme", "alice"); done[store.SubjectTraceDefinitionHolders] != 4 {
+		t.Errorf("cleared %v, want 2 volumes and the files 2 left", done)
+	}
+	for name, v := range volumes {
+		live, left := creators(name, v.tenant)
+		for what, p := range map[string]store.DefPromoter{"volume": live, "files left": left} {
+			if name == "by-bob" || name == "elsewhere" {
+				if p.Class != v.creator.Class || p.Subject == nil || p.Subject.Subject != v.creator.Subject.Subject {
+					t.Errorf("%s %s: creator = %+v, want it kept", name, what, p)
+				}
+			} else if p.Class != "" || p.Subject != nil {
+				t.Errorf("%s %s: creator = %+v, want none recorded", name, what, p)
+			}
+		}
 	}
 }
 

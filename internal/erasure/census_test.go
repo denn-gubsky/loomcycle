@@ -51,6 +51,7 @@ var (
 	signIn    = func(family string) decision { return decision{erased, family, nil} }
 	author    = decision{cleared, store.SubjectTraceConfigAuthors, plain}
 	holder    = decision{cleared, store.SubjectTraceDefinitionHolders, map[string]any{"promoter_class": "member"}}
+	creator   = decision{cleared, store.SubjectTraceDefinitionHolders, map[string]any{"creator_class": "member"}}
 	usage     = decision{kept, "usage_ledger", nil}
 	audit     = decision{kept, "audit_chain", nil}
 	kind      = decision{noName, "a kind, a class or a state", nil}
@@ -69,6 +70,8 @@ var storeCensus = map[string]decision{
 	"schedule_def_active.promoter_subject":        holder,
 	"skill_def_active.promoter_subject":           holder,
 	"webhook_def_active.promoter_subject":         holder,
+	"volume_defs.creator_subject":                 creator,
+	"volume_def_leftovers.creator_subject":        creator,
 	"teamdef_active.promoter_acl_owner":           {kept, store.SubjectTraceKeptTeamOwners, plain},
 
 	"acl_bindings.subject_kind": kind,
@@ -234,7 +237,7 @@ var personColumn = regexp.MustCompile(`subject|user|account|login|email|author|a
 	`promoter|person|claimant|behalf|origin|_by$|_for$|_from$|_as$|^set_by$|^scope_id$|^member_id$|credential_scope_id|` +
 	`^display_name$|^source$|^target$|^note$`)
 
-var notPersonColumn = regexp.MustCompile(`_agent_id$|_run_id$|_run$|_authored$|authority|^promoter_(class|isolated|operator_key_restricted)$`)
+var notPersonColumn = regexp.MustCompile(`_agent_id$|_run_id$|_run$|_authored$|authority|^(promoter|creator)_(class|isolated|operator_key_restricted)$`)
 
 func namesAPerson(column string) bool {
 	return personColumn.MatchString(column) && !notPersonColumn.MatchString(column)
@@ -503,7 +506,7 @@ func nameIn(column, subject string) string {
 	if column == "origin" {
 		return "surface_agent:" + subject
 	}
-	if column == "promoter_subject" || column == "promoter_acl_owner" {
+	if column == "promoter_subject" || column == "creator_subject" || column == "promoter_acl_owner" {
 		return fmt.Sprintf(`{"tenant_id":"acme","subject":%q,"class":"member"}`, subject)
 	}
 	return subject

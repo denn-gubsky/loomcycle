@@ -226,15 +226,38 @@ func jsonNames(column, key, subject string) (string, []any, error) {
 }
 
 // subjectHolderTables are the active pointers that record who promoted the
-// version (DefPromoterArgs). teamdef_active keeps the subject elsewhere, as the
-// owner whose rules bind the team's walks, and is reported instead.
-var subjectHolderTables = []string{
-	"a2a_agent_def_active", "a2a_server_card_def_active", "agent_def_active", "document_source_def_active",
-	"hook_def_active", "mcp_server_def_active", "memory_backend_def_active", "schedule_def_active",
-	"skill_def_active", "webhook_def_active",
+// version, and the volumes and leftover files that record who created them, in
+// the same form (DefPromoterArgs). teamdef_active keeps the subject elsewhere,
+// as the owner whose rules bind the team's walks, and is reported instead.
+var subjectHolderTables = []subjectHolderTable{
+	{"a2a_agent_def_active", "promoter"}, {"a2a_server_card_def_active", "promoter"}, {"agent_def_active", "promoter"},
+	{"document_source_def_active", "promoter"}, {"hook_def_active", "promoter"}, {"mcp_server_def_active", "promoter"},
+	{"memory_backend_def_active", "promoter"}, {"schedule_def_active", "promoter"}, {"skill_def_active", "promoter"},
+	{"webhook_def_active", "promoter"},
+	{"volume_defs", volumeCreator}, {"volume_def_leftovers", volumeCreator},
 }
 
-// subjectHolder is one stored promoter value that names the subject, and the
+// volumeCreator is the column prefix of a volume's creator.
+const volumeCreator = "creator"
+
+// subjectHolderTable is a table that holds a person as <role>_subject and
+// <role>_class.
+type subjectHolderTable struct{ name, role string }
+
+// cleared is what replaces a holder that is the subject.
+func (t subjectHolderTable) cleared() (set string, args []any) {
+	if t.role == volumeCreator {
+		// Not recorded, a run's volume too: a run with no recorded caller may
+		// purge the volume of a run without one (heldFromCaller), so keeping
+		// the class would hand it the files.
+		return `creator_subject = NULL, creator_class = NULL`, nil
+	}
+	return `promoter_subject = CASE WHEN promoter_class = ? THEN '' ELSE NULL END,
+		promoter_class = CASE WHEN promoter_class = ? THEN promoter_class ELSE NULL END`,
+		[]any{store.DefPromoterRun, store.DefPromoterRun}
+}
+
+// subjectHolder is one stored holder value that names the subject, and the
 // columns that replace it.
 type subjectHolder struct {
 	stored string
@@ -242,19 +265,21 @@ type subjectHolder struct {
 	args   []any
 }
 
-// subjectHolders reads the distinct promoters of table that name the subject.
-// Only pointers of the subject's tenant are read, and in them the promoter is
+// subjectHolders reads the distinct holders in table that name the subject.
+// Only rows of the subject's tenant are read, and in them the holder is
 // matched by its own tenant: an operator of another tenant with the same id is
 // someone else. What the subject promoted in another tenant is that tenant's,
 // and an erasure says it did not look there.
 //
 // Clearing never frees a name. An operator's or a member's promote becomes "not
 // recorded", which only an operator may replace; a run's stays a run's with no
-// subject, which is a state the guard already reads. A promoter that only lists
+// subject, which is a state the guard already reads. A volume becomes "not
+// recorded" whoever made it (cleared). A holder that only lists
 // the subject among the people it is held to loses that entry.
-func subjectHolders(ctx context.Context, q Querier, table, tenantID, subject string) ([]subjectHolder, error) {
-	rows, err := q.Query(ctx, `SELECT DISTINCT promoter_subject FROM `+table+`
-		WHERE tenant_id = ? AND promoter_subject IS NOT NULL AND promoter_subject <> ''`, tenantID)
+func subjectHolders(ctx context.Context, q Querier, table subjectHolderTable, tenantID, subject string) ([]subjectHolder, error) {
+	col := table.role + "_subject"
+	rows, err := q.Query(ctx, `SELECT DISTINCT `+col+` FROM `+table.name+`
+		WHERE tenant_id = ? AND `+col+` IS NOT NULL AND `+col+` <> ''`, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -272,9 +297,8 @@ func subjectHolders(ctx context.Context, q Querier, table, tenantID, subject str
 			continue
 		}
 		if names(ref) {
-			out = append(out, subjectHolder{stored: stored, set: `promoter_subject = CASE WHEN promoter_class = ? THEN '' ELSE NULL END,
-				promoter_class = CASE WHEN promoter_class = ? THEN promoter_class ELSE NULL END`,
-				args: []any{store.DefPromoterRun, store.DefPromoterRun}})
+			set, args := table.cleared()
+			out = append(out, subjectHolder{stored: stored, set: set, args: args})
 			continue
 		}
 		var held []authz.SubjectRef
@@ -291,7 +315,7 @@ func subjectHolders(ctx context.Context, q Querier, table, tenantID, subject str
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, subjectHolder{stored: stored, set: "promoter_subject = ?", args: []any{string(b)}})
+		out = append(out, subjectHolder{stored: stored, set: col + " = ?", args: []any{string(b)}})
 	}
 	return out, rows.Err()
 }
@@ -321,12 +345,12 @@ func SubjectTraceCount(ctx context.Context, db DB, tenantID, subject string) (ma
 	for _, table := range subjectHolderTables {
 		holders, err := subjectHolders(ctx, db, table, tenantID, subject)
 		if err != nil {
-			return nil, fmt.Errorf("subject trace count: %s: %w", table, err)
+			return nil, fmt.Errorf("subject trace count: %s: %w", table.name, err)
 		}
 		for _, h := range holders {
 			var n int
-			if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM `+table+` WHERE tenant_id = ? AND promoter_subject = ?`, tenantID, h.stored).Scan(&n); err != nil {
-				return nil, fmt.Errorf("subject trace count: %s: %w", table, err)
+			if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM `+table.name+` WHERE tenant_id = ? AND `+table.role+`_subject = ?`, tenantID, h.stored).Scan(&n); err != nil {
+				return nil, fmt.Errorf("subject trace count: %s: %w", table.name, err)
 			}
 			out[store.SubjectTraceDefinitionHolders] += n
 		}
@@ -405,14 +429,14 @@ func SubjectTraceErase(ctx context.Context, db DB, tenantID, subject string) (ma
 		})
 	}
 	for _, table := range subjectHolderTables {
-		step(store.SubjectTraceDefinitionHolders, table, func(tx Querier) (int, error) {
+		step(store.SubjectTraceDefinitionHolders, table.name, func(tx Querier) (int, error) {
 			holders, err := subjectHolders(ctx, tx, table, tenantID, subject)
 			if err != nil {
 				return 0, err
 			}
 			total := 0
 			for _, h := range holders {
-				n, err := tx.Exec(ctx, `UPDATE `+table+` SET `+h.set+` WHERE tenant_id = ? AND promoter_subject = ?`,
+				n, err := tx.Exec(ctx, `UPDATE `+table.name+` SET `+h.set+` WHERE tenant_id = ? AND `+table.role+`_subject = ?`,
 					append(append([]any{}, h.args...), tenantID, h.stored)...)
 				if err != nil {
 					return 0, err
