@@ -344,7 +344,7 @@ func (f *fileTwinFixture) mkVolume(t *testing.T, tenant, name, mode string) stri
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(map[string]string{"path": dir, "mode": mode})
-	if _, err := f.st.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: tenant, Name: name, Definition: body}); err != nil {
+	if _, err := f.st.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: tenant, Name: name, Definition: body}, store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	return dir

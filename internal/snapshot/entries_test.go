@@ -233,7 +233,9 @@ var pinnedEntryKeys = map[string][]string{
 	// A dynamic volume travels as name and mode. NO path and no definition:
 	// lookup trusts a stored path, so the target derives it. Never add one.
 	"VolumeDefsSection": {"version", "entries"},
-	"VolumeDefEntry":    {"tenant_id", "name", "mode", "created_at", "updated_at"},
+	// creator is the promoter entry the definition pointers carry: ids and
+	// a class, never a bearer, and the envelope is an admin's to read and restore.
+	"VolumeDefEntry": {"tenant_id", "name", "mode", "created_at", "updated_at", "creator"},
 	// RFC GW P12: a workspace's row, never its files; the git credential is
 	// a reference ($cred:/$ghapp: name), and the restore refuses any other.
 	"WorkspacesSection": {"version", "entries"},

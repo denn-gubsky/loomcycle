@@ -870,6 +870,10 @@ type VolumeDefEntry struct {
 	Mode      string    `json:"mode"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Creator is who created the volume (store.VolumeDefRow.Creator).
+	// Additive: absent from an older snapshot, and for a volume whose creator
+	// was not recorded, which restores as unknown.
+	Creator *DefPromoterEntry `json:"creator,omitempty"`
 }
 
 // MemoryBackendDefsSection carries every tenant's memory-backend defs.
