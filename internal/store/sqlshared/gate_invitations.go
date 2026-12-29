@@ -227,29 +227,25 @@ func GateInvitationRedeem(ctx context.Context, db DB, id string, ident store.Use
 		}
 		// Taking the invitation decides: a second sign-in at the same moment
 		// has waited for the user's row above, and finds this one used.
-		n, err := tx.Exec(ctx, `UPDATE gate_invitations SET used_at = ?, used_subject = ?
-			WHERE id = ? AND tenant_id = ? AND subject = ? AND gate = ? AND `+gateInvitationOpen+` AND expires_at > ?`,
-			at, ident.ExternalSubject, id, ident.TenantID, ident.Subject, ident.Gate, at)
+		var inv store.GateInvitationRow
+		err := tx.QueryRow(ctx, `UPDATE gate_invitations SET used_at = ?, used_subject = ?
+			WHERE id = ? AND tenant_id = ? AND subject = ? AND gate = ? AND `+gateInvitationOpen+` AND expires_at > ?
+			RETURNING created_at, issued_by_manager`,
+			at, ident.ExternalSubject, id, ident.TenantID, ident.Subject, ident.Gate, at).Scan(tx.Dialect().TimeDest(&inv.CreatedAt), &inv.IssuedByManager)
+		if IsNoRows(err) {
+			return errNotRedeemed
+		}
 		if err != nil {
 			return err
 		}
-		if n == 0 {
-			return errNotRedeemed
-		}
-		// An invitation is an operator's word, so it also lets an account
-		// back in that was unlinked.
-		err = linkIdentity(ctx, tx, ident)
-		if IsUniqueViolation(err) {
+		err = linkIdentity(ctx, tx, ident, inv.BringsBack)
+		if IsUniqueViolation(err) || errors.Is(err, store.ErrIdentityUnlinked) {
 			return errNotRedeemed
 		}
 		if err != nil {
 			return fmt.Errorf("identity: %w", err)
 		}
-		const others = ` WHERE tenant_id = ? AND subject = ? AND gate = ? AND ` + gateInvitationOpen
-		if ended, err = gateInvitationQuery(ctx, tx, others+` ORDER BY id`, ident.TenantID, ident.Subject, ident.Gate); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE gate_invitations SET ended_at = ?`+others, at, ident.TenantID, ident.Subject, ident.Gate)
+		ended, err = endOpenInvitations(ctx, tx, ident.TenantID, ident.Subject, ident.Gate, ident.CreatedAt)
 		return err
 	})
 	if errors.Is(err, errNotRedeemed) {
@@ -259,4 +255,16 @@ func GateInvitationRedeem(ctx context.Context, db DB, id string, ident store.Use
 		return nil, false, fmt.Errorf("gate invitation redeem: %w", err)
 	}
 	return ended, true, nil
+}
+
+// endOpenInvitations ends the user's open invitations at gate and returns them
+// as they were. The caller holds the user's row (holdInvitedUser).
+func endOpenInvitations(ctx context.Context, tx Querier, tenantID, subject, gate string, at time.Time) ([]store.GateInvitationRow, error) {
+	const open = ` WHERE tenant_id = ? AND subject = ? AND gate = ? AND ` + gateInvitationOpen
+	ended, err := gateInvitationQuery(ctx, tx, open+` ORDER BY id`, tenantID, subject, gate)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE gate_invitations SET ended_at = ?`+open, tx.Dialect().TimeArg(at), tenantID, subject, gate)
+	return ended, err
 }

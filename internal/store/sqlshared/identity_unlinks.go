@@ -13,21 +13,32 @@ import (
 
 const identityUnlinkCols = `tenant_id, gate, issuer, external_subject, subject, unlinked_at, by_operator`
 
-// UserIdentityUnlink removes the subject's identity at gate and remembers the
-// account. The delete comes first: a transaction that reads first can deadlock
-// on SQLite when it goes on to write.
+// UserIdentityUnlink removes the subject's identity at gate, remembers the
+// account and ends the subject's open invitations at the gate.
 func UserIdentityUnlink(ctx context.Context, db DB, tenantID, subject, gate string, byOperator bool, at time.Time) ([]store.GateInvitationRow, bool, error) {
+	var ended []store.GateInvitationRow
 	err := db.InTx(ctx, func(tx Querier) error {
+		// The lock before any invitation row, as holdInvitedUser asks. Whether
+		// it found a user to hold does not matter: a disabled one's
+		// invitations cannot be redeemed. It is a write, so a transaction on
+		// SQLite does not start with a read.
+		if _, err := holdInvitedUser(ctx, tx, tenantID, subject); err != nil {
+			return err
+		}
 		var issuer, external string
 		// One row at most: a subject holds one identity at a gate.
 		if err := tx.QueryRow(ctx, `DELETE FROM user_identities WHERE tenant_id = ? AND subject = ? AND gate = ?
 			RETURNING issuer, external_subject`, tenantID, subject, gate).Scan(&issuer, &external); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO user_identity_unlinks (`+identityUnlinkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?)
+		if _, err := tx.Exec(ctx, `INSERT INTO user_identity_unlinks (`+identityUnlinkCols+`) VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (tenant_id, gate, issuer, external_subject)
 			DO UPDATE SET subject = excluded.subject, unlinked_at = excluded.unlinked_at, by_operator = excluded.by_operator`,
-			tenantID, gate, issuer, external, subject, tx.Dialect().TimeArg(at), byOperator)
+			tenantID, gate, issuer, external, subject, tx.Dialect().TimeArg(at), byOperator); err != nil {
+			return err
+		}
+		var err error
+		ended, err = endOpenInvitations(ctx, tx, tenantID, subject, gate, at)
 		return err
 	})
 	if IsNoRows(err) {
@@ -36,35 +47,63 @@ func UserIdentityUnlink(ctx context.Context, db DB, tenantID, subject, gate stri
 	if err != nil {
 		return nil, false, fmt.Errorf("user identity unlink: %w", err)
 	}
-	return nil, true, nil
+	return ended, true, nil
+}
+
+// UserIdentityCreate inserts an identity a gate links by itself, unless the
+// account was unlinked.
+func UserIdentityCreate(ctx context.Context, db DB, row store.UserIdentityRow) error {
+	return createIdentity(ctx, db, row, func(store.UserIdentityUnlinkRow) bool { return false })
 }
 
 // UserIdentityLink inserts an identity somebody asked for by name, and forgets
-// that the account was unlinked.
+// that the account was unlinked where they may bring it back: an operator any,
+// its user one they unlinked themselves.
 func UserIdentityLink(ctx context.Context, db DB, row store.UserIdentityRow, byOperator bool) error {
-	err := db.InTx(ctx, func(tx Querier) error { return linkIdentity(ctx, tx, row) })
+	return createIdentity(ctx, db, row, func(u store.UserIdentityUnlinkRow) bool {
+		return byOperator || (!u.ByOperator && u.Subject == row.Subject)
+	})
+}
+
+func createIdentity(ctx context.Context, db DB, row store.UserIdentityRow, mayBringBack func(store.UserIdentityUnlinkRow) bool) error {
+	err := db.InTx(ctx, func(tx Querier) error { return linkIdentity(ctx, tx, row, mayBringBack) })
 	if IsUniqueViolation(err) {
 		return &store.ErrConflict{Kind: "user_identity", ID: row.ExternalSubject}
 	}
 	if err != nil {
-		return fmt.Errorf("user identity link: %w", err)
+		return fmt.Errorf("user identity create: %w", err)
 	}
 	return nil
 }
 
-// linkIdentity is the two writes of an explicit link, in tx.
-func linkIdentity(ctx context.Context, tx Querier, row store.UserIdentityRow) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM user_identity_unlinks
-		WHERE tenant_id = ? AND gate = ? AND issuer = ? AND external_subject = ?`,
-		row.TenantID, row.Gate, row.Issuer, row.ExternalSubject); err != nil {
+// linkIdentity inserts an identity in tx. When the account was unlinked,
+// mayBringBack decides: the unlink is forgotten, or store.ErrIdentityUnlinked
+// is returned and the caller rolls back.
+//
+// The insert comes first. On Postgres it waits for an unlink of the same
+// account that is still in flight (the unique index), so what is read after it
+// includes that unlink; read before it, the two could pass each other.
+func linkIdentity(ctx context.Context, tx Querier, row store.UserIdentityRow, mayBringBack func(store.UserIdentityUnlinkRow) bool) error {
+	d := tx.Dialect()
+	if _, err := tx.Exec(ctx, `INSERT INTO user_identities
+		(tenant_id, subject, gate, issuer, external_subject, email, email_verified, created_at, last_login_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		row.TenantID, row.Subject, row.Gate, row.Issuer, row.ExternalSubject, row.Email, row.EmailVerified,
+		d.TimeArg(orNow(row.CreatedAt)), nullTimeArg(d, row.LastLoginAt)); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO user_identities
-		(tenant_id, subject, gate, issuer, external_subject, email, email_verified, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		row.TenantID, row.Subject, row.Gate, row.Issuer, row.ExternalSubject, row.Email, row.EmailVerified,
-		tx.Dialect().TimeArg(row.CreatedAt))
-	return err
+	gone, err := scanIdentityUnlink(d, tx.QueryRow(ctx, `DELETE FROM user_identity_unlinks
+		WHERE tenant_id = ? AND gate = ? AND issuer = ? AND external_subject = ?
+		RETURNING `+identityUnlinkCols, row.TenantID, row.Gate, row.Issuer, row.ExternalSubject))
+	switch {
+	case IsNoRows(err):
+		return nil
+	case err != nil:
+		return err
+	case !mayBringBack(gone):
+		return store.ErrIdentityUnlinked
+	}
+	return nil
 }
 
 // UserIdentityUnlinked returns the account's row when it was unlinked in the

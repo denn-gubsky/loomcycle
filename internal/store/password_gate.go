@@ -203,11 +203,11 @@ type AuthResetCompletion struct {
 
 // AuthIdentityStore persists the login → user mapping every gate shares.
 type AuthIdentityStore interface {
-	// UserIdentityCreate inserts an identity a gate links by itself. It does
-	// not ask whether the account was unlinked: the caller does
-	// (UserIdentityUnlinked). *ErrConflict{Kind:"user_identity"}
-	// when (gate, issuer, external_subject) is taken, or when the subject
-	// already has an identity at that gate.
+	// UserIdentityCreate inserts an identity a gate links by itself.
+	// *ErrConflict{Kind:"user_identity"} when (gate, issuer,
+	// external_subject) is taken, or when the subject already has an identity
+	// at that gate; ErrIdentityUnlinked when the account was unlinked in the
+	// tenant, decided in the transaction of the insert.
 	UserIdentityCreate(ctx context.Context, row UserIdentityRow) error
 	// UserIdentityGet returns the identity a login maps to.
 	// *ErrNotFound{Kind:"user_identity"} when there is none.
@@ -232,14 +232,19 @@ type AuthIdentityStore interface {
 	UserIdentityDelete(ctx context.Context, tenantID, subject, gate string) (bool, error)
 	// UserIdentityUnlink is UserIdentityDelete for a person's or an operator's
 	// unlink: in the same transaction the account is remembered as unlinked,
-	// so the gate does not link it again by itself. byOperator is kept with it.
+	// so the gate does not link it again by itself, with byOperator beside
+	// it, and the subject's open invitations at the gate are ended and
+	// returned as they were.
 	UserIdentityUnlink(ctx context.Context, tenantID, subject, gate string, byOperator bool, at time.Time) (ended []GateInvitationRow, removed bool, err error)
 	// UserIdentityUnlinked returns the account's row when it was unlinked in
 	// the tenant, from any user, and not linked again since.
 	UserIdentityUnlinked(ctx context.Context, tenantID, gate, issuer, externalSubject string) (UserIdentityUnlinkRow, bool, error)
-	// UserIdentityLink inserts an identity somebody asked for by name (the
-	// person's own link, an operator's) and forgets that the account was
-	// unlinked. Conflicts as UserIdentityCreate, and then forgets nothing.
+	// UserIdentityLink inserts an identity somebody asked for by name and
+	// forgets that the account was unlinked. An operator (byOperator) may
+	// bring any account back; otherwise only the subject it was unlinked from
+	// may, and only when no operator unlinked it: ErrIdentityUnlinked for
+	// anybody else. Conflicts as UserIdentityCreate. Refused, it forgets
+	// nothing.
 	UserIdentityLink(ctx context.Context, row UserIdentityRow, byOperator bool) error
 	// UserIdentityUnlinkListSubject returns the accounts unlinked from the
 	// subject, by gate and latest first. Empty slice when there are none.

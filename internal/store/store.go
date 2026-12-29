@@ -5189,7 +5189,9 @@ type OAuthStore interface {
 	// whose IssuingGate is gate was made through it too.
 	OAuthFamilyRevokeSubjectGate(ctx context.Context, tenantID, subject, gate, reason string, at time.Time) ([]string, error)
 	// OAuthFamilyRevokeGate revokes every live family made through gate, in
-	// every tenant — the gate left the config — and returns their ids.
+	// every tenant — the gate left the config — and returns their ids. One
+	// whose IssuingGate is gate was made through it too. The access tokens of
+	// the gate's ended families are retired in the same transaction.
 	OAuthFamilyRevokeGate(ctx context.Context, gate, reason string, at time.Time) ([]string, error)
 	// OAuthFamilyList returns the live app sign-ins of (tenantID, subject) at
 	// now — not revoked, and neither idle nor absolute expiry passed — most

@@ -122,7 +122,7 @@ func insertIdentity(ctx context.Context, q gateExecer, row store.UserIdentityRow
 
 // UserIdentityCreate implements store.AuthIdentityStore.
 func (s *Store) UserIdentityCreate(ctx context.Context, row store.UserIdentityRow) error {
-	return insertIdentity(ctx, s.db, row)
+	return sqlshared.UserIdentityCreate(ctx, s.shared(), row)
 }
 
 // UserIdentityGet implements store.AuthIdentityStore.

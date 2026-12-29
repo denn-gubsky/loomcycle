@@ -321,9 +321,28 @@ func OAuthFamilyRevokeSubjectGate(ctx context.Context, db DB, tenantID, subject,
 		[]any{tenantID, subject, gate, gate}, reason, at)
 }
 
-// OAuthFamilyRevokeGate revokes every live family made through gate.
+// OAuthFamilyRevokeGate revokes every live family made through gate, as
+// OAuthFamilyRevokeSubjectGate reads that, and retires their access tokens.
 func OAuthFamilyRevokeGate(ctx context.Context, db DB, gate, reason string, at time.Time) ([]string, error) {
-	return revokeFamiliesWhere(ctx, db, `gate = ?`, []any{gate}, reason, at)
+	var ids []string
+	err := db.InTx(ctx, func(tx Querier) error {
+		var err error
+		if ids, err = revokeFamiliesWhere(ctx, tx, `(gate = ? OR issuing_gate = ?)`, []any{gate, gate}, reason, at); err != nil {
+			return err
+		}
+		t := tx.Dialect().TimeArg(at)
+		// Such a token names the gate it was issued at, which for a pasted
+		// token's sign-in is not this one; its family finds it.
+		_, err = tx.Exec(ctx, `UPDATE operator_token_defs SET retired_at = ?
+			WHERE oauth_client <> '' AND (retired_at IS NULL OR retired_at > ?)
+			AND oauth_family IN (SELECT family_id FROM oauth_refresh_families
+				WHERE (gate = ? OR issuing_gate = ?) AND revoked_at IS NOT NULL)`, t, t, gate, gate)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // revokeFamiliesWhere revokes the live families matching where (its
@@ -332,7 +351,7 @@ func OAuthFamilyRevokeGate(ctx context.Context, db DB, gate, reason string, at t
 // that reads first deadlocks ("database table is locked") when it upgrades
 // to write beside a concurrent writer, which a user's disable racing other
 // removals hit.
-func revokeFamiliesWhere(ctx context.Context, db DB, where string, args []any, reason string, at time.Time) ([]string, error) {
+func revokeFamiliesWhere(ctx context.Context, db Querier, where string, args []any, reason string, at time.Time) ([]string, error) {
 	rows, err := db.Query(ctx, `UPDATE oauth_refresh_families SET revoked_at = ?, revoke_reason = ?
 		WHERE `+where+` AND revoked_at IS NULL RETURNING family_id`, append([]any{db.Dialect().TimeArg(at), reason}, args...)...)
 	if err != nil {

@@ -98,7 +98,7 @@ type gateExecer interface {
 
 // UserIdentityCreate implements store.AuthIdentityStore.
 func (s *Store) UserIdentityCreate(ctx context.Context, row store.UserIdentityRow) error {
-	return insertIdentity(ctx, s.pool, row)
+	return sqlshared.UserIdentityCreate(ctx, s.shared(), row)
 }
 
 // UserIdentityGet implements store.AuthIdentityStore.

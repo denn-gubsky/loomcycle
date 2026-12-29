@@ -3,11 +3,12 @@
 --
 -- user_identity_unlinks holds each provider account a person or an operator
 -- unlinked: the gate would otherwise link it again at its next sign-in, when
--- it names the same user for it. A row only refuses the automatic link. An
--- explicit link of the account deletes it, in the transaction that writes the
+-- it names the same user for it. A row only refuses. A link of the account by
+-- somebody who may bring it back deletes it, in the transaction that writes the
 -- identity. subject is the user it was unlinked from: what a user delete and
 -- an erasure find the row by, and whom an operator links it back to.
--- by_operator says that somebody other than that user unlinked it.
+-- by_operator says that an operator unlinked it, and then only an operator's
+-- link or a later invitation of an operator's brings it back.
 --
 -- issuing_gate is the gate that issued the token the approving session was
 -- opened with, '' when there was none and for every row before. gate stays the
