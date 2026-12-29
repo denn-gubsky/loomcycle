@@ -502,10 +502,10 @@ func TestReceiver_VolumeFaultsTellASenderWhetherToRetry(t *testing.T) {
 		err    error
 		status int
 		code   string
-		level  string // of the server's log line: nobody resends the second
+		logged string // an error for the second, which nobody resends
 	}{
-		{store.ErrVolumeUnavailable, http.StatusServiceUnavailable, "runtime_unavailable", "WARN"},
-		{corrupt, http.StatusBadRequest, "volume_corrupt", "ERROR"},
+		{store.ErrVolumeUnavailable, http.StatusServiceUnavailable, "runtime_unavailable", `level=WARN msg="webhook: async run failed"`},
+		{corrupt, http.StatusBadRequest, "volume_corrupt", `level=ERROR msg="webhook: run refused: a volume its agent binds is damaged"`},
 	} {
 		body := []byte(`{"goal":"a"}`)
 		wh := config.Webhook{Enabled: true, Delivery: "spawn", Agent: "a",
@@ -520,8 +520,8 @@ func TestReceiver_VolumeFaultsTellASenderWhetherToRetry(t *testing.T) {
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) {
 			t.Errorf("%v → %d %s, want %d %s", tc.err, w.Code, w.Body, tc.status, tc.code)
 		}
-		if !strings.Contains(logged.String(), "level="+tc.level+` msg="webhook: async run failed"`) {
-			t.Errorf("%v logged %q, want the failed run at %s", tc.err, logged.String(), tc.level)
+		if !strings.Contains(logged.String(), tc.logged) {
+			t.Errorf("%v logged %q, want %s", tc.err, logged.String(), tc.logged)
 		}
 	}
 }
