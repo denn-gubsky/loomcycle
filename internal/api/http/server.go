@@ -1,7 +1,7 @@
 // Package http serves the HTTP+SSE API.
 //
 // One endpoint matters at v0.1: POST /v1/runs streams agent events as SSE.
-// /healthz is the unauthenticated liveness probe.
+// /healthz is the unauthenticated liveness probe, /readyz the readiness one.
 package http
 
 import (
@@ -315,6 +315,12 @@ type Server struct {
 	// walkHeartbeatEvery overrides how often a live walk's run is heartbeated;
 	// zero means the loop's own interval. Tests set it.
 	walkHeartbeatEvery time.Duration
+	// runEndings tells a heartbeat that finds its run's row ended whether this
+	// process ended it (writeRunEnd). Zero value works.
+	runEndings runEndings
+	// runEndRetryFirst and runEndRetryFor override the first delay and the
+	// whole time writeRunEnd keeps trying; 0 → the defaults. A test seam.
+	runEndRetryFirst, runEndRetryFor time.Duration
 	// unheldRunGrace overrides defaultUnheldRunGrace; 0 = the default. Tests
 	// shorten it.
 	unheldRunGrace time.Duration
@@ -684,6 +690,9 @@ type Server struct {
 	// cleared: an operator resume is for a pause, not for a clash.
 	replicaIDClash atomic.Bool
 
+	// ready is what GET /readyz answers from (SetServing).
+	ready readiness
+
 	// interruptionBus is the v0.8.16 in-process notification bus used
 	// by the resolve handler to wake the blocked Interruption tool.
 	// Same instance as the Channel tool's Bus — re-using one Bus per
@@ -743,6 +752,11 @@ type Server struct {
 	// gRPC HookDef RPC. Nil = those surfaces return "not configured". Set via
 	// SetHookDefTool.
 	hookDefTool tools.Tool
+
+	// hookCredentials answers whether a credential an inline webhook of a
+	// channel names may be sent to the webhook's url. Nil: not checked when
+	// the channel is written, only when the hook is called.
+	hookCredentials *builtin.PeerCredentials
 
 	// egressRouteDefTool is the EgressRouteDef tool (RFC GW P4, a tenant's
 	// egress routes). Dedicated slot, NOT in s.tools — no agent may write a
@@ -1560,6 +1574,10 @@ func (s *Server) SetScheduleDefTool(t tools.Tool) {
 func (s *Server) SetHookDefTool(t tools.Tool) {
 	s.hookDefTool = t
 }
+
+// SetHookCredentials gives channel create and update the credential store
+// their inline webhooks' headers are checked against. Call during boot wiring.
+func (s *Server) SetHookCredentials(c *builtin.PeerCredentials) { s.hookCredentials = c }
 
 // SetEgressRouteDefTool wires the EgressRouteDef tool. Without this call,
 // Connector.EgressRouteDef + POST /v1/_egressroutedef + the gRPC RPC + the MCP
@@ -4100,6 +4118,7 @@ func (s *Server) userRoutes(mux *http.ServeMux) {
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealthz)
+	mux.HandleFunc("GET /readyz", s.handleReadyz)
 	mux.Handle("POST /v1/runs", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRuns))))
 	// RFC Y external fan-out: one call spawns N runs concurrently (mode "join").
 	// Literal sibling of /v1/runs — distinct from /v1/runs/{run_id}/* (no slash
@@ -9596,10 +9615,16 @@ func (s *Server) makeHeartbeat(runID string) func() {
 	if s.store == nil || runID == "" {
 		return nil
 	}
+	endedHere := s.runEndings.watch(runID)
 	return func() {
 		bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := s.store.UpdateHeartbeat(bg, runID); err != nil {
+		switch err := s.store.UpdateHeartbeat(bg, runID); {
+		case errors.Is(err, store.ErrRunNotRunning):
+			if !endedHere.Load() {
+				s.stopRunEndedElsewhere(bg, runID)
+			}
+		case err != nil:
 			// Log only — never fail the run on a heartbeat hiccup.
 			slog.Warn("store: UpdateHeartbeat failed", "run_id", runID, "err", err)
 		}
@@ -9766,13 +9791,9 @@ func (s *Server) finishRunFailedReason(runID, reason string, meta runStateMeta) 
 	if s.store == nil || runID == "" {
 		return
 	}
-	bg, cancelFn := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelFn()
 	// No result (RFC DI): the loop never ran, so there is no answer — the
 	// reason is the run's error, and it already has a column.
-	if err := s.store.FinishRun(bg, runID, store.RunFailed, "", store.Usage{}, stored); err != nil {
-		slog.Error("store: FinishRun(failed) failed", "run_id", runID, "reason", stored, "err", err)
-	}
+	s.writeRunEnd(runEnd{runID: runID, status: store.RunFailed, errMsg: stored})
 	s.publishRunState(meta, "failed", "", stored)
 	s.observeRunEnd(meta, store.RunFailed, "", reason, "")
 	// RFC AH Phase 2b: a top-level run that fails (incl. mid-flight panic in
@@ -9807,8 +9828,6 @@ func (s *Server) finishRunCancelled(_ context.Context, runID string, res loop.Ru
 	if s.store == nil || runID == "" {
 		return
 	}
-	bg, cancelFn := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelFn()
 	usage := store.Usage{
 		InputTokens:         res.Usage.InputTokens,
 		OutputTokens:        res.Usage.OutputTokens,
@@ -9831,15 +9850,8 @@ func (s *Server) finishRunCancelled(_ context.Context, runID string, res loop.Ru
 	}
 	// runs.cost = Σ(the run's per-call ledger) — the calls that completed before the
 	// cancel. Authoritative over pricing cumulative tokens at the final model (which
-	// disagrees on a mid-run fallback). Error → leave NULL, never fail the write.
-	if cost, currency, _, err := s.store.RunCostSummary(bg, runID); err != nil {
-		slog.Warn("store: RunCostSummary failed", "run_id", runID, "err", err)
-	} else {
-		usage.Cost, usage.CostCurrency = cost, currency
-	}
-	if err := s.store.FinishRun(bg, runID, store.RunCancelled, reason, usage, ""); err != nil {
-		slog.Error("store: FinishRun(cancelled) failed", "run_id", runID, "err", err)
-	}
+	// disagrees on a mid-run fallback).
+	s.writeRunEnd(runEnd{runID: runID, status: store.RunCancelled, stopReason: reason, usage: usage, costed: true})
 	s.publishRunState(meta, "cancelled", reason, "")
 	s.observeRunEnd(meta, store.RunCancelled, reason, "", res.FinalText)
 }
@@ -10082,8 +10094,8 @@ func (s *Server) loadEphemeralVolumes(ctx context.Context, rootRunID string, set
 
 // finishRun marks the run terminal in the store. status is derived from
 // runErr: nil → completed, non-nil → failed. ctx may already be cancelled
-// (the client disconnected); we use a fresh background context with a short
-// timeout so the FinishRun write isn't lost.
+// (the client disconnected); the write runs on its own context, and is tried
+// again in the background when it fails (writeRunEnd).
 func (s *Server) finishRun(_ context.Context, runID string, res loop.RunResult, runErr error, meta runStateMeta) {
 	// A no-trace run's error reaches the span, the row and the run-state bus
 	// as its class and nothing else. Reduced here, where the error is still
@@ -10148,17 +10160,8 @@ func (s *Server) finishRun(_ context.Context, runID string, res loop.RunResult, 
 	// runs.cost is the SUM of the run's per-call ledger costs (authoritative) — NOT
 	// the final model × cumulative tokens, which disagrees with the ledger on a
 	// mid-run fallback. All EventUsage rows are written synchronously (via
-	// makeRecordingEmit) before finishRun runs, so the ledger is complete here. A
-	// summary error is logged, not fatal — leave the cost NULL rather than fail the
-	// terminal write; currency "" ⇒ unpriced (NULL), preserving NULL-vs-zero.
-	if cost, currency, _, err := s.store.RunCostSummary(bg, runID); err != nil {
-		slog.Warn("store: RunCostSummary failed", "run_id", runID, "err", err)
-	} else {
-		usage.Cost, usage.CostCurrency = cost, currency
-	}
-	if err := s.store.FinishRun(bg, runID, status, res.StopReason, usage, errMsg); err != nil {
-		slog.Error("store: FinishRun failed", "run_id", runID, "err", err)
-	}
+	// makeRecordingEmit) before finishRun runs, so the ledger is complete here.
+	s.writeRunEnd(runEnd{runID: runID, status: status, stopReason: res.StopReason, usage: usage, errMsg: errMsg, costed: true})
 	s.publishRunState(meta, string(status), res.StopReason, errMsg)
 	s.observeRunEnd(meta, status, res.StopReason, hookErr, res.FinalText)
 }

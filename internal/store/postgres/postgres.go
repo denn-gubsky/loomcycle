@@ -2455,13 +2455,16 @@ func (s *Store) ListRunsByParentRunID(ctx context.Context, parentRunID string) (
 // status='running' guard prevents a late heartbeat from un-finalising a
 // terminal run (which would corrupt the sweeper's stale-row detection).
 func (s *Store) UpdateHeartbeat(ctx context.Context, runID string) error {
-	_, err := s.pool.Exec(ctx,
+	tag, err := s.pool.Exec(ctx,
 		`UPDATE runs SET last_heartbeat_at = $2
 		 WHERE id = $1 AND status = $3`,
 		runID, time.Now().UTC(), string(store.RunRunning),
 	)
 	if err != nil {
 		return fmt.Errorf("update heartbeat: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.ErrRunNotRunning
 	}
 	return nil
 }
@@ -5056,6 +5059,9 @@ func (s *Store) InterruptSweepExpired(ctx context.Context) (int, error) {
 	}
 	return int(tag.RowsAffected()), nil
 }
+
+// Ping implements store.HealthStore.
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 // Close releases the connection pool. Idempotent.
 func (s *Store) Close() error {

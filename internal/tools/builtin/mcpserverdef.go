@@ -1065,8 +1065,8 @@ func (m *MCPServerDef) admitAuthor(ctx context.Context, tenantID string, def mcp
 	return m.credentialRefusal(ctx, tenantID, def)
 }
 
-// credentialRefusal checks every $cred:<name> reference of a version that is
-// not operator-authored, from credential metadata only, as an egress route's
+// credentialRefusal checks every $cred:<name> and $ghapp:<name> reference of a
+// version that is not operator-authored, from credential metadata only, as an egress route's
 // credential is checked (EgressRouteDef.credentialRefusal): the tenant-scope
 // credential of that name must exist, be restricted to URLs, and cover the
 // version's url. Each run that dials the server resolves the reference from
@@ -1077,37 +1077,33 @@ func (m *MCPServerDef) admitAuthor(ctx context.Context, tenantID string, def mcp
 // outranks the tenant's for a run, is not checked here; at dial it resolves
 // for the url like every credential (an allowed_urls list is enforced there).
 func (m *MCPServerDef) credentialRefusal(ctx context.Context, tenantID string, def mcpServerOverlay) error {
-	var names []string
-	for _, v := range def.Headers {
-		names = append(names, credential.RefNames(v)...)
+	values := append([]string{def.URL, def.Command}, def.Args...)
+	values = slices.AppendSeq(values, maps.Values(def.Headers))
+	values = slices.AppendSeq(values, maps.Values(def.Env))
+	var refs []storedRef
+	for _, v := range values {
+		refs = append(refs, storedRefs(v)...)
 	}
-	names = append(names, credential.RefNames(def.URL)...)
-	names = append(names, credential.RefNames(def.Command)...)
-	for _, a := range def.Args {
-		names = append(names, credential.RefNames(a)...)
-	}
-	for _, v := range def.Env {
-		names = append(names, credential.RefNames(v)...)
-	}
-	if len(names) == 0 {
+	if len(refs) == 0 {
 		return nil
 	}
 	if m.Credentials == nil {
-		return fmt.Errorf("$cred: no credential store is configured, so a $cred: reference cannot be checked")
+		return fmt.Errorf("%s: no credential store is configured, so the reference cannot be checked", refs[0].label)
 	}
-	slices.Sort(names)
-	for _, name := range slices.Compact(names) {
+	slices.SortFunc(refs, func(a, b storedRef) int { return strings.Compare(a.label, b.label) })
+	for _, ref := range slices.Compact(refs) {
+		name := ref.name
 		meta, err := m.Credentials.Get(ctx, credential.Identity{TenantID: tenantID, Scope: "tenant", Name: name})
 		var nf *store.ErrNotFound
 		switch {
 		case errors.As(err, &nf):
-			return fmt.Errorf("$cred:%s: no tenant credential %q; an admin may store this server, or create the credential restricted to URLs covering its url", name, name)
+			return fmt.Errorf("%s: no tenant credential %q; an admin may store this server, or create the credential restricted to URLs covering its url", ref.label, name)
 		case err != nil:
-			return fmt.Errorf("$cred:%s: the credential could not be read", name)
+			return fmt.Errorf("%s: the credential could not be read", ref.label)
 		case meta.AllowedURLs == nil:
-			return fmt.Errorf("$cred:%s: %q is not restricted to URLs; only a credential whose allowed_urls cover the server's url may be sent to it", name, name)
+			return fmt.Errorf("%s: %q is not restricted to URLs; only a credential whose allowed_urls cover the server's url may be sent to it", ref.label, name)
 		case !m.Credentials.URLAllowed(meta.AllowedURLs, def.URL):
-			return fmt.Errorf("$cred:%s: the allowed_urls of %q do not cover the server's url", name, name)
+			return fmt.Errorf("%s: the allowed_urls of %q do not cover the server's url", ref.label, name)
 		}
 	}
 	return nil

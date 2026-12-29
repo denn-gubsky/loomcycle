@@ -72,8 +72,9 @@ type TeamDef struct {
 	MaxDescriptionBytes int
 
 	// Credentials answers whether the author's tenant holds the credential a
-	// webhook of the team's own names as its secret. nil: only an operator
-	// may name one.
+	// webhook of the team's own names as its secret, and whether one a hook's
+	// header names may be sent to the hook's url. nil: only an operator may
+	// name a secret, and a header is checked when the hook is called.
 	Credentials *credential.Engine
 
 	// Spawn runs one of a team's agents and returns its output. It mirrors the

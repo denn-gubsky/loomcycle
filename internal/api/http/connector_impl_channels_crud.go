@@ -121,6 +121,21 @@ func (s *Server) checkChannelHooks(ctx context.Context, name, publisher, tenant 
 	return raw, nil
 }
 
+// writeChannelHooks is checkChannelHooks for an author, who is also refused an
+// inline webhook whose header credential is not limited to the webhook's url.
+// A snapshot restore is not: a channel from before that rule comes back as it
+// was, and the hook dispatcher holds its calls to it.
+func (s *Server) writeChannelHooks(ctx context.Context, name, publisher, tenant string, h hooks.EventHooks) (json.RawMessage, error) {
+	raw, err := s.checkChannelHooks(ctx, name, publisher, tenant, h)
+	if err != nil || raw == nil {
+		return raw, err
+	}
+	if err := builtin.HookCredentialRefusal(ctx, s.hookCredentials, tenant, h); err != nil {
+		return nil, fmt.Errorf("%w: %v", connector.ErrChannelHooksInvalid, err)
+	}
+	return raw, nil
+}
+
 // checkChannelWebhooks validates the outbound webhooks a runtime channel is
 // being given (RFC HX §5A) and returns them as stored (nil for none).
 //
@@ -259,7 +274,7 @@ func (s *Server) CreateChannel(ctx context.Context, req connector.ChannelCreateR
 		}
 	}
 
-	hooksRaw, err := s.checkChannelHooks(ctx, name, req.Publisher, tenantFromCtx(ctx), req.Hooks)
+	hooksRaw, err := s.writeChannelHooks(ctx, name, req.Publisher, tenantFromCtx(ctx), req.Hooks)
 	if err != nil {
 		return connector.ChannelDescriptor{}, fmt.Errorf("create channel: %w", err)
 	}
@@ -339,7 +354,7 @@ func (s *Server) UpdateChannel(ctx context.Context, name string, req connector.C
 		if row, err := s.store.ChannelGet(ctx, tenantFromCtx(ctx), name); err == nil {
 			publisher = row.Publisher
 		}
-		raw, err := s.checkChannelHooks(ctx, name, publisher, tenantFromCtx(ctx), *req.Hooks)
+		raw, err := s.writeChannelHooks(ctx, name, publisher, tenantFromCtx(ctx), *req.Hooks)
 		if err != nil {
 			return connector.ChannelDescriptor{}, fmt.Errorf("update channel: %w", err)
 		}

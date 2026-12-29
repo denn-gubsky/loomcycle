@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
@@ -45,7 +47,7 @@ func plantVolume(t *testing.T, s store.Store, srcRoot, tenant, name, mode string
 		t.Fatalf("provision %s/%s: %v", tenant, name, err)
 	}
 	def, _ := json.Marshal(dynvol.Body{Path: path, Mode: mode})
-	if _, err := s.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: tenant, Name: name, Definition: def}); err != nil {
+	if _, err := s.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: tenant, Name: name, Definition: def}, store.DefPromoter{}); err != nil {
 		t.Fatalf("plant volume %s/%s: %v", tenant, name, err)
 	}
 	return path
@@ -63,6 +65,83 @@ func storedVolume(t *testing.T, s store.Store, tenant, name string) (dynvol.Body
 		t.Fatalf("stored body %s/%s: %v", tenant, name, err)
 	}
 	return b, true
+}
+
+// TestVolumeDefs_RoundTripKeepsTheCreator: a restored volume is still its
+// creator's, and one with no recorded creator stays unknown.
+func TestVolumeDefs_RoundTripKeepsTheCreator(t *testing.T) {
+	ctx := context.Background()
+	src, srcClose := newTestStore(t)
+	defer srcClose()
+	dst, dstClose := newTestStore(t)
+	defer dstClose()
+	dev := store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: "dev", Class: "member"}, Class: store.DefPromoterMember}
+	for name, c := range map[string]store.DefPromoter{"known": dev, "old": {}} {
+		if _, err := src.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "acme", Name: name, Definition: json.RawMessage(`{"path":"/x","mode":"rw"}`), Creator: c}, store.DefPromoter{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustRestore(t, dst, mustCapture(t, src), volumeOpts(volumeRoot(t)))
+	for name, want := range map[string]store.DefPromoter{"known": dev, "old": {}} {
+		if r, err := dst.VolumeDefGetByName(ctx, "acme", name); err != nil || !reflect.DeepEqual(r.Creator, want) {
+			t.Errorf("%s: creator %+v (%v), want %+v", name, r.Creator, err, want)
+		}
+	}
+}
+
+// TestVolumeDefs_ARestoreTakesOverFilesOnDiskAndSaysSo: a volume restored onto
+// a directory that holds files is the snapshot's creator's, as any other, and a
+// warning names it: only an operator restores. The record of whose the files
+// were is dropped. An empty directory needs no warning.
+func TestVolumeDefs_ARestoreTakesOverFilesOnDiskAndSaysSo(t *testing.T) {
+	ctx := context.Background()
+	src, srcClose := newTestStore(t)
+	defer srcClose()
+	dst, dstClose := newTestStore(t)
+	defer dstClose()
+	root := volumeRoot(t)
+	by := func(subject string) store.DefPromoter {
+		return store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "acme", Subject: subject, Class: "member"}, Class: store.DefPromoterMember}
+	}
+	row := func(name string, c store.DefPromoter) store.VolumeDefRow {
+		return store.VolumeDefRow{TenantID: "acme", Name: name, Definition: json.RawMessage(`{"path":"/x","mode":"rw"}`), Creator: c}
+	}
+	names := []string{"left", "unknown", "empty"}
+	for _, name := range names {
+		if _, err := src.VolumeDefCreate(ctx, row(name, by("dev")), store.DefPromoter{}); err != nil {
+			t.Fatal(err)
+		}
+		dir, _, err := dynvol.Provision(root, "acme", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name != "empty" {
+			if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, name := range []string{"left", "empty"} {
+		r, err := dst.VolumeDefCreate(ctx, row(name, by("carol")), store.DefPromoter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dst.VolumeDefDelete(ctx, r, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := mustRestore(t, dst, mustCapture(t, src), volumeOpts(root))
+	for _, name := range names {
+		if r, err := dst.VolumeDefGetByName(ctx, "acme", name); err != nil || !reflect.DeepEqual(r.Creator, by("dev")) {
+			t.Errorf("%s: creator %+v (%v), want the snapshot's", name, r.Creator, err)
+		}
+		if got := warningWith(res.Warnings, name, "files that were already on this host"); got != (name != "empty") {
+			t.Errorf("%s: warned of the files taken over = %v: %v", name, got, res.Warnings)
+		}
+		if l, err := dst.VolumeDefLeftoverCreator(ctx, "acme", name); err != nil || l.Recorded() {
+			t.Errorf("%s: leftover after the restore: %+v %v", name, l, err)
+		}
+	}
 }
 
 func warningWith(warnings []string, parts ...string) bool {

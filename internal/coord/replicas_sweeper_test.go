@@ -194,3 +194,61 @@ func TestReplicasSweeper_RunExitsOnContextDone(t *testing.T) {
 	}
 	t.Error("Run did not exit within 2s of ctx cancel")
 }
+
+// After Postgres was away every replica's heartbeat is stale, though every
+// replica lives. The first tick fails nobody's runs; once this replica has
+// beaten and a tick has passed, one that stayed silent is reaped.
+func TestReplicasSweeper_AfterAnOutageGivesTheOthersATick(t *testing.T) {
+	pool := freshUserQuotasPool(t, pgDSNFromEnv(t))
+	ctx := context.Background()
+	sessionID := seedSession(t, pool)
+	self, other := testReplicaID(t, "test-rs-self-"), testReplicaID(t, "test-rs-other-")
+	runID := "r-outage-" + time.Now().Format("150405.000000")
+	seedStaleReplica(t, pool, self)
+	seedStaleReplica(t, pool, other)
+	seedRun(t, pool, runID, sessionID, other, "", "running")
+	status := func() string {
+		t.Helper()
+		var s string
+		if err := pool.QueryRow(ctx, `SELECT status FROM runs WHERE id = $1`, runID).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	sw := NewReplicasSweeper(pool, ReplicasSweeperConfig{ReplicaID: self, StaleAfter: 90 * time.Second})
+	sw.lastContact = time.Now().Add(-10 * time.Minute)
+	sw.tick(ctx)
+	if got := status(); got != "running" {
+		t.Fatalf("the first tick after the outage left the run %s, want running", got)
+	}
+	// In contact again, but this replica's own heartbeat has not landed.
+	sw.tick(ctx)
+	if got := status(); got != "running" {
+		t.Fatalf("a replica without a heartbeat of its own swept: run %s", got)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE replicas SET last_heartbeat_at = now() WHERE id = $1`, self); err != nil {
+		t.Fatal(err)
+	}
+	sw.tick(ctx)
+	if got := status(); got != "failed" {
+		t.Errorf("the dead replica's run is %s, want failed", got)
+	}
+}
+
+// A database that does not answer is no contact, so the tick that finds it
+// back does not sweep.
+func TestReplicasSweeper_AFailedCheckIsNoContact(t *testing.T) {
+	pool := freshUserQuotasPool(t, pgDSNFromEnv(t))
+	sw := NewReplicasSweeper(pool, ReplicasSweeperConfig{})
+	before := time.Now().Add(-time.Minute)
+	sw.lastContact = before
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := sw.maySweep(gone); err == nil {
+		t.Fatal("want an error")
+	}
+	if !sw.lastContact.Equal(before) {
+		t.Error("a failed check counted as contact")
+	}
+}

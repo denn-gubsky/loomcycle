@@ -102,6 +102,7 @@ func TestHTTPSurface_RepresentativeRoutes(t *testing.T) {
 		{"GET", "/v1/_me", Surface{}, false},
 		{"GET", "/v1/config", Surface{}, false},
 		{"GET", "/healthz", Surface{}, false},
+		{"GET", "/readyz", Surface{}, false},
 		{"GET", "/metrics", instance("read", "runtime", "metrics"), true},
 		{"GET", "/ui/", Surface{}, false},
 		{"POST", "/v1/_authz/evaluation", Surface{}, false},

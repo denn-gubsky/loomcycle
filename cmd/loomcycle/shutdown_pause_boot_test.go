@@ -176,6 +176,24 @@ func (b *shutdownPauseBoot) startOn(t *testing.T, port int, extra ...string) *ru
 	return nil
 }
 
+// waitReady waits for /readyz to answer 200, which it does once the boot has
+// finished: a moment after /healthz.
+func waitReady(t *testing.T, rb *runningBoot) {
+	t.Helper()
+	code := 0
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		resp, err := http.Get(rb.base + "/readyz")
+		if err != nil {
+			continue
+		}
+		_ = resp.Body.Close()
+		if code = resp.StatusCode; code == http.StatusOK {
+			return
+		}
+	}
+	t.Fatalf("/readyz last answered %d, want 200 after boot\n%s", code, rb.out.String())
+}
+
 // waitForLocalWorker waits for the local workspace worker to attach: it
 // starts beside the server and attaches a moment after /healthz answers, and
 // a run that opens a workspace before then finds no worker.
@@ -218,6 +236,7 @@ func (rb *runningBoot) startRun(t *testing.T, agentID string) {
 func TestBoot_ShutdownPausesRunAndRestartResumesIt(t *testing.T) {
 	b := newShutdownPauseBoot(t)
 	first := b.start(t)
+	waitReady(t, first)
 	first.startRun(t, "shutdown-pause-1")
 
 	pgid := waitForSleeper(t, b.volume, first, b.dataDir, "shutdown-pause-1")

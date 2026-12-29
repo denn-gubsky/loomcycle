@@ -240,7 +240,7 @@ func TestVolumeFile_ADynamicVolumeIsServedOnlyAtItsDerivedPath(t *testing.T) {
 	}
 	f.write(t, evilDir, "stolen", "x.pdf", "acme", "", []byte("%PDF-1.7 evil's"))
 	body, _ := json.Marshal(map[string]string{"path": evilDir, "mode": "rw"})
-	if _, err := f.st.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: "acme", Name: "stolen", Definition: body}); err != nil {
+	if _, err := f.st.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: "acme", Name: "stolen", Definition: body}, store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	wantNotFound(t, "a row naming another tenant's directory", f.do(t, "GET", volURL("stolen", "x.pdf"), fileTokOperator, "", nil))

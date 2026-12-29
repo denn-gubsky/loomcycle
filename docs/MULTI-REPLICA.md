@@ -42,7 +42,8 @@ LB: round-robin or least-connections, any HTTP load balancer. **No sticky sessio
 | **Singleton sweepers** | `pg_try_advisory_lock` wrapping heartbeat/memory/channels/interrupts/metrics/dynamic_agents | **v0.12.4** |
 | **Session-continuation lock** | `pg_try_advisory_lock(hash(session_id))` on a pinned conn | **v0.12.5** |
 | **Cross-replica steering + turn cancel** | `loomcycle.steer` / `loomcycle.turncancel` LISTEN/NOTIFY, routed to the replica that owns the run; same ack timeout as cancel | **v0.26.1**; every steering surface since **v1.100.0** |
-| **Token-limit ceilings** | each replica re-reads the `token_limits` rows every minute, so a budget written on one replica (`PUT /v1/_limits`, a gate's new-user budget) is enforced on all; usage counters stay per replica | **v1.142.0** |
+| **Token-limit ceilings** | each replica re-reads the `token_limits` rows every minute, so a budget written on one replica (`PUT /v1/_limits`, a gate's new-user budget) is enforced on all | **v1.142.0** |
+| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total in the shared usage ledger, for the tenants that have a budget; a budget can be passed by what the other replicas spent in about the last minute | unreleased |
 | **Audit trail** | `audit_events`: one hash chain per tenant, appended by every replica through the store under a lock on the chain's head, so replicas never fork a chain (`docs/CONFIGURATION.md`, Audit trail) | **v1.142.0** |
 
 ## What stays per-replica
@@ -59,6 +60,7 @@ By design, these are not cluster-wide:
   - **a dynamic root of its own per replica:** the tool call fails, saying the volume was created on another server and its files are not on this one. The runtime does not copy or clone again on its own.
 
   `set_mode` to read-only works from any replica either way, since it changes the record every replica reads before it writes. The path is always derived from the replica's own dynamic root and the name, never taken from the record. The one-clone-at-a-time limit is per replica, as is the memory a clone uses.
+- **Who owns the files of a deleted volume.** `VolumeDef delete` leaves the files on disk, and while they are there only the volume's creator or an operator may create the name again. Whether there are any is read from the disk of the replica that answers. Give the replicas one dynamic root on shared storage: with a root of its own per replica, a replica that does not hold the files lets another member take the name, and that member's volume then covers the files on the replica that does.
 - **Conversion workers.** With `conversion.mode: local`, each replica starts and supervises its own children. With `remote`, one pool of `loomcycle-worker` containers can serve every replica: give each worker every replica's worker endpoint, as a list or as `dns:///name:port` for a name that resolves to each replica (a headless service). A worker runs only its own slots' worth of jobs across all the replicas it serves. The quarantine of a file that killed a worker is per replica, in memory: the same file can kill one more worker through each other replica before every replica refuses it. See [WORKERS.md](WORKERS.md).
 
 ## Deployment checklist
@@ -94,6 +96,41 @@ curl -H "Authorization: Bearer $TOKEN" https://lb.example.com/healthz | jq
 ```
 
 If `replicas[]` shows only one entry, the other replica isn't healthy — check its logs for boot errors.
+
+### Health and readiness probes
+
+Two routes answer a probe. Neither takes a token.
+
+| Route | Answers | Use it to |
+|---|---|---|
+| `GET /healthz` | always `200` while the process lives, with details | restart a process that no longer answers |
+| `GET /readyz` | `200` `{"status":"ready"}` or `503` `{"status":"not_ready"}`, and nothing else | send traffic only to a replica that can serve it |
+
+A replica is ready when its boot has finished, its shutdown has not begun, the database answers within two seconds, and no other process has claimed its `LOOMCYCLE_REPLICA_ID` (such a replica refuses every new run until it is restarted). The reason it is not ready goes to its log (`readyz: not ready`), not to the caller. The database is asked at most once a second, however often the route is. On a stop signal the listener closes at once, so a probe sees either `503` or a refused connection; both mean not ready.
+
+`/readyz` stays `200` while the cluster is paused, although new runs are then refused with `503`, so that the resume call still gets through the load balancer.
+
+Kubernetes:
+
+```yaml
+livenessProbe:
+  httpGet: { path: /healthz, port: 8787 }
+  periodSeconds: 30
+  timeoutSeconds: 5
+readinessProbe:
+  httpGet: { path: /readyz, port: 8787 }
+  periodSeconds: 5
+  timeoutSeconds: 3          # above the two seconds the database is given
+  failureThreshold: 2
+```
+
+Do not use `/readyz` as the liveness probe: a database outage would then restart every replica, and each restart interrupts its runs.
+
+Docker Compose has one `healthcheck` per service and no readiness of its own. Keep `loomcycle health` there (it asks `/healthz`, and the image has no `curl`), and point the load balancer's own check at `/readyz`. For a script or another container that must wait for the runtime:
+
+```sh
+until curl -fsS http://loomcycle:8787/readyz; do sleep 1; done
+```
 
 ## Operator runbook
 
@@ -142,7 +179,7 @@ If a replica crashes (process kill, host outage), the survivors auto-recover:
 - All runs owned by the dead replica are marked `status=failed` with `error="owner replica died"`.
 - Per-user quota slots leaked by the dead replica are decremented (`GREATEST(0, …)` clamps prevent underflow).
 - A replica restarted under the same `LOOMCYCLE_REPLICA_ID` before its row went stale (an OOM kill and a supervisor restart) is recognised at boot: each process claims the id with its own boot nonce (`replicas.boot_nonce`, migration 0152), and a claim that finds an earlier process's row fails that process's running runs as `owner replica died` and gives back their per-user slots, before the new process resumes or re-queues anything. Paused, queued and no-trace runs are left to the resume pass, the queue restart and the no-trace cleanup.
-- Two live processes must not share one id. When a later process claims the id, the earlier one stops admitting new runs on every surface (HTTP `503 runtime_paused`, gRPC `Unavailable`, webhook, A2A and scheduler fires refused as while paused) with an error naming the `LOOMCYCLE_REPLICA_ID` clash, lets its runs in flight finish, stops refreshing the row, and logs the error at once and every ten heartbeats. An operator `POST /v1/_resume` does not lift it; restart the process with a unique id.
+- Two live processes must not share one id. When a later process claims the id, the earlier one stops admitting new runs on every surface (HTTP `503 runtime_paused`, gRPC `Unavailable`, webhook, A2A and scheduler fires refused as while paused) with an error naming the `LOOMCYCLE_REPLICA_ID` clash, answers `/readyz` with `503`, lets its runs in flight finish, stops refreshing the row, and logs the error at once and every ten heartbeats. An operator `POST /v1/_resume` does not lift it; restart the process with a unique id.
 - Any per-user count left too high by another path (a release that kept failing, a sweep that lost a race) is corrected by the replicas sweeper's recount: a count unchanged for 10 minutes that exceeds the user's live runs is lowered to match.
 - A cancel request for one of the dead replica's runs ends that run itself, without waiting for the sweeper: the run is recorded `status=cancelled` with the cancel's own reason as its stop reason, the runs below it that nothing holds are cancelled with it, and the response is `cancelled:true, reason:"owner_dead_cancelled"` (`cascaded` lists the runs ended with it). Earlier releases marked the run `failed` with stop reason `owner_replica_dead` and the response said `reason:"owner_dead_marked_failed"`; neither value is produced any more. A replica that is alive but does not answer is never treated as dead — see `owner_replica_unreachable` below.
 
@@ -176,11 +213,23 @@ Session-locked continuations pin one `pgxpool.Conn` per active session. With `Ma
 
 ### Clock skew
 
-The replicas TTL sweeper uses `now() - 90s` computed on the **Postgres side** for the staleness cutoff. Replica's local clock skew vs the DB does NOT cause false stale-marks. Heartbeats also write `now()` from the DB. No NTP requirement beyond what Postgres itself wants.
+The replicas TTL sweeper uses `now() - 90s` computed on the **Postgres side** for the staleness cutoff. Replica's local clock skew vs the DB does NOT cause false stale-marks. Heartbeats also write `now()` from the DB. The check for a live owner before a cross-replica cancel or steer works the same way.
+
+The stale-run sweeper (a run with no heartbeat for 10 minutes) still compares two replicas' own clocks, so keep them within a few minutes of each other, with NTP or the host's time sync.
 
 ### Cluster split-brain
 
 There is no split-brain scenario: Postgres is the single source of truth. If the network partition isolates a replica from the DB, its heartbeats stop landing → other replicas reap it within 90s. The isolated replica's local in-process state stays alive but its DB writes fail, so any operator-issued cancel/pause/run-creation against it errors out cleanly.
+
+A run it was working on when it was reaped is recorded `failed` ("owner replica died"), and its caller may have started it again. When the replica reaches Postgres again, the run's next heartbeat (every 30 seconds for as long as the run lives) finds that and cancels the run there, with its sub-agents. What a tool call did before that is not undone.
+
+### A run ends while Postgres is unreachable
+
+The replica tries the run's final write again in the background for five minutes. Until it lands the run reads `running`. Once Postgres is back the write records the status, the answer and the usage, unless something else has ended the run by then: a cancel, or a sweeper that took the replica for dead. A run that has ended is never written over, so the answer is then lost, and the log says so (`a run's end came too late`). It is also lost if the replica stops in that time.
+
+### Postgres comes back after an outage
+
+Every replica's heartbeat is old at that moment, though every replica lives. So a replica sweeps for dead ones only if it reached Postgres on its previous sweep tick too (60 seconds apart by default) and its own heartbeat is fresh. The first tick after an outage does nothing, and the others have sent a heartbeat (every 30 seconds) before the next. A replica that did die in the outage is reaped one tick later. The stale-run sweeper waits one tick in the same way, on a single server as well, where it also covers a machine that was asleep.
 
 ## Limitations + sharp edges
 

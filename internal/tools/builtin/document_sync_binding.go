@@ -241,7 +241,12 @@ func (d *Document) documentAuthor(ctx context.Context, key sqlmem.ScopeKey, docI
 			return "", err
 		}
 		if len(res.Rows) > 0 {
-			return asStr(res.Rows[0][0]), nil
+			// An erased writer is still the writer: the binding acts as nobody on
+			// record, never as whoever edited the document after them.
+			if a := asStr(res.Rows[0][0]); a != releaseErasedTitle {
+				return a, nil
+			}
+			return "", nil
 		}
 	}
 	return "", nil

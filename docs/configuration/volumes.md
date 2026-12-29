@@ -66,7 +66,7 @@ At most one volume may set `dynamic_root` (config-load error otherwise), and lik
 
 | op | effect |
 |----|--------|
-| `create {name, mode}` | Derive `path = <dynamic_root>/<tenant-segment>/<name>` (tenant-segment = the tenant id, or `_shared` for the shared tenant), `mkdir` it (`0700`), persist the mapping. `mode` is `rw` (default) or `ro`, caller-chosen. **Idempotent** — same mode is a no-op, a different mode updates. Refused on a static-name collision (yaml is ground truth) or when no `dynamic_root` is configured. |
+| `create {name, mode}` | Derive `path = <dynamic_root>/<tenant-segment>/<name>` (tenant-segment = the tenant id, or `_shared` for the shared tenant), `mkdir` it (`0700`), persist the mapping. `mode` is `rw` (default) or `ro`, caller-chosen. **Idempotent**: creating it again with the same mode changes nothing and succeeds for everyone in the tenant (only the creator or an operator can move its `mount_at`); a different mode updates it, for the creator or an operator. Refused on a static-name collision (yaml is ground truth) or when no `dynamic_root` is configured. |
 | `create {name, mode, ephemeral:true}` | Provision a **run-scoped ephemeral** volume instead (see §9d.2): `path = <dynamic_root>/_ephemeral/<root_run_id>/<name>`, auto-purged when the top-level run finishes. Requires an active run. |
 | `get {name}` / `list` | Tenant-scoped reads — another tenant's volume is reported as not-found. |
 | `delete {name}` | Remove the mapping, **LEAVE files on disk** (unmap). |
@@ -74,13 +74,21 @@ At most one volume may set `dynamic_root` (config-load error otherwise), and lik
 
 **The path is runtime-derived — never caller-supplied.** `create` takes a name + mode only; the path is derived. Names must match `^[a-z0-9][a-z0-9_-]{0,63}$` (no slashes/dots), so a name can't inject a path component. `purge` re-derives the path (it never trusts the stored value), `EvalSymlinks` it, and refuses unless the resolved real path is strictly inside the dynamic root under the tenant's segment — so a recursive delete can only ever target the tenant's own volume directory.
 
+**Only the creator or an operator changes or removes a volume.** The runtime records who created a persistent volume. Re-creating it with another mode, `delete` and `purge` are refused for anyone else in the tenant. Inside a run the volume must be one that a run of the same token subject created, so a run cannot remove a volume a person made by hand, whoever started the run. The rule covers the volume, not its files: every member can still bind it to an agent, and an agent bound to it `rw` can change or delete files in it.
+
+- **"The same token subject" is the subject of the token that started the run, not the run's `user_id`.** An application server that starts the runs of all its users with one token is one subject: those runs can remove each other's volumes. Runs with no recorded caller (open mode, a trigger with no author) can remove each other's too.
+- **A volume created before the release that records the creator** (migration 0194) has an unknown creator: only an operator, off a run, changes or removes it. Creating it again with the same mode still works for everyone.
+- **A `delete` leaves the files on disk, and they stay whose they were.** Until they are purged, only that creator may create the name again, and gets the files back. Files under a name with no recorded owner are an operator's to take over.
+- **An operator's `create` over files somebody else left makes the operator the creator.** The answer carries a `warning` that says so, with the kind of the earlier holder and no name. A snapshot restore onto such files gives the volume to its creator in the snapshot, also with a warning.
+- **With several replicas this needs a dynamic root they all share.** Whether files are left under a name is read from the disk of the replica that answers; see [MULTI-REPLICA.md](../MULTI-REPLICA.md).
+
 **Capability gate — `volume_def_scopes`.** The tool is default-deny. Grant it per-agent (closed set: `any` or `named:<volume>`):
 
 ```yaml
 agents:
   ensemble-launcher:
     tools: [VolumeDef, Agent, Read, Write]
-    volume_def_scopes: [any]        # may create/delete/purge any dynamic volume
+    volume_def_scopes: [any]        # any name; a volume someone else created stays theirs
     # volume_def_scopes: [named:repo-a]   # or only the named volume(s)
 ```
 

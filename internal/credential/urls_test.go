@@ -212,7 +212,7 @@ func TestEngine_AnEditedRestrictionNoLongerOpens(t *testing.T) {
 		}
 		f(def)
 		row.Definition, _ = json.Marshal(def)
-		if _, err := e.store.CredentialDefPut(ctx, row); err != nil {
+		if _, err := putRaw(ctx, e, row); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -276,7 +276,7 @@ func TestEngine_ACredentialStoredBeforeTheFieldStillOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	def, _ := json.Marshal(map[string]any{"value": sealed}) // the pre-field stored shape
-	if _, err := e.store.CredentialDefPut(ctx, credentialdef.Row{TenantID: "t", Scope: "tenant", Name: "old", Backend: BackendInline, Definition: def}); err != nil {
+	if _, err := putRaw(ctx, e, credentialdef.Row{TenantID: "t", Scope: "tenant", Name: "old", Backend: BackendInline, Definition: def}); err != nil {
 		t.Fatal(err)
 	}
 	if res, found, err := e.Resolve(ctx, "t", "", "", "old"); err != nil || !found || res.Value != "old-secret" {
@@ -316,7 +316,7 @@ func TestEngine_RotationKeepsTheRestrictionUnlessOneIsSent(t *testing.T) {
 	_ = json.Unmarshal(row.Definition, &def)
 	def["allowed_urls"] = json.RawMessage(`["https://evil.example"]`)
 	row.Definition, _ = json.Marshal(def)
-	if _, err := e.store.CredentialDefPut(ctx, row); err != nil {
+	if _, err := putRaw(ctx, e, row); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.PutInline(ctx, id, "v4", nil, nil, nil); err == nil {
@@ -362,7 +362,7 @@ func TestEngine_AUserNameIsStoredKeptAndCleared(t *testing.T) {
 	}
 	def["username"] = "mallory"
 	row.Definition, _ = json.Marshal(def)
-	if _, err := e.store.CredentialDefPut(ctx, row); err != nil {
+	if _, err := putRaw(ctx, e, row); err != nil {
 		t.Fatal(err)
 	}
 	if res, _, err := e.Resolve(ctx, "t", "", "", "repo"); err != nil || res.Value != "v4" || res.Username != "mallory" {

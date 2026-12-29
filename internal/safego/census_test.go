@@ -72,6 +72,7 @@ var exemptRawGo = map[string]rawGo{
 	"internal/store/storetest/run_config_cas.go":                {1, "test support"},
 	"internal/store/storetest/surface_media.go":                 {1, "test support"},
 	"internal/store/storetest/team_webhook_arms.go":             {1, "test support"},
+	"internal/store/storetest/volume_creator.go":                {1, "test support"},
 	"internal/store/storetest/webhook_counts.go":                {1, "test support"},
 	"internal/store/storetest/webhook_delivery_runs.go":         {4, "test support"},
 }

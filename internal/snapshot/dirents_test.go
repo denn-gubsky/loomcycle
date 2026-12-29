@@ -94,7 +94,7 @@ func plantDirentTrees(t *testing.T, s store.Store) ([]store.DirentRow, direntDoc
 	if err := s.MemorySet(ctx, "beta", store.MemoryScopeTenant, "", "policy.ship", json.RawMessage(`"fridays"`), 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "acme", Name: "data", Definition: json.RawMessage(`{"path":"/x","mode":"rw"}`)}); err != nil {
+	if _, err := s.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "acme", Name: "data", Definition: json.RawMessage(`{"path":"/x","mode":"rw"}`)}, store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 	return rows, docs

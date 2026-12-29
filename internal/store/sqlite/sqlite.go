@@ -2450,18 +2450,24 @@ func (s *Store) ListRunsByParentRunID(ctx context.Context, parentRunID string) (
 	return out, rows.Err()
 }
 
-// UpdateHeartbeat sets last_heartbeat_at to the current time. No-op for
-// runs that aren't currently running (the WHERE guard prevents a slow
+// UpdateHeartbeat sets last_heartbeat_at to the current time.
+// store.ErrRunNotRunning for runs that aren't currently running (the WHERE guard prevents a slow
 // hb update from un-finishing a terminal run that just got cancelled).
 func (s *Store) UpdateHeartbeat(ctx context.Context, runID string) error {
 	if runID == "" {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx,
+	res, err := s.db.ExecContext(ctx,
 		`UPDATE runs SET last_heartbeat_at = ? WHERE id = ? AND status = ?`,
 		time.Now().UnixNano(), runID, string(store.RunRunning),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return store.ErrRunNotRunning
 }
 
 // SweepStaleRuns implements store.Store. Runs whose last_heartbeat_at
@@ -11975,6 +11981,13 @@ func (s *Store) SchemaTables(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("schema tables: %w", err)
 	}
 	return names, nil
+}
+
+// Ping implements store.HealthStore. A query, not the driver's own ping, which
+// need not touch the database file.
+func (s *Store) Ping(ctx context.Context) error {
+	var one int
+	return s.db.QueryRowContext(ctx, `SELECT 1 FROM sqlite_master LIMIT 1`).Scan(&one)
 }
 
 // Close closes the underlying *sql.DB. Idempotent.

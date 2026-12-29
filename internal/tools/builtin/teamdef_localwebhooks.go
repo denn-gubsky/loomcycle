@@ -205,3 +205,21 @@ func localWebhookIssues(ctx context.Context, creds *credential.Engine, team stri
 	}
 	return issues
 }
+
+// hookCredentialIssues refuses an inline webhook, of the walk or of a state,
+// whose header names a credential that is not limited to the webhook's url
+// (headerCredentialRefusal). The team's own agents pass AgentDef's check.
+func (t *TeamDef) hookCredentialIssues(ctx context.Context, def teamgraph.Definition) []teamIssue {
+	creds, tenantID := NewPeerCredentials(t.Credentials, nil), tools.RunIdentity(ctx).TenantID
+	var issues []teamIssue
+	if err := HookCredentialRefusal(ctx, creds, tenantID, def.Hooks); err != nil {
+		issues = append(issues, refused(teamIssueGraphInvalid, "hooks", "team definition: "+err.Error()))
+	}
+	for i, st := range def.States {
+		if err := toolHookCredentialRefusal(ctx, creds, tenantID, st.Handler.Hooks, st.Handler.ToolHooks); err != nil {
+			issues = append(issues, refused(teamIssueGraphInvalid, fmt.Sprintf("states[%d].handler.hooks", i),
+				fmt.Sprintf("team definition: state %q: %v", st.ID, err)))
+		}
+	}
+	return issues
+}

@@ -64,8 +64,14 @@ func (e *aclResumeEnv) authorCtx(t *testing.T) context.Context {
 // createScheduleAsDev writes a schedule of agent as dev and makes it due now.
 func (e *aclResumeEnv) createScheduleAsDev(t *testing.T, name, agent string) string {
 	t.Helper()
+	return e.createSchedule(t, e.authorCtx(t), name, agent)
+}
+
+// createSchedule is createScheduleAsDev for the author on ctx.
+func (e *aclResumeEnv) createSchedule(t *testing.T, ctx context.Context, name, agent string) string {
+	t.Helper()
 	e.srv.SetScheduleDefTool(&builtin.ScheduleDef{Store: e.st, Cfg: e.srv.cfg()})
-	ctx := tools.WithScheduleDefPolicy(e.authorCtx(t), tools.ScheduleDefPolicyValue{Scopes: []string{"any"}, SelfName: "author"})
+	ctx = tools.WithScheduleDefPolicy(ctx, tools.ScheduleDefPolicyValue{Scopes: []string{"any"}, SelfName: "author"})
 	res, err := e.srv.ScheduleDef(ctx, json.RawMessage(`{"op":"create","name":"`+name+`","overlay":{"agent":"`+agent+`","schedule":"0 9 * * 1","prompt":[{"role":"user","content":[{"type":"trusted-text","text":"tick"}]}]}}`))
 	if err != nil || res.IsError {
 		t.Fatalf("create schedule: %v %s", err, res.Text)

@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
-	"slices"
 	"sort"
 	"strings"
 
@@ -61,8 +59,9 @@ type HookDef struct {
 	MaxDescriptionBytes int
 
 	// Credentials answers whether the credential an http body's signing_secret
-	// names exists in the author's tenant (requireAuthorBoundSigningSecret).
-	// nil = no credential store: a non-admin's signing_secret is refused.
+	// or headers name exists in the author's tenant and may be sent to the
+	// body's url (requireAuthorBoundSigningSecret, checkHeaderCredentials).
+	// nil = no credential store: a non-admin's reference is refused.
 	Credentials *PeerCredentials
 
 	// Cfg holds the operator's static agents, whose hook references resolve
@@ -94,7 +93,7 @@ const hookDefInputSchema = `{
         "description": {"type": "string", "description": "Shown to whoever the hook denies, holds or rewrites. The body is never shown."},
         "event":       {"type": "string", "enum": ["pre","post","post_failure","agent_start","agent_stop","subagent_start","subagent_stop","pre_compact","post_compact","run_end","channel_publish"], "description": "What the hook answers. pre/post/post_failure wrap a tool call; channel_publish decides on each message of a channel that attaches it (release, rewrite, drop or hold); the others are about the run."},
         "match":       {"type": "object", "properties": {"tools": {"type": "array", "items": {"type": "string"}, "description": "Exact tool names or trailing-* globs; empty = every tool. Tool events only."}}, "additionalProperties": false},
-        "body":        {"type": "object", "properties": {"kind": {"type": "string", "enum": ["code-js","http"]}, "code": {"type": "string", "description": "code-js: a script defining function hook(ev) that returns the decision."}, "url": {"type": "string", "description": "http: the webhook URL."}, "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "http: headers sent with each call. A value may name a credential as $cred:<name>, resolved for the run when the hook is called — keep secrets there, not in the URL or a literal value. X-Loomcycle-Signature, X-Loomcycle-Hook and X-Loomcycle-Delivery are reserved."}, "signing_secret": {"type": "string", "description": "http: sign every call with this credential, named as $cred:<name> (a literal secret is refused). Each call then carries X-Loomcycle-Signature: t=<unix>,v1=<hex HMAC-SHA256 of t + \".\" + the raw body>, and its body a delivery_id, so the receiver can tell the call came from here; it dedupes on the body's delivery_id, not on the unsigned X-Loomcycle-Delivery header. The credential must exist in your tenant and, if it is restricted to URLs, cover url. A call whose secret cannot be resolved is not sent; fail_mode decides."}}, "required": ["kind"], "additionalProperties": false},
+        "body":        {"type": "object", "properties": {"kind": {"type": "string", "enum": ["code-js","http"]}, "code": {"type": "string", "description": "code-js: a script defining function hook(ev) that returns the decision."}, "url": {"type": "string", "description": "http: the webhook URL."}, "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "http: headers sent with each call. A value may name a credential as $cred:<name>, resolved for the run when the hook is called — keep secrets there, not in the URL or a literal value. The credential is sent only when its allowed_urls cover url; otherwise the definition is refused, or the call is not made. X-Loomcycle-Signature, X-Loomcycle-Hook and X-Loomcycle-Delivery are reserved."}, "signing_secret": {"type": "string", "description": "http: sign every call with this credential, named as $cred:<name> (a literal secret is refused). Each call then carries X-Loomcycle-Signature: t=<unix>,v1=<hex HMAC-SHA256 of t + \".\" + the raw body>, and its body a delivery_id, so the receiver can tell the call came from here; it dedupes on the body's delivery_id, not on the unsigned X-Loomcycle-Delivery header. The credential must exist in your tenant and, if it is restricted to URLs, cover url. A call whose secret cannot be resolved is not sent; fail_mode decides."}}, "required": ["kind"], "additionalProperties": false},
         "fail_mode":   {"type": "string", "enum": ["open","closed"], "description": "open (default): a failing hook lets the call through. closed: it stops it."},
         "timeout_ms":  {"type": "integer", "minimum": 0, "description": "Webhook: the whole call (default 5 s, max 60 s). code-js: each run of the script (default 50 ms, max 1 s)."}
       },
@@ -247,7 +246,7 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 	if err := requireAuthorBoundSigningSecret(ctx, h.Credentials, def.Body); err != nil {
 		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
 	}
-	if err := requireAuthorBoundHeaderCredentials(ctx, h.Credentials, def.Body); err != nil {
+	if err := h.checkHeaderCredentials(ctx, def.Body); err != nil {
 		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
 	}
 	if h.MaxDescriptionBytes > 0 && len(in.Description) > h.MaxDescriptionBytes {
@@ -337,42 +336,23 @@ func requireAuthorBoundSigningSecret(ctx context.Context, creds *PeerCredentials
 	return nil
 }
 
-// requireAuthorBoundHeaderCredentials holds the credentials a NON-ADMIN author
-// names in an http body's headers to what MCPServerDef.credentialRefusal holds
-// a server's to: the tenant-level credential of that name must exist in the
-// author's tenant, be restricted to URLs, and cover body.url. Unlike a signing
-// secret the value itself is sent, to a url the same author chose, so one with
-// no allowed_urls is refused too. Admins, forks and an author with no tenant
-// are treated as by requireAuthorBoundSigningSecret.
+// checkHeaderCredentials holds the credentials an http body's headers name to
+// headerCredentialRefusal's rule, for every author. The value itself is sent,
+// to a url the author chose, so unlike a signing secret one with no
+// allowed_urls is refused.
 //
-// Assumed residual, as there: a user- or agent-scope credential of the same
-// name outranks the tenant's for a run and is not checked here; one restricted
-// by allowed_urls is still held to them when the hook is called.
-func requireAuthorBoundHeaderCredentials(ctx context.Context, creds *PeerCredentials, body hooks.DefBody) error {
-	if callerHasOperatorAuthority(ctx) {
-		return nil
-	}
-	tenantID := tools.RunIdentity(ctx).TenantID
-	for _, header := range slices.Sorted(maps.Keys(body.Headers)) {
-		for _, name := range credential.RefNames(body.Headers[header]) {
-			at := fmt.Sprintf("body.headers[%q] $cred:%s", header, name)
-			if tenantID == "" {
-				return fmt.Errorf("%s may not be set by an author with no tenant: the definition would be shared by every tenant", at)
-			}
-			found, restricted, covers, err := creds.restrictedFor(ctx, tenantID, name, body.URL)
-			switch {
-			case err != nil:
-				return fmt.Errorf("%s: the credential could not be read", at)
-			case !found:
-				return fmt.Errorf("%s names no tenant-level credential in tenant %q; an admin may write this hook, or an operator may create the credential restricted to URLs covering body.url", at, tenantID)
-			case !restricted:
-				return fmt.Errorf("%s is not restricted to URLs; only a credential whose allowed_urls cover body.url may be sent to it", at)
-			case !covers:
-				return fmt.Errorf("%s is restricted by allowed_urls to URLs that do not cover body.url %q", at, body.URL)
+// A non-admin's must also exist already, in the author's own tenant, as its
+// signing secret must; an admin may name one stored later.
+func (h *HookDef) checkHeaderCredentials(ctx context.Context, body hooks.DefBody) error {
+	tenantID, admin := tools.RunIdentity(ctx).TenantID, callerHasOperatorAuthority(ctx)
+	if tenantID == "" && !admin {
+		for _, v := range body.Headers {
+			if len(storedRefs(v)) > 0 {
+				return fmt.Errorf("body.headers may not name a credential when the author has no tenant: the definition would be shared by every tenant")
 			}
 		}
 	}
-	return nil
+	return headerCredentialRefusal(ctx, h.Credentials, tenantID, "body.headers", body.Headers, body.URL, !admin)
 }
 
 // buildDefinition merges an overlay onto a parent definition: each top-level

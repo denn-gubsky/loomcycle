@@ -91,6 +91,9 @@ type Sweeper struct {
 	lock       AdvisoryLocker
 	lockKey    int64
 	now        func() time.Time
+	// lastContact is when a tick last reached the store, by the wall clock: a
+	// suspended machine's monotonic clock stands still. Run's goroutine only.
+	lastContact time.Time
 }
 
 // New constructs a Sweeper with the supplied tuning. A nil store means
@@ -130,6 +133,8 @@ func (s *Sweeper) Run(ctx context.Context) {
 	if s.store == nil {
 		return
 	}
+	// Boot has just used the store.
+	s.lastContact = s.now().Round(0)
 	s.logger.Info("heartbeat: sweeper starting", "interval", s.interval, "stale_after", s.staleAfter)
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
@@ -163,7 +168,7 @@ func (s *Sweeper) Run(ctx context.Context) {
 					// infra failures (pool acquire, pg_try_advisory_lock
 					// failure), keeping the sweep-failed log line below
 					// distinct from the advisory-lock-failed log line.
-					n, err = s.sweepOnce(ctx)
+					n, err = s.sweepSteady(ctx)
 					return nil
 				})
 				if lockErr != nil {
@@ -172,10 +177,11 @@ func (s *Sweeper) Run(ctx context.Context) {
 				}
 				if !acquired {
 					// Another replica is running this tick — silent.
+					s.lastContact = s.now().Round(0)
 					continue
 				}
 			} else {
-				n, err = s.sweepOnce(ctx)
+				n, err = s.sweepSteady(ctx)
 			}
 			if err != nil {
 				s.logger.Warn("heartbeat: sweep failed", "err", err)
@@ -192,6 +198,31 @@ func (s *Sweeper) Run(ctx context.Context) {
 			noOpStreak++
 		}
 	}
+}
+
+// sweepSteady is sweepOnce, unless the ticks before this one did not reach the
+// store. After the database was away, or the machine slept, every live run's
+// heartbeat is old, and a sweep that comes before their next ones would fail
+// them all; their loops would then be stopped too. Such a tick only checks that
+// the store answers, and the next one sweeps.
+func (s *Sweeper) sweepSteady(ctx context.Context) (int, error) {
+	now := s.now().Round(0)
+	if gap := now.Sub(s.lastContact); gap > max(s.interval*3/2, s.staleAfter/2) {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		// No run's heartbeat is older than the epoch: a round trip, no write.
+		if _, err := s.store.SweepStaleRuns(cctx, time.Unix(0, 0)); err != nil {
+			return 0, err
+		}
+		s.logger.Warn("heartbeat: sweep skipped: the store or this machine was away; live runs get one more interval to send a heartbeat", "gap", gap)
+		s.lastContact = now
+		return 0, nil
+	}
+	n, err := s.sweepOnce(ctx)
+	if err == nil {
+		s.lastContact = now
+	}
+	return n, err
 }
 
 // sweepOnce runs one sweep. Exposed as a method (vs inlined in Run) so

@@ -44,7 +44,10 @@ func volumeDefFixture(t *testing.T, scopes ...string) (*VolumeDef, context.Conte
 	if len(scopes) == 0 {
 		scopes = []string{"any"}
 	}
-	ctx := tools.WithRunIdentity(ephemeralWritable(context.Background()), tools.RunIdentityValue{AgentID: "a_admin"})
+	ctx := tools.WithRunIdentity(ephemeralWritable(authz.WithMode(context.Background(), authz.ModeCompat)), tools.RunIdentityValue{AgentID: "a_admin"})
+	// As the operator: whose volume a caller may remove is
+	// volumedef_creator_test.go's subject.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.VolumeDef = tools.VolumeDefPolicyValue{Scopes: scopes} })
 	return tool, ctx, root, func() { _ = s.Close() }
 }
@@ -197,7 +200,7 @@ func TestVolumeDefTool_PurgeRefusesTenantWithPathComponents(t *testing.T) {
 	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x", TenantID: "x/.."})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.VolumeDef = tools.VolumeDefPolicyValue{Scopes: []string{"any"}} })
 	def, _ := json.Marshal(dynvol.Body{Path: filepath.Join(root, "acme"), Mode: "rw"})
-	if _, err := tool.Store.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "x/..", Name: "acme", Definition: def}); err != nil {
+	if _, err := tool.Store.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "x/..", Name: "acme", Definition: def}, store.DefPromoter{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -342,7 +345,11 @@ func TestVolumeDefTool_PurgeReDerivesIgnoringTamperedPath(t *testing.T) {
 	// in the store to point at `outside`.
 	vdExec(t, tool, ctx, `{"op":"create","name":"evil","mode":"rw"}`)
 	tampered, _ := json.Marshal(dynvol.Body{Path: outside, Mode: "rw"})
-	if _, err := tool.Store.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "", Name: "evil", Definition: tampered}); err != nil {
+	row, err := tool.Store.VolumeDefGetByName(ctx, "", "evil")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tool.Store.VolumeDefUpdate(ctx, row, tampered); err != nil {
 		t.Fatal(err)
 	}
 
@@ -601,17 +608,17 @@ func (f *faultyVolumeStore) EphemeralVolumeCreate(ctx context.Context, row store
 	return f.Store.EphemeralVolumeCreate(ctx, row)
 }
 
-func (f *faultyVolumeStore) VolumeDefCreate(ctx context.Context, row store.VolumeDefRow) (store.VolumeDefRow, error) {
+func (f *faultyVolumeStore) VolumeDefCreate(ctx context.Context, row store.VolumeDefRow, left store.DefPromoter) (store.VolumeDefRow, error) {
 	if f.failCreate {
 		return store.VolumeDefRow{}, errVolumeStoreFault
 	}
 	if f.commitThenFail {
-		if _, err := f.Store.VolumeDefCreate(ctx, row); err != nil {
+		if _, err := f.Store.VolumeDefCreate(ctx, row, left); err != nil {
 			return store.VolumeDefRow{}, err
 		}
 		return store.VolumeDefRow{}, errVolumeStoreFault
 	}
-	return f.Store.VolumeDefCreate(ctx, row)
+	return f.Store.VolumeDefCreate(ctx, row, left)
 }
 
 // A cancelled run (a background child cancelled as its root ends) can still

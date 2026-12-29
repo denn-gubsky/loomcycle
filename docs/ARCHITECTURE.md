@@ -822,7 +822,8 @@ make test                                          # every in-tree module, all g
 make build-all                                     # embeds the Web UI → ./bin/loomcycle
 ./bin/loomcycle --config loomcycle.example.yaml
 # in another terminal:
-curl http://127.0.0.1:8787/healthz                 # {"ok":true, ...}
+curl http://127.0.0.1:8787/healthz                 # {"ok":true, ...} while the process lives
+curl http://127.0.0.1:8787/readyz                  # {"status":"ready"} once it can serve
 ```
 
 For an end-to-end smoke against a real provider, set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) and `LOOMCYCLE_AUTH_TOKEN` in `.env.local`, then POST to `/v1/runs` per the README quick-start.

@@ -14,7 +14,8 @@ Use the `CredentialDef` tool: `op=create` a named secret at a **scope**, `op=get
 keyed by `(scope, name)`:
 - `agent` — visible only to that agent;
 - `user` — the end-user behind the run;
-- `tenant` — shared across the tenant.
+- `tenant` — shared across the tenant. Only an operator, or a run an operator
+  started, creates, changes or deletes one; anyone else may use it by name.
 
 Secrets are encrypted at rest with a per-tenant key derived from the server's
 master key; resolution is tenant-isolated (one tenant can never read another's).
@@ -84,7 +85,8 @@ sent to, and http URLs on the operator's private hosts.
   send must connect to a private address, never through a proxy. Only an MCP
   server's header is sent over http; other uses stay https-only. The value
   travels unencrypted on that network.
-- **Left out**: no restriction, as before. **An empty list `[]`**: the value
+- **Left out**: no restriction, but a hook's webhook header does not send such
+  a credential: it needs a list that covers the hook's `url`. **An empty list `[]`**: the value
   is sent nowhere. It can still be compared against, which is what a webhook
   signing secret needs.
 - **A restricted credential is given only where the destination is known
@@ -291,6 +293,10 @@ works in none). Such a key is added outside a
 run. Its versions live in the KMS: `rotate`,
 `set_min_version`, `delete_version` and `export_key` refuse it, and `delete`
 removes only the reference.
+
+Changes to one key made at the same moment, on several replicas too, are
+applied one after the other, so two rotations add two versions. An answer that
+the credential is being changed by another request means: send it again.
 
 ## vs. per-run credentials
 
