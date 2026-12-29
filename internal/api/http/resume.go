@@ -182,10 +182,9 @@ func (s *Server) resumePausedRunsReport(ctx context.Context) resumeReport {
 		r.Warnings = []string{fmt.Sprintf("list paused runs: %v", err)}
 		return r
 	}
-	ordered := childrenFirst(paused)
 	var resumedChildren, refusedChildren []store.Run
 	resumed := map[string]bool{}
-	for _, run := range ordered {
+	for _, run := range childrenFirst(paused) {
 		if err := s.resumePausedRun(run); err != nil {
 			if errors.Is(err, errRunAlreadyLive) {
 				r.AlreadyLive++
@@ -2039,7 +2038,8 @@ func (c *resumedChildClock) observe(events []store.Event) {
 // A child that a CONCURRENT pause re-parks (pause_state set, Status still
 // 'running') is alive, not wedged: while the runtime is paused its presence
 // RESETS the deadline so a long second pause doesn't turn a healthy parked
-// child into a spurious timeout error. ctx (the parent's runCtx) cancellation — operator cancel — always wins.
+// child into a spurious timeout error. ctx (the parent's runCtx) cancellation —
+// operator cancel — always wins.
 // clk, when set, is the child's own timeout_ms: past it the child's row is
 // returned with errResumedChildTimedOut.
 func (s *Server) awaitChildTerminal(ctx context.Context, childRunID string, clk *resumedChildClock) (store.Run, error) {
