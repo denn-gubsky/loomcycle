@@ -154,6 +154,17 @@ func loginRedirect(w http.ResponseWriter, r *http.Request, gate, code string) {
 	http.Redirect(w, r, "/ui/login?"+q.Encode(), http.StatusSeeOther)
 }
 
+// refusedLoginCode is the login page's code for an identity the provider proved
+// and loomcycle refused. An unlinked account is said to be one: the person
+// holds the account, the answer names no user, and nothing else on the page
+// would tell them to link it again.
+func refusedLoginCode(err error) string {
+	if errors.Is(err, errAccountUnlinked) {
+		return "account_unlinked"
+	}
+	return "login_failed"
+}
+
 // loginStartAllowed counts one login start for the client source and
 // reports whether it may go ahead.
 func (s *Server) loginStartAllowed(ctx context.Context, r *http.Request) bool {
@@ -348,7 +359,7 @@ func (s *Server) handleRedirectComplete(w http.ResponseWriter, r *http.Request) 
 			loginRedirect(w, r, name, "gate_unavailable")
 			return
 		}
-		loginRedirect(w, r, name, "login_failed")
+		loginRedirect(w, r, name, refusedLoginCode(err))
 		return
 	}
 	if err := s.establishSession(w, r, sessionIdentity{TenantID: out.TenantID, Subject: out.Subject, Gate: name,

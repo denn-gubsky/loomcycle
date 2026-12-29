@@ -57,7 +57,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.passkeys.name": "Назва ключа доступу",
   "access.account.passkeys.namePlaceholder": "Назвіть його (наприклад, ноутбук, ключ безпеки)",
   "access.account.passkeys.add": "Додати ключ доступу",
-  "access.account.links.confirmUnlink": "Від’єднати {label}? Усі входи, зроблені через нього, буде завершено. Якщо вашого користувача було створено через {label}, наступний вхід через нього знову під’єднає цей акаунт.",
+  "access.account.links.confirmUnlink": "Від’єднати {label}? Усі входи, зроблені через нього, буде завершено. Увійти через цей акаунт знову можна буде, лише якщо ви під’єднаєте його, увійшовши іншим способом, або це зробить адміністратор. Якщо іншого способу входу у вас немає, знадобиться адміністратор.",
   "access.account.links.linked": "{label} під’єднано.",
   "access.account.links.signInAgainWith": "Увійти знову через {label}",
   "access.account.links.signOutAndIn": "Вийдіть і увійдіть знову, а потім під’єднайте обліковий запис протягом кількох хвилин.",
@@ -71,6 +71,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.links.error.same_gate": "Ви вже ввійшли цим способом.",
   "access.account.links.error.link_needs_own_session": "Під’єднуйте облікові записи зі свого власного сеансу в браузері.",
   "access.account.links.error.link_failed": "Не вдалося під’єднати обліковий запис. Можливо, він належить комусь іншому, або вхід був не нещодавній.",
+  "access.account.links.error.account_unlinked": "Цей обліковий запис було від’єднано, і під’єднати його знову самостійно не можна. Зверніться до адміністратора.",
   "access.account.links.error.too_many_attempts": "Забагато спроб входу. Зачекайте кілька хвилин і спробуйте ще раз.",
   "access.account.links.error.other": "Не вдалося під’єднати обліковий запис — спробуйте ще раз.",
 };

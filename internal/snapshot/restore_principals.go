@@ -18,6 +18,9 @@ func restoreUsersSection(ctx context.Context, rs *restoreRun) error {
 		if err := restoreBootstraps(ctx, s, &sec); err != nil {
 			return err
 		}
+		if err := restoreUnlinkedAccounts(ctx, s, &sec); err != nil {
+			return err
+		}
 		restoreUsers(ctx, s, &sec, result)
 	}
 	return nil

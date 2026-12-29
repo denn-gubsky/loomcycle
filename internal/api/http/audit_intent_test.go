@@ -348,6 +348,7 @@ var intentExempt = map[string]string{
 	"authgate_external.go/retireGateTokensBeyond": "retirements a gate's sign-in makes (reductions inside a sign-in)",
 	"authgate_identity.go/joinFloorGroups":        "a sign-in's provisioning",
 	"authgate_identity.go/provision":              "a sign-in's provisioning",
+	"authgate_identity.go/syncAccessMode":         "a sign-in's provisioning, or the narrowing part of a recorded SCIM update",
 	"authgate_identity.go/syncGroupsWith":         "a sign-in's group sync",
 	"authgate_lifecycle.go/rejoinFloorGroups":     "a stage of a re-enable recorded by its caller",
 	"authgate_lifecycle.go/stripRemovedUser":      "a removal stage: takes access away",
@@ -364,6 +365,7 @@ var intentExempt = map[string]string{
 	"oauth_server.go/revokeAppFamily":            "ending an app sign-in, recorded oauth_revoked (a reduction)",
 	"oauth_server.go/revokeAppFamilyForReuse":    "ending a replayed sign-in, recorded as the reuse alarm (a reduction)",
 	"oauth_server.go/endSubjectAppSignIns":       "ending a person's app sign-ins inside endSubjectCredentials (a reduction)",
+	"oauth_server.go/retireEndedSignInTokens":    "retiring the tokens of app sign-ins that have ended (a reduction)",
 	"authgate_external.go/endGateAppSignIns":     "ending the app sign-ins of a gate identity an unlink ends, recorded auth_identity_unlinked (a reduction)",
 	"config_reload.go/endRemovedGatesAppSignIns": "ending the app sign-ins of a gate a config reload removed (a reduction)",
 	"users_tokens.go/retireDelegatedUserTokens": "retirements inside a recorded disable, delete or removal, or a credential change's or " +

@@ -527,6 +527,11 @@ func columnsSection3() schemaPlan {
 		// Who created a persistent volume; NULL = unknown. Mirrors postgres 0194.
 		`ALTER TABLE volume_defs ADD COLUMN creator_subject TEXT`,
 		`ALTER TABLE volume_defs ADD COLUMN creator_class TEXT`,
+		// The gate that issued the token an app sign-in's approving session
+		// was opened with; '' = none, and for every row before. Mirrors
+		// postgres 0195.
+		`ALTER TABLE oauth_codes ADD COLUMN issuing_gate TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE oauth_refresh_families ADD COLUMN issuing_gate TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 

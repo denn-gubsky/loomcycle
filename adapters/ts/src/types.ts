@@ -4375,9 +4375,32 @@ export interface UserIdentity {
   last_login_at?: string;
 }
 
+/** An account that was unlinked from the user. Its gate refuses it until
+ *  somebody links it again. */
+export interface UnlinkedAccount {
+  gate: string;
+  issuer?: string;
+  /** The account's subject at the provider. */
+  external_subject: string;
+  unlinked_at: string;
+  /** An operator unlinked it, so the user cannot link it again themselves. */
+  by_operator?: boolean;
+}
+
+/** The body of `POST /v1/_users/{subject}/identities`: a person links an
+ *  account of `gate` from their own Web UI session, or an operator links one
+ *  again that was unlinked from the user. */
+export interface LinkIdentityBody {
+  gate: string;
+  /** For an operator: which of several unlinked accounts of the gate. */
+  external_subject?: string;
+}
+
 export interface UserIdentitiesResponse {
   subject: string;
   identities: UserIdentity[];
+  /** Absent from a server that does not remember unlinked accounts. */
+  unlinked?: UnlinkedAccount[];
 }
 
 /** One app the person is signed in to through loomcycle's OAuth

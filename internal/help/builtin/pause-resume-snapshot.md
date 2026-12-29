@@ -215,6 +215,12 @@ resumed run. A user or a budget the target already has stands: the live
 row is kept, and a warning names a user the snapshot has stricter
 (isolated or disabled) than the live one.
 
+Sign-in accounts do not travel: on the target each person's first
+sign-in links their account again. The accounts that were unlinked do
+travel with `users`, and so does whether an operator unlinked them, so an
+unlinked one stays out there too, on the same terms. One that is
+linked on the target, or whose user was erased there, is left as it is.
+
 Month-to-date usage travels with the budgets, so a tenant near its limit
 on the source is near it on the target. The carried total is kept as the
 larger of the carry already stored and the snapshot's, so restoring the
