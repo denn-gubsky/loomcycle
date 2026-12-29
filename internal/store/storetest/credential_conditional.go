@@ -19,6 +19,8 @@ func testCredentialDefConditionalWrites(t *testing.T, s store.Store) {
 	t.Run("InsertRefusesATakenName", func(t *testing.T) { testCredentialDefInsertRefusesATakenName(t, s) })
 	t.Run("ReplaceAndDeleteIfNeedTheRowAsRead", func(t *testing.T) { testCredentialDefReplaceAndDeleteIfNeedTheRowAsRead(t, s) })
 	t.Run("HaveOneWinner", func(t *testing.T) { testCredentialDefConditionalWritesHaveOneWinner(t, s) })
+	t.Run("TakeTheRowAWriteAnsweredAsRead", func(t *testing.T) { testCredentialDefTakesTheRowAWriteAnsweredAsRead(t, s) })
+	t.Run("AnOAuthConnectWritesOverItsOwnWrite", func(t *testing.T) { testOAuthConnectWritesOverItsOwnWrite(t, s) })
 	t.Run("AnswerTheStoredTimes", func(t *testing.T) { testCredentialDefWritesAnswerTheStoredTimes(t, s) })
 	t.Run("EngineAnswersTheStoredTimes", func(t *testing.T) { testCredentialDefEngineWritesAnswerTheStoredTimes(t, s) })
 }
