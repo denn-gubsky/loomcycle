@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -97,10 +98,20 @@ func (c codeCaller) ctx(t *testing.T, mode authz.Mode, inRun bool, rules ...auth
 	t.Helper()
 	const tenant = "acme"
 	ctx := authz.WithMode(context.Background(), mode)
-	all := authz.Rule{Effect: authz.Allow, Actions: []string{"*"}, Resources: []string{"*"}}
+	allow := func(actions []string, resources ...string) authz.Rule {
+		return authz.Rule{Effect: authz.Allow, Actions: actions, Resources: resources}
+	}
+	rules = append(rules,
+		allow([]string{"author", "retire", "read", "manage"}, "def:*"),
+		allow([]string{"run", "read", "spawn", "steer", "cancel", "review"}, "agent:*"),
+		allow([]string{"invoke"}, "tool:*", "mcp:*"),
+		allow([]string{"invoke", "read", "author"}, "skill:*"),
+		allow([]string{"read", "write", "mount"}, "volume:*"),
+		allow([]string{"read", "write"}, "memory:*", "sqlmem:*"),
+		allow([]string{"use"}, "model:*", "tier:*"))
 	eff, err := authz.Compile(authz.Input{Subject: authz.Subject{TenantID: tenant, ID: "someone"},
 		Bindings: []authz.Binding{{ACL: "all", SubjectKind: authz.SubjectTenant}},
-		ACLs:     map[string]authz.ACLVersion{"all": {ACL: authz.ACL{Name: "all", Rules: append(rules, all)}}}, Now: time.Now()})
+		ACLs:     map[string]authz.ACLVersion{"all": {ACL: authz.ACL{Name: "all", Rules: rules}}}, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,19 +300,22 @@ func TestCodeAuthoring_OnlyAnAuthorStoresNewCode(t *testing.T) {
 	for _, fam := range codeFamilies() {
 		for _, mode := range []authz.Mode{authz.ModeCompat, authz.ModeShadow, authz.ModeEnforce} {
 			for _, v := range []codeauthor.Value{codeauthor.Admin, codeauthor.Tenant, codeauthor.Member} {
-				for _, caller := range callers {
+				// One store for the callers of a cell, each with its own name.
+				f := newCodeAuthorFix(t, fixedCodeAuthors{value: v})
+				for i, caller := range callers {
 					for _, inRun := range []bool{false, true} {
 						if inRun && !fam.inRuns {
 							continue
 						}
 						name := strings.Join([]string{fam.name, string(mode), string(v), string(caller)}, "/")
+						def := fmt.Sprintf("coded%d", i)
 						if inRun {
 							name += "/in a run"
+							def += "run"
 						}
 						t.Run(name, func(t *testing.T) {
-							f := newCodeAuthorFix(t, fixedCodeAuthors{value: v})
 							res := callTool(t, fam.tool(f), caller.ctx(t, mode, inRun),
-								map[string]any{"op": "create", "name": "coded", "promote": false, "overlay": fam.overlay(t, codeOne)})
+								map[string]any{"op": "create", "name": def, "promote": false, "overlay": fam.overlay(t, codeOne)})
 							if want := caller.mayAuthor(v, inRun); want != !res.IsError {
 								t.Fatalf("admitted = %v, want %v: %s", !res.IsError, want, res.Text)
 							}
@@ -314,7 +328,7 @@ func TestCodeAuthoring_OnlyAnAuthorStoresNewCode(t *testing.T) {
 							if !strings.Contains(res.Text, codeauthor.EnvVar) {
 								t.Errorf("the refusal does not name the setting: %s", res.Text)
 							}
-							if n := fam.count(t, f, "coded"); n != 0 {
+							if n := fam.count(t, f, def); n != 0 {
 								t.Errorf("a refused write stored %d versions", n)
 							}
 						})
@@ -432,7 +446,7 @@ func TestCodeAuthoring_CodeOfAnUnknownAuthorStaysReported(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			by := store.DefPromoter{Class: store.DefPromoterMember}
+			by := store.DefPromoter{Class: store.DefPromoterMember, Subject: &authz.SubjectRef{TenantID: "acme", Subject: "bob", Class: "member"}}
 			switch fam.name {
 			case "agent":
 				_, err = f.st.AgentDefCreate(ctx, store.AgentDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
