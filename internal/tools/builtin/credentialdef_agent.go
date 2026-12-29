@@ -73,6 +73,9 @@ func agentWriter(ctx context.Context, id credential.Identity) *credential.Writer
 // started that one (RFC HP addendum 2026-12-10, runPromoteHolder), so by it a
 // member's run could take a colleague's run-made agent and then write what
 // everyone's runs of it send.
+//
+// Nor is a promote enough while the name is registered (registeredAgent): the
+// runs then execute the registered agent, not w's version.
 func (a *AgentDef) HoldsAgent(ctx context.Context, tenantID, agent string, w credential.Writer) (bool, error) {
 	if a.Store == nil {
 		return false, fmt.Errorf("no definition store to read the holder of %q", agent)
@@ -81,12 +84,29 @@ func (a *AgentDef) HoldsAgent(ctx context.Context, tenantID, agent string, w cre
 	if tenantID == "" || a.staticAgent(agent) {
 		return false, nil
 	}
+	if registered, err := a.registeredAgent(ctx, tenantID, agent); err != nil || registered {
+		return false, err
+	}
 	p, found, err := activeDefPromoter(ctx, a.Store, defFamilyAgent, tenantID, agent)
 	if err != nil || !found {
 		return false, err
 	}
 	return p.Class == store.DefPromoterMember && p.Subject != nil && w.Subject != "" &&
 		p.Subject.TenantID == w.TenantID && p.Subject.Subject == w.Subject, nil
+}
+
+// registeredAgent reports a live register_agent row of name in tenantID. A run
+// resolves it before the tenant's active version (lookup.Agent), and it records
+// nobody who registered it, so no member holds the name while it is there.
+func (a *AgentDef) registeredAgent(ctx context.Context, tenantID, name string) (bool, error) {
+	_, err := a.Store.DynamicAgentGet(ctx, tenantID, name)
+	switch {
+	case err == nil:
+		return true, nil
+	case isNotFound(err):
+		return false, nil
+	}
+	return false, fmt.Errorf("read whether agent %q is registered: %w", name, err)
 }
 
 // heldToAgent reports whether the caller is one refuseAgentWrite holds: a run
@@ -107,6 +127,12 @@ func (c *CredentialDef) agentHolder(ctx context.Context, tenantID, agent string)
 	// operator's, as it is for a promote inside a run (runPromoteHolder).
 	if c.AgentDefs.staticAgent(agent) {
 		return holderOperator, nil
+	}
+	if c.AgentDefs.Store == nil {
+		return holderUnknown, fmt.Errorf("no definition store to read the holder of %q", agent)
+	}
+	if registered, err := c.AgentDefs.registeredAgent(ctx, tenantID, agent); err != nil || registered {
+		return holderUnknown, err
 	}
 	h, err := nameHolderOf(ctx, c.AgentDefs.Store, defFamilyAgent, c.AgentDefs.staticAgent, tenantID, agent)
 	if err != nil || h != holderCaller {

@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -271,5 +273,51 @@ func TestCredentialDefAgent_ARunsPromoteOverAColleaguesDoesNotGiveItTheCredentia
 		if !res.IsError || !strings.Contains(res.Text, "held by a run") {
 			t.Errorf("%s's run after bob's run promoted over alice's = %s, want refused", who, res.Text)
 		}
+	}
+}
+
+// registeredFault is a store that cannot say whether an agent is registered.
+type registeredFault struct{ store.Store }
+
+func (registeredFault) DynamicAgentGet(context.Context, string, string) (store.DynamicAgent, error) {
+	return store.DynamicAgent{}, errors.New("store down")
+}
+
+// A registered agent runs before the tenant's active version, so a member who
+// made a version of that name active holds nothing while the registration is
+// live: what she stored would be sent by everyone's runs of the registered one.
+func TestCredentialDefAgent_ARegisteredAgentIsNotHeldByItsVersionsPromoter(t *testing.T) {
+	c, base := agentCredFixture(t)
+	st := c.AgentDefs.Store
+	const body = `{"op":"create","scope":"agent","name":"S","value":"v"}`
+	alice := credRun(base, credCaller(t, "alice", "member"), "alices")
+	id := credential.Identity{TenantID: "tnt", Scope: "agent", ScopeID: "alices", Name: "S"}
+	refused := func(when, want string) {
+		t.Helper()
+		if _, res := credExec(t, c, alice, body); !res.IsError || !strings.Contains(res.Text, want) {
+			t.Errorf("%s = %s, want refused with %q", when, res.Text, want)
+		}
+		if _, err := c.Engine.Get(base, id); err == nil {
+			t.Errorf("%s: the credential was stored", when)
+		}
+	}
+
+	must(t, st.DynamicAgentUpsert(base, store.DynamicAgent{TenantID: "tnt", Name: "alices", Definition: []byte(`{}`), CreatedAt: time.Now()}))
+	if def, ok := lookup.Agent(base, st, c.AgentDefs.Cfg, "tnt", "alices"); !ok || def.RegisteredSHA256 == "" {
+		t.Fatalf("a run no longer resolves the registered agent first, so this scenario is gone: %+v", def)
+	}
+	refused("registered over her name", "held by an unknown holder")
+
+	if _, err := st.DynamicAgentDelete(base, "tnt", "alices"); err != nil {
+		t.Fatal(err)
+	}
+	c.AgentDefs.Store = registeredFault{st}
+	refused("the registration unreadable", "store down")
+
+	// Another tenant's registration of the name is not hers.
+	c.AgentDefs.Store = st
+	must(t, st.DynamicAgentUpsert(base, store.DynamicAgent{TenantID: "other", Name: "alices", Definition: []byte(`{}`), CreatedAt: time.Now()}))
+	if _, res := credExec(t, c, alice, body); res.IsError {
+		t.Errorf("with the registration gone: %s", res.Text)
 	}
 }
