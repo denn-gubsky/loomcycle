@@ -60,6 +60,10 @@ type inlineDefinition struct {
 	// agent-scope credential (holder.go); nil for every other write. In the
 	// clear and not sealed, like Username.
 	WrittenBy *Writer `json:"written_by,omitempty"`
+	// LentBy is the member whose hold on the agent let its run set the row's
+	// lend_to; nil when an operator set it, or nobody did. Kept apart from
+	// WrittenBy because a holder may lend a value an operator stored.
+	LentBy *Writer `json:"lent_by,omitempty"`
 }
 
 // usernameOf reads the user name out of a stored definition ("" for none).
@@ -103,8 +107,9 @@ func (b inlineBackend) Resolve(_ context.Context, def json.RawMessage, id Identi
 }
 
 // sealInline builds the stored definition for a plaintext secret, its URL
-// restriction (nil for none) and its user name ("" for none).
-func (b inlineBackend) sealInline(plaintext string, id Identity, allowedURLs *[]string, username string, writer *Writer) (json.RawMessage, error) {
+// restriction (nil for none), its user name ("" for none), and the members who
+// wrote it and set its lend_to as the agent's holder (nil for neither).
+func (b inlineBackend) sealInline(plaintext string, id Identity, allowedURLs *[]string, username string, writer, lender *Writer) (json.RawMessage, error) {
 	// A pointer to a nil slice would be written as JSON null and read back
 	// as "no restriction", while the value was sealed as "sent nowhere": a
 	// credential that can never be opened. Store an empty list as one.
@@ -116,7 +121,7 @@ func (b inlineBackend) sealInline(plaintext string, id Identity, allowedURLs *[]
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(inlineDefinition{Value: sealed, AllowedURLs: allowedURLs, Username: username, WrittenBy: writer})
+	return json.Marshal(inlineDefinition{Value: sealed, AllowedURLs: allowedURLs, Username: username, WrittenBy: writer, LentBy: lender})
 }
 
 // externalStub is a placeholder for the Phase-4 external backends: the pointer

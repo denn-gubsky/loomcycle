@@ -51,7 +51,8 @@ func subjectTraceDeletes() []subjectTrace {
 // tenant, and name the subject as who wrote them. Only columns nothing reads
 // as authority are here: credential_defs.placed_by decides who may replace the
 // credential, so it is reported (subjectTraceKeeps), and the definition holders
-// have rules of their own (subjectHolders).
+// and an agent credential's writers have rules of their own (subjectHolders,
+// credentialWriterRows).
 func subjectTraceClears() []subjectTrace {
 	author := func(table, column string) subjectTrace {
 		return subjectTrace{family: store.SubjectTraceConfigAuthors, table: table,
@@ -320,6 +321,66 @@ func subjectHolders(ctx context.Context, q Querier, table subjectHolderTable, te
 	return out, rows.Err()
 }
 
+// credentialWriterRow is a stored credential that names the subject as the
+// member who wrote it, or set its lend_to, as the holder of its agent.
+type credentialWriterRow struct {
+	scope, scopeID, name string
+	stored, cleared      string
+}
+
+// credentialWriterRows reads the tenant's credentials that name the subject.
+//
+// The name is removed and the writer stays, with an empty subject. With no
+// writer at all the row would read as one nobody has to hold the agent for
+// (credential.Writer), and a former holder's refused value would be used
+// again. Nobody is the member with no subject, so it stays refused.
+//
+// The definition is parsed here: it is JSONB on one backend and TEXT on the
+// other. Every other field is written back as it was, unknown ones included.
+func credentialWriterRows(ctx context.Context, q Querier, tenantID, subject string) ([]credentialWriterRow, error) {
+	rows, err := q.Query(ctx, `SELECT scope, scope_id, name, `+q.Dialect().JSONText("definition")+`
+		FROM credential_defs WHERE tenant_id = ?`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []credentialWriterRow
+	for rows.Next() {
+		var r credentialWriterRow
+		if err := rows.Scan(&r.scope, &r.scopeID, &r.name, &r.stored); err != nil {
+			return nil, err
+		}
+		var def map[string]json.RawMessage
+		if json.Unmarshal([]byte(r.stored), &def) != nil {
+			continue // unreadable names nobody, and is refused at every use
+		}
+		found := false
+		for _, field := range []string{"written_by", "lent_by"} {
+			var by map[string]json.RawMessage
+			var ref authz.SubjectRef
+			if json.Unmarshal(def[field], &by) != nil || json.Unmarshal(def[field], &ref) != nil ||
+				ref.TenantID != tenantID || ref.Subject != subject {
+				continue
+			}
+			by["subject"] = json.RawMessage(`""`)
+			if def[field], err = json.Marshal(by); err != nil {
+				return nil, err
+			}
+			found = true
+		}
+		if !found {
+			continue
+		}
+		b, err := json.Marshal(def)
+		if err != nil {
+			return nil, err
+		}
+		r.cleared = string(b)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func checkSubjectTraceArgs(subject string) error {
 	if subject == "" {
 		// "" is what an unattributed row holds: it would match them all.
@@ -355,6 +416,11 @@ func SubjectTraceCount(ctx context.Context, db DB, tenantID, subject string) (ma
 			out[store.SubjectTraceDefinitionHolders] += n
 		}
 	}
+	writers, err := credentialWriterRows(ctx, db, tenantID, subject)
+	if err != nil {
+		return nil, fmt.Errorf("subject trace count: credential_defs: %w", err)
+	}
+	out[store.SubjectTraceCredentialWriters] = len(writers)
 	return out, nil
 }
 
@@ -446,5 +512,24 @@ func SubjectTraceErase(ctx context.Context, db DB, tenantID, subject string) (ma
 			return total, nil
 		})
 	}
+	step(store.SubjectTraceCredentialWriters, "credential_defs", func(tx Querier) (int, error) {
+		writers, err := credentialWriterRows(ctx, tx, tenantID, subject)
+		if err != nil {
+			return 0, err
+		}
+		arg, total := tx.Dialect().JSONArg(), 0
+		for _, w := range writers {
+			// Only over what was read: a value stored meanwhile is not undone.
+			// updated_at stays, since the credential did not change.
+			n, err := tx.Exec(ctx, `UPDATE credential_defs SET definition = `+arg+`
+				WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND name = ? AND definition = `+arg,
+				w.cleared, tenantID, w.scope, w.scopeID, w.name, w.stored)
+			if err != nil {
+				return 0, err
+			}
+			total += int(n)
+		}
+		return total, nil
+	})
 	return out, errors.Join(errs...)
 }
