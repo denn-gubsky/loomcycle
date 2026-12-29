@@ -27,8 +27,8 @@ team stops reading them, so check that nothing is still piling up there.
 - `retire: team "..." is held by ...` — the version is the team's active one,
   which every run of the team in the tenant gets, and someone else holds the
   name: retiring or un-retiring it is the holder's or an operator's call, the
-  same rule as `promote`. Inside a run only a team a run promoted may be
-  retired. A version that is not the active one is not held to this.
+  same rule as `promote`. Inside a run only a team a run of the same subject
+  promoted may be retired. A version that is not the active one is not held to this.
 - `retire: version "..." of "..." is an operator's; an operator retires it` —
   a member's own call on any version an operator wrote.
 

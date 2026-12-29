@@ -32,14 +32,15 @@ type Store interface {
 	CredentialDefList(ctx context.Context, tenantID, scope, scopeID string) ([]credentialdef.Row, error)
 	// CredentialDefPutIf writes row only while its stored definition equals
 	// prev; (false, nil) on a mismatch, a NotFound error when the row is gone.
-	CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error)
+	// It, Insert and Replace answer row with the times the store kept.
+	CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (credentialdef.Row, bool, error)
 	// The next three write nothing and answer false when the row is not as
 	// the caller read it: Insert when the name is taken, Replace and DeleteIf
 	// when the row changed or is gone. There is no unconditional write here on
 	// purpose: every write of the engine follows a read it depends on, and
 	// another replica may write in between.
-	CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error)
-	CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error)
+	CredentialDefInsert(ctx context.Context, row credentialdef.Row) (credentialdef.Row, bool, error)
+	CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (credentialdef.Row, bool, error)
 	CredentialDefDeleteIf(ctx context.Context, prev credentialdef.Row) (bool, error)
 }
 
@@ -347,18 +348,17 @@ func (e *Engine) stored(ctx context.Context, id Identity) (*credentialdef.Row, e
 
 // insertRow creates row, or ErrKeyExists when its name is taken.
 func (e *Engine) insertRow(ctx context.Context, row credentialdef.Row) (Meta, error) {
-	m := e.metaOfWritten(row, nil)
-	if err := recordAhead(ctx, m); err != nil {
+	if err := recordAhead(ctx, e.metaOfWritten(row)); err != nil {
 		return Meta{}, err
 	}
-	ok, err := e.store.CredentialDefInsert(ctx, row)
+	wrote, ok, err := e.store.CredentialDefInsert(ctx, row)
 	if err != nil {
 		return Meta{}, err
 	}
 	if !ok {
 		return Meta{}, fmt.Errorf("%w (%q in %s scope)", ErrKeyExists, row.Name, row.Scope)
 	}
-	return m, nil
+	return e.metaOfWritten(wrote), nil
 }
 
 // ErrPlacementConflict refuses a placement over a credential the scope's
@@ -1089,18 +1089,13 @@ func (e *Engine) metaOf(row credentialdef.Row) Meta {
 	return m
 }
 
-// metaOfWritten is the Meta of a row this engine has just written over prev
-// (nil for a new one). It is built from what was written, never read back:
-// another replica may have written since, and its version is not this
-// caller's; and a read that fails must not turn a stored write into an error,
-// or the caller sends it again. The times are this process's, a moment from
-// the ones the store stamped.
-func (e *Engine) metaOfWritten(row credentialdef.Row, prev *credentialdef.Row) Meta {
-	row.UpdatedAt = e.now()
-	row.CreatedAt = row.UpdatedAt
-	if prev != nil {
-		row.CreatedAt = prev.CreatedAt
-	}
+// metaOfWritten is the Meta of a row this engine has just written, as the
+// store's write answered it, never read back: another replica may have
+// written since, and its version is not this caller's; and a read that fails
+// must not turn a stored write into an error, or the caller sends it again.
+// The times are the stored row's, so a client may keep updated_at to tell
+// later whether the credential is still the one it wrote.
+func (e *Engine) metaOfWritten(row credentialdef.Row) Meta {
 	// As a read returns it: an empty list is no lend.
 	row.LendTo = credentialdef.DecodeLendTo(credentialdef.EncodeLendTo(row.LendTo))
 	return e.metaOf(row)

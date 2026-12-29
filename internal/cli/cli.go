@@ -66,6 +66,7 @@ func PrintHelp(w io.Writer, metaToolCount int) {
 	fmt.Fprintln(w, "  hash agent <path-to-md>          print the content hash (sha256:...) of a local agent")
 	fmt.Fprintln(w, "  hash skill <dir-or-SKILL.md>     print the content hash (sha256:...) of a local skill")
 	fmt.Fprintln(w, "  health [--target <url>]          GET /healthz against a running instance")
+	fmt.Fprintln(w, "    [--ready]                      GET /readyz instead: fail until it can serve")
 	fmt.Fprintln(w, "  migrate up      [--config <y>]   apply pending Postgres schema migrations")
 	fmt.Fprintln(w, "  migrate down    [--config <y>]   roll back Postgres schema migrations")
 	fmt.Fprintln(w, "  migrate status  [--config <y>]   show current schema version + dirty flag")

@@ -105,7 +105,7 @@ func TestChildVolumePolicy_InactiveParentResolvesChildAsTopLevel(t *testing.T) {
 	s := &Server{cfgHolder: config.NewHolder(&config.Config{Volumes: map[string]config.Volume{
 		"repo-a": {Path: "/work/a"},
 	}})}
-	got := s.childVolumePolicy(context.Background(), tools.VolumePolicyValue{}, config.AgentDef{Volumes: []string{"repo-a"}})
+	got := mustVolumes(s.childVolumePolicy(context.Background(), tools.VolumePolicyValue{}, config.AgentDef{Volumes: []string{"repo-a"}}))
 	if !got.Active {
 		t.Fatal("an inactive parent must resolve the child as top-level (its own declared volumes)")
 	}
@@ -121,7 +121,7 @@ func TestChildVolumePolicy_ActiveParentUnboundChildInheritsParent(t *testing.T) 
 	parent := tools.VolumePolicyValue{Active: true, Bindings: []tools.VolumeBinding{
 		{Name: "repo-a", Root: "/work/a", Default: true},
 	}}
-	got := s.childVolumePolicy(context.Background(), parent, config.AgentDef{}) // unbound child
+	got := mustVolumes(s.childVolumePolicy(context.Background(), parent, config.AgentDef{})) // unbound child
 	if !got.Active || len(got.Bindings) != 1 || got.Bindings[0].Name != "repo-a" {
 		t.Errorf("an unbound child of a confined parent must inherit the parent verbatim; got %+v", got)
 	}
@@ -140,7 +140,7 @@ func TestChildVolumePolicy_BoundChildSharingNoneDeniedEmpty(t *testing.T) {
 	parent := tools.VolumePolicyValue{Active: true, Bindings: []tools.VolumeBinding{
 		{Name: "repo-a", Root: "/work/a", Default: true},
 	}}
-	got := s.childVolumePolicy(context.Background(), parent, config.AgentDef{Volumes: []string{"repo-b"}})
+	got := mustVolumes(s.childVolumePolicy(context.Background(), parent, config.AgentDef{Volumes: []string{"repo-b"}}))
 	if !got.Active {
 		t.Fatal("the narrowed child policy must stay ACTIVE (tools deny, not fall back to the legacy jail)")
 	}

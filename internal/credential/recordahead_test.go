@@ -287,7 +287,7 @@ func (s *raceStore) CredentialDefGet(ctx context.Context, tenantID, scope, scope
 	return s.Store.CredentialDefGet(ctx, tenantID, scope, scopeID, name)
 }
 
-func (s *raceStore) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error) {
+func (s *raceStore) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (credentialdef.Row, bool, error) {
 	if f := s.before; f != nil {
 		s.before = nil
 		f()
@@ -295,7 +295,7 @@ func (s *raceStore) CredentialDefReplace(ctx context.Context, row, prev credenti
 	return s.Store.CredentialDefReplace(ctx, row, prev)
 }
 
-func (s *raceStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error) {
+func (s *raceStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (credentialdef.Row, bool, error) {
 	if f := s.before; f != nil {
 		s.before = nil
 		f()

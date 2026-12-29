@@ -596,12 +596,23 @@ func (f invitedFixture) invite(id, subject, email string, ttl time.Duration) {
 	}
 }
 
-// managerInvite is invite by an auth:manage credential.
+// managerInvite is an invitation an auth:manage credential makes now.
 func (f invitedFixture) managerInvite(id, subject, email string) {
+	f.t.Helper()
+	f.inviteNow(id, subject, email, true)
+}
+
+// operatorInvite is an invitation an operator makes now.
+func (f invitedFixture) operatorInvite(id, subject, email string) {
+	f.t.Helper()
+	f.inviteNow(id, subject, email, false)
+}
+
+func (f invitedFixture) inviteNow(id, subject, email string, byManager bool) {
 	f.t.Helper()
 	now := time.Now().UTC()
 	if err := f.st.GateInvitationCreate(context.Background(), store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: id, TenantID: "acme",
-		Gate: "idp", Issuer: f.p.Issuer, EmailNorm: email, Subject: subject, IssuedByManager: true, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
+		Gate: "idp", Issuer: f.p.Issuer, EmailNorm: email, Subject: subject, IssuedByManager: byManager, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -695,6 +706,25 @@ func TestInvitedSignIn_BindsTheAccountOnceAndForgetsTheAddress(t *testing.T) {
 	}
 	if ids, _ := f.st.UserIdentityListSubject(context.Background(), "acme", "cust"); len(ids) != 1 {
 		t.Errorf("identities = %+v, want one", ids)
+	}
+}
+
+// An account that was unlinked from the user stays out, and an operator's
+// invitation is a way back in for it.
+func TestInvitedSignIn_LetsAnUnlinkedAccountBackIn(t *testing.T) {
+	f := newInvitedFixture(t, config.ProvisionKnown, "ann@gmail.com")
+	if rec := f.as("g-1", "ann@gmail.com", nil); !f.signedIn(rec) {
+		t.Fatalf("invited sign-in = %q", rec.Header().Get("Location"))
+	}
+	if done, err := f.s.endGateIdentityAccess(context.Background(), "acme", "cust", "idp", unlinkedByOperator); err != nil || !done.removed {
+		t.Fatalf("unlink = %+v, %v", done, err)
+	}
+	if code := loginErrorCode(t, f.as("g-1", "ann@gmail.com", nil)); code != "account_unlinked" {
+		t.Fatalf("the unlinked account = %q, want account_unlinked", code)
+	}
+	f.operatorInvite("giv-2", "cust", "ann@gmail.com")
+	if rec := f.as("g-1", "ann@gmail.com", nil); !f.signedIn(rec) || f.linkedTo("g-1") != "cust" {
+		t.Fatalf("invited again = %q, linked to %q; want cust", rec.Header().Get("Location"), f.linkedTo("g-1"))
 	}
 }
 

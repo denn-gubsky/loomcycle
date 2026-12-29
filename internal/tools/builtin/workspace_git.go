@@ -79,7 +79,8 @@ func (w *Workspace) checkGitNet(ctx context.Context, o lifecycle.Owner, push boo
 		need = "push"
 	}
 	if !tools.PolicyOf(ctx).GitRemote.Allows(need) {
-		return no("git_remote_not_allowed", fmt.Sprintf("this agent's git_remote does not include %q", need))
+		return no("git_remote_not_allowed", fmt.Sprintf("this agent's git_remote does not include %q", need)+
+			tools.NarrowedByStarter(tools.PolicyOf(ctx).Declared.GitRemote.Allows(need)))
 	}
 	src := w.GitSource
 	if src == nil || len(src.Hosts) == 0 {

@@ -133,7 +133,7 @@ var signInPrimitives = map[string]string{
 	"retireDelegatedUserTokens":    "endSubjectCredentialsOf",
 	"UISessionRevokeSubject":       "endSubjectCredentialsOf",
 	"OAuthFamilyRevokeSubject":     "endSubjectAppSignIns",
-	"OAuthTokenRetireEndedSignIns": "endSubjectAppSignIns",
+	"OAuthTokenRetireEndedSignIns": "retireEndedSignInTokens",
 	// One gate's sign-ins: an unlink at that gate, or the gate removed.
 	"OAuthFamilyRevokeSubjectGate": "endGateAppSignIns",
 	"OAuthFamilyRevokeGate":        "endRemovedGatesAppSignIns",
@@ -141,10 +141,11 @@ var signInPrimitives = map[string]string{
 	"UISessionRevokeCredential": "endPasskeySessions",
 	// One gate's sessions, and the identity they were made through: whoever
 	// deletes an identity by itself leaves its sign-ins live. This is why
-	// UserIdentityDelete is held here and not in credentialChanges: an unlink
-	// ends one gate's sign-ins, not the person's.
+	// UserIdentityDelete and UserIdentityUnlink are held here and not in
+	// credentialChanges: an unlink ends one gate's sign-ins, not the person's.
 	"UISessionRevokeSubjectGate": "endGateIdentityAccess",
 	"UserIdentityDelete":         "endGateIdentityAccess",
+	"UserIdentityUnlink":         "endGateIdentityAccess",
 }
 
 // credentialChanges are the store writes that change or end how a person

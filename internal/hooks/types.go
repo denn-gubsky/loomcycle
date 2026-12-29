@@ -142,10 +142,13 @@ type Hook struct {
 	// SigningSecret is the credential reference ($cred:<name>) that signs each
 	// call, from a HookDef's body.signing_secret; "" = unsigned. Only a HookDef
 	// carries one: an inline webhook has no such field.
-	SigningSecret string        `json:"signing_secret,omitempty"`
-	FailMode      FailMode      `json:"fail_mode"` // "open" (default) | "closed"
-	TimeoutMs     int           `json:"timeout_ms"`
-	Timeout       time.Duration `json:"-"` // resolved when added to a Set
+	SigningSecret string `json:"signing_secret,omitempty"`
+	// RootMetadataKeys are the keys of the root run's metadata each call
+	// carries (RunContext.RootMetadata).
+	RootMetadataKeys []string      `json:"root_metadata_keys,omitempty"`
+	FailMode         FailMode      `json:"fail_mode"` // "open" (default) | "closed"
+	TimeoutMs        int           `json:"timeout_ms"`
+	Timeout          time.Duration `json:"-"` // resolved when added to a Set
 	// RegisteredAt is when the hook was added to its Set.
 	RegisteredAt time.Time `json:"registered_at"`
 	// DefID is the HookDef version the hook was resolved from; "" for an inline
@@ -188,7 +191,15 @@ func (h *Hook) Matches(agent, tool string, phase Phase) bool {
 type RunContext struct {
 	RunID       string `json:"run_id,omitempty"`
 	ParentRunID string `json:"parent_run_id,omitempty"`
-	Iteration   int    `json:"iteration"`
+	// RootRunID is the run at the top of the tree, the run itself when nothing
+	// spawned it; absent when it cannot be told.
+	RootRunID string `json:"root_run_id,omitempty"`
+	Iteration int    `json:"iteration"`
+	// RootMetadata is the keys of the root run's metadata this hook lists
+	// (root_metadata_keys): always an object for a hook that lists some, "{}"
+	// when the root run has none of them, and absent for any other hook. Set
+	// per hook by the dispatcher (stampRoot).
+	RootMetadata json.RawMessage `json:"root_metadata,omitempty"`
 }
 
 // PreHookCall is the JSON payload sent to a Pre webhook.

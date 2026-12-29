@@ -360,18 +360,17 @@ func (e *Engine) updateCryptoKey(ctx context.Context, id Identity, change func(d
 		if next.Definition, err = json.Marshal(d); err != nil {
 			return Meta{}, err
 		}
-		m := e.metaOfWritten(next, &row)
-		if err := recordAhead(ctx, m); err != nil {
+		if err := recordAhead(ctx, e.metaOfWritten(next)); err != nil {
 			return Meta{}, err
 		}
-		ok, err := e.store.CredentialDefPutIf(ctx, next, row.Definition)
+		wrote, ok, err := e.store.CredentialDefPutIf(ctx, next, row.Definition)
 		if err != nil {
 			return Meta{}, err
 		}
 		if !ok {
 			return Meta{}, ErrRowChanged
 		}
-		return m, nil
+		return e.metaOfWritten(wrote), nil
 	})
 }
 

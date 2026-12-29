@@ -25,6 +25,7 @@ type authSubjectFamily struct {
 func authSubjectFamilies() []authSubjectFamily {
 	return []authSubjectFamily{
 		{store.AuthFamilyIdentities, "user_identities", "tenant_id = ? AND subject = ?"},
+		{store.AuthFamilyUnlinkedAccounts, "user_identity_unlinks", "tenant_id = ? AND subject = ?"},
 		{store.AuthFamilyPasswords, "user_credentials", "tenant_id = ? AND subject = ?"},
 		{store.AuthFamilyTOTP, "user_totp", "tenant_id = ? AND subject = ?"},
 		{store.AuthFamilyRecoveryCodes, "user_recovery_codes", "tenant_id = ? AND subject = ?"},

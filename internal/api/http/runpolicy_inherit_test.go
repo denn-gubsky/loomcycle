@@ -232,7 +232,8 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := h.srv.resumedPolicySource(resumeCtx, run, runCfg, resolved)
+	volumes := mustVolumes(h.srv.resumedVolumePolicy(resumeCtx, run, runCfg.Spawn, resolved))
+	src := h.srv.resumedPolicySource(resumeCtx, run, runCfg, resolved, volumes)
 	// Resume re-derives these from the definition, as the spawn did.
 	candidates, _ := h.srv.candidateTools(resumeCtx, run.TenantID, resolved.Tools)
 	resumedTools := filterTools(candidates, resolved.Tools, nil)
@@ -324,7 +325,7 @@ func TestResume_SubRunKeepsItsOwnFanoutCapUnderAnUncappedParent(t *testing.T) {
 	rec := runConfigRecord{Spawn: &spawnRecord{}} // FanoutCap 0: the parent had none
 	def := config.AgentDef{Model: "stub-model", MaxConcurrentChildren: 2}
 	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
-	if got := h.srv.resumedPolicySource(ctx, run, rec, def).FanoutCap; got != 2 {
+	if got := h.srv.resumedPolicySource(ctx, run, rec, def, tools.VolumePolicyValue{}).FanoutCap; got != 2 {
 		t.Errorf("the resumed sub-run's fan-out cap is %d; its definition allows 2", got)
 	}
 }
@@ -351,7 +352,8 @@ func resumedRunCtx(t *testing.T, h *reviewHarness, runID string) context.Context
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, _ := h.srv.agentRunPolicy(ctx, def, run.Agent, h.srv.resumedPolicySource(ctx, run, runCfg, def))
+	volumes := mustVolumes(h.srv.resumedVolumePolicy(ctx, run, runCfg.Spawn, def))
+	policy, _ := h.srv.agentRunPolicy(ctx, def, run.Agent, h.srv.resumedPolicySource(ctx, run, runCfg, def, volumes))
 	ctx = tools.WithRunPolicy(ctx, policy)
 	ctx = tools.WithParentRunID(ctx, run.ParentRunID)
 	return tools.WithRunID(ctx, run.ID)
@@ -426,7 +428,7 @@ func TestResume_SubRunWithNoRecordedOfferOffersItsOwnRecord(t *testing.T) {
 	run := store.Run{ID: "r_child", Agent: "child", ParentRunID: "r_parent", UserID: "u1"}
 	rec := runConfigRecord{Spawn: &spawnRecord{}, Interruption: &config.AgentInterruptionACL{Enabled: true, MaxPending: 1}}
 	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: "u1"})
-	got := h.srv.resumedPolicySource(ctx, run, rec, config.AgentDef{Model: "stub-model"}).Overrides
+	got := h.srv.resumedPolicySource(ctx, run, rec, config.AgentDef{Model: "stub-model"}, tools.VolumePolicyValue{}).Overrides
 	want := tools.RunOverridesValue{Record: rec.marshal(), AgentName: "child", RunID: "r_child"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("offer = %+v (record %s), want its own record %s", got, got.Record, want.Record)

@@ -4639,17 +4639,21 @@ type CredentialDefStore interface {
 	// (Postgres compares jsonb, SQLite the exact text). (false, nil) when the
 	// row holds something else; *ErrNotFound when there is no row. It never
 	// creates one.
-	CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error)
+	//
+	// It, Insert and Replace answer row with the created_at, updated_at and
+	// expires_at the store kept, exactly as the next read gives them. They come
+	// from the write itself: a read after it may find another writer's row.
+	CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (credentialdef.Row, bool, error)
 	// CredentialDefInsert creates row, and reports false (writing nothing)
 	// when its (tenant_id, scope, scope_id, name) key is already taken: a
 	// create-only write, so of two replicas creating one name one is told.
-	CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error)
+	CredentialDefInsert(ctx context.Context, row credentialdef.Row) (credentialdef.Row, bool, error)
 	// CredentialDefReplace writes every field of row (as CredentialDefPut
 	// does over an existing row) ONLY while the stored row still has prev's
 	// definition, placed_by and lend_to. Unlike CredentialDefPutIf it also
 	// moves placed_by and lend_to, so it also compares them. false, and
 	// nothing written, when the row changed or is gone.
-	CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error)
+	CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (credentialdef.Row, bool, error)
 	// CredentialDefDeleteIf deletes prev's row ONLY while its definition and
 	// placed_by are still prev's. false when the row changed or is gone.
 	CredentialDefDeleteIf(ctx context.Context, prev credentialdef.Row) (bool, error)
@@ -5180,10 +5184,13 @@ type OAuthStore interface {
 	OAuthFamilyRevokeSubject(ctx context.Context, tenantID, subject, reason string, at time.Time) ([]string, error)
 	// OAuthFamilyRevokeSubjectGate revokes the live families of (tenantID,
 	// subject) made through gate — the person's identity at that gate ended
-	// while another gate still vouches for them — and returns their ids.
+	// while another gate still vouches for them — and returns their ids. One
+	// whose IssuingGate is gate was made through it too.
 	OAuthFamilyRevokeSubjectGate(ctx context.Context, tenantID, subject, gate, reason string, at time.Time) ([]string, error)
 	// OAuthFamilyRevokeGate revokes every live family made through gate, in
-	// every tenant — the gate left the config — and returns their ids.
+	// every tenant — the gate left the config — and returns their ids. One
+	// whose IssuingGate is gate was made through it too. The access tokens of
+	// the gate's ended families are retired in the same transaction.
 	OAuthFamilyRevokeGate(ctx context.Context, gate, reason string, at time.Time) ([]string, error)
 	// OAuthFamilyList returns the live app sign-ins of (tenantID, subject) at
 	// now — not revoked, and neither idle nor absolute expiry passed — most
@@ -6499,6 +6506,12 @@ var ErrChannelCursorRegression = &ChannelError{Code: "cursor_regression", Msg: "
 // answers it as a bad request and not as its own failure.
 var ErrChannelCursorInvalid = &ChannelError{Code: "cursor_invalid", Msg: "invalid channel cursor"}
 
+// ErrVolumeUnavailable is a stored volume whose row could not be read
+// (lookup.VolumeDef). The run is refused: which volume the name means is not
+// known, and another volume of the same name must not stand in for it.
+// Retrying may succeed.
+var ErrVolumeUnavailable = errors.New("volume_unavailable")
+
 // ErrChannelBusy is returned by a channel read that could not take its
 // place in the stream's order in time: a writer on the stream has been
 // committing for longer than the read may wait. Nothing was read and no
@@ -7010,8 +7023,8 @@ type TeamDefNameSummary struct {
 // server-internal write). It is its own state, never folded into operator:
 // nothing may read "no principal" as operator authority. DefPromoterRun is a
 // promote made inside a run, whoever started it (RFC HP addendum 2026-12-10):
-// the one class a later run may promote over, so it is never folded into
-// operator or member either. Its Subject is the run's subject, or nil for a
+// the one class a later run may promote over (a member's run, only its own
+// subject's), so it is never folded into operator or member either. Its Subject is the run's subject, or nil for a
 // run no subject reaches.
 const (
 	DefPromoterOperator = "operator"
@@ -7768,6 +7781,8 @@ type OAuthCodeRow struct {
 	// for the id_token (RFC ID part C). Both "" for a plain OAuth sign-in.
 	OIDCScope string
 	Nonce     string
+	// IssuingGate: as OAuthFamilyRow.IssuingGate.
+	IssuingGate string
 }
 
 // OAuthFamilyListMax bounds OAuthFamilyList: a person signs in to a handful
@@ -7800,6 +7815,11 @@ type OAuthFamilyRow struct {
 	// sign-in never mints a loomcycle API bearer whatever its client's
 	// setting becomes.
 	OIDCScope string
+	// IssuingGate is the gate that issued the token the approving session was
+	// opened with, "" when it was opened another way, the token came from no
+	// gate, or the row is older than the column. Gate is then the gate the
+	// token was pasted at.
+	IssuingGate string
 }
 
 // OIDCAlgES256 is the algorithm whose keys are in the store's first signing

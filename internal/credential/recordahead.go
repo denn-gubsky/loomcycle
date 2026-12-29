@@ -39,7 +39,7 @@ func recordAhead(ctx context.Context, m Meta) error {
 // replaceRow writes row over prev, the row the caller read, and answers with
 // what it wrote; ErrRowChanged when prev is no longer what is stored.
 func (e *Engine) replaceRow(ctx context.Context, row, prev credentialdef.Row) (Meta, error) {
-	m := e.metaOfWritten(row, &prev)
+	m := e.metaOfWritten(row)
 	m.Replaced, m.ReplacedPlacement = true, prev.PlacedBy
 	if len(row.LendTo) == 0 && len(prev.LendTo) > 0 {
 		m.DroppedLend, m.DroppedLender = prev.LendTo, lenderOf(prev.Definition)
@@ -47,12 +47,13 @@ func (e *Engine) replaceRow(ctx context.Context, row, prev credentialdef.Row) (M
 	if err := recordAhead(ctx, m); err != nil {
 		return Meta{}, err
 	}
-	ok, err := e.store.CredentialDefReplace(ctx, row, prev)
+	wrote, ok, err := e.store.CredentialDefReplace(ctx, row, prev)
 	if err != nil {
 		return Meta{}, err
 	}
 	if !ok {
 		return Meta{}, ErrRowChanged
 	}
+	m.Row = e.metaOfWritten(wrote).Row // with the times the store keeps
 	return m, nil
 }

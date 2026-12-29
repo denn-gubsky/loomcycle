@@ -80,9 +80,11 @@ func TestAgentDefTool_RetireByDefIDAsksTheDefinitionsOwnName(t *testing.T) {
 	tool, ctx, cleanup := agentDefFixture(t)
 	defer cleanup()
 	locked := defIDOf(t, mustExec(t, tool, ctx, `{"op":"create","name":"locked","overlay":{"provider":"openai","system_prompt":"p"}}`))
-	open := defIDOf(t, mustExec(t, tool, ctx, `{"op":"create","name":"open","overlay":{"provider":"openai","system_prompt":"p"}}`))
 
 	run := runJudgedBy(ctx, defACLSet(t, authz.Rule{Effect: authz.Deny, Actions: []string{"retire"}, Resources: []string{"def:agent/locked"}}))
+	// Made by a run of the same subject: another subject's is not this run's to
+	// retire (RFC HP amendment 2026-12-29).
+	open := defIDOf(t, mustExec(t, tool, run, `{"op":"create","name":"open","overlay":{"provider":"openai","system_prompt":"p"}}`))
 	// The op acts on the id, so naming an allowed definition beside it must
 	// not carry it.
 	res, _ := tool.Execute(run, json.RawMessage(`{"op":"retire","name":"open","def_id":"`+locked+`","retired":true}`))

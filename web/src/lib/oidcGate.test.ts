@@ -16,6 +16,7 @@ describe("redirectLoginError", () => {
   it("maps known codes and hides unknown ones", () => {
     expect(redirectLoginError("")).toBe("");
     expect(redirectLoginError("login_expired")).toMatch(/took too long/);
+    expect(redirectLoginError("account_unlinked")).toMatch(/ask your administrator/);
     expect(redirectLoginError("<script>")).toBe("Sign-in failed — try again.");
   });
 });

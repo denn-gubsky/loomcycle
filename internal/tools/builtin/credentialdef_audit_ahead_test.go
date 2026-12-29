@@ -168,23 +168,23 @@ type writeFaults struct {
 	fault func() (bool, error)
 }
 
-func (s *writeFaults) CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error) {
+func (s *writeFaults) CredentialDefInsert(ctx context.Context, row credentialdef.Row) (credentialdef.Row, bool, error) {
 	if ok, err := s.fault(); err != nil || !ok {
-		return false, err
+		return credentialdef.Row{}, false, err
 	}
 	return s.Store.CredentialDefInsert(ctx, row)
 }
 
-func (s *writeFaults) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error) {
+func (s *writeFaults) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (credentialdef.Row, bool, error) {
 	if ok, err := s.fault(); err != nil || !ok {
-		return false, err
+		return credentialdef.Row{}, false, err
 	}
 	return s.Store.CredentialDefReplace(ctx, row, prev)
 }
 
-func (s *writeFaults) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error) {
+func (s *writeFaults) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (credentialdef.Row, bool, error) {
 	if ok, err := s.fault(); err != nil || !ok {
-		return false, err
+		return credentialdef.Row{}, false, err
 	}
 	return s.Store.CredentialDefPutIf(ctx, row, prev)
 }

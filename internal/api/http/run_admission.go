@@ -79,9 +79,11 @@ type runAdmission struct {
 	registered bool
 	runSlot    *concurrency.RunSlot
 	release    func()
-	queued     *queuedRow
-	queueWait  time.Duration
-	limitDec   limits.Decision
+	// volumes is what resolveVolumes read, for the run's policy.
+	volumes   tools.VolumePolicyValue
+	queued    *queuedRow
+	queueWait time.Duration
+	limitDec  limits.Decision
 
 	allowedTools    []tools.Tool
 	callerACL       *authz.Effective

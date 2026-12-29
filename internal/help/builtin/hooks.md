@@ -71,8 +71,8 @@ The same shape goes in an AgentDef overlay (`tools` entries as
 `{name, hooks}`; stored as the tool name plus a `tool_hooks` entry).
 
 - An entry is a **HookDef name** (`gate`, or `gate@3` pinned) or an **inline
-  webhook** `{name, url, fail_mode, timeout_ms, headers}` — `name` required; it
-  names the hook in the payload and in `hook_decision` events.
+  webhook** `{name, url, fail_mode, timeout_ms, headers, root_metadata_keys}` —
+  `name` required; it names the hook in the payload and in `hook_decision` events.
 - **Secrets go in `headers`, as credentials** — never in the URL or a literal
   value, which would sit in the agent's definition for anyone who can read it.
   A header value may name a credential, `$cred:<name>` (see `credentials`),
@@ -104,7 +104,8 @@ The same shape goes in an AgentDef overlay (`tools` entries as
   which decide on what it made of the input; a `post` hook added to a run sees
   the result after the agent's own post hooks (a redaction) — resolve in the
   run's tenant, and never widen hosts. An added webhook's headers cannot name
-  a credential (use a HookDef an operator wrote); a
+  a credential, and it cannot list `root_metadata_keys` (use a HookDef; the
+  same holds for a webhook in a team that an agent writes from inside a run); a
   `tool_hooks` entry must name a tool the agent has, or the run does not start.
   A resumed run keeps what it added.
 - **A run keeps the hooks it started with.** When it starts it records which
@@ -156,6 +157,8 @@ tools it matches, its body, its fail mode and timeout.
   signs every call — see *Verifying a delivery*. A literal secret is refused.
   Unless you are an admin, it must be a tenant-level credential of your own
   tenant, and one restricted by `allowed_urls` must cover `body.url`.
+- `root_metadata_keys` lists keys of the top run's metadata to send (see *What
+  the run was started for*). Not for `channel_publish`.
 - `description` is what someone the hook stops is told about it; the body and
   URL are never shown to them.
 - Ops: `create` (promotes), `fork` (each top-level overlay field replaces the
@@ -172,7 +175,7 @@ tools it matches, its body, its fail mode and timeout.
 - Retiring or un-retiring the ACTIVE version changes what every reference to
   the name in the tenant gets, so it is held to the same rule as `promote`:
   only the name's holder or an operator, and inside a run only a hook a run
-  promoted. Another version is retired freely.
+  of the same subject promoted. Another version is retired freely.
 
 Surfaces: `POST /v1/_hookdef` (and `GET /v1/_hookdef/names`), the MCP tool
 `hookdef`, the gRPC `HookDef` RPC, and the TS / Python adapters (`hookDef` /
@@ -260,6 +263,38 @@ is the same envelope loomcycle's own inbound webhooks verify.
 Only a HookDef can sign. Hooks a run request adds cannot name credentials at
 all, so they are never signed, and their bodies carry no `delivery_id`.
 
+## What the run was started for
+
+Every event of a run carries `root_run_id`: the run at the top of its tree, or
+the run itself when nothing spawned it. A hook that lists `root_metadata_keys`
+(in its HookDef, or on an inline webhook of an agent or a team) also gets
+`root_metadata`: those keys of the metadata the top run was started with.
+
+```json
+{ "event": "pre", "match": { "tools": ["TeamDef"] },
+  "root_metadata_keys": ["project"],
+  "body": { "kind": "code-js", "code": "function hook(ev) { ... }" },
+  "fail_mode": "closed" }
+```
+
+The event then carries, say, `"root_metadata": {"project": "atlas"}`.
+
+- **Only listed keys are sent**, at most 16, each at most 128 bytes. There is
+  no way to ask for all of them: a webhook may post to an outside address.
+- **A key the top run does not have is left out**, and `root_metadata` is `{}`
+  when it has none. A hook that guards something must refuse when its key is
+  missing. Metadata that could not be read fails the call, and `fail_mode`
+  decides, so a guard also needs `fail_mode: closed`.
+- It is what the caller, the schedule or the webhook definition stated, never
+  what a webhook took from its payload. Secrets in it are masked. Metadata over
+  16 KiB is not kept, and neither is a no-trace run's: both give `{}`.
+- **It binds the model, not the person.** Whoever starts the run states its
+  metadata.
+- Metadata belongs to one call. The next message of a chat is a new top run, so
+  the client sends the metadata with each message.
+- A team walk started outside a run is itself the top run and has no metadata:
+  its members' hooks get `{}`.
+
 ## Run hooks
 
 These phases are about the run rather than a tool call. They go under the
@@ -268,7 +303,7 @@ agent's own `hooks`, never under a tool.
 **`agent_start`** runs once per run, after the prompt is composed and before
 the first model call. A resumed run has already started, so it does not run
 again. The payload is the run's identity (`agent`, `user_id`, `run_id`,
-`parent_run_id`). The response:
+`parent_run_id`, `root_run_id`). The response:
 
 - `{"decision": "deny", "reason": "..."}` — the run ends before any model
   call, failed with the reason;

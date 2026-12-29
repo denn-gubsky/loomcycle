@@ -42,6 +42,7 @@ func TestCategoryOf_ClassifiesEveryKnownSentinel(t *testing.T) {
 		{"per-user quota", runner.ErrPerUserQuotaExhausted, tools.CategoryTransient, true, ptr(backpressureBackoff)},
 		{"runtime paused", runner.ErrRuntimePaused, tools.CategoryTransient, true, ptr(pausedBackoff)},
 		{"replica id clash", runner.ErrReplicaIDClash, tools.CategoryTransient, true, ptr(pausedBackoff)},
+		{"volume unavailable", store.ErrVolumeUnavailable, tools.CategoryTransient, true, nil},
 		{"model configuration unavailable", modelconfig.ErrUnavailable, tools.CategoryTransient, true, nil},
 		{"acl unavailable", runner.ErrACLUnavailable, tools.CategoryTransient, true, nil},
 		{"deadline exceeded", context.DeadlineExceeded, tools.CategoryTransient, true, nil},

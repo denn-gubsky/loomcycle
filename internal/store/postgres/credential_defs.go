@@ -119,51 +119,57 @@ func (s *Store) CredentialDefDelete(ctx context.Context, tenantID, scope, scopeI
 	return tag.RowsAffected() > 0, nil
 }
 
-func (s *Store) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error) {
-	tag, err := s.pool.Exec(ctx,
+func (s *Store) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (credentialdef.Row, bool, error) {
+	out, ok, err := s.credentialDefWrote(ctx, row,
 		`UPDATE credential_defs SET backend = $1, definition = $2::jsonb, expires_at = $3, updated_at = $4
-		 WHERE tenant_id = $5 AND scope = $6 AND scope_id = $7 AND name = $8 AND definition = $9::jsonb`,
+		 WHERE tenant_id = $5 AND scope = $6 AND scope_id = $7 AND name = $8 AND definition = $9::jsonb`+credentialDefTimes,
 		row.Backend, string(row.Definition), row.ExpiresAt, time.Now().UTC(),
 		row.TenantID, row.Scope, row.ScopeID, row.Name, string(prev))
-	if err != nil {
-		return false, err
-	}
-	if tag.RowsAffected() > 0 {
-		return true, nil
+	if err != nil || ok {
+		return out, ok, err
 	}
 	// Nothing written: a lost race, or no row at all.
-	if _, err := s.CredentialDefGet(ctx, row.TenantID, row.Scope, row.ScopeID, row.Name); err != nil {
-		return false, err
-	}
-	return false, nil
+	_, err = s.CredentialDefGet(ctx, row.TenantID, row.Scope, row.ScopeID, row.Name)
+	return credentialdef.Row{}, false, err
 }
 
-func (s *Store) CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error) {
+// credentialDefTimes ends a conditional write with the times it stored:
+// Postgres keeps microseconds, so what was sent is not what a read gives.
+const credentialDefTimes = ` RETURNING expires_at, created_at, updated_at`
+
+// credentialDefWrote runs one conditional write of row that ends in
+// credentialDefTimes. It answers row with the times stored, or false when the
+// write matched no row.
+func (s *Store) credentialDefWrote(ctx context.Context, row credentialdef.Row, query string, args ...any) (credentialdef.Row, bool, error) {
+	row.ExpiresAt = nil // never scan into the caller's time
+	err := s.pool.QueryRow(ctx, query, args...).Scan(&row.ExpiresAt, &row.CreatedAt, &row.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return credentialdef.Row{}, false, nil
+	}
+	if err != nil {
+		return credentialdef.Row{}, false, err
+	}
+	return row, true, nil
+}
+
+func (s *Store) CredentialDefInsert(ctx context.Context, row credentialdef.Row) (credentialdef.Row, bool, error) {
 	now := time.Now().UTC()
-	tag, err := s.pool.Exec(ctx,
+	return s.credentialDefWrote(ctx, row,
 		`INSERT INTO credential_defs (tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, lend_to, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11)
-		 ON CONFLICT (tenant_id, scope, scope_id, name) DO NOTHING`,
+		 ON CONFLICT (tenant_id, scope, scope_id, name) DO NOTHING`+credentialDefTimes,
 		row.TenantID, row.Scope, row.ScopeID, row.Name, row.Backend, string(row.Definition),
 		row.ExpiresAt, row.PlacedBy, credentialdef.EncodeLendTo(row.LendTo), now, now)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
 }
 
-func (s *Store) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error) {
-	tag, err := s.pool.Exec(ctx,
+func (s *Store) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (credentialdef.Row, bool, error) {
+	return s.credentialDefWrote(ctx, row,
 		`UPDATE credential_defs SET backend = $1, definition = $2::jsonb, expires_at = $3, placed_by = $4, lend_to = $5, updated_at = $6
 		 WHERE tenant_id = $7 AND scope = $8 AND scope_id = $9 AND name = $10
-		   AND definition = $11::jsonb AND placed_by = $12 AND lend_to = $13`,
+		   AND definition = $11::jsonb AND placed_by = $12 AND lend_to = $13`+credentialDefTimes,
 		row.Backend, string(row.Definition), row.ExpiresAt, row.PlacedBy, credentialdef.EncodeLendTo(row.LendTo), time.Now().UTC(),
 		row.TenantID, row.Scope, row.ScopeID, row.Name,
 		string(prev.Definition), prev.PlacedBy, credentialdef.EncodeLendTo(prev.LendTo))
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
 }
 
 func (s *Store) CredentialDefDeleteIf(ctx context.Context, prev credentialdef.Row) (bool, error) {

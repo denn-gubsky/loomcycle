@@ -43,7 +43,7 @@ LB: round-robin or least-connections, any HTTP load balancer. **No sticky sessio
 | **Session-continuation lock** | `pg_try_advisory_lock(hash(session_id))` on a pinned conn | **v0.12.5** |
 | **Cross-replica steering + turn cancel** | `loomcycle.steer` / `loomcycle.turncancel` LISTEN/NOTIFY, routed to the replica that owns the run; same ack timeout as cancel | **v0.26.1**; every steering surface since **v1.100.0** |
 | **Token-limit ceilings** | each replica re-reads the `token_limits` rows every minute, so a budget written on one replica (`PUT /v1/_limits`, a gate's new-user budget) is enforced on all | **v1.142.0** |
-| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total in the shared usage ledger, for the tenants that have a budget; a budget can be passed by what the other replicas spent in about the last minute | unreleased |
+| **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total in the shared usage ledger, for the tenants that have a budget; a budget can be passed by what the other replicas spent in about the last minute | **v1.196.0** |
 | **Audit trail** | `audit_events`: one hash chain per tenant, appended by every replica through the store under a lock on the chain's head, so replicas never fork a chain (`docs/CONFIGURATION.md`, Audit trail) | **v1.142.0** |
 
 ## What stays per-replica
@@ -126,11 +126,13 @@ readinessProbe:
 
 Do not use `/readyz` as the liveness probe: a database outage would then restart every replica, and each restart interrupts its runs.
 
-Docker Compose has one `healthcheck` per service and no readiness of its own. Keep `loomcycle health` there (it asks `/healthz`, and the image has no `curl`), and point the load balancer's own check at `/readyz`. For a script or another container that must wait for the runtime:
+Docker Compose has one `healthcheck` per service and no readiness of its own. Keep `loomcycle health` there (it asks `/healthz`, and the image has no `curl`), and point the load balancer's own check at `/readyz`. For a script or another container that must wait for the runtime, `loomcycle health --ready` asks `/readyz` and exits non-zero until it answers `200` with `{"status":"ready"}` (redirects are not followed):
 
 ```sh
-until curl -fsS http://loomcycle:8787/readyz; do sleep 1; done
+until loomcycle health --ready --target http://loomcycle:8787; do sleep 1; done
 ```
+
+Think before making `--ready` a container's own health check: an orchestrator that restarts an unhealthy container would then restart it during a slow first boot or a database outage.
 
 ## Operator runbook
 

@@ -40,6 +40,9 @@ type Dispatcher struct {
 	// the run on ctx. nil = no credentials here: a header naming one fails the
 	// call, which is never sent with the literal reference.
 	headerSub HeaderSubstitute
+	// rootMeta reads the metadata a hook's root_metadata_keys select from. nil
+	// fails the call of a hook that lists any.
+	rootMeta RootMetadata
 	// now stamps a signed call's t; nil = time.Now. Tests pin it.
 	now func() time.Time
 
@@ -186,11 +189,12 @@ type Identity struct {
 	// The run the call belongs to, stamped onto every payload.
 	RunID       string
 	ParentRunID string
+	RootRunID   string // "" when it cannot be told
 	Iteration   int
 }
 
 func (i Identity) runContext() RunContext {
-	return RunContext{RunID: i.RunID, ParentRunID: i.ParentRunID, Iteration: i.Iteration}
+	return RunContext{RunID: i.RunID, ParentRunID: i.ParentRunID, RootRunID: i.RootRunID, Iteration: i.Iteration}
 }
 
 // PreOutcome is what RunPre returns to the loop:
@@ -469,6 +473,9 @@ func (d *Dispatcher) RunPost(ctx context.Context, ident Identity, tu ToolCall, o
 // webhook POST under the per-hook timeout. out is *PreHookResult or
 // *PostHookResult.
 func (d *Dispatcher) invoke(ctx context.Context, h *Hook, body, out any) error {
+	if err := d.stampRoot(ctx, h, body); err != nil {
+		return err
+	}
 	if h.IsCode() {
 		return d.invokeCode(ctx, h, body, out)
 	}

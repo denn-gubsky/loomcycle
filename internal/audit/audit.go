@@ -616,6 +616,8 @@ func changeKinds() map[string]ChangeKind {
 		"user_created":       ChangeGrants,
 		"auth_user_approved": ChangeGrants,
 		"auth_login_renamed": ChangeGrants,
+		// Recorded ahead when an operator lets an unlinked account back in.
+		"auth_identity_linked": ChangeGrants,
 		// RFC HT D9: a manager group's membership. A removal is a grant too,
 		// as every membership change is below.
 		"auth_manage_group_added":   ChangeGrants,

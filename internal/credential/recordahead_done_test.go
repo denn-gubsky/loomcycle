@@ -41,15 +41,15 @@ type brittleStore struct {
 
 var errBrittle = errors.New("store down")
 
-func (s *brittleStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error) {
+func (s *brittleStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (credentialdef.Row, bool, error) {
 	if s.failWrite.Load() {
-		return false, errBrittle
+		return credentialdef.Row{}, false, errBrittle
 	}
-	ok, err := s.Store.CredentialDefPutIf(ctx, row, prev)
+	wrote, ok, err := s.Store.CredentialDefPutIf(ctx, row, prev)
 	if err == nil && ok && s.failReadAfterWrite.Load() {
 		s.failRead.Store(true)
 	}
-	return ok, err
+	return wrote, ok, err
 }
 
 func (s *brittleStore) CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, name string) (credentialdef.Row, error) {
@@ -70,23 +70,18 @@ func brittleOAuth(t *testing.T) (*oauthHarness, *brittleStore) {
 	return newOAuthHarnessOn(t, b, oauthtest.New(t), "replica-a"), b
 }
 
-// A write that landed is done, whether or not it can be read back: the connect
-// goes on from what it wrote and the grant it gets is stored.
-func TestOAuth_AFailedReadBackDoesNotFailAWriteThatLanded(t *testing.T) {
+// A write that landed is done, whether or not the row can be read after it.
+func TestOAuth_AWriteThatLandedNeedsNoReadBack(t *testing.T) {
 	h, b := brittleOAuth(t)
 	id := Identity{TenantID: "t", Scope: "tenant", Name: "docs"}
-	h.create(t, id)
+	h.connect(t, id)
 	b.failReadAfterWrite.Store(true)
-	if _, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err != nil {
-		t.Fatalf("ConnectStart = %v, want it started", err)
-	}
-	h.awaitPoller(t, id)
-	b.failRead.Store(false)
-	if r, err := h.e.getOAuth(context.Background(), id); err != nil || r.def.Status.State != OAuthConnected {
-		t.Fatalf("state = %q (%v), want connected", r.def.Status.State, err)
-	}
 	if m, err := h.m.Disconnect(context.Background(), id); err != nil || m.OAuth.Status.State != OAuthRevoked {
 		t.Errorf("Disconnect = %+v (%v), want it revoked", m.OAuth, err)
+	}
+	b.failRead.Store(false)
+	if _, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err != nil {
+		t.Errorf("ConnectStart = %v, want it started", err)
 	}
 }
 

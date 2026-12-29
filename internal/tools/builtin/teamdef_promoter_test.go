@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -118,15 +119,17 @@ func TestTeamDef_PromoteLeavesTheContentHashUnchanged(t *testing.T) {
 	defer cleanup()
 	tool.OperatorKeyGate = func() bool { return true }
 	author := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_author", TenantID: "acme"})
-	res, _ := tool.Execute(author, json.RawMessage(`{"op":"create","name":"hashed","promote":false,"overlay":`+validTeamGraph+`}`))
-	if res.IsError {
-		t.Fatalf("create: %s", res.Text)
-	}
-	created := decodeResult(t, res.Text)
-	defID, _ := created["def_id"].(string)
-	before, _ := created["content_sha256"].(string)
+	for i, c := range authorCtxCases()[:3] { // the confined promoters
+		// A team each: one subject's run does not promote over another's.
+		name := fmt.Sprintf("hashed-%d", i)
+		res, _ := tool.Execute(author, json.RawMessage(`{"op":"create","name":"`+name+`","promote":false,"overlay":`+validTeamGraph+`}`))
+		if res.IsError {
+			t.Fatalf("create: %s", res.Text)
+		}
+		created := decodeResult(t, res.Text)
+		defID, _ := created["def_id"].(string)
+		before, _ := created["content_sha256"].(string)
 
-	for _, c := range authorCtxCases()[:3] { // the confined promoters
 		if res, _ := tool.Execute(c.apply(authz.WithMode(context.Background(), authz.ModeCompat)), json.RawMessage(`{"op":"promote","def_id":"`+defID+`"}`)); res.IsError {
 			t.Fatalf("promote (%s): %s", c.name, res.Text)
 		}
@@ -137,9 +140,9 @@ func TestTeamDef_PromoteLeavesTheContentHashUnchanged(t *testing.T) {
 		if row.ContentSHA256 != before || before == "" {
 			t.Errorf("after a promote by %s: content_sha256 = %q, want the authored %q", c.name, row.ContentSHA256, before)
 		}
-	}
-	if got := activePromoter(t, tool.Store, "acme", "hashed"); got == nil || !got.OperatorKeyRestricted || !got.Isolated {
-		t.Errorf("the promotes did not capture a confined promoter: %+v", got)
+		if got := activePromoter(t, tool.Store, "acme", name); got == nil || !got.OperatorKeyRestricted || !got.Isolated {
+			t.Errorf("the promote by %s did not capture a confined promoter: %+v", c.name, got)
+		}
 	}
 }
 

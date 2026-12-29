@@ -34,7 +34,7 @@ func testCredentialDefLendToRoundTripsOnEveryRead(t *testing.T, s store.Store) {
 
 	next := got
 	next.Definition = mkCredentialDef("", "", "", "", "sealed-2").Definition
-	if ok, err := s.CredentialDefPutIf(ctx, next, got.Definition); err != nil || !ok {
+	if _, ok, err := s.CredentialDefPutIf(ctx, next, got.Definition); err != nil || !ok {
 		t.Fatalf("PutIf: ok=%v err=%v", ok, err)
 	}
 	if got, _ = s.CredentialDefGet(ctx, "t", "agent", "x/orchestrator", "forge"); !reflect.DeepEqual(got.LendTo, want) {
