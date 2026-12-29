@@ -281,17 +281,13 @@ func (s *Server) holdsOtherGateIdentity(ctx context.Context, tenant, subject, ga
 }
 
 // unlinkThroughGate ends what the gate gave the user and nothing else: the
-// app sign-ins made through it, the tokens it issued, the memberships of its
-// own groups, the Web UI sessions it signed in (and with them every
-// unredeemed code those sessions approved), and the identity. Sign-ins and
-// tokens go first and again last, so one a code exchange or an assertion made
-// while the unlink ran does not outlive it; a code exchange that writes its
-// family after the last pass meets a dead session and a gone identity on its
-// own re-check (oauthCodeGrant, codeSessionLive) and ends itself. The
-// identity goes before the second pass, so a retried revoke still finds it
-// when an earlier step failed.
+// memberships of its own groups and everything endGateIdentityAccess ends. The
+// sign-ins and tokens end before the groups are read, so a fault there leaves
+// no way in working, and the groups before the identity, so a retried revoke
+// still finds them.
 func (s *Server) unlinkThroughGate(ctx context.Context, g config.AuthGate, tenant, subject, reason string) error {
-	if err := s.endGateAppSignIns(ctx, tenant, subject, g.Name); err != nil {
+	first, err := s.endGateAppSignIns(ctx, tenant, subject, g.Name)
+	if err != nil {
 		return err
 	}
 	if err := s.retireGateTokensBeyond(ctx, tenant, subject, g.Name, 0); err != nil {
@@ -300,40 +296,101 @@ func (s *Server) unlinkThroughGate(ctx context.Context, g config.AuthGate, tenan
 	if _, _, err := s.syncGroups(ctx, g, tenant, subject, nil); err != nil {
 		return err
 	}
-	if _, err := s.store.UISessionRevokeSubjectGate(ctx, tenant, subject, g.Name, time.Now().UTC()); err != nil {
-		return err
+	done, err := s.endGateIdentityAccess(ctx, tenant, subject, g.Name)
+	done.appSignIns += first
+	s.recordIdentityUnlink(audit.Event{AuthGate: g.Name, TargetTenant: tenant,
+		TargetSubject: subject, ActorSubject: "gate:" + g.Name, AuthReason: reason}, done, err)
+	return err
+}
+
+// gateAccessEnd is what endGateIdentityAccess did, also beside an error.
+type gateAccessEnd struct {
+	removed    bool // the identity is gone
+	appSignIns int  // app sign-ins revoked, the guest ones included
+}
+
+// endGateIdentityAccess removes the user's identity at gate and the sign-ins
+// recorded as made through it: the app sign-ins, the tokens issued through the
+// gate (a device login's among them), the Web UI sessions it signed in (and
+// with them every unredeemed code those sessions approved), and the same gate's
+// sign-ins in the tenants that admitted the person as a guest. Both unlinks use
+// it: an external gate's revoke and a person's or operator's own.
+//
+// Every step of the first pass runs even when another failed, so a fault in one
+// leaves no more standing than it must; the identity goes only when none
+// failed, so a retried unlink still finds it. Sign-ins and tokens end again
+// after it, for one a code exchange made while the unlink ran; a code exchange
+// that writes its family after that pass meets a dead session and a gone
+// identity on its own re-check (oauthCodeGrant, codeSessionLive) and ends
+// itself. An external gate's assertion has no such re-check: one that passed
+// its identity lookup before the unlink and issues after the last pass
+// (handleExternalAssert) yields a token that lives to the gate's token TTL.
+//
+// One sign-in is not found: an app sign-in approved from a session that was
+// opened by pasting a token this gate issued. Its family records the gate the
+// token was pasted at, not the issuing one. It stands, its access
+// tokens too, until the pasted token would have expired (pastedTokenEnd).
+//
+// It runs past the request's end, within a bound of its own: a closed tab must
+// not leave an unlink half done.
+func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gate string) (gateAccessEnd, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), userPagesCloseTimeout)
+	defer cancel()
+	var done gateAccessEnd
+	endHere := func() error {
+		n, err := s.endGateAppSignIns(ctx, tenant, subject, gate)
+		done.appSignIns += n
+		return errors.Join(err, s.retireGateTokensBeyond(ctx, tenant, subject, gate, 0))
 	}
+	errs := []error{endHere()}
+	_, err := s.store.UISessionRevokeSubjectGate(ctx, tenant, subject, gate, time.Now().UTC())
+	errs = append(errs, err)
 	// The same gate's sign-ins in the tenants that admitted the person (RFC
 	// IP). One pass is enough: the sessions are gone, so no code becomes a
 	// new one.
-	if err := s.endGuestGateSignIns(ctx, tenant, subject, g.Name); err != nil {
-		return err
+	n, err := s.endGuestGateSignIns(ctx, tenant, subject, gate)
+	done.appSignIns += n
+	if err := errors.Join(append(errs, err)...); err != nil {
+		return done, err
 	}
-	removed, err := s.store.UserIdentityDelete(ctx, tenant, subject, g.Name)
-	if err != nil {
-		return err
+	if done.removed, err = s.store.UserIdentityDelete(ctx, tenant, subject, gate); err != nil {
+		return done, err
 	}
-	if err := s.endGateAppSignIns(ctx, tenant, subject, g.Name); err != nil {
-		return err
+	if err := endHere(); err != nil {
+		// A retry finds no identity and ends nothing, so this is the last
+		// chance: drop what the replicas cached and say what may stand.
+		s.invalidateTokenCache(ctx)
+		slog.ErrorContext(ctx, "auth: an identity was unlinked, but its sign-ins could not be ended a second time; one made "+
+			"while the unlink ran may stand", "tenant", tenant, "gate", gate, "err", err)
+		return done, err
 	}
-	if err := s.retireGateTokensBeyond(ctx, tenant, subject, g.Name, 0); err != nil {
-		return err
-	}
-	if removed {
-		s.recordAuthEvent(audit.Event{Action: "auth_identity_unlinked", AuthGate: g.Name, TargetTenant: tenant,
-			TargetSubject: subject, ActorSubject: "gate:" + g.Name, AuthReason: reason})
-	}
-	return nil
+	return done, nil
 }
 
-// endGateAppSignIns revokes the user's app sign-ins (refresh-token families)
-// made through gate. Without it the refresh path, which asks only that the
-// user is active and the gate configured, kept minting for a gate whose word
-// had ended the person's identity there. The access tokens those families
-// issued carry the gate as their issuer, so the gate-token pass retires them.
-func (s *Server) endGateAppSignIns(ctx context.Context, tenant, subject, gate string) error {
-	_, err := s.store.OAuthFamilyRevokeSubjectGate(ctx, tenant, subject, gate, oauthRevokeGateUnlinked, time.Now().UTC())
-	return err
+// recordIdentityUnlink audits an unlink: that the identity went, or that it
+// stayed although sign-ins made through it already ended.
+func (s *Server) recordIdentityUnlink(ev audit.Event, done gateAccessEnd, err error) {
+	switch {
+	case done.removed:
+		ev.Action = "auth_identity_unlinked"
+	case err != nil:
+		ev.Action = "auth_identity_unlink_failed"
+	default:
+		return
+	}
+	ev.DeleteCounts = map[string]int{"app_sign_ins": done.appSignIns}
+	s.recordAuthEvent(ev)
+}
+
+// endGateAppSignIns revokes the app sign-ins (refresh families) the user
+// made through gate, and says how many. Without it the refresh path, which asks
+// only that the user is active and the gate configured, kept minting for a gate
+// whose word had ended the person's identity there. The access tokens those
+// families issued carry the gate as their issuer, so the gate-token pass
+// retires them.
+func (s *Server) endGateAppSignIns(ctx context.Context, tenant, subject, gate string) (int, error) {
+	ended, err := s.store.OAuthFamilyRevokeSubjectGate(ctx, tenant, subject, gate, oauthRevokeGateUnlinked, time.Now().UTC())
+	return len(ended), err
 }
 
 // removeThroughGate starts a removal on the gate's own removal policy.
@@ -584,15 +641,19 @@ func (s *Server) retireGateTokensBeyond(ctx context.Context, tenant, subject, ga
 	})
 	now := time.Now().UTC()
 	retired := false
+	// Also when a later one fails: the retry finds the first ones retired and
+	// would never drop them from the caches.
+	defer func() {
+		if retired {
+			s.invalidateTokenCache(ctx)
+		}
+	}()
 	for i := keep; i < len(live); i++ {
 		if err := s.store.OperatorTokenDefSetRetiredAt(ctx, live[i].DefID, now); err != nil {
 			return err
 		}
 		retired = true
 		s.recordTokenAudit(ctx, "retire", live[i])
-	}
-	if retired {
-		s.invalidateTokenCache(ctx)
 	}
 	return nil
 }

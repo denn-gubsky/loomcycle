@@ -57,7 +57,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.passkeys.name": "Назва ключа доступу",
   "access.account.passkeys.namePlaceholder": "Назвіть його (наприклад, ноутбук, ключ безпеки)",
   "access.account.passkeys.add": "Додати ключ доступу",
-  "access.account.links.confirmUnlink": "Від’єднати {label}? Ви більше не зможете входити через нього.",
+  "access.account.links.confirmUnlink": "Від’єднати {label}? Усі входи, зроблені через нього, буде завершено. Якщо вашого користувача було створено через {label}, наступний вхід через нього знову під’єднає цей акаунт.",
   "access.account.links.linked": "{label} під’єднано.",
   "access.account.links.signInAgainWith": "Увійти знову через {label}",
   "access.account.links.signOutAndIn": "Вийдіть і увійдіть знову, а потім під’єднайте обліковий запис протягом кількох хвилин.",

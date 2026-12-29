@@ -493,7 +493,12 @@ func (s *Server) oidcIssue(w http.ResponseWriter, r *http.Request, client config
 	}
 	now := time.Now().UTC()
 	iss := s.oauthIssuer()
-	exp := now.Add(client.AccessTTL).Unix()
+	ttl := appAccessTTL(client, fam, now)
+	if ttl <= 0 {
+		refused("expired")
+		return
+	}
+	exp := now.Add(ttl).Unix()
 	jti, err := newOIDCTokenID()
 	if err != nil {
 		oauthTokenError(w, http.StatusInternalServerError, "server_error", "")
@@ -541,7 +546,7 @@ func (s *Server) oidcIssue(w http.ResponseWriter, r *http.Request, client config
 		SourceAddr: s.clientSource(r)})
 	s.recordGuestEntered(ctx, r, client, fam, grant)
 	writeJSON(w, http.StatusOK, oauthTokenResponse{AccessToken: access, TokenType: "Bearer",
-		ExpiresIn: int64(client.AccessTTL / time.Second), RefreshToken: refresh, IDToken: idToken, Scope: fam.OIDCScope})
+		ExpiresIn: int64(ttl / time.Second), RefreshToken: refresh, IDToken: idToken, Scope: fam.OIDCScope})
 }
 
 // oidcRevokeAccess ends the sign-in of an OIDC access token the client

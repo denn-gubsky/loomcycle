@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -194,6 +195,75 @@ func TestUnlink_EndsTheIdentitysSessions(t *testing.T) {
 	}
 }
 
+// Unlinking also ends what was signed in through the identity outside the Web
+// UI: an app's access and refresh tokens, a device login's token (issued with
+// the approving session's gate, as issueDeviceToken does) and a code not yet
+// exchanged. Sign-ins through another gate stand, and naming a gate the user
+// has no identity at ends nothing.
+func TestUnlink_EndsTheAppAndDeviceSignInsMadeThroughTheIdentity(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := context.Background()
+	unlink := func(gate string) *httptest.ResponseRecorder {
+		r := sessionReq(http.MethodDelete, "/v1/_users/google:100/identities/"+gate, f.cookie)
+		r.SetPathValue("subject", "google:100")
+		r.SetPathValue("gate", gate)
+		r.Pattern = "DELETE /v1/_users/{subject}/identities/{gate}"
+		rec := httptest.NewRecorder()
+		f.s.authMiddleware(http.HandlerFunc(f.s.handleUnlinkUserIdentity)).ServeHTTP(rec, r)
+		return rec
+	}
+	access, refresh := f.signIn(t)
+	deviceTok, _, err := f.s.issueGateToken(ctx, "acme", "google:100", "google", time.Hour, auth.Restrictions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := f.code(t)
+	now := time.Now().UTC()
+	if err := f.st.OAuthFamilyCreate(ctx, store.OAuthFamilyRow{FamilyID: "fam-entra", ClientID: "board", TenantID: "acme",
+		Subject: "google:100", Gate: "entra", CreatedAt: now, LastUsedAt: now, IdleExpiresAt: now.Add(time.Hour),
+		AbsoluteExpiresAt: now.Add(24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	entraStands := func(when string) {
+		t.Helper()
+		if fam, err := f.st.OAuthFamilyGet(ctx, "fam-entra"); err != nil || !fam.RevokedAt.IsZero() {
+			t.Fatalf("%s ended the sign-in made through another gate: %+v %v", when, fam, err)
+		}
+	}
+
+	if rec := unlink("entra"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unlink of a gate with no identity = %d %s, want 404", rec.Code, rec.Body.String())
+	}
+	entraStands("a 404")
+	for name, tok := range map[string]string{"app": access, "device": deviceTok} {
+		if code, _ := f.bearerMe(t, tok); code != http.StatusOK {
+			t.Fatalf("the %s token before the unlink = %d", name, code)
+		}
+	}
+
+	if rec := unlink("google"); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
+	}
+	for name, tok := range map[string]string{"app": access, "device": deviceTok} {
+		if code, _ := f.bearerMe(t, tok); code != http.StatusUnauthorized {
+			t.Errorf("the %s token after the unlink = %d, want 401", name, code)
+		}
+	}
+	if rec, body := f.refresh(t, refresh); rec.Code != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Errorf("refresh after the unlink = %d %v, want invalid_grant", rec.Code, body)
+	}
+	if rec, body := f.exchange(t, code); rec.Code != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Errorf("a code from before the unlink = %d %v, want invalid_grant", rec.Code, body)
+	}
+	entraStands("the unlink")
+	if u, err := f.st.UserGet(ctx, "acme", "google:100"); err != nil || u.Status != "active" {
+		t.Errorf("the user after the unlink = %+v %v, want active", u, err)
+	}
+	if ev := lastEvent(t, f.sink, "auth_identity_unlinked"); ev.AuthGate != "google" || ev.ActorSubject != "google:100" {
+		t.Errorf("audit = %+v", ev)
+	}
+}
+
 func TestIdentityRoutes_AreSelfServiceButNotOtherUsers(t *testing.T) {
 	alice := auth.Principal{TenantID: "acme", Subject: "a", Scopes: []string{auth.ScopeRunsRead}}
 	req := func(pattern, subject string) *http.Request {
@@ -268,4 +338,158 @@ func TestLink_ASubjectInTheGatesNamespaceTakesOnlyTheAccountItNames(t *testing.T
 			}
 		})
 	}
+}
+
+// unlinkAsOperator is a tenant operator's DELETE of a user's google identity.
+func (f *appFixture) unlinkAsOperator(t *testing.T, subject string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodDelete, "/v1/_users/"+subject+"/identities/google", nil)
+	r.SetPathValue("subject", subject)
+	r.SetPathValue("gate", "google")
+	r.Pattern = "DELETE /v1/_users/{subject}/identities/{gate}"
+	r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{TenantID: "acme", Subject: "ops", TokenDefID: "t-ops",
+		Scopes: []string{auth.ScopeTenant}}))
+	rec := httptest.NewRecorder()
+	f.s.handleUnlinkUserIdentity(rec, r)
+	return rec
+}
+
+// An operator unlinks another user: that user's sign-ins end, and the same
+// subject name in another tenant, who is someone else, keeps theirs.
+func TestUnlink_ByAnOperatorEndsThatTenantsUserOnly(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := context.Background()
+	access, refresh := f.signIn(t)
+	now := time.Now().UTC()
+	if err := f.st.OAuthFamilyCreate(ctx, store.OAuthFamilyRow{FamilyID: "fam-globex", ClientID: "board", TenantID: "globex",
+		Subject: "google:100", Gate: "google", CreatedAt: now, LastUsedAt: now, IdleExpiresAt: now.Add(time.Hour),
+		AbsoluteExpiresAt: now.Add(24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
+	}
+	if code, _ := f.bearerMe(t, access); code != http.StatusUnauthorized {
+		t.Errorf("the app token after the unlink = %d, want 401", code)
+	}
+	if rec, _ := f.refresh(t, refresh); rec.Code != http.StatusBadRequest {
+		t.Errorf("refresh after the unlink = %d, want 400", rec.Code)
+	}
+	if fam, err := f.st.OAuthFamilyGet(ctx, "fam-globex"); err != nil || !fam.RevokedAt.IsZero() {
+		t.Errorf("the other tenant's user of that name lost their sign-in: %+v %v", fam, err)
+	}
+	if ev := lastEvent(t, f.sink, "auth_identity_unlinked"); ev.ActorSubject != "ops" || ev.TargetSubject != "google:100" || ev.DeleteCounts["app_sign_ins"] != 1 {
+		t.Errorf("audit = %+v", ev)
+	}
+}
+
+// What the guide says: an unlink does not bar the provider account. The gate
+// names this same user for it, so its next sign-in links it again.
+func TestUnlink_TheNextSignInWithTheAccountLinksItAgain(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := context.Background()
+	linked := func() int {
+		ids, err := f.st.UserIdentityListSubject(ctx, "acme", "google:100")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ids)
+	}
+	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent || linked() != 0 {
+		t.Fatalf("unlink = %d %s, %d identities left", rec.Code, rec.Body.String(), linked())
+	}
+	_, out := identityLoginSession(t, f.s, "100", time.Now())
+	if out.TenantID != "acme" || out.Subject != "google:100" || linked() != 1 {
+		t.Errorf("the next sign-in = %+v with %d identities, want google:100 linked again", out, linked())
+	}
+}
+
+// A session opened by pasting a token stands only while the token does, for a
+// code it approved too: the unlink retires the token the gate issued. An app
+// sign-in already made from it lives no longer than the token would have.
+func TestUnlink_AnAppSignInFromAPastedGateTokenEndsWithTheToken(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	tok, row, err := f.s.issueGateToken(context.Background(), "acme", "google:100", "google", time.Hour, auth.Restrictions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pasted := &appFixture{s: f.s, st: f.st, sink: f.sink, cookie: mustSession(t, f.s, tok)}
+	before, after := pasted.code(t), pasted.code(t)
+	rec, body := f.exchange(t, before)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a code exchanged before the unlink = %d %v", rec.Code, body)
+	}
+	// The unlink does not find that sign-in, so it must not outlive the token.
+	fams, err := f.st.OAuthFamilyList(context.Background(), "acme", "google:100", time.Now())
+	if err != nil || len(fams) != 1 {
+		t.Fatalf("families = %+v, %v; want one", fams, err)
+	}
+	if end := row.ExpiresAt; end.IsZero() || fams[0].AbsoluteExpiresAt.After(end) || fams[0].IdleExpiresAt.After(end) {
+		t.Errorf("the sign-in ends at %v (idle %v), want no later than the pasted token's %v",
+			fams[0].AbsoluteExpiresAt, fams[0].IdleExpiresAt, end)
+	}
+	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, body := f.exchange(t, after); rec.Code != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Errorf("a code exchanged after the unlink = %d %v, want invalid_grant", rec.Code, body)
+	}
+}
+
+// failNthFamilyRevoke is a store whose nth revoke of one gate's app sign-ins
+// fails.
+type failNthFamilyRevoke struct {
+	store.Store
+	n, calls int
+}
+
+func (f *failNthFamilyRevoke) OAuthFamilyRevokeSubjectGate(ctx context.Context, tenant, subject, gate, reason string, at time.Time) ([]string, error) {
+	f.calls++
+	if f.calls == f.n {
+		return nil, errors.New("injected: family revoke failed")
+	}
+	return f.Store.OAuthFamilyRevokeSubjectGate(ctx, tenant, subject, gate, reason, at)
+}
+
+// One step's fault does not keep the others from running, the identity stays
+// for the retry, and the audit trail says so.
+func TestUnlink_AFaultInOneStepStillRunsTheOthersAndKeepsTheIdentity(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := context.Background()
+	deviceTok, _, err := f.s.issueGateToken(ctx, "acme", "google:100", "google", time.Hour, auth.Restrictions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.store = &failNthFamilyRevoke{Store: f.st, n: 1}
+	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("unlink with a fault = %d %s, want 500", rec.Code, rec.Body.String())
+	}
+	if code, _ := f.bearerMe(t, deviceTok); code != http.StatusUnauthorized {
+		t.Errorf("the device token = %d, want 401: its step comes after the one that failed", code)
+	}
+	if code, _ := meOf(t, f.s, f.cookie); code != http.StatusUnauthorized {
+		t.Errorf("the session = %d, want 401", code)
+	}
+	if ids, err := f.st.UserIdentityListSubject(ctx, "acme", "google:100"); err != nil || len(ids) != 1 {
+		t.Errorf("%d identities (%v), want it kept for the retry", len(ids), err)
+	}
+	lastEvent(t, f.sink, "auth_identity_unlink_failed")
+	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+		t.Errorf("the retry = %d %s, want 204", rec.Code, rec.Body.String())
+	}
+}
+
+// A fault after the identity went is said as what it is: the account is
+// unlinked, and a sign-in made at the same moment may stand.
+func TestUnlink_AFaultAfterTheIdentityWentIsReportedAndAudited(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	f.s.store = &failNthFamilyRevoke{Store: f.st, n: 2}
+	rec := f.unlinkAsOperator(t, "google:100")
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "the account was unlinked") {
+		t.Errorf("unlink = %d %s, want a 500 that says the account was unlinked", rec.Code, rec.Body.String())
+	}
+	if ids, err := f.st.UserIdentityListSubject(context.Background(), "acme", "google:100"); err != nil || len(ids) != 0 {
+		t.Errorf("%d identities (%v), want none", len(ids), err)
+	}
+	lastEvent(t, f.sink, "auth_identity_unlinked")
 }

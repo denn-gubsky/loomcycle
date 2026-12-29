@@ -865,3 +865,88 @@ func TestOAuthAuthorize_ErrorPageSpeaksTheReadersLanguage(t *testing.T) {
 		}
 	}
 }
+
+// A sign-in approved from a session opened with a pasted token, here one an
+// operator minted by hand, ends with that token: the sign-in, its access
+// tokens and what a refresh mints. The client alone would give an hour and 30
+// days.
+func TestOAuthToken_ASignInFromAPastedTokenEndsWithIt(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ops := auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}}
+	minted := mintFor(t, f.s, ops, "google:100", `{"ttl_seconds":600}`)
+	if minted.ExpiresAt == nil {
+		t.Fatal("the minted token has no expiry")
+	}
+	end := *minted.ExpiresAt
+	pasted := &appFixture{s: f.s, st: f.st, sink: f.sink, cookie: mustSession(t, f.s, minted.Token)}
+	within := func(what string, body map[string]any) {
+		t.Helper()
+		if n, _ := body["expires_in"].(float64); n <= 0 || n > 600 {
+			t.Errorf("%s: expires_in = %v, want at most the pasted token's 600", what, body["expires_in"])
+		}
+		rows, err := f.st.OperatorTokenDefListBySubject(context.Background(), "acme", "google:100")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, row := range rows {
+			if row.OAuthFamily == "" {
+				continue
+			}
+			n++
+			if row.ExpiresAt.IsZero() || row.ExpiresAt.After(end) {
+				t.Errorf("%s: an access token lives to %v, past the pasted token's %v", what, row.ExpiresAt, end)
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s: no access token found", what)
+		}
+	}
+	rec, body := f.exchange(t, pasted.code(t))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("exchange = %d %v", rec.Code, body)
+	}
+	within("exchange", body)
+	fams, err := f.st.OAuthFamilyList(context.Background(), "acme", "google:100", time.Now())
+	if err != nil || len(fams) != 1 || fams[0].AbsoluteExpiresAt.After(end) || fams[0].IdleExpiresAt.After(end) {
+		t.Errorf("sign-ins = %+v, %v; want one that ends by %v", fams, err, end)
+	}
+	rt, _ := body["refresh_token"].(string)
+	if rec, body = f.refresh(t, rt); rec.Code != http.StatusOK {
+		t.Fatalf("refresh = %d %v", rec.Code, body)
+	}
+	within("refresh", body)
+}
+
+// A sign-in with no time left mints nothing. Its zero lifetime must not reach
+// issueGateTokenFor, which reads zero as the gate's longest.
+func TestOAuthIssue_ASignInWithNoTimeLeftIsRefused(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := context.Background()
+	client, ok, err := f.s.appClient(ctx, "board")
+	if err != nil || !ok {
+		t.Fatalf("client = %v %v", ok, err)
+	}
+	now := time.Now().UTC()
+	for what, scope := range map[string]string{"oauth": "", "oidc": "openid"} {
+		if scope != "" {
+			f.withOIDC(t)
+		}
+		fam := store.OAuthFamilyRow{FamilyID: "fam-" + what, ClientID: "board", TenantID: "acme", Subject: "google:100", Gate: "google",
+			ScopeCap: []string{auth.ScopeTenant}, CreatedAt: now, LastUsedAt: now, IdleExpiresAt: now, AbsoluteExpiresAt: now, OIDCScope: scope}
+		if err := f.st.OAuthFamilyCreate(ctx, fam); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		f.s.oauthIssue(rec, httptest.NewRequest(http.MethodPost, "/v1/_oauth/token", nil), client, fam, "refresh_token", "")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_grant") {
+			t.Errorf("%s: a sign-in with no time left = %d %s, want invalid_grant", what, rec.Code, rec.Body.String())
+		}
+		if ev := lastEvent(t, f.sink, "oauth_token_refused"); ev.AuthReason != "expired" || ev.AuthRecordID != fam.FamilyID {
+			t.Errorf("%s: audit = %+v", what, ev)
+		}
+	}
+	if got := appAccessTTL(client, store.OAuthFamilyRow{AbsoluteExpiresAt: now.Add(365 * 24 * time.Hour)}, now); got != client.AccessTTL {
+		t.Errorf("a sign-in with time left mints for %v, want the client's %v", got, client.AccessTTL)
+	}
+}
