@@ -57,7 +57,6 @@ func TestCredentialDef_TenantWriteFollowsWhoeverStartedTheRun(t *testing.T) {
 		"a member with a rule for the name":        {underSet(setIn("tnt", "member", authz.BaselineMember, manageS)), configured, true},
 		"another tenant's operator":                {underSet(setIn("other", "tenant", authz.BaselineTenantOperator)), configured, false},
 		"another tenant's member with that rule":   {underSet(setIn("other", "member", authz.BaselineMember, manageS)), configured, false},
-		"an operator held to another tenant's":     {underSet(operator.Within(setIn("other", "tenant", authz.BaselineTenantOperator))), configured, false},
 		"an admin of another tenant":               {underSet(setIn("other", "admin", authz.BaselineTenantOperator)), configured, true},
 		"no set, a member's token":                 {underToken(auth.ScopeRunsCreate), configured, false},
 		"no set, a tenant operator's token":        {underToken(auth.ScopeTenant), configured, true},
@@ -79,11 +78,16 @@ func TestCredentialDef_TenantWriteFollowsWhoeverStartedTheRun(t *testing.T) {
 			t.Errorf("%s: refusal = %s", name, res.Text)
 		}
 		// Scope user is no way out for a run nobody is recorded as starting.
-		if noOne := strings.HasPrefix(name, "no caller"); !tc.want && noOne == strings.Contains(res.Text, "Pass scope") {
-			t.Errorf("%s: the hint does not fit the caller: %s", name, res.Text)
+		if noOne := strings.HasPrefix(name, "no caller"); !tc.want && res.Error != nil && noOne == strings.Contains(res.Error.Description, "Pass scope") {
+			t.Errorf("%s: the hint does not fit the caller: %s", name, res.Error.Description)
 		}
 		if _, res := credExec(t, c, ctx, `{"op":"create","scope":"user","name":"mine","value":"v"}`); res.IsError {
 			t.Errorf("%s: the caller's own credential refused: %s", name, res.Text)
 		}
+	}
+	// The access check before this one already refuses such a set everything;
+	// the tenant check must not depend on that.
+	if actsInTenant(operator.Within(setIn("other", "tenant", authz.BaselineTenantOperator)), "tnt") {
+		t.Error("an operator held to another tenant's operator counts as acting in the run's tenant")
 	}
 }
