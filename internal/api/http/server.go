@@ -753,6 +753,11 @@ type Server struct {
 	// SetHookDefTool.
 	hookDefTool tools.Tool
 
+	// hookCredentials answers whether a credential an inline webhook of a
+	// channel names may be sent to the webhook's url. Nil: not checked when
+	// the channel is written, only when the hook is called.
+	hookCredentials *builtin.PeerCredentials
+
 	// egressRouteDefTool is the EgressRouteDef tool (RFC GW P4, a tenant's
 	// egress routes). Dedicated slot, NOT in s.tools — no agent may write a
 	// route. Reached via Connector.EgressRouteDef + POST /v1/_egressroutedef +
@@ -1569,6 +1574,10 @@ func (s *Server) SetScheduleDefTool(t tools.Tool) {
 func (s *Server) SetHookDefTool(t tools.Tool) {
 	s.hookDefTool = t
 }
+
+// SetHookCredentials gives channel create and update the credential store
+// their inline webhooks' headers are checked against. Call during boot wiring.
+func (s *Server) SetHookCredentials(c *builtin.PeerCredentials) { s.hookCredentials = c }
 
 // SetEgressRouteDefTool wires the EgressRouteDef tool. Without this call,
 // Connector.EgressRouteDef + POST /v1/_egressroutedef + the gRPC RPC + the MCP

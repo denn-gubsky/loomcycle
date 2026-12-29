@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -40,6 +42,10 @@ type Dispatcher struct {
 	headerSub HeaderSubstitute
 	// now stamps a signed call's t; nil = time.Now. Tests pin it.
 	now func() time.Time
+
+	// withheld holds the (hook, credential) pairs warnWithheld has logged.
+	withheldMu sync.Mutex
+	withheld   map[string]bool
 
 	hostWidenPermitted atomic.Int64
 	hostWidenDenied    atomic.Int64
@@ -105,10 +111,17 @@ func (d *Dispatcher) SetHeaderSubstitute(f HeaderSubstitute) { d.headerSub = f }
 // headers resolves a webhook's header values. A value naming a credential that
 // does not resolve fails the call: sending the literal reference would hand the
 // callback a string it cannot use, and a closed hook must then deny.
+//
+// A credential is sent only when its allowed_urls cover the callback URL,
+// whoever wrote the hook and wherever it is attached. Every hook of every
+// definition is sent through here, so the rule holds for one stored before it
+// existed and for a credential changed since the hook was written; the checks
+// made at authoring are only the earlier refusal.
 func (d *Dispatcher) headers(ctx context.Context, h *Hook) (map[string]string, error) {
 	if len(h.Headers) == 0 {
 		return nil, nil
 	}
+	ctx = credential.WithRestrictionRequired(ctx)
 	out := make(map[string]string, len(h.Headers))
 	for k, v := range h.Headers {
 		if !strings.Contains(v, "$") {
@@ -119,6 +132,12 @@ func (d *Dispatcher) headers(ctx context.Context, h *Hook) (map[string]string, e
 			return nil, callError("a header credential could not be resolved", fmt.Errorf("header %s names a credential, and no credential store is configured", k))
 		}
 		resolved, unresolved, err := d.headerSub(ctx, v, h.CallbackURL)
+		if errors.Is(err, credential.ErrUnrestricted) {
+			d.warnWithheld(ctx, h, k, err)
+		}
+		if errors.Is(err, credential.ErrUnrestricted) || errors.Is(err, credential.ErrURLNotAllowed) {
+			return nil, callError("a header credential's allowed_urls do not cover the hook's url", fmt.Errorf("header %s: %w", k, err))
+		}
 		if err != nil {
 			return nil, callError("a header credential could not be resolved", fmt.Errorf("header %s: %w", k, err))
 		}
@@ -128,6 +147,31 @@ func (d *Dispatcher) headers(ctx context.Context, h *Hook) (map[string]string, e
 		out[k] = resolved
 	}
 	return out, nil
+}
+
+// maxWithheldWarnings bounds the memory of warnWithheld: past it the record
+// starts again, and a hook may be named a second time.
+const maxWithheldWarnings = 1024
+
+// warnWithheld logs, once per hook and credential, that the hook is not
+// called because the credential it sends has no allowed_urls. err names the
+// credential, never its value.
+func (d *Dispatcher) warnWithheld(ctx context.Context, h *Hook, header string, err error) {
+	key := strings.Join([]string{h.Tenant, h.Owner, h.Name, err.Error()}, "\x00")
+	d.withheldMu.Lock()
+	seen := d.withheld[key]
+	if !seen {
+		if d.withheld == nil || len(d.withheld) >= maxWithheldWarnings {
+			d.withheld = map[string]bool{}
+		}
+		d.withheld[key] = true
+	}
+	d.withheldMu.Unlock()
+	if seen {
+		return
+	}
+	slog.WarnContext(ctx, "hooks: hook not called: its header credential has no allowed_urls; store the credential again with allowed_urls that cover the hook's url",
+		"hook", h.Owner+"/"+h.Name, "tenant", h.Tenant, "header", header, "fail_mode", string(h.FailMode), "err", err)
 }
 
 // Identity carries the loop-side fields the dispatcher needs to

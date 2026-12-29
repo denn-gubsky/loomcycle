@@ -85,7 +85,8 @@ sent to, and http URLs on the operator's private hosts.
   send must connect to a private address, never through a proxy. Only an MCP
   server's header is sent over http; other uses stay https-only. The value
   travels unencrypted on that network.
-- **Left out**: no restriction, as before. **An empty list `[]`**: the value
+- **Left out**: no restriction, but a hook's webhook header does not send such
+  a credential: it needs a list that covers the hook's `url`. **An empty list `[]`**: the value
   is sent nowhere. It can still be compared against, which is what a webhook
   signing secret needs.
 - **A restricted credential is given only where the destination is known
