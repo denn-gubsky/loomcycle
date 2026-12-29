@@ -261,9 +261,7 @@ func testSubjectTracesAgentRegistrants(t *testing.T, s store.Store) {
 	rows := map[string]store.DefPromoter{"acme": by("acme", "alice"), "globex": by("globex", "alice")}
 	put := func(tenant, name string, by store.DefPromoter) {
 		t.Helper()
-		if err := s.DynamicAgentUpsert(ctx, store.DynamicAgent{TenantID: tenant, Name: name, Definition: []byte(`{}`), CreatedAt: time.Now(), Creator: by}); err != nil {
-			t.Fatal(err)
-		}
+		PutRegistration(t, s, store.DynamicAgent{TenantID: tenant, Name: name, Definition: []byte(`{}`), CreatedAt: time.Now(), Creator: by})
 	}
 	for tenant, by := range rows {
 		put(tenant, "alices", by)

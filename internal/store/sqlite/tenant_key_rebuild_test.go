@@ -271,8 +271,8 @@ func TestMigrate_UpgradedDBAdmitsASecondTenantOnEveryTenantKeyedTable(t *testing
 		}
 	}
 
-	if err := st.DynamicAgentUpsert(ctx, store.DynamicAgent{Name: "shared", Definition: []byte(`{}`), TenantID: b}); err != nil {
-		t.Errorf("DynamicAgentUpsert for a second tenant: %v", err)
+	if ok, err := st.DynamicAgentPut(ctx, store.DynamicAgent{Name: "shared", Definition: []byte(`{}`), TenantID: b}, time.Time{}); err != nil || !ok {
+		t.Errorf("DynamicAgentPut for a second tenant: %v, %v", ok, err)
 	}
 	for _, tenant := range []string{"", b} {
 		if a, err := st.DynamicAgentGet(ctx, tenant, "shared"); err != nil || a.TenantID != tenant {

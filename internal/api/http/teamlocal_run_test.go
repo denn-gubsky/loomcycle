@@ -24,6 +24,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -518,11 +519,9 @@ func TestTeamWalk_UndeclaredLocalNameIsRefusedByTheAgentTool(t *testing.T) {
 func TestTeamWalk_RefusesStoredDefinitionWithUndeclaredLocalRef(t *testing.T) {
 	h := newLocalHarness(t)
 	h.seedTeamVersion("tdf_sdlc_1", "sdlc", teamWith("./ghost", nil), true)
-	if err := h.st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{
+	storetest.PutRegistration(t, h.st, store.DynamicAgent{
 		Name: "sdlc/ghost", TenantID: "acme", Definition: json.RawMessage(`{"Model":"stub-model","SystemPrompt":"GLOBAL ghost"}`),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	_, out := h.teamDef(`{"op":"run","name":"sdlc","input":"go"}`)
 	if !strings.Contains(fmtAny(out), "does not declare") {
 		t.Errorf("want a refusal naming the undeclared agent, got %v", out)
@@ -544,11 +543,9 @@ func fmtAny(v any) string {
 func TestTeamWalk_RefusesItsOwnAgentWhileAGlobalAgentHasItsName(t *testing.T) {
 	h := newLocalHarness(t)
 	h.seedTeamVersion("tdf_sdlc_1", "sdlc", teamWith("./solo", map[string]string{"solo": "LOCAL solo"}), true)
-	if err := h.st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{
+	storetest.PutRegistration(t, h.st, store.DynamicAgent{
 		Name: "sdlc/solo", TenantID: "acme", Definition: json.RawMessage(`{"Model":"stub-model","SystemPrompt":"GLOBAL solo"}`),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if n := h.srv.LogTeamLocalNameClashes(context.Background()); n != 1 {
 		t.Errorf("the boot report found %d clashes, want 1", n)
 	}
@@ -628,11 +625,9 @@ func TestResumedRun_WhoseTeamVersionIsGoneFailsWithoutRunning(t *testing.T) {
 	if deleted, err := h.st.TeamDefDelete(ctx, "acme", "sdlc"); err != nil || !deleted {
 		t.Fatalf("delete team: %v %v", deleted, err)
 	}
-	if err := h.st.DynamicAgentUpsert(ctx, store.DynamicAgent{
+	storetest.PutRegistration(t, h.st, store.DynamicAgent{
 		Name: "sdlc/solo", TenantID: "acme", Definition: json.RawMessage(`{"Model":"stub-model","SystemPrompt":"GLOBAL solo"}`),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	h.prov.forget()
 	parkForResume(t, h.srv, run.ID)
 	// The row here is a finished member's, re-parked, so the verdict is read
@@ -945,11 +940,9 @@ func TestContinuation_RefusedWhenTheTeamVersionCannotBeRead(t *testing.T) {
 func TestTeamWalk_DoesNotStartItsOwnAgentWhenTheSharedNameCheckCannotBeMade(t *testing.T) {
 	h := newLocalHarness(t)
 	h.seedTeamVersion("tdf_sdlc_1", "sdlc", teamWith("./solo", map[string]string{"solo": "LOCAL solo"}), true)
-	if err := h.st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{
+	storetest.PutRegistration(t, h.st, store.DynamicAgent{
 		Name: "sdlc/solo", TenantID: "acme", Definition: json.RawMessage(`{"Model":"stub-model","SystemPrompt":"GLOBAL solo"}`),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	h.st.agentsFaulty.Store(true)
 
 	_, out := h.teamDef(`{"op":"run","name":"sdlc","input":"go"}`)
@@ -1106,9 +1099,7 @@ func TestTeamDefCache_ReparsesOnlyWhenTheBytesDifferAndStaysBounded(t *testing.T
 func TestLogTeamLocalNameClashes_StopsWhenItsContextEnds(t *testing.T) {
 	h := newLocalHarness(t)
 	h.seedTeamVersion("tdf_sdlc_1", "sdlc", teamWith("./solo", map[string]string{"solo": "LOCAL solo"}), true)
-	if err := h.st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{Name: "sdlc/solo", TenantID: "acme", Definition: json.RawMessage(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
+	storetest.PutRegistration(t, h.st, store.DynamicAgent{Name: "sdlc/solo", TenantID: "acme", Definition: json.RawMessage(`{}`)})
 	if n := h.srv.LogTeamLocalNameClashes(context.Background()); n != 1 {
 		t.Fatalf("fixture drifted: the report found %d clashes, want 1", n)
 	}
@@ -1129,11 +1120,9 @@ func TestLogTeamLocalNameClashes_StopsWhenItsContextEnds(t *testing.T) {
 func TestResumeAndContinuation_OfAGlobalAgentInATeamStayGlobalDespiteALocalOfThatName(t *testing.T) {
 	h := newLocalHarness(t)
 	// A registered agent: it records no version, so resume finds it by name.
-	if err := h.st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{
+	storetest.PutRegistration(t, h.st, store.DynamicAgent{
 		Name: "checker", TenantID: "acme", Definition: json.RawMessage(`{"Model":"stub-model","SystemPrompt":"GLOBAL checker"}`),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	h.seedTeamVersion("tdf_sdlc_1", "sdlc", teamWith("checker", map[string]string{"checker": "LOCAL checker"}), true)
 	h.walk("sdlc")
 	run, ok := h.runsByAgent()["checker"]

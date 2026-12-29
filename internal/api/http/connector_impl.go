@@ -1059,7 +1059,7 @@ func (s *Server) UnregisterAgent(ctx context.Context, name string) error {
 		if live == nil {
 			return true, nil
 		}
-		return s.store.DynamicAgentDeleteSeen(ctx, tenantID, name, live.CreatedAt)
+		return s.store.DynamicAgentDelete(ctx, tenantID, name, live.CreatedAt)
 	})
 	if errors.Is(err, builtin.ErrRegistrationHeld) {
 		return fmt.Errorf("unregister agent %q: %w", name, err)

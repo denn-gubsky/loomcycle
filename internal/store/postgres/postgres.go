@@ -4568,19 +4568,7 @@ func (s *Store) WebhookCounts(ctx context.Context, tenantID, name string, static
 
 // --- v0.8.15 dynamic_agents (LoomCycle MCP runtime registration) ---
 
-func (s *Store) DynamicAgentUpsert(ctx context.Context, a store.DynamicAgent) error {
-	_, err := s.putDynamicAgent(ctx, a, "")
-	return err
-}
-
 func (s *Store) DynamicAgentPut(ctx context.Context, a store.DynamicAgent, seen time.Time) (bool, error) {
-	// An expired row no sweep has reached yet is not a registration.
-	const unchanged = ` WHERE (dynamic_agents.expires_at > 'epoch' AND dynamic_agents.expires_at <= $9) OR dynamic_agents.created_at = $10`
-	return s.putDynamicAgent(ctx, a, unchanged, time.Now(), seen)
-}
-
-// putDynamicAgent writes a, over a row already there only where onlyIf holds.
-func (s *Store) putDynamicAgent(ctx context.Context, a store.DynamicAgent, onlyIf string, args ...any) (bool, error) {
 	if a.Name == "" {
 		return false, fmt.Errorf("dynamic_agents: name required")
 	}
@@ -4600,6 +4588,8 @@ func (s *Store) putDynamicAgent(ctx context.Context, a store.DynamicAgent, onlyI
 	if err != nil {
 		return false, fmt.Errorf("dynamic_agents: %w", err)
 	}
+	// Over a row already there only when it is the one seen, or expired: one no
+	// sweep has reached yet is not a registration.
 	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO dynamic_agents (tenant_id, name, definition, created_at, expires_at, description, creator_subject, creator_class)
 		VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8)
@@ -4609,8 +4599,9 @@ func (s *Store) putDynamicAgent(ctx context.Context, a store.DynamicAgent, onlyI
 			expires_at      = EXCLUDED.expires_at,
 			description     = EXCLUDED.description,
 			creator_subject = EXCLUDED.creator_subject,
-			creator_class   = EXCLUDED.creator_class`+onlyIf,
-		append([]any{a.TenantID, a.Name, string(a.Definition), createdAt, expiresAt, a.Description, creator, class}, args...)...)
+			creator_class   = EXCLUDED.creator_class
+		WHERE (dynamic_agents.expires_at > 'epoch' AND dynamic_agents.expires_at <= $9) OR dynamic_agents.created_at = $10
+	`, a.TenantID, a.Name, string(a.Definition), createdAt, expiresAt, a.Description, creator, class, time.Now(), seen)
 	if err != nil {
 		return false, fmt.Errorf("dynamic_agents: upsert: %w", err)
 	}
@@ -4675,17 +4666,7 @@ func (s *Store) DynamicAgentList(ctx context.Context) ([]store.DynamicAgent, err
 	return out, rows.Err()
 }
 
-func (s *Store) DynamicAgentDelete(ctx context.Context, tenantID, name string) (bool, error) {
-	// RFC N: scope the delete to (tenant_id, name) — a principal must not be
-	// able to unregister another tenant's same-named agent (exp7 C1).
-	tag, err := s.pool.Exec(ctx, `DELETE FROM dynamic_agents WHERE tenant_id = $1 AND name = $2`, tenantID, name)
-	if err != nil {
-		return false, fmt.Errorf("dynamic_agents: delete: %w", err)
-	}
-	return tag.RowsAffected() > 0, nil
-}
-
-func (s *Store) DynamicAgentDeleteSeen(ctx context.Context, tenantID, name string, seen time.Time) (bool, error) {
+func (s *Store) DynamicAgentDelete(ctx context.Context, tenantID, name string, seen time.Time) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM dynamic_agents WHERE tenant_id = $1 AND name = $2 AND created_at = $3`, tenantID, name, seen)
 	if err != nil {
 		return false, fmt.Errorf("dynamic_agents: delete: %w", err)

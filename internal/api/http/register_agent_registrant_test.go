@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 )
 
 // registerCallers are the callers of the registration tests: two members and an
@@ -83,9 +84,7 @@ func TestRegisterAgent_AMemberChangesOnlyItsOwnRegistration(t *testing.T) {
 					name := fmt.Sprintf("desk-%d", n)
 					if by == unrecorded {
 						def, _ := json.Marshal(config.AgentDef{SystemPrompt: "first", Tools: []string{"Read"}})
-						if err := h.st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{TenantID: "acme", Name: name, Definition: def, CreatedAt: time.Now()}); err != nil {
-							t.Fatal(err)
-						}
+						storetest.PutRegistration(t, h.st, store.DynamicAgent{TenantID: "acme", Name: name, Definition: def, CreatedAt: time.Now()})
 					} else if _, err := h.srv.RegisterAgent(callers[by], registerReq(name, "first")); err != nil {
 						t.Fatalf("register: %v", err)
 					}
@@ -159,10 +158,8 @@ func TestRegisterAgent_AnEndedRegistrationFreesTheName(t *testing.T) {
 		t.Fatal(err)
 	}
 	def, _ := json.Marshal(config.AgentDef{SystemPrompt: "expired", Tools: []string{"Read"}})
-	if err := h.st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{TenantID: "acme", Name: "desk", Definition: def,
-		CreatedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(-time.Minute)}); err != nil {
-		t.Fatal(err)
-	}
+	storetest.PutRegistration(t, h.st, store.DynamicAgent{TenantID: "acme", Name: "desk", Definition: def,
+		CreatedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(-time.Minute)})
 	if err := h.srv.UnregisterAgent(callers["bob"], "desk"); err != nil {
 		t.Errorf("removing a name nobody has registered: %v", err)
 	}

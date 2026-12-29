@@ -11,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -168,7 +169,7 @@ func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *t
 	}
 	register := func(tenant, name string) {
 		t.Helper()
-		must(t, st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{TenantID: tenant, Name: name, Definition: []byte(`{}`), CreatedAt: time.Now()}))
+		storetest.PutRegistration(t, st, store.DynamicAgent{TenantID: tenant, Name: name, Definition: []byte(`{}`), CreatedAt: time.Now()})
 	}
 	for _, name := range []string{"free", "own", "own-run"} {
 		register("acme", name)
@@ -221,6 +222,15 @@ func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *t
 	}
 }
 
+func removeRegistration(t *testing.T, st store.Store, tenant, name string) {
+	t.Helper()
+	a, err := st.DynamicAgentGet(context.Background(), tenant, name)
+	must(t, err)
+	if ok, err := st.DynamicAgentDelete(context.Background(), tenant, name, a.CreatedAt); err != nil || !ok {
+		t.Fatalf("unregister %s/%s: %v, %v", tenant, name, ok, err)
+	}
+}
+
 // TestAgentDef_AMemberCannotTakeARegisteredName: rule 2 through the tool. The
 // refused calls write no version, a fork or create without promote stays open,
 // and the name is free again once the registration is gone.
@@ -230,7 +240,7 @@ func TestAgentDef_AMemberCannotTakeARegisteredName(t *testing.T) {
 	exec := execOn(t)(tool)
 	dev := signIn(localAuthorCtx("acme", []string{"any"}, []string{"*"}), tools.TierMember, "dev", memberScopes)
 	devRun := tools.WithRunID(tools.WithCallerTier(dev, tools.TierRun), "r_dev")
-	must(t, tool.Store.DynamicAgentUpsert(context.Background(), store.DynamicAgent{TenantID: "acme", Name: "desk", Definition: json.RawMessage(`{}`), CreatedAt: time.Now()}))
+	storetest.PutRegistration(t, tool.Store, store.DynamicAgent{TenantID: "acme", Name: "desk", Definition: json.RawMessage(`{}`), CreatedAt: time.Now()})
 	const registered = `an agent is registered under the name "desk"; unregister it, or create or fork without promote`
 	create := func(promote string) string {
 		return `{"op":"create","name":"desk","promote":` + promote + `,"overlay":{"system_prompt":"p","tools":["Read"]}}`
@@ -254,9 +264,7 @@ func TestAgentDef_AMemberCannotTakeARegisteredName(t *testing.T) {
 			t.Errorf("%s: refused=%v %s", body, refused, text)
 		}
 	}
-	if _, err := tool.Store.DynamicAgentDelete(context.Background(), "acme", "desk"); err != nil {
-		t.Fatal(err)
-	}
+	removeRegistration(t, tool.Store, "acme", "desk")
 	if _, text, refused := exec(dev, promote); refused {
 		t.Errorf("promoting it once the registration is gone: %s", text)
 	}

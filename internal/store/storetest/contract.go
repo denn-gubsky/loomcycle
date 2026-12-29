@@ -9833,20 +9833,10 @@ func testAgentDefTenantIsolation(t *testing.T, s store.Store) {
 	}
 
 	// dynamic_agents isolation — same name, two tenants, distinct bodies.
-	if err := s.DynamicAgentUpsert(ctx, store.DynamicAgent{
-		TenantID:   "tenant-a",
-		Name:       name,
-		Definition: json.RawMessage(`{"dyn":"A"}`),
-	}); err != nil {
-		t.Fatalf("dyn upsert A: %v", err)
-	}
-	if err := s.DynamicAgentUpsert(ctx, store.DynamicAgent{
-		TenantID:   "tenant-b",
-		Name:       name,
-		Definition: json.RawMessage(`{"dyn":"B"}`),
-	}); err != nil {
-		t.Fatalf("dyn upsert B: %v", err)
-	}
+	// One moment for both, so that only the tenant tells the rows apart below.
+	at := time.Now()
+	PutRegistration(t, s, store.DynamicAgent{TenantID: "tenant-a", Name: name, Definition: json.RawMessage(`{"dyn":"A"}`), CreatedAt: at})
+	PutRegistration(t, s, store.DynamicAgent{TenantID: "tenant-b", Name: name, Definition: json.RawMessage(`{"dyn":"B"}`), CreatedAt: at})
 	dynA, err := s.DynamicAgentGet(ctx, "tenant-a", name)
 	if err != nil {
 		t.Fatalf("dyn get A: %v", err)
@@ -9866,7 +9856,7 @@ func testAgentDefTenantIsolation(t *testing.T, s store.Store) {
 	// must not touch tenant-b's same-named row. FAIL-BEFORE: when the delete
 	// filtered on (name) alone, this wiped BOTH tenants' rows, so the
 	// tenant-b GetActive below would 404.
-	deleted, err := s.DynamicAgentDelete(ctx, "tenant-a", name)
+	deleted, err := s.DynamicAgentDelete(ctx, "tenant-a", name, dynA.CreatedAt)
 	if err != nil {
 		t.Fatalf("dyn delete A: %v", err)
 	}

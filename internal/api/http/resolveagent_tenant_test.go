@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -51,11 +52,9 @@ func TestResolveAgent_TenantScopedDynamicAgentRunnable(t *testing.T) {
 
 	// "probe" registered ONLY under tenant "acme".
 	probeDef, _ := json.Marshal(config.AgentDef{Model: "stub-model", Tools: []string{}, SystemPrompt: "probe"})
-	if err := st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{
+	storetest.PutRegistration(t, st, store.DynamicAgent{
 		TenantID: "acme", Name: "probe", Definition: probeDef, CreatedAt: time.Now(),
-	}); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
+	})
 
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
 	ts := httptest.NewServer(srv.Mux())

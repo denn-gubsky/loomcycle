@@ -19,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -396,13 +397,11 @@ func TestSubAgent_SpawnsDynamicallyRegisteredChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{
+	storetest.PutRegistration(t, st, store.DynamicAgent{
 		Name:       "child",
 		Definition: childDefJSON,
 		CreatedAt:  time.Now(),
-	}); err != nil {
-		t.Fatalf("DynamicAgentUpsert: %v", err)
-	}
+	})
 
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
 	ts := httptest.NewServer(srv.Mux())

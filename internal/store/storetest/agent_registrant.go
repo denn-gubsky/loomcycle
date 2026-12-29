@@ -31,6 +31,15 @@ func RunAgentRegistrant(t *testing.T, factory Factory) {
 	}
 }
 
+// PutRegistration stores a, an agent registered under a name nobody holds, for
+// a test that needs one to be there.
+func PutRegistration(t *testing.T, s store.Store, a store.DynamicAgent) {
+	t.Helper()
+	if ok, err := s.DynamicAgentPut(context.Background(), a, time.Time{}); err != nil || !ok {
+		t.Fatalf("register %s/%s: written %v, %v", a.TenantID, a.Name, ok, err)
+	}
+}
+
 func registration(name, subject string) store.DynamicAgent {
 	a := store.DynamicAgent{TenantID: "acme", Name: name, Definition: []byte(`{}`), Description: subject, CreatedAt: time.Now()}
 	if subject != "" {
@@ -48,10 +57,15 @@ func testDynamicAgentCreatorIsKept(t *testing.T, s store.Store) {
 	nobody.Creator.Class = store.DefPromoterNobody
 	replaced := registration("desk", "eve")
 	want := map[string]store.DefPromoter{"desk": replaced.Creator, "old": {}, "open": nobody.Creator}
-	for _, a := range []store.DynamicAgent{registration("desk", "bob"), registration("old", ""), nobody, replaced} {
-		if err := s.DynamicAgentUpsert(ctx, a); err != nil {
-			t.Fatal(err)
-		}
+	for _, a := range []store.DynamicAgent{registration("desk", "bob"), registration("old", ""), nobody} {
+		PutRegistration(t, s, a)
+	}
+	first, err := s.DynamicAgentGet(ctx, "acme", "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.DynamicAgentPut(ctx, replaced, first.CreatedAt); err != nil || !ok {
+		t.Fatalf("replace = %v %v", ok, err)
 	}
 	list, err := s.DynamicAgentList(ctx)
 	if err != nil || len(list) != len(want) {
@@ -91,7 +105,7 @@ func testDynamicAgentWriteNamesTheRow(t *testing.T, s store.Store) {
 	}
 	remove := func(seen time.Time, want bool) {
 		t.Helper()
-		if ok, err := s.DynamicAgentDeleteSeen(ctx, "acme", "desk", seen); err != nil || ok != want {
+		if ok, err := s.DynamicAgentDelete(ctx, "acme", "desk", seen); err != nil || ok != want {
 			t.Fatalf("delete = %v %v, want %v", ok, err, want)
 		}
 	}
@@ -103,7 +117,7 @@ func testDynamicAgentWriteNamesTheRow(t *testing.T, s store.Store) {
 	second := holds("bob again")
 	put("eve", first.CreatedAt, false)
 	remove(first.CreatedAt, false)
-	if ok, err := s.DynamicAgentDeleteSeen(ctx, "globex", "desk", second.CreatedAt); err != nil || ok {
+	if ok, err := s.DynamicAgentDelete(ctx, "globex", "desk", second.CreatedAt); err != nil || ok {
 		t.Fatalf("another tenant's delete = %v %v", ok, err)
 	}
 	holds("bob again")
@@ -140,9 +154,7 @@ func testDynamicAgentPutTakesAnExpired(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	gone := registration("desk", "ops")
 	gone.CreatedAt, gone.ExpiresAt = time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)
-	if err := s.DynamicAgentUpsert(ctx, gone); err != nil {
-		t.Fatal(err)
-	}
+	PutRegistration(t, s, gone)
 	next := registration("desk", "bob")
 	next.ExpiresAt = time.Now().Add(time.Hour)
 	if ok, err := s.DynamicAgentPut(ctx, next, time.Time{}); err != nil || !ok {
@@ -160,9 +172,7 @@ func testDynamicAgentPutTakesAnExpired(t *testing.T, s store.Store) {
 func RunAgentRegistrantOldReplace(t *testing.T, s store.Store, oldReplace func(created time.Time) error) {
 	t.Helper()
 	ctx := context.Background()
-	if ok, err := s.DynamicAgentPut(ctx, registration("desk", "bob"), time.Time{}); err != nil || !ok {
-		t.Fatalf("put = %v %v", ok, err)
-	}
+	PutRegistration(t, s, registration("desk", "bob"))
 	if a, err := s.DynamicAgentGet(ctx, "acme", "desk"); err != nil || a.Creator.Subject == nil {
 		t.Fatalf("registered by %+v (%v), want bob", a.Creator, err)
 	}
