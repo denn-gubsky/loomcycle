@@ -348,6 +348,7 @@ var intentExempt = map[string]string{
 	"authgate_external.go/retireGateTokensBeyond": "retirements a gate's sign-in makes (reductions inside a sign-in)",
 	"authgate_identity.go/joinFloorGroups":        "a sign-in's provisioning",
 	"authgate_identity.go/provision":              "a sign-in's provisioning",
+	"authgate_identity.go/syncAccessMode":         "a sign-in's provisioning, or the narrowing part of a recorded SCIM update",
 	"authgate_identity.go/syncGroupsWith":         "a sign-in's group sync",
 	"authgate_lifecycle.go/rejoinFloorGroups":     "a stage of a re-enable recorded by its caller",
 	"authgate_lifecycle.go/stripRemovedUser":      "a removal stage: takes access away",

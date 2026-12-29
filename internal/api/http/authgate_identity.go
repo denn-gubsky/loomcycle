@@ -66,7 +66,8 @@ var (
 	// errUnknownUser is the refusal an invitation may lift (RFC IV).
 	errUnknownUser = refused("unknown user (provision: known)")
 	// errAccountUnlinked: the account was unlinked from its user, and nobody
-	// linked it again. An invitation, an operator's word, lifts it too.
+	// linked it again. An invitation made since may lift it
+	// (store.GateInvitationRedeem has the rule).
 	errAccountUnlinked = refused("the account was unlinked")
 )
 
@@ -94,7 +95,8 @@ func (s *Server) identityGate(name string) (config.AuthGate, bool) {
 }
 
 // resolveAssertion maps an assertion to the (tenant, subject) it signs in as
-// and what that takes. It writes nothing.
+// and what that takes. It writes nothing. Beside errAccountUnlinked the target
+// is the user the account was unlinked from, for the audit record alone.
 func (s *Server) resolveAssertion(ctx context.Context, g config.AuthGate, a authgate.Assertion) (identity.Target, resolveAction, error) {
 	m := g.Identity
 	if m == nil {
@@ -130,10 +132,10 @@ func (s *Server) resolveAssertion(ctx context.Context, g config.AuthGate, a auth
 	// Asked before anything below could link the account or make a user for
 	// it. Read after the identity: an unlink writes both in one transaction,
 	// so whoever finds the identity gone finds this.
-	if _, out, err := s.store.UserIdentityUnlinked(ctx, fresh.TenantID, g.Name, a.Issuer, ext); err != nil {
+	if gone, out, err := s.store.UserIdentityUnlinked(ctx, fresh.TenantID, g.Name, a.Issuer, ext); err != nil {
 		return identity.Target{}, 0, err
 	} else if out {
-		return identity.Target{}, 0, errAccountUnlinked
+		return identity.Target{TenantID: gone.TenantID, Subject: gone.Subject}, 0, errAccountUnlinked
 	}
 	if m.Provision == config.ProvisionNever {
 		return identity.Target{}, 0, refused("unknown identity (provision: never)")
@@ -300,10 +302,10 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 		return identityLogin{}, errSessionsUnavailable
 	}
 	tgt, action, err := s.resolveOrRedeem(ctx, g, a, source)
-	if err != nil {
-		return identityLogin{}, err
-	}
 	out := identityLogin{TenantID: tgt.TenantID, Subject: tgt.Subject}
+	if err != nil {
+		return out, err
+	}
 	m := g.Identity
 	ext, _ := identity.ExternalSubject(a)
 	now := time.Now().UTC()
@@ -354,6 +356,9 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 			if gerr != nil || row.TenantID != tgt.TenantID || row.Subject != tgt.Subject {
 				return out, refused("the user is linked to another identity at this gate")
 			}
+		} else if errors.Is(err, store.ErrIdentityUnlinked) {
+			// Unlinked since resolveAssertion looked.
+			return out, errAccountUnlinked
 		} else if err != nil {
 			return out, err
 		}
@@ -372,12 +377,9 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 		s.recordAuthEvent(audit.Event{Action: "auth_provisioned", AuthGate: g.Name, TargetTenant: tgt.TenantID,
 			TargetSubject: tgt.Subject, AuthTargetAccessMode: user.AccessMode, AuthReason: "status " + user.Status})
 	} else if m.Trusted && store.ValidUserAccessMode(a.AccessMode) && a.AccessMode != user.AccessMode {
-		mode := a.AccessMode
-		if err := s.store.UserUpdate(ctx, tgt.TenantID, tgt.Subject, store.UserPatch{AccessMode: &mode}); err != nil {
+		if err := s.syncAccessMode(ctx, g, user, a.AccessMode); err != nil {
 			return out, err
 		}
-		s.recordAuthEvent(audit.Event{Action: "auth_access_mode_synced", AuthGate: g.Name, TargetTenant: tgt.TenantID,
-			TargetSubject: tgt.Subject, AuthTargetAccessMode: mode})
 	}
 	if m.SyncGroups {
 		if _, _, err := s.syncGroups(ctx, g, tgt.TenantID, tgt.Subject, identity.AssertedGroups(m, a)); err != nil {
@@ -395,6 +397,16 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 	}
 	out.Pending = user.Status == store.UserStatusPending
 	return out, nil
+}
+
+// syncAccessMode writes the access mode a trusted gate asserts for the user.
+func (s *Server) syncAccessMode(ctx context.Context, g config.AuthGate, u store.UserRow, mode string) error {
+	if err := s.store.UserUpdate(ctx, u.TenantID, u.Subject, store.UserPatch{AccessMode: &mode}); err != nil {
+		return err
+	}
+	s.recordAuthEvent(audit.Event{Action: "auth_access_mode_synced", AuthGate: g.Name, TargetTenant: u.TenantID,
+		TargetSubject: u.Subject, AuthTargetAccessMode: mode})
+	return nil
 }
 
 // joinFloorGroups adds a provisioned user to those of its new_user groups

@@ -922,7 +922,15 @@ func (s *Server) applySCIMUser(w http.ResponseWriter, r *http.Request, c scimCtx
 		s.scimAudit(c, "auth_scim_status_not_applied", row.Subject, "pending users are approved by an operator")
 	}
 	if u.Status != "disabled" && !disable {
-		if err := s.scimSyncUser(ctx, c, row, next); err != nil {
+		err := s.scimSyncUser(ctx, c, row, next)
+		if errors.Is(err, errAccountUnlinked) {
+			// Not a fault to repeat: it answers the same until somebody links
+			// the account again.
+			scimError(w, http.StatusForbidden, "", "the user's account was unlinked from this gate, so the change was applied "+
+				"only where it takes access away; an operator links the account again")
+			return
+		}
+		if err != nil {
 			slog.Error("scim: syncing a user failed", "gate", c.g.Name, "err", err)
 			scimError(w, http.StatusInternalServerError, "", "the change was applied in part; repeat it")
 			return
@@ -944,7 +952,29 @@ func (s *Server) scimSyncUser(ctx context.Context, c scimCtx, row store.SCIMUser
 	if errors.Is(err, errUserDisabled) {
 		return nil
 	}
+	if errors.Is(err, errAccountUnlinked) {
+		if nerr := s.scimNarrow(ctx, c, row.Subject, st.accessMode); nerr != nil {
+			return nerr
+		}
+	}
 	return err
+}
+
+// scimNarrow applies the one part of an update that takes access away to a user
+// whose account was unlinked: the unlink keeps the gate from giving them
+// anything, not from asking for less.
+func (s *Server) scimNarrow(ctx context.Context, c scimCtx, subject, asked string) error {
+	if !c.g.Identity.Trusted || asked != "isolated" {
+		return nil
+	}
+	u, err := s.store.UserGet(ctx, c.tenant, subject)
+	if err != nil {
+		return err
+	}
+	if u.AccessMode == asked {
+		return nil
+	}
+	return s.syncAccessMode(ctx, c.g, u, asked)
 }
 
 // scimAssertedGroups is the provider group names (the SCIM groups' keys) a
