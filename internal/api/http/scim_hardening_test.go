@@ -26,7 +26,6 @@ type hookStore struct {
 	scimUserGets      atomic.Int64
 	groupLists        atomic.Int64
 	failIdentityOf    string // the external id whose identity cannot be read
-	failBindings      atomic.Bool
 }
 
 func (h *hookStore) UserIdentityGet(ctx context.Context, gate, issuer, externalSubject string) (store.UserIdentityRow, error) {
@@ -34,13 +33,6 @@ func (h *hookStore) UserIdentityGet(ctx context.Context, gate, issuer, externalS
 		return store.UserIdentityRow{}, errors.New("injected: identity read failed")
 	}
 	return h.Store.UserIdentityGet(ctx, gate, issuer, externalSubject)
-}
-
-func (h *hookStore) AclBindingList(ctx context.Context, tenantID string, includeRetired bool) ([]store.AclBindingRow, error) {
-	if h.failBindings.Load() {
-		return nil, errors.New("injected: bindings read failed")
-	}
-	return h.Store.AclBindingList(ctx, tenantID, includeRetired)
 }
 
 func (h *hookStore) GroupsOfSubject(ctx context.Context, tenantID, subject string) ([]string, error) {
