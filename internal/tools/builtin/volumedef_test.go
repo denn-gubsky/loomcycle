@@ -934,3 +934,18 @@ func TestVolumeDefTool_CreateRefusesTheReservedInboxName(t *testing.T) {
 		t.Errorf("the refused create made a directory: %v", err)
 	}
 }
+
+// get of a volume whose row cannot be read is not "not found": the model would
+// take the volume for gone, and create it again or tell its user so.
+func TestVolumeDefTool_GetOfAnUnreadableVolumeIsATransientRefusal(t *testing.T) {
+	tool, ctx, _, cleanup := volumeDefFixture(t)
+	defer cleanup()
+	tool.Store = failingVolumeReads{tool.Store}
+	_, res := vdExec(t, tool, ctx, `{"op":"get","name":"work"}`)
+	if !res.IsError || res.Error == nil || !res.Error.Retryable || strings.Contains(res.Text, "not found") {
+		t.Fatalf("get = %+v (%+v), want a retryable refusal", res, res.Error)
+	}
+	if !strings.Contains(res.Text, "volume_unavailable") || strings.Contains(res.Text, "connection reset") {
+		t.Errorf("text %q, want volume_unavailable without the store's error", res.Text)
+	}
+}
