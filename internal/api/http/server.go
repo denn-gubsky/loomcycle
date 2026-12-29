@@ -328,6 +328,10 @@ type Server struct {
 	// background child's run row (resume_background.go); zero means the
 	// default. Tests set it.
 	childRecheckFirst time.Duration
+	// childAwaitBackstop overrides fanoutChildAwaitTimeout, how long a resumed
+	// fan-out parent waits for one child; zero means the default. Tests
+	// shorten it.
+	childAwaitBackstop time.Duration
 	// walkClock is the time a walk's own schedules run on, and its own
 	// webhooks' leases; nil is the wall clock. Tests set it.
 	walkClock walkClock

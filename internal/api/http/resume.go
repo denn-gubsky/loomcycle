@@ -2026,7 +2026,11 @@ func (c *resumedChildClock) observe(events []store.Event) {
 func (s *Server) awaitChildTerminal(ctx context.Context, childRunID string, clk *resumedChildClock) (store.Run, error) {
 	tick := time.NewTicker(fanoutChildPollInterval)
 	defer tick.Stop()
-	deadline := time.Now().Add(fanoutChildAwaitTimeout)
+	backstop := fanoutChildAwaitTimeout
+	if s.childAwaitBackstop > 0 {
+		backstop = s.childAwaitBackstop
+	}
+	deadline := time.Now().Add(backstop)
 	notFoundStreak, errStreak := 0, 0
 	for {
 		run, err := s.store.GetRun(ctx, childRunID)
@@ -2043,7 +2047,7 @@ func (s *Server) awaitChildTerminal(ctx context.Context, childRunID string, clk 
 			}
 			// Re-parked by a concurrent pause → don't penalize parked time.
 			if run.PauseState == store.PauseStatePaused || run.PauseState == store.PauseStatePausing {
-				deadline = time.Now().Add(fanoutChildAwaitTimeout)
+				deadline = time.Now().Add(backstop)
 			}
 		default:
 			var nf *store.ErrNotFound
@@ -2057,7 +2061,7 @@ func (s *Server) awaitChildTerminal(ctx context.Context, childRunID string, clk 
 			}
 		}
 		if time.Now().After(deadline) {
-			return store.Run{}, fmt.Errorf("child run %s did not reach terminal within %s", childRunID, fanoutChildAwaitTimeout)
+			return store.Run{}, fmt.Errorf("child run %s did not reach terminal within %s", childRunID, backstop)
 		}
 		select {
 		case <-ctx.Done():
