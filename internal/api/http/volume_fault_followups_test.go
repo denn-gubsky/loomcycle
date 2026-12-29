@@ -497,7 +497,7 @@ func TestResume_RefusedTopLevelRunIsLeftForTheNextPass(t *testing.T) {
 	if report := e.srv.resumePausedRunsReport(context.Background()); len(report.Warnings) != 1 {
 		t.Fatalf("report = %+v, want the run refused", report)
 	}
-	if _, pending := e.srv.busyResumes.Load(run.ID); pending {
+	if _, pending := e.srv.resumeRetries.Load(run.ID); pending {
 		t.Error("a retry is pending for a run nobody waits for")
 	}
 }

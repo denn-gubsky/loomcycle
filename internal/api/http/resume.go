@@ -182,17 +182,23 @@ func (s *Server) resumePausedRunsReport(ctx context.Context) resumeReport {
 		r.Warnings = []string{fmt.Sprintf("list paused runs: %v", err)}
 		return r
 	}
-	var resumedChildren []store.Run
-	for _, run := range childrenFirst(paused) {
+	ordered := childrenFirst(paused)
+	var resumedChildren, refusedChildren []store.Run
+	resumed := map[string]bool{}
+	for _, run := range ordered {
 		if err := s.resumePausedRun(run); err != nil {
 			if errors.Is(err, errRunAlreadyLive) {
 				r.AlreadyLive++
 				continue
 			}
 			r.Warnings = append(r.Warnings, fmt.Sprintf("run %s (%s): %v", run.ID, run.Agent, err))
+			if run.ParentRunID != "" {
+				refusedChildren = append(refusedChildren, run)
+			}
 			continue
 		}
 		r.Resumed++
+		resumed[run.ID] = true
 		if run.ParentRunID != "" {
 			resumedChildren = append(resumedChildren, run)
 		}
@@ -204,6 +210,17 @@ func (s *Server) resumePausedRunsReport(ctx context.Context) resumeReport {
 	for _, run := range resumedChildren {
 		if reason, orphaned := s.orphanedBy(ctx, run); orphaned {
 			s.cancelReg.Cancel(run.AgentID, "cancelled on resume: "+reason)
+		}
+	}
+	// A child refused by a store fault (its volume, its owner, its caller's
+	// rules) stays paused for the next pass, but its parent may be running
+	// again already and wait for it, and on one replica the boot pass is the
+	// only one. So it is tried again here. Parents first: a refused child is
+	// itself waited for by its own. A refused run nobody waits for is left to
+	// the next pass.
+	for _, run := range slices.Backward(refusedChildren) {
+		if _, retrying := s.resumeRetries.Load(run.ParentRunID); retrying || resumed[run.ParentRunID] {
+			s.retryResume(run.ID)
 		}
 	}
 	if r.Resumed > 0 || r.AlreadyLive > 0 || len(r.Warnings) > 0 {
@@ -663,7 +680,7 @@ func (s *Server) runResumed(l resumedLaunch) {
 		if requeue {
 			s.unclaimPausedRun(run.ID)
 			s.runPhase("resume.requeue")
-			s.retryBusyResume(run.ID)
+			s.retryResume(run.ID)
 		}
 	}()
 	// RFC X Phase 3: reconcile a parked fan-out parent BEFORE acquiring a run
@@ -872,41 +889,44 @@ func (a *sessionAway) back(ctx context.Context, sessionID string) error {
 	}
 }
 
-// busyResumeBackoff is how long a paused run refused because its session was
-// busy waits before each new try, about 14 minutes in all. A busy session is
-// a turn in progress, which ends; the last wait repeats until the cap.
-var busyResumeBackoff = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 5 * time.Second,
+// resumeRetryBackoff is how long a paused run whose resume was refused waits
+// before each new try, about 14 minutes in all: a busy session is a turn in
+// progress, which ends, and a store fault passes. The whole of it is within
+// fanoutChildAwaitTimeout, which a waiting parent allows its child.
+var resumeRetryBackoff = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 5 * time.Second,
 	15 * time.Second, 30 * time.Second, 60 * time.Second, 120 * time.Second, 120 * time.Second,
 	120 * time.Second, 120 * time.Second, 120 * time.Second, 120 * time.Second, 120 * time.Second}
 
-// retryIfBusy schedules retryBusyResume when err is a busy session, and
-// returns err.
+// retryIfBusy schedules retryResume when err is a busy session, and returns
+// err.
 func (s *Server) retryIfBusy(runID string, err error) error {
 	if errors.Is(err, runner.ErrSessionBusy) {
-		s.retryBusyResume(runID)
+		s.retryResume(runID)
 	}
 	return err
 }
 
-// retryBusyResume tries again, in this process, to resume a run refused
-// because its session was busy. Nothing else would on a single replica: the
+// retryResume tries again, in this process, to resume a run whose resume was
+// refused and left it paused: its session was busy, or a store fault refused a
+// child its parent waits for. Nothing else would on a single replica: the
 // boot pass has run, the periodic pass needs a cluster, and /v1/_resume
 // resumes the runtime, not paused rows. One retry per run at a time. It
 // stops with the server (lifetime), when the run resumes, when it is no
-// longer paused (another pass took it, or it ended), on a store fault, or at
-// the cap — the last two said loudly, since the row then stays paused until
-// the next restart. While the runtime is paused (an operator's pause, or this
-// process's shutdown) it claims nothing and waits, as the periodic pass
-// does: a run started then would only park again, or be cut off.
-func (s *Server) retryBusyResume(runID string) {
-	if _, pending := s.busyResumes.LoadOrStore(runID, true); pending {
+// longer paused (another pass took it, or it ended), on a fault reading the
+// run itself, or at the cap — the last two said loudly, since the row then
+// stays paused until the next restart. While the runtime is paused (an
+// operator's pause, or this process's shutdown) it claims nothing and waits,
+// as the periodic pass does: a run started then would only park again, or be
+// cut off.
+func (s *Server) retryResume(runID string) {
+	if _, pending := s.resumeRetries.LoadOrStore(runID, true); pending {
 		return
 	}
 	life := s.lifetime()
-	safego.Go(life, "resume.busy_retry", func() {
-		defer s.busyResumes.Delete(runID)
-		for i := 0; i < len(busyResumeBackoff); {
-			t := time.NewTimer(busyResumeBackoff[i])
+	safego.Go(life, "resume.retry", func() {
+		defer s.resumeRetries.Delete(runID)
+		for i := 0; i < len(resumeRetryBackoff); {
+			t := time.NewTimer(resumeRetryBackoff[i])
 			select {
 			case <-life.Done():
 				t.Stop()
@@ -919,7 +939,7 @@ func (s *Server) retryBusyResume(runID string) {
 			i++
 			run, err := s.store.GetRun(life, runID)
 			if err != nil {
-				slog.Error("resume: reading a run refused for a busy session failed; it stays paused until the next restart", "run_id", runID, "err", err)
+				slog.Error("resume: reading a run to resume it again failed; it stays paused until the next restart", "run_id", runID, "err", err)
 				return
 			}
 			if run.Status != store.RunRunning || run.PauseState != store.PauseStatePaused {
@@ -929,14 +949,13 @@ func (s *Server) retryBusyResume(runID string) {
 			if err == nil || errors.Is(err, errRunAlreadyLive) {
 				return
 			}
-			if !errors.Is(err, runner.ErrSessionBusy) {
-				// Not the error's text: a resolve failure can name provider
-				// configuration. Why it was refused is on the run's row.
-				slog.Warn("resume: a run refused for a busy session was not resumed on retry", "run_id", runID)
-				return
-			}
+			// Refused again: the next try finds a run this one failed or
+			// cancelled no longer paused, and stops. The error's text is not
+			// logged, since a resolve failure can name provider configuration;
+			// a run left paused has no reason on its row either.
+			slog.Warn("resume: a paused run was refused again", "run_id", runID, "try", i, "session_busy", errors.Is(err, runner.ErrSessionBusy))
 		}
-		slog.Error("resume: a paused run's session stayed busy; it stays paused until the next restart or resume pass", "run_id", runID)
+		slog.Error("resume: a paused run was refused on every try; it stays paused until the next restart or resume pass", "run_id", runID)
 	})
 }
 
@@ -2018,9 +2037,9 @@ func (c *resumedChildClock) observe(events []store.Event) {
 //     whole backstop silently — surface it after a short streak).
 //
 // A child that a CONCURRENT pause re-parks (pause_state set, Status still
-// 'running') is alive, not wedged: its presence RESETS the deadline so a long
-// second pause doesn't turn a healthy parked child into a spurious timeout
-// error. ctx (the parent's runCtx) cancellation — operator cancel — always wins.
+// 'running') is alive, not wedged: while the runtime is paused its presence
+// RESETS the deadline so a long second pause doesn't turn a healthy parked
+// child into a spurious timeout error. ctx (the parent's runCtx) cancellation — operator cancel — always wins.
 // clk, when set, is the child's own timeout_ms: past it the child's row is
 // returned with errResumedChildTimedOut.
 func (s *Server) awaitChildTerminal(ctx context.Context, childRunID string, clk *resumedChildClock) (store.Run, error) {
@@ -2045,8 +2064,10 @@ func (s *Server) awaitChildTerminal(ctx context.Context, childRunID string, clk 
 			if clk != nil && !s.runtimePaused() && clk.expired(ctx, s.store, run, time.Now()) {
 				return run, errResumedChildTimedOut
 			}
-			// Re-parked by a concurrent pause → don't penalize parked time.
-			if run.PauseState == store.PauseStatePaused || run.PauseState == store.PauseStatePausing {
+			// Re-parked by a concurrent pause → don't penalize parked time. A
+			// child paused while the runtime runs is one whose resume was
+			// refused, and its wait counts: nothing may ever resume it.
+			if s.runtimePaused() && (run.PauseState == store.PauseStatePaused || run.PauseState == store.PauseStatePausing) {
 				deadline = time.Now().Add(backstop)
 			}
 		default:
