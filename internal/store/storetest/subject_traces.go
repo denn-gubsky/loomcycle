@@ -269,13 +269,17 @@ func testSubjectTracesAgentRegistrants(t *testing.T, s store.Store) {
 		put(tenant, "alices", by)
 	}
 	put("acme", "bobs", by("acme", "bob"))
-	if done := traceErase(t, s, "acme", "alice"); done[store.SubjectTraceDefinitionHolders] != 1 {
-		t.Errorf("cleared %v, want 1 registration", done)
+	// Bob's too, made by a run also held to alice: he stays its registrant.
+	held := by("acme", "bob")
+	held.Subject.HeldTo = []authz.SubjectRef{*by("acme", "alice").Subject}
+	put("acme", "held", held)
+	if done := traceErase(t, s, "acme", "alice"); done[store.SubjectTraceDefinitionHolders] != 2 {
+		t.Errorf("cleared %v, want 2 registrations", done)
 	}
 	for _, c := range []struct {
 		tenant, name string
 		want         store.DefPromoter
-	}{{"acme", "alices", store.DefPromoter{}}, {"acme", "bobs", by("acme", "bob")}, {"globex", "alices", by("globex", "alice")}} {
+	}{{"acme", "alices", store.DefPromoter{}}, {"acme", "bobs", by("acme", "bob")}, {"acme", "held", by("acme", "bob")}, {"globex", "alices", by("globex", "alice")}} {
 		got, err := s.DynamicAgentGet(ctx, c.tenant, c.name)
 		if err != nil || !reflect.DeepEqual(got.Creator, c.want) {
 			t.Errorf("%s/%s: registered by %+v (%v), want %+v", c.tenant, c.name, got.Creator, err, c.want)

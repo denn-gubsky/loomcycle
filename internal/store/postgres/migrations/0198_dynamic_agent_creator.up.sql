@@ -6,6 +6,10 @@
 -- in the form 0194 gave the creator of a volume: the authz.SubjectRef JSON (ids
 -- only, never a bearer) and the class.
 --
+-- The JSON also has registered_at, the row's created_at in microseconds. A
+-- server from before this migration replaces a row and leaves these columns as
+-- they were; the record then does not match created_at and reads as unknown.
+--
 --   creator_class NULL      — registered before this migration: unknown, so
 --                             only an operator may remove or replace it.
 --   class set, subject ''   — recorded; nobody was on the call's ctx.

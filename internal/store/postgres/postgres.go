@@ -4596,7 +4596,7 @@ func (s *Store) putDynamicAgent(ctx context.Context, a store.DynamicAgent, onlyI
 	if expiresAt.IsZero() {
 		expiresAt = time.Unix(0, 0).UTC()
 	}
-	creator, class, err := sqlshared.DefPromoterArgs(a.Creator)
+	creator, class, err := sqlshared.DynamicAgentCreatorArgs(a.Creator, createdAt)
 	if err != nil {
 		return false, fmt.Errorf("dynamic_agents: %w", err)
 	}
@@ -4634,7 +4634,7 @@ func (s *Store) DynamicAgentGet(ctx context.Context, tenantID, name string) (sto
 		return store.DynamicAgent{}, fmt.Errorf("dynamic_agents: get: %w", err)
 	}
 	a.Definition = []byte(defStr)
-	a.Creator = sqlshared.DynamicAgentCreator(creator, class)
+	a.Creator = sqlshared.DynamicAgentCreator(creator, class, a.CreatedAt)
 	// Normalise the "no expiry" marker back to zero-value Time so
 	// callers (and the connector layer) see a consistent shape across
 	// SQLite (0 unix-ns) and Postgres ('epoch').
@@ -4666,7 +4666,7 @@ func (s *Store) DynamicAgentList(ctx context.Context) ([]store.DynamicAgent, err
 			return nil, fmt.Errorf("dynamic_agents: list scan: %w", err)
 		}
 		a.Definition = []byte(defStr)
-		a.Creator = sqlshared.DynamicAgentCreator(creator, class)
+		a.Creator = sqlshared.DynamicAgentCreator(creator, class, a.CreatedAt)
 		if a.ExpiresAt.Unix() == 0 {
 			a.ExpiresAt = time.Time{}
 		}

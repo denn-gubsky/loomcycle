@@ -312,8 +312,15 @@ func subjectHolders(ctx context.Context, q Querier, table subjectHolderTable, te
 		if len(held) == len(ref.HeldTo) {
 			continue
 		}
-		ref.HeldTo = held
-		b, err := json.Marshal(ref)
+		// Only held_to: a registered agent's record says more than the subject.
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(stored), &rec); err != nil {
+			return nil, err
+		}
+		if rec["held_to"] = held; len(held) == 0 {
+			delete(rec, "held_to")
+		}
+		b, err := json.Marshal(rec)
 		if err != nil {
 			return nil, err
 		}

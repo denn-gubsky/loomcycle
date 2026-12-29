@@ -11481,7 +11481,7 @@ func (s *Store) putDynamicAgent(ctx context.Context, a store.DynamicAgent, onlyI
 	if !a.ExpiresAt.IsZero() {
 		expiresAtNS = a.ExpiresAt.UnixNano()
 	}
-	creator, class, err := sqlshared.DefPromoterArgs(a.Creator)
+	creator, class, err := sqlshared.DynamicAgentCreatorArgs(a.Creator, createdAt)
 	if err != nil {
 		return false, fmt.Errorf("dynamic_agents: %w", err)
 	}
@@ -11519,8 +11519,8 @@ func (s *Store) DynamicAgentGet(ctx context.Context, tenantID, name string) (sto
 		}
 		return store.DynamicAgent{}, fmt.Errorf("dynamic_agents: get: %w", err)
 	}
-	a.Creator = sqlshared.DynamicAgentCreator(creator, class)
 	a.CreatedAt = time.Unix(0, createdAtNS)
+	a.Creator = sqlshared.DynamicAgentCreator(creator, class, a.CreatedAt)
 	if expiresAtNS > 0 {
 		a.ExpiresAt = time.Unix(0, expiresAtNS)
 	}
@@ -11548,8 +11548,8 @@ func (s *Store) DynamicAgentList(ctx context.Context) ([]store.DynamicAgent, err
 		if err := rows.Scan(&a.TenantID, &a.Name, &a.Definition, &createdAtNS, &expiresAtNS, &a.Description, &creator, &class); err != nil {
 			return nil, fmt.Errorf("dynamic_agents: list scan: %w", err)
 		}
-		a.Creator = sqlshared.DynamicAgentCreator(creator, class)
 		a.CreatedAt = time.Unix(0, createdAtNS)
+		a.Creator = sqlshared.DynamicAgentCreator(creator, class, a.CreatedAt)
 		if expiresAtNS > 0 {
 			a.ExpiresAt = time.Unix(0, expiresAtNS)
 		}
