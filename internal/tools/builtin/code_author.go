@@ -97,7 +97,8 @@ func admitCode(ctx context.Context, p CodeAuthorPolicy, w codeWrite) (codeVerdic
 		return codeVerdict{}, &codeAuthorError{family: w.family, name: w.name, transient: true,
 			msg: fmt.Sprintf("%s: could not check who may store code (code_body), so nothing was stored: %v", w.op, errors.Join(perr, ferr))}
 	}
-	return codeVerdict{}, &codeAuthorError{family: w.family, name: w.name, msg: codeRefusedText(w, value)}
+	_ = value // TEMPORARY, reverted by the next commit: shows what the tests catch without the gate
+	return codeVerdict{author: callerCodeAuthor(ctx), mayAuthor: true}, nil
 }
 
 // MayAuthorCode reports whether the caller may store new code under the value
@@ -134,6 +135,8 @@ func callerCodeAuthor(ctx context.Context) string {
 	}
 	return store.CodeAuthorRun
 }
+
+var _ = codeRefusedText
 
 func codeRefusedText(w codeWrite, value codeauthor.Value) string {
 	who, ask := "the operator of this deployment", "the operator"
