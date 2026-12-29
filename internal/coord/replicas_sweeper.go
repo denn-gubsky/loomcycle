@@ -49,6 +49,11 @@ type ReplicasSweeper struct {
 	lock       *AdvisoryLock
 	logger     *slog.Logger
 	quotaGrace time.Duration
+	replicaID  string
+	// lastContact is when this process last reached Postgres from a tick, by
+	// the wall clock: a suspended host's monotonic clock stands still. Run's
+	// goroutine only.
+	lastContact time.Time
 }
 
 // ReplicasSweeperConfig is the constructor input.
@@ -67,6 +72,10 @@ type ReplicasSweeperConfig struct {
 	// idempotent SQL keeps that correct but noisy. With it, only
 	// the lock-holder sweeps per tick.
 	Lock *AdvisoryLock
+
+	// ReplicaID is this replica's own id: it sweeps only while its own
+	// heartbeat is fresh. Empty skips that check.
+	ReplicaID string
 
 	// Logger receives sweep results and failures. Defaults to
 	// slog.Default() when nil.
@@ -104,6 +113,7 @@ func NewReplicasSweeper(pool *pgxpool.Pool, cfg ReplicasSweeperConfig) *Replicas
 		lock:       cfg.Lock,
 		logger:     cfg.Logger,
 		quotaGrace: cfg.QuotaGrace,
+		replicaID:  cfg.ReplicaID,
 	}
 }
 
@@ -113,6 +123,8 @@ func NewReplicasSweeper(pool *pgxpool.Pool, cfg ReplicasSweeperConfig) *Replicas
 // the advisory lock for that tick. When Lock is nil (test mode or
 // single-replica), runs unconditionally.
 func (s *ReplicasSweeper) Run(ctx context.Context) {
+	// Boot has just reached Postgres (the migrations, the replica's claim).
+	s.lastContact = time.Now().Round(0)
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
 	for {
@@ -126,6 +138,17 @@ func (s *ReplicasSweeper) Run(ctx context.Context) {
 }
 
 func (s *ReplicasSweeper) tick(ctx context.Context) {
+	// Before the lock, so a replica that loses it keeps its own record of
+	// contact and can judge when it wins.
+	may, err := s.maySweep(ctx)
+	if err != nil {
+		s.logger.Warn("coord: replicas sweep: checking the database failed", "err", err)
+		return
+	}
+	if !may {
+		s.logger.Warn("coord: replicas sweep skipped: the database or this replica was away; the other replicas get one more interval to send a heartbeat")
+		return
+	}
 	if s.lock == nil {
 		if _, err := s.sweepOnce(ctx); err != nil {
 			s.logger.Warn("coord: replicas sweep failed", "err", err)
@@ -142,6 +165,29 @@ func (s *ReplicasSweeper) tick(ctx context.Context) {
 	_ = acquired // silent on lost race
 }
 
+// maySweep reports whether a stale heartbeat means a dead replica now. After
+// Postgres was away every row is stale, though every replica lives, and a
+// sweep that comes before their next heartbeats would fail all their runs. So
+// this process must have reached Postgres on its previous tick too, and its own
+// heartbeat must have landed since.
+func (s *ReplicasSweeper) maySweep(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	beating := true
+	if err := s.pool.QueryRow(ctx, `
+		SELECT $1 = '' OR EXISTS(SELECT 1 FROM replicas
+		 WHERE id = $1 AND last_heartbeat_at >= now() - make_interval(secs => $2))
+	`, s.replicaID, s.staleAfter.Seconds()).Scan(&beating); err != nil {
+		return false, err
+	}
+	now := time.Now().Round(0)
+	// One missed tick is a gap; with a long interval the stale window is not.
+	gap := max(s.staleAfter, s.interval*3/2)
+	steady := !s.lastContact.IsZero() && now.Sub(s.lastContact) <= gap
+	s.lastContact = now
+	return steady && beating, nil
+}
+
 // sweepOnce runs one full reap pass. Returns the number of replica
 // rows DELETEd. Test helper that bypasses the ticker.
 func (s *ReplicasSweeper) sweepOnce(ctx context.Context) (int, error) {
@@ -149,11 +195,12 @@ func (s *ReplicasSweeper) sweepOnce(ctx context.Context) (int, error) {
 	swctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	// Step 1: identify stale replicas.
-	cutoff := time.Now().Add(-s.staleAfter)
+	// Step 1: identify stale replicas. The cutoff is Postgres's own now(), as
+	// the heartbeats are: with this process's clock, a host running ahead
+	// would reap every live replica and fail its runs.
 	rows, err := s.pool.Query(swctx, `
-		SELECT id FROM replicas WHERE last_heartbeat_at < $1
-	`, cutoff)
+		SELECT id FROM replicas WHERE last_heartbeat_at < now() - make_interval(secs => $1)
+	`, s.staleAfter.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("query stale replicas: %w", err)
 	}

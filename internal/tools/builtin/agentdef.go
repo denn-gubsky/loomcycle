@@ -108,6 +108,11 @@ type AgentDef struct {
 	// nothing now (the workspace bookkeeping, G43). Nil while workspaces are
 	// off: nothing is checked.
 	Routes EgressRouteResolver
+
+	// Credentials answers whether a credential an inline webhook's header
+	// names may be sent to the webhook's url. Nil: not checked here; the call
+	// is (hooks.Dispatcher).
+	Credentials *PeerCredentials
 }
 
 // EgressRouteResolver answers, for a tenant, why each route name that
@@ -2898,7 +2903,15 @@ func (a *AgentDef) checkHooks(ctx context.Context, name string, def mergedDef, p
 		return err
 	}
 	src := hooks.Source{Owner: "agent:" + name, Tenant: tools.RunIdentity(ctx).TenantID}
-	return hooks.Resolve(ctx, src, def.Hooks, def.ToolHooks, HookDefLookup(a.Store), hooks.Permits{}, hooks.NewSet())
+	if err := hooks.Resolve(ctx, src, def.Hooks, def.ToolHooks, HookDefLookup(a.Store), hooks.Permits{}, hooks.NewSet()); err != nil {
+		return err
+	}
+	if tools.RunID(ctx) != "" {
+		// The parent's hooks, unchanged (above): a run cannot repair them, and
+		// each call is held to the rule.
+		return nil
+	}
+	return toolHookCredentialRefusal(ctx, a.Credentials, src.Tenant, def.Hooks, def.ToolHooks)
 }
 
 // sameHooks reports whether def carries exactly the hooks of parent (a stored

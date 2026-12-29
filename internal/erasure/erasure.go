@@ -661,6 +661,11 @@ func (s *Service) eraseSQLMemory(ctx context.Context, tenant, subject string, dr
 	} else {
 		deleted[pictureRequestPlane] = n
 	}
+	if n, err := s.documentNameRows(ctx, tenant, subject, !dryRun); err != nil {
+		fail(documentNamesPlane, err)
+	} else {
+		deleted[documentNamesPlane] = n
+	}
 }
 
 // ExecuteRequest carries a resolved erasure. Tenant is authoritative and comes
@@ -819,6 +824,11 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 		} else {
 			rep.Tier1.set(pictureRequestPlane, int64(n))
 		}
+		if n, err := s.documentNameRows(ctx, tenant, subject, false); err != nil {
+			fail(documentNamesPlane, err)
+		} else {
+			rep.Tier1.set(documentNamesPlane, int64(n))
+		}
 	} else {
 		sqlMemUnexamined = true
 	}
@@ -850,6 +860,7 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 	} else {
 		keptTemplates = n
 	}
+	traceNotes := s.reportSubjectTraces(ctx, tenant, subject, rep.Tier1.set, fail)
 
 	// ---- tier 2 ----
 	if counts, err := s.Store.AuthSubjectCount(ctx, tenant, subject); err != nil {
@@ -972,6 +983,7 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 		"counts are live rows: expired and superseded rows are excluded, because they are invisible to every read and counting them would overstate what is held.",
 	}
 	rep.Notes = append(rep.Notes, aclNotes...)
+	rep.Notes = append(rep.Notes, traceNotes...)
 	if keptTemplates > 0 {
 		rep.Notes = append(rep.Notes, keptTenantTemplates(keptTemplates))
 	}
@@ -1049,7 +1061,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 		"acl_memberships", "acl_bindings", "acl_token_bindings",
 		"credentials", "token_limits", "usage_carry", "interrupts", outboundDeliveryPlane, surfacePresencePlane, surfaceMembersPlane,
 		surfaceMediaPlane,
-	}, store.AuthSubjectFamilies()...) {
+	}, append(store.AuthSubjectFamilies(), store.SubjectTraceErasedFamilies()...)...) {
 		res.Deleted[plane] = 0
 	}
 	if s.SqlMem != nil {
@@ -1057,6 +1069,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 		res.Deleted[renderActorPlane] = 0
 		res.Deleted[syncBindingPlane] = 0
 		res.Deleted[pictureRequestPlane] = 0
+		res.Deleted[documentNamesPlane] = 0
 	}
 	if s.ListTokens != nil && s.RetireTokens != nil {
 		res.Deleted["operator_tokens"] = 0
@@ -1272,18 +1285,10 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	s.eraseDurableWorkspaces(ctx, tenant, subject, req.DryRun, &res, fail)
 	s.eraseSurfaceTraces(ctx, tenant, subject, media, req.DryRun, &res, fail)
 
+	tracesGone := s.eraseSubjectTraces(ctx, tenant, subject, req.DryRun, &res, fail)
+
 	// ---- chats LAST ----
-	if req.DryRun {
-		res.Deleted["chats"] = len(sessions)
-	} else {
-		for _, id := range sessions {
-			if err := s.Store.DeleteSessionCascade(ctx, id); err != nil {
-				fail("chats", err)
-				continue
-			}
-			res.Deleted["chats"]++
-		}
-	}
+	s.eraseChats(ctx, sessions, tracesGone, req.DryRun, &res, fail)
 
 	// After every plane, so the event follows the erasure rather than racing it:
 	// a consumer re-checks the subject against what is left.
@@ -1293,6 +1298,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 
 	res.Retained["usage_ledger"] = retainedUsageLedger
 	res.Retained["audit_chain"] = retainedAuditChain
+	s.retainSubjectTraces(ctx, tenant, subject, &res, fail)
 	if line, err := s.telemetryContentResidue(ctx, tenant); err != nil {
 		fail("tenant_telemetry_content", err)
 	} else if line != "" {
@@ -1305,13 +1311,13 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 				"judgement call about someone else's scope, not a mechanical erasure.",
 			res.Residue.Rows, strings.Join(res.Residue.Scopes, ", "))
 	}
-	res.Notes = []string{
+	res.Notes = append([]string{
 		"tier-3 residue is traceable ONLY through the subject's chats, which this operation " +
 			"deletes. It is measured before anything is removed — but once the chats are gone " +
 			"no later query can find it again, and a report run afterwards will show residue 0 " +
 			"while the facts remain. THIS RESPONSE IS THE ONLY DURABLE RECORD OF WHAT WAS NOT " +
 			"REACHED — retain it.",
-	}
+	}, res.Notes...)
 	if req.DryRun {
 		res.Notes = append(res.Notes,
 			"DRY RUN — nothing was deleted. Re-send with dry_run:false and confirm:<subject> to execute.")
@@ -1322,6 +1328,31 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 				"the operation is idempotent.")
 	}
 	return res, nil
+}
+
+// eraseChats deletes the subject's chats, once what is found through them is
+// gone (tracesGone). The evaluations of the subject's runs and what was queued
+// from their chats are found only that way: with the chats gone too, a re-run
+// would find neither and report a clean erasure.
+func (s *Service) eraseChats(ctx context.Context, sessions []string, tracesGone, dryRun bool, res *Result, fail func(string, error)) {
+	if dryRun {
+		res.Deleted["chats"] = len(sessions)
+		return
+	}
+	if !tracesGone {
+		if len(sessions) > 0 {
+			fail("chats", errors.New("the chats were left in place because the rows found through them could not all be "+
+				"removed; re-run the erasure"))
+		}
+		return
+	}
+	for _, id := range sessions {
+		if err := s.Store.DeleteSessionCascade(ctx, id); err != nil {
+			fail("chats", err)
+			continue
+		}
+		res.Deleted["chats"]++
+	}
 }
 
 // retainedAccountTombstone names the users row an erasure keeps.

@@ -212,11 +212,9 @@ func TestMakeHeartbeat_NoOpWhenRunIDEmpty(t *testing.T) {
 	}
 }
 
-// TestMakeHeartbeat_PropagatesNotFoundSilently — the store returns
-// store.ErrNotFound for a stale run_id (sweeper already collected
-// it); the heartbeat closure logs but continues without panic. Sanity
-// that the existing log-only error handling survives the timeout
-// bump.
+// TestMakeHeartbeat_PropagatesNotFoundSilently — a heartbeat of a run
+// with no row, that is not live here either, stops nothing and does not
+// panic.
 func TestMakeHeartbeat_PropagatesNotFoundSilently(t *testing.T) {
 	srv, _, _, cleanup := makeHeartbeatTestServer(t)
 	defer cleanup()
@@ -228,11 +226,6 @@ func TestMakeHeartbeat_PropagatesNotFoundSilently(t *testing.T) {
 		t.Fatal("makeHeartbeat returned nil for non-empty runID")
 	}
 	hb() // must complete without panic
-	// SQLite's UpdateHeartbeat is a no-op UPDATE for missing rows
-	// (status='running' guard excludes the row from the update set
-	// rather than erroring), so the log may be empty here. If a
-	// future store change DOES return ErrNotFound, we still want
-	// the closure to log + return.
 	_ = logOf()
 	_ = errors.New // keep import used
 }

@@ -136,7 +136,8 @@ subject created: a run cannot remove one a person made by hand, not even that
 person's own run. The subject is that of the token the run was started with, not
 the run's `user_id`: runs an app starts with one token for all its users can
 remove each other's volumes, and so can runs with no recorded caller. A volume
-made before the creator was recorded is an operator's to change. A deleted
+made before the creator was recorded is an operator's to change. So is one whose
+creator was erased. A deleted
 volume's files stay its creator's too: while they are on disk, only that creator
 or an operator may `create` the name again (to `purge` them, create it first). An
 operator who does becomes the creator, and the answer has a `warning`. Everyone in the tenant can still `get`, `list` and bind it, and an

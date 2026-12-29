@@ -1577,6 +1577,7 @@ func (s *Server) reconcileFanoutParent(ctx context.Context, run store.Run, runEv
 	// stale-run sweeper (default 10m) would otherwise reap the parent
 	// mid-reconcile if a child legitimately runs longer than the cutoff.
 	hbStop := make(chan struct{})
+	beat := s.makeHeartbeat(run.ID)
 	safego.Go(ctx, "resume.fanout_heartbeat", func() {
 		t := time.NewTicker(fanoutHeartbeatInterval)
 		defer t.Stop()
@@ -1589,11 +1590,7 @@ func (s *Server) reconcileFanoutParent(ctx context.Context, run store.Run, runEv
 			case <-t.C:
 				// One pulse at a time: a pulse that panicked must not stop
 				// the rest, or the sweeper reaps the parent mid-reconcile.
-				safego.Run(ctx, "resume.fanout_heartbeat", func() {
-					if err := s.store.UpdateHeartbeat(ctx, run.ID); err != nil {
-						slog.Warn("resume: fan-out parent heartbeat pump failed", "run_id", run.ID, "err", err)
-					}
-				})
+				safego.Run(ctx, "resume.fanout_heartbeat", beat)
 			}
 		}
 	})

@@ -298,7 +298,7 @@ It answers a question a secret store otherwise cannot. When the destination of a
 
 | `allowed_urls` | Meaning |
 |---|---|
-| left out | no restriction, as before |
+| left out | no restriction. A hook's header does not send such a credential (below) |
 | `[]` | the value is sent nowhere. It can still be compared against, which is what a webhook signing secret needs |
 | a list | the value is sent only to a URL under one entry |
 
@@ -312,8 +312,16 @@ It answers a question a secret store otherwise cannot. When the destination of a
   - a git source for an ephemeral volume: the repository's URL.
 
   A provider key names no destination, and a restricted credential does **not** resolve there — and, like an expired one, nothing is used in its place: the provider call fails naming it instead of taking the operator's key.
+- **A hook's header credential needs `allowed_urls`.** A webhook hook sends a `$cred:`, `$ghapp:` or `$oauth:` header only when the credential's `allowed_urls` cover the hook's URL. This is one rule for every author, an admin and the server's yaml included, and for every place a hook is attached. Saving a HookDef, agent, team or channel whose hook breaks it is refused. Each call checks again, so a credential changed later, and a hook stored earlier, are held to it too: the hook is then **not called**, and its `fail_mode` decides (`open`, the default, goes on without the hook; `closed` stops the call). The server logs one warning per hook and credential, `hooks: hook not called: its header credential has no allowed_urls`, with the hook, its tenant and the credential's name. A hook's `signing_secret` is not sent, so it needs no list.
+
+  **Upgrade note.** Before, a hook sent a credential that had no `allowed_urls` to any URL. After the upgrade such a hook is not called until the credential is stored again with a list. For each hook with a credential in a header:
+  1. Find the credential's `allowed_urls` with `CredentialDef op=list`.
+  2. If it has none, create it again with the same name and scope, its value, and `allowed_urls` that cover the hook's URL. The value has to be given again, because the list is sealed with it. The hook itself needs no change.
+  3. If the hook's URL is `http://`, move it to https. A hook sends no credential over http, not even to a host on `LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST`.
+
+  A credential with a list no longer resolves as a provider key. If one credential serves both uses, store it under two names.
 - **A webhook's verification secret is compared, never sent.** A webhook's `auth.secret: "$cred:<name>"` (and its `previous_secret`) is a tenant-level credential of the webhook's own tenant, which the receiver checks a request's signature or token against. It resolves whatever its list says, so store it with `allowed_urls: []`: then it can verify deliveries and can never be sent anywhere (`Context.help input-webhooks`).
-- **A request carrying a restricted credential follows no redirect.** The request's URL was checked; a redirect is the server choosing another one, and an HTTP client forwards most headers to it (a custom header such as `X-API-Key` to any host). So the redirect is refused and the call fails. An unrestricted credential follows redirects as before.
+- **A request carrying a restricted credential follows no redirect.** The request's URL was checked; a redirect is the server choosing another one, and an HTTP client forwards most headers to it (a custom header such as `X-API-Key` to any host). So the redirect is refused and the call fails. A request with an unrestricted credential follows redirects as before (a hook never carries one).
 - **Rotation keeps the list.** Creating the credential again without `allowed_urls` keeps the list it has; sending a list replaces it. To remove a restriction, delete the credential and create it again.
 - **The list cannot be changed apart from the value.** It is stored in the clear, so a listing can show it, and it is part of what the value is sealed with. A row whose list was edited, added or removed outside the tool no longer opens.
 
