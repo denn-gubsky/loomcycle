@@ -420,7 +420,7 @@ func TestResume_RefusedChildIsRetriedForItsFanoutParent(t *testing.T) {
 	}{
 		{"volume", "alice", runConfigRecord{}, func(e *fanoutFaultEnv) *atomic.Bool { return e.volumes }},
 		{"owner", "carol", runConfigRecord{}, func(e *fanoutFaultEnv) *atomic.Bool { return e.carol }},
-		{"caller rules", "alice", runConfigRecord{ACLOrigin: &aclOriginRecord{Subject: "alice"}}, func(e *fanoutFaultEnv) *atomic.Bool { return e.acl }},
+		{"caller rules", "alice", runConfigRecord{ACLOrigin: &aclOriginRecord{Subject: "alice", Class: "member"}}, func(e *fanoutFaultEnv) *atomic.Bool { return e.acl }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := fanoutFaultFixture(t)
