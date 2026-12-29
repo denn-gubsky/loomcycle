@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"net/url"
 	"strings"
@@ -241,9 +240,9 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 		} else if end.Err != nil {
 			status, msg = store.RunFailed, end.Err.Error()
 		}
-		// A survival ctx: the run row must be closed even when the walk failed
-		// because its ctx was cancelled, or a cancelled walk would sit in the
-		// runs list as running forever.
+		// writeRunEnd does not use the walk's ctx: the run row must be closed
+		// even when the walk failed because that ctx was cancelled, or a
+		// cancelled walk would sit in the runs list as running forever.
 		// The walk's answer is its last state's output (RFC DI) — what a caller
 		// holding only the walk's run id wants to read once it is over — and
 		// the end state it reached, which tells two endings apart. Only a
@@ -255,9 +254,7 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 			terminal = end.Terminal
 		}
 		usage := store.Usage{Result: walkResultJSON(s.redactor, end.FinalText, terminal)}
-		if ferr := s.store.FinishRun(context.WithoutCancel(walkCtx), runID, status, stopReason, usage, msg); ferr != nil {
-			slog.Warn("teamdef: finish walk run failed", "run_id", runID, "err", ferr)
-		}
+		s.writeRunEnd(runEnd{runID: runID, status: status, stopReason: stopReason, usage: usage, errMsg: msg})
 		// A walk is a run, and ends like one.
 		s.publishRunState(meta, string(status), stopReason, msg)
 		s.observeRunEnd(meta, status, stopReason, msg, end.FinalText)

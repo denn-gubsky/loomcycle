@@ -7,16 +7,19 @@
 // query. A scope with no limit row is unlimited (today's behavior). The window
 // is the calendar month in UTC; counters reset on the first mutation after a
 // month boundary. Enforcement is advisory (decision #O2): under multi-replica
-// each replica counts only its own calls, so a hard ceiling can be briefly
-// overshot across replicas — budgets bound spend, they are not a security
-// control. Fail-open on a store fault: a budgeting error must never take the
-// runtime down.
+// each replica counts its own calls at once and the others' at the next reload
+// (ReloadUsage), so a hard ceiling can be overshot by what the other replicas
+// spent since — budgets bound spend, they are not a security control.
+// Fail-open on a store fault: a budgeting error must never take the runtime
+// down.
 package limits
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -118,12 +121,22 @@ func tokensOf(a store.UsageAggregate) int64 {
 //
 // Only non-zero totals are returned.
 func MonthToDate(ctx context.Context, st MonthToDateStore, month time.Time) (map[UsageKey]int64, error) {
-	aggs, err := st.UsageReport(ctx, store.UsageQuery{
-		From:    month,
-		GroupBy: []store.UsageDimension{store.UsageByTenant, store.UsageByUser},
-	})
-	if err != nil {
-		return nil, err
+	return monthToDate(ctx, st, month, []string{""})
+}
+
+// monthToDate reads the ledger once per tenant given; "" reads every tenant's.
+func monthToDate(ctx context.Context, st MonthToDateStore, month time.Time, tenants []string) (map[UsageKey]int64, error) {
+	var aggs []store.UsageAggregate
+	for _, tenant := range tenants {
+		got, err := st.UsageReport(ctx, store.UsageQuery{
+			TenantID: tenant,
+			From:     month,
+			GroupBy:  []store.UsageDimension{store.UsageByTenant, store.UsageByUser},
+		})
+		if err != nil {
+			return nil, err
+		}
+		aggs = append(aggs, got...)
 	}
 	carried, err := st.UsageCarryForMonth(ctx, month)
 	if err != nil {
@@ -156,14 +169,7 @@ func (t *Tracker) Seed(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	tenant := make(map[string]int64)
-	user := make(map[string]int64)
-	var operator int64
-	for k, tok := range mtd {
-		operator += tok
-		tenant[k.TenantID] += tok
-		user[userKey(k.TenantID, k.UserID)] += tok
-	}
+	operator, tenant, user := scopeTotals(mtd)
 	lm, err := t.loadLimits(ctx)
 	if err != nil {
 		return err
@@ -239,9 +245,104 @@ func (t *Tracker) ReloadLimits(ctx context.Context) error {
 	return nil
 }
 
-// RunLimitsReloader reloads tr's ceilings every interval until ctx ends. A
-// failed reload is logged and the cached ceilings stay in force.
-func RunLimitsReloader(ctx context.Context, tr *Tracker, interval time.Duration) {
+// ReloadUsage re-reads the month-to-date usage from the ledger, which every
+// replica writes, and raises the counters to it. It is how a call made through
+// another replica comes to count here.
+//
+// It only raises. The ledger read misses a call recorded here while it ran,
+// and one whose ledger write failed; the counter holds both, and lowering it
+// would forget them. The price is that usage erased from the ledger keeps
+// counting until a restart, as it did before.
+//
+// With no ceiling cached there is nothing to enforce, and the ledger is not
+// read. A read that a month boundary passed is dropped. Nil-safe.
+func (t *Tracker) ReloadUsage(ctx context.Context) error {
+	if t == nil || t.store == nil {
+		return nil
+	}
+	t.mu.RLock()
+	tenants := t.budgetedTenantsLocked()
+	t.mu.RUnlock()
+	if len(tenants) == 0 {
+		return nil
+	}
+	month := MonthStart(t.now())
+	mtd, err := monthToDate(ctx, t.store, month, tenants)
+	if err != nil {
+		return err
+	}
+	operator, tenant, user := scopeTotals(mtd)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.rolloverLocked()
+	if !t.month.Equal(month) {
+		return nil
+	}
+	t.operator = max(t.operator, operator)
+	for k, tok := range tenant {
+		t.tenant[k] = max(t.tenant[k], tok)
+	}
+	for k, tok := range user {
+		t.user[k] = max(t.user[k], tok)
+	}
+	return nil
+}
+
+// maxTenantReads is how many tenants a usage reload reads one by one before
+// one read of the whole ledger is the cheaper way.
+const maxTenantReads = 20
+
+// budgetedTenantsLocked is which tenants' usage a reload has to read: those a
+// ceiling is set for, found by the ledger's (tenant, time) index. {""} is every
+// tenant: an operator ceiling counts them all, and the shared tenant "" cannot
+// be asked for by itself. The counters of a tenant left out are not compared
+// with anything.
+func (t *Tracker) budgetedTenantsLocked() []string {
+	seen := map[string]bool{}
+	for k := range t.limits {
+		scope, rest, _ := strings.Cut(k, "|")
+		// A scope id may hold the separator; a tenant with one in its name reads
+		// as a shorter name, so its reload falls back to every tenant.
+		tenant, id, _ := strings.Cut(rest, "|")
+		if scope == "operator" || tenant == "" || (scope == "tenant" && id != "") {
+			return []string{""}
+		}
+		seen[tenant] = true
+	}
+	if len(seen) > maxTenantReads {
+		return []string{""}
+	}
+	return slices.Collect(maps.Keys(seen))
+}
+
+// scopeTotals sums per-(tenant, user) usage into the three scopes' counters,
+// keyed as Tracker keeps them.
+func scopeTotals(mtd map[UsageKey]int64) (operator int64, tenant, user map[string]int64) {
+	tenant, user = map[string]int64{}, map[string]int64{}
+	for k, tok := range mtd {
+		operator += tok
+		tenant[k.TenantID] += tok
+		user[userKey(k.TenantID, k.UserID)] += tok
+	}
+	return operator, tenant, user
+}
+
+// reloadTimeout bounds each reload by itself: a ledger read that hangs must not
+// keep the ceilings from being read again.
+const reloadTimeout = 30 * time.Second
+
+func withReloadTimeout(ctx context.Context, reload func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, reloadTimeout)
+	defer cancel()
+	return reload(ctx)
+}
+
+// RunLimitsReloader reloads tr's ceilings every interval until ctx ends, and,
+// when sharedLedger says other replicas write the same ledger, the usage
+// counted against them. One process counts all of its own calls, so alone it
+// has no reason to sum the month's ledger again. A failed reload is logged and
+// what is cached stays in force.
+func RunLimitsReloader(ctx context.Context, tr *Tracker, interval time.Duration, sharedLedger bool) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
@@ -249,8 +350,14 @@ func RunLimitsReloader(ctx context.Context, tr *Tracker, interval time.Duration)
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if err := tr.ReloadLimits(ctx); err != nil && ctx.Err() == nil {
+			if err := withReloadTimeout(ctx, tr.ReloadLimits); err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "limits: reload failed; the cached limits stay in force", "err", err)
+			}
+			if !sharedLedger {
+				continue
+			}
+			if err := withReloadTimeout(ctx, tr.ReloadUsage); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "limits: usage reload failed; other replicas' latest calls are not counted here", "err", err)
 			}
 		}
 	}

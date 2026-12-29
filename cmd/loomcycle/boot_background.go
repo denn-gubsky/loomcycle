@@ -309,6 +309,7 @@ func (b *boot) startCluster() {
 		advisoryLock = coord.NewAdvisoryLock(pgStore.Pool())
 		replicasSweeper := coord.NewReplicasSweeper(pgStore.Pool(), coord.ReplicasSweeperConfig{
 			Lock:       advisoryLock,
+			ReplicaID:  cfg.Env.ReplicaID,
 			Interval:   cfg.Env.ReplicasSweepInterval,
 			StaleAfter: cfg.Env.ReplicasStaleAfter,
 		})
@@ -581,9 +582,10 @@ func (b *boot) seedServerState() {
 	// Each replica caches the limit rows it read at boot and those it wrote
 	// itself, so a limit written on another replica (PUT /v1/_limits, or the
 	// budget a gate writes for a user it provisions) is enforced here only
-	// once the cache is re-read.
+	// once the cache is re-read. The same goes for the tokens another replica
+	// spent: they are in the shared ledger, not in this process's counters.
 	goSupervised(bgCtx, "limits.reloader", func(ctx context.Context) {
-		limits.RunLimitsReloader(ctx, tracker, limitsReloadInterval)
+		limits.RunLimitsReloader(ctx, tracker, limitsReloadInterval, b.cfg.Env.ReplicaID != "")
 	})
 	// RFC DT: seed the per-model throughput estimate from the ledger's latest
 	// timed calls. Non-fatal — an empty estimate learns again from live calls,
@@ -601,9 +603,10 @@ func (b *boot) seedServerState() {
 	safego.Go(bgCtx, "principals.provision_docs", func() { srv.ProvisionDeclaredPrincipalDocs(bgCtx) })
 }
 
-// limitsReloadInterval is how often a replica re-reads the token limit rows:
-// the longest a budget written on another replica goes unenforced here. A
-// minute is a handful of rows read, harmless on one node.
+// limitsReloadInterval is how often a replica re-reads the token limit rows
+// and, in a cluster, the month's usage: the longest a budget written on
+// another replica goes unenforced here, and the longest a call made through
+// another replica goes uncounted.
 const limitsReloadInterval = time.Minute
 
 // authGateLinkRetention is how long a used, revoked or expired invite or
