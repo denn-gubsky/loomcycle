@@ -117,7 +117,7 @@ func TestDelete_AKeyAnotherReplicaJustRotatedIsKept(t *testing.T) {
 	if _, err := b.SetCryptoMinVersion(ctx, id, 2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Delete(ctx, id); !errors.Is(err, ErrKeyInUse) {
+	if _, _, err := a.Delete(ctx, id); !errors.Is(err, ErrKeyInUse) {
 		t.Fatalf("err = %v, want ErrKeyInUse", err)
 	}
 	k, _, err := b.ResolveCryptoKey(ctx, "t", "", "", "k", allScopes)

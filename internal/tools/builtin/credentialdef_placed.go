@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -238,23 +237,5 @@ func placerOf(ctx context.Context) string {
 // recordPlacementBy writes the audit record of one change to a placed
 // credential: never its value.
 func (c *CredentialDef) recordPlacementBy(ctx context.Context, action string, id credential.Identity, placedBy, reason string) {
-	if c.Audit == nil {
-		return
-	}
-	ident := tools.RunIdentity(ctx)
-	ev := audit.Event{
-		Action: action, ActorTenant: ident.TenantID, ActorSubject: ident.UserID,
-		TargetTenant: id.TenantID, TargetName: id.Name,
-		CredentialScope: id.Scope, CredentialPlacedBy: placedBy, CredentialReason: reason,
-	}
-	switch id.Scope {
-	case "user":
-		ev.TargetSubject = id.ScopeID
-	case "agent":
-		ev.CredentialAgent = id.ScopeID
-	}
-	if p, ok := auth.PrincipalFromContext(ctx); ok {
-		ev.ActorTenant, ev.ActorSubject, ev.ActorTokenSuffix = p.TenantID, p.Subject, p.TokenSuffix
-	}
-	_ = c.Audit.Record(ev)
+	c.recordCredential(ctx, action, id, placedBy, reason)
 }

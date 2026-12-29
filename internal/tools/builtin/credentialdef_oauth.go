@@ -229,22 +229,19 @@ func (c *CredentialDef) recordOAuth(ctx context.Context, action string, id crede
 	if c.Audit == nil {
 		return
 	}
-	ident := tools.RunIdentity(ctx)
+	tenant, subject, suffix := auditActor(ctx)
 	ev := audit.Event{
-		Action: action, ActorTenant: ident.TenantID, ActorSubject: ident.UserID,
+		Action: action, ActorTenant: tenant, ActorSubject: subject, ActorTokenSuffix: suffix,
 		TargetTenant: id.TenantID, TargetName: id.Name,
 		OAuthScope: id.Scope, OAuthIssuer: issuer, OAuthOutcome: "ok", OAuthFlow: flow,
 	}
 	if id.Scope == "user" {
 		ev.TargetSubject = id.ScopeID
 	}
-	if p, ok := auth.PrincipalFromContext(ctx); ok {
-		ev.ActorTenant, ev.ActorSubject, ev.ActorTokenSuffix = p.TenantID, p.Subject, p.TokenSuffix
-	}
 	if err != nil {
 		ev.OAuthOutcome = "refused"
 	}
-	_ = c.Audit.Record(ev)
+	c.writeAudit(ctx, ev)
 }
 
 // oauthMetaFields renders an OAuth credential's config and status — never

@@ -189,17 +189,17 @@ func TestCryptoKey_LifecycleAndRefusals(t *testing.T) {
 	}
 
 	// The whole key cannot be deleted while a version is unretired.
-	if found, err := e.Delete(ctx, id); !errors.Is(err, ErrKeyInUse) || !found {
+	if _, found, err := e.Delete(ctx, id); !errors.Is(err, ErrKeyInUse) || !found {
 		t.Errorf("Delete of a live crypto key = %v, %v; want found and ErrKeyInUse", found, err)
 	}
 	if _, err := e.Get(ctx, id); err != nil {
 		t.Fatalf("the refused Delete removed the key: %v", err)
 	}
 	// Ordinary deletes are unchanged.
-	if found, err := e.Delete(ctx, tenantKey("plain")); err != nil || !found {
+	if _, found, err := e.Delete(ctx, tenantKey("plain")); err != nil || !found {
 		t.Errorf("Delete of an ordinary credential = %v, %v", found, err)
 	}
-	if found, err := e.Delete(ctx, tenantKey("absent")); err != nil || found {
+	if _, found, err := e.Delete(ctx, tenantKey("absent")); err != nil || found {
 		t.Errorf("Delete of an absent credential = %v, %v", found, err)
 	}
 }
@@ -403,7 +403,7 @@ func TestCryptoKey_NeverResolvesAsASecret(t *testing.T) {
 				if _, err := e.SetCryptoMinVersion(ctx, tc.id, 2); err != nil {
 					t.Fatal(err)
 				}
-				if found, err := e.Delete(ctx, tc.id); err != nil || !found {
+				if _, found, err := e.Delete(ctx, tc.id); err != nil || !found {
 					t.Fatalf("Delete after retire-all = %v, %v", found, err)
 				}
 			}()
@@ -747,7 +747,7 @@ func TestCryptoKey_RetireAll(t *testing.T) {
 	if _, err := e.SetCryptoMinVersion(ctx, retired, 4); !errors.Is(err, ErrBadVersion) {
 		t.Errorf("min_version current+2 err = %v, want ErrBadVersion", err)
 	}
-	if found, err := e.Delete(ctx, retired); !errors.Is(err, ErrKeyInUse) || !found {
+	if _, found, err := e.Delete(ctx, retired); !errors.Is(err, ErrKeyInUse) || !found {
 		t.Errorf("Delete before retire-all = %v, %v; want ErrKeyInUse", found, err)
 	}
 	m, err := e.SetCryptoMinVersion(ctx, retired, 3)
@@ -762,7 +762,7 @@ func TestCryptoKey_RetireAll(t *testing.T) {
 	if _, err := e.DeleteCryptoKeyVersion(ctx, retired, 2); err != nil {
 		t.Fatalf("DeleteCryptoKeyVersion(2) after retire-all: %v", err)
 	}
-	if found, err := e.Delete(ctx, retired); err != nil || !found {
+	if _, found, err := e.Delete(ctx, retired); err != nil || !found {
 		t.Fatalf("Delete after retire-all = %v, %v", found, err)
 	}
 	if _, err := e.Get(ctx, retired); err == nil {
@@ -781,7 +781,7 @@ func TestCryptoKey_RetireAll(t *testing.T) {
 	if err != nil || !found || len(k.Versions) != 1 || string(k.Versions[3]) != "m3" {
 		t.Fatalf("resolve after rotate = %d versions, %v, %v; want only version 3", len(k.Versions), found, err)
 	}
-	if found, err := e.Delete(ctx, rotated); !errors.Is(err, ErrKeyInUse) || !found {
+	if _, found, err := e.Delete(ctx, rotated); !errors.Is(err, ErrKeyInUse) || !found {
 		t.Errorf("Delete with a usable version again = %v, %v; want ErrKeyInUse", found, err)
 	}
 

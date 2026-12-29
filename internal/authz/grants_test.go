@@ -70,3 +70,41 @@ func TestGrantsSomewhere_NeedsAnAllowOrAConditionalRule(t *testing.T) {
 		t.Error("no set holds review somewhere")
 	}
 }
+
+// GrantsBeyond counts a rule somebody wrote and not the baseline's own, in
+// every set the answer is held to; a deny still wins.
+func TestGrantsBeyond_CountsARuleBesideTheBaselineInEverySet(t *testing.T) {
+	subj := Subject{TenantID: "acme", ID: "alice"}
+	rule := func(name, effect, resource string) ACL {
+		return mustACL(t, `{"name":"`+name+`","rules":[{"effect":"`+effect+`","actions":["manage"],"resources":["`+resource+`"]}]}`)
+	}
+	set := func(baseline string, extra ...ACL) *Effective {
+		lists := append([]ACL{Baselines()[baseline]}, extra...)
+		var bindings []Binding
+		for _, l := range lists {
+			bindings = append(bindings, Binding{ACL: l.Name, SubjectKind: SubjectTenant})
+		}
+		return compile(t, subj, bindings, lists...)
+	}
+	member := set(BaselineMember)
+	granted := set(BaselineMember, rule("extra", "allow", "credential:agent:K"))
+	for name, tc := range map[string]struct {
+		eff  *Effective
+		want bool
+	}{
+		"no set":                        {nil, false},
+		"the baseline alone":            {member, false},
+		"a rule for the name":           {granted, true},
+		"a rule for another name":       {set(BaselineMember, rule("extra", "allow", "credential:agent:OTHER")), false},
+		"a rule and a deny":             {set(BaselineMember, rule("extra", "allow", "credential:agent:K"), rule("no", "deny", "credential:agent:K")), false},
+		"another built-in list":         {set(BaselineTenantOperator), true},
+		"a rule, held to a member":      {granted.Within(member), false},
+		"a member, held to a rule":      {member.Within(granted), false},
+		"a rule, held to an operator":   {granted.Within(set(BaselineTenantOperator)), true},
+		"a rule in each of the two set": {granted.Within(set(BaselineMember, rule("extra", "allow", "credential:agent:*"))), true},
+	} {
+		if got := GrantsBeyond(context.Background(), tc.eff, "manage", Resource{Type: "credential", Name: "agent:K"}, BaselineMember); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

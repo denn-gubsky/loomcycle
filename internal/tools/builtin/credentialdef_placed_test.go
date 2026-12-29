@@ -83,7 +83,11 @@ func newPlacedFixture(t *testing.T) placedFixture {
 	rec := &placedAudit{}
 	agents := map[string]bool{"tnt/orchestrator": true, "other/reviewer": true}
 	tool := &CredentialDef{Engine: credential.NewEngine(st, sealer), Users: st, Audit: rec, AuthConfigured: noAuthConfigured,
-		Agents: func(_ context.Context, tenantID, name string) bool { return agents[tenantID+"/"+name] }}
+		Agents:    func(_ context.Context, tenantID, name string) bool { return agents[tenantID+"/"+name] },
+		AgentDefs: &AgentDef{Store: st}}
+	// ana holds the orchestrator, so its run by her may write its credentials.
+	holderFixtureFamilies()[0].seed(t, st, "tnt", "orchestrator", store.DefPromoter{
+		Subject: &authz.SubjectRef{TenantID: "tnt", Subject: "ana", Class: "member"}, Class: store.DefPromoterMember})
 	admin := tools.WithAgentName(authz.WithMode(ctx, authz.ModeCompat), "http-admin")
 	admin = tools.WithRunIdentity(admin, tools.RunIdentityValue{AgentID: "a_http-admin", UserID: "http-admin", TenantID: "tnt"})
 	return placedFixture{tool: tool, st: st, audit: rec, admin: admin}

@@ -206,9 +206,11 @@ type Meta struct {
 	// other. Usage is UsageOAuth for one. Never a token.
 	OAuth *OAuthMeta
 
-	// ReplacedPlacement is set by PutInline only: the placer of the placed
-	// credential this write replaced (RFC ID part B), "" when it replaced
-	// none. Read for the audit record.
+	// Replaced is set by PutInline only: a credential of that name was there
+	// before. Read for the audit record.
+	Replaced bool
+	// ReplacedPlacement is set with Replaced: the placer of the credential the
+	// write replaced (RFC ID part B), "" when it was not a placed one.
 	ReplacedPlacement string
 }
 
@@ -239,6 +241,20 @@ func (e *Engine) PutInline(ctx context.Context, id Identity, plaintext string, e
 // rotation keeps it; a write that takes over a placed credential drops the
 // placer's lend. A pointer to an empty list lends to no one.
 func (e *Engine) PutInlineLendTo(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string) (Meta, error) {
+	return e.putOwn(ctx, id, plaintext, expiresAt, allowedURLs, username, lendTo, false, nil)
+}
+
+// PutInlineUnplaced is PutInlineLendTo for a writer that may not take over a
+// credential an operator placed: over one it is refused with
+// ErrPlacementConflict, checked under the same lock as the write. writer, when
+// not nil, is the member who may write it only by holding the agent, and is
+// stored with the value: what they chose for it does not pass to another
+// writer's (putInlineOver).
+func (e *Engine) PutInlineUnplaced(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string, writer *Writer) (Meta, error) {
+	return e.putOwn(ctx, id, plaintext, expiresAt, allowedURLs, username, lendTo, true, writer)
+}
+
+func (e *Engine) putOwn(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string, keepPlaced bool, writer *Writer) (Meta, error) {
 	if !e.sealer.Enabled() {
 		return Meta{}, ErrNoKey
 	}
@@ -252,7 +268,10 @@ func (e *Engine) PutInlineLendTo(ctx context.Context, id Identity, plaintext str
 		if err != nil {
 			return Meta{}, err
 		}
-		m, err := e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, "", lendTo)
+		if prev != nil && keepPlaced && prev.PlacedBy != "" {
+			return Meta{}, ErrPlacementConflict
+		}
+		m, err := e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, "", lendTo, writer)
 		if err != nil {
 			return Meta{}, err
 		}
@@ -261,7 +280,7 @@ func (e *Engine) PutInlineLendTo(ctx context.Context, id Identity, plaintext str
 		// carries no placed_by. Which placement it replaced is reported for
 		// the audit.
 		if prev != nil {
-			m.ReplacedPlacement = prev.PlacedBy
+			m.Replaced, m.ReplacedPlacement = true, prev.PlacedBy
 		}
 		return m, nil
 	})
@@ -324,8 +343,9 @@ func (e *Engine) insertRow(ctx context.Context, row credentialdef.Row) (Meta, er
 
 // ErrPlacementConflict refuses a placement over a credential the scope's
 // owner (the user or the agent) wrote itself, or that another operator
-// placed; and a placer's delete of a credential the owner wrote. Nothing is
-// changed.
+// placed; a placer's delete of a credential the owner wrote; and a write or
+// delete of a placed credential by a caller that may not take one over
+// (PutInlineUnplaced, DeleteUnplaced). Nothing is changed.
 var ErrPlacementConflict = errors.New("credential: conflict: the credential of this name in that scope was not placed by you")
 
 // ErrPlacementNeedsURLs refuses a placement with no allowed_urls: a
@@ -367,7 +387,7 @@ func (e *Engine) PlaceInlineLendTo(ctx context.Context, id Identity, plaintext s
 		if prev != nil && prev.PlacedBy != placedBy {
 			return Meta{}, ErrPlacementConflict
 		}
-		return e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo)
+		return e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo, nil)
 	})
 }
 
@@ -409,7 +429,7 @@ func (e *Engine) deleteRow(ctx context.Context, row credentialdef.Row) (bool, er
 // putInlineOver is the shared body of PutInline and PlaceInline: it writes
 // over prev, the row the caller read under id (nil for none), and answers
 // ErrRowChanged when that is no longer what is stored.
-func (e *Engine) putInlineOver(ctx context.Context, prev *credentialdef.Row, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string, lendTo *[]string) (Meta, error) {
+func (e *Engine) putInlineOver(ctx context.Context, prev *credentialdef.Row, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string, lendTo *[]string, writer *Writer) (Meta, error) {
 	// The upsert would replace a crypto key's every version with one secret,
 	// destroying material that may still protect data; or an OAuth
 	// credential's grant with a value nothing refreshes.
@@ -419,6 +439,18 @@ func (e *Engine) putInlineOver(ctx context.Context, prev *credentialdef.Row, id 
 			return Meta{}, fmt.Errorf("%w (%q in %s scope is a crypto key; rotate it instead)", ErrKeyExists, id.Name, id.Scope)
 		case kindOAuth:
 			return Meta{}, fmt.Errorf("%w (%q in %s scope is an OAuth credential; delete it first)", ErrKeyExists, id.Name, id.Scope)
+		}
+		// What a member chose does not pass to another writer's value: whom it
+		// is lent to and the user name go, whether or not the member still
+		// holds the agent. The URL restriction is kept, as ever: it only
+		// narrows.
+		if w := writerOf(prev.Definition); w != nil && (writer == nil || *writer != *w) {
+			if lendTo == nil {
+				lendTo = &[]string{}
+			}
+			if username == nil {
+				username = new(string)
+			}
 		}
 	}
 	if lendTo != nil && len(*lendTo) > 0 && id.Scope != "agent" {
@@ -443,7 +475,7 @@ func (e *Engine) putInlineOver(ctx context.Context, prev *credentialdef.Row, id 
 	} else if prev != nil {
 		name = usernameOf(prev.Definition)
 	}
-	def, err := e.inline.sealInline(plaintext, id, allowedURLs, name)
+	def, err := e.inline.sealInline(plaintext, id, allowedURLs, name, writer)
 	if err != nil {
 		return Meta{}, err
 	}
@@ -531,13 +563,31 @@ func (e *Engine) List(ctx context.Context, tenantID, scope, scopeID string) ([]M
 // refused with ErrKeyInUse while any of its versions is at or above
 // min_version: deleting it would destroy material that may still protect
 // data.
-func (e *Engine) Delete(ctx context.Context, id Identity) (bool, error) {
+//
+// The Meta is the row as read under the write's own lock, so a caller records
+// what was deleted and not what it read before; zero when there was none.
+func (e *Engine) Delete(ctx context.Context, id Identity) (Meta, bool, error) {
+	return e.deleteOwn(ctx, id, false)
+}
+
+// DeleteUnplaced is Delete for a caller that may not remove a credential an
+// operator placed: one is refused with ErrPlacementConflict and kept.
+func (e *Engine) DeleteUnplaced(ctx context.Context, id Identity) (Meta, bool, error) {
+	return e.deleteOwn(ctx, id, true)
+}
+
+func (e *Engine) deleteOwn(ctx context.Context, id Identity, keepPlaced bool) (m Meta, found bool, err error) {
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
-	return retryChanged(ctx, func() (bool, error) {
+	found, err = retryChanged(ctx, func() (bool, error) {
+		m = Meta{}
 		row, err := e.stored(ctx, id)
 		if err != nil || row == nil {
 			return false, err
+		}
+		m = e.metaOf(*row)
+		if keepPlaced && row.PlacedBy != "" {
+			return true, ErrPlacementConflict
 		}
 		if isCryptoDef(row.Definition) {
 			if err := cryptoDeleteRefusal(*row); err != nil {
@@ -546,6 +596,7 @@ func (e *Engine) Delete(ctx context.Context, id Identity) (bool, error) {
 		}
 		return e.deleteRow(ctx, *row)
 	})
+	return m, found, err
 }
 
 // Resolved is a successful credential resolution: the plaintext plus the scope
