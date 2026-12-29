@@ -16,7 +16,8 @@ keyed by `(scope, name)`:
   A run changes one only when an operator started it, or the member who holds
   the agent did (who made its active version active, outside a run). Otherwise
   pass `scope: "user"`, or ask an operator to place it for the agent. One a
-  former holder stored is refused at use (`former_holder: true` in `list`);
+  former holder stored is refused at use (`former_holder: true` in `list`), and
+  so is a child's use through a `lend_to` one set (`lend_former_holder: true`);
   an operator deletes it outside a run with `scope_id`, which works only while
   the agent exists (a retired agent's credential stays until the name is back);
 - `user` — the end-user behind the run;
@@ -32,9 +33,11 @@ replaced by anything else: a provider call naming it fails instead of using
 the operator's key, a header or webhook secret refuses the call. Only a name with no stored credential falls
 back.
 
-Every change made through `CredentialDef` is written to the audit trail, by whom and in which run, never the
-value: `credential_set`, `credential_deleted`, and for keys and OAuth
-credentials `crypto_key_*` and `oauth_*`.
+Every change made through `CredentialDef` is written to the audit trail before
+it is made, by whom and in which run, never the value: `credential_set`,
+`credential_deleted`, and for keys and OAuth credentials `crypto_key_*` and
+`oauth_*`. A change whose record cannot be written is refused with
+`audit_unavailable`: nothing changed, so send it again later.
 
 ### When the operator changes the master key
 

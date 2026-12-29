@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
-	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -39,22 +36,22 @@ func TestCredentialDefAudit_EveryChangeOfASecretIsRecordedWithoutItsValue(t *tes
 		body string
 		want *audit.Event
 	}{
-		{"a member's run stores for its agent", member, create("agent"), &audit.Event{Action: "credential_set", ActorSubject: "alice",
+		{"a member's run stores for its agent", member, create("agent"), &audit.Event{Action: "credential_set", ActorSubject: "alice", ActorClass: "run",
 			CredentialScope: "agent", CredentialAgent: "alices", CredentialRunID: "r_run", CredentialReason: "created"}},
-		{"it replaces it", member, create("agent"), &audit.Event{Action: "credential_set", ActorSubject: "alice",
+		{"it replaces it", member, create("agent"), &audit.Event{Action: "credential_set", ActorSubject: "alice", ActorClass: "run",
 			CredentialScope: "agent", CredentialAgent: "alices", CredentialRunID: "r_run", CredentialReason: "replaced"}},
-		{"it deletes it", member, remove("agent"), &audit.Event{Action: "credential_deleted", ActorSubject: "alice",
+		{"it deletes it", member, remove("agent"), &audit.Event{Action: "credential_deleted", ActorSubject: "alice", ActorClass: "run",
 			CredentialScope: "agent", CredentialAgent: "alices", CredentialRunID: "r_run", CredentialReason: "deleted"}},
 		{"a delete of nothing", member, remove("agent"), nil},
 		{"a refused write", member, create("tenant"), nil},
 		{"a read", member, `{"op":"list","scope":"agent"}`, nil},
-		{"an operator's run stores for the tenant", operator, create("tenant"), &audit.Event{Action: "credential_set", ActorSubject: "ops",
+		{"an operator's run stores for the tenant", operator, create("tenant"), &audit.Event{Action: "credential_set", ActorSubject: "ops", ActorClass: "run",
 			CredentialScope: "tenant", CredentialAgent: "bobs", CredentialRunID: "r_run", CredentialReason: "created"}},
-		{"it deletes that", operator, remove("tenant"), &audit.Event{Action: "credential_deleted", ActorSubject: "ops",
+		{"it deletes that", operator, remove("tenant"), &audit.Event{Action: "credential_deleted", ActorSubject: "ops", ActorClass: "run",
 			CredentialScope: "tenant", CredentialAgent: "bobs", CredentialRunID: "r_run", CredentialReason: "deleted"}},
-		{"alice stores her own outside a run", own, create("user"), &audit.Event{Action: "credential_set", ActorSubject: "alice", ActorTokenSuffix: "abcd",
+		{"alice stores her own outside a run", own, create("user"), &audit.Event{Action: "credential_set", ActorSubject: "alice", ActorTokenSuffix: "abcd", ActorClass: "member",
 			TargetSubject: "alice", CredentialScope: "user", CredentialReason: "created"}},
-		{"she deletes it", own, remove("user"), &audit.Event{Action: "credential_deleted", ActorSubject: "alice", ActorTokenSuffix: "abcd",
+		{"she deletes it", own, remove("user"), &audit.Event{Action: "credential_deleted", ActorSubject: "alice", ActorTokenSuffix: "abcd", ActorClass: "member",
 			TargetSubject: "alice", CredentialScope: "user", CredentialReason: "deleted"}},
 	} {
 		before := len(rec.actions())
@@ -71,6 +68,7 @@ func TestCredentialDefAudit_EveryChangeOfASecretIsRecordedWithoutItsValue(t *tes
 			continue
 		}
 		tc.want.ActorTenant, tc.want.TargetTenant, tc.want.TargetName = "tnt", "tnt", "K"
+		tc.want.ChangeStatus = audit.ChangeIntent
 		gotJSON, err := json.Marshal(got[0])
 		must(t, err)
 		wantJSON, err := json.Marshal(*tc.want)
@@ -95,9 +93,9 @@ func TestCredentialDefAudit_AKeyAndAnOAuthDeleteAreRecorded(t *testing.T) {
 		{`{"op":"generate","scope":"tenant","name":"K","key_type":"hmac-sha256"}`, "", ""},
 		{`{"op":"delete","scope":"tenant","name":"K"}`, "crypto_key_delete", "refused"}, // still in use
 		{`{"op":"set_min_version","scope":"tenant","name":"K","min_version":2}`, "", ""},
-		{`{"op":"delete","scope":"tenant","name":"K"}`, "crypto_key_delete", "ok"},
+		{`{"op":"delete","scope":"tenant","name":"K"}`, "crypto_key_delete", ""}, // made: its intent stands alone
 		{oauthCreateBody(f, "tenant", "docs"), "", ""},
-		{`{"op":"delete","scope":"tenant","name":"docs"}`, "oauth_delete", "ok"},
+		{`{"op":"delete","scope":"tenant","name":"docs"}`, "oauth_delete", ""},
 	} {
 		_, res := credExec(t, c, ctx, step.body)
 		if step.action == "" {
@@ -110,30 +108,6 @@ func TestCredentialDefAudit_AKeyAndAnOAuthDeleteAreRecorded(t *testing.T) {
 		if e.Action != step.action || e.CryptoOutcome+e.OAuthOutcome != step.outcome || res.IsError != (step.outcome == "refused") {
 			t.Errorf("%s = %s, recorded %+v, want %s %s", step.body, res.Text, e, step.action, step.outcome)
 		}
-	}
-}
-
-type failingAudit struct{}
-
-func (failingAudit) Record(audit.Event) error { return errors.New("audit store down") }
-
-// The record follows the change, so an audit store that is down leaves the
-// credential stored, and the miss in the log.
-func TestCredentialDefAudit_AFailedRecordIsLoggedAndTheChangeStands(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-	c, ctx := credFixture(t, "u1", testKEK())
-	c.Audit = failingAudit{}
-	if _, res := credExec(t, c, ctx, `{"op":"create","scope":"tenant","name":"K","value":"sk-logged-value"}`); res.IsError {
-		t.Fatalf("create: %s", res.Text)
-	}
-	if got, _, err := c.Engine.Resolve(authz.WithMode(context.Background(), authz.ModeCompat), "tnt", "", "", "K"); err != nil || got.Value != "sk-logged-value" {
-		t.Errorf("stored value = %q err=%v", got.Value, err)
-	}
-	if out := logs.String(); !strings.Contains(out, "not in the audit trail") || !strings.Contains(out, "credential_set") || strings.Contains(out, "sk-logged-value") {
-		t.Errorf("log = %q, want the miss named and no value", out)
 	}
 }
 

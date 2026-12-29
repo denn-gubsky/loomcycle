@@ -116,8 +116,12 @@ func (c *CredentialDef) execCreateOAuth(ctx context.Context, tenantID, scope, sc
 		return errResult("create: " + uerr.Error()), nil
 	}
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
-	meta, err := c.Engine.PutOAuth(ctx, id, cfg, allowed, oi.Client.ClientSecret)
-	c.recordOAuth(ctx, "oauth_create", id, cfg.Issuer, "", err)
+	meta, err := c.changeOAuth(ctx, "oauth_create", id, cfg.Issuer, func(ctx context.Context) (credential.Meta, error) {
+		return c.Engine.PutOAuth(ctx, id, cfg, allowed, oi.Client.ClientSecret)
+	})
+	if errors.Is(err, errAuditUnavailable) {
+		return tools.AuditUnavailable("create"), nil
+	}
 	if err != nil {
 		return errResult("create: " + err.Error()), nil
 	}
@@ -139,8 +143,11 @@ func (c *CredentialDef) execOAuthOp(ctx context.Context, tenantID, scope, scopeI
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
 	switch in.Op {
 	case "oauth_connect_start":
-		start, err := c.OAuth.ConnectStart(ctx, id, connectRequest(ctx, in.Flow))
-		c.recordOAuth(ctx, "oauth_connect_start", id, "", start.Flow, err)
+		var start credential.OAuthConnectStart
+		_, err := c.changeOAuth(ctx, "oauth_connect_start", id, "", func(ctx context.Context) (m credential.Meta, err error) {
+			start, err = c.OAuth.ConnectStart(ctx, id, connectRequest(ctx, in.Flow))
+			return m, err
+		})
 		if err != nil {
 			return oauthOpErr(in.Op, in.Name, scope, err), nil
 		}
@@ -171,8 +178,9 @@ func (c *CredentialDef) execOAuthOp(ctx context.Context, tenantID, scope, scopeI
 		c.addRedirectURI(out, meta)
 		return jsonResult(out)
 	default: // oauth_disconnect
-		meta, err := c.OAuth.Disconnect(ctx, id)
-		c.recordOAuth(ctx, "oauth_disconnect", id, "", "", err)
+		meta, err := c.changeOAuth(ctx, "oauth_disconnect", id, "", func(ctx context.Context) (credential.Meta, error) {
+			return c.OAuth.Disconnect(ctx, id)
+		})
 		if err != nil {
 			return oauthOpErr(in.Op, in.Name, scope, err), nil
 		}
@@ -186,6 +194,8 @@ func (c *CredentialDef) execOAuthOp(ctx context.Context, tenantID, scope, scopeI
 func oauthOpErr(op, name, scope string, err error) tools.Result {
 	var nf *store.ErrNotFound
 	switch {
+	case errors.Is(err, errAuditUnavailable):
+		return tools.AuditUnavailable(op)
 	case errors.As(err, &nf):
 		return errNotFound(fmt.Sprintf("%s: no credential %q in %s scope", op, name, scope), "Create it first with usage oauth.")
 	case errors.Is(err, credential.ErrNotOAuth):
@@ -224,24 +234,28 @@ func (c *CredentialDef) addRedirectURI(m map[string]any, meta credential.Meta) {
 	}
 }
 
-// recordOAuth records an OAuth credential op by the caller.
-func (c *CredentialDef) recordOAuth(ctx context.Context, action string, id credential.Identity, issuer, flow string, err error) {
-	if c.Audit == nil {
-		return
-	}
-	tenant, subject, suffix := auditActor(ctx)
-	ev := audit.Event{
-		Action: action, ActorTenant: tenant, ActorSubject: subject, ActorTokenSuffix: suffix,
-		TargetTenant: id.TenantID, TargetName: id.Name,
-		OAuthScope: id.Scope, OAuthIssuer: issuer, OAuthOutcome: "ok", OAuthFlow: flow,
-	}
+// changeOAuth makes one change to an OAuth credential, recorded ahead
+// (recorded). issuer is the authorization server, where the caller named it.
+func (c *CredentialDef) changeOAuth(ctx context.Context, action string, id credential.Identity, issuer string, change func(context.Context) (credential.Meta, error)) (credential.Meta, error) {
+	return c.recorded(ctx, func(m credential.Meta) audit.Event {
+		flow := ""
+		if action == "oauth_connect_start" && m.OAuth != nil {
+			flow = m.OAuth.Config.Client.Flow
+		}
+		return oauthEvent(ctx, action, id, issuer, flow)
+	}, func(credential.Meta) (audit.Event, bool) {
+		return refusedEvent(oauthEvent(ctx, action, id, issuer, "")), true
+	}, change)
+}
+
+// oauthEvent is the audit record of an OAuth credential op by the caller.
+func oauthEvent(ctx context.Context, action string, id credential.Identity, issuer, flow string) audit.Event {
+	ev := changeEvent(ctx, action, id)
+	ev.OAuthScope, ev.OAuthIssuer, ev.OAuthFlow = id.Scope, issuer, flow
 	if id.Scope == "user" {
 		ev.TargetSubject = id.ScopeID
 	}
-	if err != nil {
-		ev.OAuthOutcome = "refused"
-	}
-	c.writeAudit(ctx, ev)
+	return ev
 }
 
 // oauthMetaFields renders an OAuth credential's config and status — never

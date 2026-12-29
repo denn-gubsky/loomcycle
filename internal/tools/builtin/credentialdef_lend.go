@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -14,9 +15,10 @@ import (
 // is lent to, without its value, with exactly the authority that writes the
 // row: the agent for a credential it wrote (from its own run, scope agent),
 // the placer for one an operator placed for the agent (outside a run, with
-// scope_id). The engine checks the row's placed_by against placer under the
-// same store write, so an agent can never change the lend of a credential an
-// operator placed for it, and nothing but lend_to is ever touched.
+// scope_id). The engine checks the row's placed_by against placer and writes
+// only over the row it checked, so an agent can never change the lend of a
+// credential an operator placed for it, and nothing but lend_to, and who set
+// it, is ever touched.
 
 // execSetLendTo is set_lend_to on id. placer is "" for the agent's own call,
 // the placer's name for a placement.
@@ -36,7 +38,18 @@ func (c *CredentialDef) execSetLendTo(ctx context.Context, id credential.Identit
 	if err != nil {
 		return errValidation("set_lend_to: "+err.Error(), ""), nil
 	}
-	row, err := c.Engine.SetLendTo(ctx, id, *lendTo, placer)
+	// Whom the lend ends with: a member who may set it only as the holder.
+	var lender *credential.Writer
+	if c.heldToAgent(ctx, id.Scope) {
+		lender = agentWriter(ctx, id)
+	}
+	// placed_by is the placer, "" for the agent's own credential; the agent
+	// travels in credential_agent.
+	row, err := c.recorded(ctx, func(credential.Meta) audit.Event {
+		return credentialEvent(ctx, "credential_lend_set", id, placer, "lend_to_changed")
+	}, nil, func(ctx context.Context) (credential.Meta, error) {
+		return c.Engine.SetLendTo(ctx, id, *lendTo, placer, lender)
+	})
 	var nf *store.ErrNotFound
 	switch {
 	case errors.As(err, &nf):
@@ -51,11 +64,8 @@ func (c *CredentialDef) execSetLendTo(ctx context.Context, id credential.Identit
 	case errors.Is(err, credential.ErrLendToKind):
 		return errValidation("set_lend_to: "+err.Error(), "Only a secret is lent."), nil
 	case err != nil:
-		return errFrom("set_lend_to: "+err.Error(), err), nil
+		return credentialWriteFailure("set_lend_to", err), nil
 	}
-	// placed_by is the placer, "" for the agent's own credential; the agent
-	// travels in credential_agent.
-	c.recordPlacementBy(ctx, "credential_lend_set", id, placer, "lend_to_changed")
 	out := credentialMeta(row, "lend_to_set")
 	if _, ok := out["lend_to"]; !ok {
 		out["lend_to"] = []string{}

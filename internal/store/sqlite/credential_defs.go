@@ -224,19 +224,3 @@ func (s *Store) credentialDefWrote(ctx context.Context, row credentialdef.Row, q
 	row.CreatedAt, row.UpdatedAt = time.Unix(0, createdAt), time.Unix(0, updatedAt)
 	return row, true, nil
 }
-
-func (s *Store) CredentialDefSetLendTo(ctx context.Context, tenantID, scope, scopeID, name string, lendTo []string, placedBy string) (bool, error) {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE credential_defs SET lend_to = ?, updated_at = ?
-		 WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND name = ? AND placed_by = ?`,
-		credentialdef.EncodeLendTo(lendTo), time.Now().UnixNano(),
-		tenantID, scope, scopeID, name, placedBy)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
-}

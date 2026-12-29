@@ -635,17 +635,15 @@ func (e *Engine) casOAuth(ctx context.Context, r oauthRow, def oauthDefinition, 
 	}
 	next := r.row
 	next.Definition = raw
-	_, ok, err := e.store.CredentialDefPutIf(ctx, next, r.row.Definition)
+	wrote, ok, err := e.store.CredentialDefPutIf(ctx, next, r.row.Definition)
 	if err != nil || !ok {
 		return oauthRow{}, false, err
 	}
-	// Re-read: the store may re-serialise the definition (Postgres jsonb),
-	// and the next write's prev must be what it holds.
-	got, err := e.store.CredentialDefGet(ctx, r.row.TenantID, r.row.Scope, r.row.ScopeID, r.row.Name)
-	if err != nil {
-		return oauthRow{}, false, err
-	}
-	nr, err := e.oauthRowOf(got)
+	// Never read back: the write is done, and a read that fails must not
+	// answer it as one that was not. The definition as sent serves as the
+	// next write's prev: each store compares it as it keeps it (SQLite the
+	// text, Postgres jsonb).
+	nr, err := e.oauthRowOf(wrote)
 	if err != nil {
 		return oauthRow{}, false, err
 	}

@@ -182,15 +182,3 @@ func (s *Store) CredentialDefDeleteIf(ctx context.Context, prev credentialdef.Ro
 	}
 	return tag.RowsAffected() > 0, nil
 }
-
-func (s *Store) CredentialDefSetLendTo(ctx context.Context, tenantID, scope, scopeID, name string, lendTo []string, placedBy string) (bool, error) {
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE credential_defs SET lend_to = $1, updated_at = $2
-		 WHERE tenant_id = $3 AND scope = $4 AND scope_id = $5 AND name = $6 AND placed_by = $7`,
-		credentialdef.EncodeLendTo(lendTo), time.Now().UTC(),
-		tenantID, scope, scopeID, name, placedBy)
-	if err != nil {
-		return false, err
-	}
-	return tag.RowsAffected() > 0, nil
-}

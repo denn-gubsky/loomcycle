@@ -150,6 +150,14 @@ func testCredentialDefConditionalWritesHaveOneWinner(t *testing.T, s store.Store
 		_, ok, err := s.CredentialDefReplace(ctx, row(i+8), prev)
 		return ok, err
 	})
+	// Writers that change only whom it is lent to race like any other.
+	prev = read()
+	race("lend", func(i int) (bool, error) {
+		next := prev
+		next.LendTo = []string{fmt.Sprintf("child-%d", i)}
+		_, ok, err := s.CredentialDefReplace(ctx, next, prev)
+		return ok, err
+	})
 	prev = read()
 	race("delete", func(int) (bool, error) { return s.CredentialDefDeleteIf(ctx, prev) })
 }

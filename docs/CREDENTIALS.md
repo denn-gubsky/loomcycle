@@ -232,6 +232,12 @@ run. Placing one over it works too, but not for a provider key, since a placed
 credential always has `allowed_urls`. What the rule does not cover, and what to
 check on upgrade: [credentials](security/credentials.md).
 
+The same goes for a `lend_to` a holder's run set, on a value an operator stored
+too: when that member no longer holds the agent, a child's use through the lend is
+refused, and `get` and `list` show `lend_former_holder: true`. The value itself
+stays in use for the agent. The new holder or an operator sets `lend_to` again in
+a run (`set_lend_to`).
+
 A run that records nobody who started it is refused both too once sign-in is
 configured; [which runs those are, and what to do](security/credentials.md).
 
@@ -251,8 +257,29 @@ Every change made through `CredentialDef` is recorded, never the value, a hash o
 A `credential_*` record names the caller (whoever started the run, in a run; empty when the run records nobody), the tenant,
 `credential_scope`, the credential's name, the user of a user-scope one, and in
 a run `credential_run_id` and `credential_agent` (for an agent-scope credential,
-always the agent it belongs to). The record is written after the change; if the
-audit store cannot take it, the change stands and the miss is logged at error.
+always the agent it belongs to).
+
+`actor_class`, on all of these, says what the caller was: `member`, `operator` (of
+the tenant) or `admin` outside a run, `run` for a change made in a run (the actor
+is whoever started it), `nobody` in an open-mode install.
+
+The record is written **before** the change, with `change_status: "intent"`. If
+the audit store cannot take it, the change is refused (`audit_unavailable`, HTTP
+503; send it again later) and nothing is stored, deleted, connected or revoked. This
+holds for every row above and for the OAuth connect and disconnect. When the change
+then fails, a second record follows with `change_status: "failed"`; or `"partial"`,
+with `change_counts` `{"grants_revoked": 1}`, when an OAuth credential's grant was
+revoked at its server and the credential here could then not be cleared or deleted
+(try it again). So an intent with neither after it is a change that was made, or
+one a crash or a failing audit store left alone
+([more](configuration/audit-trail.md)). A `set_min_version` to the value the key
+already has changes nothing and leaves no record. A key's or an OAuth credential's intent has no `crypto_outcome` or
+`oauth_outcome`; one refused before anything was tried is a single record with
+the outcome `refused`. `crypto_key_export` changes nothing, but it follows the
+same rule: a key that cannot be recorded as exported is not handed out.
+
+While the audit store is down a leaked credential cannot be deleted here either:
+revoke it where it was issued.
 
 ### Expiry — `expires_at`
 
@@ -470,14 +497,26 @@ it starts.
 
   An agent's `set_lend_to` on a credential placed for it is refused; its own
   `create` of the same name, in a run an operator started, replaces the placed
-  value and drops the placer's lend. A rotation that leaves `lend_to` out keeps it, except when it replaces a value another member's run stored: then `lend_to` and `username` start empty. `get` and `list`,
+  value and drops the placer's lend. `get` and `list`,
   including the placer's list of placements, return `lend_to`.
+- **A rotation can end a lend.** A `create` over an existing value that leaves
+  `lend_to` out keeps it, except when another member's run stored that value
+  (then `username` starts empty too), or when a member's run set the `lend_to`
+  as the agent's holder and someone else, an operator included, rotates. Then
+  the lend is gone until it is set again: pass `lend_to` with the rotation, or
+  call `set_lend_to` after it. The answer names the children in
+  `lend_to_dropped`, and the audit record in `credential_lend_dropped`, with the
+  member who had set the lend in `credential_lend_dropped_by`. A child already
+  running is refused the credential. **A child started afterwards is not
+  refused:** the name is no longer lent to it, so it resolves like any other,
+  to the tenant's credential of that name, or for a provider or tool key to the
+  operator's, when there is one.
 - **`Context op=self`** in the child shows `credentials_lent`: the parent and
   the names, never a value.
 - **Audit.** Each use through a lend, or its refusal, is recorded as
   `credential_lent_use` with `credential_agent` (the parent, whose credential
   it is), `delegated_to` (the child) and `credential_run_id`; each change of
-  `lend_to` as `credential_lend_set`.
+  `lend_to` as `credential_lend_set`, before it is made.
 - **Not covered.** Paths that resolve at tenant scope by design (MCP tool
   discovery, document peers, outbound webhooks, tenant telemetry) never use a
   lend. A workspace's egress route resolves for the grant fixed when the
