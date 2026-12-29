@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
@@ -278,6 +279,11 @@ type snapshotRestoreResponse struct {
 	// why; restored["sqlmem_scopes_skipped"] and ["sqlmem_scopes_failed"] add up
 	// to its length.
 	SqlMemSkipped []snapshot.SqlMemSkippedRestore `json:"sqlmem_skipped,omitempty"`
+
+	// CodeDefsUnvouched names the definitions in force after the restore whose
+	// code no operator is known to have stored (RFC JF); restored["code_defs"]
+	// counts every definition with code.
+	CodeDefsUnvouched []stored.Def `json:"code_defs_unvouched,omitempty"`
 }
 
 func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
@@ -372,6 +378,7 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 		InteractionHistoryRestored: result.InteractionHistoryRestored,
 		Warnings:                   result.Warnings,
 		SqlMemSkipped:              result.SqlMemSkipped,
+		CodeDefsUnvouched:          result.CodeDefsUnvouched,
 	})
 }
 
@@ -625,6 +632,7 @@ func (s *Server) finishRestore(ctx context.Context, result *snapshot.RestoreResu
 	n, warnings := s.requeueRestoredRuns(context.WithoutCancel(ctx), result.Refresh.QueuedRunIDs)
 	result.QueuedRunsRequeued = n
 	result.Warnings = append(result.Warnings, warnings...)
+	s.reportRestoredCode(context.WithoutCancel(ctx), result)
 	logRestore(ctx, result, nil)
 }
 

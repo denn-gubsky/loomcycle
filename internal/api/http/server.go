@@ -848,6 +848,8 @@ type Server struct {
 	// Nil = disabled (direct lookup per request). Wired via
 	// EnableTokenCache from main.go with LOOMCYCLE_AUTH_CACHE_TTL_SECONDS.
 	tokenCache *tokenCache
+	// codeAuthors answers who may store new code (RFC JF). Set by New.
+	codeAuthors *codeauthor.Policy
 	// tenantPolicyCache memoises each tenant's effective gate policy for the
 	// per-request check (RFC FA P5); usable at its zero value.
 	tenantPolicyCache tenantPolicyCache
@@ -1025,6 +1027,10 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		s.contextPlugins = cp
 	}
 	s.residentReg = newResidentRegistry() // RFC BK: resident interactive sub-agents
+	s.codeAuthors = s.newCodeAuthors()
+	for _, t := range builtinTools {
+		s.giveCodeAuthors(t)
+	}
 	s.appRuns = newAppRuns(s.appEnabled, s.appMaxRequest, s.appDefGrant)
 	s.appRuns.surfaceShared, s.appRuns.allowShared = s.appSurfaceShared, s.appAllowShared
 	// Read through s at each call, never bound to the tracker built now.
@@ -1572,6 +1578,7 @@ func (s *Server) SetScheduleDefTool(t tools.Tool) {
 // Connector.HookDef + POST /v1/_hookdef + the gRPC RPC + the MCP meta-tool all
 // refuse with "not configured".
 func (s *Server) SetHookDefTool(t tools.Tool) {
+	s.giveCodeAuthors(t)
 	s.hookDefTool = t
 }
 
@@ -1610,6 +1617,7 @@ func (s *Server) SetFontDefTool(t tools.Tool) {
 func (s *Server) SetAdvisoryLock(l *coord.AdvisoryLock) { s.advisoryLock = l }
 
 func (s *Server) SetTeamDefTool(t tools.Tool) {
+	s.giveCodeAuthors(t)
 	// Wire execution into the tool: op=run walks a team's graph, spawning each
 	// state's agent via the same runSubAgent path the Agent tool uses — it
 	// inherits the caller's tenant/identity + operator-key restriction from ctx
@@ -4197,6 +4205,7 @@ func (s *Server) routes() *http.ServeMux {
 	// reloadable sections (providers/models/tiers/provider_priority) in place;
 	// ?dry_run=1 returns the section diff. Admin-gated by the /v1/_ prefix.
 	mux.Handle("POST /v1/_config/reload", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleConfigReload))))
+	mux.Handle("GET /v1/_code_authoring", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleCodeAuthoring))))
 	mux.Handle("GET /v1/_config/teams", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleConfigTeams))))
 	// v0.12.x live provider introspection. Complements /v1/_resolver
 	// (cached matrix) by doing a fresh ListModels round-trip — useful

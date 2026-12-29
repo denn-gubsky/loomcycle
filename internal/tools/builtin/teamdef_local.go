@@ -144,7 +144,17 @@ func (t *TeamDef) localAgentIssues(ctx context.Context, op, team string, def tea
 				parentDef, _ = LocalAgentDefinition(body)
 			}
 		}
-		merged, _, err := t.Agents.gateNewDef(ctx, policy, op, full, def.Local.Agents[name], parentDef)
+		merged, _, _, err := t.Agents.gateNewDef(ctx, policy, op, full, def.Local.Agents[name], parentDef,
+			localCodeWrite(t.Store, op, tenantID, team, name, ""))
+		var refusedCode *codeAuthorError
+		if errors.As(err, &refusedCode) {
+			kind := teamIssueCodeAuthoring
+			if refusedCode.transient {
+				kind = teamIssueUncheckable
+			}
+			refuse(kind, ".code_body", fmt.Sprintf("%s: %v", where, err))
+			continue
+		}
 		if err != nil {
 			refuse(teamIssueLocalAgentInvalid, "", fmt.Sprintf("%s: %v", where, err))
 			continue

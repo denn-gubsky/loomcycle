@@ -5954,6 +5954,7 @@ export type TeamIssueKind =
   | "local_channel_missing"
   | "local_agent_invalid"
   | "local_agent_authority"
+  | "code_authoring_restricted"
   | "local_agent_collision"
   | "local_agent_missing"
   | "local_agent_unreferenced"

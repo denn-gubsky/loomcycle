@@ -255,6 +255,7 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 	// resolution may name one this reload removed or changed. Local only: a
 	// reload changes this replica's config, not its peers'.
 	s.tokenCache.flush()
+	s.codeAuthors.Flush()
 	if n := s.endRemovedGatesAppSignIns(ctx, prev, candidate); n > 0 {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("the app sign-ins of %d removed sign-in gate(s) could not all be ended (they stay refused at refresh while the gate is absent); the log names each gate", n))
 	}

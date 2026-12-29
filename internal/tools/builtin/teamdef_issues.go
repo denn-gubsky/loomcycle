@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // teamdef_issues.go — what is wrong with a team definition, as a list.
@@ -40,8 +41,11 @@ const (
 	teamIssueLocalChannelInvalid = "local_channel_invalid"
 	teamIssueLocalChannelMissing = "local_channel_missing"
 	// The team's own agents, skills and webhooks.
-	teamIssueLocalAgentInvalid      = "local_agent_invalid"
-	teamIssueLocalAgentAuthority    = "local_agent_authority"
+	teamIssueLocalAgentInvalid   = "local_agent_invalid"
+	teamIssueLocalAgentAuthority = "local_agent_authority"
+	// A team's own agent carries new code and the caller may not store any
+	// (RFC JF): tools.CodeAuthoringRestricted, the code a refused save answers.
+	teamIssueCodeAuthoring          = "code_authoring_restricted"
 	teamIssueLocalAgentCollision    = "local_agent_collision"
 	teamIssueLocalAgentMissing      = "local_agent_missing"
 	teamIssueLocalAgentUnreferenced = "local_agent_unreferenced"
@@ -134,6 +138,15 @@ func firstRefusal(issues []teamIssue) *teamIssue {
 		}
 	}
 	return nil
+}
+
+// refusal answers a create or fork that stops at i.
+func (i *teamIssue) refusal(ctx context.Context, op, team string) tools.Result {
+	text := op + ": " + i.Detail
+	if i.Kind == teamIssueCodeAuthoring {
+		return tools.CodeAuthoringRefused(ctx, "team", team, text)
+	}
+	return errResult(text)
 }
 
 // verdict is the pair a report leads with: valid = a save would be accepted;

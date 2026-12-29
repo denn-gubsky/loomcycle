@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -70,6 +71,10 @@ type Context struct {
 	// allowed-tools shape). nil = `agents` op refuses with a clear
 	// "not configured" error.
 	Cfg *config.Config
+
+	// CodeAuthors answers who may store new code; op=self reports it to an
+	// agent that can write a definition holding code. The server sets it.
+	CodeAuthors CodeAuthorPolicy
 
 	// Store is the persistence backend, used by the substrate-coupled
 	// ops (`agents` for active-def lookup, `lineage` for parent/child
@@ -334,6 +339,9 @@ func (c *Context) execSelf(ctx context.Context) (tools.Result, error) {
 	// scopes resolve to.
 	if sc := c.scopeReport(ctx); len(sc) > 0 {
 		out["scopes"] = sc
+	}
+	if ca := c.codeAuthoring(ctx); ca != nil {
+		out["code_authoring"] = ca
 	}
 	// sampling: the resolved LLM sampling params (temperature, top_p, …) in
 	// effect for this run (per-run > per-agent). Non-secret — the agent is
@@ -1477,6 +1485,28 @@ func (c *Context) HelpExample(topic string) (string, bool) {
 		return buf.String(), true
 	}
 	return "", false
+}
+
+// codeAuthoring tells an agent holding AgentDef or TeamDef whether it may store
+// new code (code_body), so it does not write a body only to have the save
+// refused. nil for an agent that holds neither.
+func (c *Context) codeAuthoring(ctx context.Context) map[string]any {
+	allowSet, limited := agentToolSet(ctx)
+	holds := func(name string) bool {
+		return (!limited || policy.Matches(name, allowSet)) &&
+			slices.ContainsFunc(c.Tools, func(t tools.Tool) bool { return t.Name() == name })
+	}
+	if !holds("AgentDef") && !holds("TeamDef") {
+		return nil
+	}
+	may, _, err := MayAuthorCode(ctx, c.CodeAuthors)
+	switch {
+	case err != nil:
+		return map[string]any{"allowed": false, "reason": "who may store code (code_body) could not be checked; a save with new code is refused until it can"}
+	case !may:
+		return map[string]any{"allowed": false, "reason": "a run may not store new or changed code (code_body) on this deployment; leave the code as it is, or ask the operator"}
+	}
+	return map[string]any{"allowed": true}
 }
 
 // scopeFieldReport is one tools.ScopeField as op=self shows it: the granted

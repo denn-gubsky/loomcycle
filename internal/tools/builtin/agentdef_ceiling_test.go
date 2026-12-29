@@ -53,7 +53,7 @@ func ceilingFixture(t *testing.T) (*AgentDef, context.Context) {
 			"secrets": {Path: t.TempDir(), Mode: "rw"},
 		},
 	}
-	tool := &AgentDef{Store: s, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192}
+	tool := &AgentDef{Store: s, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192, CodeAuthors: anyCodeAuthor}
 	ctx := tools.WithRunID(authz.WithMode(context.Background(), authz.ModeCompat), "run_author")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_author", UserID: "u1", TenantID: "t1"})
 	ctx = tools.WithAgentName(ctx, "sdlc/meta")

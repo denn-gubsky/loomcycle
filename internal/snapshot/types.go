@@ -419,6 +419,9 @@ type AgentDefEntry struct {
 	// Additive (omitempty): an older snapshot restores as not-operator-authored,
 	// which is the same safe direction the column default takes.
 	OperatorAuthored bool `json:"operator_authored,omitempty"`
+	// CodeAuthorClass is who stored the code the version carries (RFC JF 5.3).
+	// Additive: absent restores as not known, never as an operator's.
+	CodeAuthorClass string `json:"code_author_class,omitempty"`
 }
 
 // AgentDefActiveSection wraps the active-pointer entries.
@@ -511,6 +514,9 @@ type TeamDefEntry struct {
 	// here: a team node's prompt is expanded under this flag, so a demoted
 	// TeamDef stops resolving the bindings its own nodes were written around.
 	OperatorAuthored bool `json:"operator_authored,omitempty"`
+	// CodeAuthorClass is who stored the code the version carries (RFC JF 5.3).
+	// Additive: absent restores as not known, never as an operator's.
+	CodeAuthorClass string `json:"code_author_class,omitempty"`
 }
 
 // TeamDefActiveSection mirrors SkillDefActiveSection.
@@ -580,6 +586,8 @@ type HookDefEntry struct {
 	CreatedByRunID   string          `json:"created_by_run_id,omitempty"`
 	Retired          bool            `json:"retired"`
 	ContentSHA256    string          `json:"content_sha256,omitempty"`
+	// CodeAuthorClass — see AgentDefEntry.CodeAuthorClass.
+	CodeAuthorClass string `json:"code_author_class,omitempty"`
 }
 
 // HookDefActiveSection mirrors TeamDefActiveSection.

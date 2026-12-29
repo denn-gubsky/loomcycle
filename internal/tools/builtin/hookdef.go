@@ -54,6 +54,10 @@ type HookDef struct {
 	// code body: one nothing compiled must not be stored.
 	CompileCode func(ctx context.Context, src string) error
 
+	// CodeAuthors says who may store new code (RFC JF). Nil: only the
+	// operator of the deployment.
+	CodeAuthors CodeAuthorPolicy
+
 	// MaxDescriptionBytes caps the free-text rationale on create/fork. 0 = no
 	// cap. (The hook's own description is capped by hooks.MaxDescriptionBytes.)
 	MaxDescriptionBytes int
@@ -235,7 +239,15 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 	if err := def.Validate(); err != nil {
 		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
 	}
-	if def.Body.Kind == hooks.BodyKindCode {
+	tenantID := tools.RunIdentity(ctx).TenantID
+	verdict, err := admitCode(ctx, h.CodeAuthors, h.hookCodeWrite(op, tenantID, in.Name, def))
+	if err != nil {
+		return codeRefusal(ctx, err), nil
+	}
+	// Code the caller could not have stored is admitted only as the code in
+	// force. It compiled when it was stored, and compiling runs its top level:
+	// that is not started for a caller who may not author.
+	if def.Body.Kind == hooks.BodyKindCode && verdict.mayAuthor {
 		if h.CompileCode == nil {
 			return errResult(fmt.Sprintf("%s: a code-js body cannot be compiled here (no code-hook runner is wired)", op)), nil
 		}
@@ -278,6 +290,7 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 		CreatedByAgentID: ident.AgentID,
 		ContentSHA256:    hooks.SignDef(in.Name, def),
 		TenantID:         ident.TenantID,
+		CodeAuthorClass:  verdict.author,
 	})
 	if err != nil {
 		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
@@ -466,6 +479,9 @@ func (h *HookDef) execPromote(ctx context.Context, in hookDefInput) (tools.Resul
 	// Promote within the def's own tenant: an admin promoting another tenant's
 	// def moves that tenant's pointer, never its own.
 	ident := tools.RunIdentity(ctx)
+	if err := h.admitStoredHookCode(ctx, "promote", row); err != nil {
+		return codeRefusal(ctx, err), nil
+	}
 	if err := h.admitNoTraceHookDefChange(ctx, "promote", row.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
@@ -485,6 +501,11 @@ func (h *HookDef) execRetire(ctx context.Context, in hookDefInput) (tools.Result
 	row, refused := h.ownRow(ctx, "retire", in.DefID)
 	if refused != nil {
 		return *refused, nil
+	}
+	if !*in.Retired {
+		if err := h.admitStoredHookCode(ctx, "retire", row); err != nil {
+			return codeRefusal(ctx, err), nil
+		}
 	}
 	// Retiring the active version, or bringing one back, changes what a
 	// reference without a version resolves to.

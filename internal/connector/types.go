@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/awaited"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/decision"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
@@ -803,9 +804,12 @@ type RestoreSnapshotResult struct {
 	// SqlMemSkipped lists the SQL Memory scopes the restore did not bring back, and
 	// why. Restored["sqlmem_scopes_skipped"] and ["sqlmem_scopes_failed"] add up to
 	// its length.
-	SqlMemSkipped    []SqlMemSkippedRestore `json:"sqlmem_skipped,omitempty"`
-	FormatMigrations []string               `json:"format_migrations,omitempty"`
-	FeatureStatus    string                 `json:"feature_status,omitempty"`
+	SqlMemSkipped []SqlMemSkippedRestore `json:"sqlmem_skipped,omitempty"`
+	// CodeDefsUnvouched names the definitions in force after the restore whose
+	// code no operator is known to have stored (RFC JF).
+	CodeDefsUnvouched []stored.Def `json:"code_defs_unvouched,omitempty"`
+	FormatMigrations  []string     `json:"format_migrations,omitempty"`
+	FeatureStatus     string       `json:"feature_status,omitempty"`
 }
 
 // SqlMemSkippedRestore is one SQL Memory scope a restore did not bring back

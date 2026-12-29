@@ -645,7 +645,7 @@ func (t *TeamDef) execCreate(ctx context.Context, in teamDefInput) (tools.Result
 	// (a broken team is silent orchestration corruption). The same gates
 	// verify runs on a draft; a save refuses with the first.
 	if first := firstRefusal(t.authoringIssues(ctx, "create", in.Name, defJSON, def, nil, in.Description)); first != nil {
-		return errResult("create: " + first.Detail), nil
+		return first.refusal(ctx, "create", in.Name), nil
 	}
 
 	ident := tools.RunIdentity(ctx)
@@ -653,6 +653,10 @@ func (t *TeamDef) execCreate(ctx context.Context, in teamDefInput) (tools.Result
 	// from tool input. "" = shared/legacy tenant. Used for the row stamp + the
 	// promote — both scoped to the team's own tenant.
 	tenantID := ident.TenantID
+	codeAuthor, err := t.admitTeamCode(ctx, "create", tenantID, in.Name, def)
+	if err != nil {
+		return codeRefusal(ctx, err), nil
+	}
 	row := store.TeamDefRow{
 		DefID:            mintTeamDefID(),
 		Name:             in.Name,
@@ -666,6 +670,7 @@ func (t *TeamDef) execCreate(ctx context.Context, in teamDefInput) (tools.Result
 		// itself; this is the runtime's. A team's node prompts are expanded
 		// under this flag, so it must not be assertable by the body it gates.
 		OperatorAuthored: tools.IsOperatorPlane(ctx),
+		CodeAuthorClass:  codeAuthor,
 	}
 	if in.Promote == nil || *in.Promote {
 		if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "create", tenantID, in.Name); err != nil {
@@ -754,9 +759,13 @@ func (t *TeamDef) execFork(ctx context.Context, in teamDefInput) (tools.Result, 
 	// parent that no longer parses was already refused by buildDefinition.
 	parentDef, _ := teamgraph.Parse(parent.Definition)
 	if first := firstRefusal(t.authoringIssues(ctx, "fork", in.Name, defJSON, def, &parentDef, in.Description)); first != nil {
-		return errResult("fork: " + first.Detail), nil
+		return first.refusal(ctx, "fork", in.Name), nil
 	}
 
+	codeAuthor, err := t.admitTeamCode(ctx, "fork", tenantID, in.Name, def)
+	if err != nil {
+		return codeRefusal(ctx, err), nil
+	}
 	row := store.TeamDefRow{
 		DefID:            mintTeamDefID(),
 		Name:             in.Name,
@@ -770,6 +779,7 @@ func (t *TeamDef) execFork(ctx context.Context, in teamDefInput) (tools.Result, 
 		// every node prompt, so inheriting would launder an operator-authored
 		// team into an agent-authored one that kept the authority.
 		OperatorAuthored: tools.IsOperatorPlane(ctx),
+		CodeAuthorClass:  codeAuthor,
 	}
 	if in.Promote != nil && *in.Promote {
 		if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "fork", tenantID, in.Name); err != nil {
@@ -931,6 +941,9 @@ func (t *TeamDef) execRetire(ctx context.Context, in teamDefInput) (tools.Result
 		if err := t.checkLocalNamesFree(ctx, row); err != nil {
 			return errResult(fmt.Sprintf("retire: %s", err)), nil
 		}
+		if err := t.admitStoredTeamCode(ctx, "retire", row); err != nil {
+			return codeRefusal(ctx, err), nil
+		}
 	}
 	// The active version, either way, on every plane, runs included (RFC HP
 	// §1). The check below still adds an off-run member's retire of an
@@ -1025,6 +1038,9 @@ func (t *TeamDef) execPromote(ctx context.Context, in teamDefInput) (tools.Resul
 	}
 	if err := t.checkLocalNamesFree(ctx, row); err != nil {
 		return errResult(fmt.Sprintf("promote: %s", err)), nil
+	}
+	if err := t.admitStoredTeamCode(ctx, "promote", row); err != nil {
+		return codeRefusal(ctx, err), nil
 	}
 	ident := tools.RunIdentity(ctx)
 	if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "promote", ident.TenantID, row.Name); err != nil {

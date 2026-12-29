@@ -681,6 +681,11 @@ func (s *Server) dispatchSubstrateRPCCtx(
 		}
 		return nil, status.Errorf(codes.Internal, "%s: %v", toolName, err)
 	}
+	if code, ok := tools.ACLRefusalCode(res.Text, res.ErrorInfo); res.IsError && ok && code == tools.CodeAuthoringRestricted {
+		// Who may store code is the deployment's rule, not the tool's answer
+		// (RFC JF 4.7): a status, with the code HTTP puts in its body.
+		return nil, codeAuthoringStatus(res.ErrorInfo.Description)
+	}
 	resp := &loomcyclepb.SubstrateResponse{
 		OutputJson: []byte(res.Text),
 		IsError:    res.IsError,

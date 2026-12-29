@@ -315,6 +315,9 @@ func (b *boot) wireAuth() {
 	srv.SetACLResolver(aclResolver)
 	b.aclResolver, b.aclMode = aclResolver, aclMode
 	srv.ReportUnenforceableACLs(context.Background())
+	// RFC JF: the value of LOOMCYCLE_CODEJS_AUTHORING in effect, and the stored
+	// code no operator is known to have written.
+	srv.ReportStoredCode(context.Background())
 	// A stored list named like a config-declared one applies nowhere (the
 	// config list resolves first); name each so the operator can rename it.
 	srv.ReportACLShadows(context.Background(), slog.Default())
