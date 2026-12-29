@@ -157,3 +157,31 @@ func TestGateInvitationRedeem_WaitsForAUserDeleteInFlight(t *testing.T) {
 		t.Fatalf("the refused redemption left an identity: %v", err)
 	}
 }
+
+// A sign-in that links an account while an unlink of it is in flight waits for
+// the unlink and then sees it. Asking before the insert would miss it.
+func TestUserIdentityCreate_WaitsForAnUnlinkInFlight(t *testing.T) {
+	r := newInvitationRace(t)
+	id := store.UserIdentityRow{TenantID: "acme", Subject: "alice", Gate: "google", Issuer: "https://idp", ExternalSubject: "g-1", CreatedAt: r.at}
+	if err := r.s.UserIdentityCreate(r.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	unlink, pid := r.begin(`DELETE FROM user_identities WHERE tenant_id = 'acme' AND subject = 'alice'`)
+	if _, err := unlink.Exec(r.ctx, `INSERT INTO user_identity_unlinks (tenant_id, gate, issuer, external_subject, subject, unlinked_at, by_operator)
+		VALUES ('acme', 'google', 'https://idp', 'g-1', 'alice', $1, TRUE)`, r.at); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.s.UserIdentityCreate(r.ctx, id) }()
+	waitBlockedBy(t, r.s, pid)
+	if err := unlink.Commit(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, store.ErrIdentityUnlinked) {
+		t.Fatalf("linking an account unlinked meanwhile = %v, want ErrIdentityUnlinked", err)
+	}
+	var nf *store.ErrNotFound
+	if _, err := r.s.UserIdentityGet(r.ctx, "google", "https://idp", "g-1"); !errors.As(err, &nf) {
+		t.Fatalf("the refused insert left an identity: %v", err)
+	}
+}

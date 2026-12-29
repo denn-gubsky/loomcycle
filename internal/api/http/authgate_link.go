@@ -228,7 +228,7 @@ func (s *Server) handleLinkUserIdentity(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if req.ExternalSubject != "" {
-		writeJSONError(w, http.StatusBadRequest, "external_subject_not_yours_to_name",
+		writeJSONError(w, http.StatusBadRequest, "external_subject_refused",
 			"external_subject is for an operator's link; your provider says which account is yours")
 		return
 	}
