@@ -95,8 +95,9 @@ func TestCredentialLend_LendToOutsideAgentScopeOrOnAKeyIsRefused(t *testing.T) {
 }
 
 // The agent cannot change the lend of a credential an operator placed for it:
-// set_lend_to is refused from its run, and its own create replaces the
-// placed value (dropping the placer's lend) rather than lending it.
+// set_lend_to is refused from its run. A member's run does not replace the
+// placed value either, though the member holds the agent; an operator's does,
+// and drops the placer's lend rather than lending it.
 func TestCredentialLend_AnAgentCannotChangeLendToOnAPlacedCredential(t *testing.T) {
 	f := newPlacedFixture(t)
 	if out, res := credExec(t, f.tool, f.tenantOp(), strings.Replace(agentPlace, `}`, `,"lend_to":["x/reviewer"]}`, 1)); res.IsError || lendList(out) != "[x/reviewer]" {
@@ -140,9 +141,21 @@ func TestCredentialLend_AnAgentCannotChangeLendToOnAPlacedCredential(t *testing.
 		t.Errorf("value after the placer's set_lend_to = %q err=%v, want the placed value", resolved.Value, err)
 	}
 
-	// The agent's own create takes the name over: the placed value and its
-	// lend are gone, and only the agent's own value is lent if it says so.
-	out, res = credExec(t, f.tool, run, `{"op":"create","scope":"agent","name":"forge","value":"own","allowed_urls":["https://forge.example/acme"]}`)
+	const takeOver = `{"op":"create","scope":"agent","name":"forge","value":"own","allowed_urls":["https://forge.example/acme"]}`
+	for _, body := range []string{takeOver, `{"op":"delete","scope":"agent","name":"forge"}`} {
+		if _, res := credExec(t, f.tool, run, body); !res.IsError || !strings.Contains(res.Text, "was placed for this agent by an operator") {
+			t.Errorf("a member's run, %s = %s, want refused", body, res.Text)
+		}
+	}
+	if resolved, _, err := f.tool.Engine.ResolveFor(netguard.WithPinnable(context.Background()), "tnt", "orchestrator", "", "forge", "https://forge.example/acme/app.git"); err != nil || resolved.Value != "tok-a" {
+		t.Fatalf("value after a member's run tried to take it over = %q err=%v, want the placed value", resolved.Value, err)
+	}
+
+	// The agent's own create, in an operator's run, takes the name over: the
+	// placed value and its lend are gone, and only the agent's own value is
+	// lent if it says so.
+	opRun := tools.WithAgentName(tools.WithRunID(f.tenantOp(), "run-2"), "orchestrator")
+	out, res = credExec(t, f.tool, opRun, takeOver)
 	if res.IsError || out["placed_by"] != nil || out["lend_to"] != nil {
 		t.Errorf("the agent's create over a placed credential = %s, want its own row lent to no one", res.Text)
 	}

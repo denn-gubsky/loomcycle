@@ -92,7 +92,7 @@ func TestReceiver_StoredSecretVerifiesAndRotatesWithoutARestart(t *testing.T) {
 
 	// The rotation ends by deleting the old credential: only the new secret
 	// is accepted, and the definition still works.
-	if _, err := engine.Delete(context.Background(), credential.Identity{TenantID: "acme", Scope: "tenant", Name: "hook-old"}); err != nil {
+	if _, _, err := engine.Delete(context.Background(), credential.Identity{TenantID: "acme", Scope: "tenant", Name: "hook-old"}); err != nil {
 		t.Fatal(err)
 	}
 	clk.pastSecretTTL()

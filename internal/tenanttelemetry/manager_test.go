@@ -356,7 +356,7 @@ func TestManagerRefresh_PicksUpARotatedOrRemovedCredential(t *testing.T) {
 	waitFor(t, func() bool { return c.lastAuth() == "Bearer second-value" })
 
 	// Removed: the export stops and the status says why.
-	if _, err := f.engine.Delete(ctx, credential.Identity{TenantID: "acme", Scope: "tenant", Name: "otel"}); err != nil {
+	if _, _, err := f.engine.Delete(ctx, credential.Identity{TenantID: "acme", Scope: "tenant", Name: "otel"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.m.Refresh(ctx); err != nil {

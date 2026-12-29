@@ -131,7 +131,7 @@ func (e *hookCredEnv) put(t *testing.T, scope, scopeID, name, value string, rest
 	t.Helper()
 	id := credential.Identity{TenantID: "acme", Scope: scope, ScopeID: scopeID, Name: name}
 	// A rotation keeps the list, so an old one is deleted first.
-	if _, err := e.engine.Delete(context.Background(), id); err != nil {
+	if _, _, err := e.engine.Delete(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	var list *[]string

@@ -38,6 +38,10 @@ func TestWireAuth_TellsCredentialDefWhetherSignInIsConfigured(t *testing.T) {
 			if got := configured(context.Background()); got != (token != "") {
 				t.Errorf("sign-in configured = %v, want %v", got, token != "")
 			}
+			// Without it a member's run is refused its own agent's credentials.
+			if b.agentDefTool == nil || b.credentialDefTool.AgentDefs != b.agentDefTool {
+				t.Error("CredentialDef cannot read who holds an agent")
+			}
 		})
 	}
 }

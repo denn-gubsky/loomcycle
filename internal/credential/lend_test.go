@@ -146,7 +146,7 @@ func TestLend_UnusableRecordedLendIsRefusedNotTakenFromTheTenant(t *testing.T) {
 		want      error
 	}{
 		{"the parent's credential was deleted", func(t *testing.T, e *Engine) {
-			if _, err := e.Delete(context.Background(), parentForge()); err != nil {
+			if _, _, err := e.Delete(context.Background(), parentForge()); err != nil {
 				t.Fatal(err)
 			}
 		}, ErrLendUnavailable},
