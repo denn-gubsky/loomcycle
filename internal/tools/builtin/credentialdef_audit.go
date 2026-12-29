@@ -24,9 +24,14 @@ var errNothingDeleted = errors.New("nothing was deleted")
 // ahead: event is what the record says of the change the engine is about to
 // make (credential.WithRecordAhead), written with change_status "intent". A
 // record that cannot be written refuses the change (errAuditUnavailable). A
-// change that then does not happen leaves a second record, "failed", so the
-// trail never claims one that was not made; an intent alone is a change that
-// was.
+// change that then does not happen, or finds nothing left to do, leaves a
+// second record, "failed", so the trail never claims one that was not made; an
+// intent alone is a change that was. One that stopped after the authorization
+// server revoked the grant is "partial", with grants_revoked.
+//
+// A change tried again as a different one gets an intent of its own once the
+// first is settled; when that cannot be written the change is refused, and the
+// first is settled again as the operation ends.
 //
 // refused is the one record of a change the engine refused before it came to
 // an intent; nil, or an answer of false, for a kind whose refusals are not
@@ -37,16 +42,24 @@ func (c *CredentialDef) recorded(ctx context.Context, event func(credential.Meta
 		return change(ctx)
 	}
 	var intent *audit.Event
-	settle := func() {
+	settle := func(why error) error {
 		ev := *intent
 		ev.ChangeStatus = audit.ChangeFailed
+		if errors.Is(why, credential.ErrGrantRevoked) {
+			ev.ChangeStatus, ev.ChangeCounts = audit.ChangePartial, map[string]int{"grants_revoked": 1}
+		}
 		if ev.CryptoScope != "" {
 			ev.CryptoOutcome = "failed"
 		}
 		if ev.OAuthScope != "" {
 			ev.OAuthOutcome = "failed"
 		}
-		c.writeAudit(ctx, ev)
+		err := c.Audit.Record(ev)
+		if err != nil {
+			slog.ErrorContext(ctx, "audit: a credential change that was not made, or not all of it, stands in the audit trail as made",
+				"action", ev.Action, "status", ev.ChangeStatus, "tenant", ev.TargetTenant, "name", ev.TargetName, "err", err)
+		}
+		return err
 	}
 	m, err := change(credential.WithRecordAhead(ctx, func(m credential.Meta) error {
 		ev := event(m)
@@ -55,7 +68,9 @@ func (c *CredentialDef) recorded(ctx context.Context, event func(credential.Meta
 			if reflect.DeepEqual(*intent, ev) {
 				return nil // the same change, tried again
 			}
-			settle()
+			if settle(nil) != nil {
+				return errAuditUnavailable
+			}
 		}
 		intent = &ev
 		if err := c.Audit.Record(ev); err != nil {
@@ -66,12 +81,12 @@ func (c *CredentialDef) recorded(ctx context.Context, event func(credential.Meta
 		return nil
 	}))
 	switch {
-	case err == nil:
+	case err == nil && !m.Unchanged:
 	case intent != nil:
 		// Also when the intent's own write answered an error: one of several
 		// sinks, or a store that answered too late, may still hold it.
-		settle()
-	case refused != nil:
+		_ = settle(err) // logged there
+	case err != nil && refused != nil:
 		if ev, ok := refused(m); ok {
 			c.writeAudit(ctx, ev)
 		}
@@ -183,11 +198,10 @@ func auditActor(ctx context.Context) (tenant, subject, tokenSuffix string) {
 	return ident.TenantID, ident.UserID, ""
 }
 
-// writeAudit records ev, best-effort: a refusal, that a change recorded ahead
-// was not made, or a key's export. A miss is logged, not returned.
+// writeAudit records a refusal, best-effort: a miss is logged, not returned.
 func (c *CredentialDef) writeAudit(ctx context.Context, ev audit.Event) {
 	if err := c.Audit.Record(ev); err != nil {
-		slog.ErrorContext(ctx, "audit: a record about a credential could not be written",
-			"action", ev.Action, "status", ev.ChangeStatus, "tenant", ev.TargetTenant, "name", ev.TargetName, "err", err)
+		slog.ErrorContext(ctx, "audit: a refused credential change could not be recorded",
+			"action", ev.Action, "tenant", ev.TargetTenant, "name", ev.TargetName, "err", err)
 	}
 }

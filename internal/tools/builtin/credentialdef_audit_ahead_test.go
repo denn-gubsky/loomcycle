@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -377,4 +378,194 @@ func TestCredentialLend_AFormerHoldersLendOfAnOperatorsValueIsRefused(t *testing
 	if got := exec(operator, list); strings.Contains(got, "lend_former_holder") {
 		t.Errorf("list = %s, want the lend no longer marked", got)
 	}
+}
+
+// oauthOnFaults is an OAuth credential connected through a tool whose store
+// writes st can fail.
+func oauthOnFaults(t *testing.T) (placedFixture, *writeFaults, *oauthtest.Server) {
+	t.Helper()
+	f, st := faultyCredentials(t)
+	srv := oauthtest.New(t)
+	srv.Set(func(s *oauthtest.Server) { s.Interval = 1 })
+	f.tool.OAuth = credential.NewOAuthManager(f.tool.Engine, srv.Client(), "replica-test", nil)
+	bg, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	f.tool.OAuth.SetBackground(bg)
+	for _, body := range []string{oauthCreateBody(srv, "tenant", "docs"), `{"op":"oauth_connect_start","scope":"tenant","name":"docs"}`} {
+		if _, res := credExec(t, f.tool, f.tenantOp(), body); res.IsError {
+			t.Fatalf("%s: %s", body, res.Text)
+		}
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		m, err := f.tool.Engine.Get(context.Background(), credential.Identity{TenantID: "tnt", Scope: "tenant", Name: "docs"})
+		if err == nil && m.OAuth.Status.State == credential.OAuthConnected {
+			return f, st, srv
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not connected: %+v (%v)", m.OAuth, err)
+		}
+	}
+}
+
+// A disconnect or a delete that revoked the grant and then could not change
+// the credential here did half of its work: the trail says so, and does not
+// say that nothing happened. One that revoked nothing failed.
+func TestCredentialDefAudit_AStopAfterTheRevocationIsRecordedAsPartial(t *testing.T) {
+	for _, tc := range []struct {
+		op, action string
+		serverDown bool
+		want       string
+	}{
+		{"oauth_disconnect", "oauth_disconnect", false, "partial"},
+		{"delete", "oauth_delete", false, "partial"},
+		{"oauth_disconnect", "oauth_disconnect", true, "failed"},
+		{"delete", "oauth_delete", true, "failed"},
+	} {
+		f, st, srv := oauthOnFaults(t)
+		srv.Set(func(s *oauthtest.Server) { s.Revoke500 = tc.serverDown })
+		st.fault = func() (bool, error) { return false, errors.New("disk full") }
+		from := len(f.audit.actions())
+		if _, res := credExec(t, f.tool, f.tenantOp(), `{"op":"`+tc.op+`","scope":"tenant","name":"docs"}`); !res.IsError {
+			t.Fatalf("%s: %s, want the store's fault", tc.op, res.Text)
+		}
+		evs := f.audit.actions()[from:]
+		if len(evs) != 2 || changeStatus(t, evs[0]) != tc.action+" intent" || changeStatus(t, evs[1]) != tc.action+" "+tc.want+" failed" ||
+			(evs[1].ChangeCounts["grants_revoked"] == 1) != (tc.want == "partial") {
+			t.Errorf("%s with the server down %v: recorded %+v, want an intent, then %s", tc.op, tc.serverDown, evs, tc.want)
+		}
+	}
+}
+
+// leavingAudit ends the caller's request as soon as the intent is written.
+type leavingAudit struct {
+	placedAudit
+	leave context.CancelFunc
+}
+
+func (s *leavingAudit) Record(e audit.Event) error {
+	defer s.leave()
+	return s.placedAudit.Record(e)
+}
+
+// A caller that leaves after its intent is written, while the grant is being
+// revoked, leaves a change that was made and is recorded as made.
+func TestCredentialDefAudit_ADisconnectOrDeleteOutlivesItsCaller(t *testing.T) {
+	for _, op := range []string{"oauth_disconnect", "delete"} {
+		f, _, _ := oauthOnFaults(t)
+		ctx, cancel := context.WithCancel(f.tenantOp())
+		defer cancel()
+		sink := &leavingAudit{leave: cancel}
+		f.tool.Audit = sink
+		if _, res := credExec(t, f.tool, ctx, `{"op":"`+op+`","scope":"tenant","name":"docs"}`); res.IsError {
+			t.Errorf("%s: %s, want it done", op, res.Text)
+		}
+		if evs := sink.actions(); len(evs) != 1 || evs[0].ChangeStatus != audit.ChangeIntent {
+			t.Errorf("%s: recorded %+v, want its intent alone", op, evs)
+		}
+	}
+}
+
+// Two operators retire one version at once: the trail credits the one who did.
+// One that finds nothing to change records nothing.
+func TestCredentialDefAudit_AMinVersionAnotherSetIsNotRecordedAsMade(t *testing.T) {
+	f, st := faultyCredentials(t)
+	if _, res := credExec(t, f.tool, f.tenantOp(), `{"op":"generate","scope":"tenant","name":"K","key_type":"hmac-sha256"}`); res.IsError {
+		t.Fatal(res.Text)
+	}
+	other := credential.NewEngine(f.st, mustSealer(t))
+	st.fault = func() (bool, error) {
+		_, err := other.SetCryptoMinVersion(context.Background(), credential.Identity{TenantID: "tnt", Scope: "tenant", Name: "K"}, 2)
+		return false, err
+	}
+	from := len(f.audit.actions())
+	const body = `{"op":"set_min_version","scope":"tenant","name":"K","min_version":2}`
+	if _, res := credExec(t, f.tool, f.tenantOp(), body); res.IsError {
+		t.Fatal(res.Text)
+	}
+	evs := f.audit.actions()[from:]
+	if len(evs) != 2 || changeStatus(t, evs[0]) != "crypto_key_min_version intent" || changeStatus(t, evs[1]) != "crypto_key_min_version failed failed" {
+		t.Errorf("recorded %+v, want an intent settled as failed", evs)
+	}
+	from = len(f.audit.actions())
+	if _, res := credExec(t, f.tool, f.tenantOp(), body); res.IsError || len(f.audit.actions()) != from {
+		t.Errorf("set again: %s, %d more records, want none", res.Text, len(f.audit.actions())-from)
+	}
+}
+
+// settleFaults cannot write the first "failed" record it is given.
+type settleFaults struct {
+	placedAudit
+	refused bool
+}
+
+func (s *settleFaults) Record(e audit.Event) error {
+	if e.ChangeStatus == audit.ChangeFailed && !s.refused {
+		s.refused = true
+		return errors.New("audit store down")
+	}
+	return s.placedAudit.Record(e)
+}
+
+// A write tried again as another change is refused when the first one's record
+// cannot be settled: it would stand in the trail as made.
+func TestCredentialDefAudit_AnUnsettledIntentStopsTheRetry(t *testing.T) {
+	f, st := faultyCredentials(t)
+	sink := &settleFaults{}
+	f.tool.Audit = sink
+	st.fault = func() (bool, error) {
+		_, err := f.st.CredentialDefPut(f.admin, credentialdef.Row{TenantID: "tnt", Scope: "tenant", Name: "S", Backend: "inline", Definition: json.RawMessage(`{"value":{}}`)})
+		return false, err
+	}
+	_, res := credExec(t, f.tool, f.tenantOp(), `{"op":"create","scope":"tenant","name":"S","value":"v"}`)
+	if !res.IsError || !strings.HasPrefix(res.Text, tools.AuditUnavailablePrefix) {
+		t.Errorf("create = %s, want it refused for its record", res.Text)
+	}
+	evs := sink.actions()
+	if len(evs) != 2 || changeStatus(t, evs[0]) != "credential_set intent" || changeStatus(t, evs[1]) != "credential_set failed" || evs[1].CredentialReason != "created" {
+		t.Errorf("recorded %+v, want the first intent, settled in the end", evs)
+	}
+}
+
+// aheadOf runs body twice, with the audit store down and then up: refused with
+// nothing stored, then done with one intent of action.
+func aheadOf(t *testing.T, c *CredentialDef, ctx context.Context, body, action string) {
+	t.Helper()
+	list := func() string {
+		_, res := credExec(t, c, ctx, `{"op":"list","scope":"tenant"}`)
+		return res.Text
+	}
+	before := list()
+	sink := &aheadSink{down: true, stored: list}
+	c.Audit = sink
+	if _, res := credExec(t, c, ctx, body); !res.IsError || !strings.HasPrefix(res.Text, tools.AuditUnavailablePrefix) || list() != before {
+		t.Errorf("%s with the audit store down = %s, want it refused for its record and nothing stored", action, res.Text)
+	}
+	sink.down = false
+	if _, res := credExec(t, c, ctx, body); res.IsError {
+		t.Fatalf("%s: %s", action, res.Text)
+	}
+	if evs := sink.actions(); len(evs) != 1 || changeStatus(t, evs[0]) != action+" intent" {
+		t.Errorf("%s: recorded %+v, want one intent", action, evs)
+	}
+	if kind, known := audit.ChangeKindOf(action); !known || kind != audit.ChangeGrants {
+		t.Errorf("%s is not classified as refused when it cannot be recorded (audit.ChangeKindOf)", action)
+	}
+}
+
+// A key held in a KMS, and one brought from another deployment, are recorded
+// before they are stored.
+func TestCredentialDefAudit_AnExternalAndAnImportedKeyAreRecordedAhead(t *testing.T) {
+	_, cd, ctx, _, addr := kmsFixture(t, "tenant")
+	aheadOf(t, cd, ctx, vaultKeyBody("orders", "aes-256-gcm", addr, "orders"), "crypto_key_create")
+
+	from := newPlacedFixture(t)
+	if _, res := credExec(t, from.tool, from.admin, `{"op":"generate","scope":"tenant","name":"K","key_type":"hmac-sha256"}`); res.IsError {
+		t.Fatal(res.Text)
+	}
+	out, res := credExec(t, from.tool, from.admin, `{"op":"export_key","scope":"tenant","name":"K","passphrase":"a long enough passphrase"}`)
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	to := newPlacedFixture(t)
+	aheadOf(t, to.tool, to.admin, `{"op":"import_key","scope":"tenant","name":"K","passphrase":"a long enough passphrase","blob":"`+out["blob"].(string)+`"}`, "crypto_key_import")
 }

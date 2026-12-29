@@ -352,7 +352,9 @@ func (e *Engine) updateCryptoKey(ctx context.Context, id Identity, change func(d
 			return Meta{}, err
 		}
 		if !write {
-			return e.metaOf(row), nil
+			m := e.metaOf(row)
+			m.Unchanged = true
+			return m, nil
 		}
 		next := row
 		if next.Definition, err = json.Marshal(d); err != nil {

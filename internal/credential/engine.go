@@ -223,6 +223,9 @@ type Meta struct {
 	// WithRecordAhead, only: a credential of that name was there before.
 	// Read for the audit record.
 	Replaced bool
+	// Unchanged is set by an operation on a crypto key that found nothing to
+	// change and wrote nothing (a min_version already set).
+	Unchanged bool
 	// ReplacedPlacement is set with Replaced: the placer of the credential the
 	// write replaced (RFC ID part B), "" when it was not a placed one. After a
 	// placement, "" then means a former holder's.

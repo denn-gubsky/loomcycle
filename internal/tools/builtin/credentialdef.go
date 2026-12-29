@@ -387,13 +387,21 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 		func(ctx context.Context) (m credential.Meta, err error) {
 			// An OAuth grant is revoked first, best effort: deleting the row
 			// alone would leave a live refresh token at the server.
+			revoked := false
 			if prev.Usage == credential.UsageOAuth && c.OAuth != nil {
-				if err := c.OAuth.RevokeBeforeDelete(ctx, id); err != nil {
+				if revoked, err = c.OAuth.RevokeBeforeDelete(ctx, id); err != nil {
 					return prev, err
 				}
 			}
+			if revoked {
+				// A caller that leaves now does not stop it half-way.
+				ctx = context.WithoutCancel(ctx)
+			}
 			if m, found, err = del(ctx, id); err == nil && !found {
 				err = errNothingDeleted
+			}
+			if err != nil && revoked {
+				err = fmt.Errorf("%w: %w", credential.ErrGrantRevoked, err)
 			}
 			return m, err
 		})

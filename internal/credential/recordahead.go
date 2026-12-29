@@ -17,7 +17,8 @@ type recordAheadKey struct{}
 // record is given the row as the change will leave it, or, for a delete and
 // an OAuth connect or disconnect, the row it acts on. A write that loses a race
 // decides again and tells it again, so it may be called more than once for one
-// operation, and with something else. It runs under the engine's write lock:
+// operation, and with something else; and the operation may then find nothing
+// left to do (Meta.Unchanged). It runs under the engine's write lock:
 // it must not call the engine.
 //
 // It is on the context because the decision is the engine's, under its own

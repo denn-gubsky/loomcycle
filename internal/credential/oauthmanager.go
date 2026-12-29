@@ -684,9 +684,15 @@ func (m *OAuthManager) statusStep(ctx context.Context, r oauthRow) {
 	m.pollStep(ctx, r, sec, &interval)
 }
 
+// ErrGrantRevoked is a disconnect or a delete that stopped half-way: the
+// authorization server revoked the grant, and the change here was then not
+// made. The credential is still stored, and its refresh token is dead.
+var ErrGrantRevoked = errors.New("credential: the grant was revoked at the authorization server, but the credential here was not changed; try again")
+
 // Disconnect revokes the OAuth credential stored exactly under id (best
 // effort: the server may be unreachable) and clears its grant, whatever the
 // revocation answered. The registration is kept for a later connect.
+// ErrGrantRevoked, with why, when only the revocation was done.
 func (m *OAuthManager) Disconnect(ctx context.Context, id Identity) (Meta, error) {
 	r, err := m.engine.getOAuth(ctx, id)
 	if err != nil {
@@ -696,10 +702,20 @@ func (m *OAuthManager) Disconnect(ctx context.Context, id Identity) (Meta, error
 		return Meta{}, err
 	}
 	m.stopPoller(r.key())
+	// A caller that leaves does not stop it between the revocation and the
+	// write that clears the grant.
+	ctx = context.WithoutCancel(ctx)
+	revoked := false
+	failed := func(err error) (Meta, error) {
+		if revoked {
+			err = fmt.Errorf("%w: %w", ErrGrantRevoked, err)
+		}
+		return Meta{}, err
+	}
 	for attempt := 0; attempt < 5; attempt++ {
 		sec, oerr := m.engine.openOAuthSecret(r)
 		if oerr == nil {
-			m.revoke(ctx, r, sec)
+			revoked = m.revoke(ctx, r, sec) || revoked
 		} else {
 			sec = oauthSecret{} // unopenable: nothing to keep, nothing to revoke
 		}
@@ -707,47 +723,50 @@ func (m *OAuthManager) Disconnect(ctx context.Context, id Identity) (Meta, error
 		def := r.def
 		def.Lease = nil
 		def.Status = OAuthStatus{State: OAuthRevoked}
-		_, ok, err := m.engine.casOAuth(context.WithoutCancel(ctx), r, def, &sec)
+		cleared, ok, err := m.engine.casOAuth(ctx, r, def, &sec)
 		if err != nil {
-			return Meta{}, err
+			return failed(err)
 		}
 		if ok {
-			return m.engine.Get(ctx, id)
+			return m.engine.metaOf(cleared.row), nil
 		}
 		// Someone wrote between the read and this write (a refresh); read
 		// again and revoke what it holds now.
 		if r, err = m.engine.getOAuth(ctx, id); err != nil {
-			return Meta{}, err
+			return failed(err)
 		}
 	}
-	return Meta{}, errors.New("credential: the OAuth credential kept changing; try the disconnect again")
+	return failed(errors.New("credential: the OAuth credential kept changing; try the disconnect again"))
 }
 
 // RevokeBeforeDelete revokes the grant of the OAuth credential stored
 // exactly under id, best effort, before it is deleted; any other credential
-// is left alone. An error is WithRecordAhead's: nothing was revoked, and the
-// credential must not be deleted either.
-func (m *OAuthManager) RevokeBeforeDelete(ctx context.Context, id Identity) error {
+// is left alone. revoked is true when the server revoked it: a delete that
+// then fails is ErrGrantRevoked. An error is WithRecordAhead's: nothing was
+// revoked, and the credential must not be deleted either.
+func (m *OAuthManager) RevokeBeforeDelete(ctx context.Context, id Identity) (revoked bool, err error) {
 	r, err := m.engine.getOAuth(ctx, id)
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	if err := recordAhead(ctx, m.engine.metaOf(r.row)); err != nil {
-		return err
+		return false, err
 	}
 	m.stopPoller(r.key())
 	if sec, err := m.engine.openOAuthSecret(r); err == nil {
-		m.revoke(ctx, r, sec)
+		revoked = m.revoke(ctx, r, sec)
 	}
-	return nil
+	return revoked, nil
 }
 
 // revoke revokes sec's refresh token, bounded, logging (never returning) a
-// failure.
-func (m *OAuthManager) revoke(ctx context.Context, r oauthRow, sec oauthSecret) {
+// failure. true when there was one and the server revoked it.
+func (m *OAuthManager) revoke(ctx context.Context, r oauthRow, sec oauthSecret) bool {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), oauthCallTimeout)
 	defer cancel()
 	if err := m.client.revoke(rctx, r.def.Config, sec); err != nil {
 		slog.Warn("oauth: revocation failed; the grant is cleared here anyway", "credential", r.row.Name, "scope", r.row.Scope, "reason", reasonOf(err))
+		return false
 	}
+	return sec.RefreshToken != "" && sec.Endpoints.Revocation != ""
 }

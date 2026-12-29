@@ -39,6 +39,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -639,11 +640,14 @@ func (e *Engine) casOAuth(ctx context.Context, r oauthRow, def oauthDefinition, 
 	if err != nil || !ok {
 		return oauthRow{}, false, err
 	}
-	// Re-read: the store may re-serialise the definition (Postgres jsonb),
-	// and the next write's prev must be what it holds.
-	got, err := e.store.CredentialDefGet(ctx, r.row.TenantID, r.row.Scope, r.row.ScopeID, r.row.Name)
+	// Re-read, for the times the store stamped. The write is done by now, so
+	// neither a caller that left nor a read that fails may answer it as one
+	// that was not. What was written then stands in: the next write compares
+	// it as the store does (SQLite the text it was given, Postgres jsonb).
+	got, err := e.store.CredentialDefGet(context.WithoutCancel(ctx), r.row.TenantID, r.row.Scope, r.row.ScopeID, r.row.Name)
 	if err != nil {
-		return oauthRow{}, false, err
+		slog.WarnContext(ctx, "oauth: a stored write could not be read back", "credential", r.row.Name, "scope", r.row.Scope, "err", err)
+		got = next
 	}
 	nr, err := e.oauthRowOf(got)
 	if err != nil {

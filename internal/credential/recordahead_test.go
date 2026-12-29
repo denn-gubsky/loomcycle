@@ -177,7 +177,7 @@ func TestOAuthRevokeBeforeDelete_AnUnrecordedDeleteRevokesNothing(t *testing.T) 
 	id := Identity{TenantID: "t", Scope: "tenant", Name: "docs"}
 	h.connect(t, id)
 	down := errors.New("no record")
-	if err := h.m.RevokeBeforeDelete(WithRecordAhead(context.Background(), func(Meta) error { return down }), id); !errors.Is(err, down) {
+	if _, err := h.m.RevokeBeforeDelete(WithRecordAhead(context.Background(), func(Meta) error { return down }), id); !errors.Is(err, down) {
 		t.Errorf("err = %v, want the record's", err)
 	}
 	h.f.Set(func(f *oauthtest.Server) {
@@ -293,6 +293,33 @@ func (s *raceStore) CredentialDefReplace(ctx context.Context, row, prev credenti
 		f()
 	}
 	return s.Store.CredentialDefReplace(ctx, row, prev)
+}
+
+func (s *raceStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error) {
+	if f := s.before; f != nil {
+		s.before = nil
+		f()
+	}
+	return s.Store.CredentialDefPutIf(ctx, row, prev)
+}
+
+// Two replicas retire the same version: the one that comes second announced a
+// change, and says that it made none.
+func TestCryptoKey_AMinVersionAnotherReplicaSetIsUnchanged(t *testing.T) {
+	e := newEngine(t, testKey(1))
+	mustPutKey(t, e, tenantKey("k"), "hmac-sha256", "key-material")
+	rs := &raceStore{Store: e.store}
+	racing := NewEngine(rs, e.sealer)
+	rs.before = func() {
+		if m, err := e.SetCryptoMinVersion(context.Background(), tenantKey("k"), 2); err != nil || m.Unchanged {
+			t.Errorf("the first = unchanged %v (%v), want changed", m.Unchanged, err)
+		}
+	}
+	told := 0
+	m, err := racing.SetCryptoMinVersion(WithRecordAhead(context.Background(), func(Meta) error { told++; return nil }), tenantKey("k"), 2)
+	if err != nil || !m.Unchanged || m.MinVersion != 2 || told != 1 {
+		t.Errorf("the second = %+v (%v), told %d times, want it unchanged and told once", m, err, told)
+	}
 }
 
 // SetLendTo is decided on the whole row: a value another replica stored in
