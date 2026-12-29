@@ -72,7 +72,6 @@ func newKeeperEnv(t *testing.T, scopes []string, scripts ...[]providers.Event) *
 	stopDetachedOnCleanup(t, srv)
 	tool.AuthConfigured = srv.AuthConfigured // as boot wires it
 	tool.AgentDefs = &builtin.AgentDef{Store: st, Cfg: cfg}
-	e.engine.SetHoldsAgent(tool.AgentDefs.HoldsAgent)
 	srv.SetACLResolver(aclres.New(st, authz.ModeCompat, 0))
 	ts := httptest.NewServer(srv.Mux())
 	t.Cleanup(ts.Close)

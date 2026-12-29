@@ -837,8 +837,6 @@ func keyLookupFailure(name string, err error) tools.Result {
 		return errBusiness(fmt.Sprintf("%q is restricted to where it may be sent, so it cannot be used as a key", name), "Use a crypto key, or a credential without allowed_urls.")
 	case errors.Is(err, credential.ErrExpired):
 		return errBusiness(fmt.Sprintf("key %q has expired", name), "Ask its owner to rotate it.")
-	case errors.Is(err, credential.ErrFormerHolder):
-		return errBusiness(fmt.Sprintf("%q was written by a former holder of the agent", name), "Ask the agent's holder or an operator to store it again.")
 	case errors.Is(err, credential.ErrUnopenable):
 		return errBusiness(fmt.Sprintf("key %q is stored but cannot be opened", name), "Ask the operator to check LOOMCYCLE_SECRET_KEY.")
 	}
