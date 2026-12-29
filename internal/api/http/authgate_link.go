@@ -3,7 +3,8 @@ package http
 // authgate_link.go — RFC FA §3.7d / D14: explicit account linking.
 //
 //	GET    /v1/_users/{subject}/identities          the user's sign-in identities (self, or a tenant operator / admin)
-//	POST   /v1/_users/{subject}/identities {gate}    start linking a provider account (the user itself, from a Web UI session)
+//	POST   /v1/_users/{subject}/identities {gate}    start linking a provider account (the user itself, from a Web UI session),
+//	                                                 or link an unlinked one again (a tenant operator / admin)
 //	DELETE /v1/_users/{subject}/identities/{gate}    unlink (self, or a tenant operator / admin)
 //
 // Linking is never inferred (an e-mail match is how accounts get taken
@@ -148,7 +149,26 @@ func (s *Server) handleListUserIdentities(w http.ResponseWriter, r *http.Request
 		}
 		out = append(out, wi)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"subject": subject, "identities": out})
+	gone, err := s.store.UserIdentityUnlinkListSubject(r.Context(), tenant, subject)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "identity_list_failed", err.Error())
+		return
+	}
+	unlinked := make([]wireUnlinkedAccount, 0, len(gone))
+	for _, u := range gone {
+		unlinked = append(unlinked, wireUnlinkedAccount{Gate: u.Gate, Issuer: u.Issuer, ExternalSubject: u.ExternalSubject,
+			UnlinkedAt: u.UnlinkedAt.UTC()})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subject": subject, "identities": out, "unlinked": unlinked})
+}
+
+// wireUnlinkedAccount is an account that was unlinked from the user: its gate
+// does not link it again by itself.
+type wireUnlinkedAccount struct {
+	Gate            string    `json:"gate"`
+	Issuer          string    `json:"issuer,omitempty"`
+	ExternalSubject string    `json:"external_subject"`
+	UnlinkedAt      time.Time `json:"unlinked_at"`
 }
 
 type linkIdentityRequest struct {
@@ -158,7 +178,8 @@ type linkIdentityRequest struct {
 // handleLinkUserIdentity serves POST /v1/_users/{subject}/identities: the
 // user, signed in through one gate within the re-authentication window,
 // starts a fresh login through another to attach it. Answers
-// {"redirect": <provider URL>}; the page navigates there.
+// {"redirect": <provider URL>}; the page navigates there. An operator who names
+// another user links an account of that user's again (relinkByOperator).
 func (s *Server) handleLinkUserIdentity(w http.ResponseWriter, r *http.Request) {
 	if !s.requireStore(w) {
 		return
@@ -170,6 +191,10 @@ func (s *Server) handleLinkUserIdentity(w http.ResponseWriter, r *http.Request) 
 	ua, fromSession := uiAuthFrom(ctx)
 	p, _ := auth.PrincipalFromContext(ctx)
 	subject := strings.TrimSpace(r.PathValue("subject"))
+	if c := callerOf(ctx); p.Subject != subject && (c == gateCallerAdmin || c == gateCallerTenant) {
+		s.relinkByOperator(w, r)
+		return
+	}
 	// Only the person, in a browser session of their own: an operator cannot
 	// authenticate as them at two gates, and a bearer proves no re-auth.
 	if !fromSession || ua.session == nil || ua.pending || p.Subject != subject || p.TenantID != ua.session.TenantID {
@@ -221,6 +246,71 @@ func (s *Server) handleLinkUserIdentity(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": u})
+}
+
+// relinkByOperator links an account again that was unlinked from the user, on
+// an operator's word: the way back for a person who unlinked the only account
+// they sign in with. It links only what this user held before; a new account
+// takes the person's own sign-in at its provider. More than one unlinked
+// account of the gate is refused, because the request cannot say which, and
+// after a takeover one of them may be the attacker's.
+func (s *Server) relinkByOperator(w http.ResponseWriter, r *http.Request) {
+	tenant, subject, _, ok := s.identitiesTarget(w, r)
+	if !ok {
+		return
+	}
+	var req linkIdentityRequest
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	ctx := r.Context()
+	gate := strings.TrimSpace(req.Gate)
+	gone, err := s.store.UserIdentityUnlinkListSubject(ctx, tenant, subject)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "identity_lookup_failed", err.Error())
+		return
+	}
+	gone = slices.DeleteFunc(gone, func(u store.UserIdentityUnlinkRow) bool { return u.Gate != gate })
+	switch {
+	case len(gone) == 0:
+		writeJSONError(w, http.StatusForbidden, "link_needs_own_session",
+			"no unlinked account of that gate to link again; a new account is linked by the user, from their own signed-in Web UI session")
+		return
+	case len(gone) > 1:
+		writeJSONError(w, http.StatusConflict, "several_unlinked_accounts",
+			"several accounts of that gate were unlinked from this user; invite the user, or give them another way to sign in and let them link the right one")
+		return
+	}
+	if _, ok := s.identityGate(gate); !ok {
+		writeJSONError(w, http.StatusNotFound, "gate_not_found", "no sign-in gate of that name to link")
+		return
+	}
+	// It lets an account in: a grant, recorded before it is made.
+	p, _ := auth.PrincipalFromContext(ctx)
+	intent, err := s.recordIntent(ctx, audit.Event{Action: "auth_identity_linked", AuthGate: gate, AuthReason: "linked again by an operator",
+		TargetTenant: tenant, TargetSubject: subject, ActorTenant: p.TenantID, ActorSubject: p.Subject,
+		ActorTokenSuffix: p.TokenSuffix, SourceAddr: s.clientSource(r)})
+	if err != nil {
+		writeAuditUnavailable(w)
+		return
+	}
+	// The address is not kept with an unlinked account; the next sign-in
+	// writes what the provider says then.
+	row := store.UserIdentityRow{TenantID: tenant, Subject: subject, Gate: gate, Issuer: gone[0].Issuer,
+		ExternalSubject: gone[0].ExternalSubject, CreatedAt: time.Now().UTC()}
+	if err := s.store.UserIdentityLink(ctx, row); err != nil {
+		s.recordFailed(ctx, intent)
+		var conflict *store.ErrConflict
+		if errors.As(err, &conflict) {
+			writeJSONError(w, http.StatusConflict, "already_linked", "the user has an account of that gate, or the account is linked to another user")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "identity_link_failed", err.Error())
+		return
+	}
+	s.recordDone(ctx, intent)
+	writeJSON(w, http.StatusOK, map[string]any{"linked": wireUserIdentity{Gate: row.Gate, Issuer: row.Issuer,
+		ExternalSubject: row.ExternalSubject, CreatedAt: row.CreatedAt}})
 }
 
 // linkingSessionOK holds a link or unlink to a session whose credential is
@@ -287,7 +377,7 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 			return
 		}
 	}
-	err = s.store.UserIdentityCreate(ctx, store.UserIdentityRow{TenantID: row.LinkTenant, Subject: row.LinkSubject, Gate: cfg.Name,
+	err = s.store.UserIdentityLink(ctx, store.UserIdentityRow{TenantID: row.LinkTenant, Subject: row.LinkSubject, Gate: cfg.Name,
 		Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: a.EmailVerified, CreatedAt: time.Now().UTC()})
 	var conflict *store.ErrConflict
 	if errors.As(err, &conflict) {
@@ -307,9 +397,9 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 // The password gate's logins are its own routes' (DELETE
 // /v1/_authgate/{gate}/credentials); this unlinks identity-gate accounts.
 // The sign-ins made through the identity end with it: Web UI sessions, app
-// sign-ins and the tokens issued through the gate (endGateIdentityAccess). It
-// does not bar the provider account: when the gate would name this same user
-// for it, the next sign-in with it links it again (resolveAssertion). The
+// sign-ins and the tokens issued through the gate (endGateIdentityAccess). The
+// provider account is remembered, and signs in to nothing in this tenant until
+// the user, an operator or an invitation links it again (resolveAssertion). The
 // user's group memberships stay: an operator did not ask for them to go, and a
 // person must not shed a group that restricts them by unlinking their own
 // account.
@@ -363,7 +453,7 @@ func (s *Server) handleUnlinkUserIdentity(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusNotFound, "identity_not_found", "no linked account of that gate")
 		return
 	}
-	done, err := s.endGateIdentityAccess(r.Context(), tenant, subject, gate)
+	done, err := s.endGateIdentityAccess(r.Context(), tenant, subject, gate, true)
 	p, _ := auth.PrincipalFromContext(r.Context())
 	s.recordIdentityUnlink(audit.Event{AuthGate: gate, TargetTenant: tenant, TargetSubject: subject,
 		ActorTenant: p.TenantID, ActorSubject: p.Subject, SourceAddr: s.clientSource(r)}, done, err)

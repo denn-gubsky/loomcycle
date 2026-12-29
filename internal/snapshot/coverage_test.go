@@ -275,6 +275,7 @@ const (
 	markDrained      = "dp0mark-pending-drained-content"
 	markLeaseOwner   = "dp0mark-consolidation-lease-owner"
 	markDirent       = "dp0mark-dirent-name"
+	markUnlinked     = "dp0mark-unlinked-account"
 	markBootTenant   = "dp0mark-bootstrap-tenant"
 	markLogin        = "dp0mark-gate-login"
 	markPHC          = "dp0mark-password-phc"
@@ -409,6 +410,10 @@ func plantNeverSnapshotRows(t *testing.T, s store.Store) []plantedRow {
 	must("tenant_bootstraps", s.TenantBootstrapMark(ctx, store.TenantBootstrapRow{TenantID: markBootTenant, At: now, Via: "users"}))
 	must("user_identities", s.UserIdentityCreate(ctx, store.UserIdentityRow{TenantID: "acme", Subject: markUser,
 		Gate: "password", ExternalSubject: markLogin, CreatedAt: now}))
+	must("user_identities", s.UserIdentityCreate(ctx, store.UserIdentityRow{TenantID: "acme", Subject: markUser,
+		Gate: "google", ExternalSubject: markUnlinked, CreatedAt: now}))
+	_, err = s.UserIdentityUnlink(ctx, "acme", markUser, "google", now)
+	must("user_identity_unlinks", err)
 	must("user_credentials", s.UserCredentialSet(ctx, store.UserCredentialRow{TenantID: "acme", Subject: markUser,
 		Kind: store.CredentialKindPassword, PHC: markPHC, PepperKID: "kid", UpdatedAt: now}))
 	must("user_totp", s.UserTOTPPut(ctx, store.UserTOTPRow{TenantID: "acme", Subject: markUser, Sealed: markTOTPSeal, CreatedAt: now}))
@@ -458,6 +463,7 @@ func plantNeverSnapshotRows(t *testing.T, s store.Store) []plantedRow {
 		{table: "usage_carry", present: []string{markCarryTenant}},
 		{table: "tenant_bootstraps", present: []string{markBootTenant}},
 		{table: "user_identities", absent: []string{markLogin}},
+		{table: "user_identity_unlinks", present: []string{markUnlinked}},
 		{table: "user_credentials", absent: []string{markPHC}},
 		{table: "user_totp", absent: []string{markTOTPSeal}},
 		{table: "user_recovery_codes", absent: []string{markRecovery}},

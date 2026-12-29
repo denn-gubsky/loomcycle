@@ -86,6 +86,14 @@ func captureUsers(ctx context.Context, s store.Store, out *UsersSection) error {
 	for _, m := range marks {
 		out.Bootstraps = append(out.Bootstraps, TenantBootstrapEntry{TenantID: m.TenantID, At: m.At.UTC(), Via: m.Via})
 	}
+	gone, err := s.UserIdentityUnlinkListAll(ctx)
+	if err != nil {
+		return fmt.Errorf("snapshot users unlinked accounts: %w", err)
+	}
+	for _, u := range gone {
+		out.UnlinkedAccounts = append(out.UnlinkedAccounts, UnlinkedAccountEntry{TenantID: u.TenantID, Gate: u.Gate, Issuer: u.Issuer,
+			ExternalSubject: u.ExternalSubject, Subject: u.Subject, UnlinkedAt: u.UnlinkedAt.UTC()})
+	}
 	return nil
 }
 
@@ -159,6 +167,22 @@ func restoreBootstraps(ctx context.Context, s store.Store, sec *UsersSection) er
 	for _, b := range sec.Bootstraps {
 		if err := s.TenantBootstrapMark(ctx, store.TenantBootstrapRow{TenantID: b.TenantID, At: b.At, Via: b.Via}); err != nil {
 			return fmt.Errorf("snapshot restore users bootstrap %q: %w", b.TenantID, err)
+		}
+	}
+	return nil
+}
+
+// restoreUnlinkedAccounts writes each unlinked account the target does not know
+// better about. Like the markers above it only refuses, so it runs before the
+// users and a failure aborts the restore rather than let an account back in.
+func restoreUnlinkedAccounts(ctx context.Context, s store.Store, sec *UsersSection) error {
+	for _, u := range sec.UnlinkedAccounts {
+		if u.Gate == "" || u.ExternalSubject == "" || u.Subject == "" {
+			return fmt.Errorf("snapshot restore users: an unlinked account of tenant %q lacks its gate, its id or its user", u.TenantID)
+		}
+		if err := s.SnapshotRestoreIdentityUnlink(ctx, store.UserIdentityUnlinkRow{TenantID: u.TenantID, Gate: u.Gate, Issuer: u.Issuer,
+			ExternalSubject: u.ExternalSubject, Subject: u.Subject, UnlinkedAt: u.UnlinkedAt}); err != nil {
+			return fmt.Errorf("snapshot restore users: %w", err)
 		}
 	}
 	return nil

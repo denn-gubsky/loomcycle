@@ -236,10 +236,9 @@ func GateInvitationRedeem(ctx context.Context, db DB, id string, ident store.Use
 		if n == 0 {
 			return errNotRedeemed
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO user_identities
-			(tenant_id, subject, gate, issuer, external_subject, email, email_verified, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			ident.TenantID, ident.Subject, ident.Gate, ident.Issuer, ident.ExternalSubject, ident.Email, ident.EmailVerified, at)
+		// An invitation is an operator's word, so it also lets an account
+		// back in that was unlinked.
+		err = linkIdentity(ctx, tx, ident)
 		if IsUniqueViolation(err) {
 			return errNotRedeemed
 		}

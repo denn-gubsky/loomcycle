@@ -13,7 +13,8 @@ package http
 //     when their identity is already linked;
 //  2. a linked identity (a user_identities row) keeps the subject it names —
 //     the only way one person's identity reaches another subject is an
-//     explicit link (D14), never an e-mail match;
+//     explicit link (D14), never an e-mail match; an account that was
+//     unlinked is neither linked again nor given a new user by itself;
 //  3. a disabled user is refused whatever the gate says;
 //  4. only a trusted gate may assert an access_mode or sync groups (D12),
 //     and sync touches only the gate's own "<gate>:" groups (D6).
@@ -64,6 +65,9 @@ var (
 	errUserDisabled = errors.New("auth gate: user disabled")
 	// errUnknownUser is the refusal an invitation may lift (RFC IV).
 	errUnknownUser = refused("unknown user (provision: known)")
+	// errAccountUnlinked: the account was unlinked from its user, and nobody
+	// linked it again. An invitation, an operator's word, lifts it too.
+	errAccountUnlinked = refused("the account was unlinked")
 )
 
 func refused(reason string) error { return fmt.Errorf("%w: %s", errIdentityRefused, reason) }
@@ -264,11 +268,11 @@ func (s *Server) provisionOrRefuse(ctx context.Context, g config.AuthGate, a aut
 
 // resolveOrRedeem is resolveAssertion for a sign-in, which may also use an
 // invitation (RFC IV): one is looked for only where the gate would otherwise
-// make a new user or refuse an unknown one. A redeemed one links the identity,
-// so the sign-in goes on as for a linked identity.
+// make a new user, or refuse an unknown one or an unlinked account. A redeemed
+// one links the identity, so the sign-in goes on as for a linked identity.
 func (s *Server) resolveOrRedeem(ctx context.Context, g config.AuthGate, a authgate.Assertion, source string) (identity.Target, resolveAction, error) {
 	tgt, action, err := s.resolveAssertion(ctx, g, a)
-	if g.Identity == nil || !g.Identity.Invitations || (action != actionCreate && !errors.Is(err, errUnknownUser)) {
+	if g.Identity == nil || !g.Identity.Invitations || (action != actionCreate && !errors.Is(err, errUnknownUser) && !errors.Is(err, errAccountUnlinked)) {
 		return tgt, action, err
 	}
 	invited, ok, rerr := s.redeemInvitation(ctx, g, a, source)

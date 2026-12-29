@@ -4375,9 +4375,21 @@ export interface UserIdentity {
   last_login_at?: string;
 }
 
+/** An account that was unlinked from the user. Its gate refuses it until
+ *  somebody links it again. */
+export interface UnlinkedAccount {
+  gate: string;
+  issuer?: string;
+  /** The account's subject at the provider. */
+  external_subject: string;
+  unlinked_at: string;
+}
+
 export interface UserIdentitiesResponse {
   subject: string;
   identities: UserIdentity[];
+  /** Absent from a server that does not remember unlinked accounts. */
+  unlinked?: UnlinkedAccount[];
 }
 
 /** One app the person is signed in to through loomcycle's OAuth

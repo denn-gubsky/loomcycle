@@ -760,7 +760,7 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		FamilyID: famID, ClientID: client.ID, TenantID: code.TenantID, Subject: code.Subject, Gate: code.Gate,
 		AMR: code.AMR, ScopeCap: code.ScopeCap, RestrictionsJSON: code.RestrictionsJSON, CreatedAt: now, LastUsedAt: now,
 		IdleExpiresAt: idleEnd, AbsoluteExpiresAt: absEnd,
-		ClientConfidential: client.Confidential, OIDCScope: code.OIDCScope,
+		ClientConfidential: client.Confidential, OIDCScope: code.OIDCScope, IssuingGate: code.IssuingGate,
 	}
 	if err := s.store.OAuthFamilyCreate(ctx, fam); err != nil {
 		var conflict *store.ErrConflict
@@ -788,9 +788,8 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 // pastedTokenEnd is when the token behind the approving session expires, zero
 // when the session was not opened with one or the token never expires. The
 // sign-in ends no later (pinDeviceApproval holds a device approval the same
-// way): it records the gate the token was pasted at, not one that issued it,
-// so ending the person's identity at an issuing gate does not find it, and
-// this is what bounds how long it stands.
+// way), so a pasted token never becomes a sign-in that outlives it. That also
+// bounds one an unlink cannot find: a row from before IssuingGate was recorded.
 func (s *Server) pastedTokenEnd(ctx context.Context, code store.OAuthCodeRow) (time.Time, error) {
 	sess, err := s.store.UISessionGet(ctx, code.SessionHash)
 	if err != nil {
@@ -804,6 +803,30 @@ func (s *Server) pastedTokenEnd(ctx context.Context, code store.OAuthCodeRow) (t
 		return time.Time{}, err
 	}
 	return tr.ExpiresAt, nil
+}
+
+// sessionIssuingGate is the gate that issued the token sess was opened with,
+// "" when it was opened another way or no gate issued the token. An app access
+// token names the gate its sign-in records; when that sign-in came from a
+// pasted token itself, the gate behind it is the answer.
+func (s *Server) sessionIssuingGate(ctx context.Context, sess store.UISessionRow) (string, error) {
+	if sess.CredKind != credKindToken {
+		return "", nil
+	}
+	tr, err := s.store.OperatorTokenDefGet(ctx, sess.CredRef)
+	if err != nil {
+		return "", err
+	}
+	if tr.OAuthFamily != "" {
+		fam, err := s.store.OAuthFamilyGet(ctx, tr.OAuthFamily)
+		if err != nil && !isNotFound(err) {
+			return "", err
+		}
+		if fam.IssuingGate != "" {
+			return fam.IssuingGate, nil
+		}
+	}
+	return tr.IssuedByGate, nil
 }
 
 // appAccessTTL is how long an access token of fam minted now may live: the
@@ -1122,9 +1145,15 @@ func (s *Server) revokeAppFamilyForReuse(ctx context.Context, clientID, familyID
 func (s *Server) endSubjectAppSignIns(ctx context.Context, tenant, subject string) error {
 	now := time.Now().UTC()
 	_, revokeErr := s.store.OAuthFamilyRevokeSubject(ctx, tenant, subject, oauthRevokeUserDisabled, now)
-	_, retireErr := s.store.OAuthTokenRetireEndedSignIns(ctx, tenant, subject, now)
+	return errors.Join(revokeErr, s.retireEndedSignInTokens(ctx, tenant, subject, now))
+}
+
+// retireEndedSignInTokens retires the subject's app access tokens whose
+// sign-in has ended, and flushes every replica's token cache.
+func (s *Server) retireEndedSignInTokens(ctx context.Context, tenant, subject string, now time.Time) error {
+	_, err := s.store.OAuthTokenRetireEndedSignIns(ctx, tenant, subject, now)
 	s.invalidateTokenCache(ctx)
-	return errors.Join(revokeErr, retireErr)
+	return err
 }
 
 // endAppSignInsBeforeReEnable ends the app sign-ins of a user about to be

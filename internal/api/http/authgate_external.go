@@ -296,7 +296,9 @@ func (s *Server) unlinkThroughGate(ctx context.Context, g config.AuthGate, tenan
 	if _, _, err := s.syncGroups(ctx, g, tenant, subject, nil); err != nil {
 		return err
 	}
-	done, err := s.endGateIdentityAccess(ctx, tenant, subject, g.Name)
+	// Not remembered as an unlink of the account: the gate took its own word
+	// back, and may give it again (a bot installed once more).
+	done, err := s.endGateIdentityAccess(ctx, tenant, subject, g.Name, false)
 	done.appSignIns += first
 	s.recordIdentityUnlink(audit.Event{AuthGate: g.Name, TargetTenant: tenant,
 		TargetSubject: subject, ActorSubject: "gate:" + g.Name, AuthReason: reason}, done, err)
@@ -326,14 +328,18 @@ type gateAccessEnd struct {
 // its identity lookup before the unlink and issues after the last pass
 // (handleExternalAssert) yields a token that lives to the gate's token TTL.
 //
-// One sign-in is not found: an app sign-in approved from a session that was
-// opened by pasting a token this gate issued. Its family records the gate the
-// token was pasted at, not the issuing one. It stands, its access
-// tokens too, until the pasted token would have expired (pastedTokenEnd).
+// An app sign-in approved from a session that was opened by pasting a token
+// this gate issued is found by the issuing gate its family records. One from
+// before that was recorded is not, nor is a device login approved from such a
+// session; both end no later than the pasted token (pastedTokenEnd,
+// pinDeviceApproval).
+//
+// remember keeps the gate from linking the account again by itself
+// (UserIdentityUnlink).
 //
 // It runs past the request's end, within a bound of its own: a closed tab must
 // not leave an unlink half done.
-func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gate string) (gateAccessEnd, error) {
+func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gate string, remember bool) (gateAccessEnd, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), userPagesCloseTimeout)
 	defer cancel()
 	var done gateAccessEnd
@@ -353,7 +359,12 @@ func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gat
 	if err := errors.Join(append(errs, err)...); err != nil {
 		return done, err
 	}
-	if done.removed, err = s.store.UserIdentityDelete(ctx, tenant, subject, gate); err != nil {
+	if remember {
+		done.removed, err = s.store.UserIdentityUnlink(ctx, tenant, subject, gate, time.Now().UTC())
+	} else {
+		done.removed, err = s.store.UserIdentityDelete(ctx, tenant, subject, gate)
+	}
+	if err != nil {
 		return done, err
 	}
 	if err := endHere(); err != nil {
@@ -383,14 +394,16 @@ func (s *Server) recordIdentityUnlink(ev audit.Event, done gateAccessEnd, err er
 }
 
 // endGateAppSignIns revokes the app sign-ins (refresh families) the user
-// made through gate, and says how many. Without it the refresh path, which asks
-// only that the user is active and the gate configured, kept minting for a gate
-// whose word had ended the person's identity there. The access tokens those
-// families issued carry the gate as their issuer, so the gate-token pass
-// retires them.
+// made through gate, or from a session opened with a token gate issued, and
+// says how many. Without it the refresh path, which asks only that the user is
+// active and the gate configured, kept minting for a gate whose word had ended
+// the person's identity there. Their access tokens are retired by the sign-in:
+// those of a sign-in from a pasted token name the gate it was pasted at, so
+// the gate-token pass does not find them.
 func (s *Server) endGateAppSignIns(ctx context.Context, tenant, subject, gate string) (int, error) {
-	ended, err := s.store.OAuthFamilyRevokeSubjectGate(ctx, tenant, subject, gate, oauthRevokeGateUnlinked, time.Now().UTC())
-	return len(ended), err
+	now := time.Now().UTC()
+	ended, err := s.store.OAuthFamilyRevokeSubjectGate(ctx, tenant, subject, gate, oauthRevokeGateUnlinked, now)
+	return len(ended), errors.Join(err, s.retireEndedSignInTokens(ctx, tenant, subject, now))
 }
 
 // removeThroughGate starts a removal on the gate's own removal policy.
@@ -787,7 +800,7 @@ func (s *Server) completeExternalLogin(w http.ResponseWriter, r *http.Request, g
 	out, err := s.provisionOrRefuse(ctx, gateForGroups(g, c), a, source)
 	if err != nil {
 		if errors.Is(err, errIdentityRefused) || errors.Is(err, errUserDisabled) {
-			loginRedirect(w, r, name, "login_failed")
+			loginRedirect(w, r, name, refusedLoginCode(err))
 			return
 		}
 		slog.Error("auth: provisioning a gate login failed", "gate", name, "err", err)

@@ -31,6 +31,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.header.refusal.cross_site_login_refused": "Вход должен начинаться с этой страницы.",
   "access.signin.header.refusal.network": "Не удалось связаться с сервером — попробуйте еще раз.",
   "access.signin.redirect.error.login_failed": "Во входе отказано. Если у вас должен быть доступ, обратитесь к администратору.",
+  "access.signin.redirect.error.account_unlinked": "Этот аккаунт был отвязан, поэтому войти через него нельзя. Войдите другим способом и привяжите его снова или обратитесь к администратору.",
   "access.signin.redirect.error.login_expired": "Вход занял слишком много времени или уже был использован. Попробуйте еще раз.",
   "access.signin.redirect.error.access_denied": "Провайдер идентификации не разрешил вам войти.",
   "access.signin.redirect.error.insecure_transport": "Этот сервер разрешает вход только по HTTPS. Откройте его по адресу https:// или попросите оператора разрешить вход по обычному HTTP для этой сети.",

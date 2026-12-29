@@ -34,6 +34,10 @@ func seedSignIn(t *testing.T, s store.Store, tenant, subject string, n byte) {
 		}
 	}
 	must("identity", s.UserIdentityCreate(ctx, pwgIdentity(tenant, subject, "login-"+id)))
+	must("identity to unlink", s.UserIdentityCreate(ctx, googleSignIn(tenant, subject, "g-"+id, now)))
+	if ok, err := s.UserIdentityUnlink(ctx, tenant, subject, invGate, now); err != nil || !ok {
+		t.Fatalf("seed unlinked account for %s: %v %v", id, ok, err)
+	}
 	must("password", s.UserCredentialSet(ctx, pwgCredential(tenant, subject, "phc-fake")))
 	must("totp", s.UserTOTPPut(ctx, store.UserTOTPRow{TenantID: tenant, Subject: subject, Sealed: "s", CreatedAt: pwgT0}))
 	must("recovery codes", s.UserRecoveryCodesReplace(ctx, tenant, subject, []string{"rc-" + id}, pwgT0))

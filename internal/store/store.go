@@ -5185,7 +5185,8 @@ type OAuthStore interface {
 	OAuthFamilyRevokeSubject(ctx context.Context, tenantID, subject, reason string, at time.Time) ([]string, error)
 	// OAuthFamilyRevokeSubjectGate revokes the live families of (tenantID,
 	// subject) made through gate — the person's identity at that gate ended
-	// while another gate still vouches for them — and returns their ids.
+	// while another gate still vouches for them — and returns their ids. One
+	// whose IssuingGate is gate was made through it too.
 	OAuthFamilyRevokeSubjectGate(ctx context.Context, tenantID, subject, gate, reason string, at time.Time) ([]string, error)
 	// OAuthFamilyRevokeGate revokes every live family made through gate, in
 	// every tenant — the gate left the config — and returns their ids.
@@ -7773,6 +7774,8 @@ type OAuthCodeRow struct {
 	// for the id_token (RFC ID part C). Both "" for a plain OAuth sign-in.
 	OIDCScope string
 	Nonce     string
+	// IssuingGate: as OAuthFamilyRow.IssuingGate.
+	IssuingGate string
 }
 
 // OAuthFamilyListMax bounds OAuthFamilyList: a person signs in to a handful
@@ -7805,6 +7808,11 @@ type OAuthFamilyRow struct {
 	// sign-in never mints a loomcycle API bearer whatever its client's
 	// setting becomes.
 	OIDCScope string
+	// IssuingGate is the gate that issued the token the approving session was
+	// opened with, "" when it was opened another way, the token came from no
+	// gate, or the row is older than the column. Gate is then the gate the
+	// token was pasted at.
+	IssuingGate string
 }
 
 // OIDCAlgES256 is the algorithm whose keys are in the store's first signing

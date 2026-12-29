@@ -47,6 +47,7 @@ export const accessSignin = {
 
   // A redirect (OIDC) gate's ?error= on return.
   "access.signin.redirect.error.login_failed": "Sign-in was refused. If you should have access, ask your administrator.",
+  "access.signin.redirect.error.account_unlinked": "This account was unlinked, so it cannot sign in. Sign in another way and link it again, or ask your administrator.",
   "access.signin.redirect.error.login_expired": "The sign-in took too long or was already used. Try again.",
   "access.signin.redirect.error.access_denied": "The identity provider did not let you sign in.",
   "access.signin.redirect.error.insecure_transport":

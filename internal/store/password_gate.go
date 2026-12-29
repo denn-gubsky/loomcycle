@@ -131,6 +131,17 @@ func (r AuthResetRow) Live(now time.Time) bool {
 	return r.UsedAt.IsZero() && now.Before(r.ExpiresAt)
 }
 
+// UserIdentityUnlinkRow is a provider account that was unlinked from Subject.
+// It refuses the gate's automatic link and lets nobody in.
+type UserIdentityUnlinkRow struct {
+	TenantID        string
+	Gate            string
+	Issuer          string
+	ExternalSubject string
+	Subject         string
+	UnlinkedAt      time.Time
+}
+
 // TenantBootstrapRow is one tenant_bootstraps marker: the tenant had a user
 // at At, first written through Via ("users", "invite:<gate>", "backfill").
 // At reads back zero for a sqlite backfill row, whose time is unknown.
@@ -185,7 +196,9 @@ type AuthResetCompletion struct {
 
 // AuthIdentityStore persists the login → user mapping every gate shares.
 type AuthIdentityStore interface {
-	// UserIdentityCreate inserts an identity. *ErrConflict{Kind:"user_identity"}
+	// UserIdentityCreate inserts an identity a gate links by itself. It does
+	// not ask whether the account was unlinked: the caller does
+	// (UserIdentityUnlinked). *ErrConflict{Kind:"user_identity"}
 	// when (gate, issuer, external_subject) is taken, or when the subject
 	// already has an identity at that gate.
 	UserIdentityCreate(ctx context.Context, row UserIdentityRow) error
@@ -206,9 +219,29 @@ type AuthIdentityStore interface {
 	// dropped or unverified address stops being trusted. *ErrNotFound when
 	// there is no such identity.
 	UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, at time.Time) error
-	// UserIdentityDelete removes the subject's identity at gate (an account
-	// unlink) and reports whether one went.
+	// UserIdentityDelete removes the subject's identity at gate and reports
+	// whether one went. The gate may link the account again: this is an
+	// external gate taking back its own word (on_revoke: unlink).
 	UserIdentityDelete(ctx context.Context, tenantID, subject, gate string) (bool, error)
+	// UserIdentityUnlink is UserIdentityDelete for a person's or an operator's
+	// unlink: in the same transaction the account is remembered as unlinked,
+	// so the gate does not link it again by itself.
+	UserIdentityUnlink(ctx context.Context, tenantID, subject, gate string, at time.Time) (bool, error)
+	// UserIdentityUnlinked reports whether the account was unlinked in the
+	// tenant, from any user, and not linked again since.
+	UserIdentityUnlinked(ctx context.Context, tenantID, gate, issuer, externalSubject string) (bool, error)
+	// UserIdentityLink inserts an identity somebody asked for by name (the
+	// person's own link, an operator's) and forgets that the account was
+	// unlinked. Conflicts as UserIdentityCreate, and then forgets nothing.
+	UserIdentityLink(ctx context.Context, row UserIdentityRow) error
+	// UserIdentityUnlinkListSubject returns the accounts unlinked from the
+	// subject, by gate and latest first. Empty slice when there are none.
+	UserIdentityUnlinkListSubject(ctx context.Context, tenantID, subject string) ([]UserIdentityUnlinkRow, error)
+	// UserIdentityUnlinkListAll returns every tenant's, for a snapshot.
+	UserIdentityUnlinkListAll(ctx context.Context) ([]UserIdentityUnlinkRow, error)
+	// SnapshotRestoreIdentityUnlink writes a carried row, unless the account
+	// is remembered or linked here already, or its user was erased here.
+	SnapshotRestoreIdentityUnlink(ctx context.Context, row UserIdentityUnlinkRow) error
 	// UserIdentityListGate returns every identity at gate, in every tenant,
 	// ordered by (tenant_id, subject). An authoritative gate's sync diffs
 	// what it asserts against it. Empty slice when there are none.
@@ -462,7 +495,10 @@ type PasswordGateStore interface {
 // The sign-in families of a subject, as AuthSubjectCount and UserErase name
 // them. An erasure reports each one, so the names are part of its report.
 const (
-	AuthFamilyIdentities       = "sign_in_identities"
+	AuthFamilyIdentities = "sign_in_identities"
+	// AuthFamilyUnlinkedAccounts is the provider accounts unlinked from the
+	// subject, which its gates do not link again by themselves.
+	AuthFamilyUnlinkedAccounts = "sign_in_unlinked_accounts"
 	AuthFamilyPasswords        = "sign_in_passwords"
 	AuthFamilyTOTP             = "sign_in_totp"
 	AuthFamilyRecoveryCodes    = "sign_in_recovery_codes"
@@ -493,7 +529,7 @@ const (
 // looks, so "found none" never reads as "never looked".
 func AuthSubjectFamilies() []string {
 	return []string{
-		AuthFamilyIdentities, AuthFamilyPasswords, AuthFamilyTOTP, AuthFamilyRecoveryCodes,
+		AuthFamilyIdentities, AuthFamilyUnlinkedAccounts, AuthFamilyPasswords, AuthFamilyTOTP, AuthFamilyRecoveryCodes,
 		AuthFamilyPasskeys, AuthFamilyPasskeyCeremony, AuthFamilyInvites, AuthFamilyResets,
 		AuthFamilyLinkLogins, AuthFamilySessions, AuthFamilyDeviceLogins, AuthFamilyAppCodes,
 		AuthFamilyAppRefreshTokens, AuthFamilyAppFamilies, AuthFamilySCIMMemberships, AuthFamilySCIMUsers,

@@ -698,6 +698,25 @@ func TestInvitedSignIn_BindsTheAccountOnceAndForgetsTheAddress(t *testing.T) {
 	}
 }
 
+// An account that was unlinked from the user stays out, and an operator's
+// invitation is a way back in for it.
+func TestInvitedSignIn_LetsAnUnlinkedAccountBackIn(t *testing.T) {
+	f := newInvitedFixture(t, config.ProvisionKnown, "ann@gmail.com")
+	if rec := f.as("g-1", "ann@gmail.com", nil); !f.signedIn(rec) {
+		t.Fatalf("invited sign-in = %q", rec.Header().Get("Location"))
+	}
+	if done, err := f.s.endGateIdentityAccess(context.Background(), "acme", "cust", "idp", true); err != nil || !done.removed {
+		t.Fatalf("unlink = %+v, %v", done, err)
+	}
+	if code := loginErrorCode(t, f.as("g-1", "ann@gmail.com", nil)); code != "account_unlinked" {
+		t.Fatalf("the unlinked account = %q, want account_unlinked", code)
+	}
+	f.invite("giv-2", "cust", "ann@gmail.com", time.Hour)
+	if rec := f.as("g-1", "ann@gmail.com", nil); !f.signedIn(rec) || f.linkedTo("g-1") != "cust" {
+		t.Fatalf("invited again = %q, linked to %q; want cust", rec.Header().Get("Location"), f.linkedTo("g-1"))
+	}
+}
+
 // Every way an invitation does not match gets the answer a stranger gets, and
 // the reason goes to the audit stream alone.
 func TestInvitedSignIn_WhatDoesNotMatchIsAStranger(t *testing.T) {

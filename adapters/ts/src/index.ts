@@ -456,6 +456,7 @@ export type {
   ListUserTokensResponse,
   UserIdentity,
   UserIdentitiesResponse,
+  UnlinkedAccount,
   AppSignIn,
   AppSignInsResponse,
   // RFC FA: sign-in gates + the password gate's management API

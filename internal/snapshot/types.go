@@ -230,6 +230,22 @@ type UsersSection struct {
 	// (UserCreate writes one), so an emptied tenant in such a snapshot is
 	// not marked on the target.
 	Bootstraps []TenantBootstrapEntry `json:"bootstraps,omitempty"`
+	// UnlinkedAccounts are the provider accounts that were unlinked from a
+	// user. No identity travels, so every user's first sign-in on the target
+	// links the account its gate names; without this an unlinked one would be
+	// linked again there. Additive and optional, as Bootstraps is.
+	UnlinkedAccounts []UnlinkedAccountEntry `json:"unlinked_accounts,omitempty"`
+}
+
+// UnlinkedAccountEntry mirrors a user_identity_unlinks row. It holds no secret
+// and only ever refuses a sign-in.
+type UnlinkedAccountEntry struct {
+	TenantID        string    `json:"tenant_id,omitempty"`
+	Gate            string    `json:"gate"`
+	Issuer          string    `json:"issuer,omitempty"`
+	ExternalSubject string    `json:"external_subject"`
+	Subject         string    `json:"subject"`
+	UnlinkedAt      time.Time `json:"unlinked_at"`
 }
 
 // TenantBootstrapEntry mirrors a tenant_bootstraps row. It holds no secret.

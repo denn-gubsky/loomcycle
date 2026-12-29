@@ -536,6 +536,12 @@ func Run(t *testing.T, factory Factory) {
 		{"AuthLoginStateExpiredIsRefusedAndSwept", testAuthLoginStateExpiredIsRefusedAndSwept},
 		{"AuthLoginStateConcurrentConsumeHasOneWinner", testAuthLoginStateConcurrentConsumeHasOneWinner},
 		{"UserIdentityDeleteRemovesOnlyThatGate", testUserIdentityDeleteRemovesOnlyThatGate},
+		// Unlinked accounts and the issuing gate (identity_unlinks.go).
+		{"UserIdentityUnlinkIsRememberedUntilLinkedAgain", testUserIdentityUnlinkIsRememberedUntilLinkedAgain},
+		{"UserIdentityDeleteIsNotRemembered", testUserIdentityDeleteIsNotRemembered},
+		{"GateInvitationRedeemForgetsTheUnlink", testGateInvitationRedeemForgetsTheUnlink},
+		{"SnapshotRestoreIdentityUnlinkYieldsToWhatIsHere", testSnapshotRestoreIdentityUnlinkYieldsToWhatIsHere},
+		{"OAuthIssuingGateRoundTripsAndEndsWithTheGate", testOAuthIssuingGateRoundTripsAndEndsWithTheGate},
 		{"GroupCreateNeverOverwrites", testGroupCreateNeverOverwrites},
 		{"UISessionAuthTimeRoundTrips", testUISessionAuthTimeRoundTrips},
 		{"OperatorTokenIssuedByGateRoundTrips", testOperatorTokenIssuedByGateRoundTrips},

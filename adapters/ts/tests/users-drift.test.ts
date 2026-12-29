@@ -93,6 +93,7 @@ const PAIRS: Array<[string, [string, string], string[]?]> = [
   ["CreateGateInvitationUser", [INVITATIONS, "createInvitationUser"]],
   ["MyTenant", ["internal/api/http/guest_entry.go", "wireMyTenant"]],
   ["UserIdentity", [LINK, "wireUserIdentity"]],
+  ["UnlinkedAccount", [LINK, "wireUnlinkedAccount"]],
   ["AppSignIn", ["internal/connector/connector.go", "AppSignIn"]],
   ["AppSignInsResponse", ["internal/api/http/app_signins.go", "appSignInsResponse"]],
   ["AuthGate", [EXTERNAL, "authgateEntry"]],

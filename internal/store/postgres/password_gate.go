@@ -1094,3 +1094,33 @@ func (s *Store) UserIdentityDelete(ctx context.Context, tenantID, subject, gate 
 	}
 	return tag.RowsAffected() > 0, nil
 }
+
+// UserIdentityUnlink implements store.AuthIdentityStore.
+func (s *Store) UserIdentityUnlink(ctx context.Context, tenantID, subject, gate string, at time.Time) (bool, error) {
+	return sqlshared.UserIdentityUnlink(ctx, s.shared(), tenantID, subject, gate, at)
+}
+
+// UserIdentityUnlinked implements store.AuthIdentityStore.
+func (s *Store) UserIdentityUnlinked(ctx context.Context, tenantID, gate, issuer, externalSubject string) (bool, error) {
+	return sqlshared.UserIdentityUnlinked(ctx, s.shared(), tenantID, gate, issuer, externalSubject)
+}
+
+// UserIdentityLink implements store.AuthIdentityStore.
+func (s *Store) UserIdentityLink(ctx context.Context, row store.UserIdentityRow) error {
+	return sqlshared.UserIdentityLink(ctx, s.shared(), row)
+}
+
+// UserIdentityUnlinkListSubject implements store.AuthIdentityStore.
+func (s *Store) UserIdentityUnlinkListSubject(ctx context.Context, tenantID, subject string) ([]store.UserIdentityUnlinkRow, error) {
+	return sqlshared.UserIdentityUnlinkListSubject(ctx, s.shared(), tenantID, subject)
+}
+
+// UserIdentityUnlinkListAll implements store.AuthIdentityStore.
+func (s *Store) UserIdentityUnlinkListAll(ctx context.Context) ([]store.UserIdentityUnlinkRow, error) {
+	return sqlshared.UserIdentityUnlinkListAll(ctx, s.shared())
+}
+
+// SnapshotRestoreIdentityUnlink implements store.AuthIdentityStore.
+func (s *Store) SnapshotRestoreIdentityUnlink(ctx context.Context, row store.UserIdentityUnlinkRow) error {
+	return sqlshared.SnapshotRestoreIdentityUnlink(ctx, s.shared(), row)
+}

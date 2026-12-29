@@ -308,6 +308,10 @@ var tableCoverageMap = map[string]tableCoverage{
 	// has no login until one is issued on the target.
 	"user_identities": {Kind: coverNever, Backends: onBoth,
 		Reason: "not carried: login-to-user bindings with no secret, but restoring one would let a source login (an OIDC subject, a password login) sign in on the target"},
+	// The one gate table that travels: a denial, not a way in. See
+	// UsersSection.UnlinkedAccounts.
+	"user_identity_unlinks": {Kind: coverSection, Section: "users", Secrets: "none", Backends: onBoth,
+		Reason: "carried as users.unlinked_accounts: identities do not travel, so on the target the gate would link an unlinked account again at its first sign-in"},
 	"user_credentials": {Kind: coverNever, Backends: onBoth,
 		Reason: "not carried: password hashes peppered with a key outside the database; secret material like an operator token hash, and useless on a target without that pepper"},
 	"user_totp": {Kind: coverNever, Backends: onBoth,

@@ -116,7 +116,7 @@ var pinnedEntryKeys = map[string][]string{
 		"memory", "memory_pending", "channels", "channel_defs", "webhook_defs", "webhook_def_active", "outbound_webhook_defs", "outbound_webhook_def_active", "schedule_defs",
 		"schedule_def_active", "evaluations", "paused_runs", "queued_runs", "interaction_history", "sqlmem", "dirents", "capture_findings"},
 
-	"UsersSection": {"version", "entries", "bootstraps"},
+	"UsersSection": {"version", "entries", "bootstraps", "unlinked_accounts"},
 	// RFC IF Q3b: the deployment id is not secret; its hash is in every
 	// shared-tenant commit address.
 	"DeploymentSection":     {"version", "id"},
@@ -160,6 +160,9 @@ var pinnedEntryKeys = map[string][]string{
 	// A bootstrap marker names a tenant, a time and the route that wrote it
 	// ("users", "invite:<gate name>", "backfill"): no login, no credential.
 	"TenantBootstrapEntry": {"tenant_id", "at", "via"},
+	// An unlinked account names a gate, the account's id there and the user it
+	// was unlinked from: it refuses a sign-in and opens none.
+	"UnlinkedAccountEntry": {"tenant_id", "gate", "issuer", "external_subject", "subject", "unlinked_at"},
 	"TokenLimitEntry": {"tenant_id", "scope", "scope_id", "soft_limit", "hard_limit", "updated_at",
 		"updated_by"},
 	// Budget state only: one total per (tenant, user). It must never gain a
