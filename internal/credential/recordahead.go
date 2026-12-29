@@ -11,7 +11,8 @@ type recordAheadKey struct{}
 // WithRecordAhead returns ctx with record, which every change the engine makes
 // to a credential under it is told of right before its store write: after the
 // engine has decided to make the change, so a refused one is never told, and
-// before anything is stored. An error from record stops the change and is
+// before anything is stored. An export of a crypto key is told too, before the
+// key is handed out. An error from record stops the change and is
 // returned by the operation.
 //
 // record is given the row as the change will leave it, or, for a delete and

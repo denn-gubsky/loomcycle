@@ -850,7 +850,8 @@ func transferAEAD(passphrase string, salt []byte, iter int) (cipher.AEAD, error)
 // random 16-byte salt; AES-256-GCM with the name and key_type as associated
 // data). The result is a base64url string to hand to ImportCryptoKey on the
 // target. passphrase must be at least 16 characters. Who may export is the
-// caller's decision (admin only).
+// caller's decision (admin only). It changes nothing, but WithRecordAhead is
+// told of it all the same, before the key leaves.
 func (e *Engine) ExportCryptoKey(ctx context.Context, id Identity, passphrase string) (string, error) {
 	if utf8.RuneCountInString(passphrase) < minPassphrase {
 		return "", fmt.Errorf("credential: the transfer passphrase must be at least %d characters", minPassphrase)
@@ -900,6 +901,9 @@ func (e *Engine) ExportCryptoKey(ctx context.Context, id Identity, passphrase st
 		Ciphertext: base64.StdEncoding.EncodeToString(aead.Seal(nil, nonce, plain, transferAAD(id.Name, d.KeyType))),
 	})
 	if err != nil {
+		return "", err
+	}
+	if err := recordAhead(ctx, e.metaOf(row)); err != nil {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(env), nil

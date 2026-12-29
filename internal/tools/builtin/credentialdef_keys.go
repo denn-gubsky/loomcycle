@@ -188,16 +188,12 @@ func (c *CredentialDef) execKeyOp(ctx context.Context, tenantID, scope, scopeID 
 			return errValidation(in.Op+": passphrase must be at least 16 characters", ""), nil
 		}
 		if in.Op == "export_key" {
-			blob, err := c.Engine.ExportCryptoKey(ctx, id, in.Passphrase)
-			if c.Audit != nil {
-				// Not a change: recorded after, with how it went.
-				ev := keyEvent(ctx, "crypto_key_export", id, "", 0)
-				if ev.CryptoOutcome = "ok"; err != nil {
-					ev = refusedEvent(ev)
-				}
-				c.writeAudit(ctx, ev)
-			}
-			if err != nil {
+			// Changes nothing, but the key leaves: no record, no export.
+			var blob string
+			if _, err := c.changeKey(ctx, "crypto_key_export", id, "", 0, func(ctx context.Context) (m credential.Meta, err error) {
+				blob, err = c.Engine.ExportCryptoKey(ctx, id, in.Passphrase)
+				return m, err
+			}); err != nil {
 				return keyOpFailure("export_key", in.Name, scope, err), nil
 			}
 			return jsonResult(map[string]any{"name": in.Name, "scope": scope, "blob": blob})

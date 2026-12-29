@@ -652,6 +652,7 @@ func changeKinds() map[string]ChangeKind {
 		"crypto_key_min_version":    ChangeGrants,
 		"crypto_key_delete_version": ChangeGrants,
 		"crypto_key_delete":         ChangeGrants,
+		"crypto_key_export":         ChangeGrants, // changes nothing, but hands the key out
 		"oauth_create":              ChangeGrants,
 		"oauth_connect_start":       ChangeGrants,
 		"oauth_disconnect":          ChangeGrants,

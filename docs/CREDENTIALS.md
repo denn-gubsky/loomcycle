@@ -271,8 +271,8 @@ then fails, a second record follows with `change_status: "failed"`. So an intent
 with no `failed` record after it is a change that was made, or one a crash
 interrupted. A key's or an OAuth credential's intent has no `crypto_outcome` or
 `oauth_outcome`; one refused before anything was tried is a single record with
-the outcome `refused`. `crypto_key_export` changes nothing and is recorded after,
-with its outcome.
+the outcome `refused`. `crypto_key_export` changes nothing, but it follows the
+same rule: a key that cannot be recorded as exported is not handed out.
 
 While the audit store is down a leaked credential cannot be deleted here either:
 revoke it where it was issued.

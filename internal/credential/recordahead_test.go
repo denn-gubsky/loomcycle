@@ -322,6 +322,22 @@ func TestCryptoKey_AMinVersionAnotherReplicaSetIsUnchanged(t *testing.T) {
 	}
 }
 
+// A key leaves only once that is recorded.
+func TestExportCryptoKey_IsNotDoneUnrecorded(t *testing.T) {
+	e := newEngine(t, testKey(1))
+	mustPutKey(t, e, tenantKey("k"), "hmac-sha256", "key-material")
+	down := errors.New("no record")
+	blob, err := e.ExportCryptoKey(WithRecordAhead(context.Background(), func(m Meta) error {
+		if m.Name != "k" || m.KeyType != "hmac-sha256" {
+			t.Errorf("told of %+v", m)
+		}
+		return down
+	}), tenantKey("k"), "a long enough passphrase")
+	if blob != "" || !errors.Is(err, down) {
+		t.Errorf("export with no record = %d bytes (%v), want nothing", len(blob), err)
+	}
+}
+
 // SetLendTo is decided on the whole row: a value another replica stored in
 // between is not lent by a decision about the one before it.
 func TestLend_SetLendToOverAConcurrentWriteKeepsTheNewValue(t *testing.T) {

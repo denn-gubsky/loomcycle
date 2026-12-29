@@ -553,8 +553,8 @@ func aheadOf(t *testing.T, c *CredentialDef, ctx context.Context, body, action s
 }
 
 // A key held in a KMS, and one brought from another deployment, are recorded
-// before they are stored.
-func TestCredentialDefAudit_AnExternalAndAnImportedKeyAreRecordedAhead(t *testing.T) {
+// before they are stored; and one that leaves, before it does.
+func TestCredentialDefAudit_AnExternalAnImportedAndAnExportedKeyAreRecordedAhead(t *testing.T) {
 	_, cd, ctx, _, addr := kmsFixture(t, "tenant")
 	aheadOf(t, cd, ctx, vaultKeyBody("orders", "aes-256-gcm", addr, "orders"), "crypto_key_create")
 
@@ -562,7 +562,9 @@ func TestCredentialDefAudit_AnExternalAndAnImportedKeyAreRecordedAhead(t *testin
 	if _, res := credExec(t, from.tool, from.admin, `{"op":"generate","scope":"tenant","name":"K","key_type":"hmac-sha256"}`); res.IsError {
 		t.Fatal(res.Text)
 	}
-	out, res := credExec(t, from.tool, from.admin, `{"op":"export_key","scope":"tenant","name":"K","passphrase":"a long enough passphrase"}`)
+	const export = `{"op":"export_key","scope":"tenant","name":"K","passphrase":"a long enough passphrase"}`
+	aheadOf(t, from.tool, from.admin, export, "crypto_key_export")
+	out, res := credExec(t, from.tool, from.admin, export)
 	if res.IsError {
 		t.Fatal(res.Text)
 	}
