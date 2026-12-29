@@ -67,11 +67,14 @@ export class LoomcycleError extends Error {
  *  - `runtime_paused` (503): new runs are refused until the operator resumes.
  *  - `model_config_unavailable` (503): the stored model configuration could not
  *    be read, so a run was refused instead of using another model.
+ *  - `volume_unavailable` (503): a volume the agent binds could not be read, so
+ *    the run was refused instead of using another one.
  *  - `call_failed` (502): a decision-model call did not complete.
  *  - `timeout` (504): a decision-model call did not answer in time. */
 const TRANSIENT_CODES: ReadonlySet<string> = new Set([
   "runtime_paused",
   "model_config_unavailable",
+  "volume_unavailable",
   "call_failed",
   "timeout",
 ]);
@@ -360,6 +363,20 @@ export class AclDeniedError extends LoomcycleError {
     this.action = opts?.action ?? null;
     this.resource = opts?.resource ?? null;
     this.reasons = opts?.reasons ?? [];
+  }
+}
+
+/** An HTTP 403 because the caller may not store new or changed code: an
+ *  agent's `code_body` (one of a team's own agents included) or a code-js
+ *  hook. Body code `code_authoring_restricted`. By default only the operator of
+ *  a deployment more than one principal uses may; it opens this with
+ *  `LOOMCYCLE_CODEJS_AUTHORING`. Nothing was stored. A save that leaves the code
+ *  in force unchanged is not refused, so `ensureCodeAgent` and `ensureHookDef`
+ *  keep succeeding until the code changes. Not retryable. */
+export class CodeAuthoringRestrictedError extends LoomcycleError {
+  constructor(message: string, opts?: { status?: number; bodyText?: string; code?: string }) {
+    super(message, opts);
+    this.name = "CodeAuthoringRestrictedError";
   }
 }
 

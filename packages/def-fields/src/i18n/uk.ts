@@ -19,6 +19,7 @@ export const chrome = {
   "row.clearInherit": "Очистити (успадкувати)",
   "row.inherited": "успадковано",
   "row.notSet": "Не задано в цьому визначенні",
+  "row.codeReadOnly": "Лише для читання: на цьому сервері ви не можете зберігати новий або змінений код. Зверніться до оператора. Видалити код можна.",
   "control.on": "увімкнено",
   "control.off": "вимкнено",
   "control.inherit": "(успадкувати)",
@@ -668,7 +669,7 @@ export const registry: Catalog = {
     "Обов’язкове поле. Тіло code-js визначає function hook(ev) і повертає рішення; тіло http надсилає подію на URL і читає рішення з відповіді.",
   "hookdef.body.kind.label": "Тип",
   "hookdef.body.kind.hint":
-    "code-js виконується в процесі (потрібні ввімкнені code hooks на сервері); http викликає URL нижче.",
+    "code-js виконується в процесі; http викликає URL нижче.",
   "hookdef.body.code.label": "Код",
   "hookdef.body.code.hint":
     "Лише для code-js. Має визначати hook(ev); може викликати Interruption, щоб запитати оператора.",

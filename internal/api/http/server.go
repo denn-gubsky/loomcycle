@@ -36,6 +36,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channelhooks"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/clienttools"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -328,6 +329,10 @@ type Server struct {
 	// background child's run row (resume_background.go); zero means the
 	// default. Tests set it.
 	childRecheckFirst time.Duration
+	// childAwaitBackstop overrides fanoutChildAwaitTimeout, how long a resumed
+	// fan-out parent waits for one child; zero means the default. Tests
+	// shorten it.
+	childAwaitBackstop time.Duration
 	// walkClock is the time a walk's own schedules run on, and its own
 	// webhooks' leases; nil is the wall clock. Tests set it.
 	walkClock walkClock
@@ -539,9 +544,9 @@ type Server struct {
 	// continuation can tell a session busy with a run being cancelled from
 	// one busy with a live turn (takeSession).
 	sessionRuns sessionRunSet
-	// busyResumes holds the runs a busy-session resume retry is pending for
-	// (retryBusyResume), so each has one retry at a time.
-	busyResumes sync.Map
+	// resumeRetries holds the runs a refused resume is being tried again for
+	// (retryResume), so each has one retry at a time.
+	resumeRetries sync.Map
 	// lifeCtx ends when the process stops serving (SetLifetime); work the
 	// server starts on its own, with no request behind it, stops with it.
 	lifeCtx context.Context
@@ -848,6 +853,8 @@ type Server struct {
 	// Nil = disabled (direct lookup per request). Wired via
 	// EnableTokenCache from main.go with LOOMCYCLE_AUTH_CACHE_TTL_SECONDS.
 	tokenCache *tokenCache
+	// codeAuthors answers who may store new code (RFC JF). Set by New.
+	codeAuthors *codeauthor.Policy
 	// tenantPolicyCache memoises each tenant's effective gate policy for the
 	// per-request check (RFC FA P5); usable at its zero value.
 	tenantPolicyCache tenantPolicyCache
@@ -1026,6 +1033,10 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		s.contextPlugins = cp
 	}
 	s.residentReg = newResidentRegistry() // RFC BK: resident interactive sub-agents
+	s.codeAuthors = s.newCodeAuthors()
+	for _, t := range builtinTools {
+		s.giveCodeAuthors(t)
+	}
 	s.appRuns = newAppRuns(s.appEnabled, s.appMaxRequest, s.appDefGrant)
 	s.appRuns.surfaceShared, s.appRuns.allowShared = s.appSurfaceShared, s.appAllowShared
 	// Read through s at each call, never bound to the tracker built now.
@@ -1573,6 +1584,7 @@ func (s *Server) SetScheduleDefTool(t tools.Tool) {
 // Connector.HookDef + POST /v1/_hookdef + the gRPC RPC + the MCP meta-tool all
 // refuse with "not configured".
 func (s *Server) SetHookDefTool(t tools.Tool) {
+	s.giveCodeAuthors(t)
 	s.hookDefTool = t
 }
 
@@ -1611,6 +1623,7 @@ func (s *Server) SetFontDefTool(t tools.Tool) {
 func (s *Server) SetAdvisoryLock(l *coord.AdvisoryLock) { s.advisoryLock = l }
 
 func (s *Server) SetTeamDefTool(t tools.Tool) {
+	s.giveCodeAuthors(t)
 	// Wire execution into the tool: op=run walks a team's graph, spawning each
 	// state's agent via the same runSubAgent path the Agent tool uses — it
 	// inherits the caller's tenant/identity + operator-key restriction from ctx
@@ -2117,6 +2130,9 @@ func resolveErrorToStatus(err error) int {
 		errors.Is(err, store.ErrVolumeUnavailable),
 		errors.Is(err, modelconfig.ErrUnavailable):
 		return http.StatusServiceUnavailable
+	case errors.Is(err, store.ErrVolumeCorrupt):
+		// The stored row is at fault, not the request.
+		return http.StatusInternalServerError
 	case errors.Is(err, runner.ErrAgentNotAllowed), errors.Is(err, runner.ErrOverrideNotAllowed):
 		return http.StatusForbidden
 	case errors.Is(err, resolve.ErrOperatorKeyRestricted),
@@ -2146,7 +2162,8 @@ const operatorKeyRestrictedMsg = "this principal may not use the operator's prov
 
 // writeResolveError surfaces a resolver error to the HTTP client. The RFC AX
 // operator-key refusal gets a typed JSON body (code operator_key_restricted) so
-// adapters can branch on it — mirroring the token_limit_exceeded shape. Every
+// adapters can branch on it — mirroring the token_limit_exceeded shape — and so
+// do the volume faults, whose status alone does not say that a retry helps. Every
 // other resolver error keeps the historical plain-text http.Error surface.
 func writeResolveError(w http.ResponseWriter, err error) {
 	// The two token-restriction refusals carry a typed body wherever they
@@ -2168,7 +2185,22 @@ func writeResolveError(w http.ResponseWriter, err error) {
 		writeJSONError(w, http.StatusForbidden, "operator_key_restricted", operatorKeyRestrictedMsg)
 		return
 	}
+	if code := volumeFaultCode(err); code != "" {
+		writeJSONError(w, resolveErrorToStatus(err), code, err.Error())
+		return
+	}
 	http.Error(w, err.Error(), resolveErrorToStatus(err))
+}
+
+// volumeFaultCode is the code a run refused for a volume that could not be read,
+// or whose row is corrupt, answers with; "" for any other error.
+func volumeFaultCode(err error) string {
+	for _, class := range []error{store.ErrVolumeUnavailable, store.ErrVolumeCorrupt} {
+		if errors.Is(err, class) {
+			return class.Error()
+		}
+	}
+	return ""
 }
 
 // writeQuotaError maps a concurrency semaphore error to HTTP 429. Two
@@ -3648,7 +3680,7 @@ func (s *Server) grantRecallTool(allowed []tools.Tool, cx *config.Context) []too
 //	rate > validate > identity > session > owner > conditions > agent >
 //	replay > provider > pause > budget > agent_id > run context > slot >
 //	budget at start > re-resolve after queue > tools > prompt > run config >
-//	rows > wiring > emit > loop ctx > options > launch
+//	volumes > rows > wiring > emit > loop ctx > options > launch
 //
 // Several positions are rules, not taste, and
 // TestRunOnce_PhasesRunInTheirSecurityOrder pins them:
@@ -3663,7 +3695,9 @@ func (s *Server) grantRecallTool(allowed []tools.Tool, cx *config.Context) []too
 //     system prompt is built from the toolset (prompt), so the prompt and its
 //     memory injection see the narrowed toolset;
 //   - the caller's host list only narrows the operator's floor, never widens
-//     it (tools), and the run record keeps that narrowed list (run config).
+//     it (tools), and the run record keeps that narrowed list (run config);
+//   - the volumes are read (volumes) before the run is written (rows), so one
+//     that cannot be read refuses the run with nothing to undo.
 //
 // A phase's cleanups run when RunOnce returns, not when the phase does
 // (deferToEnd); an error from a phase ends RunOnce with that error.
@@ -4834,7 +4868,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.modelConfigRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(s.fontDefRoutes(mux))))))))))
+	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.modelConfigRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(s.fontDefRoutes(s.codeAuthorRoutes(mux)))))))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount

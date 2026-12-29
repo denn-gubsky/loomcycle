@@ -14,6 +14,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -336,4 +337,21 @@ func sentinelNamesIn(t *testing.T, dir string) []string {
 		}
 	}
 	return names
+}
+
+// undecodableVolume is a store whose volume row cannot be decoded.
+type undecodableVolume struct{}
+
+func (undecodableVolume) VolumeDefGetByName(context.Context, string, string) (store.VolumeDefRow, error) {
+	return store.VolumeDefRow{Definition: []byte(`{}`)}, nil
+}
+
+// A corrupt volume row is classified, and not as worth a retry: unclassified,
+// an agent whose sub-agent it refuses cannot tell it from a passing fault.
+func TestCategoryOf_CorruptVolumeIsNotRetryable(t *testing.T) {
+	_, _, err := lookup.VolumeDef(context.Background(), nil, undecodableVolume{}, "acme", "work")
+	info, ok := CategoryOf(fmt.Errorf("spawn: %w", err))
+	if !ok || info.Category != tools.CategoryBusiness || info.Retryable {
+		t.Errorf("classified=%v %+v, want business and not retryable", ok, info)
+	}
 }

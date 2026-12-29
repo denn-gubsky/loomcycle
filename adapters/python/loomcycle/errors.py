@@ -66,11 +66,21 @@ class LoomcycleError(Exception):
 #   runtime_paused (UNAVAILABLE)      new runs refused until the operator resumes
 #   model_config_unavailable (UNAVAILABLE)  the stored model configuration
 #                                     could not be read, so the run was refused
+#   volume_unavailable (UNAVAILABLE)  a volume the agent binds could not be
+#                                     read, so the run was refused
 #   tier_unavailable, pin_unavailable no provider for the tier/pin is up right now
 #   call_failed (UNAVAILABLE)         a decision-model call did not complete
 #   timeout (DEADLINE_EXCEEDED)       a decision-model call did not answer in time
 _TRANSIENT_REASONS = frozenset(
-    {"runtime_paused", "model_config_unavailable", "tier_unavailable", "pin_unavailable", "call_failed", "timeout"}
+    {
+        "runtime_paused",
+        "model_config_unavailable",
+        "volume_unavailable",
+        "tier_unavailable",
+        "pin_unavailable",
+        "call_failed",
+        "timeout",
+    }
 )
 
 # RESOURCE_EXHAUSTED reasons that do NOT clear by waiting: an operator or the
@@ -336,6 +346,15 @@ class AclRefusedError(SubstrateToolRefusedError):
     @property
     def retryable(self) -> bool:
         return bool(self.error_info is not None and self.error_info.is_retryable)
+
+
+class CodeAuthoringRestrictedError(LoomcycleError):
+    """The caller may not store new or changed code: an agent's ``code_body``
+    (one of a team's own agents included) or a code-js hook. ``reason`` is
+    ``code_authoring_restricted``. By default only the operator of a deployment
+    more than one principal uses may; it opens this with
+    ``LOOMCYCLE_CODEJS_AUTHORING``. Nothing was stored. A save that leaves the
+    code in force unchanged is not refused. Not retryable."""
 
 
 class AclDeniedError(AclRefusedError):

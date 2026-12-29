@@ -1068,7 +1068,9 @@ func (s *Server) UnregisterAgent(ctx context.Context, name string) error {
 }
 
 // ListAgents merges static (cfg.Agents) and dynamic (store) agent
-// descriptors. includeDynamic=false omits the dynamic set entirely.
+// descriptors. includeDynamic=false omits the dynamic set entirely. A tenant
+// caller is shown its own tenant's registrations and the shared tier's, which
+// its runs resolve too; an admin, or a server with no sign-in, all of them.
 func (s *Server) ListAgents(ctx context.Context, includeDynamic bool) ([]connector.AgentDescriptor, error) {
 	out := make([]connector.AgentDescriptor, 0, len(s.cfg().Agents)+8)
 	for name, def := range s.cfg().Agents {
@@ -1087,7 +1089,11 @@ func (s *Server) ListAgents(ctx context.Context, includeDynamic bool) ([]connect
 		if err != nil {
 			return nil, err
 		}
+		tenantID, all := s.principalTenantScope(ctx, "")
 		for _, row := range dyn {
+			if !all && row.TenantID != "" && row.TenantID != tenantID {
+				continue
+			}
 			var def config.AgentDef
 			_ = json.Unmarshal(row.Definition, &def) // best-effort; we still surface name/description on parse failure
 			desc := connector.AgentDescriptor{
@@ -1865,6 +1871,7 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req connector.RestoreSnaps
 		InteractionHistoryRestored: result.InteractionHistoryRestored,
 		Warnings:                   result.Warnings,
 		SqlMemSkipped:              sqlMemSkippedForConnector(result.SqlMemSkipped),
+		CodeDefsUnvouched:          result.CodeDefsUnvouched,
 	}, nil
 }
 

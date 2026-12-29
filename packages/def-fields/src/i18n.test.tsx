@@ -197,3 +197,28 @@ describe("hook problems", () => {
     expect(el.querySelector(".lc-df-error")?.textContent).toBe(want);
   });
 });
+
+// RFC JF: the server refuses new code from most callers. The code stays
+// readable, can be taken out, and the row says why it cannot be changed.
+describe("code fields", () => {
+  it("TestFoldedFieldList_CodeIsReadOnlyForSomeoneWhoMayNotStoreIt", () => {
+    const code = "function f() {}";
+    const cases: Array<[DefRegistry, Record<string, unknown>]> = [
+      [agentDefRegistry, { code_body: code, system_prompt: "s" }],
+      [hookDefRegistry, { description: "d", body: { kind: "code-js", code } }],
+    ];
+    for (const [registry, value] of cases) {
+      for (const codeReadOnly of [true, false]) {
+        const el = render(<FoldedFieldList registry={registry} value={value} onChange={() => {}} codeReadOnly={codeReadOnly} />);
+        const locked = [...el.querySelectorAll("textarea")].filter((x) => x.readOnly).map((x) => x.value);
+        expect(locked).toEqual(codeReadOnly ? [code] : []);
+        expect(el.querySelectorAll("[role=note]").length).toBe(codeReadOnly ? 1 : 0);
+        if (codeReadOnly) {
+          const row = el.querySelector("[role=note]")!.closest(".lc-df-row")!;
+          expect(row.querySelector<HTMLButtonElement>(".lc-df-reset")!.disabled).toBe(false);
+        }
+        act(() => root?.unmount());
+      }
+    }
+  });
+});

@@ -54,7 +54,7 @@ func TestAgentDefCreate_GatesLiveInGateNewDef(t *testing.T) {
 		}
 		switch fun := call.Fun.(type) {
 		case *ast.Ident:
-			if fun.Name == "errResult" {
+			if fun.Name == "errResult" || fun.Name == "codeRefusal" {
 				refusals++
 			}
 		case *ast.SelectorExpr:

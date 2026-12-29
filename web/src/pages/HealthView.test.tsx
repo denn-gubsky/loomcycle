@@ -12,13 +12,14 @@ import HealthView from "./HealthView";
 
 const HEALTH = { ok: true, version: "v1.200.0", commit: "abc123", uptime_seconds: 7500, metrics_enabled: false };
 
-function stub(health: unknown, teams: unknown | null) {
+function stub(health: unknown, teams: unknown | null, authoring?: unknown) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/healthz") return new Response(JSON.stringify(health), { status: 200 });
       if (url === "/v1/_config/teams" && teams !== null) return new Response(JSON.stringify(teams), { status: 200 });
+      if (url === "/v1/_code_authoring" && authoring) return new Response(JSON.stringify(authoring), { status: 200 });
       return new Response("404 page not found", { status: 404 });
     }),
   );
@@ -74,6 +75,17 @@ describe("HealthView", () => {
     expect(detail(el)).toContain("v1.200.0");
     expect(detail(el)).toContain("abc123");
     expect(detail(el)).toContain("2h 5m");
+  });
+
+  it("says who may store code, and lists the code no operator vouched for", async () => {
+    stub(HEALTH, { teams: [] }, {
+      value: "member", explicit: true, reason: "x", principals: 3, sign_in_gate: false, open_for_several: true,
+      definitions: { total: 2, unvouched: [{ tenant_id: "acme", family: "agent", name: "sorter", version: 4, def_id: "d1", author: "member" }] },
+    });
+    await mount();
+    expect(detail(el)).toContain("Who may store code");
+    expect(detail(el)).toContain("Several people use this server");
+    expect(detail(el)).toContain("acme: agent/sorter v4 saved by a member");
   });
 
   it("marks a team that was not written and opens it with its reason", async () => {

@@ -20,6 +20,7 @@ from loomcycle import (
     AgentIDInUseError,
     AuthError,
     BackpressureError,
+    CodeAuthoringRestrictedError,
     InvalidArgumentError,
     LoomcycleError,
     PauseNotConfiguredError,
@@ -244,3 +245,19 @@ def test_retryable_is_read_only_and_false_on_a_bare_error():
     assert e.retryable is False
     with pytest.raises(AttributeError):
         e.retryable = True  # type: ignore[misc]
+
+
+def test_a_code_authoring_refusal_has_its_own_class():
+    # PermissionDenied, ErrorInfo{reason: code_authoring_restricted}
+    # (codeAuthoringStatus, internal/api/grpc/errordetails.go).
+    details = (
+        "08071a520a28747970652e676f6f676c65617069732e636f6d2f676f6f676c652e7270632e45"
+        "72726f72496e666f12260a19636f64655f617574686f72696e675f7265737472696374656412"
+        "096c6f6f6d6379636c65"
+    )
+    e = _raised(_rpc_error(grpc.StatusCode.PERMISSION_DENIED, "create: Only the operator may", details))
+    assert isinstance(e, CodeAuthoringRestrictedError)
+    assert e.reason == "code_authoring_restricted"
+    assert e.retryable is False
+    # Another refusal on the same status is not taken for it.
+    assert not isinstance(_raised(_rpc_error(grpc.StatusCode.PERMISSION_DENIED, "no")), CodeAuthoringRestrictedError)

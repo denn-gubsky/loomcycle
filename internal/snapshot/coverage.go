@@ -90,6 +90,10 @@ var tableCoverageMap = map[string]tableCoverage{
 	// is in every shared-tenant commit address.
 	"deployment_identity": {Kind: coverSection, Section: "deployment", Secrets: "none", Backends: onBoth,
 		Cache: "useraddr.DeploymentLabel (relabelled from RestoreRefresh.DeploymentID)"},
+	// RFC JF: once closed, the default of who may author code stays closed. A
+	// restore sets the mark when the source has it and never takes it away.
+	"code_authoring_closed": {Kind: coverSection, Section: "deployment", Secrets: "none", Backends: onBoth,
+		Cache: "codeauthor.Policy (flushed on RestoreRefresh.CodeAuthoringClosed)"},
 	// A Path name is a pointer (a document id, a memory key, a volume name),
 	// never content. Restored last, and only when what it names is here; the
 	// Path tool reads the store per call, so nothing is cached.

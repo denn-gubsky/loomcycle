@@ -386,6 +386,7 @@ func captureAgentDefs(ctx context.Context, s store.Store, out *AgentDefsSection)
 			BootstrappedFromStatic: r.BootstrappedFromStatic,
 			ContentSHA256:          r.ContentSHA256,
 			OperatorAuthored:       r.OperatorAuthored,
+			CodeAuthorClass:        r.CodeAuthorClass,
 		})
 	}
 	return nil
@@ -483,6 +484,7 @@ func captureTeamDefs(ctx context.Context, s store.Store, out *TeamDefsSection) e
 			BootstrappedFromStatic: r.BootstrappedFromStatic,
 			ContentSHA256:          r.ContentSHA256,
 			OperatorAuthored:       r.OperatorAuthored,
+			CodeAuthorClass:        r.CodeAuthorClass,
 		})
 	}
 	return nil
@@ -574,6 +576,7 @@ func captureHookDefs(ctx context.Context, s store.Store, out *HookDefsSection) e
 			CreatedByRunID:   r.CreatedByRunID,
 			Retired:          r.Retired,
 			ContentSHA256:    r.ContentSHA256,
+			CodeAuthorClass:  r.CodeAuthorClass,
 		})
 	}
 	return nil

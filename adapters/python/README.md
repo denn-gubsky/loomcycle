@@ -439,8 +439,10 @@ for a refusal that clears on its own:
   `per_user_quota_exhausted`, `rate_limited` or absent (a full queue, the
   caller's own run cap, starting runs too fast);
 - an `UnavailableError` whose `.reason` is `runtime_paused`,
-  `tier_unavailable` or `pin_unavailable` (the operator paused the runtime;
-  no provider in the tier is up right now);
+  `model_config_unavailable`, `volume_unavailable`, `tier_unavailable` or
+  `pin_unavailable` (the operator paused the runtime; the stored model
+  configuration or a volume of the agent could not be read; no provider in the
+  tier is up right now);
 - a `decide()` refusal whose `.reason` is `call_failed` (`UnavailableError`:
   the decision-model call did not complete) or `timeout` (`LoomcycleError`
   from `DEADLINE_EXCEEDED`: it did not answer in time).

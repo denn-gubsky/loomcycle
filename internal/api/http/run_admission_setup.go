@@ -231,12 +231,20 @@ func (a *runAdmission) mergeRunConfig() {
 // resolveVolumes reads the run's filesystem-volume bindings (RFC AH) while a
 // refusal still costs nothing: an unbound agent gets an inactive policy (every
 // file tool refuses), and a volume that cannot be read refuses the run.
+//
+// A run a restart is queuing again stays queued on a volume that cannot be read
+// now, as one whose caller's rules cannot be read does (startQueuedAgain).
 func (a *runAdmission) resolveVolumes() error {
+	a.s.runPhase("volumes")
 	ctx := tools.WithRunIdentity(a.runCtx, tools.RunIdentityValue{TenantID: a.effectiveTenantID})
 	pol, err := a.s.volumePolicyForAgent(ctx, a.agentDef)
 	if err != nil {
-		if a.queued != nil {
+		if a.queued != nil && !(a.restarting && errors.Is(err, store.ErrVolumeUnavailable)) {
 			a.s.endQueuedRun(a.queued.runID, err)
+		}
+		if errors.Is(err, context.Canceled) {
+			// As a run cancelled while it waited for its slot (admissionError).
+			return fmt.Errorf("%w: %w", runner.ErrInternal, err)
 		}
 		return err
 	}

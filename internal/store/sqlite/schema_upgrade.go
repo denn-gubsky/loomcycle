@@ -532,6 +532,11 @@ func columnsSection3() schemaPlan {
 		// postgres 0195.
 		`ALTER TABLE oauth_codes ADD COLUMN issuing_gate TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE oauth_refresh_families ADD COLUMN issuing_gate TEXT NOT NULL DEFAULT ''`,
+		// Who stored the code a definition carries; '' = no code, or not
+		// recorded. Mirrors postgres 0197.
+		`ALTER TABLE agent_defs ADD COLUMN code_author_class TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE teamdefs ADD COLUMN code_author_class TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE hook_defs ADD COLUMN code_author_class TEXT NOT NULL DEFAULT ''`,
 		// Who registered an agent; NULL = unknown. Mirrors postgres 0198.
 		`ALTER TABLE dynamic_agents ADD COLUMN creator_subject TEXT`,
 		`ALTER TABLE dynamic_agents ADD COLUMN creator_class TEXT`,

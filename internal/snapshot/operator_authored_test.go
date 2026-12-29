@@ -80,3 +80,43 @@ func TestRoundTrip_AuthorshipSurvivesCaptureAndRestore(t *testing.T) {
 		}
 	}
 }
+
+// TestRoundTrip_WhoWroteTheCodeSurvivesCaptureAndRestore: a restored
+// definition whose code a member wrote must not read as unknown, nor one the
+// operator wrote (RFC JF 5.3).
+func TestRoundTrip_WhoWroteTheCodeSurvivesCaptureAndRestore(t *testing.T) {
+	ctx := context.Background()
+	src, srcClose := newTestStore(t)
+	defer srcClose()
+	dst, dstClose := newTestStore(t)
+	defer dstClose()
+
+	if _, err := src.AgentDefCreate(ctx, store.AgentDefRow{DefID: "adf_c", Name: "a", ContentSHA256: "1",
+		Definition: json.RawMessage(`{"provider":"code-js","code_body":"function run(){}"}`), CodeAuthorClass: store.CodeAuthorMember}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.TeamDefCreate(ctx, store.TeamDefRow{DefID: "tdf_c", Name: "t", ContentSHA256: "2",
+		Definition: json.RawMessage(`{"entry":"a"}`), CodeAuthorClass: store.CodeAuthorAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.HookDefCreate(ctx, store.HookDefRow{DefID: "hdf_c", Name: "h", ContentSHA256: "3",
+		Definition: json.RawMessage(`{"event":"pre","body":{"kind":"code-js","code":"function hook(){}"}}`), CodeAuthorClass: store.CodeAuthorTenantOperator}); err != nil {
+		t.Fatal(err)
+	}
+	_, raw, err := Capture(ctx, src, CaptureOptions{})
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	if _, err := Restore(ctx, dst, raw, RestoreOptions{}); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if got, err := dst.AgentDefGet(ctx, "adf_c"); err != nil || got.CodeAuthorClass != store.CodeAuthorMember {
+		t.Errorf("agent author %q (%v)", got.CodeAuthorClass, err)
+	}
+	if got, err := dst.TeamDefGet(ctx, "tdf_c"); err != nil || got.CodeAuthorClass != store.CodeAuthorAdmin {
+		t.Errorf("team author %q (%v)", got.CodeAuthorClass, err)
+	}
+	if got, err := dst.HookDefGet(ctx, "hdf_c"); err != nil || got.CodeAuthorClass != store.CodeAuthorTenantOperator {
+		t.Errorf("hook author %q (%v)", got.CodeAuthorClass, err)
+	}
+}

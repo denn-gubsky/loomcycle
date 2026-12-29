@@ -132,7 +132,7 @@ func scanVolumeDef(d Dialect, sc Row) (store.VolumeDefRow, error) {
 	}
 	creator, err := DefPromoterFromColumns(subject.Valid, subject.String, class.Valid, class.String)
 	if err != nil {
-		return store.VolumeDefRow{}, fmt.Errorf("volume_defs %q creator: %w", r.Name, err)
+		return store.VolumeDefRow{}, fmt.Errorf("%w: volume_defs %q creator: %w", store.ErrVolumeCorrupt, r.Name, err)
 	}
 	r.Creator = creator
 	r.Definition = json.RawMessage(definition)

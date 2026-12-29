@@ -130,6 +130,7 @@ from .errors import (
     InvalidArgumentError,
     AclRefusedError,
     AclDeniedError,
+    CodeAuthoringRestrictedError,
 )
 from .signature import verify_loomcycle_delivery, verify_loomcycle_signature
 # The gRPC client and the workspace client are imported on first use, not
@@ -254,6 +255,7 @@ __all__ = [
     # Access control (RFC EY / EZ)
     "AclRefusedError",
     "AclDeniedError",
+    "CodeAuthoringRestrictedError",
     "verify_loomcycle_signature",
     "verify_loomcycle_delivery",
     # The workspace client (RFC IO §8): standard library only.

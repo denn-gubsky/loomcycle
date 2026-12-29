@@ -394,6 +394,7 @@ var httpRoutes = []Route{
 	rowFn("POST /v1/_channels/{name}/subscribe", ScopeTenant, false, channelsAsk),
 	row("POST /v1/_clientdef", ScopeTenant, false, q("read", "def", "client/*")),
 	row("GET /v1/_clientdef/names", ScopeTenant, false, q("read", "def", "client/*")),
+	row("GET /v1/_code_authoring", ScopeAdmin, false, q("read", "runtime", "config")),
 	row("GET /v1/_concurrency/stats", ScopeAdmin, false, q("read", "runtime", "metrics")),
 	row("POST /v1/_config/reload", ScopeAdmin, false, q("manage", "runtime", "config")),
 	row("GET /v1/_config/teams", ScopeAdmin, false, q("read", "runtime", "config")),

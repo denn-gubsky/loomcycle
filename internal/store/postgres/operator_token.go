@@ -13,6 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
 
 // RFC L OSS multi-tenant authorization — OperatorTokenDef storage.
@@ -101,7 +102,12 @@ func (s *Store) OperatorTokenDefCreate(ctx context.Context, row store.OperatorTo
 		t := row.ExpiresAt.UTC()
 		expires = &t
 	}
-	if _, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO operator_token_defs (
 			def_id, name, tenant_id, subject, token_hash, allowed_scopes,
 			created_at, created_by_agent_id, created_by_run_id, rotated_from, retired_at, expires_at, restrictions,
@@ -113,6 +119,16 @@ func (s *Store) OperatorTokenDefCreate(ctx context.Context, row store.OperatorTo
 		row.Authority, row.OAuthClient, row.OAuthFamily,
 	); err != nil {
 		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def insert: %w", err)
+	}
+	serialize := func() error {
+		_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('loomcycle/code-authoring', 0))`)
+		return err
+	}
+	if err := sqlshared.CloseCodeAuthoringAfterMint(ctx, sqlshared.PostgresTx(tx), s.codeAuthoringRule(), serialize); err != nil {
+		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def commit: %w", err)
 	}
 	return row, nil
 }

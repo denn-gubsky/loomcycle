@@ -23,7 +23,9 @@ export function summarizeRestore(counts: Record<string, number>, t: SystemT = en
   const held: string[] = [];
   for (const k of Object.keys(counts).sort()) {
     const n = counts[k];
-    if (!n || n <= 0) continue;
+    // code_defs counts what the instance holds now, not what was restored; a
+    // warning names the definitions to check.
+    if (!n || n <= 0 || k === "code_defs") continue;
     (isHeldBack(k) ? held : written).push(`${k}=${n}`);
   }
   let restored: string;

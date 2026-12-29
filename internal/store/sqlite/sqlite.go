@@ -36,6 +36,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -57,6 +58,9 @@ type Store struct {
 	// channelOrder keeps channel delivery order equal to commit order; see
 	// channel_order.go.
 	channelOrder sync.RWMutex
+
+	// severalPrincipals: see store.CodeAuthorStore.SetCodeAuthoringRule.
+	severalPrincipals atomic.Pointer[func(int, int) bool]
 }
 
 // Open opens (or creates) a SQLite database at path and applies the schema.
@@ -2871,7 +2875,7 @@ func (s *Store) SnapshotReadAgentDefs(ctx context.Context) ([]store.AgentDefRow,
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT def_id, name, version, parent_def_id, definition, description,
 		        created_at, created_by_agent_id, created_by_run_id,
-		        retired, bootstrapped_from_static, tenant_id, operator_authored
+		        retired, bootstrapped_from_static, tenant_id, operator_authored, code_author_class
 		 FROM agent_defs
 		 ORDER BY tenant_id ASC, name ASC, version ASC`,
 	)
@@ -2897,7 +2901,7 @@ func (s *Store) SnapshotReadAgentDefs(ctx context.Context) ([]store.AgentDefRow,
 			&r.DefID, &r.Name, &r.Version, &parentDefID,
 			&definition, &description,
 			&createdNs, &createdBy, &createdRun,
-			&retiredInt, &bootstrap, &r.TenantID, &operatorAuth,
+			&retiredInt, &bootstrap, &r.TenantID, &operatorAuth, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, fmt.Errorf("scan agent_def: %w", err)
 		}
@@ -3056,7 +3060,7 @@ func (s *Store) SnapshotReadTeamDefs(ctx context.Context) ([]store.TeamDefRow, e
 		`SELECT def_id, name, version, parent_def_id, definition, description,
 		        created_at, created_by_agent_id, created_by_run_id,
 		        retired, bootstrapped_from_static, tenant_id, content_sha256,
-		        operator_authored
+		        operator_authored, code_author_class
 		 FROM teamdefs
 		 ORDER BY tenant_id ASC, name ASC, version ASC`,
 	)
@@ -3084,7 +3088,7 @@ func (s *Store) SnapshotReadTeamDefs(ctx context.Context) ([]store.TeamDefRow, e
 			&definition, &description,
 			&createdNs, &createdBy, &createdRun,
 			&retiredInt, &bootstrap, &r.TenantID, &contentSHA,
-			&operatorAut,
+			&operatorAut, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, fmt.Errorf("scan team_def: %w", err)
 		}
@@ -3155,7 +3159,7 @@ func (s *Store) SnapshotReadHookDefs(ctx context.Context) ([]store.HookDefRow, e
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT def_id, name, version, parent_def_id, definition, description,
 		        created_at, created_by_agent_id, created_by_run_id,
-		        retired, tenant_id, content_sha256
+		        retired, tenant_id, content_sha256, code_author_class
 		 FROM hook_defs
 		 ORDER BY tenant_id ASC, name ASC, version ASC`,
 	)
@@ -3180,7 +3184,7 @@ func (s *Store) SnapshotReadHookDefs(ctx context.Context) ([]store.HookDefRow, e
 			&r.DefID, &r.Name, &r.Version, &parentDefID,
 			&definition, &description,
 			&createdNs, &createdBy, &createdRun,
-			&retiredInt, &r.TenantID, &contentSHA,
+			&retiredInt, &r.TenantID, &contentSHA, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, fmt.Errorf("scan hook_def: %w", err)
 		}
@@ -3691,15 +3695,15 @@ func (s *Store) SnapshotRestoreAgentDef(ctx context.Context, r store.AgentDefRow
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
 			retired, bootstrapped_from_static, content_sha256, tenant_id,
-			operator_authored
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			operator_authored, code_author_class
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(def_id) DO NOTHING`,
 		r.DefID, r.Name, r.Version, nilIfEmpty(r.ParentDefID),
 		string(r.Definition), nilIfEmpty(r.Description),
 		createdNs, nilIfEmpty(r.CreatedByAgentID), nilIfEmpty(r.CreatedByRunID),
 		boolToInt(r.Retired), boolToInt(r.BootstrappedFromStatic),
 		nilIfEmpty(r.ContentSHA256), r.TenantID,
-		boolToInt(r.OperatorAuthored),
+		boolToInt(r.OperatorAuthored), r.CodeAuthorClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore agent_def: %w", err)
@@ -3806,15 +3810,15 @@ func (s *Store) SnapshotRestoreTeamDef(ctx context.Context, r store.TeamDefRow) 
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
 			retired, bootstrapped_from_static, content_sha256, tenant_id,
-			operator_authored
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			operator_authored, code_author_class
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(def_id) DO NOTHING`,
 		r.DefID, r.Name, r.Version, nilIfEmpty(r.ParentDefID),
 		string(r.Definition), nilIfEmpty(r.Description),
 		createdNs, nilIfEmpty(r.CreatedByAgentID), nilIfEmpty(r.CreatedByRunID),
 		boolToInt(r.Retired), boolToInt(r.BootstrappedFromStatic),
 		nilIfEmpty(r.ContentSHA256), r.TenantID,
-		boolToInt(r.OperatorAuthored),
+		boolToInt(r.OperatorAuthored), r.CodeAuthorClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore team_def: %w", err)
@@ -3870,13 +3874,13 @@ func (s *Store) SnapshotRestoreHookDef(ctx context.Context, r store.HookDefRow) 
 		`INSERT INTO hook_defs(
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
-			retired, content_sha256, tenant_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			retired, content_sha256, tenant_id, code_author_class
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(def_id) DO NOTHING`,
 		r.DefID, r.Name, r.Version, nilIfEmpty(r.ParentDefID),
 		string(r.Definition), nilIfEmpty(r.Description),
 		createdNs, nilIfEmpty(r.CreatedByAgentID), nilIfEmpty(r.CreatedByRunID),
-		boolToInt(r.Retired), nilIfEmpty(r.ContentSHA256), r.TenantID,
+		boolToInt(r.Retired), nilIfEmpty(r.ContentSHA256), r.TenantID, r.CodeAuthorClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore hook_def: %w", err)
@@ -6411,15 +6415,15 @@ func (s *Store) AgentDefCreate(ctx context.Context, row store.AgentDefRow) (stor
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
 			retired, bootstrapped_from_static, content_sha256, tenant_id,
-			operator_authored
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			operator_authored, code_author_class
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.DefID, row.Name, row.Version, nilIfEmpty(row.ParentDefID),
 		string(row.Definition), nilIfEmpty(row.Description),
 		row.CreatedAt.UnixNano(),
 		nilIfEmpty(row.CreatedByAgentID), nilIfEmpty(row.CreatedByRunID),
 		boolToInt(row.Retired), boolToInt(row.BootstrappedFromStatic),
 		nilIfEmpty(row.ContentSHA256), row.TenantID,
-		boolToInt(row.OperatorAuthored),
+		boolToInt(row.OperatorAuthored), row.CodeAuthorClass,
 	); err != nil {
 		return store.AgentDefRow{}, err
 	}
@@ -6878,7 +6882,7 @@ const agentDefSelect = `SELECT
 	bootstrapped_from_static,
 	COALESCE(content_sha256, ''),
 	tenant_id,
-	operator_authored
+	operator_authored, code_author_class
 FROM agent_defs`
 
 func (s *Store) scanAgentDef(row *sql.Row) (store.AgentDefRow, error) {
@@ -6900,7 +6904,7 @@ func (s *Store) scanAgentDef(row *sql.Row) (store.AgentDefRow, error) {
 		&retired, &bootstrap,
 		&out.ContentSHA256,
 		&out.TenantID,
-		&operatorAuthored,
+		&operatorAuthored, &out.CodeAuthorClass,
 	)
 	if err != nil {
 		return store.AgentDefRow{}, err
@@ -6934,7 +6938,7 @@ func (s *Store) scanAgentDefRows(rows *sql.Rows) ([]store.AgentDefRow, error) {
 			&retired, &bootstrap,
 			&r.ContentSHA256,
 			&r.TenantID,
-			&operatorAuthored,
+			&operatorAuthored, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, err
 		}
@@ -7303,15 +7307,15 @@ func (s *Store) TeamDefCreate(ctx context.Context, row store.TeamDefRow) (store.
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
 			retired, bootstrapped_from_static, content_sha256, tenant_id,
-			operator_authored
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			operator_authored, code_author_class
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.DefID, row.Name, row.Version, nilIfEmpty(row.ParentDefID),
 		string(row.Definition), nilIfEmpty(row.Description),
 		row.CreatedAt.UnixNano(),
 		nilIfEmpty(row.CreatedByAgentID), nilIfEmpty(row.CreatedByRunID),
 		boolToInt(row.Retired), boolToInt(row.BootstrappedFromStatic),
 		nilIfEmpty(row.ContentSHA256), row.TenantID,
-		boolToInt(row.OperatorAuthored),
+		boolToInt(row.OperatorAuthored), row.CodeAuthorClass,
 	); err != nil {
 		return store.TeamDefRow{}, err
 	}
@@ -7580,7 +7584,7 @@ const teamDefSelect = `SELECT
 	bootstrapped_from_static,
 	COALESCE(content_sha256, ''),
 	tenant_id,
-	operator_authored
+	operator_authored, code_author_class
 FROM teamdefs`
 
 func (s *Store) scanTeamDef(row *sql.Row) (store.TeamDefRow, error) {
@@ -7602,7 +7606,7 @@ func (s *Store) scanTeamDef(row *sql.Row) (store.TeamDefRow, error) {
 		&retired, &bootstrap,
 		&out.ContentSHA256,
 		&out.TenantID,
-		&operatorAuthored,
+		&operatorAuthored, &out.CodeAuthorClass,
 	)
 	if err != nil {
 		return store.TeamDefRow{}, err
@@ -7636,7 +7640,7 @@ func (s *Store) scanTeamDefRows(rows *sql.Rows) ([]store.TeamDefRow, error) {
 			&retired, &bootstrap,
 			&r.ContentSHA256,
 			&r.TenantID,
-			&operatorAuthored,
+			&operatorAuthored, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, err
 		}
@@ -7704,13 +7708,13 @@ func (s *Store) HookDefCreate(ctx context.Context, row store.HookDefRow) (store.
 		`INSERT INTO hook_defs (
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
-			retired, content_sha256, tenant_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			retired, content_sha256, tenant_id, code_author_class
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.DefID, row.Name, row.Version, nilIfEmpty(row.ParentDefID),
 		string(row.Definition), nilIfEmpty(row.Description),
 		row.CreatedAt.UnixNano(),
 		nilIfEmpty(row.CreatedByAgentID), nilIfEmpty(row.CreatedByRunID),
-		boolToInt(row.Retired), nilIfEmpty(row.ContentSHA256), row.TenantID,
+		boolToInt(row.Retired), nilIfEmpty(row.ContentSHA256), row.TenantID, row.CodeAuthorClass,
 	); err != nil {
 		return store.HookDefRow{}, err
 	}
@@ -7903,7 +7907,7 @@ const hookDefSelect = `SELECT
 	COALESCE(created_by_run_id, ''),
 	retired,
 	COALESCE(content_sha256, ''),
-	tenant_id
+	tenant_id, code_author_class
 FROM hook_defs`
 
 // scanHookDef reads one hookDefSelect row from either *sql.Row or *sql.Rows,
@@ -7924,7 +7928,7 @@ func scanHookDef(sc interface{ Scan(...any) error }) (store.HookDefRow, error) {
 		&out.CreatedByAgentID, &out.CreatedByRunID,
 		&retired,
 		&out.ContentSHA256,
-		&out.TenantID,
+		&out.TenantID, &out.CodeAuthorClass,
 	); err != nil {
 		return store.HookDefRow{}, err
 	}

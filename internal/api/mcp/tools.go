@@ -432,7 +432,7 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 		},
 		{
 			Name:        "list_agents",
-			Description: "List every agent this deployment can run \u2014 both static ones from the operator's yaml and dynamic ones currently alive under a TTL. No arguments. Use it to discover what `agent` values spawn_run will accept. Do NOT use it to inspect ONE agent's definition \u2014 that is agentdef op=get, which returns the versioned body and its content hash. A dynamic agent disappears from this list when its TTL expires, so a name that worked earlier in a long session may be gone.",
+			Description: "List every agent you can run \u2014 both static ones from the operator's yaml and dynamic ones currently alive under a TTL, in your tenant or shared by the operator (an admin sees every tenant's). No arguments. Use it to discover what `agent` values spawn_run will accept. Do NOT use it to inspect ONE agent's definition \u2014 that is agentdef op=get, which returns the versioned body and its content hash. A dynamic agent disappears from this list when its TTL expires, so a name that worked earlier in a long session may be gone.",
 			InputSchema: rawJSON(`{
 				"type": "object",
 				"properties": {

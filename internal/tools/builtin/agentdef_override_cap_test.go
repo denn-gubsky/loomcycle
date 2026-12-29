@@ -41,6 +41,7 @@ func codeAgentFixture(t *testing.T) (*AgentDef, context.Context, func()) {
 		},
 	}
 	tool := &AgentDef{
+		CodeAuthors:         anyCodeAuthor,
 		Store:               s,
 		Cfg:                 cfg,
 		MaxDefinitionBytes:  131072,

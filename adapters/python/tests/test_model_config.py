@@ -106,3 +106,14 @@ async def test_a_missing_revision_is_not_a_missing_agent():
     with pytest.raises(LoomcycleError) as e:
         await _client(_Stub(error=_refusal(grpc.StatusCode.NOT_FOUND, "not_found"))).restore_model_config(99)
     assert type(e.value) is LoomcycleError and e.value.reason == "not_found"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason,code,retryable", [
+    ("volume_unavailable", grpc.StatusCode.UNAVAILABLE, True),
+    ("volume_corrupt", grpc.StatusCode.INTERNAL, False),
+])
+async def test_a_volume_fault_says_whether_a_retry_helps(reason, code, retryable):
+    with pytest.raises(LoomcycleError) as e:
+        await _client(_Stub(error=_refusal(code, reason))).get_model_config()
+    assert e.value.reason == reason and e.value.retryable is retryable

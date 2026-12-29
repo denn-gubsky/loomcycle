@@ -166,6 +166,7 @@ describe("accessRefusalText", () => {
       [403, { code: "insufficient_scope", error: "needs a scope", required_scope: "substrate:tenant" }, "not permitted — needs a scope (needs the substrate:tenant scope)"],
       [403, { code: "acl_self_elevation", error: "refused: it widens you" }, "refused — it widens you"],
       [403, { code: "authz_subject", error: "only yourself" }, "not permitted — only yourself"],
+      [403, { code: "code_authoring_restricted", error: "only the operator may" }, "not permitted — only the operator may"],
       [400, { code: "acl_binding_invalid", error: "never in force" }, "binding not saved — never in force"],
       [409, { code: "group_external", error: "managed by the IdP" }, "read-only group — managed by the IdP"],
       [503, { code: "acl_unavailable", error: "x" }, "access control is unavailable right now — try again in a moment"],

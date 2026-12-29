@@ -382,6 +382,8 @@ func (s *Server) EnableTokenCache(ttl time.Duration) {
 func (s *Server) invalidateTokenCache(ctx context.Context) {
 	s.tokenCache.flush()
 	s.tenantPolicyCache.flush()
+	// Who may author code by default depends on how many principals exist.
+	s.codeAuthors.PrincipalsChanged(ctx)
 	if s.backplane != nil {
 		// Payload is a sentinel — subscribers flush their whole cache
 		// (a mutation can change any resolution, incl. the legacy gate).
@@ -408,6 +410,7 @@ func (s *Server) SubscribeTokenInvalidations(ctx context.Context, bp coord.Backp
 			safego.Run(ctx, "http.token_invalidation_listener", func() {
 				s.tokenCache.flush()
 				s.tenantPolicyCache.flush()
+				s.codeAuthors.PrincipalsChanged(ctx)
 			})
 		}
 	})
@@ -1137,7 +1140,7 @@ func (s *Server) handleWhoami(w http.ResponseWriter, r *http.Request) {
 			"tenant_id": "default", "subject": "default",
 			"scopes": []string{auth.ScopeAdmin}, "is_admin": true,
 			"legacy": false, "open_mode": true,
-			"capabilities": s.serverCapabilities(),
+			"capabilities": s.callerCapabilities(r.Context()),
 			// The rollout mode is the deployment's, not the principal's: an
 			// open-mode console shows it like any other.
 			"acl_mode":  string(s.aclMode()),
@@ -1154,7 +1157,7 @@ func (s *Server) handleWhoami(w http.ResponseWriter, r *http.Request) {
 		"scopes":       p.Scopes,
 		"is_admin":     auth.HasScope(p.Scopes, auth.ScopeAdmin),
 		"legacy":       p.Legacy,
-		"capabilities": s.serverCapabilities(),
+		"capabilities": s.callerCapabilities(r.Context()),
 	}
 	if !p.Restrictions.IsZero() {
 		out["restrictions"] = p.Restrictions
@@ -1219,6 +1222,15 @@ func (s *Server) serverCapabilities() map[string]any {
 		// Presence only; never the entries themselves.
 		"http_host_allowlist_configured": len(s.cfg().Env.HTTPHostAllowlist)+len(s.cfg().Env.HTTPPrivateHostAllowlist) > 0,
 	}
+}
+
+// callerCapabilities is serverCapabilities with what depends on the caller.
+func (s *Server) callerCapabilities(ctx context.Context) map[string]any {
+	out := s.serverCapabilities()
+	// Whether the caller may store new or changed code (RFC JF), so a UI shows
+	// a code editor read-only rather than let the save be refused.
+	out["code_authoring"] = s.callerMayAuthorCode(ctx)
+	return out
 }
 
 // THREE HELPERS RESOLVE A TENANT, AND THEY DISAGREE ON PURPOSE.

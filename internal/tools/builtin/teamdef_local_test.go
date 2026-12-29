@@ -34,7 +34,7 @@ func localTeamFixture(t *testing.T) (*TeamDef, context.Context) {
 			"sdlc/static": {Tier: "middle"},
 		},
 	}
-	agents := &AgentDef{Store: s, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192, MaxCodeBytes: 262144}
+	agents := &AgentDef{Store: s, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192, MaxCodeBytes: 262144, CodeAuthors: anyCodeAuthor}
 	tool := &TeamDef{Store: s, MaxDefinitionBytes: 1 << 20, MaxDescriptionBytes: 8192, Agents: agents}
 	return tool, localAuthorCtx("", []string{"any"}, []string{"Read", "Grep", "Agent"})
 }

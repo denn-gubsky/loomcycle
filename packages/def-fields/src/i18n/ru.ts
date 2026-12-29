@@ -19,6 +19,7 @@ export const chrome = {
   "row.clearInherit": "Очистить (наследовать)",
   "row.inherited": "унаследовано",
   "row.notSet": "Не задано в этом определении",
+  "row.codeReadOnly": "Только для чтения: на этом сервере вы не можете сохранять новый или измененный код. Обратитесь к оператору. Удалить код можно.",
   "control.on": "включено",
   "control.off": "выключено",
   "control.inherit": "(наследовать)",
@@ -673,7 +674,7 @@ export const registry: Catalog = {
     "Обязательно. Тело code-js определяет function hook(ev) и возвращает решение; тело http отправляет событие POST-запросом на URL и читает решение из ответа.",
   "hookdef.body.kind.label": "Тип",
   "hookdef.body.kind.hint":
-    "code-js выполняется внутри процесса (требует включенных code-хуков на сервере); http вызывает URL, указанный ниже.",
+    "code-js выполняется внутри процесса; http вызывает URL, указанный ниже.",
   "hookdef.body.code.label": "Код",
   "hookdef.body.code.hint":
     "Только для code-js. Должен определять hook(ev); может вызывать Interruption, чтобы спросить оператора.",

@@ -60,6 +60,9 @@ var (
 )
 
 var storeCensus = map[string]decision{
+	"agent_defs.code_author_class":                kind,
+	"hook_defs.code_author_class":                 kind,
+	"teamdefs.code_author_class":                  kind,
 	"a2a_agent_def_active.promoter_subject":       holder,
 	"a2a_server_card_def_active.promoter_subject": holder,
 	"agent_def_active.promoter_subject":           holder,

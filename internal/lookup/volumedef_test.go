@@ -1,10 +1,12 @@
 package lookup_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -91,12 +93,12 @@ func TestVolumeDef_SharedDynamicResolves(t *testing.T) {
 // A name present nowhere resolves to (zero, false).
 func TestVolumeDef_MissNotFound(t *testing.T) {
 	st := &stubVolumeDefStore{}
-	if _, ok, _ := lookup.VolumeDef(context.Background(), &config.Config{}, st, "acme", "ghost"); ok {
-		t.Error("expected miss to return ok=false")
+	if _, ok, err := lookup.VolumeDef(context.Background(), &config.Config{}, st, "acme", "ghost"); ok || err != nil {
+		t.Errorf("a full miss = ok %v, err %v; want neither", ok, err)
 	}
 	// nil store + no static config also misses cleanly.
-	if _, ok, _ := lookup.VolumeDef(context.Background(), &config.Config{}, nil, "acme", "ghost"); ok {
-		t.Error("expected miss with nil store to return ok=false")
+	if _, ok, err := lookup.VolumeDef(context.Background(), &config.Config{}, nil, "acme", "ghost"); ok || err != nil {
+		t.Errorf("a miss with no store = ok %v, err %v; want neither", ok, err)
 	}
 }
 
@@ -162,5 +164,70 @@ func TestVolumeDef_UndecodableTenantRowDoesNotFallThrough(t *testing.T) {
 	spec, ok, err := lookup.VolumeDef(context.Background(), &config.Config{}, st, "acme", "work")
 	if ok || err == nil || errors.Is(err, store.ErrVolumeUnavailable) {
 		t.Fatalf("got spec=%+v ok=%v err=%v, want a permanent error and no volume", spec, ok, err)
+	}
+}
+
+// errVolumeDefStore answers every read with err.
+type errVolumeDefStore struct{ err error }
+
+func (s errVolumeDefStore) VolumeDefGetByName(context.Context, string, string) (store.VolumeDefRow, error) {
+	return store.VolumeDefRow{}, s.err
+}
+
+// A read the caller cancelled is a cancellation, not a fault of the volume:
+// its reader records the run as cancelled. A driver may report the interrupt
+// in its own words, so the ctx is what says so.
+func TestVolumeDef_CancelledReadIsACancellation(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx context.Context
+		err error
+	}{
+		"the store returns the ctx's error": {context.Background(), fmt.Errorf("read: %w", context.Canceled)},
+		"the store returns its own error":   {cancelled, errors.New("interrupted (9)")},
+	} {
+		_, ok, err := lookup.VolumeDef(tc.ctx, &config.Config{}, errVolumeDefStore{tc.err}, "acme", "work")
+		if ok || !errors.Is(err, context.Canceled) || errors.Is(err, store.ErrVolumeUnavailable) {
+			t.Errorf("%s: ok=%v err=%v, want context.Canceled alone", name, ok, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "interrupted") {
+			t.Errorf("%s: the store's error reaches the caller: %v", name, err)
+		}
+	}
+}
+
+// A read that ran out of time is worth a retry. The deadline is not in the
+// error's chain: a reader that takes a deadline for the run's own would record
+// the run as cancelled.
+func TestVolumeDef_DeadlineIsTransientAndItsCauseReachesTheLogOnly(t *testing.T) {
+	_, ok, err := lookup.VolumeDef(context.Background(), &config.Config{}, errVolumeDefStore{fmt.Errorf("read db.internal: %w", context.DeadlineExceeded)}, "acme", "work")
+	if ok || !errors.Is(err, store.ErrVolumeUnavailable) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ok=%v err=%v, want ErrVolumeUnavailable alone", ok, err)
+	}
+	if strings.Contains(err.Error(), "db.internal") {
+		t.Errorf("the store's error reaches the caller: %v", err)
+	}
+	var out bytes.Buffer
+	slog.New(slog.NewTextHandler(&out, nil)).Warn("refused", "err", err)
+	if !strings.Contains(out.String(), "db.internal") {
+		t.Errorf("a log of the error does not say its cause: %s", out.String())
+	}
+}
+
+// A row that is there and cannot be decoded names its own class, and the
+// caller's text names the volume and not the tenant whose row it is.
+func TestVolumeDef_UndecodableRowIsCorrupt(t *testing.T) {
+	for name, definition := range map[string]string{"no path": `{}`, "not json": `{`} {
+		st := &stubVolumeDefStore{rows: map[string]store.VolumeDefRow{
+			"acme\x00work": {TenantID: "acme", Name: "work", Definition: json.RawMessage(definition)},
+		}}
+		_, ok, err := lookup.VolumeDef(context.Background(), &config.Config{}, st, "acme", "work")
+		if ok || err == nil {
+			t.Fatalf("%s: ok=%v err=%v, want an error", name, ok, err)
+		}
+		if msg := err.Error(); !strings.HasPrefix(msg, "volume_corrupt: ") || !strings.Contains(msg, `"work"`) || strings.Contains(msg, "acme") {
+			t.Errorf("%s: %q, want volume_corrupt naming the volume and no tenant", name, msg)
+		}
 	}
 }

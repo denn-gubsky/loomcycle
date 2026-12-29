@@ -17,6 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -1841,6 +1842,10 @@ func (s *Server) authzExplain(ctx context.Context, focus string, req authzEvalua
 	mayRead := s.aclCallerMayReadLists(ctx)
 	out := map[string]any{"decision": decisionWire(ctx, ex.Decision).ofSubject(known), "traces": ex.Traces, "missing_acls": ex.Missing,
 		"applied_bindings": explainApplied(ex.Applied, mayRead), "groups": eff.Subject.Groups}
+	if holdsCodeAuthoring(areq) {
+		out["also_required"] = []map[string]string{{"gate": tools.CodeAuthoringRestricted,
+			"note": "Storing new or changed code (code_body) also needs a caller " + codeauthor.EnvVar + " admits. Access-control rules cannot grant it."}}
+	}
 	if len(ex.Exempted) > 0 && mayRead {
 		out["exempted_bindings"] = ex.Exempted
 	}
@@ -1849,6 +1854,17 @@ func (s *Server) authzExplain(ctx context.Context, focus string, req authzEvalua
 		s.explainDanglingExemptions(ctx, eff.Subject.TenantID, ex, out)
 	}
 	return aclOK(out)
+}
+
+// holdsCodeAuthoring reports whether req asks to author a definition that can
+// hold code: an agent, a team (its own agents) or a hook.
+func holdsCodeAuthoring(req authz.Request) bool {
+	if req.Action != "author" {
+		return false
+	}
+	family, _, _ := strings.Cut(req.Resource.Name, "/")
+	return req.Resource.Type == "team" ||
+		req.Resource.Type == "def" && (family == "agent" || family == "team" || family == "hook")
 }
 
 // explainLocks adds to an explain answer what the rule trace cannot show:
