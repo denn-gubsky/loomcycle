@@ -383,7 +383,7 @@ func (s *Server) invalidateTokenCache(ctx context.Context) {
 	s.tokenCache.flush()
 	s.tenantPolicyCache.flush()
 	// Who may author code by default depends on how many principals exist.
-	s.codeAuthors.Flush()
+	s.codeAuthors.PrincipalsChanged(ctx)
 	if s.backplane != nil {
 		// Payload is a sentinel — subscribers flush their whole cache
 		// (a mutation can change any resolution, incl. the legacy gate).
@@ -410,7 +410,7 @@ func (s *Server) SubscribeTokenInvalidations(ctx context.Context, bp coord.Backp
 			safego.Run(ctx, "http.token_invalidation_listener", func() {
 				s.tokenCache.flush()
 				s.tenantPolicyCache.flush()
-				s.codeAuthors.Flush()
+				s.codeAuthors.PrincipalsChanged(ctx)
 			})
 		}
 	})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
 // memberMayAuthor asks as a member of acme would by saving a definition.
@@ -175,5 +177,100 @@ func TestCodeAuthors_StoredCodeKeepsRunning(t *testing.T) {
 	}
 	if !strings.Contains(said.String(), "still here") {
 		t.Errorf("the run answered %q, want the stored body's text", said.String())
+	}
+}
+
+// A real run whose agent holds AgentDef stores new code only while the setting
+// admits runs, whoever started it: the operator's own run is refused too.
+func TestCodeAuthors_ARunIsRefusedByItsTools(t *testing.T) {
+	starters := map[string]auth.Principal{
+		"operator": {TenantID: "acme", Subject: "root", Scopes: []string{auth.ScopeAdmin}},
+		"member":   {TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}},
+	}
+	for _, tc := range []struct {
+		setting codeauthor.Value
+		admits  bool
+	}{{codeauthor.Admin, false}, {codeauthor.Tenant, false}, {codeauthor.Member, true}} {
+		for who, p := range starters {
+			t.Run(string(tc.setting)+"/"+who, func(t *testing.T) {
+				st, err := storesqlite.Open(filepath.Join(t.TempDir(), "run_code.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = st.Close() })
+				cfg := &config.Config{
+					Defaults:    config.Defaults{Provider: "scripted", Model: "stub-model"},
+					Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
+					Providers:   map[string]config.ProviderConfig{config.CodeJSProvider: {}},
+					Agents: map[string]config.AgentDef{"author": {Provider: "scripted", Model: "stub-model",
+						Tools: []string{"AgentDef"}, AgentDefScopes: []string{"any"}}},
+				}
+				cfg.Env.CodeJSAuthoring = string(tc.setting)
+				prov := &scriptedProvider{
+					scripts: [][]providers.Event{{
+						{Type: providers.EventToolCall, ToolUse: &providers.ToolUse{ID: "tu_code", Name: "AgentDef",
+							Input: json.RawMessage(`{"op":"create","name":"coded","overlay":{"provider":"code-js","code_body":"function run(input) { return {}; }"}}`)}},
+						{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{}},
+					}},
+					defaultS: []providers.Event{
+						{Type: providers.EventText, Text: "done"},
+						{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{}},
+					},
+				}
+				agents := &builtin.AgentDef{Store: st, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192, MaxCodeBytes: 262144}
+				srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{agents}, concurrency.New(4, 4, 5*time.Second), st)
+				stopDetachedOnCleanup(t, srv)
+				ctx := authz.WithMode(auth.WithPrincipal(context.Background(), p), authz.ModeCompat)
+				var result string
+				if err := srv.RunOnce(ctx, runner.RunInput{
+					Agent: "author", AgentID: "a_author", TenantID: "acme", UserID: p.Subject, Segments: oneUserSeg("go"),
+				}, runner.RunCallbacks{OnEvent: func(ev providers.Event) {
+					if ev.Type == providers.EventToolResult {
+						result = ev.Text
+					}
+				}}); err != nil {
+					t.Fatalf("RunOnce: %v", err)
+				}
+				rows, err := st.AgentDefListByName(ctx, "coded")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if stored := len(rows) == 1; stored != tc.admits {
+					t.Fatalf("stored = %v, want %v: %s", stored, tc.admits, result)
+				}
+				if tc.admits {
+					if rows[0].CodeAuthorClass != store.CodeAuthorRun {
+						t.Errorf("the author recorded is %q, want the run", rows[0].CodeAuthorClass)
+					}
+				} else if !strings.Contains(result, "code_authoring_restricted") {
+					t.Errorf("the refusal does not say why: %s", result)
+				}
+			})
+		}
+	}
+}
+
+// A second token makes a setting opened by hand worth the warning at once, not
+// at the next start.
+func TestCodeAuthors_ASecondTokenWarnsWhenOpenedByHand(t *testing.T) {
+	ctx := context.Background()
+	s, st := tokenAuthServer(t, "")
+	s.cfg().Env.CodeJSAuthoring = string(codeauthor.Member)
+	var log strings.Builder
+	s.codeAuthors = codeauthor.NewPolicy(
+		func() codeauthor.Value { return s.cfg().CodeAuthoring() },
+		func(ctx context.Context) (codeauthor.Count, error) {
+			n, err := st.OperatorTokenDefCountPrincipals(ctx)
+			return codeauthor.Count{Principals: n}, err
+		}, slog.New(slog.NewTextHandler(&log, nil)))
+	seedToken(t, st, "lct_admin", "acme", "admin", []string{auth.ScopeAdmin}, time.Time{})
+	s.invalidateTokenCache(ctx)
+	if strings.Contains(log.String(), "level=WARN") {
+		t.Fatalf("warned with one principal:\n%s", log.String())
+	}
+	seedToken(t, st, "lct_bob", "acme", "bob", []string{auth.ScopeRunsCreate}, time.Time{})
+	s.invalidateTokenCache(ctx)
+	if !strings.Contains(log.String(), "level=WARN") {
+		t.Errorf("no warning when the second token was minted:\n%s", log.String())
 	}
 }

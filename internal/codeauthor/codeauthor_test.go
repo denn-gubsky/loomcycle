@@ -164,9 +164,39 @@ func TestPolicy_WarnsWhenOpenedForSeveral(t *testing.T) {
 	}
 }
 
+// A second principal who arrives after the start makes an opened setting worth
+// the warning; it is given once, however often the principals change.
+func TestPolicy_WarnsWhenASecondPrincipalArrivesLater(t *testing.T) {
+	f := newFixture()
+	f.explicit = Member
+	warnings := func() int { return strings.Count(f.log.String(), "level=WARN") }
+	if _, err := f.Describe(context.Background()); err != nil || warnings() != 0 {
+		t.Fatalf("alone: %v\n%s", err, f.log.String())
+	}
+	f.c.Principals = 2
+	f.PrincipalsChanged(context.Background())
+	if warnings() != 1 {
+		t.Fatalf("no warning when the second principal arrived:\n%s", f.log.String())
+	}
+	counted := f.counted
+	for range 3 {
+		f.PrincipalsChanged(context.Background())
+	}
+	f.err = errors.New("db down")
+	_, _ = f.Describe(context.Background())
+	f.err = nil
+	if _, err := f.Describe(context.Background()); err != nil || warnings() != 1 {
+		t.Errorf("warned again: %v\n%s", err, f.log.String())
+	}
+	if f.counted != counted+2 {
+		t.Errorf("counted %d times after the warning, want only the two reports", f.counted-counted)
+	}
+}
+
 func TestPolicy_NilIsTheClosedValue(t *testing.T) {
 	var p *Policy
 	p.Flush()
+	p.PrincipalsChanged(context.Background())
 	for what, ask := range map[string]func(context.Context) (Decision, error){"InEffect": p.InEffect, "Describe": p.Describe} {
 		if d, err := ask(context.Background()); err != nil || d.Value != Admin {
 			t.Errorf("%s: %+v, %v, want admin", what, d, err)

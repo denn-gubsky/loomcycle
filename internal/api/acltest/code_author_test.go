@@ -70,36 +70,46 @@ func codeCreate(t *testing.T, family, name string) call {
 	return call{family: family, input: string(raw), method: http.MethodPost, path: "/v1/_" + family, body: string(raw), grpc: rpc}
 }
 
-// A tenant operator's new code is refused alike on every transport, in each
-// one's own way of saying so, and admitted once the operator opened it.
+// New code of a tenant operator, and of a member, is refused alike on every
+// transport, in each one's own way of saying so, and admitted once the operator
+// opened it to them. A run's own call is TestCodeAuthors_ARunIsRefusedByItsTools
+// in internal/api/http.
 func TestCodeAuthoring_OneAnswerOnEveryTransport(t *testing.T) {
 	const refused = "code_authoring_restricted"
 	for _, mode := range []authz.Mode{authz.ModeCompat, authz.ModeEnforce} {
-		closed, open := newCodeEnv(t, mode, ""), newCodeEnv(t, mode, "tenant")
-		for _, family := range []string{"agentdef", "teamdef", "hookdef"} {
-			t.Run(string(mode)+"/"+family, func(t *testing.T) {
-				c := codeCreate(t, family, "coded")
-				resp, raw := closed.do(c.method, c.path, operator, c.body, nil)
-				if resp.StatusCode != http.StatusForbidden || codeOf(raw) != refused {
-					t.Errorf("http: %d %s", resp.StatusCode, raw)
-				}
-				ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+operator)
-				_, err := c.grpc(closed.grpc)(ctx, &loomcyclepb.SubstrateRequest{InputJson: []byte(c.input)})
-				if st := status.Convert(err); st.Code() != codes.PermissionDenied || reasonOf(st) != refused {
-					t.Errorf("grpc: %v (reason %q)", err, reasonOf(st))
-				}
-				if got := closed.viaMCP(operator, c); got.allowed || got.code != refused {
-					t.Errorf("mcp: allowed=%v %s", got.allowed, got.raw)
-				}
-				for transport, do := range map[string]func(string, call) outcome{"http": open.viaHTTP, "grpc": open.viaGRPC, "mcp": open.viaMCP} {
-					if got := do(operator, codeCreate(t, family, "coded-"+transport)); !got.allowed {
-						t.Errorf("%s with the setting on tenant: %s", transport, got.raw)
+		closed := newCodeEnv(t, mode, "")
+		for _, who := range []struct{ name, bearer, setting string }{
+			{"tenant operator", operator, "tenant"},
+			{"member", member, "member"},
+		} {
+			open := newCodeEnv(t, mode, who.setting)
+			for _, family := range []string{"agentdef", "teamdef", "hookdef"} {
+				t.Run(string(mode)+"/"+who.name+"/"+family, func(t *testing.T) {
+					c := codeCreate(t, family, "coded")
+					resp, raw := closed.do(c.method, c.path, who.bearer, c.body, nil)
+					if resp.StatusCode != http.StatusForbidden || codeOf(raw) != refused {
+						t.Errorf("http: %d %s", resp.StatusCode, raw)
 					}
-				}
-				if got := closed.viaHTTP(legacy, codeCreate(t, family, "ops-own")); !got.allowed {
-					t.Errorf("the deployment's operator was refused: %s", got.raw)
-				}
-			})
+					ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+who.bearer)
+					_, err := c.grpc(closed.grpc)(ctx, &loomcyclepb.SubstrateRequest{InputJson: []byte(c.input)})
+					if st := status.Convert(err); st.Code() != codes.PermissionDenied || reasonOf(st) != refused {
+						t.Errorf("grpc: %v (reason %q)", err, reasonOf(st))
+					}
+					if got := closed.viaMCP(who.bearer, c); got.allowed || got.code != refused {
+						t.Errorf("mcp: allowed=%v %s", got.allowed, got.raw)
+					}
+					for transport, do := range map[string]func(string, call) outcome{"http": open.viaHTTP, "grpc": open.viaGRPC, "mcp": open.viaMCP} {
+						if got := do(who.bearer, codeCreate(t, family, "coded-"+transport)); !got.allowed {
+							t.Errorf("%s with the setting on %s: %s", transport, who.setting, got.raw)
+						}
+					}
+				})
+			}
+		}
+		for _, family := range []string{"agentdef", "teamdef", "hookdef"} {
+			if got := closed.viaHTTP(legacy, codeCreate(t, family, "ops-own")); !got.allowed {
+				t.Errorf("%s/%s: the deployment's operator was refused: %s", mode, family, got.raw)
+			}
 		}
 	}
 }

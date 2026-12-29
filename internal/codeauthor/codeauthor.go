@@ -172,6 +172,29 @@ func (p *Policy) Flush() {
 	p.mu.Unlock()
 }
 
+// PrincipalsChanged is Flush, called where the principals may have changed. A
+// value opened by hand is not decided by their number, so nothing else would
+// count them again and say that it is now open for several. Once said, or for
+// any other value, it counts nothing.
+func (p *Policy) PrincipalsChanged(ctx context.Context) {
+	if p == nil {
+		return
+	}
+	p.Flush()
+	if v := p.explicit(); v == "" || v == Admin {
+		return
+	}
+	p.mu.Lock()
+	said := p.logged != nil && p.logged.OpenedForSeveral()
+	p.mu.Unlock()
+	if said {
+		return
+	}
+	if _, err := p.Describe(ctx); err != nil && p.log != nil {
+		p.log.WarnContext(ctx, "code authoring: could not check whether it is open for several principals", "err", err)
+	}
+}
+
 // Describe is InEffect with the principals counted also when the setting is
 // explicit, for a report. It logs the value when it differs from the last one
 // logged.
@@ -195,10 +218,13 @@ func (p *Policy) Describe(ctx context.Context) (Decision, error) {
 	return d, nil
 }
 
-// noteChange logs the value in effect the first time and whenever it changes.
+// noteChange logs the value in effect the first time, whenever it changes, and
+// when a value opened by hand is first seen to be open for several principals.
+// A count that failed or fell afterwards says nothing new.
 func (p *Policy) noteChange(ctx context.Context, d Decision) {
 	p.mu.Lock()
-	same := p.logged != nil && p.logged.Value == d.Value && p.logged.Explicit == d.Explicit
+	same := p.logged != nil && p.logged.Value == d.Value && p.logged.Explicit == d.Explicit &&
+		(p.logged.OpenedForSeveral() || !d.OpenedForSeveral())
 	if !same {
 		p.logged = &d
 	}
