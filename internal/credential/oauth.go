@@ -470,14 +470,10 @@ func (e *Engine) PutOAuth(ctx context.Context, id Identity, cfg OAuthConfig, all
 	if err := e.absent(ctx, id); err != nil {
 		return Meta{}, err
 	}
-	row, err := e.store.CredentialDefPut(ctx, credentialdef.Row{
+	return e.insertRow(ctx, credentialdef.Row{
 		TenantID: id.TenantID, Scope: id.Scope, ScopeID: id.ScopeID, Name: id.Name,
 		Backend: BackendInline, Definition: raw,
 	})
-	if err != nil {
-		return Meta{}, err
-	}
-	return e.metaOf(row), nil
 }
 
 // validClientSecret checks the client secret given at create against the

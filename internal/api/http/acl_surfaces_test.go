@@ -19,7 +19,7 @@ func httptestServerAt(url string) *httptest.Server { return &httptest.Server{URL
 // (authz.HTTPSurface), so a route added later cannot land ungoverned by
 // accident (RFC EZ §2).
 var aclUngovernedRoutes = map[string]bool{
-	"GET /healthz": true, "GET /v1/_me": true, "GET /v1/config": true,
+	"GET /healthz": true, "GET /readyz": true, "GET /v1/_me": true, "GET /v1/config": true,
 	"GET /v1/openapi.json": true, "GET /v1/openapi.yaml": true, "GET /v1/docs": true, "GET /v1/docs/{file}": true,
 	"GET /ui": true, "GET /ui/": true, "POST /ui/session": true,
 	// A FluidUI custom component's host document (RFC HM Amendment 3):

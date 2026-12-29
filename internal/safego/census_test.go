@@ -42,7 +42,7 @@ var exemptRawGo = map[string]rawGo{
 	"internal/providers/anthropic_oauth_dev/driver.go":  {1, "nested module internal/providers"},
 	"internal/providers/anthropic_oauth_dev/oauth.go":   {1, "nested module internal/providers"},
 	"internal/providers/anthropic_oauth_dev/refresh.go": {1, "nested module internal/providers"},
-	"internal/providers/codejs/abandon.go":              {2, "nested module internal/providers; the body recovers in its own frame, the other only waits"},
+	"internal/providers/codeslots/codeslots.go":         {2, "nested module internal/providers; the body recovers in its own frame, the other only waits"},
 	"internal/providers/codejs/provider.go":             {3, "nested module internal/providers"},
 	"internal/providers/gemini/driver.go":               {1, "nested module internal/providers"},
 	"internal/providers/ollama/driver.go":               {1, "nested module internal/providers"},
@@ -72,6 +72,7 @@ var exemptRawGo = map[string]rawGo{
 	"internal/store/storetest/run_config_cas.go":                {1, "test support"},
 	"internal/store/storetest/surface_media.go":                 {1, "test support"},
 	"internal/store/storetest/team_webhook_arms.go":             {1, "test support"},
+	"internal/store/storetest/volume_creator.go":                {1, "test support"},
 	"internal/store/storetest/webhook_counts.go":                {1, "test support"},
 	"internal/store/storetest/webhook_delivery_runs.go":         {4, "test support"},
 }

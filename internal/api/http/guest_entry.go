@@ -136,15 +136,17 @@ func (s *Server) endGuestAppSignIns(ctx context.Context, homeTenant, homeSubject
 }
 
 // endGuestGateSignIns is endGuestAppSignIns for an unlink at one gate: only
-// the sign-ins made through it end.
-func (s *Server) endGuestGateSignIns(ctx context.Context, homeTenant, homeSubject, gate string) error {
+// the sign-ins made through it end. It says how many app sign-ins did.
+func (s *Server) endGuestGateSignIns(ctx context.Context, homeTenant, homeSubject, gate string) (int, error) {
 	rows, err := s.store.GuestListByHome(ctx, homeTenant, homeSubject)
 	errs := []error{err}
+	ended := 0
 	for _, g := range rows {
-		errs = append(errs, s.endGateAppSignIns(ctx, g.TenantID, g.Subject, gate),
-			s.retireGateTokensBeyond(ctx, g.TenantID, g.Subject, gate, 0))
+		n, err := s.endGateAppSignIns(ctx, g.TenantID, g.Subject, gate)
+		ended += n
+		errs = append(errs, err, s.retireGateTokensBeyond(ctx, g.TenantID, g.Subject, gate, 0))
 	}
-	return errors.Join(errs...)
+	return ended, errors.Join(errs...)
 }
 
 // recordGuestEntered records a token issued to a guest's app sign-in. Nothing

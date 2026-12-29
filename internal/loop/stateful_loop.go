@@ -303,6 +303,9 @@ func (r *statefulLoop) gates(ctx context.Context, iter int) loopExit {
 	if err := ctx.Err(); err != nil {
 		return exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: r.total, State: r.sigma}, err)
 	}
+	if err := takeSlotBack(ctx, &r.opts, nil, r.emit); err != nil {
+		return exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: r.total, State: r.sigma}, err)
+	}
 	// The same per-iteration pulse and cooperative pause the append loop
 	// takes (heartbeatAndPause). ⚠️ THIS LOOP NEVER CHECKED THE PAUSE, so a
 	// runtime pause did not quiesce a stateful run — it kept calling the

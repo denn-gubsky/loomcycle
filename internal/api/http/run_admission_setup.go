@@ -697,7 +697,7 @@ func (a *runAdmission) buildOptions() {
 	a.runOpts.ReportOperatorKeyRefusal = s.operatorKeyRefusalFn()
 	if a.sessHold != nil {
 		stateful := loop.StatefulMode(a.mergedContext, a.provider.Capabilities().Local, a.in.Interactive)
-		s.releaseSessionWhileParked(&a.runOpts, &parkLock{hold: a.sessHold, sessionID: a.in.SessionID}, a.loopCtx, stateful,
+		s.releaseSessionWhileParked(&a.runOpts, &parkLock{hold: a.sessHold, sessionID: a.in.SessionID, slotPatience: slotRetakePatience}, a.loopCtx, stateful,
 			func(reason string) { s.cancelReg.CancelLocalRun(a.agentID, a.runID, reason) })
 	}
 }
@@ -712,6 +712,7 @@ func (a *runAdmission) launch() error {
 		done := s.startDetachedLoop(detachedLoop{
 			runID: a.runID, meta: a.meta, loopCtx: a.loopCtx, runCtx: a.runCtx, opts: a.runOpts, emit: a.emit,
 			teardown: func() {
+				defer a.release()
 				a.listener.stop()
 				a.deregSteer()
 				a.deregGate()
@@ -726,18 +727,11 @@ func (a *runAdmission) launch() error {
 				}
 			},
 		})
-		switch {
-		case a.in.HoldUntilEnd:
-			// Wait for the end even if the caller leaves: the session lock and
-			// the slot this call holds are the run's until then.
-			<-done
-		default:
-			// Forward to the caller until the run ends or the caller leaves;
-			// the run is not stopped by the latter.
-			select {
-			case <-done:
-			case <-a.ctx.Done():
-			}
+		// Forward to the caller until the run ends or the caller leaves; the
+		// run is not stopped by the latter, and keeps all it holds.
+		select {
+		case <-done:
+		case <-a.ctx.Done():
 		}
 		a.callerGone()
 		return nil

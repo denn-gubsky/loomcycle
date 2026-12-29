@@ -1528,9 +1528,9 @@ export interface SnapshotCreateResponse {
 export interface SnapshotRestoreResponse {
   restored: Record<string, number>;
   warnings?: string[];
-  // SQL Memory scopes left as they were, with the tables in the way. The page
+  // SQL Memory scopes not brought back, with the reason and the tables in the way. The page
   // shows them through the count and the warning each one also has.
-  sqlmem_skipped?: { tenant: string; scope: string; scope_id: string; tables: { name: string; reason: string }[] }[];
+  sqlmem_skipped?: { tenant: string; scope: string; scope_id: string; reason: string; tables: { name: string; reason: string }[] }[];
 }
 
 export function listSnapshots(limit = 200, labelContains = ""): Promise<SnapshotListResponse> {
@@ -2290,6 +2290,8 @@ export interface DefRow {
   created_by_agent_id?: string;
   created_by_run_id?: string;
   definition?: unknown;
+  // A webhook's version the caller may not read: no definition.
+  redacted?: boolean;
 }
 
 export interface DefListByNameResponse {
@@ -2546,6 +2548,8 @@ export interface ScheduleDefRow {
   bootstrapped_from_static: boolean;
   promoted?: boolean;
   definition?: Record<string, unknown>;
+  // A version the caller may not read: no definition.
+  redacted?: boolean;
 }
 
 export interface ScheduleDefListResponse {
@@ -4430,8 +4434,9 @@ export function getRouting(tenant?: string): Promise<RoutingResponse> {
 export interface ConcurrencyStatsResponse {
   active: number; // runs holding a run slot
   queued: number; // runs waiting for one
-  // Runs that gave their slot back while a model call waits in a provider
-  // lane; they count against the queue bound with `queued`. Absent when none.
+  // Runs that gave their slot back while they wait for a provider lane (these
+  // count against the queue bound with `queued`) or for a person (these do
+  // not). Absent when none.
   lent?: number;
   per_user?: Record<string, number>; // only when the per-user cap is set
   providers?: Record<string, ProviderGateStat>;

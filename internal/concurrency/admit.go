@@ -291,7 +291,7 @@ func (s *Semaphore) admitGlobal(ctx context.Context, key, acct userKey, acctQS u
 			s.queued--
 		}
 		s.mu.Unlock()
-		return s.runRelease(acct, acctQS, r.Slot), nil
+		return s.runRelease(key, acct, acctQS, r.Slot), nil
 	}
 	if !holdsPlace && (r.Reject || s.queued+s.lent >= s.maxQueue) {
 		refusal := &BackpressureError{msg: "no free slot"}
@@ -332,7 +332,7 @@ func (s *Semaphore) admitGlobal(ctx context.Context, key, acct userKey, acctQS u
 	}
 	select {
 	case <-w.ch:
-		return s.runRelease(acct, acctQS, r.Slot), nil
+		return s.runRelease(key, acct, acctQS, r.Slot), nil
 	case <-ctx.Done():
 		s.cancelWaiter(w, acct, acctQS)
 		return nil, ctx.Err()
@@ -378,9 +378,9 @@ func (s *Semaphore) Position(ticket string) (QueueInfo, bool) {
 	return QueueInfo{}, false
 }
 
-// positionLocked counts the waiters served before w, plus one: every Wait-er,
-// then, round by round, one from each bucket in ring order. Caller holds s.mu
-// and w is in s.queue.
+// positionLocked counts the waiters served before w, a new run, plus one: every
+// Wait-er, then, round by round, one from each bucket in ring order. Caller
+// holds s.mu and w is in s.queue.
 func (s *Semaphore) positionLocked(w *semWaiter) int {
 	b := s.queue.buckets[w.key]
 	if b == nil {
@@ -389,7 +389,7 @@ func (s *Semaphore) positionLocked(w *semWaiter) int {
 	idx := 0
 	for i, x := range b.waiters {
 		if x == w {
-			idx = i
+			idx = b.turnOf(i)
 			break
 		}
 	}
@@ -400,7 +400,7 @@ func (s *Semaphore) positionLocked(w *semWaiter) int {
 			seen = true
 			continue
 		}
-		n := len(rb.waiters)
+		n := rb.size()
 		if !seen {
 			n = min(n, idx+1) // served in the same round as w, before it
 		} else {

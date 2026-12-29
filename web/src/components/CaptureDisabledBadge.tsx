@@ -2,7 +2,8 @@
 // snapshot is disabled. A snapshot never carries literal user_credentials, so
 // the restore writes a server-set capture_disabled marker listing the stripped
 // keys; the def stays disabled — whatever its `enabled` says — until a fork
-// re-supplies every one. Without this the pane showed only "enabled: false"
+// re-supplies every one. A fork by someone who may not carry the literal values
+// over writes the same marker. Without this the pane showed only "enabled: false"
 // and nothing about how to fix it.
 
 import { useRunsT } from "../i18n/runs";

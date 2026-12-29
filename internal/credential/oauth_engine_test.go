@@ -204,7 +204,7 @@ func TestOAuthState_EditedConfigOrURLsIsUnopenable(t *testing.T) {
 		raw, _ := json.Marshal(m)
 		edited := row
 		edited.Definition = raw
-		if _, err := h.st.CredentialDefPut(context.Background(), edited); err != nil {
+		if _, err := putRaw(context.Background(), h.e, edited); err != nil {
 			t.Fatal(err)
 		}
 		r, err := h.e.getOAuth(context.Background(), id)
@@ -214,7 +214,7 @@ func TestOAuthState_EditedConfigOrURLsIsUnopenable(t *testing.T) {
 		if _, err := h.e.openOAuthSecret(r); !errors.Is(err, ErrUnopenable) {
 			t.Errorf("%s edited: %v, want ErrUnopenable", name, err)
 		}
-		if _, err := h.st.CredentialDefPut(context.Background(), row); err != nil { // put it back
+		if _, err := putRaw(context.Background(), h.e, row); err != nil { // put it back
 			t.Fatal(err)
 		}
 	}
@@ -241,7 +241,7 @@ func TestOAuthState_SplicedOldCiphertextIsUnopenable(t *testing.T) {
 	m["secret"] = oldDef.Secret
 	raw, _ := json.Marshal(m)
 	cur.Definition = raw
-	if _, err := h.st.CredentialDefPut(ctx, cur); err != nil {
+	if _, err := putRaw(ctx, h.e, cur); err != nil {
 		t.Fatal(err)
 	}
 	r, err := h.e.getOAuth(ctx, id)

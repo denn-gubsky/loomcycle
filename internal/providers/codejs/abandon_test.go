@@ -14,6 +14,7 @@ import (
 	"github.com/dop251/goja"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codeslots"
 )
 
 // slowMatch is one regular-expression match of some 20 seconds, which goja
@@ -27,8 +28,8 @@ func endsSoon(t *testing.T, start time.Time) {
 	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") != "" {
 		return
 	}
-	if took := time.Since(start); took > abandonGrace+5*time.Second {
-		t.Errorf("the turn took %s, want it left about %s after the interrupt", took, abandonGrace)
+	if took := time.Since(start); took > codeslots.Grace+5*time.Second {
+		t.Errorf("the turn took %s, want it left about %s after the interrupt", took, codeslots.Grace)
 	}
 }
 
@@ -38,7 +39,7 @@ func TestCodeJS_BudgetEndsATurnStuckInAMatch(t *testing.T) {
 	// The body is then stopped, not abandoned, and shows nothing: try a larger one.
 	for budget := 20 * time.Millisecond; ; budget *= 2 {
 		p := New(Config{CodeRoot: root, RunTimeout: budget})
-		p.bodies = NewPool(4, 4)
+		p.bodies = codeslots.NewPool("agent", 4, 4)
 		start := time.Now()
 		got := runErr(t, p, providers.RunMeta{AgentName: "stuck", StartedAt: start})
 		if !strings.Contains(got, "code_agent_timeout") {
@@ -57,7 +58,7 @@ func TestCodeJS_BudgetEndsATurnStuckInAMatch(t *testing.T) {
 func TestCodeJS_CancelEndsATurnStuckInAMatch(t *testing.T) {
 	root := writeAgent(t, "stuck", slowMatch+`; function run(){ return {}; }`)
 	p := New(Config{CodeRoot: root, RunTimeout: time.Minute})
-	p.bodies = NewPool(4, 4)
+	p.bodies = codeslots.NewPool("agent", 4, 4)
 	ctx, cancel := context.WithCancel(providers.WithRunMeta(context.Background(), providers.RunMeta{AgentName: "stuck", StartedAt: time.Now()}))
 	defer cancel()
 	before := matching()
@@ -122,17 +123,14 @@ func TestCodeJS_TheStretchLimitStartsAgainAtEveryToolCall(t *testing.T) {
 }
 
 func TestCodeJS_ATenantAtItsLimitIsRefusedAndNoOtherIs(t *testing.T) {
-	p := New(Config{CodeRoot: writeAgent(t, "ok", `function run(){ return {final_text: "ran"}; }`)})
-	if p.bodies != AgentPool() {
-		t.Error("the provider has a pool of its own")
-	}
-	p.bodies = NewPool(2, 8)
+	bodies := codeslots.NewPool("agent", 2, 8)
+	p := New(Config{CodeRoot: writeAgent(t, "ok", `function run(){ return {final_text: "ran"}; }`), Bodies: bodies})
 	release, interrupted := make(chan struct{}), make(chan struct{})
 	defer close(release)
 	close(interrupted)
 	var wg sync.WaitGroup
 	for range 2 {
-		slot, err := p.bodies.Acquire(context.Background(), "a", 0)
+		slot, err := bodies.Acquire(context.Background(), "a", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,57 +145,11 @@ func TestCodeJS_ATenantAtItsLimitIsRefusedAndNoOtherIs(t *testing.T) {
 	}
 }
 
-// The slot is taken before a body starts, so bodies admitted together cannot
-// pass the limits when they are all abandoned later.
-func TestPool_LimitsHoldForRunningBodies(t *testing.T) {
-	p := NewPool(2, 3)
-	take := func(tenant string) (*Slot, error) { return p.Acquire(context.Background(), tenant, time.Millisecond) }
-	var slots []*Slot
-	for _, tenant := range []string{"a", "a", "b"} {
-		s, err := take(tenant)
-		if err != nil {
-			t.Fatal(err)
-		}
-		slots = append(slots, s)
-	}
-	for _, tenant := range []string{"a", "b", "c"} {
-		if _, err := take(tenant); !errors.Is(err, ErrNoSlot) {
-			t.Errorf("tenant %s: err = %v, want %v", tenant, err, ErrNoSlot)
-		}
-	}
-	slots[2].Close()
-	if _, err := take("a"); !errors.Is(err, ErrNoSlot) {
-		t.Errorf("tenant a passed its own limit: %v", err)
-	}
-	// A waiter gets the slot of a body that ends.
-	got := make(chan error, 1)
-	go func() {
-		_, err := p.Acquire(context.Background(), "a", time.Minute)
-		got <- err
-	}()
-	if err := slots[0].Run(context.Background(), "test", nil, func() {}); err != nil {
-		t.Fatal(err)
-	}
-	slots[0].Close() // nothing after Run
-	if err := <-got; err != nil {
-		t.Errorf("the waiter got %v", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := p.Acquire(ctx, "a", time.Minute); !errors.Is(err, context.Canceled) {
-		t.Errorf("err = %v, want the cancel", err)
-	}
-	slots[1].Close()
-	if p.all.running != 1 || len(p.tenants) != 1 {
-		t.Errorf("%d running, %d tenants, want 1 and 1", p.all.running, len(p.tenants))
-	}
-}
-
 // An ordinary loop stops at the interrupt, so nothing is left running.
 func TestCodeJS_AnInterruptedLoopIsNotAbandoned(t *testing.T) {
 	root := writeAgent(t, "spin", `function run(){ while(true){} }`)
 	p := New(Config{CodeRoot: root, RunTimeout: 50 * time.Millisecond})
-	p.bodies = NewPool(4, 4)
+	p.bodies = codeslots.NewPool("agent", 4, 4)
 	got := runErr(t, p, providers.RunMeta{AgentName: "spin", StartedAt: time.Now()})
 	if !strings.Contains(got, "code_agent_timeout") {
 		t.Errorf("error = %q, want code_agent_timeout", got)
@@ -214,50 +166,82 @@ func TestMatchTimeout_EndsOnlyAnAbandonedMatch(t *testing.T) {
 	if regexp2.DefaultMatchTimeout != matchTimeout {
 		t.Errorf("the engine's default timeout is %s, want %s", regexp2.DefaultMatchTimeout, matchTimeout)
 	}
-	if matchTimeout <= maxStretch+abandonGrace {
-		t.Errorf("a match ends after %s, before its turn is abandoned at %s", matchTimeout, maxStretch+abandonGrace)
+	if matchTimeout <= maxStretch+codeslots.Grace {
+		t.Errorf("a match ends after %s, before its turn is abandoned at %s", matchTimeout, maxStretch+codeslots.Grace)
 	}
 }
 
-func TestPool_ABodyHoldsItsSlotUntilItEnds(t *testing.T) {
-	p := NewPool(1, 1)
-	slot, err := p.Acquire(context.Background(), "a", 0)
+// The largest legal bodies take more than a second to compile, and nothing can
+// stop the parser: with all slots taken, a new body is not even parsed.
+func TestCodeJS_CompilingTakesASlot(t *testing.T) {
+	const broken = `function run( {`
+	bodies := codeslots.NewPool("agent", 1, 1)
+	slot, err := bodies.Acquire(context.Background(), "a", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, interrupted := make(chan struct{}), make(chan struct{})
-	close(interrupted)
-	if err := slot.Run(context.Background(), "test", interrupted, func() { <-release }); err != ErrAbandoned {
-		t.Fatalf("err = %v, want ErrAbandoned", err)
+	p := New(Config{RunTimeout: 20 * time.Millisecond, Bodies: bodies})
+	meta := providers.RunMeta{AgentName: "x", TenantID: "a", CodeBody: broken}
+	if got := runErr(t, p, meta); !strings.Contains(got, "code_agent_refused") {
+		t.Errorf("Call: error = %q, want no slot", got)
+	}
+	if err := ValidateSlot(context.Background(), bodies, "a", broken); !errors.Is(err, codeslots.ErrNoSlot) {
+		t.Errorf("ValidateSlot: err = %v, want no slot", err)
 	}
 	slot.Close()
-	if n := p.Abandoned(); n != 1 {
-		t.Errorf("%d counted while the body runs, want 1", n)
+	if got := runErr(t, p, meta); !strings.Contains(got, "code_agent_load") {
+		t.Errorf("Call: error = %q, want the syntax error", got)
 	}
-	if _, err := p.Acquire(context.Background(), "b", time.Minute); !errors.Is(err, ErrNoSlot) {
-		t.Errorf("err = %v, want %v at once", err, ErrNoSlot)
+	if err := ValidateSlot(context.Background(), bodies, "a", broken); err == nil || !strings.Contains(err.Error(), "syntax error") {
+		t.Errorf("ValidateSlot: err = %v, want the syntax error", err)
 	}
-	close(release)
-	for deadline := time.Now().Add(30 * time.Second); p.Abandoned() != 0; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the body ended and is still counted")
-		}
+	if err := ValidateSlot(context.Background(), bodies, "a", `function run() {}`); err != nil {
+		t.Errorf("ValidateSlot: %v", err)
 	}
-	if _, err := p.Acquire(context.Background(), "a", 0); err != nil {
-		t.Errorf("the body ended and still holds its slot: %v", err)
+	if n := bodies.Running(); n != 0 {
+		t.Errorf("%d slots still taken", n)
 	}
 }
 
-func TestSlot_APanicIsAnError(t *testing.T) {
-	p := NewPool(1, 1)
-	slot, err := p.Acquire(context.Background(), "", 0)
+// An abandoned body goes on and returns in the end. What it returns then belongs
+// to nobody: with -race, a write to what the turn still uses fails here.
+func TestCodeJS_AnAbandonedBodyWritesNothingTheTurnUses(t *testing.T) {
+	bodies := codeslots.NewPool("agent", 1, 1)
+	slot, err := bodies.Acquire(context.Background(), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := slot.Run(context.Background(), "test", nil, func() { panic("boom") }); err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Errorf("err = %v, want the panic", err)
+	p := New(Config{Bodies: bodies})
+	ctx, cancel := context.WithCancel(providers.WithRunMeta(context.Background(), providers.RunMeta{AgentName: "late", CodeBody: `function run() { return {final_text: "late"}; }`}))
+	defer cancel()
+	turn, err := p.Call(ctx, providers.Request{Model: "code-js"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if p.all.running != 0 {
-		t.Error("the slot was not given back")
+	// The body stands still where it looks its program up, as if in a parse
+	// that takes very long. The turn is waiting for the slot until then.
+	p.compiler.mu.Lock()
+	slot.Close()
+	waitFor(t, "the body to start", func() bool { return bodies.Running() == 1 })
+	cancel()
+	waitFor(t, "the turn to leave the body", func() bool { return bodies.Abandoned() == 1 })
+	p.compiler.mu.Unlock()
+	waitFor(t, "the body to end", func() bool { return bodies.Running() == 0 })
+	// Only now: receiving would order the two writes for the race detector.
+	var got []providers.Event
+	for ev := range turn {
+		got = append(got, ev)
+	}
+	if len(got) != 1 || !strings.Contains(got[0].Error, "code_agent_cancelled") {
+		t.Errorf("events = %+v, want the cancel alone", got)
+	}
+}
+
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited 30 s for %s", what)
+		}
 	}
 }

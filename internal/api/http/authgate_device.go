@@ -44,16 +44,25 @@ import (
 //     and every wrong code typed on the approval page costs both the person
 //     and their source address a failure (deviceGuessLimit per window, then
 //     blocked) — a few dozen tries at a space of ten billion;
-//   - each source may start only deviceStartLimit flows per window, so the
-//     number of live codes an attacker could be guessing at stays small.
+//   - each source may start only deviceStartLimit flows per window, and an
+//     unlisted proxy deviceStartProxyLimit for all the clients it names, so
+//     the number of live codes an attacker could be guessing at stays small:
+//     at most 1,320 from one peer (a window's worth with the header and one
+//     without, at the end of a window and again at the start of the next). With
+//     deviceGuessLimit tries at 19^8 codes, a person hits one of them with a
+//     chance under one in a million per window.
 
 const (
 	// deviceWindow is the throttle window of every device-flow counter.
 	deviceWindow = 15 * time.Minute
 	// deviceGuessLimit wrong user codes per person or source per window.
 	deviceGuessLimit = 10
-	// deviceStartLimit device flows a source may start per window.
-	deviceStartLimit = 30
+	// deviceStartLimit device flows a source may start per window: an office
+	// behind one address, and still few live codes.
+	deviceStartLimit = 60
+	// deviceStartProxyLimit bounds a peer that names its clients but is not in
+	// auth.trusted_proxies (startLimit.perPeer).
+	deviceStartProxyLimit = 10 * deviceStartLimit
 	// deviceBadPollLimit unknown device codes a source may poll per window.
 	deviceBadPollLimit = 30
 	// maxDeviceFormBytes bounds the two unauthenticated form posts.
@@ -127,11 +136,6 @@ func (s *Server) handleDeviceAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src := s.clientSource(r)
-	startKey := deviceKey(h, "start", throttleSourceKey(src))
-	if s.deviceThrottled(ctx, startKey) {
-		oauthError(w, http.StatusTooManyRequests, device.ErrSlowDown, "too many device logins from this address; try again later")
-		return
-	}
 	form, err := readDeviceForm(r)
 	if err != nil {
 		oauthError(w, http.StatusBadRequest, device.ErrInvalidRequest, "the request is not a valid form")
@@ -147,7 +151,11 @@ func (s *Server) handleDeviceAuthorize(w http.ResponseWriter, r *http.Request) {
 			"this server issues the approving person's own scopes; omit scope")
 		return
 	}
-	s.deviceCount(ctx, startKey, deviceStartLimit)
+	if !s.startAllowed(ctx, r, startLimit{name: "device", window: deviceWindow,
+		perClient: deviceStartLimit, perPeer: deviceStartProxyLimit}) {
+		oauthError(w, http.StatusTooManyRequests, device.ErrSlowDown, "too many device logins from this address; try again later")
+		return
+	}
 	now := time.Now()
 	var userCode, deviceCode string
 	for attempt := 0; ; attempt++ {

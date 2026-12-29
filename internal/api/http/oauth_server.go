@@ -66,6 +66,10 @@ const (
 	// routes. Generous: a NAT'd office refreshes through one address.
 	oauthThrottleWindow = 10 * time.Minute
 	oauthThrottleLimit  = 300
+	// oauthAuthorizeProxyLimit bounds the authorize requests for one client of
+	// a peer that names its clients but is not in auth.trusted_proxies
+	// (startLimit.perPeer).
+	oauthAuthorizeProxyLimit = 10 * oauthThrottleLimit
 )
 
 // Refusal reasons for a family, in its row and the audit record.
@@ -146,8 +150,10 @@ func (s *Server) oauthIssuer() string {
 	return strings.TrimRight(strings.TrimSpace(s.cfg().Env.PublicURL), "/")
 }
 
-// oauthAllowed counts one request for (client, source) and reports whether it
-// may go ahead. A throttle read failure refuses.
+// oauthAllowed counts one request for (client, source) at an endpoint that
+// takes a credential, and reports whether it may go ahead. A throttle read
+// failure refuses. It bounds guesses at a client's secret, so the source is
+// never a client that an unlisted proxy names.
 func (s *Server) oauthAllowed(ctx context.Context, r *http.Request, client string) bool {
 	h, err := s.hasher()
 	if err != nil {
@@ -259,7 +265,10 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !s.oauthAllowed(ctx, r, client.ID) {
+	// A start, which takes no credential, so its count is apart from
+	// oauthAllowed's.
+	if !s.startAllowed(ctx, r, startLimit{name: "authorize\x00" + client.ID, window: oauthThrottleWindow,
+		perClient: oauthThrottleLimit, perPeer: oauthAuthorizeProxyLimit}) {
 		oauthErrorPage(w, r, http.StatusTooManyRequests, "oauth.throttled.title", "oauth.throttled.body")
 		return
 	}
@@ -732,10 +741,25 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		refused("guest_" + reason)
 		return
 	}
+	idleEnd, absEnd := now.Add(client.RefreshIdle), now.Add(client.RefreshAbs)
+	tokenEnd, err := s.pastedTokenEnd(ctx, code)
+	if err != nil {
+		slog.ErrorContext(ctx, "oauth: reading the token behind the approving session failed", "err", err)
+		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
+		return
+	}
+	if !tokenEnd.IsZero() {
+		if tokenEnd.Before(absEnd) {
+			absEnd = tokenEnd
+		}
+		if tokenEnd.Before(idleEnd) {
+			idleEnd = tokenEnd
+		}
+	}
 	fam := store.OAuthFamilyRow{
 		FamilyID: famID, ClientID: client.ID, TenantID: code.TenantID, Subject: code.Subject, Gate: code.Gate,
 		AMR: code.AMR, ScopeCap: code.ScopeCap, RestrictionsJSON: code.RestrictionsJSON, CreatedAt: now, LastUsedAt: now,
-		IdleExpiresAt: now.Add(client.RefreshIdle), AbsoluteExpiresAt: now.Add(client.RefreshAbs),
+		IdleExpiresAt: idleEnd, AbsoluteExpiresAt: absEnd,
 		ClientConfidential: client.Confidential, OIDCScope: code.OIDCScope,
 	}
 	if err := s.store.OAuthFamilyCreate(ctx, fam); err != nil {
@@ -759,6 +783,43 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		return
 	}
 	s.oauthIssue(w, r, client, fam, "authorization_code", code.Nonce)
+}
+
+// pastedTokenEnd is when the token behind the approving session expires, zero
+// when the session was not opened with one or the token never expires. The
+// sign-in ends no later (pinDeviceApproval holds a device approval the same
+// way): it records the gate the token was pasted at, not one that issued it,
+// so ending the person's identity at an issuing gate does not find it, and
+// this is what bounds how long it stands.
+func (s *Server) pastedTokenEnd(ctx context.Context, code store.OAuthCodeRow) (time.Time, error) {
+	sess, err := s.store.UISessionGet(ctx, code.SessionHash)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if sess.CredKind != credKindToken {
+		return time.Time{}, nil
+	}
+	tr, err := s.store.OperatorTokenDefGet(ctx, sess.CredRef)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return tr.ExpiresAt, nil
+}
+
+// appAccessTTL is how long an access token of fam minted now may live: the
+// client's lifetime, held to the sign-in's own end so no token outlives it.
+// Zero means the sign-in is ending and must be refused: issueGateTokenFor
+// reads a zero lifetime as "the gate's longest". A second is kept back, so an
+// expiry stamped a moment later stays inside the end.
+func appAccessTTL(client config.AppClient, fam store.OAuthFamilyRow, now time.Time) time.Duration {
+	left := fam.AbsoluteExpiresAt.Sub(now).Truncate(time.Second) - time.Second
+	switch {
+	case left <= 0:
+		return 0
+	case left < client.AccessTTL:
+		return left
+	}
+	return client.AccessTTL
 }
 
 // codeSessionLive reports whether the session that approved code still
@@ -789,6 +850,12 @@ func (s *Server) codeSessionLive(ctx context.Context, code store.OAuthCodeRow, n
 	if row.CredKind == credKindIdentity {
 		_, err := s.sessionIdentityRow(ctx, row.TenantID, row.Subject, row.Gate)
 		return err == nil
+	}
+	// A session from a pasted token stands only while that token does, as on
+	// its own requests: a retired one signs in to no app.
+	if row.CredKind == credKindToken {
+		tr, err := s.store.OperatorTokenDefGet(ctx, row.CredRef)
+		return err == nil && tr.ValidAt(now)
 	}
 	return true
 }
@@ -938,8 +1005,15 @@ func (s *Server) oauthIssue(w http.ResponseWriter, r *http.Request, client confi
 	if scopeCap == nil {
 		scopeCap = []string{}
 	}
+	ttl := appAccessTTL(client, fam, time.Now())
+	if ttl <= 0 {
+		s.recordAuthEvent(audit.Event{Action: "oauth_token_refused", TargetTenant: fam.TenantID, TargetSubject: fam.Subject,
+			AuthGate: fam.Gate, AuthClient: client.ID, AuthRecordID: fam.FamilyID, AuthReason: "expired", SourceAddr: s.clientSource(r)})
+		oauthTokenError(w, http.StatusBadRequest, "invalid_grant", "")
+		return
+	}
 	access, row, err := s.issueGateTokenFor(ctx, gateTokenSpec{
-		tenant: fam.TenantID, subject: fam.Subject, gate: fam.Gate, ttl: client.AccessTTL, restrictions: restr,
+		tenant: fam.TenantID, subject: fam.Subject, gate: fam.Gate, ttl: ttl, restrictions: restr,
 		scopeCap: scopeCap, oauthClient: client.ID, oauthFamily: fam.FamilyID,
 	})
 	if err != nil {

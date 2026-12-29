@@ -370,6 +370,8 @@ var tableCoverageMap = map[string]tableCoverage{
 	// tenant re-creates its routes.
 	"egress_route_defs": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "tenant egress routes must pass the target's operator ceiling again; snapshot section is a follow-up"},
+	"volume_def_leftovers": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "whose files a deleted volume left on the source's disk, which never travel"},
 	"ephemeral_volume_defs": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "run-bound scratch volumes"},
 	// RFC HE F4 / RFC HS S1: a row is bound to the sha256 of a file on this

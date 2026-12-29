@@ -296,7 +296,7 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
 	row, err := c.Engine.PutInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, lendTo)
 	if err != nil {
-		return errResult("create: " + err.Error()), nil
+		return credentialWriteFailure("create", err), nil
 	}
 	if row.ReplacedPlacement != "" {
 		// The owner's own write took over a placed credential (RFC ID part B).
@@ -360,7 +360,7 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 	}
 	found, err := c.Engine.Delete(ctx, id)
 	if err != nil {
-		return errResult("delete: " + err.Error()), nil
+		return credentialWriteFailure("delete", err), nil
 	}
 	if found && gerr == nil && m.PlacedBy != "" {
 		// The owner removed a credential placed for it (RFC ID part B).

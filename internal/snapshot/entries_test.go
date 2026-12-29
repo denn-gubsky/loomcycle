@@ -233,7 +233,9 @@ var pinnedEntryKeys = map[string][]string{
 	// A dynamic volume travels as name and mode. NO path and no definition:
 	// lookup trusts a stored path, so the target derives it. Never add one.
 	"VolumeDefsSection": {"version", "entries"},
-	"VolumeDefEntry":    {"tenant_id", "name", "mode", "created_at", "updated_at"},
+	// creator is the promoter entry the definition pointers carry: ids and
+	// a class, never a bearer, and the envelope is an admin's to read and restore.
+	"VolumeDefEntry": {"tenant_id", "name", "mode", "created_at", "updated_at", "creator"},
 	// RFC GW P12: a workspace's row, never its files; the git credential is
 	// a reference ($cred:/$ghapp: name), and the restore refuses any other.
 	"WorkspacesSection": {"version", "entries"},
@@ -350,9 +352,12 @@ var pinnedEntryKeys = map[string][]string{
 		// A walk's labels: refused at start when a value holds a known secret.
 		"labels"},
 
-	"SqlMemScope":        {"tenant", "scope", "scope_id", "ddl", "post_ddl", "tables", "doc_tail"},
-	"SqlMemDocTail":      {"ddl", "post_ddl", "tables"},
-	"SqlMemSkippedScope": {"tenant", "scope", "scope_id", "bytes"},
+	// left_out is counts of object kinds, and names of tables whose DDL the scope
+	// carries anyway: no definition and no row value.
+	"SqlMemScope":   {"tenant", "scope", "scope_id", "ddl", "post_ddl", "tables", "doc_tail", "left_out"},
+	"SqlMemDocTail": {"ddl", "post_ddl", "tables"},
+	// reason is one of the runtime's own words, never an error's text.
+	"SqlMemSkippedScope": {"tenant", "scope", "scope_id", "bytes", "reason"},
 	"SqlMemTable":        {"name", "columns", "column_types", "rows"},
 
 	// A finding names a location. It must never gain a key for the value, a

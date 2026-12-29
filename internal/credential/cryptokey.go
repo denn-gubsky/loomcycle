@@ -318,19 +318,55 @@ func (e *Engine) getCryptoRow(ctx context.Context, id Identity) (credentialdef.R
 	return row, d, nil
 }
 
-// putCryptoRow stores d under row's key, keeping the row's other fields.
-func (e *Engine) putCryptoRow(ctx context.Context, row credentialdef.Row, d cryptoDefinition) (Meta, error) {
+// insertCryptoRow creates a crypto key's row; ErrKeyExists when the name was
+// taken since the caller looked.
+func (e *Engine) insertCryptoRow(ctx context.Context, row credentialdef.Row, d cryptoDefinition) (Meta, error) {
 	def, err := json.Marshal(d)
 	if err != nil {
 		return Meta{}, err
 	}
 	row.Backend = BackendInline
 	row.Definition = def
-	out, err := e.store.CredentialDefPut(ctx, row)
-	if err != nil {
-		return Meta{}, err
-	}
-	return e.metaOf(out), nil
+	return e.insertRow(ctx, row)
+}
+
+// updateCryptoKey changes the stored crypto key under id: change edits the
+// definition it is given, and reports false to leave the row as it is. The
+// write lands only on the definition change was given. When another replica
+// wrote first, change runs again on what is stored now, so a version that
+// replica added is kept rather than overwritten: its material exists nowhere
+// else, and data may already be sealed under it.
+func (e *Engine) updateCryptoKey(ctx context.Context, id Identity, change func(d *cryptoDefinition) (bool, error)) (Meta, error) {
+	e.cryptoMu.Lock()
+	defer e.cryptoMu.Unlock()
+	return retryChanged(ctx, func() (Meta, error) {
+		row, d, err := e.getCryptoRow(ctx, id)
+		if err != nil {
+			return Meta{}, err
+		}
+		if err := externalErr(d, id.Name); err != nil {
+			return Meta{}, err
+		}
+		write, err := change(&d)
+		if err != nil {
+			return Meta{}, err
+		}
+		if !write {
+			return e.metaOf(row), nil
+		}
+		next := row
+		if next.Definition, err = json.Marshal(d); err != nil {
+			return Meta{}, err
+		}
+		ok, err := e.store.CredentialDefPutIf(ctx, next, row.Definition)
+		if err != nil {
+			return Meta{}, err
+		}
+		if !ok {
+			return Meta{}, ErrRowChanged
+		}
+		return e.metaOfWritten(next, &row), nil
+	})
 }
 
 // PutCryptoKey creates a crypto key under id with material as version 1
@@ -363,7 +399,7 @@ func (e *Engine) PutCryptoKey(ctx context.Context, id Identity, keyType string, 
 	if err != nil {
 		return Meta{}, err
 	}
-	return e.putCryptoRow(ctx, credentialdef.Row{
+	return e.insertCryptoRow(ctx, credentialdef.Row{
 		TenantID: id.TenantID, Scope: id.Scope, ScopeID: id.ScopeID, Name: id.Name, ExpiresAt: expiresAt,
 	}, cryptoDefinition{Usage: UsageCrypto, KeyType: keyType, Current: 1, MinVersion: 1, Versions: []cryptoVersion{v}})
 }
@@ -404,7 +440,7 @@ func (e *Engine) PutExternalCryptoKey(ctx context.Context, id Identity, keyType 
 	if err != nil {
 		return Meta{}, err
 	}
-	return e.putCryptoRow(ctx, credentialdef.Row{
+	return e.insertCryptoRow(ctx, credentialdef.Row{
 		TenantID: id.TenantID, Scope: id.Scope, ScopeID: id.ScopeID, Name: id.Name, ExpiresAt: expiresAt,
 	}, cryptoDefinition{Usage: UsageCrypto, KeyType: keyType, Current: 1, MinVersion: 1, Backend: ext.Kind, External: &sealed})
 }
@@ -445,42 +481,35 @@ func (e *Engine) RotateCryptoKey(ctx context.Context, id Identity, material []by
 	if len(material) == 0 {
 		return Meta{}, errors.New("credential: crypto key material is empty")
 	}
-	e.cryptoMu.Lock()
-	defer e.cryptoMu.Unlock()
-	row, d, err := e.getCryptoRow(ctx, id)
-	if err != nil {
-		return Meta{}, err
-	}
-	if err := externalErr(d, id.Name); err != nil {
-		return Meta{}, err
-	}
-	if len(d.Versions) == 0 {
-		return Meta{}, fmt.Errorf("%w: %q has no stored version left to authenticate its key_type; delete it and create it again", ErrBadVersion, id.Name)
-	}
-	newest := slices.MaxFunc(d.Versions, func(a, b cryptoVersion) int { return a.Version - b.Version })
-	if _, err := e.openVersion(id, d, newest); err != nil {
-		return Meta{}, unopenable(id.Name, id.Scope, err)
-	}
-	// Every use opens each usable version, and verify tries each in turn, so
-	// their number bounds what one call costs.
-	usable := 0
-	for _, v := range d.Versions {
-		if v.Version >= d.MinVersion {
-			usable++
+	return e.updateCryptoKey(ctx, id, func(d *cryptoDefinition) (bool, error) {
+		if len(d.Versions) == 0 {
+			return false, fmt.Errorf("%w: %q has no stored version left to authenticate its key_type; delete it and create it again", ErrBadVersion, id.Name)
 		}
-	}
-	if usable >= MaxUsableKeyVersions {
-		return Meta{}, fmt.Errorf("%w: %q already has %d usable versions; retire older ones (raise min_version) before rotating again",
-			ErrBadVersion, id.Name, usable)
-	}
-	next := d.Current + 1
-	v, err := e.sealVersion(id, d.KeyType, next, e.now(), material)
-	if err != nil {
-		return Meta{}, err
-	}
-	d.Versions = append(d.Versions, v)
-	d.Current = next
-	return e.putCryptoRow(ctx, row, d)
+		newest := slices.MaxFunc(d.Versions, func(a, b cryptoVersion) int { return a.Version - b.Version })
+		if _, err := e.openVersion(id, *d, newest); err != nil {
+			return false, unopenable(id.Name, id.Scope, err)
+		}
+		// Every use opens each usable version, and verify tries each in turn, so
+		// their number bounds what one call costs.
+		usable := 0
+		for _, v := range d.Versions {
+			if v.Version >= d.MinVersion {
+				usable++
+			}
+		}
+		if usable >= MaxUsableKeyVersions {
+			return false, fmt.Errorf("%w: %q already has %d usable versions; retire older ones (raise min_version) before rotating again",
+				ErrBadVersion, id.Name, usable)
+		}
+		next := d.Current + 1
+		v, err := e.sealVersion(id, d.KeyType, next, e.now(), material)
+		if err != nil {
+			return false, err
+		}
+		d.Versions = append(d.Versions, v)
+		d.Current = next
+		return true, nil
+	})
 }
 
 // SetCryptoMinVersion retires every version below minVersion. It only
@@ -488,49 +517,35 @@ func (e *Engine) RotateCryptoKey(ctx context.Context, id Identity, material []by
 // version: the key then resolves with no usable version, and may be deleted.
 // ErrBadVersion otherwise.
 func (e *Engine) SetCryptoMinVersion(ctx context.Context, id Identity, minVersion int) (Meta, error) {
-	e.cryptoMu.Lock()
-	defer e.cryptoMu.Unlock()
-	row, d, err := e.getCryptoRow(ctx, id)
-	if err != nil {
-		return Meta{}, err
-	}
-	if err := externalErr(d, id.Name); err != nil {
-		return Meta{}, err
-	}
-	switch {
-	case minVersion < d.MinVersion:
-		return Meta{}, fmt.Errorf("%w: min_version can only be raised (it is %d)", ErrBadVersion, d.MinVersion)
-	case minVersion > d.Current+1:
-		return Meta{}, fmt.Errorf("%w: min_version %d is above current+1 (%d retires every version)", ErrBadVersion, minVersion, d.Current+1)
-	case minVersion == d.MinVersion:
-		return e.metaOf(row), nil
-	}
-	d.MinVersion = minVersion
-	return e.putCryptoRow(ctx, row, d)
+	return e.updateCryptoKey(ctx, id, func(d *cryptoDefinition) (bool, error) {
+		switch {
+		case minVersion < d.MinVersion:
+			return false, fmt.Errorf("%w: min_version can only be raised (it is %d)", ErrBadVersion, d.MinVersion)
+		case minVersion > d.Current+1:
+			return false, fmt.Errorf("%w: min_version %d is above current+1 (%d retires every version)", ErrBadVersion, minVersion, d.Current+1)
+		case minVersion == d.MinVersion:
+			return false, nil
+		}
+		d.MinVersion = minVersion
+		return true, nil
+	})
 }
 
 // DeleteCryptoKeyVersion removes one retired version (below min_version) and
 // its material. An unknown version is ErrBadVersion, an unretired one
 // ErrKeyInUse.
 func (e *Engine) DeleteCryptoKeyVersion(ctx context.Context, id Identity, version int) (Meta, error) {
-	e.cryptoMu.Lock()
-	defer e.cryptoMu.Unlock()
-	row, d, err := e.getCryptoRow(ctx, id)
-	if err != nil {
-		return Meta{}, err
-	}
-	if err := externalErr(d, id.Name); err != nil {
-		return Meta{}, err
-	}
-	i := slices.IndexFunc(d.Versions, func(v cryptoVersion) bool { return v.Version == version })
-	if i < 0 {
-		return Meta{}, fmt.Errorf("%w: %q has no version %d", ErrBadVersion, id.Name, version)
-	}
-	if version >= d.MinVersion {
-		return Meta{}, fmt.Errorf("%w (%q version %d, min_version %d)", ErrKeyInUse, id.Name, version, d.MinVersion)
-	}
-	d.Versions = slices.Delete(d.Versions, i, i+1)
-	return e.putCryptoRow(ctx, row, d)
+	return e.updateCryptoKey(ctx, id, func(d *cryptoDefinition) (bool, error) {
+		i := slices.IndexFunc(d.Versions, func(v cryptoVersion) bool { return v.Version == version })
+		if i < 0 {
+			return false, fmt.Errorf("%w: %q has no version %d", ErrBadVersion, id.Name, version)
+		}
+		if version >= d.MinVersion {
+			return false, fmt.Errorf("%w (%q version %d, min_version %d)", ErrKeyInUse, id.Name, version, d.MinVersion)
+		}
+		d.Versions = slices.Delete(d.Versions, i, i+1)
+		return true, nil
+	})
 }
 
 // cryptoDeleteRefusal is why Delete must not remove a stored crypto row: any
@@ -958,7 +973,7 @@ func (e *Engine) ImportCryptoKey(ctx context.Context, id Identity, blob, passphr
 		}
 		d.Versions = append(d.Versions, sv)
 	}
-	return e.putCryptoRow(ctx, credentialdef.Row{
+	return e.insertCryptoRow(ctx, credentialdef.Row{
 		TenantID: id.TenantID, Scope: id.Scope, ScopeID: id.ScopeID, Name: id.Name, ExpiresAt: p.ExpiresAt,
 	}, d)
 }

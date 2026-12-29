@@ -870,6 +870,10 @@ type VolumeDefEntry struct {
 	Mode      string    `json:"mode"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Creator is who created the volume (store.VolumeDefRow.Creator).
+	// Additive: absent from an older snapshot, and for a volume whose creator
+	// was not recorded, which restores as unknown.
+	Creator *DefPromoterEntry `json:"creator,omitempty"`
 }
 
 // MemoryBackendDefsSection carries every tenant's memory-backend defs.
@@ -1365,8 +1369,8 @@ type SqlMemSection struct {
 	Version string        `json:"version"`
 	Tier    string        `json:"tier"`
 	Scopes  []SqlMemScope `json:"scopes"`
-	// SkippedScopes records durable scopes EXCLUDED from this snapshot because
-	// their logical dump exceeded the per-scope cap (CaptureOptions
+	// SkippedScopes records durable scopes EXCLUDED from this snapshot, most often
+	// because their logical dump exceeded the per-scope cap (CaptureOptions
 	// SqlMemMaxScopeBytes, Phase 3f.2). Recording them here — rather than failing
 	// the whole snapshot or silently dropping — keeps one runaway scope from
 	// sinking an otherwise-good capture, stays visible on inspection, and lets
@@ -1374,13 +1378,16 @@ type SqlMemSection struct {
 	SkippedScopes []SqlMemSkippedScope `json:"skipped_scopes,omitempty"`
 }
 
-// SqlMemSkippedScope identifies a scope left out of the snapshot for exceeding
-// the per-scope size cap, with the dump size that tripped it.
+// SqlMemSkippedScope identifies a scope left out of the snapshot: for exceeding
+// the per-scope size cap, with the dump size that tripped it, or for Reason.
 type SqlMemSkippedScope struct {
 	Tenant  string `json:"tenant"`
 	Scope   string `json:"scope"`
 	ScopeID string `json:"scope_id"`
 	Bytes   int64  `json:"bytes"`
+	// Reason is "" for the size cap, "timed_out" when reading the scope took too
+	// long, "unencodable" when it holds a value JSON cannot.
+	Reason string `json:"reason,omitempty"`
 }
 
 // SqlMemScope is one durable scope's identity + logical dump. DDL is the
@@ -1398,6 +1405,9 @@ type SqlMemScope struct {
 	// agent's reach. Absent in an archive from before it was carried, which
 	// restores everything into the agent plane for the Document tool to move.
 	DocTail *SqlMemDocTail `json:"doc_tail,omitempty"`
+	// LeftOut says what the scope held that a dump does not carry (postgres views,
+	// triggers, functions, ...), in words. The capture and every restore warn of it.
+	LeftOut []string `json:"left_out,omitempty"`
 }
 
 // SqlMemDocTail counts the trailing DDL, PostDDL and Tables entries of a scope

@@ -432,7 +432,7 @@ func TestGrpcRestoreSnapshot_HappyPath(t *testing.T) {
 			PausedRunsRestored: 1,
 			// Counters no typed field carries reach the wire through the map.
 			Restored: map[string]int{"memory": 3, "paused_runs": 1, "hook_defs": 4, "mcp_server_defs_activated": 2},
-			SqlMemSkipped: []connector.SqlMemSkippedRestore{{Tenant: "t", Scope: "user", ScopeID: "u",
+			SqlMemSkipped: []connector.SqlMemSkippedRestore{{Tenant: "t", Scope: "user", ScopeID: "u", Reason: "rows_in_the_way",
 				Tables: []connector.SqlMemSkippedTable{{Name: "documents", Reason: "has_rows"}}}},
 		},
 	}
@@ -454,7 +454,7 @@ func TestGrpcRestoreSnapshot_HappyPath(t *testing.T) {
 	if got := resp.GetRestored(); len(got) != 4 || got["hook_defs"] != 4 || got["mcp_server_defs_activated"] != 2 {
 		t.Errorf("restored = %v, want the connector's map", got)
 	}
-	if s := resp.GetSqlmemSkipped(); len(s) != 1 || s[0].GetTenant() != "t" || s[0].GetScope() != "user" || s[0].GetScopeId() != "u" ||
+	if s := resp.GetSqlmemSkipped(); len(s) != 1 || s[0].GetTenant() != "t" || s[0].GetScope() != "user" || s[0].GetScopeId() != "u" || s[0].GetReason() != "rows_in_the_way" ||
 		len(s[0].GetTables()) != 1 || s[0].GetTables()[0].GetName() != "documents" || s[0].GetTables()[0].GetReason() != "has_rows" {
 		t.Errorf("sqlmem_skipped = %v, want the connector's entry", s)
 	}

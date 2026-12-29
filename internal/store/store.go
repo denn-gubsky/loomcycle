@@ -1952,6 +1952,7 @@ type TenantSummary struct {
 //
 // Close (io.Closer) releases backend resources. Idempotent.
 type Store interface {
+	HealthStore
 	SessionStore
 	RunStore
 	PendingRunStore
@@ -2023,6 +2024,13 @@ type Store interface {
 	AuditStore
 	KeyRotationStore
 	io.Closer
+}
+
+// HealthStore says whether the backend can be reached.
+type HealthStore interface {
+	// Ping makes one round trip to the database, on a connection like any
+	// other call's: with none free it waits, until ctx ends.
+	Ping(ctx context.Context) error
 }
 
 // SessionStore persists sessions — the conversations runs belong to — their
@@ -3175,10 +3183,10 @@ type SnapshotRestoreStore interface {
 
 	// SnapshotRestoreVolumeDef inserts one volume_defs row keeping its
 	// created_at and updated_at. A volume already on (tenant_id, name) is
-	// left alone — VolumeDefCreate is an upsert and would overwrite its path
-	// and mode — so `inserted` is true only on the first write. The caller
+	// left alone, so `inserted` is true only on the first write. left is as for
+	// VolumeDefCreate, with the same ErrVolumeDefChanged. The caller
 	// derives Definition's path on this host; the store never checks it.
-	SnapshotRestoreVolumeDef(ctx context.Context, row VolumeDefRow) (bool, error)
+	SnapshotRestoreVolumeDef(ctx context.Context, row VolumeDefRow, left DefPromoter) (bool, error)
 
 	// SnapshotRestoreMemory inserts one memory row preserving
 	// TenantID + CreatedAt + UpdatedAt + ExpiresAt + Value. Idempotent
@@ -4536,6 +4544,10 @@ type MCPServerDefStore interface {
 	BackfillMCPServerDefContentSHA256(ctx context.Context, signFn func(name string, def []byte) (string, error)) (int, error)
 }
 
+// ErrVolumeDefChanged: a volume, its name or the record of whose files are left
+// under it is not what the caller read, so nothing was written. Read again.
+var ErrVolumeDefChanged = errors.New("the volume or the files under its name changed since they were read")
+
 // VolumeDefStore persists filesystem VolumeDefs.
 type VolumeDefStore interface {
 	// ---- RFC AH Phase 2a VolumeDef substrate ----
@@ -4553,14 +4565,29 @@ type VolumeDefStore interface {
 	// shared/operator/legacy tenant. All four methods scope by tenant_id —
 	// tenant isolation is enforced at the store boundary AND re-checked at
 	// the tool layer (opaque-404).
-	VolumeDefCreate(ctx context.Context, row VolumeDefRow) (VolumeDefRow, error)
+	//
+	// VolumeDefCreate inserts a volume under a name that has none; left is the
+	// VolumeDefLeftoverCreator the caller read before it decided. It writes
+	// nothing and returns ErrVolumeDefChanged when the name has a volume or
+	// another leftover by now.
+	VolumeDefCreate(ctx context.Context, row VolumeDefRow, left DefPromoter) (VolumeDefRow, error)
+	// VolumeDefUpdate writes a new definition on the volume the caller read
+	// (its tenant, name, creation time and creator), ErrVolumeDefChanged when
+	// that volume is gone or another has taken its name.
+	VolumeDefUpdate(ctx context.Context, read VolumeDefRow, definition json.RawMessage) (VolumeDefRow, error)
 	VolumeDefGetByName(ctx context.Context, tenantID, name string) (VolumeDefRow, error)
 	VolumeDefList(ctx context.Context, tenantID string) ([]VolumeDefRow, error)
-	// VolumeDefDelete removes the (tenant_id, name) row. Returns
-	// (found, error): found=false when no row existed (idempotent delete).
+	// VolumeDefDelete removes the volume the caller read as row (its tenant,
+	// name, creation time and creator). Returns (found, error): found=false
+	// when it is gone, or when another volume has taken its name since.
 	// It NEVER touches the on-disk directory — that is the tool's `purge`
-	// op, which deletes the row AND the files behind a four-way fence.
-	VolumeDefDelete(ctx context.Context, tenantID, name string) (bool, error)
+	// op, which deletes the row AND the files behind a four-way fence. With
+	// filesLeft the files outlive the row, so its creator is kept as the
+	// name's leftover until a volume is created there again.
+	VolumeDefDelete(ctx context.Context, row VolumeDefRow, filesLeft bool) (bool, error)
+	// VolumeDefLeftoverCreator is who created the volume whose files are left
+	// under a name no volume has; unrecorded when nobody is known.
+	VolumeDefLeftoverCreator(ctx context.Context, tenantID, name string) (DefPromoter, error)
 }
 
 // EgressRouteDefStore persists the egress routes a tenant writes (RFC GW
@@ -4608,6 +4635,19 @@ type CredentialDefStore interface {
 	// row holds something else; *ErrNotFound when there is no row. It never
 	// creates one.
 	CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error)
+	// CredentialDefInsert creates row, and reports false (writing nothing)
+	// when its (tenant_id, scope, scope_id, name) key is already taken: a
+	// create-only write, so of two replicas creating one name one is told.
+	CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error)
+	// CredentialDefReplace writes every field of row (as CredentialDefPut
+	// does over an existing row) ONLY while the stored row still has prev's
+	// definition, placed_by and lend_to. Unlike CredentialDefPutIf it also
+	// moves placed_by and lend_to, so it also compares them. false, and
+	// nothing written, when the row changed or is gone.
+	CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error)
+	// CredentialDefDeleteIf deletes prev's row ONLY while its definition and
+	// placed_by are still prev's. false when the row changed or is gone.
+	CredentialDefDeleteIf(ctx context.Context, prev credentialdef.Row) (bool, error)
 	// CredentialDefSetLendTo sets lend_to (RFC IK) on the (tenant_id, scope,
 	// scope_id, name) row ONLY while its placed_by equals placedBy, and
 	// touches nothing else: never the definition, expiry or placed_by.
@@ -7225,6 +7265,12 @@ type VolumeDefRow struct {
 	Definition json.RawMessage `json:"definition"`
 	CreatedAt  time.Time       `json:"created_at"`
 	UpdatedAt  time.Time       `json:"updated_at"`
+	// Creator is who created the volume, in the form and with the three
+	// states of a definition's promoter. Written at create and never changed
+	// after; unrecorded for a volume made before it was kept, which only an
+	// operator may then change, delete or purge. Never serialised: it names
+	// a person.
+	Creator DefPromoter `json:"-"`
 }
 
 // EgressRouteDefRow is one tenant-written egress route (RFC GW P4). The

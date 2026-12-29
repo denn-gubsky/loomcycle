@@ -161,6 +161,7 @@ func restoreSqlMemSection(ctx context.Context, rs *restoreRun) error {
 		if opts.SqlMem == nil {
 			result.Warnings = append(result.Warnings,
 				"sqlmem section present in snapshot but SQL Memory is not enabled on this host; skipped")
+			result.noteSqlMemSectionOff(ctx, rawSection)
 		} else {
 			var sec SqlMemSection
 			if err := decodeWithMigration(migrations.SectionSqlMem, rawSection, &sec); err != nil {

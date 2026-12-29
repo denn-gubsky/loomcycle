@@ -57,7 +57,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.passkeys.name": "Название ключа доступа",
   "access.account.passkeys.namePlaceholder": "Назовите его (например, ноутбук, ключ безопасности)",
   "access.account.passkeys.add": "Добавить ключ доступа",
-  "access.account.links.confirmUnlink": "Отвязать {label}? Вы больше не сможете входить через него.",
+  "access.account.links.confirmUnlink": "Отвязать {label}? Все входы, сделанные через него, будут завершены. Если ваш пользователь был создан через {label}, следующий вход через него снова привяжет этот аккаунт.",
   "access.account.links.linked": "{label} привязан.",
   "access.account.links.signInAgainWith": "Войти снова через {label}",
   "access.account.links.signOutAndIn": "Выйдите и войдите снова, а затем привяжите учетную запись в течение нескольких минут.",

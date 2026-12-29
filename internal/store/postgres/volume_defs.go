@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
@@ -10,8 +11,12 @@ import (
 // The RFC AH volume substrate (volume_defs, ephemeral_volume_defs) queries
 // live in internal/store/sqlshared, written once for both stores.
 
-func (s *Store) VolumeDefCreate(ctx context.Context, row store.VolumeDefRow) (store.VolumeDefRow, error) {
-	return sqlshared.VolumeDefCreate(ctx, s.shared(), row)
+func (s *Store) VolumeDefCreate(ctx context.Context, row store.VolumeDefRow, left store.DefPromoter) (store.VolumeDefRow, error) {
+	return sqlshared.VolumeDefCreate(ctx, s.shared(), row, left)
+}
+
+func (s *Store) VolumeDefUpdate(ctx context.Context, read store.VolumeDefRow, definition json.RawMessage) (store.VolumeDefRow, error) {
+	return sqlshared.VolumeDefUpdate(ctx, s.shared(), read, definition)
 }
 
 func (s *Store) VolumeDefGetByName(ctx context.Context, tenantID, name string) (store.VolumeDefRow, error) {
@@ -22,16 +27,20 @@ func (s *Store) VolumeDefList(ctx context.Context, tenantID string) ([]store.Vol
 	return sqlshared.VolumeDefList(ctx, s.shared(), tenantID)
 }
 
-func (s *Store) VolumeDefDelete(ctx context.Context, tenantID, name string) (bool, error) {
-	return sqlshared.VolumeDefDelete(ctx, s.shared(), tenantID, name)
+func (s *Store) VolumeDefDelete(ctx context.Context, row store.VolumeDefRow, filesLeft bool) (bool, error) {
+	return sqlshared.VolumeDefDelete(ctx, s.shared(), row, filesLeft)
+}
+
+func (s *Store) VolumeDefLeftoverCreator(ctx context.Context, tenantID, name string) (store.DefPromoter, error) {
+	return sqlshared.VolumeDefLeftoverCreator(ctx, s.shared(), tenantID, name)
 }
 
 func (s *Store) SnapshotReadVolumeDefs(ctx context.Context) ([]store.VolumeDefRow, error) {
 	return sqlshared.SnapshotReadVolumeDefs(ctx, s.shared())
 }
 
-func (s *Store) SnapshotRestoreVolumeDef(ctx context.Context, row store.VolumeDefRow) (bool, error) {
-	return sqlshared.SnapshotRestoreVolumeDef(ctx, s.shared(), row)
+func (s *Store) SnapshotRestoreVolumeDef(ctx context.Context, row store.VolumeDefRow, left store.DefPromoter) (bool, error) {
+	return sqlshared.SnapshotRestoreVolumeDef(ctx, s.shared(), row, left)
 }
 
 func (s *Store) EphemeralVolumeCreate(ctx context.Context, row store.EphemeralVolumeDefRow) (store.EphemeralVolumeDefRow, error) {

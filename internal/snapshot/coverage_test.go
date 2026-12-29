@@ -369,7 +369,7 @@ func plantNeverSnapshotRows(t *testing.T, s store.Store) []plantedRow {
 	// A dynamic volume whose stored path is a marker. Its name and mode
 	// travel; the host path never does — the target derives its own.
 	_, err = s.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: "acme", Name: "dp0mark-volume",
-		Definition: json.RawMessage(`{"path":"` + markVolumePath + `","mode":"ro"}`)})
+		Definition: json.RawMessage(`{"path":"` + markVolumePath + `","mode":"ro"}`)}, store.DefPromoter{})
 	must("volume_defs", err)
 
 	// The consolidation queue: an undrained row is user data still to be

@@ -230,7 +230,8 @@ loomcycle otel user-hash acme alice
 
 and search `loomcycle.user_hash=<printed value>`. The command prints the hash
 and nothing else; it never prints the key. Rotating the secret key
-changes every hash; traces recorded before the rotation keep the old ones.
+changes every hash; traces recorded before the rotation keep the old ones. To
+find those, run the command with the old key as `LOOMCYCLE_SECRET_KEY`.
 
 `LOOMCYCLE_OTEL_RAW_USER_ID=1` adds the raw `loomcycle.user_id` beside the
 hash. Without `LOOMCYCLE_SECRET_KEY` there is nothing to key the hash with:

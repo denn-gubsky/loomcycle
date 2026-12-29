@@ -307,14 +307,21 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 		}
 	}
 
-	// A scope left out for its size is worth nothing as a backup, so whoever
+	// A scope left out, or part of one, is worth nothing as a backup, so whoever
 	// captures hears of it now, not at the restore. It is no capture finding:
 	// the section already records it, and a restore warns from there.
 	if sec := envelope.Sections.SqlMem; sec != nil {
 		for _, sk := range sec.SkippedScopes {
-			w := fmt.Sprintf("sqlmem scope %s/%s/%s is NOT in this snapshot: %d bytes exceed the per-scope cap of %d", sk.Tenant, sk.Scope, sk.ScopeID, sk.Bytes, opts.SqlMemMaxScopeBytes)
+			w := fmt.Sprintf("sqlmem scope %s/%s/%s is NOT in this snapshot: %s", sk.Tenant, sk.Scope, sk.ScopeID, sk.why())
 			warnings = append(warnings, w)
-			slog.WarnContext(ctx, "snapshot capture left a SQL Memory scope out", "tenant", sk.Tenant, "scope", sk.Scope, "scope_id", sk.ScopeID, "bytes", sk.Bytes, "cap_bytes", opts.SqlMemMaxScopeBytes)
+			slog.WarnContext(ctx, "snapshot capture left a SQL Memory scope out", "tenant", sk.Tenant, "scope", sk.Scope, "scope_id", sk.ScopeID, "reason", sk.why(), "bytes", sk.Bytes, "cap_bytes", opts.SqlMemMaxScopeBytes)
+		}
+		for _, sc := range sec.Scopes {
+			if len(sc.LeftOut) > 0 {
+				w := sc.leftOutWarning("captured without")
+				warnings = append(warnings, w)
+				slog.WarnContext(ctx, "snapshot capture left part of a SQL Memory scope out", "warning", w)
+			}
 		}
 	}
 

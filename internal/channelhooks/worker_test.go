@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/codehook"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codeslots"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 )
@@ -29,6 +30,7 @@ type fixture struct {
 	mu     sync.Mutex
 	defs   map[string]Def // "tenant|channel"
 	hdefs  map[string]hooks.Def
+	slots  *codeslots.Set
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -50,8 +52,9 @@ func newFixture(t *testing.T) *fixture {
 			}
 			return channels.WriteDef{}, nil
 		}}
+	f.slots = codeslots.New()
 	disp := hooks.NewDispatcher(nil, nil)
-	disp.SetCodeRunner(codehook.New(nil))
+	disp.SetCodeRunner(codehook.New(nil, f.slots))
 	f.w = New(Config{
 		Store: st, Dispatcher: disp, Writer: f.writer, Bus: bus, Owner: "w1", MaxBodyBytes: 1 << 16,
 		Lookup: func(_ context.Context, tenant, name string, _ int) (hooks.Def, string, error) {
@@ -324,6 +327,34 @@ func TestWorker_FailModes(t *testing.T) {
 			t.Fatalf("stats = %+v", f.w.Stats())
 		}
 	})
+}
+
+// A code hook that found no slot has not looked at the message, so its open fail
+// mode does not deliver it: the worker tries again until the deadline.
+func TestWorker_ACodeHookThatWasNotRunIsRetriedThenDrops(t *testing.T) {
+	f := newFixture(t)
+	f.slots.Hooks = codeslots.NewPool("hook", 0, 0)
+	f.hdefs["|gate"] = hooks.Def{Event: hooks.PhaseChannelPublish, Body: hooks.DefBody{Kind: hooks.BodyKindCode,
+		Code: `function hook(ev) { return {}; }`}, FailMode: hooks.FailOpen}
+	f.setDef("", "inbox", Def{Hooks: chain(hooks.Entry{Ref: "gate"})})
+	f.publish("inbox", "", store.MemoryScopeGlobal, `{}`, nil)
+	f.drain()
+	if msgs := f.peek("inbox", "", store.MemoryScopeGlobal); len(msgs) != 0 {
+		t.Fatalf("delivered %d messages that no hook saw", len(msgs))
+	}
+	f.w.now = func() time.Time { return time.Now().Add(time.Minute) }
+	f.drain()
+	if n := f.w.Stats().Decisions["drop"]; n != 0 {
+		t.Fatalf("dropped before its deadline: %+v", f.w.Stats())
+	}
+	f.w.now = func() time.Time { return time.Now().Add(16 * time.Minute) }
+	f.drain()
+	if n := f.w.Stats().Decisions["drop"]; n != 1 {
+		t.Fatalf("stats = %+v, want the message dropped after its deadline", f.w.Stats())
+	}
+	if msgs := f.peek("inbox", "", store.MemoryScopeGlobal); len(msgs) != 0 {
+		t.Fatalf("delivered %d messages that no hook saw", len(msgs))
+	}
 }
 
 func keyOf(m store.ChannelMessage) store.ChannelMessageKey {

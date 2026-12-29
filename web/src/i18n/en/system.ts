@@ -571,7 +571,7 @@ export const system = {
   "system.lanes.term.onModelCap": "on model cap",
   "system.lanes.term.grants": "Grants",
   "system.lanes.queueHelp":
-    "{active} runs hold a run slot; {queued} ones wait for one. {lent} runs gave their slot back while a model call waits in a provider lane; they count against the queue bound with the queued runs.",
+    "{active} runs hold a run slot; {queued} ones wait for one. {lent} runs gave their slot back while they wait: for a provider lane (these count against the queue bound with the queued runs) or for a person (these do not).",
   "system.lanes.laneHelp":
     "{active} is the calls in flight against the lane’s cap. {reserved} slots are idle but held for the run that last used them, and are given up to a waiter (a {preemption}). {queued} calls wait for a slot: {background} ones are maintenance work, and those {onModelCap} wait for their model’s own cap even while a slot is free. {grants} counts the calls admitted since the lane was built.",
   "system.lanes.perUser": "runs per user",

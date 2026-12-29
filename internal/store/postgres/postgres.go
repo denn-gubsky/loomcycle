@@ -5057,6 +5057,9 @@ func (s *Store) InterruptSweepExpired(ctx context.Context) (int, error) {
 	return int(tag.RowsAffected()), nil
 }
 
+// Ping implements store.HealthStore.
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+
 // Close releases the connection pool. Idempotent.
 func (s *Store) Close() error {
 	s.closeOnce.Do(func() {

@@ -64,10 +64,7 @@ const (
 	// relying party out; the limit bounds the work a flood costs.
 	oidcUserinfoFailLimit = 3000
 	// oidcMaxScopeLen bounds the scope parameter.
-	oidcMaxScopeLen = 1024
-	// oidcKeySealScope names the signing key in its sealed value's AAD, so a
-	// sealed key cannot be opened as any other sealed value.
-	oidcKeySealScope = "oidc_signing_key"
+	oidcMaxScopeLen  = 1024
 	oidcUserinfoPath = "/v1/_oauth/userinfo"
 	// oidcMLDSAPath is the ML-DSA issuer: the public URL and this path.
 	oidcMLDSAPath = "/v1/_oauth/ml-dsa-65"
@@ -175,10 +172,6 @@ func oidcEscape(v string) string {
 	return b.String()
 }
 
-func oidcKeyIdentity(kid string) credential.Identity {
-	return credential.Identity{Scope: oidcKeySealScope, Name: kid}
-}
-
 // oidcKeys returns alg's signing keys at now after rotating them: the first
 // key is made active at once; a key that has signed oidcKeyRotateAfter gets
 // a successor active oidcKeyPrepublish later; a key whose successor has
@@ -277,7 +270,7 @@ func (s *Server) oidcNewKey(alg oidcSigner, now, activeAt time.Time) (store.OIDC
 	if err != nil {
 		return store.OIDCSigningKeyRow{}, err
 	}
-	sealed, err := s.oidcSealer.Seal(priv, oidcKeyIdentity(kid))
+	sealed, err := s.oidcSealer.Seal(priv, credential.OIDCSigningKeyIdentity(kid))
 	if err != nil {
 		return store.OIDCSigningKeyRow{}, err
 	}
@@ -349,7 +342,7 @@ func (s *Server) oidcOpenKey(k store.OIDCSigningKeyRow) ([]byte, error) {
 	if err := json.Unmarshal([]byte(k.PrivateSealed), &sealed); err != nil {
 		return nil, err
 	}
-	return s.oidcSealer.Open(sealed, oidcKeyIdentity(k.KID))
+	return s.oidcSealer.Open(sealed, credential.OIDCSigningKeyIdentity(k.KID))
 }
 
 // oidcAccessClaims are an OIDC access token's claims, read after its
@@ -500,7 +493,12 @@ func (s *Server) oidcIssue(w http.ResponseWriter, r *http.Request, client config
 	}
 	now := time.Now().UTC()
 	iss := s.oauthIssuer()
-	exp := now.Add(client.AccessTTL).Unix()
+	ttl := appAccessTTL(client, fam, now)
+	if ttl <= 0 {
+		refused("expired")
+		return
+	}
+	exp := now.Add(ttl).Unix()
 	jti, err := newOIDCTokenID()
 	if err != nil {
 		oauthTokenError(w, http.StatusInternalServerError, "server_error", "")
@@ -548,7 +546,7 @@ func (s *Server) oidcIssue(w http.ResponseWriter, r *http.Request, client config
 		SourceAddr: s.clientSource(r)})
 	s.recordGuestEntered(ctx, r, client, fam, grant)
 	writeJSON(w, http.StatusOK, oauthTokenResponse{AccessToken: access, TokenType: "Bearer",
-		ExpiresIn: int64(client.AccessTTL / time.Second), RefreshToken: refresh, IDToken: idToken, Scope: fam.OIDCScope})
+		ExpiresIn: int64(ttl / time.Second), RefreshToken: refresh, IDToken: idToken, Scope: fam.OIDCScope})
 }
 
 // oidcRevokeAccess ends the sign-in of an OIDC access token the client

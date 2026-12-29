@@ -1,7 +1,7 @@
 package sqlite
 
 // volumesSection: volume, credential and ephemeral volume definitions,
-// dirents (the Path tree) and operator tokens.
+// and dirents (the Path tree).
 func volumesSection() schemaPlan {
 	return schemaPlan{tables: []string{
 		// RFC AH Phase 2a — persistent dynamic volumes. FLAT (tenant_id,
@@ -16,6 +16,17 @@ func volumesSection() schemaPlan {
 			definition  TEXT NOT NULL,
 			created_at  INTEGER NOT NULL,
 			updated_at  INTEGER NOT NULL,
+			creator_subject TEXT,
+			creator_class   TEXT,
+			PRIMARY KEY (tenant_id, name)
+		)`,
+		// Who created a volume that was deleted with its files left on disk.
+		// Mirrors postgres migration 0194.
+		`CREATE TABLE IF NOT EXISTS volume_def_leftovers (
+			tenant_id       TEXT NOT NULL DEFAULT '',
+			name            TEXT NOT NULL,
+			creator_subject TEXT,
+			creator_class   TEXT,
 			PRIMARY KEY (tenant_id, name)
 		)`,
 		// RFC GW P4 — the egress routes a tenant writes (EgressRouteDef).
@@ -271,6 +282,18 @@ func volumesSection() schemaPlan {
 			deleted_at INTEGER NOT NULL,
 			PRIMARY KEY (tenant_id, subject, deleted_at)
 		)`,
+	}, fixups: []string{
+		// RFC IH P4a: a user erased before user_deletions existed has a
+		// tombstone and no mark; each gets one at its erasure's time.
+		// Idempotent, so it replays every open. Mirrors postgres 0173.
+		`INSERT OR IGNORE INTO user_deletions (tenant_id, subject, deleted_at)
+			SELECT tenant_id, subject, erased_at FROM users WHERE erased_at IS NOT NULL`,
+	}}
+}
+
+// operatorTokensSection: the operator token definitions.
+func operatorTokensSection() schemaPlan {
+	return schemaPlan{tables: []string{
 		// RFC L OSS multi-tenant authorization — bearer tokens bound to
 		// an authoritative principal (tenant_id + subject + allowed_scopes).
 		// NOT versioned/forkable: no version, no active pointer, no parent.
@@ -294,11 +317,5 @@ func volumesSection() schemaPlan {
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_operator_token_hash ON operator_token_defs(token_hash)`,
 		`CREATE INDEX IF NOT EXISTS operator_token_defs_by_name ON operator_token_defs(name, created_at DESC)`,
-	}, fixups: []string{
-		// RFC IH P4a: a user erased before user_deletions existed has a
-		// tombstone and no mark; each gets one at its erasure's time.
-		// Idempotent, so it replays every open. Mirrors postgres 0173.
-		`INSERT OR IGNORE INTO user_deletions (tenant_id, subject, deleted_at)
-			SELECT tenant_id, subject, erased_at FROM users WHERE erased_at IS NOT NULL`,
 	}}
 }

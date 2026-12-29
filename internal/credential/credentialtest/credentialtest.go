@@ -22,8 +22,9 @@ func Expire(t testing.TB, st credential.Store, id credential.Identity, at time.T
 	if err != nil {
 		t.Fatalf("credentialtest.Expire: read %q: %v", id.Name, err)
 	}
+	read := row
 	row.ExpiresAt = &at
-	if _, err := st.CredentialDefPut(ctx, row); err != nil {
-		t.Fatalf("credentialtest.Expire: write %q: %v", id.Name, err)
+	if ok, err := st.CredentialDefReplace(ctx, row, read); err != nil || !ok {
+		t.Fatalf("credentialtest.Expire: write %q: written %v, err %v", id.Name, ok, err)
 	}
 }

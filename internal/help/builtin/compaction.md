@@ -20,7 +20,9 @@ original transcript is retained (audit) — only what the model SEES collapses.
 ## Three ways it happens
 
 1. **Manual** — an operator clicks **Compact** in the `/run` terminal (or
-   `POST /v1/runs/{run_id}/compact`), at a safe boundary.
+   `POST /v1/runs/{run_id}/compact`), at a safe boundary. A run idle on
+   the server that answers takes a run slot for the summary; with none free
+   in 10 seconds the request is refused with 429 `no_run_slot`.
 2. **Auto** — when `compaction.enabled` is true and the context footprint
    crosses `autocompact_at_pct`, the loop compacts on its own at the next clean
    boundary. Works for autonomous runs too; off by default. The footprint it

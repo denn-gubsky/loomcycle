@@ -250,7 +250,7 @@ func inlinesToModel(n gast.Node, src []byte, st run) ([]run, error) {
 			}
 			out = append(out, rs...)
 		case *gast.Link:
-			dest := string(v.Destination)
+			dest := embed.UnescapeText(v.Destination)
 			if !linkable(dest) {
 				return nil, unrenderable("a link that is not an http(s) or mailto URL (" + truncate(dest, 60) + ")")
 			}
@@ -513,7 +513,7 @@ func renderRuns(rs []run, s int) string {
 			inner := renderRuns(without(group, s), s+1)
 			switch s {
 			case styLink:
-				b.WriteString("[" + inner + "](" + linkDest(rs[i].link) + ")")
+				b.WriteString("[" + inner + "](" + embed.LinkDest(rs[i].link) + ")")
 			case styStrike:
 				b.WriteString(wrapInline("~~", inner))
 			case styBold:
@@ -546,13 +546,6 @@ func wrapInline(delim, s string) string {
 	lead := s[:len(s)-len(strings.TrimLeft(s, " "))]
 	trail := s[len(strings.TrimRight(s, " ")):]
 	return lead + delim + t + delim + trail
-}
-
-func linkDest(u string) string {
-	if strings.ContainsAny(u, " ()<>") {
-		return "<" + strings.NewReplacer("<", "%3C", ">", "%3E").Replace(u) + ">"
-	}
-	return u
 }
 
 func codeSpan(s string) string {
