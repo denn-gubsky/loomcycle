@@ -223,7 +223,12 @@ func (a *AgentDef) ceilVolumes(ctx context.Context, def mergedDef, base *mergedD
 		// volume as it is declared, which may be read-write. A volume that no
 		// longer resolves binds nothing, so it is no widening.
 		if b.ReadOnly {
-			spec, found := lookup.VolumeDef(ctx, a.Cfg, a.Store, tools.RunIdentity(ctx).TenantID, v)
+			// A volume that cannot be read is not one that binds nothing:
+			// refuse, or a failed read would let the widening through.
+			spec, found, err := lookup.VolumeDef(ctx, a.Cfg, a.Store, tools.RunIdentity(ctx).TenantID, v)
+			if err != nil {
+				return fmt.Errorf("volumes: %w", err)
+			}
 			if found && spec.Mode != "ro" {
 				return fmt.Errorf("volumes: %q is read-only for this agent, and a new agent bound to it could write to it. "+
 					"A new agent can only be granted authority its author holds: remove it, or ask an operator to author this agent", v)

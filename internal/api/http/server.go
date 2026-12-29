@@ -2113,6 +2113,7 @@ func resolveErrorToStatus(err error) int {
 	switch {
 	case errors.Is(err, resolve.ErrTierUnavailable),
 		errors.Is(err, resolve.ErrPinUnavailable),
+		errors.Is(err, lookup.ErrVolumeUnavailable),
 		errors.Is(err, modelconfig.ErrUnavailable):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, runner.ErrAgentNotAllowed), errors.Is(err, runner.ErrOverrideNotAllowed):
@@ -3048,15 +3049,15 @@ func (s *Server) interruptionPolicyForAgent(agentDef config.AgentDef) tools.Inte
 //     flag carries through from the config volume's `default: true`, so
 //     an omitted `volume` arg resolves to that one (or the sole binding).
 //
-// Config-load validation guarantees every STATICALLY-declared name exists
-// and every static volume path is an existing directory resolved absolute.
-// A bound name NOT in cfg.Volumes is resolved as a dynamic VolumeDef
-// (RFC AH Phase 2a) via lookup.VolumeDef within the run's authoritative
-// tenant (from ctx's RunIdentity) — config-validation deliberately does NOT
-// reject an unknown bound name when dynamic volumes are in play, so a miss
-// here means "no static AND no dynamic row" → the binding is dropped (the
-// agent simply isn't confined to a volume that doesn't exist).
-func (s *Server) volumePolicyForAgent(ctx context.Context, agentDef config.AgentDef) tools.VolumePolicyValue {
+// Config-load validation rejects an agent that names a volume not in
+// cfg.Volumes, and every static volume path is an existing directory resolved
+// absolute. A bound name NOT in cfg.Volumes therefore comes from a definition
+// written at run time, and is resolved as a dynamic VolumeDef (RFC AH Phase
+// 2a) via lookup.VolumeDef within the run's authoritative tenant (from ctx's
+// RunIdentity). No static and no dynamic row drops the binding (the agent is
+// not confined to a volume that does not exist). A row that cannot be read is
+// an error, and the run must not start: see lookup.ErrVolumeUnavailable.
+func (s *Server) volumePolicyForAgent(ctx context.Context, agentDef config.AgentDef) (tools.VolumePolicyValue, error) {
 	if len(agentDef.Volumes) == 0 {
 		def, ok := s.cfg().Volumes["default"]
 		if !ok {
@@ -3064,12 +3065,12 @@ func (s *Server) volumePolicyForAgent(ctx context.Context, agentDef config.Agent
 			// the legacy jail is gone, so an inactive policy means DENY — every
 			// file/exec tool refuses (sandbox-by-default). Declare a `default`
 			// volume to grant the old single-jail behaviour.
-			return tools.VolumePolicyValue{}
+			return tools.VolumePolicyValue{}, nil
 		}
 		return tools.VolumePolicyValue{Active: true, Bindings: []tools.VolumeBinding{{
 			Name: "default", Root: def.Path, ReadOnly: def.ReadOnly(), Default: true,
 			Fence: builtin.StaticVolumeFence(s.cfg(), def.Path),
-		}}}
+		}}}, nil
 	}
 	tenantID := tools.RunIdentity(ctx).TenantID
 	bindings := make([]tools.VolumeBinding, 0, len(agentDef.Volumes))
@@ -3087,7 +3088,11 @@ func (s *Server) volumePolicyForAgent(ctx context.Context, agentDef config.Agent
 		// dynamic volume is never the implicit default (the agent picks it by
 		// name, or designates a static `default: true` as its default).
 		if s.store != nil {
-			if spec, ok := lookup.VolumeDef(ctx, s.cfg(), s.store, tenantID, name); ok {
+			spec, ok, err := lookup.VolumeDef(ctx, s.cfg(), s.store, tenantID, name)
+			if err != nil {
+				return tools.VolumePolicyValue{}, err
+			}
+			if ok {
 				bindings = append(bindings, tools.VolumeBinding{
 					Name: name, Root: spec.Path, ReadOnly: spec.Mode == "ro", Default: false,
 				})
@@ -3095,7 +3100,7 @@ func (s *Server) volumePolicyForAgent(ctx context.Context, agentDef config.Agent
 		}
 		// A name that is neither static nor dynamic is dropped defensively.
 	}
-	return tools.VolumePolicyValue{Active: true, Bindings: bindings}
+	return tools.VolumePolicyValue{Active: true, Bindings: bindings}, nil
 }
 
 // childVolumePolicy resolves a sub-agent's volume policy from the parent's
@@ -3111,8 +3116,12 @@ func (s *Server) volumePolicyForAgent(ctx context.Context, agentDef config.Agent
 //     sub-agent inherits the parent's host allowlist.
 //   - Bound child of a confined parent: NARROW — child-declared ∩ parent
 //     (narrow-only; a child can never reach a volume the parent lacks).
-func (s *Server) childVolumePolicy(ctx context.Context, parentVol tools.VolumePolicyValue, def config.AgentDef) tools.VolumePolicyValue {
-	return tools.ChildVolumes(parentVol, s.volumePolicyForAgent(ctx, def), len(def.Volumes) > 0)
+func (s *Server) childVolumePolicy(ctx context.Context, parentVol tools.VolumePolicyValue, def config.AgentDef) (tools.VolumePolicyValue, error) {
+	own, err := s.volumePolicyForAgent(ctx, def)
+	if err != nil {
+		return tools.VolumePolicyValue{}, err
+	}
+	return tools.ChildVolumes(parentVol, own, len(def.Volumes) > 0), nil
 }
 
 // applyAgentDefOverlay overlays the v0.8.5 agent_defs.definition JSON
@@ -3705,6 +3714,9 @@ func (s *Server) RunOnce(ctx context.Context, in runner.RunInput, cb runner.RunC
 	a.narrowTools()
 	a.buildPrompt()
 	a.mergeRunConfig()
+	if err := a.resolveVolumes(); err != nil {
+		return err
+	}
 	if err := a.createRows(); err != nil {
 		return err
 	}

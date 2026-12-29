@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -30,6 +32,11 @@ type VolumeDefStore interface {
 	VolumeDefGetByName(ctx context.Context, tenantID, name string) (store.VolumeDefRow, error)
 }
 
+// ErrVolumeUnavailable is a stored volume whose row could not be read. The run
+// is refused: which volume the name means is not known, and another volume of
+// the same name must not stand in for it. Retrying may succeed.
+var ErrVolumeUnavailable = errors.New("volume_unavailable")
+
 // volumeDefBody mirrors the JSON shape the VolumeDef tool persists in
 // volume_defs.definition (`{"path":..,"mode":..}`).
 type volumeDefBody struct {
@@ -49,19 +56,20 @@ type volumeDefBody struct {
 //  2. (tenantID != "") tenant-scoped dynamic VolumeDef.
 //  3. shared dynamic VolumeDef (tenant_id="").
 //
-// Returns (zero, false) when no source has the name.
+// Returns (zero, false, nil) when no source has the name. Only "no such row"
+// moves on to the next tier: a tier whose read fails, or whose stored
+// definition cannot be decoded, returns an error, because the name may well be
+// that tier's and the next one would hand the run a different directory.
 //
 // No in-memory cache (cf. the MCP DynamicRegistry): run-start volume
 // resolution is not a hot path, and a stale cache could hand an agent a
 // purged volume's path. Always-correct beats fast here — the store read
-// happens on each resolution. A store fault (or a malformed definition) on
-// a dynamic tier is treated as "not resolvable here" and falls through; a
-// dynamic-volume read is never the floor.
+// happens on each resolution.
 //
 // tenantID MUST come from the authoritative principal in ctx (never a wire
 // field), exactly as the other resolvers require. A nil st skips the
 // dynamic tiers (static-only deployment).
-func VolumeDef(ctx context.Context, cfg *config.Config, st VolumeDefStore, tenantID, name string) (VolumeSpec, bool) {
+func VolumeDef(ctx context.Context, cfg *config.Config, st VolumeDefStore, tenantID, name string) (VolumeSpec, bool, error) {
 	// 1. Static cfg.Volumes — ground truth, the operator floor.
 	if cfg != nil {
 		if v, ok := cfg.Volumes[name]; ok {
@@ -69,50 +77,47 @@ func VolumeDef(ctx context.Context, cfg *config.Config, st VolumeDefStore, tenan
 			if v.ReadOnly() {
 				mode = "ro"
 			}
-			return VolumeSpec{Path: v.Path, Mode: mode, Source: "static"}, true
+			return VolumeSpec{Path: v.Path, Mode: mode, Source: "static"}, true, nil
 		}
 	}
 	if st == nil {
-		return VolumeSpec{}, false
+		return VolumeSpec{}, false, nil
 	}
 	// 2. Tenant-scoped dynamic shadow (skipped for the shared "" tenant so
 	//    its order is static → shared-dynamic with no redundant first read).
 	if tenantID != "" {
-		if spec, ok := resolveDynamicVolume(ctx, st, tenantID, name); ok {
-			return spec, true
+		if spec, ok, err := resolveDynamicVolume(ctx, st, tenantID, name); ok || err != nil {
+			return spec, ok, err
 		}
 	}
 	// 3. Shared dynamic VolumeDef (tenant_id="").
-	if spec, ok := resolveDynamicVolume(ctx, st, "", name); ok {
-		return spec, true
-	}
-	return VolumeSpec{}, false
+	return resolveDynamicVolume(ctx, st, "", name)
 }
 
-// resolveDynamicVolume reads one (tenantID, name) dynamic row and decodes
-// its {path,mode} body. ok=false on a miss, a store fault, or a malformed
-// body — the caller falls through to the next tier rather than failing the
-// whole resolution (a dynamic read is never the floor).
-func resolveDynamicVolume(ctx context.Context, st VolumeDefStore, tenantID, name string) (VolumeSpec, bool) {
+// resolveDynamicVolume reads one (tenantID, name) dynamic row and decodes its
+// {path,mode} body. (false, nil) is a miss and nothing else.
+func resolveDynamicVolume(ctx context.Context, st VolumeDefStore, tenantID, name string) (VolumeSpec, bool, error) {
 	row, err := st.VolumeDefGetByName(ctx, tenantID, name)
 	if err != nil {
-		// *ErrNotFound is the common "no such dynamic volume" case; any
-		// other fault is logged by the store layer and likewise falls
-		// through (the static floor already missed, so the name is simply
-		// unresolvable for this run).
 		var nf *store.ErrNotFound
 		if errors.As(err, &nf) {
-			return VolumeSpec{}, false
+			return VolumeSpec{}, false, nil
 		}
-		return VolumeSpec{}, false
+		// The cause is logged and not returned: a database error can name the
+		// server and its user, and this error reaches the run's caller.
+		slog.WarnContext(ctx, "volume: read the stored volume failed", "volume", name, "tenant", tenantID, "err", err)
+		return VolumeSpec{}, false, fmt.Errorf("%w: volume %q could not be read", ErrVolumeUnavailable, name)
 	}
 	var body volumeDefBody
 	if err := json.Unmarshal(row.Definition, &body); err != nil || body.Path == "" {
-		return VolumeSpec{}, false
+		// Not ErrVolumeUnavailable: reading it again gives the same row, so
+		// it must not be reported as worth a retry.
+		slog.WarnContext(ctx, "volume: the stored definition cannot be decoded", "volume", name, "tenant", tenantID, "err", err)
+		return VolumeSpec{}, false, fmt.Errorf("volume %q: its stored definition cannot be read", name)
 	}
 	mode := body.Mode
 	if mode == "" {
 		mode = "rw"
 	}
-	return VolumeSpec{Path: body.Path, Mode: mode, Source: "dynamic"}, true
+	return VolumeSpec{Path: body.Path, Mode: mode, Source: "dynamic"}, true, nil
 }

@@ -94,7 +94,7 @@ agents:
 
 Without a grant, create/delete/purge are refused; `get`/`list` are tenant-scoped reads available to any agent the tool is attached to. The `POST /v1/_volumedef` endpoint is bearer-authed under the RFC AF `substrate:tenant` scope (the operator-trust admin caller is granted `any`).
 
-**Binding.** After `create`, an agent binds to a dynamic volume by name exactly like a static one (`volumes: [repo-a]`). Run-start resolves the name static-first, then the agent's own tenant's dynamic volumes, then the shared tenant's — an operator static volume can never be shadowed by a dynamic one. Spawn narrowing is unchanged.
+**Binding.** After `create`, an agent binds to a dynamic volume by name exactly like a static one (`volumes: [repo-a]`). Run-start resolves the name static-first, then the agent's own tenant's dynamic volumes, then the shared tenant's — an operator static volume can never be shadowed by a dynamic one. Only "no such volume" moves on from one of those to the next. When a stored volume's row cannot be read, the run is not started (and a sub-agent is not spawned), so that another volume of the same name is never used in its place: the answer is `503` (`volume_unavailable` on gRPC, retryable), a schedule fires the same slot again on its next tick, and a paused run stays paused until a later resume. A row that is read but cannot be decoded refuses the run too, and retrying does not help. Spawn narrowing is unchanged.
 
 > **Not in Phase 2a:** gRPC / MCP-meta-tool parity for the authoring surface; Web UI; versioning. The in-loop tool and the HTTP endpoint are the Phase 2a authoring surfaces. Ephemeral run-scoped volumes shipped in Phase 2b (§9d.2).
 

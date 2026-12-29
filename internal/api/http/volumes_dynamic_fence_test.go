@@ -24,20 +24,20 @@ import (
 func TestStaticVolume_DoesNotReachTheDynamicRoot(t *testing.T) {
 	ctx := context.Background()
 	named := func(srv *Server) tools.VolumePolicyValue {
-		return srv.volumePolicyForAgent(ctx, config.AgentDef{Volumes: []string{"default", "pool"}})
+		return mustVolumes(srv.volumePolicyForAgent(ctx, config.AgentDef{Volumes: []string{"default", "pool"}}))
 	}
 	policies := map[string]func(*Server) tools.VolumePolicyValue{
 		"named": named,
 		"implicit default": func(srv *Server) tools.VolumePolicyValue {
-			return srv.volumePolicyForAgent(ctx, config.AgentDef{})
+			return mustVolumes(srv.volumePolicyForAgent(ctx, config.AgentDef{}))
 		},
 		"spawn narrowing": func(srv *Server) tools.VolumePolicyValue {
-			return srv.childVolumePolicy(ctx, named(srv), config.AgentDef{Volumes: []string{"default", "pool"}})
+			return mustVolumes(srv.childVolumePolicy(ctx, named(srv), config.AgentDef{Volumes: []string{"default", "pool"}}))
 		},
 		"resumed parent": func(srv *Server) tools.VolumePolicyValue {
-			return srv.recordedParentVolumes(ctx, volumeCeilingRecord{Active: true, Bindings: []volumeCeilingBinding{
+			return mustVolumes(srv.recordedParentVolumes(ctx, volumeCeilingRecord{Active: true, Bindings: []volumeCeilingBinding{
 				{Name: "default", Default: true}, {Name: "pool"},
-			}})
+			}}))
 		},
 	}
 	call := func(t tools.Tool, c context.Context, args map[string]any) tools.Result {

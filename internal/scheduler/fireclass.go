@@ -6,6 +6,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/errclassify"
 	"github.com/denn-gubsky/loomcycle/internal/errkind"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -65,6 +66,10 @@ const (
 	// (RFC IU), so which provider it chose is unknown. Treated as
 	// fireACLUnavailable is, for the same reasons.
 	fireModelsUnavailable
+	// fireVolumeUnavailable: a volume the agent binds could not be read, so
+	// the run was refused rather than started on another one. Treated as
+	// fireACLUnavailable is, for the same reasons.
+	fireVolumeUnavailable
 )
 
 // classifyFire buckets a run error. Each case is errors.Is so a wrapped
@@ -88,6 +93,8 @@ func classifyFire(err error) fireClass {
 		return fireACLUnavailable
 	case errors.Is(err, modelconfig.ErrUnavailable):
 		return fireModelsUnavailable
+	case errors.Is(err, lookup.ErrVolumeUnavailable):
+		return fireVolumeUnavailable
 	default:
 		return fireFailed
 	}
@@ -117,7 +124,8 @@ func (c fireClass) countsAsFire() bool {
 // retried reports whether a run or team fire of this class gives its slot
 // back to be fired again on the next tick.
 func (c fireClass) retried() bool {
-	return c == fireBackpressure || c == fireACLUnavailable || c == fireModelsUnavailable
+	return c == fireBackpressure || c == fireACLUnavailable || c == fireModelsUnavailable ||
+		c == fireVolumeUnavailable
 }
 
 // retriedNote ends a full-queue refusal's last_error, so the operator reads

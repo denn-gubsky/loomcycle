@@ -23,6 +23,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -219,6 +220,12 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 	case errors.Is(err, runner.ErrACLUnavailable):
 		return transient(
 			"The access-control rules that bind this run could not be read right now, so it was not started without them. The request is valid and should succeed once they can be read.",
+			nil,
+		), true
+
+	case errors.Is(err, lookup.ErrVolumeUnavailable):
+		return transient(
+			"A filesystem volume this agent binds could not be read, so the run was not started on another one. The request is valid and should succeed once it can be read.",
 			nil,
 		), true
 
