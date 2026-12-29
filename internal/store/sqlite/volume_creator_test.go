@@ -46,3 +46,36 @@ func TestVolumeDef_UnreadableCreatorIsACorruptRow(t *testing.T) {
 		})
 	}
 }
+
+// The guide's repair of an unreadable creator: with both columns cleared the
+// volume resolves again, as one whose creator was not recorded.
+func TestVolumeDef_AClearedCreatorMakesTheRowUsableAgain(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	defer s.Close()
+	for _, q := range []string{
+		`INSERT INTO volume_defs(tenant_id, name, definition, created_at, updated_at, creator_subject, creator_class) VALUES ('acme', 'work', '{"path":"/x","mode":"rw"}', 1, 1, '', 'martian')`,
+		`UPDATE volume_defs SET creator_subject = NULL, creator_class = NULL WHERE tenant_id = 'acme' AND name = 'work'`,
+	} {
+		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if row, err := s.VolumeDefGetByName(ctx, "acme", "work"); err != nil || row.Creator != (store.DefPromoter{}) {
+		t.Errorf("row %+v, %v; want it with no recorded creator", row, err)
+	}
+}
+
+// A deleted volume's recorded creator that cannot be read is damage too: no
+// retry of the create clears it.
+func TestVolumeDefLeftoverCreator_UnreadableIsACorruptRow(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	defer s.Close()
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO volume_def_leftovers(tenant_id, name, creator_subject, creator_class) VALUES ('acme', 'work', '', 'martian')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.VolumeDefLeftoverCreator(ctx, "acme", "work"); !errors.Is(err, store.ErrVolumeCorrupt) {
+		t.Errorf("err = %v, want volume_corrupt", err)
+	}
+}
