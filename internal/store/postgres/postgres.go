@@ -2839,7 +2839,7 @@ func (s *Store) SnapshotReadAgentDefs(ctx context.Context) ([]store.AgentDefRow,
 	rows, err := s.pool.Query(ctx,
 		`SELECT def_id, name, version, parent_def_id, definition::text, description,
 		        created_at, created_by_agent_id, created_by_run_id,
-		        retired, bootstrapped_from_static, tenant_id, operator_authored
+		        retired, bootstrapped_from_static, tenant_id, operator_authored, code_author_class
 		 FROM agent_defs
 		 ORDER BY tenant_id ASC, name ASC, version ASC`,
 	)
@@ -2861,7 +2861,7 @@ func (s *Store) SnapshotReadAgentDefs(ctx context.Context) ([]store.AgentDefRow,
 			&r.DefID, &r.Name, &r.Version, &parentDefID,
 			&definition, &description,
 			&r.CreatedAt, &createdBy, &createdRun,
-			&r.Retired, &r.BootstrappedFromStatic, &r.TenantID, &r.OperatorAuthored,
+			&r.Retired, &r.BootstrappedFromStatic, &r.TenantID, &r.OperatorAuthored, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, fmt.Errorf("scan agent_def: %w", err)
 		}
@@ -3006,7 +3006,7 @@ func (s *Store) SnapshotReadTeamDefs(ctx context.Context) ([]store.TeamDefRow, e
 		`SELECT def_id, name, version, parent_def_id, definition::text, description,
 		        created_at, created_by_agent_id, created_by_run_id,
 		        retired, bootstrapped_from_static, tenant_id, content_sha256,
-		        operator_authored
+		        operator_authored, code_author_class
 		 FROM teamdefs
 		 ORDER BY tenant_id ASC, name ASC, version ASC`,
 	)
@@ -3030,7 +3030,7 @@ func (s *Store) SnapshotReadTeamDefs(ctx context.Context) ([]store.TeamDefRow, e
 			&definition, &description,
 			&r.CreatedAt, &createdBy, &createdRun,
 			&r.Retired, &r.BootstrappedFromStatic, &r.TenantID, &contentSHA,
-			&r.OperatorAuthored,
+			&r.OperatorAuthored, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, fmt.Errorf("scan team_def: %w", err)
 		}
@@ -3095,7 +3095,7 @@ func (s *Store) SnapshotReadHookDefs(ctx context.Context) ([]store.HookDefRow, e
 	rows, err := s.pool.Query(ctx,
 		`SELECT def_id, name, version, parent_def_id, definition::text, description,
 		        created_at, created_by_agent_id, created_by_run_id,
-		        retired, tenant_id, content_sha256
+		        retired, tenant_id, content_sha256, code_author_class
 		 FROM hook_defs
 		 ORDER BY tenant_id ASC, name ASC, version ASC`,
 	)
@@ -3118,7 +3118,7 @@ func (s *Store) SnapshotReadHookDefs(ctx context.Context) ([]store.HookDefRow, e
 			&r.DefID, &r.Name, &r.Version, &parentDefID,
 			&definition, &description,
 			&r.CreatedAt, &createdBy, &createdRun,
-			&r.Retired, &r.TenantID, &contentSHA,
+			&r.Retired, &r.TenantID, &contentSHA, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, fmt.Errorf("scan hook_def: %w", err)
 		}
@@ -3613,14 +3613,14 @@ func (s *Store) SnapshotRestoreAgentDef(ctx context.Context, r store.AgentDefRow
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
 			retired, bootstrapped_from_static, content_sha256, tenant_id,
-			operator_authored
-		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			operator_authored, code_author_class
+		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		 ON CONFLICT (def_id) DO NOTHING`,
 		r.DefID, r.Name, r.Version, nullIfEmpty(r.ParentDefID),
 		string(r.Definition), nullIfEmpty(r.Description),
 		createdAt, nullIfEmpty(r.CreatedByAgentID), nullIfEmpty(r.CreatedByRunID),
 		r.Retired, r.BootstrappedFromStatic,
-		nullIfEmpty(r.ContentSHA256), r.TenantID, r.OperatorAuthored,
+		nullIfEmpty(r.ContentSHA256), r.TenantID, r.OperatorAuthored, r.CodeAuthorClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore agent_def: %w", err)
@@ -3726,15 +3726,15 @@ func (s *Store) SnapshotRestoreTeamDef(ctx context.Context, r store.TeamDefRow) 
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
 			retired, bootstrapped_from_static, content_sha256, tenant_id,
-			operator_authored
-		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			operator_authored, code_author_class
+		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		 ON CONFLICT (def_id) DO NOTHING`,
 		r.DefID, r.Name, r.Version, nullIfEmpty(r.ParentDefID),
 		string(r.Definition), nullIfEmpty(r.Description),
 		createdAt, nullIfEmpty(r.CreatedByAgentID), nullIfEmpty(r.CreatedByRunID),
 		r.Retired, r.BootstrappedFromStatic,
 		nullIfEmpty(r.ContentSHA256), r.TenantID,
-		r.OperatorAuthored,
+		r.OperatorAuthored, r.CodeAuthorClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore team_def: %w", err)
@@ -3788,13 +3788,13 @@ func (s *Store) SnapshotRestoreHookDef(ctx context.Context, r store.HookDefRow) 
 		`INSERT INTO hook_defs(
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
-			retired, content_sha256, tenant_id
-		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12)
+			retired, content_sha256, tenant_id, code_author_class
+		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13)
 		 ON CONFLICT (def_id) DO NOTHING`,
 		r.DefID, r.Name, r.Version, nullIfEmpty(r.ParentDefID),
 		string(r.Definition), nullIfEmpty(r.Description),
 		createdAt, nullIfEmpty(r.CreatedByAgentID), nullIfEmpty(r.CreatedByRunID),
-		r.Retired, nullIfEmpty(r.ContentSHA256), r.TenantID,
+		r.Retired, nullIfEmpty(r.ContentSHA256), r.TenantID, r.CodeAuthorClass,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore hook_def: %w", err)
@@ -7309,15 +7309,15 @@ func (s *Store) AgentDefCreate(ctx context.Context, row store.AgentDefRow) (stor
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
 			retired, bootstrapped_from_static, content_sha256, tenant_id,
-			operator_authored
-		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+			operator_authored, code_author_class
+		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		row.DefID, row.Name, row.Version, nullableString(row.ParentDefID),
 		string(row.Definition), nullableString(row.Description),
 		row.CreatedAt,
 		nullableString(row.CreatedByAgentID), nullableString(row.CreatedByRunID),
 		row.Retired, row.BootstrappedFromStatic,
 		nullableString(row.ContentSHA256), row.TenantID,
-		row.OperatorAuthored,
+		row.OperatorAuthored, row.CodeAuthorClass,
 	); err != nil {
 		return store.AgentDefRow{}, fmt.Errorf("agent_def insert: %w", err)
 	}
@@ -7757,7 +7757,7 @@ const agentDefSelect = `SELECT
 	bootstrapped_from_static,
 	COALESCE(content_sha256, ''),
 	tenant_id,
-	operator_authored
+	operator_authored, code_author_class
 FROM agent_defs`
 
 func (s *Store) scanAgentDef(row pgx.Row) (store.AgentDefRow, error) {
@@ -7775,7 +7775,7 @@ func (s *Store) scanAgentDef(row pgx.Row) (store.AgentDefRow, error) {
 		&out.Retired, &out.BootstrappedFromStatic,
 		&out.ContentSHA256,
 		&out.TenantID,
-		&out.OperatorAuthored,
+		&out.OperatorAuthored, &out.CodeAuthorClass,
 	)
 	if err != nil {
 		return store.AgentDefRow{}, err
@@ -7801,7 +7801,7 @@ func (s *Store) scanAgentDefRows(rows pgx.Rows) ([]store.AgentDefRow, error) {
 			&r.Retired, &r.BootstrappedFromStatic,
 			&r.ContentSHA256,
 			&r.TenantID,
-			&r.OperatorAuthored,
+			&r.OperatorAuthored, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, err
 		}
@@ -8145,15 +8145,15 @@ func (s *Store) TeamDefCreate(ctx context.Context, row store.TeamDefRow) (store.
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
 			retired, bootstrapped_from_static, content_sha256, tenant_id,
-			operator_authored
-		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+			operator_authored, code_author_class
+		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		row.DefID, row.Name, row.Version, nullableString(row.ParentDefID),
 		string(row.Definition), nullableString(row.Description),
 		row.CreatedAt,
 		nullableString(row.CreatedByAgentID), nullableString(row.CreatedByRunID),
 		row.Retired, row.BootstrappedFromStatic,
 		nullableString(row.ContentSHA256), row.TenantID,
-		row.OperatorAuthored,
+		row.OperatorAuthored, row.CodeAuthorClass,
 	); err != nil {
 		return store.TeamDefRow{}, fmt.Errorf("team_def insert: %w", err)
 	}
@@ -8439,7 +8439,7 @@ const teamDefSelect = `SELECT
 	bootstrapped_from_static,
 	COALESCE(content_sha256, ''),
 	tenant_id,
-	operator_authored
+	operator_authored, code_author_class
 FROM teamdefs`
 
 func (s *Store) scanTeamDef(row pgx.Row) (store.TeamDefRow, error) {
@@ -8457,7 +8457,7 @@ func (s *Store) scanTeamDef(row pgx.Row) (store.TeamDefRow, error) {
 		&out.Retired, &out.BootstrappedFromStatic,
 		&out.ContentSHA256,
 		&out.TenantID,
-		&out.OperatorAuthored,
+		&out.OperatorAuthored, &out.CodeAuthorClass,
 	)
 	if err != nil {
 		return store.TeamDefRow{}, err
@@ -8483,7 +8483,7 @@ func (s *Store) scanTeamDefRows(rows pgx.Rows) ([]store.TeamDefRow, error) {
 			&r.Retired, &r.BootstrappedFromStatic,
 			&r.ContentSHA256,
 			&r.TenantID,
-			&r.OperatorAuthored,
+			&r.OperatorAuthored, &r.CodeAuthorClass,
 		); err != nil {
 			return nil, err
 		}
@@ -8544,13 +8544,13 @@ func (s *Store) HookDefCreate(ctx context.Context, row store.HookDefRow) (store.
 		INSERT INTO hook_defs (
 			def_id, name, version, parent_def_id, definition, description,
 			created_at, created_by_agent_id, created_by_run_id,
-			retired, content_sha256, tenant_id
-		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12)`,
+			retired, content_sha256, tenant_id, code_author_class
+		) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		row.DefID, row.Name, row.Version, nullableString(row.ParentDefID),
 		string(row.Definition), nullableString(row.Description),
 		row.CreatedAt,
 		nullableString(row.CreatedByAgentID), nullableString(row.CreatedByRunID),
-		row.Retired, nullableString(row.ContentSHA256), row.TenantID,
+		row.Retired, nullableString(row.ContentSHA256), row.TenantID, row.CodeAuthorClass,
 	); err != nil {
 		return store.HookDefRow{}, fmt.Errorf("hook_def insert: %w", err)
 	}
@@ -8738,7 +8738,7 @@ const hookDefSelect = `SELECT
 	COALESCE(created_by_run_id, ''),
 	retired,
 	COALESCE(content_sha256, ''),
-	tenant_id
+	tenant_id, code_author_class
 FROM hook_defs`
 
 // scanHookDef reads one hookDefSelect row; pgx.Rows satisfies pgx.Row, so the
@@ -8757,7 +8757,7 @@ func scanHookDef(row pgx.Row) (store.HookDefRow, error) {
 		&out.CreatedByAgentID, &out.CreatedByRunID,
 		&out.Retired,
 		&out.ContentSHA256,
-		&out.TenantID,
+		&out.TenantID, &out.CodeAuthorClass,
 	); err != nil {
 		return store.HookDefRow{}, err
 	}

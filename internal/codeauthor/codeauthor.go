@@ -1,0 +1,214 @@
+// Package codeauthor decides who may store new or changed code: the code_body
+// of an agent (a team's own agent included) and the source of a code-js hook.
+//
+// A body runs in the server's own process, and one that means harm can end it
+// for every tenant, so who may write one is the operator's to say for the
+// whole deployment (RFC JF). This package holds the setting, the default it
+// takes on an installation with one principal, and the short-lived cache of
+// that default. Which caller is which is asked where the caller is known
+// (internal/tools/builtin).
+package codeauthor
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+)
+
+// EnvVar names the setting. It has no yaml form, so no config file or preset
+// can open code authoring.
+const EnvVar = "LOOMCYCLE_CODEJS_AUTHORING"
+
+// Value is the widest group that may author code.
+type Value string
+
+const (
+	// Admin: the operator of the deployment, outside a run.
+	Admin Value = "admin"
+	// Tenant: also a tenant's operators, outside a run.
+	Tenant Value = "tenant"
+	// Member: also members who are not isolated, and runs whose agent holds the
+	// matching *_def_scopes grant.
+	Member Value = "member"
+)
+
+// Parse reads the setting. "" is "not set". Anything else that is not a value
+// is an error: a typo must not read as open, nor silently as closed.
+func Parse(s string) (Value, error) {
+	switch v := Value(strings.ToLower(strings.TrimSpace(s))); v {
+	case "", Admin, Tenant, Member:
+		return v, nil
+	}
+	return "", fmt.Errorf("%s: unknown value %q (want admin, tenant or member, or leave it unset)", EnvVar, s)
+}
+
+// Count is what the default is decided on.
+type Count struct {
+	// Principals is how many principals can sign in: open mode's caller, the
+	// legacy token, each config principal and each live stored token.
+	Principals int
+	// Gate is whether a sign-in gate is configured: whoever it admits is a
+	// principal, so it counts as more than one before anybody signed in.
+	Gate bool
+}
+
+func (c Count) single() bool { return !c.Gate && c.Principals <= 1 }
+
+// Decision is the value in effect and why.
+type Decision struct {
+	Value Value
+	// Explicit: the setting named the value; Count is then not consulted.
+	Explicit bool
+	Count    Count
+}
+
+// Decide applies the default rule: an explicit value always wins; unset is
+// Member while at most one principal exists and no gate is configured, and
+// Admin otherwise.
+func Decide(explicit Value, c Count) Decision {
+	if explicit != "" {
+		return Decision{Value: explicit, Explicit: true, Count: c}
+	}
+	if c.single() {
+		return Decision{Value: Member, Count: c}
+	}
+	return Decision{Value: Admin, Count: c}
+}
+
+// Reason says why the value is in effect, for a person.
+func (d Decision) Reason() string {
+	switch {
+	case d.Explicit:
+		return EnvVar + " is set"
+	case d.Count.Gate:
+		return EnvVar + " is not set and a sign-in gate is configured"
+	case d.Count.single():
+		return EnvVar + " is not set and at most one principal exists"
+	}
+	return fmt.Sprintf("%s is not set and %d principals exist", EnvVar, d.Count.Principals)
+}
+
+// OpenedForSeveral reports a value the operator opened by hand on a deployment
+// others use too: any of them who may write code can then stop it for all.
+func (d Decision) OpenedForSeveral() bool {
+	return d.Explicit && d.Value != Admin && !d.Count.single()
+}
+
+// cacheTTL bounds how long a replica that missed an invalidation keeps the old
+// default.
+const cacheTTL = 30 * time.Second
+
+// Policy answers the value in effect at each write of code. A nil one answers
+// Admin, the closed value.
+type Policy struct {
+	explicit func() Value
+	count    func(context.Context) (Count, error)
+	log      *slog.Logger
+	now      func() time.Time
+
+	mu     sync.Mutex
+	cached Decision
+	until  time.Time
+	gen    uint64
+	logged *Decision
+}
+
+// NewPolicy builds the policy. explicit returns the parsed setting now ("" =
+// not set); count counts the principals now. log takes the lines written when
+// the value in effect changes.
+func NewPolicy(explicit func() Value, count func(context.Context) (Count, error), log *slog.Logger) *Policy {
+	return &Policy{explicit: explicit, count: count, log: log, now: time.Now}
+}
+
+// InEffect returns the value in effect. An error means the principals could
+// not be counted: the caller refuses the write, since a store that cannot
+// answer has not said the installation has one operator.
+func (p *Policy) InEffect(ctx context.Context) (Decision, error) {
+	if p == nil {
+		return Decision{Value: Admin}, nil
+	}
+	if v := p.explicit(); v != "" {
+		return Decide(v, Count{}), nil
+	}
+	p.mu.Lock()
+	if p.now().Before(p.until) {
+		d := p.cached
+		p.mu.Unlock()
+		return d, nil
+	}
+	gen := p.gen
+	p.mu.Unlock()
+
+	// Outside the lock: it reads the store.
+	c, err := p.count(ctx)
+	if err != nil {
+		return Decision{}, fmt.Errorf("counting the principals that decide who may author code: %w", err)
+	}
+	d := Decide("", c)
+
+	p.mu.Lock()
+	// A flush while the count ran may have been for a token the count did not
+	// see. Answer this call from it, but do not keep it for the next one.
+	if p.gen == gen {
+		p.cached, p.until = d, p.now().Add(cacheTTL)
+	}
+	p.mu.Unlock()
+	p.noteChange(ctx, d)
+	return d, nil
+}
+
+// Flush drops the cached default. Called where a token is minted, rotated or
+// retired, on every replica, and on a config reload.
+func (p *Policy) Flush() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.gen++
+	p.until = time.Time{}
+	p.mu.Unlock()
+}
+
+// Describe is InEffect with the principals counted also when the setting is
+// explicit, for a report. It logs the value when it differs from the last one
+// logged.
+func (p *Policy) Describe(ctx context.Context) (Decision, error) {
+	if p == nil {
+		return Decision{Value: Admin}, nil
+	}
+	v := p.explicit()
+	if v == "" {
+		return p.InEffect(ctx)
+	}
+	c, err := p.count(ctx)
+	if err != nil {
+		// The value does not depend on the count, so it is still known.
+		d := Decide(v, Count{})
+		p.noteChange(ctx, d)
+		return d, fmt.Errorf("counting the principals: %w", err)
+	}
+	d := Decide(v, c)
+	p.noteChange(ctx, d)
+	return d, nil
+}
+
+// noteChange logs the value in effect the first time and whenever it changes.
+func (p *Policy) noteChange(ctx context.Context, d Decision) {
+	p.mu.Lock()
+	same := p.logged != nil && p.logged.Value == d.Value && p.logged.Explicit == d.Explicit
+	if !same {
+		p.logged = &d
+	}
+	p.mu.Unlock()
+	if same || p.log == nil {
+		return
+	}
+	p.log.InfoContext(ctx, "code authoring: value in effect", "value", string(d.Value), "reason", d.Reason())
+	if d.OpenedForSeveral() {
+		p.log.WarnContext(ctx, "code authoring is open on a deployment with more than one principal: "+
+			"a code body can end the server process, which every tenant shares", "value", string(d.Value), "setting", EnvVar)
+	}
+}
