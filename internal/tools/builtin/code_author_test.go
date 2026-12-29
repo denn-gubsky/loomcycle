@@ -65,16 +65,16 @@ func newCodeAuthorFix(t *testing.T, p CodeAuthorPolicy) *codeAuthorFix {
 		},
 	}
 	f := &codeAuthorFix{st: st}
-	f.agents = &AgentDef{Store: st, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192, MaxCodeBytes: 262144, CodeAuthors: p}
+	compile := func(_ context.Context, src string) error {
+		f.compiled = append(f.compiled, src)
+		if src == codeBroken {
+			return errors.New("SyntaxError")
+		}
+		return nil
+	}
+	f.agents = &AgentDef{Store: st, Cfg: cfg, MaxDefinitionBytes: 131072, MaxDescriptionBytes: 8192, MaxCodeBytes: 262144, CodeAuthors: p, CompileCode: compile}
 	f.teams = &TeamDef{Store: st, MaxDefinitionBytes: 1 << 20, MaxDescriptionBytes: 8192, Agents: f.agents}
-	f.hooks = &HookDef{Store: st, Cfg: cfg, MaxDescriptionBytes: 8192, CodeAuthors: p,
-		CompileCode: func(_ context.Context, src string) error {
-			f.compiled = append(f.compiled, src)
-			if src == codeBroken {
-				return errors.New("SyntaxError")
-			}
-			return nil
-		}}
+	f.hooks = &HookDef{Store: st, Cfg: cfg, MaxDescriptionBytes: 8192, CodeAuthors: p, CompileCode: compile}
 	return f
 }
 
@@ -392,6 +392,9 @@ func TestCodeAuthoring_CodeInForceAsksForNoAuthor(t *testing.T) {
 			nowID, _ := second["def_id"].(string)
 			if oldID == "" || nowID == "" || fam.class(t, f, nowID) != store.CodeAuthorMember {
 				t.Fatalf("setup: old %q, now %q", oldID, nowID)
+			}
+			if !slices.Contains(f.compiled, codeTwo) {
+				t.Fatalf("an author's new code was not compiled (%q): the check below proves nothing", f.compiled)
 			}
 			f.allow(codeauthor.Admin)
 			f.compiled = nil
