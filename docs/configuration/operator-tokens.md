@@ -213,6 +213,6 @@ A code agent and a code hook run JavaScript inside the loomcycle process, and a 
 - **Refused** callers get `403` (gRPC `PermissionDenied`, a tool error on MCP and in a run) with the code `code_authoring_restricted`, before the body is parsed. The refusal is audited.
 - **Unchanged code is not asked about.** A save whose code is byte for byte what is in force under the same name passes, whatever else it changes, and so does one that removes code. The same code under another name is new code.
 - **Stored code keeps running** for everyone who may run it. The start log, `loomcycle doctor` and `GET /v1/_code_authoring` (admin) list the definitions in force whose code no operator is known to have stored.
-- **Not asked:** yaml, bundles and files under `LOOMCYCLE_CODE_AGENTS_ROOT` (the operator's own), and a snapshot restore (admin only), which lists the code it brought in.
+- **Not asked:** yaml, bundles and files under `LOOMCYCLE_CODE_AGENTS_ROOT` (the operator's own), and a snapshot restore (admin only). After a restore the answer and the log list every definition now in force whose code no operator is known to have stored. The record of who stored a version travels in the snapshot and is taken as written, so code recorded there as the operator's is not listed.
 
 `GET /v1/_me` answers `capabilities.code_authoring` for the caller, and `Context op=self` says it to an agent.
