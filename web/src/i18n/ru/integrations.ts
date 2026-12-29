@@ -80,6 +80,8 @@ export const integrations: Translations<typeof en> = {
   "integrations.detail.retire": "Архивировать",
   "integrations.detail.loadFailed": "Не удалось загрузить версии: {error}",
   "integrations.detail.loading": "загрузка…",
+  "integrations.detail.redacted":
+    "Этот вебхук принадлежит кому-то другому. Вы видите, что он есть, но не его содержимое; прочитать его может владелец или оператор.",
   "integrations.detail.noVersions": "Для этого названия не видно ни одной версии.",
   "integrations.detail.active": "активна",
   "integrations.detail.retired": "архивировано",

@@ -65,7 +65,7 @@ func TestLoop_ACodeHooksAskDeliveredThroughAToolDoesNotReenterTheHooks(t *testin
 		t.Fatal(err)
 	}
 	hd := hooks.NewDispatcher(reg, nil)
-	hd.SetCodeRunner(codehook.New(intr))
+	hd.SetCodeRunner(codehook.New(intr, nil))
 
 	prov := &scriptedProvider{toolCalls: []providers.ToolUse{{ID: "c1", Name: "WebFetch", Input: json.RawMessage(`{}`)}}}
 	if _, err := Run(context.Background(), RunOptions{

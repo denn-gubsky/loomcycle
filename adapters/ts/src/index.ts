@@ -523,6 +523,7 @@ export type {
   SnapshotEnvelope,
   SnapshotListResponse,
   SnapshotRestoreResponse,
+  SqlMemSkippedRestore,
   // Memory
   MemoryEntriesResponse,
   MemoryEntry,

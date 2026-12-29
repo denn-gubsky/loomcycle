@@ -12,7 +12,8 @@ import (
 	east "github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
 
 // The model is the shape both sides meet in: a body as a list of paragraphs,
@@ -78,7 +79,7 @@ func unrenderable(what string) error { return &UnrenderableError{What: what} }
 // MaxMarkdownBytes bounds the Markdown the writer reads.
 const MaxMarkdownBytes = 8 << 20
 
-var mdParser = goldmark.New(goldmark.WithExtensions(east.Table, east.Strikethrough)).Parser()
+var mdParser = goldmark.New(goldmark.WithExtensions(east.Table, east.Strikethrough), goldmark.WithParserOptions(embed.Parser())).Parser()
 
 // toModel reads a part's Markdown as paragraphs.
 func toModel(src string) ([]para, error) {
@@ -204,7 +205,7 @@ func inlinesToModel(n gast.Node, src []byte, st run) ([]run, error) {
 		switch v := c.(type) {
 		case *gast.Text:
 			r := st
-			r.text = string(util.UnescapePunctuations(util.ResolveNumericReferences(util.ResolveEntityNames(v.Segment.Value(src)))))
+			r.text = embed.UnescapeText(v.Segment.Value(src))
 			switch {
 			case v.HardLineBreak():
 				r.text += "\v"
@@ -249,7 +250,7 @@ func inlinesToModel(n gast.Node, src []byte, st run) ([]run, error) {
 			}
 			out = append(out, rs...)
 		case *gast.Link:
-			dest := string(v.Destination)
+			dest := embed.UnescapeText(v.Destination)
 			if !linkable(dest) {
 				return nil, unrenderable("a link that is not an http(s) or mailto URL (" + truncate(dest, 60) + ")")
 			}
@@ -512,7 +513,7 @@ func renderRuns(rs []run, s int) string {
 			inner := renderRuns(without(group, s), s+1)
 			switch s {
 			case styLink:
-				b.WriteString("[" + inner + "](" + linkDest(rs[i].link) + ")")
+				b.WriteString("[" + inner + "](" + embed.LinkDest(rs[i].link) + ")")
 			case styStrike:
 				b.WriteString(wrapInline("~~", inner))
 			case styBold:
@@ -545,13 +546,6 @@ func wrapInline(delim, s string) string {
 	lead := s[:len(s)-len(strings.TrimLeft(s, " "))]
 	trail := s[len(strings.TrimRight(s, " ")):]
 	return lead + delim + t + delim + trail
-}
-
-func linkDest(u string) string {
-	if strings.ContainsAny(u, " ()<>") {
-		return "<" + strings.NewReplacer("<", "%3C", ">", "%3E").Replace(u) + ">"
-	}
-	return u
 }
 
 func codeSpan(s string) string {
@@ -612,14 +606,15 @@ func escapeLineStart(line string) string {
 
 // Canonical is a part's Markdown as it reads back after a trip to a Google
 // Doc: the form a sync compares in. A text the writer cannot render is its
-// own form (it is refused when it would be written). The form is a fixed
+// own form but for its embeds (it is refused when it would be written). The form is a fixed
 // point: Canonical(Canonical(x)) == Canonical(x).
 func Canonical(src string) string {
 	cur := strings.TrimSpace(src)
 	for i := 0; i < 4; i++ {
 		ps, err := toModel(cur)
 		if err != nil {
-			return cur
+			// The reader still gives an embed as text (beside or in a table).
+			return embed.Escape(cur, escapeText)
 		}
 		next := fromModel(ps)
 		if next == cur {

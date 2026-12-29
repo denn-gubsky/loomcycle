@@ -704,10 +704,12 @@ func (b *boot) startUISessionSweeper() {
 	advisoryLock := b.advisoryLock
 
 	// Web UI session sweeper (RFC FA §5): a revoked or expired session can no
-	// longer authenticate, so its row only takes space. Hourly, one replica
-	// per cluster per tick; the delete is idempotent.
+	// longer authenticate, so its row only takes space. Every ten minutes,
+	// because it also deletes started logins, which anyone can make: they then
+	// live 20 minutes at most. One replica per cluster per tick; the delete is
+	// idempotent.
 	if storeIface != nil {
-		goAdvisoryGatedSweeper(bgCtx, time.Hour, advisoryLock, coord.LockKeyUISessionSweeper, "ui-session",
+		goAdvisoryGatedSweeper(bgCtx, 10*time.Minute, advisoryLock, coord.LockKeyUISessionSweeper, "ui-session",
 			func(ctx context.Context) {
 				n, err := storeIface.UISessionDeleteExpired(ctx, time.Now())
 				if err != nil {

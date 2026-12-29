@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
 
 // probe is read_doc's answer for the RFC IC probe doc, measured 2026-12-16,
@@ -162,6 +164,52 @@ func TestToModel_RefusesWhatADocWouldLose(t *testing.T) {
 	} {
 		if _, err := toModel(in); !errors.Is(err, ErrUnrenderable) {
 			t.Errorf("toModel(%q) = %v, want refused", in, err)
+		}
+	}
+}
+
+// An embed is text to a Google Doc, whatever its target holds, and text typed there
+// reads back as text: what it reads as and its canonical form are one.
+func TestCanonical_AnEmbedIsTheTextItIs(t *testing.T) {
+	for src, want := range map[string]string{
+		"see ![[/kb/my_doc]] and [[/kb/link]]": `see !\[\[/kb/my\_doc\]\] and \[\[/kb/link\]\]`,
+		"![[/kb/_drafts/x_]] end":              `!\[\[/kb/\_drafts/x\_\]\] end`,
+		"![[a*b*]] **![[Q&A]]**":               `!\[\[a\*b\*\]\] **!\[\[Q&A\]\]**`,
+		"![[/kb/a]](x)":                        `!\[\[/kb/a\]\](x)`,
+		"![[a&amp;b <i>]]":                     `!\[\[a\&amp;b \<i\>\]\]`,
+		"`![[/kb/a]]`":                         "`![[/kb/a]]`",
+	} {
+		if got := Canonical(src); got != want || Canonical(got) != got {
+			t.Errorf("Canonical(%q) = %q (again %q), want %q", src, got, Canonical(got), want)
+		}
+	}
+}
+
+// Restore gives back only what this side's version of the part holds: as an
+// embed, and as often. What it gives still compares as the remote's text,
+// also in a section with a table, which the writer cannot render.
+func TestRestore_GivesBackThePartsOwnEmbeds(t *testing.T) {
+	const table = "\n\n| h |\n| --- |\n| "
+	for name, c := range map[string]struct{ local, body, want string }{
+		"odd targets":       {"![[/kb/_drafts/x]] b ![[Q&A]](x)", `a !\[\[/kb/\_drafts/x\]\] b !\[\[Q&A\]\](x) c`, "a ![[/kb/_drafts/x]] b ![[Q&A]](x) c"},
+		"typed there":       {"![[/a]]", `!\[\[/a\]\] !\[\[/b\]\]`, `![[/a]] !\[\[/b\]\]`},
+		"typed there again": {"![[/a]]", `!\[\[/a\]\] !\[\[/a\]\]`, `![[/a]] !\[\[/a\]\]`},
+		"shown as text":     {`show !\[\[/a\]\]`, `show !\[\[/a\]\] more`, `show !\[\[/a\]\] more`},
+		"held in code only": {"`![[/a]]` " + `!\[\[/a\]\]`, "`![[/a]]` " + `!\[\[/a\]\] more`, "`![[/a]]` " + `!\[\[/a\]\] more`},
+		"after a backslash": {`\![[/a]]`, `!\[\[/a\]\] more`, `!\[\[/a\]\] more`},
+		"text, then embed":  {`!\[\[/a\]\] ![[/a]]`, `!\[\[/a\]\] !\[\[/a\]\] more`, `!\[\[/a\]\] ![[/a]] more`},
+		"one of them gone":  {`!\[\[/a\]\] ![[/a]]`, `!\[\[/a\]\] more`, `!\[\[/a\]\] more`},
+		"escaped in code":   {"![[/a]]", "`!\\[\\[/a\\]\\]` " + `!\[\[/a\]\]`, "`!\\[\\[/a\\]\\]` ![[/a]]"},
+		"spaces in it":      {"![[A  B]]", `!\[\[A  B\]\] !\[\[A B\]\]`, `![[A  B]] !\[\[A B\]\]`},
+		"in a table":        {"x" + table + "![[/a]] |", "x" + table + `!\[\[/a\]\] edited |`, "x" + table + "![[/a]] edited |"},
+		"beside a table":    {"![[/a]]" + table + "c |", `!\[\[/a\]\] edited` + table + "c |", "![[/a]] edited" + table + "c |"},
+	} {
+		got := embed.Restore(c.body, c.local, Canonical)
+		if got != c.want {
+			t.Errorf("%s: Restore = %q, want %q", name, got, c.want)
+		}
+		if Canonical(got) != c.body {
+			t.Errorf("%s: the restored text compares as %q, want the remote's %q", name, Canonical(got), c.body)
 		}
 	}
 }

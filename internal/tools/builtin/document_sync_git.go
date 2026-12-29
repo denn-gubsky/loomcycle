@@ -4,7 +4,8 @@ package builtin
 // repository, one direction per sync.
 //
 // A document crosses as its clean Markdown (export_md include_metadata:false,
-// without the provenance line an imported document's export carries) and comes
+// without the provenance line an imported document's export carries, and with
+// every `![[target]]` embed left as that line, never expanded) and comes
 // back split into parts by heading, keyed by heading path as import_md reimport
 // keys them (incomingEditionParts). Both sides are matched against the binding's
 // base, the parts as they were when the two last agreed (document_sync_base.go),
@@ -40,6 +41,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -75,11 +77,18 @@ type gitLocalDoc struct {
 var errGitSyncNoRoundTrip = errors.New("the document's Markdown does not read back as the same parts (a body holding a heading line?), so it cannot be synced by part")
 
 // gitLocalSnapshot renders the document's parts in force as clean Markdown and
-// keys them. The render is export_md's (embeds expanded, no metadata, no
-// provenance line); the parts are that text read back, each paired with the
-// chunk it was rendered from. With omitImages an image's asset is rendered as
-// a link to its chunk (RFC IC Amendment 1), so the text, its parts and its hash
-// do not move when only the image does.
+// keys them. The render is export_md's without its metadata, its provenance
+// line and its embed expansion; the parts are that text read back, each paired
+// with the chunk it was rendered from. With omitImages an image's asset is
+// rendered as a link to its chunk (RFC IC Amendment 1), so the text, its parts
+// and its hash do not move when only the image does.
+//
+// EMBEDS STAY LITERAL. A remote's writer can add an `![[target]]` line, and the
+// person who made the binding may not be the one who runs the sync: expanding
+// one would send the remote a document the sync was never about, picked by the
+// first or read with the rights of the second. It would also replace the
+// author's embed in the remote with a copy of the text. Every sync kind that
+// works on text (git, Skybits, Google Docs) reads the document through here.
 func (d *Document) gitLocalSnapshot(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string, omitImages bool) (gitLocalDoc, error) {
 	roots, byParent, err := d.loadChunkTree(ctx, key, docID)
 	if err != nil {
@@ -90,7 +99,7 @@ func (d *Document) gitLocalSnapshot(ctx context.Context, key sqlmem.ScopeKey, ms
 		return gitLocalDoc{}, fmt.Errorf("document %s has no root", docID)
 	}
 	var b strings.Builder
-	if err := renderChunkTreeImages(d.liveTreeSource(ctx, key, mscope), &b, roots[:1], byParent, 0, false, omitImages); err != nil {
+	if err := renderChunkTreeWith(d.liveTreeSource(ctx, key, mscope), &b, roots[:1], byParent, 0, treeRender{omitImages: omitImages}); err != nil {
 		return gitLocalDoc{}, err
 	}
 	type walked struct{ id, parent, title string }
@@ -327,6 +336,29 @@ type gitDocWork struct {
 	// is compared in (a Skybits binding's canonical Markdown, RFC IC P5); nil
 	// compares the document's text as it is (git).
 	canon func(gitLocalDoc) gitLocalDoc
+	// raw is each part's text as stored (the head's under the root's id), and
+	// readForm the form the remote's reader gives a text: set for a remote whose
+	// reader answers an embed as plain text, nil for git.
+	raw      map[string]string
+	readForm func(string) string
+}
+
+// taken is a text the remote holds for the part id, as this side stores it:
+// with the embeds the part holds here.
+func (w *gitDocWork) taken(id, body string) string {
+	if w.readForm == nil {
+		return body
+	}
+	return embed.Restore(body, w.raw[id], w.readForm)
+}
+
+// rawParts is a document's texts as stored, by chunk id.
+func rawParts(l gitLocalDoc) map[string]string {
+	raw := map[string]string{l.rootID: l.headBody}
+	for _, p := range l.parts {
+		raw[p.c.oldID] = p.c.body
+	}
+	return raw
 }
 
 // snapshotFor reads the document again for w, in the form w compares in.

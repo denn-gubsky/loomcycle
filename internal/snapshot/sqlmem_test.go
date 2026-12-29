@@ -231,9 +231,13 @@ func TestSnapshot_SqlMemPerScopeCap(t *testing.T) {
 		}
 	}
 
-	_, jsonBytes, err := Capture(ctx, s, CaptureOptions{SqlMem: src, SqlMemMaxScopeBytes: 4096})
+	captured, err := CaptureReport(ctx, s, CaptureOptions{SqlMem: src, SqlMemMaxScopeBytes: 4096})
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
+	}
+	jsonBytes := captured.JSON
+	if w := captured.Warnings; len(w) != 1 || !strings.Contains(w[0], "sqlmem scope t1/agent/big is NOT in this snapshot") {
+		t.Errorf("capture warnings = %q, want one naming the scope left out", w)
 	}
 	var env Envelope
 	if err := json.Unmarshal(jsonBytes, &env); err != nil {

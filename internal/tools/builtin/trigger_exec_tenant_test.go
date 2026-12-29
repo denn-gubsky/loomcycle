@@ -211,7 +211,7 @@ func TestTriggerDefs_AuditWarnsOnlyOnRowsExecutingOutsideTheirOwningTenant(t *te
 			t.Fatalf("seed schedule %s: %v", r.name, err)
 		}
 	}
-	if err := wh.Store.WebhookDefSetActive(ctx, "acme", "pre-guard", "whdef_0", "test"); err != nil {
+	if err := wh.Store.WebhookDefSetActive(ctx, "acme", "pre-guard", "whdef_0", "test", store.DefPromoter{}); err != nil {
 		t.Fatalf("set active: %v", err)
 	}
 

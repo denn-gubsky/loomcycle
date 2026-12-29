@@ -73,9 +73,11 @@ auth:
     #   issued_token: { ttl: 12h, agents: [chat/medium], rate: { per_minute: 6, burst: 10 } }
     #   identity_map: { tenant: example, provision: auto, new_user: { status: pending } }
 
-  # Behind a reverse proxy: which peers may say who the client is. Sign-in
-  # throttling counts per client address, so without this every person shares
-  # the proxy's.
+  # SET THIS BEHIND A REVERSE PROXY: the proxy's own address, as loomcycle sees
+  # it. The limits on sign-in count per client address, so without this every
+  # person shares the proxy's, and one person's wrong passwords or tokens block
+  # the others. The server logs a warning that names the peer when it sees a
+  # proxy that is not listed. The address below is an example.
   # trusted_proxies: ["10.0.0.2/32"]
 
 # ─── Tenants ───────────────────────────────────────────────────────────
@@ -83,12 +85,25 @@ auth:
 # Mint one token per person or service, with the operator's token:
 #
 #     loomcycle operator-token create --name alice --tenant example \
-#       --subject alice --scopes substrate:tenant,runs:create,runs:read
+#       --subject alice --scopes substrate:user
 #
-# The token is shown once. Its holder sees that tenant's agents, runs,
-# documents and memory and no other tenant's. (Do not mint substrate:admin
-# unless you mean to replace LOOMCYCLE_AUTH_TOKEN: the first admin token
-# retires it.)
+# The token is shown once. Pick the narrowest scopes that do the job. No level
+# sees another tenant.
+#
+#   substrate:user    isolated member: chats, and sees only their own runs,
+#                     documents and memory.
+#   runs:create,runs:read,channel:publish,channel:read
+#                     member: reads only their own runs, but reads, changes and
+#                     deletes the tenant's shared documents and memory, adds
+#                     their own agents, skills, MCP servers, hooks and
+#                     schedules, uses the tenant's credentials and manages its
+#                     channels. Give it only to people you trust with that data.
+#   substrate:tenant  tenant operator: full control of the tenant, every
+#                     member's chats included.
+#
+# The README beside this file lists what each level can do. (Do not mint
+# substrate:admin unless you mean to replace LOOMCYCLE_AUTH_TOKEN: the first
+# admin token retires it.)
 #
 # A service that needs a fixed token can be declared here instead. The yaml
 # names the variable; the value goes in the secrets file.

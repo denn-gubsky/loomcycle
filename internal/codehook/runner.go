@@ -42,6 +42,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codeslots"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -56,8 +57,8 @@ const (
 	maxDecisionBytes = 1 << 20
 	// maxCallStack stops runaway recursion before it exhausts the stack.
 	maxCallStack = 512
-	// compileTimeout bounds evaluating a body's top level at registration.
-	compileTimeout = time.Second
+	// topLevelLimit bounds evaluating a body's top level at registration.
+	topLevelLimit = time.Second
 	// maxCachedPrograms bounds the compiled-program cache. Only live hooks'
 	// bodies need a slot (a deployment runs a handful of code hooks, well
 	// under this), but the cache is keyed by content, so every replaced or
@@ -76,6 +77,8 @@ type Runner struct {
 	mu    sync.Mutex
 	cache map[string]*list.Element // sha256 of the body → its entry in lru
 	lru   *list.List               // of *cached, most recently run first
+
+	slots *codeslots.Set
 }
 
 // cached is one compiled body in the cache.
@@ -85,44 +88,97 @@ type cached struct {
 }
 
 // New returns a Runner whose bodies ask through interruption. A nil tool makes
-// every Interruption call fail, which the hook's fail mode then decides.
-func New(interruption tools.Tool) *Runner {
-	return &Runner{interruption: interruption, cache: make(map[string]*list.Element), lru: list.New()}
+// every Interruption call fail, which the hook's fail mode then decides. slots is
+// the server's set; nil makes one for this runner alone.
+func New(interruption tools.Tool, slots *codeslots.Set) *Runner {
+	if slots == nil {
+		slots = codeslots.New()
+	}
+	return &Runner{slots: slots, interruption: interruption, cache: make(map[string]*list.Element), lru: list.New()}
 }
 
 var _ hooks.CodeRunner = (*Runner)(nil)
 
 // Compile parses a body and evaluates its top level, and requires it to
 // define hook(ev). The top level runs with no tool bound, so a body cannot ask
-// while it is being registered.
-func (r *Runner) Compile(src string) error {
-	// Checked before parsing, so an oversized body costs nothing. Not cached:
-	// a body refused at registration, or never run, must not hold a slot.
-	prog, err := compile(src)
-	if err != nil {
+// while it is being registered. ctx names the tenant that registers it.
+func (r *Runner) Compile(ctx context.Context, src string) error {
+	// Checked before a slot is taken, so an oversized body costs nothing.
+	if err := checkSize(src); err != nil {
 		return err
 	}
+	slot, err := r.slots.Definitions.Acquire(ctx, tools.RunIdentity(ctx).TenantID, codejs.SlotWait)
+	if err != nil {
+		return fmt.Errorf("compiling the body: %w", err)
+	}
+	defer slot.Close()
 	rt := newRuntime(0, 0)
 	_ = rt.Set("Interruption", rt.NewDynamicObject(unavailableTool{rt}))
-	timer := time.AfterFunc(compileTimeout, func() { rt.Interrupt(errTopLevelTimeout) })
+	// One timer for two limits: compiling the body, then its top level.
+	var evaluating atomic.Bool
+	interrupted := make(chan struct{})
+	timer := time.AfterFunc(codejs.CompileLimit, func() {
+		rt.Interrupt(errTopLevelTimeout)
+		close(interrupted)
+	})
 	defer timer.Stop()
-	if _, err := rt.RunProgram(prog); err != nil {
-		return fmt.Errorf("evaluating the body: %w", err)
+	result := make(chan error, 1) // an abandoned body may still write to it
+	err = slot.Run(ctx, "hook definition", interrupted, func() {
+		// Not cached: a body refused here, or never run, must not take a place.
+		prog, err := compile(src)
+		if err != nil {
+			result <- err
+			return
+		}
+		if !timer.Stop() {
+			result <- codejs.ErrCompileLimit
+			return
+		}
+		evaluating.Store(true)
+		timer.Reset(topLevelLimit)
+		var isHook bool
+		err = codejs.Guard(rt, func() error {
+			_, err := rt.RunProgram(prog)
+			if err == nil {
+				_, isHook = goja.AssertFunction(rt.Get("hook"))
+			}
+			return err
+		})
+		switch {
+		case err != nil:
+			err = fmt.Errorf("evaluating the body: %w", err)
+		case !isHook:
+			err = errors.New("the body defines no top-level hook(ev) function")
+		}
+		result <- err
+	})
+	switch {
+	case errors.Is(err, codeslots.ErrAbandoned) && evaluating.Load():
+		return fmt.Errorf("evaluating the body: %w", errTopLevelTimeout)
+	case errors.Is(err, codeslots.ErrAbandoned):
+		return codejs.ErrCompileLimit
+	case err != nil:
+		return err
 	}
-	if _, ok := goja.AssertFunction(rt.Get("hook")); !ok {
-		return errors.New("the body defines no top-level hook(ev) function")
-	}
-	return nil
+	return <-result
 }
 
 var errTopLevelTimeout = errors.New("the body's top level ran longer than 1s")
 
-// compile parses a body, refusing one over the size limit without parsing it.
-func compile(src string) (*goja.Program, error) {
+func checkSize(src string) error {
 	if len(src) > hooks.MaxCodeBytes {
-		return nil, fmt.Errorf("the body is %d bytes; the limit is %d", len(src), hooks.MaxCodeBytes)
+		return fmt.Errorf("the body is %d bytes; the limit is %d", len(src), hooks.MaxCodeBytes)
 	}
-	prog, err := goja.Compile("hook", src, false)
+	return nil
+}
+
+// compile parses a body, refusing one over the size limit without parsing it.
+// The caller holds a slot: a parse takes long, some never end.
+func compile(src string) (*goja.Program, error) {
+	if err := checkSize(src); err != nil {
+		return nil, err
+	}
+	prog, err := codejs.CompileBody("hook", src)
 	if err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
@@ -130,7 +186,7 @@ func compile(src string) (*goja.Program, error) {
 }
 
 // program returns the compiled body, caching by content so every call of a
-// hook reuses one parse.
+// hook reuses one parse. The caller holds a slot, as for compile.
 func (r *Runner) program(src string) (*goja.Program, error) {
 	sum := sha256.Sum256([]byte(src))
 	key := hex.EncodeToString(sum[:])
@@ -164,10 +220,6 @@ func (r *Runner) program(src string) (*goja.Program, error) {
 
 // Run executes the hook for one call and returns its decision.
 func (r *Runner) Run(ctx context.Context, h *hooks.Hook, event string, payload any) (hooks.CodeDecision, error) {
-	prog, err := r.program(h.Code)
-	if err != nil {
-		return hooks.CodeDecision{}, err
-	}
 	ev, err := eventValue(event, payload)
 	if err != nil {
 		return hooks.CodeDecision{}, err
@@ -206,7 +258,7 @@ func (r *Runner) Run(ctx context.Context, h *hooks.Hook, event string, payload a
 		}
 	}
 	for {
-		ret, next, err := r.runOnce(ctx, prog, ev, recorded, seed, anchor, h.Timeout)
+		ret, next, err := r.runOnce(ctx, h, ev, recorded, seed, anchor)
 		if err != nil {
 			return hooks.CodeDecision{}, err
 		}
@@ -277,14 +329,37 @@ type call struct{ input json.RawMessage }
 
 // runOnce runs the body once, replaying recorded. It returns the value hook(ev)
 // returned, or the next call to make.
-func (r *Runner) runOnce(ctx context.Context, prog *goja.Program, ev map[string]any, recorded []record, seed uint32, anchor int64, budget time.Duration) (json.RawMessage, *call, error) {
+func (r *Runner) runOnce(ctx context.Context, h *hooks.Hook, ev map[string]any, recorded []record, seed uint32, anchor int64) (json.RawMessage, *call, error) {
+	// The run's tenant holds the slot, not the hook's: a shared hook that one
+	// tenant's input makes run on must not be refused to the others. The wait is
+	// not the body's, so it does not spend the hook's timeout.
+	tenant := tools.RunIdentity(ctx).TenantID
+	if tenant == "" {
+		tenant = h.Tenant
+	}
+	slot, err := r.slots.Hooks.Acquire(ctx, tenant, codejs.SlotWait)
+	if errors.Is(err, codeslots.ErrNoSlot) {
+		return nil, nil, fmt.Errorf("%w: %w", hooks.ErrNotRun, err)
+	} else if err != nil {
+		return nil, nil, err
+	}
+	defer slot.Close()
+
+	budget := h.Timeout
 	rt := newRuntime(seed, anchor)
 	st := &replay{rt: rt, recorded: recorded}
 	_ = rt.Set("Interruption", rt.NewDynamicObject(&interruptionTool{rt: rt, st: st}))
 
 	stop := make(chan struct{})
 	defer close(stop)
+	interrupted := make(chan struct{})
 	safego.Go(ctx, "codehook.watch", func() {
+		defer func() {
+			// Every way out of the watcher but stop has interrupted the body.
+			if interruptCause(st.cause.Load()) != causeNone {
+				close(interrupted)
+			}
+		}()
 		// A watcher that panicked would leave a looping body with no time
 		// limit: stop the body instead (fail closed), as the run's own
 		// lifetime watcher does. The interrupt is retried under its own
@@ -300,36 +375,63 @@ func (r *Runner) runOnce(ctx context.Context, prog *goja.Program, ev map[string]
 		watched = true
 	})
 
-	ret, err := func() (goja.Value, error) {
-		if _, err := rt.RunProgram(prog); err != nil {
-			return nil, err
+	// The body's until Run returns without ErrAbandoned: an abandoned body may
+	// write them at any time later.
+	var (
+		out      json.RawMessage
+		invalid  error // the body returned something that is no decision
+		parseErr error
+		bodyErr  error
+	)
+	err = slot.Run(ctx, "hook "+h.Name, interrupted, func() {
+		var prog *goja.Program
+		if prog, parseErr = r.program(h.Code); parseErr != nil {
+			return
 		}
-		fn, ok := goja.AssertFunction(rt.Get("hook"))
-		if !ok {
-			return nil, errors.New("the body defines no top-level hook(ev) function")
-		}
-		return fn(goja.Undefined(), codejs.StableJSValue(rt, ev))
-	}()
-	if err == nil {
+		bodyErr = codejs.Guard(rt, func() error {
+			if _, err := rt.RunProgram(prog); err != nil {
+				return err
+			}
+			fn, ok := goja.AssertFunction(rt.Get("hook"))
+			if !ok {
+				return errors.New("the body defines no top-level hook(ev) function")
+			}
+			ret, err := fn(goja.Undefined(), codejs.StableJSValue(rt, ev))
+			if err == nil {
+				out, invalid = exportDecision(ret)
+			}
+			return err
+		})
+	})
+	abandoned := errors.Is(err, codeslots.ErrAbandoned)
+	if err != nil && !abandoned {
+		return nil, nil, fmt.Errorf("the hook failed: %w", err)
+	}
+	if !abandoned && parseErr != nil {
+		return nil, nil, parseErr
+	}
+	if !abandoned && bodyErr == nil {
 		// The body returned. The watcher may still fire in the instant after
 		// (an interrupt then lands on a runtime nobody uses), so a finished body
 		// is never reported as timed out or cancelled.
-		out, err := exportDecision(ret)
-		return out, nil, err
+		return out, nil, invalid
 	}
-	switch cause := interruptCause(st.cause.Load()); {
-	case cause == causeCancel:
+	switch interruptCause(st.cause.Load()) {
+	case causeCancel:
 		return nil, nil, ctx.Err()
-	case cause == causeTimeout:
+	case causeTimeout:
 		return nil, nil, fmt.Errorf("the hook ran longer than its %s timeout", budget)
-	case cause == causeWatcherFailed:
+	case causeWatcherFailed:
 		return nil, nil, errWatcherFailed
+	}
+	// Not interrupted, so not abandoned: st is the caller's again.
+	switch {
 	case st.diverged != "":
 		return nil, nil, errors.New(st.diverged)
 	case st.next != nil:
 		return nil, st.next, nil
 	default:
-		return nil, nil, thrown(err)
+		return nil, nil, thrown(bodyErr)
 	}
 }
 
@@ -576,11 +678,10 @@ func decode(raw json.RawMessage) (hooks.CodeDecision, error) {
 // thrown describes an error the body threw. A reference to any other tool is
 // a ReferenceError, and says so: Interruption is the only tool a hook has.
 func thrown(err error) error {
-	msg := err.Error()
-	var ex *goja.Exception
-	if errors.As(err, &ex) {
-		msg = ex.Error()
+	if codejs.IsStackOverflow(err) {
+		return fmt.Errorf("the hook threw: its functions call each other more than %d deep", maxCallStack)
 	}
+	msg := err.Error()
 	if strings.Contains(msg, "ReferenceError") {
 		return fmt.Errorf("the hook threw: %s (a code hook's only tool is Interruption)", msg)
 	}

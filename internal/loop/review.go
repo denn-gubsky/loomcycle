@@ -225,6 +225,7 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 	pp := newParkPause(ctx, opts.PauseGate)
 	defer pp.done()
 	expiredWhilePaused := false
+	lendRetry := lendSlotToPark(ctx, opts) // a reviewer's time holds no run slot
 	// handle acts on one message from the steer queue; the bool reports that
 	// it ended the hold, with the outcome.
 	handle := func(m steer.Message) (reviewOutcome, bool) {
@@ -271,6 +272,9 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 			queue = nil
 		}
 		select {
+		case <-lendRetry:
+			lendRetry = lendSlotToPark(ctx, opts)
+			continue
 		case <-pp.declared():
 			pp.onDeclared()
 			continue
@@ -312,6 +316,7 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 			if opts.OnHeartbeat != nil {
 				opts.OnHeartbeat()
 			}
+			lendRetry = lendSlotToPark(ctx, opts) // what kept the slot in use may have ended
 			// A disarm is an approval, held back while paused like any other.
 			if heldBy == "" && !pp.recording() && !opts.reviewAtBoundary(ctx) {
 				return messages, lastCtxTokens, reviewApproved

@@ -30,9 +30,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -139,11 +141,11 @@ func (s *Server) renderMetricsProm(w http.ResponseWriter, view promView) {
 	writeGauge(w, "loomcycle_concurrency_queued",
 		"Runs waiting in the queue for a slot (semaphore queued count).",
 		replicaLabels, float64(semStats.Queued))
-	// A lent run holds no slot and is not queued, yet counts against the queue
-	// bound with the queued ones: without this series the queue looks to have
-	// room that admission refuses.
+	// A lent run holds no slot and is not queued, yet is alive, and one waiting
+	// for a lane counts against the queue bound with the queued ones: without
+	// this series the queue looks to have room that admission refuses.
 	writeGauge(w, "loomcycle_concurrency_lent",
-		"Admitted runs that lent their slot while a model call waits for a provider lane; they count against the queue bound with the queued runs.",
+		"Admitted runs that lent their slot while they wait: for a provider lane (these count against the queue bound with the queued runs) or for a person (these do not).",
 		replicaLabels, float64(semStats.Lent))
 
 	// TODO(RFC BL): per-scope memory footprint gauge (row count / bytes per
@@ -313,6 +315,15 @@ func (s *Server) renderMetricsProm(w http.ResponseWriter, view promView) {
 		fmt.Fprintf(w, "loomcycle_goroutine_panics_total%s %d\n", mergeLabels(replicaLabels, map[string]string{"goroutine": n}), gpanics[n])
 	}
 	fmt.Fprintln(w)
+	if s.codeSlots != nil {
+		fmt.Fprintln(w, "# HELP loomcycle_codejs_abandoned_bodies Code agent and code hook bodies on this replica that did not stop when their time was up and still use a processor core.")
+		fmt.Fprintln(w, "# TYPE loomcycle_codejs_abandoned_bodies gauge")
+		bodies := s.codeSlots.Abandoned()
+		for _, kind := range slices.Sorted(maps.Keys(bodies)) {
+			fmt.Fprintf(w, "loomcycle_codejs_abandoned_bodies%s %d\n", mergeLabels(replicaLabels, map[string]string{"kind": kind}), bodies[kind])
+		}
+		fmt.Fprintln(w)
+	}
 	writeOTELCounters(w, replicaLabels, lcotel.Stats())
 
 	// Build info as a single-series gauge=1 with version metadata as

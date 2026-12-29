@@ -6995,19 +6995,30 @@ func (d *Document) renderChunkTree(ctx context.Context, key sqlmem.ScopeKey, msc
 
 // renderChunkTreeFrom is renderChunkTree over any source.
 func renderChunkTreeFrom(src chunkTreeSource, b *strings.Builder, rows []chunkRow, byParent map[string][]chunkRow, depth int, includeMeta bool) error {
-	return renderChunkTreeImages(src, b, rows, byParent, depth, includeMeta, false)
-}
-
-// renderChunkTreeImages is renderChunkTreeFrom that, with omitImages, writes an
-// image chunk's asset as a link to the chunk (gitImagePlaceholder) instead of
-// its bytes: a git binding's images:omit (RFC IC Amendment 1). export_md never
-// omits.
-func renderChunkTreeImages(src chunkTreeSource, b *strings.Builder, rows []chunkRow, byParent map[string][]chunkRow, depth int, includeMeta, omitImages bool) error {
 	// RFC BS Phase 2b — expand `![[…]]` embeds ONLY in clean mode. In
 	// metadata/round-trip mode the body stays verbatim, or an
 	// export(include_metadata=true)→import_md would bake the expanded copy in
 	// and lose the embed.
-	return walkChunkTreeFrom(src, rows, byParent, depth, !includeMeta, func(c treeChunk) error {
+	return renderChunkTreeWith(src, b, rows, byParent, depth, treeRender{includeMeta: includeMeta, expandEmbeds: !includeMeta})
+}
+
+// treeRender is how renderChunkTreeWith writes a tree.
+type treeRender struct {
+	// includeMeta writes each chunk's loom comment.
+	includeMeta bool
+	// expandEmbeds puts an embed's target text in its place, as far as the
+	// caller may read it. Only for a text that goes to that caller: a document
+	// sync never sets it (gitLocalSnapshot).
+	expandEmbeds bool
+	// omitImages writes an image chunk's asset as a link to the chunk
+	// (gitImagePlaceholder) instead of its bytes: a git binding's images:omit
+	// (RFC IC Amendment 1). export_md never omits.
+	omitImages bool
+}
+
+// renderChunkTreeWith is renderChunkTreeFrom with each choice given.
+func renderChunkTreeWith(src chunkTreeSource, b *strings.Builder, rows []chunkRow, byParent map[string][]chunkRow, depth int, opt treeRender) error {
+	return walkChunkTreeFrom(src, rows, byParent, depth, opt.expandEmbeds, func(c treeChunk) error {
 		row, cb := c.row, c.body
 		level := c.depth + 1
 		if level > 6 {
@@ -7017,7 +7028,7 @@ func renderChunkTreeImages(src chunkTreeSource, b *strings.Builder, rows []chunk
 		// so a multi-line title can't split the heading and corrupt the doc.
 		title := headingReplacer.Replace(row.Title)
 		b.WriteString(strings.Repeat("#", level) + " " + title + "\n")
-		if includeMeta {
+		if opt.includeMeta {
 			meta := map[string]any{"id": row.ID}
 			if row.Type != "" {
 				meta["type"] = row.Type
@@ -7040,7 +7051,7 @@ func renderChunkTreeImages(src chunkTreeSource, b *strings.Builder, rows []chunk
 		case row.Type == "mermaid" && cb.Body != "":
 			b.WriteString("\n```mermaid\n" + cb.Body + "\n```\n")
 		case row.Type == "image":
-			if c.hasAsset && omitImages {
+			if c.hasAsset && opt.omitImages {
 				b.WriteString("\n" + gitImagePlaceholder(cb.Body, row.ID) + "\n")
 			} else if c.hasAsset {
 				b.WriteString("\n![" + imgAltForExport(cb.Body) + "](data:" + c.assetMT + ";base64," + base64.StdEncoding.EncodeToString(c.asset) + ")\n")

@@ -36,7 +36,12 @@ type childWakeRun struct {
 // gate that allows every wake, then applies mutate.
 func startChildWakeRun(t *testing.T, responses [][]providers.Event, mutate func(*RunOptions, *childWakeRun)) *childWakeRun {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	return startChildWakeRunCtx(t, context.Background(), responses, mutate)
+}
+
+func startChildWakeRunCtx(t *testing.T, ctx context.Context, responses [][]providers.Event, mutate func(*RunOptions, *childWakeRun)) *childWakeRun {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
 	r := &childWakeRun{
 		q:      make(chan steer.Message, 8),
 		prov:   &fakeProvider{responses: responses},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ type fakeCodeRunner struct {
 	events []string
 }
 
-func (f *fakeCodeRunner) Compile(string) error { return nil }
+func (f *fakeCodeRunner) Compile(context.Context, string) error { return nil }
 func (f *fakeCodeRunner) Run(ctx context.Context, _ *Hook, event string, _ any) (CodeDecision, error) {
 	f.events = append(f.events, event)
 	return f.decide(ctx)
@@ -163,5 +164,31 @@ func TestDispatcher_ATenantCodeHookRunsOnItsTenantsRuns(t *testing.T) {
 	d := codeDispatcher(t, run, &Hook{Tenant: "acme", Owner: "t", Name: "gate", Phase: PhasePre, Code: "function hook(ev) {}"})
 	if out := d.RunPre(context.Background(), Identity{Agent: "a", Tenant: "acme"}, ToolCall{ID: "t1", Name: "Read"}); out.Deny == nil || out.Deny.Text != "ran" {
 		t.Errorf("outcome = %+v", out)
+	}
+}
+
+// A body the server did not run may be the one that guards the call, and the
+// one it guards against can cause that: open hooks fail closed here.
+func TestDispatcher_ACodeHookThatWasNotRunFailsClosed(t *testing.T) {
+	r := &fakeCodeRunner{decide: func(context.Context) (CodeDecision, error) {
+		return CodeDecision{}, fmt.Errorf("%w: busy", ErrNotRun)
+	}}
+	run := func(phase Phase) *Dispatcher {
+		return codeDispatcher(t, r, &Hook{Owner: "x", Name: "gate", Phase: phase, FailMode: FailOpen, Code: "function hook(ev) {}"})
+	}
+	ctx, ident, call := context.Background(), Identity{Agent: "a"}, ToolCall{ID: "t1", Name: "Read"}
+	if out := run(PhasePre).RunPre(ctx, ident, call); out.Deny == nil {
+		t.Error("pre: the call went ahead")
+	}
+	if out := run(PhasePost).RunPost(ctx, ident, call, ToolResult{Text: "secret"}); !out.Result.IsError || strings.Contains(out.Result.Text, "secret") {
+		t.Errorf("post: result = %+v, want it discarded", out.Result)
+	}
+	for _, phase := range []Phase{PhaseAgentStart, PhaseSubagentStart, PhaseSubagentStop, PhasePreCompact} {
+		if out := run(phase).RunGate(ctx, ident, phase, LifecycleInfo{}); !out.Denied {
+			t.Errorf("%s: what it guards went ahead", phase)
+		}
+	}
+	if out := run(PhaseAgentStop).RunAgentStop(ctx, ident, LifecycleInfo{}); out.Kind != StopHold {
+		t.Errorf("agent_stop: %s, want a hold", out.Kind)
 	}
 }

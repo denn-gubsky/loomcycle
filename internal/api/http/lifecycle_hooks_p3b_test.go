@@ -331,7 +331,7 @@ func (r *runRecordingTool) Execute(ctx context.Context, _ json.RawMessage) (tool
 func TestRunEnd_ACodeHooksNotifyIsMadeOnTheRun(t *testing.T) {
 	h := newReviewHarness(t)
 	rec := &runRecordingTool{}
-	h.srv.SetCodeHookRunner(codehook.New(rec))
+	h.srv.SetCodeHookRunner(codehook.New(rec, nil))
 	register(t, h.srv, &hooks.Hook{Owner: "ops", Name: "tell", Phase: hooks.PhaseRunEnd,
 		Code: `function hook(ev) { Interruption.notify({message: "ended " + ev.status}); }`})
 	runID, _, frames, stop := h.start(`{"agent":"writer","segments":[{"role":"user","content":[{"type":"trusted-text","text":"write the plan"}]}]}`)

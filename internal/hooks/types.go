@@ -19,6 +19,7 @@ package hooks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -412,13 +413,27 @@ type Decision struct {
 	AdditionalContext string
 }
 
+// ErrNotRun: the server did not run the hook's body, since too many bodies run
+// already. Whoever makes the others run on can cause it, and may be the one the
+// hook is there to stop, so it counts as a failure of a closed hook whatever the
+// hook's own fail mode.
+var ErrNotRun = errors.New("the hook was not run")
+
+// FailModeFor is the fail mode that applies to err, an error of h.
+func FailModeFor(h *Hook, err error) FailMode {
+	if errors.Is(err, ErrNotRun) {
+		return FailClosed
+	}
+	return failModeOf(h)
+}
+
 // CodeRunner runs a code-js hook body. It lives outside this package so the
 // dispatcher does not depend on the JavaScript engine; the server installs one
 // only when code hooks are enabled.
 type CodeRunner interface {
 	// Compile parses a code body without running it, so a broken body is
 	// refused at registration rather than at its first matching call.
-	Compile(src string) error
+	Compile(ctx context.Context, src string) error
 	// Run executes the hook for one call. event names what is being decided
 	// ("pre_tool_use", "post_tool_use", "post_tool_use_failure"); payload is
 	// the same call a webhook would receive. It returns the hook's decision,

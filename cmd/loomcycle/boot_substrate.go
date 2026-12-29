@@ -69,8 +69,9 @@ func (b *boot) wireSubstrateTools() {
 		Store:               storeIface,
 		MaxDescriptionBytes: builtin.DefMaxDescriptionBytes,
 	}
-	codeHookRunner := codehook.New(interruptionTool)
+	codeHookRunner := codehook.New(interruptionTool, b.pr.codeSlots)
 	srv.SetCodeHookRunner(codeHookRunner)
+	srv.SetCodeSlots(b.pr.codeSlots)
 	hookDefTool.CompileCode = codeHookRunner.Compile
 	srv.SetHookDefTool(hookDefTool)
 	// A hook's webhook headers bind credentials the same way an MCP server's do:

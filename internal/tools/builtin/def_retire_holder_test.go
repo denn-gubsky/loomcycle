@@ -20,7 +20,7 @@ import (
 // every run before any of this, so only its off-run cases apply.
 func TestRetireOfActive_OnlyTheNamesHolderRetiresOrRestoresIt(t *testing.T) {
 	member := []string{auth.ScopeRunsCreate}
-	for _, f := range guardPathFamilies(t) {
+	for _, f := range append(guardPathFamilies(t), triggerGuardPathFamilies(t)...) {
 		if f.name == "agent" {
 			// AgentDef clears the pointer on retire and has its own test
 			// (guardRetireOfActive).

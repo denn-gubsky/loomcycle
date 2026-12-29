@@ -81,7 +81,7 @@ func askFixture(t *testing.T, timeout time.Duration) (*fixture, *fakeRuns, *chan
 	f.w.cfg.Runs = runs
 	// A code body asks through the same tool, as the server wires it.
 	disp := hooks.NewDispatcher(nil, nil)
-	disp.SetCodeRunner(codehook.New(it))
+	disp.SetCodeRunner(codehook.New(it, nil))
 	f.w.cfg.Dispatcher = disp
 	return f, runs, bus
 }

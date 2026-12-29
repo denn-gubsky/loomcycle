@@ -26,8 +26,8 @@ type detachedLoop struct {
 	// store sees it.
 	emit func(providers.Event)
 	// teardown releases what the run registered (steer queue, pause gate,
-	// cancel registry entry, span, cancel func). It runs once, after the run
-	// has finished — or panicked.
+	// cancel registry entry, span, cancel func) and its run slot. It runs
+	// once, after the run has finished — or panicked.
 	teardown func()
 }
 

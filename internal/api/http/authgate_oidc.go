@@ -43,9 +43,17 @@ const (
 	loginCookiePlain  = "lc_login"
 	// loginStartWindow / loginStartLimit bound how many logins one client
 	// source may start: each start writes a state row, so an unauthenticated
-	// caller must not be able to fill the table.
+	// caller must not be able to fill the table. A start checks no secret, so
+	// the limit guards storage and not guessing, and leaves room for an office
+	// signing in from one address. Failed attempts have limits of their own.
 	loginStartWindow = 10 * time.Minute
-	loginStartLimit  = 30
+	loginStartLimit  = 300
+	// loginStartProxyLimit bounds a peer that names its clients but is not in
+	// auth.trusted_proxies (startLimit.perPeer).
+	loginStartProxyLimit = 10 * loginStartLimit
+	// loginReturnToMax bounds the return_to a state row keeps. The longest
+	// honest one carries an app's whole authorize request.
+	loginReturnToMax = 16 << 10
 )
 
 // redirectGate is a gate whose interactive login is a redirect to a
@@ -147,14 +155,10 @@ func loginRedirect(w http.ResponseWriter, r *http.Request, gate, code string) {
 }
 
 // loginStartAllowed counts one login start for the client source and
-// reports whether it may go ahead. A throttle read failure refuses.
+// reports whether it may go ahead.
 func (s *Server) loginStartAllowed(ctx context.Context, r *http.Request) bool {
-	h, err := s.hasher()
-	if err != nil {
-		return false
-	}
-	key := "loginstart:" + h.Hash("login-start-source\x00"+throttleSourceKey(s.clientSource(r)))
-	return s.AuthGuard().Spend(ctx, key, loginStartWindow, loginStartLimit)
+	return s.startAllowed(ctx, r, startLimit{name: "login", window: loginStartWindow,
+		perClient: loginStartLimit, perPeer: loginStartProxyLimit})
 }
 
 // loginStart is what a started login is for.
@@ -220,7 +224,7 @@ func (s *Server) handleRedirectLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	returnTo, ok := identity.SafeReturnTo(r.URL.Query().Get("return_to"), gateAllowedReturnTo(cfg))
-	if !ok {
+	if !ok || len(returnTo) > loginReturnToMax {
 		loginRedirect(w, r, name, "return_to_refused")
 		return
 	}

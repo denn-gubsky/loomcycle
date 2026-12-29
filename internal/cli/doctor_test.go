@@ -82,6 +82,7 @@ func (s *stubConfig) HostEngineCommands() bool                     { return s.ho
 
 func (s *stubConfig) ProviderPriorityList() []string  { return s.providers }
 func (s *stubConfig) ConfigWarnings() []string        { return s.configWarnings }
+func (s *stubConfig) ProxyThrottleWarning() string    { return "" }
 func (s *stubConfig) AgentProviderHints() []string    { return s.agentProviders }
 func (s *stubConfig) UserTierProviderHints() []string { return s.tierProviders }
 func (s *stubConfig) ProviderAPIKeyEnv(id string) string {

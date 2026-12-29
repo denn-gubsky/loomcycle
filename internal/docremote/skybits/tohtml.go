@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"html"
+	"regexp"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -14,6 +15,8 @@ import (
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
 
 // MaxMarkdownBytes bounds the Markdown ToHTML renders.
@@ -24,7 +27,7 @@ const MaxMarkdownBytes = 8 << 20
 // default): a chunk's text goes out as text, whoever wrote it.
 var md = goldmark.New(
 	goldmark.WithExtensions(east.Table, east.Strikethrough, east.TaskList),
-	goldmark.WithParserOptions(parser.WithASTTransformers(util.Prioritized(skybitsShape{}, 100))),
+	goldmark.WithParserOptions(embed.Parser(), parser.WithASTTransformers(util.Prioritized(skybitsShape{}, 100))),
 	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(skybitsRender{}, 100))),
 )
 
@@ -38,8 +41,16 @@ func ToHTML(src string) (string, error) {
 		return "", fmt.Errorf("skybits: render Markdown: %w", err)
 	}
 	out := strings.ReplaceAll(b.String(), "<!-- raw HTML omitted -->", "")
+	out = urlAttrRe.ReplaceAllStringFunc(out, func(m string) string {
+		i := strings.IndexByte(m, '"') + 1
+		return m[:i] + embed.EscapeURL(m[i:])
+	})
 	return strings.TrimSpace(out), nil
 }
+
+// urlAttrRe is a URL in goldmark's output up to an IPv6 host, whose brackets
+// goldmark escapes. Text cannot match: it holds no plain quote.
+var urlAttrRe = regexp.MustCompile(` (?:href|src)="[A-Za-z][A-Za-z0-9+.-]*://[^/?#"]*%5[Dd]`)
 
 // SectionHTML is a whole section: its heading at level (clamped to 1..6), then
 // its body.

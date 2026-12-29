@@ -279,7 +279,15 @@ A tool the loop returns as an error surfaces as a **catchable** JS
 goja's capability surface IS the boundary. There is **no** ambient `fetch`
 / XHR, no direct filesystem, no `require`, no `setTimeout` / `setInterval`.
 `eval` and the `Function` constructor are deleted from the runtime before
-your code runs. Capabilities reach the JS **only** as `tools`
+your code runs, and the constructor every function inherits throws an
+`EvalError`: a body cannot build code from a string. When the agent is
+created, code is refused that is over 256 KiB, nests more than 500 levels deep,
+chains more than 2,000 operators, calls or members (`a + b + c`), or has
+regular expressions that would take more than about 64 MB to compile, all of
+them together: counted repeats are written out, so `(?:...){1000}` takes a
+thousand times what is in it. Functions that call each other more than 2,000
+deep fail the run.
+Capabilities reach the JS **only** as `tools`
 bindings dispatched by the loop: outbound HTTP via the `WebFetch` / `HTTP`
 built-ins (or an MCP server) under the agent's `allowed_hosts`; filesystem
 via the `Read` tool with operator-configured roots; time-based scheduling
@@ -288,6 +296,11 @@ via ScheduleDef. A capability not in `tools` is simply absent.
 > The sandbox protects loomcycle from the *runtime* handing the JS more
 > capability than `tools` granted. It does **not** protect you
 > from your own code's logic — that is the operator's trust posture.
+>
+> Nor does it protect the server from a body that means harm: a body runs
+> inside the loomcycle process and can end it, for every tenant. Who may write
+> one, and what limits that, is in
+> [`docs/security/posture.md`](https://github.com/denn-gubsky/loomcycle/blob/main/docs/security/posture.md).
 
 ## Determinism
 
@@ -354,7 +367,16 @@ tests and snapshot equality.
   allowance is the run's remaining budget, not a fresh timeout each turn), and
   a turn that starts with none left fails at once. (A very high hard ceiling
   on turns remains as a pure runaway backstop; reaching it means a
-  non-terminating tool-call loop, not a too-small cap.)
+  non-terminating tool-call loop, not a too-small cap.) One stretch of
+  JavaScript between two tool calls may take at most 5 minutes, however large
+  the budget is; the time starts again at every tool call.
+- **A built-in call is not interrupted, but it is not waited for.** The
+  interrupt works between instructions. A single call that runs on, such as a
+  regular expression that backtracks, is left about 2 seconds after the budget
+  ends or the run is cancelled: the run ends, and the call keeps a processor
+  core until it is done. At most 8 code-agent turns of a tenant run at once
+  on a server, such calls included. A turn over that waits, and when such calls
+  hold all 8 it fails with `code_agent_refused`.
 - **Waiting does not spend the budget.** While `run()` is blocked waiting, the
   run is parked and its budget clock stops. Every wait counts:
   - `Agent` `spawn` and `parallel_spawn`, while the children run (in

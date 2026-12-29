@@ -66,6 +66,10 @@ const (
 	// routes. Generous: a NAT'd office refreshes through one address.
 	oauthThrottleWindow = 10 * time.Minute
 	oauthThrottleLimit  = 300
+	// oauthAuthorizeProxyLimit bounds the authorize requests for one client of
+	// a peer that names its clients but is not in auth.trusted_proxies
+	// (startLimit.perPeer).
+	oauthAuthorizeProxyLimit = 10 * oauthThrottleLimit
 )
 
 // Refusal reasons for a family, in its row and the audit record.
@@ -146,8 +150,10 @@ func (s *Server) oauthIssuer() string {
 	return strings.TrimRight(strings.TrimSpace(s.cfg().Env.PublicURL), "/")
 }
 
-// oauthAllowed counts one request for (client, source) and reports whether it
-// may go ahead. A throttle read failure refuses.
+// oauthAllowed counts one request for (client, source) at an endpoint that
+// takes a credential, and reports whether it may go ahead. A throttle read
+// failure refuses. It bounds guesses at a client's secret, so the source is
+// never a client that an unlisted proxy names.
 func (s *Server) oauthAllowed(ctx context.Context, r *http.Request, client string) bool {
 	h, err := s.hasher()
 	if err != nil {
@@ -259,7 +265,10 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !s.oauthAllowed(ctx, r, client.ID) {
+	// A start, which takes no credential, so its count is apart from
+	// oauthAllowed's.
+	if !s.startAllowed(ctx, r, startLimit{name: "authorize\x00" + client.ID, window: oauthThrottleWindow,
+		perClient: oauthThrottleLimit, perPeer: oauthAuthorizeProxyLimit}) {
 		oauthErrorPage(w, r, http.StatusTooManyRequests, "oauth.throttled.title", "oauth.throttled.body")
 		return
 	}

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,7 +54,7 @@ type HookDef struct {
 
 	// CompileCode parses a code-js body. nil (no runner wired) refuses a
 	// code body: one nothing compiled must not be stored.
-	CompileCode func(src string) error
+	CompileCode func(ctx context.Context, src string) error
 
 	// MaxDescriptionBytes caps the free-text rationale on create/fork. 0 = no
 	// cap. (The hook's own description is capped by hooks.MaxDescriptionBytes.)
@@ -238,11 +240,14 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 		if h.CompileCode == nil {
 			return errResult(fmt.Sprintf("%s: a code-js body cannot be compiled here (no code-hook runner is wired)", op)), nil
 		}
-		if err := h.CompileCode(def.Body.Code); err != nil {
+		if err := h.CompileCode(ctx, def.Body.Code); err != nil {
 			return errResult(fmt.Sprintf("%s: body.code: %s", op, err)), nil
 		}
 	}
 	if err := requireAuthorBoundSigningSecret(ctx, h.Credentials, def.Body); err != nil {
+		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
+	}
+	if err := requireAuthorBoundHeaderCredentials(ctx, h.Credentials, def.Body); err != nil {
 		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
 	}
 	if h.MaxDescriptionBytes > 0 && len(in.Description) > h.MaxDescriptionBytes {
@@ -328,6 +333,44 @@ func requireAuthorBoundSigningSecret(ctx context.Context, creds *PeerCredentials
 	}
 	if !usable {
 		return fmt.Errorf("body.signing_secret %q is restricted by allowed_urls to URLs that do not cover body.url %q", body.SigningSecret, body.URL)
+	}
+	return nil
+}
+
+// requireAuthorBoundHeaderCredentials holds the credentials a NON-ADMIN author
+// names in an http body's headers to what MCPServerDef.credentialRefusal holds
+// a server's to: the tenant-level credential of that name must exist in the
+// author's tenant, be restricted to URLs, and cover body.url. Unlike a signing
+// secret the value itself is sent, to a url the same author chose, so one with
+// no allowed_urls is refused too. Admins, forks and an author with no tenant
+// are treated as by requireAuthorBoundSigningSecret.
+//
+// Assumed residual, as there: a user- or agent-scope credential of the same
+// name outranks the tenant's for a run and is not checked here; one restricted
+// by allowed_urls is still held to them when the hook is called.
+func requireAuthorBoundHeaderCredentials(ctx context.Context, creds *PeerCredentials, body hooks.DefBody) error {
+	if callerHasOperatorAuthority(ctx) {
+		return nil
+	}
+	tenantID := tools.RunIdentity(ctx).TenantID
+	for _, header := range slices.Sorted(maps.Keys(body.Headers)) {
+		for _, name := range credential.RefNames(body.Headers[header]) {
+			at := fmt.Sprintf("body.headers[%q] $cred:%s", header, name)
+			if tenantID == "" {
+				return fmt.Errorf("%s may not be set by an author with no tenant: the definition would be shared by every tenant", at)
+			}
+			found, restricted, covers, err := creds.restrictedFor(ctx, tenantID, name, body.URL)
+			switch {
+			case err != nil:
+				return fmt.Errorf("%s: the credential could not be read", at)
+			case !found:
+				return fmt.Errorf("%s names no tenant-level credential in tenant %q; an admin may write this hook, or an operator may create the credential restricted to URLs covering body.url", at, tenantID)
+			case !restricted:
+				return fmt.Errorf("%s is not restricted to URLs; only a credential whose allowed_urls cover body.url may be sent to it", at)
+			case !covers:
+				return fmt.Errorf("%s is restricted by allowed_urls to URLs that do not cover body.url %q", at, body.URL)
+			}
+		}
 	}
 	return nil
 }

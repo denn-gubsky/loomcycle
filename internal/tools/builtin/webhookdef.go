@@ -78,7 +78,8 @@ const webhookDefDescription = `Author, fork, retire, and inspect inbound webhook
 	`key you named did not count. A fork merges user_credentials and user_credentials_from_env key by key with ` +
 	`the parent's; an empty value removes a key. ` +
 	`get also returns status.deliveries: how the webhook's deliveries ended (accepted, duplicate, ping, ignored, filtered, refused by reason, other), ` +
-	`summed over its versions and every replica and up to 30 seconds behind.`
+	`summed over its versions and every replica and up to 30 seconds behind. ` +
+	triggerDefReadDescription
 
 const webhookDefInputSchema = `{
   "type": "object",
@@ -176,6 +177,13 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	}
 	if _, ok := s.Cfg.Webhooks[in.Name]; ok {
 		return errResult(fmt.Sprintf("create: name %q matches a static cfg.Webhooks entry — use `fork` to derive a new version", in.Name)), nil
+	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilyWebhook, s.staticWebhook, "create", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
 	}
 
 	def, err := s.buildDefinition(in.Name, "", in.Overlay)
@@ -276,16 +284,13 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
 		}
 	}
-	resp := webhookRowResponse(created, promote)
+	resp := s.rowResponse(s.reader(ctx), created)
+	resp["promoted"] = promote
 	resupply.annotate(resp)
 	if actDropped {
 		resp["act_as_user_dropped"] = actAsUserDropped
@@ -368,6 +373,13 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	if err := s.checkScopeForName(policy, in.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
+	// Before any version is written, so a refused promote leaves none behind.
+	promote := in.Promote == nil || *in.Promote
+	if promote {
+		if err := memberPromoteGuard(ctx, s.Store, defFamilyWebhook, s.staticWebhook, "fork", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
+			return errResult(err.Error()), nil
+		}
+	}
 
 	// RFC N: fork resolves the parent within the caller's own tenant first
 	// (then the shared "" base); the new version's def-ROW owning tenant is
@@ -447,9 +459,22 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 		}
 	}
 
-	def, err := s.buildDefinition(in.Name, string(parent.Definition), in.Overlay)
+	reader := s.reader(ctx)
+	parentBody, dropped, err := reader.inheritedBody(webhookTriggerRow(parent))
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	def, err := s.buildDefinition(in.Name, string(parentBody), in.Overlay)
+	if err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	// Only a spawned run takes credentials; another delivery lost nothing.
+	if len(dropped) > 0 && (def.Delivery == "" || def.Delivery == "spawn") {
+		var listed []string
+		if def.CaptureDisabled != nil {
+			listed = def.CaptureDisabled.StrippedCredentials
+		}
+		def.CaptureDisabled = &mergedWebhookCaptureDisabled{StrippedCredentials: withDropped(listed, dropped)}
 	}
 	// A parent restored without its literal credentials carries a marker;
 	// this fork clears it only by re-supplying every stripped key.
@@ -458,7 +483,7 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	if len(resupply.Missing) > 0 {
-		slog.WarnContext(ctx, "webhookdef: fork stays disabled — it did not re-supply the credential keys a snapshot stripped",
+		slog.WarnContext(ctx, "webhookdef: fork stays disabled — it did not supply the credential keys a snapshot stripped or its author may not carry over",
 			"webhook", in.Name, "missing_keys", strings.Join(resupply.Missing, ", "))
 	}
 	actDropped, err := settleActAsUser(ctx, &def, in.Overlay)
@@ -534,16 +559,13 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	promote := true
-	if in.Promote != nil {
-		promote = *in.Promote
-	}
 	if promote {
-		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID); err != nil {
+		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
 			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
 		}
 	}
-	resp := webhookRowResponse(created, promote)
+	resp := s.rowResponse(reader, created)
+	resp["promoted"] = promote
 	resupply.annotate(resp)
 	if actDropped {
 		resp["act_as_user_dropped"] = actAsUserDropped
@@ -573,7 +595,8 @@ func (s *WebhookDef) execGet(ctx context.Context, policy tools.WebhookDefPolicyV
 	if err := s.checkScopeForName(policy, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
-	resp := webhookRowResponse(row, false)
+	resp := s.rowResponse(s.reader(ctx), row)
+	resp["promoted"] = false
 	if status, ok := s.deliveryStatus(ctx, row); ok {
 		resp["status"] = status
 	}
@@ -612,11 +635,12 @@ func (s *WebhookDef) execList(ctx context.Context, policy tools.WebhookDefPolicy
 	// RFC N: filter to the caller's own tenant; a substrate:admin sees all.
 	tenantID := tools.RunIdentity(ctx).TenantID
 	out := make([]map[string]any, 0, len(rows))
+	reader := s.reader(ctx)
 	for _, r := range rows {
 		if !defCallerIsAdmin(ctx) && r.TenantID != tenantID {
 			continue
 		}
-		out = append(out, webhookRowResponseMap(r))
+		out = append(out, s.rowResponse(reader, r))
 	}
 	return okJSONCount(map[string]any{"name": in.Name, "versions": out}, len(out))
 }
@@ -656,6 +680,9 @@ func (s *WebhookDef) execRetire(ctx context.Context, policy tools.WebhookDefPoli
 			return errResult("retire: this version has act_as_user, so only an admin, outside a run, may bring it back"), nil
 		}
 	}
+	if err := guardRetireOfActiveDef(ctx, s.Store, defFamilyWebhook, s.staticWebhook, row.DefID, row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if err := s.Store.WebhookDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
@@ -663,6 +690,16 @@ func (s *WebhookDef) execRetire(ctx context.Context, policy tools.WebhookDefPoli
 }
 
 // ---- helpers ----
+
+// staticWebhook reports a static yaml webhooks entry of name, which a member's
+// promote may not take over in any tenant (RFC HP D4).
+func (s *WebhookDef) staticWebhook(name string) bool {
+	if s.Cfg == nil {
+		return false
+	}
+	_, ok := s.Cfg.Webhooks[name]
+	return ok
+}
 
 func (s *WebhookDef) checkScopeForName(policy tools.WebhookDefPolicyValue, name string) error {
 	if len(policy.Scopes) == 0 {
@@ -716,6 +753,9 @@ func (s *WebhookDef) buildDefinition(name, parentJSON string, overlay json.RawMe
 		// one overlay would otherwise lose one without a word.
 		if (ov.Auth.Secret != "" || ov.Auth.PreviousSecret != "") && (ov.Auth.SigningSecretEnv != "" || ov.Auth.BearerTokenEnv != "") {
 			return mergedWebhookDef{}, fmt.Errorf("auth.secret and auth.previous_secret replace auth.signing_secret_env and auth.bearer_token_env: set one of the two forms, not both")
+		}
+		if err := settleMaskedCredentials(base.UserCredentials, ov.UserCredentials); err != nil {
+			return mergedWebhookDef{}, err
 		}
 		base.applyOverlay(ov)
 		if overlayClearsUserBearer(overlay, ov.UserBearer) {
@@ -796,6 +836,10 @@ func (s *WebhookDef) checkServerLimits(ctx context.Context, def mergedWebhookDef
 	return nil
 }
 
+// bootstrapStatic writes the yaml entry as the lineage's first version, for a
+// fork that finds no parent. It does not make the version active: the yaml
+// already answers for the name, and moving the pointer would put the forking
+// caller down as the holder of the operator's definition.
 func (s *WebhookDef) bootstrapStatic(ctx context.Context, name string, static config.Webhook) (store.WebhookDefRow, error) {
 	def := staticToMergedWebhookDef(static)
 	defJSON, err := json.Marshal(def)
@@ -820,12 +864,25 @@ func (s *WebhookDef) bootstrapStatic(ctx context.Context, name string, static co
 	if err != nil {
 		return store.WebhookDefRow{}, err
 	}
-	if err := s.Store.WebhookDefSetActive(ctx, "", name, created.DefID, ident.AgentID); err != nil {
-		// Bootstrap succeeded but couldn't promote — return the row;
-		// the next fork iteration finds it via the active-pointer retry.
-		return created, fmt.Errorf("promote bootstrap: %w", err)
-	}
 	return created, nil
+}
+
+// materializeStatic is bootstrapStatic for the boot, which also makes the
+// version the shared base's active one. It asks the guard and records the
+// promoter as every promote does (BootstrapStaticWebhooks puts it on the
+// operator plane).
+func (s *WebhookDef) materializeStatic(ctx context.Context, name string, static config.Webhook) error {
+	if err := memberPromoteGuard(ctx, s.Store, defFamilyWebhook, s.staticWebhook, "bootstrap", "", name); err != nil {
+		return err
+	}
+	created, err := s.bootstrapStatic(ctx, name, static)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.WebhookDefSetActive(ctx, "", name, created.DefID, tools.RunIdentity(ctx).AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
+		return fmt.Errorf("promote bootstrap: %w", err)
+	}
+	return nil
 }
 
 // BootstrapStaticWebhooks materializes static yaml `webhooks:` into the
@@ -839,6 +896,9 @@ func (s *WebhookDef) BootstrapStaticWebhooks(ctx context.Context) (int, error) {
 	if s.Store == nil || s.Cfg == nil {
 		return 0, nil
 	}
+	// The operator's configuration, written by the server: with no caller tier
+	// the promoter would be recorded as a run, whose name a later run may take.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 	names := make([]string, 0, len(s.Cfg.Webhooks))
 	for name := range s.Cfg.Webhooks {
 		names = append(names, name)
@@ -855,7 +915,7 @@ func (s *WebhookDef) BootstrapStaticWebhooks(ctx context.Context) (int, error) {
 		if !errors.As(err, &nf) {
 			return seeded, fmt.Errorf("bootstrap %q: get active: %w", name, err)
 		}
-		if _, berr := s.bootstrapStatic(ctx, name, s.Cfg.Webhooks[name]); berr != nil {
+		if berr := s.materializeStatic(ctx, name, s.Cfg.Webhooks[name]); berr != nil {
 			return seeded, fmt.Errorf("bootstrap %q: %w", name, berr)
 		}
 		seeded++
@@ -865,15 +925,21 @@ func (s *WebhookDef) BootstrapStaticWebhooks(ctx context.Context) (int, error) {
 
 // warnLiteralUserCredentials logs a registration-time nudge when a webhook def
 // carries a LITERAL bearer in user_credentials (vs user_credentials_from_env).
-// F32: a literal here is baked into the signed / content-hashed / snapshotted
-// def and is readable at rest. We WARN rather than refuse — RFC F deliberately
+// F32: a literal is kept in the stored def in plain text, so whoever reads the
+// database reads it; the API answers literalCredentialMask in its place and a
+// snapshot leaves it out. We WARN rather than refuse — RFC F deliberately
 // permits the literal for fork-time explicit values, so refusing would break a
-// legitimate path; the env-name form (user_credentials_from_env) keeps the
-// secret out of the DB and is the preferred posture.
+// legitimate path.
 func warnLiteralUserCredentials(name string, def mergedWebhookDef) {
-	if len(def.UserCredentials) > 0 {
-		slog.Warn("webhookdef: user_credentials carries literal value(s) baked into the stored def (readable at rest) — prefer user_credentials_from_env to keep secrets out of the DB (F32)",
-			"webhook", name, "count", len(def.UserCredentials))
+	n := 0
+	for _, v := range def.UserCredentials {
+		if isLiteralCredential(v) {
+			n++
+		}
+	}
+	if n > 0 {
+		slog.Warn("webhookdef: user_credentials holds literal value(s), kept in plain text in the database (answers show a mask) — prefer a $cred: reference or user_credentials_from_env (F32)",
+			"webhook", name, "count", n)
 	}
 }
 
@@ -1162,14 +1228,22 @@ func checkWebhookSecretAuthority(ctx context.Context, creds *credential.Engine, 
 
 // ---- response shape ----
 
-func webhookRowResponse(row store.WebhookDefRow, promoted bool) map[string]any {
-	m := webhookRowResponseMap(row)
-	m["promoted"] = promoted
-	return m
+func (s *WebhookDef) reader(ctx context.Context) *triggerDefReader {
+	return newTriggerDefReader(ctx, s.Store, defFamilyWebhook, s.staticWebhook, func(id string) (triggerDefRow, error) {
+		row, err := s.Store.WebhookDefGet(ctx, id)
+		return webhookTriggerRow(row), err
+	})
 }
 
-func webhookRowResponseMap(row store.WebhookDefRow) map[string]any {
-	return map[string]any{
+func webhookTriggerRow(row store.WebhookDefRow) triggerDefRow {
+	return triggerDefRow{DefID: row.DefID, Name: row.Name, TenantID: row.TenantID, ParentDefID: row.ParentDefID,
+		Definition: row.Definition, BootstrappedFromStatic: row.BootstrappedFromStatic}
+}
+
+// rowResponse is a row as v's caller may read it: every answer that carries a
+// row goes through it.
+func (s *WebhookDef) rowResponse(v *triggerDefReader, row store.WebhookDefRow) map[string]any {
+	m := map[string]any{
 		"def_id":                   row.DefID,
 		"name":                     row.Name,
 		"version":                  row.Version,
@@ -1179,8 +1253,9 @@ func webhookRowResponseMap(row store.WebhookDefRow) map[string]any {
 		"created_by_agent_id":      row.CreatedByAgentID,
 		"retired":                  row.Retired,
 		"bootstrapped_from_static": row.BootstrappedFromStatic,
-		"definition":               row.Definition,
 	}
+	v.shape(m, webhookTriggerRow(row))
+	return m
 }
 
 // ---- mergedWebhookDef: the JSON-tagged persistence shape ----

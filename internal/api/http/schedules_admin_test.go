@@ -45,7 +45,7 @@ func schedulesTenantFixture(t *testing.T) (srv *Server, acmeDef, globexDef strin
 		}); err != nil {
 			t.Fatalf("ScheduleDefCreate(%s): %v", name, err)
 		}
-		if err := st.ScheduleDefSetActive(ctx, tenant, name, defID, "test"); err != nil {
+		if err := st.ScheduleDefSetActive(ctx, tenant, name, defID, "test", store.DefPromoter{}); err != nil {
 			t.Fatalf("ScheduleDefSetActive(%s): %v", name, err)
 		}
 		if err := st.ScheduleRunStateSeed(ctx, defID, time.Now().Add(time.Hour)); err != nil {
@@ -157,7 +157,7 @@ func schedulesAdminFixture(t *testing.T) (*httptest.Server, store.Store, string)
 		Name:       "substrate-sched",
 		Definition: defJSON,
 	})
-	_ = st.ScheduleDefSetActive(ctx, "", "substrate-sched", defID, "test")
+	_ = st.ScheduleDefSetActive(ctx, "", "substrate-sched", defID, "test", store.DefPromoter{})
 	_ = st.ScheduleRunStateSeed(ctx, defID, time.Now().Add(1*time.Hour))
 
 	srv := New(cfg, &stubResolver{}, []tools.Tool{}, concurrency.New(1, 1, time.Second), st)

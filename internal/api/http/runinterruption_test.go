@@ -134,6 +134,7 @@ func interruptionServer(t *testing.T) (*Server, *httptest.Server, *askingProvide
 	it := &builtin.Interruption{Store: st, Bus: channels.NewBus()}
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{it}, concurrency.New(4, 4, time.Second), st)
 	srv.SetSteerRegistry(steer.NewRegistry(0))
+	srv.interruptionBus = it.Bus // as in production: an answer wakes the waiting tool
 	ts := httptest.NewServer(srv.Mux())
 	t.Cleanup(ts.Close)
 	return srv, ts, prov, st

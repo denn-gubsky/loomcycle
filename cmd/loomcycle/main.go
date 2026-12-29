@@ -58,6 +58,7 @@ import (
 	anthropic_oauth_dev "github.com/denn-gubsky/loomcycle/internal/providers/anthropic_oauth_dev"
 	_ "github.com/denn-gubsky/loomcycle/internal/providers/bedrock" // the Bedrock embedder (memory.embedder.api: bedrock)
 	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codeslots"
 	_ "github.com/denn-gubsky/loomcycle/internal/providers/deepseek"
 	_ "github.com/denn-gubsky/loomcycle/internal/providers/gemini"
 	_ "github.com/denn-gubsky/loomcycle/internal/providers/llamacpp"
@@ -627,6 +628,10 @@ type providerResolver struct {
 	// image-describe route — cannot make a call the provider's max_concurrent
 	// does not count. The Server reports and reloads this same instance.
 	sched *concurrency.CallScheduler
+	// codeSlots limits the code-js bodies that run at once. The one set of the
+	// server: every code-js provider built here, also by a reload, the code hook
+	// runner, the definition tools and /metrics use it.
+	codeSlots *codeslots.Set
 }
 
 // secretSink forwards secret values to the server's redactor, which a
@@ -700,7 +705,7 @@ func secretHolder(ctx context.Context, tenantID string) redact.Holder {
 // Every provider is returned wrapped in its call lane, capped or not: the
 // wrapper looks the cap up per call, so one a later reload adds applies to a
 // provider built before it, and an uncapped call costs one map lookup.
-func buildProviderMap(cfg *config.Config, sched *concurrency.CallScheduler) (map[string]providers.Provider, error) {
+func buildProviderMap(cfg *config.Config, sched *concurrency.CallScheduler, codeSlots *codeslots.Set) (map[string]providers.Provider, error) {
 	byID := map[string]providers.Provider{}
 	for id, pc := range cfg.Providers {
 		if !providerEnabled(id, pc, cfg) {
@@ -709,7 +714,9 @@ func buildProviderMap(cfg *config.Config, sched *concurrency.CallScheduler) (map
 			}
 			continue
 		}
-		p, err := providers.NewDriver(pc.Driver, providerbuild.DriverOptions(id, pc, cfg))
+		opts := providerbuild.DriverOptions(id, pc, cfg)
+		opts.CodeSlots = codeSlots
+		p, err := providers.NewDriver(pc.Driver, opts)
 		if err != nil {
 			return nil, fmt.Errorf("provider %q: %w", id, err)
 		}
@@ -756,11 +763,12 @@ func ownKeyProvider(id string, pc config.ProviderConfig, cfg *config.Config) pro
 // unconstructable provider (bad driver/dialect/base_url) is a boot error.
 func newProviderResolver(cfg *config.Config) (*providerResolver, error) {
 	sched := newCallScheduler(cfg)
-	byID, err := buildProviderMap(cfg, sched)
+	codeSlots := codeslots.New()
+	byID, err := buildProviderMap(cfg, sched, codeSlots)
 	if err != nil {
 		return nil, err
 	}
-	pr := &providerResolver{byID: byID, cfg: cfg, sched: sched}
+	pr := &providerResolver{byID: byID, cfg: cfg, sched: sched, codeSlots: codeSlots}
 
 	// Residual per-provider boot diagnostics (operator-facing knob echoes, NOT
 	// resolution logic) — kept id-keyed so the boot log is unchanged from pre-P2a
@@ -1066,7 +1074,7 @@ func (p *providerResolver) currentCfg() *config.Config {
 }
 
 func (p *providerResolver) Reload(cfg *config.Config) error {
-	next, err := buildProviderMap(cfg, p.sched)
+	next, err := buildProviderMap(cfg, p.sched, p.codeSlots)
 	if err != nil {
 		return err
 	}

@@ -5,8 +5,11 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/yuin/goldmark/util"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"github.com/denn-gubsky/loomcycle/internal/docremote/embed"
 )
 
 // splitSection cuts a section's own HTML into its heading and the HTML after
@@ -68,7 +71,7 @@ func blockOf(n *html.Node, depth int) []string {
 	}
 	switch n.Type {
 	case html.TextNode:
-		if t := strings.TrimSpace(escapeLines(collapseSpace(n.Data))); t != "" {
+		if t := strings.TrimSpace(escapeLines(escapeText(collapseSpace(n.Data)))); t != "" {
 			return []string{t}
 		}
 		return nil
@@ -192,7 +195,8 @@ func inlineOf(n *html.Node, depth int) string {
 	case atom.A:
 		href := attr(n, "href")
 		text := kids()
-		if href == "" || strings.TrimSpace(text) == "" {
+		// Markdown has no link in a link's text, and `[[` could open an embed.
+		if href == "" || strings.TrimSpace(text) == "" || inLink(n) {
 			return text
 		}
 		return "[" + text + "](" + linkDest(href) + ")"
@@ -209,6 +213,16 @@ func inlineOf(n *html.Node, depth int) string {
 	}
 	// u, sup, sub, span, mark, ...: Markdown has no syntax; the text stays.
 	return kids()
+}
+
+// inLink says whether n stands in the text of a link that is written as one.
+func inLink(n *html.Node) bool {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Type == html.ElementNode && p.DataAtom == atom.A && attr(p, "href") != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // wrapInline puts a delimiter around inline text, outside its own spaces, so
@@ -232,13 +246,10 @@ func imageOf(n *html.Node) string {
 	return "![" + alt + "](" + linkDest(src) + ")"
 }
 
-// linkDest is a URL as a Markdown destination: in angle brackets when it holds
-// a space or a parenthesis.
+// linkDest is a URL as a Markdown destination, escaped as ToHTML writes it, so
+// that a link compares as itself.
 func linkDest(u string) string {
-	if strings.ContainsAny(u, " ()<>") {
-		return "<" + strings.NewReplacer("<", "%3C", ">", "%3E").Replace(u) + ">"
-	}
-	return u
+	return embed.LinkDest(string(util.URLEscape([]byte(u), false)))
 }
 
 func codeSpan(s string) string {
@@ -278,7 +289,8 @@ func codeBlock(pre *html.Node) string {
 	for strings.Contains(text, fence) {
 		fence += "`"
 	}
-	if strings.ContainsAny(lang, " `\n") {
+	// A language with brackets could be an embed.
+	if strings.ContainsAny(lang, " `\r\n[]") {
 		lang = ""
 	}
 	return fence + lang + "\n" + text + "\n" + fence

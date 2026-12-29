@@ -312,7 +312,7 @@ func fanoutFixtureRow(t *testing.T, def scheduleDef, owner string, bootstrapped 
 	}); err != nil {
 		t.Fatalf("def create: %v", err)
 	}
-	if err := st.ScheduleDefSetActive(ctx, owner, "sched-owned", defID, "test"); err != nil {
+	if err := st.ScheduleDefSetActive(ctx, owner, "sched-owned", defID, "test", store.DefPromoter{}); err != nil {
 		t.Fatalf("set active: %v", err)
 	}
 	if err := st.ScheduleRunStateSeed(ctx, defID, time.Now().Add(-time.Minute)); err != nil {

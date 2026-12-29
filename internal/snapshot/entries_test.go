@@ -228,7 +228,7 @@ var pinnedEntryKeys = map[string][]string{
 	"WebhookDefEntry": {"def_id", "tenant_id", "name", "version", "parent_def_id", "definition", "description",
 		"created_at", "created_by_agent_id", "created_by_run_id", "retired", "bootstrapped_from_static",
 		"stripped_credentials"},
-	"WebhookDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id"},
+	"WebhookDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id", "promoter"},
 
 	// A dynamic volume travels as name and mode. NO path and no definition:
 	// lookup trusts a stored path, so the target derives it. Never add one.
@@ -264,24 +264,24 @@ var pinnedEntryKeys = map[string][]string{
 	"MemoryBackendDefActiveSection": {"version", "entries"},
 	"MemoryBackendDefEntry": {"def_id", "tenant_id", "name", "version", "parent_def_id", "definition", "description",
 		"created_at", "created_by_agent_id", "created_by_run_id", "retired", "bootstrapped_from_static"},
-	"MemoryBackendDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id"},
+	"MemoryBackendDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id", "promoter"},
 	"DocSourceDefsSection":        {"version", "entries"},
 	"DocSourceDefActiveSection":   {"version", "entries"},
 	"DocSourceDefEntry": {"def_id", "tenant_id", "name", "version", "parent_def_id", "definition", "description",
 		"created_at", "created_by_agent_id", "created_by_run_id", "retired", "bootstrapped_from_static"},
-	"DocSourceDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id"},
+	"DocSourceDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id", "promoter"},
 
 	// A2A defs carry references only (a per-run credential key, an env name).
 	"A2AAgentDefsSection":      {"version", "entries"},
 	"A2AAgentDefActiveSection": {"version", "entries"},
 	"A2AAgentDefEntry": {"def_id", "tenant_id", "name", "version", "parent_def_id", "definition", "description",
 		"created_at", "created_by_agent_id", "created_by_run_id", "retired", "bootstrapped_from_static"},
-	"A2AAgentDefActiveEntry":        {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id"},
+	"A2AAgentDefActiveEntry":        {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id", "promoter"},
 	"A2AServerCardDefsSection":      {"version", "entries"},
 	"A2AServerCardDefActiveSection": {"version", "entries"},
 	"A2AServerCardDefEntry": {"def_id", "tenant_id", "name", "version", "parent_def_id", "definition", "description",
 		"created_at", "created_by_agent_id", "created_by_run_id", "retired", "bootstrapped_from_static"},
-	"A2AServerCardDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id"},
+	"A2AServerCardDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id", "promoter"},
 
 	"ScheduleDefsSection":      {"version", "entries"},
 	"ScheduleDefActiveSection": {"version", "entries"},
@@ -294,7 +294,7 @@ var pinnedEntryKeys = map[string][]string{
 	"ScheduleRunStateEntry": {"next_run_at", "last_run_at", "last_run_id", "last_status", "last_error", "paused_until", "fire_count", "catch_up_until"},
 	// A run id, its slot and start instants, and a replica name — no secret.
 	"ScheduleActiveRunEntry": {"run_id", "slot_at", "catch_up", "started_at", "claimed_by"},
-	"ScheduleDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id"},
+	"ScheduleDefActiveEntry": {"name", "tenant_id", "def_id", "promoted_at", "promoted_by_agent_id", "promoter"},
 
 	"MemoryEntry": {"tenant_id", "scope", "scope_id", "key", "value", "expires_at", "created_at", "updated_at",
 		"observed_at", "valid_at", "invalid_at", "embedding"},

@@ -2298,9 +2298,10 @@ message Event {
   // admission carries the payload on type=queued frames (the run was accepted
   // but waits for a run slot: why, and its place) and type=admitted frames (it
   // got its slot: how long it waited), SERVER-generated before the run's loop
-  // starts; and on type=call_queued / type=call_admitted frames, the same for
-  // one model call of a running run, with its provider and lane kind. Nil on
-  // every other event type.
+  // starts, or while it runs, when it lent its slot to wait for a person and
+  // takes one back; and on type=call_queued / type=call_admitted frames, the
+  // same for one model call of a running run, with its provider and lane kind.
+  // Nil on every other event type.
   AdmissionInfo admission = 22;
 
   // file carries the payload on type=file_captured frames: a file a tool
@@ -4661,6 +4662,28 @@ message RestoreSnapshotResponse {
   // is flagged failed and named in warnings instead. Mirrors HTTP's
   // paused_runs_resumed.
   int32 paused_runs_resumed = 14;
+  // The SQL Memory scopes the restore left as they were, because the live
+  // scope holds rows that are not the snapshot's. A scope is restored whole
+  // or not at all. restored["sqlmem_scopes_skipped"] is the count.
+  repeated SqlMemSkippedRestore sqlmem_skipped = 15;
+}
+
+// SqlMemSkippedRestore is one SQL Memory scope a restore did not write.
+message SqlMemSkippedRestore {
+  string tenant = 1;
+  string scope = 2;
+  string scope_id = 3;
+  // The live tables that stood in the way.
+  repeated SqlMemSkippedTable tables = 4;
+}
+
+message SqlMemSkippedTable {
+  string name = 1;
+  // "has_rows": the table holds rows and lacks some of the snapshot's.
+  // "documents_moved": the snapshot is from before documents had a store of
+  // their own, and this scope has one.
+  // "not_a_table": a view, or a table with row security in force, has the name.
+  string reason = 2;
 }
 
 message DeleteSnapshotRequest {
