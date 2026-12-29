@@ -10,10 +10,10 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/errkind"
-	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // clientView is what a caller actually has to work with: the code, plus
@@ -128,7 +128,7 @@ func TestErrorDetails_ReasonsAreStable(t *testing.T) {
 		runner.ErrRuntimePaused:         "runtime_paused",
 		runner.ErrUnknownAgent:          "unknown_agent",
 		modelconfig.ErrUnavailable:      "model_config_unavailable",
-		lookup.ErrVolumeUnavailable:     "volume_unavailable",
+		store.ErrVolumeUnavailable:      "volume_unavailable",
 	} {
 		if got := viewOf(t, mapRunnerErr(err)).reason; got != want {
 			t.Errorf("reason for %v = %q, want %q", err, got, want)

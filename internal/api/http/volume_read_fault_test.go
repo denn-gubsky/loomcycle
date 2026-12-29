@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -93,7 +92,7 @@ func TestSubRunPolicy_UnreadableVolumeRefusesTheChild(t *testing.T) {
 
 	def := srv.cfg().Agents["worker"]
 	_, _, _, err := srv.decideSubRunPolicy(context.Background(), "worker", def, false, tools.RunPolicy{}, runConfigRecord{})
-	if !errors.Is(err, lookup.ErrVolumeUnavailable) {
+	if !errors.Is(err, store.ErrVolumeUnavailable) {
 		t.Fatalf("err = %v, want ErrVolumeUnavailable", err)
 	}
 }

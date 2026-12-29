@@ -2113,7 +2113,7 @@ func resolveErrorToStatus(err error) int {
 	switch {
 	case errors.Is(err, resolve.ErrTierUnavailable),
 		errors.Is(err, resolve.ErrPinUnavailable),
-		errors.Is(err, lookup.ErrVolumeUnavailable),
+		errors.Is(err, store.ErrVolumeUnavailable),
 		errors.Is(err, modelconfig.ErrUnavailable):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, runner.ErrAgentNotAllowed), errors.Is(err, runner.ErrOverrideNotAllowed):
@@ -3056,7 +3056,7 @@ func (s *Server) interruptionPolicyForAgent(agentDef config.AgentDef) tools.Inte
 // 2a) via lookup.VolumeDef within the run's authoritative tenant (from ctx's
 // RunIdentity). No static and no dynamic row drops the binding (the agent is
 // not confined to a volume that does not exist). A row that cannot be read is
-// an error, and the run must not start: see lookup.ErrVolumeUnavailable.
+// an error, and the run must not start: see store.ErrVolumeUnavailable.
 func (s *Server) volumePolicyForAgent(ctx context.Context, agentDef config.AgentDef) (tools.VolumePolicyValue, error) {
 	if len(agentDef.Volumes) == 0 {
 		def, ok := s.cfg().Volumes["default"]

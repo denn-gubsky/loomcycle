@@ -6,11 +6,11 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/errclassify"
 	"github.com/denn-gubsky/loomcycle/internal/errkind"
-	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // fireClass is what one run's error means for the schedule that fired it.
@@ -93,7 +93,7 @@ func classifyFire(err error) fireClass {
 		return fireACLUnavailable
 	case errors.Is(err, modelconfig.ErrUnavailable):
 		return fireModelsUnavailable
-	case errors.Is(err, lookup.ErrVolumeUnavailable):
+	case errors.Is(err, store.ErrVolumeUnavailable):
 		return fireVolumeUnavailable
 	default:
 		return fireFailed

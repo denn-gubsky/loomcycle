@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -421,7 +420,7 @@ func TestClassifyFire_SharedLadder(t *testing.T) {
 		{providers.ErrOperatorKeyForbidden, "skipped", true},
 		{runner.ErrRuntimePaused, "skipped", false},
 		{modelconfig.ErrUnavailable, "failed", false},
-		{lookup.ErrVolumeUnavailable, "failed", false},
+		{store.ErrVolumeUnavailable, "failed", false},
 	} {
 		err := tc.err
 		if err != nil {

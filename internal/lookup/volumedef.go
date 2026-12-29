@@ -32,11 +32,6 @@ type VolumeDefStore interface {
 	VolumeDefGetByName(ctx context.Context, tenantID, name string) (store.VolumeDefRow, error)
 }
 
-// ErrVolumeUnavailable is a stored volume whose row could not be read. The run
-// is refused: which volume the name means is not known, and another volume of
-// the same name must not stand in for it. Retrying may succeed.
-var ErrVolumeUnavailable = errors.New("volume_unavailable")
-
 // volumeDefBody mirrors the JSON shape the VolumeDef tool persists in
 // volume_defs.definition (`{"path":..,"mode":..}`).
 type volumeDefBody struct {
@@ -106,11 +101,11 @@ func resolveDynamicVolume(ctx context.Context, st VolumeDefStore, tenantID, name
 		// The cause is logged and not returned: a database error can name the
 		// server and its user, and this error reaches the run's caller.
 		slog.WarnContext(ctx, "volume: read the stored volume failed", "volume", name, "tenant", tenantID, "err", err)
-		return VolumeSpec{}, false, fmt.Errorf("%w: volume %q could not be read", ErrVolumeUnavailable, name)
+		return VolumeSpec{}, false, fmt.Errorf("%w: volume %q could not be read", store.ErrVolumeUnavailable, name)
 	}
 	var body volumeDefBody
 	if err := json.Unmarshal(row.Definition, &body); err != nil || body.Path == "" {
-		// Not ErrVolumeUnavailable: reading it again gives the same row, so
+		// Not store.ErrVolumeUnavailable: reading it again gives the same row, so
 		// it must not be reported as worth a retry.
 		slog.WarnContext(ctx, "volume: the stored definition cannot be decoded", "volume", name, "tenant", tenantID, "err", err)
 		return VolumeSpec{}, false, fmt.Errorf("volume %q: its stored definition cannot be read", name)

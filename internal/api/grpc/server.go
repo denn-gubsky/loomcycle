@@ -47,7 +47,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/directory"
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
-	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
@@ -2658,7 +2657,7 @@ func runnerErrStatus(err error) error {
 		// Runtime-wide pause in effect (RFC X) — new runs rejected until
 		// resume. Unavailable mirrors the HTTP 503 gate.
 		return status.Error(codes.Unavailable, err.Error())
-	case errors.Is(err, lookup.ErrVolumeUnavailable):
+	case errors.Is(err, store.ErrVolumeUnavailable):
 		// A bound volume could not be read, so the run was not started. As
 		// the HTTP 503.
 		return status.Error(codes.Unavailable, err.Error())

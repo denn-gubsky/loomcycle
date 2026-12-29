@@ -23,7 +23,6 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
-	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -223,7 +222,7 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			nil,
 		), true
 
-	case errors.Is(err, lookup.ErrVolumeUnavailable):
+	case errors.Is(err, store.ErrVolumeUnavailable):
 		return transient(
 			"A filesystem volume this agent binds could not be read, so the run was not started on another one. The request is valid and should succeed once it can be read.",
 			nil,

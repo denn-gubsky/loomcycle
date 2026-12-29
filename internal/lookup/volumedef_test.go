@@ -133,7 +133,7 @@ func TestVolumeDef_TenantReadFaultDoesNotFallThrough(t *testing.T) {
 	st.put("", "work", "/pool/_shared/work", "rw")
 
 	spec, ok, err := lookup.VolumeDef(context.Background(), &config.Config{}, st, "acme", "work")
-	if ok || !errors.Is(err, lookup.ErrVolumeUnavailable) {
+	if ok || !errors.Is(err, store.ErrVolumeUnavailable) {
 		t.Fatalf("got spec=%+v ok=%v err=%v, want ErrVolumeUnavailable and no volume", spec, ok, err)
 	}
 	if strings.Contains(err.Error(), "connection reset") {
@@ -147,7 +147,7 @@ func TestVolumeDef_SharedReadFaultIsAnError(t *testing.T) {
 	st := &faultVolumeDefStore{faultTenant: ""}
 
 	_, ok, err := lookup.VolumeDef(context.Background(), &config.Config{}, st, "acme", "work")
-	if ok || !errors.Is(err, lookup.ErrVolumeUnavailable) {
+	if ok || !errors.Is(err, store.ErrVolumeUnavailable) {
 		t.Fatalf("got ok=%v err=%v, want ErrVolumeUnavailable", ok, err)
 	}
 }
@@ -160,7 +160,7 @@ func TestVolumeDef_UndecodableTenantRowDoesNotFallThrough(t *testing.T) {
 	st.put("", "work", "/pool/_shared/work", "rw")
 
 	spec, ok, err := lookup.VolumeDef(context.Background(), &config.Config{}, st, "acme", "work")
-	if ok || err == nil || errors.Is(err, lookup.ErrVolumeUnavailable) {
+	if ok || err == nil || errors.Is(err, store.ErrVolumeUnavailable) {
 		t.Fatalf("got spec=%+v ok=%v err=%v, want a permanent error and no volume", spec, ok, err)
 	}
 }
