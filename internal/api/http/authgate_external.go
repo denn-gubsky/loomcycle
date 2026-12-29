@@ -320,6 +320,9 @@ const (
 type gateAccessEnd struct {
 	removed    bool // the identity is gone
 	appSignIns int  // app sign-ins revoked, the guest ones included
+	// invitations are the user's open ones at the gate, ended with the
+	// identity where the unlink is remembered.
+	invitations []store.GateInvitationRow
 }
 
 // endGateIdentityAccess removes the user's identity at gate and the sign-ins
@@ -373,7 +376,7 @@ func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gat
 	if memory == unlinkForgotten {
 		done.removed, err = s.store.UserIdentityDelete(ctx, tenant, subject, gate)
 	} else {
-		_, done.removed, err = s.store.UserIdentityUnlink(ctx, tenant, subject, gate, memory == unlinkedByOperator, time.Now().UTC())
+		done.invitations, done.removed, err = s.store.UserIdentityUnlink(ctx, tenant, subject, gate, memory == unlinkedByOperator, time.Now().UTC())
 	}
 	if err != nil {
 		return done, err
@@ -390,8 +393,14 @@ func (s *Server) endGateIdentityAccess(ctx context.Context, tenant, subject, gat
 }
 
 // recordIdentityUnlink audits an unlink: that the identity went, or that it
-// stayed although sign-ins made through it already ended.
+// stayed although sign-ins made through it already ended, and each invitation
+// that ended with it.
 func (s *Server) recordIdentityUnlink(ev audit.Event, done gateAccessEnd, err error) {
+	for _, inv := range done.invitations {
+		ended := invitationEvent(auditInviteEnded, inv, "the user's account at the gate was unlinked")
+		ended.ActorTenant, ended.ActorSubject, ended.SourceAddr = ev.ActorTenant, ev.ActorSubject, ev.SourceAddr
+		s.recordAuthEvent(ended)
+	}
 	switch {
 	case done.removed:
 		ev.Action = "auth_identity_unlinked"

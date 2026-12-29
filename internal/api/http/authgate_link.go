@@ -19,6 +19,7 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -157,7 +158,7 @@ func (s *Server) handleListUserIdentities(w http.ResponseWriter, r *http.Request
 	unlinked := make([]wireUnlinkedAccount, 0, len(gone))
 	for _, u := range gone {
 		unlinked = append(unlinked, wireUnlinkedAccount{Gate: u.Gate, Issuer: u.Issuer, ExternalSubject: u.ExternalSubject,
-			UnlinkedAt: u.UnlinkedAt.UTC()})
+			UnlinkedAt: u.UnlinkedAt.UTC(), ByOperator: u.ByOperator})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"subject": subject, "identities": out, "unlinked": unlinked})
 }
@@ -169,10 +170,26 @@ type wireUnlinkedAccount struct {
 	Issuer          string    `json:"issuer,omitempty"`
 	ExternalSubject string    `json:"external_subject"`
 	UnlinkedAt      time.Time `json:"unlinked_at"`
+	// ByOperator: an operator unlinked it, so the user cannot link it again.
+	ByOperator bool `json:"by_operator,omitempty"`
+}
+
+// broughtBack is the audit reason of a link that ended an unlink. It names the
+// user the account was unlinked from, and not the account.
+func broughtBack(u store.UserIdentityUnlinkRow) string {
+	by := "by the user"
+	if u.ByOperator {
+		by = "by an operator"
+	}
+	return fmt.Sprintf("the account had been unlinked from %q %s", u.Subject, by)
 }
 
 type linkIdentityRequest struct {
 	Gate string `json:"gate"`
+	// ExternalSubject says which of several accounts unlinked from the user an
+	// operator links again. A person's own link takes the account their
+	// provider signs them in as, so there it is refused.
+	ExternalSubject string `json:"external_subject"`
 }
 
 // handleLinkUserIdentity serves POST /v1/_users/{subject}/identities: the
@@ -208,6 +225,11 @@ func (s *Server) handleLinkUserIdentity(w http.ResponseWriter, r *http.Request) 
 	}
 	var req linkIdentityRequest
 	if !decodeStrict(w, r, &req) {
+		return
+	}
+	if req.ExternalSubject != "" {
+		writeJSONError(w, http.StatusBadRequest, "external_subject_not_yours_to_name",
+			"external_subject is for an operator's link; your provider says which account is yours")
 		return
 	}
 	gate, cfg, ok := s.redirectGateNamed(strings.TrimSpace(req.Gate))
@@ -252,8 +274,8 @@ func (s *Server) handleLinkUserIdentity(w http.ResponseWriter, r *http.Request) 
 // an operator's word: the way back for a person who unlinked the only account
 // they sign in with. It links only what this user held before; a new account
 // takes the person's own sign-in at its provider. More than one unlinked
-// account of the gate is refused, because the request cannot say which, and
-// after a takeover one of them may be the attacker's.
+// account of the gate is refused until the request names one: after a takeover
+// one of them may be the attacker's.
 func (s *Server) relinkByOperator(w http.ResponseWriter, r *http.Request) {
 	tenant, subject, _, ok := s.identitiesTarget(w, r)
 	if !ok {
@@ -270,7 +292,9 @@ func (s *Server) relinkByOperator(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "identity_lookup_failed", err.Error())
 		return
 	}
-	gone = slices.DeleteFunc(gone, func(u store.UserIdentityUnlinkRow) bool { return u.Gate != gate })
+	gone = slices.DeleteFunc(gone, func(u store.UserIdentityUnlinkRow) bool {
+		return u.Gate != gate || (req.ExternalSubject != "" && u.ExternalSubject != req.ExternalSubject)
+	})
 	switch {
 	case len(gone) == 0:
 		writeJSONError(w, http.StatusForbidden, "link_needs_own_session",
@@ -278,7 +302,7 @@ func (s *Server) relinkByOperator(w http.ResponseWriter, r *http.Request) {
 		return
 	case len(gone) > 1:
 		writeJSONError(w, http.StatusConflict, "several_unlinked_accounts",
-			"several accounts of that gate were unlinked from this user; invite the user, or give them another way to sign in and let them link the right one")
+			"several accounts of that gate were unlinked from this user; name one with external_subject (GET on this path lists them under unlinked)")
 		return
 	}
 	if _, ok := s.identityGate(gate); !ok {
@@ -287,7 +311,7 @@ func (s *Server) relinkByOperator(w http.ResponseWriter, r *http.Request) {
 	}
 	// It lets an account in: a grant, recorded before it is made.
 	p, _ := auth.PrincipalFromContext(ctx)
-	intent, err := s.recordIntent(ctx, audit.Event{Action: "auth_identity_linked", AuthGate: gate, AuthReason: "linked again by an operator",
+	intent, err := s.recordIntent(ctx, audit.Event{Action: "auth_identity_linked", AuthGate: gate, AuthReason: "linked again by an operator: " + broughtBack(gone[0]),
 		TargetTenant: tenant, TargetSubject: subject, ActorTenant: p.TenantID, ActorSubject: p.Subject,
 		ActorTokenSuffix: p.TokenSuffix, SourceAddr: s.clientSource(r)})
 	if err != nil {
@@ -330,11 +354,12 @@ func (s *Server) linkingSessionOK(ctx context.Context, row *store.UISessionRow, 
 // belongs to nobody yet.
 func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config.AuthGate, row store.AuthLoginStateRow, a authgate.Assertion) {
 	ctx := r.Context()
-	refuse := func(reason string) {
+	refuseWith := func(code, reason string) {
 		s.recordAuthEvent(audit.Event{Action: "auth_link_refused", AuthGate: cfg.Name, AuthReason: reason,
 			TargetTenant: row.LinkTenant, TargetSubject: row.LinkSubject, SourceAddr: s.clientSource(r)})
-		http.Redirect(w, r, "/ui/account?link_error=link_failed", http.StatusSeeOther)
+		http.Redirect(w, r, "/ui/account?link_error="+code, http.StatusSeeOther)
 	}
+	refuse := func(reason string) { refuseWith("link_failed", reason) }
 	if !row.Reauth {
 		refuse("link without re-authentication")
 		return
@@ -377,6 +402,13 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 			return
 		}
 	}
+	gone, unlinked, err := s.store.UserIdentityUnlinked(ctx, row.LinkTenant, cfg.Name, a.Issuer, ext) // for the record
+	if err != nil {
+		refuse("store error")
+		return
+	}
+	// Never as an operator, whoever the person is: this is one account of
+	// theirs, on the word of one session of theirs.
 	err = s.store.UserIdentityLink(ctx, store.UserIdentityRow{TenantID: row.LinkTenant, Subject: row.LinkSubject, Gate: cfg.Name,
 		Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: a.EmailVerified, CreatedAt: time.Now().UTC()}, false)
 	var conflict *store.ErrConflict
@@ -384,12 +416,20 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 		refuse("the provider account is linked to another user, or the user has one at this gate")
 		return
 	}
+	if errors.Is(err, store.ErrIdentityUnlinked) {
+		refuseWith("account_unlinked", "the account was unlinked, and is not this user's to bring back")
+		return
+	}
 	if err != nil {
 		refuse("store error")
 		return
 	}
-	s.recordAuthEvent(audit.Event{Action: "auth_identity_linked", AuthGate: cfg.Name, TargetTenant: row.LinkTenant,
-		TargetSubject: row.LinkSubject, AuthAMR: a.AMR, SourceAddr: s.clientSource(r)})
+	lifted := ""
+	if unlinked {
+		lifted = broughtBack(gone)
+	}
+	s.recordAuthEvent(audit.Event{Action: "auth_identity_linked", AuthGate: cfg.Name, AuthReason: lifted, TargetTenant: row.LinkTenant,
+		TargetSubject: row.LinkSubject, ActorTenant: row.LinkTenant, ActorSubject: row.LinkSubject, AuthAMR: a.AMR, SourceAddr: s.clientSource(r)})
 	http.Redirect(w, r, "/ui/account?linked="+cfg.Name, http.StatusSeeOther)
 }
 
@@ -398,8 +438,10 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 // /v1/_authgate/{gate}/credentials); this unlinks identity-gate accounts.
 // The sign-ins made through the identity end with it: Web UI sessions, app
 // sign-ins and the tokens issued through the gate (endGateIdentityAccess). The
-// provider account is remembered, and signs in to nothing in this tenant until
-// the user, an operator or an invitation links it again (resolveAssertion). The
+// provider account is remembered with who unlinked it, and signs in to nothing
+// in this tenant until somebody who may bring it back links it again: an
+// operator, an invitation made since, or the user unless an operator unlinked
+// it (store.UserIdentityLink, store.GateInvitationRedeem). The
 // user's group memberships stay: an operator did not ask for them to go, and a
 // person must not shed a group that restricts them by unlinking their own
 // account.

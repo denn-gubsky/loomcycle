@@ -63,7 +63,7 @@ func TestLink_WhoMayBringAnUnlinkedAccountBack(t *testing.T) {
 	f.unlinkIDP(t, "alice", unlinkedByUser)
 	want("another user's link of an account alice unlinked", f.completeLinkFrom(t, "bob", credKindPassword, "u-9"), refused)
 	want("alice's own link again", f.completeLinkFrom(t, "alice", credKindPassword, "u-9"), linked)
-	if ev := lastEvent(t, f.sink, "auth_identity_linked"); ev.AuthGate != "idp" || !strings.Contains(ev.AuthReason, `unlinked from "alice"`) ||
+	if ev := lastEvent(t, f.sink, "auth_identity_linked"); ev.AuthGate != "idp" || !strings.Contains(ev.AuthReason, `unlinked from "alice" by the user`) ||
 		ev.ActorSubject != "alice" || strings.Contains(ev.AuthReason, "u-9") {
 		t.Errorf("audit of the link that ended an unlink = %+v", ev)
 	}

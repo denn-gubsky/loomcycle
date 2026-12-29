@@ -142,17 +142,29 @@ func (s *Server) redeemInvitation(ctx context.Context, g config.AuthGate, a auth
 	if err != nil {
 		return identity.Target{}, false, nil
 	}
+	// For the records below; the redemption asks again, in its transaction.
+	gone, unlinked, err := s.store.UserIdentityUnlinked(ctx, inv.TenantID, g.Name, a.Issuer, ext)
+	if err != nil {
+		return identity.Target{}, false, err
+	}
 	ended, redeemed, err := s.store.GateInvitationRedeem(ctx, inv.ID, store.UserIdentityRow{TenantID: inv.TenantID, Subject: inv.Subject,
 		Gate: g.Name, Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: true, CreatedAt: now})
 	if err != nil {
 		return identity.Target{}, false, err
+	}
+	if !redeemed && unlinked && !inv.BringsBack(gone) {
+		return refuse("invite_does_not_lift_unlink")
 	}
 	if !redeemed {
 		// Its user was disabled or linked here since, or another sign-in
 		// took it a moment ago.
 		return refuse("invite_user_unavailable")
 	}
-	ev := invitationEvent(auditInviteRedeemed, inv, "")
+	lifted := ""
+	if unlinked {
+		lifted = broughtBack(gone)
+	}
+	ev := invitationEvent(auditInviteRedeemed, inv, lifted)
 	ev.ActorTenant, ev.ActorSubject, ev.SourceAddr = inv.TenantID, inv.Subject, source
 	s.recordAuthEvent(ev)
 	for _, o := range ended {
