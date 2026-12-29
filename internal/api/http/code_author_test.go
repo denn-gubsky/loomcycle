@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -375,6 +376,76 @@ func TestCodeAuthors_AnUnreadableMarkIsClosed(t *testing.T) {
 	s.store = st
 	if !memberMayAuthor(s) {
 		t.Error("the failure was kept after the store answered again")
+	}
+}
+
+// uncountableStore cannot count the principals while down.
+type uncountableStore struct {
+	store.Store
+	down atomic.Bool
+}
+
+func (u *uncountableStore) OperatorTokenDefCountPrincipals(ctx context.Context) (int, error) {
+	if u.down.Load() {
+		return 0, errors.New("db down")
+	}
+	return u.Store.OperatorTokenDefCountPrincipals(ctx)
+}
+
+// The count that follows a mint may fail. The second principal is remembered all
+// the same, since its token closed the default as it was created: here, on
+// another replica, and after a restart.
+func TestCodeAuthors_AFailedCountAtTheMintForgetsNobody(t *testing.T) {
+	ctx := context.Background()
+	s, raw := tokenAuthServer(t, "legacy")
+	st := &uncountableStore{Store: raw}
+	s.store = st
+	s.codeAuthors = s.newCodeAuthors()
+	if !memberMayAuthor(s) {
+		t.Fatal("one principal: the default should be open")
+	}
+	st.down.Store(true)
+	seedToken(t, st, "lct_bob", "acme", "bob", []string{auth.ScopeRunsCreate}, time.Time{})
+	s.invalidateTokenCache(ctx)
+	if memberMayAuthor(s) {
+		t.Error("a member may store code while nobody can count")
+	}
+	if err := st.OperatorTokenDefSetRetiredAt(ctx, "def_bob", time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	st.down.Store(false)
+	s.invalidateTokenCache(ctx)
+	other, _ := tokenAuthServer(t, "legacy") // another replica, or this one restarted
+	other.store = raw
+	other.codeAuthors = other.newCodeAuthors()
+	for name, srv := range map[string]*Server{"this replica": s, "a new one": other} {
+		if d, err := srv.codeAuthors.InEffect(ctx); err != nil || d.Value != codeauthor.Admin || d.Count.Principals != 1 {
+			t.Errorf("%s: %+v (%v), want admin with one principal left", name, d, err)
+		}
+	}
+}
+
+// A reload that takes a principal away records that it was there, or does not
+// happen.
+func TestCodeAuthors_AReloadThatRemovesAPrincipalRemembersIt(t *testing.T) {
+	ctx := context.Background()
+	s, raw := tokenAuthServer(t, "legacy")
+	st := &uncountableStore{Store: raw}
+	s.store = st
+	s.cfg().Principals = map[string]config.PrincipalDef{"ann": {TokenEnv: "LOOMCYCLE_ANN_TOKEN"}}
+	s.codeAuthors = s.newCodeAuthors() // nobody asked it anything yet
+	alone := &config.Config{Env: s.cfg().Env}
+	s.SetConfigReloader(func() (*config.Config, error) { return alone, nil })
+	st.down.Store(true)
+	if _, err := s.ReloadConfig(ctx, false); !errors.Is(err, config.ErrReloadApply) || s.cfg() == alone {
+		t.Fatalf("the reload took effect though the store could not record the principal: %v", err)
+	}
+	st.down.Store(false)
+	if _, err := s.ReloadConfig(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if memberMayAuthor(s) {
+		t.Error("the default is open after the second principal was removed")
 	}
 }
 
