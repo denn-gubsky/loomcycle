@@ -74,6 +74,7 @@ func (b *boot) wireSubstrateTools() {
 	srv.SetCodeSlots(b.pr.codeSlots)
 	hookDefTool.CompileCode = codeHookRunner.Compile
 	srv.SetHookDefTool(hookDefTool)
+	srv.SetHookCredentials(peerCreds)
 	// A hook's webhook headers bind credentials the same way an MCP server's do:
 	// resolved per call from the run's identity, the value never stored in the
 	// definition that attaches the hook. Here, not beside credSubstitute: srv

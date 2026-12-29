@@ -1657,6 +1657,10 @@ type WalkFilter struct {
 // not issue. Transports map it to a 400 / InvalidArgument.
 var ErrInvalidRunCursor = errors.New("invalid run cursor")
 
+// ErrRunNotRunning is UpdateHeartbeat's answer for a run whose row is not
+// running.
+var ErrRunNotRunning = errors.New("store: the run is not running")
+
 // EncodeRunCursor renders the position of the last run on a page as the opaque
 // token the next page starts after. Format:
 //
@@ -1961,6 +1965,7 @@ type Store interface {
 	TokenLimitStore
 	RetentionStore
 	UserStore
+	SubjectTraceStore
 	AuthIdentityStore
 	PasswordGateStore
 	AuthGuardStore
@@ -2273,8 +2278,9 @@ type RunStore interface {
 	ListChildRuns(ctx context.Context, tenantID, parentRunID string, limit int, cursor string) (runs []Run, nextCursor string, err error)
 
 	// UpdateHeartbeat sets last_heartbeat_at on a run to the current
-	// time. Called by the loop at each iteration. No-op if the run
-	// is not running (terminal runs don't accept heartbeats).
+	// time. Called by the loop at each iteration. ErrRunNotRunning, and
+	// nothing written, when the run is not running (a terminal run accepts no
+	// heartbeat) or has no row: something else ended it.
 	UpdateHeartbeat(ctx context.Context, runID string) error
 
 	// SweepStaleRuns marks every running row that hasn't heartbeated

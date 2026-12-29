@@ -667,7 +667,8 @@ func (e *Engine) Resolve(ctx context.Context, tenantID, agentName, userID, name 
 // A credential with a URL restriction resolves only when targetURL is under
 // one of its entries, and is refused with ErrURLNotAllowed otherwise, before
 // the secret is opened. An unrestricted credential resolves as with Resolve;
-// a caller that requires a restriction checks Resolved.AllowedURLs.
+// a caller that requires a restriction checks Resolved.AllowedURLs, or
+// passes a WithRestrictionRequired context.
 //
 // A restricted credential also pins the request: ctx must come from
 // netguard.WithPinnable, and the request must be sent with it, so that its
@@ -729,6 +730,9 @@ func (e *Engine) resolveRow(ctx context.Context, tenantID string, row credential
 	// specific scope: a restricted credential must not be bypassed by an
 	// unrestricted one of the same name further down.
 	allowed := restrictionOf(row.Definition)
+	if allowed == nil && restrictionRequired(ctx) {
+		return Resolved{}, false, fmt.Errorf("%w (%q)", ErrUnrestricted, name)
+	}
 	if allowed != nil {
 		if target == nil {
 			return Resolved{}, false, fmt.Errorf("%w (%q)", ErrRestricted, name)
@@ -1013,6 +1017,7 @@ func (e *Engine) Holder(ctx context.Context, tenantID, agentName, userID, name s
 func HeldButUnusable(err error) bool {
 	return errors.Is(err, ErrExpired) || errors.Is(err, ErrFormerHolder) || errors.Is(err, ErrRestricted) ||
 		errors.Is(err, ErrURLNotAllowed) || errors.Is(err, ErrNotPinnable) ||
+		errors.Is(err, ErrUnrestricted) ||
 		errors.Is(err, ErrUnopenable) || errors.Is(err, ErrCryptoKey) ||
 		errors.Is(err, ErrNotCryptoKey) || errors.Is(err, ErrUseKeyName) ||
 		errors.Is(err, ErrAmbiguousKey) || errors.Is(err, ErrOAuthCredential) ||

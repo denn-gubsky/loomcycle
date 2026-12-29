@@ -203,8 +203,12 @@ type Scheduler struct {
 	// a single replica (across replicas, the fan-out lock does the same).
 	fanoutRunning sync.Map
 
+	// syncs holds the document syncs running on this replica, by def.
+	syncs syncSlots
+
 	// wg tracks the sweeper goroutine and sweeps tracks the consolidation
-	// sweeps; Stop waits for both (a sweep is bounded by its budget). runs tracks
+	// sweeps and the document syncs; Stop waits for both (a sweep is bounded
+	// by its budget, a sync by syncTickTimeout). runs tracks
 	// the goroutines that run and finish scheduled runs: Stop does not wait
 	// for those — a run may last hours — but tests do.
 	wg     sync.WaitGroup
@@ -471,6 +475,24 @@ func (s *Scheduler) fireSlot(ctx context.Context, row store.ScheduleDueRow, def 
 		return row, false
 	}
 
+	// A sync runs off the tick, so how many run is bounded here instead. Over
+	// the bound the slot is not claimed: it stays due for the next tick, or
+	// for another replica.
+	syncRunning, freeSync := false, func() {}
+	if def.Delivery == "sync" && !disabled {
+		var full bool
+		if freeSync, syncRunning, full = s.syncs.take(row.DefID, def.TenantID, s.cfg.MaxConcurrentFires); full {
+			s.logger.Info("scheduler: schedule: as many document syncs are running here as may at once — its slot stays due for a later tick", "schedule", row.Name, "tenant", def.TenantID)
+			return row, false
+		}
+	}
+	syncStarted := false
+	defer func() {
+		if !syncStarted {
+			freeSync()
+		}
+	}()
+
 	// Claim the slot BEFORE firing. Taking it advances next_run_at, so the
 	// row is no longer due however long the fire runs, and another tick or
 	// replica that listed it too loses the claim and fires nothing.
@@ -528,7 +550,13 @@ func (s *Scheduler) fireSlot(ctx context.Context, row store.ScheduleDueRow, def 
 	}
 	// RFC IC P4: a sync tick syncs a bound document and starts no run either.
 	if def.Delivery == "sync" {
-		s.fireSyncDelivery(ctx, row, def, now)
+		if syncRunning {
+			s.logger.Info("scheduler: schedule: its previous sync is still running — skipping this slot", "schedule", row.Name)
+			s.recordSkip(ctx, row.DefID, "skipped_overlap", now)
+			return row, false
+		}
+		syncStarted = true
+		s.startSyncDelivery(ctx, row, def, now, freeSync)
 		return row, false
 	}
 
@@ -715,10 +743,68 @@ func TickPayload(scheduleName string, firedAt time.Time, payload any) (json.RawM
 	})
 }
 
-// syncTickTimeout bounds one sync tick: the sync runs on the sweeper's own
-// goroutine, so a remote that does not answer must not hold up the schedules
-// behind it for longer.
+// syncTickTimeout bounds one sync tick: a remote that does not answer must not
+// hold the schedule, or its tenant's share of syncs, for longer.
 const syncTickTimeout = 2 * time.Minute
+
+// maxTenantSyncs is how many of one tenant's sync schedules run at once on a
+// replica, so remotes that answer slowly delay that tenant's syncs alone.
+const maxTenantSyncs = 4
+
+// syncSlots counts the document syncs running on this replica. Zero value
+// works.
+type syncSlots struct {
+	mu       sync.Mutex
+	running  map[string]bool // def id
+	byTenant map[string]int
+}
+
+// take reserves a place for defID's sync. running: that schedule's previous
+// sync has not ended, and nothing is reserved. full: the tenant, or the
+// replica (total), has as many as it may. free gives the place back; it is
+// never nil.
+func (y *syncSlots) take(defID, tenant string, total int) (free func(), running, full bool) {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	none := func() {}
+	if y.running[defID] {
+		return none, true, false
+	}
+	if y.byTenant[tenant] >= maxTenantSyncs || len(y.running) >= total {
+		return none, false, true
+	}
+	if y.running == nil {
+		y.running, y.byTenant = map[string]bool{}, map[string]int{}
+	}
+	y.running[defID] = true
+	y.byTenant[tenant]++
+	return func() {
+		y.mu.Lock()
+		defer y.mu.Unlock()
+		delete(y.running, defID)
+		if y.byTenant[tenant]--; y.byTenant[tenant] == 0 {
+			delete(y.byTenant, tenant)
+		}
+	}, false, false
+}
+
+// startSyncDelivery runs the sync on its own goroutine: the tick starts every
+// tenant's schedules, and must not wait for one tenant's remote.
+func (s *Scheduler) startSyncDelivery(ctx context.Context, row store.ScheduleDueRow, def scheduleDef, now time.Time, free func()) {
+	s.sweeps.Add(1)
+	safego.Go(ctx, "scheduler.document_sync", func() {
+		defer s.sweeps.Done()
+		defer free()
+		returned := false
+		defer func() {
+			if !returned { // a panic, which safego recovers and logs
+				s.recordFireFailure(context.WithoutCancel(ctx), row.DefID, "", "failed", fmt.Errorf("panic in document sync"), now)
+			}
+		}()
+		s.fireSyncDelivery(ctx, row, def, now)
+		returned = true
+	})
+}
 
 // fireSyncDelivery is the RFC IC P4 tick that syncs a bound document or
 // folder instead of starting a run. It acts as the def's author (acl_owner),

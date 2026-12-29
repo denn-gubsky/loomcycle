@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // fakeSyncer records what a sync tick asked for and answers as told.
@@ -144,5 +147,120 @@ func TestScheduler_SyncDeliveryCarriesTheWritersGrant(t *testing.T) {
 	fireT(t, sched)
 	if len(fs.calls) != 1 || len(fs.calls[0].AllowedDirections) != 1 || fs.calls[0].AllowedDirections[0] != "pull" {
 		t.Fatalf("sync calls = %+v, want the writer's grant [pull]", fs.calls)
+	}
+}
+
+// slowSyncer is a remote that answers when gate is closed.
+type slowSyncer struct {
+	fakeSyncer
+	started chan string
+	gate    chan struct{}
+}
+
+func (f *slowSyncer) SyncDocument(ctx context.Context, in runner.DocumentSyncInput) (runner.DocumentSyncOutcome, error) {
+	f.started <- in.TenantID
+	<-f.gate
+	return f.fakeSyncer.SyncDocument(ctx, in)
+}
+
+// addSync adds another due sync schedule to the fixture's store.
+func addSync(t *testing.T, st store.Store, defID, tenant string) {
+	t.Helper()
+	def := syncDeliveryDef()
+	def.TenantID, def.ACLOwner.TenantID = tenant, tenant
+	body, err := json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := st.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: defID, Name: defID, TenantID: tenant, Definition: body}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ScheduleDefSetActive(ctx, tenant, defID, defID, "test", store.DefPromoter{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ScheduleRunStateSeed(ctx, defID, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func slowSyncFixture(t *testing.T) (*Scheduler, *slowSyncer, string, store.Store, func()) {
+	t.Helper()
+	sched, _, _, defID, st := schedulerFixture(t, syncDeliveryDef(), time.Now().Add(-time.Minute))
+	fs := &slowSyncer{
+		fakeSyncer: fakeSyncer{out: runner.DocumentSyncOutcome{OK: true}},
+		started:    make(chan string, 64), gate: make(chan struct{}),
+	}
+	sched.SetDocumentSyncer(fs)
+	release := sync.OnceFunc(func() { close(fs.gate) })
+	t.Cleanup(release)
+	return sched, fs, defID, st, release
+}
+
+// tickReturns runs one tick and fails the test if it waits for a sync.
+func tickReturns(t *testing.T, s *Scheduler) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); s.tick(context.Background()) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the tick waits for the sync")
+	}
+}
+
+// A remote that does not answer holds up neither the tick nor a second sync of
+// the same schedule: the slot that comes due meanwhile is skipped.
+func TestScheduler_ASlowSyncDoesNotHoldTheTick(t *testing.T) {
+	sched, fs, defID, st, release := slowSyncFixture(t)
+	ctx := context.Background()
+
+	tickReturns(t, sched)
+	<-fs.started
+	if err := st.ScheduleRunStateSeed(ctx, defID, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	tickReturns(t, sched)
+	if state := runState(t, st, defID); state.LastStatus != "skipped_overlap" || !state.NextRunAt.After(time.Now()) {
+		t.Errorf("a slot due during the sync: status %q, next %v; want skipped_overlap and advanced", state.LastStatus, state.NextRunAt)
+	}
+
+	release()
+	sched.sweeps.Wait()
+	if len(fs.calls) != 1 {
+		t.Errorf("syncs = %d, want 1", len(fs.calls))
+	}
+	if state := runState(t, st, defID); state.LastStatus != "completed" {
+		t.Errorf("status after the sync = %q, want completed", state.LastStatus)
+	}
+}
+
+// One tenant's slow syncs take that tenant's places only; what is over the
+// limit stays due and runs once a place is free.
+func TestScheduler_SyncsAreLimitedPerTenant(t *testing.T) {
+	sched, fs, _, st, release := slowSyncFixture(t)
+	for i := range maxTenantSyncs + 1 { // with the fixture's own, two over
+		addSync(t, st, fmt.Sprintf("sd-t1-%d", i), "t1")
+	}
+	addSync(t, st, "sd-t2", "t2")
+
+	tickReturns(t, sched)
+	got := map[string]int{}
+	for range maxTenantSyncs + 1 {
+		got[<-fs.started]++
+	}
+	if got["t1"] != maxTenantSyncs || got["t2"] != 1 {
+		t.Fatalf("syncs started = %v, want %d for t1 and 1 for t2", got, maxTenantSyncs)
+	}
+	due, err := st.ScheduleRunStateListDue(context.Background(), time.Now())
+	if err != nil || len(due) != 2 {
+		t.Fatalf("schedules still due = %d, %v; want the 2 over the limit", len(due), err)
+	}
+
+	release()
+	sched.sweeps.Wait()
+	fireT(t, sched)
+	if len(fs.calls) != maxTenantSyncs+3 {
+		t.Errorf("syncs in all = %d, want %d", len(fs.calls), maxTenantSyncs+3)
 	}
 }

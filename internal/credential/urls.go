@@ -1,6 +1,7 @@
 package credential
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -41,6 +42,29 @@ var ErrURLNotAllowed = errors.New("credential: the destination URL is not one th
 // context the request cannot be pinned on (netguard.WithPinnable): nothing
 // would then stop a redirect from carrying it to another URL.
 var ErrNotPinnable = errors.New("credential: this credential is restricted to specific URLs, and the request would not be kept from following a redirect")
+
+// ErrUnrestricted is returned for a credential with no URL restriction to a
+// caller that sends only restricted ones (WithRestrictionRequired).
+var ErrUnrestricted = errors.New("credential: this credential has no allowed_urls, and it is sent here only to a URL they cover")
+
+type restrictionRequiredKey struct{}
+
+// WithRestrictionRequired returns a context on which ResolveFor hands out only
+// a credential whose allowed_urls cover the target, and refuses one that has
+// no list with ErrUnrestricted. It is for a sender whose URL was written by
+// someone who may not hold the credential. On the context rather than in
+// ResolveFor's result, because such a sender resolves through a substituter
+// that returns only text: every reference syntax that ends in ResolveFor
+// ($cred:, and the App config behind a $ghapp:) is then held to it. An OAuth
+// credential always has a list, checked at every send.
+func WithRestrictionRequired(ctx context.Context) context.Context {
+	return context.WithValue(ctx, restrictionRequiredKey{}, true)
+}
+
+func restrictionRequired(ctx context.Context) bool {
+	required, _ := ctx.Value(restrictionRequiredKey{}).(bool)
+	return required
+}
 
 // NormalizeAllowedURLs checks a list as written and returns its stored form:
 // every entry canonical, the list sorted and without duplicates. nil stays

@@ -1,0 +1,330 @@
+package storetest
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// RunSubjectTraces runs the subject erasure's part of the contract
+// (store.SubjectTraceStore). It is its own runner, as RunDefPromoter is.
+func RunSubjectTraces(t *testing.T, factory Factory) {
+	t.Helper()
+	for name, fn := range map[string]func(*testing.T, store.Store){
+		"EraseDeletesTheSubjectsRowsAndOnlyThose": testSubjectTracesDelete,
+		"EraseClearsNamesWithoutFreeingAnything":  testSubjectTracesClear,
+		"EraseClearsVolumeCreators":               testSubjectTracesVolumeCreators,
+		"CountSaysWhatIsKept":                     testSubjectTracesKept,
+		"ASubjectWithEscapedCharactersIsFound":    testSubjectTracesEscapedSubject,
+		"ASubjectIsRequired":                      testSubjectTracesNeedASubject,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, cleanup := factory(t)
+			defer cleanup()
+			fn(t, s)
+		})
+	}
+}
+
+func traceRun(t *testing.T, s store.Store, tenant, user string) (store.Session, store.Run) {
+	t.Helper()
+	ctx := context.Background()
+	sess, err := s.CreateSession(ctx, tenant, "chat", user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_" + tenant + user, UserID: user, TenantID: tenant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess, run
+}
+
+func tracePublish(t *testing.T, s store.Store, m store.ChannelMessage) {
+	t.Helper()
+	m.Payload = json.RawMessage(`{"text":"hello"}`)
+	if _, _, err := s.ChannelPublish(context.Background(), m, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func traceMessages(t *testing.T, s store.Store, tenant string, scope store.MemoryScope, id string) []store.ChannelMessage {
+	t.Helper()
+	msgs, err := s.ChannelPeek(context.Background(), tenant, "news", scope, id, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return msgs
+}
+
+// traceErase counts, erases and holds the two to the same numbers.
+func traceErase(t *testing.T, s store.Store, tenant, subject string) map[string]int {
+	t.Helper()
+	ctx := context.Background()
+	before, err := s.SubjectTraceCount(ctx, tenant, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := s.SubjectTraceErase(ctx, tenant, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.SubjectTraceCount(ctx, tenant, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range store.SubjectTraceErasedFamilies() {
+		n, ok := done[f]
+		if !ok || n != before[f] || after[f] != 0 {
+			t.Errorf("%s: counted %d, erased %d (present %v), left %d", f, before[f], n, ok, after[f])
+		}
+	}
+	return done
+}
+
+func testSubjectTracesDelete(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	runs := map[string]store.Run{}
+	for _, who := range [][2]string{{"acme", "alice"}, {"acme", "bob"}, {"globex", "alice"}} {
+		tenant, user := who[0], who[1]
+		sess, run := traceRun(t, s, tenant, user)
+		runs[tenant+user] = run
+		tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: tenant, Scope: store.MemoryScopeUser, ScopeID: user})
+		if _, err := s.EvaluationSubmit(ctx, store.EvaluationRow{EvalID: "ev-" + tenant + user, RunID: run.ID, Score: 1,
+			Rationale: "about " + user, EmitterRole: "operator"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MemoryPendingEnqueue(ctx, store.MemoryPendingRow{ID: "mp-" + tenant + user, TenantID: tenant, Scope: store.MemoryScopeAgent,
+			ScopeID: "chat", Payload: json.RawMessage(`{"said":"by ` + user + `"}`), SourceSessionID: sess.ID, SourceRunID: run.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := traceErase(t, s, "acme", "alice")
+	for _, f := range []string{store.SubjectTraceChannelMessages, store.SubjectTraceEvaluations, store.SubjectTraceMemoryQueue} {
+		if done[f] != 1 {
+			t.Errorf("%s = %d, want 1", f, done[f])
+		}
+	}
+	for who, want := range map[string]int{"acmealice": 0, "acmebob": 1, "globexalice": 1} {
+		evs, err := s.EvaluationListForRun(ctx, runs[who].ID, 10)
+		if err != nil || len(evs) != want {
+			t.Errorf("%s: %d evaluations (%v), want %d", who, len(evs), err, want)
+		}
+	}
+	if n := len(traceMessages(t, s, "acme", store.MemoryScopeUser, "alice")); n != 0 {
+		t.Errorf("%d of the subject's channel messages survived", n)
+	}
+	if len(traceMessages(t, s, "acme", store.MemoryScopeUser, "bob")) != 1 || len(traceMessages(t, s, "globex", store.MemoryScopeUser, "alice")) != 1 {
+		t.Error("another person's channel messages were deleted")
+	}
+}
+
+func testSubjectTracesClear(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: "bob", PublishedByUserID: "alice"})
+	tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: "bob", PublishedByUserID: "principal:alice"})
+	tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: "bob", PublishedByUserID: "helper", Origin: "surface_agent:alice"})
+	tracePublish(t, s, store.ChannelMessage{Channel: "news", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: "bob", PublishedByUserID: "principal:alice2", Origin: "surface_agent:alice2"})
+	ref := func(subject string) *authz.SubjectRef {
+		return &authz.SubjectRef{TenantID: "acme", Subject: subject, Class: "member"}
+	}
+	held := ref("bob")
+	held.HeldTo = []authz.SubjectRef{*ref("alice"), *ref("carol")}
+	promoters := map[string]store.DefPromoter{
+		"by-member":   {Subject: ref("alice"), Class: store.DefPromoterMember},
+		"by-operator": {Subject: ref("alice"), Class: store.DefPromoterOperator},
+		"by-run":      {Subject: ref("alice"), Class: store.DefPromoterRun},
+		"by-bob":      {Subject: ref("bob"), Class: store.DefPromoterMember},
+		"held":        {Subject: held, Class: store.DefPromoterMember},
+	}
+	for name, p := range promoters {
+		row, err := s.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "sd-" + name, TenantID: "acme", Name: name, Definition: json.RawMessage(`{"agent":"a"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ScheduleDefSetActive(ctx, "acme", name, row.DefID, "", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := traceErase(t, s, "acme", "alice")
+	if done[store.SubjectTraceDefinitionHolders] != 4 || done[store.SubjectTraceChannelPublisher] != 3 {
+		t.Errorf("cleared %v, want 4 holders and 3 publishers", done)
+	}
+	msgs := traceMessages(t, s, "acme", store.MemoryScopeUser, "bob")
+	var names []string
+	for _, m := range msgs {
+		names = append(names, m.PublishedByUserID+"|"+m.Origin)
+	}
+	if want := []string{"|", "|", "helper|surface_role:agent", "principal:alice2|surface_agent:alice2"}; !slices.Equal(names, want) {
+		t.Errorf("publisher and origin of the messages = %q, want %q", names, want)
+	}
+	// A name the subject held is held by nobody on record, which only an
+	// operator may replace; one a run promoted stays a run's.
+	entries, err := s.SnapshotReadScheduleDefActive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]store.DefPromoter{}
+	for _, e := range entries {
+		got[e.Name] = e.Promoter
+	}
+	for name, wantClass := range map[string]string{"by-member": "", "by-operator": "", "by-run": store.DefPromoterRun} {
+		if p := got[name]; p.Class != wantClass || p.Subject != nil {
+			t.Errorf("%s: promoter = %+v, want class %q and no subject", name, p, wantClass)
+		}
+	}
+	for _, name := range []string{"by-bob", "held"} {
+		if p := got[name]; p.Class != store.DefPromoterMember || p.Subject == nil || p.Subject.Subject != "bob" {
+			t.Errorf("%s: promoter = %+v, want bob's kept", name, p)
+		}
+	}
+	if p := got["held"]; p.Subject != nil && (len(p.Subject.HeldTo) != 1 || p.Subject.HeldTo[0].Subject != "carol") {
+		t.Errorf("held to %+v, want carol only", p.Subject.HeldTo)
+	}
+}
+
+// A volume and the files a deleted one left lose their creator. Both become
+// "not recorded", a run's too: only an operator may then remove the volume or
+// take the name.
+func testSubjectTracesVolumeCreators(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	by := func(tenant, subject, class string) store.DefPromoter {
+		return store.DefPromoter{Subject: &authz.SubjectRef{TenantID: tenant, Subject: subject, Class: "member"}, Class: class}
+	}
+	volumes := map[string]struct {
+		tenant  string
+		creator store.DefPromoter
+	}{
+		"by-member": {"acme", by("acme", "alice", store.DefPromoterMember)},
+		"by-run":    {"acme", by("acme", "alice", store.DefPromoterRun)},
+		"by-bob":    {"acme", by("acme", "bob", store.DefPromoterMember)},
+		"elsewhere": {"globex", by("globex", "alice", store.DefPromoterMember)},
+	}
+	creators := func(name, tenant string) (live, left store.DefPromoter) {
+		t.Helper()
+		row, err := s.VolumeDefGetByName(ctx, tenant, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left, err = s.VolumeDefLeftoverCreator(ctx, tenant, "gone-"+name); err != nil {
+			t.Fatal(err)
+		}
+		return row.Creator, left
+	}
+	for name, v := range volumes {
+		for _, n := range []string{name, "gone-" + name} {
+			row, err := s.VolumeDefCreate(ctx, store.VolumeDefRow{TenantID: v.tenant, Name: n, Definition: json.RawMessage(`{"mode":"rw"}`), Creator: v.creator}, store.DefPromoter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n == name {
+				continue
+			}
+			if ok, err := s.VolumeDefDelete(ctx, row, true); err != nil || !ok {
+				t.Fatalf("delete %s = %v %v", n, ok, err)
+			}
+		}
+	}
+	if done := traceErase(t, s, "acme", "alice"); done[store.SubjectTraceDefinitionHolders] != 4 {
+		t.Errorf("cleared %v, want 2 volumes and the files 2 left", done)
+	}
+	for name, v := range volumes {
+		live, left := creators(name, v.tenant)
+		for what, p := range map[string]store.DefPromoter{"volume": live, "files left": left} {
+			if name == "by-bob" || name == "elsewhere" {
+				if p.Class != v.creator.Class || p.Subject == nil || p.Subject.Subject != v.creator.Subject.Subject {
+					t.Errorf("%s %s: creator = %+v, want it kept", name, what, p)
+				}
+			} else if p.Class != "" || p.Subject != nil {
+				t.Errorf("%s %s: creator = %+v, want none recorded", name, what, p)
+			}
+		}
+	}
+}
+
+func testSubjectTracesKept(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	if err := s.SnapshotCreate(ctx, store.SnapshotRow{ID: "snap-1", CreatedAt: time.Now().UTC(), SchemaVersion: 1, ByteSize: 2, JSONContent: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	for name, def := range map[string]string{
+		"owned":  `{"agent":"a","acl_owner":{"tenant_id":"acme","subject":"alice","class":"member"}}`,
+		"as":     `{"agent":"a","user_id":"alice"}`,
+		"bobs":   `{"agent":"a","user_id":"bob"}`,
+		"longer": `{"agent":"alice","user_id":"alice2"}`,
+	} {
+		if _, err := s.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "sd-" + name, TenantID: "acme", Name: name, Definition: json.RawMessage(def)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A run of alice's in bob's chat stays with bob's chat.
+	sess, err := s.CreateSession(ctx, "acme", "chat", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_guest", UserID: "alice", TenantID: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	traceErase(t, s, "acme", "alice")
+	n, err := s.SubjectTraceCount(ctx, "acme", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for f, want := range map[string]int{
+		store.SubjectTraceKeptDefinitions: 2, store.SubjectTraceKeptRunsElsewhere: 1,
+		store.SubjectTraceKeptTeamOwners: 0,
+	} {
+		if n[f] != want {
+			t.Errorf("%s = %d, want %d", f, n[f], want)
+		}
+	}
+	for _, f := range store.SubjectTraceKeptFamilies() {
+		if _, ok := n[f]; !ok {
+			t.Errorf("%s is not counted", f)
+		}
+	}
+	wide, err := s.SubjectTraceCountDeployment(ctx, "alice")
+	if err != nil || wide[store.SubjectTraceKeptStoredSnapshots] != 1 {
+		t.Errorf("deployment-wide count = %v (%v), want one snapshot", wide, err)
+	}
+	for _, f := range store.SubjectTraceDeploymentFamilies() {
+		if _, ok := n[f]; ok {
+			t.Errorf("%s belongs to the whole deployment and is in a tenant's count", f)
+		}
+		if _, ok := wide[f]; !ok {
+			t.Errorf("%s is not counted", f)
+		}
+	}
+}
+
+// A definition is written with <, > and & escaped; Postgres' JSONB prints them
+// plain. Either way it names the subject.
+func testSubjectTracesEscapedSubject(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	const who = `r&d <"lead"> é`
+	def, err := json.Marshal(map[string]string{"agent": "a", "user_id": who})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "sd-1", TenantID: "acme", Name: "n", Definition: def}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.SubjectTraceCount(ctx, "acme", who)
+	if err != nil || n[store.SubjectTraceKeptDefinitions] != 1 {
+		t.Errorf("%d definitions name %q (%v), want 1", n[store.SubjectTraceKeptDefinitions], who, err)
+	}
+}
+
+func testSubjectTracesNeedASubject(t *testing.T, s store.Store) {
+	if _, err := s.SubjectTraceCount(context.Background(), "acme", ""); err == nil {
+		t.Error("a count of no subject was answered")
+	}
+	if _, err := s.SubjectTraceErase(context.Background(), "acme", ""); err == nil {
+		t.Error("an erase of no subject ran")
+	}
+}

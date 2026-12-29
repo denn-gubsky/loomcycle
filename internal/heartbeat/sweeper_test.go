@@ -207,3 +207,43 @@ func waitForLogContaining(t *testing.T, logs *syncBuffer, want string, deadline 
 	t.Fatalf("waitForLogContaining: timed out after %s waiting for %q; captured:\n%s",
 		deadline, want, logs.String())
 }
+
+// After the store or the machine was away every live run's heartbeat is old.
+// The first tick then fails nothing; a run still silent at the next one is.
+func TestSweeperSteady_GivesLiveRunsATickAfterAnOutage(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	sess, _ := st.CreateSession(ctx, "t", "a", "u")
+	run, _ := st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a"})
+	if err := st.UpdateHeartbeat(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().Add(20 * time.Minute)
+	sw := New(st, Config{Interval: time.Minute, StaleAfter: 10 * time.Minute, Now: func() time.Time { return now }})
+	sw.lastContact = now.Add(-20 * time.Minute)
+	if n, err := sw.sweepSteady(ctx); err != nil || n != 0 {
+		t.Fatalf("first tick after 20 minutes away failed %d runs, %v; want none", n, err)
+	}
+
+	now = now.Add(time.Minute)
+	if n, err := sw.sweepSteady(ctx); err != nil || n != 1 {
+		t.Fatalf("second tick failed %d runs, %v; want the one that stayed silent", n, err)
+	}
+}
+
+// A tick that could not reach the store is no contact.
+func TestSweeperSteady_AFailedSweepIsNoContact(t *testing.T) {
+	st := newTestStore(t)
+	start := time.Now()
+	now := start.Add(time.Minute)
+	sw := New(st, Config{Interval: time.Minute, StaleAfter: 10 * time.Minute, Now: func() time.Time { return now }})
+	sw.lastContact = start
+	_ = st.Close()
+	if _, err := sw.sweepSteady(context.Background()); err == nil {
+		t.Fatal("want the closed store's error")
+	}
+	if !sw.lastContact.Equal(start) {
+		t.Error("a failed sweep counted as contact")
+	}
+}

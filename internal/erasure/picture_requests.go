@@ -12,10 +12,12 @@ import "context"
 // pictureRequestPlane is the plane key in the report and the result.
 const pictureRequestPlane = "document_picture_requests"
 
+const pictureRequestClear = `UPDATE chunk_assets SET generated_input = NULL, generated_by = NULL WHERE generated_by = ?`
+
 // pictureRequestRows counts (clear false) or clears (clear true) the pictures
 // of the tenant's scopes that subject's runs asked for.
 func (s *Service) pictureRequestRows(ctx context.Context, tenant, subject string, clear bool) (int, error) {
 	return s.docPlaneRows(ctx, tenant, "chunk_assets", clear,
 		`SELECT COUNT(*) FROM chunk_assets WHERE generated_by = ?`,
-		`UPDATE chunk_assets SET generated_input = NULL, generated_by = NULL WHERE generated_by = ?`, subject)
+		pictureRequestClear, subject)
 }

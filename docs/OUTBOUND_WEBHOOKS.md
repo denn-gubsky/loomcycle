@@ -207,7 +207,7 @@ Every request dials through the private-address guard, whoever wrote the definit
 ## Audit, erasure, snapshots
 
 - Each attempt writes one `webhook_out` audit record: tenant, user, run, webhook, level, version, mode (`call`, `send`, `channel`, `test`), delivery id, attempt, host, status, bytes, duration, and a refusal's reason. Never a path, a query, a header or a body.
-- Subject erasure deletes a user's deliveries in every state. A queued one is then never sent. Bodies already sent are with the receiver.
+- Subject erasure deletes a user's deliveries in every state. A queued one is then never sent. Bodies already sent are with the receiver. It also deletes the user's own webhooks (scope `user`), and clears the user's name as author from the tenant's.
 - Snapshots carry the definitions and a channel's bindings. They omit the outbox: a restore elsewhere would send the waiting bodies again. A restored definition is held to the restoring host's `outbound_webhooks.hosts`.
 
 ## Limits
