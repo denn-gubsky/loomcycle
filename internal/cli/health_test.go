@@ -124,3 +124,37 @@ func TestRunHealth_ReadyFlagAsksReadyz(t *testing.T) {
 		t.Errorf("ready: rc=%d out=%q, want 0 from /readyz", rc, out)
 	}
 }
+
+// With --ready a 200 alone is not ready: a redirect to a page that answers 200
+// is not followed, and a 200 with another body is refused.
+func TestRunHealth_ReadyFlagRefusesAnythingButTheReadyAnswer(t *testing.T) {
+	for name, handler := range map[string]http.HandlerFunc{
+		"redirect to a login page": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/readyz" {
+				http.Redirect(w, r, "/login", http.StatusFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"ready"}`))
+		},
+		"200 with a page":         func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>sign in</html>")) },
+		"200 with another status": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"status":"not_ready"}`)) },
+		"200 with an empty body":  func(http.ResponseWriter, *http.Request) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(handler)
+			defer srv.Close()
+			var stdout, stderr bytes.Buffer
+			if rc := RunHealth([]string{"--target", srv.URL, "--ready"}, &stdout, &stderr); rc != 1 {
+				t.Errorf("rc=%d, want 1; stdout=%q stderr=%q", rc, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+func TestRunHealth_ReadyFlagUnreachableFails(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	rc := RunHealth([]string{"--target", "http://127.0.0.1:1", "--timeout", "200ms", "--ready"}, &stdout, &stderr)
+	if rc != 1 || !strings.Contains(stderr.String(), "/readyz") {
+		t.Errorf("rc=%d stderr=%q, want 1 naming /readyz", rc, stderr.String())
+	}
+}
