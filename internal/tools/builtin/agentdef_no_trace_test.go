@@ -10,7 +10,9 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -170,7 +172,12 @@ func TestAgentDefTool_OnlyAnOperatorMayChangeANoTraceAgentsHooks(t *testing.T) {
 			t.Fatalf("a member, %s: the agent's hooks are now %s", what, got)
 		}
 	}
-	// The same hooks, another prompt: nothing to decide.
+	// The same hooks, another prompt: nothing to decide. The version is put down
+	// to bob's own run, or the holder rule would refuse him first.
+	active, err := tool.Store.AgentDefGetActive(context.Background(), "acme", "quiet")
+	must(t, err)
+	must(t, tool.Store.AgentDefSetActive(context.Background(), "acme", "quiet", active.DefID, "", store.DefPromoter{
+		Subject: &authz.SubjectRef{TenantID: "acme", Subject: "bob", Class: "member"}, Class: store.DefPromoterRun}))
 	if res := exec(member, `{"op":"fork","name":"quiet","promote":true,"overlay":{"system_prompt":"v4"}}`); res.IsError {
 		t.Errorf("a member's fork that keeps the hooks: %s", res.Text)
 	}

@@ -80,7 +80,7 @@ func TestRunPromoteGuard_AMembersRunPromotesOnlyOverItsOwnSubjectsRunVersions(t 
 						t.Errorf("%s, tenant %q, %s over %s: refused: %v", f.fam, tenant, who, name, err)
 					case !may && err == nil:
 						t.Errorf("%s, tenant %q: %s promoted over %s", f.fam, tenant, who, name)
-					case !may && (!strings.Contains(err.Error(), "held by a run") || strings.Contains(err.Error(), "carol")):
+					case !may && (!strings.Contains(err.Error(), "held by a run") || strings.Contains(strings.ReplaceAll(err.Error(), name, ""), "carol")):
 						t.Errorf("%s, tenant %q, %s over %s: refusal %q, want it held by a run and no subject named", f.fam, tenant, who, name, err)
 					}
 				}
@@ -246,8 +246,9 @@ func TestAgentDef_AMemberCannotTakeARegisteredName(t *testing.T) {
 	if refused {
 		t.Fatalf("a create without promote: %s", text)
 	}
-	promote := `{"op":"promote","def_id":"` + proposal["def_id"].(string) + `"}`
-	for _, body := range []string{promote, `{"op":"fork","name":"desk","promote":true,"overlay":{}}`} {
+	proposalID := proposal["def_id"].(string)
+	promote := `{"op":"promote","def_id":"` + proposalID + `"}`
+	for _, body := range []string{promote, `{"op":"fork","name":"desk","parent_def_id":"` + proposalID + `","promote":true,"overlay":{}}`} {
 		if _, text, refused := exec(dev, body); !refused || !strings.Contains(text, "held by an unknown holder") {
 			t.Errorf("%s: refused=%v %s", body, refused, text)
 		}
