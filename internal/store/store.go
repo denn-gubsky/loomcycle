@@ -1952,6 +1952,7 @@ type TenantSummary struct {
 //
 // Close (io.Closer) releases backend resources. Idempotent.
 type Store interface {
+	HealthStore
 	SessionStore
 	RunStore
 	PendingRunStore
@@ -2022,6 +2023,13 @@ type Store interface {
 	AuditStore
 	KeyRotationStore
 	io.Closer
+}
+
+// HealthStore says whether the backend can be reached.
+type HealthStore interface {
+	// Ping makes one round trip to the database, on a connection like any
+	// other call's: with none free it waits, until ctx ends.
+	Ping(ctx context.Context) error
 }
 
 // SessionStore persists sessions — the conversations runs belong to — their

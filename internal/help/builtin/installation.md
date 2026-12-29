@@ -142,6 +142,12 @@ loomcycle doctor          # config + env + storage health checks
 `doctor` exits 0 when everything is green; 1 on any FAIL. Operators
 running in CI should script around the exit code.
 
+For a load balancer or a Kubernetes readiness probe use `GET /readyz` (no
+token): `200` when boot has finished, no shutdown has begun, the database
+answers and no other process has claimed this replica's id; `503` otherwise.
+`GET /healthz` is the liveness probe: `200` for as long as the process lives,
+so a database outage does not restart it.
+
 ## Related topics
 
 - `getting-started` — first-run walkthrough from the agent perspective.

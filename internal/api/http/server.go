@@ -1,7 +1,7 @@
 // Package http serves the HTTP+SSE API.
 //
 // One endpoint matters at v0.1: POST /v1/runs streams agent events as SSE.
-// /healthz is the unauthenticated liveness probe.
+// /healthz is the unauthenticated liveness probe, /readyz the readiness one.
 package http
 
 import (
@@ -683,6 +683,9 @@ type Server struct {
 	// run is admitted (pausedRunErr). Set by the coord heartbeat, never
 	// cleared: an operator resume is for a pause, not for a clash.
 	replicaIDClash atomic.Bool
+
+	// ready is what GET /readyz answers from (SetServing).
+	ready readiness
 
 	// interruptionBus is the v0.8.16 in-process notification bus used
 	// by the resolve handler to wake the blocked Interruption tool.
@@ -4100,6 +4103,7 @@ func (s *Server) userRoutes(mux *http.ServeMux) {
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealthz)
+	mux.HandleFunc("GET /readyz", s.handleReadyz)
 	mux.Handle("POST /v1/runs", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRuns))))
 	// RFC Y external fan-out: one call spawns N runs concurrently (mode "join").
 	// Literal sibling of /v1/runs — distinct from /v1/runs/{run_id}/* (no slash

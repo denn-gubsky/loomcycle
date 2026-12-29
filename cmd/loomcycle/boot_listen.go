@@ -135,6 +135,9 @@ func (b *boot) startListeners() {
 		fatal("metrics listen: opening the listener failed", "addr", cfg.Env.MetricsListenAddr, "err", err)
 	}
 	b.metricsServer = metricsServer
+
+	// Boot is over: /readyz may answer yes from here.
+	srv.SetServing(true)
 }
 
 // waitAndShutdown is boot phase 11: block until SIGINT/SIGTERM, then pause the
@@ -163,6 +166,8 @@ func (b *boot) waitAndShutdown() {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	<-sig
 	slog.Info("shutting down…")
+	// Before anything is stopped, so a probe on an open connection is told.
+	b.srv.SetServing(false)
 
 	// RFC ES F1: park the runs in flight so the next boot resumes them, while
 	// the listeners drain. Concurrently, not one after the other, so the whole

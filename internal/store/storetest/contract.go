@@ -127,14 +127,14 @@ func Run(t *testing.T, factory Factory) {
 		{"SessionEmbedUpsertSearch", testSessionEmbedUpsertSearch},
 		{"SessionEmbedSearchTenantFold", testSessionEmbedSearchTenantFold},
 		{"ListUsers", testListUsers},
-		// RFC BX P2a: the tenant-owned first-class users table (create / get /
-		// list / update / delete + enum validation, and (tenant, subject) PK
-		// isolation). sqlite always; Postgres when a DSN is set.
+		// RFC BX P2a: the tenant-owned first-class users table (CRUD + enum
+		// validation, and (tenant, subject) PK isolation).
 		{"UserCRUD", testUserCRUD},
 		{"UserTenantIsolation", testUserTenantIsolation},
 		{"ListRunsByParentAgentID", testListRunsByParentAgentID},
 		{"ListRunsByParentRunID", testListRunsByParentRunID},
 		{"UpdateHeartbeat", testUpdateHeartbeat},
+		{"PingAnswersWhileTheContextLives", testPing},
 		{"FinishRunCancelledTerminal", testFinishRunCancelledTerminal},
 		{"TranscriptOrderedAcrossRuns", testTranscriptOrderedAcrossRuns},
 		{"SweepStaleRuns", testSweepStaleRuns},
@@ -4625,6 +4625,17 @@ func testListRunsByParentRunID(t *testing.T, s store.Store) {
 	}
 	if none, err := s.ListRunsByParentRunID(ctx, "r_no_such_run"); err != nil || len(none) != 0 {
 		t.Errorf("children of an unknown run = %+v, %v; want none", none, err)
+	}
+}
+
+func testPing(t *testing.T, s store.Store) {
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := s.Ping(ctx); err != nil {
+		t.Errorf("ping of an open store: %v", err)
+	}
+	cancel()
+	if err := s.Ping(ctx); err == nil {
+		t.Error("ping with an ended context answered as if the store were reached")
 	}
 }
 
