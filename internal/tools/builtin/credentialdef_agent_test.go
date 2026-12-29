@@ -254,16 +254,16 @@ func TestCredentialDefAgent_AMembersRunNeverTakesOverAPlacedCredential(t *testin
 	}
 }
 
-// A run may promote over a version any run promoted, so a run's promote is no
-// hold on the agent's credentials: bob's run takes alice's run-made agent and
-// is still refused, and so is alice's.
+// A run's promote is no hold on the agent's credentials. Bob's run may not take
+// alice's run-made agent, and where one did before that rule, his run is
+// refused the credentials, and so is hers.
 func TestCredentialDefAgent_ARunsPromoteOverAColleaguesDoesNotGiveItTheCredentials(t *testing.T) {
 	c, base := agentCredFixture(t)
 	st := c.AgentDefs.Store
 	const agent = "alices-run"
 	bob := credRun(base, credCaller(t, "bob", "member"), agent)
-	if err := memberPromoteGuard(bob, st, defFamilyAgent, nil, "promote", "tnt", agent); err != nil {
-		t.Fatalf("bob's run could not promote over a run's version, so this scenario is gone: %v", err)
+	if err := memberPromoteGuard(bob, st, defFamilyAgent, nil, "promote", "tnt", agent); err == nil {
+		t.Error("bob's run may promote over alice's run's version")
 	}
 	row, err := st.AgentDefGetActive(base, "tnt", agent)
 	must(t, err)

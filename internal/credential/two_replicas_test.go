@@ -166,9 +166,9 @@ type losingStore struct {
 	tries int
 }
 
-func (s *losingStore) CredentialDefPutIf(context.Context, credentialdef.Row, json.RawMessage) (bool, error) {
+func (s *losingStore) CredentialDefPutIf(context.Context, credentialdef.Row, json.RawMessage) (credentialdef.Row, bool, error) {
 	s.tries++
-	return false, nil
+	return credentialdef.Row{}, false, nil
 }
 
 func TestRotateCryptoKey_GivesUpAfterABoundedNumberOfLostWrites(t *testing.T) {
@@ -189,12 +189,12 @@ type afterStore struct {
 	landed bool
 }
 
-func (s *afterStore) wrote(ok bool, err error) (bool, error) {
+func (s *afterStore) wrote(row credentialdef.Row, ok bool, err error) (credentialdef.Row, bool, error) {
 	if ok && !s.landed {
 		s.landed = true
 		s.after()
 	}
-	return ok, err
+	return row, ok, err
 }
 
 func (s *afterStore) CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, name string) (credentialdef.Row, error) {
@@ -204,15 +204,15 @@ func (s *afterStore) CredentialDefGet(ctx context.Context, tenantID, scope, scop
 	return s.Store.CredentialDefGet(ctx, tenantID, scope, scopeID, name)
 }
 
-func (s *afterStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error) {
+func (s *afterStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (credentialdef.Row, bool, error) {
 	return s.wrote(s.Store.CredentialDefPutIf(ctx, row, prev))
 }
 
-func (s *afterStore) CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error) {
+func (s *afterStore) CredentialDefInsert(ctx context.Context, row credentialdef.Row) (credentialdef.Row, bool, error) {
 	return s.wrote(s.Store.CredentialDefInsert(ctx, row))
 }
 
-func (s *afterStore) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error) {
+func (s *afterStore) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (credentialdef.Row, bool, error) {
 	return s.wrote(s.Store.CredentialDefReplace(ctx, row, prev))
 }
 

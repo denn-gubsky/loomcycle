@@ -124,7 +124,7 @@ func restoreOAuthCredentials(ctx context.Context, s store.Store, sec *OAuthCrede
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: skipped: %v", where, err))
 			continue
 		}
-		created, err := s.CredentialDefInsert(ctx, credentialdef.Row{
+		_, created, err := s.CredentialDefInsert(ctx, credentialdef.Row{
 			TenantID: e.TenantID, Scope: e.Scope, ScopeID: e.ScopeID, Name: e.Name,
 			Backend: credential.BackendInline, Definition: def,
 		})

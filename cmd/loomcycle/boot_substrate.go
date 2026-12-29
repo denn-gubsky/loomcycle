@@ -181,6 +181,7 @@ func (b *boot) wireAuth() {
 	storeIface := b.storeIface
 	srv := b.srv
 	agentDefTool.TenantConfig = srv.TenantConfig
+	agentDefTool.AuthConfigured = srv.AuthConfigured
 	credentialDefTool.AuthConfigured = srv.AuthConfigured
 	credentialDefTool.AgentDefs = agentDefTool
 	hookDefTool := b.hookDefTool

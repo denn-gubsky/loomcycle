@@ -17,6 +17,9 @@ name walks that version. Promoting an older version is how you roll back.
 
 - `promote: def_id "..." not found` — no such version in your tenant. A shared
   version (`shared: true` in `get`/`list`) is not yours to promote.
+- `promote: team "..." is held by ...` — someone else holds the name. Inside a
+  run you may promote only over a name nobody holds, or a version a run of the
+  same subject promoted. Fork without promote and let the holder promote it.
 - `promote: ...` — a name one of the team's own agents would run under is
   taken.
 

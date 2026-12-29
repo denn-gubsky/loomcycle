@@ -10,7 +10,9 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -28,6 +30,16 @@ func (s *noTraceAuditSink) Record(ev audit.Event) error {
 	}
 	s.evs = append(s.evs, ev)
 	return nil
+}
+
+// quietIsBobsRuns records acme's active version of quiet as one a run of bob's
+// made, so that the holder rule lets his next run promote over it.
+func quietIsBobsRuns(t *testing.T, tool *AgentDef) {
+	t.Helper()
+	active, err := tool.Store.AgentDefGetActive(context.Background(), "acme", "quiet")
+	must(t, err)
+	must(t, tool.Store.AgentDefSetActive(context.Background(), "acme", "quiet", active.DefID, "", store.DefPromoter{
+		Subject: &authz.SubjectRef{TenantID: "acme", Subject: "bob", Class: "member"}, Class: store.DefPromoterRun}))
 }
 
 // An agent whose runs are no-trace stays no-trace unless an operator says
@@ -91,8 +103,15 @@ func TestAgentDefTool_OnlyAnOperatorMayDropANoTraceAgentsMode(t *testing.T) {
 			}
 		}
 	}
-	// A member may still author versions that keep the mode.
-	if res := exec(member, `{"op":"create","name":"quiet","overlay":{"system_prompt":"v3","retention":"none"}}`); res.IsError {
+	// A member may still author versions that keep the mode, over its own run's:
+	// these calls carry no plane, so each is a run's, and the version so far is
+	// one the operator's run made.
+	const sameMode = `{"op":"create","name":"quiet","overlay":{"system_prompt":"v3","retention":"none"}}`
+	if res := exec(member, sameMode); !res.IsError || !strings.Contains(res.Text, "held by a run") {
+		t.Errorf("a member's run over another subject's run's version: %s, want it refused as held by a run", res.Text)
+	}
+	quietIsBobsRuns(t, tool)
+	if res := exec(member, sameMode); res.IsError {
 		t.Fatalf("a member keeping the mode: %s", res.Text)
 	}
 
@@ -170,8 +189,15 @@ func TestAgentDefTool_OnlyAnOperatorMayChangeANoTraceAgentsHooks(t *testing.T) {
 			t.Fatalf("a member, %s: the agent's hooks are now %s", what, got)
 		}
 	}
-	// The same hooks, another prompt: nothing to decide.
-	if res := exec(member, `{"op":"fork","name":"quiet","promote":true,"overlay":{"system_prompt":"v4"}}`); res.IsError {
+	// The same hooks, another prompt: nothing to decide here. These calls carry
+	// no plane, so each is a run's, and the version is one the operator's run
+	// made: the holder rule refuses bob's run. Over his own run's it goes through.
+	const sameHooks = `{"op":"fork","name":"quiet","promote":true,"overlay":{"system_prompt":"v4"}}`
+	if res := exec(member, sameHooks); !res.IsError || !strings.Contains(res.Text, "held by a run") {
+		t.Errorf("a member's run's fork over another subject's run's version: %s, want it refused as held by a run", res.Text)
+	}
+	quietIsBobsRuns(t, tool)
+	if res := exec(member, sameHooks); res.IsError {
 		t.Errorf("a member's fork that keeps the hooks: %s", res.Text)
 	}
 	if len(sink.evs) != 0 {
