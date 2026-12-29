@@ -430,6 +430,12 @@ func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCod
 		}
 		tenant, subject, entered = g.TenantID, g.Subject, g.TenantID
 	}
+	issuing, err := s.sessionIssuingGate(ctx, *sess)
+	if err != nil {
+		slog.ErrorContext(ctx, "oauth: reading the token behind the session failed", "err", err)
+		back("temporarily_unavailable", "")
+		return
+	}
 	code, err := newOAuthSecret()
 	if err != nil {
 		back("server_error", "")
@@ -440,7 +446,7 @@ func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCod
 		CodeHash: hashOAuthSecret(code), ClientID: client.ID, RedirectURI: redirectURI, CodeChallenge: req.challenge,
 		TenantID: tenant, Subject: subject, Gate: sess.Gate, AMR: sess.AMR, SessionHash: sess.SessionHash,
 		ScopeCap: scopeCap, RestrictionsJSON: rj, CreatedAt: now, ExpiresAt: now.Add(oauthCodeTTL),
-		OIDCScope: req.oidcScope, Nonce: req.nonce,
+		OIDCScope: req.oidcScope, Nonce: req.nonce, IssuingGate: issuing,
 	}); err != nil {
 		slog.Error("oauth: storing a code failed", "err", err)
 		back("server_error", "")
