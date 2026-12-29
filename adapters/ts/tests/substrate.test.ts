@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { jsonResponse, makeClient, errorResponse } from "./helpers.js";
 import {
+  CodeAuthoringRestrictedError,
   InvalidArgumentError,
   AuthError,
   SubstrateToolRefusedError,
@@ -749,5 +750,18 @@ describe("ensureCodeAgent (v0.19.0, RFC J)", () => {
     });
     expect(r.changed).toBe(false);
     expect(r.defId).toBe("adf_1");
+  });
+
+  it("new code a server refuses raises CodeAuthoringRestrictedError, for an agent and a hook (RFC JF)", async () => {
+    const refusal = () => jsonResponse({ code: "code_authoring_restricted", error: "create: Only the operator of this deployment may store new or changed code" }, 403);
+    const { client } = makeClient([refusal(), jsonResponse({ deployed: false }), refusal()]);
+    for (const err of [
+      await client.ensureCodeAgent({ name: "a", code: "function run(){}" }).catch((e: unknown) => e),
+      await client.ensureHookDef("h", { event: "pre", body: { kind: "code-js", code: "function hook(ev){}" } }).catch((e: unknown) => e),
+    ]) {
+      expect(err).toBeInstanceOf(CodeAuthoringRestrictedError);
+      expect((err as CodeAuthoringRestrictedError).code).toBe("code_authoring_restricted");
+      expect((err as CodeAuthoringRestrictedError).retryable).toBe(false);
+    }
   });
 });

@@ -36,7 +36,7 @@ export function denyingReasons(d: AclDenial): AclDenialReason[] {
 
 // authz_subject is the 403 the decision routes give a non-operator that names
 // another subject (on a 503 the same code is an outage, not a refusal).
-export type ForbiddenKind = "acl_denied" | "insufficient_scope" | "acl_self_elevation" | "authz_subject";
+export type ForbiddenKind = "acl_denied" | "insufficient_scope" | "acl_self_elevation" | "authz_subject" | "code_authoring_restricted";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -125,6 +125,9 @@ export function apiError(status: number, statusText: string, raw: string, opts: 
   if (status === 403 && code === "authz_subject") {
     return new ApiError(prefixed(`not permitted — ${serverText ?? "you may only ask about yourself"}`), status, code);
   }
+  if (status === 403 && code === "code_authoring_restricted") {
+    return new ApiError(prefixed(`not permitted — ${serverText ?? "only the operator may store new or changed code"}`), status, code);
+  }
   if (status === 403 && code === "acl_self_elevation") {
     const why = (serverText ?? "the change would widen your own access").replace(/^refused:\s*/, "");
     return new ApiError(prefixed(`refused — ${why}`), status, code);
@@ -153,6 +156,7 @@ export function forbiddenKind(e: unknown): ForbiddenKind | null {
     case "insufficient_scope":
     case "acl_self_elevation":
     case "authz_subject":
+    case "code_authoring_restricted":
       return e.code;
     default:
       return null;
@@ -165,6 +169,7 @@ const ACCESS_REFUSALS: Readonly<Record<string, number>> = {
   insufficient_scope: 403,
   acl_self_elevation: 403,
   authz_subject: 403,
+  code_authoring_restricted: 403,
   acl_binding_invalid: 400,
   group_external: 409,
   acl_unavailable: 503,

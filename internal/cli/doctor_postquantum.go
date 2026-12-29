@@ -69,23 +69,11 @@ func (r *realConfig) StoredKeyTypes(ctx context.Context) (map[string]int, error)
 		if r.cfg.Storage.PgDSN == "" {
 			return nil, nil // the storage check reports it
 		}
-		// The driver's error can carry the connection's host and user; say
-		// what failed without it.
-		// pgxpool reads the DSN as the store does: pgx alone would send pool_*
-		// settings to the server, which refuses them.
-		pc, err := pgxpool.ParseConfig(r.cfg.Storage.PgDSN)
+		conn, done, err := r.connectPostgres(ctx)
 		if err != nil {
-			return nil, errors.New("the Postgres connection string is not valid")
+			return nil, err
 		}
-		conn, err := pgx.ConnectConfig(ctx, pc.ConnConfig)
-		if err != nil {
-			return nil, errors.New("the Postgres store did not accept a connection")
-		}
-		defer func() {
-			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-			defer cancel()
-			_ = conn.Close(cctx)
-		}()
+		defer done()
 		rows, err := conn.Query(ctx, `SELECT COALESCE(definition->>'key_type', ''), COUNT(*) FROM credential_defs WHERE definition->>'usage' = 'crypto' GROUP BY 1`)
 		if err != nil {
 			return nil, errors.New("the Postgres store has no readable credential table")
@@ -104,18 +92,8 @@ func (r *realConfig) StoredKeyTypes(ctx context.Context) (map[string]int, error)
 		}
 		return out, nil
 	}
-	dir := r.cfg.Env.DataDir
-	if dir == "" {
-		dir = "./data"
-	}
-	path := filepath.Join(dir, "loomcycle.db")
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	// mode=ro, not query_only: that one would still fold a crashed server's
-	// WAL into the file.
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(2000)")
-	if err != nil {
+	db, err := r.openSQLite()
+	if err != nil || db == nil {
 		return nil, err
 	}
 	defer db.Close()
@@ -133,6 +111,41 @@ func (r *realConfig) StoredKeyTypes(ctx context.Context) (map[string]int, error)
 		out[kt] = n
 	}
 	return out, rows.Err()
+}
+
+// connectPostgres opens one connection to the store. The driver's error can
+// carry the connection's host and user, so it says what failed without it.
+func (r *realConfig) connectPostgres(ctx context.Context) (*pgx.Conn, func(), error) {
+	// pgxpool reads the DSN as the store does: pgx alone would send pool_*
+	// settings to the server, which refuses them.
+	pc, err := pgxpool.ParseConfig(r.cfg.Storage.PgDSN)
+	if err != nil {
+		return nil, nil, errors.New("the Postgres connection string is not valid")
+	}
+	conn, err := pgx.ConnectConfig(ctx, pc.ConnConfig)
+	if err != nil {
+		return nil, nil, errors.New("the Postgres store did not accept a connection")
+	}
+	return conn, func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = conn.Close(cctx)
+	}, nil
+}
+
+// openSQLite opens the store's file read-only; nil when there is none yet.
+func (r *realConfig) openSQLite() (*sql.DB, error) {
+	dir := r.cfg.Env.DataDir
+	if dir == "" {
+		dir = "./data"
+	}
+	path := filepath.Join(dir, "loomcycle.db")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	// mode=ro, not query_only: that one would still fold a crashed server's
+	// WAL into the file.
+	return sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(2000)")
 }
 
 // checkCryptoKeys reports the stored crypto keys a quantum computer would

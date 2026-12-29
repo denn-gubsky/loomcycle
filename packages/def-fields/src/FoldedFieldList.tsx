@@ -19,6 +19,9 @@ export interface FoldedFieldListProps extends LocaleProps {
   value: DefValue;
   onChange: (next: DefValue) => void;
   disabled?: boolean;
+  /** The caller may not store new or changed code (the server's
+   *  `capabilities.code_authoring` is false): code fields are read-only. */
+  codeReadOnly?: boolean;
   /** Groups open on first render, by id (a group's English name is accepted
    *  too). Default: those with at least one value set, so reopening a def
    *  lands on what it actually overrides. */
@@ -50,7 +53,7 @@ export function FoldedFieldList({ locale, catalogs, overrides, ...props }: Folde
 }
 
 function FoldedFieldListBody({
-  registry, value, onChange, disabled, defaultOpenGroups, hideToolbar, omitKeys, theme, className,
+  registry, value, onChange, disabled, codeReadOnly, defaultOpenGroups, hideToolbar, omitKeys, theme, className,
 }: Omit<FoldedFieldListProps, keyof LocaleProps>) {
   const t = useDefT();
   const f = useFormat();
@@ -122,6 +125,7 @@ function FoldedFieldListBody({
       value={value[spec.key]}
       disabled={disabled}
       compact
+      codeReadOnly={codeReadOnly}
       onChange={(next) =>
         onChange(next === undefined ? clearField(value, spec.key) : setField(value, spec.key, next))
       }

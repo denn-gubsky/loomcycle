@@ -55,7 +55,7 @@ export const agentDefRegistry: DefRegistry = {
       unsetMeans: "inherits the parent def / operator yaml" },
     { key: "code_body", label: "Code (code-js)", group: "identity", type: "textarea",
       hint: "Inline code-js orchestrator source. Only for code-js agents; leave empty for an LLM agent.",
-      unsetMeans: "not a code-js agent", advanced: true },
+      unsetMeans: "not a code-js agent", advanced: true, code: true },
 
     // ---- Routing ----
     { key: "provider", label: "Provider", group: "routing", type: "text",

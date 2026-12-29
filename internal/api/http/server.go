@@ -36,6 +36,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channelhooks"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/clienttools"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -852,6 +853,8 @@ type Server struct {
 	// Nil = disabled (direct lookup per request). Wired via
 	// EnableTokenCache from main.go with LOOMCYCLE_AUTH_CACHE_TTL_SECONDS.
 	tokenCache *tokenCache
+	// codeAuthors answers who may store new code (RFC JF). Set by New.
+	codeAuthors *codeauthor.Policy
 	// tenantPolicyCache memoises each tenant's effective gate policy for the
 	// per-request check (RFC FA P5); usable at its zero value.
 	tenantPolicyCache tenantPolicyCache
@@ -1030,6 +1033,10 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		s.contextPlugins = cp
 	}
 	s.residentReg = newResidentRegistry() // RFC BK: resident interactive sub-agents
+	s.codeAuthors = s.newCodeAuthors()
+	for _, t := range builtinTools {
+		s.giveCodeAuthors(t)
+	}
 	s.appRuns = newAppRuns(s.appEnabled, s.appMaxRequest, s.appDefGrant)
 	s.appRuns.surfaceShared, s.appRuns.allowShared = s.appSurfaceShared, s.appAllowShared
 	// Read through s at each call, never bound to the tracker built now.
@@ -1577,6 +1584,7 @@ func (s *Server) SetScheduleDefTool(t tools.Tool) {
 // Connector.HookDef + POST /v1/_hookdef + the gRPC RPC + the MCP meta-tool all
 // refuse with "not configured".
 func (s *Server) SetHookDefTool(t tools.Tool) {
+	s.giveCodeAuthors(t)
 	s.hookDefTool = t
 }
 
@@ -1615,6 +1623,7 @@ func (s *Server) SetFontDefTool(t tools.Tool) {
 func (s *Server) SetAdvisoryLock(l *coord.AdvisoryLock) { s.advisoryLock = l }
 
 func (s *Server) SetTeamDefTool(t tools.Tool) {
+	s.giveCodeAuthors(t)
 	// Wire execution into the tool: op=run walks a team's graph, spawning each
 	// state's agent via the same runSubAgent path the Agent tool uses — it
 	// inherits the caller's tenant/identity + operator-key restriction from ctx
@@ -4859,7 +4868,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.modelConfigRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(s.fontDefRoutes(mux))))))))))
+	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.modelConfigRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(s.fontDefRoutes(s.codeAuthorRoutes(mux)))))))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount

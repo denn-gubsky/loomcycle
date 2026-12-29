@@ -1832,6 +1832,7 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req connector.RestoreSnaps
 		InteractionHistoryRestored: result.InteractionHistoryRestored,
 		Warnings:                   result.Warnings,
 		SqlMemSkipped:              sqlMemSkippedForConnector(result.SqlMemSkipped),
+		CodeDefsUnvouched:          result.CodeDefsUnvouched,
 	}, nil
 }
 

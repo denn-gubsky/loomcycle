@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
 
 // RFC L OSS multi-tenant authorization — OperatorTokenDef storage.
@@ -88,12 +89,12 @@ func (s *Store) OperatorTokenDefCreate(ctx context.Context, row store.OperatorTo
 	if !row.ExpiresAt.IsZero() {
 		expires = row.ExpiresAt.UnixNano()
 	}
-	conn, err := s.db.Conn(ctx)
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return store.OperatorTokenDefRow{}, err
 	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx,
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO operator_token_defs (
 			def_id, name, tenant_id, subject, token_hash, allowed_scopes,
 			created_at, created_by_agent_id, created_by_run_id, rotated_from, retired_at, expires_at, restrictions,
@@ -105,6 +106,13 @@ func (s *Store) OperatorTokenDefCreate(ctx context.Context, row store.OperatorTo
 		row.Authority, row.OAuthClient, row.OAuthFamily,
 	); err != nil {
 		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def insert: %w", err)
+	}
+	// The write transaction is already the only one.
+	if err := sqlshared.CloseCodeAuthoringAfterMint(ctx, sqlshared.SQLiteConn(tx.conn), s.codeAuthoringRule(), func() error { return nil }); err != nil {
+		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def commit: %w", err)
 	}
 	return row, nil
 }

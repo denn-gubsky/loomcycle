@@ -12,12 +12,17 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
 
 // stubConfig implements configForDoctor with whatever fields the test
 // wants. Lets us drive every check without a real yaml.
 type stubConfig struct {
+	codeAuthors    codeauthor.Decision
+	codeReport     stored.Report
+	codeErr        error
 	providers      []string
 	agentProviders []string
 	tierProviders  []string
@@ -51,6 +56,13 @@ func (s *stubConfig) PostQuantum() string {
 }
 func (s *stubConfig) StoredKeyTypes(context.Context) (map[string]int, error) {
 	return s.keyTypes, s.keyTypesErr
+}
+
+func (s *stubConfig) CodeAuthoring(context.Context) (codeauthor.Decision, stored.Report, error) {
+	if s.codeAuthors.Value == "" && s.codeErr == nil {
+		return codeauthor.Decide("", codeauthor.Count{Principals: 1}), s.codeReport, nil
+	}
+	return s.codeAuthors, s.codeReport, s.codeErr
 }
 
 func (s *stubConfig) Workspaces() DoctorWorkspaces {

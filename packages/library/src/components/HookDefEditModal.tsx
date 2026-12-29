@@ -13,6 +13,7 @@ import { editText, type EditMessage } from "../lib/editText";
 import { forkOverlay, sourceHookOverlay } from "../lib/hookDefOverlay";
 import { explainServerErrorOf } from "./LibraryEditModal";
 import { useLibT } from "../i18n/text";
+import { codeLock } from "../lib/codeLock";
 
 // HookDefEditModal creates or forks a HookDef: one hook, stored once and named
 // wherever it is used (an agent's hooks, a tool's own hooks, a team). Every
@@ -22,6 +23,8 @@ import { useLibT } from "../i18n/text";
 export interface HookDefEditModalProps {
   mode: "create" | "fork";
   forkSource?: DefRow;
+  /** The caller may not store new or changed code; the server refuses it. */
+  codeReadOnly?: boolean;
   onClose: () => void;
   onSaved: (row: DefRow) => void;
 }
@@ -46,7 +49,7 @@ export function hookDefProblemOf(name: string, v: DefValue): EditMessage | null 
   return null;
 }
 
-export default function HookDefEditModal({ mode, forkSource, onClose, onSaved }: HookDefEditModalProps) {
+export default function HookDefEditModal({ mode, forkSource, codeReadOnly, onClose, onSaved }: HookDefEditModalProps) {
   const data = useLibraryData();
   const errorText = useErrorText();
   const t = useLibT();
@@ -104,6 +107,7 @@ export default function HookDefEditModal({ mode, forkSource, onClose, onSaved }:
             value={value}
             onChange={setValue}
             disabled={submitting}
+            {...codeLock(codeReadOnly)}
             defaultOpenGroups={["What it answers", "Body"]}
           />
         </div>

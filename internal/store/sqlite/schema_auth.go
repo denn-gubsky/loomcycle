@@ -411,6 +411,12 @@ func oauthSection() schemaPlan {
 			deployment_id TEXT    NOT NULL,
 			created_at    INTEGER NOT NULL
 		)`,
+		// RFC JF: this deployment has had several principals, one row. Mirrors
+		// postgres migration 0197 (see 0197_def_code_author.up.sql).
+		`CREATE TABLE IF NOT EXISTS code_authoring_closed (
+			singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+			closed_at INTEGER NOT NULL
+		)`,
 		// RFC FA P6 passkeys, WebAuthn ceremonies and SCIM resources.
 		// Mirrors postgres migration 0126 (see 0126_passkeys_scim.up.sql
 		// for the design).

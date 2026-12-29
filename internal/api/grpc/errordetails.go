@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/protoadapt"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -16,6 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // errorDomain namespaces our reasons in google.rpc.ErrorInfo, per that
@@ -151,6 +153,21 @@ func withErrorDetails(st *status.Status, err error) error {
 	if derr != nil {
 		// Never fail an RPC because we could not decorate its error. The
 		// caller still gets the code and message they got before.
+		return st.Err()
+	}
+	return withDetails.Err()
+}
+
+// codeAuthoringStatus refuses a definition write whose caller may not store
+// code: PermissionDenied with the reason in ErrorInfo.
+func codeAuthoringStatus(msg string) error {
+	st := status.New(codes.PermissionDenied, msg)
+	withDetails, err := st.WithDetails(&errdetails.ErrorInfo{
+		Reason:   tools.CodeAuthoringRestricted,
+		Domain:   errorDomain,
+		Metadata: map[string]string{"category": string(tools.CategoryPermission), "is_retryable": "false"},
+	})
+	if err != nil {
 		return st.Err()
 	}
 	return withDetails.Err()

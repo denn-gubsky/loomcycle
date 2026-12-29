@@ -99,6 +99,10 @@ type AgentDef struct {
 	// a core for good. Nil (tests): codejs.Validate, with no such limit.
 	CompileCode func(ctx context.Context, src string) error
 
+	// CodeAuthors says who may store new code (RFC JF). Nil: only the
+	// operator of the deployment.
+	CodeAuthors CodeAuthorPolicy
+
 	// AuthConfigured reports whether callers must authenticate. Only when it
 	// says no does a run that names no caller count as an operator's for a
 	// registered name. Nil reads as configured.
@@ -542,30 +546,35 @@ func operatorKeyRestrictedFromCtx(ctx context.Context, cfg *config.Config) bool 
 // (named-scope patterns, tool_choice, output_format, memory_rerank, decision,
 // one routing mode); hooks; the tools ceiling (the caller's own tools); the
 // capability ceiling (every other authority field, against the caller's own
-// policies — checkCapabilityCeiling); inline code; the definition size cap.
+// policies — checkCapabilityCeiling); who may store code (admitCode); inline
+// code; the definition size cap.
+//
+// code is the write admitCode judges, less the code itself, which only the
+// merged definition has: an agent and a team's own agent differ in what "the
+// code in force" is. The class it answers is returned last.
 //
 // parentDef is the stored definition this one replaces, nil when there is
 // none. It only feeds the hooks gate, which lets a caller inside a run keep
 // the hooks a definition already had but not change them.
-func (a *AgentDef) gateNewDef(ctx context.Context, policy tools.AgentDefPolicyValue, op, name string, overlay, parentDef json.RawMessage) (mergedDef, []byte, error) {
+func (a *AgentDef) gateNewDef(ctx context.Context, policy tools.AgentDefPolicyValue, op, name string, overlay, parentDef json.RawMessage, code codeWrite) (mergedDef, []byte, string, error) {
 	if err := agents.ValidateName(name); err != nil {
-		return mergedDef{}, nil, fmt.Errorf("%s: %v", op, err)
+		return mergedDef{}, nil, "", fmt.Errorf("%s: %v", op, err)
 	}
 	if err := a.checkScopeForName(policy, name, ""); err != nil {
-		return mergedDef{}, nil, err
+		return mergedDef{}, nil, "", err
 	}
 	// Static-name-replace refusal — operator-blessed MD is ground truth.
 	// Anyone wanting to evolve a static agent must fork, not create.
 	if _, ok := a.Cfg.Agents[name]; ok {
-		return mergedDef{}, nil, fmt.Errorf("%s: name %q matches a static cfg.Agents entry — use `fork` to derive a new version", op, name)
+		return mergedDef{}, nil, "", fmt.Errorf("%s: name %q matches a static cfg.Agents entry — use `fork` to derive a new version", op, name)
 	}
 
 	def, err := a.buildDefinition(ctx, name, "", overlay)
 	if err != nil {
-		return mergedDef{}, nil, fmt.Errorf("%s: %s", op, err)
+		return mergedDef{}, nil, "", fmt.Errorf("%s: %s", op, err)
 	}
 	if err := a.checkHooks(ctx, name, def, parentDef); err != nil {
-		return mergedDef{}, nil, fmt.Errorf("%s: %s", op, err)
+		return mergedDef{}, nil, "", fmt.Errorf("%s: %s", op, err)
 	}
 	// Tools ceiling: the caller's own effective tools is the ceiling for any
 	// new agent it mints. Without this check an agent with narrow tools could
@@ -579,41 +588,47 @@ func (a *AgentDef) gateNewDef(ctx context.Context, policy tools.AgentDefPolicyVa
 	callerTools := tools.PolicyOf(ctx).Tools
 	if len(def.Tools) > 0 {
 		if callerTools == nil {
-			return mergedDef{}, nil, fmt.Errorf("%s: caller's effective tools not on ctx (runtime misconfiguration); refuse rather than risk silent widening", op)
+			return mergedDef{}, nil, "", fmt.Errorf("%s: caller's effective tools not on ctx (runtime misconfiguration); refuse rather than risk silent widening", op)
 		}
 		if err := assertToolsSubset(toolGrants(def.Tools), callerTools); err != nil {
-			return mergedDef{}, nil, fmt.Errorf("%s: %s", op, err)
+			return mergedDef{}, nil, "", fmt.Errorf("%s: %s", op, err)
 		}
 	}
 	// The same ceiling for every other capability field, judged against the
 	// caller alone: a new definition has no lineage, and a team's local agent
 	// is authored afresh by whoever writes the team version.
 	if err := a.checkCapabilityCeiling(ctx, name, def, nil); err != nil {
-		return mergedDef{}, nil, fmt.Errorf("%s: %s", op, err)
+		return mergedDef{}, nil, "", fmt.Errorf("%s: %s", op, err)
 	}
-	if err := a.validateInlineCode(ctx, op, def); err != nil {
-		return mergedDef{}, nil, err
+	code.code = def.Code
+	verdict, err := admitCode(ctx, a.CodeAuthors, code)
+	if err != nil {
+		return mergedDef{}, nil, "", err
+	}
+	if err := a.validateInlineCode(ctx, op, def, verdict.mayAuthor); err != nil {
+		return mergedDef{}, nil, "", err
 	}
 	def.normalize()
 	defJSON, err := json.Marshal(def)
 	if err != nil {
-		return mergedDef{}, nil, fmt.Errorf("%s: marshal: %s", op, err)
+		return mergedDef{}, nil, "", fmt.Errorf("%s: marshal: %s", op, err)
 	}
 	if n, err := definitionSizeForCap(def, defJSON); err != nil {
-		return mergedDef{}, nil, fmt.Errorf("%s: measure: %s", op, err)
+		return mergedDef{}, nil, "", fmt.Errorf("%s: measure: %s", op, err)
 	} else if a.MaxDefinitionBytes > 0 && n > a.MaxDefinitionBytes {
-		return mergedDef{}, nil, fmt.Errorf("%s: definition (%d bytes, excluding code_body) exceeds max %d", op, n, a.MaxDefinitionBytes)
+		return mergedDef{}, nil, "", fmt.Errorf("%s: definition (%d bytes, excluding code_body) exceeds max %d", op, n, a.MaxDefinitionBytes)
 	}
-	return def, defJSON, nil
+	return def, defJSON, verdict.author, nil
 }
 
 func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyValue, in agentDefInput) (tools.Result, error) {
 	if in.Name == "" {
 		return errResult("create: missing required field: name"), nil
 	}
-	def, defJSON, err := a.gateNewDef(ctx, policy, "create", in.Name, in.Overlay, nil)
+	def, defJSON, codeAuthor, err := a.gateNewDef(ctx, policy, "create", in.Name, in.Overlay, nil,
+		a.agentCodeWrite("create", tools.RunIdentity(ctx).TenantID, in.Name, ""))
 	if err != nil {
-		return errResult(err.Error()), nil
+		return codeRefusal(ctx, err), nil
 	}
 	if a.MaxDescriptionBytes > 0 && len(in.Description) > a.MaxDescriptionBytes {
 		return errResult(fmt.Sprintf("create: description (%d bytes) exceeds max %d", len(in.Description), a.MaxDescriptionBytes)), nil
@@ -647,8 +662,13 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 	// row there would silently leave a filesystem trust boundary or an authoring
 	// grant where it was, while telling the caller the create succeeded. So the
 	// gates are compared explicitly on top of the hash.
+	//
+	// Nor when the operator saves code somebody else stored: that save is how
+	// the operator vouches for it (RFC JF 5.2), and a no-op would leave the
+	// report listing it.
 	if active, gerr := a.Store.AgentDefGetActive(ctx, tenantID, in.Name); gerr == nil && active.ContentSHA256 == contentSHA &&
-		unhashedCapabilityFieldsMatch(active.Definition, def) {
+		unhashedCapabilityFieldsMatch(active.Definition, def) &&
+		(codeAuthor != store.CodeAuthorAdmin || active.CodeAuthorClass == store.CodeAuthorAdmin) {
 		resp := rowResponse(active, true)
 		resp["deduplicated"] = true
 		if in.RetireOthers {
@@ -688,6 +708,7 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 		// deriving authorship from it would let a def grant itself the
 		// authority this gates by naming an operator-looking agent.
 		OperatorAuthored: tools.IsOperatorPlane(ctx),
+		CodeAuthorClass:  codeAuthor,
 		// CreatedByRunID stays empty here — there's no run_id on
 		// RunIdentityValue today; carried via the run ctx separately.
 	}
@@ -742,6 +763,10 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	// tool input).
 	ident := tools.RunIdentity(ctx)
 	tenantID := ident.TenantID
+
+	if err := a.admitOverlayCode(ctx, policy, "fork", tenantID, in.Name, in.Overlay); err != nil {
+		return codeRefusal(ctx, err), nil
+	}
 
 	parentDefID := in.ParentDefID
 	var parent store.AgentDefRow
@@ -848,9 +873,16 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	if err := a.checkHooks(ctx, in.Name, def, parent.Definition); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
+	// The merged code, which a fork of an old version brings back without
+	// naming it in the overlay.
+	verdict, err := admitCode(ctx, a.CodeAuthors, a.agentCodeWrite("fork", tenantID, in.Name, def.Code))
+	if err != nil {
+		return codeRefusal(ctx, err), nil
+	}
+	codeAuthor := verdict.author
 	// Before the ceilings: a body nothing could run is refused for that,
 	// whoever would hold it.
-	if err := a.validateInlineCode(ctx, "fork", def); err != nil {
+	if err := a.validateInlineCode(ctx, "fork", def, verdict.mayAuthor); err != nil {
 		return errResult(err.Error()), nil
 	}
 	// Tools ceiling enforcement — fork may narrow, never widen.
@@ -926,6 +958,7 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 		// operator-authored def into an agent-authored one that still carries
 		// operator authority.
 		OperatorAuthored: tools.IsOperatorPlane(ctx),
+		CodeAuthorClass:  codeAuthor,
 	}
 	if in.Promote != nil && *in.Promote {
 		if err := a.memberPromoteGuard(ctx, "fork", tenantID, in.Name); err != nil {
@@ -1057,6 +1090,9 @@ func (a *AgentDef) execRetire(ctx context.Context, policy tools.AgentDefPolicyVa
 		if err := TeamLocalAgentCollision(ctx, a.Store, row.TenantID, row.Name); err != nil {
 			return errResult(fmt.Sprintf("retire: %s", err)), nil
 		}
+		if err := a.admitStoredAgentCode(ctx, "retire", row); err != nil {
+			return codeRefusal(ctx, err), nil
+		}
 	}
 	// Retiring the active version clears the pointer, after which a create
 	// makes a new one active: a member may not retire (or restore) an
@@ -1147,6 +1183,9 @@ func (a *AgentDef) execPromote(ctx context.Context, policy tools.AgentDefPolicyV
 	var target mergedDef
 	if err := json.Unmarshal(row.Definition, &target); err != nil {
 		return errResult(fmt.Sprintf("promote: parse definition: %s", err)), nil
+	}
+	if err := a.admitStoredAgentCode(ctx, "promote", row); err != nil {
+		return codeRefusal(ctx, err), nil
 	}
 	if err := a.admitNoTraceChange(ctx, "promote", ident.TenantID, row.Name, target); err != nil {
 		return errResult(err.Error()), nil
@@ -1776,6 +1815,7 @@ func (a *AgentDef) bootstrapStatic(ctx context.Context, name string, static conf
 		// it. (The FORK that follows is stamped from its own caller, so an
 		// agent still cannot inherit this by forking.)
 		OperatorAuthored: true,
+		CodeAuthorClass:  bootstrapCodeAuthor(def),
 		// RFC N: the bootstrapped lineage root lives in the forking
 		// caller's tenant (static cfg.Agents is the shared base; the
 		// fork that triggers bootstrap is per-tenant). "" = shared.
@@ -2821,6 +2861,9 @@ func signFromMergedDef(name string, def mergedDef) string {
 //   - PARSE: compile via CompileCode (codejs.Validate) so a syntax error
 //     is rejected at authorship — mirrors boot validateCodeAgents,
 //     using the provider's exact compile flags (single source of truth).
+//     Only when compile: a caller who may not author passed admitCode with the
+//     code in force, which compiled when it was stored, and the parser is not
+//     started for them.
 //
 // definitionSizeForCap measures the definition JSON that MaxDefinitionBytes
 // governs: everything except the inline code body, which has its own dedicated
@@ -2855,7 +2898,7 @@ func definitionSizeForCap(def mergedDef, defJSON []byte) (int, error) {
 	return len(b), nil
 }
 
-func (a *AgentDef) validateInlineCode(ctx context.Context, op string, def mergedDef) error {
+func (a *AgentDef) validateInlineCode(ctx context.Context, op string, def mergedDef, compile bool) error {
 	if def.Code == "" {
 		return nil
 	}
@@ -2867,6 +2910,9 @@ func (a *AgentDef) validateInlineCode(ctx context.Context, op string, def merged
 	}
 	if a.MaxCodeBytes > 0 && len(def.Code) > a.MaxCodeBytes {
 		return fmt.Errorf("%s: code_body (%d bytes) exceeds max %d", op, len(def.Code), a.MaxCodeBytes)
+	}
+	if !compile {
+		return nil
 	}
 	check := a.CompileCode
 	if check == nil {

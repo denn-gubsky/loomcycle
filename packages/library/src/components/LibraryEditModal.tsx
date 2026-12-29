@@ -12,6 +12,7 @@ import {
   type DefValue,
 } from "@loomcycle/def-fields";
 import type { DefRow, LibraryEntry, SubstrateKind } from "../types";
+import { codeLock } from "../lib/codeLock";
 import { useLibraryData } from "../lib/dataLayer";
 import { useErrorText } from "../lib/errorText";
 import { editText, type EditMessage } from "../lib/editText";
@@ -79,6 +80,9 @@ export interface LibraryEditModalProps {
   // option is hidden — a stdio server would 422 anyway. From
   // principal.capabilities.mcp_allow_dynamic_stdio.
   stdioAllowed?: boolean;
+  // The caller may not store new or changed code (code_authoring is false):
+  // the code is shown, not edited.
+  codeReadOnly?: boolean;
   onClose: () => void;
   onSaved: (row: DefRow) => void;
 }
@@ -111,6 +115,7 @@ export default function LibraryEditModal({
   forkSource,
   existingNames,
   stdioAllowed,
+  codeReadOnly,
   onClose,
   onSaved,
 }: LibraryEditModalProps) {
@@ -797,6 +802,7 @@ export default function LibraryEditModal({
             systemPrompt={systemPrompt}
             setSystemPrompt={setSystemPrompt}
             codeBody={codeBody}
+            codeReadOnly={codeReadOnly === true}
             setCodeBody={setCodeBody}
             tools={tools}
             setTools={setTools}
@@ -856,6 +862,7 @@ export default function LibraryEditModal({
               value={listOverlay}
               onChange={setListOverlay}
               disabled={submitting}
+              {...codeLock(codeReadOnly)}
               // description is rendered in the identity row above, on both
               // surfaces — a second control for it here would be two inputs
               // racing for one key.
@@ -945,6 +952,7 @@ interface AgentFieldsProps {
   systemPrompt: string;
   setSystemPrompt: (v: string) => void;
   codeBody: string;
+  codeReadOnly: boolean;
   setCodeBody: (v: string) => void;
   tools: string;
   setTools: (v: string) => void;
@@ -1099,10 +1107,12 @@ function AgentFields(props: AgentFieldsProps) {
             value={props.codeBody}
             onChange={(e) => props.setCodeBody(e.target.value)}
             disabled={props.submitting}
+            readOnly={props.codeReadOnly}
             rows={14}
             spellCheck={false}
             placeholder={"function run(input) {\n  return { final_text: \"…\" };\n}"}
           />
+          {props.codeReadOnly && <span className="library-modal-field-hint" role="note">{t("edit.agent.codeReadOnly")}</span>}
         </div>
       )}
 

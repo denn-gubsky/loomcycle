@@ -13,6 +13,7 @@
 import type { AuthzReason, CalcErrorCategory, ModelConfigIssue, TokenProvider } from "./types.js";
 import {
   AclDeniedError,
+  CodeAuthoringRestrictedError,
   AgentIDInUseError,
   AgentNotFoundError,
   AlreadyPausingError,
@@ -277,6 +278,7 @@ export async function deleteJSON<T>(
  *   403 + code "insufficient_scope" (or an older server's
  *         WWW-Authenticate scope hint) → InsufficientScopeError
  *   403 + code "acl_denied" → AclDeniedError (action, resource, reasons)
+ *   403 + code "code_authoring_restricted" → CodeAuthoringRestrictedError
  *   403 (other) → LoomcycleError (base)
  *   404 + "snapshot"   → SnapshotNotFoundError ────────┐
  *   404 + "session"    → SessionNotFoundError          │  All extend
@@ -361,6 +363,7 @@ export async function raiseFromResponse(resp: Response): Promise<never> {
           reasons: aclReasons(body.reasons),
         });
       }
+      if (opts.code === "code_authoring_restricted") throw new CodeAuthoringRestrictedError(msg, opts);
       throw new LoomcycleError(msg, opts);
     }
     case 404:

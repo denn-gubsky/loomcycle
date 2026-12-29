@@ -170,6 +170,14 @@ func (d Dialect) JSONText(col string) string {
 	return col
 }
 
+// boolCol reads a flag column as a condition: INTEGER 0/1 on SQLite.
+func (d Dialect) boolCol(col string) string {
+	if d == Postgres {
+		return col
+	}
+	return "(" + col + " <> 0)"
+}
+
 // EscapeLike escapes the LIKE metacharacters (%, _, \) in s so it matches
 // literally. Pair it with `LIKE ? ESCAPE '\'`, which both engines accept.
 func EscapeLike(s string) string {

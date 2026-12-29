@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot/migrations"
@@ -264,6 +265,13 @@ type RestoreResult struct {
 	OutboundWebhookDefsRestored      int `json:"outbound_webhook_defs_restored"`
 	OutboundWebhookDefActiveRestored int `json:"outbound_webhook_def_active_restored"`
 	OutboundWebhookDefsRefused       int `json:"outbound_webhook_defs_refused"`
+
+	// CodeDefs counts the definitions in force here after the restore that hold
+	// code, and CodeDefsUnvouched names those no operator is known to have
+	// stored (RFC JF): a restore does not ask who may author code. Both set by
+	// the caller, not by Restore.
+	CodeDefs          int          `json:"code_defs"`
+	CodeDefsUnvouched []stored.Def `json:"code_defs_unvouched,omitempty"`
 
 	// SqlMemSkipped lists the SQL Memory scopes counted in SqlMemScopesSkipped and
 	// SqlMemScopesFailed, each with the reason.

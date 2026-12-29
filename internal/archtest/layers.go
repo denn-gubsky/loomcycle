@@ -98,6 +98,10 @@ var layers = []layer{
 			// stdlib only, so the tool wrapper above it owns all I/O.
 			"internal/calc",
 			"internal/cancel",
+			// Who may store code (RFC JF): the setting's values and the count its
+			// default depends on; stdlib only. The report over the store is its
+			// own subsystem, in L3.
+			"internal/codeauthor",
 			"internal/concurrency",
 			// The conversion seam and its in-process runner (RFC GO): bytes in,
 			// bytes out, over the extractors and the helper runner beside it.
@@ -257,6 +261,7 @@ var layers = []layer{
 			"internal/authwatch",
 			"internal/awaited",
 			"internal/channels",
+			"internal/codeauthor/stored",
 			"internal/coord",
 			"internal/heartbeat",
 			"internal/limits",
@@ -445,6 +450,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/awaited", "internal/store"},
 	{"internal/channels", "internal/coord"},
 	{"internal/channels", "internal/store"},
+	{"internal/codeauthor/stored", "internal/store"},
 	{"internal/coord", "internal/store"},
 	{"internal/heartbeat", "internal/store"},
 	{"internal/limits", "internal/store"},
@@ -453,6 +459,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/pause", "internal/store"},
 	{"internal/runstate", "internal/coord"},
 	{"internal/runstate", "internal/store"},
+	{"internal/snapshot", "internal/codeauthor/stored"},
 	{"internal/snapshot", "internal/limits"},
 	{"internal/snapshot", "internal/sqlmem"},
 	{"internal/snapshot", "internal/store"},
