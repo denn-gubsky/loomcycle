@@ -151,9 +151,11 @@ func TestRunPromoteGuard_AMemberCannotBecomeTheHolderOfAColleaguesNameThroughARu
 // TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName (RFC
 // HP amendment 2026-12-29, rule 2): while register_agent holds a name in the
 // tenant, no member and no member's run makes a version of it active, the
-// member's own name included; one registered in the shared tier counts while
-// the tenant has no version of its own. Operators, their runs and runs that
-// record nobody are not narrowed, and the other families have no registration.
+// member's own name included. An operator is not narrowed, nor its runs, nor,
+// only where no sign-in is configured, a run that records nobody. A name
+// registered in the shared tier, while the tenant has no version of its own, is
+// refused to every run, a tenant operator's too. The other families have no
+// registration.
 func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *testing.T) {
 	st, err := sqlite.Open(":memory:")
 	must(t, err)
@@ -187,12 +189,14 @@ func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *t
 		"dev's run": {tools.WithRunID(tools.WithCallerTier(dev, tools.TierRun), "r"),
 			map[string]string{"free": unknown, "own": "a member", "own-shared": "a member", "own-run": unknown, "shared": operator}},
 		"an operator":       {guardCtx(tools.TierOperatorPlane, "ops", operatorScopes), nil},
-		"an operator's run": {tools.WithRunID(guardCtx(tools.TierRun, "ops", operatorScopes), "r"), map[string]string{"own": "a member", "own-shared": "a member"}},
-		"a run of nobody":   {runCtx("acme", nil, tools.TierRun), map[string]string{"own": "a member", "own-shared": "a member", "own-run": "a run"}},
+		"an operator's run": {tools.WithRunID(guardCtx(tools.TierRun, "ops", operatorScopes), "r"), map[string]string{"own": "a member", "own-shared": "a member", "shared": operator}},
+		"a run of nobody":   {runCtx("acme", nil, tools.TierRun), map[string]string{"free": unknown, "own": "a member", "own-shared": "a member", "own-run": "a run", "shared": operator}},
+		"an open-mode run":  {runCtx("acme", nil, tools.TierRun), map[string]string{"own": "a member", "own-shared": "a member", "own-run": "a run", "shared": operator}},
 	}
 	for who, c := range callers {
+		defs := &AgentDef{Store: st, AuthConfigured: func(context.Context) bool { return who != "an open-mode run" }}
 		for _, name := range []string{"free", "own", "own-run", "own-shared", "shared", "elsewhere"} {
-			err := memberPromoteGuard(c.ctx, st, defFamilyAgent, nil, "promote", "acme", name)
+			err := defs.memberPromoteGuard(c.ctx, "promote", "acme", name)
 			want := c.want[name]
 			switch {
 			case want == "" && err != nil:
@@ -209,7 +213,10 @@ func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *t
 	if err := memberPromoteGuard(dev, st, defFamilySkill, nil, "promote", "acme", "free"); err != nil {
 		t.Errorf("a skill of a registered agent's name: %v", err)
 	}
-	if err := memberPromoteGuard(dev, registeredFault{st}, defFamilyAgent, nil, "promote", "acme", "own"); err == nil || !strings.Contains(err.Error(), "store down") {
+	if err := (&AgentDef{Store: st}).memberPromoteGuard(runCtx("acme", nil, tools.TierRun), "promote", "acme", "free"); err == nil {
+		t.Error("a run of nobody took a registered name where nothing says whether sign-in is configured")
+	}
+	if err := (&AgentDef{Store: registeredFault{st}}).memberPromoteGuard(dev, "promote", "acme", "own"); err == nil || !strings.Contains(err.Error(), "store down") {
 		t.Errorf("with the registration unreadable: %v, want the fault", err)
 	}
 }
@@ -240,8 +247,10 @@ func TestAgentDef_AMemberCannotTakeARegisteredName(t *testing.T) {
 		t.Fatalf("a create without promote: %s", text)
 	}
 	promote := `{"op":"promote","def_id":"` + proposal["def_id"].(string) + `"}`
-	if _, text, refused := exec(dev, promote); !refused || !strings.Contains(text, "held by an unknown holder") {
-		t.Errorf("promoting it: refused=%v %s", refused, text)
+	for _, body := range []string{promote, `{"op":"fork","name":"desk","promote":true,"overlay":{}}`} {
+		if _, text, refused := exec(dev, body); !refused || !strings.Contains(text, "held by an unknown holder") {
+			t.Errorf("%s: refused=%v %s", body, refused, text)
+		}
 	}
 	if _, err := tool.Store.DynamicAgentDelete(context.Background(), "acme", "desk"); err != nil {
 		t.Fatal(err)

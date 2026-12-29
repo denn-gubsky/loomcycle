@@ -51,7 +51,7 @@ func namesNoCaller(ctx context.Context) bool {
 // managesTenantCredential reports whether the caller may change the tenant
 // credential name: an operator, or one a rule allows.
 func (c *CredentialDef) managesTenantCredential(ctx context.Context, name string) bool {
-	if c.callerIsOperator(ctx) {
+	if callerIsOperator(ctx, c.AuthConfigured) {
 		return true
 	}
 	eff := tools.CallerACL(ctx)
@@ -68,15 +68,16 @@ func (c *CredentialDef) managesTenantCredential(ctx context.Context, name string
 // a schedule with no recorded owner) it is no operator's while auth is
 // configured. TierForPrincipal cannot be asked about it: it reads no principal
 // as open mode, which is right off a run, where the transport has turned an
-// unauthenticated call away, and wrong in one.
-func (c *CredentialDef) callerIsOperator(ctx context.Context) bool {
+// unauthenticated call away, and wrong in one. A nil authConfigured reads as
+// configured.
+func callerIsOperator(ctx context.Context, authConfigured func(context.Context) bool) bool {
 	if tools.IsOperatorPlane(ctx) || operatorStarted(ctx) {
 		return true
 	}
 	if _, ok := auth.PrincipalFromContext(ctx); ok || tools.CallerACL(ctx) != nil || tools.AuthorIsolated(ctx) {
 		return false
 	}
-	return c.AuthConfigured != nil && !c.AuthConfigured(ctx)
+	return authConfigured != nil && !authConfigured(ctx)
 }
 
 // operatorStarted reports whether the caller a run records is an operator of

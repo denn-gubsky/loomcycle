@@ -99,7 +99,7 @@ func (a *AgentDef) HoldsAgent(ctx context.Context, tenantID, agent string, w cre
 // over a credential an operator placed for the agent either, even when it may
 // write the agent's others.
 func (c *CredentialDef) heldToAgent(ctx context.Context, scope string) bool {
-	return scope == "agent" && !tools.IsOffRunPlane(ctx) && !c.callerIsOperator(ctx)
+	return scope == "agent" && !tools.IsOffRunPlane(ctx) && !callerIsOperator(ctx, c.AuthConfigured)
 }
 
 // agentHolder reads who holds agent, from the caller's side. With no agent

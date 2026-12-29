@@ -6,6 +6,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // operatorHoldsAgentName reports whether a run of name in tenantID resolves,
@@ -68,4 +69,67 @@ func (a *AgentDef) guardRetireOfActive(ctx context.Context, row store.AgentDefRo
 		return nil
 	}
 	return memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "retire", row.TenantID, row.Name)
+}
+
+// memberPromoteGuard is the family guard, and the registration's: runs resolve
+// a register_agent row of the tenant before any version of the name
+// (lookup.Agent), so a version made active under it would run once it ends.
+// Every op that puts a version in service asks it. Retiring does not, so it
+// asks the family guard alone. The operator's own off-run call is not narrowed.
+func (a *AgentDef) memberPromoteGuard(ctx context.Context, op, tenantID, name string) error {
+	if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, op, tenantID, name); err != nil || tools.IsOperatorPlane(ctx) {
+		return err
+	}
+	h, err := a.registrationHolder(ctx, tenantID, name)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s: %w", op, err)
+	case h != holderNobody:
+		return errHeld(op, defFamilyAgent, name, h)
+	}
+	return nil
+}
+
+// registrationHolder is who holds the agent name by a live register_agent row,
+// for a caller the family guard passed; holderNobody when there is none that
+// binds it.
+//
+//   - A row of the tenant records nobody who registered it, so its holder is
+//     unknown, as for the agent's credentials (CredentialDef.agentHolder). An
+//     operator's run is not narrowed. Nor is one that records nobody, but only
+//     while no sign-in is configured: with one, that run counts as no
+//     operator's, as it does for a credential.
+//   - A row of the shared tier is an operator's, as a shared version is (D4),
+//     and binds every run, a tenant operator's too: it is not that operator's
+//     tier. It counts only while the tenant has no version of its own, which
+//     runs resolve before it.
+func (a *AgentDef) registrationHolder(ctx context.Context, tenantID, name string) (nameHolder, error) {
+	if !callerIsOperator(ctx, a.AuthConfigured) {
+		if registered, err := registeredAgent(ctx, a.Store, tenantID, name); err != nil || registered {
+			return holderUnknown, err
+		}
+	}
+	if tenantID == "" {
+		return holderNobody, nil
+	}
+	if registered, err := registeredAgent(ctx, a.Store, "", name); err != nil || !registered {
+		return holderNobody, err
+	}
+	_, own, err := activeDefPromoter(ctx, a.Store, defFamilyAgent, tenantID, name)
+	if err != nil || own {
+		return holderNobody, err
+	}
+	return holderOperator, nil
+}
+
+// registeredAgent reports a live register_agent row of name in tenantID.
+func registeredAgent(ctx context.Context, st store.Store, tenantID, name string) (bool, error) {
+	_, err := st.DynamicAgentGet(ctx, tenantID, name)
+	switch {
+	case err == nil:
+		return true, nil
+	case isNotFound(err):
+		return false, nil
+	}
+	return false, fmt.Errorf("read whether agent %q is registered: %w", name, err)
 }

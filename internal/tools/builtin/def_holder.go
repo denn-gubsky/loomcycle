@@ -77,9 +77,8 @@ func (h nameHolder) refusalWords() string {
 //     run reads the web, so one injected turn must not replace a bundled or
 //     operator-held definition that later sessions load.
 //
-// An agent's name is also held while register_agent has it
-// (registrationHolder). Retiring puts no version in service, so it is not asked
-// that.
+// AgentDef asks its own method of this name wherever it puts a version in
+// service: an agent's name is also held while register_agent has it.
 //
 // A fork without promote stays open, so the caller may still propose a
 // version for the holder to promote. An unstamped ctx is a run (TierRun is the
@@ -109,15 +108,14 @@ func memberPromoteGuard(ctx context.Context, st store.Store, fam defFamily, stat
 	if err != nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
-	if fam == defFamilyAgent && op != "retire" && (h == holderNobody || h == holderCaller) {
-		if h, err = registrationHolder(ctx, st, h, tenantID, name); err != nil {
-			return fmt.Errorf("%s: %w", op, err)
-		}
-	}
 	switch h {
 	case holderNobody, holderCaller:
 		return nil
 	}
+	return errHeld(op, fam, name, h)
+}
+
+func errHeld(op string, fam defFamily, name string, h nameHolder) error {
 	return fmt.Errorf("%s: %s %q is held by %s; you may fork it without promote, and its holder or an operator makes a version active", op, fam, name, h.refusalWords())
 }
 
@@ -160,47 +158,6 @@ func runPromoteHolder(ctx context.Context, st store.Store, fam defFamily, static
 		}
 	}
 	return holderNobody, nil
-}
-
-// registrationHolder is h, who holds the agent name by its definitions, unless a
-// live register_agent row holds it instead. A run resolves the tenant's row
-// before any version, and it records nobody who registered it, so the holder is
-// unknown (as for an agent's credentials, CredentialDef.agentHolder). A
-// shared-tier row, an operator's as a shared version is (D4), counts only when
-// nobody holds the name: a tenant's own version is resolved before it.
-//
-// A run that records nobody is not narrowed: it is open mode, or a trigger the
-// operator's yaml declares.
-func registrationHolder(ctx context.Context, st store.Store, h nameHolder, tenantID, name string) (nameHolder, error) {
-	if !tools.IsOffRunPlane(ctx) && (operatorStarted(ctx) || tools.AuthorACLOwner(ctx) == nil && !tools.AuthorIsolated(ctx)) {
-		return h, nil
-	}
-	if registered, err := registeredAgent(ctx, st, tenantID, name); err != nil || registered {
-		return holderUnknown, err
-	}
-	if h != holderNobody || tenantID == "" {
-		return h, nil
-	}
-	registered, err := registeredAgent(ctx, st, "", name)
-	switch {
-	case err != nil:
-		return holderUnknown, err
-	case registered:
-		return holderOperator, nil
-	}
-	return h, nil
-}
-
-// registeredAgent reports a live register_agent row of name in tenantID.
-func registeredAgent(ctx context.Context, st store.Store, tenantID, name string) (bool, error) {
-	_, err := st.DynamicAgentGet(ctx, tenantID, name)
-	switch {
-	case err == nil:
-		return true, nil
-	case isNotFound(err):
-		return false, nil
-	}
-	return false, fmt.Errorf("read whether agent %q is registered: %w", name, err)
 }
 
 // nameHolderOf reads who holds name in tenantID, in the order a run of the
