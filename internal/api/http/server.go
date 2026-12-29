@@ -7746,7 +7746,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	if err != nil {
 		return nil, err
 	}
-	recordInheritedPolicy(ctx, &subRunCfg, parentPolicy, childPolicy)
+	recordInheritedPolicy(ctx, &subRunCfg, parentPolicy.CeilingFor(childGrant.Own), childPolicy)
 	s.runPhase("subrun.model")
 	// Route through resolveAgentDef so an overlay's Model/Tier/Provider/
 	// Effort actually take effect — resolved AFTER the inheritance above, so a

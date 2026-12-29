@@ -164,6 +164,10 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 		Compaction:  nilIfZeroCompaction(src.Compaction),
 		Context:     nilIfZeroContext(src.Context),
 		PromptCache: nilIfZeroPromptCache(src.PromptCache),
+		Declared: tools.DeclaredGrants{
+			Workspace: tools.WorkspaceFor(def.Workspace),
+			GitRemote: tools.GitRemoteFor(def.GitRemote),
+		},
 	}, live
 }
 

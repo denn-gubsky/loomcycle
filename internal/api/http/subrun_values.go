@@ -226,6 +226,7 @@ func (s *Server) decideSubRunPolicy(ctx context.Context, name string, def config
 
 // recordInheritedPolicy writes what the child inherited into its
 // configuration record, which a resume reads when the parent's ctx is gone.
+// parentPolicy is the ceiling the child was narrowed by (RunPolicy.CeilingFor).
 func recordInheritedPolicy(ctx context.Context, subRunCfg *runConfigRecord, parentPolicy, childPolicy tools.RunPolicy) {
 	subRunCfg.Hosts = hostRecordOf(childPolicy.Hosts)
 	// The originating caller's set binds the child as it binds the parent;

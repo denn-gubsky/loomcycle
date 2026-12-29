@@ -442,6 +442,32 @@ func (w *Workspace) Execute(ctx context.Context, input json.RawMessage) (tools.R
 	return res, err
 }
 
+// workspaceGrantHolds reports whether pol holds need, a workspaceOpGrant value.
+func workspaceGrantHolds(pol tools.WorkspacePolicyValue, need string) bool {
+	switch need {
+	case "open":
+		return pol.Open
+	case "any":
+		return pol.Grants()
+	case "share":
+		return pol.Share
+	case "expose":
+		return pol.Expose
+	case "connect":
+		return pol.Connect
+	case "connect_and_exec":
+		return pol.Connect && pol.Allows(config.WorkspaceOpExec)
+	case "templates":
+		return pol.Templates
+	case "open_or_templates":
+		return pol.Open || pol.Templates
+	case "link":
+		return pol.Link
+	default:
+		return pol.Allows(need)
+	}
+}
+
 func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Result, error) {
 	declares := in.Op == "channels" || len(in.Channels) > 0
 	// Over the MCP server a workspace declares no channels (RFC HL P2,
@@ -452,41 +478,20 @@ func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Resul
 	}
 	// 1. The grant.
 	pol := tools.PolicyOf(ctx).Workspace
-	granted := false
+	declared := tools.PolicyOf(ctx).Declared.Workspace // what its own definition grants, for a refusal
 	need := workspaceOpGrant[in.Op]
 	if _, _, shared := lifecycle.SplitShared(in.Name); shared && in.Op == "request" {
 		// A peer's request reaches only exposed ports, never a command's
 		// reach: its own connect grant, not exec (RFC GW D20, §7).
 		need = "connect"
 	}
-	switch need {
-	case "open":
-		granted = pol.Open
-	case "any":
-		granted = pol.Grants()
-	case "share":
-		granted = pol.Share
-	case "expose":
-		granted = pol.Expose
-	case "connect":
-		granted = pol.Connect
-	case "connect_and_exec":
-		granted = pol.Connect && pol.Allows(config.WorkspaceOpExec)
-	case "templates":
-		granted = pol.Templates
-	case "open_or_templates":
-		granted = pol.Open || pol.Templates
-	case "link":
-		granted = pol.Link
-	default:
-		granted = pol.Allows(need)
-	}
-	if !granted {
-		return workspaceRefusal("not_granted", fmt.Sprintf("this agent's workspace grant does not allow %s", in.Op)), nil
+	if !workspaceGrantHolds(pol, need) {
+		return workspaceRefusal("not_granted", fmt.Sprintf("this agent's workspace grant does not allow %s", in.Op)+
+			tools.NarrowedByStarter(workspaceGrantHolds(declared, need))), nil
 	}
 	if declares {
 		if !pol.Link {
-			return workspaceRefusal("not_granted", "this agent's workspace grant does not allow declaring channels (workspace.link)"), nil
+			return workspaceRefusal("not_granted", "this agent's workspace grant does not allow declaring channels (workspace.link)"+tools.NarrowedByStarter(declared.Link)), nil
 		}
 		if !w.Link.Enabled {
 			return workspaceRefusal("link_off", "this runtime does not let workspaces declare channels (workspace.link.enabled is off)"), nil
@@ -498,7 +503,7 @@ func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Resul
 		// A durable workspace outlives the run: its own grant (RFC GW P12
 		// ruling Q1), beside open.
 		if !pol.Durable {
-			return workspaceRefusal("not_granted", "this agent's workspace grant does not allow durable workspaces (workspace.durable)"), nil
+			return workspaceRefusal("not_granted", "this agent's workspace grant does not allow durable workspaces (workspace.durable)"+tools.NarrowedByStarter(declared.Durable)), nil
 		}
 	default:
 		return workspaceRefusal("invalid_argument", fmt.Sprintf("lifetime %q: want ephemeral or durable", in.Lifetime)), nil
@@ -506,13 +511,13 @@ func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Resul
 	// A root is the user's real folder: its own grant (RFC GW P13, owner
 	// ruling Q1), beside open, checked before anything is placed.
 	if in.Root != "" && !pol.Roots {
-		return workspaceRefusal("not_granted", "this agent's workspace grant does not allow opening a user's own folder (workspace.roots)"), nil
+		return workspaceRefusal("not_granted", "this agent's workspace grant does not allow opening a user's own folder (workspace.roots)"+tools.NarrowedByStarter(declared.Roots)), nil
 	}
 	// discard destroys a durable workspace, which another run may have
 	// made: the durable grant too (security review of #2973), checked
 	// before anything is read.
 	if in.Discard && !pol.Durable {
-		return workspaceRefusal("not_granted", "this agent's workspace grant does not allow durable workspaces (workspace.durable), so it may not discard one"), nil
+		return workspaceRefusal("not_granted", "this agent's workspace grant does not allow durable workspaces (workspace.durable), so it may not discard one"+tools.NarrowedByStarter(declared.Durable)), nil
 	}
 	if w.Manager == nil {
 		return workspaceRefusal("workspaces_off", "this runtime serves no workspaces (workspace.mode is off)"), nil
