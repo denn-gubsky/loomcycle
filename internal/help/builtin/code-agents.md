@@ -62,6 +62,30 @@ agents:
 `tools` uses **canonical** tool names (capitalized, same as LLM
 agents); the JS surface naming is in **The JS-side tool API** below.
 
+## Who may store code
+
+A body runs inside the loomcycle process and can end it, so storing one is a
+right of its own, on top of the right to author the definition:
+
+```
+LOOMCYCLE_CODEJS_AUTHORING=admin    # admin | tenant | member
+```
+
+- `admin`: the deployment's operator, outside a run.
+- `tenant`: tenant operators too, in their own tenant, outside a run.
+- `member`: everyone who may author the definition, and a run that holds the
+  `agent_def_scopes` / `team_def_scopes` / `hook_def_scopes` grant for it.
+
+Unset, it is `member` while at most one principal uses the deployment and
+`admin` from the second on. It covers an agent's `code_body`, a team's own
+agents, and code hooks, on every transport. Anyone else gets
+`code_authoring_restricted` when the code is new or changed. Saving the code
+that is in force unchanged, changing other fields, and removing code still
+work, and stored code keeps running. `register_agent` cannot carry code. Agents
+in the yaml and the files under `LOOMCYCLE_CODE_AGENTS_ROOT` are the
+operator's own and are not asked about; never bind a volume an agent may write
+over that directory. `Context op=self` reports whether you may store code.
+
 ## Writing a code-agent
 
 Define a top-level `run(input)`. It receives `{prompt, trusted_prompt, metadata, untrusted}`

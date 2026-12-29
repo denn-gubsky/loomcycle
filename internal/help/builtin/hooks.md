@@ -357,8 +357,10 @@ what it reports on has already happened.
 
 A HookDef's body may be `{"kind": "code-js", "code": ...}`: JavaScript that
 loomcycle runs in-process, with no network round-trip and no tokens. A body
-that does not compile is refused when the HookDef is saved. Tenant operators may write code
-hooks too. (An inline hook in an agent's definition is always a webhook: code
+that does not compile is refused when the HookDef is saved. Who may store new
+code is set by `LOOMCYCLE_CODEJS_AUTHORING`: with more than one principal, only
+the operator by default; anyone else gets `code_authoring_restricted` (see
+**Who may store code** in the `code-agents` topic). (An inline hook in an agent's definition is always a webhook: code
 lives in a HookDef, which is versioned and reviewable.)
 
 ```js
