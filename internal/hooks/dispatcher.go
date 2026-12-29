@@ -194,14 +194,7 @@ type Identity struct {
 }
 
 func (i Identity) runContext() RunContext {
-	root := i.RootRunID
-	if root == i.RunID && i.ParentRunID != "" {
-		// A spawned run is never the top of its tree. A resumed one whose
-		// ancestry could not be followed keeps its tree state under its own id
-		// (store.RootRunID); told to a hook, that would be a wrong answer.
-		root = ""
-	}
-	return RunContext{RunID: i.RunID, ParentRunID: i.ParentRunID, RootRunID: root, Iteration: i.Iteration}
+	return RunContext{RunID: i.RunID, ParentRunID: i.ParentRunID, RootRunID: i.RootRunID, Iteration: i.Iteration}
 }
 
 // PreOutcome is what RunPre returns to the loop:

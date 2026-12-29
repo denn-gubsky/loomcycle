@@ -77,11 +77,7 @@ func TestDispatcher_UnreadableRootMetadataFailsTheCall(t *testing.T) {
 			d.SetRootMetadata(rootMetaOf(nil, errors.New("down")))
 			return childIdent
 		},
-		"no reader": func(*Dispatcher) Identity { return childIdent },
-		"a spawned run as its own root": func(d *Dispatcher) Identity {
-			d.SetRootMetadata(rootMetaOf(topMeta, nil))
-			return Identity{Agent: "w", RunID: "r_top", ParentRunID: "r_gone", RootRunID: "r_top"}
-		},
+		"no reader":    func(*Dispatcher) Identity { return childIdent },
 		"unknown root": func(d *Dispatcher) Identity { d.SetRootMetadata(rootMetaOf(topMeta, nil)); return Identity{Agent: "w"} },
 	} {
 		for _, mode := range []FailMode{FailOpen, FailClosed} {

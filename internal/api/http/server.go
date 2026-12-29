@@ -10176,13 +10176,14 @@ func (s *Server) observeRunEnd(meta runStateMeta, status store.RunStatus, stopRe
 	}
 	ident := hooks.Identity{
 		Agent: meta.Agent, UserID: meta.UserID, AgentID: meta.AgentID, Tenant: meta.TenantID,
-		RunID: meta.RunID, ParentRunID: meta.ParentRunID, RootRunID: meta.RootRunID,
+		RunID: meta.RunID, ParentRunID: meta.ParentRunID,
 	}
 	// The run is over: its hooks fire this once more and are then forgotten.
 	defer s.runHookSets.Delete(meta.RunID)
 	ctx := s.withHookRun(context.Background(), ident)
-	if ident.RootRunID == "" && s.store != nil && s.hookDispatcher.Matches(ctx, ident, hooks.PhaseRunEnd) {
-		// A walk's meta, and one built to close a lost run, carry no root.
+	if s.store != nil && s.hookDispatcher.Matches(ctx, ident, hooks.PhaseRunEnd) {
+		// Not meta.RootRunID: most metas carry none, and a resumed run's may
+		// be its own id for want of the real one.
 		if run, err := s.store.GetRun(ctx, meta.RunID); err == nil {
 			ident.RootRunID = store.ServedRootRunID(ctx, s.store.GetRun, run)
 		}

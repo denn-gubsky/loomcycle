@@ -183,3 +183,29 @@ func TestHookRootMetadata_ARequestHookCannotAskForIt(t *testing.T) {
 		t.Fatalf("error = %q", run.ErrorMsg)
 	}
 }
+
+// A run resumed with its parent's row gone cannot tell its top run. Neither its
+// hooks nor those of a sub-agent it then starts are told a run that is not.
+func TestHookRootMetadata_AnUnknownTopRunIsNotGuessed(t *testing.T) {
+	h := newReviewHarness(t)
+	ctx, run := topRun(t, h.srv, "", runConfigRecord{Metadata: json.RawMessage(`{"project":"atlas"}`)})
+	run.ParentRunID = "r_gone"
+	r := &resumeAttempt{s: h.srv, run: run, ctx: ctx}
+	r.openRunContext()
+	defer r.cancelFn(nil)
+	r.runIdentity()
+	resumed := tools.WithRunID(tools.WithRunIdentity(ctx, r.rid), run.ID)
+	prep, err := h.srv.prepareSubRunValues(resumed, "writer", nameFromAgentTool, "", "go", "", false, func(providers.Event) {}, nil, nil, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prep.cleanup()
+	for name, c := range map[string]context.Context{"the resumed run": resumed, "its sub-agent": prep.LoopCtx} {
+		if tools.RunIdentity(c).RootRunID != run.ID {
+			t.Errorf("%s: tree state is kept under %q, want %q", name, tools.RunIdentity(c).RootRunID, run.ID)
+		}
+		if got := loop.HookIdentity(c, "writer", 1).RootRunID; got != "" {
+			t.Errorf("%s: a hook is told root %q", name, got)
+		}
+	}
+}

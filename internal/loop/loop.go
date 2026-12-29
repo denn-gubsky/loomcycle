@@ -5932,6 +5932,10 @@ func hookToolError(e *tools.ErrorInfo) *hooks.ToolError {
 // differently.
 func HookIdentity(ctx context.Context, agent string, iteration int) hooks.Identity {
 	ident := tools.RunIdentity(ctx)
+	root := ident.RootRunID
+	if ident.RootUnknown {
+		root = ""
+	}
 	return hooks.Identity{
 		Agent:   agent,
 		UserID:  ident.UserID,
@@ -5942,7 +5946,7 @@ func HookIdentity(ctx context.Context, agent string, iteration int) hooks.Identi
 		Tenant:      ident.TenantID,
 		RunID:       tools.RunID(ctx),
 		ParentRunID: tools.ParentRunID(ctx),
-		RootRunID:   ident.RootRunID,
+		RootRunID:   root,
 		Iteration:   iteration,
 	}
 }
