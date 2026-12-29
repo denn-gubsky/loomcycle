@@ -120,6 +120,10 @@ func TestCredentialDefAudit_AChangeThatCannotBeRecordedIsNotMade(t *testing.T) {
 		// Last: its poller writes the row on its own.
 		{"connected", op, `{"op":"oauth_connect_start","scope":"tenant","name":"docs"}`, "oauth_connect_start"},
 	} {
+		// The one table that says what an unrecordable change does agrees.
+		if kind, known := audit.ChangeKindOf(step.want); !known || kind != audit.ChangeGrants {
+			t.Errorf("%s: %s is not classified as refused when it cannot be recorded (audit.ChangeKindOf)", step.name, step.want)
+		}
 		before := stored()
 		sink.down = true
 		_, res := credExec(t, f.tool, step.ctx, step.body)
