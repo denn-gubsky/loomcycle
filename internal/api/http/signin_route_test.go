@@ -17,6 +17,7 @@ import (
 // through signIn, each with why.
 var publicRoutes = map[string]string{
 	"/healthz":                                    "no credential",
+	"GET /readyz":                                 "no credential",
 	"GET /metrics":                                "the metrics listener",
 	"GET /ui":                                     "public files",
 	"GET /ui/":                                    "public files",

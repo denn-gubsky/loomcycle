@@ -54,6 +54,7 @@ func captureVolumeDefs(ctx context.Context, s store.Store, out *VolumeDefsSectio
 			Mode:      capturedVolumeMode(r.Definition),
 			CreatedAt: r.CreatedAt.UTC(),
 			UpdatedAt: r.UpdatedAt.UTC(),
+			Creator:   defPromoterEntry(r.Creator),
 		})
 	}
 	return nil
@@ -121,6 +122,18 @@ func restoreVolumeDefs(ctx context.Context, s store.Store, sec *VolumeDefsSectio
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: not restored: reading the live volume: %v", where, err))
 			continue
 		}
+		// Files already under the name become the restored volume's, whose
+		// creator is the snapshot's. Only an operator restores, and an
+		// operator's create takes files over the same way; the warning says so.
+		// The leftover record is read before the directory is looked at: files
+		// that land in between then come with a changed record, and the write
+		// refuses.
+		left, err := s.VolumeDefLeftoverCreator(ctx, e.TenantID, e.Name)
+		if err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: not restored: reading who created the files left under it: %v", where, err))
+			continue
+		}
+		filesThere := dynvol.MayHoldFiles(derived)
 		path, created, err := dynvol.Provision(opts.VolumeRoot, e.TenantID, e.Name)
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf(
@@ -137,7 +150,8 @@ func restoreVolumeDefs(ctx context.Context, s store.Store, sec *VolumeDefsSectio
 		}
 		inserted, err := s.SnapshotRestoreVolumeDef(ctx, store.VolumeDefRow{
 			TenantID: e.TenantID, Name: e.Name, Definition: def, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
-		})
+			Creator: defPromoterRow(e.Creator),
+		}, left)
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: not restored: %v", where, err))
 			continue
@@ -155,6 +169,10 @@ func restoreVolumeDefs(ctx context.Context, s store.Store, sec *VolumeDefsSectio
 		} else {
 			result.Warnings = append(result.Warnings, fmt.Sprintf(
 				"%s: restored onto the directory already at %s, as found; volume contents are not carried in a snapshot", where, at))
+		}
+		if filesThere {
+			result.Warnings = append(result.Warnings, fmt.Sprintf(
+				"%s: files that were already on this host now belong to the restored volume and to its creator in the snapshot", where))
 		}
 	}
 }

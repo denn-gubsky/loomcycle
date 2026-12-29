@@ -985,7 +985,7 @@ describe("snapshot lifecycle", () => {
 
   it("restoreSnapshot returns the SQL Memory scopes that were not restored", async () => {
     const skipped = [
-      { tenant: "t", scope: "user", scope_id: "u", tables: [{ name: "documents", reason: "has_rows" }] },
+      { tenant: "t", scope: "user", scope_id: "u", reason: "rows_in_the_way", tables: [{ name: "documents", reason: "has_rows" }] },
     ];
     const { client } = makeClient([
       jsonResponse({ restored: { sqlmem_scopes_skipped: 1 }, sqlmem_skipped: skipped }),

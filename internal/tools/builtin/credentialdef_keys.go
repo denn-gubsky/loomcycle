@@ -304,7 +304,17 @@ func keyOpFailure(op, name, scope string, err error) tools.Result {
 	case errors.Is(err, credential.ErrNoKey):
 		return errBusiness(op+": inline credential storage is disabled", "The operator must set LOOMCYCLE_SECRET_KEY.")
 	}
-	return errResult(op + ": " + err.Error())
+	return credentialWriteFailure(op, err)
+}
+
+// credentialWriteFailure is a failed credential write. One that lost every
+// race with other writers stored nothing and may simply be sent again.
+func credentialWriteFailure(op string, err error) tools.Result {
+	msg := op + ": " + err.Error()
+	if errors.Is(err, credential.ErrRowChanged) {
+		return errTransient(msg, "Nothing was stored. Send the same operation again.")
+	}
+	return errFrom(msg, err)
 }
 
 // recordKey writes the audit record of one key-management change.

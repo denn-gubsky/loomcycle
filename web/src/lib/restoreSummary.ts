@@ -1,7 +1,7 @@
 // A restore's `restored` map carries every counter by name, including the ones
 // that count rows the restore HELD BACK: a refused definition or active pointer
 // (`*_refused`), a workspace, team channel row or SQL Memory scope left out
-// (`*_skipped`), or a trigger written disabled because the snapshot stripped
+// (`*_skipped`), a SQL Memory scope an error stopped (`*_failed`), or a trigger written disabled because the snapshot stripped
 // its literal credentials. Shown under "restored" those read as successes, so
 // they get their own line. The CLI (`loomcycle restore`) splits the map the
 // same way.
@@ -15,7 +15,7 @@ export interface RestoreSummary {
 }
 
 export function isHeldBack(key: string): boolean {
-  return key.endsWith("_refused") || key.endsWith("_skipped") || key === "defs_disabled_for_credentials";
+  return key.endsWith("_refused") || key.endsWith("_skipped") || key.endsWith("_failed") || key === "defs_disabled_for_credentials";
 }
 
 export function summarizeRestore(counts: Record<string, number>, t: SystemT = englishSystemT): RestoreSummary {

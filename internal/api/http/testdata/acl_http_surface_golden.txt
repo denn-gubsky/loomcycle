@@ -63,6 +63,7 @@ GET /.well-known/oauth-authorization-server	any	false	-
 GET /.well-known/openid-configuration	any	false	-
 GET /healthz	any	false	-
 GET /metrics	substrate:admin	false	read runtime:metrics
+GET /readyz	any	false	-
 GET /scim/v2/Groups	scim:provision	false	read principal:scim:groups
 GET /scim/v2/Groups/x	scim:provision	false	read principal:scim:groups
 GET /scim/v2/ResourceTypes	scim:provision	false	read principal:scim:users
@@ -278,6 +279,7 @@ HEAD /.well-known/oauth-authorization-server	any	false	-
 HEAD /.well-known/openid-configuration	any	false	-
 HEAD /healthz	any	false	-
 HEAD /metrics	substrate:admin	false	read runtime:metrics
+HEAD /readyz	any	false	-
 HEAD /scim/v2/Groups	scim:provision	false	read principal:scim:groups
 HEAD /scim/v2/Groups/x	scim:provision	false	read principal:scim:groups
 HEAD /scim/v2/ResourceTypes	scim:provision	false	read principal:scim:users

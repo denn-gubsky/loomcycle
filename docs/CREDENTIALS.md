@@ -377,8 +377,7 @@ naming the target.
   exception is a credential a former holder of the agent stored: the operator's
   `list` shows it (`former_holder: true`), and `delete` or a placement removes
   it (recorded as `credential_deleted` with `deleted_former_holder`, or
-  `credential_placed` with `replaced_former_holder`). The check and the write
-  are one step within a replica, not across replicas.
+  `credential_placed` with `replaced_former_holder`).
 - **`placed_by`.** The row records the placer (its subject), shown in `get` and
   `list`, including the user's own. The user may delete a placed credential, and
   a user's own `create` of the same name replaces it and clears `placed_by`. One
@@ -974,6 +973,8 @@ agents:
 | `delete_version` | deletes a retired version |
 | `delete` | refused while any version is unretired: retire them all first |
 | `export_key` / `import_key` | moves a key to another deployment, encrypted under a passphrase of at least 16 characters; an operator only, outside any run |
+
+Requests that change one key at the same moment, on one replica or on several, are applied one after the other: two rotations add two versions, and neither is lost. A request that keeps losing to others answers that the credential is being changed; send it again. The same holds for `create` and `delete` of an ordinary credential.
 
 `key_type` is one of `aes-256-gcm`, `xchacha20-poly1305` (encrypt / decrypt), `hmac-sha256`, `hmac-sha512` (MAC, JWS), `ml-dsa-44` / `-65` / `-87` (post-quantum: sign / verify, public key), `ed25519`, `ecdsa-p256`, `rsa-pss-2048` / `-3072` / `-4096` (the same, not post-quantum), `mlkem768-x25519`, `mlkem1024-p384` (post-quantum: encrypt to the key's own public half, decrypt, public key), `x25519`, `rsa-oaep-2048` / `-3072` / `-4096` (the same as a JWE, not post-quantum), `totp` (one-time codes), and `mlkem768`, `mlkem1024` for a key in AWS KMS only (see below). An RSA key either signs or decrypts, never both. It is fixed for the key's life and sealed into every version, so it cannot be changed behind the engine's back.
 

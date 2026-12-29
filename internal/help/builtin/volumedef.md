@@ -37,8 +37,9 @@ the create fails instead of following it out of the dynamic root.
 
 - **create** `{name, mode}` — provision the volume: derive the path, make
   the directory (`0700`), persist the mapping. `mode` is `rw` (default) or
-  `ro`. Idempotent: re-creating with the same mode is a no-op; a different
-  mode updates the mapping. Refused if the name collides with a static
+  `ro`. Idempotent: re-creating with the same mode changes nothing and
+  succeeds for anyone in the tenant; a different mode updates the mapping,
+  for its creator or an operator. Refused if the name collides with a static
   `volumes:` entry (operator yaml is ground truth) or if no `dynamic_root`
   is configured.
 - **create** `{name, mode, ephemeral: true}` — provision a **run-scoped
@@ -127,6 +128,19 @@ the create fails instead of following it out of the dynamic root.
   symlinks, and refuses unless the real path is strictly inside the dynamic
   root under your tenant segment — so it can only ever delete your own
   volume's directory.
+
+**Whose volume it is.** The runtime records who created a persistent volume.
+Only its creator or an operator may re-create it with another mode, `delete`
+it or `purge` it. Inside a run it must be a volume that a run of the same token
+subject created: a run cannot remove one a person made by hand, not even that
+person's own run. The subject is that of the token the run was started with, not
+the run's `user_id`: runs an app starts with one token for all its users can
+remove each other's volumes, and so can runs with no recorded caller. A volume
+made before the creator was recorded is an operator's to change. A deleted
+volume's files stay its creator's too: while they are on disk, only that creator
+or an operator may `create` the name again (to `purge` them, create it first). An
+operator who does becomes the creator, and the answer has a `warning`. Everyone in the tenant can still `get`, `list` and bind it, and an
+agent bound to it `rw` can change the files in it.
 
 ## Capability gate
 

@@ -4,9 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"modernc.org/sqlite"
 )
 
 // restore_check.go decides whether a dump may be restored into a scope that
@@ -35,6 +39,9 @@ const (
 	// SkipNotATable: a view, or a table with row security in force, holds the
 	// table's name. It is not read, because reading it runs what its author wrote.
 	SkipNotATable = "not_a_table"
+	// SkipColumnsDiffer: the live table lacks a column of the snapshot's, so the
+	// snapshot's rows fit in it neither now nor after it is emptied.
+	SkipColumnsDiffer = "columns_differ"
 )
 
 // restoreScopeTimeout bounds one scope's restore, the comparison included. The
@@ -42,6 +49,57 @@ const (
 // scope may hold up the others without end. A snapshot holds at most 512 MB, all
 // scopes together.
 const restoreScopeTimeout = 30 * time.Minute
+
+// exportScopeTimeout bounds one scope's export for the same reason. It is
+// shorter: an export only reads, once, and its caller is waiting for the answer.
+const exportScopeTimeout = 2 * time.Minute
+
+// ErrExportStopped is ExportScope's answer for a scope that took longer than
+// exportScopeTimeout. The other scopes can still be exported.
+var ErrExportStopped = errors.New("sqlmem: the scope's export was stopped")
+
+// RestorePartialError is RestoreScope's answer when it failed after it had begun
+// to commit: the scope may hold part of the dump.
+type RestorePartialError struct{ Err error }
+
+func (e *RestorePartialError) Error() string {
+	return "sqlmem: the scope may be partly restored: " + e.Err.Error()
+}
+
+func (e *RestorePartialError) Unwrap() error { return e.Err }
+
+// restoreRowError is a dumped row the engine refused.
+type restoreRowError struct {
+	table string
+	err   error
+}
+
+func (e *restoreRowError) Error() string {
+	return fmt.Sprintf("sqlmem: restore insert into %q: %s", e.table, e.err)
+}
+
+func (e *restoreRowError) Unwrap() error { return e.err }
+
+// RestoreFailure is what may be logged of a failed restore: the engine's code (a
+// SQLSTATE, or "sqlite N") and the table, each "" when not known. An engine's error
+// text can quote a row's values, which belong to the scope's tenant.
+func RestoreFailure(err error) (code, table string) {
+	var pe *pgconn.PgError
+	var se *sqlite.Error
+	switch {
+	case errors.As(err, &pe):
+		code, table = pe.Code, pe.TableName
+	case errors.As(err, &se):
+		code = fmt.Sprintf("sqlite %d", se.Code())
+	case errors.Is(err, context.DeadlineExceeded):
+		code = "deadline"
+	}
+	var row *restoreRowError
+	if errors.As(err, &row) {
+		table = row.table
+	}
+	return code, table
+}
 
 // SkippedTable is one table that stopped its scope's restore, and why.
 type SkippedTable struct {
@@ -71,6 +129,7 @@ const (
 	tableSuperset // every row of the dump, and others
 	tableDiffers  // rows, but not every row of the dump
 	tableBlocked  // something that is not an ordinary table has the name
+	tableMisfit   // it lacks a column of the dump's
 )
 
 // inTheWay is the reason the state stops the scope's restore, "" if it does not.
@@ -80,6 +139,8 @@ func (s tableState) inTheWay() string {
 		return SkipHasRows
 	case tableBlocked:
 		return SkipNotATable
+	case tableMisfit:
+		return SkipColumnsDiffer
 	}
 	return ""
 }

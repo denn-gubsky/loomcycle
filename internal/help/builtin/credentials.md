@@ -303,6 +303,10 @@ run. Its versions live in the KMS: `rotate`,
 `set_min_version`, `delete_version` and `export_key` refuse it, and `delete`
 removes only the reference.
 
+Changes to one key made at the same moment, on several replicas too, are
+applied one after the other, so two rotations add two versions. An answer that
+the credential is being changed by another request means: send it again.
+
 ## vs. per-run credentials
 
 `CredentialDef` is the **durable** store. A trigger (schedule / webhook / A2A)

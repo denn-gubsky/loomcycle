@@ -214,13 +214,15 @@ func TestRunRestore_PrintsEveryCounterFromTheRestoredMap(t *testing.T) {
 }
 
 // A refused or credential-disabled count under the "restored" label reads as a
-// success. It gets its own line, only when one is above zero, and the exit
-// code stays 0: the restore itself succeeded.
+// success. It gets its own line, only when one is above zero. The exit code
+// stays 0 for those, and is 3 when something was skipped or failed.
 func TestRunRestore_PrintsRefusedCountsSeparately(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snap.json")
 	_ = os.WriteFile(path, []byte(`{"schema_version":1,"sections":{}}`), 0o644)
 	cases := []struct {
 		name, body, want string
+		rc               int
+		stderr           string
 	}{
 		{
 			name: "held back",
@@ -230,15 +232,38 @@ func TestRunRestore_PrintsRefusedCountsSeparately(t *testing.T) {
 		},
 		{
 			name: "a SQL Memory scope left as it was",
-			body: `{"restored":{"memory":3,"sqlmem_scopes":1,"sqlmem_scopes_skipped":1,"workspaces_skipped":0},"sqlmem_skipped":[{"tenant":"t","scope":"user","scope_id":"u","tables":[{"name":"chunks","reason":"has_rows"},{"name":"documents","reason":"has_rows"}]}]}`,
+			body: `{"restored":{"memory":3,"sqlmem_scopes":1,"sqlmem_scopes_skipped":1,"workspaces_skipped":0},"sqlmem_skipped":[{"tenant":"t","scope":"user","scope_id":"u","reason":"rows_in_the_way","tables":[{"name":"chunks","reason":"has_rows"},{"name":"x\nrestored \u001b[2K","reason":"has_rows"}]}]}`,
 			want: "restored memory=3 sqlmem_scopes=1\n" +
 				"not restored sqlmem_scopes_skipped=1\n" +
-				"not restored sqlmem scope t/user/u: chunks (has_rows), documents (has_rows)\n",
+				`not restored sqlmem scope t/user/u: rows_in_the_way: "chunks" (has_rows), "x\nrestored \x1b[2K" (has_rows)` + "\n",
+			rc:     3,
+			stderr: "loomcycle: the restore left something out: sqlmem_scopes_skipped=1\n",
+		},
+		{
+			name: "a SQL Memory scope that failed",
+			body: `{"restored":{"memory":3,"sqlmem_scopes_failed":1},"sqlmem_skipped":[{"tenant":"t","scope":"user","scope_id":"u","reason":"partly_written","tables":[]}],"warnings":["bad\nwarning: forged"]}`,
+			want: "restored memory=3\n" +
+				"not restored sqlmem_scopes_failed=1\n" +
+				"not restored sqlmem scope t/user/u: partly_written\n",
+			rc:     3,
+			stderr: `warning: bad\nwarning: forged` + "\nloomcycle: the restore left something out: sqlmem_scopes_failed=1\n",
+		},
+		{
+			name:   "a section this server does not know",
+			body:   `{"restored":{"memory":3,"sections_skipped":1}}`,
+			want:   "restored memory=3\nnot restored sections_skipped=1\n",
+			rc:     3,
+			stderr: "loomcycle: the restore left something out: sections_skipped=1\n",
 		},
 		{
 			name: "nothing held back",
 			body: `{"restored":{"memory":3,"mcp_server_defs_refused":0,"defs_disabled_for_credentials":0}}`,
 			want: "restored memory=3\n",
+		},
+		{
+			name: "a second restore finds its workspaces there",
+			body: `{"restored":{"memory":0,"workspaces_skipped":2}}`,
+			want: "restored memory=0\nnot restored workspaces_skipped=2\n",
 		},
 	}
 	for _, tc := range cases {
@@ -248,8 +273,8 @@ func TestRunRestore_PrintsRefusedCountsSeparately(t *testing.T) {
 			}))
 			defer srv.Close()
 			var stdout, stderr bytes.Buffer
-			if rc := RunRestore([]string{"--target", srv.URL, path}, &stdout, &stderr); rc != 0 {
-				t.Fatalf("rc = %d, stderr = %q", rc, stderr.String())
+			if rc := RunRestore([]string{"--target", srv.URL, path}, &stdout, &stderr); rc != tc.rc || stderr.String() != tc.stderr {
+				t.Errorf("rc = %d, stderr = %q; want %d, %q", rc, stderr.String(), tc.rc, tc.stderr)
 			}
 			if got := stdout.String(); got != tc.want {
 				t.Errorf("stdout = %q, want %q", got, tc.want)

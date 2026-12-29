@@ -59,6 +59,7 @@ By design, these are not cluster-wide:
   - **a dynamic root of its own per replica:** the tool call fails, saying the volume was created on another server and its files are not on this one. The runtime does not copy or clone again on its own.
 
   `set_mode` to read-only works from any replica either way, since it changes the record every replica reads before it writes. The path is always derived from the replica's own dynamic root and the name, never taken from the record. The one-clone-at-a-time limit is per replica, as is the memory a clone uses.
+- **Who owns the files of a deleted volume.** `VolumeDef delete` leaves the files on disk, and while they are there only the volume's creator or an operator may create the name again. Whether there are any is read from the disk of the replica that answers. Give the replicas one dynamic root on shared storage: with a root of its own per replica, a replica that does not hold the files lets another member take the name, and that member's volume then covers the files on the replica that does.
 - **Conversion workers.** With `conversion.mode: local`, each replica starts and supervises its own children. With `remote`, one pool of `loomcycle-worker` containers can serve every replica: give each worker every replica's worker endpoint, as a list or as `dns:///name:port` for a name that resolves to each replica (a headless service). A worker runs only its own slots' worth of jobs across all the replicas it serves. The quarantine of a file that killed a worker is per replica, in memory: the same file can kill one more worker through each other replica before every replica refuses it. See [WORKERS.md](WORKERS.md).
 
 ## Deployment checklist
@@ -94,6 +95,41 @@ curl -H "Authorization: Bearer $TOKEN" https://lb.example.com/healthz | jq
 ```
 
 If `replicas[]` shows only one entry, the other replica isn't healthy — check its logs for boot errors.
+
+### Health and readiness probes
+
+Two routes answer a probe. Neither takes a token.
+
+| Route | Answers | Use it to |
+|---|---|---|
+| `GET /healthz` | always `200` while the process lives, with details | restart a process that no longer answers |
+| `GET /readyz` | `200` `{"status":"ready"}` or `503` `{"status":"not_ready"}`, and nothing else | send traffic only to a replica that can serve it |
+
+A replica is ready when its boot has finished, its shutdown has not begun, the database answers within two seconds, and no other process has claimed its `LOOMCYCLE_REPLICA_ID` (such a replica refuses every new run until it is restarted). The reason it is not ready goes to its log (`readyz: not ready`), not to the caller. The database is asked at most once a second, however often the route is. On a stop signal the listener closes at once, so a probe sees either `503` or a refused connection; both mean not ready.
+
+`/readyz` stays `200` while the cluster is paused, although new runs are then refused with `503`, so that the resume call still gets through the load balancer.
+
+Kubernetes:
+
+```yaml
+livenessProbe:
+  httpGet: { path: /healthz, port: 8787 }
+  periodSeconds: 30
+  timeoutSeconds: 5
+readinessProbe:
+  httpGet: { path: /readyz, port: 8787 }
+  periodSeconds: 5
+  timeoutSeconds: 3          # above the two seconds the database is given
+  failureThreshold: 2
+```
+
+Do not use `/readyz` as the liveness probe: a database outage would then restart every replica, and each restart interrupts its runs.
+
+Docker Compose has one `healthcheck` per service and no readiness of its own. Keep `loomcycle health` there (it asks `/healthz`, and the image has no `curl`), and point the load balancer's own check at `/readyz`. For a script or another container that must wait for the runtime:
+
+```sh
+until curl -fsS http://loomcycle:8787/readyz; do sleep 1; done
+```
 
 ## Operator runbook
 
@@ -142,7 +178,7 @@ If a replica crashes (process kill, host outage), the survivors auto-recover:
 - All runs owned by the dead replica are marked `status=failed` with `error="owner replica died"`.
 - Per-user quota slots leaked by the dead replica are decremented (`GREATEST(0, …)` clamps prevent underflow).
 - A replica restarted under the same `LOOMCYCLE_REPLICA_ID` before its row went stale (an OOM kill and a supervisor restart) is recognised at boot: each process claims the id with its own boot nonce (`replicas.boot_nonce`, migration 0152), and a claim that finds an earlier process's row fails that process's running runs as `owner replica died` and gives back their per-user slots, before the new process resumes or re-queues anything. Paused, queued and no-trace runs are left to the resume pass, the queue restart and the no-trace cleanup.
-- Two live processes must not share one id. When a later process claims the id, the earlier one stops admitting new runs on every surface (HTTP `503 runtime_paused`, gRPC `Unavailable`, webhook, A2A and scheduler fires refused as while paused) with an error naming the `LOOMCYCLE_REPLICA_ID` clash, lets its runs in flight finish, stops refreshing the row, and logs the error at once and every ten heartbeats. An operator `POST /v1/_resume` does not lift it; restart the process with a unique id.
+- Two live processes must not share one id. When a later process claims the id, the earlier one stops admitting new runs on every surface (HTTP `503 runtime_paused`, gRPC `Unavailable`, webhook, A2A and scheduler fires refused as while paused) with an error naming the `LOOMCYCLE_REPLICA_ID` clash, answers `/readyz` with `503`, lets its runs in flight finish, stops refreshing the row, and logs the error at once and every ten heartbeats. An operator `POST /v1/_resume` does not lift it; restart the process with a unique id.
 - Any per-user count left too high by another path (a release that kept failing, a sweep that lost a race) is corrected by the replicas sweeper's recount: a count unchanged for 10 minutes that exceeds the user's live runs is lowered to match.
 - A cancel request for one of the dead replica's runs ends that run itself, without waiting for the sweeper: the run is recorded `status=cancelled` with the cancel's own reason as its stop reason, the runs below it that nothing holds are cancelled with it, and the response is `cancelled:true, reason:"owner_dead_cancelled"` (`cascaded` lists the runs ended with it). Earlier releases marked the run `failed` with stop reason `owner_replica_dead` and the response said `reason:"owner_dead_marked_failed"`; neither value is produced any more. A replica that is alive but does not answer is never treated as dead — see `owner_replica_unreachable` below.
 

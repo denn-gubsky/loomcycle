@@ -1191,8 +1191,8 @@ class LoomcycleClient:
         synthesized_sessions, etc.) plus warnings + format_migrations.
         ``paused_runs_resumed`` counts the restored paused runs the server
         re-dispatched as live loops. ``sqlmem_skipped`` lists the SQL Memory
-        scopes that were not restored because the live scope holds other rows,
-        each with the tables in the way.
+        scopes that were not restored, each with the reason and, for
+        ``rows_in_the_way``, the live tables in the way.
 
         Raises ``SnapshotNotFoundError`` (NotFound) when ``snapshot_id``
         doesn't exist. Raises ``SnapshotVersionError`` (FailedPrecondition)
@@ -1232,13 +1232,13 @@ class LoomcycleClient:
             # Every restore counter keyed by name, including the ones the
             # typed keys above never carried (hook_defs, channel_defs, ...).
             "restored": dict(resp.restored),
-            # SQL Memory scopes left as they were, because the live scope holds
-            # rows that are not the snapshot's, with the tables in the way.
+            # SQL Memory scopes the restore did not bring back, and why.
             "sqlmem_skipped": [
                 {
                     "tenant": s.tenant,
                     "scope": s.scope,
                     "scope_id": s.scope_id,
+                    "reason": s.reason,
                     "tables": [{"name": t.name, "reason": t.reason} for t in s.tables],
                 }
                 for s in resp.sqlmem_skipped

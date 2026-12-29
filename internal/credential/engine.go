@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"net/url"
 	"sync"
 	"time"
@@ -27,13 +28,19 @@ const systemUserID = "_system"
 // that has a NotFound() bool method returning true, as internal/store's
 // *ErrNotFound does.
 type Store interface {
-	CredentialDefPut(ctx context.Context, row credentialdef.Row) (credentialdef.Row, error)
 	CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, name string) (credentialdef.Row, error)
 	CredentialDefList(ctx context.Context, tenantID, scope, scopeID string) ([]credentialdef.Row, error)
-	CredentialDefDelete(ctx context.Context, tenantID, scope, scopeID, name string) (bool, error)
 	// CredentialDefPutIf writes row only while its stored definition equals
 	// prev; (false, nil) on a mismatch, a NotFound error when the row is gone.
 	CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error)
+	// The next three write nothing and answer false when the row is not as
+	// the caller read it: Insert when the name is taken, Replace and DeleteIf
+	// when the row changed or is gone. There is no unconditional write here on
+	// purpose: every write of the engine follows a read it depends on, and
+	// another replica may write in between.
+	CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error)
+	CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error)
+	CredentialDefDeleteIf(ctx context.Context, prev credentialdef.Row) (bool, error)
 }
 
 // isNotFound reports whether err is the store's missing-row error. It asks the
@@ -58,9 +65,9 @@ type Engine struct {
 	// now is the clock expires_at is judged against; time.Now outside tests.
 	now func() time.Time
 	// cryptoMu serialises the read-modify-write of a credential row by the
-	// crypto-key operations, Delete and PutInline within this process, so a
-	// rotation is not lost to a concurrent one and a create-only check holds.
-	// The store has no create-only write, so two replicas can still race.
+	// crypto-key operations, Delete and PutInline within this process, so they
+	// do not make each other retry. Across replicas the store's conditional
+	// writes decide (retryChanged).
 	cryptoMu sync.Mutex
 	// cleartext is the operator's private-host allowlist as it admits an
 	// http allowed_urls entry (RFC IG). The zero value admits none.
@@ -262,26 +269,82 @@ func (e *Engine) putOwn(ctx context.Context, id Identity, plaintext string, expi
 	}
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
-	// The caller's own write replaces a credential an operator placed for it
-	// (RFC ID part B), and the row is its own from then on: the write carries
-	// no placed_by. Which placement it replaced is reported for the audit.
-	prev, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
-	if err != nil && !isNotFound(err) {
-		return Meta{}, err
+	return retryChanged(ctx, func() (Meta, error) {
+		prev, err := e.stored(ctx, id)
+		if err != nil {
+			return Meta{}, err
+		}
+		if prev != nil && keepPlaced && prev.PlacedBy != "" {
+			return Meta{}, ErrPlacementConflict
+		}
+		m, err := e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, "", lendTo, writer)
+		if err != nil {
+			return Meta{}, err
+		}
+		// The caller's own write replaces a credential an operator placed for
+		// it (RFC ID part B), and the row is its own from then on: the write
+		// carries no placed_by. Which placement it replaced is reported for
+		// the audit.
+		if prev != nil {
+			m.Replaced, m.ReplacedPlacement = true, prev.PlacedBy
+		}
+		return m, nil
+	})
+}
+
+// ErrRowChanged: the credential was changed by another writer between the
+// read an operation decided on and its write, every time it was tried.
+// Nothing was written; the caller may send the operation again.
+var ErrRowChanged = errors.New("credential: this credential is being changed by another request; try again")
+
+// maxWriteTries bounds retryChanged. Each lost race is another writer's
+// success, so running out takes that many of them on one credential.
+const maxWriteTries = 10
+
+// writeRetryPause scales the pause between tries.
+const writeRetryPause = 5 * time.Millisecond
+
+// retryChanged runs op, which reads a row, decides and writes conditionally,
+// again from its read while the write finds the row changed (ErrRowChanged).
+// Deciding again is the point: what the other writer did may refuse op.
+func retryChanged[T any](ctx context.Context, op func() (T, error)) (T, error) {
+	for try := 1; ; try++ {
+		out, err := op()
+		if !errors.Is(err, ErrRowChanged) || try == maxWriteTries {
+			return out, err
+		}
+		// A short pause of a random length, longer each time, so writers that
+		// lost together do not meet again.
+		select {
+		case <-ctx.Done():
+			return out, err
+		case <-time.After(rand.N(time.Duration(try) * writeRetryPause)):
+		}
 	}
-	existed := err == nil
-	if existed && keepPlaced && prev.PlacedBy != "" {
-		return Meta{}, ErrPlacementConflict
+}
+
+// stored returns the row under id, nil when there is none.
+func (e *Engine) stored(ctx context.Context, id Identity) (*credentialdef.Row, error) {
+	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+	if err != nil {
+		if isNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	m, err := e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, "", lendTo, writer)
+	return &row, nil
+}
+
+// insertRow creates row, or ErrKeyExists when its name is taken.
+func (e *Engine) insertRow(ctx context.Context, row credentialdef.Row) (Meta, error) {
+	ok, err := e.store.CredentialDefInsert(ctx, row)
 	if err != nil {
 		return Meta{}, err
 	}
-	m.Replaced = existed
-	if existed {
-		m.ReplacedPlacement = prev.PlacedBy
+	if !ok {
+		return Meta{}, fmt.Errorf("%w (%q in %s scope)", ErrKeyExists, row.Name, row.Scope)
 	}
-	return m, nil
+	return e.metaOfWritten(row, nil), nil
 }
 
 // ErrPlacementConflict refuses a placement over a credential the scope's
@@ -299,8 +362,8 @@ var ErrPlacementNeedsURLs = errors.New("credential: a placed credential needs al
 // or an agent's scope (RFC ID part B). placedBy names the placer and is
 // stored with the row. It never silently overwrites: a row of that name the
 // owner wrote, or
-// another placer placed, is refused with ErrPlacementConflict, checked under
-// the same lock as the write. allowedURLs is required (ErrPlacementNeedsURLs).
+// another placer placed, is refused with ErrPlacementConflict, and the write
+// lands only on the row that check read. allowedURLs is required (ErrPlacementNeedsURLs).
 func (e *Engine) PlaceInline(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string) (Meta, error) {
 	return e.PlaceInlineLendTo(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy, nil)
 }
@@ -322,27 +385,27 @@ func (e *Engine) PlaceInlineLendTo(ctx context.Context, id Identity, plaintext s
 	}
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
-	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
-	switch {
-	case err == nil && row.PlacedBy != placedBy:
-		// One a former holder of the agent wrote is nobody's own any more, and
-		// an operator may have no other way to replace it.
-		if former, ferr := e.formerHolder(ctx, row); ferr != nil || !former {
-			return Meta{}, ErrPlacementConflict
+	return retryChanged(ctx, func() (Meta, error) {
+		prev, err := e.stored(ctx, id)
+		if err != nil {
+			return Meta{}, err
 		}
-	case err != nil && !isNotFound(err):
-		return Meta{}, err
-	}
-	existed := err == nil
-	m, err := e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo, nil)
-	if err != nil {
-		return Meta{}, err
-	}
-	m.Replaced = existed
-	if existed {
-		m.ReplacedPlacement = row.PlacedBy
-	}
-	return m, nil
+		if prev != nil && prev.PlacedBy != placedBy {
+			// One a former holder of the agent wrote is nobody's own any more,
+			// and an operator may have no other way to replace it.
+			if former, ferr := e.formerHolder(ctx, *prev); ferr != nil || !former {
+				return Meta{}, ErrPlacementConflict
+			}
+		}
+		m, err := e.putInlineOver(ctx, prev, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo, nil)
+		if err != nil {
+			return Meta{}, err
+		}
+		if prev != nil {
+			m.Replaced, m.ReplacedPlacement = true, prev.PlacedBy
+		}
+		return m, nil
+	})
 }
 
 // DeletePlaced deletes a credential a placer placed (RFC ID part B) and
@@ -354,34 +417,50 @@ func (e *Engine) PlaceInlineLendTo(ctx context.Context, id Identity, plaintext s
 func (e *Engine) DeletePlaced(ctx context.Context, id Identity) (found bool, placedBy string, err error) {
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
-	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
-	if err != nil {
-		if isNotFound(err) {
-			return false, "", nil
+	found, err = retryChanged(ctx, func() (bool, error) {
+		placedBy = ""
+		row, err := e.stored(ctx, id)
+		if err != nil || row == nil {
+			return false, err
 		}
-		return false, "", err
-	}
-	if row.PlacedBy == "" {
-		former, err := e.formerHolder(ctx, row)
-		if err != nil {
-			return true, "", fmt.Errorf("credential: %q was not deleted: %w", id.Name, err)
+		if row.PlacedBy == "" {
+			former, err := e.formerHolder(ctx, *row)
+			if err != nil {
+				return true, fmt.Errorf("credential: %q was not deleted: %w", id.Name, err)
+			}
+			if !former {
+				return true, ErrPlacementConflict
+			}
 		}
-		if !former {
-			return true, "", ErrPlacementConflict
-		}
-	}
-	found, err = e.store.CredentialDefDelete(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
-	return found, row.PlacedBy, err
+		placedBy = row.PlacedBy
+		return e.deleteRow(ctx, *row)
+	})
+	return found, placedBy, err
 }
 
-// putInlineLocked is the shared body of PutInline and PlaceInline; the caller
-// holds cryptoMu.
-func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string, lendTo *[]string, writer *Writer) (Meta, error) {
+// deleteRow deletes the row the caller read, or ErrRowChanged when it is no
+// longer as read. A row that is gone by then reads as ErrRowChanged too, and
+// the retry finds it missing.
+func (e *Engine) deleteRow(ctx context.Context, row credentialdef.Row) (bool, error) {
+	ok, err := e.store.CredentialDefDeleteIf(ctx, row)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, ErrRowChanged
+	}
+	return true, nil
+}
+
+// putInlineOver is the shared body of PutInline and PlaceInline: it writes
+// over prev, the row the caller read under id (nil for none), and answers
+// ErrRowChanged when that is no longer what is stored.
+func (e *Engine) putInlineOver(ctx context.Context, prev *credentialdef.Row, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string, lendTo *[]string, writer *Writer) (Meta, error) {
 	// The upsert would replace a crypto key's every version with one secret,
 	// destroying material that may still protect data; or an OAuth
 	// credential's grant with a value nothing refreshes.
-	if row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name); err == nil {
-		switch defKind(row.Definition) {
+	if prev != nil {
+		switch defKind(prev.Definition) {
 		case kindCrypto:
 			return Meta{}, fmt.Errorf("%w (%q in %s scope is a crypto key; rotate it instead)", ErrKeyExists, id.Name, id.Scope)
 		case kindOAuth:
@@ -391,7 +470,7 @@ func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext str
 		// is lent to and the user name go, whether or not the member still
 		// holds the agent. The URL restriction is kept, as ever: it only
 		// narrows.
-		if w := writerOf(row.Definition); w != nil && (writer == nil || *writer != *w) {
+		if w := writerOf(prev.Definition); w != nil && (writer == nil || *writer != *w) {
 			if lendTo == nil {
 				lendTo = &[]string{}
 			}
@@ -406,13 +485,11 @@ func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext str
 	var lend []string
 	if lendTo != nil {
 		lend = *lendTo
-	} else if prev, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name); err == nil && prev.PlacedBy == placedBy {
+	} else if prev != nil && prev.PlacedBy == placedBy {
 		lend = prev.LendTo
-	} else if err != nil && !isNotFound(err) {
-		return Meta{}, err
 	}
-	if allowedURLs == nil {
-		kept, err := e.existingRestriction(ctx, id)
+	if allowedURLs == nil && prev != nil {
+		kept, err := e.existingRestriction(ctx, *prev, id)
 		if err != nil {
 			return Meta{}, err
 		}
@@ -421,25 +498,30 @@ func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext str
 	name := ""
 	if username != nil {
 		name = *username
-	} else {
-		kept, err := e.existingUsername(ctx, id)
-		if err != nil {
-			return Meta{}, err
-		}
-		name = kept
+	} else if prev != nil {
+		name = usernameOf(prev.Definition)
 	}
 	def, err := e.inline.sealInline(plaintext, id, allowedURLs, name, writer)
 	if err != nil {
 		return Meta{}, err
 	}
-	row, err := e.store.CredentialDefPut(ctx, credentialdef.Row{
+	row := credentialdef.Row{
 		TenantID: id.TenantID, Scope: id.Scope, ScopeID: id.ScopeID, Name: id.Name,
 		Backend: BackendInline, Definition: def, ExpiresAt: expiresAt, PlacedBy: placedBy, LendTo: lend,
-	})
+	}
+	var ok bool
+	if prev == nil {
+		ok, err = e.store.CredentialDefInsert(ctx, row)
+	} else {
+		ok, err = e.store.CredentialDefReplace(ctx, row, *prev)
+	}
 	if err != nil {
 		return Meta{}, err
 	}
-	return e.metaOf(row), nil
+	if !ok {
+		return Meta{}, ErrRowChanged
+	}
+	return e.metaOfWritten(row, prev), nil
 }
 
 // checkExpiresAt refuses an expires_at a credential cannot be created with.
@@ -462,35 +544,15 @@ func (e *Engine) checkExpiresAt(expiresAt *time.Time) error {
 	return nil
 }
 
-// existingUsername returns the user name of the credential stored under id,
-// or "" when there is no such credential or it has none.
-func (e *Engine) existingUsername(ctx context.Context, id Identity) (string, error) {
-	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
-	if err != nil {
-		if isNotFound(err) {
-			return "", nil
-		}
-		return "", err
-	}
-	return usernameOf(row.Definition), nil
-}
-
-// existingRestriction returns the URL restriction of the credential stored
-// under id, or nil when there is no such credential or it has none.
+// existingRestriction returns the URL restriction of row, the credential
+// stored under id, or nil when it has none.
 //
 // The list is about to be sealed into the new value, so it has to be the one
 // the old value was sealed with and not merely what the row says: the old
 // value is opened to prove it. A restricted row that does not open is refused
 // rather than carried over, since carrying it would turn an edited list into
 // an authenticated one.
-func (e *Engine) existingRestriction(ctx context.Context, id Identity) (*[]string, error) {
-	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
-	if err != nil {
-		if isNotFound(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
+func (e *Engine) existingRestriction(ctx context.Context, row credentialdef.Row, id Identity) (*[]string, error) {
 	allowed := restrictionOf(row.Definition)
 	if allowed == nil || row.Backend != BackendInline {
 		return nil, nil
@@ -545,26 +607,26 @@ func (e *Engine) DeleteUnplaced(ctx context.Context, id Identity) (Meta, bool, e
 	return e.deleteOwn(ctx, id, true)
 }
 
-func (e *Engine) deleteOwn(ctx context.Context, id Identity, keepPlaced bool) (Meta, bool, error) {
+func (e *Engine) deleteOwn(ctx context.Context, id Identity, keepPlaced bool) (m Meta, found bool, err error) {
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
-	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
-	if err != nil {
-		if isNotFound(err) {
-			return Meta{}, false, nil
+	found, err = retryChanged(ctx, func() (bool, error) {
+		m = Meta{}
+		row, err := e.stored(ctx, id)
+		if err != nil || row == nil {
+			return false, err
 		}
-		return Meta{}, false, err
-	}
-	m := e.metaOf(row)
-	if keepPlaced && row.PlacedBy != "" {
-		return m, true, ErrPlacementConflict
-	}
-	if isCryptoDef(row.Definition) {
-		if err := cryptoDeleteRefusal(row); err != nil {
-			return m, true, err
+		m = e.metaOf(*row)
+		if keepPlaced && row.PlacedBy != "" {
+			return true, ErrPlacementConflict
 		}
-	}
-	found, err := e.store.CredentialDefDelete(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+		if isCryptoDef(row.Definition) {
+			if err := cryptoDeleteRefusal(*row); err != nil {
+				return true, err
+			}
+		}
+		return e.deleteRow(ctx, *row)
+	})
 	return m, found, err
 }
 
@@ -1003,4 +1065,21 @@ func (e *Engine) metaOf(row credentialdef.Row) Meta {
 	row.Definition = nil
 	m.Row = row
 	return m
+}
+
+// metaOfWritten is the Meta of a row this engine has just written over prev
+// (nil for a new one). It is built from what was written, never read back:
+// another replica may have written since, and its version is not this
+// caller's; and a read that fails must not turn a stored write into an error,
+// or the caller sends it again. The times are this process's, a moment from
+// the ones the store stamped.
+func (e *Engine) metaOfWritten(row credentialdef.Row, prev *credentialdef.Row) Meta {
+	row.UpdatedAt = e.now()
+	row.CreatedAt = row.UpdatedAt
+	if prev != nil {
+		row.CreatedAt = prev.CreatedAt
+	}
+	// As a read returns it: an empty list is no lend.
+	row.LendTo = credentialdef.DecodeLendTo(credentialdef.EncodeLendTo(row.LendTo))
+	return e.metaOf(row)
 }

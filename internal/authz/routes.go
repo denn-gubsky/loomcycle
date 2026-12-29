@@ -260,6 +260,9 @@ var httpRoutes = []Route{
 	// then holds an operator to its own tenant's card.
 	rowOpen("GET /.well-known/agent-card.json/extended", ScopeTenant, false),
 	rowOpen("/healthz", "", false),
+	// The readiness probe: a load balancer or kubelet has no credential, and
+	// the answer is one word.
+	rowOpen("GET /readyz", "", false),
 	// A FluidUI custom component's host document (RFC HM Amendment 3):
 	// static, the same for everyone, served with no credential so a
 	// component's frame holds none.

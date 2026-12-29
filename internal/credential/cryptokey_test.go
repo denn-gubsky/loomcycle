@@ -55,7 +55,7 @@ func tamperDef(t *testing.T, e *Engine, id Identity, edit func(m map[string]any)
 	if row.Definition, err = json.Marshal(m); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.CredentialDefPut(ctx, row); err != nil {
+	if _, err := putRaw(ctx, e, row); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -312,7 +312,7 @@ func TestResolveCryptoKey_RefusesWithoutFallingThrough(t *testing.T) {
 			row, _ := e.store.CredentialDefGet(ctx, userID.TenantID, userID.Scope, userID.ScopeID, userID.Name)
 			past := time.Now().Add(-time.Minute)
 			row.ExpiresAt = &past
-			if _, err := e.store.CredentialDefPut(ctx, row); err != nil {
+			if _, err := putRaw(ctx, e, row); err != nil {
 				t.Fatal(err)
 			}
 		}, ErrExpired},
@@ -555,7 +555,7 @@ func TestResolveKeyMaterial(t *testing.T) {
 	row, _ := e.store.CredentialDefGet(ctx, "t", "tenant", "", "seed")
 	past := time.Now().Add(-time.Minute)
 	row.ExpiresAt = &past
-	if _, err := e.store.CredentialDefPut(ctx, row); err != nil {
+	if _, err := putRaw(ctx, e, row); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := e.ResolveKeyMaterial(ctx, "t", "", "", "seed", allScopes); !errors.Is(err, ErrExpired) || found {

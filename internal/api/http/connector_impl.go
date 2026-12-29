@@ -1790,6 +1790,7 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req connector.RestoreSnaps
 	if aerr != nil {
 		return connector.RestoreSnapshotResult{}, fmt.Errorf("restore_snapshot: %w", aerr)
 	}
+	ctx = context.WithoutCancel(ctx) // see handleRestoreSnapshot
 	opts := s.snapshotRestoreOptions(ctx, req.IncludeHistory)
 	opts.CapturedAt = capturedAt
 	result, err := snapshot.Restore(ctx, s.store, rawBytes, opts)
@@ -1831,7 +1832,7 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req connector.RestoreSnaps
 func sqlMemSkippedForConnector(in []snapshot.SqlMemSkippedRestore) []connector.SqlMemSkippedRestore {
 	var out []connector.SqlMemSkippedRestore
 	for _, s := range in {
-		c := connector.SqlMemSkippedRestore{Tenant: s.Tenant, Scope: s.Scope, ScopeID: s.ScopeID}
+		c := connector.SqlMemSkippedRestore{Tenant: s.Tenant, Scope: s.Scope, ScopeID: s.ScopeID, Reason: s.Reason, Tables: []connector.SqlMemSkippedTable{}}
 		for _, t := range s.Tables {
 			c.Tables = append(c.Tables, connector.SqlMemSkippedTable(t))
 		}

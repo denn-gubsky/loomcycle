@@ -143,12 +143,27 @@ warns, naming it. The live definition stands.
 
 **A SQL Memory scope is restored whole or not at all.** Each table of the
 snapshot must be missing or empty on the target, or already hold every row
-the snapshot has for it. If one table holds rows but lacks some of the
-snapshot's, nothing in that scope is changed and the restore says so. So a
+the snapshot has for it, and have its columns. If one table does not,
+nothing in that scope is changed and the restore says so. An error while a
+scope is restored undoes that scope too, except in one case: its tables and
+its documents are saved one after the other at the end, and a failure
+between the two is reported as `partly_written`. So a
 second restore of the same snapshot succeeds, and a restore does not bring
 back documents lost from a scope in use: restore into an empty deployment
 and copy them from there. A restore spends at most 30 minutes on one
-scope; one stopped there is named in a warning, and the others go on.
+scope and 2 hours on all of them; a scope stopped there is listed as
+failed, the others go on, and a second restore continues.
+
+The rule is for SQL Memory only. The `memory` section is restored before
+it, row by row, and holds the text of documents. When a scope is left as
+it was, the text of its lost documents is back in Memory without a
+document. The dead-link cleanup deletes it on a later pass, unless the
+scope has no documents at all.
+
+A restore that has begun is finished even when its caller hangs up or
+stops waiting. The server's log then has the counts (`snapshot restore
+finished` or `snapshot restore stopped`) and one line for each SQL Memory
+scope that was not restored. The warnings are only in the answer.
 
 ### What restore reports
 
@@ -163,17 +178,33 @@ written. A few count what the restore held back instead:
 - each `<section>_skipped` counts what was left as it was on the target,
   or could not be carried.
 
-`sqlmem_scopes_skipped` counts the SQL Memory scopes that were not
-restored. `sqlmem_skipped` lists them: `tenant`, `scope`, `scope_id`, and
-`tables`, each with a `name` and a `reason`. `has_rows` means the table
-holds rows and lacks some of the snapshot's. `documents_moved` means the
-snapshot is from before documents had a store of their own, and this scope
-already has one. `not_a_table` means a view, or a table with row security
-in force, has the table's name. A warning names each scope too. The field is absent when
-no scope was skipped.
+`sections_skipped` counts the sections this version does not know.
+`sqlmem_scopes_skipped` counts the SQL Memory scopes that were left as they
+were, and `sqlmem_scopes_failed` those an error stopped. `sqlmem_skipped`
+lists both: `tenant`, `scope`, `scope_id`, `reason` and `tables`. It is
+absent when every scope was restored. The reasons:
+
+- `rows_in_the_way`: the target's own rows stand, and nothing was changed.
+  `tables` names them, each with a `reason` of its own: `has_rows` (it
+  holds rows and lacks some of the snapshot's), `columns_differ` (it lacks
+  a column of the snapshot's), `documents_moved` (the snapshot is from
+  before documents had a store of their own, and this scope has one) or
+  `not_a_table` (a view, or a table with row security in force, has the
+  name).
+- `failed`: an error, and nothing was changed. `partly_written`: an error
+  after part of the scope was saved. The warning has the database's own
+  text, which can quote a value of a row; the log has only its code and
+  the table.
+- `wrong_tier`: the snapshot is from the other storage tier. `sqlmem_off`:
+  SQL Memory is off on the target.
+- `not_in_snapshot`: the capture left the scope out, because it was over
+  the size cap, took over 2 minutes to read, or holds a value a snapshot
+  cannot hold. The capture warns too.
 
 The CLI prints those on a separate `not restored` line, and the Web UI
-shows them as a warning. `paused_runs_resumed` counts the restored paused
+shows them as a warning. `loomcycle restore` exits with 3 when a scope, a
+section or a team channel's rows were skipped or failed, and says so on
+stderr; 1 and 2 stay errors. `paused_runs_resumed` counts the restored paused
 runs relaunched on this instance, whichever transport ran the restore; a
 run that cannot resume is marked failed and named in the warnings.
 
@@ -504,7 +535,8 @@ v0.8.17 RFC.
   sections listed above). External DB
   backups handle archival history. The optional `include_history`
   flag adds an interaction-history section, but the section is empty
-  today and a restore writes no chats back.
+  today and a restore writes no chats back. SQL Memory views, triggers and
+  functions (Postgres) are not carried either; the capture warns of them.
 - **Not per-tenant.** Pause is runtime-wide. Per-tenant fairness
   defers to v0.9.x.
 - **Not a transactional snapshot.** Sections are read in order;
@@ -518,7 +550,7 @@ v0.8.17 RFC.
 
 A snapshot does not carry past chats, so the `History` tool in the
 restored instance does not find them. It finds the transcripts of
-the paused runs the snapshot carried, and what is said from then on.
+the paused and queued runs the snapshot carried, and what is said from then on.
 Memory and documents travel, so self-evolving experiments keep what
 they learned.
 

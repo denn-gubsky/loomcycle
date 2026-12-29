@@ -33,6 +33,7 @@ func schemaSections() []schemaPlan {
 		serviceDefsSection(),     // schema_defs.go
 		integrationDefsSection(), // schema_defs.go
 		volumesSection(),         // schema_volumes.go
+		operatorTokensSection(),  // schema_volumes.go
 		runtimeSection(),         // schema_runtime.go
 		columnsSection1(),        // schema_upgrade.go
 		columnsSection2(),        // schema_upgrade.go

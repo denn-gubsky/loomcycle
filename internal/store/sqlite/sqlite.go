@@ -11977,6 +11977,13 @@ func (s *Store) SchemaTables(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
+// Ping implements store.HealthStore. A query, not the driver's own ping, which
+// need not touch the database file.
+func (s *Store) Ping(ctx context.Context) error {
+	var one int
+	return s.db.QueryRowContext(ctx, `SELECT 1 FROM sqlite_master LIMIT 1`).Scan(&one)
+}
+
 // Close closes the underlying *sql.DB. Idempotent.
 func (s *Store) Close() error {
 	var err error

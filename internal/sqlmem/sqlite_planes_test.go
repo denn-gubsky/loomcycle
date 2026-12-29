@@ -743,16 +743,14 @@ func TestSqlmem_RestoreWritesTheDocumentRowsAndTheMarkTogether(t *testing.T) {
 	failAt(b, adoptStepRestored)
 	// Straight to the document part's load: RestoreScope refuses this scope
 	// before it, because the old layout holds other documents.
-	docKey := key
-	docKey.plane = planeDoc
-	if err := b.restoreScope(ctx, docKey, dump); err == nil {
+	if err := b.restorePlanes(ctx, key, nil, dump); err == nil {
 		t.Fatal("the injected stop did not surface")
 	}
 	if ok, _ := m.DocPlane().PlaneExists(ctx, key); ok {
 		t.Fatal("a stopped restore recorded the split")
 	}
-	if got := countRows(t, m.DocPlane(), key, "chunks"); got != 0 {
-		t.Errorf("document file after a stopped restore: %d rows, want 0", got)
+	if _, err := m.DocPlane().Query(ctx, key, `SELECT * FROM chunks`, nil); err == nil {
+		t.Error("a stopped restore left its table in the document file")
 	}
 	b.adoptStep = nil
 	provisionDocFile(t, m, key)

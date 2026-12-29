@@ -3,9 +3,13 @@ package sqlmem
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // dump_postgres.go — the postgres tier of the snapshot dump seam (RFC AA Phase
@@ -19,12 +23,15 @@ import (
 // PK/UNIQUE/CHECK/exclusion + standalone indexes, and FOREIGN KEY constraints
 // (applied after data). Data is read column-by-column as ::text and re-inserted
 // with per-column ::type casts — the one universal text↔type bridge that handles
-// vector / jsonb / timestamptz / numeric uniformly. Documented non-goals (a
-// scope using one of these yields a per-scope restore WARNING, not silent loss):
-// other user-defined types (domains, composite, functions, aggregates,
-// operators, collations, casts), views/triggers, GENERATED-ALWAYS IDENTITY
-// (restored as a plain column; data values preserved), and custom sequence
-// parameters.
+// vector / jsonb / timestamptz / numeric uniformly.
+//
+// Not carried: views, triggers, functions, rules, row security, other
+// user-defined types, inheritance and identity (columns and rows are). A
+// partitioned table is carried as ONE plain table of the same name holding every
+// partition's rows; the partitions are not carried on their own, which would
+// restore each row twice. pgLeftOut counts all of these per scope into
+// ScopeDump.LeftOut, so the capture and each restore can say so. Custom sequence
+// parameters are lost without a word.
 
 // listScopes reads the durable scopes from the identity registry, skipping any
 // whose schema has since been dropped (a dangling row that a missed cleanup
@@ -103,7 +110,14 @@ func (b *postgresBackend) exportScope(ctx context.Context, key ScopeKey) (*Scope
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err := tx.ExecContext(ctx, pgStatementTimeout(exportScopeTimeout)); err != nil {
+		return nil, err
+	}
+
 	dump := &ScopeDump{}
+	if dump.LeftOut, err = pgLeftOut(ctx, tx, schema); err != nil {
+		return nil, err
+	}
 
 	// Enum types first (a column may reference one).
 	enumDDL, err := pgEnumDDL(ctx, tx, schema)
@@ -155,8 +169,8 @@ func (b *postgresBackend) exportScope(ctx context.Context, key ScopeKey) (*Scope
 // pgEnumDDL reconstructs CREATE TYPE … AS ENUM for the scope's own enum types,
 // emitted before tables so an enum column resolves on restore. Enums are the
 // common agent-created custom type; other user-defined kinds (domains,
-// functions, aggregates, operators, composite types) are NOT captured — a scope
-// using one yields a per-scope restore warning (see exportScope's header).
+// functions, aggregates, operators, composite types) are NOT captured (pgLeftOut
+// counts them); a table that needs one fails its scope's restore.
 // Re-restore re-runs CREATE TYPE → 42710, tolerated by isAlreadyExists.
 func pgEnumDDL(ctx context.Context, tx *sql.Tx, schema string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx,
@@ -233,12 +247,53 @@ func pgSequenceDDL(ctx context.Context, tx *sql.Tx, schema string) ([]string, er
 	return out, nil
 }
 
-// pgTableNames lists the ordinary tables (and partitioned roots) in the schema.
+// pgLeftOut counts what the schema holds that a dump does not carry, in words.
+func pgLeftOut(ctx context.Context, tx *sql.Tx, schema string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+		WITH ns AS (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = $1),
+		     rel AS (SELECT c.* FROM pg_catalog.pg_class c JOIN ns ON ns.oid = c.relnamespace)
+		SELECT what, n FROM (
+		  SELECT 1 AS o, 'view(s)' AS what, count(*) AS n FROM rel WHERE relkind = 'v'
+		  UNION ALL SELECT 2, 'materialized view(s)', count(*) FROM rel WHERE relkind = 'm'
+		  UNION ALL SELECT 3, 'trigger(s)', count(*) FROM pg_catalog.pg_trigger t JOIN rel ON rel.oid = t.tgrelid
+		             WHERE NOT t.tgisinternal AND t.tgparentid = 0
+		  UNION ALL SELECT 4, 'function(s) or procedure(s)', count(*) FROM pg_catalog.pg_proc p JOIN ns ON ns.oid = p.pronamespace
+		  UNION ALL SELECT 5, 'rule(s)', count(*) FROM pg_catalog.pg_rewrite r JOIN rel ON rel.oid = r.ev_class WHERE r.rulename <> '_RETURN'
+		  UNION ALL SELECT 6, 'row security policy(ies)', count(*) FROM pg_catalog.pg_policy p JOIN rel ON rel.oid = p.polrelid
+		  UNION ALL SELECT 7, 'user-defined type(s) other than enums', count(*) FROM pg_catalog.pg_type t JOIN ns ON ns.oid = t.typnamespace
+		             LEFT JOIN pg_catalog.pg_class tc ON tc.oid = t.typrelid
+		             WHERE t.typtype IN ('d','r') OR (t.typtype = 'c' AND tc.relkind = 'c')
+		  UNION ALL SELECT 8, 'partitioned table(s), whose rows are carried as one plain table each', count(*) FROM rel WHERE relkind = 'p' AND NOT relispartition
+		  UNION ALL SELECT 9, 'inheritance link(s) between tables', count(*) FROM pg_catalog.pg_inherits i JOIN rel ON rel.oid = i.inhrelid
+		             WHERE rel.relkind = 'r' AND NOT rel.relispartition
+		  UNION ALL SELECT 10, 'identity setting(s) of columns, whose values are carried', count(*) FROM pg_catalog.pg_attribute a JOIN rel ON rel.oid = a.attrelid
+		             WHERE a.attidentity <> '' AND NOT a.attisdropped AND rel.relkind IN ('r','p') AND NOT rel.relispartition
+		  UNION ALL SELECT 11, 'table(s) with row security in force, whose hidden rows are missing', count(*) FROM rel
+		             WHERE relkind IN ('r','p') AND NOT relispartition AND pg_catalog.row_security_active(oid)
+		) x WHERE n > 0 ORDER BY o`, schema)
+	if err != nil {
+		return nil, fmt.Errorf("sqlmem: count what the dump leaves out: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var what string
+		var n int64
+		if err := rows.Scan(&what, &n); err != nil {
+			return nil, err
+		}
+		out = append(out, fmt.Sprintf("%d %s", n, what))
+	}
+	return out, rows.Err()
+}
+
+// pgTableNames lists the schema's ordinary and partitioned tables, but not the
+// partitions: a partitioned table's own SELECT returns their rows.
 func pgTableNames(ctx context.Context, tx *sql.Tx, schema string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT c.relname FROM pg_catalog.pg_class c
 		   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		  WHERE n.nspname = $1 AND c.relkind IN ('r','p') ORDER BY c.relname`, schema)
+		  WHERE n.nspname = $1 AND c.relkind IN ('r','p') AND NOT c.relispartition ORDER BY c.relname`, schema)
 	if err != nil {
 		return nil, fmt.Errorf("sqlmem: read table list: %w", err)
 	}
@@ -288,6 +343,8 @@ func pgExportTable(ctx context.Context, tx *sql.Tx, schema, table string) (strin
 		switch {
 		case generated == "s": // STORED generated column — keep the expression
 			def += " GENERATED ALWAYS AS (" + coldefault.String + ") STORED"
+		case generated == "v": // the same, VIRTUAL (postgres 18)
+			def += " GENERATED ALWAYS AS (" + coldefault.String + ") VIRTUAL"
 		case hasdef && coldefault.Valid && coldefault.String != "":
 			def += " DEFAULT " + coldefault.String
 		}
@@ -295,7 +352,7 @@ func pgExportTable(ctx context.Context, tx *sql.Tx, schema, table string) (strin
 			def += " NOT NULL"
 		}
 		defs = append(defs, def)
-		if generated != "s" { // generated columns are not insertable
+		if generated == "" { // generated columns are not insertable
 			td.Columns = append(td.Columns, name)
 			td.ColumnTypes = append(td.ColumnTypes, coltype)
 		}
@@ -322,8 +379,11 @@ func pgReadTableData(ctx context.Context, tx *sql.Tx, schema string, td *TableDu
 	for i, c := range td.Columns {
 		sel[i] = q(c) + "::text"
 	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM %s.%s`,
-		strings.Join(sel, ", "), q(schema), q(td.Name)))
+	from, err := pgOwnRows(ctx, tx, schema, td.Name)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT `+strings.Join(sel, ", ")+from)
 	if err != nil {
 		return fmt.Errorf("sqlmem: read data of %q: %w", td.Name, err)
 	}
@@ -350,6 +410,24 @@ func pgReadTableData(ctx context.Context, tx *sql.Tx, schema string, td *TableDu
 	return rows.Err()
 }
 
+// pgOwnRows is the FROM clause for a table's own rows: a table others inherit from
+// would return theirs as well, which are dumped with them. A partitioned table has
+// none of its own, and its partitions are not dumped, so it is read whole.
+func pgOwnRows(ctx context.Context, tx *sql.Tx, schema, table string) (string, error) {
+	var parted bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT c.relkind = 'p' FROM pg_catalog.pg_class c
+		   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		  WHERE n.nspname = $1 AND c.relname = $2`, schema, table).Scan(&parted); err != nil {
+		return "", fmt.Errorf("sqlmem: check what %q is: %w", table, err)
+	}
+	only := "ONLY "
+	if parted {
+		only = ""
+	}
+	return ` FROM ` + only + q(schema) + `.` + q(table), nil
+}
+
 // pgConstraintDDL returns the non-FK constraints (PK/UNIQUE/CHECK/exclusion) and
 // the FK constraints separately — FKs are applied after data so insert order is
 // irrelevant. pg_get_constraintdef yields a safely-quoted definition.
@@ -360,6 +438,7 @@ func pgConstraintDDL(ctx context.Context, tx *sql.Tx, schema, table string) (non
 		   JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
 		   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		  WHERE n.nspname = $1 AND c.relname = $2 AND con.contype IN ('p','u','c','x','f')
+		    AND con.conparentid = 0 -- a foreign key to a partitioned table has a row per partition too
 		  ORDER BY con.contype, con.conname`, schema, table)
 	if err != nil {
 		return nil, nil, fmt.Errorf("sqlmem: read constraints of %q: %w", table, err)
@@ -451,7 +530,7 @@ func (b *postgresBackend) tableStates(ctx context.Context, key ScopeKey, tables 
 		return nil, b.healAuth(schema, role, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, pgRestoreStatementTimeout); err != nil {
+	if _, err := tx.ExecContext(ctx, pgStatementTimeout(restoreScopeTimeout)); err != nil {
 		return nil, err
 	}
 	for i, t := range tables {
@@ -500,8 +579,21 @@ func pgTableState(ctx context.Context, tx *sql.Tx, schema string, t TableDump) (
 	if err != nil {
 		return 0, fmt.Errorf("sqlmem: columns of %q: %w", t.Name, err)
 	}
+	have := make(map[string]bool, len(live))
+	for _, c := range live {
+		have[c.name] = true
+	}
+	for _, c := range t.Columns {
+		if !have[c] {
+			return tableMisfit, nil
+		}
+	}
+	from, err := pgOwnRows(ctx, tx, schema, t.Name)
+	if err != nil {
+		return 0, err
+	}
 	var n int64
-	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM %s.%s`, q(schema), q(t.Name))).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*)`+from).Scan(&n); err != nil {
 		return 0, fmt.Errorf("sqlmem: check table %q: %w", t.Name, err)
 	}
 	if n == 0 {
@@ -516,21 +608,17 @@ func pgTableState(ctx context.Context, tx *sql.Tx, schema string, t TableDump) (
 	if len(t.ColumnTypes) != len(t.Columns) {
 		return 0, fmt.Errorf("sqlmem: table %q dump has %d columns but %d types", t.Name, len(t.Columns), len(t.ColumnTypes))
 	}
-	have := make(map[string]bool, len(live))
-	for _, c := range live {
-		have[c.name] = true
+	if err := checkPGColumnTypes(ctx, tx, t); err != nil {
+		return 0, err
 	}
 	sel := make([]string, len(t.Columns))
 	cast := make([]string, len(t.Columns))
 	for i, c := range t.Columns {
-		if !have[c] {
-			return tableDiffers, nil
-		}
 		sel[i] = q(c) + "::text"
-		// #nosec G201 -- the type comes from the dump whose DDL the restore runs on this same role
+		// #nosec G201 -- checkPGColumnTypes took it as a type's name
 		cast[i] = fmt.Sprintf("($%d::%s)::text", i+1, t.ColumnTypes[i])
 	}
-	read := fmt.Sprintf(`SELECT %s FROM %s.%s`, strings.Join(sel, ", "), q(schema), q(t.Name))
+	read := `SELECT ` + strings.Join(sel, ", ") + from
 	want, err := newRowSet(t.Rows)
 	if err != nil {
 		return 0, err
@@ -602,13 +690,17 @@ func textRow(cells []sql.NullString) []any {
 	return row
 }
 
-// pgRestoreStatementTimeout lifts the role's own statement timeout, which is
-// sized for an agent's statement, to the restore's. The server then stops a
-// statement by itself even when the runtime that sent it is gone.
-var pgRestoreStatementTimeout = fmt.Sprintf(`SET LOCAL statement_timeout = %d`, restoreScopeTimeout.Milliseconds())
+// pgStatementTimeout lifts the role's own statement timeout, which is sized for an
+// agent's statement, to d for the transaction. The server then stops a statement by
+// itself even when the runtime that sent it is gone.
+func pgStatementTimeout(d time.Duration) string {
+	return fmt.Sprintf(`SET LOCAL statement_timeout = %d`, d.Milliseconds())
+}
 
-// pgSetvalRe matches the setval pgSequenceDDL writes into a dump.
-var pgSetvalRe = regexp.MustCompile(`^SELECT pg_catalog\.setval\('((?:[^']|'')+)', (-?[0-9]+), (true|false)\)$`)
+// pgSetvalRe matches the setval pgSequenceDDL writes into a dump, and nothing else:
+// pgSetvalForwardOnly writes the name into a FROM clause, so it must be two quoted
+// names.
+var pgSetvalRe = regexp.MustCompile(`^SELECT pg_catalog\.setval\('("(?:[^"']|""|'')+"\."(?:[^"']|""|'')+")', (-?[0-9]+), (true|false)\)$`)
 
 // pgSetvalForwardOnly makes a dump's setval leave a live sequence that is
 // already past it alone: a scope that has gone on since the snapshot would
@@ -622,78 +714,206 @@ func pgSetvalForwardOnly(stmt string) string {
 		stmt, strings.ReplaceAll(m[1], `''`, `'`), m[2], m[2])
 }
 
-// restoreScope provisions the scope, replays the DDL as the scope role
-// (already-exists tolerated → idempotent schema), loads each empty table, then
-// applies the deferred FK constraints.
-//
-// The rows go in as one transaction, so a restore that stops leaves the plane's
-// tables empty, never part loaded: a part-loaded table would stop every later
-// restore. A table that already holds every dumped row is left as it is, and one
-// that holds others rolls the plane back (restore_check.go).
-func (b *postgresBackend) restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error {
-	schema, role, err := b.names.names(key)
-	if err != nil {
-		return err
-	}
-	if err := b.provision(ctx, schema, role, key); err != nil {
-		return err
-	}
-	sc, err := b.acquireScope(role)
-	if err != nil {
-		return err
-	}
-	defer b.releaseScope(sc)
+// pgLoad is one plane of a restore: its transaction, open until both are loaded,
+// and the sequence positions to set before it commits.
+type pgLoad struct {
+	tx      *sql.Tx
+	setvals []string
+}
 
+// restorePlanes provisions the planes, then loads each as its own role in ONE
+// transaction: the schema (already-exists tolerated), the rows of each empty
+// table, the foreign keys. A table that already holds every dumped row is left as
+// it is, and one that holds others rolls everything back (restore_check.go). Both
+// planes are loaded before the first is committed: they are two logins, so no one
+// transaction can span them, and only a failure between the commits leaves part
+// of the dump behind.
+func (b *postgresBackend) restorePlanes(ctx context.Context, key ScopeKey, agent, doc *ScopeDump) error {
+	docKey := key
+	docKey.plane = planeDoc
+	type plane struct {
+		schema, role string
+		dump         *ScopeDump
+	}
+	var planes []plane
+	// Both are provisioned first: the admin's statements must not wait for a load.
+	for _, p := range []struct {
+		key  ScopeKey
+		dump *ScopeDump
+	}{{key.wholeScope(), agent}, {docKey, doc}} {
+		if p.dump == nil {
+			continue
+		}
+		schema, role, err := b.names.names(p.key)
+		if err != nil {
+			return err
+		}
+		if err := b.provision(ctx, schema, role, p.key); err != nil {
+			return err
+		}
+		planes = append(planes, plane{schema, role, p.dump})
+	}
+	var loads []*pgLoad
+	for _, p := range planes {
+		sc, err := b.acquireScope(p.role)
+		if err != nil {
+			return err
+		}
+		defer b.releaseScope(sc)
+		tx, err := sc.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("sqlmem: restore: %w", b.healAuth(p.schema, p.role, err))
+		}
+		defer func() { _ = tx.Rollback() }() // a no-op once committed
+		l := &pgLoad{tx: tx}
+		if err := l.load(ctx, p.schema, p.dump); err != nil {
+			return err
+		}
+		loads = append(loads, l)
+	}
+	// No rollback takes a setval back, so they wait until every row is loaded.
+	for _, l := range loads {
+		if err := l.plainStrings(ctx); err != nil {
+			return err
+		}
+		for _, stmt := range l.setvals {
+			if err := l.runOne(ctx, stmt); err != nil {
+				return fmt.Errorf("sqlmem: restore a sequence: %w", err)
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i, l := range loads {
+		if err := l.tx.Commit(); err != nil {
+			err = fmt.Errorf("sqlmem: restore commit: %w", err)
+			// A COMMIT the server refuses is a rollback; one without an answer may
+			// have been carried out.
+			var refused *pgconn.PgError
+			if i == 0 && errors.As(err, &refused) {
+				return err
+			}
+			return &RestorePartialError{Err: err}
+		}
+	}
+	if doc == nil {
+		return nil
+	}
+	// The scope now has its document plane: what appears on its agent plane under
+	// a document table's name from here on is never copied across.
+	if err := b.markSplit(ctx, key); err != nil {
+		return &RestorePartialError{Err: err}
+	}
+	return nil
+}
+
+func (l *pgLoad) load(ctx context.Context, schema string, dump *ScopeDump) error {
+	if _, err := l.tx.ExecContext(ctx, pgStatementTimeout(restoreScopeTimeout)); err != nil {
+		return fmt.Errorf("sqlmem: restore: %w", err)
+	}
+	if err := l.plainStrings(ctx); err != nil {
+		return err
+	}
 	// The statements name the schema they were exported from: another
 	// installation's, or this one's under the other names version (RFC HY §5).
 	// They are replayed into this installation's schema for the key.
-	ddl := pgRewriteSchemaNames(dump.DDL, schema)
-	postDDL := pgRewriteSchemaNames(dump.PostDDL, schema)
-	for _, stmt := range ddl {
-		if _, err := sc.db.ExecContext(ctx, pgSetvalForwardOnly(stmt)); err != nil && !isAlreadyExists(err) {
-			return fmt.Errorf("sqlmem: restore DDL: %w", b.healAuth(schema, role, err))
+	for _, stmt := range pgRewriteSchemaNames(dump.DDL, schema) {
+		if pgSetvalRe.MatchString(stmt) {
+			l.setvals = append(l.setvals, pgSetvalForwardOnly(stmt))
+			continue
+		}
+		if err := l.replay(ctx, stmt); err != nil {
+			return fmt.Errorf("sqlmem: restore DDL: %w", err)
 		}
 	}
-	if err := pgLoadTables(ctx, sc.db, schema, dump.Tables); err != nil {
+	for _, t := range dump.Tables {
+		if err := l.loadTable(ctx, schema, t); err != nil {
+			return err
+		}
+	}
+	// A deferred check of the rows just loaded would block the ALTER TABLEs below.
+	if _, err := l.tx.ExecContext(ctx, `SET CONSTRAINTS ALL IMMEDIATE`); err != nil {
+		return fmt.Errorf("sqlmem: restore: %w", err)
+	}
+	if err := l.plainStrings(ctx); err != nil {
 		return err
 	}
-	for _, stmt := range postDDL {
-		if _, err := sc.db.ExecContext(ctx, stmt); err != nil && !isAlreadyExists(err) {
+	for _, stmt := range pgRewriteSchemaNames(dump.PostDDL, schema) {
+		if err := l.replay(ctx, stmt); err != nil {
 			return fmt.Errorf("sqlmem: restore FK: %w", err)
 		}
 	}
 	return nil
 }
 
-// pgLoadTables loads a plane's dumped rows in one transaction.
-func pgLoadTables(ctx context.Context, db *sql.DB, schema string, tables []TableDump) error {
-	tx, err := db.BeginTx(ctx, nil)
+// replay runs one schema statement. One whose object is already there is undone
+// alone: the error would otherwise end the whole transaction.
+func (l *pgLoad) replay(ctx context.Context, stmt string) error {
+	if err := checkPGDumpStmt(stmt); err != nil {
+		return fmt.Errorf("a schema statement of the dump is refused: %w", err)
+	}
+	if _, err := l.tx.ExecContext(ctx, `SAVEPOINT lc_ddl`); err != nil {
+		return err
+	}
+	if err := l.runOne(ctx, stmt); err != nil {
+		if !isAlreadyExists(err) {
+			return err
+		}
+		if _, err := l.tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT lc_ddl`); err != nil {
+			return err
+		}
+	}
+	_, err := l.tx.ExecContext(ctx, `RELEASE SAVEPOINT lc_ddl`)
+	return err
+}
+
+// runOne runs a statement of the dump as a prepared one: the server then refuses
+// more than one. The driver sends a plain one without arguments in the protocol
+// that runs every statement of the string.
+func (l *pgLoad) runOne(ctx context.Context, stmt string) error {
+	ps, err := l.tx.PrepareContext(ctx, stmt)
 	if err != nil {
+		return err
+	}
+	defer ps.Close()
+	_, err = ps.ExecContext(ctx)
+	return err
+}
+
+// plainStrings makes the session read '…' as checkPGDumpStmt reads it. A function
+// of the scope, called by a DEFAULT or a CHECK, could have changed that, so it is
+// set again before each group of statements.
+func (l *pgLoad) plainStrings(ctx context.Context) error {
+	if _, err := l.tx.ExecContext(ctx, `SET LOCAL standard_conforming_strings = on`); err != nil {
 		return fmt.Errorf("sqlmem: restore: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, pgRestoreStatementTimeout); err != nil {
-		return fmt.Errorf("sqlmem: restore: %w", err)
-	}
-	for _, t := range tables {
-		state, err := pgTableState(ctx, tx, schema, t)
-		if err != nil {
-			return err
-		}
-		if why := state.inTheWay(); why != "" {
-			return &RestoreSkippedError{Tables: []SkippedTable{{t.Name, why}}}
-		}
-		if !state.loadable() {
-			continue // every dumped row is already there
-		}
-		if err := insertRowsPG(ctx, tx, schema, t); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("sqlmem: restore commit: %w", err)
 	}
 	return nil
+}
+
+// loadTable inserts a table's dumped rows if the live one is empty. It locks an
+// empty table against writers and looks again first, so a row written meanwhile,
+// or a second restore of the same snapshot, is seen and not joined.
+func (l *pgLoad) loadTable(ctx context.Context, schema string, t TableDump) error {
+	state, err := pgTableState(ctx, l.tx, schema, t)
+	if err == nil && state == tableEmpty && len(t.Rows) > 0 {
+		if _, err = l.tx.ExecContext(ctx, `LOCK TABLE `+q(schema)+`.`+q(t.Name)+` IN SHARE ROW EXCLUSIVE MODE`); err == nil {
+			state, err = pgTableState(ctx, l.tx, schema, t)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if why := state.inTheWay(); why != "" {
+		return &RestoreSkippedError{Tables: []SkippedTable{{t.Name, why}}}
+	}
+	if !state.loadable() {
+		return nil // every dumped row is already there
+	}
+	if err := checkPGColumnTypes(ctx, l.tx, t); err != nil {
+		return err
+	}
+	return insertRowsPG(ctx, l.tx, schema, t)
 }
 
 // pgTableIsEmpty reports whether the scope-schema table currently has no rows.
@@ -725,12 +945,12 @@ func insertRowsPG(ctx context.Context, db execer, schema string, t TableDump) er
 		cols[i] = q(c)
 		marks[i] = fmt.Sprintf("$%d::%s", i+1, t.ColumnTypes[i])
 	}
-	// #nosec G201 -- identifiers go through q(); each ::type cast comes from the same dump whose DDL this restore already runs on the scope's own role, so it reaches nothing that DDL could not
+	// #nosec G201 -- identifiers go through q(); checkPGColumnTypes took each ::type as a type's name
 	stmt := fmt.Sprintf(`INSERT INTO %s.%s (%s) VALUES (%s)`,
 		q(schema), q(t.Name), strings.Join(cols, ", "), strings.Join(marks, ", "))
 	for _, row := range t.Rows {
 		if _, err := db.ExecContext(ctx, stmt, row...); err != nil {
-			return fmt.Errorf("sqlmem: restore insert into %q: %w", t.Name, err)
+			return &restoreRowError{t.Name, err}
 		}
 	}
 	return nil

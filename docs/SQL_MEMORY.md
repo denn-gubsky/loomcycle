@@ -729,16 +729,20 @@ to one the runtime created itself. `run` scopes are never snapshotted.
 - **Same-tier:** a dump is tier-specific (a postgres dump carries per-column
   cast types a sqlite scope can't replay). Restore into a **different** tier is
   **skipped** with a warning (mirrors the embedding snapshot's vector-support
-  skip); restore into the **same** tier on any host works. A postgres dump's
+  skip), and each of its scopes is counted and listed as not restored; restore into the **same** tier on any host works. A postgres dump's
   statements name the schema they were exported from; restore rewrites every
   SQL Memory schema name in them to the target's name for that scope, so a dump
   from another installation, or one taken before `migrate-names`, lands under
   the target's own names. Table data is not rewritten.
 - **Whole or not at all, and not a repair:** a scope is restored only if each table
   of the snapshot is missing or empty, or already holds every row the snapshot has
-  for it. If not, nothing in the scope is changed, it counts in
-  `sqlmem_scopes_skipped`, and `sqlmem_skipped` and a warning name the tables in
-  the way. So a second restore of the same snapshot succeeds, and a restore into a
+  for it, and has the snapshot's columns. If not, nothing in the scope is changed,
+  it counts in `sqlmem_scopes_skipped`, and `sqlmem_skipped` and a warning name the
+  tables in the way. An error during the restore undoes the whole scope too, tables
+  included, and it counts in `sqlmem_scopes_failed`. One case is left: a scope's own
+  tables and its documents are two databases (two logins on Postgres), saved one
+  after the other at the very end. A failure between the two is listed with the
+  reason `partly_written`; restore the snapshot again to complete it. So a second restore of the same snapshot succeeds, and a restore into a
   scope in use does not bring lost rows or lost documents back. Restore into an
   empty deployment, or from a [backup](BACKUP.md).
 - **Per-scope cap:** set `sqlmem_snapshot_max_scope_bytes` (off by default) and a
@@ -749,6 +753,15 @@ to one the runtime created itself. `run` scopes are never snapshotted.
   materialized in memory regardless; this cap bounds *which* scopes are included,
   not the per-section memory peak (true bounded-memory snapshots would need a
   snapshot-to-file storage model — deferred).
+- **Time limits:** a capture reads one scope for at most 2 minutes; a scope that
+  takes longer is left out and named, like one over the cap. A restore spends at
+  most 30 minutes on one scope and 2 hours on all of them; what is not done by then
+  is listed as failed, and a second restore goes on from there. On Postgres these
+  limits replace the scope role's statement timeout for every statement of the
+  capture and the restore.
+- **Only an export's own statements are replayed:** each schema statement of a
+  snapshot must be one single statement of a form the capture writes, or the scope
+  fails and nothing in it is changed. On Postgres they run as the scope's own role.
 - **Postgres identity registry:** because a scope's postgres schema name is a
   one-way hash of `(tenant, scope, scope_id)`, the runtime records that mapping
   in a small `sqlmem_meta.scope_registry` table (created automatically) so a
@@ -757,13 +770,23 @@ to one the runtime created itself. `run` scopes are never snapshotted.
 - **Fidelity (postgres):** tables (columns/`DEFAULT`/`NOT NULL`/stored-generated),
   enum types, owned sequences (serial round-trips — counter restored via
   `setval`), PK/UNIQUE/CHECK/exclusion + standalone indexes, and foreign keys
-  (applied after data). Documented non-goals — a scope using one yields a
-  per-scope restore **warning**, not silent loss: other user-defined types
-  (domains, composite, functions, aggregates, operators), views/triggers,
-  `GENERATED ALWAYS AS IDENTITY` (restored as a plain column; values preserved),
-  and custom sequence parameters. sqlite captures the verbatim `sqlite_master`
-  DDL + data (binary BLOBs survive base64-tagged, integers keep full precision
-  and storage class).
+  (applied after data). **Not carried:** views, materialized views, triggers,
+  functions, rules, row security policies, other user-defined types (domains,
+  composite, range), table inheritance, `GENERATED AS IDENTITY` (restored as a plain
+  column; values preserved) and custom sequence parameters. The capture counts these
+  per scope (all but the sequence parameters) and warns, the snapshot records them
+  in the scope's `left_out`, and each restore of the scope warns again. A table that
+  needs one of them, such as a column of a domain type, makes the scope's restore
+  fail. A **partitioned table** comes back as one plain table of the same name with
+  all the rows; its partitions do not come back as tables of their own. Snapshots
+  from before this rule hold the rows of a partitioned table twice, once in the
+  parent and once in the partition, and still restore them so.
+- **Fidelity (sqlite):** the verbatim `sqlite_master` DDL + data. Binary BLOBs, text
+  that is not valid UTF-8 and infinite numbers are tagged and come back exactly;
+  integers keep full precision and storage class; generated columns are computed
+  again. An older loomcycle cannot restore a scope that holds such text or numbers.
+  The index of a contentless FTS5 table (`content=''`) has no text to rebuild it
+  from: the table comes back empty, and the capture and the restore warn.
 
 For consistency across sections, **pause the runtime** (`POST /v1/runtime/pause`)
 before capturing — a scope written between the section reads is otherwise

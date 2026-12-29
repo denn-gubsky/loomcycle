@@ -352,3 +352,30 @@ func TestProvision_ASymlinkedRootStillRefusesASymlinkBelowIt(t *testing.T) {
 		t.Errorf("a traversal name created a directory beside the root (err=%v)", err)
 	}
 }
+
+// TestMayHoldFiles_ReadsEmptyOnlyWhatItCouldLookInto: an empty or a missing
+// directory holds nothing; anything that cannot be listed counts as holding
+// files.
+func TestMayHoldFiles_ReadsEmptyOnlyWhatItCouldLookInto(t *testing.T) {
+	root := t.TempDir()
+	full, closed, file := filepath.Join(root, "full"), filepath.Join(root, "closed"), filepath.Join(root, "full", "f")
+	if err := os.Mkdir(full, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+	want := map[string]bool{t.TempDir(): false, filepath.Join(root, "missing"): false, full: true, file: true}
+	if os.Geteuid() != 0 { // root lists every directory
+		want[closed] = true
+	}
+	for dir, w := range want {
+		if got := MayHoldFiles(dir); got != w {
+			t.Errorf("MayHoldFiles(%s) = %v, want %v", dir, got, w)
+		}
+	}
+}

@@ -319,7 +319,7 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 		return placedForAgent("create", in.Name), nil
 	}
 	if err != nil {
-		return errResult("create: " + err.Error()), nil
+		return credentialWriteFailure("create", err), nil
 	}
 	c.recordSet(ctx, id, row)
 	return jsonResult(credentialMeta(row, "stored"))
@@ -393,7 +393,7 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 	}
 	c.recordDelete(ctx, id, m, found, err)
 	if err != nil {
-		return errResult("delete: " + err.Error()), nil
+		return credentialWriteFailure("delete", err), nil
 	}
 	return jsonResult(map[string]any{"name": in.Name, "scope": scope, "deleted": found})
 }

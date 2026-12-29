@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -305,7 +306,13 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 // handleUnlinkUserIdentity serves DELETE /v1/_users/{subject}/identities/{gate}.
 // The password gate's logins are its own routes' (DELETE
 // /v1/_authgate/{gate}/credentials); this unlinks identity-gate accounts.
-// Sessions made through the identity end on their next request.
+// The sign-ins made through the identity end with it: Web UI sessions, app
+// sign-ins and the tokens issued through the gate (endGateIdentityAccess). It
+// does not bar the provider account: when the gate would name this same user
+// for it, the next sign-in with it links it again (resolveAssertion). The
+// user's group memberships stay: an operator did not ask for them to go, and a
+// person must not shed a group that restricts them by unlinking their own
+// account.
 func (s *Server) handleUnlinkUserIdentity(w http.ResponseWriter, r *http.Request) {
 	if !s.requireStore(w) {
 		return
@@ -345,17 +352,33 @@ func (s *Server) handleUnlinkUserIdentity(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	removed, err := s.store.UserIdentityDelete(r.Context(), tenant, subject, gate)
+	// Asked before anything ends: a gate the user has no identity at (a token
+	// gate, a mistyped name) must not lose its sign-ins to a 404.
+	ids, err := s.store.UserIdentityListSubject(r.Context(), tenant, subject)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "identity_delete_failed", err.Error())
 		return
 	}
-	if !removed {
+	if !slices.ContainsFunc(ids, func(id store.UserIdentityRow) bool { return id.Gate == gate }) {
 		writeJSONError(w, http.StatusNotFound, "identity_not_found", "no linked account of that gate")
 		return
 	}
+	done, err := s.endGateIdentityAccess(r.Context(), tenant, subject, gate)
 	p, _ := auth.PrincipalFromContext(r.Context())
-	s.recordAuthEvent(audit.Event{Action: "auth_identity_unlinked", AuthGate: gate, TargetTenant: tenant, TargetSubject: subject,
-		ActorTenant: p.TenantID, ActorSubject: p.Subject, SourceAddr: s.clientSource(r)})
+	s.recordIdentityUnlink(audit.Event{AuthGate: gate, TargetTenant: tenant, TargetSubject: subject,
+		ActorTenant: p.TenantID, ActorSubject: p.Subject, SourceAddr: s.clientSource(r)}, done, err)
+	switch {
+	case err != nil && done.removed:
+		writeJSONError(w, http.StatusInternalServerError, "identity_delete_failed",
+			"the account was unlinked, but a sign-in made through it at the same moment may still stand; check the user's app sign-ins")
+		return
+	case err != nil:
+		writeJSONError(w, http.StatusInternalServerError, "identity_delete_failed", err.Error())
+		return
+	}
+	if !done.removed {
+		writeJSONError(w, http.StatusNotFound, "identity_not_found", "no linked account of that gate")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
