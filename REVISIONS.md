@@ -10,15 +10,16 @@ For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
 ## What's in v1.196.0
 
-*A round of security fixes after a review of the whole code base. A chat that waits for a person no longer holds a run slot, so idle chats cannot stop other runs. An operator can move stored secrets to a new secret key and see what still needs the old one. A snapshot restore brings a SQL Memory scope back whole or says that it did not. A document sync never sends the text of an embedded document. Members can no longer replace a schedule, a webhook or a similar definition that somebody else put in service, nor read the credentials written in it. Unlinking a sign-in account also ends its app sign-ins. A code body or a large search can no longer hold a run or fill the memory the way it could, and there is a tested backup guide.*
+*A round of security fixes after a review of the whole code base. A chat that waits for a person no longer holds a run slot, so idle chats cannot stop other runs. An operator can move stored secrets to a new secret key and see what still needs the old one. A snapshot restore brings a SQL Memory scope back whole or says that it did not. A document sync never sends the text of an embedded document. Members can no longer replace a schedule, a webhook or a similar definition that somebody else put in service, nor read the credentials written in it. They can no longer change the tenant's credentials or remove a colleague's volume. A hook sends a credential only to the addresses the credential allows. With several replicas, a token budget counts what all of them spend. Erasing a person reaches every place that names them, or says what it keeps. Unlinking a sign-in account also ends its app sign-ins. A code body or a large search can no longer hold a run or fill the memory the way it could, and there is a tested backup guide.*
 
-The v1.196 line: #3788 to #3810.
+The v1.196 line: #3788 to #3815, without #3811.
 - `@loomcycle/client` moves to 1.196.0 with `sqlmem_skipped` and the type `SqlMemSkippedRestore` on a snapshot restore (#3798, #3807). The Python adapter moves to 1.196.0 (`python-v1.196.0`) with `sqlmem_skipped`.
-- Migration 0193 (`promoter_subject` and `promoter_class` on the six `*_def_active` tables of schedules, webhooks, A2A agents, A2A server cards, memory backends and document sources, #3793). SQLite is mirrored.
+- Migrations 0193 (`promoter_subject` and `promoter_class` on the six `*_def_active` tables of schedules, webhooks, A2A agents, A2A server cards, memory backends and document sources, #3793) and 0194 (`creator_subject` and `creator_class` on `volume_defs`, and the new table `volume_def_leftovers`, #3803). SQLite is mirrored.
 - Proto: `RestoreSnapshotResponse.sqlmem_skipped` (15) with the messages `SqlMemSkippedRestore` and `SqlMemSkippedTable` (#3798, #3807). Code-js ABI unchanged (1.5.0). The workspace worker protocol is unchanged (7).
-- New route, admin only: `GET /v1/_secrets/status` (#3795).
+- New routes: `GET /readyz`, open like `/healthz` (#3815), and `GET /v1/_secrets/status`, admin only (#3795).
 - New commands: `loomcycle secrets status` (#3795) and `loomcycle secrets reseal` (#3808).
 - No new settings. New metric: `loomcycle_codejs_abandoned_bodies` (#3794). New error codes: `no_run_slot` (#3799) and `code_agent_refused` (#3794). New audit event: `auth_identity_unlink_failed` (#3810).
+- New entries in the `deleted` and `retained` maps of an erasure (#3812); they are listed below. New optional `warning` on creating a volume (#3803).
 
 ### Upgrade notes
 
@@ -38,7 +39,19 @@ The v1.196 line: #3788 to #3810.
 - **A busy server can refuse two things for a moment (#3799).** Compacting an idle chat by hand answers 429 `no_run_slot` when no run slot comes free in 10 seconds, and a workspace program's model call gets the existing `rate_limited`. Both can be tried again.
 - **Limits on starting a sign-in moved (#3802).** See below. Behind a proxy, set `auth.trusted_proxies`: the server and `loomcycle doctor` now warn in more cases when it is missing.
 - **An app sign-in approved from a pasted token ends when that token does (#3810).** People who sign in to an app that way sign in again sooner. An access token no longer outlives its app sign-in.
-- **A hook's header credentials are checked when a non-admin writes the hook (#3804).** Each `$cred:` must be a tenant-level credential of the author's own tenant with `allowed_urls` that cover the hook's URL. Hooks already stored go on working until they are forked, so look over those that name a credential.
+- **A webhook hook whose header credential has no `allowed_urls` stops being called (#3806).** A hook now sends a credential only when the credential's `allowed_urls` cover the hook's URL, whoever wrote the hook, the server's yaml included. The hook's `fail_mode` decides what follows: `open`, the default, goes on **without the hook**, so check the hooks that guard something. The log has one warning for each hook and credential: `hooks: hook not called: its header credential has no allowed_urls`.
+  - To repair it, create the credential again with the same name, scope and value, and `allowed_urls` that cover the URL. The value has to be given again. The hook needs no change.
+  - A hook with an `http://` URL cannot send a credential at all. Move it to https.
+  - A credential with `allowed_urls` does not serve as a provider key. One that did both needs two names.
+  - A definition with such a hook is refused when it is written. A member may name only a tenant-level credential of its own tenant in a hook definition (#3804).
+- **A member can no longer change a tenant credential (#3801).** Creating, replacing, rotating and deleting one takes an operator, or the rule `allow manage credential:tenant:<name>`. The scope defaults to `tenant`, so a member must pass `"scope": "user"` to store its own. If members could store tenant credentials until now, look over the list: `op=list` shows each name and when it last changed, not who changed it.
+- **With sign-in configured, a run that records nobody who started it cannot change a tenant credential either (#3801)**, even when an operator set it up. That is a schedule or webhook from the yaml or from before its author was recorded, some walks started by a channel, a run started through `loomcycle mcp` without `--upstream`, and a run resumed from a record that names no caller. No rule can allow it. An operator can store the credential outside a run. Each case and its way out is in [`docs/security/credentials.md`](docs/security/credentials.md).
+- **Volumes from before the upgrade have no recorded creator (#3803).** Only an operator, outside a run, can delete or purge one or change its mode. An agent that cleans up such volumes in a run is refused. Creating one again with the same mode still works for everyone.
+- **A run can remove only volumes that a run of the same token subject created (#3803)**, not one a person made by hand. An application that starts all its users' runs with one token counts as one subject.
+- **Replicas must share the directory of dynamic volumes (#3803).** Whether a deleted volume left files is read from the disk of the replica that answers.
+- **With several replicas, a budget may be reached sooner (#3814)**, because each replica now counts what the others spent. With an operator budget or budgets for more than 20 tenants, each replica sums the whole month of `token_usage` once a minute, which can be slow on a large table.
+- **Keep the clocks of the replicas in step (#3814).** The search for stale runs still compares them.
+- **After an erasure, names the person held have no known holder (#3812).** Only an operator may promote, retire or replace those definitions, or remove the person's volumes. A document's or folder's sync binding that acted as them stops until somebody binds it again.
 - **An older server does not accept a recovery code made by this one (#3808).**
 - **A `Grep` context over 1,000 lines is lowered to 1,000 (#3790)**, and context that does not fit in the output limit is left out.
 
@@ -54,6 +67,16 @@ The v1.196 line: #3788 to #3810.
 - **A run that waits for a person lends its slot (#3799).** This holds for a chat waiting for the next message, a run held for review and a question to a person. With the default of 8 slots, eight idle chats stopped every other run before, schedules and webhooks included. When the person answers, the run takes a slot back. It may wait for one, with the events `queued` and `admitted`, but it is never refused.
 - Woken chats and new runs take turns. At most 512 waiting runs in a process lend their slots; past that a run keeps its slot. `lent` in `GET /v1/_concurrency/stats` now counts these runs too.
 
+### Several replicas
+
+- **A token budget counts every replica's spend (#3814).** Before, each replica saw only its own after it started, so N replicas could spend up to N times a budget. What the others spent in about the last minute can still pass it.
+- **A run whose record has ended is stopped (#3814).** A replica that was cut off from Postgres long enough to be declared dead went on spending while the caller had been told that the run failed. Its sub-agents stop too.
+- **An outage of Postgres no longer makes the first sweep fail every run (#3814).** The age of a replica's heartbeat is now measured by Postgres's clock, not by the replica's.
+- **A run's answer is not lost at once when it cannot be saved (#3814).** The server tries again for five minutes. The run reads `running` until then.
+- **One slow document sync no longer delays every schedule (#3814).** A tenant may have four scheduled syncs at once on a replica; further ones wait for a later tick.
+- **Two changes to one credential at the same moment both count (#3813).** Before, two rotations of a key on two replicas could lose a version, and with it the data sealed under it. A request that loses ten times in a row gets an error that can be retried, and nothing is written.
+- **`GET /readyz` says whether a process can serve (#3815).** It needs no token and answers 200 or 503. It is ready when the start is complete, no shutdown has begun, the database answers within two seconds, and no other process has claimed its replica id. A paused server stays ready. Point a load balancer at it; `/healthz` is unchanged. See [`docs/MULTI-REPLICA.md`](docs/MULTI-REPLICA.md).
+
 ### Snapshots and backup
 
 - **A SQL Memory scope is restored whole or not at all (#3798, #3807).** Before, a restore into a system in use skipped a table with rows, filled the empty ones and called the scope restored. Now the scope is left as it is, and `sqlmem_skipped` says which one and why. Only a failure between the two last saves can leave a part of it, reported as `partly_written`; restore again to complete it. A restore into a system in use still does not bring lost documents back: use a backup.
@@ -65,10 +88,23 @@ The v1.196 line: #3788 to #3810.
 - **Unlinking an account ends its app sign-ins, access tokens and device logins (#3810).** Before, only the Web UI sessions ended, and an app could go on for up to 30 days. An unlinked account can link itself again at the next sign-in when the gate names the same user. After a takeover, secure the account at its provider first, or disable the user.
 - **One client can no longer use up everyone's sign-in starts (#3802).** In 10 minutes one address may start 300 sign-ins, up from 30, and in 15 minutes 60 device logins, also up from 30. Behind a proxy that is not in `auth.trusted_proxies`, the clients it names are counted one by one, with 3,000 and 600 for the proxy as a whole. The limits on wrong passwords and tokens are unchanged.
 
+### Erasing a person
+
+- **An erasure reaches every column that names the person (#3812).** It now also deletes the messages of their own channels, evaluations of their runs, the search index of their chats, memory queued from their chats, their own outbound webhooks and the webhooks their team walks waited on.
+- **Rows that belong to the tenant stay and lose the name.** `deleted` counts them as `channel_publisher_names`, `definition_holder_names`, `config_author_names`, `document_actor_names` and `document_sync_binding_subjects`. The author of an edit then reads `[erased]`.
+- **What stays with the name is said in `retained`**, among it `team_subscription_owners`, `credentials_placed_for_others` and `definitions_naming_subject`. The first two say how to remove the name; stored versions of schedules and webhooks have no way yet.
+- **It always says what it did not look at**: `written_text`, `volume_files`, `definition_text`, `evaluations_written`, `rows_of_deleted_chats`, `other_tenants` and `outside_deployment`.
+- **Stored snapshots still hold the person** (`stored_snapshots`), and restoring one brings the data back. An admin deletes them with `DELETE /v1/_snapshots/{id}`.
+- **If the step that finds rows through the chats fails, the chats stay**, and the result asks you to run it again. Before, the second run reported success over rows that were still there.
+- The guide is [`docs/security/audit-and-erasure.md`](docs/security/audit-and-erasure.md).
+
 ### Security and fixes
 
 - **Definitions are held to their holder in every family (#3793).** Agents, teams, skills, hooks and MCP servers already were.
-- **Another member sees only that a colleague's webhook or schedule exists (#3800)**, not what is in it. A literal credential in an MCP server's headers or environment, or in a hook's headers, can still be read by members: use `$cred:` there.
+- **Only an operator changes a tenant credential (#3801).** In the default access mode a member could replace one, or store a new one named after a provider key that every run in the tenant then used. This covers tenant credentials only, not those kept for one agent.
+- **Only its creator or an operator removes a volume (#3803).** Any member could delete a colleague's volume, and `purge` deletes its files. The files a deleted volume leaves stay its creator's: nobody else gets them by taking the name, except an operator, who gets a `warning`. Members can still bind any volume of the tenant to an agent, which can then change its files.
+- **A hook's address no longer decides who gets a credential (#3804, #3806).** The credential's own `allowed_urls` do, at every call. This holds for hooks in agents, teams and channels too, for `$ghapp:` references, and for a credential changed later.
+- **Another member sees only that a colleague's webhook or schedule exists (#3800)**, not what is in it. A literal credential in an MCP server's headers or environment, or in a hook's headers, can still be read by members: use `$cred:` there, with `allowed_urls` for a hook.
 - **A sync does not expand an embed (#3789), and a link in the remote cannot carry one in (#3805).** Before, someone who could edit the remote could get the text of another document of the same scope. An embed typed inside code in the remote is still one here.
 - **A second statement could be hidden in an agent's SQL on Postgres (#3809).** It still ran as the scope's own database role, so other scopes stayed closed.
 - **`Grep` keeps to its output limits in memory too (#3790).** One search with a large context could take over 1 GiB. `Grep` and `Glob` now stop when their run is cancelled.
@@ -76,7 +112,7 @@ The v1.196 line: #3788 to #3810.
 - **A new TrueNAS install that followed the guide did not start (#3788)**, because the guide left out `LOOMCYCLE_SECRET_KEY`. The server profile's example made every person an operator of the tenant; it now shows a member's token.
 - **The first start of a compose stack no longer fails while Postgres sets itself up (#3797).** If you copied one of our compose files, add `-h 127.0.0.1` to its `pg_isready` check. The help for `snapshots export` had the flags in an order that did not work.
 
-**Not tested:** apart from the key change, the backup guide and the first start of the server profile, which were tried on throwaway servers, the changes were tried in tests only. That leaves out a real model provider or identity provider, live Skybits and Google Docs accounts, and a real proxy. The run slots were not tried with two real replicas, and no restore of a large scope was timed.
+**Not tested:** apart from the key change, the backup guide and the first start of the server profile, which were tried on throwaway servers, the changes were tried in tests only. That leaves out a real model provider or identity provider, live Skybits and Google Docs accounts, and a real proxy. Nothing was tried with two real replicas, a real failover or a real load balancer, the erasure was not run on a large database, and no restore of a large scope was timed.
 
 ## What's in v1.195.0
 

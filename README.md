@@ -216,9 +216,12 @@ remain the main direction.
 
 The most recent line (v1.196.0) is a round of security fixes after a review of
 the whole code base. Idle chats no longer hold the run slots, an operator can
-move stored secrets to a new secret key, a snapshot restore says what it left
-out, and there is a tested [backup guide](docs/BACKUP.md). Read the upgrade notes
-in [`REVISIONS.md`](REVISIONS.md).
+move stored secrets to a new secret key, and members can no longer change the
+tenant's credentials or a colleague's schedules, webhooks and volumes. Several
+replicas share one token budget, a snapshot restore says what it left out, and
+there is a tested [backup guide](docs/BACKUP.md). Read the upgrade notes in
+[`REVISIONS.md`](REVISIONS.md) first: some hooks need their credential stored
+again.
 
 Before it, v1.195.0 added post-quantum cryptography: the Crypto tool encrypts
 and signs with keys a quantum computer could not break, and `loomcycle doctor`
