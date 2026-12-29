@@ -228,6 +228,22 @@ func (a *runAdmission) mergeRunConfig() {
 	a.runCfg.Metadata, a.runCfg.MetadataOmitted = runMetadataRecord(s.redactor, a.in.Metadata)
 }
 
+// resolveVolumes reads the run's filesystem-volume bindings (RFC AH) while a
+// refusal still costs nothing: an unbound agent gets an inactive policy (every
+// file tool refuses), and a volume that cannot be read refuses the run.
+func (a *runAdmission) resolveVolumes() error {
+	ctx := tools.WithRunIdentity(a.runCtx, tools.RunIdentityValue{TenantID: a.effectiveTenantID})
+	pol, err := a.s.volumePolicyForAgent(ctx, a.agentDef)
+	if err != nil {
+		if a.queued != nil {
+			a.s.endQueuedRun(a.queued.runID, err)
+		}
+		return err
+	}
+	a.volumes = pol
+	return nil
+}
+
 // createRows writes the run's row (and session): a queued or restarted run's
 // row moves to running, a draft starts, otherwise a new run is created.
 func (a *runAdmission) createRows() error {
@@ -508,10 +524,9 @@ func (a *runAdmission) buildLoopCtx() {
 		Hosts:           a.hostPolicy,
 		ACL:             a.callerACL,
 		ACLRemovedTools: a.aclRemovedTools,
-		// RFC AH: the run's filesystem-volume bindings. Unbound agents get an
-		// inactive policy (every file tool refuses); sub-agents inherit and
-		// narrow this.
-		Volumes:    s.volumePolicyForAgent(a.loopCtx, a.agentDef),
+		// RFC AH: the run's filesystem-volume bindings (resolveVolumes);
+		// sub-agents inherit and narrow this.
+		Volumes:    a.volumes,
 		CoreBlocks: a.coreBlocks,
 		Crypto:     cryptoPolicyForAgent(a.agentDef),
 		Restore:    restorePolicyForAgent(a.agentDef),

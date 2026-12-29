@@ -2657,6 +2657,10 @@ func runnerErrStatus(err error) error {
 		// Runtime-wide pause in effect (RFC X) — new runs rejected until
 		// resume. Unavailable mirrors the HTTP 503 gate.
 		return status.Error(codes.Unavailable, err.Error())
+	case errors.Is(err, store.ErrVolumeUnavailable):
+		// A bound volume could not be read, so the run was not started. As
+		// the HTTP 503.
+		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, modelconfig.ErrUnavailable):
 		// The tenant's model configuration cannot be read (RFC IU): the run is
 		// refused rather than sent to the operator's models. As the HTTP 503.

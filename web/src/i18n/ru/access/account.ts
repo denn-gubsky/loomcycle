@@ -57,7 +57,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.passkeys.name": "Название ключа доступа",
   "access.account.passkeys.namePlaceholder": "Назовите его (например, ноутбук, ключ безопасности)",
   "access.account.passkeys.add": "Добавить ключ доступа",
-  "access.account.links.confirmUnlink": "Отвязать {label}? Все входы, сделанные через него, будут завершены. Если ваш пользователь был создан через {label}, следующий вход через него снова привяжет этот аккаунт.",
+  "access.account.links.confirmUnlink": "Отвязать {label}? Все входы, сделанные через него, будут завершены. Войти через этот аккаунт снова можно будет, только если вы привяжете его, войдя другим способом, или это сделает администратор. Если другого способа входа у вас нет, понадобится администратор.",
   "access.account.links.linked": "{label} привязан.",
   "access.account.links.signInAgainWith": "Войти снова через {label}",
   "access.account.links.signOutAndIn": "Выйдите и войдите снова, а затем привяжите учетную запись в течение нескольких минут.",
@@ -71,6 +71,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.links.error.same_gate": "Вы уже вошли этим способом.",
   "access.account.links.error.link_needs_own_session": "Привязывайте учетные записи из своего собственного сеанса в браузере.",
   "access.account.links.error.link_failed": "Не удалось привязать учетную запись. Возможно, она принадлежит кому-то другому, или вход был не недавним.",
+  "access.account.links.error.account_unlinked": "Эта учетная запись была отвязана, и привязать ее снова самостоятельно нельзя. Обратитесь к администратору.",
   "access.account.links.error.too_many_attempts": "Слишком много попыток входа. Подождите несколько минут и попробуйте еще раз.",
   "access.account.links.error.other": "Не удалось привязать учетную запись — попробуйте еще раз.",
 };

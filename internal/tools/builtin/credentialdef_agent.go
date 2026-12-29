@@ -68,10 +68,10 @@ func agentWriter(ctx context.Context, id credential.Identity) *credential.Writer
 // made active by w outside a run.
 //
 // A promote inside a run is not enough, though the promote guard reads it as
-// that member's. A run may promote over any version a run promoted, whoever
-// started that one (RFC HP addendum 2026-12-10, runPromoteHolder), so by it a
-// member's run could take a colleague's run-made agent and then write what
-// everyone's runs of it send.
+// that member's: a run reads the web, so one injected turn could make itself
+// the agent's version and then write what everyone's runs of it send. A version
+// promoted before RFC HP's amendment of 2026-12-29 may also have replaced a
+// colleague's.
 //
 // Nor is a promote enough while the name is registered (registeredAgent): the
 // runs then execute the registered agent, not w's version.
@@ -83,7 +83,7 @@ func (a *AgentDef) HoldsAgent(ctx context.Context, tenantID, agent string, w cre
 	if tenantID == "" || a.staticAgent(agent) {
 		return false, nil
 	}
-	if registered, err := a.registeredAgent(ctx, tenantID, agent); err != nil || registered {
+	if registered, err := registeredAgent(ctx, a.Store, tenantID, agent); err != nil || registered {
 		return false, err
 	}
 	p, found, err := activeDefPromoter(ctx, a.Store, defFamilyAgent, tenantID, agent)
@@ -94,26 +94,12 @@ func (a *AgentDef) HoldsAgent(ctx context.Context, tenantID, agent string, w cre
 		p.Subject.TenantID == w.TenantID && p.Subject.Subject == w.Subject, nil
 }
 
-// registeredAgent reports a live register_agent row of name in tenantID. A run
-// resolves it before the tenant's active version (lookup.Agent), and it records
-// nobody who registered it, so no member holds the name while it is there.
-func (a *AgentDef) registeredAgent(ctx context.Context, tenantID, name string) (bool, error) {
-	_, err := a.Store.DynamicAgentGet(ctx, tenantID, name)
-	switch {
-	case err == nil:
-		return true, nil
-	case isNotFound(err):
-		return false, nil
-	}
-	return false, fmt.Errorf("read whether agent %q is registered: %w", name, err)
-}
-
 // heldToAgent reports whether the caller is one refuseAgentWrite holds: a run
 // that is not an operator's, writing its agent's scope. Such a run never takes
 // over a credential an operator placed for the agent either, even when it may
 // write the agent's others.
 func (c *CredentialDef) heldToAgent(ctx context.Context, scope string) bool {
-	return scope == "agent" && !tools.IsOffRunPlane(ctx) && !c.callerIsOperator(ctx)
+	return scope == "agent" && !tools.IsOffRunPlane(ctx) && !callerIsOperator(ctx, c.AuthConfigured)
 }
 
 // agentHolder reads who holds agent, from the caller's side. With no agent
@@ -130,7 +116,7 @@ func (c *CredentialDef) agentHolder(ctx context.Context, tenantID, agent string)
 	if c.AgentDefs.Store == nil {
 		return holderUnknown, fmt.Errorf("no definition store to read the holder of %q", agent)
 	}
-	if registered, err := c.AgentDefs.registeredAgent(ctx, tenantID, agent); err != nil || registered {
+	if registered, err := registeredAgent(ctx, c.AgentDefs.Store, tenantID, agent); err != nil || registered {
 		return holderUnknown, err
 	}
 	h, err := nameHolderOf(ctx, c.AgentDefs.Store, defFamilyAgent, c.AgentDefs.staticAgent, tenantID, agent)

@@ -70,6 +70,10 @@ func resolveWorkspaceLoc(ctx context.Context, m *lifecycle.Manager, r dataRef, w
 		need, granted = "write", pol.Write
 	}
 	if !granted {
+		if note := tools.NarrowedByStarter(tools.PolicyOf(ctx).Declared.Workspace.Allows(need)); note != "" {
+			return nil, errPermission(fmt.Sprintf("%s: this agent's workspace grant does not allow %s", r.raw, need)+note,
+				"The run that starts this agent needs "+need+" in its own workspace.ops."), false
+		}
 		return nil, errPermission(fmt.Sprintf("%s: this agent's workspace grant does not allow %s", r.raw, need),
 			"Ask an operator to add "+need+" to the agent's workspace.ops."), false
 	}

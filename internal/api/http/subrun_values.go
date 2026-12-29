@@ -201,8 +201,12 @@ func (s *Server) decideSubRunPolicy(ctx context.Context, name string, def config
 	// depth and interactivity (RFC FY Part E) — a resident child runs
 	// interactive, every other child does not.
 	ctx = authz.WithRunFacts(ctx, authz.RunFacts{Agent: name, Depth: builtin.AgentDepth(ctx), Interactive: interactive})
+	volumes, err := s.volumePolicyForAgent(ctx, def)
+	if err != nil {
+		return ctx, tools.ChildGrant{}, tools.RunPolicy{}, fmt.Errorf("sub-agent %q: %w", name, err)
+	}
 	childOwn, _ := s.agentRunPolicy(ctx, def, name, runPolicySource{
-		Volumes:      s.volumePolicyForAgent(ctx, def),
+		Volumes:      volumes,
 		Crypto:       cryptoPolicyForAgent(def),
 		Restore:      restorePolicyForAgent(def),
 		Release:      releasePolicyForAgent(def),
@@ -226,6 +230,7 @@ func (s *Server) decideSubRunPolicy(ctx context.Context, name string, def config
 
 // recordInheritedPolicy writes what the child inherited into its
 // configuration record, which a resume reads when the parent's ctx is gone.
+// parentPolicy is the ceiling the child was narrowed by (RunPolicy.CeilingFor).
 func recordInheritedPolicy(ctx context.Context, subRunCfg *runConfigRecord, parentPolicy, childPolicy tools.RunPolicy) {
 	subRunCfg.Hosts = hostRecordOf(childPolicy.Hosts)
 	// The originating caller's set binds the child as it binds the parent;

@@ -27,9 +27,11 @@ list     — list versions for a name, version DESC.
 retire   — flip the retired flag. Row stays visible. Retiring
            or un-retiring the ACTIVE version is held to the
            same rule as promote: only the name's holder or an
-           operator, and inside a run only a skill a run
-           promoted.
+           operator, and inside a run only a skill a run of
+           the same subject promoted.
 promote  — set the active pointer for a name to a specific def_id.
+           Inside a run: only for a name nobody holds, or one a run
+           of the same subject promoted.
 ```
 
 `create` defaults `promote=true`. `fork` defaults `promote=false`

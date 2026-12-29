@@ -55,6 +55,7 @@ type resumeAttempt struct {
 	priorMessages []providers.Message
 
 	route      resumedRoute
+	volumes    tools.VolumePolicyValue
 	acl        *authz.Effective
 	providerID string
 	provider   providers.Provider
@@ -290,6 +291,20 @@ func (r *resumeAttempt) resolveRoute() error {
 	providerID, provider, model, effort := route.providerID, route.provider, route.model, route.effort
 	r.route, r.ctx, r.acl, r.agentDef = route, ctx, acl, agentDef
 	r.providerID, r.provider, r.model, r.effort = providerID, provider, model, effort
+	return nil
+}
+
+// resolveVolumes reads the volumes the run resumes with: a top-level run's are
+// its agent's own, a sub-run's are narrowed to its parent's, as they were live.
+// A volume that cannot be read leaves the run paused, not settled, so a later
+// pass tries it again rather than resume it on another volume or on none.
+func (r *resumeAttempt) resolveVolumes() error {
+	ctx := tools.WithRunIdentity(r.ctx, tools.RunIdentityValue{TenantID: r.run.TenantID})
+	pol, err := r.s.resumedVolumePolicy(ctx, r.run, r.runCfg.Spawn, r.agentDef)
+	if err != nil {
+		return err
+	}
+	r.volumes = pol
 	return nil
 }
 
@@ -811,7 +826,7 @@ func (r *resumeAttempt) loopContext() {
 	loopCtx = providers.WithOperatorKeyAllowed(loopCtx, !run.OperatorKeyRestricted)
 	loopCtx = tools.WithRunIdentity(loopCtx, rid)
 	loopCtx = tools.WithAgentName(loopCtx, run.Agent)
-	src := s.resumedPolicySource(loopCtx, run, runCfg, agentDef)
+	src := s.resumedPolicySource(loopCtx, run, runCfg, agentDef, r.volumes)
 	src.Tools = allowedTools
 	// The set narrows the volumes, keyspaces and skills in agentRunPolicy and
 	// rides the policy to the run's children, as a live run's does.

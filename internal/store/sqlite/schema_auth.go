@@ -98,6 +98,19 @@ func authSection() schemaPlan {
 			PRIMARY KEY (gate, issuer, external_subject),
 			UNIQUE (tenant_id, subject, gate)
 		)`,
+		// The provider accounts that were unlinked. Mirrors postgres migration
+		// 0195 (see 0195_identity_unlinks.up.sql for the design).
+		`CREATE TABLE IF NOT EXISTS user_identity_unlinks (
+			tenant_id        TEXT    NOT NULL DEFAULT '',
+			gate             TEXT    NOT NULL,
+			issuer           TEXT    NOT NULL DEFAULT '',
+			external_subject TEXT    NOT NULL,
+			subject          TEXT    NOT NULL,
+			unlinked_at      INTEGER NOT NULL,
+			by_operator      INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (tenant_id, gate, issuer, external_subject)
+		)`,
+		`CREATE INDEX IF NOT EXISTS user_identity_unlinks_by_subject ON user_identity_unlinks(tenant_id, subject)`,
 		`CREATE TABLE IF NOT EXISTS user_credentials (
 			tenant_id    TEXT    NOT NULL DEFAULT '',
 			subject      TEXT    NOT NULL,

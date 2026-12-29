@@ -31,12 +31,15 @@ func TestWireAuth_TellsCredentialDefWhetherSignInIsConfigured(t *testing.T) {
 			b.srv = lchttp.New(cfg, b.pr, b.allTools, concurrency.New(1, 1, time.Second), st)
 			b.wireAuth()
 
-			configured := b.credentialDefTool.AuthConfigured
-			if configured == nil {
-				t.Fatal("CredentialDef is not told whether sign-in is configured")
-			}
-			if got := configured(context.Background()); got != (token != "") {
-				t.Errorf("sign-in configured = %v, want %v", got, token != "")
+			for tool, configured := range map[string]func(context.Context) bool{
+				"CredentialDef": b.credentialDefTool.AuthConfigured, "AgentDef": b.agentDefTool.AuthConfigured,
+			} {
+				if configured == nil {
+					t.Fatalf("%s is not told whether sign-in is configured", tool)
+				}
+				if got := configured(context.Background()); got != (token != "") {
+					t.Errorf("%s: sign-in configured = %v, want %v", tool, got, token != "")
+				}
 			}
 			// Without it a member's run is refused its own agent's credentials.
 			if b.agentDefTool == nil || b.credentialDefTool.AgentDefs != b.agentDefTool {

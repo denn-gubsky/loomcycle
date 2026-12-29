@@ -81,7 +81,7 @@ const volumeDefInputSchema = `{
   "properties": {
     "op":   {"type": "string", "enum": ["create","get","list","delete","purge","set_mode"]},
     "name": {"type": "string", "description": "Dynamic volume name (required for create/get/delete/purge/set_mode). Charset ^[a-z0-9][a-z0-9_-]{0,63}$ — no slashes or dots."},
-    "mode": {"type": "string", "enum": ["rw","ro"], "description": "Access mode for create (default rw). rw allows Write/Edit/Bash; ro is read-only. For set_mode it must be ro: an ephemeral volume can be made read-only and never writable again."},
+    "mode": {"type": "string", "enum": ["rw","ro"], "description": "Access mode for create (default rw). rw allows Write/Edit; ro is read-only. For set_mode it must be ro: an ephemeral volume can be made read-only and never writable again."},
     "ephemeral": {"type": "boolean", "description": "create only: make a RUN-SCOPED ephemeral volume instead of a persistent tenant volume. Resolvable by this run + its sub-agents; auto-purged when the top-level run completes. Requires an active run."},
     "source": {"type": "object", "description": "create with ephemeral: true only: fill the new volume with one commit of a git repository, fetched by the runtime so no agent holds the token. Shape: {\"git\": {\"url\": \"https://host/org/repo\", \"commit\": \"<40-digit sha>\", \"ref\": \"refs/heads/x\" (optional, where to find the commit), \"credential\": \"$cred:<name>\" or \"$ghapp:<name>\" (omit for a public repository), \"max_bytes\": <n> (optional, may only lower the limit), \"diff_base\": \"merge-base:default\" or a 40-digit sha (optional: also write a diff from that commit to this one, as _meta/diff.patch and _meta/numstat.json, or the names given in \"outputs\": {\"diff\", \"numstat\"} under _meta/)}}. The credential must be restricted to URLs covering this one. The answer gives counts, never file content; what was left out of the tree is listed in _meta/omitted.json. Needs \"source:git\" in volume_def_scopes and a host the operator allows."}
   },
@@ -737,7 +737,8 @@ func (v *VolumeDef) guardVolumeCreator(ctx context.Context, op, tenantID, name s
 const whoMayChangeVolume = "only its creator or an operator may change, delete or purge it, and a run only one that a run of the same token subject created"
 
 // heldFromCaller is guardVolumeCreator's rule for a creator already read:
-// holderCaller when the caller may act, else whose it is.
+// holderCaller when the caller may act, else whose it is. runPromoteHolder asks
+// it who promoted a definition.
 func heldFromCaller(ctx context.Context, creator store.DefPromoter) nameHolder {
 	if tools.IsOperatorPlane(ctx) {
 		return holderCaller

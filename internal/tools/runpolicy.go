@@ -168,6 +168,35 @@ type RunPolicy struct {
 	SpawnIndex int
 	// SpawnTimeoutMs is a parallel_spawn child's timeout_ms (0 = none).
 	SpawnTimeoutMs int
+
+	// NoStarter marks the policy of a team walk no run started: a person, a
+	// schedule or a webhook did. The zero grants beside it then mean "no
+	// parent", not "a parent that holds none", so each member holds its own
+	// definition's (CeilingFor), as a top-level run of that agent would. Set
+	// only where such a walk opens; a member's own children are narrowed by
+	// the member as ever, so it never reaches one.
+	NoStarter bool
+	// Declared is what the run's own definition grants, before any starting
+	// run narrowed it. It decides nothing: a refusal reads it to say which of
+	// the two lacks the grant.
+	Declared DeclaredGrants
+}
+
+// DeclaredGrants are a definition's own grants of the kinds whose refusal
+// names their source.
+type DeclaredGrants struct {
+	Workspace WorkspacePolicyValue
+	GitRemote GitRemotePolicyValue
+}
+
+// NarrowedByStarter is what a refusal adds when the run's own definition
+// declares the grant it lacks: only a starting run can have narrowed it. ""
+// when the definition does not declare it.
+func NarrowedByStarter(declared bool) string {
+	if !declared {
+		return ""
+	}
+	return " (its own definition does; the run that started this one does not hold it, and a started run holds no more than its starter)"
 }
 
 type ctxKeyRunPolicy struct{}
@@ -300,6 +329,8 @@ var inheritRules = map[string]inheritRule{
 	"CompactionOverride": ruleClear,   // consumed by this spawn (into Compaction)
 	"SpawnIndex":         ruleClear,   // this spawn's ledger index
 	"SpawnTimeoutMs":     ruleClear,   // this spawn's ledger bound
+	"NoStarter":          ruleClear,   // a walk's alone: a member is a parent like any other
+	"Declared":           ruleOwn,     // what this hop's definition grants, for its refusals
 }
 
 // InheritRule names the rule Inherit applies to the RunPolicy field named
@@ -310,12 +341,36 @@ func InheritRule(field string) string {
 	return string(inheritRules[field])
 }
 
+// CeilingFor returns p as the parent a child granted own is narrowed by. For
+// a walk no run started (NoStarter) there is no parent to narrow by, so each
+// grant that zero denies is the child's own; for every other parent it is p
+// unchanged. The spawn record keeps this ceiling, so a resumed member is
+// narrowed by what it was started with.
+//
+// The other narrowed fields need nothing here: zero already bounds nothing in
+// ToolModes, Volumes and FanoutCap, and a walk sets EphemeralWritable itself.
+func (p RunPolicy) CeilingFor(own RunPolicy) RunPolicy {
+	if !p.NoStarter {
+		return p
+	}
+	p.DesignDef = own.DesignDef
+	p.Crypto = own.Crypto
+	p.Restore = own.Restore
+	p.Release = own.Release
+	p.DocumentSync = own.DocumentSync
+	p.GitRemote = own.GitRemote
+	p.Workspace = own.Workspace
+	p.Webhooks = own.Webhooks
+	return p
+}
+
 // Inherit returns a spawned child's policy: for every field, its parent's (p),
 // its own definition's (c.Own), the narrower of the two, or nothing — as
 // inheritRules says. It is the one place a child's policy is decided; the
 // spawn path builds c and stamps the result.
 func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 	own := c.Own
+	p = p.CeilingFor(own)
 	parentCompaction, parentContext, parentPromptCache := p.Compaction, p.Context, p.PromptCache
 	if c.LocksOverrides {
 		parentCompaction, parentContext, parentPromptCache = nil, nil, nil
@@ -367,9 +422,10 @@ func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 		Compaction:  config.MergeCompaction(config.MergeCompaction(own.Compaction, parentCompaction), p.CompactionOverride),
 		Context:     config.MergeContext(own.Context, parentContext),
 		PromptCache: config.MergePromptCache(own.PromptCache, parentPromptCache),
+		Declared:    own.Declared,
 		// CompactionOverride, SpawnIndex, SpawnTimeoutMs: zero. They were the
 		// spawn's request, and a child that spawns without them must not pass
-		// them on.
+		// them on. NoStarter: zero, since this child has a parent to give.
 	}
 }
 

@@ -23,14 +23,14 @@ func runCtx(tenant string, p *auth.Principal, tier tools.Tier) context.Context {
 	return tools.WithRunID(tools.WithCallerTier(ctx, tier), "r_run")
 }
 
-// TestRunPromoteGuard_ARunPromotesOnlyOverANameNobodyHoldsOrARunPromoted (RFC
-// HP addendum 2026-12-10, findings B-1, D-N1, B-3): inside a run, whoever
-// started it — a member, the tenant's operator, the legacy token, open mode —
-// a promote is allowed over a free name and over a name whose tenant active
-// version a run promoted, and refused over a static or bundled definition, an
+// TestRunPromoteGuard_ARunDoesNotPromoteOverWhatNoRunPromoted (RFC HP addendum
+// 2026-12-10, findings B-1, D-N1, B-3): inside a run, whoever started it — a
+// member, the tenant's operator, the legacy token, open mode — a promote is
+// allowed over a free name and refused over a static or bundled definition, an
 // operator's or a member's promote, a shared-tier active, an unrecorded and a
-// nobody-class pointer. Every family, the default tenant "" included.
-func TestRunPromoteGuard_ARunPromotesOnlyOverANameNobodyHoldsOrARunPromoted(t *testing.T) {
+// nobody-class pointer. Every family, the default tenant "" included. Whose
+// run's version a run may take is def_holder_subject_test.go.
+func TestRunPromoteGuard_ARunDoesNotPromoteOverWhatNoRunPromoted(t *testing.T) {
 	ref := func(subject, class string) *authz.SubjectRef {
 		return &authz.SubjectRef{TenantID: "acme", Subject: subject, Class: class}
 	}
@@ -47,7 +47,6 @@ func TestRunPromoteGuard_ARunPromotesOnlyOverANameNobodyHoldsOrARunPromoted(t *t
 		"open mode run": func(tn string) context.Context { return runCtx(tn, nil, tools.TierOperatorPlane) },
 	}
 	byRun := store.DefPromoter{Subject: ref("carol", "member"), Class: store.DefPromoterRun}
-	byOpenRun := store.DefPromoter{Class: store.DefPromoterRun}
 	byOperator := store.DefPromoter{Subject: ref("ops", "tenant"), Class: store.DefPromoterOperator}
 	byMember := store.DefPromoter{Subject: ref("dev", "member"), Class: store.DefPromoterMember}
 	byNobody := store.DefPromoter{Class: store.DefPromoterNobody}
@@ -66,8 +65,6 @@ func TestRunPromoteGuard_ARunPromotesOnlyOverANameNobodyHoldsOrARunPromoted(t *t
 				}
 				cases := []tcase{
 					{name: "free-name", seed: func() {}, allowed: true},
-					{name: "run-name", seed: func() { f.seed(t, st, tenant, "run-name", byRun) }, allowed: true},
-					{name: "open-run-name", seed: func() { f.seed(t, st, tenant, "open-run-name", byOpenRun) }, allowed: true},
 					{name: "operator-name", seed: func() { f.seed(t, st, tenant, "operator-name", byOperator) }, wantClass: "an operator"},
 					{name: "member-name", seed: func() { f.seed(t, st, tenant, "member-name", byMember) }, wantClass: "a member"},
 					{name: "unrecorded-name", seed: func() { f.seed(t, st, tenant, "unrecorded-name", store.DefPromoter{}) }, wantClass: "an unknown holder"},
@@ -220,9 +217,9 @@ func TestAgentDef_ARunWithAnyScopeCannotPromoteAPromptOnlyForkOverTheOwnersAgent
 // 2026-12-10): through each family's own tool, a run is refused making its
 // version active over an operator's name by create with promote, fork with
 // promote, promote, and the ops that free a held name, while a fork without
-// promote stays open; a run's own new name takes every path, and a second run
-// started by someone else may promote over it. HookDef refuses every op inside
-// a run, so it is held to the refusal alone.
+// promote stays open; a run's own new name takes every path, an operator's run
+// may promote over it, and dev's run may not take it back. HookDef
+// refuses every op inside a run, so it is held to the refusal alone.
 func TestRunPromoteGuard_EveryPromotePathOfEveryFamilyAsksIt(t *testing.T) {
 	for _, f := range guardPathFamilies(t) {
 		t.Run(f.name, func(t *testing.T) {
@@ -282,23 +279,33 @@ func TestRunPromoteGuard_EveryPromotePathOfEveryFamilyAsksIt(t *testing.T) {
 				t.Errorf("the operator could not promote the run's proposal: %s", text)
 			}
 
-			// A run's own name, then another run's promote over it.
+			// A run's own name: a run of the same subject promotes over it, and an
+			// operator's run does. Then it is the operator's run's, so dev's run
+			// does not take it back.
 			if _, text, refused := f.exec(runA, create(mine, f.overlay)); refused {
 				t.Fatalf("a run's create of a free name: %s", text)
 			}
-			if _, text, refused := f.exec(runB, fork(mine, true)); refused {
-				t.Errorf("another run's fork with promote over a run's name: %s", text)
-			}
-			inactive, text, refused := f.exec(runA, fork(mine, false))
+			next, text, refused := f.exec(runA, fork(mine, false))
 			if refused {
-				t.Fatalf("a run's fork of a run's name: %s", text)
+				t.Fatalf("a run's fork of its own name: %s", text)
 			}
-			if _, text, refused := f.exec(runA, `{"op":"promote","def_id":"`+inactive["def_id"].(string)+`"}`); refused {
-				t.Errorf("a run's promote over a run's name: %s", text)
+			nextID := next["def_id"].(string)
+			promoteNext := `{"op":"promote","def_id":"` + nextID + `"}`
+			if _, text, refused := f.exec(runA, promoteNext); refused {
+				t.Errorf("a run's promote over its own subject's run's version: %s", text)
+			}
+			if _, text, refused := f.exec(runB, fork(mine, true)); refused {
+				t.Errorf("an operator's run's fork with promote over a run's name: %s", text)
+			}
+			if _, text, refused := f.exec(runA, promoteNext); !refused || !strings.Contains(text, "held by a run") {
+				t.Errorf("a run's promote over another subject's run's version: refused=%v %s", refused, text)
+			}
+			if _, text, refused := f.exec(runB, promoteNext); refused {
+				t.Errorf("an operator's run's promote over a run's name: %s", text)
 			}
 			for _, input := range f.extra {
-				if _, text, refused := f.exec(runB, input(inactive["def_id"].(string), mine)); refused {
-					t.Errorf("%s over a run's name: %s", input(inactive["def_id"].(string), mine), text)
+				if _, text, refused := f.exec(runB, input(nextID, mine)); refused {
+					t.Errorf("%s over a run's name: %s", input(nextID, mine), text)
 				}
 			}
 		})

@@ -522,6 +522,9 @@ func (s *Server) resumePausedRun(run store.Run) error {
 		return err
 	}
 	r.defaultRunConfig()
+	if err := r.resolveVolumes(); err != nil {
+		return err
+	}
 	r.buildToolset()
 	r.buildPrompt()
 	r.restoreChildren()
@@ -1204,15 +1207,19 @@ func isSubRun(run store.Run) bool {
 // its definition's are exactly the widening this guards against. The empty
 // policy is Active, not the zero value, so any child it spawns is narrowed to
 // nothing too rather than resolved as if its parent were unconfined.
-func (s *Server) resumedVolumePolicy(ctx context.Context, run store.Run, rec *spawnRecord, def config.AgentDef) tools.VolumePolicyValue {
+func (s *Server) resumedVolumePolicy(ctx context.Context, run store.Run, rec *spawnRecord, def config.AgentDef) (tools.VolumePolicyValue, error) {
 	if !isSubRun(run) {
 		return s.volumePolicyForAgent(ctx, def)
 	}
 	if rec == nil {
 		slog.Warn("resume: sub-run has no recorded volume ceiling; its parent's volumes are unknown, so it resumes with none", "run_id", run.ID)
-		return tools.VolumePolicyValue{Active: true}
+		return tools.VolumePolicyValue{Active: true}, nil
 	}
-	return s.childVolumePolicy(ctx, s.recordedParentVolumes(ctx, rec.Volumes), def)
+	parent, err := s.recordedParentVolumes(ctx, rec.Volumes)
+	if err != nil {
+		return tools.VolumePolicyValue{}, err
+	}
+	return s.childVolumePolicy(ctx, parent, def)
 }
 
 // resumedCryptoPolicy is the Crypto grant a resumed run gets back: its
@@ -1344,22 +1351,26 @@ func resumedWebhooks(run store.Run, rec *spawnRecord, def config.AgentDef) *tool
 // resolved now, by the same lookup a fresh run uses, so the record can never
 // introduce a path. A name that no longer resolves is dropped (narrower), and a
 // volume that has since become read-only stays read-only.
-func (s *Server) recordedParentVolumes(ctx context.Context, rec volumeCeilingRecord) tools.VolumePolicyValue {
+func (s *Server) recordedParentVolumes(ctx context.Context, rec volumeCeilingRecord) (tools.VolumePolicyValue, error) {
 	if !rec.Active {
-		return tools.VolumePolicyValue{}
+		return tools.VolumePolicyValue{}, nil
 	}
 	out := tools.VolumePolicyValue{Active: true}
 	if len(rec.Bindings) == 0 {
 		// Not handed to volumePolicyForAgent: an empty list there means
 		// "undeclared", which binds the operator's default volume.
-		return out
+		return out, nil
 	}
 	names := make([]string, 0, len(rec.Bindings))
 	for _, b := range rec.Bindings {
 		names = append(names, b.Name)
 	}
 	now := make(map[string]tools.VolumeBinding, len(names))
-	for _, b := range s.volumePolicyForAgent(ctx, config.AgentDef{Volumes: names}).Bindings {
+	held, err := s.volumePolicyForAgent(ctx, config.AgentDef{Volumes: names})
+	if err != nil {
+		return tools.VolumePolicyValue{}, err
+	}
+	for _, b := range held.Bindings {
 		now[b.Name] = b
 	}
 	for _, b := range rec.Bindings {
@@ -1372,7 +1383,7 @@ func (s *Server) recordedParentVolumes(ctx context.Context, rec volumeCeilingRec
 			Fence: cur.Fence,
 		})
 	}
-	return out
+	return out, nil
 }
 
 // flagRunUnresumable marks a paused run terminal so a restored-but-unresumable
@@ -2264,10 +2275,12 @@ func (s *Server) recordedCallerACLFor(ctx context.Context, o *aclOriginRecord, s
 // resumedPolicySource is what a resumed run's policy is rebuilt from beyond its
 // definition: its row and its configuration record, which kept what it
 // inherited when it started. The caller adds its tool set and core blocks,
-// re-derived from the definition like its prompt. A sub-run's policy built
+// re-derived from the definition like its prompt. volumes is what
+// resumedVolumePolicy read, taken as a parameter because that read can fail
+// and no caller may leave it out. A sub-run's policy built
 // from this matches the one Inherit gave it live
 // (TestResume_SubRunPolicyMatchesItsLiveSpawn).
-func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg runConfigRecord, agentDef config.AgentDef) runPolicySource {
+func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg runConfigRecord, agentDef config.AgentDef, volumes tools.VolumePolicyValue) runPolicySource {
 	// RFC DC P2: the resumed run's fan-out width, so its children are as narrow
 	// as the original's were. A sub-run's is the one its spawn recorded — what
 	// it ran with live — narrowed by its definition again, as Inherit narrows
@@ -2300,10 +2313,8 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 		// leaves the operator floor as the only bound, exactly as before.
 		Hosts: runCfg.hostPolicy(),
 		// Volume confinement (RFC AH attach-gap fix): without it a volume-bound
-		// agent would resume with no volume policy at all. A top-level run's is
-		// its agent's own; a sub-run's is narrowed to its parent's, as it was
-		// live.
-		Volumes: s.resumedVolumePolicy(ctx, run, runCfg.Spawn, agentDef),
+		// agent would resume with no volume policy at all.
+		Volumes: volumes,
 		// Read-only ephemeral volumes: what the run started with, read from its
 		// record, or what its definition says now. Either is enough, so a
 		// definition that gained the setting during the pause applies, and one

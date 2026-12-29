@@ -73,6 +73,36 @@ func TestCredentialDefTool_CreateGetIsMetadataOnly(t *testing.T) {
 	}
 }
 
+// A client keeps the updated_at its own write answered and compares it with a
+// later get, to tell whether the credential is still the one it wrote. The
+// comparison is of the text, so the two must be the same text.
+func TestCredentialDefTool_AWriteAnswersTheTimesTheNextGetGives(t *testing.T) {
+	c, ctx := credFixture(t, "u1", testKEK())
+	for _, w := range []struct{ name, body string }{
+		{"s", `{"op":"create","scope":"tenant","name":"s","value":"v1","expires_at":"2199-01-02T03:04:05.123456789Z"}`},
+		{"s", `{"op":"create","scope":"tenant","name":"s","value":"v2"}`},
+		{"k", `{"op":"generate","scope":"tenant","name":"k","key_type":"hmac-sha256"}`},
+		{"k", `{"op":"rotate","scope":"tenant","name":"k"}`},
+	} {
+		wrote, res := credExec(t, c, ctx, w.body)
+		if res.IsError {
+			t.Fatalf("%s: %q", w.body, res.Text)
+		}
+		read, res := credExec(t, c, ctx, `{"op":"get","scope":"tenant","name":"`+w.name+`"}`)
+		if res.IsError {
+			t.Fatalf("get %s: %q", w.name, res.Text)
+		}
+		for _, field := range []string{"created_at", "updated_at", "expires_at"} {
+			if wrote[field] != read[field] {
+				t.Errorf("%s: the write answered %s %v, the next get %v", w.body, field, wrote[field], read[field])
+			}
+		}
+		if wrote["updated_at"] == nil {
+			t.Errorf("%s: no updated_at in the answer", w.body)
+		}
+	}
+}
+
 func TestCredentialDefTool_UserScopeStampsOwnSubject(t *testing.T) {
 	// user u1 stores a user-scoped token.
 	c1, ctx1 := credFixture(t, "u1", testKEK())

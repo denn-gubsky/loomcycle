@@ -174,7 +174,7 @@ tools it matches, its body, its fail mode and timeout.
 - Retiring or un-retiring the ACTIVE version changes what every reference to
   the name in the tenant gets, so it is held to the same rule as `promote`:
   only the name's holder or an operator, and inside a run only a hook a run
-  promoted. Another version is retired freely.
+  of the same subject promoted. Another version is retired freely.
 
 Surfaces: `POST /v1/_hookdef` (and `GET /v1/_hookdef/names`), the MCP tool
 `hookdef`, the gRPC `HookDef` RPC, and the TS / Python adapters (`hookDef` /

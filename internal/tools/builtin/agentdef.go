@@ -99,6 +99,11 @@ type AgentDef struct {
 	// a core for good. Nil (tests): codejs.Validate, with no such limit.
 	CompileCode func(ctx context.Context, src string) error
 
+	// AuthConfigured reports whether callers must authenticate. Only when it
+	// says no does a run that names no caller count as an operator's for a
+	// registered name. Nil reads as configured.
+	AuthConfigured func(context.Context) bool
+
 	// Audit records an operator taking an agent's no-trace mode or its
 	// override lock off (the deployment audit sink). Nil = no audit sink: the process log line
 	// is then the record.
@@ -647,7 +652,7 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 		resp := rowResponse(active, true)
 		resp["deduplicated"] = true
 		if in.RetireOthers {
-			if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "create", tenantID, in.Name); err != nil {
+			if err := a.memberPromoteGuard(ctx, "create", tenantID, in.Name); err != nil {
 				return errResult(err.Error()), nil
 			}
 			retired, err := a.setActive(ctx, tenantID, in.Name, active.DefID, ident.AgentID, true)
@@ -687,7 +692,7 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 		// RunIdentityValue today; carried via the run ctx separately.
 	}
 	if in.Promote == nil || *in.Promote {
-		if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "create", tenantID, in.Name); err != nil {
+		if err := a.memberPromoteGuard(ctx, "create", tenantID, in.Name); err != nil {
 			return errResult(err.Error()), nil
 		}
 	}
@@ -923,7 +928,7 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 		OperatorAuthored: tools.IsOperatorPlane(ctx),
 	}
 	if in.Promote != nil && *in.Promote {
-		if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "fork", tenantID, in.Name); err != nil {
+		if err := a.memberPromoteGuard(ctx, "fork", tenantID, in.Name); err != nil {
 			return errResult(err.Error()), nil
 		}
 	}
@@ -1152,7 +1157,7 @@ func (a *AgentDef) execPromote(ctx context.Context, policy tools.AgentDefPolicyV
 	if err := a.admitOverrideLockChange(ctx, "promote", ident.TenantID, row.Name, target); err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "promote", ident.TenantID, row.Name); err != nil {
+	if err := a.memberPromoteGuard(ctx, "promote", ident.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
 	// RFC N: promote within the agent's own tenant. AgentDefSetActive
@@ -1198,7 +1203,7 @@ func checkRetireOthers(in agentDefInput) error {
 // writes nothing; the guard is asked again here so that no path to the pointer
 // can skip it (RFC HP §3).
 func (a *AgentDef) setActive(ctx context.Context, tenantID, name, defID, agentID string, retireOthers bool) ([]string, error) {
-	if err := memberPromoteGuard(ctx, a.Store, defFamilyAgent, a.staticAgent, "promote", tenantID, name); err != nil {
+	if err := a.memberPromoteGuard(ctx, "promote", tenantID, name); err != nil {
 		return nil, err
 	}
 	if !retireOthers {

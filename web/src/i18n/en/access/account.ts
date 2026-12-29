@@ -66,7 +66,7 @@ export const accessAccount = {
   "access.account.passkeys.add": "Add a passkey",
 
   // LinkedSignIns.
-  "access.account.links.confirmUnlink": "Unlink {label}? Everything signed in with it is signed out. If your user was created by {label}, signing in with it again links it again.",
+  "access.account.links.confirmUnlink": "Unlink {label}? Everything signed in with it is signed out. The account can sign in again only after you link it while signed in another way, or an administrator links it. If you have no other way to sign in, you will need an administrator.",
   "access.account.links.linked": "Linked {label}.",
   "access.account.links.signInAgainWith": "Sign in again with {label}",
   "access.account.links.signOutAndIn": "Sign out and sign in again, then link the account within a few minutes.",
@@ -81,6 +81,8 @@ export const accessAccount = {
   "access.account.links.error.link_needs_own_session": "Link accounts from your own signed-in browser session.",
   "access.account.links.error.link_failed":
     "The account could not be linked. It may belong to someone else, or the sign-in was not fresh.",
+  "access.account.links.error.account_unlinked":
+    "This account was unlinked, and you cannot link it again yourself. Ask your administrator.",
   "access.account.links.error.too_many_attempts": "Too many sign-in attempts. Wait a few minutes and try again.",
   "access.account.links.error.other": "The account could not be linked — try again.",
 } as const satisfies Catalog;
