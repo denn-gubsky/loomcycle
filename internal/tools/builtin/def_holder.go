@@ -38,7 +38,8 @@ const (
 	holderOperator
 	holderUnknown
 	// holderRun is a version promoted inside a run (store.DefPromoterRun):
-	// held for a member off-run, free for a later run (runPromoteHolder).
+	// free for that subject's own calls and runs (classifyHolder), held for
+	// anybody else but an operator's (runPromoteHolder).
 	holderRun
 	// holderAMember is a member's promote as a run reads it: the run may be
 	// that member's own, so the refusal does not say "another".
@@ -72,9 +73,13 @@ func (h nameHolder) refusalWords() string {
 //     recorded as nobody.
 //   - inside a run, whatever principal started it (RFC HP addendum
 //     2026-12-10), a name nobody holds or one whose tenant active version was
-//     itself promoted inside a run (runPromoteHolder). A run reads the web,
-//     so one injected turn must not replace a bundled or operator-held
-//     definition that later sessions load.
+//     itself promoted inside a run of the same subject (runPromoteHolder). A
+//     run reads the web, so one injected turn must not replace a bundled or
+//     operator-held definition that later sessions load.
+//
+// An agent's name is also held while register_agent has it
+// (registrationHolder). Retiring puts no version in service, so it is not asked
+// that.
 //
 // A fork without promote stays open, so the caller may still propose a
 // version for the holder to promote. An unstamped ctx is a run (TierRun is the
@@ -104,6 +109,11 @@ func memberPromoteGuard(ctx context.Context, st store.Store, fam defFamily, stat
 	if err != nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
+	if fam == defFamilyAgent && op != "retire" && (h == holderNobody || h == holderCaller) {
+		if h, err = registrationHolder(ctx, st, h, tenantID, name); err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
+	}
 	switch h {
 	case holderNobody, holderCaller:
 		return nil
@@ -114,11 +124,15 @@ func memberPromoteGuard(ctx context.Context, st store.Store, fam defFamily, stat
 // runPromoteHolder reads who holds name for a promote inside a run. A static
 // or bundled definition is operator-held whatever the pointer says, so a name
 // the operator ships later is not left to a run's earlier version. Else the
-// tenant's active pointer decides: promoted inside a run (in this tenant: the
-// pointer is the tenant's) reads as the caller's, any other recorded or
-// unrecorded promoter as held. With no tenant pointer, a shared-tier active
-// is operator-held (D4), and nothing at all is nobody's. For the default
-// tenant "" its pointer is the tenant's own and is read first.
+// tenant's active pointer decides (heldFromCaller): promoted inside a run of
+// the caller's subject, or by a run that records nobody when this one does not
+// either, it is the caller's; any other promoter's is held. Were another
+// member's run free to take, the member behind this one could then promote the
+// version outside a run and hold a name it did not make (RFC HP amendment
+// 2026-12-29). A run an operator started is not narrowed by that. With no
+// tenant pointer, a shared-tier active is operator-held (D4), and nothing at
+// all is nobody's. For the default tenant "" its pointer is the tenant's own
+// and is read first.
 func runPromoteHolder(ctx context.Context, st store.Store, fam defFamily, static func(string) bool, tenantID, name string) (nameHolder, error) {
 	if st == nil {
 		return holderUnknown, fmt.Errorf("no definition store to read the holder of %q", name)
@@ -131,13 +145,10 @@ func runPromoteHolder(ctx context.Context, st store.Store, fam defFamily, static
 		return holderUnknown, err
 	}
 	if found {
-		switch p.Class {
-		case store.DefPromoterRun:
+		if p.Class == store.DefPromoterRun && operatorStarted(ctx) {
 			return holderCaller, nil
-		case store.DefPromoterMember:
-			return holderAMember, nil
 		}
-		return classifyHolder(p, nil), nil
+		return heldFromCaller(ctx, p), nil
 	}
 	if tenantID != "" {
 		_, found, err := activeDefPromoter(ctx, st, fam, "", name)
@@ -149,6 +160,47 @@ func runPromoteHolder(ctx context.Context, st store.Store, fam defFamily, static
 		}
 	}
 	return holderNobody, nil
+}
+
+// registrationHolder is h, who holds the agent name by its definitions, unless a
+// live register_agent row holds it instead. A run resolves the tenant's row
+// before any version, and it records nobody who registered it, so the holder is
+// unknown (as for an agent's credentials, CredentialDef.agentHolder). A
+// shared-tier row, an operator's as a shared version is (D4), counts only when
+// nobody holds the name: a tenant's own version is resolved before it.
+//
+// A run that records nobody is not narrowed: it is open mode, or a trigger the
+// operator's yaml declares.
+func registrationHolder(ctx context.Context, st store.Store, h nameHolder, tenantID, name string) (nameHolder, error) {
+	if !tools.IsOffRunPlane(ctx) && (operatorStarted(ctx) || tools.AuthorACLOwner(ctx) == nil && !tools.AuthorIsolated(ctx)) {
+		return h, nil
+	}
+	if registered, err := registeredAgent(ctx, st, tenantID, name); err != nil || registered {
+		return holderUnknown, err
+	}
+	if h != holderNobody || tenantID == "" {
+		return h, nil
+	}
+	registered, err := registeredAgent(ctx, st, "", name)
+	switch {
+	case err != nil:
+		return holderUnknown, err
+	case registered:
+		return holderOperator, nil
+	}
+	return h, nil
+}
+
+// registeredAgent reports a live register_agent row of name in tenantID.
+func registeredAgent(ctx context.Context, st store.Store, tenantID, name string) (bool, error) {
+	_, err := st.DynamicAgentGet(ctx, tenantID, name)
+	switch {
+	case err == nil:
+		return true, nil
+	case isNotFound(err):
+		return false, nil
+	}
+	return false, fmt.Errorf("read whether agent %q is registered: %w", name, err)
 }
 
 // nameHolderOf reads who holds name in tenantID, in the order a run of the

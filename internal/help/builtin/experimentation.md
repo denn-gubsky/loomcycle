@@ -113,6 +113,11 @@ New `Agent` spawns of `reviewer` (without `def_id`) now use v2.
 Older sub-runs still in flight are unaffected (they pinned their
 own def_id at spawn time).
 
+A promote is refused (`held by ...`) over a name someone else holds: inside a
+run, any but a name nobody holds or one a run of the same subject promoted.
+While an agent is registered under the name (`register_agent`), only an operator
+may promote. Leave the fork unpromoted for the holder or an operator.
+
 ## Rollback
 
 If v2 degrades production, promote any prior def_id (including v1):
