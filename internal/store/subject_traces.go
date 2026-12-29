@@ -46,6 +46,7 @@ const (
 	SubjectTraceChannelPublisher  = "channel_publisher_names"
 	SubjectTraceDefinitionHolders = "definition_holder_names"
 	SubjectTraceConfigAuthors     = "config_author_names"
+	SubjectTraceCredentialWriters = "credential_writer_names"
 )
 
 // The families whose rows stay as they are: an erasure reports them.
@@ -70,6 +71,7 @@ func SubjectTraceErasedFamilies() []string {
 		SubjectTraceEvaluations, SubjectTraceChatIndex, SubjectTraceMemoryQueue,
 		SubjectTraceWebhookArms, SubjectTraceOutboundWebhooks,
 		SubjectTraceChannelPublisher, SubjectTraceDefinitionHolders, SubjectTraceConfigAuthors,
+		SubjectTraceCredentialWriters,
 	}
 }
 
