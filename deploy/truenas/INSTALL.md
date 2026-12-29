@@ -10,7 +10,7 @@ Replace `APPS2` with your pool name, `PG_HOST` with your Postgres host,
 you use local models), and fill the `CHANGE_ME` / `PASTE_…` placeholders throughout. **All secrets live in an external env file (Phase 4) —
 never in the YAML you paste into the TrueNAS UI.**
 
-> **Image.** This walkthrough uses the distroless **`denngubsky/loomcycle:1.195.0`**
+> **Image.** This walkthrough uses the distroless **`denngubsky/loomcycle:1.196.0`**
 > image: no shell and no toolchain. Agents do not run commands in the runtime's
 > container; they run them in a workspace on a workspace worker (the `Workspace`
 > tool). The [browser + workspace variant](#browser--workspace-variant) below adds a
@@ -205,14 +205,14 @@ Notes:
 name: loomcycle
 services:
   loomcycle-migrate:
-    image: denngubsky/loomcycle:1.195.0
+    image: denngubsky/loomcycle:1.196.0
     user: "65532:65532"
     restart: "no"
     command: ["migrate", "up"]
     env_file:
       - /mnt/APPS2/loomcycle/config/loomcycle.secrets.env   # PG DSNs come from here
   loomcycle:
-    image: denngubsky/loomcycle:1.195.0
+    image: denngubsky/loomcycle:1.196.0
     user: "65532:65532"
     restart: unless-stopped
     depends_on:
@@ -274,7 +274,7 @@ services:
       retries: 5
       start_period: 20s
   conversion-worker:                # file conversion, out of the runtime (see "Conversion workers")
-    image: denngubsky/loomcycle-worker:1.195.0   # same release as the runtime
+    image: denngubsky/loomcycle-worker:1.196.0   # same release as the runtime
     restart: unless-stopped
     depends_on:
       loomcycle:
@@ -634,7 +634,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
    and its `--id`, so one `workers:attach` token serves both), with its own `--id`:
    ```yaml
      workspace-worker-dev:
-       image: denngubsky/loomcycle-ws-worker:1.195.0   # the same release as workspace-worker
+       image: denngubsky/loomcycle-ws-worker:1.196.0   # the same release as workspace-worker
        command: [--role, workspace, --id, ws-dev]      # keep the id across restarts
        restart: unless-stopped
        depends_on:
@@ -662,7 +662,7 @@ a workspace that asks for `go` or `cpp` on it. Guide:
        networks: [workers, dockerapi-dev]
 
      docker-filter-dev:
-       image: denngubsky/loomcycle-ws-worker:1.195.0
+       image: denngubsky/loomcycle-ws-worker:1.196.0
        command: [--role, docker-filter, --id, ws-dev]   # the dev worker's own id
        restart: unless-stopped
        environment: *wsdev-settings
