@@ -38,6 +38,11 @@ type Identity struct {
 	// completes. Empty for a run started outside the volume-aware run-start
 	// path (the ephemeral VolumeDef create op then refuses — no active run).
 	RootRunID string
+	// RootUnknown: the run was resumed and its ancestry could not be followed,
+	// so RootRunID is not the tree's top run but the resumed run itself, which
+	// its tree state is kept under. Inherited with RootRunID. Whoever is told
+	// the root (a hook) must be told nothing instead.
+	RootUnknown bool
 	// WalkID is the team walk this run belongs to, as a member or as a
 	// member's descendant: the walk_id of the run's own row. ParentContext
 	// cannot say it here, for it holds the ROOT's lineage, copied down before

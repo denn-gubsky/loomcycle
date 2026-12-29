@@ -86,8 +86,11 @@ type resumeAttempt struct {
 	runCtx    context.Context
 	cancelFn  context.CancelCauseFunc
 	rootRunID string
-	runSpan   trace.Span
-	meta      runStateMeta
+	// rootUnknown: rootRunID is this run's own id because its ancestry could
+	// not be followed.
+	rootUnknown bool
+	runSpan     trace.Span
+	meta        runStateMeta
 
 	rid        tools.RunIdentityValue
 	rc         *residentChild
@@ -660,6 +663,7 @@ func (r *resumeAttempt) openRunContext() {
 		RecapSessionOnEnd: agentDef.HistoryPreload != nil,
 	}
 	r.runCtx, r.cancelFn, r.rootRunID, r.runSpan, r.meta = runCtx, cancelFn, rootRunID, runSpan, meta
+	r.rootUnknown = rootErr != nil
 }
 
 // registerCancel claims the run in the cancel registry.
@@ -735,7 +739,8 @@ func (r *resumeAttempt) runIdentity() {
 		TenantID:      run.TenantID,
 		AgentID:       run.AgentID,
 		WalkID:        store.RunWalkID(run.ParentContext),
-		RootRunID:     rootRunID,     // the tree it was spawned into, not a new one
+		RootRunID:     rootRunID, // the tree it was spawned into, not a new one
+		RootUnknown:   r.rootUnknown,
 		SessionID:     run.SessionID, // restored from the run row, like every other durable field here
 		UserTier:      run.UserTier,
 		ModelTier:     usageModelTier(agentDef),

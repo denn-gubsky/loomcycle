@@ -23,6 +23,10 @@ type Def struct {
 	Body        DefBody   `json:"body"`
 	FailMode    FailMode  `json:"fail_mode,omitempty"`
 	TimeoutMs   int       `json:"timeout_ms,omitempty"`
+	// RootMetadataKeys names the keys of the root run's metadata the hook is
+	// sent (RunContext.RootMetadata). Only named keys are: a webhook may post
+	// to an outside address, so there is no way to ask for all of them.
+	RootMetadataKeys []string `json:"root_metadata_keys,omitempty"`
 }
 
 // DefMatch narrows a tool-event hook within whatever it is attached to.
@@ -127,6 +131,12 @@ func (d Def) Validate() error {
 	}
 	if d.TimeoutMs < 0 {
 		return fmt.Errorf("timeout_ms must be ≥ 0")
+	}
+	if len(d.RootMetadataKeys) > 0 && IsChannelPhase(d.Event) {
+		return fmt.Errorf("root_metadata_keys: a %s hook decides on a message, which belongs to no run", d.Event)
+	}
+	if err := validateRootMetadataKeys(d.RootMetadataKeys); err != nil {
+		return err
 	}
 	if len(d.Description) > MaxDescriptionBytes {
 		return fmt.Errorf("description is %d bytes; the limit is %d", len(d.Description), MaxDescriptionBytes)

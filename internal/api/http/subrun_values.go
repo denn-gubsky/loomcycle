@@ -604,6 +604,7 @@ func subRunIdentityValue(parentIdentity tools.RunIdentityValue, def config.Agent
 		TenantID:        parentIdentity.TenantID, // RFC L: sub-agents inherit the parent's authoritative tenant (same isolation boundary)
 		AgentID:         subAgentID,
 		RootRunID:       parentIdentity.RootRunID, // RFC AH Phase 2b: INHERIT the tree's root id (do NOT overwrite)
+		RootUnknown:     parentIdentity.RootUnknown,
 		WalkID:          walkID,
 		SessionID:       subSessionID,            // its OWN chat, not the parent's — a sub-agent gets a session of its own
 		UserTier:        parentIdentity.UserTier, // v0.8.2: sub-agents inherit parent's user_tier

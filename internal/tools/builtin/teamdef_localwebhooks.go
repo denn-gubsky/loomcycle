@@ -9,6 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/jsonpath"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/teamspec"
@@ -222,4 +223,50 @@ func (t *TeamDef) hookCredentialIssues(ctx context.Context, def teamgraph.Defini
 		}
 	}
 	return issues
+}
+
+// hookRootMetadataIssues refuses, from inside a run, an inline webhook that
+// lists root_metadata_keys: the run would choose the address the top run's
+// metadata is sent to, and that metadata was stated by whoever started the
+// tree. A fork may keep one its parent has, unchanged. The team's own agents
+// pass AgentDef's check, which lets a run change no hook at all.
+func hookRootMetadataIssues(ctx context.Context, def teamgraph.Definition, parent *teamgraph.Definition) []teamIssue {
+	if tools.RunID(ctx) == "" {
+		return nil
+	}
+	kept := map[string]bool{}
+	if parent != nil {
+		eachKeyedWebhook(*parent, func(_, _, body string) { kept[body] = true })
+	}
+	var issues []teamIssue
+	eachKeyedWebhook(def, func(path, name, body string) {
+		if !kept[body] {
+			issues = append(issues, refused(teamIssueGraphInvalid, path, fmt.Sprintf(
+				"team definition: %s: webhook %s: root_metadata_keys cannot be set on a webhook from inside a run; name a HookDef that lists the keys", path, name)))
+		}
+	})
+	return issues
+}
+
+// eachKeyedWebhook calls f for each inline webhook of def, the walk's and each
+// state's, that lists root_metadata_keys. body is the whole entry.
+func eachKeyedWebhook(def teamgraph.Definition, f func(path, name, body string)) {
+	visit := func(path string, events hooks.EventHooks) {
+		for _, entries := range events {
+			for _, e := range entries {
+				if e.Inline == nil || len(e.Inline.RootMetadataKeys) == 0 {
+					continue
+				}
+				b, _ := json.Marshal(e) // plain strings and numbers: cannot fail
+				f(path, e.Inline.Name, string(b))
+			}
+		}
+	}
+	visit("hooks", def.Hooks)
+	for i, st := range def.States {
+		visit(fmt.Sprintf("states[%d].handler.hooks", i), st.Handler.Hooks)
+		for _, events := range st.Handler.ToolHooks {
+			visit(fmt.Sprintf("states[%d].handler.tool_hooks", i), events)
+		}
+	}
 }

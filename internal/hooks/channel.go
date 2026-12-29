@@ -111,6 +111,9 @@ func ValidateChannelHooks(e EventHooks) error {
 			if err := entry.validate(); err != nil {
 				return fmt.Errorf("hooks.%s: %w", phase, err)
 			}
+			if entry.Inline != nil && len(entry.Inline.RootMetadataKeys) > 0 {
+				return fmt.Errorf("hooks.%s: inline webhook %s: root_metadata_keys: a channel's hook decides on a message, which belongs to no run", phase, entry.Inline.Name)
+			}
 		}
 	}
 	return nil
