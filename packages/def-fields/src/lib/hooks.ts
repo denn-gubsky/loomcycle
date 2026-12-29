@@ -17,6 +17,9 @@ export interface InlineWebhook {
   timeout_ms?: number;
   /** Sent with each call; a value may name a credential as $cred:<name>. */
   headers?: Record<string, string>;
+  /** Keys of the top run's metadata each call is sent. No control edits it;
+   *  it is carried so that editing the hook does not delete it. */
+  root_metadata_keys?: string[];
 }
 
 /** A HookDef name (optionally @version) or an inline webhook. */
@@ -82,6 +85,10 @@ function asEntry(v: unknown): HookEntry | null {
         if (typeof x === "string") h[k] = x;
       }
       if (Object.keys(h).length > 0) out.headers = h;
+    }
+    if (Array.isArray(o.root_metadata_keys)) {
+      const keys = o.root_metadata_keys.filter((k): k is string => typeof k === "string");
+      if (keys.length > 0) out.root_metadata_keys = keys;
     }
     return out;
   }

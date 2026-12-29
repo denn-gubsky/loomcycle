@@ -658,6 +658,11 @@ export const registry: Catalog = {
   "hookdef.match.tools.label": "Інструменти",
   "hookdef.match.tools.hint": "Точні назви інструментів або префікс, що закінчується на * (mcp__search__*).",
   "hookdef.match.tools.placeholder": "WebFetch",
+  "hookdef.root_metadata_keys.label": "Ключі метаданих верхнього запуску",
+  "hookdef.root_metadata_keys.hint":
+    "Ключі метаданих, з якими було розпочато запуск на вершині дерева. Тоді кожен виклик несе root_metadata лише з цими ключами, не більше 16. Ключ, якого в того запуску немає, пропускається, тож хук, який щось охороняє, має відмовляти за його відсутності. Не для channel_publish.",
+  "hookdef.root_metadata_keys.placeholder": "project",
+  "hookdef.root_metadata_keys.unsetMeans": "метадані не надсилаються",
   "hookdef.body.label": "Тіло",
   "hookdef.body.hint":
     "Обов’язкове поле. Тіло code-js визначає function hook(ev) і повертає рішення; тіло http надсилає подію на URL і читає рішення з відповіді.",

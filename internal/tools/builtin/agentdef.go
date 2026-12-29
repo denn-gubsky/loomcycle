@@ -2931,6 +2931,12 @@ func sameHooks(def mergedDef, parent json.RawMessage) bool {
 			return false
 		}
 	}
+	return sameHookSets(def.Hooks, def.ToolHooks, p.Hooks, p.ToolHooks)
+}
+
+// sameHookSets compares two sets of hooks by content; an absent map and an
+// empty one are the same.
+func sameHookSets(aHooks hooks.EventHooks, aTools hooks.ToolHooks, bHooks hooks.EventHooks, bTools hooks.ToolHooks) bool {
 	canon := func(v any) string {
 		b, _ := json.Marshal(v)
 		if s := string(b); s != "null" && s != "{}" {
@@ -2938,7 +2944,7 @@ func sameHooks(def mergedDef, parent json.RawMessage) bool {
 		}
 		return ""
 	}
-	return canon(def.Hooks) == canon(p.Hooks) && canon(def.ToolHooks) == canon(p.ToolHooks)
+	return canon(aHooks) == canon(bHooks) && canon(aTools) == canon(bTools)
 }
 
 // boolPtrCopy copies an optional bool so a merged def never aliases its source.

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { HOOK_EVENT_HINTS } from "../lib/hooks";
+import { HOOK_EVENT_HINTS, asEventHooks } from "../lib/hooks";
 import { hookDefRegistry } from "./hookdef";
 
 // Drift guard: the registry must cover exactly what a HookDef stores. The keys
@@ -47,5 +47,27 @@ describe("hookDefRegistry matches hooks.Def", () => {
   it("every field folds under a declared group", () => {
     const groups = new Set(hookDefRegistry.groups.map((g) => g.id));
     for (const f of hookDefRegistry.fields) expect(groups.has(f.group), f.key).toBe(true);
+  });
+});
+
+// The same guard for the inline webhook, whose parser copies key by key: a field
+// it misses is deleted from the definition by the next edit in the Web UI.
+describe("the inline webhook parser matches hooks.Inline", () => {
+  const entryFile = fileURLToPath(new URL("../../../../internal/hooks/entry.go", import.meta.url));
+  // One value of the right type per field. A field added in Go needs one here,
+  // and the parser then has to keep it.
+  const sample = {
+    name: "gate",
+    url: "https://h.example/g",
+    fail_mode: "closed",
+    timeout_ms: 800,
+    headers: { "X-Key": "$cred:k" },
+    root_metadata_keys: ["project"],
+  };
+
+  it("keeps every field of the stored webhook", () => {
+    if (!existsSync(entryFile)) return;
+    expect(Object.keys(sample).sort()).toEqual(goJSONKeys(readFileSync(entryFile, "utf8"), "Inline"));
+    expect(asEventHooks({ pre: [sample] })).toEqual({ pre: [sample] });
   });
 });
