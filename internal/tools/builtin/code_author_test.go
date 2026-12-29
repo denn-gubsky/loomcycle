@@ -98,17 +98,8 @@ func (c codeCaller) ctx(t *testing.T, mode authz.Mode, inRun bool, rules ...auth
 	t.Helper()
 	const tenant = "acme"
 	ctx := authz.WithMode(context.Background(), mode)
-	allow := func(actions []string, resources ...string) authz.Rule {
-		return authz.Rule{Effect: authz.Allow, Actions: actions, Resources: resources}
-	}
-	rules = append(rules,
-		allow([]string{"author", "retire", "read", "manage"}, "def:*"),
-		allow([]string{"run", "read", "spawn", "steer", "cancel", "review"}, "agent:*"),
-		allow([]string{"invoke"}, "tool:*", "mcp:*"),
-		allow([]string{"invoke", "read", "author"}, "skill:*"),
-		allow([]string{"read", "write", "mount"}, "volume:*"),
-		allow([]string{"read", "write"}, "memory:*", "sqlmem:*"),
-		allow([]string{"use"}, "model:*", "tier:*"))
+	// The rules, and what a member of the tenant holds by default.
+	rules = append(rules, authz.Baselines()[authz.BaselineMember].Rules...)
 	eff, err := authz.Compile(authz.Input{Subject: authz.Subject{TenantID: tenant, ID: "someone"},
 		Bindings: []authz.Binding{{ACL: "all", SubjectKind: authz.SubjectTenant}},
 		ACLs:     map[string]authz.ACLVersion{"all": {ACL: authz.ACL{Name: "all", Rules: rules}}}, Now: time.Now()})
