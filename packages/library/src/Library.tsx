@@ -931,6 +931,7 @@ interface HookDefBody {
   body?: { kind?: string; code?: string; url?: string; headers?: Record<string, string> };
   fail_mode?: string;
   timeout_ms?: number;
+  root_metadata_keys?: string[];
 }
 
 function renderHookDefinition(row: DefRow) {
@@ -959,6 +960,16 @@ function HookDefinition({ row }: { row: DefRow }) {
           <div className="def-pill-row">
             {d.match.tools.map((t) => (
               <span key={t} className="def-pill mono">{t}</span>
+            ))}
+          </div>
+        </div>
+      )}
+      {d.root_metadata_keys && d.root_metadata_keys.length > 0 && (
+        <div className="def-field">
+          <span className="def-field-label">{t("def.hook.rootMetadataKeys")}</span>
+          <div className="def-pill-row">
+            {d.root_metadata_keys.map((k) => (
+              <span key={k} className="def-pill mono">{k}</span>
             ))}
           </div>
         </div>

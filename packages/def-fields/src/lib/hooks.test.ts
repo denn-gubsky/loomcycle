@@ -20,6 +20,16 @@ describe("reading stored hooks", () => {
     ]);
   });
 
+  // What the editor does on every change: parse the whole stored map, write it
+  // back. A key the parser does not copy is lost from the definition.
+  it("an inline webhook keeps its root_metadata_keys through parse and write", () => {
+    const stored = { pre: [{ name: "gate", url: "https://h.example/g", root_metadata_keys: ["project", "ticket"] }] };
+    const written = pruneEventHooks(asEventHooks(stored));
+    expect(JSON.parse(JSON.stringify(written))).toEqual(stored);
+    const tools = { Read: stored };
+    expect(pruneToolHooks(asToolHooks(tools))).toEqual(tools);
+  });
+
   it("drops what the runtime could not have stored", () => {
     expect(asEventHooks(null)).toEqual({});
     expect(asEventHooks(["pre"])).toEqual({});

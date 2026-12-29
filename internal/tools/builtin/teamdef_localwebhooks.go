@@ -9,7 +9,6 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
-	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/jsonpath"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/teamspec"
@@ -225,48 +224,45 @@ func (t *TeamDef) hookCredentialIssues(ctx context.Context, def teamgraph.Defini
 	return issues
 }
 
-// hookRootMetadataIssues refuses, from inside a run, an inline webhook that
-// lists root_metadata_keys: the run would choose the address the top run's
-// metadata is sent to, and that metadata was stated by whoever started the
-// tree. A fork may keep one its parent has, unchanged. The team's own agents
-// pass AgentDef's check, which lets a run change no hook at all.
-func hookRootMetadataIssues(ctx context.Context, def teamgraph.Definition, parent *teamgraph.Definition) []teamIssue {
+// hooksFromRunIssues holds a team written from inside a run to AgentDef's rule
+// (checkHooks): the hooks are not a run's to change. A create carries none, the
+// walk's and every state's, and a fork keeps its parent's exactly. A webhook is
+// sent what the members say and do, at an address its author picks, and a gate
+// may be what binds those members. A state is matched by its id, so a fork that
+// drops or renames one that has hooks is refused too. The team's own agents
+// pass AgentDef's check itself.
+func hooksFromRunIssues(ctx context.Context, def teamgraph.Definition, parent *teamgraph.Definition) []teamIssue {
 	if tools.RunID(ctx) == "" {
 		return nil
 	}
-	kept := map[string]bool{}
-	if parent != nil {
-		eachKeyedWebhook(*parent, func(_, _, body string) { kept[body] = true })
-	}
+	const rule = "a team's hooks cannot be changed from inside a run; an operator attaches them through the operator surfaces"
 	var issues []teamIssue
-	eachKeyedWebhook(def, func(path, name, body string) {
-		if !kept[body] {
-			issues = append(issues, refused(teamIssueGraphInvalid, path, fmt.Sprintf(
-				"team definition: %s: webhook %s: root_metadata_keys cannot be set on a webhook from inside a run; name a HookDef that lists the keys", path, name)))
-		}
-	})
-	return issues
-}
-
-// eachKeyedWebhook calls f for each inline webhook of def, the walk's and each
-// state's, that lists root_metadata_keys. body is the whole entry.
-func eachKeyedWebhook(def teamgraph.Definition, f func(path, name, body string)) {
-	visit := func(path string, events hooks.EventHooks) {
-		for _, entries := range events {
-			for _, e := range entries {
-				if e.Inline == nil || len(e.Inline.RootMetadataKeys) == 0 {
-					continue
-				}
-				b, _ := json.Marshal(e) // plain strings and numbers: cannot fail
-				f(path, e.Inline.Name, string(b))
-			}
-		}
+	var was teamgraph.Definition
+	if parent != nil {
+		was = *parent
 	}
-	visit("hooks", def.Hooks)
+	if !sameHookSets(def.Hooks, nil, was.Hooks, nil) {
+		issues = append(issues, refused(teamIssueGraphInvalid, "hooks", "team definition: "+rule))
+	}
+	before := make(map[string]teamgraph.Handler, len(was.States))
+	for _, st := range was.States {
+		before[st.ID] = st.Handler
+	}
 	for i, st := range def.States {
-		visit(fmt.Sprintf("states[%d].handler.hooks", i), st.Handler.Hooks)
-		for _, events := range st.Handler.ToolHooks {
-			visit(fmt.Sprintf("states[%d].handler.tool_hooks", i), events)
+		b := before[st.ID]
+		delete(before, st.ID)
+		if !sameHookSets(st.Handler.Hooks, st.Handler.ToolHooks, b.Hooks, b.ToolHooks) {
+			issue := refused(teamIssueGraphInvalid, fmt.Sprintf("states[%d].handler.hooks", i),
+				fmt.Sprintf("team definition: state %q: %s", st.ID, rule))
+			issue.State, issue.Field = st.ID, "hooks"
+			issues = append(issues, issue)
 		}
 	}
+	for _, st := range was.States {
+		if b, gone := before[st.ID]; gone && !sameHookSets(nil, nil, b.Hooks, b.ToolHooks) {
+			issues = append(issues, refused(teamIssueGraphInvalid, "states",
+				fmt.Sprintf("team definition: state %q has hooks and is missing: %s", st.ID, rule)))
+		}
+	}
+	return issues
 }
