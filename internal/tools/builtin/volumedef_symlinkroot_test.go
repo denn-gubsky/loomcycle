@@ -52,7 +52,7 @@ func TestVolumeDefTool_ASymlinkedRootCreatesResolvesAndPurges(t *testing.T) {
 		t.Fatalf("no directory in the target root: %v", err)
 	}
 
-	spec, ok := lookup.VolumeDef(ctx, tool.Cfg, tool.Store, "", "repo")
+	spec, ok, _ := lookup.VolumeDef(ctx, tool.Cfg, tool.Store, "", "repo")
 	if !ok {
 		t.Fatal("the created volume does not resolve")
 	}
@@ -185,7 +185,7 @@ func TestVolumeDefTool_ARowFromTheRealRootStillResolvesAndPurgesUnderALink(t *te
 	}
 
 	tool.Cfg.Volumes["pool"] = config.Volume{Path: link, Mode: "rw", DynamicRoot: true}
-	spec, ok := lookup.VolumeDef(ctx, tool.Cfg, tool.Store, "", "legacy")
+	spec, ok, _ := lookup.VolumeDef(ctx, tool.Cfg, tool.Store, "", "legacy")
 	if !ok || spec.Path != stored {
 		t.Errorf("resolves (ok=%v) to %q, want the stored %v", ok, spec.Path, stored)
 	}

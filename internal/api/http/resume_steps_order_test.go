@@ -17,7 +17,7 @@ import (
 var resumeStepOrder = []string{
 	"claim", "defer", "endIfOrphaned",
 	"restoreRecord", "stampConditions", "loadAgentDef", "replayHistory", "resolveRoute",
-	"defaultRunConfig", "buildToolset", "buildPrompt",
+	"defaultRunConfig", "resolveVolumes", "buildToolset", "buildPrompt",
 	"restoreChildren", "detectFanout", "decideStart", "armReview", "systemSegments",
 	"takeSession", "defer", "restampRow", "openRunContext", "registerCancel",
 	"goLive", "runIdentity", "recordingEmit", "loopContext", "buildRunOptions", "armResident", "launch",
@@ -73,6 +73,8 @@ func TestResume_DriverCallsItsStepsInOrder(t *testing.T) {
 		{"stampConditions", "resolveRoute", "the condition facts are on ctx before the model is asked of the caller's rules"},
 		{"replayHistory", "resolveRoute", "an image in the conversation needs a provider that can take it"},
 		{"buildToolset", "buildPrompt", "the ACL removes tools before the system prompt is built from them"},
+		{"defaultRunConfig", "resolveVolumes", "a sub-run's volumes are narrowed by what its record says"},
+		{"resolveVolumes", "takeSession", "a run left paused because a volume cannot be read takes no session"},
 		{"decideStart", "takeSession", "a run refused as idle takes no session"},
 		{"takeSession", "restampRow", "the row is restamped only once the run holds its session"},
 		{"registerCancel", "goLive", "the run is settled only once it holds its cancel entry"},

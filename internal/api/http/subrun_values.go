@@ -201,8 +201,12 @@ func (s *Server) decideSubRunPolicy(ctx context.Context, name string, def config
 	// depth and interactivity (RFC FY Part E) — a resident child runs
 	// interactive, every other child does not.
 	ctx = authz.WithRunFacts(ctx, authz.RunFacts{Agent: name, Depth: builtin.AgentDepth(ctx), Interactive: interactive})
+	volumes, err := s.volumePolicyForAgent(ctx, def)
+	if err != nil {
+		return ctx, tools.ChildGrant{}, tools.RunPolicy{}, fmt.Errorf("sub-agent %q: %w", name, err)
+	}
 	childOwn, _ := s.agentRunPolicy(ctx, def, name, runPolicySource{
-		Volumes:      s.volumePolicyForAgent(ctx, def),
+		Volumes:      volumes,
 		Crypto:       cryptoPolicyForAgent(def),
 		Restore:      restorePolicyForAgent(def),
 		Release:      releasePolicyForAgent(def),

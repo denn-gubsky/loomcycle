@@ -208,7 +208,7 @@ func TestVolumeDefs_RoundTripDerivesThePathUnderTheTargetRoot(t *testing.T) {
 		if !warningWith(res.Warnings, "volume_def "+qualifiedName(v.tenant, v.name), "empty directory", "contents are not carried") {
 			t.Errorf("%s/%s: no contents-not-carried warning: %v", v.tenant, v.name, res.Warnings)
 		}
-		spec, ok := lookup.VolumeDef(context.Background(), &config.Config{}, dst, v.tenant, v.name)
+		spec, ok, _ := lookup.VolumeDef(context.Background(), &config.Config{}, dst, v.tenant, v.name)
 		if !ok || spec.Path != want || spec.Mode != v.mode {
 			t.Errorf("%s/%s resolves (ok=%v) to %+v, want %s %s", v.tenant, v.name, ok, spec, want, v.mode)
 		}
@@ -309,7 +309,7 @@ func TestVolumeDefs_HandEditedPathIsIgnored(t *testing.T) {
 		if want := filepath.Join(dstRoot, "acme", name); b.Path != want {
 			t.Errorf("acme/%s stored path %q, want the derived %q", name, b.Path, want)
 		}
-		spec, ok := lookup.VolumeDef(context.Background(), nil, dst, "acme", name)
+		spec, ok, _ := lookup.VolumeDef(context.Background(), nil, dst, "acme", name)
 		if !ok || spec.Path == "/etc" || spec.Path == outside || !strings.HasPrefix(spec.Path, dstRoot+string(filepath.Separator)) {
 			t.Errorf("acme/%s resolves (ok=%v) to %q, want a path under the target root", name, ok, spec.Path)
 		}

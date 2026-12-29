@@ -75,14 +75,14 @@ func TestRestore_EveryCallSiteDerivesVolumesUnderItsOwnRoot(t *testing.T) {
 				t.Errorf("restored = %v; want only acme/data, with its directory created", restored)
 			}
 			want := filepath.Join(root, "acme", "data")
-			spec, ok := lookup.VolumeDef(ctx, cfg, srv.store, "acme", "data")
+			spec, ok, _ := lookup.VolumeDef(ctx, cfg, srv.store, "acme", "data")
 			if !ok || spec.Path != want || spec.Mode != "rw" {
 				t.Errorf("acme/data resolves (ok=%v) to %+v, want %s rw", ok, spec, want)
 			}
 			if info, err := os.Stat(want); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 				t.Errorf("no 0700 directory at %s: %v", want, err)
 			}
-			if spec, ok := lookup.VolumeDef(ctx, cfg, srv.store, "acme", "repo"); !ok || spec.Source != "static" {
+			if spec, ok, _ := lookup.VolumeDef(ctx, cfg, srv.store, "acme", "repo"); !ok || spec.Source != "static" {
 				t.Errorf("repo resolves (ok=%v) to %+v, want the static volume", ok, spec)
 			}
 			if _, err := srv.store.VolumeDefGetByName(ctx, "acme", "repo"); err == nil {

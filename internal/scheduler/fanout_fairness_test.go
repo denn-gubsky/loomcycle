@@ -420,6 +420,7 @@ func TestClassifyFire_SharedLadder(t *testing.T) {
 		{providers.ErrOperatorKeyForbidden, "skipped", true},
 		{runner.ErrRuntimePaused, "skipped", false},
 		{modelconfig.ErrUnavailable, "failed", false},
+		{store.ErrVolumeUnavailable, "failed", false},
 	} {
 		err := tc.err
 		if err != nil {

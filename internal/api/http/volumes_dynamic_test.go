@@ -55,7 +55,7 @@ func TestVolumePolicyForAgent_ResolvesDynamicVolume(t *testing.T) {
 	runCtx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "acme"})
 	agentDef := config.AgentDef{Volumes: []string{"repo-rw", "repo-ro", "static"}}
 
-	pol := srv.volumePolicyForAgent(runCtx, agentDef)
+	pol := mustVolumes(srv.volumePolicyForAgent(runCtx, agentDef))
 	if !pol.Active {
 		t.Fatal("policy should be active for a volume-bound agent")
 	}

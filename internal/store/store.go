@@ -6508,6 +6508,12 @@ var ErrChannelCursorRegression = &ChannelError{Code: "cursor_regression", Msg: "
 // answers it as a bad request and not as its own failure.
 var ErrChannelCursorInvalid = &ChannelError{Code: "cursor_invalid", Msg: "invalid channel cursor"}
 
+// ErrVolumeUnavailable is a stored volume whose row could not be read
+// (lookup.VolumeDef). The run is refused: which volume the name means is not
+// known, and another volume of the same name must not stand in for it.
+// Retrying may succeed.
+var ErrVolumeUnavailable = errors.New("volume_unavailable")
+
 // ErrChannelBusy is returned by a channel read that could not take its
 // place in the stream's order in time: a writer on the stream has been
 // committing for longer than the read may wait. Nothing was read and no
