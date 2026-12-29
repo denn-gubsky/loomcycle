@@ -1,0 +1,43 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	lchttp "github.com/denn-gubsky/loomcycle/internal/api/http"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+)
+
+// WHY: a run that names no caller may write a tenant credential only where no
+// sign-in is configured, and the tool learns that from boot. Without the
+// wiring it assumes sign-in, and a personal open-mode install would lose the
+// writes with every other test still passing.
+func TestWireAuth_TellsCredentialDefWhetherSignInIsConfigured(t *testing.T) {
+	for name, token := range map[string]string{"open mode": "", "a token": "legacy-test-bearer"} {
+		t.Run(name, func(t *testing.T) {
+			st, err := sqlite.Open(filepath.Join(t.TempDir(), "boot.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			cfg := &config.Config{Conversion: config.ConversionConfig{Mode: config.ConversionInProcess}}
+			cfg.Env.AuthToken = token
+			b := &boot{cfg: cfg, pr: &providerResolver{}, secrets: &secretSink{}, storeIface: st}
+			b.buildTools()
+			b.srv = lchttp.New(cfg, b.pr, b.allTools, concurrency.New(1, 1, time.Second), st)
+			b.wireAuth()
+
+			configured := b.credentialDefTool.AuthConfigured
+			if configured == nil {
+				t.Fatal("CredentialDef is not told whether sign-in is configured")
+			}
+			if got := configured(context.Background()); got != (token != "") {
+				t.Errorf("sign-in configured = %v, want %v", got, token != "")
+			}
+		})
+	}
+}

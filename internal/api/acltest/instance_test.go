@@ -53,10 +53,17 @@ func newInstanceEnv(t *testing.T, mode authz.Mode) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	for _, tok := range []struct{ bearer, subject string }{{operator, "ops"}, {fenced, "fenced"}} {
+	for _, tok := range []struct {
+		bearer, subject string
+		scopes          []string
+	}{
+		{operator, "ops", []string{auth.ScopeTenant}},
+		{fenced, "fenced", []string{auth.ScopeTenant}},
+		{member, "alice", []string{auth.ScopeRunsCreate, auth.ScopeRunsRead, auth.ScopeChannelPublish, auth.ScopeChannelRead}},
+	} {
 		if _, err := st.OperatorTokenDefCreate(context.Background(), store.OperatorTokenDefRow{
 			DefID: "def_" + tok.subject, Name: "acme-" + tok.subject, TenantID: "acme", Subject: tok.subject,
-			TokenHash: auth.HashToken(pepper, tok.bearer), AllowedScopes: []string{auth.ScopeTenant},
+			TokenHash: auth.HashToken(pepper, tok.bearer), AllowedScopes: tok.scopes,
 		}); err != nil {
 			t.Fatal(err)
 		}

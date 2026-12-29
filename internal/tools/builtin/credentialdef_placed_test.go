@@ -82,7 +82,7 @@ func newPlacedFixture(t *testing.T) placedFixture {
 	}
 	rec := &placedAudit{}
 	agents := map[string]bool{"tnt/orchestrator": true, "other/reviewer": true}
-	tool := &CredentialDef{Engine: credential.NewEngine(st, sealer), Users: st, Audit: rec,
+	tool := &CredentialDef{Engine: credential.NewEngine(st, sealer), Users: st, Audit: rec, AuthConfigured: noAuthConfigured,
 		Agents: func(_ context.Context, tenantID, name string) bool { return agents[tenantID+"/"+name] }}
 	admin := tools.WithAgentName(authz.WithMode(ctx, authz.ModeCompat), "http-admin")
 	admin = tools.WithRunIdentity(admin, tools.RunIdentityValue{AgentID: "a_http-admin", UserID: "http-admin", TenantID: "tnt"})

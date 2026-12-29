@@ -113,7 +113,8 @@ func TestOAuthToken_NeverLeaks(t *testing.T) {
 	t.Cleanup(cancel)
 	mgr.SetBackground(bg)
 
-	tool := &builtin.CredentialDef{Engine: engine, OAuth: mgr, Audit: audits}
+	tool := &builtin.CredentialDef{Engine: engine, OAuth: mgr, Audit: audits,
+		AuthConfigured: func(context.Context) bool { return false }}
 	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a", UserID: "alice", TenantID: "t"})
 	var texts []string
 	call := func(body string) map[string]any {
