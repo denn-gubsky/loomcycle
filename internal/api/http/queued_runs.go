@@ -574,7 +574,9 @@ func (s *Server) queuedRunCtx(q store.QueuedRun, agent string) (context.Context,
 // returns once it has its place in the queue (or has started, or failed), so
 // the runs re-queue in their original order. A run RunOnce refuses before it
 // reaches the queue is failed here: its row would otherwise stay queued with
-// nothing to start it.
+// nothing to start it. One whose volume could not be read now is left queued
+// for the next restart, as a run whose caller's rules could not be read is
+// (queueAgain): it holds no slot, and each restart tries it once.
 func (s *Server) startQueuedAgain(runCtx context.Context, in runner.RunInput) {
 	placed := make(chan struct{})
 	var once sync.Once
@@ -586,6 +588,10 @@ func (s *Server) startQueuedAgain(runCtx context.Context, in runner.RunInput) {
 		err := errRunGoroutinePanicked
 		defer func() {
 			if err == nil {
+				return
+			}
+			if errors.Is(err, store.ErrVolumeUnavailable) {
+				slog.Warn("queue: restart: run stays queued", "run_id", in.QueuedRunID, "reason", err.Error())
 				return
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

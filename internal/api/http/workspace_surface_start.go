@@ -379,6 +379,8 @@ func surfaceStartRefusalReason(err error) string {
 		return "not_allowed"
 	case errors.Is(err, runner.ErrACLUnavailable):
 		return "acl_unavailable"
+	case volumeFaultCode(err) != "":
+		return volumeFaultCode(err)
 	case errors.Is(err, errRunGoroutinePanicked):
 		return "internal"
 	}

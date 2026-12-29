@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/errkind"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -129,6 +131,7 @@ func TestErrorDetails_ReasonsAreStable(t *testing.T) {
 		runner.ErrUnknownAgent:          "unknown_agent",
 		modelconfig.ErrUnavailable:      "model_config_unavailable",
 		store.ErrVolumeUnavailable:      "volume_unavailable",
+		store.ErrVolumeCorrupt:          "volume_corrupt",
 	} {
 		if got := viewOf(t, mapRunnerErr(err)).reason; got != want {
 			t.Errorf("reason for %v = %q, want %q", err, got, want)
@@ -308,5 +311,23 @@ func TestEventToProto_NoClassificationIsNoMessage(t *testing.T) {
 		if out := eventToProto(ev); out.GetErrorInfo() != nil {
 			t.Errorf("%s event acquired a classification: %+v", ev.Type, out.GetErrorInfo())
 		}
+	}
+}
+
+// undecodableVolume is a store whose volume row cannot be decoded.
+type undecodableVolume struct{}
+
+func (undecodableVolume) VolumeDefGetByName(context.Context, string, string) (store.VolumeDefRow, error) {
+	return store.VolumeDefRow{Definition: []byte(`{}`)}, nil
+}
+
+// A corrupt volume row is Internal and carries the reason HTTP answers with, so
+// a client tells it from any other internal error and does not retry it.
+func TestErrorDetails_CorruptVolumeIsInternalWithItsReason(t *testing.T) {
+	_, _, err := lookup.VolumeDef(context.Background(), nil, undecodableVolume{}, "acme", "work")
+	st, _ := status.FromError(runnerErrStatus(err))
+	v := viewOf(t, withErrorDetails(st, err))
+	if v.code != codes.Internal || v.reason != "volume_corrupt" || v.retryable != "false" || v.hasRetry {
+		t.Errorf("client sees %+v, want Internal volume_corrupt and no retry", v)
 	}
 }

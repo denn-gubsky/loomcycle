@@ -21,7 +21,7 @@ var runOncePhaseOrder = []string{
 	"rate", "validate", "identity", "session", "owner", "conditions", "agent",
 	"replay", "provider", "pause", "budget", "agent_id", "run_context", "slot",
 	"budget_at_start", "reresolve", "tools", "tools.filter", "tools.recall", "tools.acl", "tools.hosts",
-	"prompt", "run_config", "rows",
+	"prompt", "run_config", "volumes", "rows",
 	"wiring", "emit", "loop_ctx", "options", "launch",
 }
 
@@ -60,6 +60,7 @@ func TestRunOnce_PhasesRunInTheirSecurityOrder(t *testing.T) {
 		{"budget", "slot", "a run over its budget is refused, not queued"},
 		{"slot", "budget_at_start", "a queued run is asked its budget again when it starts"},
 		{"tools", "prompt", "the ACL removes tools before the system prompt is built from them"},
+		{"volumes", "rows", "a volume that cannot be read refuses the run while nothing is written"},
 		{"tools", "run_config", "the caller's narrowed host list is what the run record keeps"},
 	} {
 		b, a := slices.Index(got, rule.before), slices.Index(got, rule.after)

@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/fsops"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
@@ -550,8 +551,13 @@ func (v *VolumeDef) execGet(ctx context.Context, in volumeDefInput) (tools.Resul
 	row, err := v.Store.VolumeDefGetByName(ctx, tenantID, in.Name)
 	if err != nil {
 		// VolumeDefGetByName is already tenant-scoped, so a cross-tenant
-		// name returns *ErrNotFound here — the opaque-404 is intrinsic. We
-		// surface the same not-found message regardless of cause.
+		// name returns *ErrNotFound here — the opaque-404 is intrinsic. Any
+		// other error says nothing about whether the volume exists, and must
+		// not read as "not found": the model would create it again.
+		if !isNotFound(err) {
+			err = lookup.VolumeReadError(ctx, tenantID, in.Name, err)
+			return errFrom("get: "+err.Error(), err), nil
+		}
 		return errResult(fmt.Sprintf("get: volume %q not found", in.Name)), nil
 	}
 	return okJSON(volumeDefRowResponse(row, ""))
