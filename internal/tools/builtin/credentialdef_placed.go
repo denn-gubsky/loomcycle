@@ -205,7 +205,7 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 		case m.Replaced:
 			reason = "rotated"
 		}
-		return credentialEvent(ctx, "credential_placed", id, placer, reason)
+		return withDroppedLend(credentialEvent(ctx, "credential_placed", id, placer, reason), m)
 	}, nil, func(ctx context.Context) (credential.Meta, error) {
 		return c.Engine.PlaceInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, placer, lendTo)
 	})
@@ -216,7 +216,7 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 	case err != nil:
 		return credentialWriteFailure("create", err), nil
 	}
-	return jsonResult(credentialMeta(row, "stored"))
+	return jsonResult(storedMeta(row))
 }
 
 func (c *CredentialDef) execPlaceDelete(ctx context.Context, id credential.Identity) (tools.Result, error) {

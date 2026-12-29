@@ -223,6 +223,12 @@ type Meta struct {
 	// WithRecordAhead, only: a credential of that name was there before.
 	// Read for the audit record.
 	Replaced bool
+	// DroppedLend is set with Replaced: whom the credential was lent to before
+	// a write that lends it to no one. DroppedLender is the member recorded as
+	// having set that lend; nil when none is (an operator, or a lend set
+	// before this was recorded).
+	DroppedLend   []string
+	DroppedLender *Writer
 	// Unchanged is set by an operation on a crypto key that found nothing to
 	// change and wrote nothing (a min_version already set).
 	Unchanged bool

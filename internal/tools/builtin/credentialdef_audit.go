@@ -100,11 +100,32 @@ func setEvent(ctx context.Context, id credential.Identity, m credential.Meta) au
 	switch {
 	case m.ReplacedPlacement != "":
 		// The owner's own write took over a placed credential (RFC ID part B).
-		return credentialEvent(ctx, "credential_place_deleted", id, m.ReplacedPlacement, "replaced_by_owner")
+		return withDroppedLend(credentialEvent(ctx, "credential_place_deleted", id, m.ReplacedPlacement, "replaced_by_owner"), m)
 	case m.Replaced:
-		return credentialEvent(ctx, "credential_set", id, "", "replaced")
+		return withDroppedLend(credentialEvent(ctx, "credential_set", id, "", "replaced"), m)
 	}
 	return credentialEvent(ctx, "credential_set", id, "", "created")
+}
+
+// withDroppedLend is ev, of a stored secret, naming the lend the write ended:
+// the caller may not have said so, and the children it named lose the
+// credential.
+func withDroppedLend(ev audit.Event, m credential.Meta) audit.Event {
+	ev.CredentialLendDropped = m.DroppedLend
+	if m.DroppedLender != nil {
+		ev.CredentialLendDroppedBy = m.DroppedLender.Subject
+	}
+	return ev
+}
+
+// storedMeta is the answer to a stored secret: its metadata, and the lend the
+// write ended.
+func storedMeta(m credential.Meta) map[string]any {
+	out := credentialMeta(m, "stored")
+	if len(m.DroppedLend) > 0 {
+		out["lend_to_dropped"] = m.DroppedLend
+	}
+	return out
 }
 
 // deleteEvent is the audit record of a delete, under the action family of what

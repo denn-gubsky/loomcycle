@@ -380,6 +380,31 @@ func TestCredentialLend_AFormerHoldersLendOfAnOperatorsValueIsRefused(t *testing
 	}
 }
 
+// An operator's rotation that says nothing about lend_to ends the lend a
+// member set: the answer and the audit record both name it.
+func TestCredentialLend_ARotationThatDropsAMembersLendSaysSo(t *testing.T) {
+	f := newPlacedFixture(t)
+	operator := tools.WithRunID(tools.WithAgentName(f.tenantOp(), "orchestrator"), "run-op")
+	const rotate = `{"op":"create","scope":"agent","name":"forge","value":"op-value"}`
+	for _, step := range []struct {
+		ctx  context.Context
+		body string
+	}{{operator, rotate}, {f.orchestratorRun(), `{"op":"set_lend_to","scope":"agent","name":"forge","lend_to":["x/reviewer"]}`}} {
+		if _, res := credExec(t, f.tool, step.ctx, step.body); res.IsError {
+			t.Fatalf("%s: %s", step.body, res.Text)
+		}
+	}
+	if _, res := credExec(t, f.tool, operator, rotate); res.IsError || !strings.Contains(res.Text, `"lend_to_dropped":["x/reviewer"]`) {
+		t.Errorf("the rotation answers %s, want the dropped lend", res.Text)
+	}
+	if e := f.audit.last(t); e.Action != "credential_set" || e.CredentialReason != "replaced" || strings.Join(e.CredentialLendDropped, ",") != "x/reviewer" || e.CredentialLendDroppedBy != "ana" {
+		t.Errorf("recorded %+v, want ana's lend to x/reviewer dropped", e)
+	}
+	if _, res := credExec(t, f.tool, operator, rotate); res.IsError || strings.Contains(res.Text, "lend_to_dropped") {
+		t.Errorf("a second rotation answers %s, want no dropped lend", res.Text)
+	}
+}
+
 // oauthOnFaults is an OAuth credential connected through a tool whose store
 // writes st can fail.
 func oauthOnFaults(t *testing.T) (placedFixture, *writeFaults, *oauthtest.Server) {

@@ -493,8 +493,20 @@ it starts.
 
   An agent's `set_lend_to` on a credential placed for it is refused; its own
   `create` of the same name, in a run an operator started, replaces the placed
-  value and drops the placer's lend. A rotation that leaves `lend_to` out keeps it, except when it replaces a value another member's run stored: then `lend_to` and `username` start empty; a `lend_to` that a member's run set as the agent's holder is likewise kept only by that member's own rotation, so an operator who rotates the value names it again. `get` and `list`,
+  value and drops the placer's lend. `get` and `list`,
   including the placer's list of placements, return `lend_to`.
+- **A rotation can end a lend.** A `create` over an existing value that leaves
+  `lend_to` out keeps it, except when another member's run stored that value
+  (then `username` starts empty too), or when a member's run set the `lend_to`
+  as the agent's holder and someone else, an operator included, rotates. Then
+  the lend is gone until it is set again: pass `lend_to` with the rotation, or
+  call `set_lend_to` after it. The answer names the children in
+  `lend_to_dropped`, and the audit record in `credential_lend_dropped`, with the
+  member who had set the lend in `credential_lend_dropped_by`. A child already
+  running is refused the credential. **A child started afterwards is not
+  refused:** the name is no longer lent to it, so it resolves like any other,
+  to the tenant's credential of that name, or for a provider or tool key to the
+  operator's, when there is one.
 - **`Context op=self`** in the child shows `credentials_lent`: the parent and
   the names, never a value.
 - **Audit.** Each use through a lend, or its refusal, is recorded as

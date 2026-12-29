@@ -41,6 +41,9 @@ func recordAhead(ctx context.Context, m Meta) error {
 func (e *Engine) replaceRow(ctx context.Context, row, prev credentialdef.Row) (Meta, error) {
 	m := e.metaOfWritten(row, &prev)
 	m.Replaced, m.ReplacedPlacement = true, prev.PlacedBy
+	if len(row.LendTo) == 0 && len(prev.LendTo) > 0 {
+		m.DroppedLend, m.DroppedLender = prev.LendTo, lenderOf(prev.Definition)
+	}
 	if err := recordAhead(ctx, m); err != nil {
 		return Meta{}, err
 	}

@@ -322,7 +322,7 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 	if err != nil {
 		return credentialWriteFailure("create", err), nil
 	}
-	return jsonResult(credentialMeta(row, "stored"))
+	return jsonResult(storedMeta(row))
 }
 
 func (c *CredentialDef) execGet(ctx context.Context, tenantID, scope, scopeID string, in credentialDefInput) (tools.Result, error) {

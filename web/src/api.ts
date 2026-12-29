@@ -5945,6 +5945,9 @@ export interface CredentialMeta {
   // The child agents an agent-scope secret is lent to (RFC IK); absent when
   // none. Names and /-globs only, never a value.
   lend_to?: string[];
+  // Only in the answer to a write that stored a value: whom it was lent to
+  // before, when the write ended that lend.
+  lend_to_dropped?: string[];
   // Present (true/false) only when expires_at is set: an expired credential is
   // kept for rotation but resolves nowhere.
   expired?: boolean;

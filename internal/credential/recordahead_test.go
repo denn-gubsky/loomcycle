@@ -303,6 +303,38 @@ func (s *raceStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Ro
 	return s.Store.CredentialDefPutIf(ctx, row, prev)
 }
 
+// A write that ends a lend says whom it was lent to and who had set it.
+func TestLend_AWriteThatDropsALendNamesIt(t *testing.T) {
+	alice := &Writer{TenantID: "t", Subject: "alice"}
+	for name, tc := range map[string]struct {
+		setter *Writer
+		lendTo *[]string
+		want   []string
+		by     *Writer
+	}{
+		"a member's, not named again":     {setter: alice, want: []string{"child"}, by: alice},
+		"a member's, named again":         {setter: alice, lendTo: &[]string{"other"}},
+		"an operator's, kept":             {},
+		"an operator's, taken explicitly": {lendTo: &[]string{}, want: []string{"child"}},
+	} {
+		e := newEngine(t, testKey(1))
+		id := Identity{TenantID: "t", Scope: "agent", ScopeID: "helper", Name: "forge"}
+		if _, err := e.PutInline(context.Background(), id, "v1", nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.SetLendTo(context.Background(), id, []string{"child"}, "", tc.setter); err != nil {
+			t.Fatal(err)
+		}
+		var told Meta
+		m, err := e.PutInlineLendTo(WithRecordAhead(context.Background(), func(m Meta) error { told = m; return nil }), id, "v2", nil, nil, nil, tc.lendTo)
+		for what, got := range map[string]Meta{"told": told, "answered": m} {
+			if err != nil || !slices.Equal(got.DroppedLend, tc.want) || (got.DroppedLender == nil) != (tc.by == nil) || (tc.by != nil && *got.DroppedLender != *tc.by) {
+				t.Errorf("%s: %s dropped %v by %+v (%v), want %v by %+v", name, what, got.DroppedLend, got.DroppedLender, err, tc.want, tc.by)
+			}
+		}
+	}
+}
+
 // Two replicas retire the same version: the one that comes second announced a
 // change, and says that it made none.
 func TestCryptoKey_AMinVersionAnotherReplicaSetIsUnchanged(t *testing.T) {

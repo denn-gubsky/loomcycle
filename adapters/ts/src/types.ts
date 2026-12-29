@@ -10574,6 +10574,10 @@ export interface CredentialMeta {
    *  agent starts, that its `spawn:` list allows, resolves it from the
    *  agent's scope. Absent when it is lent to no one. Never a value. */
   lend_to?: string[];
+  /** Only in the answer to a write that stored a value: whom the credential
+   *  was lent to before, when the write ended that lend. Set `lend_to` again
+   *  to keep it. Absent otherwise. */
+  lend_to_dropped?: string[];
   /** Present with `expires_at`: true once that time has passed. An expired
    *  credential is kept so it can be seen and rotated, but resolves nowhere. */
   expired?: boolean;

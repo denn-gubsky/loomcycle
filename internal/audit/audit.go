@@ -241,6 +241,13 @@ type Event struct {
 	// credential_place_deleted, lend_to_changed for credential_lend_set, and
 	// used | refused for credential_lent_use.
 	CredentialReason string `json:"credential_reason,omitempty"`
+	// CredentialLendDropped is, on a record of a stored secret, the child
+	// agents (names or globs) the credential was lent to and no longer is:
+	// the write replaced a value and lends the new one to no one.
+	// CredentialLendDroppedBy is the member who had set that lend; empty when
+	// no member is recorded, as for an operator's.
+	CredentialLendDropped   []string `json:"credential_lend_dropped,omitempty"`
+	CredentialLendDroppedBy string   `json:"credential_lend_dropped_by,omitempty"`
 
 	// --- A use of a credential one agent lent to another (RFC IK; Action =
 	// "credential_lent_use") ---
