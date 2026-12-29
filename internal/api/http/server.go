@@ -36,6 +36,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channelhooks"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/clienttools"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -4205,7 +4206,6 @@ func (s *Server) routes() *http.ServeMux {
 	// reloadable sections (providers/models/tiers/provider_priority) in place;
 	// ?dry_run=1 returns the section diff. Admin-gated by the /v1/_ prefix.
 	mux.Handle("POST /v1/_config/reload", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleConfigReload))))
-	mux.Handle("GET /v1/_code_authoring", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleCodeAuthoring))))
 	mux.Handle("GET /v1/_config/teams", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleConfigTeams))))
 	// v0.12.x live provider introspection. Complements /v1/_resolver
 	// (cached matrix) by doing a fresh ListModels round-trip — useful
@@ -4830,7 +4830,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.modelConfigRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(s.fontDefRoutes(mux))))))))))
+	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.modelConfigRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(s.fontDefRoutes(s.codeAuthorRoutes(mux)))))))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount

@@ -4,15 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/providers/codejs"
+	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // memberMayAuthor asks as a member of acme would by saving a definition.
@@ -123,5 +132,48 @@ func TestRestore_ReportsTheCodeItBroughtIn(t *testing.T) {
 	}
 	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], `"acme" agent "coded" v1`) || strings.Contains(result.Warnings[0], "SECRETBODY") {
 		t.Errorf("warnings = %q, want the definition named and no code", result.Warnings)
+	}
+}
+
+// Closing who may store code stops no code already stored: a member still runs
+// the agent a member stored before.
+func TestCodeAuthors_StoredCodeKeepsRunning(t *testing.T) {
+	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "stored_code.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := &config.Config{
+		Defaults:    config.Defaults{Provider: "code-js", Model: "code-js"},
+		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
+	}
+	cfg.Env.CodeJSAuthoring = string(codeauthor.Admin)
+	srv := New(cfg, &stubResolver{p: codejs.New(codejs.Config{RunTimeout: 10 * time.Second})}, []tools.Tool{}, concurrency.New(4, 4, 5*time.Second), st)
+	stopDetachedOnCleanup(t, srv)
+	ctx := authz.WithMode(auth.WithPrincipal(context.Background(),
+		auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}}), authz.ModeCompat)
+	if srv.callerMayAuthorCode(ctx) {
+		t.Fatal("a member may store code under admin; the test proves nothing")
+	}
+	if _, err := st.AgentDefCreate(ctx, store.AgentDefRow{DefID: "def_c", Name: "coded", TenantID: "acme", ContentSHA256: "x", CodeAuthorClass: store.CodeAuthorMember,
+		Definition: json.RawMessage(`{"provider":"code-js","model":"code-js","code_body":"function run(input) { return { final_text: \"still here\" }; }"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AgentDefSetActive(ctx, "acme", "coded", "def_c", "", store.DefPromoter{}); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	err = srv.RunOnce(ctx, runner.RunInput{
+		Agent: "coded", AgentID: "a_coded", TenantID: "acme", UserID: "bob", Segments: oneUserSeg("go"),
+	}, runner.RunCallbacks{OnEvent: func(ev providers.Event) {
+		if ev.Type == providers.EventText {
+			said.WriteString(ev.Text)
+		}
+	}})
+	if err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if !strings.Contains(said.String(), "still here") {
+		t.Errorf("the run answered %q, want the stored body's text", said.String())
 	}
 }

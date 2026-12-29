@@ -337,12 +337,7 @@ func (c *Context) execSelf(ctx context.Context) (tools.Result, error) {
 	// Answered by each tool's own check, so it agrees with the tools by
 	// construction. agent_name, user_id and tenant_id above are what those
 	// scopes resolve to.
-	if sc := c.scopeReport(ctx); len(sc) > 0 {
-		out["scopes"] = sc
-	}
-	if ca := c.codeAuthoring(ctx); ca != nil {
-		out["code_authoring"] = ca
-	}
+	c.reportGrants(ctx, out)
 	// sampling: the resolved LLM sampling params (temperature, top_p, …) in
 	// effect for this run (per-run > per-agent). Non-secret — the agent is
 	// allowed to know how it's being sampled (a self-evolving agent reads this
@@ -1485,6 +1480,16 @@ func (c *Context) HelpExample(topic string) (string, bool) {
 		return buf.String(), true
 	}
 	return "", false
+}
+
+// reportGrants adds what this run's scoped tools and definition tools let it do.
+func (c *Context) reportGrants(ctx context.Context, out map[string]any) {
+	if sc := c.scopeReport(ctx); len(sc) > 0 {
+		out["scopes"] = sc
+	}
+	if ca := c.codeAuthoring(ctx); ca != nil {
+		out["code_authoring"] = ca
+	}
 }
 
 // codeAuthoring tells an agent holding AgentDef or TeamDef whether it may store

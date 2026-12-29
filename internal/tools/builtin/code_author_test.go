@@ -560,7 +560,6 @@ func TestCodeAuthoring_AStoreThatCannotCountRefusesTheWrite(t *testing.T) {
 
 // An access-control deny still narrows what the setting opened.
 func TestCodeAuthoring_ADenyRuleHoldsUnderMember(t *testing.T) {
-	f := newCodeAuthorFix(t, fixedCodeAuthors{value: codeauthor.Member})
 	deny := authz.Rule{Effect: authz.Deny, Actions: []string{"author"}, Resources: []string{"def:agent/*"}}
 	ctx := callerMember.ctx(t, authz.ModeCompat, false, deny)
 	res, refused := tools.AuthorizeDefOp(ctx, "agent", "create", "coded")

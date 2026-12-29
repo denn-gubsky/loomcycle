@@ -174,3 +174,10 @@ func (s *Server) handleCodeAuthoring(w http.ResponseWriter, r *http.Request) {
 	writeJSONOK(w, codeAuthoringResponse{Value: d.Value, Explicit: d.Explicit, Reason: d.Reason(),
 		Principals: d.Count.Principals, SignInGate: d.Count.Gate, OpenForSeveral: d.OpenedForSeveral(), Definitions: rep})
 }
+
+// codeAuthorRoutes registers the report of who may store code. Admin only (the
+// route table, authz.HTTPRoute).
+func (s *Server) codeAuthorRoutes(mux *http.ServeMux) *http.ServeMux {
+	mux.Handle("GET /v1/_code_authoring", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleCodeAuthoring))))
+	return mux
+}

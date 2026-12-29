@@ -14,6 +14,22 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
+// codeAuthorTests are the contract rows of who stored a definition's code
+// (RFC JF).
+func codeAuthorTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"OperatorTokenDefCountPrincipals", testOperatorTokenDefCountPrincipals},
+		{"EachActiveCodeDef", testEachActiveCodeDef},
+		{"CodeAuthorClassRoundTrip", testCodeAuthorClassRoundTrip},
+	}
+}
+
 // testOperatorTokenDefCountPrincipals: each live token's (tenant, name) counts
 // once, and a machine token not at all (RFC JF 4.4).
 func testOperatorTokenDefCountPrincipals(t *testing.T, s store.Store) {
