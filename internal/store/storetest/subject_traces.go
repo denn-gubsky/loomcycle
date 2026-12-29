@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ func RunSubjectTraces(t *testing.T, factory Factory) {
 	for name, fn := range map[string]func(*testing.T, store.Store){
 		"EraseDeletesTheSubjectsRowsAndOnlyThose": testSubjectTracesDelete,
 		"EraseClearsNamesWithoutFreeingAnything":  testSubjectTracesClear,
+		"EraseClearsAgentRegistrants":             testSubjectTracesAgentRegistrants,
 		"EraseClearsVolumeCreators":               testSubjectTracesVolumeCreators,
 		"CountSaysWhatIsKept":                     testSubjectTracesKept,
 		"ASubjectWithEscapedCharactersIsFound":    testSubjectTracesEscapedSubject,
@@ -243,6 +245,37 @@ func testSubjectTracesVolumeCreators(t *testing.T, s store.Store) {
 			} else if p.Class != "" || p.Subject != nil {
 				t.Errorf("%s %s: creator = %+v, want none recorded", name, what, p)
 			}
+		}
+	}
+}
+
+// A registered agent stays until it expires, with nobody on record.
+func testSubjectTracesAgentRegistrants(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	by := func(tenant, subject string) store.DefPromoter {
+		return store.DefPromoter{Subject: &authz.SubjectRef{TenantID: tenant, Subject: subject, Class: "member"}, Class: store.DefPromoterMember}
+	}
+	rows := map[string]store.DefPromoter{"acme": by("acme", "alice"), "globex": by("globex", "alice")}
+	put := func(tenant, name string, by store.DefPromoter) {
+		t.Helper()
+		if err := s.DynamicAgentUpsert(ctx, store.DynamicAgent{TenantID: tenant, Name: name, Definition: []byte(`{}`), CreatedAt: time.Now(), Creator: by}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for tenant, by := range rows {
+		put(tenant, "alices", by)
+	}
+	put("acme", "bobs", by("acme", "bob"))
+	if done := traceErase(t, s, "acme", "alice"); done[store.SubjectTraceDefinitionHolders] != 1 {
+		t.Errorf("cleared %v, want 1 registration", done)
+	}
+	for _, c := range []struct {
+		tenant, name string
+		want         store.DefPromoter
+	}{{"acme", "alices", store.DefPromoter{}}, {"acme", "bobs", by("acme", "bob")}, {"globex", "alices", by("globex", "alice")}} {
+		got, err := s.DynamicAgentGet(ctx, c.tenant, c.name)
+		if err != nil || !reflect.DeepEqual(got.Creator, c.want) {
+			t.Errorf("%s/%s: registered by %+v (%v), want %+v", c.tenant, c.name, got.Creator, err, c.want)
 		}
 	}
 }

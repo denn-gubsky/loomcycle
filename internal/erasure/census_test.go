@@ -72,6 +72,7 @@ var storeCensus = map[string]decision{
 	"webhook_def_active.promoter_subject":         holder,
 	"volume_defs.creator_subject":                 creator,
 	"volume_def_leftovers.creator_subject":        creator,
+	"dynamic_agents.creator_subject":              creator,
 	"teamdef_active.promoter_acl_owner":           {kept, store.SubjectTraceKeptTeamOwners, plain},
 
 	"acl_bindings.subject_kind": kind,

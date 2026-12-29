@@ -5348,6 +5348,13 @@ type DynamicAgentStore interface {
 	// explicitly DynamicAgentDelete). v0.8.15+.
 	DynamicAgentUpsert(ctx context.Context, agent DynamicAgent) error
 
+	// DynamicAgentPut is DynamicAgentUpsert for a caller that judged the live
+	// registration it is about to replace: seen is that row's CreatedAt as
+	// read, zero for "none is live". It writes only while that is still so,
+	// and returns false otherwise: somebody registered the name in between,
+	// and the caller has not judged that registration.
+	DynamicAgentPut(ctx context.Context, agent DynamicAgent, seen time.Time) (bool, error)
+
 	// DynamicAgentGet reads one dynamic agent by (tenantID, name).
 	// Returns *ErrNotFound for both "row missing" and "row expired" —
 	// callers don't need to distinguish. Expired rows are filtered
@@ -5366,6 +5373,11 @@ type DynamicAgentStore interface {
 	// had already expired). Both are non-error paths. tenantID "" = the
 	// shared/operator/legacy tenant.
 	DynamicAgentDelete(ctx context.Context, tenantID, name string) (bool, error)
+
+	// DynamicAgentDeleteSeen is DynamicAgentDelete for a caller that judged
+	// the registration it removes: only the row whose CreatedAt is seen goes.
+	// False: it is gone, or another registration took its place.
+	DynamicAgentDeleteSeen(ctx context.Context, tenantID, name string, seen time.Time) (bool, error)
 
 	// DynamicAgentSweep deletes every dynamic_agents row whose
 	// expires_at has passed. Returns the row count deleted. Safe to
@@ -6611,6 +6623,11 @@ type DynamicAgent struct {
 	// tenants register the same name independently. Set from the
 	// authoritative principal at the write site; never from the wire.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Creator is who registered it: a member may remove or replace only its
+	// own registration. Not recorded (no class) for one made before the
+	// record existed, and for one whose record cannot be read, which would
+	// otherwise stop every run of the agent: only an operator may then change it.
+	Creator DefPromoter `json:"-"`
 }
 
 // ---- v0.8.5 Self-Evolution Substrate types ----

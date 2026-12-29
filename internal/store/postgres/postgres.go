@@ -4569,11 +4569,23 @@ func (s *Store) WebhookCounts(ctx context.Context, tenantID, name string, static
 // --- v0.8.15 dynamic_agents (LoomCycle MCP runtime registration) ---
 
 func (s *Store) DynamicAgentUpsert(ctx context.Context, a store.DynamicAgent) error {
+	_, err := s.putDynamicAgent(ctx, a, "")
+	return err
+}
+
+func (s *Store) DynamicAgentPut(ctx context.Context, a store.DynamicAgent, seen time.Time) (bool, error) {
+	// An expired row no sweep has reached yet is not a registration.
+	const unchanged = ` WHERE (dynamic_agents.expires_at > 'epoch' AND dynamic_agents.expires_at <= $9) OR dynamic_agents.created_at = $10`
+	return s.putDynamicAgent(ctx, a, unchanged, time.Now(), seen)
+}
+
+// putDynamicAgent writes a, over a row already there only where onlyIf holds.
+func (s *Store) putDynamicAgent(ctx context.Context, a store.DynamicAgent, onlyIf string, args ...any) (bool, error) {
 	if a.Name == "" {
-		return fmt.Errorf("dynamic_agents: name required")
+		return false, fmt.Errorf("dynamic_agents: name required")
 	}
 	if len(a.Definition) == 0 {
-		return fmt.Errorf("dynamic_agents: definition required")
+		return false, fmt.Errorf("dynamic_agents: definition required")
 	}
 	createdAt := a.CreatedAt
 	if createdAt.IsZero() {
@@ -4584,37 +4596,45 @@ func (s *Store) DynamicAgentUpsert(ctx context.Context, a store.DynamicAgent) er
 	if expiresAt.IsZero() {
 		expiresAt = time.Unix(0, 0).UTC()
 	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO dynamic_agents (tenant_id, name, definition, created_at, expires_at, description)
-		VALUES ($1, $2, $3::jsonb, $4, $5, $6)
-		ON CONFLICT (tenant_id, name) DO UPDATE SET
-			definition  = EXCLUDED.definition,
-			created_at  = EXCLUDED.created_at,
-			expires_at  = EXCLUDED.expires_at,
-			description = EXCLUDED.description
-	`, a.TenantID, a.Name, string(a.Definition), createdAt, expiresAt, a.Description)
+	creator, class, err := sqlshared.DefPromoterArgs(a.Creator)
 	if err != nil {
-		return fmt.Errorf("dynamic_agents: upsert: %w", err)
+		return false, fmt.Errorf("dynamic_agents: %w", err)
 	}
-	return nil
+	tag, err := s.pool.Exec(ctx, `
+		INSERT INTO dynamic_agents (tenant_id, name, definition, created_at, expires_at, description, creator_subject, creator_class)
+		VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8)
+		ON CONFLICT (tenant_id, name) DO UPDATE SET
+			definition      = EXCLUDED.definition,
+			created_at      = EXCLUDED.created_at,
+			expires_at      = EXCLUDED.expires_at,
+			description     = EXCLUDED.description,
+			creator_subject = EXCLUDED.creator_subject,
+			creator_class   = EXCLUDED.creator_class`+onlyIf,
+		append([]any{a.TenantID, a.Name, string(a.Definition), createdAt, expiresAt, a.Description, creator, class}, args...)...)
+	if err != nil {
+		return false, fmt.Errorf("dynamic_agents: upsert: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 func (s *Store) DynamicAgentGet(ctx context.Context, tenantID, name string) (store.DynamicAgent, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT tenant_id, name, definition::text, created_at, expires_at, COALESCE(description, '')
+		SELECT tenant_id, name, definition::text, created_at, expires_at, COALESCE(description, ''), creator_subject, creator_class
 		FROM dynamic_agents
 		WHERE tenant_id = $1 AND name = $2 AND (expires_at = 'epoch' OR expires_at > $3)
 	`, tenantID, name, time.Now())
 
 	var a store.DynamicAgent
 	var defStr string
-	if err := row.Scan(&a.TenantID, &a.Name, &defStr, &a.CreatedAt, &a.ExpiresAt, &a.Description); err != nil {
+	var creator, class sql.NullString
+	if err := row.Scan(&a.TenantID, &a.Name, &defStr, &a.CreatedAt, &a.ExpiresAt, &a.Description, &creator, &class); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return store.DynamicAgent{}, &store.ErrNotFound{Kind: "dynamic_agent", ID: name}
 		}
 		return store.DynamicAgent{}, fmt.Errorf("dynamic_agents: get: %w", err)
 	}
 	a.Definition = []byte(defStr)
+	a.Creator = sqlshared.DynamicAgentCreator(creator, class)
 	// Normalise the "no expiry" marker back to zero-value Time so
 	// callers (and the connector layer) see a consistent shape across
 	// SQLite (0 unix-ns) and Postgres ('epoch').
@@ -4626,7 +4646,7 @@ func (s *Store) DynamicAgentGet(ctx context.Context, tenantID, name string) (sto
 
 func (s *Store) DynamicAgentList(ctx context.Context) ([]store.DynamicAgent, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT tenant_id, name, definition::text, created_at, expires_at, COALESCE(description, '')
+		SELECT tenant_id, name, definition::text, created_at, expires_at, COALESCE(description, ''), creator_subject, creator_class
 		FROM dynamic_agents
 		WHERE expires_at = 'epoch' OR expires_at > $1
 		ORDER BY created_at DESC
@@ -4641,10 +4661,12 @@ func (s *Store) DynamicAgentList(ctx context.Context) ([]store.DynamicAgent, err
 	for rows.Next() {
 		var a store.DynamicAgent
 		var defStr string
-		if err := rows.Scan(&a.TenantID, &a.Name, &defStr, &a.CreatedAt, &a.ExpiresAt, &a.Description); err != nil {
+		var creator, class sql.NullString
+		if err := rows.Scan(&a.TenantID, &a.Name, &defStr, &a.CreatedAt, &a.ExpiresAt, &a.Description, &creator, &class); err != nil {
 			return nil, fmt.Errorf("dynamic_agents: list scan: %w", err)
 		}
 		a.Definition = []byte(defStr)
+		a.Creator = sqlshared.DynamicAgentCreator(creator, class)
 		if a.ExpiresAt.Unix() == 0 {
 			a.ExpiresAt = time.Time{}
 		}
@@ -4657,6 +4679,14 @@ func (s *Store) DynamicAgentDelete(ctx context.Context, tenantID, name string) (
 	// RFC N: scope the delete to (tenant_id, name) — a principal must not be
 	// able to unregister another tenant's same-named agent (exp7 C1).
 	tag, err := s.pool.Exec(ctx, `DELETE FROM dynamic_agents WHERE tenant_id = $1 AND name = $2`, tenantID, name)
+	if err != nil {
+		return false, fmt.Errorf("dynamic_agents: delete: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (s *Store) DynamicAgentDeleteSeen(ctx context.Context, tenantID, name string, seen time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM dynamic_agents WHERE tenant_id = $1 AND name = $2 AND created_at = $3`, tenantID, name, seen)
 	if err != nil {
 		return false, fmt.Errorf("dynamic_agents: delete: %w", err)
 	}

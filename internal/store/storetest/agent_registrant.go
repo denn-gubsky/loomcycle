@@ -1,0 +1,154 @@
+package storetest
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// RunAgentRegistrant runs the contract of who registered an agent against a
+// store. Its own runner, not a row of Run, as RunVolumeCreator is.
+func RunAgentRegistrant(t *testing.T, factory Factory) {
+	t.Helper()
+	for name, test := range map[string]func(*testing.T, store.Store){
+		"DynamicAgentCreatorIsKept":     testDynamicAgentCreatorIsKept,
+		"DynamicAgentWriteNamesTheRow":  testDynamicAgentWriteNamesTheRow,
+		"DynamicAgentOneFirstPutWins":   testDynamicAgentOneFirstPutWins,
+		"DynamicAgentPutTakesAnExpired": testDynamicAgentPutTakesAnExpired,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, cleanup := factory(t)
+			defer cleanup()
+			test(t, s)
+		})
+	}
+}
+
+func registration(name, subject string) store.DynamicAgent {
+	a := store.DynamicAgent{TenantID: "acme", Name: name, Definition: []byte(`{}`), Description: subject, CreatedAt: time.Now()}
+	if subject != "" {
+		a.Creator = store.DefPromoter{Class: store.DefPromoterMember, Subject: &authz.SubjectRef{TenantID: "acme", Subject: subject, Class: "member"}}
+	}
+	return a
+}
+
+// testDynamicAgentCreatorIsKept: every read gives who registered the agent, a
+// replacement records its own, and one never recorded reads as unrecorded, not
+// as nobody's.
+func testDynamicAgentCreatorIsKept(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	nobody := registration("open", "")
+	nobody.Creator.Class = store.DefPromoterNobody
+	replaced := registration("desk", "eve")
+	want := map[string]store.DefPromoter{"desk": replaced.Creator, "old": {}, "open": nobody.Creator}
+	for _, a := range []store.DynamicAgent{registration("desk", "bob"), registration("old", ""), nobody, replaced} {
+		if err := s.DynamicAgentUpsert(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := s.DynamicAgentList(ctx)
+	if err != nil || len(list) != len(want) {
+		t.Fatalf("list: %d rows (%v), want %d", len(list), err, len(want))
+	}
+	for name := range want {
+		a, err := s.DynamicAgentGet(ctx, "acme", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, a)
+	}
+	for _, a := range list {
+		if !reflect.DeepEqual(a.Creator, want[a.Name]) {
+			t.Errorf("%s: registered by %+v, want %+v", a.Name, a.Creator, want[a.Name])
+		}
+	}
+}
+
+// testDynamicAgentWriteNamesTheRow: a put or a delete that names the
+// registration it judged does nothing to another one.
+func testDynamicAgentWriteNamesTheRow(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	holds := func(want string) store.DynamicAgent {
+		t.Helper()
+		a, err := s.DynamicAgentGet(ctx, "acme", "desk")
+		if err != nil || a.Description != want {
+			t.Fatalf("the name holds %q (%v), want %q", a.Description, err, want)
+		}
+		return a
+	}
+	put := func(subject string, seen time.Time, want bool) {
+		t.Helper()
+		if ok, err := s.DynamicAgentPut(ctx, registration("desk", subject), seen); err != nil || ok != want {
+			t.Fatalf("%s's put = %v %v, want %v", subject, ok, err, want)
+		}
+	}
+	remove := func(seen time.Time, want bool) {
+		t.Helper()
+		if ok, err := s.DynamicAgentDeleteSeen(ctx, "acme", "desk", seen); err != nil || ok != want {
+			t.Fatalf("delete = %v %v, want %v", ok, err, want)
+		}
+	}
+	put("bob", time.Time{}, true)
+	first := holds("bob")
+	put("eve", time.Time{}, false)
+	holds("bob")
+	put("bob again", first.CreatedAt, true)
+	second := holds("bob again")
+	put("eve", first.CreatedAt, false)
+	remove(first.CreatedAt, false)
+	if ok, err := s.DynamicAgentDeleteSeen(ctx, "globex", "desk", second.CreatedAt); err != nil || ok {
+		t.Fatalf("another tenant's delete = %v %v", ok, err)
+	}
+	holds("bob again")
+	remove(second.CreatedAt, true)
+	put("eve", second.CreatedAt, true) // nothing there to be another's
+	holds("eve")
+}
+
+func testDynamicAgentOneFirstPutWins(t *testing.T, s store.Store) {
+	var wg sync.WaitGroup
+	var won atomic.Int32
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := s.DynamicAgentPut(context.Background(), registration("desk", fmt.Sprintf("m%d", i)), time.Time{})
+			if err != nil {
+				t.Error(err)
+			}
+			if ok {
+				won.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if won.Load() != 1 {
+		t.Errorf("%d puts of a free name were written, want 1", won.Load())
+	}
+}
+
+// testDynamicAgentPutTakesAnExpired: an expired registration no sweep has
+// reached does not keep the name, as DynamicAgentGet does not serve it.
+func testDynamicAgentPutTakesAnExpired(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	gone := registration("desk", "ops")
+	gone.CreatedAt, gone.ExpiresAt = time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)
+	if err := s.DynamicAgentUpsert(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	next := registration("desk", "bob")
+	next.ExpiresAt = time.Now().Add(time.Hour)
+	if ok, err := s.DynamicAgentPut(ctx, next, time.Time{}); err != nil || !ok {
+		t.Fatalf("put over an expired registration = %v %v", ok, err)
+	}
+	if ok, err := s.DynamicAgentPut(ctx, registration("desk", "eve"), time.Time{}); err != nil || ok {
+		t.Fatalf("put over a live registration = %v %v", ok, err)
+	}
+}

@@ -11451,11 +11451,27 @@ func (s *Store) WebhookCounts(ctx context.Context, tenantID, name string, static
 // --- v0.8.15 dynamic_agents (LoomCycle MCP runtime registration) ---
 
 func (s *Store) DynamicAgentUpsert(ctx context.Context, a store.DynamicAgent) error {
+	_, err := s.putDynamicAgent(ctx, a, "")
+	return err
+}
+
+func (s *Store) DynamicAgentPut(ctx context.Context, a store.DynamicAgent, seen time.Time) (bool, error) {
+	// An expired row no sweep has reached yet is not a registration.
+	const unchanged = ` WHERE (dynamic_agents.expires_at > 0 AND dynamic_agents.expires_at <= ?) OR dynamic_agents.created_at = ?`
+	var seenNS int64
+	if !seen.IsZero() {
+		seenNS = seen.UnixNano()
+	}
+	return s.putDynamicAgent(ctx, a, unchanged, time.Now().UnixNano(), seenNS)
+}
+
+// putDynamicAgent writes a, over a row already there only where onlyIf holds.
+func (s *Store) putDynamicAgent(ctx context.Context, a store.DynamicAgent, onlyIf string, args ...any) (bool, error) {
 	if a.Name == "" {
-		return fmt.Errorf("dynamic_agents: name required")
+		return false, fmt.Errorf("dynamic_agents: name required")
 	}
 	if len(a.Definition) == 0 {
-		return fmt.Errorf("dynamic_agents: definition required")
+		return false, fmt.Errorf("dynamic_agents: definition required")
 	}
 	createdAt := a.CreatedAt
 	if createdAt.IsZero() {
@@ -11465,36 +11481,45 @@ func (s *Store) DynamicAgentUpsert(ctx context.Context, a store.DynamicAgent) er
 	if !a.ExpiresAt.IsZero() {
 		expiresAtNS = a.ExpiresAt.UnixNano()
 	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO dynamic_agents (tenant_id, name, definition, created_at, expires_at, description)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(tenant_id, name) DO UPDATE SET
-			definition  = excluded.definition,
-			created_at  = excluded.created_at,
-			expires_at  = excluded.expires_at,
-			description = excluded.description
-	`, a.TenantID, a.Name, a.Definition, createdAt.UnixNano(), expiresAtNS, a.Description)
+	creator, class, err := sqlshared.DefPromoterArgs(a.Creator)
 	if err != nil {
-		return fmt.Errorf("dynamic_agents: upsert: %w", err)
+		return false, fmt.Errorf("dynamic_agents: %w", err)
 	}
-	return nil
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO dynamic_agents (tenant_id, name, definition, created_at, expires_at, description, creator_subject, creator_class)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(tenant_id, name) DO UPDATE SET
+			definition      = excluded.definition,
+			created_at      = excluded.created_at,
+			expires_at      = excluded.expires_at,
+			description     = excluded.description,
+			creator_subject = excluded.creator_subject,
+			creator_class   = excluded.creator_class`+onlyIf,
+		append([]any{a.TenantID, a.Name, a.Definition, createdAt.UnixNano(), expiresAtNS, a.Description, creator, class}, args...)...)
+	if err != nil {
+		return false, fmt.Errorf("dynamic_agents: upsert: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 func (s *Store) DynamicAgentGet(ctx context.Context, tenantID, name string) (store.DynamicAgent, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT tenant_id, name, definition, created_at, expires_at, COALESCE(description, '')
+		SELECT tenant_id, name, definition, created_at, expires_at, COALESCE(description, ''), creator_subject, creator_class
 		FROM dynamic_agents
 		WHERE tenant_id = ? AND name = ? AND (expires_at = 0 OR expires_at > ?)
 	`, tenantID, name, time.Now().UnixNano())
 
 	var a store.DynamicAgent
 	var createdAtNS, expiresAtNS int64
-	if err := row.Scan(&a.TenantID, &a.Name, &a.Definition, &createdAtNS, &expiresAtNS, &a.Description); err != nil {
+	var creator, class sql.NullString
+	if err := row.Scan(&a.TenantID, &a.Name, &a.Definition, &createdAtNS, &expiresAtNS, &a.Description, &creator, &class); err != nil {
 		if err == sql.ErrNoRows {
 			return store.DynamicAgent{}, &store.ErrNotFound{Kind: "dynamic_agent", ID: name}
 		}
 		return store.DynamicAgent{}, fmt.Errorf("dynamic_agents: get: %w", err)
 	}
+	a.Creator = sqlshared.DynamicAgentCreator(creator, class)
 	a.CreatedAt = time.Unix(0, createdAtNS)
 	if expiresAtNS > 0 {
 		a.ExpiresAt = time.Unix(0, expiresAtNS)
@@ -11504,7 +11529,7 @@ func (s *Store) DynamicAgentGet(ctx context.Context, tenantID, name string) (sto
 
 func (s *Store) DynamicAgentList(ctx context.Context) ([]store.DynamicAgent, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT tenant_id, name, definition, created_at, expires_at, COALESCE(description, '')
+		SELECT tenant_id, name, definition, created_at, expires_at, COALESCE(description, ''), creator_subject, creator_class
 		FROM dynamic_agents
 		WHERE expires_at = 0 OR expires_at > ?
 		ORDER BY created_at DESC
@@ -11519,9 +11544,11 @@ func (s *Store) DynamicAgentList(ctx context.Context) ([]store.DynamicAgent, err
 	for rows.Next() {
 		var a store.DynamicAgent
 		var createdAtNS, expiresAtNS int64
-		if err := rows.Scan(&a.TenantID, &a.Name, &a.Definition, &createdAtNS, &expiresAtNS, &a.Description); err != nil {
+		var creator, class sql.NullString
+		if err := rows.Scan(&a.TenantID, &a.Name, &a.Definition, &createdAtNS, &expiresAtNS, &a.Description, &creator, &class); err != nil {
 			return nil, fmt.Errorf("dynamic_agents: list scan: %w", err)
 		}
+		a.Creator = sqlshared.DynamicAgentCreator(creator, class)
 		a.CreatedAt = time.Unix(0, createdAtNS)
 		if expiresAtNS > 0 {
 			a.ExpiresAt = time.Unix(0, expiresAtNS)
@@ -11535,6 +11562,15 @@ func (s *Store) DynamicAgentDelete(ctx context.Context, tenantID, name string) (
 	// RFC N: scope the delete to (tenant_id, name) — a principal must not be
 	// able to unregister another tenant's same-named agent (exp7 C1).
 	res, err := s.db.ExecContext(ctx, `DELETE FROM dynamic_agents WHERE tenant_id = ? AND name = ?`, tenantID, name)
+	if err != nil {
+		return false, fmt.Errorf("dynamic_agents: delete: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *Store) DynamicAgentDeleteSeen(ctx context.Context, tenantID, name string, seen time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM dynamic_agents WHERE tenant_id = ? AND name = ? AND created_at = ?`, tenantID, name, seen.UnixNano())
 	if err != nil {
 		return false, fmt.Errorf("dynamic_agents: delete: %w", err)
 	}
