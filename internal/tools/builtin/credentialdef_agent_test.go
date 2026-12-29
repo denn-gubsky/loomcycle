@@ -168,8 +168,8 @@ func TestCredentialDefAgent_WhoseRunItIsDecides(t *testing.T) {
 		if !res.IsError != tc.want {
 			t.Errorf("%s: written=%v (%s), want %v", name, !res.IsError, res.Text, tc.want)
 		}
-		if nobody := strings.HasPrefix(name, "nobody"); !tc.want && nobody != strings.Contains(res.Text, "Nothing records who started this run") {
-			t.Errorf("%s: the hint does not fit the caller: %s", name, res.Text)
+		if nobody := strings.HasPrefix(name, "nobody"); !tc.want && (res.Error == nil || nobody != strings.Contains(res.Error.Description, "Nothing records who started this run")) {
+			t.Errorf("%s: the hint does not fit the caller: %+v", name, res.Error)
 		}
 	}
 }
@@ -254,26 +254,24 @@ func TestCredentialDefAgent_AMembersRunNeverTakesOverAPlacedCredential(t *testin
 }
 
 // A run may promote over a version any run promoted, so a run's promote is no
-// hold on the agent's credentials: alice's run takes bob's run-made agent and
-// is still refused, and so is bob's.
+// hold on the agent's credentials: bob's run takes alice's run-made agent and
+// is still refused, and so is alice's.
 func TestCredentialDefAgent_ARunsPromoteOverAColleaguesDoesNotGiveItTheCredentials(t *testing.T) {
 	c, base := agentCredFixture(t)
 	st := c.AgentDefs.Store
-	byRun := func(subject string) store.DefPromoter {
-		return store.DefPromoter{Subject: &authz.SubjectRef{TenantID: "tnt", Subject: subject, Class: "member"}, Class: store.DefPromoterRun}
+	const agent = "alices-run"
+	bob := credRun(base, credCaller(t, "bob", "member"), agent)
+	if err := memberPromoteGuard(bob, st, defFamilyAgent, nil, "promote", "tnt", agent); err != nil {
+		t.Fatalf("bob's run could not promote over a run's version, so this scenario is gone: %v", err)
 	}
-	holderFixtureFamilies()[0].seed(t, st, "tnt", "bobs-run-made", byRun("bob"))
-	alice := credRun(base, credCaller(t, "alice", "member"), "bobs-run-made")
-	if err := memberPromoteGuard(alice, st, defFamilyAgent, nil, "promote", "tnt", "bobs-run-made"); err != nil {
-		t.Fatalf("alice's run could not promote over a run's version, so this scenario is gone: %v", err)
-	}
-	row, err := st.AgentDefGetActive(base, "tnt", "bobs-run-made")
+	row, err := st.AgentDefGetActive(base, "tnt", agent)
 	must(t, err)
-	must(t, st.AgentDefSetActive(base, "tnt", "bobs-run-made", row.DefID, "", byRun("alice")))
-	for who, ctx := range map[string]context.Context{"alice": alice, "bob": credRun(base, credCaller(t, "bob", "member"), "bobs-run-made")} {
+	must(t, st.AgentDefSetActive(base, "tnt", agent, row.DefID, "", store.DefPromoter{
+		Subject: &authz.SubjectRef{TenantID: "tnt", Subject: "bob", Class: "member"}, Class: store.DefPromoterRun}))
+	for who, ctx := range map[string]context.Context{"bob": bob, "alice": credRun(base, credCaller(t, "alice", "member"), agent)} {
 		_, res := credExec(t, c, ctx, `{"op":"create","scope":"agent","name":"S","value":"v"}`)
 		if !res.IsError || !strings.Contains(res.Text, "held by a run") {
-			t.Errorf("%s's run after alice's run promoted over bob's = %s, want refused", who, res.Text)
+			t.Errorf("%s's run after bob's run promoted over alice's = %s, want refused", who, res.Text)
 		}
 	}
 }
