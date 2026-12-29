@@ -605,7 +605,7 @@ func (a *AgentDef) gateNewDef(ctx context.Context, policy tools.AgentDefPolicyVa
 	if err != nil {
 		return mergedDef{}, nil, "", err
 	}
-	if err := a.validateInlineCode(ctx, op, def); err != nil {
+	if err := a.validateInlineCode(ctx, op, def, verdict.mayAuthor); err != nil {
 		return mergedDef{}, nil, "", err
 	}
 	def.normalize()
@@ -882,7 +882,7 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	codeAuthor := verdict.author
 	// Before the ceilings: a body nothing could run is refused for that,
 	// whoever would hold it.
-	if err := a.validateInlineCode(ctx, "fork", def); err != nil {
+	if err := a.validateInlineCode(ctx, "fork", def, verdict.mayAuthor); err != nil {
 		return errResult(err.Error()), nil
 	}
 	// Tools ceiling enforcement — fork may narrow, never widen.
@@ -2861,6 +2861,9 @@ func signFromMergedDef(name string, def mergedDef) string {
 //   - PARSE: compile via CompileCode (codejs.Validate) so a syntax error
 //     is rejected at authorship — mirrors boot validateCodeAgents,
 //     using the provider's exact compile flags (single source of truth).
+//     Only when compile: a caller who may not author passed admitCode with the
+//     code in force, which compiled when it was stored, and the parser is not
+//     started for them.
 //
 // definitionSizeForCap measures the definition JSON that MaxDefinitionBytes
 // governs: everything except the inline code body, which has its own dedicated
@@ -2895,7 +2898,7 @@ func definitionSizeForCap(def mergedDef, defJSON []byte) (int, error) {
 	return len(b), nil
 }
 
-func (a *AgentDef) validateInlineCode(ctx context.Context, op string, def mergedDef) error {
+func (a *AgentDef) validateInlineCode(ctx context.Context, op string, def mergedDef, compile bool) error {
 	if def.Code == "" {
 		return nil
 	}
@@ -2907,6 +2910,9 @@ func (a *AgentDef) validateInlineCode(ctx context.Context, op string, def merged
 	}
 	if a.MaxCodeBytes > 0 && len(def.Code) > a.MaxCodeBytes {
 		return fmt.Errorf("%s: code_body (%d bytes) exceeds max %d", op, len(def.Code), a.MaxCodeBytes)
+	}
+	if !compile {
+		return nil
 	}
 	check := a.CompileCode
 	if check == nil {
