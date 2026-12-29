@@ -7015,8 +7015,8 @@ type TeamDefNameSummary struct {
 // server-internal write). It is its own state, never folded into operator:
 // nothing may read "no principal" as operator authority. DefPromoterRun is a
 // promote made inside a run, whoever started it (RFC HP addendum 2026-12-10):
-// the one class a later run may promote over, so it is never folded into
-// operator or member either. Its Subject is the run's subject, or nil for a
+// the one class a later run may promote over (a member's run, only its own
+// subject's), so it is never folded into operator or member either. Its Subject is the run's subject, or nil for a
 // run no subject reaches.
 const (
 	DefPromoterOperator = "operator"
