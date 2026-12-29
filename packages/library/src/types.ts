@@ -80,6 +80,9 @@ export interface ServerCapabilities {
   mcp_allow_dynamic_stdio?: boolean;
   /** Whether any http host allowlist is configured (presence only). */
   http_host_allowlist_configured?: boolean;
+  /** Whether this caller may store new or changed code (an agent's code_body,
+   *  a code-js hook). Absent on a server without the rule: anyone may. */
+  code_authoring?: boolean;
 }
 
 // Principal is the authenticated identity behind the session (resolved by the

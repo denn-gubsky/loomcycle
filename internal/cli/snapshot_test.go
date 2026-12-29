@@ -200,7 +200,7 @@ func TestRunRestore_PrintsEveryCounterFromTheRestoredMap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snap.json")
 	_ = os.WriteFile(path, []byte(`{"schema_version":1,"sections":{}}`), 0o644)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"memory_restored":3,"restored":{"memory":3,"hook_defs":2,"mcp_server_defs_activated":1}}`)
+		_, _ = io.WriteString(w, `{"memory_restored":3,"restored":{"memory":3,"hook_defs":2,"mcp_server_defs_activated":1,"code_defs":9}}`)
 	}))
 	defer srv.Close()
 

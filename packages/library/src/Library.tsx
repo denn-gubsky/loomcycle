@@ -255,6 +255,8 @@ function LibraryBody({
   // isTenant switches the import preview's static-collision handling (a tenant
   // may create a per-tenant override; admin/open-mode forks over it).
   const stdioAllowed = serverCapabilities?.mcp_allow_dynamic_stdio === true;
+  // An older server says nothing and has no such rule.
+  const codeReadOnly = serverCapabilities?.code_authoring === false;
   const isTenant =
     tenantScope === "tenant" || (principal ? !principal.is_admin : false);
 
@@ -481,6 +483,7 @@ function LibraryBody({
       {modal && modal.kind === "hook" && (
         <HookDefEditModal
           mode={modal.mode === "fork" ? "fork" : "create"}
+          codeReadOnly={codeReadOnly}
           forkSource={modal.forkSource}
           onClose={() => setModal(null)}
           onSaved={() => {
@@ -498,6 +501,7 @@ function LibraryBody({
             modal.kind === "agent" ? agents : modal.kind === "skill" ? skills : mcps
           }
           stdioAllowed={stdioAllowed}
+          codeReadOnly={codeReadOnly}
           onClose={() => setModal(null)}
           onSaved={() => {
             setModal(null);

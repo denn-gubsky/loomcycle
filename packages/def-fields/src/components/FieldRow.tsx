@@ -20,9 +20,13 @@ export interface FieldRowProps {
   disabled?: boolean;
   /** Compact = the folded list's denser one-line-per-parameter rhythm. */
   compact?: boolean;
+  /** Code fields (spec.code) can be read and cleared, not edited, and say why:
+   *  the server would refuse the save. Reaches nested rows. */
+  codeReadOnly?: boolean;
 }
 
-export function FieldRow({ spec, value, onChange, onClear, disabled, compact }: FieldRowProps) {
+export function FieldRow({ spec, value, onChange, onClear, disabled, compact, codeReadOnly }: FieldRowProps) {
+  const locked = codeReadOnly === true && spec.code === true;
   const set = value !== undefined;
   const t = useDefT();
   const text = useFieldText(spec);
@@ -66,6 +70,7 @@ export function FieldRow({ spec, value, onChange, onClear, disabled, compact }: 
             value={value}
             onChange={onChange}
             disabled={disabled}
+            readOnly={locked}
             renderChild={(child, childValue, childOnChange) => (
               <FieldRow
                 key={child.key}
@@ -75,6 +80,7 @@ export function FieldRow({ spec, value, onChange, onClear, disabled, compact }: 
                 onClear={() => childOnChange(undefined)}
                 disabled={disabled}
                 compact={compact}
+                codeReadOnly={codeReadOnly}
               />
             )}
           />
@@ -85,6 +91,7 @@ export function FieldRow({ spec, value, onChange, onClear, disabled, compact }: 
           parameters are the kind an operator meets once a year, and a tooltip
           they must discover is a hint that does not exist. */}
       <p className="lc-df-hint">{text.hint}</p>
+      {locked && <p className="lc-df-hint" role="note">{t("row.codeReadOnly")}</p>}
     </div>
   );
 }

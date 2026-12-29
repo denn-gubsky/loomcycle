@@ -126,7 +126,8 @@ export default function TeamsView() {
   // The selected team's tenant: a name alone does not identify a row in an
   // administrator's list, where two tenants may each have a team of that name.
   const [selectedTenant, setSelectedTenant] = useState<string>("");
-  const ownTenant = ownTenantOf(usePrincipal());
+  const principal = usePrincipal();
+  const ownTenant = ownTenantOf(principal);
   const [creating, setCreating] = useState(false);
   const [err, setErr] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -486,6 +487,7 @@ export default function TeamsView() {
         team={creating ? createName.trim() || "team" : selected}
         tenant={creating ? ownTenant : selectedTenant}
         disabled={saving || loadingDef || configOwned}
+        codeReadOnly={principal?.capabilities?.code_authoring === false}
       />
     </div>
   );

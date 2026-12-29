@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,5 +120,8 @@ func TestRestore_ReportsTheCodeItBroughtIn(t *testing.T) {
 	s.reportRestoredCode(ctx, &result)
 	if result.Counts()["code_defs"] != 1 || len(result.CodeDefsUnvouched) != 1 || result.CodeDefsUnvouched[0].Name != "coded" || result.CodeDefsUnvouched[0].Author != "unknown" {
 		t.Errorf("result = %+v", result)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], `"acme" agent "coded" v1`) || strings.Contains(result.Warnings[0], "SECRETBODY") {
+		t.Errorf("warnings = %q, want the definition named and no code", result.Warnings)
 	}
 }

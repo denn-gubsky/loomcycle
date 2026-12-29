@@ -350,6 +350,31 @@ export function getConfigTeams(): Promise<ConfigTeamsResponse> {
   return jsonFetch<ConfigTeamsResponse>("/v1/_config/teams");
 }
 
+// StoredCode is one definition whose code no operator is known to have written.
+export interface StoredCode {
+  tenant_id: string;
+  family: string; // agent | team | hook
+  name: string;
+  version: number;
+  def_id: string;
+  author: string; // tenant_operator | member | run | unknown
+}
+
+// CodeAuthoring mirrors codeAuthoringResponse (internal/api/http/code_author.go):
+// who may store new code on this deployment, and the code no operator vouched for.
+export interface CodeAuthoring {
+  value: "admin" | "tenant" | "member";
+  explicit: boolean; // the operator set LOOMCYCLE_CODEJS_AUTHORING
+  reason: string;
+  open_for_several: boolean;
+  definitions: { total: number; unvouched: StoredCode[] };
+}
+
+// getCodeAuthoring reads GET /v1/_code_authoring (admin).
+export function getCodeAuthoring(): Promise<CodeAuthoring> {
+  return jsonFetch<CodeAuthoring>("/v1/_code_authoring");
+}
+
 // Agent mirrors agentResponse on the server (internal/api/http/server.go).
 // Field names use snake_case to match the wire shape; renaming any of
 // them is a wire change, not a UI change.
@@ -885,6 +910,9 @@ export interface ServerCapabilities {
   mcp_allow_dynamic_stdio?: boolean;
   /** Whether any http host allowlist is configured (presence only). */
   http_host_allowlist_configured?: boolean;
+  /** Whether this caller may store new or changed code (an agent's code_body,
+   *  a code-js hook). Absent on a server without the rule: anyone may. */
+  code_authoring?: boolean;
 }
 
 // getWhoami resolves the current principal. A 401 redirects to /login via

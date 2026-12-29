@@ -241,7 +241,8 @@
  *     (NOT a BackpressureError: a hard budget, not retryable),
  *     SnapshotVersionError, SubstrateToolRefusedError (v0.8.22),
  *     AclDeniedError (a 403 an access-control rule decided; action,
- *     resource, reasons), CalcError (calc() refused the expression; the
+ *     resource, reasons), CodeAuthoringRestrictedError (a 403: the caller
+ *     may not store new code), CalcError (calc() refused the expression; the
  *     tool's code, hint, pos, category), LoomcycleSqlError (client.sql
  *     refused the call; code, sqlstate, statementIndex).
  *     Every one carries `retryable` (true only for a refusal that clears
@@ -481,6 +482,7 @@ export type {
   RunnableAgentsResponse,
   // Whoami / principal (RFC L, v0.17.0)
   WhoamiResponse,
+  WhoamiCapabilities,
   WhoamiEffective,
   WhoamiAuth,
   // Pause / Resume / State
@@ -1217,6 +1219,7 @@ export {
   AlreadyPausingError,
   AuthError,
   CalcError,
+  CodeAuthoringRestrictedError,
   BackpressureError,
   DeviceLoginError,
   NotFoundError,

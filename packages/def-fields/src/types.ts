@@ -69,6 +69,9 @@ export interface FieldSpec {
   fields?: readonly FieldSpec[];
   /** Folded away by default even inside its group — rarely-tuned knobs. */
   advanced?: boolean;
+  /** The value is code the server runs, which only a code author may change
+   *  (see FoldedFieldList's codeReadOnly). */
+  code?: boolean;
 }
 
 export interface FieldGroupSpec {

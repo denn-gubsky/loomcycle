@@ -2,8 +2,10 @@ package http
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -129,6 +131,16 @@ func (s *Server) reportRestoredCode(ctx context.Context, result *snapshot.Restor
 	rep := s.ReportStoredCode(ctx)
 	result.CodeDefs = rep.Total
 	result.CodeDefsUnvouched = rep.Unvouched
+	if len(rep.Unvouched) == 0 {
+		return
+	}
+	var names []string
+	for _, d := range rep.Unvouched[:min(len(rep.Unvouched), codeReportMaxLines)] {
+		names = append(names, fmt.Sprintf("%q %s %q v%d (%s)", d.TenantID, d.Family, d.Name, d.Version, d.Author))
+	}
+	result.Warnings = append(result.Warnings, fmt.Sprintf(
+		"%d definitions in force hold code no operator is known to have stored. Read each one, then retire it or save it again: %s",
+		len(rep.Unvouched), strings.Join(names, "; ")))
 }
 
 // codeAuthoringResponse is GET /v1/_code_authoring: the value in effect, why,

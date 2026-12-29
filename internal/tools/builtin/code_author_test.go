@@ -432,14 +432,14 @@ func TestCodeAuthoring_CodeOfAnUnknownAuthorStaysReported(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			by := store.DefPromoter{Subject: "bob", Class: store.DefPromoterMember}
+			by := store.DefPromoter{Class: store.DefPromoterMember}
 			switch fam.name {
 			case "agent":
 				_, err = f.st.AgentDefCreate(ctx, store.AgentDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
 				err = errors.Join(err, f.st.AgentDefSetActive(ctx, "acme", "coded", "old", "", by))
 			case "team":
 				_, err = f.st.TeamDefCreate(ctx, store.TeamDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
-				err = errors.Join(err, f.st.TeamDefSetActive(ctx, "acme", "coded", "old", "", by))
+				err = errors.Join(err, f.st.TeamDefSetActive(ctx, "acme", "coded", "old", "", store.TeamDefPromoter{}))
 			case "hook":
 				_, err = f.st.HookDefCreate(ctx, store.HookDefRow{DefID: "old", TenantID: "acme", Name: "coded", Definition: raw})
 				err = errors.Join(err, f.st.HookDefSetActive(ctx, "acme", "coded", "old", "", by))
@@ -481,6 +481,23 @@ func TestAdmitCode_AnythingItDoesNotNameIsRefused(t *testing.T) {
 		if !errors.As(err, &refused) || refused.transient || v != (codeVerdict{}) {
 			t.Errorf("%s: verdict %+v, err %v, want the refusal", what, v, err)
 		}
+	}
+}
+
+// An application that pushes its code agent at every start with a tenant token
+// keeps starting while the code stays the same (the clients' ensureCodeAgent).
+func TestCodeAuthoring_PushingTheSameCodeAgainSucceeds(t *testing.T) {
+	f := newCodeAuthorFix(t, fixedCodeAuthors{value: codeauthor.Tenant})
+	op := callerTenantOp.ctx(t, authz.ModeCompat, false)
+	in := map[string]any{"op": "create", "name": "pushed", "overlay": agentOverlay(codeOne)}
+	first := mustCall(t, f.agents, op, in)
+	f.allow(codeauthor.Admin)
+	if again := mustCall(t, f.agents, op, in); again["deduplicated"] != true || again["def_id"] != first["def_id"] {
+		t.Errorf("the same content answered %v, want the version already in force", again)
+	}
+	in["overlay"] = agentOverlay(codeTwo)
+	if res := callTool(t, f.agents, op, in); !restricted(res) {
+		t.Errorf("new content: want the refusal, got %s", res.Text)
 	}
 }
 

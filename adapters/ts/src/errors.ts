@@ -363,6 +363,20 @@ export class AclDeniedError extends LoomcycleError {
   }
 }
 
+/** An HTTP 403 because the caller may not store new or changed code: an
+ *  agent's `code_body` (one of a team's own agents included) or a code-js
+ *  hook. Body code `code_authoring_restricted`. By default only the operator of
+ *  a deployment more than one principal uses may; it opens this with
+ *  `LOOMCYCLE_CODEJS_AUTHORING`. Nothing was stored. A save that leaves the code
+ *  in force unchanged is not refused, so `ensureCodeAgent` and `ensureHookDef`
+ *  keep succeeding until the code changes. Not retryable. */
+export class CodeAuthoringRestrictedError extends LoomcycleError {
+  constructor(message: string, opts?: { status?: number; bodyText?: string; code?: string }) {
+    super(message, opts);
+    this.name = "CodeAuthoringRestrictedError";
+  }
+}
+
 /** Every HTTP 503. The status is shared between a condition that clears on
  *  its own and features this deployment does not have
  *  (`decision_not_configured`, `store_unavailable`, `vector_unsupported`, …),

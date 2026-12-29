@@ -4636,6 +4636,19 @@ export interface WhoamiResponse {
   /** Who the caller's commits name as author. Present only under
    *  `git.author.mode: user`, and never for a legacy token (RFC IF). */
   git_author?: GitAuthor;
+  /** What this deployment lets the caller do, as booleans. */
+  capabilities?: WhoamiCapabilities;
+}
+
+/** Non-secret capability flags on GET /v1/_me. */
+export interface WhoamiCapabilities {
+  /** Whether a stdio MCP server may be registered at runtime. */
+  mcp_allow_dynamic_stdio?: boolean;
+  /** Whether an http host allowlist is configured. */
+  http_host_allowlist_configured?: boolean;
+  /** Whether the caller may store new or changed code (`code_body`, a code-js
+   *  hook). Absent on a server without the rule, where any author may. */
+  code_authoring?: boolean;
 }
 
 /** GET /v1/_me's sign-in block. `mode` is always present; the rest only when

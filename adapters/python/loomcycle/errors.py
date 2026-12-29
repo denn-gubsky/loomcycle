@@ -338,6 +338,15 @@ class AclRefusedError(SubstrateToolRefusedError):
         return bool(self.error_info is not None and self.error_info.is_retryable)
 
 
+class CodeAuthoringRestrictedError(LoomcycleError):
+    """The caller may not store new or changed code: an agent's ``code_body``
+    (one of a team's own agents included) or a code-js hook. ``reason`` is
+    ``code_authoring_restricted``. By default only the operator of a deployment
+    more than one principal uses may; it opens this with
+    ``LOOMCYCLE_CODEJS_AUTHORING``. Nothing was stored. A save that leaves the
+    code in force unchanged is not refused. Not retryable."""
+
+
 class AclDeniedError(AclRefusedError):
     """An ``AclRefusedError`` with reason ``acl_denied``: an access-control
     rule bound to the caller (its subject, a group it is in, its token or its

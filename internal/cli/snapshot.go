@@ -319,6 +319,9 @@ func RunRestore(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, "restored")
 		var held []string
 		for _, k := range keys {
+			if k == "code_defs" {
+				continue // what the target holds now, not what was restored; a warning says what to check
+			}
 			if heldBackCounter(k) {
 				if out.Restored[k] > 0 {
 					held = append(held, k)

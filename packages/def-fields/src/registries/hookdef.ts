@@ -28,8 +28,8 @@ export const hookDefRegistry: DefRegistry = {
       hint: "Required. A code-js body defines function hook(ev) and returns a decision; an http body posts the event to a URL and reads the decision from the reply.",
       fields: [
         { key: "kind", label: "Kind", group: "body", type: "enum", options: ["code-js", "http"],
-          hint: "code-js runs in-process (needs code hooks enabled on the server); http calls the URL below." },
-        { key: "code", label: "Code", group: "body", type: "textarea", placeholder: "function hook(ev) { return {}; }",
+          hint: "code-js runs in-process; http calls the URL below." },
+        { key: "code", label: "Code", group: "body", type: "textarea", code: true, placeholder: "function hook(ev) { return {}; }",
           hint: "code-js only. Must define hook(ev); it may call Interruption to ask an operator." },
         { key: "url", label: "URL", group: "body", type: "text", placeholder: "https://hooks.example/gate",
           hint: "http only. The runtime posts the event here on every call it gates." },
