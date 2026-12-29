@@ -587,5 +587,16 @@ func gateSignInTests() []struct {
 	}{
 		{"OAuthFamilyRevokeByGateRevokesOnlyThatGatesLiveFamilies", testOAuthFamilyRevokeByGateRevokesOnlyThatGatesLiveFamilies},
 		{"UISessionRevokeSubjectGateEndsOnlyThatGatesSessions", testUISessionRevokeSubjectGateEndsOnlyThatGatesSessions},
+		// Unlinked accounts and the issuing gate (identity_unlinks.go).
+		{"UserIdentityUnlinkIsRememberedUntilLinkedAgain", testUserIdentityUnlinkIsRememberedUntilLinkedAgain},
+		{"UserIdentityDeleteIsNotRemembered", testUserIdentityDeleteIsNotRemembered},
+		{"GateInvitationRedeemForgetsTheUnlink", testGateInvitationRedeemForgetsTheUnlink},
+		{"UserIdentityLinkOfAnUnlinkedAccountNeedsWhoUnlinkedIt", testUserIdentityLinkOfAnUnlinkedAccountNeedsWhoUnlinkedIt},
+		{"GateInvitationRedeemNeedsAWordAboutTheUnlink", testGateInvitationRedeemNeedsAWordAboutTheUnlink},
+		{"UserIdentityUnlinkEndsTheUsersOpenInvitationsAtTheGate", testUserIdentityUnlinkEndsTheUsersOpenInvitationsAtTheGate},
+		{"UserIdentityCreateRefusesAnUnlinkedAccount", testUserIdentityCreateRefusesAnUnlinkedAccount},
+		{"OAuthFamilyRevokeGateEndsPastedSignInsAndTokens", testOAuthFamilyRevokeGateEndsPastedSignInsAndTokens},
+		{"SnapshotRestoreIdentityUnlinkYieldsToWhatIsHere", testSnapshotRestoreIdentityUnlinkYieldsToWhatIsHere},
+		{"OAuthIssuingGateRoundTripsAndEndsWithTheGate", testOAuthIssuingGateRoundTripsAndEndsWithTheGate},
 	}
 }

@@ -330,6 +330,9 @@ func (s *Server) endRemovedGatesAppSignIns(ctx context.Context, prev, next *conf
 			continue
 		}
 		if len(ids) > 0 {
+			// Their access tokens are retired with them; the replicas may
+			// still hold one as good.
+			s.invalidateTokenCache(ctx)
 			slog.InfoContext(ctx, "config reload: ended a removed gate's app sign-ins", "gate", name, "count", len(ids))
 		}
 	}

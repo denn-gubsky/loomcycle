@@ -224,6 +224,16 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 			Enabled: true,
 			Kinds:   []string{"question"},
 		})
+		// Nothing above this walk to narrow its members by: each holds its own
+		// definition's grants, as a run of that agent started the same way
+		// would, still bound by the starter's ACL. Without it every member lost
+		// its workspace, Git, crypto, webhook and document grants whenever a
+		// person, a schedule or a webhook pressed start.
+		//
+		// Not for a channel subscription: any run that may publish to the
+		// channel starts that walk, and its members must not hold what the
+		// publisher does not.
+		p.NoStarter = parentRunID == "" && ownsTree && !isSubscribedWalk(ctx)
 	})
 
 	finish := func(end builtin.WalkEnd) {

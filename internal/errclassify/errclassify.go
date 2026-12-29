@@ -222,6 +222,12 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			nil,
 		), true
 
+	case errors.Is(err, store.ErrVolumeUnavailable):
+		return transient(
+			"A filesystem volume this agent binds could not be read, so the run was not started on another one. The request is valid and should succeed once it can be read.",
+			nil,
+		), true
+
 	case errors.Is(err, modelconfig.ErrUnavailable):
 		return transient(
 			"The tenant's model configuration could not be read, so the run was not started: which models the tenant chose is not known. The request is valid and should succeed once it can be read.",

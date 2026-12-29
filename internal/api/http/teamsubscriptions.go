@@ -399,6 +399,19 @@ func min(a, b int) int {
 	return b
 }
 
+type ctxKeySubscribedWalk struct{}
+
+// withSubscribedWalk marks the start of a walk a channel message caused.
+func withSubscribedWalk(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ctxKeySubscribedWalk{}, true)
+}
+
+// isSubscribedWalk reports whether a channel subscription starts the walk.
+func isSubscribedWalk(ctx context.Context) bool {
+	on, _ := ctx.Value(ctxKeySubscribedWalk{}).(bool)
+	return on
+}
+
 // runSubscribedTeam starts the walk through the same op=run an operator uses,
 // so a subscribed run and a manual one take ONE code path — admission, the
 // breakpoint set, the run row and its finish are all identical, and a bug fixed
@@ -413,7 +426,7 @@ func (s *Server) runSubscribedTeam(ctx context.Context, sub teamSubscription) er
 	// that outlived a shutdown would hold the pool's close until the SIGKILL.
 	// A shutdown cancels it; its source is not acked, so the next sweep runs
 	// it again.
-	walkCtx, err := s.subscriptionOwnerCtx(s.subscriptionCtx(ctx, sub), sub)
+	walkCtx, err := s.subscriptionOwnerCtx(s.subscriptionCtx(withSubscribedWalk(ctx), sub), sub)
 	if err != nil {
 		// A deny, or a set that cannot be read: no walk, the source is not
 		// acked, and the backoff keeps a standing deny from being asked at

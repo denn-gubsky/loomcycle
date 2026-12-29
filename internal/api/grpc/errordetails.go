@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -52,6 +53,8 @@ func reasonFor(err error) string {
 		return "backpressure"
 	case errors.Is(err, runner.ErrRuntimePaused):
 		return "runtime_paused"
+	case errors.Is(err, store.ErrVolumeUnavailable):
+		return "volume_unavailable"
 	case errors.Is(err, modelconfig.ErrUnavailable):
 		return "model_config_unavailable"
 	case errors.Is(err, resolve.ErrOperatorKeyRestricted),

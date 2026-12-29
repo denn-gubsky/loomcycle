@@ -495,3 +495,27 @@ func TestGitRemoteFor_PushRequiresFetchAndOpsIsNeverNil(t *testing.T) {
 		})
 	}
 }
+
+// Under a walk no run started, a child holds its own of every grant that a
+// parent holding none would deny. A narrowed field added later and forgotten
+// in CeilingFor fails here.
+func TestRunPolicy_NoStarterNarrowsNoGrant(t *testing.T) {
+	for name, rule := range inheritRules {
+		// The walk sets EphemeralWritable itself (withOwnRunTree).
+		if rule != ruleNarrow || name == "EphemeralWritable" {
+			continue
+		}
+		nc := narrowAtMost[name]
+		own := reflect.ValueOf(nc.wideOwn).FieldByName(name)
+		if own.IsZero() {
+			continue // ToolModes: a mode only restricts, so its wide grant is none
+		}
+		got := RunPolicy{NoStarter: true}.Inherit(ChildGrant{Own: nc.wideOwn, DeclaresVolumes: true})
+		if v := reflect.ValueOf(got).FieldByName(name); !reflect.DeepEqual(v.Interface(), own.Interface()) {
+			t.Errorf("%s = %+v, want the child's own %+v", name, v, own)
+		}
+		if got.NoStarter {
+			t.Error("the mark reached the child")
+		}
+	}
+}

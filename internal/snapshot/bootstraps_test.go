@@ -90,3 +90,38 @@ func TestRestore_UsersSectionWithoutBootstrapsRestoresUsersAndTheirMarkers(t *te
 		})
 	}
 }
+
+// An account unlinked at the source stays unlinked on the target, where no
+// identity travels and its gate would otherwise link it at the first sign-in;
+// one linked on the target since keeps its link.
+func TestRoundTrip_AnUnlinkedAccountStaysUnlinked(t *testing.T) {
+	for _, b := range coverageBackends() {
+		t.Run(b.name, func(t *testing.T) {
+			ctx := context.Background()
+			src, dst := b.open(t), b.open(t)
+			ident := func(sub string) store.UserIdentityRow {
+				return store.UserIdentityRow{TenantID: "acme", Subject: "google:" + sub, Gate: "google", Issuer: "https://idp", ExternalSubject: sub}
+			}
+			for _, sub := range []string{"1", "2"} {
+				if err := src.UserIdentityCreate(ctx, ident(sub)); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok, err := src.UserIdentityUnlink(ctx, "acme", "google:"+sub, "google", true, triggerBase()); err != nil || !ok {
+					t.Fatalf("unlink = %v, %v", ok, err)
+				}
+			}
+			if err := dst.UserIdentityCreate(ctx, ident("2")); err != nil {
+				t.Fatal(err)
+			}
+			raw := mustCapture(t, src)
+			if res := mustRestore(t, dst, raw, RestoreOptions{}); len(res.Warnings) != 0 {
+				t.Fatalf("warnings = %v", res.Warnings)
+			}
+			for sub, want := range map[string]bool{"1": true, "2": false} {
+				if row, got, err := dst.UserIdentityUnlinked(ctx, "acme", "google", "https://idp", sub); err != nil || got != want || row.ByOperator != want {
+					t.Errorf("account %s unlinked on the target = %v (%+v), %v; want %v, by an operator", sub, got, row, err, want)
+				}
+			}
+		})
+	}
+}

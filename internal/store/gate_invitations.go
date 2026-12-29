@@ -46,6 +46,13 @@ type GateInvitationRow struct {
 // may still have expired; it holds its (gate, address) until it is ended.
 func (r GateInvitationRow) Open() bool { return r.UsedAt.IsZero() && r.EndedAt.IsZero() }
 
+// BringsBack reports whether redeeming the invitation may link an account that
+// was unlinked: only a word given after the unlink is about it, and only an
+// operator's undoes an operator's.
+func (r GateInvitationRow) BringsBack(u UserIdentityUnlinkRow) bool {
+	return u.UnlinkedAt.Before(r.CreatedAt) && (!u.ByOperator || !r.IssuedByManager)
+}
+
 // Live reports whether a sign-in at now may use the invitation.
 func (r GateInvitationRow) Live(now time.Time) bool { return r.Open() && now.Before(r.ExpiresAt) }
 
@@ -100,5 +107,8 @@ type GateInvitationStore interface {
 	// identity.CreatedAt or no longer matches the identity's tenant, subject
 	// and gate, its user is gone or disabled, or the identity or the user is
 	// linked at the gate already. Of two sign-ins at once one redeems.
+	// An account that was unlinked comes back only with an invitation made
+	// after the unlink, and by an operator when an operator unlinked it; any
+	// other is not redeemed.
 	GateInvitationRedeem(ctx context.Context, id string, identity UserIdentityRow) (ended []GateInvitationRow, redeemed bool, err error)
 }

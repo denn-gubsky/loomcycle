@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/skillmatch"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -367,6 +369,25 @@ func TestAgentDefCreate_ReadOnlyHeldVolumeIsNotGrantedReadWrite(t *testing.T) {
 		rp.Volumes = tools.VolumePolicyValue{Active: true, Bindings: []tools.VolumeBinding{{Name: "work", ReadOnly: true}}}
 	})
 	wantRefused(t, agentDefOp(t, tool, ctx, "create", "sdlc/new", `{"volumes":["work"]}`), "ro volume", "read-only")
+}
+
+// failingVolumeReads fails every stored-volume read.
+type failingVolumeReads struct{ store.Store }
+
+func (failingVolumeReads) VolumeDefGetByName(context.Context, string, string) (store.VolumeDefRow, error) {
+	return store.VolumeDefRow{}, errors.New("connection reset")
+}
+
+// Whether a read-only-held volume is declared read-write cannot be known when
+// its row cannot be read. It is refused: taken for a volume that binds
+// nothing, the failed read would let the widening through.
+func TestAgentDefCreate_ReadOnlyHeldVolumeThatCannotBeReadIsRefused(t *testing.T) {
+	tool, ctx := ceilingFixture(t)
+	tool.Store = failingVolumeReads{tool.Store}
+	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
+		rp.Volumes = tools.VolumePolicyValue{Active: true, Bindings: []tools.VolumeBinding{{Name: "stored", ReadOnly: true}}}
+	})
+	wantRefused(t, agentDefOp(t, tool, ctx, "create", "sdlc/new", `{"volumes":["stored"]}`), "unreadable volume", "volume_unavailable")
 }
 
 // A memory or SQL scope the author holds read-only (its caller's rules deny

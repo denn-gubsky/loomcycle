@@ -33,6 +33,9 @@ type Inline struct {
 	// Headers are sent with each call; a value may name a credential
 	// ($cred:<name>), resolved for the run at call time.
 	Headers map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
+	// RootMetadataKeys: see Def.RootMetadataKeys. Refused on a hook a run
+	// request adds (Additions.RefuseRootMetadata) and on a channel's.
+	RootMetadataKeys []string `json:"root_metadata_keys,omitempty" yaml:"root_metadata_keys,omitempty"`
 }
 
 // MarshalJSON writes a reference as a string and an inline webhook as an object.
@@ -184,6 +187,9 @@ func (e Entry) validate() error {
 	if err := validateHeaders(in.Headers); err != nil {
 		return fmt.Errorf("inline webhook %s: %w", in.Name, err)
 	}
+	if err := validateRootMetadataKeys(in.RootMetadataKeys); err != nil {
+		return fmt.Errorf("inline webhook %s: %w", in.Name, err)
+	}
 	return nil
 }
 
@@ -315,6 +321,7 @@ func resolveEntry(ctx context.Context, src Source, tool string, phase Phase, ent
 	}
 	if in := entry.Inline; in != nil {
 		h.Name, h.CallbackURL, h.FailMode, h.TimeoutMs, h.Headers = in.Name, in.URL, in.FailMode, in.TimeoutMs, in.Headers
+		h.RootMetadataKeys = in.RootMetadataKeys
 	} else {
 		name, version, err := ParseRef(entry.Ref)
 		if err != nil {
@@ -331,6 +338,7 @@ func resolveEntry(ctx context.Context, src Source, tool string, phase Phase, ent
 			return nil, fmt.Errorf("hook %s answers %s, but is attached under %s", entry.Ref, def.Event, phase)
 		}
 		h.Name, h.DefID, h.FailMode, h.TimeoutMs = name, defID, def.FailMode, def.TimeoutMs
+		h.RootMetadataKeys = def.RootMetadataKeys
 		h.Tenant = defTenant
 		// Dial trust follows where the definition lives, not who names it:
 		// a HookDef is a store row, writable on the runtime plane, so a yaml

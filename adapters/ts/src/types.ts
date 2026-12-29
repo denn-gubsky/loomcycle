@@ -4375,9 +4375,32 @@ export interface UserIdentity {
   last_login_at?: string;
 }
 
+/** An account that was unlinked from the user. Its gate refuses it until
+ *  somebody links it again. */
+export interface UnlinkedAccount {
+  gate: string;
+  issuer?: string;
+  /** The account's subject at the provider. */
+  external_subject: string;
+  unlinked_at: string;
+  /** An operator unlinked it, so the user cannot link it again themselves. */
+  by_operator?: boolean;
+}
+
+/** The body of `POST /v1/_users/{subject}/identities`: a person links an
+ *  account of `gate` from their own Web UI session, or an operator links one
+ *  again that was unlinked from the user. */
+export interface LinkIdentityBody {
+  gate: string;
+  /** For an operator: which of several unlinked accounts of the gate. */
+  external_subject?: string;
+}
+
 export interface UserIdentitiesResponse {
   subject: string;
   identities: UserIdentity[];
+  /** Absent from a server that does not remember unlinked accounts. */
+  unlinked?: UnlinkedAccount[];
 }
 
 /** One app the person is signed in to through loomcycle's OAuth
@@ -5674,6 +5697,13 @@ export interface PreHookCall {
   agent: string;
   user_id?: string;
   agent_id?: string;
+  /** The run at the top of the run tree: the run itself when nothing spawned
+   *  it. Absent when it cannot be told, and from a server older than this. */
+  root_run_id?: string;
+  /** The keys of the root run's metadata this hook lists in
+   *  `root_metadata_keys`; present only for a hook that lists some. A key the
+   *  root run was not given is left out: a guard must refuse without it. */
+  root_metadata?: Record<string, unknown>;
   tool_call: HookToolCall;
 }
 
@@ -5705,6 +5735,13 @@ export interface PostHookCall {
   agent: string;
   user_id?: string;
   agent_id?: string;
+  /** The run at the top of the run tree: the run itself when nothing spawned
+   *  it. Absent when it cannot be told, and from a server older than this. */
+  root_run_id?: string;
+  /** The keys of the root run's metadata this hook lists in
+   *  `root_metadata_keys`; present only for a hook that lists some. A key the
+   *  root run was not given is left out: a guard must refuse without it. */
+  root_metadata?: Record<string, unknown>;
   tool_call: HookToolCall;
   tool_result: HookToolResult;
 }
@@ -8892,6 +8929,9 @@ export interface InlineWebhook {
    *  resolved for the run when the hook is called — keep secrets there, not in
    *  the URL or a literal value. */
   headers?: Record<string, string>;
+  /** See {@link HookDefOverlay.root_metadata_keys}. For the hooks of an agent
+   *  or a team; refused on a run request's own and on a channel's. */
+  root_metadata_keys?: string[];
 }
 
 /** One hook an agent carries: a HookDef name (`"gate"`, or `"gate@3"` pinned)
@@ -9539,6 +9579,10 @@ export type HookDefOverlay = {
   /** Webhook: the whole call (default 5 s, max 60 s). code-js: each run of the
    *  script (default 50 ms, max 1 s). */
   timeout_ms?: number;
+  /** Keys of the root run's metadata sent to the hook as `root_metadata`: at
+   *  most 16, each at most 128 bytes. Only listed keys are sent. Not for
+   *  `channel_publish`. */
+  root_metadata_keys?: string[];
 };
 
 /** The `overlay` of a `hookDef` fork: each top-level field given replaces the
