@@ -206,8 +206,12 @@ func TestUnlink_IsForgottenWithTheUserAndTheAccountReturnsAsANewOne(t *testing.T
 	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
 		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
 	}
-	if _, err := f.st.UserDelete(ctx, "acme", "google:100"); err != nil {
-		t.Fatal(err)
+	r := httptest.NewRequest(http.MethodDelete, "/v1/_users/google:100", nil)
+	r.SetPathValue("subject", "google:100")
+	rec := httptest.NewRecorder()
+	f.s.handleDeleteUser(rec, r.WithContext(auth.WithPrincipal(ctx, opsOf("acme"))))
+	if rec.Code >= 300 {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body.String())
 	}
 	g, _ := f.s.identityGate("google")
 	out, err := f.s.provisionOrRefuse(ctx, g, assertion("100", nil), "")
@@ -216,6 +220,21 @@ func TestUnlink_IsForgottenWithTheUserAndTheAccountReturnsAsANewOne(t *testing.T
 	}
 	if groups, err := f.st.GroupsOfSubject(ctx, "acme", out.Subject); err != nil || len(groups) != 0 {
 		t.Errorf("the new user's groups = %v, %v; want none of the old one's", groups, err)
+	}
+}
+
+// An erased user's name is never given again, so the account the gate names it
+// for makes no user either.
+func TestUnlink_AnErasedUsersAccountStaysOut(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := f.st.UserErase(context.Background(), "acme", "google:100", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.signInError("100"); !errors.Is(err, errUserDisabled) {
+		t.Errorf("sign-in after the erasure = %v, want refused", err)
 	}
 }
 
@@ -261,24 +280,32 @@ func TestInvitedSignIn_WhichInvitationLiftsAnUnlink(t *testing.T) {
 	}
 }
 
-// The user's open invitations at the gate end with the unlink, so a held one is
-// not a way round it.
+// A person invited to the gate may link their account from the account page
+// instead. The invitation then stays open, until the unlink: a held one is not a
+// way round it.
 func TestUnlink_EndsTheUsersOpenInvitationsAtTheGate(t *testing.T) {
-	f := newAppFixture(t, "tenant")
+	f := newInvitedFixture(t, config.ProvisionKnown, "ann@gmail.com")
 	ctx := context.Background()
-	now := time.Now().UTC()
-	if err := f.st.GateInvitationCreate(ctx, store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: "giv-1", TenantID: "acme",
-		Gate: "google", Issuer: testIssuer, EmailNorm: "a@acme.example", Subject: "google:100", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
+	if err := f.st.UserIdentityLink(ctx, store.UserIdentityRow{TenantID: "acme", Subject: "cust", Gate: "idp", Issuer: f.p.Issuer,
+		ExternalSubject: "g-1", CreatedAt: time.Now().UTC()}, false); err != nil {
 		t.Fatal(err)
 	}
-	if rec := f.unlinkAsOperator(t, "google:100"); rec.Code != http.StatusNoContent {
+	r := httptest.NewRequest(http.MethodDelete, "/v1/_users/cust/identities/idp", nil)
+	r.SetPathValue("subject", "cust")
+	r.SetPathValue("gate", "idp")
+	rec := httptest.NewRecorder()
+	f.s.handleUnlinkUserIdentity(rec, r.WithContext(auth.WithPrincipal(ctx, opsOf("acme"))))
+	if rec.Code != http.StatusNoContent {
 		t.Fatalf("unlink = %d %s", rec.Code, rec.Body.String())
 	}
 	if inv, err := f.st.GateInvitationGet(ctx, "acme", "giv-1"); err != nil || inv.Open() {
 		t.Errorf("the invitation after the unlink = %+v, %v; want ended", inv, err)
 	}
-	if ev := lastEvent(t, f.sink, auditInviteEnded); ev.AuthRecordID != "giv-1" || ev.ActorSubject != "ops" || ev.TargetSubject != "google:100" {
+	if ev := lastEvent(t, f.sink, auditInviteEnded); ev.AuthRecordID != "giv-1" || ev.ActorSubject != "ops" || ev.TargetSubject != "cust" {
 		t.Errorf("the ended invitation's record = %+v", ev)
+	}
+	if code := loginErrorCode(t, f.as("g-1", "ann@gmail.com", nil)); code != "account_unlinked" {
+		t.Errorf("the next sign-in = %q, want account_unlinked", code)
 	}
 }
 
