@@ -172,13 +172,18 @@ func TestAgentDefTool_OnlyAnOperatorMayChangeANoTraceAgentsHooks(t *testing.T) {
 			t.Fatalf("a member, %s: the agent's hooks are now %s", what, got)
 		}
 	}
-	// The same hooks, another prompt: nothing to decide. The version is put down
-	// to bob's own run, or the holder rule would refuse him first.
+	// The same hooks, another prompt: nothing to decide here. These calls carry
+	// no plane, so each is a run's, and the version is one the operator's run
+	// made: the holder rule refuses bob's run. Over his own run's it goes through.
+	const sameHooks = `{"op":"fork","name":"quiet","promote":true,"overlay":{"system_prompt":"v4"}}`
+	if res := exec(member, sameHooks); !res.IsError || !strings.Contains(res.Text, "held by a run") {
+		t.Errorf("a member's run's fork over another subject's run's version: %s, want it refused as held by a run", res.Text)
+	}
 	active, err := tool.Store.AgentDefGetActive(context.Background(), "acme", "quiet")
 	must(t, err)
 	must(t, tool.Store.AgentDefSetActive(context.Background(), "acme", "quiet", active.DefID, "", store.DefPromoter{
 		Subject: &authz.SubjectRef{TenantID: "acme", Subject: "bob", Class: "member"}, Class: store.DefPromoterRun}))
-	if res := exec(member, `{"op":"fork","name":"quiet","promote":true,"overlay":{"system_prompt":"v4"}}`); res.IsError {
+	if res := exec(member, sameHooks); res.IsError {
 		t.Errorf("a member's fork that keeps the hooks: %s", res.Text)
 	}
 	if len(sink.evs) != 0 {
