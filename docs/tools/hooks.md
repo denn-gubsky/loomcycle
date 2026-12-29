@@ -2,7 +2,7 @@
 
 [Tools and tool policy](../TOOLS.md)
 
-Middleware around an agent's tool dispatch and its run. An agent's definition attaches hooks — per tool (a `tools:` entry `{name, hooks: {pre, post, post_failure}}`) and per agent (`hooks:` for run events and all-tool events) — as inline webhooks `{name, url, fail_mode, timeout_ms, headers, root_metadata_keys}` or HookDef names (`gate`, `gate@3`). A run takes its agent's hooks verbatim when it starts and fires exactly those; there is no global registration. See the `hooks` help topic (`Context op=help topic=hooks`) for the full shape.
+Middleware around an agent's tool dispatch and its run. An agent's definition attaches hooks — per tool (a `tools:` entry `{name, hooks: {pre, post, post_failure}}`) and per agent (`hooks:` for run events and all-tool events) — as inline webhooks `{name, url, fail_mode, timeout_ms, headers, root_metadata_keys}` or HookDef names (`gate`, `gate@3`). A run takes its agent's hooks verbatim when it starts and fires exactly those; there is no global registration. An agent inside a run cannot add, change or drop the hooks of an agent or a team it writes. See the `hooks` help topic (`Context op=help topic=hooks`) for the full shape.
 
 The canonical use case is **wrapping untrusted content** from `WebFetch` / `HTTP` / MCP results in trust-boundary markers so a downstream LLM treats payloads as data rather than instructions. Other shapes the seam supports: per-tool quotas, audit logs, content sanitisation, soft-deny patterns ("you tried to fetch X; here's a redacted version instead"), OTEL spans tied to tool invocations.
 
