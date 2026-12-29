@@ -145,58 +145,50 @@ func (s *Store) CredentialDefDelete(ctx context.Context, tenantID, scope, scopeI
 	return n > 0, nil
 }
 
-func (s *Store) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error) {
-	var expires sql.NullInt64
-	if row.ExpiresAt != nil {
-		expires = sql.NullInt64{Int64: row.ExpiresAt.UnixNano(), Valid: true}
-	}
-	res, err := s.db.ExecContext(ctx,
+func (s *Store) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (credentialdef.Row, bool, error) {
+	out, ok, err := s.credentialDefWrote(ctx, row,
 		`UPDATE credential_defs SET backend = ?, definition = ?, expires_at = ?, updated_at = ?
-		 WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND name = ? AND definition = ?`,
-		row.Backend, string(row.Definition), expires, time.Now().UnixNano(),
+		 WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND name = ? AND definition = ?`+credentialDefTimes,
+		row.Backend, string(row.Definition), credentialDefExpiry(row), time.Now().UnixNano(),
 		row.TenantID, row.Scope, row.ScopeID, row.Name, string(prev))
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	if n > 0 {
-		return true, nil
+	if err != nil || ok {
+		return out, ok, err
 	}
 	// Nothing written: a lost race, or no row at all.
-	if _, err := s.CredentialDefGet(ctx, row.TenantID, row.Scope, row.ScopeID, row.Name); err != nil {
-		return false, err
-	}
-	return false, nil
+	_, err = s.CredentialDefGet(ctx, row.TenantID, row.Scope, row.ScopeID, row.Name)
+	return credentialdef.Row{}, false, err
 }
 
-func (s *Store) CredentialDefInsert(ctx context.Context, row credentialdef.Row) (bool, error) {
+func (s *Store) CredentialDefInsert(ctx context.Context, row credentialdef.Row) (credentialdef.Row, bool, error) {
 	now := time.Now().UnixNano()
-	return s.credentialDefWrote(ctx,
+	return s.credentialDefWrote(ctx, row,
 		`INSERT INTO credential_defs (tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, lend_to, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(tenant_id, scope, scope_id, name) DO NOTHING`,
+		 ON CONFLICT(tenant_id, scope, scope_id, name) DO NOTHING`+credentialDefTimes,
 		row.TenantID, row.Scope, row.ScopeID, row.Name, row.Backend, string(row.Definition),
 		credentialDefExpiry(row), row.PlacedBy, credentialdef.EncodeLendTo(row.LendTo), now, now)
 }
 
-func (s *Store) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (bool, error) {
-	return s.credentialDefWrote(ctx,
+func (s *Store) CredentialDefReplace(ctx context.Context, row, prev credentialdef.Row) (credentialdef.Row, bool, error) {
+	return s.credentialDefWrote(ctx, row,
 		`UPDATE credential_defs SET backend = ?, definition = ?, expires_at = ?, placed_by = ?, lend_to = ?, updated_at = ?
 		 WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND name = ?
-		   AND definition = ? AND placed_by = ? AND lend_to = ?`,
+		   AND definition = ? AND placed_by = ? AND lend_to = ?`+credentialDefTimes,
 		row.Backend, string(row.Definition), credentialDefExpiry(row), row.PlacedBy, credentialdef.EncodeLendTo(row.LendTo), time.Now().UnixNano(),
 		row.TenantID, row.Scope, row.ScopeID, row.Name,
 		string(prev.Definition), prev.PlacedBy, credentialdef.EncodeLendTo(prev.LendTo))
 }
 
 func (s *Store) CredentialDefDeleteIf(ctx context.Context, prev credentialdef.Row) (bool, error) {
-	return s.credentialDefWrote(ctx,
+	res, err := s.db.ExecContext(ctx,
 		`DELETE FROM credential_defs
 		 WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND name = ? AND definition = ? AND placed_by = ?`,
 		prev.TenantID, prev.Scope, prev.ScopeID, prev.Name, string(prev.Definition), prev.PlacedBy)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func credentialDefExpiry(row credentialdef.Row) sql.NullInt64 {
@@ -206,15 +198,31 @@ func credentialDefExpiry(row credentialdef.Row) sql.NullInt64 {
 	return sql.NullInt64{Int64: row.ExpiresAt.UnixNano(), Valid: true}
 }
 
-// credentialDefWrote runs one conditional write and reports whether it
-// matched a row.
-func (s *Store) credentialDefWrote(ctx context.Context, query string, args ...any) (bool, error) {
-	res, err := s.db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return false, err
+// credentialDefTimes ends a conditional write with the times it stored.
+const credentialDefTimes = ` RETURNING expires_at, created_at, updated_at`
+
+// credentialDefWrote runs one conditional write of row that ends in
+// credentialDefTimes. It answers row with the times stored, as a read builds
+// them, or false when the write matched no row.
+func (s *Store) credentialDefWrote(ctx context.Context, row credentialdef.Row, query string, args ...any) (credentialdef.Row, bool, error) {
+	var (
+		expires              sql.NullInt64
+		createdAt, updatedAt int64
+	)
+	err := s.db.QueryRowContext(ctx, query, args...).Scan(&expires, &createdAt, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return credentialdef.Row{}, false, nil
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil {
+		return credentialdef.Row{}, false, err
+	}
+	row.ExpiresAt = nil
+	if expires.Valid {
+		t := time.Unix(0, expires.Int64)
+		row.ExpiresAt = &t
+	}
+	row.CreatedAt, row.UpdatedAt = time.Unix(0, createdAt), time.Unix(0, updatedAt)
+	return row, true, nil
 }
 
 func (s *Store) CredentialDefSetLendTo(ctx context.Context, tenantID, scope, scopeID, name string, lendTo []string, placedBy string) (bool, error) {

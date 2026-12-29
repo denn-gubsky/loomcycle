@@ -60,6 +60,8 @@ var keyUses = map[string]struct {
 	"cmd/loomcycle/boot_wire.go:wireCredentials NewSealer":                   {noStore + "opens and seals the stores above", 1},
 	"internal/api/http/authgate_manage.go:PasswordGatesFromConfig NewSealer": {noStore + "opens and seals the TOTP secrets above", 1},
 
+	"internal/store/storetest/credential_times.go:testCredentialDefEngineWritesAnswerTheStoredTimes NewSealer": {noStore + "a contract test's own key, not the deployment's", 1},
+
 	// Keyed hashes.
 	"internal/config/token_pepper.go:TokenHasher DeriveTokenPepper":                     {StoreOperatorTokens, 2},
 	"internal/api/http/authgate_manage.go:PasswordGatesFromConfig DerivePasswordPepper": {StorePasswords, 2},

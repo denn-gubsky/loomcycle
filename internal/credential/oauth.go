@@ -635,7 +635,7 @@ func (e *Engine) casOAuth(ctx context.Context, r oauthRow, def oauthDefinition, 
 	}
 	next := r.row
 	next.Definition = raw
-	ok, err := e.store.CredentialDefPutIf(ctx, next, r.row.Definition)
+	_, ok, err := e.store.CredentialDefPutIf(ctx, next, r.row.Definition)
 	if err != nil || !ok {
 		return oauthRow{}, false, err
 	}

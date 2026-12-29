@@ -112,10 +112,10 @@ type failingStore struct {
 	failPutIf atomic.Int32 // fail the next n
 }
 
-func (s *failingStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error) {
+func (s *failingStore) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (credentialdef.Row, bool, error) {
 	if s.failPutIf.Load() > 0 {
 		s.failPutIf.Add(-1)
-		return false, errors.New("injected store failure")
+		return credentialdef.Row{}, false, errors.New("injected store failure")
 	}
 	return s.Store.CredentialDefPutIf(ctx, row, prev)
 }
