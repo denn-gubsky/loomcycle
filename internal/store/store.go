@@ -1991,6 +1991,7 @@ type Store interface {
 	TeamDefStore
 	WebhookDeliveryStore
 	HookDefStore
+	CodeAuthorStore
 	MCPServerDefStore
 	VolumeDefStore
 	EgressRouteDefStore
@@ -6681,6 +6682,10 @@ type AgentDefRow struct {
 	// A legacy row reads FALSE, which is the safe direction: nothing gains
 	// authority by having predated the column.
 	OperatorAuthored bool `json:"operator_authored,omitempty"`
+	// CodeAuthorClass is who stored the code this version carries (RFC JF 5.3):
+	// one of the CodeAuthor* classes; "" when it carries none, or it predates
+	// the column. Authority, not content: never in content_sha256.
+	CodeAuthorClass string `json:"code_author_class,omitempty"`
 	// ActivePromoter is who made this version active (RFC HP §2), set only
 	// on a row read through its active pointer (the *DefGetActive read); nil
 	// on every other read. Authority, not content: never served, never in the
@@ -6890,6 +6895,10 @@ type TeamDefRow struct {
 	// authority, not content — which teamgraph.Sign gets for free by hashing
 	// the definition rather than the row.
 	OperatorAuthored bool `json:"operator_authored,omitempty"`
+	// CodeAuthorClass is who stored the code this version carries (RFC JF 5.3):
+	// one of the CodeAuthor* classes; "" when it carries none, or it predates
+	// the column. Authority, not content: never in content_sha256.
+	CodeAuthorClass string `json:"code_author_class,omitempty"`
 	// ActivePromoter is the promoter recorded on the active pointer, set
 	// only on a row read through it (TeamDefGetActive); nil on every other
 	// read, and on a pointer promoted before the capture existed. Never
@@ -7158,6 +7167,10 @@ type HookDefRow struct {
 	Retired          bool            `json:"retired"`
 	// ContentSHA256 — see AgentDefRow.ContentSHA256. Same semantics.
 	ContentSHA256 string `json:"content_sha256,omitempty"`
+	// CodeAuthorClass is who stored the code this version carries (RFC JF 5.3):
+	// one of the CodeAuthor* classes; "" when it carries none, or it predates
+	// the column. Authority, not content: never in content_sha256.
+	CodeAuthorClass string `json:"code_author_class,omitempty"`
 	// TenantID is the owning tenant; "" = the shared/operator tenant. The
 	// UNIQUE constraint is (tenant_id, name, version). Not part of the content
 	// hash. Set from the authoritative principal at the write site, never from

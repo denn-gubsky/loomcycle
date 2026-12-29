@@ -24,6 +24,7 @@ func agentDefsSection() schemaPlan {
 			content_sha256            TEXT,
 			tenant_id                 TEXT    NOT NULL DEFAULT '',
 			operator_authored         INTEGER NOT NULL DEFAULT 0,
+			code_author_class         TEXT    NOT NULL DEFAULT '',
 			UNIQUE(tenant_id, name, version)
 		)`,
 		`CREATE INDEX IF NOT EXISTS agent_defs_by_name   ON agent_defs(name, version DESC)`,
@@ -198,6 +199,7 @@ func agentDefsSection() schemaPlan {
 			content_sha256            TEXT,
 			tenant_id                 TEXT    NOT NULL DEFAULT '',
 			operator_authored         INTEGER NOT NULL DEFAULT 0,
+			code_author_class         TEXT    NOT NULL DEFAULT '',
 			UNIQUE(tenant_id, name, version)
 		)`,
 		`CREATE INDEX IF NOT EXISTS teamdefs_by_name   ON teamdefs(name, version DESC)`,
@@ -273,6 +275,7 @@ func agentDefsSection() schemaPlan {
 			retired                   INTEGER NOT NULL DEFAULT 0,
 			content_sha256            TEXT,
 			tenant_id                 TEXT    NOT NULL DEFAULT '',
+			code_author_class         TEXT    NOT NULL DEFAULT '',
 			UNIQUE(tenant_id, name, version)
 		)`,
 		`CREATE INDEX IF NOT EXISTS hook_defs_by_name           ON hook_defs(name, version DESC)`,

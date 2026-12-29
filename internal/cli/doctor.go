@@ -17,6 +17,8 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/awsauth"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
 
@@ -193,6 +195,7 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 	checkSecretFileModes(r, cfg, stack)
 	checkCryptoKeys(r, cfg)
+	checkCodeAuthoring(r, cfg)
 
 	// Beyond counting crypto keys doctor asks the database nothing, so it does
 	// not see the grant; on a Postgres store with several principals it says what
@@ -458,6 +461,10 @@ type configForDoctor interface {
 	// StoredKeyTypes counts the store's crypto keys by type; nil when there is
 	// no store yet.
 	StoredKeyTypes(ctx context.Context) (map[string]int, error)
+	// CodeAuthoring is who may author code (RFC JF) and the stored code no
+	// operator is known to have written. The decision is known whenever its
+	// Value is not empty, also beside an error.
+	CodeAuthoring(ctx context.Context) (codeauthor.Decision, stored.Report, error)
 	// EdgeGateProbes lists the endpoints the configured header and awsiam
 	// sign-in gates reach at sign-in time (RFC FA P3).
 	EdgeGateProbes() []DoctorEdgeProbe

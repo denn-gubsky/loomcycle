@@ -6,6 +6,7 @@ describe("summarizeRestore", () => {
     // Under "restored" a refused MCP server read as one more success.
     const s = summarizeRestore({
       memory: 3,
+      code_defs: 4,
       mcp_server_defs: 1,
       mcp_server_defs_refused: 2,
       active_pointers_refused: 1,

@@ -151,6 +151,10 @@ func (t *TeamDef) reconcileConfigTeam(ctx context.Context, name string, team con
 	if err := t.recordLocalAgentLockLifts(ctx, "create", "", name, def); err != nil {
 		return err
 	}
+	codeAuthor, err := t.admitTeamCode(ctx, "create", "", name, def)
+	if err != nil {
+		return err
+	}
 	created, err := t.Store.TeamDefCreate(ctx, store.TeamDefRow{
 		DefID:                  mintTeamDefID(),
 		Name:                   name,
@@ -161,6 +165,7 @@ func (t *TeamDef) reconcileConfigTeam(ctx context.Context, name string, team con
 		ContentSHA256:          sha,
 		BootstrappedFromStatic: true,
 		OperatorAuthored:       true,
+		CodeAuthorClass:        codeAuthor,
 	})
 	if err != nil {
 		return err

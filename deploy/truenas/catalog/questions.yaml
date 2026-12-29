@@ -834,6 +834,12 @@ questions:
             schema:
               type: string
               default: ""
+          - variable: LOOMCYCLE_CODEJS_AUTHORING
+            label: LOOMCYCLE_CODEJS_AUTHORING
+            description: 'Who may store new JavaScript in agents, team agents and hooks: admin | tenant (tenant operators too) | member (all who may author the definition, runs included). A body can end the server process. Unset: member until there is a second principal, then admin for good. Same value on every replica. (example: admin)'
+            schema:
+              type: string
+              default: ""
           - variable: LOOMCYCLE_MCP_SPAWN_RUN_TIMEOUT_MS
             label: LOOMCYCLE_MCP_SPAWN_RUN_TIMEOUT_MS
             description: '(MCP_ALLOW_PRIVILEGED_TOOLS / MCP_ALLOW_DYNAMIC_STDIO are documented above; the upstream bearer LOOMCYCLE_MCP_UPSTREAM_TOKEN is a SECRET → .env.local.) (example: 0)'

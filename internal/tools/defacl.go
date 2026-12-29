@@ -203,10 +203,25 @@ func judgeDefOp(ctx context.Context, eff *authz.Effective, s authz.Surface) (Res
 	return Result{}, false
 }
 
+// CodeAuthoringRestricted is the code of a definition write refused because its
+// caller may not store new or changed code (RFC JF 4.7), and the audit event it
+// is recorded as. Not an access-control answer: no rule can grant it.
+const CodeAuthoringRestricted = "code_authoring_restricted"
+
+// CodeAuthoringRefused is the result of that refusal, recorded as a refusal of
+// AuthorizeDefOp is.
+func CodeAuthoringRefused(ctx context.Context, family, name, msg string) Result {
+	eff, _ := defOpSet(ctx)
+	s := authz.Surface{Action: "author", Type: "def", Name: family + "/" + name}
+	recordDefOp(ctx, eff, CodeAuthoringRestricted, s, authz.Decision{Outcome: authz.Denied})
+	return aclRefusalResult(aclRefusal{Code: CodeAuthoringRestricted, Error: msg, Action: s.Action, Resource: s.Type + ":" + s.Name},
+		&ErrorInfo{Category: CategoryPermission, Description: msg})
+}
+
 // ACLRefusalCode reports whether a failed result is a refusal of
-// AuthorizeDefOp or AuthorizeTeamOp, and its code: acl_denied or
-// acl_unavailable. A transport that answers in status codes (HTTP) answers it
-// as the route gate does.
+// AuthorizeDefOp, AuthorizeTeamOp or CodeAuthoringRefused, and its code:
+// acl_denied, acl_unavailable or code_authoring_restricted. A transport that
+// answers in status codes (HTTP) answers it as the route gate does.
 func ACLRefusalCode(text string, info *ErrorInfo) (string, bool) {
 	if info == nil || (info.Category != CategoryPermission && info.Category != CategoryTransient) {
 		return "", false
@@ -216,7 +231,7 @@ func ACLRefusalCode(text string, info *ErrorInfo) (string, bool) {
 		return "", false
 	}
 	switch b.Code {
-	case "acl_denied", "acl_unavailable":
+	case "acl_denied", "acl_unavailable", CodeAuthoringRestricted:
 		return b.Code, true
 	}
 	return "", false

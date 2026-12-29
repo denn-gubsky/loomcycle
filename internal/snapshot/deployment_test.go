@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // RFC IF Q3b: a capture carries the stored deployment id and a restore
@@ -86,5 +88,47 @@ func TestSnapshotDeployment_MalformedIDLeavesTheTargetsOwn(t *testing.T) {
 	}
 	if got, _ := dst.DeploymentIDGet(ctx); got != dstID {
 		t.Errorf("target id = %q, want its own %q", got, dstID)
+	}
+}
+
+// RFC JF: a restore closes who may author code by default when the source had
+// closed it, with or without a deployment id, and never opens it on a target
+// that closed it itself.
+func TestSnapshotDeployment_TheClosedMarkIsSetAndNeverCleared(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct{ withID, source, target, want bool }{
+		"the source closed it":                {true, true, false, true},
+		"the source closed it, and has no id": {false, true, false, true},
+		"only the target closed it":           {true, false, true, true},
+		"neither":                             {true, false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src, srcClose := newTestStore(t)
+			defer srcClose()
+			dst, dstClose := newTestStore(t)
+			defer dstClose()
+			if tc.withID {
+				if _, err := src.DeploymentIDGetOrCreate(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, side := range []struct {
+				s      store.Store
+				closed bool
+			}{{src, tc.source}, {dst, tc.target}} {
+				if side.closed {
+					if err := side.s.CodeAuthoringClose(ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			res := mustRestore(t, dst, mustCapture(t, src), RestoreOptions{Validators: passValidators()})
+			if got, err := dst.CodeAuthoringClosed(ctx); err != nil || got != tc.want {
+				t.Errorf("closed after the restore = %v (%v), want %v", got, err, tc.want)
+			}
+			if res.Refresh.CodeAuthoringClosed != tc.source || hasWarning(res, "deployment", "skipped") {
+				t.Errorf("refresh = %v, warnings = %v", res.Refresh.CodeAuthoringClosed, res.Warnings)
+			}
+		})
 	}
 }

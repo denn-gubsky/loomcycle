@@ -61,6 +61,16 @@ describe("LocalAgentEditor", () => {
     expect(out).toContain('value="middle"');
   });
 
+  it("shows a team agent's code read-only, with the reason, to someone who may not store code", () => {
+    const coded = { local: { agents: { sorter: { provider: "code-js", code_body: "function run() {}" } } } };
+    const out = (codeReadOnly: boolean) =>
+      renderToStaticMarkup(createElement(LocalAgentEditor, { def: coded, name: "sorter", disabled: false, codeReadOnly, onChange: () => {} }));
+    expect(out(true)).toMatch(/<textarea[^>]*readOnly=""[^>]*>function run\(\) \{\}/);
+    expect(out(true)).toContain("you may not store new or changed code");
+    expect(out(false)).not.toContain("readOnly");
+    expect(out(false)).not.toContain("you may not store");
+  });
+
   it("renders nothing for an agent the definition no longer declares", () => {
     expect(html("ghost")).toBe("");
   });

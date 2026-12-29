@@ -24,6 +24,7 @@ export const en = {
   "row.clearInherit": "Clear (inherit)",
   "row.inherited": "inherited",
   "row.notSet": "Not set on this def",
+  "row.codeReadOnly": "Read-only: you may not store new or changed code on this server. Ask its operator. You can remove the code.",
 
   // ---- controls ----
   "control.on": "on",

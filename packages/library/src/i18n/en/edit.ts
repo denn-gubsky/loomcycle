@@ -56,6 +56,7 @@ export const edit = {
   "edit.agent.systemPromptPlaceholder": "You are a researcher. Follow these rules…",
   "edit.agent.codeBody": "code body",
   "edit.agent.codeBodyHint": "— inline JavaScript orchestrator (RFC J)",
+  "edit.agent.codeReadOnly": "Read-only: you may not store new or changed code on this server. Ask its operator.",
   "edit.agent.toolsHint": "— comma-separated tool names (Read, WebFetch, Memory…)",
   "edit.agent.skills": "skills",
   "edit.agent.skillsHint":

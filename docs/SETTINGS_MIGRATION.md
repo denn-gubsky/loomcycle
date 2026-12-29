@@ -191,13 +191,13 @@ Seven features lost their switch and run on every server: the scheduler, the inb
 
 **What to do.** Before the upgrade, list your schedule, webhook, hook and agent definitions and your channel `hooks:` blocks, in every tenant. Disable or delete each one you do not want to start working. To keep code agents unavailable, run without the default providers layer (`LOOMCYCLE_NO_DEFAULT_PROVIDERS=1`) and declare your own `providers:` with no `code-js` entry.
 
-### 4.2 Tenant-authored JavaScript is available to every tenant operator
+### 4.2 Tenant-authored JavaScript is available to every tenant operator (up to v1.196.0)
 
 **Who is affected.** A multi-tenant deployment that kept code agents or code hooks off.
 
-**What happens.** Anyone who may author an agent or a hook definition in a tenant can now run JavaScript inside the loomcycle process. A body is bounded in time. It is **not bounded in memory**: a body that grows a value in a loop can exhaust the process that every tenant shares.
+**What happens.** Up to v1.196.0, anyone who may author an agent or a hook definition in a tenant can run JavaScript inside the loomcycle process. A body is bounded in time. It is **not bounded in memory**: a body that grows a value in a loop can exhaust the process that every tenant shares.
 
-**What to do.** Read the "code-js bodies are bounded in time, not in memory" property in [`SECURITY.md`](../SECURITY.md). If you need memory isolation between tenants, run them in separate processes. To remove code agents, see 4.1; there is no switch for code hooks, so control who may author hook definitions.
+**What to do.** Read the "code-js bodies are bounded in time, not in memory" property in [`SECURITY.md`](../SECURITY.md). If you need memory isolation between tenants, run them in separate processes. To remove code agents, see 4.1; to control who may store code in agents and hooks, see [4.21](#421-after-v11960-only-the-operator-stores-new-code).
 
 ### 4.3 Bashbox and agents registered over MCP
 
@@ -424,6 +424,21 @@ The preset still puts the OAuth provider first in the provider priority and its 
 4. When the boot log reports no row left under it, remove `LOOMCYCLE_OPERATOR_TOKEN_PEPPER`. A later release removes the variable and refuses to start while it is set.
 
 Do not run old and new replicas side by side, and do not roll back once tokens have moved. An earlier release refuses every moved token and, with no admin token it can read, accepts `LOOMCYCLE_AUTH_TOKEN` as admin again. If a rollback is unavoidable, rotate or unset `LOOMCYCLE_AUTH_TOKEN` first and plan to re-mint. A row the count keeps listing after its token was used is an unpeppered one that can never move: retire it if you did not mint it.
+
+### 4.21 After v1.196.0: only the operator stores new code
+
+**Who is affected.** A deployment that more than one principal uses or has used, where a tenant operator, a member, or an agent in a run stores JavaScript: an agent's `code_body` (one of a team's own agents included) or a `code-js` hook.
+
+**What happens.** Storing new or changed code is refused with `code_authoring_restricted` (HTTP 403, gRPC `PermissionDenied`, a tool error) unless the caller is the deployment's operator, outside a run. Stored code keeps running. A save that leaves the code in force unchanged is not refused, so an application that pushes the same code agent at each start keeps working until its code changes. Yaml, bundles and a snapshot restore are not asked.
+
+The default is open (`member`) while at most one principal can use the deployment, and closed (`admin`) from the second on. The legacy `LOOMCYCLE_AUTH_TOKEN`, each config principal and each live operator or user token counts as one, so two credentials of one person count as two; a sign-in gate counts as more than one; worker and metrics tokens do not count. It closes when the second token is minted and **never reopens by itself**: the store remembers it, so the value stays `admin` when that token is revoked or expires, and after a restart, until you set `LOOMCYCLE_CODEJS_AUTHORING`. The memory starts with this release: a deployment that had several principals before and has one at the upgrade is open.
+
+**What to do.**
+
+1. Read the start log. It names the value in effect, and every definition in force whose code no operator is known to have stored. `loomcycle doctor`, the Web UI's Health page and `GET /v1/_code_authoring` (admin) show the same list. Every body stored before the upgrade is listed, with the author `unknown`, also one you stored yourself: nothing recorded who wrote it. Read each body: retire it, or save it again as the operator, which vouches for it.
+2. If you are alone again on a deployment that had several principals, set `LOOMCYCLE_CODEJS_AUTHORING=member` to store code from your agents' runs as before. If tenant operators must store code, set `LOOMCYCLE_CODEJS_AUTHORING=tenant`. `member` restores the earlier behaviour, runs included. Read the "code-js bodies are bounded in time, not in memory" property in [`SECURITY.md`](../SECURITY.md) first: a body can end the process every tenant shares. Otherwise move the code to yaml, or have an admin store it.
+3. Set the same value on every replica. During a rolling upgrade a replica of the old version still accepts code from everyone.
+4. An access-control deny of `author` on `def:agent/*` or `def:hook/*` still narrows this. Under `LOOMCYCLE_ACL=shadow` (what the TrueNAS compose sets) such a deny refuses nothing, while this check holds in every mode.
 
 ## 5. Step by step, by area
 
@@ -1398,7 +1413,7 @@ Do **not** move these to the yaml. The rule: the environment keeps what is secre
 
 | Variables | What they open or restrict |
 |---|---|
-| `LOOMCYCLE_ALLOW_OPEN_MODE`, `LOOMCYCLE_AUTH_MODE`, `LOOMCYCLE_ACL`, `LOOMCYCLE_UI_INSECURE_COOKIES`, `LOOMCYCLE_OPERATOR_KEY_RESTRICTION`, `LOOMCYCLE_TOKEN_AUTHORITY_INHERIT`, `LOOMCYCLE_LIMITS_ENFORCE` | Authentication and authorization posture. |
+| `LOOMCYCLE_ALLOW_OPEN_MODE`, `LOOMCYCLE_AUTH_MODE`, `LOOMCYCLE_ACL`, `LOOMCYCLE_UI_INSECURE_COOKIES`, `LOOMCYCLE_OPERATOR_KEY_RESTRICTION`, `LOOMCYCLE_TOKEN_AUTHORITY_INHERIT`, `LOOMCYCLE_LIMITS_ENFORCE`, `LOOMCYCLE_CODEJS_AUTHORING` | Authentication and authorization posture. |
 | `LOOMCYCLE_MCP_ALLOW_PRIVILEGED_TOOLS`, `LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO`, `LOOMCYCLE_MCP_ALLOW_PRIVATE_IPS` | What MCP callers and MCP servers may do. |
 | `LOOMCYCLE_HTTP_HOST_ALLOWLIST`, `LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST`, `LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST_MODE`, `LOOMCYCLE_HTTP_CALLER_AUTHORITATIVE` | Outbound network policy. |
 | `LOOMCYCLE_GIT_SOURCE_HOSTS`, `LOOMCYCLE_GIT_PUSH_HOSTS` | The Git network. Unset keeps it off. |
