@@ -50,3 +50,24 @@ func TestMigrate_CodeStoredBeforeTheAuthorWasKeptReadsAsUnknown(t *testing.T) {
 		t.Errorf("active code definitions = %+v, want the old one with no author", seen)
 	}
 }
+
+// TestOperatorTokenDefCreate_IsUndoneWhenTheMarkCannotBeWritten: a second
+// principal the store cannot remember does not come into being.
+func TestOperatorTokenDefCreate_IsUndoneWhenTheMarkCannotBeWritten(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "mark.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetCodeAuthoringRule(func(principals, _ int) bool { return principals > 0 })
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER no_mark BEFORE INSERT ON code_authoring_closed BEGIN SELECT RAISE(ABORT, 'no'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{DefID: "def_t", Name: "t", TenantID: "acme", Subject: "t", TokenHash: "h"}); err == nil {
+		t.Error("the token was created without the mark")
+	}
+	if _, err := s.OperatorTokenDefGet(ctx, "def_t"); err == nil {
+		t.Error("the refused token is stored")
+	}
+}

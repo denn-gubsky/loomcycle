@@ -22,3 +22,14 @@ func (s *Store) CodeAuthoringClosed(ctx context.Context) (bool, error) {
 func (s *Store) CodeAuthoringClose(ctx context.Context) error {
 	return sqlshared.CodeAuthoringClose(ctx, s.shared())
 }
+
+func (s *Store) SetCodeAuthoringRule(several func(storedPrincipals, activeAdmins int) bool) {
+	s.severalPrincipals.Store(&several)
+}
+
+func (s *Store) codeAuthoringRule() func(int, int) bool {
+	if p := s.severalPrincipals.Load(); p != nil {
+		return *p
+	}
+	return nil
+}

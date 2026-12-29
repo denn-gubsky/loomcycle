@@ -62,6 +62,9 @@ type Count struct {
 
 func (c Count) single() bool { return !c.Gate && c.Principals <= 1 }
 
+// Several reports more than one principal now, whatever was before.
+func (c Count) Several() bool { return !c.single() }
+
 // Decision is the value in effect and why.
 type Decision struct {
 	Value Value
@@ -127,33 +130,36 @@ type Policy struct {
 	until  time.Time
 	gen    uint64
 	logged *Decision
-	// severalSeen: a count of this process found more than one principal. It
-	// holds here even when the store could not be told.
+	// severalSeen: a count of this process found more than one principal. The
+	// store's mark is what decides; this only says that the mark is there, or
+	// is still to be written.
 	severalSeen bool
 }
 
 // NewPolicy builds the policy. explicit returns the parsed setting now ("" =
 // not set); count counts the principals now and then reads whether the default
 // was closed before, in that order: a principal that came and went between the
-// two is then remembered by the read. remember stores that it is closed, for
+// two is then remembered by the read. On an error it returns what it did count.
+// remember stores that it is closed, for
 // every replica and every later start. log takes the lines written when the
 // value in effect changes.
 func NewPolicy(explicit func() Value, count func(context.Context) (Count, error), remember func(context.Context) error, log *slog.Logger) *Policy {
 	return &Policy{explicit: explicit, count: count, remember: remember, log: log, now: time.Now}
 }
 
-// counted is count, storing the first sight of more than one principal.
+// counted is count, storing the first sight of more than one principal. A token
+// that makes the second is marked where it is inserted
+// (store.CodeAuthorStore.SetCodeAuthoringRule); this covers the configuration's
+// principals and gates, and a store from before the mark. What a failed count
+// did see counts too.
 func (p *Policy) counted(ctx context.Context) (Count, error) {
-	c, err := p.count(ctx)
-	if err != nil {
-		return Count{}, err
-	}
+	c, countErr := p.count(ctx)
 	p.mu.Lock()
 	p.severalSeen = p.severalSeen || !c.single()
 	store := p.severalSeen && !c.ClosedBefore
 	p.mu.Unlock()
 	if !store {
-		return c, nil
+		return c, countErr
 	}
 	c.ClosedBefore = true
 	if err := p.remember(ctx); err != nil {
@@ -164,13 +170,14 @@ func (p *Policy) counted(ctx context.Context) (Count, error) {
 			p.log.ErrorContext(ctx, "code authoring: could not record that the default is closed; it stays closed on this replica until it is recorded", "err", err)
 		}
 	}
-	return c, nil
+	return c, countErr
 }
 
 // InEffect returns the value in effect. An error means the principals could
 // not be counted, or what is remembered of them not read: the caller refuses
 // the write, since a store that cannot answer has not said the installation
-// has one operator.
+// has one operator. The value beside the error is the closed one, and the next
+// question counts again.
 func (p *Policy) InEffect(ctx context.Context) (Decision, error) {
 	if p == nil {
 		return Decision{Value: Admin}, nil
@@ -190,7 +197,7 @@ func (p *Policy) InEffect(ctx context.Context) (Decision, error) {
 	// Outside the lock: it reads the store.
 	c, err := p.counted(ctx)
 	if err != nil {
-		return Decision{}, fmt.Errorf("counting the principals that decide who may author code: %w", err)
+		return Decision{Value: Admin, Count: c}, fmt.Errorf("counting the principals that decide who may author code: %w", err)
 	}
 	d := Decide("", c)
 

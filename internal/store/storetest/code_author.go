@@ -26,6 +26,8 @@ func codeAuthorTests() []struct {
 	}{
 		{"OperatorTokenDefCountPrincipals", testOperatorTokenDefCountPrincipals},
 		{"CodeAuthoringCloseIsKept", testCodeAuthoringCloseIsKept},
+		{"OperatorTokenDefCreateClosesCodeAuthoring", testMintClosesCodeAuthoring},
+		{"OperatorTokenDefCreateClosesCodeAuthoringConcurrently", testConcurrentMintsCloseCodeAuthoring},
 		{"EachActiveCodeDef", testEachActiveCodeDef},
 		{"CodeAuthorClassRoundTrip", testCodeAuthorClassRoundTrip},
 	}
@@ -84,6 +86,69 @@ func testCodeAuthoringCloseIsKept(t *testing.T, s store.Store) {
 		if err := s.CodeAuthoringClose(ctx); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// testMintClosesCodeAuthoring: the token that makes a second principal closes
+// the default by being created, with nobody counting afterwards.
+func testMintClosesCodeAuthoring(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	closed := func(when string, want bool) {
+		t.Helper()
+		if got, err := s.CodeAuthoringClosed(ctx); err != nil || got != want {
+			t.Fatalf("%s: closed = %v (%v), want %v", when, got, err, want)
+		}
+	}
+	mint := func(id string, scopes ...string) {
+		t.Helper()
+		if _, err := s.OperatorTokenDefCreate(ctx, mkOperatorTokenDef(id, id, "acme", id, "hash-"+id, scopes)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mint("mc-0", auth.ScopeAdmin)
+	mint("mc-00", auth.ScopeAdmin)
+	closed("no rule set", false)
+	for _, id := range []string{"mc-0", "mc-00"} {
+		if err := s.OperatorTokenDefSetRetiredAt(ctx, id, time.Now().Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sawAdmins int
+	s.SetCodeAuthoringRule(func(principals, admins int) bool { sawAdmins = admins; return principals > 1 })
+	mint("mc-1", auth.ScopeAdmin)
+	closed("one principal", false)
+	mint("mc-worker", auth.ScopeWorkersAttach)
+	closed("a machine beside it", false)
+	mint("mc-2", auth.ScopeRunsCreate)
+	closed("a second principal", true)
+	if sawAdmins != 1 {
+		t.Errorf("the rule was given %d live admin tokens, want 1", sawAdmins)
+	}
+	if err := s.OperatorTokenDefSetRetiredAt(ctx, "mc-2", time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	closed("the second one retired", true)
+}
+
+// testConcurrentMintsCloseCodeAuthoring: two first tokens minted at once each
+// count the other.
+func testConcurrentMintsCloseCodeAuthoring(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	s.SetCodeAuthoringRule(func(principals, _ int) bool { return principals > 1 })
+	errs := make(chan error, 2)
+	for _, id := range []string{"cm-1", "cm-2"} {
+		go func() {
+			_, err := s.OperatorTokenDefCreate(ctx, mkOperatorTokenDef(id, id, "acme", id, "hash-"+id, []string{auth.ScopeAdmin}))
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.CodeAuthoringClosed(ctx); err != nil || !got {
+		t.Errorf("closed = %v (%v) after two principals were minted at once", got, err)
 	}
 }
 

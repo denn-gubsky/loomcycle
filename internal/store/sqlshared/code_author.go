@@ -32,6 +32,43 @@ func OperatorTokenDefCountPrincipals(ctx context.Context, q Querier) (int, error
 	return n, nil
 }
 
+// LiveTokenCounts is OperatorTokenDefCountPrincipals and the number of live
+// admin tokens among them, read through one Querier.
+func LiveTokenCounts(ctx context.Context, q Querier) (principals, admins int, err error) {
+	if principals, err = OperatorTokenDefCountPrincipals(ctx, q); err != nil {
+		return 0, 0, err
+	}
+	d := q.Dialect()
+	now := d.TimeArg(time.Now())
+	if err = q.QueryRow(ctx, `SELECT COUNT(*) FROM operator_token_defs
+		WHERE (retired_at IS NULL OR retired_at > ?) AND (expires_at IS NULL OR expires_at > ?)
+		  AND `+d.JSONText("allowed_scopes")+` LIKE '%"`+auth.ScopeAdmin+`"%'`, now, now).Scan(&admins); err != nil {
+		return 0, 0, fmt.Errorf("count the live admin tokens: %w", err)
+	}
+	return principals, admins, nil
+}
+
+// CloseCodeAuthoringAfterMint closes the default when the token just inserted in
+// tx makes the deployment one of several principals. An error rolls the insert
+// back. serialize makes concurrent mints count one after the other, so each sees
+// the token of the one before.
+func CloseCodeAuthoringAfterMint(ctx context.Context, tx Querier, several func(storedPrincipals, activeAdmins int) bool, serialize func() error) error {
+	if several == nil {
+		return nil
+	}
+	if closed, err := CodeAuthoringClosed(ctx, tx); err != nil || closed {
+		return err
+	}
+	if err := serialize(); err != nil {
+		return fmt.Errorf("serialize token mints: %w", err)
+	}
+	principals, admins, err := LiveTokenCounts(ctx, tx)
+	if err != nil || !several(principals, admins) {
+		return err
+	}
+	return CodeAuthoringClose(ctx, tx)
+}
+
 // CodeAuthoringClosed is described on store.CodeAuthorStore.
 func CodeAuthoringClosed(ctx context.Context, q Querier) (bool, error) {
 	var n int

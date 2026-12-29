@@ -133,6 +133,20 @@ func TestPolicy_APrincipalThatCameAndWentIsRemembered(t *testing.T) {
 	}
 }
 
+// A count that failed half way still says what it saw: a gate, or the
+// configuration's principals, are remembered.
+func TestPolicy_WhatAFailedCountSawIsRemembered(t *testing.T) {
+	f := newFixture()
+	f.c, f.err = Count{Gate: true}, errors.New("db down")
+	if _, err := f.InEffect(context.Background()); err == nil || f.saved != 1 {
+		t.Fatalf("err %v, stored %d times, want an error and once", err, f.saved)
+	}
+	f.c.Gate, f.err = false, nil
+	if v := f.value(t); v != Admin {
+		t.Errorf("after the gate went: %s, want admin", v)
+	}
+}
+
 // A store that cannot be told keeps this process closed, and is told at the
 // next question.
 func TestPolicy_ClosedIsStoredAgainAfterAFailure(t *testing.T) {
@@ -187,8 +201,8 @@ func TestPolicy_FlushDuringACountIsNotLost(t *testing.T) {
 func TestPolicy_StoreErrorIsReturnedAndNotCached(t *testing.T) {
 	f := newFixture()
 	f.err = errors.New("db down")
-	if _, err := f.InEffect(context.Background()); err == nil {
-		t.Fatal("a count that failed decided something")
+	if d, err := f.InEffect(context.Background()); err == nil || d.Value != Admin {
+		t.Fatalf("a count that failed: %+v, %v; want an error and the closed value", d, err)
 	}
 	f.err = nil
 	if v := f.value(t); v != Member {

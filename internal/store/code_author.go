@@ -15,9 +15,16 @@ type CodeAuthorStore interface {
 	// "metrics:read" (at least one of them) is a machine, not a principal.
 	// The default of LOOMCYCLE_CODEJS_AUTHORING reads it (RFC JF 4.4).
 	OperatorTokenDefCountPrincipals(ctx context.Context) (int, error)
-	// CodeAuthoringClosed reports whether CodeAuthoringClose was ever called:
-	// the deployment had more than one principal, or a sign-in gate, so the
-	// default stays closed however few are left. One row every replica shares.
+	// SetCodeAuthoringRule tells the store when stored principals and live
+	// admin tokens, counted with what the configuration adds, make more than
+	// one principal. OperatorTokenDefCreate asks it inside the insert's own
+	// transaction and closes there, so no token that makes a second principal
+	// can exist without the mark. Set once at start; unset, a create closes
+	// nothing.
+	SetCodeAuthoringRule(several func(storedPrincipals, activeAdmins int) bool)
+	// CodeAuthoringClosed reports whether the deployment ever had more than
+	// one principal, or a sign-in gate, so the default stays closed however
+	// few are left. One row every replica shares.
 	CodeAuthoringClosed(ctx context.Context) (bool, error)
 	// CodeAuthoringClose records it, keeping the first time. Nothing takes it
 	// back: the operator reopens code authoring with the setting.

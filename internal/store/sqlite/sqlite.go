@@ -36,6 +36,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -57,6 +58,9 @@ type Store struct {
 	// channelOrder keeps channel delivery order equal to commit order; see
 	// channel_order.go.
 	channelOrder sync.RWMutex
+
+	// severalPrincipals: see store.CodeAuthorStore.SetCodeAuthoringRule.
+	severalPrincipals atomic.Pointer[func(int, int) bool]
 }
 
 // Open opens (or creates) a SQLite database at path and applies the schema.

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -50,7 +49,7 @@ func (r *realConfig) CodeAuthoring(ctx context.Context) (codeauthor.Decision, st
 	if q == nil {
 		return codeauthor.Decide(explicit, r.cfg.CodeAuthorCount(0, 0)), stored.Report{}, nil
 	}
-	principals, admins, err := storedTokens(ctx, q)
+	principals, admins, err := sqlshared.LiveTokenCounts(ctx, q)
 	if err != nil {
 		return knownWithoutStore(explicit), stored.Report{}, errors.New("the store's operator tokens could not be counted")
 	}
@@ -77,20 +76,6 @@ func knownWithoutStore(explicit codeauthor.Value) codeauthor.Decision {
 		return codeauthor.Decision{}
 	}
 	return codeauthor.Decide(explicit, codeauthor.Count{})
-}
-
-// storedTokens counts the principals of live stored tokens and the live admin
-// tokens among them, as the server's policy does.
-func storedTokens(ctx context.Context, q sqlshared.Querier) (principals, admins int, err error) {
-	if principals, err = sqlshared.OperatorTokenDefCountPrincipals(ctx, q); err != nil {
-		return 0, 0, err
-	}
-	d := q.Dialect()
-	now := d.TimeArg(time.Now())
-	err = q.QueryRow(ctx, `SELECT COUNT(*) FROM operator_token_defs
-		WHERE (retired_at IS NULL OR retired_at > ?) AND (expires_at IS NULL OR expires_at > ?)
-		  AND `+d.JSONText("allowed_scopes")+` LIKE '%"`+auth.ScopeAdmin+`"%'`, now, now).Scan(&admins)
-	return principals, admins, err
 }
 
 // checkCodeAuthoring prints the value in effect with its reason, and names

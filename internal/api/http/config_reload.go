@@ -233,6 +233,12 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 		return res, nil
 	}
 
+	// Before anything is swapped: a store that cannot record it leaves the old
+	// config in force (RFC JF).
+	if err := s.closeCodeAuthoringFor(ctx, s.cfg(), candidate); err != nil {
+		return ReloadResult{}, fmt.Errorf("%w: recording that there is more than one principal: %v", config.ErrReloadApply, err)
+	}
+
 	// (4) Run each reloader whose owned section changed (each rebuilds its subsystem
 	// in place). On a reloader error NOTHING further is swapped and the holder is
 	// NOT advanced, so s.cfg() keeps the old config — a consistent rollback (the

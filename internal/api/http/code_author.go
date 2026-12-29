@@ -11,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor/stored"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -30,23 +31,24 @@ const (
 	codeReportMaxLines = 20
 )
 
-// newCodeAuthors builds the policy over the live config and the store.
+// newCodeAuthors builds the policy over the live config and the store, and
+// tells the store when a token it inserts makes a second principal.
 func (s *Server) newCodeAuthors() *codeauthor.Policy {
+	if s.store != nil {
+		s.store.SetCodeAuthoringRule(func(principals, admins int) bool {
+			return s.cfg().CodeAuthorCount(principals, admins).Several()
+		})
+	}
 	return codeauthor.NewPolicy(
 		func() codeauthor.Value { return s.cfg().CodeAuthoring() },
 		func(ctx context.Context) (codeauthor.Count, error) {
 			if s.store == nil {
 				return s.cfg().CodeAuthorCount(0, 0), nil
 			}
-			principals, err := s.store.OperatorTokenDefCountPrincipals(ctx)
+			c, err := s.countCodeAuthors(ctx, s.cfg())
 			if err != nil {
-				return codeauthor.Count{}, err
+				return c, err
 			}
-			admins, err := s.store.OperatorTokenDefCountActiveAdmin(ctx)
-			if err != nil {
-				return codeauthor.Count{}, err
-			}
-			c := s.cfg().CodeAuthorCount(principals, admins)
 			c.ClosedBefore, err = s.store.CodeAuthoringClosed(ctx)
 			return c, err
 		},
@@ -56,6 +58,39 @@ func (s *Server) newCodeAuthors() *codeauthor.Policy {
 			}
 			return s.store.CodeAuthoringClose(ctx)
 		}, slog.Default())
+}
+
+// countCodeAuthors counts the principals there would be under cfg. When the
+// store cannot count its tokens the answer still holds the configuration's.
+func (s *Server) countCodeAuthors(ctx context.Context, cfg *config.Config) (codeauthor.Count, error) {
+	principals, err := s.store.OperatorTokenDefCountPrincipals(ctx)
+	if err != nil {
+		return cfg.CodeAuthorCount(0, 0), err
+	}
+	admins, err := s.store.OperatorTokenDefCountActiveAdmin(ctx)
+	if err != nil {
+		return cfg.CodeAuthorCount(principals, 0), err
+	}
+	return cfg.CodeAuthorCount(principals, admins), nil
+}
+
+// closeCodeAuthoringFor records, before a reload changes the principals or the
+// gates of the configuration, that there are several under the old one or the
+// new one: after the reload nobody could count those it took away.
+func (s *Server) closeCodeAuthoringFor(ctx context.Context, prev, next *config.Config) error {
+	if s.store == nil || prev.CodeAuthorCount(0, 0) == next.CodeAuthorCount(0, 0) {
+		return nil
+	}
+	for _, cfg := range []*config.Config{prev, next} {
+		c, err := s.countCodeAuthors(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		if c.Several() {
+			return s.store.CodeAuthoringClose(ctx)
+		}
+	}
+	return nil
 }
 
 // giveCodeAuthors hands the policy to a tool that asks it. One that has a

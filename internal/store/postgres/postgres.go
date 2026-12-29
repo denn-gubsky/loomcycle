@@ -107,6 +107,9 @@ type Store struct {
 	// MemoryEmbed* op refuses with store.ErrVectorUnsupported when false.
 	pgvectorEnabled bool
 
+	// severalPrincipals: see store.CodeAuthorStore.SetCodeAuthoringRule.
+	severalPrincipals atomic.Pointer[func(int, int) bool]
+
 	// fts is the full-text setting the indexed column was built with, as
 	// last read off the column, so the query side reads text the same way
 	// (see ftsSetting). ftsRefreshing lets one search re-read it at a time.
