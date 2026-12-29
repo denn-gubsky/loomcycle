@@ -95,7 +95,7 @@ export const system = {
   "system.health.code.who.tenant": "the operator and each tenant's operators may store new or changed code, outside a run.",
   "system.health.code.who.member": "any member may store new or changed code, and so may an agent that may author definitions.",
   "system.health.code.explicit": "Set with LOOMCYCLE_CODEJS_AUTHORING.",
-  "system.health.code.byDefault": "LOOMCYCLE_CODEJS_AUTHORING is not set: the default follows how many principals can sign in.",
+  "system.health.code.byDefault": "LOOMCYCLE_CODEJS_AUTHORING is not set: open to members until there is a second principal or a sign-in gate, then closed; set the value explicitly to reopen.",
   "system.health.code.open": "Several people use this server, and not only its operator may store code that runs inside it. Such code can end the server for everybody.",
   "system.health.code.stored": "Definitions in force that hold code: {total}. Not known to be saved by an operator: {unvouched}. Read each one, then retire it or save it again to vouch for it.",
   "system.health.code.by.tenant_operator": "saved by a tenant's operator",

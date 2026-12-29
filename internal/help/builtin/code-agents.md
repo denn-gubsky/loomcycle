@@ -77,7 +77,8 @@ LOOMCYCLE_CODEJS_AUTHORING=admin    # admin | tenant | member
   `agent_def_scopes` / `team_def_scopes` / `hook_def_scopes` grant for it.
 
 Unset, it is `member` while at most one principal uses the deployment and
-`admin` from the second on. It covers an agent's `code_body`, a team's own
+`admin` from the second on, for good: it does not reopen when that one goes,
+only when the operator sets the value. It covers an agent's `code_body`, a team's own
 agents, and code hooks, on every transport. Anyone else gets
 `code_authoring_restricted` when the code is new or changed. Saving the code
 that is in force unchanged, changing other fields, and removing code still

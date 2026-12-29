@@ -836,7 +836,7 @@ questions:
               default: ""
           - variable: LOOMCYCLE_CODEJS_AUTHORING
             label: LOOMCYCLE_CODEJS_AUTHORING
-            description: 'Who may store new JavaScript in agents, team agents and hooks: admin | tenant (tenant operators too) | member (all who may author the definition, runs included). A body can end the server process. Unset: member with at most one principal, else admin. Same value on every replica. (example: admin)'
+            description: 'Who may store new JavaScript in agents, team agents and hooks: admin | tenant (tenant operators too) | member (all who may author the definition, runs included). A body can end the server process. Unset: member until there is a second principal, then admin for good. Same value on every replica. (example: admin)'
             schema:
               type: string
               default: ""
