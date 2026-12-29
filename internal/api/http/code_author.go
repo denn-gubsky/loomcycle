@@ -46,7 +46,15 @@ func (s *Server) newCodeAuthors() *codeauthor.Policy {
 			if err != nil {
 				return codeauthor.Count{}, err
 			}
-			return s.cfg().CodeAuthorCount(principals, admins), nil
+			c := s.cfg().CodeAuthorCount(principals, admins)
+			c.ClosedBefore, err = s.store.CodeAuthoringClosed(ctx)
+			return c, err
+		},
+		func(ctx context.Context) error {
+			if s.store == nil {
+				return nil // nothing can be stored, code neither
+			}
+			return s.store.CodeAuthoringClose(ctx)
 		}, slog.Default())
 }
 

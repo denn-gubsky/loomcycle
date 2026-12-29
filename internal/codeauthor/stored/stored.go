@@ -48,7 +48,7 @@ func Read(ctx context.Context, st Reader, value codeauthor.Value) (Report, error
 		rep.Total++
 		author := d.Author
 		switch author {
-		case store.CodeAuthorAdmin, store.CodeAuthorOperator:
+		case store.CodeAuthorAdmin:
 			return nil
 		case store.CodeAuthorTenantOperator:
 			if value != codeauthor.Admin {

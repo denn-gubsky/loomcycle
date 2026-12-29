@@ -53,6 +53,11 @@ type Count struct {
 	// Gate is whether a sign-in gate is configured: whoever it admits is a
 	// principal, so it counts as more than one before anybody signed in.
 	Gate bool
+	// ClosedBefore is whether this deployment was ever seen with more than one
+	// principal, or a gate, which the store remembers. A principal that goes
+	// does not reopen the default: a member could end its own token, or wait
+	// for one to expire, and store code as the only one left.
+	ClosedBefore bool
 }
 
 func (c Count) single() bool { return !c.Gate && c.Principals <= 1 }
@@ -66,13 +71,13 @@ type Decision struct {
 }
 
 // Decide applies the default rule: an explicit value always wins; unset is
-// Member while at most one principal exists and no gate is configured, and
-// Admin otherwise.
+// Member while at most one principal exists, no gate is configured and neither
+// was ever otherwise, and Admin from then on.
 func Decide(explicit Value, c Count) Decision {
 	if explicit != "" {
 		return Decision{Value: explicit, Explicit: true, Count: c}
 	}
-	if c.single() {
+	if c.single() && !c.ClosedBefore {
 		return Decision{Value: Member, Count: c}
 	}
 	return Decision{Value: Admin, Count: c}
@@ -80,15 +85,18 @@ func Decide(explicit Value, c Count) Decision {
 
 // Reason says why the value is in effect, for a person.
 func (d Decision) Reason() string {
+	const closed = ": closed; set the value explicitly to reopen"
 	switch {
 	case d.Explicit:
 		return EnvVar + " is set"
 	case d.Count.Gate:
-		return EnvVar + " is not set and a sign-in gate is configured"
-	case d.Count.single():
-		return EnvVar + " is not set and at most one principal exists"
+		return EnvVar + " is not set and a sign-in gate is configured" + closed
+	case !d.Count.single():
+		return fmt.Sprintf("%s is not set and %d principals exist%s", EnvVar, d.Count.Principals, closed)
+	case d.Count.ClosedBefore:
+		return EnvVar + " is not set and this deployment has had more than one principal or a sign-in gate" + closed
 	}
-	return fmt.Sprintf("%s is not set and %d principals exist", EnvVar, d.Count.Principals)
+	return EnvVar + " is not set and at most one principal exists"
 }
 
 // OpenedForSeveral reports a value the operator opened by hand on a deployment
@@ -101,11 +109,16 @@ func (d Decision) OpenedForSeveral() bool {
 // default.
 const cacheTTL = 30 * time.Second
 
+// changedTimeout bounds the count PrincipalsChanged makes inside the call that
+// changed them.
+const changedTimeout = 5 * time.Second
+
 // Policy answers the value in effect at each write of code. A nil one answers
 // Admin, the closed value.
 type Policy struct {
 	explicit func() Value
 	count    func(context.Context) (Count, error)
+	remember func(context.Context) error
 	log      *slog.Logger
 	now      func() time.Time
 
@@ -114,18 +127,50 @@ type Policy struct {
 	until  time.Time
 	gen    uint64
 	logged *Decision
+	// severalSeen: a count of this process found more than one principal. It
+	// holds here even when the store could not be told.
+	severalSeen bool
 }
 
 // NewPolicy builds the policy. explicit returns the parsed setting now ("" =
-// not set); count counts the principals now. log takes the lines written when
-// the value in effect changes.
-func NewPolicy(explicit func() Value, count func(context.Context) (Count, error), log *slog.Logger) *Policy {
-	return &Policy{explicit: explicit, count: count, log: log, now: time.Now}
+// not set); count counts the principals now and then reads whether the default
+// was closed before, in that order: a principal that came and went between the
+// two is then remembered by the read. remember stores that it is closed, for
+// every replica and every later start. log takes the lines written when the
+// value in effect changes.
+func NewPolicy(explicit func() Value, count func(context.Context) (Count, error), remember func(context.Context) error, log *slog.Logger) *Policy {
+	return &Policy{explicit: explicit, count: count, remember: remember, log: log, now: time.Now}
+}
+
+// counted is count, storing the first sight of more than one principal.
+func (p *Policy) counted(ctx context.Context) (Count, error) {
+	c, err := p.count(ctx)
+	if err != nil {
+		return Count{}, err
+	}
+	p.mu.Lock()
+	p.severalSeen = p.severalSeen || !c.single()
+	store := p.severalSeen && !c.ClosedBefore
+	p.mu.Unlock()
+	if !store {
+		return c, nil
+	}
+	c.ClosedBefore = true
+	if err := p.remember(ctx); err != nil {
+		// Closed all the same. Dropping the cache makes the next question
+		// store it.
+		p.Flush()
+		if p.log != nil {
+			p.log.ErrorContext(ctx, "code authoring: could not record that the default is closed; it stays closed on this replica until it is recorded", "err", err)
+		}
+	}
+	return c, nil
 }
 
 // InEffect returns the value in effect. An error means the principals could
-// not be counted: the caller refuses the write, since a store that cannot
-// answer has not said the installation has one operator.
+// not be counted, or what is remembered of them not read: the caller refuses
+// the write, since a store that cannot answer has not said the installation
+// has one operator.
 func (p *Policy) InEffect(ctx context.Context) (Decision, error) {
 	if p == nil {
 		return Decision{Value: Admin}, nil
@@ -143,7 +188,7 @@ func (p *Policy) InEffect(ctx context.Context) (Decision, error) {
 	p.mu.Unlock()
 
 	// Outside the lock: it reads the store.
-	c, err := p.count(ctx)
+	c, err := p.counted(ctx)
 	if err != nil {
 		return Decision{}, fmt.Errorf("counting the principals that decide who may author code: %w", err)
 	}
@@ -172,26 +217,29 @@ func (p *Policy) Flush() {
 	p.mu.Unlock()
 }
 
-// PrincipalsChanged is Flush, called where the principals may have changed. A
-// value opened by hand is not decided by their number, so nothing else would
-// count them again and say that it is now open for several. Once said, or for
-// any other value, it counts nothing.
+// PrincipalsChanged is Flush, called where the principals may have changed. It
+// counts them there and then, so a second one is remembered though it goes
+// before anybody asks who may author code, and so a value opened by hand is
+// said to be open for several, which nothing else would count them for. Once
+// both are settled it counts nothing.
 func (p *Policy) PrincipalsChanged(ctx context.Context) {
 	if p == nil {
 		return
 	}
 	p.Flush()
-	if v := p.explicit(); v == "" || v == Admin {
-		return
-	}
+	v := p.explicit()
+	opened := v != "" && v != Admin
 	p.mu.Lock()
-	said := p.logged != nil && p.logged.OpenedForSeveral()
+	settled := p.severalSeen && (!opened || (p.logged != nil && p.logged.OpenedForSeveral()))
 	p.mu.Unlock()
-	if said {
+	if settled {
 		return
 	}
+	// The request that changed them may be gone; what it did still counts.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changedTimeout)
+	defer cancel()
 	if _, err := p.Describe(ctx); err != nil && p.log != nil {
-		p.log.WarnContext(ctx, "code authoring: could not check whether it is open for several principals", "err", err)
+		p.log.WarnContext(ctx, "code authoring: could not check how many principals there are now", "err", err)
 	}
 }
 
@@ -206,7 +254,7 @@ func (p *Policy) Describe(ctx context.Context) (Decision, error) {
 	if v == "" {
 		return p.InEffect(ctx)
 	}
-	c, err := p.count(ctx)
+	c, err := p.counted(ctx)
 	if err != nil {
 		// The value does not depend on the count, so it is still known.
 		d := Decide(v, Count{})

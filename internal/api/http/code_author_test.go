@@ -352,6 +352,49 @@ func TestCodeAuthors_ARunIsRefusedByItsTools(t *testing.T) {
 	}
 }
 
+// closedStore answers what is remembered of the principals with err.
+type closedStore struct {
+	store.Store
+	err error
+}
+
+func (c closedStore) CodeAuthoringClosed(context.Context) (bool, error) { return false, c.err }
+
+// Whether there were ever several principals decides the default, so a store
+// that cannot say refuses the write.
+func TestCodeAuthors_AnUnreadableMarkIsClosed(t *testing.T) {
+	s, st := tokenAuthServer(t, "legacy")
+	s.codeAuthors = s.newCodeAuthors()
+	s.store = closedStore{Store: st, err: errors.New("db down")}
+	if _, err := s.codeAuthors.InEffect(context.Background()); err == nil {
+		t.Error("a value was decided without what is remembered")
+	}
+	if memberMayAuthor(s) {
+		t.Error("a member may store code though the store cannot say it is open")
+	}
+	s.store = st
+	if !memberMayAuthor(s) {
+		t.Error("the failure was kept after the store answered again")
+	}
+}
+
+// A restore that brings the mark closes this server at once.
+func TestCodeAuthors_ARestoredMarkClosesTheDefault(t *testing.T) {
+	ctx := context.Background()
+	s, st := tokenAuthServer(t, "legacy")
+	s.codeAuthors = s.newCodeAuthors()
+	if !memberMayAuthor(s) {
+		t.Fatal("one principal: the default should be open")
+	}
+	if err := st.CodeAuthoringClose(ctx); err != nil { // as the restore did
+		t.Fatal(err)
+	}
+	s.postRestoreRefresh(ctx, &snapshot.RestoreResult{Refresh: snapshot.RestoreRefresh{CodeAuthoringClosed: true}})
+	if memberMayAuthor(s) {
+		t.Error("the default is still open after the restore")
+	}
+}
+
 // A second token makes a setting opened by hand worth the warning at once, not
 // at the next start.
 func TestCodeAuthors_ASecondTokenWarnsWhenOpenedByHand(t *testing.T) {
@@ -364,7 +407,7 @@ func TestCodeAuthors_ASecondTokenWarnsWhenOpenedByHand(t *testing.T) {
 		func(ctx context.Context) (codeauthor.Count, error) {
 			n, err := st.OperatorTokenDefCountPrincipals(ctx)
 			return codeauthor.Count{Principals: n}, err
-		}, slog.New(slog.NewTextHandler(&log, nil)))
+		}, st.CodeAuthoringClose, slog.New(slog.NewTextHandler(&log, nil)))
 	seedToken(t, st, "lct_admin", "acme", "admin", []string{auth.ScopeAdmin}, time.Time{})
 	s.invalidateTokenCache(ctx)
 	if strings.Contains(log.String(), "level=WARN") {

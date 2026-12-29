@@ -668,7 +668,7 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 	// report listing it.
 	if active, gerr := a.Store.AgentDefGetActive(ctx, tenantID, in.Name); gerr == nil && active.ContentSHA256 == contentSHA &&
 		unhashedCapabilityFieldsMatch(active.Definition, def) &&
-		(codeAuthor != store.CodeAuthorAdmin || trustedCodeAuthor(agentCodeAuthor(active))) {
+		(codeAuthor != store.CodeAuthorAdmin || active.CodeAuthorClass == store.CodeAuthorAdmin) {
 		resp := rowResponse(active, true)
 		resp["deduplicated"] = true
 		if in.RetireOthers {

@@ -14,3 +14,11 @@ func (s *Store) OperatorTokenDefCountPrincipals(ctx context.Context) (int, error
 func (s *Store) EachActiveCodeDef(ctx context.Context, fn func(store.ActiveCodeDef) error) error {
 	return sqlshared.EachActiveCodeDef(ctx, s.shared(), fn)
 }
+
+func (s *Store) CodeAuthoringClosed(ctx context.Context) (bool, error) {
+	return sqlshared.CodeAuthoringClosed(ctx, s.shared())
+}
+
+func (s *Store) CodeAuthoringClose(ctx context.Context) error {
+	return sqlshared.CodeAuthoringClose(ctx, s.shared())
+}

@@ -91,7 +91,8 @@ type Sections struct {
 	// (RFC IU). Present only when there is some (omitempty).
 	ModelConfig *ModelConfigSection `json:"model_config,omitempty"`
 	// Deployment is the stored deployment id (RFC IF Q3b), which a restore
-	// adopts. Present only when one is stored (omitempty).
+	// adopts, and whether code authoring is closed by default (RFC JF), which
+	// it sets. Present only when one is stored (omitempty).
 	Deployment     *DeploymentSection    `json:"deployment,omitempty"`
 	AgentDefs      AgentDefsSection      `json:"agent_defs"`
 	AgentDefActive AgentDefActiveSection `json:"agent_def_active"`

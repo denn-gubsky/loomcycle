@@ -691,6 +691,11 @@ func (s *Server) postRestoreRefresh(ctx context.Context, result *snapshot.Restor
 	if id := result.Refresh.DeploymentID; id != "" && s.deploymentLabel != nil {
 		s.deploymentLabel.SetID(id)
 	}
+	// The closed default of who may author code holds at once, on every
+	// replica (RFC JF).
+	if result.Refresh.CodeAuthoringClosed {
+		s.invalidateTokenCache(ctx)
+	}
 	// Restored tenant telemetry policies are applied now, here and on every
 	// replica, under the target operator's rules.
 	if m := s.tenantTelemetry; m != nil {

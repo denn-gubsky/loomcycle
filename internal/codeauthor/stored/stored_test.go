@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,8 +63,8 @@ func TestRead_ListsWhatNoOperatorVouchesFor(t *testing.T) {
 		}
 		return out
 	}
-	always := []string{"agent member by member", "agent legacy by unknown", "agent old by unknown", "agent kept by unknown", "team run by run", "hook hook by member"}
-	if got, want := names(codeauthor.Admin), append([]string{"agent tenant-op by tenant_operator"}, always...); !reflect.DeepEqual(got, want) {
+	always := []string{"agent legacy by unknown", "agent member by member", "agent old by unknown", "agent kept by unknown", "team run by run", "hook hook by member"}
+	if got, want := names(codeauthor.Admin), slices.Insert(slices.Clone(always), 1, "agent tenant-op by tenant_operator"); !reflect.DeepEqual(got, want) {
 		t.Errorf("admin: %q, want %q", got, want)
 	}
 	if got := names(codeauthor.Tenant); !reflect.DeepEqual(got, always) {

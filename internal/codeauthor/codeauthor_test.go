@@ -34,6 +34,8 @@ func TestDecide_DefaultFollowsThePrincipals(t *testing.T) {
 		{"one", "", Count{Principals: 1}, Member},
 		{"two", "", Count{Principals: 2}, Admin},
 		{"gate alone", "", Count{Gate: true}, Admin},
+		{"one left of two", "", Count{Principals: 1, ClosedBefore: true}, Admin},
+		{"explicit member on one left of two", Member, Count{Principals: 1, ClosedBefore: true}, Member},
 		{"explicit admin on one", Admin, Count{Principals: 1}, Admin},
 		{"explicit member on many", Member, Count{Principals: 9, Gate: true}, Member},
 	} {
@@ -48,7 +50,9 @@ type fixture struct {
 	explicit Value
 	c        Count
 	err      error
-	counted  int
+	saveErr  error
+	counts   int
+	saved    int
 	clock    time.Time
 	log      bytes.Buffer
 }
@@ -56,8 +60,14 @@ type fixture struct {
 func newFixture() *fixture {
 	f := &fixture{c: Count{Principals: 1}, clock: time.Unix(1000, 0)}
 	f.Policy = NewPolicy(func() Value { return f.explicit }, func(context.Context) (Count, error) {
-		f.counted++
+		f.counts++
 		return f.c, f.err
+	}, func(context.Context) error {
+		if f.saveErr == nil {
+			f.saved++
+			f.c.ClosedBefore = true
+		}
+		return f.saveErr
 	}, slog.New(slog.NewTextHandler(&f.log, nil)))
 	f.now = func() time.Time { return f.clock }
 	return f
@@ -72,23 +82,72 @@ func (f *fixture) value(t *testing.T) Value {
 	return d.Value
 }
 
-func TestPolicy_FlushClosesAndReopensTheDefaultAtOnce(t *testing.T) {
+// The second principal closes the default at once, and it stays closed when one
+// is left, in this process and in the next, until the setting names a value.
+func TestPolicy_TheDefaultDoesNotReopenByItself(t *testing.T) {
 	f := newFixture()
-	if v := f.value(t); v != Member {
-		t.Fatalf("one principal: %s", v)
+	if v := f.value(t); v != Member || f.saved != 0 {
+		t.Fatalf("one principal: %s, stored as closed %d times", v, f.saved)
 	}
 	f.c.Principals = 2
 	f.Flush()
-	if v := f.value(t); v != Admin {
-		t.Fatalf("after a second token and a flush: %s, want admin", v)
+	if v := f.value(t); v != Admin || f.saved != 1 {
+		t.Fatalf("after a second token and a flush: %s, want admin; stored %d times, want once", v, f.saved)
 	}
 	f.c.Principals = 1
 	f.Flush()
-	if v := f.value(t); v != Member {
-		t.Fatalf("after it was retired: %s, want member", v)
+	if v := f.value(t); v != Admin {
+		t.Fatalf("after it was retired: %s, want admin", v)
 	}
-	if n := strings.Count(f.log.String(), "value in effect"); n != 3 {
-		t.Errorf("logged %d changes, want 3:\n%s", n, f.log.String())
+	next := newFixture()
+	next.c = f.c // what the store holds
+	d, err := next.InEffect(context.Background())
+	if err != nil || d.Value != Admin || !strings.Contains(d.Reason(), "closed; set the value explicitly to reopen") {
+		t.Fatalf("after a restart: %+v (%v), reason %q", d, err, d.Reason())
+	}
+	next.explicit = Member
+	if v := next.value(t); v != Member {
+		t.Fatalf("an explicit member: %s", v)
+	}
+	if n := strings.Count(f.log.String(), "value in effect"); n != 2 || f.saved != 1 {
+		t.Errorf("logged %d changes, want 2; stored %d times, want once:\n%s", n, f.saved, f.log.String())
+	}
+}
+
+// A principal who comes and goes before anybody asks who may author code is
+// remembered where it came, under any value of the setting.
+func TestPolicy_APrincipalThatCameAndWentIsRemembered(t *testing.T) {
+	for _, v := range []Value{"", Admin, Tenant, Member} {
+		f := newFixture()
+		f.explicit = v
+		f.c.Principals = 2
+		gone, cancel := context.WithCancel(context.Background())
+		cancel() // the request that minted the token ended
+		f.PrincipalsChanged(gone)
+		f.c.Principals = 1
+		f.PrincipalsChanged(gone)
+		f.explicit = ""
+		if got := f.value(t); got != Admin || f.saved != 1 {
+			t.Errorf("setting %q: %s, stored %d times; want admin, once", v, got, f.saved)
+		}
+	}
+}
+
+// A store that cannot be told keeps this process closed, and is told at the
+// next question.
+func TestPolicy_ClosedIsStoredAgainAfterAFailure(t *testing.T) {
+	f := newFixture()
+	f.c.Principals, f.saveErr = 2, errors.New("db down")
+	if v := f.value(t); v != Admin || !strings.Contains(f.log.String(), "level=ERROR") {
+		t.Fatalf("not stored: %s, log:\n%s", v, f.log.String())
+	}
+	f.c.Principals = 1
+	if v := f.value(t); v != Admin {
+		t.Fatalf("one left, not stored yet: %s, want admin", v)
+	}
+	f.saveErr = nil
+	if v := f.value(t); v != Admin || f.saved != 1 {
+		t.Fatalf("the store is back: %s, stored %d times", v, f.saved)
 	}
 }
 
@@ -97,8 +156,8 @@ func TestPolicy_MissedFlushEndsWithTheCache(t *testing.T) {
 	f.value(t)
 	f.c.Principals = 2
 	f.clock = f.clock.Add(cacheTTL - time.Second)
-	if v := f.value(t); v != Member || f.counted != 1 {
-		t.Fatalf("inside the cache: %s after %d counts", v, f.counted)
+	if v := f.value(t); v != Member || f.counts != 1 {
+		t.Fatalf("inside the cache: %s after %d counts", v, f.counts)
 	}
 	f.clock = f.clock.Add(time.Second)
 	if v := f.value(t); v != Admin {
@@ -140,8 +199,8 @@ func TestPolicy_StoreErrorIsReturnedAndNotCached(t *testing.T) {
 func TestPolicy_ExplicitValueNeedsNoCount(t *testing.T) {
 	f := newFixture()
 	f.explicit, f.err = Admin, errors.New("db down")
-	if v := f.value(t); v != Admin || f.counted != 0 {
-		t.Fatalf("explicit: %s after %d counts", v, f.counted)
+	if v := f.value(t); v != Admin || f.counts != 0 {
+		t.Fatalf("explicit: %s after %d counts", v, f.counts)
 	}
 }
 
@@ -178,7 +237,7 @@ func TestPolicy_WarnsWhenASecondPrincipalArrivesLater(t *testing.T) {
 	if warnings() != 1 {
 		t.Fatalf("no warning when the second principal arrived:\n%s", f.log.String())
 	}
-	counted := f.counted
+	counted := f.counts
 	for range 3 {
 		f.PrincipalsChanged(context.Background())
 	}
@@ -188,8 +247,8 @@ func TestPolicy_WarnsWhenASecondPrincipalArrivesLater(t *testing.T) {
 	if _, err := f.Describe(context.Background()); err != nil || warnings() != 1 {
 		t.Errorf("warned again: %v\n%s", err, f.log.String())
 	}
-	if f.counted != counted+2 {
-		t.Errorf("counted %d times after the warning, want only the two reports", f.counted-counted)
+	if f.counts != counted+2 {
+		t.Errorf("counted %d times after the warning, want only the two reports", f.counts-counted)
 	}
 }
 

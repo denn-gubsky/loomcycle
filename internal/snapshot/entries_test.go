@@ -119,7 +119,9 @@ var pinnedEntryKeys = map[string][]string{
 	"UsersSection": {"version", "entries", "bootstraps", "unlinked_accounts"},
 	// RFC IF Q3b: the deployment id is not secret; its hash is in every
 	// shared-tenant commit address.
-	"DeploymentSection":     {"version", "id"},
+	// RFC JF: code_authoring_closed says the source had several principals once,
+	// not who they were.
+	"DeploymentSection":     {"version", "id", "code_authoring_closed"},
 	"TokenLimitsSection":    {"version", "entries", "usage_mtd"},
 	"AgentDefsSection":      {"version", "entries"},
 	"AgentDefActiveSection": {"version", "entries"},

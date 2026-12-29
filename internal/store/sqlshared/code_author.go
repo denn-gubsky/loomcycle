@@ -32,22 +32,39 @@ func OperatorTokenDefCountPrincipals(ctx context.Context, q Querier) (int, error
 	return n, nil
 }
 
+// CodeAuthoringClosed is described on store.CodeAuthorStore.
+func CodeAuthoringClosed(ctx context.Context, q Querier) (bool, error) {
+	var n int
+	if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM code_authoring_closed`).Scan(&n); err != nil {
+		return false, fmt.Errorf("read whether the code authoring default was closed: %w", err)
+	}
+	return n > 0, nil
+}
+
+// CodeAuthoringClose is described on store.CodeAuthorStore.
+func CodeAuthoringClose(ctx context.Context, q Querier) error {
+	if _, err := q.Exec(ctx, `INSERT INTO code_authoring_closed (singleton, closed_at)
+		VALUES (1, ?) ON CONFLICT (singleton) DO NOTHING`, q.Dialect().TimeArg(time.Now().UTC())); err != nil {
+		return fmt.Errorf("record that the code authoring default is closed: %w", err)
+	}
+	return nil
+}
+
 // activeCodeDefQueries reads each plane that can hold code. The LIKE only
 // spares the caller the definitions that cannot: the key (or the kind) can
 // also be text inside one.
 func activeCodeDefQueries(d Dialect) []struct{ family, query string } {
-	q := func(defs, active, byOperator, holds string) string {
+	q := func(defs, active, holds string) string {
 		def := d.JSONText("d.definition")
-		return `SELECT d.tenant_id, d.name, d.def_id, d.version, ` + def + `, d.code_author_class, (` + byOperator + `)
+		return `SELECT d.tenant_id, d.name, d.def_id, d.version, ` + def + `, d.code_author_class
 			FROM ` + active + ` a JOIN ` + defs + ` d ON d.def_id = a.def_id
 			WHERE NOT ` + d.boolCol("d.retired") + ` AND ` + def + ` LIKE '` + holds + `'
 			ORDER BY d.tenant_id, d.name`
 	}
-	authored := d.boolCol("d.operator_authored") + " OR " + d.boolCol("d.bootstrapped_from_static")
 	return []struct{ family, query string }{
-		{"agent", q("agent_defs", "agent_def_active", authored, `%"code_body"%`)},
-		{"team", q("teamdefs", "teamdef_active", authored, `%"code_body"%`)},
-		{"hook", q("hook_defs", "hook_def_active", "COALESCE(a.promoter_class, '') = '"+store.DefPromoterOperator+"'", `%"code-js"%`)},
+		{"agent", q("agent_defs", "agent_def_active", `%"code_body"%`)},
+		{"team", q("teamdefs", "teamdef_active", `%"code_body"%`)},
+		{"hook", q("hook_defs", "hook_def_active", `%"code-js"%`)},
 	}
 }
 
@@ -69,15 +86,13 @@ func eachActiveCodeDef(ctx context.Context, q Querier, family, query string, fn 
 	defer rows.Close()
 	for rows.Next() {
 		var (
-			r          = store.ActiveCodeDef{Family: family}
-			def, class string
-			byOperator bool
+			r   = store.ActiveCodeDef{Family: family}
+			def string
 		)
-		if err := rows.Scan(&r.TenantID, &r.Name, &r.DefID, &r.Version, &def, &class, &byOperator); err != nil {
+		if err := rows.Scan(&r.TenantID, &r.Name, &r.DefID, &r.Version, &def, &r.Author); err != nil {
 			return fmt.Errorf("read the active %s definitions with code: %w", family, err)
 		}
 		r.Definition = json.RawMessage(def)
-		r.Author = store.EffectiveCodeAuthor(class, byOperator)
 		if err := fn(r); err != nil {
 			return err
 		}

@@ -25,6 +25,7 @@ func codeAuthorTests() []struct {
 		fn   func(*testing.T, store.Store)
 	}{
 		{"OperatorTokenDefCountPrincipals", testOperatorTokenDefCountPrincipals},
+		{"CodeAuthoringCloseIsKept", testCodeAuthoringCloseIsKept},
 		{"EachActiveCodeDef", testEachActiveCodeDef},
 		{"CodeAuthorClassRoundTrip", testCodeAuthorClassRoundTrip},
 	}
@@ -70,6 +71,20 @@ func testOperatorTokenDefCountPrincipals(t *testing.T, s store.Store) {
 		}
 	}
 	want("everything retired", 0)
+}
+
+// testCodeAuthoringCloseIsKept: not closed until somebody closes it, and then
+// for good, however often it is closed.
+func testCodeAuthoringCloseIsKept(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	for i, want := range []bool{false, true, true} {
+		if got, err := s.CodeAuthoringClosed(ctx); err != nil || got != want {
+			t.Fatalf("after closing %d times: closed = %v (%v), want %v", i, got, err, want)
+		}
+		if err := s.CodeAuthoringClose(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // testEachActiveCodeDef: the version in force of each definition holding code,

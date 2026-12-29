@@ -54,7 +54,13 @@ func (r *realConfig) CodeAuthoring(ctx context.Context) (codeauthor.Decision, st
 	if err != nil {
 		return knownWithoutStore(explicit), stored.Report{}, errors.New("the store's operator tokens could not be counted")
 	}
-	d := codeauthor.Decide(explicit, r.cfg.CodeAuthorCount(principals, admins))
+	c := r.cfg.CodeAuthorCount(principals, admins)
+	c.ClosedBefore, err = sqlshared.CodeAuthoringClosed(ctx, q)
+	d := codeauthor.Decide(explicit, c)
+	if err != nil && d.Value != codeauthor.Admin {
+		// One principal now; whether there were more is what could not be read.
+		return knownWithoutStore(explicit), stored.Report{}, errors.New("the store could not say whether it ever had several principals (one this release has not started on yet keeps no record of it)")
+	}
 	rep, err := stored.Read(ctx, storedCodeReader{q}, d.Value)
 	if err != nil {
 		// Most often a store this release has not opened yet: the column that
@@ -107,6 +113,9 @@ func checkCodeAuthoring(r *doctorRun, cfg configForDoctor) {
 	if err != nil {
 		r.warn("Stored code", fmt.Sprintf("not checked: %v", err))
 		return
+	}
+	if n := len(rep.Unvouched); n > 0 {
+		r.warn("Stored code", fmt.Sprintf("%d of %d definitions in force hold code no operator is known to have stored", n, rep.Total))
 	}
 	for _, u := range rep.Unvouched {
 		tenant := u.TenantID

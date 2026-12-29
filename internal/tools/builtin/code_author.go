@@ -35,7 +35,7 @@ type CodeAuthorPolicy interface {
 }
 
 // codeInForce is the code a definition holds now and who stored it
-// (store.EffectiveCodeAuthor); the zero value when nothing is in force.
+// ("" when nobody recorded it); the zero value when nothing is in force.
 type codeInForce struct{ code, author string }
 
 // codeWrite is one body about to be stored or put in force.
@@ -182,7 +182,7 @@ func (a *AgentDef) agentCodeWrite(op, tenantID, name, code string) codeWrite {
 			if err != nil {
 				return codeInForce{}, err
 			}
-			now.author = agentCodeAuthor(row)
+			now.author = row.CodeAuthorClass
 		}
 		return now, nil
 	}}
@@ -206,15 +206,6 @@ func bootstrapCodeAuthor(def mergedDef) string {
 		return ""
 	}
 	return store.CodeAuthorAdmin
-}
-
-func agentCodeAuthor(row store.AgentDefRow) string {
-	return store.EffectiveCodeAuthor(row.CodeAuthorClass, row.OperatorAuthored || row.BootstrappedFromStatic)
-}
-
-// trustedCodeAuthor: the class is the operator's, which a report leaves out.
-func trustedCodeAuthor(class string) bool {
-	return class == store.CodeAuthorAdmin || class == store.CodeAuthorOperator
 }
 
 // admitOverlayCode asks the rule of the code an overlay sends, before a fork
@@ -262,7 +253,7 @@ func localCodeWrite(st teamDefActiveGetter, op, tenantID, team, local, code stri
 			}
 			return codeInForce{
 				code:   localAgentCode(def, local),
-				author: store.EffectiveCodeAuthor(row.CodeAuthorClass, row.OperatorAuthored || row.BootstrappedFromStatic),
+				author: row.CodeAuthorClass,
 			}, nil
 		}}
 }
@@ -284,7 +275,7 @@ func localAgentCode(def teamgraph.Definition, local string) string {
 // returns the class to record on it: its least trusted author.
 func (t *TeamDef) admitTeamCode(ctx context.Context, op, tenantID, team string, def teamgraph.Definition) (string, error) {
 	// Most trusted first; a class not listed is not known, the least trusted.
-	order := []string{store.CodeAuthorAdmin, store.CodeAuthorOperator, store.CodeAuthorTenantOperator, store.CodeAuthorMember, store.CodeAuthorRun}
+	order := []string{store.CodeAuthorAdmin, store.CodeAuthorTenantOperator, store.CodeAuthorMember, store.CodeAuthorRun}
 	rank := func(class string) int {
 		if i := slices.Index(order, class); i >= 0 {
 			return i
@@ -338,8 +329,7 @@ func (h *HookDef) hookCodeWrite(op, tenantID, name string, def hooks.Def) codeWr
 		if row.Retired || json.Unmarshal(row.Definition, &now) != nil {
 			return codeInForce{}, nil // not served to any run
 		}
-		byOperator := row.ActivePromoter != nil && row.ActivePromoter.Class == store.DefPromoterOperator
-		return codeInForce{code: hookCode(now), author: store.EffectiveCodeAuthor(row.CodeAuthorClass, byOperator)}, nil
+		return codeInForce{code: hookCode(now), author: row.CodeAuthorClass}, nil
 	}}
 }
 

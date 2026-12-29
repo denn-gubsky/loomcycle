@@ -47,6 +47,9 @@ type RestoreRefresh struct {
 	// DeploymentID is the deployment id this restore adopted (RFC IF Q3b),
 	// "" when it adopted none; the caller relabels the shared tenant.
 	DeploymentID string
+	// CodeAuthoringClosed: the restore closed the default of who may author
+	// code (RFC JF), which each replica caches.
+	CodeAuthoringClosed bool
 }
 
 // CarriedUsage is growth in one (tenant, user) usage carry for Month.

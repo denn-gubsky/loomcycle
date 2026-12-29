@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
@@ -80,6 +81,20 @@ func TestCodeAuthoring_CountsASQLiteStoreAndMakesNone(t *testing.T) {
 	}
 	if len(rep.Unvouched) != 1 || rep.Unvouched[0].Name != "coded" || rep.Unvouched[0].Author != "member" {
 		t.Errorf("report = %+v", rep)
+	}
+	// The second one gone, the answer rests on what the server remembered; the
+	// check itself remembered nothing.
+	if err := st.OperatorTokenDefSetRetiredAt(ctx, "tok_second", time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, err := rc.CodeAuthoring(ctx); err != nil || d.Value != codeauthor.Member {
+		t.Errorf("no server saw the second token, so nothing is closed: %+v, %v", d, err)
+	}
+	if err := st.CodeAuthoringClose(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, err := rc.CodeAuthoring(ctx); err != nil || d.Value != codeauthor.Admin || !strings.Contains(d.Reason(), "closed; set the value explicitly to reopen") {
+		t.Errorf("closed by the server: %+v, %v, reason %q", d, err, d.Reason())
 	}
 }
 
