@@ -846,7 +846,7 @@ func (rec *Receiver) spawnAsync(ctx context.Context, w http.ResponseWriter, span
 		}()
 		err = rec.runner.RunOnce(deliveryRunCtx(ctx), in, cb)
 		if err != nil {
-			rec.logger.Warn("webhook: async run failed", "webhook", name, "run_id", spawnedRunID, "err", err)
+			rec.logRunFailed("webhook: async run failed", name, spawnedRunID, err)
 		}
 		// Here, not in the response's select: a setup that outlasts the
 		// response's wait may still start the run.
@@ -973,6 +973,17 @@ func (rec *Receiver) withClient(r *http.Request) context.Context {
 	return authz.WithSourceIP(r.Context(), ip)
 }
 
+// logRunFailed logs a delivery's failed run: as a warning, or as an error when a
+// damaged volume refused it, since the sender is told not to resend and only an
+// operator can clear it.
+func (rec *Receiver) logRunFailed(msg, name, runID string, err error) {
+	level := slog.LevelWarn
+	if errors.Is(err, store.ErrVolumeCorrupt) {
+		level = slog.LevelError
+	}
+	rec.logger.Log(context.Background(), level, msg, "webhook", name, "run_id", runID, "err", err)
+}
+
 // spawnSetupErrorResponse maps a runner setup-time sentinel to the wire
 // status. Mirrors the HTTP run-endpoint mapping so a webhook-spawned run
 // fails the same way an interactive run would.
@@ -1059,7 +1070,7 @@ func (rec *Receiver) spawnSync(ctx context.Context, w http.ResponseWriter, span 
 		}()
 		err = rec.runner.RunOnce(deliveryRunCtx(ctx), in, cb)
 		if err != nil {
-			rec.logger.Warn("webhook: sync run failed", "webhook", name, "run_id", spawnedRunID, "err", err)
+			rec.logRunFailed("webhook: sync run failed", name, spawnedRunID, err)
 		}
 		tidied = true
 		rec.afterSpawn(name, held, dk, err, linkErr, spawnedRunID)

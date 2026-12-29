@@ -6515,7 +6515,7 @@ var ErrVolumeUnavailable = errors.New("volume_unavailable")
 // ErrVolumeCorrupt is a stored volume whose row was read and does not hold a
 // usable volume: its definition or its recorded creator cannot be decoded.
 // Reading it again gives the same row, so it is not worth a retry; an operator
-// has to repair or remove it. Its text is the reason code every transport
+// has to repair it. Its text is the reason code every transport
 // answers with.
 var ErrVolumeCorrupt = errors.New("volume_corrupt")
 

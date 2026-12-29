@@ -235,7 +235,7 @@ func (v *VolumeDef) createPersistent(ctx context.Context, in volumeDefInput, mod
 	// Asked before any filesystem side effect.
 	plan, err := v.planCreate(ctx, dynRoot, tenantID, in.Name, mode)
 	if err != nil {
-		return errResult(err.Error()), nil
+		return volumeRefusal(err), nil
 	}
 	if plan.same != nil && !plan.mayChange {
 		resp := volumeDefRowResponse(*plan.same, mode)
@@ -291,7 +291,7 @@ func (v *VolumeDef) createPersistent(ctx context.Context, in volumeDefInput, mod
 			if errors.Is(err, store.ErrVolumeDefChanged) {
 				return tools.Result{}, store.ErrVolumeDefChanged
 			}
-			return errResult(fmt.Sprintf("create: %s", err)), nil
+			return volumeStoreFault(ctx, "create", in.Name, "the volume may not have been recorded", err), nil
 		}
 	}
 	resp := volumeDefRowResponse(row, mode)
@@ -306,7 +306,7 @@ func (v *VolumeDef) createPersistent(ctx context.Context, in volumeDefInput, mod
 		mountAt = "/vol/" + in.Name
 	}
 	if mp, perr := v.registerVolumeMount(ctx, tenantID, in.Name, mode, mountAt); perr != nil {
-		resp["mount_warning"] = fmt.Sprintf("volume created but mount registration failed: %s", perr)
+		resp["mount_warning"] = "volume created but mount registration failed: " + perr.Error()
 	} else {
 		resp["mount_at"] = mp
 	}
@@ -325,11 +325,18 @@ func (v *VolumeDef) registerVolumeMount(ctx context.Context, tenantID, name, mod
 		return "", fmt.Errorf("mount_at may not be the root path")
 	}
 	ref, _ := json.Marshal(map[string]any{"volume_name": name, "mode": mode})
-	if _, err := createDirent(ctx, v.Store, store.DirentRow{
+	row := store.DirentRow{
 		TenantID: tenantID, Scope: "tenant", ScopeID: "",
 		ParentPath: parent, Name: leaf, Kind: "volume_mount", ResourceRef: ref,
-	}); err != nil {
+	}
+	// Asked apart from the write, which asks it again: a refused name is told
+	// to the caller, the store's error is not.
+	if err := createDirentErr(ctx, row); err != nil {
 		return "", err
+	}
+	if _, err := createDirent(ctx, v.Store, row); err != nil {
+		slog.WarnContext(ctx, "volumedef: registering a volume's mount failed", "volume", name, "tenant", tenantID, "path", canonical, "err", err)
+		return "", errors.New("the path could not be written; create the volume again to register it")
 	}
 	return canonical, nil
 }
@@ -368,7 +375,7 @@ func (v *VolumeDef) execCreateEphemeral(ctx context.Context, in volumeDefInput, 
 		// The sweeper finds ephemeral directories by their rows, so one this
 		// call made but could not record would never be removed.
 		undo()
-		return errResult(fmt.Sprintf("create: %s", err)), nil
+		return volumeStoreFault(ctx, "create", in.Name, "the volume was not recorded", err), nil
 	}
 	return okJSON(resp)
 }
@@ -393,7 +400,7 @@ func (v *VolumeDef) refuseEphemeralDuplicate(ctx context.Context, set *tools.Eph
 	// failed lookup is not evidence that there is none, so it refuses too.
 	recorded, err := v.Store.EphemeralVolumeListByRun(ctx, rootRunID)
 	if err != nil {
-		return errResult(fmt.Sprintf("create: could not check this run's ephemeral volumes: %s", err)), true
+		return volumeStoreFault(ctx, "create", name, "this run's ephemeral volumes could not be read", err), true
 	}
 	for _, r := range recorded {
 		if r.Name != name {
@@ -504,7 +511,7 @@ func (v *VolumeDef) execSetMode(ctx context.Context, in volumeDefInput) (tools.R
 		// every replica.
 		var rerr error
 		if ref, ok, rerr = recordedEphemeralForMode(ctx, in.Name); rerr != nil {
-			return errResult(fmt.Sprintf("set_mode: %s", rerr)), nil
+			return volumeStoreFault(ctx, "set_mode", in.Name, "this run's ephemeral volumes could not be read", rerr), nil
 		}
 	}
 	if !ok {
@@ -516,7 +523,7 @@ func (v *VolumeDef) execSetMode(ctx context.Context, in volumeDefInput) (tools.R
 	}
 	found, err := v.Store.EphemeralVolumeSetReadOnly(ctx, rootRunID, in.Name)
 	if err != nil {
-		return errResult(fmt.Sprintf("set_mode: %s", err)), nil
+		return volumeStoreFault(ctx, "set_mode", in.Name, "the volume may still be writable", err), nil
 	}
 	if !found {
 		return errResult(fmt.Sprintf("set_mode: ephemeral volume %q is no longer recorded; the run is ending", in.Name)), nil
@@ -538,7 +545,7 @@ func (v *VolumeDef) refuseEphemeralCollision(ctx context.Context, tenantID, name
 	if errors.As(err, &nf) {
 		return tools.Result{}, false
 	}
-	return errResult(fmt.Sprintf("create: checking %q against dynamic volumes: %s", name, err)), true
+	return volumeRefusal(fmt.Errorf("create: %w", lookup.VolumeReadError(ctx, tenantID, name, err))), true
 }
 
 // ---- get / list ----
@@ -555,8 +562,7 @@ func (v *VolumeDef) execGet(ctx context.Context, in volumeDefInput) (tools.Resul
 		// other error says nothing about whether the volume exists, and must
 		// not read as "not found": the model would create it again.
 		if !isNotFound(err) {
-			err = lookup.VolumeReadError(ctx, tenantID, in.Name, err)
-			return errFrom("get: "+err.Error(), err), nil
+			return volumeRefusal(fmt.Errorf("get: %w", lookup.VolumeReadError(ctx, tenantID, in.Name, err))), nil
 		}
 		return errResult(fmt.Sprintf("get: volume %q not found", in.Name)), nil
 	}
@@ -567,7 +573,11 @@ func (v *VolumeDef) execList(ctx context.Context, _ volumeDefInput) (tools.Resul
 	tenantID := tools.RunIdentity(ctx).TenantID
 	rows, err := v.Store.VolumeDefList(ctx, tenantID)
 	if err != nil {
-		return errResult(fmt.Sprintf("list: %s", err)), nil
+		if errors.Is(err, store.ErrVolumeCorrupt) {
+			slog.ErrorContext(ctx, "volumedef: a damaged volume keeps the tenant's volumes from being listed", "tenant", tenantID, "err", err)
+			return volumeRefusal(fmt.Errorf("list: %w: one of the stored volumes is damaged, and the list needs them all", store.ErrVolumeCorrupt)), nil
+		}
+		return volumeStoreFault(ctx, "list", "", "the volumes could not be read", err), nil
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {
@@ -593,7 +603,7 @@ func (v *VolumeDef) execDelete(ctx context.Context, in volumeDefInput) (tools.Re
 	case isNotFound(err):
 		return errResult(fmt.Sprintf("delete: volume %q not found", in.Name)), nil
 	case err != nil:
-		return errResult(err.Error()), nil
+		return volumeRefusal(err), nil
 	}
 	// With no dynamic root to look in, files are assumed.
 	filesLeft := true
@@ -605,7 +615,7 @@ func (v *VolumeDef) execDelete(ctx context.Context, in volumeDefInput) (tools.Re
 	// since is somebody else's, and reads here as not found.
 	found, err := v.Store.VolumeDefDelete(ctx, row, filesLeft)
 	if err != nil {
-		return errResult(fmt.Sprintf("delete: %s", err)), nil
+		return volumeStoreFault(ctx, "delete", in.Name, "the volume may still be there", err), nil
 	}
 	if !found {
 		return errResult(fmt.Sprintf("delete: volume %q not found", in.Name)), nil
@@ -665,7 +675,7 @@ func (v *VolumeDef) execPurge(ctx context.Context, in volumeDefInput) (tools.Res
 	if _, err := v.guardVolumeCreator(ctx, "purge", tenantID, in.Name); isNotFound(err) {
 		return notFound()
 	} else if err != nil {
-		return errResult(err.Error()), nil
+		return volumeRefusal(err), nil
 	}
 
 	dynRoot, err := v.dynamicRoot()
@@ -695,7 +705,7 @@ func (v *VolumeDef) execPurge(ctx context.Context, in volumeDefInput) (tools.Res
 	if isNotFound(err) {
 		return notFound()
 	} else if err != nil {
-		return errResult(err.Error()), nil
+		return volumeRefusal(err), nil
 	}
 	removed, err := fencedRemoveAll(dynRoot, tenantDir, derived, who)
 	if err != nil {
@@ -704,12 +714,37 @@ func (v *VolumeDef) execPurge(ctx context.Context, in volumeDefInput) (tools.Res
 	// The files are gone, unless something wrote there meanwhile.
 	found, err := v.Store.VolumeDefDelete(ctx, row, dynvol.MayHoldFiles(derived))
 	if err != nil {
-		return errResult(fmt.Sprintf("purge: delete row (files already removed=%v): %s", removed, err)), nil
+		return volumeStoreFault(ctx, "purge", in.Name, fmt.Sprintf("the volume may still be listed (files already removed=%v)", removed), err), nil
 	}
 	return okJSON(map[string]any{"name": in.Name, "deleted": found, "files_removed": removed})
 }
 
 // ---- helpers ----
+
+// volumeRefusal is the answer for err, a refusal in this tool's own words. A
+// volume that could not be read (lookup.VolumeReadError) gets a next step about
+// the volume: the classifier's speaks of a run that was not started, and here
+// none was asked for.
+func volumeRefusal(err error) tools.Result {
+	switch {
+	case errors.Is(err, store.ErrVolumeCorrupt):
+		return errBusiness(err.Error(), "Sending the call again does not help: an operator has to repair the stored volume. The server's log says what is wrong with it.")
+	case errors.Is(err, store.ErrVolumeUnavailable):
+		return errTransient(err.Error(), "The volume's record could not be read just now, which says nothing about whether it exists. Send the call again.")
+	}
+	return errFrom(err.Error(), err)
+}
+
+// volumeStoreFault is the answer for a store call of op that failed with cause,
+// outcome saying where that leaves the caller. The cause is logged and is not in
+// the text: a database error can name the server and its user.
+func volumeStoreFault(ctx context.Context, op, name, outcome string, cause error) tools.Result {
+	if errors.Is(cause, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return errResult(op + ": the call was cancelled; " + outcome)
+	}
+	slog.WarnContext(ctx, "volumedef: a store call failed", "op", op, "volume", name, "tenant", tools.RunIdentity(ctx).TenantID, "err", cause)
+	return errTransient(op+": the store failed; "+outcome, "Send the call again.")
+}
 
 // guardVolumeCreator refuses to let a caller change, delete or purge a volume
 // somebody else created. A volume has no versions, so there is no proposal to
@@ -731,8 +766,11 @@ func (v *VolumeDef) execPurge(ctx context.Context, in volumeDefInput) (tools.Res
 // it refuses; a name with no volume is an *ErrNotFound.
 func (v *VolumeDef) guardVolumeCreator(ctx context.Context, op, tenantID, name string) (store.VolumeDefRow, error) {
 	row, err := v.Store.VolumeDefGetByName(ctx, tenantID, name)
+	if isNotFound(err) {
+		return store.VolumeDefRow{}, err
+	}
 	if err != nil {
-		return store.VolumeDefRow{}, fmt.Errorf("%s: reading who created volume %q: %w", op, name, err)
+		return store.VolumeDefRow{}, fmt.Errorf("%s: %w", op, lookup.VolumeReadError(ctx, tenantID, name, err))
 	}
 	if h := heldFromCaller(ctx, row.Creator); h != holderCaller {
 		return store.VolumeDefRow{}, fmt.Errorf("%s: volume %q was created by %s; %s", op, name, h.refusalWords(), whoMayChangeVolume)
@@ -802,7 +840,7 @@ func (v *VolumeDef) planCreate(ctx context.Context, dynRoot, tenantID, name, mod
 		}
 		return volumeCreatePlan{change: &row}, nil
 	case !isNotFound(err):
-		return volumeCreatePlan{}, fmt.Errorf("create: looking up volume %q: %w", name, err)
+		return volumeCreatePlan{}, fmt.Errorf("create: %w", lookup.VolumeReadError(ctx, tenantID, name, err))
 	}
 	// Read before the directory is looked at: files that land in between come
 	// with a changed record, and the write then refuses. What this cannot see
@@ -810,7 +848,7 @@ func (v *VolumeDef) planCreate(ctx context.Context, dynRoot, tenantID, name, mod
 	// an old record of an emptied directory names.
 	left, err := v.Store.VolumeDefLeftoverCreator(ctx, tenantID, name)
 	if err != nil {
-		return volumeCreatePlan{}, fmt.Errorf("create: reading who created the files left under %q: %w", name, err)
+		return volumeCreatePlan{}, fmt.Errorf("create: the owner of files left under the name: %w", lookup.VolumeReadError(ctx, tenantID, name, err))
 	}
 	self := volumeCreatePlan{creator: tools.AuthorDefPromoter(ctx), left: left}
 	if !dynvol.MayHoldFiles(dynvol.DerivedPath(dynRoot, tenantID, name)) {
