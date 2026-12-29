@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -137,10 +138,11 @@ func testConcurrentMintsCloseCodeAuthoring(t *testing.T, s store.Store) {
 	s.SetCodeAuthoringRule(func(principals, _ int) bool { return principals > 1 })
 	errs := make(chan error, 2)
 	for _, id := range []string{"cm-1", "cm-2"} {
-		go func() {
-			_, err := s.OperatorTokenDefCreate(ctx, mkOperatorTokenDef(id, id, "acme", id, "hash-"+id, []string{auth.ScopeAdmin}))
-			errs <- err
-		}()
+		safego.Go(ctx, "test: mint", func() {
+			err := errors.New("the mint panicked")
+			defer func() { errs <- err }()
+			_, err = s.OperatorTokenDefCreate(ctx, mkOperatorTokenDef(id, id, "acme", id, "hash-"+id, []string{auth.ScopeAdmin}))
+		})
 	}
 	for range 2 {
 		if err := <-errs; err != nil {
