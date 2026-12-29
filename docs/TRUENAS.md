@@ -227,7 +227,7 @@ reference is the `LOOMCYCLE_ACL` row in
 - **Health:** the container `HEALTHCHECK` is `loomcycle health` (GETs the unauth
   `/healthz` — distroless has no `curl`). A reverse proxy in front should check
   `/readyz` instead: it answers `503` while the app is starting or its database
-  is away.
+  is away. From a shell, `loomcycle health --ready` asks the same.
 - **Upgrade:** [back up](BACKUP.md#truenas) first; then bump the image tag → new binary → refreshed embedded presets
   automatically; your form answers / overlay persist. Run `migrate up` (or leave
   auto-migrate on) if the new version bumped the Postgres schema.
