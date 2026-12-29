@@ -20,13 +20,14 @@ const kindKey = (k: LocalKind) => `agents.own.kind.${k}` as const;
 // Library uses for an agent definition, which writes its body back into the
 // JSON; everything else is edited in the JSON itself.
 export default function TeamOwnDefinitionsPanel({
-  editorText, setEditorText, team, tenant, disabled,
+  editorText, setEditorText, team, tenant, disabled, codeReadOnly,
 }: {
   editorText: string;
   setEditorText: (s: string) => void;
   team: string;
   tenant: string;
   disabled: boolean;
+  codeReadOnly?: boolean;
 }) {
   const t = useAgentsT();
   const [editing, setEditing] = useState<string>("");
@@ -98,6 +99,7 @@ export default function TeamOwnDefinitionsPanel({
                         def={parsed.def}
                         name={e.name}
                         disabled={disabled}
+                        codeReadOnly={codeReadOnly}
                         onChange={(next) => setEditorText(JSON.stringify(next, null, 2))}
                       />
                     )}
@@ -117,11 +119,12 @@ export default function TeamOwnDefinitionsPanel({
 // other agents and the rest of the graph untouched), so the JSON stays the
 // one source of truth and Save new version saves it like any other edit.
 export function LocalAgentEditor({
-  def, name, disabled, onChange,
+  def, name, disabled, codeReadOnly, onChange,
 }: {
   def: unknown;
   name: string;
   disabled: boolean;
+  codeReadOnly?: boolean;
   onChange: (next: unknown) => void;
 }) {
   const body = readLocalAgent(def, name);
@@ -133,6 +136,7 @@ export function LocalAgentEditor({
         value={body}
         onChange={(next) => onChange(writeLocalAgent(def, name, next))}
         disabled={disabled}
+        codeReadOnly={codeReadOnly}
       />
     </div>
   );

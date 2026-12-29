@@ -227,6 +227,19 @@ describe("pseudo-locale", () => {
   });
 });
 
+// RFC JF: the server refuses new code from most callers, so the editors show
+// the code and say why it cannot be changed.
+describe("code authoring", () => {
+  it("TestAgentModal_CodeIsReadOnlyForSomeoneWhoMayNotStoreIt", async () => {
+    const source = { ...staticAgent, definition: { provider: "code-js", code_body: "function run() {}" } } as typeof staticAgent;
+    for (const codeReadOnly of [true, false]) {
+      const el = await inLocale(modal({ mode: "fork", forkSource: source, codeReadOnly }));
+      expect(el.querySelector<HTMLTextAreaElement>("#lib-code-body")!.readOnly).toBe(codeReadOnly);
+      expect(el.textContent!.includes("you may not store new or changed code")).toBe(codeReadOnly);
+    }
+  });
+});
+
 describe("English and Ukrainian", () => {
   it("TestEditModal_EnglishUnchangedWithoutAProvider", async () => {
     const el = await inLocale(modal({ mode: "fork", forkSource: staticAgent }));

@@ -49,6 +49,7 @@ from ._generated import loomcycle_pb2_grpc as pb_grpc
 from .events import AgentEvent, error_info_from_pb
 from .errors import (
     AclDeniedError,
+    CodeAuthoringRestrictedError,
     AclRefusedError,
     AgentIDInUseError,
     AgentNotFoundError,
@@ -6426,6 +6427,8 @@ def _raise_typed_from_grpc(err: grpc.aio.AioRpcError) -> "None":
         raise BackpressureError(msg, code=code) from err
     if code == grpc.StatusCode.UNAUTHENTICATED:
         raise AuthError(msg, code=code) from err
+    if code == grpc.StatusCode.PERMISSION_DENIED and _error_reason(err) == "code_authoring_restricted":
+        raise CodeAuthoringRestrictedError(msg, code=code) from err
     if code == grpc.StatusCode.UNAVAILABLE:
         # v0.8.18: pause-not-configured is a specific Unavailable
         # subcase (operator hasn't wired a pause Manager) — distinct

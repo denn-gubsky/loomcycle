@@ -18,6 +18,8 @@ export interface FieldControlProps {
   value: unknown;
   onChange: (next: unknown) => void;
   disabled?: boolean;
+  /** textarea only: the value can be read and copied, not changed. */
+  readOnly?: boolean;
   /** Rendered for object / object-array children so nesting reuses the row
    *  chrome (label + hint + inherit affordance) rather than re-implementing it. */
   renderChild?: (child: FieldSpec, value: unknown, onChange: (v: unknown) => void) => React.ReactNode;
@@ -32,7 +34,7 @@ const asRecord = (v: unknown): Record<string, string> =>
 const asObjectArray = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x)) : [];
 
-export function FieldControl({ spec, value, onChange, disabled, renderChild }: FieldControlProps) {
+export function FieldControl({ spec, value, onChange, disabled, readOnly, renderChild }: FieldControlProps) {
   const t = useDefT();
   switch (spec.type) {
     case "textarea":
@@ -42,6 +44,7 @@ export function FieldControl({ spec, value, onChange, disabled, renderChild }: F
           value={asString(value)}
           placeholder={spec.placeholder}
           disabled={disabled}
+          readOnly={readOnly}
           rows={4}
           onChange={(e) => onChange(e.target.value)}
         />

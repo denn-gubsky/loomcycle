@@ -50,6 +50,7 @@ export const edit = {
   "edit.agent.systemPromptPlaceholder": "Вы исследователь. Следуйте этим правилам…",
   "edit.agent.codeBody": "код",
   "edit.agent.codeBodyHint": "— встроенный оркестратор на JavaScript (RFC J)",
+  "edit.agent.codeReadOnly": "Только для чтения: на этом сервере вы не можете сохранять новый или измененный код. Обратитесь к оператору.",
   "edit.agent.toolsHint": "— имена инструментов через запятую (Read, WebFetch, Memory…)",
   "edit.agent.skills": "навыки",
   "edit.agent.skillsHint":

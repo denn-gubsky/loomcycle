@@ -23,7 +23,7 @@ func hookDefFixture(t *testing.T) (*HookDef, *sqlite.Store) {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	return &HookDef{Store: s, MaxDescriptionBytes: 8192}, s
+	return &HookDef{Store: s, MaxDescriptionBytes: 8192, CodeAuthors: anyCodeAuthor}, s
 }
 
 func hookTenantCtx(tenant string) context.Context {

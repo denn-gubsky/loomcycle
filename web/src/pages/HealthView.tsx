@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { type ConfigTeamsResponse, type HealthReplica, type HealthResponse, getConfigTeams, getHealth } from "../api";
+import { type CodeAuthoring, type ConfigTeamsResponse, type HealthReplica, type HealthResponse, getCodeAuthoring, getConfigTeams, getHealth } from "../api";
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import { useFormat } from "@loomcycle/i18n";
@@ -37,6 +37,8 @@ export default function HealthView() {
   const [healthErr, setHealthErr] = useState<string | null>(null);
   // null: not loaded yet, or a server without the route (the tree then has no teams).
   const [teams, setTeams] = useState<ConfigTeamsResponse | null>(null);
+  // null: not loaded yet, or a server without the route.
+  const [authoring, setAuthoring] = useState<CodeAuthoring | null>(null);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const [picked, setPicked] = useState<HealthTarget | null>(() => parseTargetKey(localStorage.getItem(LS_SELECTED)));
   const [folded, setFolded] = useState<Set<string>>(new Set());
@@ -54,6 +56,11 @@ export default function HealthView() {
     } catch {
       // An older server has no such route: the page shows liveness alone.
       setTeams(null);
+    }
+    try {
+      setAuthoring(await getCodeAuthoring());
+    } catch {
+      setAuthoring(null);
     }
     setCheckedAt(new Date());
   };
@@ -198,7 +205,7 @@ export default function HealthView() {
   let detail: ReactNode;
   switch (selected.kind) {
     case "server":
-      detail = <ServerDetail health={health} err={healthErr} />;
+      detail = <ServerDetail health={health} err={healthErr} authoring={authoring} />;
       break;
     case "replicas":
       detail = <ReplicasDetail replicas={replicas} self={health?.replica_id} onOpen={(id) => select({ kind: "replica", id })} />;
@@ -244,7 +251,43 @@ export default function HealthView() {
   );
 }
 
-function ServerDetail({ health, err }: { health: HealthResponse | null; err: string | null }) {
+const AUTHOR_KEYS: Record<string, "system.health.code.by.tenant_operator" | "system.health.code.by.member" | "system.health.code.by.run"> = {
+  tenant_operator: "system.health.code.by.tenant_operator",
+  member: "system.health.code.by.member",
+  run: "system.health.code.by.run",
+};
+
+// CodeAuthoringSection says who may store new code on this server, why, and
+// which stored code no operator is known to have written (RFC JF).
+export function CodeAuthoringSection({ authoring }: { authoring: CodeAuthoring }) {
+  const t = useSystemT();
+  const unvouched = authoring.definitions.unvouched;
+  return (
+    <>
+      <div className="console-section-label">{t("system.health.code.title")}</div>
+      <p className="settings-help">
+        <code>{authoring.value}</code>: {t(`system.health.code.who.${authoring.value}`)}{" "}
+        {authoring.explicit ? t("system.health.code.explicit") : t("system.health.code.byDefault")}
+      </p>
+      {authoring.open_for_several && <div className="settings-warning">{t("system.health.code.open")}</div>}
+      <p className="settings-help">
+        {t("system.health.code.stored", { total: authoring.definitions.total, unvouched: unvouched.length })}
+      </p>
+      {unvouched.length > 0 && (
+        <ul className="health-warnings">
+          {unvouched.map((d) => (
+            <li key={d.def_id}>
+              <code>{`${d.tenant_id ? `${d.tenant_id}: ` : ""}${d.family}/${d.name} v${d.version}`}</code>{" "}
+              {t(AUTHOR_KEYS[d.author] ?? "system.health.code.by.unknown")}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function ServerDetail({ health, err, authoring }: { health: HealthResponse | null; err: string | null; authoring: CodeAuthoring | null }) {
   const t = useSystemT();
   const warnings = health?.warnings ?? [];
   const bundle = health?.ui_bundle;
@@ -301,6 +344,7 @@ function ServerDetail({ health, err }: { health: HealthResponse | null; err: str
             </div>
           </>
         )}
+        {authoring && <CodeAuthoringSection authoring={authoring} />}
         <div className="console-section-label">{t("system.health.deeperChecks")}</div>
         <p className="settings-help">
           {t.rich("system.health.deeperChecksHelp", {

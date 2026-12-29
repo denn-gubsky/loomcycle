@@ -233,6 +233,12 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 		return res, nil
 	}
 
+	// Before anything is swapped: a store that cannot record it leaves the old
+	// config in force (RFC JF).
+	if err := s.closeCodeAuthoringFor(ctx, s.cfg(), candidate); err != nil {
+		return ReloadResult{}, fmt.Errorf("%w: recording that there is more than one principal: %v", config.ErrReloadApply, err)
+	}
+
 	// (4) Run each reloader whose owned section changed (each rebuilds its subsystem
 	// in place). On a reloader error NOTHING further is swapped and the holder is
 	// NOT advanced, so s.cfg() keeps the old config — a consistent rollback (the
@@ -255,6 +261,7 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 	// resolution may name one this reload removed or changed. Local only: a
 	// reload changes this replica's config, not its peers'.
 	s.tokenCache.flush()
+	s.codeAuthors.PrincipalsChanged(ctx)
 	if n := s.endRemovedGatesAppSignIns(ctx, prev, candidate); n > 0 {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("the app sign-ins of %d removed sign-in gate(s) could not all be ended (they stay refused at refresh while the gate is absent); the log names each gate", n))
 	}

@@ -102,6 +102,7 @@ GET /v1/_channels/_workspace/x/x/peek	substrate:tenant	false	subscribe channel:*
 GET /v1/_channels/c/peek	substrate:tenant	false	subscribe channel:c
 GET /v1/_channels/x/peek	substrate:tenant	false	subscribe channel:x
 GET /v1/_clientdef/names	substrate:tenant	false	read def:client/*
+GET /v1/_code_authoring	substrate:admin	false	read runtime:config
 GET /v1/_concurrency/stats	substrate:admin	false	read runtime:metrics
 GET /v1/_config/teams	substrate:admin	false	read runtime:config
 GET /v1/_decide/models	runs:create	false	use gateway:decide
@@ -317,6 +318,7 @@ HEAD /v1/_channels/_workspace/x/x/peek	substrate:tenant	false	subscribe channel:
 HEAD /v1/_channels/c/peek	substrate:tenant	false	subscribe channel:c
 HEAD /v1/_channels/x/peek	substrate:tenant	false	subscribe channel:x
 HEAD /v1/_clientdef/names	substrate:tenant	false	read def:client/*
+HEAD /v1/_code_authoring	substrate:admin	false	read runtime:config
 HEAD /v1/_concurrency/stats	substrate:admin	false	read runtime:metrics
 HEAD /v1/_config/teams	substrate:admin	false	read runtime:config
 HEAD /v1/_decide/models	runs:create	false	use gateway:decide

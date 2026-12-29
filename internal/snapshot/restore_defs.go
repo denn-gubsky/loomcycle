@@ -37,6 +37,7 @@ func restoreAgentDefsSection(ctx context.Context, rs *restoreRun) error {
 				BootstrappedFromStatic: e.BootstrappedFromStatic,
 				ContentSHA256:          e.ContentSHA256,
 				OperatorAuthored:       e.OperatorAuthored,
+				CodeAuthorClass:        e.CodeAuthorClass,
 			})
 			if err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("agent_def %s: %v", e.DefID, err))
@@ -187,6 +188,7 @@ func restoreTeamDefsSection(ctx context.Context, rs *restoreRun) error {
 				BootstrappedFromStatic: e.BootstrappedFromStatic,
 				ContentSHA256:          e.ContentSHA256,
 				OperatorAuthored:       e.OperatorAuthored,
+				CodeAuthorClass:        e.CodeAuthorClass,
 			})
 			if err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("team_def %s: %v", e.DefID, err))
@@ -263,6 +265,7 @@ func restoreHookDefsSection(ctx context.Context, rs *restoreRun) error {
 				CreatedByRunID:   e.CreatedByRunID,
 				Retired:          e.Retired,
 				ContentSHA256:    e.ContentSHA256,
+				CodeAuthorClass:  e.CodeAuthorClass,
 			})
 			if err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("hook_def %s: %v", e.DefID, err))

@@ -24,6 +24,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/awsauth"
+	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
@@ -4789,6 +4790,12 @@ type Env struct {
 	// the scope is restricted from the operator's host provider key. Stage 1
 	// only THREADS the resulting bit; enforcement lands in stage 2.
 	OperatorKeyRestriction bool
+	// CodeJSAuthoring (LOOMCYCLE_CODEJS_AUTHORING=admin|tenant|member) is who
+	// may store new or changed code (RFC JF). Kept as written: load refuses a
+	// value codeauthor.Parse does not know, and Config.CodeAuthoring reads it.
+	// Unset, the default follows the number of principals. There is no yaml
+	// form, so no config file or preset can open it.
+	CodeJSAuthoring string
 	// PublicConfig (LOOMCYCLE_PUBLIC_CONFIG=1) lets GET /v1/config be read with
 	// NO bearer, returning a deliberately narrowed public view. Default OFF, so
 	// every existing deployment keeps requiring auth on upgrade and nothing about
@@ -5835,6 +5842,7 @@ func applyEnvCore(cfg *Config) {
 		SecretKeyPrevious:        os.Getenv("LOOMCYCLE_SECRET_KEY_PREVIOUS"),
 		AuditLogPath:             os.Getenv("LOOMCYCLE_AUDIT_LOG_PATH"),
 		OperatorKeyRestriction:   os.Getenv("LOOMCYCLE_OPERATOR_KEY_RESTRICTION") == "1",
+		CodeJSAuthoring:          os.Getenv(codeauthor.EnvVar),
 		ACLMode:                  os.Getenv("LOOMCYCLE_ACL"),
 		ACLCacheTTLSeconds:       getenvInt("LOOMCYCLE_ACL_CACHE_TTL_SECONDS", 5),
 		TokenAuthorityInherit:    os.Getenv("LOOMCYCLE_TOKEN_AUTHORITY_INHERIT") == "1",
@@ -9056,6 +9064,9 @@ func validateAccess(c *Config) error {
 	}
 	// RFC EZ P5: per-tenant modes, stricter than LOOMCYCLE_ACL only.
 	if err := ResolveACLModes(c); err != nil {
+		return err
+	}
+	if _, err := codeauthor.Parse(c.Env.CodeJSAuthoring); err != nil {
 		return err
 	}
 	return nil
