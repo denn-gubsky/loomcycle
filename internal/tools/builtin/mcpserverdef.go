@@ -99,6 +99,8 @@ const mcpServerDefDescription = `Register, fork, promote, retire, rediscover, an
 	`${run.credentials.<name>}, $cred:<name>, or $oauth:<name> for an OAuth-protected server. A $cred:<name> in a definition an admin did not save ` +
 	`needs a tenant credential of that name whose allowed_urls cover the url. A stored definition holding a ${NAME} that an admin did not ` +
 	`save is logged as a warning, and the server may be set to refuse to dial it. ` +
+	`A literal header or env value is never answered: it reads "` + literalCredentialMask + `" ($cred: and ${...} references stay readable). ` +
+	`Send the mask back in a fork to keep the stored value; anywhere else it is refused. Only an operator may fork a stored literal to another url or command. ` +
 	`Operations: create, fork, get, list, retire, promote, rediscover, verify.`
 
 const mcpServerDefInputSchema = `{
@@ -319,6 +321,9 @@ func (m *MCPServerDef) execCreate(ctx context.Context, in mcpServerDefInput) (to
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
+	if err := settleMCPServerLiterals(ctx, in.Overlay, &def, nil, tenantID); err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
 	// Before validateOverlay: it expands the url to check its host, and its
 	// refusal quotes that host, so a non-operator's ${NAME} must not reach it.
 	if err := m.bindOperatorEnv(ctx, in.Name, &def, nil); err != nil {
@@ -415,7 +420,7 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 	// the active pointer, and the row's tenant stamp.
 	tenantID := tools.RunIdentity(ctx).TenantID
 
-	var parentJSON string
+	var parentJSON, parentTenant string
 	parentDefID := in.ParentDefID
 	if parentDefID != "" {
 		parent, err := m.Store.MCPServerDefGet(ctx, parentDefID)
@@ -437,7 +442,7 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 		if parent.Name != in.Name {
 			return errResult(fmt.Sprintf("fork: parent_def_id %q has name %q, refusing to fork under name %q", parentDefID, parent.Name, in.Name)), nil
 		}
-		parentJSON = string(parent.Definition)
+		parentJSON, parentTenant = string(parent.Definition), parent.TenantID
 	} else {
 		// No explicit parent → fork from the active row.
 		active, err := m.Store.MCPServerDefGetActive(ctx, tenantID, in.Name)
@@ -464,7 +469,7 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 			active = shared
 		}
 		parentDefID = active.DefID
-		parentJSON = string(active.Definition)
+		parentJSON, parentTenant = string(active.Definition), active.TenantID
 	}
 
 	def, err := m.buildDefinition(parentJSON, in.Overlay)
@@ -473,6 +478,10 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 	}
 	parent, err := m.buildDefinition(parentJSON, nil)
 	if err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	// Before bindOperatorEnv, which compares the connection with the parent's.
+	if err := settleMCPServerLiterals(ctx, in.Overlay, &def, &parent, parentTenant); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	// Before validateOverlay, as in create.
@@ -1305,8 +1314,9 @@ func mcpServerDefRowResponseMap(row store.MCPServerDefRow) map[string]any {
 		"content_sha256":           row.ContentSHA256,
 		// v0.9.x Library v2: include the persisted transport/url/
 		// headers/discovered_tools body so the UI can render MCP
-		// server content inline without a second round-trip.
-		"definition": row.Definition,
+		// server content inline without a second round-trip. Literal header
+		// and env values are masked for every caller.
+		"definition": readableMCPServerDefinition(row.Definition),
 	}
 }
 

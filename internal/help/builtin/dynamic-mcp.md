@@ -178,6 +178,25 @@ it. While those re-saves are pending, an operator may set
 as before (each logs one `mcp_servers: WARNING:` line when first
 dialed); unset, `1`, or any unrecognised value refuses.
 
+**Literal header and env values are never answered.** Every read
+(`get`, `list`, the answer of a `create`, `fork` or `rediscover`, on
+every transport, older versions included) shows
+`[literal value hidden by loomcycle]` in place of a literal `headers`
+or `env` value, to everybody, its author and an admin included. A
+`$cred:<name>`, `$oauth:<name>` or `${NAME}` reference is shown as
+written; prefer one, because the literal is in plain text in the
+database and in a snapshot. `content_sha256` is over the stored values,
+so compute it from your own source, not from an answer. Only these two
+maps are masked: do not put a secret in `url` or `args`.
+
+- Send the mask back in a `fork` and the stored value stays. Anywhere
+  else the mask is refused, so it is never stored as a value.
+- A stored literal goes only to the `url` (or command) it was stored
+  for. A fork by a member, or by a run, that changes the destination
+  must send its own values, or `"headers": {}` to send none. An operator
+  of the tenant the parent version is in may move it; a shared server's,
+  only an admin.
+
 ## Ops
 
 The `MCPServerDef` tool dispatches eight ops:

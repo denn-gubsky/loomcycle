@@ -225,3 +225,42 @@ func TestMCPServerDef_EnvLiteralsAreMaskedAndKept(t *testing.T) {
 		t.Errorf("env after the round trip = %q", got)
 	}
 }
+
+func TestIsLiteralDefValue_AReferenceInARunDefaultIsNotALiteral(t *testing.T) {
+	for v, want := range map[string]bool{
+		"":                                    false,
+		"Bearer $cred:peer":                   false,
+		"${LOOMCYCLE_X}":                      false,
+		"${run.user_bearer}":                  false,
+		"Bearer ${run.credentials.my-peer}":   false,
+		"Bearer ${run.credentials.p:-${X_Y}}": false,
+		"${run.credentials.p:-Bearer ${X_Y}}": false,
+		"${run.credentials.p:-$cred:peer}":    false,
+		"${run.credentials.p:-dummy}":         true,
+		"${run.credentials.p:-dummy${X_Y}}":   true,
+		"${X_Y:-dummy}":                       true,
+		"${X_Y} dummy":                        true,
+		"Bearer dummy":                        true,
+		"application/json":                    true,
+	} {
+		if got := isLiteralDefValue(v); got != want {
+			t.Errorf("isLiteralDefValue(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
+// A body whose maps cannot be read is answered as null, never as it is; the
+// field names are matched in any case, as the decoder does.
+func TestReadableDefinition_AnUnreadableBodyIsNotAnswered(t *testing.T) {
+	for _, body := range []string{`{"headers":["dummy"]}`, `{"env":{"a":{"b":"dummy"}}}`, `"dummy"`, `{`} {
+		if out := readableMCPServerDefinition(json.RawMessage(body)); out != nil {
+			t.Errorf("%s was answered as %s", body, out)
+		}
+	}
+	if out := readableHookDefinition(json.RawMessage(`{"body":{"headers":["dummy"]}}`)); out != nil {
+		t.Errorf("answered as %s", out)
+	}
+	if out := string(readableMCPServerDefinition(json.RawMessage(`{"Headers":{"a":"dummy"},"ENV":{"b":"dummy"}}`))); strings.Contains(out, "dummy") || !strings.Contains(out, literalCredentialMask) {
+		t.Errorf("another spelling of the keys kept its literal: %s", out)
+	}
+}
