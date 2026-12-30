@@ -466,6 +466,7 @@ export type {
   AuthGate,
   AuthGateKey,
   AuthGateRemoval,
+  AuthGateRule,
   AuthGateProbe,
   AuthGateListResponse,
   CreateInviteBody,
