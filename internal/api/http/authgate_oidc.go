@@ -145,9 +145,14 @@ func (s *Server) loginCookieName(r *http.Request) string {
 }
 
 // loginRedirect sends the browser back to the login page with an opaque
-// error code (the reason is in the log and the audit record).
-func loginRedirect(w http.ResponseWriter, r *http.Request, gate, code string) {
+// error code (the reason is in the log and the audit record). appRequest is the
+// app sign-in's authorize query when the login was for one (appRequestOf), so
+// the page still names the app and a second try still ends in it.
+func loginRedirect(w http.ResponseWriter, r *http.Request, gate, code, appRequest string) {
 	q := url.Values{"error": {code}}
+	if appRequest != "" {
+		q.Set("oauth", appRequest)
+	}
 	if gate != "" {
 		q.Set("gate", gate)
 	}
@@ -230,24 +235,25 @@ func (s *Server) handleRedirectLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.requireStore(w) {
 		return
 	}
+	appRequest := appRequestOf(r.URL.Query().Get("return_to"))
 	if s.sessionRefusal(r) != "" {
-		loginRedirect(w, r, name, "insecure_transport")
+		loginRedirect(w, r, name, "insecure_transport", appRequest)
 		return
 	}
 	returnTo, ok := identity.SafeReturnTo(r.URL.Query().Get("return_to"), gateAllowedReturnTo(cfg))
 	if !ok || len(returnTo) > loginReturnToMax {
-		loginRedirect(w, r, name, "return_to_refused")
+		loginRedirect(w, r, name, "return_to_refused", appRequest)
 		return
 	}
 	if !s.loginStartAllowed(r.Context(), r) {
-		loginRedirect(w, r, name, "too_many_attempts")
+		loginRedirect(w, r, name, "too_many_attempts", appRequest)
 		return
 	}
 	u, err := s.beginRedirectLogin(w, r, cfg, gate, loginStart{purpose: store.LoginPurposeLogin, returnTo: returnTo,
 		reauth: r.URL.Query().Get("reauth") == "1", prompt: returnToPrompt(returnTo)})
 	if err != nil {
 		slog.Error("auth: starting a sign-in failed", "gate", name, "err", err)
-		loginRedirect(w, r, name, "gate_unavailable")
+		loginRedirect(w, r, name, "gate_unavailable", appRequest)
 		return
 	}
 	// #nosec G710 -- u is the configured gate's own authorization URL (operator config), not request input
@@ -314,7 +320,7 @@ func (s *Server) handleRedirectComplete(w http.ResponseWriter, r *http.Request) 
 	}
 	row, ls, code := s.takeLoginState(w, r, cfg)
 	if code != "" {
-		loginRedirect(w, r, name, code)
+		loginRedirect(w, r, name, code, "")
 		return
 	}
 	source := s.clientSource(r)
@@ -337,7 +343,7 @@ func (s *Server) handleRedirectComplete(w http.ResponseWriter, r *http.Request) 
 			s.appLoginBack(w, r, row, appCode)
 			return
 		}
-		loginRedirect(w, r, name, code)
+		loginRedirect(w, r, name, code, appRequestOf(row.ReturnTo))
 		return
 	}
 	if row.Purpose == store.LoginPurposeLink {
@@ -345,7 +351,7 @@ func (s *Server) handleRedirectComplete(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if s.sessionRefusal(r) != "" {
-		loginRedirect(w, r, name, "insecure_transport")
+		loginRedirect(w, r, name, "insecure_transport", appRequestOf(row.ReturnTo))
 		return
 	}
 	if row.Purpose == store.LoginPurposeApp {
@@ -356,16 +362,16 @@ func (s *Server) handleRedirectComplete(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		if !errors.Is(err, errIdentityRefused) && !errors.Is(err, errUserDisabled) {
 			slog.Error("auth: provisioning a sign-in failed", "gate", name, "err", err)
-			loginRedirect(w, r, name, "gate_unavailable")
+			loginRedirect(w, r, name, "gate_unavailable", appRequestOf(row.ReturnTo))
 			return
 		}
-		loginRedirect(w, r, name, refusedLoginCode(err))
+		loginRedirect(w, r, name, refusedLoginCode(err), appRequestOf(row.ReturnTo))
 		return
 	}
 	if err := s.establishSession(w, r, sessionIdentity{TenantID: out.TenantID, Subject: out.Subject, Gate: name,
 		AMR: a.AMR, AuthTime: a.AuthTime}); err != nil {
 		slog.Error("auth: creating a Web UI session failed", "gate", name, "err", err)
-		loginRedirect(w, r, name, "gate_unavailable")
+		loginRedirect(w, r, name, "gate_unavailable", appRequestOf(row.ReturnTo))
 		return
 	}
 	dest := row.ReturnTo
