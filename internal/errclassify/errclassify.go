@@ -255,7 +255,7 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 	// --- business: well-formed, refused by a rule ---
 
 	case errors.Is(err, store.ErrVolumeCorrupt):
-		return business("A filesystem volume this agent binds is damaged in the store, so the run was not started. Retrying does not help: an operator has to repair or remove the volume."), true
+		return business("A filesystem volume this agent binds is damaged in the store, so the run was not started. Retrying does not help: an operator has to repair the volume."), true
 
 	// 429 on HTTP, alongside genuine backpressure — but a budget does not
 	// refill by waiting, so telling an agent to retry it is telling it to

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -501,20 +502,26 @@ func TestReceiver_VolumeFaultsTellASenderWhetherToRetry(t *testing.T) {
 		err    error
 		status int
 		code   string
+		logged string // an error for the second, which nobody resends
 	}{
-		{store.ErrVolumeUnavailable, http.StatusServiceUnavailable, "runtime_unavailable"},
-		{corrupt, http.StatusBadRequest, "volume_corrupt"},
+		{store.ErrVolumeUnavailable, http.StatusServiceUnavailable, "runtime_unavailable", `level=WARN msg="webhook: async run failed"`},
+		{corrupt, http.StatusBadRequest, "volume_corrupt", `level=ERROR msg="webhook: run refused: a volume its agent binds is damaged"`},
 	} {
 		body := []byte(`{"goal":"a"}`)
 		wh := config.Webhook{Enabled: true, Delivery: "spawn", Agent: "a",
 			Auth: config.WebhookAuth{Kind: "hmac", Header: "X-Hub-Signature-256", SigningSecretEnv: "WH_SECRET"}}
 		rec := newTestReceiver(t, map[string]config.Webhook{"gh": wh}, &fakeRunner{runErr: tc.err}, nil,
 			map[string]string{"WH_SECRET": secret}, []string{"WH_SECRET"}, time.Unix(1_700_000_000, 0))
+		var logged bytes.Buffer
+		rec.logger = slog.New(slog.NewTextHandler(&logged, nil))
 		h := http.Header{}
 		h.Set("X-Hub-Signature-256", githubSig(secret, body))
 		w := doPost(rec, "gh", body, h)
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) {
 			t.Errorf("%v → %d %s, want %d %s", tc.err, w.Code, w.Body, tc.status, tc.code)
+		}
+		if !strings.Contains(logged.String(), tc.logged) {
+			t.Errorf("%v logged %q, want %s", tc.err, logged.String(), tc.logged)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -514,7 +515,11 @@ func (s *Server) fileTwinVolumeTarget(ctx context.Context, op, to, dynRoot strin
 	case errors.As(err, &nf):
 		return refuse(tools.CategoryValidation, fmt.Sprintf("file: "+op+": your tenant has no volume named %q", name),
 			"Create it with volumedef op=create, or name one volumedef list shows.")
+	case errors.Is(err, store.ErrVolumeCorrupt):
+		slog.ErrorContext(ctx, "file: the stored volume cannot be used", "volume", name, "tenant", tenant, "err", err)
+		return refuse(tools.CategoryBusiness, fmt.Sprintf("file: "+op+": volume %q has an unreadable record", name), "")
 	case err != nil:
+		slog.WarnContext(ctx, "file: reading a volume failed", "volume", name, "tenant", tenant, "err", err)
 		return refuse(tools.CategoryTransient, "file: "+op+": could not read the volume", "Try again.")
 	}
 	var body struct {

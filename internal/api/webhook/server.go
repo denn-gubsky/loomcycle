@@ -845,7 +845,9 @@ func (rec *Receiver) spawnAsync(ctx context.Context, w http.ResponseWriter, span
 			}
 		}()
 		err = rec.runner.RunOnce(deliveryRunCtx(ctx), in, cb)
-		if err != nil {
+		if errors.Is(err, store.ErrVolumeCorrupt) {
+			rec.logCorruptVolume(name, wd.TenantID, spawnedRunID)
+		} else if err != nil {
 			rec.logger.Warn("webhook: async run failed", "webhook", name, "run_id", spawnedRunID, "err", err)
 		}
 		// Here, not in the response's select: a setup that outlasts the
@@ -973,6 +975,13 @@ func (rec *Receiver) withClient(r *http.Request) context.Context {
 	return authz.WithSourceIP(r.Context(), ip)
 }
 
+// logCorruptVolume logs a delivery's run that a damaged volume refused: as an
+// error, since the sender is told not to resend and only an operator can clear
+// it. The volume and the damage are in lookup.VolumeReadError's line.
+func (rec *Receiver) logCorruptVolume(name, tenant, runID string) {
+	rec.logger.Error("webhook: run refused: a volume its agent binds is damaged", "webhook", name, "tenant", tenant, "run_id", runID, "reason", store.ErrVolumeCorrupt.Error())
+}
+
 // spawnSetupErrorResponse maps a runner setup-time sentinel to the wire
 // status. Mirrors the HTTP run-endpoint mapping so a webhook-spawned run
 // fails the same way an interactive run would.
@@ -1058,7 +1067,9 @@ func (rec *Receiver) spawnSync(ctx context.Context, w http.ResponseWriter, span 
 			}
 		}()
 		err = rec.runner.RunOnce(deliveryRunCtx(ctx), in, cb)
-		if err != nil {
+		if errors.Is(err, store.ErrVolumeCorrupt) {
+			rec.logCorruptVolume(name, wd.TenantID, spawnedRunID)
+		} else if err != nil {
 			rec.logger.Warn("webhook: sync run failed", "webhook", name, "run_id", spawnedRunID, "err", err)
 		}
 		tidied = true

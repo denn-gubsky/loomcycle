@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -594,6 +596,13 @@ type faultyVolumeStore struct {
 
 var errVolumeStoreFault = errors.New("store fault")
 
+// isStoreFaultRefusal reports whether res is what a caller can tell from a
+// refusal by rule: transient, worth sending again, and without the store's text.
+func isStoreFaultRefusal(res tools.Result) bool {
+	return res.IsError && res.Error != nil && res.Error.Category == tools.CategoryTransient && res.Error.Retryable &&
+		!strings.Contains(res.Text, errVolumeStoreFault.Error())
+}
+
 func (f *faultyVolumeStore) VolumeDefGetByName(ctx context.Context, tenantID, name string) (store.VolumeDefRow, error) {
 	if f.failGetByName {
 		return store.VolumeDefRow{}, errVolumeStoreFault
@@ -658,8 +667,8 @@ func TestVolumeDefTool_CreateEphemeralRefusesOnCollisionLookupFault(t *testing.T
 	defer cleanup()
 	tool.Store = &faultyVolumeStore{Store: tool.Store, failGetByName: true}
 	ctx, set := ephemeralCtx(base, "run-1")
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work","ephemeral":true}`); !res.IsError || !strings.Contains(res.Text, errVolumeStoreFault.Error()) {
-		t.Fatalf("create with a failing collision lookup must refuse with the fault; got %s", res.Text)
+	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work","ephemeral":true}`); !isStoreFaultRefusal(res) {
+		t.Fatalf("create with a failing collision lookup must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
 	}
 	if _, err := os.Stat(filepath.Join(root, "_ephemeral")); !os.IsNotExist(err) {
 		t.Errorf("refused create left an _ephemeral directory (err=%v)", err)
@@ -713,8 +722,12 @@ func TestVolumeDefTool_CreatePersistentInsertFaultRemovesItsDirectory(t *testing
 	defer cleanup()
 	tool.Store = &faultyVolumeStore{Store: tool.Store, failCreate: true}
 	ctx, _ := ephemeralCtx(base, "run-1")
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`); !res.IsError || !strings.Contains(res.Text, errVolumeStoreFault.Error()) {
-		t.Fatalf("create with a failing insert must refuse with the fault; got %s", res.Text)
+	_, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`)
+	if !isStoreFaultRefusal(res) {
+		t.Fatalf("create with a failing insert must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
+	}
+	if !strings.Contains(res.Text, "was not created") {
+		t.Errorf("nothing was created and the answer does not say so: %s", res.Text)
 	}
 	if _, err := os.Stat(filepath.Join(root, "_shared", "work")); !os.IsNotExist(err) {
 		t.Errorf("failed insert left the directory it made (err=%v)", err)
@@ -748,8 +761,12 @@ func TestVolumeDefTool_CreatePersistentFaultAfterCommitKeepsTheDirectory(t *test
 	defer cleanup()
 	tool.Store = &faultyVolumeStore{Store: tool.Store, commitThenFail: true}
 	ctx, _ := ephemeralCtx(base, "run-1")
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`); !res.IsError {
-		t.Fatalf("create whose insert reported a fault succeeded: %s", res.Text)
+	_, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`)
+	if !isStoreFaultRefusal(res) {
+		t.Fatalf("create whose insert reported a fault must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
+	}
+	if strings.Contains(res.Text, "was not created") {
+		t.Errorf("the row is there and the answer denies it: %s", res.Text)
 	}
 	if info, err := os.Stat(filepath.Join(root, "_shared", "work")); err != nil || !info.IsDir() {
 		t.Errorf("removed a directory a committed row names (err=%v)", err)
@@ -947,5 +964,168 @@ func TestVolumeDefTool_GetOfAnUnreadableVolumeIsATransientRefusal(t *testing.T) 
 	}
 	if !strings.Contains(res.Text, "volume_unavailable") || strings.Contains(res.Text, "connection reset") {
 		t.Errorf("text %q, want volume_unavailable without the store's error", res.Text)
+	}
+}
+
+// brokenVolumeStore answers the volume calls named in on ("get", "list",
+// "leftover", "create", "delete", "ephemeral", "dirent") with err.
+type brokenVolumeStore struct {
+	store.Store
+	err error
+	on  string
+}
+
+func (s brokenVolumeStore) broken(call string) bool {
+	return strings.Contains("|"+s.on+"|", "|"+call+"|")
+}
+
+func (s brokenVolumeStore) VolumeDefGetByName(ctx context.Context, tenantID, name string) (store.VolumeDefRow, error) {
+	if s.broken("get") {
+		return store.VolumeDefRow{}, s.err
+	}
+	return s.Store.VolumeDefGetByName(ctx, tenantID, name)
+}
+
+func (s brokenVolumeStore) VolumeDefList(ctx context.Context, tenantID string) ([]store.VolumeDefRow, error) {
+	if s.broken("list") {
+		return nil, s.err
+	}
+	return s.Store.VolumeDefList(ctx, tenantID)
+}
+
+func (s brokenVolumeStore) VolumeDefLeftoverCreator(ctx context.Context, tenantID, name string) (store.DefPromoter, error) {
+	if s.broken("leftover") {
+		return store.DefPromoter{}, s.err
+	}
+	return s.Store.VolumeDefLeftoverCreator(ctx, tenantID, name)
+}
+
+func (s brokenVolumeStore) VolumeDefCreate(ctx context.Context, row store.VolumeDefRow, left store.DefPromoter) (store.VolumeDefRow, error) {
+	if s.broken("create") {
+		return store.VolumeDefRow{}, s.err
+	}
+	return s.Store.VolumeDefCreate(ctx, row, left)
+}
+
+func (s brokenVolumeStore) VolumeDefDelete(ctx context.Context, row store.VolumeDefRow, filesLeft bool) (bool, error) {
+	if s.broken("delete") {
+		return false, s.err
+	}
+	return s.Store.VolumeDefDelete(ctx, row, filesLeft)
+}
+
+func (s brokenVolumeStore) EphemeralVolumeCreate(ctx context.Context, row store.EphemeralVolumeDefRow) (store.EphemeralVolumeDefRow, error) {
+	if s.broken("ephemeral") {
+		return store.EphemeralVolumeDefRow{}, s.err
+	}
+	return s.Store.EphemeralVolumeCreate(ctx, row)
+}
+
+func (s brokenVolumeStore) DirentCreate(ctx context.Context, row store.DirentRow) (store.DirentRow, error) {
+	if s.broken("dirent") {
+		return store.DirentRow{}, s.err
+	}
+	return s.Store.DirentCreate(ctx, row)
+}
+
+// A store fault under any op is a refusal worth another try, and its text does
+// not carry the store's error: a database's can name the server and its user.
+func TestVolumeDefTool_StoreFaultsAreRetryableAndKeepTheirCause(t *testing.T) {
+	for _, tc := range []struct{ on, body string }{
+		{"get", `{"op":"get","name":"work"}`},
+		{"get", `{"op":"create","name":"fresh"}`},
+		{"get", `{"op":"create","name":"fresh","ephemeral":true}`},
+		{"get", `{"op":"delete","name":"work"}`},
+		{"get", `{"op":"purge","name":"work"}`},
+		{"list", `{"op":"list"}`},
+		{"leftover", `{"op":"create","name":"fresh"}`},
+		{"create", `{"op":"create","name":"fresh"}`},
+		{"ephemeral", `{"op":"create","name":"fresh","ephemeral":true}`},
+		{"delete", `{"op":"delete","name":"work"}`},
+		{"delete", `{"op":"purge","name":"work"}`},
+	} {
+		t.Run(tc.on+" "+tc.body, func(t *testing.T) {
+			tool, base, _, cleanup := volumeDefFixture(t)
+			defer cleanup()
+			ctx, _ := ephemeralCtx(base, "run-1")
+			if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`); res.IsError {
+				t.Fatal(res.Text)
+			}
+			tool.Store = brokenVolumeStore{Store: tool.Store, err: errors.New("connection reset"), on: tc.on}
+			_, res := vdExec(t, tool, ctx, tc.body)
+			if !res.IsError || strings.Contains(res.Text, "connection reset") || strings.Contains(res.Text, "not found") {
+				t.Errorf("text %q, want a refusal without the store's error", res.Text)
+			}
+			if res.Error == nil || res.Error.Category != tools.CategoryTransient || !res.Error.Retryable || strings.Contains(res.Error.Description, "run was") {
+				t.Errorf("refusal %+v, want a transient one about this call", res.Error)
+			}
+		})
+	}
+}
+
+// The mount is a warning beside a volume that was created; it does not carry the
+// store's error either.
+func TestVolumeDefTool_MountWarningKeepsTheStoresError(t *testing.T) {
+	tool, ctx, _, cleanup := volumeDefFixture(t)
+	defer cleanup()
+	tool.Store = brokenVolumeStore{Store: tool.Store, err: errors.New("connection reset"), on: "dirent"}
+	out, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`)
+	warning, _ := out["mount_warning"].(string)
+	if res.IsError || warning == "" || strings.Contains(warning, "connection reset") {
+		t.Errorf("answer %s, want the volume with a mount_warning without the store's error", res.Text)
+	}
+}
+
+// A damaged row is refused for good under every op, in words about the volume:
+// no run was asked for here.
+func TestVolumeDefTool_ADamagedRowIsAPermanentRefusal(t *testing.T) {
+	tool, ctx, _, cleanup := volumeDefFixture(t)
+	defer cleanup()
+	tool.Store = brokenVolumeStore{Store: tool.Store, err: fmt.Errorf("%w: creator martian", store.ErrVolumeCorrupt), on: "get|list"}
+	for _, body := range []string{
+		`{"op":"get","name":"work"}`, `{"op":"create","name":"work"}`, `{"op":"delete","name":"work"}`,
+		`{"op":"purge","name":"work"}`, `{"op":"list"}`,
+	} {
+		_, res := vdExec(t, tool, ctx, body)
+		if !res.IsError || !strings.Contains(res.Text, "volume_corrupt") || strings.Contains(res.Text, "martian") {
+			t.Errorf("%s: text %q, want volume_corrupt without the stored value", body, res.Text)
+		}
+		if res.Error == nil || res.Error.Category != tools.CategoryBusiness || res.Error.Retryable ||
+			res.Error.Description == "" || strings.Contains(res.Error.Description, "run was") {
+			t.Errorf("%s: refusal %+v, want a permanent one about the volume", body, res.Error)
+		}
+	}
+}
+
+// The guide's repair of a damaged definition: a create of the same name writes
+// it again, keeping the files, and a delete removes it.
+func TestVolumeDefTool_ADamagedDefinitionIsRepairedByCreateAndRemovedByDelete(t *testing.T) {
+	for _, op := range []string{"create", "delete"} {
+		tool, ctx, root, cleanup := volumeDefFixture(t)
+		defer cleanup()
+		if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`); res.IsError {
+			t.Fatal(res.Text)
+		}
+		file := filepath.Join(root, "_shared", "work", "notes.txt")
+		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		row, err := tool.Store.VolumeDefGetByName(ctx, "", "work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tool.Store.VolumeDefUpdate(ctx, row, json.RawMessage(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, res := vdExec(t, tool, ctx, `{"op":"`+op+`","name":"work"}`); res.IsError {
+			t.Fatalf("%s: %s", op, res.Text)
+		}
+		_, found, err := lookup.VolumeDef(ctx, tool.Cfg, tool.Store, "", "work")
+		if err != nil || found != (op == "create") {
+			t.Errorf("after %s: found=%v err=%v", op, found, err)
+		}
+		if _, err := os.Stat(file); err != nil {
+			t.Errorf("after %s the file is gone: %v", op, err)
+		}
 	}
 }

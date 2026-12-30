@@ -183,21 +183,23 @@ func (s *Server) resumePausedRunsReport(ctx context.Context) resumeReport {
 		return r
 	}
 	var resumedChildren, refusedChildren []store.Run
-	resumed := map[string]bool{}
+	live := map[string]bool{} // resumed here, or found live
 	for _, run := range childrenFirst(paused) {
 		if err := s.resumePausedRun(run); err != nil {
 			if errors.Is(err, errRunAlreadyLive) {
 				r.AlreadyLive++
+				live[run.ID] = true
 				continue
 			}
 			r.Warnings = append(r.Warnings, fmt.Sprintf("run %s (%s): %v", run.ID, run.Agent, err))
-			if run.ParentRunID != "" {
+			// A damaged volume reads the same on every try.
+			if run.ParentRunID != "" && !errors.Is(err, store.ErrVolumeCorrupt) {
 				refusedChildren = append(refusedChildren, run)
 			}
 			continue
 		}
 		r.Resumed++
-		resumed[run.ID] = true
+		live[run.ID] = true
 		if run.ParentRunID != "" {
 			resumedChildren = append(resumedChildren, run)
 		}
@@ -215,10 +217,11 @@ func (s *Server) resumePausedRunsReport(ctx context.Context) resumeReport {
 	// rules) stays paused for the next pass, but its parent may be running
 	// again already and wait for it, and on one replica the boot pass is the
 	// only one. So it is tried again here. Parents first: a refused child is
-	// itself waited for by its own. A refused run nobody waits for is left to
-	// the next pass.
+	// itself waited for by its own. The parent may be going because another
+	// pass took it: that pass found this child claimed here, and leaves it to
+	// this one. A refused run nobody waits for is left to the next pass.
 	for _, run := range slices.Backward(refusedChildren) {
-		if _, retrying := s.resumeRetries.Load(run.ParentRunID); retrying || resumed[run.ParentRunID] {
+		if _, retrying := s.resumeRetries.Load(run.ParentRunID); retrying || live[run.ParentRunID] || s.runIsGoing(ctx, run.ParentRunID) {
 			s.retryResume(run.ID)
 		}
 	}
@@ -226,6 +229,18 @@ func (s *Server) resumePausedRunsReport(ctx context.Context) resumeReport {
 		slog.Info("resume: re-dispatched paused runs", "resumed", r.Resumed, "already_live", r.AlreadyLive, "flagged", len(r.Warnings))
 	}
 	return r
+}
+
+// runIsGoing reports whether a run is running and not paused. A row that cannot
+// be read counts as going: the caller then retries a child, which costs little,
+// where the other mistake leaves a parent waiting for nothing.
+func (s *Server) runIsGoing(ctx context.Context, runID string) bool {
+	run, err := s.store.GetRun(ctx, runID)
+	if err != nil {
+		var nf *store.ErrNotFound
+		return !errors.As(err, &nf)
+	}
+	return run.Status == store.RunRunning && run.PauseState != store.PauseStatePaused
 }
 
 // orphanedBy reports whether a sub-run's parent can no longer read or cancel
@@ -889,7 +904,7 @@ func (a *sessionAway) back(ctx context.Context, sessionID string) error {
 }
 
 // resumeRetryBackoff is how long a paused run whose resume was refused waits
-// before each new try, about 14 minutes in all: a busy session is a turn in
+// before each new try, about 16 minutes in all: a busy session is a turn in
 // progress, which ends, and a store fault passes. The whole of it is within
 // fanoutChildAwaitTimeout, which a waiting parent allows its child.
 var resumeRetryBackoff = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 5 * time.Second,
@@ -911,12 +926,13 @@ func (s *Server) retryIfBusy(runID string, err error) error {
 // boot pass has run, the periodic pass needs a cluster, and /v1/_resume
 // resumes the runtime, not paused rows. One retry per run at a time. It
 // stops with the server (lifetime), when the run resumes, when it is no
-// longer paused (another pass took it, or it ended), on a fault reading the
-// run itself, or at the cap — the last two said loudly, since the row then
-// stays paused until the next restart. While the runtime is paused (an
-// operator's pause, or this process's shutdown) it claims nothing and waits,
-// as the periodic pass does: a run started then would only park again, or be
-// cut off.
+// longer paused (another pass took it, or it ended) or gone, when its volume
+// turns out to be damaged, or at the cap — the last two said loudly, since the
+// row then stays paused until the next restart. A try whose read of the run
+// fails is a try spent: the store is what was failing. While the runtime is
+// paused (an operator's pause, or this process's shutdown) it claims nothing
+// and waits, as the periodic pass does: a run started then would only park
+// again, or be cut off.
 func (s *Server) retryResume(runID string) {
 	if _, pending := s.resumeRetries.LoadOrStore(runID, true); pending {
 		return
@@ -937,15 +953,23 @@ func (s *Server) retryResume(runID string) {
 			}
 			i++
 			run, err := s.store.GetRun(life, runID)
-			if err != nil {
-				slog.Error("resume: reading a run to resume it again failed; it stays paused until the next restart", "run_id", runID, "err", err)
+			var nf *store.ErrNotFound
+			if errors.As(err, &nf) {
 				return
+			}
+			if err != nil {
+				slog.Warn("resume: reading a run to resume it again failed", "run_id", runID, "try", i, "err", err)
+				continue
 			}
 			if run.Status != store.RunRunning || run.PauseState != store.PauseStatePaused {
 				return
 			}
 			err = s.resumePausedRun(run)
 			if err == nil || errors.Is(err, errRunAlreadyLive) {
+				return
+			}
+			if errors.Is(err, store.ErrVolumeCorrupt) {
+				slog.Error("resume: a paused run's volume is damaged; it stays paused until the volume is repaired and a later resume pass runs", "run_id", runID)
 				return
 			}
 			// Refused again: the next try finds a run this one failed or

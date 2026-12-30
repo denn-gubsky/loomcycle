@@ -20,6 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // RFC EI P3: a run that cannot start at once is accepted as a queued run —
@@ -524,9 +525,9 @@ func (s *Server) requeueRestoredRuns(ctx context.Context, ids []string) (requeue
 // it cannot be. failed holds (run id, reason) pairs.
 //
 // A run accepted under a caller's access-control set starts under that
-// caller's set as it is now (queuedRunCtx). One whose set cannot be read is
-// neither started nor failed: it stays queued, named in held, for a later
-// restart.
+// caller's set as it is now (queuedRunCtx). One whose set, or whose volume,
+// cannot be read is neither started nor failed: it stays queued, named in held,
+// for a later restart.
 func (s *Server) queueAgain(ctx context.Context, rows []store.QueuedRun) (started int, failed, held [][2]string) {
 	for _, q := range rows {
 		in, why := s.restartInput(q)
@@ -537,11 +538,17 @@ func (s *Server) queueAgain(ctx context.Context, rows []store.QueuedRun) (starte
 			failed = append(failed, [2]string{q.Run.ID, why})
 			continue
 		}
-		runCtx, err := s.queuedRunCtx(q, in.Agent)
-		if err != nil {
-			why := fmt.Sprintf("acl_unavailable: the access-control rules of the caller that queued it could not be read (%v); it stays queued rather than start without them", err)
+		hold := func(why string) {
 			slog.Warn("queue: restart: run stays queued", "run_id", q.Run.ID, "reason", why)
 			held = append(held, [2]string{q.Run.ID, why})
+		}
+		runCtx, err := s.queuedRunCtx(q, in.Agent)
+		if err != nil {
+			hold(fmt.Sprintf("acl_unavailable: the access-control rules of the caller that queued it could not be read (%v); it stays queued rather than start without them", err))
+			continue
+		}
+		if err := s.queuedVolumesReadable(runCtx, in); err != nil {
+			hold(err.Error())
 			continue
 		}
 		s.startQueuedAgain(runCtx, in)
@@ -570,13 +577,29 @@ func (s *Server) queuedRunCtx(q store.QueuedRun, agent string) (context.Context,
 	return withRecordedCaller(ctx, *rec.ACLOrigin, eff), nil
 }
 
+// queuedVolumesReadable is the store.ErrVolumeUnavailable of a volume the run's
+// agent binds, or nil. It is asked before the start because the start cannot
+// tell its caller: a restarted run is announced, and its restarter goes on,
+// before RunOnce reads the volumes. Every other fault is RunOnce's to answer.
+func (s *Server) queuedVolumesReadable(ctx context.Context, in runner.RunInput) error {
+	def, ok := s.lookupAgent(ctx, in.TenantID, in.Agent)
+	if !ok {
+		return nil
+	}
+	_, err := s.volumePolicyForAgent(tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: in.TenantID}), def)
+	if errors.Is(err, store.ErrVolumeUnavailable) {
+		return err
+	}
+	return nil
+}
+
 // startQueuedAgain runs a restarted queued run in its own goroutine, and
 // returns once it has its place in the queue (or has started, or failed), so
 // the runs re-queue in their original order. A run RunOnce refuses before it
 // reaches the queue is failed here: its row would otherwise stay queued with
-// nothing to start it. One whose volume could not be read now is left queued
-// for the next restart, as a run whose caller's rules could not be read is
-// (queueAgain): it holds no slot, and each restart tries it once.
+// nothing to start it. One whose volume can no longer be read when its turn
+// comes (queueAgain asked before it) is left queued for the next restart: it
+// holds no slot, and each restart tries it once.
 func (s *Server) startQueuedAgain(runCtx context.Context, in runner.RunInput) {
 	placed := make(chan struct{})
 	var once sync.Once

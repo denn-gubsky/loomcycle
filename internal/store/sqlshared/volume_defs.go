@@ -228,7 +228,11 @@ func VolumeDefLeftoverCreator(ctx context.Context, q Querier, tenantID, name str
 		}
 		return store.DefPromoter{}, err
 	}
-	return DefPromoterFromColumns(subject.Valid, subject.String, class.Valid, class.String)
+	creator, err := DefPromoterFromColumns(subject.Valid, subject.String, class.Valid, class.String)
+	if err != nil {
+		return store.DefPromoter{}, fmt.Errorf("%w: volume_def_leftovers %q creator: %w", store.ErrVolumeCorrupt, name, err)
+	}
+	return creator, nil
 }
 
 func volumeDefForgetLeftover(ctx context.Context, q Querier, tenantID, name string) error {

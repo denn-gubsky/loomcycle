@@ -129,7 +129,7 @@ func VolumeReadError(ctx context.Context, tenantID, name string, cause error) er
 	}
 	slog.WarnContext(ctx, "volume: the stored volume cannot be used", "volume", name, "tenant", tenantID, "err", cause)
 	if errors.Is(cause, store.ErrVolumeCorrupt) {
-		return &volumeFault{class: store.ErrVolumeCorrupt, text: fmt.Sprintf("the stored volume %q is damaged; an operator has to repair or remove it", name), cause: cause}
+		return &volumeFault{class: store.ErrVolumeCorrupt, text: fmt.Sprintf("the stored volume %q is damaged; an operator has to repair it", name), cause: cause}
 	}
 	return &volumeFault{class: store.ErrVolumeUnavailable, text: fmt.Sprintf("volume %q could not be read", name), cause: cause}
 }

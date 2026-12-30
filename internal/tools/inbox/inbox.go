@@ -37,6 +37,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/files/filenames"
+	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -611,7 +612,8 @@ func (h handle) ensure(ctx context.Context) (string, error) {
 		}
 		var nf *store.ErrNotFound
 		if !errors.As(err, &nf) {
-			return "", fmt.Errorf("could not check for a volume named %q: %v", Name, err)
+			// The text reaches the model, in the stub of the file not kept.
+			return "", lookup.VolumeReadError(ctx, tenant, Name, err)
 		}
 	}
 	provision := func() (string, bool, func(), error) {

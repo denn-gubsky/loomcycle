@@ -3,6 +3,8 @@ package inbox_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"errors"
 	"hash/crc32"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox/inboxtest"
@@ -411,5 +414,23 @@ func TestInbox_RecordURLKeepsNoQueryValue(t *testing.T) {
 	plain := inbox.Capture(r.Ctx, inbox.Item{Name: "b.pdf", URL: "https://files.example/dl/b.pdf#x"}, pdf)
 	if want := "https://files.example/dl/b.pdf"; plain.Record.URL != want {
 		t.Errorf("record URL without a query = %q, want %q", plain.Record.URL, want)
+	}
+}
+
+// unreadableVolumes fails the read that asks whether a volume holds the
+// inbox's name.
+type unreadableVolumes struct{ *inboxtest.Store }
+
+func (unreadableVolumes) VolumeDefGetByName(context.Context, string, string) (store.VolumeDefRow, error) {
+	return store.VolumeDefRow{}, errors.New("connection reset")
+}
+
+// The stub of a file that could not be kept is read by the model: it says that
+// the volume could not be read, and not what the store answered.
+func TestInbox_AStoreFaultIsNotInTheStub(t *testing.T) {
+	r := inboxtest.New(t, "root-1", inbox.Service{Store: unreadableVolumes{&inboxtest.Store{}}})
+	res := inbox.Capture(r.Ctx, inbox.Item{Name: "a.pdf", Origin: "o"}, pdf)
+	if res.Kept || !strings.Contains(res.Stub, "volume_unavailable") || strings.Contains(res.Stub, "connection reset") {
+		t.Errorf("kept=%v stub=%q, want a refusal without the store's error", res.Kept, res.Stub)
 	}
 }
