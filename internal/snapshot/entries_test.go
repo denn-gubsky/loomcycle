@@ -164,7 +164,7 @@ var pinnedEntryKeys = map[string][]string{
 	"TenantBootstrapEntry": {"tenant_id", "at", "via"},
 	// An unlinked account names a gate, the account's id there and the user it
 	// was unlinked from: it refuses a sign-in and opens none.
-	"UnlinkedAccountEntry": {"tenant_id", "gate", "issuer", "external_subject", "subject", "unlinked_at", "by_operator"},
+	"UnlinkedAccountEntry": {"tenant_id", "gate", "issuer", "external_subject", "subject", "unlinked_at", "by_operator", "landed_by"},
 	"TokenLimitEntry": {"tenant_id", "scope", "scope_id", "soft_limit", "hard_limit", "updated_at",
 		"updated_by"},
 	// Budget state only: one total per (tenant, user). It must never gain a

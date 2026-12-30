@@ -304,6 +304,10 @@ type Event struct {
 	AuthGate   string   `json:"auth_gate,omitempty"`
 	AuthAMR    []string `json:"auth_amr,omitempty"`
 	AuthReason string   `json:"auth_reason,omitempty"`
+	// AuthLandedBy is what chose the tenant at a gate with several (RFC JK):
+	// "claim:<the rule's position>", "link", "invitation" or "otherwise". On an
+	// auth_login, auth_provisioned or auth_login_failed.
+	AuthLandedBy string `json:"auth_landed_by,omitempty"`
 	// AuthClient is the app (RFC FL OAuth client) a sign-in, token or
 	// ClientDef change is about; AuthRedirectURIs a ClientDef's redirect URIs.
 	AuthClient       string   `json:"auth_client,omitempty"`

@@ -374,7 +374,7 @@ func (s *Server) handleRedirectComplete(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := s.establishSession(w, r, sessionIdentity{TenantID: out.TenantID, Subject: out.Subject, Gate: name,
-		AMR: a.AMR, AuthTime: a.AuthTime}); err != nil {
+		AMR: a.AMR, AuthTime: a.AuthTime, LandedBy: out.LandedBy}); err != nil {
 		slog.Error("auth: creating a Web UI session failed", "gate", name, "err", err)
 		loginRedirect(w, r, name, "gate_unavailable", appRequestOf(row.ReturnTo))
 		return

@@ -1,0 +1,23 @@
+-- 0199_identity_landed_by.up.sql — how a sign-in identity was linked (RFC JK).
+--
+-- A gate may send people to several tenants. A link made because a signed claim
+-- named the tenant must hold only while the claim still does, and a link an
+-- invitation or a person made must not depend on any claim. The row did not say
+-- which it was.
+--
+--   ''          — not recorded: the row predates this column, or the gate has one
+--                 fixed tenant. Holds while the tenant is one of the gate's and no
+--                 claim rule names it.
+--   claim       — a claim named the tenant, also when an invitation or the user
+--                 made the link.
+--   invitation  — an invitation was redeemed.
+--   otherwise   — the gate's last rule.
+--   person      — the user linked it from their account page.
+--   operator    — an operator linked an unlinked account again.
+--
+-- IF NOT EXISTS: the memory_embeddings repair test rewinds the version pointer
+-- and replays every later migration.
+ALTER TABLE user_identities ADD COLUMN IF NOT EXISTS landed_by TEXT NOT NULL DEFAULT '';
+-- What the removed link said, so that linking the account again does not turn a
+-- link by claim into one that outlives the claim.
+ALTER TABLE user_identity_unlinks ADD COLUMN IF NOT EXISTS landed_by TEXT NOT NULL DEFAULT '';

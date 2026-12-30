@@ -286,6 +286,11 @@ func (p AuthPolicy) FloorGroups() map[string][]string {
 		if g.Identity != nil && g.Identity.NewUser.Groups != nil {
 			add("auth.gates."+g.Name, g.Identity.NewUser.Groups)
 		}
+		if g.Identity != nil {
+			for _, r := range g.Identity.Rules {
+				add("auth.gates."+g.Name, r.NewUser.Groups)
+			}
+		}
 	}
 	return floor
 }
