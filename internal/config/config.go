@@ -8780,6 +8780,9 @@ func validate(c *Config) error {
 	if err := validateRuntimeBounds(c); err != nil {
 		return err
 	}
+	if w := clusterPoolWarning(c); w != "" {
+		c.Warnings = append(c.Warnings, w)
+	}
 	if err := validateEnvPolicy(c); err != nil {
 		return err
 	}
