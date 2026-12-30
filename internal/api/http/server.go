@@ -6515,7 +6515,7 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 				if ps := ev.PromptSuggestion; ps != nil {
 					s.steerReg.SetSuggestion(runID, &steer.Suggestion{Text: ps.Text, SinceTurn: ps.SinceTurn})
 					// Never stored, so no write wakes a tailing stream for it.
-					s.wakeRunTails(runID)
+					s.WakeRunTails(runID)
 				}
 			}
 		}

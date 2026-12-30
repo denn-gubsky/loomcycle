@@ -197,6 +197,7 @@ func (s *Server) tailRunEvents(ctx context.Context, runID string, fromSeq int64,
 		activeAt = start   // the last event or signal
 		changed  = true    // something happened since the last status read
 		delay    = tm.base // until the next pass
+		refused  bool      // the last access check refused the caller
 		reauth   = connector.StreamReauthFrom(ctx)
 	)
 	for {
@@ -209,11 +210,17 @@ func (s *Server) tailRunEvents(ctx context.Context, runID string, fromSeq int64,
 			err := s.recheckRunAccess(ctx, runID, reauth)
 			switch {
 			case err == nil:
-				accessAt = passAt
+				accessAt, refused = passAt, false
 			case errors.Is(err, errFeedAccessUnavailable):
 				// Nothing is relayed until the check can be made: it is asked
 				// again on every pass.
-				readable = false
+				readable, refused = false, false
+			case !refused:
+				// Authentication answers a failed store read as it answers a
+				// revoked token, and the store may be back by the time
+				// recheckRunAccess looks. So a first refusal only stops the
+				// frames; the next pass's, in a row, ends the stream.
+				readable, refused = false, true
 			default:
 				if ctx.Err() == nil {
 					slog.InfoContext(ctx, "run stream: the caller may no longer read the run; closing the stream", "run_id", runID, "err", err)
@@ -367,9 +374,10 @@ func (s *Server) runWrites() *channels.Bus {
 	return nil
 }
 
-// wakeRunTails wakes the streams tailing runID on this replica for a change
-// that is not a write to the run.
-func (s *Server) wakeRunTails(runID string) {
+// WakeRunTails wakes the streams tailing runID on this replica for a change
+// that was not written through this server's store handle: one that is never
+// stored, or an event another component appended through a handle of its own.
+func (s *Server) WakeRunTails(runID string) {
 	if b := s.runWrites(); b != nil {
 		b.Notify(runID)
 	}

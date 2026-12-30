@@ -309,7 +309,9 @@ func TestStreamRunEvents_ARunStateChangeWakesAnIdleViewer(t *testing.T) {
 func TestStreamRunEvents_TheRunsEndWakesAnIdleViewer(t *testing.T) {
 	f := newTailFixture(t)
 	tm := defaultRunTailTiming()
-	tm.base, tm.max = 10*time.Millisecond, time.Hour
+	// The status read's own interval is out of reach too, so only the wake can
+	// end the stream.
+	tm.base, tm.max, tm.status = 10*time.Millisecond, time.Hour, time.Hour
 	tl := f.open(t, "bob-token", tm)
 	tl.next(t)
 	tl.next(t)
@@ -438,5 +440,40 @@ func TestRunStream_TheRecheckIsNotSessionActivity(t *testing.T) {
 	}
 	if _, _, ok := s.authenticateRequest(r); !ok || lastSeen().Equal(seen) {
 		t.Error("a real request did not move the session's last activity")
+	}
+}
+
+// Authentication cannot tell a failed store read from a revoked token, so one
+// refusal alone, the store readable again right after, does not end the stream.
+func TestRunStream_OneRefusalDoesNotEndTheStream(t *testing.T) {
+	f := newTailFixture(t)
+	clock := &feedClock{now: time.Now()}
+	var checks atomic.Int64
+	ctx, cancel := context.WithCancel(connector.WithStreamReauth(context.Background(), func(ctx context.Context) (context.Context, error) {
+		if checks.Add(1) == 1 {
+			return nil, errFeedCredentialRevoked
+		}
+		return ctx, nil
+	}))
+	tl := &tail{frames: make(chan providers.Event, 64), done: make(chan struct{})}
+	go func() {
+		defer close(tl.done)
+		_ = f.srv.tailRunEvents(ctx, f.run.ID, 0, func(ev providers.Event) error {
+			tl.frames <- ev
+			return nil
+		}, quickTail(clock))
+	}()
+	t.Cleanup(func() { cancel(); <-tl.done })
+	tl.next(t)
+	tl.next(t)
+	clock.Add(time.Minute)
+	for deadline := time.Now().Add(10 * time.Second); checks.Load() < 2; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the refused caller was not checked again")
+		}
+	}
+	f.emit(t, f.srv.store, providers.Event{Type: providers.EventText, Text: "after"})
+	if ev := tl.next(t); ev.Text != "after" {
+		t.Fatalf("frame = %+v, want the new text", ev)
 	}
 }
