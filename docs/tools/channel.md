@@ -165,7 +165,7 @@ agents:
 { "op": "listen", "channel": "app/events", "wake": true }
 //   → { "channel": "app/events", "listening": true, "wake": true, "from": "now" }
 
-// Unlisten — stop. A batch already on its way into the run still arrives.
+// Unlisten — stop. A batch already queued for the run still arrives; nothing more is queued.
 { "op": "unlisten", "channel": "app/events" }
 //   → { "channel": "app/events", "listening": false, "was_listening": true }
 ```
