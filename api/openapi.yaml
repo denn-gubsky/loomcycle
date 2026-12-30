@@ -3591,7 +3591,8 @@ paths:
         `webauthn` answer `{ceremony, credential}`. An account with a passkey
         it cannot use now and no authenticator answers
         `403 second_factor_unavailable`. `429 too_many_attempts` when the
-        client is throttled.
+        client is throttled, and, with `Retry-After`, when the server is
+        checking as many passwords as it may.
 
         **Passkey gate** (`kind: passkey`): `{ceremony, credential}` answering
         `POST /v1/_auth/passkey/{gate}/begin`, from the same browser. Every
