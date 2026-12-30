@@ -73,6 +73,7 @@ export const accessAccount = {
   "access.account.links.youCanSignInWith": "you can sign in with",
   "access.account.links.none": "No linked sign-in yet.",
   "access.account.links.unlink": "Unlink",
+  "access.account.links.operatorOnly": "managed by your organisation; only an administrator can unlink it",
   "access.account.links.linkAnother": "link another",
   "access.account.links.link": "Link {label}",
   "access.account.links.error.reauth_required": "Sign in again first — linking an account needs a recent sign-in.",

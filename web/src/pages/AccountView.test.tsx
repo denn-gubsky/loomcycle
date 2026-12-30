@@ -19,6 +19,7 @@ interface Opts {
   hasTotp?: boolean;
   passkeys?: number;
   identities?: number;
+  linked?: object[]; // the identities themselves, instead of a count
 }
 
 function stubServer(o: Opts) {
@@ -36,7 +37,7 @@ function stubServer(o: Opts) {
       if (url === "/v1/_users/u-ada/identities")
         return json({
           subject: "u-ada",
-          identities: Array.from({ length: o.identities ?? 0 }, (_, i) => ({ gate: `g${i}`, external_subject: `x${i}` })),
+          identities: o.linked ?? Array.from({ length: o.identities ?? 0 }, (_, i) => ({ gate: `g${i}`, external_subject: `x${i}` })),
         });
       if (url.startsWith("/v1/_auth/passkeys"))
         return json({
@@ -133,6 +134,24 @@ describe("AccountView", () => {
     for (let i = 0; i < 4; i++) await act(async () => new Promise((r) => setTimeout(r, 0)));
     const links = [...el.querySelectorAll("button")].filter((b) => b.textContent === "Link Sign in with Example SSO");
     expect(links).toHaveLength(1);
+  });
+
+  it("says an account only an operator unlinks is an administrator's, and offers no button for it", async () => {
+    stubServer({
+      gates: [passwordGate, ssoGate],
+      linked: [
+        { gate: "example-sso", external_subject: "x1" },
+        { gate: "okta", external_subject: "x2", operator_only_unlink: true },
+      ],
+    });
+    mounted = await mount();
+    const el = mounted.el;
+    await act(async () => row(el, "Sign-in methods").click());
+    for (let i = 0; i < 4; i++) await act(async () => new Promise((r) => setTimeout(r, 0)));
+    const line = (id: string) => [...el.querySelectorAll("tr")].find((tr) => tr.textContent?.includes(id));
+    expect(line("x1")?.querySelector("button")?.textContent).toBe("Unlink");
+    expect(line("x2")?.querySelector("button")).toBeNull();
+    expect(line("x2")?.textContent).toContain("only an administrator can unlink it");
   });
 
   it("offers no link when no identity-provider gate is configured", async () => {
