@@ -146,6 +146,16 @@ func (s *Server) redeemInvitation(ctx context.Context, g config.AuthGate, a auth
 	if err != nil {
 		return identity.Target{}, false, err
 	}
+	// An unlink at a gate whose links this one adopts is asked the same.
+	older, err := s.unlinkedAtOlderGates(ctx, g.Identity, a.Issuer, ext)
+	if err != nil {
+		return identity.Target{}, false, err
+	}
+	for _, u := range older {
+		if u.TenantID == inv.TenantID && !inv.BringsBack(u) {
+			return refuse("invite_does_not_lift_unlink")
+		}
+	}
 	ended, redeemed, err := s.store.GateInvitationRedeem(ctx, inv.ID, store.UserIdentityRow{TenantID: inv.TenantID, Subject: inv.Subject,
 		Gate: g.Name, Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: true, CreatedAt: now,
 		LandedBy: landedBy(g.Identity, a, store.IdentityLandedByInvitation)})

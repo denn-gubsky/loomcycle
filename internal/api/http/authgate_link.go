@@ -409,6 +409,19 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 		refuse("store error")
 		return
 	}
+	// An account taken away at a gate whose links this one adopts is no more
+	// this person's to bring back here than there.
+	older, err := s.unlinkedAtOlderGates(ctx, cfg.Identity, a.Issuer, ext)
+	if err != nil {
+		refuse("store error")
+		return
+	}
+	for _, u := range older {
+		if u.TenantID == row.LinkTenant && (u.ByOperator || u.Subject != row.LinkSubject) {
+			refuseWith("account_unlinked", "the account was unlinked at gate "+u.Gate+", and is not this user's to bring back")
+			return
+		}
+	}
 	// Never as an operator, whoever the person is: this is one account of
 	// theirs, on the word of one session of theirs.
 	err = s.store.UserIdentityLink(ctx, store.UserIdentityRow{TenantID: row.LinkTenant, Subject: row.LinkSubject, Gate: cfg.Name,
