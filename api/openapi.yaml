@@ -3543,6 +3543,7 @@ paths:
         - { $ref: "#/components/parameters/Gate" }
         - { name: return_to, in: query, schema: { type: string }, description: "A /ui path, or a URL listed verbatim in the gate's allowed_return_to." }
         - { name: reauth, in: query, schema: { type: string, enum: ["1"] }, description: "Ask the provider to authenticate again (prompt=login, max_age=0)." }
+        - { name: another_account, in: query, schema: { type: string, enum: ["1"] }, description: "Ask the provider which account to use, after a refusal: prompt=select_account to Google, Entra, Cognito and the OAuth gates, prompt=login to other OIDC providers. An app's own prompt=login stays. No effect with reauth or on an external gate." }
       responses:
         "303": { description: To the provider, or back to the login page with an error code. }
         "404": { description: "`gate_not_found`." }
