@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -298,7 +299,11 @@ func testDefSeenConcurrent(t *testing.T, s store.Store) {
 		errs := make([]error, writers)
 		done := make(chan struct{})
 		for i := range ids {
-			go func() { errs[i] = k.promote(ids[i], tenant, seen); done <- struct{}{} }()
+			errs[i] = errors.New("the promote panicked")
+			safego.Go(context.Background(), "test: conditional promote", func() {
+				defer func() { done <- struct{}{} }()
+				errs[i] = k.promote(ids[i], tenant, seen)
+			})
 		}
 		for range ids {
 			<-done

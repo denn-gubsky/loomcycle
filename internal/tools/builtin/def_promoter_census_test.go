@@ -202,12 +202,10 @@ func eachProductionFunc(t *testing.T, visit func(file string, fn *ast.FuncDecl))
 	}
 }
 
-// promoterArgFromEnd is how far from the end of the argument list the
-// promoter sits, for the writes where it is not the last argument:
-// AgentDefSetActiveRetireOthers takes refuseOperatorAuthored after it.
-var promoterArgFromEnd = map[string]int{
-	"AgentDefSetActiveRetireOthers": 2,
-}
+// promoterArg is the promoter's place in every guarded pointer write: ctx,
+// tenant, name, def id, the promoting agent, then the promoter. What a write
+// takes after it (refuseOperatorAuthored, what the guard saw) does not move it.
+const promoterArg = 5
 
 // TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter (RFC HP
 // §2): every production write of a guarded family's active pointer
@@ -261,11 +259,7 @@ func TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter(t *testi
 					}
 					writes = true
 					found[sel.Sel.Name]++
-					back := promoterArgFromEnd[sel.Sel.Name]
-					if back == 0 {
-						back = 1
-					}
-					if len(call.Args) < back || !isDerivedPromoter(sel.Sel.Name, call.Args[len(call.Args)-back]) {
+					if len(call.Args) <= promoterArg || !isDerivedPromoter(sel.Sel.Name, call.Args[promoterArg]) {
 						bad = append(bad, fset.Position(call.Pos()).String()+" "+sel.Sel.Name)
 					}
 					return true
@@ -294,6 +288,72 @@ func TestDefPromoterCensus_EverySetActiveCallerPassesTheDerivedPromoter(t *testi
 	for name, least := range promoterSetActive {
 		if found[name] < least {
 			t.Errorf("found %d production callers of %s, want at least %d: has the census stopped seeing them?", found[name], name, least)
+		}
+	}
+}
+
+// conditionalWrites maps each write that can be held to what the caller's
+// guards saw (store.DefSeen) to its number of arguments without it.
+var conditionalWrites = map[string]int{
+	"AgentDefSetActive":             6,
+	"AgentDefSetActiveRetireOthers": 7,
+	"AgentDefSetRetired":            3,
+	"AgentDefRetireAllByName":       4,
+	"TeamDefSetActive":              6,
+	"TeamDefSetRetired":             3,
+	"TeamDefDelete":                 3,
+	"HookDefSetActive":              6,
+	"HookDefSetRetired":             3,
+	"HookDefDelete":                 3,
+}
+
+// writesUnconditionally are the functions that make such a write whatever is
+// in force: the reason each may.
+var writesUnconditionally = map[string]string{
+	"reconcileConfigTeam":      "the server writes its own yaml's teams before it serves; no caller reaches it",
+	"retireRemovedConfigTeams": "the server retires teams its own yaml wrote and no longer has; no caller reaches it",
+}
+
+// TestDefPromoterCensus_EveryConditionalWritePassesWhatItSaw: what a write was
+// allowed against is an optional argument, so leaving it out compiles and
+// reopens the window between the guard and the write.
+func TestDefPromoterCensus_EveryConditionalWritePassesWhatItSaw(t *testing.T) {
+	found := map[string]bool{}
+	exemptSeen := map[string]bool{}
+	eachProductionFunc(t, func(file string, fn *ast.FuncDecl) {
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			without, conditional := conditionalWrites[sel.Sel.Name]
+			if !conditional {
+				return true
+			}
+			found[sel.Sel.Name] = true
+			if len(call.Args) > without {
+				return true
+			}
+			if _, exempt := writesUnconditionally[fn.Name.Name]; exempt {
+				exemptSeen[fn.Name.Name] = true
+				return true
+			}
+			t.Errorf("%s %s calls %s without what its guard saw (defSeen)", file, fn.Name.Name, sel.Sel.Name)
+			return true
+		})
+	})
+	for m := range conditionalWrites {
+		if !found[m] {
+			t.Errorf("no production function calls %s: has the census stopped seeing them?", m)
+		}
+	}
+	for fn := range writesUnconditionally {
+		if !exemptSeen[fn] {
+			t.Errorf("%s is exempt and writes nothing unconditionally: drop it from writesUnconditionally", fn)
 		}
 	}
 }
