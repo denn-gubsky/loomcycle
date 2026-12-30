@@ -280,7 +280,9 @@ func (s *Server) tailRunEvents(ctx context.Context, runID string, fromSeq int64,
 		case parked || tm.now().Sub(activeAt) >= tm.grace:
 			// Waiting for a person, or long quiet: each empty pass doubles the
 			// wait.
-			delay = min(delay*2, tm.max)
+			if delay *= 2; delay > tm.max {
+				delay = tm.max
+			}
 		default:
 			delay = tm.base
 		}
