@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -116,5 +117,32 @@ func TestWebhookDelivery_AReEnabledAuthorsWebhookFiresAgain(t *testing.T) {
 	e.patchAuthor(t, "active")
 	if w := deliverSigned(mux, "hook"); w.Code != http.StatusAccepted {
 		t.Errorf("delivery with the author active again = %d %s; want 202", w.Code, w.Body.String())
+	}
+}
+
+// An armed team subscription starts its walks on its promoter's authority, so
+// a removed promoter's starts none, and the message stays on the source.
+func TestTeamSubscription_ARemovedPromotersTeamStartsNoWalk(t *testing.T) {
+	for name, tc := range endAuthor {
+		t.Run(name, func(t *testing.T) {
+			e := subscriptionFixture(t, false, map[string][][]providers.Event{"worker": {endTurn()}})
+			if res, err := e.srv.TeamDef(e.operatorCtx(t), json.RawMessage(`{"op":"promote","def_id":"`+e.defID+`"}`)); err != nil || res.IsError {
+				t.Fatalf("promote: %v %s", err, res.Text)
+			}
+			tc.end(t, e.aclResumeEnv)
+			e.publish(t)
+			if n := e.sweep(t); n != 0 {
+				t.Errorf("the sweep started %d walk(s) for a removed promoter", n)
+			}
+			if _, ok := e.walkRun(t); ok {
+				t.Error("a removed promoter's subscription started a walk")
+			}
+			if n := e.prov.callsOf("worker"); n != 0 {
+				t.Errorf("the refused walk made %d model call(s)", n)
+			}
+			if !e.sourceStillHasWork(t) {
+				t.Error("the refused walk acked its source")
+			}
+		})
 	}
 }
