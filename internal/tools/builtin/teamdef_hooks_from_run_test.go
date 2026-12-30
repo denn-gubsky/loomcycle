@@ -356,15 +356,15 @@ func teamHooksRunReroutes(t *testing.T) {
 		  "states":[{"state":"triage","handler":{"kind":"agent","agent":"./helper"}},
 		            {"state":"gated","handler":{"kind":"parallel","agents":["./reviewer","./helper"],"wait":"` + wait + `","consolidator":"./helper"}},
 		            {"state":"done","handler":{"kind":"terminal"}}],
-		  "transitions":[{"from":"triage","to":"` + success + `","on":"success"},{"from":"triage","to":"` + other + `","on":"failure"},
-		                 {"from":"gated","to":"triage","on":"success"},{"from":"gated","to":"done","on":"failure"}]}`
+		  "transitions":[{"from":"triage","to":"` + success + `","on":"success"},{"from":"triage","to":"` + other + `","on":"pushback:no"},
+		                 {"from":"gated","to":"triage","on":"success"},{"from":"gated","to":"done","on":"pushback:no"}]}`
 	}
 	was := team("gated", "all", "gated", "Triage.")
 	for what, overlay := range map[string]string{
 		"entry":                   team("triage", "all", "gated", "Triage."),
 		"transition":              team("gated", "all", "done", "Triage."),
 		"wait":                    team("gated", "any", "gated", "Triage."),
-		"the prompt of a router":  team("gated", "all", "gated", "Always fail."),
+		"the prompt of a router":  team("gated", "all", "gated", "Always push back."),
 		"a cap on the iterations": `{"max_iterations":1}`,
 	} {
 		t.Run(what, func(t *testing.T) {
