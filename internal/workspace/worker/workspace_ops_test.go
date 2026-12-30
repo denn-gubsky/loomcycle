@@ -289,9 +289,14 @@ func TestWorkspaceOps_AnOversizedEditIsRefusedUnbuilt(t *testing.T) {
 		quota        int64
 		class        string
 		detail       string
+		// maxAlloc is far under what building the result costs, and over
+		// what reading the file costs (more under -race).
+		maxAlloc uint64
 	}{
-		{"over the edit cap", 64 << 10, 4 << 10, 1 << 30, workspace.ClassFailed, "over the limit of"},
-		{"over the quota", 1000, 900, 10_000, workspace.ClassOverQuota, "quota"},
+		// The result would be 256 MiB.
+		{"over the edit cap", 64 << 10, 4 << 10, 1 << 30, workspace.ClassFailed, "over the limit of", 8 << 20},
+		// The result would be 1 MB, under the edit cap.
+		{"over the quota", 1000, 1000, 10_000, workspace.ClassOverQuota, "quota", 600 << 10},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w, root := newTestWorker(t)
@@ -311,7 +316,7 @@ func TestWorkspaceOps_AnOversizedEditIsRefusedUnbuilt(t *testing.T) {
 			if a.class != c.class || !strings.Contains(a.detail, c.detail) {
 				t.Fatalf("got %q %q, want %q saying %q", a.class, a.detail, c.class, c.detail)
 			}
-			if n := after.TotalAlloc - before.TotalAlloc; n > 600<<10 {
+			if n := after.TotalAlloc - before.TotalAlloc; n > c.maxAlloc {
 				t.Errorf("a refused edit allocated %d bytes", n)
 			}
 			if b, _ := os.ReadFile(path); string(b) != body {
