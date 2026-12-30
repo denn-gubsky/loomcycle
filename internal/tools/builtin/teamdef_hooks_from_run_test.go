@@ -221,3 +221,109 @@ func TestTeamDefCreate_ARunCannotShedHooksByCreatingOverTheTeam(t *testing.T) {
 		}
 	}
 }
+
+// Naming the hooked agent is not enough: every other place a state can put it
+// leaves a bare agent doing the work, and some are never run at all.
+func TestTeamDefFork_ARunCannotParkAHookedLocalAgentBesideABareOne(t *testing.T) {
+	const agents = `{"reviewer":` + gatedLocalAgent + `,"copy":` + bareLocalAgent + `,"helper":` + bareLocalAgent + `}`
+	team := func(handler string) string {
+		return `{"entry":"review","local":{"agents":` + agents + `},
+		  "states":[{"state":"review","handler":` + handler + `},{"state":"done","handler":{"kind":"terminal"}}],
+		  "transitions":[{"from":"review","to":"done","on":"success"}]}`
+	}
+	for what, handler := range map[string]string{
+		"a field the new kind does not run": `{"kind":"consolidator","agent":"./copy","consolidator":"./reviewer"}`,
+		"the agent field of a parallel":     `{"kind":"parallel","agent":"./reviewer","agents":["./copy"],"consolidator":"./helper"}`,
+		"reading the bare agent's answer":   `{"kind":"agent","agent":"./copy","consolidator":"./reviewer"}`,
+		"one more member of a fan-out":      `{"kind":"parallel","agents":["./copy","./reviewer"],"consolidator":"./helper"}`,
+	} {
+		t.Run(what, func(t *testing.T) {
+			tool, base := localTeamFixture(t)
+			createTeam(t, tool, asOperator(base), "ops", team(`{"kind":"agent","agent":"./reviewer"}`))
+			if res := teamOp(t, tool, asOperator(base), "fork", "ops", team(handler)); res.IsError {
+				t.Fatalf("the handler itself is refused, so this proves nothing: %s", res.Text)
+			}
+			wantRefused(t, teamOp(t, tool, tools.WithRunID(base, "r_author"), "fork", "ops", team(handler)), what,
+				`"review"`, `"./reviewer"`, "cannot be changed from inside a run")
+		})
+	}
+}
+
+// hookedForms is a team with a hook in each place a team carries one, beside
+// the same team without it.
+func hookedForms() map[string]struct{ hooked, bare string } {
+	const log = `[{"name":"log","url":"https://hooks.example/log"}]`
+	bare := teamWithHooks("review", `{}`, "")
+	return map[string]struct{ hooked, bare string }{
+		"walk":  {teamWithHooks("review", `{"run_end":`+log+`}`, ""), bare},
+		"state": {teamWithHooks("review", `{}`, `,"hooks":{"run_end":`+log+`}`), bare},
+		"local agent": {hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`}`),
+			hookedAgentTeam("./reviewer", `{"reviewer":`+bareLocalAgent+`}`)},
+	}
+}
+
+// teamCall is one TeamDef call as raw JSON; mustTeamCall wants it accepted.
+func teamCall(t *testing.T, tool *TeamDef, ctx context.Context, format string, args ...any) tools.Result {
+	t.Helper()
+	res, err := tool.Execute(ctx, []byte(fmt.Sprintf(format, args...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func mustTeamCall(t *testing.T, tool *TeamDef, ctx context.Context, format string, args ...any) map[string]any {
+	t.Helper()
+	res := teamCall(t, tool, ctx, format, args...)
+	if res.IsError {
+		t.Fatalf("refused: %s", res.Text)
+	}
+	return decodeResult(t, res.Text)
+}
+
+// A run picks its fork's parent, so what the fork must keep is what the version
+// in service has, not only what the parent has.
+func TestTeamDefFork_ARunCannotShedHooksByForkingAnOlderVersion(t *testing.T) {
+	const rule = "cannot be changed from inside a run"
+	for name, f := range hookedForms() {
+		t.Run(name, func(t *testing.T) {
+			tool, base := localTeamFixture(t)
+			operator, inRun := asOperator(base), tools.WithRunID(base, "r_author")
+			old := createTeam(t, tool, operator, "ops", f.bare)["def_id"]
+			draft := mustTeamCall(t, tool, operator, `{"op":"fork","name":"ops","overlay":%s}`, f.hooked)["def_id"]
+
+			// An operator's draft that adds hooks may be forked, hooks and all.
+			mustTeamCall(t, tool, inRun, `{"op":"fork","name":"ops","parent_def_id":%q,"overlay":{"layout":{}}}`, draft)
+			mustTeamCall(t, tool, operator, `{"op":"promote","def_id":%q}`, draft)
+
+			wantRefused(t, teamCall(t, tool, inRun, `{"op":"fork","name":"ops","parent_def_id":%q,"overlay":{"layout":{}}}`, old), "fork of the older version", rule)
+			if res := teamCall(t, tool, inRun, `{"op":"verify","name":"ops","parent_def_id":%q,"overlay":{"layout":{}}}`, old); !strings.Contains(res.Text, rule) {
+				t.Errorf("verify does not report what a fork refuses: %s", res.Text)
+			}
+			mustTeamCall(t, tool, inRun, `{"op":"fork","name":"ops","overlay":{"layout":{}}}`)
+			mustTeamCall(t, tool, operator, `{"op":"fork","name":"ops","parent_def_id":%q,"overlay":{"layout":{}}}`, old)
+		})
+	}
+}
+
+// A run may hold a team whose hooks an operator wrote. It may not then swap in
+// a version without them, nor delete the team to start afresh.
+func TestTeamDef_ARunCannotPromoteOrDeleteHooksAway(t *testing.T) {
+	const rule = "cannot be changed from inside a run"
+	for name, f := range hookedForms() {
+		t.Run(name, func(t *testing.T) {
+			tool, base := localTeamFixture(t)
+			operator, inRun := asOperator(base), tools.WithRunID(base, "r_author")
+			old := mustTeamCall(t, tool, operator, `{"op":"create","name":"ops","promote":false,"overlay":%s}`, f.bare)["def_id"]
+			hooked := mustTeamCall(t, tool, operator, `{"op":"create","name":"ops","promote":false,"overlay":%s}`, f.hooked)["def_id"]
+			mustTeamCall(t, tool, inRun, `{"op":"promote","def_id":%q}`, hooked)
+			mustTeamCall(t, tool, inRun, `{"op":"promote","def_id":%q}`, hooked)
+
+			wantRefused(t, teamCall(t, tool, inRun, `{"op":"promote","def_id":%q}`, old), "promote of the version without hooks", rule)
+			wantRefused(t, teamCall(t, tool, inRun, `{"op":"delete","name":"ops"}`), "delete", rule)
+			mustTeamCall(t, tool, operator, `{"op":"promote","def_id":%q}`, old)
+			mustTeamCall(t, tool, inRun, `{"op":"create","name":"plain","overlay":%s}`, f.bare)
+			mustTeamCall(t, tool, inRun, `{"op":"delete","name":"plain"}`)
+		})
+	}
+}
