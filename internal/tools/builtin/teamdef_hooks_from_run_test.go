@@ -10,6 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -90,6 +91,9 @@ func TestTeamHooks_FromRun(t *testing.T) {
 	t.Run("RunPromotesOrDeletes", teamHooksRunPromotesOrDeletes)
 	t.Run("RunReroutes", teamHooksRunReroutes)
 	t.Run("GlobalAgent", teamHooksGlobalAgent)
+	t.Run("RetiredTeam", teamHooksRetiredTeam)
+	t.Run("LargeNumbers", teamHooksLargeNumbers)
+	t.Run("AgentDef", agentHooksInService)
 }
 
 // hookedAgentTeam is a one-state team that runs its own agent runs, with the
@@ -419,4 +423,38 @@ type failingAgentReads struct{ store.Store }
 
 func (failingAgentReads) AgentDefGetActive(context.Context, string, string) (store.AgentDefRow, error) {
 	return store.AgentDefRow{}, errors.New("disk on fire")
+}
+
+// Retiring a team leaves its pointer on the retired version, so that is still
+// what a run's next version is held to: else a run would wait for a retirement.
+func teamHooksRetiredTeam(t *testing.T) {
+	const rule = "cannot be changed from inside a run"
+	for name, f := range hookedForms() {
+		t.Run(name, func(t *testing.T) {
+			tool, base := localTeamFixture(t)
+			operator, inRun := asOperator(base), tools.WithRunID(base, "r_author")
+			id := mustTeamCall(t, tool, operator, `{"op":"create","name":"ops","overlay":%s}`, f.hooked)["def_id"]
+			mustTeamCall(t, tool, operator, `{"op":"retire","def_id":%q,"retired":true}`, id)
+			wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", f.bare), "fork of the retired version", rule)
+			wantRefused(t, teamOp(t, tool, inRun, "create", "ops", f.bare), "create over the retired version", rule)
+			mustTeamCall(t, tool, operator, `{"op":"create","name":"ops","overlay":%s}`, f.bare)
+		})
+	}
+}
+
+// Two integers that are the same float64 are still two integers.
+func teamHooksLargeNumbers(t *testing.T) {
+	seeded := func(seed string) teamgraph.Definition {
+		def, err := teamgraph.Parse([]byte(hookedAgentTeam("./reviewer", `{"reviewer":{"tier":"middle","sampling":{"seed":`+seed+`}}}`)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return def
+	}
+	if d := teamDifference(seeded("9007199254740992"), seeded("9007199254740993")); !strings.HasSuffix(d, "seed") {
+		t.Errorf("difference = %q, want the seed", d)
+	}
+	if d := teamDifference(seeded("9007199254740993"), seeded("9007199254740993")); d != "" {
+		t.Errorf("the same team differs at %q", d)
+	}
 }
