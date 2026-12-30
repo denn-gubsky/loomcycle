@@ -131,3 +131,81 @@ func TestAuthIdentityMap_InvitableDomain(t *testing.T) {
 		}
 	}
 }
+
+func adoptGates(t *testing.T, change func(gates map[string]*AuthGateConfig)) (*Config, error) {
+	t.Helper()
+	gate := func(y string) *AuthGateConfig {
+		var g AuthGateConfig
+		if err := yaml.Unmarshal([]byte(y), &g); err != nil {
+			t.Fatal(err)
+		}
+		g.Kind, g.ClientID, g.ClientSecretEnv = "oidc", "id", oidcSecretEnv
+		return &g
+	}
+	gates := map[string]*AuthGateConfig{
+		"google": gate(strings.Replace(googleTenants, "invitations: true", "adopt_links: [old]", 1)),
+		"old":    gate("{preset: google, hidden: true, allowed_domains: [example.com], identity_map: {tenant: staff}}"),
+	}
+	change(gates)
+	c := oidcConfig(t, "", *gates["google"])
+	c.Auth.Gates = map[string]AuthGateConfig{}
+	for n, g := range gates {
+		c.Auth.Gates[n] = *g
+	}
+	return c, resolveAuth(c)
+}
+
+func TestAdoptLinks_Resolve(t *testing.T) {
+	c, err := adoptGates(t, func(map[string]*AuthGateConfig) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range c.ResolvedAuth.Gates {
+		if g.Name == "google" && (g.Hidden || !slices.Equal(g.Identity.AdoptLinks, []string{"old"})) || g.Name == "old" && !g.Hidden {
+			t.Errorf("gate = %+v", g)
+		}
+	}
+	for want, change := range map[string]func(map[string]*AuthGateConfig){
+		"no gate named":     func(g map[string]*AuthGateConfig) { delete(g, "old") },
+		"this gate itself":  func(g map[string]*AuthGateConfig) { g["google"].IdentityMap.AdoptLinks = []string{"google"} },
+		"listed twice":      func(g map[string]*AuthGateConfig) { g["google"].IdentityMap.AdoptLinks = []string{"old", "old"} },
+		"at most":           func(g map[string]*AuthGateConfig) { g["google"].IdentityMap.AdoptLinks = make([]string, 21) },
+		"only with tenants": func(g map[string]*AuthGateConfig) { g["old"].IdentityMap.AdoptLinks = []string{"google"} },
+		"needs a rule for it": func(g map[string]*AuthGateConfig) {
+			g["old"].AllowedDomains = []string{"example.com", "Second.example"}
+		},
+		`by the domain "second.example"`: func(g map[string]*AuthGateConfig) {
+			g["old"].IdentityMap = &AuthIdentityMapConfig{TenantClaim: "hd", AllowedTenants: map[string]string{"example.com": "staff", "second.example": "staff"}}
+		},
+		`by the domain "ruled.example"`: func(g map[string]*AuthGateConfig) {
+			g["old"].AllowedDomains, g["old"].AllowAnyAccount = nil, true
+			g["old"].IdentityMap = &AuthIdentityMapConfig{Tenants: []string{"staff"}, Rules: []AuthTenantRuleConfig{{Claim: "hd", Equals: "Ruled.example", Tenant: "staff"}}}
+		},
+		"chooses the tenant by email_domain": func(g map[string]*AuthGateConfig) {
+			g["old"].IdentityMap = &AuthIdentityMapConfig{TenantClaim: "email_domain", AllowedTenants: map[string]string{"example.com": "staff"}}
+		},
+		"must both be preset: google": func(g map[string]*AuthGateConfig) {
+			g["old"].Preset, g["old"].AllowedDomains, g["old"].Issuer = "keycloak", nil, "https://idp.example/realms/x"
+		},
+	} {
+		if _, err := adoptGates(t, change); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+}
+
+func TestHiddenGate_WhereItLoads(t *testing.T) {
+	if _, err := adoptGates(t, func(g map[string]*AuthGateConfig) {
+		g["paste"] = &AuthGateConfig{Kind: "token", Hidden: true}
+	}); err == nil || !strings.Contains(err.Error(), "hidden applies only to") {
+		t.Errorf("a hidden token gate: %v", err)
+	}
+	// A strict deployment needs a way in that people can find.
+	for hidden, ok := range map[bool]bool{false: true, true: false} {
+		c, _ := adoptGates(t, func(g map[string]*AuthGateConfig) { g["google"].Hidden = hidden })
+		c.Auth.Mode = AuthModeStrict
+		if err := resolveAuth(c); (err == nil) != ok || (!ok && !strings.Contains(err.Error(), "not hidden")) {
+			t.Errorf("strict, every gate hidden = %v: %v", hidden, err)
+		}
+	}
+}
