@@ -658,6 +658,7 @@ func Run(t *testing.T, factory Factory) {
 		{"OperatorTokenDefCountActiveAdminMatching", testOperatorTokenDefCountActiveAdminMatching},
 		{"OperatorTokenDefRetireKeepingAdmin", testOperatorTokenDefRetireKeepingAdmin},
 		{"OperatorTokenDefRetireKeepingAdminIsAtomic", testOperatorTokenDefRetireKeepingAdminIsAtomic},
+		{"OperatorTokenDefEndOnlyMovesEarlier", testOperatorTokenDefEndOnlyMovesEarlier},
 		{"OperatorTokenDefExpiry", testOperatorTokenDefExpiry},
 		{"OperatorTokenDefDeleteExpired", testOperatorTokenDefDeleteExpired},
 		{"OperatorTokenDefDeleteExpiredKeepsEachTenant", testOperatorTokenDefDeleteExpiredKeepsEachTenant},

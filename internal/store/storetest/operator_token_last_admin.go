@@ -101,3 +101,45 @@ func testOperatorTokenDefRetireKeepingAdminIsAtomic(t *testing.T, s store.Store)
 		t.Errorf("after %d concurrent retires: %d done, %d admin tokens left (err %v); want %d and 1", tokens, retired, n, err, tokens-1)
 	}
 }
+
+// A token's end moves earlier, never later: a rotation that read the row
+// before someone revoked the token must not give it its grace window back.
+// Only the explicit zero time clears an end.
+func testOperatorTokenDefEndOnlyMovesEarlier(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	for _, id := range []string{"ot-end-a", "ot-end-b"} {
+		if _, err := s.OperatorTokenDefCreate(ctx, mkOperatorTokenDef(id, id, "acme", id, "hash-"+id, []string{"substrate:admin"})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guarded := func(at time.Time) error {
+		ok, err := s.OperatorTokenDefRetireKeepingAdmin(ctx, "ot-end-a", at, store.TokenHashMatch{})
+		if err == nil && !ok {
+			err = errors.New("refused")
+		}
+		return err
+	}
+	plain := func(at time.Time) error { return s.OperatorTokenDefSetRetiredAt(ctx, "ot-end-a", at) }
+	now := time.Now().UTC().Truncate(time.Microsecond) // Postgres keeps microseconds
+	for name, end := range map[string]func(time.Time) error{"guarded": guarded, "plain": plain} {
+		for _, step := range []struct{ set, want time.Time }{
+			{time.Time{}, time.Time{}},
+			{now.Add(2 * time.Hour), now.Add(2 * time.Hour)},
+			{now.Add(time.Hour), now.Add(time.Hour)},
+			{now.Add(-time.Minute), now.Add(-time.Minute)}, // revoked
+			{now.Add(24 * time.Hour), now.Add(-time.Minute)},
+		} {
+			set := end
+			if step.set.IsZero() {
+				set = plain
+			}
+			if err := set(step.set); err != nil {
+				t.Fatalf("%s: end at %v: %v", name, step.set, err)
+			}
+			row, err := s.OperatorTokenDefGet(ctx, "ot-end-a")
+			if err != nil || !row.RetiredAt.Equal(step.want) {
+				t.Errorf("%s: after setting the end to %v it is %v (err %v), want %v", name, step.set, row.RetiredAt, err, step.want)
+			}
+		}
+	}
+}

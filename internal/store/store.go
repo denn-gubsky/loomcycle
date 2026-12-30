@@ -5068,7 +5068,11 @@ type OperatorTokenStore interface {
 	OperatorTokenDefListBySubject(ctx context.Context, tenantID, subject string) ([]OperatorTokenDefRow, error)
 	OperatorTokenDefListNames(ctx context.Context) ([]OperatorTokenDefNameSummary, error)
 	// OperatorTokenDefSetRetiredAt sets retired_at. Used by both retire
-	// (now → immediate) and rotate (now+grace on the prior row).
+	// (now → immediate) and rotate (now+grace on the prior row). An end only
+	// moves earlier: on a row that already has an earlier one the call
+	// succeeds and changes nothing, so a rotation cannot give a token revoked
+	// meanwhile its grace window back. The zero time is the one way to clear
+	// an end; no server path does.
 	OperatorTokenDefSetRetiredAt(ctx context.Context, defID string, retiredAt time.Time) error
 	// OperatorTokenRehash rewrites one row's token_hash from oldHash to
 	// newHash, only if the row still carries oldHash (a compare-and-set:
@@ -5104,7 +5108,8 @@ type OperatorTokenStore interface {
 	// Reports whether it retired the row; (false, nil) means none stands and
 	// nothing changed. The check and the write are one step against every
 	// other call, so concurrent retires cannot take the last two tokens
-	// between them. *ErrNotFound when defID has no row.
+	// between them. An earlier end stands, as in OperatorTokenDefSetRetiredAt.
+	// *ErrNotFound when defID has no row.
 	OperatorTokenDefRetireKeepingAdmin(ctx context.Context, defID string, retiredAt time.Time, m TokenHashMatch) (bool, error)
 	// OperatorTokenDefDeleteExpired removes rows whose expires_at is before
 	// `before`, and returns how many went. A row that never had an expiry is

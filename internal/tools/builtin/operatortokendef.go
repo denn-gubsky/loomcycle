@@ -654,6 +654,12 @@ func (s *OperatorTokenDef) rotateRow(ctx context.Context, prior store.OperatorTo
 		return errResult(fmt.Sprintf("rotate: the replacement %q was retired before the rotation finished, and token %q is the last admin-scoped token, so it stays live; rotate it again", created.DefID, prior.DefID)), nil
 	}
 	done = true
+	// Someone may have revoked prior meanwhile, and the store keeps the
+	// earlier end: report the one it has. A failed read must not cost the
+	// caller the secret, which is shown only here.
+	if row, gErr := s.Store.OperatorTokenDefGet(ctx, prior.DefID); gErr == nil && !row.RetiredAt.IsZero() {
+		retireOldAt = row.RetiredAt.UTC()
+	}
 	resp := operatorTokenCreateResponse(created, plaintext, suffix)
 	resp["rotated_from"] = prior.DefID
 	resp["prior_retires_at"] = retireOldAt.Format(time.RFC3339Nano)

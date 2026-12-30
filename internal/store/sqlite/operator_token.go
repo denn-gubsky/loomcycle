@@ -306,17 +306,23 @@ func (s *Store) OperatorTokenDefListNames(ctx context.Context) ([]store.Operator
 	return out, nil
 }
 
+// endTokenSQL gives a token its end, or keeps the earlier one it has: a write
+// decided on a row read before someone revoked the token must not bring it
+// back.
+const endTokenSQL = `UPDATE operator_token_defs SET retired_at = MIN(COALESCE(retired_at, ?), ?) WHERE def_id = ?`
+
 func (s *Store) OperatorTokenDefSetRetiredAt(ctx context.Context, defID string, retiredAt time.Time) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	var retired any
+	q, args := `UPDATE operator_token_defs SET retired_at = NULL WHERE def_id = ?`, []any{defID}
 	if !retiredAt.IsZero() {
-		retired = retiredAt.UnixNano()
+		at := retiredAt.UnixNano()
+		q, args = endTokenSQL, []any{at, at, defID}
 	}
-	res, err := conn.ExecContext(ctx, `UPDATE operator_token_defs SET retired_at = ? WHERE def_id = ?`, retired, defID)
+	res, err := conn.ExecContext(ctx, q, args...)
 	if err != nil {
 		return err
 	}
@@ -461,7 +467,8 @@ func (s *Store) OperatorTokenDefRetireKeepingAdmin(ctx context.Context, defID st
 	if others == 0 {
 		return false, nil
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE operator_token_defs SET retired_at = ? WHERE def_id = ?`, retiredAt.UnixNano(), defID)
+	at := retiredAt.UnixNano()
+	res, err := tx.ExecContext(ctx, endTokenSQL, at, at, defID)
 	if err != nil {
 		return false, err
 	}

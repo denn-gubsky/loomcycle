@@ -250,13 +250,17 @@ func (s *Store) OperatorTokenDefListNames(ctx context.Context) ([]store.Operator
 	return out, rows.Err()
 }
 
+// endTokenSQL gives a token its end, or keeps the earlier one it has: a write
+// decided on a row read before someone revoked the token must not bring it
+// back. LEAST ignores a NULL.
+const endTokenSQL = `UPDATE operator_token_defs SET retired_at = LEAST(retired_at, $1::timestamptz) WHERE def_id = $2`
+
 func (s *Store) OperatorTokenDefSetRetiredAt(ctx context.Context, defID string, retiredAt time.Time) error {
-	var retired *time.Time
+	q, args := `UPDATE operator_token_defs SET retired_at = NULL WHERE def_id = $1`, []any{defID}
 	if !retiredAt.IsZero() {
-		t := retiredAt.UTC()
-		retired = &t
+		q, args = endTokenSQL, []any{retiredAt.UTC(), defID}
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE operator_token_defs SET retired_at = $1 WHERE def_id = $2`, retired, defID)
+	tag, err := s.pool.Exec(ctx, q, args...)
 	if err != nil {
 		return err
 	}
@@ -374,7 +378,7 @@ func (s *Store) OperatorTokenDefRetireKeepingAdmin(ctx context.Context, defID st
 	if others == 0 {
 		return false, nil
 	}
-	tag, err := tx.Exec(ctx, `UPDATE operator_token_defs SET retired_at = $1 WHERE def_id = $2`, retiredAt.UTC(), defID)
+	tag, err := tx.Exec(ctx, endTokenSQL, retiredAt.UTC(), defID)
 	if err != nil {
 		return false, err
 	}
