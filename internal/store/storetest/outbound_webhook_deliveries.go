@@ -271,31 +271,33 @@ func testOutboundDeliveryClaim(t *testing.T, s store.Store) {
 	}
 }
 
-func testOutboundDeliveryClaimExclusive(t *testing.T, s store.Store) {
-	ctx := context.Background()
-	const rows, claimers = 40, 6
-	for i := 0; i < rows; i++ {
-		mustEnqueue(t, s, mkDelivery("t1", fmt.Sprintf("od_%02d", i), odBase), 0)
-	}
+// claimConcurrently has six claimers take up to limit rows at a time until a
+// claim returns none, and returns how often each row was claimed. It fails
+// when a row was claimed twice, or a claim took more of a tenant than
+// share.PerTenant.
+func claimConcurrently(t *testing.T, s store.Store, limit int, share store.OutboundDeliveryShare) map[string]int {
+	t.Helper()
 	now := odBase.Add(time.Hour)
 	var (
 		mu   sync.Mutex
 		seen = map[string]int{}
 		wg   sync.WaitGroup
-		errs []error
 	)
-	for c := 0; c < claimers; c++ {
+	for range 6 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for {
-				got, err := s.OutboundDeliveryClaim(ctx, now, now.Add(time.Hour), 3, store.OutboundDeliveryShare{})
-				mu.Lock()
+				got, err := s.OutboundDeliveryClaim(context.Background(), now, now.Add(time.Hour), limit, share)
 				if err != nil {
-					errs = append(errs, err)
-					mu.Unlock()
-					return
+					t.Errorf("claim: %v", err)
 				}
+				for tenant, n := range tenantsOf(got) {
+					if share.PerTenant > 0 && n > share.PerTenant {
+						t.Errorf("one claim took %d rows of %s, want at most %d", n, tenant, share.PerTenant)
+					}
+				}
+				mu.Lock()
 				for _, r := range got {
 					seen[r.DeliveryID]++
 				}
@@ -307,16 +309,21 @@ func testOutboundDeliveryClaimExclusive(t *testing.T, s store.Store) {
 		}()
 	}
 	wg.Wait()
-	if len(errs) > 0 {
-		t.Fatalf("claim errors: %v", errs)
-	}
-	if len(seen) != rows {
-		t.Errorf("claimed %d distinct rows, want %d", len(seen), rows)
-	}
 	for id, n := range seen {
 		if n != 1 {
 			t.Errorf("%s claimed %d times", id, n)
 		}
+	}
+	return seen
+}
+
+func testOutboundDeliveryClaimExclusive(t *testing.T, s store.Store) {
+	const rows = 40
+	for i := range rows {
+		mustEnqueue(t, s, mkDelivery("t1", fmt.Sprintf("od_%02d", i), odBase), 0)
+	}
+	if seen := claimConcurrently(t, s, 3, store.OutboundDeliveryShare{}); len(seen) != rows {
+		t.Errorf("claimed %d distinct rows, want %d", len(seen), rows)
 	}
 }
 
@@ -385,48 +392,14 @@ func testOutboundDeliveryClaimNewcomerFirst(t *testing.T, s store.Store) {
 }
 
 func testOutboundDeliveryClaimShareExclusive(t *testing.T, s store.Store) {
-	ctx := context.Background()
-	const perTenant, claimers = 20, 6
-	for i := range perTenant {
+	for i := range 20 {
 		for _, tenant := range []string{"t1", "t2", "t3"} {
 			mustEnqueue(t, s, mkDelivery(tenant, fmt.Sprintf("od_%s_%02d", tenant, i), odBase), 0)
 		}
 	}
-	now := odBase.Add(time.Hour)
-	var (
-		mu   sync.Mutex
-		seen = map[string]int{}
-		wg   sync.WaitGroup
-	)
-	for range claimers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range 5 {
-				got, err := s.OutboundDeliveryClaim(ctx, now, now.Add(time.Hour), 4, store.OutboundDeliveryShare{PerTenant: 2})
-				mu.Lock()
-				if err != nil {
-					t.Errorf("claim: %v", err)
-				}
-				for tenant, n := range tenantsOf(got) {
-					if n > 2 {
-						t.Errorf("one claim took %d rows of %s, want at most 2", n, tenant)
-					}
-				}
-				for _, r := range got {
-					seen[r.DeliveryID]++
-				}
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	for id, n := range seen {
-		if n != 1 {
-			t.Errorf("%s claimed %d times", id, n)
-		}
-	}
-	if len(seen) == 0 {
+	// Not how many: a claimer may find every row locked by the others, those
+	// they pass over included, and stop early.
+	if seen := claimConcurrently(t, s, 4, store.OutboundDeliveryShare{PerTenant: 2}); len(seen) == 0 {
 		t.Error("nothing was claimed")
 	}
 }
