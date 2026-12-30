@@ -58,7 +58,7 @@ func TestServer_GRPCEnabledUnderSingleTenant(t *testing.T) {
 // buffered in full. Regression-grade: without capBody, io.ReadAll succeeds.
 func TestCapBody_RejectsOversizedBody(t *testing.T) {
 	var readErr error
-	h := capBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := (&Server{}).capBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, readErr = io.ReadAll(r.Body)
 	}))
 	body := bytes.NewReader(make([]byte, maxA2ABodyBytes+1))
@@ -71,7 +71,7 @@ func TestCapBody_RejectsOversizedBody(t *testing.T) {
 // TestCapBody_AllowsUnderCapBody confirms a normal small body passes.
 func TestCapBody_AllowsUnderCapBody(t *testing.T) {
 	var n int
-	h := capBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := (&Server{}).capBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		n = len(b)
 	}))
