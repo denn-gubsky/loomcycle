@@ -48,10 +48,10 @@ export const accessSignin = {
   "access.signin.header.refusal.network": "The server could not be reached — try again.",
 
   // A redirect (OIDC) gate's ?error= on return.
-  "access.signin.redirect.error.login_failed": "Sign-in was refused. If you should have access, ask your administrator.",
+  "access.signin.redirect.error.login_failed": "Sign-in was refused. If you should have access, ask your administrator. You can try again with another account.",
   "access.signin.redirect.error.account_unlinked": "This account was unlinked, so it cannot sign in. If you unlinked it yourself, sign in another way and link it again; otherwise ask your administrator.",
   "access.signin.redirect.error.login_expired": "The sign-in took too long or was already used. Try again.",
-  "access.signin.redirect.error.access_denied": "The identity provider did not let you sign in.",
+  "access.signin.redirect.error.access_denied": "The identity provider did not let you sign in. You can try again with another account.",
   "access.signin.redirect.error.insecure_transport":
     "This server only signs you in over HTTPS. Open it through its https:// address, or ask the operator to enable sign-in over plain HTTP for this network.",
   "access.signin.redirect.error.too_many_attempts":
