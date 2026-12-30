@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"net/http"
 	"testing"
 	"time"
 
@@ -102,6 +103,8 @@ func testCredentialDefEngineWritesAnswerTheStoredTimes(t *testing.T, s store.Sto
 	lent := credential.Identity{TenantID: "times", Scope: "agent", ScopeID: "x", Name: "lent"}
 	member := &credential.Writer{TenantID: "times", Subject: "ana"}
 	key := credential.Identity{TenantID: "times", Scope: "tenant", Name: "key"}
+	imported := credential.Identity{TenantID: "times-2", Scope: "tenant", Name: "key"}
+	external := credential.Identity{TenantID: "times", Scope: "tenant", Name: "external"}
 	oauth := credential.Identity{TenantID: "times", Scope: "tenant", Name: "oauth"}
 	put := func(value string, expires *time.Time) func() (credential.Meta, error) {
 		return func() (credential.Meta, error) { return e.PutInline(ctx, secret, value, expires, nil, nil) }
@@ -139,9 +142,25 @@ func testCredentialDefEngineWritesAnswerTheStoredTimes(t *testing.T, s store.Sto
 		}},
 		{"rotate a crypto key", key, func() (credential.Meta, error) { return e.RotateCryptoKey(ctx, key, []byte("second")) }},
 		{"raise min_version", key, func() (credential.Meta, error) { return e.SetCryptoMinVersion(ctx, key, 2) }},
+		{"delete a key version", key, func() (credential.Meta, error) { return e.DeleteCryptoKeyVersion(ctx, key, 1) }},
+		{"import a crypto key", imported, func() (credential.Meta, error) {
+			const passphrase = "a long enough passphrase"
+			blob, err := e.ExportCryptoKey(ctx, key, passphrase)
+			if err != nil {
+				return credential.Meta{}, err
+			}
+			return e.ImportCryptoKey(ctx, imported, blob, passphrase)
+		}},
+		{"create a key a KMS holds", external, func() (credential.Meta, error) {
+			return e.PutExternalCryptoKey(ctx, external, "aes-256-gcm", credential.ExternalKey{Kind: "vault", Ref: []byte(`{}`)}, &exp)
+		}},
 		{"create an OAuth credential", oauth, func() (credential.Meta, error) {
 			return e.PutOAuth(ctx, oauth, credential.OAuthConfig{Resource: "https://docs.example.test/mcp",
 				Client: credential.OAuthClientConfig{Registration: credential.OAuthRegistrationDynamic, TokenEndpointAuth: credential.OAuthAuthNone}}, nil, "")
+		}},
+		{"disconnect it", oauth, func() (credential.Meta, error) {
+			// Never connected: no server is asked.
+			return credential.NewOAuthManager(e, http.DefaultClient, "replica", nil).Disconnect(ctx, oauth)
 		}},
 	} {
 		wrote, err := w.write()

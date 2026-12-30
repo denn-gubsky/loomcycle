@@ -382,12 +382,11 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 	if c.heldToAgent(ctx, scope) {
 		del = c.Engine.DeleteUnplaced
 	}
-	var found bool
-	_, err = c.recorded(ctx, func(m credential.Meta) audit.Event { return deleteEvent(ctx, id, m) }, deleteRefused(ctx, id),
+	var found, revoked bool
+	_, err = c.recordedRevoking(ctx, func(m credential.Meta) audit.Event { return deleteEvent(ctx, id, m) }, deleteRefused(ctx, id), &revoked,
 		func(ctx context.Context) (m credential.Meta, err error) {
 			// An OAuth grant is revoked first, best effort: deleting the row
 			// alone would leave a live refresh token at the server.
-			revoked := false
 			if prev.Usage == credential.UsageOAuth && c.OAuth != nil {
 				if revoked, err = c.OAuth.RevokeBeforeDelete(ctx, id); err != nil {
 					return prev, err

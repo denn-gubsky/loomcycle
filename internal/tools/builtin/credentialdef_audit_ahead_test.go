@@ -517,14 +517,15 @@ func TestCredentialDefAudit_AMinVersionAnotherSetIsNotRecordedAsMade(t *testing.
 	}
 }
 
-// settleFaults cannot write the first "failed" record it is given.
+// settleFaults cannot write the first record it is given that settles an
+// intent.
 type settleFaults struct {
 	placedAudit
 	refused bool
 }
 
 func (s *settleFaults) Record(e audit.Event) error {
-	if e.ChangeStatus == audit.ChangeFailed && !s.refused {
+	if e.ChangeStatus != audit.ChangeIntent && !s.refused {
 		s.refused = true
 		return errors.New("audit store down")
 	}
@@ -548,6 +549,72 @@ func TestCredentialDefAudit_AnUnsettledIntentStopsTheRetry(t *testing.T) {
 	evs := sink.actions()
 	if len(evs) != 2 || changeStatus(t, evs[0]) != "credential_set intent" || changeStatus(t, evs[1]) != "credential_set failed" || evs[1].CredentialReason != "created" {
 		t.Errorf("recorded %+v, want the first intent, settled in the end", evs)
+	}
+}
+
+// An OAuth credential whose grant a delete has revoked is replaced with a
+// secret before the delete lands: the delete goes on with the secret, as a
+// change of its own. What the first one did is recorded, once, and a caller
+// told of a refusal is not told that nothing happened.
+func TestCredentialDefAudit_ARetryAfterTheRevocationRecordsItAsPartial(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// second is what the store answers to the delete of the secret.
+		second     error
+		settleDown bool
+		// again: the secret is replaced in turn, by an OAuth credential.
+		again bool
+		want  []string
+	}{
+		{"deleted", nil, false, false, []string{"oauth_delete intent", "oauth_delete partial failed", "credential_deleted intent"}},
+		{"not deleted", errors.New("disk full"), false, false, []string{"oauth_delete intent", "oauth_delete partial failed", "credential_deleted intent", "credential_deleted failed"}},
+		{"not settled", nil, true, false, []string{"oauth_delete intent", "oauth_delete partial failed"}},
+		{"replaced twice, not deleted", errors.New("disk full"), false, true, []string{"oauth_delete intent", "oauth_delete partial failed",
+			"credential_deleted intent", "credential_deleted failed", "oauth_delete intent", "oauth_delete failed failed"}},
+	} {
+		f, st, _ := oauthOnFaults(t)
+		var sink interface {
+			audit.Sink
+			actions() []audit.Event
+		} = &placedAudit{}
+		if tc.settleDown {
+			sink = &settleFaults{}
+		}
+		f.tool.Audit = sink
+		writes := []credentialdef.Row{{TenantID: "tnt", Scope: "tenant", Name: "docs", Backend: "inline", Definition: json.RawMessage(`{"value":{}}`)}}
+		if tc.again {
+			rows, err := f.st.CredentialDefListAll(f.admin)
+			must(t, err)
+			if len(rows) != 1 {
+				t.Fatalf("%s: %d credentials stored, want the OAuth one alone", tc.name, len(rows))
+			}
+			writes = append(writes, rows[0])
+		}
+		st.fault = func() (bool, error) {
+			if len(writes) == 0 {
+				return tc.second == nil, tc.second
+			}
+			_, err := f.st.CredentialDefPut(f.admin, writes[0])
+			writes = writes[1:]
+			return false, err
+		}
+		_, res := credExec(t, f.tool, f.tenantOp(), `{"op":"delete","scope":"tenant","name":"docs"}`)
+		if res.IsError != (tc.second != nil || tc.settleDown) {
+			t.Errorf("%s: %s", tc.name, res.Text)
+		}
+		if tc.settleDown && (!strings.HasPrefix(res.Text, tools.AuditUnavailablePrefix) || !strings.Contains(res.Text, "revoked") || strings.Contains(res.Text, "the change was not made")) {
+			t.Errorf("%s: %q, want it refused for its record, and the revocation told", tc.name, res.Text)
+		}
+		var got []string
+		for _, e := range sink.actions() {
+			got = append(got, changeStatus(t, e))
+			if (e.ChangeCounts["grants_revoked"] == 1) != (e.ChangeStatus == audit.ChangePartial) {
+				t.Errorf("%s: %s counts %v, want the revocation on the partial record alone", tc.name, changeStatus(t, e), e.ChangeCounts)
+			}
+		}
+		if strings.Join(got, ", ") != strings.Join(tc.want, ", ") {
+			t.Errorf("%s: recorded %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

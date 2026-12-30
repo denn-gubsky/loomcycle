@@ -38,14 +38,26 @@ var errNothingDeleted = errors.New("nothing was deleted")
 // recorded. It is given what change returned.
 func (c *CredentialDef) recorded(ctx context.Context, event func(credential.Meta) audit.Event, refused func(credential.Meta) (audit.Event, bool),
 	change func(context.Context) (credential.Meta, error)) (credential.Meta, error) {
+	return c.recordedRevoking(ctx, event, refused, new(bool), change)
+}
+
+// recordedRevoking is recorded for a change that may revoke an OAuth grant
+// and then go on: it sets *revoked as soon as the server did, so that the
+// record of what is then given up says so even when the change goes on as
+// another one.
+func (c *CredentialDef) recordedRevoking(ctx context.Context, event func(credential.Meta) audit.Event, refused func(credential.Meta) (audit.Event, bool),
+	revoked *bool, change func(context.Context) (credential.Meta, error)) (credential.Meta, error) {
 	if c.Audit == nil {
 		return change(ctx)
 	}
 	var intent *audit.Event
+	told := false // the revocation is in the trail already
 	settle := func(why error) error {
 		ev := *intent
 		ev.ChangeStatus = audit.ChangeFailed
-		if errors.Is(why, credential.ErrGrantRevoked) {
+		// Of the OAuth credential only: what a change went on with after it
+		// was replaced had no grant, or one that was not revoked.
+		if ev.OAuthScope != "" && !told && (*revoked || errors.Is(why, credential.ErrGrantRevoked)) {
 			ev.ChangeStatus, ev.ChangeCounts = audit.ChangePartial, map[string]int{"grants_revoked": 1}
 		}
 		if ev.CryptoScope != "" {
@@ -71,6 +83,7 @@ func (c *CredentialDef) recorded(ctx context.Context, event func(credential.Meta
 			if settle(nil) != nil {
 				return errAuditUnavailable
 			}
+			told = *revoked
 		}
 		intent = &ev
 		if err := c.Audit.Record(ev); err != nil {
