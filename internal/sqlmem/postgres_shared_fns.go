@@ -57,7 +57,7 @@ func pgGrantAdminLocksSQL(role string) string {
 }
 
 // sharedFnsWarning is what health reports while PUBLIC still holds them.
-const sharedFnsWarning = "sql memory: scope roles may still call the advisory-lock and large-object functions, so one agent's SQL can fill the lock table of the whole database server and stop every database on it, or store data outside its quota. A superuser must revoke them once: see \"Shared functions\" in docs/SQL_MEMORY.md"
+const sharedFnsWarning = "sql memory: scope roles may still call the advisory-lock and large-object functions, so an agent's SQL that gets past the name checks can fill the lock table of the whole database server and stop every database on it, or store data outside its quota. A superuser must revoke them once: see \"Shared functions\" in docs/SQL_MEMORY.md"
 
 // sharedFnsMainStoreRemedy is the log's remedy where the revoke must not run.
 const sharedFnsMainStoreRemedy = "this database also holds a main store (a schema_migrations table), which takes advisory locks itself: give SQL Memory a database of its own, then revoke there"

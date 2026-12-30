@@ -57,6 +57,15 @@ func TestValidatePostgres_DeniesAdvisoryLocksAndLargeObjects(t *testing.T) {
 		{`CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM (1::bigint).pg_advisory_lock; END $$`, false},
 		{`CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM (1::bigint)./**/pg_advisory_lock; END $$`, false},
 		{`CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_lock/**/(1); END $$`, false},
+		// SQL given as text to a function that runs it.
+		{`SELECT query_to_xml('SELECT pg_advisory_lock(1)', true, false, '')`, true},
+		{`SELECT "query_to_xml_and_xmlschema"('SELECT 1', true, false, '')`, true},
+		{`SELECT table_to_xml('t', true, false, '')`, true},
+		{`SELECT * FROM ts_stat('SELECT to_tsvector(pg_advisory_lock(1)::text)')`, true},
+		{`SELECT ('SELECT to_tsvector(pg_advisory_lock(1)::text)'::text).ts_stat`, true},
+		{`SELECT ts_rewrite('a'::tsquery, 'SELECT 1')`, true},
+		{`CREATE OPERATOR ### (FUNCTION = ts_rewrite, LEFTARG = tsquery, RIGHTARG = text)`, false},
+		{`CREATE FUNCTION f() RETURNS xml LANGUAGE sql AS $$ SELECT query_to_xml('SELECT 1', true, false, '') $$`, false},
 		// An operator or aggregate names its function without calling it.
 		{`CREATE OPERATOR @@@ (FUNCTION = lo_creat, RIGHTARG = int)`, false},
 		{`CREATE OPERATOR @@@ (PROCEDURE = "pg_catalog"."pg_advisory_unlock", RIGHTARG = bigint)`, false},
@@ -77,7 +86,7 @@ func TestValidatePostgres_DeniesAdvisoryLocksAndLargeObjects(t *testing.T) {
 		readOnly bool
 	}{
 		{`INSERT INTO notes VALUES (1, 'see pg_advisory_lock(1) and lo_create(0)')`, false},
-		{`SELECT lo_open, pg_advisory_lock_note FROM notes`, true},
+		{`SELECT lo_open, ts_stat, pg_advisory_lock_note FROM notes`, true},
 		{`CREATE FUNCTION f(a INT) RETURNS INT LANGUAGE sql AS $$ SELECT a + 1 $$`, false},
 		{`CREATE OPERATOR @@@ (FUNCTION = mine, RIGHTARG = int)`, false},
 	}
@@ -100,6 +109,37 @@ func TestPostgres_AgentAdvisoryLockAndLargeObjectAreRefused(t *testing.T) {
 	}
 	if _, err := m.Exec(ctx, key, `CREATE TABLE t AS SELECT lo_create(0) AS id`, nil, 0); !errors.As(err, &refused) {
 		t.Errorf("exec lo_create: err = %v, want a refusal", err)
+	}
+}
+
+// SQL given as text reaches what the statement itself may not name. Each of these
+// ran on Postgres before it was refused. The document plane's raw read
+// (Document query_chunks) takes the plain path when it has no shadow views.
+func TestPostgres_SQLGivenAsTextIsRefused(t *testing.T) {
+	m, raw := pgTestManager(t, Config{})
+	ctx := context.Background()
+	key := agentKey("t1", "texter")
+	if _, err := m.DocPlane().Exec(ctx, key, `CREATE TABLE chunks (id TEXT PRIMARY KEY)`, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	var refused *ErrStatement
+	for _, stmt := range []string{
+		`SELECT query_to_xml('SELECT pg_advisory_xact_lock(740001)', true, false, '')::text`,
+		`SELECT (('SELECT to_tsvector(pg_advisory_xact_lock(740001)::text)'::text).ts_stat)::text`,
+		`SELECT ts_rewrite('a'::tsquery, 'SELECT ''a''::tsquery, (pg_advisory_xact_lock(740001)::text || ''b'')::tsquery')::text`,
+	} {
+		if _, err := raw.ExecContext(ctx, stmt); err != nil {
+			t.Errorf("%s does not run on this server, so it proves nothing: %v", stmt, err)
+		}
+		if _, err := m.QueryCapped(ctx, key, stmt, nil); !errors.As(err, &refused) {
+			t.Errorf("agent plane: %s: err = %v, want a refusal", stmt, err)
+		}
+		if _, err := m.DocPlane().QueryCappedShadowed(ctx, key, stmt, nil); !errors.As(err, &refused) {
+			t.Errorf("document plane, no shadow views: %s: err = %v, want a refusal", stmt, err)
+		}
+	}
+	if _, err := m.Exec(ctx, key, `CREATE OPERATOR ### (FUNCTION = ts_rewrite, LEFTARG = tsquery, RIGHTARG = text)`, nil, 0); !errors.As(err, &refused) {
+		t.Errorf("operator over ts_rewrite: err = %v, want a refusal", err)
 	}
 }
 

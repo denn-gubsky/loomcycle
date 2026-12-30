@@ -24,9 +24,11 @@ import (
 //     (sqlite takes one as a table name in FROM, JOIN, INTO, …), is checked
 //     against the reserved names; so are the statistics catalogs, which hold
 //     sampled column values of every table the role can read;
-//   - on postgres, CREATE FUNCTION/PROCEDURE and the core functions that run a
-//     query given as text are refused: SQL built from strings has no name to
-//     check;
+//   - on postgres, CREATE FUNCTION/PROCEDURE and every function the postgres
+//     tier denies (sqlmem.IsDeniedPostgresFunction) are refused, the core
+//     functions that run a query given as text among them: SQL built from
+//     strings has no name to check. set_config is one of them: it could turn
+//     standard_conforming_strings off and so move where a literal ends;
 //   - before the first Memory SQL call on a scope, its views, triggers, rules
 //     and (postgres) functions are checked for a reserved name or, in a
 //     function, for EXECUTE, since this guard never saw them made.
@@ -136,18 +138,6 @@ const (
 	engineTablesHint   = "Memory SQL cannot read the schema catalog, the pragma functions or the file's pages. Keep track of the tables this agent creates (for example in a table of your own), and query those tables by name."
 )
 
-// pgQueryTextFns are the core functions that run a query, or read a table,
-// named by a string the guard cannot see through, and set_config, which could
-// turn standard_conforming_strings off and so move where a literal ends.
-var pgQueryTextFns = map[string]bool{
-	"query_to_xml": true, "query_to_xmlschema": true, "query_to_xml_and_xmlschema": true,
-	"cursor_to_xml": true, "cursor_to_xmlschema": true,
-	"table_to_xml": true, "table_to_xmlschema": true, "table_to_xml_and_xmlschema": true,
-	"schema_to_xml": true, "schema_to_xmlschema": true, "schema_to_xml_and_xmlschema": true,
-	"database_to_xml": true, "database_to_xmlschema": true, "database_to_xml_and_xmlschema": true,
-	"ts_stat": true, "ts_rewrite": true, "set_config": true,
-}
-
 // sqlTok is one token of a statement: a bare word, a quoted identifier, a
 // string literal, or one punctuation byte. val is lower-cased for the first two.
 type sqlTok struct {
@@ -161,6 +151,14 @@ func refuseDocumentTables(stmt string, postgres bool) string {
 	toks, bad := sqlTokens(stmt, postgres)
 	if bad != "" {
 		return bad
+	}
+	// CREATE OPERATOR / AGGREGATE names the function it will call, with no "("
+	// after it.
+	namesFunction := false
+	if postgres && len(toks) > 0 && toks[0].kind == 'w' && toks[0].val == "create" {
+		for _, t := range toks[1:min(len(toks), 5)] {
+			namesFunction = namesFunction || t.kind == 'w' && (t.val == "operator" || t.val == "aggregate")
+		}
 	}
 	for i, t := range toks {
 		name := t.kind == 'w' || t.kind == 'q' || (t.kind == 's' && !postgres)
@@ -184,8 +182,13 @@ func refuseDocumentTables(stmt string, postgres bool) string {
 				return "Memory SQL cannot create a function or procedure on this server: its body could reach the document tables"
 			}
 		}
-		if (t.kind == 'w' || t.kind == 'q') && pgQueryTextFns[t.val] && i+1 < len(toks) && toks[i+1].kind == 'p' && toks[i+1].val == "(" {
-			return fmt.Sprintf("Memory SQL cannot call %s on this server: it runs SQL given as text, which could reach the document tables", t.val)
+		// Postgres runs a one-argument function written as a column of its
+		// argument too: (x).fn is fn(x).
+		called := namesFunction ||
+			i+1 < len(toks) && toks[i+1].kind == 'p' && toks[i+1].val == "(" ||
+			i > 0 && toks[i-1].kind == 'p' && toks[i-1].val == "."
+		if (t.kind == 'w' || t.kind == 'q') && called && sqlmem.IsDeniedPostgresFunction(t.val) {
+			return fmt.Sprintf("Memory SQL cannot call %s on this server: it runs SQL given as text, or reaches past this scope, and so could reach the document tables", t.val)
 		}
 	}
 	return ""

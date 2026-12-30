@@ -471,6 +471,15 @@ is defense-in-depth):
   - use advisory locks (`pg_advisory_…`, `pg_try_advisory_…`) or large objects
     (`lo_create`, `lo_open`, `lowrite`, …) by name: both reach past the scope.
     See *Shared functions* below for what a name check cannot see;
+  - call a core function that runs SQL given as text, which would hide any of
+    the above: the `query_to_xml` / `table_to_xml` / `schema_to_xml` /
+    `database_to_xml` / `cursor_to_xml` family, `ts_stat` and `ts_rewrite` (its
+    three-`tsquery` form too). Document `query_chunks` with `sql` refuses them as
+    well;
+  - write a denied name after a dot. Postgres runs `(x).fn` as `fn(x)`, so a
+    column of your own with the name of a denied function (`set_config`,
+    `ts_stat`, `lo_open`, …) cannot be written `t.set_config`: write it without
+    the table, or rename it;
   - load code or connect out — `CREATE EXTENSION` / `CREATE LANGUAGE` / `dblink`
     are denied;
   - escalate — the scope role is a member of no privileged role, and the
@@ -670,14 +679,22 @@ Postgres lets every role call the advisory-lock and large-object functions.
 Advisory locks are one table for the whole database server: an agent could fill
 it, or hold the locks the runtime provisions scopes under. A large object is in
 no schema, so it counts toward no quota. The runtime refuses these functions by
-name, but a function body can build a call as text, past any check of names.
-Taking the functions away from `PUBLIC` in the SQL Memory database closes that.
+name, but a check of names is only as good as its list, and a function body can
+build a call as text past any list. (The Memory tool also refuses `CREATE
+FUNCTION`; a function made before that check, or by an operator, stays.) Taking
+the functions away from `PUBLIC` in the SQL Memory database bounds these calls in
+the database itself.
 
-> **Until this is done, one agent's SQL can stop the whole database server.** A
-> loop in a function body can fill the server's lock table in a single
-> operation, and repeat it. Every session on the server then fails with *out of
-> shared memory*, the main store's too if it is on the same server. The name
-> check does not prevent it, nor does resetting the connection afterwards.
+> **Until this is done, one agent's SQL that gets past the name checks can stop
+> the whole database server.** A single operation can fill the server's lock
+> table, and repeat it. Sessions on the server then fail with *out of shared
+> memory*, the main store's too if it is on the same server. Resetting the
+> connection afterwards does not prevent it.
+>
+> **The revoke does not end every way to fill that table.** Ordinary table locks
+> share it, so an agent that opens a transaction and creates thousands of tables
+> can still fill it (about 7,500 with Postgres's default settings). A database
+> server of its own for SQL Memory keeps the main store out of reach of both.
 
 Postgres lets only a superuser do it, and the admin role above is not one. Run
 this once as a superuser. It is safe on a database in use and needs no restart

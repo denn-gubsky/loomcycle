@@ -41,16 +41,6 @@ type shadowQuerier interface {
 // shadowNameRe: a shadowed name is a plain identifier, interpolated into DDL.
 var shadowNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
-// shadowReadFns are the postgres functions that run SQL handed to them as text, or
-// dump a table given by name: no view can stand in for what their argument names.
-var shadowReadFns = map[string]bool{
-	"query_to_xml": true, "query_to_xml_and_xmlschema": true, "query_to_xmlschema": true,
-	"table_to_xml": true, "table_to_xml_and_xmlschema": true, "table_to_xmlschema": true,
-	"schema_to_xml": true, "schema_to_xml_and_xmlschema": true, "schema_to_xmlschema": true,
-	"database_to_xml": true, "database_to_xml_and_xmlschema": true, "database_to_xmlschema": true,
-	"cursor_to_xml": true, "cursor_to_xmlschema": true, "ts_stat": true, "ts_rewrite": true,
-}
-
 // shadowStatsRe matches postgres's column statistics, which hold sample values of the
 // tables' columns (pg_stats most_common_vals). sqlite's are engine tables.
 var shadowStatsRe = regexp.MustCompile(`^(?:pg_stats(?:_ext(?:_exprs)?)?|pg_statistic(?:_ext(?:_data)?)?)$`)
@@ -83,7 +73,7 @@ func IsEngineTable(name string) bool {
 //     and temp; postgres the scope's schema and pg_temp*) or whose name Y is a shadowed
 //     table: the real table would be read instead of its view;
 //   - the engines' column statistics, which hold sample values of the columns;
-//   - on postgres, the functions that run SQL given as text (shadowReadFns).
+//   - on postgres, the functions that run SQL given as text (pgQueryTextFns).
 //
 // An alias's column (c.title) is neither, and passes. A statement postgres's tokenizer
 // cannot read plainly is refused.
@@ -131,7 +121,7 @@ func shadowBypass(statement string, views []ShadowView, d dialect, schemas []str
 			if IsEngineTable(strings.ToLower(t.text)) {
 				return nil, refuse("%s reads the database file beneath its tables (pages, statistics, the schema catalog); it is not readable in this read", strings.ToLower(t.text))
 			}
-			if d == dialectPostgres && shadowReadFns[n] {
+			if d == dialectPostgres && pgQueryTextFns[n] {
 				return nil, refuse("%s runs SQL given as text, or dumps a table by name; it is not allowed in this read", n)
 			}
 			if shadowed[n] {

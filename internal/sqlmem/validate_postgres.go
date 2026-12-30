@@ -52,6 +52,28 @@ const pgAdvisoryFnPattern = `pg_(?:try_)?advisory_\w+`
 
 var pgAdvisoryFnRe = regexp.MustCompile(`^` + pgAdvisoryFnPattern + `$`)
 
+// pgQueryTextFnNames are the core functions that run SQL given to them as text,
+// or read a table given by name: no check of names sees into the argument, so any
+// other denied call could be made through one. The list was checked by calling
+// every core function that takes text with SQL as the argument (Postgres 18).
+const pgQueryTextFnNames = `query_to_xml|query_to_xmlschema|query_to_xml_and_xmlschema|` +
+	`cursor_to_xml|cursor_to_xmlschema|` +
+	`table_to_xml|table_to_xmlschema|table_to_xml_and_xmlschema|` +
+	`schema_to_xml|schema_to_xmlschema|schema_to_xml_and_xmlschema|` +
+	`database_to_xml|database_to_xmlschema|database_to_xml_and_xmlschema|` +
+	`ts_stat|ts_rewrite`
+
+// pgQueryTextFns is pgQueryTextFnNames as a set.
+var pgQueryTextFns = func() map[string]bool {
+	m := map[string]bool{}
+	for _, n := range strings.Split(pgQueryTextFnNames, "|") {
+		m[n] = true
+	}
+	return m
+}()
+
+const pgDeniedCallPattern = pgServerFnNames + `|` + pgQueryTextFnNames + `|` + pgAdvisoryFnPattern
+
 // pgServerFnRe matches a call to a denied server-side function anywhere in the
 // statement. Applied to maskStringLiterals output so a value mentioning the
 // name is not a false positive. It covers BOTH the bare name (word-boundary
@@ -65,8 +87,8 @@ var pgAdvisoryFnRe = regexp.MustCompile(`^` + pgAdvisoryFnPattern + `$`)
 // The second form is attribute notation: Postgres runs a one-argument function
 // written as a column of its argument, (expr).fn, with no "(" after the name.
 var pgServerFnRe = regexp.MustCompile(
-	`(?i)(?:\b(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)\b|"(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)")\s*\(` +
-		`|\.\s*(?:(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)\b|"(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)")`,
+	`(?i)(?:\b(?:` + pgDeniedCallPattern + `)\b|"(?:` + pgDeniedCallPattern + `)")\s*\(` +
+		`|\.\s*(?:(?:` + pgDeniedCallPattern + `)\b|"(?:` + pgDeniedCallPattern + `)")`,
 )
 
 // pgSetConfigRe matches a set_config(...) call: the one way a statement the
@@ -117,7 +139,7 @@ func routineSetsSetting(trimmed string) bool {
 
 // pgDeniedFns are the server functions an agent statement may not call:
 // file, large-object and cross-database I/O, and set_config (pgDeniedFn adds
-// the advisory locks).
+// the advisory locks and the functions that run SQL given as text).
 var pgDeniedFns = func() map[string]bool {
 	m := map[string]bool{"set_config": true}
 	for _, n := range strings.Split(pgServerFnNames, "|") {
@@ -128,13 +150,22 @@ var pgDeniedFns = func() map[string]bool {
 
 // pgDeniedFn reports whether name, in lower case, is a function an agent
 // statement may not call.
-func pgDeniedFn(name string) bool { return pgDeniedFns[name] || pgAdvisoryFnRe.MatchString(name) }
+func pgDeniedFn(name string) bool {
+	return pgDeniedFns[name] || pgQueryTextFns[name] || pgAdvisoryFnRe.MatchString(name)
+}
+
+// IsDeniedPostgresFunction reports whether name, in lower case, is a function no
+// agent statement may call on the postgres tier. The one list: the validator, the
+// shadowed reads and the Memory tool's document guard all go by it.
+func IsDeniedPostgresFunction(name string) bool { return pgDeniedFn(name) }
 
 // errDeniedFn is the refusal of a denied function.
 func errDeniedFn(name string) error {
 	switch {
 	case name == "set_config":
 		return refuse("set_config is denied — the scope's settings (memory, timeouts, search path) are fixed by the runtime")
+	case pgQueryTextFns[name]:
+		return refuse("%s is denied — it runs SQL given as text, or reads a table given by name, which cannot be checked; write the query itself", name)
 	case pgAdvisoryFnRe.MatchString(name):
 		return refuse("advisory locks are denied — they are shared by every scope on the database server; use a transaction (sql_begin) and row locks (SELECT … FOR UPDATE)")
 	}
@@ -229,7 +260,7 @@ func pgTokenDenies(raw string, readOnly bool) (handled bool, err error) {
 			// A routine's body is a string, and code. Best effort: a body may
 			// build a call as text (postgres_shared_fns.go says what bounds it).
 			if routine && t.kind == tokString && pgBodyCallsDenied(t.text) {
-				return true, refuse("the function's body calls a denied server-side function (advisory locks, file / large-object I/O, dblink or set_config)")
+				return true, refuse("the function's body calls a denied server-side function (advisory locks, file / large-object I/O, dblink, set_config, or one that runs SQL given as text)")
 			}
 			if t.kind != tokIdent {
 				continue
@@ -278,7 +309,7 @@ func postgresStatementDenies(raw, trimmed string, readOnly bool) error {
 	}
 	masked := maskStringLiterals(trimmed)
 	if pgServerFnRe.MatchString(masked) {
-		return refuse("this statement calls a denied server-side function (advisory locks, file / large-object I/O or dblink) — it can reach outside the scope")
+		return refuse("this statement calls a denied server-side function (advisory locks, file / large-object I/O, dblink, or one that runs SQL given as text) — it can reach outside the scope")
 	}
 	if pgSetConfigRe.MatchString(masked) {
 		return refuse("set_config is denied — the scope's settings (memory, timeouts, search path) are fixed by the runtime")
