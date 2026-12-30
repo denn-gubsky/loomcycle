@@ -30,8 +30,8 @@ function stubServer(app: object, gates: object[], sessionGate: string | null) {
 
 let root: Root | null = null;
 
-async function mount(): Promise<HTMLElement> {
-  window.history.replaceState(null, "", "/ui/login?" + new URLSearchParams({ oauth }).toString());
+async function mount(query: Record<string, string> = { oauth }): Promise<HTMLElement> {
+  window.history.replaceState(null, "", "/ui/login?" + new URLSearchParams(query).toString());
   try {
     window.sessionStorage.clear();
   } catch {
@@ -80,5 +80,22 @@ describe("LoginView for an app that names its gates", () => {
     const el = await mount();
     expect(window.location.pathname).toBe("/ui/login");
     expect(el.textContent).toContain("Board asks you to sign in again");
+  });
+});
+
+describe("LoginView after a refusal", () => {
+  const href = (el: HTMLElement) => new URL(el.querySelector("a.login-btn")!.getAttribute("href")!, "https://lc.example");
+
+  it("asks the provider for another account and keeps the app", async () => {
+    stubServer({ label: "Board", destination: "board.example" }, [entra], null);
+    const el = await mount({ oauth, error: "login_failed", gate: "entra" });
+    expect(el.textContent).toContain("You can try again with another account.");
+    expect(href(el).searchParams.get("another_account")).toBe("1");
+    expect(href(el).searchParams.get("return_to")).toBe("/ui/login?" + new URLSearchParams({ oauth }).toString());
+  });
+
+  it("does not on a first visit", async () => {
+    stubServer({ label: "Board", destination: "board.example" }, [entra], null);
+    expect(href(await mount()).searchParams.has("another_account")).toBe(false);
   });
 });
