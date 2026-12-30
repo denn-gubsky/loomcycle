@@ -596,7 +596,8 @@ func extractBearer(r *http.Request, strict bool) (string, bool) {
 // authentication on, it stays on. An admin token can end with nobody
 // deciding to open the server — its rotation grace or its expiry runs out,
 // or a replica whose config has its own admin credential retires it — and
-// that must refuse every request, not admit it as the operator. Open mode is
+// that must refuse a request with no credential, not admit it as the
+// operator. Live non-admin tokens and sessions keep working. Open mode is
 // entered only at a boot that finds no credential, under the boot checks.
 func (s *Server) authConfiguredErr(ctx context.Context) (bool, error) {
 	on, err := s.authConfiguredUnder(ctx, s.cfg())
@@ -630,8 +631,10 @@ func (s *Server) logAuthLost(ctx context.Context) {
 		return
 	}
 	slog.ErrorContext(ctx, "auth: no admin credential is left: the last admin operator token was retired or expired, "+
-		"and no LOOMCYCLE_AUTH_TOKEN or config principal is set. The server stays closed and answers 401. "+
-		"To get back in, set LOOMCYCLE_AUTH_TOKEN or declare a substrate:admin principal, then restart")
+		"and no LOOMCYCLE_AUTH_TOKEN or config principal is set. This server stays closed: a request without a live "+
+		"non-admin token or session gets 401, and nobody can administer it. To get back in, set LOOMCYCLE_AUTH_TOKEN "+
+		"or declare a substrate:admin principal, then restart. Do NOT restart without one: the server would come up "+
+		"in open mode, serving every route to anyone, on a loopback listener or with LOOMCYCLE_ALLOW_OPEN_MODE=1")
 }
 
 // authConfigured is the request-path form of authConfiguredErr, and it fails

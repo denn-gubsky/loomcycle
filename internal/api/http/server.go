@@ -859,8 +859,9 @@ type Server struct {
 	// per-request check (RFC FA P5); usable at its zero value.
 	tenantPolicyCache tenantPolicyCache
 	// authSeen is set once this process has seen authentication configured,
-	// and never cleared: from then on losing the last credential refuses
-	// every request instead of opening the server (authConfiguredErr).
+	// and never cleared: from then on losing the last admin token refuses
+	// unauthenticated requests instead of opening the server
+	// (authConfiguredErr).
 	// authLostLoggedAt (unix nanos) rate-limits the error saying so.
 	authSeen         atomic.Bool
 	authLostLoggedAt atomic.Int64

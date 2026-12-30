@@ -356,15 +356,19 @@ func (s *Store) OperatorTokenDefRetireKeepingAdmin(ctx context.Context, defID st
 	if retiredAt.IsZero() {
 		return false, fmt.Errorf("operator_token_def retire: retired_at required")
 	}
-	tx, err := s.pool.Begin(ctx)
+	// READ COMMITTED whatever the database defaults to: each statement then
+	// takes its own snapshot, so the count below, run once the lock is
+	// granted, sees what the previous holder committed. Taking the lock first
+	// is not enough under REPEATABLE READ: the SELECT that waits for it fixes
+	// the transaction's snapshot before it waits.
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	// One such retire at a time, on every replica. A lock of its own, not row
 	// locks: two retires of two different rows would each lock their own and
-	// still see the other's as live. Under READ COMMITTED the count below
-	// takes a new snapshot, so it sees what the previous holder committed.
+	// still see the other's as live.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('loomcycle/operator-token-last-admin', 0))`); err != nil {
 		return false, err
 	}

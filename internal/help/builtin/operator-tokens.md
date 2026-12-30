@@ -332,12 +332,15 @@ tokens; if none of the declared principals has it, add one or set
 `LOOMCYCLE_AUTH_TOKEN` when you need an admin.
 
 A running server never goes back to open mode. If its last admin token
-ends (retired on another replica, or expired) and nothing else
-authenticates, every request gets `401` and the log says so at error
+ends (retired on another replica, or expired), a request with no live
+credential gets `401`; live non-admin tokens and their sessions keep
+working, but nobody can administer the server. The log says so at error
 level. To get back in, set `LOOMCYCLE_AUTH_TOKEN` or declare a
 `substrate:admin` principal, then restart. Do not restart without one: a
 boot that finds no live admin token is an open-mode boot, refused beyond
-loopback but served on loopback, a reverse proxy in front included.
+loopback unless `LOOMCYCLE_ALLOW_OPEN_MODE=1`, but served on loopback, a
+reverse proxy in front included. That holds for any replica that boots
+then, and whoever reaches it can mint an admin token every replica takes.
 
 ## Migration from LOOMCYCLE_AUTH_TOKEN (zero-disruption)
 

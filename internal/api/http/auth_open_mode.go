@@ -59,9 +59,9 @@ func (s *Server) PersonalWorkersOn() bool {
 //     do not count here: one can be retired right after the reload — by
 //     another replica whose config still has an admin principal, or inside
 //     this reload's own check-to-swap window — and this replica would then
-//     serve every route unauthenticated, on an address the boot check refused
-//     to open, with nothing to notice (no open-mode warning runs once boot
-//     saw auth on). The cost: a reload cannot drop every principal of a
+//     refuse everyone without a non-admin token (authConfiguredErr never goes
+//     back to open), with nobody able to administer it, and a restart could
+//     come up in open mode. The cost: a reload cannot drop every principal of a
 //     server that relies on admin tokens alone; that takes a restart.
 //   - the admin credential (RFC ES C1). When the running config holds one (the
 //     legacy secret or an admin principal that can log in), the new one must
@@ -73,10 +73,10 @@ func (s *Server) PersonalWorkersOn() bool {
 func (s *Server) refuseReloadLosingAuth(candidate *config.Config) error {
 	cur := s.cfg()
 	if configAuthenticates(cur) && !configAuthenticates(candidate) {
-		return errors.New("the new config declares no principals and sets no LOOMCYCLE_AUTH_TOKEN, so the " +
-			"server would fall into open mode as soon as no admin operator token is left (tokens do not count " +
-			"here: one can be retired at any moment). Keep a principal, set LOOMCYCLE_AUTH_TOKEN, or restart " +
-			"to change how the server authenticates")
+		return errors.New("the new config declares no principals and sets no LOOMCYCLE_AUTH_TOKEN, so as soon " +
+			"as no admin operator token is left nobody could administer the server, and a restart could bring it " +
+			"up in open mode (tokens do not count here: one can be retired at any moment). Keep a principal, set " +
+			"LOOMCYCLE_AUTH_TOKEN, or restart to change how the server authenticates")
 	}
 	if configAdmin(cur) && !configAdmin(candidate) {
 		return errors.New("the new config would leave no admin credential in config: it drops the last " +

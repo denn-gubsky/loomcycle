@@ -16,8 +16,8 @@ import (
 )
 
 // A server that has seen authentication on never serves open mode again: when
-// the last admin token goes (retired, or expired) every request is a 401,
-// until a restart with a credential.
+// the last admin token goes (retired, or expired) a request with no credential
+// is a 401, until a restart with one. Live non-admin tokens keep working.
 
 // assertClosed asks the open-mode decision everywhere this package makes it.
 func assertClosed(t *testing.T, s *Server, when string) {
@@ -43,6 +43,7 @@ func assertClosed(t *testing.T, s *Server, when string) {
 func TestAuthMiddleware_LastAdminTokenRetiredFailsClosed(t *testing.T) {
 	s, st := tokenAuthServer(t, "")
 	seedToken(t, st, "lct_admin", "default", "root", []string{auth.ScopeAdmin}, time.Time{})
+	seedToken(t, st, "lct_member", "default", "member", []string{auth.ScopeRunsRead}, time.Time{})
 	assertClosed(t, s, "with the token live")
 
 	var logs bytes.Buffer
@@ -54,8 +55,19 @@ func TestAuthMiddleware_LastAdminTokenRetiredFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertClosed(t, s, "after the last admin token retired")
+	// A live non-admin token still signs in.
+	var reached bool
+	req := httptest.NewRequest(http.MethodGet, "/v1/_me", nil)
+	req.Header.Set("Authorization", "Bearer lct_member")
+	s.authMiddleware(passthroughHandler(&reached)).ServeHTTP(httptest.NewRecorder(), req)
+	if !reached {
+		t.Error("a live non-admin token was refused after the last admin token ended")
+	}
 	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "LOOMCYCLE_AUTH_TOKEN") {
 		t.Errorf("losing the last credential should log an error naming the way back, got:\n%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "LOOMCYCLE_ALLOW_OPEN_MODE") {
+		t.Errorf("the error should warn that a restart without a credential may open the server, got:\n%s", logs.String())
 	}
 	if n := strings.Count(logs.String(), "level=ERROR"); n > 1 {
 		t.Errorf("the error was logged %d times for a handful of requests, want it rate-limited", n)
