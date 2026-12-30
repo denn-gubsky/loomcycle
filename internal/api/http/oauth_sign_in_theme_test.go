@@ -194,3 +194,41 @@ func TestAuthgateLinkInfo_CarriesTheNamedAppsColours(t *testing.T) {
 	}
 	checkAcmeColors(t, app)
 }
+
+func TestAuthgateResetInfo_CarriesTheNamedAppsColours(t *testing.T) {
+	f := newGateFixture(t)
+	addConfigClients(f.srv, coloredClient(t))
+	f.addUser(t, "acme", "carol", "isolated")
+	f.addLogin(t, "acme", "carol", "local", "carol")
+	_, res := f.call(t, bAcmeOp, "POST", "/v1/_authgate/local/resets", `{"subject":"carol","app":"acme-app"}`)
+	code := codeOf(t, res["url"].(string), password.ResetPrefix)
+	c, info := f.browser(t).do("POST", "/v1/_auth/reset/info", jsonBody(t, map[string]string{"code": code, "app": "acme-app"}))
+	app, _ := info["app"].(map[string]any)
+	if c != http.StatusOK {
+		t.Fatalf("info = %d %v", c, info)
+	}
+	checkAcmeColors(t, app)
+}
+
+// An external gate's sign-in refused after its login state was read comes
+// back to a login page that still knows the app and its theme.
+func TestExternalLogin_ARefusalKeepsTheAppRequestAndItsTheme(t *testing.T) {
+	g := newExtGate(t, "hr", acmeMap(), config.AuthExternalGate{CallbackURL: "https://gate.example/login"})
+	f := extFixture(t, g)
+	f.createClientDef(t, "runtimeapp", "acme")
+	q := url.Values{"client_id": {"runtimeapp"}, "redirect_uri": {"https://runtimeapp.example.com/cb"}, "ui_theme": {"dark"}}
+	hc := browserFor(t)
+	code, state := beginLogin(t, f, hc, "hr", "/ui/login?"+url.Values{"oauth": {q.Encode()}}.Encode())
+	if code != http.StatusSeeOther || state == "" || strings.HasPrefix(state, "error:") {
+		t.Fatalf("begin: %d %q", code, state)
+	}
+	// The assertion names another login, so the gate's answer is refused.
+	resp := completeLogin(t, f, hc, "hr", state, g.sign(t, "login", map[string]any{"login_state": "another"}, nil))
+	if !refusedToLoginPage(resp) {
+		t.Fatalf("complete: %d to %q, want a refusal", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	loc := resp.Header.Get("Location")
+	if app := loginAppAt(t, f.srv, loc); app["label"] != "runtimeapp" || app["ui_theme"] != "dark" {
+		t.Fatalf("%s: app = %v", loc, app)
+	}
+}
