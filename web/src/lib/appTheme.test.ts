@@ -8,7 +8,7 @@ import { themeFromAddress } from "./appTheme";
 // has its own copy of the rule: both are checked against the same addresses.
 
 const html = readFileSync("index.html", "utf8");
-const inline = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
+const inline = new DOMParser().parseFromString(html, "text/html").querySelector("script:not([src])")!.textContent!;
 
 const login = (theme: string) => "/ui/login?" + new URLSearchParams({ oauth: "client_id=acme-app&ui_theme=" + theme });
 
