@@ -11522,14 +11522,14 @@ func (s *Store) DynamicAgentGet(ctx context.Context, tenantID, name string) (sto
 	return a, nil
 }
 
-func (s *Store) DynamicAgentList(ctx context.Context) ([]store.DynamicAgent, error) {
+func (s *Store) DynamicAgentList(ctx context.Context, tenantID string, all bool) ([]store.DynamicAgent, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT tenant_id, name, definition, created_at, expires_at, COALESCE(description, ''), creator_subject, creator_class
 		FROM dynamic_agents
-		WHERE expires_at = 0 OR expires_at > ?
+		WHERE (expires_at = 0 OR expires_at > ?) AND (? OR tenant_id IN (?, ''))
 		ORDER BY created_at DESC
 		LIMIT 200
-	`, time.Now().UnixNano())
+	`, time.Now().UnixNano(), all, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("dynamic_agents: list: %w", err)
 	}

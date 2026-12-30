@@ -5351,9 +5351,10 @@ type DynamicAgentStore interface {
 	// yet. RFC N: tenantID "" = the shared/operator/legacy tenant.
 	DynamicAgentGet(ctx context.Context, tenantID, name string) (DynamicAgent, error)
 
-	// DynamicAgentList enumerates non-expired dynamic agents.
-	// Capped at 200 rows ordered by created_at DESC.
-	DynamicAgentList(ctx context.Context) ([]DynamicAgent, error)
+	// DynamicAgentList enumerates the non-expired dynamic agents tenantID's
+	// runs resolve: its own and the shared tier's (""), or every tenant's
+	// when all is set. Capped at 200 of those, ordered by created_at DESC.
+	DynamicAgentList(ctx context.Context, tenantID string, all bool) ([]DynamicAgent, error)
 
 	// DynamicAgentDelete removes the registration of (tenantID, name) whose
 	// CreatedAt is seen, the one the caller judged. False: it is gone, or
