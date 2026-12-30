@@ -238,7 +238,7 @@ func GateInvitationRedeem(ctx context.Context, db DB, id string, ident store.Use
 		if err != nil {
 			return err
 		}
-		err = linkIdentity(ctx, tx, ident, inv.BringsBack)
+		_, err = linkIdentity(ctx, tx, ident, inv.BringsBack)
 		if IsUniqueViolation(err) || errors.Is(err, store.ErrIdentityUnlinked) {
 			return errNotRedeemed
 		}

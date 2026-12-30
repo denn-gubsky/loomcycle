@@ -189,6 +189,52 @@ func testUserIdentityLinkOfAnUnlinkedAccountNeedsWhoUnlinkedIt(t *testing.T, s s
 	}
 }
 
+// Linking an unlinked account again: a link by claim stays one, and the user's
+// own keeps what it said.
+func testUserIdentityLinkKeepsWhatTheLinkSaid(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	const claim, person, operator = store.IdentityLandedByClaim, store.IdentityLandedByPerson, store.IdentityLandedByOperator
+	for i, c := range []struct {
+		was, now   string
+		asOperator bool
+		want       string
+	}{
+		{claim, operator, true, claim},
+		{claim, person, false, claim},
+		{"", person, false, ""},
+		{"", operator, true, operator},
+		{store.IdentityLandedByInvitation, claim, false, claim},
+	} {
+		id := googleSignIn("acme", fmt.Sprintf("u-%d", i), fmt.Sprintf("g-%d", i), pwgT0)
+		id.LandedBy = c.was
+		if err := s.UserIdentityCreate(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.UserIdentityUnlink(ctx, "acme", id.Subject, invGate, c.asOperator, pwgT0); err != nil || !ok {
+			t.Fatalf("unlink = %v, %v", ok, err)
+		}
+		if gone, _, err := s.UserIdentityUnlinked(ctx, "acme", invGate, id.Issuer, id.ExternalSubject); err != nil || gone.LandedBy != c.was {
+			t.Errorf("unlinked = %+v, %v; want landed by %q", gone, err, c.was)
+		}
+		id.LandedBy = c.now
+		if err := s.UserIdentityLink(ctx, id, c.asOperator); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.UserIdentityGet(ctx, invGate, id.Issuer, id.ExternalSubject); err != nil || got.LandedBy != c.want {
+			t.Errorf("%q linked again by %q = %+v, %v; want %q", c.was, c.now, got, err, c.want)
+		}
+	}
+	// A sign-in replaces it only when it says something.
+	for _, c := range [][2]string{{"", operator}, {claim, claim}, {"", claim}} {
+		if err := s.UserIdentityRecordLogin(ctx, invGate, "https://idp", "g-3", "", false, c[0], pwgT0); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.UserIdentityGet(ctx, invGate, "https://idp", "g-3"); err != nil || got.LandedBy != c[1] {
+			t.Errorf("after a sign-in saying %q = %+v, %v; want %q", c[0], got, err, c[1])
+		}
+	}
+}
+
 // What an invitation has to be to let an unlinked account back in: made after
 // the unlink, and by an operator when an operator unlinked it. A refused one
 // changes nothing.
@@ -399,5 +445,53 @@ func testOAuthIssuingGateRoundTripsAndEndsWithTheGate(t *testing.T, s store.Stor
 	ids, err := s.OAuthFamilyRevokeSubjectGate(ctx, "acme", "alice", "google", "gate_unlinked", pwgT0.Add(time.Minute))
 	if err != nil || !reflect.DeepEqual(ids, []string{"f-pasted"}) {
 		t.Fatalf("revoked %v, %v; want [f-pasted]", ids, err)
+	}
+}
+
+// How an identity was linked is kept by both ways a gate links one, and an
+// account's unlinks are found in every tenant.
+func testUserIdentityLandedByAndUnlinksOfAnAccount(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	const iss = "https://idp.example.test"
+	row := store.UserIdentityRow{TenantID: "acme", Subject: "alice", Gate: "oidc", Issuer: iss, ExternalSubject: "sub-1",
+		CreatedAt: pwgT0, LandedBy: store.IdentityLandedByClaim}
+	if err := s.UserIdentityCreate(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.UserIdentityGet(ctx, "oidc", iss, "sub-1"); err != nil || got.LandedBy != store.IdentityLandedByClaim {
+		t.Fatalf("get = %+v, %v", got, err)
+	}
+	for _, list := range []func() ([]store.UserIdentityRow, error){
+		func() ([]store.UserIdentityRow, error) { return s.UserIdentityListSubject(ctx, "acme", "alice") },
+		func() ([]store.UserIdentityRow, error) { return s.UserIdentityListGate(ctx, "oidc") },
+	} {
+		if got, err := list(); err != nil || len(got) != 1 || got[0].LandedBy != store.IdentityLandedByClaim {
+			t.Fatalf("list = %+v, %v", got, err)
+		}
+	}
+	if gone, err := s.UserIdentityUnlinkListAccount(ctx, "oidc", iss, "sub-1"); err != nil || gone == nil || len(gone) != 0 {
+		t.Fatalf("before an unlink = %v, %v; want an empty slice", gone, err)
+	}
+	if _, ok, err := s.UserIdentityUnlink(ctx, "acme", "alice", "oidc", true, pwgT0.Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("unlink = %v, %v", ok, err)
+	}
+	row.TenantID, row.Subject, row.LandedBy = "beta", "bob", store.IdentityLandedByPerson
+	if err := s.UserIdentityLink(ctx, row, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.UserIdentityGet(ctx, "oidc", iss, "sub-1"); err != nil || got.LandedBy != store.IdentityLandedByPerson {
+		t.Fatalf("linked = %+v, %v", got, err)
+	}
+	if _, ok, err := s.UserIdentityUnlink(ctx, "beta", "bob", "oidc", false, pwgT0.Add(2*time.Hour)); err != nil || !ok {
+		t.Fatalf("unlink = %v, %v", ok, err)
+	}
+	gone, err := s.UserIdentityUnlinkListAccount(ctx, "oidc", iss, "sub-1")
+	if err != nil || len(gone) != 2 || gone[0].TenantID != "beta" || gone[1].TenantID != "acme" {
+		t.Fatalf("unlinks = %+v, %v; want beta's, then acme's", gone, err)
+	}
+	for name, k := range map[string][3]string{"gate": {"okta", iss, "sub-1"}, "issuer": {"oidc", "", "sub-1"}, "account": {"oidc", iss, "sub-2"}} {
+		if gone, err := s.UserIdentityUnlinkListAccount(ctx, k[0], k[1], k[2]); err != nil || len(gone) != 0 {
+			t.Errorf("another %s = %v, %v", name, gone, err)
+		}
 	}
 }

@@ -3,7 +3,7 @@ package http
 // authgate_oidc.go — RFC FA P1: the redirect-login routes and the OIDC gates
 // behind them.
 //
-//	GET /v1/_auth/login/{gate}?return_to=&reauth=1   start: login cookie + state row, 303 to the provider
+//	GET /v1/_auth/login/{gate}?return_to=&reauth=1&another_account=1   start: login cookie + state row, 303 to the provider
 //	GET /v1/_auth/complete/{gate}?code=&state=       callback: consume the state, verify, provision, session
 //
 // The login-state machinery here is the shared one for every redirect gate
@@ -249,8 +249,13 @@ func (s *Server) handleRedirectLogin(w http.ResponseWriter, r *http.Request) {
 		loginRedirect(w, r, name, "too_many_attempts", appRequest)
 		return
 	}
+	prompt := returnToPrompt(returnTo)
+	if r.URL.Query().Get("another_account") == "1" && prompt != authgate.PromptLogin {
+		// An app's prompt=login stays: it already asks for more.
+		prompt = authgate.PromptAnotherAccount
+	}
 	u, err := s.beginRedirectLogin(w, r, cfg, gate, loginStart{purpose: store.LoginPurposeLogin, returnTo: returnTo,
-		reauth: r.URL.Query().Get("reauth") == "1", prompt: returnToPrompt(returnTo)})
+		reauth: r.URL.Query().Get("reauth") == "1", prompt: prompt})
 	if err != nil {
 		slog.Error("auth: starting a sign-in failed", "gate", name, "err", err)
 		loginRedirect(w, r, name, "gate_unavailable", appRequest)
@@ -369,7 +374,7 @@ func (s *Server) handleRedirectComplete(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := s.establishSession(w, r, sessionIdentity{TenantID: out.TenantID, Subject: out.Subject, Gate: name,
-		AMR: a.AMR, AuthTime: a.AuthTime}); err != nil {
+		AMR: a.AMR, AuthTime: a.AuthTime, LandedBy: out.LandedBy}); err != nil {
 		slog.Error("auth: creating a Web UI session failed", "gate", name, "err", err)
 		loginRedirect(w, r, name, "gate_unavailable", appRequestOf(row.ReturnTo))
 		return

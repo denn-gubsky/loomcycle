@@ -122,6 +122,12 @@ type AuthIdentityMapConfig struct {
 	// tenant through AllowedTenants; a value not listed is refused.
 	TenantClaim    string            `yaml:"tenant_claim,omitempty"`
 	AllowedTenants map[string]string `yaml:"allowed_tenants,omitempty"`
+	// Tenants, Rules and Otherwise (OIDC gates only, RFC JK) replace Tenant
+	// and TenantClaim: the gate may land people in any of Tenants, and the
+	// rules say who goes where (auth_tenant_rules.go).
+	Tenants   []string               `yaml:"tenants,omitempty"`
+	Rules     []AuthTenantRuleConfig `yaml:"rules,omitempty"`
+	Otherwise *AuthOtherwiseConfig   `yaml:"otherwise,omitempty"`
 	// Subject is the claim the subject is built from (default sub). The
 	// subject is always "<gate>:<value>" (D5).
 	Subject string `yaml:"subject,omitempty"`
@@ -187,7 +193,14 @@ type AuthIdentityMap struct {
 	Tenant         string
 	TenantClaim    string
 	AllowedTenants map[string]string
-	SubjectClaim   string
+	// Tenants is set for a gate that sends people to several tenants by Rules
+	// (RFC JK); Tenant, TenantClaim and Provision are then empty.
+	// OtherwiseTenant is where an account no rule knows waits for approval,
+	// "" to refuse it.
+	Tenants         []string
+	Rules           []AuthTenantRule
+	OtherwiseTenant string
+	SubjectClaim    string
 	// SyncGroups is set when a groups block is configured.
 	SyncGroups      bool
 	GroupsClaim     string
@@ -220,6 +233,9 @@ func (m *AuthIdentityMap) LandsIn(tenant string) bool {
 	}
 	if m.Tenant != "" {
 		return m.Tenant == tenant
+	}
+	if slices.Contains(m.Tenants, tenant) {
+		return true
 	}
 	for _, t := range m.AllowedTenants {
 		if t == tenant {
@@ -378,6 +394,10 @@ func resolveIdentityMap(gate string, m *AuthIdentityMapConfig, floor AuthNewUser
 	}
 	tenant, claim := strings.TrimSpace(m.Tenant), strings.TrimSpace(m.TenantClaim)
 	switch {
+	case len(m.Tenants) > 0:
+		if err := resolveTenantRules(where, m, floor, trusted, out); err != nil {
+			return nil, err
+		}
 	case tenant != "" && claim != "":
 		return nil, fmt.Errorf("%s: set tenant or tenant_claim, not both", where)
 	case tenant != "":
@@ -424,6 +444,10 @@ func resolveIdentityMap(gate string, m *AuthIdentityMapConfig, floor AuthNewUser
 			return nil, fmt.Errorf("%s.subject: %q is not a claim name", where, s)
 		}
 		out.SubjectClaim = s
+	}
+	if out.SeveralTenants() {
+		// Provisioning and what a user starts with are each rule's.
+		return out, nil
 	}
 	switch p := strings.TrimSpace(m.Provision); p {
 	case "":
@@ -578,6 +602,11 @@ func checkSubjectClaim(gate, kind, preset string, m *AuthIdentityMapConfig) erro
 func checkIdentityKey(gate, kind, preset string, m *AuthIdentityMapConfig) error {
 	if err := checkSubjectClaim(gate, kind, preset, m); err != nil {
 		return err
+	}
+	if m != nil {
+		if err := checkTenantRules(gate, kind, preset, m); err != nil {
+			return err
+		}
 	}
 	return checkInvitations(gate, kind, preset, m)
 }

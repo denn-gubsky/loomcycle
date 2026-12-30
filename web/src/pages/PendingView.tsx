@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { signOut } from "../lib/uiSession";
+import { ANOTHER_ACCOUNT_LOGIN } from "../lib/oidcGate";
 import { useAccessT } from "../i18n/access";
+
+// signOutToAnotherAccount: whoever signs out while waiting for approval wants to
+// come in as somebody else, and the provider would answer with the same
+// account. A provider's own end-session page is followed as it is.
+export const signOutToAnotherAccount = () =>
+  signOut(fetch, (next) => window.location.assign(next === "/ui/login" ? ANOTHER_ACCOUNT_LOGIN : next));
 
 // PendingView is /ui/pending: a person an identity provider let in, whose
 // account an operator has not approved yet (RFC FA §3.7a). The session they
@@ -45,7 +52,7 @@ export default function PendingView() {
                 ? t.rich("access.signin.pending.bodyAs", { subject: <code>{subject}</code> })
                 : t("access.signin.pending.body")}
             </p>
-            <button className="login-btn" type="button" onClick={() => void signOut()}>
+            <button className="login-btn" type="button" onClick={() => void signOutToAnotherAccount()}>
               {t("access.signin.signOut")}
             </button>
           </>

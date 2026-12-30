@@ -488,6 +488,8 @@ type sessionIdentity struct {
 	Subject  string
 	Gate     string
 	AMR      []string
+	// LandedBy goes in the sign-in's audit record: see landing.by.
+	LandedBy string
 	// Passkey is the credential id a passkey-gate sign-in used (RFC FA P6);
 	// the session is bound to that passkey.
 	Passkey []byte
@@ -591,7 +593,7 @@ func (s *Server) establishSessionID(w http.ResponseWriter, r *http.Request, iden
 	http.SetCookie(w, expiredCookie(webui.LegacyBearerCookie, secure))
 	s.recordAuthEvent(audit.Event{
 		Action: "auth_login", ActorTenant: ident.TenantID, ActorSubject: ident.Subject,
-		AuthGate: ident.Gate, AuthAMR: ident.AMR, SourceAddr: s.clientSource(r),
+		AuthGate: ident.Gate, AuthAMR: ident.AMR, AuthLandedBy: ident.LandedBy, SourceAddr: s.clientSource(r),
 	})
 	// Whatever the gate, the address is one a person signs in from. A
 	// guessable credential was reported where it was checked.

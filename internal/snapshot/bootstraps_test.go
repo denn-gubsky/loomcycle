@@ -100,7 +100,8 @@ func TestRoundTrip_AnUnlinkedAccountStaysUnlinked(t *testing.T) {
 			ctx := context.Background()
 			src, dst := b.open(t), b.open(t)
 			ident := func(sub string) store.UserIdentityRow {
-				return store.UserIdentityRow{TenantID: "acme", Subject: "google:" + sub, Gate: "google", Issuer: "https://idp", ExternalSubject: sub}
+				return store.UserIdentityRow{TenantID: "acme", Subject: "google:" + sub, Gate: "google", Issuer: "https://idp", ExternalSubject: sub,
+					LandedBy: store.IdentityLandedByClaim}
 			}
 			for _, sub := range []string{"1", "2"} {
 				if err := src.UserIdentityCreate(ctx, ident(sub)); err != nil {
@@ -118,8 +119,8 @@ func TestRoundTrip_AnUnlinkedAccountStaysUnlinked(t *testing.T) {
 				t.Fatalf("warnings = %v", res.Warnings)
 			}
 			for sub, want := range map[string]bool{"1": true, "2": false} {
-				if row, got, err := dst.UserIdentityUnlinked(ctx, "acme", "google", "https://idp", sub); err != nil || got != want || row.ByOperator != want {
-					t.Errorf("account %s unlinked on the target = %v (%+v), %v; want %v, by an operator", sub, got, row, err, want)
+				if row, got, err := dst.UserIdentityUnlinked(ctx, "acme", "google", "https://idp", sub); err != nil || got != want || row.ByOperator != want || (row.LandedBy == store.IdentityLandedByClaim) != want {
+					t.Errorf("account %s unlinked on the target = %v (%+v), %v; want %v, by an operator, of a link by claim", sub, got, row, err, want)
 				}
 			}
 		})

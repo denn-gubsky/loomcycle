@@ -2263,10 +2263,11 @@ func toolResultText(m providers.Message) string {
 // fresh request's is; the transport is the one the run's request arrived on,
 // which a rule's condition may name.
 //
-// No record: the run started with no set in force (no principal, or a store
-// fault in compat or shadow mode), or before the record existed. It resumes
+// No record: the run started with no caller to hold it to (open mode, a
+// trigger with no owner), or before the record existed. It resumes
 // unnarrowed, as every resumed run did before — so a run paused before this
-// was recorded comes back on its agent's full grants one last time.
+// was recorded comes back on its agent's full grants one last time. A caller
+// whose rules could not be read at the start IS recorded (aclOriginOf).
 //
 // A record whose set cannot be compiled — a store fault — is an error, never
 // no set: the caller leaves the run paused, and the refusal is logged and
