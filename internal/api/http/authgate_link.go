@@ -384,8 +384,8 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 		refuse("the user is not active")
 		return
 	}
-	if !identity.MayLandIn(cfg.Identity, a, row.LinkTenant) {
-		refuse("the identity does not map to the user's tenant")
+	if !identity.PersonMayLink(cfg.Identity, a, row.LinkTenant) {
+		refuse("the identity does not map to the user's tenant, or a claim rule names it and does not match")
 		return
 	}
 	ext, err := identity.ExternalSubject(a)

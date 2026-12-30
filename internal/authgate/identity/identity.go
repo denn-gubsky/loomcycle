@@ -124,7 +124,7 @@ func MatchRule(m *config.AuthIdentityMap, a authgate.Assertion) (config.AuthTena
 }
 
 // MayLandIn reports whether the map lets the account be linked in tenant by
-// an invitation or by its own person. On a gate with several tenants an
+// an invitation; for its own person see PersonMayLink. On a gate with several tenants an
 // account a rule owns belongs to that rule's tenant alone.
 func MayLandIn(m *config.AuthIdentityMap, a authgate.Assertion, tenant string) bool {
 	if !m.SeveralTenants() {
@@ -135,6 +135,18 @@ func MayLandIn(m *config.AuthIdentityMap, a authgate.Assertion, tenant string) b
 		return r.Tenant == tenant
 	}
 	return m.LandsIn(tenant)
+}
+
+// PersonMayLink reports whether a signed-in user of tenant may link the
+// account themselves: MayLandIn, and where a claim rule names their tenant the
+// rule must match the account. An account without the claim would keep them in
+// after the organisation let them go; an operator may still invite one.
+func PersonMayLink(m *config.AuthIdentityMap, a authgate.Assertion, tenant string) bool {
+	if !MayLandIn(m, a, tenant) {
+		return false
+	}
+	_, _, ok := MatchRule(m, a)
+	return ok || !m.RuleNames(tenant)
 }
 
 // Subject builds the loomcycle subject "<gate>:<value>" (D5) from the

@@ -182,6 +182,10 @@ func issueMaps(issues []teamIssue) []map[string]any {
 // grant this" is the harder refusal and the one to fix first.
 func (t *TeamDef) authoringIssues(ctx context.Context, op, team string, defJSON []byte, def teamgraph.Definition, parent *teamgraph.Definition, description string) []teamIssue {
 	var issues []teamIssue
+	inService, err := t.teamInServiceForRun(ctx, team)
+	if err != nil {
+		issues = append(issues, refused(teamIssueUncheckable, "hooks", err.Error()))
+	}
 	issues = append(issues, graphIssues(teamgraph.ValidateAll(def))...)
 	issues = append(issues, helpPlaceholderIssues(def)...)
 	issues = append(issues, localChannelIssues(team, def)...)
@@ -190,9 +194,14 @@ func (t *TeamDef) authoringIssues(ctx context.Context, op, team string, defJSON 
 	issues = append(issues, spawnAuthorityIssues(ctx, def)...)
 	issues = append(issues, localWebhookIssues(ctx, t.Credentials, team, def)...)
 	issues = append(issues, t.hookCredentialIssues(ctx, def)...)
-	issues = append(issues, hooksFromRunIssues(ctx, def, parent)...)
+	issues = append(issues, t.hooksFromRunIssues(ctx, def, parent, inService)...)
 	issues = append(issues, t.preflightChannelIssues(ctx, def)...)
 	issues = append(issues, t.localSkillIssues(ctx, op, team, def)...)
+	if parent == nil {
+		// A run's create under a name in service is one more version of that
+		// team, whose agents keep the hooks they have.
+		parent = inService
+	}
 	issues = append(issues, t.localAgentIssues(ctx, op, team, def, parent)...)
 	issues = append(issues, t.sizeCapIssues(defJSON, description)...)
 	return issues

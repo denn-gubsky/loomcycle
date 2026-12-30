@@ -47,14 +47,15 @@ Addresses that no rule covers have no such protection. The first tenant to invit
 ## When a way in ends
 
 - **A link of an account a claim rule owns**, whatever made it, holds only while a claim rule still gives the account that tenant. Remove the rule, or move the account out of the organisation, and the person is refused at the next sign-in.
-- **Any other link** (an invitation, `otherwise`, the account page, an operator linking an unlinked account again) holds while its tenant is listed. Unlinking such an account and linking it again changes neither this nor the point above.
+- **Any other link** (an invitation, `otherwise`, the account page in a tenant no rule names, an operator linking an unlinked account again) holds while its tenant is listed. Unlinking such an account and linking it again changes neither this nor the point above.
 - **A link from before this version** does not say how it was made. It becomes the claim rule's at the next sign-in the rule matches. In a tenant that a rule names, an account the rule does not match is refused: unlink it, then link it again as an operator or invite it.
+- **An account a person linked themselves** before a rule named their tenant is refused too when the rule does not match it.
 - **A tenant taken out of `tenants`** ends sign-in for its people at this gate. A session that is open already lasts until it ends or is revoked.
 - **An account that was unlinked** in any tenant is not a new person to `otherwise`. It may be invited into another tenant. A claim rule does not make a new user for an account unlinked in that rule's tenant.
 
 One account is one user at a gate. A person who works in two tenants is a [guest](guests.md) in the second.
 
-A signed-in user can link an account of this gate from the account page when their tenant is listed and no rule gives the account to another tenant.
+A signed-in user can link an account of this gate from the account page when their tenant is listed and no rule gives the account to another tenant. In a tenant a rule names, the rule must match the account: a personal account linked by a member of staff would keep working after they left. An operator can still invite one.
 
 ## What is recorded
 

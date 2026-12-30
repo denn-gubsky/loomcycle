@@ -341,6 +341,20 @@ func TestSeveralTenants_ALinkDoesNotOutliveItsClaim(t *testing.T) {
 		}
 		f.lands(left, "staff", "ann", "link")
 	})
+	for made, holds := range map[string]bool{store.IdentityLandedByPerson: false, store.IdentityLandedByInvitation: true, store.IdentityLandedByOperator: true} {
+		t.Run("a personal account linked by "+made+" before the rule was there", func(t *testing.T) {
+			f := newTenantsFixture(t, severalTenants())
+			f.link("staff", "ann", made, left)
+			if holds {
+				f.lands(left, "staff", "ann", "link")
+			} else {
+				f.refused(left, "staff", "linked the account without it")
+			}
+			// In a tenant no rule names, the person's own link holds.
+			f.link("cust-a", "bob", made, otherAccount)
+			f.lands(otherAccount, "cust-a", "bob", "link")
+		})
+	}
 	for name, by := range map[string]string{"by an operator": store.IdentityLandedByOperator, "by the person": store.IdentityLandedByPerson} {
 		t.Run("unlinked and linked again "+name, func(t *testing.T) {
 			f := newTenantsFixture(t, severalTenants())
@@ -448,9 +462,11 @@ func TestSeveralTenants_LinkFromTheAccountPage(t *testing.T) {
 		"a listed tenant":     {acme, "", store.IdentityLandedByPerson},
 		"a tenant not listed": {config.AuthIdentityMap{Tenants: []string{"other"}}, "", ""},
 		// Linking one's own account does not loosen the rule that owns it.
-		"an account of the user's rule":     {own, "sales", store.IdentityLandedByClaim},
-		"an account of another's rule":      {others, "sales", ""},
-		"an account no rule says a word of": {others, "it", store.IdentityLandedByPerson},
+		"an account of the user's rule": {own, "sales", store.IdentityLandedByClaim},
+		"an account of another's rule":  {others, "sales", ""},
+		// It would keep the person in after the organisation let them go.
+		"an account the user's rule does not match": {own, "it", ""},
+		"an account no rule says a word of":         {others, "it", store.IdentityLandedByPerson},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, cookie, subject := linkFixture(t, c.m)

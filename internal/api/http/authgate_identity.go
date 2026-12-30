@@ -213,6 +213,10 @@ func holdsWithoutClaim(m *config.AuthIdentityMap, row store.UserIdentityRow) err
 	if row.LandedBy == "" && m.RuleNames(row.TenantID) {
 		return refused("a claim rule names the linked user's tenant, and the link does not say how it was made")
 	}
+	// Linked by the person before the rule was there; now they could not.
+	if row.LandedBy == store.IdentityLandedByPerson && m.RuleNames(row.TenantID) {
+		return refused("a claim rule names the linked user's tenant, and the user linked the account without it")
+	}
 	return nil
 }
 
