@@ -233,6 +233,11 @@ func (s *Server) resolveFromOlderGates(ctx context.Context, g config.AuthGate, a
 		if !ok || old.OIDC == nil || !old.OIDC.AdmitsDomain(claimText(a, "hd")) {
 			continue
 		}
+		// What the older gate asks of a claim at every sign-in, this one asks
+		// only through a rule. Without one the copy would outlive the claim.
+		if !owned && (!old.OIDC.AnyAccount || old.Identity.TenantClaim != "") {
+			continue
+		}
 		alone := *old.Identity
 		alone.AdoptLinks = nil
 		old.Identity = &alone

@@ -619,18 +619,6 @@ func resolveAuth(c *Config) error {
 		default:
 			return fmt.Errorf("auth.gates.%s: unknown kind %q (want token, password, oidc, oauth, external, header, awsiam, device, passkey or scim)", name, g.Kind)
 		}
-		if g.Hidden {
-			switch kind {
-			case AuthGateKindOIDC, AuthGateKindOAuth:
-				// Nobody finds it from the sign-in page, so it is not the
-				// gate that keeps a strict deployment reachable.
-				interactive--
-			case AuthGateKindExternal:
-			default:
-				return fmt.Errorf("auth.gates.%s.hidden applies only to kind: oidc, oauth and external, "+
-					"which have a button on the sign-in page", name)
-			}
-		}
 		if g.IdentityMap != nil && (kind == AuthGateKindToken || kind == AuthGateKindPassword) {
 			return fmt.Errorf("auth.gates.%s: identity_map does not apply to kind: %s "+
 				"(a bearer names its own tenant and subject; a password gate's users come from invites)", name, kind)
@@ -707,7 +695,7 @@ func resolveAuth(c *Config) error {
 			if ext, err = resolveExternalGate(c, name, g, p.RemovalPolicy()); err != nil {
 				return err
 			}
-			if ext.Interactive() && !g.Hidden {
+			if ext.Interactive() {
 				interactive++
 			}
 		}
@@ -782,10 +770,7 @@ func resolveAuth(c *Config) error {
 	if err := checkExternalGateKeysExclusive(c, p.Gates); err != nil {
 		return err
 	}
-	if err := checkSameSubjectAs(p.Gates); err != nil {
-		return err
-	}
-	if err := checkAdoptLinks(p.Gates); err != nil {
+	if err := checkGatesTogether(p.Gates); err != nil {
 		return err
 	}
 	if err := checkHeaderGatesShareProxies(p.Gates); err != nil {
@@ -799,7 +784,7 @@ func resolveAuth(c *Config) error {
 	}
 	// Strict mode with no gate a person can sign in through would lock
 	// everyone out of the Web UI.
-	if p.Strict() && interactive == 0 {
+	if p.Strict() && interactive == p.hiddenSignIns() {
 		return fmt.Errorf("%s needs at least one interactive gate in auth.gates that is not hidden "+
 			"(e.g. `paste: {kind: token}`), or nobody can sign in to the Web UI", p.strictLabel())
 	}
@@ -811,6 +796,33 @@ func resolveAuth(c *Config) error {
 	}
 	c.ResolvedAuth = p
 	return nil
+}
+
+// checkGatesTogether checks what one gate says about another, and where a gate
+// may be hidden.
+func checkGatesTogether(gates []AuthGate) error {
+	for _, g := range gates {
+		if g.Hidden && g.Kind != AuthGateKindOIDC && g.Kind != AuthGateKindOAuth && g.Kind != AuthGateKindExternal {
+			return fmt.Errorf("auth.gates.%s.hidden applies only to kind: oidc, oauth and external, "+
+				"which have a button on the sign-in page", g.Name)
+		}
+	}
+	if err := checkSameSubjectAs(gates); err != nil {
+		return err
+	}
+	return checkAdoptLinks(gates)
+}
+
+// hiddenSignIns counts the interactive gates nobody finds from the sign-in
+// page: they do not keep a strict deployment reachable.
+func (p AuthPolicy) hiddenSignIns() int {
+	n := 0
+	for _, g := range p.Gates {
+		if g.Hidden && (g.External == nil || g.External.Interactive()) {
+			n++
+		}
+	}
+	return n
 }
 
 // hasPasswordOnlyKeys is hasPasswordKeys without trusted and

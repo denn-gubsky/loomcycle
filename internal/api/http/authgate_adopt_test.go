@@ -126,10 +126,27 @@ func TestAdoptLinks_ALinkThatDoesNotCount(t *testing.T) {
 		f.lands(staffAccount, "staff", "google:s-1", "claim:1")
 	})
 	t.Run("the older gate does not admit the account any more", func(t *testing.T) {
-		// The rule does not guard staff here: only the older gate's own check does.
 		f := newAdoptFixture(t, func(m *config.AuthIdentityMap) { m.Rules = nil })
 		f.linkAt("old-staff", "staff", "ann", "", staffAccount)
 		f.refused(left, "", "no rule, link or invitation")
+	})
+	t.Run("the older gate asks for a domain and no rule here does", func(t *testing.T) {
+		// Copied now, the link would hold after the account left the domain.
+		f := newAdoptFixture(t, func(m *config.AuthIdentityMap) { m.Rules = nil })
+		f.linkAt("old-staff", "staff", "ann", "", staffAccount)
+		f.refused(staffAccount, "", "no rule, link or invitation")
+	})
+	t.Run("the older gate maps a claim and no rule here does", func(t *testing.T) {
+		f := newAdoptFixture(t, func(m *config.AuthIdentityMap) { m.Rules, m.AdoptLinks = nil, []string{"old-claim"} })
+		f.s.cfg().ResolvedAuth.Gates = append(f.s.cfg().ResolvedAuth.Gates, oldGate("old-claim",
+			config.AuthIdentityMap{TenantClaim: "hd", AllowedTenants: map[string]string{"corp.example": "staff"}}))
+		f.linkAt("old-claim", "staff", "ann", "", staffAccount)
+		f.refused(staffAccount, "", "no rule, link or invitation")
+	})
+	t.Run("a rule matches a domain the older gate does not admit", func(t *testing.T) {
+		f := newAdoptFixture(t, func(m *config.AuthIdentityMap) { m.Rules[0].Equals = "new.example" })
+		f.linkAt("old-staff", "staff", "ann", "", staffAccount)
+		f.lands(googleAccount("s-1", "ann@new.example", "new.example"), "staff", "google:s-1", "claim:1")
 	})
 	t.Run("a rule names its tenant and the link says nothing", func(t *testing.T) {
 		f := newAdoptFixture(t, func(m *config.AuthIdentityMap) { m.Rules[0].Tenant = "cust-a" })

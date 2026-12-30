@@ -289,6 +289,19 @@ func checkTenantRules(gate, kind, preset string, m *AuthIdentityMapConfig) error
 	return nil
 }
 
+// claimedDomains are the Workspace domains a google gate asks for at every
+// sign-in.
+func claimedDomains(g AuthGate) []string {
+	out := slices.Clone(g.OIDC.AllowedDomains)
+	if g.Identity != nil && g.Identity.TenantClaim == workspaceDomainClaim {
+		for d := range g.Identity.AllowedTenants {
+			out = append(out, strings.ToLower(d))
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // checkAdoptLinks checks each identity_map.adopt_links against the gates it
 // names, once every gate is resolved. Google gates only: Google gives an
 // account the same id at every client, and another provider may not, so there
@@ -310,6 +323,15 @@ func checkAdoptLinks(gates []AuthGate) error {
 					"(hidden: true takes its button off the sign-in page)", where, n)
 			case !google(g) || !google(gates[i]):
 				return fmt.Errorf("%s: this gate and %q must both be preset: google, whose account id is the same at every client", where, n)
+			}
+			for _, d := range claimedDomains(gates[i]) {
+				if !slices.ContainsFunc(g.Identity.Rules, func(r AuthTenantRule) bool { return r.Claim == workspaceDomainClaim && r.Equals == d }) {
+					return fmt.Errorf("%s: gate %q admits people by the domain %q, so this gate needs a rule for it "+
+						"(claim: hd, equals: %s); without one they would keep their access after leaving it", where, n, d, d)
+				}
+			}
+			if c := gates[i].Identity; c != nil && c.TenantClaim != "" && c.TenantClaim != workspaceDomainClaim {
+				return fmt.Errorf("%s: gate %q chooses the tenant by %s, which no rule of this gate can ask", where, n, c.TenantClaim)
 			}
 		}
 	}

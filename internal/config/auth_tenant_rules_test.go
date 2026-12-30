@@ -171,6 +171,15 @@ func TestAdoptLinks_Resolve(t *testing.T) {
 		"listed twice":      func(g map[string]*AuthGateConfig) { g["google"].IdentityMap.AdoptLinks = []string{"old", "old"} },
 		"at most":           func(g map[string]*AuthGateConfig) { g["google"].IdentityMap.AdoptLinks = make([]string, 21) },
 		"only with tenants": func(g map[string]*AuthGateConfig) { g["old"].IdentityMap.AdoptLinks = []string{"google"} },
+		"needs a rule for it": func(g map[string]*AuthGateConfig) {
+			g["old"].AllowedDomains = []string{"example.com", "Second.example"}
+		},
+		`by the domain "second.example"`: func(g map[string]*AuthGateConfig) {
+			g["old"].IdentityMap = &AuthIdentityMapConfig{TenantClaim: "hd", AllowedTenants: map[string]string{"example.com": "staff", "second.example": "staff"}}
+		},
+		"chooses the tenant by email_domain": func(g map[string]*AuthGateConfig) {
+			g["old"].IdentityMap = &AuthIdentityMapConfig{TenantClaim: "email_domain", AllowedTenants: map[string]string{"example.com": "staff"}}
+		},
 		"must both be preset: google": func(g map[string]*AuthGateConfig) {
 			g["old"].Preset, g["old"].AllowedDomains, g["old"].Issuer = "keycloak", nil, "https://idp.example/realms/x"
 		},

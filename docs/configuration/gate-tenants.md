@@ -85,6 +85,7 @@ An account with no link at the new gate is looked up at the older ones, in the l
 
 - **The claim rule still comes first.** A link in another tenant than the rule's is not used, and the rule decides as for a new account.
 - **A link is usable** only while the older gate itself would sign the account in, by its `allowed_domains` and its `identity_map`, and while its tenant is in `tenants`. The rules of "When a way in ends" apply to it too. Otherwise the next gate is asked, then an invitation, then `otherwise`.
+- **An older gate that admits people by their domain** (`allowed_domains`, or `tenant_claim: hd`) needs a `hd` rule here for each of those domains, or the config does not load. The rule keeps asking for the domain, so whoever leaves it is refused. An older gate with another `tenant_claim` cannot be named.
 - **An account unlinked at an older gate** is unlinked for this one: in a claim rule's own tenant, and for `otherwise` in any tenant. An operator links it again at the older gate, or invites the person here after the unlink.
 - **Set `adopt_links` before people use the new gate.** Whoever got a new user there keeps it.
 - **After the copy there are two links.** To remove a person, disable the user, or unlink the account at both gates.
