@@ -510,40 +510,35 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	}, nil
 }
 
-// AppendEvent inserts one event for a run. We pre-check the run row so a
-// missing FK surfaces as ErrNotFound{Kind:"run"} (matches SQLite adapter).
+// AppendEvent inserts one event for a run, in one statement: it is the
+// highest-volume write there is, on the path every event takes before a client
+// sees it, so a second round trip is paid by every streamed answer.
 //
-// session_id is denormalised onto the event row because GetTranscript
-// queries on (session_id, seq) and a JOIN-per-event would dominate
-// transcript-replay cost. We look it up once on first append per run via
-// the run row.
+// session_id is denormalised onto the event row because GetTranscript queries
+// on (session_id, seq). It is copied from the run's row by the insert itself,
+// and an insert that found no run to copy it from is ErrNotFound{Kind:"run"},
+// as in the SQLite adapter.
 func (s *Store) AppendEvent(ctx context.Context, runID string, eventType string, payload []byte) error {
-	// Highest-volume call during the launch storm — every emit() in
-	// the loop goes through here. The recording-emit path in
-	// internal/api/http/server.go logs failures and continues, which
-	// historically produced silent regressions when the pool
-	// exhausted (audit-log gaps + downstream agents reading null
-	// state). retryOnTransientConn absorbs the SQLSTATE 53300
-	// transients so AppendEvent succeeds on the second or third
-	// attempt without surfacing the gap upstream.
-	var sessionID string
+	// The recording-emit path in internal/api/http/server.go logs failures
+	// and continues, which historically produced silent regressions when the
+	// pool exhausted (audit-log gaps + downstream agents reading null state).
+	// retryOnTransientConn absorbs the SQLSTATE 53300 transients so
+	// AppendEvent succeeds on the second or third attempt without surfacing
+	// the gap upstream.
+	var rows int64
 	if err := retryOnTransientConn(ctx, func() error {
-		return s.pool.QueryRow(ctx, `SELECT session_id FROM runs WHERE id = $1`, runID).Scan(&sessionID)
-	}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return &store.ErrNotFound{Kind: "run", ID: runID}
-		}
-		return fmt.Errorf("lookup run: %w", err)
-	}
-	if err := retryOnTransientConn(ctx, func() error {
-		_, err := s.pool.Exec(ctx,
+		tag, err := s.pool.Exec(ctx,
 			`INSERT INTO events (session_id, run_id, ts, type, payload)
-			 VALUES ($1, $2, $3, $4, $5)`,
-			sessionID, runID, time.Now().UTC(), eventType, payload,
+			 SELECT session_id, id, $2, $3, $4 FROM runs WHERE id = $1`,
+			runID, time.Now().UTC(), eventType, payload,
 		)
+		rows = tag.RowsAffected()
 		return err
 	}); err != nil {
 		return fmt.Errorf("append event: %w", err)
+	}
+	if rows == 0 {
+		return &store.ErrNotFound{Kind: "run", ID: runID}
 	}
 	return nil
 }
