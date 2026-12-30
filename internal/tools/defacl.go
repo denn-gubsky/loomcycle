@@ -270,8 +270,9 @@ func recordDefOp(ctx context.Context, eff *authz.Effective, event string, s auth
 }
 
 // AuditUnavailablePrefix starts the text of a tool result refusing a change
-// because its audit record could not be written (the change was not made).
-// A transport that answers in status codes (HTTP) answers it 503.
+// because its audit record could not be written. A transport that answers in
+// status codes (HTTP) answers it 503, and shows the caller the rest of the
+// text: it names the op and what was or was not done, nothing else.
 const AuditUnavailablePrefix = "audit_unavailable:"
 
 // AuditUnavailable is the tool result refusing a change for its audit

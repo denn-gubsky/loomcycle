@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
@@ -462,22 +463,15 @@ func TestMigrate_UpgradeFromLegacyAgentDefPlaneTenantUpserts(t *testing.T) {
 		t.Fatalf("AgentDefSetActive re-promote on upgraded DB failed: %v", err)
 	}
 
-	// 5. DynamicAgentUpsert must succeed (exercises ON CONFLICT(tenant_id,
+	// 5. DynamicAgentPut must succeed (exercises ON CONFLICT(tenant_id,
 	// name) on dynamic_agents).
-	if err := s.DynamicAgentUpsert(ctx, store.DynamicAgent{
-		Name:       "dyn-agent",
-		Definition: []byte(`{"system_prompt":"dyn"}`),
-		TenantID:   "",
-	}); err != nil {
-		t.Fatalf("DynamicAgentUpsert on upgraded DB failed (ON CONFLICT target missing?): %v", err)
+	first := store.DynamicAgent{Name: "dyn-agent", Definition: []byte(`{"system_prompt":"dyn"}`), CreatedAt: time.Now()}
+	if ok, err := s.DynamicAgentPut(ctx, first, time.Time{}); err != nil || !ok {
+		t.Fatalf("DynamicAgentPut on upgraded DB failed (ON CONFLICT target missing?): %v, %v", ok, err)
 	}
-	// Re-upsert exercises the DO UPDATE branch.
-	if err := s.DynamicAgentUpsert(ctx, store.DynamicAgent{
-		Name:       "dyn-agent",
-		Definition: []byte(`{"system_prompt":"dyn2"}`),
-		TenantID:   "",
-	}); err != nil {
-		t.Fatalf("DynamicAgentUpsert re-upsert on upgraded DB failed: %v", err)
+	// Replacing it exercises the DO UPDATE branch.
+	if ok, err := s.DynamicAgentPut(ctx, store.DynamicAgent{Name: "dyn-agent", Definition: []byte(`{"system_prompt":"dyn2"}`)}, first.CreatedAt); err != nil || !ok {
+		t.Fatalf("DynamicAgentPut over a row on upgraded DB failed: %v, %v", ok, err)
 	}
 }
 

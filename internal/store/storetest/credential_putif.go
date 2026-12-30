@@ -1,7 +1,9 @@
 package storetest
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
+	"github.com/denn-gubsky/loomcycle/internal/credential/oauthtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -86,6 +90,71 @@ func testCredentialDefPutIfWritesOnlyWhenDefinitionUnchanged(t *testing.T, s sto
 	wg.Wait()
 	if wins.Load() != 1 {
 		t.Errorf("%d racing writers landed, want exactly 1", wins.Load())
+	}
+}
+
+// The row a conditional write answers is a valid prev for the next one, with
+// no read between them: the engine keeps an OAuth credential's state that way.
+// The definitions are spelled as jsonb never gives them back (key order and
+// spacing), so the row answered is not the text a read returns on Postgres.
+func testCredentialDefTakesTheRowAWriteAnsweredAsRead(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	row := func(version int) credentialdef.Row {
+		return credentialdef.Row{TenantID: "t", Scope: "tenant", Name: "chained", Backend: "inline",
+			Definition: json.RawMessage(fmt.Sprintf(`{ "state_version" : %d,"usage":"oauth",   "a":[1,2] }`, version))}
+	}
+	wrote, ok, err := s.CredentialDefInsert(ctx, row(1))
+	if err != nil || !ok {
+		t.Fatalf("insert: ok=%v err=%v, want written", ok, err)
+	}
+	for i, write := range []func(row, prev credentialdef.Row) (credentialdef.Row, bool, error){
+		func(row, prev credentialdef.Row) (credentialdef.Row, bool, error) {
+			return s.CredentialDefPutIf(ctx, row, prev.Definition)
+		},
+		func(row, prev credentialdef.Row) (credentialdef.Row, bool, error) {
+			return s.CredentialDefPutIf(ctx, row, prev.Definition)
+		},
+		func(row, prev credentialdef.Row) (credentialdef.Row, bool, error) {
+			return s.CredentialDefReplace(ctx, row, prev)
+		},
+		func(row, prev credentialdef.Row) (credentialdef.Row, bool, error) {
+			return s.CredentialDefReplace(ctx, row, prev)
+		},
+	} {
+		if wrote, ok, err = write(row(i+2), wrote); err != nil || !ok {
+			t.Fatalf("write %d over the row the one before answered: ok=%v err=%v, want written", i+2, ok, err)
+		}
+	}
+	if ok, err := s.CredentialDefDeleteIf(ctx, wrote); err != nil || !ok {
+		t.Errorf("delete of the row the last write answered: ok=%v err=%v, want deleted", ok, err)
+	}
+}
+
+// A connect writes an OAuth credential twice, the second time over what the
+// first one answered, and a disconnect clears it.
+func testOAuthConnectWritesOverItsOwnWrite(t *testing.T, s store.Store) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sealer, err := credential.NewSealer(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, srv := credential.NewEngine(s, sealer), oauthtest.New(t)
+	m := credential.NewOAuthManager(e, srv.Client(), "replica", nil)
+	m.SetBackground(ctx)
+	id := credential.Identity{TenantID: "t", Scope: "tenant", Name: "connects"}
+	if _, err := e.PutOAuth(ctx, id, credential.OAuthConfig{Resource: srv.Resource(),
+		Client: credential.OAuthClientConfig{Registration: credential.OAuthRegistrationDynamic, TokenEndpointAuth: credential.OAuthAuthNone}}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ConnectStart(ctx, id, credential.OAuthConnectRequest{}); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if got, err := e.Get(ctx, id); err != nil || got.OAuth.Status.State != credential.OAuthPendingConnect {
+		t.Errorf("after the connect started: %+v (%v), want it pending", got.OAuth, err)
+	}
+	if got, err := m.Disconnect(ctx, id); err != nil || got.OAuth.Status.State != credential.OAuthRevoked {
+		t.Errorf("disconnect: %+v (%v), want it revoked", got.OAuth, err)
 	}
 }
 

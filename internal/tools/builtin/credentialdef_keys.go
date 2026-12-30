@@ -320,7 +320,12 @@ func keyOpFailure(op, name, scope string, err error) tools.Result {
 // one whose audit record could not be written, once it can be.
 func credentialWriteFailure(op string, err error) tools.Result {
 	if errors.Is(err, errAuditUnavailable) {
-		return tools.AuditUnavailable(op)
+		res := tools.AuditUnavailable(op)
+		if errors.Is(err, credential.ErrGrantRevoked) {
+			res.Text = tools.AuditUnavailablePrefix + " " + op + ": the grant was revoked at the authorization server, but the audit record of the rest could not be written, so the credential here was not changed"
+			res.Error.Description = "Only the revocation was done: the audit store could not record the rest. Retry later; an operator should check the audit store."
+		}
+		return res
 	}
 	msg := op + ": " + err.Error()
 	if errors.Is(err, credential.ErrRowChanged) {

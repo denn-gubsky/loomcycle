@@ -423,7 +423,7 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 		},
 		{
 			Name:        "unregister_agent",
-			Description: "Remove a dynamic agent registered with register_agent. Idempotent \u2014 removing an unknown name is not an error. Static agents defined in the operator's yaml CANNOT be removed this way and are refused. Use it to clean up a scratch agent before its TTL expires. Do NOT use it to retire a durable definition \u2014 that is agentdef op=retire, which versions the change instead of dropping it. Runs already in flight are not cancelled by this; use cancel_run for those.",
+			Description: "Remove a dynamic agent registered with register_agent. Idempotent \u2014 removing an unknown name is not an error. Static agents defined in the operator's yaml CANNOT be removed this way and are refused. Use it to clean up a scratch agent before its TTL expires. Do NOT use it to retire a durable definition \u2014 that is agentdef op=retire, which versions the change instead of dropping it. Only an operator, or the user who registered an agent, may remove it. Runs already in flight are not cancelled by this; use cancel_run for those.",
 			InputSchema: rawJSON(`{
 				"type": "object",
 				"required": ["name"],

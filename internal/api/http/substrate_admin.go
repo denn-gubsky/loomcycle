@@ -475,9 +475,10 @@ func (s *Server) dispatchSubstrateCtxGuarded(
 	}
 
 	// A change refused because its audit record could not be written is
-	// the store being unavailable, not the caller's mistake.
-	if result.IsError && strings.HasPrefix(result.Text, tools.AuditUnavailablePrefix) {
-		writeJSONError(w, http.StatusServiceUnavailable, "audit_unavailable", auditUnavailableMessage)
+	// the store being unavailable, not the caller's mistake. The tool's own
+	// text goes out: only it knows what was done all the same (a revoked grant).
+	if text, ok := strings.CutPrefix(result.Text, tools.AuditUnavailablePrefix); result.IsError && ok {
+		writeJSONError(w, http.StatusServiceUnavailable, "audit_unavailable", strings.TrimSpace(text)+"; retry, or check the audit store")
 		return
 	}
 

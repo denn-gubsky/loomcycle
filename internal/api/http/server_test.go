@@ -25,6 +25,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/webui"
@@ -1995,7 +1996,7 @@ func TestLookupAgent_FallsThroughToSubstrate(t *testing.T) {
 }
 
 // TestLookupAgent_DynamicAgentsStillWins preserves backwards
-// compatibility: the legacy RegisterAgent → DynamicAgentUpsert path
+// compatibility: the legacy RegisterAgent → DynamicAgentPut path
 // must keep resolving. If a name happens to exist in BOTH dynamic_agents
 // AND agent_def_active, dynamic_agents wins (older code path; would
 // only happen during a transition where both paths get used).
@@ -2020,13 +2021,11 @@ func TestLookupAgent_DynamicAgentsStillWins(t *testing.T) {
 		SystemPrompt: "dynamic wins",
 		Tools:        []string{"Bash"},
 	})
-	if err := st.DynamicAgentUpsert(ctx, store.DynamicAgent{
+	storetest.PutRegistration(t, st, store.DynamicAgent{
 		Name:       "shared-name",
 		Definition: dynDefJSON,
 		CreatedAt:  time.Now(),
-	}); err != nil {
-		t.Fatalf("DynamicAgentUpsert: %v", err)
-	}
+	})
 	substrateDefJSON, _ := json.Marshal(map[string]any{
 		"system_prompt": "substrate loses tie",
 		"tools":         []string{"Read"},
@@ -2180,11 +2179,9 @@ func TestLookupAgent_SystemPromptBaseSetFromDynamic(t *testing.T) {
 		Tools:        []string{"Skill"},
 		Skills:       []string{"some-skill"},
 	})
-	if err := st.DynamicAgentUpsert(ctx, store.DynamicAgent{
+	storetest.PutRegistration(t, st, store.DynamicAgent{
 		Name: "legacy-with-skills", Definition: defJSON, CreatedAt: time.Now(),
-	}); err != nil {
-		t.Fatalf("DynamicAgentUpsert: %v", err)
-	}
+	})
 
 	def, ok := srv.lookupAgent(ctx, "", "legacy-with-skills")
 	if !ok {

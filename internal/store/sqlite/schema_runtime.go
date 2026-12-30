@@ -72,6 +72,9 @@ func runtimeSection() schemaPlan {
 			expires_at  INTEGER NOT NULL DEFAULT 0,
 			description TEXT,
 			tenant_id   TEXT    NOT NULL DEFAULT '',
+			-- who registered it, and at what created_at; NULL = unknown. Mirrors postgres 0198.
+			creator_subject TEXT,
+			creator_class   TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
 		// v0.8.16 Interruption tool. Agents call Interruption.ask /

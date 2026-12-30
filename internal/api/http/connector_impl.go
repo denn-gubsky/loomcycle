@@ -973,6 +973,7 @@ func (s *Server) RegisterAgent(ctx context.Context, req connector.RegisterAgentR
 	expiresAt := computeExpiresAt(createdAt, req.TTLSeconds, dynamicAgentDefaultTTLSeconds)
 
 	row := store.DynamicAgent{
+		Creator:     builtin.AgentRegistrant(ctx, tenantFromCtx(ctx)),
 		Name:        req.Name,
 		Definition:  defJSON,
 		CreatedAt:   createdAt,
@@ -985,7 +986,17 @@ func (s *Server) RegisterAgent(ctx context.Context, req connector.RegisterAgentR
 		// tenant's same-named agent.
 		TenantID: tenantFromCtx(ctx),
 	}
-	if err := s.store.DynamicAgentUpsert(ctx, row); err != nil {
+	err = s.changeRegistration(ctx, row.TenantID, row.Name, func(live *store.DynamicAgent) (bool, error) {
+		var seen time.Time
+		if live != nil {
+			seen = live.CreatedAt
+		}
+		return s.store.DynamicAgentPut(ctx, row, seen)
+	})
+	if errors.Is(err, builtin.ErrRegistrationHeld) {
+		err = errRegisterNameUnavailable(req.Name)
+	}
+	if err != nil {
 		return connector.AgentDescriptor{}, err
 	}
 
@@ -1012,8 +1023,27 @@ func errRegisterNameUnavailable(name string) error {
 	return fmt.Errorf("agent name %q is not available; choose a different name", name)
 }
 
+// changeRegistration judges the live registration of name for the caller
+// (builtin.JudgeRegistration) and applies write to the one judged. write
+// answers false when another call changed the registration in between; that
+// one is then judged in its turn.
+func (s *Server) changeRegistration(ctx context.Context, tenantID, name string, write func(live *store.DynamicAgent) (bool, error)) error {
+	for range 20 {
+		live, err := builtin.JudgeRegistration(ctx, s.store, tenantID, name)
+		if err != nil {
+			return err
+		}
+		if done, err := write(live); err != nil || done {
+			return err
+		}
+	}
+	return fmt.Errorf("agent %q: %w", name, store.ErrDynamicAgentBusy)
+}
+
 // UnregisterAgent removes a dynamic agent. Refuses to operate on
-// static (yaml-defined) agents — those need a yaml edit and restart.
+// static (yaml-defined) agents — those need a yaml edit and restart — and, for
+// a member, on a registration it did not make. Removing a name nobody
+// registered is no error.
 func (s *Server) UnregisterAgent(ctx context.Context, name string) error {
 	if _, isStatic := s.cfg().Agents[name]; isStatic {
 		return fmt.Errorf("agent %q is statically defined in yaml; cannot unregister", name)
@@ -1024,7 +1054,16 @@ func (s *Server) UnregisterAgent(ctx context.Context, name string) error {
 	// RFC N: delete scoped to the registering principal's tenant — mirrors
 	// RegisterAgent's tenantFromCtx stamping so one tenant can't unregister
 	// another tenant's same-named agent (exp7 C1).
-	_, err := s.store.DynamicAgentDelete(ctx, tenantFromCtx(ctx), name)
+	tenantID := tenantFromCtx(ctx)
+	err := s.changeRegistration(ctx, tenantID, name, func(live *store.DynamicAgent) (bool, error) {
+		if live == nil {
+			return true, nil
+		}
+		return s.store.DynamicAgentDelete(ctx, tenantID, name, live.CreatedAt)
+	})
+	if errors.Is(err, builtin.ErrRegistrationHeld) {
+		return fmt.Errorf("unregister agent %q: %w", name, err)
+	}
 	return err
 }
 
