@@ -203,7 +203,8 @@ A shared front-half runs for every request, then forks on `delivery`:
    `403 invalid_run`, verdict `rejected_author_removed`. An account that
    cannot be read → `503` (`rejected_author_lookup`). The definition stays:
    it works again when the account is active again, or when another principal
-   writes a new version. A retired token of the author's does not stop it, and
+   writes a new version (a user created again under a deleted subject does
+   not revive it). A retired token of the author's does not stop it, and
    a yaml webhook, or an author with no user record, is not refused.
 7. **Check the user**, with `require_known_user: true`: a `user_id` that is
    not an active user of the tenant → `400 unknown_user` (see "A user the

@@ -7073,6 +7073,8 @@ type TeamDefNameSummary struct {
 	// Read by the subscription sweep, which starts the team's walks itself.
 	// Not served: the name listing is a catalog, not an authority report.
 	ActivePromoter *TeamDefPromoter `json:"-"`
+	// ActivePromotedAt is when that promote happened; zero with no pointer.
+	ActivePromotedAt time.Time `json:"-"`
 }
 
 // DefPromoter class values (RFC HP §2): which plane made a version active.
@@ -8122,6 +8124,9 @@ type ScheduleDueRow struct {
 	// CatchUpUntil is schedule_run_state.catch_up_until: the newest slot of a
 	// backlog being drained. Zero = none.
 	CatchUpUntil time.Time `json:"catch_up_until,omitempty"`
+	// CreatedAt is schedule_defs.created_at: when this version, and so the
+	// author recorded in it, was written.
+	CreatedAt time.Time `json:"-"`
 }
 
 // ScheduleRunResult is the input to ScheduleRunStateRecordResult.

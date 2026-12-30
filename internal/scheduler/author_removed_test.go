@@ -55,8 +55,10 @@ func TestScheduler_ADisabledAuthorsScheduleStartsNothing(t *testing.T) {
 	for name, def := range authorDefs() {
 		t.Run(name, func(t *testing.T) {
 			var asked *authz.SubjectRef
-			started, status, lastErr, fires, next := fireAs(t, def, func(_ context.Context, a *authz.SubjectRef) (string, error) {
-				asked = a
+			var since time.Time
+			before := time.Now()
+			started, status, lastErr, fires, next := fireAs(t, def, func(_ context.Context, a *authz.SubjectRef, authored time.Time) (string, error) {
+				asked, since = a, authored
 				return "user disabled", nil
 			})
 			if started != 0 {
@@ -64,6 +66,9 @@ func TestScheduler_ADisabledAuthorsScheduleStartsNothing(t *testing.T) {
 			}
 			if asked == nil || asked.TenantID != "t1" || asked.Subject != "op" {
 				t.Errorf("asked about %+v, want the author t1/op", asked)
+			}
+			if since.Before(before) || since.After(time.Now()) {
+				t.Errorf("asked as of %v, want when the def was written", since)
 			}
 			if status != "failed" || !strings.Contains(lastErr, "user disabled") || fires != 0 || !next.After(time.Now()) {
 				t.Errorf("state = %q %q fires %d next %v; want failed with the reason, 0, advanced", status, lastErr, fires, next)
@@ -77,7 +82,7 @@ func TestScheduler_ADisabledAuthorsScheduleStartsNothing(t *testing.T) {
 func TestScheduler_AnUnreadableAuthorHoldsTheSlot(t *testing.T) {
 	for name, def := range authorDefs() {
 		t.Run(name, func(t *testing.T) {
-			started, status, lastErr, fires, next := fireAs(t, def, func(context.Context, *authz.SubjectRef) (string, error) {
+			started, status, lastErr, fires, next := fireAs(t, def, func(context.Context, *authz.SubjectRef, time.Time) (string, error) {
 				return "", errors.New("store down")
 			})
 			if started != 0 || status != "failed" || !strings.Contains(lastErr, "store down") || fires != 0 {
@@ -95,14 +100,14 @@ func TestScheduler_AnUnreadableAuthorHoldsTheSlot(t *testing.T) {
 func TestScheduler_AStandingOrUnrecordedAuthorFires(t *testing.T) {
 	for name, def := range authorDefs() {
 		t.Run(name, func(t *testing.T) {
-			if started, status, lastErr, _, _ := fireAs(t, def, func(context.Context, *authz.SubjectRef) (string, error) { return "", nil }); started != 1 {
+			if started, status, lastErr, _, _ := fireAs(t, def, func(context.Context, *authz.SubjectRef, time.Time) (string, error) { return "", nil }); started != 1 {
 				t.Errorf("a standing author: started %d (%s %s), want 1", started, status, lastErr)
 			}
 			if name == "sync" {
 				return // a runtime sync def with no author is refused on its own account
 			}
 			def.ACLOwner = nil
-			if started, status, lastErr, _, _ := fireAs(t, def, func(context.Context, *authz.SubjectRef) (string, error) { return "user disabled", nil }); started != 1 {
+			if started, status, lastErr, _, _ := fireAs(t, def, func(context.Context, *authz.SubjectRef, time.Time) (string, error) { return "user disabled", nil }); started != 1 {
 				t.Errorf("no recorded author: started %d (%s %s), want 1", started, status, lastErr)
 			}
 		})

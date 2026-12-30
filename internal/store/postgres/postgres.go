@@ -8248,11 +8248,12 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 			a.promoter_operator_key_restricted,
 			a.promoter_isolated,
 			a.promoter_acl_owner,
-			a.promoter_class
+			a.promoter_class,
+			a.promoted_at
 		FROM teamdefs d
 		LEFT JOIN teamdef_active a ON a.name = d.name AND a.tenant_id = d.tenant_id
 		LEFT JOIN teamdefs ad      ON ad.def_id = a.def_id
-		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class
+		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class, a.promoted_at
 		ORDER BY d.tenant_id, d.name`)
 	if err != nil {
 		return nil, fmt.Errorf("team_def list names: %w", err)
@@ -8265,11 +8266,15 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 		var opKey, isolate *bool
 		var aclOwner, class *string
 		var activeFromConfig bool
-		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &ns.LastUpdated, &ns.ActiveDefID, &ns.ActiveRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class); err != nil {
+		var promotedAt *time.Time
+		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &ns.LastUpdated, &ns.ActiveDefID, &ns.ActiveRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class, &promotedAt); err != nil {
 			return nil, err
 		}
 		if activeFromConfig && ns.TenantID == "" {
 			ns.ActiveSource = store.TeamDefSourceConfig
+		}
+		if promotedAt != nil {
+			ns.ActivePromotedAt = *promotedAt
 		}
 		var err error
 		if ns.ActivePromoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner, class); err != nil {
@@ -10839,7 +10844,7 @@ func (s *Store) ScheduleRunStateClaim(ctx context.Context, in store.ScheduleSlot
 func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]store.ScheduleDueRow, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT srs.def_id, sd.name, sd.definition::text, srs.next_run_at,
-		        sd.tenant_id, sd.bootstrapped_from_static, srs.catch_up_until
+		        sd.tenant_id, sd.bootstrapped_from_static, srs.catch_up_until, sd.created_at
 		 FROM schedule_run_state srs
 		 JOIN schedule_def_active sda ON sda.def_id = srs.def_id
 		 JOIN schedule_defs sd ON sd.def_id = srs.def_id
@@ -10860,7 +10865,7 @@ func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]s
 			definition   string
 			catchUpUntil *time.Time
 		)
-		if err := rows.Scan(&r.DefID, &r.Name, &definition, &r.NextRunAt, &r.OwnerTenantID, &r.BootstrappedFromStatic, &catchUpUntil); err != nil {
+		if err := rows.Scan(&r.DefID, &r.Name, &definition, &r.NextRunAt, &r.OwnerTenantID, &r.BootstrappedFromStatic, &catchUpUntil, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		r.Definition = json.RawMessage(definition)

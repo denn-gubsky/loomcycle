@@ -25,9 +25,10 @@ func TestReceiver_TheAuthorsAccountDecidesEveryDelivery(t *testing.T) {
 		"team":    func(*config.Webhook) {},
 		"sync":    func(w *config.Webhook) { *w = syncHook() },
 	}
-	disabled := func(_ context.Context, a *authz.SubjectRef) (string, error) {
-		if a.TenantID != "acme" || a.Subject != "op" {
-			t.Errorf("asked about %+v, want the author acme/op", a)
+	authored := time.Unix(1_600_000_000, 0)
+	disabled := func(_ context.Context, a *authz.SubjectRef, since time.Time) (string, error) {
+		if a.TenantID != "acme" || a.Subject != "op" || !since.Equal(authored) {
+			t.Errorf("asked about %+v as of %v, want the author acme/op as of %v", a, since, authored)
 		}
 		return "user disabled", nil
 	}
@@ -37,16 +38,18 @@ func TestReceiver_TheAuthorsAccountDecidesEveryDelivery(t *testing.T) {
 		want    int
 		verdict string
 	}{
-		"disabled":           {op, disabled, http.StatusForbidden, verdictRejectedAuthorRemoved},
-		"unreadable":         {op, func(context.Context, *authz.SubjectRef) (string, error) { return "", errors.New("store down") }, http.StatusServiceUnavailable, verdictRejectedAuthorLookup},
-		"standing":           {op, func(context.Context, *authz.SubjectRef) (string, error) { return "", nil }, http.StatusAccepted, verdictAccepted},
+		"disabled": {op, disabled, http.StatusForbidden, verdictRejectedAuthorRemoved},
+		"unreadable": {op, func(context.Context, *authz.SubjectRef, time.Time) (string, error) {
+			return "", errors.New("store down")
+		}, http.StatusServiceUnavailable, verdictRejectedAuthorLookup},
+		"standing":           {op, func(context.Context, *authz.SubjectRef, time.Time) (string, error) { return "", nil }, http.StatusAccepted, verdictAccepted},
 		"no recorded author": {nil, disabled, http.StatusAccepted, verdictAccepted},
 	} {
 		for delivery, shape := range hooks {
 			t.Run(name+"/"+delivery, func(t *testing.T) {
 				wh := teamHook()
 				shape(&wh)
-				wh.ACLOwner = tc.author
+				wh.ACLOwner, wh.DefCreatedAt = tc.author, authored
 				teams, pub, docs := &fakeTeams{}, &fakePublisher{}, &fakeDocSync{done: make(chan struct{}, 1)}
 				rec, fr := newTeamReceiver(t, wh, teams, nil)
 				rec.publisher, rec.docSync, rec.authorRemoved = pub, docs, tc.check

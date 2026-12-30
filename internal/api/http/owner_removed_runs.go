@@ -138,24 +138,25 @@ func (s *Server) ownerRemovedReasonOnce(ctx context.Context, tenant, subject str
 // TriggerAuthorRemoved is the runner.TriggerAuthorCheck of the schedules,
 // webhooks and team subscriptions this server's runs come from: the account
 // rule a run's own user is held to, asked of the author, in the author's own
-// tenant, and of everyone the author is held to.
+// tenant, and of everyone the author is held to. A deletion since authored
+// refuses although the subject has an account again: the new one is not the
+// account that wrote the definition.
 //
 // HeldTo names whose webhook started the run that wrote the definition
 // (act_as_user). It grants nothing, but the definition is to be no freer than
 // that run was, and with the webhook's author gone that run would not have
 // started. Nor does the ceiling hold by itself: a removal unbinds the
 // account's lists, so its rules, compiled again, deny less than they did.
-func (s *Server) TriggerAuthorRemoved(ctx context.Context, author *authz.SubjectRef) (string, error) {
+func (s *Server) TriggerAuthorRemoved(ctx context.Context, author *authz.SubjectRef, authored time.Time) (string, error) {
 	if author == nil {
 		return "", nil
 	}
-	now := time.Now()
-	reason, err := s.ownerRemovedReason(ctx, author.TenantID, author.Subject, now)
+	reason, err := s.ownerRemovedReason(ctx, author.TenantID, author.Subject, authored)
 	if err != nil || reason != "" {
 		return strings.TrimPrefix(reason, "owner removed: "), err
 	}
 	for _, h := range author.HeldTo {
-		reason, err := s.ownerRemovedReason(ctx, h.TenantID, h.Subject, now)
+		reason, err := s.ownerRemovedReason(ctx, h.TenantID, h.Subject, authored)
 		if err != nil {
 			return "", err
 		}

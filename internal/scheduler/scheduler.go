@@ -627,7 +627,7 @@ func (s *Scheduler) refuseRemovedAuthor(ctx context.Context, row store.ScheduleD
 	if s.authorRemoved == nil || def.ACLOwner == nil {
 		return false, false
 	}
-	removed, err := s.authorRemoved(ctx, def.ACLOwner)
+	removed, err := s.authorRemoved(ctx, def.ACLOwner, row.CreatedAt)
 	switch {
 	case err != nil:
 		s.recordFireFailure(ctx, row.DefID, "", "failed", fmt.Errorf("not fired: the account of the schedule's author could not be read (%w)%s", err, retriedNote), now)
@@ -639,7 +639,8 @@ func (s *Scheduler) refuseRemovedAuthor(ctx context.Context, row store.ScheduleD
 	return false, false
 }
 
-// releaseSlot gives back a slot whose run the run queue was too full to take:
+// releaseSlot gives back a slot whose fire was refused for a reason that may
+// pass (a full run queue, a rule set or an author's account not readable):
 // next_run_at moves back from where the claim put it to the slot the tick
 // listed, so the next tick claims the same slot again under the same run key.
 // A queued run never times out, so a scheduled fire waits in the queue; only a
@@ -659,7 +660,7 @@ func (s *Scheduler) releaseSlot(ctx context.Context, listed store.ScheduleDueRow
 	})
 	switch {
 	case err != nil:
-		s.logger.Warn("scheduler: schedule: giving back its slot after a full run queue failed — the slot is not run",
+		s.logger.Warn("scheduler: schedule: giving back its slot failed after a fire that is to be retried — the slot is not run",
 			"schedule", listed.Name, "slot", listed.NextRunAt.UTC().Format(time.RFC3339), "err", err)
 	case !won:
 		s.logger.Warn("scheduler: schedule: next_run_at moved before its slot could be given back — the slot is not run",

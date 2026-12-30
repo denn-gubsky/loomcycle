@@ -527,7 +527,7 @@ func (rec *Receiver) authorRefusal(ctx context.Context, wd config.Webhook) (verd
 	if rec.authorRemoved == nil || wd.ACLOwner == nil {
 		return "", ""
 	}
-	removed, err := rec.authorRemoved(ctx, wd.ACLOwner)
+	removed, err := rec.authorRemoved(ctx, wd.ACLOwner, wd.DefCreatedAt)
 	switch {
 	case err != nil:
 		return verdictRejectedAuthorLookup, err.Error()

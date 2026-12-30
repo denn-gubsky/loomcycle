@@ -149,6 +149,56 @@ func TestTeamSubscription_ARemovedPromotersTeamStartsNoWalk(t *testing.T) {
 	}
 }
 
+// A user made again under a deleted subject may be another person, and the
+// deleted one may still hold a webhook's secret. What was written before the
+// deletion stays refused; what the new account writes fires.
+func TestTriggerFire_ARecreatedSubjectDoesNotReviveTheDeletedAuthorsDefinitions(t *testing.T) {
+	t.Run("schedule", func(t *testing.T) {
+		e := aclResumeFixture(t, false, map[string][][]providers.Event{"worker": {endTurn()}})
+		old := e.createSchedule(t, e.operatorCtx(t), "old", "worker")
+		endAuthor["deleted"].end(t, e)
+		fresh := e.createSchedule(t, e.operatorCtx(t), "fresh", "worker")
+		stop := e.startScheduler(t)
+		state := e.waitScheduleStatus(t, old, "failed")
+		e.waitScheduleStatus(t, fresh, "completed")
+		stop()
+		if !strings.Contains(state.LastError, "user deleted") || state.LastRunID != "" {
+			t.Errorf("the old schedule: run %q, last_error %q; want no run, user deleted", state.LastRunID, state.LastError)
+		}
+	})
+	t.Run("webhook", func(t *testing.T) {
+		e := aclResumeFixture(t, false, map[string][][]providers.Event{"worker": {endTurn()}})
+		e.createWebhook(t, e.operatorCtx(t), "old", "worker")
+		endAuthor["deleted"].end(t, e)
+		mux := e.createWebhook(t, e.operatorCtx(t), "fresh", "worker")
+		if w := deliverSigned(mux, "old"); w.Code != http.StatusForbidden {
+			t.Errorf("delivery to the old webhook = %d %s; want 403", w.Code, w.Body.String())
+		}
+		if w := deliverSigned(mux, "fresh"); w.Code != http.StatusAccepted {
+			t.Errorf("delivery to the new webhook = %d %s; want 202", w.Code, w.Body.String())
+		}
+	})
+	t.Run("team subscription", func(t *testing.T) {
+		e := subscriptionFixture(t, false, map[string][][]providers.Event{"worker": {endTurn()}})
+		if res, err := e.srv.TeamDef(e.operatorCtx(t), json.RawMessage(`{"op":"promote","def_id":"`+e.defID+`"}`)); err != nil || res.IsError {
+			t.Fatalf("promote: %v %s", err, res.Text)
+		}
+		endAuthor["deleted"].end(t, e.aclResumeEnv)
+		seedUser(t, e.st, "acme", "author", "tenant", "active")
+		subs, err := e.srv.listTeamSubscriptions(context.Background())
+		if err != nil || len(subs) != 1 {
+			t.Fatalf("subscriptions = %+v, %v", subs, err)
+		}
+		if _, err := e.srv.subscriptionOwnerCtx(context.Background(), subs[0]); err == nil || !strings.Contains(err.Error(), "user deleted") {
+			t.Errorf("the old promote: %v; want user deleted", err)
+		}
+		subs[0].PromotedAt = time.Now() // promoted again by the new account
+		if _, err := e.srv.subscriptionOwnerCtx(context.Background(), subs[0]); err != nil {
+			t.Errorf("promoted by the new account: %v", err)
+		}
+	})
+}
+
 // userReadFault fails the read of one subject's account.
 type userReadFault struct {
 	store.Store
@@ -191,14 +241,14 @@ func TestTriggerAuthorRemoved_AsksAboutEveryoneTheAuthorIsHeldTo(t *testing.T) {
 		"active, the last held is ended":  {ref("eve", "boss", "gone"), "user disabled"},
 		"active, held to one with no row": {ref("eve", "config-principal"), ""},
 	} {
-		got, err := e.srv.TriggerAuthorRemoved(context.Background(), tc.author)
+		got, err := e.srv.TriggerAuthorRemoved(context.Background(), tc.author, time.Now())
 		if err != nil || (got == "") != (tc.want == "") || !strings.HasPrefix(got, tc.want) {
 			t.Errorf("%s: %q, %v; want %q", name, got, err, tc.want)
 		}
 	}
 	e.srv.store = userReadFault{e.st, "boss"}
 	for name, author := range map[string]*authz.SubjectRef{"the author": ref("boss"), "one held to": ref("eve", "boss")} {
-		if got, err := e.srv.TriggerAuthorRemoved(context.Background(), author); err == nil {
+		if got, err := e.srv.TriggerAuthorRemoved(context.Background(), author, time.Now()); err == nil {
 			t.Errorf("%s cannot be read: %q and no error", name, got)
 		}
 	}

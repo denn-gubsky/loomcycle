@@ -345,6 +345,8 @@ nothing, whatever it delivers and whichever user it names. Each slot is
 recorded as `last_status: failed` with the reason in `last_error`, and does
 not count toward `max_fires`; the definition stays. It fires again when the
 account is active again, or when another principal writes a new version of it.
+A user created again under a deleted subject does not revive it: that account
+writes a new version.
 An account that cannot be read holds the slot for the next tick. A schedule
 written by a run that a webhook started as its user (`act_as_user`) stops with
 the account of that webhook's author too. An owner with
