@@ -5,4 +5,5 @@ const (
 	WorkStreamSlack   = workStreamSlack
 	MaxPendingStreams = maxPendingStreams
 	AttachBurst       = attachBurst
+	AttachEvery       = attachEvery
 )
