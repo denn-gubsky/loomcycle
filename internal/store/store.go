@@ -5335,14 +5335,14 @@ type MetricsStore interface {
 
 // DynamicAgentStore persists dynamic (runtime-registered) agents.
 type DynamicAgentStore interface {
-	// DynamicAgentUpsert writes a dynamic agent row. RFC N: the
-	// (tenant_id, name) tuple is the primary key — re-upserting the
-	// same (tenant, name) overwrites the definition and resets
-	// expires_at. agent.TenantID is set from the authoritative
-	// principal at the write site ("" = shared/legacy tenant).
-	// expiresAt is zero-valued to mean "no expiry" (operator must
-	// explicitly DynamicAgentDelete). v0.8.15+.
-	DynamicAgentUpsert(ctx context.Context, agent DynamicAgent) error
+	// DynamicAgentPut writes a dynamic agent row for a caller that judged the
+	// live registration it is about to replace: seen is that row's CreatedAt
+	// as read, zero for "none is live". It writes only while that is still
+	// so, and returns false otherwise: somebody registered the name in
+	// between, and the caller has not judged that registration. The key is
+	// (tenant_id, name), so the same name in two tenants is two rows, and an
+	// expired row is replaced whatever seen says.
+	DynamicAgentPut(ctx context.Context, agent DynamicAgent, seen time.Time) (bool, error)
 
 	// DynamicAgentGet reads one dynamic agent by (tenantID, name).
 	// Returns *ErrNotFound for both "row missing" and "row expired" —
@@ -5355,13 +5355,11 @@ type DynamicAgentStore interface {
 	// Capped at 200 rows ordered by created_at DESC.
 	DynamicAgentList(ctx context.Context) ([]DynamicAgent, error)
 
-	// DynamicAgentDelete removes one dynamic agent scoped to (tenantID,
-	// name) — RFC N: a principal may only delete its own tenant's agent,
-	// never another tenant's same-named row. Returns true when a row was
-	// actually deleted, false when no (tenant, name) match existed (or it
-	// had already expired). Both are non-error paths. tenantID "" = the
-	// shared/operator/legacy tenant.
-	DynamicAgentDelete(ctx context.Context, tenantID, name string) (bool, error)
+	// DynamicAgentDelete removes the registration of (tenantID, name) whose
+	// CreatedAt is seen, the one the caller judged. False: it is gone, or
+	// another registration took its place. tenantID is part of the key, so
+	// one tenant cannot remove another's same-named agent.
+	DynamicAgentDelete(ctx context.Context, tenantID, name string, seen time.Time) (bool, error)
 
 	// DynamicAgentSweep deletes every dynamic_agents row whose
 	// expires_at has passed. Returns the row count deleted. Safe to
@@ -6527,6 +6525,10 @@ var ErrVolumeCorrupt = errors.New("volume_corrupt")
 // Postgres only (see internal/store/postgres/channel_stream_lock.go).
 var ErrChannelBusy = errors.New("channel: busy, a write on this channel is still committing; read again")
 
+// ErrDynamicAgentBusy is a registration that other calls kept changing between
+// the judging and the write. Nothing was written.
+var ErrDynamicAgentBusy = errors.New("agent registration: other calls are changing it; try again")
+
 // ErrChannelValueTooLarge is returned by ChannelPublish when a
 // payload exceeds the per-write byte cap (64 KB). Mirrors
 // ErrMemoryValueTooLarge — same shape, separate type so tool-layer
@@ -6614,6 +6616,11 @@ type DynamicAgent struct {
 	// tenants register the same name independently. Set from the
 	// authoritative principal at the write site; never from the wire.
 	TenantID string `json:"tenant_id,omitempty"`
+	// Creator is who registered it: a member may remove or replace only its
+	// own registration. Not recorded (no class) for one made before the
+	// record existed, and for one whose record cannot be read, which would
+	// otherwise stop every run of the agent: only an operator may then change it.
+	Creator DefPromoter `json:"-"`
 }
 
 // ---- v0.8.5 Self-Evolution Substrate types ----

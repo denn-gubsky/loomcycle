@@ -537,6 +537,9 @@ func columnsSection3() schemaPlan {
 		`ALTER TABLE agent_defs ADD COLUMN code_author_class TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE teamdefs ADD COLUMN code_author_class TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE hook_defs ADD COLUMN code_author_class TEXT NOT NULL DEFAULT ''`,
+		// Who registered an agent; NULL = unknown. Mirrors postgres 0198.
+		`ALTER TABLE dynamic_agents ADD COLUMN creator_subject TEXT`,
+		`ALTER TABLE dynamic_agents ADD COLUMN creator_class TEXT`,
 	}}
 }
 

@@ -52,6 +52,7 @@ var exemptRawGo = map[string]rawGo{
 
 	// Test support compiled only into tests.
 	"internal/auditchain/chaintest/audit.go":                    {2, "test support"},
+	"internal/store/storetest/agent_registrant.go":              {1, "test support"},
 	"internal/store/storetest/auth_lifecycle.go":                {1, "test support"},
 	"internal/store/storetest/bench.go":                         {1, "test support"},
 	"internal/store/storetest/channel_commit_order_contract.go": {2, "test support"},

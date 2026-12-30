@@ -17,6 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 )
 
 // A static agent (the operator's yaml, presets, bundles) has no versions, and a
@@ -145,11 +146,9 @@ func shadowWithRegistration(t *testing.T, st store.Store, tenant string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{
+	storetest.PutRegistration(t, st, store.DynamicAgent{
 		Name: "worker", Definition: def, CreatedAt: time.Now(), TenantID: tenant,
-	}); err != nil {
-		t.Fatalf("DynamicAgentUpsert: %v", err)
-	}
+	})
 }
 
 // shadowWithAgentDef forks "worker" in tenant, as AgentDef fork of a static

@@ -227,19 +227,20 @@ func jsonNames(column, key, subject string) (string, []any, error) {
 }
 
 // subjectHolderTables are the active pointers that record who promoted the
-// version, and the volumes and leftover files that record who created them, in
-// the same form (DefPromoterArgs). teamdef_active keeps the subject elsewhere,
+// version, and the volumes, leftover files and registered agents that record who
+// made them, in the same form (DefPromoterArgs). teamdef_active keeps the subject elsewhere,
 // as the owner whose rules bind the team's walks, and is reported instead.
 var subjectHolderTables = []subjectHolderTable{
 	{"a2a_agent_def_active", "promoter"}, {"a2a_server_card_def_active", "promoter"}, {"agent_def_active", "promoter"},
 	{"document_source_def_active", "promoter"}, {"hook_def_active", "promoter"}, {"mcp_server_def_active", "promoter"},
 	{"memory_backend_def_active", "promoter"}, {"schedule_def_active", "promoter"}, {"skill_def_active", "promoter"},
 	{"webhook_def_active", "promoter"},
-	{"volume_defs", volumeCreator}, {"volume_def_leftovers", volumeCreator},
+	{"volume_defs", creatorRole}, {"volume_def_leftovers", creatorRole}, {"dynamic_agents", creatorRole},
 }
 
-// volumeCreator is the column prefix of a volume's creator.
-const volumeCreator = "creator"
+// creatorRole is the column prefix of whoever made a volume or registered an
+// agent.
+const creatorRole = "creator"
 
 // subjectHolderTable is a table that holds a person as <role>_subject and
 // <role>_class.
@@ -247,7 +248,7 @@ type subjectHolderTable struct{ name, role string }
 
 // cleared is what replaces a holder that is the subject.
 func (t subjectHolderTable) cleared() (set string, args []any) {
-	if t.role == volumeCreator {
+	if t.role == creatorRole {
 		// Not recorded, a run's volume too: a run with no recorded caller may
 		// purge the volume of a run without one (heldFromCaller), so keeping
 		// the class would hand it the files.
@@ -274,8 +275,8 @@ type subjectHolder struct {
 //
 // Clearing never frees a name. An operator's or a member's promote becomes "not
 // recorded", which only an operator may replace; a run's stays a run's with no
-// subject, which is a state the guard already reads. A volume becomes "not
-// recorded" whoever made it (cleared). A holder that only lists
+// subject, which is a state the guard already reads. A volume or a registered
+// agent becomes "not recorded" whoever made it (cleared). A holder that only lists
 // the subject among the people it is held to loses that entry.
 func subjectHolders(ctx context.Context, q Querier, table subjectHolderTable, tenantID, subject string) ([]subjectHolder, error) {
 	col := table.role + "_subject"
@@ -311,8 +312,15 @@ func subjectHolders(ctx context.Context, q Querier, table subjectHolderTable, te
 		if len(held) == len(ref.HeldTo) {
 			continue
 		}
-		ref.HeldTo = held
-		b, err := json.Marshal(ref)
+		// Only held_to: a registered agent's record says more than the subject.
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(stored), &rec); err != nil {
+			return nil, err
+		}
+		if rec["held_to"] = held; len(held) == 0 {
+			delete(rec, "held_to")
+		}
+		b, err := json.Marshal(rec)
 		if err != nil {
 			return nil, err
 		}

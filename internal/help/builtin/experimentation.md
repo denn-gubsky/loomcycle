@@ -113,11 +113,12 @@ New `Agent` spawns of `reviewer` (without `def_id`) now use v2.
 Older sub-runs still in flight are unaffected (they pinned their
 own def_id at spawn time).
 
-A promote is refused (`held by ...`) over a name someone else holds: inside a
+A promote is refused over a name someone else holds: inside a
 run, any but a name nobody holds or one a run of the same subject promoted.
 While an agent is registered under the name (`register_agent`), only an operator
 or an operator's run may promote, and in the shared tier only an operator outside
-a run. Leave the fork unpromoted for the holder or an operator.
+a run. `unregister_agent` removes only a registration its caller made, or for an
+operator any. Leave the fork unpromoted for the holder or an operator.
 
 ## Rollback
 
