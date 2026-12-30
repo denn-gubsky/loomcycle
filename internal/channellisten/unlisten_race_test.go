@@ -121,3 +121,61 @@ func TestPump_UnlistenDuringABacklogReadLeavesItOut(t *testing.T) {
 		t.Fatalf("backlog = %+v, want nothing from a channel the run left", out[0].Channel)
 	}
 }
+
+// A listen again from now, while the batch read before the unlisten is still
+// held, skips that batch: it is not taken back as if it had been offered.
+func TestPump_ListenAgainFromNowDuringAReadSkipsTheOldBatch(t *testing.T) {
+	h := newHarness(t)
+	held := holdReads(h.st)
+	p := h.pump("r1", func(o *Options) { o.Store = held })
+	if err := p.Listen(context.Background(), appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	held.armed.Store(true)
+	h.publish(appEvents, `{"n":1}`)
+	held.waitHeld(t)
+	p.Unlisten(appEvents.Name)
+	if err := p.Listen(context.Background(), appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	close(held.release)
+	h.mustNotOffer(150 * time.Millisecond)
+
+	h.publish(appEvents, `{"n":2}`)
+	if got := payloads(h.mustOffer()); len(got) != 1 || got[0] != `{"n":2}` {
+		t.Fatalf("payloads = %v, want only what was published after listening again", got)
+	}
+}
+
+// A listen again while a backlog read is held does not wait for that read,
+// and the message comes once: from the pump, not from the backlog too.
+func TestPump_ListenAgainDuringABacklogReadOffersTheMessageOnce(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true) // the pump itself reads nothing: the channel does not wake
+	held := holdReads(h.st)
+	p := h.pump("r1", func(o *Options) { o.Store = held })
+	if err := p.Listen(context.Background(), appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	held.armed.Store(true)
+	h.publish(appEvents, `{"n":1}`)
+	got := make(chan []steer.Message, 1)
+	go func() { got <- p.Backlog(context.Background()) }()
+	held.waitHeld(t)
+	p.Unlisten(appEvents.Name)
+	h.parked.Store(false)
+	if err := p.Listen(context.Background(), appEvents, FromStored); err != nil {
+		t.Fatal(err)
+	}
+	m, ok := h.next(2 * time.Second)
+	close(held.release)
+	if out := <-got; len(out) != 0 {
+		t.Fatalf("backlog = %+v, want nothing from the listen that ended", out[0].Channel)
+	}
+	if !ok {
+		t.Fatal("the new listen waited for the old read")
+	}
+	if pl := payloads(m); len(pl) != 1 || pl[0] != `{"n":1}` {
+		t.Fatalf("payloads = %v", pl)
+	}
+}
