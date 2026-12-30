@@ -131,6 +131,10 @@ type Server struct {
 	// card, rather than serve a body-spoofable tenancy boundary. (A proper
 	// gRPC tenant interceptor is future work.)
 	grpcEnabled bool
+
+	// bodyReadTimeout is how long a binding request's body may take to arrive
+	// (capBody); zero is bodydeadline.Default.
+	bodyReadTimeout time.Duration
 }
 
 // New builds the A2A server from the active A2AServerCardDef named in

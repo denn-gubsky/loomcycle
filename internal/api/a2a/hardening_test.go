@@ -1,11 +1,15 @@
 package a2a
 
 import (
+	"bufio"
 	"bytes"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	a2asdk "github.com/a2aproject/a2a-go/v2/a2a"
 )
@@ -74,5 +78,31 @@ func TestCapBody_AllowsUnderCapBody(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/x", bytes.NewReader(make([]byte, 1024))))
 	if n != 1024 {
 		t.Errorf("read %d bytes, want 1024", n)
+	}
+}
+
+// TestBinding_AStalledBodyIsCutOff: the SDK decodes the body before the peer
+// is authenticated, so anyone may send one; a sender that stalls is answered
+// once the read deadline passes instead of holding the connection.
+func TestBinding_AStalledBodyIsCutOff(t *testing.T) {
+	s := newTestServer(t, "none", "https://agents.example")
+	s.bodyReadTimeout = 200 * time.Millisecond
+	srv := httptest.NewServer(mountedHandler(s))
+	defer srv.Close()
+	for _, path := range []string{pathREST + "/message:send", pathJSONRPC} {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"a\":", path)
+		// A safety net, not a measurement.
+		_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Errorf("%s: no answer while the body is outstanding: %v", path, err)
+		} else {
+			resp.Body.Close()
+		}
+		conn.Close()
 	}
 }

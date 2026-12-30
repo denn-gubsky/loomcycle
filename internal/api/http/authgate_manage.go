@@ -105,10 +105,21 @@ func floorOf(g *PasswordGateSettings) floorPolicy {
 // public URL links are built from.
 type PasswordGates struct {
 	byName    map[string]PasswordGateSettings
-	hasher    *password.Hasher
+	hasher    passwordHasher
 	policy    *password.Policy
 	sealer    *credential.Sealer
 	publicURL string
+}
+
+// passwordHasher is what the gates use of *password.Hasher; a test's counts the
+// hashes a request costs, or is busy.
+type passwordHasher interface {
+	Hash(ctx context.Context, password string) (phc, kid string, err error)
+	Verify(ctx context.Context, password, phc, kid string) (ok, rehash bool, err error)
+	Dummy(ctx context.Context, password string) error
+	MAC(purpose, msg string) string
+	RecoveryHash(code string) string
+	RecoveryHashes(code string) []string
 }
 
 // NewPasswordGates validates and bundles the password gates. A gate cannot run

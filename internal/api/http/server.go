@@ -240,6 +240,9 @@ type Server struct {
 	// checks holds the places of the throttled checks in progress on this
 	// replica (authgate_places.go).
 	checks checkPlaces
+	// bodyReadTimeout is how long the body of an unauthenticated POST may take
+	// to arrive (anonymousPost); zero is bodydeadline.Default.
+	bodyReadTimeout time.Duration
 	// userTokenMaxTTL caps a delegated user token's lifetime
 	// (SetUserTokenMaxTTL); zero = no cap.
 	userTokenMaxTTL time.Duration
