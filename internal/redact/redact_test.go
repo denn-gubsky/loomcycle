@@ -292,6 +292,10 @@ func TestRedactor_TokenPrefixesDoNotMaskOrdinaryText(t *testing.T) {
 func TestRedactor_FenceTagsSurviveEveryPattern(t *testing.T) {
 	cases := []struct{ secret, line, dangling string }{
 		{"ghp_realtokenvalue1234567890", "Authorization: token ghp_realtokenvalue1234567890", "Authorization: Bearer"},
+		{fakePEMBody, "-----BEGIN PRIVATE KEY-----\n" + fakePEMBody, "-----BEGIN PRIVATE KEY-----"},
+		{"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.FAKEsignature", "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.FAKEsignature", "eyJhbGciOiJIUzI1NiJ9."},
+		{fakeGoogle, "google " + fakeGoogle, "AIza"},
+		{fakeStripe("sk"), "stripe " + fakeStripe("sk"), "sk_live_"},
 		{"sk-proj-abcdefghij1234567890", "key sk-proj-abcdefghij1234567890", "sk-"},
 		{"AKIAIOSFODNN7EXAMPLE", "id AKIAIOSFODNN7EXAMPLE", "AKIA"},
 		{"xoxb-123456789012-abcdefABCDEF", "slack xoxb-123456789012-abcdefABCDEF", "xoxb-"},
@@ -306,8 +310,8 @@ func TestRedactor_FenceTagsSurviveEveryPattern(t *testing.T) {
 	r := New(nil, true)
 	for i, tc := range cases {
 		t.Run(tc.secret, func(t *testing.T) {
-			if !patternRules[i].re.MatchString(tc.line) {
-				t.Fatalf("case %d does not exercise rule %d (%s)", i, i, patternRules[i].re)
+			if !patternRules[i].matches(tc.line) {
+				t.Fatalf("case %d does not exercise rule %d (%v)", i, i, patternRules[i].re)
 			}
 			body := fence.EscapeUntrusted(tc.line + "\n" + tc.dangling)
 			prompt := "Summarise this token:\n<web_content>\n" + body + "\n</web_content>\nReply to the user only."

@@ -244,7 +244,7 @@ func TestHeaderDetector_FlagsLiteralsNotReferences(t *testing.T) {
 		name, value, want string
 	}{
 		{"Authorization", "Bearer abc123def456", detectorSecretPattern},
-		{"Authorization", "Basic dXNlcjpwYXNz", detectorCredentialHeader},
+		{"Authorization", "Basic dXNlcjpwYXNz", detectorSecretPattern},
 		{"X-Api-Key", "k-12345", detectorSecretPattern},
 		{"X-Custom", "sk-proj-ABCDEFGHIJKLMNOPQRST", detectorSecretPattern},
 		{"X-Custom", "ghp_" + strings.Repeat("a", 36), detectorSecretPattern},

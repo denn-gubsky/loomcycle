@@ -132,10 +132,10 @@ func TestEnvDetector_FlagsLiteralsNotReferences(t *testing.T) {
 	for _, tc := range []struct {
 		name, value, want string
 	}{
-		{"GITHUB_TOKEN", "opaque", detectorCredentialEnv},
-		{"DB_PASSWORD", "hunter2", detectorCredentialEnv},
+		{"GITHUB_TOKEN", "opaque", detectorSecretPattern},
+		{"DB_PASSWORD", "hunter2", detectorSecretPattern},
 		{"service_auth", "opaque", detectorCredentialEnv},
-		{"Signing_Secret", "opaque", detectorCredentialEnv},
+		{"Signing_Secret", "opaque", detectorSecretPattern},
 		{"GCP_CREDENTIAL", "opaque", detectorCredentialEnv},
 		{"STRIPE_KEY", "opaque", detectorCredentialEnv},
 		{"API_KEY", "opaque", detectorSecretPattern},
