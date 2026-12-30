@@ -4191,7 +4191,14 @@ type AgentDefStore interface {
 	// the pointer and replaced by every promote; a zero promoter records
 	// nothing, so the holder reads back unknown. *DefGetActive returns it
 	// on the row's ActivePromoter.
-	AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
+	//
+	// seen, here and on the other agent, team and hook writes that take it,
+	// makes the write conditional (DefSeen); without it the write is not.
+	AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter, seen ...DefSeen) error
+
+	// DefSeenNow reads what name resolves to in tenantID now, for the
+	// conditional writes. It is never "".
+	DefSeenNow(ctx context.Context, kind DefKind, tenantID, name string) (DefSeen, error)
 
 	// AgentDefGetActive returns the currently-active row for
 	// `(tenantID, name)` — the (name, version) pointed at by
@@ -4210,7 +4217,7 @@ type AgentDefStore interface {
 	// instead of resolving a retired def. retired=false never touches the
 	// pointer (un-retire does NOT auto-promote — promotion is an explicit
 	// op). Retiring a NON-active version leaves the pointer untouched.
-	AgentDefSetRetired(ctx context.Context, defID string, retired bool) error
+	AgentDefSetRetired(ctx context.Context, defID string, retired bool, seen ...DefSeen) error
 
 	// AgentDefSetActiveRetireOthers is AgentDefSetActive followed by the
 	// retirement of every OTHER live version of (tenantID, name), in one
@@ -4227,7 +4234,7 @@ type AgentDefStore interface {
 	// operator's version (RFC FY Part B).
 	//
 	// Returns the def_ids it retired (empty when there were none).
-	AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter, refuseOperatorAuthored bool) ([]string, error)
+	AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter, refuseOperatorAuthored bool, seen ...DefSeen) ([]string, error)
 
 	// AgentDefRetireAllByName retires every live version of (tenantID, name)
 	// and clears the name's active pointer in that tenant, in one
@@ -4243,7 +4250,7 @@ type AgentDefStore interface {
 	// Returns the def_ids it retired, in version order. When the name has no
 	// live version in tenantID, nothing is written and *ErrNotFound is
 	// returned.
-	AgentDefRetireAllByName(ctx context.Context, tenantID, name string, refuseOperatorAuthored bool) ([]string, error)
+	AgentDefRetireAllByName(ctx context.Context, tenantID, name string, refuseOperatorAuthored bool, seen ...DefSeen) ([]string, error)
 
 	// BackfillAgentDefContentSHA256 walks every agent_defs row with a
 	// NULL or empty content_sha256, calls signFn with the row's
@@ -4350,13 +4357,13 @@ type TeamDefStore interface {
 	// operator/legacy tenant. promoter is the promoting caller's confinement,
 	// recorded on the pointer and replaced by every promote; its ACLOwner
 	// and Class are also the name's RFC HP holder (TeamDefPromoter.Holder).
-	TeamDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter TeamDefPromoter) error
+	TeamDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter TeamDefPromoter, seen ...DefSeen) error
 	// TeamDefGetActive returns the currently-active row for
 	// `(tenantID, name)`. Returns *ErrNotFound when no active pointer
 	// exists (the caller falls through to the static fallback). RFC N:
 	// tenantID "" = the shared/operator/legacy tenant.
 	TeamDefGetActive(ctx context.Context, tenantID, name string) (TeamDefRow, error)
-	TeamDefSetRetired(ctx context.Context, defID string, retired bool) error
+	TeamDefSetRetired(ctx context.Context, defID string, retired bool, seen ...DefSeen) error
 	// TeamDefDelete hard-deletes ALL versions of `name` in `tenantID` plus its
 	// active pointer (mirrors DynamicAgentDelete — teams are runtime-only, so an
 	// operator needs to remove a test/obsolete team, not just retire it). RFC N:
@@ -4365,7 +4372,7 @@ type TeamDefStore interface {
 	// transaction it drops the team's own channels' messages, cursors and hook
 	// progress in tenantID (every channel under TeamChannelName(name, "")), so a
 	// team later created under the name starts with none of them.
-	TeamDefDelete(ctx context.Context, tenantID, name string) (bool, error)
+	TeamDefDelete(ctx context.Context, tenantID, name string, seen ...DefSeen) (bool, error)
 }
 
 // WebhookDeliveryStore persists webhook runtime state: a team's armed
@@ -4493,14 +4500,14 @@ type HookDefStore interface {
 	// the pointer and replaced by every promote; a zero promoter records
 	// nothing, so the holder reads back unknown. *DefGetActive returns it
 	// on the row's ActivePromoter.
-	HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter) error
+	HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter, seen ...DefSeen) error
 	// HookDefGetActive returns the active row for (tenantID, name), or
 	// *ErrNotFound when no pointer exists.
 	HookDefGetActive(ctx context.Context, tenantID, name string) (HookDefRow, error)
-	HookDefSetRetired(ctx context.Context, defID string, retired bool) error
+	HookDefSetRetired(ctx context.Context, defID string, retired bool, seen ...DefSeen) error
 	// HookDefDelete hard-deletes every version of name in tenantID plus its
 	// active pointer. Returns whether anything was deleted.
-	HookDefDelete(ctx context.Context, tenantID, name string) (bool, error)
+	HookDefDelete(ctx context.Context, tenantID, name string, seen ...DefSeen) (bool, error)
 }
 
 // MCPServerDefStore persists the MCPServerDef substrate.
@@ -6529,6 +6536,32 @@ var ErrChannelBusy = errors.New("channel: busy, a write on this channel is still
 // ErrDynamicAgentBusy is a registration that other calls kept changing between
 // the judging and the write. Nothing was written.
 var ErrDynamicAgentBusy = errors.New("agent registration: other calls are changing it; try again")
+
+// ErrDefChanged is a write of a definition whose DefSeen no longer holds:
+// somebody else promoted, retired or deleted a version of the name after the
+// caller read it. Nothing was written.
+var ErrDefChanged = errors.New("the definition changed while this was being saved; read it and try again")
+
+// DefKind names a definition kind whose writes take a DefSeen.
+type DefKind string
+
+const (
+	DefKindAgent DefKind = "agent"
+	DefKindTeam  DefKind = "team"
+	DefKindHook  DefKind = "hook"
+)
+
+// DefSeen is what a name resolved to when DefSeenNow read it: the active
+// version of the tenant (or that there was none), when it was promoted and
+// whether it is retired; the same of the shared tier when the tenant has no
+// live version of its own; and, for an agent, a live register_agent row. It is
+// opaque: pass it to the write it guards, which applies only while all of that
+// is unchanged and else returns ErrDefChanged and writes nothing. "" sets no
+// condition.
+//
+// A caller whose right to write depends on what is in force, or on who holds
+// the name, takes it BEFORE it reads either, so no change can fall between.
+type DefSeen string
 
 // ErrChannelValueTooLarge is returned by ChannelPublish when a
 // payload exceeds the per-write byte cap (64 KB). Mirrors

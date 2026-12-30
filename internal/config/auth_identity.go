@@ -128,6 +128,10 @@ type AuthIdentityMapConfig struct {
 	Tenants   []string               `yaml:"tenants,omitempty"`
 	Rules     []AuthTenantRuleConfig `yaml:"rules,omitempty"`
 	Otherwise *AuthOtherwiseConfig   `yaml:"otherwise,omitempty"`
+	// AdoptLinks (with Tenants, Google gates only) names older gates whose
+	// links an account with none at this gate may use: its first sign-in
+	// links the same user here.
+	AdoptLinks []string `yaml:"adopt_links,omitempty"`
 	// Subject is the claim the subject is built from (default sub). The
 	// subject is always "<gate>:<value>" (D5).
 	Subject string `yaml:"subject,omitempty"`
@@ -200,7 +204,10 @@ type AuthIdentityMap struct {
 	Tenants         []string
 	Rules           []AuthTenantRule
 	OtherwiseTenant string
-	SubjectClaim    string
+	// AdoptLinks: see AuthIdentityMapConfig.AdoptLinks. Checked against the
+	// named gates in checkAdoptLinks.
+	AdoptLinks   []string
+	SubjectClaim string
 	// SyncGroups is set when a groups block is configured.
 	SyncGroups      bool
 	GroupsClaim     string

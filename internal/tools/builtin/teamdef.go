@@ -627,6 +627,10 @@ func (t *TeamDef) execCreate(ctx context.Context, in teamDefInput) (tools.Result
 	if in.Name == "" {
 		return errResult("create: missing required field: name"), nil
 	}
+	seen, err := defSeen(ctx, t.Store, store.DefKindTeam, tools.RunIdentity(ctx).TenantID, in.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
 	if err := t.checkNewName(ctx, in.Name); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
@@ -691,8 +695,8 @@ func (t *TeamDef) execCreate(ctx context.Context, in teamDefInput) (tools.Result
 		promote = *in.Promote
 	}
 	if promote {
-		if err := t.Store.TeamDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, t.promoter(ctx)); err != nil {
-			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
+		if err := t.Store.TeamDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, t.promoter(ctx), seen); err != nil {
+			return newVersionNotActive("create", created.DefID, err), nil
 		}
 	}
 	return okJSON(teamDefRowResponse(created, promote))
@@ -728,6 +732,10 @@ func (t *TeamDef) checkNewName(ctx context.Context, name string) error {
 func (t *TeamDef) execFork(ctx context.Context, in teamDefInput) (tools.Result, error) {
 	if in.Name == "" {
 		return errResult("fork: missing required field: name"), nil
+	}
+	seen, err := defSeen(ctx, t.Store, store.DefKindTeam, tools.RunIdentity(ctx).TenantID, in.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	// A fork lands under the CALLER's tenant, so forking the shared ("") base —
 	// or, for an admin, another tenant's def — can bring a name into a tenant
@@ -800,8 +808,8 @@ func (t *TeamDef) execFork(ctx context.Context, in teamDefInput) (tools.Result, 
 		promote = *in.Promote
 	}
 	if promote {
-		if err := t.Store.TeamDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, t.promoter(ctx)); err != nil {
-			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
+		if err := t.Store.TeamDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, t.promoter(ctx), seen); err != nil {
+			return newVersionNotActive("fork", created.DefID, err), nil
 		}
 	}
 	return okJSON(teamDefRowResponse(created, promote))
@@ -933,6 +941,10 @@ func (t *TeamDef) execRetire(ctx context.Context, in teamDefInput) (tools.Result
 	if !defCallerIsAdmin(ctx) && row.TenantID != tools.RunIdentity(ctx).TenantID {
 		return errResult(fmt.Sprintf("retire: def_id %q not found", in.DefID)), nil
 	}
+	seen, err := defSeen(ctx, t.Store, store.DefKindTeam, row.TenantID, row.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("retire: %s", err)), nil
+	}
 	if err := t.configTeamGuard(ctx, "retire", row.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
@@ -954,8 +966,8 @@ func (t *TeamDef) execRetire(ctx context.Context, in teamDefInput) (tools.Result
 	if row.OperatorAuthored && !tools.IsOperatorPlane(ctx) && tools.IsOffRunPlane(ctx) {
 		return errResult(fmt.Sprintf("retire: version %q of %q is an operator's; an operator retires it", row.DefID, row.Name)), nil
 	}
-	if err := t.Store.TeamDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
-		return errResult(fmt.Sprintf("retire: %s", err)), nil
+	if err := t.Store.TeamDefSetRetired(ctx, in.DefID, *in.Retired, seen); err != nil {
+		return defWriteFailed("retire", err), nil
 	}
 	out := map[string]any{"def_id": in.DefID, "retired": *in.Retired}
 	// Name the channels this version subscribed to.
@@ -1000,6 +1012,10 @@ func (t *TeamDef) execDelete(ctx context.Context, in teamDefInput) (tools.Result
 		return errResult("delete: missing required field: name"), nil
 	}
 	tenantID := tools.RunIdentity(ctx).TenantID
+	seen, err := defSeen(ctx, t.Store, store.DefKindTeam, tenantID, in.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("delete: %s", err)), nil
+	}
 	if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "delete", tenantID, in.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
@@ -1009,9 +1025,9 @@ func (t *TeamDef) execDelete(ctx context.Context, in teamDefInput) (tools.Result
 	if err := t.teamHooksHeldInService(ctx, "delete", in.Name, nil); err != nil {
 		return errResult(err.Error()), nil
 	}
-	deleted, err := t.Store.TeamDefDelete(ctx, tenantID, in.Name)
+	deleted, err := t.Store.TeamDefDelete(ctx, tenantID, in.Name, seen)
 	if err != nil {
-		return errResult(fmt.Sprintf("delete: %s", err)), nil
+		return defWriteFailed("delete", err), nil
 	}
 	if !deleted {
 		return errResult(fmt.Sprintf("delete: team %q not found", in.Name)), nil
@@ -1035,6 +1051,10 @@ func (t *TeamDef) execPromote(ctx context.Context, in teamDefInput) (tools.Resul
 	// with TeamDefSetActive, which also refuses when ident.TenantID ≠ row.TenantID.
 	if !defCallerIsAdmin(ctx) && row.TenantID != tools.RunIdentity(ctx).TenantID {
 		return errResult(fmt.Sprintf("promote: def_id %q not found", in.DefID)), nil
+	}
+	seen, err := defSeen(ctx, t.Store, store.DefKindTeam, tools.RunIdentity(ctx).TenantID, row.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("promote: %s", err)), nil
 	}
 	if err := t.configTeamGuard(ctx, "promote", row.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
@@ -1062,8 +1082,8 @@ func (t *TeamDef) execPromote(ctx context.Context, in teamDefInput) (tools.Resul
 			return errResult(err.Error()), nil
 		}
 	}
-	if err := t.Store.TeamDefSetActive(ctx, ident.TenantID, row.Name, row.DefID, ident.AgentID, t.promoter(ctx)); err != nil {
-		return errResult(fmt.Sprintf("promote: %s", err)), nil
+	if err := t.Store.TeamDefSetActive(ctx, ident.TenantID, row.Name, row.DefID, ident.AgentID, t.promoter(ctx), seen); err != nil {
+		return defWriteFailed("promote", err), nil
 	}
 	return okJSON(map[string]any{"def_id": row.DefID, "name": row.Name, "promoted": true})
 }

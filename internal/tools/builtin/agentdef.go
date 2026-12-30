@@ -632,6 +632,10 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 	if in.Name == "" {
 		return errResult("create: missing required field: name"), nil
 	}
+	seen, err := defSeen(ctx, a.Store, store.DefKindAgent, tools.RunIdentity(ctx).TenantID, in.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
 	def, defJSON, codeAuthor, err := a.gateNewDef(ctx, policy, "create", in.Name, in.Overlay, nil,
 		a.agentCodeWrite("create", tools.RunIdentity(ctx).TenantID, in.Name, ""))
 	if err != nil {
@@ -682,9 +686,9 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 			if err := a.memberPromoteGuard(ctx, "create", tenantID, in.Name); err != nil {
 				return errResult(err.Error()), nil
 			}
-			retired, err := a.setActive(ctx, tenantID, in.Name, active.DefID, ident.AgentID, true)
+			retired, err := a.setActive(ctx, tenantID, in.Name, active.DefID, ident.AgentID, true, seen)
 			if err != nil {
-				return errResult(fmt.Sprintf("create: promote: %s", err)), nil
+				return defWriteFailed("create: promote", err), nil
 			}
 			resp["retired_others"] = retired
 		}
@@ -734,8 +738,8 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 	}
 	var retired []string
 	if promote {
-		if retired, err = a.setActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, in.RetireOthers); err != nil {
-			return errResult(fmt.Sprintf("create: promote: %s", err)), nil
+		if retired, err = a.setActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, in.RetireOthers, seen); err != nil {
+			return newVersionNotActive("create", created.DefID, err), nil
 		}
 	}
 	resp := rowResponse(created, promote)
@@ -771,6 +775,10 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	ident := tools.RunIdentity(ctx)
 	tenantID := ident.TenantID
 
+	seen, err := defSeen(ctx, a.Store, store.DefKindAgent, tenantID, in.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
 	if err := a.admitOverlayCode(ctx, policy, "fork", tenantID, in.Name, in.Overlay); err != nil {
 		return codeRefusal(ctx, err), nil
 	}
@@ -984,8 +992,8 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 		promote = *in.Promote
 	}
 	if promote {
-		if err := a.Store.AgentDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
-			return errResult(fmt.Sprintf("fork: promote: %s", err)), nil
+		if err := a.Store.AgentDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx), seen); err != nil {
+			return newVersionNotActive("fork", created.DefID, err), nil
 		}
 	}
 	resp := rowResponse(created, promote)
@@ -1094,6 +1102,10 @@ func (a *AgentDef) execRetire(ctx context.Context, policy tools.AgentDefPolicyVa
 	if err := a.checkScopeForName(policy, row.Name, row.DefID); err != nil {
 		return errResult(err.Error()), nil
 	}
+	seen, err := defSeen(ctx, a.Store, store.DefKindAgent, row.TenantID, row.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("retire: %s", err)), nil
+	}
 	// Un-retiring can make the name resolve again, after a team took it for
 	// one of its own agents while it did not.
 	if !*in.Retired {
@@ -1118,8 +1130,8 @@ func (a *AgentDef) execRetire(ctx context.Context, policy tools.AgentDefPolicyVa
 	if err := a.hooksHeldOnRetire(ctx, row, *in.Retired); err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := a.Store.AgentDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
-		return errResult(fmt.Sprintf("retire: %s", err)), nil
+	if err := a.Store.AgentDefSetRetired(ctx, in.DefID, *in.Retired, seen); err != nil {
+		return defWriteFailed("retire", err), nil
 	}
 	return okJSON(map[string]any{"def_id": in.DefID, "retired": *in.Retired})
 }
@@ -1148,6 +1160,10 @@ func (a *AgentDef) execRetireByName(ctx context.Context, policy tools.AgentDefPo
 		return errResult(fmt.Sprintf("retire: %q is a static agent from the operator's config and cannot be retired; retire a derived version by def_id", in.Name)), nil
 	}
 	tenantID := tools.RunIdentity(ctx).TenantID
+	seen, err := defSeen(ctx, a.Store, store.DefKindAgent, tenantID, in.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("retire: %s", err)), nil
+	}
 	if active, err := a.Store.AgentDefGetActive(ctx, tenantID, in.Name); err == nil {
 		if err := a.guardRetireOfActive(ctx, active); err != nil {
 			return errResult(err.Error()), nil
@@ -1159,12 +1175,12 @@ func (a *AgentDef) execRetireByName(ctx context.Context, policy tools.AgentDefPo
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
 	refuseOperatorAuthored := !tools.IsOperatorPlane(ctx) && tools.IsOffRunPlane(ctx)
-	retired, err := a.Store.AgentDefRetireAllByName(ctx, tenantID, in.Name, refuseOperatorAuthored)
+	retired, err := a.Store.AgentDefRetireAllByName(ctx, tenantID, in.Name, refuseOperatorAuthored, seen)
 	if err != nil {
 		if isNotFound(err) {
 			return errResult(fmt.Sprintf("retire: agent %q has no live version in your tenant", in.Name)), nil
 		}
-		return errResult(fmt.Sprintf("retire: %s", err)), nil
+		return defWriteFailed("retire", err), nil
 	}
 	return okJSON(map[string]any{"name": in.Name, "retired": retired, "count": len(retired)})
 }
@@ -1191,6 +1207,10 @@ func (a *AgentDef) execPromote(ctx context.Context, policy tools.AgentDefPolicyV
 		return errResult(err.Error()), nil
 	}
 	ident := tools.RunIdentity(ctx)
+	seen, err := defSeen(ctx, a.Store, store.DefKindAgent, ident.TenantID, row.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("promote: %s", err)), nil
+	}
 	// Promoting is what makes a name resolve (a retired lineage's pointer is
 	// cleared), so it is held to what create is.
 	if err := TeamLocalAgentCollision(ctx, a.Store, ident.TenantID, row.Name); err != nil {
@@ -1222,9 +1242,9 @@ func (a *AgentDef) execPromote(ctx context.Context, policy tools.AgentDefPolicyV
 	// refuses when ident.TenantID ≠ row.TenantID, so a caller in tenant T
 	// cannot point at (or clobber) another tenant's active pointer — even
 	// though def_id is a global handle.
-	retired, err := a.setActive(ctx, ident.TenantID, row.Name, row.DefID, ident.AgentID, in.RetireOthers)
+	retired, err := a.setActive(ctx, ident.TenantID, row.Name, row.DefID, ident.AgentID, in.RetireOthers, seen)
 	if err != nil {
-		return errResult(fmt.Sprintf("promote: %s", err)), nil
+		return defWriteFailed("promote", err), nil
 	}
 	resp := map[string]any{"def_id": row.DefID, "name": row.Name, "promoted": true}
 	if in.RetireOthers {
@@ -1259,16 +1279,17 @@ func checkRetireOthers(in agentDefInput) error {
 //
 // Each caller asks memberPromoteGuard before it writes a version, so a refusal
 // writes nothing; the guard is asked again here so that no path to the pointer
-// can skip it (RFC HP §3).
-func (a *AgentDef) setActive(ctx context.Context, tenantID, name, defID, agentID string, retireOthers bool) ([]string, error) {
+// can skip it (RFC HP §3). seen is what the caller took (defSeen) before the
+// first of its guards.
+func (a *AgentDef) setActive(ctx context.Context, tenantID, name, defID, agentID string, retireOthers bool, seen store.DefSeen) ([]string, error) {
 	if err := a.memberPromoteGuard(ctx, "promote", tenantID, name); err != nil {
 		return nil, err
 	}
 	if !retireOthers {
-		return nil, a.Store.AgentDefSetActive(ctx, tenantID, name, defID, agentID, tools.AuthorDefPromoter(ctx))
+		return nil, a.Store.AgentDefSetActive(ctx, tenantID, name, defID, agentID, tools.AuthorDefPromoter(ctx), seen)
 	}
 	refuseOperatorAuthored := !tools.IsOperatorPlane(ctx) && tools.IsOffRunPlane(ctx)
-	retired, err := a.Store.AgentDefSetActiveRetireOthers(ctx, tenantID, name, defID, agentID, tools.AuthorDefPromoter(ctx), refuseOperatorAuthored)
+	retired, err := a.Store.AgentDefSetActiveRetireOthers(ctx, tenantID, name, defID, agentID, tools.AuthorDefPromoter(ctx), refuseOperatorAuthored, seen)
 	if retired == nil && err == nil {
 		retired = []string{}
 	}
