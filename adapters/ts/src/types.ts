@@ -4439,6 +4439,8 @@ export interface AuthGate {
   label: string;
   /** Whether a browser can sign in through it. */
   interactive: boolean;
+  /** Its button is off the sign-in page; the gate itself still works. */
+  hidden?: boolean;
   /** The gate's identity map, when it has one: whether it may provision
    *  beyond the new-user floor, the tenant it maps to (or the claim naming
    *  it) and how it provisions users. */
@@ -4452,6 +4454,8 @@ export interface AuthGate {
   tenants?: string[];
   rules?: AuthGateRule[];
   otherwise?: string;
+  /** The older gates whose links this one takes over. */
+  adopt_links?: string[];
   /** An external gate's signing key. */
   key?: AuthGateKey;
   callback_url?: string;

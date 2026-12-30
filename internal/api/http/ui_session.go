@@ -291,6 +291,9 @@ func (s *Server) loginConfig(r *http.Request) webui.LoginConfig {
 		if g.Kind == config.AuthGateKindAWSIAM {
 			continue // a machine gate: no browser signs in through it
 		}
+		if g.Hidden {
+			continue
+		}
 		lc.Gates = append(lc.Gates, webui.LoginGate{Name: g.Name, Kind: g.Kind, Label: g.Label})
 	}
 	// The postMessage handoff gives a bearer to the paste-box path; strict

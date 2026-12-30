@@ -27,6 +27,9 @@ import (
 // belongs to.
 const workspaceDomainClaim = "hd"
 
+// maxAdoptLinks bounds the older gates one sign-in may ask.
+const maxAdoptLinks = 20
+
 // AuthTenantRuleConfig is one entry of identity_map.rules.
 type AuthTenantRuleConfig struct {
 	// Claim and Equals are compared exactly with the signed claim.
@@ -205,6 +208,16 @@ func resolveTenantRules(where string, m *AuthIdentityMapConfig, floor AuthNewUse
 			return err
 		}
 	}
+	if len(m.AdoptLinks) > maxAdoptLinks {
+		return fmt.Errorf("%s.adopt_links: at most %d gates", where, maxAdoptLinks)
+	}
+	for _, n := range m.AdoptLinks {
+		n = strings.TrimSpace(n)
+		if slices.Contains(out.AdoptLinks, n) {
+			return fmt.Errorf("%s.adopt_links: %q is listed twice", where, n)
+		}
+		out.AdoptLinks = append(out.AdoptLinks, n)
+	}
 	// What a user starts with where no rule says otherwise.
 	out.NewUser = floor
 	return nil
@@ -254,8 +267,8 @@ func resolveTenantRule(at string, rc AuthTenantRuleConfig, floor AuthNewUser, tr
 func checkTenantRules(gate, kind, preset string, m *AuthIdentityMapConfig) error {
 	where := "auth.gates." + gate + ".identity_map"
 	if len(m.Tenants) == 0 {
-		if len(m.Rules) > 0 || m.Otherwise != nil {
-			return fmt.Errorf("%s: rules and otherwise apply only with tenants", where)
+		if len(m.Rules) > 0 || m.Otherwise != nil || len(m.AdoptLinks) > 0 {
+			return fmt.Errorf("%s: rules, otherwise and adopt_links apply only with tenants", where)
 		}
 		return nil
 	}
@@ -271,6 +284,33 @@ func checkTenantRules(gate, kind, preset string, m *AuthIdentityMapConfig) error
 		if m.Invitations && strings.TrimSpace(r.Provision) == ProvisionNever {
 			return fmt.Errorf("%s.rules[%d].provision: never admits only accounts that are linked already, "+
 				"so with invitations: true use known or auto", where, i)
+		}
+	}
+	return nil
+}
+
+// checkAdoptLinks checks each identity_map.adopt_links against the gates it
+// names, once every gate is resolved. Google gates only: Google gives an
+// account the same id at every client, and another provider may not, so there
+// the same id could be somebody else.
+func checkAdoptLinks(gates []AuthGate) error {
+	for _, g := range gates {
+		if g.Identity == nil {
+			continue
+		}
+		where := "auth.gates." + g.Name + ".identity_map.adopt_links"
+		google := func(g AuthGate) bool { return g.OIDC != nil && g.OIDC.Preset == OIDCPresetGoogle }
+		for _, n := range g.Identity.AdoptLinks {
+			i := slices.IndexFunc(gates, func(o AuthGate) bool { return o.Name == n })
+			switch {
+			case n == g.Name:
+				return fmt.Errorf("%s: names this gate itself", where)
+			case i < 0:
+				return fmt.Errorf("%s: no gate named %q; the older gate stays in auth.gates while its links are adopted "+
+					"(hidden: true takes its button off the sign-in page)", where, n)
+			case !google(g) || !google(gates[i]):
+				return fmt.Errorf("%s: this gate and %q must both be preset: google, whose account id is the same at every client", where, n)
+			}
 		}
 	}
 	return nil

@@ -128,6 +128,10 @@ type AuthSessionConfig struct {
 type AuthGateConfig struct {
 	Kind  string `yaml:"kind"`
 	Label string `yaml:"label,omitempty"`
+	// Hidden (oidc, oauth and external gates) takes the gate's button off the
+	// sign-in page. It closes nothing: the gate still signs people in from its
+	// own login address and from an app that names it.
+	Hidden bool `yaml:"hidden,omitempty"`
 
 	// Trusted lifts the provisioning floor for the gate's tenant operators
 	// and admins: an invite may grant access_mode tenant and groups.
@@ -231,6 +235,8 @@ type AuthGate struct {
 	Name  string
 	Kind  string
 	Label string
+	// Hidden: see AuthGateConfig.Hidden.
+	Hidden bool
 	// Password is set for kind: password.
 	Password *AuthPasswordGate
 	// Identity is set for the kinds that map an external identity.
@@ -613,6 +619,18 @@ func resolveAuth(c *Config) error {
 		default:
 			return fmt.Errorf("auth.gates.%s: unknown kind %q (want token, password, oidc, oauth, external, header, awsiam, device, passkey or scim)", name, g.Kind)
 		}
+		if g.Hidden {
+			switch kind {
+			case AuthGateKindOIDC, AuthGateKindOAuth:
+				// Nobody finds it from the sign-in page, so it is not the
+				// gate that keeps a strict deployment reachable.
+				interactive--
+			case AuthGateKindExternal:
+			default:
+				return fmt.Errorf("auth.gates.%s.hidden applies only to kind: oidc, oauth and external, "+
+					"which have a button on the sign-in page", name)
+			}
+		}
 		if g.IdentityMap != nil && (kind == AuthGateKindToken || kind == AuthGateKindPassword) {
 			return fmt.Errorf("auth.gates.%s: identity_map does not apply to kind: %s "+
 				"(a bearer names its own tenant and subject; a password gate's users come from invites)", name, kind)
@@ -689,7 +707,7 @@ func resolveAuth(c *Config) error {
 			if ext, err = resolveExternalGate(c, name, g, p.RemovalPolicy()); err != nil {
 				return err
 			}
-			if ext.Interactive() {
+			if ext.Interactive() && !g.Hidden {
 				interactive++
 			}
 		}
@@ -749,7 +767,7 @@ func resolveAuth(c *Config) error {
 				label = headerPresetLabel(hdr.Preset, name)
 			}
 		}
-		p.Gates = append(p.Gates, AuthGate{Name: name, Kind: kind, Label: label, Password: pw, OIDC: oidc, OAuth: oauth,
+		p.Gates = append(p.Gates, AuthGate{Name: name, Kind: kind, Label: label, Hidden: g.Hidden, Password: pw, OIDC: oidc, OAuth: oauth,
 			Identity: idm, External: ext, Header: hdr, AWSIAM: aws, Device: dev, SCIM: scim})
 	}
 	if tokenGates > 1 {
@@ -767,6 +785,9 @@ func resolveAuth(c *Config) error {
 	if err := checkSameSubjectAs(p.Gates); err != nil {
 		return err
 	}
+	if err := checkAdoptLinks(p.Gates); err != nil {
+		return err
+	}
 	if err := checkHeaderGatesShareProxies(p.Gates); err != nil {
 		return err
 	}
@@ -779,7 +800,7 @@ func resolveAuth(c *Config) error {
 	// Strict mode with no gate a person can sign in through would lock
 	// everyone out of the Web UI.
 	if p.Strict() && interactive == 0 {
-		return fmt.Errorf("%s needs at least one interactive gate in auth.gates "+
+		return fmt.Errorf("%s needs at least one interactive gate in auth.gates that is not hidden "+
 			"(e.g. `paste: {kind: token}`), or nobody can sign in to the Web UI", p.strictLabel())
 	}
 	if err := resolvePasskeys(c, &p); err != nil {

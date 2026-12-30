@@ -339,7 +339,7 @@ func (g *Gate) presetChecks(c jwtverify.Claims) error {
 		// be verified. allow_any_account admits every account, so no hd is
 		// asked for; the address must still be verified.
 		hd, _ := c.String("hd")
-		if !g.cfg.AnyAccount && !slices.Contains(g.cfg.AllowedDomains, strings.ToLower(hd)) {
+		if !g.cfg.AdmitsDomain(hd) {
 			return invalid("hd %q is not an allowed domain", hd)
 		}
 		if !c.Bool("email_verified") {

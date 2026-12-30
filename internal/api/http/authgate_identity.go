@@ -53,6 +53,9 @@ const (
 	// identity_map.same_subject_as gate made from the same identifier
 	// (RFC HD).
 	actionLinkSameSubject
+	// actionAdopt: actionLink to the user the account is linked to at an older
+	// gate (identity_map.adopt_links, RFC JK).
+	actionAdopt
 	// actionCreate: neither exists and the gate provisions (auto).
 	actionCreate
 )
@@ -112,6 +115,8 @@ type landing struct {
 	// "" on any other gate. linkedBy is what a new link records.
 	by       string
 	linkedBy string
+	// adoptedFrom is the older gate of an actionAdopt.
+	adoptedFrom string
 }
 
 // The steps of RFC JK, as auth_landed_by names them. A claim rule's is
@@ -171,15 +176,7 @@ func (s *Server) resolveAmongTenants(ctx context.Context, g config.AuthGate, a a
 		if !m.LandsIn(row.TenantID) {
 			return l, refused("the linked user's tenant is not one of the gate's")
 		}
-		if row.LandedBy == store.IdentityLandedByClaim {
-			return l, refused("no claim rule names the linked user's tenant any more")
-		}
-		// A row from before the record existed may be one a claim made, of an
-		// account that has left since and never signed in again.
-		if row.LandedBy == "" && m.RuleNames(row.TenantID) {
-			return l, refused("a claim rule names the linked user's tenant, and the link does not say how it was made")
-		}
-		return l, nil
+		return l, holdsWithoutClaim(m, row)
 	case !isNotFound(err):
 		return landing{}, err
 	}
@@ -191,6 +188,10 @@ func (s *Server) resolveAmongTenants(ctx context.Context, g config.AuthGate, a a
 	if len(gone) > 0 {
 		return landing{Target: identity.Target{TenantID: gone[0].TenantID, Subject: gone[0].Subject}}, errAccountUnlinked
 	}
+	if l, done, err := s.resolveFromOlderGates(ctx, g, a, ext); done || err != nil {
+		l.by = landedByLink
+		return l, err
+	}
 	one, ok := m.ForOtherwise()
 	if !ok {
 		return landing{}, errNoTenant
@@ -199,6 +200,95 @@ func (s *Server) resolveAmongTenants(ctx context.Context, g config.AuthGate, a a
 	l, err := s.resolveNewAccount(ctx, g, identity.Target{TenantID: one.Tenant, Subject: subject})
 	l.by, l.linkedBy = landedByOtherwise, store.IdentityLandedByOtherwise
 	return l, err
+}
+
+// holdsWithoutClaim says whether a link holds for an account no claim rule
+// owns, on a gate with several tenants.
+func holdsWithoutClaim(m *config.AuthIdentityMap, row store.UserIdentityRow) error {
+	if row.LandedBy == store.IdentityLandedByClaim {
+		return refused("no claim rule names the linked user's tenant any more")
+	}
+	// A row from before the record existed may be one a claim made, of an
+	// account that has left since and never signed in again.
+	if row.LandedBy == "" && m.RuleNames(row.TenantID) {
+		return refused("a claim rule names the linked user's tenant, and the link does not say how it was made")
+	}
+	return nil
+}
+
+// resolveFromOlderGates answers for an account neither linked nor unlinked at
+// g from what the gates of adopt_links hold about it, in their order. done is
+// false when they say nothing, and the account is then new to g.
+//
+// A link counts only while its own gate would sign the account in as that user
+// now: a gate that admits one organisation keeps out somebody who left it, and
+// so must the gate that takes its place. An unlink counts for g too, or whoever
+// was removed at the older gate would come back in through this one.
+func (s *Server) resolveFromOlderGates(ctx context.Context, g config.AuthGate, a authgate.Assertion, ext string) (l landing, done bool, err error) {
+	m := g.Identity
+	// With a rule's own map (ForRule) the claim owns the account.
+	owned := !m.SeveralTenants()
+	for _, name := range m.AdoptLinks {
+		old, ok := s.identityGate(name)
+		if !ok || old.OIDC == nil || !old.OIDC.AdmitsDomain(claimText(a, "hd")) {
+			continue
+		}
+		alone := *old.Identity
+		alone.AdoptLinks = nil
+		old.Identity = &alone
+		at, err := s.resolveAssertion(ctx, old, a)
+		if err != nil && !errors.Is(err, errIdentityRefused) {
+			return landing{}, false, err
+		}
+		if err != nil || at.action != actionLogin || !m.LandsIn(at.TenantID) {
+			continue
+		}
+		row, err := s.store.UserIdentityGet(ctx, name, a.Issuer, ext)
+		if isNotFound(err) {
+			continue // unlinked since
+		}
+		if err != nil {
+			return landing{}, false, err
+		}
+		if !owned && holdsWithoutClaim(m, row) != nil {
+			continue
+		}
+		one := m
+		if !owned {
+			one = m.ForLinked(row.TenantID)
+		}
+		return landing{Target: identity.Target{TenantID: row.TenantID, Subject: row.Subject}, action: actionAdopt, m: one,
+			linkedBy: row.LandedBy, adoptedFrom: name}, true, nil
+	}
+	gone, err := s.unlinkedAtOlderGates(ctx, m, a.Issuer, ext)
+	if err != nil {
+		return landing{}, false, err
+	}
+	for _, u := range gone {
+		if !owned || m.LandsIn(u.TenantID) {
+			return landing{Target: identity.Target{TenantID: u.TenantID, Subject: u.Subject}}, true, errAccountUnlinked
+		}
+	}
+	return landing{}, false, nil
+}
+
+// unlinkedAtOlderGates is the account's unlinks, in every tenant, at the gates
+// of adopt_links.
+func (s *Server) unlinkedAtOlderGates(ctx context.Context, m *config.AuthIdentityMap, issuer, ext string) ([]store.UserIdentityUnlinkRow, error) {
+	var out []store.UserIdentityUnlinkRow
+	for _, name := range m.AdoptLinks {
+		gone, err := s.store.UserIdentityUnlinkListAccount(ctx, name, issuer, ext)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, gone...)
+	}
+	return out, nil
+}
+
+func claimText(a authgate.Assertion, name string) string {
+	v, _ := a.Claims[name].(string)
+	return v
 }
 
 // landedBy is what a link made by how records. An account a claim rule owns is
@@ -248,6 +338,9 @@ func (s *Server) resolveInTenant(ctx context.Context, g config.AuthGate, a authg
 		return landing{}, err
 	} else if out {
 		return landing{Target: identity.Target{TenantID: gone.TenantID, Subject: gone.Subject}}, errAccountUnlinked
+	}
+	if l, done, err := s.resolveFromOlderGates(ctx, g, a, ext); done || err != nil {
+		return l, err
 	}
 	l, err := s.resolveNewAccount(ctx, g, fresh)
 	if m.TenantClaim != "" {
@@ -500,6 +593,9 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 	case actionLinkSameSubject:
 		s.recordAuthEvent(audit.Event{Action: "auth_identity_linked", AuthGate: g.Name, TargetTenant: tgt.TenantID,
 			TargetSubject: tgt.Subject, AuthReason: "same subject"})
+	case actionAdopt:
+		s.recordAuthEvent(audit.Event{Action: "auth_identity_linked", AuthGate: g.Name, TargetTenant: tgt.TenantID,
+			TargetSubject: tgt.Subject, AuthReason: fmt.Sprintf("the user's link at gate %q", l.adoptedFrom)})
 	}
 	if out.Created {
 		s.joinFloorGroups(ctx, g, tgt, m.NewUser.Groups)
