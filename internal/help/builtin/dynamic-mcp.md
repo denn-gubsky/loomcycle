@@ -194,8 +194,8 @@ maps are masked: do not put a secret in `url` or `args`.
 - A stored literal goes only to the `url` (or command) it was stored
   for. A fork by a member, or by a run, that changes the destination
   must send its own values, or `"headers": {}` to send none. An operator
-  of the tenant the parent version is in may move it; a shared server's,
-  only an admin.
+  of the tenant the value was first stored in may move it; the value of a
+  shared server only an admin, from a tenant's own fork of it too.
 
 ## Ops
 

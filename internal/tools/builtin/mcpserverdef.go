@@ -321,7 +321,7 @@ func (m *MCPServerDef) execCreate(ctx context.Context, in mcpServerDefInput) (to
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	if err := settleMCPServerLiterals(ctx, in.Overlay, &def, nil, tenantID); err != nil {
+	if err := m.settleLiterals(ctx, in.Overlay, &def, nil, store.MCPServerDefRow{}); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
 	// Before validateOverlay: it expands the url to check its host, and its
@@ -420,7 +420,7 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 	// the active pointer, and the row's tenant stamp.
 	tenantID := tools.RunIdentity(ctx).TenantID
 
-	var parentJSON, parentTenant string
+	var parentRow store.MCPServerDefRow
 	parentDefID := in.ParentDefID
 	if parentDefID != "" {
 		parent, err := m.Store.MCPServerDefGet(ctx, parentDefID)
@@ -442,7 +442,7 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 		if parent.Name != in.Name {
 			return errResult(fmt.Sprintf("fork: parent_def_id %q has name %q, refusing to fork under name %q", parentDefID, parent.Name, in.Name)), nil
 		}
-		parentJSON, parentTenant = string(parent.Definition), parent.TenantID
+		parentRow = parent
 	} else {
 		// No explicit parent → fork from the active row.
 		active, err := m.Store.MCPServerDefGetActive(ctx, tenantID, in.Name)
@@ -469,8 +469,9 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 			active = shared
 		}
 		parentDefID = active.DefID
-		parentJSON, parentTenant = string(active.Definition), active.TenantID
+		parentRow = active
 	}
+	parentJSON := string(parentRow.Definition)
 
 	def, err := m.buildDefinition(parentJSON, in.Overlay)
 	if err != nil {
@@ -481,7 +482,7 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	// Before bindOperatorEnv, which compares the connection with the parent's.
-	if err := settleMCPServerLiterals(ctx, in.Overlay, &def, &parent, parentTenant); err != nil {
+	if err := m.settleLiterals(ctx, in.Overlay, &def, &parent, parentRow); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	// Before validateOverlay, as in create.

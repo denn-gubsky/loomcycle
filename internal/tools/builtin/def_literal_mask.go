@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -136,9 +137,9 @@ func literalKeys(field string, values map[string]string) []string {
 	return out
 }
 
-// settleMCPServerLiterals applies the write rules to def, the merge of overlay
-// onto parent. parent is nil on a create.
-func settleMCPServerLiterals(ctx context.Context, overlay json.RawMessage, def, parent *mcpServerOverlay, parentTenant string) error {
+// settleLiterals applies the write rules to def, the merge of overlay onto
+// parent, which is parentRow's body. parent is nil on a create.
+func (m *MCPServerDef) settleLiterals(ctx context.Context, overlay json.RawMessage, def, parent *mcpServerOverlay, parentRow store.MCPServerDefRow) error {
 	if parent == nil {
 		parent = &mcpServerOverlay{}
 	}
@@ -167,11 +168,65 @@ func settleMCPServerLiterals(ctx context.Context, overlay json.RawMessage, def, 
 	if def.URL == parent.URL && def.Command == parent.Command && slices.Equal(def.Args, parent.Args) {
 		return nil
 	}
-	return movedLiteralsRefusal(ctx, kept, parentTenant)
+	return movedLiteralsRefusal(ctx, kept, func(tenantID string) bool {
+		return m.literalsOriginateIn(ctx, tenantID, parentRow, kept)
+	})
+}
+
+// literalsOriginateIn reports whether the literals row holds under the kept
+// keys were first stored in tenantID. A tenant may fork a shared server and
+// keep its connection, so the copy it then owns still holds the deployment
+// operator's value: asking only the parent's tenant would let two forks do
+// what one may not. So each value is followed up the lineage for as long as
+// the ancestors hold it. A lineage that cannot be read proves nothing.
+func (m *MCPServerDef) literalsOriginateIn(ctx context.Context, tenantID string, row store.MCPServerDefRow, kept []string) bool {
+	var following map[string]string
+	seen := map[string]bool{}
+	for {
+		var ov mcpServerOverlay
+		if seen[row.DefID] || json.Unmarshal(row.Definition, &ov) != nil {
+			return false
+		}
+		seen[row.DefID] = true
+		held := map[string]string{}
+		for k, v := range ov.Headers {
+			held["headers."+k] = v
+		}
+		for k, v := range ov.Env {
+			held["env."+k] = v
+		}
+		if following == nil {
+			following = map[string]string{}
+			for _, k := range kept {
+				following[k] = held[k]
+			}
+		}
+		for k, v := range following {
+			if got, ok := held[k]; !ok || got != v {
+				delete(following, k)
+			}
+		}
+		if len(following) == 0 {
+			return true
+		}
+		if row.TenantID != tenantID {
+			return false
+		}
+		if row.ParentDefID == "" {
+			return true
+		}
+		parent, err := m.Store.MCPServerDefGet(ctx, row.ParentDefID)
+		if err != nil {
+			return false
+		}
+		row = parent
+	}
 }
 
 // settleHookLiterals is the same for a hook. A fork's overlay replaces the
-// body whole, so a stored header reaches another url only through the mask.
+// body whole, so a stored header reaches another url only through the mask. A
+// hook is forked only within its own tenant (execFork), an admin's fork
+// included, so the parent's tenant is where its literals were stored.
 func settleHookLiterals(ctx context.Context, def *hooks.Def, parent hooks.Def, parentTenant string) error {
 	kept, err := settleMaskedValues("body.headers", def.Body.Headers, parent.Body.Headers)
 	if err != nil {
@@ -180,17 +235,17 @@ func settleHookLiterals(ctx context.Context, def *hooks.Def, parent hooks.Def, p
 	if def.Body.URL == parent.Body.URL {
 		return nil
 	}
-	return movedLiteralsRefusal(ctx, kept, parentTenant)
+	return movedLiteralsRefusal(ctx, kept, func(tenantID string) bool { return parentTenant == tenantID })
 }
 
 // movedLiteralsRefusal refuses a version that would send the parent's literals
 // (kept) to another destination, unless the caller is an operator of the
-// tenant the parent is in; the shared tier's are the deployment operator's.
-func movedLiteralsRefusal(ctx context.Context, kept []string, parentTenant string) error {
+// tenant they were stored in; the shared tier's are the deployment operator's.
+func movedLiteralsRefusal(ctx context.Context, kept []string, storedIn func(tenantID string) bool) error {
 	if len(kept) == 0 || callerHasOperatorAuthority(ctx) ||
-		(tools.IsOperatorPlane(ctx) && parentTenant == tools.RunIdentity(ctx).TenantID) {
+		(tools.IsOperatorPlane(ctx) && storedIn(tools.RunIdentity(ctx).TenantID)) {
 		return nil
 	}
-	return fmt.Errorf("the stored literal value of %s is sent only to the url or command it was stored for, and only an operator may move it. "+
+	return fmt.Errorf("the stored literal value of %s is sent only to the url or command it was stored for, and only an operator may move it: the tenant's for a value the tenant stored, an admin for a shared server's. "+
 		"Send your own values, or a \"$cred:<name>\" reference, or an empty map to send none", strings.Join(kept, ", "))
 }
