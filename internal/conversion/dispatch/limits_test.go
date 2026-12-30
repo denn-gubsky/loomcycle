@@ -294,23 +294,38 @@ func localPool(t *testing.T, d *dispatch.Dispatcher) string {
 func TestAttach_LocalAttachesAreNotPaced(t *testing.T) {
 	d, target := pool(t, dispatch.Options{})
 	remote := dial(t, target)
-	paced := false
-	for i := range dispatch.AttachBurst + 5 {
-		if code, _ := attachHeld(t, remote, fmt.Sprintf("r%d", i)); code == codes.ResourceExhausted {
-			paced = true
-			break
-		}
-	}
-	if !paced {
-		t.Fatal("the network's attaches were never paced")
-	}
+	spendPace(t, remote, "r", dispatch.AttachBurst)
+	spent := time.Now()
 	local := dial(t, localPool(t, d))
 	for i := range dispatch.AttachBurst + 5 {
 		if code, _ := attachHeld(t, local, fmt.Sprintf("l%d", i)); code != codes.OK {
 			t.Fatalf("local attach %d with the pace spent: %v, want OK", i, code)
 		}
 	}
-	if code, _ := attachHeld(t, remote, "r-after"); code != codes.ResourceExhausted {
-		t.Fatalf("a network attach after the local ones: %v, want ResourceExhausted", code)
+	// The pace gave back one attach a second meanwhile, however slow the
+	// machine; the local attaches must have added nothing to that.
+	spendPaceSince(t, remote, "after", 1, spent)
+}
+
+// spendPace attaches on conn until the pace refuses, and fails when more get
+// in than the allowance and what it gains while they do.
+func spendPace(t *testing.T, conn *grpc.ClientConn, prefix string, allowance int) {
+	t.Helper()
+	spendPaceSince(t, conn, prefix, allowance, time.Now())
+}
+
+func spendPaceSince(t *testing.T, conn *grpc.ClientConn, prefix string, allowance int, since time.Time) {
+	t.Helper()
+	for n := 1; ; n++ {
+		code, _ := attachHeld(t, conn, fmt.Sprintf("%s%d", prefix, n))
+		if code == codes.ResourceExhausted {
+			return
+		}
+		if code != codes.OK {
+			t.Fatalf("network attach %d: %v", n, code)
+		}
+		if limit := allowance + int(time.Since(since)/dispatch.AttachEvery); n > limit {
+			t.Fatalf("%d network attaches got in, want at most %d", n, limit)
+		}
 	}
 }
