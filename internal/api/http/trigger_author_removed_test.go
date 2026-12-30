@@ -1,0 +1,120 @@
+package http
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
+)
+
+// A schedule or a webhook written by a tenant operator runs as whatever user
+// the definition names, or as none, so the check on a run's own user says
+// nothing about the operator who wrote it. These tests author definitions as
+// the operator `author`, with no user_id, end that account through each path
+// that ends one, and fire them for real.
+
+// operatorCtx is the ctx the tenant operator acme/author writes a definition
+// under, with an active account in the tenant.
+func (e *aclResumeEnv) operatorCtx(t *testing.T) context.Context {
+	t.Helper()
+	seedUser(t, e.st, "acme", "author", "tenant", "active")
+	p, err := e.srv.ACLResolver().Resolve(context.Background(), auth.Principal{TenantID: "acme", Subject: "author", TokenDefID: "def_author", Scopes: []string{auth.ScopeTenant}})
+	if err != nil || p.Effective == nil {
+		t.Fatalf("resolve the operator: %v", err)
+	}
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "acme", UserID: "author"})
+	return auth.WithPrincipal(ctx, p)
+}
+
+func (e *aclResumeEnv) patchAuthor(t *testing.T, status string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	e.srv.handleUpdateUser(rec, bodyReq("PATCH", "/v1/_users/author", `{"status":"`+status+`"}`, userOperator("acme"), "subject", "author"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set the author %s = %d: %s", status, rec.Code, rec.Body.String())
+	}
+}
+
+// endAuthor is each path that ends an account. SCIM and the removal policy
+// end one through startRemoval, as a gate does.
+var endAuthor = map[string]struct {
+	end    func(t *testing.T, e *aclResumeEnv)
+	reason string
+}{
+	"disabled by an operator": {func(t *testing.T, e *aclResumeEnv) { e.patchAuthor(t, "disabled") }, "user disabled"},
+	"removed by a gate": {func(t *testing.T, e *aclResumeEnv) {
+		if err := e.srv.startRemoval(context.Background(), "acme", "author", "corp", "revoked", "corp"); err != nil {
+			t.Fatal(err)
+		}
+	}, "user disabled"},
+	"deleted": {func(t *testing.T, e *aclResumeEnv) {
+		rec := httptest.NewRecorder()
+		e.srv.handleDeleteUser(rec, bodyReq("DELETE", "/v1/_users/author", "", userOperator("acme"), "subject", "author"))
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("delete the author = %d: %s", rec.Code, rec.Body.String())
+		}
+	}, "user deleted"},
+}
+
+func TestScheduleFire_ARemovedAuthorsScheduleStartsNothing(t *testing.T) {
+	for name, tc := range endAuthor {
+		t.Run(name, func(t *testing.T) {
+			e := aclResumeFixture(t, false, map[string][][]providers.Event{"worker": {endTurn()}})
+			defID := e.createSchedule(t, e.operatorCtx(t), "nightly", "worker")
+			tc.end(t, e)
+			stop := e.startScheduler(t)
+			state := e.waitScheduleStatus(t, defID, "failed")
+			stop()
+			if !strings.Contains(state.LastError, "author") || !strings.Contains(state.LastError, tc.reason) {
+				t.Errorf("last_error = %q; want it to name the author's account and %q", state.LastError, tc.reason)
+			}
+			if state.LastRunID != "" || state.FireCount != 0 || !state.NextRunAt.After(time.Now()) {
+				t.Errorf("state = run %q, fire_count %d, next %v; want no run, 0, advanced", state.LastRunID, state.FireCount, state.NextRunAt)
+			}
+			if n := e.prov.callsOf("worker"); n != 0 {
+				t.Errorf("the refused fire made %d model call(s)", n)
+			}
+			if row, err := e.st.ScheduleDefGet(context.Background(), defID); err != nil || row.Retired {
+				t.Errorf("the definition was not left in place: retired %v, %v", row.Retired, err)
+			}
+		})
+	}
+}
+
+func TestWebhookDelivery_ARemovedAuthorsWebhookStartsNothing(t *testing.T) {
+	for name, tc := range endAuthor {
+		t.Run(name, func(t *testing.T) {
+			e := aclResumeFixture(t, false, map[string][][]providers.Event{"worker": {endTurn()}})
+			mux := e.createWebhook(t, e.operatorCtx(t), "hook", "worker")
+			tc.end(t, e)
+			if w := deliverSigned(mux, "hook"); w.Code != http.StatusForbidden {
+				t.Errorf("delivery = %d %s; want 403", w.Code, w.Body.String())
+			}
+			if n := e.prov.callsOf("worker"); n != 0 {
+				t.Errorf("the refused delivery made %d model call(s)", n)
+			}
+		})
+	}
+}
+
+// The refusal is the account's state now, not a mark on the definition: the
+// same delivery is accepted again once the author is active again.
+func TestWebhookDelivery_AReEnabledAuthorsWebhookFiresAgain(t *testing.T) {
+	e := aclResumeFixture(t, false, map[string][][]providers.Event{"worker": {endTurn()}})
+	mux := e.createWebhook(t, e.operatorCtx(t), "hook", "worker")
+	e.patchAuthor(t, "disabled")
+	if w := deliverSigned(mux, "hook"); w.Code != http.StatusForbidden {
+		t.Fatalf("delivery with the author disabled = %d %s; want 403", w.Code, w.Body.String())
+	}
+	e.patchAuthor(t, "active")
+	if w := deliverSigned(mux, "hook"); w.Code != http.StatusAccepted {
+		t.Errorf("delivery with the author active again = %d %s; want 202", w.Code, w.Body.String())
+	}
+}
