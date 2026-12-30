@@ -197,3 +197,123 @@ func TestSnapshotAudit_RefusedWhenItsRecordCannotBeWritten(t *testing.T) {
 		t.Errorf("snapshots after the refusals = %+v, %v; want only %s", rows, err, id)
 	}
 }
+
+// cancellingSink records, then ends the caller's request: a client that hangs
+// up right after the intent is written.
+type cancellingSink struct {
+	recordingSink
+	cancel context.CancelFunc
+}
+
+func (c *cancellingSink) Record(ev audit.Event) error {
+	err := c.recordingSink.Record(ev)
+	c.cancel()
+	return err
+}
+
+// Once recorded, a create or delete runs to its end whether or not the caller
+// is still there, so the record matches the store.
+func TestSnapshotAudit_ACallerThatHangsUpDoesNotSplitTheRecordFromTheStore(t *testing.T) {
+	s, st := tokenAuthServer(t, "legacy")
+	admin := snapshotAdmin()
+	ids := func() []string {
+		t.Helper()
+		rows, err := st.SnapshotList(context.Background(), "", 10)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		var out []string
+		for _, r := range rows {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	hangUp := func() (context.Context, *cancellingSink) {
+		ctx, cancel := context.WithCancel(auth.WithPrincipal(context.Background(), admin))
+		t.Cleanup(cancel)
+		sink := &cancellingSink{cancel: cancel}
+		s.tokenAudit = sink
+		return ctx, sink
+	}
+	onlyIntent := func(what string, sink *cancellingSink) {
+		t.Helper()
+		if len(sink.events) != 1 || sink.events[0].ChangeStatus != "intent" {
+			t.Errorf("%s: records = %+v; want the intent alone", what, sink.events)
+		}
+	}
+
+	ctx, sink := hangUp()
+	s.handleCreateSnapshot(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/_snapshots", strings.NewReader("")).WithContext(ctx))
+	made := ids()
+	if len(made) != 1 {
+		t.Fatalf("HTTP create after a hang-up stored %v, want one snapshot", made)
+	}
+	onlyIntent("HTTP create", sink)
+
+	ctx, sink = hangUp()
+	req := httptest.NewRequest("DELETE", "/v1/_snapshots/"+made[0], nil).WithContext(ctx)
+	req.SetPathValue("id", made[0])
+	s.handleDeleteSnapshot(httptest.NewRecorder(), req)
+	if left := ids(); len(left) != 0 {
+		t.Errorf("HTTP delete after a hang-up left %v", left)
+	}
+	onlyIntent("HTTP delete", sink)
+
+	ctx, sink = hangUp()
+	d, err := s.CreateSnapshot(ctx, connector.CreateSnapshotRequest{})
+	if err != nil {
+		t.Fatalf("connector create after a hang-up: %v", err)
+	}
+	onlyIntent("connector create", sink)
+
+	ctx, sink = hangUp()
+	if err := s.DeleteSnapshot(ctx, d.SnapshotID); err != nil {
+		t.Errorf("connector delete after a hang-up: %v", err)
+	}
+	if left := ids(); len(left) != 0 {
+		t.Errorf("connector delete after a hang-up left %v", left)
+	}
+	onlyIntent("connector delete", sink)
+}
+
+// lostAnswerSnapshotStore commits and then reports an error, as a connection
+// lost after the commit does.
+type lostAnswerSnapshotStore struct{ store.Store }
+
+func (l lostAnswerSnapshotStore) SnapshotCreate(ctx context.Context, row store.SnapshotRow) error {
+	if err := l.Store.SnapshotCreate(ctx, row); err != nil {
+		return err
+	}
+	return errors.New("connection lost")
+}
+
+func (l lostAnswerSnapshotStore) SnapshotDelete(ctx context.Context, id string) (bool, error) {
+	if _, err := l.Store.SnapshotDelete(ctx, id); err != nil {
+		return false, err
+	}
+	return false, errors.New("connection lost")
+}
+
+// An error that left the change made is not recorded as a failed change.
+func TestSnapshotAudit_ALostAnswerIsNotRecordedAsFailed(t *testing.T) {
+	s, st := tokenAuthServer(t, "legacy")
+	sink := &recordingSink{}
+	s.tokenAudit = sink
+	s.store = lostAnswerSnapshotStore{st}
+	ctx := auth.WithPrincipal(context.Background(), snapshotAdmin())
+
+	if _, err := s.CreateSnapshot(ctx, connector.CreateSnapshotRequest{}); err == nil {
+		t.Fatal("create succeeded")
+	}
+	if len(sink.events) != 1 {
+		t.Fatalf("create: records = %+v; want the intent alone", sink.events)
+	}
+	id := sink.events[0].TargetName
+	sink.events = nil
+	if err := s.DeleteSnapshot(ctx, id); err == nil {
+		t.Fatal("delete succeeded")
+	}
+	if len(sink.events) != 1 {
+		t.Errorf("delete: records = %+v; want the intent alone", sink.events)
+	}
+}
