@@ -64,6 +64,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.links.youCanSignInWith": "вы можете входить через",
   "access.account.links.none": "Привязанных способов входа пока нет.",
   "access.account.links.unlink": "Отвязать",
+  "access.account.links.operatorOnly": "управляется вашей организацией; отвязать может только администратор",
   "access.account.links.linkAnother": "привязать другой",
   "access.account.links.link": "Привязать {label}",
   "access.account.links.error.reauth_required": "Сначала войдите снова — для привязки учетной записи нужен недавний вход.",
