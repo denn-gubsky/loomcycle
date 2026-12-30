@@ -272,6 +272,19 @@ func TestAuthURL_PassesThePromptTheProviderDocuments(t *testing.T) {
 	assertPrompt(t, google, "select_account", "select_account")
 }
 
+// A second try after a refusal sends each provider a value it takes: GitLab
+// (a generic gate) answers select_account with a server error.
+func TestAuthURL_AnotherAccountIsAskedAsTheProviderTakesIt(t *testing.T) {
+	for preset, want := range map[string]string{config.OIDCPresetGoogle: "select_account", config.OIDCPresetEntra: "select_account",
+		config.OIDCPresetCognito: "select_account", config.OIDCPresetOkta: "login", config.OIDCPresetKeycloak: "login",
+		config.OIDCPresetIdentityCenter: "login", config.OIDCPresetAuth0: "login", config.OIDCPresetGeneric: "login"} {
+		p := newProvider(t)
+		cfg := generic(p)
+		cfg.Preset = preset
+		assertPrompt(t, New(preset, cfg, p.Server.Client()), authgate.PromptAnotherAccount, want)
+	}
+}
+
 func assertPrompt(t *testing.T, g *Gate, prompt, want string) {
 	t.Helper()
 	u, err := g.AuthURL(context.Background(), authgate.LoginState{State: "s", Nonce: "n", CodeVerifier: "v", RedirectURI: "https://lc.example/cb", Prompt: prompt})
