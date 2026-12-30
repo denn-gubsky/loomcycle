@@ -53,6 +53,8 @@ create and fork agents — but **you still can't escalate**:
 - `fork` — may only **narrow** an existing agent's tools; the lineage
   root is a permanent ceiling. A fork can never add a tool the root
   lacks.
+- **Hooks are not yours to change.** A run cannot remove or change the hooks
+  of the version in service, by a create, a fork or a promote, nor retire it.
 - **Every other grant follows the same rule.** `memory_scopes`,
   `sql_scopes`, `history_scope`, `core_blocks`, `volumes`, `channels`,
   `interruption`, `evaluation_scopes`, `crypto_scopes`, `git_remote`, `workspace`, `skills` and the `*_def_scopes`

@@ -901,8 +901,9 @@ yourself.
   inside a run cannot add, change or drop them. A new team it creates has none.
   A team that has hooks, on the walk, on a state or on an agent a state runs,
   is not a run's to change at all: a run may fork it with new `colors` or
-  `layout` and nothing else, and cannot promote a different version over it or
-  delete it. An operator makes those changes. See `help(topic="hooks")`.
+  `layout` and nothing else. The prompts of the team and of its own agents,
+  limits and transitions stay as they are, and a run cannot promote a different
+  version over it or delete it. An operator makes those changes. See `help(topic="hooks")`.
 
 ## Cross-references
 

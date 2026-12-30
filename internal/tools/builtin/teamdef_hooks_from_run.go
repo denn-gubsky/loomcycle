@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -188,7 +189,10 @@ func comparableTeam(def teamgraph.Definition) any {
 	var out any
 	raw, err := json.Marshal(def)
 	if err == nil {
-		err = json.Unmarshal(raw, &out)
+		// As written: two integers above 2^53 can be the same float64.
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		err = dec.Decode(&out)
 	}
 	if err != nil {
 		// It was parsed from JSON, so this does not happen; if it did, an

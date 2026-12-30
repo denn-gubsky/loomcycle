@@ -576,6 +576,13 @@ func (a *AgentDef) gateNewDef(ctx context.Context, policy tools.AgentDefPolicyVa
 	if err := a.checkHooks(ctx, name, def, parentDef); err != nil {
 		return mergedDef{}, nil, "", fmt.Errorf("%s: %s", op, err)
 	}
+	// A team's own agent is in service only in its team, which holds its hooks
+	// itself (teamHooksHeld).
+	if code.agent == "" {
+		if err := a.hooksHeldInService(ctx, op, tools.RunIdentity(ctx).TenantID, name, &def); err != nil {
+			return mergedDef{}, nil, "", err
+		}
+	}
 	// Tools ceiling: the caller's own effective tools is the ceiling for any
 	// new agent it mints. Without this check an agent with narrow tools could
 	// author one with overlay.tools = [the entire universe] and then spawn the
@@ -873,6 +880,9 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	if err := a.checkHooks(ctx, in.Name, def, parent.Definition); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
+	if err := a.hooksHeldInService(ctx, "fork", tenantID, in.Name, &def); err != nil {
+		return errResult(err.Error()), nil
+	}
 	// The merged code, which a fork of an old version brings back without
 	// naming it in the overlay.
 	verdict, err := admitCode(ctx, a.CodeAuthors, a.agentCodeWrite("fork", tenantID, in.Name, def.Code))
@@ -1105,6 +1115,9 @@ func (a *AgentDef) execRetire(ctx context.Context, policy tools.AgentDefPolicyVa
 			return errResult(err.Error()), nil
 		}
 	}
+	if err := a.hooksHeldOnRetire(ctx, row, *in.Retired); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if err := a.Store.AgentDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
@@ -1137,6 +1150,9 @@ func (a *AgentDef) execRetireByName(ctx context.Context, policy tools.AgentDefPo
 	tenantID := tools.RunIdentity(ctx).TenantID
 	if active, err := a.Store.AgentDefGetActive(ctx, tenantID, in.Name); err == nil {
 		if err := a.guardRetireOfActive(ctx, active); err != nil {
+			return errResult(err.Error()), nil
+		}
+		if err := a.hooksHeldOnRetire(ctx, active, true); err != nil {
 			return errResult(err.Error()), nil
 		}
 	} else if !isNotFound(err) {
@@ -1197,6 +1213,9 @@ func (a *AgentDef) execPromote(ctx context.Context, policy tools.AgentDefPolicyV
 		return errResult(err.Error()), nil
 	}
 	if err := a.memberPromoteGuard(ctx, "promote", ident.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
+	if err := a.hooksHeldByRow(ctx, "promote", ident.TenantID, row, row.Retired); err != nil {
 		return errResult(err.Error()), nil
 	}
 	// RFC N: promote within the agent's own tenant. AgentDefSetActive
@@ -2942,10 +2961,11 @@ func mintDefID() string {
 // must not write the gates that bind agents (the HookDef tool refuses a run
 // for the same reason). A create carries none, and a fork keeps its parent's
 // exactly — neither adding a webhook that could carry a tool's output or a
-// credential off-host, nor dropping a gate an operator attached.
+// credential off-host, nor dropping a gate an operator attached. The version in
+// service holds its hooks as well, whatever parent is (hooksHeldInService).
 func (a *AgentDef) checkHooks(ctx context.Context, name string, def mergedDef, parent json.RawMessage) error {
 	if tools.RunID(ctx) != "" && !sameHooks(def, parent) {
-		return fmt.Errorf("an agent's hooks cannot be changed from inside a run; an operator attaches them through the operator surfaces")
+		return errors.New(agentHooksFromRun)
 	}
 	if len(def.Hooks) == 0 && len(def.ToolHooks) == 0 {
 		return nil
