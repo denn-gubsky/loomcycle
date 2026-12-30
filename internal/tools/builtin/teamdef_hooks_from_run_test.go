@@ -73,6 +73,19 @@ func TestTeamDefFork_ARunCannotShedAStatesHooksByRenamingIt(t *testing.T) {
 	wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", teamWithHooks("audit", `{}`, "")), "renamed state", `"review"`, teamHooksRule)
 }
 
+// One test for all of them: CI passes the names of half this package's tests as
+// one argument, which is close to the longest an argument may be.
+func TestTeamHooks_FromRun(t *testing.T) {
+	t.Run("RunRemovesAgent", teamHooksRunRemovesAgent)
+	t.Run("RunMovesThem", teamHooksRunMovesThem)
+	t.Run("Allowed", teamHooksAllowed)
+	t.Run("RunRepointsState", teamHooksRunRepointsState)
+	t.Run("RunCreatesOver", teamHooksRunCreatesOver)
+	t.Run("RunParksAgent", teamHooksRunParksAgent)
+	t.Run("RunForksOlder", teamHooksRunForksOlder)
+	t.Run("RunPromotesOrDeletes", teamHooksRunPromotesOrDeletes)
+}
+
 // hookedAgentTeam is a one-state team that runs its own agent runs, with the
 // local agents given as a JSON object.
 func hookedAgentTeam(runs, agents string) string {
@@ -90,7 +103,7 @@ const (
 
 // A team's own agent is matched by its name, so one that has hooks and is gone
 // from the new version, removed or renamed, has shed them.
-func TestTeamHooks_RunRemovesAgent(t *testing.T) {
+func teamHooksRunRemovesAgent(t *testing.T) {
 	for name, gated := range map[string]string{"agent hooks": gatedLocalAgent, "tool hooks": toolGatedLocalAgent} {
 		t.Run(name, func(t *testing.T) {
 			tool, base := localTeamFixture(t)
@@ -116,7 +129,7 @@ func TestTeamHooks_RunRemovesAgent(t *testing.T) {
 
 // Under a name both versions declare, the hooks are compared, whatever else of
 // the agent the run rewrote; under a new name a run brings none.
-func TestTeamHooks_RunMovesThem(t *testing.T) {
+func teamHooksRunMovesThem(t *testing.T) {
 	tool, base := localTeamFixture(t)
 	createTeam(t, tool, asOperator(base), "ops", hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`}`))
 	inRun := tools.WithRunID(base, "r_author")
@@ -128,7 +141,7 @@ func TestTeamHooks_RunMovesThem(t *testing.T) {
 }
 
 // What the rule leaves alone.
-func TestTeamHooks_Allowed(t *testing.T) {
+func teamHooksAllowed(t *testing.T) {
 	tool, base := localTeamFixture(t)
 	team := hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`,"helper":`+bareLocalAgent+`}`)
 	createTeam(t, tool, asOperator(base), "ops", team)
@@ -152,7 +165,7 @@ func TestTeamHooks_Allowed(t *testing.T) {
 
 // An agent kept in the definition but no longer run by its state guards
 // nothing, so a state keeps the hooked agents it runs, in whichever field.
-func TestTeamHooks_RunRepointsState(t *testing.T) {
+func teamHooksRunRepointsState(t *testing.T) {
 	const agents = `{"reviewer":` + gatedLocalAgent + `,"copy":` + bareLocalAgent + `,"helper":` + bareLocalAgent + `}`
 	team := func(state, handler string) string {
 		return fmt.Sprintf(`{"entry":%[1]q,"local":{"agents":%[2]s},
@@ -185,7 +198,7 @@ func TestTeamHooks_RunRepointsState(t *testing.T) {
 // A create under a name in service is one more version of that team, so inside
 // a run it keeps the active version's hooks as a fork does: the tenant's own,
 // else the shared one the name resolves to.
-func TestTeamHooks_RunCreatesOver(t *testing.T) {
+func teamHooksRunCreatesOver(t *testing.T) {
 	bareStates := teamWithHooks("review", `{}`, "")
 	create := func(t *testing.T, tool *TeamDef, ctx context.Context, overlay string) tools.Result {
 		t.Helper()
@@ -224,7 +237,7 @@ func TestTeamHooks_RunCreatesOver(t *testing.T) {
 
 // Naming the hooked agent is not enough: every other place a state can put it
 // leaves a bare agent doing the work, and some are never run at all.
-func TestTeamHooks_RunParksAgent(t *testing.T) {
+func teamHooksRunParksAgent(t *testing.T) {
 	const agents = `{"reviewer":` + gatedLocalAgent + `,"copy":` + bareLocalAgent + `,"helper":` + bareLocalAgent + `}`
 	team := func(handler string) string {
 		return `{"entry":"review","local":{"agents":` + agents + `},
@@ -283,7 +296,7 @@ func mustTeamCall(t *testing.T, tool *TeamDef, ctx context.Context, format strin
 
 // A run picks its fork's parent, so what the fork must keep is what the version
 // in service has, not only what the parent has.
-func TestTeamHooks_RunForksOlder(t *testing.T) {
+func teamHooksRunForksOlder(t *testing.T) {
 	const rule = "cannot be changed from inside a run"
 	for name, f := range hookedForms() {
 		t.Run(name, func(t *testing.T) {
@@ -308,7 +321,7 @@ func TestTeamHooks_RunForksOlder(t *testing.T) {
 
 // A run may hold a team whose hooks an operator wrote. It may not then swap in
 // a version without them, nor delete the team to start afresh.
-func TestTeamHooks_RunPromotesOrDeletes(t *testing.T) {
+func teamHooksRunPromotesOrDeletes(t *testing.T) {
 	const rule = "cannot be changed from inside a run"
 	for name, f := range hookedForms() {
 		t.Run(name, func(t *testing.T) {
