@@ -1727,22 +1727,33 @@ func (s *Store) SetSessionMeta(ctx context.Context, sessionID string, p store.Se
 	return nil
 }
 
-// DeleteSessionCascade deletes a session + all its runs + events in one tx (RFC
-// AV Phase 2b2). Events + runs removed explicitly, then the session row;
-// token_usage intentionally left (own retention).
+// DeleteSessionCascade: see the store.Store interface for the contract.
+//
+// The session row is locked first, as in DeleteRunSet and for its reason: no run
+// can be added to the session between reading its runs and deleting it. Such a
+// run would go by the foreign key's cascade, leaving its other rows behind.
 func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin delete-session tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `DELETE FROM events WHERE session_id = $1`, sessionID); err != nil {
-		return fmt.Errorf("delete session events: %w", err)
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE`, sessionID); err != nil {
+		return fmt.Errorf("delete session: lock: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM runs WHERE session_id = $1`, sessionID); err != nil {
-		return fmt.Errorf("delete session runs: %w", err)
+	rows, err := tx.Query(ctx, `SELECT id FROM runs WHERE session_id = $1`, sessionID)
+	if err != nil {
+		return fmt.Errorf("delete session: list runs: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, sessionID); err != nil {
+	runIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("delete session: list runs: %w", err)
+	}
+	var counts store.RunSetDeletion
+	if err := deleteRunRows(ctx, tx, runIDs, &counts); err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	if err := deleteSessionRows(ctx, tx, []string{sessionID}, &counts); err != nil {
 		return fmt.Errorf("delete session: %w", err)
 	}
 	return tx.Commit(ctx)

@@ -1603,28 +1603,6 @@ func (s *Store) SetSessionMeta(ctx context.Context, sessionID string, p store.Se
 	return nil
 }
 
-// DeleteSessionCascade deletes a session + all its runs + events in one tx (RFC
-// AV Phase 2b2). Events + runs are removed explicitly (not via FK cascade) so
-// behavior is identical regardless of the foreign_keys pragma; token_usage is
-// intentionally left (independent retention).
-func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE session_id = ?`, sessionID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE session_id = ?`, sessionID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sessionID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // GetTranscript returns all events for a session, ordered by seq ascending.
 func (s *Store) GetTranscript(ctx context.Context, sessionID string) ([]store.Event, error) {
 	if _, err := s.GetSession(ctx, sessionID); err != nil {

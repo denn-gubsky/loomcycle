@@ -438,3 +438,42 @@ func testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty(t *testing.T, s store.Sto
 		t.Errorf("the queue row naming the removed session is still there")
 	}
 }
+
+// DeleteSessionCascade (chat retention, erasure) leaves nothing about the
+// session's runs behind, in the same tables DeleteRunSet clears: the questions
+// and answers, the evaluations and the queued memory hold the chat's text too.
+// Another session, a judgement a deleted run filed about it, and the usage
+// ledger stay.
+func testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunSetFixture(t, s)
+
+	gone := f.session()
+	r1 := f.run(gone, "", true)
+	r2 := f.run(gone, "", true)
+	f.pending(gone.ID, "") // names the session and no run
+
+	kept := f.session()
+	rKept := f.run(kept, "", true)
+	evalByDeleted := f.eval(rKept.ID, r1.ID)
+
+	before := f.census()
+	for table, n := range map[string]int{"sessions": 2, "runs": 3, "events": 6, "session_embeddings": 2,
+		"interrupts": 3, "evaluations": 4, "memory_pending": 4, "token_usage": 3} {
+		if len(before[table]) != n {
+			t.Fatalf("fixture: %s holds %d rows, want %d", table, len(before[table]), n)
+		}
+	}
+	expect := without(before, []string{gone.ID, r1.ID, r2.ID})
+	if !hasRow(expect["evaluations"], evalByDeleted) {
+		t.Fatal("the expectation drops the evaluation of the kept run")
+	}
+
+	// Twice: an unknown session deletes nothing and is not an error.
+	for pass := 1; pass <= 2; pass++ {
+		if err := s.DeleteSessionCascade(ctx, gone.ID); err != nil {
+			t.Fatalf("DeleteSessionCascade pass %d: %v", pass, err)
+		}
+		assertCensus(t, fmt.Sprintf("after pass %d", pass), f.census(), expect)
+	}
+}

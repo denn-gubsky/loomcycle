@@ -704,7 +704,8 @@ func TestSweeper_ChatsDryRunDeletesNothing(t *testing.T) {
 }
 
 // TestSweeper_ChatsExportPruneWritesBundleThenDeletes: each aged session is
-// written to <ExportDir>/chats/<day>/<sid>.json (with runs + events) before it is
+// written to <ExportDir>/chats/<day>/<sid>.json (with its runs, events,
+// interrupts and evaluations) before it is
 // cascade-deleted.
 func TestSweeper_ChatsExportPruneWritesBundleThenDeletes(t *testing.T) {
 	ctx := context.Background()
@@ -716,6 +717,18 @@ func TestSweeper_ChatsExportPruneWritesBundleThenDeletes(t *testing.T) {
 
 	dir := t.TempDir()
 	sid := seedCompletedChatSession(t, st, "exp-a")
+	runs, err := st.RunsForSession(ctx, sid)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("RunsForSession = %d runs, %v", len(runs), err)
+	}
+	if _, err := st.InterruptCreate(ctx, store.InterruptRow{InterruptID: store.MintInterruptID(time.Now()), RunID: runs[0].ID,
+		Question: "canary question", Priority: store.InterruptPriorityNormal, CreatedAt: time.Now()}); err != nil {
+		t.Fatalf("InterruptCreate: %v", err)
+	}
+	if _, err := st.EvaluationSubmit(ctx, store.EvaluationRow{EvalID: "ev_exp", RunID: runs[0].ID, Score: 0.5,
+		EmitterRole: "external", Rationale: "canary rationale"}); err != nil {
+		t.Fatalf("EvaluationSubmit: %v", err)
+	}
 	sw := New(st, Config{ChatsMode: "export+prune", ExportDir: dir, Logger: quietLogger, Now: futureHour})
 	res, err := sw.sweepOnce(ctx)
 	if err != nil {
@@ -735,6 +748,10 @@ func TestSweeper_ChatsExportPruneWritesBundleThenDeletes(t *testing.T) {
 		!bytes.Contains(blob, []byte(`"runs"`)) ||
 		!bytes.Contains(blob, []byte(`"events"`)) {
 		t.Errorf("bundle missing session_id / runs / events: err=%v", err)
+	}
+	// The delete takes the questions and the evaluations, so the bundle has them.
+	if !bytes.Contains(blob, []byte("canary question")) || !bytes.Contains(blob, []byte("canary rationale")) {
+		t.Errorf("bundle misses the run's interrupt or evaluation:\n%s", blob)
 	}
 	// Deletion followed the export.
 	if _, err := st.GetSession(ctx, sid); err == nil {

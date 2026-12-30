@@ -2738,8 +2738,10 @@ type RetentionStore interface {
 	// why an empty name set means opposite things under Only and Except.
 	PrunableAgedSessions(ctx context.Context, olderThan time.Time, match SessionAgentMatch, agents []string, limit int) ([]string, error)
 
-	// DeleteSessionCascade deletes a session and all its runs + events in one
-	// transaction (events + runs removed explicitly, then the session row).
+	// DeleteSessionCascade deletes a session, all its runs and what is stored
+	// about them in one transaction: the same tables DeleteRunSet clears (events,
+	// interrupts, evaluations of the runs, memory_pending, session_embeddings).
+	// An unknown session is a no-op. It does not check that the runs are finished.
 	// token_usage rows are LEFT INTACT — usage has its own retention
 	// (RollupAndPruneUsage), and the usage report does not join runs/sessions.
 	// RFC AV Phase 2b2.

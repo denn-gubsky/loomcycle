@@ -105,28 +105,8 @@ func (s *Store) DeleteRunSet(ctx context.Context, runIDs, sessionIDs []string) (
 		return out, &store.ErrRunLive{RunID: outside[0], Outside: true}
 	}
 
-	del := func(dst *int, what, query string, arg []string) error {
-		tag, err := tx.Exec(ctx, query, arg)
-		if err != nil {
-			return fmt.Errorf("delete run set %s: %w", what, err)
-		}
-		*dst += int(tag.RowsAffected())
-		return nil
-	}
-	// Events before runs: they reference the run row.
-	for _, d := range []struct {
-		dst         *int
-		what, query string
-	}{
-		{&out.Events, "events", `DELETE FROM events WHERE run_id = ANY($1)`},
-		{&out.Interrupts, "interrupts", `DELETE FROM interrupts WHERE run_id = ANY($1)`},
-		{&out.Evaluations, "evaluations", `DELETE FROM evaluations WHERE run_id = ANY($1)`},
-		{&out.MemoryPending, "memory_pending", `DELETE FROM memory_pending WHERE source_run_id = ANY($1)`},
-		{&out.Runs, "runs", `DELETE FROM runs WHERE id = ANY($1)`},
-	} {
-		if err := del(d.dst, d.what, d.query, runIDs); err != nil {
-			return out, err
-		}
+	if err := deleteRunRows(ctx, tx, runIDs, &out); err != nil {
+		return out, fmt.Errorf("delete run set: %w", err)
 	}
 
 	// A session goes only when no run of it is left: a continued session
@@ -142,23 +122,55 @@ func (s *Store) DeleteRunSet(ctx context.Context, runIDs, sessionIDs []string) (
 	sort.Strings(out.RemovedSessionIDs)
 	if len(out.RemovedSessionIDs) == 0 {
 		out.RemovedSessionIDs = nil // as the sqlite twin reports "none"
-	} else {
-		for _, d := range []struct {
-			dst         *int
-			what, query string
-		}{
-			{&out.MemoryPending, "memory_pending", `DELETE FROM memory_pending WHERE source_session_id = ANY($1)`},
-			{&out.Events, "events", `DELETE FROM events WHERE session_id = ANY($1)`},
-			{&out.SessionEmbeddings, "session_embeddings", `DELETE FROM session_embeddings WHERE session_id = ANY($1)`},
-			{&out.Sessions, "sessions", `DELETE FROM sessions WHERE id = ANY($1)`},
-		} {
-			if err := del(d.dst, d.what, d.query, out.RemovedSessionIDs); err != nil {
-				return out, err
-			}
-		}
+	} else if err := deleteSessionRows(ctx, tx, out.RemovedSessionIDs, &out); err != nil {
+		return out, fmt.Errorf("delete run set: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return out, fmt.Errorf("commit delete-run-set: %w", err)
 	}
 	return out, nil
+}
+
+// deleteStep is one table's delete: the count it adds to and a query taking the
+// ids as $1.
+type deleteStep struct {
+	dst         *int
+	what, query string
+}
+
+// deleteRunRows deletes the named runs and every row stored about them. It is
+// the one list of those tables: DeleteRunSet and DeleteSessionCascade both use
+// it, so a table added here is cleared by a run delete, chat retention and an
+// erasure alike. The usage ledger is not on it; it has its own retention.
+func deleteRunRows(ctx context.Context, tx pgx.Tx, runIDs []string, out *store.RunSetDeletion) error {
+	// Events before runs: they reference the run row.
+	return deleteRows(ctx, tx, runIDs, []deleteStep{
+		{&out.Events, "events", `DELETE FROM events WHERE run_id = ANY($1)`},
+		{&out.Interrupts, "interrupts", `DELETE FROM interrupts WHERE run_id = ANY($1)`},
+		{&out.Evaluations, "evaluations", `DELETE FROM evaluations WHERE run_id = ANY($1)`},
+		{&out.MemoryPending, "memory_pending", `DELETE FROM memory_pending WHERE source_run_id = ANY($1)`},
+		{&out.Runs, "runs", `DELETE FROM runs WHERE id = ANY($1)`},
+	})
+}
+
+// deleteSessionRows deletes the named sessions, whose runs are gone already, and
+// every row stored about them. Shared as deleteRunRows is.
+func deleteSessionRows(ctx context.Context, tx pgx.Tx, sessionIDs []string, out *store.RunSetDeletion) error {
+	return deleteRows(ctx, tx, sessionIDs, []deleteStep{
+		{&out.MemoryPending, "memory_pending", `DELETE FROM memory_pending WHERE source_session_id = ANY($1)`},
+		{&out.Events, "events", `DELETE FROM events WHERE session_id = ANY($1)`},
+		{&out.SessionEmbeddings, "session_embeddings", `DELETE FROM session_embeddings WHERE session_id = ANY($1)`},
+		{&out.Sessions, "sessions", `DELETE FROM sessions WHERE id = ANY($1)`},
+	})
+}
+
+func deleteRows(ctx context.Context, tx pgx.Tx, ids []string, steps []deleteStep) error {
+	for _, d := range steps {
+		tag, err := tx.Exec(ctx, d.query, ids)
+		if err != nil {
+			return fmt.Errorf("%s: %w", d.what, err)
+		}
+		*d.dst += int(tag.RowsAffected())
+	}
+	return nil
 }

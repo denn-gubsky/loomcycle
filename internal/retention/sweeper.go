@@ -39,6 +39,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1425,10 +1426,25 @@ func (s *Sweeper) exportSession(ctx context.Context, sessionID string) error {
 		return err
 	}
 	payload := struct {
-		SessionID string        `json:"session_id"`
-		Runs      []store.Run   `json:"runs"`
-		Events    []store.Event `json:"events"`
+		SessionID   string                `json:"session_id"`
+		Runs        []store.Run           `json:"runs"`
+		Events      []store.Event         `json:"events"`
+		Interrupts  []store.InterruptRow  `json:"interrupts,omitempty"`
+		Evaluations []store.EvaluationRow `json:"evaluations,omitempty"`
 	}{SessionID: sessionID, Runs: runs, Events: events}
+	// The delete that follows takes these too, so the copy holds them.
+	for _, r := range runs {
+		interrupts, err := s.store.InterruptListByRun(ctx, r.ID, "")
+		if err != nil {
+			return err
+		}
+		evaluations, err := s.store.EvaluationListForRun(ctx, r.ID, math.MaxInt32)
+		if err != nil {
+			return err
+		}
+		payload.Interrupts = append(payload.Interrupts, interrupts...)
+		payload.Evaluations = append(payload.Evaluations, evaluations...)
+	}
 	blob, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err

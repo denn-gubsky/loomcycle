@@ -115,6 +115,7 @@ func Run(t *testing.T, factory Factory) {
 		{"ListChildRunsPagesEveryChildOnceInOrder", testListChildRunsPagesEveryChildOnceInOrder},
 		{"ListChildRunsTenantFilterAndCursor", testListChildRunsTenantFilterAndCursor},
 		{"DeleteRunSetRemovesExactlyTheSetsRows", testDeleteRunSetRemovesExactlyTheSetsRows},
+		{"DeleteSessionCascadeRemovesWhatDeleteRunSetDoes", testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes},
 		{"DeleteRunSetRefusesALiveSet", testDeleteRunSetRefusesALiveSet},
 		{"DeleteRunSetRemovesANamedSessionOnlyWhenEmpty", testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty},
 		{"ListSessions", testListSessions},
