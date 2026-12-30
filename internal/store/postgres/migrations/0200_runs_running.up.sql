@@ -1,0 +1,19 @@
+-- 0200_runs_running.up.sql — the runs that are running.
+--
+-- The stale-run sweep reads them once a minute, and no index served a read by
+-- status alone, so it scanned every run ever made.
+--
+-- Partial, so it stays as small as the set of running runs, and the sweep
+-- checks the heartbeat on the rows themselves. The heartbeat is deliberately
+-- not a column of the index: a running run writes last_heartbeat_at at every
+-- step, and an index naming it would turn each of those writes from a
+-- heap-only update into a new entry in every index on runs.
+--
+-- A plain CREATE INDEX, not CONCURRENTLY, for the reasons in 0196: a concurrent
+-- build waits for the transactions open in the cluster, which can include
+-- another replica waiting for the migration lock, and a build that fails leaves
+-- an invalid index that IF NOT EXISTS then accepts. This one holds back writes
+-- to runs (not reads) while it scans the table. To avoid that on a large
+-- table, create it CONCURRENTLY under this name before the upgrade; this
+-- statement then does nothing.
+CREATE INDEX IF NOT EXISTS runs_running ON runs (started_at) WHERE status = 'running';

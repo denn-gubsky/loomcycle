@@ -2495,6 +2495,25 @@ func (s *Store) UpdateHeartbeat(ctx context.Context, runID string) error {
 	return store.ErrRunNotRunning
 }
 
+// sweepStaleRunsSQL spells the status as a literal, not a parameter: the
+// partial index runs_running serves only a query whose text implies its WHERE.
+const sweepStaleRunsSQL = `UPDATE runs SET
+	status = ?,
+	completed_at = ?,
+	error = ?,
+	stop_reason = ?
+ WHERE status = 'running'
+   -- F42 / RFC X Phase 2: a paused/pausing run is INTENTIONALLY parked
+   -- (no heartbeat by design), not crashed — never sweep it stale. A
+   -- snapshotted+restored paused run carries an old started_at + NULL
+   -- heartbeat; without this guard the sweeper would kill it before
+   -- resume re-dispatches it.
+   AND COALESCE(pause_state, 'running') NOT IN ('paused', 'pausing')
+   AND (
+	 (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < ?)
+	 OR (last_heartbeat_at IS NULL AND started_at < ?)
+   )`
+
 // SweepStaleRuns implements store.Store. Runs whose last_heartbeat_at
 // is older than cutoff (or whose started_at is older than cutoff and
 // who never heartbeated) are flipped to status="failed" with
@@ -2504,25 +2523,9 @@ func (s *Store) SweepStaleRuns(ctx context.Context, cutoff time.Time) (int, erro
 	cutoffNs := cutoff.UnixNano()
 	completedNs := time.Now().UnixNano()
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE runs SET
-			status = ?,
-			completed_at = ?,
-			error = ?,
-			stop_reason = ?
-		 WHERE status = ?
-		   -- F42 / RFC X Phase 2: a paused/pausing run is INTENTIONALLY parked
-		   -- (no heartbeat by design), not crashed — never sweep it stale. A
-		   -- snapshotted+restored paused run carries an old started_at + NULL
-		   -- heartbeat; without this guard the sweeper would kill it before
-		   -- resume re-dispatches it.
-		   AND COALESCE(pause_state, 'running') NOT IN ('paused', 'pausing')
-		   AND (
-			 (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < ?)
-			 OR (last_heartbeat_at IS NULL AND started_at < ?)
-		   )`,
+		sweepStaleRunsSQL,
 		string(store.RunFailed), completedNs,
 		"heartbeat timeout", "heartbeat_timeout",
-		string(store.RunRunning),
 		cutoffNs, cutoffNs,
 	)
 	if err != nil {
