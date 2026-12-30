@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -338,4 +339,44 @@ func TestBuffer_ATimedOutRunKeepsItsWaitingText(t *testing.T) {
 		b.End(ctx, "r")
 		want(t, r, event{"text", "a"}, event{"text", "b"})
 	})
+}
+
+// A read must not cost the run its transcript: a reader about to run out of
+// time leaves a slow store's write to finish, and does not wait behind one.
+func TestBuffer_AReaderOutOfTimeLosesNoText(t *testing.T) {
+	const slowWrite = 3 * time.Second // more than minWrite
+	for _, behind := range []bool{false, true} {
+		t.Run(fmt.Sprintf("behind=%v", behind), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := &recorder{}
+				var slow atomic.Bool
+				b := New(func(ctx context.Context, runID, typ string, payload []byte) error {
+					if slow.Load() {
+						select {
+						case <-time.After(slowWrite):
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}
+					return r.append(ctx, runID, typ, payload)
+				})
+				_ = b.Append(t.Context(), "r", "text", enc("text", "a"))
+				_ = b.Append(t.Context(), "r", "text", enc("text", "b"))
+				slow.Store(true)
+				if behind {
+					time.Sleep(Window) // the timer's write is now in progress
+					synctest.Wait()
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+				defer cancel()
+				start := time.Now()
+				b.Flush(ctx, "r")
+				if took := time.Since(start); behind && took != time.Millisecond {
+					t.Errorf("waited %v behind a write, want the reader's own 1ms", took)
+				}
+				b.End(t.Context(), "r")
+				want(t, r, event{"text", "a"}, event{"text", "b"})
+			})
+		})
+	}
 }

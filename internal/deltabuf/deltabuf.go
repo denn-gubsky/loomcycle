@@ -7,6 +7,13 @@
 // The rows of a run, concatenated, are what they were one delta at a time, in
 // the same order, as long as its owner calls End before it stores any other
 // event of the run and before the run's row changes state.
+//
+// One exception: End gives up when its caller's deadline passes while an
+// earlier write of the run still hangs. The caller's own row may then land
+// ahead of the text that waited, which the block's timer stores once the
+// hanging write ends. A reader following the run by seq gets that text late,
+// under a later seq; it is not skipped, unless that row was the run's end and
+// the reader stopped there.
 package deltabuf
 
 import (
@@ -108,21 +115,28 @@ func (b *Buffer) Append(ctx context.Context, runID, eventType string, payload []
 	return nil
 }
 
-// Flush stores what the run has waiting and keeps its block open.
+// Flush stores what the run has waiting and keeps its block open. It is for a
+// reader, whose time bounds only the wait for a write in progress: the write
+// itself has its own, because one cut short would cost the run its text.
 func (b *Buffer) Flush(ctx context.Context, runID string) {
-	ctx, cancel := bounded(ctx)
+	bl, err := b.lock(ctx, runID)
+	if bl == nil || err != nil {
+		return // nothing waits, or the reader's time ended: the timer stores it
+	}
+	defer bl.unlock()
+	wctx, cancel := bounded(context.WithoutCancel(ctx))
 	defer cancel()
-	b.flush(ctx, runID, false)
+	b.write(wctx, runID, bl)
 }
 
 // End stores what the run has waiting and closes its block.
 func (b *Buffer) End(ctx context.Context, runID string) {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	b.flush(ctx, runID, true)
+	b.end(ctx, runID)
 }
 
-func (b *Buffer) flush(ctx context.Context, runID string, end bool) {
+func (b *Buffer) end(ctx context.Context, runID string) {
 	bl, err := b.lock(ctx, runID)
 	if err != nil {
 		// The write in progress goes on; what waits behind it stays with the
@@ -135,9 +149,7 @@ func (b *Buffer) flush(ctx context.Context, runID string, end bool) {
 	}
 	defer bl.unlock()
 	b.write(ctx, runID, bl)
-	if end {
-		b.close(runID, bl)
-	}
+	b.close(runID, bl)
 }
 
 // EndAll is End for every run, for a process about to exit: unlike End, its
@@ -154,7 +166,7 @@ func (b *Buffer) EndAll(ctx context.Context) {
 			slog.WarnContext(ctx, "event deltas: no time left to store every run's last text", "err", ctx.Err())
 			return
 		}
-		b.flush(ctx, id, true)
+		b.end(ctx, id)
 	}
 }
 
@@ -208,7 +220,10 @@ func (b *Buffer) lockOrOpen(ctx context.Context, runID string) (*block, error) {
 // tick ends a window: what waited is stored and another window starts. One in
 // which nothing came closes the block, so an idle run holds nothing here.
 func (b *Buffer) tick(runID string, bl *block) {
-	bl.held <- struct{}{} // every holder's write is bounded, so this ends
+	// Waits as long as the holder does: giving up would leave the block with
+	// no timer. A holder's write is bounded as far as the store honours its
+	// context.
+	bl.held <- struct{}{}
 	defer bl.unlock()
 	if bl.closed {
 		return
@@ -223,9 +238,11 @@ func (b *Buffer) tick(runID string, bl *block) {
 	bl.timer.Reset(Window)
 }
 
-// write stores the block's waiting text; the caller holds the block and bounds ctx. Text whose
-// write failed is dropped, as a single delta's always was: the write may have
-// been committed, and storing it again would repeat it.
+// write stores the block's waiting text; the caller holds the block and bounds
+// ctx. Text whose write failed is dropped, as a single delta's always was. Kept
+// for another try it could be stored twice, as a write that timed out may have
+// been committed, or behind the event it came before; either changes the
+// conversation a continuation is rebuilt from, where a gap is logged.
 func (b *Buffer) write(ctx context.Context, runID string, bl *block) {
 	if len(bl.text) == 0 {
 		return
