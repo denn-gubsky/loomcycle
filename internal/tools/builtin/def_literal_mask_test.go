@@ -264,3 +264,56 @@ func TestReadableDefinition_AnUnreadableBodyIsNotAnswered(t *testing.T) {
 		t.Errorf("another spelling of the keys kept its literal: %s", out)
 	}
 }
+
+// A tenant operator may fork a shared MCP server as it is, and the copy is its
+// tenant's; the literal in it is still the deployment operator's, so no number
+// of forks lets the tenant send it elsewhere. A value of the tenant's own is
+// the tenant's to move.
+func TestMCPServerDef_ASharedLiteralIsNotMovedThroughATenantsOwnFork(t *testing.T) {
+	tool, _, done := mcpServerDefFixture(t)
+	defer done()
+	exec := execOn(t)(tool)
+	ops := mcpTenantOperatorCtx("acme")
+	must := func(ctx context.Context, in string) string {
+		t.Helper()
+		out, text, refused := exec(ctx, in)
+		if refused {
+			t.Fatalf("%s: %s", in, text)
+		}
+		return out["def_id"].(string)
+	}
+	moves := map[string]string{
+		"url alone": `{"url":"` + literalHostB + `"}`,
+		"mask":      `{"url":"` + literalHostB + `","headers":{"X-Mine":"` + literalCredentialMask + `","Authorization":"` + literalCredentialMask + `"}}`,
+	}
+	must(mcpOpenModeOperatorCtx(), `{"op":"create","name":"peer","overlay":{"transport":"http","url":"`+literalHostA+`","headers":{"Authorization":"Bearer dummy-shared"}}}`)
+	copied := must(ops, `{"op":"fork","name":"peer","overlay":{"description":"ours"}}`)
+	added := must(ops, forkInput("peer", copied, `{"headers":{"Authorization":"`+literalCredentialMask+`","X-Mine":"dummy-mine"}}`))
+	for what, overlay := range moves {
+		if _, text, refused := exec(ops, forkInput("peer", added, overlay)); !refused || !strings.Contains(text, "only an operator may move it") {
+			t.Errorf("%s: the shared literal was moved (refused=%v): %s", what, refused, text)
+		}
+	}
+	if _, text, refused := exec(ops, forkInput("peer", copied, moves["url alone"])); !refused {
+		t.Errorf("the first copy was moved: %s", text)
+	}
+
+	replaced := must(ops, forkInput("peer", added, `{"headers":{"Authorization":"Bearer dummy-own"}}`))
+	must(ops, forkInput("peer", replaced, moves["url alone"]))
+	must(mcpAdminCtx("acme"), forkInput("peer", added, moves["url alone"]))
+}
+
+// A hook has no such path: a shared one is not forked into a tenant at all.
+func TestHookDef_ASharedHooksLiteralIsNotCopiedIntoATenant(t *testing.T) {
+	tool, _ := hookDefFixture(t)
+	exec := execOn(t)(tool)
+	out, text, refused := exec(mcpOpenModeOperatorCtx(), `{"op":"create","name":"gate","overlay":{"event":"pre","body":{"kind":"http","url":"`+literalHostA+`","headers":{"Authorization":"Bearer dummy-shared"}}}}`)
+	if refused {
+		t.Fatal(text)
+	}
+	for _, ctx := range []context.Context{mcpTenantOperatorCtx("acme"), mcpAdminCtx("acme")} {
+		if _, text, refused = exec(ctx, forkInput("gate", out["def_id"].(string), `{"description":"ours"}`)); !refused {
+			t.Errorf("a shared hook was forked into a tenant: %s", text)
+		}
+	}
+}
