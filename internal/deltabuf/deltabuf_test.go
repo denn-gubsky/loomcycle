@@ -280,3 +280,62 @@ func TestBuffer_ConcurrentRunsAndFlushesLoseNothing(t *testing.T) {
 		}
 	}
 }
+
+// stalled is a store whose joined writes hang until their context ends.
+func stalled(ctx context.Context, _, _ string, payload []byte) error {
+	if string(payload) == string(enc("text", "first")) {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A caller with a deadline gets its time back from a write that hangs,
+// whether it makes that write or waits behind it.
+func TestBuffer_AStalledWriteDoesNotHoldACallerPastItsDeadline(t *testing.T) {
+	const limit = 5 * time.Second
+	for name, call := range map[string]func(*Buffer, context.Context){
+		"End":    func(b *Buffer, ctx context.Context) { b.End(ctx, "r") },
+		"EndAll": func(b *Buffer, ctx context.Context) { b.EndAll(ctx) },
+	} {
+		for _, behind := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/behind=%v", name, behind), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					b := New(stalled)
+					_ = b.Append(t.Context(), "r", "text", enc("text", "first"))
+					_ = b.Append(t.Context(), "r", "text", enc("text", "second"))
+					if behind {
+						time.Sleep(Window) // the timer's write now hangs
+						synctest.Wait()
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), limit)
+					defer cancel()
+					start := time.Now()
+					call(b, ctx)
+					if took := time.Since(start); took != limit {
+						t.Errorf("returned after %v, want %v", took, limit)
+					}
+					time.Sleep(writeTimeout + 2*Window)
+					synctest.Wait()
+					if n := b.open(); n != 0 {
+						t.Errorf("%d runs still held", n)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestBuffer_ATimedOutRunKeepsItsWaitingText(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &recorder{}
+		b := New(r.append)
+		ctx, cancel := context.WithTimeout(t.Context(), Window/2)
+		defer cancel()
+		_ = b.Append(ctx, "r", "text", enc("text", "a"))
+		_ = b.Append(ctx, "r", "text", enc("text", "b"))
+		time.Sleep(Window / 2)
+		b.End(ctx, "r")
+		want(t, r, event{"text", "a"}, event{"text", "b"})
+	})
+}

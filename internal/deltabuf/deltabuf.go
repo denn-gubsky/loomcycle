@@ -26,10 +26,27 @@ const (
 	// MaxBytes is the joined text, as encoded, that is written without
 	// waiting for the window.
 	MaxBytes = 2048
-	// writeTimeout bounds one joined write, which does not end with the run's
-	// context: a cancelled run keeps the text it had streamed.
+	// writeTimeout bounds one joined write, the wait for one in progress
+	// included.
 	writeTimeout = 30 * time.Second
+	// minWrite is what a write gets of a caller's deadline that is closer, or
+	// past: a run that timed out keeps the text it had streamed.
+	minWrite = time.Second
 )
+
+// bounded is ctx for a joined write: it does not end when ctx is cancelled (a
+// cancelled run keeps the text it had streamed), and it keeps ctx's deadline,
+// so a stalled write does not hold a caller past its own time.
+func bounded(ctx context.Context) (context.Context, context.CancelFunc) {
+	end := time.Now().Add(writeTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(end) {
+		end = d
+		if least := time.Now().Add(minWrite); end.Before(least) {
+			end = least
+		}
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), end)
+}
 
 // AppendFunc stores one event.
 type AppendFunc func(ctx context.Context, runID, eventType string, payload []byte) error
@@ -43,11 +60,11 @@ type Buffer struct {
 	runs map[string]*block
 }
 
-// block is a run's open block. Its mutex is held across the write, so nothing
+// block is a run's open block. Its lock is held across the write, so nothing
 // of the run is stored through the Buffer out of order.
 type block struct {
-	mu        sync.Mutex
-	closed    bool // no longer in Buffer.runs
+	held      chan struct{} // the lock: full while held, so a wait for it can end
+	closed    bool          // no longer in Buffer.runs
 	eventType string
 	text      []byte // joined and not yet stored: the inside of a JSON string
 	timer     *time.Timer
@@ -69,40 +86,56 @@ func (b *Buffer) Append(ctx context.Context, runID, eventType string, payload []
 		b.End(ctx, runID)
 		return b.store(ctx, runID, eventType, payload)
 	}
-	bl := b.lockOrOpen(runID)
-	defer bl.mu.Unlock()
+	wctx, cancel := bounded(ctx)
+	defer cancel()
+	bl, err := b.lockOrOpen(wctx, runID)
+	if err != nil {
+		return err
+	}
+	defer bl.unlock()
 	if bl.eventType != eventType {
 		// Stored at once: a tailing viewer sees an answer start without
 		// waiting, and a reader told that a wait ended finds the text that
 		// ended it.
-		b.write(context.WithoutCancel(ctx), runID, bl)
+		b.write(wctx, runID, bl)
 		bl.eventType = eventType
 		return b.store(ctx, runID, eventType, payload)
 	}
 	bl.text = append(bl.text, text...)
 	if len(bl.text) >= MaxBytes {
-		b.write(context.WithoutCancel(ctx), runID, bl)
+		b.write(wctx, runID, bl)
 	}
 	return nil
 }
 
 // Flush stores what the run has waiting and keeps its block open.
 func (b *Buffer) Flush(ctx context.Context, runID string) {
-	if bl := b.lock(runID); bl != nil {
-		defer bl.mu.Unlock()
-		b.write(context.WithoutCancel(ctx), runID, bl)
-	}
+	ctx, cancel := bounded(ctx)
+	defer cancel()
+	b.flush(ctx, runID, false)
 }
 
 // End stores what the run has waiting and closes its block.
 func (b *Buffer) End(ctx context.Context, runID string) {
-	b.end(context.WithoutCancel(ctx), runID)
+	ctx, cancel := bounded(ctx)
+	defer cancel()
+	b.flush(ctx, runID, true)
 }
 
-func (b *Buffer) end(ctx context.Context, runID string) {
-	if bl := b.lock(runID); bl != nil {
-		defer bl.mu.Unlock()
-		b.write(ctx, runID, bl)
+func (b *Buffer) flush(ctx context.Context, runID string, end bool) {
+	bl, err := b.lock(ctx, runID)
+	if err != nil {
+		// The write in progress goes on; what waits behind it stays with the
+		// block's timer.
+		slog.WarnContext(ctx, "event deltas: gave up waiting for a run's write in progress", "run_id", runID, "err", err)
+		return
+	}
+	if bl == nil {
+		return
+	}
+	defer bl.unlock()
+	b.write(ctx, runID, bl)
+	if end {
 		b.close(runID, bl)
 	}
 }
@@ -117,55 +150,66 @@ func (b *Buffer) EndAll(ctx context.Context) {
 	}
 	b.mu.Unlock()
 	for _, id := range ids {
-		b.end(ctx, id)
+		if ctx.Err() != nil {
+			slog.WarnContext(ctx, "event deltas: no time left to store every run's last text", "err", ctx.Err())
+			return
+		}
+		b.flush(ctx, id, true)
 	}
 }
 
-// lock returns the run's open block, locked, or nil.
-func (b *Buffer) lock(runID string) *block {
+// lock returns the run's open block, locked, or nil if it has none. The error
+// is ctx's, when it ended first.
+func (b *Buffer) lock(ctx context.Context, runID string) (*block, error) {
 	for {
 		b.mu.Lock()
 		bl := b.runs[runID]
 		b.mu.Unlock()
 		if bl == nil {
-			return nil
+			return nil, nil
 		}
-		bl.mu.Lock()
+		select {
+		case bl.held <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 		if !bl.closed {
-			return bl
+			return bl, nil
 		}
-		bl.mu.Unlock()
+		bl.unlock()
 	}
 }
 
+func (bl *block) unlock() { <-bl.held }
+
 // lockOrOpen returns the run's open block, locked, opening one if needed.
-func (b *Buffer) lockOrOpen(runID string) *block {
+func (b *Buffer) lockOrOpen(ctx context.Context, runID string) (*block, error) {
 	for {
-		if bl := b.lock(runID); bl != nil {
-			return bl
+		if bl, err := b.lock(ctx, runID); bl != nil || err != nil {
+			return bl, err
 		}
 		b.mu.Lock()
 		if b.runs[runID] != nil {
 			b.mu.Unlock()
 			continue
 		}
-		bl := &block{}
-		bl.mu.Lock()
+		bl := &block{held: make(chan struct{}, 1)}
+		bl.held <- struct{}{}
 		// A timer and no goroutine: nothing outlives a run that just stops.
 		bl.timer = time.AfterFunc(Window, func() {
 			safego.Run(context.Background(), "event_deltas.flush", func() { b.tick(runID, bl) })
 		})
 		b.runs[runID] = bl
 		b.mu.Unlock()
-		return bl
+		return bl, nil
 	}
 }
 
 // tick ends a window: what waited is stored and another window starts. One in
 // which nothing came closes the block, so an idle run holds nothing here.
 func (b *Buffer) tick(runID string, bl *block) {
-	bl.mu.Lock()
-	defer bl.mu.Unlock()
+	bl.held <- struct{}{} // every holder's write is bounded, so this ends
+	defer bl.unlock()
 	if bl.closed {
 		return
 	}
@@ -173,11 +217,13 @@ func (b *Buffer) tick(runID string, bl *block) {
 		b.close(runID, bl)
 		return
 	}
-	b.write(context.Background(), runID, bl)
+	ctx, cancel := bounded(context.Background())
+	defer cancel()
+	b.write(ctx, runID, bl)
 	bl.timer.Reset(Window)
 }
 
-// write stores the block's waiting text; the caller holds bl.mu. Text whose
+// write stores the block's waiting text; the caller holds the block and bounds ctx. Text whose
 // write failed is dropped, as a single delta's always was: the write may have
 // been committed, and storing it again would repeat it.
 func (b *Buffer) write(ctx context.Context, runID string, bl *block) {
@@ -187,15 +233,13 @@ func (b *Buffer) write(ctx context.Context, runID string, bl *block) {
 	payload := append([]byte(deltaPrefix(bl.eventType)), bl.text...)
 	payload = append(payload, deltaSuffix...)
 	bl.text = bl.text[:0]
-	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	defer cancel()
 	if err := b.store(ctx, runID, bl.eventType, payload); err != nil {
 		slog.ErrorContext(ctx, "store: AppendEvent failed", "run_id", runID, "type", bl.eventType, "bytes", len(payload), "err", err)
 	}
 }
 
-// close removes the block; the caller holds bl.mu. Taking b.mu under it is
-// safe: nothing waits for a block's mutex while holding b.mu.
+// close removes the block; the caller holds it. Taking b.mu then is safe:
+// nothing waits for a block while holding b.mu.
 func (b *Buffer) close(runID string, bl *block) {
 	bl.closed = true
 	bl.timer.Stop()
