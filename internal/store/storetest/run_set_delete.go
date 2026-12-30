@@ -26,6 +26,7 @@ func runSetTests() []struct {
 	}{
 		{"DeleteRunSetRemovesExactlyTheSetsRows", testDeleteRunSetRemovesExactlyTheSetsRows},
 		{"DeleteSessionCascadeRemovesWhatDeleteRunSetDoes", testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes},
+		{"DeleteAgedSessionKeepsWhatOutlivesARun", testDeleteAgedSessionKeepsWhatOutlivesARun},
 		{"DeleteRunSetRefusesALiveSet", testDeleteRunSetRefusesALiveSet},
 		{"DeleteRunSetRemovesANamedSessionOnlyWhenEmpty", testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty},
 	}
@@ -455,7 +456,7 @@ func testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty(t *testing.T, s store.Sto
 	}
 }
 
-// DeleteSessionCascade (chat retention, erasure) leaves nothing about the
+// DeleteSessionCascade (an erasure) leaves nothing about the
 // session's runs behind, in the same tables DeleteRunSet clears: the questions
 // and answers, the evaluations and the queued memory hold the chat's text too.
 // Another session, a judgement a deleted run filed about it, and the usage
@@ -491,5 +492,51 @@ func testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes(t *testing.T, s store.S
 			t.Fatalf("DeleteSessionCascade pass %d: %v", pass, err)
 		}
 		assertCensus(t, fmt.Sprintf("after pass %d", pass), f.census(), expect)
+	}
+}
+
+// DeleteAgedSession (chat retention) removes the chat and leaves what is meant
+// to outlive a pruned run: evaluations, interrupts, and queued memory not yet
+// consolidated. An erasure of the same session removes those three as well.
+func testDeleteAgedSessionKeepsWhatOutlivesARun(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunSetFixture(t, s)
+
+	mk := func() (store.Session, store.Run) {
+		sess := f.session()
+		run := f.run(sess, "", true) // queues one row that names the run and stays undrained
+		f.pending(sess.ID, "")       // undrained, names only the session
+		drained := []string{f.pending(sess.ID, run.ID), f.pending(sess.ID, "")}
+		if err := s.MemoryPendingAck(ctx, f.tenant, store.MemoryScopeUser, "alice", drained); err != nil {
+			t.Fatalf("MemoryPendingAck: %v", err)
+		}
+		return sess, run
+	}
+	aged, agedRun := mk()
+	erased, erasedRun := mk()
+
+	before := f.census() // lists the undrained queue rows only
+	for table, n := range map[string]int{"evaluations": 2, "interrupts": 2, "memory_pending": 4} {
+		if len(before[table]) != n {
+			t.Fatalf("fixture: %s holds %d rows, want %d", table, len(before[table]), n)
+		}
+	}
+	expect := without(before, []string{aged.ID, agedRun.ID})
+	for _, table := range []string{"evaluations", "interrupts", "memory_pending"} {
+		expect[table] = before[table]
+	}
+	if err := s.DeleteAgedSession(ctx, aged.ID); err != nil {
+		t.Fatalf("DeleteAgedSession: %v", err)
+	}
+	assertCensus(t, "after retention", f.census(), expect)
+
+	if err := s.DeleteSessionCascade(ctx, erased.ID); err != nil {
+		t.Fatalf("DeleteSessionCascade: %v", err)
+	}
+	assertCensus(t, "after the erasure", f.census(), without(expect, []string{erased.ID, erasedRun.ID}))
+
+	// Drained rows go in both cases: none is left for the queue's own prune.
+	if left, err := s.MemoryPendingPruneDrained(ctx, time.Now().Add(time.Hour), 100); err != nil || left != 0 {
+		t.Errorf("%d drained queue rows outlived their chats, %v; want 0", left, err)
 	}
 }

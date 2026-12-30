@@ -94,7 +94,7 @@ func (s *Store) DeleteRunSet(ctx context.Context, runIDs, sessionIDs []string) (
 		return out, &store.ErrRunLive{RunID: outside.String, Outside: true}
 	}
 
-	if err := deleteRunRows(ctx, conn, runs, &out); err != nil {
+	if err := deleteRunRows(ctx, conn, deleteAll, runs, &out); err != nil {
 		return out, err
 	}
 
@@ -132,7 +132,7 @@ func (s *Store) DeleteRunSet(ctx context.Context, runIDs, sessionIDs []string) (
 		if err != nil {
 			return out, err
 		}
-		if err := deleteSessionRows(ctx, conn, string(removedJSON), &out); err != nil {
+		if err := deleteSessionRows(ctx, conn, deleteAll, string(removedJSON), &out); err != nil {
 			return out, err
 		}
 	}
@@ -145,6 +145,16 @@ func (s *Store) DeleteRunSet(ctx context.Context, runIDs, sessionIDs []string) (
 
 // DeleteSessionCascade: see the store.Store interface for the contract.
 func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) error {
+	return s.deleteSession(ctx, deleteAll, sessionID)
+}
+
+// DeleteAgedSession: see the store.Store interface for the contract.
+func (s *Store) DeleteAgedSession(ctx context.Context, sessionID string) error {
+	return s.deleteSession(ctx, deleteAged, sessionID)
+}
+
+// deleteSession deletes a session with its runs and what is stored about them.
+func (s *Store) deleteSession(ctx context.Context, aged bool, sessionID string) error {
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err
@@ -158,10 +168,10 @@ func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) erro
 		return err
 	}
 	var counts store.RunSetDeletion
-	if err := deleteRunRows(ctx, tx, runs, &counts); err != nil {
+	if err := deleteRunRows(ctx, tx, aged, runs, &counts); err != nil {
 		return err
 	}
-	if err := deleteSessionRows(ctx, tx, session, &counts); err != nil {
+	if err := deleteSessionRows(ctx, tx, aged, session, &counts); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -172,39 +182,61 @@ func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) erro
 type deleteStep struct {
 	dst   *int
 	query string
+	// keptByAge: chat retention leaves this table's rows in place.
+	keptByAge bool
+	// agedOnly is a condition a row must also meet for chat retention to
+	// delete it; "" is none.
+	agedOnly string
 }
 
+// What a session delete is for. It decides which rows about the runs go too.
+const (
+	deleteAll  = false // an erasure, or a caller's delete: everything
+	deleteAged = true  // chat retention: the tables' keptByAge and agedOnly apply
+)
+
+// undrainedStay limits a memory_pending delete to rows the consolidation has
+// processed: an undrained one is a fact no memory holds yet.
+const undrainedStay = ` AND drained_at IS NOT NULL`
+
 // deleteRunRows deletes the named runs (a JSON array of ids) and every row
-// stored about them. It is the one list of those tables: DeleteRunSet and
-// DeleteSessionCascade both use it, so a table added here is cleared by a run
-// delete, chat retention and an erasure alike. The usage ledger is not on it;
-// it has its own retention.
-func deleteRunRows(ctx context.Context, tx execer, runs string, out *store.RunSetDeletion) error {
+// stored about them. It is the one list of those tables for every delete
+// (DeleteRunSet, DeleteSessionCascade, DeleteAgedSession): a table added here is
+// cleared by all of them unless its step says retention keeps it. The usage
+// ledger is not on it; it has its own retention.
+func deleteRunRows(ctx context.Context, tx execer, aged bool, runs string, out *store.RunSetDeletion) error {
 	// Events before runs: they reference the run row. Explicit rather than by
 	// FK cascade, so the result does not depend on the foreign_keys pragma.
-	return deleteRows(ctx, tx, runs, []deleteStep{
-		{&out.Events, `DELETE FROM events WHERE run_id IN ` + inJSON},
-		{&out.Interrupts, `DELETE FROM interrupts WHERE run_id IN ` + inJSON},
-		{&out.Evaluations, `DELETE FROM evaluations WHERE run_id IN ` + inJSON},
-		{&out.MemoryPending, `DELETE FROM memory_pending WHERE source_run_id IN ` + inJSON},
-		{&out.Runs, `DELETE FROM runs WHERE id IN ` + inJSON},
+	return deleteRows(ctx, tx, aged, runs, []deleteStep{
+		{dst: &out.Events, query: `DELETE FROM events WHERE run_id IN ` + inJSON},
+		{dst: &out.Interrupts, query: `DELETE FROM interrupts WHERE run_id IN ` + inJSON, keptByAge: true},
+		{dst: &out.Evaluations, query: `DELETE FROM evaluations WHERE run_id IN ` + inJSON, keptByAge: true},
+		{dst: &out.MemoryPending, query: `DELETE FROM memory_pending WHERE source_run_id IN ` + inJSON, agedOnly: undrainedStay},
+		{dst: &out.Runs, query: `DELETE FROM runs WHERE id IN ` + inJSON},
 	})
 }
 
 // deleteSessionRows deletes the named sessions (a JSON array of ids), whose runs
 // are gone already, and every row stored about them. Shared as deleteRunRows is.
-func deleteSessionRows(ctx context.Context, tx execer, sessions string, out *store.RunSetDeletion) error {
-	return deleteRows(ctx, tx, sessions, []deleteStep{
-		{&out.MemoryPending, `DELETE FROM memory_pending WHERE source_session_id IN ` + inJSON},
-		{&out.Events, `DELETE FROM events WHERE session_id IN ` + inJSON},
-		{&out.SessionEmbeddings, `DELETE FROM session_embeddings WHERE session_id IN ` + inJSON},
-		{&out.Sessions, `DELETE FROM sessions WHERE id IN ` + inJSON},
+func deleteSessionRows(ctx context.Context, tx execer, aged bool, sessions string, out *store.RunSetDeletion) error {
+	return deleteRows(ctx, tx, aged, sessions, []deleteStep{
+		{dst: &out.MemoryPending, query: `DELETE FROM memory_pending WHERE source_session_id IN ` + inJSON, agedOnly: undrainedStay},
+		{dst: &out.Events, query: `DELETE FROM events WHERE session_id IN ` + inJSON},
+		{dst: &out.SessionEmbeddings, query: `DELETE FROM session_embeddings WHERE session_id IN ` + inJSON},
+		{dst: &out.Sessions, query: `DELETE FROM sessions WHERE id IN ` + inJSON},
 	})
 }
 
-func deleteRows(ctx context.Context, tx execer, ids string, steps []deleteStep) error {
+func deleteRows(ctx context.Context, tx execer, aged bool, ids string, steps []deleteStep) error {
 	for _, d := range steps {
-		res, err := tx.ExecContext(ctx, d.query, ids)
+		query := d.query
+		if aged {
+			if d.keptByAge {
+				continue
+			}
+			query += d.agedOnly
+		}
+		res, err := tx.ExecContext(ctx, query, ids)
 		if err != nil {
 			return err
 		}

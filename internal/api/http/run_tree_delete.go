@@ -4,8 +4,8 @@ package http
 // what is stored about them.
 //
 // Before this the only deletes were a whole subject (erasure) and an age (the
-// retention sweeper). DeleteSessionCascade, which both use, removes exactly one
-// session, and each sub-agent has its own — so neither could remove a tree.
+// retention sweeper). Each removes exactly one session at a time, and each
+// sub-agent has its own — so neither could remove a tree.
 //
 // One core serves both HTTP routes, the gRPC RPC and the MCP tool, so the
 // authorization and the set of tables do not depend on the transport.

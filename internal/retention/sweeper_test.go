@@ -704,9 +704,8 @@ func TestSweeper_ChatsDryRunDeletesNothing(t *testing.T) {
 }
 
 // TestSweeper_ChatsExportPruneWritesBundleThenDeletes: each aged session is
-// written to <ExportDir>/chats/<day>/<sid>.json (with its runs, events,
-// interrupts and evaluations) before it is
-// cascade-deleted.
+// written to <ExportDir>/chats/<day>/<sid>.json (with runs + events) before it is
+// cascade-deleted. The question and the evaluation of its run stay in the store.
 func TestSweeper_ChatsExportPruneWritesBundleThenDeletes(t *testing.T) {
 	ctx := context.Background()
 	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -749,13 +748,15 @@ func TestSweeper_ChatsExportPruneWritesBundleThenDeletes(t *testing.T) {
 		!bytes.Contains(blob, []byte(`"events"`)) {
 		t.Errorf("bundle missing session_id / runs / events: err=%v", err)
 	}
-	// The delete takes the questions and the evaluations, so the bundle has them.
-	if !bytes.Contains(blob, []byte("canary question")) || !bytes.Contains(blob, []byte("canary rationale")) {
-		t.Errorf("bundle misses the run's interrupt or evaluation:\n%s", blob)
-	}
 	// Deletion followed the export.
 	if _, err := st.GetSession(ctx, sid); err == nil {
 		t.Errorf("session survived export+prune")
+	}
+	if ints, err := st.InterruptListByRun(ctx, runs[0].ID, ""); err != nil || len(ints) != 1 {
+		t.Errorf("retention left %d interrupts, %v; want the 1 kept", len(ints), err)
+	}
+	if _, err := st.EvaluationGet(ctx, "ev_exp"); err != nil {
+		t.Errorf("retention deleted the run's evaluation: %v", err)
 	}
 }
 

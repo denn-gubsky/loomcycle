@@ -2742,10 +2742,18 @@ type RetentionStore interface {
 	// about them in one transaction: the same tables DeleteRunSet clears (events,
 	// interrupts, evaluations of the runs, memory_pending, session_embeddings).
 	// An unknown session is a no-op. It does not check that the runs are finished.
+	// An erasure uses it; chat retention uses DeleteAgedSession.
 	// token_usage rows are LEFT INTACT — usage has its own retention
 	// (RollupAndPruneUsage), and the usage report does not join runs/sessions.
 	// RFC AV Phase 2b2.
 	DeleteSessionCascade(ctx context.Context, sessionID string) error
+
+	// DeleteAgedSession is DeleteSessionCascade for chat retention, which deletes
+	// a chat for its age and not because anyone asked. It leaves what is meant to
+	// outlive a pruned run: the evaluations of the session's runs, their
+	// interrupts, and the memory_pending rows not yet consolidated (drained ones
+	// go). Those rows then name a run that is gone.
+	DeleteAgedSession(ctx context.Context, sessionID string) error
 
 	// DeleteRunSet deletes the named runs and what is stored about them, in one
 	// transaction: their events, interrupts, evaluations (by the run they

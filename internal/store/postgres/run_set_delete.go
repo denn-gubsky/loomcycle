@@ -105,7 +105,7 @@ func (s *Store) DeleteRunSet(ctx context.Context, runIDs, sessionIDs []string) (
 		return out, &store.ErrRunLive{RunID: outside[0], Outside: true}
 	}
 
-	if err := deleteRunRows(ctx, tx, runIDs, &out); err != nil {
+	if err := deleteRunRows(ctx, tx, deleteAll, runIDs, &out); err != nil {
 		return out, fmt.Errorf("delete run set: %w", err)
 	}
 
@@ -122,7 +122,7 @@ func (s *Store) DeleteRunSet(ctx context.Context, runIDs, sessionIDs []string) (
 	sort.Strings(out.RemovedSessionIDs)
 	if len(out.RemovedSessionIDs) == 0 {
 		out.RemovedSessionIDs = nil // as the sqlite twin reports "none"
-	} else if err := deleteSessionRows(ctx, tx, out.RemovedSessionIDs, &out); err != nil {
+	} else if err := deleteSessionRows(ctx, tx, deleteAll, out.RemovedSessionIDs, &out); err != nil {
 		return out, fmt.Errorf("delete run set: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -136,37 +136,60 @@ func (s *Store) DeleteRunSet(ctx context.Context, runIDs, sessionIDs []string) (
 type deleteStep struct {
 	dst         *int
 	what, query string
+	// keptByAge: chat retention leaves this table's rows in place.
+	keptByAge bool
+	// agedOnly is a condition a row must also meet for chat retention to
+	// delete it; "" is none.
+	agedOnly string
 }
 
+// What a session delete is for. It decides which rows about the runs go too.
+const (
+	deleteAll  = false // an erasure, or a caller's delete: everything
+	deleteAged = true  // chat retention: the tables' keptByAge and agedOnly apply
+)
+
+// undrainedStay limits a memory_pending delete to rows the consolidation has
+// processed: an undrained one is a fact no memory holds yet.
+const undrainedStay = ` AND drained_at IS NOT NULL`
+
 // deleteRunRows deletes the named runs and every row stored about them. It is
-// the one list of those tables: DeleteRunSet and DeleteSessionCascade both use
-// it, so a table added here is cleared by a run delete, chat retention and an
-// erasure alike. The usage ledger is not on it; it has its own retention.
-func deleteRunRows(ctx context.Context, tx pgx.Tx, runIDs []string, out *store.RunSetDeletion) error {
+// the one list of those tables for every delete (DeleteRunSet,
+// DeleteSessionCascade, DeleteAgedSession): a table added here is cleared by all
+// of them unless its step says retention keeps it. The usage ledger is not on
+// it; it has its own retention.
+func deleteRunRows(ctx context.Context, tx pgx.Tx, aged bool, runIDs []string, out *store.RunSetDeletion) error {
 	// Events before runs: they reference the run row.
-	return deleteRows(ctx, tx, runIDs, []deleteStep{
-		{&out.Events, "events", `DELETE FROM events WHERE run_id = ANY($1)`},
-		{&out.Interrupts, "interrupts", `DELETE FROM interrupts WHERE run_id = ANY($1)`},
-		{&out.Evaluations, "evaluations", `DELETE FROM evaluations WHERE run_id = ANY($1)`},
-		{&out.MemoryPending, "memory_pending", `DELETE FROM memory_pending WHERE source_run_id = ANY($1)`},
-		{&out.Runs, "runs", `DELETE FROM runs WHERE id = ANY($1)`},
+	return deleteRows(ctx, tx, aged, runIDs, []deleteStep{
+		{dst: &out.Events, what: "events", query: `DELETE FROM events WHERE run_id = ANY($1)`},
+		{dst: &out.Interrupts, what: "interrupts", query: `DELETE FROM interrupts WHERE run_id = ANY($1)`, keptByAge: true},
+		{dst: &out.Evaluations, what: "evaluations", query: `DELETE FROM evaluations WHERE run_id = ANY($1)`, keptByAge: true},
+		{dst: &out.MemoryPending, what: "memory_pending", query: `DELETE FROM memory_pending WHERE source_run_id = ANY($1)`, agedOnly: undrainedStay},
+		{dst: &out.Runs, what: "runs", query: `DELETE FROM runs WHERE id = ANY($1)`},
 	})
 }
 
 // deleteSessionRows deletes the named sessions, whose runs are gone already, and
 // every row stored about them. Shared as deleteRunRows is.
-func deleteSessionRows(ctx context.Context, tx pgx.Tx, sessionIDs []string, out *store.RunSetDeletion) error {
-	return deleteRows(ctx, tx, sessionIDs, []deleteStep{
-		{&out.MemoryPending, "memory_pending", `DELETE FROM memory_pending WHERE source_session_id = ANY($1)`},
-		{&out.Events, "events", `DELETE FROM events WHERE session_id = ANY($1)`},
-		{&out.SessionEmbeddings, "session_embeddings", `DELETE FROM session_embeddings WHERE session_id = ANY($1)`},
-		{&out.Sessions, "sessions", `DELETE FROM sessions WHERE id = ANY($1)`},
+func deleteSessionRows(ctx context.Context, tx pgx.Tx, aged bool, sessionIDs []string, out *store.RunSetDeletion) error {
+	return deleteRows(ctx, tx, aged, sessionIDs, []deleteStep{
+		{dst: &out.MemoryPending, what: "memory_pending", query: `DELETE FROM memory_pending WHERE source_session_id = ANY($1)`, agedOnly: undrainedStay},
+		{dst: &out.Events, what: "events", query: `DELETE FROM events WHERE session_id = ANY($1)`},
+		{dst: &out.SessionEmbeddings, what: "session_embeddings", query: `DELETE FROM session_embeddings WHERE session_id = ANY($1)`},
+		{dst: &out.Sessions, what: "sessions", query: `DELETE FROM sessions WHERE id = ANY($1)`},
 	})
 }
 
-func deleteRows(ctx context.Context, tx pgx.Tx, ids []string, steps []deleteStep) error {
+func deleteRows(ctx context.Context, tx pgx.Tx, aged bool, ids []string, steps []deleteStep) error {
 	for _, d := range steps {
-		tag, err := tx.Exec(ctx, d.query, ids)
+		query := d.query
+		if aged {
+			if d.keptByAge {
+				continue
+			}
+			query += d.agedOnly
+		}
+		tag, err := tx.Exec(ctx, query, ids)
 		if err != nil {
 			return fmt.Errorf("%s: %w", d.what, err)
 		}

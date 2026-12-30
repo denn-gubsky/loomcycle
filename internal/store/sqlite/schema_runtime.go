@@ -10,11 +10,12 @@ func runtimeSection() schemaPlan {
 		// (sqlite has no JSONB).
 		//
 		// NO foreign keys on run_id or def_id: evaluations are an
-		// immutable audit log and must survive any future run/def
-		// pruning. Referential integrity is enforced at the
-		// application layer. A RESTRICT FK would block legitimate
-		// admin pruning workflows; CASCADE would silently delete
-		// audit data. Mirrors the postgres migration 0008.
+		// immutable audit log that survives the pruning of a run or def
+		// by age (DeleteAgedSession). Deleting a run tree and erasing a
+		// person do remove them, by name (deleteRunRows). Referential
+		// integrity is enforced at the application layer. A RESTRICT FK
+		// would block pruning; CASCADE would silently delete audit data.
+		// Mirrors the postgres migration 0008.
 		`CREATE TABLE IF NOT EXISTS evaluations (
 			eval_id            TEXT    PRIMARY KEY,
 			run_id             TEXT    NOT NULL,
@@ -84,8 +85,7 @@ func runtimeSection() schemaPlan {
 		// user_id / agent_id / agent_name denormalised from the run
 		// row so listing queries never need a JOIN. Timestamps as
 		// INTEGER (unix-nano) per existing sqlite pattern. No FK on
-		// run_id (same reasoning as evaluations — immutable audit log
-		// must survive any future run pruning).
+		// run_id, and kept or deleted with a run as evaluations are.
 		`CREATE TABLE IF NOT EXISTS interrupts (
 			interrupt_id    TEXT    PRIMARY KEY,
 			run_id          TEXT    NOT NULL,

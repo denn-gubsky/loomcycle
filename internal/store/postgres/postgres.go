@@ -1728,11 +1728,21 @@ func (s *Store) SetSessionMeta(ctx context.Context, sessionID string, p store.Se
 }
 
 // DeleteSessionCascade: see the store.Store interface for the contract.
+func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) error {
+	return s.deleteSession(ctx, deleteAll, sessionID)
+}
+
+// DeleteAgedSession: see the store.Store interface for the contract.
+func (s *Store) DeleteAgedSession(ctx context.Context, sessionID string) error {
+	return s.deleteSession(ctx, deleteAged, sessionID)
+}
+
+// deleteSession deletes a session with its runs and what is stored about them.
 //
 // The session row is locked first, as in DeleteRunSet and for its reason: no run
 // can be added to the session between reading its runs and deleting it. Such a
 // run would go by the foreign key's cascade, leaving its other rows behind.
-func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) error {
+func (s *Store) deleteSession(ctx context.Context, aged bool, sessionID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin delete-session tx: %w", err)
@@ -1750,10 +1760,10 @@ func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) erro
 		return fmt.Errorf("delete session: list runs: %w", err)
 	}
 	var counts store.RunSetDeletion
-	if err := deleteRunRows(ctx, tx, runIDs, &counts); err != nil {
+	if err := deleteRunRows(ctx, tx, aged, runIDs, &counts); err != nil {
 		return fmt.Errorf("delete session: %w", err)
 	}
-	if err := deleteSessionRows(ctx, tx, []string{sessionID}, &counts); err != nil {
+	if err := deleteSessionRows(ctx, tx, aged, []string{sessionID}, &counts); err != nil {
 		return fmt.Errorf("delete session: %w", err)
 	}
 	return tx.Commit(ctx)

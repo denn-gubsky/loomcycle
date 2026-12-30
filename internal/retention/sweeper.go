@@ -39,7 +39,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -934,7 +933,7 @@ func (s *Sweeper) sweepChatsOnce(parent context.Context) (normal, internal int, 
 // and no-export arms cannot drift apart in the delete path.
 //
 // Shares the caller's deadline: once it expires every remaining
-// export/DeleteSessionCascade would fail with the same ctx error, so the loop
+// export/DeleteAgedSession would fail with the same ctx error, so the loop
 // stops cleanly and returns what it finished. The next tick resumes from where
 // this one stopped (the list is re-queried).
 func (s *Sweeper) pruneSessionBatch(ctx context.Context, cutoff time.Time, match store.SessionAgentMatch, agents []string, export bool) (int, error) {
@@ -984,7 +983,7 @@ func (s *Sweeper) pruneSessionBatch(ctx context.Context, cutoff time.Time, match
 		// snapshot that could not run is a fact with coarser provenance — not a
 		// reason to keep every aged chat forever.
 		s.snapshotSpansBeforeArchive(ctx, sid)
-		if err := s.store.DeleteSessionCascade(ctx, sid); err != nil {
+		if err := s.store.DeleteAgedSession(ctx, sid); err != nil {
 			s.logger.Error("retention: delete chat session failed", "session_id", sid, "err", err)
 			continue
 		}
@@ -1426,25 +1425,10 @@ func (s *Sweeper) exportSession(ctx context.Context, sessionID string) error {
 		return err
 	}
 	payload := struct {
-		SessionID   string                `json:"session_id"`
-		Runs        []store.Run           `json:"runs"`
-		Events      []store.Event         `json:"events"`
-		Interrupts  []store.InterruptRow  `json:"interrupts,omitempty"`
-		Evaluations []store.EvaluationRow `json:"evaluations,omitempty"`
+		SessionID string        `json:"session_id"`
+		Runs      []store.Run   `json:"runs"`
+		Events    []store.Event `json:"events"`
 	}{SessionID: sessionID, Runs: runs, Events: events}
-	// The delete that follows takes these too, so the copy holds them.
-	for _, r := range runs {
-		interrupts, err := s.store.InterruptListByRun(ctx, r.ID, "")
-		if err != nil {
-			return err
-		}
-		evaluations, err := s.store.EvaluationListForRun(ctx, r.ID, math.MaxInt32)
-		if err != nil {
-			return err
-		}
-		payload.Interrupts = append(payload.Interrupts, interrupts...)
-		payload.Evaluations = append(payload.Evaluations, evaluations...)
-	}
 	blob, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err
