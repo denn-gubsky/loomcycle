@@ -197,6 +197,14 @@ A shared front-half runs for every request, then forks on `delivery`:
    exceeded. A `dedup_key` is claimed just before it, so a duplicate costs
    no token, and a delivery the rate limit refuses gives its key back. Each def has its own bucket (same-named webhooks in two tenants
    never share one), and a `rate_limit` edit applies to the next delivery.
+   Then the **author**: a webhook written through the `WebhookDef` tool
+   starts nothing, whatever it delivers, once its author's user account is
+   disabled, deleted or erased, or its guest membership has ended →
+   `403 invalid_run`, verdict `rejected_author_removed`. An account that
+   cannot be read → `503` (`rejected_author_lookup`). The definition stays:
+   it works again when the account is active again, or when another principal
+   writes a new version. A retired token of the author's does not stop it, and
+   a yaml webhook, or an author with no user record, is not refused.
 7. **Check the user**, with `require_known_user: true`: a `user_id` that is
    not an active user of the tenant → `400 unknown_user` (see "A user the
    tenant knows" below).
@@ -806,7 +814,9 @@ reads that user's own stored credentials. An admin can let it:
 - The run is held to two sets of access rules: the user's and the webhook
   author's. What either denies is denied. An isolated user's run is isolated.
   What the run writes to start later (a schedule, a webhook, a team's
-  subscription, a surface or its feeds) is held to both sets too. It may not bind a
+  subscription, a surface or its feeds) is held to both sets too, and a
+  schedule, webhook or team subscription it wrote stops when the account of
+  either is disabled or removed. It may not bind a
   document to a remote: a binding records one subject.
 - It implies `require_known_user`. With `act_as_users`, a user who is not
   listed gets the same `400 unknown_user`.

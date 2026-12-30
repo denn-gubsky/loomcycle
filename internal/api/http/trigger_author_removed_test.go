@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -144,5 +146,60 @@ func TestTeamSubscription_ARemovedPromotersTeamStartsNoWalk(t *testing.T) {
 				t.Error("the refused walk acked its source")
 			}
 		})
+	}
+}
+
+// userReadFault fails the read of one subject's account.
+type userReadFault struct {
+	store.Store
+	subject string
+}
+
+func (f userReadFault) UserGet(ctx context.Context, tenant, subject string) (store.UserRow, error) {
+	if subject == f.subject {
+		return store.UserRow{}, errors.New("store down")
+	}
+	return f.Store.UserGet(ctx, tenant, subject)
+}
+
+// A definition a run acting as its user wrote is held to the author of the
+// webhook that started the run. With that account gone the run would not have
+// started, so what it left behind starts nothing either.
+func TestTriggerAuthorRemoved_AsksAboutEveryoneTheAuthorIsHeldTo(t *testing.T) {
+	e := aclResumeFixture(t, false, nil)
+	seedUser(t, e.st, "acme", "eve", "tenant", "active")
+	seedUser(t, e.st, "acme", "boss", "tenant", "active")
+	seedUser(t, e.st, "acme", "gone", "tenant", "disabled")
+	seedUser(t, e.st, "other", "boss", "tenant", "disabled") // not the one named
+	ref := func(subject string, held ...string) *authz.SubjectRef {
+		r := &authz.SubjectRef{TenantID: "acme", Subject: subject, Class: "tenant"}
+		for _, h := range held {
+			r.HeldTo = append(r.HeldTo, authz.SubjectRef{TenantID: "acme", Subject: h, Class: "tenant"})
+		}
+		return r
+	}
+	for name, tc := range map[string]struct {
+		author *authz.SubjectRef
+		want   string // a prefix of the reason; "" when it may fire
+	}{
+		"nobody recorded":                 {nil, ""},
+		"active":                          {ref("eve"), ""},
+		"no user record":                  {ref("config-principal"), ""},
+		"disabled":                        {ref("gone"), "user disabled"},
+		"active, held to an active one":   {ref("eve", "boss"), ""},
+		"active, held to a disabled one":  {ref("eve", "gone"), "user disabled"},
+		"active, the last held is ended":  {ref("eve", "boss", "gone"), "user disabled"},
+		"active, held to one with no row": {ref("eve", "config-principal"), ""},
+	} {
+		got, err := e.srv.TriggerAuthorRemoved(context.Background(), tc.author)
+		if err != nil || (got == "") != (tc.want == "") || !strings.HasPrefix(got, tc.want) {
+			t.Errorf("%s: %q, %v; want %q", name, got, err, tc.want)
+		}
+	}
+	e.srv.store = userReadFault{e.st, "boss"}
+	for name, author := range map[string]*authz.SubjectRef{"the author": ref("boss"), "one held to": ref("eve", "boss")} {
+		if got, err := e.srv.TriggerAuthorRemoved(context.Background(), author); err == nil {
+			t.Errorf("%s cannot be read: %q and no error", name, got)
+		}
 	}
 }

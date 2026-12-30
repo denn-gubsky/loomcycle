@@ -604,7 +604,9 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
   caller's rules as they stand at each walk — `run team:<name>` is asked for
   the promoter, and every member is narrowed by the promoter's rules and asked
   `spawn agent:` for them. A deny, or rules that cannot be read, starts no walk
-  and leaves the message on the source. Promoting is what arms a team, so
+  and leaves the message on the source. So does a promoter whose user account
+  was disabled, deleted or erased, or whose guest membership ended: promote the
+  team again as somebody else to take it over. Promoting is what arms a team, so
   re-promoting is how you change whose authority it runs under. A team promoted
   before the promoter's confinement was recorded runs isolated, and one promoted
   before the promoter's identity was recorded runs without rules; both log once,

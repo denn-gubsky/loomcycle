@@ -93,6 +93,7 @@ func (e *aclResumeEnv) createSchedule(t *testing.T, ctx context.Context, name, a
 func (e *aclResumeEnv) startScheduler(t *testing.T) (stop func()) {
 	t.Helper()
 	sched := scheduler.New(scheduler.Config{TickInterval: 20 * time.Millisecond}, e.st, e.srv, nil, nil, schedulerTestLogger(t, nil))
+	sched.SetAuthorCheck(e.srv.TriggerAuthorRemoved)
 	sched.Start(context.Background())
 	var stopped bool
 	stop = func() {
@@ -293,7 +294,7 @@ func (e *aclResumeEnv) createWebhook(t *testing.T, ctx context.Context, name, ag
 		t.Fatalf("create webhook: %v %s", err, res.Text)
 	}
 	rec := webhook.New(webhook.Deps{
-		Store: e.st, Cfg: cfg, Runner: e.srv,
+		Store: e.st, Cfg: cfg, Runner: e.srv, AuthorRemoved: e.srv.TriggerAuthorRemoved,
 		EnvAllowlist: map[string]bool{"LOOMCYCLE_TEST_WH_SECRET": true},
 		Getenv: func(k string) string {
 			if k == "LOOMCYCLE_TEST_WH_SECRET" {

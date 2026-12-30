@@ -294,7 +294,9 @@ func (s *Server) subscriptionCtx(ctx context.Context, sub teamSubscription) cont
 // promote a subscribed team could have a walk do what the deny withholds.
 //
 // A deny is an *errACLDenied and an unreadable set ErrACLUnavailable; both are
-// audited, and neither starts a walk.
+// audited, and neither starts a walk. Nor does a promoter whose account is
+// disabled or gone, or cannot be read (TriggerAuthorRemoved), as for a
+// schedule's author: somebody else promotes the team to take it over.
 //
 // The transport is left unstamped: a sweep arrives on none of authz.Transports,
 // so a rule conditioned on a transport does not hold for it.
@@ -316,6 +318,13 @@ func (s *Server) subscriptionOwnerCtx(ctx context.Context, sub teamSubscription)
 				"to bind them by the promoter's rules.", "tenant", sub.TenantID, "team", sub.Name)
 		}
 		return ctx, nil
+	}
+	removed, err := s.TriggerAuthorRemoved(ctx, p.ACLOwner)
+	if err != nil {
+		return ctx, fmt.Errorf("the account of the team's promoter could not be read: %w", err)
+	}
+	if removed != "" {
+		return ctx, fmt.Errorf("the account of the team's promoter can no longer start anything (%s); promote the team again as another operator to take it over", removed)
 	}
 	return s.triggerWalkOwnerCtx(ctx, p.ACLOwner, nil, sub.Name)
 }

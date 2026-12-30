@@ -245,6 +245,12 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The author whose ended account would refuse a real delivery.
+	if verdict, _ := rec.authorRefusal(r.Context(), wd); verdict != "" {
+		writeJSON(w, http.StatusOK, testResult{WouldAccept: false, Verdict: verdict, RunInputPreview: runInputPreview{}})
+		return
+	}
+
 	// The user a real delivery would be refused for (require_known_user, act_as_user).
 	if wd.ChecksUser() {
 		if known, kerr := rec.knownUser(r.Context(), wd, proj.Fields["user_id"]); kerr != nil || !known {
