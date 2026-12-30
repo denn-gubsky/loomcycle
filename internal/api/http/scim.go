@@ -845,7 +845,7 @@ func (s *Server) applySCIMUser(w http.ResponseWriter, r *http.Request, c scimCtx
 	if reactivate {
 		// Asked before the re-enable, which is a write of its own: the
 		// provisioning below would refuse the user only once it was done.
-		unlinked, err := s.scimAccountUnlinked(ctx, c, row.Subject)
+		unlinked, _, err := s.scimAccountUnlinked(ctx, c, row.Subject)
 		if err != nil {
 			slog.Error("scim: reading a user's account failed", "gate", c.g.Name, "err", err)
 			scimError(w, http.StatusInternalServerError, "", "the request could not be completed; repeat it")
@@ -969,7 +969,8 @@ func (s *Server) scimSyncUser(ctx context.Context, c scimCtx, row store.SCIMUser
 		return nil
 	}
 	if errors.Is(err, errAccountUnlinked) {
-		// scimResync finds the unlink too: the user leaves groups, joins none.
+		// scimResync finds the unlink too: after an operator's the user
+		// leaves groups and joins none.
 		if nerr := errors.Join(s.scimNarrow(ctx, c, row.Subject, st.accessMode), s.scimResync(ctx, c, []string{row.Subject})); nerr != nil {
 			return nerr
 		}
@@ -978,24 +979,27 @@ func (s *Server) scimSyncUser(ctx context.Context, c scimCtx, row store.SCIMUser
 }
 
 // scimAccountUnlinked reports whether the SCIM account behind a user was
-// unlinked from it: the gate may then give the user nothing. An
+// unlinked from it, and whether by an operator, whose decision then also holds
+// against a group push. An account that is another user's by now counts as an
+// operator's unlink: nothing says this user may have what it brings. An
 // account with neither a user nor a recorded unlink (one unlinked before
 // unlinks were recorded) is not: the next update links it again, as
 // resolveAssertion does, and an operator could not, since the link route works
 // from the record.
-func (s *Server) scimAccountUnlinked(ctx context.Context, c scimCtx, subject string) (bool, error) {
+func (s *Server) scimAccountUnlinked(ctx context.Context, c scimCtx, subject string) (unlinked, byOperator bool, err error) {
 	id := scimIDOf(c, subject)
 	// The identity first, as in resolveAssertion: an unlink writes both in
 	// one transaction, so whoever finds the identity gone finds the record.
 	row, err := s.store.UserIdentityGet(ctx, c.g.Name, "", id)
 	switch {
 	case err == nil:
-		return row.TenantID != c.tenant || row.Subject != subject, nil
+		other := row.TenantID != c.tenant || row.Subject != subject
+		return other, other, nil
 	case !isNotFound(err):
-		return false, err
+		return false, false, err
 	}
-	_, unlinked, err := s.store.UserIdentityUnlinked(ctx, c.tenant, c.g.Name, "", id)
-	return unlinked, err
+	gone, unlinked, err := s.store.UserIdentityUnlinked(ctx, c.tenant, c.g.Name, "", id)
+	return unlinked, unlinked && gone.ByOperator, err
 }
 
 // scimNarrow lowers the access mode of a user whose account was unlinked: the
@@ -1385,8 +1389,9 @@ type scimTenantGroups struct {
 
 // scimResyncOne syncs one subject. A disabled user is skipped: its removal
 // policy owns its memberships (the unbind stage), and a sync must not undo it.
-// A user whose account was unlinked, or may have been, leaves groups as any
-// user does and joins none.
+// A user whose account an operator unlinked, or may have, leaves groups as any
+// user does and joins none. One who unlinked it themselves is synced as any
+// user, or they would shed the restrictions the provider adds from then on.
 func (s *Server) scimResyncOne(ctx context.Context, c scimCtx, sub string, tenant *scimTenantGroups) error {
 	u, err := s.store.UserGet(ctx, c.tenant, sub)
 	if err != nil {
@@ -1409,12 +1414,12 @@ func (s *Server) scimResyncOne(ctx context.Context, c scimCtx, sub string, tenan
 		}
 	}
 	held := ""
-	unlinked, uerr := s.scimAccountUnlinked(ctx, c, sub)
+	_, byOperator, uerr := s.scimAccountUnlinked(ctx, c, sub)
 	switch {
 	case uerr != nil:
 		held = "whether the user's account is linked to this gate could not be read"
-	case unlinked:
-		held = "the user's account was unlinked from this gate"
+	case byOperator:
+		held = "an operator unlinked the user's account from this gate"
 	}
 	_, _, created, err := s.syncGroupsWith(ctx, c.g, c.tenant, sub, asserted, tenant.all, held)
 	tenant.read = !created
