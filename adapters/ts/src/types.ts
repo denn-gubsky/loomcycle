@@ -12598,6 +12598,9 @@ export interface BeginAuthorizeOptions {
    *  code, for example after the person signed out of the app. The identity
    *  provider may still sign them in without asking for a password. */
   prompt?: "login" | "select_account";
+  /** The theme of loomcycle's own sign-in page for this sign-in, so that it
+   *  matches the app's. Without it the page is in the person's own theme. */
+  uiTheme?: "light" | "dark";
 }
 
 /** What `LoomcycleOAuth.beginAuthorize` returns. Persist `verifier` and

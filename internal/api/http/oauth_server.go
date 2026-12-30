@@ -1277,23 +1277,23 @@ func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 // ---- the login page and whoami ----
 
 // loginApp is the app a login page is signing a person in to, from the
-// authorize query it was handed (?oauth=), and where the person will be
-// sent. ok is false when the query names no registered client and
-// redirect_uri.
-func (s *Server) loginApp(r *http.Request) (config.AppClient, string, bool) {
+// authorize query it was handed (?oauth=), where the person will be sent, and
+// the theme the app named (appUITheme). ok is false when the query names no
+// registered client and redirect_uri.
+func (s *Server) loginApp(r *http.Request) (app config.AppClient, dest, theme string, ok bool) {
 	raw := r.URL.Query().Get("oauth")
 	if raw == "" {
-		return config.AppClient{}, "", false
+		return config.AppClient{}, "", "", false
 	}
 	q, err := url.ParseQuery(raw)
 	if err != nil {
-		return config.AppClient{}, "", false
+		return config.AppClient{}, "", "", false
 	}
 	c, ok, err := s.appClient(r.Context(), q.Get("client_id"))
 	if err != nil || !ok || !c.MatchRedirectURI(q.Get("redirect_uri")) {
-		return config.AppClient{}, "", false
+		return config.AppClient{}, "", "", false
 	}
-	return c, redirectDestination(q.Get("redirect_uri")), true
+	return c, redirectDestination(q.Get("redirect_uri")), appUITheme(q.Get("ui_theme")), true
 }
 
 // redirectDestination is how the login page names where a sign-in goes: the

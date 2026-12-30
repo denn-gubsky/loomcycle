@@ -1,5 +1,7 @@
 import { UI_TENANT_HEADER, getPageTenant, noteTenantRefusal } from "./uiTenant";
 import { type AppBranding, parseAppBranding } from "./appBranding";
+import { parseTheme } from "./appTheme";
+import type { Theme } from "../hooks/useTheme";
 
 // Web UI session plumbing (RFC FA P0).
 //
@@ -122,6 +124,8 @@ export interface LoginApp extends AppBranding {
   /** The app asked for a new sign-in and this browser has not made one since:
    *  the page must not continue with the session it already has. */
   signInAgain: boolean;
+  /** The theme the app asked for, "" when it named none. */
+  uiTheme: Theme | "";
 }
 
 /** Reads /ui/login-config.json defensively: a field of the wrong shape is
@@ -157,5 +161,6 @@ function parseLoginApp(raw: unknown): LoginApp | null {
       ? a.allowed_gates.filter((g): g is string => typeof g === "string")
       : null,
     signInAgain: a.sign_in_again === true,
+    uiTheme: parseTheme(a.ui_theme),
   };
 }

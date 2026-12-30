@@ -3378,6 +3378,12 @@ button.primary:disabled {
   letter-spacing: 0.02em;
   color: var(--accent);
 }
+/* Whose page this is, on every page shown for an app (AppThrough). */
+.login-through {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--fg);
+}
 .login-title {
   margin: 0;
   font-size: 1.4rem;
@@ -3515,6 +3521,64 @@ a.login-btn {
 .login-card.login-branded a:not(.login-btn),
 .login-card.login-branded .login-link {
   color: var(--login-accent);
+}
+/* An app's own colours for the theme the page is in (brandedPage): the page's
+   colour names point at them, and everything below follows. The --lc-* tokens
+   stay loomcycle's: the focus colour and an error's colour and ground come
+   from them, so a refusal reads whatever the app chose. */
+[data-theme="light"] .login-own-light {
+  --login-page-accent: var(--login-light-accent);
+  --login-page-accent-fg: var(--login-light-accent-text);
+  --login-page-muted: var(--login-light-muted);
+  --login-page-link: var(--login-light-link);
+  --bg: var(--login-light-background);
+  --bg-soft: var(--login-light-surface);
+  --fg: var(--login-light-text);
+  --border: var(--login-light-border);
+}
+:root:not([data-theme="light"]) .login-own-dark {
+  --login-page-accent: var(--login-dark-accent);
+  --login-page-accent-fg: var(--login-dark-accent-text);
+  --login-page-muted: var(--login-dark-muted);
+  --login-page-link: var(--login-dark-link);
+  --bg: var(--login-dark-background);
+  --bg-soft: var(--login-dark-surface);
+  --fg: var(--login-dark-text);
+  --border: var(--login-dark-border);
+}
+:is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) {
+  color: var(--fg);
+}
+:is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) .login-brand {
+  color: var(--fg);
+}
+/* Quieter by a colour that reads, not by opacity, which might not. */
+:is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) :is(.login-through, .login-sub, .login-hint, .login-details dt),
+:is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) .login-input::placeholder {
+  color: var(--login-page-muted);
+  opacity: 1;
+}
+:is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) .login-btn:not(.secondary) {
+  background: var(--login-page-accent);
+  color: var(--login-page-accent-fg);
+}
+:is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) :is(a:not(.login-btn), .login-link) {
+  color: var(--login-page-link);
+}
+/* Two tones, so one always reads: loomcycle's focus colour, and outside it the
+   app's text colour, which reaches 4.5:1 on the app's surface and background.
+   Loomcycle's colour alone vanishes on a surface close to it. */
+:is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) :focus-visible {
+  outline: 2px solid var(--lc-accent);
+  outline-offset: 0px;
+  box-shadow: 0 0 0 4px var(--fg);
+}
+:is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) .login-error {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  background: var(--lc-surface);
+  color: var(--lc-failed);
 }
 
 .role-badge {

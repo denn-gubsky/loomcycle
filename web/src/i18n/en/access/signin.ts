@@ -12,6 +12,8 @@ export const accessSignin = {
   "access.signin.login.title": "Sign in",
   "access.signin.login.toApp": "to {app}",
   "access.signin.login.toAppAt": "to {app} at {destination}",
+  // On every page shown for an app: whose page it is.
+  "access.signin.login.through": "Signing in to {app} through loomcycle",
   "access.signin.loading": "Loading…",
   "access.signin.login.noGates": "This server offers no way to sign in to the Web UI.",
   "access.signin.login.unknownGates": "This page cannot offer this server's sign-in methods: {gates}.",

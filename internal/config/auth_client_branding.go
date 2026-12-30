@@ -15,7 +15,8 @@ import (
 )
 
 // A config client's sign-in branding: the name (label), a logo and one
-// accent colour on loomcycle's own sign-in, invite and reset pages.
+// accent colour, or colours per theme (auth_client_colors.go), on loomcycle's
+// own sign-in, invite and reset pages.
 //
 //	auth:
 //	  clients:
@@ -42,7 +43,12 @@ type AuthClientBranding struct {
 	// LogoFile is read at load: relative to the directory of the last config
 	// file of the stack (as system_prompt_file), or absolute.
 	LogoFile string `yaml:"logo_file,omitempty" json:"logo_file,omitempty"`
-	Accent   string `yaml:"accent,omitempty" json:"accent,omitempty"`
+	// Accent is the accent of both themes.
+	Accent string `yaml:"accent,omitempty" json:"accent,omitempty"`
+	// Light and Dark colour the pages in that theme; a theme without a block
+	// keeps loomcycle's colours.
+	Light *AuthClientColors `yaml:"light,omitempty" json:"light,omitempty"`
+	Dark  *AuthClientColors `yaml:"dark,omitempty" json:"dark,omitempty"`
 }
 
 // AppBranding is a resolved client's branding. Logo is shared read-only
@@ -53,6 +59,15 @@ type AppBranding struct {
 	// LogoETag is a strong ETag of the logo's content.
 	LogoETag string
 	Accent   string
+	AppColors
+}
+
+// Colors is the client's colours per theme, nil when it has none.
+func (b AppBranding) Colors() *AppColors {
+	if b.Light == nil && b.Dark == nil {
+		return nil
+	}
+	return &b.AppColors
 }
 
 // HasLogo reports whether the client has a logo to serve.
@@ -70,6 +85,13 @@ func resolveAppClientBranding(where, configDir string, b *AuthClientBranding) (A
 			return AppBranding{}, fmt.Errorf("%s.accent: %q is not a colour of the form #rrggbb", where, b.Accent)
 		}
 		out.Accent = b.Accent
+	}
+	var err error
+	if out.Light, err = resolveAppThemeColors(where+".light", b.Accent, b.Light); err != nil {
+		return AppBranding{}, err
+	}
+	if out.Dark, err = resolveAppThemeColors(where+".dark", b.Accent, b.Dark); err != nil {
+		return AppBranding{}, err
 	}
 	if b.LogoFile == "" {
 		return out, nil
@@ -165,4 +187,4 @@ func isSVG(data []byte) bool {
 
 // errBrandingOnRuntimeClient is the refusal of a branding block anywhere but
 // a config client.
-var errBrandingOnRuntimeClient = errors.New("branding (logo and accent) is set only on a client declared in the server's config (auth.clients); a runtime client shows its label")
+var errBrandingOnRuntimeClient = errors.New("branding (logo and colours) is set only on a client declared in the server's config (auth.clients); a runtime client shows its label")

@@ -58,3 +58,26 @@ describe("theme tokens", () => {
     expect(undeclared).toEqual([]);
   });
 });
+
+// On a page in an app's own colours the global rule's focus border is one
+// colour, which the app's surface may equal. The ring there has two tones:
+// loomcycle's focus colour, and outside it the app's text colour, which the
+// config load holds to 4.5:1 on the app's surface and background.
+describe("the focus ring on a page in an app's colours", () => {
+  const css = files.find((f) => f.path === "styles.css")!.text;
+  const ring = css.match(
+    /\.login-own-light, [^{}]*\.login-own-dark\) :focus-visible \{([^}]*)\}/,
+  )?.[1];
+  const width = (re: RegExp) => Number(ring?.match(re)?.[1] ?? 0);
+
+  it("keeps loomcycle's focus colour", () => {
+    expect(width(/outline: (\d)px solid var\(--lc-accent\);/)).toBe(2);
+  });
+
+  it("shows a second tone that reads on the surface around it", () => {
+    const outline = width(/outline: (\d)px/);
+    const offset = width(/outline-offset: (\d)px/);
+    const outer = width(/box-shadow: 0 0 0 (\d)px var\(--fg\);/);
+    expect(outer - outline - offset).toBeGreaterThanOrEqual(2);
+  });
+});

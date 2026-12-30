@@ -763,20 +763,20 @@ func (s *Server) completeExternalLogin(w http.ResponseWriter, r *http.Request, g
 	}
 	srcKey := s.gateSourceKey(r)
 	if s.sourceBlocked(ctx, srcKey) {
-		loginRedirect(w, r, name, "too_many_attempts")
+		loginRedirect(w, r, name, "too_many_attempts", "")
 		return
 	}
 	source := s.clientSource(r)
-	refuse := func(reason string) {
-		s.recordSourceFailure(ctx, srcKey, gateSourceBlockFor)
-		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: name, AuthReason: reason, SourceAddr: source})
-		loginRedirect(w, r, name, "login_failed")
-	}
 	row, ls, code := s.takeLoginState(w, r, g)
 	if code != "" {
 		s.recordSourceFailure(ctx, srcKey, gateSourceBlockFor)
-		loginRedirect(w, r, name, code)
+		loginRedirect(w, r, name, code, "")
 		return
+	}
+	refuse := func(reason string) {
+		s.recordSourceFailure(ctx, srcKey, gateSourceBlockFor)
+		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: name, AuthReason: reason, SourceAddr: source})
+		loginRedirect(w, r, name, "login_failed", appRequestOf(row.ReturnTo))
 	}
 	if row.Purpose != store.LoginPurposeLogin {
 		refuse("not a sign-in state")
@@ -792,7 +792,7 @@ func (s *Server) completeExternalLogin(w http.ResponseWriter, r *http.Request, g
 	v, err := s.externalVerifier(ctx, g)
 	if err != nil {
 		slog.Error("auth: external gate key unavailable", "gate", name, "err", err)
-		loginRedirect(w, r, name, "gate_unavailable")
+		loginRedirect(w, r, name, "gate_unavailable", appRequestOf(row.ReturnTo))
 		return
 	}
 	// The login state is compared inside the verification, before the jti is
@@ -805,7 +805,7 @@ func (s *Server) completeExternalLogin(w http.ResponseWriter, r *http.Request, g
 		return nil
 	})
 	if errors.Is(err, external.ErrUnavailable) {
-		loginRedirect(w, r, name, "gate_unavailable")
+		loginRedirect(w, r, name, "gate_unavailable", appRequestOf(row.ReturnTo))
 		return
 	}
 	if err != nil {
@@ -813,24 +813,24 @@ func (s *Server) completeExternalLogin(w http.ResponseWriter, r *http.Request, g
 		return
 	}
 	if s.sessionRefusal(r) != "" {
-		loginRedirect(w, r, name, "insecure_transport")
+		loginRedirect(w, r, name, "insecure_transport", appRequestOf(row.ReturnTo))
 		return
 	}
 	a := assertionOf(c)
 	out, err := s.provisionOrRefuse(ctx, gateForGroups(g, c), a, source)
 	if err != nil {
 		if errors.Is(err, errIdentityRefused) || errors.Is(err, errUserDisabled) {
-			loginRedirect(w, r, name, refusedLoginCode(err))
+			loginRedirect(w, r, name, refusedLoginCode(err), appRequestOf(row.ReturnTo))
 			return
 		}
 		slog.Error("auth: provisioning a gate login failed", "gate", name, "err", err)
-		loginRedirect(w, r, name, "gate_unavailable")
+		loginRedirect(w, r, name, "gate_unavailable", appRequestOf(row.ReturnTo))
 		return
 	}
 	if err := s.establishSession(w, r, sessionIdentity{TenantID: out.TenantID, Subject: out.Subject, Gate: name,
 		AMR: a.AMR, AuthTime: a.AuthTime}); err != nil {
 		slog.Error("auth: establishing a gate session failed", "gate", name, "err", err)
-		loginRedirect(w, r, name, "gate_unavailable")
+		loginRedirect(w, r, name, "gate_unavailable", appRequestOf(row.ReturnTo))
 		return
 	}
 	dest := row.ReturnTo

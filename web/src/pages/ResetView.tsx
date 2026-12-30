@@ -12,8 +12,9 @@ import {
   resetInfo,
 } from "../lib/passwordGate";
 import { withPasskeyStepUp } from "../lib/passkeys";
-import { type AppBranding, appFromSearch, brandedCard, parseAppBranding } from "../lib/appBranding";
-import { AppBrand } from "../components/AppBrand";
+import { type AppBranding, appFromSearch, brandedCard, brandedPage, parseAppBranding } from "../lib/appBranding";
+import { themeFromAddress, useAppTheme } from "../lib/appTheme";
+import { AppBrand, AppThrough } from "../components/AppBrand";
 import { useAccessT } from "../i18n/access";
 
 // ResetView is loomcycle's page for a password reset link
@@ -29,6 +30,8 @@ export default function ResetView() {
   // the link's info, or nothing.
   const [appId] = useState(() => appFromSearch(window.location.search));
   const [app, setApp] = useState<AppBranding | null>(null);
+  // The link's ?ui_theme=, kept once the server says it knows the app.
+  const [linkTheme] = useState(() => themeFromAddress(window.location.pathname, window.location.search));
   const [info, setInfo] = useState<ResetInfo | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [pw, setPw] = useState("");
@@ -61,6 +64,8 @@ export default function ResetView() {
     });
   }, [code, appId]);
 
+  useAppTheme(info === null && refusal === null ? null : app ? linkTheme : "");
+
   if (done) {
     // Recovery codes first (shown once), then the passkeys to check.
     const next = () =>
@@ -68,8 +73,9 @@ export default function ResetView() {
         ? setDone({ ...done, codes: [] })
         : window.location.assign(done.redirect);
     return (
-      <div className="login-page">
+      <div {...brandedPage(app)}>
         <div {...brandedCard(app)}>
+          <AppThrough app={app} />
           {done.codes.length > 0 ? (
             <RecoveryCodes codes={done.codes} onDone={next} />
           ) : (
@@ -122,9 +128,9 @@ export default function ResetView() {
   };
 
   return (
-    <div className="login-page">
+    <div {...brandedPage(app)}>
       <form {...brandedCard(app)} onSubmit={submit}>
-        <div className="login-brand">{/* i18n-allow: product name */}loomcycle</div>
+        <AppThrough app={app} />
         {app && <AppBrand app={app} />}
         <h1 className="login-title">{t("access.signin.reset.title")}</h1>
         {refusal && (

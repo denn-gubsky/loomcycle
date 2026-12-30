@@ -399,16 +399,34 @@ func min(a, b int) int {
 	return b
 }
 
-type ctxKeySubscribedWalk struct{}
-
-// withSubscribedWalk marks the start of a walk a channel message caused.
-func withSubscribedWalk(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ctxKeySubscribedWalk{}, true)
+// promotedByPerson reports whether a caller with a credential of its own, an
+// operator or a member outside any run, put the team in service. That caller
+// decided that messages on the channel set off its members, so they hold their
+// own definitions' grants, as when the same caller starts the team by hand.
+//
+// Everything else is no: a run's promote (its text may come from the web, and
+// a run gains nothing it does not hold), a promote with no subject on ctx (open
+// mode, the server writing a yaml team), and one whose promoter was not fully
+// recorded, whose access-control rules could not bind the walk either.
+func (sub teamSubscription) promotedByPerson() bool {
+	switch sub.Promoter.Holder().Class {
+	case store.DefPromoterOperator, store.DefPromoterMember:
+		return true
+	}
+	return false
 }
 
-// isSubscribedWalk reports whether a channel subscription starts the walk.
-func isSubscribedWalk(ctx context.Context) bool {
-	on, _ := ctx.Value(ctxKeySubscribedWalk{}).(bool)
+type ctxKeyUngrantedWalk struct{}
+
+// withUngrantedWalk marks the start of a subscribed walk no person answers for.
+func withUngrantedWalk(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ctxKeyUngrantedWalk{}, true)
+}
+
+// isUngrantedWalk reports whether the walk starting under ctx leaves its
+// members without the grants a starting run would have to hold.
+func isUngrantedWalk(ctx context.Context) bool {
+	on, _ := ctx.Value(ctxKeyUngrantedWalk{}).(bool)
 	return on
 }
 
@@ -426,7 +444,10 @@ func (s *Server) runSubscribedTeam(ctx context.Context, sub teamSubscription) er
 	// that outlived a shutdown would hold the pool's close until the SIGKILL.
 	// A shutdown cancels it; its source is not acked, so the next sweep runs
 	// it again.
-	walkCtx, err := s.subscriptionOwnerCtx(s.subscriptionCtx(withSubscribedWalk(ctx), sub), sub)
+	if !sub.promotedByPerson() {
+		ctx = withUngrantedWalk(ctx)
+	}
+	walkCtx, err := s.subscriptionOwnerCtx(s.subscriptionCtx(ctx, sub), sub)
 	if err != nil {
 		// A deny, or a set that cannot be read: no walk, the source is not
 		// acked, and the backoff keeps a standing deny from being asked at
