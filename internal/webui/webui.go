@@ -20,6 +20,8 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/denn-gubsky/loomcycle/internal/config"
 )
 
 // LegacyBearerCookie is the cookie earlier releases kept the raw API bearer
@@ -46,12 +48,17 @@ type LoginConfig struct {
 
 // LoginApp names the app a sign-in will hand the person to, with its
 // branding when the app is a config client that has some: LogoURL is a
-// same-origin path, Accent a #rrggbb colour.
+// same-origin path, Accent a #rrggbb colour, Colors its colours per theme.
 type LoginApp struct {
 	Label       string `json:"label"`
 	Destination string `json:"destination"`
 	LogoURL     string `json:"logo_url,omitempty"`
 	Accent      string `json:"accent,omitempty"`
+
+	Colors *config.AppColors `json:"colors,omitempty"`
+	// UITheme is the theme the app asked for ("light" or "dark"), "" when it
+	// named none: the page is then in the person's own theme.
+	UITheme string `json:"ui_theme,omitempty"`
 	// AllowedGates are the gates the app accepts sign-ins through (its
 	// allowed_gates); absent when it accepts every gate.
 	AllowedGates []string `json:"allowed_gates,omitempty"`
