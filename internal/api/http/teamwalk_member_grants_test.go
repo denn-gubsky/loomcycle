@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -201,21 +202,89 @@ func TestTeamWalk_StartedByARunStaysNarrowedByIt(t *testing.T) {
 	}
 }
 
-// Any run that may publish to a subscribed channel starts its walk, so the
-// members hold none of the grants the publisher may lack.
-func TestTeamWalk_StartedByASubscriptionGainsNoGrants(t *testing.T) {
-	h, prov := newMemberGrantHarness(t)
-	row, err := builtin.ActiveTeam(context.Background(), h.st, "acme", "one")
+// promotedTeam creates and promotes a team of dev through ctx, and returns it
+// as the sweep lists a subscribed one.
+func promotedTeam(t *testing.T, h *walkHarness, ctx context.Context) teamSubscription {
+	t.Helper()
+	body := `{"op":"create","name":"mine","promote":true,"overlay":` + oneMemberTeam + `}`
+	if res, err := h.srv.TeamDef(ctx, json.RawMessage(body)); err != nil || res.IsError {
+		t.Fatalf("create: %v %s", err, res.Text)
+	}
+	names, err := h.st.TeamDefListNames(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.srv.runSubscribedTeam(compatCtx(), teamSubscription{DefID: row.DefID, Name: "one", TenantID: "acme",
-		Promoter: &store.TeamDefPromoter{}}); err != nil {
-		t.Fatal(err)
+	for _, n := range names {
+		if n.TenantID == "acme" && n.Name == "mine" {
+			return teamSubscription{DefID: n.ActiveDefID, Name: n.Name, TenantID: n.TenantID, Promoter: n.ActivePromoter}
+		}
 	}
-	member := prov.only(t)
-	if member.Workspace.Open || member.GitRemote.Fetch || len(member.Crypto.Scopes) > 0 || len(member.Webhooks.Names) > 0 {
-		t.Errorf("a subscribed walk's member holds workspace %+v, git_remote %+v, crypto %v, webhooks %v; want none",
-			member.Workspace, member.GitRemote, member.Crypto.Scopes, member.Webhooks.Names)
+	t.Fatal("the promoted team is not listed")
+	return teamSubscription{}
+}
+
+// grantFields are the narrowed fields zero denies: the grants a walk with
+// nobody to answer for it withholds.
+func grantFields() []string {
+	var out []string
+	for _, f := range narrowedFields() {
+		switch f {
+		case "ToolModes", "Volumes", "FanoutCap", "EphemeralWritable":
+		default:
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// A person who promoted a subscribed team decided that its channel sets off
+// its members, so they hold their own grants. A run may not decide that, and
+// nobody did when no promoter is known: any run that may publish to the channel
+// would gain through a member what it does not hold.
+func TestTeamWalk_ASubscriptionsMembersHoldTheirGrantsOnlyWhenAPersonPromoted(t *testing.T) {
+	alice := &authz.SubjectRef{TenantID: "acme", Subject: "alice", Class: "member"}
+	operatorCtx := substrateAdminCtx(alicePrincipal(compatCtx()))
+	memberCtx := substrateAdminCtx(auth.WithPrincipal(compatCtx(),
+		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate}}))
+	for name, c := range map[string]struct {
+		promoteAs context.Context        // promote for real, or
+		recorded  *store.TeamDefPromoter // a record as the store may hold it
+		class     string
+		holds     bool
+	}{
+		"an operator":                  {promoteAs: operatorCtx, class: store.DefPromoterOperator, holds: true},
+		"a member":                     {promoteAs: memberCtx, class: store.DefPromoterMember, holds: true},
+		"a run the operator started":   {promoteAs: tools.WithRunID(operatorCtx, "r_promoter"), class: store.DefPromoterRun},
+		"nobody (open mode, the yaml)": {recorded: &store.TeamDefPromoter{Class: store.DefPromoterNobody}, class: store.DefPromoterNobody},
+		"a class not recorded":         {recorded: &store.TeamDefPromoter{ACLOwner: alice}},
+		"an owner not recorded": {recorded: &store.TeamDefPromoter{Class: store.DefPromoterMember, ACLOwnerUnrecorded: true},
+			class: store.DefPromoterMember},
+		"no record at all": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, prov := newMemberGrantHarness(t)
+			var sub teamSubscription
+			if c.promoteAs != nil {
+				sub = promotedTeam(t, h, c.promoteAs)
+			} else {
+				sub = promotedTeam(t, h, operatorCtx)
+				sub.Promoter = c.recorded
+			}
+			if sub.Promoter != nil && sub.Promoter.Class != c.class {
+				t.Fatalf("fixture: the promoter's class is %q, want %q", sub.Promoter.Class, c.class)
+			}
+			if err := h.srv.runSubscribedTeam(compatCtx(), sub); err != nil {
+				t.Fatal(err)
+			}
+			member := prov.only(t)
+			for _, f := range grantFields() {
+				if held := !reflect.ValueOf(member).FieldByName(f).IsZero(); held != c.holds {
+					t.Errorf("%s = %+v: held %v, want %v", f, reflect.ValueOf(member).FieldByName(f), held, c.holds)
+				}
+			}
+			if member.NoStarter {
+				t.Error("the member passes the walk's no-parent mark on")
+			}
+		})
 	}
 }

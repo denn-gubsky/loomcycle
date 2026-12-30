@@ -230,10 +230,11 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 		// its workspace, Git, crypto, webhook and document grants whenever a
 		// person, a schedule or a webhook pressed start.
 		//
-		// Not for a channel subscription: any run that may publish to the
-		// channel starts that walk, and its members must not hold what the
-		// publisher does not.
-		p.NoStarter = parentRunID == "" && ownsTree && !isSubscribedWalk(ctx)
+		// A channel subscription's walk is started by any run that may publish
+		// to the channel, which may hold less than the members do. A person who
+		// promoted the team accepted that; with nobody to answer for it, the
+		// members hold none of these grants.
+		p.NoStarter = parentRunID == "" && ownsTree && !isUngrantedWalk(ctx)
 	})
 
 	finish := func(end builtin.WalkEnd) {
