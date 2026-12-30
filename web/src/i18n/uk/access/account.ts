@@ -64,6 +64,7 @@ export const accessAccount: Translations<typeof en> = {
   "access.account.links.youCanSignInWith": "ви можете входити через",
   "access.account.links.none": "Під’єднаних способів входу поки немає.",
   "access.account.links.unlink": "Від’єднати",
+  "access.account.links.operatorOnly": "керується вашою організацією; від’єднати може лише адміністратор",
   "access.account.links.linkAnother": "під’єднати інший",
   "access.account.links.link": "Під’єднати {label}",
   "access.account.links.error.reauth_required": "Спершу увійдіть знову — для під’єднання облікового запису потрібен нещодавній вхід.",

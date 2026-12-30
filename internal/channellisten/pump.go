@@ -117,7 +117,9 @@ type Options struct {
 	Store  Store
 	Bus    Bus
 	// Offer puts a delivery on the run's queue and reports whether it did.
-	// A delivery it did not take is never settled.
+	// A delivery it did not take is never settled. It is called with the
+	// pump's lock held: it must not block, settle the delivery or call the
+	// pump.
 	Offer func(steer.Message) bool
 	// Parked reports whether the run waits for its operator.
 	Parked func() bool
@@ -185,7 +187,10 @@ const (
 
 type listened struct {
 	Channel
+	// inflight is true while a batch is being read, or is offered and not
+	// yet settled; offered, only in the second case.
 	inflight bool
+	offered  bool
 	// notBefore holds back an offer after a refusal, a full queue, an
 	// exhausted wake bound or a refused budget.
 	notBefore time.Time
@@ -198,9 +203,10 @@ type Pump struct {
 
 	mu    sync.Mutex
 	chans map[string]*listened // by Name
-	// draining holds a channel unlistened while a batch of it was in
-	// flight, until that batch settles: a listen again in the meantime takes
-	// it back still in flight, so the batch is not read and offered twice.
+	// draining holds a channel unlistened while a batch of it was offered,
+	// until that batch settles: a listen again in the meantime takes it back
+	// still in flight, so the batch is not read and offered twice. A batch
+	// only being read is dropped instead, and a listen again starts afresh.
 	draining map[string]*listened
 	wakes    []time.Time // the wakes the run took in the last minute
 	// pendingWakes are waking deliveries offered and not yet settled. They
@@ -310,7 +316,9 @@ func (p *Pump) overLimit(ch Channel) bool {
 }
 
 // Unlisten stops reading the channel named name, and reports whether the run
-// listened to it. A delivery already offered is still settled.
+// listened to it. Once it returns, nothing more is offered from the channel:
+// a batch being read is dropped with the cursor before it. A delivery already
+// offered still reaches the run and is settled.
 func (p *Pump) Unlisten(name string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -320,7 +328,7 @@ func (p *Pump) Unlisten(name string) bool {
 // unlistenLocked is Unlisten with mu held.
 func (p *Pump) unlistenLocked(name string) bool {
 	l, ok := p.chans[name]
-	if ok && l.inflight {
+	if ok && l.offered {
 		p.draining[name] = l
 	}
 	delete(p.chans, name)
@@ -380,13 +388,22 @@ func (p *Pump) Backlog(ctx context.Context) []steer.Message {
 	var out []steer.Message
 	for _, l := range due {
 		m, ok := p.read(ctx, l, false)
-		if !ok {
+		if !ok || !p.take(l) {
 			p.release(l)
 			continue
 		}
 		out = append(out, m)
 	}
 	return out
+}
+
+// take marks l's batch as offered, for the turn that asked for it, and
+// reports whether it may be: not when the run stopped listening to l since.
+func (p *Pump) take(l *listened) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	l.offered = p.chans[l.Name] == l
+	return l.offered
 }
 
 // Run offers deliveries until ctx ends: when the run ends.
@@ -491,16 +508,36 @@ func (p *Pump) offerDue(ctx context.Context) time.Duration {
 				continue
 			}
 		}
-		if !p.o.Offer(m) {
-			// Not on the queue, so never settled: free it here.
-			p.holdBack(l, now.Add(p.o.Retry))
-			if parked {
-				p.unreserveWake()
-			}
-			wait = min(wait, p.o.Retry)
+		offered, listening := p.offer(l, m)
+		if offered {
+			continue
 		}
+		// Not on the queue, so never settled: free it here.
+		if parked {
+			p.unreserveWake()
+		}
+		if !listening {
+			p.release(l)
+			continue
+		}
+		p.holdBack(l, now.Add(p.o.Retry))
+		wait = min(wait, p.o.Retry)
 	}
 	return max(wait, 10*time.Millisecond)
+}
+
+// offer puts m, read for l, on the run's queue unless the run stopped
+// listening to l since the pass chose it. The check and the push are one step
+// under mu, so nothing is offered from a channel once Unlisten has returned.
+// Offer must therefore not block or call the pump back.
+func (p *Pump) offer(l *listened, m steer.Message) (offered, listening bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.chans[l.Name] != l {
+		return false, false
+	}
+	l.offered = p.o.Offer(m)
+	return l.offered, true
 }
 
 // reserveWake reports whether a waking delivery may end a park now, and when
@@ -599,7 +636,7 @@ func (p *Pump) settleWake(now time.Time, taken bool) {
 
 func (p *Pump) holdBack(l *listened, until time.Time) {
 	p.mu.Lock()
-	l.inflight = false
+	l.inflight, l.offered = false, false
 	l.notBefore = until
 	p.undrain(l)
 	p.mu.Unlock()
@@ -607,7 +644,7 @@ func (p *Pump) holdBack(l *listened, until time.Time) {
 
 func (p *Pump) release(l *listened) {
 	p.mu.Lock()
-	l.inflight = false
+	l.inflight, l.offered = false, false
 	p.undrain(l)
 	p.mu.Unlock()
 }

@@ -14,6 +14,8 @@ export interface UserIdentity {
   email_verified: boolean;
   created_at: string;
   last_login_at?: string;
+  // The user cannot unlink it: a SCIM gate manages it.
+  operator_only_unlink?: boolean;
 }
 
 export type Result<T> = { ok: true; data: T } | { ok: false; code: string; message: string };

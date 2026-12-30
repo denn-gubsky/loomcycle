@@ -4373,6 +4373,9 @@ export interface UserIdentity {
   created_at: string;
   /** Absent until the account has been used to sign in. */
   last_login_at?: string;
+  /** The gate is a SCIM gate: the user cannot unlink the account, an operator
+   *  can. Absent from an older server. */
+  operator_only_unlink?: boolean;
 }
 
 /** An account that was unlinked from the user. Its gate refuses it until
