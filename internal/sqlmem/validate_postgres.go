@@ -61,8 +61,12 @@ var pgAdvisoryFnRe = regexp.MustCompile(`^` + pgAdvisoryFnPattern + `$`)
 // schema-qualified `"pg_catalog"."pg_read_file"('x')`) is a genuine call —
 // mirrors the sqlite loadExtensionRe handling of quoted forms (an avoidable
 // asymmetry otherwise, and a live escape against a mis-provisioned role).
+//
+// The second form is attribute notation: Postgres runs a one-argument function
+// written as a column of its argument, (expr).fn, with no "(" after the name.
 var pgServerFnRe = regexp.MustCompile(
-	`(?i)(?:\b(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)\b|"(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)")\s*\(`,
+	`(?i)(?:\b(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)\b|"(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)")\s*\(` +
+		`|\.\s*(?:(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)\b|"(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)")`,
 )
 
 // pgSetConfigRe matches a set_config(...) call: the one way a statement the
@@ -138,7 +142,8 @@ func errDeniedFn(name string) error {
 }
 
 // pgDeniedNameAt refuses a call of a denied function whose name is the token at i,
-// plain or quoted, schema-qualified or not, and a U&"…" name, whose escapes could
+// plain or quoted, schema-qualified or not, in either notation (fn(x), or (x).fn,
+// which postgres runs as fn(x) for a one-argument function), and a U&"…" name, whose escapes could
 // spell one. An agent's statement and a dump's (checkPGDumpStmt) both go by it. (A
 // U&'…' string names no function, and ends where a plain one does.)
 func pgDeniedNameAt(toks []widthToken, i int) error {
@@ -148,13 +153,35 @@ func pgDeniedNameAt(toks []widthToken, i int) error {
 	}
 	name := strings.ToLower(t.text)
 	next := func(p string) bool { return i+1 < len(toks) && toks[i+1].is(p) }
-	if next("(") && pgDeniedFn(name) {
+	if (next("(") || i > 0 && toks[i-1].is(".")) && pgDeniedFn(name) {
 		return errDeniedFn(name)
 	}
 	if !t.quoted && name == "u" && next("&") && i+2 < len(toks) && toks[i+2].kind == tokIdent && toks[i+2].quoted {
 		return refuse(`U&"…" identifiers are denied — write the name plainly`)
 	}
 	return nil
+}
+
+// pgBodyCallsDenied reports whether a routine's body calls a denied function,
+// as far as its text shows. The tokens see past comments; the regex also reads
+// the strings inside the body, which EXECUTE may run, and a body that does not
+// lex.
+func pgBodyCallsDenied(body string) bool {
+	if pgServerFnRe.MatchString(body) {
+		return true
+	}
+	for _, backslash := range []bool{false, true} {
+		toks, err := pgTokens(body, backslash)
+		if err != nil {
+			continue
+		}
+		for i := range toks {
+			if pgDeniedNameAt(toks, i) != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pgTokenDenies applies postgresStatementDenies' rules to pgTokens' reading
@@ -201,8 +228,8 @@ func pgTokenDenies(raw string, readOnly bool) (handled bool, err error) {
 		for i, t := range toks {
 			// A routine's body is a string, and code. Best effort: a body may
 			// build a call as text (postgres_shared_fns.go says what bounds it).
-			if routine && t.kind == tokString && pgServerFnRe.MatchString(t.text) {
-				return true, refuse("the function's body calls a denied server-side function (advisory locks, file / large-object I/O or dblink)")
+			if routine && t.kind == tokString && pgBodyCallsDenied(t.text) {
+				return true, refuse("the function's body calls a denied server-side function (advisory locks, file / large-object I/O, dblink or set_config)")
 			}
 			if t.kind != tokIdent {
 				continue

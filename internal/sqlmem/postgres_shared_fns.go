@@ -24,7 +24,8 @@ import (
 //     (revokeSharedFns);
 //  3. a connection an agent's statement ran on is reset before it goes back to
 //     its pool, so a lock or a setting lasts one operation at most
-//     (resetAgentConn).
+//     (resetAgentConn). This is hygiene, not a bound: one operation can still
+//     fill the server's lock table.
 
 // pgSharedFnsPredicate selects them from pg_proc p. The large-object functions
 // are those that make or write one: lo_unlink stays, it only frees, and
@@ -56,55 +57,67 @@ func pgGrantAdminLocksSQL(role string) string {
 }
 
 // sharedFnsWarning is what health reports while PUBLIC still holds them.
-const sharedFnsWarning = "sql memory: scope roles may still call the advisory-lock and large-object functions, so an agent's SQL can take locks shared by the whole database server or store data outside its quota. A superuser must revoke them once: see \"Shared functions\" in docs/SQL_MEMORY.md"
+const sharedFnsWarning = "sql memory: scope roles may still call the advisory-lock and large-object functions, so one agent's SQL can fill the lock table of the whole database server and stop every database on it, or store data outside its quota. A superuser must revoke them once: see \"Shared functions\" in docs/SQL_MEMORY.md"
+
+// sharedFnsMainStoreRemedy is the log's remedy where the revoke must not run.
+const sharedFnsMainStoreRemedy = "this database also holds a main store (a schema_migrations table), which takes advisory locks itself: give SQL Memory a database of its own, then revoke there"
 
 // revokeSharedFns takes the shared functions from PUBLIC when the admin role is
 // a superuser, on a new database and one already in use alike (every boot
-// checks), and reports whether PUBLIC still holds any. The documented admin is
+// checks), and reports whether PUBLIC still holds any and, if so, the remedy for
+// the log: the statements a superuser runs. The documented admin is
 // not a superuser and Postgres lets nobody else change a built-in function's
 // grants, so there the operator runs the SQL and health says so until then.
 //
 // A database that also holds the main store (against the guide) is left alone:
-// the store takes advisory locks as a role this one does not know.
-func revokeSharedFns(ctx context.Context, admin *sql.DB) (open bool, err error) {
+// the store takes advisory locks as a role this one does not know. Its tables may
+// be in any schema but a scope's, where an agent could make one of that name.
+func revokeSharedFns(ctx context.Context, admin *sql.DB) (open bool, remedy string, err error) {
 	const openSQL = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p,
 	         aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
 	   WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE' AND ` + pgSharedFnsPredicate + `)`
 	var super, mainStore bool
-	var owner string
+	var me, owner string
 	if err := admin.QueryRowContext(ctx, openSQL).Scan(&open); err != nil || !open {
-		return open, err
+		return open, "", err
 	}
 	if err := admin.QueryRowContext(ctx,
 		`SELECT (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user),
-		        to_regclass('public.schema_migrations') IS NOT NULL,
+		        EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		                 WHERE c.relname = 'schema_migrations' AND c.relkind IN ('r','p') AND left(n.nspname, 7) <> 'sqlmem_'),
+		        current_user,
 		        (SELECT pg_get_userbyid(datdba) FROM pg_catalog.pg_database WHERE datname = current_database())`).
-		Scan(&super, &mainStore, &owner); err != nil {
-		return true, err
+		Scan(&super, &mainStore, &me, &owner); err != nil {
+		return true, "", err
 	}
-	if !super || mainStore {
-		return true, nil
+	if mainStore {
+		return true, sharedFnsMainStoreRemedy, nil
+	}
+	grant := pgGrantAdminLocksSQL(q(me) + ", " + q(owner))
+	remedy = "BEGIN; " + grant + " " + pgRevokeSharedFnsSQL + " COMMIT;"
+	if !super {
+		return true, remedy, nil
 	}
 	tx, err := admin.BeginTx(ctx, nil)
 	if err != nil {
-		return true, err
+		return true, remedy, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, s := range []string{
 		pgMetaLockSQL, // replicas booting at once would collide on the catalog rows
 		// The owner too: the DSN may be moved to it, or this role lose superuser.
-		pgGrantAdminLocksSQL("CURRENT_USER, " + q(owner)),
+		grant,
 		pgRevokeSharedFnsSQL,
 	} {
 		if _, err := tx.ExecContext(ctx, s); err != nil {
-			return true, err
+			return true, remedy, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return true, err
+		return true, remedy, err
 	}
 	slog.InfoContext(ctx, "sqlmem: revoked the advisory-lock and large-object functions from PUBLIC in the SQL Memory database")
-	return false, nil
+	return false, "", nil
 }
 
 // pgResetTimeout bounds resetAgentConn's two round trips.
@@ -144,10 +157,18 @@ func resetAgentConn(conn *sql.Conn) {
 // releaseScopeClosed is releaseScope for the rare whole-scope operations
 // (export, restore, the move to the document plane), which use the pool
 // directly: reading or writing an agent's tables runs the functions it attached
-// to them, so the idle connections are closed rather than kept.
+// to them, so the pool is retired and the next operation opens another. Its last
+// holder closes it, and a closed pool also closes a connection that comes back
+// later, from a rollback a cancelled context left running.
 func (b *postgresBackend) releaseScopeClosed(sc *scopeConn) {
-	sc.db.SetMaxIdleConns(0)
-	sc.db.SetMaxIdleConns(pgScopeIdleConns)
+	b.mu.Lock()
+	for role, cur := range b.scopes {
+		if cur == sc { // not one that replaced it
+			delete(b.scopes, role)
+		}
+	}
+	sc.closing = true
+	b.mu.Unlock()
 	b.releaseScope(sc)
 }
 

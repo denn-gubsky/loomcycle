@@ -664,7 +664,7 @@ CREATE EXTENSION vector SCHEMA sqlmem_ext;
 GRANT USAGE ON SCHEMA sqlmem_ext TO PUBLIC;  -- only the type/operators; no data
 ```
 
-### Shared functions (run once, on existing installs too)
+### Shared functions (REQUIRED once, on existing installs too)
 
 Postgres lets every role call the advisory-lock and large-object functions.
 Advisory locks are one table for the whole database server: an agent could fill
@@ -672,6 +672,12 @@ it, or hold the locks the runtime provisions scopes under. A large object is in
 no schema, so it counts toward no quota. The runtime refuses these functions by
 name, but a function body can build a call as text, past any check of names.
 Taking the functions away from `PUBLIC` in the SQL Memory database closes that.
+
+> **Until this is done, one agent's SQL can stop the whole database server.** A
+> loop in a function body can fill the server's lock table in a single
+> operation, and repeat it. Every session on the server then fails with *out of
+> shared memory*, the main store's too if it is on the same server. The name
+> check does not prevent it, nor does resetting the connection afterwards.
 
 Postgres lets only a superuser do it, and the admin role above is not one. Run
 this once as a superuser. It is safe on a database in use and needs no restart
@@ -699,13 +705,13 @@ END $$;
 COMMIT;
 ```
 
-- Until it is done, the server logs a warning at start and `/healthz` lists it
-  under `warnings`. The warning is read at start, so it goes away at the next
-  restart after the revoke. An agent that gets past the name check can then hold
-  a lock for one operation or one transaction at most.
+- Until it is done, the server logs an error at start that carries these
+  statements for your role, and `/healthz` lists it under `warnings`. Both are
+  read at start, so they go away at the next restart after the revoke.
 - If the DSN's role **is** a superuser, the runtime does this itself at every
-  start where it is still needed. It leaves a database that also holds the main
-  store's tables alone, and warns.
+  start where it is still needed. It leaves a database that also holds a main
+  store alone (one with a `schema_migrations` table), and logs the error: give
+  SQL Memory a database of its own.
 - Dropping a scope removes the large objects its roles own, including any made
   before this.
 

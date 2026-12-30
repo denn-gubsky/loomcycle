@@ -218,11 +218,12 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 		_ = admin.Close()
 		return nil, err
 	}
-	sharedFnsOpen, err := revokeSharedFns(pingCtx, admin)
+	sharedFnsOpen, remedy, err := revokeSharedFns(pingCtx, admin)
 	if err != nil {
-		slog.Warn("sqlmem: could not check or revoke the shared functions", "err", err)
-	} else if sharedFnsOpen {
-		slog.Warn(sharedFnsWarning)
+		slog.Error("sqlmem: could not check or revoke the shared functions", "err", err)
+	}
+	if sharedFnsOpen {
+		slog.Error(sharedFnsWarning, "database", baseCfg.Database, "remedy", remedy)
 	}
 	host, _ := os.Hostname()
 	shared := validateSharedSchemas(pingCtx, admin, cfg.SharedSchemas)
@@ -652,9 +653,6 @@ func (b *postgresBackend) setTempFileLimit(ctx context.Context, tx *sql.Tx, role
 	return nil
 }
 
-// pgScopeIdleConns is how many idle connections a scope's pool keeps.
-const pgScopeIdleConns = 1
-
 // openScopeDB registers a per-scope pgx config (admin DSN with the user/password
 // swapped to the scope role) and opens a small pool against it. Returns the
 // stdlib registration key so close() can unregister it.
@@ -669,7 +667,7 @@ func (b *postgresBackend) openScopeDB(role string) (*sql.DB, string, error) {
 		return nil, "", fmt.Errorf("sqlmem: open scope conn: %w", err)
 	}
 	db.SetMaxOpenConns(2)
-	db.SetMaxIdleConns(pgScopeIdleConns)
+	db.SetMaxIdleConns(1)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	return db, connStr, nil
 }

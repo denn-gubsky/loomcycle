@@ -44,6 +44,19 @@ func TestValidatePostgres_DeniesAdvisoryLocksAndLargeObjects(t *testing.T) {
 		{`SELECT lo_unlink(1)`, true},
 		{`SELECT "pg_catalog"."lo_create"(0)`, true},
 		{`INSERT INTO t SELECT lo_from_bytea(0, 'x')`, false},
+		// Attribute notation: (x).f runs f(x), with no parenthesis after f.
+		{`SELECT (1::bigint).pg_advisory_lock`, true},
+		{`SELECT g.pg_advisory_lock FROM generate_series(1::bigint, 10000000) g`, true},
+		{`SELECT (g) . /* c */ "pg_try_advisory_lock" FROM generate_series(1::bigint, 9) g`, true},
+		{`CREATE TABLE t AS SELECT (0::oid)."lo_create"`, false},
+		{`SELECT ('/etc/passwd'::text).pg_read_file`, true},
+		{`SELECT ('/'::text)."pg_ls_dir"`, true},
+		{`SELECT ('/etc/passwd'::text).lo_import`, true},
+		{`SELECT ('SELECT 1'::text).dblink_exec`, true},
+		{`SELECT (x).set_config FROM t`, true},
+		{`CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM (1::bigint).pg_advisory_lock; END $$`, false},
+		{`CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM (1::bigint)./**/pg_advisory_lock; END $$`, false},
+		{`CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_lock/**/(1); END $$`, false},
 		// An operator or aggregate names its function without calling it.
 		{`CREATE OPERATOR @@@ (FUNCTION = lo_creat, RIGHTARG = int)`, false},
 		{`CREATE OPERATOR @@@ (PROCEDURE = "pg_catalog"."pg_advisory_unlock", RIGHTARG = bigint)`, false},
@@ -80,7 +93,7 @@ func TestPostgres_AgentAdvisoryLockAndLargeObjectAreRefused(t *testing.T) {
 	ctx := context.Background()
 	key := agentKey("t1", "locker")
 	var refused *ErrStatement
-	for _, stmt := range []string{`SELECT pg_advisory_lock(1)::text`, `SELECT lo_create(0)`} {
+	for _, stmt := range []string{`SELECT pg_advisory_lock(1)::text`, `SELECT lo_create(0)`, `SELECT (1::bigint).pg_advisory_lock`} {
 		if _, err := m.QueryCapped(ctx, key, stmt, nil); !errors.As(err, &refused) {
 			t.Errorf("query %s: err = %v, want a refusal", stmt, err)
 		}
@@ -285,10 +298,13 @@ func TestPostgres_DocumentedRevokeClosesTheFunctionsAndKeepsTheAdminWorking(t *t
 	if err := admin.QueryRow(`SELECT current_user`).Scan(&adminRole); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{pgGrantAdminLocksSQL(q(adminRole)), pgRevokeSharedFnsSQL} {
-		if _, err := super.ExecContext(ctx, s); err != nil {
-			t.Fatalf("%s: %v", s, err)
-		}
+	// The statements the boot log gives, run as they are.
+	open, remedy, err := revokeSharedFns(ctx, admin)
+	if err != nil || !open || !strings.Contains(remedy, pgGrantAdminLocksSQL(q(adminRole)+", "+q(adminRole))) {
+		t.Fatalf("revokeSharedFns as the documented admin = %v, %q, %v; want open with the statements to run", open, remedy, err)
+	}
+	if _, err := super.ExecContext(ctx, remedy); err != nil {
+		t.Fatalf("%s: %v", remedy, err)
 	}
 
 	after, err := NewPostgres(ctx, cfg)
@@ -336,8 +352,10 @@ func TestPostgres_SuperuserAdminRevokesAtBoot(t *testing.T) {
 func TestPostgres_SuperuserAdminLeavesAMainStoreDatabaseAlone(t *testing.T) {
 	_, name, admin := pgScratchDB(t)
 	sdsn := superuserDSN(t, name)
-	if _, err := admin.Exec(`CREATE TABLE public.schema_migrations (version bigint)`); err != nil {
-		t.Fatal(err)
+	for _, s := range []string{`CREATE SCHEMA app`, `CREATE TABLE app.schema_migrations (version bigint)`} {
+		if _, err := admin.Exec(s); err != nil {
+			t.Fatal(err)
+		}
 	}
 	m, err := NewPostgres(context.Background(), Config{PgDSN: sdsn, StatementTimeoutMS: 30000, MaxRows: 100})
 	if err != nil {
