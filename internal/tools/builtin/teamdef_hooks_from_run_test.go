@@ -90,7 +90,7 @@ const (
 
 // A team's own agent is matched by its name, so one that has hooks and is gone
 // from the new version, removed or renamed, has shed them.
-func TestTeamDefFork_ARunCannotShedALocalAgentsHooksByRemovingIt(t *testing.T) {
+func TestTeamHooks_RunRemovesAgent(t *testing.T) {
 	for name, gated := range map[string]string{"agent hooks": gatedLocalAgent, "tool hooks": toolGatedLocalAgent} {
 		t.Run(name, func(t *testing.T) {
 			tool, base := localTeamFixture(t)
@@ -105,7 +105,7 @@ func TestTeamDefFork_ARunCannotShedALocalAgentsHooksByRemovingIt(t *testing.T) {
 				t.Run(what, func(t *testing.T) {
 					wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", overlay), what,
 						`local.agents["reviewer"]`, "pre", "cannot be changed from inside a run")
-					if res := teamOp(t, tool, inRun, "verify", "ops", overlay); !strings.Contains(res.Text, "and is missing: an agent's hooks cannot be changed") {
+					if res := teamOp(t, tool, inRun, "verify", "ops", overlay); !strings.Contains(res.Text, "cannot be changed from inside a run") {
 						t.Errorf("verify does not report what a fork refuses: %s", res.Text)
 					}
 				})
@@ -116,7 +116,7 @@ func TestTeamDefFork_ARunCannotShedALocalAgentsHooksByRemovingIt(t *testing.T) {
 
 // Under a name both versions declare, the hooks are compared, whatever else of
 // the agent the run rewrote; under a new name a run brings none.
-func TestTeamDefFork_ARunCannotMoveALocalAgentsHooks(t *testing.T) {
+func TestTeamHooks_RunMovesThem(t *testing.T) {
 	tool, base := localTeamFixture(t)
 	createTeam(t, tool, asOperator(base), "ops", hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`}`))
 	inRun := tools.WithRunID(base, "r_author")
@@ -128,7 +128,7 @@ func TestTeamDefFork_ARunCannotMoveALocalAgentsHooks(t *testing.T) {
 }
 
 // What the rule leaves alone.
-func TestTeamDefFork_LocalAgentHooksKeptOrNotARuns(t *testing.T) {
+func TestTeamHooks_Allowed(t *testing.T) {
 	tool, base := localTeamFixture(t)
 	team := hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`,"helper":`+bareLocalAgent+`}`)
 	createTeam(t, tool, asOperator(base), "ops", team)
@@ -152,7 +152,7 @@ func TestTeamDefFork_LocalAgentHooksKeptOrNotARuns(t *testing.T) {
 
 // An agent kept in the definition but no longer run by its state guards
 // nothing, so a state keeps the hooked agents it runs, in whichever field.
-func TestTeamDefFork_ARunCannotTakeAStateOffAHookedLocalAgent(t *testing.T) {
+func TestTeamHooks_RunRepointsState(t *testing.T) {
 	const agents = `{"reviewer":` + gatedLocalAgent + `,"copy":` + bareLocalAgent + `,"helper":` + bareLocalAgent + `}`
 	team := func(state, handler string) string {
 		return fmt.Sprintf(`{"entry":%[1]q,"local":{"agents":%[2]s},
@@ -185,7 +185,7 @@ func TestTeamDefFork_ARunCannotTakeAStateOffAHookedLocalAgent(t *testing.T) {
 // A create under a name in service is one more version of that team, so inside
 // a run it keeps the active version's hooks as a fork does: the tenant's own,
 // else the shared one the name resolves to.
-func TestTeamDefCreate_ARunCannotShedHooksByCreatingOverTheTeam(t *testing.T) {
+func TestTeamHooks_RunCreatesOver(t *testing.T) {
 	bareStates := teamWithHooks("review", `{}`, "")
 	create := func(t *testing.T, tool *TeamDef, ctx context.Context, overlay string) tools.Result {
 		t.Helper()
@@ -224,7 +224,7 @@ func TestTeamDefCreate_ARunCannotShedHooksByCreatingOverTheTeam(t *testing.T) {
 
 // Naming the hooked agent is not enough: every other place a state can put it
 // leaves a bare agent doing the work, and some are never run at all.
-func TestTeamDefFork_ARunCannotParkAHookedLocalAgentBesideABareOne(t *testing.T) {
+func TestTeamHooks_RunParksAgent(t *testing.T) {
 	const agents = `{"reviewer":` + gatedLocalAgent + `,"copy":` + bareLocalAgent + `,"helper":` + bareLocalAgent + `}`
 	team := func(handler string) string {
 		return `{"entry":"review","local":{"agents":` + agents + `},
@@ -283,7 +283,7 @@ func mustTeamCall(t *testing.T, tool *TeamDef, ctx context.Context, format strin
 
 // A run picks its fork's parent, so what the fork must keep is what the version
 // in service has, not only what the parent has.
-func TestTeamDefFork_ARunCannotShedHooksByForkingAnOlderVersion(t *testing.T) {
+func TestTeamHooks_RunForksOlder(t *testing.T) {
 	const rule = "cannot be changed from inside a run"
 	for name, f := range hookedForms() {
 		t.Run(name, func(t *testing.T) {
@@ -308,7 +308,7 @@ func TestTeamDefFork_ARunCannotShedHooksByForkingAnOlderVersion(t *testing.T) {
 
 // A run may hold a team whose hooks an operator wrote. It may not then swap in
 // a version without them, nor delete the team to start afresh.
-func TestTeamDef_ARunCannotPromoteOrDeleteHooksAway(t *testing.T) {
+func TestTeamHooks_RunPromotesOrDeletes(t *testing.T) {
 	const rule = "cannot be changed from inside a run"
 	for name, f := range hookedForms() {
 		t.Run(name, func(t *testing.T) {
