@@ -4638,14 +4638,14 @@ func (s *Store) DynamicAgentGet(ctx context.Context, tenantID, name string) (sto
 	return a, nil
 }
 
-func (s *Store) DynamicAgentList(ctx context.Context) ([]store.DynamicAgent, error) {
+func (s *Store) DynamicAgentList(ctx context.Context, tenantID string, all bool) ([]store.DynamicAgent, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT tenant_id, name, definition::text, created_at, expires_at, COALESCE(description, ''), creator_subject, creator_class
 		FROM dynamic_agents
-		WHERE expires_at = 'epoch' OR expires_at > $1
+		WHERE (expires_at = 'epoch' OR expires_at > $1) AND ($2::boolean OR tenant_id IN ($3, ''))
 		ORDER BY created_at DESC
 		LIMIT 200
-	`, time.Now())
+	`, time.Now(), all, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("dynamic_agents: list: %w", err)
 	}

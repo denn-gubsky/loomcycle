@@ -22,6 +22,7 @@ func RunAgentRegistrant(t *testing.T, factory Factory) {
 		"DynamicAgentWriteNamesTheRow":  testDynamicAgentWriteNamesTheRow,
 		"DynamicAgentOneFirstPutWins":   testDynamicAgentOneFirstPutWins,
 		"DynamicAgentPutTakesAnExpired": testDynamicAgentPutTakesAnExpired,
+		"DynamicAgentListIsATenants":    testDynamicAgentListIsATenants,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, cleanup := factory(t)
@@ -67,7 +68,7 @@ func testDynamicAgentCreatorIsKept(t *testing.T, s store.Store) {
 	if ok, err := s.DynamicAgentPut(ctx, replaced, first.CreatedAt); err != nil || !ok {
 		t.Fatalf("replace = %v %v", ok, err)
 	}
-	list, err := s.DynamicAgentList(ctx)
+	list, err := s.DynamicAgentList(ctx, "acme", false)
 	if err != nil || len(list) != len(want) {
 		t.Fatalf("list: %d rows (%v), want %d", len(list), err, len(want))
 	}
@@ -162,6 +163,42 @@ func testDynamicAgentPutTakesAnExpired(t *testing.T, s store.Store) {
 	}
 	if ok, err := s.DynamicAgentPut(ctx, registration("desk", "eve"), time.Time{}); err != nil || ok {
 		t.Fatalf("put over a live registration = %v %v", ok, err)
+	}
+}
+
+// testDynamicAgentListIsATenants: the limit counts only the registrations the
+// tenant is shown, so another tenant's newer ones hide none of them.
+func testDynamicAgentListIsATenants(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	put := func(tenant, name string, age time.Duration, expires time.Time) {
+		PutRegistration(t, s, store.DynamicAgent{TenantID: tenant, Name: name, Definition: []byte(`{}`), CreatedAt: time.Now().Add(-age), ExpiresAt: expires})
+	}
+	put("", "shared", 3*time.Hour, time.Time{})
+	put("acme", "acmes", 2*time.Hour, time.Now().Add(time.Hour))
+	put("acme", "ended", 2*time.Hour, time.Now().Add(-time.Hour))
+	put("", "shared-ended", 2*time.Hour, time.Now().Add(-time.Hour))
+	for i := range 200 {
+		put("globex", fmt.Sprintf("globexs-%d", i), time.Hour, time.Time{})
+	}
+	for _, c := range []struct {
+		tenant string
+		want   []string
+	}{{"acme", []string{"acmes", "shared"}}, {"initech", []string{"shared"}}, {"", []string{"shared"}}} {
+		list, err := s.DynamicAgentList(ctx, c.tenant, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, a := range list {
+			got = append(got, a.Name)
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("tenant %q: %v, want %v", c.tenant, got, c.want)
+		}
+	}
+	every, err := s.DynamicAgentList(ctx, "acme", true)
+	if err != nil || len(every) != 200 || every[0].TenantID != "globex" {
+		t.Errorf("all tenants: %d rows (%v), want the 200 newest, globex's", len(every), err)
 	}
 }
 

@@ -2,11 +2,15 @@ package http
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 )
 
 // TestListAgents_ATenantSeesItsOwnAndSharedRegistrationsOnly: list_agents is
@@ -67,5 +71,33 @@ func TestListAgents_ATenantSeesItsOwnAndSharedRegistrationsOnly(t *testing.T) {
 		if !static {
 			t.Errorf("%s: the operator's own agent is not listed", who)
 		}
+	}
+}
+
+// TestListAgents_AnotherTenantsRegistrationsDoNotHideATenantsOwn: the list
+// stops at 200 registrations, and only those the caller is shown count.
+func TestListAgents_AnotherTenantsRegistrationsDoNotHideATenantsOwn(t *testing.T) {
+	h := newReviewHarness(t)
+	put := func(tenant, name string, age time.Duration) {
+		storetest.PutRegistration(t, h.st, store.DynamicAgent{TenantID: tenant, Name: name, Definition: []byte(`{}`), CreatedAt: time.Now().Add(-age)})
+	}
+	put("acme", "acmes", time.Hour)
+	put("", "shared", time.Hour)
+	for i := range 200 {
+		put("globex", fmt.Sprintf("globexs-%d", i), time.Minute)
+	}
+	list, err := h.srv.ListAgents(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range list {
+		if a.Source == "dynamic" {
+			got = append(got, a.Name)
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"acmes", "shared"}; !slices.Equal(got, want) {
+		t.Errorf("registered agents %v, want %v", got, want)
 	}
 }

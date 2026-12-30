@@ -1085,15 +1085,12 @@ func (s *Server) ListAgents(ctx context.Context, includeDynamic bool) ([]connect
 		})
 	}
 	if includeDynamic && s.store != nil {
-		dyn, err := s.store.DynamicAgentList(ctx)
+		tenantID, all := s.principalTenantScope(ctx, "")
+		dyn, err := s.store.DynamicAgentList(ctx, tenantID, all)
 		if err != nil {
 			return nil, err
 		}
-		tenantID, all := s.principalTenantScope(ctx, "")
 		for _, row := range dyn {
-			if !all && row.TenantID != "" && row.TenantID != tenantID {
-				continue
-			}
 			var def config.AgentDef
 			_ = json.Unmarshal(row.Definition, &def) // best-effort; we still surface name/description on parse failure
 			desc := connector.AgentDescriptor{
