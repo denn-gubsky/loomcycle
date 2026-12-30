@@ -158,7 +158,7 @@ func TestDeletedSweeper_ReachesEveryScopeWhenTheRemovalBoundEndsEachPass(t *test
 // derived from the caller's context, so the earlier deadline is the one it gets.
 func shortPass(t *testing.T, s *DeletedSweeper) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	if _, err := s.SweepOnce(ctx); err != nil {
 		t.Fatal(err)

@@ -14,9 +14,12 @@ package retention
 //
 // A pass is bounded in time and in removals, so it may not get through every
 // scope. It therefore goes round the scopes in key order and starts after the
-// one the previous pass stopped at: N scopes are all visited within N passes,
-// or 2N while previous Memory values are waiting too (the two then take turns
-// at going first). The position is in this process's memory. In a cluster each
+// one the previous pass stopped at: while the set of scopes does not change, N
+// scopes are all visited within N passes, or 2N while previous Memory values
+// are waiting too (the two then take turns at going first). A scope the time
+// budget cut off is retried first, with the whole budget unless previous values
+// go first in that pass: then it gets what they leave. The position is in this
+// process's memory. In a cluster each
 // replica keeps its own, and whichever replicas win the lock, the one that wins
 // it often enough goes all the way round: with R replicas the bound is R times
 // the above. A restart starts from the first scope again, so a deployment that
