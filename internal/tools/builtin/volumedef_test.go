@@ -760,50 +760,43 @@ func TestVolumeDefTool_CreatePersistentInsertFaultKeepsAPreexistingDirectory(t *
 }
 
 // An insert that committed before it reported a fault left a row naming the
-// directory, so the create keeps it: removing it would leave a row whose
-// directory is gone.
-func TestVolumeDefTool_CreatePersistentFaultAfterCommitKeepsTheDirectory(t *testing.T) {
-	tool, base, root, cleanup := volumeDefFixture(t)
-	defer cleanup()
-	tool.Store = &faultyVolumeStore{Store: tool.Store, commitThenFail: true}
-	ctx, _ := ephemeralCtx(base, "run-1")
-	_, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`)
-	if !isStoreFaultRefusal(res) {
-		t.Fatalf("create whose insert reported a fault must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
-	}
-	if strings.Contains(res.Text, "was not created") {
-		t.Errorf("the row is there and the answer denies it: %s", res.Text)
-	}
-	if info, err := os.Stat(filepath.Join(root, "_shared", "work")); err != nil || !info.IsDir() {
-		t.Errorf("removed a directory a committed row names (err=%v)", err)
-	}
-}
-
-// The ephemeral upsert re-reads its row outside a transaction, so it can
-// report a fault for a row that is stored. The create must not deny the
-// volume, and must keep the directory that row names.
-func TestVolumeDefTool_CreateEphemeralFaultAfterCommitKeepsTheDirectory(t *testing.T) {
-	tool, base, root, cleanup := volumeDefFixture(t)
-	defer cleanup()
-	tool.Store = &faultyVolumeStore{Store: tool.Store, commitThenFail: true}
-	ctx, _ := ephemeralCtx(base, "run-1")
-	_, res := vdExec(t, tool, ctx, `{"op":"create","name":"work","ephemeral":true}`)
-	if !isStoreFaultRefusal(res) {
-		t.Fatalf("create whose insert reported a fault must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
-	}
-	if strings.Contains(res.Text, "was not created") || !strings.Contains(res.Text, "is not known") {
-		t.Errorf("the row is there and the answer denies it: %s", res.Text)
-	}
-	dir := filepath.Join(root, "_ephemeral", "run-1", "work")
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		t.Errorf("removed a directory a committed row names (err=%v)", err)
-	}
-	_, res = vdExec(t, tool, ctx, `{"op":"create","name":"work","ephemeral":true}`)
-	if !res.IsError || !strings.Contains(res.Text, "already exists") {
-		t.Fatalf("retry over a stored row = %s", res.Text)
-	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		t.Errorf("the retry answers that the volume exists and its directory is gone (err=%v)", err)
+// directory, so the create keeps it and does not deny the volume: removing it
+// would leave a row whose directory is gone. The ephemeral upsert re-reads its
+// row outside a transaction, so it can report such a fault too.
+func TestVolumeDefTool_CreateFaultAfterCommitKeepsTheDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, dir, retry string
+	}{
+		{"persistent", `{"op":"create","name":"work"}`, filepath.Join("_shared", "work"), ""},
+		{"ephemeral", `{"op":"create","name":"work","ephemeral":true}`, filepath.Join("_ephemeral", "run-1", "work"), "already exists"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, base, root, cleanup := volumeDefFixture(t)
+			defer cleanup()
+			tool.Store = &faultyVolumeStore{Store: tool.Store, commitThenFail: true}
+			ctx, _ := ephemeralCtx(base, "run-1")
+			_, res := vdExec(t, tool, ctx, tc.body)
+			if !isStoreFaultRefusal(res) {
+				t.Fatalf("create whose insert reported a fault must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
+			}
+			if strings.Contains(res.Text, "was not created") || !strings.Contains(res.Text, "is not known") {
+				t.Errorf("the row is there and the answer denies it: %s", res.Text)
+			}
+			dir := filepath.Join(root, tc.dir)
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				t.Errorf("removed a directory a committed row names (err=%v)", err)
+			}
+			if tc.retry == "" {
+				return
+			}
+			_, res = vdExec(t, tool, ctx, tc.body)
+			if !res.IsError || !strings.Contains(res.Text, tc.retry) {
+				t.Fatalf("retry over a stored row = %s", res.Text)
+			}
+			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+				t.Errorf("the retry answers that the volume exists and its directory is gone (err=%v)", err)
+			}
+		})
 	}
 }
 
