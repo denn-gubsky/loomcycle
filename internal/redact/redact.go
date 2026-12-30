@@ -67,12 +67,18 @@ type Redactor struct {
 type patternRule struct {
 	re   *regexp.Regexp
 	repl string
-	scan func(string) string // set instead of re and repl
+	// need is a literal every match contains. Looking for it first skips the
+	// regex, which is some hundred times slower, on text that has none.
+	need string
+	scan func(string) string // set instead of re, repl and need
 }
 
 func (p patternRule) apply(s string) string {
 	if p.scan != nil {
 		return p.scan(s)
+	}
+	if !strings.Contains(s, p.need) {
+		return s
 	}
 	return p.re.ReplaceAllString(s, p.repl)
 }
@@ -81,7 +87,7 @@ func (p patternRule) matches(s string) bool {
 	if p.scan != nil {
 		return p.scan(s) != s
 	}
-	return p.re.MatchString(s)
+	return strings.Contains(s, p.need) && p.re.MatchString(s)
 }
 
 // authHeaderRule is the F32 repro shape: a token, bearer or Basic credential in
@@ -120,34 +126,34 @@ var patternRules = []patternRule{
 	// many BEGIN lines is not rescanned to its end for each.
 	{re: regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:` +
 		`(?:[A-Za-z0-9+/=\s:,.()@\\]|-[A-Za-z0-9])*-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----` +
-		`|(?:(?:\s|\\[rn])+[A-Za-z0-9+/=]{16,})+)`), repl: "[redacted-private-key]"},
+		`|(?:(?:\s|\\[rn])+[A-Za-z0-9+/=]{16,})+)`), repl: "[redacted-private-key]", need: "PRIVATE KEY"},
 	// JWT: three base64url parts, the first a JSON object (eyJ is {"). Not
 	// after a dot: SharePoint's tempauth=v1.eyJ… is a signed-URL parameter,
 	// which only Tier C may mask (the redact plugin must leave the URL usable).
 	{re: regexp.MustCompile(`(^|[^A-Za-z0-9_.-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
-		repl: "${1}[redacted-jwt]"},
+		repl: "${1}[redacted-jwt]", need: "eyJ"},
 	// Google API key: AIza + 35 base64url.
-	{re: regexp.MustCompile(`\bAIza[A-Za-z0-9_-]{35,}`), repl: "[redacted-google-key]"},
+	{re: regexp.MustCompile(`\bAIza[A-Za-z0-9_-]{35,}`), repl: "[redacted-google-key]", need: "AIza"},
 	// Stripe live secret and restricted keys.
-	{re: regexp.MustCompile(`\b[sr]k_live_[A-Za-z0-9]{16,}`), repl: "[redacted-stripe-key]"},
+	{re: regexp.MustCompile(`\b[sr]k_live_[A-Za-z0-9]{16,}`), repl: "[redacted-stripe-key]", need: "k_live_"},
 	// OpenAI-style keys: sk- (incl. project keys sk-proj-…) + >=16 of base62/-/_.
 	// Distinctive prefix → low FP.
-	{re: regexp.MustCompile(`\bsk-[A-Za-z0-9][A-Za-z0-9_-]{15,}\b`), repl: "[redacted-key]"},
+	{re: regexp.MustCompile(`\bsk-[A-Za-z0-9][A-Za-z0-9_-]{15,}\b`), repl: "[redacted-key]", need: "sk-"},
 	// AWS access key id: AKIA + 16 upper/digit. Fixed, unmistakable shape.
-	{re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), repl: "[redacted-aws-key]"},
+	{re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), repl: "[redacted-aws-key]", need: "AKIA"},
 	// Slack tokens: xoxb-/xoxp-/xoxa-/xoxr-/xoxs- prefix.
-	{re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), repl: "[redacted-slack]"},
+	{re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), repl: "[redacted-slack]", need: "xox"},
 	// GitHub tokens: ghp_ (personal), gho_ (OAuth), ghu_ (user-to-server),
 	// ghs_ (an App installation's, which is what a git source clones with),
 	// ghr_ (refresh) + >=36 base62. Distinctive prefixes. We do NOT match a
 	// bare 40-hex string — that collides with git commit SHAs (a real false
 	// positive in dev transcripts); env-sourced 40-hex PATs are caught by
 	// Tier A and inline ones by the Authorization rule above.
-	{re: regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}\b`), repl: "[redacted-token]"},
+	{re: regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}\b`), repl: "[redacted-token]", need: "gh"},
 	// GitHub fine-grained personal token: github_pat_ + base62 and _.
-	{re: regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{50,}\b`), repl: "[redacted-token]"},
+	{re: regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{50,}\b`), repl: "[redacted-token]", need: "github_pat_"},
 	// GitLab personal, project and group token: glpat- + base62, - and _.
-	{re: regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}\b`), repl: "[redacted-token]"},
+	{re: regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}\b`), repl: "[redacted-token]", need: "glpat-"},
 	// Assignments to a secret-named key (assign.go). Last, so a value a rule
 	// above recognised keeps that rule's marker.
 	{scan: maskAssignments},
