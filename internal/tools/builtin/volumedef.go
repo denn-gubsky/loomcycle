@@ -256,15 +256,16 @@ func (v *VolumeDef) createPersistent(ctx context.Context, in volumeDefInput, mod
 	// only while no row names it — an insert can commit before its re-read
 	// fails, and a concurrent create of the same name can record the
 	// directory this call made — looked up on a ctx that a cancel cannot
-	// turn into a false "not found".
-	undo := func() {
-		if !created {
-			return
+	// turn into a false "not found". It reports whether no row names the volume.
+	undo := func() bool {
+		_, err := v.Store.VolumeDefGetByName(context.WithoutCancel(ctx), tenantID, in.Name)
+		if !isNotFound(err) {
+			return false
 		}
-		var nf *store.ErrNotFound
-		if _, err := v.Store.VolumeDefGetByName(context.WithoutCancel(ctx), tenantID, in.Name); errors.As(err, &nf) {
+		if created {
 			dynvol.RemoveEmptyFenced(dynRoot, path)
 		}
+		return true
 	}
 
 	var row store.VolumeDefRow
@@ -287,11 +288,15 @@ func (v *VolumeDef) createPersistent(ctx context.Context, in volumeDefInput, mod
 			}, plan.left)
 		}
 		if err != nil {
-			undo()
+			absent := undo()
 			if errors.Is(err, store.ErrVolumeDefChanged) {
 				return tools.Result{}, store.ErrVolumeDefChanged
 			}
-			return volumeStoreFault(ctx, "create", in.Name, "the volume may not have been recorded", err), nil
+			outcome := "the volume was not created"
+			if !absent {
+				outcome = "whether the volume was written is not known"
+			}
+			return volumeStoreFault(ctx, "create", in.Name, outcome, err), nil
 		}
 	}
 	resp := volumeDefRowResponse(row, mode)
@@ -375,7 +380,7 @@ func (v *VolumeDef) execCreateEphemeral(ctx context.Context, in volumeDefInput, 
 		// The sweeper finds ephemeral directories by their rows, so one this
 		// call made but could not record would never be removed.
 		undo()
-		return volumeStoreFault(ctx, "create", in.Name, "the volume was not recorded", err), nil
+		return volumeStoreFault(ctx, "create", in.Name, "the volume was not created", err), nil
 	}
 	return okJSON(resp)
 }

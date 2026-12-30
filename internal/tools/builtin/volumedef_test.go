@@ -596,6 +596,13 @@ type faultyVolumeStore struct {
 
 var errVolumeStoreFault = errors.New("store fault")
 
+// isStoreFaultRefusal reports whether res is what a caller can tell from a
+// refusal by rule: transient, worth sending again, and without the store's text.
+func isStoreFaultRefusal(res tools.Result) bool {
+	return res.IsError && res.Error != nil && res.Error.Category == tools.CategoryTransient && res.Error.Retryable &&
+		!strings.Contains(res.Text, errVolumeStoreFault.Error())
+}
+
 func (f *faultyVolumeStore) VolumeDefGetByName(ctx context.Context, tenantID, name string) (store.VolumeDefRow, error) {
 	if f.failGetByName {
 		return store.VolumeDefRow{}, errVolumeStoreFault
@@ -660,8 +667,8 @@ func TestVolumeDefTool_CreateEphemeralRefusesOnCollisionLookupFault(t *testing.T
 	defer cleanup()
 	tool.Store = &faultyVolumeStore{Store: tool.Store, failGetByName: true}
 	ctx, set := ephemeralCtx(base, "run-1")
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work","ephemeral":true}`); !res.IsError || !strings.Contains(res.Text, errVolumeStoreFault.Error()) {
-		t.Fatalf("create with a failing collision lookup must refuse with the fault; got %s", res.Text)
+	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work","ephemeral":true}`); !isStoreFaultRefusal(res) {
+		t.Fatalf("create with a failing collision lookup must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
 	}
 	if _, err := os.Stat(filepath.Join(root, "_ephemeral")); !os.IsNotExist(err) {
 		t.Errorf("refused create left an _ephemeral directory (err=%v)", err)
@@ -715,8 +722,12 @@ func TestVolumeDefTool_CreatePersistentInsertFaultRemovesItsDirectory(t *testing
 	defer cleanup()
 	tool.Store = &faultyVolumeStore{Store: tool.Store, failCreate: true}
 	ctx, _ := ephemeralCtx(base, "run-1")
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`); !res.IsError || !strings.Contains(res.Text, errVolumeStoreFault.Error()) {
-		t.Fatalf("create with a failing insert must refuse with the fault; got %s", res.Text)
+	_, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`)
+	if !isStoreFaultRefusal(res) {
+		t.Fatalf("create with a failing insert must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
+	}
+	if !strings.Contains(res.Text, "was not created") {
+		t.Errorf("nothing was created and the answer does not say so: %s", res.Text)
 	}
 	if _, err := os.Stat(filepath.Join(root, "_shared", "work")); !os.IsNotExist(err) {
 		t.Errorf("failed insert left the directory it made (err=%v)", err)
@@ -750,8 +761,12 @@ func TestVolumeDefTool_CreatePersistentFaultAfterCommitKeepsTheDirectory(t *test
 	defer cleanup()
 	tool.Store = &faultyVolumeStore{Store: tool.Store, commitThenFail: true}
 	ctx, _ := ephemeralCtx(base, "run-1")
-	if _, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`); !res.IsError {
-		t.Fatalf("create whose insert reported a fault succeeded: %s", res.Text)
+	_, res := vdExec(t, tool, ctx, `{"op":"create","name":"work"}`)
+	if !isStoreFaultRefusal(res) {
+		t.Fatalf("create whose insert reported a fault must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
+	}
+	if strings.Contains(res.Text, "was not created") {
+		t.Errorf("the row is there and the answer denies it: %s", res.Text)
 	}
 	if info, err := os.Stat(filepath.Join(root, "_shared", "work")); err != nil || !info.IsDir() {
 		t.Errorf("removed a directory a committed row names (err=%v)", err)
