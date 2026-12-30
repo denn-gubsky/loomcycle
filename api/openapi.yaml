@@ -3632,7 +3632,12 @@ paths:
         "204": { description: Signed in. }
         "401": { description: "`invalid_credentials`, `otp_required` or `invalid_otp`." }
         "403": { description: "`mfa_enrolment_required`, `insecure_transport` or a cross-site request." }
-        "429": { description: "`too_many_attempts`." }
+        "429":
+          description: "`too_many_attempts`."
+          headers:
+            Retry-After:
+              description: Seconds to wait; set when the server is checking as many passwords as it may.
+              schema: { type: integer }
   /v1/_auth/invite/info:
     post:
       tags: [auth]
@@ -3755,6 +3760,12 @@ paths:
       responses:
         "204": { description: Changed; this browser has a new session. }
         "401": { description: "`reauth_failed` or `otp_required`." }
+        "429":
+          description: "`too_many_attempts`."
+          headers:
+            Retry-After:
+              description: Seconds to wait; set when the server is checking as many passwords as it may.
+              schema: { type: integer }
   /v1/_auth/totp/begin:
     post:
       tags: [auth]

@@ -348,12 +348,12 @@ const maxA2ABodyBytes = 1 << 20
 // SDK's unbounded json.NewDecoder reads it — the binding endpoints are
 // unauthenticated at the transport layer (auth is an SDK interceptor that
 // runs after decode), so this bounds memory for an unauthenticated caller, and
-// how long a body that never arrives holds the connection. An answer that
-// streams for longer than that is not cut.
+// how long a body that never arrives holds the connection. The body is read to
+// its end first: the decoder may stop before it, and the deadline would then
+// still stand when a stream makes its first write, and cut it.
 func (s *Server) capBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		bodydeadline.Set(w, r, s.bodyReadTimeout)
-		r.Body = http.MaxBytesReader(w, r.Body, maxA2ABodyBytes)
+		bodydeadline.Buffer(w, r, maxA2ABodyBytes, s.bodyReadTimeout)
 		next.ServeHTTP(w, r)
 	})
 }

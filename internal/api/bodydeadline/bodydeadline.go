@@ -9,10 +9,16 @@
 //
 // The deadline ends with the body: net/http takes it off when it reaches the
 // body's end and starts to watch the connection for a client that goes away.
-// So a request may be served for longer than the timeout.
+// So a request may be served for longer than the timeout, provided its body was
+// read to the end. A JSON decoder may stop before that, at the end of the
+// value; net/http then reads the rest at the first write, and when the deadline
+// has passed by then the request's context ends. That is harmless to a handler
+// that answers once. One that goes on after its first write uses Buffer.
 package bodydeadline
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"time"
 )
@@ -38,3 +44,24 @@ func Set(w http.ResponseWriter, r *http.Request, timeout time.Duration) {
 	// ErrNotSupported; there is no connection to hold then.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
 }
+
+// Buffer is Set for a handler that streams its answer: it reads r's body to the
+// end, at most limit bytes of it, before the handler runs. A body that is too
+// large, or does not arrive in time, gives the handler what did arrive and then
+// the error.
+func Buffer(w http.ResponseWriter, r *http.Request, limit int64, timeout time.Duration) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return
+	}
+	Set(w, r, timeout)
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	var body io.Reader = bytes.NewReader(b)
+	if err != nil {
+		body = io.MultiReader(body, failing{err})
+	}
+	r.Body = io.NopCloser(body)
+}
+
+type failing struct{ err error }
+
+func (f failing) Read([]byte) (int, error) { return 0, f.err }

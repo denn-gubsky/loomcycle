@@ -3,6 +3,7 @@ package a2a
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -104,5 +105,47 @@ func TestBinding_AStalledBodyIsCutOff(t *testing.T) {
 			resp.Body.Close()
 		}
 		conn.Close()
+	}
+}
+
+// TestBinding_AStreamThatStartsLateIsNotCut: the end of a chunked body arrives
+// after the JSON value the SDK's decoder stops at, and the run says nothing
+// until the read deadline has passed. Its stream must still be served.
+func TestBinding_AStreamThatStartsLateIsNotCut(t *testing.T) {
+	const timeout = 300 * time.Millisecond
+	s := &Server{bodyReadTimeout: timeout}
+	srv := httptest.NewServer(s.capBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var v map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(2 * timeout)
+		_, _ = io.WriteString(w, "first ")
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-r.Context().Done():
+			_, _ = io.WriteString(w, "cut")
+		case <-time.After(timeout):
+			_, _ = io.WriteString(w, "second")
+		}
+	})))
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprint(conn, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n")
+	time.Sleep(timeout / 6)
+	fmt.Fprint(conn, "0\r\n\r\n")
+	// A safety net, not a measurement.
+	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if b, err := io.ReadAll(resp.Body); err != nil || string(b) != "first second" || resp.Close {
+		t.Fatalf("stream = %q, %v, connection closing: %v; want both parts and a connection to reuse", b, err, resp.Close)
 	}
 }

@@ -12,6 +12,8 @@ export interface Refusal {
   code: string;
   error?: string;
   min_length?: number;
+  /** The Retry-After header, in seconds. */
+  retry_after?: number;
   /** For "second_factor_required" (RFC FA P6): the passkey offer to answer,
    *  and whether an authenticator code would do instead. */
   webauthn?: { ceremony: string; publicKey: Record<string, unknown> };
@@ -50,6 +52,7 @@ export async function call<T>(fetchImpl: typeof fetch, method: string, path: str
       code: typeof p.code === "string" ? p.code : "refused",
       error: p.error,
       min_length: p.min_length,
+      retry_after: Number(r.headers.get("Retry-After")) || undefined,
       webauthn: p.webauthn,
       otp: p.otp,
     },
@@ -200,6 +203,10 @@ export const totpRemove = (current_password: string, otp: string, f: typeof fetc
 export function refusalText(r: Refusal, t: AccessT = englishAccessT): string {
   if (r.code === "password_too_short" && r.min_length) {
     return t("access.signin.refusal.password_too_short_min", { min: r.min_length });
+  }
+  // The server is only busy: nobody is held back for minutes.
+  if (r.code === "too_many_attempts" && r.retry_after && r.retry_after <= 10) {
+    return t("access.signin.refusal.too_many_attempts_busy");
   }
   const key = `access.signin.refusal.${r.code}`;
   return Object.hasOwn(accessSignin, key) ? t(key as keyof typeof accessSignin) : t("access.signin.refusal.other");

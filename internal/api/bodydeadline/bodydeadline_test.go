@@ -3,10 +3,12 @@ package bodydeadline
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -94,5 +96,37 @@ func TestSet_ARequestWhoseBodyArrivedOutlivesTheDeadline(t *testing.T) {
 				t.Fatalf("answer = %q, want it served past the deadline", got)
 			}
 		})
+	}
+}
+
+// The end of a chunked body can arrive after the value the decoder stops at. A
+// handler that answers once, however late, is still answered for.
+func TestSet_ALateAnswerIsDeliveredWhenTheBodyWasNotReadToItsEnd(t *testing.T) {
+	code, got := send(t, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n", func(w http.ResponseWriter, r *http.Request) {
+		var v map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(2 * short)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "served")
+	})
+	if code != http.StatusOK || got != "served" {
+		t.Fatalf("answer = %d %q, want 200 served", code, got)
+	}
+}
+
+func TestBuffer_GivesWhatArrivedAndThenTheError(t *testing.T) {
+	for _, tc := range []struct {
+		body, want string
+		tooLarge   bool
+	}{{"1234", "1234", false}, {"12345", "1234", true}} {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
+		Buffer(httptest.NewRecorder(), r, 4, 0)
+		b, err := io.ReadAll(r.Body)
+		var tooLarge *http.MaxBytesError
+		if string(b) != tc.want || errors.As(err, &tooLarge) != tc.tooLarge || (err != nil) != tc.tooLarge {
+			t.Errorf("%q under a limit of 4: %q, %v", tc.body, b, err)
+		}
 	}
 }
