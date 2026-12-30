@@ -37,6 +37,7 @@ import (
 	"sync"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/streamwrite"
 )
 
 // maxHTTPRequestBodyBytes caps each Streamable HTTP request body.
@@ -197,7 +198,9 @@ func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
 
 	var responseWriter io.Writer
 	if useSSE {
-		responseWriter = newSSEWriter(w)
+		sse := newSSEWriter(w)
+		defer sse.out.Finish()
+		responseWriter = sse
 	} else {
 		responseWriter = newJSONWriter(w)
 	}
@@ -269,13 +272,18 @@ func (j *jsonWriter) Write(b []byte) (int, error) {
 // SSE frame per notifications/loomcycle/run_event followed by a final
 // SSE frame for the tools/call response. Each frame triggers a Flush
 // so the client sees events in real time.
+//
+// A run's events are written on its loop, so a client that stops reading would
+// hold the run: each frame has a deadline (streamwrite), and a miss cancels the
+// request as a disconnect does.
 type sseWriter struct {
 	w    http.ResponseWriter
+	out  *streamwrite.Writer
 	buf  bytes.Buffer
 	once sync.Once
 }
 
-func newSSEWriter(w http.ResponseWriter) *sseWriter { return &sseWriter{w: w} }
+func newSSEWriter(w http.ResponseWriter) *sseWriter { return &sseWriter{w: w, out: streamwrite.New(w)} }
 
 func (s *sseWriter) Write(b []byte) (int, error) {
 	s.once.Do(func() {
@@ -292,11 +300,11 @@ func (s *sseWriter) Write(b []byte) (int, error) {
 		frame := append([]byte("data: "), s.buf.Bytes()...)
 		frame = append(frame, '\n', '\n')
 		s.buf.Reset()
-		if _, err := s.w.Write(frame); err != nil {
+		if _, err := s.out.Write(frame); err != nil {
 			return 0, err
 		}
-		if f, ok := s.w.(http.Flusher); ok {
-			f.Flush()
+		if err := s.out.Flush(); err != nil {
+			return 0, err
 		}
 		return len(b), nil
 	}

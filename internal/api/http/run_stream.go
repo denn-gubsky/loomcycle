@@ -252,9 +252,9 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request) {
 		"run_id":     runID,
 		"session_id": run.SessionID,
 	})
-	// The SSE writer never returns an error from send (it buffers + flushes),
-	// so the visitor always returns nil; the tail ends on ctx (disconnect) or
-	// terminal status.
+	// send reports no error, so the visitor always returns nil; the tail ends
+	// on ctx (a disconnect, or a client that stopped reading) or terminal
+	// status.
 	_ = s.streamRunEvents(r.Context(), runID, fromSeq, func(pe providers.Event) error {
 		stream.send(pe)
 		return nil
