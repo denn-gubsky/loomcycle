@@ -125,8 +125,7 @@ func (s *Server) redeemInvitation(ctx context.Context, g config.AuthGate, a auth
 		return refuse("invite_address_not_authoritative")
 	}
 	// The identity map decides the tenant, as at every sign-in.
-	fresh, err := identity.Resolve(g.Name, g.Identity, a)
-	if err != nil || fresh.TenantID != inv.TenantID {
+	if _, err := identity.Subject(g.Name, g.Identity, a); err != nil || !identity.MayLandIn(g.Identity, a, inv.TenantID) {
 		return refuse("invite_wrong_tenant")
 	}
 	if inv.IssuedByManager {
@@ -148,7 +147,8 @@ func (s *Server) redeemInvitation(ctx context.Context, g config.AuthGate, a auth
 		return identity.Target{}, false, err
 	}
 	ended, redeemed, err := s.store.GateInvitationRedeem(ctx, inv.ID, store.UserIdentityRow{TenantID: inv.TenantID, Subject: inv.Subject,
-		Gate: g.Name, Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: true, CreatedAt: now})
+		Gate: g.Name, Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: true, CreatedAt: now,
+		LandedBy: landedBy(g.Identity, a, store.IdentityLandedByInvitation)})
 	if err != nil {
 		return identity.Target{}, false, err
 	}
@@ -478,6 +478,11 @@ func (s *Server) handleCreateGateInvitation(w http.ResponseWriter, r *http.Reque
 			"this gate's provider is not trusted for that address's domain (identity_map.invitation_domains)")
 		return
 	}
+	if !gate.Identity.InvitableDomain(emailDomain(inv.EmailNorm), tenant) {
+		writeJSONError(w, http.StatusBadRequest, "email_domain_not_allowed",
+			"this gate takes no invitations for that address's domain in this tenant")
+		return
+	}
 	if inv.Note, ok = guestNote(w, req.Note); !ok {
 		return
 	}
@@ -734,7 +739,7 @@ func (s *Server) invitedNewUser(w http.ResponseWriter, ctx context.Context, call
 	}
 	n.Groups = groups
 	status := "active"
-	if caller == gateCallerManager && g.Identity.NewUser.Status == store.UserStatusPending {
+	if caller == gateCallerManager && g.Identity.NewUsersWait(inv.TenantID) {
 		status = store.UserStatusPending
 	}
 	n.User = &store.UserRow{TenantID: inv.TenantID, Subject: inv.Subject, AccessMode: mode, Status: status,

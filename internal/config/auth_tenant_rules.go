@@ -1,0 +1,277 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// RFC JK: one OIDC gate that sends people to different tenants.
+//
+//	identity_map:
+//	  tenants: [staff, customer-a, customer-b]
+//	  rules:
+//	    - { claim: hd, equals: example.com, tenant: staff, provision: auto }
+//	  invitations: true
+//	  otherwise: refuse                  # or { tenant: lobby }
+//
+// A claim rule owns its accounts: it is asked before an account's link and
+// before an invitation, so no other tenant's operator can take one by inviting
+// it first. A stranger no rule names is refused, or waits for approval.
+
+// workspaceDomainClaim is Google's statement of the Workspace an account
+// belongs to.
+const workspaceDomainClaim = "hd"
+
+// AuthTenantRuleConfig is one entry of identity_map.rules.
+type AuthTenantRuleConfig struct {
+	// Claim and Equals are compared exactly with the signed claim.
+	Claim  string `yaml:"claim"`
+	Equals string `yaml:"equals"`
+	// Tenant is one of identity_map.tenants.
+	Tenant    string             `yaml:"tenant"`
+	Provision string             `yaml:"provision,omitempty"`
+	NewUser   *AuthNewUserConfig `yaml:"new_user,omitempty"`
+}
+
+// UnmarshalYAML refuses a key a rule does not take: a misspelled one would
+// leave the rule at a default nobody chose.
+func (r *AuthTenantRuleConfig) UnmarshalYAML(n *yaml.Node) error {
+	if err := strictInlineKeys(n, "identity_map.rules entry", reflect.TypeOf(*r)); err != nil {
+		return err
+	}
+	type plain AuthTenantRuleConfig
+	return n.Decode((*plain)(r))
+}
+
+// AuthOtherwiseConfig is identity_map.otherwise: the word refuse, or the
+// tenant where people no rule knows wait for approval.
+type AuthOtherwiseConfig struct {
+	Tenant string `yaml:"tenant"`
+}
+
+// UnmarshalYAML takes `refuse` or `{ tenant: <id> }`.
+func (o *AuthOtherwiseConfig) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if strings.TrimSpace(n.Value) == "refuse" {
+			*o = AuthOtherwiseConfig{}
+			return nil
+		}
+	case yaml.MappingNode:
+		if err := strictInlineKeys(n, "identity_map.otherwise", reflect.TypeOf(*o)); err != nil {
+			return err
+		}
+		type plain AuthOtherwiseConfig
+		if err := n.Decode((*plain)(o)); err != nil {
+			return err
+		}
+		if strings.TrimSpace(o.Tenant) != "" {
+			return nil
+		}
+	}
+	return errors.New("identity_map.otherwise: want refuse, or { tenant: <id> }")
+}
+
+// AuthTenantRule is a validated claim rule.
+type AuthTenantRule struct {
+	Claim     string
+	Equals    string
+	Tenant    string
+	Provision string
+	NewUser   AuthNewUser
+}
+
+// SeveralTenants reports whether the map chooses among tenants by rules.
+func (m *AuthIdentityMap) SeveralTenants() bool { return m != nil && len(m.Tenants) > 0 }
+
+// ForRule is the map as it applies to an account rule r owns: one tenant, with
+// the rule's own provisioning.
+func (m *AuthIdentityMap) ForRule(r AuthTenantRule) *AuthIdentityMap {
+	return m.forTenant(r.Tenant, r.Provision, r.NewUser)
+}
+
+// ForOtherwise is the map as it applies to an account no rule, link or
+// invitation knows. ok is false when such an account is refused.
+func (m *AuthIdentityMap) ForOtherwise() (*AuthIdentityMap, bool) {
+	if m.OtherwiseTenant == "" {
+		return nil, false
+	}
+	nu := m.NewUser
+	nu.Status = UserStatusPending
+	return m.forTenant(m.OtherwiseTenant, ProvisionAuto, nu), true
+}
+
+// ForLinked is the map as it applies to an account linked in tenant already.
+func (m *AuthIdentityMap) ForLinked(tenant string) *AuthIdentityMap {
+	return m.forTenant(tenant, ProvisionNever, m.NewUser)
+}
+
+func (m *AuthIdentityMap) forTenant(tenant, provision string, nu AuthNewUser) *AuthIdentityMap {
+	out := *m
+	out.Tenants, out.Rules, out.OtherwiseTenant = nil, nil, ""
+	out.Tenant, out.Provision, out.NewUser = tenant, provision, nu
+	return &out
+}
+
+// RuleNames reports whether a claim rule sends accounts to tenant.
+func (m *AuthIdentityMap) RuleNames(tenant string) bool {
+	return m != nil && slices.ContainsFunc(m.Rules, func(r AuthTenantRule) bool { return r.Tenant == tenant })
+}
+
+// NewUsersWait reports whether the gate makes new users of tenant wait for
+// approval, by any of the ways it makes them.
+func (m *AuthIdentityMap) NewUsersWait(tenant string) bool {
+	if m == nil {
+		return false
+	}
+	return m.NewUser.Status == UserStatusPending || (m.OtherwiseTenant != "" && m.OtherwiseTenant == tenant) ||
+		slices.ContainsFunc(m.Rules, func(r AuthTenantRule) bool {
+			return r.Tenant == tenant && r.NewUser.Status == UserStatusPending
+		})
+}
+
+// InvitableDomain reports whether an address of domain may be invited into
+// tenant: an organisation's domain belongs to the tenant its hd rule names.
+func (m *AuthIdentityMap) InvitableDomain(domain, tenant string) bool {
+	if m == nil {
+		return false
+	}
+	for _, r := range m.Rules {
+		if r.Claim == workspaceDomainClaim && r.Equals == domain {
+			return r.Tenant == tenant
+		}
+	}
+	return true
+}
+
+// resolveTenantRules fills out from tenants, rules and otherwise.
+func resolveTenantRules(where string, m *AuthIdentityMapConfig, floor AuthNewUser, trusted bool, out *AuthIdentityMap) error {
+	for _, k := range []struct {
+		key string
+		set bool
+	}{
+		{"tenant", m.Tenant != ""},
+		{"tenant_claim", m.TenantClaim != ""},
+		{"allowed_tenants", len(m.AllowedTenants) > 0},
+		{"provision", m.Provision != ""},
+		{"new_user", m.NewUser != nil},
+		{"groups", m.Groups != nil},
+	} {
+		if k.set {
+			return fmt.Errorf("%s: %s does not apply together with tenants (provision and new_user go on each rule)", where, k.key)
+		}
+	}
+	if len(m.Tenants) > maxIdentityMapEntries || len(m.Rules) > maxIdentityMapEntries {
+		return fmt.Errorf("%s: at most %d tenants and as many rules", where, maxIdentityMapEntries)
+	}
+	for _, t := range m.Tenants {
+		t = strings.TrimSpace(t)
+		if !validIdentityTenant(t) {
+			return fmt.Errorf("%s.tenants: %q is not a tenant id (letters, digits, - and _, at most 64)", where, t)
+		}
+		if slices.Contains(out.Tenants, t) {
+			return fmt.Errorf("%s.tenants: %q is listed twice", where, t)
+		}
+		out.Tenants = append(out.Tenants, t)
+	}
+	listed := func(at, t string) error {
+		if !slices.Contains(out.Tenants, t) {
+			return fmt.Errorf("%s: tenant %q is not one of %s.tenants", at, t, where)
+		}
+		return nil
+	}
+	for i, rc := range m.Rules {
+		at := fmt.Sprintf("%s.rules[%d]", where, i)
+		r, err := resolveTenantRule(at, rc, floor, trusted)
+		if err != nil {
+			return err
+		}
+		if err := listed(at, r.Tenant); err != nil {
+			return err
+		}
+		if slices.ContainsFunc(out.Rules, func(o AuthTenantRule) bool { return o.Claim == r.Claim && o.Equals == r.Equals }) {
+			return fmt.Errorf("%s: an earlier rule has the same claim and value", at)
+		}
+		out.Rules = append(out.Rules, r)
+	}
+	if m.Otherwise != nil && m.Otherwise.Tenant != "" {
+		out.OtherwiseTenant = strings.TrimSpace(m.Otherwise.Tenant)
+		if err := listed(where+".otherwise", out.OtherwiseTenant); err != nil {
+			return err
+		}
+	}
+	// What a user starts with where no rule says otherwise.
+	out.NewUser = floor
+	return nil
+}
+
+func resolveTenantRule(at string, rc AuthTenantRuleConfig, floor AuthNewUser, trusted bool) (AuthTenantRule, error) {
+	r := AuthTenantRule{Claim: strings.TrimSpace(rc.Claim), Equals: strings.TrimSpace(rc.Equals), Tenant: strings.TrimSpace(rc.Tenant)}
+	switch {
+	case r.Claim == EmailDomainClaim:
+		return r, fmt.Errorf("%s.claim: the domain of an address does not say who controls the account; "+
+			"use a claim the provider signs about it (hd on Google)", at)
+	case !identityClaimRE.MatchString(r.Claim):
+		return r, fmt.Errorf("%s.claim: %q is not a claim name", at, r.Claim)
+	case r.Equals == "":
+		return r, fmt.Errorf("%s.equals: required, the one value the claim must have", at)
+	}
+	if r.Claim == workspaceDomainClaim {
+		// Google sends it in lower case, and the comparison is exact.
+		r.Equals = strings.ToLower(r.Equals)
+		if !domainRE.MatchString(r.Equals) {
+			return r, fmt.Errorf("%s.equals: %q is not a domain", at, rc.Equals)
+		}
+	}
+	switch p := strings.TrimSpace(rc.Provision); p {
+	case "":
+		r.Provision = ProvisionKnown
+	case ProvisionNever, ProvisionKnown, ProvisionAuto:
+		r.Provision = p
+	default:
+		return r, fmt.Errorf("%s.provision: %q (want never, known or auto)", at, p)
+	}
+	if rc.NewUser != nil && rc.NewUser.TokenTTL != "" {
+		return r, fmt.Errorf("%s.new_user.token_ttl: does not apply to a rule; set auth.lifecycle.new_user.token_ttl", at)
+	}
+	nu, err := mergeNewUser(at+".new_user", floor, rc.NewUser)
+	if err != nil {
+		return r, err
+	}
+	if what := raisesFloor(nu, floor); what != "" && !trusted {
+		return r, fmt.Errorf("%s.new_user: %s goes beyond auth.lifecycle.new_user and needs trusted: true on the gate", at, what)
+	}
+	r.NewUser = nu
+	return r, nil
+}
+
+// checkTenantRules checks the rules against the gate's kind and preset.
+func checkTenantRules(gate, kind, preset string, m *AuthIdentityMapConfig) error {
+	where := "auth.gates." + gate + ".identity_map"
+	if len(m.Tenants) == 0 {
+		if len(m.Rules) > 0 || m.Otherwise != nil {
+			return fmt.Errorf("%s: rules and otherwise apply only with tenants", where)
+		}
+		return nil
+	}
+	if kind != AuthGateKindOIDC {
+		return fmt.Errorf("%s.tenants: applies only to kind: oidc", where)
+	}
+	for i, r := range m.Rules {
+		// Any Google account may reach the gate, so a rule may rest only on
+		// what Google says about who controls the account.
+		if preset == OIDCPresetGoogle && strings.TrimSpace(r.Claim) != workspaceDomainClaim {
+			return fmt.Errorf("%s.rules[%d].claim: preset google takes only %s, the account's Workspace domain", where, i, workspaceDomainClaim)
+		}
+		if m.Invitations && strings.TrimSpace(r.Provision) == ProvisionNever {
+			return fmt.Errorf("%s.rules[%d].provision: never admits only accounts that are linked already, "+
+				"so with invitations: true use known or auto", where, i)
+		}
+	}
+	return nil
+}

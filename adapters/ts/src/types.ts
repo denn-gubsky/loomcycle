@@ -4446,6 +4446,12 @@ export interface AuthGate {
   tenant?: string;
   tenant_claim?: string;
   provision?: string;
+  /** A gate with several tenants (RFC JK): the tenants it may use, the claim
+   *  rules in the order they are asked, and its last rule — `refuse`, or the
+   *  tenant where people no rule knows wait for approval. */
+  tenants?: string[];
+  rules?: AuthGateRule[];
+  otherwise?: string;
   /** An external gate's signing key. */
   key?: AuthGateKey;
   callback_url?: string;
@@ -4454,6 +4460,15 @@ export interface AuthGate {
   probe?: AuthGateProbe;
   /** An external gate's removal timing. */
   on_removed?: AuthGateRemoval;
+}
+
+/** One claim rule of a gate with several tenants: an account whose signed
+ *  `claim` has exactly the value `equals` belongs to `tenant`. */
+export interface AuthGateRule {
+  claim: string;
+  equals: string;
+  tenant: string;
+  provision: string;
 }
 
 /** An external gate's key as configured: algorithm, key id and fingerprint,

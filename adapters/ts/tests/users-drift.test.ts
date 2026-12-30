@@ -100,6 +100,7 @@ const PAIRS: Array<[string, [string, string], string[]?]> = [
   ["AuthGate", [EXTERNAL, "authgateEntry"]],
   ["AuthGateKey", [EXTERNAL, "authgateKey"]],
   ["AuthGateRemoval", [EXTERNAL, "authgateRemove"]],
+  ["AuthGateRule", [EXTERNAL, "authgateRule"]],
   ["AuthGateProbe", [EXTERNAL, "authgateProbe"]],
   ["AuthInvite", [MANAGE, "wireInvite"]],
   // The tenant rides opts.tenant; the client puts it in the body.

@@ -116,14 +116,14 @@ func testUserIdentityRecordLoginReplacesTheGatesAddress(t *testing.T, s store.St
 		t.Fatal(err)
 	}
 	at := pwgT0.Add(time.Hour)
-	if err := s.UserIdentityRecordLogin(ctx, "oidc", row.Issuer, "sub-9", "alice@new.example", false, at); err != nil {
+	if err := s.UserIdentityRecordLogin(ctx, "oidc", row.Issuer, "sub-9", "alice@new.example", false, "", at); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.UserIdentityGet(ctx, "oidc", row.Issuer, "sub-9")
 	if err != nil || got.Email != "alice@new.example" || got.EmailVerified || !got.LastLoginAt.Equal(at) {
 		t.Fatalf("after the login = %+v err=%v, want the new unverified address and the login time", got, err)
 	}
-	if err := s.UserIdentityRecordLogin(ctx, "oidc", row.Issuer, "nobody", "", false, at); !pwgNotFound(err) {
+	if err := s.UserIdentityRecordLogin(ctx, "oidc", row.Issuer, "nobody", "", false, "", at); !pwgNotFound(err) {
 		t.Fatalf("an unknown identity: %v, want not-found", err)
 	}
 }

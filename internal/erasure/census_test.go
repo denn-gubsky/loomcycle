@@ -171,6 +171,8 @@ var storeCensus = map[string]decision{
 	"user_identity_unlinks.subject":          signIn(store.AuthFamilyUnlinkedAccounts),
 	"user_identity_unlinks.external_subject": signIn(store.AuthFamilyUnlinkedAccounts),
 	"user_identity_unlinks.by_operator":      kind,
+	"user_identity_unlinks.landed_by":        kind,
+	"user_identities.landed_by":              kind,
 
 	"retention_overrides.set_by":           author,
 	"runs.user_id":                         {erased, "chats", nil},

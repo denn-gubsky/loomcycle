@@ -86,7 +86,7 @@ type gateExecer interface {
 
 // ---- identities ------------------------------------------------------------
 
-const identityCols = `tenant_id, subject, gate, issuer, external_subject, email, email_verified, created_at, last_login_at`
+const identityCols = `tenant_id, subject, gate, issuer, external_subject, email, email_verified, created_at, last_login_at, landed_by`
 
 type gateScanner interface {
 	Scan(dest ...any) error
@@ -97,7 +97,7 @@ func scanIdentity(row gateScanner) (store.UserIdentityRow, error) {
 	var created int64
 	var lastLogin sql.NullInt64
 	if err := row.Scan(&r.TenantID, &r.Subject, &r.Gate, &r.Issuer, &r.ExternalSubject,
-		&r.Email, &r.EmailVerified, &created, &lastLogin); err != nil {
+		&r.Email, &r.EmailVerified, &created, &lastLogin, &r.LandedBy); err != nil {
 		return store.UserIdentityRow{}, err
 	}
 	r.CreatedAt = time.Unix(0, created).UTC()
@@ -108,9 +108,9 @@ func scanIdentity(row gateScanner) (store.UserIdentityRow, error) {
 func insertIdentity(ctx context.Context, q gateExecer, row store.UserIdentityRow) error {
 	_, err := q.ExecContext(ctx, `
 		INSERT INTO user_identities (`+identityCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.TenantID, row.Subject, row.Gate, row.Issuer, row.ExternalSubject,
-		row.Email, gateBool(row.EmailVerified), gateStamp(row.CreatedAt).UnixNano(), gateNanos(row.LastLoginAt))
+		row.Email, gateBool(row.EmailVerified), gateStamp(row.CreatedAt).UnixNano(), gateNanos(row.LastLoginAt), row.LandedBy)
 	if err != nil {
 		if gateUniqueViolation(err) {
 			return &store.ErrConflict{Kind: "user_identity", ID: row.ExternalSubject}
@@ -202,11 +202,11 @@ func (s *Store) UserIdentityTouchLogin(ctx context.Context, gate, issuer, extern
 }
 
 // UserIdentityRecordLogin implements store.AuthIdentityStore.
-func (s *Store) UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, at time.Time) error {
+func (s *Store) UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, landedBy string, at time.Time) error {
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE user_identities SET last_login_at = ?, email = ?, email_verified = ?
+		UPDATE user_identities SET last_login_at = ?, email = ?, email_verified = ?, landed_by = COALESCE(NULLIF(?, ''), landed_by)
 		WHERE gate = ? AND issuer = ? AND external_subject = ?`,
-		gateStamp(at).UnixNano(), email, gateBool(emailVerified), gate, issuer, externalSubject)
+		gateStamp(at).UnixNano(), email, gateBool(emailVerified), landedBy, gate, issuer, externalSubject)
 	if err != nil {
 		return fmt.Errorf("user identity record login: %w", err)
 	}
@@ -1197,6 +1197,11 @@ func (s *Store) UserIdentityLink(ctx context.Context, row store.UserIdentityRow,
 // UserIdentityUnlinkListSubject implements store.AuthIdentityStore.
 func (s *Store) UserIdentityUnlinkListSubject(ctx context.Context, tenantID, subject string) ([]store.UserIdentityUnlinkRow, error) {
 	return sqlshared.UserIdentityUnlinkListSubject(ctx, s.shared(), tenantID, subject)
+}
+
+// UserIdentityUnlinkListAccount implements store.AuthIdentityStore.
+func (s *Store) UserIdentityUnlinkListAccount(ctx context.Context, gate, issuer, externalSubject string) ([]store.UserIdentityUnlinkRow, error) {
+	return sqlshared.UserIdentityUnlinkListAccount(ctx, s.shared(), gate, issuer, externalSubject)
 }
 
 // UserIdentityUnlinkListAll implements store.AuthIdentityStore.

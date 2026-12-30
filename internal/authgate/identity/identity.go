@@ -110,6 +110,33 @@ func Tenant(m *config.AuthIdentityMap, a authgate.Assertion) (string, error) {
 	return t, nil
 }
 
+// MatchRule returns the claim rule that owns the account and its position in
+// the list, from 1. The first that matches wins (RFC JK).
+func MatchRule(m *config.AuthIdentityMap, a authgate.Assertion) (config.AuthTenantRule, int, bool) {
+	if m != nil {
+		for i, r := range m.Rules {
+			if v, ok := claimString(a, r.Claim); ok && v == r.Equals {
+				return r, i + 1, true
+			}
+		}
+	}
+	return config.AuthTenantRule{}, 0, false
+}
+
+// MayLandIn reports whether the map lets the account be linked in tenant by
+// an invitation or by its own person. On a gate with several tenants an
+// account a rule owns belongs to that rule's tenant alone.
+func MayLandIn(m *config.AuthIdentityMap, a authgate.Assertion, tenant string) bool {
+	if !m.SeveralTenants() {
+		t, err := Tenant(m, a)
+		return err == nil && t == tenant
+	}
+	if r, _, ok := MatchRule(m, a); ok {
+		return r.Tenant == tenant
+	}
+	return m.LandsIn(tenant)
+}
+
 // Subject builds the loomcycle subject "<gate>:<value>" (D5) from the
 // configured subject claim (sub by default, read from the assertion's own
 // Subject when the gate sent no claims).
