@@ -458,6 +458,11 @@ running `protoc` on a fresh checkout.
   then follows the run live (the twin of HTTP
   `GET /v1/runs/{run_id}/stream?from_seq=`), and `GetTranscript`
   returns the whole persisted event log.
+  `StreamRun` checks its caller again every 30 seconds and ends, with
+  status `OK` as on a disconnect, once the token is revoked or may no
+  longer read the run. An `OK` end is therefore no proof that the run
+  ended: read its status, or call again, and a revoked token answers
+  `UNAUTHENTICATED`.
 - **No twin of `GET /v1/_me`.** A gRPC caller cannot read its own
   principal, nor the `git_author` that route carries; read it over HTTP.
 - **TS gRPC adapter not yet shipped.** TS callers stay on HTTP+SSE
