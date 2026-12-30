@@ -567,7 +567,8 @@ grants, what started the walk decides whether anything narrows them:
 |---|---|
 | a person (HTTP, gRPC, MCP), a schedule or an inbound webhook | its definition's grants, as a direct run of that agent does |
 | a run (`TeamDef op=run` from an agent) | only what both its definition and that run hold |
-| a channel subscription | none of these |
+| a channel subscription, when a person promoted the team | its definition's grants, as above |
+| a channel subscription, when anything else promoted it | none of these |
 
 The starter's access-control rules bind every member in each case. When a
 starting run narrowed a workspace or Git grant, the refusal says so.
@@ -608,13 +609,21 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
   before the promoter's confinement was recorded runs isolated, and one promoted
   before the promoter's identity was recorded runs without rules; both log once,
   and promoting the team again fixes either.
-- **A subscribed walk's members hold no grant a starting run would have to
-  hold**: no workspace, Git network, crypto, webhook, document sync, restore,
-  release or design-system grant, whatever their definitions say. Any run that
-  may publish to the channel starts the walk, and it must not gain through a
-  member what it does not hold itself. Start the team by hand, from a schedule or
-  from an inbound webhook for its members to hold their own
-  ([What a member may do](#what-a-member-may-do)).
+- **Who promoted the team decides what a subscribed walk's members hold.** When a
+  person did (an operator or a member, signed in, outside a run), each member
+  holds its own definition's workspace, Git network, crypto, webhook, document
+  sync, restore, release and design-system grants, still bound by that person's
+  access-control rules. Otherwise the members hold none of these: a run promoted
+  the team, sign-in was off, the team comes from the yaml, or the promoter was
+  not recorded. To give them, promote the team while signed in, outside a run. A
+  yaml team cannot be promoted over the API: create the team there instead.
+
+  ⚠️ **Any run that may publish to the source channel then sets off members with
+  those grants**, even if it holds none itself, and its message is their input.
+  Before you promote such a team, check which agents may publish to the channel.
+- **Subscribed walks run as one system user** (`_system`), so no person's own
+  credentials are used. What is kept per user, a durable workspace for example,
+  is shared by all subscribed teams of the tenant.
 - **A failing walk backs off** (exponential, capped at 10 minutes, cleared by a
   success). A failed walk does not ack its source, so without this a poison
   message would drive the same failure every tick.
