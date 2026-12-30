@@ -517,7 +517,7 @@ func (s *Server) fileTwinVolumeTarget(ctx context.Context, op, to, dynRoot strin
 			"Create it with volumedef op=create, or name one volumedef list shows.")
 	case errors.Is(err, store.ErrVolumeCorrupt):
 		slog.ErrorContext(ctx, "file: the stored volume cannot be used", "volume", name, "tenant", tenant, "err", err)
-		return refuse(tools.CategoryBusiness, fmt.Sprintf("file: "+op+": volume %q has an unreadable record", name), "")
+		return refuse(tools.CategoryBusiness, fmt.Sprintf("file: "+op+": volume %q has an unreadable record", name), "Ask an operator to repair the volume.")
 	case err != nil:
 		slog.WarnContext(ctx, "file: reading a volume failed", "volume", name, "tenant", tenant, "err", err)
 		return refuse(tools.CategoryTransient, "file: "+op+": could not read the volume", "Try again.")
@@ -526,7 +526,7 @@ func (s *Server) fileTwinVolumeTarget(ctx context.Context, op, to, dynRoot strin
 		Mode string `json:"mode"`
 	}
 	if err := json.Unmarshal(row.Definition, &body); err != nil {
-		return refuse(tools.CategoryBusiness, fmt.Sprintf("file: "+op+": volume %q has an unreadable record", name), "")
+		return refuse(tools.CategoryBusiness, fmt.Sprintf("file: "+op+": volume %q has an unreadable record", name), "Ask an operator to repair the volume.")
 	}
 	if body.Mode == "ro" {
 		return refuse(tools.CategoryPermission, fmt.Sprintf("file: "+op+": volume %q is read-only", name), "Name a read-write volume.")

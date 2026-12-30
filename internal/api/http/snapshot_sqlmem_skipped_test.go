@@ -126,7 +126,7 @@ func TestRestoreSnapshot_GoesOnWhenTheCallerIsGone(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = dst.Close() })
 			srv.sqlMem = dst
-			var log bytes.Buffer
+			var log syncBuffer
 			old := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 			defer slog.SetDefault(old)

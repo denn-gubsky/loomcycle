@@ -942,8 +942,9 @@ func (s *Server) applySCIMUser(w http.ResponseWriter, r *http.Request, c scimCtx
 		if errors.Is(err, errAccountUnlinked) {
 			// Not a fault to repeat: it answers the same until somebody links
 			// the account again.
-			scimError(w, http.StatusForbidden, "", "the user's account was unlinked from this gate, so the change was applied "+
-				"only where it takes access away; an operator links the account again")
+			scimError(w, http.StatusForbidden, "", "the user's account was unlinked from this gate and was not linked again. "+
+				"If an operator unlinked it, the user joins no group and only changes that take access away reach their access; "+
+				"if the user unlinked it, group changes are applied. An operator links the account again")
 			return
 		}
 		if err != nil {

@@ -378,11 +378,33 @@ func (v *VolumeDef) execCreateEphemeral(ctx context.Context, in volumeDefInput, 
 	resp, err := v.recordEphemeral(ctx, set, rootRunID, in.Name, path, mode)
 	if err != nil {
 		// The sweeper finds ephemeral directories by their rows, so one this
-		// call made but could not record would never be removed.
-		undo()
-		return volumeStoreFault(ctx, "create", in.Name, "the volume was not created", err), nil
+		// call made but could not record would never be removed. It is removed
+		// only while no row names it: the upsert can commit before its re-read
+		// fails. Looked up as on the persistent path, on a ctx that a cancel
+		// cannot turn into a false "not there".
+		outcome := "whether the volume was written is not known"
+		if v.ephemeralAbsent(context.WithoutCancel(ctx), rootRunID, in.Name) {
+			undo()
+			outcome = "the volume was not created"
+		}
+		return volumeStoreFault(ctx, "create", in.Name, outcome, err), nil
 	}
 	return okJSON(resp)
+}
+
+// ephemeralAbsent reports whether the store answered that the run tree has no
+// row for name. A lookup that fails is no such answer.
+func (v *VolumeDef) ephemeralAbsent(ctx context.Context, rootRunID, name string) bool {
+	recorded, err := v.Store.EphemeralVolumeListByRun(ctx, rootRunID)
+	if err != nil {
+		return false
+	}
+	for _, r := range recorded {
+		if r.Name == name {
+			return false
+		}
+	}
+	return true
 }
 
 // refuseEphemeralDuplicate reports whether an ephemeral create of name must
