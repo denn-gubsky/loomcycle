@@ -15,6 +15,22 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
+// runSetTests are the deletes that take whole runs: a run tree, and a session.
+func runSetTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"DeleteRunSetRemovesExactlyTheSetsRows", testDeleteRunSetRemovesExactlyTheSetsRows},
+		{"DeleteSessionCascadeRemovesWhatDeleteRunSetDoes", testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes},
+		{"DeleteRunSetRefusesALiveSet", testDeleteRunSetRefusesALiveSet},
+		{"DeleteRunSetRemovesANamedSessionOnlyWhenEmpty", testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty},
+	}
+}
+
 // runSetFixture is one tenant's worth of rows in every table DeleteRunSet
 // touches, plus the usage ledger it must leave alone. census() LISTS those
 // tables, so a test compares what is stored before and after a delete rather
