@@ -30,8 +30,8 @@ import (
 //     TABLESPACE — code-load, connect-out, or privilege/config changes whose
 //     leading CREATE/ALTER is otherwise legal for tables.
 //   - a denied server-side FUNCTION nested inside an allowed SELECT
-//     (pg_read_file, lo_import, dblink, …) — leading SELECT is legal, the call
-//     is the escape.
+//     (pg_read_file, lo_import, dblink, pg_advisory_lock, …) — leading SELECT is
+//     legal, the call is the escape.
 
 // pgDangerousDDLRe matches CREATE/ALTER forms whose leading keyword is in the
 // exec allow-set but which reach outside table storage. Anchored at the start
@@ -41,8 +41,16 @@ var pgDangerousDDLRe = regexp.MustCompile(
 )
 
 // pgServerFnNames is the alternation of denied server-side function names
-// (file I/O, large-object I/O, cross-database links).
-const pgServerFnNames = `pg_read_file|pg_read_binary_file|pg_stat_file|pg_ls_dir|pg_ls_logdir|pg_ls_waldir|pg_ls_tmpdir|lo_import|lo_export|lo_get|lo_put|lo_from_bytea|dblink|dblink_connect|dblink_exec`
+// (file I/O, large objects, cross-database links). Large objects are refused
+// whole: they sit outside the scope's schema, its quota and its drop.
+const pgServerFnNames = `pg_read_file|pg_read_binary_file|pg_stat_file|pg_ls_dir|pg_ls_logdir|pg_ls_waldir|pg_ls_tmpdir|lo_import|lo_export|lo_get|lo_put|lo_from_bytea|lo_creat|lo_create|lo_open|lo_close|loread|lowrite|lo_lseek|lo_lseek64|lo_tell|lo_tell64|lo_truncate|lo_truncate64|lo_unlink|dblink|dblink_connect|dblink_exec`
+
+// pgAdvisoryFnPattern matches every advisory-lock function (pg_advisory_lock,
+// pg_try_advisory_xact_lock_shared, pg_advisory_unlock_all, …). Their locks are
+// shared by the whole server, the runtime's own provisioning locks included.
+const pgAdvisoryFnPattern = `pg_(?:try_)?advisory_\w+`
+
+var pgAdvisoryFnRe = regexp.MustCompile(`^` + pgAdvisoryFnPattern + `$`)
 
 // pgServerFnRe matches a call to a denied server-side function anywhere in the
 // statement. Applied to maskStringLiterals output so a value mentioning the
@@ -54,7 +62,7 @@ const pgServerFnNames = `pg_read_file|pg_read_binary_file|pg_stat_file|pg_ls_dir
 // mirrors the sqlite loadExtensionRe handling of quoted forms (an avoidable
 // asymmetry otherwise, and a live escape against a mis-provisioned role).
 var pgServerFnRe = regexp.MustCompile(
-	`(?i)(?:\b(?:` + pgServerFnNames + `)\b|"(?:` + pgServerFnNames + `)")\s*\(`,
+	`(?i)(?:\b(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)\b|"(?:` + pgServerFnNames + `|` + pgAdvisoryFnPattern + `)")\s*\(`,
 )
 
 // pgSetConfigRe matches a set_config(...) call: the one way a statement the
@@ -104,7 +112,8 @@ func routineSetsSetting(trimmed string) bool {
 }
 
 // pgDeniedFns are the server functions an agent statement may not call:
-// file, large-object and cross-database I/O, and set_config.
+// file, large-object and cross-database I/O, and set_config (pgDeniedFn adds
+// the advisory locks).
 var pgDeniedFns = func() map[string]bool {
 	m := map[string]bool{"set_config": true}
 	for _, n := range strings.Split(pgServerFnNames, "|") {
@@ -112,6 +121,21 @@ var pgDeniedFns = func() map[string]bool {
 	}
 	return m
 }()
+
+// pgDeniedFn reports whether name, in lower case, is a function an agent
+// statement may not call.
+func pgDeniedFn(name string) bool { return pgDeniedFns[name] || pgAdvisoryFnRe.MatchString(name) }
+
+// errDeniedFn is the refusal of a denied function.
+func errDeniedFn(name string) error {
+	switch {
+	case name == "set_config":
+		return refuse("set_config is denied — the scope's settings (memory, timeouts, search path) are fixed by the runtime")
+	case pgAdvisoryFnRe.MatchString(name):
+		return refuse("advisory locks are denied — they are shared by every scope on the database server; use a transaction (sql_begin) and row locks (SELECT … FOR UPDATE)")
+	}
+	return refuse("this statement calls a denied server-side function (file / large-object I/O or dblink) — it can read host files, store data outside the scope or connect to another database")
+}
 
 // pgDeniedNameAt refuses a call of a denied function whose name is the token at i,
 // plain or quoted, schema-qualified or not, and a U&"…" name, whose escapes could
@@ -124,11 +148,8 @@ func pgDeniedNameAt(toks []widthToken, i int) error {
 	}
 	name := strings.ToLower(t.text)
 	next := func(p string) bool { return i+1 < len(toks) && toks[i+1].is(p) }
-	if next("(") && pgDeniedFns[name] {
-		if name == "set_config" {
-			return refuse("set_config is denied — the scope's settings (memory, timeouts, search path) are fixed by the runtime")
-		}
-		return refuse("this statement calls a denied server-side function (file / large-object I/O or dblink) — it can read host files or connect to another database")
+	if next("(") && pgDeniedFn(name) {
+		return errDeniedFn(name)
 	}
 	if !t.quoted && name == "u" && next("&") && i+2 < len(toks) && toks[i+2].kind == tokIdent && toks[i+2].quoted {
 		return refuse(`U&"…" identifiers are denied — write the name plainly`)
@@ -166,20 +187,32 @@ func pgTokenDenies(raw string, readOnly bool) (handled bool, err error) {
 			lead == "alter" && (next == "system" || next == "role" || next == "database" || next == "user" || next == "group" || next == "tablespace"):
 			return true, refuse("this CREATE/ALTER form is denied on the postgres tier — extensions, languages, foreign servers, replication, and system/role/database changes can escape the scope")
 		}
-		routine := false
+		// named: the statement makes something that calls a function it only
+		// names, with no "(" after it (CREATE OPERATOR … (FUNCTION = f)).
+		routine, named := false, false
 		for i := 1; i < min(len(toks), 5); i++ {
 			switch word(i) {
 			case "function", "procedure", "routine":
 				routine = routine || lead == "create" || lead == "alter"
+			case "operator", "aggregate":
+				named = named || lead == "create"
 			}
 		}
 		for i, t := range toks {
+			// A routine's body is a string, and code. Best effort: a body may
+			// build a call as text (postgres_shared_fns.go says what bounds it).
+			if routine && t.kind == tokString && pgServerFnRe.MatchString(t.text) {
+				return true, refuse("the function's body calls a denied server-side function (advisory locks, file / large-object I/O or dblink)")
+			}
 			if t.kind != tokIdent {
 				continue
 			}
 			name := strings.ToLower(t.text)
 			if err := pgDeniedNameAt(toks, i); err != nil {
 				return true, err
+			}
+			if named && pgDeniedFn(name) {
+				return true, errDeniedFn(name)
 			}
 			if routine && !t.quoted && name == "set" {
 				return true, refuse("a function or procedure with a SET clause is denied — the scope's settings are fixed by the runtime")
@@ -218,7 +251,7 @@ func postgresStatementDenies(raw, trimmed string, readOnly bool) error {
 	}
 	masked := maskStringLiterals(trimmed)
 	if pgServerFnRe.MatchString(masked) {
-		return refuse("this statement calls a denied server-side function (file / large-object I/O or dblink) — it can read host files or connect to another database")
+		return refuse("this statement calls a denied server-side function (advisory locks, file / large-object I/O or dblink) — it can reach outside the scope")
 	}
 	if pgSetConfigRe.MatchString(masked) {
 		return refuse("set_config is denied — the scope's settings (memory, timeouts, search path) are fixed by the runtime")

@@ -119,6 +119,9 @@ type postgresBackend struct {
 	// tempLimitMissing is set once the admin role was refused temp_file_limit
 	// on a scope role (sticky): scopes then run with the server's own limit.
 	tempLimitMissing atomic.Bool
+	// sharedFnsOpen: scope roles may call the shared functions
+	// (revokeSharedFns); read once at boot.
+	sharedFnsOpen bool
 }
 
 // tempFileLimitWarning is what health reports while the grant is missing.
@@ -126,10 +129,14 @@ const tempFileLimitWarning = "sql memory: temp_file_limit is not set on scope ro
 
 // warnings lists what an operator should fix; health and the Manager report it.
 func (b *postgresBackend) warnings() []string {
+	var out []string
 	if b.tempLimitMissing.Load() {
-		return []string{tempFileLimitWarning}
+		out = append(out, tempFileLimitWarning)
 	}
-	return nil
+	if b.sharedFnsOpen {
+		out = append(out, sharedFnsWarning)
+	}
+	return out
 }
 
 // pgVectorExtSchema is the dedicated schema the operator installs pgvector into
@@ -211,6 +218,12 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 		_ = admin.Close()
 		return nil, err
 	}
+	sharedFnsOpen, err := revokeSharedFns(pingCtx, admin)
+	if err != nil {
+		slog.Warn("sqlmem: could not check or revoke the shared functions", "err", err)
+	} else if sharedFnsOpen {
+		slog.Warn(sharedFnsWarning)
+	}
 	host, _ := os.Hostname()
 	shared := validateSharedSchemas(pingCtx, admin, cfg.SharedSchemas)
 	b := &postgresBackend{
@@ -220,6 +233,7 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 		secret:        []byte(baseCfg.Password),
 		vectors:       vectors,
 		sharedSchemas: shared,
+		sharedFnsOpen: sharedFnsOpen,
 		provisioned:   make(map[string]bool),
 		provLocks:     make(map[string]*sync.Mutex),
 		scopes:        make(map[string]*scopeConn),
@@ -638,6 +652,9 @@ func (b *postgresBackend) setTempFileLimit(ctx context.Context, tx *sql.Tx, role
 	return nil
 }
 
+// pgScopeIdleConns is how many idle connections a scope's pool keeps.
+const pgScopeIdleConns = 1
+
 // openScopeDB registers a per-scope pgx config (admin DSN with the user/password
 // swapped to the scope role) and opens a small pool against it. Returns the
 // stdlib registration key so close() can unregister it.
@@ -652,7 +669,7 @@ func (b *postgresBackend) openScopeDB(role string) (*sql.DB, string, error) {
 		return nil, "", fmt.Errorf("sqlmem: open scope conn: %w", err)
 	}
 	db.SetMaxOpenConns(2)
-	db.SetMaxIdleConns(1)
+	db.SetMaxIdleConns(pgScopeIdleConns)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	return db, connStr, nil
 }
@@ -774,9 +791,10 @@ const pgMaxBodyHeadroom = 1 << 20
 // are earlier, clearer refusals. pgconn closes a connection whose read
 // failed, and database/sql then discards it.
 //
-// The limit is put back on release: the same pool serves the runtime's own
-// reads (snapshot dumps, the Document tool's image bytes), which are not held
-// to it.
+// On release the limit is put back (the same pool serves the runtime's own
+// reads, snapshot dumps and the Document tool's image bytes, which are not held
+// to it) and the session is reset (resetAgentConn). The caller has ended its
+// transaction by then.
 func (b *postgresBackend) agentConn(ctx context.Context, db *sql.DB, limited bool) (*sql.Conn, func(), error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -799,10 +817,7 @@ func (b *postgresBackend) agentConn(ctx context.Context, db *sql.DB, limited boo
 		_ = conn.Close()
 		return nil, nil, err
 	}
-	return conn, func() {
-		_ = set(pgDefaultMaxBodyLen)
-		_ = conn.Close()
-	}, nil
+	return conn, func() { resetAgentConn(conn) }, nil
 }
 
 // query runs a (already-validated, read-only) statement on the scope connection
@@ -1134,6 +1149,9 @@ func (b *postgresBackend) dropSchemaRole(ctx context.Context, schema, role strin
 		// to end. Only this database's schema went.
 		slog.WarnContext(ctx, "sqlmem: drop scope left a role another deployment on this Postgres cluster created", "role", role)
 	default:
+		if err := b.dropLargeObjects(ctx, role); err != nil {
+			slog.Warn("sqlmem: drop scope left its large objects", "role", role, "err", err)
+		}
 		if err := b.dropOwnedRole(ctx, role); err != nil {
 			slog.Warn("sqlmem: drop scope role failed (schema already dropped)", "err", err)
 		}

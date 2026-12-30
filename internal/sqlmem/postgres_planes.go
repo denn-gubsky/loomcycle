@@ -252,7 +252,7 @@ func (b *postgresBackend) copyRows(ctx context.Context, aSchema, aRole, dSchema 
 	if err != nil {
 		return err
 	}
-	defer b.releaseScope(asc)
+	defer b.releaseScopeClosed(asc)
 	rtx, err := asc.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return explainConnectDenied(b.baseCfg.Database, err)
