@@ -1704,8 +1704,7 @@ func (s *Server) CreateSnapshot(ctx context.Context, req connector.CreateSnapsho
 	if aerr != nil {
 		return connector.SnapshotDescriptor{}, fmt.Errorf("create_snapshot: %w", aerr)
 	}
-	if err := s.store.SnapshotCreate(ctx, *captured.Row); err != nil {
-		s.recordFailed(ctx, intent)
+	if err := s.snapshotStore(ctx, intent, *captured.Row); err != nil {
 		return connector.SnapshotDescriptor{}, fmt.Errorf("create_snapshot persist: %w", err)
 	}
 	desc := snapshotRowToDescriptor(*captured.Row, req.IncludeHistory, req.SinceTS)
@@ -1906,11 +1905,7 @@ func (s *Server) DeleteSnapshot(ctx context.Context, snapshotID string) error {
 	if aerr != nil {
 		return fmt.Errorf("delete_snapshot: %w", aerr)
 	}
-	deleted, err := s.store.SnapshotDelete(ctx, snapshotID)
-	if err != nil || !deleted {
-		s.recordFailed(ctx, intent)
-	}
-	if err != nil {
+	if err := s.snapshotDelete(ctx, intent, snapshotID); err != nil {
 		return fmt.Errorf("delete_snapshot: %w", err)
 	}
 	return nil
