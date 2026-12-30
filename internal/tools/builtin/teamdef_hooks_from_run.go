@@ -208,7 +208,7 @@ func jsonDifference(path string, a, b any) string {
 		if !ok {
 			return path
 		}
-		keys := make([]string, 0, len(av)+len(bv))
+		keys := make([]string, 0, len(av))
 		for k := range av {
 			keys = append(keys, k)
 		}
