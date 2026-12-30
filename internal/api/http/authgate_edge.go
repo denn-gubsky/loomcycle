@@ -341,11 +341,11 @@ func (s *Server) edgeSessionHolds(r *http.Request, row store.UISessionRow) (hold
 		// fault (an unreadable stored secret) keeps it for when it recovers.
 		return false, errors.Is(err, authgate.ErrNoCredential) || errors.Is(err, authgate.ErrInvalidCredential)
 	}
-	tgt, _, err := s.resolveAssertion(r.Context(), cfgGate, a)
+	l, err := s.resolveAssertion(r.Context(), cfgGate, a)
 	if err != nil {
 		return false, errors.Is(err, errIdentityRefused)
 	}
-	return tgt.TenantID == row.TenantID && tgt.Subject == row.Subject, true
+	return l.TenantID == row.TenantID && l.Subject == row.Subject, true
 }
 
 // ---- machine login: POST /v1/_auth/assert ---------------------------------

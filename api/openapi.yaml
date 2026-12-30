@@ -3222,7 +3222,8 @@ paths:
       summary: List the configured gates (admin), optionally probing external ones.
       description: |
         Each gate's name, kind, label, whether a browser can sign in through
-        it, its identity map's tenant and provisioning; an external gate's key
+        it, its identity map's tenant and provisioning (`tenants`, `rules` and
+        `otherwise` for a gate with several tenants); an external gate's key
         (algorithm, kid, fingerprint — never key material), callback and
         discovery URLs and removal timing. `?probe=1` fetches each external
         gate's `/.well-known/loomcycle-authgate` (5 s, no redirects) and

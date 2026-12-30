@@ -34,7 +34,21 @@ type UserIdentityRow struct {
 	CreatedAt       time.Time
 	// LastLoginAt is zero until the first login through this identity.
 	LastLoginAt time.Time
+	// LandedBy is how the link was made (the IdentityLandedBy values), "" when
+	// it was not recorded.
+	LandedBy string
 }
+
+// How an identity came to be linked (UserIdentityRow.LandedBy). A gate with
+// several tenants admits a link by claim only while a claim still names its
+// tenant (RFC JK), so it is by claim whenever one did, whatever else made it.
+const (
+	IdentityLandedByClaim      = "claim"
+	IdentityLandedByInvitation = "invitation"
+	IdentityLandedByOtherwise  = "otherwise"
+	IdentityLandedByPerson     = "person"
+	IdentityLandedByOperator   = "operator"
+)
 
 // UserCredentialRow is one stored credential of a user (RFC FA §6). For kind
 // "password" PHC is the Argon2id PHC string whose digest is HMAC-peppered, and
@@ -249,6 +263,9 @@ type AuthIdentityStore interface {
 	// UserIdentityUnlinkListSubject returns the accounts unlinked from the
 	// subject, by gate and latest first. Empty slice when there are none.
 	UserIdentityUnlinkListSubject(ctx context.Context, tenantID, subject string) ([]UserIdentityUnlinkRow, error)
+	// UserIdentityUnlinkListAccount returns the account's unlinks in every
+	// tenant, latest first. Empty slice when there are none.
+	UserIdentityUnlinkListAccount(ctx context.Context, gate, issuer, externalSubject string) ([]UserIdentityUnlinkRow, error)
 	// UserIdentityUnlinkListAll returns every tenant's, for a snapshot.
 	UserIdentityUnlinkListAll(ctx context.Context) ([]UserIdentityUnlinkRow, error)
 	// SnapshotRestoreIdentityUnlink writes a carried row, unless the account

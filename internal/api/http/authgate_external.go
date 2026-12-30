@@ -851,19 +851,31 @@ const (
 
 // authgateEntry is one gate of GET /v1/_authgate.
 type authgateEntry struct {
-	Name        string          `json:"name"`
-	Kind        string          `json:"kind"`
-	Label       string          `json:"label"`
-	Interactive bool            `json:"interactive"`
-	Trusted     bool            `json:"trusted,omitempty"`
-	Tenant      string          `json:"tenant,omitempty"`
-	TenantClaim string          `json:"tenant_claim,omitempty"`
-	Provision   string          `json:"provision,omitempty"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	Label       string `json:"label"`
+	Interactive bool   `json:"interactive"`
+	Trusted     bool   `json:"trusted,omitempty"`
+	Tenant      string `json:"tenant,omitempty"`
+	TenantClaim string `json:"tenant_claim,omitempty"`
+	Provision   string `json:"provision,omitempty"`
+	// Tenants, Rules and Otherwise describe a gate with several tenants
+	// (RFC JK).
+	Tenants     []string        `json:"tenants,omitempty"`
+	Rules       []authgateRule  `json:"rules,omitempty"`
+	Otherwise   string          `json:"otherwise,omitempty"`
 	Key         *authgateKey    `json:"key,omitempty"`
 	CallbackURL string          `json:"callback_url,omitempty"`
 	Discovery   string          `json:"discovery_url,omitempty"`
 	Probe       *authgateProbe  `json:"probe,omitempty"`
 	Removal     *authgateRemove `json:"on_removed,omitempty"`
+}
+
+type authgateRule struct {
+	Claim     string `json:"claim"`
+	Equals    string `json:"equals"`
+	Tenant    string `json:"tenant"`
+	Provision string `json:"provision"`
 }
 
 type authgateKey struct {
@@ -903,6 +915,15 @@ func (s *Server) handleAuthgateList(w http.ResponseWriter, r *http.Request) {
 		e := authgateEntry{Name: g.Name, Kind: g.Kind, Label: g.Label, Interactive: g.Kind != config.AuthGateKindDevice}
 		if m := g.Identity; m != nil {
 			e.Trusted, e.Tenant, e.TenantClaim, e.Provision = m.Trusted, m.Tenant, m.TenantClaim, m.Provision
+			if m.SeveralTenants() {
+				e.Tenants, e.Otherwise = m.Tenants, "refuse"
+				if m.OtherwiseTenant != "" {
+					e.Otherwise = m.OtherwiseTenant
+				}
+				for _, r := range m.Rules {
+					e.Rules = append(e.Rules, authgateRule{Claim: r.Claim, Equals: r.Equals, Tenant: r.Tenant, Provision: r.Provision})
+				}
+			}
 		}
 		if x := g.External; x != nil {
 			e.Interactive = x.Interactive()

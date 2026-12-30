@@ -540,6 +540,8 @@ func columnsSection3() schemaPlan {
 		// Who registered an agent; NULL = unknown. Mirrors postgres 0198.
 		`ALTER TABLE dynamic_agents ADD COLUMN creator_subject TEXT`,
 		`ALTER TABLE dynamic_agents ADD COLUMN creator_class TEXT`,
+		// How an identity was linked; '' = not recorded. Mirrors postgres 0199.
+		`ALTER TABLE user_identities ADD COLUMN landed_by TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 

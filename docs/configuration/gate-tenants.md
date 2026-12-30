@@ -1,0 +1,66 @@
+# One gate for several tenants: `identity_map.tenants` and `rules` (RFC JK)
+
+[All configuration pages](../CONFIGURATION.md)
+
+One OIDC gate, and one button on the sign-in page, can bring each person into the right tenant: an organisation's staff by a claim the provider signs, an invited person by their invitation, and anybody else by the gate's last rule.
+
+```yaml
+auth:
+  gates:
+    google:
+      kind: oidc
+      preset: google
+      client_id: 1234.apps.googleusercontent.com
+      client_secret_env: LOOMCYCLE_GATE_GOOGLE_SECRET
+      allow_any_account: true
+      trusted: true                       # needed here for access_mode: tenant
+      identity_map:
+        tenants: [staff, customer-a, customer-b]
+        rules:
+          - claim: hd                     # the account's Workspace, as Google signs it
+            equals: example.com
+            tenant: staff
+            provision: auto               # never | known (default) | auto
+            new_user: { access_mode: tenant }
+        invitations: true
+        otherwise: refuse                 # the default; or { tenant: lobby }
+```
+
+At every sign-in the first of these that applies decides:
+
+1. **A claim rule matches.** The account belongs to that rule's tenant and no other. It signs in to its linked user there, or an invitation into that tenant is redeemed, or the rule's `provision` decides. An account linked in another tenant is refused.
+2. **The account is linked** to a user at this gate. It signs in as that user.
+3. **An [invitation](gate-invitations.md)** names its verified address. It becomes the invited user, in the invitation's tenant.
+4. **`otherwise`.** It is refused, or becomes a `pending` user in the named tenant.
+
+- **`tenants`** lists every tenant the gate may land anybody in. A rule or an `otherwise` that names another one does not load. Adding a customer's tenant is a config change; no tenant's operator can do it.
+- **`rules`** compare one claim with one value, exactly. If two rules match an account, the first in the list decides. On `preset: google` the only claim is `hd`. `email_domain` is refused on every preset: an address does not say who controls the account.
+- **`provision` and `new_user`** go on each rule, not on the gate. `new_user` beyond `auth.lifecycle.new_user` needs `trusted: true` on the gate. A rule takes no `token_ttl`.
+- **What does not combine.** `tenants` replaces `tenant`, `tenant_claim` and `allowed_tenants`, and does not load with `groups` (group sync). It applies to `kind: oidc` only. A gate without `tenants` works as before.
+
+## Why the claim rule comes first
+
+One open invitation holds an address at a gate in all tenants together. If invitations came first, an operator of any tenant on the gate could invite a staff address before that person's first sign-in and keep the account. So a rule's accounts are out of every other tenant's reach, and an invitation for an address in a rule's `hd` domain is refused in any other tenant (`400 email_domain_not_allowed`).
+
+Addresses that no rule covers have no such protection. The first tenant to invite `ann@gmail.com` holds that address, and the person joins that tenant. An admin can end the invitation (`?tenant=`), and the account can be unlinked afterwards. Share a gate only between tenants whose operators you trust that far.
+
+## When a way in ends
+
+- **A link made while a claim rule owned the account**, also by an invitation or from the account page, holds only while a claim rule still gives the account that tenant. Remove the rule, or move the account out of the organisation, and the person is refused at the next sign-in.
+- **Any other link** (an invitation, `otherwise`, the account page, an operator linking an unlinked account again, or one made before this was recorded) holds while its tenant is listed.
+- **A tenant taken out of `tenants`** ends sign-in for its people at this gate. A session that is open already lasts until it ends or is revoked.
+- **An account that was unlinked** in any tenant is not a new person to `otherwise`. It may be invited into another tenant. A claim rule does not make a new user for an account unlinked in that rule's tenant.
+
+One account is one user at a gate. A person who works in two tenants is a [guest](guests.md) in the second.
+
+A signed-in user can link an account of this gate from the account page when their tenant is listed and no rule gives the account to another tenant.
+
+## What is recorded
+
+`auth_login`, `auth_provisioned` and `auth_login_failed` carry `auth_landed_by`: `claim:<n>` (the rule's position in the list, from 1), `link`, `invitation` or `otherwise`. A refusal is written to the tenant it was decided for, where that tenant's operator can read it. A refusal of somebody no step knew names no tenant, so only an admin reads it. The person sees the same answer in every case, except that an unlinked account is told so.
+
+`GET /v1/_authgate` (admin) lists a gate's `tenants`, `rules` and `otherwise`.
+
+## Moving from one gate per tenant
+
+A link belongs to the gate it was made at. People who signed in through an older gate are new to this one: staff get a new user through the claim rule, and others need an invitation, which can name their existing user (`subject`). Keep the older gates until everybody has moved.

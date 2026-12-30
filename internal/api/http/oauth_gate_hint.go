@@ -105,7 +105,7 @@ func (s *Server) completeAppLogin(w http.ResponseWriter, r *http.Request, cfg co
 		return
 	}
 	id, err := s.establishSessionID(w, r, sessionIdentity{TenantID: out.TenantID, Subject: out.Subject, Gate: cfg.Name,
-		AMR: a.AMR, AuthTime: a.AuthTime})
+		AMR: a.AMR, AuthTime: a.AuthTime, LandedBy: out.LandedBy})
 	if err != nil {
 		appCode := "access_denied" // the tenant's gate policy (audited by establishSessionID)
 		if !errors.Is(err, errTenantGatePolicy) {

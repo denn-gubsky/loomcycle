@@ -589,6 +589,7 @@ func gateSignInTests() []struct {
 		{"UISessionRevokeSubjectGateEndsOnlyThatGatesSessions", testUISessionRevokeSubjectGateEndsOnlyThatGatesSessions},
 		// Unlinked accounts and the issuing gate (identity_unlinks.go).
 		{"UserIdentityUnlinkIsRememberedUntilLinkedAgain", testUserIdentityUnlinkIsRememberedUntilLinkedAgain},
+		{"UserIdentityLandedByAndUnlinksOfAnAccount", testUserIdentityLandedByAndUnlinksOfAnAccount},
 		{"UserIdentityDeleteIsNotRemembered", testUserIdentityDeleteIsNotRemembered},
 		{"GateInvitationRedeemForgetsTheUnlink", testGateInvitationRedeemForgetsTheUnlink},
 		{"UserIdentityLinkOfAnUnlinkedAccountNeedsWhoUnlinkedIt", testUserIdentityLinkOfAnUnlinkedAccountNeedsWhoUnlinkedIt},

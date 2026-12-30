@@ -95,6 +95,7 @@ func authSection() schemaPlan {
 			email_verified   INTEGER NOT NULL DEFAULT 0,
 			created_at       INTEGER NOT NULL,
 			last_login_at    INTEGER,
+			landed_by        TEXT    NOT NULL DEFAULT '',
 			PRIMARY KEY (gate, issuer, external_subject),
 			UNIQUE (tenant_id, subject, gate)
 		)`,

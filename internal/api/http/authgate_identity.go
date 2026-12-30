@@ -69,6 +69,9 @@ var (
 	// linked it again. An invitation made since may lift it
 	// (store.GateInvitationRedeem has the rule).
 	errAccountUnlinked = refused("the account was unlinked")
+	// errNoTenant: a gate with several tenants knows no claim rule, link or
+	// invitation for the account, and its last rule refuses.
+	errNoTenant = refused("no rule, link or invitation gives the account a tenant")
 )
 
 func refused(reason string) error { return fmt.Errorf("%w: %s", errIdentityRefused, reason) }
@@ -82,6 +85,8 @@ type identityLogin struct {
 	Pending bool
 	// Created: the user was provisioned by this login.
 	Created bool
+	// LandedBy: see landing.by.
+	LandedBy string
 }
 
 // identityGate returns the configured gate of that name when it maps
@@ -94,73 +99,186 @@ func (s *Server) identityGate(name string) (config.AuthGate, bool) {
 	return g, true
 }
 
+// landing is what a sign-in comes to: the user, and what it takes to sign in
+// as them. Beside a refusal it holds as much of the target as was decided, for
+// the audit record alone.
+type landing struct {
+	identity.Target
+	action resolveAction
+	// m is the gate's identity map as it applies to this account: on a gate
+	// with several tenants, one tenant and the deciding rule's provisioning.
+	m *config.AuthIdentityMap
+	// by is the step that chose the tenant on a gate with several (RFC JK),
+	// "" on any other gate. linkedBy is what a new link records.
+	by       string
+	linkedBy string
+}
+
+// The steps of RFC JK, as auth_landed_by names them. A claim rule's is
+// "claim:<its position in the list, from 1>".
+const (
+	landedByLink       = "link"
+	landedByInvitation = "invitation"
+	landedByOtherwise  = "otherwise"
+)
+
 // resolveAssertion maps an assertion to the (tenant, subject) it signs in as
 // and what that takes. It writes nothing. Beside errAccountUnlinked the target
-// is the user the account was unlinked from, for the audit record alone.
-func (s *Server) resolveAssertion(ctx context.Context, g config.AuthGate, a authgate.Assertion) (identity.Target, resolveAction, error) {
-	m := g.Identity
-	if m == nil {
-		return identity.Target{}, 0, refused("the gate has no identity map")
+// is the user the account was unlinked from.
+func (s *Server) resolveAssertion(ctx context.Context, g config.AuthGate, a authgate.Assertion) (landing, error) {
+	if g.Identity == nil {
+		return landing{}, refused("the gate has no identity map")
 	}
 	ext, err := identity.ExternalSubject(a)
 	if err != nil {
-		return identity.Target{}, 0, refused("no usable subject")
+		return landing{}, refused("no usable subject")
 	}
-	fresh, err := identity.Resolve(g.Name, m, a)
-	if err != nil {
-		switch {
-		case errors.Is(err, identity.ErrTenantRefused):
-			return identity.Target{}, 0, refused("tenant not allowed")
-		case errors.Is(err, identity.ErrSubjectUnverified):
-			// Refused before the identity lookup below, so an unverified
-			// address neither links a user nor signs in through a link.
-			return identity.Target{}, 0, refused("subject_unverified")
+	if g.Identity.SeveralTenants() {
+		return s.resolveAmongTenants(ctx, g, a, ext)
+	}
+	return s.resolveInTenant(ctx, g, a, ext)
+}
+
+// resolveAmongTenants chooses the tenant on a gate with several (RFC JK): the
+// claim rule that owns the account, else the account's link, else the gate's
+// last rule. resolveOrRedeem asks for an invitation before that last one.
+//
+// The rule comes first because it is the organisation's own word, signed by the
+// provider: no other tenant's operator can hold one of its accounts by having
+// invited it earlier.
+func (s *Server) resolveAmongTenants(ctx context.Context, g config.AuthGate, a authgate.Assertion, ext string) (landing, error) {
+	m := g.Identity
+	if rule, n, ok := identity.MatchRule(m, a); ok {
+		g.Identity = m.ForRule(rule)
+		l, err := s.resolveInTenant(ctx, g, a, ext)
+		if err != nil && l.TenantID == "" {
+			l.TenantID = rule.Tenant
 		}
-		return identity.Target{}, 0, refused("no usable subject")
+		l.by, l.linkedBy = fmt.Sprintf("claim:%d", n), store.IdentityLandedByClaim
+		return l, err
+	}
+	// The address of an address subject must be verified for a linked account
+	// too, as on every gate.
+	subject, err := identity.Subject(g.Name, m, a)
+	if err != nil {
+		return landing{}, refusedSubject(err)
+	}
+	row, err := s.store.UserIdentityGet(ctx, g.Name, a.Issuer, ext)
+	switch {
+	case err == nil:
+		l := landing{Target: identity.Target{TenantID: row.TenantID, Subject: row.Subject}, action: actionLogin,
+			m: m.ForLinked(row.TenantID), by: landedByLink}
+		if !m.LandsIn(row.TenantID) {
+			return l, refused("the linked user's tenant is not one of the gate's")
+		}
+		if row.LandedBy == store.IdentityLandedByClaim {
+			return l, refused("no claim rule names the linked user's tenant any more")
+		}
+		return l, nil
+	case !isNotFound(err):
+		return landing{}, err
+	}
+	// In any tenant: an account taken away in one is not a new person here.
+	gone, err := s.store.UserIdentityUnlinkListAccount(ctx, g.Name, a.Issuer, ext)
+	if err != nil {
+		return landing{}, err
+	}
+	if len(gone) > 0 {
+		return landing{Target: identity.Target{TenantID: gone[0].TenantID, Subject: gone[0].Subject}}, errAccountUnlinked
+	}
+	one, ok := m.ForOtherwise()
+	if !ok {
+		return landing{}, errNoTenant
+	}
+	g.Identity = one
+	l, err := s.resolveNewAccount(ctx, g, identity.Target{TenantID: one.Tenant, Subject: subject})
+	l.by, l.linkedBy = landedByOtherwise, store.IdentityLandedByOtherwise
+	return l, err
+}
+
+// landedBy is what a link made by how records. An account a claim rule owns is
+// the organisation's however it was linked: it stays only while the claim does.
+func landedBy(m *config.AuthIdentityMap, a authgate.Assertion, how string) string {
+	if _, _, ok := identity.MatchRule(m, a); ok || (m != nil && m.TenantClaim != "") {
+		return store.IdentityLandedByClaim
+	}
+	return how
+}
+
+func refusedSubject(err error) error {
+	if errors.Is(err, identity.ErrSubjectUnverified) {
+		return refused("subject_unverified")
+	}
+	return refused("no usable subject")
+}
+
+// resolveInTenant resolves on a gate whose identity map gives the account one
+// tenant.
+func (s *Server) resolveInTenant(ctx context.Context, g config.AuthGate, a authgate.Assertion, ext string) (landing, error) {
+	m := g.Identity
+	fresh, err := identity.Resolve(g.Name, m, a)
+	if errors.Is(err, identity.ErrTenantRefused) {
+		return landing{}, refused("tenant not allowed")
+	}
+	if err != nil {
+		// Refused before the identity lookup below, so an unverified
+		// address neither links a user nor signs in through a link.
+		return landing{}, refusedSubject(err)
 	}
 	row, err := s.store.UserIdentityGet(ctx, g.Name, a.Issuer, ext)
 	switch {
 	case err == nil:
 		if row.TenantID != fresh.TenantID {
 			// Linked into a tenant the map no longer gives this identity.
-			return identity.Target{}, 0, refused("linked identity is outside the gate's tenants")
+			return landing{}, refused("linked identity is outside the gate's tenants")
 		}
-		return identity.Target{TenantID: row.TenantID, Subject: row.Subject}, actionLogin, nil
+		return landing{Target: identity.Target{TenantID: row.TenantID, Subject: row.Subject}, action: actionLogin, m: m}, nil
 	case !isNotFound(err):
-		return identity.Target{}, 0, err
+		return landing{}, err
 	}
 	// Asked before anything below could link the account or make a user for
 	// it. Read after the identity: an unlink writes both in one transaction,
 	// so whoever finds the identity gone finds this.
 	if gone, out, err := s.store.UserIdentityUnlinked(ctx, fresh.TenantID, g.Name, a.Issuer, ext); err != nil {
-		return identity.Target{}, 0, err
+		return landing{}, err
 	} else if out {
-		return identity.Target{TenantID: gone.TenantID, Subject: gone.Subject}, 0, errAccountUnlinked
+		return landing{Target: identity.Target{TenantID: gone.TenantID, Subject: gone.Subject}}, errAccountUnlinked
 	}
+	l, err := s.resolveNewAccount(ctx, g, fresh)
+	if m.TenantClaim != "" {
+		l.linkedBy = store.IdentityLandedByClaim
+	}
+	return l, err
+}
+
+// resolveNewAccount says what an account that is neither linked nor unlinked
+// becomes in fresh's tenant.
+func (s *Server) resolveNewAccount(ctx context.Context, g config.AuthGate, fresh identity.Target) (landing, error) {
+	m := g.Identity
 	if m.Provision == config.ProvisionNever {
-		return identity.Target{}, 0, refused("unknown identity (provision: never)")
+		return landing{}, refused("unknown identity (provision: never)")
 	}
 	if same, ok, err := s.sameSubjectUser(ctx, g, fresh); err != nil {
-		return identity.Target{}, 0, err
+		return landing{}, err
 	} else if ok {
-		return same, actionLinkSameSubject, nil
+		return landing{Target: same, action: actionLinkSameSubject, m: m}, nil
 	}
-	_, err = s.store.UserGet(ctx, fresh.TenantID, fresh.Subject)
+	_, err := s.store.UserGet(ctx, fresh.TenantID, fresh.Subject)
 	switch {
 	case err == nil:
-		return fresh, actionLink, nil
+		return landing{Target: fresh, action: actionLink, m: m}, nil
 	case !isNotFound(err):
-		return identity.Target{}, 0, err
+		return landing{}, err
 	}
 	if legacy, ok, err := s.legacyUser(ctx, g, fresh); err != nil {
-		return identity.Target{}, 0, err
+		return landing{}, err
 	} else if ok {
-		return legacy, actionLinkLegacy, nil
+		return landing{Target: legacy, action: actionLinkLegacy, m: m}, nil
 	}
 	if m.Provision != config.ProvisionAuto {
-		return identity.Target{}, 0, errUnknownUser
+		return landing{}, errUnknownUser
 	}
-	return fresh, actionCreate, nil
+	return landing{Target: fresh, action: actionCreate, m: m}, nil
 }
 
 // sameSubjectUser finds the user the gate's same_subject_as gate made from
@@ -271,26 +389,33 @@ func (s *Server) provisionOrRefuse(ctx context.Context, g config.AuthGate, a aut
 	out, err := s.provision(ctx, g, a, source)
 	if err != nil && (errors.Is(err, errIdentityRefused) || errors.Is(err, errUserDisabled)) {
 		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: g.Name, AuthReason: err.Error(),
-			TargetTenant: out.TenantID, TargetSubject: out.Subject, SourceAddr: source})
+			AuthLandedBy: out.LandedBy, TargetTenant: out.TenantID, TargetSubject: out.Subject, SourceAddr: source})
 	}
 	return out, err
 }
 
 // resolveOrRedeem is resolveAssertion for a sign-in, which may also use an
 // invitation (RFC IV): one is looked for only where the gate would otherwise
-// make a new user, or refuse an unknown one or an unlinked account. A redeemed
-// one links the identity, so the sign-in goes on as for a linked identity.
-func (s *Server) resolveOrRedeem(ctx context.Context, g config.AuthGate, a authgate.Assertion, source string) (identity.Target, resolveAction, error) {
-	tgt, action, err := s.resolveAssertion(ctx, g, a)
-	if g.Identity == nil || !g.Identity.Invitations || (action != actionCreate && !errors.Is(err, errUnknownUser) && !errors.Is(err, errAccountUnlinked)) {
-		return tgt, action, err
+// make a new user, refuse an unknown one or an unlinked account, or on a gate
+// with several tenants fall back to its last rule. A redeemed one links the
+// identity, so the sign-in goes on as for a linked identity.
+func (s *Server) resolveOrRedeem(ctx context.Context, g config.AuthGate, a authgate.Assertion, source string) (landing, error) {
+	l, err := s.resolveAssertion(ctx, g, a)
+	invitable := l.action == actionCreate || l.by == landedByOtherwise ||
+		errors.Is(err, errUnknownUser) || errors.Is(err, errAccountUnlinked) || errors.Is(err, errNoTenant)
+	if g.Identity == nil || !g.Identity.Invitations || !invitable {
+		return l, err
 	}
 	invited, ok, rerr := s.redeemInvitation(ctx, g, a, source)
 	if rerr != nil {
-		return identity.Target{}, 0, rerr
+		return landing{}, rerr
 	}
 	if ok {
-		return invited, actionLogin, nil
+		l := landing{Target: invited, action: actionLogin, m: g.Identity}
+		if g.Identity.SeveralTenants() {
+			l.m, l.by = g.Identity.ForLinked(invited.TenantID), landedByInvitation
+		}
+		return l, nil
 	}
 	// Resolved again: the same person's other sign-in may have used the
 	// invitation meanwhile, and this one is then linked.
@@ -301,12 +426,12 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 	if s.store == nil {
 		return identityLogin{}, errSessionsUnavailable
 	}
-	tgt, action, err := s.resolveOrRedeem(ctx, g, a, source)
-	out := identityLogin{TenantID: tgt.TenantID, Subject: tgt.Subject}
+	l, err := s.resolveOrRedeem(ctx, g, a, source)
+	tgt, action, m := l.Target, l.action, l.m
+	out := identityLogin{TenantID: tgt.TenantID, Subject: tgt.Subject, LandedBy: l.by}
 	if err != nil {
 		return out, err
 	}
-	m := g.Identity
 	ext, _ := identity.ExternalSubject(a)
 	now := time.Now().UTC()
 	if action == actionCreate {
@@ -346,7 +471,7 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 	}
 	if action != actionLogin {
 		err := s.store.UserIdentityCreate(ctx, store.UserIdentityRow{TenantID: tgt.TenantID, Subject: tgt.Subject,
-			Gate: g.Name, Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: a.EmailVerified, CreatedAt: now})
+			Gate: g.Name, Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: a.EmailVerified, CreatedAt: now, LandedBy: l.linkedBy})
 		var conflict *store.ErrConflict
 		if errors.As(err, &conflict) {
 			// Either a concurrent first login linked the same identity, or the
@@ -375,7 +500,7 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 		s.joinFloorGroups(ctx, g, tgt, m.NewUser.Groups)
 		s.ProvisionIdentityDocs(ctx, tgt.TenantID, tgt.Subject)
 		s.recordAuthEvent(audit.Event{Action: "auth_provisioned", AuthGate: g.Name, TargetTenant: tgt.TenantID,
-			TargetSubject: tgt.Subject, AuthTargetAccessMode: user.AccessMode, AuthReason: "status " + user.Status})
+			TargetSubject: tgt.Subject, AuthTargetAccessMode: user.AccessMode, AuthReason: "status " + user.Status, AuthLandedBy: l.by})
 	} else if m.Trusted && store.ValidUserAccessMode(a.AccessMode) && a.AccessMode != user.AccessMode {
 		if err := s.syncAccessMode(ctx, g, user, a.AccessMode); err != nil {
 			return out, err

@@ -321,7 +321,7 @@ func (s *Server) relinkByOperator(w http.ResponseWriter, r *http.Request) {
 	// The address is not kept with an unlinked account; the next sign-in
 	// writes what the provider says then.
 	row := store.UserIdentityRow{TenantID: tenant, Subject: subject, Gate: gate, Issuer: gone[0].Issuer,
-		ExternalSubject: gone[0].ExternalSubject, CreatedAt: time.Now().UTC()}
+		ExternalSubject: gone[0].ExternalSubject, CreatedAt: time.Now().UTC(), LandedBy: store.IdentityLandedByOperator}
 	if err := s.store.UserIdentityLink(ctx, row, true); err != nil {
 		s.recordFailed(ctx, intent)
 		var conflict *store.ErrConflict
@@ -381,8 +381,7 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 		refuse("the user is not active")
 		return
 	}
-	tenant, err := identity.Tenant(cfg.Identity, a)
-	if err != nil || tenant != row.LinkTenant {
+	if !identity.MayLandIn(cfg.Identity, a, row.LinkTenant) {
 		refuse("the identity does not map to the user's tenant")
 		return
 	}
@@ -410,7 +409,8 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 	// Never as an operator, whoever the person is: this is one account of
 	// theirs, on the word of one session of theirs.
 	err = s.store.UserIdentityLink(ctx, store.UserIdentityRow{TenantID: row.LinkTenant, Subject: row.LinkSubject, Gate: cfg.Name,
-		Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: a.EmailVerified, CreatedAt: time.Now().UTC()}, false)
+		Issuer: a.Issuer, ExternalSubject: ext, Email: a.Email, EmailVerified: a.EmailVerified, CreatedAt: time.Now().UTC(),
+		LandedBy: landedBy(cfg.Identity, a, store.IdentityLandedByPerson)}, false)
 	var conflict *store.ErrConflict
 	if errors.As(err, &conflict) {
 		refuse("the provider account is linked to another user, or the user has one at this gate")

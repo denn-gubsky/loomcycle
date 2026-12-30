@@ -86,10 +86,10 @@ func createIdentity(ctx context.Context, db DB, row store.UserIdentityRow, mayBr
 func linkIdentity(ctx context.Context, tx Querier, row store.UserIdentityRow, mayBringBack func(store.UserIdentityUnlinkRow) bool) error {
 	d := tx.Dialect()
 	if _, err := tx.Exec(ctx, `INSERT INTO user_identities
-		(tenant_id, subject, gate, issuer, external_subject, email, email_verified, created_at, last_login_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(tenant_id, subject, gate, issuer, external_subject, email, email_verified, created_at, last_login_at, landed_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		row.TenantID, row.Subject, row.Gate, row.Issuer, row.ExternalSubject, row.Email, row.EmailVerified,
-		d.TimeArg(orNow(row.CreatedAt)), nullTimeArg(d, row.LastLoginAt)); err != nil {
+		d.TimeArg(orNow(row.CreatedAt)), nullTimeArg(d, row.LastLoginAt), row.LandedBy); err != nil {
 		return err
 	}
 	gone, err := scanIdentityUnlink(d, tx.QueryRow(ctx, `DELETE FROM user_identity_unlinks
@@ -131,6 +131,13 @@ func scanIdentityUnlink(d Dialect, r Row) (store.UserIdentityUnlinkRow, error) {
 func UserIdentityUnlinkListSubject(ctx context.Context, db DB, tenantID, subject string) ([]store.UserIdentityUnlinkRow, error) {
 	return listIdentityUnlinks(ctx, db, ` WHERE tenant_id = ? AND subject = ?
 		ORDER BY gate, unlinked_at DESC, issuer, external_subject`, tenantID, subject)
+}
+
+// UserIdentityUnlinkListAccount returns the account's unlinks in every tenant,
+// latest first.
+func UserIdentityUnlinkListAccount(ctx context.Context, db DB, gate, issuer, externalSubject string) ([]store.UserIdentityUnlinkRow, error) {
+	return listIdentityUnlinks(ctx, db, ` WHERE gate = ? AND issuer = ? AND external_subject = ?
+		ORDER BY unlinked_at DESC, tenant_id`, gate, issuer, externalSubject)
 }
 
 // UserIdentityUnlinkListAll returns every tenant's unlinked accounts.
