@@ -14,6 +14,10 @@ loomcycle operator-token rotate --name alice   # zero-downtime roll (grace windo
 loomcycle operator-token retire --name alice   # immediate revoke
 ```
 
+**The last admin token cannot be retired**, unless `LOOMCYCLE_AUTH_TOKEN` or a `substrate:admin` config principal can take over. Only an admin token with no scheduled end counts as another one: a rotated token in its grace window, or one with an expiry, does not. To cut off a leaked token at once, `rotate` it and then retire the **old** one by its `def_id` (`rotated_from` in the answer).
+
+**A running server never falls back to open mode.** Once authentication has been on, losing the last credential (an admin token retired on another replica, or expired) makes every request `401` on HTTP, MCP, gRPC and A2A, and the log says so at error level, at most once a minute. To get back in, set `LOOMCYCLE_AUTH_TOKEN` or declare a `substrate:admin` principal, then restart. A restart without one is an ordinary open-mode boot: refused on a listener beyond loopback (see `LOOMCYCLE_ALLOW_OPEN_MODE` below), but served on loopback, also when a reverse proxy publishes that address.
+
 Migrate the existing shared secret in place — it keeps working as an admin token after the legacy fallback disables:
 
 ```sh

@@ -410,8 +410,20 @@ func (s *Store) OperatorTokenDefCountActiveAdminMatching(ctx context.Context, m 
 		WHERE (retired_at IS NULL OR retired_at > ?)
 		  AND (expires_at IS NULL OR expires_at > ?)
 		  AND allowed_scopes LIKE '%"substrate:admin"%'`
-	args := []any{now, now}
-	// substr, not LIKE: a prefix is matched literally, whatever it contains.
+	match, margs := tokenHashMatchSQL(m)
+	var n int
+	err = conn.QueryRowContext(ctx, q+match, append([]any{now, now}, margs...)...).Scan(&n)
+	return n, err
+}
+
+// tokenHashMatchSQL is m as conditions on token_hash to append to a WHERE
+// clause, with their arguments. substr, not LIKE: a prefix is matched
+// literally, whatever it contains.
+func tokenHashMatchSQL(m store.TokenHashMatch) (string, []any) {
+	var (
+		q    string
+		args []any
+	)
 	if len(m.Prefixes) > 0 {
 		var ors []string
 		for _, p := range m.Prefixes {
@@ -424,9 +436,42 @@ func (s *Store) OperatorTokenDefCountActiveAdminMatching(ctx context.Context, m 
 		q += ` AND substr(token_hash, 1, ?) <> ?`
 		args = append(args, len(p), p)
 	}
-	var n int
-	err = conn.QueryRowContext(ctx, q, args...).Scan(&n)
-	return n, err
+	return q, args
+}
+
+func (s *Store) OperatorTokenDefRetireKeepingAdmin(ctx context.Context, defID string, retiredAt time.Time, m store.TokenHashMatch) (bool, error) {
+	if retiredAt.IsZero() {
+		return false, fmt.Errorf("operator_token_def retire: retired_at required")
+	}
+	// BEGIN IMMEDIATE: a second retire waits here and then counts what this
+	// one left.
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	match, margs := tokenHashMatchSQL(m)
+	var others int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM operator_token_defs
+		WHERE def_id <> ? AND retired_at IS NULL AND expires_at IS NULL
+		  AND allowed_scopes LIKE '%"substrate:admin"%'`+match,
+		append([]any{defID}, margs...)...).Scan(&others); err != nil {
+		return false, err
+	}
+	if others == 0 {
+		return false, nil
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE operator_token_defs SET retired_at = ? WHERE def_id = ?`, retiredAt.UnixNano(), defID)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, &store.ErrNotFound{Kind: "operator_token_def", ID: defID}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Store) OperatorTokenDefDeleteExpired(ctx context.Context, before time.Time) (int, error) {

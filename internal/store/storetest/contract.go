@@ -656,6 +656,8 @@ func Run(t *testing.T, factory Factory) {
 		{"OperatorTokenRehashIsACompareAndSet", testOperatorTokenRehashIsACompareAndSet},
 		{"OperatorTokenRehashAllIsAllOrNothing", testOperatorTokenRehashAllIsAllOrNothing},
 		{"OperatorTokenDefCountActiveAdminMatching", testOperatorTokenDefCountActiveAdminMatching},
+		{"OperatorTokenDefRetireKeepingAdmin", testOperatorTokenDefRetireKeepingAdmin},
+		{"OperatorTokenDefRetireKeepingAdminIsAtomic", testOperatorTokenDefRetireKeepingAdminIsAtomic},
 		{"OperatorTokenDefExpiry", testOperatorTokenDefExpiry},
 		{"OperatorTokenDefDeleteExpired", testOperatorTokenDefDeleteExpired},
 		{"OperatorTokenDefDeleteExpiredKeepsEachTenant", testOperatorTokenDefDeleteExpiredKeepsEachTenant},

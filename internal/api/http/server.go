@@ -858,6 +858,12 @@ type Server struct {
 	// tenantPolicyCache memoises each tenant's effective gate policy for the
 	// per-request check (RFC FA P5); usable at its zero value.
 	tenantPolicyCache tenantPolicyCache
+	// authSeen is set once this process has seen authentication configured,
+	// and never cleared: from then on losing the last credential refuses
+	// every request instead of opening the server (authConfiguredErr).
+	// authLostLoggedAt (unix nanos) rate-limits the error saying so.
+	authSeen         atomic.Bool
+	authLostLoggedAt atomic.Int64
 	// legacyCookieWarnedAt and plainSessionWarnedAt (unix nanos) rate-limit
 	// the Web UI session warnings (ui_session.go): a browser still on the
 	// legacy bearer cookie, and sessions issued over plain HTTP.

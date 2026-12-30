@@ -61,12 +61,11 @@ type OperatorTokenDef struct {
 	MaxScopes int
 
 	// LegacyTokenSet reports whether LOOMCYCLE_AUTH_TOKEN is configured.
-	// When false, retiring the LAST admin-scoped token would flip
-	// authConfigured to false → unauthenticated open mode (or, with config
-	// principals declared, leave no admin credential), so the no-fail-open
-	// guard in execRetire refuses it. When a legacy fallback exists, retiring
-	// the last admin merely re-enables it (recoverable), so the guard does not
-	// fire. A func read at retire time, like AdminPrincipalDeclared: a config
+	// When false, retiring the LAST admin-scoped token would leave no admin
+	// credential (and a restart would find no authentication configured), so
+	// the last-admin guard in endToken refuses it. When a legacy fallback
+	// exists, retiring the last admin merely re-enables it (recoverable), so
+	// the guard does not fire. A func read at retire time, like AdminPrincipalDeclared: a config
 	// reload can set or clear the secret, and the bearer check reads it live,
 	// so the guard must judge the same config. Nil means not set.
 	LegacyTokenSet func() bool
@@ -74,7 +73,7 @@ type OperatorTokenDef struct {
 	// AdminPrincipalDeclared reports whether a config principal that can log in
 	// holds substrate:admin. Then retiring the last admin token leaves an admin
 	// credential and, since declared principals keep auth on, no open mode, so
-	// execRetire allows it. A declared principal WITHOUT admin keeps auth on
+	// endToken allows it. A declared principal WITHOUT admin keeps auth on
 	// too, but the retire would leave nobody able to manage tokens, so it stays
 	// refused. A func read at retire time, not a boot value: a config reload
 	// can drop the admin principal, and a stale "yes" would then let the last
@@ -638,8 +637,21 @@ func (s *OperatorTokenDef) rotateRow(ctx context.Context, prior store.OperatorTo
 	if !prior.RetiredAt.IsZero() && prior.RetiredAt.Before(retireOldAt) {
 		retireOldAt = prior.RetiredAt.UTC()
 	}
-	if err := s.Store.OperatorTokenDefSetRetiredAt(ctx, prior.DefID, retireOldAt); err != nil {
+	// The replacement stands in for prior, unless another caller retired it
+	// since: then prior is the admin token left, and keeps its life. A prior
+	// with an expiry was never a standing token, nor is its replacement, so
+	// there is nothing to keep.
+	kept := true
+	if prior.ExpiresAt.IsZero() {
+		kept, err = s.endToken(ctx, prior, retireOldAt)
+	} else {
+		err = s.Store.OperatorTokenDefSetRetiredAt(ctx, prior.DefID, retireOldAt)
+	}
+	if err != nil {
 		return errResult(fmt.Sprintf("rotate: retire prior: %s", err)), nil
+	}
+	if !kept {
+		return errResult(fmt.Sprintf("rotate: the replacement %q was retired before the rotation finished, and token %q is the last admin-scoped token, so it stays live; rotate it again", created.DefID, prior.DefID)), nil
 	}
 	done = true
 	resp := operatorTokenCreateResponse(created, plaintext, suffix)
@@ -729,31 +741,26 @@ func (s *OperatorTokenDef) execRetire(ctx context.Context, in operatorTokenDefIn
 	return s.retireRow(ctx, target)
 }
 
-// retireRow retires target now.
-func (s *OperatorTokenDef) retireRow(ctx context.Context, target store.OperatorTokenDefRow) (tools.Result, error) {
-	// No-fail-open guard (RFC L Decision 12). Retiring the last active
-	// admin-scoped token drops the active-admin count to zero; with no legacy
-	// LOOMCYCLE_AUTH_TOKEN fallback, authConfigured then flips to false and the
-	// server falls into UNAUTHENTICATED open mode — a silent fail-open worse
-	// than a lockout. Refuse it; the operator must create/rotate another admin
-	// token first (or keep the legacy fallback). Rotate is exempt by
-	// construction: it mints a replacement admin token for the same principal
-	// before retiring the prior, so the count never reaches zero. An admin
-	// config principal is a standing admin credential, so it lifts the guard.
+// endToken gives row its end at t. For an admin token of a server whose
+// config holds no admin credential it does so only while another admin token
+// stands, and reports false, having changed nothing, when none does (the
+// last-admin guard, RFC L Decision 12): losing the last one leaves nobody
+// able to administer the server. Standing means usable under the configured
+// pepper (RFC ES F3) with no scheduled end: a token in its rotation grace is
+// gone within a day. A legacy LOOMCYCLE_AUTH_TOKEN or an admin config
+// principal is a standing admin credential, so either lifts the guard.
+func (s *OperatorTokenDef) endToken(ctx context.Context, row store.OperatorTokenDefRow, t time.Time) (bool, error) {
 	adminPrincipal := s.AdminPrincipalDeclared != nil && s.AdminPrincipalDeclared()
 	legacy := s.LegacyTokenSet != nil && s.LegacyTokenSet()
-	if !legacy && !adminPrincipal && auth.HasScope(target.AllowedScopes, auth.ScopeAdmin) {
-		// Only admin tokens that can still authenticate (RFC ES F3): a row
-		// under a pepper no longer configured is no fallback.
-		include, exclude := s.Hasher.UsablePrefixes()
-		n, cErr := s.Store.OperatorTokenDefCountActiveAdminMatching(ctx, store.TokenHashMatch{Prefixes: include, ExcludePrefixes: exclude})
-		if cErr != nil {
-			return errResult(fmt.Sprintf("retire: admin-count check: %s", cErr)), nil
-		}
-		if n <= 1 {
-			return errResult("retire: refusing to retire the last admin-scoped token — with no LOOMCYCLE_AUTH_TOKEN fallback and no admin config principal this would leave no admin credential (and, with no config principals, drop the server into unauthenticated open mode); create or rotate another substrate:admin token first"), nil
-		}
+	if legacy || adminPrincipal || !auth.HasScope(row.AllowedScopes, auth.ScopeAdmin) {
+		return true, s.Store.OperatorTokenDefSetRetiredAt(ctx, row.DefID, t)
 	}
+	include, exclude := s.Hasher.UsablePrefixes()
+	return s.Store.OperatorTokenDefRetireKeepingAdmin(ctx, row.DefID, t, store.TokenHashMatch{Prefixes: include, ExcludePrefixes: exclude})
+}
+
+// retireRow retires target now.
+func (s *OperatorTokenDef) retireRow(ctx context.Context, target store.OperatorTokenDefRow) (tools.Result, error) {
 	// A retirement only takes access away: it goes ahead when its record
 	// cannot be written ahead (a compromised token must stay revocable in an
 	// audit outage), and the record is retried after it.
@@ -769,9 +776,14 @@ func (s *OperatorTokenDef) retireRow(ctx context.Context, target store.OperatorT
 	if !target.RetiredAt.IsZero() && target.RetiredAt.Before(now) {
 		now = target.RetiredAt.UTC()
 	}
-	if err := s.Store.OperatorTokenDefSetRetiredAt(ctx, target.DefID, now); err != nil {
+	kept, err := s.endToken(ctx, target, now)
+	if err != nil {
 		s.auditFailed(ev)
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
+	}
+	if !kept {
+		s.auditFailed(ev)
+		return errResult("retire: refusing to retire the last admin-scoped token — with no LOOMCYCLE_AUTH_TOKEN fallback and no admin config principal this would leave no admin credential; create another substrate:admin token first (one in its rotation grace window, or with an expiry, does not count: it ends by itself)"), nil
 	}
 	if aErr != nil {
 		ev.ChangeStatus, ev.TS = "", time.Time{}

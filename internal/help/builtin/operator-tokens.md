@@ -134,6 +134,13 @@ one to retire after a grace window (default 24h,
 `--grace-seconds`). Both authenticate during the window — a zero-downtime
 roll. `retire` revokes immediately.
 
+The last admin token cannot be retired unless `LOOMCYCLE_AUTH_TOKEN` or a
+`substrate:admin` config principal can take over. Only an admin token with
+no scheduled end counts as another one: a rotated token in its grace
+window, or one with an expiry, does not. So to replace a leaked token
+without waiting out the grace, `rotate` and then `retire --def-id` the OLD
+one; to drop the new one too, `create` another admin token first.
+
 ## Token lifetime
 
 A token can be minted with a fixed lifetime: `--ttl-seconds N` on
@@ -323,6 +330,14 @@ three turns authentication on. A declared principal counts even when its
 still requires a bearer. Only a principal with `substrate:admin` can mint
 tokens; if none of the declared principals has it, add one or set
 `LOOMCYCLE_AUTH_TOKEN` when you need an admin.
+
+A running server never goes back to open mode. If its last admin token
+ends (retired on another replica, or expired) and nothing else
+authenticates, every request gets `401` and the log says so at error
+level. To get back in, set `LOOMCYCLE_AUTH_TOKEN` or declare a
+`substrate:admin` principal, then restart. Do not restart without one: a
+boot that finds no live admin token is an open-mode boot, refused beyond
+loopback but served on loopback, a reverse proxy in front included.
 
 ## Migration from LOOMCYCLE_AUTH_TOKEN (zero-disruption)
 

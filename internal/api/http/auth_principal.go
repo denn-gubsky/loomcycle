@@ -384,6 +384,10 @@ func (s *Server) invalidateTokenCache(ctx context.Context) {
 	s.tenantPolicyCache.flush()
 	// Who may author code by default depends on how many principals exist.
 	s.codeAuthors.PrincipalsChanged(ctx)
+	// A mint may have turned authentication on: remember it now, not at the
+	// next request, which may come after the token is gone. The mint is done,
+	// so its caller hanging up must not lose this.
+	s.authConfigured(context.WithoutCancel(ctx))
 	if s.backplane != nil {
 		// Payload is a sentinel — subscribers flush their whole cache
 		// (a mutation can change any resolution, incl. the legacy gate).
@@ -411,6 +415,7 @@ func (s *Server) SubscribeTokenInvalidations(ctx context.Context, bp coord.Backp
 				s.tokenCache.flush()
 				s.tenantPolicyCache.flush()
 				s.codeAuthors.PrincipalsChanged(ctx)
+				s.authConfigured(ctx) // as invalidateTokenCache
 			})
 		}
 	})
@@ -426,8 +431,8 @@ func (s *Server) ResolvePrincipal(ctx context.Context, bearer string) (auth.Prin
 
 // AuthConfigured is the exported wrapper for the gRPC adapter's and the A2A
 // frontier's open-mode decision (RFC L) — true when a legacy secret is set,
-// config principals are declared or an admin token exists, and true when the
-// store cannot say (fails closed).
+// config principals are declared or an admin token exists, true when the store
+// cannot say (fails closed), and true for good once it has been true.
 func (s *Server) AuthConfigured(ctx context.Context) bool {
 	return s.authConfigured(ctx)
 }
@@ -586,8 +591,47 @@ func extractBearer(r *http.Request, strict bool) (string, bool) {
 // (A deployment with ONLY narrow tokens and no legacy secret + no admin
 // token can't be bootstrapped — the admin endpoints that create tokens
 // require auth — so the admin-count check is sufficient in practice.)
+//
+// The answer goes from off to on, never back: once this process has seen
+// authentication on, it stays on. An admin token can end with nobody
+// deciding to open the server — its rotation grace or its expiry runs out,
+// or a replica whose config has its own admin credential retires it — and
+// that must refuse every request, not admit it as the operator. Open mode is
+// entered only at a boot that finds no credential, under the boot checks.
 func (s *Server) authConfiguredErr(ctx context.Context) (bool, error) {
-	return s.authConfiguredUnder(ctx, s.cfg())
+	on, err := s.authConfiguredUnder(ctx, s.cfg())
+	if err != nil {
+		return false, err
+	}
+	if on {
+		// Read first: a store on every request would bounce the cache line.
+		if !s.authSeen.Load() {
+			s.authSeen.Store(true)
+		}
+		return true, nil
+	}
+	if s.authSeen.Load() {
+		s.logAuthLost(ctx)
+		return true, nil
+	}
+	return false, nil
+}
+
+// authLostLogEvery is how often a server that lost its last credential says
+// so, while requests come.
+const authLostLogEvery = time.Minute
+
+// logAuthLost logs, at most once per authLostLogEvery, that no credential is
+// left and how to get back in.
+func (s *Server) logAuthLost(ctx context.Context) {
+	now := time.Now().UnixNano()
+	last := s.authLostLoggedAt.Load()
+	if (last != 0 && now-last < int64(authLostLogEvery)) || !s.authLostLoggedAt.CompareAndSwap(last, now) {
+		return
+	}
+	slog.ErrorContext(ctx, "auth: no admin credential is left: the last admin operator token was retired or expired, "+
+		"and no LOOMCYCLE_AUTH_TOKEN or config principal is set. The server stays closed and answers 401. "+
+		"To get back in, set LOOMCYCLE_AUTH_TOKEN or declare a substrate:admin principal, then restart")
 }
 
 // authConfigured is the request-path form of authConfiguredErr, and it fails
