@@ -62,6 +62,10 @@ func New(o Options) (*Client, error) {
 	}, nil
 }
 
+// Close closes the connections the client's requests left idle. The caller that
+// built the client for one operation calls it when the operation ends.
+func (c *Client) Close() { c.http.CloseIdleConnections() }
+
 // Do POSTs one Document op-payload to the peer's /v1/_document and returns the
 // tool's raw JSON result. A tool refusal (422 tool_refused) and any non-2xx map
 // to an error; the bearer rides the Authorization header, never the URL, so a
