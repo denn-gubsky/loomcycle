@@ -117,7 +117,9 @@ type Options struct {
 	Store  Store
 	Bus    Bus
 	// Offer puts a delivery on the run's queue and reports whether it did.
-	// A delivery it did not take is never settled.
+	// A delivery it did not take is never settled. It is called with the
+	// pump's lock held: it must not block, settle the delivery or call the
+	// pump.
 	Offer func(steer.Message) bool
 	// Parked reports whether the run waits for its operator.
 	Parked func() bool
@@ -310,7 +312,9 @@ func (p *Pump) overLimit(ch Channel) bool {
 }
 
 // Unlisten stops reading the channel named name, and reports whether the run
-// listened to it. A delivery already offered is still settled.
+// listened to it. Once it returns, nothing more is offered from the channel:
+// a batch being read is dropped with the cursor before it. A delivery already
+// offered still reaches the run and is settled.
 func (p *Pump) Unlisten(name string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -380,13 +384,21 @@ func (p *Pump) Backlog(ctx context.Context) []steer.Message {
 	var out []steer.Message
 	for _, l := range due {
 		m, ok := p.read(ctx, l, false)
-		if !ok {
+		if !ok || !p.listeningTo(l) {
 			p.release(l)
 			continue
 		}
 		out = append(out, m)
 	}
 	return out
+}
+
+// listeningTo reports whether the run still listens to l: not since
+// unlistened, nor its name taken by another channel.
+func (p *Pump) listeningTo(l *listened) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.chans[l.Name] == l
 }
 
 // Run offers deliveries until ctx ends: when the run ends.
@@ -491,16 +503,35 @@ func (p *Pump) offerDue(ctx context.Context) time.Duration {
 				continue
 			}
 		}
-		if !p.o.Offer(m) {
-			// Not on the queue, so never settled: free it here.
-			p.holdBack(l, now.Add(p.o.Retry))
-			if parked {
-				p.unreserveWake()
-			}
-			wait = min(wait, p.o.Retry)
+		offered, listening := p.offer(l, m)
+		if offered {
+			continue
 		}
+		// Not on the queue, so never settled: free it here.
+		if parked {
+			p.unreserveWake()
+		}
+		if !listening {
+			p.release(l)
+			continue
+		}
+		p.holdBack(l, now.Add(p.o.Retry))
+		wait = min(wait, p.o.Retry)
 	}
 	return max(wait, 10*time.Millisecond)
+}
+
+// offer puts m, read for l, on the run's queue unless the run stopped
+// listening to l since the pass chose it. The check and the push are one step
+// under mu, so nothing is offered from a channel once Unlisten has returned.
+// Offer must therefore not block or call the pump back.
+func (p *Pump) offer(l *listened, m steer.Message) (offered, listening bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.chans[l.Name] != l {
+		return false, false
+	}
+	return p.o.Offer(m), true
 }
 
 // reserveWake reports whether a waking delivery may end a park now, and when
