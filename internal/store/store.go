@@ -2749,10 +2749,11 @@ type RetentionStore interface {
 	DeleteSessionCascade(ctx context.Context, sessionID string) error
 
 	// DeleteAgedSession is DeleteSessionCascade for chat retention, which deletes
-	// a chat for its age and not because anyone asked. It leaves what is meant to
-	// outlive a pruned run: the evaluations of the session's runs, their
-	// interrupts, and the memory_pending rows not yet consolidated (drained ones
-	// go). Those rows then name a run that is gone.
+	// a chat for its age and not because anyone asked. The rule: nothing an
+	// erasure can reach only through a run or a session outlives it. So one kind
+	// of row stays: a memory_pending row not yet consolidated, queued into the
+	// memory of the chat's own user, which an erasure of that user finds by its
+	// scope.
 	DeleteAgedSession(ctx context.Context, sessionID string) error
 
 	// DeleteRunSet deletes the named runs and what is stored about them, in one

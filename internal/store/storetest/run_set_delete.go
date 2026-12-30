@@ -26,7 +26,7 @@ func runSetTests() []struct {
 	}{
 		{"DeleteRunSetRemovesExactlyTheSetsRows", testDeleteRunSetRemovesExactlyTheSetsRows},
 		{"DeleteSessionCascadeRemovesWhatDeleteRunSetDoes", testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes},
-		{"DeleteAgedSessionKeepsWhatOutlivesARun", testDeleteAgedSessionKeepsWhatOutlivesARun},
+		{"DeleteAgedSessionLeavesNothingAnErasureCannotReach", testDeleteAgedSessionLeavesNothingAnErasureCannotReach},
 		{"DeleteRunSetRefusesALiveSet", testDeleteRunSetRefusesALiveSet},
 		{"DeleteRunSetRemovesANamedSessionOnlyWhenEmpty", testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty},
 	}
@@ -495,48 +495,81 @@ func testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes(t *testing.T, s store.S
 	}
 }
 
-// DeleteAgedSession (chat retention) removes the chat and leaves what is meant
-// to outlive a pruned run: evaluations, interrupts, and queued memory not yet
-// consolidated. An erasure of the same session removes those three as well.
-func testDeleteAgedSessionKeepsWhatOutlivesARun(t *testing.T, s store.Store) {
+// Chat retention, then a tenant-scoped erasure of the chat's user. An erasure
+// finds interrupts, evaluations and most queued memory only through the runs and
+// the session, so retention must take those rows along: whatever it leaves, the
+// erasure has to be able to delete. Only the person's own unconsolidated facts
+// may stay in between.
+func testDeleteAgedSessionLeavesNothingAnErasureCannotReach(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	f := newRunSetFixture(t, s)
+	aged := f.session() // alice's
+	run := f.run(aged, "", true)
+	other := f.session()
+	f.run(other, "", true)
 
-	mk := func() (store.Session, store.Run) {
-		sess := f.session()
-		run := f.run(sess, "", true) // queues one row that names the run and stays undrained
-		f.pending(sess.ID, "")       // undrained, names only the session
-		drained := []string{f.pending(sess.ID, run.ID), f.pending(sess.ID, "")}
-		if err := s.MemoryPendingAck(ctx, f.tenant, store.MemoryScopeUser, "alice", drained); err != nil {
-			t.Fatalf("MemoryPendingAck: %v", err)
+	// f.run queued one undrained row into alice's own memory; one more names only
+	// the session. The rest is queued from her chat into a memory that is not hers.
+	own := append([]string{f.pending(aged.ID, "")}, onlyOf(f.census()["memory_pending"], run.ID)...)
+	queue := func(id string, scope store.MemoryScope, scopeID, runID string) string {
+		if err := s.MemoryPendingEnqueue(ctx, store.MemoryPendingRow{ID: id, TenantID: f.tenant, Scope: scope, ScopeID: scopeID,
+			Payload: json.RawMessage(`{"m":"said by alice"}`), SourceSessionID: aged.ID, SourceRunID: runID, CreatedAt: time.Now().UTC()}); err != nil {
+			t.Fatalf("MemoryPendingEnqueue: %v", err)
 		}
-		return sess, run
+		return id
 	}
-	aged, agedRun := mk()
-	erased, erasedRun := mk()
+	queue(aged.ID+"/agent", store.MemoryScopeAgent, "lead", run.ID)
+	queue(aged.ID+"/tenant", store.MemoryScopeTenant, f.tenant, run.ID)
+	queue(aged.ID+"/bob", store.MemoryScopeUser, "bob", run.ID)
+	queue(aged.ID+"/agent-no-run", store.MemoryScopeAgent, "lead", "")
+	drained := queue(aged.ID+"/drained", store.MemoryScopeUser, "alice", run.ID)
+	if err := s.MemoryPendingAck(ctx, f.tenant, store.MemoryScopeUser, "alice", []string{drained}); err != nil {
+		t.Fatalf("MemoryPendingAck: %v", err)
+	}
 
 	before := f.census() // lists the undrained queue rows only
-	for table, n := range map[string]int{"evaluations": 2, "interrupts": 2, "memory_pending": 4} {
-		if len(before[table]) != n {
-			t.Fatalf("fixture: %s holds %d rows, want %d", table, len(before[table]), n)
-		}
-	}
-	expect := without(before, []string{aged.ID, agedRun.ID})
-	for _, table := range []string{"evaluations", "interrupts", "memory_pending"} {
-		expect[table] = before[table]
+	if n := len(before["memory_pending"]); n != 7 || len(own) != 2 {
+		t.Fatalf("fixture queues %d undrained rows, %d of them alice's own; want 7, 2", n, len(own))
 	}
 	if err := s.DeleteAgedSession(ctx, aged.ID); err != nil {
 		t.Fatalf("DeleteAgedSession: %v", err)
 	}
+	expect := without(before, []string{aged.ID, run.ID})
+	expect["memory_pending"] = append(expect["memory_pending"], own...)
+	sort.Strings(expect["memory_pending"])
 	assertCensus(t, "after retention", f.census(), expect)
+	if left, err := s.MemoryPendingPruneDrained(ctx, time.Now().Add(time.Hour), 100); err != nil || left != 0 {
+		t.Errorf("%d drained queue rows outlived the chat, %v; want 0", left, err)
+	}
 
-	if err := s.DeleteSessionCascade(ctx, erased.ID); err != nil {
+	// What an erasure of alice does to these tables, in its order.
+	if _, err := s.SubjectTraceErase(ctx, f.tenant, "alice"); err != nil {
+		t.Fatalf("SubjectTraceErase: %v", err)
+	}
+	if _, err := s.InterruptDeleteAllByUser(ctx, "alice", f.tenant); err != nil {
+		t.Fatalf("InterruptDeleteAllByUser: %v", err)
+	}
+	if _, err := s.MemoryDeleteScope(ctx, f.tenant, store.MemoryScopeUser, "alice"); err != nil {
+		t.Fatalf("MemoryDeleteScope: %v", err)
+	}
+	if err := s.DeleteSessionCascade(ctx, other.ID); err != nil {
 		t.Fatalf("DeleteSessionCascade: %v", err)
 	}
-	assertCensus(t, "after the erasure", f.census(), without(expect, []string{erased.ID, erasedRun.ID}))
-
-	// Drained rows go in both cases: none is left for the queue's own prune.
-	if left, err := s.MemoryPendingPruneDrained(ctx, time.Now().Add(time.Hour), 100); err != nil || left != 0 {
-		t.Errorf("%d drained queue rows outlived their chats, %v; want 0", left, err)
+	after := f.census()
+	for _, table := range []string{"interrupts", "evaluations", "memory_pending"} {
+		if len(after[table]) != 0 {
+			t.Errorf("after the erasure %s still holds %v", table, after[table])
+		}
 	}
+}
+
+// onlyOf returns the census rows that belong to id.
+func onlyOf(rows []string, id string) []string {
+	var out []string
+	for _, r := range rows {
+		if strings.HasPrefix(r, id+"/") {
+			out = append(out, r)
+		}
+	}
+	return out
 }

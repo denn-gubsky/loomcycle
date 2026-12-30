@@ -39,6 +39,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -298,12 +299,13 @@ type AdvisoryLocker interface {
 }
 
 const (
-	defaultInterval = 1 * time.Hour
-	purgeBatch      = 500     // versions purged per def-type per tick
-	chatsPruneBatch = 500     // aged chat sessions purged per tick
-	memReclaimBatch = 500     // retired-agent reclamations per pass per tick
-	memExportKeyCap = 1000000 // max base-memory keys exported per agent (safety cap)
-	reportListCap   = 10000   // DryRunCounts saturates each count at this cap
+	defaultInterval  = 1 * time.Hour
+	purgeBatch       = 500     // versions purged per def-type per tick
+	interruptListCap = 200     // what store.InterruptListByRun returns at most
+	chatsPruneBatch  = 500     // aged chat sessions purged per tick
+	memReclaimBatch  = 500     // retired-agent reclamations per pass per tick
+	memExportKeyCap  = 1000000 // max base-memory keys exported per agent (safety cap)
+	reportListCap    = 10000   // DryRunCounts saturates each count at this cap
 )
 
 // Result is one sweep's per-def-type + total purge count (deleted, or — under
@@ -1425,10 +1427,29 @@ func (s *Sweeper) exportSession(ctx context.Context, sessionID string) error {
 		return err
 	}
 	payload := struct {
-		SessionID string        `json:"session_id"`
-		Runs      []store.Run   `json:"runs"`
-		Events    []store.Event `json:"events"`
+		SessionID   string                `json:"session_id"`
+		Runs        []store.Run           `json:"runs"`
+		Events      []store.Event         `json:"events"`
+		Interrupts  []store.InterruptRow  `json:"interrupts,omitempty"`
+		Evaluations []store.EvaluationRow `json:"evaluations,omitempty"`
 	}{SessionID: sessionID, Runs: runs, Events: events}
+	// The delete that follows takes these too, so the copy holds them.
+	for _, r := range runs {
+		interrupts, err := s.store.InterruptListByRun(ctx, r.ID, "")
+		if err != nil {
+			return err
+		}
+		if len(interrupts) >= interruptListCap {
+			s.logger.Warn("retention: chat export may miss a run's oldest interrupts, the list is capped",
+				"session_id", sessionID, "run_id", r.ID, "cap", interruptListCap)
+		}
+		evaluations, err := s.store.EvaluationListForRun(ctx, r.ID, math.MaxInt32)
+		if err != nil {
+			return err
+		}
+		payload.Interrupts = append(payload.Interrupts, interrupts...)
+		payload.Evaluations = append(payload.Evaluations, evaluations...)
+	}
 	blob, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err

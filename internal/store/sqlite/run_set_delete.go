@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
 
 // inJSON is an IN-list bound as ONE parameter (a JSON array of ids). A run
@@ -182,36 +183,31 @@ func (s *Store) deleteSession(ctx context.Context, aged bool, sessionID string) 
 type deleteStep struct {
 	dst   *int
 	query string
-	// keptByAge: chat retention leaves this table's rows in place.
-	keptByAge bool
 	// agedOnly is a condition a row must also meet for chat retention to
-	// delete it; "" is none.
+	// delete it; "" is none. Only a row an erasure can still find without its
+	// run may stay (sqlshared.AgedPendingOfRun).
 	agedOnly string
 }
 
 // What a session delete is for. It decides which rows about the runs go too.
 const (
 	deleteAll  = false // an erasure, or a caller's delete: everything
-	deleteAged = true  // chat retention: the tables' keptByAge and agedOnly apply
+	deleteAged = true  // chat retention: the steps' agedOnly applies
 )
-
-// undrainedStay limits a memory_pending delete to rows the consolidation has
-// processed: an undrained one is a fact no memory holds yet.
-const undrainedStay = ` AND drained_at IS NOT NULL`
 
 // deleteRunRows deletes the named runs (a JSON array of ids) and every row
 // stored about them. It is the one list of those tables for every delete
 // (DeleteRunSet, DeleteSessionCascade, DeleteAgedSession): a table added here is
-// cleared by all of them unless its step says retention keeps it. The usage
+// cleared by all of them unless its step says what retention keeps. The usage
 // ledger is not on it; it has its own retention.
 func deleteRunRows(ctx context.Context, tx execer, aged bool, runs string, out *store.RunSetDeletion) error {
 	// Events before runs: they reference the run row. Explicit rather than by
 	// FK cascade, so the result does not depend on the foreign_keys pragma.
 	return deleteRows(ctx, tx, aged, runs, []deleteStep{
 		{dst: &out.Events, query: `DELETE FROM events WHERE run_id IN ` + inJSON},
-		{dst: &out.Interrupts, query: `DELETE FROM interrupts WHERE run_id IN ` + inJSON, keptByAge: true},
-		{dst: &out.Evaluations, query: `DELETE FROM evaluations WHERE run_id IN ` + inJSON, keptByAge: true},
-		{dst: &out.MemoryPending, query: `DELETE FROM memory_pending WHERE source_run_id IN ` + inJSON, agedOnly: undrainedStay},
+		{dst: &out.Interrupts, query: `DELETE FROM interrupts WHERE run_id IN ` + inJSON},
+		{dst: &out.Evaluations, query: `DELETE FROM evaluations WHERE run_id IN ` + inJSON},
+		{dst: &out.MemoryPending, query: `DELETE FROM memory_pending WHERE source_run_id IN ` + inJSON, agedOnly: sqlshared.AgedPendingOfRun},
 		{dst: &out.Runs, query: `DELETE FROM runs WHERE id IN ` + inJSON},
 	})
 }
@@ -220,7 +216,7 @@ func deleteRunRows(ctx context.Context, tx execer, aged bool, runs string, out *
 // are gone already, and every row stored about them. Shared as deleteRunRows is.
 func deleteSessionRows(ctx context.Context, tx execer, aged bool, sessions string, out *store.RunSetDeletion) error {
 	return deleteRows(ctx, tx, aged, sessions, []deleteStep{
-		{dst: &out.MemoryPending, query: `DELETE FROM memory_pending WHERE source_session_id IN ` + inJSON, agedOnly: undrainedStay},
+		{dst: &out.MemoryPending, query: `DELETE FROM memory_pending WHERE source_session_id IN ` + inJSON, agedOnly: sqlshared.AgedPendingOfSession},
 		{dst: &out.Events, query: `DELETE FROM events WHERE session_id IN ` + inJSON},
 		{dst: &out.SessionEmbeddings, query: `DELETE FROM session_embeddings WHERE session_id IN ` + inJSON},
 		{dst: &out.Sessions, query: `DELETE FROM sessions WHERE id IN ` + inJSON},
@@ -231,9 +227,6 @@ func deleteRows(ctx context.Context, tx execer, aged bool, ids string, steps []d
 	for _, d := range steps {
 		query := d.query
 		if aged {
-			if d.keptByAge {
-				continue
-			}
 			query += d.agedOnly
 		}
 		res, err := tx.ExecContext(ctx, query, ids)
