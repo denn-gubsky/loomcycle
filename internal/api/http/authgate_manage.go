@@ -120,6 +120,7 @@ type passwordHasher interface {
 	MAC(purpose, msg string) string
 	RecoveryHash(code string) string
 	RecoveryHashes(code string) []string
+	PepperKID() string
 }
 
 // NewPasswordGates validates and bundles the password gates. A gate cannot run
