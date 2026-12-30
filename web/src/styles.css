@@ -3565,6 +3565,14 @@ a.login-btn {
 :is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) :is(a:not(.login-btn), .login-link) {
   color: var(--login-page-link);
 }
+/* Two tones, so one always reads: loomcycle's focus colour, and outside it the
+   app's text colour, which reaches 4.5:1 on the app's surface and background.
+   Loomcycle's colour alone vanishes on a surface close to it. */
+:is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) :focus-visible {
+  outline: 2px solid var(--lc-accent);
+  outline-offset: 0px;
+  box-shadow: 0 0 0 4px var(--fg);
+}
 :is([data-theme="light"] .login-own-light, :root:not([data-theme="light"]) .login-own-dark) .login-error {
   margin: 0;
   padding: 0.5rem 0.7rem;

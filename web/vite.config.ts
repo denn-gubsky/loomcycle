@@ -158,6 +158,11 @@ export default defineConfig({
   // longer default keeps a slow runner from failing a test that passes.
   test: {
     testTimeout: 20_000,
+    // Node 25 and later define their own localStorage, undefined without a
+    // file to keep it in, and it hides happy-dom's. Node 20 has no such flag.
+    execArgv: process.allowedNodeEnvironmentFlags.has("--no-experimental-webstorage")
+      ? ["--no-experimental-webstorage"]
+      : [],
   },
   server: {
     port: 5173,
