@@ -7,6 +7,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // opsOf reads a tool's op list off its input schema, so a new op shows up in
@@ -67,14 +68,28 @@ func TestTriggerDefMissingScope_HoldsEveryOpThatCanStartARun(t *testing.T) {
 	}
 }
 
-// Inside a run the agent's schedule_def_scopes decide, not the scopes of the
+// Inside a run the agent's *_def_scopes decide, not the scopes of the
 // token the run's ctx happens to carry: Execute never asks this check.
-func TestScheduleDef_AnAgentsGrantIsNotHeldToThePrincipalsScopes(t *testing.T) {
-	tool, ctx, cleanup := scheduleDefFixture(t)
-	defer cleanup()
-	ctx = auth.WithPrincipal(ctx, auth.Principal{Subject: "bob", Scopes: []string{auth.ScopeRunsRead}})
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"by-agent","overlay":{"agent":"job-search-batch","schedule":"0 9 * * 1","user_id":"bob"}}`))
-	if err != nil || res.IsError {
-		t.Fatalf("create under the agent's grant: %v %s", err, res.Text)
+func TestTriggerDefs_AnAgentsGrantIsNotHeldToThePrincipalsScopes(t *testing.T) {
+	schedule, scheduleCtx, closeSchedule := scheduleDefFixture(t)
+	defer closeSchedule()
+	webhook, webhookCtx, closeWebhook := webhookDefFixture(t)
+	defer closeWebhook()
+	for _, tc := range []struct {
+		tool  tools.Tool
+		ctx   context.Context
+		input string
+	}{
+		{schedule, scheduleCtx, `{"op":"create","name":"by-agent","overlay":{"agent":"job-search-batch","schedule":"0 9 * * 1","user_id":"bob"}}`},
+		{webhook, webhookCtx, `{"op":"create","name":"by-agent","overlay":{"enabled":true,"delivery":"spawn","agent":"intake","auth":{"signing_secret_env":"LOOMCYCLE_WH_SECRET"}}}`},
+	} {
+		// As inside a run: a run id, the run-plane tier, and a principal that
+		// lacks runs:create.
+		ctx := tools.WithRunID(tools.WithCallerTier(tc.ctx, tools.TierRun), "r_agent")
+		ctx = auth.WithPrincipal(ctx, auth.Principal{Subject: "bob", Scopes: []string{auth.ScopeRunsRead}})
+		res, err := tc.tool.Execute(ctx, json.RawMessage(tc.input))
+		if err != nil || res.IsError {
+			t.Errorf("%s create under the agent's grant: %v %s", tc.tool.Name(), err, res.Text)
+		}
 	}
 }

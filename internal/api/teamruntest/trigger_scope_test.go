@@ -90,6 +90,32 @@ func TestTrigger_AMemberWithoutRunsCreateCannotWriteOrReenableOne(t *testing.T) 
 	}
 }
 
+// A login declared under principals: is held like a minted token.
+func TestTrigger_ADeclaredPrincipalWithoutRunsCreateIsRefused(t *testing.T) {
+	e := newEnv(t, false)
+	id := e.seedSchedule("monitor")
+	for _, tr := range triggers {
+		for _, s := range surfaces {
+			o := s.callDef(e, tr.tool, declaredToken, `{"op":"create","name":"mine","overlay":`+tr.overlay+`}`)
+			if !o.forbidden || o.atRoute || !strings.Contains(o.text, "op=create") || !strings.Contains(o.text, auth.ScopeRunsCreate) {
+				t.Errorf("%s over %s: forbidden=%v atRoute=%v %q; want the per-op refusal", tr.tool, s.name, o.forbidden, o.atRoute, o.text)
+			}
+		}
+		if n := e.versions(tr, "mine"); n != 0 {
+			t.Errorf("%s: %d versions stored, want none", tr.tool, n)
+		}
+	}
+	for _, verb := range []string{"run-now", "resume"} {
+		if resp, raw := e.do("/v1/_schedules/"+id+"/"+verb, declaredToken, "", nil); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s = %d %s, want 403", verb, resp.StatusCode, raw)
+		}
+	}
+	// The login itself works: the refusals above are the scope's.
+	if resp, raw := e.do("/v1/_schedules/"+id+"/pause", declaredToken, "", nil); resp.StatusCode != http.StatusOK {
+		t.Errorf("pause = %d %s, want 200", resp.StatusCode, raw)
+	}
+}
+
 // Reading a trigger and switching one off start nothing, so they stay open.
 func TestTrigger_AReadOnlyMemberKeepsReadingAndRetiring(t *testing.T) {
 	for _, tr := range triggers {

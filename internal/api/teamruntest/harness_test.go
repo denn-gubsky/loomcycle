@@ -50,11 +50,12 @@ import (
 // Test fixtures, not secrets: the bearers below exist only inside these tests'
 // in-memory servers.
 const (
-	pepper      = "pep-teamrun"
-	legacyToken = "legacy-teamrun-test"
-	tenant      = "acme"
-	teamName    = "solo"
-	leadPrompt  = "you are the lead"
+	pepper        = "pep-teamrun"
+	legacyToken   = "legacy-teamrun-test"
+	declaredToken = "declared-teamrun-test"
+	tenant        = "acme"
+	teamName      = "solo"
+	leadPrompt    = "you are the lead"
 )
 
 // soloTeam is one agent state and a terminal: the smallest walk with a member,
@@ -177,6 +178,10 @@ func newEnv(t *testing.T, open bool) *env {
 	cfg.Env.OperatorTokenPepper = pepper
 	if !open {
 		cfg.Env.AuthToken = legacyToken
+		// A login declared in the configuration, holding runs:read alone.
+		cfg.ResolvedPrincipals = []auth.DeclaredPrincipal{{Secret: declaredToken, Principal: auth.Principal{
+			TenantID: tenant, Subject: "monitor", Scopes: []string{auth.ScopeRunsRead},
+		}}}
 	}
 	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "teamrun.db"))
 	if err != nil {
