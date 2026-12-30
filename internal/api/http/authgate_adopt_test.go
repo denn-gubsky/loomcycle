@@ -161,6 +161,11 @@ func TestAdoptLinks_ALinkThatDoesNotCount(t *testing.T) {
 		f.linkAt("old-any", "cust-a", "bob", "", otherAccount)
 		f.refused(otherAccount, "", "no rule, link or invitation")
 	})
+	t.Run("a rule names its tenant and the person linked it", func(t *testing.T) {
+		f := newAdoptFixture(t, func(m *config.AuthIdentityMap) { m.Rules[0].Tenant = "cust-a" })
+		f.linkAt("old-any", "cust-a", "bob", store.IdentityLandedByPerson, otherAccount)
+		f.refused(otherAccount, "", "no rule, link or invitation")
+	})
 	t.Run("made by a claim", func(t *testing.T) {
 		f := newAdoptFixture(t, func(m *config.AuthIdentityMap) { m.Rules = nil })
 		f.linkAt("old-any", "cust-a", "bob", store.IdentityLandedByClaim, otherAccount)
