@@ -11,10 +11,23 @@ package retention
 // risk. So it is its own runner, started whenever the Document tool and SQL
 // Memory are wired, and does not wait for retention.enabled. One replica per
 // cluster runs a tick, under its own advisory lock.
+//
+// A pass is bounded in time and in removals, so it may not get through every
+// scope. It therefore goes round the scopes in key order and starts after the
+// one the previous pass stopped at: N scopes are all visited within N passes,
+// or 2N while previous Memory values are waiting too (the two then take turns
+// at going first). The position is in this process's memory. In a cluster each
+// replica keeps its own, and whichever replicas win the lock, the one that wins
+// it often enough goes all the way round: with R replicas the bound is R times
+// the above. A restart starts from the first scope again, so a deployment that
+// restarts before one round is done does not reach the last scopes.
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -66,6 +79,11 @@ type DeletedConfig struct {
 // DeletedSweeper removes deleted documents past their window.
 type DeletedSweeper struct {
 	cfg DeletedConfig
+	// after is the last scope a pass took on; the next one starts past it.
+	after sqlmem.ScopeKey
+	// previousWaiting is set when a pass had no time or removals left for
+	// previous Memory values; the next one does them first.
+	previousWaiting bool
 }
 
 const (
@@ -130,41 +148,99 @@ func (s *DeletedSweeper) Run(ctx context.Context) {
 	}
 }
 
-// SweepOnce removes, across every scope, up to PerPass deleted documents and
-// chunk subtrees older than the window, then previous Memory values with what
-// is left of the bound. A scope that fails is logged and skipped; the next
-// tick retries it.
+// SweepOnce removes up to PerPass deleted documents and chunk subtrees older
+// than the window, going round the scopes from where the last pass stopped,
+// then previous Memory values with what is left of the bound (before the
+// scopes, if the last pass had nothing left for them). A scope that fails is
+// logged and skipped until the round reaches it again. Not safe to call
+// concurrently.
 func (s *DeletedSweeper) SweepOnce(parent context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(parent, deletedTickTimeout)
 	defer cancel()
 	cutoff := s.cfg.Now().Add(-s.cfg.Window)
 	removed := 0
+	previousFirst := s.previousWaiting
+	if previousFirst {
+		s.sweepPrevious(ctx, cutoff, &removed, true)
+	}
 	if s.cfg.Purger != nil && s.cfg.Scopes != nil {
-		scopes, err := s.cfg.Scopes.ListScopes(ctx)
-		if err != nil {
-			return 0, err
-		}
-		for _, key := range scopes {
-			if removed >= s.cfg.PerPass || ctx.Err() != nil {
-				break
-			}
-			mscope, ok := memScopeFor(key.Scope)
-			if !ok {
-				continue
-			}
-			n, err := s.cfg.Purger.PurgeDeleted(ctx, key, mscope, cutoff.UnixNano(), s.cfg.PerPass-removed)
-			removed += n
-			if err != nil {
-				s.cfg.Logger.Error("retention: deleted sweep: scope failed", "tenant", key.Tenant, "scope", key.Scope, "scope_id", key.ScopeID, "err", err)
-			}
+		if err := s.sweepScopes(ctx, cutoff, &removed); err != nil {
+			return removed, err
 		}
 	}
-	if s.cfg.Previous != nil && removed < s.cfg.PerPass && ctx.Err() == nil {
-		n, err := s.cfg.Previous.MemoryPreviousSweep(ctx, cutoff, s.cfg.PerPass-removed)
-		removed += n
-		if err != nil {
-			s.cfg.Logger.Error("retention: deleted sweep: previous memory values failed", "err", err)
-		}
+	if !previousFirst {
+		s.sweepPrevious(ctx, cutoff, &removed, false)
 	}
 	return removed, nil
+}
+
+func (s *DeletedSweeper) sweepScopes(ctx context.Context, cutoff time.Time, removed *int) error {
+	listed, err := s.cfg.Scopes.ListScopes(ctx)
+	if err != nil {
+		return err
+	}
+	scopes := make([]sqlmem.ScopeKey, 0, len(listed))
+	for _, key := range listed {
+		if _, ok := memScopeFor(key.Scope); ok {
+			scopes = append(scopes, key)
+		}
+	}
+	// Sorted here, not by the backend, so the position still means the same
+	// when scopes have come and gone.
+	slices.SortFunc(scopes, compareScopes)
+	start, found := slices.BinarySearchFunc(scopes, s.after, compareScopes)
+	if found {
+		start++
+	}
+	done := 0
+	for done < len(scopes) && *removed < s.cfg.PerPass && ctx.Err() == nil {
+		key := scopes[(start+done)%len(scopes)]
+		mscope, _ := memScopeFor(key.Scope)
+		before := s.after
+		// Moved before the call, so a scope that panics is not the next
+		// pass's first one too.
+		s.after = key
+		n, err := s.cfg.Purger.PurgeDeleted(ctx, key, mscope, cutoff.UnixNano(), s.cfg.PerPass-*removed)
+		*removed += n
+		if err != nil {
+			s.cfg.Logger.Error("retention: deleted sweep: scope failed", "tenant", key.Tenant, "scope", key.Scope, "scope_id", key.ScopeID, "err", err)
+		}
+		// Cut off by the deadline after other scopes had used part of it: the
+		// next pass gives it a whole one. The first scope of a pass is not
+		// repeated, or one too large for a pass would hold the round there.
+		if done > 0 && ctx.Err() != nil {
+			s.after = before
+			break
+		}
+		done++
+	}
+	// A shutdown is not the pass running out.
+	if left := len(scopes) - done; left > 0 && !errors.Is(ctx.Err(), context.Canceled) {
+		s.cfg.Logger.Warn("retention: deleted sweep: pass ended with scopes left", "scopes_left", left, "scopes", len(scopes), "removed", *removed, "per_pass", s.cfg.PerPass, "out_of_time", ctx.Err() != nil)
+	}
+	return nil
+}
+
+func compareScopes(a, b sqlmem.ScopeKey) int {
+	return cmp.Or(cmp.Compare(a.Tenant, b.Tenant), cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.ScopeID, b.ScopeID))
+}
+
+// sweepPrevious removes previous Memory values within what is left of the bound.
+func (s *DeletedSweeper) sweepPrevious(ctx context.Context, cutoff time.Time, removed *int, first bool) {
+	if s.cfg.Previous == nil {
+		return
+	}
+	if *removed >= s.cfg.PerPass || ctx.Err() != nil {
+		s.previousWaiting = true
+		return
+	}
+	s.previousWaiting = false
+	n, err := s.cfg.Previous.MemoryPreviousSweep(ctx, cutoff, s.cfg.PerPass-*removed)
+	*removed += n
+	if err != nil {
+		s.cfg.Logger.Error("retention: deleted sweep: previous memory values failed", "err", err)
+		// Out of time part way: it goes first next pass. Not when it just did,
+		// or it would keep the scopes waiting.
+		s.previousWaiting = !first && ctx.Err() != nil
+	}
 }
