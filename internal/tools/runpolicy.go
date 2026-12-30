@@ -170,7 +170,8 @@ type RunPolicy struct {
 	SpawnTimeoutMs int
 
 	// NoStarter marks the policy of a team walk no run started: a person, a
-	// schedule or a webhook did. The zero grants beside it then mean "no
+	// schedule, a webhook or the channel subscription of a team a person
+	// promoted did. The zero grants beside it then mean "no
 	// parent", not "a parent that holds none", so each member holds its own
 	// definition's (CeilingFor), as a top-level run of that agent would. Set
 	// only where such a walk opens; a member's own children are narrowed by
