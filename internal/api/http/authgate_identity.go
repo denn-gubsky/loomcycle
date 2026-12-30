@@ -235,7 +235,8 @@ func (s *Server) resolveFromOlderGates(ctx context.Context, g config.AuthGate, a
 		}
 		// What the older gate asks of a claim at every sign-in, this one asks
 		// only through a rule. Without one the copy would outlive the claim.
-		if !owned && (!old.OIDC.AnyAccount || old.Identity.TenantClaim != "") {
+		_, _, ruled := identity.MatchRule(old.Identity, a)
+		if !owned && (!old.OIDC.AnyAccount || old.Identity.TenantClaim != "" || ruled) {
 			continue
 		}
 		alone := *old.Identity

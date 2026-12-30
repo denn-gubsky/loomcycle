@@ -290,12 +290,17 @@ func checkTenantRules(gate, kind, preset string, m *AuthIdentityMapConfig) error
 }
 
 // claimedDomains are the Workspace domains a google gate asks for at every
-// sign-in.
+// sign-in: what it admits, and what its identity map lands people by.
 func claimedDomains(g AuthGate) []string {
 	out := slices.Clone(g.OIDC.AllowedDomains)
 	if g.Identity != nil && g.Identity.TenantClaim == workspaceDomainClaim {
 		for d := range g.Identity.AllowedTenants {
 			out = append(out, strings.ToLower(d))
+		}
+	}
+	if g.Identity != nil {
+		for _, r := range g.Identity.Rules { // on this preset every rule is an hd rule
+			out = append(out, r.Equals)
 		}
 	}
 	slices.Sort(out)

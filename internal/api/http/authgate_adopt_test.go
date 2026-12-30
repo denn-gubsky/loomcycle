@@ -143,6 +143,14 @@ func TestAdoptLinks_ALinkThatDoesNotCount(t *testing.T) {
 		f.linkAt("old-claim", "staff", "ann", "", staffAccount)
 		f.refused(staffAccount, "", "no rule, link or invitation")
 	})
+	t.Run("the older gate has a rule for the account and this one does not", func(t *testing.T) {
+		f := newAdoptFixture(t, func(m *config.AuthIdentityMap) { m.Rules, m.AdoptLinks = nil, []string{"old-rules"} })
+		f.s.cfg().ResolvedAuth.Gates = append(f.s.cfg().ResolvedAuth.Gates, oldGate("old-rules", severalTenants()))
+		f.linkAt("old-rules", "staff", "ann", "", staffAccount)
+		f.refused(staffAccount, "", "no rule, link or invitation")
+		f.linkAt("old-rules", "cust-a", "bob", store.IdentityLandedByInvitation, otherAccount)
+		f.lands(otherAccount, "cust-a", "bob", "link")
+	})
 	t.Run("a rule matches a domain the older gate does not admit", func(t *testing.T) {
 		f := newAdoptFixture(t, func(m *config.AuthIdentityMap) { m.Rules[0].Equals = "new.example" })
 		f.linkAt("old-staff", "staff", "ann", "", staffAccount)

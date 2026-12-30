@@ -177,6 +177,10 @@ func TestAdoptLinks_Resolve(t *testing.T) {
 		`by the domain "second.example"`: func(g map[string]*AuthGateConfig) {
 			g["old"].IdentityMap = &AuthIdentityMapConfig{TenantClaim: "hd", AllowedTenants: map[string]string{"example.com": "staff", "second.example": "staff"}}
 		},
+		`by the domain "ruled.example"`: func(g map[string]*AuthGateConfig) {
+			g["old"].AllowedDomains, g["old"].AllowAnyAccount = nil, true
+			g["old"].IdentityMap = &AuthIdentityMapConfig{Tenants: []string{"staff"}, Rules: []AuthTenantRuleConfig{{Claim: "hd", Equals: "Ruled.example", Tenant: "staff"}}}
+		},
 		"chooses the tenant by email_domain": func(g map[string]*AuthGateConfig) {
 			g["old"].IdentityMap = &AuthIdentityMapConfig{TenantClaim: "email_domain", AllowedTenants: map[string]string{"example.com": "staff"}}
 		},
