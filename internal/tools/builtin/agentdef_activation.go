@@ -84,6 +84,10 @@ func (a *AgentDef) memberPromoteGuard(ctx context.Context, op, tenantID, name st
 	switch {
 	case err != nil:
 		return fmt.Errorf("%s: %w", op, err)
+	case h == holderUnknown:
+		// Whoever registered it, the caller included: runs resolve the
+		// registration, so there is nothing to hold until it is gone.
+		return fmt.Errorf("%s: an agent is registered under the name %q; unregister it, or create or fork without promote", op, name)
 	case h != holderNobody:
 		return errHeld(op, defFamilyAgent, name, h)
 	}
@@ -94,8 +98,10 @@ func (a *AgentDef) memberPromoteGuard(ctx context.Context, op, tenantID, name st
 // for a caller the family guard passed; holderNobody when there is none that
 // binds it.
 //
-//   - A row of the tenant records nobody who registered it, so its holder is
-//     unknown, as for the agent's credentials (CredentialDef.agentHolder). An
+//   - A row of the tenant binds whoever registered it too, so its holder is
+//     given as unknown, as for the agent's credentials
+//     (CredentialDef.agentHolder): the version would run only once the
+//     registration ends, when nobody may still want it to. An
 //     operator's run is not narrowed. Nor is one that records nobody, but only
 //     while no sign-in is configured: with one, that run counts as no
 //     operator's, as it does for a credential.

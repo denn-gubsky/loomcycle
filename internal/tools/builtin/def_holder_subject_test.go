@@ -11,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -168,7 +169,7 @@ func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *t
 	}
 	register := func(tenant, name string) {
 		t.Helper()
-		must(t, st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{TenantID: tenant, Name: name, Definition: []byte(`{}`), CreatedAt: time.Now()}))
+		storetest.PutRegistration(t, st, store.DynamicAgent{TenantID: tenant, Name: name, Definition: []byte(`{}`), CreatedAt: time.Now()})
 	}
 	for _, name := range []string{"free", "own", "own-run"} {
 		register("acme", name)
@@ -178,20 +179,20 @@ func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *t
 	register("other", "elsewhere")
 
 	dev := guardCtx(tools.TierMember, "dev", memberScopes)
-	const unknown, operator = "an unknown holder", "an operator"
+	const unknown, operator = `an agent is registered under the name "`, "held by an operator"
 	callers := map[string]struct {
 		ctx  context.Context
-		want map[string]string // name → who the refusal says holds it
+		want map[string]string // name → what the refusal says
 	}{
 		"dev":          {dev, map[string]string{"free": unknown, "own": unknown, "own-run": unknown, "shared": operator}},
 		"isolated dev": {guardCtx(tools.TierIsolated, "dev", []string{auth.ScopeUser}), map[string]string{"free": unknown, "own": unknown, "own-run": unknown, "shared": operator}},
 		// A run never promotes over what a member promoted by hand.
 		"dev's run": {tools.WithRunID(tools.WithCallerTier(dev, tools.TierRun), "r"),
-			map[string]string{"free": unknown, "own": "a member", "own-shared": "a member", "own-run": unknown, "shared": operator}},
+			map[string]string{"free": unknown, "own": "held by a member", "own-shared": "held by a member", "own-run": unknown, "shared": operator}},
 		"an operator":       {guardCtx(tools.TierOperatorPlane, "ops", operatorScopes), nil},
-		"an operator's run": {tools.WithRunID(guardCtx(tools.TierRun, "ops", operatorScopes), "r"), map[string]string{"own": "a member", "own-shared": "a member", "shared": operator}},
-		"a run of nobody":   {runCtx("acme", nil, tools.TierRun), map[string]string{"free": unknown, "own": "a member", "own-shared": "a member", "own-run": "a run", "shared": operator}},
-		"an open-mode run":  {runCtx("acme", nil, tools.TierRun), map[string]string{"own": "a member", "own-shared": "a member", "own-run": "a run", "shared": operator}},
+		"an operator's run": {tools.WithRunID(guardCtx(tools.TierRun, "ops", operatorScopes), "r"), map[string]string{"own": "held by a member", "own-shared": "held by a member", "shared": operator}},
+		"a run of nobody":   {runCtx("acme", nil, tools.TierRun), map[string]string{"free": unknown, "own": "held by a member", "own-shared": "held by a member", "own-run": "held by a run", "shared": operator}},
+		"an open-mode run":  {runCtx("acme", nil, tools.TierRun), map[string]string{"own": "held by a member", "own-shared": "held by a member", "own-run": "held by a run", "shared": operator}},
 	}
 	for who, c := range callers {
 		defs := &AgentDef{Store: st, AuthConfigured: func(context.Context) bool { return who != "an open-mode run" }}
@@ -201,8 +202,8 @@ func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *t
 			switch {
 			case want == "" && err != nil:
 				t.Errorf("%s over %s: refused: %v", who, name, err)
-			case want != "" && (err == nil || !strings.Contains(err.Error(), "held by "+want)):
-				t.Errorf("%s over %s: %v, want refused as held by %s", who, name, err, want)
+			case want != "" && (err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "dev")):
+				t.Errorf("%s over %s: %v, want refused with %q", who, name, err, want)
 			}
 		}
 	}
@@ -221,6 +222,15 @@ func TestMemberPromoteGuard_AMemberDoesNotPromoteUnderARegisteredAgentsName(t *t
 	}
 }
 
+func removeRegistration(t *testing.T, st store.Store, tenant, name string) {
+	t.Helper()
+	a, err := st.DynamicAgentGet(context.Background(), tenant, name)
+	must(t, err)
+	if ok, err := st.DynamicAgentDelete(context.Background(), tenant, name, a.CreatedAt); err != nil || !ok {
+		t.Fatalf("unregister %s/%s: %v, %v", tenant, name, ok, err)
+	}
+}
+
 // TestAgentDef_AMemberCannotTakeARegisteredName: rule 2 through the tool. The
 // refused calls write no version, a fork or create without promote stays open,
 // and the name is free again once the registration is gone.
@@ -230,12 +240,13 @@ func TestAgentDef_AMemberCannotTakeARegisteredName(t *testing.T) {
 	exec := execOn(t)(tool)
 	dev := signIn(localAuthorCtx("acme", []string{"any"}, []string{"*"}), tools.TierMember, "dev", memberScopes)
 	devRun := tools.WithRunID(tools.WithCallerTier(dev, tools.TierRun), "r_dev")
-	must(t, tool.Store.DynamicAgentUpsert(context.Background(), store.DynamicAgent{TenantID: "acme", Name: "desk", Definition: json.RawMessage(`{}`), CreatedAt: time.Now()}))
+	storetest.PutRegistration(t, tool.Store, store.DynamicAgent{TenantID: "acme", Name: "desk", Definition: json.RawMessage(`{}`), CreatedAt: time.Now()})
+	const registered = `an agent is registered under the name "desk"; unregister it, or create or fork without promote`
 	create := func(promote string) string {
 		return `{"op":"create","name":"desk","promote":` + promote + `,"overlay":{"system_prompt":"p","tools":["Read"]}}`
 	}
 	for who, ctx := range map[string]context.Context{"dev": dev, "dev's run": devRun} {
-		if _, text, refused := exec(ctx, create("true")); !refused || !strings.Contains(text, "held by an unknown holder") {
+		if _, text, refused := exec(ctx, create("true")); !refused || !strings.Contains(text, registered) {
 			t.Errorf("%s's create with promote: refused=%v %s", who, refused, text)
 		}
 	}
@@ -249,13 +260,11 @@ func TestAgentDef_AMemberCannotTakeARegisteredName(t *testing.T) {
 	proposalID := proposal["def_id"].(string)
 	promote := `{"op":"promote","def_id":"` + proposalID + `"}`
 	for _, body := range []string{promote, `{"op":"fork","name":"desk","parent_def_id":"` + proposalID + `","promote":true,"overlay":{}}`} {
-		if _, text, refused := exec(dev, body); !refused || !strings.Contains(text, "held by an unknown holder") {
+		if _, text, refused := exec(dev, body); !refused || !strings.Contains(text, registered) {
 			t.Errorf("%s: refused=%v %s", body, refused, text)
 		}
 	}
-	if _, err := tool.Store.DynamicAgentDelete(context.Background(), "acme", "desk"); err != nil {
-		t.Fatal(err)
-	}
+	removeRegistration(t, tool.Store, "acme", "desk")
 	if _, text, refused := exec(dev, promote); refused {
 		t.Errorf("promoting it once the registration is gone: %s", text)
 	}

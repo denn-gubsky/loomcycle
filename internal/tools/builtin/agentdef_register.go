@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -10,6 +11,53 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
+
+// JudgeRegistration decides whether the caller on ctx may replace or remove the
+// live registration of name in tenantID, and returns that registration: nil
+// when there is none, and nothing to judge. The write that follows names the
+// row judged, so a registration made meanwhile is not taken for it.
+//
+//   - An operator may change any registration of its tenant.
+//   - A member, and an isolated user, may change only one it made itself, by
+//     the same rule as its promotes (classifyHolder). One that records nobody,
+//     or was made before the record existed, is not a member's.
+//   - A registration with no tenant is the shared tier's, which every tenant's
+//     runs resolve: only an admin, or a server with no sign-in, writes there.
+//
+// The refusal never says whose the registration is.
+func JudgeRegistration(ctx context.Context, st store.Store, tenantID, name string) (*store.DynamicAgent, error) {
+	p, ok := auth.PrincipalFromContext(ctx)
+	if tenantID == "" && ok && !p.Legacy && !auth.HasScope(p.Scopes, auth.ScopeAdmin) {
+		return nil, ErrRegistrationHeld
+	}
+	row, err := st.DynamicAgentGet(ctx, tenantID, name)
+	switch {
+	case isNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("read who registered agent %q: %w", name, err)
+	}
+	if h := heldFromCaller(registrantCtx(ctx, tenantID), row.Creator); h != holderCaller {
+		return nil, ErrRegistrationHeld
+	}
+	return &row, nil
+}
+
+// ErrRegistrationHeld is JudgeRegistration's refusal.
+var ErrRegistrationHeld = errors.New("only an operator, or the user who registered it, may replace or unregister it")
+
+// AgentRegistrant is the caller on ctx, as a registration in tenantID records
+// it.
+func AgentRegistrant(ctx context.Context, tenantID string) store.DefPromoter {
+	return tools.AuthorDefPromoter(registrantCtx(ctx, tenantID))
+}
+
+// registrantCtx stamps the caller's tier in tenantID: register_agent and unregister_agent
+// are never a run's own calls, and an unstamped ctx reads as a run.
+func registrantCtx(ctx context.Context, tenantID string) context.Context {
+	p, ok := auth.PrincipalFromContext(ctx)
+	return tools.WithCallerTier(ctx, tools.TierForPrincipal(p, ok, tenantID))
+}
 
 // CheckRegisteredAgent holds a register_agent definition to what an AgentDef
 // create is held to, for the caller on ctx: a run resolves a registered agent
@@ -29,8 +77,8 @@ func CheckRegisteredAgent(ctx context.Context, cfg *config.Config, st store.Stor
 	if err := config.ValidateHelpPlaceholders(req.SystemPrompt); err != nil {
 		return fmt.Errorf("system_prompt: %w", err)
 	}
-	p, ok := auth.PrincipalFromContext(ctx)
-	ctx = tools.WithCallerTier(ctx, tools.TierForPrincipal(p, ok, p.TenantID))
+	p, _ := auth.PrincipalFromContext(ctx)
+	ctx = registrantCtx(ctx, p.TenantID)
 	if tools.IsOperatorPlane(ctx) {
 		return nil
 	}

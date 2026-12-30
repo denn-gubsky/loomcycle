@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -283,9 +284,7 @@ func TestTeamDefCreate_RefusesLocalAgentWhoseFullNameIsAGlobalAgent(t *testing.T
 			}
 		},
 		"a registered agent": func(t *testing.T, tool *TeamDef, ctx context.Context) {
-			if err := tool.Store.DynamicAgentUpsert(ctx, store.DynamicAgent{Name: "sdlc/static3", Definition: json.RawMessage(`{}`)}); err != nil {
-				t.Fatalf("seed: %v", err)
-			}
+			storetest.PutRegistration(t, tool.Store, store.DynamicAgent{Name: "sdlc/static3", Definition: json.RawMessage(`{}`)})
 		},
 	}
 	local := map[string]string{"a static agent": "static", "an AgentDef version": "static2", "a registered agent": "static3"}

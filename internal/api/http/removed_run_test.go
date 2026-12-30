@@ -9,6 +9,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -28,12 +29,10 @@ func TestRunStart_AStoredDefinitionNamingBashRunsWithoutItAndSaysSo(t *testing.T
 
 	putAgentDef(t, st, "def_shell_v1", "versioned", 1,
 		`{"provider":"scripted","model":"stub-model","system_prompt":"v1","tools":["Read","Bash","Bashbox"],"shell_credentials":["cred-name-77ab"]}`, true)
-	if err := st.DynamicAgentUpsert(context.Background(), store.DynamicAgent{
+	storetest.PutRegistration(t, st, store.DynamicAgent{
 		Name: "registered", CreatedAt: time.Now(),
 		Definition: []byte(`{"Provider":"scripted","Model":"stub-model","SystemPrompt":"r","Tools":["Read","Bash"],"ShellCredentials":["cred-name-77ab"]}`),
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 
 	for agent, want := range map[string][]string{
 		"versioned":  {"Bash", "Bashbox", "shell_credentials"},

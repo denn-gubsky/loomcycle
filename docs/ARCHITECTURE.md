@@ -483,7 +483,7 @@ References: `internal/tools/localapi/`, `cmd/loomcycle/main.go` (registration), 
 | `agent_defs` (+ `runs.agent_def_id`) | 0006–7 | Versioned AgentDef storage with lineage + per-run pin. |
 | `evaluations` | 0008 | Versioned evaluation records (5-op AgentDef peer). |
 | `process_samples` | 0009 | Built-in metrics sampler rows (v0.8.11). |
-| `dynamic_agents` | 0010 | Agents registered at runtime via the MCP `register_agent` meta-tool. |
+| `dynamic_agents` | 0010 | Agents registered at runtime via the MCP `register_agent` meta-tool, with who registered each (0198). |
 | `interrupts` | 0011 | Human-in-the-loop pending questions (v0.8.16). |
 | `runs.pause_state` | 0012 | Per-run pause state with partial index on `('pausing','paused')`. |
 | `snapshots` | 0013 | Captured runtime envelopes (v0.8.17). |

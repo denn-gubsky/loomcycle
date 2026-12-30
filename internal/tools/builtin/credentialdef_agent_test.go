@@ -14,6 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -423,21 +424,19 @@ func TestCredentialDefAgent_ARegisteredAgentIsNotHeldByItsVersionsPromoter(t *te
 		}
 	}
 
-	must(t, st.DynamicAgentUpsert(base, store.DynamicAgent{TenantID: "tnt", Name: "alices", Definition: []byte(`{}`), CreatedAt: time.Now()}))
+	storetest.PutRegistration(t, st, store.DynamicAgent{TenantID: "tnt", Name: "alices", Definition: []byte(`{}`), CreatedAt: time.Now()})
 	if def, ok := lookup.Agent(base, st, c.AgentDefs.Cfg, "tnt", "alices"); !ok || def.RegisteredSHA256 == "" {
 		t.Fatalf("a run no longer resolves the registered agent first, so this scenario is gone: %+v", def)
 	}
 	refused("registered over her name", "held by an unknown holder")
 
-	if _, err := st.DynamicAgentDelete(base, "tnt", "alices"); err != nil {
-		t.Fatal(err)
-	}
+	removeRegistration(t, st, "tnt", "alices")
 	c.AgentDefs.Store = registeredFault{st}
 	refused("the registration unreadable", "store down")
 
 	// Another tenant's registration of the name is not hers.
 	c.AgentDefs.Store = st
-	must(t, st.DynamicAgentUpsert(base, store.DynamicAgent{TenantID: "other", Name: "alices", Definition: []byte(`{}`), CreatedAt: time.Now()}))
+	storetest.PutRegistration(t, st, store.DynamicAgent{TenantID: "other", Name: "alices", Definition: []byte(`{}`), CreatedAt: time.Now()})
 	if _, res := credExec(t, c, alice, body); res.IsError {
 		t.Errorf("with the registration gone: %s", res.Text)
 	}
