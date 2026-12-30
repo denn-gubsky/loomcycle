@@ -95,6 +95,7 @@ func authSection() schemaPlan {
 			email_verified   INTEGER NOT NULL DEFAULT 0,
 			created_at       INTEGER NOT NULL,
 			last_login_at    INTEGER,
+			landed_by        TEXT    NOT NULL DEFAULT '',
 			PRIMARY KEY (gate, issuer, external_subject),
 			UNIQUE (tenant_id, subject, gate)
 		)`,
@@ -108,6 +109,7 @@ func authSection() schemaPlan {
 			subject          TEXT    NOT NULL,
 			unlinked_at      INTEGER NOT NULL,
 			by_operator      INTEGER NOT NULL DEFAULT 0,
+			landed_by        TEXT    NOT NULL DEFAULT '',
 			PRIMARY KEY (tenant_id, gate, issuer, external_subject)
 		)`,
 		`CREATE INDEX IF NOT EXISTS user_identity_unlinks_by_subject ON user_identity_unlinks(tenant_id, subject)`,
