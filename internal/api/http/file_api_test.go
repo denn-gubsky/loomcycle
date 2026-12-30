@@ -384,6 +384,45 @@ func TestFileTwin_KeepCopiesIntoTheCallersDynamicVolume(t *testing.T) {
 	}
 }
 
+// corruptVolumeStore answers a volume read as the store does for a row whose
+// recorded creator cannot be decoded.
+type corruptVolumeStore struct{ store.Store }
+
+func (corruptVolumeStore) VolumeDefGetByName(context.Context, string, string) (store.VolumeDefRow, error) {
+	return store.VolumeDefRow{}, store.ErrVolumeCorrupt
+}
+
+// A damaged volume row, whichever half of it is damaged, is refused with the
+// next step: retrying does not help, an operator has to repair it.
+func TestFileTwin_KeepRefusesACorruptVolumeWithANextStep(t *testing.T) {
+	for name, corrupt := range map[string]func(t *testing.T, f *fileTwinFixture){
+		"definition": func(t *testing.T, f *fileTwinFixture) {
+			if _, err := f.st.VolumeDefCreate(context.Background(), store.VolumeDefRow{TenantID: "acme", Name: "docs", Definition: json.RawMessage(`{"mode":5}`)}, store.DefPromoter{}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"record": func(_ *testing.T, f *fileTwinFixture) { f.srv.store = corruptVolumeStore{f.st} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFileTwinFixture(t)
+			runID := f.run(t, "acme", "alice", "")
+			rec := f.capture(t, runID, "acme", "minutes.txt", "http", []byte("the minutes\n"), true)
+			corrupt(t, f)
+			raw, _ := json.Marshal(map[string]any{"run_id": runID, "op": "keep", "from": rec.Ref, "to": "volume:docs:x.txt"})
+			res, err := f.srv.File(sessionCtx(twinOwner), raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.IsError || !strings.Contains(res.Text, "unreadable record") {
+				t.Fatalf("keep into a corrupt volume = %s", res.Text)
+			}
+			if res.ErrorInfo == nil || res.ErrorInfo.Retryable || res.ErrorInfo.Description != "Ask an operator to repair the volume." {
+				t.Errorf("error info = %+v", res.ErrorInfo)
+			}
+		})
+	}
+}
+
 // keep writes into the tenant's volumes, so a member that does not own the
 // run may not: not even with overwrite, and nothing is written. The owner's
 // access rules apply too: a volume its rules let it only read is refused.

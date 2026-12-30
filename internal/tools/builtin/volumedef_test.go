@@ -614,6 +614,12 @@ func (f *faultyVolumeStore) EphemeralVolumeCreate(ctx context.Context, row store
 	if f.failEphemeralCreate {
 		return store.EphemeralVolumeDefRow{}, errVolumeStoreFault
 	}
+	if f.commitThenFail {
+		if _, err := f.Store.EphemeralVolumeCreate(ctx, row); err != nil {
+			return store.EphemeralVolumeDefRow{}, err
+		}
+		return store.EphemeralVolumeDefRow{}, errVolumeStoreFault
+	}
 	return f.Store.EphemeralVolumeCreate(ctx, row)
 }
 
@@ -770,6 +776,34 @@ func TestVolumeDefTool_CreatePersistentFaultAfterCommitKeepsTheDirectory(t *test
 	}
 	if info, err := os.Stat(filepath.Join(root, "_shared", "work")); err != nil || !info.IsDir() {
 		t.Errorf("removed a directory a committed row names (err=%v)", err)
+	}
+}
+
+// The ephemeral upsert re-reads its row outside a transaction, so it can
+// report a fault for a row that is stored. The create must not deny the
+// volume, and must keep the directory that row names.
+func TestVolumeDefTool_CreateEphemeralFaultAfterCommitKeepsTheDirectory(t *testing.T) {
+	tool, base, root, cleanup := volumeDefFixture(t)
+	defer cleanup()
+	tool.Store = &faultyVolumeStore{Store: tool.Store, commitThenFail: true}
+	ctx, _ := ephemeralCtx(base, "run-1")
+	_, res := vdExec(t, tool, ctx, `{"op":"create","name":"work","ephemeral":true}`)
+	if !isStoreFaultRefusal(res) {
+		t.Fatalf("create whose insert reported a fault must refuse as a retryable fault; got %s (%+v)", res.Text, res.Error)
+	}
+	if strings.Contains(res.Text, "was not created") || !strings.Contains(res.Text, "is not known") {
+		t.Errorf("the row is there and the answer denies it: %s", res.Text)
+	}
+	dir := filepath.Join(root, "_ephemeral", "run-1", "work")
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Errorf("removed a directory a committed row names (err=%v)", err)
+	}
+	_, res = vdExec(t, tool, ctx, `{"op":"create","name":"work","ephemeral":true}`)
+	if !res.IsError || !strings.Contains(res.Text, "already exists") {
+		t.Fatalf("retry over a stored row = %s", res.Text)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Errorf("the retry answers that the volume exists and its directory is gone (err=%v)", err)
 	}
 }
 
