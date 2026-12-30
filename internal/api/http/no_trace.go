@@ -12,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/deltabuf"
 	"github.com/denn-gubsky/loomcycle/internal/errclassify"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
@@ -90,13 +91,22 @@ func (m *runModes) noTrace(ctx context.Context, st store.Store, runID string) bo
 
 // traceFilterStore is the Server's store handle. It is the store, with the
 // three writes that carry a run's content filtered for a no-trace run.
+//
+// It is also where a run's streamed deltas are joined (AppendDelta): every
+// write the Server makes for a run passes here, so none is stored ahead of the
+// text that came before it. What writes with a handle of its own — another
+// replica, a notice about a workspace — is not ordered against that text, and
+// may land up to deltabuf.Window ahead of it.
 type traceFilterStore struct {
 	store.Store
-	modes *runModes
+	modes  *runModes
+	deltas *deltabuf.Buffer
 }
 
 func newTraceFilterStore(st store.Store) *traceFilterStore {
-	return &traceFilterStore{Store: st, modes: newRunModes()}
+	t := &traceFilterStore{Store: st, modes: newRunModes()}
+	t.deltas = deltabuf.New(t.storeEvent)
+	return t
 }
 
 // CapturesChanges forwards the one optional interface the Server asks its
@@ -172,9 +182,37 @@ func (t *traceFilterStore) SetQueuedInput(ctx context.Context, runID string, inp
 	return t.Store.SetQueuedInput(ctx, runID, input)
 }
 
-// AppendEvent stores a no-trace run's event as a marker, and an ordinary
-// run's record of a no-trace child's result without that result.
+// AppendDelta stores one streamed text or thinking delta, joined with its
+// neighbours (package deltabuf). A no-trace run's joined row is a marker like
+// any other of its events.
+func (t *traceFilterStore) AppendDelta(ctx context.Context, runID string, eventType string, payload []byte) error {
+	return t.deltas.Append(ctx, runID, eventType, payload)
+}
+
+// AppendEvent stores an event, after the run's deltas that came before it.
 func (t *traceFilterStore) AppendEvent(ctx context.Context, runID string, eventType string, payload []byte) error {
+	t.deltas.End(ctx, runID)
+	return t.storeEvent(ctx, runID, eventType, payload)
+}
+
+// SetRunPauseState changes the run's pause state once its deltas are stored:
+// whoever finds the run paused may read its transcript or resume it.
+func (t *traceFilterStore) SetRunPauseState(ctx context.Context, runID, state string) error {
+	t.deltas.End(ctx, runID)
+	return t.Store.SetRunPauseState(ctx, runID, state)
+}
+
+// GetRunEventsSince reads the run's events, its waiting deltas included: a
+// viewer that finds the run ended reads once more and then stops, and what
+// ended it may be another replica or a sweep that never passed here.
+func (t *traceFilterStore) GetRunEventsSince(ctx context.Context, runID string, afterSeq int64, limit int) ([]store.Event, error) {
+	t.deltas.Flush(ctx, runID)
+	return t.Store.GetRunEventsSince(ctx, runID, afterSeq, limit)
+}
+
+// storeEvent stores a no-trace run's event as a marker, and an ordinary run's
+// record of a no-trace child's result without that result.
+func (t *traceFilterStore) storeEvent(ctx context.Context, runID string, eventType string, payload []byte) error {
 	if t.modes.noTrace(ctx, t.Store, runID) {
 		payload = eventMarker(eventType, payload)
 	} else if eventType == string(providers.EventSpawnChildResult) {
@@ -223,8 +261,10 @@ func (t *traceFilterStore) withoutNoTraceChildResult(ctx context.Context, payloa
 	return b
 }
 
-// FinishRun stores a no-trace run's end without its answer or its error text.
+// FinishRun stores a run's end after its last deltas, and a no-trace run's
+// without its answer or its error text.
 func (t *traceFilterStore) FinishRun(ctx context.Context, runID string, status store.RunStatus, stopReason string, usage store.Usage, errMsg string) error {
+	t.deltas.End(ctx, runID)
 	if t.modes.noTrace(ctx, t.Store, runID) {
 		stopReason = safeStopReason(stopReason)
 		usage.Result = notRetainedResult(usage.Result)

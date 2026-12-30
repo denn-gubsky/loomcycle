@@ -119,6 +119,10 @@ func TestRecordingEmit_WaitingTextIsStoredBeforeTheRunMovesOn(t *testing.T) {
 			_, err := s.store.GetRunEventsSince(ctx, id, 0, 0)
 			return err
 		},
+		"the server shuts down": func(s *Server, ctx context.Context, _ string) error {
+			s.FlushEventDeltas(ctx)
+			return nil
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, raw, runID, ctx := deltaFixture(t)

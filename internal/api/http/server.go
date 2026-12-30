@@ -6662,7 +6662,9 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			payload = withUntrustedMark(payload, ev.UntrustedResult)
 		}
 		if err == nil {
-			if err := s.store.AppendEvent(ctx, runID, string(ev.Type), payload); err != nil {
+			// A streamed delta may be stored a moment after it is forwarded,
+			// joined with the next ones; everything else is stored first.
+			if err := s.appendStreamed(ctx, runID, ev.Type, payload); err != nil {
 				slog.Error("store: AppendEvent failed", "run_id", runID, "type", ev.Type, "err", err)
 			}
 		}
@@ -6673,6 +6675,26 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 		for _, info := range crossings {
 			emitLimitLocked(info)
 		}
+	}
+}
+
+// appendStreamed stores one event of a run's stream. Text and thinking deltas
+// go through the store handle's joining path when it has one.
+func (s *Server) appendStreamed(ctx context.Context, runID string, typ providers.EventType, payload []byte) error {
+	if typ == providers.EventText || typ == providers.EventThinking {
+		if f, ok := s.store.(*traceFilterStore); ok {
+			return f.AppendDelta(ctx, runID, string(typ), payload)
+		}
+	}
+	return s.store.AppendEvent(ctx, runID, string(typ), payload)
+}
+
+// FlushEventDeltas stores the streamed text still waiting to be joined, of
+// every run. Called at shutdown, before the store closes: a run left
+// mid-answer is read back by the next boot.
+func (s *Server) FlushEventDeltas(ctx context.Context) {
+	if f, ok := s.store.(*traceFilterStore); ok {
+		f.deltas.EndAll(ctx)
 	}
 }
 
