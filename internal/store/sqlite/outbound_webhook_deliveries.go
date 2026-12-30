@@ -31,11 +31,11 @@ func (s *Store) OutboundDeliveryEnqueue(ctx context.Context, d store.OutboundDel
 	return row, created, nil
 }
 
-func (s *Store) OutboundDeliveryClaim(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.OutboundDelivery, error) {
+func (s *Store) OutboundDeliveryClaim(ctx context.Context, now, leaseUntil time.Time, limit int, share store.OutboundDeliveryShare) ([]store.OutboundDelivery, error) {
 	var out []store.OutboundDelivery
 	err := s.immediateTx(ctx, func(conn *sql.Conn) error {
 		var err error
-		out, err = sqlshared.OutboundDeliveryClaimTx(ctx, sqlshared.SQLiteConn(conn), "", now, leaseUntil, limit)
+		out, err = sqlshared.OutboundDeliveryClaimTx(ctx, sqlshared.SQLiteConn(conn), "", now, leaseUntil, limit, share)
 		return err
 	})
 	if err != nil {

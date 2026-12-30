@@ -153,6 +153,8 @@ Delivery is at least once. An endpoint may receive the same delivery twice, with
 
 `send` checks the parameters and the body at once, so an agent learns immediately that a body fails the schema. With an `idempotency_key`, a second `send` from the same run tree to the same webhook returns the first delivery.
 
+Each replica makes up to 16 attempts at once, of which one tenant has at most 8. An endpoint that is slow or never answers therefore delays only its own tenant's deliveries. A tenant with no attempt in progress gets the next free one.
+
 A queued delivery outlives its run. The definition version is fixed when the delivery is queued.
 
 ## Channel delivery
