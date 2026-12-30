@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -162,10 +163,11 @@ type runConfigRecord struct {
 	// caller's, or for a sub-run the originating caller's it inherited. A
 	// resume compiles that subject's CURRENT set and narrows the run by it as
 	// its start did; without it a paused, restored or restarted run came back
-	// on its agent's full grants. Absent when no set bound the run (no
-	// principal — open mode, a trigger's run — or a store fault in compat or
-	// shadow mode), and on a run recorded before it existed, which resumes
-	// unnarrowed as every run did before (see resumedACL).
+	// on its agent's full grants. A caller whose rules could not be read at the
+	// start is named all the same (aclOriginOf). Absent when the run had no
+	// caller with rules (open mode, a trigger with no owner), and on a run
+	// recorded before it existed, which resumes unnarrowed as every run did
+	// before (see resumedACL).
 	ACLOrigin *aclOriginRecord `json:"acl_origin,omitempty"`
 
 	// Hooks are the hooks the run added to its agent's — its request's, and a
@@ -853,9 +855,25 @@ func sourceIPString(ctx context.Context) string {
 
 // aclOriginOf records whose set eff is, with the transport on ctx; nil when
 // no set binds the run.
+//
+// A caller whose set could not be read (auth.Principal.ACLFault: shadow mode
+// starts the run all the same) is recorded too. Recorded as no one, the run
+// would come back on its agent's full grants, under enforce as well, since
+// nothing tells it from a run no one started.
 func aclOriginOf(ctx context.Context, eff *authz.Effective) *aclOriginRecord {
 	if eff == nil {
-		return nil
+		p, _ := auth.PrincipalFromContext(ctx)
+		if !p.ACLFault {
+			return nil
+		}
+		ref := aclres.RefOf(p)
+		if ref == nil {
+			return nil
+		}
+		return &aclOriginRecord{
+			TenantID: ref.TenantID, Subject: ref.Subject, TokenDefID: ref.TokenDefID,
+			Class: ref.Class, Transport: authz.TransportFrom(ctx), SourceIP: sourceIPString(ctx),
+		}
 	}
 	return &aclOriginRecord{
 		TenantID: eff.Subject.TenantID, Subject: eff.Subject.ID, TokenDefID: eff.Subject.TokenDefID,
