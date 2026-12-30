@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 func snapshotAdmin() auth.Principal {
@@ -98,6 +100,53 @@ func TestSnapshotAudit_CreateReadExportAndDeleteAreRecorded(t *testing.T) {
 	if len(sink.events) != 2 || sink.events[1].ChangeStatus != "failed" {
 		t.Errorf("delete of a missing snapshot: %+v; want an intent then a failed row", sink.events)
 	}
+}
+
+// failingSnapshotStore cannot store or delete a snapshot.
+type failingSnapshotStore struct{ store.Store }
+
+func (failingSnapshotStore) SnapshotCreate(context.Context, store.SnapshotRow) error {
+	return errors.New("disk full")
+}
+
+func (failingSnapshotStore) SnapshotDelete(context.Context, string) (bool, error) {
+	return false, errors.New("disk full")
+}
+
+// A create or delete the store refuses is marked failed, so the trail never
+// reads as a snapshot made or removed.
+func TestSnapshotAudit_AStoreFailureIsRecordedAsFailed(t *testing.T) {
+	s, st := tokenAuthServer(t, "legacy")
+	id := seedSnapshot(t, s)
+	sink := &recordingSink{}
+	s.tokenAudit = sink
+	s.store = failingSnapshotStore{st}
+	admin := snapshotAdmin()
+	ctx := auth.WithPrincipal(context.Background(), admin)
+
+	check := func(what, action string) {
+		t.Helper()
+		if len(sink.events) != 2 || sink.events[0].Action != action || sink.events[0].ChangeStatus != "intent" ||
+			sink.events[1].Action != action || sink.events[1].ChangeStatus != "failed" {
+			t.Errorf("%s: records = %+v; want an intent then a failed %s", what, sink.events, action)
+		}
+		sink.events = nil
+	}
+
+	rec := httptest.NewRecorder()
+	s.handleCreateSnapshot(rec, bodyReq("POST", "/v1/_snapshots", "", admin, "", ""))
+	check("HTTP create", "snapshot_created")
+	rec = httptest.NewRecorder()
+	s.handleDeleteSnapshot(rec, bodyReq("DELETE", "/v1/_snapshots/"+id, "", admin, "id", id))
+	check("HTTP delete", "snapshot_deleted")
+	if _, err := s.CreateSnapshot(ctx, connector.CreateSnapshotRequest{}); err == nil {
+		t.Error("connector create with the store failing succeeded")
+	}
+	check("connector create", "snapshot_created")
+	if err := s.DeleteSnapshot(ctx, id); err == nil {
+		t.Error("connector delete with the store failing succeeded")
+	}
+	check("connector delete", "snapshot_deleted")
 }
 
 // As with restore, a snapshot is not made, handed out or deleted when the

@@ -906,7 +906,15 @@ func verifyChain(ctx context.Context, r ChainReader, keys ChainKeys, tenant stri
 // ChainTenant is the chain an event belongs to: the tenant it acted on, else
 // the actor's, else the operator chain "". An operator acting on a tenant's
 // users lands in that tenant's chain, where its operator can export it.
+//
+// A snapshot operation acts on every tenant's data at once, so it is always
+// the operator's: the tenant an admin token happens to be bound to is not
+// where an export of the whole deployment is looked for.
 func ChainTenant(ev audit.Event) string {
+	switch ev.Action {
+	case "snapshot_created", "snapshot_read", "snapshot_exported", "snapshot_deleted", "snapshot_restored":
+		return ""
+	}
 	if ev.TargetTenant != "" {
 		return ev.TargetTenant
 	}
