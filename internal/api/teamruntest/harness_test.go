@@ -3,7 +3,8 @@
 // three real surfaces at once: POST /v1/_teamdef, the gRPC TeamDef RPC and the
 // MCP `teamdef` tool, each behind its real authentication (a bearer resolved
 // by the server, the route and RPC scope gates, the MCP per-tool gate) over
-// one real HTTP server.
+// one real HTTP server. The same harness holds who may write and fire a trigger
+// (a schedule, an inbound webhook), which starts runs too.
 //
 // It is a package of its own because it needs all three transports, and the
 // transports' own test packages cannot import each other.
@@ -187,6 +188,8 @@ func newEnv(t *testing.T, open bool) *env {
 	team := &builtin.TeamDef{Store: st}
 	srv := lchttp.New(cfg, oneProvider{prov}, []tools.Tool{team}, concurrency.New(4, 4, 2*time.Second), st)
 	srv.SetTeamDefTool(team)
+	srv.SetScheduleDefTool(&builtin.ScheduleDef{Store: st, Cfg: cfg})
+	srv.SetWebhookDefTool(&builtin.WebhookDef{Store: st, Cfg: cfg})
 	srv.SetMCPHTTPHandler(lcmcp.NewHTTPHandler(lcmcp.Config{
 		Connector: srv, Runner: srv, Store: st, Logger: slog.New(slog.DiscardHandler),
 	}))
@@ -311,20 +314,26 @@ type outcome struct {
 	scopeHeader string
 }
 
-// surface is one way in. call sends the same TeamDef input each way.
+// surface is one way in. callDef sends the same definition-tool input each
+// way; tool is the MCP name (teamdef, scheduledef, webhookdef).
 type surface struct {
-	name string
-	call func(e *env, bearer, input string) outcome
+	name    string
+	callDef func(e *env, tool, bearer, input string) outcome
+}
+
+// call sends a TeamDef input.
+func (s surface) call(e *env, bearer, input string) outcome {
+	return s.callDef(e, "teamdef", bearer, input)
 }
 
 var surfaces = []surface{
-	{"http", (*env).teamHTTP},
-	{"grpc", (*env).teamGRPC},
-	{"mcp", (*env).teamMCP},
+	{"http", (*env).defHTTP},
+	{"grpc", (*env).defGRPC},
+	{"mcp", (*env).defMCP},
 }
 
-func (e *env) teamHTTP(bearer, input string) outcome {
-	resp, raw := e.do("/v1/_teamdef", bearer, input, nil)
+func (e *env) defHTTP(tool, bearer, input string) outcome {
+	resp, raw := e.do("/v1/_"+tool, bearer, input, nil)
 	o := outcome{text: string(raw), scopeHeader: resp.Header.Get("WWW-Authenticate")}
 	switch resp.StatusCode {
 	case http.StatusOK:
@@ -335,21 +344,28 @@ func (e *env) teamHTTP(bearer, input string) outcome {
 	case http.StatusUnprocessableEntity:
 		o.toolError = true
 	default:
-		e.t.Fatalf("POST /v1/_teamdef %s = %d: %s", input, resp.StatusCode, raw)
+		e.t.Fatalf("POST /v1/_%s %s = %d: %s", tool, input, resp.StatusCode, raw)
 	}
 	return o
 }
 
-func (e *env) teamGRPC(bearer, input string) outcome {
+func (e *env) defGRPC(tool, bearer, input string) outcome {
+	rpc := e.grpc.TeamDef
+	switch tool {
+	case "scheduledef":
+		rpc = e.grpc.ScheduleDef
+	case "webhookdef":
+		rpc = e.grpc.WebhookDef
+	}
 	ctx := context.Background()
 	if bearer != "" {
 		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+bearer)
 	}
-	resp, err := e.grpc.TeamDef(ctx, &loomcyclepb.SubstrateRequest{InputJson: []byte(input)})
+	resp, err := rpc(ctx, &loomcyclepb.SubstrateRequest{InputJson: []byte(input)})
 	if err != nil {
 		st := status.Convert(err)
 		if st.Code() != codes.PermissionDenied {
-			e.t.Fatalf("TeamDef RPC %s: %v", input, err)
+			e.t.Fatalf("%s RPC %s: %v", tool, input, err)
 		}
 		return outcome{forbidden: true, text: st.Message(),
 			atRoute: strings.Contains(st.Message(), auth.ScopeTenant)}
@@ -396,14 +412,14 @@ func (e *env) mcpRPC(bearer, method, params string) (reply rpcReply, ok bool) {
 	return reply, true
 }
 
-func (e *env) teamMCP(bearer, input string) outcome {
-	reply, ok := e.mcpRPC(bearer, "tools/call", `{"name":"teamdef","arguments":`+input+`}`)
+func (e *env) defMCP(tool, bearer, input string) outcome {
+	reply, ok := e.mcpRPC(bearer, "tools/call", `{"name":"`+tool+`","arguments":`+input+`}`)
 	if !ok {
 		return outcome{forbidden: true, atRoute: true}
 	}
 	if reply.Error != nil {
 		if reply.Error.Code != -32001 {
-			e.t.Fatalf("teamdef %s: JSON-RPC error %d %s", input, reply.Error.Code, reply.Error.Message)
+			e.t.Fatalf("%s %s: JSON-RPC error %d %s", tool, input, reply.Error.Code, reply.Error.Message)
 		}
 		return outcome{forbidden: true, text: reply.Error.Message}
 	}
