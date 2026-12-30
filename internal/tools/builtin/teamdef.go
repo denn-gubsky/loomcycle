@@ -1006,6 +1006,9 @@ func (t *TeamDef) execDelete(ctx context.Context, in teamDefInput) (tools.Result
 	if err := t.configTeamGuard(ctx, "delete", tenantID, in.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
+	if err := t.teamHooksHeldInService(ctx, "delete", in.Name, nil); err != nil {
+		return errResult(err.Error()), nil
+	}
 	deleted, err := t.Store.TeamDefDelete(ctx, tenantID, in.Name)
 	if err != nil {
 		return errResult(fmt.Sprintf("delete: %s", err)), nil
@@ -1044,6 +1047,12 @@ func (t *TeamDef) execPromote(ctx context.Context, in teamDefInput) (tools.Resul
 	}
 	ident := tools.RunIdentity(ctx)
 	if err := memberPromoteGuard(ctx, t.Store, defFamilyTeam, nil, "promote", ident.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
+	// Nor may a run put another version in the place of one with hooks. One that
+	// does not parse is compared as an empty team, which only refuses.
+	next, _ := teamgraph.Parse(row.Definition)
+	if err := t.teamHooksHeldInService(ctx, "promote", row.Name, &next); err != nil {
 		return errResult(err.Error()), nil
 	}
 	// An older version may declare its own agents without the locks a later

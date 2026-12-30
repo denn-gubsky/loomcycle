@@ -898,9 +898,11 @@ yourself.
   team itself (see "A team's own agents").
 - **Hooks.** A state may carry `hooks` / `tool_hooks`, added to every run it
   starts; the TeamDef's own `hooks` take `run_end` for the walk. An agent
-  inside a run cannot add, change or drop them: a team it creates has none, and
-  a fork keeps its parent's, so repeat them when you send `states`. See
-  `help(topic="hooks")`.
+  inside a run cannot add, change or drop them. A new team it creates has none.
+  A team that has hooks, on the walk, on a state or on an agent a state runs,
+  is not a run's to change at all: a run may fork it with new `colors` or
+  `layout` and nothing else, and cannot promote a different version over it or
+  delete it. An operator makes those changes. See `help(topic="hooks")`.
 
 ## Cross-references
 

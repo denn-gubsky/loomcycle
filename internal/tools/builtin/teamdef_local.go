@@ -78,9 +78,9 @@ func keepRemovedFields(body, out json.RawMessage) (json.RawMessage, error) {
 // Called at create AND fork, on the merged definition: a fork is an authoring
 // act by whoever forks, so the agents it carries over are judged under the
 // forker's authority like the ones it adds — there is no parent lineage to
-// inherit a ceiling from. parent is the definition being forked (nil at
-// create); it only lets a caller inside a run keep the hooks a local agent
-// already had.
+// inherit a ceiling from. parent is the definition being forked, or the one in
+// service a run creates over, else nil; it only lets a caller inside a run
+// keep the hooks a local agent already had.
 //
 // Every agent is judged; one that fails a gate is not judged further (the
 // AgentDef gates after a refusal assume it passed), and the next agent is.
