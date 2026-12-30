@@ -3,8 +3,10 @@ package http
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -491,9 +493,12 @@ func (f *gateFixture) bindGroup(t *testing.T, group, rules string) {
 
 // Whoever unlinked the account, a push takes the user out of a group whatever
 // its lists hold, as it does any user, except where a locked deny list keeps
-// the membership (unattendedLocks); and it adds them to none, one that only
-// denies included, since a group's name may open more than its lists say.
-func TestSCIM_AnUnlinkedUserLeavesGroupsAsAnyUserAndJoinsNone(t *testing.T) {
+// the membership (unattendedLocks). An operator's unlink also holds every join,
+// one of a group that only denies included, since a group's name may open more
+// than its lists say. A user's own unlink holds none: nobody sheds what the
+// provider restricts later by unlinking their account.
+func TestSCIM_OnlyAnOperatorsUnlinkHoldsTheJoinsOfAGroupPush(t *testing.T) {
+	pushed := []string{"new-deny", "new-mixed", "new-allow", "nested-deny", "patched-deny", "patched-allow"}
 	for by, memory := range map[string]unlinkMemory{"the user": unlinkedByUser, "an operator": unlinkedByOperator} {
 		t.Run("unlinked by "+by, func(t *testing.T) {
 			f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
@@ -551,15 +556,21 @@ func TestSCIM_AnUnlinkedUserLeavesGroupsAsAnyUserAndJoinsNone(t *testing.T) {
 			for _, g := range had {
 				push("PUT", "/"+ids[g], http.StatusOK, map[string]any{"displayName": g, "members": []any{}})
 			}
+			joins := memory == unlinkedByUser
 			want := []string{"everyone", "had-locked"}
+			if joins {
+				want = append(want, pushed...)
+			}
+			slices.Sort(want)
 			if groups, err := f.st.GroupsOfSubject(ctx, "acme", bob); err != nil || !slices.Equal(groups, want) {
 				t.Errorf("the unlinked user is in %v, %v; want %v", groups, err, want)
 			}
-			for _, g := range []string{"new-allow", "new-deny", "nested-deny", "patched-deny"} {
-				if !f.auditHas(func(e audit.Event) bool {
+			for _, g := range pushed {
+				recorded := f.auditHas(func(e audit.Event) bool {
 					return e.Action == "auth_gate_sync_refused" && e.TargetSubject == bob && strings.Contains(e.AuthReason, g)
-				}) {
-					t.Errorf("no record of the change held back at %s", g)
+				})
+				if recorded == joins {
+					t.Errorf("a join held back at %s is on the record: %v, want %v", g, recorded, !joins)
 				}
 			}
 		})
@@ -647,5 +658,63 @@ func TestSCIM_NeverReEnablesAnUnlinkedUser(t *testing.T) {
 	}
 	if rm, err := f.st.AuthRemovalGet(ctx, "acme", subject); err != nil || rm.Gate != "okta" {
 		t.Errorf("a refused re-enable touched the removal: %+v, %v", rm, err)
+	}
+}
+
+// A member cannot unlink the account their SCIM provider manages, which would
+// end the provider's updates of them: an operator does it. The user's list says
+// so, their other accounts are theirs to unlink as before, and nothing of the
+// refused one ends.
+func TestUnlink_AMemberCannotUnlinkTheirSCIMAccount(t *testing.T) {
+	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
+	ctx := context.Background()
+	b, sub := f.passwordUser(t, "bob@acme.test")
+	f.addLogin(t, "acme", sub, "okta", "scim-1")
+	f.addLogin(t, "acme", sub, "github", "gh-1")
+	path := "/v1/_users/" + url.PathEscape(sub) + "/identities"
+	gates := func() []string {
+		t.Helper()
+		ids, err := f.st.UserIdentityListSubject(ctx, "acme", sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, id := range ids {
+			out = append(out, id.Gate)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	code, list := b.do("GET", path, "")
+	marked := map[string]bool{}
+	ids, _ := list["identities"].([]any)
+	for _, v := range ids {
+		id := v.(map[string]any)
+		only, _ := id["operator_only_unlink"].(bool)
+		marked[id["gate"].(string)] = only
+	}
+	if want := map[string]bool{"local": false, "okta": true, "github": false}; code != http.StatusOK || !maps.Equal(marked, want) {
+		t.Errorf("list = %d, accounts only an operator unlinks = %v, want %v", code, marked, want)
+	}
+
+	code, body := b.do("DELETE", path+"/okta", "")
+	if msg, _ := body["error"].(string); code != http.StatusForbidden || body["code"] != "scim_account" || !strings.Contains(msg, "operator") {
+		t.Errorf("a member's unlink of their SCIM account = %d %v, want 403 scim_account and who may do it", code, body)
+	}
+	if got := gates(); !slices.Equal(got, []string{"github", "local", "okta"}) {
+		t.Errorf("after the refusal the user holds %v", got)
+	}
+	if _, gone, err := f.st.UserIdentityUnlinked(ctx, "acme", "okta", "", "scim-1"); err != nil || gone {
+		t.Errorf("the refused unlink is recorded: %v, %v", gone, err)
+	}
+	if code, body := b.do("DELETE", path+"/github", ""); code != http.StatusNoContent {
+		t.Errorf("a member's unlink of another account = %d %v, want 204", code, body)
+	}
+	if code, body := f.call(t, bAcmeOp, "DELETE", path+"/okta", ""); code != http.StatusNoContent {
+		t.Errorf("an operator's unlink of the SCIM account = %d %v, want 204", code, body)
+	}
+	if row, gone, err := f.st.UserIdentityUnlinked(ctx, "acme", "okta", "", "scim-1"); err != nil || !gone || !row.ByOperator {
+		t.Errorf("the operator's unlink is remembered as %+v, %v, %v", row, gone, err)
 	}
 }
