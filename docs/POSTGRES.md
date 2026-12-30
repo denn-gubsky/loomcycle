@@ -100,9 +100,9 @@ Loomcycle runs `migrate up` on startup before serving traffic. A fresh DB gets t
 
 Loomcycle refuses to start unless the embedded migration set is at-or-behind the database. The operator runs `loomcycle migrate up` explicitly. Production rollouts gain:
 
-- **Migration is decoupled from binary deploy.** Apply migrations in their own change-management window before flipping the new binary live.
+- **Migration is its own step.** Stop the runtime (every replica), run `loomcycle migrate up` with the new binary, then start it. See [upgrading a cluster](MULTI-REPLICA.md#upgrading).
 - **A backup point.** The schema changes when you say so, so you can take a backup right before it. Restoring that backup is the only supported way back to the older release: see [`BACKUP.md`](BACKUP.md#upgrading-and-going-back).
-- **Forward compat.** The new binary's `VerifySchemaCurrent` accepts a database whose version is ≥ the embedded set, so a parallel-deploy scenario where the new schema lands first doesn't break the older replicas. The other side of this: an older binary started on a newer schema gives no warning. (With `LOOMCYCLE_PG_AUTOMIGRATE=1` it does not start: `no migration found for version …`.) That is meant for the minutes of a rollout, not as a way to go back to an older release.
+- **The version check is one-sided.** The binary's `VerifySchemaCurrent` accepts a database whose version is ≥ the embedded set. That is only a comparison of version numbers: it does **not** mean that an older binary works on a newer schema. Some releases replace a primary key that the previous binary still upserts on, and its writes then fail ([the list](MULTI-REPLICA.md#upgrading)). An older binary started on a newer schema gives no warning. (With `LOOMCYCLE_PG_AUTOMIGRATE=1` it does not start: `no migration found for version …`.)
 
 ### Subcommands
 
@@ -190,7 +190,7 @@ Two background goroutines (covered in [PLAN.md v0.5.0 section](PLAN.md)) run alo
 
 ## Operational notes
 
-**Connection pool sizing.** Default `MaxConns=32` is right for a single-replica deployment hitting hundreds of concurrent agents. Each agent run holds at most one connection during a query (CreateRun, AppendEvent, etc.); parallel `AppendEvent` from the loop can briefly need more. If you see `pgxpool: ErrAcquireTimedOut` in the loomcycle log under burst, raise `LOOMCYCLE_PG_MAX_OPEN_CONNS`.
+**Connection pool sizing.** The default pool is 32 connections (`LOOMCYCLE_PG_MAX_OPEN_CONNS`). On a single server a run takes a connection only for the length of a query, so the default is usually enough; if you see `pgxpool: ErrAcquireTimedOut` in the loomcycle log under burst, raise it. **In cluster mode the default is not enough for a high run limit:** each computing continuation pins a connection, so the pool should hold at least `concurrency.max_concurrent_runs × 1.5` per replica, and the runtime warns at start when it does not. See [connection pool sizing](MULTI-REPLICA.md#connection-pool-sizing).
 
 **SSL.** A database on another host needs `sslmode=verify-full` (with `sslrootcert` for a private authority): `require` encrypts but does not check who answers, so anyone on the path can pose as the database. The examples here use `sslmode=require`, which is enough only on a network you control; the `make pg-up` local fixture uses `sslmode=disable` because the container is loopback-bound.
 
