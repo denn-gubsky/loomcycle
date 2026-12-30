@@ -10,7 +10,8 @@ groups:
       - alert: LoomcycleReplicaDown
         # `job` is the scrape job of ../prometheus.yml; change it here if
         # yours differs. The second clause fires when no target is left at
-        # all. A scrape token that stopped working also trips this.
+        # all. A scrape token that stopped working also trips this, and it
+        # fires for good where nothing scrapes a job named `loomcycle`.
         expr: up{job="loomcycle"} == 0 or absent(up{job="loomcycle"})
         for: 5m
         labels:
@@ -38,7 +39,9 @@ groups:
       - alert: LoomcycleProviderErrorRateHigh
         # The provider's side: overloaded (529, 503), any other 5xx, timeouts
         # and network failures. Rate limits have their own rule below, and
-        # client_error (a bad key or request) is not counted.
+        # client_error (a bad key or request) is not counted. The outcome is
+        # of the HTTP response, so an error a provider sends inside a 200
+        # stream is missed.
         expr: |
           (
             sum by (provider) (rate(loomcycle_provider_requests_total{outcome=~"overloaded|server_error|timeout|network"}[10m]))
