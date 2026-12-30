@@ -1,10 +1,24 @@
 import type { CSSProperties } from "react";
 
 // An app's branding on loomcycle's own sign-in, invite and reset pages: the
-// app's name, a logo and one accent colour, from a config client's
-// `branding` block (auth.clients.<id>.branding). The server validates both;
-// they are checked again here because the accent is written into the page's
-// CSS (a custom property, nowhere else) and the logo URL into an <img src>.
+// app's name, a logo, and one accent colour or colours per theme, from a
+// config client's `branding` block (auth.clients.<id>.branding). The server
+// validates them; they are checked again here because a colour is written into
+// the page's CSS (a custom property, nowhere else) and the logo URL into an
+// <img src>.
+
+/** One theme's colours, each #rrggbb. The server derives accentText, muted,
+ *  border and (when the app gives none) link, so that all of them read. */
+export interface AppColors {
+  accent: string;
+  accentText: string;
+  background: string;
+  surface: string;
+  text: string;
+  muted: string;
+  border: string;
+  link: string;
+}
 
 export interface AppBranding {
   label: string;
@@ -13,6 +27,8 @@ export interface AppBranding {
   logoUrl: string;
   /** A #rrggbb colour, "" for none. */
   accent: string;
+  /** The app's colours for each theme it gives any; loomcycle's otherwise. */
+  colors: { light?: AppColors; dark?: AppColors };
 }
 
 const ACCENT_RE = /^#[0-9a-fA-F]{6}$/;
@@ -29,7 +45,28 @@ export function parseAppBranding(raw: unknown): AppBranding | null {
     label: a.label,
     logoUrl: typeof a.logo_url === "string" && LOGO_URL_RE.test(a.logo_url) ? a.logo_url : "",
     accent: typeof a.accent === "string" && ACCENT_RE.test(a.accent) ? a.accent : "",
+    colors: parseColors(a.colors),
   };
+}
+
+function parseColors(raw: unknown): AppBranding["colors"] {
+  const c = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const out: AppBranding["colors"] = {};
+  for (const theme of ["light", "dark"] as const) {
+    const t = parseThemeColors(c[theme]);
+    if (t) out[theme] = t;
+  }
+  return out;
+}
+
+/** A theme's colours, null unless every one is #rrggbb: some of them alone
+ *  could leave text that does not read. */
+function parseThemeColors(raw: unknown): AppColors | null {
+  if (!raw || typeof raw !== "object") return null;
+  const c = raw as Record<string, unknown>;
+  const { accent, accent_text: accentText, background, surface, text, muted, border, link } = c;
+  const all = { accent, accentText, background, surface, text, muted, border, link };
+  return Object.values(all).every((v) => typeof v === "string" && ACCENT_RE.test(v)) ? (all as AppColors) : null;
 }
 
 /** The app id an invite or reset link names in its query (?app=), "" when
@@ -63,4 +100,19 @@ export function brandedCard(app: AppBranding | null): { className: string; style
     className: "login-card login-branded",
     style: { "--login-accent": app.accent, "--login-accent-fg": accentTextColor(app.accent) } as CSSProperties,
   };
+}
+
+/** The page's class and style for an app's colours: custom properties per
+ *  theme, which the login-own rules in styles.css read for the theme the page
+ *  is in. Nothing when the app gives no colours. */
+export function brandedPage(app: AppBranding | null): { className: string; style?: CSSProperties } {
+  const classes = ["login-page"];
+  const style: Record<string, string> = {};
+  for (const theme of ["light", "dark"] as const) {
+    const c = app?.colors[theme];
+    if (!c) continue;
+    classes.push("login-own-" + theme);
+    for (const [k, v] of Object.entries(c)) style[`--login-${theme}-${k === "accentText" ? "accent-text" : k}`] = v;
+  }
+  return classes.length > 1 ? { className: classes.join(" "), style: style as CSSProperties } : { className: "login-page" };
 }

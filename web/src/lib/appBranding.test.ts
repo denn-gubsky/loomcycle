@@ -20,13 +20,13 @@ describe("parseAppBranding", () => {
   it("keeps a same-origin logo path and a #rrggbb accent", () => {
     expect(
       parseAppBranding({ label: "Loomboard", logo_url: "/v1/_oauth/clients/loomboard/logo", accent: "#1f6feb" }),
-    ).toEqual({ label: "Loomboard", logoUrl: "/v1/_oauth/clients/loomboard/logo", accent: "#1f6feb" });
+    ).toEqual({ label: "Loomboard", logoUrl: "/v1/_oauth/clients/loomboard/logo", accent: "#1f6feb", colors: {} });
   });
 
   it("drops a logo from elsewhere and an accent that is not a colour", () => {
     expect(
       parseAppBranding({ label: "Loomboard", logo_url: "https://evil.example/x.svg", accent: "#1f6feb; background: url(x)" }),
-    ).toEqual({ label: "Loomboard", logoUrl: "", accent: "" });
+    ).toEqual({ label: "Loomboard", logoUrl: "", accent: "", colors: {} });
     expect(parseAppBranding({ label: "x", logo_url: "//evil.example/v1/_oauth/clients/x/logo" })?.logoUrl).toBe("");
   });
 
@@ -46,13 +46,13 @@ describe("appFromSearch", () => {
 
 describe("brandedCard", () => {
   it("sets the accent only through the card's custom properties", () => {
-    const card = brandedCard({ label: "x", logoUrl: "", accent: "#ffd700" });
+    const card = brandedCard({ label: "x", logoUrl: "", accent: "#ffd700", colors: {} });
     expect(card.className).toBe("login-card login-branded");
     expect(card.style).toEqual({ "--login-accent": "#ffd700", "--login-accent-fg": "#000000" });
   });
 
   it("leaves an unbranded card as it was", () => {
     expect(brandedCard(null)).toEqual({ className: "login-card" });
-    expect(brandedCard({ label: "x", logoUrl: "", accent: "" })).toEqual({ className: "login-card" });
+    expect(brandedCard({ label: "x", logoUrl: "", accent: "", colors: {} })).toEqual({ className: "login-card" });
   });
 });

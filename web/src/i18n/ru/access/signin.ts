@@ -7,6 +7,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.login.title": "Вход",
   "access.signin.login.toApp": "в {app}",
   "access.signin.login.toAppAt": "в {app} на {destination}",
+  "access.signin.login.through": "Вход в {app} через loomcycle",
   "access.signin.loading": "Загрузка…",
   "access.signin.login.noGates": "Этот сервер не предлагает способа входа в веб-интерфейс.",
   "access.signin.login.unknownGates": "Эта страница не может предложить способы входа этого сервера: {gates}.",

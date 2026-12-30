@@ -6,13 +6,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>loomcycle</title>
-    <!-- Resolve the theme before first paint (override ?? OS) so there's no
-         flash-of-wrong-theme, and the page language the browser chose.
-         useTheme.ts and src/i18n mirror + maintain these at runtime. -->
+    <!-- Resolve the theme before first paint (the app's, on a page shown for
+         one ?? override ?? OS) so there's no flash-of-wrong-theme, and the
+         page language the browser chose. lib/appTheme.ts, useTheme.ts and
+         src/i18n mirror + maintain these at runtime. -->
     <script>
       (function () {
         try {
-          var v = localStorage.getItem("loomcycle.theme");
+          var q = new URLSearchParams(location.search);
+          var a = "";
+          if (/\/ui\/login$/.test(location.pathname))
+            a = new URLSearchParams(q.get("oauth") || "").get("ui_theme");
+          else if (/\/ui\/(invite|reset)$/.test(location.pathname) && q.get("app"))
+            a = q.get("ui_theme");
+          var v =
+            a === "light" || a === "dark" ? a : localStorage.getItem("loomcycle.theme");
           var t =
             v === "light" || v === "dark"
               ? v

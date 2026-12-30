@@ -95,6 +95,8 @@ describe("parseLoginConfig", () => {
       accent: "",
       allowedGates: null,
       signInAgain: false,
+      colors: {},
+      uiTheme: "",
     });
     expect(
       parseLoginConfig({ app: { label: "loomboard", destination: "", allowed_gates: ["entra", 3, "people"] } }).app
