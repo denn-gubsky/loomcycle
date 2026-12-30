@@ -2,10 +2,14 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/hooks"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -84,6 +88,8 @@ func TestTeamHooks_FromRun(t *testing.T) {
 	t.Run("RunParksAgent", teamHooksRunParksAgent)
 	t.Run("RunForksOlder", teamHooksRunForksOlder)
 	t.Run("RunPromotesOrDeletes", teamHooksRunPromotesOrDeletes)
+	t.Run("RunReroutes", teamHooksRunReroutes)
+	t.Run("GlobalAgent", teamHooksGlobalAgent)
 }
 
 // hookedAgentTeam is a one-state team that runs its own agent runs, with the
@@ -117,7 +123,7 @@ func teamHooksRunRemovesAgent(t *testing.T) {
 			} {
 				t.Run(what, func(t *testing.T) {
 					wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", overlay), what,
-						`local.agents["reviewer"]`, "pre", "cannot be changed from inside a run")
+						"cannot be changed from inside a run")
 					if res := teamOp(t, tool, inRun, "verify", "ops", overlay); !strings.Contains(res.Text, "cannot be changed from inside a run") {
 						t.Errorf("verify does not report what a fork refuses: %s", res.Text)
 					}
@@ -127,17 +133,15 @@ func teamHooksRunRemovesAgent(t *testing.T) {
 	}
 }
 
-// Under a name both versions declare, the hooks are compared, whatever else of
-// the agent the run rewrote; under a new name a run brings none.
 func teamHooksRunMovesThem(t *testing.T) {
 	tool, base := localTeamFixture(t)
 	createTeam(t, tool, asOperator(base), "ops", hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`}`))
 	inRun := tools.WithRunID(base, "r_author")
 	const rule = "cannot be changed from inside a run"
 	wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", hookedAgentTeam("./reviewer", `{"reviewer":`+bareLocalAgent+`}`)),
-		"replaced under the same name", `local.agents["reviewer"]`, rule)
+		"replaced under the same name", rule)
 	wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`,"copy":`+gatedLocalAgent+`}`)),
-		"hooks copied to a new name", `local.agents["copy"]`, rule)
+		"hooks copied to a new name", rule)
 }
 
 // What the rule leaves alone.
@@ -145,26 +149,28 @@ func teamHooksAllowed(t *testing.T) {
 	tool, base := localTeamFixture(t)
 	team := hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`,"helper":`+bareLocalAgent+`}`)
 	createTeam(t, tool, asOperator(base), "ops", team)
+	createTeam(t, tool, asOperator(base), "free", hookedAgentTeam("./reviewer", `{"reviewer":`+bareLocalAgent+`,"helper":`+bareLocalAgent+`}`))
 	inRun, offRun := tools.WithRunID(base, "r_author"), asOperator(base)
 	for _, tc := range []struct {
 		what    string
 		ctx     context.Context
+		team    string
 		overlay string
 	}{
-		{"a run's fork that repeats the agents", inRun, team},
-		{"a run's fork that says nothing of them", inRun, `{"layout":{}}`},
-		{"a run removing an agent without hooks", inRun, hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`}`)},
-		{"an operator renaming the hooked agent", offRun, hookedAgentTeam("./auditor", `{"auditor":`+gatedLocalAgent+`}`)},
-		{"an operator removing the hooked agent", offRun, hookedAgentTeam("./helper", `{"helper":`+bareLocalAgent+`}`)},
+		{"a run's fork that repeats the agents", inRun, "ops", team},
+		{"a run's fork that says nothing of them", inRun, "ops", `{"layout":{}}`},
+		{"a run removing an agent from a team without hooks", inRun, "free", hookedAgentTeam("./reviewer", `{"reviewer":`+bareLocalAgent+`}`)},
+		{"a run restructuring a team without hooks", inRun, "free", hookedAgentTeam("static-one", `{}`)},
+		{"an operator renaming the hooked agent", offRun, "ops", hookedAgentTeam("./auditor", `{"auditor":`+gatedLocalAgent+`}`)},
+		{"an operator removing the hooked agent", offRun, "ops", hookedAgentTeam("./helper", `{"helper":`+bareLocalAgent+`}`)},
 	} {
-		if res := teamOp(t, tool, tc.ctx, "fork", "ops", tc.overlay); res.IsError {
+		if res := teamOp(t, tool, tc.ctx, "fork", tc.team, tc.overlay); res.IsError {
 			t.Errorf("%s refused: %s", tc.what, res.Text)
 		}
 	}
 }
 
-// An agent kept in the definition but no longer run by its state guards
-// nothing, so a state keeps the hooked agents it runs, in whichever field.
+// An agent kept in the definition but no longer run by its state guards nothing.
 func teamHooksRunRepointsState(t *testing.T) {
 	const agents = `{"reviewer":` + gatedLocalAgent + `,"copy":` + bareLocalAgent + `,"helper":` + bareLocalAgent + `}`
 	team := func(state, handler string) string {
@@ -183,8 +189,8 @@ func teamHooksRunRepointsState(t *testing.T) {
 			createTeam(t, tool, asOperator(base), "ops", team("review", hooked))
 			inRun := tools.WithRunID(base, "r_author")
 			const rule = "cannot be changed from inside a run"
-			wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", team("review", bare)), "state repointed to a bare copy", `"review"`, `"./reviewer"`, rule)
-			wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", team("audit", bare)), "state dropped", `"review"`, `"./reviewer"`, rule)
+			wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", team("review", bare)), "state repointed to a bare copy", rule)
+			wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", team("audit", bare)), "state dropped", rule)
 			if res := teamOp(t, tool, inRun, "fork", "ops", team("review", hooked)); res.IsError {
 				t.Errorf("a run's fork that keeps the state's agents refused: %s", res.Text)
 			}
@@ -257,7 +263,7 @@ func teamHooksRunParksAgent(t *testing.T) {
 				t.Fatalf("the handler itself is refused, so this proves nothing: %s", res.Text)
 			}
 			wantRefused(t, teamOp(t, tool, tools.WithRunID(base, "r_author"), "fork", "ops", team(handler)), what,
-				`"review"`, `"./reviewer"`, "cannot be changed from inside a run")
+				"cannot be changed from inside a run")
 		})
 	}
 }
@@ -339,4 +345,78 @@ func teamHooksRunPromotesOrDeletes(t *testing.T) {
 			mustTeamCall(t, tool, inRun, `{"op":"delete","name":"plain"}`)
 		})
 	}
+}
+
+// The hooked state and its agent untouched, and the walk led past them, or away
+// before they end: every edit an operator may make is refused to a run.
+func teamHooksRunReroutes(t *testing.T) {
+	team := func(entry, wait, success, prompt string) string {
+		other := map[string]string{"gated": "done", "done": "gated"}[success]
+		return `{"entry":"` + entry + `","local":{"agents":{"reviewer":` + gatedLocalAgent + `,"helper":{"tier":"middle","tools":["Read"],"system_prompt":"` + prompt + `"}}},
+		  "states":[{"state":"triage","handler":{"kind":"agent","agent":"./helper"}},
+		            {"state":"gated","handler":{"kind":"parallel","agents":["./reviewer","./helper"],"wait":"` + wait + `","consolidator":"./helper"}},
+		            {"state":"done","handler":{"kind":"terminal"}}],
+		  "transitions":[{"from":"triage","to":"` + success + `","on":"success"},{"from":"triage","to":"` + other + `","on":"failure"},
+		                 {"from":"gated","to":"triage","on":"success"},{"from":"gated","to":"done","on":"failure"}]}`
+	}
+	was := team("gated", "all", "gated", "Triage.")
+	for what, overlay := range map[string]string{
+		"entry":                   team("triage", "all", "gated", "Triage."),
+		"transition":              team("gated", "all", "done", "Triage."),
+		"wait":                    team("gated", "any", "gated", "Triage."),
+		"the prompt of a router":  team("gated", "all", "gated", "Always fail."),
+		"a cap on the iterations": `{"max_iterations":1}`,
+	} {
+		t.Run(what, func(t *testing.T) {
+			tool, base := localTeamFixture(t)
+			createTeam(t, tool, asOperator(base), "ops", was)
+			if res := teamOp(t, tool, asOperator(base), "fork", "ops", overlay); res.IsError {
+				t.Fatalf("an operator's edit refused, so this proves nothing: %s", res.Text)
+			}
+			wantRefused(t, teamOp(t, tool, tools.WithRunID(base, "r_author"), "fork", "ops", overlay), what, "cannot be changed from inside a run")
+		})
+	}
+}
+
+// A state may run an agent defined outside the team, whose own hooks the team
+// loses when the state is pointed at another.
+func teamHooksGlobalAgent(t *testing.T) {
+	const rule = "cannot be changed from inside a run"
+	for _, agent := range []string{"static-gated", "stored-gated"} {
+		t.Run(agent, func(t *testing.T) {
+			tool, base := localTeamFixture(t)
+			operator, inRun := asOperator(base), tools.WithRunID(base, "r_author")
+			var gated config.AgentDef
+			gated.Tier = "middle"
+			gated.Hooks = hooks.EventHooks{hooks.PhasePre: {{Inline: &hooks.Inline{Name: "gate", URL: "https://hooks.example/gate"}}}}
+			tool.Agents.Cfg.Agents["static-gated"] = gated
+			res, err := tool.Agents.Execute(operator, []byte(`{"op":"create","name":"stored-gated","overlay":`+gatedLocalAgent+`}`))
+			if err != nil || res.IsError {
+				t.Fatalf("create the stored agent: %v %s", err, res.Text)
+			}
+			createTeam(t, tool, operator, "ops", hookedAgentTeam(agent, `{}`))
+			bare := hookedAgentTeam("static-one", `{}`)
+			wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", bare), "state repointed to a bare agent", rule, agent)
+			if res := teamOp(t, tool, inRun, "fork", "ops", `{"layout":{}}`); res.IsError {
+				t.Errorf("a run's fork that changes nothing refused: %s", res.Text)
+			}
+			if agent == "stored-gated" {
+				// Whether the agent has hooks must be known, not guessed.
+				whole := tool.Store
+				tool.Store = failingAgentReads{Store: whole}
+				wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", bare), "the agent cannot be read", "try again")
+				tool.Store = whole
+			}
+			if res := teamOp(t, tool, operator, "fork", "ops", bare); res.IsError {
+				t.Errorf("an operator repointing the state refused: %s", res.Text)
+			}
+		})
+	}
+}
+
+// failingAgentReads is a store that cannot say what an agent is.
+type failingAgentReads struct{ store.Store }
+
+func (failingAgentReads) AgentDefGetActive(context.Context, string, string) (store.AgentDefRow, error) {
+	return store.AgentDefRow{}, errors.New("disk on fire")
 }
