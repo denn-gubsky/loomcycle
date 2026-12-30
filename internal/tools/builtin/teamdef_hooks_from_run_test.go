@@ -105,7 +105,7 @@ func TestTeamDefFork_ARunCannotShedALocalAgentsHooksByRemovingIt(t *testing.T) {
 				t.Run(what, func(t *testing.T) {
 					wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", overlay), what,
 						`local.agents["reviewer"]`, "pre", "cannot be changed from inside a run")
-					if res := teamOp(t, tool, inRun, "verify", "ops", overlay); !strings.Contains(res.Text, "has hooks and is missing") {
+					if res := teamOp(t, tool, inRun, "verify", "ops", overlay); !strings.Contains(res.Text, "and is missing: an agent's hooks cannot be changed") {
 						t.Errorf("verify does not report what a fork refuses: %s", res.Text)
 					}
 				})
@@ -146,6 +146,78 @@ func TestTeamDefFork_LocalAgentHooksKeptOrNotARuns(t *testing.T) {
 	} {
 		if res := teamOp(t, tool, tc.ctx, "fork", "ops", tc.overlay); res.IsError {
 			t.Errorf("%s refused: %s", tc.what, res.Text)
+		}
+	}
+}
+
+// An agent kept in the definition but no longer run by its state guards
+// nothing, so a state keeps the hooked agents it runs, in whichever field.
+func TestTeamDefFork_ARunCannotTakeAStateOffAHookedLocalAgent(t *testing.T) {
+	const agents = `{"reviewer":` + gatedLocalAgent + `,"copy":` + bareLocalAgent + `,"helper":` + bareLocalAgent + `}`
+	team := func(state, handler string) string {
+		return fmt.Sprintf(`{"entry":%[1]q,"local":{"agents":%[2]s},
+		  "states":[{"state":%[1]q,"handler":%[3]s},{"state":"done","handler":{"kind":"terminal"}}],
+		  "transitions":[{"from":%[1]q,"to":"done","on":"success"}]}`, state, agents, handler)
+	}
+	for field, handler := range map[string]string{
+		"agent":        `{"kind":"agent","agent":"./%s"}`,
+		"agents":       `{"kind":"parallel","agents":["./%s","./helper"],"consolidator":"./helper"}`,
+		"consolidator": `{"kind":"parallel","agents":["./helper","./helper"],"consolidator":"./%s"}`,
+	} {
+		t.Run(field, func(t *testing.T) {
+			tool, base := localTeamFixture(t)
+			hooked, bare := fmt.Sprintf(handler, "reviewer"), fmt.Sprintf(handler, "copy")
+			createTeam(t, tool, asOperator(base), "ops", team("review", hooked))
+			inRun := tools.WithRunID(base, "r_author")
+			const rule = "cannot be changed from inside a run"
+			wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", team("review", bare)), "state repointed to a bare copy", `"review"`, `"./reviewer"`, rule)
+			wantRefused(t, teamOp(t, tool, inRun, "fork", "ops", team("audit", bare)), "state dropped", `"review"`, `"./reviewer"`, rule)
+			if res := teamOp(t, tool, inRun, "fork", "ops", team("review", hooked)); res.IsError {
+				t.Errorf("a run's fork that keeps the state's agents refused: %s", res.Text)
+			}
+			if res := teamOp(t, tool, asOperator(base), "fork", "ops", team("review", bare)); res.IsError {
+				t.Errorf("an operator repointing the state refused: %s", res.Text)
+			}
+		})
+	}
+}
+
+// A create under a name in service is one more version of that team, so inside
+// a run it keeps the active version's hooks as a fork does: the tenant's own,
+// else the shared one the name resolves to.
+func TestTeamDefCreate_ARunCannotShedHooksByCreatingOverTheTeam(t *testing.T) {
+	bareStates := teamWithHooks("review", `{}`, "")
+	create := func(t *testing.T, tool *TeamDef, ctx context.Context, overlay string) tools.Result {
+		t.Helper()
+		res, err := tool.Execute(ctx, []byte(`{"op":"create","name":"ops","promote":false,"overlay":`+overlay+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for name, tc := range map[string]struct{ hooked, bare string }{
+		"walk hooks":        {teamWithHooks("review", `{"run_end":[{"name":"log","url":"https://hooks.example/log"}]}`, ""), bareStates},
+		"local agent hooks": {hookedAgentTeam("./reviewer", `{"reviewer":`+gatedLocalAgent+`}`), hookedAgentTeam("./copy", `{"copy":`+bareLocalAgent+`}`)},
+	} {
+		for _, tenant := range []string{"", "acme"} {
+			t.Run(name+" tenant="+tenant, func(t *testing.T) {
+				tool, base := localTeamFixture(t)
+				createTeam(t, tool, asOperator(base), "ops", tc.hooked)
+				author := localAuthorCtx(tenant, []string{"any"}, []string{"Read", "Grep", "Agent"})
+				inRun := tools.WithRunID(author, "r_author")
+				const rule = "cannot be changed from inside a run"
+				wantRefused(t, create(t, tool, inRun, tc.bare), "create over the team", rule)
+				res, err := tool.Execute(inRun, []byte(`{"op":"verify","as":"create","name":"ops","overlay":`+tc.bare+`}`))
+				if err != nil || !strings.Contains(res.Text, rule) {
+					t.Errorf("verify as create does not report it: %v %s", err, res.Text)
+				}
+				if res := create(t, tool, inRun, tc.hooked); res.IsError {
+					t.Errorf("a create that repeats the hooks refused: %s", res.Text)
+				}
+				if res := create(t, tool, asOperator(author), tc.bare); res.IsError {
+					t.Errorf("an operator's create refused: %s", res.Text)
+				}
+			})
 		}
 	}
 }
