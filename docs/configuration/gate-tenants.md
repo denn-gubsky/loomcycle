@@ -60,8 +60,36 @@ A signed-in user can link an account of this gate from the account page when the
 
 `auth_login`, `auth_provisioned` and `auth_login_failed` carry `auth_landed_by`: `claim:<n>` (the rule's position in the list, from 1), `link`, `invitation` or `otherwise`. A refusal is written to the tenant it was decided for, where that tenant's operator can read it. A refusal of somebody no step knew names no tenant, so only an admin reads it. The person sees the same answer in every case, except that an unlinked account is told so.
 
-`GET /v1/_authgate` (admin) lists a gate's `tenants`, `rules` and `otherwise`.
+`GET /v1/_authgate` (admin) lists a gate's `tenants`, `rules`, `otherwise` and `adopt_links`, and whether it is `hidden`.
 
 ## Moving from one gate per tenant
 
-A link belongs to the gate it was made at. People who signed in through an older gate are new to this one: staff get a new user through the claim rule, and others need an invitation, which can name their existing user (`subject`). Keep the older gates until everybody has moved.
+A link belongs to the gate it was made at, so people who signed in through an older gate are new to this one. `adopt_links` lets them keep their users:
+
+```yaml
+auth:
+  gates:
+    google:
+      # ... as above
+      identity_map:
+        tenants: [staff, customer-a, customer-b]
+        rules: [{ claim: hd, equals: example.com, tenant: staff, provision: auto }]
+        adopt_links: [google-staff, google-customers]
+    google-staff:
+      kind: oidc
+      hidden: true                        # no button on the sign-in page
+      # ... unchanged
+```
+
+An account with no link at the new gate is looked up at the older ones, in the listed order. The first usable link signs it in as the same user and is copied to the new gate (`auth_identity_linked`). From then on the older gate is not asked.
+
+- **The claim rule still comes first.** A link in another tenant than the rule's is not used, and the rule decides as for a new account.
+- **A link is usable** only while the older gate itself would sign the account in, by its `allowed_domains` and its `identity_map`, and while its tenant is in `tenants`. The rules of "When a way in ends" apply to it too. Otherwise the next gate is asked, then an invitation, then `otherwise`.
+- **An older gate that admits people by their domain** (`allowed_domains`, `tenant_claim: hd`, or its own `rules`) needs a `hd` rule here for each of those domains, or the config does not load. The rule keeps asking for the domain, so whoever leaves it is refused. An older gate with another `tenant_claim` cannot be named.
+- **An account unlinked at an older gate** is unlinked for this one: in a claim rule's own tenant, and for `otherwise` in any tenant. An operator links it again at the older gate, or invites the person here after the unlink.
+- **Set `adopt_links` before people use the new gate.** Whoever got a new user there keeps it.
+- **After the copy there are two links.** To remove a person, disable the user, or unlink the account at both gates.
+- **Google only.** Both gates must be `preset: google`, where an account has the same id at every client.
+- **The older gate stays in `auth.gates`** for as long as its links are adopted. Taking it out before `adopt_links` stops naming it does not load.
+
+`hidden: true` works on `kind: oidc`, `oauth` and `external`. It only takes the button off the sign-in page and off the account page's list of accounts to link. The gate still signs people in from its own address (`/v1/_auth/login/<gate>`) and from an app that names it, so it is no way to close a gate. A strict deployment needs at least one interactive gate that is not hidden.

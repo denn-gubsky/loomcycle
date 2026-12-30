@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -87,6 +88,12 @@ type AuthOIDCGate struct {
 	AllowedReturnTo []string
 	// RedirectURI is <LOOMCYCLE_PUBLIC_URL>/v1/_auth/complete/<gate>.
 	RedirectURI string
+}
+
+// AdmitsDomain reports whether a preset google gate admits an account whose
+// Workspace domain, the signed hd claim, is hd ("" for a personal account).
+func (o *AuthOIDCGate) AdmitsDomain(hd string) bool {
+	return o.AnyAccount || slices.Contains(o.AllowedDomains, strings.ToLower(hd))
 }
 
 // hasOIDCKeys reports whether any OIDC-only key is set.

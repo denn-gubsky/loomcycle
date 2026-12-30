@@ -855,6 +855,7 @@ type authgateEntry struct {
 	Kind        string `json:"kind"`
 	Label       string `json:"label"`
 	Interactive bool   `json:"interactive"`
+	Hidden      bool   `json:"hidden,omitempty"`
 	Trusted     bool   `json:"trusted,omitempty"`
 	Tenant      string `json:"tenant,omitempty"`
 	TenantClaim string `json:"tenant_claim,omitempty"`
@@ -864,6 +865,7 @@ type authgateEntry struct {
 	Tenants     []string        `json:"tenants,omitempty"`
 	Rules       []authgateRule  `json:"rules,omitempty"`
 	Otherwise   string          `json:"otherwise,omitempty"`
+	AdoptLinks  []string        `json:"adopt_links,omitempty"`
 	Key         *authgateKey    `json:"key,omitempty"`
 	CallbackURL string          `json:"callback_url,omitempty"`
 	Discovery   string          `json:"discovery_url,omitempty"`
@@ -912,11 +914,11 @@ func (s *Server) handleAuthgateList(w http.ResponseWriter, r *http.Request) {
 	for _, g := range s.cfg().ResolvedAuth.Gates {
 		// A device gate is approved through another gate's session; no browser
 		// signs in through it.
-		e := authgateEntry{Name: g.Name, Kind: g.Kind, Label: g.Label, Interactive: g.Kind != config.AuthGateKindDevice}
+		e := authgateEntry{Name: g.Name, Kind: g.Kind, Label: g.Label, Hidden: g.Hidden, Interactive: g.Kind != config.AuthGateKindDevice}
 		if m := g.Identity; m != nil {
 			e.Trusted, e.Tenant, e.TenantClaim, e.Provision = m.Trusted, m.Tenant, m.TenantClaim, m.Provision
 			if m.SeveralTenants() {
-				e.Tenants, e.Otherwise = m.Tenants, "refuse"
+				e.Tenants, e.Otherwise, e.AdoptLinks = m.Tenants, "refuse", m.AdoptLinks
 				if m.OtherwiseTenant != "" {
 					e.Otherwise = m.OtherwiseTenant
 				}
