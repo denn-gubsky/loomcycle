@@ -165,20 +165,20 @@ func TestPolicy_ClosedIsStoredAgainAfterAFailure(t *testing.T) {
 	}
 }
 
-func TestPolicy_MissedFlushEndsWithTheCache(t *testing.T) {
+// A replica that never hears of the second principal closes all the same: the
+// open default is never answered from the cache. The closed one is.
+func TestPolicy_AMissedFlushNeverServesTheOpenDefault(t *testing.T) {
 	f := newFixture()
-	f.value(t)
-	f.c.Principals = 2
-	f.clock = f.clock.Add(cacheTTL - time.Second)
-	if v := f.value(t); v != Member || f.counts != 1 {
-		t.Fatalf("inside the cache: %s after %d counts", v, f.counts)
+	if v := f.value(t); v != Member {
+		t.Fatalf("one principal: %s", v)
 	}
-	f.clock = f.clock.Add(time.Second)
+	f.c.ClosedBefore = true // another replica stored it; nobody flushed this one
 	if v := f.value(t); v != Admin {
-		t.Fatalf("after the cache expired: %s, want admin", v)
+		t.Fatalf("after another replica closed it: %s, want admin", v)
 	}
-	if cacheTTL > 30*time.Second {
-		t.Error("the default may be stale for at most 30 seconds")
+	counted := f.counts
+	if v := f.value(t); v != Admin || f.counts != counted {
+		t.Errorf("the closed default: %s, counted %d more times, want it from the cache", v, f.counts-counted)
 	}
 }
 

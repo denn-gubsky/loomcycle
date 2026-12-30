@@ -108,8 +108,9 @@ func (d Decision) OpenedForSeveral() bool {
 	return d.Explicit && d.Value != Admin && !d.Count.single()
 }
 
-// cacheTTL bounds how long a replica that missed an invalidation keeps the old
-// default.
+// cacheTTL is how long the closed default is answered without a count. The open
+// one is not kept at all: a replica that missed the message about the second
+// principal would let code be stored for as long.
 const cacheTTL = 30 * time.Second
 
 // changedTimeout bounds the count PrincipalsChanged makes inside the call that
@@ -202,9 +203,9 @@ func (p *Policy) InEffect(ctx context.Context) (Decision, error) {
 	d := Decide("", c)
 
 	p.mu.Lock()
-	// A flush while the count ran may have been for a token the count did not
-	// see. Answer this call from it, but do not keep it for the next one.
-	if p.gen == gen {
+	// A flush while the count ran: the mark is still to be stored (counted), or
+	// the principals changed. Answer this call, but count again for the next.
+	if d.Value == Admin && p.gen == gen {
 		p.cached, p.until = d, p.now().Add(cacheTTL)
 	}
 	p.mu.Unlock()

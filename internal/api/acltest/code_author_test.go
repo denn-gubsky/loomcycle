@@ -107,8 +107,10 @@ func TestCodeAuthoring_OneAnswerOnEveryTransport(t *testing.T) {
 			}
 		}
 		for _, family := range []string{"agentdef", "teamdef", "hookdef"} {
-			if got := closed.viaHTTP(legacy, codeCreate(t, family, "ops-own")); !got.allowed {
-				t.Errorf("%s/%s: the deployment's operator was refused: %s", mode, family, got.raw)
+			for transport, do := range map[string]func(string, call) outcome{"http": closed.viaHTTP, "grpc": closed.viaGRPC, "mcp": closed.viaMCP} {
+				if got := do(legacy, codeCreate(t, family, "ops-"+transport)); !got.allowed {
+					t.Errorf("%s/%s over %s: the deployment's operator was refused: %s", mode, family, transport, got.raw)
+				}
 			}
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/codeauthor"
@@ -376,6 +377,49 @@ func TestCodeAuthors_AnUnreadableMarkIsClosed(t *testing.T) {
 	s.store = st
 	if !memberMayAuthor(s) {
 		t.Error("the failure was kept after the store answered again")
+	}
+}
+
+// The message that a second token was minted may never reach another replica.
+// That replica refuses a member at once all the same.
+func TestCodeAuthors_ALostInvalidationLeavesNoReplicaOpen(t *testing.T) {
+	a, st := tokenAuthServer(t, "legacy")
+	b, _ := tokenAuthServer(t, "legacy")
+	b.store = st
+	for _, s := range []*Server{a, b} { // no backplane: nothing a says reaches b
+		s.codeAuthors = s.newCodeAuthors()
+		if !memberMayAuthor(s) {
+			t.Fatal("one principal: the default should be open")
+		}
+	}
+	seedToken(t, st, "lct_bob", "acme", "bob", []string{auth.ScopeRunsCreate}, time.Time{})
+	a.invalidateTokenCache(context.Background())
+	if memberMayAuthor(b) {
+		t.Error("the replica that missed the message still lets a member store code")
+	}
+}
+
+// A gRPC or an MCP client mints with Connector.OperatorTokenDef, which this calls
+// as they do. The token closes the default by being created: while the count is
+// down nothing else can.
+func TestCodeAuthors_AMintOverTheConnectorClosesTheDefault(t *testing.T) {
+	ctx := tokenAdminCtx()
+	s, raw := tokenAuthServer(t, "legacy")
+	st := &uncountableStore{Store: raw}
+	s.store = st
+	s.codeAuthors = s.newCodeAuthors()
+	hasher, err := s.cfg().Env.TokenHasher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetOperatorTokenDefTool(&builtin.OperatorTokenDef{Store: st, Hasher: hasher, Audit: audit.NopSink{}})
+	st.down.Store(true)
+	out, err := s.OperatorTokenDef(ctx, json.RawMessage(`{"op":"create","name":"bob","tenant_id":"acme","subject":"bob","scopes":["runs:create"]}`))
+	if err != nil || out.IsError {
+		t.Fatalf("mint: %v (%+v)", err, out)
+	}
+	if closed, err := raw.CodeAuthoringClosed(ctx); err != nil || !closed {
+		t.Errorf("closed = %v (%v) after a second token was minted", closed, err)
 	}
 }
 
