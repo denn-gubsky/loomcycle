@@ -144,7 +144,14 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row := captured.Row
+	// Recorded once the id exists and before the snapshot is stored.
+	intent, aerr := s.recordIntent(r.Context(), audit.Event{Action: "snapshot_created", TargetName: row.ID})
+	if aerr != nil {
+		writeAuditUnavailable(w)
+		return
+	}
 	if err := s.store.SnapshotCreate(r.Context(), *row); err != nil {
+		s.recordFailed(r.Context(), intent)
 		// Defensive: SnapshotCreate's id collision is rare (8 hex
 		// bytes + ms timestamp) but possible under scripted bulk
 		// captures. Surface as 409 so the caller can retry.
@@ -216,6 +223,11 @@ func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "get_failed", err.Error())
 		return
 	}
+	// The row holds every tenant's data: recorded before it is handed out.
+	if _, aerr := s.recordIntent(r.Context(), audit.Event{Action: "snapshot_read", TargetName: row.ID}); aerr != nil {
+		writeAuditUnavailable(w)
+		return
+	}
 	writeJSON(w, http.StatusOK, snapshotGetResponse{
 		ID:            row.ID,
 		CreatedAt:     row.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -230,7 +242,16 @@ func (s *Server) handleDeleteSnapshot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	// Idempotent: both (true) and (false) map to 204. Operators
 	// scripting cleanup never see 404 on a missing row.
-	if _, err := s.store.SnapshotDelete(r.Context(), id); err != nil {
+	intent, aerr := s.recordIntent(r.Context(), audit.Event{Action: "snapshot_deleted", TargetName: id})
+	if aerr != nil {
+		writeAuditUnavailable(w)
+		return
+	}
+	deleted, err := s.store.SnapshotDelete(r.Context(), id)
+	if err != nil || !deleted {
+		s.recordFailed(r.Context(), intent)
+	}
+	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "delete_failed", err.Error())
 		return
 	}
@@ -789,6 +810,10 @@ func (s *Server) handleExportSnapshot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSONError(w, http.StatusInternalServerError, "get_failed", err.Error())
+		return
+	}
+	if _, aerr := s.recordIntent(r.Context(), audit.Event{Action: "snapshot_exported", TargetName: row.ID}); aerr != nil {
+		writeAuditUnavailable(w)
 		return
 	}
 	// Serve the raw JSON content with a Content-Disposition header
