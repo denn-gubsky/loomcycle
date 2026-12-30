@@ -216,6 +216,8 @@ func (g *Gate) AuthURL(ctx context.Context, ls authgate.LoginState) (string, err
 		extra["hd"] = g.cfg.AllowedDomains[0]
 	}
 	switch {
+	case ls.Prompt == authgate.PromptAnotherAccount:
+		extra["prompt"] = anotherAccountPrompt(g.cfg.Preset)
 	case ls.Prompt == authgate.PromptLogin && g.cfg.Preset == config.OIDCPresetGoogle:
 		// Google documents none, consent and select_account, and no login.
 		extra["prompt"] = authgate.PromptSelectAccount
@@ -223,6 +225,20 @@ func (g *Gate) AuthURL(ctx context.Context, ls authgate.LoginState) (string, err
 		extra["prompt"] = ls.Prompt
 	}
 	return g.client(m).AuthCodeURL(ls, true, extra)
+}
+
+// anotherAccountPrompt is what makes a provider ask which account to use.
+// select_account goes only to the providers that document an account chooser
+// for it (Cognito passes it on to the provider behind it). The others get
+// login: Okta does not list select_account, Keycloak ignores it, and GitLab
+// answers it with a server error, so a person who was refused could not try
+// again at all.
+func anotherAccountPrompt(preset string) string {
+	switch preset {
+	case config.OIDCPresetGoogle, config.OIDCPresetEntra, config.OIDCPresetCognito:
+		return authgate.PromptSelectAccount
+	}
+	return authgate.PromptLogin
 }
 
 // Complete redeems the callback's code and verifies the ID token.

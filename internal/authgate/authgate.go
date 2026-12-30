@@ -38,6 +38,11 @@ type Gate interface {
 const (
 	PromptLogin         = "login"
 	PromptSelectAccount = "select_account"
+	// PromptAnotherAccount is loomcycle's own value, never sent as it is: the
+	// person's last sign-in was refused, so the provider must not answer with
+	// the same account unasked. Each gate sends the prompt its provider has for
+	// that.
+	PromptAnotherAccount = "another_account"
 )
 
 // LoginState is the per-login state an interactive gate carries from Begin to
@@ -59,7 +64,8 @@ type LoginState struct {
 	// max_age=0): an account link must not ride an old provider session.
 	Reauth bool
 	// Prompt is "login" or "select_account" when an app asked for a new
-	// sign-in, "" otherwise. It is passed on to the provider as far as the
+	// sign-in, "another_account" when the person tries again after a refusal,
+	// "" otherwise. It is passed on to the provider as far as the
 	// provider documents it; unlike Reauth, nothing is proven by it.
 	Prompt string
 	// StartedAt is when the login began; with Reauth the provider's

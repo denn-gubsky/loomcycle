@@ -14,13 +14,30 @@ import { accessSignin } from "../i18n/en/access/signin";
 export const REDIRECT_GATE_KINDS = ["oidc", "oauth", "external"];
 
 /** The start URL of a redirect login. returnTo must be a /ui path (the server
- *  refuses anything else); reauth asks the provider to authenticate again. */
-export function redirectLoginHref(gate: string, returnTo = "", reauth = false): string {
+ *  refuses anything else); reauth asks the provider to authenticate again;
+ *  anotherAccount asks it which account to use instead of answering with the
+ *  one the browser holds. */
+export function redirectLoginHref(gate: string, returnTo = "", reauth = false, anotherAccount = false): string {
   const q = new URLSearchParams();
   if (returnTo.startsWith("/ui")) q.set("return_to", returnTo);
   if (reauth) q.set("reauth", "1");
+  if (anotherAccount) q.set("another_account", "1");
   const qs = q.toString();
   return "/v1/_auth/login/" + encodeURIComponent(gate) + (qs ? "?" + qs : "");
+}
+
+/** The login page for a person who signs in again as somebody else. */
+export const ANOTHER_ACCOUNT_LOGIN = "/ui/login?another_account=1";
+
+/** The ?error= codes that mean this account was refused, so trying again with
+ *  the same one cannot help. */
+const REFUSED_ACCOUNT = ["login_failed", "access_denied", "account_unlinked"];
+
+/** Whether a sign-in started from the login page with this query must let the
+ *  person choose another account. */
+export function asksAnotherAccount(search: string): boolean {
+  const q = new URLSearchParams(search);
+  return q.get("another_account") === "1" || REFUSED_ACCOUNT.includes(q.get("error") ?? "");
 }
 
 /** The message for a ?error= code a redirect login came back with. */

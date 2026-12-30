@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { type LoginConfig, type LoginGate, parseLoginConfig } from "../lib/uiSession";
 import { refusalText as passwordRefusalText, signInWithPassword } from "../lib/passwordGate";
-import { REDIRECT_GATE_KINDS, redirectLoginError, redirectLoginHref } from "../lib/oidcGate";
+import { REDIRECT_GATE_KINDS, asksAnotherAccount, redirectLoginError, redirectLoginHref } from "../lib/oidcGate";
 import { afterSignInHref, appAcceptsGate, appReturnTo, appSignInRequest, mayAutoContinue } from "../lib/appSignIn";
 import { signedInDestination } from "../lib/returnPath";
 import { proxyRefusalText, signInThroughProxy } from "../lib/headerGate";
@@ -494,6 +494,7 @@ export default function LoginView() {
   const headerGates = config?.gates.filter((g) => g.kind === "header") ?? [];
   const passkeyGates = config?.gates.filter((g) => g.kind === "passkey") ?? [];
   const blocked = config?.sessionRefused ?? "";
+  const anotherAccount = asksAnotherAccount(window.location.search);
   const returned = redirectLoginError(new URLSearchParams(window.location.search).get("error") ?? "", t);
 
   useAppTheme(config === null ? null : (config.app?.uiTheme ?? ""));
@@ -541,7 +542,7 @@ export default function LoginView() {
               {g.label}
             </button>
           ) : (
-            <a key={g.name} className="login-btn" href={redirectLoginHref(g.name, appReturnTo(oauth))}>
+            <a key={g.name} className="login-btn" href={redirectLoginHref(g.name, appReturnTo(oauth), false, anotherAccount)}>
               {g.label}
             </a>
           ),
