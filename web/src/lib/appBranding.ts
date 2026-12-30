@@ -106,13 +106,35 @@ export function brandedCard(app: AppBranding | null): { className: string; style
  *  theme, which the login-own rules in styles.css read for the theme the page
  *  is in. Nothing when the app gives no colours. */
 export function brandedPage(app: AppBranding | null): { className: string; style?: CSSProperties } {
+  const { light, dark } = app?.colors ?? {};
+  if (!light && !dark) return { className: "login-page" };
   const classes = ["login-page"];
-  const style: Record<string, string> = {};
-  for (const theme of ["light", "dark"] as const) {
-    const c = app?.colors[theme];
-    if (!c) continue;
-    classes.push("login-own-" + theme);
-    for (const [k, v] of Object.entries(c)) style[`--login-${theme}-${k === "accentText" ? "accent-text" : k}`] = v;
+  const style = {};
+  if (light) {
+    classes.push("login-own-light");
+    Object.assign(style, {
+      "--login-light-accent": light.accent,
+      "--login-light-accent-text": light.accentText,
+      "--login-light-background": light.background,
+      "--login-light-surface": light.surface,
+      "--login-light-text": light.text,
+      "--login-light-muted": light.muted,
+      "--login-light-border": light.border,
+      "--login-light-link": light.link,
+    });
   }
-  return classes.length > 1 ? { className: classes.join(" "), style: style as CSSProperties } : { className: "login-page" };
+  if (dark) {
+    classes.push("login-own-dark");
+    Object.assign(style, {
+      "--login-dark-accent": dark.accent,
+      "--login-dark-accent-text": dark.accentText,
+      "--login-dark-background": dark.background,
+      "--login-dark-surface": dark.surface,
+      "--login-dark-text": dark.text,
+      "--login-dark-muted": dark.muted,
+      "--login-dark-border": dark.border,
+      "--login-dark-link": dark.link,
+    });
+  }
+  return { className: classes.join(" "), style };
 }
