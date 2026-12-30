@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ import (
 const (
 	DefaultReadMaxBytes  = 256 * 1024 // Read: bytes returned
 	DefaultWriteMaxBytes = 1 << 20    // Write: content accepted
-	DefaultEditMaxBytes  = 1 << 20    // Edit: file size loaded
+	DefaultEditMaxBytes  = 1 << 20    // Edit: file size loaded, and left
 )
 
 var (
@@ -155,7 +156,8 @@ type EditRequest struct {
 
 // Edit replaces text in the existing file req.Path names under root, with
 // Replace's semantics, and writes the result back atomically (ReplaceFile). A
-// file larger than MaxBytes is refused unread. Returns the result line the
+// file larger than MaxBytes is refused unread, and an edit that would leave
+// one larger is refused unbuilt. Returns the result line the
 // Edit tool reports, which names req.Path as the caller wrote it (see Write).
 func Edit(ctx context.Context, root, fence string, req EditRequest) (string, error) {
 	if req.Path == "" {
@@ -207,7 +209,7 @@ func Edit(ctx context.Context, root, fence string, req EditRequest) (string, err
 	if err != nil {
 		return "", withPath(err, rel)
 	}
-	replaced, count, err := Replace(string(body), req.OldString, req.NewString, req.ReplaceAll)
+	replaced, count, err := Replace(string(body), req.OldString, req.NewString, req.ReplaceAll, maxBytes)
 	if err != nil {
 		return "", err
 	}
@@ -231,24 +233,49 @@ func readCapped(f *os.File, maxBytes int64) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-// Replace replaces oldStr in body with newStr. Without all, oldStr must occur
-// exactly once: an ambiguous match is an error asking for more context, not a
-// guess. Returns the new body and the number of occurrences replaced.
-func Replace(body, oldStr, newStr string, all bool) (string, int, error) {
-	if oldStr == newStr {
-		return "", 0, ErrEditNoChange
+// Replace replaces oldStr in body with newStr, with MeasureReplace's matching
+// rules. A result over maxBytes is refused before it is built. Returns the new
+// body and the number of occurrences replaced.
+func Replace(body, oldStr, newStr string, all bool, maxBytes int64) (string, int, error) {
+	count, size, err := MeasureReplace(body, oldStr, newStr, all)
+	if err != nil {
+		return "", 0, err
 	}
-	count := strings.Count(body, oldStr)
-	if count == 0 {
-		return "", 0, ErrEditNotFound
-	}
-	if count > 1 && !all {
-		return "", 0, fmt.Errorf("old_string occurs %d times; supply more context or set replace_all=true", count)
+	if size > maxBytes {
+		return "", 0, fmt.Errorf("edit refused: the result would be %d bytes (%d replacement%s), over the limit of %d", size, count, plural(count), maxBytes)
 	}
 	if all {
 		return strings.ReplaceAll(body, oldStr, newStr), count, nil
 	}
 	return strings.Replace(body, oldStr, newStr, 1), count, nil
+}
+
+// MeasureReplace works out what replacing oldStr with newStr in body would do,
+// without building the result: the number of occurrences replaced and the
+// result's size in bytes. Without all, oldStr must occur exactly once: an
+// ambiguous match is an error asking for more context, not a guess.
+func MeasureReplace(body, oldStr, newStr string, all bool) (count int, size int64, err error) {
+	if oldStr == newStr {
+		return 0, 0, ErrEditNoChange
+	}
+	count = strings.Count(body, oldStr)
+	if count == 0 {
+		return 0, 0, ErrEditNotFound
+	}
+	if count > 1 && !all {
+		return 0, 0, fmt.Errorf("old_string occurs %d times; supply more context or set replace_all=true", count)
+	}
+	return count, replacedSize(int64(len(body)), int64(count), int64(len(newStr)-len(oldStr))), nil
+}
+
+// replacedSize is bodyLen + count*delta, held at math.MaxInt64 where it would
+// overflow. A negative delta cannot take it below zero: the matches counted do
+// not overlap.
+func replacedSize(bodyLen, count, delta int64) int64 {
+	if delta > 0 && count > (math.MaxInt64-bodyLen)/delta {
+		return math.MaxInt64
+	}
+	return bodyLen + count*delta
 }
 
 // ReplaceFile writes content to name inside dir atomically: into a temporary
