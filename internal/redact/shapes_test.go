@@ -58,6 +58,20 @@ func TestRedactor_MasksSecretNamedAssignments(t *testing.T) {
 		// YAML values on the next line.
 		{"password:\n  v1\n", "password:\n  [redacted]\n"},
 		{"db_password: |\n  v1\n", "db_password: |\n  [redacted]\n"},
+		// The value is a JSON number: the document must stay valid.
+		{`{"password":12345678,"n":1}`, `{"password":"[redacted]","n":1}`},
+		{`{\"password\": 12345678}`, `{\"password\": \"[redacted]\"}`},
+		// A stray quote or an apostrophe earlier on the line.
+		{`a 5" screen, password="v1 v2"`, `a 5" screen, password="[redacted]"`},
+		{`a 5" screen, password="/v1 v2"`, `a 5" screen, password="[redacted]"`},
+		{`don't use password='v1 v2'`, `don't use password='[redacted]'`},
+		{`echo "password='v1 v2'"`, `echo "password='[redacted]'"`},
+		{`{"cmd":"password='v1 v2","n":"it's"}`, `{"cmd":"password='[redacted] v2","n":"it's"}`},
+		{`password=\$ecret`, `password=[redacted]`},
+		{`{"a":"password=\/v1"}`, `{"a":"password=[redacted]"}`},
+		{`password=&a=v1`, `password=[redacted]`},
+		{`password: a.v1password`, `password: [redacted]`},
+		{`x-next-token: a1b2c3d4e5`, `x-next-token: [redacted]`},
 		// A brace, a template or a call does not hide a literal beside or in it.
 		{`password={secret9`, `password=[redacted]`},
 		{`password={secret9}tail next`, `password=[redacted] next`},
@@ -107,6 +121,13 @@ func TestRedactor_LeavesNonSecretAssignmentsAlone(t *testing.T) {
 		`key: value`, `primary_key=id12345678`, `CACHE_KEY=v1-abc12345`, `idempotency_key: 0f1e2d3c4b5a`,
 		`next_page_token: CAUQAA`, `eos_token: </s>`, `auth: oauth2`, `basic_auth: enabled`,
 		`credential: github-pat`, `SSH_KEY=/home/me/.ssh/id_ed25519`, `PWD=/Users/me/work`,
+		`x-max-token: 4096`, `cancel-token: none`, `token_price_usd: 0.5`,
+		`accessToken = resp.accessToken;`, `{ token: this.state.token }`,
+		// No value: the quote or the escape after the name ends it.
+		`The field "Password:" sits next to the "Login" button`, "the `password=` flag and the `user` flag",
+		`{"prompt":"Enter password:","default":"x"}`, `{\"prompt\":\"Enter password:\",\"default\":\"x\"}`,
+		`{"content":"PASSWORD=\nDB_HOST=localhost\nPORT=1\n"}`, `{"url":"https://h/x?token=\u0026page=2"}`,
+		`https://h/x?token=&page=2`, `https://h/x?token=&amp;page=2`, `password:\"`, `password=\`,
 		// References.
 		`secret: $cred:github`, `API_KEY=${OPENAI_API_KEY}`, `API_KEY=$OPENAI_API_KEY`,
 		`token: ${{ secrets.GITHUB_TOKEN }}`, `apiKey: process.env.API_KEY`, `password: "{{ db_password }}"`,
@@ -134,6 +155,12 @@ func TestRedactor_MasksCommonSecretShapes(t *testing.T) {
 		{"escaped json header", `{\"Authorization\":\"Basic YTpi\"}`, `{\"Authorization\":\"Basic [redacted]\"}`},
 		{"go header map", `map[Authorization:[Bearer abc]]`, `map[Authorization:[Bearer [redacted]]]`},
 		{"json header without a scheme", `{"Authorization": "abc123"}`, `{"Authorization": "[redacted]"}`},
+		{"dollar", `Authorization: Bearer $realsecret x`, `Authorization: Bearer [redacted] x`},
+		{"open brace", `Authorization: Bearer {realsecret x`, `Authorization: Bearer [redacted] x`},
+		{"angle brackets", `Authorization: Bearer <realsecret> x`, `Authorization: Bearer [redacted] x`},
+		{"command", `-H "Authorization: Bearer $(echo realsecret)" x`, `-H "Authorization: Bearer [redacted]" x`},
+		{"joined reference", `Authorization: Bearer ${X}realsecret x`, `Authorization: Bearer [redacted] x`},
+		{"joined variable", `Authorization: Bearer {x}realsecret x`, `Authorization: Bearer [redacted] x`},
 		{"pem", "a\n" + pem + "\nb", "a\n[redacted-private-key]\nb"},
 		{"pem escaped", `"k":"` + strings.ReplaceAll(pem, "\n", `\n`) + `\n"`, `"k":"[redacted-private-key]\n"`},
 		{"pem pkcs8", "-----BEGIN PRIVATE KEY-----\n" + fakePEMBody + "\n-----END PRIVATE KEY-----", "[redacted-private-key]"},
@@ -162,6 +189,7 @@ func TestRedactor_LeavesNearMissShapesAlone(t *testing.T) {
 	for _, in := range []string{
 		"Basic understanding of HTTP", "Authorization: Basic", `WWW-Authenticate: Basic realm="x"`,
 		`"Authorization": "Bearer ${TOKEN}"`, `f"Authorization: Bearer {tok}"`,
+		`Authorization: Bearer $TOKEN`, `Authorization: Bearer $cred:github`, `{"Authorization":"Bearer "}`,
 		"-----BEGIN CERTIFICATE-----\n" + fakePEMBody + "\n-----END CERTIFICATE-----",
 		"-----BEGIN PUBLIC KEY-----\n" + fakePEMBody + "\n-----END PUBLIC KEY-----",
 		"a file starting with -----BEGIN PRIVATE KEY----- is a key",
@@ -193,6 +221,9 @@ func TestRedactor_BytesMasksSecretNamedMembers(t *testing.T) {
 	if got := string(r.Bytes([]byte(in))); got != canon(want) {
 		t.Errorf("Bytes\n got  %s\n want %s", got, canon(want))
 	}
+	if got := string(r.Bytes([]byte(`{"Authorization":["Bearer abc"],"password":["abc",1]}`))); got != `{"Authorization":["Bearer [redacted]"],"password":["[redacted]",1]}` {
+		t.Errorf("list members: %s", got)
+	}
 	// An exact tier's named marker says more than the member's name does.
 	named := New(map[string]string{"X_TOKEN": "knownvalue1234"}, true)
 	if got := string(named.Bytes([]byte(`{"token":"knownvalue1234"}`))); got != `{"token":"[redacted:X_TOKEN]"}` {
@@ -210,7 +241,7 @@ func TestRedactor_HostileTextStaysLinear(t *testing.T) {
 	for _, unit := range []string{
 		"-----BEGIN PRIVATE KEY-----\n" + fakePEMBody + "\n", "-----BEGIN PRIVATE KEY-----", "eyJeyJabcdefgh.", "password=", `password="`,
 		"pwd=/", "x_auth=/", "x_auth=x://", "token=$(", "token={{", "token={", "token=${", "token=$X", `token=f("`, `token="$(`,
-		"token==", "token= {", "X_KEY=", "token:\n #", "authorization=", "token=process.env.X||", `token=\\\"`,
+		"token==", "token= {", "X_KEY=", "token:\n #", "authorization=", "token:\"", "token:\",\"", "token='\"", "token=&a=", "Authorization: Bearer $X", "Authorization: Bearer {", "token=process.env.X||", `token=\\\"`,
 		`x_auth="`, `password=\"`, "a", "_", ":", " ", "password:\n ", `\`, "token='$(",
 	} {
 		s := strings.Repeat(unit, 1<<18/len(unit))
@@ -232,6 +263,54 @@ func TestMaskAssignments_RejectedValuesStayLinear(t *testing.T) {
 		maskAssignments(s)
 		if took := time.Since(began); took > 30*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
 			t.Errorf("4 MiB of %q took %s", unit, took)
+		}
+	}
+}
+
+// String runs on raw tool results, so a JSON document must come out as one:
+// every secret-looking name, in every position a document can hold it, with
+// every value that is empty, structural or only half of an expression.
+func TestRedactor_StringKeepsJSONValid(t *testing.T) {
+	names := []string{"password", "PASSWORD", "api_key", "token", "client_secret", "DB_AUTH", "pwd", "Authorization", "STRIPE_KEY", "x-next-token"}
+	texts := []string{ // the content of a JSON string, NAME standing for the name
+		"Enter NAME:", "NAME=", "NAME =", "NAME: ", "NAME=\n  x: 1", "NAME=\nDB_HOST=localhost\n", "NAME=\tx", "NAME=\r\nx",
+		"?NAME=&page=2", "?a=1&NAME=", "NAME=\\", "NAME=\\n", `NAME="`, `NAME="x`, `NAME="x"`, `NAME='x`, "NAME=`x", `NAME: "Enter NAME:"`,
+		"NAME=$(echo x", "NAME=$(echo \"x\")", "NAME=${X", "NAME={{ x", "NAME={x", `NAME = f("x`, "NAME=$X || ", `NAME=process.env.X||"`,
+		"NAME: |", "NAME: Bearer ", "NAME: Bearer $(x", "NAME: Bearer {x", "NAME: Basic \"", "NAME: Bearer x\ny", `{"NAME":""}`, `{"NAME":"a b"}`,
+		`{"NAME":1,"b":"it's"}`, `{"q":"Enter NAME:","d":")}'x"}`, "NAME=é", "NAME:\u2028x", "NAME=<b>&", "NAME=/x",
+	}
+	values := []string{`""`, `null`, `true`, `0`, `-1.5e3`, `12345678`, `{}`, `[]`, `{"a":"b"}`, `["a b",2]`, `"x"`, `"a\"b"`, `"\\"`,
+		`"\n"`, `"\u0026"`, `"\/x"`, `"$(x"`, `"{{ x"`, `"${X}y"`}
+	r := New(nil, true).WithSignedURLParams()
+	check := func(doc string) {
+		t.Helper()
+		if !json.Valid([]byte(doc)) {
+			t.Fatalf("the test's own document is invalid: %s", doc)
+		}
+		if got := r.String(doc); !json.Valid([]byte(got)) {
+			t.Errorf("no longer JSON:\n in  %s\n got %s", doc, got)
+		}
+	}
+	for _, name := range names {
+		for _, text := range texts {
+			text = strings.ReplaceAll(text, "NAME", name)
+			for _, next := range []string{"x", ")", "it's }} )", "`'", `"`} {
+				doc, _ := json.Marshal([]any{map[string]any{"a": text, "b": next}, text, next})
+				check(string(doc))
+				pretty, _ := json.MarshalIndent(map[string]any{"a": text, "b": next}, "", "  ")
+				check(string(pretty))
+				nested, _ := json.Marshal(map[string]any{"doc": string(doc), "z": next})
+				check(string(nested))
+				check(strings.ReplaceAll(string(doc), "/", `\/`))
+			}
+		}
+		for _, v := range values {
+			for _, format := range []string{`{"NAME":VALUE,"n":"x)"}`, "{\n  \"NAME\": VALUE,\n  \"n\": 1\n}", `{"NAME":VALUE}`, `[{"q":"NAME:","NAME" : VALUE}]`} {
+				doc := strings.NewReplacer("NAME", name, "VALUE", v).Replace(format)
+				check(doc)
+				nested, _ := json.Marshal(map[string]string{"doc": doc, "z": "x)"})
+				check(string(nested))
+			}
 		}
 	}
 }

@@ -75,7 +75,7 @@ var (
 		time seconds minutes hours days ms path file dir policy field header
 		status state enabled disabled required optional valid scope scopes
 		prefix suffix label format method methods mode algorithm alg version
-		source strategy index position rate cost price window placeholder
+		source strategy index position rate cost price usd eur cents window placeholder
 		pattern regex message error issuer audience role ref`)
 
 	// plainValues say nothing secret: a switch, an absent value, or a type in
@@ -105,6 +105,13 @@ var fallbackRe = regexp.MustCompile(`^[ \t]{0,8}(?:\|\||\?\?|or[ \t])[ \t]{0,8}`
 
 // callRe matches a function call without a literal (`token = getToken(ctx)`).
 var callRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*\((?:[A-Za-z_][A-Za-z0-9_.]*)?\)+;?$`)
+
+// memberRe matches a field read in code. It is one only when the field has the
+// name it is assigned to (`accessToken = resp.accessToken;`).
+var memberRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.([A-Za-z_][A-Za-z0-9_]*);?$`)
+
+// nextParamRe matches the parameter after an empty one in a URL (?token=&page=2).
+var nextParamRe = regexp.MustCompile(`^&(?:amp;|[A-Za-z0-9_.-]{1,64}=|$)`)
 
 // maxPlainValueLen is more than the longest plainValues word and its
 // punctuation.
@@ -185,6 +192,11 @@ func classifyName(name string) nameClass {
 			return nameOrdinary
 		case "token":
 			if ordinaryTokenWords[prev] {
+				// The hyphen form is a header or a flag more often than a
+				// field, so there an opaque value still counts.
+				if strings.Contains(name, "-") {
+					return nameWeak
+				}
 				return nameOrdinary
 			}
 			return nameSecret
@@ -247,23 +259,99 @@ func looksOpaque(v string) bool {
 	return digits > 0 && digits < len(v) || digits == 0 && len(v) >= 24
 }
 
+// quotes says which quotes stand open at a position of a text: an odd number
+// of them came before it on its line. It tells a quote that opens a value from
+// the one that closes the string the name is in ("Enter password:"), and keeps
+// a match inside that string, so valid JSON stays valid. It only moves
+// forward, which keeps the whole scan linear.
+type quotes struct {
+	pos int
+	odd [3][8]bool // by quote character and by the backslashes before it
+}
+
+const quoteChars = "\"'`"
+
+// quoteDepth folds n backslashes before a quote: an even run is literal
+// backslashes before a plain quote. ok is false past three levels of nesting.
+func quoteDepth(n int) (depth int, ok bool) {
+	if n%2 == 0 {
+		return 0, true
+	}
+	return n, n <= 7
+}
+
+// advance moves to s[to:].
+func (q *quotes) advance(s string, to int) {
+	run := 0
+	for ; q.pos < to; q.pos++ {
+		c := s[q.pos]
+		switch c {
+		case '\\':
+			run++
+			continue
+		case '\n':
+			q.odd = [3][8]bool{}
+		case '"', '\'', '`':
+			apostrophe := c == '\'' && q.pos > 0 && isLetter(s[q.pos-1]) && q.pos+1 < len(s) && isLetter(s[q.pos+1])
+			if d, ok := quoteDepth(run); ok && !apostrophe {
+				k := strings.IndexByte(quoteChars, c)
+				q.odd[k][d] = !q.odd[k][d]
+			}
+		}
+		run = 0
+	}
+}
+
+// inString reports whether a " after n backslashes closes the string that
+// q's position is in.
+func (q *quotes) inString(n int) bool {
+	d, ok := quoteDepth(n)
+	return ok && q.odd[0][d]
+}
+
+// closes reports whether the quote at s[i], if one is there, ends the string
+// that q's position is in. An odd count alone may come from a stray quote (a
+// 5" screen), so what follows must also look like the text after a string.
+func (q *quotes) closes(s string, i int) bool {
+	open := i
+	for i < len(s) && s[i] == '\\' {
+		i++
+	}
+	if i >= len(s) {
+		return false
+	}
+	k := strings.IndexByte(quoteChars, s[i])
+	d, ok := quoteDepth(i - open)
+	if k < 0 || !ok || !q.odd[k][d] {
+		return false
+	}
+	if i++; i == len(s) || strings.IndexByte(" \t\r\n,:}]\\\"'`", s[i]) >= 0 {
+		return true
+	}
+	// Other punctuation follows a string, but may also begin a value.
+	return strings.IndexByte(";.)>/?!|&", s[i]) >= 0 && (i+1 == len(s) || !isNameByte(s[i+1]))
+}
+
 // assignedName returns the name that ends just before the delimiter at s[i],
-// past blanks and a closing (possibly escaped) quote.
-func assignedName(s string, i int) string {
+// past blanks and a closing (possibly escaped) quote, which it returns too.
+// inQuery says that the name follows a URL's parameter separator.
+func assignedName(s string, i int) (name, quote string, inQuery bool) {
 	for i > 0 && isBlank(s[i-1]) {
 		i--
 	}
 	if i > 0 && isQuote(s[i-1]) {
+		after := i
 		i--
 		for i > 0 && s[i-1] == '\\' {
 			i--
 		}
+		quote = s[i:after]
 	}
 	end := i
 	for i > 0 && end-i < maxAssignNameLen && isNameByte(s[i-1]) {
 		i--
 	}
-	return s[i:end]
+	return s[i:end], quote, i > 0 && strings.IndexByte("?&#;", s[i-1]) >= 0
 }
 
 // skipToValue returns where a value after s[i] starts. It may sit on the next
@@ -287,8 +375,9 @@ func skipToValue(s string, i int) (start int, nextLine bool) {
 
 // quotedValue returns the bounds of the value of a quoted string opening at
 // s[i], or ok=false when no quote opens there or it does not close on its
-// line. A quote opened as \" (JSON inside a JSON string) is closed by \".
-func quotedValue(s string, i int) (start, end int, ok bool) {
+// line and inside the string q is in. A quote opened as \" (JSON inside a JSON
+// string) is closed by \".
+func (q *quotes) quotedValue(s string, i int) (start, end int, ok bool) {
 	open := i
 	for i < len(s) && s[i] == '\\' {
 		i++
@@ -312,6 +401,8 @@ func quotedValue(s string, i int) (start, end int, ok bool) {
 				return start, i, true
 			}
 			return start, run, true
+		} else if quote != '"' && s[i] == '"' && q.inString(n) {
+			return 0, 0, false
 		}
 	}
 	return 0, 0, false
@@ -326,15 +417,23 @@ func bareValueEnd(s string, i int) int {
 }
 
 // closeOf returns the index after the bracket that closes the one at s[i], or
-// -1 when it does not close on its line within maxExpressionLen.
-func closeOf(s string, i int) int {
-	open, depth := s[i], 0
+// -1 when it does not close on its line, inside the string q is in, within
+// maxExpressionLen.
+func (q *quotes) closeOf(s string, i int) int {
+	open, depth, run := s[i], 0, 0
 	shut := byte(')')
 	if open == '{' {
 		shut = '}'
 	}
 	for end := min(len(s), i+maxExpressionLen); i < end && s[i] != '\n' && s[i] != '\r'; i++ {
 		switch s[i] {
+		case '\\':
+			run++
+			continue
+		case '"':
+			if q.inString(run) {
+				return -1
+			}
 		case open:
 			depth++
 		case shut:
@@ -342,6 +441,7 @@ func closeOf(s string, i int) int {
 				return i + 1
 			}
 		}
+		run = 0
 	}
 	return -1
 }
@@ -372,7 +472,7 @@ func endsValue(s string, i int) bool {
 // expressionEnd returns where a $(…), ${…}, {{…}}, {…} or call holding a
 // literal that starts at s[i] ends, any text joined to it included, or -1 when
 // s[i] starts none of them. bare is where the value would end as plain text.
-func expressionEnd(s string, i, bare int) int {
+func (q *quotes) expressionEnd(s string, i, bare int) int {
 	open := i
 	if s[i] == '$' && i+1 < len(s) {
 		open++
@@ -384,7 +484,7 @@ func expressionEnd(s string, i, bare int) int {
 	default:
 		return -1
 	}
-	if end := closeOf(s, open); end >= 0 {
+	if end := q.closeOf(s, open); end >= 0 {
 		return bareValueEnd(s, end)
 	}
 	if s[open] == '(' && open == i+1 {
@@ -397,17 +497,36 @@ func expressionEnd(s string, i, bare int) int {
 	return bare
 }
 
+// skipEscapes returns where the text of a value starting at s[i] begins, past
+// the backslashes of an escape (\$) or the opening of a quoted string cut off
+// before its closing quote. ok is false when the backslashes begin a JSON escape (\n,
+// \u0026): the text goes on after an empty value.
+func skipEscapes(s string, i int) (start int, ok bool) {
+	open := i
+	for i < len(s) && s[i] == '\\' {
+		i++
+	}
+	if i == len(s) {
+		return i, false
+	}
+	if isQuote(s[i]) {
+		return i + 1, i+1 < len(s)
+	}
+	return i, i == open || strings.IndexByte("nrtbfu", s[i]) < 0
+}
+
 // secretAssignment judges the delimiter at s[i] and returns the bounds of the
-// value to mask.
+// value to mask and the text to put there.
 //
 // Rejecting a value must cost a constant, not the length of the value: the
 // scan goes on inside it, and a text of `pwd=/pwd=/…` is rejected at every
 // delimiter. So whatever can reject a long unquoted value looks at its start,
 // before its end is searched for.
-func secretAssignment(s string, i int) (start, end int, ok bool) {
-	class := classifyName(assignedName(s, i))
+func (q *quotes) secretAssignment(s string, i int) (start, end int, marker string, ok bool) {
+	name, nameQuote, inQuery := assignedName(s, i)
+	class := classifyName(name)
 	if class == nameOrdinary {
-		return 0, 0, false
+		return 0, 0, "", false
 	}
 	// := == === and => are one operator with the character that began it.
 	op := i + 1
@@ -415,34 +534,51 @@ func secretAssignment(s string, i int) (start, end int, ok bool) {
 		op++
 	}
 	start, nextLine := skipToValue(s, op)
-	if from, to, quoted := quotedValue(s, start); quoted {
+	q.advance(s, start)
+	if q.closes(s, start) {
+		return 0, 0, "", false // "Enter password:" has no value
+	}
+	if from, to, quoted := q.quotedValue(s, start); quoted {
 		if strings.HasPrefix(s[from:to], "$(") {
 			// "$(echo "x")": the quote inside is not the closing one.
-			if c := closeOf(s, from+1); c > to && c < len(s) && s[c] == s[from-1] {
+			if c := q.closeOf(s, from+1); nameQuote == "" && c > to && c < len(s) && s[c] == s[from-1] {
 				to = c
 			}
-			return from, to, true
+			return from, to, assignMarker, true
 		}
-		return from, to, secretValue(class, s[from:to])
+		return from, to, assignMarker, secretValue(class, s[from:to])
 	}
 	if class == nameAuthHeader {
-		return 0, 0, false // the header rule handles an unquoted header
+		return 0, 0, "", false // the header rule handles an unquoted header
 	}
-	for start < len(s) && (s[start] == '\\' || isQuote(s[start])) {
-		start++ // a string cut off before its closing quote
+	valueAt := start
+	if start, ok = skipEscapes(s, start); !ok || start == len(s) {
+		return 0, 0, "", false
 	}
-	if start == len(s) {
-		return 0, 0, false
+	if inQuery && nextParamRe.MatchString(s[start:min(len(s), start+70)]) {
+		return 0, 0, "", false
+	}
+	from := start // where the mask goes
+	if start > valueAt && !isQuote(s[start-1]) {
+		from = valueAt // the backslash of an escape goes with the value
+	}
+	marker = assignMarker
+	if nameQuote != "" && s[i] == ':' && start == valueAt {
+		// A JSON number under a quoted name: keep the document valid.
+		marker = nameQuote + assignMarker + nameQuote
 	}
 	if n := referenceLen(s, start); n > 0 {
 		after := start + n
 		if m := fallbackRe.FindString(s[after:min(len(s), after+32)]); m != "" {
 			// process.env.X || "default": the default may be the secret.
-			from, to, quoted := quotedValue(s, after+len(m))
-			return from, to, quoted && secretValue(class, s[from:to])
+			from, to, quoted := q.quotedValue(s, after+len(m))
+			if !quoted || q.closes(s, after+len(m)) {
+				return 0, 0, "", false
+			}
+			return from, to, assignMarker, secretValue(class, s[from:to])
 		}
 		if endsValue(s, after) {
-			return 0, 0, false
+			return 0, 0, "", false
 		}
 	}
 	head := s[start:min(len(s), start+16)]
@@ -451,32 +587,38 @@ func secretAssignment(s string, i int) (start, end int, ok bool) {
 		nextLine && s[start] == '#',
 		class == nameWorkingDir && looksLikePath(head),
 		class == nameWeak && looksLikeLocation(head):
-		return 0, 0, false
+		return 0, 0, "", false
 	}
 	end = bareValueEnd(s, start)
 	v := s[start:end]
 	if !nextLine && (v == "|" || v == ">" || v == "|-" || v == ">-") {
 		// A YAML block scalar: the value is the indented line below.
 		if start, nextLine = skipToValue(s, end); !nextLine {
-			return 0, 0, false
+			return 0, 0, "", false
 		}
+		from = start
 		end = bareValueEnd(s, start)
 		v = s[start:end]
 	}
 	switch {
 	case v == "":
-		return 0, 0, false
+		return 0, 0, "", false
 	case nextLine && (v == "-" || v[len(v)-1] == ':'):
-		return 0, 0, false // a nested YAML list or map
+		return 0, 0, "", false // a nested YAML list or map
 	case s[i] == '=' && op > i+1 && op < len(s) && isBlank(s[op]):
-		return 0, 0, false // a comparison or an arrow function in code
+		return 0, 0, "", false // a comparison or an arrow function in code
 	case s[op-1] == '=' && op < len(s) && isBlank(s[op]) && callRe.MatchString(v):
-		return 0, 0, false
+		return 0, 0, "", false
 	}
-	if e := expressionEnd(s, start, end); e >= 0 {
-		return start, e, true
+	if op < len(s) && isBlank(s[op]) {
+		if m := memberRe.FindStringSubmatch(v); m != nil && strings.EqualFold(m[1], name) {
+			return 0, 0, "", false
+		}
 	}
-	return start, end, secretValue(class, v)
+	if e := q.expressionEnd(s, start, end); e >= 0 {
+		return from, e, marker, true
+	}
+	return from, end, marker, secretValue(class, v)
 }
 
 // maskAssignments masks the value of every secret-named assignment in s. One
@@ -486,19 +628,65 @@ func secretAssignment(s string, i int) (start, end int, ok bool) {
 // a pair inside its value (`note: password=x`).
 func maskAssignments(s string) string {
 	var b strings.Builder
+	var q quotes
 	last := 0
 	for i := 0; i < len(s); i++ {
 		if s[i] != '=' && s[i] != ':' {
 			continue
 		}
-		start, end, ok := secretAssignment(s, i)
+		start, end, marker, ok := q.secretAssignment(s, i)
 		if !ok {
 			continue
 		}
 		b.WriteString(s[last:start])
-		b.WriteString(assignMarker)
+		b.WriteString(marker)
 		last = end
 		i = end - 1
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// authSchemeRe matches an Authorization or Proxy-Authorization header up to
+// its credential, on a curl cmdline, as a JSON member or in a printed Go
+// header map.
+var authSchemeRe = regexp.MustCompile(`(?i)Authorization(?:\\*["'])?[ \t]*:[ \t]*\[?(?:\\*["'])?(?:token|Bearer|Basic)[ \t]+`)
+
+// headerVariableRe matches a formatted-string variable (Bearer {token}).
+var headerVariableRe = regexp.MustCompile(`^\{[A-Za-z_][A-Za-z0-9_.]{0,127}\}`)
+
+// maskAuthHeaders is the F32 repro shape: it keeps the scheme and masks the
+// credential, unless that is one complete reference (Bearer ${TOKEN}).
+func maskAuthHeaders(s string) string {
+	var b strings.Builder
+	var q quotes
+	last := 0
+	for _, m := range authSchemeRe.FindAllStringIndex(s, -1) {
+		start := m[1]
+		if m[0] < last || start == len(s) {
+			continue
+		}
+		n := referenceLen(s, start)
+		if n == 0 {
+			n = len(headerVariableRe.FindString(s[start:min(len(s), start+maxReferenceLen)]))
+		}
+		if n > 0 && endsValue(s, start+n) {
+			continue
+		}
+		q.advance(s, start)
+		end := bareValueEnd(s, start)
+		if end == start {
+			continue
+		}
+		if e := q.expressionEnd(s, start, end); e >= 0 {
+			end = e
+		}
+		b.WriteString(s[last:start])
+		b.WriteString(assignMarker)
+		last = end
 	}
 	if last == 0 {
 		return s
@@ -513,7 +701,7 @@ func maskMember(name, v string) string {
 	class := classifyName(name)
 	if class == nameAuthHeader {
 		const header = "Authorization: "
-		v = strings.TrimPrefix(authHeaderRule.apply(header+v), header)
+		v = strings.TrimPrefix(maskAuthHeaders(header+v), header)
 	}
 	if secretValue(class, v) {
 		return assignMarker
