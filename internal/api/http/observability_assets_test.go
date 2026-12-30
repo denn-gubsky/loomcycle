@@ -59,6 +59,8 @@ func emittedMetrics(t *testing.T) map[string]map[string]bool {
 	})
 
 	srv := newMetricsPromServer(t, true)
+	// A counter with no series until a change goes unrecorded.
+	srv.CountUnrecordedAudit("unclassified")
 	rel, err := srv.sem.AcquireForUser(t.Context(), "t", "u")
 	if err != nil {
 		t.Fatal(err)
