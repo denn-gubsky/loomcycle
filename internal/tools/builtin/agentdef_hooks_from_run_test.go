@@ -118,14 +118,16 @@ func agentHooksInService(t *testing.T) {
 	})
 
 	// A registration of the name runs before the stored version, which is back
-	// when the registration ends.
+	// when the registration ends. A promote or a create is refused for the
+	// registration already; a retire is not.
 	t.Run("under a registration", func(t *testing.T) {
 		g := newGatedAgent(t, gatedLocalAgent)
 		if _, err := g.tool.Store.DynamicAgentPut(g.operator, store.DynamicAgent{Name: "x", Definition: []byte(`{"tier":"middle"}`)}, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
-		wantRefused(t, g.call(t, g.inRun, `{"op":"promote","def_id":%q}`, g.older), "promote under a registration", agentHooksRule)
-		g.must(t, g.operator, `{"op":"promote","def_id":%q}`, g.older)
+		const retire = `{"op":"retire","def_id":%q,"retired":true}`
+		wantRefused(t, g.call(t, g.inRun, retire, g.hooked), "retire under a registration", agentHooksRule)
+		g.must(t, g.operator, retire, g.hooked)
 	})
 
 	t.Run("the store cannot say", func(t *testing.T) {
