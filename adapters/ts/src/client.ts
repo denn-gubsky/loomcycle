@@ -3075,7 +3075,8 @@ export class LoomcycleClient {
    *  way or by an operator. For a tenant operator or an admin;
    *  a user unlinking its own account must do it from a recently
    *  signed-in Web UI session, so a bearer is refused (403
-   *  `link_needs_own_session`). A password gate's login is removed with
+   *  `link_needs_own_session`), and cannot unlink one a SCIM gate manages at
+   *  all (403 `scim_account`). A password gate's login is removed with
    *  {@link removeGateCredentials} instead (409 `password_gate`). 404
    *  `identity_not_found` when no account of that gate is linked. */
   async unlinkUserIdentity(

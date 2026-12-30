@@ -41,6 +41,9 @@ type wireUserIdentity struct {
 	EmailVerified   bool       `json:"email_verified"`
 	CreatedAt       time.Time  `json:"created_at"`
 	LastLoginAt     *time.Time `json:"last_login_at,omitempty"`
+	// OperatorOnlyUnlink: the account's gate is a SCIM gate, so its user
+	// cannot unlink it themselves.
+	OperatorOnlyUnlink bool `json:"operator_only_unlink,omitempty"`
 }
 
 // ownIdentityPatterns are the identity routes' mux patterns.
@@ -143,7 +146,7 @@ func (s *Server) handleListUserIdentities(w http.ResponseWriter, r *http.Request
 	out := make([]wireUserIdentity, 0, len(ids))
 	for _, id := range ids {
 		wi := wireUserIdentity{Gate: id.Gate, Issuer: id.Issuer, ExternalSubject: id.ExternalSubject, Email: id.Email,
-			EmailVerified: id.EmailVerified, CreatedAt: id.CreatedAt.UTC()}
+			EmailVerified: id.EmailVerified, CreatedAt: id.CreatedAt.UTC(), OperatorOnlyUnlink: s.isSCIMGate(id.Gate)}
 		if !id.LastLoginAt.IsZero() {
 			t := id.LastLoginAt.UTC()
 			wi.LastLoginAt = &t
@@ -433,6 +436,12 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 	http.Redirect(w, r, "/ui/account?linked="+cfg.Name, http.StatusSeeOther)
 }
 
+// isSCIMGate reports whether the configured gate of that name is a SCIM gate.
+func (s *Server) isSCIMGate(name string) bool {
+	g, ok := s.configuredGate(name)
+	return ok && g.Kind == config.AuthGateKindSCIM
+}
+
 // handleUnlinkUserIdentity serves DELETE /v1/_users/{subject}/identities/{gate}.
 // The password gate's logins are its own routes' (DELETE
 // /v1/_authgate/{gate}/credentials); this unlinks identity-gate accounts.
@@ -444,7 +453,8 @@ func (s *Server) completeLink(w http.ResponseWriter, r *http.Request, cfg config
 // it (store.UserIdentityLink, store.GateInvitationRedeem). The
 // user's group memberships stay: an operator did not ask for them to go, and a
 // person must not shed a group that restricts them by unlinking their own
-// account.
+// account. For the same reason a person does not unlink their own SCIM account:
+// it would end the provider's updates of them, and an operator does it.
 func (s *Server) handleUnlinkUserIdentity(w http.ResponseWriter, r *http.Request) {
 	if !s.requireStore(w) {
 		return
@@ -473,6 +483,13 @@ func (s *Server) handleUnlinkUserIdentity(w http.ResponseWriter, r *http.Request
 		if p, _ := auth.PrincipalFromContext(r.Context()); !s.linkingSessionOK(r.Context(), ua.session, p) {
 			writeJSONError(w, http.StatusForbidden, "link_needs_user_session",
 				"unlink an account from a session you signed in to with your password or an identity provider")
+			return
+		}
+		// No operator is refused here: a session that is its user
+		// (principalIsTheUser) never carries an operator's scopes.
+		if s.isSCIMGate(gate) {
+			writeJSONError(w, http.StatusForbidden, "scim_account",
+				"this account is managed by your organisation's directory; an operator must unlink it")
 			return
 		}
 		window := s.cfg().ResolvedAuth.ReauthWindow

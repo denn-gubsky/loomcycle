@@ -115,10 +115,14 @@ export default function LinkedSignIns({ onChanged }: { onChanged?: () => void } 
               <td>{label(i.gate)}</td>
               <td className="settings-muted">{i.email || i.external_subject}</td>
               <td className="settings-row-actions">
-                {gates.find((g) => g.name === i.gate)?.kind !== "password" && (
-                  <button type="button" className="console-btn" onClick={() => void remove(i.gate)}>
-                    {t("access.account.links.unlink")}
-                  </button>
+                {i.operator_only_unlink ? (
+                  <span className="settings-muted">{t("access.account.links.operatorOnly")}</span>
+                ) : (
+                  gates.find((g) => g.name === i.gate)?.kind !== "password" && (
+                    <button type="button" className="console-btn" onClick={() => void remove(i.gate)}>
+                      {t("access.account.links.unlink")}
+                    </button>
+                  )
                 )}
               </td>
             </tr>
