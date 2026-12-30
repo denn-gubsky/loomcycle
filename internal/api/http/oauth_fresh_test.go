@@ -233,3 +233,33 @@ func TestOAuthPrompt_TheLoginPagesGatePassesItToTheProvider(t *testing.T) {
 		t.Fatalf("login start went to %s, want prompt=login", loc)
 	}
 }
+
+// A sign-in started from the page a refusal returned to asks the provider for
+// another account; a first one does not, and an app's prompt=login stays.
+func TestRedirectLogin_ASecondTryAsksForAnotherAccount(t *testing.T) {
+	f, _ := newHintFixture(t, config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionAuto}, nil)
+	app := func(q string) string { return "/ui/login?" + url.Values{"oauth": {q}}.Encode() }
+	for _, c := range []struct {
+		name, returnTo, another, reauth, want, maxAge string
+	}{
+		{name: "first try"},
+		{name: "console", another: "1", want: "login"},
+		{name: "another value", another: "yes"},
+		{name: "app", returnTo: app("client_id=board"), another: "1", want: "login"},
+		{name: "app's select_account, first try", returnTo: app("prompt=select_account"), want: "select_account"},
+		// "login" here is the generic preset's reading of another_account.
+		{name: "app's select_account", returnTo: app("prompt=select_account"), another: "1", want: "login"},
+		{name: "app's login", returnTo: app("prompt=login"), another: "1", want: "login"},
+		{name: "reauth", another: "1", reauth: "1", want: "login", maxAge: "0"},
+	} {
+		q := url.Values{"return_to": {c.returnTo}, "another_account": {c.another}, "reauth": {c.reauth}}
+		r := httptest.NewRequest(http.MethodGet, "/v1/_auth/login/idp?"+q.Encode(), nil)
+		r.SetPathValue("gate", "idp")
+		rec := httptest.NewRecorder()
+		f.s.handleRedirectLogin(rec, r)
+		loc, _ := url.Parse(rec.Header().Get("Location"))
+		if !strings.HasPrefix(loc.String(), f.p.Server.URL) || loc.Query().Get("prompt") != c.want || loc.Query().Get("max_age") != c.maxAge {
+			t.Errorf("%s: went to %s, want the provider with prompt %q, max_age %q", c.name, loc, c.want, c.maxAge)
+		}
+	}
+}

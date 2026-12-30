@@ -252,7 +252,7 @@ func TestOAuth_BeginRedirectsWithPKCEAndState(t *testing.T) {
 // GitHub documents one prompt value, select_account.
 func TestOAuth_AnAppsPromptIsSentAsSelectAccount(t *testing.T) {
 	g := githubGate(t, newFakeForge().server(t).URL, nil, false)
-	for prompt, want := range map[string]string{"login": "select_account", "select_account": "select_account", "": ""} {
+	for prompt, want := range map[string]string{"login": "select_account", "select_account": "select_account", authgate.PromptAnotherAccount: "select_account", "": ""} {
 		ls, _ := startLogin(t)
 		ls.Prompt = prompt
 		u, err := g.AuthURL(context.Background(), ls)
