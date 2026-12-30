@@ -34,7 +34,8 @@ export function resolveTheme(): Theme {
   return storedOverride() ?? osTheme();
 }
 
-function applyTheme(t: Theme): void {
+/** Paints a theme on the page. It stores nothing. */
+export function applyTheme(t: Theme): void {
   document.documentElement.setAttribute("data-theme", t);
   const meta = document.querySelector('meta[name="color-scheme"]');
   if (meta) meta.setAttribute("content", t);

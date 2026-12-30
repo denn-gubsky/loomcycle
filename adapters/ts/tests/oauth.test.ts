@@ -119,6 +119,14 @@ describe("beginAuthorize", () => {
     expect(new URL(plain.url).searchParams.has("gate")).toBe(false);
   });
 
+  it("names the sign-in page's theme only when one is given", async () => {
+    const oauth = new LoomcycleOAuth({ baseUrl: BASE });
+    const dark = await oauth.beginAuthorize({ clientId: "acme-app", redirectUri: REDIRECT, uiTheme: "dark" });
+    expect(new URL(dark.url).searchParams.get("ui_theme")).toBe("dark");
+    const plain = await oauth.beginAuthorize({ clientId: "acme-app", redirectUri: REDIRECT });
+    expect(new URL(plain.url).searchParams.has("ui_theme")).toBe(false);
+  });
+
   it("gives every sign-in a fresh verifier and state", async () => {
     const oauth = new LoomcycleOAuth({ baseUrl: BASE });
     const a = await oauth.beginAuthorize({ clientId: "c", redirectUri: REDIRECT });

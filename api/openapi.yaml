@@ -2225,6 +2225,26 @@ paths:
                         kind: { type: string, description: "The gate kind; `token` in this release." }
                         label: { type: string }
                   session_refused: { type: string, enum: [insecure_transport] }
+                  app:
+                    type: object
+                    description: The app an app sign-in (`?oauth=<the authorize query>`) is for; absent otherwise.
+                    required: [label, destination]
+                    properties:
+                      label: { type: string }
+                      destination: { type: string }
+                      logo_url: { type: string }
+                      accent: { type: string, description: "The config client's single accent, `#rrggbb`." }
+                      colors:
+                        type: object
+                        description: |
+                          The config client's colours for each theme it gives any
+                          (`light`, `dark`): `accent`, `accent_text`, `background`,
+                          `surface`, `text`, `muted`, `border` and `link`, each
+                          `#rrggbb`.
+                        additionalProperties: { type: object, additionalProperties: { type: string } }
+                      ui_theme: { type: string, enum: [light, dark], description: "The `ui_theme` of the authorize query." }
+                      allowed_gates: { type: array, items: { type: string } }
+                      sign_in_again: { type: boolean }
   /ui/session:
     post:
       tags: [auth]
@@ -2843,6 +2863,7 @@ paths:
         - { name: code_challenge_method, in: query, required: true, schema: { type: string, enum: [S256] } }
         - { name: state, in: query, required: false, schema: { type: string, maxLength: 1024 } }
         - { name: gate, in: query, required: false, description: "An oidc or oauth gate the client allows. With no session visible, the server starts that gate's login instead of redirecting to the login page, and the gate's callback issues the code (or an error) to redirect_uri. Any other value is ignored.", schema: { type: string } }
+        - { name: ui_theme, in: query, required: false, description: "The theme of loomcycle's own sign-in page for this sign-in: `light` or `dark`. Any other value is ignored.", schema: { type: string } }
       responses:
         "303": { description: "To the app's redirect_uri (code or error), to the login page, or with a gate hint to the identity provider." }
         "400": { description: "loomcycle's error page: unknown client, unregistered redirect_uri, a parameter sent twice." }
@@ -3623,7 +3644,7 @@ paths:
               required: [code]
               properties:
                 code: { type: string }
-                app: { type: string, description: "The link's `?app=`: the answer then carries that app's `app` branding (`label`, `logo_url`, `accent`) when the client serves the link's tenant; otherwise no `app`, never a refusal." }
+                app: { type: string, description: "The link's `?app=`: the answer then carries that app's `app` branding (`label`, `logo_url`, `accent`, `colors`) when the client serves the link's tenant; otherwise no `app`, never a refusal." }
       responses:
         "200": { description: "The gate, a fixed login or a suggested e-mail, whether an authenticator is required, the length minimums, and a TOTP enrolment (`secret`, `otpauth_uri`, `enrolment`)." }
         "404": { description: "`link_invalid`: unknown, used, revoked or expired." }
@@ -3671,7 +3692,7 @@ paths:
               required: [code]
               properties:
                 code: { type: string }
-                app: { type: string, description: "The link's `?app=`: the answer then carries that app's `app` branding (`label`, `logo_url`, `accent`) when the client serves the link's tenant; otherwise no `app`, never a refusal." }
+                app: { type: string, description: "The link's `?app=`: the answer then carries that app's `app` branding (`label`, `logo_url`, `accent`, `colors`) when the client serves the link's tenant; otherwise no `app`, never a refusal." }
       responses:
         "200": { description: "The gate, the login, whether the account has an authenticator (`has_totp`) or a passkey (`has_passkey`), the length minimums and, with neither, a TOTP enrolment." }
         "404": { description: "`link_invalid`." }

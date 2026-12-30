@@ -11,8 +11,9 @@ import {
   refusalText,
 } from "../lib/passwordGate";
 import { withPasskeyStepUp } from "../lib/passkeys";
-import { type AppBranding, appFromSearch, brandedCard, parseAppBranding } from "../lib/appBranding";
-import { AppBrand } from "../components/AppBrand";
+import { type AppBranding, appFromSearch, brandedCard, brandedPage, parseAppBranding } from "../lib/appBranding";
+import { themeFromAddress, useAppTheme } from "../lib/appTheme";
+import { AppBrand, AppThrough } from "../components/AppBrand";
 import { useAccessT } from "../i18n/access";
 
 // InviteView is loomcycle's own page for an invitation link
@@ -27,6 +28,8 @@ export default function InviteView() {
   // the link's info, or nothing.
   const [appId] = useState(() => appFromSearch(window.location.search));
   const [app, setApp] = useState<AppBranding | null>(null);
+  // The link's ?ui_theme=, kept once the server says it knows the app.
+  const [linkTheme] = useState(() => themeFromAddress(window.location.pathname, window.location.search));
   const [info, setInfo] = useState<InviteInfo | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [login, setLogin] = useState("");
@@ -56,11 +59,14 @@ export default function InviteView() {
     });
   }, [code, appId]);
 
+  useAppTheme(info === null && refusal === null ? null : app ? linkTheme : "");
+
   if (done) {
     const go = () => window.location.assign(done.redirect);
     return (
-      <div className="login-page">
+      <div {...brandedPage(app)}>
         <div {...brandedCard(app)}>
+          <AppThrough app={app} />
           {done.codes.length > 0 ? <RecoveryCodes codes={done.codes} onDone={go} /> : null}
           {done.codes.length === 0 && (
             <>
@@ -102,9 +108,9 @@ export default function InviteView() {
   };
 
   return (
-    <div className="login-page">
+    <div {...brandedPage(app)}>
       <form {...brandedCard(app)} onSubmit={submit}>
-        <div className="login-brand">{/* i18n-allow: product name */}loomcycle</div>
+        <AppThrough app={app} />
         {app && <AppBrand app={app} />}
         <h1 className="login-title">{t("access.signin.invite.title")}</h1>
         {refusal && (

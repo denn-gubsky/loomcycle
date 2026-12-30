@@ -106,6 +106,7 @@ export class LoomcycleOAuth {
     if (opts.scope) q.set("scope", opts.scope);
     if (opts.nonce) q.set("nonce", opts.nonce);
     if (opts.prompt) q.set("prompt", opts.prompt);
+    if (opts.uiTheme) q.set("ui_theme", opts.uiTheme);
     return { url: `${this.baseUrl}/v1/_oauth/authorize?${q.toString()}`, verifier, state };
   }
 

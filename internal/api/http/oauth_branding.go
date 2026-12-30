@@ -2,9 +2,9 @@ package http
 
 // oauth_branding.go — an app client's sign-in branding on loomcycle's own
 // pages (the login page of an app sign-in, and the invite and reset pages a
-// link names an app on): its label, a logo and one accent colour. Only a
-// client declared in config carries a logo or an accent (config.AppBranding);
-// a ClientDef shows its label. Nothing here changes what a page does: the
+// link names an app on): its label, a logo, and an accent or colours per theme.
+// Only a client declared in config carries them (config.AppBranding); a
+// ClientDef shows its label. Nothing here changes what a page does: the
 // pages still post the same forms to the same routes.
 
 import (
@@ -58,7 +58,44 @@ func (s *Server) linkApp(ctx context.Context, id, tenant string) map[string]any 
 	if accent != "" {
 		out["accent"] = accent
 	}
+	if colors := appColors(c); colors != nil {
+		out["colors"] = colors
+	}
 	return out
+}
+
+// appColors is a client's colours per theme as a page receives them, nil for a
+// runtime client and one without any.
+func appColors(c config.AppClient) *config.AppColors {
+	if !c.FromConfig() {
+		return nil
+	}
+	return c.Branding.Colors()
+}
+
+// appUITheme reads the theme an app names for loomcycle's own pages
+// (ui_theme on authorize): "light" or "dark", "" for anything else. It only
+// picks one of loomcycle's two themes, so any client may name it.
+func appUITheme(v string) string {
+	if v == "light" || v == "dark" {
+		return v
+	}
+	return ""
+}
+
+// appRequestOf is the authorize query inside a return path that is
+// loomcycle's login page for an app sign-in (/ui/login?oauth=…), "" for any
+// other. A refused sign-in hands it back to the login page, which else would
+// not know the app any more.
+func appRequestOf(returnTo string) string {
+	if len(returnTo) > loginReturnToMax {
+		return ""
+	}
+	u, err := url.Parse(returnTo)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Path != "/ui/login" {
+		return ""
+	}
+	return u.Query().Get("oauth")
 }
 
 // linkAppAllowed reports whether an invite or reset for tenant may name the

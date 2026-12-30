@@ -63,7 +63,7 @@ func (s *Server) startAppGateLogin(w http.ResponseWriter, r *http.Request, req a
 	// An operator's misconfiguration the app cannot act on: loomcycle's page,
 	// as /v1/_auth/login/{gate} answers.
 	if s.sessionRefusal(r) != "" {
-		loginRedirect(w, r, hint, "insecure_transport")
+		loginRedirect(w, r, hint, "insecure_transport", r.URL.RawQuery)
 		return true
 	}
 	// A start that cannot go ahead goes back to the app (its redirect URI is

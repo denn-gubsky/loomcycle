@@ -97,7 +97,7 @@ func TestSignIn_ARefusalIsHeldAndAnAcceptedOneIsNot(t *testing.T) {
 		{"paused", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSONError(w, http.StatusTooManyRequests, "too_many_attempts", "wait")
 		}, true},
-		{"back to the login page", func(w http.ResponseWriter, r *http.Request) { loginRedirect(w, r, "g", "login_failed") }, true},
+		{"back to the login page", func(w http.ResponseWriter, r *http.Request) { loginRedirect(w, r, "g", "login_failed", "") }, true},
 		{"signed in", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }, false},
 		{"signed in, on to the app", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/ui/?q=error", http.StatusSeeOther)
