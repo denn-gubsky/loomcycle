@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
@@ -88,10 +89,11 @@ func (h nameHolder) refusalWords() string {
 // has none). A store fault refuses: the guard does not pass on a check that
 // did not run.
 //
-// For a create or a fork the guard and the pointer write are not one
-// transaction, as for guardRetireOfActiveDef: a promote that lands between
-// them is overwritten by a caller the guard passed on the earlier holder.
-// Closing that takes a compare-and-set on the pointer in the store.
+// The guard and the write are not one transaction. For an agent, a team and a
+// hook the caller takes defSeen before it asks, and the store applies the write
+// only while that holds. The other families' writes are not conditional: a
+// promote that lands between the two is overwritten by a caller the guard
+// passed on the earlier holder.
 func memberPromoteGuard(ctx context.Context, st store.Store, fam defFamily, static func(string) bool, op, tenantID, name string) error {
 	if tools.IsOperatorPlane(ctx) {
 		return nil
@@ -113,6 +115,40 @@ func memberPromoteGuard(ctx context.Context, st store.Store, fam defFamily, stat
 		return nil
 	}
 	return errHeld(op, fam, name, h)
+}
+
+// defSeen is what name resolves to now, for the write that ends this call: the
+// store applies that write only while it is unchanged. Take it BEFORE asking
+// admitCode or memberPromoteGuard, which judge what they read then, so that no
+// change falls between.
+//
+// "", which sets no condition, for a caller neither of them narrows: the
+// deployment's operator outside a run. A tenant's operator is held to it, since
+// admitCode may admit its save only because the code is the one in force.
+func defSeen(ctx context.Context, st store.Store, kind store.DefKind, tenantID, name string) (store.DefSeen, error) {
+	if tools.IsOperatorPlane(ctx) && callerHasOperatorAuthority(ctx) {
+		return "", nil
+	}
+	return st.DefSeenNow(ctx, kind, tenantID, name)
+}
+
+// defWriteFailed answers a definition write the store did not make: prefix
+// names the op. A write whose defSeen no longer held says so, as one to make
+// again after a read.
+func defWriteFailed(prefix string, err error) tools.Result {
+	if errors.Is(err, store.ErrDefChanged) {
+		return errFrom(fmt.Sprintf("%s: %s", prefix, store.ErrDefChanged), err)
+	}
+	return errResult(fmt.Sprintf("%s: %s", prefix, err))
+}
+
+// newVersionNotActive is defWriteFailed for a version that was stored before
+// the write that was to make it active.
+func newVersionNotActive(op, defID string, err error) tools.Result {
+	if errors.Is(err, store.ErrDefChanged) {
+		return errFrom(fmt.Sprintf("%s: %s (version %q was stored and is not active)", op, store.ErrDefChanged, defID), err)
+	}
+	return errResult(fmt.Sprintf("%s: promote: %s", op, err))
 }
 
 func errHeld(op string, fam defFamily, name string, h nameHolder) error {
@@ -293,8 +329,8 @@ func classifyHolder(p store.DefPromoter, caller *authz.SubjectRef) nameHolder {
 // guardRetireOfActive.
 //
 // The read and the write are not one transaction: a promote between them
-// moves the pointer, as for guardRetireOfActive, and the guard then judges the
-// version that was active when it was asked.
+// moves the pointer, and the guard then judges the version that was active when
+// it was asked. For a team and a hook the write is conditional (defSeen).
 func guardRetireOfActiveDef(ctx context.Context, st store.Store, fam defFamily, static func(string) bool, defID, tenantID, name string) error {
 	activeID, found, err := activeDefID(ctx, st, fam, tenantID, name)
 	switch {

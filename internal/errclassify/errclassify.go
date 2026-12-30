@@ -246,6 +246,12 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			nil,
 		), true
 
+	case errors.Is(err, store.ErrDefChanged):
+		return transient(
+			"Somebody else changed this definition while the call was being made, so the call changed nothing that runs. Read the definition as it is now and call again if the change is still wanted.",
+			nil,
+		), true
+
 	case errors.Is(err, context.DeadlineExceeded):
 		return transient(
 			"The operation exceeded its time budget before completing. Retrying may succeed, particularly with a smaller request.",
