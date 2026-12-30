@@ -542,6 +542,7 @@ func columnsSection3() schemaPlan {
 		`ALTER TABLE dynamic_agents ADD COLUMN creator_class TEXT`,
 		// How an identity was linked; '' = not recorded. Mirrors postgres 0199.
 		`ALTER TABLE user_identities ADD COLUMN landed_by TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE user_identity_unlinks ADD COLUMN landed_by TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 

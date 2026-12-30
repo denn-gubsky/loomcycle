@@ -248,6 +248,7 @@ type UnlinkedAccountEntry struct {
 	Subject         string    `json:"subject"`
 	UnlinkedAt      time.Time `json:"unlinked_at"`
 	ByOperator      bool      `json:"by_operator,omitempty"`
+	LandedBy        string    `json:"landed_by,omitempty"`
 }
 
 // TenantBootstrapEntry mirrors a tenant_bootstraps row. It holds no secret.

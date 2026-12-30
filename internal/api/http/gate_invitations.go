@@ -739,7 +739,7 @@ func (s *Server) invitedNewUser(w http.ResponseWriter, ctx context.Context, call
 	}
 	n.Groups = groups
 	status := "active"
-	if caller == gateCallerManager && g.Identity.NewUser.Status == store.UserStatusPending {
+	if caller == gateCallerManager && g.Identity.NewUsersWait(inv.TenantID) {
 		status = store.UserStatusPending
 	}
 	n.User = &store.UserRow{TenantID: inv.TenantID, Subject: inv.Subject, AccessMode: mode, Status: status,

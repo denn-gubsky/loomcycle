@@ -46,8 +46,9 @@ Addresses that no rule covers have no such protection. The first tenant to invit
 
 ## When a way in ends
 
-- **A link made while a claim rule owned the account**, also by an invitation or from the account page, holds only while a claim rule still gives the account that tenant. Remove the rule, or move the account out of the organisation, and the person is refused at the next sign-in.
-- **Any other link** (an invitation, `otherwise`, the account page, an operator linking an unlinked account again, or one made before this was recorded) holds while its tenant is listed.
+- **A link of an account a claim rule owns**, whatever made it, holds only while a claim rule still gives the account that tenant. Remove the rule, or move the account out of the organisation, and the person is refused at the next sign-in.
+- **Any other link** (an invitation, `otherwise`, the account page, an operator linking an unlinked account again) holds while its tenant is listed. Unlinking such an account and linking it again changes neither this nor the point above.
+- **A link from before this version** does not say how it was made. It becomes the claim rule's at the next sign-in the rule matches. In a tenant that a rule names, an account the rule does not match is refused: unlink it, then link it again as an operator or invite it.
 - **A tenant taken out of `tenants`** ends sign-in for its people at this gate. A session that is open already lasts until it ends or is revoked.
 - **An account that was unlinked** in any tenant is not a new person to `otherwise`. It may be invited into another tenant. A claim rule does not make a new user for an account unlinked in that rule's tenant.
 

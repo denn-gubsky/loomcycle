@@ -305,6 +305,96 @@ func TestSeveralTenants_AnUnlinkedAccount(t *testing.T) {
 	})
 }
 
+// A link the claim rule owns ends with the claim, whatever made the link, and
+// however it was taken away and brought back.
+func TestSeveralTenants_ALinkDoesNotOutliveItsClaim(t *testing.T) {
+	left := googleAccount("s-1", "ann@gmail.com", "")
+	ctx := context.Background()
+	for _, made := range []string{"", store.IdentityLandedByInvitation, store.IdentityLandedByPerson, store.IdentityLandedByOperator} {
+		t.Run("made by "+made+" before the rule matched", func(t *testing.T) {
+			f := newTenantsFixture(t, severalTenants())
+			f.link("staff", "ann", made, staffAccount)
+			f.lands(staffAccount, "staff", "ann", "claim:1")
+			f.refused(left, "staff", "no claim rule names")
+		})
+	}
+	t.Run("by tenant_claim, and the gate then takes rules", func(t *testing.T) {
+		f := newTenantsFixture(t, severalTenants())
+		several := f.g.Identity
+		f.g.Identity = &config.AuthIdentityMap{TenantClaim: "hd", AllowedTenants: map[string]string{"corp.example": "staff"}, SubjectClaim: "sub", Provision: config.ProvisionKnown}
+		f.link("staff", "ann", "", staffAccount)
+		if _, err := f.signIn(staffAccount); err != nil {
+			t.Fatal(err)
+		}
+		f.g.Identity = several
+		f.refused(left, "staff", "no claim rule names")
+	})
+	t.Run("not recorded, and never signed in since", func(t *testing.T) {
+		f := newTenantsFixture(t, severalTenants())
+		f.link("staff", "ann", "", staffAccount)
+		f.refused(left, "staff", "does not say how")
+		// The way back in for somebody who belongs there without the claim.
+		f.unlink("staff", "ann")
+		if err := f.st.UserIdentityLink(ctx, store.UserIdentityRow{TenantID: "staff", Subject: "ann", Gate: "google", Issuer: left.Issuer,
+			ExternalSubject: left.Subject, LandedBy: store.IdentityLandedByOperator}, true); err != nil {
+			t.Fatal(err)
+		}
+		f.lands(left, "staff", "ann", "link")
+	})
+	for name, by := range map[string]string{"by an operator": store.IdentityLandedByOperator, "by the person": store.IdentityLandedByPerson} {
+		t.Run("unlinked and linked again "+name, func(t *testing.T) {
+			f := newTenantsFixture(t, severalTenants())
+			f.lands(staffAccount, "staff", "google:s-1", "claim:1")
+			operator := by == store.IdentityLandedByOperator
+			if _, ok, err := f.st.UserIdentityUnlink(ctx, "staff", "google:s-1", "google", operator, time.Now().UTC()); err != nil || !ok {
+				t.Fatalf("unlink = %v, %v", ok, err)
+			}
+			if err := f.st.UserIdentityLink(ctx, store.UserIdentityRow{TenantID: "staff", Subject: "google:s-1", Gate: "google", Issuer: left.Issuer,
+				ExternalSubject: left.Subject, LandedBy: by}, operator); err != nil {
+				t.Fatal(err)
+			}
+			f.refused(left, "staff", "no claim rule names")
+			f.lands(staffAccount, "staff", "google:s-1", "claim:1")
+		})
+	}
+}
+
+// A website's invitation does not skip the approval of the tenant it invites
+// into; an operator's is the approval.
+func TestSeveralTenants_AWebsitesInvitationWaitsWhereNewUsersDo(t *testing.T) {
+	pending, active := config.AuthNewUser{Status: store.UserStatusPending}, config.AuthNewUser{Status: "active"}
+	rule := func(tenant string, nu config.AuthNewUser) []config.AuthTenantRule {
+		return []config.AuthTenantRule{{Claim: "hd", Equals: "corp.example", Tenant: tenant, Provision: config.ProvisionAuto, NewUser: nu}}
+	}
+	for name, c := range map[string]struct {
+		m    config.AuthIdentityMap
+		want string
+	}{
+		"a rule of the tenant":     {config.AuthIdentityMap{NewUser: active, Rules: rule("acme", pending)}, store.UserStatusPending},
+		"another tenant's rule":    {config.AuthIdentityMap{NewUser: active, Rules: rule("staff", pending)}, "active"},
+		"the last rule's tenant":   {config.AuthIdentityMap{NewUser: active, OtherwiseTenant: "acme"}, store.UserStatusPending},
+		"the last rule, elsewhere": {config.AuthIdentityMap{NewUser: active, OtherwiseTenant: "staff"}, "active"},
+		"the deployment's floor":   {config.AuthIdentityMap{NewUser: pending, Rules: rule("acme", active)}, store.UserStatusPending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := inviteFixture(t)
+			c.m.Tenants, c.m.Invitations, c.m.SubjectClaim = []string{"acme", "staff"}, true, "sub"
+			gates := f.srv.cfg().ResolvedAuth.Gates
+			for i := range gates {
+				if gates[i].Name == "google" {
+					gates[i].Identity = &c.m
+				}
+			}
+			for bearer, want := range map[string]string{bSite: c.want, bAcmeOp: "active"} {
+				out := f.invite(t, bearer, "?tenant=acme", `{"gate":"google","email":"new`+bearer+`@b.example","create":{}}`, 201)
+				if u, err := f.st.UserGet(context.Background(), "acme", out["subject"].(string)); err != nil || u.Status != want {
+					t.Errorf("%s made %+v, %v; want %s", bearer, u, err, want)
+				}
+			}
+		})
+	}
+}
+
 // The first sign-in at a rule, at the last rule and with an invitation, each
 // several times at once: one user, and every sign-in is that user's.
 func TestSeveralTenants_OneAccountManyTimesAtOnce(t *testing.T) {

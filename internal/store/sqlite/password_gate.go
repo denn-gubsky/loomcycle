@@ -202,11 +202,11 @@ func (s *Store) UserIdentityTouchLogin(ctx context.Context, gate, issuer, extern
 }
 
 // UserIdentityRecordLogin implements store.AuthIdentityStore.
-func (s *Store) UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, at time.Time) error {
+func (s *Store) UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, landedBy string, at time.Time) error {
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE user_identities SET last_login_at = ?, email = ?, email_verified = ?
+		UPDATE user_identities SET last_login_at = ?, email = ?, email_verified = ?, landed_by = COALESCE(NULLIF(?, ''), landed_by)
 		WHERE gate = ? AND issuer = ? AND external_subject = ?`,
-		gateStamp(at).UnixNano(), email, gateBool(emailVerified), gate, issuer, externalSubject)
+		gateStamp(at).UnixNano(), email, gateBool(emailVerified), landedBy, gate, issuer, externalSubject)
 	if err != nil {
 		return fmt.Errorf("user identity record login: %w", err)
 	}

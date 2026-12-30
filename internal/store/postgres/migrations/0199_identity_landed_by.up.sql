@@ -6,7 +6,8 @@
 -- which it was.
 --
 --   ''          — not recorded: the row predates this column, or the gate has one
---                 fixed tenant. Holds while the tenant is one of the gate's.
+--                 fixed tenant. Holds while the tenant is one of the gate's and no
+--                 claim rule names it.
 --   claim       — a claim named the tenant, also when an invitation or the user
 --                 made the link.
 --   invitation  — an invitation was redeemed.
@@ -17,3 +18,6 @@
 -- IF NOT EXISTS: the memory_embeddings repair test rewinds the version pointer
 -- and replays every later migration.
 ALTER TABLE user_identities ADD COLUMN IF NOT EXISTS landed_by TEXT NOT NULL DEFAULT '';
+-- What the removed link said, so that linking the account again does not turn a
+-- link by claim into one that outlives the claim.
+ALTER TABLE user_identity_unlinks ADD COLUMN IF NOT EXISTS landed_by TEXT NOT NULL DEFAULT '';

@@ -118,6 +118,23 @@ func (m *AuthIdentityMap) forTenant(tenant, provision string, nu AuthNewUser) *A
 	return &out
 }
 
+// RuleNames reports whether a claim rule sends accounts to tenant.
+func (m *AuthIdentityMap) RuleNames(tenant string) bool {
+	return m != nil && slices.ContainsFunc(m.Rules, func(r AuthTenantRule) bool { return r.Tenant == tenant })
+}
+
+// NewUsersWait reports whether the gate makes new users of tenant wait for
+// approval, by any of the ways it makes them.
+func (m *AuthIdentityMap) NewUsersWait(tenant string) bool {
+	if m == nil {
+		return false
+	}
+	return m.NewUser.Status == UserStatusPending || (m.OtherwiseTenant != "" && m.OtherwiseTenant == tenant) ||
+		slices.ContainsFunc(m.Rules, func(r AuthTenantRule) bool {
+			return r.Tenant == tenant && r.NewUser.Status == UserStatusPending
+		})
+}
+
 // InvitableDomain reports whether an address of domain may be invited into
 // tenant: an organisation's domain belongs to the tenant its hd rule names.
 func (m *AuthIdentityMap) InvitableDomain(domain, tenant string) bool {

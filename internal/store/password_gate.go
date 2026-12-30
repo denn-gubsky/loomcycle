@@ -157,6 +157,8 @@ type UserIdentityUnlinkRow struct {
 	UnlinkedAt      time.Time
 	// ByOperator: somebody other than Subject unlinked it.
 	ByOperator bool
+	// LandedBy is the removed link's UserIdentityRow.LandedBy.
+	LandedBy string
 }
 
 // ErrIdentityUnlinked: the account was unlinked in the tenant, and whoever
@@ -237,9 +239,10 @@ type AuthIdentityStore interface {
 	UserIdentityTouchLogin(ctx context.Context, gate, issuer, externalSubject string, at time.Time) error
 	// UserIdentityRecordLogin stamps last_login_at and replaces the address
 	// and its verified flag with what the gate asserted at this login, so a
-	// dropped or unverified address stops being trusted. *ErrNotFound when
+	// dropped or unverified address stops being trusted. landedBy replaces
+	// the row's LandedBy unless it is "". *ErrNotFound when
 	// there is no such identity.
-	UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, at time.Time) error
+	UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, landedBy string, at time.Time) error
 	// UserIdentityDelete removes the subject's identity at gate and reports
 	// whether one went. The gate may link the account again: this is an
 	// external gate taking back its own word (on_revoke: unlink).
@@ -258,7 +261,9 @@ type AuthIdentityStore interface {
 	// bring any account back; otherwise only the subject it was unlinked from
 	// may, and only when no operator unlinked it: ErrIdentityUnlinked for
 	// anybody else. Conflicts as UserIdentityCreate. Refused, it forgets
-	// nothing.
+	// nothing. An account that was unlinked keeps its LandedBy where that was
+	// by claim, and for its user whatever it was: unlinking and linking again
+	// is no way out of a claim.
 	UserIdentityLink(ctx context.Context, row UserIdentityRow, byOperator bool) error
 	// UserIdentityUnlinkListSubject returns the accounts unlinked from the
 	// subject, by gate and latest first. Empty slice when there are none.

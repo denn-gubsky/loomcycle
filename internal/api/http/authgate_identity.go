@@ -174,6 +174,11 @@ func (s *Server) resolveAmongTenants(ctx context.Context, g config.AuthGate, a a
 		if row.LandedBy == store.IdentityLandedByClaim {
 			return l, refused("no claim rule names the linked user's tenant any more")
 		}
+		// A row from before the record existed may be one a claim made, of an
+		// account that has left since and never signed in again.
+		if row.LandedBy == "" && m.RuleNames(row.TenantID) {
+			return l, refused("a claim rule names the linked user's tenant, and the link does not say how it was made")
+		}
 		return l, nil
 	case !isNotFound(err):
 		return landing{}, err
@@ -517,7 +522,9 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 	// one the provider dropped or no longer verifies stops being asserted
 	// (the OIDC email claim, a commit's author). A failure stops the login:
 	// going on would keep asserting the old address.
-	if err := s.store.UserIdentityRecordLogin(ctx, g.Name, a.Issuer, ext, a.Email, a.EmailVerified, now); err != nil {
+	// A link a claim rule owns is recorded as its own now, whatever made it: a
+	// rule may be newer than the link.
+	if err := s.store.UserIdentityRecordLogin(ctx, g.Name, a.Issuer, ext, a.Email, a.EmailVerified, landedBy(g.Identity, a, ""), now); err != nil {
 		return out, fmt.Errorf("recording the login: %w", err)
 	}
 	out.Pending = user.Status == store.UserStatusPending
