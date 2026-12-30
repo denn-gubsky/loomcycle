@@ -35,7 +35,13 @@ if [ -z "$names" ]; then
   echo "split-tests.sh: $pkg lists no tests" >&2
   exit 1
 fi
-mine=$(awk -v i="$i" -v n="$n" '(NR - 1) % n == i - 1' <<<"$names" | paste -sd'|' -)
+# "Test" is written once, not per name: the pattern is one argument, and Linux
+# takes no argument over 128 KiB (half of internal/tools/builtin reached it).
+mine=$(awk -v i="$i" -v n="$n" '
+  (NR - 1) % n != i - 1 { next }
+  sub(/^Test/, "")      { tests = tests sep $0; sep = "|"; found = 1; next }
+                        { other = other "|" $0 }
+  END                   { print (found ? "Test(" tests ")" other : substr(other, 2)) }' <<<"$names")
 if [ -z "$mine" ]; then
   # More parts than tests: this part has nothing. A pattern that matches no
   # name runs nothing, which is what this part should do.
