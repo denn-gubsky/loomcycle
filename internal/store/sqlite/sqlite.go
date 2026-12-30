@@ -6629,14 +6629,19 @@ func (s *Store) DeleteDefVersions(ctx context.Context, defType string, defIDs []
 // (tenantID, name). RFC N: validates the def belongs to BOTH the named
 // agent AND the supplied tenant — a def can only be promoted within its
 // own tenant.
-func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
+func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter, seen ...store.DefSeen) error {
 	// Validate def_id exists + matches (name, tenant) (defence-in-depth;
 	// the FK isn't enforced without foreign_keys PRAGMA).
 	var (
 		rowName   string
 		rowTenant string
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT name, tenant_id FROM agent_defs WHERE def_id = ?`, defID).Scan(&rowName, &rowTenant)
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = tx.QueryRowContext(ctx, `SELECT name, tenant_id FROM agent_defs WHERE def_id = ?`, defID).Scan(&rowName, &rowTenant)
 	if err == sql.ErrNoRows {
 		return &store.ErrNotFound{Kind: "agent_def", ID: defID}
 	}
@@ -6653,7 +6658,10 @@ func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, pr
 	if err != nil {
 		return fmt.Errorf("agent_def_active: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if err := checkDefSeen(ctx, tx, store.DefKindAgent, tenantID, name, seen); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, name) DO UPDATE SET
@@ -6663,8 +6671,10 @@ func (s *Store) AgentDefSetActive(ctx context.Context, tenantID, name, defID, pr
 		    promoter_subject     = excluded.promoter_subject,
 		    promoter_class       = excluded.promoter_class`,
 		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID), promoterSubject, promoterClass,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // AgentDefGetActive returns the active row for (tenantID, name).
@@ -6696,7 +6706,7 @@ func (s *Store) AgentDefGetActive(ctx context.Context, tenantID, name string) (s
 
 // AgentDefSetRetired flips the `retired` flag on one row. The row
 // stays visible in lineage queries.
-func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bool) error {
+func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bool, seen ...store.DefSeen) error {
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err
@@ -6709,6 +6719,9 @@ func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bo
 		return &store.ErrNotFound{Kind: "agent_def", ID: defID}
 	}
 	if err != nil {
+		return err
+	}
+	if err := checkDefSeen(ctx, tx, store.DefKindAgent, tenant, name, seen); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -6734,7 +6747,7 @@ func (s *Store) AgentDefSetRetired(ctx context.Context, defID string, retired bo
 // AgentDefSetActiveRetireOthers moves the active pointer and retires every
 // other live version of (tenantID, name) in one transaction. See the store
 // interface doc.
-func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter, refuseOperatorAuthored bool) ([]string, error) {
+func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter, refuseOperatorAuthored bool, seen ...store.DefSeen) ([]string, error) {
 	promoterSubject, promoterClass, err := sqlshared.DefPromoterArgs(promoter)
 	if err != nil {
 		return nil, fmt.Errorf("agent_def_active: %w", err)
@@ -6758,6 +6771,9 @@ func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, nam
 	}
 	if rowTenant != tenantID {
 		return nil, fmt.Errorf("agent_def_active: def_id %q belongs to tenant %q, refusing to promote under tenant %q", defID, rowTenant, tenantID)
+	}
+	if err := checkDefSeen(ctx, tx, store.DefKindAgent, tenantID, name, seen); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
@@ -6815,13 +6831,16 @@ func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, nam
 // AgentDefRetireAllByName retires every live version of (tenantID, name) and
 // clears the name's active pointer in one transaction. See the store
 // interface doc.
-func (s *Store) AgentDefRetireAllByName(ctx context.Context, tenantID, name string, refuseOperatorAuthored bool) ([]string, error) {
+func (s *Store) AgentDefRetireAllByName(ctx context.Context, tenantID, name string, refuseOperatorAuthored bool, seen ...store.DefSeen) ([]string, error) {
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := checkDefSeen(ctx, tx, store.DefKindAgent, tenantID, name, seen); err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT def_id, operator_authored FROM agent_defs
 		  WHERE tenant_id = ? AND name = ? AND retired = 0
@@ -7416,12 +7435,17 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 // (tenantID, name). RFC N: validates the def belongs to BOTH the named
 // team AND the supplied tenant — a def can only be promoted within its
 // own tenant.
-func (s *Store) TeamDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.TeamDefPromoter) error {
+func (s *Store) TeamDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.TeamDefPromoter, seen ...store.DefSeen) error {
 	var (
 		rowName   string
 		rowTenant string
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT name, tenant_id FROM teamdefs WHERE def_id = ?`, defID).Scan(&rowName, &rowTenant)
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = tx.QueryRowContext(ctx, `SELECT name, tenant_id FROM teamdefs WHERE def_id = ?`, defID).Scan(&rowName, &rowTenant)
 	if err == sql.ErrNoRows {
 		return &store.ErrNotFound{Kind: "team_def", ID: defID}
 	}
@@ -7442,7 +7466,10 @@ func (s *Store) TeamDefSetActive(ctx context.Context, tenantID, name, defID, pro
 	if err != nil {
 		return fmt.Errorf("teamdef_active: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if err := checkDefSeen(ctx, tx, store.DefKindTeam, tenantID, name, seen); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO teamdef_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id,
 		                            promoter_operator_key_restricted, promoter_isolated, promoter_acl_owner,
 		                            promoter_class)
@@ -7457,8 +7484,10 @@ func (s *Store) TeamDefSetActive(ctx context.Context, tenantID, name, defID, pro
 		    promoter_class                   = excluded.promoter_class`,
 		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID),
 		promoter.OperatorKeyRestricted, promoter.Isolated, aclOwner, class,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // teamDefPromoterColumns is the column pair for a captured promoter; nil (a
@@ -7519,12 +7548,15 @@ func (s *Store) TeamDefGetActive(ctx context.Context, tenantID, name string) (st
 // TeamDefDelete hard-deletes every version of (tenantID, name) and its active
 // pointer in one transaction (mirrors DynamicAgentDelete). Returns whether any
 // version row was removed.
-func (s *Store) TeamDefDelete(ctx context.Context, tenantID, name string) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) TeamDefDelete(ctx context.Context, tenantID, name string, seen ...store.DefSeen) (bool, error) {
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return false, fmt.Errorf("teamdef delete: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkDefSeen(ctx, tx, store.DefKindTeam, tenantID, name, seen); err != nil {
+		return false, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM teamdef_active WHERE tenant_id = ? AND name = ?`, tenantID, name); err != nil {
 		return false, fmt.Errorf("teamdef delete active: %w", err)
 	}
@@ -7557,19 +7589,30 @@ func (s *Store) TeamDefDelete(ctx context.Context, tenantID, name string) (bool,
 	return n > 0, nil
 }
 
-func (s *Store) TeamDefSetRetired(ctx context.Context, defID string, retired bool) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE teamdefs SET retired = ? WHERE def_id = ?`,
-		boolToInt(retired), defID,
-	)
+func (s *Store) TeamDefSetRetired(ctx context.Context, defID string, retired bool, seen ...store.DefSeen) error {
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	defer func() { _ = tx.Rollback() }()
+	var name, tenant string
+	err = tx.QueryRowContext(ctx, `SELECT name, tenant_id FROM teamdefs WHERE def_id = ?`, defID).Scan(&name, &tenant)
+	if err == sql.ErrNoRows {
 		return &store.ErrNotFound{Kind: "team_def", ID: defID}
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if err := checkDefSeen(ctx, tx, store.DefKindTeam, tenant, name, seen); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE teamdefs SET retired = ? WHERE def_id = ?`,
+		boolToInt(retired), defID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const teamDefSelect = `SELECT
@@ -7799,12 +7842,17 @@ func (s *Store) HookDefListNames(ctx context.Context) ([]store.HookDefNameSummar
 // HookDefSetActive UPSERTs the hook_def_active pointer for (tenantID, name),
 // refusing a def whose name or tenant differs — a def can only be promoted
 // within its own tenant.
-func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter) error {
+func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter store.DefPromoter, seen ...store.DefSeen) error {
 	var (
 		rowName   string
 		rowTenant string
 	)
-	err := s.db.QueryRowContext(ctx, `SELECT name, tenant_id FROM hook_defs WHERE def_id = ?`, defID).Scan(&rowName, &rowTenant)
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = tx.QueryRowContext(ctx, `SELECT name, tenant_id FROM hook_defs WHERE def_id = ?`, defID).Scan(&rowName, &rowTenant)
 	if err == sql.ErrNoRows {
 		return &store.ErrNotFound{Kind: "hook_def", ID: defID}
 	}
@@ -7821,7 +7869,10 @@ func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, pro
 	if err != nil {
 		return fmt.Errorf("hook_def_active: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if err := checkDefSeen(ctx, tx, store.DefKindHook, tenantID, name, seen); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO hook_def_active (tenant_id, name, def_id, promoted_at, promoted_by_agent_id, promoter_subject, promoter_class)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(tenant_id, name) DO UPDATE SET
@@ -7831,8 +7882,10 @@ func (s *Store) HookDefSetActive(ctx context.Context, tenantID, name, defID, pro
 		    promoter_subject     = excluded.promoter_subject,
 		    promoter_class       = excluded.promoter_class`,
 		tenantID, name, defID, time.Now().UnixNano(), nilIfEmpty(promotedByAgentID), promoterSubject, promoterClass,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) HookDefGetActive(ctx context.Context, tenantID, name string) (store.HookDefRow, error) {
@@ -7859,30 +7912,44 @@ func (s *Store) HookDefGetActive(ctx context.Context, tenantID, name string) (st
 	return row, nil
 }
 
-func (s *Store) HookDefSetRetired(ctx context.Context, defID string, retired bool) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE hook_defs SET retired = ? WHERE def_id = ?`,
-		boolToInt(retired), defID,
-	)
+func (s *Store) HookDefSetRetired(ctx context.Context, defID string, retired bool, seen ...store.DefSeen) error {
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	defer func() { _ = tx.Rollback() }()
+	var name, tenant string
+	err = tx.QueryRowContext(ctx, `SELECT name, tenant_id FROM hook_defs WHERE def_id = ?`, defID).Scan(&name, &tenant)
+	if err == sql.ErrNoRows {
 		return &store.ErrNotFound{Kind: "hook_def", ID: defID}
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if err := checkDefSeen(ctx, tx, store.DefKindHook, tenant, name, seen); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE hook_defs SET retired = ? WHERE def_id = ?`,
+		boolToInt(retired), defID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // HookDefDelete hard-deletes every version of (tenantID, name) and its active
 // pointer in one transaction. The pointer goes first: it references a
 // hook_defs row. Returns whether any version row was removed.
-func (s *Store) HookDefDelete(ctx context.Context, tenantID, name string) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) HookDefDelete(ctx context.Context, tenantID, name string, seen ...store.DefSeen) (bool, error) {
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return false, fmt.Errorf("hook_def delete: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkDefSeen(ctx, tx, store.DefKindHook, tenantID, name, seen); err != nil {
+		return false, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM hook_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name); err != nil {
 		return false, fmt.Errorf("hook_def delete active: %w", err)
 	}

@@ -241,6 +241,10 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
 	}
 	tenantID := tools.RunIdentity(ctx).TenantID
+	seen, err := defSeen(ctx, h.Store, store.DefKindHook, tenantID, in.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
+	}
 	verdict, err := admitCode(ctx, h.CodeAuthors, h.hookCodeWrite(op, tenantID, in.Name, def))
 	if err != nil {
 		return codeRefusal(ctx, err), nil
@@ -297,8 +301,8 @@ func (h *HookDef) write(ctx context.Context, op string, in hookDefInput, parentD
 		return errResult(fmt.Sprintf("%s: %s", op, err)), nil
 	}
 	if promote {
-		if err := h.Store.HookDefSetActive(ctx, ident.TenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
-			return errResult(fmt.Sprintf("%s: promote: %s", op, err)), nil
+		if err := h.Store.HookDefSetActive(ctx, ident.TenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx), seen); err != nil {
+			return newVersionNotActive(op, created.DefID, err), nil
 		}
 	}
 	return okJSON(hookDefRowResponse(created, promote))
@@ -480,6 +484,10 @@ func (h *HookDef) execPromote(ctx context.Context, in hookDefInput) (tools.Resul
 	// Promote within the def's own tenant: an admin promoting another tenant's
 	// def moves that tenant's pointer, never its own.
 	ident := tools.RunIdentity(ctx)
+	seen, err := defSeen(ctx, h.Store, store.DefKindHook, row.TenantID, row.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("promote: %s", err)), nil
+	}
 	if err := h.admitStoredHookCode(ctx, "promote", row); err != nil {
 		return codeRefusal(ctx, err), nil
 	}
@@ -489,8 +497,8 @@ func (h *HookDef) execPromote(ctx context.Context, in hookDefInput) (tools.Resul
 	if err := memberPromoteGuard(ctx, h.Store, defFamilyHook, nil, "promote", row.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := h.Store.HookDefSetActive(ctx, row.TenantID, row.Name, row.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
-		return errResult(fmt.Sprintf("promote: %s", err)), nil
+	if err := h.Store.HookDefSetActive(ctx, row.TenantID, row.Name, row.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx), seen); err != nil {
+		return defWriteFailed("promote", err), nil
 	}
 	return okJSON(map[string]any{"def_id": row.DefID, "name": row.Name, "promoted": true})
 }
@@ -502,6 +510,10 @@ func (h *HookDef) execRetire(ctx context.Context, in hookDefInput) (tools.Result
 	row, refused := h.ownRow(ctx, "retire", in.DefID)
 	if refused != nil {
 		return *refused, nil
+	}
+	seen, err := defSeen(ctx, h.Store, store.DefKindHook, row.TenantID, row.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
 	if !*in.Retired {
 		if err := h.admitStoredHookCode(ctx, "retire", row); err != nil {
@@ -516,8 +528,8 @@ func (h *HookDef) execRetire(ctx context.Context, in hookDefInput) (tools.Result
 	if err := guardRetireOfActiveDef(ctx, h.Store, defFamilyHook, nil, row.DefID, row.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
-	if err := h.Store.HookDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
-		return errResult(fmt.Sprintf("retire: %s", err)), nil
+	if err := h.Store.HookDefSetRetired(ctx, in.DefID, *in.Retired, seen); err != nil {
+		return defWriteFailed("retire", err), nil
 	}
 	return okJSON(map[string]any{"def_id": in.DefID, "retired": *in.Retired})
 }
@@ -551,6 +563,10 @@ func (h *HookDef) execDelete(ctx context.Context, in hookDefInput) (tools.Result
 	if in.Name == "" {
 		return errResult("delete: missing required field: name"), nil
 	}
+	seen, err := defSeen(ctx, h.Store, store.DefKindHook, tools.RunIdentity(ctx).TenantID, in.Name)
+	if err != nil {
+		return errResult(fmt.Sprintf("delete: %s", err)), nil
+	}
 	if err := h.admitNoTraceHookDefChange(ctx, "delete", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
@@ -559,9 +575,9 @@ func (h *HookDef) execDelete(ctx context.Context, in hookDefInput) (tools.Result
 	if err := memberPromoteGuard(ctx, h.Store, defFamilyHook, nil, "delete", tools.RunIdentity(ctx).TenantID, in.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
-	deleted, err := h.Store.HookDefDelete(ctx, tools.RunIdentity(ctx).TenantID, in.Name)
+	deleted, err := h.Store.HookDefDelete(ctx, tools.RunIdentity(ctx).TenantID, in.Name, seen)
 	if err != nil {
-		return errResult(fmt.Sprintf("delete: %s", err)), nil
+		return defWriteFailed("delete", err), nil
 	}
 	if !deleted {
 		return errResult(fmt.Sprintf("delete: hook %q not found", in.Name)), nil

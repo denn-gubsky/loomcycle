@@ -24,8 +24,18 @@ import (
 // off the name's lineage (admitOverrideLockChange), for the same reason. The
 // eleventh and twelfth are a dedup create with retire_others (RFC HO D6): the
 // member activation check and the pointer move that retires the name's other
-// versions — about the name's active pointer and version history again.
-const execCreateRefusals = 12
+// versions — about the name's active pointer and version history again. The
+// thirteenth is a failed read of what the name resolves to now (defSeen),
+// which the pointer move is held to: a team's local agent has no pointer.
+const execCreateRefusals = 13
+
+// refusalFuncs are the functions that build a refusal's result.
+var refusalFuncs = map[string]bool{
+	"errResult":           true,
+	"codeRefusal":         true,
+	"defWriteFailed":      true,
+	"newVersionNotActive": true,
+}
 
 // A team's local agents pass gateNewDef and nothing else of AgentDef create.
 // So a gate added to execCreate directly is one a local agent does not pass —
@@ -54,7 +64,7 @@ func TestAgentDefCreate_GatesLiveInGateNewDef(t *testing.T) {
 		}
 		switch fun := call.Fun.(type) {
 		case *ast.Ident:
-			if fun.Name == "errResult" || fun.Name == "codeRefusal" {
+			if refusalFuncs[fun.Name] {
 				refusals++
 			}
 		case *ast.SelectorExpr:
