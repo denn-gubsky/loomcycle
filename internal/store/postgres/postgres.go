@@ -1113,20 +1113,37 @@ var pgUsageDialect = store.UsageSQLDialect{
 	NoPeriod: "NULL::timestamptz",
 }
 
-// RollupAndPruneUsage folds token_usage rows older than olderThan into
-// usage_archive (day-bucketed via date_trunc) and deletes them, in one
-// transaction (RFC AV Phase 2b). Idempotent via the archive PK. Returns the raw
-// rows pruned. The day bucket is computed in UTC (date_trunc over ts AT TIME
-// ZONE 'UTC', re-stamped back to timestamptz) so period_start is UTC midnight
-// regardless of the session TZ — matching sqlite's UTC (ts/nanosPerDay) bucket.
+// RollupAndPruneUsage implements store.Store. The day bucket is computed in UTC
+// (date_trunc over ts AT TIME ZONE 'UTC', re-stamped back to timestamptz) so
+// period_start is UTC midnight regardless of the session TZ — matching sqlite's
+// UTC (ts/nanosPerDay) bucket.
 func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (int, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("begin rollup tx: %w", err)
+	pruned := 0
+	for {
+		var n int
+		if err := s.pool.QueryRow(ctx, rollupUsageBatchSQL, olderThan, store.UsageRollupBatch).Scan(&n); err != nil {
+			return pruned, fmt.Errorf("rollup usage: %w", err)
+		}
+		pruned += n
+		// A short batch is the end of the backlog, or rows an overlapping
+		// rollup took first; that rollup, or the next tick, does the rest.
+		if n < store.UsageRollupBatch {
+			return pruned, nil
+		}
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+}
 
-	if _, err := tx.Exec(ctx, `
+// rollupUsageBatchSQL moves one batch, oldest first, and returns its size. One
+// statement, so it is one transaction, and the archive is fed from what the
+// DELETE returned, never from a second read of the ledger: a row that another
+// rollup deleted first, or that was recorded meanwhile, cannot be counted twice
+// or deleted uncounted. ARRAY(…) makes the LIMIT run once.
+const rollupUsageBatchSQL = `
+		WITH batch AS (
+			DELETE FROM token_usage
+			WHERE id = ANY(ARRAY(SELECT id FROM token_usage WHERE ts < $1 ORDER BY ts LIMIT $2))
+			RETURNING *
+		), archived AS (
 		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key, origin,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_write_long_tokens,
 			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars, pieces)
@@ -1134,7 +1151,7 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens), SUM(cache_write_long_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
 			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars), SUM(pieces)
-		FROM token_usage WHERE ts < $1
+		FROM batch
 		GROUP BY date_trunc('day', ts AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key, origin
 		ON CONFLICT (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key, origin) DO UPDATE SET
 			input_tokens          = usage_archive.input_tokens + excluded.input_tokens,
@@ -1148,21 +1165,9 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			unpriced_calls        = usage_archive.unpriced_calls + excluded.unpriced_calls,
 			audio_seconds         = usage_archive.audio_seconds + excluded.audio_seconds,
 			input_chars           = usage_archive.input_chars + excluded.input_chars,
-			pieces                = usage_archive.pieces + excluded.pieces`,
-		olderThan,
-	); err != nil {
-		return 0, fmt.Errorf("rollup usage: %w", err)
-	}
-	res, err := tx.Exec(ctx, `DELETE FROM token_usage WHERE ts < $1`, olderThan)
-	if err != nil {
-		return 0, fmt.Errorf("prune usage: %w", err)
-	}
-	pruned := int(res.RowsAffected())
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("commit rollup tx: %w", err)
-	}
-	return pruned, nil
-}
+			pieces                = usage_archive.pieces + excluded.pieces
+		)
+		SELECT COUNT(*) FROM batch`
 
 // PrunableAgedSessions lists sessions where EVERY run is terminal + old (RFC AV
 // Phase 2b2). completed_at is TIMESTAMPTZ here. A session qualifies only when it

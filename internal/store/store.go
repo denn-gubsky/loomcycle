@@ -2636,12 +2636,25 @@ type UsageStore interface {
 	UsageReport(ctx context.Context, q UsageQuery) ([]UsageAggregate, error)
 
 	// RollupAndPruneUsage folds every token_usage row older than olderThan into
-	// usage_archive (day-bucketed, summed per dimension tuple) and deletes the
-	// rolled-up raw rows, in one transaction. Idempotent — re-running a window
-	// folds via the archive PK (ON CONFLICT adds). Returns the count of raw rows
-	// pruned. The rollup-and-prune sweeper calls this on a timer (RFC AV Phase 2b).
+	// usage_archive (day-bucketed, summed per dimension tuple; ON CONFLICT adds)
+	// and deletes the rolled-up raw rows. The rollup-and-prune sweeper calls this
+	// on a timer (RFC AV Phase 2b).
+	//
+	// It works oldest first in batches of UsageRollupBatch rows, each its own
+	// transaction. The invariant: the rows a batch adds to the archive are
+	// exactly the rows it deletes, and both commit together. So a row is counted
+	// once at every moment, in the detail or in the archive, and a call that
+	// stops early (deadline, fault) keeps its finished batches; the next one
+	// goes on from there. pruned counts the raw rows of the finished batches,
+	// also when err is non-nil.
 	RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (pruned int, err error)
 }
+
+// UsageRollupBatch is how many ledger rows one RollupAndPruneUsage transaction
+// moves. Far below what the sweeper's 30 s allows on a slow database, so a
+// backlog of any size makes progress on every tick; on SQLite it also bounds
+// how long the rollup holds the one write lock.
+const UsageRollupBatch = 5000
 
 // TokenLimitStore persists per-scope token budgets and the month-to-date
 // usage they count beyond the ledger (restored carry, unmeasured estimates).

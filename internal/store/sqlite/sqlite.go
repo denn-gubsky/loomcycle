@@ -1021,12 +1021,30 @@ var sqliteUsageDialect = store.UsageSQLDialect{
 	NoPeriod: "0",
 }
 
-// RollupAndPruneUsage folds token_usage rows older than olderThan into
-// usage_archive (day-bucketed) and deletes them, in one transaction (RFC AV
-// Phase 2b). Idempotent via the archive PK. Returns the raw rows pruned.
+// RollupAndPruneUsage implements store.Store. Each batch is its own write
+// transaction, so other writers get the lock in between.
 func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (int, error) {
-	cutoff := olderThan.UnixNano()
-	tx, err := s.db.BeginTx(ctx, nil)
+	pruned := 0
+	for {
+		n, err := s.rollupUsageBatch(ctx, olderThan.UnixNano())
+		if err != nil {
+			return pruned, err
+		}
+		pruned += n
+		if n < store.UsageRollupBatch {
+			return pruned, nil
+		}
+	}
+}
+
+// rollupUsageBatch moves one batch, oldest first, and returns its size. The
+// INSERT and the DELETE name the batch with the same subquery and must get the
+// same rows from it: its order is total (id breaks ties), and beginWrite holds
+// the write lock from before the first read, so the ledger cannot change
+// between the two.
+func (s *Store) rollupUsageBatch(ctx context.Context, cutoff int64) (int, error) {
+	const batch = `SELECT id FROM token_usage WHERE ts < ? ORDER BY ts, id LIMIT ?`
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -1040,7 +1058,7 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens), SUM(cache_write_long_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
 			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars), SUM(pieces)
-		FROM token_usage WHERE ts < ?
+		FROM token_usage WHERE id IN (`+batch+`)
 		GROUP BY period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key, origin
 		ON CONFLICT(period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key, origin) DO UPDATE SET
 			input_tokens          = input_tokens + excluded.input_tokens,
@@ -1055,15 +1073,18 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			audio_seconds         = audio_seconds + excluded.audio_seconds,
 			input_chars           = input_chars + excluded.input_chars,
 			pieces                = pieces + excluded.pieces`,
-		nanosPerDay, nanosPerDay, cutoff,
+		nanosPerDay, nanosPerDay, cutoff, store.UsageRollupBatch,
 	); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM token_usage WHERE ts < ?`, cutoff)
+	res, err := tx.ExecContext(ctx, `DELETE FROM token_usage WHERE id IN (`+batch+`)`, cutoff, store.UsageRollupBatch)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
