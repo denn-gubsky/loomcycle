@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.196) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.197) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,16 +214,20 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.196.0) is a round of security fixes after a review of
-the whole code base. Idle chats no longer hold the run slots, an operator can
-move stored secrets to a new secret key, and members can no longer change the
-tenant's credentials or a colleague's schedules, webhooks and volumes. Several
-replicas share one token budget, a snapshot restore says what it left out, and
-there is a tested [backup guide](docs/BACKUP.md). Read the upgrade notes in
-[`REVISIONS.md`](REVISIONS.md) first: some hooks need their credential stored
-again.
+The most recent line (v1.197.0) is the second round of those security fixes and
+several additions to sign-in. On a server that more than one person uses, only
+the operator may store new JavaScript in agents and hooks unless a setting opens
+it, an unlinked account stays out, and a credential stops working when whoever
+stored it no longer holds the agent. One Google gate can serve several tenants,
+and an app can give the sign-in pages its own theme and colours. Read the
+upgrade notes in [`REVISIONS.md`](REVISIONS.md) first.
 
-Before it, v1.195.0 added post-quantum cryptography: the Crypto tool encrypts
+Before it, v1.196.0 was a round of security fixes after a review of the whole
+code base. Idle chats no longer hold the run slots, an operator can move stored
+secrets to a new secret key, several replicas share one token budget, and there
+is a tested [backup guide](docs/BACKUP.md).
+
+v1.195.0 added post-quantum cryptography: the Crypto tool encrypts
 and signs with keys a quantum computer could not break, and `loomcycle doctor`
 says where a deployment still depends on the older kinds.
 

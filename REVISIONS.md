@@ -8,6 +8,77 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.197.0
+
+*The second round of security fixes after the review of the whole code base, and several additions to sign-in. On a server that more than one person uses, only the operator may store new JavaScript in agents and hooks, unless a setting opens it. An account that was unlinked stays out instead of linking itself again. A credential stored by somebody who no longer holds the agent stops working, and a change to a credential is recorded before it is made. A stored volume that cannot be read refuses the run instead of giving it another directory. One Google gate can now serve several tenants and take over the links of older gates. An app can give the sign-in pages its own theme and colours. A hook learns which run is at the top of the tree. Team members keep their own grants when a person, a schedule or a webhook starts the team.*
+
+The v1.197 line: #3816 to #3861.
+- `@loomcycle/client` moves to 1.197.0: `CodeAuthoringRestrictedError`, `uiTheme` for `beginAuthorize`, the gate fields `tenants`, `rules`, `otherwise`, `adopt_links` and `hidden`, `unlinked` and `operator_only_unlink` on a user's identities, `former_holder` on a credential. The Python adapter moves to 1.197.0 (`python-v1.197.0`) with `CodeAuthoringRestrictedError`. Both treat `volume_unavailable` as retryable.
+- Migrations 0195 (the table `user_identity_unlinks` and the issuing gate on app sign-ins, #3823), 0196 (an index on `token_usage` by time, #3820), 0197 (who stored a version's code, as a class and not a person, #3824), 0198 (who registered an agent, #3829) and 0199 (`landed_by` on sign-in links, #3852). SQLite is mirrored.
+- New setting: `LOOMCYCLE_CODEJS_AUTHORING` (#3824). New keys in the yaml: `identity_map.tenants`, `rules`, `otherwise` and `adopt_links`, `hidden` on a gate (#3852, #3859), `branding.light` and `branding.dark` on an app (#3850), `root_metadata_keys` on a hook (#3827).
+- New route: `GET /v1/_code_authoring`, admin only (#3824). `POST /v1/_users/{subject}/identities` now also takes an operator, who links an unlinked account again (#3823). New flag: `loomcycle health --ready` (#3822).
+- New error codes: `code_authoring_restricted` (#3824), `volume_unavailable` (#3819), `volume_corrupt` (#3833), `scim_account` (#3856), `several_unlinked_accounts` (#3823).
+- Proto, the code-js ABI (1.5.0) and the workspace worker protocol (7) are unchanged. OpenTelemetry moves to 1.48.0 (#3848).
+
+### Upgrade notes
+
+- **Take a backup before you upgrade.** See [`docs/BACKUP.md`](docs/BACKUP.md). Coming from before v1.196.0, read its upgrade notes first.
+- **Only the operator may store new or changed JavaScript when more than one principal can use the server (#3824, #3837).** This covers an agent's `code_body`, a team's own agents and `code-js` hooks. Tenant operators, members and agents in a run get `code_authoring_restricted`. Stored code keeps running, and a save that leaves the code as it is goes through.
+  - Each operator or user token counts as a principal, and a sign-in gate counts as more than one. The default closes at the second and never opens again by itself. A server with one principal stays open.
+  - To open it, set `LOOMCYCLE_CODEJS_AUTHORING` to `tenant` or `member`, the same on every replica. Read first what a code body can do to the server's process, in [`SECURITY.md`](SECURITY.md).
+  - The start log, `loomcycle doctor`, the Health page and `GET /v1/_code_authoring` list the code in force that no operator is known to have stored. All code from before the upgrade is on that list, yours too. Read it, then retire it or store it again as the operator.
+  - The steps are in [`docs/SETTINGS_MIGRATION.md`](docs/SETTINGS_MIGRATION.md), section 4.21.
+- **A credential that a member stored for an agent stops working when the agent changes hands (#3816).** Every use is refused, and no other credential stands in for it. `get` and `list` show `former_holder: true`. An operator deletes it from outside a run, with the agent's `scope_id`, or the new holder or an operator stores the value again in a run. Credentials from before v1.196.0 have no writer on record and are not checked. The same now holds for a `lend_to` such a member set, for children that use it (#3821).
+- **While the audit store is down, credentials cannot be changed or deleted (#3821).** The answer is `503 audit_unavailable`. Revoke a leaked credential where it was issued.
+- **Whoever reads the audit trail by outcome needs a change (#3821).** A `crypto_key_*` change, or an OAuth create, connect start, disconnect or delete, no longer carries the outcome `ok`. It is a record with `change_status: "intent"` and no `failed` record after it.
+- **A rotation of a credential that does not name `lend_to` drops a lend that a member set (#3821)**, when somebody else makes the rotation. The answer names the children in `lend_to_dropped`. Pass `lend_to` again.
+- **An agent that improves definitions for several members can be refused (#3818).** A member's run may replace the active version only when nobody holds the name, or when a run of the same subject promoted it. Use one token for those runs, an operator's run, or fork without promote.
+- **An agent registered before the upgrade is an operator's to replace or remove (#3829)**, since nobody is on record as having registered it. It expires after 24 hours unless its `ttl_seconds` says otherwise. From now on a member changes only their own registrations.
+- **Register, then define, is refused for a member (#3818).** While an agent is registered under a name, a member cannot make a version of that name active. Unregister it first.
+- **A run, whoever started it, can no longer change a team that has hooks, except its colours and layout, or change or remove the hooks of an agent version in service (#3830, #3854).** The hooks may be on the team, on a state, on one of its own agents or on another agent that a state runs. So a run cannot edit the prompts of such a team or delete it, even one it made itself, and it cannot retire the version of an agent that has the hooks. A run cannot add hooks to a team either. An operator or a member does it outside a run.
+- **A subscribed team that a person promoted gets its members' grants on upgrade (#3849).** Before, members of a walk started by a channel message had no workspace, Git network, crypto, webhook, document sync, restore, release or design-system grant. Now they hold what their own definitions give, bound by the promoter's access rules. So a run that may publish to the channel can set off members that hold more than it does. Check who may publish to those channels. Subscribed teams of a tenant also share their durable workspaces.
+- **A run is refused when one of its stored volumes cannot be read (#3819, #3833).** The answer is `503 volume_unavailable`, now with a JSON body, and can be tried again. A damaged volume record gives `500 volume_corrupt`, and 400 to a webhook sender. [`docs/configuration/volumes.md`](docs/configuration/volumes.md) says how to repair one.
+- **A member can no longer unlink their own SCIM account (#3856).** The answer is `403 scim_account`, and an operator does it.
+- **Accounts unlinked before the upgrade are not remembered (#3823).** Such an account can still link itself at its next sign-in. Unlink it again after that.
+- **Cancel and start again the runs that are paused before you turn on `LOOMCYCLE_ACL=enforce` (#3855).** A run that `shadow` started while its caller's rules could not be read recorded no caller. It resumes with its agent's full grants, and nothing tells it from others.
+- **Two saves of one agent, team or hook at the same moment (#3857).** The later one now gets an error that can be tried again; before, it won. Only the deployment operator's own calls go through as before.
+- **Upgrade every replica soon after the first.** Until then an older one still accepts code from everyone (#3824), lets a member change any registration of the tenant (#3829) and does not take part in the check on two saves (#3857).
+- **Check the endpoint of your OpenTelemetry collector (#3848).** `https://` or `http://` in `OTEL_EXPORTER_OTLP_ENDPOINT` now decides about encryption, and `OTEL_EXPORTER_OTLP_INSECURE` no longer overrides it. An `https://` address of a collector without TLS stops working: write `http://`.
+- **On Postgres, writes to the usage ledger wait while migration 0196 builds its index (#3820).** With a large `token_usage` table, build it before the upgrade: `CREATE INDEX CONCURRENTLY IF NOT EXISTS token_usage_ts ON token_usage (ts);`. If that command fails, drop the index and run it again first; see [`docs/configuration/token-limits.md`](docs/configuration/token-limits.md).
+- **An older loomcycle does not load a config that uses `identity_map.tenants` (#3852).**
+
+### Sign-in
+
+- **One OIDC gate for several tenants (#3852).** `identity_map.tenants` lists the tenants, and `rules` say which accounts belong to which. At each sign-in the first that applies decides: a claim rule, the account's link, an invitation, then `otherwise`, which refuses unless you name a tenant where new people wait for approval. Your staff and your customers then share one button. The guide is [`docs/configuration/gate-tenants.md`](docs/configuration/gate-tenants.md).
+- **Moving from one gate per tenant (#3859).** `adopt_links` signs people in as the same user as at the older Google gates, and `hidden: true` takes the old buttons off the page. The older gates stay in the config meanwhile.
+- **An address that no rule covers belongs to the first tenant that invites it (#3852).** Share a gate only between tenants whose operators you trust that far.
+- **In a tenant that a rule names, a person can link only an account the rule matches (#3860).** A personal account would otherwise keep working after they left. An operator can still invite one.
+- **An unlinked account stays out (#3823).** Before, the next sign-in linked it again when the gate named the same user. If an operator unlinked it, only an operator brings it back. If the person did, they can link it again themselves. Unlinking also ends an app sign-in that was approved from a pasted token of that gate. Snapshots carry unlinked accounts.
+- **A SCIM push gives such an account nothing (#3828, #3856).** When an operator unlinked it, a group push no longer adds the user to groups, but still takes them out. `active: true` is refused.
+- **An app sets the theme and colours of the sign-in pages (#3850).** `ui_theme=light` or `dark` on the authorize request sets the theme for that sign-in. An app in the config can give colours for each theme, and colours that are hard to read do not load. Every page shown for an app now says "Signing in to … through loomcycle". The guide is [`docs/configuration/app-sign-in.md`](docs/configuration/app-sign-in.md).
+- **A second try after a refusal asks which account to use (#3851).** Before, the provider signed the same account in again. A refused sign-in also keeps the app it was for (#3850).
+
+### Hooks and teams
+
+- **A hook event carries `root_run_id` (#3827)**, the run at the top of the tree. A HookDef, or an inline webhook of an agent or a team, may also list `root_metadata_keys` and then gets those keys of that run's metadata. So a hook can refuse an assistant that was started for one project when it reaches for another. Whoever starts the run states its metadata, so this binds the model and not the person.
+- **Members of a team keep their own grants (#3826)** when a person, a schedule or a webhook starts the team. Before, they lost their workspace, Git network, crypto and other such grants, and the refusal named the wrong cause.
+- **Editing a hook in the Web UI keeps its `root_metadata_keys` (#3832).**
+
+### Security and fixes
+
+- **`list_agents` over MCP showed agents that other tenants had registered (#3835)**: name, description, tools, tier, provider and model, not the prompt. Now a tenant sees its own, the shared ones and the operator's. Many registrations in other tenants no longer push a tenant's own off the list (#3841).
+- **A member could become the holder of an agent through a run (#3818)**, and so get at its credentials. It could also do so by removing somebody's registration (#3829).
+- **A run could get another volume of the same name (#3819).** When the tenant's record could not be read, the shared tenant's directory was used, or the run started without the volume.
+- **A save judged against an older state no longer lands (#3857).** A member's save could put code back in force that an operator had just retired.
+- **A credential write answers the stored times (#3825).** In v1.196.0, `created_at` and `updated_at` in the answer differed from what the next `get` showed.
+- **An erasure also clears who stored an agent's credential or set its lend (#3821)**, counted as `credential_writer_names`. A deleted OAuth credential whose grant was revoked first is recorded as `partial` when the rest fails (#3834).
+- **A paused sub-agent that could not be resumed is tried again for about 16 minutes (#3833, #3836).** Before, its parent could wait for ever.
+- **A run gets no more messages from a channel it has stopped listening to (#3858).** A batch already handed over still arrives.
+- **`loomcycle health --ready` asks `/readyz` (#3822)**, for containers without curl.
+- **Budgets read the usage ledger by an index (#3820).** The monthly sum no longer scans the whole table.
+
+**Not tested:** the changes were tried in tests only. That leaves out a live server, a real identity provider such as Google, a real browser sign-in against one, a SCIM directory, two real replicas, a rolling upgrade with mixed versions, and an export to a real OpenTelemetry collector.
+
 ## What's in v1.196.0
 
 *A round of security fixes after a review of the whole code base. A chat that waits for a person no longer holds a run slot, so idle chats cannot stop other runs. An operator can move stored secrets to a new secret key and see what still needs the old one. A snapshot restore brings a SQL Memory scope back whole or says that it did not. A document sync never sends the text of an embedded document. Members can no longer replace a schedule, a webhook or a similar definition that somebody else put in service, nor read the credentials written in it. They can no longer change the tenant's credentials or remove a colleague's volume. A hook sends a credential only to the addresses the credential allows. With several replicas, a token budget counts what all of them spend. Erasing a person reaches many more places, and says what it keeps. Unlinking a sign-in account also ends its app sign-ins. A code body or a large search can no longer hold a run or fill the memory the way it could, and there is a tested backup guide.*
