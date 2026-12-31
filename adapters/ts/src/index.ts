@@ -310,6 +310,7 @@ export type {
   SuggestionsOptions,
   ContextOptions,
   ContextEvictOptions,
+  ContextEvictToolResultsOptions,
   ToolUse,
   Usage,
   CallTiming,

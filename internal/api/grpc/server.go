@@ -3057,7 +3057,7 @@ func contextFromProto(in *loomcyclepb.Context) *config.Context {
 	if in.Evict != nil {
 		// The message's presence is the grant, so an empty one maps to an
 		// empty block, not to nil.
-		out.Evict = &config.ContextEvict{Apply: in.Evict.Apply}
+		out.Evict = contextEvictFromProto(in.Evict)
 	}
 	if len(in.StateSchema) > 0 {
 		var sch map[string]any
@@ -3069,6 +3069,32 @@ func contextFromProto(in *loomcyclepb.Context) *config.Context {
 			slog.Warn("grpc: context.state_schema is not a JSON object and was dropped", "err", err)
 		} else {
 			out.StateSchema = sch
+		}
+	}
+	return out
+}
+
+// contextEvictFromProto maps a non-nil `context.evict` block. An empty list is
+// indistinguishable from an absent one on the wire, so it maps to nil (not
+// given): config's merge reads a non-nil empty list as "clear it".
+func contextEvictFromProto(in *loomcyclepb.ContextEvict) *config.ContextEvict {
+	out := &config.ContextEvict{
+		Apply:             in.Apply,
+		Duplicates:        in.Duplicates,
+		DuplicatesChanged: in.DuplicatesChanged,
+	}
+	if len(in.DuplicatesTools) > 0 {
+		out.DuplicatesTools = in.DuplicatesTools
+	}
+	if r := in.ToolResults; r != nil {
+		// Presence turns the policy on, so an empty message stays an empty block.
+		out.ToolResults = &config.ContextEvictToolResults{
+			OlderThanCalls: intPtrFrom32(r.OlderThanCalls),
+			MinChars:       intPtrFrom32(r.MinChars),
+			KeepLast:       intPtrFrom32(r.KeepLast),
+		}
+		if len(r.ExcludeTools) > 0 {
+			out.ToolResults.ExcludeTools = r.ExcludeTools
 		}
 	}
 	return out

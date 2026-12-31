@@ -2087,6 +2087,32 @@ export interface ContextEvictOptions {
    *  replaces the text before the next model call. Unset: the serving
    *  provider's default. */
   apply?: "deferred" | "now";
+  /** Automatic eviction of old, large tool results. Giving the block, even
+   *  `{}`, turns it on. */
+  tool_results?: ContextEvictToolResultsOptions;
+  /** Keep one copy when a repeated call returns the same text. Default: on. */
+  duplicates?: boolean;
+  /** When a repeated call that only reads returns different text, evict the
+   *  earlier result. Default: off. */
+  duplicates_changed?: boolean;
+  /** Corrects which calls `duplicates_changed` takes to be reads: `Tool` or
+   *  `Tool.op` adds one, a leading `-` removes one. `[]` clears the agent's
+   *  own list. */
+  duplicates_tools?: string[];
+}
+
+/** The `context.evict.tool_results` block; spelled the same on the wire. */
+export interface ContextEvictToolResultsOptions {
+  /** A result can be evicted once this many model calls were made since it
+   *  arrived. At least 1; default 10. */
+  older_than_calls?: number;
+  /** A result with fewer characters is left alone. Default 2000. */
+  min_chars?: number;
+  /** The newest results that are never evicted automatically. Default 3. */
+  keep_last?: number;
+  /** Never evicted automatically: `Tool`, or `Tool.op` for one operation. `[]`
+   *  clears the agent's own list. */
+  exclude_tools?: string[];
 }
 
 /** Opaque caller-tracking lineage (v0.12.x) attached to a run and
