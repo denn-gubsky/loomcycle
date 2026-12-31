@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"sort"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
@@ -146,36 +148,63 @@ func (s *Store) DeleteRunSet(ctx context.Context, runIDs, sessionIDs []string) (
 
 // DeleteSessionCascade: see the store.Store interface for the contract.
 func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) error {
-	return s.deleteSession(ctx, deleteAll, sessionID)
+	_, err := s.deleteSession(ctx, sessionID, nil)
+	return err
 }
 
 // DeleteAgedSession: see the store.Store interface for the contract.
-func (s *Store) DeleteAgedSession(ctx context.Context, sessionID string) error {
-	return s.deleteSession(ctx, deleteAged, sessionID)
+func (s *Store) DeleteAgedSession(ctx context.Context, sessionID string, olderThan time.Time) (bool, error) {
+	return s.deleteSession(ctx, sessionID, &olderThan)
 }
 
 // deleteSession deletes a session with its runs and what is stored about them.
-func (s *Store) deleteSession(ctx context.Context, aged bool, sessionID string) error {
+// With agedBefore it is chat retention's delete: only a session still prunable
+// at that cutoff goes, and false says it was not.
+func (s *Store) deleteSession(ctx context.Context, sessionID string, agedBefore *time.Time) (bool, error) {
+	aged := deleteAll
 	tx, err := s.beginWrite(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if agedBefore != nil {
+		aged = deleteAged
+		var still bool
+		args := append(store.TerminalRunStatusArgs(), agedBefore.UnixNano(), sessionID, sessionID)
+		// One row always: with no run, or a pinned or missing session, it says no.
+		// #nosec G202 -- "?" placeholders only; values are bound
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) > 0
+			    AND COALESCE(SUM(CASE WHEN status NOT IN (`+sqlitePlaceholders(len(store.TerminalRunStatuses))+`)
+			                            OR pause_state IN ('paused', 'pausing')
+			                          THEN 1 ELSE 0 END), 0) = 0
+			    AND COALESCE(MAX(completed_at) < ?, 0)
+			   FROM runs WHERE session_id = ?
+			    AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND COALESCE(pinned, 0) = 0)`, args...).Scan(&still); err != nil {
+			return false, fmt.Errorf("delete aged session: check: %w", err)
+		}
+		if !still {
+			return false, nil
+		}
+	}
 	// json_group_array over no rows is "[]", which deletes nothing.
 	var runs, session string
 	if err := tx.QueryRowContext(ctx,
 		`SELECT (SELECT json_group_array(id) FROM runs WHERE session_id = ?), json_array(?)`,
 		sessionID, sessionID).Scan(&runs, &session); err != nil {
-		return err
+		return false, err
 	}
 	var counts store.RunSetDeletion
 	if err := deleteRunRows(ctx, tx, aged, runs, &counts); err != nil {
-		return err
+		return false, err
 	}
 	if err := deleteSessionRows(ctx, tx, aged, session, &counts); err != nil {
-		return err
+		return false, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // deleteStep is one table's delete: the count it adds to and a query taking the

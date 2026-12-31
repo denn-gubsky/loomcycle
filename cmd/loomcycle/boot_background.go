@@ -479,8 +479,9 @@ func (b *boot) startRunSweepers() {
 			DefsMaxAge:    cfg.Env.RetentionDefsMaxAge,
 			DefsKeepLastN: cfg.Env.RetentionDefsKeepLastN,
 			// RFC BM Phase 2 aged-chat archiver (opt-in; default OFF).
-			ChatsMode:   cfg.Env.RetentionChatsMode,
-			ChatsMaxAge: cfg.Env.RetentionChatsMaxAge,
+			ChatsMode:       cfg.Env.RetentionChatsMode,
+			ChatsMaxAge:     cfg.Env.RetentionChatsMaxAge,
+			MaxPassDuration: cfg.Env.RetentionMaxPassDuration,
 			// The runtime's own maintenance chats age out faster, and are deleted
 			// rather than exported. Same static-config resolution the consolidator
 			// and History use, so all three agree on what "internal" means.

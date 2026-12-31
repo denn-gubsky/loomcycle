@@ -106,6 +106,9 @@ type SQLMemory interface {
 // outlive the conversations it was about.
 const InternalChatsMaxAge = 3 * 24 * time.Hour
 
+// DefaultMaxPassDuration is Config.MaxPassDuration when unset.
+const DefaultMaxPassDuration = 10 * time.Minute
+
 // Config carries the sweeper's tuning knobs. Zero/missing values fall back to
 // the defaults documented per-field.
 type Config struct {
@@ -144,6 +147,9 @@ type Config struct {
 	// most-recent completed_at is before Now()-ChatsMaxAge are eligible. Zero = no
 	// minimum age (every all-terminal, non-pinned session qualifies).
 	ChatsMaxAge time.Duration
+	// MaxPassDuration is how long one pass goes on deleting aged chats, batch
+	// after batch, before the rest waits for the next pass. Default 10 minutes.
+	MaxPassDuration time.Duration
 
 	// ChatsInternalMaxAge is the SEPARATE, shorter age cutoff applied to chats
 	// authored by an InternalAgents name. ZERO means INHERIT ChatsMaxAge (New
@@ -302,7 +308,7 @@ const (
 	defaultInterval = 1 * time.Hour
 	purgeBatch      = 500     // versions purged per def-type per tick
 	exportPageSize  = 500     // interrupts read at a time for a chat export
-	chatsPruneBatch = 500     // aged chat sessions purged per tick
+	chatsPruneBatch = 500     // aged chat sessions listed at a time
 	memReclaimBatch = 500     // retired-agent reclamations per pass per tick
 	memExportKeyCap = 1000000 // max base-memory keys exported per agent (safety cap)
 	reportListCap   = 10000   // DryRunCounts saturates each count at this cap
@@ -363,6 +369,8 @@ type Sweeper struct {
 	chatsMode           string
 	chatsMaxAge         time.Duration
 	chatsInternalMaxAge time.Duration
+	chatsBatch          int
+	maxPass             time.Duration
 	internalAgents      []string
 	memMode             string
 	memMaxAge           time.Duration
@@ -393,6 +401,9 @@ func New(st store.Store, cfg Config) *Sweeper {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.MaxPassDuration <= 0 {
+		cfg.MaxPassDuration = DefaultMaxPassDuration
 	}
 	mode := cfg.DefsMode
 	if mode == "" {
@@ -428,6 +439,8 @@ func New(st store.Store, cfg Config) *Sweeper {
 		chatsMode:           chatsMode,
 		chatsMaxAge:         cfg.ChatsMaxAge,
 		chatsInternalMaxAge: chatsInternalMaxAge,
+		chatsBatch:          chatsPruneBatch,
+		maxPass:             cfg.MaxPassDuration,
 		internalAgents:      cfg.InternalAgents,
 		memMode:             memMode,
 		memContentMode:      cfg.MemContentMode,
@@ -872,7 +885,7 @@ func (s *Sweeper) sweepDefsOnce(parent context.Context, res *Result) {
 	}
 }
 
-// sweepChatsOnce archives one batch of aged chat sessions (RFC BM Phase 2) in
+// sweepChatsOnce archives the aged chat sessions (RFC BM Phase 2) in
 // TWO passes over the same query, split by the session's authoring agent:
 //
 //	internal — agents declared `internal:`, at the shorter chatsInternalMaxAge,
@@ -894,104 +907,158 @@ func (s *Sweeper) sweepDefsOnce(parent context.Context, res *Result) {
 // session would corrupt it. Pinned sessions are excluded by the store in BOTH
 // passes: pinning is the operator's escape hatch for a chat of either kind.
 // This subsumes usage.archiveSessionsOnce (main.go disables that archiver when
-// this sub-sweep is on so the two never double-run). One shared 2-minute
-// deadline (export writes files); per-session failures are logged + skipped, and
-// each batch breaks cleanly once that deadline expires.
+// this sub-sweep is on so the two never double-run). Per-session failures are
+// logged + skipped.
+//
+// The two passes take turns, a batch each, until neither has anything left or
+// maxPass is up. One after the other, a backlog of internal chats could use the
+// whole time of every pass and real chats would never be reached.
 func (s *Sweeper) sweepChatsOnce(parent context.Context) (normal, internal int, err error) {
-	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, s.maxPass)
 	defer cancel()
 
-	var errs []error
-	// Internal first: shortest cutoff, highest churn. Skipped entirely when no
-	// agent is declared internal — SessionAgentsOnly over an empty set would
-	// select nothing anyway, but not asking is clearer than asking for nothing.
+	now := s.now()
+	normalArm := &chatArm{cutoff: now.Add(-s.chatsMaxAge), match: store.SessionAgentsExcept, export: true}
+	arms := []*chatArm{normalArm}
+	internalArm := &chatArm{cutoff: now.Add(-s.chatsInternalMaxAge), match: store.SessionAgentsOnly}
+	// Skipped entirely when no agent is declared internal — SessionAgentsOnly
+	// over an empty set would select nothing anyway, but not asking is clearer
+	// than asking for nothing.
 	if len(s.internalAgents) > 0 {
-		n, ierr := s.pruneSessionBatch(ctx, s.now().Add(-s.chatsInternalMaxAge),
-			store.SessionAgentsOnly, s.internalAgents, false)
-		internal = n
-		if ierr != nil {
-			// Log + carry on to the normal pass: an internal-arm fault must not
-			// stop real chats being retained on their own schedule.
-			s.logger.Warn("retention: list internal chat sessions failed", "err", ierr)
-			errs = append(errs, fmt.Errorf("internal chats: %w", ierr))
-		}
+		arms = []*chatArm{internalArm, normalArm}
 	}
 
-	n, nerr := s.pruneSessionBatch(ctx, s.now().Add(-s.chatsMaxAge),
-		store.SessionAgentsExcept, s.internalAgents, true)
-	normal = n
-	if nerr != nil {
-		errs = append(errs, nerr)
+	var errs []error
+	for len(arms) > 0 && ctx.Err() == nil {
+		left := arms[:0]
+		for _, arm := range arms {
+			more, aerr := s.pruneSessionBatch(ctx, arm)
+			if aerr != nil {
+				// Ends this arm only: a fault in one must not stop the other
+				// being retained on its own schedule.
+				errs = append(errs, fmt.Errorf("list aged chats (%s agents): %w", arm.match, aerr))
+				continue
+			}
+			if more {
+				left = append(left, arm)
+			}
+		}
+		arms = left
 	}
-	return normal, internal, errors.Join(errs...)
+	// The time running out is how a long backlog ends a pass, not a failure; a
+	// shutdown is neither.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		s.logger.Info("retention: chats sweep stopped at retention.max_pass_duration; the rest waits for the next pass",
+			"max_pass_duration", s.maxPass, "sessions", normalArm.pruned, "internal_sessions", internalArm.pruned)
+	}
+	return normalArm.pruned, internalArm.pruned, errors.Join(errs...)
 }
 
-// pruneSessionBatch lists one batch of aged, all-terminal, non-pinned sessions
-// matching the agent filter and cascade-deletes each (session + runs + events).
+// chatArm is one of sweepChatsOnce's two passes and how far it has come.
 //
-// export gates the export-then-delete step for THIS arm: with export=false the
-// batch is deleted outright whatever the mode says. That is not a shortcut — it
-// is the internal arm's decision, and it lives here as a parameter so the export
-// and no-export arms cannot drift apart in the delete path.
+// export gates the export-then-delete step: with export=false the batch is
+// deleted outright whatever the mode says. That is not a shortcut — it is the
+// internal arm's decision, and it lives here as a field so the export and
+// no-export arms cannot drift apart in the delete path.
+type chatArm struct {
+	cutoff time.Time
+	match  store.SessionAgentMatch
+	export bool
+
+	pruned int
+	// left holds the sessions this pass listed and did not delete. The query
+	// returns the oldest first, so they come back at the head of every list.
+	left map[string]bool
+}
+
+// pruneSessionBatch lists the arm's next batch of aged, all-terminal,
+// non-pinned sessions and cascade-deletes each (session + runs + events). more
+// reports whether another batch is worth asking for: this one was full and
+// something in it was deleted. A full batch where every session failed (an
+// export directory out of space) ends the arm for this pass.
 //
 // Shares the caller's deadline: once it expires every remaining
 // export/DeleteAgedSession would fail with the same ctx error, so the loop
-// stops cleanly and returns what it finished. The next tick resumes from where
-// this one stopped (the list is re-queried).
-func (s *Sweeper) pruneSessionBatch(ctx context.Context, cutoff time.Time, match store.SessionAgentMatch, agents []string, export bool) (int, error) {
-	sessions, err := s.store.PrunableAgedSessions(ctx, cutoff, match, agents, chatsPruneBatch)
+// stops cleanly. The next tick resumes from where this one stopped (the list is
+// re-queried).
+func (s *Sweeper) pruneSessionBatch(ctx context.Context, arm *chatArm) (more bool, err error) {
+	// Room for the ones left behind, or a batch of them would hide the rest.
+	limit := s.chatsBatch + len(arm.left)
+	sessions, err := s.store.PrunableAgedSessions(ctx, arm.cutoff, arm.match, s.internalAgents, limit)
 	if err != nil {
-		return 0, err
+		if ctx.Err() != nil {
+			return false, nil
+		}
+		return false, err
 	}
-	pruned := 0
+	before := arm.pruned
 	for _, sid := range sessions {
 		if ctx.Err() != nil {
-			break
+			return false, nil
 		}
-		doExport := export && s.chatsMode == "export+prune"
-		if doExport {
-			// A no-trace chat is deleted at its age and never exported: the
-			// file would hold only markers, but "not retained" means no copy
-			// is made of it at all. A session that cannot be read is left for
-			// the next tick — deleting it unexported could lose an ordinary
-			// chat, and exporting it could copy a no-trace one.
-			sess, err := s.store.GetSession(ctx, sid)
-			if err != nil {
-				s.logger.Warn("retention: read chat session failed, skipping", "session_id", sid, "err", err)
-				continue
-			}
-			doExport = sess.Retention != retentionmode.None
-		}
-		if doExport {
-			if err := s.exportSession(ctx, sid); err != nil {
-				// Never delete a session we failed to export — retry next tick.
-				s.logger.Error("retention: export chat session failed, skipping delete", "session_id", sid, "err", err)
-				continue
-			}
-		}
-		if s.dryRun {
-			// Preview only: count what WOULD be deleted (export, if any, has run —
-			// mirroring the defs dry-run), touch no rows.
-			pruned++
+		if arm.left[sid] {
 			continue
 		}
-		// SNAPSHOT BEFORE ARCHIVE. A fact's reference to this session's turns is
-		// about to dangle, so the span is copied onto the fact first. Ordered this
-		// way deliberately: a crash here leaves a live source and a fact that can
-		// be snapshotted again next tick, where the other order leaves a fact with
-		// neither the reference nor the span.
-		//
-		// Never fatal to the delete. The session is aged out either way, and a
-		// snapshot that could not run is a fact with coarser provenance — not a
-		// reason to keep every aged chat forever.
-		s.snapshotSpansBeforeArchive(ctx, sid)
-		if err := s.store.DeleteAgedSession(ctx, sid); err != nil {
-			s.logger.Error("retention: delete chat session failed", "session_id", sid, "err", err)
+		if s.pruneSession(ctx, sid, arm) {
+			arm.pruned++
 			continue
 		}
-		pruned++
+		if arm.left == nil {
+			arm.left = map[string]bool{}
+		}
+		arm.left[sid] = true
 	}
-	return pruned, nil
+	// A dry run deletes nothing, so its next list would be this one again: it
+	// previews one batch.
+	return !s.dryRun && len(sessions) >= limit && arm.pruned > before, nil
+}
+
+// pruneSession exports (when the arm does) and deletes one session. It reports
+// whether the session went, or under a dry run would have.
+func (s *Sweeper) pruneSession(ctx context.Context, sid string, arm *chatArm) bool {
+	doExport := arm.export && s.chatsMode == "export+prune"
+	if doExport {
+		// A no-trace chat is deleted at its age and never exported: the
+		// file would hold only markers, but "not retained" means no copy
+		// is made of it at all. A session that cannot be read is left for
+		// the next tick — deleting it unexported could lose an ordinary
+		// chat, and exporting it could copy a no-trace one.
+		sess, err := s.store.GetSession(ctx, sid)
+		if err != nil {
+			s.logger.Warn("retention: read chat session failed, skipping", "session_id", sid, "err", err)
+			return false
+		}
+		doExport = sess.Retention != retentionmode.None
+	}
+	if doExport {
+		if err := s.exportSession(ctx, sid); err != nil {
+			// Never delete a session we failed to export — retry next tick.
+			s.logger.Error("retention: export chat session failed, skipping delete", "session_id", sid, "err", err)
+			return false
+		}
+	}
+	if s.dryRun {
+		// Preview only: count what WOULD be deleted (export, if any, has run —
+		// mirroring the defs dry-run), touch no rows.
+		return true
+	}
+	// SNAPSHOT BEFORE ARCHIVE. A fact's reference to this session's turns is
+	// about to dangle, so the span is copied onto the fact first. Ordered this
+	// way deliberately: a crash here leaves a live source and a fact that can
+	// be snapshotted again next tick, where the other order leaves a fact with
+	// neither the reference nor the span.
+	//
+	// Never fatal to the delete. The session is aged out either way, and a
+	// snapshot that could not run is a fact with coarser provenance — not a
+	// reason to keep every aged chat forever.
+	s.snapshotSpansBeforeArchive(ctx, sid)
+	deleted, err := s.store.DeleteAgedSession(ctx, sid, arm.cutoff)
+	if err != nil {
+		s.logger.Error("retention: delete chat session failed", "session_id", sid, "err", err)
+		return false
+	}
+	// Not deleted and no error: pinned or continued since it was listed.
+	return deleted
 }
 
 // sweepMemOnce reclaims a fully-retired agent's accumulated per-scope data (RFC

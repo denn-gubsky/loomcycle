@@ -30,6 +30,7 @@ Each family's `mode` is `off` (the default), `prune` or `export+prune`; any othe
 |---|---|---|
 | `retention.enabled` | `false` | Starts the retention sweeper. |
 | `retention.interval` | `1h` | How often the retention sweeper runs. |
+| `retention.max_pass_duration` | `10m` | How long one pass goes on deleting aged chats. It works in batches of 500 until none is left or the time is up; the rest waits for the next pass. At least `1s`. |
 | `retention.export_dir` | none | Where `export+prune` writes what `defs`, `chats`, `mem` and `empty_dossier` delete. |
 | `retention.defs.mode` | `off` | Prunes old versions of substrate definitions. |
 | `retention.defs.max_age` | required when the mode deletes | Only versions older than this are eligible; `0s` = any age. |

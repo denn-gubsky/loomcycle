@@ -1725,44 +1725,74 @@ func (s *Store) SetSessionMeta(ctx context.Context, sessionID string, p store.Se
 
 // DeleteSessionCascade: see the store.Store interface for the contract.
 func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) error {
-	return s.deleteSession(ctx, deleteAll, sessionID)
+	_, err := s.deleteSession(ctx, sessionID, nil)
+	return err
 }
 
 // DeleteAgedSession: see the store.Store interface for the contract.
-func (s *Store) DeleteAgedSession(ctx context.Context, sessionID string) error {
-	return s.deleteSession(ctx, deleteAged, sessionID)
+func (s *Store) DeleteAgedSession(ctx context.Context, sessionID string, olderThan time.Time) (bool, error) {
+	return s.deleteSession(ctx, sessionID, &olderThan)
 }
 
 // deleteSession deletes a session with its runs and what is stored about them.
+// With agedBefore it is chat retention's delete: only a session still prunable
+// at that cutoff goes, and false says it was not.
 //
 // The session row is locked first, as in DeleteRunSet and for its reason: no run
 // can be added to the session between reading its runs and deleting it. Such a
 // run would go by the foreign key's cascade, leaving its other rows behind.
-func (s *Store) deleteSession(ctx context.Context, aged bool, sessionID string) error {
+func (s *Store) deleteSession(ctx context.Context, sessionID string, agedBefore *time.Time) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin delete-session tx: %w", err)
+		return false, fmt.Errorf("begin delete-session tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE`, sessionID); err != nil {
-		return fmt.Errorf("delete session: lock: %w", err)
+		return false, fmt.Errorf("delete session: lock: %w", err)
+	}
+	aged := deleteAll
+	if agedBefore != nil {
+		aged = deleteAged
+		// A statement of its own, after the lock: its snapshot then holds every
+		// run and pin committed before the lock was granted. One row always: with
+		// no run, or a pinned or missing session, it says no.
+		nTerm := len(store.TerminalRunStatuses)
+		args := append(store.TerminalRunStatusArgs(), *agedBefore, sessionID)
+		id := "$" + strconv.Itoa(nTerm+2)
+		var still bool
+		if err := tx.QueryRow(ctx,
+			`SELECT COUNT(*) > 0
+			    AND COALESCE(SUM(CASE WHEN status NOT IN (`+pgPlaceholders(1, nTerm)+`)
+			                            OR pause_state IN ('paused', 'pausing')
+			                          THEN 1 ELSE 0 END), 0) = 0
+			    AND COALESCE(MAX(completed_at) < $`+strconv.Itoa(nTerm+1)+`, FALSE)
+			   FROM runs WHERE session_id = `+id+`
+			    AND EXISTS (SELECT 1 FROM sessions WHERE id = `+id+` AND NOT pinned)`, args...).Scan(&still); err != nil {
+			return false, fmt.Errorf("delete aged session: check: %w", err)
+		}
+		if !still {
+			return false, nil
+		}
 	}
 	rows, err := tx.Query(ctx, `SELECT id FROM runs WHERE session_id = $1`, sessionID)
 	if err != nil {
-		return fmt.Errorf("delete session: list runs: %w", err)
+		return false, fmt.Errorf("delete session: list runs: %w", err)
 	}
 	runIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return fmt.Errorf("delete session: list runs: %w", err)
+		return false, fmt.Errorf("delete session: list runs: %w", err)
 	}
 	var counts store.RunSetDeletion
 	if err := deleteRunRows(ctx, tx, aged, runIDs, &counts); err != nil {
-		return fmt.Errorf("delete session: %w", err)
+		return false, fmt.Errorf("delete session: %w", err)
 	}
 	if err := deleteSessionRows(ctx, tx, aged, []string{sessionID}, &counts); err != nil {
-		return fmt.Errorf("delete session: %w", err)
+		return false, fmt.Errorf("delete session: %w", err)
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("delete session: commit: %w", err)
+	}
+	return true, nil
 }
 
 // GetTranscript returns every event for the session, ordered by seq.
