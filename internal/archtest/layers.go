@@ -260,6 +260,8 @@ var layers = []layer{
 		// Persistence and the run state kept on it.
 		name: "L3 storage",
 		subsystems: []string{
+			// Which rows of a transcript a retried model call voided (RFC JL).
+			"internal/attempts",
 			// The store-backed audit chain (RFC FZ Part E): signs, verifies
 			// and prunes rows the store keeps. Package audit (the event and
 			// the file sink) stays in L0 so everything may record to it.
@@ -454,6 +456,7 @@ var allowedSideways = []subsystemEdge{
 
 	// L3: store is the base of the layer; coord sits on it, and the run-state
 	// services sit on both.
+	{"internal/attempts", "internal/store"},
 	{"internal/auditchain", "internal/store"},
 	{"internal/authwatch", "internal/store"},
 	{"internal/awaited", "internal/store"},
