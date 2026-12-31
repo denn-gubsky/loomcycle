@@ -55,6 +55,8 @@ type Config struct {
 	Skills      map[string]SkillSpec `yaml:"skills,omitempty"`
 	MCPServers  map[string]MCPServer `yaml:"mcp_servers"`
 	Concurrency Concurrency          `yaml:"concurrency"`
+	// MCP bounds the connections to those servers; see MCPConfig.
+	MCP MCPConfig `yaml:"mcp,omitempty"`
 
 	// ContextPlugins is the runtime-wide chain of context-transform plugins
 	// (RFC Z / F43) — fast, built-in transforms applied to a COPY of the
@@ -594,6 +596,11 @@ type StorageConfig struct {
 	// SqlMemMaxOpenTxns (at least 1), resolved by sqlmem. The default ("")
 	// tenant is exempt and keeps the full cap.
 	SqlMemMaxOpenTxnsPerTenant int `yaml:"sqlmem_max_open_txns_per_tenant"`
+	// SqlMemMaxScopePools is how many scopes' connection pools the postgres
+	// tier keeps open on this replica, each at most two connections. Past it
+	// the idle one unused longest is closed; one in use never is, so more
+	// scopes busy at once than this open more. Default 32.
+	SqlMemMaxScopePools int `yaml:"sqlmem_max_scope_pools"`
 	// SqlMemMaxTxnDepth caps the SAVEPOINT nesting depth of one explicit
 	// transaction (Phase 3b): a nested sql_begin past this errors, bounding the
 	// in-memory savepoint stack a looping agent can grow. Default 16. 0 =
@@ -4594,6 +4601,12 @@ type Concurrency struct {
 	// places one (tenant, user) holds in the queue for a run slot (runs
 	// naming no user share their tenant's), so one caller cannot fill it.
 	MaxQueuedRunsPerUser int `yaml:"max_queued_runs_per_user"`
+	// MaxParkedRuns is how many runs on this replica may have lent their slot
+	// while they wait for a person, those woken and waiting for a slot again
+	// included. Each is a goroutine and a conversation in memory. Past it a
+	// waiting run keeps its slot, and takes one of MaxConcurrentRuns from runs
+	// that work. Default 512.
+	MaxParkedRuns int `yaml:"max_parked_runs"`
 	// ProviderQueueDepth is how many requests that hold NO run slot may wait
 	// for a capped provider (max_concurrent / lanes) at once. 0 (default) =
 	// inherit MaxQueueDepth.
@@ -6081,6 +6094,7 @@ func applyEnvSQLMem(cfg *Config) {
 	}
 	// SAVEPOINT nesting depth cap (Phase 3b). Bounds the in-memory savepoint
 	// stack per transaction; a nested sql_begin past it errors.
+	applyCapacityDefaults(cfg)
 	if cfg.Storage.SqlMemMaxTxnDepth == 0 {
 		cfg.Storage.SqlMemMaxTxnDepth = 16
 	}
@@ -8931,7 +8945,7 @@ func validateRuntimeBounds(c *Config) error {
 	if c.Concurrency.MaxQueueDepth < 0 {
 		return fmt.Errorf("concurrency.max_queue_depth must be >= 0")
 	}
-	return nil
+	return validateCapacity(c)
 }
 
 // validateEnvPolicy checks the private-host allowlists against the network

@@ -291,7 +291,7 @@ func TestRunSlot_ParkedRunsDoNotCountAgainstTheQueueBound(t *testing.T) {
 // leaves is used again.
 func TestRunSlot_ParkedRunsAreBounded(t *testing.T) {
 	s := New(1, 1, 0)
-	s.parked = maxParked - 1
+	s.parked = DefaultMaxParked - 1
 	first, endFirst := admitWithSlot(t, s, "", "alice")
 	if !first.LendParked() {
 		t.Fatal("the last place was refused")
@@ -300,13 +300,13 @@ func TestRunSlot_ParkedRunsAreBounded(t *testing.T) {
 	if second.LendParked() || second.Lent() {
 		t.Fatal("lent past maxParked")
 	}
-	wantSlots(t, s, 1, 0, maxParked, maxParked)
+	wantSlots(t, s, 1, 0, DefaultMaxParked, DefaultMaxParked)
 	endFirst()
 	if !second.LendParked() {
 		t.Fatal("refused with a place free")
 	}
 	endSecond()
-	wantSlots(t, s, 0, 0, maxParked-1, maxParked-1)
+	wantSlots(t, s, 0, 0, DefaultMaxParked-1, DefaultMaxParked-1)
 }
 
 // A parked run takes its slot back with the queue full, keeps its per-user
@@ -654,7 +654,7 @@ func TestRunSlot_AHoldIsRefusedAtTheBoundOnWaitingRuns(t *testing.T) {
 	_, endOther := admitWithSlot(t, s, "", "bob")
 	defer endOther()
 	s.mu.Lock()
-	s.parked = maxParked
+	s.parked = DefaultMaxParked
 	s.mu.Unlock()
 	if _, err := holdWithin(rs, time.Minute); !errors.Is(err, ErrSlotUnavailable) {
 		t.Fatalf("Hold at the bound = %v, want ErrSlotUnavailable", err)
@@ -712,4 +712,34 @@ func TestRunSlot_HoldsReclaimsAndEndsLeaveNothingCounted(t *testing.T) {
 	}
 	wg.Wait()
 	wantSlots(t, s, 0, 0, 0, 0)
+}
+
+// WithParkedCap moves the bound both ways while runs are parked: a lowered one
+// takes nothing back, and 0 is the default.
+func TestRunSlot_TheParkedBoundIsASetting(t *testing.T) {
+	s := New(1, 1, 0).WithParkedCap(1)
+	first, endFirst := admitWithSlot(t, s, "", "alice")
+	defer endFirst()
+	if !first.LendParked() {
+		t.Fatal("the only place was refused")
+	}
+	second, endSecond := admitWithSlot(t, s, "", "bob")
+	defer endSecond()
+	if second.LendParked() {
+		t.Fatal("lent past a bound of 1")
+	}
+	if st := s.Stats(); st.ParkedPlaces != 1 || st.ParkedMax != 1 {
+		t.Errorf("stats = %d of %d places, want 1 of 1", st.ParkedPlaces, st.ParkedMax)
+	}
+	s.WithParkedCap(2)
+	if !second.LendParked() {
+		t.Fatal("refused after the bound was raised to 2")
+	}
+	s.WithParkedCap(1)
+	if !first.Lent() || !second.Lent() {
+		t.Error("lowering the bound took a slot back")
+	}
+	if s.WithParkedCap(0); s.Stats().ParkedMax != DefaultMaxParked {
+		t.Errorf("a bound of 0 = %d, want the default", s.Stats().ParkedMax)
+	}
 }

@@ -52,11 +52,25 @@ import (
 // work runs, and work that finds it lent waits for it in the same turn a woken
 // run takes, never ahead of one.
 
-// maxParked bounds the runs parked for a person with their slot lent, and those
-// woken and waiting for one, whoever's they are. Such a run is a goroutine and
-// its conversation in memory; past the bound a parking run keeps its slot, so
-// runs alive stay bounded.
-const maxParked = 512
+// DefaultMaxParked bounds the runs parked for a person with their slot lent, and
+// those woken and waiting for one, whoever's they are. Such a run is a goroutine
+// and its conversation in memory; past the bound a parking run keeps its slot,
+// so runs alive stay bounded. WithParkedCap changes it.
+const DefaultMaxParked = 512
+
+// WithParkedCap sets how many runs may be parked for a person with their slot
+// lent, or woken and waiting for one. n <= 0 is DefaultMaxParked. Lowered below
+// what is parked now, it takes nothing back: a run that parks next keeps its
+// slot until enough of them have ended or gone on.
+func (s *Semaphore) WithParkedCap(n int) *Semaphore {
+	if n <= 0 {
+		n = DefaultMaxParked
+	}
+	s.mu.Lock()
+	s.maxParked = n
+	s.mu.Unlock()
+	return s
+}
 
 // ErrSlotUnavailable is Hold's answer when as many runs as maxParked allows
 // already wait: the caller is told at once, not queued.
@@ -211,7 +225,7 @@ func (rs *RunSlot) LendParkedUnless(inUse func() bool) bool {
 	if rs.lent && rs.parked {
 		return true
 	}
-	if s.parked+s.woken >= maxParked {
+	if s.parked+s.woken >= s.maxParked {
 		return rs.lent
 	}
 	if rs.lent {
@@ -378,7 +392,7 @@ func (rs *RunSlot) enqueue(own bool) *slotWait {
 	defer s.mu.Unlock()
 	w := &semWaiter{ch: make(chan struct{}, 1), key: rs.who, woken: rs.parked || !own}
 	if w.woken {
-		if !rs.parked && s.parked+s.woken >= maxParked {
+		if !rs.parked && s.parked+s.woken >= s.maxParked {
 			return nil
 		}
 		s.woken++

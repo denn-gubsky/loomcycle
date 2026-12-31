@@ -1089,6 +1089,11 @@ concurrency:
   # max_concurrent_runs_per_user: 4
   # max_queued_runs_per_user: 16   # default; 0 refuses at once over the cap
 
+  # Runs waiting for a person (an idle chat, a held review) that may lend
+  # their slot meanwhile. Each keeps its conversation in memory. Past it a
+  # waiting run keeps its slot.
+  # max_parked_runs: 512
+
   # Requests sent directly, outside any run (the LLM gateway, embeddings,
   # decide, image describe), that may wait for a capped provider. Default 0 =
   # max_queue_depth; past it the request is refused instead of queueing.

@@ -147,6 +147,12 @@ func (s *Server) renderMetricsProm(w http.ResponseWriter, view promView) {
 	writeGauge(w, "loomcycle_concurrency_lent",
 		"Admitted runs that lent their slot while they wait: for a provider lane (these count against the queue bound with the queued runs) or for a person (these do not).",
 		replicaLabels, float64(semStats.Lent))
+	writeGauge(w, "loomcycle_concurrency_parked",
+		"Places taken by runs that lent their slot to wait for a person, or were woken and wait for one again.",
+		replicaLabels, float64(semStats.ParkedPlaces))
+	writeGauge(w, "loomcycle_concurrency_parked_max",
+		"Places for such runs (concurrency.max_parked_runs). Past it a waiting run keeps its slot.",
+		replicaLabels, float64(semStats.ParkedMax))
 
 	// TODO(RFC BL): per-scope memory footprint gauge (row count / bytes per
 	// scope). Deferred from PR6 — there is no cheap all-scopes footprint source:
