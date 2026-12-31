@@ -153,7 +153,7 @@ Delivery is at least once. An endpoint may receive the same delivery twice, with
 
 `send` checks the parameters and the body at once, so an agent learns immediately that a body fails the schema. With an `idempotency_key`, a second `send` from the same run tree to the same webhook returns the first delivery.
 
-Each replica makes up to 16 attempts at once, of which one tenant has at most 8. One tenant's slow or silent endpoint therefore cannot hold back other tenants' deliveries. A tenant with no attempt in progress gets the next free one. Two tenants with silent endpoints can still fill all 16; a third then waits for one attempt to end, at most the 60 s timeout. With 16 or more such tenants, each holding one attempt, another tenant's deliveries can wait much longer, because their older deliveries go first.
+Each replica makes up to `outbound_webhooks.concurrency` attempts at once (default 16), of which one tenant has at most half. One tenant's slow or silent endpoint therefore cannot hold back other tenants' deliveries. A tenant with no attempt in progress gets the next free one. Two tenants with silent endpoints can still fill all 16; a third then waits for one attempt to end, at most the 60 s timeout. With 16 or more such tenants, each holding one attempt, another tenant's deliveries can wait much longer, because their older deliveries go first.
 
 A queued delivery outlives its run. The definition version is fixed when the delivery is queued.
 

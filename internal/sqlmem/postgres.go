@@ -67,13 +67,13 @@ import (
 // has no network path to the aux DB regardless.
 
 // pgAdminMaxConns bounds the admin pool (provisioning + drop only — not the hot
-// path). pgScopeConnLRU bounds how many per-scope connection pools stay open at
-// once; the least-recently-used idle one is closed on overflow (mirrors the
+// path). DefaultMaxScopePools bounds how many per-scope connection pools stay open
+// at once (Config.MaxScopePools); the least-recently-used idle one is closed on overflow (mirrors the
 // sqlite handle LRU). Each is a separate database, so a busy runtime touches far
 // fewer distinct scopes than the cap within any short window.
 const (
-	pgAdminMaxConns = 4
-	pgScopeConnLRU  = 32
+	pgAdminMaxConns      = 4
+	DefaultMaxScopePools = 32
 )
 
 // scopeConn is one live per-scope connection pool (authenticated as the scope
@@ -164,6 +164,9 @@ func NewPostgres(ctx context.Context, cfg Config) (*Manager, error) {
 func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, error) {
 	if strings.TrimSpace(cfg.PgDSN) == "" {
 		return nil, fmt.Errorf("sqlmem: postgres tier requires a non-empty aux DSN (LOOMCYCLE_SQLMEM_PG_DSN)")
+	}
+	if cfg.MaxScopePools <= 0 {
+		cfg.MaxScopePools = DefaultMaxScopePools
 	}
 	baseCfg, err := pgx.ParseConfig(cfg.PgDSN)
 	if err != nil {
@@ -726,7 +729,7 @@ func (b *postgresBackend) finalizeScope(sc *scopeConn) {
 // evictScopesLocked retires the least-recently-used IDLE scope pool while the
 // set exceeds the cap. Caller holds b.mu. An in-use pool is never chosen.
 func (b *postgresBackend) evictScopesLocked() {
-	for len(b.scopes) > pgScopeConnLRU {
+	for len(b.scopes) > b.cfg.MaxScopePools {
 		var lru string
 		var lruUsed uint64
 		for role, sc := range b.scopes {

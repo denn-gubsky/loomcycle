@@ -240,8 +240,9 @@ func (b *boot) wireCredentials() {
 	// shared by lease, so no lock and no leader.
 	b.webhookOutbox = webhookout.NewOutbox(webhookout.OutboxConfig{
 		Store: storeIface, Sender: webhookSender, Limiter: webhookLimiter,
-		Retention: time.Duration(cfg.OutboundWebhooks.Resolved().DeliveredRetentionDays) * 24 * time.Hour,
-		Jitter:    func() float64 { return 0.8 + 0.4*rand.Float64() },
+		Concurrency: cfg.OutboundWebhooks.Resolved().Concurrency,
+		Retention:   time.Duration(cfg.OutboundWebhooks.Resolved().DeliveredRetentionDays) * 24 * time.Hour,
+		Jitter:      func() float64 { return 0.8 + 0.4*rand.Float64() },
 		Audit: func(l webhookout.Line) {
 			if b.webhookOutAudit != nil {
 				b.webhookOutAudit(l)
