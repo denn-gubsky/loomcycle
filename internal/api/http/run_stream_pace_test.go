@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
@@ -431,7 +432,9 @@ func TestRunStream_TheRecheckIsNotSessionActivity(t *testing.T) {
 	if !lastSeen().Equal(seen) {
 		t.Error("authenticating for a re-check moved the session's last activity")
 	}
-	reauth := connector.StreamReauthFrom(s.withRunStreamReauth(r.WithContext(auth.WithPrincipal(ctx, p))))
+	// The mode and the principal as authMiddleware stamps them on a request.
+	admitted := auth.WithPrincipal(authz.WithMode(ctx, authz.ModeCompat), p)
+	reauth := connector.StreamReauthFrom(s.withRunStreamReauth(r.WithContext(admitted)))
 	if _, err := reauth(ctx); err != nil {
 		t.Fatalf("re-check of a live session: %v", err)
 	}

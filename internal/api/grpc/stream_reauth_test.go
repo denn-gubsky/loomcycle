@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -26,6 +27,7 @@ func TestStreamAuthInterceptor_CarriesTheCredentialsRecheck(t *testing.T) {
 	p := auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsRead}}
 	known, open := true, false
 	s := &Server{
+		aclMode:           authz.ModeCompat,
 		authConfigured:    func(context.Context) bool { return !open },
 		principalResolver: func(context.Context, string) (auth.Principal, bool) { return p, known },
 	}
