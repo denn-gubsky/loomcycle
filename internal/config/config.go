@@ -6092,9 +6092,9 @@ func applyEnvSQLMem(cfg *Config) {
 	if cfg.Storage.SqlMemMaxOpenTxns == 0 {
 		cfg.Storage.SqlMemMaxOpenTxns = 64
 	}
+	applyCapacityDefaults(cfg)
 	// SAVEPOINT nesting depth cap (Phase 3b). Bounds the in-memory savepoint
 	// stack per transaction; a nested sql_begin past it errors.
-	applyCapacityDefaults(cfg)
 	if cfg.Storage.SqlMemMaxTxnDepth == 0 {
 		cfg.Storage.SqlMemMaxTxnDepth = 16
 	}
