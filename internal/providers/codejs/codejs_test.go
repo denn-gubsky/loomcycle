@@ -647,3 +647,71 @@ func TestCodeJS_Compile_Hash(t *testing.T) {
 		t.Errorf("hash should be a stable 64-hex sha256; got %q / %q", h1, h2)
 	}
 }
+
+// A run resumed from its stored transcript finds a secret of an earlier call
+// masked in the record. The script computes the real one again, and the replay
+// goes on; a difference anywhere else still fails loud.
+func TestCodeJS_ReplayAcceptsAMaskedSecretInTheRecord(t *testing.T) {
+	root := writeAgent(t, "masked", `function run(){ var v = Memory.set({key:"a", scope:"user", value:{password:"hunter2", headers:{Authorization:"Bearer abc"}}}); return {final_text: String(v)}; }`)
+	p := newTestProvider(root)
+	ctx := providers.WithRunMeta(context.Background(), providers.RunMeta{AgentName: "masked"})
+	for _, tc := range []struct {
+		key  string
+		fail bool
+	}{{"a", false}, {"b", true}} {
+		recorded := `{"op":"set","scope":"user","key":"` + tc.key + `","value":{"password":"[redacted]","headers":{"Authorization":"Bearer [redacted]"}}}`
+		ch, err := p.Call(ctx, providers.Request{
+			Tools: []providers.ToolSpec{{Name: "Memory"}},
+			Messages: []providers.Message{
+				{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "go"}}},
+				{Role: "assistant", Content: []providers.ContentBlock{{Type: "tool_use", ToolUseID: "cj-1-0", ToolName: "Memory", ToolInput: json.RawMessage(recorded)}}},
+				{Role: "user", Content: []providers.ContentBlock{{Type: "tool_result", ToolUseID: "cj-1-0", Text: "stored"}}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gotErr, text string
+		for ev := range ch {
+			switch ev.Type {
+			case providers.EventError:
+				gotErr = ev.Error
+			case providers.EventText:
+				text += ev.Text
+			}
+		}
+		if diverged := strings.Contains(gotErr, "code_agent_replay_divergence"); diverged != tc.fail || !tc.fail && text != "stored" {
+			t.Errorf("key %s: err=%q text=%q, want divergence %v", tc.key, gotErr, text, tc.fail)
+		}
+	}
+}
+
+func TestMatchesRecorded(t *testing.T) {
+	for _, tc := range []struct {
+		recorded, replayed string
+		want               bool
+	}{
+		// What a stored CredentialDef create has always looked like.
+		{`{"op":"create","value":"[redacted]"}`, `{"value":"s3cret","op":"create"}`, true},
+		{`{"h":["Bearer [redacted]",1,null,true]}`, `{"h":["Bearer abc",1,null,true]}`, true},
+		{`{"a":"[redacted]"}`, `{"a":"[redacted]"}`, true},
+		{`{"h":"Bearer [redacted]"}`, `{"h":"Basic abc"}`, false},
+		{`{"a":"[redacted]"}`, `{"a":12}`, false},
+		{`{"a":"[redacted]"}`, `{"a":{"b":"c"}}`, false},
+		{`{"a":"[redacted]"}`, `{"b":"x"}`, false},
+		{`{"a":"[redacted]"}`, `{"a":"x","b":1}`, false},
+		{`{"a":"[redacted]","n":1}`, `{"a":"x","n":2}`, false},
+		{`{"a":"[redacted]","n":null}`, `{"a":"x","n":[]}`, false},
+		{`["[redacted]","x"]`, `["y"]`, false},
+		// Only the whole string: another marker, or text around it, is compared.
+		{`{"a":"x [redacted]"}`, `{"a":"x y"}`, false},
+		{`{"a":"[redacted] x"}`, `{"a":"y x"}`, false},
+		{`{"a":"[redacted:NAME]"}`, `{"a":"y"}`, false},
+		// The marker excuses the record, never the replayed input.
+		{`{"a":"y"}`, `{"a":"[redacted]"}`, false},
+	} {
+		if got := matchesRecorded(json.RawMessage(tc.recorded), json.RawMessage(tc.replayed)); got != tc.want {
+			t.Errorf("matchesRecorded(%s, %s) = %v, want %v", tc.recorded, tc.replayed, got, tc.want)
+		}
+	}
+}

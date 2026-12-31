@@ -486,13 +486,24 @@ func (r *Redactor) String(s string) string {
 	return s
 }
 
-// Bytes redacts a JSON tool input (json.RawMessage). It walks the JSON and
-// redacts every string LEAF via String, then re-marshals — so the output is
-// always valid JSON (re-marshal handles escaping) and the secret, which is most
-// often a bare string value (a token inlined in a Bash command string), is
-// masked without risk of breaking structure. A non-JSON input (should not occur
-// for tool inputs) is returned unchanged rather than risk corrupting the event.
-func (r *Redactor) Bytes(b []byte) []byte {
+// Bytes redacts a JSON document. It walks the JSON and redacts every string
+// LEAF via String, then re-marshals — so the output is always valid JSON
+// (re-marshal handles escaping) and the secret, which is most often a bare
+// string value (a token inlined in a Bash command string), is masked without
+// risk of breaking structure. A non-JSON input is returned unchanged rather than
+// risk corrupting the event.
+//
+// It never judges a string by the name of its member: the runtime reads back
+// much of what is stored through it (a run's result, its state, its metadata)
+// and works with the values. For a tool call's input use ToolInput.
+func (r *Redactor) Bytes(b []byte) []byte { return r.redactJSON(b, false) }
+
+// ToolInput is Bytes for a tool call's input, which is kept as a record of the
+// call: with patterns on it also masks a string by the NAME of the member that
+// holds it ({"password":"…"}; see members.go).
+func (r *Redactor) ToolInput(b []byte) []byte { return r.redactJSON(b, true) }
+
+func (r *Redactor) redactJSON(b []byte, byName bool) []byte {
 	if !r.Enabled() || len(b) == 0 {
 		return b
 	}
@@ -500,7 +511,8 @@ func (r *Redactor) Bytes(b []byte) []byte {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return b // not the expected JSON shape — leave it rather than corrupt it
 	}
-	out, err := json.Marshal(r.redactValue(v))
+	// Names are a heuristic, so they follow the pattern tier's switch.
+	out, err := json.Marshal(r.redactValue(v, byName && len(r.patterns) > 0, nil))
 	if err != nil {
 		return b // never drop the event over a redaction failure
 	}
@@ -509,19 +521,31 @@ func (r *Redactor) Bytes(b []byte) []byte {
 
 // redactValue walks a decoded JSON value, redacting string leaves in place.
 // Object KEYS are not redacted (a key named "password" is not itself a secret;
-// its string value is redacted as a leaf).
-func (r *Redactor) redactValue(v any) any {
+// its string value is). With byName, mask is what the enclosing member's name
+// asks of a string (nil: nothing); it reaches through lists, and an object's
+// members are judged by their own names instead.
+func (r *Redactor) redactValue(v any, byName bool, mask func(string) string) any {
 	switch t := v.(type) {
 	case string:
-		return r.String(t)
+		// The leaf rules first: mask only ever narrows what they leave, so a
+		// name can never make the output reveal more.
+		s := r.String(t)
+		if mask != nil {
+			s = mask(s)
+		}
+		return s
 	case map[string]any:
 		for k, val := range t {
-			t[k] = r.redactValue(val)
+			var m func(string) string
+			if byName {
+				m = memberMask(k)
+			}
+			t[k] = r.redactValue(val, byName, m)
 		}
 		return t
 	case []any:
 		for i, val := range t {
-			t[i] = r.redactValue(val)
+			t[i] = r.redactValue(val, byName, mask)
 		}
 		return t
 	default:

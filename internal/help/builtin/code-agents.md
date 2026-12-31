@@ -343,8 +343,8 @@ behaviour is unsurprising.
 run's identity and the anchor from its start time. A resume in a *different*
 process (restart, replica handoff) re-derives both from the continuation's own
 identity/start, so a code-agent that feeds `Math.random()` / `Date.now()` into
-a **tool input** (e.g. a key or idempotency token) would compute a different
-input on resume. That no longer corrupts silently: the replay divergence guard
+a **tool input** (e.g. a record key or a file name) would compute a different
+input on resume. With one exception, below, that does not corrupt silently: the replay divergence guard
 compares each replayed call's input against the recorded one and fails loud
 with `code_agent_replay_divergence` rather than feeding a stale result into the
 JS. For code-agents that must resume deterministically across processes, set
@@ -352,6 +352,17 @@ JS. For code-agents that must resume deterministically across processes, set
 constants for **all** runs, so the continuation re-derives identical values),
 or keep clock/RNG values out of tool inputs (read a real per-call value from a
 tool — it is recorded — rather than from `Date.now()`).
+
+**The exception: a masked value.** The stored transcript holds a secret as
+`[redacted]`, and masks a tool input's member by its name, so
+`idempotency_token` and `reset_token` are masked too. The guard cannot compare
+such a value: on a resume, `[redacted]` (or a scheme and `[redacted]`) matches
+whatever string the script computes there. So if a script derives a
+secret-named value from `Date.now()` or `Math.random()`, passes it to a tool,
+is resumed from the stored transcript, and then uses the value again, the
+recorded result is replayed and the script goes on with a **different** value,
+with no error. Set `deterministic: true`, or do not derive secret-named values
+from the clock or the RNG.
 
 This is reproducible *replay*, not "the world stopped": tool / MCP results are
 recorded and replayed identically, but the upstream service that produced them
@@ -380,7 +391,8 @@ tests and snapshot equality.
   for the glue-logic design center; heavy compute belongs in an MCP server.
   (This is why determinism is always-on above — replay must reproduce the
   same call sequence; a non-deterministic divergence fails loud as
-  `code_agent_replay_divergence`.)
+  `code_agent_replay_divergence`, except in a masked value — see
+  **Determinism** above.)
 - **No iteration cap — the run timeout is the bound.** Each loop turn advances
   a code-agent's replay by exactly one tool call, so the LLM agents'
   `MaxIterations` soft-cap (default 16) would be unusable here — it would stop

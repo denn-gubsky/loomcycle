@@ -222,12 +222,12 @@ func (s *Server) resumedAncestorNeverCaptures(ctx context.Context, run store.Run
 
 // redactToolArgs masks a tool call's arguments as the stored transcript masks
 // them: the credential and crypto tools' secret fields by name, then every
-// string leaf through the redactor. Arguments that are not JSON are masked as
-// text (Bytes would hand them back unchanged).
+// string through the redactor. Arguments that are not JSON are masked as text
+// (ToolInput would hand them back unchanged).
 func redactToolArgs(r *redact.Redactor, tool string, args []byte) []byte {
 	masked := maskCredentialCreateValue(tool, args)
 	if json.Valid(masked) {
-		return r.Bytes(masked)
+		return r.ToolInput(masked)
 	}
 	return []byte(r.String(string(masked)))
 }

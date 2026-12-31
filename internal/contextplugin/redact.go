@@ -70,7 +70,7 @@ func (p *redactPlugin) redactBlock(b providers.ContentBlock) (providers.ContentB
 		}
 	}
 	if p.redactToolInput && len(b.ToolInput) > 0 {
-		if rb := p.r.Bytes(b.ToolInput); !bytes.Equal(rb, b.ToolInput) {
+		if rb := p.r.ToolInput(b.ToolInput); !bytes.Equal(rb, b.ToolInput) {
 			b.ToolInput = rb
 			changed = true
 		}
