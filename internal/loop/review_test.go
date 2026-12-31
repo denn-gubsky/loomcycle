@@ -99,7 +99,20 @@ func startReviewRun(t *testing.T, ctx context.Context, mutate func(*RunOptions))
 	if mutate != nil {
 		mutate(&opts)
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	// The run must not outlive its test: one left on its way into a park reads
+	// parkHeartbeatInterval while a later test sets it.
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Error("the run did not end when its test did")
+		}
+	})
 	go func() {
+		defer close(ended)
 		res, err := Run(ctx, opts)
 		r.done <- runOutcome{res, err}
 	}()

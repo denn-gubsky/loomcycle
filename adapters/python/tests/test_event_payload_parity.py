@@ -155,3 +155,19 @@ def test_team_progress_is_decoded_with_its_takes():
     k = got.takes[0]
     assert (k.from_, k.on, k.to, k.taken, k.max_takes) == ("review", "pushback:rework", "develop", 1, 3)
     assert AgentEvent._from_proto(pb.Event(type="text", text="x")).team_progress is None
+
+
+def test_a_voided_attempt_is_told():
+    # A model call that broke mid-answer is sent again; the client has to clear
+    # what it had shown.
+    retry = pb.Event(type="retry", retry=pb.Retry(provider="p", attempt=1, discards_attempt=True))
+    assert AgentEvent._from_proto(retry).retry.discards_attempt is True
+
+    ev = pb.Event(type="provider_fallback", fallback=pb.FallbackInfo(
+        failed_provider="a", failed_model="m", new_provider="b", new_model="n",
+        attempt=1, user_tier="high", reason="retryable", cause_error="cut", discards_attempt=True,
+    ))
+    got = AgentEvent._from_proto(ev).fallback
+    assert (got.failed_provider, got.new_provider, got.new_model) == ("a", "b", "n")
+    assert got.attempt == 1 and got.reason == "retryable" and got.discards_attempt is True
+    assert AgentEvent._from_proto(pb.Event(type="text", text="x")).fallback is None

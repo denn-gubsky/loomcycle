@@ -801,6 +801,8 @@ type chunk struct {
 		FinishReason string     `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *chunkUsage `json:"usage"`
+	// Error is a failure reported after the 200 went out; see frameError.
+	Error json.RawMessage `json:"error"`
 }
 
 // chunkUsage is the usage object on the last chunk. prompt_tokens is the
@@ -864,6 +866,9 @@ func streamEvents(stream *providers.EventStream, body io.ReadCloser, credSource,
 
 	tools := map[int]*toolAccumulator{}
 	var stopReason string
+	// finished: a finish marker arrived, a finish_reason or [DONE]. Either is
+	// enough, since compatible servers may leave one out.
+	var finished bool
 	var usage *providers.Usage
 	// model is the wire-resolved alias captured from the first
 	// chunk that carries one. Stamped onto Usage when the usage
@@ -915,12 +920,21 @@ func streamEvents(stream *providers.EventStream, body io.ReadCloser, credSource,
 		}
 		payload := bytes.TrimSpace(line[len("data:"):])
 		if string(payload) == "[DONE]" {
+			finished = true
 			break
 		}
 
 		var c chunk
 		if err := json.Unmarshal(payload, &c); err != nil {
-			continue // skip malformed frames; final usage frame may be malformed in cancelled streams
+			stream.SkippedFrame(err)
+			continue // the final usage frame may be malformed in cancelled streams
+		}
+		if status, msg, ok := frameError(c.Error); ok {
+			// Tool calls gathered so far are dropped: the last may be
+			// half-written, and the turn failed.
+			_ = flushText()
+			stream.ProviderFailed(status, msg)
+			return
 		}
 		if c.Model != "" && model == "" {
 			model = c.Model
@@ -964,6 +978,7 @@ func streamEvents(stream *providers.EventStream, body io.ReadCloser, credSource,
 				}
 			}
 			if ch.FinishReason != "" {
+				finished = true
 				stopReason = mapStopReason(ch.FinishReason)
 			}
 		}
@@ -980,6 +995,18 @@ func streamEvents(stream *providers.EventStream, body io.ReadCloser, credSource,
 		_ = flushText()
 		stream.ReadFailed(err)
 		return
+	}
+
+	// A clean end of the body before the marker: the connection was closed on
+	// an unfinished answer. Reported as done, the run completed on a part of
+	// it, and could run a tool with half of its arguments.
+	if !finished {
+		_ = flushText()
+		stream.Truncated("the response stream ended without a finish_reason or [DONE] (the model did not finish)")
+		return
+	}
+	if stopReason == "" { // [DONE] alone
+		stopReason = "end_turn"
 	}
 
 	// Flush any text still buffered by the coalescer before tool_call /

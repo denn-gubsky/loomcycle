@@ -58,7 +58,7 @@ func TestResidentCut_AnEndedChildsCutEndingIsMarkedFromItsTombstoneAndRow(t *tes
 	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	rc := &residentChild{runID: "r_gone", agentName: "cutpartial", state: "completed", turnStop: "max_tokens"}
-	rc.buf.WriteString("left half")
+	rc.buf.Observe(providers.Event{Type: providers.EventText, Text: "left half"})
 	_, _, err := srv.handBackEnding(ctx, "r_gone", rc.tombstone(time.Now()))
 	var cut *builtin.ChildCutError
 	if !errors.As(err, &cut) || cut.Reason() != "max_tokens" || !strings.Contains(cut.Output, "left half") {

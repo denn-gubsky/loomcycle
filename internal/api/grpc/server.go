@@ -2392,6 +2392,17 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			Attempt:  int32(ev.Retry.Attempt),
 			WaitMs:   ev.Retry.WaitMs,
 			Reason:   ev.Retry.Reason,
+
+			DiscardsAttempt: ev.Retry.DiscardsAttempt,
+		}
+	}
+	if fb := ev.Fallback; fb != nil {
+		out.Fallback = &loomcyclepb.FallbackInfo{
+			FailedProvider: fb.FailedProvider, FailedModel: fb.FailedModel,
+			NewProvider: fb.NewProvider, NewModel: fb.NewModel,
+			Attempt: int32(fb.Attempt), UserTier: fb.UserTier,
+			Reason: fb.Reason, CauseError: fb.CauseError,
+			DiscardsAttempt: fb.DiscardsAttempt,
 		}
 	}
 	// RFC AW — the token-budget crossing payload on type=limit frames. Type is

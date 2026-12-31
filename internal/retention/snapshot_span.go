@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -131,7 +132,7 @@ func (s *Sweeper) fillEmptySpans(ctx context.Context, key sqlmem.ScopeKey, runID
 // rather than like a different format that happens to live in the same column.
 func renderTranscriptSpan(events []store.Event) string {
 	var b strings.Builder
-	for _, ev := range events {
+	for _, ev := range attempts.Kept(events) {
 		var text string
 		switch ev.Type {
 		case "user_input":

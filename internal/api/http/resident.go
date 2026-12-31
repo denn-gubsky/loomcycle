@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -121,9 +122,9 @@ type residentChild struct {
 	notCaptured   bool          // its agent never captures content: its turns are marked when handed back
 
 	mu         sync.Mutex
-	buf        strings.Builder // assistant text accumulated for the CURRENT turn
-	state      string          // "awaiting_input" | "completed" | "failed"
-	turnDone   chan struct{}   // closed once when the current turn parks or the run ends
+	buf        attempts.Text // assistant text accumulated for the CURRENT turn
+	state      string        // "awaiting_input" | "completed" | "failed"
+	turnDone   chan struct{} // closed once when the current turn parks or the run ends
 	turnClosed bool
 	running    bool      // a turn is in flight (between beginTurn and park/terminal) — RFC BK P2
 	lastUsed   time.Time // the idle clock: open/send/poll/cancel and a turn's end
@@ -186,12 +187,6 @@ func (rc *residentChild) beginTurnLocked(now time.Time) <-chan struct{} {
 	return rc.turnDone
 }
 
-func (rc *residentChild) appendText(t string) {
-	rc.mu.Lock()
-	rc.buf.WriteString(t)
-	rc.mu.Unlock()
-}
-
 // endTurn records the turn's terminal state and wakes the waiter exactly once.
 // Idempotent per turn: the park boundary (fwd) and the loop-exit both call it;
 // whichever comes first wins, the second is a no-op. The idle clock restarts
@@ -216,6 +211,9 @@ func (rc *residentChild) endTurn(state string) {
 // text for the current turn, and the awaiting_input boundary ends the turn and
 // wakes the waiter.
 func (rc *residentChild) observe(ev providers.Event) {
+	rc.mu.Lock()
+	rc.buf.Observe(ev)
+	rc.mu.Unlock()
 	switch ev.Type {
 	case providers.EventSteer:
 		// The child took an instruction. A send made here began its turn
@@ -228,8 +226,6 @@ func (rc *residentChild) observe(ev providers.Event) {
 			rc.beginTurnLocked(time.Now())
 		}
 		rc.mu.Unlock()
-	case providers.EventText:
-		rc.appendText(ev.Text)
 	case providers.EventAwaitingInput:
 		rc.mu.Lock()
 		startup := rc.startupPark
