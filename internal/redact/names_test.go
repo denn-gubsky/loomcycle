@@ -132,6 +132,8 @@ func TestRedactor_MasksLongSecretNames(t *testing.T) {
 		{`max_tokens: db_password=v1`, `max_tokens: db_password=[redacted]`},
 		{`token_count: db_password=v1`, `token_count: db_password=[redacted]`},
 		// No exemption by the look of a value.
+		{`bot_token=$cred:tg/realsecret`, `bot_token=[redacted]`},
+		{`bot_token=$cred:`, `bot_token=[redacted]`},
 		{`DB_PASSWORD={secret`, `DB_PASSWORD=[redacted]`},
 		{`DB_PASSWORD=$ecret`, `DB_PASSWORD=[redacted]`},
 		{`DB_PASSWORD=true`, `DB_PASSWORD=[redacted]`},
@@ -158,13 +160,36 @@ func TestRedactor_LeavesNamesThatHoldNoSecretAlone(t *testing.T) {
 		`max_token: 5`, `min_token: 5`, `next_page_token: CAUQAA`, `nextToken: CAUQAA`, `continuation_token: CAUQAA`,
 		`token_count: 12`, `bearer_token_env: GITHUB_PAT`, `token_type=bearer`, `token_url=https://idp.example.com/t`,
 		`token_uri=x`, `token_endpoint=x`, `password_file=/run/secrets/db`, `token_path=/x`, `secret_name=db`, `token_id=7`,
-		`password_hint=blue`, `password_hint_shown=true`, `password_enabled: yes`, `access_token_expires_in: 3600`, `token_created_at: 1`,
+		`token_usage: 12`, `token_limit=4096`, `token_limits: 1`, `token_budget: 5000`, `token_suffix: ab12`,
+		`{"bot_token":"$cred:tg"}`, `bot_token=$cred:tg`, `password_hint=blue`, `password_hint_shown=true`, `password_enabled: yes`, `access_token_expires_in: 3600`, `token_created_at: 1`,
 		`secretary: Alice`, `tokenizer=bpe`, `monkey=banana`, `keyboard: us`, `key: value`, `primary_key=id1`, `cache_key: v1`,
 		`PWD=/Users/me/work`, `OLDPWD=/tmp`,
 	} {
 		if got := r.String(in); got != in {
 			t.Errorf("changed %q -> %q", in, got)
 		}
+	}
+}
+
+// Paging and sync cursors come out exactly as with the old rules: a model that
+// cannot read one cannot ask for the next page.
+func TestRedactor_LeavesCursorsAsBefore(t *testing.T) {
+	r := New(nil, true)
+	for _, in := range []string{
+		`X-Ms-Continuationtoken: abc123`, `x-ms-continuation-token: abc123`,
+		`{"@odata.nextLink":"https://graph.microsoft.com/v1.0/users?$top=5&$skiptoken=RFNwdAIAAQ"}`,
+		`{"@odata.deltaLink":"https://graph.microsoft.com/v1.0/users/delta?$deltatoken=RFNwdAIAAQ"}`,
+		`{"nextSyncToken":"CPDAlvWDx70C","syncToken":"abc"}`, `"PaginationToken": "abc"`, `pagination_token=abc`,
+		`{"resumeToken":"abc"}`, `resume_token: abc`, `cursor_token: abc`, `nexttoken=abc`, `pagetoken=abc`, `{"nextPageToken":"abc"}`,
+		`delta_token: abc`, `skip_token: abc`,
+	} {
+		if got, was := r.String(in), oldString(in); got != was {
+			t.Errorf("String(%q)\n got  %q\n want %q", in, got, was)
+		}
+	}
+	// The hyphen form was masked before, and one other word is no cursor.
+	if got := r.String(`X-Bot-Token: abc bottoken=abc`); got != `X-Bot-Token: [redacted] bottoken=[redacted]` {
+		t.Errorf("a token that is no cursor was kept: %q", got)
 	}
 }
 

@@ -9,8 +9,8 @@ import (
 // its key, and _ is a word character, so it misses OPENAI_API_KEY=,
 // DB_PASSWORD= and client_secret=. maskLongNames applies the same separators
 // and the same value class to those names. What it does not do is judge the
-// value: that is deliberate, since every exemption for a value is a way around
-// the rule.
+// value (a complete $cred: reference aside): that is deliberate, since every
+// exemption for a value is a way around the rule.
 
 // maxNameLen bounds the walk back over a name, which keeps the scan linear.
 const maxNameLen = 128
@@ -19,6 +19,10 @@ const maxNameLen = 128
 // it is structure ("client_secret":{"type":…), and masking it would break the
 // document.
 var jsonNonStringRe = regexp.MustCompile(`^(?:\{|(?:true|false|null|-?[0-9][0-9.eE+-]{0,30})(?:[\s,}\]]|$))`)
+
+// credRefRe matches a value that is one complete credential reference, which
+// names a stored credential and holds none.
+var credRefRe = regexp.MustCompile(`^\$cred:[A-Za-z0-9_-]{1,128}$`)
 
 // maskLongNames masks the value of each pair whose name isSecretName. It
 // looks at each : and = and takes the name before it and the value after it.
@@ -47,7 +51,7 @@ func maskLongNames(s string) string {
 		if n := strings.IndexAny(s[start:], " \t\r\n\f\v\"',}[]\\"); n >= 0 {
 			end = start + n
 		}
-		if end == start {
+		if end == start || credRefRe.MatchString(s[start:end]) {
 			continue
 		}
 		b.WriteString(s[last:start])
@@ -119,12 +123,14 @@ var (
 	// other key (primary_key, cache_key) is an identifier.
 	secretKeyWords = wordSet("api secret access private signing encryption master")
 
-	// cursorWords make a following "token" a count or a place in a list.
-	cursorWords = wordSet("max min page next continuation")
+	// cursorWords make a following "token" a count or a place in a list, also
+	// in one word ($skiptoken). A client must read a cursor to ask for the
+	// next page, and the outbound redact plugin runs over what the model reads.
+	cursorWords = wordSet("max min page next continuation sync delta skip pagination cursor resume")
 
 	// descriptorWords, as a name's last word, say that the value is about a
 	// secret: token_count, client_secret_env, password_hint_shown.
-	descriptorWords = wordSet("count env type url uri endpoint file path name id hint shown enabled in at")
+	descriptorWords = wordSet("count env type url uri endpoint file path name id hint shown enabled in at usage limit limits budget suffix")
 )
 
 // isSecretName reports whether a word of name says its value is a secret:
@@ -142,7 +148,7 @@ func isSecretName(name string) bool {
 		case w == "key" && secretKeyWords[prev],
 			w == "pwd" && prev != "",
 			w == "token" && !cursorWords[prev],
-			w != "token" && strings.HasSuffix(w, "token"),
+			w != "token" && strings.HasSuffix(w, "token") && !cursorWords[strings.TrimSuffix(w, "token")],
 			strings.HasSuffix(w, "secret"), strings.HasSuffix(w, "password"),
 			strings.HasSuffix(w, "passwd"), strings.HasSuffix(w, "passphrase"),
 			strings.HasSuffix(w, "apikey"):
