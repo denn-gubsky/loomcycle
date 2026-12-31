@@ -8,13 +8,31 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
 
+// errNoConfig: the server holds no config to decide authentication from.
+var errNoConfig = errors.New("no configuration loaded")
+
+// observeAuth asks the open-mode decision for what it remembers (authSeen), not
+// for its answer: a token change calls it, so a mint is noticed before the next
+// request. A server with no config has no decision to remember.
+func (s *Server) observeAuth(ctx context.Context) {
+	if s.cfg() != nil {
+		s.authConfigured(ctx)
+	}
+}
+
 // authConfiguredUnder is authConfiguredErr against a given config, so a config
 // reload can ask what the candidate would decide before it is swapped in.
 //
 // Principals count whether or not their secret resolved: an inert declaration
 // still says the operator meant auth to be on, and reading it as open mode
 // would serve every route to anyone because one env var was unset.
+//
+// A nil config is an error, not "off": what it would have said is unknown, so
+// the request path fails closed and the boot check refuses.
 func (s *Server) authConfiguredUnder(ctx context.Context, cfg *config.Config) (bool, error) {
+	if cfg == nil {
+		return false, errNoConfig
+	}
 	if cfg.Env.AuthToken != "" || cfg.DeclaresPrincipals() {
 		return true, nil
 	}

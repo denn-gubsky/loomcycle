@@ -387,7 +387,7 @@ func (s *Server) invalidateTokenCache(ctx context.Context) {
 	// A mint may have turned authentication on: remember it now, not at the
 	// next request, which may come after the token is gone. The mint is done,
 	// so its caller hanging up must not lose this.
-	s.authConfigured(context.WithoutCancel(ctx))
+	s.observeAuth(context.WithoutCancel(ctx))
 	if s.backplane != nil {
 		// Payload is a sentinel — subscribers flush their whole cache
 		// (a mutation can change any resolution, incl. the legacy gate).
@@ -415,7 +415,7 @@ func (s *Server) SubscribeTokenInvalidations(ctx context.Context, bp coord.Backp
 				s.tokenCache.flush()
 				s.tenantPolicyCache.flush()
 				s.codeAuthors.PrincipalsChanged(ctx)
-				s.authConfigured(ctx) // as invalidateTokenCache
+				s.observeAuth(ctx) // as invalidateTokenCache
 			})
 		}
 	})

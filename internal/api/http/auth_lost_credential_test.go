@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 )
@@ -122,5 +123,31 @@ func TestAuthMiddleware_NeverAuthenticatedStaysOpen(t *testing.T) {
 		if !reached {
 			t.Fatalf("open mode refused a request: %d", rec.Code)
 		}
+	}
+}
+
+// A server with no config cannot tell whether authentication is on: the decision
+// is an error and reads as on, never a panic and never open mode. A token change
+// on it (the erasure path makes one) goes through as well.
+func TestAuthConfigured_NoConfigFailsClosed(t *testing.T) {
+	_, st := tokenAuthServer(t, "")
+	for name, s := range map[string]*Server{
+		"no holder":    {store: st},
+		"empty holder": {store: st, cfgHolder: config.NewHolder(nil)},
+		"no store":     {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s.invalidateTokenCache(ctx)
+			if s.authSeen.Load() {
+				t.Error("a server with no config remembered authentication as on")
+			}
+			if on, err := s.AuthConfiguredErr(ctx); err == nil || on {
+				t.Errorf("AuthConfiguredErr = (%v, %v), want an error", on, err)
+			}
+			if !s.AuthConfigured(ctx) {
+				t.Error("AuthConfigured = false with no config: that is open mode")
+			}
+		})
 	}
 }
