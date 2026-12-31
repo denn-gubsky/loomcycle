@@ -299,15 +299,21 @@ func TestRedactor_FenceTagsSurviveEveryPattern(t *testing.T) {
 		{"github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV", "pat github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV", "github_pat_"},
 		{"glpat-abcdEFGH1234ijklMNOP5678", "lab glpat-abcdEFGH1234ijklMNOP5678", "glpat-"},
 		{"supersecretvalue123", "password=supersecretvalue123", "password="},
+		{"dXNlcjpwYXNz", "Authorization: Basic dXNlcjpwYXNz", "Authorization: Basic"},
+		{fakePEMBody, "-----BEGIN PRIVATE KEY-----\n" + fakePEMBody, "-----BEGIN PRIVATE KEY-----"},
+		{"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.FAKEsignature", "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.FAKEsignature", "eyJhbGciOiJIUzI1NiJ9."},
+		{fakeGoogle, "google " + fakeGoogle, "AIza"},
+		{fakeStripe("sk"), "stripe " + fakeStripe("sk"), "sk_live_"},
+		{"supersecretvalue123", "DB_PASSWORD=supersecretvalue123", "DB_PASSWORD="},
 	}
-	if len(cases) != len(patternRules) {
-		t.Fatalf("%d cases for %d pattern rules: add a case for the new rule", len(cases), len(patternRules))
+	if len(cases) != len(allRules) {
+		t.Fatalf("%d cases for %d pattern rules: add a case for the new rule", len(cases), len(allRules))
 	}
 	r := New(nil, true)
 	for i, tc := range cases {
 		t.Run(tc.secret, func(t *testing.T) {
-			if !patternRules[i].re.MatchString(tc.line) {
-				t.Fatalf("case %d does not exercise rule %d (%s)", i, i, patternRules[i].re)
+			if allRules[i].apply(tc.line) == tc.line {
+				t.Fatalf("case %d does not exercise rule %d (%v)", i, i, allRules[i].re)
 			}
 			body := fence.EscapeUntrusted(tc.line + "\n" + tc.dangling)
 			prompt := "Summarise this token:\n<web_content>\n" + body + "\n</web_content>\nReply to the user only."
