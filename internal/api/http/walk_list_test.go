@@ -137,11 +137,57 @@ func TestListWalks_ShowsOnlyWalksTheCallerMayRead(t *testing.T) {
 	}
 }
 
+// The walks of one board chunk are found by what the server recorded when they
+// started, under the listing's own visibility rule.
+func TestListWalks_FindsEveryWalkOfABoardChunk(t *testing.T) {
+	srv, mux := runReadServer(t)
+	open := func(tenant, user string, board *builtin.WalkBoard, labels map[string]string) string {
+		t.Helper()
+		ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{UserID: user, TenantID: tenant, AgentID: "caller"})
+		_, id, finish, err := srv.openTeamWalkRun(ctx, builtin.WalkRunSpec{Name: "dev", Detach: true, Board: board, Labels: labels})
+		if err != nil {
+			t.Fatal(err)
+		}
+		finish(builtin.WalkEnd{Terminal: "done"})
+		return id
+	}
+	c1 := func(resumed string) *builtin.WalkBoard {
+		return &builtin.WalkBoard{Scope: "tenant", ChunkID: "c1", ResumedFrom: resumed}
+	}
+	first, again := open("acme", "alice", c1(""), nil), open("acme", "bob", c1("qa"), nil)
+	open("acme", "alice", &builtin.WalkBoard{Scope: "tenant", ChunkID: "c2"}, nil)
+	open("acme", "alice", nil, map[string]string{"board_chunk_id": "c1"}) // a label claims nothing
+	open("evil", "alice", c1(""), nil)
+
+	op := principalCtx("acme", "op", auth.ScopeTenant)
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		q    url.Values
+		want []string
+	}{
+		{"operator", op, url.Values{"board_chunk_id": {"c1"}}, sorted(first, again)},
+		{"operator_with_scope", op, url.Values{"board_chunk_id": {"c1"}, "board_scope": {"tenant"}}, sorted(first, again)},
+		{"another_scope", op, url.Values{"board_chunk_id": {"c1"}, "board_scope": {"user"}}, []string{}},
+		{"member", principalCtx("acme", "alice", auth.ScopeUser), url.Values{"board_chunk_id": {"c1"}}, sorted(first)},
+	} {
+		code, page, body := listWalksAs(t, mux, tc.ctx, tc.q)
+		if code != http.StatusOK || !slices.Equal(walkIDs(page), tc.want) {
+			t.Errorf("%s: %d, walks %v, want %v (%s)", tc.name, code, walkIDs(page), tc.want, body)
+		}
+	}
+	res, err := srv.ListWalks(op, connector.WalkFilter{BoardChunkID: "c1", BoardScope: "tenant"})
+	if err != nil || len(res.Runs) != 2 {
+		t.Errorf("connector ListWalks = %+v, %v; want the same two walks", res, err)
+	}
+}
+
 func TestListWalks_RefusesAFilterNoWalkCouldMatch(t *testing.T) {
 	_, mux := runReadServer(t)
 	for q, want := range map[string]string{
 		"label=project": "invalid_filter", "label=Project:p": "invalid_filter", "label=project:": "invalid_filter",
 		"label=project:a&label=project:b": "invalid_filter", "status=done": "invalid_filter",
+		"board_scope=tenant": "invalid_filter", "board_chunk_id=c&board_scope=global": "invalid_filter", "board_chunk_id=a%00": "invalid_filter",
 		"limit=0": "invalid_filter", "limit=101": "invalid_filter", "limit=x": "invalid_filter", "cursor=x": "invalid_cursor",
 	} {
 		v, _ := url.ParseQuery(q)
