@@ -220,6 +220,9 @@ export const agentDefRegistry: DefRegistry = {
         { key: "state_schema", label: "State schema", group: "context", type: "json", hint: "JSON Schema each state patch is validated against in stateful mode. Optional." },
         { key: "on_invalid_patch", label: "On invalid patch", group: "context", type: "enum", options: ["retry", "fail"], hint: "Whether a schema-invalid state patch is retried or ends the run." },
         { key: "max_patch_retries", label: "Max patch retries", group: "context", type: "int", min: 0, hint: "How many times an invalid state patch is re-prompted." },
+        // JSON, not nested controls: the block's presence is the grant, and a
+        // nested object control cannot write an empty block.
+        { key: "evict", label: "Evict tool results", group: "context", type: "json", hint: "Lets the agent take tool results out of its own context. {} grants it; {\"apply\": \"now\"} or {\"apply\": \"deferred\"} sets when the text is replaced.", placeholder: "{}" },
       ] },
     { key: "compaction", label: "Compaction", group: "context", type: "object",
       hint: "Summarise older turns once the context fills. Mutually exclusive with recap mode.",

@@ -445,6 +445,13 @@ type Context struct {
 	MaxPatchRetries *int           `json:"max_patch_retries,omitempty"`
 	Recall          *bool          `json:"recall,omitempty"`
 	HarvestToMemory *bool          `json:"harvest_to_memory,omitempty"`
+	Evict           *ContextEvict  `json:"evict,omitempty"`
+}
+
+// ContextEvict mirrors config.ContextEvict. A present but empty block hashes
+// as `"evict":{}`, not as absent: its presence is the grant.
+type ContextEvict struct {
+	Apply *string `json:"apply,omitempty"`
 }
 
 // CoreBlock mirrors config.CoreBlock locally so the agents package stays
