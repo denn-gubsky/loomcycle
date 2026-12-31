@@ -34,8 +34,8 @@
 //	│              FinishRun (writes terminal status)                 │
 //	│                          │                                     │
 //	│                          ▼                                     │
-//	│              Deregister(agentID)  ← `defer` so even panics      │
-//	│                                     deregister cleanly         │
+//	│              release()  ← what Register returned, deferred so   │
+//	│                           even panics release cleanly          │
 //	└────────────────────────────────────────────────────────────────┘
 //
 // Cancel from a separate request:
@@ -86,13 +86,19 @@ type Entry struct {
 	ParentAgentID string
 	StartedAt     time.Time
 	cancelFn      context.CancelCauseFunc
+	// reg is this registration's identity: what Register's release compares,
+	// so it removes its own entry and no later one under the same agent id.
+	reg *registration
 }
+
+// registration is one Register call. Non-empty, so that no two share an address.
+type registration struct{ _ byte }
 
 // CancelResult is what Cancel returns: whether the cancel actually
 // fired, the reason text recorded, and the agent_ids of every direct
 // or transitive child that was cancelled as part of the cascade.
 //
-// Idempotency: a Cancel of an already-deregistered agent_id returns
+// Idempotency: a Cancel of an already-released agent_id returns
 // {Cancelled: false, Cascaded: nil} — the caller's HTTP response
 // becomes "already terminated" with whatever status the store records.
 type CancelResult struct {
@@ -142,42 +148,49 @@ func (r *Registry) SetClusterCanceller(c ClusterCanceller) {
 }
 
 // Register adds an agent_id → entry mapping. Returns ErrInUse if the
-// agent_id is already mapped to an active run. The caller MUST call
-// Deregister when the run terminates (typically via `defer` so even
-// panics clean up).
+// agent_id is already mapped to an active run. The caller MUST call the
+// returned release when the run terminates (typically via `defer` so even
+// panics clean up); it is nil when Register fails.
+//
+// release removes only the entry this call added. A cancel frees the agent_id
+// at once, while the cancelled run is still winding down, so a new run may hold
+// the id by the time the old one's teardown runs; removing by id took the new
+// run's entry away, and no cancel, wall-clock limit or cascade reached it.
+// Idempotent, and a no-op once a cancel removed the entry.
 //
 // The cancelFn passed in must be the result of context.WithCancelCause
 // — Cancel invokes it with ErrCancelledByAPI as the cause.
-func (r *Registry) Register(e Entry, cancelFn context.CancelCauseFunc) error {
+func (r *Registry) Register(e Entry, cancelFn context.CancelCauseFunc) (release func(), err error) {
 	if e.AgentID == "" {
-		return errors.New("registry: agent_id is required")
+		return nil, errors.New("registry: agent_id is required")
 	}
 	if cancelFn == nil {
-		return errors.New("registry: cancelFn is required")
+		return nil, errors.New("registry: cancelFn is required")
 	}
 	e.cancelFn = cancelFn
+	e.reg = &registration{}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, exists := r.entries[e.AgentID]; exists {
-		return ErrInUse
+		return nil, ErrInUse
 	}
 	r.entries[e.AgentID] = e
-	return nil
+	return func() { r.release(e.AgentID, e.reg) }, nil
 }
 
-// Deregister removes an agent_id from the registry. Idempotent — a
-// deregister of an unknown id is a no-op (typically the run was
-// already cancelled and the cancel path removed the entry).
-func (r *Registry) Deregister(agentID string) {
+// release removes the entry under agentID if it is still registration reg.
+func (r *Registry) release(agentID string, reg *registration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.entries, agentID)
+	if cur, ok := r.entries[agentID]; ok && cur.reg == reg {
+		delete(r.entries, agentID)
+	}
 }
 
 // Get returns the entry for an agent_id, or zero value + false. Used
 // by the GET /v1/agents/{agent_id} endpoint to determine "is this run
 // still in flight?" — when present, the answer is yes (the live entry
-// has not been deregistered). When absent, the endpoint falls back to
+// has not been released). When absent, the endpoint falls back to
 // the store to surface the terminal status.
 func (r *Registry) Get(agentID string) (Entry, bool) {
 	r.mu.RLock()
@@ -270,7 +283,7 @@ func (r *Registry) cancelLocal(agentID, onlyRunID, reason string) (CancelResult,
 // release-then-fire pattern (snapshot under RLock, then call
 // cancelFns outside the lock). Holding the lock while invoking
 // cancelFns would deadlock if a cancelFn synchronously triggers
-// Deregister via run goroutine cleanup.
+// release via run goroutine cleanup.
 func (r *Registry) Cancel(agentID, reason string) (CancelResult, bool) {
 	cause := ErrCancelledByAPI
 	if reason != "" {

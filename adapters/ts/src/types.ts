@@ -2717,6 +2717,11 @@ export interface WalksPage {
 export interface ListWalksOptions {
   /** A walk must have every one of these labels, each with exactly this value. */
   labels?: Record<string, string>;
+  /** Only the walks started on this Document chunk (`board_chunk_id` of a team
+   *  run). A server older than this filter ignores it and lists every walk. */
+  boardChunkId?: string;
+  /** The chunk's Document scope. Refused without `boardChunkId`. */
+  boardScope?: "agent" | "user" | "tenant";
   team?: string;
   /** One status or several (a walk in any of them). Omitted: every status. */
   status?: AgentStatus | AgentStatus[];

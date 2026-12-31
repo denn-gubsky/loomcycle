@@ -103,9 +103,11 @@ func TestGrpcRequiredScopeForRPC_RFCAFTenantPlane(t *testing.T) {
 }
 
 func TestGrpcAuthenticate_OpenMode(t *testing.T) {
-	// authConfigured returns false → pass through even without a bearer.
+	// authConfigured returns false → a local call passes through even without
+	// a bearer.
 	s := &Server{authConfigured: func(context.Context) bool { return false }}
-	if _, err := s.authenticate(context.Background()); err != nil {
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(":authority", "127.0.0.1:8788"))
+	if _, err := s.authenticate(ctx); err != nil {
 		t.Errorf("open mode should pass through, got %v", err)
 	}
 }

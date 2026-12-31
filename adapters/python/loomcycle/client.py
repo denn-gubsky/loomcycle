@@ -383,6 +383,8 @@ class LoomcycleClient:
         tenant: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
+        board_chunk_id: str | None = None,
+        board_scope: str | None = None,
     ) -> Mapping[str, Any]:
         """One page of team walks, newest first: find a project's walks by the
         ``labels`` they were started with (all must match), by ``team`` or by
@@ -392,7 +394,10 @@ class LoomcycleClient:
         ``terminal``. You get the walks you may read, so a page can be short or
         empty: only ``next_cursor == ""`` is the end. ``limit`` defaults to 50,
         at most 100. ``tenant`` is an admin's focus and ignored for anyone
-        else."""
+        else. ``board_chunk_id`` lists the walks started on that Document chunk;
+        ``board_scope`` (agent, user or tenant) names its scope too and is
+        refused without it. A server older than this filter ignores both and
+        lists every walk."""
         try:
             resp = await self._stub.ListWalks(
                 pb.ListWalksRequest(
@@ -402,6 +407,8 @@ class LoomcycleClient:
                     tenant=tenant or "",
                     limit=limit or 0,
                     cursor=cursor or "",
+                    board_chunk_id=board_chunk_id or "",
+                    board_scope=board_scope or "",
                 ),
                 metadata=self._auth_metadata(),
             )

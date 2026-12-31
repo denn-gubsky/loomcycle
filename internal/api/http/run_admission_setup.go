@@ -347,7 +347,7 @@ func (a *runAdmission) wireRun() error {
 	// A run that queued was registered before it waited (admitRun's announce).
 	var regErr error
 	if !a.registered {
-		regErr = s.cancelReg.Register(cancel.Entry{
+		a.releaseCancel, regErr = s.cancelReg.Register(cancel.Entry{
 			AgentID:   a.agentID,
 			RunID:     a.runID,
 			SessionID: a.sessionID,
@@ -389,7 +389,7 @@ func (a *runAdmission) wireRun() error {
 	if !a.registered {
 		a.deferToEnd(func() {
 			if !a.handOff {
-				s.cancelReg.Deregister(a.agentID)
+				a.releaseCancel()
 			}
 		})
 	}
@@ -740,7 +740,7 @@ func (a *runAdmission) launch() error {
 				a.listener.stop()
 				a.deregSteer()
 				a.deregGate()
-				s.cancelReg.Deregister(a.agentID)
+				a.releaseCancel()
 				a.runSpan.End()
 				a.cancelFn(nil)
 				// A continuation's session is the run's until it ends: no

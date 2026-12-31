@@ -34,7 +34,7 @@ LB: round-robin or least-connections, any HTTP load balancer. **No sticky sessio
 | Memory, channels, agent_defs, interruptions | Existing substrate tables | v0.7.x–v0.9.x |
 | **Replica heartbeats** | `replicas` table; 30s tick; auto-deleted on shutdown | **v0.12.0** |
 | **Cross-replica cancel** | `loomcycle.cancel` LISTEN/NOTIFY + 5s ack timeout | **v0.12.2** |
-| **Cluster-wide pause state** | `runtime_state` singleton table + 1s cache + LISTEN/NOTIFY invalidation | **v0.12.3** |
+| **Cluster-wide pause state** | `runtime_state` singleton table, written first and by compare-and-swap; read on a LISTEN/NOTIFY message, on demand (1s cache), and every 3s | **v0.12.3** |
 | **Run-state SSE fanout** | `loomcycle.runstate` LISTEN/NOTIFY | **v0.12.3** |
 | **Channel notify fanout** | `loomcycle.channel` LISTEN/NOTIFY | **v0.12.3** |
 | **Per-user fairness** | `user_quotas` table with atomic UPDATE | **v0.12.1** |
@@ -150,7 +150,7 @@ Think before making `--ready` a container's own health check: an orchestrator th
 
 The table is not a promise about other releases: nothing tests an old binary against a newer schema. Plan every upgrade with downtime.
 
-1. Pause the cluster, so that running agents stop at a safe point and no new run starts. Any replica accepts the call, and the others follow within a second. The call waits for running agents to park.
+1. Pause the cluster, so that running agents stop at a safe point and no new run starts. Any replica accepts the call, and the others follow at once, or within about 3 seconds if the message to them is lost. The call waits for running agents to park.
 
    ```bash
    curl -X POST -H "Authorization: Bearer $TOKEN" https://lb.example.com/v1/_pause
@@ -271,7 +271,9 @@ Every replica's heartbeat is old at that moment, though every replica lives. So 
 
 6. **Cancel ack timeout is 5 seconds.** A cancel request that doesn't get an ack within 5s returns `{cancelled: false, reason: "owner_replica_unreachable"}` and suggests checking `_health`.
 
-7. **Pause cache TTL is 1 second.** Worst case 1s lag between a pause request and a remote replica refusing new runs.
+7. **The database row decides whether the cluster is paused.** A pause or resume writes it first. If the write fails, the call returns an error (`pause_failed` / `resume_failed`) and nothing changes on any replica; send it again. If two replicas are asked at the same moment, one wins and the other answers 409.
+   - **Lag:** the other replicas are told at once. One that misses the message refuses new runs within a second of the next request, and stops or wakes its running agents within about 3 seconds.
+   - **A replica that dies during a pause** leaves the cluster `pausing`. Any other replica accepts the resume.
 
 8. **Steering routes to the replica that owns the run.** `POST /v1/runs/{id}/input`, retune and the run-config reads can land on any replica; one that does not own the run forwards the call to the owner over the backplane and waits for its ack, with the same timeout as cancel. If the owner does not answer in time, the message is reported as not delivered and can be sent again. (The cluster-wide hook registry that used to be listed here was removed in v1.97.0; a run fires the hooks on its agent definition, on whichever replica runs it.)
 

@@ -2362,7 +2362,8 @@ export class LoomcycleClient {
   }
 
   /** One page of team walks, newest first: find a project's walks by the
-   *  `labels` they were started with, by team or by status. Each row is a
+   *  `labels` they were started with, by the board chunk they were started
+   *  on (`boardChunkId`), by team or by status. Each row is a
    *  walk's own run with its `team`, `parent_context.labels`, `team_progress`,
    *  `awaited_state` and `terminal`; read the run for its final text. You get
    *  the walks you may read: a tenant operator every walk of its tenant, anyone
@@ -2371,6 +2372,8 @@ export class LoomcycleClient {
   async listWalks(opts?: ListWalksOptions): Promise<WalksPage> {
     const params = new URLSearchParams();
     for (const [name, value] of Object.entries(opts?.labels ?? {})) params.append("label", `${name}:${value}`);
+    if (opts?.boardChunkId) params.set("board_chunk_id", opts.boardChunkId);
+    if (opts?.boardScope) params.set("board_scope", opts.boardScope);
     if (opts?.team) params.set("team", opts.team);
     for (const st of opts?.status === undefined ? [] : [opts.status].flat()) params.append("status", st);
     if (opts?.tenant) params.set("tenant", opts.tenant);

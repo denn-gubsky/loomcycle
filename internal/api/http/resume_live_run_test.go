@@ -114,7 +114,7 @@ func (s *replicaColumnStore) ListPausedRuns(ctx context.Context) ([]store.Run, e
 // resume: registered at run start and still there while it is parked.
 func holdInCancelRegistry(t *testing.T, srv *Server, run store.Run) {
 	t.Helper()
-	if err := srv.cancelReg.Register(cancel.Entry{AgentID: run.AgentID, RunID: run.ID, SessionID: run.SessionID, UserID: run.UserID, StartedAt: time.Now()}, func(error) {}); err != nil {
+	if _, err := srv.cancelReg.Register(cancel.Entry{AgentID: run.AgentID, RunID: run.ID, SessionID: run.SessionID, UserID: run.UserID, StartedAt: time.Now()}, func(error) {}); err != nil {
 		t.Fatal(err)
 	}
 }

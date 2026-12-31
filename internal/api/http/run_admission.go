@@ -78,8 +78,10 @@ type runAdmission struct {
 	cancelFn  context.CancelCauseFunc
 
 	registered bool
-	runSlot    *concurrency.RunSlot
-	release    func()
+	// releaseCancel gives back this run's own cancel registry entry.
+	releaseCancel func()
+	runSlot       *concurrency.RunSlot
+	release       func()
 	// volumes is what resolveVolumes read, for the run's policy.
 	volumes   tools.VolumePolicyValue
 	queued    *queuedRow
@@ -704,13 +706,14 @@ func (a *runAdmission) takeSlot() error {
 			return sid, rid, nil
 		},
 		announce: func(sessionID, runID string) error {
-			if err := s.cancelReg.Register(cancel.Entry{
+			release, err := s.cancelReg.Register(cancel.Entry{
 				AgentID: a.agentID, RunID: runID, SessionID: sessionID,
 				UserID: a.effectiveUserID, StartedAt: time.Now(),
-			}, a.cancelFn); err != nil {
+			}, a.cancelFn)
+			if err != nil {
 				return err
 			}
-			a.registered = true
+			a.registered, a.releaseCancel = true, release
 			if a.cb.OnQueued != nil {
 				a.cb.OnQueued()
 			}
@@ -725,7 +728,7 @@ func (a *runAdmission) takeSlot() error {
 	if a.registered {
 		a.deferToEnd(func() {
 			if !a.handOff {
-				s.cancelReg.Deregister(a.agentID)
+				a.releaseCancel()
 			}
 		})
 	}

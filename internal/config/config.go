@@ -4891,7 +4891,8 @@ type Env struct {
 	// AllowOpenMode (LOOMCYCLE_ALLOW_OPEN_MODE=1) lets the server start in open
 	// mode — no LOOMCYCLE_AUTH_TOKEN and no admin operator token, so every route
 	// is unauthenticated — on a listener beyond loopback. Without it such a boot
-	// is refused (RFC ES #8); on loopback open mode needs no opt-in.
+	// is refused (RFC ES #8); on loopback open mode needs no opt-in, unless
+	// the store has ever held an admin operator token.
 	AllowOpenMode bool
 	// AllowShortSecrets (LOOMCYCLE_ALLOW_SHORT_SECRETS=1) lets the server start
 	// on a listener beyond loopback with a hand-set bearer secret under

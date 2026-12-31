@@ -59,11 +59,12 @@ func liveCancel(t *testing.T, httpSrv *lchttp.Server, st store.Store, agentID st
 	}
 	var cancelled atomic.Bool
 	reg := httpSrv.CancelRegistry()
-	if err := reg.Register(cancel.Entry{AgentID: agentID, RunID: run.ID, UserID: run.UserID, StartedAt: time.Now()},
-		func(error) { cancelled.Store(true) }); err != nil {
+	release, err := reg.Register(cancel.Entry{AgentID: agentID, RunID: run.ID, UserID: run.UserID, StartedAt: time.Now()},
+		func(error) { cancelled.Store(true) })
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { reg.Deregister(agentID) })
+	t.Cleanup(release)
 	return cancelled.Load
 }
 

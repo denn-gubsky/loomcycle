@@ -81,11 +81,34 @@ func TestGrpcListWalks_FiltersAndShowsOnlyWalksTheCallerMayRead(t *testing.T) {
 	}
 }
 
+func TestGrpcListWalks_FindsTheWalksOfABoardChunk(t *testing.T) {
+	adapter, st := tenantTestServer(t)
+	ctx := context.Background()
+	seedLabelledWalk(t, st, "acme", "alice", "dev", "p")
+	sess, err := st.CreateSession(ctx, "acme", "team:dev", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "team:dev", UserID: "alice", TenantID: "acme",
+		RunConfig: []byte(`{"team":{"board":{"scope":"tenant","chunk_id":"c1"}}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := scopedCtx("acme", "op", auth.ScopeTenant)
+	for scope, want := range map[string]int{"": 1, "tenant": 1, "user": 0} {
+		resp, err := adapter.ListWalks(op, &loomcyclepb.ListWalksRequest{BoardChunkId: "c1", BoardScope: scope})
+		if err != nil || len(resp.GetWalks()) != want || (want == 1 && resp.GetWalks()[0].GetRunId() != bound.ID) {
+			t.Errorf("scope %q: %v, %v; want %d walk", scope, resp.GetWalks(), err, want)
+		}
+	}
+}
+
 func TestGrpcListWalks_RefusesMalformedArguments(t *testing.T) {
 	adapter, _ := tenantTestServer(t)
 	for name, req := range map[string]*loomcyclepb.ListWalksRequest{
 		"label name": {Labels: map[string]string{"Project": "p"}}, "status": {Statuses: []string{"done"}},
 		"limit": {Limit: 101}, "negative limit": {Limit: -1}, "cursor": {Cursor: "x"},
+		"scope without a chunk": {BoardScope: "tenant"},
 	} {
 		if _, err := adapter.ListWalks(context.Background(), req); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("%s: err = %v, want InvalidArgument", name, err)

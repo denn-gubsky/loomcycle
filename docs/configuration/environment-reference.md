@@ -48,6 +48,8 @@ Stream timeouts, the Ollama `num_gpu` and hosted `num_ctx`, and the code-agent b
 | `LOOMCYCLE_MOCK_LATENCY_JITTER_MS` | `25` | Mock provider: random latency added on top. |
 | `LOOMCYCLE_MOCK_429_RATE` | `0` | Mock provider: fraction (0–1) of calls answered with a 429. `mock-stable` never fails. |
 | `LOOMCYCLE_MOCK_500_RATE` | `0` | Mock provider: fraction (0–1) of calls answered with a 500. |
+| `LOOMCYCLE_MOCK_STREAM_TOKENS` | `500` | Mock provider: tokens in an answer of its streaming models (`mock-chat`, `mock-fanout`, `mock-docwrite`). |
+| `LOOMCYCLE_MOCK_STREAM_RATE` | `20` | Mock provider: tokens a second those models stream. `0` streams without a pause. |
 | `LOOMCYCLE_EMBEDDER_STUB` | off | `1` registers the deterministic `stub` embedder used by tests. Not a real embedder; never set it in production. |
 | `LOOMCYCLE_CLASSIFIER_API_KEY` | — | Not a process variable: the credential name a tenant or user credential uses to key the memory classifier when its block sets `base_url` without `api_key_env`. |
 | `LOOMCYCLE_RERANKER_API_KEY` | — | The same, for the memory reranker. |

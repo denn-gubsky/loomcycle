@@ -325,7 +325,11 @@ concurrency, lanes, pools, build info) or another tenant's. Without it a
 With no `LOOMCYCLE_AUTH_TOKEN`, no `principals:` in the config and no
 admin-scoped OperatorTokenDef, the server runs in **open mode**: every
 route is served with no bearer, and it refuses to start on an address
-beyond loopback unless `LOOMCYCLE_ALLOW_OPEN_MODE=1`. Any one of the
+beyond loopback unless `LOOMCYCLE_ALLOW_OPEN_MODE=1`. HTTP and gRPC both
+refuse an open-mode request for a host name that is not loopback, the
+listener's own address or the `LOOMCYCLE_PUBLIC_URL` host
+(`open_mode_cross_site`), with that opt-in set too: a client that calls by a
+container's service name or a LAN address needs a token. Any one of the
 three turns authentication on. A declared principal counts even when its
 `token_env` is empty at boot: it authenticates nobody, but the server
 still requires a bearer. Only a principal with `substrate:admin` can mint
@@ -337,11 +341,18 @@ ends (retired on another replica, or expired), a request with no live
 credential gets `401`; live non-admin tokens and their sessions keep
 working, but nobody can administer the server. The log says so at error
 level. To get back in, set `LOOMCYCLE_AUTH_TOKEN` or declare a
-`substrate:admin` principal, then restart. Do not restart without one: a
-boot that finds no live admin token is an open-mode boot, refused beyond
-loopback unless `LOOMCYCLE_ALLOW_OPEN_MODE=1`, but served on loopback, a
-reverse proxy in front included. That holds for any replica that boots
-then, and whoever reaches it can mint an admin token every replica takes.
+`substrate:admin` principal, then restart.
+
+A deployment that has had an admin token does not start in open mode. The
+store remembers the first one, also after its row is swept. A server or
+replica that starts with no live admin token, no `LOOMCYCLE_AUTH_TOKEN` and
+no config principal then refuses to start, on loopback too. To go back to
+open mode on purpose, set `LOOMCYCLE_ALLOW_OPEN_MODE=1`: the server starts
+open and logs an error at every start. Do not leave it set: it also lifts
+the refusal beyond loopback, so a later bind to `0.0.0.0` would serve admin
+to the network. On a laptop where you once tried tokens, set
+`LOOMCYCLE_AUTH_TOKEN` instead. After an upgrade, a deployment whose admin tokens all
+expired and were swept before it is not remembered.
 
 ## Migration from LOOMCYCLE_AUTH_TOKEN (zero-disruption)
 

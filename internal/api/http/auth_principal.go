@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/api/bodydeadline"
 	"github.com/denn-gubsky/loomcycle/internal/api/memberpath"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authguard"
@@ -60,6 +61,11 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(authz.WithMode(r.Context(), authz.ModeCompat)))
 			return
 		}
+		// Until the caller is admitted its body has a deadline: net/http reads
+		// what is left of a body before it sends a refusal, so a caller with no
+		// credential could stall there and hold the connection. The one Clear is
+		// at the end, so a gate added between needs nothing of its own.
+		bodydeadline.Set(w, r, s.bodyReadTimeout)
 		// An address paused for its wrong bearers is refused before its bearer
 		// is compared (bearer_throttle.go).
 		bearer, presented := s.presentedBearer(r, s.cfg().ResolvedAuth.Strict())
@@ -132,6 +138,8 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		// joins, which an unauthenticated caller must not choose. Open mode
 		// above authenticates nobody, so it reads none.
 		ctx = lcotel.ExtractInbound(ctx, propagation.HeaderCarrier(r.Header))
+		// An admitted caller may upload for longer than the deadline.
+		bodydeadline.Clear(w, r)
 		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(ctx, p)))
 	})
 }
@@ -633,8 +641,8 @@ func (s *Server) logAuthLost(ctx context.Context) {
 	slog.ErrorContext(ctx, "auth: no admin credential is left: the last admin operator token was retired or expired, "+
 		"and no LOOMCYCLE_AUTH_TOKEN or config principal is set. This server stays closed: a request without a live "+
 		"non-admin token or session gets 401, and nobody can administer it. To get back in, set LOOMCYCLE_AUTH_TOKEN "+
-		"or declare a substrate:admin principal, then restart. Do NOT restart without one: the server would come up "+
-		"in open mode, serving every route to anyone, on a loopback listener or with LOOMCYCLE_ALLOW_OPEN_MODE=1")
+		"or declare a substrate:admin principal, then restart. A restart without one is refused, unless "+
+		"LOOMCYCLE_ALLOW_OPEN_MODE=1 is set: then the server comes up in open mode, serving every route to anyone")
 }
 
 // authConfigured is the request-path form of authConfiguredErr, and it fails

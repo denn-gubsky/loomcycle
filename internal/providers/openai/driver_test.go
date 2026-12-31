@@ -663,3 +663,49 @@ func TestNon200Status(t *testing.T) {
 		t.Errorf("error doesn't mention status code: %v", err)
 	}
 }
+
+// TestStream_StopReasonWithToolCalls: a call to a forced function is answered
+// with finish_reason "stop". Its calls are complete, so the turn is reported as
+// tool_use and the loop runs them; a turn cut at the output limit is not.
+func TestStream_StopReasonWithToolCalls(t *testing.T) {
+	const call = `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Kyiv\"}"}}]}}]}` + "\n\n"
+	finish := func(reason string) string {
+		return `data: {"choices":[{"index":0,"delta":{},"finish_reason":"` + reason + `"}]}` + "\n\n"
+	}
+	for _, tc := range []struct {
+		name   string
+		frames []string
+		calls  int
+		want   string
+	}{
+		{"forced call ends with stop", []string{call, finish("stop")}, 1, "tool_use"},
+		{"call ends with tool_calls", []string{call, finish("tool_calls")}, 1, "tool_use"},
+		{"call cut at the output limit", []string{call, finish("length")}, 1, "max_tokens"},
+		{"plain answer", []string{finish("stop")}, 0, "end_turn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := fakeStream(t, append(tc.frames, "data: [DONE]\n\n"))
+			defer srv.Close()
+			d := New("test-key", srv.URL, streamhttp.Options{}, nil)
+			ch, err := d.Call(context.Background(), providers.Request{
+				Model:    "gpt-4o-mini",
+				Messages: []providers.Message{{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: "hi"}}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, stop := 0, ""
+			for ev := range ch {
+				switch ev.Type {
+				case providers.EventToolCall:
+					calls++
+				case providers.EventDone:
+					stop = ev.StopReason
+				}
+			}
+			if calls != tc.calls || stop != tc.want {
+				t.Errorf("got %d tool calls, stop reason %q; want %d, %q", calls, stop, tc.calls, tc.want)
+			}
+		})
+	}
+}

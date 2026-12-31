@@ -16,7 +16,8 @@ import (
 // tenant, and is evictable once the run deregisters.
 func TestServer_RedactorKeepsALiveRunsCredential(t *testing.T) {
 	s := &Server{cancelReg: cancel.NewRegistry()}
-	if err := s.cancelReg.Register(cancel.Entry{AgentID: "agent-1", RunID: "run-1", StartedAt: time.Now()}, func(error) {}); err != nil {
+	release, err := s.cancelReg.Register(cancel.Entry{AgentID: "agent-1", RunID: "run-1", StartedAt: time.Now()}, func(error) {})
+	if err != nil {
 		t.Fatal(err)
 	}
 	live := s.liveRunIDs()
@@ -36,7 +37,7 @@ func TestServer_RedactorKeepsALiveRunsCredential(t *testing.T) {
 	if got := rd.String("x live-run-credential y"); got != "x [redacted:credential] y" {
 		t.Fatalf("a live run's credential was evicted: %q", got)
 	}
-	s.cancelReg.Deregister("agent-1")
+	release()
 	flood()
 	if got := rd.String("x live-run-credential y"); got == "x [redacted:credential] y" {
 		t.Error("the credential stayed pinned after its run deregistered")

@@ -748,7 +748,7 @@ func handleListWalks(ctx context.Context, env *handlerEnv, args json.RawMessage)
 	switch {
 	case errors.Is(err, connector.ErrInvalidWalkFilter):
 		return toolErrValidation("list_walks: "+err.Error(),
-			"Send labels as {name: value} exactly as the walk was started with, statuses from queued, running, completed, failed, cancelled, and a limit of 1 to 100."), nil
+			"Send labels as {name: value} exactly as the walk was started with, statuses from queued, running, completed, failed, cancelled, board_scope (agent, user or tenant) only together with board_chunk_id, and a limit of 1 to 100."), nil
 	case errors.Is(err, store.ErrInvalidRunCursor):
 		return toolErrValidation("list_walks: "+err.Error(),
 			"Pass the next_cursor from the previous page unchanged, or omit cursor to start from the first page."), nil

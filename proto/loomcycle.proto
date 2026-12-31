@@ -3079,7 +3079,9 @@ message ListWalkRunsResponse {
 // has every one of labels, each with exactly that value, and is in any of
 // statuses. tenant focuses an admin's listing and is ignored for a caller with
 // a tenant of its own. limit 0 = 50, at most 100; cursor is "" for the first
-// page, else the previous page's next_cursor.
+// page, else the previous page's next_cursor. board_chunk_id is the Document
+// chunk a walk was started on; board_scope (agent, user or tenant) names its
+// scope too and is refused without it.
 message ListWalksRequest {
   map<string, string> labels = 1;
   string team = 2;
@@ -3087,6 +3089,8 @@ message ListWalksRequest {
   string tenant = 4;
   int32 limit = 5;
   string cursor = 6;
+  string board_chunk_id = 7;
+  string board_scope = 8;
 }
 
 // ListWalksResponse is one page. next_cursor is "" on the last page, and only

@@ -41,7 +41,7 @@ func TestResumeFanout_AChildBusyThroughAPauseIsNotChargedIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.cancelReg.Register(cancel.Entry{AgentID: child.AgentID, RunID: child.ID, SessionID: childSess.ID, UserID: "alice", StartedAt: time.Now()},
+	if _, err := srv.cancelReg.Register(cancel.Entry{AgentID: child.AgentID, RunID: child.ID, SessionID: childSess.ID, UserID: "alice", StartedAt: time.Now()},
 		func(error) {}); err != nil {
 		t.Fatal(err)
 	}
