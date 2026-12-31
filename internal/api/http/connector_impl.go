@@ -1700,7 +1700,11 @@ func (s *Server) CreateSnapshot(ctx context.Context, req connector.CreateSnapsho
 		}
 		return connector.SnapshotDescriptor{}, fmt.Errorf("create_snapshot: %w", err)
 	}
-	if err := s.store.SnapshotCreate(ctx, *captured.Row); err != nil {
+	intent, aerr := s.recordIntent(ctx, audit.Event{Action: "snapshot_created", TargetName: captured.Row.ID})
+	if aerr != nil {
+		return connector.SnapshotDescriptor{}, fmt.Errorf("create_snapshot: %w", aerr)
+	}
+	if err := s.snapshotStore(ctx, intent, *captured.Row); err != nil {
 		return connector.SnapshotDescriptor{}, fmt.Errorf("create_snapshot persist: %w", err)
 	}
 	desc := snapshotRowToDescriptor(*captured.Row, req.IncludeHistory, req.SinceTS)
@@ -1746,6 +1750,9 @@ func (s *Server) GetSnapshot(ctx context.Context, snapshotID string) (connector.
 		}
 		return connector.SnapshotEnvelope{}, fmt.Errorf("get_snapshot: %w", err)
 	}
+	if _, aerr := s.recordIntent(ctx, audit.Event{Action: "snapshot_read", TargetName: row.ID}); aerr != nil {
+		return connector.SnapshotEnvelope{}, fmt.Errorf("get_snapshot: %w", aerr)
+	}
 	return connector.SnapshotEnvelope{
 		SnapshotID:    row.ID,
 		CreatedAt:     row.CreatedAt,
@@ -1772,6 +1779,9 @@ func (s *Server) ExportSnapshot(ctx context.Context, snapshotID string) (connect
 			return connector.ExportSnapshotResult{}, fmt.Errorf("%w: %s", connector.ErrSnapshotNotFound, snapshotID)
 		}
 		return connector.ExportSnapshotResult{}, fmt.Errorf("export_snapshot: %w", err)
+	}
+	if _, aerr := s.recordIntent(ctx, audit.Event{Action: "snapshot_exported", TargetName: row.ID}); aerr != nil {
+		return connector.ExportSnapshotResult{}, fmt.Errorf("export_snapshot: %w", aerr)
 	}
 	return connector.ExportSnapshotResult{
 		SnapshotID: row.ID,
@@ -1891,7 +1901,11 @@ func (s *Server) DeleteSnapshot(ctx context.Context, snapshotID string) error {
 	if s.store == nil {
 		return fmt.Errorf("delete_snapshot: store not configured")
 	}
-	if _, err := s.store.SnapshotDelete(ctx, snapshotID); err != nil {
+	intent, aerr := s.recordIntent(ctx, audit.Event{Action: "snapshot_deleted", TargetName: snapshotID})
+	if aerr != nil {
+		return fmt.Errorf("delete_snapshot: %w", aerr)
+	}
+	if err := s.snapshotDelete(ctx, intent, snapshotID); err != nil {
 		return fmt.Errorf("delete_snapshot: %w", err)
 	}
 	return nil

@@ -87,6 +87,11 @@ func TestMemorySQLGuard_DocumentTablesAreRefused(t *testing.T) {
 				{"sql_exec", `/* lead */ CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$`},
 				{"sql_query", `SELECT query_to_xml/**/('select 1', true, false, '')`},
 				{"sql_query", `SELECT pg_catalog . ts_stat ('select 1')`},
+				{"sql_query", `SELECT ('select 1'::text).ts_stat`},
+				{"sql_query", `SELECT ('select 1'::text) . /* c */ "ts_stat"`},
+				{"sql_query", `SELECT (1::bigint).pg_advisory_lock`},
+				{"sql_query", `SELECT pg_advisory_lock(1)`},
+				{"sql_exec", `CREATE OPERATOR ### (FUNCTION = ts_rewrite, LEFTARG = tsquery, RIGHTARG = text)`},
 				{"sql_query", `SELECT most_common_vals FROM pg_stats`},
 			}...)
 		} else {
@@ -116,6 +121,27 @@ func TestMemorySQLGuard_DocumentTablesAreRefused(t *testing.T) {
 		res, err := d.query(ctx, key, `SELECT status FROM chunk_edges WHERE id = ?`, out["id"])
 		if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != "proposed" {
 			t.Fatalf("statement after the refused writes = %v, %v; want it still proposed", res, err)
+		}
+	})
+}
+
+// Document's raw read refuses a function that runs SQL given as text when no row
+// is withheld too: with nothing to shadow it takes the plain read path.
+func TestMemorySQLGuard_QueryChunksRefusesSQLGivenAsText(t *testing.T) {
+	guardBothTiers(t, func(t *testing.T, d *Document, m *Memory, ctx context.Context) {
+		if d.SqlMem.Tier() != "postgres" {
+			t.Skip("postgres functions")
+		}
+		stmtDoc(t, d, ctx, "Raw")
+		for _, stmt := range []string{
+			`SELECT query_to_xml('SELECT pg_advisory_lock(1)', true, false, '')`,
+			`SELECT ('SELECT to_tsvector(pg_advisory_lock(1)::text)'::text).ts_stat`,
+			`SELECT ts_rewrite('a'::tsquery, 'SELECT ''a''::tsquery, ''b''::tsquery')`,
+		} {
+			body, _ := json.Marshal(map[string]any{"op": "query_chunks", "scope": "user", "sql": stmt})
+			if _, r := docExec(t, d, ctx, string(body)); !r.IsError || !strings.Contains(r.Text, "runs SQL given as text") {
+				t.Errorf("%s: error=%v %s, want the refusal", stmt, r.IsError, r.Text)
+			}
 		}
 	})
 }

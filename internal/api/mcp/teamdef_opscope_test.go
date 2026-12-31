@@ -88,15 +88,20 @@ func TestServer_TeamDefRun_NeedsRunsCreateOnAMemberSession(t *testing.T) {
 	}
 }
 
-// The per-op check is teamdef's alone: a tool whose input happens to carry
-// op=run is not judged by it.
-func TestToolOpMissingScope_OnlyJudgesTeamDef(t *testing.T) {
+// Each per-op check judges its own tools alone: another tool whose input
+// happens to carry op=run or op=create is not held by it.
+func TestToolOpMissingScope_OnlyJudgesTheToolsThatStartRuns(t *testing.T) {
 	ctx := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsRead}})
 	args := json.RawMessage(`{"op":"run","name":"x"}`)
 	if op, scope := toolOpMissingScope(ctx, "teamdef", args); op != "run" || scope != auth.ScopeRunsCreate {
 		t.Errorf("teamdef: op=%q scope=%q, want run / runs:create", op, scope)
 	}
+	create := json.RawMessage(`{"op":"create","name":"x"}`)
+	triggers := map[string]bool{"scheduledef": true, "webhookdef": true}
 	for name := range tenantConfinableTools {
+		if op, scope := toolOpMissingScope(ctx, name, create); (scope == auth.ScopeRunsCreate) != triggers[name] {
+			t.Errorf("%s op=create: op=%q scope=%q, want held=%v", name, op, scope, triggers[name])
+		}
 		if name == "teamdef" {
 			continue
 		}

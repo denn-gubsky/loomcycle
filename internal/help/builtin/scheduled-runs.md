@@ -336,7 +336,26 @@ The owner also records the token that wrote the schedule
 (`token_def_id`), but only as provenance: nothing checks whether that
 token is still live. **A schedule outlives the token that authored it**,
 by design — schedules are meant to fire when no one is signed in, and a
-rotated or retired token does not stop them. So:
+rotated or retired token does not stop them.
+
+**It does not outlive the author's account.** Once the author's user is
+disabled (by an operator, a sign-in gate, SCIM or the removal policy),
+deleted or erased, or its guest membership has ended, the schedule starts
+nothing, whatever it delivers and whichever user it names. Each slot is
+recorded as `last_status: failed` with the reason in `last_error`, and does
+not count toward `max_fires`; the definition stays. It fires again when the
+account is active again, or when another principal writes a new version of it.
+A user created again under a deleted subject does not revive it: that account
+writes a new version. A hook edit by a caller with no subject (the legacy
+token) keeps the owner, so it is refused once that owner was deleted: fork
+the schedule instead.
+An account that cannot be read holds the slot for the next tick. A schedule
+written by a run that a webhook started as its user (`act_as_user`) stops with
+the account of that webhook's author too. An owner with
+no user record (an operator's or an admin's token, a principal declared in
+config) has no account to end, and a schedule with no owner is not checked.
+
+So:
 
 - **To stop a schedule**, retire it (`ScheduleDef op=retire`) or pause it
   (`POST /v1/_schedules/{def_id}/pause`). Retiring its author's token does
@@ -361,6 +380,14 @@ that slot like any other, as the owner. A run you start yourself with
 `POST /v1/runs` (or `spawn_run`) for the same agent runs under your own
 token instead, so it may be allowed or refused differently from the
 schedule's fires.
+
+A schedule starts runs, so outside a run the token that writes one needs
+`runs:create`, as `POST /v1/runs` does: `ScheduleDef` `create`, `fork`,
+`add_hook`, `remove_hook` and `retire` with `retired: false`, and the
+`run-now` and `resume` routes. A token without it gets **403**
+`insufficient_scope`; it may still read, pause and retire. `WebhookDef`
+follows the same rule. Inside a run the agent's `schedule_def_scopes`
+decide.
 
 ## Schedules restored from a snapshot
 

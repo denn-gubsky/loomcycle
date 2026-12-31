@@ -53,6 +53,60 @@ import (
 // Auth: bearer-token middleware applied at mux registration time.
 // No agent surface — these are operator-only.
 
+// snapshotWriteTimeout bounds a snapshot create or delete once it is recorded;
+// a create writes up to the whole snapshot size cap in one row.
+const snapshotWriteTimeout = 5 * time.Minute
+
+// snapshotStore and snapshotDelete make a recorded change and settle its
+// record. The caller hanging up does not cancel the write, which would leave
+// it in doubt. "failed" is recorded only when the store shows the change was
+// not made; when that cannot be told, the intent stands alone.
+func (s *Server) snapshotStore(ctx context.Context, intent changeIntent, row store.SnapshotRow) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotWriteTimeout)
+	defer cancel()
+	err := s.store.SnapshotCreate(ctx, row)
+	if err == nil {
+		return nil
+	}
+	// A conflict is another snapshot under this id: ours was not stored.
+	var conflict *store.ErrConflict
+	if errors.As(err, &conflict) {
+		s.recordFailed(ctx, intent)
+	} else if exists, known := s.snapshotExists(ctx, row.ID); known && !exists {
+		s.recordFailed(ctx, intent)
+	}
+	return err
+}
+
+func (s *Server) snapshotDelete(ctx context.Context, intent changeIntent, id string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotWriteTimeout)
+	defer cancel()
+	deleted, err := s.store.SnapshotDelete(ctx, id)
+	if err != nil {
+		if exists, known := s.snapshotExists(ctx, id); known && exists {
+			s.recordFailed(ctx, intent)
+		}
+		return err
+	}
+	if !deleted {
+		s.recordFailed(ctx, intent)
+	}
+	return nil
+}
+
+// snapshotExists says whether id is stored, and whether the store could tell.
+// It asks on a context of its own: the write's may have run out.
+func (s *Server) snapshotExists(ctx context.Context, id string) (exists, known bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	_, err := s.store.SnapshotGet(ctx, id)
+	var nf *store.ErrNotFound
+	if errors.As(err, &nf) {
+		return false, true
+	}
+	return err == nil, err == nil
+}
+
 // snapshotCreateRequest is the body of POST /v1/_snapshots.
 type snapshotCreateRequest struct {
 	Label               string `json:"label,omitempty"`
@@ -144,7 +198,13 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row := captured.Row
-	if err := s.store.SnapshotCreate(r.Context(), *row); err != nil {
+	// Recorded once the id exists and before the snapshot is stored.
+	intent, aerr := s.recordIntent(r.Context(), audit.Event{Action: "snapshot_created", TargetName: row.ID})
+	if aerr != nil {
+		writeAuditUnavailable(w)
+		return
+	}
+	if err := s.snapshotStore(r.Context(), intent, *row); err != nil {
 		// Defensive: SnapshotCreate's id collision is rare (8 hex
 		// bytes + ms timestamp) but possible under scripted bulk
 		// captures. Surface as 409 so the caller can retry.
@@ -216,6 +276,11 @@ func (s *Server) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "get_failed", err.Error())
 		return
 	}
+	// The row holds every tenant's data: recorded before it is handed out.
+	if _, aerr := s.recordIntent(r.Context(), audit.Event{Action: "snapshot_read", TargetName: row.ID}); aerr != nil {
+		writeAuditUnavailable(w)
+		return
+	}
 	writeJSON(w, http.StatusOK, snapshotGetResponse{
 		ID:            row.ID,
 		CreatedAt:     row.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -230,7 +295,12 @@ func (s *Server) handleDeleteSnapshot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	// Idempotent: both (true) and (false) map to 204. Operators
 	// scripting cleanup never see 404 on a missing row.
-	if _, err := s.store.SnapshotDelete(r.Context(), id); err != nil {
+	intent, aerr := s.recordIntent(r.Context(), audit.Event{Action: "snapshot_deleted", TargetName: id})
+	if aerr != nil {
+		writeAuditUnavailable(w)
+		return
+	}
+	if err := s.snapshotDelete(r.Context(), intent, id); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "delete_failed", err.Error())
 		return
 	}
@@ -789,6 +859,10 @@ func (s *Server) handleExportSnapshot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSONError(w, http.StatusInternalServerError, "get_failed", err.Error())
+		return
+	}
+	if _, aerr := s.recordIntent(r.Context(), audit.Event{Action: "snapshot_exported", TargetName: row.ID}); aerr != nil {
+		writeAuditUnavailable(w)
 		return
 	}
 	// Serve the raw JSON content with a Content-Disposition header

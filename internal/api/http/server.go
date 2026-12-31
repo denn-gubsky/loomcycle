@@ -240,6 +240,9 @@ type Server struct {
 	// checks holds the places of the throttled checks in progress on this
 	// replica (authgate_places.go).
 	checks checkPlaces
+	// bodyReadTimeout is how long the body of an unauthenticated POST may take
+	// to arrive (anonymousPost); zero is bodydeadline.Default.
+	bodyReadTimeout time.Duration
 	// userTokenMaxTTL caps a delegated user token's lifetime
 	// (SetUserTokenMaxTTL); zero = no cap.
 	userTokenMaxTTL time.Duration
@@ -4775,16 +4778,16 @@ func (s *Server) routes() *http.ServeMux {
 	// Authorization bearer and starts a Web UI session. Unauthenticated (it
 	// ESTABLISHES the session); the handler enforces the same-origin
 	// login-CSRF guard.
-	mux.Handle("POST /ui/session", recoveryMiddleware(http.HandlerFunc(s.handleUILogin)))
+	mux.Handle("POST /ui/session", s.anonymousPost(s.handleUILogin))
 	// POST /v1/_auth/logout — ends the session server-side. Outside
 	// authMiddleware so an expired session can still log out; the handler's
 	// CSRF check (custom header + same origin) keeps other sites from it.
-	mux.Handle("POST /v1/_auth/logout", recoveryMiddleware(http.HandlerFunc(s.handleAuthLogout)))
+	mux.Handle("POST /v1/_auth/logout", s.anonymousPost(s.handleAuthLogout))
 	// RFC FA P5 — device login (RFC 8628). The CLI's two posts are
 	// unauthenticated (the person's approval is the credential) and
 	// throttled per source; info/approve need a Web UI session, through
 	// authMiddleware (whose CSRF check covers the cookie-authenticated write).
-	mux.Handle("POST /v1/_auth/device", recoveryMiddleware(http.HandlerFunc(s.handleDeviceAuthorize)))
+	mux.Handle("POST /v1/_auth/device", s.anonymousPost(s.handleDeviceAuthorize))
 	mux.Handle("POST /v1/_auth/device/token", s.signIn(s.handleDeviceToken))
 	mux.Handle("POST /v1/_auth/device/info", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleDeviceInfo))))
 	mux.Handle("POST /v1/_auth/device/approve", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleDeviceApprove))))
@@ -4827,7 +4830,7 @@ func (s *Server) routes() *http.ServeMux {
 	// RFC FA P6 passkeys (authgate_passkey.go). The sign-in start runs before
 	// any principal exists (same-origin, throttled); the rest serve only the
 	// person's own Web UI session.
-	mux.Handle("POST /v1/_auth/passkey/{gate}/begin", recoveryMiddleware(http.HandlerFunc(s.handlePasskeyLoginBegin)))
+	mux.Handle("POST /v1/_auth/passkey/{gate}/begin", s.anonymousPost(s.handlePasskeyLoginBegin))
 	mux.Handle("GET /v1/_auth/passkeys", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListPasskeys))))
 	mux.Handle("POST /v1/_auth/passkeys/register/begin", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handlePasskeyRegisterBegin))))
 	mux.Handle("POST /v1/_auth/passkeys/register/finish", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handlePasskeyRegisterFinish))))
@@ -6521,6 +6524,8 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			case providers.EventPromptSuggestion:
 				if ps := ev.PromptSuggestion; ps != nil {
 					s.steerReg.SetSuggestion(runID, &steer.Suggestion{Text: ps.Text, SinceTurn: ps.SinceTurn})
+					// Never stored, so no write wakes a tailing stream for it.
+					s.WakeRunTails(runID)
 				}
 			}
 		}
@@ -6669,7 +6674,9 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			payload = withUntrustedMark(payload, ev.UntrustedResult)
 		}
 		if err == nil {
-			if err := s.store.AppendEvent(ctx, runID, string(ev.Type), payload); err != nil {
+			// A streamed delta may be stored a moment after it is forwarded,
+			// joined with the next ones; everything else is stored first.
+			if err := s.appendStreamed(ctx, runID, ev.Type, payload); err != nil {
 				slog.Error("store: AppendEvent failed", "run_id", runID, "type", ev.Type, "err", err)
 			}
 		}
@@ -6680,6 +6687,26 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 		for _, info := range crossings {
 			emitLimitLocked(info)
 		}
+	}
+}
+
+// appendStreamed stores one event of a run's stream. Text and thinking deltas
+// go through the store handle's joining path when it has one.
+func (s *Server) appendStreamed(ctx context.Context, runID string, typ providers.EventType, payload []byte) error {
+	if typ == providers.EventText || typ == providers.EventThinking {
+		if f, ok := s.store.(*traceFilterStore); ok {
+			return f.AppendDelta(ctx, runID, string(typ), payload)
+		}
+	}
+	return s.store.AppendEvent(ctx, runID, string(typ), payload)
+}
+
+// FlushEventDeltas stores the streamed text still waiting to be joined, of
+// every run. Called at shutdown, before the store closes: a run left
+// mid-answer is read back by the next boot.
+func (s *Server) FlushEventDeltas(ctx context.Context) {
+	if f, ok := s.store.(*traceFilterStore); ok {
+		f.deltas.EndAll(ctx)
 	}
 }
 

@@ -376,3 +376,58 @@ func TestThrottle_AccountBacksOffThenLocksAtMaxFailures(t *testing.T) {
 		t.Error("code block")
 	}
 }
+
+// So many checks wait for a full hasher and the next is refused at once,
+// whether it is a real one or a Dummy, so a flood cannot make every sign-in
+// wait behind it. A new password still waits. A check that gives up makes room.
+func TestHasher_RefusesAtOnceWhenItsQueueIsFull(t *testing.T) {
+	h := mustHasher(t, testPepper(1), nil)
+	phc, kid, err := h.Hash(context.Background(), "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range maxConcurrentHashes {
+		h.sem <- struct{}{}
+	}
+	ctx, giveUp := context.WithCancel(context.Background())
+	defer giveUp()
+	waited := make(chan error, maxWaitingChecks)
+	for range maxWaitingChecks {
+		go func() { waited <- h.Dummy(ctx, "x") }()
+	}
+	deadline := time.Now().Add(time.Minute)
+	for h.waiting.Load() < maxWaitingChecks {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d callers wait, want %d", h.waiting.Load(), maxWaitingChecks)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// A context that has a while to go: only a caller that waits ends with it.
+	bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, verifyErr := h.Verify(bg, "correct horse battery staple", phc, kid)
+	_, _, foreignErr := h.Verify(bg, "correct horse battery staple", phc, "pw1:unknown")
+	for name, err := range map[string]error{"Verify": verifyErr, "Verify of a foreign row": foreignErr, "Dummy": h.Dummy(bg, "x")} {
+		if !errors.Is(err, ErrBusy) {
+			t.Errorf("%s with the queue full = %v, want ErrBusy", name, err)
+		}
+	}
+	bg, cancel = context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, _, err := h.Hash(bg, "x"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Hash with the queue full = %v, want it to wait until its context ends", err)
+	}
+	giveUp()
+	for range maxWaitingChecks {
+		if err := <-waited; !errors.Is(err, context.Canceled) {
+			t.Fatalf("a caller that waited = %v, want its context's end", err)
+		}
+	}
+	if n := h.waiting.Load(); n != 0 {
+		t.Fatalf("%d callers still counted as waiting", n)
+	}
+	<-h.sem
+	if ok, _, err := h.Verify(context.Background(), "correct horse battery staple", phc, kid); err != nil || !ok {
+		t.Fatalf("Verify once there is room = (%v, %v)", ok, err)
+	}
+}

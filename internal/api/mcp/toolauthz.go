@@ -748,9 +748,14 @@ func scopeNeededFor(ctx context.Context, toolName string) string {
 // so the tool has no entry there and stays listed — but op=run starts a walk
 // that spawns runs and spends tokens. Without this a token granted only
 // runs:read, refused spawn_run, could start a team's agents through teamdef.
+// scheduledef and webhookdef are the same case: a trigger one of their ops
+// writes starts runs later.
 func toolOpMissingScope(ctx context.Context, toolName string, args json.RawMessage) (op, scope string) {
-	if toolName != "teamdef" {
-		return "", ""
+	switch toolName {
+	case "teamdef":
+		return builtin.TeamDefMissingScope(ctx, args)
+	case "scheduledef", "webhookdef":
+		return builtin.TriggerDefMissingScope(ctx, args)
 	}
-	return builtin.TeamDefMissingScope(ctx, args)
+	return "", ""
 }

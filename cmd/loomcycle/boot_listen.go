@@ -207,6 +207,11 @@ func (b *boot) waitAndShutdown() {
 		})
 	}
 	drain.Wait()
+	// Runs still streaming keep going until the process ends; what they have
+	// said so far is stored while the store is open.
+	dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	b.srv.FlushEventDeltas(dctx)
+	dcancel()
 
 	bgCancel() // tear down sweeper + GC goroutines
 	if heartbeatRunner != nil {

@@ -47,6 +47,8 @@ type teamSubscription struct {
 	// Promoter is the confinement captured when the team was promoted, which
 	// its walks run under; nil = promoted before the capture existed.
 	Promoter *store.TeamDefPromoter
+	// PromotedAt is when that was.
+	PromotedAt time.Time
 }
 
 // SweepTeamSubscriptions runs one tick: drive every promoted team whose entry
@@ -134,7 +136,7 @@ func (s *Server) listTeamSubscriptions(ctx context.Context) ([]teamSubscription,
 		out = append(out, teamSubscription{
 			DefID: row.DefID, TenantID: row.TenantID, Name: row.Name,
 			Source:   entry.Handler.Source.Channel,
-			Promoter: n.ActivePromoter,
+			Promoter: n.ActivePromoter, PromotedAt: n.ActivePromotedAt,
 		})
 	}
 	// Deterministic order so a log reads the same way twice and a test can
@@ -294,7 +296,9 @@ func (s *Server) subscriptionCtx(ctx context.Context, sub teamSubscription) cont
 // promote a subscribed team could have a walk do what the deny withholds.
 //
 // A deny is an *errACLDenied and an unreadable set ErrACLUnavailable; both are
-// audited, and neither starts a walk.
+// audited, and neither starts a walk. Nor does a promoter whose account is
+// disabled or gone, or cannot be read (TriggerAuthorRemoved), as for a
+// schedule's author: somebody else promotes the team to take it over.
 //
 // The transport is left unstamped: a sweep arrives on none of authz.Transports,
 // so a rule conditioned on a transport does not hold for it.
@@ -316,6 +320,13 @@ func (s *Server) subscriptionOwnerCtx(ctx context.Context, sub teamSubscription)
 				"to bind them by the promoter's rules.", "tenant", sub.TenantID, "team", sub.Name)
 		}
 		return ctx, nil
+	}
+	removed, err := s.TriggerAuthorRemoved(ctx, p.ACLOwner, sub.PromotedAt)
+	if err != nil {
+		return ctx, fmt.Errorf("the account of the team's promoter could not be read: %w", err)
+	}
+	if removed != "" {
+		return ctx, fmt.Errorf("the account of the team's promoter can no longer start anything (%s); promote the team again as another operator to take it over", removed)
 	}
 	return s.triggerWalkOwnerCtx(ctx, p.ACLOwner, nil, sub.Name)
 }

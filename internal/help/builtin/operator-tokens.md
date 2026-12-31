@@ -35,8 +35,9 @@ user/tenant by editing the request body.
 ## Scope catalog (closed)
 
 `substrate:admin` (superuser — satisfies every scope), `substrate:tenant`
-(tenant operator), `runs:create`, `runs:read`, `channel:publish`,
-`channel:read`, `runs:delete` (may delete a run tree; tenant-implied, and
+(tenant operator), `runs:create` (start runs, and write, un-retire, resume
+or run now a schedule or inbound webhook, which start them later),
+`runs:read`, `channel:publish`, `channel:read`, `runs:delete` (may delete a run tree; tenant-implied, and
 not implied for an isolated user or a member token, so grant it by name),
 `providers:operator-key` (may spend the operator's
 host provider key; tenant-implied), `llm:gateway` (may call the raw model

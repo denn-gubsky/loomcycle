@@ -65,6 +65,20 @@ type Redactor struct {
 type patternRule struct {
 	re   *regexp.Regexp
 	repl string
+	// need is a literal every match contains ("" if there is none). Looking
+	// for it first skips the much slower regex on text that has none.
+	need string
+	scan func(string) string // set instead of re, repl and need
+}
+
+func (p patternRule) apply(s string) string {
+	if p.scan != nil {
+		return p.scan(s)
+	}
+	if !strings.Contains(s, p.need) {
+		return s
+	}
+	return p.re.ReplaceAllString(s, p.repl)
 }
 
 // patternRules are the Tier-B heuristics. Each value-capturing class deliberately
@@ -84,33 +98,66 @@ type patternRule struct {
 var patternRules = []patternRule{
 	// HTTP auth header — the F32 repro shape (token/bearer inlined on a curl
 	// cmdline). Keep the scheme, drop the credential.
-	{regexp.MustCompile(`(?i)(Authorization[ \t]*:[ \t]*(?:token|Bearer)[ \t]+)[^\s"',}\[\]\\]+`), "${1}[redacted]"},
+	{re: regexp.MustCompile(`(?i)(Authorization[ \t]*:[ \t]*(?:token|Bearer)[ \t]+)[^\s"',}\[\]\\]+`), repl: "${1}[redacted]"},
 	// OpenAI-style keys: sk- (incl. project keys sk-proj-…) + >=16 of base62/-/_.
 	// Distinctive prefix → low FP.
-	{regexp.MustCompile(`\bsk-[A-Za-z0-9][A-Za-z0-9_-]{15,}\b`), "[redacted-key]"},
+	{re: regexp.MustCompile(`\bsk-[A-Za-z0-9][A-Za-z0-9_-]{15,}\b`), repl: "[redacted-key]", need: "sk-"},
 	// AWS access key id: AKIA + 16 upper/digit. Fixed, unmistakable shape.
-	{regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), "[redacted-aws-key]"},
+	{re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), repl: "[redacted-aws-key]", need: "AKIA"},
 	// Slack tokens: xoxb-/xoxp-/xoxa-/xoxr-/xoxs- prefix.
-	{regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), "[redacted-slack]"},
+	{re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), repl: "[redacted-slack]", need: "xox"},
 	// GitHub tokens: ghp_ (personal), gho_ (OAuth), ghu_ (user-to-server),
 	// ghs_ (an App installation's, which is what a git source clones with),
 	// ghr_ (refresh) + >=36 base62. Distinctive prefixes. We do NOT match a
 	// bare 40-hex string — that collides with git commit SHAs (a real false
 	// positive in dev transcripts); env-sourced 40-hex PATs are caught by
 	// Tier A and inline ones by the Authorization rule above.
-	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}\b`), "[redacted-token]"},
+	{re: regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36,}\b`), repl: "[redacted-token]", need: "gh"},
 	// GitHub fine-grained personal token: github_pat_ + base62 and _.
-	{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{50,}\b`), "[redacted-token]"},
+	{re: regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{50,}\b`), repl: "[redacted-token]", need: "github_pat_"},
 	// GitLab personal, project and group token: glpat- + base62, - and _.
-	{regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}\b`), "[redacted-token]"},
+	{re: regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}\b`), repl: "[redacted-token]", need: "glpat-"},
 	// key=value / key: "value" assignments for secret-named keys (the *_API_KEY=…
 	// family). Masks only the value; the key + delimiter are preserved so the
 	// structure stays legible.
 	// The value may sit on the next line when that line is indented (YAML's
 	// `password:\n  value`): a fence tag always starts its line, so an
 	// indented continuation can never be one.
-	{regexp.MustCompile(`(?i)\b(api[_-]?key|secret|token|password)\b([ \t]*["']?[ \t]*[:=](?:[ \t]*\r?\n[ \t]+|[ \t]*)["']?)[^\s"',}\[\]\\]+`), "${1}${2}[redacted]"},
+	{re: regexp.MustCompile(`(?i)\b(api[_-]?key|secret|token|password)\b([ \t]*["']?[ \t]*[:=](?:[ \t]*\r?\n[ \t]+|[ \t]*)["']?)[^\s"',}\[\]\\]+`), repl: "${1}${2}[redacted]"},
 }
+
+// addedRules run after patternRules, on their output. They can therefore only
+// mask more than patternRules alone, never less, whatever they match.
+//
+// The PEM rule is the one that spans lines. Its body classes hold no <, so it
+// cannot cross a fence tag either.
+var addedRules = []patternRule{
+	// HTTP Basic credential, in the form patternRules masks a bearer in.
+	{re: regexp.MustCompile(`(?i)(Authorization[ \t]*:[ \t]*Basic[ \t]+)[^\s"',}\[\]\\]+`), repl: "${1}[redacted]"},
+	// PEM private key block (PKCS#1, PKCS#8, EC, OpenSSH, PGP), with real or
+	// \n-escaped line breaks. The second branch takes the key lines of a block
+	// cut off before its END line. The block may open with [redacted]: the
+	// key=value rule has then taken its -----BEGIN as the value of a key. The
+	// body stops at any "--", so many BEGIN lines are not each rescanned to
+	// the end of the text.
+	{re: regexp.MustCompile(`(?:-----BEGIN|\[redacted\]) (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:` +
+		`(?:[A-Za-z0-9+/=\s:,.()@\\]|-[A-Za-z0-9])*-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----` +
+		`|(?:(?:\s|\\[rn])+[A-Za-z0-9+/=]{16,})+)`), repl: "[redacted-private-key]", need: "PRIVATE KEY"},
+	// JWT: three base64url parts, the first a JSON object (eyJ is {"). Not
+	// after a dot: SharePoint's tempauth=v1.eyJ… is a signed-URL parameter,
+	// which only Tier C may mask (the redact plugin must leave the URL usable).
+	{re: regexp.MustCompile(`(^|[^A-Za-z0-9_.-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
+		repl: "${1}[redacted-jwt]", need: "eyJ"},
+	// Google API key: AIza + 35 base64url.
+	{re: regexp.MustCompile(`\bAIza[A-Za-z0-9_-]{35,}`), repl: "[redacted-google-key]", need: "AIza"},
+	// Stripe live secret and restricted keys.
+	{re: regexp.MustCompile(`\b[sr]k_live_[A-Za-z0-9]{16,}`), repl: "[redacted-stripe-key]", need: "k_live_"},
+	// The key=value rule for the longer names (OPENAI_API_KEY, accessToken).
+	{scan: maskLongNames},
+}
+
+// allRules is what a Redactor with patterns applies, in order.
+var allRules = append(append([]patternRule{}, patternRules...), addedRules...)
 
 // signedURLMarker replaces the value of a signed-URL credential parameter.
 // The parameter name stays, so a stored transcript still shows which URL it
@@ -291,7 +338,9 @@ func maskSignedURLParams(s string) string {
 	return b.String()
 }
 
-// MatchesPattern reports whether any Tier-B heuristic matches s. It is the
+// MatchesPattern reports whether any rule of patternRules matches s. The rules
+// of addedRules are left out: snapshot findings and the HTTP tool's header
+// check decide on this answer, and widening them is a change of its own. It is the
 // stateless question a scanner asks about a value's SHAPE ("does this look
 // like a credential?") without building a Redactor, which carries the
 // runtime-registered set and its lock.
@@ -330,7 +379,7 @@ func New(secrets map[string]string, withPatterns bool) *Redactor {
 		r.replacer = strings.NewReplacer(pairs...)
 	}
 	if withPatterns {
-		r.patterns = patternRules
+		r.patterns = allRules
 	}
 	return r
 }
@@ -432,7 +481,7 @@ func (r *Redactor) String(s string) string {
 		s = maskSignedURLParams(s)
 	}
 	for _, p := range r.patterns {
-		s = p.re.ReplaceAllString(s, p.repl)
+		s = p.apply(s)
 	}
 	return s
 }

@@ -266,8 +266,12 @@ func (s *Server) MCPServerDef(ctx context.Context, req *loomcyclepb.SubstrateReq
 // ScheduleDef serves the v1.x RFC E ScheduleDef gRPC RPC —
 // scheduled-runs substrate. Same shape as the other three substrate
 // RPCs; op-discriminated input_json (create / fork / get / list /
-// retire) routes via the Connector to the in-process tool.
+// retire) routes via the Connector to the in-process tool. An op that can
+// start a run also needs runs:create, as on POST /v1/_scheduledef.
 func (s *Server) ScheduleDef(ctx context.Context, req *loomcyclepb.SubstrateRequest) (*loomcyclepb.SubstrateResponse, error) {
+	if op, need := builtin.TriggerDefMissingScope(ctx, req.GetInputJson()); need != "" {
+		return nil, status.Errorf(codes.PermissionDenied, "insufficient scope: ScheduleDef op=%s requires %s", op, need)
+	}
 	return s.dispatchSubstrateRPC(ctx, "ScheduleDef", req, func(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
 		res, err := s.connector.ScheduleDef(ctx, in)
 		if err != nil {
@@ -305,8 +309,12 @@ func (s *Server) A2AAgentDef(ctx context.Context, req *loomcyclepb.SubstrateRequ
 
 // WebhookDef serves the v1.x RFC H WebhookDef gRPC RPC — inbound-webhook
 // substrate. Same shape as the other substrate RPCs.
-// (RFC H WH-3 / mirrors A2AAgentDef.)
+// (RFC H WH-3 / mirrors A2AAgentDef.) An op that can start a run also needs
+// runs:create, as on POST /v1/_webhookdef.
 func (s *Server) WebhookDef(ctx context.Context, req *loomcyclepb.SubstrateRequest) (*loomcyclepb.SubstrateResponse, error) {
+	if op, need := builtin.TriggerDefMissingScope(ctx, req.GetInputJson()); need != "" {
+		return nil, status.Errorf(codes.PermissionDenied, "insufficient scope: WebhookDef op=%s requires %s", op, need)
+	}
 	return s.dispatchSubstrateRPC(ctx, "WebhookDef", req, func(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
 		res, err := s.connector.WebhookDef(ctx, in)
 		if err != nil {

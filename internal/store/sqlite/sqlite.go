@@ -416,22 +416,26 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	}, nil
 }
 
-// AppendEvent persists one event. We look up session_id from the run row
-// rather than threading it through callers.
+// AppendEvent persists one event, in one statement. The insert copies
+// session_id from the run's row rather than threading it through callers; one
+// that found no run to copy it from is ErrNotFound{Kind:"run"}.
 func (s *Store) AppendEvent(ctx context.Context, runID string, eventType string, payload []byte) error {
-	var sessionID string
-	err := s.db.QueryRowContext(ctx, `SELECT session_id FROM runs WHERE id = ?`, runID).Scan(&sessionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return &store.ErrNotFound{Kind: "run", ID: runID}
-	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO events(session_id, run_id, ts, type, payload)
+		 SELECT session_id, id, ?, ?, ? FROM runs WHERE id = ?`,
+		time.Now().UnixNano(), eventType, payload, runID,
+	)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO events(session_id, run_id, ts, type, payload) VALUES (?, ?, ?, ?, ?)`,
-		sessionID, runID, time.Now().UnixNano(), eventType, payload,
-	)
-	return err
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return &store.ErrNotFound{Kind: "run", ID: runID}
+	}
+	return nil
 }
 
 // FinishRun marks a run terminal. Idempotent — if the run is already
@@ -1021,12 +1025,30 @@ var sqliteUsageDialect = store.UsageSQLDialect{
 	NoPeriod: "0",
 }
 
-// RollupAndPruneUsage folds token_usage rows older than olderThan into
-// usage_archive (day-bucketed) and deletes them, in one transaction (RFC AV
-// Phase 2b). Idempotent via the archive PK. Returns the raw rows pruned.
+// RollupAndPruneUsage implements store.Store. Each batch is its own write
+// transaction, so other writers get the lock in between.
 func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (int, error) {
-	cutoff := olderThan.UnixNano()
-	tx, err := s.db.BeginTx(ctx, nil)
+	pruned := 0
+	for {
+		n, err := s.rollupUsageBatch(ctx, olderThan.UnixNano())
+		if err != nil {
+			return pruned, err
+		}
+		pruned += n
+		if n < store.UsageRollupBatch {
+			return pruned, nil
+		}
+	}
+}
+
+// rollupUsageBatch moves one batch, oldest first, and returns its size. The
+// INSERT and the DELETE name the batch with the same subquery and must get the
+// same rows from it: its order is total (id breaks ties), and beginWrite holds
+// the write lock from before the first read, so the ledger cannot change
+// between the two.
+func (s *Store) rollupUsageBatch(ctx context.Context, cutoff int64) (int, error) {
+	const batch = `SELECT id FROM token_usage WHERE ts < ? ORDER BY ts, id LIMIT ?`
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -1040,7 +1062,7 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens), SUM(cache_write_long_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
 			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars), SUM(pieces)
-		FROM token_usage WHERE ts < ?
+		FROM token_usage WHERE id IN (`+batch+`)
 		GROUP BY period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key, origin
 		ON CONFLICT(period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key, origin) DO UPDATE SET
 			input_tokens          = input_tokens + excluded.input_tokens,
@@ -1055,15 +1077,18 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			audio_seconds         = audio_seconds + excluded.audio_seconds,
 			input_chars           = input_chars + excluded.input_chars,
 			pieces                = pieces + excluded.pieces`,
-		nanosPerDay, nanosPerDay, cutoff,
+		nanosPerDay, nanosPerDay, cutoff, store.UsageRollupBatch,
 	); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM token_usage WHERE ts < ?`, cutoff)
+	res, err := tx.ExecContext(ctx, `DELETE FROM token_usage WHERE id IN (`+batch+`)`, cutoff, store.UsageRollupBatch)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -1580,28 +1605,6 @@ func (s *Store) SetSessionMeta(ctx context.Context, sessionID string, p store.Se
 		return &store.ErrNotFound{Kind: "session", ID: sessionID}
 	}
 	return nil
-}
-
-// DeleteSessionCascade deletes a session + all its runs + events in one tx (RFC
-// AV Phase 2b2). Events + runs are removed explicitly (not via FK cascade) so
-// behavior is identical regardless of the foreign_keys pragma; token_usage is
-// intentionally left (independent retention).
-func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE session_id = ?`, sessionID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE session_id = ?`, sessionID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sessionID); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // GetTranscript returns all events for a session, ordered by seq ascending.
@@ -2474,6 +2477,25 @@ func (s *Store) UpdateHeartbeat(ctx context.Context, runID string) error {
 	return store.ErrRunNotRunning
 }
 
+// sweepStaleRunsSQL spells the status as a literal, not a parameter: the
+// partial index runs_running serves only a query whose text implies its WHERE.
+const sweepStaleRunsSQL = `UPDATE runs SET
+	status = ?,
+	completed_at = ?,
+	error = ?,
+	stop_reason = ?
+ WHERE status = 'running'
+   -- F42 / RFC X Phase 2: a paused/pausing run is INTENTIONALLY parked
+   -- (no heartbeat by design), not crashed — never sweep it stale. A
+   -- snapshotted+restored paused run carries an old started_at + NULL
+   -- heartbeat; without this guard the sweeper would kill it before
+   -- resume re-dispatches it.
+   AND COALESCE(pause_state, 'running') NOT IN ('paused', 'pausing')
+   AND (
+	 (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < ?)
+	 OR (last_heartbeat_at IS NULL AND started_at < ?)
+   )`
+
 // SweepStaleRuns implements store.Store. Runs whose last_heartbeat_at
 // is older than cutoff (or whose started_at is older than cutoff and
 // who never heartbeated) are flipped to status="failed" with
@@ -2483,25 +2505,9 @@ func (s *Store) SweepStaleRuns(ctx context.Context, cutoff time.Time) (int, erro
 	cutoffNs := cutoff.UnixNano()
 	completedNs := time.Now().UnixNano()
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE runs SET
-			status = ?,
-			completed_at = ?,
-			error = ?,
-			stop_reason = ?
-		 WHERE status = ?
-		   -- F42 / RFC X Phase 2: a paused/pausing run is INTENTIONALLY parked
-		   -- (no heartbeat by design), not crashed — never sweep it stale. A
-		   -- snapshotted+restored paused run carries an old started_at + NULL
-		   -- heartbeat; without this guard the sweeper would kill it before
-		   -- resume re-dispatches it.
-		   AND COALESCE(pause_state, 'running') NOT IN ('paused', 'pausing')
-		   AND (
-			 (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < ?)
-			 OR (last_heartbeat_at IS NULL AND started_at < ?)
-		   )`,
+		sweepStaleRunsSQL,
 		string(store.RunFailed), completedNs,
 		"heartbeat timeout", "heartbeat_timeout",
-		string(store.RunRunning),
 		cutoffNs, cutoffNs,
 	)
 	if err != nil {
@@ -5295,13 +5301,20 @@ func (s *Store) MemoryPendingTargetsAllTenants(ctx context.Context, scope store.
 // SnapshotReadMemoryPending returns every un-drained queue row, every tenant's
 // and target's, each target's rows in drain order.
 func (s *Store) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPendingRow, error) {
+	return s.readMemoryPending(ctx, `drained_at IS NULL`)
+}
+
+// readMemoryPending reads the queue rows a fixed WHERE selects, in one stable
+// order. where is never caller text.
+func (s *Store) readMemoryPending(ctx context.Context, where string, args ...any) ([]store.MemoryPendingRow, error) {
+	// #nosec G202 -- where is a constant of this package or sqlshared; values are bound
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, tenant_id, scope, scope_id, payload, origin, source_session_id, source_run_id, created_at
 		 FROM memory_pending
-		 WHERE drained_at IS NULL
-		 ORDER BY tenant_id, scope, scope_id, created_at, id`)
+		 WHERE `+where+`
+		 ORDER BY tenant_id, scope, scope_id, created_at, id`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("snapshot read memory_pending: %w", err)
+		return nil, fmt.Errorf("read memory_pending: %w", err)
 	}
 	defer rows.Close()
 	var out []store.MemoryPendingRow
@@ -5316,7 +5329,7 @@ func (s *Store) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPe
 			createdNs  int64
 		)
 		if err := rows.Scan(&r.ID, &r.TenantID, &scopeStr, &r.ScopeID, &payload, &origin, &srcSession, &srcRun, &createdNs); err != nil {
-			return nil, fmt.Errorf("snapshot read memory_pending: %w", err)
+			return nil, fmt.Errorf("read memory_pending: %w", err)
 		}
 		r.Scope = store.MemoryScope(scopeStr)
 		r.Payload = json.RawMessage(payload)
@@ -7396,11 +7409,12 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 			a.promoter_operator_key_restricted,
 			a.promoter_isolated,
 			a.promoter_acl_owner,
-			a.promoter_class
+			a.promoter_class,
+			a.promoted_at
 		FROM teamdefs d
 		LEFT JOIN teamdef_active a ON a.name = d.name AND a.tenant_id = d.tenant_id
 		LEFT JOIN teamdefs ad      ON ad.def_id = a.def_id
-		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class
+		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class, a.promoted_at
 		ORDER BY d.tenant_id, d.name`)
 	if err != nil {
 		return nil, err
@@ -7414,10 +7428,14 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 		var activeRetired, activeFromConfig int
 		var opKey, isolate sql.NullBool
 		var aclOwner, class sql.NullString
-		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &updatedAt, &ns.ActiveDefID, &activeRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class); err != nil {
+		var promotedAt sql.NullInt64
+		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &updatedAt, &ns.ActiveDefID, &activeRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class, &promotedAt); err != nil {
 			return nil, err
 		}
 		ns.LastUpdated = time.Unix(0, updatedAt)
+		if promotedAt.Valid {
+			ns.ActivePromotedAt = time.Unix(0, promotedAt.Int64)
+		}
 		ns.ActiveRetired = activeRetired != 0
 		if activeFromConfig != 0 && ns.TenantID == "" {
 			ns.ActiveSource = store.TeamDefSourceConfig
@@ -10126,7 +10144,7 @@ func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]s
 	// The paused_until filter drops paused-until-future rows.
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT srs.def_id, sd.name, sd.definition, srs.next_run_at,
-		        sd.tenant_id, sd.bootstrapped_from_static, srs.catch_up_until
+		        sd.tenant_id, sd.bootstrapped_from_static, srs.catch_up_until, sd.created_at
 		 FROM schedule_run_state srs
 		 JOIN schedule_def_active sda ON sda.def_id = srs.def_id
 		 JOIN schedule_defs sd ON sd.def_id = srs.def_id
@@ -10148,8 +10166,9 @@ func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]s
 			nextRunAt    int64
 			bootstrapped int
 			catchUpUntil sql.NullInt64
+			createdAt    int64
 		)
-		if err := rows.Scan(&r.DefID, &r.Name, &definition, &nextRunAt, &r.OwnerTenantID, &bootstrapped, &catchUpUntil); err != nil {
+		if err := rows.Scan(&r.DefID, &r.Name, &definition, &nextRunAt, &r.OwnerTenantID, &bootstrapped, &catchUpUntil, &createdAt); err != nil {
 			return nil, err
 		}
 		if catchUpUntil.Valid {
@@ -10157,6 +10176,7 @@ func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]s
 		}
 		r.Definition = json.RawMessage(definition)
 		r.NextRunAt = time.Unix(0, nextRunAt)
+		r.CreatedAt = time.Unix(0, createdAt)
 		r.BootstrappedFromStatic = bootstrapped != 0
 		out = append(out, r)
 	}

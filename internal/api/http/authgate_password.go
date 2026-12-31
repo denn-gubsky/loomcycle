@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -58,6 +59,9 @@ var (
 	errSecondFactorUnavailable = errors.New("authgate: the account's second factor cannot be used on this server now")
 	errTooManyAttempts         = errors.New("authgate: too many attempts")
 	errEnrolmentInvalid        = errors.New("authgate: invalid or expired TOTP enrolment")
+	// errHasherBusy is errTooManyAttempts for a sign-in that nothing was
+	// checked for because the hasher's queue is full.
+	errHasherBusy = fmt.Errorf("%w: %w", errTooManyAttempts, password.ErrBusy)
 )
 
 // passwordGate implements authgate.Gate for a kind: password gate.
@@ -231,6 +235,12 @@ func (s *Server) verifyPassword(ctx context.Context, pw *passwordGate, login, pa
 // one Argon2id verify's worth of work, so neither the answer nor its time says
 // which. Only once the password is right does it say a second factor is
 // needed (a *secondFactorChallenge when the account has a passkey) or wrong.
+//
+// Two refusals come without that work, because neither depends on whether the
+// login exists. errTooManyAttempts is decided before the login is looked up,
+// from the address and the login as written. errHasherBusy is what each of the
+// cases above answers when the hasher's queue is full; it charges no failure,
+// since no password was checked.
 func (s *Server) checkPassword(ctx context.Context, pw *passwordGate, login, pass string, f secondFactor, ip string) (store.UserIdentityRow, []string, error) {
 	loginN, lerr := password.NormalizeLogin(login)
 	loginKey := loginN
@@ -240,11 +250,9 @@ func (s *Server) checkPassword(ctx context.Context, pw *passwordGate, login, pas
 	src := pw.pg.sourceKey(pw.g.Name, ip)
 	srcLogin := pw.pg.sourceLoginKey(pw.g.Name, ip, loginKey)
 	th := pw.g.Throttle
-	// A refused request keeps no place while its hash waits for the hasher.
 	leave, ok := s.signInPlaces(ctx, pw, src, srcLogin, pw.pg.loginTurnKey(pw.g.Name, loginKey))
 	defer leave()
 	if !ok {
-		_ = pw.pg.hasher.Dummy(ctx, pass)
 		return store.UserIdentityRow{}, nil, errTooManyAttempts
 	}
 	// Read once the request has its places: a lock that ran out while it
@@ -255,14 +263,19 @@ func (s *Server) checkPassword(ctx context.Context, pw *passwordGate, login, pas
 		s.recordSourceFailure(ctx, srcLogin, th.SourceLoginBlockFor)
 		return store.UserIdentityRow{}, nil, authgate.ErrInvalidCredential
 	}
+	busy := func(err error) bool { return errors.Is(err, password.ErrBusy) }
 	norm, nerr := password.Normalize(pass)
 	if nerr != nil || lerr != nil {
-		_ = pw.pg.hasher.Dummy(ctx, pass)
+		if busy(pw.pg.hasher.Dummy(ctx, pass)) {
+			return store.UserIdentityRow{}, nil, errHasherBusy
+		}
 		return refuse()
 	}
 	id, err := s.store.UserIdentityGet(ctx, pw.g.Name, "", loginN)
 	if err != nil {
-		_ = pw.pg.hasher.Dummy(ctx, norm)
+		if busy(pw.pg.hasher.Dummy(ctx, norm)) {
+			return store.UserIdentityRow{}, nil, errHasherBusy
+		}
 		if !isNotFound(err) {
 			return store.UserIdentityRow{}, nil, err
 		}
@@ -279,7 +292,9 @@ func (s *Server) checkPassword(ctx context.Context, pw *passwordGate, login, pas
 	cred, err := s.store.UserCredentialGet(ctx, id.TenantID, id.Subject, store.CredentialKindPassword)
 	if err != nil {
 		acct.leave()
-		_ = pw.pg.hasher.Dummy(ctx, norm)
+		if busy(pw.pg.hasher.Dummy(ctx, norm)) {
+			return store.UserIdentityRow{}, nil, errHasherBusy
+		}
 		if !isNotFound(err) {
 			return store.UserIdentityRow{}, nil, err
 		}
@@ -287,10 +302,15 @@ func (s *Server) checkPassword(ctx context.Context, pw *passwordGate, login, pas
 	}
 	if cred.LockedUntil.After(now) || acct.n > checksAtOnce(cred.FailedCount, th.AccountLockFor) {
 		acct.leave()
-		_ = pw.pg.hasher.Dummy(ctx, norm)
+		if busy(pw.pg.hasher.Dummy(ctx, norm)) {
+			return store.UserIdentityRow{}, nil, errHasherBusy
+		}
 		return refuse()
 	}
 	ok, rehash, err := pw.pg.hasher.Verify(ctx, norm, cred.PHC, cred.PepperKID)
+	if busy(err) {
+		return store.UserIdentityRow{}, nil, errHasherBusy
+	}
 	if err != nil {
 		return store.UserIdentityRow{}, nil, err
 	}
@@ -469,7 +489,7 @@ func (s *Server) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, errTooManyAttempts):
 		s.recordAuthEvent(audit.Event{Action: "auth_login_failed", AuthGate: name, AuthReason: "throttled", SourceAddr: s.clientSource(r)})
-		writeJSONError(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts; wait and try again")
+		writeTooManyAttempts(w, err)
 		return
 	case errors.As(err, &challenge):
 		writeSecondFactorRequired(w, challenge)
@@ -758,6 +778,16 @@ func writePolicyError(w http.ResponseWriter, err error) {
 		body["min_length"] = pe.MinLength
 	}
 	writeJSONErrorBody(w, http.StatusBadRequest, body)
+}
+
+// writeTooManyAttempts answers a sign-in that was not checked. A full hasher
+// queue empties in under a second, so that refusal says when to come back; a
+// held address or login is not told how long it is held.
+func writeTooManyAttempts(w http.ResponseWriter, err error) {
+	if errors.Is(err, password.ErrBusy) {
+		w.Header().Set("Retry-After", "1")
+	}
+	writeJSONError(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts; wait and try again")
 }
 
 // unauthenticatedPost is the common front of the invite and reset endpoints:
@@ -1549,7 +1579,7 @@ func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, pw *pass
 	case errors.Is(err, errOTPRequired):
 		writeJSONError(w, http.StatusUnauthorized, "otp_required", "enter the code from your authenticator app or a recovery code")
 	case errors.Is(err, errTooManyAttempts):
-		writeJSONError(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts; wait and try again")
+		writeTooManyAttempts(w, err)
 	case err == nil, errors.Is(err, authgate.ErrInvalidCredential), errors.Is(err, errOTPInvalid), errors.Is(err, errMFAEnrolment),
 		errors.Is(err, errSecondFactorUnavailable):
 		writeJSONError(w, http.StatusUnauthorized, "reauth_failed", "the current password or code was not accepted")

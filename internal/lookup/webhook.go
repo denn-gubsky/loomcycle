@@ -135,6 +135,7 @@ func resolveWebhookSubstrate(ctx context.Context, s WebhookStore, tenantID, name
 	}
 	out := wd.ToConfigDef()
 	out.DefID = activeRow.DefID
+	out.DefCreatedAt = activeRow.CreatedAt
 	return out, true
 }
 

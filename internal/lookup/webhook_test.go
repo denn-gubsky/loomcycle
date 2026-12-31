@@ -141,7 +141,10 @@ func TestWebhook_EquivalenceYamlVsSubstrate(t *testing.T) {
 	if resolved.DefID != "wh_v1" {
 		t.Errorf("def id = %q, want the stored version it was read from", resolved.DefID)
 	}
-	resolved.DefID = "" // operator yaml has none
+	if !resolved.DefCreatedAt.Equal(ss.defs["gh-push"].CreatedAt) {
+		t.Errorf("def created at = %v, want the stored version's", resolved.DefCreatedAt)
+	}
+	resolved.DefID, resolved.DefCreatedAt = "", time.Time{} // operator yaml has none
 	if !reflect.DeepEqual(resolved, yamlHook) {
 		t.Errorf("substrate-resolved webhook != yaml webhook:\n got %+v\nwant %+v", resolved, yamlHook)
 	}

@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,5 +165,79 @@ func TestScheduleDefTool_GetOtherTenantsScheduleStaysHidden(t *testing.T) {
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"get","def_id":"sd-b"}`))
 	if !res.IsError {
 		t.Fatalf("get another tenant's schedule: want not found, got %s", res.Text)
+	}
+}
+
+// A hook edit by a caller with no subject (the legacy token, open mode) keeps
+// the parent's owner under a new creation time, which is what a fire dates the
+// owner by. Once that owner's account was deleted the edit is refused, whether
+// or not the subject was created again; an editor with a subject takes the
+// schedule over instead.
+func TestScheduleDef_HookEditDoesNotCarryADeletedOwnerOver(t *testing.T) {
+	tool, base, cleanup := scheduleDefFixture(t)
+	defer cleanup()
+	ctx := tools.WithRunIdentity(base, tools.RunIdentityValue{AgentID: "a_editor", TenantID: "acme"})
+	user := func() {
+		t.Helper()
+		if err := tool.Store.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: "author", AccessMode: "tenant", Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addHook := func(ctx context.Context, id string) (tools.Result, *authz.SubjectRef) {
+		t.Helper()
+		res, err := tool.Execute(ctx, json.RawMessage(`{"op":"add_hook","def_id":"`+id+`","hook":{"kind":"memory.set","scope":"user","key":"k"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsError {
+			return res, nil
+		}
+		row, err := tool.Store.ScheduleDefGet(ctx, decodeResult(t, res.Text)["def_id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var def mergedScheduleDef
+		if err := json.Unmarshal(row.Definition, &def); err != nil {
+			t.Fatal(err)
+		}
+		return res, def.ACLOwner
+	}
+
+	user()
+	ownerFixture(t, tool.Store, "sd_old", "old", "acme", "acme", "def_author")
+	held, _ := json.Marshal(map[string]any{
+		"agent": "job-search-batch", "schedule": "0 6 * * *",
+		"acl_owner": map[string]any{"tenant_id": "acme", "subject": "eve", "class": "member",
+			"held_to": []map[string]any{{"tenant_id": "acme", "subject": "author", "class": "tenant"}}},
+	})
+	if _, err := tool.Store.ScheduleDefCreate(ctx, store.ScheduleDefRow{DefID: "sd_held", Name: "held", TenantID: "acme", Definition: held}); err != nil {
+		t.Fatal(err)
+	}
+	if res, owner := addHook(ctx, "sd_old"); res.IsError || owner == nil || owner.Subject != "author" {
+		t.Fatalf("a standing owner: %s, owner %+v; want the edit to keep author", res.Text, owner)
+	}
+
+	if ok, err := tool.Store.UserDelete(ctx, "acme", "author"); err != nil || !ok {
+		t.Fatalf("delete: %v %v", ok, err)
+	}
+	refused := func(when string) {
+		t.Helper()
+		for _, id := range []string{"sd_old", "sd_held"} {
+			if res, _ := addHook(ctx, id); !res.IsError || !strings.Contains(res.Text, "was deleted after") {
+				t.Errorf("%s, %s: %s; want the edit refused for the deleted owner", when, id, res.Text)
+			}
+		}
+	}
+	refused("deleted")
+	user()
+	refused("created again")
+
+	ops := auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeAdmin}})
+	if res, owner := addHook(ops, "sd_old"); res.IsError || owner == nil || owner.Subject != "ops" {
+		t.Errorf("an editor with a subject: %s, owner %+v; want ops to take it over", res.Text, owner)
+	}
+	ownerFixture(t, tool.Store, "sd_new", "new", "acme", "acme", "def_author")
+	if res, owner := addHook(ctx, "sd_new"); res.IsError || owner == nil || owner.Subject != "author" {
+		t.Errorf("written by the new account: %s, owner %+v; want the edit to keep author", res.Text, owner)
 	}
 }
