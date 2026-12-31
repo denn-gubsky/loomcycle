@@ -247,6 +247,33 @@ describe("text around a tool call", () => {
   });
 });
 
+describe("a model call that broke and is sent again", () => {
+  const ref = { conversation: "c" };
+  const drive = async (sink: MessageSink<typeof ref> | StreamSink<typeof ref>) => {
+    await sink.text("Kept. ");
+    sink.settle();
+    await sink.startOver(); // nothing shown since: nothing to say
+    await sink.text("Cut ha");
+    await sink.startOver();
+    await sink.text("Whole.");
+    await sink.finish();
+  };
+
+  it("leaves the cut text out of a sent answer", async () => {
+    const platform = new FakeBatchPlatform();
+    await drive(new MessageSink(platform, ref, { typingEveryMs: 60_000 }));
+    expect(platform.messages()).toEqual(["Kept. Whole."]);
+  });
+
+  it("says so in a streamed answer, which cannot be taken back", async () => {
+    const platform = new FakePlatform();
+    await drive(new StreamSink(() => platform.createStream(), platform, ref, { stopPollMs: 60_000 }));
+    expect(platform.streams[0].text).toBe(
+      "Kept. Cut ha\n\n_The answer was interrupted; it starts again below._\n\nWhole.",
+    );
+  });
+});
+
 describe("file store", () => {
   it("survives a restart and keeps the file private", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "bridge-core-"));
