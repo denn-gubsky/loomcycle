@@ -711,6 +711,7 @@ func streamEvents(stream *providers.EventStream, body io.ReadCloser, credSource,
 	// the wire value so downstream pricing matches what was billed.
 	var model string
 
+	var end streamEnd
 	var frame sseFrame
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -720,7 +721,7 @@ func streamEvents(stream *providers.EventStream, body io.ReadCloser, credSource,
 				if frame.event == "message_start" && onPartial != nil {
 					reportStartUsage(frame.data, onPartial)
 				}
-				if !processFrame(stream, frame, &current, &stopReason, &model, &usage, &reasoning, &signature) {
+				if !processFrame(stream, frame, &current, &stopReason, &model, &usage, &reasoning, &signature, &end) {
 					return
 				}
 			}
@@ -736,6 +737,20 @@ func streamEvents(stream *providers.EventStream, body io.ReadCloser, credSource,
 	if err := scanner.Err(); err != nil {
 		stream.ReadFailed(err)
 		return
+	}
+	// A clean end of the body before either finish marker: the connection was
+	// closed on an unfinished answer. Reported as done, the run completed on a
+	// part of it.
+	if stopReason == "" && !end.stopped {
+		stream.Truncated("anthropic: the response stream ended without a stop_reason or message_stop (the model did not finish)")
+		return
+	}
+	// message_stop alone, from a gateway that leaves the reason out.
+	if stopReason == "" {
+		stopReason = "end_turn"
+		if end.toolCall {
+			stopReason = "tool_use"
+		}
 	}
 	// Final done event with stop_reason + usage + the accumulated thinking
 	// block (Reasoning text + Signature) for the loop to stamp onto the
@@ -848,8 +863,15 @@ var errorTypeStatus = map[string]int{
 	"overloaded_error":      529,
 }
 
-// processFrame returns false if the caller should abort (ctx cancelled while
-// trying to send). All non-send paths return true unconditionally.
+// streamEnd is what processFrame saw that says how the message ended.
+type streamEnd struct {
+	stopped  bool // message_stop arrived
+	toolCall bool // a tool call was sent
+}
+
+// processFrame returns false when the stream is over: the caller is gone, or
+// the provider reported an error, which is the terminal event. All other paths
+// return true.
 func processFrame(
 	stream *providers.EventStream,
 	f sseFrame,
@@ -859,6 +881,7 @@ func processFrame(
 	usage **providers.Usage,
 	reasoning *strings.Builder,
 	signature *string,
+	end *streamEnd,
 ) bool {
 	send := stream.Send
 	switch f.event {
@@ -960,6 +983,7 @@ func processFrame(
 			}) {
 				return false
 			}
+			end.toolCall = true
 		}
 		current.kind = ""
 		current.toolInput.Reset()
@@ -990,6 +1014,9 @@ func processFrame(
 		merged.Model = *model
 		*usage = merged
 
+	case "message_stop":
+		end.stopped = true
+
 	case "error":
 		var ev struct {
 			Error struct {
@@ -999,9 +1026,10 @@ func processFrame(
 		}
 		if err := json.Unmarshal(f.data, &ev); err != nil {
 			stream.ProviderFailed(0, "anthropic stream error (unparseable)")
-			return true
+			return false
 		}
 		stream.ProviderFailed(errorTypeStatus[ev.Error.Type], ev.Error.Type+": "+ev.Error.Message)
+		return false
 	}
 	return true
 }
