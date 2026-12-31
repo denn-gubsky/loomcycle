@@ -21,7 +21,7 @@ var overrideSamples = map[string]string{
 	"user_tier":  `"default"`,
 	"max_tokens": `64`, "max_iterations": `3`, "unbounded_iterations": `true`, "max_concurrent_children": `1`,
 	"run_timeout_seconds": `30`,
-	"sampling":            `{"temperature":0}`, "compaction": `{"enabled":false}`, "context": `{"mode":"compact"}`,
+	"sampling":            `{"temperature":0}`, "compaction": `{"enabled":false}`, "context": `{"mode":"recap"}`,
 	"max_context_tokens": `4096`, "tool_choice": `{"mode":"auto"}`,
 	"output_format":     `{"schema":{"type":"object"}}`,
 	"web_search_filter": `"x"`, "retry_attempts": `1`,
