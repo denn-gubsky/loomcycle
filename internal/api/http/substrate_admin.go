@@ -76,17 +76,23 @@ func (s *Server) handleSubstrateSkillDef(w http.ResponseWriter, r *http.Request)
 // while POST /v1/runs refuses it. Judged on the request's principal, before
 // the tool: nothing is admitted and no run row is opened on a refusal.
 func (s *Server) handleSubstrateTeamDef(w http.ResponseWriter, r *http.Request) {
-	guard := func(ctx context.Context, body []byte) ([]byte, *guardError) {
-		op, need := builtin.TeamDefMissingScope(ctx, body)
+	s.dispatchSubstrateCtxGuarded(w, r, "TeamDef", s.TeamDef, substrateAdminUserCtx, opScopeGuard("TeamDef", builtin.TeamDefMissingScope))
+}
+
+// opScopeGuard is the guard of a definition route some of whose ops need a
+// scope beyond what admitted the caller: missing names the op and the scope
+// the request's principal lacks for it.
+func opScopeGuard(toolName string, missing func(context.Context, json.RawMessage) (op, scope string)) func(context.Context, []byte) ([]byte, *guardError) {
+	return func(ctx context.Context, body []byte) ([]byte, *guardError) {
+		op, need := missing(ctx, body)
 		if need == "" {
 			return body, nil
 		}
 		return nil, &guardError{
-			msg:   "insufficient scope: TeamDef op=" + op + " requires " + need,
+			msg:   "insufficient scope: " + toolName + " op=" + op + " requires " + need,
 			scope: need,
 		}
 	}
-	s.dispatchSubstrateCtxGuarded(w, r, "TeamDef", s.TeamDef, substrateAdminUserCtx, guard)
 }
 
 // handleSubstrateHookDef serves POST /v1/_hookdef — reusable hook definitions.
@@ -104,9 +110,10 @@ func (s *Server) handleSubstrateMCPServerDef(w http.ResponseWriter, r *http.Requ
 
 // handleSubstrateScheduleDef serves POST /v1/_scheduledef.
 // v1.x scheduled-runs substrate. Bearer-authed; same dispatch
-// shape as the AgentDef + SkillDef + MCPServerDef endpoints.
+// shape as the AgentDef + SkillDef + MCPServerDef endpoints. An op that can
+// start a run also needs runs:create (builtin.TriggerDefMissingScope).
 func (s *Server) handleSubstrateScheduleDef(w http.ResponseWriter, r *http.Request) {
-	s.dispatchSubstrate(w, r, "ScheduleDef", s.ScheduleDef)
+	s.dispatchSubstrateCtxGuarded(w, r, "ScheduleDef", s.ScheduleDef, substrateAdminCtx, opScopeGuard("ScheduleDef", builtin.TriggerDefMissingScope))
 }
 
 // handleSubstrateA2AServerCardDef serves POST /v1/_a2aservercarddef.
@@ -125,9 +132,10 @@ func (s *Server) handleSubstrateA2AAgentDef(w http.ResponseWriter, r *http.Reque
 
 // handleSubstrateWebhookDef serves POST /v1/_webhookdef.
 // v1.x RFC H Input Webhooks substrate. Bearer-authed; same dispatch
-// shape as the other substrate endpoints.
+// shape as the other substrate endpoints. An op that can start a run also
+// needs runs:create, as on /v1/_scheduledef.
 func (s *Server) handleSubstrateWebhookDef(w http.ResponseWriter, r *http.Request) {
-	s.dispatchSubstrate(w, r, "WebhookDef", s.WebhookDef)
+	s.dispatchSubstrateCtxGuarded(w, r, "WebhookDef", s.WebhookDef, substrateAdminCtx, opScopeGuard("WebhookDef", builtin.TriggerDefMissingScope))
 }
 
 // handleSubstrateMemoryBackendDef serves POST /v1/_memorybackenddef.
