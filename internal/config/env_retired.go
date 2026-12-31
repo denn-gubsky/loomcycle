@@ -108,7 +108,7 @@ var retiredEnv = map[string]string{
 	"LOOMCYCLE_DOCUMENT_EVIDENCE_MAX_PER_EDGE":      "a knowledge-base relation keeps at most 32 supporting quotes",
 	"LOOMCYCLE_TENANT_TELEMETRY_QUEUE":              "a tenant telemetry pipeline queues 512 spans",
 	"LOOMCYCLE_TENANT_TELEMETRY_MAX_PIPELINES":      "256 tenant telemetry pipelines are open at once",
-	"LOOMCYCLE_MEMORY_PROVISION_IDENTITY_DOCS":      "the tenant-root and user-root documents are always created when a principal is established",
+	"LOOMCYCLE_MEMORY_PROVISION_IDENTITY_DOCS":      "the tenant-root document is always created when a principal is established (the user-root document, when its user first saves it)",
 	"LOOMCYCLE_MEMORY_MAX_VALUE_BYTES":              "a Memory value is capped at 64 KiB",
 	"LOOMCYCLE_DOCUMENT_FEED_MAX_STREAMS":           "a principal holds at most 4 document feed streams",
 	"LOOMCYCLE_TOOL_PARALLELISM":                    "8 tool calls of one turn run at once",
@@ -411,7 +411,7 @@ var retiredEnvRefuse = map[string]retiredRefusal{
 	// be deleted, or rows they meant to be rid of would stay.
 	"LOOMCYCLE_USAGE_SWEEPER":                  {switchWasZero, "the usage rollup always runs: per-call usage rows older than retention.usage_detail.max_age (30 days unless set) are deleted, and their daily totals are kept; to keep per-call rows longer, raise retention.usage_detail.max_age in the yaml"},
 	"LOOMCYCLE_HEARTBEAT_SWEEPER":              {switchWasZero, "the run heartbeat sweeper always runs: a run whose heartbeat went stale is marked failed; this can no longer be turned off"},
-	"LOOMCYCLE_MEMORY_PROVISION_IDENTITY_DOCS": {boolWasOff, "the tenant-root and user-root documents are always created when a principal is established; this can no longer be turned off"},
+	"LOOMCYCLE_MEMORY_PROVISION_IDENTITY_DOCS": {boolWasOff, "the tenant-root document is always created when a principal is established (the user-root document, when its user first saves it); this can no longer be turned off"},
 
 	// The dead-link collection deletes chunk bodies it finds unreachable. An
 	// operator who had it off, or counting only, must say so again in the

@@ -6770,6 +6770,9 @@ func (d *Document) exportMD(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		var err error
 		docID, err = d.docIDFromInput(ctx, key, in)
 		if err != nil {
+			if res, handled := d.absentUserRoot(ctx, key, in); handled {
+				return res, nil
+			}
 			return docFail("export_md: ", err), nil
 		}
 	}

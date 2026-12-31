@@ -148,8 +148,6 @@ func (s *Server) applyMemoryInjection(ctx context.Context, agentDef config.Agent
 	if body := s.renderCoreBlocks(ctx, mi, blocks); body != "" {
 		sections[promptinject.VariantCoreBlocks] = body
 	}
-	// user_info rendering lazily PROVISIONS the user-root doc — gate it on an
-	// actual reference so a prompt that never mentions user_info never creates it.
 	if wantUserInfo {
 		if body := s.renderUserInfo(ctx, mi, maxBytes, suppressRoots); body != "" {
 			sections[promptinject.VariantUserInfo] = body
@@ -350,10 +348,12 @@ func (s *Server) renderUserInfo(ctx context.Context, mi memInject, maxBytes int,
 	if s.store == nil || mi.UserID == "" {
 		return ""
 	}
-	if !suppress {
-		s.ensureUserRootDoc(ctx, mi) // lazy-on-first-reference; serialized per principal
+	// The template stands in for a profile its owner has not saved yet; an agent
+	// with memory_roots: suppress is given saved profiles only.
+	docMD, saved := s.readUserRootMarkdown(ctx, mi) // "" when unavailable
+	if suppress && !saved {
+		docMD = ""
 	}
-	docMD := s.readUserRootMarkdown(ctx, mi)                                   // "" when unavailable
 	humanVal, _ := s.readCoreBlock(ctx, mi.Tenant, "user", mi.UserID, "human") // "" on miss
 	budget := maxBytes - userInfoStructuralHeadroom
 	if budget < 0 {
@@ -517,28 +517,24 @@ func searchEntryKeys(entries []store.MemorySearchEntry) []string {
 	return keys
 }
 
-// ensureUserRootDoc provisions the operator-authored user-root Document from the
-// embedded template the first time it is referenced for a (tenant, user), via the
-// SAME Document create path the Document tool uses (import_md). It closes two
-// duplicate-creation races on the unsynchronized exists-check→create sequence,
-// because createDocument always mints a FRESH doc id (the dirent upsert hides it),
-// so two first-references that both miss the exists-check each import_md and leave
-// a duplicate, orphaned, never-GC'd user-root Document:
+// ensureUserRootDoc writes the user-root Document from the embedded template if a
+// (tenant, user) has none, via the SAME Document create path the Document tool
+// uses (import_md). Only an agent with memory_roots: force asks for it: creating
+// the document gives the user a SQL Memory scope of their own, so every other
+// reader is served the template until its owner saves a profile (RFC JM §2).
 //
-//   - Same process — concurrent first-references for one (tenant,user) collapse
-//     onto a single flight (userRootProvisionSF), so the exists-check + create run
-//     exactly once and the rest share the result. The flight's key is evicted when
-//     it returns, so nothing accumulates per principal (the former persistent memo
-//     grew one entry per distinct principal forever). A repeat, NON-concurrent
-//     reference is cheap and idempotent via the real exists-check below — one
-//     indexed read, dwarfed by the per-run LLM call that gates this path.
+// The exists-check→create sequence is unsynchronized, and createDocument always
+// mints a FRESH doc id (the dirent upsert hides it), so two that both miss the
+// check would leave a duplicate, orphaned document:
+//
+//   - Same process — concurrent calls for one (tenant,user) collapse onto a single
+//     flight (userRootProvisionSF). The flight's key is evicted when it returns, so
+//     nothing accumulates per principal.
 //   - Cross replica — see provisionUserRootDoc: a PG advisory lock admits exactly
 //     one replica to the exists-check + create; a replica that loses it skips this
-//     pass (idempotent — the next reference finds the doc).
+//     pass (idempotent — the next run finds the doc).
 //
-// Best-effort — SQL Memory / store absent, or any failure, degrades to "no doc
-// rendered" (the run continues on the `human` block alone); nothing is cached, so
-// a transient fault retries on the next reference.
+// Best-effort: any failure is retried by the next run that forces it.
 func (s *Server) ensureUserRootDoc(ctx context.Context, mi memInject) {
 	if s.store == nil || s.sqlMem == nil || mi.UserID == "" {
 		return
@@ -574,31 +570,19 @@ func (s *Server) provisionUserRootDoc(ctx context.Context, mi memInject) {
 		defer release()
 	}
 
-	dctx := s.docToolCtx(ctx, mi)
-	doc := &builtin.Document{Store: s.store, SqlMem: s.sqlMem}
-
-	// Exists-check: a get_document that succeeds means it was provisioned by an
-	// earlier run (this process or another replica) — nothing to do.
-	probe, _ := json.Marshal(map[string]any{"op": "get_document", "scope": "user", "path": meminject.UserRootPath})
-	if res, _ := doc.Execute(dctx, probe); !res.IsError {
+	// "" is a read that failed, not a missing profile: writing then could put the
+	// template's name over a profile that is there.
+	template, saved := s.readUserRootMarkdown(ctx, mi)
+	if saved || template == "" {
 		return
 	}
-
-	// The Public section starts with the display name the user row already
-	// shows to the tenant, and nothing else; the person adds the rest.
-	displayName := ""
-	if row, err := s.store.UserGet(ctx, mi.Tenant, mi.UserID); err == nil {
-		displayName = row.DisplayName
-	}
 	create, _ := json.Marshal(map[string]any{
-		"op": "import_md", "scope": "user", "path": meminject.UserRootPath,
-		"markdown": meminject.UserRootTemplateFor(displayName),
+		"op": "import_md", "scope": "user", "path": meminject.UserRootPath, "markdown": template,
 	})
-	_, _ = doc.Execute(dctx, create) // best-effort; a failure retries next reference
+	doc := &builtin.Document{Store: s.store, SqlMem: s.sqlMem}
+	_, _ = doc.Execute(s.docToolCtx(ctx, mi), create) // best-effort; a failure retries next run
 }
 
-// readUserRootMarkdown exports the user-root Document to clean Markdown for
-// injection. Best-effort: no store / no SQL Memory / no such document → "".
 // renderDocuments resolves each {{document:REF}} to its markdown.
 //
 // Read UNDER THE RUN'S OWN AUTHORITY: the Document tool is dispatched on the
@@ -762,9 +746,13 @@ func atxHeading(line string) (int, string, bool) {
 	return lv, strings.TrimSpace(t[lv:]), true
 }
 
-func (s *Server) readUserRootMarkdown(ctx context.Context, mi memInject) string {
+// readUserRootMarkdown exports the user-root Document to clean Markdown for
+// injection. saved is false for a user who has no such document yet, and md is
+// then the template it would start from. Best-effort: no store, no SQL Memory or
+// a failed read → "", false.
+func (s *Server) readUserRootMarkdown(ctx context.Context, mi memInject) (md string, saved bool) {
 	if s.store == nil || s.sqlMem == nil || mi.UserID == "" {
-		return ""
+		return "", false
 	}
 	dctx := s.docToolCtx(ctx, mi)
 	doc := &builtin.Document{Store: s.store, SqlMem: s.sqlMem}
@@ -773,15 +761,16 @@ func (s *Server) readUserRootMarkdown(ctx context.Context, mi memInject) string 
 	})
 	res, _ := doc.Execute(dctx, req)
 	if res.IsError {
-		return ""
+		return "", false
 	}
 	var out struct {
-		Markdown string `json:"markdown"`
+		Markdown    string `json:"markdown"`
+		Provisioned *bool  `json:"provisioned"` // only on the template, and false
 	}
 	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-		return ""
+		return "", false
 	}
-	return strings.TrimSpace(out.Markdown)
+	return strings.TrimSpace(out.Markdown), out.Provisioned == nil
 }
 
 // userRootCacheKey is the NUL-joined memoization key for a provisioned user-root

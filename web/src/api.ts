@@ -2118,6 +2118,36 @@ export function documentExportMd(
   );
 }
 
+/** Where a user's profile document lives, in their user scope. */
+export const USER_PROFILE_PATH = "/memory/user_root";
+
+/** A user's profile as Markdown. `provisioned: false` is a user who has saved none
+ *  yet: the text is then the template it starts from, and there is no document_id. */
+export interface UserProfile {
+  markdown: string;
+  title: string;
+  document_id?: string;
+  provisioned?: false;
+}
+
+export function loadUserProfile(browse?: BrowseScope): Promise<UserProfile> {
+  return substratePost(
+    "/v1/_document",
+    { op: "export_md", path: USER_PROFILE_PATH, scope: "user", include_metadata: false },
+    browse,
+  );
+}
+
+/** The first save of a profile: it creates the document. A saved one is edited as
+ *  any other document, by its chunks. */
+export function createUserProfile(markdown: string, browse?: BrowseScope): Promise<{ document_id: string }> {
+  return substratePost(
+    "/v1/_document",
+    { op: "import_md", path: USER_PROFILE_PATH, scope: "user", markdown },
+    browse,
+  );
+}
+
 // AuditEvent mirrors wireEvent in internal/api/http/events_audit.go.
 // Payload is left as `unknown` because event payloads vary by type
 // (text / tool_call / tool_result / usage / done / …); the audit

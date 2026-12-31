@@ -231,7 +231,7 @@ func TestIdentityProfile_DoesNotProvisionAMissingProfile(t *testing.T) {
 	f := newIdentityFixture(t)
 	i := f.tool(authz.ModeCompat)
 	out, res := callIdentity(t, i, f.operatorRun(t, authz.ModeCompat), `{"op":"profile","subject":"alice"}`)
-	if res.IsError || out["display_name"] != "Alice Doe" || out["public"] != nil {
+	if res.IsError || out["display_name"] != "Alice Doe" || out["public"] != "Name: Alice Doe" {
 		t.Fatalf("profile of a person with no profile: %s", res.Text)
 	}
 	parent, name, _ := splitPath(memrank.UserRootPath)

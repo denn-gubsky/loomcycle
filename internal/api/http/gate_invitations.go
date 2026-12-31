@@ -561,7 +561,7 @@ func (s *Server) createInvitation(w http.ResponseWriter, ctx context.Context, n 
 		if n.Budget != nil {
 			s.loadUserLimit(ctx, inv.TenantID, inv.Subject)
 		}
-		s.ProvisionIdentityDocs(ctx, inv.TenantID, inv.Subject)
+		s.ProvisionTenantDoc(ctx, inv.TenantID)
 	}
 	writeJSON(w, http.StatusCreated, toWireInvitation(inv, inv.CreatedAt))
 }

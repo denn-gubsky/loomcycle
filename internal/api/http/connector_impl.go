@@ -1460,20 +1460,12 @@ func (s *Server) OperatorTokenDef(ctx context.Context, input json.RawMessage) (c
 	if !res.IsError && isMutatingTokenOp(input) {
 		s.invalidateTokenCache(ctx)
 	}
-	// A successful CREATE is the moment a (tenant, subject) comes into existence, so it
-	// is where the identity Documents get provisioned — the templates a person fills in
-	// should be waiting when they arrive, not appear on whatever run first happens to
-	// reference them.
-	//
-	// Read off the RESPONSE, not the request: `subject` is optional on the wire and
-	// defaults to a derived per-token id, so the request does not always carry the
-	// subject that was actually created.
-	//
-	// Best-effort and after the fact — minting the token is the operation that must
-	// succeed, and this never affects its result.
+	// A successful CREATE establishes the tenant, so its root document is provisioned
+	// here. Read off the RESPONSE: the tenant is optional on the wire. Best-effort and
+	// after the fact: minting the token is the operation that must succeed.
 	if !res.IsError && isTokenCreateOp(input) {
-		if tenant, subject, ok := createdTokenPrincipal(res.Text); ok {
-			s.ProvisionIdentityDocs(ctx, tenant, subject)
+		if tenant, ok := createdTokenTenant(res.Text); ok {
+			s.ProvisionTenantDoc(ctx, tenant)
 		}
 	}
 	return connector.ToolResult{Text: res.Text, IsError: res.IsError, Count: res.Count, ErrorInfo: res.Error}, nil
@@ -1492,23 +1484,21 @@ func isTokenCreateOp(input json.RawMessage) bool {
 	return p.Op == "create"
 }
 
-// createdTokenPrincipal reads the authoritative (tenant, subject) out of a create
-// response.
-func createdTokenPrincipal(body string) (tenant, subject string, ok bool) {
+// createdTokenTenant reads the tenant a create response established.
+func createdTokenTenant(body string) (tenant string, ok bool) {
 	var r struct {
 		TenantID      string   `json:"tenant_id"`
-		Subject       string   `json:"subject"`
 		AllowedScopes []string `json:"allowed_scopes"`
 	}
 	if err := json.Unmarshal([]byte(body), &r); err != nil {
-		return "", "", false
+		return "", false
 	}
 	// A single-purpose machine credential (a scrape, SCIM or user-management
-	// token) establishes no person, so there is no one to give a profile.
+	// token) establishes no principal of the tenant.
 	if r.TenantID == "" || auth.HoldsSinglePurposeScope(r.AllowedScopes) {
-		return "", "", false
+		return "", false
 	}
-	return r.TenantID, r.Subject, true
+	return r.TenantID, true
 }
 
 // isMutatingTokenOp reports whether an OperatorTokenDef input is a
