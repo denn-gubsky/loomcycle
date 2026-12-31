@@ -335,7 +335,7 @@ func TestRestoreScope_StopsAtItsDeadline(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sc, err := b.acquireScope(ctx, role)
+			sc, err := b.acquireScope(ctx, key.Tenant, role)
 			if err != nil {
 				t.Fatal(err)
 			}

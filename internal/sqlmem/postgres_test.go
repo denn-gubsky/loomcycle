@@ -712,7 +712,7 @@ func TestPostgres_OpenTransactionsLeaveConnectionsForOthers(t *testing.T) {
 	}
 	var held []*scopeConn
 	for _, role := range []string{"held-a", "held-b"} {
-		sc, err := b.acquireScope(ctx, role)
+		sc, err := b.acquireScope(ctx, "t2", role)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -760,5 +760,38 @@ func TestPostgres_ASpareConnectionOfABusyScopeIsClosedForAnother(t *testing.T) {
 	}
 	if _, err := m.Exec(ctx, agentKey("t1", "another"), "CREATE TABLE t (x INT)", nil, 0); err != nil {
 		t.Errorf("another scope beside an idle spare: %v", err)
+	}
+}
+
+// TestPostgres_OneTenantLeavesConnectionsForTheOthers: a tenant's operations may
+// use three quarters of the connections; the rest are another tenant's to take.
+func TestPostgres_OneTenantLeavesConnectionsForTheOthers(t *testing.T) {
+	m, _ := pgTestManager(t, Config{MaxConnections: 4})
+	b := m.backend.(*postgresBackend)
+	b.connWait = 50 * time.Millisecond
+	ctx := context.Background()
+	for i := range 3 {
+		sc, err := b.acquireScope(ctx, "greedy", fmt.Sprintf("greedy-%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.releaseScope(sc)
+	}
+	if _, err := b.acquireScope(ctx, "greedy", "greedy-3"); !errors.Is(err, ErrConnectionsBusy) {
+		t.Errorf("a fourth of one tenant: err = %v, want ErrConnectionsBusy", err)
+	}
+	sc, err := b.acquireScope(ctx, "quiet", "quiet-0")
+	if err != nil {
+		t.Fatalf("another tenant beside it: %v", err)
+	}
+	b.releaseScope(sc)
+}
+
+// TestPostgres_ATenantsShareOfTransactionsShrinksWithTheCap: 64 configured, half
+// of them for one tenant; 8 apply, so one tenant gets 4.
+func TestPostgres_ATenantsShareOfTransactionsShrinksWithTheCap(t *testing.T) {
+	m, _ := pgTestManager(t, Config{MaxConnections: 16, MaxOpenTxns: 64, MaxOpenTxnsPerTenant: 32})
+	if m.cfg.MaxOpenTxns != 8 || m.cfg.MaxOpenTxnsPerTenant != 4 {
+		t.Errorf("open transactions = %d, per tenant %d; want 8 and 4", m.cfg.MaxOpenTxns, m.cfg.MaxOpenTxnsPerTenant)
 	}
 }

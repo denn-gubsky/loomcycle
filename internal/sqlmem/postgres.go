@@ -89,7 +89,8 @@ type scopeConn struct {
 	connStr string
 	used    uint64
 	inUse   int
-	closing bool // retired from the open set; the last releaseScope finalizes it
+	tenant  string // whose scope it is, for the tenant's share
+	closing bool   // retired from the open set; the last releaseScope finalizes it
 }
 
 // postgresBackend implements `backend` over the aux database.
@@ -174,6 +175,11 @@ func NewPostgres(ctx context.Context, cfg Config) (*Manager, error) {
 	// holder may need another scope's meanwhile. With half the connections out
 	// of their reach, that one always comes free.
 	if most := max(1, b.cfg.MaxConnections/2); cfg.MaxOpenTxns <= 0 || cfg.MaxOpenTxns > most {
+		// One tenant's share of them shrinks with them, or it would no longer
+		// keep a tenant from taking them all.
+		if cfg.MaxOpenTxns > most && cfg.MaxOpenTxnsPerTenant > 0 {
+			cfg.MaxOpenTxnsPerTenant = max(1, cfg.MaxOpenTxnsPerTenant*most/cfg.MaxOpenTxns)
+		}
 		cfg.MaxOpenTxns = most
 	}
 	return newManager(dialectPostgres, cfg, b), nil
@@ -716,22 +722,23 @@ const pgConnWait = 5 * time.Second
 // connWait). An operation that needs two scopes at once must take them in one
 // acquireScopes: two that each held one and waited for the other's would wait
 // for nothing.
-func (b *postgresBackend) acquireScope(ctx context.Context, role string) (*scopeConn, error) {
-	scs, err := b.acquireScopes(ctx, role)
+func (b *postgresBackend) acquireScope(ctx context.Context, tenant, role string) (*scopeConn, error) {
+	scs, err := b.acquireScopes(ctx, tenant, role)
 	if err != nil {
 		return nil, err
 	}
 	return scs[0], nil
 }
 
-// acquireScopes is acquireScope for several distinct roles, all or none.
-func (b *postgresBackend) acquireScopes(ctx context.Context, roles ...string) ([]*scopeConn, error) {
+// acquireScopes is acquireScope for several distinct roles of one tenant, all
+// or none.
+func (b *postgresBackend) acquireScopes(ctx context.Context, tenant string, roles ...string) ([]*scopeConn, error) {
 	if err := b.checkNames(); err != nil {
 		return nil, err
 	}
 	var timeout <-chan time.Time
 	for {
-		scs, wait, err := b.tryAcquireScopes(roles)
+		scs, wait, err := b.tryAcquireScopes(tenant, roles)
 		if err != nil || scs != nil {
 			return scs, err
 		}
@@ -752,16 +759,24 @@ func (b *postgresBackend) acquireScopes(ctx context.Context, roles ...string) ([
 
 // tryAcquireScopes pins the pools of roles if their connections fit, closing
 // idle pools for room. Otherwise it returns a channel closed when to try again.
-func (b *postgresBackend) tryAcquireScopes(roles []string) ([]*scopeConn, <-chan struct{}, error) {
+func (b *postgresBackend) tryAcquireScopes(tenant string, roles []string) ([]*scopeConn, <-chan struct{}, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	need := 0
+	need, take := 0, len(roles)
 	for _, role := range roles {
 		if sc, ok := b.scopes[role]; ok {
+			if sc.inUse >= b.cfg.ConnectionsPerScope {
+				take-- // it waits inside the pool for one of the scope's own
+			}
 			need += b.connsOf(sc, 1) - b.connsOf(sc, 0)
 		} else {
 			need++
 		}
+	}
+	// A tenant that uses none is let through whatever it asks for: two scopes at
+	// once may be above the share of a very small cap.
+	if used := b.tenantInUseLocked(tenant); take > 0 && used > 0 && used+take > b.tenantShare() {
+		return nil, b.roomMade, nil
 	}
 	for need > 0 && b.connsLocked()+need > b.cfg.MaxConnections {
 		if !b.evictIdleLocked(roles) && !b.closeSpareLocked(roles) {
@@ -780,7 +795,7 @@ func (b *postgresBackend) tryAcquireScopes(roles []string) ([]*scopeConn, <-chan
 				}
 				return nil, nil, err
 			}
-			sc = &scopeConn{db: db, connStr: connStr}
+			sc = &scopeConn{db: db, connStr: connStr, tenant: tenant}
 			b.scopes[role] = sc
 		}
 		sc.used = b.clock
@@ -790,6 +805,31 @@ func (b *postgresBackend) tryAcquireScopes(roles []string) ([]*scopeConn, <-chan
 	for len(b.scopes) > b.cfg.MaxScopePools && b.evictIdleLocked(nil) {
 	}
 	return scs, nil, nil
+}
+
+// tenantShare is how many connections one tenant's operations may use at once:
+// three quarters, so a tenant busy in many scopes cannot keep every other one
+// waiting.
+func (b *postgresBackend) tenantShare() int {
+	return b.cfg.MaxConnections - b.cfg.MaxConnections/4
+}
+
+// tenantInUseLocked is how many connections the tenant's operations use now.
+// Its idle ones are not counted: another tenant's operation closes them.
+func (b *postgresBackend) tenantInUseLocked(tenant string) int {
+	n := 0
+	count := func(sc *scopeConn) {
+		if sc.tenant == tenant {
+			n += min(sc.inUse, b.cfg.ConnectionsPerScope)
+		}
+	}
+	for _, sc := range b.scopes {
+		count(sc)
+	}
+	for sc := range b.retired {
+		count(sc)
+	}
+	return n
 }
 
 // connsOf is how many connections a pool counts for with more operations on it:
@@ -973,7 +1013,7 @@ func (b *postgresBackend) query(ctx context.Context, key ScopeKey, statement str
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, err
 	}
-	return b.readScope(ctx, schema, role, statement, args, maxBytes)
+	return b.readScope(ctx, key.Tenant, schema, role, statement, args, maxBytes)
 }
 
 // queryExisting reads a schema this process may never have provisioned without
@@ -997,12 +1037,12 @@ func (b *postgresBackend) queryExisting(ctx context.Context, key ScopeKey, state
 			return nil, ErrPlaneAbsent
 		}
 	}
-	return b.readScope(ctx, schema, role, statement, args, 0)
+	return b.readScope(ctx, key.Tenant, schema, role, statement, args, 0)
 }
 
 // readScope runs a read on a provisioned scope as its role.
-func (b *postgresBackend) readScope(ctx context.Context, schema, role, statement string, args []any, maxBytes int) (*QueryResult, error) {
-	sc, err := b.acquireScope(ctx, role)
+func (b *postgresBackend) readScope(ctx context.Context, tenant, schema, role, statement string, args []any, maxBytes int) (*QueryResult, error) {
+	sc, err := b.acquireScope(ctx, tenant, role)
 	if err != nil {
 		return nil, err
 	}
@@ -1041,7 +1081,7 @@ func (b *postgresBackend) exec(ctx context.Context, key ScopeKey, statement stri
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, err
 	}
-	sc, err := b.acquireScope(ctx, role)
+	sc, err := b.acquireScope(ctx, key.Tenant, role)
 	if err != nil {
 		return nil, err
 	}
@@ -1110,7 +1150,7 @@ func (b *postgresBackend) beginTx(ctx context.Context, key ScopeKey) (*sql.Tx, f
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, nil, err
 	}
-	sc, err := b.acquireScope(ctx, role)
+	sc, err := b.acquireScope(ctx, key.Tenant, role)
 	if err != nil {
 		return nil, nil, err
 	}

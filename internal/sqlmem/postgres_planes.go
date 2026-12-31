@@ -132,7 +132,7 @@ func (b *postgresBackend) adoptTables(ctx context.Context, key ScopeKey, tables 
 			}
 			continue
 		}
-		if err := b.adoptTable(ctx, aSchema, aRole, dSchema, dRole, t); err != nil {
+		if err := b.adoptTable(ctx, key.Tenant, aSchema, aRole, dSchema, dRole, t); err != nil {
 			return fmt.Errorf("sqlmem: move %s to the document plane: %w", t, err)
 		}
 	}
@@ -183,7 +183,7 @@ func pgColumns(ctx context.Context, db queryer, schema, table string) ([]pgColum
 
 // adoptTable moves one table: copy its rows into the doc plane's table of the same
 // name unless that one already holds rows, then drop the agent copy.
-func (b *postgresBackend) adoptTable(ctx context.Context, aSchema, aRole, dSchema, dRole, table string) error {
+func (b *postgresBackend) adoptTable(ctx context.Context, tenant, aSchema, aRole, dSchema, dRole, table string) error {
 	b.logPlanted(ctx, aSchema, table)
 	docCols, err := pgColumns(ctx, b.admin, dSchema, table)
 	if err != nil {
@@ -219,7 +219,7 @@ func (b *postgresBackend) adoptTable(ctx context.Context, aSchema, aRole, dSchem
 		}
 	}
 
-	scs, err := b.acquireScopes(ctx, dRole, aRole)
+	scs, err := b.acquireScopes(ctx, tenant, dRole, aRole)
 	if err != nil {
 		return err
 	}

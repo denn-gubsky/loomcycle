@@ -126,7 +126,7 @@ func (b *postgresBackend) exportScope(ctx context.Context, key ScopeKey) (*Scope
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, err
 	}
-	sc, err := b.acquireScope(ctx, role)
+	sc, err := b.acquireScope(ctx, key.Tenant, role)
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +548,7 @@ func (b *postgresBackend) tableStates(ctx context.Context, key ScopeKey, tables 
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, err
 	}
-	sc, err := b.acquireScope(ctx, role)
+	sc, err := b.acquireScope(ctx, key.Tenant, role)
 	if err != nil {
 		return nil, err
 	}
@@ -796,7 +796,7 @@ func (b *postgresBackend) restorePlanes(ctx context.Context, key ScopeKey, agent
 	for i, p := range planes {
 		roles[i] = p.role
 	}
-	scs, err := b.acquireScopes(ctx, roles...)
+	scs, err := b.acquireScopes(ctx, docKey.Tenant, roles...)
 	if err != nil {
 		return err
 	}
