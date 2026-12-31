@@ -8,8 +8,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
+
+// operatorTokenEndTests hold how an operator token gets its end: the
+// last-admin guard, and an end that never moves later.
+func operatorTokenEndTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"OperatorTokenDefRetireKeepingAdmin", testOperatorTokenDefRetireKeepingAdmin},
+		{"OperatorTokenDefRetireKeepingAdminIsAtomic", testOperatorTokenDefRetireKeepingAdminIsAtomic},
+		{"OperatorTokenDefEndOnlyMovesEarlier", testOperatorTokenDefEndOnlyMovesEarlier},
+	}
+}
 
 // A guarded retire goes through only while another admin token with no
 // scheduled end, in a hash form that authenticates, stands beside the target.
@@ -79,11 +96,11 @@ func testOperatorTokenDefRetireKeepingAdminIsAtomic(t *testing.T, s store.Store)
 	)
 	for i := range tokens {
 		wg.Add(1)
-		go func() {
+		safego.Go(ctx, "test: guarded retire", func() {
 			defer wg.Done()
 			<-start
 			done[i], errs[i] = s.OperatorTokenDefRetireKeepingAdmin(ctx, id(i), time.Now().Add(-time.Second), store.TokenHashMatch{})
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
