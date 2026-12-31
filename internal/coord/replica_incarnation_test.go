@@ -132,7 +132,7 @@ func TestHeartbeatClaim_LeavesRunsThisProcessStarted(t *testing.T) {
 	fresh := testReplicaID(t, "test-inc-new-")
 	hb2 := NewHeartbeat(NewReplicaStore(pool), HeartbeatConfig{ReplicaID: fresh})
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM replicas WHERE id = $1`, fresh) })
-	previous, err := NewReplicaStore(pool).Claim(context.Background(), fresh, "h", "v", hb2.cfg.Nonce)
+	previous, err := NewReplicaStore(pool).Claim(context.Background(), fresh, "h", "v", hb2.cfg.Nonce, "", 0)
 	if err != nil || previous {
 		t.Errorf("claim of an unheld id: previous=%v err=%v, want false nil", previous, err)
 	}
@@ -146,13 +146,13 @@ func TestHeartbeat_AnEarlierProcessNeitherRefreshesNorDeletesTheNewRow(t *testin
 	id := testReplicaID(t, "test-inc-take-")
 	ctx := context.Background()
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM replicas WHERE id = $1`, id) })
-	if _, err := store.Claim(ctx, id, "h", "v", "older"); err != nil {
+	if _, err := store.Claim(ctx, id, "h", "v", "older", "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Claim(ctx, id, "h", "v", "newer"); err != nil {
+	if _, err := store.Claim(ctx, id, "h", "v", "newer", "", 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Beat(ctx, id, "h", "v", "older"); !errors.Is(err, ErrReplicaTakenOver) {
+	if err := store.Beat(ctx, id, "h", "v", "older", ""); !errors.Is(err, ErrReplicaTakenOver) {
 		t.Errorf("the earlier process's beat: %v, want ErrReplicaTakenOver", err)
 	}
 	if err := store.DeleteReplica(ctx, id, "older"); err != nil {
@@ -165,7 +165,7 @@ func TestHeartbeat_AnEarlierProcessNeitherRefreshesNorDeletesTheNewRow(t *testin
 	if nonce != "newer" {
 		t.Errorf("boot_nonce = %q, want newer", nonce)
 	}
-	if err := store.Beat(ctx, id, "h", "v", "newer"); err != nil {
+	if err := store.Beat(ctx, id, "h", "v", "newer", ""); err != nil {
 		t.Errorf("the newer process's beat: %v", err)
 	}
 }
@@ -191,7 +191,7 @@ func TestHeartbeat_ATakenOverIdStopsAdmissionOnce(t *testing.T) {
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("OnTakenOver called %d times while this process held the id", n)
 	}
-	if _, err := store.Claim(context.Background(), id, "h", "v", "a-later-process"); err != nil {
+	if _, err := store.Claim(context.Background(), id, "h", "v", "a-later-process", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(150 * time.Millisecond) // many beats

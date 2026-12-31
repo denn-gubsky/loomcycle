@@ -228,6 +228,7 @@ type boot struct {
 	bgCancel          context.CancelFunc
 	countFlusherDone  chan struct{}
 	advisoryLock      *coord.AdvisoryLock // nil in single-replica mode
+	jobLock           jobLocker           // nil in single-replica mode; for work that runs for minutes
 	pauseMgrRef       *pause.Manager
 	sessionGCInterval time.Duration
 	sessionGCMaxIdle  time.Duration

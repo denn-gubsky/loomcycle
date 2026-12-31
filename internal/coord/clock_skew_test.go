@@ -47,7 +47,7 @@ func TestReplicaLiveness_IsJudgedByTheDatabaseClock(t *testing.T) {
 	ctx := context.Background()
 	id := testReplicaID(t, "test-skew-")
 	rs := NewReplicaStore(pool)
-	if err := rs.Beat(ctx, id, "h", "v", "n"); err != nil {
+	if err := rs.Beat(ctx, id, "h", "v", "n", ""); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM replicas WHERE id = $1`, id) })

@@ -367,7 +367,7 @@ type Server struct {
 	// (or no Postgres): the sweep drives every team itself, which is correct
 	// for one replica and is why a single-node deployment needs no coordinator
 	// to run its workflows.
-	advisoryLock *coord.AdvisoryLock
+	advisoryLock jobLock
 
 	// subBackoff holds off a subscribed team whose walk just failed, so a
 	// poison message cannot drive the same failure every tick.
@@ -1631,7 +1631,13 @@ func (s *Server) SetFontDefTool(t tools.Tool) {
 // SetAdvisoryLock wires the cluster singleton coordinator used by the
 // team-subscription sweep. Mirrors the scheduler's SetFanoutCoordination:
 // optional, and absent means single-process.
-func (s *Server) SetAdvisoryLock(l *coord.AdvisoryLock) { s.advisoryLock = l }
+func (s *Server) SetAdvisoryLock(l jobLock) { s.advisoryLock = l }
+
+// jobLock runs work on one replica at a time: *coord.AdvisoryLock, or
+// *coord.Leases, which pins no connection meanwhile.
+type jobLock interface {
+	TryRun(ctx context.Context, lockKey int64, fn func(ctx context.Context) error) (bool, error)
+}
 
 func (s *Server) SetTeamDefTool(t tools.Tool) {
 	s.giveCodeAuthors(t)
@@ -3817,7 +3823,7 @@ func (s *Server) trySessionLock(id string) (*sessionHold, bool) {
 	if !ok {
 		return nil, false
 	}
-	h := &sessionHold{cluster: s.sessionLockPG, id: id, local: local}
+	h := &sessionHold{cluster: s.sessionLockPG, id: id, local: local, fence: &sessionFence{}}
 	if !h.reacquire(context.Background()) {
 		local()
 		return nil, false
@@ -3827,8 +3833,8 @@ func (s *Server) trySessionLock(id string) (*sessionHold, bool) {
 
 // sessionHold is a continuation's lock on its session. It is the in-process
 // lock, held for as long as the request lasts, and in cluster mode also the
-// Postgres advisory lock, so that concurrent continuations on the same
-// session across replicas get the same 409. The advisory lock pins a pool
+// cluster's, so that concurrent continuations on the same session across
+// replicas get the same 409. That is a lease, or an advisory lock, which pins a pool
 // connection, so a continuation lets it go while it waits in the run queue
 // and takes it back once it has its slot: a queue of continuations, each
 // pinning a connection, could drain the pool that the running runs need to
@@ -3843,7 +3849,11 @@ type sessionHold struct {
 	cluster clusterLocker // nil in single-replica mode
 	id      string
 	local   func()
-	remote  func() // the advisory lock's release; nil while it is not held
+	remote  func() // the cluster lock's release; nil while it is not held
+	// fence is what the run's writes carry while the cluster lock is a lease
+	// (fenceRun). Unlike the rest of the hold it is read by other goroutines.
+	fence   *sessionFence
+	unfence func()
 	// onRelease, when set, runs once the session is let go.
 	onRelease func()
 }
@@ -3852,6 +3862,15 @@ type sessionHold struct {
 // another replica holds the session, or ctx ended first. The lock outlives ctx.
 func (h *sessionHold) reacquire(ctx context.Context) bool {
 	if h == nil || h.cluster == nil || h.remote != nil {
+		return true
+	}
+	if leases, ok := h.cluster.(leaseLocker); ok {
+		lease, ok := leases.TakeLease(ctx, h.id, h.fence.leaseLost)
+		if !ok {
+			return false
+		}
+		h.fence.set(lease)
+		h.remote = lease.Release
 		return true
 	}
 	release, ok := h.cluster.TryLock(ctx, h.id)
@@ -3869,6 +3888,9 @@ func (h *sessionHold) releaseCluster() {
 	}
 	h.remote()
 	h.remote = nil
+	// The run waits or is parked: it stopped at a turn's end, and its row keeps
+	// the session. It writes without a fence even if the lease was lost.
+	h.fence.set(nil)
 }
 
 // release lets the session go.
@@ -3876,7 +3898,13 @@ func (h *sessionHold) release() {
 	if h == nil {
 		return
 	}
-	h.releaseCluster()
+	if h.remote != nil {
+		h.remote() // and keeps a lost lease's fence: the run's end may be tried again
+		h.remote = nil
+	}
+	if h.unfence != nil {
+		h.unfence()
+	}
 	h.local()
 	if h.onRelease != nil {
 		h.onRelease()

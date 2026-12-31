@@ -226,7 +226,7 @@ func (b *boot) startTeamSubscriptions() {
 			// Cluster singleton per TEAM (not per process): exactly one replica
 			// drives a given team at a time, and the lock is held across the
 			// whole walk so a second tick cannot start a concurrent one.
-			srv.SetAdvisoryLock(advisoryLock)
+			srv.SetAdvisoryLock(b.jobLock)
 		}
 		// The worst-case latency between a message landing on a subscribed
 		// source and its wave starting; an idle sweep is one cheap query.
@@ -476,7 +476,7 @@ func (b *boot) startScheduler() {
 		// typed-nil never reaches the non-nil interface check.
 		sched.SetProviderResolver(srv)
 		if advisoryLock != nil {
-			sched.SetFanoutCoordination(advisoryLock, coord.MemoryConsolidatorLockKey)
+			sched.SetFanoutCoordination(b.jobLock, coord.MemoryConsolidatorLockKey)
 			// RFC DZ: one replica per tick finishes the scheduled runs whose
 			// replica died. Only saves work — a run is finished once whoever
 			// tries — so single-replica leaves it unguarded.

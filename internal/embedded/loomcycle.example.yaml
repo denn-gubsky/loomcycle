@@ -1099,6 +1099,14 @@ concurrency:
   # max_queue_depth; past it the request is refused instead of queueing.
   # provider_queue_depth: 32
 
+# ─── Cluster ──────────────────────────────────────────────────────────
+# Only with LOOMCYCLE_REPLICA_ID set; docs/MULTI-REPLICA.md, "Session locks".
+#
+# cluster:
+#   session_lock: lease           # a renewed row per computing continuation,
+#                                 # instead of an advisory lock that pins a
+#                                 # connection. The same on every replica.
+
 # ─── Web UI sign-in ───────────────────────────────────────────────────
 # The `auth:` block (mode, gates, sessions, trusted proxies) is documented in
 # docs/CONFIGURATION.md, "Web UI sign-in". One key of it:

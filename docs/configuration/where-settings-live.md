@@ -36,7 +36,7 @@ The table says, for each area, what is set in which plane and what is inferred. 
 | Hooks, interruptions and context plugins | none | `hooks:`, `interruption:`, `context_plugins:` | none |
 | Teams ([9o](teams.md#9o-teams-in-the-configuration-teams)) | none | `teams:` | none |
 | Speech, transcription and conversion ([9h](transcription.md#9h-transcription--ocr-and-speech-to-text), [9i](speech.md#9i-speech--text-to-speech), [9n](conversion-workers.md#9n-conversion-workers-conversion)) | `LOOMCYCLE_AUDIO_MAX_INFLIGHT` | `transcription:`, `speech:`, `conversion:`, `worker_endpoint:`, `workspace:` | none |
-| Cluster ([`MULTI-REPLICA.md`](../MULTI-REPLICA.md)) | `LOOMCYCLE_REPLICA_ID`, `LOOMCYCLE_REPLICAS_STALE_AFTER_MS`, `LOOMCYCLE_HEARTBEAT_STALE_MS` | none | Cluster mode is on when `LOOMCYCLE_REPLICA_ID` is set |
+| Cluster ([`MULTI-REPLICA.md`](../MULTI-REPLICA.md)) | `LOOMCYCLE_REPLICA_ID`, `LOOMCYCLE_REPLICAS_STALE_AFTER_MS`, `LOOMCYCLE_HEARTBEAT_STALE_MS` | `cluster.session_lock` | Cluster mode is on when `LOOMCYCLE_REPLICA_ID` is set |
 
 A row with entries in both planes does not mean a setting is given twice: the two columns hold different settings of the same area. The few settings that do exist in both planes are listed next.
 

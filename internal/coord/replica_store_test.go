@@ -161,7 +161,7 @@ func TestReplicaStore_UpsertListDelete(t *testing.T) {
 	store := NewReplicaStore(pool)
 	id := testReplicaID(t, "test-rs-")
 	ctx := context.Background()
-	if _, err := store.Claim(ctx, id, "host-a", "v0.12.0-test", "nonce-a"); err != nil {
+	if _, err := store.Claim(ctx, id, "host-a", "v0.12.0-test", "nonce-a", "", 0); err != nil {
 		t.Fatalf("claim: %v", err)
 	}
 	t.Cleanup(func() {
@@ -213,7 +213,7 @@ func TestReplicaStore_UpsertUpdatesHeartbeat(t *testing.T) {
 	store := NewReplicaStore(pool)
 	id := testReplicaID(t, "test-hb-")
 	ctx := context.Background()
-	if _, err := store.Claim(ctx, id, "host-b", "v0.12.0-test", "nonce-b"); err != nil {
+	if _, err := store.Claim(ctx, id, "host-b", "v0.12.0-test", "nonce-b", "", 0); err != nil {
 		t.Fatalf("claim: %v", err)
 	}
 	t.Cleanup(func() { _ = store.DeleteReplica(context.Background(), id, "nonce-b") })
@@ -233,7 +233,7 @@ func TestReplicaStore_UpsertUpdatesHeartbeat(t *testing.T) {
 	// fast hosts. 50ms is well below the 30s heartbeat tick but enough
 	// to register at microsecond timestamp resolution.
 	time.Sleep(50 * time.Millisecond)
-	if err := store.Beat(ctx, id, "host-b", "v0.12.0-test", "nonce-b"); err != nil {
+	if err := store.Beat(ctx, id, "host-b", "v0.12.0-test", "nonce-b", ""); err != nil {
 		t.Fatalf("beat: %v", err)
 	}
 	rows2, _ := store.ListReplicas(ctx)

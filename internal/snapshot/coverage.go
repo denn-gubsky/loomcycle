@@ -460,6 +460,8 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "not carried: what the source's auth guard saw, as keyed hashes; it means nothing on an instance that did not see it"},
 	"process_samples": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "operational metrics of the source process"},
+	"cluster_leases": {Kind: coverOmitted, Backends: onPostgres,
+		Reason: "locks held by the source cluster's live replicas"},
 	"replicas": {Kind: coverOmitted, Backends: onPostgres,
 		Reason: "the source cluster's replica membership"},
 	"runtime_state": {Kind: coverOmitted, Backends: onPostgres,

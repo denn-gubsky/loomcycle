@@ -534,19 +534,32 @@ func (s *Store) AppendEvent(ctx context.Context, runID string, eventType string,
 	// retryOnTransientConn absorbs the SQLSTATE 53300 transients so
 	// AppendEvent succeeds on the second or third attempt without surfacing
 	// the gap upstream.
+	insert := `INSERT INTO events (session_id, run_id, ts, type, payload)
+			 SELECT session_id, id, $2, $3, $4 FROM runs WHERE id = $1`
+	args := []any{runID, time.Now().UTC(), eventType, payload}
+	fence, fenced := store.LeaseFenceFrom(ctx)
+	if fenced {
+		insert += ` AND EXISTS (SELECT 1 FROM cluster_leases WHERE name = $5 AND epoch = $6)`
+		args = append(args, fence.Name, fence.Epoch)
+	}
 	var rows int64
 	if err := retryOnTransientConn(ctx, func() error {
-		tag, err := s.pool.Exec(ctx,
-			`INSERT INTO events (session_id, run_id, ts, type, payload)
-			 SELECT session_id, id, $2, $3, $4 FROM runs WHERE id = $1`,
-			runID, time.Now().UTC(), eventType, payload,
-		)
+		tag, err := s.pool.Exec(ctx, insert, args...)
 		rows = tag.RowsAffected()
 		return err
 	}); err != nil {
 		return fmt.Errorf("append event: %w", err)
 	}
 	if rows == 0 {
+		if fenced {
+			var there bool
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1)`, runID).Scan(&there); err != nil {
+				return fmt.Errorf("append event: %w", err)
+			}
+			if there {
+				return fmt.Errorf("append event: %w", store.ErrLeaseLost)
+			}
+		}
 		return &store.ErrNotFound{Kind: "run", ID: runID}
 	}
 	return nil
@@ -557,7 +570,9 @@ func (s *Store) AppendEvent(ctx context.Context, runID string, eventType string,
 // (RFC ES F1). Idempotent: the WHERE status='running'
 // guard prevents a late-arriving completed/failed write from overwriting
 // a terminal cancellation. Returns nil whether the row was actually
-// updated or not (matches SQLite adapter contract).
+// updated or not (matches SQLite adapter contract), except for a write whose
+// fence on ctx (store.WithLeaseFence) is out of date: that one is refused with
+// ErrLeaseLost when the run has not ended.
 func (s *Store) FinishRun(ctx context.Context, runID string, status store.RunStatus, stopReason string, usage store.Usage, errMsg string) error {
 	completed := time.Now().UTC()
 	// RFC AV: cost is NULL when unpriced (empty currency), distinct from a zero.
@@ -565,7 +580,8 @@ func (s *Store) FinishRun(ctx context.Context, runID string, status store.RunSta
 	if usage.CostCurrency != "" {
 		costArg = usage.Cost
 	}
-	_, err := s.pool.Exec(ctx,
+	fence, fenced := store.LeaseFenceFrom(ctx)
+	tag, err := s.pool.Exec(ctx,
 		`UPDATE runs SET
 			status = $2,
 			completed_at = $3,
@@ -585,7 +601,8 @@ func (s *Store) FinishRun(ctx context.Context, runID string, status store.RunSta
 			cache_write_long_tokens = $19,
 			draft = NULL, queued_input = NULL,
 			pause_state = 'running'
-		 WHERE id = $1 AND status IN ($16, $18)`,
+		 WHERE id = $1 AND status IN ($16, $18)
+		   AND ($20::bigint = 0 OR EXISTS (SELECT 1 FROM cluster_leases WHERE name = $21 AND epoch = $20))`,
 		runID, string(status), completed, nullableText(stopReason),
 		usage.InputTokens, usage.OutputTokens,
 		usage.CacheCreationTokens, usage.CacheReadTokens,
@@ -596,9 +613,20 @@ func (s *Store) FinishRun(ctx context.Context, runID string, status store.RunSta
 		nullableJSONArg(usage.Result),
 		string(store.RunQueued),
 		usage.CacheWriteLongTokens,
+		fence.Epoch, fence.Name, // 0 (the sequence starts at 1): unfenced
 	)
 	if err != nil {
 		return fmt.Errorf("finish run: %w", err)
+	}
+	if fenced && tag.RowsAffected() == 0 {
+		var open bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1 AND status IN ($2, $3))`,
+			runID, string(store.RunRunning), string(store.RunQueued)).Scan(&open); err != nil {
+			return fmt.Errorf("finish run: %w", err)
+		}
+		if open {
+			return fmt.Errorf("finish run: %w", store.ErrLeaseLost)
+		}
 	}
 	return nil
 }

@@ -57,6 +57,8 @@ type Config struct {
 	Concurrency Concurrency          `yaml:"concurrency"`
 	// MCP bounds the connections to those servers; see MCPConfig.
 	MCP MCPConfig `yaml:"mcp,omitempty"`
+	// Cluster is how the replicas of a cluster work together; see ClusterConfig.
+	Cluster ClusterConfig `yaml:"cluster,omitempty"`
 
 	// ContextPlugins is the runtime-wide chain of context-transform plugins
 	// (RFC Z / F43) — fast, built-in transforms applied to a COPY of the
@@ -9054,6 +9056,9 @@ func validateTierCandidate(cand TierCandidate, models map[string]ModelRef, known
 //     schedules.
 func validate(c *Config) error {
 	if err := validateRuntimeBounds(c); err != nil {
+		return err
+	}
+	if err := validateCluster(c); err != nil {
 		return err
 	}
 	if w := clusterPoolWarning(c); w != "" {

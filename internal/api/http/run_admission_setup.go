@@ -404,6 +404,7 @@ func (a *runAdmission) wireRun() error {
 	a.untrackRun = s.sessionRuns.track(a.sessionID, a.agentID, a.runID)
 	if a.sessHold != nil {
 		a.sessHold.onRelease = a.untrackRun // after the session is let go
+		s.fenceRun(a.runID, a.sessHold)
 	} else {
 		a.deferToEnd(func() {
 			if !a.handOff {
@@ -721,7 +722,7 @@ func (a *runAdmission) buildOptions() {
 	a.runOpts.ReportOperatorKeyRefusal = s.operatorKeyRefusalFn()
 	if a.sessHold != nil {
 		stateful := loop.StatefulMode(a.mergedContext, a.provider.Capabilities().Local, a.in.Interactive)
-		s.releaseSessionWhileParked(&a.runOpts, &parkLock{hold: a.sessHold, sessionID: a.in.SessionID, slotPatience: slotRetakePatience}, a.loopCtx, stateful,
+		s.releaseSessionWhileParked(&a.runOpts, &parkLock{hold: a.sessHold, sessionID: a.in.SessionID, runID: a.runID, slotPatience: slotRetakePatience}, a.loopCtx, stateful,
 			func(reason string) { s.cancelReg.CancelLocalRun(a.agentID, a.runID, reason) })
 	}
 }

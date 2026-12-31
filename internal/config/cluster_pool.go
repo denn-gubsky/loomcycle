@@ -18,7 +18,8 @@ const DefaultPgMaxOpenConns int32 = 32
 // A warning, not a refusal: an install that sits below the rule and has never
 // reached its run limit must keep booting.
 func clusterPoolWarning(c *Config) string {
-	if c.Env.ReplicaID == "" {
+	// A lease pins no connection.
+	if c.Env.ReplicaID == "" || c.Cluster.SessionLock == "lease" {
 		return ""
 	}
 	pool := c.Storage.PgMaxOpenConns
@@ -30,6 +31,6 @@ func clusterPoolWarning(c *Config) string {
 	if int(pool) >= need {
 		return ""
 	}
-	return fmt.Sprintf("cluster mode: concurrency.max_concurrent_runs is %d and storage.pg_max_open_conns (LOOMCYCLE_PG_MAX_OPEN_CONNS) is %d, but the pool should hold at least %d: max_concurrent_runs × 1.5, because each computing continuation pins one connection and the rest is for sweepers, heartbeats and admin queries. Under load the runs can hold every connection and wait forever for one more: raise the pool or lower the run limit",
+	return fmt.Sprintf("cluster mode: concurrency.max_concurrent_runs is %d and storage.pg_max_open_conns (LOOMCYCLE_PG_MAX_OPEN_CONNS) is %d, but the pool should hold at least %d: max_concurrent_runs × 1.5, because each computing continuation pins one connection and the rest is for sweepers, heartbeats and admin queries. Under load the runs can hold every connection and wait forever for one more: raise the pool, lower the run limit, or set cluster.session_lock to lease on every replica, which pins none",
 		runs, pool, need)
 }
