@@ -8,12 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // operatorTokenEndTests hold how an operator token gets its end: the
-// last-admin guard, and an end that never moves later.
+// last-admin guard, an end that never moves later, and the mark an admin token
+// leaves behind.
 func operatorTokenEndTests() []struct {
 	name string
 	fn   func(*testing.T, store.Store)
@@ -25,6 +27,7 @@ func operatorTokenEndTests() []struct {
 		{"OperatorTokenDefRetireKeepingAdmin", testOperatorTokenDefRetireKeepingAdmin},
 		{"OperatorTokenDefRetireKeepingAdminIsAtomic", testOperatorTokenDefRetireKeepingAdminIsAtomic},
 		{"OperatorTokenDefEndOnlyMovesEarlier", testOperatorTokenDefEndOnlyMovesEarlier},
+		{"OperatorTokenDefAdminEverStoredOutlivesTheRow", testOperatorTokenDefAdminEverStored},
 	}
 }
 
@@ -159,4 +162,43 @@ func testOperatorTokenDefEndOnlyMovesEarlier(t *testing.T, s store.Store) {
 			}
 		}
 	}
+}
+
+// testOperatorTokenDefAdminEverStored: only an admin token leaves the mark, one
+// that was not stored leaves none, and the mark outlives the swept row.
+func testOperatorTokenDefAdminEverStored(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	want := func(when string, want bool) {
+		t.Helper()
+		if got, err := s.OperatorTokenDefAdminEverStored(ctx); err != nil || got != want {
+			t.Fatalf("%s: ever stored = %v (%v), want %v", when, got, err, want)
+		}
+	}
+	mint := func(id, hash string, expires time.Time, scopes ...string) error {
+		row := mkOperatorTokenDef(id, id, "acme", id, hash, scopes)
+		row.ExpiresAt = expires
+		_, err := s.OperatorTokenDefCreate(ctx, row)
+		return err
+	}
+	want("a new store", false)
+	if err := mint("ever-user", "hash-user", time.Time{}, auth.ScopeRunsCreate); err != nil {
+		t.Fatal(err)
+	}
+	want("a token that is not an admin's", false)
+	if err := mint("ever-dup", "hash-user", time.Time{}, auth.ScopeAdmin); err == nil {
+		t.Fatal("a second row with the same hash was stored")
+	}
+	want("an admin token that was refused", false)
+	past := time.Now().Add(-time.Hour)
+	for _, id := range []string{"ever-1", "ever-2"} {
+		if err := mint(id, "hash-"+id, past, auth.ScopeAdmin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("two expired admin tokens", true)
+	// ever-user has no expiry, so the sweep keeps no expired row for the tenant.
+	if n, err := s.OperatorTokenDefDeleteExpired(ctx, time.Now()); err != nil || n != 2 {
+		t.Fatalf("swept %d (%v), want both admin tokens", n, err)
+	}
+	want("the admin tokens swept", true)
 }

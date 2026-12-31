@@ -49,6 +49,40 @@ func openModeRefusal(authConfigured bool, authErr error, env *config.Env) error 
 		strings.Join(public, ", "))
 }
 
+// adminTokenHistory is what lostTokensRefusal asks the store.
+type adminTokenHistory interface {
+	OperatorTokenDefAdminEverStored(ctx context.Context) (bool, error)
+}
+
+// lostTokensRefusal returns the error that stops a boot into open mode of a
+// deployment that has had an admin operator token, or nil, and reports whether
+// it is such a deployment. Without the check a replica started after the last
+// admin token ended would open on loopback, where a proxy can publish it, and
+// whoever reached it could mint an admin token for every replica on the store.
+//
+// It asks only when the server's own decision is open mode: a legacy secret or
+// a config principal is the way back in, and must not be refused. A store that
+// cannot answer refuses the boot, opted in or not, as openModeRefusal does.
+func lostTokensRefusal(ctx context.Context, openMode bool, st adminTokenHistory, env *config.Env) (lost bool, err error) {
+	if !openMode || st == nil {
+		return false, nil
+	}
+	lost, err = st.OperatorTokenDefAdminEverStored(ctx)
+	if err != nil {
+		return false, fmt.Errorf("refusing to start: cannot tell whether this deployment has used "+
+			"operator tokens: %w", err)
+	}
+	if !lost || env.AllowOpenMode {
+		return lost, nil
+	}
+	return true, fmt.Errorf("refusing to start in open mode: this deployment has used admin operator tokens and " +
+		"none is live now (each was retired or has expired), so every route would be unauthenticated. " +
+		"To get back in, set LOOMCYCLE_AUTH_TOKEN (e.g. `openssl rand -hex 32`) or declare a substrate:admin " +
+		"principal in the config `principals:`, then mint a new admin token. To run this deployment with no " +
+		"authentication on purpose, set LOOMCYCLE_ALLOW_OPEN_MODE=1 (not with strict mode or a sign-in gate, which refuse " +
+		"open mode either way)")
+}
+
 // strictModeRefusal returns the error that stops a boot in strict mode with no
 // credential configured, or nil. Strict mode (RFC FA §4) means a person signs
 // in only through a configured gate, while open mode serves every route with
