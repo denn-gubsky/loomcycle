@@ -125,6 +125,11 @@ func TestToolChoiceSpent_ReadsTheRunsOwnEvents(t *testing.T) {
 		t.Error("a call to a DIFFERENT tool does not spend until_called")
 	}
 	appendEv("tool_call", `{"type":"tool_call","tool_use":{"id":"2","name":"WebSearch","input":{}}}`)
+	appendEv("retry", `{"type":"retry","retry":{"provider":"p","attempt":1,"discards_attempt":true}}`)
+	if toolChoiceSpent(ctx, srv.store, run.ID, until) {
+		t.Error("the call of a turn that broke off and was sent again does not spend until_called")
+	}
+	appendEv("tool_call", `{"type":"tool_call","tool_use":{"id":"3","name":"WebSearch","input":{}}}`)
 	if !toolChoiceSpent(ctx, srv.store, run.ID, until) {
 		t.Error("the requested call spends until_called")
 	}

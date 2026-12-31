@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
+	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"log/slog"
 	"math"
@@ -5979,7 +5980,9 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 		pendingToolResults = nil
 	}
 
-	for _, ev := range events {
+	// A turn whose call broke was asked for again: the live run kept nothing
+	// of the first attempt, so neither does the rebuild.
+	for _, ev := range attempts.Kept(events) {
 		switch ev.Type {
 		case "user_input":
 			// New user turn: flush any in-progress assistant + tool_result accumulation.
@@ -6073,6 +6076,12 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			// no tool_results to carry over).
 			flushAssistant()
 			flushPendingTools()
+		case string(providers.EventError):
+			// The run failed while its model was streaming. The text it had
+			// shown stays, but a tool call it streamed never ran, and a call
+			// with no result makes the session's next request a 400. An error
+			// that does not end the run comes between turns, when no call is open.
+			asstTools = nil
 		case "context_compaction":
 			// Interactive context compaction: everything before this marker
 			// collapses to the summary. RESET all accumulated state and seed the
