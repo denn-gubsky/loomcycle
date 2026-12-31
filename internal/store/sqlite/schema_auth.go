@@ -419,6 +419,12 @@ func oauthSection() schemaPlan {
 			singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
 			closed_at INTEGER NOT NULL
 		)`,
+		// This deployment has had an admin operator token, one row. Mirrors
+		// postgres migration 0201 (see 0201_admin_token_used.up.sql).
+		`CREATE TABLE IF NOT EXISTS admin_token_used (
+			singleton     INTEGER PRIMARY KEY CHECK (singleton = 1),
+			first_used_at INTEGER NOT NULL
+		)`,
 		// RFC FA P6 passkeys, WebAuthn ceremonies and SCIM resources.
 		// Mirrors postgres migration 0126 (see 0126_passkeys_scim.up.sql
 		// for the design).

@@ -26,8 +26,8 @@ func callListWalks(t *testing.T, mc *mockConnector, args string) loommcp.CallToo
 
 func TestServer_ListWalks_PassesTheFilterAndReturnsThePage(t *testing.T) {
 	mc := &mockConnector{listWalksResult: connector.WalkRuns{Runs: []connector.Run{{RunID: "r_w", Team: "dev", Terminal: "done"}}, NextCursor: "c2"}}
-	res := callListWalks(t, mc, `{"labels":{"project":"p"},"team":"dev","statuses":["running"],"tenant":"acme","limit":5,"cursor":"c1"}`)
-	want := connector.WalkFilter{Labels: map[string]string{"project": "p"}, Team: "dev", Statuses: []string{"running"}, Tenant: "acme", Limit: 5, Cursor: "c1"}
+	res := callListWalks(t, mc, `{"labels":{"project":"p"},"team":"dev","statuses":["running"],"tenant":"acme","board_chunk_id":"c","board_scope":"tenant","limit":5,"cursor":"c1"}`)
+	want := connector.WalkFilter{Labels: map[string]string{"project": "p"}, Team: "dev", Statuses: []string{"running"}, Tenant: "acme", BoardChunkID: "c", BoardScope: "tenant", Limit: 5, Cursor: "c1"}
 	if got := mc.listWalksFilter.Load(); !reflect.DeepEqual(got, want) {
 		t.Errorf("connector saw %+v, want %+v", got, want)
 	}

@@ -145,6 +145,52 @@ func TestBoot_AdminTokenWithoutLegacySecretIsNotOpenMode(t *testing.T) {
 	}
 }
 
+// A deployment whose last admin token has ended does not boot into open mode,
+// on loopback either: whoever reached it could mint an admin token for every
+// replica on the store. LOOMCYCLE_AUTH_TOKEN is the way back in, and the
+// opt-in still opens it, saying so at error level.
+func TestBoot_AfterTheLastAdminTokenEndedRefused(t *testing.T) {
+	b := newOpenModeBoot(t)
+	ctx := context.Background()
+	st, err := storesqlite.Open(filepath.Join(b.dataDir, "loomcycle.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	_, err = st.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{
+		DefID: "def_root", Name: "root", TenantID: "default", Subject: "root", TokenHash: "not-a-real-token-hash",
+		AllowedScopes: []string{auth.ScopeAdmin}, RetiredAt: time.Now().Add(-time.Hour),
+	})
+	if cerr := st.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		t.Fatalf("seed a retired admin token: %v", err)
+	}
+
+	res := b.boot(t, "127.0.0.1", nil)
+	if res.served || res.exitErr == nil {
+		t.Fatalf("a deployment that lost its last admin token booted open; want a refused boot\n%s", res.log)
+	}
+	for _, want := range []string{"has used admin operator tokens", "LOOMCYCLE_AUTH_TOKEN", "LOOMCYCLE_ALLOW_OPEN_MODE=1"} {
+		if !strings.Contains(res.log, want) {
+			t.Errorf("refusal should say %q\n%s", want, res.log)
+		}
+	}
+
+	res = b.boot(t, "127.0.0.1", map[string]string{"LOOMCYCLE_AUTH_TOKEN": "lct_boot_test_legacy"})
+	if !res.served || res.unauthStatus != http.StatusUnauthorized {
+		t.Errorf("with LOOMCYCLE_AUTH_TOKEN: served = %v, no bearer = %d; want it to serve and answer 401\n%s", res.served, res.unauthStatus, res.log)
+	}
+
+	res = b.boot(t, "127.0.0.1", map[string]string{"LOOMCYCLE_ALLOW_OPEN_MODE": "1"})
+	if !res.served || res.unauthStatus == http.StatusUnauthorized {
+		t.Errorf("opted in: served = %v, no bearer = %d; want open mode\n%s", res.served, res.unauthStatus, res.log)
+	}
+	if !strings.Contains(res.log, "RUNNING OPEN") {
+		t.Errorf("an opted-in boot should say at error level that it is open\n%s", res.log)
+	}
+}
+
 // Config principals turn auth on with no legacy secret and no admin token
 // (RFC ES F2): the deployment boots on a public address, refuses a request with
 // no bearer, and does not log that it is unauthenticated.
