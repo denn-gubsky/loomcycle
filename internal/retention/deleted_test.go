@@ -3,6 +3,7 @@ package retention
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -209,15 +210,15 @@ func TestDeletedSweeper_ResumesAtAScopeTheBudgetCutOff(t *testing.T) {
 	var calls []string
 	p := purgeFunc(func(ctx context.Context, key sqlmem.ScopeKey) {
 		calls = append(calls, key.ScopeID)
-		if key.ScopeID == "u1" {
+		if len(calls) == 2 {
 			<-ctx.Done()
 		}
 	})
 	s := NewDeletedSweeper(DeletedConfig{Window: time.Hour, Purger: p, Scopes: userScopes(3)})
 	shortPass(t, s)
 	shortPass(t, s)
-	if len(calls) < 3 || calls[0] != "u0" || calls[1] != "u1" || calls[2] != "u1" {
-		t.Errorf("calls %v, want u0, u1, then u1 again", calls)
+	if len(calls) < 3 || calls[0] == calls[1] || calls[2] != calls[1] {
+		t.Errorf("calls %v, want the second scope again at the start of the second pass", calls)
 	}
 }
 
@@ -226,4 +227,77 @@ type purgeFunc func(context.Context, sqlmem.ScopeKey)
 func (f purgeFunc) PurgeDeleted(ctx context.Context, key sqlmem.ScopeKey, _ store.MemoryScope, _ int64, _ int) (int, error) {
 	f(ctx, key)
 	return 0, nil
+}
+
+// memPosition is the stored position, shared by the sweepers of a test.
+type memPosition struct {
+	at   int64
+	fail bool
+}
+
+func (m *memPosition) GetChangeSubscriptionCursor(_ context.Context, name string) (int64, error) {
+	if m.fail || name != deletedPositionName {
+		return 0, errors.New("no position")
+	}
+	return m.at, nil
+}
+
+func (m *memPosition) SetChangeSubscriptionCursor(ctx context.Context, name string, at int64) error {
+	if m.fail || name != deletedPositionName {
+		return errors.New("no position")
+	}
+	m.at = at
+	return ctx.Err()
+}
+
+// Every pass here is made by a new sweeper: a process that restarts before the
+// next pass, or another replica that won the lock.
+func TestDeletedSweeper_GoesOnWhereAnEarlierProcessStopped(t *testing.T) {
+	for name, slow := range map[string]bool{"removal bound": false, "time budget": true} {
+		t.Run(name, func(t *testing.T) {
+			p := &backlogPurger{purged: map[string]int{}, slow: slow}
+			prev := &fakePreviousPurger{n: 1}
+			pos := &memPosition{}
+			for range 6 {
+				shortPass(t, NewDeletedSweeper(DeletedConfig{Window: time.Hour, PerPass: 1, Purger: p, Scopes: userScopes(3), Previous: prev, Position: pos}))
+			}
+			if len(p.purged) != 3 || len(prev.limits) == 0 {
+				t.Errorf("6 passes purged %v and previous values %d times, want all 3 scopes and at least once", p.purged, len(prev.limits))
+			}
+		})
+	}
+}
+
+// A scope that panics is not the first one of the next process too.
+func TestDeletedSweeper_StoresThePositionWhenAScopePanics(t *testing.T) {
+	var calls []string
+	p := purgeFunc(func(_ context.Context, key sqlmem.ScopeKey) {
+		calls = append(calls, key.ScopeID)
+		if len(calls) == 1 {
+			panic("bad scope")
+		}
+	})
+	pos := &memPosition{}
+	cfg := DeletedConfig{Window: time.Hour, Purger: p, Scopes: userScopes(3), Position: pos}
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = NewDeletedSweeper(cfg).SweepOnce(context.Background())
+	}()
+	shortPass(t, NewDeletedSweeper(cfg))
+	if len(calls) != 4 || calls[1] == calls[0] {
+		t.Errorf("calls %v, want the next process to start past the scope that panicked", calls)
+	}
+}
+
+// A store that fails leaves the position in memory: the round goes on.
+func TestDeletedSweeper_KeepsItsPlaceWhenThePositionCannotBeStored(t *testing.T) {
+	p := &backlogPurger{purged: map[string]int{}}
+	s := NewDeletedSweeper(DeletedConfig{Window: time.Hour, PerPass: 1, Purger: p, Scopes: userScopes(3), Position: &memPosition{fail: true},
+		Logger: slog.New(slog.DiscardHandler)})
+	for range 3 {
+		shortPass(t, s)
+	}
+	if len(p.purged) != 3 {
+		t.Errorf("purged %v after 3 passes, want all 3 scopes", p.purged)
+	}
 }

@@ -873,6 +873,11 @@ func testRunLifecycle(t *testing.T, s store.Store) {
 		}
 	}
 
+	// An estimate: SQLite's is exact here, Postgres's waits for an analyze.
+	if n, err := s.EventsEstimate(ctx); err != nil || n < 0 {
+		t.Errorf("EventsEstimate = %d (err %v)", n, err)
+	}
+
 	if err := s.FinishRun(ctx, run.ID, store.RunCompleted, "end_turn",
 		store.Usage{InputTokens: 10, OutputTokens: 5, Model: "fake-model"}, ""); err != nil {
 		t.Fatal(err)

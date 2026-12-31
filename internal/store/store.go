@@ -2545,6 +2545,10 @@ type EventStore interface {
 	// is not required (a run typically emits 10–100 events).
 	AppendEvent(ctx context.Context, runID string, eventType string, payload []byte) error
 
+	// EventsEstimate returns about how many event rows there are, over every
+	// tenant, without counting them: for a size warning, not for a report.
+	EventsEstimate(ctx context.Context) (int64, error)
+
 	// GetTranscript returns all events for a session, ordered by Seq.
 	// Returns an empty slice (not error) for a session with no runs yet.
 	GetTranscript(ctx context.Context, sessionID string) ([]Event, error)
