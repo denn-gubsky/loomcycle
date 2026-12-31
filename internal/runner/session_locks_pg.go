@@ -26,10 +26,9 @@ import (
 // borrow — we pin the connection until the run completes.
 //
 // Pool budget: every active session-locked run holds one connection
-// from the pgxpool. Operators sizing their pool should ensure
-// MaxConcurrentRuns + headroom < pool.MaxConns (default 32). The
-// global concurrency Semaphore caps MaxConcurrentRuns to ~32 by
-// default, so the budget fits comfortably. The budget holds only because
+// from the pgxpool. The pool (default 32) should hold at least
+// MaxConcurrentRuns × 1.5; config load warns when it does not
+// (internal/config/cluster_pool.go). The budget holds only because
 // a continuation waiting in the run queue does not hold its lock: the
 // HTTP handlers let it go while the run is queued and take it back once
 // it has its slot (sessionHold in internal/api/http). Held across the

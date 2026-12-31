@@ -89,10 +89,11 @@ func MigrateStatus(dsn string) (uint, bool, error) {
 // binary expects a schema the operator hasn't applied yet, so a botched
 // rollout surfaces immediately instead of as runtime SQL errors.
 //
-// If the DB is AHEAD of the embedded set (operator deployed a newer
-// binary in parallel, then rolled back to this one), we still return nil
-// — the older binary's queries are forward-compatible with the schema
-// they were built against, and refusing to start would prevent rollbacks.
+// If the DB is AHEAD of the embedded set, we still return nil. That is a
+// comparison of version numbers only: it does NOT mean this older binary's
+// queries work on the newer schema. Some releases replace a primary key the
+// previous binary still upserts on, and those writes then fail (see
+// "Upgrading" in docs/MULTI-REPLICA.md).
 func VerifySchemaCurrent(dsn string) error {
 	m, err := newMigrator(dsn)
 	if err != nil {

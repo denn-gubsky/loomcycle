@@ -641,6 +641,13 @@ func changeKinds() map[string]ChangeKind {
 		"auth_scim_user_deactivated": ChangeReduces,
 		// A snapshot restore (users, groups, bindings and lists wholesale).
 		"snapshot_restored": ChangeGrants,
+		// A snapshot holds every tenant's data: none is made, handed out or
+		// deleted without a record. A read or export changes nothing but hands
+		// the data out; a delete takes no access away and destroys evidence.
+		"snapshot_created":  ChangeGrants,
+		"snapshot_read":     ChangeGrants,
+		"snapshot_exported": ChangeGrants,
+		"snapshot_deleted":  ChangeGrants,
 		// Access control.
 		"acl_written":          ChangeGrants,
 		"acl_retired":          ChangeGrants,

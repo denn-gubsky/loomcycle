@@ -485,3 +485,11 @@ func TestPolicy_CIDROnlyVouchesNoHostName(t *testing.T) {
 		t.Errorf("default mode refused a name entry: %v", err)
 	}
 }
+
+// Callers build a guarded client per operation; without a limit of its own, a
+// connection such a client leaves idle stays open until the remote closes it.
+func TestNewGuardedClient_IdleConnectionsExpire(t *testing.T) {
+	if d := NewGuardedClient(time.Second, nil).Transport.(*http.Transport).IdleConnTimeout; d <= 0 {
+		t.Errorf("IdleConnTimeout = %v, want a limit", d)
+	}
+}

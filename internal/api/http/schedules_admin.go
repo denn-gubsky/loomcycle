@@ -65,6 +65,19 @@ func (s *Server) scheduleDefTenantVisible(ctx context.Context, defID string) boo
 	return auth.OwnedRowVisible(p, ok, row.TenantID, def.UserID)
 }
 
+// refuseWithoutRunsCreate answers 403 and reports true when the caller's token
+// may not start runs. The member path admits a member to the schedule controls
+// whatever scopes its token holds, and run-now and resume make a schedule
+// fire, so they need the scope POST /v1/runs needs. No principal is open mode.
+func refuseWithoutRunsCreate(w http.ResponseWriter, r *http.Request, what string) bool {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok || auth.HasScope(p.Scopes, auth.ScopeRunsCreate) {
+		return false
+	}
+	writeScopeError(w, auth.ScopeRunsCreate, "insufficient scope: "+what+" requires "+auth.ScopeRunsCreate)
+	return true
+}
+
 // ScheduleListEntry is one row in the /ui/schedules list. Mirrors
 // LibraryEntry's shape so the UI can reuse rendering logic. Static
 // entries inline the yaml-side ScheduledRun definition for inline
@@ -318,6 +331,9 @@ func marshalStaticScheduledRun(sr config.ScheduledRun) json.RawMessage {
 // already in progress does not undo it: recording an outcome never
 // touches next_run_at.
 func (s *Server) handleScheduleRunNow(w http.ResponseWriter, r *http.Request) {
+	if refuseWithoutRunsCreate(w, r, "schedule run-now") {
+		return
+	}
 	defID := r.PathValue("def_id")
 	if defID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing_def_id", "def_id path param required")
@@ -396,6 +412,9 @@ func (s *Server) handleSchedulePause(w http.ResponseWriter, r *http.Request) {
 // Clears paused_until (passes zero time, which the store treats as
 // NULL) so the sweeper considers this def due-eligible again.
 func (s *Server) handleScheduleResume(w http.ResponseWriter, r *http.Request) {
+	if refuseWithoutRunsCreate(w, r, "schedule resume") {
+		return
+	}
 	defID := r.PathValue("def_id")
 	if defID == "" {
 		writeJSONError(w, http.StatusBadRequest, "missing_def_id", "def_id path param required")

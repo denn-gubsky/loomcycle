@@ -76,6 +76,9 @@ accepts unsigned external POSTs.
 `WebhookDef` is a 5-op substrate tool (`create`/`fork`/`get`/`list`/
 `retire`) with 4-transport admin (HTTP `POST /v1/_webhookdef`, gRPC, MCP
 meta-tool, TS `webhookDef()`), or a static `webhooks:` yaml block.
+A delivery starts a run, so outside a run the token that calls `create`,
+`fork` or `retire` with `retired: false` needs `runs:create`, as
+`POST /v1/runs` does.
 
 ```yaml
 webhooks:

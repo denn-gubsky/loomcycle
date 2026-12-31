@@ -80,6 +80,7 @@ export const accessSignin = {
   "access.signin.refusal.otp_required": "Enter the 6-digit code from your authenticator app, or a recovery code.",
   "access.signin.refusal.invalid_otp": "That code was not accepted.",
   "access.signin.refusal.too_many_attempts": "Too many attempts. Wait a few minutes and try again.",
+  "access.signin.refusal.too_many_attempts_busy": "Many people are signing in right now. Try again in a moment.",
   "access.signin.refusal.mfa_enrolment_required":
     "This sign-in needs an authenticator app and your account has none. Ask your administrator for a reset link.",
   "access.signin.refusal.link_invalid":

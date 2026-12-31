@@ -166,7 +166,7 @@ func TestTeamRun_RacingStartsWithOneKeyStartOneWalk(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out[i] = e.teamHTTP(alice, keyed("race", "detach"))
+			out[i] = e.defHTTP("teamdef", alice, keyed("race", "detach"))
 		}()
 	}
 	wg.Wait()
@@ -199,7 +199,7 @@ func TestTeamRun_AKeyThatCannotBeUsedIsRefused(t *testing.T) {
 		keyed(strings.Repeat("k", 201), ""):                                      "idempotency_key must match [A-Za-z0-9:._-]{1,200}",
 		`{"op":"run","name":"solo","idempotency_key":"k","board_chunk_id":"c1"}`: "does not apply to a board-bound walk",
 	} {
-		o := e.teamHTTP(alice, input)
+		o := e.defHTTP("teamdef", alice, input)
 		if !o.toolError || !strings.Contains(o.text, want) {
 			t.Errorf("%s = %+v, want a refusal containing %q", input, o, want)
 		}
@@ -218,7 +218,7 @@ func TestTeamRun_ARunsKeyIsNotAWalksKey(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("POST /v1/runs = %d: %s", resp.StatusCode, raw)
 	}
-	walk := startOf(t, e.teamHTTP(alice, keyed("shared", "")))
+	walk := startOf(t, e.defHTTP("teamdef", alice, keyed("shared", "")))
 	if walk.Deduplicated || walk.Name != teamName || len(walk.Steps) != 1 {
 		t.Errorf("a team start with a key an agent run holds = %+v, want a new walk", walk)
 	}

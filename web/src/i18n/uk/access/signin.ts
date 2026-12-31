@@ -54,6 +54,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.refusal.otp_required": "Введіть 6-значний код із застосунку-автентифікатора або код відновлення.",
   "access.signin.refusal.invalid_otp": "Цей код не прийнято.",
   "access.signin.refusal.too_many_attempts": "Забагато спроб. Зачекайте кілька хвилин і спробуйте ще раз.",
+  "access.signin.refusal.too_many_attempts_busy": "Зараз входить багато людей. Спробуйте ще раз за кілька секунд.",
   "access.signin.refusal.mfa_enrolment_required": "Для цього входу потрібен застосунок-автентифікатор, а у вашому обліковому записі його немає. Попросіть в адміністратора посилання для скидання.",
   "access.signin.refusal.link_invalid": "Це посилання недійсне. Можливо, його вже використано або строк його дії минув; попросіть нове.",
   "access.signin.refusal.login_taken": "Цей логін зайнятий. Виберіть інший.",

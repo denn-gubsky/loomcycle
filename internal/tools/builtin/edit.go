@@ -18,7 +18,7 @@ import (
 // The whole file is read into memory, mutated, and written back via the
 // same atomic tempfile + rename dance Write uses.
 type Edit struct {
-	// MaxBytes caps the file size Edit will load. Default 1 MiB.
+	// MaxBytes caps the file size Edit will load and leave. Default 1 MiB.
 	MaxBytes int64
 }
 
@@ -30,7 +30,7 @@ func (e *Edit) Description() string {
 		"By default `old_string` must occur EXACTLY ONCE — an ambiguous match is an error asking you for more surrounding context, not a guess. " +
 		"Use this for every change to a file that already exists; it is the safe default because it cannot lose content you did not mention. " +
 		"Do NOT use it to create a file — it refuses a missing path; use Write. " +
-		"Files are read whole, so it is bounded at 1 MiB."
+		"Files are read whole, so it is bounded at 1 MiB, and so is the edited result."
 }
 
 func (e *Edit) InputSchema() json.RawMessage {

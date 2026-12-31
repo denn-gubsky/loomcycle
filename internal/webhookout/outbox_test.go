@@ -27,7 +27,7 @@ func newMemOutbox() *memOutbox {
 	return &memOutbox{defs: map[string]store.OutboundWebhookDefRow{}, rows: map[string]store.OutboundDelivery{}}
 }
 
-func (m *memOutbox) OutboundDeliveryClaim(_ context.Context, now, leaseUntil time.Time, limit int) ([]store.OutboundDelivery, error) {
+func (m *memOutbox) OutboundDeliveryClaim(_ context.Context, now, leaseUntil time.Time, limit int, _ store.OutboundDeliveryShare) ([]store.OutboundDelivery, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []store.OutboundDelivery
@@ -132,7 +132,7 @@ func (f *outboxFixture) queue(t *testing.T, edit func(*store.OutboundDelivery)) 
 
 func (f *outboxFixture) claim(t *testing.T) store.OutboundDelivery {
 	t.Helper()
-	rows, err := f.st.OutboundDeliveryClaim(context.Background(), f.now, f.now.Add(time.Minute), 1)
+	rows, err := f.st.OutboundDeliveryClaim(context.Background(), f.now, f.now.Add(time.Minute), 1, store.OutboundDeliveryShare{})
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("claim: %v, %d rows", err, len(rows))
 	}
@@ -163,7 +163,7 @@ func TestOutbox_APassingFailureIsTriedAgainLaterWithAGrowingWait(t *testing.T) {
 		t.Fatalf("after attempt 1: %+v", d)
 	}
 	// Not due yet: nothing to claim.
-	if rows, _ := f.st.OutboundDeliveryClaim(context.Background(), f.now.Add(29*time.Second), f.now.Add(time.Hour), 1); len(rows) != 0 {
+	if rows, _ := f.st.OutboundDeliveryClaim(context.Background(), f.now.Add(29*time.Second), f.now.Add(time.Hour), 1, store.OutboundDeliveryShare{}); len(rows) != 0 {
 		t.Fatal("claimed before its next attempt was due")
 	}
 	f.now = f.now.Add(30 * time.Second)

@@ -463,8 +463,13 @@ func socketControl(blocked func(net.IP) bool) func(network, address string, c sy
 // MCP-HTTP client when the operator opts in).
 func NewGuardedClient(timeout time.Duration, privateHostAllowlist []string) *http.Client {
 	return &http.Client{
-		Timeout:       timeout,
-		Transport:     &http.Transport{DialContext: GuardedDialContext(false, privateHostAllowlist)},
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext: GuardedDialContext(false, privateHostAllowlist),
+			// Go's default is no limit: a connection would stay open until the
+			// remote closed it, even after the client was dropped.
+			IdleConnTimeout: 90 * time.Second,
+		},
 		CheckRedirect: RedirectPolicy(5),
 	}
 }
