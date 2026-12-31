@@ -116,6 +116,99 @@ func TestSet_ALateAnswerIsDeliveredWhenTheBodyWasNotReadToItsEnd(t *testing.T) {
 	}
 }
 
+// serve starts a server that runs h, and returns a connection to it. The
+// connection closes before the server, whose Close waits for the requests in
+// progress.
+func serve(t *testing.T, h http.HandlerFunc) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	// A safety net, not a measurement.
+	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	return conn, bufio.NewReader(conn)
+}
+
+func status(t *testing.T, br *bufio.Reader) int {
+	t.Helper()
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("no answer: %v", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
+
+// refuse is a gate that refuses without reading the body.
+func refuse(w http.ResponseWriter, r *http.Request) {
+	Set(w, r, short)
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+}
+
+func TestSet_ARefusalWithAStalledBodyReleasesTheConnection(t *testing.T) {
+	const head = "POST / HTTP/1.1\r\nHost: x\r\n"
+	for name, raw := range map[string]string{
+		"length":  head + "Content-Length: 1000\r\n\r\n",
+		"chunked": head + "Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n",
+		// Answered at once, but the connection was held for the body.
+		"expect continue": head + "Content-Length: 1000\r\nExpect: 100-continue\r\n\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn, br := serve(t, refuse)
+			if _, err := io.WriteString(conn, raw); err != nil {
+				t.Fatal(err)
+			}
+			if code := status(t, br); code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", code)
+			}
+			if _, err := br.ReadByte(); !errors.Is(err, io.EOF) {
+				t.Fatalf("after the refusal: %v, want the connection closed", err)
+			}
+		})
+	}
+}
+
+// The deadline of a refused request must not end the next one on its connection.
+func TestSet_ARefusedRequestLeavesTheConnectionUsable(t *testing.T) {
+	conn, br := serve(t, refuse)
+	for i := range 3 {
+		if _, err := io.WriteString(conn, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}"); err != nil {
+			t.Fatal(err)
+		}
+		if code := status(t, br); code != http.StatusUnauthorized {
+			t.Fatalf("request %d: status = %d, want 401", i+1, code)
+		}
+		time.Sleep(2 * short)
+	}
+}
+
+func TestClear_ABodySlowerThanTheDeadlineArrives(t *testing.T) {
+	const size = 300 << 10
+	conn, br := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		Set(w, r, short)
+		Clear(w, r)
+		if n, err := io.Copy(io.Discard, r.Body); err != nil || n != size {
+			t.Errorf("read %d bytes, %v; want %d", n, err, size)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	if _, err := io.WriteString(conn, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 307200\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * short)
+	if _, err := io.WriteString(conn, strings.Repeat("a", size)); err != nil {
+		t.Fatal(err)
+	}
+	if code := status(t, br); code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+}
+
 func TestBuffer_GivesWhatArrivedAndThenTheError(t *testing.T) {
 	for _, tc := range []struct {
 		body, want string

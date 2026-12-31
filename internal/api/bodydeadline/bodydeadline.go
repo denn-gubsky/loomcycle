@@ -14,6 +14,10 @@
 // value; net/http then reads the rest at the first write, and when the deadline
 // has passed by then the request's context ends. That is harmless to a handler
 // that answers once. One that goes on after its first write uses Buffer.
+//
+// A gate that learns who the caller is before the body is read calls Set first
+// and Clear once it lets the caller through: every refusal is then bounded, and
+// a caller it admits sends its body as slowly as it needs to.
 package bodydeadline
 
 import (
@@ -43,6 +47,14 @@ func Set(w http.ResponseWriter, r *http.Request, timeout time.Duration) {
 	// A transport that cannot set one (a test recorder) reports
 	// ErrNotSupported; there is no connection to hold then.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
+}
+
+// Clear takes off the deadline Set put on r. Call it before the body is read.
+func Clear(w http.ResponseWriter, r *http.Request) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return
+	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 }
 
 // Buffer is Set for a handler that streams its answer: it reads r's body to the
