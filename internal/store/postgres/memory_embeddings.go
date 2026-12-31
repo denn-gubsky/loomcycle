@@ -556,8 +556,9 @@ const hnswDefaultEfSearch = 40
 // an HNSW index it runs inside a transaction that raises hnsw.ef_search to the
 // limit for this statement only: unless pgvector scans iteratively
 // (hnsw.iterative_scan), the index hands back at most ef_search candidates, so a
-// window of 100 would otherwise come back with 40 rows and no error. A higher value the operator set is kept. limit must stay within
-// pgvector's range for the setting (1..1000). scan closes the rows.
+// window of 100 would otherwise come back with 40 rows and no error. A higher
+// value the operator set is kept. limit must stay within pgvector's range for
+// the setting (1..1000). scan closes the rows.
 func (s *Store) nearestQuery(ctx context.Context, hnsw bool, limit int, sql string, args []any, scan func(pgx.Rows) error) error {
 	if !hnsw {
 		rows, err := s.pool.Query(ctx, sql, args...)
