@@ -65,6 +65,7 @@ func (d *Document) OpenDocumentFeedView(ctx context.Context, scope string) (*Doc
 	if scope != "user" && scope != "tenant" {
 		return nil, ErrDocumentFeedScope
 	}
+	ctx = readsCreateNothing(ctx)
 	key, mscope, err := d.resolveScope(ctx, scope)
 	if err != nil {
 		return nil, err
@@ -104,6 +105,7 @@ func (v *DocumentFeedView) Frames(ctx context.Context, rows []store.MemoryChange
 		t   store.MemoryChangeType
 		doc string
 	}
+	ctx = readsCreateNothing(ctx)
 	var out []DocumentFeedFrame
 	at := map[coalesceKey]int{}
 	var docs []string

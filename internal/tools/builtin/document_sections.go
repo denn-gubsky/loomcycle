@@ -31,6 +31,7 @@ func (d *Document) Sections(ctx context.Context, scope, path string) ([]teamrun.
 		// No agent scope: a walk runs as a person, and has no agent tree.
 		return nil, fmt.Errorf("unsupported scope %q (want user|tenant)", scope)
 	}
+	ctx = readsCreateNothing(ctx)
 	key, mscope, err := d.resolveScope(ctx, scope)
 	if err != nil {
 		return nil, err

@@ -462,6 +462,13 @@ is defense-in-depth):
   hand, delete the scope's row (or all rows) and restart. The scope's schema and
   role are still checked once per process, because their password and limits come
   from the configuration.
+- **Reading documents creates no scope** (both tiers). A Document, Path or recall
+  read of a scope that was never written answers as an empty scope does, and the
+  schemas, roles and tables (sqlite: the files) are created by the first write.
+  Such a read runs against one shared stand-in, a run-scoped schema set up like
+  any other, that holds no row and refuses every write. SQL an agent wrote itself
+  (`sql_query`, `query_chunks` with `sql`) never runs there: it creates the scope
+  and runs under the scope's own role.
 - The runtime runs the agent's SQL on a **dedicated connection authenticated AS
   that scope role** — so the agent's `session_user` **is** the scope role. This
   is the load-bearing property: a scope role is a member of **nothing**, so every

@@ -99,14 +99,13 @@ func appliedDocumentFilter(ap searchFilterApplied) memrank.DocumentFilter {
 
 // documentTablesAbsent reports whether this scope has no document tables yet —
 // no SQL Memory scope at all, or one created by other SQL ops without them. It
-// creates nothing: ScopeExists never provisions, and the probe goes to the
+// creates nothing: StandIn never provisions, and the probe goes to the
 // Manager directly, not through query(), whose missing-table retry re-provisions.
 func (d *Document) documentTablesAbsent(ctx context.Context, key sqlmem.ScopeKey) (bool, error) {
-	ok, err := d.docSQL().ScopeExists(ctx, key)
-	if err != nil || !ok {
-		return !ok, err
+	if _, absent, err := d.docSQL().StandIn(readsCreateNothing(ctx), key); err != nil || absent {
+		return absent, err
 	}
-	_, err = d.docSQL().Query(ctx, key, "SELECT count(*) FROM chunks WHERE 1=0", nil)
+	_, err := d.docSQL().Query(ctx, key, "SELECT count(*) FROM chunks WHERE 1=0", nil)
 	if schemaMissing(err) {
 		return true, nil
 	}

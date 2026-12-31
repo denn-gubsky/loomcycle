@@ -41,6 +41,7 @@ func (d *Document) FactChunksByNaturalKey(ctx context.Context, tenantID string,
 	if !ok {
 		return nil, nil
 	}
+	ctx = readsCreateNothing(ctx)
 	// A scope that has never had a Document op has no chunk tables at all. That is
 	// a legitimate state meaning "nothing is mirrored here", NOT a fault — and the
 	// difference matters, because the caller refuses on unmirrored facts and would

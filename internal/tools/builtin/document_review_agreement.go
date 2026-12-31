@@ -26,6 +26,7 @@ func (d *Document) judgeSampledExpr() string {
 // checked who asks.
 func (d *Document) JudgeAgreement(ctx context.Context, scope string) (connector.JudgeAgreementResult, error) {
 	out := connector.JudgeAgreementResult{Scope: scope, Kinds: []connector.JudgeAgreementCounts{}}
+	ctx = readsCreateNothing(ctx)
 	key, _, err := d.reviewOp(ctx, scope)
 	if err != nil {
 		return out, err

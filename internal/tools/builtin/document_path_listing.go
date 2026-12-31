@@ -47,6 +47,7 @@ func (d *Document) PathDocuments(ctx context.Context, scope string) (PathDocumen
 	if err != nil {
 		return nil, false
 	}
+	ctx = readsCreateNothing(ctx)
 	if _, err := d.query(ctx, key, `SELECT 1 FROM documents LIMIT 1`); err != nil {
 		return nil, false
 	}
@@ -72,6 +73,7 @@ func (s *pathDocumentSet) Readable(ctx context.Context, ids []string) ([]string,
 	if !s.limited {
 		return ids, nil
 	}
+	ctx = readsCreateNothing(ctx)
 	s.asked += len(ids)
 	if s.asked > pathIndexedNames && s.acl != nil {
 		// Large: from here on the names come from one listing of the scope,
@@ -101,6 +103,7 @@ func (s *pathDocumentSet) Readable(ctx context.Context, ids []string) ([]string,
 // the folder's card rather than as a row (RFC GZ), so a count that included it
 // would disagree with the rows a reader sees.
 func (s *pathDocumentSet) Facts(ctx context.Context, ids []string) (map[string]PathDocumentFact, error) {
+	ctx = readsCreateNothing(ctx)
 	out := make(map[string]PathDocumentFact, len(ids))
 	for start := 0; start < len(ids); start += pathFactsBatch {
 		batch := ids[start:min(start+pathFactsBatch, len(ids))]
@@ -139,7 +142,7 @@ func (s *pathDocumentSet) Facts(ctx context.Context, ids []string) (map[string]P
 // ExpandType is the type filter's set: the type and its subtypes, as the
 // Document tool's type filters read it.
 func (s *pathDocumentSet) ExpandType(ctx context.Context, typ string) []string {
-	if exp := s.d.expandTypeFilter(ctx, typ); len(exp) > 0 {
+	if exp := s.d.expandTypeFilter(readsCreateNothing(ctx), typ); len(exp) > 0 {
 		return exp
 	}
 	return []string{typ}

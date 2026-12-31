@@ -1080,6 +1080,7 @@ func (d *Document) ListRulings(ctx context.Context, scope string, req connector.
 		where = append(where, "(created_at < ? OR (created_at = ? AND id < ?))")
 		args = append(args, c.CreatedAt, c.CreatedAt, c.ID)
 	}
+	ctx = readsCreateNothing(ctx)
 	key, _, err := d.reviewOp(ctx, scope)
 	if err != nil {
 		return out, err

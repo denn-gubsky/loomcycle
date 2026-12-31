@@ -164,6 +164,13 @@ type backend interface {
 	// scopeExists reports whether one DURABLE scope is provisioned, without
 	// provisioning it (every other entry point creates the scope on first use).
 	scopeExists(ctx context.Context, key ScopeKey) (bool, error)
+	// planeInUse reports, without asking the database, that the plane exists: this
+	// process provisioned it and has not dropped it. false means "look".
+	planeInUse(key ScopeKey) bool
+	// refuseMissing refuses to read as empty a plane that does not exist under the
+	// name this server derives, but would not be created as an empty one either: its
+	// data is under an older name, or the names changed under this server.
+	refuseMissing(ctx context.Context, key ScopeKey) error
 	exportScope(ctx context.Context, key ScopeKey) (*ScopeDump, error)
 	// restorePlanes loads a dump's agent part and document part (either may be
 	// nil) and records the split with the latter. Nothing is committed until both
@@ -703,6 +710,10 @@ func (m *Manager) Query(ctx context.Context, key ScopeKey, statement string, arg
 	if err := key.validate(); err != nil {
 		return nil, err
 	}
+	key, _, err := m.StandIn(ctx, key)
+	if err != nil {
+		return nil, err
+	}
 	defer m.touch(key)
 	return m.backend.query(ctx, m.onPlane(key), statement, args, 0)
 }
@@ -788,6 +799,9 @@ func (m *Manager) Exec(ctx context.Context, key ScopeKey, statement string, args
 		if err := validateAgentWrite(statement, m.dialect, valueLengthLimit(m.cfg)); err != nil {
 			return nil, err
 		}
+	}
+	if err := m.refuseAbsent(ctx, key); err != nil {
+		return nil, err
 	}
 	defer m.touch(key)
 	res, err := m.backend.exec(ctx, m.onPlane(key), statement, args, quotaOverride)

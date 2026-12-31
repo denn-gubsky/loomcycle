@@ -441,6 +441,10 @@ func TestPostgres_MigrateNamesSkipsAndReportsASharedLegacyRole(t *testing.T) {
 	if _, err := m2.Query(ctx, shared, "SELECT 1", nil); !errors.Is(err, ErrScopeNotMigrated) {
 		t.Errorf("the skipped scope under the new names: err = %v, want ErrScopeNotMigrated", err)
 	}
+	// Nor to a read that would leave a missing scope uncreated.
+	if _, absent, err := m2.DocPlane().StandIn(ReadsCreateNothing(ctx, []string{"documents"}), shared); !errors.Is(err, ErrScopeNotMigrated) {
+		t.Errorf("a read of the skipped scope's documents: absent = %v, err = %v, want ErrScopeNotMigrated", absent, err)
+	}
 	readScopeBack(t, m2, mine, "moved")
 	// GC under the new names never sweeps the legacy one.
 	// As a server with a scope TTL records it: the legacy scope, long idle.
