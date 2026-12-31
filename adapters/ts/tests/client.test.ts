@@ -353,7 +353,7 @@ describe("runStreaming", () => {
     const { client } = makeClient([
       sseResponse([
         'event: started\ndata: {"type":"started"}\n\n',
-        'event: retry\ndata: {"type":"retry","retry":{"provider":"anthropic","attempt":1,"wait_ms":2000,"reason":"retry-after header"}}\n\n',
+        'event: retry\ndata: {"type":"retry","retry":{"provider":"anthropic","attempt":1,"wait_ms":2000,"reason":"retry-after header","discards_attempt":true}}\n\n',
         // sendRaw side-channel: JSON payload has NO `type` field; parser
         // backfills it from the SSE event name.
         'event: session\ndata: {"text":"s-123"}\n\n',
@@ -376,6 +376,7 @@ describe("runStreaming", () => {
     ]);
     expect(events[1]!.retry?.provider).toBe("anthropic");
     expect(events[1]!.retry?.wait_ms).toBe(2000);
+    expect(events[1]!.retry?.discards_attempt).toBe(true);
     expect(events[2]!.text).toBe("s-123");
     expect(events[3]!.agent_id).toBe("a-1");
     expect(events[3]!.parent_agent_id).toBeNull();

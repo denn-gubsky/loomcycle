@@ -2380,6 +2380,27 @@ message Event {
   // tool results taken out of the context the model is sent. Emitted twice per
   // eviction, told apart by phase. Nil on every other event type.
   ContextEvictInfo context_evict = 33;
+
+  // fallback carries the payload on type=provider_fallback frames: the run
+  // moved to another provider, after a failure or to skip a queue. Before it a
+  // gRPC client saw the event with no fields at all.
+  // Nil on every other event type.
+  FallbackInfo fallback = 34;
+}
+
+// FallbackInfo is the type=provider_fallback payload. Mirrors
+// providers.FallbackInfo.
+message FallbackInfo {
+  string failed_provider = 1;
+  string failed_model = 2;
+  string new_provider = 3;
+  string new_model = 4;
+  int32 attempt = 5;      // the run's switches so far, this one included
+  string user_tier = 6;
+  string reason = 7;      // the error class: retryable | deprecated | queue_wait
+  string cause_error = 8; // the failure's text, truncated
+  // As Retry.discards_attempt: what the failed call had streamed is void.
+  bool discards_attempt = 9;
 }
 
 // ContextEvictInfo is the type=context_evict payload. Mirrors
@@ -2645,6 +2666,10 @@ message Retry {
   int32 attempt = 2;
   int64 wait_ms = 3;
   string reason = 4;  // RetryReasonHeader | RetryReasonSchedule
+  // The failed call had streamed part of its answer: the text, thinking and
+  // tool calls sent since the last accepted turn are void, and the turn is
+  // asked for again. Clear them; none of those tools ran.
+  bool discards_attempt = 5;
 }
 
 // LimitInfo is the structured payload on type=limit frames (RFC AW — per-scope
