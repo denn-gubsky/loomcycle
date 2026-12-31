@@ -2308,9 +2308,9 @@ type AgentDef struct {
 
 	// MemoryRoots controls provisioning of the operator-authored user-root
 	// document that composes into {{memory:user_info}}. "" / "lazy" (default) =
-	// create it on the first run that references user_info; "force" = pre-provision
-	// on every run (so the operator can fill it before first use); "suppress" =
-	// never auto-provision. Behaviour-bearing (changes whether the doc renders),
+	// render its template until the user saves one, and create nothing; "force" =
+	// create it from the template on a run, if the user has none; "suppress" =
+	// render a saved one only. Behaviour-bearing (changes whether the doc renders),
 	// so content-identifying.
 	MemoryRoots string `yaml:"memory_roots"`
 

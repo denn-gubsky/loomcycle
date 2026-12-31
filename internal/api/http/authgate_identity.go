@@ -609,7 +609,7 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 	}
 	if out.Created {
 		s.joinFloorGroups(ctx, g, tgt, m.NewUser.Groups)
-		s.ProvisionIdentityDocs(ctx, tgt.TenantID, tgt.Subject)
+		s.ProvisionTenantDoc(ctx, tgt.TenantID)
 		s.recordAuthEvent(audit.Event{Action: "auth_provisioned", AuthGate: g.Name, TargetTenant: tgt.TenantID,
 			TargetSubject: tgt.Subject, AuthTargetAccessMode: user.AccessMode, AuthReason: "status " + user.Status, AuthLandedBy: l.by})
 	} else if m.Trusted && store.ValidUserAccessMode(a.AccessMode) && a.AccessMode != user.AccessMode {

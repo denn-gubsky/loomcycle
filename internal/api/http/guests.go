@@ -417,7 +417,7 @@ func (s *Server) handleAdmitGuest(w http.ResponseWriter, r *http.Request) {
 	if admission.Budget != nil {
 		s.loadUserLimit(ctx, tenant, subject)
 	}
-	s.ProvisionIdentityDocs(ctx, tenant, subject)
+	s.ProvisionTenantDoc(ctx, tenant)
 	s.writeGuest(w, ctx, http.StatusCreated, g)
 }
 

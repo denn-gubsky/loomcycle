@@ -55,7 +55,7 @@ var absentScopeArgs = map[string]string{
 var absentScopeCalls = []string{
 	`{"op":"query_chunks","type":"fact","under_path":"/"}`,
 	`{"op":"get_document","path":"/memory/user_root"}`,
-	`{"op":"export_md","path":"/memory/user_root"}`,
+	`{"op":"export_md","path":"/memory/user_root"}`, // the template, in the user scope
 	`{"op":"describe_ontology","with_counts":true,"with_stats":true}`,
 	`{"op":"list_statements","summarize":true}`,
 	`{"op":"query_documents","title_contains":"x"}`,

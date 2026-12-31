@@ -9,7 +9,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/help"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
-	meminject "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
@@ -266,58 +265,45 @@ func TestUserInfo_OperatorReservationBudget(t *testing.T) {
 	}
 }
 
-// TestUserRoot_LazyProvisionOnFirstReference pins that the FIRST run to expand
-// {{memory:user_info}} provisions the user-root Document exactly once, a repeat
-// run does not re-create it (per-process cache), a fresh server sharing the store
-// does not duplicate it (exists-check), and the provisioned profile is injected
-// as framed DATA.
-func TestUserRoot_LazyProvisionOnFirstReference(t *testing.T) {
+// A prompt with {{memory:user_info}} reads the same whether the user's profile was
+// written from the template or not at all, and rendering it writes nothing.
+func TestUserRoot_RenderingAnUnsavedProfileCreatesNothing(t *testing.T) {
 	st, mgr := memStoreFixture(t)
+	for _, u := range []string{"alice", "bob"} {
+		if err := st.UserCreate(context.Background(), store.UserRow{TenantID: "t1", Subject: u, DisplayName: "Alice Doe", AccessMode: "tenant", Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s := &Server{store: st}
 	s.SetSqlMem(mgr)
-
-	mi := memInject{Tenant: "t1", UserID: "alice", AgentName: "helper"}
 	agent := config.AgentDef{SystemPrompt: "Base. {{memory:user_info}}"}
-
-	s.applyMemoryInjection(context.Background(), agent, mi)
-	if n := userDocCount(t, mgr, "t1", "alice"); n != 1 {
-		t.Fatalf("first reference should provision exactly one user-root doc, got %d", n)
+	unsaved := memInject{Tenant: "t1", UserID: "alice", AgentName: "helper"}
+	written := memInject{Tenant: "t1", UserID: "bob", AgentName: "helper"}
+	s.ensureUserRootDoc(context.Background(), written)
+	if n := userDocCount(t, mgr, "t1", "bob"); n != 1 {
+		t.Fatalf("fixture: bob has %d documents, want 1", n)
 	}
 
-	s.applyMemoryInjection(context.Background(), agent, mi)
-	if n := userDocCount(t, mgr, "t1", "alice"); n != 1 {
-		t.Fatalf("second run must not re-create the doc (cache), got %d", n)
+	got, _ := s.applyMemoryInjection(context.Background(), agent, unsaved)
+	want, _ := s.applyMemoryInjection(context.Background(), agent, written)
+	if got.SystemPrompt != want.SystemPrompt {
+		t.Errorf("the template renders differently from the document written from it.\ntemplate: %q\ndocument: %q", got.SystemPrompt, want.SystemPrompt)
 	}
-
-	s2 := &Server{store: st}
-	s2.SetSqlMem(mgr)
-	s2.applyMemoryInjection(context.Background(), agent, mi)
-	if n := userDocCount(t, mgr, "t1", "alice"); n != 1 {
-		t.Fatalf("exists-check must prevent a duplicate on a fresh server, got %d", n)
+	for _, part := range []string{"Operator-authored user profile", `<memory source="user_info">`, "Name: Alice Doe"} {
+		if !strings.Contains(got.SystemPrompt, part) {
+			t.Errorf("the prompt lacks %q:\n%s", part, got.SystemPrompt)
+		}
 	}
-
-	got, _ := s.applyMemoryInjection(context.Background(), agent, mi)
-	if !strings.Contains(got.SystemPrompt, "Operator-authored user profile") {
-		t.Errorf("user_info should render the provisioned profile:\n%s", got.SystemPrompt)
+	if there, err := mgr.ScopeExists(context.Background(), sqlmem.ScopeKey{Tenant: "t1", Scope: "user", ScopeID: "alice"}); err != nil || there {
+		t.Errorf("rendering created alice's scope (%v)", err)
 	}
-	if !strings.Contains(got.SystemPrompt, `<memory source="user_info">`) {
-		t.Errorf("user_info must be framed as reference DATA:\n%s", got.SystemPrompt)
+	// suppress renders a saved profile only.
+	agent.MemoryRoots = "suppress"
+	if got, _ := s.applyMemoryInjection(context.Background(), agent, unsaved); strings.Contains(got.SystemPrompt, "Operator-authored") {
+		t.Errorf("memory_roots: suppress rendered the template:\n%s", got.SystemPrompt)
 	}
-}
-
-// A new profile's Public section starts with the user row's display name and
-// nothing else.
-func TestUserRoot_ProvisionSeedsThePublicSectionWithTheDisplayName(t *testing.T) {
-	st, mgr := memStoreFixture(t)
-	if err := st.UserCreate(context.Background(), store.UserRow{TenantID: "t1", Subject: "alice", DisplayName: "Alice Doe", AccessMode: "tenant", Status: "active"}); err != nil {
-		t.Fatal(err)
-	}
-	s := &Server{store: st}
-	s.SetSqlMem(mgr)
-	mi := memInject{Tenant: "t1", UserID: "alice", AgentName: "helper"}
-	s.ensureUserRootDoc(context.Background(), mi)
-	if got, _ := meminject.PublicSection(s.readUserRootMarkdown(context.Background(), mi)); got != "Name: Alice Doe" {
-		t.Errorf("seeded Public section = %q", got)
+	if got, _ := s.applyMemoryInjection(context.Background(), agent, written); !strings.Contains(got.SystemPrompt, "Operator-authored") {
+		t.Errorf("memory_roots: suppress dropped a saved profile:\n%s", got.SystemPrompt)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,86 +42,74 @@ func (s *Server) docExistsAt(t *testing.T, mi memInject, scope, path string) boo
 	return !res.IsError
 }
 
-func TestProvisionIdentityDocs_CreatesBothForAPrincipal(t *testing.T) {
-	s, mi := identityDocsFixture(t)
+// sqlScopes lists the SQL Memory scopes that exist, as scope/id.
+func (s *Server) sqlScopes(t *testing.T) []string {
+	t.Helper()
+	keys, err := s.sqlMem.DocPlane().ListScopes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for _, k := range keys {
+		out = append(out, k.Scope+"/"+k.ScopeID)
+	}
+	return out
+}
+
+// assertNoProfile fails if user has a profile document or any scope of its own.
+func (s *Server) assertNoProfile(t *testing.T, mi memInject) {
+	t.Helper()
 	if s.docExistsAt(t, mi, "user", meminject.UserRootPath) {
-		t.Fatal("fixture: the user-root document should not exist yet")
+		t.Errorf("a profile was written for %s/%s before its owner saved one", mi.Tenant, mi.UserID)
 	}
-
-	s.ProvisionIdentityDocs(context.Background(), mi.Tenant, mi.UserID)
-
-	if !s.docExistsAt(t, mi, "user", meminject.UserRootPath) {
-		t.Error("the user-root document was not provisioned")
-	}
-	if !s.docExistsAt(t, mi, "tenant", meminject.TenantRootPath) {
-		t.Error("the tenant-root document was not provisioned")
+	if slices.Contains(s.sqlScopes(t), "user/"+mi.UserID) {
+		t.Errorf("a SQL Memory scope was created for %s/%s, who has saved nothing", mi.Tenant, mi.UserID)
 	}
 }
 
-// The point of provisioning eagerly is that the person has a TEMPLATE to fill in, so the
-// document has to arrive with the template in it — including the Identity section that
-// memory placement depends on.
-func TestProvisionIdentityDocs_TheUserDocArrivesWithTheIdentityTemplate(t *testing.T) {
+func TestProvisionTenantDoc_CreatesTheTenantDocOnce(t *testing.T) {
 	s, mi := identityDocsFixture(t)
-	s.ProvisionIdentityDocs(context.Background(), mi.Tenant, mi.UserID)
+	s.ProvisionTenantDoc(context.Background(), mi.Tenant)
+	if !s.docExistsAt(t, mi, "tenant", meminject.TenantRootPath) {
+		t.Fatal("the tenant-root document was not provisioned")
+	}
+	first := s.readTenantRootMarkdown(context.Background(), mi)
+	s.ProvisionTenantDoc(context.Background(), mi.Tenant)
+	if second := s.readTenantRootMarkdown(context.Background(), mi); first != second || first == "" {
+		t.Errorf("a second provision changed the document.\nfirst:  %q\nsecond: %q", first, second)
+	}
+	s.assertNoProfile(t, mi)
+}
 
-	md := s.readUserRootMarkdown(context.Background(), mi)
-	if md == "" {
-		t.Fatal("the provisioned document is empty")
+// A person is still offered the template to fill in, its Identity section
+// included, and it declares nobody until edited.
+func TestReadUserRoot_AnUnsavedProfileIsTheTemplate(t *testing.T) {
+	s, mi := identityDocsFixture(t)
+	md, saved := s.readUserRootMarkdown(context.Background(), mi)
+	if saved || !strings.Contains(md, "## Identity") || !strings.Contains(md, meminject.SelfNameDirective) {
+		t.Fatalf("saved = %v, md = %q; want the template, not saved", saved, md)
 	}
-	if !strings.Contains(md, "Identity") || !strings.Contains(md, meminject.SelfNameDirective) {
-		t.Errorf("the provisioned document lacks the Identity section a person is meant to fill in:\n%s", md)
-	}
-	// And it must declare NOBODY until edited — the template's example is indented for
-	// exactly this reason.
 	if names := meminject.ParseSelfNames(md); len(names) != 0 {
-		t.Errorf("a freshly provisioned profile already declares %v", names)
+		t.Errorf("an unsaved profile already declares %v", names)
 	}
-}
-
-// An empty subject establishes a tenant but no person, so only the tenant document is
-// created — a user-root document keyed on nobody would be unreachable litter.
-func TestProvisionIdentityDocs_EmptySubjectProvisionsOnlyTheTenantDoc(t *testing.T) {
-	s, mi := identityDocsFixture(t)
-	s.ProvisionIdentityDocs(context.Background(), mi.Tenant, "")
-
-	if !s.docExistsAt(t, mi, "tenant", meminject.TenantRootPath) {
-		t.Error("the tenant-root document should still be provisioned")
-	}
-	if s.docExistsAt(t, mi, "user", meminject.UserRootPath) {
-		t.Error("a user-root document was created for an empty subject")
-	}
+	s.assertNoProfile(t, mi)
 }
 
 // A Server with no config must not provision, and must not panic reaching for one.
-func TestProvisionIdentityDocs_NoConfigDoesNothingAndDoesNotPanic(t *testing.T) {
+func TestProvisionTenantDoc_NoConfigDoesNothingAndDoesNotPanic(t *testing.T) {
 	s, mi := ontologyFixture(t) // no cfgHolder
-	s.ProvisionIdentityDocs(context.Background(), mi.Tenant, mi.UserID)
-	if s.docExistsAt(t, mi, "user", meminject.UserRootPath) {
+	s.ProvisionTenantDoc(context.Background(), mi.Tenant)
+	if s.docExistsAt(t, mi, "tenant", meminject.TenantRootPath) {
 		t.Error("a Server with no config provisioned a document")
 	}
 }
 
-// Twice is once. The provisioners are idempotent, and this asserts it through the eager
-// path — a second mint for the same principal must not leave a duplicate document.
-func TestProvisionIdentityDocs_IsIdempotent(t *testing.T) {
-	s, mi := identityDocsFixture(t)
-	s.ProvisionIdentityDocs(context.Background(), mi.Tenant, mi.UserID)
-	first := s.readUserRootMarkdown(context.Background(), mi)
-	s.ProvisionIdentityDocs(context.Background(), mi.Tenant, mi.UserID)
-	second := s.readUserRootMarkdown(context.Background(), mi)
-	if first != second || first == "" {
-		t.Errorf("a second provision changed the document.\nfirst:  %q\nsecond: %q", first, second)
-	}
-}
-
-func TestProvisionDeclaredPrincipalDocs_ProvisionsEachOnceAtBoot(t *testing.T) {
+func TestProvisionDeclaredPrincipalDocs_ProvisionsEachTenantAtBoot(t *testing.T) {
 	s, _ := identityDocsFixture(t)
 	cfg := s.cfg()
 	cfg.ResolvedPrincipals = []auth.DeclaredPrincipal{
 		{Principal: auth.Principal{TenantID: "acme", Subject: "alice"}},
 		{Principal: auth.Principal{TenantID: "acme", Subject: "bob"}},
-		// Two tokens for one person: deduped, so the exists-check is not paid twice.
 		{Principal: auth.Principal{TenantID: "acme", Subject: "alice"}},
 		{Principal: auth.Principal{TenantID: "other", Subject: "carol"}},
 	}
@@ -132,16 +121,10 @@ func TestProvisionDeclaredPrincipalDocs_ProvisionsEachOnceAtBoot(t *testing.T) {
 		{Tenant: "acme", UserID: "bob"},
 		{Tenant: "other", UserID: "carol"},
 	} {
-		if !s.docExistsAt(t, want, "user", meminject.UserRootPath) {
-			t.Errorf("no user-root document for declared principal %s/%s", want.Tenant, want.UserID)
-		}
+		s.assertNoProfile(t, want)
 		if !s.docExistsAt(t, want, "tenant", meminject.TenantRootPath) {
 			t.Errorf("no tenant-root document for tenant %s", want.Tenant)
 		}
-	}
-	// A principal in another tenant must not have reached this one's user scope.
-	if s.docExistsAt(t, memInject{Tenant: "acme", UserID: "carol"}, "user", meminject.UserRootPath) {
-		t.Error("a declared principal's document leaked into the wrong tenant")
 	}
 }
 
@@ -163,31 +146,23 @@ func TestIsTokenCreateOp_OnlyCreateEstablishesAPrincipal(t *testing.T) {
 	}
 }
 
-// The subject is read off the RESPONSE because it is optional on the wire and defaults to
-// a derived per-token id — taking it from the request would provision nothing for every
-// token minted without an explicit subject.
-func TestCreatedTokenPrincipal_ReadsTheResolvedSubjectFromTheResponse(t *testing.T) {
-	tenant, subject, ok := createdTokenPrincipal(`{"tenant_id":"acme","subject":"tok-ci-runner","name":"ci-runner"}`)
-	if !ok || tenant != "acme" || subject != "tok-ci-runner" {
-		t.Errorf("got (%q, %q, %v)", tenant, subject, ok)
-	}
-	// A tenant-scoped token with no distinct subject still establishes the tenant.
-	if tenant, subject, ok := createdTokenPrincipal(`{"tenant_id":"acme","subject":""}`); !ok || tenant != "acme" || subject != "" {
-		t.Errorf("empty subject: got (%q, %q, %v)", tenant, subject, ok)
+// The tenant is read off the RESPONSE, where it is resolved.
+func TestCreatedTokenTenant_ReadsTheResolvedTenantFromTheResponse(t *testing.T) {
+	if tenant, ok := createdTokenTenant(`{"tenant_id":"acme","subject":"tok-ci-runner","name":"ci-runner"}`); !ok || tenant != "acme" {
+		t.Errorf("got (%q, %v)", tenant, ok)
 	}
 	// No tenant means nothing to provision against.
-	if _, _, ok := createdTokenPrincipal(`{"subject":"alice"}`); ok {
+	if _, ok := createdTokenTenant(`{"subject":"alice"}`); ok {
 		t.Error("a response with no tenant_id must not be provisioned against")
 	}
-	if _, _, ok := createdTokenPrincipal(`nonsense`); ok {
+	if _, ok := createdTokenTenant(`nonsense`); ok {
 		t.Error("an unparseable response must not be provisioned against")
 	}
 }
 
-// TestOperatorTokenDef_MintProvisionsTheIdentityDocs closes the wiring gap: the pieces
-// above are each tested, but nothing asserted that a real mint actually reaches them.
-// The composition is three lines and exactly the kind that is silently wrong.
-func TestOperatorTokenDef_MintProvisionsTheIdentityDocs(t *testing.T) {
+// TestOperatorTokenDef_MintProvisionsTheTenantDoc: a real mint reaches the pieces
+// above, and writes nothing for the user.
+func TestOperatorTokenDef_MintProvisionsTheTenantDoc(t *testing.T) {
 	s, _ := identityDocsFixture(t)
 	s.SetOperatorTokenDefTool(&builtin.OperatorTokenDef{Store: s.store})
 
@@ -208,40 +183,9 @@ func TestOperatorTokenDef_MintProvisionsTheIdentityDocs(t *testing.T) {
 		t.Fatalf("create failed: %s", res.Text)
 	}
 
-	if !s.docExistsAt(t, mi, "user", meminject.UserRootPath) {
-		t.Error("minting a token did not provision the user-root document")
-	}
+	s.assertNoProfile(t, mi)
 	if !s.docExistsAt(t, mi, "tenant", meminject.TenantRootPath) {
 		t.Error("minting a token did not provision the tenant-root document")
-	}
-}
-
-// A mint with no explicit subject still establishes a principal — the derived `tok-<name>`
-// id — so it must still get a profile. Taking the subject from the REQUEST would provision
-// nothing here, which is why it is read off the response.
-func TestOperatorTokenDef_MintWithoutAnExplicitSubjectStillProvisions(t *testing.T) {
-	s, _ := identityDocsFixture(t)
-	s.SetOperatorTokenDefTool(&builtin.OperatorTokenDef{Store: s.store})
-
-	req, _ := json.Marshal(map[string]any{
-		"op": "create", "name": "ci-runner", "tenant_id": "acme",
-		"scopes": []string{"runs:create"},
-	})
-	res, err := s.OperatorTokenDef(tokenAdminCtx(), req)
-	if err != nil || res.IsError {
-		t.Fatalf("create failed: %v %s", err, res.Text)
-	}
-	var got struct {
-		Subject string `json:"subject"`
-	}
-	if err := json.Unmarshal([]byte(res.Text), &got); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got.Subject == "" {
-		t.Fatal("precondition: create should derive a subject when none is given")
-	}
-	if !s.docExistsAt(t, memInject{Tenant: "acme", UserID: got.Subject}, "user", meminject.UserRootPath) {
-		t.Errorf("no profile provisioned for the derived subject %q", got.Subject)
 	}
 }
 
@@ -264,9 +208,7 @@ func TestOperatorTokenDef_RetireProvisionsNothing(t *testing.T) {
 	if res, err := s.OperatorTokenDef(tokenAdminCtx(), rt); err != nil {
 		t.Fatalf("retire: %v (%s)", err, res.Text)
 	}
-	if s.docExistsAt(t, mi, "user", meminject.UserRootPath) {
-		t.Error("a retire provisioned a document")
-	}
+	s.assertNoProfile(t, mi)
 }
 
 // adminCtx grants the operator-admin policy the mint tool requires, which the real HTTP
@@ -276,26 +218,10 @@ func tokenAdminCtx() context.Context {
 		tools.OperatorTokenDefPolicyValue{Admin: true})
 }
 
-// TestProvisionIdentityDocs_EveryUserCreationPathProvisions is the guard for the defect
-// that shipped in v1.68.0.
-//
-// Provisioning was hooked to the OperatorTokenDef substrate tool and nothing else, on the
-// strength of one route dispatching through it. But there are THREE ways a principal comes
-// into existence, and two of them write the row directly:
-//
-//	POST /v1/_users                  -> handleCreateUser     (store.UserCreate)
-//	POST /v1/_users/{s}/tokens       -> handleMintUserToken  (store.OperatorTokenDefCreate)
-//	OperatorTokenDef op=create       -> the substrate tool
-//
-// The Web UI drives the first two, so users created through it got no profile — no Identity
-// section, so nobody could declare their own names, so placement could not tell a fact about
-// them from a fact about a colleague. The feature was inert for exactly the people it was
-// built for.
-//
-// This test enumerates the paths rather than testing one, because the failure was a MISSING
-// call site, and a test per path written at the time would have covered the path that
-// already worked.
-func TestProvisionIdentityDocs_EveryUserCreationPathProvisions(t *testing.T) {
+// Creating a user or minting a user's token writes the tenant's document and nothing
+// for the user: a scope per user who never edits a profile is what RFC JM §2 removes.
+// Two of these paths write their row directly, so each is asked.
+func TestProvisionTenantDoc_NoUserCreationPathWritesAProfile(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		subject string
@@ -341,10 +267,9 @@ func TestProvisionIdentityDocs_EveryUserCreationPathProvisions(t *testing.T) {
 			tc.run(t, s, tc.subject)
 
 			mi := memInject{Tenant: identityDocsTenant, UserID: tc.subject}
-			if !s.docExistsAt(t, mi, "user", meminject.UserRootPath) {
-				t.Errorf("%s created a principal but no user-root profile — the Identity "+
-					"section it carries is what lets placement tell this person's facts "+
-					"from a colleague's", tc.name)
+			s.assertNoProfile(t, mi)
+			if !s.docExistsAt(t, mi, "tenant", meminject.TenantRootPath) {
+				t.Errorf("%s did not provision the tenant's document", tc.name)
 			}
 		})
 	}
@@ -366,9 +291,8 @@ func identityDocsReq(method, path, body string) *http.Request {
 }
 
 // A single-purpose machine credential (a scrape, SCIM or user-management
-// token) is no person: its mint provisions no identity documents for its
-// subject.
-func TestOperatorTokenDef_AMachineCredentialMintProvisionsNoProfile(t *testing.T) {
+// token) is no person: its mint provisions nothing.
+func TestOperatorTokenDef_AMachineCredentialMintProvisionsNothing(t *testing.T) {
 	for _, scope := range []string{auth.ScopeMetricsRead, auth.ScopeSCIMProvision, auth.ScopeAuthManage} {
 		s, _ := identityDocsFixture(t)
 		s.SetOperatorTokenDefTool(&builtin.OperatorTokenDef{Store: s.store})
@@ -380,8 +304,8 @@ func TestOperatorTokenDef_AMachineCredentialMintProvisionsNoProfile(t *testing.T
 		if err != nil || res.IsError {
 			t.Fatalf("%s create failed: %v %s", scope, err, res.Text)
 		}
-		if s.docExistsAt(t, memInject{Tenant: "acme", UserID: "machine"}, "user", meminject.UserRootPath) {
-			t.Errorf("a %s token's mint provisioned a profile for its subject", scope)
+		if scopes := s.sqlScopes(t); len(scopes) != 0 {
+			t.Errorf("a %s token's mint provisioned %v", scope, scopes)
 		}
 	}
 }
