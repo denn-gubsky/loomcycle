@@ -27,6 +27,7 @@ func runSetTests() []struct {
 		{"DeleteRunSetRemovesExactlyTheSetsRows", testDeleteRunSetRemovesExactlyTheSetsRows},
 		{"DeleteSessionCascadeRemovesWhatDeleteRunSetDoes", testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes},
 		{"DeleteAgedSessionLeavesNothingAnErasureCannotReach", testDeleteAgedSessionLeavesNothingAnErasureCannotReach},
+		{"InterruptPageByRunReadsEveryRowOnce", testInterruptPageByRunReadsEveryRowOnce},
 		{"DeleteRunSetRefusesALiveSet", testDeleteRunSetRefusesALiveSet},
 		{"DeleteRunSetRemovesANamedSessionOnlyWhenEmpty", testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty},
 	}
@@ -531,6 +532,26 @@ func testDeleteAgedSessionLeavesNothingAnErasureCannotReach(t *testing.T, s stor
 	if n := len(before["memory_pending"]); n != 7 || len(own) != 2 {
 		t.Fatalf("fixture queues %d undrained rows, %d of them alice's own; want 7, 2", n, len(own))
 	}
+	// The export's list is what the delete takes: all but alice's own two.
+	listed, err := s.MemoryPendingOfAgedSession(ctx, aged.ID)
+	if err != nil {
+		t.Fatalf("MemoryPendingOfAgedSession: %v", err)
+	}
+	var listedIDs []string
+	for _, r := range listed {
+		listedIDs = append(listedIDs, r.ID)
+	}
+	sort.Strings(listedIDs)
+	want := []string{drained}
+	for _, id := range before["memory_pending"] {
+		if (strings.HasPrefix(id, aged.ID+"/") || strings.HasPrefix(id, run.ID+"/")) && !hasRow(own, id) {
+			want = append(want, id)
+		}
+	}
+	sort.Strings(want)
+	if len(want) != 5 || !reflect.DeepEqual(listedIDs, want) {
+		t.Errorf("MemoryPendingOfAgedSession = %v, want the five rows %v", listedIDs, want)
+	}
 	if err := s.DeleteAgedSession(ctx, aged.ID); err != nil {
 		t.Fatalf("DeleteAgedSession: %v", err)
 	}
@@ -572,4 +593,44 @@ func onlyOf(rows []string, id string) []string {
 		}
 	}
 	return out
+}
+
+// Every interrupt of a run comes back once, past the 200 rows the list returns,
+// with many of one creation time and pages that end inside them.
+func testInterruptPageByRunReadsEveryRowOnce(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunSetFixture(t, s)
+	sess := f.session()
+	run, other := f.run(sess, "", true), f.run(sess, "", true)
+	at := time.Now().Truncate(time.Microsecond)
+	const n = 205
+	for i := 0; i < n; i++ {
+		if _, err := s.InterruptCreate(ctx, store.InterruptRow{InterruptID: fmt.Sprintf("page_%s_%03d", f.nonce, i), RunID: run.ID,
+			Question: "Q?", Priority: store.InterruptPriorityNormal, CreatedAt: at.Add(time.Duration(i/50) * time.Second)}); err != nil {
+			t.Fatalf("InterruptCreate: %v", err)
+		}
+	}
+	seen := map[string]bool{}
+	var last store.InterruptRow
+	for pages := 1; ; pages++ {
+		page, err := s.InterruptPageByRun(ctx, run.ID, last, 20)
+		if err != nil {
+			t.Fatalf("InterruptPageByRun: %v", err)
+		}
+		for _, r := range page {
+			if r.RunID != run.ID || seen[r.InterruptID] {
+				t.Fatalf("page %d: row %s of run %s is another run's or a repeat (other run %s)", pages, r.InterruptID, r.RunID, other.ID)
+			}
+			if r.CreatedAt.Before(last.CreatedAt) {
+				t.Fatalf("page %d goes back in time", pages)
+			}
+			seen[r.InterruptID], last = true, r
+		}
+		if len(page) < 20 {
+			break
+		}
+	}
+	if len(seen) != n+1 { // and the one the fixture made
+		t.Errorf("read %d interrupts, want %d", len(seen), n+1)
+	}
 }

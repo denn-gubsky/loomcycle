@@ -5297,13 +5297,20 @@ func (s *Store) MemoryPendingTargetsAllTenants(ctx context.Context, scope store.
 // SnapshotReadMemoryPending returns every un-drained queue row, every tenant's
 // and target's, each target's rows in drain order.
 func (s *Store) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPendingRow, error) {
+	return s.readMemoryPending(ctx, `drained_at IS NULL`)
+}
+
+// readMemoryPending reads the queue rows a fixed WHERE selects, in one stable
+// order. where is never caller text.
+func (s *Store) readMemoryPending(ctx context.Context, where string, args ...any) ([]store.MemoryPendingRow, error) {
+	// #nosec G202 -- where is a constant of this package or sqlshared; values are bound
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, tenant_id, scope, scope_id, payload, origin, source_session_id, source_run_id, created_at
 		 FROM memory_pending
-		 WHERE drained_at IS NULL
-		 ORDER BY tenant_id, scope, scope_id, created_at, id`)
+		 WHERE `+where+`
+		 ORDER BY tenant_id, scope, scope_id, created_at, id`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("snapshot read memory_pending: %w", err)
+		return nil, fmt.Errorf("read memory_pending: %w", err)
 	}
 	defer rows.Close()
 	var out []store.MemoryPendingRow
@@ -5318,7 +5325,7 @@ func (s *Store) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPe
 			createdNs  int64
 		)
 		if err := rows.Scan(&r.ID, &r.TenantID, &scopeStr, &r.ScopeID, &payload, &origin, &srcSession, &srcRun, &createdNs); err != nil {
-			return nil, fmt.Errorf("snapshot read memory_pending: %w", err)
+			return nil, fmt.Errorf("read memory_pending: %w", err)
 		}
 		r.Scope = store.MemoryScope(scopeStr)
 		r.Payload = json.RawMessage(payload)

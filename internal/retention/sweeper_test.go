@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -1315,5 +1316,87 @@ func TestSweeper_ANoTraceChatIsDeletedAndNeverExported(t *testing.T) {
 	var nf *store.ErrNotFound
 	if _, err := st.GetSession(ctx, sess.ID); !errors.As(err, &nf) {
 		t.Errorf("the no-trace chat was not deleted: err = %v", err)
+	}
+}
+
+// The delete takes every interrupt, evaluation and queue row, so the export has
+// to hold every one of them: also past the 200 rows an interrupt list returns,
+// past the 100 an evaluation list defaults to, and past one export page.
+func TestSweeper_ChatsExportHoldsEveryRowTheDeleteTakes(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	dir := t.TempDir()
+	sid := seedCompletedChatSession(t, st, "exp-all")
+	runs, err := st.RunsForSession(ctx, sid)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("RunsForSession = %d runs, %v", len(runs), err)
+	}
+	runID := runs[0].ID
+	const n = exportPageSize + 1
+	at := time.Now()
+	for i := 0; i < n; i++ {
+		if _, err := st.InterruptCreate(ctx, store.InterruptRow{InterruptID: fmt.Sprintf("intr_%04d", i), RunID: runID,
+			Question: "q", Priority: store.InterruptPriorityNormal, CreatedAt: at}); err != nil {
+			t.Fatalf("InterruptCreate: %v", err)
+		}
+		if _, err := st.EvaluationSubmit(ctx, store.EvaluationRow{EvalID: fmt.Sprintf("ev_%04d", i), RunID: runID, Score: 1,
+			EmitterRole: "external"}); err != nil {
+			t.Fatalf("EvaluationSubmit: %v", err)
+		}
+	}
+	// One row that names the run, one that names only the session.
+	for id, src := range map[string]string{"mp_run": runID, "mp_session": ""} {
+		if err := st.MemoryPendingEnqueue(ctx, store.MemoryPendingRow{ID: id, TenantID: "t", Scope: store.MemoryScopeAgent, ScopeID: "a",
+			Payload: json.RawMessage(`{"m":"x"}`), SourceSessionID: sid, SourceRunID: src, CreatedAt: at}); err != nil {
+			t.Fatalf("MemoryPendingEnqueue: %v", err)
+		}
+	}
+
+	sw := New(st, Config{ChatsMode: "export+prune", ExportDir: dir, Logger: quietLogger, Now: futureHour})
+	if res, err := sw.sweepOnce(ctx); err != nil || res.Chats != 1 {
+		t.Fatalf("sweepOnce = %d chats, %v; want 1", res.Chats, err)
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "chats", "*", sid+".json"))
+	if len(matches) != 1 {
+		t.Fatalf("export glob = %v, want one file", matches)
+	}
+	blob, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Interrupts []struct {
+			InterruptID string `json:"interrupt_id"`
+		} `json:"interrupts"`
+		Evaluations []struct {
+			EvalID string `json:"eval_id"`
+		} `json:"evaluations"`
+		QueuedMemory []struct {
+			ID string `json:"id"`
+		} `json:"queued_memory"`
+	}
+	if err := json.Unmarshal(blob, &got); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, r := range got.Interrupts {
+		ids[r.InterruptID] = true
+	}
+	for _, r := range got.Evaluations {
+		ids[r.EvalID] = true
+	}
+	for _, r := range got.QueuedMemory {
+		ids[r.ID] = true
+	}
+	if len(got.Interrupts) != n || len(got.Evaluations) != n || len(got.QueuedMemory) != 2 || len(ids) != 2*n+2 {
+		t.Errorf("export holds %d interrupts, %d evaluations, %d queue rows, %d distinct ids; want %d, %d, 2, %d",
+			len(got.Interrupts), len(got.Evaluations), len(got.QueuedMemory), len(ids), n, n, 2*n+2)
+	}
+	if left, err := st.SnapshotReadMemoryPending(ctx); err != nil || len(left) != 0 {
+		t.Errorf("%d queue rows left, %v; want 0", len(left), err)
 	}
 }

@@ -2756,6 +2756,10 @@ type RetentionStore interface {
 	// scope.
 	DeleteAgedSession(ctx context.Context, sessionID string) error
 
+	// MemoryPendingOfAgedSession lists the memory_pending rows DeleteAgedSession
+	// would delete with this session, drained or not, so an export can hold them.
+	MemoryPendingOfAgedSession(ctx context.Context, sessionID string) ([]MemoryPendingRow, error)
+
 	// DeleteRunSet deletes the named runs and what is stored about them, in one
 	// transaction: their events, interrupts, evaluations (by the run they
 	// judge) and memory_pending rows, then the run rows. A session is removed —
@@ -5443,6 +5447,11 @@ type InterruptStore interface {
 	// "pending" / "resolved" / "timed_out" / "cancelled".
 	// Capped at 200 rows.
 	InterruptListByRun(ctx context.Context, runID, statusFilter string) ([]InterruptRow, error)
+
+	// InterruptPageByRun reads every interrupt of a run in pages, oldest first
+	// by (created_at, interrupt_id). after is the last row of the page before;
+	// its zero value starts at the first. A page shorter than limit is the last.
+	InterruptPageByRun(ctx context.Context, runID string, after InterruptRow, limit int) ([]InterruptRow, error)
 
 	// InterruptListByUser returns interrupts owned by user_id, newest
 	// first. statusFilter same shape as ListByRun. tenantID scopes the

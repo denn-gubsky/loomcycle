@@ -299,13 +299,13 @@ type AdvisoryLocker interface {
 }
 
 const (
-	defaultInterval  = 1 * time.Hour
-	purgeBatch       = 500     // versions purged per def-type per tick
-	interruptListCap = 200     // what store.InterruptListByRun returns at most
-	chatsPruneBatch  = 500     // aged chat sessions purged per tick
-	memReclaimBatch  = 500     // retired-agent reclamations per pass per tick
-	memExportKeyCap  = 1000000 // max base-memory keys exported per agent (safety cap)
-	reportListCap    = 10000   // DryRunCounts saturates each count at this cap
+	defaultInterval = 1 * time.Hour
+	purgeBatch      = 500     // versions purged per def-type per tick
+	exportPageSize  = 500     // interrupts read at a time for a chat export
+	chatsPruneBatch = 500     // aged chat sessions purged per tick
+	memReclaimBatch = 500     // retired-agent reclamations per pass per tick
+	memExportKeyCap = 1000000 // max base-memory keys exported per agent (safety cap)
+	reportListCap   = 10000   // DryRunCounts saturates each count at this cap
 )
 
 // Result is one sweep's per-def-type + total purge count (deleted, or — under
@@ -1389,6 +1389,19 @@ func (s *Sweeper) exportDef(ref store.RetiredDefRef) error {
 	return os.WriteFile(filepath.Join(dir, ref.DefID+".json"), blob, 0o600)
 }
 
+// exportedQueueRow is one memory_pending row in a chat export.
+type exportedQueueRow struct {
+	ID              string          `json:"id"`
+	TenantID        string          `json:"tenant_id"`
+	Scope           string          `json:"scope"`
+	ScopeID         string          `json:"scope_id"`
+	Payload         json.RawMessage `json:"payload"`
+	Origin          string          `json:"origin,omitempty"`
+	SourceSessionID string          `json:"source_session_id,omitempty"`
+	SourceRunID     string          `json:"source_run_id,omitempty"`
+	CreatedAt       time.Time       `json:"created_at"`
+}
+
 // exportSession writes one aged chat session (its runs + all events) to
 // <ExportDir>/chats/<day>/<sid>.json, bucketed by the session's latest completed
 // date so any single directory stays bounded. Lifted from usage.exportSession —
@@ -1427,28 +1440,43 @@ func (s *Sweeper) exportSession(ctx context.Context, sessionID string) error {
 		return err
 	}
 	payload := struct {
-		SessionID   string                `json:"session_id"`
-		Runs        []store.Run           `json:"runs"`
-		Events      []store.Event         `json:"events"`
-		Interrupts  []store.InterruptRow  `json:"interrupts,omitempty"`
-		Evaluations []store.EvaluationRow `json:"evaluations,omitempty"`
+		SessionID    string                `json:"session_id"`
+		Runs         []store.Run           `json:"runs"`
+		Events       []store.Event         `json:"events"`
+		Interrupts   []store.InterruptRow  `json:"interrupts,omitempty"`
+		Evaluations  []store.EvaluationRow `json:"evaluations,omitempty"`
+		QueuedMemory []exportedQueueRow    `json:"queued_memory,omitempty"`
 	}{SessionID: sessionID, Runs: runs, Events: events}
-	// The delete that follows takes these too, so the copy holds them.
+	// The delete that follows takes these too, so the copy holds every one of
+	// them: no read here is capped, and one that fails keeps the chat.
 	for _, r := range runs {
-		interrupts, err := s.store.InterruptListByRun(ctx, r.ID, "")
-		if err != nil {
-			return err
-		}
-		if len(interrupts) >= interruptListCap {
-			s.logger.Warn("retention: chat export may miss a run's oldest interrupts, the list is capped",
-				"session_id", sessionID, "run_id", r.ID, "cap", interruptListCap)
+		var last store.InterruptRow
+		for {
+			page, err := s.store.InterruptPageByRun(ctx, r.ID, last, exportPageSize)
+			if err != nil {
+				return err
+			}
+			payload.Interrupts = append(payload.Interrupts, page...)
+			if len(page) < exportPageSize {
+				break
+			}
+			last = page[len(page)-1]
 		}
 		evaluations, err := s.store.EvaluationListForRun(ctx, r.ID, math.MaxInt32)
 		if err != nil {
 			return err
 		}
-		payload.Interrupts = append(payload.Interrupts, interrupts...)
 		payload.Evaluations = append(payload.Evaluations, evaluations...)
+	}
+	queued, err := s.store.MemoryPendingOfAgedSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	for _, q := range queued {
+		payload.QueuedMemory = append(payload.QueuedMemory, exportedQueueRow{
+			ID: q.ID, TenantID: q.TenantID, Scope: string(q.Scope), ScopeID: q.ScopeID, Payload: q.Payload,
+			Origin: q.Origin, SourceSessionID: q.SourceSessionID, SourceRunID: q.SourceRunID, CreatedAt: q.CreatedAt,
+		})
 	}
 	blob, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

@@ -23,3 +23,9 @@ const (
 		SELECT 1 FROM sessions s WHERE s.id = memory_pending.source_session_id
 		  AND s.user_id = memory_pending.scope_id AND COALESCE(s.tenant_id, '') = memory_pending.tenant_id))`
 )
+
+// AgedPendingWhere selects what retention deletes from memory_pending with one
+// session, whose id it takes twice. It is built from the delete's own
+// conditions, so the export and the delete name the same rows.
+const AgedPendingWhere = `(source_run_id IN (SELECT id FROM runs WHERE session_id = ?)` + AgedPendingOfRun + `)
+	OR (source_session_id = ?` + AgedPendingOfSession + `)`
