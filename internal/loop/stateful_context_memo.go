@@ -188,6 +188,9 @@ func contextOpIsStatic(op string) (static, known bool) {
 	// step could be wrong by the next one.
 	case "can", "reach":
 		return false, true
+	// What the context holds changes with every tool result and eviction.
+	case "context_items", "evict":
+		return false, true
 	}
 	return false, false
 }

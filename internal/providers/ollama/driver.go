@@ -528,7 +528,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 		return nil, fmt.Errorf("build request: %w", err)
 	}
 
-	streamCtx, cancelStream := context.WithCancel(ctx)
+	streamCtx, cancelStream := context.WithCancelCause(ctx)
 
 	// RFC AR/AV: resolve the key + its owning scope ONCE per call (not per retry
 	// attempt) so the header uses it and the source rides the per-call Usage.
@@ -536,7 +536,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	// (never the host key); ollama-local never refuses (no key to protect).
 	apiKey, credSource, credScopeID, err := d.resolveKey(ctx)
 	if err != nil {
-		cancelStream()
+		cancelStream(nil)
 		return nil, err
 	}
 
@@ -603,7 +603,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 		}, attempt)
 	})
 	if err != nil {
-		cancelStream()
+		cancelStream(nil)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
 		}
@@ -611,7 +611,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		cancelStream()
+		cancelStream(nil)
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		// The key source lets the loop tell the operator's refused key (the
 		// provider is down for every run) from a tenant's (this run only).
@@ -622,8 +622,8 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 
 	out := make(chan providers.Event, 16)
 	go func() {
-		defer cancelStream()
-		streamEvents(streamCtx, resp.Body, out, len(req.Tools) > 0, window.advertise, credSource, credScopeID)
+		defer cancelStream(nil)
+		streamEvents(streamCtx, d.providerID, resp.Body, out, len(req.Tools) > 0, window.advertise, credSource, credScopeID)
 	}()
 	return out, nil
 }
@@ -929,7 +929,7 @@ type chunkToolCallFn struct {
 
 // maxCtx is the window the caller resolved for this call (ctxWindow.advertise)
 // and stamped on usage.MaxContextTokens; 0 → not stamped.
-func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.Event, wantTools bool, maxCtx int, credSource, credScopeID string) {
+func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, out chan<- providers.Event, wantTools bool, maxCtx int, credSource, credScopeID string) {
 	defer body.Close()
 	defer close(out)
 
@@ -1008,7 +1008,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 		// with truncated/empty output (no error, no fallback).
 		if c.Error != "" {
 			_ = flushText()
-			send(providers.Event{Type: providers.EventError, Error: "ollama: " + c.Error})
+			send(providers.NewStreamProviderError(providerID, inStreamStatus(c.Error), "ollama: "+c.Error).Event())
 			return
 		}
 		if model == "" && c.Model != "" {
@@ -1083,7 +1083,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 		// wire delivered aren't silently dropped on mid-stream read
 		// failure. Mirrors the openai driver's same-position flush.
 		_ = flushText()
-		send(providers.Event{Type: providers.EventError, Error: "stream read: " + err.Error()})
+		send(providers.NewStreamReadError(ctx, providerID, err).Event())
 		return
 	}
 	// A clean EOF with no done:true frame: the server closed the body before
@@ -1092,7 +1092,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 	// empty end_turn and the run completed with no text and no error.
 	if !sawDone {
 		_ = flushText()
-		send(providers.Event{Type: providers.EventError, Error: "ollama: the response stream ended without a done frame (the model did not finish)"})
+		send(providers.NewStreamTruncated(providerID, "ollama: the response stream ended without a done frame (the model did not finish)").Event())
 		return
 	}
 

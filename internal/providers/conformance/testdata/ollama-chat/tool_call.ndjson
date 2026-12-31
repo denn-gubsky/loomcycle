@@ -1,0 +1,33 @@
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":"The"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" user"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" is"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" asking"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" about"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" the"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" current"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" weather"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" in"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" Paris"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" I"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" have"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" a"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" weather"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" tool"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" available"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" This"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" is"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" a"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" simple"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" request"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":","},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" so"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" I"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":"'ll"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" just"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" call"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" the"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":" tool"},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"ornith-1.5:35b","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"","tool_calls":[{"id":"scrubbed-1","function":{"index":0,"name":"get_weather","arguments":{"city":"Paris"}}}]},"done":true,"done_reason":"stop","total_duration":1623801854,"load_duration":3253443,"prompt_eval_count":279,"prompt_eval_cached_count":0,"prompt_eval_duration":852943000,"eval_count":61,"eval_duration":755728000}

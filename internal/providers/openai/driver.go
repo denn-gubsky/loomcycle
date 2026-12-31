@@ -188,14 +188,14 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 		}
 	}
 
-	streamCtx, cancelStream := context.WithCancel(ctx)
+	streamCtx, cancelStream := context.WithCancelCause(ctx)
 
 	// RFC AR/AV: resolve the key + its owning scope ONCE per call (not per retry
 	// attempt) so the header uses it and the source rides the per-call Usage.
 	// RFC AX: a restricted run with no override refuses here (never the host key).
 	apiKey, credSource, credScopeID, err := d.resolveKey(ctx)
 	if err != nil {
-		cancelStream()
+		cancelStream(nil)
 		return nil, err
 	}
 
@@ -250,7 +250,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 		OnEvent:     req.OnEvent,
 	}, attempt)
 	if err != nil {
-		cancelStream()
+		cancelStream(nil)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
 		}
@@ -258,7 +258,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		cancelStream()
+		cancelStream(nil)
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		// The key source lets the loop tell the operator's refused key (the
 		// provider is down for every run) from a tenant's (this run only).
@@ -267,10 +267,16 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 
 	resp.Body = streamhttp.WrapBody(resp.Body, d.idleTimeout, cancelStream)
 
+	// A driver that wraps this one (deepseek, vllm, llamacpp) names itself on
+	// ctx, as it does for the span above.
+	providerID := lcotel.ProviderOverride(ctx)
+	if providerID == "" {
+		providerID = d.id
+	}
 	out := make(chan providers.Event, 16)
 	go func() {
-		defer cancelStream()
-		streamEvents(streamCtx, resp.Body, out, credSource, credScopeID)
+		defer cancelStream(nil)
+		streamEvents(streamCtx, providerID, resp.Body, out, credSource, credScopeID)
 	}()
 	return out, nil
 }
@@ -847,7 +853,7 @@ type toolAccumulator struct {
 	args strings.Builder
 }
 
-func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.Event, credSource, credScopeID string) {
+func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, out chan<- providers.Event, credSource, credScopeID string) {
 	defer body.Close()
 	defer close(out)
 
@@ -982,7 +988,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 		// failed mid-stream. Best-effort: a send failure here is fine
 		// (the error event still surfaces the failure to the caller).
 		_ = flushText()
-		send(providers.Event{Type: providers.EventError, Error: "stream read: " + err.Error()})
+		send(providers.NewStreamReadError(ctx, providerID, err).Event())
 		return
 	}
 

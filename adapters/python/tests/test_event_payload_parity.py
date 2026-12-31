@@ -75,6 +75,17 @@ def test_every_team_decision_field_is_decoded():
     assert AgentEvent._from_proto(pb.Event(type="text", text="x")).team_decision is None
 
 
+def test_the_context_evict_payload_is_decoded():
+    ev = pb.Event(type="context_evict", context_evict=pb.ContextEvictInfo(
+        phase="applied", tool_use_ids=["toolu_1", "toolu_2"], reason="done with it",
+        trigger="self", now=True, freed_chars=12345))
+    got = AgentEvent._from_proto(ev).context_evict
+    assert got is not None
+    assert (got.phase, got.tool_use_ids, got.reason) == ("applied", ("toolu_1", "toolu_2"), "done with it")
+    assert (got.trigger, got.now, got.freed_chars) == ("self", True, 12345)
+    assert AgentEvent._from_proto(pb.Event(type="text", text="x")).context_evict is None
+
+
 def test_the_interruption_payload_is_decoded():
     # RFC HG D6: the question an interruption_pending frame carries, with its
     # options and whether an answer outside them is accepted.

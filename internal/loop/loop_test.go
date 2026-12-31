@@ -603,7 +603,7 @@ func TestRun_StreamEventError429CallsMarkRateLimited(t *testing.T) {
 	prov := &fakeProvider{
 		responses: [][]providers.Event{
 			{
-				{Type: providers.EventError, Error: "anthropic 429: rate limit exceeded mid-stream"},
+				providers.NewStreamProviderError("anthropic", 429, "anthropic 429: rate limit exceeded mid-stream").Event(),
 				{Type: providers.EventDone, StopReason: "error"},
 			},
 		},

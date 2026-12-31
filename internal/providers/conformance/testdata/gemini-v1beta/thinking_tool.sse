@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"get_weather","args":{"city":"Paris"}},"thoughtSignature":"scrubbed-1"}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":15,"totalTokenCount":106,"thoughtsTokenCount":71},"modelVersion":"gemini-2.5-flash","responseId":"scrubbed-2"}
+
+data: {"candidates":[{"content":{"parts":[{"text":""}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":15,"totalTokenCount":106,"thoughtsTokenCount":71},"modelVersion":"gemini-2.5-flash","responseId":"scrubbed-2"}
+

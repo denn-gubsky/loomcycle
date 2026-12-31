@@ -48,6 +48,10 @@ export type EventType =
   | "children_note"
   | "steer"
   | "context_compaction"
+  // Tool results taken out of the context the model is sent, each replaced by
+  // a one-line stub; the stored transcript keeps them. Emitted twice per
+  // eviction (`AgentEvent.context_evict.phase`).
+  | "context_evict"
   // RFC AW per-scope token budgets. `limit` = a server-generated token-budget
   // crossing (a soft warning at run start, or a soft crossing mid-run). The
   // structured payload rides `AgentEvent.limit`.
@@ -1287,6 +1291,22 @@ export interface ContextCompactionInfo {
   memory_banked?: { pending_id?: string; messages?: number; error?: string };
 }
 
+/** Payload on `context_evict` — tool results taken out of the context. */
+export interface ContextEvictInfo {
+  /** `requested`: the agent asked. `applied`: the text was replaced by stubs. */
+  phase: "requested" | "applied";
+  /** The tool calls whose results are concerned. */
+  tool_use_ids: string[];
+  /** The agent's own words for why. */
+  reason?: string;
+  /** Who asked; `self` is the agent's own `Context op=evict`. */
+  trigger?: string;
+  /** On `requested`: an immediate eviction was asked for. */
+  now?: boolean;
+  /** On `applied`: characters removed, less the stubs put in their place. */
+  freed_chars?: number;
+}
+
 /** Payload on `context_recap` — the L1 form: the evicted span becomes a running
  *  note and the last N turns stay verbatim. */
 export interface ContextRecapInfo {
@@ -1542,6 +1562,8 @@ export interface AgentEvent {
   parent_context?: ParentContext;
   /** Payload on `context_compaction`. */
   context_compaction?: ContextCompactionInfo;
+  /** Payload on `context_evict`. */
+  context_evict?: ContextEvictInfo;
   /** Payload on `context_recap`. */
   context_recap?: ContextRecapInfo;
   /** Payload on `context_state`. */
@@ -2053,6 +2075,18 @@ export interface ContextOptions {
    *  `compaction.memoryFlush` installs the banking callback but nothing
    *  outside append mode calls it. */
   harvestToMemory?: boolean;
+  /** Let the agent take tool results out of its own context
+   *  (`Context op=context_items` / `op=evict`). Giving the block, even `{}`,
+   *  is the grant. */
+  evict?: ContextEvictOptions;
+}
+
+/** The `context.evict` block; spelled the same on the wire. */
+export interface ContextEvictOptions {
+  /** `deferred` waits for a moment that does not waste the prompt cache; `now`
+   *  replaces the text before the next model call. Unset: the serving
+   *  provider's default. */
+  apply?: "deferred" | "now";
 }
 
 /** Opaque caller-tracking lineage (v0.12.x) attached to a run and
@@ -9159,6 +9193,7 @@ export interface AgentContext {
   max_patch_retries?: number;
   recall?: boolean;
   harvest_to_memory?: boolean;
+  evict?: ContextEvictOptions;
 }
 
 /** One entry of a per-tier candidate list (`models` on an

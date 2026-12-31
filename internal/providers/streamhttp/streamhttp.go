@@ -21,6 +21,8 @@ package streamhttp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -131,6 +133,10 @@ func WithoutHeaderTimeout(c *http.Client) *http.Client {
 	return &http.Client{Transport: t, CheckRedirect: c.CheckRedirect, Jar: c.Jar}
 }
 
+// ErrStreamIdle is the cause a request's context is cancelled with when its
+// body delivered nothing for the idle timeout.
+var ErrStreamIdle = errors.New("the provider sent nothing")
+
 // WrapBody wraps an HTTP response body so that it cancels the request's
 // context after idleTimeout elapses without a Read returning bytes.
 // Each Read with n>0 resets the timer; Close stops the timer and is
@@ -138,36 +144,34 @@ func WithoutHeaderTimeout(c *http.Client) *http.Client {
 //
 // Use this in driver Call() implementations:
 //
-//	ctx, cancel := context.WithCancel(parentCtx)
+//	ctx, cancel := context.WithCancelCause(parentCtx)
 //	req, _ := http.NewRequestWithContext(ctx, ...)
 //	resp, err := client.Do(req)
 //	if err != nil {
-//	    cancel()
+//	    cancel(nil)
 //	    return nil, err
 //	}
 //	resp.Body = streamhttp.WrapBody(resp.Body, idleTimeout, cancel)
 //	// ... read resp.Body in the SSE loop. defer resp.Body.Close().
-//	// defer cancel() at the top of Call() is the standard ctx cleanup.
+//	// defer cancel(nil) at the top of Call() is the standard ctx cleanup.
 //
-// On idle, cancel() fires; the next Read on the underlying body returns
-// context.Canceled (or wraps it via net/http). The SSE parser surfaces
-// this as the existing "stream read: context deadline exceeded" error
-// shape, so callers don't need to handle a new error type.
+// On idle, cancel(ErrStreamIdle) fires and the next Read on the underlying
+// body fails. The read error alone does not say who ended the request, so ask
+// context.Cause(ctx): providers.NewStreamReadError does.
 //
 // There's a small race window: if a Read is in flight when the timer
-// fires, cancel() runs even though bytes were arriving. The
-// consequence is a spurious cancel right at the idle threshold — rare,
-// benign, and the loop will retry the request via the regular
-// rate-limit / retry path.
-func WrapBody(rc io.ReadCloser, idleTimeout time.Duration, cancel context.CancelFunc) io.ReadCloser {
+// fires, cancel runs even though bytes were arriving. The consequence is a
+// spurious idle failure right at the threshold.
+func WrapBody(rc io.ReadCloser, idleTimeout time.Duration, cancel context.CancelCauseFunc) io.ReadCloser {
 	if idleTimeout <= 0 {
 		idleTimeout = DefaultIdleTimeout
 	}
 	return &idleReadCloser{
-		rc:     rc,
-		idle:   idleTimeout,
-		cancel: cancel,
-		timer:  time.AfterFunc(idleTimeout, cancel),
+		rc:   rc,
+		idle: idleTimeout,
+		timer: time.AfterFunc(idleTimeout, func() {
+			cancel(fmt.Errorf("%w for %s", ErrStreamIdle, idleTimeout))
+		}),
 	}
 }
 
@@ -179,10 +183,9 @@ func WrapBody(rc io.ReadCloser, idleTimeout time.Duration, cancel context.Cancel
 // called timer.Reset unlocked while Close called timer.Stop after
 // releasing mu, racing two operations on the same *time.Timer.
 type idleReadCloser struct {
-	rc     io.ReadCloser
-	idle   time.Duration
-	cancel context.CancelFunc
-	timer  *time.Timer
+	rc    io.ReadCloser
+	idle  time.Duration
+	timer *time.Timer
 
 	mu     sync.Mutex
 	closed bool

@@ -145,7 +145,7 @@ func TestRun_ATurnCancelledCallIsChargedAnEstimate(t *testing.T) {
 func midStreamFailure() []providers.Event {
 	return []providers.Event{
 		{Type: providers.EventText, Text: "starting..."},
-		{Type: providers.EventError, Error: "anthropic 503: stream interrupted"},
+		providers.NewStreamProviderError("anthropic", 503, "anthropic 503: stream interrupted").Event(),
 	}
 }
 
@@ -198,7 +198,7 @@ func TestRun_ACallCutOffBeforeAFallbackIsCharged(t *testing.T) {
 func TestRun_ACallThatFailsTheRunMidStreamIsCharged(t *testing.T) {
 	prov := &tieredProvider{id: "anthropic", responses: [][]providers.Event{{
 		{Type: providers.EventText, Text: "starting..."},
-		{Type: providers.EventError, Error: "anthropic 400: invalid_request_error"},
+		providers.NewStreamProviderError("anthropic", 400, "anthropic 400: invalid_request_error").Event(),
 	}}}
 	var c charges
 	_, err, _ := runRecording(t, context.Background(), RunOptions{Provider: prov, Model: "m", ChargeEstimate: c.add})
@@ -228,7 +228,7 @@ func TestRun_AFinishedCallIsNotCharged(t *testing.T) {
 func TestRun_Stateful_AStepCutOffMidStreamIsCharged(t *testing.T) {
 	prov := &tieredProvider{id: "anthropic", responses: [][]providers.Event{{
 		{Type: providers.EventText, Text: "starting..."},
-		{Type: providers.EventError, Error: "anthropic 400: invalid_request_error"},
+		providers.NewStreamProviderError("anthropic", 400, "anthropic 400: invalid_request_error").Event(),
 	}}}
 	var c charges
 	_, err, _ := runRecording(t, context.Background(), RunOptions{
