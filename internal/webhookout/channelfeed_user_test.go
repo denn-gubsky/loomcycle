@@ -100,7 +100,7 @@ func TestChannelFeed_EachUsersStreamGoesToTheirOwnWebhookElseTheTenants(t *testi
 	}))
 	box := NewOutbox(OutboxConfig{Store: st, Sender: snd})
 	now := time.Now()
-	rows, err := st.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 10)
+	rows, err := st.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 10, store.OutboundDeliveryShare{})
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("claim: %v, %d rows", err, len(rows))
 	}

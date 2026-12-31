@@ -215,6 +215,7 @@ func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope
 	if errRes != nil {
 		return *errRes, nil
 	}
+	defer b.client.Close()
 	// A sync without a direction takes the binding's: a peer binding behaves as
 	// before until its direction is changed (RFC IC 4).
 	if direction == "" {
@@ -264,6 +265,8 @@ type remoteBinding struct {
 // the local document, read its _remote binding, build the peer client, and fetch
 // the peer document id. On any user-facing error it returns a non-nil *Result to
 // return verbatim (op names the caller so the message reads right).
+//
+// On success the caller must Close the binding's client.
 //
 // check, when set, is asked of the binding before the remote is reached; a
 // non-nil answer is returned as the refusal.
@@ -315,9 +318,11 @@ func (d *Document) resolveRemoteBinding(ctx context.Context, key sqlmem.ScopeKey
 	// the bridge always sent.
 	remoteDoc, err := client.Resolve(ctx, docremote.Locator{Ref: ref, Scope: scope})
 	if err != nil {
+		client.Close()
 		return failFrom("fetch remote document: "+err.Error(), err)
 	}
 	if remoteDoc.DocumentID == "" {
+		client.Close()
 		return fail(errNotFound, "remote document not found at "+ref, "Rebind with op=set_remote, passing the peer document's path or id as remote_ref.")
 	}
 	return &remoteBinding{
@@ -1605,6 +1610,7 @@ func (d *Document) diffRemote(ctx context.Context, key sqlmem.ScopeKey, mscope s
 	if errRes != nil {
 		return *errRes, nil
 	}
+	defer b.client.Close()
 	local, err := d.loadLocalSnapshot(ctx, key, mscope, b.localDocID)
 	if err != nil {
 		return errFrom("diff_remote: "+err.Error(), err), nil

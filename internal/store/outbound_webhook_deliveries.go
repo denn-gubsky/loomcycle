@@ -103,6 +103,16 @@ type OutboundDeliveryFilter struct {
 	BeforeID                               string
 }
 
+// OutboundDeliveryShare bounds what one claimer takes of one tenant's rows.
+// The zero value sets no bound: a claim is then oldest first, whoever's.
+type OutboundDeliveryShare struct {
+	// PerTenant is the most rows of one tenant the claimer may hold at once,
+	// those of InFlight included. 0: no bound, and InFlight is not read.
+	PerTenant int
+	// InFlight is how many rows of each tenant the claimer holds already.
+	InFlight map[string]int
+}
+
 // OutboundDeliveryStore is the outbox of outbound webhook sends (RFC HX P3):
 // delivered at least once by a worker that leases a row, attempts it, and
 // settles the outcome with a compare-and-set on its lease. A lease, not a
@@ -125,7 +135,12 @@ type OutboundDeliveryStore interface {
 	// lease_token and lease_until. Two concurrent claimers never get the same
 	// row. A row past its expires_at is still claimed, so the worker settles
 	// it dead rather than leaving it queued forever.
-	OutboundDeliveryClaim(ctx context.Context, now, leaseUntil time.Time, limit int) ([]OutboundDelivery, error)
+	//
+	// With share.PerTenant set, the rows of a tenant at its bound are passed
+	// over, whatever their number and age, and a tenant the claimer holds
+	// nothing of gets its oldest row before any other tenant gets one more.
+	// leaseUntil must then be after now.
+	OutboundDeliveryClaim(ctx context.Context, now, leaseUntil time.Time, limit int, share OutboundDeliveryShare) ([]OutboundDelivery, error)
 	// OutboundDeliverySettle records one attempt's outcome by the holder of
 	// leaseToken and clears the lease. A compare-and-set on (delivery_id,
 	// lease_token, state queued): false when the lease was lost or the row

@@ -4,4 +4,4 @@ For a one-command `docker compose up` cluster (2 loomcycle replicas + Postgres +
 
 **[`examples/cluster/README.md`](../examples/cluster/README.md)**
 
-For the full operator runbook — deployment shape, rolling upgrade, crashed-replica recovery, pool sizing, sharp edges — see [`MULTI-REPLICA.md`](MULTI-REPLICA.md).
+For the full operator runbook — deployment shape, upgrading, crashed-replica recovery, pool sizing, sharp edges — see [`MULTI-REPLICA.md`](MULTI-REPLICA.md).

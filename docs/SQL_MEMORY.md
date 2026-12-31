@@ -545,7 +545,7 @@ SQL Memory database uses one version at a time, recorded as `names_version` in
 - **A new database** (no scope in it yet) starts at version 2. Do not let a
   server of an older loomcycle version touch it once a new one has started.
 - **An existing database** stays at version 1 after the upgrade. Old and new
-  servers derive the same names, so a rolling upgrade works as before.
+  servers derive the same names.
 
 **Do not serve a version 2 database with an older loomcycle.** A release from
 before per-installation names cannot read them: it would derive the legacy

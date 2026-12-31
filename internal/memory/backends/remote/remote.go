@@ -55,7 +55,9 @@ type Options struct {
 	// supplies it, allowlist-gated. A nil resolver (or an empty resolved name)
 	// means "no auth" — an unauthenticated peer.
 	KeyResolver func(ctx context.Context, envName string) (string, error)
-	// HTTPClient is the SSRF-guarded client the factory built. Required.
+	// HTTPClient is the SSRF-guarded client the factory built. Required. Its
+	// idle connections are closed after every request, so it should be the
+	// backend's own.
 	HTTPClient *http.Client
 }
 
@@ -336,6 +338,9 @@ func (b *Backend) request(ctx context.Context, method, u string, body any) (int,
 	if authz != "" {
 		req.Header.Set("Authorization", authz)
 	}
+	// The factory builds a backend, and its client, for each memory operation,
+	// and an operation is one request: a connection left idle serves nobody.
+	defer b.http.CloseIdleConnections()
 	resp, err := b.http.Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("remote memory backend: %s %s: %w", method, u, err)

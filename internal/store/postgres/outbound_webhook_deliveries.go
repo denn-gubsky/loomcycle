@@ -37,13 +37,13 @@ func (s *Store) OutboundDeliveryEnqueue(ctx context.Context, d store.OutboundDel
 // OutboundDeliveryClaim locks its candidates FOR UPDATE SKIP LOCKED, so a
 // concurrent claimer passes over them instead of waiting and then leasing
 // them a second time.
-func (s *Store) OutboundDeliveryClaim(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.OutboundDelivery, error) {
+func (s *Store) OutboundDeliveryClaim(ctx context.Context, now, leaseUntil time.Time, limit int, share store.OutboundDeliveryShare) ([]store.OutboundDelivery, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	out, err := sqlshared.OutboundDeliveryClaimTx(ctx, sqlshared.PostgresTx(tx), "FOR UPDATE SKIP LOCKED", now, leaseUntil, limit)
+	out, err := sqlshared.OutboundDeliveryClaimTx(ctx, sqlshared.PostgresTx(tx), "FOR UPDATE SKIP LOCKED", now, leaseUntil, limit, share)
 	if err != nil {
 		return nil, err
 	}
