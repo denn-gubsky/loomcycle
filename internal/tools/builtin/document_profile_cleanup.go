@@ -84,7 +84,7 @@ func (d *Document) DropUneditedProfile(ctx context.Context, key sqlmem.ScopeKey,
 	type entry struct{ tenant, parent, name string }
 	var entries []entry
 	for _, tenant := range tenants {
-		rows, err := d.Store.DirentListByDocuments(ctx, tenant, key.Scope, key.ScopeID, []string{docID})
+		rows, err := d.Store.DirentListByDocuments(ctx, tenant, key.Scope, direntScopeID(key), []string{docID})
 		if err != nil {
 			return "", err
 		}
@@ -108,7 +108,7 @@ func (d *Document) DropUneditedProfile(ctx context.Context, key sqlmem.ScopeKey,
 		}
 	}
 	for _, e := range entries {
-		if _, err := d.Store.DirentDelete(ctx, e.tenant, key.Scope, key.ScopeID, e.parent, e.name); err != nil {
+		if _, err := deleteDirent(ctx, d.Store, e.tenant, key.Scope, direntScopeID(key), e.parent, e.name); err != nil {
 			return "", fmt.Errorf("delete the profile's tree entry: %w", err)
 		}
 	}
