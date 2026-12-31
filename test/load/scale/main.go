@@ -285,11 +285,11 @@ func judge(o options, r report) []string {
 }
 
 func write(dir string, r report) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(r, "", "  ")
-	return errors.Join(err, os.WriteFile(filepath.Join(dir, "report.json"), b, 0o644))
+	return errors.Join(err, os.WriteFile(filepath.Join(dir, "report.json"), b, 0o600))
 }
 
 func print(o options, r report) {
