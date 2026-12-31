@@ -34,6 +34,7 @@ func (d *Document) DropUneditedProfile(ctx context.Context, key sqlmem.ScopeKey,
 		return kept, err
 	}
 	tenants := bodyTenantsFor(key.Tenant)
+	memScopeID := docMemScopeID(store.MemoryScopeUser, key)
 	displayNames := map[string]bool{"": true}
 	for _, tenant := range tenants {
 		row, err := d.Store.UserGet(ctx, tenant, key.ScopeID)
@@ -51,7 +52,7 @@ func (d *Document) DropUneditedProfile(ctx context.Context, key sqlmem.ScopeKey,
 		s := memrank.ProfileSection{Title: c.title}
 		found := false
 		for _, tenant := range tenants {
-			entry, err := d.Store.MemoryGet(ctx, tenant, store.MemoryScopeUser, key.ScopeID, chunkBodyKey(c.id))
+			entry, err := d.Store.MemoryGet(ctx, tenant, store.MemoryScopeUser, memScopeID, chunkBodyKey(c.id))
 			if isNotFound(err) {
 				continue
 			}
@@ -100,10 +101,10 @@ func (d *Document) DropUneditedProfile(ctx context.Context, key sqlmem.ScopeKey,
 
 	for _, tenant := range tenants {
 		for _, c := range chunks {
-			if _, err := d.deleteBody(ctx, docID, tenant, store.MemoryScopeUser, key.ScopeID, c.id); err != nil {
+			if _, err := d.deleteBody(ctx, docID, tenant, store.MemoryScopeUser, memScopeID, c.id); err != nil {
 				return "", fmt.Errorf("delete the profile's text: %w", err)
 			}
-			d.deleteUnitsOf(ctx, tenant, store.MemoryScopeUser, key.ScopeID, c.id) // its units live beside it
+			d.deleteUnitsOf(ctx, tenant, store.MemoryScopeUser, memScopeID, c.id) // its units live beside it
 		}
 	}
 	for _, e := range entries {
