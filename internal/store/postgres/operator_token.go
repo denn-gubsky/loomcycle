@@ -250,13 +250,17 @@ func (s *Store) OperatorTokenDefListNames(ctx context.Context) ([]store.Operator
 	return out, rows.Err()
 }
 
+// endTokenSQL gives a token its end, or keeps the earlier one it has: a write
+// decided on a row read before someone revoked the token must not bring it
+// back. LEAST ignores a NULL.
+const endTokenSQL = `UPDATE operator_token_defs SET retired_at = LEAST(retired_at, $1::timestamptz) WHERE def_id = $2`
+
 func (s *Store) OperatorTokenDefSetRetiredAt(ctx context.Context, defID string, retiredAt time.Time) error {
-	var retired *time.Time
+	q, args := `UPDATE operator_token_defs SET retired_at = NULL WHERE def_id = $1`, []any{defID}
 	if !retiredAt.IsZero() {
-		t := retiredAt.UTC()
-		retired = &t
+		q, args = endTokenSQL, []any{retiredAt.UTC(), defID}
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE operator_token_defs SET retired_at = $1 WHERE def_id = $2`, retired, defID)
+	tag, err := s.pool.Exec(ctx, q, args...)
 	if err != nil {
 		return err
 	}
@@ -316,17 +320,25 @@ func (s *Store) OperatorTokenDefCountActiveAdmin(ctx context.Context) (int, erro
 }
 
 func (s *Store) OperatorTokenDefCountActiveAdminMatching(ctx context.Context, m store.TokenHashMatch) (int, error) {
-	q := `SELECT COUNT(*) FROM operator_token_defs
+	match, args := tokenHashMatchSQL(m, nil)
+	var n int
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM operator_token_defs
 		WHERE (retired_at IS NULL OR retired_at > now())
 		  AND (expires_at IS NULL OR expires_at > now())
-		  AND allowed_scopes @> '["substrate:admin"]'::jsonb`
-	var args []any
+		  AND allowed_scopes @> '["substrate:admin"]'::jsonb`+match, args...).Scan(&n)
+	return n, err
+}
+
+// tokenHashMatchSQL is m as conditions on token_hash to append to a WHERE
+// clause whose arguments so far are args; it returns them with its own added.
+// starts_with-style comparison on left(), not LIKE: a prefix is matched
+// literally, whatever it contains.
+func tokenHashMatchSQL(m store.TokenHashMatch, args []any) (string, []any) {
 	arg := func(v any) string {
 		args = append(args, v)
 		return fmt.Sprintf("$%d", len(args))
 	}
-	// starts_with-style comparison on left(), not LIKE: a prefix is matched
-	// literally, whatever it contains.
+	var q string
 	if len(m.Prefixes) > 0 {
 		var ors []string
 		for _, p := range m.Prefixes {
@@ -337,9 +349,50 @@ func (s *Store) OperatorTokenDefCountActiveAdminMatching(ctx context.Context, m 
 	for _, p := range m.ExcludePrefixes {
 		q += ` AND left(token_hash, ` + arg(len(p)) + `) <> ` + arg(p)
 	}
-	var n int
-	err := s.pool.QueryRow(ctx, q, args...).Scan(&n)
-	return n, err
+	return q, args
+}
+
+func (s *Store) OperatorTokenDefRetireKeepingAdmin(ctx context.Context, defID string, retiredAt time.Time, m store.TokenHashMatch) (bool, error) {
+	if retiredAt.IsZero() {
+		return false, fmt.Errorf("operator_token_def retire: retired_at required")
+	}
+	// READ COMMITTED whatever the database defaults to: each statement then
+	// takes its own snapshot, so the count below, run once the lock is
+	// granted, sees what the previous holder committed. Taking the lock first
+	// is not enough under REPEATABLE READ: the SELECT that waits for it fixes
+	// the transaction's snapshot before it waits.
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// One such retire at a time, on every replica. A lock of its own, not row
+	// locks: two retires of two different rows would each lock their own and
+	// still see the other's as live.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('loomcycle/operator-token-last-admin', 0))`); err != nil {
+		return false, err
+	}
+	match, args := tokenHashMatchSQL(m, []any{defID})
+	var others int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM operator_token_defs
+		WHERE def_id <> $1 AND retired_at IS NULL AND expires_at IS NULL
+		  AND allowed_scopes @> '["substrate:admin"]'::jsonb`+match, args...).Scan(&others); err != nil {
+		return false, err
+	}
+	if others == 0 {
+		return false, nil
+	}
+	tag, err := tx.Exec(ctx, endTokenSQL, retiredAt.UTC(), defID)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, &store.ErrNotFound{Kind: "operator_token_def", ID: defID}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Store) OperatorTokenDefDeleteExpired(ctx context.Context, before time.Time) (int, error) {
