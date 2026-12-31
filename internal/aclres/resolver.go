@@ -604,6 +604,7 @@ func (r *Resolver) Subscribe(ctx context.Context, bp coord.Backplane) error {
 			var msg struct {
 				Tenant string `json:"tenant"`
 			}
+			// A Resync has no payload, so it names no tenant and drops all.
 			_ = json.Unmarshal(ev.Payload, &msg)
 			// Recovered per event: a listener that stopped would leave this
 			// replica serving stale rules.

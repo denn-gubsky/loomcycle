@@ -1980,7 +1980,7 @@ func (s *Server) InterruptionResolve(ctx context.Context, req connector.Interrup
 		return connector.InterruptionResolveResult{}, err
 	}
 	if s.interruptionBus != nil {
-		s.interruptionBus.Notify("intr:" + req.InterruptID)
+		s.interruptionBus.Notify(channels.PersonAnswerKeyPrefix + req.InterruptID)
 	}
 	if s.systemPublisher != nil && row.UserID != "" {
 		payload, _ := json.Marshal(map[string]any{
