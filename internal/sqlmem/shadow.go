@@ -157,10 +157,6 @@ func (m *Manager) QueryCappedShadowed(ctx context.Context, key ScopeKey, stateme
 	if err := key.validate(); err != nil {
 		return nil, err
 	}
-	key, _, err := m.StandIn(ctx, key)
-	if err != nil {
-		return nil, err
-	}
 	for _, v := range views {
 		if !shadowNameRe.MatchString(v.Name) || v.Select == nil {
 			return nil, fmt.Errorf("sqlmem: shadow view %q is not a plain table name with a query", v.Name)

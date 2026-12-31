@@ -1317,8 +1317,10 @@ func (d *Document) executeGated(ctx context.Context, in docInput, raw json.RawMe
 		return docFail("", err), nil
 	}
 	// A read creates no scope, the one it names or any other it consults. A write
-	// reached from inside a read's context is a write all the same.
-	if documentOpReadsOnly(in) {
+	// reached from inside a read's context is a write all the same. query_chunks'
+	// raw sql runs in the scope's own schema or nowhere (sqlmem/absent_reads.go), so
+	// it still creates one.
+	if documentOpReadsOnly(in) && in.SQL == "" {
 		ctx = readsCreateNothing(ctx)
 	} else {
 		ctx = sqlmem.ScopesMayBeCreated(ctx)

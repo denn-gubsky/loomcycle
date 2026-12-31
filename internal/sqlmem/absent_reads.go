@@ -21,6 +21,11 @@ import (
 // The stand-in is shared by every tenant, so nothing may be written to it: under
 // the same context a write to a plane that does not exist is refused
 // (ErrPlaneAbsent), and the stand-in's key is not one a caller can name.
+//
+// SQL a caller wrote never runs there either: on postgres every session of the
+// stand-in has the same login role, and a role sees its other sessions' statements
+// (pg_stat_activity). QueryCapped and QueryCappedShadowed, which run such SQL, do
+// not redirect; they create the scope, as sql_query does.
 
 // standInKey addresses the stand-in. The run scope is what every durable-scope
 // surface already leaves out: no registry row, no GC, no snapshot, no listing.
@@ -85,6 +90,11 @@ func (m *Manager) StandIn(ctx context.Context, key ScopeKey) (ScopeKey, bool, er
 				return key, false, err
 			}
 			there = len(held) > 0
+		}
+		if !there {
+			if err := m.backend.refuseMissing(ctx, k); err != nil {
+				return key, false, err
+			}
 		}
 		absent = !there
 		reads.absent[id] = absent

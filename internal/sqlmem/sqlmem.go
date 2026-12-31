@@ -167,6 +167,10 @@ type backend interface {
 	// planeInUse reports, without asking the database, that the plane exists: this
 	// process provisioned it and has not dropped it. false means "look".
 	planeInUse(key ScopeKey) bool
+	// refuseMissing refuses to read as empty a plane that does not exist under the
+	// name this server derives, but would not be created as an empty one either: its
+	// data is under an older name, or the names changed under this server.
+	refuseMissing(ctx context.Context, key ScopeKey) error
 	exportScope(ctx context.Context, key ScopeKey) (*ScopeDump, error)
 	// restorePlanes loads a dump's agent part and document part (either may be
 	// nil) and records the split with the latter. Nothing is committed until both
@@ -761,10 +765,6 @@ func (m *Manager) QueryCapped(ctx context.Context, key ScopeKey, statement strin
 		return nil, err
 	}
 	if err := key.validate(); err != nil {
-		return nil, err
-	}
-	key, _, err := m.StandIn(ctx, key)
-	if err != nil {
 		return nil, err
 	}
 	defer m.touch(key)

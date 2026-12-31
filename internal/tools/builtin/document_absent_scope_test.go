@@ -53,9 +53,6 @@ var absentScopeArgs = map[string]string{
 
 // absentScopeCalls are further shapes of a read, beyond one call per op.
 var absentScopeCalls = []string{
-	`{"op":"query_chunks","sql":"SELECT count(*) AS n, max(title) AS t FROM chunks"}`,
-	`{"op":"query_chunks","sql":"SELECT id, title FROM chunks"}`,
-	`{"op":"query_chunks","sql":"SELECT nope FROM chunks"}`,
 	`{"op":"query_chunks","type":"fact","under_path":"/"}`,
 	`{"op":"get_document","path":"/memory/user_root"}`,
 	`{"op":"export_md","path":"/memory/user_root"}`,
@@ -310,4 +307,39 @@ func TestDocumentAbsentScope_AWriteInsideAReadIsRefused(t *testing.T) {
 		t.Errorf("withSqlTxn = %v, want ErrPlaneAbsent", err)
 	}
 	assertStandInEmpty(t, d, ctx)
+}
+
+// A caller's own SQL never runs in the stand-in, whose login role every tenant's
+// reads share: it runs in the caller's scope.
+func TestDocumentAbsentScope_RawSQLRunsInTheCallersOwnScope(t *testing.T) {
+	d, ctx, _ := documentFixture(t)
+	testRawSQLScope(t, d, ctx)
+}
+
+func TestDocumentAbsentScope_RawSQLRunsInTheCallersOwnScope_Postgres(t *testing.T) {
+	d, ctx := pgDocumentOrSkip(t)
+	testRawSQLScope(t, d, ctx)
+	out, r := docExec(t, d, ctx, `{"op":"query_chunks","scope":"user","sql":"SELECT current_schema() AS s"}`)
+	if r.IsError {
+		t.Fatal(r.Text)
+	}
+	key, _, _ := d.resolveScope(ctx, "user")
+	own, err := d.docSQL().Query(ctx, key, `SELECT current_schema()`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out["rows"].([]any)[0].([]any)[0]; got != own.Rows[0][0] {
+		t.Errorf("raw sql ran in schema %v, the scope's own is %v", got, own.Rows[0][0])
+	}
+}
+
+func testRawSQLScope(t *testing.T, d *Document, ctx context.Context) {
+	t.Helper()
+	if _, r := docExec(t, d, ctx, `{"op":"query_chunks","scope":"user","sql":"SELECT id FROM chunks"}`); r.IsError {
+		t.Fatal(r.Text)
+	}
+	key, _, _ := d.resolveScope(ctx, "user")
+	if there, err := d.SqlMem.ScopeExists(ctx, key); err != nil || !there {
+		t.Errorf("raw sql of an absent scope ran somewhere else: exists = %v, %v", there, err)
+	}
 }
