@@ -15,6 +15,24 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
+// runSetTests are the deletes that take whole runs: a run tree, and a session.
+func runSetTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"DeleteRunSetRemovesExactlyTheSetsRows", testDeleteRunSetRemovesExactlyTheSetsRows},
+		{"DeleteSessionCascadeRemovesWhatDeleteRunSetDoes", testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes},
+		{"DeleteAgedSessionLeavesNothingAnErasureCannotReach", testDeleteAgedSessionLeavesNothingAnErasureCannotReach},
+		{"InterruptPageByRunReadsEveryRowOnce", testInterruptPageByRunReadsEveryRowOnce},
+		{"DeleteRunSetRefusesALiveSet", testDeleteRunSetRefusesALiveSet},
+		{"DeleteRunSetRemovesANamedSessionOnlyWhenEmpty", testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty},
+	}
+}
+
 // runSetFixture is one tenant's worth of rows in every table DeleteRunSet
 // touches, plus the usage ledger it must leave alone. census() LISTS those
 // tables, so a test compares what is stored before and after a delete rather
@@ -436,5 +454,183 @@ func testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty(t *testing.T, s store.Sto
 	}
 	if hasRow(c["memory_pending"], queued) {
 		t.Errorf("the queue row naming the removed session is still there")
+	}
+}
+
+// DeleteSessionCascade (an erasure) leaves nothing about the
+// session's runs behind, in the same tables DeleteRunSet clears: the questions
+// and answers, the evaluations and the queued memory hold the chat's text too.
+// Another session, a judgement a deleted run filed about it, and the usage
+// ledger stay.
+func testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunSetFixture(t, s)
+
+	gone := f.session()
+	r1 := f.run(gone, "", true)
+	r2 := f.run(gone, "", true)
+	f.pending(gone.ID, "") // names the session and no run
+
+	kept := f.session()
+	rKept := f.run(kept, "", true)
+	evalByDeleted := f.eval(rKept.ID, r1.ID)
+
+	before := f.census()
+	for table, n := range map[string]int{"sessions": 2, "runs": 3, "events": 6, "session_embeddings": 2,
+		"interrupts": 3, "evaluations": 4, "memory_pending": 4, "token_usage": 3} {
+		if len(before[table]) != n {
+			t.Fatalf("fixture: %s holds %d rows, want %d", table, len(before[table]), n)
+		}
+	}
+	expect := without(before, []string{gone.ID, r1.ID, r2.ID})
+	if !hasRow(expect["evaluations"], evalByDeleted) {
+		t.Fatal("the expectation drops the evaluation of the kept run")
+	}
+
+	// Twice: an unknown session deletes nothing and is not an error.
+	for pass := 1; pass <= 2; pass++ {
+		if err := s.DeleteSessionCascade(ctx, gone.ID); err != nil {
+			t.Fatalf("DeleteSessionCascade pass %d: %v", pass, err)
+		}
+		assertCensus(t, fmt.Sprintf("after pass %d", pass), f.census(), expect)
+	}
+}
+
+// Chat retention, then a tenant-scoped erasure of the chat's user. An erasure
+// finds interrupts, evaluations and most queued memory only through the runs and
+// the session, so retention must take those rows along: whatever it leaves, the
+// erasure has to be able to delete. Only the person's own unconsolidated facts
+// may stay in between.
+func testDeleteAgedSessionLeavesNothingAnErasureCannotReach(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunSetFixture(t, s)
+	aged := f.session() // alice's
+	run := f.run(aged, "", true)
+	other := f.session()
+	f.run(other, "", true)
+
+	// f.run queued one undrained row into alice's own memory; one more names only
+	// the session. The rest is queued from her chat into a memory that is not hers.
+	own := append([]string{f.pending(aged.ID, "")}, onlyOf(f.census()["memory_pending"], run.ID)...)
+	queue := func(id string, scope store.MemoryScope, scopeID, runID string) string {
+		if err := s.MemoryPendingEnqueue(ctx, store.MemoryPendingRow{ID: id, TenantID: f.tenant, Scope: scope, ScopeID: scopeID,
+			Payload: json.RawMessage(`{"m":"said by alice"}`), SourceSessionID: aged.ID, SourceRunID: runID, CreatedAt: time.Now().UTC()}); err != nil {
+			t.Fatalf("MemoryPendingEnqueue: %v", err)
+		}
+		return id
+	}
+	queue(aged.ID+"/agent", store.MemoryScopeAgent, "lead", run.ID)
+	queue(aged.ID+"/tenant", store.MemoryScopeTenant, f.tenant, run.ID)
+	queue(aged.ID+"/bob", store.MemoryScopeUser, "bob", run.ID)
+	queue(aged.ID+"/agent-no-run", store.MemoryScopeAgent, "lead", "")
+	drained := queue(aged.ID+"/drained", store.MemoryScopeUser, "alice", run.ID)
+	if err := s.MemoryPendingAck(ctx, f.tenant, store.MemoryScopeUser, "alice", []string{drained}); err != nil {
+		t.Fatalf("MemoryPendingAck: %v", err)
+	}
+
+	before := f.census() // lists the undrained queue rows only
+	if n := len(before["memory_pending"]); n != 7 || len(own) != 2 {
+		t.Fatalf("fixture queues %d undrained rows, %d of them alice's own; want 7, 2", n, len(own))
+	}
+	// The export's list is what the delete takes: all but alice's own two.
+	listed, err := s.MemoryPendingOfAgedSession(ctx, aged.ID)
+	if err != nil {
+		t.Fatalf("MemoryPendingOfAgedSession: %v", err)
+	}
+	var listedIDs []string
+	for _, r := range listed {
+		listedIDs = append(listedIDs, r.ID)
+	}
+	sort.Strings(listedIDs)
+	want := []string{drained}
+	for _, id := range before["memory_pending"] {
+		if (strings.HasPrefix(id, aged.ID+"/") || strings.HasPrefix(id, run.ID+"/")) && !hasRow(own, id) {
+			want = append(want, id)
+		}
+	}
+	sort.Strings(want)
+	if len(want) != 5 || !reflect.DeepEqual(listedIDs, want) {
+		t.Errorf("MemoryPendingOfAgedSession = %v, want the five rows %v", listedIDs, want)
+	}
+	if err := s.DeleteAgedSession(ctx, aged.ID); err != nil {
+		t.Fatalf("DeleteAgedSession: %v", err)
+	}
+	expect := without(before, []string{aged.ID, run.ID})
+	expect["memory_pending"] = append(expect["memory_pending"], own...)
+	sort.Strings(expect["memory_pending"])
+	assertCensus(t, "after retention", f.census(), expect)
+	if left, err := s.MemoryPendingPruneDrained(ctx, time.Now().Add(time.Hour), 100); err != nil || left != 0 {
+		t.Errorf("%d drained queue rows outlived the chat, %v; want 0", left, err)
+	}
+
+	// What an erasure of alice does to these tables, in its order.
+	if _, err := s.SubjectTraceErase(ctx, f.tenant, "alice"); err != nil {
+		t.Fatalf("SubjectTraceErase: %v", err)
+	}
+	if _, err := s.InterruptDeleteAllByUser(ctx, "alice", f.tenant); err != nil {
+		t.Fatalf("InterruptDeleteAllByUser: %v", err)
+	}
+	if _, err := s.MemoryDeleteScope(ctx, f.tenant, store.MemoryScopeUser, "alice"); err != nil {
+		t.Fatalf("MemoryDeleteScope: %v", err)
+	}
+	if err := s.DeleteSessionCascade(ctx, other.ID); err != nil {
+		t.Fatalf("DeleteSessionCascade: %v", err)
+	}
+	after := f.census()
+	for _, table := range []string{"interrupts", "evaluations", "memory_pending"} {
+		if len(after[table]) != 0 {
+			t.Errorf("after the erasure %s still holds %v", table, after[table])
+		}
+	}
+}
+
+// onlyOf returns the census rows that belong to id.
+func onlyOf(rows []string, id string) []string {
+	var out []string
+	for _, r := range rows {
+		if strings.HasPrefix(r, id+"/") {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// Every interrupt of a run comes back once, past the 200 rows the list returns,
+// with many of one creation time and pages that end inside them.
+func testInterruptPageByRunReadsEveryRowOnce(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunSetFixture(t, s)
+	sess := f.session()
+	run, other := f.run(sess, "", true), f.run(sess, "", true)
+	at := time.Now().Truncate(time.Microsecond)
+	const n = 205
+	for i := 0; i < n; i++ {
+		if _, err := s.InterruptCreate(ctx, store.InterruptRow{InterruptID: fmt.Sprintf("page_%s_%03d", f.nonce, i), RunID: run.ID,
+			Question: "Q?", Priority: store.InterruptPriorityNormal, CreatedAt: at.Add(time.Duration(i/50) * time.Second)}); err != nil {
+			t.Fatalf("InterruptCreate: %v", err)
+		}
+	}
+	seen := map[string]bool{}
+	var last store.InterruptRow
+	for pages := 1; ; pages++ {
+		page, err := s.InterruptPageByRun(ctx, run.ID, last, 20)
+		if err != nil {
+			t.Fatalf("InterruptPageByRun: %v", err)
+		}
+		for _, r := range page {
+			if r.RunID != run.ID || seen[r.InterruptID] {
+				t.Fatalf("page %d: row %s of run %s is another run's or a repeat (other run %s)", pages, r.InterruptID, r.RunID, other.ID)
+			}
+			if r.CreatedAt.Before(last.CreatedAt) {
+				t.Fatalf("page %d goes back in time", pages)
+			}
+			seen[r.InterruptID], last = true, r
+		}
+		if len(page) < 20 {
+			break
+		}
+	}
+	if len(seen) != n+1 { // and the one the fixture made
+		t.Errorf("read %d interrupts, want %d", len(seen), n+1)
 	}
 }

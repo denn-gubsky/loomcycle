@@ -522,3 +522,58 @@ func containsPrefix(lines []string, p string) bool {
 	}
 	return false
 }
+
+// A chat that retention deleted first leaves an erasure nothing it cannot find:
+// the questions, the evaluations and the queued memory of the chat's user are
+// all gone once both have run.
+func TestService_ErasureAfterChatRetentionLeavesNoRowOfTheSubject(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	sess, err := s.Store.CreateSession(ctx, "acme", "chat", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.Store.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a", UserID: "alice", TenantID: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.InterruptCreate(ctx, store.InterruptRow{InterruptID: store.MintInterruptID(time.Now()), RunID: run.ID, UserID: "alice",
+		Question: "canary", Priority: store.InterruptPriorityNormal, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.EvaluationSubmit(ctx, store.EvaluationRow{EvalID: "ev", RunID: run.ID, Score: 1, Rationale: "canary", EmitterRole: "external"}); err != nil {
+		t.Fatal(err)
+	}
+	for scope, id := range map[store.MemoryScope]string{store.MemoryScopeUser: "alice", store.MemoryScopeAgent: "chat"} {
+		if err := s.Store.MemoryPendingEnqueue(ctx, store.MemoryPendingRow{ID: "mp-" + string(scope), TenantID: "acme", Scope: scope, ScopeID: id,
+			Payload: json.RawMessage(`{"m":"canary"}`), SourceSessionID: sess.ID, SourceRunID: run.ID, CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Store.FinishRun(ctx, run.ID, store.RunCompleted, "end_turn", store.Usage{}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Store.DeleteAgedSession(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := s.Store.SnapshotReadMemoryPending(ctx)
+	if err != nil || len(queued) != 1 || queued[0].Scope != store.MemoryScopeUser {
+		t.Fatalf("after retention the queue holds %+v, %v; want alice's own row", queued, err)
+	}
+	res, err := s.Execute(ctx, erasure.ExecuteRequest{Tenant: "acme", Subject: "alice", Confirm: "alice"})
+	if err != nil || len(res.Errors) != 0 {
+		t.Fatalf("Execute: %v, %v", err, res.Errors)
+	}
+	ints, err := s.Store.InterruptListByRun(ctx, run.ID, "")
+	if err != nil || len(ints) != 0 {
+		t.Errorf("%d interrupts left, %v", len(ints), err)
+	}
+	evals, err := s.Store.EvaluationListForRun(ctx, run.ID, 10)
+	if err != nil || len(evals) != 0 {
+		t.Errorf("%d evaluations left, %v", len(evals), err)
+	}
+	if queued, err = s.Store.SnapshotReadMemoryPending(ctx); err != nil || len(queued) != 0 {
+		t.Errorf("%d queued rows left, %v", len(queued), err)
+	}
+}

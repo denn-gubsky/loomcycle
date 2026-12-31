@@ -135,7 +135,7 @@ func TestSnapshot_NoSQLMemoryIsANoOp(t *testing.T) {
 //
 // The test above drives snapshotSpansBeforeArchive directly, so it proves the
 // function reads a live source — but it CANNOT catch the sweeper calling it in
-// the wrong place. Moving the call after DeleteSessionCascade leaves that test
+// the wrong place. Moving the call after DeleteAgedSession leaves that test
 // green while destroying the property, which makes this second test the one
 // that actually pins the ordering.
 //

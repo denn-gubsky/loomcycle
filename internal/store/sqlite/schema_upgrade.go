@@ -565,6 +565,9 @@ func indexesSection() schemaPlan {
 		// RFC DI D5: the draft expiry sweep reads configured runs by age; the
 		// partial index stays as small as the set of live drafts.
 		`CREATE INDEX IF NOT EXISTS runs_configured_by_age  ON runs(started_at)       WHERE status = 'configured'`,
+		// The stale-run sweep's read of the running runs, every minute. Not on
+		// last_heartbeat_at, which changes all the time. Mirrors postgres 0200.
+		`CREATE INDEX IF NOT EXISTS runs_running            ON runs(started_at)       WHERE status = 'running'`,
 		// ListRunsByWalk: a walk's members in (started_at, id) order. Here, after
 		// addColumns, so an upgraded DB has the column before its index.
 		`CREATE INDEX IF NOT EXISTS runs_by_walk            ON runs(walk_id, started_at, id) WHERE walk_id IS NOT NULL`,

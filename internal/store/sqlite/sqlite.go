@@ -1025,12 +1025,30 @@ var sqliteUsageDialect = store.UsageSQLDialect{
 	NoPeriod: "0",
 }
 
-// RollupAndPruneUsage folds token_usage rows older than olderThan into
-// usage_archive (day-bucketed) and deletes them, in one transaction (RFC AV
-// Phase 2b). Idempotent via the archive PK. Returns the raw rows pruned.
+// RollupAndPruneUsage implements store.Store. Each batch is its own write
+// transaction, so other writers get the lock in between.
 func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (int, error) {
-	cutoff := olderThan.UnixNano()
-	tx, err := s.db.BeginTx(ctx, nil)
+	pruned := 0
+	for {
+		n, err := s.rollupUsageBatch(ctx, olderThan.UnixNano())
+		if err != nil {
+			return pruned, err
+		}
+		pruned += n
+		if n < store.UsageRollupBatch {
+			return pruned, nil
+		}
+	}
+}
+
+// rollupUsageBatch moves one batch, oldest first, and returns its size. The
+// INSERT and the DELETE name the batch with the same subquery and must get the
+// same rows from it: its order is total (id breaks ties), and beginWrite holds
+// the write lock from before the first read, so the ledger cannot change
+// between the two.
+func (s *Store) rollupUsageBatch(ctx context.Context, cutoff int64) (int, error) {
+	const batch = `SELECT id FROM token_usage WHERE ts < ? ORDER BY ts, id LIMIT ?`
+	tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -1044,7 +1062,7 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens), SUM(cache_write_long_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
 			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars), SUM(pieces)
-		FROM token_usage WHERE ts < ?
+		FROM token_usage WHERE id IN (`+batch+`)
 		GROUP BY period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key, origin
 		ON CONFLICT(period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key, origin) DO UPDATE SET
 			input_tokens          = input_tokens + excluded.input_tokens,
@@ -1059,15 +1077,18 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			audio_seconds         = audio_seconds + excluded.audio_seconds,
 			input_chars           = input_chars + excluded.input_chars,
 			pieces                = pieces + excluded.pieces`,
-		nanosPerDay, nanosPerDay, cutoff,
+		nanosPerDay, nanosPerDay, cutoff, store.UsageRollupBatch,
 	); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM token_usage WHERE ts < ?`, cutoff)
+	res, err := tx.ExecContext(ctx, `DELETE FROM token_usage WHERE id IN (`+batch+`)`, cutoff, store.UsageRollupBatch)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -1584,28 +1605,6 @@ func (s *Store) SetSessionMeta(ctx context.Context, sessionID string, p store.Se
 		return &store.ErrNotFound{Kind: "session", ID: sessionID}
 	}
 	return nil
-}
-
-// DeleteSessionCascade deletes a session + all its runs + events in one tx (RFC
-// AV Phase 2b2). Events + runs are removed explicitly (not via FK cascade) so
-// behavior is identical regardless of the foreign_keys pragma; token_usage is
-// intentionally left (independent retention).
-func (s *Store) DeleteSessionCascade(ctx context.Context, sessionID string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE session_id = ?`, sessionID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE session_id = ?`, sessionID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sessionID); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // GetTranscript returns all events for a session, ordered by seq ascending.
@@ -2478,6 +2477,25 @@ func (s *Store) UpdateHeartbeat(ctx context.Context, runID string) error {
 	return store.ErrRunNotRunning
 }
 
+// sweepStaleRunsSQL spells the status as a literal, not a parameter: the
+// partial index runs_running serves only a query whose text implies its WHERE.
+const sweepStaleRunsSQL = `UPDATE runs SET
+	status = ?,
+	completed_at = ?,
+	error = ?,
+	stop_reason = ?
+ WHERE status = 'running'
+   -- F42 / RFC X Phase 2: a paused/pausing run is INTENTIONALLY parked
+   -- (no heartbeat by design), not crashed — never sweep it stale. A
+   -- snapshotted+restored paused run carries an old started_at + NULL
+   -- heartbeat; without this guard the sweeper would kill it before
+   -- resume re-dispatches it.
+   AND COALESCE(pause_state, 'running') NOT IN ('paused', 'pausing')
+   AND (
+	 (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < ?)
+	 OR (last_heartbeat_at IS NULL AND started_at < ?)
+   )`
+
 // SweepStaleRuns implements store.Store. Runs whose last_heartbeat_at
 // is older than cutoff (or whose started_at is older than cutoff and
 // who never heartbeated) are flipped to status="failed" with
@@ -2487,25 +2505,9 @@ func (s *Store) SweepStaleRuns(ctx context.Context, cutoff time.Time) (int, erro
 	cutoffNs := cutoff.UnixNano()
 	completedNs := time.Now().UnixNano()
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE runs SET
-			status = ?,
-			completed_at = ?,
-			error = ?,
-			stop_reason = ?
-		 WHERE status = ?
-		   -- F42 / RFC X Phase 2: a paused/pausing run is INTENTIONALLY parked
-		   -- (no heartbeat by design), not crashed — never sweep it stale. A
-		   -- snapshotted+restored paused run carries an old started_at + NULL
-		   -- heartbeat; without this guard the sweeper would kill it before
-		   -- resume re-dispatches it.
-		   AND COALESCE(pause_state, 'running') NOT IN ('paused', 'pausing')
-		   AND (
-			 (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < ?)
-			 OR (last_heartbeat_at IS NULL AND started_at < ?)
-		   )`,
+		sweepStaleRunsSQL,
 		string(store.RunFailed), completedNs,
 		"heartbeat timeout", "heartbeat_timeout",
-		string(store.RunRunning),
 		cutoffNs, cutoffNs,
 	)
 	if err != nil {
@@ -5299,13 +5301,20 @@ func (s *Store) MemoryPendingTargetsAllTenants(ctx context.Context, scope store.
 // SnapshotReadMemoryPending returns every un-drained queue row, every tenant's
 // and target's, each target's rows in drain order.
 func (s *Store) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPendingRow, error) {
+	return s.readMemoryPending(ctx, `drained_at IS NULL`)
+}
+
+// readMemoryPending reads the queue rows a fixed WHERE selects, in one stable
+// order. where is never caller text.
+func (s *Store) readMemoryPending(ctx context.Context, where string, args ...any) ([]store.MemoryPendingRow, error) {
+	// #nosec G202 -- where is a constant of this package or sqlshared; values are bound
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, tenant_id, scope, scope_id, payload, origin, source_session_id, source_run_id, created_at
 		 FROM memory_pending
-		 WHERE drained_at IS NULL
-		 ORDER BY tenant_id, scope, scope_id, created_at, id`)
+		 WHERE `+where+`
+		 ORDER BY tenant_id, scope, scope_id, created_at, id`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("snapshot read memory_pending: %w", err)
+		return nil, fmt.Errorf("read memory_pending: %w", err)
 	}
 	defer rows.Close()
 	var out []store.MemoryPendingRow
@@ -5320,7 +5329,7 @@ func (s *Store) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPe
 			createdNs  int64
 		)
 		if err := rows.Scan(&r.ID, &r.TenantID, &scopeStr, &r.ScopeID, &payload, &origin, &srcSession, &srcRun, &createdNs); err != nil {
-			return nil, fmt.Errorf("snapshot read memory_pending: %w", err)
+			return nil, fmt.Errorf("read memory_pending: %w", err)
 		}
 		r.Scope = store.MemoryScope(scopeStr)
 		r.Payload = json.RawMessage(payload)
