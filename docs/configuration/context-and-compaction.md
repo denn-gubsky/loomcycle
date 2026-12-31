@@ -188,9 +188,12 @@ agents:
         apply: deferred     # optional: deferred | now
 ```
 
-An agent definition that has the block may use two operations of the `Context` tool: `op=context_items` lists the largest tool results, each with a **handle** (a short name for one result), and `op=evict` evicts results by handle. See [the `Context` tool](../tools/context.md#context-opcontext_items-and-opevict--drop-tool-results-you-are-done-with). Without the block both are refused. They are also refused in `mode: stateful` (including `mode: auto` when it resolves to stateful), where the model is not sent the history at all, and outside an agent run. The block is also accepted in the per-run `context` override, like the rest of `context`.
+An agent definition that has the block may use two operations of the `Context` tool: `op=context_items` lists the largest tool results, each with a **handle** (a short name for one result), and `op=evict` evicts results by handle. See [the `Context` tool](../tools/context.md#context-opcontext_items-and-opevict--drop-tool-results-you-are-done-with). Without the block both are refused, and the `Context` tool's definition does not mention them, so an agent without the grant pays no tokens for the feature. They are also refused in `mode: stateful` (including `mode: auto` when it resolves to stateful), where the model is not sent the history at all, for a `code-js` agent, and outside an agent run.
 
-**What can be evicted.** Tool results, and only those. The system prompt, the user's messages, the agent's own text and the inputs of its tool calls always stay. The stored transcript keeps every full result; only what the model is sent changes. An agent that needs the content again calls the tool again.
+- **Write `evict: {}`, not a bare `evict:`.** In YAML a key with nothing after it is null, which is the same as leaving it out, and grants nothing.
+- **A run can be given the block by its caller.** Like the other `context` fields, `evict` is accepted in the per-run `context` override, also for an agent whose definition does not have it. A sub-agent takes its parent's block.
+
+**What can be evicted.** Tool results, and only those. The system prompt, the user's messages, the agent's own text and the inputs of its tool calls always stay. The stored transcript keeps every full result; only what the model is sent changes. An agent that needs the content again calls the tool again. The pictures a result carries leave with it, and they count toward its size, so a screenshot with one line of text is still worth evicting. A result that is no longer than its stub, and has no picture, is not evicted: the answer lists it under `too_small`.
 
 #### When the text is replaced, and what it costs
 
@@ -201,7 +204,9 @@ A provider with a **prompt cache** stores the start of a request it has already 
 - `deferred` — the eviction is accepted at once, and the text is replaced at the first moment that does not waste the cache: the cache has gone cold, a compaction or recap rewrites the history anyway, or the saving outweighs rewriting the cache. Until then the result is still sent, and `context_items` shows it as `pending`.
 - `now` — the text is replaced before the next model call.
 
-When `apply` is not set, the provider serving the run decides. A provider that bills a cache read below plain input gets `deferred`, because an early rewrite costs money there. A local provider, or one with no prompt cache, gets `now`: nothing is billed for the lost cache, and space in the context window is what runs short. An agent can also ask for one eviction to happen at once with `when: "now"` on the call, for example when its window is nearly full.
+A pending eviction does not wait for a full window. It is applied before the run would compact, and whenever the context is near its limit, whatever the state of the cache. The run then decides whether it still has to compact.
+
+When `apply` is not set, the provider serving the run decides. A provider that bills a cache read below plain input gets `deferred`, because an early rewrite costs money there. A local provider, or one with no prompt cache, gets `now`: nothing is billed for the lost cache, and space in the context window is what runs short. An agent can also ask for one eviction to happen at once with `when: "now"` on the call, for example to make room for a large result it is about to fetch.
 
 #### When it helps
 
@@ -218,7 +223,7 @@ Each eviction emits a `context_evict` event twice, on the run's stream and in it
 
 - `phase` — `requested` (the agent asked) or `applied` (the text was replaced by stubs). With `deferred`, the second can come much later than the first.
 - `tool_use_ids` — the tool calls whose results are concerned.
-- `reason` — the agent's words, when it gave any.
+- `reason` — the agent's words, when it gave any: the first line only, cut at a word boundary to about 200 characters.
 - `trigger` — who asked; `self` is the agent itself.
 - `now` — on `requested`, the agent asked for an immediate eviction.
 - `freed_chars` — on `applied`, the characters removed, less the stubs put in their place.

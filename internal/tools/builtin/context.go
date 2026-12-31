@@ -137,31 +137,54 @@ type BuildInfo struct {
 // opening of "Runtime introspection." told an agent nothing it could act on, so
 // it never called the tool that holds its tools' call formats and its scopes.
 // Keep the first sentence under the inventory's 120-byte cap.
-const contextDescription = `Runtime and self introspection, with call instructions for all your tools (op=help) and your scopes (op=permissions). ` +
+//
+// Built from pieces because a run without the context.evict grant is sent the
+// plain variant (contextWithoutEvict).
+const contextDescription = contextDescOps + `, context_items, evict` + contextDescBody +
+	`op=context_items lists the largest tool results in your context and op=evict {handles} takes them out. ` +
+	`Every op except compact and evict (which shrink this run's own context)` + contextDescTail
+
+const contextDescriptionPlain = contextDescOps + contextDescBody +
+	`Every op except compact (which distils this run's own context)` + contextDescTail
+
+const contextDescOps = `Runtime and self introspection, with call instructions for all your tools (op=help) and your scopes (op=permissions). ` +
 	`Before a tool's first call, op=help with topic=<Tool> (or <Tool>/<op>) returns its exact arguments and an example; op=self says who you are. ` +
 	`Do NOT use it to browse or read past chats — that is History. ` +
 	`Also answers "what tools do I have? what other agents exist? what's my def's lineage and evaluation history? ` +
 	`what runtime concepts and recipes does loomcycle document? what time is it / how long have I been running?". ` +
-	`Operations: self, tools, guide, doc, permissions, agents, lineage, evaluations, channels, help, time, compact, state, capabilities, can, reach, wait, context_items, evict. ` +
+	`Operations: self, tools, guide, doc, permissions, agents, lineage, evaluations, channels, help, time, compact, state, capabilities, can, reach, wait`
+
+const contextDescBody = `. ` +
 	`op=can answers "may I do this?" (an action on a resource) from your access rules before you try it, and op=reach lists what of one type your rules allow and deny. ` +
 	`op=guide is a compact "how to call your tools" digest — per tool the op enum + required args + a usage hint — the fast way to avoid tool-call mistakes. ` +
 	`Use op=capabilities to find out what this deployment actually supports (vector/full-text memory, SQL memory, ` +
 	`documents, bash, sandbox, scheduler, webhooks, search providers, consolidation) BEFORE calling something that ` +
 	`would only refuse. ` +
 	`op=wait {ms, reason?} blocks this one call for up to ms (capped by the operator) when you are waiting on something outside loomcycle, such as CI, instead of checking again and again; ` +
-	`it ends early on a runtime pause or when input for this run arrives, answers {waited_ms, ended_by: time|pause|steer, now}, and your run keeps its concurrency slot while it waits. ` +
-	`If your definition allows it, op=context_items lists the largest tool results in your context and op=evict {handles} takes them out. ` +
-	`Every op except compact and evict (which shrink this run's own context) is read-only: no storage writes, no network calls. ` +
+	`it ends early on a runtime pause or when input for this run arrives, answers {waited_ms, ended_by: time|pause|steer, now}, and your run keeps its concurrency slot while it waits. `
+
+const contextDescTail = ` is read-only: no storage writes, no network calls. ` +
 	`Useful for self-evolving agents that build their own task plans and want to inspect ` +
 	`their environment before deciding what to do. ` +
 	`Tip: start with op=help (no topic) to see the topic index, then op=help with topic=<name> ` +
 	`for narrative guidance on cross-cutting patterns like scopes, sub-agents, experimentation. ` +
 	`Or op=help with query=<text> to search topic sections directly, then fetch the winning topic.`
 
-const contextInputSchema = `{
+const contextInputSchema = contextSchemaOps + `,"context_items","evict"` + contextSchemaBody +
+	`wait: what you are waiting for, kept in the result. evict: why these results are no longer needed, kept to about 200 characters."},
+    "handles":         {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string"}, "description": "evict only (required): handles from op=context_items."},
+    "when":            {"type": "string", "enum": ["now"], "description": "evict only: \"now\" = before the next model call, even if that wastes the prompt cache."},
+    "limit":           {"type": "integer", "minimum": 1, "maximum": 100, "description": "context_items only: how many to list (default 20)."}` + contextSchemaTail
+
+const contextInputSchemaPlain = contextSchemaOps + contextSchemaBody +
+	`wait only: what you are waiting for, kept in the result."}` + contextSchemaTail
+
+const contextSchemaOps = `{
   "type": "object",
   "properties": {
-    "op":              {"type": "string", "enum": ["self","tools","guide","doc","permissions","agents","lineage","evaluations","channels","help","time","compact","state","capabilities","can","reach","wait","context_items","evict"], "description": "Which introspection op to run."},
+    "op":              {"type": "string", "enum": ["self","tools","guide","doc","permissions","agents","lineage","evaluations","channels","help","time","compact","state","capabilities","can","reach","wait"`
+
+const contextSchemaBody = `], "description": "Which introspection op to run."},
     "name":            {"type": "string", "description": "doc only: the tool name to fetch detailed docs for."},
     "prefix":          {"type": "string", "description": "agents / channels: optional name prefix filter."},
     "def_id":          {"type": "string", "description": "lineage / evaluations: the agent_defs row id to inspect. Use Context.agents to discover def_ids first."},
@@ -174,10 +197,9 @@ const contextInputSchema = `{
     "queries":         {"type": "array", "maxItems": 32, "description": "can only: up to 32 questions at once, each {action, resource}, instead of action + resource.", "items": {"type": "object", "properties": {"action": {"type": "string"}, "resource": {"type": "object", "properties": {"type": {"type": "string"}, "id": {"type": "string"}}, "required": ["type"], "additionalProperties": false}}, "required": ["action", "resource"], "additionalProperties": false}},
     "type":            {"type": "string", "description": "reach only: the resource type to list your allow and deny patterns for (agent, tool, volume, ...)."},
     "ms":              {"type": "integer", "minimum": 1, "description": "wait only (required): milliseconds to wait. Above the operator's cap it is clamped to the cap, reported as clamped_to_ms."},
-    "reason":          {"type": "string", "maxLength": 200, "description": "wait: what you are waiting for, kept in the result. evict: why these results are no longer needed, kept to about 200 characters."},
-    "handles":         {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string"}, "description": "evict only (required): handles from op=context_items."},
-    "when":            {"type": "string", "enum": ["now"], "description": "evict only: \"now\" = before the next model call, even if that wastes the prompt cache."},
-    "limit":           {"type": "integer", "minimum": 1, "maximum": 100, "description": "context_items only: how many to list (default 20)."}
+    "reason":          {"type": "string", "maxLength": 200, "description": "`
+
+const contextSchemaTail = `
   },
   "required": ["op"],
   "additionalProperties": false
@@ -808,7 +830,7 @@ func (c *Context) execTools(ctx context.Context) (tools.Result, error) {
 		}
 		out = append(out, toolSummary{
 			Name:            name,
-			Description:     t.Description(),
+			Description:     contextToolFor(ctx, t).Description(),
 			SideEffectClass: sideEffectClassFor(name),
 		})
 	}
@@ -899,6 +921,7 @@ func (c *Context) execDoc(ctx context.Context, in contextInput) (tools.Result, e
 			// can't actually call.
 			return errPermission(fmt.Sprintf("doc: tool %q is not in this agent's tools", in.Name), "Describe only a tool from op=tools; ask an operator to grant this one if you need it."), nil
 		}
+		t = contextToolFor(ctx, t)
 		schema := t.InputSchema()
 		out := map[string]any{
 			"name":              t.Name(),

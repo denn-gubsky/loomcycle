@@ -11,9 +11,9 @@ Only **tool results** are listed, because nothing else can be evicted. The
 system prompt, the user's messages, your own text and the inputs of your tool
 calls always stay.
 
-It works only when your definition has a `context.evict` block, or your parent
-passed its own on to you: `self` then shows `context_policy.evict`. It lists
-your own run's results, never those of a sub-agent.
+It works only when `self` shows an `eviction` entry: your definition has a
+`context.evict` block, or your parent or the caller of your run gave you one.
+It lists your own run's results, never those of a sub-agent.
 
 ## Arguments
 
@@ -24,8 +24,14 @@ your own run's results, never those of a sub-agent.
 `{items, stats, note}`. Each of `items` is:
 
 - `handle` — the name to give `evict`. It stays the same for the whole run.
-- `tool`, `input` — the tool that was called and a one-line summary of the call.
+- `tool` — the tool that was called.
+- `input` — the call's input as compact JSON, `op` first when there is one, cut
+  when long. Absent for a call without arguments, and always for `CredentialDef`
+  and `Crypto`, whose inputs can hold secrets.
 - `chars` — the size of the result's text now in your context.
+- `images` — how many pictures the result carries, when it has any. They count
+  toward its place in the list and leave with it, so a result with few `chars`
+  can still be a large one.
 - `calls_ago` — how many model calls ago the result arrived.
 - `evicted: true` — already replaced by a stub. `pending: true` — an eviction
   is asked for and not yet done. Both are absent otherwise.
@@ -51,8 +57,8 @@ Find the two results that take the most room:
 
 ```json result
 {"items": [
-   {"handle": "r7c1e0b52", "tool": "Read", "input": "path=logs/build.txt", "chars": 48210, "calls_ago": 9},
-   {"handle": "ra93f4d08", "tool": "WebFetch", "input": "url=https://example.com/spec", "chars": 31877, "calls_ago": 4}],
+   {"handle": "r7c1e0b52", "tool": "Read", "input": "{\"path\":\"logs/build.txt\"}", "chars": 48210, "calls_ago": 9},
+   {"handle": "ra93f4d08", "tool": "WebFetch", "input": "{\"url\":\"https://example.com/spec\"}", "chars": 31877, "calls_ago": 4}],
  "stats": {"evicted_results": 0, "evicted_chars": 0, "pending_results": 0, "evictable_chars": 96400},
  "note": "To take out results you no longer need, call Context op=evict handles:[\"...\"] with their handles."}
 ```

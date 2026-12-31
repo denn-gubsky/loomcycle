@@ -641,7 +641,7 @@ func (a *runAdmission) buildOptions() {
 		Provider:            a.provider,
 		Model:               a.model,
 		PriceCall:           s.priceCallFor(a.loopCtx, a.effectiveTenantID),
-		Tools:               a.allowedTools,
+		Tools:               builtin.ContextToolForRun(a.allowedTools, a.mergedContext),
 		Dispatcher:          a.dispatcher,
 		Segments:            injectMetadataSegments(a.segments, a.provider.Capabilities().MetadataViaInput, a.in.Metadata, a.in.PayloadMetadata),
 		PriorMessages:       a.priorMessages,

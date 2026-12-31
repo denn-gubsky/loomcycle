@@ -111,4 +111,5 @@ per spawn without editing their defs.
 - `Context op=compact` — self-compact now.
 - `Context op=evict` — take single tool results out instead, for an agent whose
   definition has a `context.evict` block (`Context help(topic="Context/evict")`).
+  What an agent let go is taken out before a compaction is considered.
 - `Context help(topic="sampling")` — the per-agent block this mirrors.

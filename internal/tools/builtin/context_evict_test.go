@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -44,7 +45,7 @@ func evictCtx(f *fakeEvictor) context.Context { return tools.WithContextEvictor(
 func TestContextItems_ListsTheRunsResultsWithStats(t *testing.T) {
 	f := &fakeEvictor{
 		items: []tools.ContextItem{
-			{Handle: "r00000001", Tool: "Read", Input: "path=a.txt", Chars: 900, CallsAgo: 3},
+			{Handle: "r00000001", Tool: "Read", Input: `{"path":"a.txt"}`, Chars: 900, Images: 2, CallsAgo: 3},
 			{Handle: "r00000002", Tool: "Grep", Chars: 40, CallsAgo: 1, Pending: true},
 		},
 		stats: tools.EvictStats{EvictedResults: 2, EvictedChars: 70, PendingResults: 1, EvictableChars: 940},
@@ -57,7 +58,7 @@ func TestContextItems_ListsTheRunsResultsWithStats(t *testing.T) {
 		t.Errorf("limit = %d, want the default 20", f.limit)
 	}
 	want := []any{
-		map[string]any{"handle": "r00000001", "tool": "Read", "input": "path=a.txt", "chars": 900.0, "calls_ago": 3.0},
+		map[string]any{"handle": "r00000001", "tool": "Read", "input": `{"path":"a.txt"}`, "chars": 900.0, "images": 2.0, "calls_ago": 3.0},
 		map[string]any{"handle": "r00000002", "tool": "Grep", "chars": 40.0, "calls_ago": 1.0, "pending": true},
 	}
 	if !reflect.DeepEqual(out["items"], want) {
@@ -124,6 +125,33 @@ func TestContextEvict_NothingAcceptedSaysSo(t *testing.T) {
 	_, res := callContext(t, &Context{}, evictCtx(f), `{"op":"evict","handles":["r00000009"]}`)
 	if !strings.Contains(res.Text, `"accepted":[]`) || !strings.Contains(res.Text, "Nothing to evict") {
 		t.Errorf("answer = %s", res.Text)
+	}
+}
+
+func TestContextEvict_SaysWhatWasTooSmallAndWhatIsFreed(t *testing.T) {
+	const small = "2 not evicted (too_small): the result is no longer than the stub"
+	for _, tc := range []struct {
+		name     string
+		outcome  tools.EvictOutcome
+		contains []string
+		absent   string
+	}{
+		{"beside an accepted one", tools.EvictOutcome{Accepted: []string{"r00000001"}, Applied: "next_call", TooSmall: []string{"r00000002", "r00000003"}, Chars: 840},
+			[]string{"Accepted 1, freeing 840 characters net of the stubs", small, `"too_small":["r00000002","r00000003"]`}, "Nothing"},
+		{"alone", tools.EvictOutcome{TooSmall: []string{"r00000002", "r00000003"}},
+			[]string{"Nothing was evicted.", small}, "already evicted or names no tool result"},
+		{"none", tools.EvictOutcome{Accepted: []string{"r00000001"}, Applied: "next_call", Chars: 840},
+			[]string{"Accepted 1"}, "too_small"},
+	} {
+		_, res := callContext(t, &Context{}, evictCtx(&fakeEvictor{outcome: tc.outcome}), `{"op":"evict","handles":["r00000001"]}`)
+		for _, want := range tc.contains {
+			if !strings.Contains(res.Text, want) {
+				t.Errorf("%s: answer lacks %q: %s", tc.name, want, res.Text)
+			}
+		}
+		if strings.Contains(res.Text, tc.absent) {
+			t.Errorf("%s: answer holds %q: %s", tc.name, tc.absent, res.Text)
+		}
 	}
 }
 
@@ -226,6 +254,67 @@ func TestContextEviction_SchemaMatchesTheOps(t *testing.T) {
 	for _, op := range []string{"context_items", "evict"} {
 		if !strings.Contains(contextDescription, op) {
 			t.Errorf("the description does not list %s", op)
+		}
+	}
+}
+
+// Every agent holds Context, so a byte added to its definition is sent on
+// every model call of every agent, and costs each cached prompt one miss. An
+// agent that may not evict must be shown the definition from before the
+// eviction ops existed. The lengths and hashes are that definition's; change
+// them only with a change meant for every agent.
+func TestContextTool_DefinitionWithoutTheEvictGrantIsUnchanged(t *testing.T) {
+	tool := &Context{}
+	for name, cx := range map[string]*config.Context{"no context block": nil, "a block without evict": {}} {
+		shown := ContextToolForRun([]tools.Tool{&Read{}, tool}, cx)[1]
+		for part, tc := range map[string]struct {
+			got  string
+			size int
+			sum  string
+		}{
+			"description": {shown.Description(), 2128, "2480ee27397a7dc103d6b5e270021eb0410c784c6ece720f2079d92160b4a66e"},
+			"schema":      {string(shown.InputSchema()), 3159, "cddd9e6fe32d39e870e5401c66a7f2b4f4f2b4d4e04c9062a0b2e2a87afb5146"},
+		} {
+			if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(tc.got))); len(tc.got) != tc.size || sum != tc.sum {
+				t.Errorf("%s: the %s is %d bytes (%s), want %d (%s)", name, part, len(tc.got), sum, tc.size, tc.sum)
+			}
+		}
+		if _, ok := shown.(tools.HelpIndex); !ok {
+			t.Errorf("%s: the tool shown no longer serves help, so no tool gets a help pointer", name)
+		}
+	}
+}
+
+func TestContextToolForRun_GrantShowsTheEvictOpsAndKeepsTheCallersList(t *testing.T) {
+	tool := &Context{}
+	in := []tools.Tool{tool}
+	if got := ContextToolForRun(in, &config.Context{Evict: &config.ContextEvict{}})[0]; got != tools.Tool(tool) {
+		t.Errorf("a granted run is shown %T", got)
+	}
+	ContextToolForRun(in, nil)
+	if in[0] != tools.Tool(tool) {
+		t.Error("the caller's list, which the dispatcher is built from, was changed")
+	}
+}
+
+// op=doc, op=tools and op=guide answer about the tool the model holds.
+func TestContextDoc_DescribesEvictionOnlyToARunWithTheGrant(t *testing.T) {
+	c := &Context{}
+	c.Tools = []tools.Tool{c}
+	for _, granted := range []bool{false, true} {
+		cx := &config.Context{}
+		if granted {
+			cx.Evict = &config.ContextEvict{}
+		}
+		ctx := tools.UpdateRunPolicy(waitCtx(), func(p *tools.RunPolicy) { p.Tools, p.Context = []string{"Context"}, cx })
+		for _, call := range []string{`{"op":"doc","name":"Context"}`, `{"op":"tools"}`, `{"op":"guide"}`} {
+			out, res := callContext(t, c, ctx, call)
+			if res.IsError {
+				t.Fatal(res.Text)
+			}
+			if got := strings.Contains(res.Text, "context_items"); got != granted {
+				t.Errorf("granted=%v: %s mentions the eviction ops = %v: %v", granted, call, got, out)
+			}
 		}
 	}
 }

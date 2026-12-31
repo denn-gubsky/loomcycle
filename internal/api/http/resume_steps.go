@@ -919,7 +919,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		Provider:            provider,
 		Model:               model,
 		PriceCall:           s.priceCallFor(loopCtx, run.TenantID),
-		Tools:               allowedTools,
+		Tools:               builtin.ContextToolForRun(allowedTools, runCfg.Context),
 		Dispatcher:          dispatcher,
 		Segments:            segments,
 		PriorMessages:       priorMessages,

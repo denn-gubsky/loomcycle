@@ -8045,7 +8045,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		Provider:            provider,
 		Model:               model,
 		PriceCall:           s.priceCallFor(ctx, parentIdentity.TenantID),
-		Tools:               subTools,
+		Tools:               builtin.ContextToolForRun(subTools, childPolicy.Context),
 		Dispatcher:          subDispatcher,
 		Segments:            segs,
 		OnEvent:             subEmit,

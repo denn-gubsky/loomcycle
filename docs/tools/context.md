@@ -20,12 +20,12 @@ An agent whose definition has a [`context.evict` block](../configuration/context
 
 ```json
 {"items":[{"handle":"r1a2b3c4d","tool":"Document","input":"{\"op\":\"query_documents\",...}",
-           "chars":11700,"calls_ago":14,"evicted":false,"pending":false}],
+           "chars":11700,"calls_ago":14}],
  "stats":{"evicted_results":0,"evicted_chars":0,"pending_results":0,"evictable_chars":48000},
  "note":"..."}
 ```
 
-A **handle** names one result. `chars` is the size of its text in the context, `calls_ago` how many model calls ago it arrived. `pending` means an eviction was asked for and is not yet done.
+A **handle** names one result. `chars` is the size of its text in the context, `calls_ago` how many model calls ago it arrived. `input` is the call's input as compact JSON, `op` first when there is one, cut when long; it is never shown for `CredentialDef` and `Crypto`, whose inputs can hold secrets. Three more fields appear only when they apply: `images` (how many pictures the result carries; they count toward its place in the list and leave with it), `"pending":true` (an eviction was asked for and is not yet done) and `"evicted":true` (a stub stands there now).
 
 **`op=evict`** evicts results by handle:
 
@@ -33,15 +33,23 @@ A **handle** names one result. `chars` is the size of its text in the context, `
 {"op":"evict","handles":["r1a2b3c4d"],"reason":"no longer needed","when":"now"}
 ```
 
-`handles` is required (1 to 50). `reason` is optional, quoted in the stub and cut at 200 characters. `when` is optional and takes only `"now"`, which replaces the text before the next model call. The answer:
+`handles` is required (1 to 50). `reason` is optional and quoted in the stub: only its first line is kept, cut at a word boundary to about 200 characters. `when` is optional and takes only `"now"`, which replaces the text before the next model call. The answer:
 
 ```json
-{"accepted":["r1a2b3c4d"],"applied":"next_call","already_evicted":[],"unknown":[],"chars":11700,"note":"..."}
+{"accepted":["r1a2b3c4d"],"applied":"next_call","chars":11540,"note":"..."}
 ```
 
-`applied` is `next_call` or `deferred`; `already_evicted` and `unknown` list handles that needed nothing or name no result, without stopping the others. When the text is replaced, and why it may wait, is in [the configuration page](../configuration/context-and-compaction.md#when-the-text-is-replaced-and-what-it-costs).
+`applied` is `next_call` or `deferred`; `chars` is the text freed, net of the stubs. Three lists appear only when they hold something, and none of them stops the other handles: `already_evicted` (needed nothing), `unknown` (names no result) and `too_small` (the result is no longer than the stub that would replace it, so it stays). When the text is replaced, and why it may wait, is in [the configuration page](../configuration/context-and-compaction.md#when-the-text-is-replaced-and-what-it-costs).
 
-Both are refused when the definition has no `context.evict` block, when the run uses `context.mode: stateful`, and outside an agent run (the MCP `context` tool refuses them).
+Both are refused when the run has no `context.evict` block, when it uses `context.mode: stateful`, for a `code-js` agent, and outside an agent run (the MCP `context` tool refuses them). A run without the block is also not shown the two operations in the `Context` tool's definition, so they cost its prompt nothing.
+
+**`op=self`** says whether a run can evict. Its `eviction` entry is present only on a run where the two operations work:
+
+```json
+"eviction": {"evicted_results":3,"evicted_chars":41200,"pending_results":1,"evictable_chars":18500}
+```
+
+It counts the results evicted and the characters that freed, the evictions still pending, and the tool-result text still in the context in full. `context_policy.evict` is the setting only: a stateful or `code-js` run can show it and is still refused.
 
 ## `Context op=capabilities` — what this deployment supports (v1.34.0)
 
