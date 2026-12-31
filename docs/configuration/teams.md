@@ -365,6 +365,27 @@ curl "…/v1/walks?label=project:p-17&status=running"
   `next_cursor` is the end.
 - A row has the walk's `terminal`, not its final text: read the run for that.
 
+**The walks of one task.** A walk started with `board_chunk_id` is found by that chunk,
+with no label:
+
+```sh
+curl "…/v1/walks?board_chunk_id=3f2a…&board_scope=tenant&team=dev-team"
+```
+
+- It lists every walk that was started on the chunk, so a task that was walked three times
+  has three rows. A start that found the task already at an end state is a row too.
+- `board_scope` (`agent`, `user` or `tenant`) is optional and is refused without
+  `board_chunk_id`.
+- How often the work was sent back is in each row's `team_progress.takes`: add up `taken`
+  for the transitions you count as returns, for example those whose `on` starts with
+  `pushback:`. Only transitions with a `max_takes` are there. A return refused because its
+  limit was used up is not counted.
+- Unlike a label, the chunk is written by the server, from the start itself. It is not in
+  `parent_context` of the walk's own row, only of its members'.
+- Nothing is indexed by chunk: the server looks through the walks you may read. Name the
+  `team` too when a tenant has very many.
+- A server older than this filter ignores it and lists every walk.
+
 **Which walks need a person.** A walk's row, here and in `GET /v1/runs/{run_id}`, has
 `needs_person` while a run in the walk waits for one:
 

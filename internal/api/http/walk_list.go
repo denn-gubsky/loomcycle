@@ -46,6 +46,8 @@ func (s *Server) listWalks(ctx context.Context, f connector.WalkFilter) ([]store
 // time.
 //
 //   - ?label=name:value, repeated: a walk that has every one of them.
+//   - ?board_chunk_id=: the walks started on that Document chunk, with
+//     ?board_scope= (agent, user or tenant) to name the chunk's scope too.
 //   - ?team=, ?status= (repeated, any of them), ?tenant= (admin only).
 //   - ?limit= (1..100, default 50), ?cursor= (the previous page's next_cursor).
 //
@@ -59,7 +61,8 @@ func (s *Server) handleListWalks(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_filter", err.Error())
 		return
 	}
-	f := connector.WalkFilter{Team: q.Get("team"), Labels: labels, Statuses: splitQueryList(q["status"]), Tenant: q.Get("tenant"), Cursor: q.Get("cursor")}
+	f := connector.WalkFilter{Team: q.Get("team"), Labels: labels, Statuses: splitQueryList(q["status"]),
+		BoardChunkID: q.Get("board_chunk_id"), BoardScope: q.Get("board_scope"), Tenant: q.Get("tenant"), Cursor: q.Get("cursor")}
 	if v := q.Get("limit"); v != "" {
 		if f.Limit, err = strconv.Atoi(v); err != nil || f.Limit == 0 {
 			f.Limit = -1 // refused below, with the bounds

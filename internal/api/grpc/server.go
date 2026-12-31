@@ -730,7 +730,8 @@ func (s *Server) ListChildRuns(ctx context.Context, req *loomcyclepb.ListChildRu
 // ListWalks mirrors HTTP's GET /v1/walks: team walks, newest first, a page at a
 // time, those the caller may read.
 func (s *Server) ListWalks(ctx context.Context, req *loomcyclepb.ListWalksRequest) (*loomcyclepb.ListWalksResponse, error) {
-	in := connector.WalkFilter{Team: req.GetTeam(), Labels: req.GetLabels(), Statuses: req.GetStatuses(), Limit: int(req.GetLimit()), Cursor: req.GetCursor()}
+	in := connector.WalkFilter{Team: req.GetTeam(), Labels: req.GetLabels(), Statuses: req.GetStatuses(), Limit: int(req.GetLimit()), Cursor: req.GetCursor(),
+		BoardChunkID: req.GetBoardChunkId(), BoardScope: req.GetBoardScope()}
 	f, limit, err := in.ForStore()
 	if errors.Is(err, store.ErrInvalidRunCursor) {
 		return nil, status.Error(codes.InvalidArgument, "cursor must be a next_cursor this RPC returned")
