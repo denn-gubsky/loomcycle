@@ -276,16 +276,18 @@ Eviction helps a long run whose context is mostly large results that are each us
 
 #### On the stream and in the transcript
 
-Each eviction emits a `context_evict` event twice, on the run's stream and in its transcript:
+An eviction the agent asks for emits a `context_evict` event twice, on the run's stream and in its transcript:
 
 ```json
 {"type":"context_evict","context_evict":{"phase":"requested","tool_use_ids":["toolu_..."],"reason":"no longer needed","trigger":"self","now":true}}
 {"type":"context_evict","context_evict":{"phase":"applied","tool_use_ids":["toolu_..."],"reason":"no longer needed","trigger":"self","freed_chars":12345}}
 ```
 
+An eviction the runtime makes on its own emits only the second, `applied`: what it picks is worked out again at every model call, so nothing is recorded until the text is replaced.
+
 - `phase` — `requested` (the agent asked) or `applied` (the text was replaced by stubs). With `deferred`, the second can come much later than the first.
 - `tool_use_ids` — the tool calls whose results are concerned.
-- `reason` — the agent's words, when it gave any: the first line only, cut at a word boundary to about 200 characters.
-- `trigger` — who asked; `self` is the agent itself.
+- `reason` — the agent's words, when it gave any: the first line only, cut at a word boundary to about 200 characters. For the runtime's own evictions, `older than N model calls` or `a newer result of the same call follows`; empty for `duplicate`.
+- `trigger` — who chose the results: `self` (the agent, with `Context op=evict`), `policy` (`tool_results`, by age and size), `duplicate` (a repeated call returned the same text) or `superseded` (a repeated read returned newer text).
 - `now` — on `requested`, the agent asked for an immediate eviction.
 - `freed_chars` — on `applied`, the characters removed, less the stubs put in their place.
