@@ -325,7 +325,11 @@ concurrency, lanes, pools, build info) or another tenant's. Without it a
 With no `LOOMCYCLE_AUTH_TOKEN`, no `principals:` in the config and no
 admin-scoped OperatorTokenDef, the server runs in **open mode**: every
 route is served with no bearer, and it refuses to start on an address
-beyond loopback unless `LOOMCYCLE_ALLOW_OPEN_MODE=1`. Any one of the
+beyond loopback unless `LOOMCYCLE_ALLOW_OPEN_MODE=1`. HTTP and gRPC both
+refuse an open-mode request for a host name that is not loopback, the
+listener's own address or the `LOOMCYCLE_PUBLIC_URL` host
+(`open_mode_cross_site`), with that opt-in set too: a client that calls by a
+container's service name or a LAN address needs a token. Any one of the
 three turns authentication on. A declared principal counts even when its
 `token_env` is empty at boot: it authenticates nobody, but the server
 still requires a bearer. Only a principal with `substrate:admin` can mint

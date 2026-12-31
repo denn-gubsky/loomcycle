@@ -132,6 +132,10 @@ type Server struct {
 	authConfigured func(context.Context) bool
 	// guard is Config.Guard.
 	guard *authguard.Guard
+	// listenAddr and publicURL are the names an open-mode call may use besides
+	// loopback (openModeRefusal).
+	listenAddr string
+	publicURL  string
 
 	// Build identifiers (set at link time in main.go). Surfaced via
 	// Health(). Empty fallbacks are fine — adapters don't depend on
@@ -200,7 +204,12 @@ type Config struct {
 	AuthConfigured func(context.Context) bool
 	// Guard is the HTTP server's limit on wrong bearers, so an address's
 	// failures count across both transports. nil limits nothing.
-	Guard       *authguard.Guard
+	Guard *authguard.Guard
+	// ListenAddr is this listener's own address and PublicURL the server's
+	// public base URL. In open mode a call must name one of their hosts, or a
+	// loopback one; with auth on neither is read.
+	ListenAddr  string
+	PublicURL   string
 	BuildCommit string
 	BuildTime   string
 	// RunLive reports whether a run is in flight on this replica — HTTP's
@@ -244,6 +253,8 @@ func New(cfg Config) *Server {
 		aclModeFor:        cfg.ACLModeFor,
 		authConfigured:    cfg.AuthConfigured,
 		guard:             cfg.Guard,
+		listenAddr:        cfg.ListenAddr,
+		publicURL:         cfg.PublicURL,
 		buildCommit:       cfg.BuildCommit,
 		buildTime:         cfg.BuildTime,
 		startedAt:         time.Now(),
@@ -1020,7 +1031,9 @@ func validIdent(s string) bool {
 
 // UnaryAuthInterceptor enforces bearer-token auth on every unary RPC
 // EXCEPT Health. Mirrors the HTTP middleware's behaviour:
-//   - Empty AuthToken → open mode (matches LOOMCYCLE_AUTH_TOKEN unset).
+//   - Empty AuthToken → open mode (matches LOOMCYCLE_AUTH_TOKEN unset), which
+//     serves local, same-origin calls only, Health included, as HTTP's guard
+//     holds /healthz to the Host check (openmode_guard.go).
 //   - Token mismatch → codes.Unauthenticated.
 //   - Constant-time compare prevents a timing oracle.
 //
@@ -1029,6 +1042,9 @@ func validIdent(s string) bool {
 func (s *Server) UnaryAuthInterceptor() googlegrpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *googlegrpc.UnaryServerInfo, handler googlegrpc.UnaryHandler) (any, error) {
 		if info.FullMethod == healthFullMethod {
+			if err := s.openModeRefusal(ctx); err != nil && s.inOpenMode(ctx) {
+				return nil, err
+			}
 			return handler(ctx, req)
 		}
 		authedCtx, err := s.authenticate(ctx)
@@ -1053,6 +1069,9 @@ func (s *Server) UnaryAuthInterceptor() googlegrpc.UnaryServerInterceptor {
 func (s *Server) StreamAuthInterceptor() googlegrpc.StreamServerInterceptor {
 	return func(srv any, ss googlegrpc.ServerStream, info *googlegrpc.StreamServerInfo, handler googlegrpc.StreamHandler) error {
 		if info.FullMethod == healthFullMethod {
+			if err := s.openModeRefusal(ss.Context()); err != nil && s.inOpenMode(ss.Context()) {
+				return err
+			}
 			return handler(srv, ss)
 		}
 		authedCtx, err := s.authenticate(ss.Context())
@@ -1101,19 +1120,18 @@ func (s *Server) modeFor(tenant string) authz.Mode {
 }
 
 // authenticate is the shared auth path for both interceptors (RFC L).
-// Open mode → pass through. Otherwise resolve the bearer to a principal
-// (stamped into the returned ctx so gRPC runs flow authoritatively
-// through RunOnce), falling back to the legacy constant-time AuthToken
-// compare when no resolver is wired.
+// Open mode → pass through, once the call is local (openModeRefusal).
+// Otherwise resolve the bearer to a principal (stamped into the returned ctx
+// so gRPC runs flow authoritatively through RunOnce), falling back to the
+// legacy constant-time AuthToken compare when no resolver is wired.
 func (s *Server) authenticate(ctx context.Context) (context.Context, error) {
 	// Open-mode decision, mirroring the HTTP middleware. No principal, so no
 	// set: every question is decided as compat, stamped as the HTTP
 	// middleware stamps it.
-	if s.authConfigured != nil {
-		if !s.authConfigured(ctx) {
-			return authz.WithMode(ctx, authz.ModeCompat), nil
+	if s.inOpenMode(ctx) {
+		if err := s.openModeRefusal(ctx); err != nil {
+			return nil, err
 		}
-	} else if s.authToken == "" {
 		return authz.WithMode(ctx, authz.ModeCompat), nil
 	}
 	bearer, ok := bearerFromMetadata(ctx)
