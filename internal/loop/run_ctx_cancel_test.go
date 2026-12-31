@@ -42,7 +42,7 @@ func (p *cutStreamProvider) Call(ctx context.Context, _ providers.Request) (<-ch
 		}
 		<-ctx.Done()
 		if p.errFrame {
-			ch <- providers.Event{Type: providers.EventError, Error: "stub: read body: " + ctx.Err().Error()}
+			ch <- providers.NewStreamReadError(ctx, "stub", ctx.Err()).Event()
 		}
 	}()
 	return ch, nil

@@ -200,7 +200,7 @@ func TestModelCallSpan_EndsAsAnErrorWhenTheCallFails(t *testing.T) {
 		{"call refused", &streamingProvider{err: errors.New("anthropic 400: bad request")}},
 		{"in-stream error", &streamingProvider{events: []providers.Event{
 			{Type: providers.EventText, Text: "par"},
-			{Type: providers.EventError, Error: "anthropic 400: bad request"},
+			providers.NewStreamProviderError("anthropic", 400, "anthropic 400: bad request").Event(),
 		}}},
 		{"stream closed unfinished", &streamingProvider{events: []providers.Event{{Type: providers.EventText, Text: "par"}}}},
 	} {

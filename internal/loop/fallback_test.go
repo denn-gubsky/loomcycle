@@ -441,7 +441,7 @@ func TestFallback_StreamMidErrorTriggers(t *testing.T) {
 		responses: [][]providers.Event{
 			{
 				{Type: providers.EventText, Text: "starting..."},
-				{Type: providers.EventError, Error: "anthropic 503: stream interrupted"},
+				providers.NewStreamProviderError("anthropic", 503, "anthropic 503: stream interrupted").Event(),
 			},
 		},
 	}
@@ -668,7 +668,7 @@ func TestFallback_PartialStreamReasoning_NeverReachesMessages(t *testing.T) {
 		responses: [][]providers.Event{
 			{
 				{Type: providers.EventText, Text: "starting..."},
-				{Type: providers.EventError, Error: "gemini 503: stream interrupted mid-response"},
+				providers.NewStreamProviderError("gemini", 503, "gemini 503: stream interrupted mid-response").Event(),
 			},
 		},
 	}
