@@ -3279,6 +3279,28 @@ type Context struct {
 	// consolidator's whole/batched extraction retains. Off (nil/false) = today's
 	// behavior. Content-identifying — a fork that flips it mints a distinct hash.
 	HarvestToMemory *bool `json:"harvest_to_memory,omitempty" yaml:"harvest_to_memory"`
+	// Evict lets the agent take tool results out of its own context (RFC JN):
+	// with the block present, even empty, Context op=context_items and
+	// op=evict work for the run; without it they are refused. nil = today's
+	// behavior, byte-identical. Content-identifying, like the rest of the block.
+	Evict *ContextEvict `json:"evict,omitempty" yaml:"evict"`
+}
+
+// Values of ContextEvict.Apply.
+const (
+	ContextEvictApplyDeferred = "deferred"
+	ContextEvictApplyNow      = "now"
+)
+
+// ContextEvict is the `context.evict:` block (RFC JN). Its presence is the
+// grant; its fields tune how an eviction is carried out.
+type ContextEvict struct {
+	// Apply says when an eviction replaces the text: "deferred" waits for a
+	// moment that does not waste the prompt cache, "now" replaces it before
+	// the next model call. nil = the serving provider's default: deferred
+	// where a cache read is billed below plain input, now for a local
+	// provider and for one with no prompt cache.
+	Apply *string `json:"apply,omitempty" yaml:"apply"`
 }
 
 // Context mode values.

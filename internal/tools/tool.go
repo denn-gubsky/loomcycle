@@ -1325,6 +1325,83 @@ func CompactRequest(ctx context.Context) *atomic.Bool {
 	return v
 }
 
+// --- Eviction of tool results (RFC JN) -----------------------------------
+
+// ContextItem is one tool result in the run's context, as Context
+// op=context_items lists it.
+type ContextItem struct {
+	// Handle names the result to Context op=evict. It is derived from the
+	// tool_use id, so it is the same after a resume.
+	Handle string `json:"handle"`
+	// Tool is the tool that produced the result.
+	Tool string `json:"tool"`
+	// Input is a one-line summary of the call's input.
+	Input string `json:"input,omitempty"`
+	// Chars is the size of the result's text now in context.
+	Chars int `json:"chars"`
+	// CallsAgo is how many model calls ago the result entered the context.
+	CallsAgo int `json:"calls_ago"`
+	// Evicted is true once the text is a stub; Pending while an eviction is
+	// requested and not yet applied.
+	Evicted bool `json:"evicted,omitempty"`
+	Pending bool `json:"pending,omitempty"`
+}
+
+// EvictOutcome is the answer to one eviction request.
+type EvictOutcome struct {
+	// Accepted are the handles whose eviction was taken; Applied says whether
+	// the text is replaced before the next model call or at a later moment.
+	Accepted []string `json:"accepted"`
+	Applied  string   `json:"applied"` // "next_call" | "deferred"
+	// AlreadyEvicted and Unknown are handles that needed nothing or named no
+	// result in the context.
+	AlreadyEvicted []string `json:"already_evicted,omitempty"`
+	Unknown        []string `json:"unknown,omitempty"`
+	// Chars is the text the accepted evictions remove.
+	Chars int `json:"chars"`
+}
+
+// EvictStats is what Context op=self reports about evictions in the run.
+type EvictStats struct {
+	EvictedResults int `json:"evicted_results"`
+	EvictedChars   int `json:"evicted_chars"`
+	PendingResults int `json:"pending_results"`
+	// EvictableChars is the text of tool results still in context in full.
+	EvictableChars int `json:"evictable_chars"`
+}
+
+// ContextEvictor is the loop's side of Context op=context_items and op=evict.
+// The loop puts one on ctx for a run whose agent holds the `context.evict`
+// grant; the tool only reads and asks. Safe to call from tools running in
+// parallel within one tool round.
+type ContextEvictor interface {
+	// Items lists the tool results in the run's context, largest first, at
+	// most limit (0 = a default the loop picks).
+	Items(limit int) []ContextItem
+	// Request asks for the named results to be evicted. now forces the text
+	// out before the next model call whatever the provider.
+	Request(handles []string, reason string, now bool) EvictOutcome
+	// Stats reports the run's evictions so far.
+	Stats() EvictStats
+}
+
+type ctxKeyContextEvictor struct{}
+
+// WithContextEvictor puts the run's evictor on ctx. nil is a no-op.
+func WithContextEvictor(ctx context.Context, e ContextEvictor) context.Context {
+	if e == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxKeyContextEvictor{}, e)
+}
+
+// ContextEvictorOf returns the run's evictor, or nil when the agent does not
+// hold the grant or no loop is listening.
+func ContextEvictorOf(ctx context.Context) ContextEvictor {
+	e, _ := ctx.Value(ctxKeyContextEvictor{}).(ContextEvictor)
+	return e
+}
+
 type ctxKeyExecState struct{}
 
 // ExecStateHolder holds the live structured execution state Σ of an L2 stateful

@@ -889,6 +889,16 @@ const (
 	// retained (non-destructive audit).
 	EventContextRecap EventType = "context_recap"
 
+	// EventContextEvict records that tool results were taken out of the context
+	// the model is sent (RFC JN): each named tool_result's text is replaced by a
+	// one-line stub, while the transcript keeps the result in full. It is
+	// emitted twice per eviction, told apart by ContextEvict.Phase: "requested"
+	// when the agent asks, "applied" when the loop replaces the text (at once,
+	// or later where that spares the prompt cache). replayTranscript applies
+	// the "applied" events in order so a resume rebuilds the same fed history,
+	// and hands a "requested" one with no "applied" after it back to the loop.
+	EventContextEvict EventType = "context_evict"
+
 	// EventContextState marks one step of an L2 structured-execution-state run
 	// (RFC CR `context.mode: stateful`): the model emitted a patch, the runtime
 	// merged it into the state object Σ, and (unless done) will execute the next
@@ -1252,6 +1262,10 @@ type Event struct {
 	// running reasoning-recap that replaces prior history in L1 recap mode, RFC
 	// CR). Nil otherwise.
 	ContextRecap *ContextRecapEventInfo `json:"context_recap,omitempty"`
+
+	// ContextEvict carries the structured payload on EventContextEvict (RFC
+	// JN). Nil otherwise.
+	ContextEvict *ContextEvictEventInfo `json:"context_evict,omitempty"`
 
 	// ContextState carries the structured payload on EventContextState (the
 	// post-merge state Σ + the applied patch, RFC CR L2). Nil otherwise.
@@ -1747,6 +1761,34 @@ type ContextCompactionEventInfo struct {
 	// in, which is the default. Additive and ignored by replay — banking already
 	// happened when the compaction first ran, so a rebuild must not repeat it.
 	MemoryBanked *MemoryBankedInfo `json:"memory_banked,omitempty"`
+}
+
+// Phases of an eviction (ContextEvictEventInfo.Phase).
+const (
+	ContextEvictRequested = "requested"
+	ContextEvictApplied   = "applied"
+)
+
+// ContextEvictEventInfo is the structured payload on EventContextEvict (RFC JN).
+// ToolUseIDs name the tool results concerned; replay needs nothing else, since
+// the stub is rebuilt from the tool call (its name and input) and Reason.
+type ContextEvictEventInfo struct {
+	// Phase is ContextEvictRequested or ContextEvictApplied.
+	Phase string `json:"phase"`
+	// ToolUseIDs are the tool_use ids whose results are evicted.
+	ToolUseIDs []string `json:"tool_use_ids"`
+	// Reason is the agent's own words for why, quoted in the stub. May be empty.
+	Reason string `json:"reason,omitempty"`
+	// Trigger is who asked: "self" (the agent's Context op=evict). Later phases
+	// of RFC JN add "policy".
+	Trigger string `json:"trigger,omitempty"`
+	// Now, on a "requested" event, records that the agent asked for an
+	// immediate eviction (when:"now"), so a resumed run keeps that wish.
+	Now bool `json:"now,omitempty"`
+	// FreedChars, on an "applied" event, is the text removed less the stubs
+	// put in its place. For the operator's "evicted N results" line; not used
+	// by replay.
+	FreedChars int `json:"freed_chars,omitempty"`
 }
 
 // ContextRecapEventInfo is the structured payload on EventContextRecap (RFC CR
