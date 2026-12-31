@@ -75,8 +75,9 @@ func TestRun_StreamClosedWithoutDoneFailsTheRun(t *testing.T) {
 // TestFallback_PinnedRetriesThenSilentStreamFailsTheRun replays the lab
 // transcript: a pinned model (the fallback "swap" re-resolves to the same
 // provider and model) returns a retryable 500 twice, then its third call's
-// stream closes without finishing. The run must end failed — it used to end
-// completed with zero usage after the two provider_fallback events.
+// stream closes without finishing, and so does the one after. The run must end
+// failed — it used to end completed with zero usage. A closed stream is a
+// failed call like the 500s, so it takes the third switch.
 func TestFallback_PinnedRetriesThenSilentStreamFailsTheRun(t *testing.T) {
 	p := &tieredProvider{
 		id: "ollama-local",
@@ -84,7 +85,7 @@ func TestFallback_PinnedRetriesThenSilentStreamFailsTheRun(t *testing.T) {
 			fmt.Errorf(`ollama-local 500: {"error":"llama-server process has terminated: signal: aborted (core dumped)"}`),
 			fmt.Errorf(`ollama-local 500: {"error":"an error was encountered while running the model: unexpected EOF"}`),
 		},
-		responses: [][]providers.Event{nil, nil, silentStream()},
+		responses: [][]providers.Event{nil, nil, silentStream(), silentStream()},
 	}
 	res, err, events := runRecording(t, context.Background(), RunOptions{
 		Provider:       p,
@@ -97,8 +98,8 @@ func TestFallback_PinnedRetriesThenSilentStreamFailsTheRun(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Run returned nil error (stop_reason=%q, usage=%+v); the run must fail", res.StopReason, res.Usage)
 	}
-	if n := countEvents(events, providers.EventProviderFallback); n != 2 {
-		t.Errorf("provider_fallback events = %d, want 2", n)
+	if n := countEvents(events, providers.EventProviderFallback); n != 3 {
+		t.Errorf("provider_fallback events = %d, want 3", n)
 	}
 	if n := countEvents(events, providers.EventDone); n != 0 {
 		t.Errorf("EventDone count = %d, want 0", n)

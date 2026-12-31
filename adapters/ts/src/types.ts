@@ -241,6 +241,10 @@ export interface RetryInfo {
   /** One of providers.RetryReason* constants — "retry-after header" or
    *  "exponential backoff" today. Stable wire string; do not parse. */
   reason: string;
+  /** The failed call had streamed part of its answer. The text, thinking and
+   *  tool calls received since the last accepted turn are void: clear them,
+   *  the turn is asked for again. None of those tools ran. */
+  discards_attempt?: boolean;
 }
 
 /** HostWidening accompanies an `event: host_widened` frame (v0.8.17+).
@@ -1351,6 +1355,8 @@ export interface FallbackInfo {
   user_tier: string;
   reason: string;
   cause_error?: string;
+  /** As {@link RetryInfo.discards_attempt}. */
+  discards_attempt?: boolean;
 }
 
 /** Payload on `channel_publish` / `channel_delivery`. */

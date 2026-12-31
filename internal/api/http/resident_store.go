@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -147,7 +147,7 @@ func (s *Server) readStoredResident(ctx context.Context, runID string) (storedRe
 			v.state = "awaiting_input"
 		}
 	}
-	var out strings.Builder
+	var out attempts.Text
 	for after := turnStart; ; {
 		evs, err := s.store.GetRunEventsSince(ctx, runID, after, residentTextPage)
 		if err != nil {
@@ -155,14 +155,10 @@ func (s *Server) readStoredResident(ctx context.Context, runID string) (storedRe
 		}
 		for _, e := range evs {
 			after = e.Seq
-			if e.Type != string(providers.EventText) {
-				continue
-			}
-			var p struct {
-				Text string `json:"text"`
-			}
+			var p providers.Event
 			if json.Unmarshal(e.Payload, &p) == nil {
-				out.WriteString(p.Text)
+				p.Type = providers.EventType(e.Type)
+				out.Observe(p)
 			}
 		}
 		if len(evs) < residentTextPage {

@@ -141,18 +141,6 @@ func ClassifyError(err error) ErrorClass {
 	if errors.As(err, &se) {
 		return se.class()
 	}
-	// Stream-idle deadline (v0.8.1 per-byte idle wrap) surfaces as
-	// "stream read: context deadline exceeded ...". errors.Is on the
-	// outer err DOES report DeadlineExceeded (the wrap chain), but
-	// we want to treat this as RETRYABLE (the provider stalled mid-
-	// stream — a different provider might be healthy), NOT as a
-	// caller-side deadline.
-	//
-	// Distinguish by the substring marker the body-wrap leaves in
-	// the error text. Pre-empt the DeadlineExceeded branch below.
-	if strings.Contains(err.Error(), "stream read: context deadline exceeded") {
-		return ErrorClassRetryable
-	}
 	if errors.Is(err, context.Canceled) {
 		return ErrorClassCancelled
 	}
@@ -249,6 +237,19 @@ func IsRateLimit(err error) bool {
 		return false
 	}
 	return statusFromError(err) == 429
+}
+
+// CoolsModel reports whether a failed call should rest its (provider, model)
+// for the short cooldown (MarkRateLimited): a 429, and a stream that was cut,
+// went idle or was refused for load (RFC JL D6). The next call may well be
+// served, so none of them stalls the model until the next probe; but resting it
+// is what makes a fallback pick another candidate.
+func CoolsModel(err error) bool {
+	if IsRateLimit(err) {
+		return true
+	}
+	var se *StreamError
+	return errors.As(err, &se) && se.class() == ErrorClassRetryable && !se.stallsModel()
 }
 
 // StallsModel reports whether a failed call should mark its (provider, model)

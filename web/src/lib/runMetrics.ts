@@ -129,14 +129,15 @@ export const MIN_ESTIMATE_WINDOW_MS = 500;
  *  a stall. A tool call does not: it arrives whole at the end of the call, and
  *  counting it would spike the rate at the last moment.
  *
- *  0 when nothing is streaming: a `usage` frame closes the call. */
+ *  0 when nothing is streaming: a `usage` frame closes the call, and a `retry`
+ *  or `provider_fallback` one that failed. */
 export function streamingEstimate(rows: readonly TranscriptEvent[]): number {
   let firstNs: number | null = null;
   let lastNs = 0;
   let chars = 0;
   for (const e of rows) {
     const type = e.event?.type ?? e.type;
-    if (type === "usage") {
+    if (type === "usage" || type === "retry" || type === "provider_fallback") {
       firstNs = null;
       lastNs = 0;
       chars = 0;
