@@ -1138,6 +1138,9 @@ type Event struct {
 	ToolUse *ToolUse  `json:"tool_use,omitempty"`
 	Usage   *Usage    `json:"usage,omitempty"`
 	Error   string    `json:"error,omitempty"`
+	// Err is Error with its kind and status, on an EventError a driver sends:
+	// a *StreamError. Never on the wire; ErrorInfo is what a client reads.
+	Err error `json:"-"`
 	// TraceID is the OpenTelemetry trace the run is recorded in, on
 	// EventStarted only; empty when tracing is off or the trace unsampled.
 	TraceID string `json:"trace_id,omitempty"`
