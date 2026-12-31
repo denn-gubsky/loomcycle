@@ -1651,6 +1651,13 @@ type WalkFilter struct {
 	Statuses []RunStatus
 	// Labels must all be on the walk, each with exactly this value.
 	Labels map[string]string
+	// BoardChunkID is the Document chunk the walk was bound to at its start;
+	// BoardScope narrows it to that chunk's scope. Both are read from the
+	// walk's own run_config (team.board), which only the runtime writes, so
+	// unlike a label a walk's starter cannot claim another task's chunk. No
+	// index backs them: a read looks at the tenant's (or team's) walks.
+	BoardChunkID string
+	BoardScope   string
 }
 
 // ErrInvalidRunCursor is returned for a ListRunsByWalk cursor this build did
@@ -5130,6 +5137,14 @@ type OperatorTokenStore interface {
 	// (not retired, not expired) whose allowed_scopes include
 	// "substrate:admin" (the open-mode decision).
 	OperatorTokenDefCountActiveAdmin(ctx context.Context) (int, error)
+	// OperatorTokenDefAdminEverStored reports whether this deployment ever
+	// stored a token holding "substrate:admin", whatever became of it. It
+	// stays true when the row is retired, expires or is swept:
+	// OperatorTokenDefCreate leaves a mark in the insert's own transaction,
+	// and nothing deletes it. The boot check reads it to tell a deployment
+	// that lost its last admin token from one that never had any; only the
+	// second may start in open mode by itself.
+	OperatorTokenDefAdminEverStored(ctx context.Context) (bool, error)
 	// OperatorTokenDefCountActiveAdminMatching is OperatorTokenDefCountActiveAdmin
 	// restricted to rows whose token_hash m matches: the admin tokens that can
 	// still authenticate under the configured pepper. The shared-secret

@@ -111,6 +111,9 @@ func (s *Store) OperatorTokenDefCreate(ctx context.Context, row store.OperatorTo
 	if err := sqlshared.CloseCodeAuthoringAfterMint(ctx, sqlshared.SQLiteConn(tx.conn), s.codeAuthoringRule(), func() error { return nil }); err != nil {
 		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def: %w", err)
 	}
+	if err := sqlshared.MarkAdminTokenUsed(ctx, sqlshared.SQLiteConn(tx.conn), row.AllowedScopes); err != nil {
+		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def commit: %w", err)
 	}
@@ -403,6 +406,10 @@ func (s *Store) OperatorTokenDefCountActiveAdmin(ctx context.Context) (int, erro
 		  AND (expires_at IS NULL OR expires_at > ?)
 		  AND allowed_scopes LIKE '%"substrate:admin"%'`, now, now).Scan(&n)
 	return n, err
+}
+
+func (s *Store) OperatorTokenDefAdminEverStored(ctx context.Context) (bool, error) {
+	return sqlshared.OperatorTokenDefAdminEverStored(ctx, s.shared())
 }
 
 func (s *Store) OperatorTokenDefCountActiveAdminMatching(ctx context.Context, m store.TokenHashMatch) (int, error) {

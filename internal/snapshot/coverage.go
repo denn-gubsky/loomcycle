@@ -337,6 +337,11 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "minutes-long replay cache of external-gate assertions used on THIS deployment"},
 	"auth_removals": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "the source's removal schedule (unbind/erase due times); the carried users keep their disabled status"},
+	// The mark goes with the tokens, which never travel: a restore onto a new
+	// instance brings no admin token, so it must not say there was one, and a
+	// target's own mark is left alone.
+	"admin_token_used": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "says THIS deployment has had an admin operator token; the tokens never travel (operator_token_defs)"},
 	// RFC FA P5: a device authorization is a ten-minute login in progress; an
 	// approved row redeems into a bearer for whoever holds the device code.
 	"device_authorizations": {Kind: coverNever, Backends: onBoth,

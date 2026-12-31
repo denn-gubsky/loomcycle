@@ -378,11 +378,13 @@ func baseToolDescriptors() []loommcp.ToolDescriptor {
 		},
 		{
 			Name:        "list_walks",
-			Description: "List team walks, newest first, one page at a time: find a project's walks without already holding their run ids. Each row is a walk's own run with its `team`, its labels (`parent_context.labels`), its status, where it stands (`team_progress`), which runs in it wait for a person (`needs_person`: a pause, a question, a message or a review, with the run to answer), and `terminal`, the end state it reached. Filter by `labels` (the ones the walk was started with; all must match), `team` and `statuses`; with no filter it lists every walk you may read. A page can be short or even empty while `next_cursor` is not: only an empty `next_cursor` is the end. Do NOT use it to see the runs inside one walk (list_runs with walk_id) or to poll one walk you hold the run_id of (get_run). It returns no final text.",
+			Description: "List team walks, newest first, one page at a time: find a project's walks without already holding their run ids. Each row is a walk's own run with its `team`, its labels (`parent_context.labels`), its status, where it stands (`team_progress`), which runs in it wait for a person (`needs_person`: a pause, a question, a message or a review, with the run to answer), and `terminal`, the end state it reached. Filter by `labels` (the ones the walk was started with; all must match), `board_chunk_id` (every walk started on that task's chunk, which counts a task's walks), `team` and `statuses`; with no filter it lists every walk you may read. A page can be short or even empty while `next_cursor` is not: only an empty `next_cursor` is the end. Do NOT use it to see the runs inside one walk (list_runs with walk_id) or to poll one walk you hold the run_id of (get_run). It returns no final text.",
 			InputSchema: rawJSON(`{
 				"type": "object",
 				"properties": {
 					"labels":   {"type": "object", "additionalProperties": {"type": "string"}, "maxProperties": 8, "description": "Label name to value; a walk must have every one, with exactly that value."},
+					"board_chunk_id": {"type": "string", "description": "Only the walks started on this Document chunk (board_chunk_id of teamdef op=run)."},
+					"board_scope":    {"type": "string", "enum": ["agent", "user", "tenant"], "description": "The chunk's Document scope. Only with board_chunk_id."},
 					"team":     {"type": "string", "description": "Only this team's walks."},
 					"statuses": {"type": "array", "items": {"type": "string", "enum": ["queued", "running", "completed", "failed", "cancelled"]}, "description": "Walks in any of these. Omitted: every status."},
 					"tenant":   {"type": "string", "description": "Admin only: one tenant's walks. Ignored for everyone else."},

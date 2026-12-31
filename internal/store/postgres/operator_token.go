@@ -127,6 +127,11 @@ func (s *Store) OperatorTokenDefCreate(ctx context.Context, row store.OperatorTo
 	if err := sqlshared.CloseCodeAuthoringAfterMint(ctx, sqlshared.PostgresTx(tx), s.codeAuthoringRule(), serialize); err != nil {
 		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def: %w", err)
 	}
+	// Last: a second first mint waits on this row, and one waiting here while it
+	// still had the lock above to take would deadlock with its holder.
+	if err := sqlshared.MarkAdminTokenUsed(ctx, sqlshared.PostgresTx(tx), row.AllowedScopes); err != nil {
+		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return store.OperatorTokenDefRow{}, fmt.Errorf("operator_token_def commit: %w", err)
 	}
@@ -317,6 +322,10 @@ func (s *Store) OperatorTokenDefCountActiveAdmin(ctx context.Context) (int, erro
 		  AND (expires_at IS NULL OR expires_at > now())
 		  AND allowed_scopes @> '["substrate:admin"]'::jsonb`).Scan(&n)
 	return n, err
+}
+
+func (s *Store) OperatorTokenDefAdminEverStored(ctx context.Context) (bool, error) {
+	return sqlshared.OperatorTokenDefAdminEverStored(ctx, s.shared())
 }
 
 func (s *Store) OperatorTokenDefCountActiveAdminMatching(ctx context.Context, m store.TokenHashMatch) (int, error) {

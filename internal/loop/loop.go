@@ -1340,6 +1340,42 @@ func closingTurnRequest(req *providers.Request, opts RunOptions) {
 	})
 }
 
+// encodableInput is a call's arguments as they can be stored and sent back to a
+// provider: a call cut mid-arguments has raw JSON that does not parse, and one
+// such value fails the encoding of the whole event or request it is in. The
+// call to run keeps the original, so a tool refuses it rather than running
+// with no arguments.
+func encodableInput(raw json.RawMessage) json.RawMessage {
+	if len(raw) > 0 && !json.Valid(raw) {
+		return json.RawMessage("{}")
+	}
+	return raw
+}
+
+// answerCutTools answers the calls of a turn that ended without asking for them
+// to be run, in the history and on the stream, so a replay of the stored
+// events rebuilds the same history.
+func (s *runState) answerCutTools(t turnOutput) {
+	if len(t.pendingTools) == 0 {
+		return
+	}
+	text := "not run: the answer was cut at the output limit"
+	if t.iterStop != "max_tokens" {
+		text = fmt.Sprintf("not run: the model's turn ended with stop reason %q", t.iterStop)
+	}
+	results := cancelledToolResults(t.pendingTools)
+	for i, tu := range t.pendingTools {
+		results[i].Text = text
+		s.emit(providers.Event{
+			Type:    providers.EventToolResult,
+			ToolUse: &providers.ToolUse{ID: tu.ID, Name: tu.Name, Input: encodableInput(tu.Input)},
+			Text:    text,
+			IsError: true,
+		})
+	}
+	s.messages = append(s.messages, providers.Message{Role: "user", Content: results})
+}
+
 // notRunToolResults answers tool calls the closing turn made anyway.
 func notRunToolResults(pending []providers.ToolUse) []providers.ContentBlock {
 	out := cancelledToolResults(pending)
@@ -5159,9 +5195,11 @@ func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, i
 				Type:      "tool_use",
 				ToolUseID: tu.ID,
 				ToolName:  tu.Name,
-				ToolInput: tu.Input,
+				ToolInput: encodableInput(tu.Input),
 			})
-			s.emit(providers.Event{Type: providers.EventToolCall, ToolUse: &tu})
+			shown := tu
+			shown.Input = encodableInput(tu.Input)
+			s.emit(providers.Event{Type: providers.EventToolCall, ToolUse: &shown})
 		case providers.EventDone:
 			sawDone = true
 			iterStop = ev.StopReason
@@ -5548,6 +5586,10 @@ func (s *runState) endTurn(ctx, turnCtx context.Context, iterSpan trace.Span, it
 
 	// Terminal: model is done.
 	if t.iterStop != "tool_use" || len(t.pendingTools) == 0 {
+		// A turn cut at the output limit can hold calls that are never run.
+		// Unanswered, they make every provider refuse the next request of a
+		// run that goes on from here: a parked chat, a hook's block, a review.
+		s.answerCutTools(t)
 		return s.finishAnswer(ctx, iterSpan, iter, t.iterStop)
 	}
 	return loopExit{}
@@ -6117,7 +6159,7 @@ func executePendingTools(
 		pictures := imageParts(r.res.Images)
 		ev := providers.Event{
 			Type:       providers.EventToolResult,
-			ToolUse:    &providers.ToolUse{ID: r.tu.ID, Name: r.tu.Name, Input: r.tu.Input},
+			ToolUse:    &providers.ToolUse{ID: r.tu.ID, Name: r.tu.Name, Input: encodableInput(r.tu.Input)},
 			Text:       text,
 			IsError:    r.res.IsError,
 			ToolImages: pictures,
