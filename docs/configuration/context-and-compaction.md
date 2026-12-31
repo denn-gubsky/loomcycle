@@ -208,6 +208,68 @@ A pending eviction does not wait for a full window. It is applied before the run
 
 When `apply` is not set, the provider serving the run decides. A provider that bills a cache read below plain input gets `deferred`, because an early rewrite costs money there. A local provider, or one with no prompt cache, gets `now`: nothing is billed for the lost cache, and space in the context window is what runs short. An agent can also ask for one eviction to happen at once with `when: "now"` on the call, for example to make room for a large result it is about to fetch.
 
+#### Evicting without being asked: `tool_results`
+
+Models rarely tidy their own context. With `tool_results` in the block, the runtime does it: at each model call it looks for tool results that are both old and large, and evicts them the same way, with a stub whose reason reads `older than 10 model calls`.
+
+```yaml
+agents:
+  researcher:
+    context:
+      evict:
+        tool_results: {}            # on, with the defaults below
+        # tool_results:
+        #   older_than_calls: 10    # default 10
+        #   min_chars: 2000         # default 2000
+        #   keep_last: 3            # default 3
+        #   exclude_tools: [Path, Document.query_documents]
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `older_than_calls` | 10 | A result is a candidate once this many model calls have been made since it arrived (at least 1). The age is counted in model calls, not in user turns: one turn of an interactive run can hold dozens of calls. |
+| `min_chars` | 2000 | Smaller results are left alone. A picture counts as 6,400 characters. |
+| `keep_last` | 3 | The newest results are never candidates. It matters only with a small `older_than_calls`. |
+| `exclude_tools` | none | Results of these tools are never candidates. A name is a tool (`Path`), or a tool and one of its operations (`Document.query_documents`). At most 64 names. |
+
+- **Write `tool_results: {}` to take the defaults.** A bare `tool_results:` is null in YAML and turns nothing on.
+- **A call the agent repeats stays young.** When the agent makes the same call again, the age of its earlier result counts from the repeat, so a file or plan the agent keeps going back to is not evicted while it does.
+- **The policy follows `apply`.** On a provider with a prompt cache a candidate waits like an agent's own eviction: for a cold cache, a compaction, a context near its limit, or the point where the saving outweighs the rewrite. With `apply: now`, or on a local provider, it leaves as soon as it is old enough.
+- **Nothing is recorded until the text is replaced.** The run's stream and transcript then carry one `context_evict` event with `phase: applied` and `trigger: policy`; `context_items` does not show a candidate as `pending`.
+
+The defaults come from replaying the policy on stored transcripts of two long interactive agents. At 10 calls and 2,000 characters it freed 9% and 12% of their input tokens. A lower age frees more and evicts more of what the agent goes back to; a higher one frees little.
+
+**Listings are what an agent most often needs again.** In that replay every evicted result whose content the agent used later was a listing: a document query, a relation list, a directory listing. The agent reads identifiers from it many calls later. With the defaults that meant one repeated listing call in about 46 calls. An agent that works from listings for a long time can name those calls in `exclude_tools`; for that agent the policy then freed 3% instead of 9%.
+
+#### One copy of a repeated call: `duplicates`
+
+An agent often makes the same call again: it reads a plan, acts, and reads the plan again. Each result stays in the context.
+
+**The same text again.** When a call with the same tool and input returns exactly what the nearest earlier one did, the new result is replaced before the model is sent it:
+
+> [same result as an earlier call of mcp__tracker__plan_get {"id":"p1"}. It is not repeated here. Call the tool again if that copy is no longer in context.]
+
+The earlier copy stays where it is, so nothing in the prompt cache changes and this never waits. It is **on for every agent that has the `evict` block**; `duplicates: false` turns it off. A result that carries a picture is never treated this way, and the new result is kept in full when the earlier copy has been evicted or is about to be.
+
+**A changed result.** With `duplicates_changed: true`, when a call that only reads returns different text from before, the newer result is the current state and the earlier one is evicted, with the reason `a newer result of the same call follows`. This changes text the cache holds, so it follows `apply` like any other eviction. It is off by default.
+
+It applies only to calls known to read, because a second answer of a call that acts is not a newer version of the first: two `Agent` calls with the same prompt give two answers, and both may matter. The runtime knows these as reads:
+
+- `Read`, `Grep`, `Glob`, `Identity`;
+- the reading operations of `Document`, `Path`, `Memory`, `History` and `Context`;
+- an MCP tool whose server marks it with `readOnlyHint`.
+
+`duplicates_tools` corrects the list for one agent. A name adds a call the runtime does not know to be a read, and a name with `-` in front removes one:
+
+```yaml
+context:
+  evict:
+    duplicates_changed: true
+    duplicates_tools: [mcp__tracker__plan_get, -Document.search]
+```
+
+In the stream and the transcript the first case is a `context_evict` event with `trigger: duplicate`, the second with `trigger: superseded`.
+
 #### When it helps
 
 Eviction helps a long run whose context is mostly large results that are each used once: reading logs, searching, fetching pages, querying documents. It does not help with results the agent is still working from, because fetching one again costs more than keeping it. It does not replace compaction: the agent's own text and the user's turns still accumulate.

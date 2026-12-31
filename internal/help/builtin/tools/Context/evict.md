@@ -24,6 +24,20 @@ It works only when `self` shows an `eviction` entry: your definition has a
 rest of its `context` settings, or the caller set it for this run. Each run
 evicts only from its own context, never from its parent's or a sub-agent's.
 
+## Stubs you did not ask for
+
+The runtime may evict on its own, when your definition says so:
+
+- `[tool result evicted from context: ... Reason: older than N model calls. ...]`
+  — a large result you had not used for a while. Call the tool again if you
+  need it.
+- `[same result as an earlier call of ... It is not repeated here. ...]` — you
+  made the same call again and it returned exactly what it did before. The
+  earlier result is still above unless it has been evicted since; call the
+  tool again only if you cannot find it.
+- `... Reason: a newer result of the same call follows. ...` — you read the
+  same thing again and it had changed. Work from the newer result.
+
 ## Arguments
 
 - `handles` — required, 1 to 50 handles from `context_items`.

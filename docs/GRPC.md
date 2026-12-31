@@ -134,7 +134,15 @@ the same way.
 message carries `evict` (a `ContextEvict` message with `apply`: `deferred` |
 `now`). Sending the message, even empty, lets the run's agent evict tool
 results. A `context_evict` frame carries its payload in `Event.context_evict`
-(`phase`, `tool_use_ids`, `reason`, `trigger`, `now`, `freed_chars`). See
+(`phase`, `tool_use_ids`, `reason`, `trigger`, `now`, `freed_chars`).
+`ContextEvict` also carries the automatic rules: `tool_results` (a
+`ContextEvictToolResults` message; sending it, even empty, turns the policy
+on), `duplicates`, `duplicates_changed` and `duplicates_tools`. An empty
+`exclude_tools` or `duplicates_tools` list means "not given" on gRPC, so it
+cannot clear an agent's own list; the HTTP body can, with `[]`. `trigger` is
+`self` (the agent asked), `policy` (an old large result), `duplicate` (a
+repeated call returned the same text) or `superseded` (a repeated read returned
+newer text). See
 [Context and compaction](configuration/context-and-compaction.md#evict--let-the-agent-take-tool-results-out-of-its-own-context).
 
 **Per-run `prompt_cache`.** `RunRequest.prompt_cache` and

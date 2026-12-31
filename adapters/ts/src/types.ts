@@ -1299,7 +1299,10 @@ export interface ContextEvictInfo {
   tool_use_ids: string[];
   /** The agent's own words for why. */
   reason?: string;
-  /** Who asked; `self` is the agent's own `Context op=evict`. */
+  /** Who chose the results: `self` (the agent's own `Context op=evict`),
+   *  `policy` (an old large result, `context.evict.tool_results`),
+   *  `duplicate` (a repeated call returned the same text) or `superseded`
+   *  (a repeated read returned newer text). */
   trigger?: string;
   /** On `requested`: an immediate eviction was asked for. */
   now?: boolean;
