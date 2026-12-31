@@ -30,6 +30,7 @@ Each family's `mode` is `off` (the default), `prune` or `export+prune`; any othe
 |---|---|---|
 | `retention.enabled` | `false` | Starts the retention sweeper. |
 | `retention.interval` | `1h` | How often the retention sweeper runs. |
+| `retention.max_pass_duration` | `10m` | How long one pass goes on deleting aged chats. It works in batches of 500 until none is left or the time is up; the rest waits for the next pass. At least `1s`. |
 | `retention.export_dir` | none | Where `export+prune` writes what `defs`, `chats`, `mem` and `empty_dossier` delete. |
 | `retention.defs.mode` | `off` | Prunes old versions of substrate definitions. |
 | `retention.defs.max_age` | required when the mode deletes | Only versions older than this are eligible; `0s` = any age. |
@@ -44,6 +45,8 @@ Each family's `mode` is `off` (the default), `prune` or `export+prune`; any othe
 | `retention.empty_dossier.max_age` | required when the mode deletes | Only dossiers untouched longer than this. |
 | `retention.usage_detail.max_age` | `30d` | Per-call usage rows older than this are rolled up and deleted, in batches of 5000 so a large backlog is worked off over several passes; totals are kept. This rollup always runs and has no mode. |
 | `retention.trace.max_age` | `30d` | How long an indexed conversation turn stays searchable (the trace index itself is `LOOMCYCLE_MEMORY_TRACE_INDEX`). |
+
+Chats are kept for good while `retention.chats.mode` is off, and the `events` table holds every step of each. When it passes about 50 million rows, the log carries a warning at start and once a day (`the events table is very large`), on every replica and whether or not `retention.enabled` is set. The count is an estimate: on Postgres the planner's own, on SQLite the span of the row numbers.
 
 On Postgres, the upgrade that adds the index of running runs (migration 0200, for the sweep that ends runs whose process died) holds back writes to `runs` while it builds the index. On a large `runs` table, run `CREATE INDEX CONCURRENTLY IF NOT EXISTS runs_running ON runs (started_at) WHERE status = 'running';` before upgrading and the migration does nothing. If that command fails or is cancelled it leaves an invalid index, which the migration's `IF NOT EXISTS` accepts: drop it (`DROP INDEX runs_running;`) and run the command again before upgrading.
 
@@ -61,7 +64,7 @@ storage:
 - The window is in days, from 1 to 365. Unset means 30. Zero, a negative number or a value above 365 stops the load. Zero does not mean "keep forever" or "remove at once": keeping forever is what the window prevents, and an immediate removal is the operator's `delete_document` with `purge: true`.
 - The same window applies to Memory: a `set` over a value or a `delete`, through the Memory tool or the Memory routes, keeps the value it replaced as the key's one previous value, which Memory `restore` swaps back. A previous value also ends with the key's own TTL. Previous values count against the scope's Memory quota until they are removed.
 - The sweeper runs whenever there is a store, whether or not `retention.enabled` is set: it removes only what a caller already deleted or overwrote. Documents are swept when SQL Memory and the Document tool are on. It runs every `retention.interval` (default 1h), on one replica of a cluster at a time, and removes at most 500 documents, chunk subtrees and previous values per pass.
-- A pass also stops after 5 minutes. A pass that stops on either bound with scopes left logs a warning with their number (none when only previous values remain), and the next pass starts where it stopped, so every scope is reached in turn. The position is kept in memory, per replica: a restart starts again from the first scope. If that warning repeats and the process restarts often, some scopes may wait longer than the window.
+- A pass also stops after 5 minutes. A pass that stops on either bound with scopes left logs a warning with their number (none when only previous values remain), and the next pass starts where it stopped, so every scope is reached in turn. The position is stored, so a restart goes on from it, and the replicas of a cluster make one round together. If that warning repeats, a round takes several passes, and some scopes wait that much longer than the window.
 - A document restored, or deleted again, after the sweep listed it is left alone: the sweep reads each one again inside the transaction that removes it.
 - The deleted rows count against the scope's SQL Memory quota until they are removed.
 

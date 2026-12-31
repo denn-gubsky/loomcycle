@@ -116,6 +116,29 @@ func TestRedactPlugin_ToolInputOptIn(t *testing.T) {
 	}
 }
 
+// With redact_tool_input the copy sent to the model has a secret-named member
+// masked, and the history the loop keeps and runs its tools from does not.
+func TestRedactPlugin_ToolInputMaskedByMemberName(t *testing.T) {
+	const input = `{"headers":{"Authorization":"Bearer abc"},"password":"hunter2"}`
+	in := []providers.Message{{Role: "assistant", Content: []providers.ContentBlock{
+		{Type: "tool_use", ToolName: "HTTP", ToolInput: json.RawMessage(input)},
+	}}}
+	chain, err := Build([]config.ContextPluginSpec{{Name: "redact", RedactToolInput: boolPtr(true)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, err := Apply(context.Background(), chain, nil, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(out[0].Content[0].ToolInput), `{"headers":{"Authorization":"Bearer [redacted]"},"password":"[redacted]"}`; got != want {
+		t.Errorf("sent %s, want %s", got, want)
+	}
+	if got := string(in[0].Content[0].ToolInput); got != input {
+		t.Errorf("the loop's own history changed: %s", got)
+	}
+}
+
 // TestBuild_DisabledAndUnknown pins the registry guards.
 func TestBuild_DisabledAndUnknown(t *testing.T) {
 	// Disabled spec → skipped → nil chain.

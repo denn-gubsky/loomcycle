@@ -150,7 +150,8 @@ refused with `rate_limited`, to be tried again. Compacting an idle chat by
 hand needs a slot too, for the summary: with none free in 10 seconds it is
 refused (429, `no_run_slot`).
 
-At most 512 waiting runs per process lend their slots, whoever's they are;
+At most 512 waiting runs per process (`concurrency.max_parked_runs`) lend
+their slots, whoever's they are;
 past that a run that waits keeps its slot. So one user with more open
 chats than that can still hold every slot. A per-user cap
 (`max_concurrent_runs_per_user`) is the remedy.

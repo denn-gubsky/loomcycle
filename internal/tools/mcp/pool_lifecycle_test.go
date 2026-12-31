@@ -173,7 +173,7 @@ func TestPool_CallerConnectionsAreBounded(t *testing.T) {
 	p := newRecordingPool(t, gate)
 	slow := getAsync(p, user("slow")) // the oldest of all, not open yet
 	p.waitBuilt(t, 1)
-	for i := range maxCallerConns {
+	for i := range DefaultMaxCallerConns {
 		mustGet(t, p, user(fmt.Sprint("u", i)))
 	}
 	mustGet(t, p, user("u0")) // used again: u1 is now the oldest
@@ -185,8 +185,8 @@ func TestPool_CallerConnectionsAreBounded(t *testing.T) {
 	if g := <-slow; g.err != nil || g.caller != Caller(p.built[0]) {
 		t.Errorf("the slow caller got %v, %v, want its own connection", g.caller, g.err)
 	}
-	if live := len(p.built) - len(p.torn); live != maxCallerConns {
-		t.Errorf("%d connections kept, want %d", live, maxCallerConns)
+	if live := len(p.built) - len(p.torn); live != DefaultMaxCallerConns {
+		t.Errorf("%d connections kept, want %d", live, DefaultMaxCallerConns)
 	}
 }
 
@@ -259,5 +259,16 @@ func TestPool_PeekToolsShowsOnlyWhatWasListedForTheTenant(t *testing.T) {
 	p.Evict("acme", "jobs")
 	if l := p.PeekTools("acme", "jobs"); l != nil {
 		t.Errorf("an evicted server is still listed: %v", l)
+	}
+}
+
+func TestPool_TheBoundOnCallerConnectionsIsASetting(t *testing.T) {
+	p := newRecordingPool(t)
+	p.SetMaxCallerConns(2)
+	for _, name := range []string{"a", "b", "c"} {
+		mustGet(t, p, user(name))
+	}
+	if live := len(p.built) - len(p.torn); live != 2 || p.tornCount(0) != 1 {
+		t.Errorf("%d kept, the oldest torn down %d times; want 2 and 1", live, p.tornCount(0))
 	}
 }

@@ -149,6 +149,9 @@ var layers = []layer{
 			"internal/logging",
 			"internal/modelver",
 			"internal/netguard",
+			// Which host and origin an open-mode server answers for: stdlib
+			// only, shared by the HTTP and gRPC guards.
+			"internal/openmode",
 			"internal/otel",
 			"internal/procgroup",
 			// The PCA fit + placement of embedding vectors (RFC FQ P2): stdlib

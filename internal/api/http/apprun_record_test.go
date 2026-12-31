@@ -264,7 +264,7 @@ func TestAppCall_ANoTraceRunsRecordKeepsNoContent(t *testing.T) {
 // for a secret named LOOMCYCLE_TEST_APP_API_KEY.
 func summaryRuns(secret string) *appRuns {
 	red := newAtRestRedactor([]string{"LOOMCYCLE_TEST_APP_API_KEY=" + secret})
-	return &appRuns{redactJSON: red.Bytes, redact: red.String}
+	return &appRuns{redactJSON: red.ToolInput, redact: red.String}
 }
 
 // A long input is masked whole before it is cut: cut first, its JSON no

@@ -548,7 +548,7 @@ func TestPostgres_QueryTxnSelectIntoDenied(t *testing.T) {
 func TestPostgres_ConcurrentScopeChurnEviction(t *testing.T) {
 	m, _ := pgTestManager(t, Config{})
 	ctx := context.Background()
-	const n = 50 // > pgScopeConnLRU (32)
+	const n = 50 // > DefaultMaxScopePools (32)
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
 	for i := 0; i < n; i++ {
@@ -601,5 +601,21 @@ func TestPostgres_ConcurrentFirstTouchSameScope(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Fatalf("concurrent insert error: %v", err)
+	}
+}
+
+// The number of scope pools kept open is a setting.
+func TestPostgres_ScopePoolsKeptOpenAreBoundedByTheSetting(t *testing.T) {
+	m, _ := pgTestManager(t, Config{MaxScopePools: 3})
+	for i := range 6 {
+		if _, err := m.Exec(context.Background(), agentKey("t1", fmt.Sprintf("bound-%d", i)), "CREATE TABLE t (x INT)", nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := m.backend.(*postgresBackend)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.scopes) != 3 {
+		t.Errorf("%d scope pools open, want 3", len(b.scopes))
 	}
 }

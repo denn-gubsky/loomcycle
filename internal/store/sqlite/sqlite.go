@@ -427,6 +427,14 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	}, nil
 }
 
+// EventsEstimate is the span of the sequence, so rows deleted from its middle
+// still count. Both ends come from the primary key.
+func (s *Store) EventsEstimate(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT MAX(seq) FROM events) - (SELECT MIN(seq) FROM events) + 1, 0)`).Scan(&n)
+	return n, err
+}
+
 // AppendEvent persists one event, in one statement. The insert copies
 // session_id from the run's row rather than threading it through callers; one
 // that found no run to copy it from is ErrNotFound{Kind:"run"}.

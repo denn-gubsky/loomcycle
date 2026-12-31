@@ -53,6 +53,11 @@ type Config struct {
 	// PgDSN is the SEPARATE aux-database DSN for the postgres tier (distinct
 	// from the main store DSN). Required by NewPostgres; ignored by New.
 	PgDSN string
+	// MaxScopePools bounds the per-scope connection pools the postgres tier
+	// keeps open, each at most two connections: past it the idle one unused
+	// longest is closed. A pool in use is never closed, so more scopes busy at
+	// once than this open more. 0 = DefaultMaxScopePools.
+	MaxScopePools int
 	// QuotaBytes caps a single scope's on-disk size. 0 = no quota. Checked
 	// BEFORE a write; an approximate bound that can overshoot by at most one
 	// statement (see each backend's exec).

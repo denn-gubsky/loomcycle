@@ -1,0 +1,37 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+// The bounds that were constants keep their values when unset, take the yaml,
+// and refuse a negative by name.
+func TestCapacity_DefaultsYAMLAndRefusals(t *testing.T) {
+	read := func(c *Config) [4]int {
+		return [4]int{c.Concurrency.MaxParkedRuns, c.MCP.MaxConnectionsPerServer, c.Storage.SqlMemMaxScopePools, c.OutboundWebhooks.Resolved().Concurrency}
+	}
+	for yaml, want := range map[string][4]int{
+		"": {512, 64, 32, 16},
+		"concurrency: { max_parked_runs: 2000 }\nmcp: { max_connections_per_server: 256 }\nstorage: { sqlmem_max_scope_pools: 100 }\noutbound_webhooks: { concurrency: 40 }\n": {2000, 256, 100, 40},
+	} {
+		cfg, err := loadYAMLString(t, minimalQueueYAML+yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := read(cfg); got != want {
+			t.Errorf("%q = %v, want %v", yaml, got, want)
+		}
+	}
+	for yaml, key := range map[string]string{
+		"concurrency: { max_parked_runs: -1 }":    "concurrency.max_parked_runs",
+		"mcp: { max_connections_per_server: -1 }": "mcp.max_connections_per_server",
+		"mcp: { max_conections_per_server: 8 }":   "max_conections_per_server",
+		"storage: { sqlmem_max_scope_pools: -1 }": "storage.sqlmem_max_scope_pools",
+		"outbound_webhooks: { concurrency: -1 }":  "concurrency",
+	} {
+		if _, err := loadYAMLString(t, minimalQueueYAML+yaml+"\n"); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%q: err = %v, want a refusal naming %s", yaml, err, key)
+		}
+	}
+}

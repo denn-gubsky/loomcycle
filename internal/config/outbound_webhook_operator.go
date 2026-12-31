@@ -30,6 +30,9 @@ type OutboundWebhooksConfig struct {
 	// DeliveredRetentionDays is how long a finished delivery's row is kept
 	// (delivered, failed or dead). Default 30.
 	DeliveredRetentionDays int `yaml:"delivered_retention_days,omitempty"`
+	// Concurrency is how many deliveries a replica attempts at once, of which
+	// one tenant has at most half. Default 16. Read at start.
+	Concurrency int `yaml:"concurrency,omitempty"`
 }
 
 // Defaults of outbound_webhooks.
@@ -45,6 +48,9 @@ func (o OutboundWebhooksConfig) Resolved() OutboundWebhooksConfig {
 	}
 	if o.DeliveredRetentionDays == 0 {
 		o.DeliveredRetentionDays = DefaultOutboundRetentionDays
+	}
+	if o.Concurrency == 0 {
+		o.Concurrency = DefaultOutboundMaxConcurrency
 	}
 	return o
 }
@@ -68,8 +74,8 @@ func validateOutboundWebhooks(o OutboundWebhooksConfig) error {
 		}
 		seen[h] = true
 	}
-	if o.MaxPendingPerTenant < 0 || o.DeliveredRetentionDays < 0 {
-		return errors.New("outbound_webhooks: max_pending_per_tenant and delivered_retention_days may not be negative")
+	if o.MaxPendingPerTenant < 0 || o.DeliveredRetentionDays < 0 || o.Concurrency < 0 {
+		return errors.New("outbound_webhooks: max_pending_per_tenant, delivered_retention_days and concurrency may not be negative")
 	}
 	if err := netguard.ValidatePrivateHostAllowlist(o.PrivateHostAllowlist); err != nil {
 		return fmt.Errorf("outbound_webhooks.private_host_allowlist: %w", err)

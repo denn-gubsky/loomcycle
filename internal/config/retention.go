@@ -93,6 +93,9 @@ type RetentionConfig struct {
 	Enabled bool `yaml:"enabled,omitempty"`
 	// Interval is how often the sweeper runs. Unset = 1h.
 	Interval HumanDuration `yaml:"interval,omitempty"`
+	// MaxPassDuration is how long one pass goes on deleting aged chats before
+	// the rest waits for the next pass. Unset = 10m.
+	MaxPassDuration *HumanDuration `yaml:"max_pass_duration,omitempty"`
 	// ExportDir is where a family in export+prune mode writes what it is
 	// about to delete: definitions, chats, retired agents' memory and empty
 	// dossiers. One of those in that mode with no directory deletes nothing.
@@ -233,8 +236,14 @@ func applyRetention(cfg *Config) error {
 		return fmt.Errorf("retention.defs.keep_last_n: %d is negative (0 keeps no version)", *r.Defs.KeepLastN)
 	}
 
+	// Zero would delete nothing while the mode says it does.
+	if d := r.MaxPassDuration; d != nil && d.Duration() < time.Second {
+		return fmt.Errorf("retention.max_pass_duration: %s is under one second (unset means 10m)", d.Duration())
+	}
+
 	e := &cfg.Env
 	e.RetentionInterval = r.Interval.Duration()
+	e.RetentionMaxPassDuration = age(r.MaxPassDuration)
 	e.RetentionExportDir = r.ExportDir
 	// applyEnvCore set the defs defaults: mode "off", keep_last_n 5.
 	if r.Defs.Mode != "" {

@@ -61,7 +61,9 @@ type Pool struct {
 	// discovery or on a shared connection; PeekTools answers from it. It
 	// outlives the connection, until Evict.
 	listed map[serverKey][]ToolDescriptor
-	closed bool
+	// maxCallerConns: see DefaultMaxCallerConns.
+	maxCallerConns int
+	closed         bool
 }
 
 // serverKey is a server name within a tenant ("" is the shared tenant).
@@ -124,10 +126,11 @@ func callerOf(ctx context.Context) callerDigest {
 }
 
 const (
-	// maxCallerConns bounds a server's per-caller connections; past it the
-	// one unused longest goes. Per server, so a busy one cannot push out
+	// DefaultMaxCallerConns bounds a server's per-caller connections; past it
+	// the one unused longest goes. Per server, so a busy one cannot push out
 	// another's. A caller pushed out only makes another handshake.
-	maxCallerConns = 64
+	// SetMaxCallerConns changes it.
+	DefaultMaxCallerConns = 64
 	// callerConnIdle is how long an unused per-caller connection is kept.
 	// Expired ones go when the pool next opens a connection.
 	callerConnIdle = 30 * time.Minute
@@ -175,7 +178,21 @@ func NewPool(build func(tenant, name string) (Caller, error), teardown func(c Ca
 		build:    build,
 		teardown: teardown,
 		tenantOf: tenantOf,
+
+		maxCallerConns: DefaultMaxCallerConns,
 	}
+}
+
+// SetMaxCallerConns sets how many per-caller connections the pool keeps to one
+// server; n <= 0 is DefaultMaxCallerConns. Call it at boot, before the pool
+// serves calls.
+func (p *Pool) SetMaxCallerConns(n int) {
+	if n <= 0 {
+		n = DefaultMaxCallerConns
+	}
+	p.mu.Lock()
+	p.maxCallerConns = n
+	p.mu.Unlock()
 }
 
 // SetResultPolicy installs how each server's results are rendered (RFC FF
@@ -355,7 +372,7 @@ func (p *Pool) finish(ctx context.Context, key poolKey, e *entry) {
 }
 
 // trimLocked drops the per-caller connections unused for callerConnIdle, and
-// kept's server's least recently used ones past maxCallerConns. One still
+// kept's server's least recently used ones past p.maxCallerConns. One still
 // being opened is neither counted nor dropped. p.mu is held.
 func (p *Pool) trimLocked(kept poolKey, now time.Time) {
 	var same []poolKey
@@ -368,7 +385,7 @@ func (p *Pool) trimLocked(kept poolKey, now time.Time) {
 			same = append(same, key)
 		}
 	}
-	if over := len(same) + 1 - maxCallerConns; over > 0 {
+	if over := len(same) + 1 - p.maxCallerConns; over > 0 {
 		slices.SortFunc(same, func(a, b poolKey) int { return p.servers[a].used.Compare(p.servers[b].used) })
 		for _, key := range same[:over] {
 			p.teardownEntry(p.dropLocked(key))

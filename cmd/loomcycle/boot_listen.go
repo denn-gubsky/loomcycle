@@ -77,8 +77,11 @@ func (b *boot) startListeners() {
 			ClientIP:          srv.GRPCClientIP,
 			AuthConfigured:    srv.AuthConfigured,
 			Guard:             srv.AuthGuard(),
-			BuildCommit:       buildCommit,
-			BuildTime:         buildTime,
+			// The names an open-mode call may use, as HTTP's guard reads them.
+			ListenAddr:  cfg.Env.GrpcAddr,
+			PublicURL:   cfg.Env.PublicURL,
+			BuildCommit: buildCommit,
+			BuildTime:   buildTime,
 			// GetRun's `live` must see a team walk, which only the HTTP
 			// server's walk table knows about.
 			RunLive: srv.RunLive,

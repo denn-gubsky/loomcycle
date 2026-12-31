@@ -10,6 +10,7 @@ outbound_webhooks:
   private_host_allowlist: []     # hosts allowed to resolve to a private address
   max_pending_per_tenant: 10000  # queued deliveries a tenant may have waiting
   delivered_retention_days: 30   # how long a finished delivery's row is kept
+  concurrency: 16                # deliveries a replica attempts at once; one tenant has at most half
 ```
 
 Every request dials through the private-address guard, whoever wrote the definition. `hosts` is applied when a definition is written, when it is promoted, and at every attempt.

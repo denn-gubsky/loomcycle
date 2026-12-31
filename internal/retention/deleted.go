@@ -13,26 +13,26 @@ package retention
 // cluster runs a tick, under its own advisory lock.
 //
 // A pass is bounded in time and in removals, so it may not get through every
-// scope. It therefore goes round the scopes in key order and starts after the
+// scope. It therefore goes round the scopes in one fixed order and starts after the
 // one the previous pass stopped at: while the set of scopes does not change, N
 // scopes are all visited within N passes, or 2N while previous Memory values
 // are waiting too (the two then take turns at going first). A scope the time
 // budget cut off is retried first, with the whole budget unless previous values
-// go first in that pass: then it gets what they leave. The position is in this
-// process's memory. In a cluster each
-// replica keeps its own, and whichever replicas win the lock, the one that wins
-// it often enough goes all the way round: with R replicas the bound is R times
-// the above. A restart starts from the first scope again, so a deployment that
-// restarts before one round is done does not reach the last scopes.
+// go first in that pass: then it gets what they leave. The position is stored
+// (DeletedConfig.Position), so a restart goes on from it and the replicas of a
+// cluster, whichever wins the lock, make one round together.
 
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"log/slog"
 	"slices"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -56,6 +56,16 @@ type ScopeLister interface {
 	ListScopes(ctx context.Context) ([]sqlmem.ScopeKey, error)
 }
 
+// PositionStore keeps where the sweep stopped. The store satisfies it: the
+// sweep's position is a row beside the change subscriptions' own cursors, under
+// a name no subscription can have.
+type PositionStore interface {
+	GetChangeSubscriptionCursor(ctx context.Context, name string) (int64, error)
+	SetChangeSubscriptionCursor(ctx context.Context, name string, seq int64) error
+}
+
+const deletedPositionName = config.ReservedChangeCursorPrefix + "deleted_sweep"
+
 // DeletedConfig tunes the deleted sweep. Zero values take the defaults.
 type DeletedConfig struct {
 	// Interval between ticks. Default 1h.
@@ -72,6 +82,9 @@ type DeletedConfig struct {
 	// window, within the same pass bound. It needs no Purger: Memory keeps
 	// previous values without SQL Memory.
 	Previous PreviousPurger
+	// Position, when set, keeps the sweep's place across restarts and
+	// replicas. Without it the place is only in this process's memory.
+	Position PositionStore
 	// AdvisoryLock, when set, lets one replica per cluster run a tick.
 	AdvisoryLock    AdvisoryLocker
 	AdvisoryLockKey int64
@@ -82,16 +95,20 @@ type DeletedConfig struct {
 // DeletedSweeper removes deleted documents past their window.
 type DeletedSweeper struct {
 	cfg DeletedConfig
-	// after is the last scope a pass took on; the next one starts past it.
-	after sqlmem.ScopeKey
+	// after is the place (scopePlace) of the last scope a pass took on; the
+	// next one starts past it. 0 before the first.
+	after int64
 	// previousWaiting is set when a pass had no time or removals left for
 	// previous Memory values; the next one does them first.
 	previousWaiting bool
+	savedAt         time.Time
 }
 
 const (
 	defaultDeletedPerPass = 500
 	deletedTickTimeout    = 5 * time.Minute
+	// deletedSaveEvery is how much of a round a killed process can lose.
+	deletedSaveEvery = 10 * time.Second
 )
 
 // NewDeletedSweeper builds the sweeper; Run drives it.
@@ -162,6 +179,9 @@ func (s *DeletedSweeper) SweepOnce(parent context.Context) (int, error) {
 	defer cancel()
 	cutoff := s.cfg.Now().Add(-s.cfg.Window)
 	removed := 0
+	s.load(ctx)
+	// Deferred, so that it holds after a scope that panics too.
+	defer func() { s.save(ctx) }()
 	previousFirst := s.previousWaiting
 	if previousFirst {
 		s.sweepPrevious(ctx, cutoff, &removed, true)
@@ -191,7 +211,7 @@ func (s *DeletedSweeper) sweepScopes(ctx context.Context, cutoff time.Time, remo
 	// Sorted here, not by the backend, so the position still means the same
 	// when scopes have come and gone.
 	slices.SortFunc(scopes, compareScopes)
-	start, found := slices.BinarySearchFunc(scopes, s.after, compareScopes)
+	start, found := slices.BinarySearchFunc(scopes, s.after, func(k sqlmem.ScopeKey, at int64) int { return cmp.Compare(scopePlace(k), at) })
 	if found {
 		start++
 	}
@@ -202,7 +222,7 @@ func (s *DeletedSweeper) sweepScopes(ctx context.Context, cutoff time.Time, remo
 		before := s.after
 		// Moved before the call, so a scope that panics is not the next
 		// pass's first one too.
-		s.after = key
+		s.after = scopePlace(key)
 		n, err := s.cfg.Purger.PurgeDeleted(ctx, key, mscope, cutoff.UnixNano(), s.cfg.PerPass-*removed)
 		*removed += n
 		if err != nil {
@@ -216,6 +236,9 @@ func (s *DeletedSweeper) sweepScopes(ctx context.Context, cutoff time.Time, remo
 			break
 		}
 		done++
+		if time.Since(s.savedAt) > deletedSaveEvery {
+			s.save(ctx)
+		}
 	}
 	// A shutdown is not the pass running out.
 	if left := len(scopes) - done; left > 0 && !errors.Is(ctx.Err(), context.Canceled) {
@@ -224,8 +247,48 @@ func (s *DeletedSweeper) sweepScopes(ctx context.Context, cutoff time.Time, remo
 	return nil
 }
 
+// scopePlace is a scope's place in the round: 62 bits of a hash of its key. A
+// number fits the stored cursor, does not move when other scopes come and go,
+// and does not leave a user's id in a row that erasing the user would miss.
+func scopePlace(k sqlmem.ScopeKey) int64 {
+	h := sha256.Sum256([]byte(k.Tenant + "\x00" + string(k.Scope) + "\x00" + k.ScopeID))
+	return int64(binary.BigEndian.Uint64(h[:8]) >> 2)
+}
+
 func compareScopes(a, b sqlmem.ScopeKey) int {
-	return cmp.Or(cmp.Compare(a.Tenant, b.Tenant), cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.ScopeID, b.ScopeID))
+	return cmp.Compare(scopePlace(a), scopePlace(b))
+}
+
+// load takes the stored position, whose lowest bit is previousWaiting. A store
+// that cannot be read leaves the one in memory.
+func (s *DeletedSweeper) load(ctx context.Context) {
+	s.savedAt = time.Now()
+	if s.cfg.Position == nil {
+		return
+	}
+	at, err := s.cfg.Position.GetChangeSubscriptionCursor(ctx, deletedPositionName)
+	if err != nil {
+		s.cfg.Logger.Warn("retention: deleted sweep: could not read its position; going on from the one in memory", "err", err)
+		return
+	}
+	s.after, s.previousWaiting = at>>1, at&1 == 1
+}
+
+// save stores the position, also when the pass has used up its time.
+func (s *DeletedSweeper) save(ctx context.Context) {
+	s.savedAt = time.Now()
+	if s.cfg.Position == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	at := s.after << 1
+	if s.previousWaiting {
+		at |= 1
+	}
+	if err := s.cfg.Position.SetChangeSubscriptionCursor(ctx, deletedPositionName, at); err != nil {
+		s.cfg.Logger.Warn("retention: deleted sweep: could not store its position; a restart repeats part of the round", "err", err)
+	}
 }
 
 // sweepPrevious removes previous Memory values within what is left of the bound.
