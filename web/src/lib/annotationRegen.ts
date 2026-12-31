@@ -58,6 +58,21 @@ function textOf(f: SSEFrame): string {
   }
 }
 
+// startsOver: a model call broke after it had streamed part of its answer, and
+// the turn was asked for again. The report is the run's last text, so what came
+// before goes: a cut report would be read in front of the whole one.
+function startsOver(f: SSEFrame): boolean {
+  try {
+    const ev = JSON.parse(f.data) as {
+      retry?: { discards_attempt?: unknown };
+      fallback?: { discards_attempt?: unknown };
+    };
+    return ev?.retry?.discards_attempt === true || ev?.fallback?.discards_attempt === true;
+  } catch {
+    return false;
+  }
+}
+
 // runFailure reads a run stream frame and returns the run's error, if the
 // frame reports one.
 export function runFailure(f: SSEFrame): string | undefined {
@@ -84,7 +99,7 @@ export async function regenerateAnnotation(target: AnnotationTarget, start: Star
     {
       onFrame: (f) => {
         failure = runFailure(f) ?? failure;
-        text += textOf(f);
+        text = startsOver(f) ? "" : text + textOf(f);
       },
     },
   );
