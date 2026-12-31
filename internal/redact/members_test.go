@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// leafOnlyBytes is a frozen copy of Bytes before it knew a member's name: the
-// baseline it must never mask less than, and must equal where no name is secret.
+// leafOnlyBytes is a frozen copy of Bytes from before ToolInput: what Bytes must
+// still equal, and the baseline ToolInput must never mask less than.
 func leafOnlyBytes(r *Redactor, b []byte) []byte {
 	var walk func(v any) any
 	walk = func(v any) any {
@@ -50,7 +50,7 @@ func mustMarshal(t testing.TB, v any) []byte {
 	return b
 }
 
-func TestRedactor_BytesMasksSecretNamedMembers(t *testing.T) {
+func TestRedactor_ToolInputMasksSecretNamedMembers(t *testing.T) {
 	r := New(map[string]string{"DEPLOY_VALUE": "envheldvalue77"}, true)
 	for _, tc := range []struct{ in, want string }{
 		{`{"password":"hunter2"}`, `{"password":"[redacted]"}`},
@@ -79,21 +79,31 @@ func TestRedactor_BytesMasksSecretNamedMembers(t *testing.T) {
 		{`{"secret":[{"name":"db","token":"v1"}]}`, `{"secret":[{"name":"db","token":"[redacted]"}]}`},
 		// No exemption by the look of a value, bar what is complete.
 		{`{"token":"$cred:tg/real"}`, `{"token":"[redacted]"}`},
-		{`{"token":"${API_TOKEN}"}`, `{"token":"[redacted]"}`},
+		{`{"token":"${API_TOKEN}real"}`, `{"token":"[redacted]"}`},
+		{`{"token":"x${API_TOKEN}"}`, `{"token":"[redacted]"}`},
+		{`{"token":"${A}${B}"}`, `{"token":"[redacted]"}`},
+		{`{"token":"${}"}`, `{"token":"[redacted]"}`},
+		{`{"token":"${API_TOKEN"}`, `{"token":"[redacted]"}`},
+		{`{"Authorization":"Bearer ${run.user_bearer:-realsecret}"}`, `{"Authorization":"Bearer [redacted]"}`},
+		{`{"Authorization":"Bearer ${run.credentials.jira}x"}`, `{"Authorization":"Bearer [redacted]"}`},
+		{`{"X-Api-Key":"****"}`, `{"X-Api-Key":"[redacted]"}`},
+		// Not descriptor words: the last word of a real credential's name.
+		{`{"token_auth":"v1","password_hash":"v2"}`, `{"password_hash":"[redacted]","token_auth":"[redacted]"}`},
+		{`{"field_password":"v1","symbolToken":"v2"}`, `{"field_password":"[redacted]","symbolToken":"[redacted]"}`},
 		{`{"token":"[redacted] real"}`, `{"token":"[redacted]"}`},
 		{`{"token":"x envheldvalue77"}`, `{"token":"[redacted]"}`},
 		{`{"token":"real ****x"}`, `{"token":"[redacted]"}`},
 		{`{"password":"true"}`, `{"password":"[redacted]"}`},
 	} {
 		in := []byte(tc.in)
-		got := string(r.Bytes(in))
+		got := string(r.ToolInput(in))
 		if got != tc.want {
-			t.Errorf("Bytes(%s)\n got  %s\n want %s", tc.in, got, tc.want)
+			t.Errorf("ToolInput(%s)\n got  %s\n want %s", tc.in, got, tc.want)
 		}
 		if string(in) != tc.in {
 			t.Errorf("the input itself changed: %s", in)
 		}
-		if again := string(r.Bytes([]byte(got))); again != got {
+		if again := string(r.ToolInput([]byte(got))); again != got {
 			t.Errorf("not idempotent: %s -> %s", got, again)
 		}
 	}
@@ -112,16 +122,18 @@ var keptMembers = []string{
 	`"password":null`, `"secret":true`, `"token":12`, `"password":""`, `"token":[]`, `"password":{"type":"string"}`,
 	`"token":"$cred:tg"`, `"Authorization":"$cred:tg"`, `"Authorization":"Bearer $cred:tg"`,
 	`"token":"[redacted]"`, `"token":"[redacted:DEPLOY_VALUE]"`, `"token":"[redacted-jwt]"`, `"Authorization":"Bearer [redacted:credential]"`,
-	// What the library read of a configured MCP server already masks.
-	`"API_TOKEN":"****"`, `"X-Api-Key":"Bearer ****"`, `"Authorization":"Bearer ****"`, `"Authorization":"Custom-Scheme ****"`,
+	`"token":"${API_TOKEN}"`, `"Authorization":"${run.user_bearer}"`, `"Authorization":"Bearer ${run.credentials.jira}"`,
+	// One row for each word of memberDescriptorWords.
+	`"secret_arn":"arn:aws:x"`, `"password_field":"#pw"`, `"passwordSelector":"input"`, `"password_policy":"strict"`,
+	`"token_symbol":"ETH"`, `"tokenAddress":"0xabc"`,
 }
 
-func TestRedactor_BytesLeavesOtherMembersAlone(t *testing.T) {
+func TestRedactor_ToolInputLeavesOtherMembersAlone(t *testing.T) {
 	r := New(nil, true)
 	for _, m := range keptMembers {
 		for _, format := range []string{`{%s}`, `{"a":[{%s}]}`} {
 			in := fmt.Sprintf(format, m)
-			if got := string(r.Bytes([]byte(in))); got != in {
+			if got := string(r.ToolInput([]byte(in))); got != in {
 				t.Errorf("changed %s -> %s", in, got)
 			}
 		}
@@ -129,27 +141,65 @@ func TestRedactor_BytesLeavesOtherMembersAlone(t *testing.T) {
 }
 
 // An exact tier's marker says which secret it was, so a name does not replace it.
-func TestRedactor_BytesKeepsAnExactMarker(t *testing.T) {
+func TestRedactor_ToolInputKeepsAnExactMarker(t *testing.T) {
 	r := New(map[string]string{"DEPLOY_VALUE": "envheldvalue77"}, true)
 	r.RegisterOperator("Bearer runtimevalue")
-	got := string(r.Bytes([]byte(`{"token":"envheldvalue77","Authorization":"Bearer envheldvalue77","authorization":"Bearer runtimevalue"}`)))
+	got := string(r.ToolInput([]byte(`{"token":"envheldvalue77","Authorization":"Bearer envheldvalue77","authorization":"Bearer runtimevalue"}`)))
 	if want := `{"Authorization":"Bearer [redacted:DEPLOY_VALUE]","authorization":"[redacted:credential]","token":"[redacted:DEPLOY_VALUE]"}`; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
+// Bytes stores what the runtime reads back and works with (a run's result, a
+// hook's metadata, a session's state, a poll child's answer), so it never
+// judges a member's name: its output is the old one, byte for byte.
+func TestRedactor_BytesJudgesNoName(t *testing.T) {
+	r := New(map[string]string{"DEPLOY_VALUE": "envheldvalue77"}, true).WithSignedURLParams()
+	docs := []string{
+		`{"final_text":"done","structured":{"token_symbol":"ETH","password_policy":"strict","token":"abc"}}`,
+		`{"approval_token":"abc","password":["a","b"],"n":1}`,
+		`{"session_token":"abc","token":"cursor","headers":{"Authorization":"Bearer abc"}}`,
+		`{"api_key":"envheldvalue77","note":"password=v1"}`,
+	}
+	for _, m := range keptMembers {
+		docs = append(docs, `{`+m+`}`)
+	}
+	for _, in := range docs {
+		if got, was := string(r.Bytes([]byte(in))), string(leafOnlyBytes(r, []byte(in))); got != was {
+			t.Errorf("Bytes(%s)\n got %s\n was %s", in, got, was)
+		}
+	}
+	if got := string(r.Bytes([]byte(docs[2]))); !strings.Contains(got, `"session_token":"abc"`) || !strings.Contains(got, `"Bearer abc"`) {
+		t.Errorf("a member lost its value: %s", got)
+	}
+}
+
+// The text rules mask a name ending in one of memberDescriptorWords, and
+// still do.
+func TestRedactor_MemberDescriptorWordsLeaveTheTextRulesAlone(t *testing.T) {
+	r := New(nil, true)
+	for word := range memberDescriptorWords {
+		if got, want := r.String("db_password_"+word+"=v1"), "db_password_"+word+"=[redacted]"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	if got, want := r.String("token: ${API_TOKEN}"), "token: [redacted]}"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // With the pattern tier off only exact values are masked, by name neither.
-func TestRedactor_BytesJudgesNoNameWithPatternsOff(t *testing.T) {
+func TestRedactor_ToolInputJudgesNoNameWithPatternsOff(t *testing.T) {
 	r := New(map[string]string{"DEPLOY_VALUE": "envheldvalue77"}, false)
 	in := `{"Authorization":"Bearer abc","password":"hunter2"}`
-	if got := string(r.Bytes([]byte(in))); got != in {
+	if got := string(r.ToolInput([]byte(in))); got != in {
 		t.Errorf("changed %s -> %s", in, got)
 	}
 }
 
 // Without a secret-named member the output is the old one byte for byte, what
 // the walk has always rewritten (key order, numbers, escapes) included.
-func TestRedactor_BytesWithoutSecretMembersComesOutAsBefore(t *testing.T) {
+func TestRedactor_ToolInputWithoutSecretMembersComesOutAsBefore(t *testing.T) {
 	r := New(map[string]string{"DEPLOY_VALUE": "envheldvalue77"}, true)
 	for _, in := range []string{
 		`{"b":1,"a":2}`, `{ "n" : 1.50, "big":12345678901234567890, "e":1e3 }`, `{"h":"<a & b>","u":"\u00e9\u2028"}`,
@@ -157,15 +207,15 @@ func TestRedactor_BytesWithoutSecretMembersComesOutAsBefore(t *testing.T) {
 		`"password"`, `["password","hunter2"]`, `[]`, `{}`, `null`, `12`, `not json`, `{"password":"x"`, `{"name":"password","value":"x"}`,
 		`{"type":"object","properties":{"password":{"type":"string"}},"required":["password"]}`,
 	} {
-		if got, was := string(r.Bytes([]byte(in))), string(leafOnlyBytes(r, []byte(in))); got != was {
-			t.Errorf("Bytes(%s)\n got %s\n was %s", in, got, was)
+		if got, was := string(r.ToolInput([]byte(in))), string(leafOnlyBytes(r, []byte(in))); got != was {
+			t.Errorf("ToolInput(%s)\n got %s\n was %s", in, got, was)
 		}
 	}
 }
 
 // Over every pair of name and value, the new output reveals no text the old
 // one hid.
-func TestRedactor_BytesNeverMasksLessThanBefore(t *testing.T) {
+func TestRedactor_ToolInputNeverMasksLessThanBefore(t *testing.T) {
 	r := New(map[string]string{"DEPLOY_VALUE": "envheldvalue77", "HEADER_VALUE": "Bearer envheader"}, true)
 	names := []string{"password", "Authorization", "Proxy-Authorization", "client_secret", "next_token", "note", "max_tokens"}
 	values := []string{
@@ -178,7 +228,7 @@ func TestRedactor_BytesNeverMasksLessThanBefore(t *testing.T) {
 		for _, value := range values {
 			for _, v := range []any{value, []any{value, value}, map[string]any{"x": value}} {
 				in := mustMarshal(t, map[string]any{name: v})
-				got, was := r.Bytes(in), leafOnlyBytes(r, in)
+				got, was := r.ToolInput(in), leafOnlyBytes(r, in)
 				if !json.Valid(got) || !keeps(string(got), string(was)) {
 					t.Errorf("reveals more than before:\n in  %s\n was %s\n got %s", in, was, got)
 				}
@@ -189,7 +239,7 @@ func TestRedactor_BytesNeverMasksLessThanBefore(t *testing.T) {
 
 // Random documents mixing both kinds of member: the shape survives, no planted
 // secret does, and a member with an ordinary name keeps its value.
-func TestRedactor_BytesRandomDocuments(t *testing.T) {
+func TestRedactor_ToolInputRandomDocuments(t *testing.T) {
 	r := New(nil, true)
 	secretNames := []string{"password", "client_secret", "accessToken", "X-Api-Key", "Authorization", "proxy-authorization", "PGPASSWORD", "token"}
 	plainNames := []string{"nextPageToken", "$skiptoken", "token_type", "password_env", "max_tokens", "token_usage", "url", "note", "é"}
@@ -271,7 +321,7 @@ func TestRedactor_BytesRandomDocuments(t *testing.T) {
 	for range 3000 {
 		v, want := gen(5, false)
 		in := mustMarshal(t, v)
-		out := r.Bytes(in)
+		out := r.ToolInput(in)
 		var got any
 		if err := json.Unmarshal(out, &got); err != nil {
 			t.Fatalf("no longer JSON: %v\n in  %s\n got %s", err, in, out)
@@ -302,14 +352,14 @@ func bigDocs(size int) map[string]string {
 	}
 }
 
-func TestRedactor_BytesLargeAndDeepDocuments(t *testing.T) {
+func TestRedactor_ToolInputLargeAndDeepDocuments(t *testing.T) {
 	r := New(nil, true)
 	// encoding/json refuses to decode past 10000 levels, so the walk never
 	// recurses further; such a document is returned as it came, as before.
 	for _, depth := range []int{9_000, 20_000} {
 		for _, pair := range [][2]string{{`[`, `]`}, {`{"token":`, `}`}} {
 			in := strings.Repeat(pair[0], depth) + `"v1"` + strings.Repeat(pair[1], depth)
-			got := string(r.Bytes([]byte(in)))
+			got := string(r.ToolInput([]byte(in)))
 			want := in
 			if depth < 10_000 && pair[0] != "[" {
 				want = strings.Replace(in, `"v1"`, `"[redacted]"`, 1)
@@ -322,7 +372,7 @@ func TestRedactor_BytesLargeAndDeepDocuments(t *testing.T) {
 	for name, doc := range bigDocs(2 << 20) {
 		in := []byte(doc)
 		began := time.Now()
-		out := r.Bytes(in)
+		out := r.ToolInput(in)
 		took := time.Since(began)
 		if !json.Valid(out) || strings.Contains(string(out), "hunter2") {
 			t.Errorf("%s: a wrong document came out", name)
@@ -333,12 +383,12 @@ func TestRedactor_BytesLargeAndDeepDocuments(t *testing.T) {
 	}
 }
 
-func BenchmarkBytes(b *testing.B) {
+func BenchmarkToolInput(b *testing.B) {
 	r := New(nil, true)
 	for name, doc := range bigDocs(16 << 20) {
 		in := []byte(doc)
 		for walk, f := range map[string]func([]byte) []byte{
-			"before": func(in []byte) []byte { return leafOnlyBytes(r, in) }, "now": r.Bytes,
+			"before": func(in []byte) []byte { return leafOnlyBytes(r, in) }, "now": r.ToolInput,
 		} {
 			b.Run(name+"/"+walk, func(b *testing.B) {
 				b.SetBytes(int64(len(in)))

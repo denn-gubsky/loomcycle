@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/redact"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -353,5 +355,73 @@ func TestRun_ToolGetsTheSecretItsStoredCallMasks(t *testing.T) {
 	}
 	if got, want := string(stored.ToolUse.Input), `{"headers":{"Authorization":"Bearer [redacted]"},"password":"[redacted]","user":"alice"}`; got != want {
 		t.Errorf("stored %s, want %s", got, want)
+	}
+}
+
+// What the runtime reads back and works with is stored as it was: a member with
+// a secret name keeps its value in a run's result, the metadata its hooks read,
+// a stateful run's state and a poll child's answer.
+func TestStoredValuesReadBackAreNotMaskedByName(t *testing.T) {
+	rd := newAtRestRedactor(nil)
+	values := func() map[string]any {
+		return map[string]any{"password_policy": "strict", "session_token": "cursor-1", "token": "cursor-2"}
+	}
+	check := func(what string, got map[string]any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, values()) {
+			t.Errorf("%s: %v, want %v", what, got, values())
+		}
+	}
+
+	var res runResultRecord
+	if err := json.Unmarshal(runResultJSON(rd, loop.RunResult{FinalText: "ok", State: values(), Structured: values()}), &res); err != nil {
+		t.Fatal(err)
+	}
+	check("the result's state", res.State)
+	check("the structured result", res.Structured)
+
+	kept, omitted := runMetadataRecord(rd, values())
+	var meta map[string]any
+	if err := json.Unmarshal(kept, &meta); err != nil || omitted {
+		t.Fatalf("metadata %s: %v, omitted %v", kept, err, omitted)
+	}
+	check("the root metadata", meta)
+
+	srv, st, runID, ctx, cleanup := emitFixture(t, rd)
+	defer cleanup()
+	emit := srv.makeRecordingEmit(ctx, runID, tools.RunIdentityValue{}, "", runStateMeta{}, func(providers.Event) {})
+	emit(providers.Event{Type: providers.EventContextState, ContextState: &providers.ContextStateEventInfo{State: values(), Patch: values()}})
+	emit(providers.Event{Type: providers.EventSpawnChildResult, SpawnChild: &providers.SpawnChildEventInfo{
+		RunID: "r_child", Mode: "poll", Ok: true, Ended: "completed", State: values(), Detail: values()}})
+	stored := func(typ providers.EventType) providers.Event {
+		t.Helper()
+		evs, _, err := st.ListEvents(ctx, store.EventFilter{Type: string(typ)}, 10, 0)
+		if err != nil || len(evs) != 1 {
+			t.Fatalf("%s: %d events, %v", typ, len(evs), err)
+		}
+		var ev providers.Event
+		if err := json.Unmarshal(evs[0].Payload, &ev); err != nil {
+			t.Fatal(err)
+		}
+		return ev
+	}
+	cs := stored(providers.EventContextState).ContextState
+	check("the state", cs.State)
+	check("the state's patch", cs.Patch)
+	sc := stored(providers.EventSpawnChildResult).SpawnChild
+	check("the poll child's state", sc.State)
+	check("the poll child's detail", sc.Detail)
+}
+
+// A program's call and a traced call's arguments are records of a tool input,
+// so they are masked by name as the stored call is.
+func TestToolInputRecordsAreMaskedByName(t *testing.T) {
+	rd := newAtRestRedactor(nil)
+	const input, want = `{"password":"hunter2"}`, `{"password":"[redacted]"}`
+	if got := string(redactToolArgs(rd, "Login", []byte(input))); got != want {
+		t.Errorf("traced arguments %s, want %s", got, want)
+	}
+	if got := (&appRuns{redactJSON: rd.ToolInput, redact: rd.String}).summary([]byte(input)); got != want {
+		t.Errorf("app call %s, want %s", got, want)
 	}
 }

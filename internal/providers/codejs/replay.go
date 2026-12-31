@@ -1,7 +1,10 @@
 package codejs
 
 import (
+	"bytes"
 	"encoding/json"
+	"regexp"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -121,7 +124,7 @@ func (s *replayState) emit(name string, input json.RawMessage) (string, bool, er
 			s.rt.Interrupt(s.diverged)
 			return "", false, nil
 		}
-		if !sameCanonicalJSON(rec.input, input) {
+		if !matchesRecorded(rec.input, input) {
 			s.diverged = &replayDivergence{
 				idx:      idx,
 				expected: rec.name + " " + truncForErr(canonicalJSON(rec.input)),
@@ -162,6 +165,64 @@ func canonicalJSON(raw json.RawMessage) string {
 // key order / whitespace.
 func sameCanonicalJSON(a, b json.RawMessage) bool {
 	return canonicalJSON(a) == canonicalJSON(b)
+}
+
+// maskedLeafRe matches a string the stored transcript masked whole, perhaps
+// after an auth scheme it keeps ("Bearer [redacted]").
+var maskedLeafRe = regexp.MustCompile(`^((?i:bearer|basic|token|digest|negotiate)[ \t]+)?\[redacted\]$`)
+
+// matchesRecorded reports whether a replayed tool input is the recorded one. A
+// run resumed from its stored transcript finds the secrets of its earlier calls
+// masked there, while the script computes the real ones again: a masked string
+// matches any string in its place. Everything around it must still be equal.
+func matchesRecorded(recorded, replayed json.RawMessage) bool {
+	if sameCanonicalJSON(recorded, replayed) {
+		return true
+	}
+	if !bytes.Contains(recorded, []byte("[redacted]")) {
+		return false
+	}
+	var a, b any
+	if json.Unmarshal(recorded, &a) != nil || json.Unmarshal(replayed, &b) != nil {
+		return false
+	}
+	return matchesMasked(a, b)
+}
+
+func matchesMasked(recorded, replayed any) bool {
+	switch r := recorded.(type) {
+	case map[string]any:
+		p, ok := replayed.(map[string]any)
+		if !ok || len(p) != len(r) {
+			return false
+		}
+		for k, v := range r {
+			if pv, ok := p[k]; !ok || !matchesMasked(v, pv) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		p, ok := replayed.([]any)
+		if !ok || len(p) != len(r) {
+			return false
+		}
+		for i := range r {
+			if !matchesMasked(r[i], p[i]) {
+				return false
+			}
+		}
+		return true
+	case string:
+		p, ok := replayed.(string)
+		if !ok {
+			return false
+		}
+		m := maskedLeafRe.FindStringSubmatch(r)
+		return p == r || m != nil && strings.HasPrefix(p, m[1])
+	default: // a number, a bool or null; a map or list on the other side differs in type
+		return recorded == replayed
+	}
 }
 
 // truncForErr bounds a canonical-input snippet embedded in a divergence error

@@ -1046,7 +1046,7 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 	s.appRuns.limitCheck = func(tenantID, userID string) limits.Decision { return s.limits.Check(tenantID, userID) }
 	s.appRuns.llm = s.appLlmChat
 	// nil-safe: no redactor masks nothing.
-	s.appRuns.redactJSON, s.appRuns.redact = s.redactor.Bytes, s.redactor.String
+	s.appRuns.redactJSON, s.appRuns.redact = s.redactor.ToolInput, s.redactor.String
 	s.liveChildren = tools.NewLiveChildren(s.maxLiveChildren)
 	s.tools = append(s.tools, &builtin.AgentTool{
 		// Run drops the run_id (the common sequential/spawn path); RunDetailed
@@ -6617,7 +6617,7 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			if ev.ToolUse != nil {
 				tu := *ev.ToolUse // copy so we don't mutate the event fwd() sends
 				if s.redactor.Enabled() {
-					tu.Input = s.redactor.Bytes(tu.Input)
+					tu.Input = s.redactor.ToolInput(tu.Input)
 				}
 				// ALWAYS mask a CredentialDef create's plaintext `value` field,
 				// independent of the general redactor toggle: it's a known

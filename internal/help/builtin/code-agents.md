@@ -347,7 +347,8 @@ a **tool input** (e.g. a key or idempotency token) would compute a different
 input on resume. That no longer corrupts silently: the replay divergence guard
 compares each replayed call's input against the recorded one and fails loud
 with `code_agent_replay_divergence` rather than feeding a stale result into the
-JS. For code-agents that must resume deterministically across processes, set
+JS. (A secret the stored transcript masked as `[redacted]` matches whatever
+string the script computes there.) For code-agents that must resume deterministically across processes, set
 `providers.code-js.options.deterministic: true` (it pins the seed + anchor to fixed
 constants for **all** runs, so the continuation re-derives identical values),
 or keep clock/RNG values out of tool inputs (read a real per-call value from a
