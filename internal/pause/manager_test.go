@@ -305,11 +305,15 @@ func TestManager_PausedSinceIsWhenThePauseBegan(t *testing.T) {
 	if !m.PausedSince().IsZero() {
 		t.Error("the pause start outlived the resume")
 	}
-	m.applyRemotePause()
+	row := newFakeRow()
+	m.SetRuntimeStateStore(row, time.Nanosecond)
+	row.set("paused")
+	m.State()
 	if m.PausedSince().IsZero() {
 		t.Error("a cluster pause applied here records no start")
 	}
-	m.applyRemoteResume()
+	row.set("running")
+	m.State()
 	if !m.PausedSince().IsZero() {
 		t.Error("the cluster pause's start outlived its resume")
 	}
@@ -378,12 +382,18 @@ func TestManager_APauseIsRecordedOnEveryLiveRun(t *testing.T) {
 	}
 
 	m.DeregisterRun("r_other")
-	m.applyRemotePause()
+	row := newFakeRow()
+	m.SetRuntimeStateStore(row, time.Nanosecond)
+	row.set("paused")
+	m.State()
+	<-lastRecorded(m)
 	since = m.PausedSince().Format(time.RFC3339Nano)
 	if got, want := w.take(), []string{"open r_busy " + since}; !slices.Equal(got, want) {
 		t.Fatalf("writes once a cluster pause was applied = %v, want %v", got, want)
 	}
-	m.applyRemoteResume()
+	row.set("running")
+	m.State()
+	<-lastRecorded(m)
 	if got, want := w.take(), []string{"end r_busy " + since}; !slices.Equal(got, want) {
 		t.Fatalf("writes once a cluster resume was applied = %v, want %v", got, want)
 	}

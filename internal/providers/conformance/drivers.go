@@ -84,8 +84,6 @@ func openaiGaps() map[Case]Gap {
 		EOFAfterTool:   {Why: noMarkerNeeded},
 		EOFInTool:      {Why: noMarkerNeeded},
 		Idle:           {Why: idleMayBeLost, Sometimes: true},
-		// Sometimes, so that this and the fix can merge in either order.
-		ForcedTool: {Why: `"stop" with a tool call is reported as end_turn (M2, fixed in its own change)`, Sometimes: true},
 	}
 }
 

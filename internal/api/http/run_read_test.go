@@ -204,14 +204,15 @@ func TestGetRun_LiveIsTheRunNotItsAgentID(t *testing.T) {
 	}
 	_, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	if err := srv.cancelReg.Register(cancel.Entry{AgentID: "a_shared", RunID: "r_newer"}, stop); err != nil {
+	release, err := srv.cancelReg.Register(cancel.Entry{AgentID: "a_shared", RunID: "r_newer"}, stop)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, got := getRun(t, mux, nil, old.ID); got.Live {
 		t.Error("an older run read as live because its agent id's newer run is registered")
 	}
-	srv.cancelReg.Deregister("a_shared")
-	if err := srv.cancelReg.Register(cancel.Entry{AgentID: "a_shared", RunID: old.ID}, stop); err != nil {
+	release()
+	if _, err := srv.cancelReg.Register(cancel.Entry{AgentID: "a_shared", RunID: old.ID}, stop); err != nil {
 		t.Fatal(err)
 	}
 	if _, got := getRun(t, mux, nil, old.ID); !got.Live {

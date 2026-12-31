@@ -2,7 +2,6 @@ package pause
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -159,28 +158,38 @@ type Manager struct {
 	// mode (LOOMCYCLE_REPLICA_ID unset); the manager runs exactly as
 	// v0.11.x with no DB-state reads, no backplane publishes.
 
-	// rss is the cluster-wide pause-state singleton store. State()
-	// reads it on the hot path (lock-free); SetRuntimeStateStore
-	// writes it. atomic.Pointer makes the read/write race-free —
-	// review-1 finding #1 caught the original plain-pointer race.
-	rss atomic.Pointer[coord.RuntimeStateStore]
+	// row is the cluster's pause-state row. It is the truth: a backplane
+	// message only says to read it, and a replica that missed one reads it on
+	// a timer. Set once at boot; atomic so State() reads it lock-free.
+	row atomic.Pointer[clusterRow]
 
-	// bp is the backplane for cross-replica pause/resume signals.
-	// Read inside Pause/Resume under m.mu (no race); SetBackplane
-	// writes under m.mu. State() never reads bp, so it stays a
-	// plain field (no atomic needed).
+	// bp tells the other replicas to read the row. Guarded by mu.
 	bp coord.Backplane
 
-	// stateCache is the 1s in-memory cache over rss.Get() so the
-	// hot-path State() call doesn't hit the DB on every loop
-	// iteration. Invalidated on backplane pause/resume receipt + on
-	// every local Pause/Resume.
-	stateCacheMu    sync.Mutex
-	stateCacheValue RuntimeState
-	stateCacheAt    time.Time
-	// stateCacheTTL is read by State() (lock-free) + written by
-	// SetRuntimeStateStore. atomic.Int64 (nanos) for race-free read.
-	stateCacheTTL atomic.Int64
+	// refreshMu lets one read of the row run at a time, so a slow read can
+	// never land after a newer one. Taken before mu, never under it.
+	refreshMu sync.Mutex
+	// checkedAt is when the row was last asked for (unix nanos), whatever
+	// came of it; State() asks again once cacheTTL (nanos) has passed.
+	checkedAt atomic.Int64
+	cacheTTL  atomic.Int64
+	// pollEvery is how often a clustered replica reads the row unasked.
+	pollEvery time.Duration
+
+	// rowAt identifies the row version this replica last applied or wrote
+	// (its state_changed_at). changing is set while this replica writes the
+	// row, and writes counts those writes: a read that overlaps one is
+	// dropped, or it would put back the state from before it. pausingHere is
+	// set while Pause runs on this replica. All guarded by mu.
+	rowAt       time.Time
+	changing    bool
+	writes      uint64
+	pausingHere bool
+
+	// recordDone closes once the latest pause-record writes are done; the
+	// next ones start after it, so a pause is never ended before it was
+	// opened. nil before the first. Guarded by mu.
+	recordDone <-chan struct{}
 }
 
 // RunPauseRecorder writes a runtime pause onto one run's own record: until
@@ -220,171 +229,28 @@ func NewManager(s store.Store, timeout time.Duration) *Manager {
 		pauseCh:        make(chan struct{}),
 		resumeCh:       make(chan struct{}),
 		defaultTimeout: timeout,
+		pollEvery:      defaultPollInterval,
 	}
 	m.state.Store(int32(StateRunning))
 	return m
 }
 
 // State returns the current RuntimeState. Lock-free atomic read in
-// single-replica mode; 1s-cached DB read in cluster mode so any
-// replica converges on the cluster-wide state within the cache TTL.
-// Safe to call from any goroutine including the loop's hot path.
+// single-replica mode; in cluster mode the shared row is read at most once per
+// cache TTL first, so any replica converges on the cluster-wide state within
+// it. Safe to call from any goroutine including the loop's hot path.
 func (m *Manager) State() RuntimeState {
 	if m == nil {
 		return StateRunning
 	}
 	// A replica shutting down is paused whatever the cluster says: its pause
 	// is its own, and the cluster row still reads running for the others.
-	if m.shutdown.Load() {
-		return loadState(&m.state)
-	}
-	rss := m.rss.Load() // atomic.Pointer load — race-free
-	if rss == nil {
-		// Single-replica mode: v0.11.x in-process atomic.
-		return loadState(&m.state)
-	}
-	ttl := time.Duration(m.stateCacheTTL.Load())
-	// Cluster mode: serve from cache (TTL nanos), refresh on miss.
-	m.stateCacheMu.Lock()
-	if !m.stateCacheAt.IsZero() && time.Since(m.stateCacheAt) < ttl {
-		v := m.stateCacheValue
-		m.stateCacheMu.Unlock()
-		return v
-	}
-	m.stateCacheMu.Unlock()
-	// Refresh outside the cache lock so a slow DB doesn't serialise
-	// every State() caller. 2s timeout — a longer DB hiccup should
-	// surface as a fallback to the in-process atomic, not block the
-	// caller indefinitely.
-	rctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	stateStr, _, err := rss.Get(rctx)
-	if err != nil {
-		slog.Warn("pause: RuntimeStateStore.Get failed (serving in-process state)", "err", err)
-		return loadState(&m.state)
-	}
-	parsed := parseRuntimeState(stateStr)
-	// Under mu, and not once a shutdown pause has begun: a refresh read before
-	// the shutdown set its state must not land after it and un-pause the
-	// replica (PauseForShutdown sets the flag under mu too).
-	m.mu.Lock()
-	if m.shutdown.Load() {
-		m.mu.Unlock()
-		return loadState(&m.state)
-	}
-	m.state.Store(int32(parsed))
-	m.mu.Unlock()
-	m.stateCacheMu.Lock()
-	m.stateCacheValue = parsed
-	m.stateCacheAt = time.Now()
-	m.stateCacheMu.Unlock()
-	return parsed
-}
-
-// SetRuntimeStateStore installs the v0.12.3 cluster-wide pause-state
-// store + the 1s cache TTL. Called once from main.go inside the
-// cluster-mode init block. Single-replica deployments never call this
-// and the manager behaves identically to v0.11.x.
-func (m *Manager) SetRuntimeStateStore(rss *coord.RuntimeStateStore, cacheTTL time.Duration) {
-	if cacheTTL <= 0 {
-		cacheTTL = 1 * time.Second
-	}
-	// Atomic writes — State() reads both fields lock-free.
-	m.stateCacheTTL.Store(int64(cacheTTL))
-	m.rss.Store(rss)
-}
-
-// SetBackplane installs the cluster-mode signal bus. When set,
-// Pause/Resume publish on `loomcycle.pause` so remote replicas can
-// apply the transition. Called once from main.go.
-func (m *Manager) SetBackplane(bp coord.Backplane) {
-	m.mu.Lock()
-	m.bp = bp
-	m.mu.Unlock()
-}
-
-// SubscribeBackplane starts the goroutine that listens for remote
-// pause/resume events on `loomcycle.pause` and applies them locally
-// via applyRemotePause / applyRemoteResume. The goroutine exits on
-// ctx.Done. Backplane's reconnect-on-drop logic carries the wire-
-// reliability concern; this goroutine only handles event dispatch.
-func (m *Manager) SubscribeBackplane(ctx context.Context, bp coord.Backplane) error {
-	ch, err := bp.Subscribe(ctx, "loomcycle.pause")
-	if err != nil {
-		return fmt.Errorf("pause: subscribe to loomcycle.pause: %w", err)
-	}
-	go func() {
-		for evt := range ch {
-			var p pauseBackplaneEvent
-			if err := json.Unmarshal(evt.Payload, &p); err != nil {
-				slog.Warn("pause: malformed backplane event", "err", err)
-				continue
-			}
-			switch p.Op {
-			case "pause":
-				m.applyRemotePause()
-			case "resume":
-				m.applyRemoteResume()
-			default:
-				slog.Warn("pause: unknown backplane op", "op", p.Op)
-			}
+	if !m.shutdown.Load() {
+		if err := m.refresh(false); err != nil {
+			slog.Warn("pause: could not read the cluster's pause state (serving in-process state)", "err", err)
 		}
-	}()
-	return nil
-}
-
-// applyRemotePause is called by the SubscribeBackplane goroutine when
-// another replica publishes a pause event. Transitions THIS replica's
-// in-process state to StatePaused (skipping pausing — the originating
-// replica already did the tool drain), closes the local pauseCh so
-// the loop's iteration-boundary check sees the pause, and invalidates
-// the state cache.
-//
-// Idempotent: a replica already at StatePaused ignores the event.
-func (m *Manager) applyRemotePause() {
-	m.mu.Lock()
-	if loadState(&m.state) != StateRunning {
-		m.mu.Unlock()
-		return
 	}
-	m.state.Store(int32(StatePaused))
-	m.pausedAt = time.Now()
-	close(m.pauseCh)
-	since, rec := m.pausedAt, m.recorder
-	m.recorded = m.liveRunIDs()
-	ids := m.recorded
-	m.mu.Unlock()
-
-	m.stateCacheMu.Lock()
-	m.stateCacheAt = time.Time{}
-	m.stateCacheMu.Unlock()
-	slog.Info("pause: cluster pause signal received — local state → paused")
-	// Waited for here: the resume arrives on this same goroutine, so the
-	// pauses it ends are all open by then.
-	<-recordRunPauses(rec, ids, since, time.Time{})
-}
-
-// applyRemoteResume mirrors applyRemotePause for the resume direction.
-// Allocates a fresh pauseCh so the next pause has a clean signal.
-func (m *Manager) applyRemoteResume() {
-	m.mu.Lock()
-	if loadState(&m.state) == StateRunning || m.shutdown.Load() {
-		m.mu.Unlock()
-		return
-	}
-	m.pauseCh = make(chan struct{})
-	close(m.resumeCh)
-	m.resumeCh = make(chan struct{})
-	m.state.Store(int32(StateRunning))
-	since, until, rec, ids := m.pausedAt, time.Now(), m.recorder, m.recorded
-	m.pausedAt, m.recorded = time.Time{}, nil
-	m.mu.Unlock()
-
-	m.stateCacheMu.Lock()
-	m.stateCacheAt = time.Time{}
-	m.stateCacheMu.Unlock()
-	slog.Info("pause: cluster resume signal received — local state → running")
-	<-recordRunPauses(rec, ids, since, until)
+	return loadState(&m.state)
 }
 
 // PauseCh returns the channel the loop's iteration-boundary check
@@ -466,17 +332,23 @@ func (m *Manager) liveRunIDs() []string {
 }
 
 // recordRunPauses opens (until zero) or ends the pause that began at since on
-// each run, in the background; the returned channel closes once every write
-// is done. A failed write is logged: a parent re-arming that run's timeout_ms
+// each run, in the background and once after is closed (nil waits for
+// nothing); the returned channel closes once every write is done. A failed write is logged: a parent re-arming that run's timeout_ms
 // then counts the pause, as it did before any pause was recorded here.
-func recordRunPauses(rec RunPauseRecorder, ids []string, since, until time.Time) <-chan struct{} {
+func recordRunPauses(after <-chan struct{}, rec RunPauseRecorder, ids []string, since, until time.Time) <-chan struct{} {
 	done := make(chan struct{})
 	if rec == nil || len(ids) == 0 {
+		if after != nil {
+			return after // nothing to write, but earlier writes may be pending
+		}
 		close(done)
 		return done
 	}
 	safego.Go(context.Background(), "pause.record_run_pauses", func() {
 		defer close(done)
+		if after != nil {
+			<-after
+		}
 		for _, id := range ids {
 			ctx, cancel := context.WithTimeout(context.Background(), runPauseRecordTimeout)
 			if err := rec(ctx, id, since, until); err != nil {
@@ -689,53 +561,36 @@ func (m *Manager) Pause(ctx context.Context, timeout time.Duration) (PauseResult
 		timeout = MaxPauseTimeout
 	}
 
-	m.mu.Lock()
-	// Use loadState (in-process atomic) instead of m.State() — Pause
-	// is the authority on whether a LOCAL pause is already in flight,
-	// not the cluster-wide DB state. m.State() in cluster mode would
-	// do a DB read while holding m.mu, serialising the entire
-	// SubscribeBackplane pipeline for the duration. Review-1 #2.
-	if loadState(&m.state) != StateRunning {
-		state := loadState(&m.state)
-		m.mu.Unlock()
-		return PauseResult{State: state.String()}, ErrAlreadyPausing
+	// In a cluster the row decides: another replica may have paused since this
+	// one last looked. If it cannot be read or written, nothing has changed
+	// here either — a pause only some replicas know of is what strands runs.
+	if err := m.refresh(true); err != nil {
+		return PauseResult{State: loadState(&m.state).String()}, fmt.Errorf("pause: read the cluster's pause state: %w", err)
 	}
-	m.state.Store(int32(StatePausing))
-	m.pausedAt = start
-	// Close the broadcast channel under the lock so concurrent
-	// PauseCh() callers observe a consistent (state, channel) pair.
-	close(m.pauseCh)
-	bp := m.bp
 	// Every run live now has its pause opened on its record, whether or not
 	// it reaches a boundary to park at. Written alongside the barrier wait and
 	// finished before the pause is final, so a snapshot taken once Pause
-	// returns carries the entries, and a resume (only possible once the pause
-	// is final) cannot end a pause before it was opened.
-	m.recorded = m.liveRunIDs()
-	recorded := recordRunPauses(m.recorder, m.recorded, start, time.Time{})
-	m.mu.Unlock()
-	rss := m.rss.Load()
-
-	// v0.12.3 Phase 4: cluster mode — write DB state + publish on
-	// backplane so remote replicas transition into pausing/paused
-	// within the cache-TTL window. Errors are logged but not fatal:
-	// the local pause still proceeds + the local tool drain still
-	// runs. A remote replica that misses the publish will eventually
-	// converge via the next cache refresh (≤ TTL).
-	if rss != nil {
-		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := rss.Set(rctx, "pausing", 0); err != nil {
-			slog.Warn("pause: rss.Set(pausing) failed (continuing in-process only)", "err", err)
+	// returns carries the entries.
+	var recorded <-chan struct{}
+	err := m.change(StatePausing, 0, func() error {
+		if loadState(&m.state) != StateRunning {
+			return ErrAlreadyPausing
 		}
-		cancel()
-	}
-	if bp != nil {
-		payload, _ := json.Marshal(pauseBackplaneEvent{Op: "pause"})
-		if err := bp.Publish(context.Background(), "loomcycle.pause", payload); err != nil {
-			slog.Warn("pause: backplane publish(pause) failed", "err", err)
+		return nil
+	}, func() {
+		m.pausingHere = true
+		m.transitionLocked(StatePausing)
+		recorded = m.recordDone
+	})
+	if err != nil {
+		if errors.Is(err, errChangedElsewhere) {
+			m.refreshLogged()
+			err = fmt.Errorf("%w: %w", ErrAlreadyPausing, err)
 		}
+		return PauseResult{State: loadState(&m.state).String()}, err
 	}
-	m.invalidateStateCache()
+	defer m.donePausing()
+	m.announce("pause")
 
 	// Wait for every in-flight run to reach a pause boundary (PauseGate.Park
 	// persisting pause_state='paused'), or hit the deadline. Waiting for runs
@@ -751,6 +606,9 @@ func (m *Manager) Pause(ctx context.Context, timeout time.Duration) (PauseResult
 	for {
 		if runsParked, _, _ := m.runsQuiesced(); runsParked {
 			break
+		}
+		if loadState(&m.state) == StateRunning {
+			break // resumed from another replica: these runs will not park
 		}
 		select {
 		case <-ctx.Done():
@@ -777,23 +635,21 @@ func (m *Manager) Pause(ctx context.Context, timeout time.Duration) (PauseResult
 	return m.finalizePause(start, recorded, warnings), nil
 }
 
-// invalidateStateCache forces the next State() call in cluster mode
-// to re-read from the DB. Called after every local state change so
-// concurrent State() callers don't see a stale cached value.
-func (m *Manager) invalidateStateCache() {
-	m.stateCacheMu.Lock()
-	m.stateCacheAt = time.Time{}
-	m.stateCacheMu.Unlock()
+// donePausing marks this replica's Pause as over.
+func (m *Manager) donePausing() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pausingHere = false
 }
 
-// finalizePause waits for the live runs' pause records, transitions to
-// StatePaused, queries the count of runs that committed pause_state='paused'
-// to the DB, and assembles the PauseResult payload.
+// finalizePause waits for the live runs' pause records, queries the count of
+// runs that committed pause_state='paused' to the DB, transitions to
+// StatePaused (the cluster's row first, with that count), and assembles the
+// PauseResult payload.
 func (m *Manager) finalizePause(start time.Time, recorded <-chan struct{}, warnings []string) PauseResult {
-	<-recorded
-	m.state.Store(int32(StatePaused))
-	m.invalidateStateCache()
-
+	if recorded != nil {
+		<-recorded
+	}
 	paused, err := m.store.ListPausedRuns(context.Background())
 	pausedCount := 0
 	if err != nil {
@@ -803,20 +659,29 @@ func (m *Manager) finalizePause(start time.Time, recorded <-chan struct{}, warni
 		pausedCount = len(paused)
 	}
 
-	// v0.12.3 cluster-mode: write final state + cluster-wide paused
-	// count to the singleton row so remote /v1/_state reads see the
-	// authoritative cluster value (not just this replica's view).
-	if rss := m.rss.Load(); rss != nil {
-		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := rss.Set(rctx, "paused", pausedCount); err != nil {
-			slog.Warn("pause: rss.Set(paused) failed", "err", err)
-			warnings = append(warnings, fmt.Sprintf("rss.Set(paused) failed: %v", err))
+	err = m.change(StatePaused, pausedCount, func() error {
+		if loadState(&m.state) == StateRunning {
+			return errChangedElsewhere
 		}
-		cancel()
+		return nil
+	}, func() { m.transitionLocked(StatePaused) })
+	switch {
+	case errors.Is(err, errChangedElsewhere):
+		m.refreshLogged()
+	case err != nil:
+		// The cluster already reads "pausing", which holds every replica as
+		// "paused" does and can be resumed from any of them.
+		slog.Warn("pause: could not record the finished pause for the cluster", "err", err)
+		warnings = append(warnings, fmt.Sprintf("could not record the finished pause for the cluster, which reads pausing: %v", err))
+		m.pausedHere()
+	}
+	state := loadState(&m.state)
+	if state == StateRunning {
+		warnings = append(warnings, "the pause was lifted from another replica before it finished; the runtime is running")
 	}
 
 	return PauseResult{
-		State:           StatePaused.String(),
+		State:           state.String(),
 		DurationMs:      time.Since(start).Milliseconds(),
 		PausedRunsCount: pausedCount,
 		// Counted at the end: one that finished while the others parked is
@@ -826,11 +691,42 @@ func (m *Manager) finalizePause(start time.Time, recorded <-chan struct{}, warni
 	}
 }
 
+// pausedHere takes a pause that has begun to paused on this replica alone.
+func (m *Manager) pausedHere() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if loadState(&m.state) != StateRunning {
+		m.transitionLocked(StatePaused)
+	}
+}
+
+// resumableLocked reports whether a resume may go ahead. A pausing runtime can
+// be resumed from any replica but the one whose Pause is still waiting: were it
+// not, a replica that died mid-pause would leave the cluster paused for good.
+// Caller holds mu.
+func (m *Manager) resumableLocked() error {
+	if m.shutdown.Load() {
+		return fmt.Errorf("%w: the runtime is shutting down", ErrNotPaused)
+	}
+	if loadState(&m.state) == StateRunning || m.pausingHere {
+		return ErrNotPaused
+	}
+	return nil
+}
+
+func (m *Manager) resumable() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.resumableLocked()
+}
+
 // Resume transitions StatePaused → StateRunning. Allocates a fresh
 // pauseCh so the next Pause has a clean signal; flips each
 // pause_state='paused' row whose loop this process holds back to
 // 'running' in the store (rows nothing here holds stay paused). Returns
-// ErrNotPaused when the manager is in StateRunning or StatePausing.
+// ErrNotPaused when the manager is in StateRunning, or its own Pause is still
+// waiting for runs to park. In a cluster the shared row is written first; when
+// it cannot be, nothing changes and the error is returned.
 //
 // Resume is intentionally CHEAP: the actual loop re-entry happens
 // when each run's goroutine wakes up and observes the new state. The
@@ -840,20 +736,19 @@ func (m *Manager) Resume(ctx context.Context) (ResumeResult, error) {
 	if m == nil {
 		return ResumeResult{}, errors.New("resume: nil Manager")
 	}
-	m.mu.Lock()
+	notResumed := func(err error) (ResumeResult, error) {
+		return ResumeResult{State: loadState(&m.state).String()}, err
+	}
+	// Refused whatever the row says, so before reading it.
 	if m.shutdown.Load() {
-		st := loadState(&m.state).String()
-		m.mu.Unlock()
-		return ResumeResult{State: st}, fmt.Errorf("%w: the runtime is shutting down", ErrNotPaused)
+		return notResumed(m.resumable())
 	}
-	// loadState — see the Pause() comment about avoiding m.State()
-	// under m.mu in cluster mode (review-1 #2).
-	if loadState(&m.state) != StatePaused {
-		st := loadState(&m.state).String()
-		m.mu.Unlock()
-		return ResumeResult{State: st}, ErrNotPaused
+	if err := m.refresh(true); err != nil {
+		return notResumed(fmt.Errorf("resume: read the cluster's pause state: %w", err))
 	}
-	m.mu.Unlock()
+	if err := m.resumable(); err != nil {
+		return notResumed(err)
+	}
 
 	// Snapshot the paused set BEFORE waking any gate. While the manager is
 	// still StatePaused the gates are parked (selecting on resumeCh) and no new
@@ -866,59 +761,45 @@ func (m *Manager) Resume(ctx context.Context) (ResumeResult, error) {
 	// snapshotted pre-wake.
 	paused, listErr := m.store.ListPausedRuns(ctx)
 
-	m.mu.Lock()
-	// Re-check under the lock: a concurrent Resume may have transitioned us to
-	// running between the pre-check and here. The loser reports ErrNotPaused
-	// (the winner already woke the gates) — keeps the state transition atomic.
-	// A shutdown pause begun meanwhile refuses it the same way.
-	if loadState(&m.state) != StatePaused || m.shutdown.Load() {
-		st := loadState(&m.state).String()
-		m.mu.Unlock()
-		return ResumeResult{State: st}, ErrNotPaused
-	}
-	// Decide which listed rows a loop here holds while every gate is still
-	// parked: once woken, a run can finish and deregister before the loop
-	// below reaches its row, and deciding then would under-count it.
+	// Checked again under the lock: a concurrent Resume, or a shutdown pause,
+	// may have come between. The loser reports ErrNotPaused.
 	held := make(map[string]bool, len(paused))
-	for _, r := range paused {
-		held[r.ID] = m.HoldsRun(r.ID)
-	}
-	// New broadcast channel for the next pause cycle. Old callers
-	// holding the closed channel from the prior pause naturally fall
-	// through their select-default branch on the next iteration.
-	m.pauseCh = make(chan struct{})
-	// Wake every parked run (PauseGate.Park is selecting on this channel),
-	// then allocate a fresh one for the next pause cycle.
-	close(m.resumeCh)
-	m.resumeCh = make(chan struct{})
-	m.state.Store(int32(StateRunning))
-	since, until, rec, ids := m.pausedAt, time.Now(), m.recorder, m.recorded
-	m.pausedAt, m.recorded = time.Time{}, nil
-	bp := m.bp
-	m.mu.Unlock()
-	rss := m.rss.Load()
-	m.invalidateStateCache()
-	// End the pause opened on every run live at the pause, alongside the
-	// cluster writes, and before answering: an entry left open reads as a
-	// pause still going, which never lets a re-armed timeout_ms run out.
-	ended := recordRunPauses(rec, ids, since, until)
-	defer func() { <-ended }()
-
-	// v0.12.3 Phase 4: cluster mode — write DB state back to running
-	// and publish on backplane so remote replicas re-allow new runs.
-	if rss != nil {
-		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		if err := rss.Set(rctx, "running", 0); err != nil {
-			slog.Warn("resume: rss.Set(running) failed", "err", err)
+	var ended <-chan struct{}
+	var late error
+	err := m.change(StateRunning, 0, m.resumableLocked, func() {
+		// A shutdown that began while the row was written keeps its own runs
+		// parked; the rest of the cluster has resumed.
+		if late = m.resumableLocked(); late != nil {
+			return
 		}
-		cancel()
-	}
-	if bp != nil {
-		payload, _ := json.Marshal(pauseBackplaneEvent{Op: "resume"})
-		if err := bp.Publish(context.Background(), "loomcycle.pause", payload); err != nil {
-			slog.Warn("resume: backplane publish(resume) failed", "err", err)
+		// Decide which listed rows a loop here holds while every gate is still
+		// parked: once woken, a run can finish and deregister before the loop
+		// below reaches its row, and deciding then would under-count it.
+		for _, r := range paused {
+			held[r.ID] = m.HoldsRun(r.ID)
 		}
+		m.transitionLocked(StateRunning)
+		ended = m.recordDone
+	})
+	if errors.Is(err, errChangedElsewhere) {
+		m.refreshLogged()
+		err = fmt.Errorf("%w: %w", ErrNotPaused, err)
 	}
+	if err != nil {
+		return notResumed(err)
+	}
+	m.announce("resume")
+	if late != nil {
+		return notResumed(late)
+	}
+	// End the pause opened on every run live at the pause before answering:
+	// an entry left open reads as a pause still going, which never lets a
+	// re-armed timeout_ms run out.
+	defer func() {
+		if ended != nil {
+			<-ended
+		}
+	}()
 
 	// The gates are now woken (above); even if the snapshot failed we must not
 	// short-circuit before that. Handle the snapshot error here for the count.

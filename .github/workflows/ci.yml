@@ -1036,11 +1036,11 @@ jobs:
       # `Go` job skips it. The test creates and drops its own database (the
       # service role is a superuser), so it shares nothing with the steps around
       # it. Builds the binary once, a couple of minutes on a shared runner.
-      - name: Shutdown pause across replicas (Postgres)
+      - name: Pause across replicas (Postgres)
         if: ${{ !cancelled() && matrix.group == 'snapshot' && steps.sel.outputs.replicas != '' }}
         env:
           LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
-        run: go test -count=1 -timeout 900s -run 'TestBoot_ClusterReplicaResumesRunsAStoppedReplicaParked' ./cmd/loomcycle/
+        run: go test -count=1 -timeout 900s -run '^TestBoot_Cluster' ./cmd/loomcycle/
 
       # COORDINATION TIER (multi-replica): cancel/steer coordinators, the
       # Postgres backplane, the replica store + heartbeat, the replicas sweeper

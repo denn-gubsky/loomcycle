@@ -34,12 +34,13 @@ func tenantPrincipalCtx(tenant, subject string, scopes ...string) context.Contex
 func registerLiveCancel(t *testing.T, s *Server, runID, agentID, user string) func() bool {
 	t.Helper()
 	var cancelled atomic.Bool
-	if err := s.cancelReg.Register(cancel.Entry{
+	release, err := s.cancelReg.Register(cancel.Entry{
 		AgentID: agentID, RunID: runID, UserID: user, StartedAt: time.Now(),
-	}, func(error) { cancelled.Store(true) }); err != nil {
+	}, func(error) { cancelled.Store(true) })
+	if err != nil {
 		t.Fatalf("cancelReg.Register: %v", err)
 	}
-	t.Cleanup(func() { s.cancelReg.Deregister(agentID) })
+	t.Cleanup(release)
 	return cancelled.Load
 }
 

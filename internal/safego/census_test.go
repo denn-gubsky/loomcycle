@@ -34,7 +34,6 @@ var exemptRawGo = map[string]rawGo{
 	"cmd/loomcycle/boot_listen.go":      {2, "the main HTTP and gRPC listeners: recovered, the replica would run on with no listener, where a serve error ends the process"},
 	"cmd/loomcycle/boot_metrics.go":     {1, "the metrics listener: recovered, the process would run on with no metrics listener"},
 	"internal/auditchain/store_sink.go": {1, "the durable audit writer: recovered, it would stop draining and lose audit records silently"},
-	"internal/pause/manager.go":         {1, "the pause listener closes channels under m.mu with no deferred unlock; recovered, it would leave the pause manager locked"},
 	"internal/procgroup/start_linux.go": {1, "the spawner owns a locked OS thread for the process's life; recovered, every later spawn would block on it"},
 
 	// Cannot import this package.
@@ -45,6 +44,7 @@ var exemptRawGo = map[string]rawGo{
 	"internal/providers/codeslots/codeslots.go":         {2, "nested module internal/providers; the body recovers in its own frame, the other only waits"},
 	"internal/providers/codejs/provider.go":             {3, "nested module internal/providers"},
 	"internal/providers/gemini/driver.go":               {1, "nested module internal/providers"},
+	"internal/providers/mock/stream.go":                 {1, "nested module internal/providers"},
 	"internal/providers/ollama/driver.go":               {1, "nested module internal/providers"},
 	"internal/providers/openai/driver.go":               {1, "nested module internal/providers"},
 	"internal/otel/tenant_export.go":                    {3, "nested module internal/otel; the pipeline closer and the idle reaper recover in their own frame, the shutdown waiter only waits"},

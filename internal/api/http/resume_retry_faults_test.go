@@ -75,7 +75,7 @@ func TestResume_RefusedChildOfAParentAnotherPassTookIsRetried(t *testing.T) {
 			}
 		},
 		"listed here and found live": func(t *testing.T, e *fanoutFaultEnv, parent store.Run) {
-			if err := e.srv.cancelReg.Register(cancel.Entry{AgentID: parent.AgentID, RunID: parent.ID}, func(error) {}); err != nil {
+			if _, err := e.srv.cancelReg.Register(cancel.Entry{AgentID: parent.AgentID, RunID: parent.ID}, func(error) {}); err != nil {
 				t.Fatal(err)
 			}
 		},

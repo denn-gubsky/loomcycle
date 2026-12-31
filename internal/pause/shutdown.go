@@ -64,20 +64,7 @@ func (m *Manager) PauseForShutdown(timeout time.Duration) ShutdownResult {
 	deadline := start.Add(timeout)
 	interruptAt := start.Add(timeout * 3 / 4)
 
-	m.mu.Lock()
-	m.shutdown.Store(true)
-	recorded := closedSignal()
-	// Already pausing or paused (an operator's pause): its runs are parked or
-	// parking, and nothing more is declared.
-	if loadState(&m.state) == StateRunning {
-		m.state.Store(int32(StatePausing))
-		m.pausedAt = start
-		close(m.pauseCh)
-		m.recorded = m.liveRunIDs()
-		recorded = recordRunPauses(m.recorder, m.recorded, start, time.Time{})
-	}
-	m.mu.Unlock()
-	m.invalidateStateCache()
+	recorded := m.beginShutdown()
 
 	var res ShutdownResult
 	if !m.waitParked(interruptAt) {
@@ -90,8 +77,7 @@ func (m *Manager) PauseForShutdown(timeout time.Duration) ShutdownResult {
 	case <-recorded:
 	case <-time.After(time.Until(deadline)):
 	}
-	m.state.Store(int32(StatePaused))
-	m.invalidateStateCache()
+	m.pausedHere()
 
 	_, total, parked := m.runsQuiesced()
 	res.ParkedRuns = parked
@@ -146,8 +132,20 @@ func (m *Manager) interruptUnparkedTools() []string {
 	return ids
 }
 
-func closedSignal() <-chan struct{} {
-	c := make(chan struct{})
-	close(c)
-	return c
+// beginShutdown declares the shutdown pause and returns what closes once it is
+// on the live runs' records. An operator's pause in effect already has its runs
+// parked or parking, and nothing more is declared.
+func (m *Manager) beginShutdown() <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.shutdown.Store(true)
+	if loadState(&m.state) == StateRunning {
+		m.transitionLocked(StatePausing)
+	}
+	if m.recordDone == nil {
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+	return m.recordDone
 }

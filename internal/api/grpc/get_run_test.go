@@ -102,7 +102,7 @@ func TestGrpcGetRun_LiveIsTheRunNotItsAgentID(t *testing.T) {
 	runID := seedRunID(t, st, "", "alice", "a_shared")
 	_, stop := context.WithCancelCause(context.Background())
 	defer stop(nil)
-	if err := reg.Register(cancel.Entry{AgentID: "a_shared", RunID: "r_newer"}, stop); err != nil {
+	if _, err := reg.Register(cancel.Entry{AgentID: "a_shared", RunID: "r_newer"}, stop); err != nil {
 		t.Fatal(err)
 	}
 

@@ -8,7 +8,7 @@ Conventions unless a row says otherwise: `1` turns a flag on and anything else l
 
 ## Server, storage and cluster
 
-The run limits are the yaml `concurrency:` block and have no variables: `max_concurrent_runs` (8), `max_queue_depth` (32), `max_concurrent_runs_per_user` (0 = no per-user cap), `max_queued_runs_per_user` (16: how many runs one (tenant, user) may queue behind its per-user cap; `0` refuses a run over the cap at once; per replica in cluster mode) and `provider_queue_depth` (0 = `max_queue_depth`). `max_concurrent_runs` counts the runs that work. A run that waits for a person (an interactive run waiting for its operator's next message, a run held for review, a run waiting for the answer to an `Interruption` question) lends its slot for that time and takes one back before it goes on, whether or not a client is attached to it, so idle chats do not stop other runs. Chats that wake together take turns with new runs and do not count against `max_queue_depth`. Its sub-agents work under its slot, so it keeps the slot while one of them runs. An interactive run counts against `max_concurrent_runs_per_user` until it ends, also after its client has left: with that cap set, a person's open chats, closed tabs included, use up places in it. That cap is also what keeps one person from filling the 512 places per process for waiting runs that lend their slots; past those a waiting run keeps its slot. Details in [Fairness](../../internal/help/builtin/fairness.md).
+The run limits are the yaml `concurrency:` block and have no variables: `max_concurrent_runs` (8), `max_queue_depth` (32), `max_concurrent_runs_per_user` (0 = no per-user cap), `max_queued_runs_per_user` (16: how many runs one (tenant, user) may queue behind its per-user cap; `0` refuses a run over the cap at once; per replica in cluster mode) `max_parked_runs` (512, below) and `provider_queue_depth` (0 = `max_queue_depth`). `max_concurrent_runs` counts the runs that work. A run that waits for a person (an interactive run waiting for its operator's next message, a run held for review, a run waiting for the answer to an `Interruption` question) lends its slot for that time and takes one back before it goes on, whether or not a client is attached to it, so idle chats do not stop other runs. Chats that wake together take turns with new runs and do not count against `max_queue_depth`. Its sub-agents work under its slot, so it keeps the slot while one of them runs. An interactive run counts against `max_concurrent_runs_per_user` until it ends, also after its client has left: with that cap set, a person's open chats, closed tabs included, use up places in it. That cap is also what keeps one person from filling the `max_parked_runs` places per process for waiting runs that lend their slots; past those a waiting run keeps its slot. Each parked run is a conversation in memory, so raise it with the memory of the host in mind. `loomcycle_concurrency_parked` and `loomcycle_concurrency_parked_max` on `/metrics` show how full it is. Details in [Fairness](../../internal/help/builtin/fairness.md).
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -48,6 +48,8 @@ Stream timeouts, the Ollama `num_gpu` and hosted `num_ctx`, and the code-agent b
 | `LOOMCYCLE_MOCK_LATENCY_JITTER_MS` | `25` | Mock provider: random latency added on top. |
 | `LOOMCYCLE_MOCK_429_RATE` | `0` | Mock provider: fraction (0–1) of calls answered with a 429. `mock-stable` never fails. |
 | `LOOMCYCLE_MOCK_500_RATE` | `0` | Mock provider: fraction (0–1) of calls answered with a 500. |
+| `LOOMCYCLE_MOCK_STREAM_TOKENS` | `500` | Mock provider: tokens in an answer of its streaming models (`mock-chat`, `mock-fanout`, `mock-docwrite`). |
+| `LOOMCYCLE_MOCK_STREAM_RATE` | `20` | Mock provider: tokens a second those models stream. `0` streams without a pause. |
 | `LOOMCYCLE_EMBEDDER_STUB` | off | `1` registers the deterministic `stub` embedder used by tests. Not a real embedder; never set it in production. |
 | `LOOMCYCLE_CLASSIFIER_API_KEY` | — | Not a process variable: the credential name a tenant or user credential uses to key the memory classifier when its block sets `base_url` without `api_key_env`. |
 | `LOOMCYCLE_RERANKER_API_KEY` | — | The same, for the memory reranker. |
@@ -88,6 +90,13 @@ mcp_servers:
 ```
 
 Config load refuses a `pass_env` name that is one of loomcycle's own secrets (`LOOMCYCLE_SECRET_KEY`, `LOOMCYCLE_AUTH_TOKEN`, the DSNs, a principal's `token_env`, any `LOOMCYCLE_` name ending in a secret suffix such as `_TOKEN` or `_KEY`), an OTLP collector-header variable, a provider or tool key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BRAVE_API_KEY`, …), or a variable the config itself names as a credential source (any `*_env` setting, such as a provider's `api_key_env`, and the AWS secrets while a provider signs with them). It refuses `pass_env` on an http server too. An `MCPServerDef` created at run time has no `pass_env`: it starts from `PATH` and its `env:`. Up to v1.177 a stdio server inherited the core's whole environment except `OTEL_*`; a server that relied on an inherited variable now needs it named in `pass_env`.
+
+**How many connections a server gets.** A server whose headers name a credential gets one connection per caller, and a replica keeps up to 64 of them per server. Past that the one unused longest is closed, and its caller opens another at its next call. With more than 64 people using one server at a time, raise it (read at start):
+
+```yaml
+mcp:
+  max_connections_per_server: 256
+```
 
 **Whose credential lists an http server's tools.** `discovery` on an `mcp_servers.<name>` entry is `tenant` (the default: a stored credential resolves for the tenant, never for a user or an agent; a per-run `${run.*}` one is that of the run that starts the discovery) or `anonymous` (no header that names a credential is sent). Set `anonymous` for a server that lists its tools without sign-in. Tool calls always use the run's own credentials. Any other value refuses the load.
 

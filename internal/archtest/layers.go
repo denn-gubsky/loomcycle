@@ -149,6 +149,9 @@ var layers = []layer{
 			"internal/logging",
 			"internal/modelver",
 			"internal/netguard",
+			// Which host and origin an open-mode server answers for: stdlib
+			// only, shared by the HTTP and gRPC guards.
+			"internal/openmode",
 			"internal/otel",
 			"internal/procgroup",
 			// The PCA fit + placement of embedding vectors (RFC FQ P2): stdlib
@@ -175,6 +178,8 @@ var layers = []layer{
 			"internal/lottie",
 			// The finishing of a generated sound, arithmetic on samples.
 			"internal/sound",
+			// Frame writes to a client that may stop reading: stdlib only.
+			"internal/streamwrite",
 			// Text-to-speech pure helpers (Markdown normaliser, splitter, WAV
 			// joiner, caps): stdlib only. The engine and the File tool sit above.
 			"internal/speech",

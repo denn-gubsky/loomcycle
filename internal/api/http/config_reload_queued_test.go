@@ -37,3 +37,12 @@ func TestReloadConcurrency_AppliesTheQueuedPerUserCap(t *testing.T) {
 		t.Fatalf("over the cap with no waiting allowed after the reload: got %v, want ErrPerUserQuotaExhausted", err)
 	}
 }
+
+func TestReloadConcurrency_AppliesTheParkedCap(t *testing.T) {
+	s := &Server{sem: concurrency.New(8, 8, 0)}
+	s.SetCallScheduler(concurrency.NewCallScheduler(nil))
+	s.ReloadConcurrency(&config.Config{Concurrency: config.Concurrency{MaxConcurrentRuns: 8, MaxParkedRuns: 7}})
+	if got := s.sem.Stats().ParkedMax; got != 7 {
+		t.Errorf("parked bound after the reload = %d, want 7", got)
+	}
+}

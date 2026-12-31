@@ -56,6 +56,8 @@ func TestMetricsProm_EmitsExpectedSeries(t *testing.T) {
 		"loomcycle_concurrency_active",
 		"loomcycle_concurrency_queued",
 		"loomcycle_concurrency_lent",
+		"loomcycle_concurrency_parked",
+		"loomcycle_concurrency_parked_max",
 		"loomcycle_build_info",
 	}
 	for _, name := range wantSeries {

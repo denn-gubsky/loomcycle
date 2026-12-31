@@ -1026,6 +1026,14 @@ func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, ou
 		}
 	}
 
+	// A call to a function the request forced ends with finish_reason "stop",
+	// not "tool_calls", and some compatible servers answer every tool call so.
+	// The calls are complete, and the loop runs them only on "tool_use". A
+	// "length" stays max_tokens: its last call may be half-written.
+	if len(indices) > 0 && stopReason == "end_turn" {
+		stopReason = "tool_use"
+	}
+
 	// RFC AV: tag the per-call usage with which credential scope paid.
 	if usage != nil {
 		usage.CredentialSource = credSource

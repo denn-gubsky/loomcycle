@@ -60,6 +60,7 @@ func (b *boot) buildMCP() {
 			return tools.RunIdentity(ctx).TenantID
 		},
 	)
+	mcpPool.SetMaxCallerConns(cfg.MCP.MaxConnectionsPerServer)
 	mcpPool.SetResultPolicy(mcpResultPolicy(cfg, mcpDynView))
 	mcpPool.SetShares(mcpShares(cfg, mcpDynView))
 	b.addCleanup(mcpPool.Close)

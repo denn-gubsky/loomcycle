@@ -12,7 +12,7 @@ import (
 // so that handler is not left blocked.
 func TestRecordRunPauses_PanickingRecorderStillClosesDone(t *testing.T) {
 	rec := func(context.Context, string, time.Time, time.Time) error { panic("recorder bug") }
-	done := recordRunPauses(rec, []string{"run-1"}, time.Now(), time.Time{})
+	done := recordRunPauses(nil, rec, []string{"run-1"}, time.Now(), time.Time{})
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):

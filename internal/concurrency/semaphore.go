@@ -131,6 +131,7 @@ type Semaphore struct {
 	maxConcurrent int
 	maxQueue      int
 	maxPerUser    int           // 0 = disabled (no per-user check)
+	maxParked     int           // see DefaultMaxParked
 	timeout       time.Duration // <= 0 = an Acquire waits until a slot frees or ctx ends
 
 	mu     sync.Mutex
@@ -199,6 +200,10 @@ type Stats struct {
 	// Parked is those of Lent that wait for a person. The others count
 	// against the queue bound with Queued; these do not.
 	Parked int
+	// ParkedPlaces is what counts against ParkedMax: Parked, and the runs of
+	// Queued that take a slot back after such a wait.
+	ParkedPlaces int
+	ParkedMax    int
 	// PerUser is Users keyed by the display key ("tenant/user", or the bare
 	// user with no tenant) for the stats route. The key is for reading, not
 	// parsing back: a user id may hold a "/".
@@ -217,6 +222,7 @@ func New(maxConcurrent, maxQueue int, timeout time.Duration) *Semaphore {
 	return &Semaphore{
 		maxConcurrent: maxConcurrent,
 		maxQueue:      maxQueue,
+		maxParked:     DefaultMaxParked,
 		timeout:       timeout,
 	}
 }
@@ -649,7 +655,8 @@ const (
 func (s *Semaphore) Stats() Stats {
 	s.mu.Lock()
 	qs := s.quotaStore
-	out := Stats{Active: s.active, Queued: s.queued + s.woken, Lent: s.lent + s.parked, Parked: s.parked}
+	out := Stats{Active: s.active, Queued: s.queued + s.woken, Lent: s.lent + s.parked, Parked: s.parked,
+		ParkedPlaces: s.parked + s.woken, ParkedMax: s.maxParked}
 	// In-memory perUser is only authoritative in single-replica mode.
 	// Cluster mode reads from the DB below (after releasing s.mu so
 	// the round-trip doesn't block Acquire callers).

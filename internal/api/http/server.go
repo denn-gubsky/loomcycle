@@ -240,8 +240,9 @@ type Server struct {
 	// checks holds the places of the throttled checks in progress on this
 	// replica (authgate_places.go).
 	checks checkPlaces
-	// bodyReadTimeout is how long the body of an unauthenticated POST may take
-	// to arrive (anonymousPost); zero is bodydeadline.Default.
+	// bodyReadTimeout is how long the body of an unauthenticated POST, or of a
+	// request authMiddleware refuses, may take to arrive (anonymousPost,
+	// authMiddleware); zero is bodydeadline.Default.
 	bodyReadTimeout time.Duration
 	// userTokenMaxTTL caps a delegated user token's lifetime
 	// (SetUserTokenMaxTTL); zero = no cap.
@@ -7915,10 +7916,10 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 			subCancelFn(nil)
 		}
 	}()
-	registered := s.registerSubRunCancel(subAgentID, subRunID, subSessionID, parentIdentity, subCancelFn)
+	releaseCancel := s.registerSubRunCancel(subAgentID, subRunID, subSessionID, parentIdentity, subCancelFn)
 	defer func() {
-		if !prepOK && registered {
-			s.cancelReg.Deregister(subAgentID)
+		if !prepOK {
+			releaseCancel()
 		}
 	}()
 	subRunCtx, subRunSpan := s.startSubRunSpan(subRunCtx, def, name, subRunID, subAgentID, subSessionID, parentIdentity, subIdentity.Retention == retentionmode.None)
@@ -8037,7 +8038,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// A refusal of the operator's own key: the provider leaves routing if its probe agrees.
 	opts.ReportOperatorKeyRefusal = s.operatorKeyRefusalFn()
 
-	cleanup := s.subRunCleanup(subRunID, subAgentID, registered, deregSubGate, subRunSpan, subCancelFn)
+	cleanup := s.subRunCleanup(subRunID, releaseCancel, deregSubGate, subRunSpan, subCancelFn)
 
 	prepOK = true
 	return &subRunPrep{
