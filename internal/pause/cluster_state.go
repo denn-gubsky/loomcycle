@@ -72,14 +72,14 @@ func (m *Manager) SubscribeBackplane(ctx context.Context, bp coord.Backplane) er
 	if err != nil {
 		return fmt.Errorf("pause: subscribe to loomcycle.pause: %w", err)
 	}
-	go func() {
+	safego.Go(ctx, "pause.backplane_listener", func() {
 		for evt := range ch {
 			// One bad event must not end the listener, or the process.
 			safego.Run(ctx, "pause.backplane_event", func() { m.onBackplaneEvent(evt) })
 		}
-	}()
+	})
 	if m.row.Load() != nil {
-		go m.pollRow(ctx)
+		safego.Go(ctx, "pause.poll_row_loop", func() { m.pollRow(ctx) })
 	}
 	return nil
 }
