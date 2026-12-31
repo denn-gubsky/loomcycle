@@ -203,49 +203,123 @@ func newOutboundLeaseToken() (string, error) {
 // backend opened. lockSuffix is appended to the candidate read: Postgres
 // passes "FOR UPDATE SKIP LOCKED" so a concurrent claimer passes over the
 // rows this one is leasing; SQLite passes "" and relies on BEGIN IMMEDIATE.
-func OutboundDeliveryClaimTx(ctx context.Context, tx Querier, lockSuffix string, now, leaseUntil time.Time, limit int) ([]store.OutboundDelivery, error) {
+func OutboundDeliveryClaimTx(ctx context.Context, tx Querier, lockSuffix string, now, leaseUntil time.Time, limit int, share store.OutboundDeliveryShare) ([]store.OutboundDelivery, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
+	if share.PerTenant <= 0 {
+		cands, err := outboundClaimCandidates(ctx, tx, lockSuffix, now, limit, nil)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]store.OutboundDelivery, 0, len(cands))
+		for _, c := range cands {
+			row, err := outboundLease(ctx, tx, c.id, leaseUntil)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, row)
+		}
+		return out, nil
+	}
+	// A later read must not return a row this claim has just leased.
+	if !leaseUntil.After(now) {
+		return nil, errors.New("outbound_delivery claim: with a per-tenant share, lease_until must be after now")
+	}
+	held := make(map[string]int, len(share.InFlight))
+	for tenant, n := range share.InFlight {
+		held[tenant] = n
+	}
+	var out []store.OutboundDelivery
+	// First one row for each tenant that holds none, then up to the bound.
+	// Without the first pass, tenants with old backlogs would take back every
+	// slot they free, and a newcomer would wait for the backlogs to end.
+	for _, bound := range []int{1, share.PerTenant} {
+		for len(out) < limit {
+			var full []string
+			for tenant, n := range held {
+				if n >= bound {
+					full = append(full, tenant)
+				}
+			}
+			want := limit - len(out)
+			cands, err := outboundClaimCandidates(ctx, tx, lockSuffix, now, want, full)
+			if err != nil {
+				return nil, err
+			}
+			passedOver := false
+			for _, c := range cands {
+				if held[c.tenant] >= bound {
+					passedOver = true
+					continue
+				}
+				row, err := outboundLease(ctx, tx, c.id, leaseUntil)
+				if err != nil {
+					return nil, err
+				}
+				held[c.tenant]++
+				out = append(out, row)
+			}
+			// Read again only when a tenant that reached its bound here may
+			// have hidden another's rows. Each such read leaves out at least
+			// one tenant more, and took a row of it, so there are at most
+			// limit+1 a pass.
+			if !passedOver || len(cands) < want {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+type outboundCandidate struct{ id, tenant string }
+
+// outboundClaimCandidates reads up to limit due, unleased rows, oldest first,
+// of every tenant but those in except.
+func outboundClaimCandidates(ctx context.Context, tx Querier, lockSuffix string, now time.Time, limit int, except []string) ([]outboundCandidate, error) {
 	dl := tx.Dialect()
-	rows, err := tx.Query(ctx, `SELECT delivery_id FROM outbound_webhook_deliveries
-		WHERE state = ? AND next_attempt_at <= ? AND lease_until <= ?
-		ORDER BY next_attempt_at, delivery_id LIMIT ? `+lockSuffix,
-		store.OutboundDeliveryQueued, dl.TimeArg(now), dl.TimeArg(now), limit)
+	args := []any{store.OutboundDeliveryQueued, dl.TimeArg(now), dl.TimeArg(now)}
+	not := ""
+	if len(except) > 0 {
+		not = ` AND tenant_id NOT IN (` + Placeholders(len(except)) + `)`
+		for _, tenant := range except {
+			args = append(args, tenant)
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT delivery_id, tenant_id FROM outbound_webhook_deliveries
+		WHERE state = ? AND next_attempt_at <= ? AND lease_until <= ?`+not+`
+		ORDER BY next_attempt_at, delivery_id LIMIT ? `+lockSuffix, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("outbound_delivery claim select: %w", err)
 	}
-	var ids []string
+	// Read out before the updates: a pgx connection runs one statement at a
+	// time.
+	defer rows.Close()
+	var out []outboundCandidate
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+		var c outboundCandidate
+		if err := rows.Scan(&c.id, &c.tenant); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		out = append(out, c)
 	}
-	err = rows.Err()
-	// The ids must be read out before the updates: a pgx connection runs one
-	// statement at a time.
-	rows.Close()
+	return out, rows.Err()
+}
+
+// outboundLease leases one candidate under a fresh token.
+func outboundLease(ctx context.Context, tx Querier, id string, leaseUntil time.Time) (store.OutboundDelivery, error) {
+	token, err := newOutboundLeaseToken()
 	if err != nil {
-		return nil, err
+		return store.OutboundDelivery{}, err
 	}
-	out := make([]store.OutboundDelivery, 0, len(ids))
-	for _, id := range ids {
-		token, err := newOutboundLeaseToken()
-		if err != nil {
-			return nil, err
-		}
-		row, err := scanOutboundDelivery(dl, tx.QueryRow(ctx, `UPDATE outbound_webhook_deliveries
-			SET lease_token = ?, lease_until = ? WHERE delivery_id = ? RETURNING `+outboundDeliveryCols,
-			token, dl.TimeArg(leaseUntil), id))
-		if err != nil {
-			return nil, fmt.Errorf("outbound_delivery claim %s: %w", id, err)
-		}
-		out = append(out, row)
+	dl := tx.Dialect()
+	row, err := scanOutboundDelivery(dl, tx.QueryRow(ctx, `UPDATE outbound_webhook_deliveries
+		SET lease_token = ?, lease_until = ? WHERE delivery_id = ? RETURNING `+outboundDeliveryCols,
+		token, dl.TimeArg(leaseUntil), id))
+	if err != nil {
+		return store.OutboundDelivery{}, fmt.Errorf("outbound_delivery claim %s: %w", id, err)
 	}
-	return out, nil
+	return row, nil
 }
 
 // settleText makes last_error storable whatever a remote answered: a settle
