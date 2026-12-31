@@ -261,7 +261,8 @@ func (h *HTTP) do(ctx context.Context, method, rawURL string, headers map[string
 	client := &http.Client{
 		Timeout: timeout,
 		Transport: h.withUserAgent(&http.Transport{
-			DialContext: h.dialContext,
+			DialContext:     h.dialContext,
+			IdleConnTimeout: callIdleConnTimeout,
 		}),
 		// Re-validate the destination on each redirect hop. Without
 		// this, an allowlisted host could 302 to an internal URL and
@@ -284,6 +285,10 @@ func (h *HTTP) do(ctx context.Context, method, rawURL string, headers map[string
 			return nil
 		},
 	}
+
+	// The transport is this call's own: a connection left idle in it can serve
+	// no other call, and would stay open until the remote closed it.
+	defer client.CloseIdleConnections()
 
 	resp, err := client.Do(httpReq)
 	if err != nil {
@@ -437,6 +442,11 @@ func responseTruncatedMarker(maxResp int64, atCeiling bool) string {
 	return fmt.Sprintf("\n[truncated at %d bytes]", maxResp)
 }
 
+// callIdleConnTimeout closes a connection idle in a per-call transport. The
+// call closes its transport when it ends; this bounds the leak should a caller
+// not do so, as Go's default is no limit.
+const callIdleConnTimeout = 30 * time.Second
+
 // withUserAgent wraps a transport of this backend so that a request carrying
 // no User-Agent goes out with h.UserAgent. It sits on the transport, not on
 // each request, so redirect hops and every caller of the backend (HTTP,
@@ -462,6 +472,14 @@ func (t userAgentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("User-Agent", t.ua)
 	return t.base.RoundTrip(r)
+}
+
+// CloseIdleConnections forwards to the wrapped transport.
+// http.Client.CloseIdleConnections does nothing on a transport without it.
+func (t userAgentTransport) CloseIdleConnections() {
+	if c, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
 }
 
 // dialContext is the connection-level SSRF guard. By the time we reach
