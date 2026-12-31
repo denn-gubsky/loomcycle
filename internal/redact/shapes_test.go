@@ -191,11 +191,11 @@ func TestRedactor_HostileTextStaysLinear(t *testing.T) {
 		"-----BEGIN PRIVATE KEY-----\n" + fakePEMBody + "\n", "-----BEGIN PRIVATE KEY-----", "eyJeyJabcdefgh.", "password=", `password="`,
 		`x_auth="`, `password=\"`, "a", "_", ":", " ", "password:\n ", `\`, "token='$(",
 	} {
-		s := strings.Repeat(unit, 1<<18/len(unit))
+		s := strings.Repeat(unit, 1<<20/len(unit))
 		began := time.Now()
 		r.String(s)
-		if took := time.Since(began); took > 10*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
-			t.Errorf("256 KiB of %q took %s", unit, took)
+		if took := time.Since(began); took > 20*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
+			t.Errorf("1 MiB of %q took %s", unit, took)
 		}
 	}
 }
