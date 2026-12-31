@@ -446,7 +446,7 @@ The default is open (`member`) while at most one principal can use the deploymen
 
 **What happens.** The server refuses to start, on loopback too. Before, it started in open mode on loopback. With `LOOMCYCLE_ALLOW_OPEN_MODE=1` it starts, and logs an error that it runs open.
 
-**What to do.** Set `LOOMCYCLE_AUTH_TOKEN` or declare a `substrate:admin` principal, start, and mint a new admin token. To run open on purpose, set `LOOMCYCLE_ALLOW_OPEN_MODE=1`. If you use tokens, check that this variable is not still set from before. A deployment whose admin tokens all expired and were swept before the upgrade is not recognised. Details: [operator tokens](configuration/operator-tokens.md#9b-multi-tenant-authentication-rfc-l).
+**What to do.** Set `LOOMCYCLE_AUTH_TOKEN` or declare a `substrate:admin` principal, start, and mint a new admin token. To run open on purpose, set `LOOMCYCLE_ALLOW_OPEN_MODE=1`. That variable also lifts the refusal beyond loopback, so with it left set a later bind to `0.0.0.0` serves admin to the network: on a laptop where you once tried tokens, set `LOOMCYCLE_AUTH_TOKEN` instead. If you use tokens, check that the variable is not still set from before. A deployment whose admin tokens all expired and were swept before the upgrade is not recognised. Details: [operator tokens](configuration/operator-tokens.md#9b-multi-tenant-authentication-rfc-l).
 
 ## 5. Step by step, by area
 

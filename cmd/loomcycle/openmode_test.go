@@ -92,7 +92,7 @@ func TestLostTokensRefusal_OnlyAnOpenBootOfADeploymentThatUsedTokens(t *testing.
 				t.Errorf("refusal = %v, want it to carry the store's error", err)
 			}
 			if tc.history.used && err != nil {
-				for _, way := range []string{"LOOMCYCLE_AUTH_TOKEN", "principal", "LOOMCYCLE_ALLOW_OPEN_MODE=1"} {
+				for _, way := range []string{"LOOMCYCLE_AUTH_TOKEN", "principal", "LOOMCYCLE_ALLOW_OPEN_MODE=1 (not with strict mode or a sign-in gate"} {
 					if !strings.Contains(err.Error(), way) {
 						t.Errorf("refusal should name %s: %v", way, err)
 					}

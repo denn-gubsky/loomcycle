@@ -344,8 +344,10 @@ store remembers the first one, also after its row is swept. A server or
 replica that starts with no live admin token, no `LOOMCYCLE_AUTH_TOKEN` and
 no config principal then refuses to start, on loopback too. To go back to
 open mode on purpose, set `LOOMCYCLE_ALLOW_OPEN_MODE=1`: the server starts
-open and logs an error at every start. Do not leave it set on a deployment
-that relies on tokens. After an upgrade, a deployment whose admin tokens all
+open and logs an error at every start. Do not leave it set: it also lifts
+the refusal beyond loopback, so a later bind to `0.0.0.0` would serve admin
+to the network. On a laptop where you once tried tokens, set
+`LOOMCYCLE_AUTH_TOKEN` instead. After an upgrade, a deployment whose admin tokens all
 expired and were swept before it is not remembered.
 
 ## Migration from LOOMCYCLE_AUTH_TOKEN (zero-disruption)

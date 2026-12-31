@@ -79,7 +79,8 @@ func lostTokensRefusal(ctx context.Context, openMode bool, st adminTokenHistory,
 		"none is live now (each was retired or has expired), so every route would be unauthenticated. " +
 		"To get back in, set LOOMCYCLE_AUTH_TOKEN (e.g. `openssl rand -hex 32`) or declare a substrate:admin " +
 		"principal in the config `principals:`, then mint a new admin token. To run this deployment with no " +
-		"authentication on purpose, set LOOMCYCLE_ALLOW_OPEN_MODE=1")
+		"authentication on purpose, set LOOMCYCLE_ALLOW_OPEN_MODE=1 (not with strict mode or a sign-in gate, which refuse " +
+		"open mode either way)")
 }
 
 // strictModeRefusal returns the error that stops a boot in strict mode with no

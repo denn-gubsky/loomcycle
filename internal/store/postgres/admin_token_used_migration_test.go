@@ -60,3 +60,21 @@ func TestMigrate0201_AnAdminTokenFromBeforeTheMarkLeavesIt(t *testing.T) {
 		}
 	}
 }
+
+// TestOperatorTokenDefCreate_IsUndoneWhenTheAdminMarkCannotBeWritten: an admin
+// token the store cannot remember does not come into being.
+func TestOperatorTokenDefCreate_IsUndoneWhenTheAdminMarkCannotBeWritten(t *testing.T) {
+	fix := freshSchema(t, pgDSNFromEnv(t))
+	defer fix.cleanup()
+	s, ctx := fix.store.(*Store), context.Background()
+	if _, err := s.pool.Exec(ctx, `ALTER TABLE admin_token_used ADD CONSTRAINT no_mark CHECK (false)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{DefID: "def_t", Name: "t", TenantID: "acme", Subject: "t",
+		TokenHash: "h", AllowedScopes: []string{auth.ScopeAdmin}}); err == nil {
+		t.Error("the admin token was created without the mark")
+	}
+	if _, err := s.OperatorTokenDefGet(ctx, "def_t"); err == nil {
+		t.Error("the refused token is stored")
+	}
+}
