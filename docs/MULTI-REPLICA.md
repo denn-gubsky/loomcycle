@@ -166,6 +166,16 @@ The table is not a promise about other releases: nothing tests an old binary aga
    curl -X POST -H "Authorization: Bearer $TOKEN" https://lb.example.com/v1/_resume
    ```
 
+### Rules for a new migration
+
+For contributors. The aim is an upgrade that does not stop the cluster. That is not supported yet: until a test runs the last release and the new one against one database, upgrade as described above.
+
+1. **Expand first, remove later.** A migration must leave a schema the previous minor release can read and write. One release adds the new column, table or key and writes both forms. The next reads the new form. The one after that may remove the old.
+2. **To change a key, add the new unique index beside the old one** and keep the old one for a release. The migrations in the table above replaced a key in one step, which is what broke the older binary.
+3. **No work that grows with a large table.** The large tables are `events`, `runs`, `sessions`, `token_usage`, `memory`, `memory_embeddings` and `channel_messages`. A migration may not build an index on one (also not `CONCURRENTLY`, which can wait forever for another replica that waits for the migration lock), rewrite it, scan it under a lock, or change its rows in bulk. Adding a column with a constant default is fine.
+
+`TestMigrations_LargeTablesTakeNoWorkInProportionToTheirSize` enforces rule 3 for every migration after `0200`. Rules 1 and 2 are for review. A runner for index builds on a live database is planned (RFC JM, phase 5); until it exists, a change that needs an index on a large table has to wait for it.
+
 ### Changing `LOOMCYCLE_SECRET_KEY`
 
 Do not use a rolling restart for this. A replica that still has the old key cannot
@@ -211,7 +221,7 @@ Shut down the extra replicas. Their `replicas` rows TTL-sweep within 90s. The su
 2. Verify `/healthz` shows the cluster view.
 3. Start replica 2. It joins automatically.
 
-There is no data migration step — the existing Postgres schema is compatible with cluster mode out of the box (each v0.12.x migration is purely additive).
+There is no data migration step: the schema is the same for one replica and for many.
 
 ## Operational concerns
 
