@@ -12,6 +12,37 @@
 - **Restart.** A pause ends the wait first, so a paused or snapshotted run carries its answer. If the process stops during a wait, the call has no recorded result and no `ended_by`: as for any interrupted call, the session's next turn gives the model an error result saying the call was cut off. A recorded result is read back, never waited again.
 - **Inside a run only.** The MCP `context` tool refuses it.
 
+## `Context op=context_items` and `op=evict` — drop tool results you are done with
+
+An agent whose definition has a [`context.evict` block](../configuration/context-and-compaction.md#evict--let-the-agent-take-tool-results-out-of-its-own-context) can take tool results out of the context its model is sent. Each evicted result is replaced by a one-line stub that names the tool call and the reason; the run's transcript keeps the full result, and calling the tool again brings the content back. Only tool results can be evicted: never the system prompt, the user's messages, the agent's own text or the inputs of its tool calls.
+
+**`op=context_items`** lists the largest tool results. `limit` is optional (default 20, at most 100).
+
+```json
+{"items":[{"handle":"r1a2b3c4d","tool":"Document","input":"{\"op\":\"query_documents\",...}",
+           "chars":11700,"calls_ago":14,"evicted":false,"pending":false}],
+ "stats":{"evicted_results":0,"evicted_chars":0,"pending_results":0,"evictable_chars":48000},
+ "note":"..."}
+```
+
+A **handle** names one result. `chars` is the size of its text in the context, `calls_ago` how many model calls ago it arrived. `pending` means an eviction was asked for and is not yet done.
+
+**`op=evict`** evicts results by handle:
+
+```json
+{"op":"evict","handles":["r1a2b3c4d"],"reason":"no longer needed","when":"now"}
+```
+
+`handles` is required (1 to 50). `reason` is optional, quoted in the stub and cut at 200 characters. `when` is optional and takes only `"now"`, which replaces the text before the next model call. The answer:
+
+```json
+{"accepted":["r1a2b3c4d"],"applied":"next_call","already_evicted":[],"unknown":[],"chars":11700,"note":"..."}
+```
+
+`applied` is `next_call` or `deferred`; `already_evicted` and `unknown` list handles that needed nothing or name no result, without stopping the others. When the text is replaced, and why it may wait, is in [the configuration page](../configuration/context-and-compaction.md#when-the-text-is-replaced-and-what-it-costs).
+
+Both are refused when the definition has no `context.evict` block, when the run uses `context.mode: stateful`, and outside an agent run (the MCP `context` tool refuses them).
+
 ## `Context op=capabilities` — what this deployment supports (v1.34.0)
 
 Loomcycle deployments differ: one has pgvector and an embedder, another has
