@@ -58,6 +58,10 @@ func (c *Context) execCapabilities(ctx context.Context) (tools.Result, error) {
 	// deployment probe.
 	out["limits"] = capabilityLimits(ctx, c.Cfg)
 
+	// The runtime can evict tool results; whether THIS run may is op=self's
+	// context_policy.evict.
+	out["context_evict"] = map[string]any{"available": true}
+
 	return okJSON(out)
 }
 

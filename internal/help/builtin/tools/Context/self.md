@@ -41,7 +41,14 @@ Present when they apply:
 - `network` — `{allowed_hosts, source}`: the hosts HTTP, WebFetch and
   WebSearch may reach. An empty list means no web access.
 - `sampling`, `max_context_tokens`, `compaction`, `context_policy` — the
-  generation and context settings in effect.
+  generation and context settings in effect. `context_policy.evict` — even
+  empty, `{}` — means your definition lets you evict tool results; its `apply`
+  (`deferred` or `now`) says when an eviction takes effect, and is absent when
+  the runtime picks by provider.
+- `eviction` — `{evicted_results, evicted_chars, pending_results,
+  evictable_chars}`: what `evict` has taken out so far, what is still waiting,
+  and how much tool-result text is left to evict. Present only on a run that can
+  use `evict`.
 - `tool_choice` — `{mode, name?, until, in_effect, enforced}`: your next
   reply must call the tool `name` (mode `tool`), must call some tool
   (`required`), or may call none (`none`). `in_effect: false` means it has run
