@@ -43,6 +43,7 @@ var unguarded = map[string]string{
 	"internal/api/http/token_rewrap.go:tokenRowByBearer":                 "the resolver itself",
 	"internal/api/http/document_feed.go:reauthenticateFeed":              "asks again about the credential authMiddleware admitted",
 	"internal/api/http/document_feed.go:credentialExpiry":                "reads the expiry of the credential authMiddleware admitted",
+	"internal/api/grpc/server.go:streamReauth":                           "asks again about the bearer of the stream's opening metadata, which authenticate admitted; a client cannot change it while the stream is open",
 	"internal/api/http/oauth_server.go:handleOAuthRevoke":                "finds only minted tokens; the client secret is counted per client and address (oauthAllowed), and signIn holds the refusal",
 	"internal/auth/declared.go:MatchDeclared":                            "the resolver itself",
 	"internal/api/http/auth_principal.go:authenticateRequest":            "called by authMiddleware, which asks",
