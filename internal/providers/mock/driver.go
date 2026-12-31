@@ -15,6 +15,8 @@
 //	                    → Memory.set → Evaluation.submit)
 //	mock-generic     — no-op text response (defensive default for
 //	                    mis-pinned configs)
+//	mock-chat, mock-fanout, mock-docwrite — stream an answer at a set rate
+//	                    (see stream.go)
 //
 // Failure injection knobs (env vars, read once at New() time):
 //
@@ -63,6 +65,7 @@ type Driver struct {
 	latencyJitter time.Duration
 	rate429       float64
 	rate500       float64
+	stream        streamConfig // see stream.go
 
 	// id is the provider identity reported by ID(). Defaults to "mock" in New();
 	// the RFC BF driver registry sets it from DriverOptions.ID. (The mock-stable
@@ -85,6 +88,7 @@ func New() *Driver {
 		latencyJitter: parseDurationMS(os.Getenv("LOOMCYCLE_MOCK_LATENCY_JITTER_MS"), 25*time.Millisecond),
 		rate429:       parseRate(os.Getenv("LOOMCYCLE_MOCK_429_RATE"), 0),
 		rate500:       parseRate(os.Getenv("LOOMCYCLE_MOCK_500_RATE"), 0),
+		stream:        streamConfigFromEnv(),
 		// Seed off wall time so re-runs against the same harness
 		// produce different failure-injection patterns; tests that
 		// need determinism use the WithRNG variant below.
@@ -162,6 +166,9 @@ func (d *Driver) ListModels(_ context.Context) ([]string, error) {
 		"mock-evaluator",
 		"mock-generic",
 		"mock-mcp-caller",
+		"mock-chat",
+		"mock-fanout",
+		"mock-docwrite",
 	}, nil
 }
 
@@ -171,6 +178,7 @@ func (d *Driver) ListModels(_ context.Context) ([]string, error) {
 // one result = emit the second, and so on, until the agent has run
 // through its scripted sequence and stop_reason flips to "end_turn".
 func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan providers.Event, error) {
+	asked := time.Now()
 	// 1. Failure injection — checked BEFORE the latency sleep so
 	// rate-limit cascades surface promptly under load. Random draw
 	// is mu-protected (rng is not safe for concurrent use).
@@ -207,6 +215,10 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 		// so the runtime test can assert near-duplicate collapse against a
 		// real pgvector + the deterministic stub embedder.
 		events = scriptMemSearch(step)
+	case "mock-chat", "mock-fanout", "mock-docwrite":
+		if events = streamScript(req); events == nil {
+			return d.streamAnswer(ctx, req, asked), nil
+		}
 	default:
 		// mock-generic + anything unpinned. Single text turn, done.
 		// Usage is attached to EventDone below by finalizeUsage —

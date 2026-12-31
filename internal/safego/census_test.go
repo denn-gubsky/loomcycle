@@ -45,6 +45,7 @@ var exemptRawGo = map[string]rawGo{
 	"internal/providers/codeslots/codeslots.go":         {2, "nested module internal/providers; the body recovers in its own frame, the other only waits"},
 	"internal/providers/codejs/provider.go":             {3, "nested module internal/providers"},
 	"internal/providers/gemini/driver.go":               {1, "nested module internal/providers"},
+	"internal/providers/mock/stream.go":                 {1, "nested module internal/providers"},
 	"internal/providers/ollama/driver.go":               {1, "nested module internal/providers"},
 	"internal/providers/openai/driver.go":               {1, "nested module internal/providers"},
 	"internal/otel/tenant_export.go":                    {3, "nested module internal/otel; the pipeline closer and the idle reaper recover in their own frame, the shutdown waiter only waits"},
