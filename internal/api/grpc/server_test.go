@@ -218,7 +218,7 @@ func TestCancelAgent_Live(t *testing.T) {
 	// Register the agent in the cancel registry so CancelAgent can
 	// find it as live.
 	cancelled := make(chan struct{})
-	err := adapter.cancelReg.Register(cancel.Entry{
+	release, err := adapter.cancelReg.Register(cancel.Entry{
 		AgentID:   "a_live",
 		RunID:     "r_live",
 		SessionID: sess.ID,
@@ -228,7 +228,7 @@ func TestCancelAgent_Live(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	defer adapter.cancelReg.Deregister("a_live")
+	defer release()
 
 	resp, err := client.CancelAgent(ctx, &loomcyclepb.CancelAgentRequest{AgentId: "a_live", Reason: "test"})
 	if err != nil {

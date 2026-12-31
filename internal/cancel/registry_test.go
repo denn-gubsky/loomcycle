@@ -23,13 +23,14 @@ func makeCancellable() (context.Context, context.CancelCauseFunc, *atomic.Bool) 
 	return ctx, wrapped, fired
 }
 
-// Happy path: register an entry, look it up, deregister.
-func TestRegistry_Register_Get_Deregister(t *testing.T) {
+// Happy path: register an entry, look it up, release it.
+func TestRegistry_Register_Get_Release(t *testing.T) {
 	r := NewRegistry()
 	_, cancelFn, _ := makeCancellable()
 	e := Entry{AgentID: "a_1", RunID: "r_1", UserID: "u_1", StartedAt: time.Now()}
 
-	if err := r.Register(e, cancelFn); err != nil {
+	release, err := r.Register(e, cancelFn)
+	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	got, ok := r.Get("a_1")
@@ -40,9 +41,9 @@ func TestRegistry_Register_Get_Deregister(t *testing.T) {
 		t.Errorf("Get returned wrong entry: %+v", got)
 	}
 
-	r.Deregister("a_1")
+	release()
 	if _, ok := r.Get("a_1"); ok {
-		t.Error("Get should miss after Deregister")
+		t.Error("Get should miss after release")
 	}
 }
 
@@ -57,10 +58,10 @@ func TestRegistry_DuplicateActive_Conflict(t *testing.T) {
 	_, c1, fired1 := makeCancellable()
 	_, c2, fired2 := makeCancellable()
 
-	if err := r.Register(Entry{AgentID: "a_dup", RunID: "r_1"}, c1); err != nil {
+	if _, err := r.Register(Entry{AgentID: "a_dup", RunID: "r_1"}, c1); err != nil {
 		t.Fatal(err)
 	}
-	err := r.Register(Entry{AgentID: "a_dup", RunID: "r_2"}, c2)
+	_, err := r.Register(Entry{AgentID: "a_dup", RunID: "r_2"}, c2)
 	if !errors.Is(err, ErrInUse) {
 		t.Fatalf("second Register: got %v, want ErrInUse", err)
 	}
@@ -79,21 +80,57 @@ func TestRegistry_DuplicateActive_Conflict(t *testing.T) {
 // This is the legitimate "caller reused agent_id after termination"
 // case — historical rows in the DB share the id, but only one is
 // active at a time.
-func TestRegistry_Deregister_AllowsReuse(t *testing.T) {
+func TestRegistry_Release_AllowsReuse(t *testing.T) {
 	r := NewRegistry()
 	_, c1, _ := makeCancellable()
 	_, c2, fired2 := makeCancellable()
 
-	if err := r.Register(Entry{AgentID: "a_reuse"}, c1); err != nil {
+	release, err := r.Register(Entry{AgentID: "a_reuse"}, c1)
+	if err != nil {
 		t.Fatal(err)
 	}
-	r.Deregister("a_reuse")
-	if err := r.Register(Entry{AgentID: "a_reuse"}, c2); err != nil {
-		t.Errorf("re-register after Deregister should succeed: %v", err)
+	release()
+	if _, err := r.Register(Entry{AgentID: "a_reuse"}, c2); err != nil {
+		t.Errorf("re-register after release should succeed: %v", err)
 	}
 	r.Cancel("a_reuse", "")
 	if !fired2.Load() {
 		t.Error("second cancelFn should fire after re-register + cancel")
+	}
+}
+
+// A cancel frees the agent_id at once, so a restart under the same id can
+// register while the cancelled run is still winding down. The old run's release
+// must leave the new run's entry alone: without it no cancel reaches the new
+// run. Released twice, as a teardown reached on two paths would.
+func TestRegistry_Release_LeavesALaterRunUnderTheSameID(t *testing.T) {
+	r := NewRegistry()
+	_, c1, _ := makeCancellable()
+	_, c2, fired2 := makeCancellable()
+
+	releaseOld, err := r.Register(Entry{AgentID: "a_1", RunID: "r_old"}, c1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Cancel("a_1", "restart"); !ok {
+		t.Fatal("the first run was not cancelled")
+	}
+	releaseNew, err := r.Register(Entry{AgentID: "a_1", RunID: "r_new"}, c2)
+	if err != nil {
+		t.Fatalf("the id is free once its run is cancelled: %v", err)
+	}
+	releaseOld()
+	releaseOld()
+
+	if e, ok := r.Get("a_1"); !ok || e.RunID != "r_new" {
+		t.Fatalf("after the old run's release, Get = %+v, %v; want the new run's entry", e, ok)
+	}
+	if _, ok := r.CancelLocalRun("a_1", "r_new", "limit"); !ok || !fired2.Load() {
+		t.Error("the new run could not be cancelled")
+	}
+	releaseNew() // a no-op: the cancel took the entry
+	if n := r.Count(); n != 0 {
+		t.Errorf("Count = %d, want 0", n)
 	}
 }
 
@@ -107,7 +144,7 @@ func TestRegistry_Deregister_AllowsReuse(t *testing.T) {
 func TestRegistry_Cancel_WithoutReason_AttachesAPICause(t *testing.T) {
 	r := NewRegistry()
 	ctx, cancelFn, _ := makeCancellable()
-	_ = r.Register(Entry{AgentID: "a_x"}, cancelFn)
+	_, _ = r.Register(Entry{AgentID: "a_x"}, cancelFn)
 
 	r.Cancel("a_x", "")
 	cause := context.Cause(ctx)
@@ -122,7 +159,7 @@ func TestRegistry_Cancel_WithoutReason_AttachesAPICause(t *testing.T) {
 func TestRegistry_Cancel_WithReason_PreservesIsAndReason(t *testing.T) {
 	r := NewRegistry()
 	ctx, cancelFn, _ := makeCancellable()
-	_ = r.Register(Entry{AgentID: "a_x"}, cancelFn)
+	_, _ = r.Register(Entry{AgentID: "a_x"}, cancelFn)
 
 	r.Cancel("a_x", "user_clicked_stop")
 	cause := context.Cause(ctx)
@@ -160,10 +197,10 @@ func TestRegistry_Cancel_CascadesTree(t *testing.T) {
 	_, child2Cancel, child2Fired := makeCancellable()
 	_, grandCancel, grandFired := makeCancellable()
 
-	_ = r.Register(Entry{AgentID: "a_parent"}, parentCancel)
-	_ = r.Register(Entry{AgentID: "a_child1", ParentAgentID: "a_parent"}, child1Cancel)
-	_ = r.Register(Entry{AgentID: "a_child2", ParentAgentID: "a_parent"}, child2Cancel)
-	_ = r.Register(Entry{AgentID: "a_grand", ParentAgentID: "a_child1"}, grandCancel)
+	_, _ = r.Register(Entry{AgentID: "a_parent"}, parentCancel)
+	_, _ = r.Register(Entry{AgentID: "a_child1", ParentAgentID: "a_parent"}, child1Cancel)
+	_, _ = r.Register(Entry{AgentID: "a_child2", ParentAgentID: "a_parent"}, child2Cancel)
+	_, _ = r.Register(Entry{AgentID: "a_grand", ParentAgentID: "a_child1"}, grandCancel)
 
 	res, ok := r.Cancel("a_parent", "shutdown")
 	if !ok {
@@ -204,7 +241,7 @@ func TestRegistry_Cancel_ConcurrentIsIdempotent(t *testing.T) {
 		fireCount.Add(1)
 		cancelFn(cause)
 	}
-	_ = r.Register(Entry{AgentID: "a_c"}, wrapped)
+	_, _ = r.Register(Entry{AgentID: "a_c"}, wrapped)
 
 	const N = 20
 	var wg sync.WaitGroup
@@ -235,9 +272,9 @@ func TestRegistry_ListByUser(t *testing.T) {
 	_, c2, _ := makeCancellable()
 	_, c3, _ := makeCancellable()
 
-	_ = r.Register(Entry{AgentID: "a_a1", UserID: "alice"}, c1)
-	_ = r.Register(Entry{AgentID: "a_a2", UserID: "alice"}, c2)
-	_ = r.Register(Entry{AgentID: "a_b1", UserID: "bob"}, c3)
+	_, _ = r.Register(Entry{AgentID: "a_a1", UserID: "alice"}, c1)
+	_, _ = r.Register(Entry{AgentID: "a_a2", UserID: "alice"}, c2)
+	_, _ = r.Register(Entry{AgentID: "a_b1", UserID: "bob"}, c3)
 
 	alices := r.ListByUser("alice")
 	if len(alices) != 2 {
@@ -261,9 +298,9 @@ func TestRegistry_ListChildren_DirectOnly(t *testing.T) {
 	_, c1, _ := makeCancellable()
 	_, c2, _ := makeCancellable()
 	_, c3, _ := makeCancellable()
-	_ = r.Register(Entry{AgentID: "a_p"}, c1)
-	_ = r.Register(Entry{AgentID: "a_c1", ParentAgentID: "a_p"}, c2)
-	_ = r.Register(Entry{AgentID: "a_gc", ParentAgentID: "a_c1"}, c3)
+	_, _ = r.Register(Entry{AgentID: "a_p"}, c1)
+	_, _ = r.Register(Entry{AgentID: "a_c1", ParentAgentID: "a_p"}, c2)
+	_, _ = r.Register(Entry{AgentID: "a_gc", ParentAgentID: "a_c1"}, c3)
 
 	got := r.ListChildren("a_p")
 	if len(got) != 1 || got[0].AgentID != "a_c1" {
@@ -277,10 +314,10 @@ func TestRegistry_Register_RejectsEmptyInputs(t *testing.T) {
 	r := NewRegistry()
 	_, cancelFn, _ := makeCancellable()
 
-	if err := r.Register(Entry{AgentID: ""}, cancelFn); err == nil {
+	if _, err := r.Register(Entry{AgentID: ""}, cancelFn); err == nil {
 		t.Error("expected error on empty AgentID")
 	}
-	if err := r.Register(Entry{AgentID: "a_x"}, nil); err == nil {
+	if _, err := r.Register(Entry{AgentID: "a_x"}, nil); err == nil {
 		t.Error("expected error on nil cancelFn")
 	}
 }
@@ -293,13 +330,14 @@ func TestRegistry_ListAll(t *testing.T) {
 	_, c2, _ := makeCancellable()
 	_, c3, _ := makeCancellable()
 
-	if err := r.Register(Entry{AgentID: "a_1", RunID: "r_1", UserID: "alice"}, c1); err != nil {
+	if _, err := r.Register(Entry{AgentID: "a_1", RunID: "r_1", UserID: "alice"}, c1); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Register(Entry{AgentID: "a_2", RunID: "r_2", UserID: "bob"}, c2); err != nil {
+	release, err := r.Register(Entry{AgentID: "a_2", RunID: "r_2", UserID: "bob"}, c2)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Register(Entry{AgentID: "a_3", RunID: "r_3", UserID: "alice"}, c3); err != nil {
+	if _, err := r.Register(Entry{AgentID: "a_3", RunID: "r_3", UserID: "alice"}, c3); err != nil {
 		t.Fatal(err)
 	}
 
@@ -317,15 +355,15 @@ func TestRegistry_ListAll(t *testing.T) {
 		}
 	}
 
-	// Deregister one and confirm the snapshot reflects the change.
-	r.Deregister("a_2")
+	// Release one and confirm the snapshot reflects the change.
+	release()
 	got = r.ListAll()
 	if len(got) != 2 {
-		t.Errorf("after Deregister, len(ListAll()) = %d, want 2", len(got))
+		t.Errorf("after release, len(ListAll()) = %d, want 2", len(got))
 	}
 	for _, e := range got {
 		if e.AgentID == "a_2" {
-			t.Errorf("deregistered a_2 still in ListAll()")
+			t.Errorf("released a_2 still in ListAll()")
 		}
 	}
 }
@@ -350,7 +388,7 @@ func TestRegistry_CancelLocalRunCancelsOnlyTheRunItNames(t *testing.T) {
 	reg := func(agentID, runID, parent string) {
 		t.Helper()
 		_, cancelFn := context.WithCancelCause(context.Background())
-		if err := r.Register(Entry{AgentID: agentID, RunID: runID, ParentAgentID: parent}, func(cause error) {
+		if _, err := r.Register(Entry{AgentID: agentID, RunID: runID, ParentAgentID: parent}, func(cause error) {
 			cancelled = append(cancelled, agentID)
 			cancelFn(cause)
 		}); err != nil {
@@ -390,7 +428,7 @@ func TestWasRequested_IsOnlyTheRunThatWasNamed(t *testing.T) {
 		for id, parent := range map[string]string{"a_root": "", "a_child": "a_root", "a_limited": ""} {
 			ctx, cancel := context.WithCancelCause(context.Background())
 			ctxs[id] = ctx
-			if err := r.Register(Entry{AgentID: id, RunID: "r_" + id, ParentAgentID: parent}, cancel); err != nil {
+			if _, err := r.Register(Entry{AgentID: id, RunID: "r_" + id, ParentAgentID: parent}, cancel); err != nil {
 				t.Fatal(err)
 			}
 		}

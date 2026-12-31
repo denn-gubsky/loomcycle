@@ -240,7 +240,7 @@ func TestResumePausedRuns_CancellingTheParentCancelsAResumedChild(t *testing.T) 
 	child := createTreeRun(t, srv, store.RunIdentity{AgentID: "a_child", ParentAgentID: "a_parent", ParentRunID: parent.ID})
 	pauseMidTurn(t, srv, child)
 	// The parent, live on this replica.
-	if err := srv.cancelReg.Register(cancel.Entry{AgentID: "a_parent", RunID: parent.ID, SessionID: parent.SessionID, UserID: "alice", StartedAt: time.Now()}, func(error) {}); err != nil {
+	if _, err := srv.cancelReg.Register(cancel.Entry{AgentID: "a_parent", RunID: parent.ID, SessionID: parent.SessionID, UserID: "alice", StartedAt: time.Now()}, func(error) {}); err != nil {
 		t.Fatal(err)
 	}
 	// Whatever the outcome, do not leave the child's turn blocked past the test.

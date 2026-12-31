@@ -41,7 +41,7 @@ func queuedCancelPair(t *testing.T, ackTimeout time.Duration) (*CancelCoordinato
 	regB := cancel.NewRegistry()
 	runCtx, cancelRun := context.WithCancelCause(context.Background())
 	t.Cleanup(func() { cancelRun(nil) })
-	if err := regB.Register(cancel.Entry{AgentID: "a_queued", RunID: "r_queued", StartedAt: time.Now()}, cancelRun); err != nil {
+	if _, err := regB.Register(cancel.Entry{AgentID: "a_queued", RunID: "r_queued", StartedAt: time.Now()}, cancelRun); err != nil {
 		t.Fatal(err)
 	}
 	// The memBackplane delivers only to subscribers already present, so both

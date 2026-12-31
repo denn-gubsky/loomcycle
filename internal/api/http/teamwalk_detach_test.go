@@ -128,7 +128,7 @@ func (h *detachHarness) startAgent(principal *auth.Principal, restricted bool) s
 	}
 	ctx, stop := context.WithCancelCause(authz.WithMode(context.Background(), authz.ModeCompat))
 	h.t.Cleanup(func() { stop(nil) })
-	if err := h.srv.cancelReg.Register(cancel.Entry{AgentID: agentID, RunID: runID, SessionID: sessionID, UserID: "alice"}, stop); err != nil {
+	if _, err := h.srv.cancelReg.Register(cancel.Entry{AgentID: agentID, RunID: runID, SessionID: sessionID, UserID: "alice"}, stop); err != nil {
 		h.t.Fatalf("register starter: %v", err)
 	}
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{

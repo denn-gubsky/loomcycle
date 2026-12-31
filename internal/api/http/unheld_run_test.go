@@ -200,10 +200,11 @@ func TestUnheldRun_AWalksMembersEndWithIt(t *testing.T) {
 	belowHeld := leftRun(t, srv.store, store.RunIdentity{AgentID: "a_below_held", ParentAgentID: held.AgentID, ParentRunID: held.ID})
 	// The starter's own child, which is not the walk's.
 	sibling := leftRun(t, srv.store, store.RunIdentity{AgentID: "a_starters_child", ParentAgentID: starter.AgentID, ParentRunID: starter.ID})
-	if err := srv.cancelReg.Register(cancel.Entry{AgentID: held.AgentID, RunID: held.ID, SessionID: held.SessionID, StartedAt: time.Now()}, func(error) {}); err != nil {
+	release, err := srv.cancelReg.Register(cancel.Entry{AgentID: held.AgentID, RunID: held.ID, SessionID: held.SessionID, StartedAt: time.Now()}, func(error) {})
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.cancelReg.Deregister(held.AgentID)
+	defer release()
 
 	if !srv.finishUnheldRun(ctx, runNow(t, srv.store, walk.ID), "walk stopped") {
 		t.Fatal("a walk nothing holds was not finished")
