@@ -147,7 +147,8 @@ func TestManager_ShutdownPauseWaitsForInterruptedRunToPark(t *testing.T) {
 func TestManager_ShutdownPauseIsLocal(t *testing.T) {
 	m, s, cleanup := newTestManager(t)
 	defer cleanup()
-	bp := newStubBackplane()
+	row, bp := newFakeRow(), &fakeBus{}
+	m.SetRuntimeStateStore(row, time.Nanosecond)
 	m.SetBackplane(bp)
 
 	run := newShutdownRun(t, s, "r")
@@ -161,12 +162,18 @@ func TestManager_ShutdownPauseIsLocal(t *testing.T) {
 	if n := bp.published.Load(); n != 0 {
 		t.Errorf("a shutdown pause published %d backplane event(s); want none", n)
 	}
+	if got := row.current(); got != "running" {
+		t.Errorf("a shutdown pause wrote %s to the cluster's row", got)
+	}
 	resume, should := m.BeginPark("late")
 	if !should {
 		t.Fatal("BeginPark after a shutdown pause says the runtime is running")
 	}
 
-	m.applyRemoteResume()
+	row.set("running")
+	if err := m.refresh(true); err != nil {
+		t.Fatal(err)
+	}
 	if m.State() == StateRunning {
 		t.Error("a cluster resume un-paused a replica that is shutting down")
 	}
