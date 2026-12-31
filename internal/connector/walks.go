@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/denn-gubsky/loomcycle/internal/runident"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -27,6 +28,11 @@ type WalkFilter struct {
 	Labels map[string]string `json:"labels,omitempty"`
 	// Statuses: a walk in any of them. Empty = every status.
 	Statuses []string `json:"statuses,omitempty"`
+	// BoardChunkID: the walks started on this Document chunk (`board_chunk_id`
+	// of op=run). BoardScope narrows it to the chunk's scope, and is refused
+	// without a chunk.
+	BoardChunkID string `json:"board_chunk_id,omitempty"`
+	BoardScope   string `json:"board_scope,omitempty"`
 	// Tenant focuses an admin's listing on one tenant. Ignored for a caller
 	// who has a tenant of its own.
 	Tenant string `json:"tenant,omitempty"`
@@ -40,7 +46,19 @@ func (f WalkFilter) ForStore() (store.WalkFilter, int, error) {
 	if err := ValidateWalkLabels(f.Labels); err != nil {
 		return store.WalkFilter{}, 0, err
 	}
-	out := store.WalkFilter{Team: f.Team, Labels: f.Labels}
+	if strings.ContainsFunc(f.BoardChunkID, unicode.IsControl) {
+		return store.WalkFilter{}, 0, fmt.Errorf("%w: board_chunk_id is not a chunk id", ErrInvalidWalkFilter)
+	}
+	switch f.BoardScope {
+	case "":
+	case "agent", "user", "tenant":
+		if f.BoardChunkID == "" {
+			return store.WalkFilter{}, 0, fmt.Errorf("%w: board_scope needs a board_chunk_id", ErrInvalidWalkFilter)
+		}
+	default:
+		return store.WalkFilter{}, 0, fmt.Errorf("%w: board_scope must be agent, user or tenant", ErrInvalidWalkFilter)
+	}
+	out := store.WalkFilter{Team: f.Team, Labels: f.Labels, BoardChunkID: f.BoardChunkID, BoardScope: f.BoardScope}
 	for _, v := range f.Statuses {
 		if !store.IsRunStatus(store.RunStatus(v)) {
 			return store.WalkFilter{}, 0, fmt.Errorf("%w: %q is not a run status", ErrInvalidWalkFilter, v)

@@ -10512,7 +10512,9 @@ func (x *ListWalkRunsResponse) GetNextCursor() string {
 // has every one of labels, each with exactly that value, and is in any of
 // statuses. tenant focuses an admin's listing and is ignored for a caller with
 // a tenant of its own. limit 0 = 50, at most 100; cursor is "" for the first
-// page, else the previous page's next_cursor.
+// page, else the previous page's next_cursor. board_chunk_id is the Document
+// chunk a walk was started on; board_scope (agent, user or tenant) names its
+// scope too and is refused without it.
 type ListWalksRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Labels        map[string]string      `protobuf:"bytes,1,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
@@ -10521,6 +10523,8 @@ type ListWalksRequest struct {
 	Tenant        string                 `protobuf:"bytes,4,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	Limit         int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	Cursor        string                 `protobuf:"bytes,6,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	BoardChunkId  string                 `protobuf:"bytes,7,opt,name=board_chunk_id,json=boardChunkId,proto3" json:"board_chunk_id,omitempty"`
+	BoardScope    string                 `protobuf:"bytes,8,opt,name=board_scope,json=boardScope,proto3" json:"board_scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10593,6 +10597,20 @@ func (x *ListWalksRequest) GetLimit() int32 {
 func (x *ListWalksRequest) GetCursor() string {
 	if x != nil {
 		return x.Cursor
+	}
+	return ""
+}
+
+func (x *ListWalksRequest) GetBoardChunkId() string {
+	if x != nil {
+		return x.BoardChunkId
+	}
+	return ""
+}
+
+func (x *ListWalksRequest) GetBoardScope() string {
+	if x != nil {
+		return x.BoardScope
 	}
 	return ""
 }
@@ -25462,14 +25480,17 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x14ListWalkRunsResponse\x12+\n" +
 	"\x06agents\x18\x01 \x03(\v2\x13.loomcycle.v1.AgentR\x06agents\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
-	"nextCursor\"\x87\x02\n" +
+	"nextCursor\"\xce\x02\n" +
 	"\x10ListWalksRequest\x12B\n" +
 	"\x06labels\x18\x01 \x03(\v2*.loomcycle.v1.ListWalksRequest.LabelsEntryR\x06labels\x12\x12\n" +
 	"\x04team\x18\x02 \x01(\tR\x04team\x12\x1a\n" +
 	"\bstatuses\x18\x03 \x03(\tR\bstatuses\x12\x16\n" +
 	"\x06tenant\x18\x04 \x01(\tR\x06tenant\x12\x14\n" +
 	"\x05limit\x18\x05 \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06cursor\x18\x06 \x01(\tR\x06cursor\x1a9\n" +
+	"\x06cursor\x18\x06 \x01(\tR\x06cursor\x12$\n" +
+	"\x0eboard_chunk_id\x18\a \x01(\tR\fboardChunkId\x12\x1f\n" +
+	"\vboard_scope\x18\b \x01(\tR\n" +
+	"boardScope\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"_\n" +

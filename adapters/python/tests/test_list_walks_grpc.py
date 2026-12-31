@@ -23,9 +23,10 @@ async def test_list_walks_sends_the_filter_and_decodes_the_page():
         )
 
     client._stub.ListWalks = fake  # type: ignore[attr-defined]
-    page = await client.list_walks(labels={"project": "p1"}, team="dev", statuses=["running", "failed"], limit=5, cursor="c")
+    page = await client.list_walks(labels={"project": "p1"}, team="dev", statuses=["running", "failed"], limit=5, cursor="c", board_chunk_id="c1", board_scope="tenant")
     req = seen[0]
     assert (dict(req.labels), req.team, list(req.statuses), req.limit, req.cursor) == ({"project": "p1"}, "dev", ["running", "failed"], 5, "c")
+    assert (req.board_chunk_id, req.board_scope) == ("c1", "tenant")
     walk = page["walks"][0]
     assert (walk["run_id"], walk["team"], walk["terminal"], walk["parent_context"]["labels"]) == ("r_w", "dev", "done", {"project": "p1"})
     assert (walk["needs_person"]["count"], walk["needs_person"]["waits"][0]["kind"], walk["needs_person"]["partial"]) == (1, "review", False)

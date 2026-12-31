@@ -593,7 +593,7 @@ describe("getAgent / cancelAgent / listUserAgents", () => {
       }),
       jsonResponse({ next_cursor: "" }),
     ]);
-    const page = await client.listWalks({ labels: { project: "p:1", item: "7" }, team: "dev", status: ["running", "completed"], limit: 5, cursor: "run_2_r_x" });
+    const page = await client.listWalks({ labels: { project: "p:1", item: "7" }, team: "dev", boardChunkId: "c1", boardScope: "tenant", status: ["running", "completed"], limit: 5, cursor: "run_2_r_x" });
     expect(page.walks.map((w) => [w.run_id, w.team, w.terminal, w.parent_context?.labels])).toEqual([["r_w", "dev", "done", { project: "p:1" }]]);
     expect(page.next_cursor).toBe("run_1_r_w");
     const url = new URL(fetchMock.mock.calls[0]![0] as string);
@@ -601,6 +601,8 @@ describe("getAgent / cancelAgent / listUserAgents", () => {
     expect(url.searchParams.getAll("label")).toEqual(["project:p:1", "item:7"]);
     expect(url.searchParams.getAll("status")).toEqual(["running", "completed"]);
     expect([url.searchParams.get("team"), url.searchParams.get("limit"), url.searchParams.get("cursor")]).toEqual(["dev", "5", "run_2_r_x"]);
+
+    expect([url.searchParams.get("board_chunk_id"), url.searchParams.get("board_scope")]).toEqual(["c1", "tenant"]);
 
     expect(await client.listWalks({ status: "failed" })).toEqual({ walks: [], next_cursor: "" });
     expect(fetchMock.mock.calls[1]![0]).toBe("http://test-loomcycle:8787/v1/walks?status=failed");

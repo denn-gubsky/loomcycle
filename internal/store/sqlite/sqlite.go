@@ -2219,6 +2219,15 @@ func (s *Store) ListWalks(ctx context.Context, f store.WalkFilter, limit int, cu
 		where += ` AND json_extract(r.walk_labels, ?) = ?`
 		args = append(args, `$."`+name+`"`, f.Labels[name])
 	}
+	for _, eq := range []struct{ key, value string }{
+		{"chunk_id", f.BoardChunkID}, {"scope", f.BoardScope},
+	} {
+		if eq.value != "" {
+			// CASE, so json_extract never sees a record that is not JSON.
+			where += ` AND CASE WHEN json_valid(r.run_config) THEN json_extract(r.run_config, '$.team.board.` + eq.key + `') END = ?`
+			args = append(args, eq.value)
+		}
+	}
 	if in := store.RunStatusFilter(f.Statuses); len(in) > 0 {
 		where += ` AND r.status IN (?` + strings.Repeat(`, ?`, len(in)-1) + `)`
 		for _, st := range in {

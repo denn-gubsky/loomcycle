@@ -1651,6 +1651,13 @@ type WalkFilter struct {
 	Statuses []RunStatus
 	// Labels must all be on the walk, each with exactly this value.
 	Labels map[string]string
+	// BoardChunkID is the Document chunk the walk was bound to at its start;
+	// BoardScope narrows it to that chunk's scope. Both are read from the
+	// walk's own run_config (team.board), which only the runtime writes, so
+	// unlike a label a walk's starter cannot claim another task's chunk. No
+	// index backs them: a read looks at the tenant's (or team's) walks.
+	BoardChunkID string
+	BoardScope   string
 }
 
 // ErrInvalidRunCursor is returned for a ListRunsByWalk cursor this build did
