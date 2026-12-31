@@ -476,7 +476,7 @@ References: `internal/tools/localapi/`, `cmd/loomcycle/main.go` (registration), 
 |---|---|---|
 | `sessions` | 0001 | One per logical session (a /v1/runs call or a continuation). |
 | `runs` | 0001 | One per loop invocation. Columns include `status`, `started_at`, `completed_at`, `stop_reason`, token counts, `model`, `agent_id`, `parent_agent_id`, `last_heartbeat_at`, `error`, and (later additions) `user_tier`, `agent_def_id`, `pause_state`, `max_iterations`. |
-| `events` | 0001 | Every SSE event the loop emitted — `seq` (autoinc PK), `session_id`, `run_id`, `ts`, `type`, `payload` (raw JSON BLOB). v0.9.1's `system_prompt` + `user_input` records ride this table verbatim. |
+| `events` | 0001 | Every SSE event the loop emitted, consecutive `text` (or `thinking`) deltas joined into a row at least every 100 ms (`internal/deltabuf`; the live stream still carries each delta) — `seq` (autoinc PK), `session_id`, `run_id`, `ts`, `type`, `payload` (raw JSON BLOB). v0.9.1's `system_prompt` + `user_input` records ride this table verbatim. |
 | `memory` | 0002 | Persistent `Memory` tool storage (agent + user scopes, atomic incr, TTL). |
 | `user_tier` index | 0003 | Sparse indexing for per-tier rollups. |
 | `channels` (+ `channel_messages`) | 0004–5 | Persistent inter-agent message bus + deferred-publish `visible_at` cursor. |

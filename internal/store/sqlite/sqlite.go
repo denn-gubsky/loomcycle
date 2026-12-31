@@ -416,22 +416,26 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	}, nil
 }
 
-// AppendEvent persists one event. We look up session_id from the run row
-// rather than threading it through callers.
+// AppendEvent persists one event, in one statement. The insert copies
+// session_id from the run's row rather than threading it through callers; one
+// that found no run to copy it from is ErrNotFound{Kind:"run"}.
 func (s *Store) AppendEvent(ctx context.Context, runID string, eventType string, payload []byte) error {
-	var sessionID string
-	err := s.db.QueryRowContext(ctx, `SELECT session_id FROM runs WHERE id = ?`, runID).Scan(&sessionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return &store.ErrNotFound{Kind: "run", ID: runID}
-	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO events(session_id, run_id, ts, type, payload)
+		 SELECT session_id, id, ?, ?, ? FROM runs WHERE id = ?`,
+		time.Now().UnixNano(), eventType, payload, runID,
+	)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO events(session_id, run_id, ts, type, payload) VALUES (?, ?, ?, ?, ?)`,
-		sessionID, runID, time.Now().UnixNano(), eventType, payload,
-	)
-	return err
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return &store.ErrNotFound{Kind: "run", ID: runID}
+	}
+	return nil
 }
 
 // FinishRun marks a run terminal. Idempotent — if the run is already
