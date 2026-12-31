@@ -73,6 +73,16 @@ func IsRunnerDeath(status int, body []byte) bool {
 	return false
 }
 
+// inStreamStatus is the HTTP status an error frame inside a 200 stream stands
+// for. Ollama sends only the message there, so all that can be told is a dead
+// runner, which it answers with a 500 when no stream has begun; 0 otherwise.
+func inStreamStatus(msg string) int {
+	if IsRunnerDeath(http.StatusInternalServerError, []byte(msg)) {
+		return http.StatusInternalServerError
+	}
+	return 0
+}
+
 // retryOnRunnerDeath calls attempt, and again after each of waits while the
 // response is a runner death. The response it returns has an unread body.
 //

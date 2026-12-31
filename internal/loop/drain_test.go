@@ -35,7 +35,7 @@ func (p *errorThenTrailProvider) Call(ctx context.Context, _ providers.Request) 
 				return false
 			}
 		}
-		if !send(providers.Event{Type: providers.EventError, Error: "trail 400: bad request"}) {
+		if !send(providers.NewStreamProviderError("trail", 400, "trail 400: bad request").Event()) {
 			return
 		}
 		// Trailing events after the error — the loop MUST consume these.

@@ -32,7 +32,7 @@ func (p *quotingProvider) Call(context.Context, providers.Request) (<-chan provi
 		return nil, errors.New(msg)
 	}
 	ch := make(chan providers.Event, 1)
-	ch <- providers.Event{Type: providers.EventError, Error: msg}
+	ch <- providers.NewStreamProviderError("stub", 0, msg).Event()
 	close(ch)
 	return ch, nil
 }

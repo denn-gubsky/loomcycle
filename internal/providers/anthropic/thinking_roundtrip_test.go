@@ -100,7 +100,7 @@ func TestProcessFrame_CapturesThinkingAndSignature(t *testing.T) {
 	sink := func(providers.Event) bool { return true }
 
 	feed := func(event, data string) {
-		processFrame(sseFrame{event: event, data: []byte(data)},
+		processFrame("anthropic", sseFrame{event: event, data: []byte(data)},
 			&current, &stop, &model, &usage, &reasoning, &sig, sink)
 	}
 	feed("content_block_delta", `{"delta":{"type":"thinking_delta","thinking":"step one "}}`)

@@ -53,7 +53,7 @@ func TestRun_ModelNotFound404StillMarksStalled(t *testing.T) {
 // The in-stream error path makes the same decision as the Call() error path.
 func TestRun_StreamEventError400DoesNotMarkStalled(t *testing.T) {
 	prov := &fakeProvider{responses: [][]providers.Event{{
-		{Type: providers.EventError, Error: "anthropic 400: invalid_request_error mid-stream"},
+		providers.NewStreamProviderError("anthropic", 400, "anthropic 400: invalid_request_error mid-stream").Event(),
 		{Type: providers.EventDone, StopReason: "error"},
 	}}}
 	stalls := 0
