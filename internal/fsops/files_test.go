@@ -3,6 +3,8 @@ package fsops
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,7 +110,7 @@ func TestReplace_RequiresAUniqueMatchUnlessAll(t *testing.T) {
 		{"no change", "abc", "a", "a", false, "", 0, ErrEditNoChange.Error()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, n, err := Replace(c.body, c.old, c.new, c.all)
+			got, n, err := Replace(c.body, c.old, c.new, c.all, DefaultEditMaxBytes)
 			if c.err != "" {
 				if err == nil || err.Error() != c.err {
 					t.Fatalf("err = %v, want %q", err, c.err)
@@ -179,5 +181,70 @@ func TestOperations_RefuseAnEmptyPathOrPattern(t *testing.T) {
 	}
 	if _, _, err := Grep(context.Background(), root, "", GrepRequest{}); !errors.Is(err, ErrPatternRequired) {
 		t.Errorf("grep: %v", err)
+	}
+}
+
+// The cap on the file Edit loads also bounds the file it would leave: the
+// size is worked out, never built.
+func TestEdit_OverCapResultIsRefusedUnchanged(t *testing.T) {
+	body := strings.Repeat("a", 64<<10)
+	for _, c := range []struct {
+		name     string
+		old, new string
+		all      bool
+		count    int
+		size     int
+	}{
+		{"replace_all", "a", strings.Repeat("b", 4<<10), true, 64 << 10, 256 << 20},
+		{"replace_all of the empty string", "", strings.Repeat("b", 4<<10), true, 64<<10 + 1, 64<<10 + (64<<10+1)*(4<<10)},
+		{"one replacement", body, strings.Repeat("b", DefaultEditMaxBytes+1), false, 1, DefaultEditMaxBytes + 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, _ := sandbox(t)
+			writeFile(t, filepath.Join(root, "f.txt"), body)
+			var err error
+			n := allocated(func() {
+				_, err = Edit(context.Background(), root, "", EditRequest{Path: "f.txt", OldString: c.old, NewString: c.new, ReplaceAll: c.all})
+			})
+			want := fmt.Sprintf("edit refused: the result would be %d bytes (%d replacement%s), over the limit of %d", c.size, c.count, plural(c.count), DefaultEditMaxBytes)
+			if err == nil || err.Error() != want {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+			if n > 8<<20 {
+				t.Errorf("a refused edit allocated %d bytes", n)
+			}
+			if b, _ := os.ReadFile(filepath.Join(root, "f.txt")); string(b) != body {
+				t.Errorf("file changed: %d bytes", len(b))
+			}
+		})
+	}
+}
+
+// A result of exactly the cap is written.
+func TestEdit_ResultAtTheCapIsWritten(t *testing.T) {
+	root, _ := sandbox(t)
+	writeFile(t, filepath.Join(root, "f.txt"), "aaaa")
+	out, err := Edit(context.Background(), root, "", EditRequest{Path: "f.txt", OldString: "a", NewString: "bb", ReplaceAll: true, MaxBytes: 8})
+	if err != nil || out != "edited f.txt (4 replacements)" {
+		t.Fatalf("got %q, %v", out, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "f.txt")); string(b) != "bbbbbbbb" {
+		t.Errorf("file = %q", b)
+	}
+}
+
+// The size arithmetic saturates rather than wrapping to a small or negative
+// number that would pass the cap.
+func TestReplacedSize_DoesNotOverflow(t *testing.T) {
+	for _, c := range []struct{ body, count, delta, want int64 }{
+		{10, 2, 3, 16},
+		{10, 5, -2, 0},
+		{0, 1 << 32, 1 << 32, math.MaxInt64},
+		{math.MaxInt64 - 5, 1, 6, math.MaxInt64},
+		{math.MaxInt64 - 5, 1, 5, math.MaxInt64},
+	} {
+		if got := replacedSize(c.body, c.count, c.delta); got != c.want {
+			t.Errorf("replacedSize(%d, %d, %d) = %d, want %d", c.body, c.count, c.delta, got, c.want)
+		}
 	}
 }
