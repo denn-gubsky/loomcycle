@@ -269,12 +269,20 @@ a `done` frame followed by a clean half-close, or a gRPC status error
 (see error mapping below).
 
 The transcript is persisted to the store whether or not the gRPC
-client stays connected, and `GetTranscript(session_id)` returns it. A
-client that disconnects ends its `Run` or `Continue` call's run: the
-run is `cancelled`, `client disconnected`. A run started with
-`StartConfiguredRun` that is interactive or held for review goes on, and
-so does a run that a `Run` call did not start but was answered with
-(its `idempotency_key` was already held).
+client stays connected, and `GetTranscript(session_id)` returns it. What
+a client that disconnects, or whose call passes its deadline, does to the
+run it started with `Run`, `Continue` or `StartConfiguredRun` depends on
+the run, as on HTTP:
+
+- **`interactive` or held for `review`**: the run goes on. Re-attach with
+  `StreamRun(run_id)`, write to it with `RunInput`, and stop it with
+  `CancelAgent(agent_id)`: ending the call does not. Keep both ids from
+  the `agent` frame.
+- **Any other run** ends `cancelled`, `client disconnected` (or
+  `caller deadline exceeded`).
+
+A run that a `Run` call did not start but was answered with (its
+`idempotency_key` was already held) goes on in either case.
 
 **A client that stops reading** is handled as one that disconnected. On
 every server stream, a message the client leaves no room for within
@@ -494,7 +502,8 @@ running `protoc` on a fresh checkout.
   directly but won't autodiscover the schema. Reflection is a 3-line
   add when an operator asks for it.
 - **A dropped `Run` / `Continue` stream is not resumed in place.** Its
-  run is cancelled. To follow a run that is still going, open a new call:
+  run is cancelled, unless it is interactive or held for review. To
+  follow a run that is still going, open a new call:
   `StreamRun(run_id, from_seq)` replays the events after `from_seq` and
   then follows the run live (the twin of HTTP
   `GET /v1/runs/{run_id}/stream?from_seq=`), and `GetTranscript`

@@ -1971,7 +1971,9 @@ type runStreamSink interface {
 func (s *Server) driveStream(ctx context.Context, stream runStreamSink, in runner.RunInput) error {
 	// Send error captured from OnEvent so we can fail the RPC if
 	// the client disappears mid-stream. Without this the loop
-	// would keep emitting events into a broken pipe.
+	// would keep emitting events into a broken pipe. RunOnce calls neither
+	// callback once it has returned, a detached run's included, so nothing
+	// writes to the stream, or to this, after the handler ends.
 	var sendErr error
 
 	cb := runner.RunCallbacks{
@@ -2167,6 +2169,10 @@ func runInputFromProto(a runInputProtoArgs) runner.RunInput {
 		MaxWallSeconds:       a.MaxWallSeconds,
 		Retention:            a.Retention,
 		Admission:            a.Admission,
+		// The rule POST /v1/runs and POST /v1/sessions/{id}/messages use: a run
+		// that parks for its operator or waits for a verdict does not end with
+		// its client, which re-attaches with StreamRun; CancelAgent stops it.
+		Detached: a.Interactive || a.Review,
 	}
 	if a.AllowedHosts != nil {
 		// Proto3 message-type field present → caller did supply a
