@@ -132,12 +132,6 @@ func Entries() []Entry {
 			Driver: "gemini", Dialect: geminiV1beta, Model: "gemini-2.5-flash",
 			Dirs:       []string{"gemini-v1beta"},
 			ErrorFrame: `data: {"error":{"code":503,"message":"The model is overloaded. Please try again later.","status":"UNAVAILABLE"}}` + "\n\n", ErrorStatus: 503,
-			Gaps: map[Case]Gap{
-				ErrorFirst:     {Why: errorIgnored},
-				ErrorAfterText: {Why: errorIgnored},
-				EOFAfterText:   {Why: noMarkerNeeded},
-				EOFAfterTool:   {Why: noMarkerNeeded},
-			},
 		},
 		{
 			Driver: "ollama", Dialect: ollamaChat, Model: "ornith-1.5:35b",
