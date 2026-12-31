@@ -412,12 +412,29 @@ func (s *Store) MemoryEmbedSearch(ctx context.Context, tenantID string, scope st
 	if idCond {
 		args = planPerExecution(args)
 	}
-	rows, err := s.pool.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, fmt.Errorf("MemoryEmbedSearch query: %w", err)
+	// Only a topK over pgvector's default candidate list can be cut short by it,
+	// so the usual small search is spared the index probe.
+	hnsw := false
+	if topK > hnswDefaultEfSearch {
+		var err error
+		if hnsw, _, err = s.annIndexes(ctx); err != nil {
+			return nil, fmt.Errorf("MemoryEmbedSearch: %w", err)
+		}
 	}
-	defer rows.Close()
+	var out []store.MemorySearchEntry
+	err := s.nearestQuery(ctx, hnsw, topK, sql, args, func(rows pgx.Rows) error {
+		var err error
+		out, err = scanSearchEntries(rows)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("MemoryEmbedSearch: %w", err)
+	}
+	return out, nil
+}
 
+func scanSearchEntries(rows pgx.Rows) ([]store.MemorySearchEntry, error) {
+	defer rows.Close()
 	out := []store.MemorySearchEntry{}
 	for rows.Next() {
 		var (
@@ -436,7 +453,7 @@ func (s *Store) MemoryEmbedSearch(ctx context.Context, tenantID string, scope st
 			invalidAt          *time.Time
 		)
 		if err := rows.Scan(&key, &valueBytes, &expiresAt, &createdAt, &updatedAt, &observedAt, &validAt, &invalidAt, &score, &provider, &modelStr, &embeddingText, &accessCount, &origin); err != nil {
-			return nil, fmt.Errorf("MemoryEmbedSearch scan: %w", err)
+			return nil, fmt.Errorf("scan: %w", err)
 		}
 		entry := store.MemorySearchEntry{
 			MemoryEntry: store.MemoryEntry{
@@ -474,7 +491,7 @@ func (s *Store) MemoryEmbedSearch(ctx context.Context, tenantID string, scope st
 		out = append(out, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("MemoryEmbedSearch iter: %w", err)
+		return nil, fmt.Errorf("iter: %w", err)
 	}
 	return out, nil
 }
@@ -523,37 +540,51 @@ func (s *Store) MemoryEmbedSearchKeys(ctx context.Context, tenantID string, scop
 		args = planPerExecution(args)
 	}
 	out := store.MemoryKeyWindow{Exact: !approximate}
-	err = s.keysQuery(ctx, hnsw, limit, sql, args, func(key string) { out.Keys = append(out.Keys, key) })
-	return out, err
+	err = s.nearestQuery(ctx, hnsw, limit, sql, args, func(rows pgx.Rows) error {
+		return scanKeys(rows, func(key string) { out.Keys = append(out.Keys, key) })
+	})
+	if err != nil {
+		return out, fmt.Errorf("MemoryEmbedSearchKeys: %w", err)
+	}
+	return out, nil
 }
 
-// keysQuery runs the window statement. With an HNSW index it runs inside a
-// transaction that raises hnsw.ef_search to the limit for this statement only:
-// the index hands back at most ef_search candidates (pgvector's default is 40),
-// so a window of 100 would otherwise come back with 40 keys and no error.
-func (s *Store) keysQuery(ctx context.Context, hnsw bool, limit int, sql string, args []any, fn func(string)) error {
+// hnswDefaultEfSearch is pgvector's own default for hnsw.ef_search.
+const hnswDefaultEfSearch = 40
+
+// nearestQuery runs a nearest-neighbour statement that asks for limit rows. With
+// an HNSW index it runs inside a transaction that raises hnsw.ef_search to the
+// limit for this statement only: unless pgvector scans iteratively
+// (hnsw.iterative_scan), the index hands back at most ef_search candidates, so a
+// window of 100 would otherwise come back with 40 rows and no error. A higher
+// value the operator set is kept. limit must stay within pgvector's range for
+// the setting (1..1000). scan closes the rows.
+func (s *Store) nearestQuery(ctx context.Context, hnsw bool, limit int, sql string, args []any, scan func(pgx.Rows) error) error {
 	if !hnsw {
 		rows, err := s.pool.Query(ctx, sql, args...)
 		if err != nil {
-			return fmt.Errorf("MemoryEmbedSearchKeys query: %w", err)
+			return fmt.Errorf("query: %w", err)
 		}
-		return scanKeys(rows, fn)
+		return scan(rows)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("MemoryEmbedSearchKeys begin: %w", err)
+		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// SET LOCAL takes no bind parameter; limit is an int the caller clamped to
-	// MemoryEmbedKeysMax, within pgvector's ef_search range (1..1000).
-	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL hnsw.ef_search = %d", max(limit, 40))); err != nil {
-		return fmt.Errorf("MemoryEmbedSearchKeys ef_search: %w", err)
+	// The setting is unknown, so NULL here, until the session has loaded
+	// pgvector or someone has set it.
+	if _, err := tx.Exec(ctx,
+		`SELECT set_config('hnsw.ef_search',
+		          GREATEST(COALESCE(NULLIF(current_setting('hnsw.ef_search', true), '')::int, $1::int), $2::int)::text, true)`,
+		hnswDefaultEfSearch, limit); err != nil {
+		return fmt.Errorf("ef_search: %w", err)
 	}
 	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
-		return fmt.Errorf("MemoryEmbedSearchKeys query: %w", err)
+		return fmt.Errorf("query: %w", err)
 	}
-	if err := scanKeys(rows, fn); err != nil {
+	if err := scan(rows); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -564,12 +595,12 @@ func scanKeys(rows pgx.Rows, fn func(string)) error {
 	for rows.Next() {
 		var key string
 		if err := rows.Scan(&key); err != nil {
-			return fmt.Errorf("MemoryEmbedSearchKeys scan: %w", err)
+			return fmt.Errorf("scan: %w", err)
 		}
 		fn(key)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("MemoryEmbedSearchKeys iter: %w", err)
+		return fmt.Errorf("iter: %w", err)
 	}
 	return nil
 }
@@ -586,7 +617,7 @@ func (s *Store) annIndexes(ctx context.Context) (hnsw, approximate bool, err err
 		   JOIN pg_am a ON a.oid = c.relam
 		  WHERE i.indrelid = to_regclass('memory_embeddings')`).Scan(&hnsw, &approximate)
 	if err != nil {
-		return false, false, fmt.Errorf("MemoryEmbedSearchKeys index probe: %w", err)
+		return false, false, fmt.Errorf("index probe: %w", err)
 	}
 	return hnsw, approximate, nil
 }
