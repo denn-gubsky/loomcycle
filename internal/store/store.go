@@ -2636,12 +2636,25 @@ type UsageStore interface {
 	UsageReport(ctx context.Context, q UsageQuery) ([]UsageAggregate, error)
 
 	// RollupAndPruneUsage folds every token_usage row older than olderThan into
-	// usage_archive (day-bucketed, summed per dimension tuple) and deletes the
-	// rolled-up raw rows, in one transaction. Idempotent — re-running a window
-	// folds via the archive PK (ON CONFLICT adds). Returns the count of raw rows
-	// pruned. The rollup-and-prune sweeper calls this on a timer (RFC AV Phase 2b).
+	// usage_archive (day-bucketed, summed per dimension tuple; ON CONFLICT adds)
+	// and deletes the rolled-up raw rows. The rollup-and-prune sweeper calls this
+	// on a timer (RFC AV Phase 2b).
+	//
+	// It works oldest first in batches of UsageRollupBatch rows, each its own
+	// transaction. The invariant: the rows a batch adds to the archive are
+	// exactly the rows it deletes, and both commit together. So a row is counted
+	// once at every moment, in the detail or in the archive, and a call that
+	// stops early (deadline, fault) keeps its finished batches; the next one
+	// goes on from there. pruned counts the raw rows of the finished batches,
+	// also when err is non-nil.
 	RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (pruned int, err error)
 }
+
+// UsageRollupBatch is how many ledger rows one RollupAndPruneUsage transaction
+// moves. Far below what the sweeper's 30 s allows on a slow database, so a
+// backlog of any size makes progress on every tick; on SQLite it also bounds
+// how long the rollup holds the one write lock.
+const UsageRollupBatch = 5000
 
 // TokenLimitStore persists per-scope token budgets and the month-to-date
 // usage they count beyond the ledger (restored carry, unmeasured estimates).
@@ -2725,12 +2738,27 @@ type RetentionStore interface {
 	// why an empty name set means opposite things under Only and Except.
 	PrunableAgedSessions(ctx context.Context, olderThan time.Time, match SessionAgentMatch, agents []string, limit int) ([]string, error)
 
-	// DeleteSessionCascade deletes a session and all its runs + events in one
-	// transaction (events + runs removed explicitly, then the session row).
+	// DeleteSessionCascade deletes a session, all its runs and what is stored
+	// about them in one transaction: the same tables DeleteRunSet clears (events,
+	// interrupts, evaluations of the runs, memory_pending, session_embeddings).
+	// An unknown session is a no-op. It does not check that the runs are finished.
+	// An erasure uses it; chat retention uses DeleteAgedSession.
 	// token_usage rows are LEFT INTACT — usage has its own retention
 	// (RollupAndPruneUsage), and the usage report does not join runs/sessions.
 	// RFC AV Phase 2b2.
 	DeleteSessionCascade(ctx context.Context, sessionID string) error
+
+	// DeleteAgedSession is DeleteSessionCascade for chat retention, which deletes
+	// a chat for its age and not because anyone asked. The rule: nothing an
+	// erasure can reach only through a run or a session outlives it. So one kind
+	// of row stays: a memory_pending row not yet consolidated, queued into the
+	// memory of the chat's own user, which an erasure of that user finds by its
+	// scope.
+	DeleteAgedSession(ctx context.Context, sessionID string) error
+
+	// MemoryPendingOfAgedSession lists the memory_pending rows DeleteAgedSession
+	// would delete with this session, drained or not, so an export can hold them.
+	MemoryPendingOfAgedSession(ctx context.Context, sessionID string) ([]MemoryPendingRow, error)
 
 	// DeleteRunSet deletes the named runs and what is stored about them, in one
 	// transaction: their events, interrupts, evaluations (by the run they
@@ -5419,6 +5447,11 @@ type InterruptStore interface {
 	// "pending" / "resolved" / "timed_out" / "cancelled".
 	// Capped at 200 rows.
 	InterruptListByRun(ctx context.Context, runID, statusFilter string) ([]InterruptRow, error)
+
+	// InterruptPageByRun reads every interrupt of a run in pages, oldest first
+	// by (created_at, interrupt_id). after is the last row of the page before;
+	// its zero value starts at the first. A page shorter than limit is the last.
+	InterruptPageByRun(ctx context.Context, runID string, after InterruptRow, limit int) ([]InterruptRow, error)
 
 	// InterruptListByUser returns interrupts owned by user_id, newest
 	// first. statusFilter same shape as ListByRun. tenantID scopes the

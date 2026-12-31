@@ -7,7 +7,7 @@
 // The sweeper is store-agnostic — it calls store.RollupAndPruneUsage on
 // a timer and logs the count. The Store adapter owns the atomic
 // "fold old detail rows into usage_archive (day-bucketed) then delete
-// them" transaction. Pruning is a compaction to daily buckets, NOT data
+// them" transactions, one per batch. Pruning is a compaction to daily buckets, NOT data
 // loss: the archive preserves the exact per-dimension totals
 // (tenant/user/provider/model/credential-source), so UsageReport still
 // returns the same numbers — it just reads them from the archive union
@@ -176,7 +176,12 @@ func (s *Sweeper) Run(ctx context.Context) {
 				doWork(ctx)
 			}
 			// Usage rollup-prune result.
-			if err != nil {
+			if err != nil && n > 0 {
+				// Stopped part-way, by the deadline on a large backlog or by a
+				// fault. What was moved stays moved; the next tick goes on.
+				s.logger.Warn("usage: sweep stopped before the end of the backlog, the next one continues", "pruned", n, "err", err)
+				noOpStreak = 0
+			} else if err != nil {
 				s.logger.Warn("usage: sweep failed", "err", err)
 			} else if n > 0 {
 				s.logger.Info("usage: rolled up + pruned detail rows", "pruned", n)
@@ -195,7 +200,7 @@ func (s *Sweeper) Run(ctx context.Context) {
 // in Run) so tests can drive ticks deterministically without a real
 // Ticker. ctx is the parent's; the RollupAndPruneUsage call gets a
 // derived 30s timeout so a hung backend can't stall the goroutine
-// indefinitely.
+// indefinitely; the batches finished by then are kept and counted.
 func (s *Sweeper) sweepOnce(parent context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
