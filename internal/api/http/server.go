@@ -3563,14 +3563,14 @@ func (s *Server) fallbackForRun(ctx context.Context, tenantID, userID, agentName
 		// Only for a model fault (providers.StallsModel): the matrix is shared
 		// by every run. The loop cascades only retryable and retired-model
 		// errors today, so a permanent request error never gets here; the
-		// check keeps this site from drifting from the loop's. A 429 is
-		// retryable and does get here: it cools the pair for the tier's
-		// rate-limit window, as the loop's own 429 feedback does, instead of
-		// stalling it until the next probe.
+		// check keeps this site from drifting from the loop's. A 429 or a cut
+		// stream is retryable and does get here: it cools the pair for the
+		// tier's rate-limit window, as the loop's own feedback does, instead
+		// of stalling it until the next probe.
 		if s.resolver != nil {
 			keys := &runKeys{ctx: ctx, tenantID: tenantID, agentName: agentName, userID: userID}
 			switch {
-			case providers.IsRateLimit(cause):
+			case providers.CoolsModel(cause):
 				s.markRateLimitedFn(overlay.Name, keys)(failedProvider, failedModel, 0)
 			case providers.StallsModel(cause):
 				s.markStalledFn(keys)(failedProvider, failedModel, cause.Error())
