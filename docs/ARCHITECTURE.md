@@ -297,6 +297,8 @@ Six driver registrations ship as of v0.8.3 (one package per provider, except `ol
 
 Each driver has rate-limit retry logic (`internal/providers/ratelimit/`) — 429s and provider 5xx-with-retry-after preserve run context across the retry; observable as `event: retry` SSE frames.
 
+**The stream contract.** A stream ends with one terminal event: `done` after the provider's own finish marker, or an error event that carries a `providers.StreamError` (its kind: provider error, idle, transport or truncated; the HTTP status it stands for; the cause). `internal/providers/conformance` plays recorded responses, and failures cut from them, through every registered driver and holds it to that. A driver's known gaps are listed there, and closing one means deleting its line. A new driver needs an entry with recordings; `go run ./conformance/record`, from `internal/providers`, makes them with your key and is never run by CI.
+
 **Cross-provider fallback invariants (v0.8.12+).** When the user_tier policy permits and a retryable error fires, `tryProviderFallback` in `internal/loop/loop.go` swaps to the next candidate from the tier's queue. Provider-specific transcript state that doesn't carry across families gets invalidated atomically alongside the switch via four typed events on the wire:
 
 - **`EventProviderFallback`** (v0.8.2) — every successful switch emits this. Carries a structured `FallbackInfo` (failed_provider, failed_model, new_provider, new_model, attempt, user_tier, reason, cause_error).
