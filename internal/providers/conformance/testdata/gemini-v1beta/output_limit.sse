@@ -1,0 +1,6 @@
+data: {"candidates":[{"content":{"parts":[{"text":"One, two, three,"}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":24,"totalTokenCount":44},"modelVersion":"gemini-2.5-flash","responseId":"scrubbed-1"}
+
+data: {"candidates":[{"content":{"parts":[{"text":" four, five, six"}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":24,"totalTokenCount":44},"modelVersion":"gemini-2.5-flash","responseId":"scrubbed-1"}
+
+data: {"candidates":[{"content":{"parts":[{"text":""}],"role":"model"},"finishReason":"MAX_TOKENS","index":0}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":24,"totalTokenCount":44},"modelVersion":"gemini-2.5-flash","responseId":"scrubbed-1"}
+

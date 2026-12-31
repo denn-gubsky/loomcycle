@@ -89,6 +89,12 @@ func (b *boot) buildServer() {
 	// the network. Decided here — the store is open, so an admin token counts —
 	// with the server's own predicate, before the listeners start.
 	bootAuthConfigured, bootAuthErr := srv.AuthConfiguredErr(context.Background())
+	// Before the listener check, whose advice to bind to loopback would not help
+	// a deployment that has used tokens.
+	tokensLost, err := lostTokensRefusal(context.Background(), !bootAuthConfigured && bootAuthErr == nil, storeIface, &cfg.Env)
+	if err != nil {
+		fatal(fmt.Sprintf("auth: %v", err))
+	}
 	if err := openModeRefusal(bootAuthConfigured, bootAuthErr, &cfg.Env); err != nil {
 		// The deployment guides quote this refusal's text; keep it.
 		fatal(fmt.Sprintf("auth: %v", err))
@@ -101,6 +107,12 @@ func (b *boot) buildServer() {
 	}
 	if err := gatesWithoutAuthRefusal(bootAuthConfigured, cfg); err != nil {
 		fatal(fmt.Sprintf("auth: %v", err))
+	}
+	if tokensLost {
+		slog.Error("auth: RUNNING OPEN: this deployment has used admin operator tokens, none is live now, and "+
+			"LOOMCYCLE_ALLOW_OPEN_MODE=1 lets it start with every route unauthenticated. Whoever reaches it can mint an "+
+			"admin token for every replica on this store. Unless that is meant, unset it and set LOOMCYCLE_AUTH_TOKEN "+
+			"or declare a substrate:admin principal", "listen_addr", cfg.Env.ListenAddr, "grpc_addr", cfg.Env.GrpcAddr)
 	}
 	slog.Info("auth: Web UI sign-in", "mode", cfg.ResolvedAuth.ModeName(), "gates", len(cfg.ResolvedAuth.LoginGates()))
 	if by := cfg.ResolvedAuth.ModeDecidedBy; by != "" {

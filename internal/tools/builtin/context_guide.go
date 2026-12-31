@@ -43,7 +43,7 @@ func (c *Context) execGuide(ctx context.Context) (tools.Result, error) {
 		if !policy.Matches(name, allowSet) {
 			continue
 		}
-		ops, required := parseSchemaDigest(t.InputSchema())
+		ops, required := parseSchemaDigest(contextToolFor(ctx, t).InputSchema())
 		out = append(out, guideEntry{
 			Name:            name,
 			SideEffectClass: sideEffectClassFor(name),

@@ -440,6 +440,14 @@ The default is open (`member`) while at most one principal can use the deploymen
 3. Set the same value on every replica. A replica still on the old version accepts code from everyone, so upgrade every replica together.
 4. An access-control deny of `author` on `def:agent/*` or `def:hook/*` still narrows this. Under `LOOMCYCLE_ACL=shadow` (what the TrueNAS compose sets) such a deny refuses nothing, while this check holds in every mode.
 
+### 4.22 After v1.197.0: a deployment that used admin tokens does not start open
+
+**Who is affected.** A deployment with no `LOOMCYCLE_AUTH_TOKEN` and no config principal that has had an admin operator token, and has none live now.
+
+**What happens.** The server refuses to start, on loopback too. Before, it started in open mode on loopback. With `LOOMCYCLE_ALLOW_OPEN_MODE=1` it starts, and logs an error that it runs open.
+
+**What to do.** Set `LOOMCYCLE_AUTH_TOKEN` or declare a `substrate:admin` principal, start, and mint a new admin token. To run open on purpose, set `LOOMCYCLE_ALLOW_OPEN_MODE=1`. That variable also lifts the refusal beyond loopback, so with it left set a later bind to `0.0.0.0` serves admin to the network: on a laptop where you once tried tokens, set `LOOMCYCLE_AUTH_TOKEN` instead. If you use tokens, check that the variable is not still set from before. A deployment whose admin tokens all expired and were swept before the upgrade is not recognised. Details: [operator tokens](configuration/operator-tokens.md#9b-multi-tenant-authentication-rfc-l).
+
 ## 5. Step by step, by area
 
 Each area shows the old environment lines and what replaces them. Every key name is the real one. Values are examples.

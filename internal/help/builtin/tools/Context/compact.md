@@ -13,6 +13,9 @@ reports. On a run whose `context_policy` is in recap mode, this triggers a
 recap instead. For how compaction works, read
 `{"op":"help","topic":"compaction"}`.
 
+If a few large tool results are what fills your window, `evict` (where your
+definition allows it) removes just those and leaves the rest word for word.
+
 The one thing to get right: **if `self` shows `context_distill_declined`,
 do not call `compact` again** — the last attempt did nothing, and the same
 condition will make this one do nothing too. Report the reason instead.

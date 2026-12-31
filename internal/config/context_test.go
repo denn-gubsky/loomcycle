@@ -48,6 +48,7 @@ func TestContext_Validate(t *testing.T) {
 		{AutoRecapAtPct: ptrI2(99)},                       // > 95
 		{OnInvalidPatch: ptrS("ignore")},                  // want retry|fail
 		{MaxPatchRetries: ptrI2(-1)},                      // < 0
+		{Evict: &ContextEvict{Apply: ptrS("later")}},      // want deferred|now
 		{StateSchema: map[string]any{"type": "array"}},    // top level must be object
 		{StateSchema: map[string]any{"properties": "no"}}, // properties must be an object
 	}
@@ -107,6 +108,8 @@ func nonZeroContext(t *testing.T) *Context {
 			case reflect.Bool:
 				// recall — a plain opt-in flag.
 				elem.Elem().SetBool(true)
+			case reflect.Struct:
+				// evict — the empty block: its presence is the setting.
 			case reflect.String:
 				switch name {
 				case "Mode":
