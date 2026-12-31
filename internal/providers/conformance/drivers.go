@@ -73,18 +73,6 @@ const (
 	errorIgnored   = "an error frame is skipped, and the end of the body is reported as done (H3)"
 )
 
-// openaiGaps are the gaps of every driver on the OpenAI dialect: they share
-// one stream reader.
-func openaiGaps() map[Case]Gap {
-	return map[Case]Gap{
-		ErrorFirst:     {Why: errorIgnored},
-		ErrorAfterText: {Why: errorIgnored},
-		EOFAfterText:   {Why: noMarkerNeeded},
-		EOFAfterTool:   {Why: noMarkerNeeded},
-		EOFInTool:      {Why: noMarkerNeeded},
-	}
-}
-
 // Entries are the registered chat drivers that speak to a provider.
 func Entries() []Entry {
 	return []Entry{
@@ -105,28 +93,24 @@ func Entries() []Entry {
 			Driver: "openai", Dialect: openaiChat, Model: "gpt-4o-mini",
 			Dirs:       []string{"openai-chat"},
 			ErrorFrame: `data: {"error":{"message":"The server had an error while processing your request.","type":"server_error","param":null,"code":null}}` + "\n\n", ErrorStatus: 500,
-			Gaps: openaiGaps(),
 		},
 		{
 			Driver: "deepseek", Dialect: openaiChat, Model: "deepseek-chat",
 			Dirs:       []string{"openai-chat-reasoning", "openai-chat"},
 			ErrorFrame: `data: {"error":{"message":"Server overloaded","type":"server_error","param":null,"code":"server_error"}}` + "\n\n", ErrorStatus: 500,
 			Reasoning: true,
-			Gaps:      openaiGaps(),
 		},
 		{
 			Driver: "vllm", Dialect: openaiChat, Model: "served-model",
 			Dirs:       []string{"openai-chat-reasoning", "openai-chat"},
 			ErrorFrame: `data: {"error":{"message":"EngineCore encountered an issue.","type":"InternalServerError","param":null,"code":500}}` + "\n\n", ErrorStatus: 500,
 			Reasoning: true,
-			Gaps:      openaiGaps(),
 		},
 		{
 			Driver: "llamacpp", Dialect: openaiChat, Model: "served-model",
 			Dirs:       []string{"openai-chat-reasoning", "openai-chat"},
 			ErrorFrame: `data: {"error":{"code":500,"message":"Compute error.","type":"server_error"}}` + "\n\n", ErrorStatus: 500,
 			Reasoning: true,
-			Gaps:      openaiGaps(),
 		},
 		{
 			Driver: "gemini", Dialect: geminiV1beta, Model: "gemini-2.5-flash",
