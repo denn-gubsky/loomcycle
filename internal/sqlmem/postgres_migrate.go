@@ -373,6 +373,8 @@ func (c *namesCmd) moveScope(ctx context.Context, registered string, key ScopeKe
 		{`UPDATE sqlmem_meta.scope_registry SET schema_name = $2 WHERE schema_name = $1`, planes[0].fromSchema, planes[0].toSchema},
 		{`UPDATE sqlmem_meta.scope_access SET schema_name = $2 WHERE schema_name = $1`, planes[0].fromSchema, planes[0].toSchema},
 		{`UPDATE sqlmem_meta.scope_split SET schema_name = $2 WHERE schema_name = $1`, planes[0].fromSchema, planes[0].toSchema},
+		// Not carried over: the first use under the new names provisions in full.
+		{`DELETE FROM sqlmem_meta.scope_schema WHERE schema_name IN ($1, $2)`, planes[1].fromSchema, planes[1].toSchema},
 	} {
 		if _, err := tx.ExecContext(ctx, s.sql, s.from, s.to); err != nil {
 			return err
@@ -761,6 +763,8 @@ func (c *namesCmd) finishSQL(ctx context.Context, planes [2]planePair) (string, 
 			for _, t := range []string{"scope_registry", "scope_access", "scope_split"} {
 				fmt.Fprintf(&b, "UPDATE sqlmem_meta.%s SET schema_name = %s WHERE schema_name = %s;\n", t, lit(p.toSchema), lit(p.fromSchema))
 			}
+		} else {
+			fmt.Fprintf(&b, "DELETE FROM sqlmem_meta.scope_schema WHERE schema_name IN (%s, %s);\n", lit(p.fromSchema), lit(p.toSchema))
 		}
 	}
 	b.WriteString("COMMIT;\n")

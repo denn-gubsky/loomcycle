@@ -157,7 +157,7 @@ func (p *suggestProvider) Call(ctx context.Context, req providers.Request) (<-ch
 			defer close(ch)
 			<-ctx.Done()
 			p.suggestCtxEnded <- struct{}{}
-			ch <- providers.Event{Type: providers.EventError, Error: "cancelled"}
+			ch <- providers.NewStreamReadError(ctx, "stub", ctx.Err()).Event()
 		}()
 		return ch, nil
 	}

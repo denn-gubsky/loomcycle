@@ -98,9 +98,9 @@ var opTables = map[string]opTable{
 	}},
 	"Context": {
 		names: map[string]kind{"self": kindRead},
-		// compact and wait change or block the run (A1 §5).
-		forbidden:   set("compact", "wait"),
-		unsupported: set("tools", "guide", "doc", "permissions", "agents", "lineage", "evaluations", "channels", "help", "time", "state", "capabilities", "can", "reach"),
+		// compact, wait and evict change or block the run (A1 §5).
+		forbidden:   set("compact", "wait", "evict"),
+		unsupported: set("tools", "guide", "doc", "permissions", "agents", "lineage", "evaluations", "channels", "help", "time", "state", "capabilities", "can", "reach", "context_items"),
 	},
 	"Path": {names: map[string]kind{
 		"resolve": kindRead, "ls": kindRead, "stat": kindRead,

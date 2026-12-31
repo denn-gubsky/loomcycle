@@ -425,6 +425,11 @@ func (s *Server) validateDraft(ctx context.Context, tenant string, d runDraft) (
 	if err := d.Suggestions.Validate(); err != nil {
 		return err.Error(), false
 	}
+	if d.Context != nil {
+		if err := d.Context.Evict.Validate(); err != nil {
+			return err.Error(), false
+		}
+	}
 	if !s.UserTierKnown(ctx, tenant, d.UserTier) {
 		return fmt.Sprintf("unknown user_tier %q", d.UserTier), false
 	}

@@ -129,6 +129,12 @@ func TestConfidence_WidensAPreExistingRealColumn(t *testing.T) {
 	// to notice tests a mechanism that no longer exists — not the behaviour that
 	// matters. The behaviour that matters is unchanged: an upgrade restarts the
 	// process, the memo starts empty, and the first op against an old scope widens it.
+	//
+	// An old scope also has no record of the schema version it was set up at, or an
+	// older one; the record this process wrote is what would skip the migrations.
+	if _, err := raw.Exec(`DELETE FROM sqlmem_meta.scope_schema`); err != nil {
+		t.Fatalf("stage a scope from an older version: %v", err)
+	}
 	mgr2, err := sqlmem.NewPostgres(context.Background(),
 		sqlmem.Config{PgDSN: dsn, StatementTimeoutMS: 30000, MaxRows: 1000})
 	if err != nil {

@@ -1079,6 +1079,11 @@ func (b *postgresBackend) dropBothNames(ctx context.Context, key ScopeKey, schem
 func (b *postgresBackend) dropScopePG(ctx context.Context, schema, role string) (removed bool, err error) {
 	// The doc plane goes first and with it: a scope is dropped whole.
 	if ds, dr, ok := pgDocPair(schema); ok {
+		// Before the schema: a drop that stops half way must not leave a stamp
+		// that vouches for what is left.
+		if err := b.unstampSchema(ctx, ds); err != nil {
+			return false, err
+		}
 		docRemoved, err := b.dropSchemaRole(ctx, ds, dr)
 		if err != nil {
 			return false, err

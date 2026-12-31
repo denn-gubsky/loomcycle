@@ -508,6 +508,20 @@ class OverrideInfo:
 
 
 @dataclass(frozen=True)
+class ContextEvictInfo:
+    """Payload on ``context_evict`` events (RFC JN): tool results taken out of
+    the context the model is sent, each replaced by a one-line stub. The stored
+    transcript keeps them. Mirrors ``providers.ContextEvictEventInfo``."""
+
+    phase: str  # "requested" (the agent asked) | "applied" (stubs in place)
+    tool_use_ids: tuple[str, ...] = ()
+    reason: str = ""  # the agent's own words; may be empty
+    trigger: str = ""  # "self" today
+    now: bool = False  # requested: an immediate eviction was asked for
+    freed_chars: int = 0  # applied: the text removed less the stubs
+
+
+@dataclass(frozen=True)
 class CallRef:
     """One tool call: the tool's name and its argument object as JSON bytes."""
 
@@ -644,6 +658,7 @@ class AgentEvent:
     admission: Optional[AdmissionInfo] = None
     capability_inert: Optional[CapabilityInertInfo] = None
     override: Optional[OverrideInfo] = None
+    context_evict: Optional[ContextEvictInfo] = None
     error_info: Optional[ErrorInfo] = None
     error: str = ""
     is_error: bool = False
@@ -918,6 +933,17 @@ class AgentEvent:
                 to_model=ev.override.to_model,
                 fields=tuple(ev.override.fields),
             )
+        ce: Optional[ContextEvictInfo] = None
+        if ev.HasField("context_evict"):
+            e = ev.context_evict
+            ce = ContextEvictInfo(
+                phase=e.phase,
+                tool_use_ids=tuple(e.tool_use_ids),
+                reason=e.reason,
+                trigger=e.trigger,
+                now=e.now,
+                freed_chars=e.freed_chars,
+            )
         ei: Optional[ErrorInfo] = None
         if ev.HasField("error_info"):
             ei = error_info_from_pb(ev.error_info)
@@ -949,6 +975,7 @@ class AgentEvent:
             admission=adm,
             capability_inert=ci,
             override=ov,
+            context_evict=ce,
             error_info=ei,
             error=ev.error,
             is_error=ev.is_error,

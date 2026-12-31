@@ -1,0 +1,75 @@
+{
+  "anthropic-messages/forced_tool.sse": {
+    "origin": "written"
+  },
+  "anthropic-messages/output_limit.sse": {
+    "origin": "written"
+  },
+  "anthropic-messages/text.sse": {
+    "origin": "written"
+  },
+  "anthropic-messages/thinking_tool.sse": {
+    "origin": "written"
+  },
+  "anthropic-messages/tool_call.sse": {
+    "origin": "written"
+  },
+  "gemini-v1beta/forced_tool.sse": {
+    "origin": "written"
+  },
+  "gemini-v1beta/output_limit.sse": {
+    "origin": "written"
+  },
+  "gemini-v1beta/text.sse": {
+    "origin": "written"
+  },
+  "gemini-v1beta/thinking_tool.sse": {
+    "origin": "written"
+  },
+  "gemini-v1beta/tool_call.sse": {
+    "origin": "written"
+  },
+  "ollama-chat/forced_tool.ndjson": {
+    "origin": "recorded",
+    "model": "ornith-1.5:35b",
+    "date": "2026-12-31"
+  },
+  "ollama-chat/output_limit.ndjson": {
+    "origin": "recorded",
+    "model": "ornith-1.5:35b",
+    "date": "2026-12-31"
+  },
+  "ollama-chat/text.ndjson": {
+    "origin": "recorded",
+    "model": "ornith-1.5:35b",
+    "date": "2026-12-31"
+  },
+  "ollama-chat/thinking_tool.ndjson": {
+    "origin": "recorded",
+    "model": "ornith-1.5:35b",
+    "date": "2026-12-31"
+  },
+  "ollama-chat/tool_call.ndjson": {
+    "origin": "recorded",
+    "model": "ornith-1.5:35b",
+    "date": "2026-12-31"
+  },
+  "openai-chat-reasoning/thinking_tool.sse": {
+    "origin": "written"
+  },
+  "openai-chat/forced_tool.sse": {
+    "origin": "written"
+  },
+  "openai-chat/output_limit.sse": {
+    "origin": "written"
+  },
+  "openai-chat/text.sse": {
+    "origin": "written"
+  },
+  "openai-chat/thinking_tool.sse": {
+    "origin": "written"
+  },
+  "openai-chat/tool_call.sse": {
+    "origin": "written"
+  }
+}

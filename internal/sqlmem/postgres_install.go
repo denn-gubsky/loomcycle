@@ -45,7 +45,7 @@ type pgInstallation struct {
 
 // ensureMetaTable provisions the bookkeeping schema: scope_access (Phase-3d GC
 // last-used), scope_registry (Phase-3e snapshot identity — maps the one-way
-// hashed schema name back to its key), scope_split, scope_roles, and the
+// hashed schema name back to its key), scope_split, scope_schema, scope_roles, and the
 // installation and servers tables (RFC HY). It runs in one transaction under
 // the meta lock, so concurrent boots neither race the DDL nor make two
 // installation ids.
@@ -69,6 +69,11 @@ func ensureMetaTable(ctx context.Context, admin *sql.DB) error {
 		// The scopes whose document tables have moved to their own plane, by
 		// agent schema (adoptTables).
 		`CREATE TABLE IF NOT EXISTS sqlmem_meta.scope_split (schema_name text PRIMARY KEY)`,
+		// The document schema each scope was last provisioned at, by doc schema
+		// (postgres_stamp.go).
+		`CREATE TABLE IF NOT EXISTS sqlmem_meta.scope_schema (
+		   schema_name text PRIMARY KEY, schema_oid oid NOT NULL,
+		   version text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())`,
 		// The scope roles this deployment created, by name and oid (provisionTx).
 		`CREATE TABLE IF NOT EXISTS sqlmem_meta.scope_roles (role_name text PRIMARY KEY, role_oid oid NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS sqlmem_meta.installation (

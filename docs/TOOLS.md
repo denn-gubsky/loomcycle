@@ -28,7 +28,7 @@ The rest of this guide is one page per topic in [`tools/`](tools/). Describe a c
 | <a id="the-agent-tool--sub-agent-spawning-v040"></a>[The `Agent` tool](tools/agent.md) | Sub-agents. |
 | [The `Calc` tool](tools/calc.md) | Exact arithmetic. |
 | <a id="the-channel-tool--persistent-inter-agent-message-bus-v084"></a>[The `Channel` tool](tools/channel.md) | Messages between agents. |
-| <a id="context-opwait--wait-for-something-outside-loomcycle"></a><a id="context-opcapabilities--what-this-deployment-supports-v1340"></a>[The `Context` tool](tools/context.md) | `op=wait` and `op=capabilities`. |
+| <a id="context-opwait--wait-for-something-outside-loomcycle"></a><a id="context-opcapabilities--what-this-deployment-supports-v1340"></a>[The `Context` tool](tools/context.md) | `op=wait`, `op=context_items`, `op=evict` and `op=capabilities`. |
 | <a id="the-decision-tool--typed-questions-for-a-decision-model"></a>[The `Decision` tool](tools/decision.md) | Typed questions for a decision model. |
 | <a id="files-tools-return--the-run-inbox-and-the-file-tool"></a>[The `File` tool and the run inbox](tools/file.md) | Files that tools return, and files that outlive a run. |
 | <a id="the-git-tool"></a>[The `Git` tool](tools/git.md) | Repositories. |

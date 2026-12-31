@@ -108,6 +108,8 @@ func TestAgentDefTool_ForkInteractiveConfigMovesHash(t *testing.T) {
 		// RFC CR L2: the state_schema map is content-identifying too — easy to drop
 		// from the hash since it's a map, not a scalar pointer.
 		"context_state_schema": `{"op":"fork","name":"researcher","overlay":{"system_prompt":"v1","context":{"mode":"stateful","state_schema":{"type":"object","properties":{"count":{"type":"integer"}}}}}}`,
+		// The empty block is the grant to evict, so it alone must move the hash.
+		"context_evict": `{"op":"fork","name":"researcher","overlay":{"system_prompt":"v1","context":{"evict":{}}}}`,
 	}
 	for field, overlay := range cases {
 		res, _ := tool.Execute(ctx, json.RawMessage(overlay))

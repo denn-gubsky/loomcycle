@@ -2898,6 +2898,9 @@ func signFromMergedDef(name string, def mergedDef) string {
 			Recall:          cx.Recall,
 			HarvestToMemory: cx.HarvestToMemory,
 		}
+		if cx.Evict != nil {
+			c.Context.Evict = &agents.ContextEvict{Apply: cx.Evict.Apply}
+		}
 	}
 	return agents.Sign(c)
 }

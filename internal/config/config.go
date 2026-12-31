@@ -3279,6 +3279,55 @@ type Context struct {
 	// consolidator's whole/batched extraction retains. Off (nil/false) = today's
 	// behavior. Content-identifying — a fork that flips it mints a distinct hash.
 	HarvestToMemory *bool `json:"harvest_to_memory,omitempty" yaml:"harvest_to_memory"`
+	// Evict lets the agent take tool results out of its own context (RFC JN):
+	// with the block present, even empty, Context op=context_items and
+	// op=evict work for the run; without it they are refused. nil = today's
+	// behavior, byte-identical. Content-identifying, like the rest of the block.
+	Evict *ContextEvict `json:"evict,omitempty" yaml:"evict"`
+}
+
+// Values of ContextEvict.Apply.
+const (
+	ContextEvictApplyDeferred = "deferred"
+	ContextEvictApplyNow      = "now"
+)
+
+// ContextEvict is the `context.evict:` block (RFC JN). Its presence is the
+// grant; its fields tune how an eviction is carried out.
+type ContextEvict struct {
+	// Apply says when an eviction replaces the text: "deferred" waits for a
+	// moment that does not waste the prompt cache, "now" replaces it before
+	// the next model call. nil = the serving provider's default: deferred
+	// where a cache read is billed below plain input, now for a local
+	// provider and for one with no prompt cache.
+	Apply *string `json:"apply,omitempty" yaml:"apply"`
+}
+
+// Clone deep-copies. An empty block stays an empty block, never nil: its
+// presence is the grant.
+func (e *ContextEvict) Clone() *ContextEvict {
+	if e == nil {
+		return nil
+	}
+	out := &ContextEvict{}
+	if e.Apply != nil {
+		v := *e.Apply
+		out.Apply = &v
+	}
+	return out
+}
+
+// Validate checks the block's values. It is its own method because the
+// AgentDef and per-run paths check this block without the rest of `context`.
+func (e *ContextEvict) Validate() error {
+	if e == nil || e.Apply == nil {
+		return nil
+	}
+	switch *e.Apply {
+	case ContextEvictApplyDeferred, ContextEvictApplyNow:
+		return nil
+	}
+	return fmt.Errorf("context.evict.apply %q invalid (want deferred|now)", *e.Apply)
 }
 
 // Context mode values.
@@ -3310,7 +3359,7 @@ func (c *Context) IsZero() bool {
 	return c == nil || (c.Mode == nil && c.KeepLastN == nil && c.Reasoning == nil &&
 		c.RecapMaxChars == nil && c.AutoRecapAtPct == nil &&
 		len(c.StateSchema) == 0 && c.OnInvalidPatch == nil && c.MaxPatchRetries == nil &&
-		c.Recall == nil && c.HarvestToMemory == nil && c.Model == nil)
+		c.Recall == nil && c.HarvestToMemory == nil && c.Model == nil && c.Evict == nil)
 }
 
 // Clone deep-copies (every field is a pointer) so a merge never aliases an input.
@@ -3360,6 +3409,7 @@ func (c *Context) Clone() *Context {
 		v := *c.Model
 		out.Model = &v
 	}
+	out.Evict = c.Evict.Clone()
 	return out
 }
 
@@ -3441,6 +3491,17 @@ func MergeContext(base, over *Context) *Context {
 		v := *over.Model
 		out.Model = &v
 	}
+	// Per field inside the block too: an empty `evict: {}` grants without
+	// discarding an apply set below it.
+	if over.Evict != nil {
+		if out.Evict == nil {
+			out.Evict = &ContextEvict{}
+		}
+		if over.Evict.Apply != nil {
+			v := *over.Evict.Apply
+			out.Evict.Apply = &v
+		}
+	}
 	return out
 }
 
@@ -3491,6 +3552,9 @@ func (c *Context) Validate() error {
 	}
 	if c.MaxPatchRetries != nil && *c.MaxPatchRetries < 0 {
 		return fmt.Errorf("context.max_patch_retries %d must be >= 0", *c.MaxPatchRetries)
+	}
+	if err := c.Evict.Validate(); err != nil {
+		return err
 	}
 	// A state_schema, when given, must be a JSON-Schema object ("type":"object"
 	// with a properties map). The runtime validates patches against the subset the
@@ -4827,7 +4891,8 @@ type Env struct {
 	// AllowOpenMode (LOOMCYCLE_ALLOW_OPEN_MODE=1) lets the server start in open
 	// mode — no LOOMCYCLE_AUTH_TOKEN and no admin operator token, so every route
 	// is unauthenticated — on a listener beyond loopback. Without it such a boot
-	// is refused (RFC ES #8); on loopback open mode needs no opt-in.
+	// is refused (RFC ES #8); on loopback open mode needs no opt-in, unless
+	// the store has ever held an admin operator token.
 	AllowOpenMode bool
 	// AllowShortSecrets (LOOMCYCLE_ALLOW_SHORT_SECRETS=1) lets the server start
 	// on a listener beyond loopback with a hand-set bearer secret under

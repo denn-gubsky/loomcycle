@@ -1,0 +1,16 @@
+data: {"id":"scrubbed-1","object":"chat.completion.chunk","created":0,"model":"gpt-4o-mini","system_fingerprint":"scrubbed-2","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"scrubbed-1","object":"chat.completion.chunk","created":0,"model":"gpt-4o-mini","system_fingerprint":"scrubbed-2","choices":[{"index":0,"delta":{"content":"One"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"scrubbed-1","object":"chat.completion.chunk","created":0,"model":"gpt-4o-mini","system_fingerprint":"scrubbed-2","choices":[{"index":0,"delta":{"content":", two"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"scrubbed-1","object":"chat.completion.chunk","created":0,"model":"gpt-4o-mini","system_fingerprint":"scrubbed-2","choices":[{"index":0,"delta":{"content":", three"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"scrubbed-1","object":"chat.completion.chunk","created":0,"model":"gpt-4o-mini","system_fingerprint":"scrubbed-2","choices":[{"index":0,"delta":{"content":", four"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"scrubbed-1","object":"chat.completion.chunk","created":0,"model":"gpt-4o-mini","system_fingerprint":"scrubbed-2","choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"length"}],"usage":null}
+
+data: {"id":"scrubbed-1","object":"chat.completion.chunk","created":0,"model":"gpt-4o-mini","system_fingerprint":"scrubbed-2","choices":[],"usage":{"prompt_tokens":64,"completion_tokens":24,"total_tokens":88,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":0}}}
+
+data: [DONE]
+

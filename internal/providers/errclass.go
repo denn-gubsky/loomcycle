@@ -136,6 +136,11 @@ func ClassifyError(err error) ErrorClass {
 	if errors.Is(err, ErrAuthUnavailable) {
 		return ErrorClassPermanent
 	}
+	// A failure after the stream began carries its own kind and status.
+	var se *StreamError
+	if errors.As(err, &se) {
+		return se.class()
+	}
 	// Stream-idle deadline (v0.8.1 per-byte idle wrap) surfaces as
 	// "stream read: context deadline exceeded ...". errors.Is on the
 	// outer err DOES report DeadlineExceeded (the wrap chain), but
@@ -157,25 +162,8 @@ func ClassifyError(err error) ErrorClass {
 	// Status-coded errors: "anthropic 429: ...", "openai 500: ...",
 	// "gemini 503: ...", "deepseek 502: ...". The drivers all use the
 	// same shape — see the fmt.Errorf calls in each driver's Call().
-	if code := statusFromError(err); code != 0 {
-		switch {
-		case code == 429:
-			return ErrorClassRetryable
-		case code >= 500 && code <= 599:
-			return ErrorClassRetryable
-		case code == 400 || code == 401 || code == 403 || code == 422:
-			return ErrorClassPermanent
-		}
-		// 404 with a "model retired / no longer available" body is
-		// a distinct case from a generic 404. See ErrorClassDeprecated.
-		if code == 404 && looksLikeDeprecatedModel(err.Error()) {
-			return ErrorClassDeprecated
-		}
-		// Other 4xx (404/409/etc.) → Permanent. The agent / model id
-		// is wrong in a way another provider won't fix.
-		if code >= 400 && code <= 499 {
-			return ErrorClassPermanent
-		}
+	if cls := classifyStatus(statusFromError(err), err.Error()); cls != ErrorClassUnknown {
+		return cls
 	}
 	// Pure transport errors (`http: <wrapped>` from the drivers'
 	// non-2xx return path, or a wrapped net.Error). Retryable —
@@ -186,6 +174,24 @@ func ClassifyError(err error) ErrorClass {
 	var netErr net.Error
 	if errors.As(err, &netErr) {
 		return ErrorClassRetryable
+	}
+	return ErrorClassUnknown
+}
+
+// classifyStatus is the class of an error answer with this HTTP status and
+// message; ErrorClassUnknown for 0 and for a status that is not an error.
+func classifyStatus(code int, msg string) ErrorClass {
+	switch {
+	case code == 429, code >= 500 && code <= 599:
+		return ErrorClassRetryable
+	// 404 with a "model retired / no longer available" body is a distinct
+	// case from a generic 404. See ErrorClassDeprecated.
+	case code == 404 && looksLikeDeprecatedModel(msg):
+		return ErrorClassDeprecated
+	// Every other 4xx: the request, the credential or the model id is wrong
+	// in a way another provider won't fix.
+	case code >= 400 && code <= 499:
+		return ErrorClassPermanent
 	}
 	return ErrorClassUnknown
 }
@@ -205,8 +211,13 @@ func StatusFromError(err error) int {
 }
 
 // statusFromError extracts the HTTP status code from a driver-formatted
-// error, or 0 if the error doesn't match the "<name> <code>:" prefix.
+// error, or 0 if the error doesn't match the "<name> <code>:" prefix. A
+// StreamError carries its status instead of printing it.
 func statusFromError(err error) int {
+	var se *StreamError
+	if errors.As(err, &se) {
+		return se.Status
+	}
 	match := statusRe.FindStringSubmatch(err.Error())
 	if match == nil {
 		return 0
@@ -258,6 +269,10 @@ func IsRateLimit(err error) bool {
 func StallsModel(err error) bool {
 	if err == nil {
 		return false
+	}
+	var se *StreamError
+	if errors.As(err, &se) {
+		return se.stallsModel()
 	}
 	return ClassifyError(err) != ErrorClassPermanent || statusFromError(err) == 404
 }

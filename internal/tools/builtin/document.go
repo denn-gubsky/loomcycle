@@ -1773,7 +1773,9 @@ func docRawSQLFail(msg string, err error) tools.Result {
 // uses "default"; both consistently represent the single/default tenant.
 func direntTenant(ctx context.Context) string { return tools.RunIdentity(ctx).TenantID }
 
-// ensureSchema provisions the document tables for a scope, ONCE per process.
+// ensureSchema provisions the document tables for a scope, ONCE per process, and
+// on postgres once per version of the schema: a restart finds the scope stamped
+// and skips the statements (document_schema_stamp.go).
 //
 // It used to run in full on every op: 16 CREATE … IF NOT EXISTS statements, an
 // asset DDL and 9 migration probes ahead of the actual work. Measured on the sqlite
@@ -1791,7 +1793,9 @@ func direntTenant(ctx context.Context) string { return tools.RunIdentity(ctx).Te
 func (d *Document) docSQL() *sqlmem.Manager { return d.SqlMem.DocPlane() }
 
 func (d *Document) ensureSchema(ctx context.Context, key sqlmem.ScopeKey) error {
-	return d.docSQL().EnsureOnce(key, func() error { return d.provisionSchema(provisioning(ctx), key) })
+	return d.docSQL().EnsureStamped(ctx, key, docSchemaStamp(d.docSQL().Tier()), func() error {
+		return d.provisionSchema(provisioning(ctx), key)
+	})
 }
 
 // provisioningCtxKey marks a context as already inside schema provisioning.
@@ -1907,135 +1911,93 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 	}); err != nil {
 		return fmt.Errorf("document_roles: %w", err)
 	}
-	// chunk_assets (RFC BO) holds image chunk bytes as TRUE binary. The binary
-	// column type is the ONE non-portable part of the doc schema — sqlite BLOB vs
-	// postgres BYTEA — so it is built per-tier here rather than in the static
-	// docSchemaDDL. Bytes are bound/scanned as []byte; base64 exists only on the
-	// wire (set_asset payload / export_md data-URL), decoded before storage.
+	for _, ddl := range docTierDDL(d.docSQL().Tier()) {
+		if _, err := d.docSQL().Exec(ctx, key, ddl, nil, 0); err != nil {
+			return err
+		}
+	}
+	for _, m := range docMigrations() {
+		if err := m.run(d, ctx, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// docTierDDL is the part of the document schema with a binary column, whose type
+// is the ONE non-portable part of it: sqlite BLOB, postgres BYTEA. Bytes are
+// bound and scanned as []byte; base64 exists only on the wire (set_asset payload,
+// export_md data URL), decoded before storage.
+func docTierDDL(tier string) []string {
 	binType := "BLOB"
-	if d.docSQL().Tier() == "postgres" {
+	if tier == "postgres" {
 		binType = "BYTEA"
 	}
-	assetDDL := `CREATE TABLE IF NOT EXISTS chunk_assets (
+	return []string{
+		// chunk_assets (RFC BO): image chunk bytes.
+		`CREATE TABLE IF NOT EXISTS chunk_assets (
 		chunk_id TEXT PRIMARY KEY, media_type TEXT NOT NULL, bytes ` + binType + ` NOT NULL,
-		size BIGINT NOT NULL, created_at BIGINT NOT NULL)`
-	if _, err := d.docSQL().Exec(ctx, key, assetDDL, nil, 0); err != nil {
-		return err
+		size BIGINT NOT NULL, created_at BIGINT NOT NULL)`,
+		chunkProjectionBasisDDL(binType),
+		// A document release's image bytes (RFC IB).
+		documentReleaseAssetsDDL(binType),
+		// node_stats (RFC GM P2.1) keeps a binary centroid.
+		nodeStatsDDL(binType),
+		// node_definitions (RFC GM P3.3) keeps each concept's definition vector.
+		nodeDefinitionsDDL(binType),
+		// lens_basis (RFC HU P4) keeps each lens's fitted basis.
+		lensBasisDDL(binType),
+		// lens_projection_basis (RFC HU P6) keeps each lens map's PCA basis.
+		lensProjectionBasisDDL(binType),
+		// taxonomy_draft_clusters (RFC HU P5) keeps each draft cluster's centroid.
+		taxonomyDraftClustersDDL(binType),
 	}
-	if _, err := d.docSQL().Exec(ctx, key, chunkProjectionBasisDDL(binType), nil, 0); err != nil {
-		return err
+}
+
+// docMigration is one step that brings an older scope's tables to the current
+// shape. The name is part of the schema's stamp.
+type docMigration struct {
+	name string
+	run  func(d *Document, ctx context.Context, key sqlmem.ScopeKey) error
+}
+
+// docMigrations run in order on every full provisioning. A function, not a
+// variable: a migration's own statements reach back to provisioning, which Go
+// refuses as an initialization cycle.
+func docMigrations() []docMigration {
+	return []docMigration{
+		{"migrateDeletedColumns", (*Document).migrateDeletedColumns},
+		{"migrateProjectionMethod", (*Document).migrateProjectionMethod},
+		{"migrateNodeStatsLens", (*Document).migrateNodeStatsLens},
+		{"migrateConfidencePrecision", (*Document).migrateConfidencePrecision},
+		{"migrateDocumentFacets", (*Document).migrateDocumentFacets},
+		{"backfillDocumentTitles", (*Document).backfillDocumentTitles},
+		{"migrateAssetDescription", (*Document).migrateAssetDescription},
+		{"migrateAssetGenerated", (*Document).migrateAssetGenerated},
+		{"migrateAnnotationFolders", (*Document).migrateAnnotationFolders},
+		{"migrateAnnotationBasis", (*Document).migrateAnnotationBasis},
+		{"migrateRevisionProvenance", (*Document).migrateRevisionProvenance},
+		{"migrateFactObservation", (*Document).migrateFactObservation},
+		{"migrateChunkValidity", (*Document).migrateChunkValidity},
+		{"migrateEdgeAuto", (*Document).migrateEdgeAuto},
+		{"migrateEdgeStatements", (*Document).migrateEdgeStatements},
+		{"migrateEvidencePart", (*Document).migrateEvidencePart},
+		{"migrateSourceQuote", (*Document).migrateSourceQuote},
+		{"migrateSubject", (*Document).migrateSubject},
+		{"migrateVerdict", (*Document).migrateVerdict},
+		{"migrateJudgedBy", (*Document).migrateJudgedBy},
+		{"migrateIdentityKey", (*Document).migrateIdentityKey},
+		{"migrateAnchors", (*Document).migrateAnchors},
+		{"migrateSourceGone", (*Document).migrateSourceGone},
+		{"migrateMentionKinds", (*Document).migrateMentionKinds},
+		{"migrateOntologyVersion", (*Document).migrateOntologyVersion},
+		{"migrateOntologyContent", (*Document).migrateOntologyContent},
+		{"migrateReleaseRedacted", (*Document).migrateReleaseRedacted},
+		{"migrateSyncImages", (*Document).migrateSyncImages},
+		// Last: chunk_edges is rebuilt by migrateEdgeStatements on an old scope, which
+		// would drop a column added before it.
+		{"migrateDeleteMarkers", (*Document).migrateDeleteMarkers},
 	}
-	// A document release's image bytes (RFC IB): per tier, as chunk_assets.
-	if _, err := d.docSQL().Exec(ctx, key, documentReleaseAssetsDDL(binType), nil, 0); err != nil {
-		return err
-	}
-	// node_stats (RFC GM P2.1) keeps a binary centroid: per tier, as the basis above.
-	if _, err := d.docSQL().Exec(ctx, key, nodeStatsDDL(binType), nil, 0); err != nil {
-		return err
-	}
-	// node_definitions (RFC GM P3.3) keeps each concept's definition vector: per tier.
-	if _, err := d.docSQL().Exec(ctx, key, nodeDefinitionsDDL(binType), nil, 0); err != nil {
-		return err
-	}
-	// lens_basis (RFC HU P4) keeps each lens's fitted basis: per tier.
-	if _, err := d.docSQL().Exec(ctx, key, lensBasisDDL(binType), nil, 0); err != nil {
-		return err
-	}
-	// lens_projection_basis (RFC HU P6) keeps each lens map's PCA basis: per tier.
-	if _, err := d.docSQL().Exec(ctx, key, lensProjectionBasisDDL(binType), nil, 0); err != nil {
-		return err
-	}
-	// taxonomy_draft_clusters (RFC HU P5) keeps each draft cluster's centroid: per tier.
-	if _, err := d.docSQL().Exec(ctx, key, taxonomyDraftClustersDDL(binType), nil, 0); err != nil {
-		return err
-	}
-	if err := d.migrateDeletedColumns(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateProjectionMethod(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateNodeStatsLens(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateConfidencePrecision(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateDocumentFacets(ctx, key); err != nil {
-		return err
-	}
-	if err := d.backfillDocumentTitles(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateAssetDescription(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateAssetGenerated(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateAnnotationFolders(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateAnnotationBasis(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateRevisionProvenance(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateFactObservation(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateChunkValidity(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateEdgeAuto(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateEdgeStatements(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateEvidencePart(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateSourceQuote(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateSubject(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateVerdict(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateJudgedBy(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateIdentityKey(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateAnchors(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateSourceGone(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateMentionKinds(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateOntologyVersion(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateOntologyContent(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateReleaseRedacted(ctx, key); err != nil {
-		return err
-	}
-	if err := d.migrateSyncImages(ctx, key); err != nil {
-		return err
-	}
-	// Last: chunk_edges is rebuilt by migrateEdgeStatements on an old scope, which
-	// would drop a column added before it.
-	return d.migrateDeleteMarkers(ctx, key)
 }
 
 // migrateConfidencePrecision widens chunk_memory_meta.confidence from postgres

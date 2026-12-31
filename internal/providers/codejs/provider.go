@@ -613,11 +613,11 @@ func toolNames(req providers.Request) []string {
 func zeroUsage() *providers.Usage { return &providers.Usage{Model: syntheticModel} }
 
 func errorEvent(msg string) providers.Event {
-	return providers.Event{Type: providers.EventError, Error: msg}
+	return providers.NewStreamProviderError(providerID, 0, msg).Event()
 }
 
 func emitErr(out chan providers.Event, msg string) {
-	out <- providers.Event{Type: providers.EventError, Error: msg}
+	out <- errorEvent(msg)
 	close(out)
 }
 
