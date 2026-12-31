@@ -24,6 +24,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/streamwrite"
 )
 
 // Peer is who an inbound A2A request was authenticated as.
@@ -317,8 +318,8 @@ func (s *Server) Mount(mux *http.ServeMux, adminAuth func(http.Handler) http.Han
 	// JSON-RPC handler needs no stripping (it is a single endpoint with
 	// no sub-routing). StripPrefix runs INSIDE hostTenantWrap so the
 	// host-derived tenant is still attached.
-	mux.Handle(pathREST+"/", s.hostTenantWrap(s.withClient(s.capBody(http.StripPrefix(pathREST, rest)))))
-	mux.Handle(pathJSONRPC, s.hostTenantWrap(s.withClient(s.capBody(jsonrpc))))
+	mux.Handle(pathREST+"/", s.hostTenantWrap(s.withClient(s.capBody(boundWrites(http.StripPrefix(pathREST, rest))))))
+	mux.Handle(pathJSONRPC, s.hostTenantWrap(s.withClient(s.capBody(boundWrites(jsonrpc)))))
 
 	if adminAuth != nil {
 		mux.Handle("GET "+pathWellKnown+"/extended", adminAuth(http.HandlerFunc(s.handleExtendedCard)))
@@ -355,6 +356,17 @@ func (s *Server) capBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bodydeadline.Buffer(w, r, maxA2ABodyBytes, s.bodyReadTimeout)
 		next.ServeHTTP(w, r)
+	})
+}
+
+// boundWrites ends an answer whose peer stopped reading it. The SDK's SSE
+// writer sets no deadline, and a stream it is stuck in stops its task's run:
+// the SDK hands a task's events to every subscriber in turn, waiting for each.
+// The peer is then handled as one that disconnected: the SDK drops its
+// subscription, and the run goes on and may be subscribed to again.
+func boundWrites(next http.Handler) http.Handler {
+	return streamwrite.Handler(next, func(r *http.Request) {
+		slog.WarnContext(r.Context(), "a2a: the client stopped reading; its stream is ended")
 	})
 }
 

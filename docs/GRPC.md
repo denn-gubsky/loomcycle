@@ -260,10 +260,23 @@ Real provider events follow: `text`, `tool_use`, `tool_result`,
 a `done` frame followed by a clean half-close, or a gRPC status error
 (see error mapping below).
 
-The transcript is persisted to the store regardless of whether the
-gRPC client stays connected — if your client disconnects mid-run,
-the run continues to completion, and `GetTranscript(session_id)`
-returns the full event log.
+The transcript is persisted to the store whether or not the gRPC
+client stays connected, and `GetTranscript(session_id)` returns it. A
+client that disconnects ends its `Run` or `Continue` call's run: the
+run is `cancelled`, `client disconnected`. A run started with
+`StartConfiguredRun` that is interactive or held for review goes on, and
+so does a run that a `Run` call did not start but was answered with
+(its `idempotency_key` was already held).
+
+**A client that stops reading** is handled as one that disconnected. On
+every server stream, a message the client leaves no room for within
+60 s (plus a second per 16 KiB of the message before it) ends the call
+with `ABORTED`. Read each stream as it comes, or cancel the call: a
+client that keeps it open and does not read loses it, even though its
+connection still answers keepalive pings. A slow client that keeps
+reading is not cut, and neither is a stream with nothing to send. A
+stalled `StreamRun`, `StreamUserRunStates`, `StreamWalks` or download
+ends alone and stops no run.
 
 ## Authentication
 
@@ -315,7 +328,8 @@ direct `codes.NotFound` emissions in `GetAgent` / `CancelAgent` /
 | `UNAUTHENTICATED` | (auth middleware) / HTTP 401 | Bad/missing bearer token. |
 | `UNAVAILABLE` | (transport) / (no HTTP equivalent — connection error) | Channel can't reach the server. |
 | `INTERNAL` | (default fallthrough) / HTTP 500 | Unexpected runtime error. |
-| `CANCELED` | (stream send failed) / (client disconnected) | The stream broke mid-run; the loop kept going for transcript persistence. |
+| `CANCELED` | (stream send failed) / (client disconnected) | The stream broke mid-run. |
+| `ABORTED` | (client stopped reading) | The client took nothing for the stream's 60 s send deadline. |
 
 ## TLS and production hardening
 
@@ -471,8 +485,8 @@ running `protoc` on a fresh checkout.
 - **No reflection service.** `grpcurl` works against the proto file
   directly but won't autodiscover the schema. Reflection is a 3-line
   add when an operator asks for it.
-- **A dropped `Run` / `Continue` stream is not resumed in place.** The
-  run goes on without the client. To pick it up again, open a new call:
+- **A dropped `Run` / `Continue` stream is not resumed in place.** Its
+  run is cancelled. To follow a run that is still going, open a new call:
   `StreamRun(run_id, from_seq)` replays the events after `from_seq` and
   then follows the run live (the twin of HTTP
   `GET /v1/runs/{run_id}/stream?from_seq=`), and `GetTranscript`

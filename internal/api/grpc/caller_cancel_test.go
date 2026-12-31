@@ -55,6 +55,13 @@ func (openTurnProvider) Call(ctx context.Context, _ providers.Request) (<-chan p
 // by openTurnProvider, and returns the client, the store and the HTTP server.
 func callerCancelGRPC(t *testing.T) (loomcyclepb.LoomcycleClient, store.Store, *lchttp.Server) {
 	t.Helper()
+	return providerGRPC(t, openTurnProvider{})
+}
+
+// providerGRPC is callerCancelGRPC's server driven by p, with opts after the
+// test server's own.
+func providerGRPC(t *testing.T, p providers.Provider, opts ...googlegrpc.ServerOption) (loomcyclepb.LoomcycleClient, store.Store, *lchttp.Server) {
+	t.Helper()
 	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-caller-cancel.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -64,9 +71,9 @@ func callerCancelGRPC(t *testing.T) (loomcyclepb.LoomcycleClient, store.Store, *
 		Agents:      map[string]config.AgentDef{"agent": {Model: "stub-model", SystemPrompt: "hi"}},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	httpSrv := lchttp.New(cfg, oneProvider{openTurnProvider{}}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
+	httpSrv := lchttp.New(cfg, oneProvider{p}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
 	adapter := New(Config{Store: st, CancelReg: cancel.NewRegistry(), Connector: httpSrv, Runner: httpSrv})
-	gs := googlegrpc.NewServer(compatModeServerOpts()...)
+	gs := googlegrpc.NewServer(append(compatModeServerOpts(), opts...)...)
 	loomcyclepb.RegisterLoomcycleServer(gs, adapter)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

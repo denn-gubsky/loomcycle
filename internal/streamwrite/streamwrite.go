@@ -7,11 +7,14 @@
 // whatever writes: a run's loop, which then holds its slot and cannot be
 // cancelled, since cancelling a context does not unblock a write. So each
 // frame gets a deadline of its own, and none runs between frames.
+//
+// A gRPC stream's messages get the same in the grpcsend package below.
 package streamwrite
 
 import (
 	"errors"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -91,7 +94,43 @@ func (s *Writer) Finish() {
 // arm sets the deadline for writing n bytes. A writer without deadlines (a
 // test's recorder) is written without one.
 func (s *Writer) arm(n int) {
-	d := s.timeout + time.Duration(n)*time.Second/minRate
-	_ = s.rc.SetWriteDeadline(time.Now().Add(d))
+	_ = s.rc.SetWriteDeadline(time.Now().Add(Allowance(s.timeout, n)))
 	s.armed = true
 }
+
+// Allowance is how long a client may take over n bytes: timeout, and more for
+// a frame larger than the buffers.
+func Allowance(timeout time.Duration, n int) time.Duration {
+	return timeout + time.Duration(n)*time.Second/minRate
+}
+
+// Handler serves next with every write under Writer's deadlines: for a
+// handler that writes its stream itself and sets none, such as an SDK's. When
+// a client stopped reading, stalled is called once next has returned.
+func Handler(next http.Handler, stalled func(*http.Request)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		out := New(w)
+		next.ServeHTTP(&responseWriter{ResponseWriter: w, out: out}, r)
+		out.Finish()
+		if errors.Is(out.err, os.ErrDeadlineExceeded) {
+			stalled(r)
+		}
+	})
+}
+
+// responseWriter is a response whose body goes through out.
+type responseWriter struct {
+	http.ResponseWriter
+	out *Writer
+}
+
+func (w *responseWriter) Write(p []byte) (int, error) { return w.out.Write(p) }
+
+// Flush drops the error, as http.Flusher must; the next Write returns it.
+func (w *responseWriter) Flush() { _ = w.out.Flush() }
+
+// FlushError is what http.ResponseController calls.
+func (w *responseWriter) FlushError() error { return w.out.Flush() }
+
+// Unwrap lets http.ResponseController reach the server's own writer.
+func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
