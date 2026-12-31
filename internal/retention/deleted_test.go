@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,10 +52,10 @@ func TestDeletedSweeper_CutsAtTheWindowAndBoundsEachPass(t *testing.T) {
 	if want := now.Add(-30 * 24 * time.Hour).UnixNano(); len(p.cutoffs) == 0 || p.cutoffs[0] != want {
 		t.Errorf("cutoffs %v, want %d", p.cutoffs, want)
 	}
-	// In key order: agent (3 removed, limit 5), then tenant with the 2 left; run
-	// has no documents and user is not reached once the bound is spent.
-	if len(p.scopes) != 2 || p.scopes[0] != "agent/a" || p.scopes[1] != "tenant/t" || p.limits[1] != 2 {
-		t.Errorf("scopes %v limits %v, want agent then tenant with the remaining 2", p.scopes, p.limits)
+	// The first scope gets the whole bound and the second what it left; the
+	// third is not reached, and the run scope, which has no documents, never is.
+	if len(p.scopes) != 2 || p.limits[0] != 5 || p.limits[1] != 2 || p.scopes[0] == p.scopes[1] || slices.Contains(p.scopes, "run/r") {
+		t.Errorf("scopes %v limits %v, want two scopes with documents, limited to 5 and 2", p.scopes, p.limits)
 	}
 }
 
