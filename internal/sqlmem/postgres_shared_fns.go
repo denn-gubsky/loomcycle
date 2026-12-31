@@ -168,6 +168,7 @@ func (b *postgresBackend) releaseScopeClosed(sc *scopeConn) {
 		}
 	}
 	sc.closing = true
+	b.retired[sc] = struct{}{}
 	b.mu.Unlock()
 	b.releaseScope(sc)
 }

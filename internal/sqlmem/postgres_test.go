@@ -3,6 +3,7 @@ package sqlmem
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -618,5 +619,146 @@ func TestPostgres_ScopePoolsKeptOpenAreBoundedByTheSetting(t *testing.T) {
 	defer b.mu.Unlock()
 	if len(b.scopes) != 3 {
 		t.Errorf("%d scope pools open, want 3", len(b.scopes))
+	}
+}
+
+// scopeSessions counts the server's sessions of scope roles, idle ones included.
+func scopeSessions(t *testing.T, raw *sql.DB) (n int) {
+	t.Helper()
+	if err := raw.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND usename <> current_user`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestPostgres_ManyScopesStayWithinTheConnectionCap: far more scopes than the
+// cap all get their work done, two operations at a time each, and the server
+// never sees more connections than the cap.
+func TestPostgres_ManyScopesStayWithinTheConnectionCap(t *testing.T) {
+	const most = 5
+	m, raw := pgTestManager(t, Config{MaxConnections: most})
+	b := m.backend.(*postgresBackend)
+	b.connWait = time.Minute // a slow machine must not fail an operation here
+	ctx := context.Background()
+	done, watched := make(chan struct{}), make(chan int)
+	go func() {
+		seen := 0
+		for {
+			select {
+			case <-done:
+				watched <- seen
+				return
+			case <-time.After(5 * time.Millisecond):
+				b.mu.Lock()
+				seen = max(seen, b.connsLocked())
+				b.mu.Unlock()
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for i := range 20 {
+		key := agentKey("t1", fmt.Sprintf("cap-%d", i))
+		wg.Go(func() {
+			if _, err := m.Exec(ctx, key, "CREATE TABLE t (x INT)", nil, 0); err != nil {
+				t.Error(err)
+				return
+			}
+			var both sync.WaitGroup
+			for n := range 2 {
+				both.Go(func() {
+					if _, err := m.Exec(ctx, key, "INSERT INTO t VALUES ($1)", []any{n}, 0); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			both.Wait()
+		})
+	}
+	wg.Wait()
+	close(done)
+	if seen := <-watched; seen > most || seen < 2 {
+		t.Errorf("counted up to %d connections, want 2..%d", seen, most)
+	}
+	// A closed connection's session takes a moment to end on the server.
+	deadline := time.Now().Add(10 * time.Second)
+	for scopeSessions(t, raw) > most {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d sessions on the server, cap %d", scopeSessions(t, raw), most)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestPostgres_OpenTransactionsLeaveConnectionsForOthers: transactions may take
+// half the connections, so an operation on another scope, their holder's
+// included, still finds one. With the rest held too it fails as retryable, and
+// works again once one is free.
+func TestPostgres_OpenTransactionsLeaveConnectionsForOthers(t *testing.T) {
+	m, _ := pgTestManager(t, Config{MaxConnections: 4, MaxOpenTxns: 64, MaxOpenTxnsPerTenant: 64})
+	b := m.backend.(*postgresBackend)
+	b.connWait = 50 * time.Millisecond
+	ctx := context.Background()
+	for i := range 2 {
+		if _, err := m.BeginTxn(ctx, fmt.Sprintf("tx%d", i), "", agentKey("t1", fmt.Sprintf("hold-%d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.BeginTxn(ctx, "tx2", "", agentKey("t1", "hold-2")); err == nil {
+		t.Fatal("a third transaction opened: more than half the connections")
+	}
+	other := agentKey("t1", "other")
+	if _, err := m.Exec(ctx, other, "CREATE TABLE t (x INT)", nil, 0); err != nil {
+		t.Fatalf("an operation beside the open transactions: %v", err)
+	}
+	var held []*scopeConn
+	for _, role := range []string{"held-a", "held-b"} {
+		sc, err := b.acquireScope(ctx, role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, sc)
+	}
+	if _, err := m.Exec(ctx, other, "INSERT INTO t VALUES (1)", nil, 0); !errors.Is(err, ErrConnectionsBusy) {
+		t.Fatalf("with every connection held: err = %v, want ErrConnectionsBusy", err)
+	}
+	b.connWait = time.Minute
+	got := make(chan error)
+	go func() { _, err := m.Exec(ctx, other, "INSERT INTO t VALUES (1)", nil, 0); got <- err }()
+	b.releaseScope(held[0])
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the waiting operation was not woken by a freed connection")
+	}
+	b.releaseScope(held[1])
+}
+
+// TestPostgres_ASpareConnectionOfABusyScopeIsClosedForAnother: a scope's idle
+// second connection does not keep another scope waiting while its first is held.
+func TestPostgres_ASpareConnectionOfABusyScopeIsClosedForAnother(t *testing.T) {
+	m, _ := pgTestManager(t, Config{MaxConnections: 2})
+	b := m.backend.(*postgresBackend)
+	b.connWait = 50 * time.Millisecond
+	ctx, key := context.Background(), agentKey("t1", "spare")
+	if _, err := m.Exec(ctx, key, "CREATE TABLE t (x INT)", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.BeginTxn(ctx, "tx", "", key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Query(ctx, key, "SELECT x FROM t", nil); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	n := b.connsLocked()
+	b.mu.Unlock()
+	if n != 2 {
+		t.Fatalf("%d connections counted beside the transaction, want 2", n)
+	}
+	if _, err := m.Exec(ctx, agentKey("t1", "another"), "CREATE TABLE t (x INT)", nil, 0); err != nil {
+		t.Errorf("another scope beside an idle spare: %v", err)
 	}
 }

@@ -219,11 +219,13 @@ func (b *postgresBackend) adoptTable(ctx context.Context, aSchema, aRole, dSchem
 		}
 	}
 
-	dsc, err := b.acquireScope(dRole)
+	scs, err := b.acquireScopes(ctx, dRole, aRole)
 	if err != nil {
 		return err
 	}
+	dsc, asc := scs[0], scs[1]
 	defer b.releaseScope(dsc)
+	defer b.releaseScopeClosed(asc)
 	empty, err := pgTableIsEmpty(ctx, dsc.db, dSchema, table)
 	if err != nil {
 		return explainConnectDenied(b.baseCfg.Database, err)
@@ -236,7 +238,7 @@ func (b *postgresBackend) adoptTable(ctx context.Context, aSchema, aRole, dSchem
 		return b.dropAgentTable(ctx, aSchema, table)
 	}
 	if len(cols) > 0 {
-		if err := b.copyRows(ctx, aSchema, aRole, dSchema, dsc, table, cols); err != nil {
+		if err := b.copyRows(ctx, aSchema, asc, dSchema, dsc, table, cols); err != nil {
 			return err
 		}
 	}
@@ -247,12 +249,7 @@ func (b *postgresBackend) adoptTable(ctx context.Context, aSchema, aRole, dSchem
 // into the doc plane's table in one transaction as the doc role. Every value
 // crosses as text and is cast to the doc column's type, so only built-in
 // conversions run.
-func (b *postgresBackend) copyRows(ctx context.Context, aSchema, aRole, dSchema string, dsc *scopeConn, table string, cols []pgColumn) error {
-	asc, err := b.acquireScope(aRole)
-	if err != nil {
-		return err
-	}
-	defer b.releaseScopeClosed(asc)
+func (b *postgresBackend) copyRows(ctx context.Context, aSchema string, asc *scopeConn, dSchema string, dsc *scopeConn, table string, cols []pgColumn) error {
 	rtx, err := asc.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return explainConnectDenied(b.baseCfg.Database, err)

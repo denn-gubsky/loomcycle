@@ -256,7 +256,7 @@ func (b *postgresBackend) queryShadowed(ctx context.Context, key ScopeKey, state
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, err
 	}
-	sc, err := b.acquireScope(role)
+	sc, err := b.acquireScope(ctx, role)
 	if err != nil {
 		return nil, err
 	}

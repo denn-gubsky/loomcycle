@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -74,6 +75,10 @@ import (
 const (
 	pgAdminMaxConns      = 4
 	DefaultMaxScopePools = 32
+	// DefaultMaxConnections and DefaultConnectionsPerScope bound the
+	// connections themselves (Config.MaxConnections, Config.ConnectionsPerScope).
+	DefaultMaxConnections      = 64
+	DefaultConnectionsPerScope = 2
 )
 
 // scopeConn is one live per-scope connection pool (authenticated as the scope
@@ -105,6 +110,13 @@ type postgresBackend struct {
 	provLocks   map[string]*sync.Mutex // per-schema provisioning lock (parallelize distinct scopes)
 	scopes      map[string]*scopeConn  // per-scope connection pools, keyed by role name
 	clock       uint64
+	// retired holds the pools off the map that still have a holder: their
+	// connections count until the last one lets go.
+	retired map[*scopeConn]struct{}
+	// roomMade is closed, and replaced, whenever a connection may have come free.
+	roomMade chan struct{}
+	// connWait is how long an operation waits for a connection.
+	connWait time.Duration
 
 	// names derives scope names: the installation id and the names version,
 	// read once at boot (RFC HY). namesStale is set by the heartbeat when the
@@ -158,6 +170,12 @@ func NewPostgres(ctx context.Context, cfg Config) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Open transactions keep their connections between statements, and their
+	// holder may need another scope's meanwhile. With half the connections out
+	// of their reach, that one always comes free.
+	if most := max(1, b.cfg.MaxConnections/2); cfg.MaxOpenTxns <= 0 || cfg.MaxOpenTxns > most {
+		cfg.MaxOpenTxns = most
+	}
 	return newManager(dialectPostgres, cfg, b), nil
 }
 
@@ -167,6 +185,12 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 	}
 	if cfg.MaxScopePools <= 0 {
 		cfg.MaxScopePools = DefaultMaxScopePools
+	}
+	if cfg.MaxConnections <= 0 {
+		cfg.MaxConnections = DefaultMaxConnections
+	}
+	if cfg.ConnectionsPerScope <= 0 {
+		cfg.ConnectionsPerScope = DefaultConnectionsPerScope
 	}
 	baseCfg, err := pgx.ParseConfig(cfg.PgDSN)
 	if err != nil {
@@ -241,6 +265,9 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 		provisioned:   make(map[string]bool),
 		provLocks:     make(map[string]*sync.Mutex),
 		scopes:        make(map[string]*scopeConn),
+		retired:       make(map[*scopeConn]struct{}),
+		roomMade:      make(chan struct{}),
+		connWait:      pgConnWait,
 		names:         pgNamer{installation: inst.id, version: inst.namesVersion},
 		markerID:      markerID,
 		markerHost:    host,
@@ -669,36 +696,142 @@ func (b *postgresBackend) openScopeDB(role string) (*sql.DB, string, error) {
 		stdlib.UnregisterConnConfig(connStr)
 		return nil, "", fmt.Errorf("sqlmem: open scope conn: %w", err)
 	}
-	db.SetMaxOpenConns(2)
+	db.SetMaxOpenConns(b.cfg.ConnectionsPerScope)
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	return db, connStr, nil
 }
 
+// pgConnWait is how long an operation waits for a connection when all of
+// Config.MaxConnections are in use.
+const pgConnWait = 5 * time.Second
+
 // acquireScope returns the (cached or freshly opened) per-scope pool and pins it
-// (inUse++) so it cannot be closed mid-op. Pair with releaseScope(sc) — the
-// returned *scopeConn is the release IDENTITY (releasing by role would race a
-// concurrent invalidate+reopen that replaced the map entry under the same key).
-func (b *postgresBackend) acquireScope(role string) (*scopeConn, error) {
+// (inUse++) so it cannot be closed mid-op, for ONE connection at a time. Pair
+// with releaseScope(sc) — the returned *scopeConn is the release IDENTITY
+// (releasing by role would race a concurrent invalidate+reopen that replaced the
+// map entry under the same key).
+//
+// It waits while every connection is in use (ErrConnectionsBusy after
+// connWait). An operation that needs two scopes at once must take them in one
+// acquireScopes: two that each held one and waited for the other's would wait
+// for nothing.
+func (b *postgresBackend) acquireScope(ctx context.Context, role string) (*scopeConn, error) {
+	scs, err := b.acquireScopes(ctx, role)
+	if err != nil {
+		return nil, err
+	}
+	return scs[0], nil
+}
+
+// acquireScopes is acquireScope for several distinct roles, all or none.
+func (b *postgresBackend) acquireScopes(ctx context.Context, roles ...string) ([]*scopeConn, error) {
 	if err := b.checkNames(); err != nil {
 		return nil, err
 	}
+	var timeout <-chan time.Time
+	for {
+		scs, wait, err := b.tryAcquireScopes(roles)
+		if err != nil || scs != nil {
+			return scs, err
+		}
+		if timeout == nil {
+			t := time.NewTimer(b.connWait)
+			defer t.Stop()
+			timeout = t.C
+		}
+		select {
+		case <-wait:
+		case <-timeout:
+			return nil, ErrConnectionsBusy
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// tryAcquireScopes pins the pools of roles if their connections fit, closing
+// idle pools for room. Otherwise it returns a channel closed when to try again.
+func (b *postgresBackend) tryAcquireScopes(roles []string) ([]*scopeConn, <-chan struct{}, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.clock++
-	sc, ok := b.scopes[role]
-	if !ok {
-		db, connStr, err := b.openScopeDB(role)
-		if err != nil {
-			return nil, err
+	need := 0
+	for _, role := range roles {
+		if sc, ok := b.scopes[role]; ok {
+			need += b.connsOf(sc, 1) - b.connsOf(sc, 0)
+		} else {
+			need++
 		}
-		sc = &scopeConn{db: db, connStr: connStr}
-		b.scopes[role] = sc
 	}
-	sc.used = b.clock
-	sc.inUse++
-	b.evictScopesLocked()
-	return sc, nil
+	for need > 0 && b.connsLocked()+need > b.cfg.MaxConnections {
+		if !b.evictIdleLocked(roles) && !b.closeSpareLocked(roles) {
+			return nil, b.roomMade, nil
+		}
+	}
+	scs := make([]*scopeConn, 0, len(roles))
+	for _, role := range roles {
+		b.clock++
+		sc, ok := b.scopes[role]
+		if !ok {
+			db, connStr, err := b.openScopeDB(role)
+			if err != nil {
+				for _, sc := range scs {
+					sc.inUse--
+				}
+				return nil, nil, err
+			}
+			sc = &scopeConn{db: db, connStr: connStr}
+			b.scopes[role] = sc
+		}
+		sc.used = b.clock
+		sc.inUse++
+		scs = append(scs, sc)
+	}
+	for len(b.scopes) > b.cfg.MaxScopePools && b.evictIdleLocked(nil) {
+	}
+	return scs, nil, nil
+}
+
+// connsOf is how many connections a pool counts for with more operations on it:
+// those open, idle ones included, or one per operation where that is more (the
+// operation has yet to open it), up to ConnectionsPerScope; past that,
+// operations wait inside the pool. A pool counts for one at least.
+func (b *postgresBackend) connsOf(sc *scopeConn, more int) int {
+	return max(1, sc.db.Stats().OpenConnections, min(sc.inUse+more, b.cfg.ConnectionsPerScope))
+}
+
+// connsLocked is what all scope pools count for.
+func (b *postgresBackend) connsLocked() int {
+	n := 0
+	for _, sc := range b.scopes {
+		n += b.connsOf(sc, 0)
+	}
+	for sc := range b.retired {
+		n += b.connsOf(sc, 0)
+	}
+	return n
+}
+
+// closeSpareLocked closes an idle connection of a pool that is in use, never
+// one of keep, and reports whether there was one: a long transaction may hold
+// the pool's other connection for a while.
+func (b *postgresBackend) closeSpareLocked(keep []string) bool {
+	for role, sc := range b.scopes {
+		if before := b.connsOf(sc, 0); before > max(1, min(sc.inUse, b.cfg.ConnectionsPerScope)) && !slices.Contains(keep, role) {
+			sc.db.SetMaxIdleConns(0)
+			sc.db.SetMaxIdleConns(1)
+			if b.connsOf(sc, 0) < before {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// madeRoomLocked wakes the operations waiting for a connection.
+func (b *postgresBackend) madeRoomLocked() {
+	close(b.roomMade)
+	b.roomMade = make(chan struct{})
 }
 
 // releaseScope drops one in-flight reference on the exact pool acquireScope
@@ -711,9 +844,16 @@ func (b *postgresBackend) releaseScope(sc *scopeConn) {
 		sc.inUse--
 	}
 	finalize := sc.inUse == 0 && sc.closing
+	if !finalize {
+		b.madeRoomLocked()
+	}
 	b.mu.Unlock()
 	if finalize {
 		b.finalizeScope(sc)
+		b.mu.Lock()
+		delete(b.retired, sc)
+		b.madeRoomLocked()
+		b.mu.Unlock()
 	}
 }
 
@@ -726,25 +866,24 @@ func (b *postgresBackend) finalizeScope(sc *scopeConn) {
 	stdlib.UnregisterConnConfig(sc.connStr)
 }
 
-// evictScopesLocked retires the least-recently-used IDLE scope pool while the
-// set exceeds the cap. Caller holds b.mu. An in-use pool is never chosen.
-func (b *postgresBackend) evictScopesLocked() {
-	for len(b.scopes) > b.cfg.MaxScopePools {
-		var lru string
-		var lruUsed uint64
-		for role, sc := range b.scopes {
-			if sc.inUse > 0 {
-				continue
-			}
-			if lru == "" || sc.used < lruUsed {
-				lru, lruUsed = role, sc.used
-			}
+// evictIdleLocked closes the least-recently-used IDLE scope pool, never one of
+// keep, and reports whether there was one. Caller holds b.mu.
+func (b *postgresBackend) evictIdleLocked(keep []string) bool {
+	var lru string
+	var lruUsed uint64
+	for role, sc := range b.scopes {
+		if sc.inUse > 0 || slices.Contains(keep, role) {
+			continue
 		}
-		if lru == "" {
-			return // every pool is in use
+		if lru == "" || sc.used < lruUsed {
+			lru, lruUsed = role, sc.used
 		}
-		b.retireScopeLocked(lru)
 	}
+	if lru == "" {
+		return false
+	}
+	b.retireScopeLocked(lru)
+	return true
 }
 
 // retireScopeLocked removes a scope pool from the open set: closed immediately
@@ -759,9 +898,11 @@ func (b *postgresBackend) retireScopeLocked(role string) {
 	delete(b.scopes, role)
 	if sc.inUse == 0 {
 		b.finalizeScope(sc)
+		b.madeRoomLocked()
 		return
 	}
 	sc.closing = true
+	b.retired[sc] = struct{}{}
 }
 
 // invalidate forgets a scope's provisioned flag + provisioning lock and retires
@@ -861,7 +1002,7 @@ func (b *postgresBackend) queryExisting(ctx context.Context, key ScopeKey, state
 
 // readScope runs a read on a provisioned scope as its role.
 func (b *postgresBackend) readScope(ctx context.Context, schema, role, statement string, args []any, maxBytes int) (*QueryResult, error) {
-	sc, err := b.acquireScope(role)
+	sc, err := b.acquireScope(ctx, role)
 	if err != nil {
 		return nil, err
 	}
@@ -900,7 +1041,7 @@ func (b *postgresBackend) exec(ctx context.Context, key ScopeKey, statement stri
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, err
 	}
-	sc, err := b.acquireScope(role)
+	sc, err := b.acquireScope(ctx, role)
 	if err != nil {
 		return nil, err
 	}
@@ -969,7 +1110,7 @@ func (b *postgresBackend) beginTx(ctx context.Context, key ScopeKey) (*sql.Tx, f
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, nil, err
 	}
-	sc, err := b.acquireScope(role)
+	sc, err := b.acquireScope(ctx, role)
 	if err != nil {
 		return nil, nil, err
 	}

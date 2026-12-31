@@ -589,7 +589,8 @@ type StorageConfig struct {
 	// the reaper.
 	SqlMemTxnTimeoutMS int `yaml:"sqlmem_txn_timeout_ms"`
 	// SqlMemMaxOpenTxns caps concurrent open explicit transactions process-wide
-	// (each pins a scope connection). Default 64. 0 = unbounded.
+	// (each pins a scope connection). Default 64; on Postgres at most half of
+	// SqlMemMaxConnections, whatever is set.
 	SqlMemMaxOpenTxns int `yaml:"sqlmem_max_open_txns"`
 	// SqlMemMaxOpenTxnsPerTenant caps how many of those open transactions one
 	// tenant may hold, so one tenant cannot take every slot. 0 = a quarter of
@@ -597,10 +598,18 @@ type StorageConfig struct {
 	// tenant is exempt and keeps the full cap.
 	SqlMemMaxOpenTxnsPerTenant int `yaml:"sqlmem_max_open_txns_per_tenant"`
 	// SqlMemMaxScopePools is how many scopes' connection pools the postgres
-	// tier keeps open on this replica, each at most two connections. Past it
+	// tier keeps open on this replica. Past it
 	// the idle one unused longest is closed; one in use never is, so more
 	// scopes busy at once than this open more. Default 32.
 	SqlMemMaxScopePools int `yaml:"sqlmem_max_scope_pools"`
+	// SqlMemMaxConnections bounds this replica's connections to the aux
+	// database for all scopes together, idle ones included (Postgres tier). At
+	// the bound the idle one unused longest is closed; with none idle an
+	// operation waits up to 5 s, then fails as retryable. At least 2, default
+	// 64. The few connections of the admin role come on top.
+	SqlMemMaxConnections int `yaml:"sqlmem_max_connections"`
+	// SqlMemConnectionsPerScope bounds one scope's share of them. Default 2.
+	SqlMemConnectionsPerScope int `yaml:"sqlmem_connections_per_scope"`
 	// SqlMemMaxTxnDepth caps the SAVEPOINT nesting depth of one explicit
 	// transaction (Phase 3b): a nested sql_begin past this errors, bounding the
 	// in-memory savepoint stack a looping agent can grow. Default 16. 0 =
@@ -6350,7 +6359,7 @@ func applyEnvSQLMem(cfg *Config) {
 		cfg.Storage.SqlMemTxnTimeoutMS = 30000
 	}
 	if cfg.Storage.SqlMemMaxOpenTxns == 0 {
-		cfg.Storage.SqlMemMaxOpenTxns = 64
+		cfg.Storage.SqlMemMaxOpenTxns = DefaultSqlMemMaxOpenTxns
 	}
 	applyCapacityDefaults(cfg)
 	// SAVEPOINT nesting depth cap (Phase 3b). Bounds the in-memory savepoint

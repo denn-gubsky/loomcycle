@@ -35,6 +35,11 @@ var ErrScopeNotMigrated = errors.New("sqlmem: this scope was not moved to this d
 // server was thought stopped). Restarting the server picks up the new names.
 var ErrNamesChanged = errors.New("sqlmem: this database's role and schema names changed while this server was running (loomcycle sqlmem migrate-names or new-installation ran); SQL Memory is refused until the server restarts")
 
+// ErrConnectionsBusy is an operation that found every SQL Memory connection of
+// this server in use and none freed in time (Config.MaxConnections). Nothing
+// ran, so it may be sent again.
+var ErrConnectionsBusy = errors.New("sqlmem: every SQL Memory connection of this server is in use; try again shortly")
+
 // QuotaError is a write refused because the scope is at its byte quota. Its
 // text is the one the Memory tool has always shown.
 type QuotaError struct {

@@ -328,6 +328,8 @@ func (b *boot) openSQLMemory() {
 			Root:                 sqlMemRoot,
 			PgDSN:                cfg.Storage.SqlMemPgDSN,
 			MaxScopePools:        cfg.Storage.SqlMemMaxScopePools,
+			MaxConnections:       cfg.Storage.SqlMemMaxConnections,
+			ConnectionsPerScope:  cfg.Storage.SqlMemConnectionsPerScope,
 			QuotaBytes:           cfg.Storage.SqlMemQuotaBytes,
 			StatementTimeoutMS:   cfg.Storage.SqlMemStatementTimeoutMS,
 			MaxRows:              cfg.Storage.SqlMemMaxRows,
