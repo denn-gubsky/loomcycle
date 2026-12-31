@@ -153,3 +153,49 @@ func testDropUneditedProfile(t *testing.T, d *Document, base context.Context) {
 		})
 	}
 }
+
+// An idle user's scope is often still laid out as before the document tables had a
+// plane of their own, since only a use moves it. It is recognised where it is, and so
+// is an agent's table beside it.
+func TestDropUneditedProfile_AScopeFromBeforeThePlaneSplit_Postgres(t *testing.T) {
+	d, base := pgDocumentOrSkip(t)
+	for _, own := range []bool{false, true} {
+		user := map[bool]string{false: "old-idle", true: "old-table"}[own]
+		ctx := tools.WithRunIdentity(base, tools.RunIdentityValue{UserID: user, TenantID: "tnt"})
+		md, _ := json.Marshal(memrank.UserRootTemplate())
+		if _, r := docExec(t, d, ctx, `{"op":"import_md","scope":"user","path":"/memory/user_root","markdown":`+string(md)+`}`); r.IsError {
+			t.Fatal(r.Text)
+		}
+		key, _, _ := d.resolveScope(ctx, "user")
+		dump, err := d.SqlMem.ExportScope(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dump.DocTail = nil
+		if _, err := d.SqlMem.DropScope(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.SqlMem.RestoreScope(ctx, key, dump); err != nil {
+			t.Fatal(err)
+		}
+		if own {
+			if _, err := d.SqlMem.Exec(ctx, key, `CREATE TABLE mine (x INTEGER)`, nil, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if held, err := d.SqlMem.AgentPlaneTables(ctx, key, []string{"documents"}); err != nil || len(held) != 1 {
+			t.Fatalf("fixture: the documents table is not on the agent plane: %v, %v", held, err)
+		}
+		kept, err := d.DropUneditedProfile(context.Background(), key, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		there, err := d.SqlMem.ScopeExists(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if own != there || own != strings.Contains(kept, "agent's own tables") {
+			t.Errorf("own table = %v: kept = %q, the scope exists = %v", own, kept, there)
+		}
+	}
+}
