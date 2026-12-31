@@ -2886,6 +2886,11 @@ func signFromMergedDef(name string, def mergedDef) string {
 			StateSchema:     cx.StateSchema,
 			OnInvalidPatch:  cx.OnInvalidPatch,
 			MaxPatchRetries: cx.MaxPatchRetries,
+			// Both change what a run does (recall injection, banking evicted
+			// spans to memory), so a create that flips only one of them is new
+			// content, not a duplicate of the active row.
+			Recall:          cx.Recall,
+			HarvestToMemory: cx.HarvestToMemory,
 		}
 	}
 	return agents.Sign(c)
