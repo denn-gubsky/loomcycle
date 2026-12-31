@@ -42,6 +42,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/fluid/shell"
 	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/streamwrite"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -466,11 +467,14 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	rc := http.NewResponseController(w)
+	// Under a deadline a frame: the rechecks below cannot end a stream that is
+	// blocked writing to a page that stopped reading.
+	out := streamwrite.New(w)
+	defer out.Finish()
 	// writeEvent writes one event without flushing it, so a snapshot and its
 	// data can go out together.
 	writeEvent := func(event string, b []byte) bool {
-		_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+		_, err := fmt.Fprintf(out, "event: %s\ndata: %s\n\n", event, b)
 		return err == nil
 	}
 	away := e.Parked()
@@ -529,7 +533,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		return writeEvent("design", b)
 	}
 	send := func(stored string, closed bool) bool {
-		return snapshot(stored, closed) && rc.Flush() == nil
+		return snapshot(stored, closed) && out.Flush() == nil
 	}
 	life := fluidStreamLife
 	if x.lim.SocketLifetime > 0 {
@@ -538,7 +542,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	ctx, cancel := context.WithTimeout(r.Context(), life)
 	defer cancel()
 	last, lastData, lastDesign := *e.FluidTree, storedText(e.FluidData), storedText(e.FluidDesign)
-	if !snapshot(last, false) || !data(e.FluidData) || !design(e.FluidDesign) || rc.Flush() != nil {
+	if !snapshot(last, false) || !data(e.FluidData) || !design(e.FluidDesign) || out.Flush() != nil {
 		return
 	}
 	// Presence (RFC IH §6.8): the person is on the page from its first frame
@@ -587,7 +591,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 				if play.Chained {
 					frame["chained"] = true
 				}
-				if b, _ := json.Marshal(frame); !writeEvent("effect", b) || rc.Flush() != nil {
+				if b, _ := json.Marshal(frame); !writeEvent("effect", b) || out.Flush() != nil {
 					return
 				}
 				quiet = time.Now()
@@ -626,7 +630,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			now.Store(&admitted)
 			view, viewGroups = viewer(ctx, last), fluidNamesGroups(last)
 			if _, key, ok := fluidPersonalView(last, view); ok && (key.view != sentKey.view || who.MemberRole != sentRole) {
-				if !snapshot(last, false) || rc.Flush() != nil {
+				if !snapshot(last, false) || out.Flush() != nil {
 					return
 				}
 			}
@@ -695,14 +699,14 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 					return
 				}
 			}
-			if rc.Flush() != nil {
+			if out.Flush() != nil {
 				return
 			}
 			quiet = time.Now()
 			continue
 		}
 		if time.Since(quiet) >= fluidStreamKeepAlive {
-			if _, err := io.WriteString(w, ": keep-alive\n\n"); err != nil || rc.Flush() != nil {
+			if _, err := io.WriteString(out, ": keep-alive\n\n"); err != nil || out.Flush() != nil {
 				return
 			}
 			quiet = time.Now()

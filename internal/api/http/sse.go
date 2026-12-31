@@ -3,15 +3,18 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
+	"github.com/denn-gubsky/loomcycle/internal/streamwrite"
 )
 
 // sse wraps an http.ResponseWriter for server-sent-events output. One sse
@@ -28,12 +31,21 @@ import (
 // that arrives once the handler is gone can race that teardown or land in
 // another connection's response. end() runs before the return and makes
 // every later write a no-op.
+//
+// A client that stops reading: a frame is written under a deadline
+// (streamwrite), and one that misses it ends the stream. net/http then cancels
+// the request ctx, so its run goes the way of one whose client disconnected:
+// a run that is not detached is cancelled, a detached one goes on alone.
 type sse struct {
-	w       http.ResponseWriter
+	w http.ResponseWriter
+	// out writes w's body. Guarded by mu.
+	out     *streamwrite.Writer
 	flusher http.Flusher
 	mu      sync.Mutex
 	// ended is set by end(); every write after it is dropped. Guarded by mu.
 	ended bool
+	// stalled is set once a frame missed its deadline, so it is logged once.
+	stalled bool
 	// Set once startKeepalive has started its goroutine (guarded by mu):
 	// end() closes keepaliveStop and waits for keepaliveDone.
 	keepaliveStop chan struct{}
@@ -47,9 +59,9 @@ type sse struct {
 func newSSE(w http.ResponseWriter) (*sse, bool) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		return &sse{w: w}, false
+		return &sse{w: w, out: streamwrite.New(w)}, false
 	}
-	return &sse{w: w, flusher: flusher}, true
+	return &sse{w: w, out: streamwrite.New(w), flusher: flusher}, true
 }
 
 func (s *sse) start() {
@@ -85,7 +97,7 @@ func (s *sse) send(ev providers.Event) {
 		if s.ended {
 			return
 		}
-		fmt.Fprintf(s.w, "event: error\ndata: %s\n\n", fallback)
+		fmt.Fprintf(s.out, "event: error\ndata: %s\n\n", fallback)
 		s.flushLocked()
 		return
 	}
@@ -94,7 +106,7 @@ func (s *sse) send(ev providers.Event) {
 	if s.ended {
 		return
 	}
-	fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", ev.Type, payload)
+	fmt.Fprintf(s.out, "event: %s\ndata: %s\n\n", ev.Type, payload)
 	s.flushLocked()
 }
 
@@ -119,7 +131,7 @@ func (s *sse) sendRaw(eventName string, data any) {
 	if s.ended {
 		return
 	}
-	fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", eventName, payload)
+	fmt.Fprintf(s.out, "event: %s\ndata: %s\n\n", eventName, payload)
 	s.flushLocked()
 }
 
@@ -138,7 +150,7 @@ func (s *sse) sendOpenAIData(data any) {
 	if s.ended {
 		return
 	}
-	fmt.Fprintf(s.w, "data: %s\n\n", payload)
+	fmt.Fprintf(s.out, "data: %s\n\n", payload)
 	s.flushLocked()
 }
 
@@ -150,7 +162,7 @@ func (s *sse) sendOpenAIDone() {
 	if s.ended {
 		return
 	}
-	fmt.Fprint(s.w, "data: [DONE]\n\n")
+	fmt.Fprint(s.out, "data: [DONE]\n\n")
 	s.flushLocked()
 }
 
@@ -215,6 +227,9 @@ func (s *sse) startKeepalive(ctx context.Context, interval time.Duration) {
 func (s *sse) end() {
 	s.mu.Lock()
 	already := s.ended
+	if !already {
+		s.out.Finish()
+	}
 	s.ended = true
 	stop, done := s.keepaliveStop, s.keepaliveDone
 	s.mu.Unlock()
@@ -228,25 +243,26 @@ func (s *sse) end() {
 	<-done
 }
 
-// writeKeepalive emits one comment-only SSE frame. Errors are
-// swallowed: a write failure means the connection is gone, in which
-// case the next real send() will surface the underlying error or the
-// handler will return on ctx done.
+// writeKeepalive emits one comment-only SSE frame. A failure ends the stream
+// like any other frame's (flushLocked).
 func (s *sse) writeKeepalive() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ended {
 		return
 	}
-	if _, err := io.WriteString(s.w, ": keepalive\n\n"); err != nil {
-		return
-	}
+	_, _ = io.WriteString(s.out, ": keepalive\n\n")
 	s.flushLocked()
 }
 
-// flushLocked must be called with s.mu held.
+// flushLocked sends the frame just written. out keeps the first failure, a
+// Write's too, so checking Flush covers both. Must be called with s.mu held.
 func (s *sse) flushLocked() {
-	if s.flusher != nil {
-		s.flusher.Flush()
+	if s.flusher == nil {
+		return
+	}
+	if err := s.out.Flush(); errors.Is(err, os.ErrDeadlineExceeded) && !s.stalled {
+		s.stalled = true
+		slog.Warn("sse: the client stopped reading; its stream is ended")
 	}
 }
