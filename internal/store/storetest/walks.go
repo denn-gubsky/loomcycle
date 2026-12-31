@@ -18,6 +18,7 @@ func RunWalks(t *testing.T, factory Factory) {
 	}{
 		{"ListWalksPagesNewestFirst", testListWalksPagesNewestFirst},
 		{"ListWalksFilters", testListWalksFilters},
+		{"ListWalksOfABoardChunk", testListWalksOfABoardChunk},
 		{"ListWalksShowsARestoredWalk", testListWalksShowsARestoredWalk},
 		{"ListRunningRunsOfWalks", testListRunningRunsOfWalks},
 	} {
@@ -138,6 +139,63 @@ func testListWalksFilters(t *testing.T, s store.Store) {
 	rows, _, _ := s.ListWalks(ctx, store.WalkFilter{TenantID: "t", UserID: "alice", Labels: map[string]string{"plan.item": "7"}}, 1, "")
 	if len(rows) != 1 || rows[0].ParentContext == nil || rows[0].ParentContext.Labels["project"] != "p1" {
 		t.Errorf("a listed walk does not carry its labels: %+v", rows)
+	}
+}
+
+// The walks bound to a board chunk are found by the chunk their own run_config
+// records, whatever else that record holds, and a run without a board, without
+// a record or with the chunk's id elsewhere in it is not one of them.
+func testListWalksOfABoardChunk(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	mk := func(agent, runConfig string) string {
+		t.Helper()
+		sess, err := s.CreateSession(ctx, "t", agent, "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: agent, UserID: "alice", TenantID: "t", RunConfig: []byte(runConfig)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	first := mk("team:dev", `{"team":{"name":"dev","board":{"scope":"tenant","chunk_id":"c1"}}}`)
+	second := mk("team:dev", `{"team":{"name":"dev","input":"x","board":{"scope":"tenant","chunk_id":"c1","resumed_from":"qa"}}}`)
+	otherTeam := mk("team:docs", `{"team":{"name":"docs","board":{"scope":"user","chunk_id":"c1"}}}`)
+	mk("team:dev", `{"team":{"name":"dev","board":{"scope":"tenant","chunk_id":"c10"}}}`)
+	mk("team:dev", `{"team":{"name":"dev","input":"c1","vars":{"chunk_id":"c1"}}}`)
+	mk("team:dev", "")
+	mk("developer", `{"team":{"name":"dev","board":{"scope":"tenant","chunk_id":"c1"}}}`) // not a walk's own run
+	for _, tc := range []struct {
+		name string
+		f    store.WalkFilter
+		want []string
+	}{
+		{"chunk", store.WalkFilter{BoardChunkID: "c1"}, []string{first, second, otherTeam}},
+		{"chunk_and_scope", store.WalkFilter{BoardChunkID: "c1", BoardScope: "tenant"}, []string{first, second}},
+		{"chunk_and_team", store.WalkFilter{BoardChunkID: "c1", Team: "docs"}, []string{otherTeam}},
+		{"another_tenant", store.WalkFilter{TenantID: "u", BoardChunkID: "c1"}, nil},
+		{"a_quote_is_a_value", store.WalkFilter{BoardChunkID: "c1' OR '1'='1"}, nil},
+	} {
+		rows, _, err := s.ListWalks(ctx, tc.f, 50, "")
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		got := runIDs(rows)
+		slices.Sort(got)
+		slices.Sort(tc.want)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: listed %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	page, next, err := s.ListWalks(ctx, store.WalkFilter{BoardChunkID: "c1", BoardScope: "tenant"}, 1, "")
+	if err != nil || len(page) != 1 || page[0].ID != second || next == "" {
+		t.Fatalf("first page = %v, %q, %v; want the newest and a cursor", runIDs(page), next, err)
+	}
+	page, next, err = s.ListWalks(ctx, store.WalkFilter{BoardChunkID: "c1", BoardScope: "tenant"}, 1, next)
+	if err != nil || len(page) != 1 || page[0].ID != first || next != "" {
+		t.Errorf("second page = %v, %q, %v; want the oldest and the end", runIDs(page), next, err)
 	}
 }
 

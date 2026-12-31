@@ -2270,6 +2270,14 @@ func (s *Store) ListWalks(ctx context.Context, f store.WalkFilter, limit int, cu
 		args = append(args, string(want))
 		where += fmt.Sprintf(` AND r.walk_labels @> $%d::jsonb`, len(args))
 	}
+	for _, eq := range []struct{ key, value string }{
+		{"chunk_id", f.BoardChunkID}, {"scope", f.BoardScope},
+	} {
+		if eq.value != "" {
+			args = append(args, eq.value)
+			where += fmt.Sprintf(` AND r.run_config->'team'->'board'->>'%s' = $%d`, eq.key, len(args))
+		}
+	}
 	if in := store.RunStatusFilter(f.Statuses); len(in) > 0 {
 		args = append(args, in)
 		where += fmt.Sprintf(` AND r.status = ANY($%d)`, len(args))

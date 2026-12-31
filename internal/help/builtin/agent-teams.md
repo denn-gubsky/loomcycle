@@ -94,7 +94,8 @@ research, …).
   counts as `team_progress`: in its read, and as an event at each state entered.
 - **Finding walks.** `labels` on `op=run` (`{"project": "p-17"}`) are carried by
   every run in the walk; `GET /v1/walks?label=project:p-17` lists the walks that
-  have them, newest first, and so does the `list_walks` MCP tool. A row's
+  have them, newest first, and so does the `list_walks` MCP tool.
+  `board_chunk_id` there lists every walk started on one task's chunk. A row's
   `needs_person` names the runs in the walk that wait for a person: a paused
   walk, a question, a run parked for a message, an answer held for review.
   `GET /v1/walks/stream` (MCP `stream_walks`) sends their changes live.
