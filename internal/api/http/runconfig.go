@@ -1092,6 +1092,7 @@ func toolChoiceSpent(ctx context.Context, st store.Store, runID string, tc *conf
 	const page = 500
 	var after int64
 	spent := false
+	voidable := false // spent by a call of a turn that is not accepted yet
 	for {
 		evs, err := st.GetRunEventsSince(ctx, runID, after, page)
 		if err != nil {
@@ -1104,8 +1105,13 @@ func toolChoiceSpent(ctx context.Context, st store.Store, runID string, tc *conf
 				var pe providers.Event
 				if json.Unmarshal(ev.Payload, &pe) == nil && pe.Override != nil &&
 					slices.Contains(pe.Override.Fields, "tool_choice") {
-					spent = false
+					spent, voidable = false, false
 				}
+			case voidable && ev.Type == string(providers.EventUsage):
+				voidable = false
+			case voidable && (ev.Type == string(providers.EventRetry) || ev.Type == string(providers.EventProviderFallback)):
+				// The call's turn broke off and was asked for again.
+				spent, voidable = false, false
 			case spent:
 			case tc.EffectiveUntil() == config.ToolChoiceUntilFirstCall && ev.Type == string(providers.EventUsage):
 				spent = true // a model call completed
@@ -1113,7 +1119,7 @@ func toolChoiceSpent(ctx context.Context, st store.Store, runID string, tc *conf
 				var pe providers.Event
 				if json.Unmarshal(ev.Payload, &pe) == nil && pe.ToolUse != nil &&
 					(tc.Mode == config.ToolChoiceModeRequired || pe.ToolUse.Name == tc.Name) {
-					spent = true
+					spent, voidable = true, true
 				}
 			}
 		}

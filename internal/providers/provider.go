@@ -613,8 +613,9 @@ const (
 	// EventRetry signals that a provider returned 429 and the driver is
 	// about to sleep before retrying. Surfaced live during the retry sleep
 	// (not after) so adapter consumers can show "waiting on rate limit"
-	// to end users. The retry itself is invisible to the agent loop —
-	// EventRetry is purely informational.
+	// to end users. The loop emits one too, before it sends a failed turn to
+	// the same provider again (user_tiers.*.retry_attempts). Informational,
+	// but for Retry.DiscardsAttempt.
 	EventRetry EventType = "retry"
 	// EventThinking carries one chunk of the model's reasoning trace,
 	// emitted live as the underlying provider streams it. Distinct from
@@ -645,8 +646,9 @@ const (
 	// the run's user_tier policy permitted the climb. The loop has
 	// already swapped to a fresh (provider, model) on the next-in-
 	// queue, re-resolved against the tier's candidate list with the
-	// failed provider marked stalled. The next iteration uses the
-	// new provider; this event is purely informational so adapters
+	// failed model stalled or cooled down. The next call uses the
+	// new provider; this event is informational, but for
+	// Fallback.DiscardsAttempt, so adapters
 	// can show "switched to %s after %s 429" without a separate API
 	// call to inspect resolver state.
 	//
@@ -1368,6 +1370,10 @@ type RetryInfo struct {
 	// Reason is one of the RetryReason* constants below. It's a
 	// stable wire string — adapters string-match against it.
 	Reason string `json:"reason"`
+	// DiscardsAttempt: the failed call had streamed part of its answer. The
+	// text, thinking and tool calls sent since the last accepted turn are void:
+	// the turn is asked for again, and none of those tools ran.
+	DiscardsAttempt bool `json:"discards_attempt,omitempty"`
 }
 
 // RetryReason* are the values of RetryInfo.Reason. They're declared on
@@ -1414,6 +1420,15 @@ type FallbackInfo struct {
 	// for operator diagnostics — they see "anthropic 429: rate
 	// limit exceeded" alongside the structural switch info.
 	CauseError string `json:"cause_error,omitempty"`
+	// DiscardsAttempt is RetryInfo.DiscardsAttempt, for a call the run moves
+	// to another provider instead.
+	DiscardsAttempt bool `json:"discards_attempt,omitempty"`
+}
+
+// DiscardsAttempt reports whether ev voids what the model streamed since the
+// last accepted turn (RetryInfo.DiscardsAttempt, FallbackInfo.DiscardsAttempt).
+func (ev Event) DiscardsAttempt() bool {
+	return ev.Retry != nil && ev.Retry.DiscardsAttempt || ev.Fallback != nil && ev.Fallback.DiscardsAttempt
 }
 
 // ChannelEventInfo accompanies EventChannelPublish and

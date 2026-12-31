@@ -105,3 +105,27 @@ func TestStreamError_EventKeepsTheWireAsItWas(t *testing.T) {
 		t.Errorf("wire = %s, want %s", raw, want)
 	}
 }
+
+// TestCoolsModel: a failure that a later call may not meet rests the model for
+// the short cooldown, and never both rests and stalls it (RFC JL D6).
+func TestCoolsModel(t *testing.T) {
+	live := context.Background()
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"refused 429":    {errors.New("anthropic 429: rate_limit_error"), true},
+		"in-stream 429":  {NewStreamProviderError("anthropic", 429, "rate_limit_error: slow down"), true},
+		"overloaded":     {NewStreamProviderError("anthropic", 529, "overloaded_error: Overloaded"), true},
+		"truncated":      {NewStreamTruncated("ollama", "ended without a done frame"), true},
+		"reset, wrapped": {fmt.Errorf("provider error: %w", NewStreamReadError(live, "openai", io.ErrUnexpectedEOF)), true},
+		"server error":   {NewStreamProviderError("anthropic", 500, "api_error: internal"), false},
+		"refused 500":    {errors.New("anthropic 500: internal"), false},
+		"bad request":    {NewStreamProviderError("anthropic", 400, "invalid_request_error: no"), false},
+		"cancelled":      {NewStreamReadError(endedCtx(nil), "openai", context.Canceled), false},
+	} {
+		if got := CoolsModel(tc.err); got != tc.want {
+			t.Errorf("%s: CoolsModel = %v, want %v", name, got, tc.want)
+		}
+	}
+}
