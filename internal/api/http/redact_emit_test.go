@@ -3,9 +3,16 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/redact"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -279,5 +286,72 @@ func TestRecordingEmit_MasksSignedURLCredentialAtRest(t *testing.T) {
 
 	if len(forwarded) != 2 || forwarded[0].Text != resultText || string(forwarded[1].ToolUse.Input) != string(fileInput) {
 		t.Errorf("the live stream must carry the URL unchanged; got %+v", forwarded)
+	}
+}
+
+// inputRecordingTool keeps the input it was called with.
+type inputRecordingTool struct{ got chan string }
+
+func (inputRecordingTool) Name() string                 { return "Login" }
+func (inputRecordingTool) Description() string          { return "" }
+func (inputRecordingTool) InputSchema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (r inputRecordingTool) Execute(_ context.Context, in json.RawMessage) (tools.Result, error) {
+	r.got <- string(in)
+	return tools.Result{Text: "ok"}, nil
+}
+
+// A secret passed as a member of a tool's input reaches the tool as the model
+// wrote it, and is masked by the member's name in the stored tool_call.
+func TestRun_ToolGetsTheSecretItsStoredCallMasks(t *testing.T) {
+	const input = `{"headers":{"Authorization":"Bearer abc"},"password":"hunter2","user":"alice"}`
+	usage := &providers.Usage{InputTokens: 1, OutputTokens: 1}
+	prov := &scriptedProvider{scripts: [][]providers.Event{
+		{
+			{Type: providers.EventToolCall, ToolUse: &providers.ToolUse{ID: "tu_1", Name: "Login", Input: json.RawMessage(input)}},
+			{Type: providers.EventDone, StopReason: "tool_use", Usage: usage},
+		},
+		{{Type: providers.EventText, Text: "done"}, {Type: providers.EventDone, StopReason: "end_turn", Usage: usage}},
+	}}
+	cfg := &config.Config{
+		Defaults:    config.Defaults{Provider: "scripted", Model: "stub-model"},
+		Agents:      map[string]config.AgentDef{"a": {Model: "stub-model", Tools: []string{"Login"}, SystemPrompt: "p"}},
+		Concurrency: config.Concurrency{MaxConcurrentRuns: 2, MaxQueueDepth: 2},
+		Env:         config.Env{RedactSecrets: true},
+	}
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "redact.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	tool := inputRecordingTool{got: make(chan string, 1)}
+	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{tool}, concurrency.New(2, 2, time.Second), st)
+	ts := httptest.NewServer(srv.Mux())
+	defer ts.Close()
+	resp, err := http.Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
+		`{"agent":"a","segments":[{"role":"user","content":[{"type":"trusted-text","text":"start"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	select {
+	case got := <-tool.got:
+		if got != input {
+			t.Errorf("the tool got %s, want %s", got, input)
+		}
+	default:
+		t.Fatalf("the tool did not run: %s", body)
+	}
+
+	evs, _, err := st.ListEvents(context.Background(), store.EventFilter{Type: string(providers.EventToolCall)}, 100, 0)
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("stored tool calls: %d, %v", len(evs), err)
+	}
+	var stored providers.Event
+	if err := json.Unmarshal(evs[0].Payload, &stored); err != nil || stored.ToolUse == nil {
+		t.Fatalf("stored tool call %s: %v", evs[0].Payload, err)
+	}
+	if got, want := string(stored.ToolUse.Input), `{"headers":{"Authorization":"Bearer [redacted]"},"password":"[redacted]","user":"alice"}`; got != want {
+		t.Errorf("stored %s, want %s", got, want)
 	}
 }

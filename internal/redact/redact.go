@@ -487,11 +487,12 @@ func (r *Redactor) String(s string) string {
 }
 
 // Bytes redacts a JSON tool input (json.RawMessage). It walks the JSON and
-// redacts every string LEAF via String, then re-marshals — so the output is
-// always valid JSON (re-marshal handles escaping) and the secret, which is most
-// often a bare string value (a token inlined in a Bash command string), is
-// masked without risk of breaking structure. A non-JSON input (should not occur
-// for tool inputs) is returned unchanged rather than risk corrupting the event.
+// redacts every string LEAF via String, and with patterns on also masks a
+// string by the NAME of the member that holds it ({"password":"…"}; see
+// members.go), then re-marshals — so the output is always valid JSON (re-marshal
+// handles escaping) and a secret is masked without risk of breaking structure.
+// A non-JSON input (should not occur for tool inputs) is returned unchanged
+// rather than risk corrupting the event.
 func (r *Redactor) Bytes(b []byte) []byte {
 	if !r.Enabled() || len(b) == 0 {
 		return b
@@ -500,7 +501,7 @@ func (r *Redactor) Bytes(b []byte) []byte {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return b // not the expected JSON shape — leave it rather than corrupt it
 	}
-	out, err := json.Marshal(r.redactValue(v))
+	out, err := json.Marshal(r.redactValue(v, nil))
 	if err != nil {
 		return b // never drop the event over a redaction failure
 	}
@@ -509,19 +510,27 @@ func (r *Redactor) Bytes(b []byte) []byte {
 
 // redactValue walks a decoded JSON value, redacting string leaves in place.
 // Object KEYS are not redacted (a key named "password" is not itself a secret;
-// its string value is redacted as a leaf).
-func (r *Redactor) redactValue(v any) any {
+// its string value is). mask, when not nil, is what the enclosing member's name
+// asks of a string; it reaches through lists, and an object's members are judged
+// by their own names instead.
+func (r *Redactor) redactValue(v any, mask func(string) string) any {
 	switch t := v.(type) {
 	case string:
-		return r.String(t)
+		// The leaf rules first: mask only ever narrows what they leave, so a
+		// name can never make the output reveal more.
+		s := r.String(t)
+		if mask != nil {
+			s = mask(s)
+		}
+		return s
 	case map[string]any:
 		for k, val := range t {
-			t[k] = r.redactValue(val)
+			t[k] = r.redactValue(val, r.memberMask(k))
 		}
 		return t
 	case []any:
 		for i, val := range t {
-			t[i] = r.redactValue(val)
+			t[i] = r.redactValue(val, mask)
 		}
 		return t
 	default:
