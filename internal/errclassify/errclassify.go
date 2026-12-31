@@ -163,6 +163,13 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 		return info, true
 	}
 
+	var se *providers.StreamError
+	if errors.As(err, &se) {
+		if info := se.Info(); info != nil {
+			return *info, true
+		}
+	}
+
 	switch {
 
 	// Before the transient cases: it usually wraps a deadline, whose advice
