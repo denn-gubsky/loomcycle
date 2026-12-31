@@ -16,6 +16,7 @@ import (
 // under REPEATABLE READ a retire that waited for the lock would count from a
 // snapshot older than the retire it waited for, and both would go through.
 func TestOperatorTokenDefRetireKeepingAdmin_IgnoresTheDefaultIsolation(t *testing.T) {
+	needsSettingsInTheDSN(t)
 	fix := freshSchema(t, pgDSNFromEnv(t))
 	defer fix.cleanup()
 	s, ctx := fix.store.(*Store), context.Background()

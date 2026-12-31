@@ -1,6 +1,7 @@
 package coord_test
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"sync"
@@ -22,7 +23,7 @@ func runtimeStateRow(t *testing.T) *coord.RuntimeStateStore {
 	if dsn == "" {
 		t.Skip("LOOMCYCLE_TEST_PG_DSN not set; skipping coord integration tests.")
 	}
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), cmp.Or(os.Getenv("LOOMCYCLE_TEST_PG_POOLER_DSN"), dsn))
 	if err != nil {
 		t.Fatalf("dial pg: %v", err)
 	}

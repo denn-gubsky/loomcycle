@@ -166,3 +166,9 @@ func SecretKeysFromEnv() (current, previous string) {
 func PgDSNFromEnv() string {
 	return os.Getenv("LOOMCYCLE_PG_DSN")
 }
+
+// PgDirectDSNFromEnv returns LOOMCYCLE_PG_DIRECT_DSN, which `loomcycle migrate`
+// prefers: a migration's lock cannot go through a transaction-mode pooler.
+func PgDirectDSNFromEnv() string {
+	return strings.TrimSpace(os.Getenv("LOOMCYCLE_PG_DIRECT_DSN"))
+}

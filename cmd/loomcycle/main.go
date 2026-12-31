@@ -562,6 +562,7 @@ func openStore(cfg *config.Config, server bool) (store.Store, func(), error) {
 		}
 		st, err := storepostgres.Open(context.Background(), storepostgres.Config{
 			DSN:             cfg.Storage.PgDSN,
+			DirectDSN:       cfg.Storage.PgDirectDSN,
 			MaxOpenConns:    cfg.Storage.PgMaxOpenConns,
 			MinIdleConns:    cfg.Storage.PgMinIdleConns,
 			AutoMigrate:     cfg.Storage.PgAutoMigrate,
@@ -575,7 +576,7 @@ func openStore(cfg *config.Config, server bool) (store.Store, func(), error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("postgres open: %w", err)
 		}
-		slog.Info("store: postgres", "automigrate", cfg.Storage.PgAutoMigrate, "pgvector", cfg.Env.PgvectorEnabled)
+		slog.Info("store: postgres", "automigrate", cfg.Storage.PgAutoMigrate, "pgvector", cfg.Env.PgvectorEnabled, "separate_direct_dsn", cfg.Storage.SeparateDirectDSN())
 		warnLegacyTenantMemory(st)
 		sweepTenantDocumentRows(st)
 		return st, func() { _ = st.Close() }, nil

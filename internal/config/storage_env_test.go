@@ -33,3 +33,36 @@ func TestStorageEnv_PoolSizeInRangeOverridesYAML(t *testing.T) {
 		t.Errorf("pool = %d/%d, want 64/0 from the environment", c.Storage.PgMaxOpenConns, c.Storage.PgMinIdleConns)
 	}
 }
+
+// The direct address comes from the environment before the yaml, a blank one is
+// none, and alone it means nothing: the store would silently be SQLite.
+func TestStorageEnv_DirectDSN(t *testing.T) {
+	const pooled, direct = "postgres://u@pooler/db", "postgres://u@db/db"
+	for _, tc := range []struct {
+		name, dsn, env, yaml, want string
+		separate, refused          bool
+	}{
+		{name: "none", dsn: pooled},
+		{name: "yaml", dsn: pooled, yaml: direct, want: direct, separate: true},
+		{name: "env wins", dsn: pooled, yaml: "postgres://u@old/db", env: direct, want: direct, separate: true},
+		{name: "blank env", dsn: pooled, env: "  ", yaml: direct, want: direct, separate: true},
+		{name: "the same address", dsn: direct, env: direct, want: direct},
+		{name: "alone", env: direct, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LOOMCYCLE_PG_DSN", tc.dsn)
+			t.Setenv("LOOMCYCLE_PG_DIRECT_DSN", tc.env)
+			cfg := &Config{Storage: StorageConfig{PgDirectDSN: tc.yaml}}
+			err := applyEnvStorage(cfg, false)
+			if (err != nil) != tc.refused {
+				t.Fatalf("err = %v, refused want %v", err, tc.refused)
+			}
+			if err != nil {
+				return
+			}
+			if got := cfg.Storage.PgDirectDSN; got != tc.want || cfg.Storage.SeparateDirectDSN() != tc.separate {
+				t.Errorf("direct %q, separate %v; want %q, %v", got, cfg.Storage.SeparateDirectDSN(), tc.want, tc.separate)
+			}
+		})
+	}
+}

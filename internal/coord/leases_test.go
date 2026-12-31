@@ -17,7 +17,7 @@ import (
 func leaseReplicas(t *testing.T) (a, b *Leases, name string) {
 	t.Helper()
 	open := func(replica string) *Leases {
-		cfg, err := pgxpool.ParseConfig(pgDSNFromEnv(t))
+		cfg, err := pgxpool.ParseConfig(poolDSN(pgDSNFromEnv(t)))
 		if err != nil {
 			t.Fatal(err)
 		}

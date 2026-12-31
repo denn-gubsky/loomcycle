@@ -302,7 +302,8 @@ in one transaction.
 | — | `sqlmem_snapshot_max_scope_bytes` | snapshot per-scope cap: a scope whose dump exceeds this is excluded + recorded (not restored). **0 = no cap** (default) |
 | `LOOMCYCLE_SQLMEM_SHARED_SCHEMAS` | `sqlmem_shared_schemas` | **postgres tier:** comma-separated list of operator-curated **read-only** shared schemas every scope can `SELECT` (Phase 3g). Empty by default; ignored on sqlite. See *Read-only shared schemas* |
 
-`LOOMCYCLE_SQLMEM_PG_DSN` carries the aux credentials — like `LOOMCYCLE_PG_DSN`
+`LOOMCYCLE_SQLMEM_PG_DSN` must reach Postgres itself, not a transaction-mode
+pooler: SQL Memory holds session locks. It carries the aux credentials — like `LOOMCYCLE_PG_DSN`
 it is on the env-expand denylist and is **never** interpolatable into a
 `${...}` config/MCP field.
 

@@ -508,6 +508,12 @@ type StorageConfig struct {
 	// Required when Backend="postgres". Env: LOOMCYCLE_PG_DSN.
 	// Example: postgres://user:pass@host:5432/loomcycle?sslmode=require
 	PgDSN string `yaml:"pg_dsn"`
+	// PgDirectDSN reaches the same database as PgDSN without a pooler between,
+	// for what needs a connection of its own: LISTEN, schema migrations and
+	// the sweepers' advisory locks. Empty uses PgDSN, which then must not be a
+	// transaction-mode pooler. With it set, a cluster replica needs
+	// cluster.session_lock: lease. Env: LOOMCYCLE_PG_DIRECT_DSN.
+	PgDirectDSN string `yaml:"pg_direct_dsn"`
 	// PgMaxOpenConns caps the pgxpool size. Default 32. Env:
 	// LOOMCYCLE_PG_MAX_OPEN_CONNS.
 	PgMaxOpenConns int32 `yaml:"pg_max_open_conns"`
@@ -6203,6 +6209,15 @@ func applyEnvStorage(cfg *Config, offlineTool bool) error {
 	if v := os.Getenv("LOOMCYCLE_PG_DSN"); strings.TrimSpace(v) != "" {
 		cfg.Storage.PgDSN = v
 	}
+	if v := os.Getenv("LOOMCYCLE_PG_DIRECT_DSN"); strings.TrimSpace(v) != "" {
+		cfg.Storage.PgDirectDSN = v
+	}
+	if strings.TrimSpace(cfg.Storage.PgDirectDSN) == "" {
+		cfg.Storage.PgDirectDSN = ""
+	}
+	if cfg.Storage.PgDirectDSN != "" && strings.TrimSpace(cfg.Storage.PgDSN) == "" && cfg.Storage.Backend != "sqlite" {
+		return errors.New("storage.pg_direct_dsn (LOOMCYCLE_PG_DIRECT_DSN) is set and storage.pg_dsn (LOOMCYCLE_PG_DSN) is not: the direct address only adds to it")
+	}
 	// The pool sizes are int32: parse at that width so an out-of-range value
 	// is refused like any typo instead of wrapping into another number.
 	if v := os.Getenv("LOOMCYCLE_PG_MAX_OPEN_CONNS"); v != "" {
@@ -6236,6 +6251,12 @@ func applyEnvStorage(cfg *Config, offlineTool bool) error {
 	cfg.Storage.BackendInferred = cfg.Storage.Backend == ""
 	cfg.Storage.Backend = inferStorageBackend(cfg.Storage.Backend, cfg.Storage.PgDSN)
 	return nil
+}
+
+// SeparateDirectDSN reports whether the store has a second address, past the
+// pooler that PgDSN then is.
+func (s StorageConfig) SeparateDirectDSN() bool {
+	return s.PgDirectDSN != "" && s.PgDirectDSN != s.PgDSN
 }
 
 // SQLMemOn reports whether SQL Memory is on: the yaml's explicit choice, else
@@ -7087,6 +7108,7 @@ func (s *envNameSet) has(name string) bool {
 var expandDenyNames = map[string]bool{
 	"PG_DSN":                          true,
 	"LOOMCYCLE_PG_DSN":                true,
+	"LOOMCYCLE_PG_DIRECT_DSN":         true,
 	"LOOMCYCLE_SQLMEM_PG_DSN":         true, // RFC AA aux-DB DSN (carries the aux credentials)
 	"LOOMCYCLE_AUTH_TOKEN":            true,
 	"LOOMCYCLE_OPERATOR_TOKEN_PEPPER": true, // RFC L token-hash pepper (S1: the high-value miss)

@@ -283,3 +283,35 @@ func TestRunMigrate_RunsUnderAnEnvironmentTheServerRefuses(t *testing.T) {
 		}
 	})
 }
+
+// A migration locks its session, which a pooler in transaction mode breaks, so
+// migrate goes past it when the config or the environment says how.
+func TestLoadPgDSN_PrefersTheDirectAddress(t *testing.T) {
+	t.Setenv("LOOMCYCLE_PG_DSN", "postgres://pooler/db")
+	t.Setenv("LOOMCYCLE_PG_DIRECT_DSN", "postgres://direct-env/db")
+	path := writeTempConfig(t, `
+defaults: { provider: anthropic, model: claude-sonnet-4-6 }
+agents:
+  default: { system_prompt: "x", tools: [] }
+storage:
+  backend: postgres
+  pg_direct_dsn: postgres://direct-yaml/db
+`)
+	check := func(paths []string, flag, want string) {
+		t.Helper()
+		var stderr bytes.Buffer
+		got, err := loadPgDSN(paths, flag, &stderr)
+		if err != nil || got != want {
+			t.Errorf("loadPgDSN(%d files, %q) = %q, %v; want %q", len(paths), flag, got, err, want)
+		}
+		if strings.Contains(stderr.String(), "postgres://") {
+			t.Errorf("stderr shows the address: %s", stderr.String())
+		}
+	}
+	check(nil, "", "postgres://direct-env/db")
+	check([]string{path}, "", "postgres://direct-env/db")
+	check(nil, "postgres://flag/db", "postgres://flag/db")
+	t.Setenv("LOOMCYCLE_PG_DIRECT_DSN", "")
+	check([]string{path}, "", "postgres://direct-yaml/db")
+	check(nil, "", "postgres://pooler/db")
+}

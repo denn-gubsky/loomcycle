@@ -72,6 +72,9 @@ func RunValidate(args []string, stdout, stderr io.Writer) int {
 			dsn = "(empty — set storage.pg_dsn or LOOMCYCLE_PG_DSN)"
 		}
 		fmt.Fprintf(stdout, "Postgres DSN     : %s\n", maskDSN(dsn))
+		if cfg.Storage.SeparateDirectDSN() {
+			fmt.Fprintf(stdout, "Direct DSN       : %s\n", maskDSN(cfg.Storage.PgDirectDSN))
+		}
 		fmt.Fprintf(stdout, "Auto-migrate     : %v\n", cfg.Storage.PgAutoMigrate)
 	}
 	fmt.Fprintf(stdout, "Listen address   : %s\n", cfg.Env.ListenAddr)

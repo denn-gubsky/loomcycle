@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	storepostgres "github.com/denn-gubsky/loomcycle/internal/store/postgres"
@@ -46,6 +48,16 @@ func resolveSessionLock(ctx context.Context, rs *coord.ReplicaStore, configured,
 		}
 	}
 	return "", fmt.Errorf("cluster.session_lock is unset, and how the live replicas lock sessions could not be read: %w", err)
+}
+
+// directDSNNeedsLeases refuses advisory session locks behind a pooler: a second
+// address says pg_dsn is one, and a lock taken through a transaction-mode
+// pooler belongs to whichever client gets that connection next.
+func directDSNNeedsLeases(cfg *config.Config) error {
+	if !cfg.Storage.SeparateDirectDSN() || cfg.Cluster.SessionLock == coord.SessionLockLease {
+		return nil
+	}
+	return errors.New("storage.pg_direct_dsn is set, so storage.pg_dsn may be a transaction-mode pooler, which cannot carry advisory session locks: set cluster.session_lock to lease on every replica, or unset pg_direct_dsn")
 }
 
 // startSessionLock wires the cluster-wide session lock, so that two

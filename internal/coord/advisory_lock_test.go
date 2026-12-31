@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -194,5 +195,53 @@ func TestAdvisoryLock_ContextCancelledDuringAcquire(t *testing.T) {
 	}
 	if acq {
 		t.Error("acquired=true with cancelled ctx")
+	}
+}
+
+// On a small pool, sweeps that run long do not keep the two that find dead
+// replicas and dead runs waiting.
+func TestAdvisoryLock_ReservesConnectionsForTheUrgentSweepers(t *testing.T) {
+	cfg, err := pgxpool.ParseConfig(pgDSNFromEnv(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 4
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	lock := NewAdvisoryLock(pool)
+	lock.ReserveForUrgent()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	base := fnvKey("urgent-" + leakStamp())
+	running, finish := make(chan struct{}, 6), make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Go(func() {
+			if _, err := lock.TryRun(ctx, base+int64(i), func(context.Context) error {
+				running <- struct{}{}
+				<-finish
+				return nil
+			}); err != nil {
+				t.Errorf("long sweep %d: %v", i, err)
+			}
+		})
+	}
+	<-running
+	<-running
+	for _, key := range []int64{LockKeyHeartbeatSweeper, LockKeyReplicasSweeper} {
+		urgent, stop := context.WithTimeout(ctx, 5*time.Second)
+		if ran, err := lock.TryRun(urgent, key, func(context.Context) error { return nil }); !ran || err != nil {
+			t.Errorf("an urgent sweeper behind long sweeps: ran %v, %v", ran, err)
+		}
+		stop()
+	}
+	close(finish)
+	wg.Wait() // the other four get their turn
+	if n := len(running); n != 4 {
+		t.Errorf("%d waiting sweeps ran afterwards, want 4", n)
 	}
 }

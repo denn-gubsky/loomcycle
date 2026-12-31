@@ -1062,6 +1062,8 @@ mcp_servers: {}
 # storage:
 #   backend: postgres
 #   pg_dsn: ${LOOMCYCLE_PG_DSN}
+#   pg_direct_dsn: postgres://…  # the same database past a transaction-mode
+#                                # pooler; or LOOMCYCLE_PG_DIRECT_DSN
 #   pg_max_open_conns: 32
 #   pg_min_idle_conns: 8
 #   pg_automigrate: false        # production default; flip to true in dev

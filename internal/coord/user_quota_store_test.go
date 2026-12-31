@@ -18,7 +18,7 @@ import (
 // TRUNCATE because other test packages may share the same database.
 func freshUserQuotasPool(t *testing.T, dsn string) *pgxpool.Pool {
 	t.Helper()
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), poolDSN(dsn))
 	if err != nil {
 		t.Fatalf("dial pg: %v", err)
 	}
@@ -181,12 +181,12 @@ func TestUserQuotaStore_TwoReplicasConcurrent(t *testing.T) {
 	// — using one pool would let pgxpool's per-connection serialization
 	// mask wire-level races (review-1 finding #1).
 	dsn := pgDSNFromEnv(t)
-	poolA, err := pgxpool.New(context.Background(), dsn)
+	poolA, err := pgxpool.New(context.Background(), poolDSN(dsn))
 	if err != nil {
 		t.Fatalf("dial poolA: %v", err)
 	}
 	t.Cleanup(poolA.Close)
-	poolB, err := pgxpool.New(context.Background(), dsn)
+	poolB, err := pgxpool.New(context.Background(), poolDSN(dsn))
 	if err != nil {
 		t.Fatalf("dial poolB: %v", err)
 	}

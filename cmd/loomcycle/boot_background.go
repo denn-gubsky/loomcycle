@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -111,9 +112,12 @@ func (b *boot) startCluster() {
 		if !ok {
 			fatal("coord: REPLICA_ID set but store is not *storepostgres.Store (openStore guard bypassed?)")
 		}
+		if err := directDSNNeedsLeases(cfg); err != nil {
+			fatal("coord: session lock", "err", err)
+		}
 		bp, err := coord.NewPostgresBackplane(coord.PostgresBackplaneConfig{
 			Pool:      pgStore.Pool(),
-			DSN:       cfg.Storage.PgDSN,
+			DSN:       cmp.Or(cfg.Storage.PgDirectDSN, cfg.Storage.PgDSN), // LISTEN
 			ReplicaID: cfg.Env.ReplicaID,
 		})
 		if err != nil {
@@ -315,7 +319,10 @@ func (b *boot) startCluster() {
 		// v0.12.4 Phase 5: advisory-lock helper + replicas TTL sweeper.
 		// AdvisoryLock gates the other sweepers below; ReplicasSweeper
 		// reaps dead replicas + closes Phases 2 and 3 crash-safety gaps.
-		advisoryLock = coord.NewAdvisoryLock(pgStore.Pool())
+		advisoryLock = coord.NewAdvisoryLock(pgStore.DirectPool())
+		if cfg.Storage.SeparateDirectDSN() {
+			advisoryLock.ReserveForUrgent()
+		}
 		replicasSweeper := coord.NewReplicasSweeper(pgStore.Pool(), coord.ReplicasSweeperConfig{
 			Lock:       advisoryLock,
 			ReplicaID:  cfg.Env.ReplicaID,

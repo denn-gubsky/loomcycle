@@ -47,6 +47,10 @@ type Config struct {
 	// DSN is a Postgres connection string in libpq format.
 	// Example: postgres://user:pass@host:5432/loomcycle?sslmode=require
 	DSN string
+	// DirectDSN reaches the same database without a pooler between. When it
+	// is set and not DSN, migrations use it, and DirectPool holds connections
+	// to it; DSN may then be a pooler in transaction mode.
+	DirectDSN string
 	// MaxOpenConns caps the pool size. Default 32.
 	MaxOpenConns int32
 	// MinIdleConns is the floor of warm idle connections. Default 4.
@@ -97,6 +101,9 @@ type Config struct {
 // Store is the Postgres implementation of store.Store.
 type Store struct {
 	pool *pgxpool.Pool
+
+	// direct goes past the pooler that pool uses; nil when there is none.
+	direct *pgxpool.Pool
 
 	// pgvectorEnabled means "vector ops are actually serviceable on this
 	// database". Open() sets it only when ALL THREE hold:
@@ -201,19 +208,20 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 
-	if cfg.AutoMigrate {
-		if err := MigrateUp(cfg.DSN); err != nil {
-			pool.Close()
-			return nil, err
+	direct, err := openDirect(pingCtx, pool, cfg)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if err := prepareSchema(cfg); err != nil {
+		pool.Close()
+		if direct != nil {
+			direct.Close()
 		}
-	} else {
-		if err := VerifySchemaCurrent(cfg.DSN); err != nil {
-			pool.Close()
-			return nil, err
-		}
+		return nil, err
 	}
 
-	s := &Store{pool: pool, nowFn: time.Now}
+	s := &Store{pool: pool, direct: direct, nowFn: time.Now}
 
 	// v0.9.0 Vector Memory: when operator opted in via
 	// LOOMCYCLE_PGVECTOR_ENABLED=1, verify the extension actually
@@ -231,11 +239,11 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 			`SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')`,
 		).Scan(&loaded)
 		if err != nil {
-			pool.Close()
+			_ = s.Close()
 			return nil, fmt.Errorf("postgres: probe pgvector: %w", err)
 		}
 		if !loaded {
-			pool.Close()
+			_ = s.Close()
 			return nil, errors.New("postgres: LOOMCYCLE_PGVECTOR_ENABLED=1 but the `vector` extension is not loaded. Install pgvector on your Postgres (`apt install postgresql-<ver>-pgvector` or use the pgvector/pgvector docker image), then restart loomcycle")
 		}
 		// Extension loaded is NOT sufficient: migration 0017 wraps its
@@ -262,7 +270,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 			`SELECT to_regclass('memory_embeddings') IS NOT NULL`,
 		).Scan(&tableExists)
 		if err != nil {
-			pool.Close()
+			_ = s.Close()
 			return nil, fmt.Errorf("postgres: probe memory_embeddings table: %w", err)
 		}
 		if tableExists {
@@ -274,7 +282,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 				marker, _, err = readFullTextMarker(ctx, pool)
 			}
 			if err != nil {
-				pool.Close()
+				_ = s.Close()
 				return nil, fmt.Errorf("postgres: %w", err)
 			}
 			// The query side follows the column, which may have been built by
@@ -5180,6 +5188,9 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 func (s *Store) Close() error {
 	s.closeOnce.Do(func() {
 		s.pool.Close()
+		if s.direct != nil {
+			s.direct.Close()
+		}
 	})
 	return nil
 }
