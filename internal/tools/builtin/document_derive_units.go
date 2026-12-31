@@ -120,6 +120,9 @@ func (d *Document) DeriveUnits(ctx context.Context, scope string, gen memrank.Un
 	if err != nil {
 		return rep, err
 	}
+	if opts.DryRun {
+		ctx = readsCreateNothing(ctx)
+	}
 	if err := d.ensureSchema(ctx, key); err != nil {
 		return rep, err
 	}

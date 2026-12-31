@@ -164,6 +164,9 @@ type backend interface {
 	// scopeExists reports whether one DURABLE scope is provisioned, without
 	// provisioning it (every other entry point creates the scope on first use).
 	scopeExists(ctx context.Context, key ScopeKey) (bool, error)
+	// planeInUse reports, without asking the database, that the plane exists: this
+	// process provisioned it and has not dropped it. false means "look".
+	planeInUse(key ScopeKey) bool
 	exportScope(ctx context.Context, key ScopeKey) (*ScopeDump, error)
 	// restorePlanes loads a dump's agent part and document part (either may be
 	// nil) and records the split with the latter. Nothing is committed until both
@@ -703,6 +706,10 @@ func (m *Manager) Query(ctx context.Context, key ScopeKey, statement string, arg
 	if err := key.validate(); err != nil {
 		return nil, err
 	}
+	key, _, err := m.StandIn(ctx, key)
+	if err != nil {
+		return nil, err
+	}
 	defer m.touch(key)
 	return m.backend.query(ctx, m.onPlane(key), statement, args, 0)
 }
@@ -756,6 +763,10 @@ func (m *Manager) QueryCapped(ctx context.Context, key ScopeKey, statement strin
 	if err := key.validate(); err != nil {
 		return nil, err
 	}
+	key, _, err := m.StandIn(ctx, key)
+	if err != nil {
+		return nil, err
+	}
 	defer m.touch(key)
 	if m.dialect == dialectPostgres {
 		if err := pgCheckWrappable(statement); err != nil {
@@ -788,6 +799,9 @@ func (m *Manager) Exec(ctx context.Context, key ScopeKey, statement string, args
 		if err := validateAgentWrite(statement, m.dialect, valueLengthLimit(m.cfg)); err != nil {
 			return nil, err
 		}
+	}
+	if err := m.refuseAbsent(ctx, key); err != nil {
+		return nil, err
 	}
 	defer m.touch(key)
 	res, err := m.backend.exec(ctx, m.onPlane(key), statement, args, quotaOverride)

@@ -49,7 +49,7 @@ func readUserRootOf(ctx context.Context, st store.Store, sm *sqlmem.Manager, ten
 	}
 	// The document's own scope: its tenant and owner, as that person's own
 	// run would resolve it, and nothing else of the caller's.
-	dctx := tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: tenant, UserID: subject})
+	dctx := tools.WithRunIdentity(readsCreateNothing(ctx), tools.RunIdentityValue{TenantID: tenant, UserID: subject})
 	key := sqlmem.ScopeKey{Tenant: sqlmem.ScopeTenant(tenant), Scope: string(store.MemoryScopeUser), ScopeID: subject}
 	d := &Document{Store: st, SqlMem: sm}
 	if err := d.ensureSchema(dctx, key); err != nil {

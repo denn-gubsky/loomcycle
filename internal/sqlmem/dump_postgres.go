@@ -88,6 +88,17 @@ func (b *postgresBackend) scopeExists(ctx context.Context, key ScopeKey) (bool, 
 	return ok, nil
 }
 
+// planeInUse answers from the provisioning memo, which a drop clears.
+func (b *postgresBackend) planeInUse(key ScopeKey) bool {
+	schema, _, err := b.names.names(key)
+	if err != nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.provisioned[schema]
+}
+
 // exportScope reconstructs the scope's schema DDL + data from the catalog,
 // running as the scope role inside a read-only transaction for a consistent view.
 func (b *postgresBackend) exportScope(ctx context.Context, key ScopeKey) (*ScopeDump, error) {

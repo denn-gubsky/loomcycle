@@ -160,6 +160,7 @@ func (d *Document) ListUndescribedAssets(ctx context.Context, scope string, limi
 	if d.Store == nil || d.SqlMem == nil {
 		return nil, fmt.Errorf("Document assets: requires SQL Memory (it is off on this server; a Postgres store needs LOOMCYCLE_SQLMEM_PG_DSN)")
 	}
+	ctx = readsCreateNothing(ctx)
 	key, mscope, err := d.resolveScope(ctx, scope)
 	if err != nil {
 		return nil, err

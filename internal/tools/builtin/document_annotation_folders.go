@@ -1127,6 +1127,7 @@ func (d *Document) PathEntrySummaries(ctx context.Context, scope string, entries
 	if d == nil || d.Store == nil || d.SqlMem == nil || scope != "tenant" || len(entries) == 0 {
 		return out
 	}
+	ctx = readsCreateNothing(ctx)
 	key, mscope, err := d.resolveScope(ctx, scope)
 	if err != nil || d.ensureSchema(ctx, key) != nil {
 		return out

@@ -1316,6 +1316,13 @@ func (d *Document) executeGated(ctx context.Context, in docInput, raw json.RawMe
 	if err != nil {
 		return docFail("", err), nil
 	}
+	// A read creates no scope, the one it names or any other it consults. A write
+	// reached from inside a read's context is a write all the same.
+	if documentOpReadsOnly(in) {
+		ctx = readsCreateNothing(ctx)
+	} else {
+		ctx = sqlmem.ScopesMayBeCreated(ctx)
+	}
 	if err := d.ensureSchema(ctx, key); err != nil {
 		return errFrom("document: schema init: "+err.Error(), err), nil
 	}
@@ -1793,9 +1800,25 @@ func direntTenant(ctx context.Context) string { return tools.RunIdentity(ctx).Te
 func (d *Document) docSQL() *sqlmem.Manager { return d.SqlMem.DocPlane() }
 
 func (d *Document) ensureSchema(ctx context.Context, key sqlmem.ScopeKey) error {
+	// A read of a scope that does not exist is answered by the stand-in, which
+	// needs the tables as any scope does (sqlmem.ReadsCreateNothing).
+	standIn, absent, err := d.docSQL().StandIn(ctx, key)
+	if err != nil {
+		return err
+	}
+	if absent {
+		key, ctx = standIn, sqlmem.ScopesMayBeCreated(ctx)
+	}
 	return d.docSQL().EnsureStamped(ctx, key, docSchemaStamp(d.docSQL().Tier()), func() error {
 		return d.provisionSchema(provisioning(ctx), key)
 	})
+}
+
+// readsCreateNothing marks ctx as a read's: a scope with no documents reads as
+// empty and is not created. Every read outside the tool's own dispatch, which
+// does this itself, starts with it.
+func readsCreateNothing(ctx context.Context) context.Context {
+	return sqlmem.ReadsCreateNothing(ctx, documentTableNames)
 }
 
 // provisioningCtxKey marks a context as already inside schema provisioning.
@@ -1823,6 +1846,9 @@ func isProvisioning(ctx context.Context) bool {
 func (d *Document) reensureSchema(ctx context.Context, key sqlmem.ScopeKey) error {
 	if isProvisioning(ctx) {
 		return errAlreadyProvisioning
+	}
+	if standIn, absent, err := d.docSQL().StandIn(ctx, key); err == nil && absent {
+		d.docSQL().ForgetEnsured(standIn)
 	}
 	d.docSQL().ForgetEnsured(key)
 	return d.ensureSchema(ctx, key)
@@ -2837,6 +2863,7 @@ func (d *Document) boardChunk(ctx context.Context, scope, chunkID string) (board
 	}
 	// A missing chunk is told apart here: get_chunk's refusal of one carries no
 	// category of its own.
+	ctx = readsCreateNothing(ctx)
 	key, _, err := d.resolveScope(ctx, scope)
 	if err != nil {
 		return row, false, err
@@ -4355,6 +4382,7 @@ func (d *Document) readAsset(ctx context.Context, scope, chunkID, only string) (
 	if d.Store == nil || d.SqlMem == nil {
 		return "", nil, false, fmt.Errorf("Document asset: requires SQL Memory (it is off on this server; a Postgres store needs LOOMCYCLE_SQLMEM_PG_DSN)")
 	}
+	ctx = readsCreateNothing(ctx)
 	key, _, err := d.resolveScope(ctx, scope)
 	if err != nil {
 		return "", nil, false, err

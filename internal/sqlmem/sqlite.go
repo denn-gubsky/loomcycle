@@ -965,3 +965,6 @@ func (b *sqliteBackend) schemaStamped(context.Context, ScopeKey, string) (bool, 
 }
 
 func (b *sqliteBackend) stampSchema(context.Context, ScopeKey, string) error { return nil }
+
+// planeInUse: a stat is as cheap as a memo, so sqlite always looks.
+func (b *sqliteBackend) planeInUse(ScopeKey) bool { return false }

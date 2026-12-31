@@ -109,6 +109,16 @@ func DocumentCallReadsOnly(input json.RawMessage) bool {
 	if json.Unmarshal(input, &in) != nil {
 		return false
 	}
+	return in.readsOnly()
+}
+
+// documentOpReadsOnly is DocumentCallReadsOnly of a call already decoded.
+func documentOpReadsOnly(in docInput) bool {
+	return documentReadOnlyCall{Op: in.Op, Write: in.Write, CreatePlaceholder: in.CreatePlaceholder,
+		Propose: in.Propose, Mode: in.Mode}.readsOnly()
+}
+
+func (in documentReadOnlyCall) readsOnly() bool {
 	cond, ok := documentReadOnlyOps[in.Op]
 	if !ok {
 		return false

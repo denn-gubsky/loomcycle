@@ -143,7 +143,7 @@ func SourceSpansFor(ctx context.Context, sm *sqlmem.Manager, tenantID string,
 		`LEFT JOIN chunks sc ON sc.deleted_at IS NULL AND sc.id = src.to_id ` +
 		`WHERE m.natural_key IN (` +
 		strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",") + `)`
-	res, err := sm.Query(ctx, key, sm.Rebind(stmt), keys)
+	res, err := sm.Query(readsCreateNothing(ctx), key, sm.Rebind(stmt), keys)
 	if err != nil || res == nil {
 		return nil
 	}
