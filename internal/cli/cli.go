@@ -76,6 +76,8 @@ func PrintHelp(w io.Writer, metaToolCount int) {
 	fmt.Fprintln(w, "                                   own role/schema names (servers stopped)")
 	fmt.Fprintln(w, "  sqlmem new-installation          give a copied SQL Memory database its own")
 	fmt.Fprintln(w, "                                   names and roles (servers stopped)")
+	fmt.Fprintln(w, "  sqlmem drop-empty-profiles       drop the scopes that hold only a profile")
+	fmt.Fprintln(w, "                                   nobody edited (servers stopped; --apply)")
 	fmt.Fprintln(w, "  tokens rewrap [--config <y>]     list operator tokens minted before")
 	fmt.Fprintln(w, "                                   LOOMCYCLE_SECRET_KEY (writes nothing)")
 	fmt.Fprintln(w, "    [--def-id <id>@<fingerprint>]  then rewrap the named rows onto its pepper,")

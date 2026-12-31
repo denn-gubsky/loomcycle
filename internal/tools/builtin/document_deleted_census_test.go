@@ -44,6 +44,7 @@ var deletedCensusAllowed = map[string]deletedCensusAllow{
 	"document_ontology_fields.go|SELECT identity_key FROM chunks WHERE 1=0":                {why: "provisioning: a column probe"},
 	"document_editions.go|UPDATE chunks SET work_key = identity_key":                       {why: "provisioning: carries every row's work key"},
 	"document_memory_filter.go|SELECT count(*) FROM chunks WHERE 1=0":                      {why: "a table probe that must not depend on a newer column"},
+	"document_profile_cleanup.go|SELECT count(*) FROM documents":                           {why: "drop-empty-profiles: a deleted document can be restored, so a scope that has one is kept"},
 	"document_path_listing.go|SELECT 1 FROM documents LIMIT 1":                             {why: "a table probe that must not depend on a newer column"},
 	"pathrestore.go|SELECT 1 FROM documents WHERE id = ? LIMIT 1":                          {why: "snapshot restore: does the row exist at all; a deleted document's names are removed with it (RFC HW Q9)"},
 	"document.go|UPDATE documents SET type = (SELECT type FROM chunks WHERE id = ?)":       {why: "mirrors a root chunk's own row onto its document row"},

@@ -23,6 +23,9 @@ SQL Memory database stopped):
                            downgrade to a version without per-installation names)
   new-installation         give a copied SQL Memory database its own
                            installation id, names and roles
+  drop-empty-profiles      drop the scope of every user that holds only a User
+                           Profile nobody has edited; a dry run unless --apply
+                           (its own flags: drop-empty-profiles -h)
 
 Flags:
   --dsn <dsn>       the SQL Memory database (admin role), else
@@ -46,7 +49,7 @@ func RunSqlmem(args []string, version string, stdout, stderr io.Writer) int {
 	switch verb {
 	case "migrate-names", "new-installation":
 	default:
-		return fail(stderr, "unknown sqlmem verb %q (want migrate-names | new-installation)", verb)
+		return fail(stderr, "unknown sqlmem verb %q (want migrate-names | new-installation | drop-empty-profiles)", verb)
 	}
 	fs := flag.NewFlagSet("sqlmem "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
