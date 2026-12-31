@@ -1121,9 +1121,9 @@ func (s *Server) modeFor(tenant string) authz.Mode {
 
 // authenticate is the shared auth path for both interceptors (RFC L).
 // Open mode → pass through, once the call is local (openModeRefusal).
-// Otherwise resolve the bearer to a principal (stamped into the returned ctx so gRPC runs flow authoritatively
-// through RunOnce), falling back to the legacy constant-time AuthToken
-// compare when no resolver is wired.
+// Otherwise resolve the bearer to a principal (stamped into the returned ctx
+// so gRPC runs flow authoritatively through RunOnce), falling back to the
+// legacy constant-time AuthToken compare when no resolver is wired.
 func (s *Server) authenticate(ctx context.Context) (context.Context, error) {
 	// Open-mode decision, mirroring the HTTP middleware. No principal, so no
 	// set: every question is decided as compat, stamped as the HTTP
