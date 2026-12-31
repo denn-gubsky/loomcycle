@@ -59,7 +59,10 @@ var endAuthor = map[string]struct {
 	}, "user disabled"},
 	"deleted": {func(t *testing.T, e *aclResumeEnv) {
 		rec := httptest.NewRecorder()
-		e.srv.handleDeleteUser(rec, bodyReq("DELETE", "/v1/_users/author", "", userOperator("acme"), "subject", "author"))
+		// The fixture has an access-control resolver, so the delete asks the
+		// caller's compiled set, which the middleware puts on a real request.
+		req := bodyReq("DELETE", "/v1/_users/author", "", userOperator("acme"), "subject", "author")
+		e.srv.handleDeleteUser(rec, req.WithContext(e.principalCtxWith(t, "ops", auth.ScopeTenant)))
 		if rec.Code != http.StatusNoContent {
 			t.Fatalf("delete the author = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -189,11 +192,13 @@ func TestTriggerFire_ARecreatedSubjectDoesNotReviveTheDeletedAuthorsDefinitions(
 		if err != nil || len(subs) != 1 {
 			t.Fatalf("subscriptions = %+v, %v", subs, err)
 		}
-		if _, err := e.srv.subscriptionOwnerCtx(context.Background(), subs[0]); err == nil || !strings.Contains(err.Error(), "user deleted") {
+		// The ctx a sweep starts a walk under.
+		ctx := e.srv.subscriptionCtx(authz.WithMode(context.Background(), authz.ModeCompat), subs[0])
+		if _, err := e.srv.subscriptionOwnerCtx(ctx, subs[0]); err == nil || !strings.Contains(err.Error(), "user deleted") {
 			t.Errorf("the old promote: %v; want user deleted", err)
 		}
 		subs[0].PromotedAt = time.Now() // promoted again by the new account
-		if _, err := e.srv.subscriptionOwnerCtx(context.Background(), subs[0]); err != nil {
+		if _, err := e.srv.subscriptionOwnerCtx(ctx, subs[0]); err != nil {
 			t.Errorf("promoted by the new account: %v", err)
 		}
 	})
