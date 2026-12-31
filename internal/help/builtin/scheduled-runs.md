@@ -362,6 +362,14 @@ that slot like any other, as the owner. A run you start yourself with
 token instead, so it may be allowed or refused differently from the
 schedule's fires.
 
+A schedule starts runs, so outside a run the token that writes one needs
+`runs:create`, as `POST /v1/runs` does: `ScheduleDef` `create`, `fork`,
+`add_hook`, `remove_hook` and `retire` with `retired: false`, and the
+`run-now` and `resume` routes. A token without it gets **403**
+`insufficient_scope`; it may still read, pause and retire. `WebhookDef`
+follows the same rule. Inside a run the agent's `schedule_def_scopes`
+decide.
+
 ## Schedules restored from a snapshot
 
 A snapshot carries every schedule with its run state, so a restored

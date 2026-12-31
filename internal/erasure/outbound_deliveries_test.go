@@ -31,7 +31,7 @@ func enqueueDelivery(t *testing.T, st store.Store, tenant, user, id, state strin
 	if state == store.OutboundDeliveryQueued {
 		return
 	}
-	rows, err := st.OutboundDeliveryClaim(ctx, now, now, 100)
+	rows, err := st.OutboundDeliveryClaim(ctx, now, now, 100, store.OutboundDeliveryShare{})
 	if err != nil {
 		t.Fatal(err)
 	}

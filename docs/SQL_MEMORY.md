@@ -468,6 +468,18 @@ is defense-in-depth):
     and no role-switch can change that;
   - read host files / run programs — `COPY … TO/FROM PROGRAM`, `COPY … '/file'`,
     `pg_read_file`, `pg_ls_dir`, `lo_import`/`lo_export` are all denied;
+  - use advisory locks (`pg_advisory_…`, `pg_try_advisory_…`) or large objects
+    (`lo_create`, `lo_open`, `lowrite`, …) by name: both reach past the scope.
+    See *Shared functions* below for what a name check cannot see;
+  - call a core function that runs SQL given as text, which would hide any of
+    the above: the `query_to_xml` / `table_to_xml` / `schema_to_xml` /
+    `database_to_xml` / `cursor_to_xml` family, `ts_stat` and `ts_rewrite` (its
+    three-`tsquery` form too). Document `query_chunks` with `sql` refuses them as
+    well;
+  - write a denied name after a dot. Postgres runs `(x).fn` as `fn(x)`, so a
+    column of your own with the name of a denied function (`set_config`,
+    `ts_stat`, `lo_open`, …) cannot be written `t.set_config`: write it without
+    the table, or rename it;
   - load code or connect out — `CREATE EXTENSION` / `CREATE LANGUAGE` / `dblink`
     are denied;
   - escalate — the scope role is a member of no privileged role, and the
@@ -486,6 +498,10 @@ is defense-in-depth):
 - Per-scope role passwords are derived `HMAC(aux-admin-password, role-name)` (so
   every replica computes the same value without coordination); the agent has no
   network path to the aux DB regardless.
+- **Nothing of an agent's session is kept.** The connection an agent's
+  operation ran on is reset (`DISCARD ALL`) before it is used again, so an
+  advisory lock, a changed setting, a temporary table or a sequence's `currval`
+  lasts one operation, or one explicit transaction, and no longer.
 - **Known, content-safe metadata leak:** an agent can read the system catalogs
   (`pg_namespace`/`pg_roles`/`pg_largeobject_metadata`) and so *enumerate* other
   scopes' schema/role **names** and large-object oids in the same aux DB. No
@@ -545,7 +561,7 @@ SQL Memory database uses one version at a time, recorded as `names_version` in
 - **A new database** (no scope in it yet) starts at version 2. Do not let a
   server of an older loomcycle version touch it once a new one has started.
 - **An existing database** stays at version 1 after the upgrade. Old and new
-  servers derive the same names, so a rolling upgrade works as before.
+  servers derive the same names.
 
 **Do not serve a version 2 database with an older loomcycle.** A release from
 before per-installation names cannot read them: it would derive the legacy
@@ -656,6 +672,67 @@ CREATE SCHEMA sqlmem_ext;
 CREATE EXTENSION vector SCHEMA sqlmem_ext;
 GRANT USAGE ON SCHEMA sqlmem_ext TO PUBLIC;  -- only the type/operators; no data
 ```
+
+### Shared functions (REQUIRED once, on existing installs too)
+
+Postgres lets every role call the advisory-lock and large-object functions.
+Advisory locks are one table for the whole database server: an agent could fill
+it, or hold the locks the runtime provisions scopes under. A large object is in
+no schema, so it counts toward no quota. The runtime refuses these functions by
+name, but a check of names is only as good as its list, and a function body can
+build a call as text past any list. (The Memory tool also refuses `CREATE
+FUNCTION`; a function made before that check, or by an operator, stays.) Taking
+the functions away from `PUBLIC` in the SQL Memory database bounds these calls in
+the database itself.
+
+> **Until this is done, one agent's SQL that gets past the name checks can stop
+> the whole database server.** A single operation can fill the server's lock
+> table, and repeat it. Sessions on the server then fail with *out of shared
+> memory*, the main store's too if it is on the same server. Resetting the
+> connection afterwards does not prevent it.
+>
+> **The revoke does not end every way to fill that table.** Ordinary table locks
+> share it, so an agent that opens a transaction and creates thousands of tables
+> can still fill it (about 7,500 with Postgres's default settings). A database
+> server of its own for SQL Memory keeps the main store out of reach of both.
+
+Postgres lets only a superuser do it, and the admin role above is not one. Run
+this once as a superuser. It is safe on a database in use and needs no restart
+of the server to take effect:
+
+```sql
+\connect loomcycle_sqlmem
+BEGIN;
+-- The runtime's own locks. Without this line the server does not start.
+GRANT EXECUTE ON FUNCTION pg_advisory_lock(bigint), pg_advisory_unlock(bigint), pg_advisory_xact_lock(bigint)
+  TO loomcycle_sqlmem;
+DO $$
+DECLARE f regprocedure;
+BEGIN
+  FOR f IN
+    SELECT p.oid FROM pg_catalog.pg_proc p
+     WHERE p.pronamespace = 'pg_catalog'::regnamespace
+       AND (p.proname ~ '^pg_(try_)?advisory_'
+            OR p.proname IN ('lo_creat', 'lo_create', 'lo_from_bytea', 'lo_open',
+                             'lo_put', 'lowrite', 'lo_truncate', 'lo_truncate64'))
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
+  END LOOP;
+END $$;
+COMMIT;
+```
+
+- Until it is done, the server logs an error at start that carries these
+  statements for your role, and `/healthz` lists it under `warnings`. Both are
+  read at start, so they go away at the next restart after the revoke.
+- If the DSN's role **is** a superuser, the runtime does this itself at every
+  start where it is still needed. It leaves a database that also holds a main
+  store alone (one with a `schema_migrations` table), and logs the error: give
+  SQL Memory a database of its own.
+- Dropping a scope removes the large objects its roles own, including any made
+  before this.
+
+### Connect the runtime
 
 Then point the runtime at it (keep the DSN in `.env.local`, not yaml):
 

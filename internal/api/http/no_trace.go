@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/deltabuf"
 	"github.com/denn-gubsky/loomcycle/internal/errclassify"
@@ -99,12 +100,19 @@ func (m *runModes) noTrace(ctx context.Context, st store.Store, runID string) bo
 // may land up to deltabuf.Window ahead of it.
 type traceFilterStore struct {
 	store.Store
-	modes  *runModes
-	deltas *deltabuf.Buffer
+	modes *runModes
+	// written is notified, keyed by run id, after a run's event or end is
+	// stored through this handle, so a stream tailing the run on this replica
+	// (tailRunEvents) reads it at once instead of on its next poll. The
+	// Channel tool's bus type, but an instance of its own with no backplane:
+	// a channel's name cannot reach it, and an append is never fanned out.
+	written *channels.Bus
+	deltas  *deltabuf.Buffer
 }
 
 func newTraceFilterStore(st store.Store) *traceFilterStore {
-	t := &traceFilterStore{Store: st, modes: newRunModes()}
+	// written is set before the buffer that notifies it exists.
+	t := &traceFilterStore{Store: st, modes: newRunModes(), written: channels.NewBus()}
 	t.deltas = deltabuf.New(t.storeEvent)
 	return t
 }
@@ -218,7 +226,11 @@ func (t *traceFilterStore) storeEvent(ctx context.Context, runID string, eventTy
 	} else if eventType == string(providers.EventSpawnChildResult) {
 		payload = t.withoutNoTraceChildResult(ctx, payload)
 	}
-	return t.Store.AppendEvent(ctx, runID, eventType, payload)
+	err := t.Store.AppendEvent(ctx, runID, eventType, payload)
+	if err == nil {
+		t.written.Notify(runID)
+	}
+	return err
 }
 
 // notRetainedChildOutput is what a parent's record keeps of a no-trace
@@ -270,7 +282,11 @@ func (t *traceFilterStore) FinishRun(ctx context.Context, runID string, status s
 		usage.Result = notRetainedResult(usage.Result)
 		errMsg = safeErrorText(errMsg)
 	}
-	return t.Store.FinishRun(ctx, runID, status, stopReason, usage, errMsg)
+	err := t.Store.FinishRun(ctx, runID, status, stopReason, usage, errMsg)
+	if err == nil {
+		t.written.Notify(runID)
+	}
+	return err
 }
 
 // eventMarkerRecord is what is stored in place of a no-trace run's event.

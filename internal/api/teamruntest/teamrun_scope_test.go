@@ -199,7 +199,7 @@ func TestTeamRun_OperatorsAreUnchanged(t *testing.T) {
 func TestTeamRun_GRPCHoldsAMemberAtTheOpNotTheRPC(t *testing.T) {
 	e := newEnv(t, false)
 	bob := e.mint("bob", auth.ScopeRunsRead)
-	o := e.teamGRPC(bob, runSolo)
+	o := e.defGRPC("teamdef", bob, runSolo)
 	if !o.forbidden || o.atRoute || !strings.Contains(o.text, "op=run") {
 		t.Errorf("run: forbidden=%v atRoute=%v %q; want the per-op refusal", o.forbidden, o.atRoute, o.text)
 	}

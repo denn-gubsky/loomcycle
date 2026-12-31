@@ -437,7 +437,7 @@ The default is open (`member`) while at most one principal can use the deploymen
 
 1. Read the start log. It names the value in effect, and every definition in force whose code no operator is known to have stored. `loomcycle doctor`, the Web UI's Health page and `GET /v1/_code_authoring` (admin) show the same list. Every body stored before the upgrade is listed, with the author `unknown`, also one you stored yourself: nothing recorded who wrote it. Read each body: retire it, or save it again as the operator, which vouches for it.
 2. If you are alone again on a deployment that had several principals, set `LOOMCYCLE_CODEJS_AUTHORING=member` to store code from your agents' runs as before. If tenant operators must store code, set `LOOMCYCLE_CODEJS_AUTHORING=tenant`. `member` restores the earlier behaviour, runs included. Read the "code-js bodies are bounded in time, not in memory" property in [`SECURITY.md`](../SECURITY.md) first: a body can end the process every tenant shares. Otherwise move the code to yaml, or have an admin store it.
-3. Set the same value on every replica. During a rolling upgrade a replica of the old version still accepts code from everyone.
+3. Set the same value on every replica. A replica still on the old version accepts code from everyone, so upgrade every replica together.
 4. An access-control deny of `author` on `def:agent/*` or `def:hook/*` still narrows this. Under `LOOMCYCLE_ACL=shadow` (what the TrueNAS compose sets) such a deny refuses nothing, while this check holds in every mode.
 
 ## 5. Step by step, by area

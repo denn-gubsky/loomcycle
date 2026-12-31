@@ -350,10 +350,10 @@ func entrySize(fi os.FileInfo) int64 {
 	return 0
 }
 
-// editGrowth is how many bytes an edit adds to its file: the replacements
-// it would make times the growth of each. An edit that will fail (no file,
-// no match, over the edit cap) adds nothing; fsops.Edit refuses it. The
-// file is opened through fsops, which never opens a FIFO or a device.
+// editGrowth is how many bytes an edit adds to its file, counted without
+// building the result. An edit that will fail (no file, no match, a file or a
+// result over the edit cap) adds nothing; fsops.Edit refuses it. The file is
+// opened through fsops, which never opens a FIFO or a device.
 func editGrowth(v *fsops.VolumeFS, parent *os.Root, base string, fi os.FileInfo, in workspace.EditArgs) int64 {
 	if fi == nil || !fi.Mode().IsRegular() || fi.Size() > fsops.DefaultEditMaxBytes {
 		return 0
@@ -367,9 +367,9 @@ func editGrowth(v *fsops.VolumeFS, parent *os.Root, base string, fi os.FileInfo,
 	if err != nil {
 		return 0
 	}
-	_, n, err := fsops.Replace(string(body), in.OldString, in.NewString, in.ReplaceAll)
-	if err != nil {
+	_, size, err := fsops.MeasureReplace(string(body), in.OldString, in.NewString, in.ReplaceAll)
+	if err != nil || size > fsops.DefaultEditMaxBytes {
 		return 0
 	}
-	return int64(n) * int64(len(in.NewString)-len(in.OldString))
+	return size - int64(len(body))
 }

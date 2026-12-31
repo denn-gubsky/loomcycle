@@ -156,6 +156,12 @@ tools it matches, its body, its fail mode and timeout.
   signs every call — see *Verifying a delivery*. A literal secret is refused.
   Unless you are an admin, it must be a tenant-level credential of your own
   tenant, and one restricted by `allowed_urls` must cover `body.url`.
+- A literal value in `body.headers` is answered to nobody: `get`, `list` and
+  the answer of a write show `[literal value hidden by loomcycle]` instead, in
+  every version. `$cred:` and `${...}` references are shown as written; prefer
+  them. Send the mask back in a `fork` to keep the stored value; anywhere else
+  it is refused. Only an operator may fork a stored literal to another `url`.
+  The `url` itself is not masked: keep secrets out of it.
 - `root_metadata_keys` lists keys of the top run's metadata to send (see *What
   the run was started for*). Not for `channel_publish`.
 - `description` is what someone the hook stops is told about it; the body and

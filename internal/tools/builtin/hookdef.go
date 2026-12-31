@@ -81,6 +81,8 @@ type HookDef struct {
 const hookDefDescription = `Author, fork, promote, retire, delete and inspect hook definitions. ` +
 	`A HookDef is one reusable hook — the event it answers, the tools it matches, its body (code-js or a webhook URL), ` +
 	`its fail mode and timeout. It fires on nothing by itself: an agent definition, a team definition or a run names it. ` +
+	`A literal value in body.headers is never answered: it reads "` + literalCredentialMask + `" ($cred: and ${...} references stay readable). ` +
+	`Send the mask back in a fork to keep the stored value; anywhere else it is refused. Only an operator may fork a stored literal to another url. ` +
 	`Operations: create, fork, get, list, promote, retire, verify, delete.`
 
 const hookDefInputSchema = `{
@@ -187,6 +189,9 @@ func (h *HookDef) execCreate(ctx context.Context, in hookDefInput) (tools.Result
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
+	if err := settleHookLiterals(ctx, &def, hooks.Def{}, tools.RunIdentity(ctx).TenantID); err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
 	return h.write(ctx, "create", in, "", def, true)
 }
 
@@ -228,6 +233,13 @@ func (h *HookDef) execFork(ctx context.Context, in hookDefInput) (tools.Result, 
 	}
 	def, err := h.buildDefinition(parent.Definition, in.Overlay)
 	if err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	var parentDef hooks.Def
+	if err := json.Unmarshal(parent.Definition, &parentDef); err != nil {
+		return errResult(fmt.Sprintf("fork: parse parent definition: %s", err)), nil
+	}
+	if err := settleHookLiterals(ctx, &def, parentDef, parent.TenantID); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	return h.write(ctx, "fork", in, parent.DefID, def, false)
@@ -731,7 +743,8 @@ func hookDefRowResponseMap(row store.HookDefRow) map[string]any {
 		"retired":             row.Retired,
 		"content_sha256":      row.ContentSHA256,
 		"tenant_id":           row.TenantID,
-		"definition":          row.Definition,
+		// Literal header values are masked for every caller.
+		"definition": readableHookDefinition(row.Definition),
 	}
 }
 

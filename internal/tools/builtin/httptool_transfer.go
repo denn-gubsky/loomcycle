@@ -36,12 +36,14 @@ const (
 // transferClient is an http.Client on the HTTP tool's dialer. Its response
 // header timeout is the HTTP tool's; the body may take longer, bounded by the
 // caller's context. seen, when not nil, is shown every redirect target before
-// it is judged: a Location often carries a token of its own.
+// it is judged: a Location often carries a token of its own. The transport is
+// this client's own, so the caller must defer CloseIdleConnections.
 func (h *HTTP) transferClient(ctx context.Context, rule redirectRule, seen func(*url.URL)) *http.Client {
 	return &http.Client{
 		Transport: h.withUserAgent(&http.Transport{
 			DialContext:           h.dialContext,
 			ResponseHeaderTimeout: h.timeout(),
+			IdleConnTimeout:       callIdleConnTimeout,
 		}),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if seen != nil {

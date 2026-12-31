@@ -7,6 +7,19 @@
 groups:
   - name: loomcycle
     rules:
+      - alert: LoomcycleReplicaDown
+        # `job` is the scrape job of ../prometheus.yml; change it here if
+        # yours differs. The second clause fires when no target is left at
+        # all. A scrape token that stopped working also trips this, and it
+        # fires for good where nothing scrapes a job named `loomcycle`.
+        expr: up{job="loomcycle"} == 0 or absent(up{job="loomcycle"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot scrape loomcycle ({{ $labels.instance }})"
+          description: "The replica is down or unreachable, or the scrape is refused. A replica that is up but not ready still answers: probe /readyz for that."
+
       - alert: LoomcycleRunFailureRateHigh
         # Counted in-process: right under any trace sampling ratio. The
         # second clause keeps a tenant with a handful of runs from paging.
@@ -22,6 +35,25 @@ groups:
         annotations:
           summary: "More than 10% of tenant {{ $labels.tenant }}'s runs fail"
           description: "Look at the failed runs' traces (status ERROR) or the runs list in the Web UI."
+
+      - alert: LoomcycleProviderErrorRateHigh
+        # The provider's side: overloaded (529, 503), any other 5xx, timeouts
+        # and network failures. Rate limits have their own rule below, and
+        # client_error (a bad key or request) is not counted. The outcome is
+        # of the HTTP response, so an error a provider sends inside a 200
+        # stream is missed.
+        expr: |
+          (
+            sum by (provider) (rate(loomcycle_provider_requests_total{outcome=~"overloaded|server_error|timeout|network"}[10m]))
+              / sum by (provider) (rate(loomcycle_provider_requests_total[10m]))
+          ) > 0.20
+          and sum by (provider) (rate(loomcycle_provider_requests_total[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 20% of requests to {{ $labels.provider }} fail"
+          description: "Check the provider's status and the network path to it. A fallback candidate keeps runs going."
 
       - alert: LoomcycleProviderRateLimited
         expr: |
@@ -69,6 +101,16 @@ groups:
           severity: warning
         annotations:
           summary: "Memory consolidation ({{ $labels.backend }}) has work waiting and its latest pass is more than 6 hours behind"
+
+      - alert: LoomcycleAuditUnrecorded
+        # Above 0, not increase(): the series first appears at 1, which
+        # increase() does not count. It stays until the replica restarts.
+        expr: sum by (instance, action) (loomcycle_audit_unrecorded_total) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} took access away ({{ $labels.action }}) without writing its audit record ahead"
+          description: "The audit store failed. Check the database and the log (errors), and that the audit trail holds the change (its record is retried after it)."
 
       - alert: LoomcycleSpansDropped
         expr: increase(loomcycle_otel_spans_dropped_total[10m]) > 0
