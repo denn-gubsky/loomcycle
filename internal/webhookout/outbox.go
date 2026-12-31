@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -33,7 +34,7 @@ import (
 
 // OutboxStore is what the worker needs of the store. store.Store satisfies it.
 type OutboxStore interface {
-	OutboundDeliveryClaim(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.OutboundDelivery, error)
+	OutboundDeliveryClaim(ctx context.Context, now, leaseUntil time.Time, limit int, share store.OutboundDeliveryShare) ([]store.OutboundDelivery, error)
 	OutboundDeliverySettle(ctx context.Context, deliveryID, leaseToken string, s store.OutboundDeliverySettlement) (bool, error)
 	OutboundDeliveryPurgeFinished(ctx context.Context, before time.Time, limit int) (int, error)
 	OutboundWebhookDefGet(ctx context.Context, tenantID, defID string) (store.OutboundWebhookDefRow, error)
@@ -49,7 +50,9 @@ type OutboxConfig struct {
 	// Webhook tool's calls use, so a webhook has one allowance per replica.
 	// Nil: a limiter of the outbox's own.
 	Limiter *Limiter
-	// Concurrency bounds the deliveries attempted at once. Default 8.
+	// Concurrency bounds the deliveries attempted at once, on this replica.
+	// One tenant has at most half of them (see tenantShare), so the default,
+	// 16, lets a tenant alone in the queue make 8 attempts at once.
 	Concurrency int
 	// Lease is how long a claim holds. It must outlast one attempt (at most
 	// config.MaxOutboundTimeoutMS). Default 3 minutes.
@@ -72,12 +75,15 @@ type Outbox struct {
 	cfg  OutboxConfig
 	wake chan struct{}
 	sem  chan struct{}
+
+	mu       sync.Mutex
+	inFlight map[string]int // tenant -> attempts in progress here
 }
 
 // NewOutbox returns an Outbox with cfg's defaults filled in.
 func NewOutbox(cfg OutboxConfig) *Outbox {
 	if cfg.Concurrency <= 0 {
-		cfg.Concurrency = 8
+		cfg.Concurrency = 16
 	}
 	if cfg.Lease <= 0 {
 		cfg.Lease = 3 * time.Minute
@@ -94,7 +100,36 @@ func NewOutbox(cfg OutboxConfig) *Outbox {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	return &Outbox{cfg: cfg, wake: make(chan struct{}, 1), sem: make(chan struct{}, cfg.Concurrency)}
+	return &Outbox{cfg: cfg, wake: make(chan struct{}, 1), sem: make(chan struct{}, cfg.Concurrency), inFlight: map[string]int{}}
+}
+
+// tenantShare is how many attempts one tenant may have in progress here: half
+// the slots, at least one. An endpoint that never answers holds a slot for its
+// whole timeout, so without a bound one tenant's backlog for it would hold
+// every slot, and every other tenant's deliveries would wait behind it.
+//
+// The bound holds even when nobody else is waiting: a slot lent to a hanging
+// endpoint cannot be taken back when another tenant's delivery arrives.
+func (o *Outbox) tenantShare() store.OutboundDeliveryShare {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return store.OutboundDeliveryShare{PerTenant: max(1, cap(o.sem)/2), InFlight: maps.Clone(o.inFlight)}
+}
+
+func (o *Outbox) begin(tenant string) {
+	o.sem <- struct{}{}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.inFlight[tenant]++
+}
+
+func (o *Outbox) end(tenant string) {
+	o.mu.Lock()
+	if o.inFlight[tenant]--; o.inFlight[tenant] <= 0 {
+		delete(o.inFlight, tenant)
+	}
+	o.mu.Unlock()
+	<-o.sem
 }
 
 // Kick wakes the worker without waiting: a delivery was just queued on this
@@ -129,7 +164,8 @@ func (o *Outbox) Run(ctx context.Context) {
 	}
 }
 
-// drain claims and attempts due rows until none is due or every slot is busy.
+// drain claims and attempts due rows until none is due, every slot is busy, or
+// only tenants at their share have rows waiting.
 func (o *Outbox) drain(ctx context.Context, wg *sync.WaitGroup) {
 	for ctx.Err() == nil {
 		free := cap(o.sem) - len(o.sem)
@@ -137,7 +173,7 @@ func (o *Outbox) drain(ctx context.Context, wg *sync.WaitGroup) {
 			return
 		}
 		now := o.cfg.Now()
-		rows, err := o.cfg.Store.OutboundDeliveryClaim(ctx, now, now.Add(o.cfg.Lease), free)
+		rows, err := o.cfg.Store.OutboundDeliveryClaim(ctx, now, now.Add(o.cfg.Lease), free, o.tenantShare())
 		if err != nil {
 			if ctx.Err() == nil {
 				o.cfg.Logger.WarnContext(ctx, "outbound webhooks: claiming deliveries failed", "err", err)
@@ -148,11 +184,11 @@ func (o *Outbox) drain(ctx context.Context, wg *sync.WaitGroup) {
 			return
 		}
 		for _, d := range rows {
-			o.sem <- struct{}{}
+			o.begin(d.TenantID)
 			wg.Add(1)
 			safego.Go(ctx, "outbound-webhook-delivery", func() {
 				defer wg.Done()
-				defer func() { <-o.sem }()
+				defer o.end(d.TenantID)
 				o.Process(ctx, d)
 			})
 		}

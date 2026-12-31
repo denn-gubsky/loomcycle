@@ -1062,8 +1062,33 @@ func (s *Server) StreamAuthInterceptor() googlegrpc.StreamServerInterceptor {
 		if err := enforceScope(authedCtx, info.FullMethod); err != nil {
 			return err
 		}
+		if _, ok := auth.PrincipalFromContext(authedCtx); ok {
+			authedCtx = connector.WithStreamReauth(authedCtx, s.streamReauth(ss.Context(), info.FullMethod))
+		}
 		// Carry the principal-bearing ctx into the stream handler.
 		return handler(srv, &principalStream{ServerStream: ss, ctx: lcotel.WithRunTrigger(authedCtx, lcotel.TriggerGRPC)})
+	}
+}
+
+// streamReauth is the re-check of one stream's credential: the bearer its call
+// carried still resolves, and still holds the RPC's scope. It does not go
+// through the auth guard: the bearer was admitted when the call opened, and an
+// address paused for somebody else's wrong bearers must not end it.
+func (s *Server) streamReauth(call context.Context, fullMethod string) connector.StreamReauth {
+	return func(ctx context.Context) (context.Context, error) {
+		bearer, ok := bearerFromMetadata(call)
+		if !ok || s.principalResolver == nil {
+			return nil, status.Error(codes.Unauthenticated, "missing authorization header")
+		}
+		p, ok := s.principalResolver(ctx, bearer)
+		if !ok {
+			return nil, status.Error(codes.Unauthenticated, "invalid bearer token")
+		}
+		ctx = auth.WithPrincipal(authz.WithMode(ctx, s.modeFor(p.TenantID)), p)
+		if err := enforceScope(ctx, fullMethod); err != nil {
+			return nil, err
+		}
+		return ctx, nil
 	}
 }
 

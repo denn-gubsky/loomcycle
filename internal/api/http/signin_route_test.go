@@ -1,6 +1,9 @@
 package http
 
 import (
+	"bufio"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -116,5 +119,57 @@ func TestSignIn_ARefusalIsHeldAndAnAcceptedOneIsNot(t *testing.T) {
 				t.Errorf("answered after %v: an accepted sign-in must not wait", took)
 			}
 		})
+	}
+}
+
+// A POST anyone may send is answered though its body never arrives, whether
+// its handler reads the body or not: a sender that stalls must not hold a
+// connection (the server has no ReadTimeout).
+func TestPublicPosts_AStalledBodyIsCutOff(t *testing.T) {
+	f := newGateFixture(t)
+	f.srv.bodyReadTimeout = 200 * time.Millisecond
+	srv := httptest.NewServer(f.srv.Mux())
+	t.Cleanup(srv.Close)
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range routeRe.FindAllStringSubmatch(string(src), -1) {
+			path, post := strings.CutPrefix(m[1], "POST ")
+			if !post || strings.Contains(m[2], "s.authMiddleware(") {
+				continue
+			}
+			n++
+			t.Run(path, func(t *testing.T) {
+				t.Parallel()
+				conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: same-origin\r\n%s: 1\r\n"+
+					"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 1000\r\n\r\na=",
+					strings.ReplaceAll(path, "{gate}", "local"), uiRequestHeader)
+				// A safety net, not a measurement.
+				_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+				resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+				if err != nil {
+					t.Fatalf("no answer while the body is outstanding: %v", err)
+				}
+				resp.Body.Close()
+			})
+		}
+	}
+	if n < 15 {
+		t.Errorf("%d public POST routes found, want at least 15", n)
 	}
 }

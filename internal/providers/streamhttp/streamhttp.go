@@ -41,6 +41,13 @@ const (
 	// tokens are normal. 90 seconds gives a safety margin without
 	// keeping a fully-stalled connection forever.
 	DefaultIdleTimeout = 90 * time.Second
+
+	// maxIdleConns is how many idle connections a client keeps, in all and to
+	// one host: a driver talks to one host. Go's per-host default is 2, so an
+	// HTTP/1.1 backend (a local model server, one connection per call in
+	// flight) was reconnected to on most calls above two at once. Vendors on
+	// HTTP/2 share one connection and are not affected.
+	maxIdleConns = 100
 )
 
 // Options configures the timeouts a driver applies to its provider HTTP
@@ -84,7 +91,8 @@ func NewClient(headerTimeout time.Duration) *http.Client {
 			ResponseHeaderTimeout: headerTimeout,
 			// Defaults from http.DefaultTransport for the rest:
 			Proxy:                 http.ProxyFromEnvironment,
-			MaxIdleConns:          100,
+			MaxIdleConns:          maxIdleConns,
+			MaxIdleConnsPerHost:   maxIdleConns,
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,

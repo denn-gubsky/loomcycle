@@ -12,7 +12,7 @@ fails the build when one names a metric that is no longer emitted.
 | `grafana/dashboards/loomcycle-genai.json` | Model calls: the OpenTelemetry GenAI semantic-convention histograms (`gen_ai.client.operation.duration`, `gen_ai.client.token.usage`, OTLP only) beside loomcycle's own time-to-first-token and model-call series. |
 | `grafana/provisioning/dashboards.yaml` | Grafana provisioning for the two dashboards. |
 | `prometheus/prometheus.yml` | Scrapes `/metrics` with a `metrics:read` token from a file (`credentials_file`), and loads the rules. |
-| `prometheus/rules/loomcycle-alerts.yml` | Run failure rate, provider rate-limited ratio, queue saturated for 5 minutes, database pool waits, consolidation lag, dropped spans, token budget at 90 %. |
+| `prometheus/rules/loomcycle-alerts.yml` | Replica not scraped, run failure rate, provider error ratio, provider rate-limited ratio, a change with no audit record, queue saturated for 5 minutes, database pool waits, consolidation lag, dropped spans, token budget at 90 %. |
 | `alloy/config.alloy` | Grafana Alloy receiving OTLP from loomcycle behind a bearer check, tail-sampling traces (keep every failed run and every run slower than 30 s, 10 % of the rest) into Tempo, and forwarding OTLP metrics to Prometheus. |
 
 ## Metrics: /metrics or OTLP

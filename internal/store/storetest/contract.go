@@ -10981,12 +10981,33 @@ func testTeamDefActivePointerCarriesItsPromoter(t *testing.T, s store.Store) {
 		return got != nil && *got == want
 	}
 
+	promotedAt := func() time.Time {
+		t.Helper()
+		names, err := s.TeamDefListNames(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range names {
+			if n.Name == "team-promoter" {
+				return n.ActivePromotedAt
+			}
+		}
+		t.Fatal("team-promoter not in the name listing")
+		return time.Time{}
+	}
+
 	row, err := s.TeamDefCreate(ctx, mkTeamDef("td-prom-1", "team-promoter", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if at := promotedAt(); !at.IsZero() {
+		t.Errorf("never promoted, but listed as promoted at %v", at)
+	}
 	if err := s.TeamDefSetActive(ctx, "", "team-promoter", row.DefID, "a_promoter", confined); err != nil {
 		t.Fatal(err)
+	}
+	if at := promotedAt(); at.Before(row.CreatedAt.Truncate(time.Microsecond)) || at.After(time.Now()) {
+		t.Errorf("listed as promoted at %v, want now", at)
 	}
 	if listed, snap := activePromoter("team-promoter"); !same(listed, confined) || !same(snap, confined) {
 		t.Errorf("after a confined promote: listed %+v, snapshot %+v, want %+v on both", listed, snap, confined)
@@ -12938,6 +12959,11 @@ func testScheduleRunStateListDueCarriesOwnerAndProvenance(t *testing.T, s store.
 	got := map[string]store.ScheduleDueRow{}
 	for _, d := range due {
 		got[d.DefID] = d
+	}
+	for id, d := range got {
+		if row, err := s.ScheduleDefGet(ctx, id); err != nil || d.CreatedAt.IsZero() || !d.CreatedAt.Equal(row.CreatedAt) {
+			t.Errorf("%s due row created_at = %v, want the def's %v (%v)", id, d.CreatedAt, row.CreatedAt, err)
+		}
 	}
 	if d, ok := got["sd-due-owned"]; !ok || d.OwnerTenantID != "acme" || d.BootstrappedFromStatic {
 		t.Errorf("tenant-owned row (listed %v): owner %q bootstrapped %v, want acme false", ok, d.OwnerTenantID, d.BootstrappedFromStatic)

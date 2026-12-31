@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	a2asdk "github.com/a2aproject/a2a-go/v2/a2a"
 	a2agrpc "github.com/a2aproject/a2a-go/v2/a2agrpc/v1"
@@ -16,6 +17,7 @@ import (
 	"google.golang.org/grpc"
 
 	bridge "github.com/denn-gubsky/loomcycle/internal/a2a"
+	"github.com/denn-gubsky/loomcycle/internal/api/bodydeadline"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -131,6 +133,10 @@ type Server struct {
 	// card, rather than serve a body-spoofable tenancy boundary. (A proper
 	// gRPC tenant interceptor is future work.)
 	grpcEnabled bool
+
+	// bodyReadTimeout is how long a binding request's body may take to arrive
+	// (capBody); zero is bodydeadline.Default.
+	bodyReadTimeout time.Duration
 }
 
 // New builds the A2A server from the active A2AServerCardDef named in
@@ -311,8 +317,8 @@ func (s *Server) Mount(mux *http.ServeMux, adminAuth func(http.Handler) http.Han
 	// JSON-RPC handler needs no stripping (it is a single endpoint with
 	// no sub-routing). StripPrefix runs INSIDE hostTenantWrap so the
 	// host-derived tenant is still attached.
-	mux.Handle(pathREST+"/", s.hostTenantWrap(s.withClient(capBody(http.StripPrefix(pathREST, rest)))))
-	mux.Handle(pathJSONRPC, s.hostTenantWrap(s.withClient(capBody(jsonrpc))))
+	mux.Handle(pathREST+"/", s.hostTenantWrap(s.withClient(s.capBody(http.StripPrefix(pathREST, rest)))))
+	mux.Handle(pathJSONRPC, s.hostTenantWrap(s.withClient(s.capBody(jsonrpc))))
 
 	if adminAuth != nil {
 		mux.Handle("GET "+pathWellKnown+"/extended", adminAuth(http.HandlerFunc(s.handleExtendedCard)))
@@ -341,10 +347,13 @@ const maxA2ABodyBytes = 1 << 20
 // capBody wraps a binding handler so the request body is bounded BEFORE the
 // SDK's unbounded json.NewDecoder reads it — the binding endpoints are
 // unauthenticated at the transport layer (auth is an SDK interceptor that
-// runs after decode), so this bounds memory for an unauthenticated caller.
-func capBody(next http.Handler) http.Handler {
+// runs after decode), so this bounds memory for an unauthenticated caller, and
+// how long a body that never arrives holds the connection. The body is read to
+// its end first: the decoder may stop before it, and the deadline would then
+// still stand when a stream makes its first write, and cut it.
+func (s *Server) capBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, maxA2ABodyBytes)
+		bodydeadline.Buffer(w, r, maxA2ABodyBytes, s.bodyReadTimeout)
 		next.ServeHTTP(w, r)
 	})
 }

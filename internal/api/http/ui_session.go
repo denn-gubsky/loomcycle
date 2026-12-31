@@ -705,7 +705,7 @@ func (s *Server) sessionPrincipal(r *http.Request, id []byte) (auth.Principal, u
 		}
 		return auth.Principal{}, uiAuth{}, false
 	}
-	if now.Sub(row.LastSeenAt) >= sessionTouchEvery {
+	if now.Sub(row.LastSeenAt) >= sessionTouchEvery && !isStreamRecheck(ctx) {
 		idle := now.Add(policy.SessionIdle())
 		if idle.After(row.AbsoluteExpiresAt) {
 			idle = row.AbsoluteExpiresAt

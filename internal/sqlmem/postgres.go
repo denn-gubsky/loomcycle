@@ -119,6 +119,9 @@ type postgresBackend struct {
 	// tempLimitMissing is set once the admin role was refused temp_file_limit
 	// on a scope role (sticky): scopes then run with the server's own limit.
 	tempLimitMissing atomic.Bool
+	// sharedFnsOpen: scope roles may call the shared functions
+	// (revokeSharedFns); read once at boot.
+	sharedFnsOpen bool
 }
 
 // tempFileLimitWarning is what health reports while the grant is missing.
@@ -126,10 +129,14 @@ const tempFileLimitWarning = "sql memory: temp_file_limit is not set on scope ro
 
 // warnings lists what an operator should fix; health and the Manager report it.
 func (b *postgresBackend) warnings() []string {
+	var out []string
 	if b.tempLimitMissing.Load() {
-		return []string{tempFileLimitWarning}
+		out = append(out, tempFileLimitWarning)
 	}
-	return nil
+	if b.sharedFnsOpen {
+		out = append(out, sharedFnsWarning)
+	}
+	return out
 }
 
 // pgVectorExtSchema is the dedicated schema the operator installs pgvector into
@@ -211,6 +218,13 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 		_ = admin.Close()
 		return nil, err
 	}
+	sharedFnsOpen, remedy, err := revokeSharedFns(pingCtx, admin)
+	if err != nil {
+		slog.Error("sqlmem: could not check or revoke the shared functions", "err", err)
+	}
+	if sharedFnsOpen {
+		slog.Error(sharedFnsWarning, "database", baseCfg.Database, "remedy", remedy)
+	}
 	host, _ := os.Hostname()
 	shared := validateSharedSchemas(pingCtx, admin, cfg.SharedSchemas)
 	b := &postgresBackend{
@@ -220,6 +234,7 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 		secret:        []byte(baseCfg.Password),
 		vectors:       vectors,
 		sharedSchemas: shared,
+		sharedFnsOpen: sharedFnsOpen,
 		provisioned:   make(map[string]bool),
 		provLocks:     make(map[string]*sync.Mutex),
 		scopes:        make(map[string]*scopeConn),
@@ -774,9 +789,10 @@ const pgMaxBodyHeadroom = 1 << 20
 // are earlier, clearer refusals. pgconn closes a connection whose read
 // failed, and database/sql then discards it.
 //
-// The limit is put back on release: the same pool serves the runtime's own
-// reads (snapshot dumps, the Document tool's image bytes), which are not held
-// to it.
+// On release the limit is put back (the same pool serves the runtime's own
+// reads, snapshot dumps and the Document tool's image bytes, which are not held
+// to it) and the session is reset (resetAgentConn). The caller has ended its
+// transaction by then.
 func (b *postgresBackend) agentConn(ctx context.Context, db *sql.DB, limited bool) (*sql.Conn, func(), error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -799,10 +815,7 @@ func (b *postgresBackend) agentConn(ctx context.Context, db *sql.DB, limited boo
 		_ = conn.Close()
 		return nil, nil, err
 	}
-	return conn, func() {
-		_ = set(pgDefaultMaxBodyLen)
-		_ = conn.Close()
-	}, nil
+	return conn, func() { resetAgentConn(conn) }, nil
 }
 
 // query runs a (already-validated, read-only) statement on the scope connection
@@ -1134,6 +1147,9 @@ func (b *postgresBackend) dropSchemaRole(ctx context.Context, schema, role strin
 		// to end. Only this database's schema went.
 		slog.WarnContext(ctx, "sqlmem: drop scope left a role another deployment on this Postgres cluster created", "role", role)
 	default:
+		if err := b.dropLargeObjects(ctx, role); err != nil {
+			slog.Warn("sqlmem: drop scope left its large objects", "role", role, "err", err)
+		}
 		if err := b.dropOwnedRole(ctx, role); err != nil {
 			slog.Warn("sqlmem: drop scope role failed (schema already dropped)", "err", err)
 		}

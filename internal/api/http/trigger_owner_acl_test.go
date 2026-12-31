@@ -93,6 +93,7 @@ func (e *aclResumeEnv) createSchedule(t *testing.T, ctx context.Context, name, a
 func (e *aclResumeEnv) startScheduler(t *testing.T) (stop func()) {
 	t.Helper()
 	sched := scheduler.New(scheduler.Config{TickInterval: 20 * time.Millisecond}, e.st, e.srv, nil, nil, schedulerTestLogger(t, nil))
+	sched.SetAuthorCheck(e.srv.TriggerAuthorRemoved)
 	sched.Start(context.Background())
 	var stopped bool
 	stop = func() {
@@ -279,15 +280,21 @@ const ownerWebhookSecret = "owner-webhook-secret"
 // mux serving the receiver.
 func (e *aclResumeEnv) createWebhookAsDev(t *testing.T, name, agent string) *http.ServeMux {
 	t.Helper()
+	return e.createWebhook(t, e.authorCtx(t), name, agent)
+}
+
+// createWebhook is createWebhookAsDev for the author on ctx.
+func (e *aclResumeEnv) createWebhook(t *testing.T, ctx context.Context, name, agent string) *http.ServeMux {
+	t.Helper()
 	cfg := e.srv.cfg()
 	e.srv.SetWebhookDefTool(&builtin.WebhookDef{Store: e.st, Cfg: cfg})
-	ctx := tools.WithWebhookDefPolicy(e.authorCtx(t), tools.WebhookDefPolicyValue{Scopes: []string{"any"}, SelfName: "author"})
+	ctx = tools.WithWebhookDefPolicy(ctx, tools.WebhookDefPolicyValue{Scopes: []string{"any"}, SelfName: "author"})
 	res, err := e.srv.WebhookDef(ctx, json.RawMessage(`{"op":"create","name":"`+name+`","overlay":{"enabled":true,"delivery":"spawn","agent":"`+agent+`","auth":{"kind":"hmac","header":"X-Test-Signature","signing_secret_env":"LOOMCYCLE_TEST_WH_SECRET"},"payload_mapping":{"goal":"$.goal"}}}`))
 	if err != nil || res.IsError {
 		t.Fatalf("create webhook: %v %s", err, res.Text)
 	}
 	rec := webhook.New(webhook.Deps{
-		Store: e.st, Cfg: cfg, Runner: e.srv,
+		Store: e.st, Cfg: cfg, Runner: e.srv, AuthorRemoved: e.srv.TriggerAuthorRemoved,
 		EnvAllowlist: map[string]bool{"LOOMCYCLE_TEST_WH_SECRET": true},
 		Getenv: func(k string) string {
 			if k == "LOOMCYCLE_TEST_WH_SECRET" {

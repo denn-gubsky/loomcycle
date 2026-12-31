@@ -175,7 +175,7 @@ func (s *Server) serveExistingRun(w http.ResponseWriter, r *http.Request, dup *r
 		"session_id":   dup.SessionID,
 		"deduplicated": true,
 	})
-	_ = s.streamRunEvents(r.Context(), dup.RunID, 0, func(pe providers.Event) error {
+	_ = s.streamRunEvents(s.withRunStreamReauth(r), dup.RunID, 0, func(pe providers.Event) error {
 		stream.send(pe)
 		return nil
 	})

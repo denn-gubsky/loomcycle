@@ -27,6 +27,9 @@ func RunOutboundDeliveries(t *testing.T, factory Factory) {
 		"MaxPendingRefusesAtTheTenantsQueuedCap":    testOutboundDeliveryMaxPending,
 		"ClaimLeasesDueUnleasedRowsOldestFirst":     testOutboundDeliveryClaim,
 		"ConcurrentClaimsNeverShareARow":            testOutboundDeliveryClaimExclusive,
+		"ClaimKeepsATenantToItsShare":               testOutboundDeliveryClaimShare,
+		"ClaimServesATenantHoldingNothingFirst":     testOutboundDeliveryClaimNewcomerFirst,
+		"ConcurrentSharedClaimsNeverShareARow":      testOutboundDeliveryClaimShareExclusive,
 		"SettleIsACompareAndSetOnTheLease":          testOutboundDeliverySettle,
 		"SettleQueuedRequeuesAtNextAttempt":         testOutboundDeliverySettleRequeue,
 		"TenantsDoNotSeeEachOther":                  testOutboundDeliveryTenantIsolation,
@@ -89,7 +92,7 @@ func sameDeliveryIDs(got []store.OutboundDelivery, want ...string) bool {
 // the other rows it leased are claimable again at once.
 func claimOne(t *testing.T, s store.Store, now time.Time, id string) store.OutboundDelivery {
 	t.Helper()
-	rows, err := s.OutboundDeliveryClaim(context.Background(), now, now, 100)
+	rows, err := s.OutboundDeliveryClaim(context.Background(), now, now, 100, store.OutboundDeliveryShare{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +236,7 @@ func testOutboundDeliveryClaim(t *testing.T, s store.Store) {
 		d.NextAttemptAt = at
 		mustEnqueue(t, s, d, 0)
 	}
-	got, err := s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 2)
+	got, err := s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 2, store.OutboundDeliveryShare{})
 	if err != nil || !sameDeliveryIDs(got, "od_a", "od_b") {
 		t.Fatalf("claim limit 2: %v %v, want [od_a od_b]", deliveryIDs(got), err)
 	}
@@ -245,17 +248,17 @@ func testOutboundDeliveryClaim(t *testing.T, s store.Store) {
 		t.Errorf("stored lease %q, claim returned %q", stored.LeaseToken, got[0].LeaseToken)
 	}
 	// The leased rows are skipped; the not-yet-due one too.
-	got, err = s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 10)
+	got, err = s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 10, store.OutboundDeliveryShare{})
 	if err != nil || !sameDeliveryIDs(got, "od_c") {
 		t.Fatalf("second claim: %v %v, want [od_c]", deliveryIDs(got), err)
 	}
-	if got, _ := s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 10); len(got) != 0 {
+	if got, _ := s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 10, store.OutboundDeliveryShare{}); len(got) != 0 {
 		t.Errorf("everything due is leased, yet claimed %v", deliveryIDs(got))
 	}
 	// After the leases lapse every due row is claimable again, with a new
 	// token.
 	later := now.Add(2 * time.Minute)
-	again, err := s.OutboundDeliveryClaim(ctx, later, later.Add(time.Minute), 10)
+	again, err := s.OutboundDeliveryClaim(ctx, later, later.Add(time.Minute), 10, store.OutboundDeliveryShare{})
 	if err != nil || !sameDeliveryIDs(again, "od_a", "od_b", "od_c", "od_later") {
 		t.Fatalf("after the lease: %v %v", deliveryIDs(again), err)
 	}
@@ -268,31 +271,33 @@ func testOutboundDeliveryClaim(t *testing.T, s store.Store) {
 	}
 }
 
-func testOutboundDeliveryClaimExclusive(t *testing.T, s store.Store) {
-	ctx := context.Background()
-	const rows, claimers = 40, 6
-	for i := 0; i < rows; i++ {
-		mustEnqueue(t, s, mkDelivery("t1", fmt.Sprintf("od_%02d", i), odBase), 0)
-	}
+// claimConcurrently has six claimers take up to limit rows at a time until a
+// claim returns none, and returns how often each row was claimed. It fails
+// when a row was claimed twice, or a claim took more of a tenant than
+// share.PerTenant.
+func claimConcurrently(t *testing.T, s store.Store, limit int, share store.OutboundDeliveryShare) map[string]int {
+	t.Helper()
 	now := odBase.Add(time.Hour)
 	var (
 		mu   sync.Mutex
 		seen = map[string]int{}
 		wg   sync.WaitGroup
-		errs []error
 	)
-	for c := 0; c < claimers; c++ {
+	for range 6 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for {
-				got, err := s.OutboundDeliveryClaim(ctx, now, now.Add(time.Hour), 3)
-				mu.Lock()
+				got, err := s.OutboundDeliveryClaim(context.Background(), now, now.Add(time.Hour), limit, share)
 				if err != nil {
-					errs = append(errs, err)
-					mu.Unlock()
-					return
+					t.Errorf("claim: %v", err)
 				}
+				for tenant, n := range tenantsOf(got) {
+					if share.PerTenant > 0 && n > share.PerTenant {
+						t.Errorf("one claim took %d rows of %s, want at most %d", n, tenant, share.PerTenant)
+					}
+				}
+				mu.Lock()
 				for _, r := range got {
 					seen[r.DeliveryID]++
 				}
@@ -304,16 +309,98 @@ func testOutboundDeliveryClaimExclusive(t *testing.T, s store.Store) {
 		}()
 	}
 	wg.Wait()
-	if len(errs) > 0 {
-		t.Fatalf("claim errors: %v", errs)
-	}
-	if len(seen) != rows {
-		t.Errorf("claimed %d distinct rows, want %d", len(seen), rows)
-	}
 	for id, n := range seen {
 		if n != 1 {
 			t.Errorf("%s claimed %d times", id, n)
 		}
+	}
+	return seen
+}
+
+func testOutboundDeliveryClaimExclusive(t *testing.T, s store.Store) {
+	const rows = 40
+	for i := range rows {
+		mustEnqueue(t, s, mkDelivery("t1", fmt.Sprintf("od_%02d", i), odBase), 0)
+	}
+	if seen := claimConcurrently(t, s, 3, store.OutboundDeliveryShare{}); len(seen) != rows {
+		t.Errorf("claimed %d distinct rows, want %d", len(seen), rows)
+	}
+}
+
+// tenantsOf counts the claimed rows of each tenant.
+func tenantsOf(rows []store.OutboundDelivery) map[string]int {
+	out := map[string]int{}
+	for _, r := range rows {
+		out[r.TenantID]++
+	}
+	return out
+}
+
+func testOutboundDeliveryClaimShare(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	for i := range 40 {
+		mustEnqueue(t, s, mkDelivery("t1", fmt.Sprintf("od_a%02d", i), odBase.Add(time.Duration(i)*time.Second)), 0)
+	}
+	// Newer than the whole backlog of t1.
+	mustEnqueue(t, s, mkDelivery("t2", "od_b0", odBase.Add(30*time.Minute)), 0)
+	mustEnqueue(t, s, mkDelivery("t2", "od_b1", odBase.Add(31*time.Minute)), 0)
+	now := odBase.Add(time.Hour)
+
+	// t1 is at its bound: its backlog is passed over, not waited behind.
+	got, err := s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 4,
+		store.OutboundDeliveryShare{PerTenant: 4, InFlight: map[string]int{"t1": 4}})
+	if err != nil || !sameDeliveryIDs(got, "od_b0", "od_b1") {
+		t.Fatalf("t1 at its bound: %v %v, want t2's rows", deliveryIDs(got), err)
+	}
+	// Alone in the queue, t1 gets what is left of its bound, oldest first.
+	got, err = s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 8,
+		store.OutboundDeliveryShare{PerTenant: 4, InFlight: map[string]int{"t1": 1, "t2": 2}})
+	if err != nil || !sameDeliveryIDs(got, "od_a00", "od_a01", "od_a02") {
+		t.Fatalf("t1 holding 1 of 4: %v %v", deliveryIDs(got), err)
+	}
+	// The rows passed over were not leased.
+	got, err = s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 100, store.OutboundDeliveryShare{})
+	if err != nil || len(got) != 37 {
+		t.Fatalf("rows left: %d %v, want 37", len(got), err)
+	}
+	// Leases that end at once would let one claim take a row twice.
+	if _, err := s.OutboundDeliveryClaim(ctx, now, now, 1, store.OutboundDeliveryShare{PerTenant: 1}); err == nil {
+		t.Error("a shared claim accepted a lease that has already ended")
+	}
+}
+
+func testOutboundDeliveryClaimNewcomerFirst(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	for i := range 20 {
+		mustEnqueue(t, s, mkDelivery("t1", fmt.Sprintf("od_a%02d", i), odBase), 0)
+		mustEnqueue(t, s, mkDelivery("t2", fmt.Sprintf("od_b%02d", i), odBase), 0)
+	}
+	mustEnqueue(t, s, mkDelivery("t3", "od_c0", odBase.Add(30*time.Minute)), 0)
+	now := odBase.Add(time.Hour)
+	// One slot is free, and t1 is under its bound with much older rows.
+	got, err := s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 1,
+		store.OutboundDeliveryShare{PerTenant: 8, InFlight: map[string]int{"t1": 7, "t2": 8}})
+	if err != nil || !sameDeliveryIDs(got, "od_c0") {
+		t.Fatalf("one free slot: %v %v, want [od_c0]", deliveryIDs(got), err)
+	}
+	// With nothing in flight, two backlogs of the same age fill the slots
+	// within their bounds.
+	got, err = s.OutboundDeliveryClaim(ctx, now, now.Add(time.Minute), 16, store.OutboundDeliveryShare{PerTenant: 8})
+	if n := tenantsOf(got); err != nil || n["t1"] != 8 || n["t2"] != 8 {
+		t.Fatalf("16 free slots: %v %v, want 8 each", n, err)
+	}
+}
+
+func testOutboundDeliveryClaimShareExclusive(t *testing.T, s store.Store) {
+	for i := range 20 {
+		for _, tenant := range []string{"t1", "t2", "t3"} {
+			mustEnqueue(t, s, mkDelivery(tenant, fmt.Sprintf("od_%s_%02d", tenant, i), odBase), 0)
+		}
+	}
+	// Not how many: a claimer may find every row locked by the others, those
+	// they pass over included, and stop early.
+	if seen := claimConcurrently(t, s, 4, store.OutboundDeliveryShare{PerTenant: 2}); len(seen) == 0 {
+		t.Error("nothing was claimed")
 	}
 }
 
@@ -350,7 +437,7 @@ func testOutboundDeliverySettle(t *testing.T, s store.Store) {
 		t.Errorf("a second settle changed the state to %s", got.State)
 	}
 	// A terminal row is never claimed again.
-	if got, _ := s.OutboundDeliveryClaim(ctx, now.Add(time.Hour), now.Add(2*time.Hour), 10); len(got) != 0 {
+	if got, _ := s.OutboundDeliveryClaim(ctx, now.Add(time.Hour), now.Add(2*time.Hour), 10, store.OutboundDeliveryShare{}); len(got) != 0 {
 		t.Errorf("a terminal row was claimed: %v", deliveryIDs(got))
 	}
 	// A terminal settle with no FinishedAt is stamped by the store.
@@ -381,10 +468,10 @@ func testOutboundDeliverySettleRequeue(t *testing.T, s store.Store) {
 	if ok, _ := s.OutboundDeliverySettle(ctx, "od_1", r.LeaseToken, store.OutboundDeliverySettlement{State: store.OutboundDeliveryDelivered}); ok {
 		t.Error("the released lease settled the row")
 	}
-	if got, _ := s.OutboundDeliveryClaim(ctx, retryAt.Add(-time.Second), retryAt, 10); len(got) != 0 {
+	if got, _ := s.OutboundDeliveryClaim(ctx, retryAt.Add(-time.Second), retryAt, 10, store.OutboundDeliveryShare{}); len(got) != 0 {
 		t.Errorf("claimed before its next attempt: %v", deliveryIDs(got))
 	}
-	if got, _ := s.OutboundDeliveryClaim(ctx, retryAt, retryAt.Add(time.Minute), 10); !sameDeliveryIDs(got, "od_1") {
+	if got, _ := s.OutboundDeliveryClaim(ctx, retryAt, retryAt.Add(time.Minute), 10, store.OutboundDeliveryShare{}); !sameDeliveryIDs(got, "od_1") {
 		t.Errorf("not claimable at its next attempt: %v", deliveryIDs(got))
 	}
 }

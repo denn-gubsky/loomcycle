@@ -12,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 )
@@ -389,7 +390,7 @@ func (f *webhookFixture) drainOutbox(t *testing.T, now time.Time) {
 		Store: f.defs.Store, Sender: f.tool.Sender, Now: func() time.Time { return now },
 		Audit: func(l webhookout.Line) { f.lines = append(f.lines, l) },
 	})
-	rows, err := f.defs.Store.OutboundDeliveryClaim(context.Background(), now, now.Add(time.Minute), 100)
+	rows, err := f.defs.Store.OutboundDeliveryClaim(context.Background(), now, now.Add(time.Minute), 100, store.OutboundDeliveryShare{})
 	if err != nil {
 		t.Fatal(err)
 	}

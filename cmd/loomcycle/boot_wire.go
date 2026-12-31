@@ -396,9 +396,25 @@ func (b *boot) bindStoreToTools() {
 		// A fetch may not take a mirror past workspace.git.mirror_max_mb.
 		b.workspaces.SetGitMirrorMax(ws.Git.MirrorMaxMB << 20)
 		// A run is told when one of its pages goes (RFC GW D24).
-		b.workspaces.SetSurfaceNotifier(builtin.SurfaceNotifier(storeIface))
+		// They append through the plain store, not the server's handle, so
+		// the streams open on the run are woken here.
+		// b.srv is assigned later, before anything can call these.
+		wakeTails := func(runID string) {
+			if b.srv != nil {
+				b.srv.WakeRunTails(runID)
+			}
+		}
+		surfaceClosed := builtin.SurfaceNotifier(storeIface)
+		b.workspaces.SetSurfaceNotifier(func(ctx context.Context, runID string, c lifecycle.SurfaceClosed) {
+			surfaceClosed(ctx, runID, c)
+			wakeTails(runID)
+		})
 		// And when one of its workspaces is lost or ready again, page or not.
-		b.workspaces.SetWorkspaceStateNotifier(builtin.WorkspaceStateNotifier(storeIface))
+		workspaceState := builtin.WorkspaceStateNotifier(storeIface)
+		b.workspaces.SetWorkspaceStateNotifier(func(ctx context.Context, runID string, c lifecycle.WorkspaceStateChange) {
+			workspaceState(ctx, runID, c)
+			wakeTails(runID)
+		})
 		b.workspaceTool.Manager = b.workspaces
 		b.surfaceTool.Store = storeIface
 		// RFC IR: the tenant's surface media store, where pinned files go.

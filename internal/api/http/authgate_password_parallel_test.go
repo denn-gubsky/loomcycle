@@ -679,6 +679,7 @@ func TestPasswordGate_AWaitForALoginsTurnEndsAtItsBound(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newGateFixture(t)
 			f.redeemed(t, "local", "hugo@example.com", f.inviteCode(t, bAcmeOp, "local", `{}`))
+			h := f.watchHasher()
 			b := f.newBurst(t, "identity", "")
 			b.signIn(signIn{client: "198.51.100.92", login: tc.login, pass: wrongPassword})
 			b.settle()
@@ -690,6 +691,10 @@ func TestPasswordGate_AWaitForALoginsTurnEndsAtItsBound(t *testing.T) {
 			b.endWaits()
 			if code := b.next(); code != http.StatusTooManyRequests {
 				t.Fatalf("the sign-in whose wait for its turn ran out: %d, want 429", code)
+			}
+			// The other sign-in is held before its own hash.
+			if n := h.asked.Load(); n != 0 {
+				t.Fatalf("it cost %d hashes, want none", n)
 			}
 			if n := f.throttleFailures(t, f.srv.pwGates.p.Load().sourceKey("local", "198.51.100.93")); n != 0 {
 				t.Fatalf("it was charged %d failures for a password nobody checked", n)

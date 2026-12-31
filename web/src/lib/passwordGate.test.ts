@@ -38,6 +38,18 @@ describe("calls", () => {
 });
 
 describe("refusalText", () => {
+  it("asks for a short wait when the server is only busy", async () => {
+    const answer = (headers: Record<string, string>) =>
+      signInWithPassword("local", "a@example.com", "pw", "", async () =>
+        new Response(JSON.stringify({ code: "too_many_attempts" }), { status: 429, headers }));
+    const text = async (headers: Record<string, string>) => {
+      const r = await answer(headers);
+      return r.ok ? "" : refusalText(r.refusal);
+    };
+    expect(await text({ "Retry-After": "1" })).toBe("Many people are signing in right now. Try again in a moment.");
+    expect(await text({})).toBe("Too many attempts. Wait a few minutes and try again.");
+    expect(await text({ "Retry-After": "900" })).toBe("Too many attempts. Wait a few minutes and try again.");
+  });
   it("names the minimum length when the server gives it", () => {
     expect(refusalText({ code: "password_too_short", min_length: 15 })).toContain("15");
   });

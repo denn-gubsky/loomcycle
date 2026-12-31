@@ -416,22 +416,26 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	}, nil
 }
 
-// AppendEvent persists one event. We look up session_id from the run row
-// rather than threading it through callers.
+// AppendEvent persists one event, in one statement. The insert copies
+// session_id from the run's row rather than threading it through callers; one
+// that found no run to copy it from is ErrNotFound{Kind:"run"}.
 func (s *Store) AppendEvent(ctx context.Context, runID string, eventType string, payload []byte) error {
-	var sessionID string
-	err := s.db.QueryRowContext(ctx, `SELECT session_id FROM runs WHERE id = ?`, runID).Scan(&sessionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return &store.ErrNotFound{Kind: "run", ID: runID}
-	}
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO events(session_id, run_id, ts, type, payload)
+		 SELECT session_id, id, ?, ?, ? FROM runs WHERE id = ?`,
+		time.Now().UnixNano(), eventType, payload, runID,
+	)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO events(session_id, run_id, ts, type, payload) VALUES (?, ?, ?, ?, ?)`,
-		sessionID, runID, time.Now().UnixNano(), eventType, payload,
-	)
-	return err
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return &store.ErrNotFound{Kind: "run", ID: runID}
+	}
+	return nil
 }
 
 // FinishRun marks a run terminal. Idempotent — if the run is already
@@ -7396,11 +7400,12 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 			a.promoter_operator_key_restricted,
 			a.promoter_isolated,
 			a.promoter_acl_owner,
-			a.promoter_class
+			a.promoter_class,
+			a.promoted_at
 		FROM teamdefs d
 		LEFT JOIN teamdef_active a ON a.name = d.name AND a.tenant_id = d.tenant_id
 		LEFT JOIN teamdefs ad      ON ad.def_id = a.def_id
-		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class
+		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class, a.promoted_at
 		ORDER BY d.tenant_id, d.name`)
 	if err != nil {
 		return nil, err
@@ -7414,10 +7419,14 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 		var activeRetired, activeFromConfig int
 		var opKey, isolate sql.NullBool
 		var aclOwner, class sql.NullString
-		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &updatedAt, &ns.ActiveDefID, &activeRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class); err != nil {
+		var promotedAt sql.NullInt64
+		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &updatedAt, &ns.ActiveDefID, &activeRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class, &promotedAt); err != nil {
 			return nil, err
 		}
 		ns.LastUpdated = time.Unix(0, updatedAt)
+		if promotedAt.Valid {
+			ns.ActivePromotedAt = time.Unix(0, promotedAt.Int64)
+		}
 		ns.ActiveRetired = activeRetired != 0
 		if activeFromConfig != 0 && ns.TenantID == "" {
 			ns.ActiveSource = store.TeamDefSourceConfig
@@ -10126,7 +10135,7 @@ func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]s
 	// The paused_until filter drops paused-until-future rows.
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT srs.def_id, sd.name, sd.definition, srs.next_run_at,
-		        sd.tenant_id, sd.bootstrapped_from_static, srs.catch_up_until
+		        sd.tenant_id, sd.bootstrapped_from_static, srs.catch_up_until, sd.created_at
 		 FROM schedule_run_state srs
 		 JOIN schedule_def_active sda ON sda.def_id = srs.def_id
 		 JOIN schedule_defs sd ON sd.def_id = srs.def_id
@@ -10148,8 +10157,9 @@ func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]s
 			nextRunAt    int64
 			bootstrapped int
 			catchUpUntil sql.NullInt64
+			createdAt    int64
 		)
-		if err := rows.Scan(&r.DefID, &r.Name, &definition, &nextRunAt, &r.OwnerTenantID, &bootstrapped, &catchUpUntil); err != nil {
+		if err := rows.Scan(&r.DefID, &r.Name, &definition, &nextRunAt, &r.OwnerTenantID, &bootstrapped, &catchUpUntil, &createdAt); err != nil {
 			return nil, err
 		}
 		if catchUpUntil.Valid {
@@ -10157,6 +10167,7 @@ func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]s
 		}
 		r.Definition = json.RawMessage(definition)
 		r.NextRunAt = time.Unix(0, nextRunAt)
+		r.CreatedAt = time.Unix(0, createdAt)
 		r.BootstrappedFromStatic = bootstrapped != 0
 		out = append(out, r)
 	}

@@ -34,6 +34,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
@@ -165,7 +166,7 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		return nil, errors.New("postgres: DSN must be URL form (postgres://user:pass@host:port/db?...) — keyword=value DSNs are not supported by the embedded migrations driver")
 	}
 	if cfg.MaxOpenConns <= 0 {
-		cfg.MaxOpenConns = 32
+		cfg.MaxOpenConns = config.DefaultPgMaxOpenConns
 	}
 	if cfg.MinIdleConns < 0 {
 		cfg.MinIdleConns = 0
@@ -510,40 +511,35 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	}, nil
 }
 
-// AppendEvent inserts one event for a run. We pre-check the run row so a
-// missing FK surfaces as ErrNotFound{Kind:"run"} (matches SQLite adapter).
+// AppendEvent inserts one event for a run, in one statement: it is the
+// highest-volume write there is, on the path every event takes before a client
+// sees it, so a second round trip is paid by every streamed answer.
 //
-// session_id is denormalised onto the event row because GetTranscript
-// queries on (session_id, seq) and a JOIN-per-event would dominate
-// transcript-replay cost. We look it up once on first append per run via
-// the run row.
+// session_id is denormalised onto the event row because GetTranscript queries
+// on (session_id, seq). It is copied from the run's row by the insert itself,
+// and an insert that found no run to copy it from is ErrNotFound{Kind:"run"},
+// as in the SQLite adapter.
 func (s *Store) AppendEvent(ctx context.Context, runID string, eventType string, payload []byte) error {
-	// Highest-volume call during the launch storm — every emit() in
-	// the loop goes through here. The recording-emit path in
-	// internal/api/http/server.go logs failures and continues, which
-	// historically produced silent regressions when the pool
-	// exhausted (audit-log gaps + downstream agents reading null
-	// state). retryOnTransientConn absorbs the SQLSTATE 53300
-	// transients so AppendEvent succeeds on the second or third
-	// attempt without surfacing the gap upstream.
-	var sessionID string
+	// The recording-emit path in internal/api/http/server.go logs failures
+	// and continues, which historically produced silent regressions when the
+	// pool exhausted (audit-log gaps + downstream agents reading null state).
+	// retryOnTransientConn absorbs the SQLSTATE 53300 transients so
+	// AppendEvent succeeds on the second or third attempt without surfacing
+	// the gap upstream.
+	var rows int64
 	if err := retryOnTransientConn(ctx, func() error {
-		return s.pool.QueryRow(ctx, `SELECT session_id FROM runs WHERE id = $1`, runID).Scan(&sessionID)
-	}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return &store.ErrNotFound{Kind: "run", ID: runID}
-		}
-		return fmt.Errorf("lookup run: %w", err)
-	}
-	if err := retryOnTransientConn(ctx, func() error {
-		_, err := s.pool.Exec(ctx,
+		tag, err := s.pool.Exec(ctx,
 			`INSERT INTO events (session_id, run_id, ts, type, payload)
-			 VALUES ($1, $2, $3, $4, $5)`,
-			sessionID, runID, time.Now().UTC(), eventType, payload,
+			 SELECT session_id, id, $2, $3, $4 FROM runs WHERE id = $1`,
+			runID, time.Now().UTC(), eventType, payload,
 		)
+		rows = tag.RowsAffected()
 		return err
 	}); err != nil {
 		return fmt.Errorf("append event: %w", err)
+	}
+	if rows == 0 {
+		return &store.ErrNotFound{Kind: "run", ID: runID}
 	}
 	return nil
 }
@@ -8248,11 +8244,12 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 			a.promoter_operator_key_restricted,
 			a.promoter_isolated,
 			a.promoter_acl_owner,
-			a.promoter_class
+			a.promoter_class,
+			a.promoted_at
 		FROM teamdefs d
 		LEFT JOIN teamdef_active a ON a.name = d.name AND a.tenant_id = d.tenant_id
 		LEFT JOIN teamdefs ad      ON ad.def_id = a.def_id
-		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class
+		GROUP BY d.tenant_id, d.name, a.def_id, ad.retired, ad.bootstrapped_from_static, a.promoter_operator_key_restricted, a.promoter_isolated, a.promoter_acl_owner, a.promoter_class, a.promoted_at
 		ORDER BY d.tenant_id, d.name`)
 	if err != nil {
 		return nil, fmt.Errorf("team_def list names: %w", err)
@@ -8265,11 +8262,15 @@ func (s *Store) TeamDefListNames(ctx context.Context) ([]store.TeamDefNameSummar
 		var opKey, isolate *bool
 		var aclOwner, class *string
 		var activeFromConfig bool
-		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &ns.LastUpdated, &ns.ActiveDefID, &ns.ActiveRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class); err != nil {
+		var promotedAt *time.Time
+		if err := rows.Scan(&ns.TenantID, &ns.Name, &ns.VersionCount, &ns.LiveVersionCount, &ns.LatestVersion, &ns.LastUpdated, &ns.ActiveDefID, &ns.ActiveRetired, &activeFromConfig, &opKey, &isolate, &aclOwner, &class, &promotedAt); err != nil {
 			return nil, err
 		}
 		if activeFromConfig && ns.TenantID == "" {
 			ns.ActiveSource = store.TeamDefSourceConfig
+		}
+		if promotedAt != nil {
+			ns.ActivePromotedAt = *promotedAt
 		}
 		var err error
 		if ns.ActivePromoter, err = teamDefPromoterFromColumns(opKey, isolate, aclOwner, class); err != nil {
@@ -10839,7 +10840,7 @@ func (s *Store) ScheduleRunStateClaim(ctx context.Context, in store.ScheduleSlot
 func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]store.ScheduleDueRow, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT srs.def_id, sd.name, sd.definition::text, srs.next_run_at,
-		        sd.tenant_id, sd.bootstrapped_from_static, srs.catch_up_until
+		        sd.tenant_id, sd.bootstrapped_from_static, srs.catch_up_until, sd.created_at
 		 FROM schedule_run_state srs
 		 JOIN schedule_def_active sda ON sda.def_id = srs.def_id
 		 JOIN schedule_defs sd ON sd.def_id = srs.def_id
@@ -10860,7 +10861,7 @@ func (s *Store) ScheduleRunStateListDue(ctx context.Context, now time.Time) ([]s
 			definition   string
 			catchUpUntil *time.Time
 		)
-		if err := rows.Scan(&r.DefID, &r.Name, &definition, &r.NextRunAt, &r.OwnerTenantID, &r.BootstrappedFromStatic, &catchUpUntil); err != nil {
+		if err := rows.Scan(&r.DefID, &r.Name, &definition, &r.NextRunAt, &r.OwnerTenantID, &r.BootstrappedFromStatic, &catchUpUntil, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		r.Definition = json.RawMessage(definition)

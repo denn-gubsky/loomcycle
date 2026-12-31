@@ -4155,6 +4155,8 @@ type Webhook struct {
 	// DefID is the stored version this was read from, for an audit record;
 	// "" for operator yaml. Set by the lookup, never read from a definition.
 	DefID string `json:"-" yaml:"-"`
+	// DefCreatedAt is when that version, and so its ACLOwner, was written.
+	DefCreatedAt time.Time `json:"-" yaml:"-"`
 	// Team is the team whose walk a delivery=team webhook starts, detached,
 	// with the raw request body as its input. Looked up in TenantID only, when
 	// a delivery arrives (teams are runtime definitions).
@@ -8779,6 +8781,9 @@ func validateTierCandidate(cand TierCandidate, models map[string]ModelRef, known
 func validate(c *Config) error {
 	if err := validateRuntimeBounds(c); err != nil {
 		return err
+	}
+	if w := clusterPoolWarning(c); w != "" {
+		c.Warnings = append(c.Warnings, w)
 	}
 	if err := validateEnvPolicy(c); err != nil {
 		return err

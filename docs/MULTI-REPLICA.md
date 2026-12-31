@@ -70,7 +70,7 @@ By design, these are not cluster-wide:
 - [ ] Postgres 14+ shared across all replicas. SQLite refuses to start when `LOOMCYCLE_REPLICA_ID` is set.
 - [ ] All replicas have the **same** `LOOMCYCLE_AUTH_TOKEN`, **same** `loomcycle.yaml`, **same** binary version.
 - [ ] Each replica has a **unique** `LOOMCYCLE_REPLICA_ID`. UUID4 or `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`.
-- [ ] Postgres pool sized to `MaxConcurrentRuns + headroom` per replica. Session-locked continuations pin one connection per active session.
+- [ ] Postgres pool of at least `concurrency.max_concurrent_runs × 1.5` per replica ([why](#connection-pool-sizing)).
 - [ ] HTTP load balancer (any) in front of `/v1/*` and `/ui/*`. No sticky sessions.
 
 ### Recommended
@@ -136,25 +136,35 @@ Think before making `--ready` a container's own health check: an orchestrator th
 
 ## Operator runbook
 
-### Rolling upgrade
+### Upgrading
 
-The pause-resume mechanism enables safe rolling upgrade:
+**Run one binary version at a time against the database. Do not upgrade replica by replica while the others serve.** A new release can change the schema in a way that the previous binary cannot write to. In these releases a migration replaces a primary key that the older binary still names in `ON CONFLICT`, so Postgres refuses the older binary's statement:
 
-```bash
-# 1. Pause the cluster (any replica accepts this; both replicas converge to paused within 1s).
-curl -X POST -H "Authorization: Bearer $TOKEN" https://lb.example.com/v1/_pause
+| Migration | First in | What fails on a replica still on the earlier release |
+|---|---|---|
+| `0113` | v1.123.0 | the usage roll-up into `usage_archive` |
+| `0125` | v1.126.0 | the usage roll-up into `usage_archive` |
+| `0149` | v1.177.0 | every channel cursor commit (`channel_cursors`) |
+| `0163` | v1.182.0 | the usage roll-up into `usage_archive` |
+| `0179` | v1.190.0 | the usage roll-up into `usage_archive` |
 
-# 2. Wait for in-flight tools to drain (pause endpoint returns when done).
+The table is not a promise about other releases: nothing tests an old binary against a newer schema. Plan every upgrade with downtime.
 
-# 3. Snapshot (optional but recommended for major version bumps).
-curl -X POST -H "Authorization: Bearer $TOKEN" https://lb.example.com/v1/_snapshots \
-    -d '{"label":"pre-upgrade-v1.0.1"}'
+1. Pause the cluster, so that running agents stop at a safe point and no new run starts. Any replica accepts the call, and the others follow within a second. The call waits for running agents to park.
 
-# 4. Upgrade replicas one at a time. The remaining replicas continue serving the paused state via /healthz.
+   ```bash
+   curl -X POST -H "Authorization: Bearer $TOKEN" https://lb.example.com/v1/_pause
+   ```
 
-# 5. After all replicas are on the new binary, resume.
-curl -X POST -H "Authorization: Bearer $TOKEN" https://lb.example.com/v1/_resume
-```
+2. Stop **every** replica.
+3. Back up the databases, roles and files, as in [BACKUP.md](BACKUP.md#upgrading-and-going-back). Restoring that backup is the only supported way back. A runtime snapshot is not a backup ([why](BACKUP.md#snapshots-are-not-the-backup)), and a paused runtime still accepts writes from people and API clients, so take the backup with the replicas stopped.
+4. With `LOOMCYCLE_PG_AUTOMIGRATE` off (the default), run `loomcycle migrate up` with the new binary.
+5. Start every replica on the new binary.
+6. Resume. The pause is stored in the database, so the new replicas start paused.
+
+   ```bash
+   curl -X POST -H "Authorization: Bearer $TOKEN" https://lb.example.com/v1/_resume
+   ```
 
 ### Changing `LOOMCYCLE_SECRET_KEY`
 
@@ -207,11 +217,15 @@ There is no data migration step — the existing Postgres schema is compatible w
 
 ### Postgres LISTEN/NOTIFY load
 
-Every replica holds one long-lived LISTEN connection per backplane topic — about ten today (cancel, steering and turn cancel with their acks, pause, run-state, channel, token invalidation) — each a dedicated connection outside the pool. Postgres handles this easily; typical clusters use < 10K LISTEN/NOTIFY messages per second. If the cluster exceeds this scale, the `coord.Backplane` interface allows a Redis pub/sub implementation to slot in (post-v1.0).
+Every replica holds one long-lived LISTEN connection per backplane topic — about ten today (cancel, steering and turn cancel with their acks, pause, run-state, channel, token invalidation) — each a dedicated connection outside the pool. Postgres handles this easily; typical clusters use < 10K LISTEN/NOTIFY messages per second. LISTEN/NOTIFY is the only backplane: a cluster needs no service besides Postgres, and there is no Redis support.
 
 ### Connection pool sizing
 
-Session-locked continuations pin one `pgxpool.Conn` per active session. With `MaxConcurrentRuns=32` and a default `pgxpool` size of 32, a fully-saturated replica with 32 active continuations holds all 32 connections. Other operations would queue on `pool.Acquire`. **Set `LOOMCYCLE_PG_MAX_OPEN_CONNS` to `MaxConcurrentRuns × 1.5` per replica to leave headroom for sweepers, heartbeats, and admin queries.**
+In cluster mode a continuation that is computing pins one pool connection for its session lock. A continuation that waits in the run queue, or is parked for input, holds none. So a replica at its run limit can hold `concurrency.max_concurrent_runs` connections this way, and the runs need more to write their events and finish. **Set `LOOMCYCLE_PG_MAX_OPEN_CONNS` (`storage.pg_max_open_conns`, default 32) to at least `max_concurrent_runs × 1.5` per replica**, the extra half for sweepers, heartbeats and admin queries. The default run limit of 8 fits the default pool; 32 runs need a pool of 48.
+
+A replica below the rule logs `config: warning` at start, and `loomcycle doctor` reports the same. It starts anyway. The check is made when the configuration loads; a config reload that raises the run limit is not reported.
+
+Size Postgres's `max_connections` for every replica's pool together, plus the connections outside the pool (the LISTEN connections above, and SQL Memory's).
 
 ### Clock skew
 
@@ -256,11 +270,11 @@ Every replica's heartbeat is old at that moment, though every replica lives. So 
    - **Across replicas:** `concurrency_policy` and `catch_up_max` read what is running from the shared `schedule_active_runs` table, so they hold cluster-wide.
    - **`replace` across replicas:** `concurrency_policy: replace` stops the running run or team walk on whichever replica runs it — the cancel is routed to the owner. If the owner cannot be reached within the cancel ack timeout, the slot is skipped as `forbid` would skip it; nothing starts over a run it could not stop.
 
-10. **A replica that shuts down parks its own runs; a live replica resumes them.** SIGTERM pauses only that replica's runs (see `LOOMCYCLE_SHUTDOWN_PAUSE_TIMEOUT_MS` in [CONFIGURATION.md](CONFIGURATION.md) §9c) — the cluster's pause state is untouched — and deletes its `replicas` row on the way out. Paused rows are re-dispatched by the resume pass: at every boot, and periodically on every replica (at `LOOMCYCLE_REPLICAS_SWEEP_INTERVAL_MS`, default 60 s; one replica at a time under an advisory lock; not while the runtime is paused). The pass skips a row whose replica is still alive, so a stopped replica's runs are picked up within about one interval of its row going — also in a rolling update that starts the new replica before stopping the old one. A replica killed before it deletes its row is reaped by the dead-replica sweeper after `LOOMCYCLE_REPLICAS_STALE_AFTER_MS`; that sweep fails the dead replica's running rows but leaves its paused ones for the resume pass. An operator resume flips only the paused rows a replica's own loops hold; every other paused row is the resume pass's, which claims each one once (so a restore racing a periodic pass cannot dispatch a run twice) and moves its per-user slot from the stopped replica to the resumed run. Each run row records whether its admission took a slot in `user_quotas` (`runs.user_slot`, migration 0108), so the resume gives back exactly that slot, once, and nothing for a run admitted while `concurrency.max_concurrent_runs_per_user` was off; a row parked by an older binary records nothing, and keeps the earlier rule (top-level runs with a replica id). A memory-consolidation pass that comes back this way runs outside the sweep that started it, so the next fan-out tick skips its target while the pass's run has not ended (a pass parked for more than 4 hours without a resume no longer holds it, with a warning). The dead-replica sweeper's quota reap reads the same record: it gives back a slot only for a failed run that took one, so sub-runs and runs admitted with the cap off no longer decrement `user_quotas`.
+10. **A replica that shuts down parks its own runs; a live replica resumes them.** SIGTERM pauses only that replica's runs (see `LOOMCYCLE_SHUTDOWN_PAUSE_TIMEOUT_MS` in [CONFIGURATION.md](CONFIGURATION.md) §9c) — the cluster's pause state is untouched — and deletes its `replicas` row on the way out. Paused rows are re-dispatched by the resume pass: at every boot, and periodically on every replica (at `LOOMCYCLE_REPLICAS_SWEEP_INTERVAL_MS`, default 60 s; one replica at a time under an advisory lock; not while the runtime is paused). The pass skips a row whose replica is still alive, so a stopped replica's runs are picked up within about one interval of its row going — also in a restart on the same release that starts the new replica before stopping the old one. A replica killed before it deletes its row is reaped by the dead-replica sweeper after `LOOMCYCLE_REPLICAS_STALE_AFTER_MS`; that sweep fails the dead replica's running rows but leaves its paused ones for the resume pass. An operator resume flips only the paused rows a replica's own loops hold; every other paused row is the resume pass's, which claims each one once (so a restore racing a periodic pass cannot dispatch a run twice) and moves its per-user slot from the stopped replica to the resumed run. Each run row records whether its admission took a slot in `user_quotas` (`runs.user_slot`, migration 0108), so the resume gives back exactly that slot, once, and nothing for a run admitted while `concurrency.max_concurrent_runs_per_user` was off; a row parked by an older binary records nothing, and keeps the earlier rule (top-level runs with a replica id). A memory-consolidation pass that comes back this way runs outside the sweep that started it, so the next fan-out tick skips its target while the pass's run has not ended (a pass parked for more than 4 hours without a resume no longer holds it, with a warning). The dead-replica sweeper's quota reap reads the same record: it gives back a slot only for a failed run that took one, so sub-runs and runs admitted with the cap off no longer decrement `user_quotas`.
 
 ## Roadmap (post-v1.0)
 
-- **Redis backplane.** When LISTEN/NOTIFY throughput becomes the bottleneck. v1.1+.
-- **Automatic rolling upgrade.** Operator pattern today is "pause cluster → upgrade all → resume." A drain-one-at-a-time automation would be additive.
+- **A second backplane.** For a cluster whose LISTEN/NOTIFY throughput becomes the bottleneck. Only the Postgres one exists.
+- **Rolling upgrade.** Not supported today: an [upgrade](#upgrading) stops every replica. It would need schema changes that the previous release can still write to, and a test of that.
 - **Multi-region.** Single Postgres + N replicas in one region today. Multi-region with read replicas of Postgres is a v2.x scope question.
 - **`replica_id` on `/v1/agents/{id}` response.** Currently the wire shape doesn't expose which replica owns each run; could help operator debugging.

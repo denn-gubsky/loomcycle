@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/denn-gubsky/loomcycle/internal/api/bodydeadline"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -40,14 +41,10 @@ var errRunPanicked = errors.New("the run ended on an internal error")
 const defaultBodySizeLimitBytes = 1 << 20 // 1 MiB
 
 // defaultBodyReadTimeout bounds how long a delivery's body may take to arrive,
-// from the moment the receiver starts reading it. The server sets no
-// ReadTimeout (SSE and long run requests share it), so without this a sender
-// that declares a body and stalls would hold a goroutine and a connection for
-// as long as it likes. 30 s is generous for real senders: GitHub gives up on
-// a delivery after 10 s, and the request limit (16 MiB by default) arrives in
-// well under 30 s on any link a webhook sender uses. The same for every name,
-// so it tells nothing about which exist.
-const defaultBodyReadTimeout = 30 * time.Second
+// from the moment the receiver starts reading it: what every unauthenticated
+// POST allows. GitHub gives up on a delivery after 10 s. The same for every
+// name, so it tells nothing about which exist.
+const defaultBodyReadTimeout = bodydeadline.Default
 
 // defaultRequestCapBytes is the server's request limit when
 // LOOMCYCLE_MAX_REQUEST_BYTES is unset; the HTTP server uses the same default.
@@ -88,10 +85,8 @@ func (rec *Receiver) bodyLimit(wd config.Webhook) int64 {
 // body to an unknown name costs no memory. ok is false when the body was not
 // kept: unknown, unreadable, or over keep.
 func (rec *Receiver) readDelivery(w http.ResponseWriter, r *http.Request, keep int64) (body []byte, ok bool) {
-	// A deadline on the body, the same for every name. A transport that
-	// cannot set one (a test recorder) reports ErrNotSupported; nothing to
-	// bound there.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(rec.bodyReadTimeout))
+	// The same for every name.
+	bodydeadline.Set(w, r, rec.bodyReadTimeout)
 	rd := http.MaxBytesReader(w, r.Body, rec.requestCap())
 	var read []byte
 	if keep > 0 {
@@ -173,6 +168,7 @@ type Receiver struct {
 	clientIP             func(*http.Request) net.IP
 	userTierKnown        func(ctx context.Context, tenant, name string) bool
 	userActive           func(ctx context.Context, tenant, subject string) (bool, error)
+	authorRemoved        runner.TriggerAuthorCheck
 
 	dedup   *dedupCache
 	limiter *rateLimiter
@@ -237,6 +233,9 @@ type Deps struct {
 	// UserActive reports whether subject is an active user of tenant, for a
 	// webhook with require_known_user. Nil: such a webhook answers 503.
 	UserActive func(ctx context.Context, tenant, subject string) (bool, error)
+	// AuthorRemoved is asked, before each delivery, whether the account of
+	// the definition's recorded author still stands. Nil: not asked.
+	AuthorRemoved runner.TriggerAuthorCheck
 	// Logger receives the receiver's log lines. Nil discards them.
 	Logger *slog.Logger
 	// Counts stores each definition's delivery counters (RFC EK §9). May be
@@ -287,6 +286,7 @@ func New(d Deps) *Receiver {
 		clientIP:             d.ClientIP,
 		userTierKnown:        d.UserTierKnown,
 		userActive:           d.UserActive,
+		authorRemoved:        d.AuthorRemoved,
 		logger:               logger,
 		dedup:                newDedupCache(now),
 		limiter:              newRateLimiter(now),
@@ -476,6 +476,13 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 6b. The definition's author, whatever the delivery starts and whomever
+	//     it runs as: whoever holds the signing secret must not keep starting
+	//     work under an account that has been ended.
+	if !rec.checkAuthor(ctx, w, span, name, whKey, did, held, wd) {
+		return
+	}
+
 	// 7. The user the delivery names, for a webhook that asks. After the rate
 	//    limit, which so bounds how fast a sender can try names.
 	if wd.ChecksUser() && !rec.checkKnownUser(ctx, w, span, name, whKey, did, held, wd, proj.Fields["user_id"]) {
@@ -498,6 +505,52 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 		rec.logger.Warn("webhook: unknown delivery mode", "webhook", name, "delivery_mode", wd.Delivery)
 		writeError(w, http.StatusBadRequest, "bad_delivery", "")
 	}
+}
+
+// The verdicts of a delivery refused for its definition's author: the account
+// is disabled or gone, or could not be read.
+const (
+	verdictRejectedAuthorRemoved = "rejected_author_removed"
+	verdictRejectedAuthorLookup  = "rejected_author_lookup"
+)
+
+// authorRefusal is the verdict a delivery of wd is refused with for its
+// author's account, "" when it is not, and the reason for the log. The dry-run
+// asks it too. A definition with no recorded author (the operator's yaml, open
+// mode) is not asked about.
+func (rec *Receiver) authorRefusal(ctx context.Context, wd config.Webhook) (verdict, reason string) {
+	if rec.authorRemoved == nil || wd.ACLOwner == nil {
+		return "", ""
+	}
+	removed, err := rec.authorRemoved(ctx, wd.ACLOwner, wd.DefCreatedAt)
+	switch {
+	case err != nil:
+		return verdictRejectedAuthorLookup, err.Error()
+	case removed != "":
+		return verdictRejectedAuthorRemoved, removed
+	}
+	return "", ""
+}
+
+// checkAuthor answers a delivery whose definition's author can no longer start
+// anything, and reports whether it may proceed. The sender is told only that
+// the delivery will not work; an account that could not be read is worth a
+// retry.
+func (rec *Receiver) checkAuthor(ctx context.Context, w http.ResponseWriter, span trace.Span, name, whKey, did string, held *heldKeys, wd config.Webhook) bool {
+	verdict, reason := rec.authorRefusal(ctx, wd)
+	if verdict == "" {
+		return true
+	}
+	rec.releaseHeld(ctx, name, held)
+	rec.finish(span, whKey, did, verdict, "")
+	rec.logger.Warn("webhook: delivery refused for the account of the webhook's author; an operator who takes the webhook over writes a new version of it",
+		"webhook", name, "tenant", wd.TenantID, "verdict", verdict, "reason", reason)
+	if verdict == verdictRejectedAuthorLookup {
+		writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "")
+	} else {
+		writeError(w, http.StatusForbidden, "invalid_run", "")
+	}
+	return false
 }
 
 // The verdicts of a require_known_user webhook that starts nothing: the user

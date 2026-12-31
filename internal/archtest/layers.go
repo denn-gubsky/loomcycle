@@ -110,6 +110,9 @@ var layers = []layer{
 			"internal/convert",
 			"internal/cryptoops",
 			"internal/decisionq",
+			// Joins a run's streamed deltas into fewer stored events: it writes
+			// through a function it is given and knows no store.
+			"internal/deltabuf",
 			"internal/dynvol",
 			"internal/embedded",
 			"internal/errkind",
@@ -409,6 +412,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/convert", "internal/files/extract"},
 	{"internal/convert", "internal/files/render"},
 	{"internal/convert", "internal/files/unpack"},
+	{"internal/deltabuf", "internal/safego"},
 	{"internal/files/unpack", "internal/files/extract"},
 	{"internal/files/unpack", "internal/files/filenames"},
 	// gitsource/rootbilly opens a repository through the file tools'

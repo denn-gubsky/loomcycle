@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -276,5 +277,51 @@ func TestWorkspaceOps_ALinkCannotLowerTheQuotaCount(t *testing.T) {
 	}
 	if a := runOp(t, w, workspace.OpWrite, workspace.WriteArgs{Path: "more", Content: strings.Repeat("m", 200)}); a.class != workspace.ClassOverQuota {
 		t.Errorf("a write past the quota after the link tricks = %q %s, want workspace_over_quota", a.class, a.detail)
+	}
+}
+
+// An edit's growth is counted, never built: one past the edit cap or past
+// the quota is refused without allocating its result.
+func TestWorkspaceOps_AnOversizedEditIsRefusedUnbuilt(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		file, newLen int
+		quota        int64
+		class        string
+		detail       string
+		// maxAlloc is far under what building the result costs, and over
+		// what reading the file costs (more under -race).
+		maxAlloc uint64
+	}{
+		// The result would be 256 MiB.
+		{"over the edit cap", 64 << 10, 4 << 10, 1 << 30, workspace.ClassFailed, "over the limit of", 8 << 20},
+		// The result would be 1 MB, under the edit cap.
+		{"over the quota", 1000, 1000, 10_000, workspace.ClassOverQuota, "quota", 600 << 10},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w, root := newTestWorker(t)
+			path := filepath.Join(root, "ws1", "f.txt")
+			body := strings.Repeat("a", c.file)
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.setLimit("ws1", c.quota); err != nil {
+				t.Fatal(err)
+			}
+			args := workspace.EditArgs{Path: "f.txt", OldString: "a", NewString: strings.Repeat("b", c.newLen), ReplaceAll: true}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			a := runOp(t, w, workspace.OpEdit, args)
+			runtime.ReadMemStats(&after)
+			if a.class != c.class || !strings.Contains(a.detail, c.detail) {
+				t.Fatalf("got %q %q, want %q saying %q", a.class, a.detail, c.class, c.detail)
+			}
+			if n := after.TotalAlloc - before.TotalAlloc; n > c.maxAlloc {
+				t.Errorf("a refused edit allocated %d bytes", n)
+			}
+			if b, _ := os.ReadFile(path); string(b) != body {
+				t.Errorf("file changed: %d bytes", len(b))
+			}
+		})
 	}
 }
