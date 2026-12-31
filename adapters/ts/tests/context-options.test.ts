@@ -31,6 +31,7 @@ describe("context options", () => {
         maxPatchRetries: 1,
         recall: true,
         harvestToMemory: true,
+        evict: { apply: "now" },
       },
     })) {
       void _;
@@ -50,6 +51,7 @@ describe("context options", () => {
       max_patch_retries: 1,
       recall: true,
       harvest_to_memory: true,
+      evict: { apply: "now" },
     });
   });
 
@@ -68,6 +70,23 @@ describe("context options", () => {
     }
     const body = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string);
     expect(body.context).toEqual({ mode: "recap", keep_last_n: 2, recap_max_chars: 4096 });
+  });
+
+  // The block's presence is the grant, so an empty one must reach the server.
+  it("sends an empty evict block as it is", async () => {
+    const { client, fetchMock } = makeClient([done()]);
+    for await (const _ of client.runStreaming({ agent: "qa", segments: seg, context: { evict: {} } })) void _;
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).context).toEqual({ evict: {} });
+  });
+
+  it("yields a context_evict event with its payload", async () => {
+    const info = { phase: "applied", tool_use_ids: ["toolu_1"], reason: "done with it", trigger: "self", freed_chars: 12345 };
+    const { client } = makeClient([
+      sseResponse([`event: context_evict\ndata: ${JSON.stringify({ type: "context_evict", context_evict: info })}\n\n`]),
+    ]);
+    const got = [];
+    for await (const ev of client.runStreaming({ agent: "qa", segments: seg })) got.push(ev);
+    expect(got.find((ev) => ev.type === "context_evict")?.context_evict).toEqual(info);
   });
 
   it("omits the block entirely when unset, so the agent's own context is inherited", async () => {

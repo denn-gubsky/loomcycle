@@ -190,3 +190,32 @@ describe("capability_inert rows", () => {
     expect(l.cls).toBe("tl-other");
   });
 });
+
+describe("context_evict rows", () => {
+  const evict = (info: NonNullable<TranscriptEvent["event"]["context_evict"]>): TranscriptEvent => ({
+    seq: 9,
+    run_id: "run-1",
+    ts_ns: 0,
+    type: "context_evict",
+    event: { type: "context_evict", context_evict: info },
+  });
+
+  it("says how many results were evicted, the characters freed and the reason", () => {
+    const l = formatLine(evict({
+      phase: "applied", tool_use_ids: ["t1", "t2", "t3"], reason: "no longer needed", freed_chars: 12345,
+    }));
+    expect(l.payload).toBe("✂ evicted 3 tool results (−12,345 chars): no longer needed");
+    expect(l.cls).toBe("tl-meta");
+  });
+
+  it("leaves out the size and the reason when the event carries neither", () => {
+    const l = formatLine(evict({ phase: "applied", tool_use_ids: ["t1"] }));
+    expect(l.payload).toBe("✂ evicted 1 tool result");
+  });
+
+  it("shows a request as a line of its own", () => {
+    const l = formatLine(evict({ phase: "requested", tool_use_ids: ["t1", "t2"], reason: "done with it" }));
+    expect(l.payload).toBe("eviction of 2 tool results requested: done with it");
+    expect(l.cls).toBe("tl-meta");
+  });
+});

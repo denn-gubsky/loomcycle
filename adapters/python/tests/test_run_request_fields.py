@@ -270,3 +270,14 @@ async def test_routing_lands_on_the_run_and_continue_requests():
     child = _run_request_from_dict({"agent": "judge", "routing": {"queue_aware": True}})
     assert child.HasField("routing") and child.routing.queue_aware is True
     assert not _run_request_from_dict({"agent": "judge"}).HasField("routing")
+
+
+def test_an_empty_evict_block_is_sent_and_an_absent_one_is_not():
+    """``context.evict`` grants by being there, so ``{}`` must reach the wire
+    as an empty message rather than collapse into unset."""
+    from loomcycle.client import _build_context
+
+    assert not _build_context({"mode": "append"}).HasField("evict")
+    empty = _build_context({"evict": {}})
+    assert empty.HasField("evict") and not empty.evict.HasField("apply")
+    assert _build_context({"evict": {"apply": "now"}}).evict.apply == "now"

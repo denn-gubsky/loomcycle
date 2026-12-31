@@ -334,6 +334,10 @@ export const registry: Catalog = {
     "Повторяется ли патч состояния, не прошедший проверку схемой, или запуск завершается.",
   "agentdef.context.max_patch_retries.label": "Макс. повторов патча",
   "agentdef.context.max_patch_retries.hint": "Сколько раз модель повторно просят прислать некорректный патч состояния.",
+  "agentdef.context.evict.label": "Вытеснение результатов инструментов",
+  "agentdef.context.evict.hint":
+    "Позволяет агенту убирать результаты инструментов из собственного контекста. {} дает это право; {\"apply\": \"now\"} или {\"apply\": \"deferred\"} задает, когда заменяется текст.",
+  "agentdef.context.evict.placeholder": "{}",
   "agentdef.compaction.label": "Сжатие",
   "agentdef.compaction.hint": "Резюмирует старые ходы, когда контекст заполняется. Несовместимо с режимом recap.",
   "agentdef.compaction.unsetMeans": "без автосжатия",

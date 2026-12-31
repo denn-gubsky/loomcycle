@@ -317,6 +317,19 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
       const sizes = before > 0 && after > 0 ? ` (~${fmtTokens(before)} → ~${fmtTokens(after)})` : "";
       return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.compacted", { sizes }) };
     }
+    case "context_evict": {
+      // Each phase gets its own line: a deferred eviction may be applied much
+      // later, or not before the run ends, so the request is not hidden.
+      const e = ev.context_evict;
+      const count = e?.tool_use_ids?.length ?? 0;
+      const reason = e?.reason ? `: ${oneLine(e.reason)}` : "";
+      if (e?.phase !== "applied") {
+        return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.evictRequested", { count, reason }) };
+      }
+      const chars = e.freed_chars ?? 0;
+      const freed = chars > 0 ? t("runs.terminal.evictFreed", { chars: fmt.number(chars) }) : "";
+      return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.evicted", { count, freed, reason }) };
+    }
     case "limit": {
       // RFC AW per-scope token-budget crossing — a banner line, amber for a
       // soft warning, red for a hard cap (colored via .limit-banner in CSS).

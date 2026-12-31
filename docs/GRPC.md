@@ -130,6 +130,13 @@ per-run overrides merged per-field over the agent's own (mirroring the HTTP
 `BatchSpawnRequest.spawns` reuses `RunRequest`, so a fan-out child sets these
 the same way.
 
+**Per-run `context.evict`, and the `context_evict` event.** The `Context`
+message carries `evict` (a `ContextEvict` message with `apply`: `deferred` |
+`now`). Sending the message, even empty, lets the run's agent evict tool
+results. A `context_evict` frame carries its payload in `Event.context_evict`
+(`phase`, `tool_use_ids`, `reason`, `trigger`, `now`, `freed_chars`). See
+[Context and compaction](configuration/context-and-compaction.md#evict--let-the-agent-take-tool-results-out-of-its-own-context).
+
 **Per-run `prompt_cache`.** `RunRequest.prompt_cache` and
 `ContinueRequest.prompt_cache` (a `PromptCache` message: `conversation`
 `auto` | `off`, `ttl` `5m` | `1h`) choose what the provider is asked to cache
