@@ -1126,7 +1126,11 @@ jobs:
           BUILTIN_PKGS: ${{ steps.sel.outputs.builtin }}
         run: |
           if [ -n "$SQLMEM_PKGS" ]; then
-            scripts/ci/in-modules.sh go test -count=1 -race -- $SQLMEM_PKGS
+            # The superuser DSN is for this package only: its tests of what a
+            # superuser must do on the aux DB (the shared-functions revoke) skip
+            # without it. Each works in a scratch database of its own.
+            LOOMCYCLE_TEST_PG_DSN='postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable' \
+              scripts/ci/in-modules.sh go test -count=1 -race -- $SQLMEM_PKGS
           fi
           # BUILTIN_PKGS only gates this line; the path stays literal because
           # ci_pgtier_filter_test reads the filter off it.

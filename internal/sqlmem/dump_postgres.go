@@ -102,7 +102,7 @@ func (b *postgresBackend) exportScope(ctx context.Context, key ScopeKey) (*Scope
 	if err != nil {
 		return nil, err
 	}
-	defer b.releaseScope(sc)
+	defer b.releaseScopeClosed(sc)
 
 	tx, err := sc.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -524,7 +524,7 @@ func (b *postgresBackend) tableStates(ctx context.Context, key ScopeKey, tables 
 	if err != nil {
 		return nil, err
 	}
-	defer b.releaseScope(sc)
+	defer b.releaseScopeClosed(sc)
 	tx, err := sc.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, b.healAuth(schema, role, err)
@@ -759,7 +759,7 @@ func (b *postgresBackend) restorePlanes(ctx context.Context, key ScopeKey, agent
 		if err != nil {
 			return err
 		}
-		defer b.releaseScope(sc)
+		defer b.releaseScopeClosed(sc)
 		tx, err := sc.db.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("sqlmem: restore: %w", b.healAuth(p.schema, p.role, err))
