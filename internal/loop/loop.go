@@ -443,6 +443,10 @@ type RunOptions struct {
 	// caller's new Segments. Used by the continuation endpoint to replay
 	// a session's prior turns. Empty for a fresh run (the v0.2 case).
 	PriorMessages []providers.Message
+	// Evictions goes with PriorMessages: the evictions of its tool results
+	// still pending in the transcript it was rebuilt from (RFC JN). Read only
+	// by a run whose agent holds context.evict.
+	Evictions EvictionCarry
 
 	// OnHeartbeat fires once at the start of each iteration (after the
 	// previous iteration's events have all drained). The HTTP server
@@ -1340,11 +1344,17 @@ func closingTurnRequest(req *providers.Request, opts RunOptions) {
 	})
 }
 
+// What the loop answers a call with that it never ran.
+const (
+	notRunToolResultText    = "not run: the run has no iterations left"
+	cancelledToolResultText = "cancelled by operator"
+)
+
 // notRunToolResults answers tool calls the closing turn made anyway.
 func notRunToolResults(pending []providers.ToolUse) []providers.ContentBlock {
 	out := cancelledToolResults(pending)
 	for i := range out {
-		out[i].Text = "not run: the run has no iterations left"
+		out[i].Text = notRunToolResultText
 	}
 	return out
 }
@@ -1414,7 +1424,7 @@ func cancelledToolResults(pending []providers.ToolUse) []providers.ContentBlock 
 			Type:      "tool_result",
 			ToolUseID: tu.ID,
 			ToolName:  tu.Name,
-			Text:      "cancelled by operator",
+			Text:      cancelledToolResultText,
 			IsError:   true,
 		}
 	}
@@ -3437,6 +3447,11 @@ type runState struct {
 	bg             *tools.Background
 	toolChoice     *toolChoicePolicy
 	outputFormat   *outputFormatPolicy
+	// evictor is the run's, nil without the context.evict grant (RFC JN);
+	// lastCall and historyRewritten feed its timing and are kept only with it.
+	evictor          *contextEvictor
+	lastCall         LastModelCall
+	historyRewritten bool // since the last boundary
 	// answerShape is what Context op=self reports about the two policies.
 	answerShape *atomic.Pointer[tools.AnswerShape]
 
@@ -4012,6 +4027,11 @@ func shadowRunHolders(ctx context.Context) (context.Context, *atomic.Pointer[too
 	// shadows any table inherited from a parent with nil, so its children are
 	// never filed in another run's.
 	ctx = tools.WithBackground(ctx, nil)
+
+	// The same for the parent's evictor: a child without the grant, or a
+	// stateful one, must not reach the parent's context. newRunState stamps
+	// the run's own over this.
+	ctx = tools.WithContextEvictor(ctx, nil)
 	return ctx, &answerShape
 }
 
@@ -4061,6 +4081,10 @@ func newRunState(ctx context.Context, opts *RunOptions, emit func(providers.Even
 	// context footprint + window ceiling that drive the auto-compact threshold.
 	// lastCompactIter debounces back-to-back auto-compactions.
 	ctx = tools.WithCompactRequest(ctx, &s.compactRequested)
+	s.startEvictor()
+	if s.evictor != nil { // a nil *contextEvictor would be a non-nil interface
+		ctx = tools.WithContextEvictor(ctx, s.evictor)
+	}
 	s.seedDistillation()
 
 	// RFC BH turn-scoped cancel: turnCancelFn cancels the CURRENT turn's ctx and
@@ -4289,6 +4313,7 @@ func (s *runState) iteration(ctx context.Context, iter int) loopExit {
 	// choosing recap bypasses the compaction auto-trigger. The smaller next
 	// request self-debounces. Applies to ALL runs (interactive + autonomous).
 	s.distillAtBoundary(iterCtx, iter)
+	s.evictAtBoundary()
 
 	// Context footprint (input+cache of the last completed turn, or the
 	// post-compaction estimate when a compaction just ran above) so Context
@@ -5152,7 +5177,7 @@ func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, i
 			// the same value.
 			tu := *ev.ToolUse
 			if tu.ID == "" {
-				tu.ID = fmt.Sprintf("lc-%d-%d", iter, len(pendingTools))
+				tu.ID = s.synthToolUseID(iter, len(pendingTools))
 			}
 			pendingTools = append(pendingTools, tu)
 			assistantBlocks = append(assistantBlocks, providers.ContentBlock{
@@ -5366,10 +5391,14 @@ func (s *runState) dispatchTools(ctx, turnCtx context.Context, iterSpan trace.Sp
 	// (Ollama's actually-loaded context) rather than the static seed, and a
 	// mid-turn fallback's window rather than the replaced provider's.
 	toolCtx := tools.WithEffectiveContextWindow(turnCtx, s.lastWindow)
+	s.publishHistory()
 	// All pending tools at ToolParallelism; the stateful loop runs its one
 	// action at parallelism 1 (one action per step is that mode's contract).
 	toolResults := dispatchInterruptible(toolCtx, s.opts, pendingTools, s.opts.ToolParallelism, hookIdent, s.emit)
 	s.messages = append(s.messages, providers.Message{Role: "user", Content: toolResults})
+	// Here and not only at the next boundary: a run may pause or end before
+	// that one, and a request must be in the transcript to outlive it.
+	s.emitEvictRequests()
 	if err := repeatedFailureStop(s.opts, s.emit); err != nil {
 		s.disarmTurn()
 		s.turnCancelFn(nil) // release this turn's cancel ctx before terminating (no leak)
@@ -5418,6 +5447,7 @@ func (s *runState) recordTurn(t turnOutput, callTimer *providers.CallTimer) {
 	// is suppressed when PinAfterSuccess is set — the
 	// transcript now has provider-specific state.
 	s.firstTurnSucceeded = true
+	s.noteModelCall(t.iterUsage)
 
 	// Clear any stale per-model stall flag in the resolver
 	// matrix: this iteration just succeeded against

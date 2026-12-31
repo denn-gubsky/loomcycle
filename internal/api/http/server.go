@@ -5921,6 +5921,15 @@ func (s *Server) runIdentityShapeError(ctx context.Context, tenant, userTier, be
 // Each run boundary (new user_input event) marks the end of the previous
 // assistant/user-tool-result turn pair.
 func replayTranscript(events []store.Event) []providers.Message {
+	messages, _ := replayTranscriptEvictions(events)
+	return messages
+}
+
+// replayTranscriptEvictions is replayTranscript for a caller that runs the
+// loop on the result: it also returns the evictions asked for and not yet
+// applied, for RunOptions.Evictions.
+func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.EvictionCarry) {
+	var pendingEvicts loop.PendingEvictions
 	var messages []providers.Message
 	var asstText strings.Builder
 	var asstTools []providers.ContentBlock
@@ -6095,6 +6104,7 @@ func replayTranscript(events []store.Event) []providers.Message {
 				// EndOnUserTurn reads the history being replaced, as the live
 				// loop did, so the rebuild ends on the same turn.
 				messages = loop.EndOnUserTurn(loop.CompactionMessages(pinned, cc.Summary, tail), messages)
+				pendingEvicts = pendingEvicts.In(messages)
 			}
 			asstText.Reset()
 			asstTools = nil
@@ -6130,12 +6140,28 @@ func replayTranscript(events []store.Event) []providers.Message {
 					}
 				}
 				messages = loop.EndOnUserTurn(loop.RecapMessages(pinned, cr.Recap, tail), messages)
+				pendingEvicts = pendingEvicts.In(messages)
 			}
 			asstText.Reset()
 			asstTools = nil
 			pendingToolResults = nil
 			asstReasoning = ""
 			asstReasoningSignature = ""
+		case string(providers.EventContextEvict):
+			var pe providers.Event
+			if err := json.Unmarshal(ev.Payload, &pe); err != nil || pe.ContextEvict == nil {
+				continue
+			}
+			switch ce := *pe.ContextEvict; ce.Phase {
+			case providers.ContextEvictRequested:
+				pendingEvicts = pendingEvicts.Add(ce)
+			case providers.ContextEvictApplied:
+				// Written at an iteration boundary, so the round's results are
+				// a turn of the history by now.
+				flushPendingTools()
+				messages, _, _ = loop.ApplyEviction(messages, ce.ToolUseIDs, ce.Reason)
+				pendingEvicts = pendingEvicts.Without(ce.ToolUseIDs)
+			}
 		case string(providers.EventChildrenNote):
 			// The runtime's note about background children reached the model
 			// as a user turn (loop.appendChildrenNote), and this row is the only
@@ -6187,7 +6213,26 @@ func replayTranscript(events []store.Event) []providers.Message {
 	}
 	flushAssistant()
 	flushPendingTools()
-	return messages
+	carry := loop.EvictionCarry{Pending: pendingEvicts.In(messages)}
+	if len(carry.Pending) > 0 {
+		carry.LastCall = lastModelCall(events)
+	}
+	return messages, carry
+}
+
+// lastModelCall reads the last model call of a transcript from its usage rows.
+func lastModelCall(events []store.Event) loop.LastModelCall {
+	var last loop.LastModelCall
+	for _, ev := range events {
+		if ev.Type != string(providers.EventUsage) {
+			continue
+		}
+		var pe providers.Event
+		if err := json.Unmarshal(ev.Payload, &pe); err == nil && pe.Usage != nil {
+			last = last.Then(ev.Timestamp, pe.Usage.Provider, pe.Usage.CacheReadTokens)
+		}
+	}
+	return last
 }
 
 // transcriptResponse is the JSON shape of GET /v1/sessions/{id}/transcript.
@@ -6650,6 +6695,13 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			cs.State = redactJSONMap(s.redactor, cs.State)
 			cs.Patch = redactJSONMap(s.redactor, cs.Patch)
 			toStore.ContextState = &cs
+		}
+		// The agent's own words for why it evicts a result, which may quote
+		// the secret it found there.
+		if ev.Type == providers.EventContextEvict && ev.ContextEvict != nil && s.redactor.Enabled() {
+			ce := *ev.ContextEvict // copy so the live event keeps the original
+			ce.Reason = s.redactor.String(ce.Reason)
+			toStore.ContextEvict = &ce
 		}
 		payload, err := json.Marshal(toStore)
 		// A result that hands this run a no-trace sub-agent's answer is

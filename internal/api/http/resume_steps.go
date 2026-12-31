@@ -53,6 +53,7 @@ type resumeAttempt struct {
 	history       []store.Event
 	runEvents     []store.Event
 	priorMessages []providers.Message
+	evictions     loop.EvictionCarry // goes with priorMessages (RFC JN)
 
 	route      resumedRoute
 	volumes    tools.VolumePolicyValue
@@ -271,8 +272,8 @@ func (r *resumeAttempt) replayHistory() error {
 		return fmt.Errorf("read transcript: %w", terr)
 	}
 	history, runEvents := sessionThroughRun(events, run.ID)
-	priorMessages := replayTranscript(history)
-	r.history, r.runEvents, r.priorMessages = history, runEvents, priorMessages
+	r.priorMessages, r.evictions = replayTranscriptEvictions(history)
+	r.history, r.runEvents = history, runEvents
 	return nil
 }
 
@@ -922,6 +923,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		Dispatcher:          dispatcher,
 		Segments:            segments,
 		PriorMessages:       priorMessages,
+		Evictions:           r.evictions,
 		Untrusted:           untrusted,
 		TrustedPrompt:       trustedPrompt,
 		InitialState:        seed.Sigma, // RFC DH P2: nil unless the run was stateful

@@ -645,6 +645,7 @@ func (a *runAdmission) buildOptions() {
 		Dispatcher:          a.dispatcher,
 		Segments:            injectMetadataSegments(a.segments, a.provider.Capabilities().MetadataViaInput, a.in.Metadata, a.in.PayloadMetadata),
 		PriorMessages:       a.priorMessages,
+		Evictions:           a.evictions,
 		InitialState:        seed.Sigma,
 		InitialObservation:  seed.Observation,
 		PauseGate:           a.gate,
