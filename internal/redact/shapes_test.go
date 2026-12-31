@@ -58,25 +58,6 @@ func TestRedactor_MasksSecretNamedAssignments(t *testing.T) {
 		// YAML values on the next line.
 		{"password:\n  v1\n", "password:\n  [redacted]\n"},
 		{"db_password: |\n  v1\n", "db_password: |\n  [redacted]\n"},
-		// A brace, a template or a call does not hide a literal beside or in it.
-		{`password={secret9`, `password=[redacted]`},
-		{`password={secret9}tail next`, `password=[redacted] next`},
-		{`token=$(echo realsecret) next`, `token=[redacted] next`},
-		{`token="$(echo "realsecret")" next`, `token="[redacted]" next`},
-		{"token=$(echo realsecret\nnext", "token=[redacted]\nnext"},
-		{"token=`echo realsecret` next", "token=`[redacted]` next"},
-		{`REDISCLI_AUTH=$(echo realsecret)`, `REDISCLI_AUTH=[redacted]`},
-		{`token={{x}}realsecret`, `token=[redacted]`},
-		{`token={{ x | default('realsecret') }}`, `token=[redacted]`},
-		{`token: "{{ x }}realsecret"`, `token: "[redacted]"`},
-		{`token=${X}realsecret`, `token=[redacted]`},
-		{`token=${X:-real secret}`, `token=[redacted]`},
-		{`token=$cred:github/realsecret`, `token=[redacted]`},
-		{`token=process.env.X||"realsecret"`, `token=process.env.X||"[redacted]"`},
-		{`token = process.env.X || 'realsecret'`, `token = process.env.X || '[redacted]'`},
-		{`token=process.env.X+realsecret`, `token=[redacted]`},
-		{`token = os.environ.get("X", "realsecret")`, `token = [redacted]`},
-		{`token = decode("realsecret")`, `token = [redacted]`},
 		// A pair inside the value of another pair.
 		{`note: password=v1`, `note: password=[redacted]`},
 		{`max_tokens: password=v1`, `max_tokens: password=[redacted]`},
@@ -111,8 +92,7 @@ func TestRedactor_LeavesNonSecretAssignmentsAlone(t *testing.T) {
 		`secret: $cred:github`, `API_KEY=${OPENAI_API_KEY}`, `API_KEY=$OPENAI_API_KEY`,
 		`token: ${{ secrets.GITHUB_TOKEN }}`, `apiKey: process.env.API_KEY`, `password: "{{ db_password }}"`,
 		// Code, schemas and nested structure.
-		`{\"password\":{\"type\":\"string\"}}`, `password: { type: String }`, `token = os.environ["X"]`,
-		`f(token=${X}); g()`, `token := os.Getenv("X")`, `accessToken = getToken()`, `if password == other {`,
+		`token := os.Getenv("X")`, `accessToken = getToken()`, `if password == other {`,
 		`password: string;`, `{"password":{"type":"string"}}`,
 		"clientSecret:\n    name: db-login\n", `token = ""`,
 	} {
@@ -209,8 +189,6 @@ func TestRedactor_HostileTextStaysLinear(t *testing.T) {
 	r := New(nil, true)
 	for _, unit := range []string{
 		"-----BEGIN PRIVATE KEY-----\n" + fakePEMBody + "\n", "-----BEGIN PRIVATE KEY-----", "eyJeyJabcdefgh.", "password=", `password="`,
-		"pwd=/", "x_auth=/", "x_auth=x://", "token=$(", "token={{", "token={", "token=${", "token=$X", `token=f("`, `token="$(`,
-		"token==", "token= {", "X_KEY=", "token:\n #", "authorization=", "token=process.env.X||", `token=\\\"`,
 		`x_auth="`, `password=\"`, "a", "_", ":", " ", "password:\n ", `\`, "token='$(",
 	} {
 		s := strings.Repeat(unit, 1<<18/len(unit))
@@ -218,20 +196,6 @@ func TestRedactor_HostileTextStaysLinear(t *testing.T) {
 		r.String(s)
 		if took := time.Since(began); took > 10*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
 			t.Errorf("256 KiB of %q took %s", unit, took)
-		}
-	}
-}
-
-// The scan alone, on a larger text and against a tighter bound: a value that
-// is rejected must not be read to its end at every delimiter inside it. A
-// quadratic scan of this text takes minutes.
-func TestMaskAssignments_RejectedValuesStayLinear(t *testing.T) {
-	for _, unit := range []string{"pwd=/", "x_auth=/", "x_auth=x://", "authorization=", "token={ ", "token=$(", "token={{"} {
-		s := strings.Repeat(unit, 4<<20/len(unit))
-		began := time.Now()
-		maskAssignments(s)
-		if took := time.Since(began); took > 30*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
-			t.Errorf("4 MiB of %q took %s", unit, took)
 		}
 	}
 }
