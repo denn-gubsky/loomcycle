@@ -7,7 +7,9 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
@@ -172,4 +174,37 @@ func TestRecordingEmit_JoinedTextOfANoTraceRunIsStillAMarker(t *testing.T) {
 			t.Errorf("%s row is not a marker: %s", ev.Type, ev.Payload)
 		}
 	}
+}
+
+// A joined delta stored by the buffer's own timer wakes a tailing viewer, as
+// an event stored directly does. The tail here never polls, so only a wake-up
+// can bring it a frame, and only the timer can store a delta that waits.
+func TestStreamRunEvents_ADeltaStoredByTheTimerWakesAViewer(t *testing.T) {
+	f := newTailFixture(t)
+	tm := defaultRunTailTiming()
+	var ticks atomic.Int64
+	start := time.Now()
+	tm.base = time.Nanosecond // every wait below is for a wake-up, none to pace reads
+	tm.now = func() time.Time { return start.Add(time.Duration(ticks.Add(1)) * time.Microsecond) }
+	tm.after = func(time.Duration) (<-chan time.Time, func()) { return nil, func() {} }
+	tl := f.open(t, "bob-token", tm)
+	tl.next(t)
+	tl.next(t)
+
+	emit := f.srv.makeRecordingEmit(context.Background(), f.run.ID, tools.RunIdentityValue{}, f.run.SessionID, runStateMeta{}, func(providers.Event) {})
+	for i := range 100 {
+		text := fmt.Sprintf("delta %d", i)
+		emit(providers.Event{Type: providers.EventText, Text: text})
+		// Read past the Server's handle, whose reads would store it. The first
+		// delta is stored at once, as is one a slow machine sends late.
+		rows := storedRows(t, f.st, f.run.ID)
+		waited := !strings.Contains(string(rows[len(rows)-1].Payload), text)
+		if ev := tl.next(t); ev.Text != text {
+			t.Fatalf("frame = %+v, want %q", ev, text)
+		}
+		if waited {
+			return
+		}
+	}
+	t.Fatal("no delta ever waited for the timer")
 }
