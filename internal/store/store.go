@@ -5120,6 +5120,14 @@ type OperatorTokenStore interface {
 	// (not retired, not expired) whose allowed_scopes include
 	// "substrate:admin" (the open-mode decision).
 	OperatorTokenDefCountActiveAdmin(ctx context.Context) (int, error)
+	// OperatorTokenDefAdminEverStored reports whether this deployment ever
+	// stored a token holding "substrate:admin", whatever became of it. It
+	// stays true when the row is retired, expires or is swept:
+	// OperatorTokenDefCreate leaves a mark in the insert's own transaction,
+	// and nothing deletes it. The boot check reads it to tell a deployment
+	// that lost its last admin token from one that never had any; only the
+	// second may start in open mode by itself.
+	OperatorTokenDefAdminEverStored(ctx context.Context) (bool, error)
 	// OperatorTokenDefCountActiveAdminMatching is OperatorTokenDefCountActiveAdmin
 	// restricted to rows whose token_hash m matches: the admin tokens that can
 	// still authenticate under the configured pepper. The shared-secret

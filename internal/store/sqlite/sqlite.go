@@ -161,6 +161,17 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("migrate backfill runs.walk_team: %w", err)
 	}
 
+	// Mark a deployment whose admin operator tokens predate the mark, whatever
+	// state they are in. Idempotent. Mirrors postgres 0201.
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO admin_token_used (singleton, first_used_at)
+		SELECT 1, MIN(created_at) FROM operator_token_defs
+		 WHERE allowed_scopes LIKE '%"substrate:admin"%'
+		HAVING COUNT(*) > 0
+		ON CONFLICT (singleton) DO NOTHING`); err != nil {
+		return fmt.Errorf("migrate backfill admin_token_used: %w", err)
+	}
+
 	// Re-home tenant-scope dirents onto the dirent plane's own scope-id convention.
 	// Mirrors postgres migration 0064.
 	//

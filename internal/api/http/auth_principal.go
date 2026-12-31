@@ -633,8 +633,8 @@ func (s *Server) logAuthLost(ctx context.Context) {
 	slog.ErrorContext(ctx, "auth: no admin credential is left: the last admin operator token was retired or expired, "+
 		"and no LOOMCYCLE_AUTH_TOKEN or config principal is set. This server stays closed: a request without a live "+
 		"non-admin token or session gets 401, and nobody can administer it. To get back in, set LOOMCYCLE_AUTH_TOKEN "+
-		"or declare a substrate:admin principal, then restart. Do NOT restart without one: the server would come up "+
-		"in open mode, serving every route to anyone, on a loopback listener or with LOOMCYCLE_ALLOW_OPEN_MODE=1")
+		"or declare a substrate:admin principal, then restart. A restart without one is refused, unless "+
+		"LOOMCYCLE_ALLOW_OPEN_MODE=1 is set: then the server comes up in open mode, serving every route to anyone")
 }
 
 // authConfigured is the request-path form of authConfiguredErr, and it fails

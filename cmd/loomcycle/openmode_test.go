@@ -49,6 +49,65 @@ func TestOpenModeRefusal_StoreErrorRefuses(t *testing.T) {
 	}
 }
 
+// adminHistory answers OperatorTokenDefAdminEverStored and counts the asking.
+type adminHistory struct {
+	used  bool
+	err   error
+	asked int
+}
+
+func (h *adminHistory) OperatorTokenDefAdminEverStored(context.Context) (bool, error) {
+	h.asked++
+	return h.used, h.err
+}
+
+// Only a boot that would open a deployment that has had an admin token is
+// refused, on loopback too; the opt-in lifts it and the caller is told, and a
+// store that cannot say refuses even then.
+func TestLostTokensRefusal_OnlyAnOpenBootOfADeploymentThatUsedTokens(t *testing.T) {
+	storeErr := errors.New("store unavailable")
+	for _, tc := range []struct {
+		name        string
+		openMode    bool
+		history     adminHistory
+		optIn       bool
+		wantLost    bool
+		wantRefused bool
+	}{
+		{"never used tokens", true, adminHistory{}, false, false, false},
+		{"used tokens, none live", true, adminHistory{used: true}, false, true, true},
+		{"used tokens, none live, opted in", true, adminHistory{used: true}, true, true, false},
+		{"auth configured another way", false, adminHistory{used: true}, false, false, false},
+		{"store cannot say", true, adminHistory{err: storeErr}, false, false, true},
+		{"store cannot say, opted in", true, adminHistory{err: storeErr}, true, false, true},
+		{"auth configured, store cannot say", false, adminHistory{err: storeErr}, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := config.Env{ListenAddr: "127.0.0.1:8787", AllowOpenMode: tc.optIn}
+			lost, err := lostTokensRefusal(context.Background(), tc.openMode, &tc.history, &env)
+			if lost != tc.wantLost || (err != nil) != tc.wantRefused {
+				t.Fatalf("lost = %v, err = %v; want lost %v, refused %v", lost, err, tc.wantLost, tc.wantRefused)
+			}
+			if tc.history.err != nil && err != nil && !errors.Is(err, storeErr) {
+				t.Errorf("refusal = %v, want it to carry the store's error", err)
+			}
+			if tc.history.used && err != nil {
+				for _, way := range []string{"LOOMCYCLE_AUTH_TOKEN", "principal", "LOOMCYCLE_ALLOW_OPEN_MODE=1"} {
+					if !strings.Contains(err.Error(), way) {
+						t.Errorf("refusal should name %s: %v", way, err)
+					}
+				}
+			}
+			if !tc.openMode && tc.history.asked != 0 {
+				t.Error("asked the store though the server is not in open mode")
+			}
+		})
+	}
+	if lost, err := lostTokensRefusal(context.Background(), true, nil, &config.Env{}); lost || err != nil {
+		t.Errorf("no store: lost = %v, err = %v; want neither", lost, err)
+	}
+}
+
 // logRecorder is a slog.Handler that records each line's level and message
 // and signals each one.
 type logRecorder struct {
