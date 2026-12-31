@@ -276,7 +276,8 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	out := make(chan providers.Event, 16)
 	go func() {
 		defer cancelStream(nil)
-		streamEvents(streamCtx, providerID, resp.Body, out, credSource, credScopeID)
+		defer close(out)
+		streamEvents(providers.NewEventStream(ctx, streamCtx, providerID, out), resp.Body, credSource, credScopeID)
 	}()
 	return out, nil
 }
@@ -853,21 +854,10 @@ type toolAccumulator struct {
 	args strings.Builder
 }
 
-func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, out chan<- providers.Event, credSource, credScopeID string) {
+func streamEvents(stream *providers.EventStream, body io.ReadCloser, credSource, credScopeID string) {
 	defer body.Close()
-	defer close(out)
 
-	// send respects ctx so a cancelled request doesn't leak this goroutine on
-	// a full unread channel. Returns false if ctx ended; callers should return
-	// immediately so defer close(out) fires and the consumer's range exits.
-	send := func(ev providers.Event) bool {
-		select {
-		case out <- ev:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	}
+	send := stream.Send
 
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -988,7 +978,7 @@ func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, ou
 		// failed mid-stream. Best-effort: a send failure here is fine
 		// (the error event still surfaces the failure to the caller).
 		_ = flushText()
-		send(providers.NewStreamReadError(ctx, providerID, err).Event())
+		stream.ReadFailed(err)
 		return
 	}
 

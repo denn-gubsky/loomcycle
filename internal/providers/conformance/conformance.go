@@ -56,9 +56,6 @@ func (c Case) Fails() bool { return slices.Contains(Failures(), c) }
 type Gap struct {
 	// Why says what the driver does instead, and what removes the gap.
 	Why string
-	// Sometimes: the driver gets it right on some runs, so passing does not
-	// prove the gap closed.
-	Sometimes bool
 }
 
 // Entry is one registered chat driver.

@@ -40,10 +40,7 @@ func (r *recordedTool) Execute(context.Context, json.RawMessage) (tools.Result, 
 // tool run, and a call that did not finish fails it, with no tool run.
 //
 // A case the driver itself does not handle yet (its Gaps, which the driver's
-// own test holds it to) is left out here, and comes in when the gap goes. Idle
-// is the exception in the append loop, which fails a stream that closed without
-// a terminal event. The stateful loop has no such check: it takes the lost
-// error for a reply it cannot use, and asks the model again.
+// own test holds it to) is left out here, and comes in when the gap goes.
 func TestLoops_AnswerEveryRecordedStream(t *testing.T) {
 	stateful := config.ContextModeStateful
 	for _, mode := range []struct {
@@ -59,9 +56,6 @@ func TestLoops_AnswerEveryRecordedStream(t *testing.T) {
 		for _, e := range conformance.Entries() {
 			for _, c := range mode.cases {
 				_, gap := e.Gaps[c]
-				if c == conformance.Idle && mode.ctx == nil {
-					gap = false
-				}
 				if gap || !e.Applies(c) {
 					continue
 				}
