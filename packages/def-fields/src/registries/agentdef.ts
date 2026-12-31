@@ -222,7 +222,7 @@ export const agentDefRegistry: DefRegistry = {
         { key: "max_patch_retries", label: "Max patch retries", group: "context", type: "int", min: 0, hint: "How many times an invalid state patch is re-prompted." },
         // JSON, not nested controls: the block's presence is the grant, and a
         // nested object control cannot write an empty block.
-        { key: "evict", label: "Evict tool results", group: "context", type: "json", hint: "Lets the agent take tool results out of its own context. {} grants it; {\"apply\": \"now\"} or {\"apply\": \"deferred\"} sets when the text is replaced.", placeholder: "{}" },
+        { key: "evict", label: "Evict tool results", group: "context", type: "json", hint: "Lets the agent take tool results out of its own context. {} grants it; {\"apply\": \"now\"} or {\"apply\": \"deferred\"} sets when the text is replaced. {\"tool_results\": {}} also turns on automatic eviction of old, large results; \"duplicates\": false keeps repeated identical results.", placeholder: "{}" },
       ] },
     { key: "compaction", label: "Compaction", group: "context", type: "object",
       hint: "Summarise older turns once the context fills. Mutually exclusive with recap mode.",

@@ -1782,8 +1782,11 @@ type ContextEvictEventInfo struct {
 	ToolUseIDs []string `json:"tool_use_ids"`
 	// Reason is the agent's own words for why, quoted in the stub. May be empty.
 	Reason string `json:"reason,omitempty"`
-	// Trigger is who asked: "self" (the agent's Context op=evict). Later phases
-	// of RFC JN add "policy".
+	// Trigger is who chose the results: "self" (the agent's Context op=evict),
+	// "policy" (context.evict.tool_results, by age and size), "duplicate" (a
+	// repeated call returned the same text; the stub points at the earlier
+	// copy) or "superseded" (a repeated read returned newer text). Replay
+	// builds the stub from it.
 	Trigger string `json:"trigger,omitempty"`
 	// Now, on a "requested" event, records that the agent asked for an
 	// immediate eviction (when:"now"), so a resumed run keeps that wish.

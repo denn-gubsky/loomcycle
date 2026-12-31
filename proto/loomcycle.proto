@@ -1500,6 +1500,37 @@ message ContextEvict {
   // "now" replaces the text before the next model call. Unset = the serving
   // provider's default.
   optional string apply = 1;
+  // tool_results turns on the automatic policy, which evicts old, large tool
+  // results. Presence of the message, even empty, is on (its fields have
+  // defaults); absent leaves the agent's own setting in place.
+  ContextEvictToolResults tool_results = 2;
+  // duplicates keeps one copy when a repeated call returns the same text.
+  // Unset = the agent's own setting, on by default.
+  optional bool duplicates = 3;
+  // duplicates_changed evicts the earlier result when a repeated call that only
+  // reads returns different text. Unset = the agent's own setting, off by
+  // default.
+  optional bool duplicates_changed = 4;
+  // duplicates_tools corrects which calls duplicates_changed takes to be reads:
+  // `Tool` or `Tool.op` adds one, a leading `-` removes one. Empty = not given,
+  // so the agent's own list stays: this transport cannot clear it.
+  repeated string duplicates_tools = 5;
+}
+
+// ContextEvictToolResults mirrors config.ContextEvictToolResults, the
+// `context.evict.tool_results` block. An unset field takes the agent's own
+// value, else the runtime's default.
+message ContextEvictToolResults {
+  // A result is a candidate once this many model calls were made since it
+  // arrived (default 10).
+  optional int32 older_than_calls = 1;
+  // A result with fewer characters is left alone (default 2000).
+  optional int32 min_chars = 2;
+  // The newest results that are never candidates (default 3).
+  optional int32 keep_last = 3;
+  // Never candidates: `Tool` or `Tool.op`. Empty = not given, so the agent's
+  // own list stays: this transport cannot clear it.
+  repeated string exclude_tools = 4;
 }
 
 message Interruption {

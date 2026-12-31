@@ -6554,6 +6554,19 @@ def _build_context(d: Mapping[str, Any]) -> "pb.Context":
         out.evict.SetInParent()
         if evict.get("apply") is not None:
             out.evict.apply = str(evict["apply"])
+        for key in ("duplicates", "duplicates_changed"):
+            if evict.get(key) is not None:
+                setattr(out.evict, key, bool(evict[key]))
+        # An empty list is "not given" on gRPC: it cannot clear the agent's own.
+        out.evict.duplicates_tools.extend(evict.get("duplicates_tools") or [])
+        results = evict.get("tool_results")
+        if results is not None:
+            # Presence turns the automatic policy on, as for the block itself.
+            out.evict.tool_results.SetInParent()
+            for key in ("older_than_calls", "min_chars", "keep_last"):
+                if results.get(key) is not None:
+                    setattr(out.evict.tool_results, key, int(results[key]))
+            out.evict.tool_results.exclude_tools.extend(results.get("exclude_tools") or [])
     if d.get("state_schema") is not None:
         out.state_schema = json.dumps(d["state_schema"]).encode()
     return out

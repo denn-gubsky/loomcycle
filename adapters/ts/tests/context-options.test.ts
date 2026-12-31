@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect } from "vitest";
+import type { ContextEvictOptions } from "../src/index.js";
 import { makeClient, sseResponse } from "./helpers.js";
 
 const done = () => sseResponse(['event: done\ndata: {"type":"done","stop_reason":"end_turn"}\n\n']);
@@ -77,6 +78,31 @@ describe("context options", () => {
     const { client, fetchMock } = makeClient([done()]);
     for await (const _ of client.runStreaming({ agent: "qa", segments: seg, context: { evict: {} } })) void _;
     expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).context).toEqual({ evict: {} });
+  });
+
+  it("sends every evict key, and an empty tool_results as it is", async () => {
+    const { client, fetchMock } = makeClient([done(), done()]);
+    const evict: ContextEvictOptions = {
+      apply: "deferred",
+      tool_results: { older_than_calls: 10, min_chars: 0, keep_last: 0, exclude_tools: ["Path"] },
+      duplicates: false,
+      duplicates_changed: true,
+      duplicates_tools: ["mcp__x__plan_get", "-Read"],
+    };
+    for (const e of [evict, { tool_results: {} }]) {
+      for await (const _ of client.runStreaming({ agent: "qa", segments: seg, context: { evict: e } })) void _;
+    }
+    const sent = fetchMock.mock.calls.map((c) => JSON.parse(c[1]!.body as string).context.evict);
+    expect(sent).toEqual([
+      {
+        apply: "deferred",
+        tool_results: { older_than_calls: 10, min_chars: 0, keep_last: 0, exclude_tools: ["Path"] },
+        duplicates: false,
+        duplicates_changed: true,
+        duplicates_tools: ["mcp__x__plan_get", "-Read"],
+      },
+      { tool_results: {} },
+    ]);
   });
 
   it("yields a context_evict event with its payload", async () => {

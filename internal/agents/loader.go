@@ -451,7 +451,20 @@ type Context struct {
 // ContextEvict mirrors config.ContextEvict. A present but empty block hashes
 // as `"evict":{}`, not as absent: its presence is the grant.
 type ContextEvict struct {
-	Apply *string `json:"apply,omitempty"`
+	Apply             *string                  `json:"apply,omitempty"`
+	ToolResults       *ContextEvictToolResults `json:"tool_results,omitempty"`
+	Duplicates        *bool                    `json:"duplicates,omitempty"`
+	DuplicatesChanged *bool                    `json:"duplicates_changed,omitempty"`
+	DuplicatesTools   []string                 `json:"duplicates_tools,omitempty"`
+}
+
+// ContextEvictToolResults mirrors config.ContextEvictToolResults. Present but
+// empty hashes as `"tool_results":{}`: its presence turns the policy on.
+type ContextEvictToolResults struct {
+	OlderThanCalls *int     `json:"older_than_calls,omitempty"`
+	MinChars       *int     `json:"min_chars,omitempty"`
+	KeepLast       *int     `json:"keep_last,omitempty"`
+	ExcludeTools   []string `json:"exclude_tools,omitempty"`
 }
 
 // CoreBlock mirrors config.CoreBlock locally so the agents package stays

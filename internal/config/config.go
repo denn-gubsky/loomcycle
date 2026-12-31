@@ -3293,7 +3293,8 @@ const (
 )
 
 // ContextEvict is the `context.evict:` block (RFC JN). Its presence is the
-// grant; its fields tune how an eviction is carried out.
+// grant; its fields tune how an eviction is carried out, and what the runtime
+// evicts without being asked.
 type ContextEvict struct {
 	// Apply says when an eviction replaces the text: "deferred" waits for a
 	// moment that does not waste the prompt cache, "now" replaces it before
@@ -3301,7 +3302,56 @@ type ContextEvict struct {
 	// where a cache read is billed below plain input, now for a local
 	// provider and for one with no prompt cache.
 	Apply *string `json:"apply,omitempty" yaml:"apply"`
+	// ToolResults turns the automatic policy on: the runtime evicts tool
+	// results by age and size, under the same timing as an agent's own
+	// request. Present, even empty, is on (its fields have defaults); nil is
+	// off.
+	ToolResults *ContextEvictToolResults `json:"tool_results,omitempty" yaml:"tool_results"`
+	// Duplicates keeps one copy when a call is repeated and returns the same
+	// text: the new result becomes a stub that points at the earlier one. nil
+	// = on, since the block is present; false turns it off.
+	Duplicates *bool `json:"duplicates,omitempty" yaml:"duplicates"`
+	// DuplicatesChanged evicts the earlier result when a repeated call that
+	// only reads returns different text: the newer one is the current state.
+	// nil = off.
+	DuplicatesChanged *bool `json:"duplicates_changed,omitempty" yaml:"duplicates_changed"`
+	// DuplicatesTools corrects which calls DuplicatesChanged takes to be
+	// reads. `Tool` or `Tool.op` adds one the runtime does not know to be a
+	// read (an MCP tool without the read-only hint); `-Tool` or `-Tool.op`
+	// removes one.
+	DuplicatesTools []string `json:"duplicates_tools,omitempty" yaml:"duplicates_tools"`
 }
+
+// ContextEvictToolResults is `context.evict.tool_results`, the automatic
+// policy. The defaults were chosen from a replay of the policy on stored
+// transcripts (RFC JN section 9.4).
+type ContextEvictToolResults struct {
+	// OlderThanCalls: a result is a candidate once this many model calls
+	// have been made since it arrived. nil = ContextEvictDefaultOlderThanCalls.
+	OlderThanCalls *int `json:"older_than_calls,omitempty" yaml:"older_than_calls"`
+	// MinChars: a smaller result is left alone. nil = ContextEvictDefaultMinChars.
+	MinChars *int `json:"min_chars,omitempty" yaml:"min_chars"`
+	// KeepLast: the newest results are never candidates. nil =
+	// ContextEvictDefaultKeepLast.
+	KeepLast *int `json:"keep_last,omitempty" yaml:"keep_last"`
+	// ExcludeTools are never candidates: `Tool`, or `Tool.op` for one
+	// operation of a tool that takes an `op`.
+	ExcludeTools []string `json:"exclude_tools,omitempty" yaml:"exclude_tools"`
+}
+
+// Defaults of the automatic policy.
+const (
+	ContextEvictDefaultOlderThanCalls = 10
+	ContextEvictDefaultMinChars       = 2000
+	ContextEvictDefaultKeepLast       = 3
+)
+
+// Bounds on the block's lists and numbers.
+const (
+	contextEvictMaxToolNames   = 64
+	contextEvictMaxToolNameLen = 200
+	contextEvictMaxCalls       = 100000
+)
 
 // Clone deep-copies. An empty block stays an empty block, never nil: its
 // presence is the grant.
@@ -3309,10 +3359,82 @@ func (e *ContextEvict) Clone() *ContextEvict {
 	if e == nil {
 		return nil
 	}
-	out := &ContextEvict{}
-	if e.Apply != nil {
-		v := *e.Apply
-		out.Apply = &v
+	out := &ContextEvict{
+		Apply:             clonePtr(e.Apply),
+		ToolResults:       e.ToolResults.Clone(),
+		Duplicates:        clonePtr(e.Duplicates),
+		DuplicatesChanged: clonePtr(e.DuplicatesChanged),
+	}
+	if e.DuplicatesTools != nil {
+		out.DuplicatesTools = append([]string{}, e.DuplicatesTools...)
+	}
+	return out
+}
+
+// Clone deep-copies. An empty block stays an empty block: its presence turns
+// the policy on.
+func (r *ContextEvictToolResults) Clone() *ContextEvictToolResults {
+	if r == nil {
+		return nil
+	}
+	out := &ContextEvictToolResults{
+		OlderThanCalls: clonePtr(r.OlderThanCalls),
+		MinChars:       clonePtr(r.MinChars),
+		KeepLast:       clonePtr(r.KeepLast),
+	}
+	if r.ExcludeTools != nil {
+		out.ExcludeTools = append([]string{}, r.ExcludeTools...)
+	}
+	return out
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// merged returns e with over's set fields laid on top, per field: an empty
+// `evict: {}` grants without discarding what is set below it. A list given
+// replaces the one below; an empty one clears it.
+func (e *ContextEvict) merged(over *ContextEvict) *ContextEvict {
+	if over == nil {
+		return e.Clone()
+	}
+	out := e.Clone()
+	if out == nil {
+		out = &ContextEvict{}
+	}
+	if over.Apply != nil {
+		out.Apply = clonePtr(over.Apply)
+	}
+	if over.Duplicates != nil {
+		out.Duplicates = clonePtr(over.Duplicates)
+	}
+	if over.DuplicatesChanged != nil {
+		out.DuplicatesChanged = clonePtr(over.DuplicatesChanged)
+	}
+	if over.DuplicatesTools != nil {
+		out.DuplicatesTools = append([]string{}, over.DuplicatesTools...)
+	}
+	if r := over.ToolResults; r != nil {
+		if out.ToolResults == nil {
+			out.ToolResults = &ContextEvictToolResults{}
+		}
+		if r.OlderThanCalls != nil {
+			out.ToolResults.OlderThanCalls = clonePtr(r.OlderThanCalls)
+		}
+		if r.MinChars != nil {
+			out.ToolResults.MinChars = clonePtr(r.MinChars)
+		}
+		if r.KeepLast != nil {
+			out.ToolResults.KeepLast = clonePtr(r.KeepLast)
+		}
+		if r.ExcludeTools != nil {
+			out.ToolResults.ExcludeTools = append([]string{}, r.ExcludeTools...)
+		}
 	}
 	return out
 }
@@ -3320,14 +3442,92 @@ func (e *ContextEvict) Clone() *ContextEvict {
 // Validate checks the block's values. It is its own method because the
 // AgentDef and per-run paths check this block without the rest of `context`.
 func (e *ContextEvict) Validate() error {
-	if e == nil || e.Apply == nil {
+	if e == nil {
 		return nil
 	}
-	switch *e.Apply {
-	case ContextEvictApplyDeferred, ContextEvictApplyNow:
+	if e.Apply != nil {
+		switch *e.Apply {
+		case ContextEvictApplyDeferred, ContextEvictApplyNow:
+		default:
+			return fmt.Errorf("context.evict.apply %q invalid (want deferred|now)", *e.Apply)
+		}
+	}
+	if err := validateEvictToolNames("context.evict.duplicates_tools", e.DuplicatesTools, true); err != nil {
+		return err
+	}
+	r := e.ToolResults
+	if r == nil {
 		return nil
 	}
-	return fmt.Errorf("context.evict.apply %q invalid (want deferred|now)", *e.Apply)
+	if v := r.OlderThanCalls; v != nil && (*v < 1 || *v > contextEvictMaxCalls) {
+		return fmt.Errorf("context.evict.tool_results.older_than_calls %d out of range [1,%d]", *v, contextEvictMaxCalls)
+	}
+	if v := r.MinChars; v != nil && *v < 0 {
+		return fmt.Errorf("context.evict.tool_results.min_chars %d must be >= 0", *v)
+	}
+	if v := r.KeepLast; v != nil && (*v < 0 || *v > contextEvictMaxCalls) {
+		return fmt.Errorf("context.evict.tool_results.keep_last %d out of range [0,%d]", *v, contextEvictMaxCalls)
+	}
+	return validateEvictToolNames("context.evict.tool_results.exclude_tools", r.ExcludeTools, false)
+}
+
+// validateEvictToolNames checks a list of `Tool` / `Tool.op` names; signed
+// also allows a leading `-`.
+func validateEvictToolNames(key string, names []string, signed bool) error {
+	if len(names) > contextEvictMaxToolNames {
+		return fmt.Errorf("%s has %d entries (at most %d)", key, len(names), contextEvictMaxToolNames)
+	}
+	for _, n := range names {
+		name := n
+		if signed {
+			name = strings.TrimPrefix(name, "-")
+		}
+		if name == "" || len(n) > contextEvictMaxToolNameLen || strings.ContainsAny(name, " \t\r\n") || strings.HasPrefix(name, "-") {
+			return fmt.Errorf("%s entry %q invalid (want a tool name, or Tool.op)", key, n)
+		}
+	}
+	return nil
+}
+
+// AutoPolicy is the automatic policy with its defaults filled in; on is false
+// when the block does not ask for it.
+func (e *ContextEvict) AutoPolicy() (p ContextEvictAutoPolicy, on bool) {
+	if e == nil || e.ToolResults == nil {
+		return p, false
+	}
+	r := e.ToolResults
+	p = ContextEvictAutoPolicy{OlderThanCalls: ContextEvictDefaultOlderThanCalls,
+		MinChars: ContextEvictDefaultMinChars, KeepLast: ContextEvictDefaultKeepLast, ExcludeTools: r.ExcludeTools}
+	if r.OlderThanCalls != nil {
+		p.OlderThanCalls = *r.OlderThanCalls
+	}
+	if r.MinChars != nil {
+		p.MinChars = *r.MinChars
+	}
+	if r.KeepLast != nil {
+		p.KeepLast = *r.KeepLast
+	}
+	return p, true
+}
+
+// ContextEvictAutoPolicy is ContextEvictToolResults resolved.
+type ContextEvictAutoPolicy struct {
+	OlderThanCalls int
+	MinChars       int
+	KeepLast       int
+	ExcludeTools   []string
+}
+
+// DedupeSame reports whether a repeated call's identical result is replaced
+// by a pointer to the earlier copy: on with the block unless turned off.
+func (e *ContextEvict) DedupeSame() bool {
+	return e != nil && (e.Duplicates == nil || *e.Duplicates)
+}
+
+// DedupeChanged reports whether a repeated read's changed result evicts the
+// earlier one.
+func (e *ContextEvict) DedupeChanged() bool {
+	return e != nil && e.DuplicatesChanged != nil && *e.DuplicatesChanged
 }
 
 // Context mode values.
@@ -3491,16 +3691,8 @@ func MergeContext(base, over *Context) *Context {
 		v := *over.Model
 		out.Model = &v
 	}
-	// Per field inside the block too: an empty `evict: {}` grants without
-	// discarding an apply set below it.
 	if over.Evict != nil {
-		if out.Evict == nil {
-			out.Evict = &ContextEvict{}
-		}
-		if over.Evict.Apply != nil {
-			v := *over.Evict.Apply
-			out.Evict.Apply = &v
-		}
+		out.Evict = out.Evict.merged(over.Evict)
 	}
 	return out
 }

@@ -281,3 +281,44 @@ def test_an_empty_evict_block_is_sent_and_an_absent_one_is_not():
     empty = _build_context({"evict": {}})
     assert empty.HasField("evict") and not empty.evict.HasField("apply")
     assert _build_context({"evict": {"apply": "now"}}).evict.apply == "now"
+
+
+def test_every_evict_key_reaches_the_wire():
+    """The automatic policy's keys, zero and false values included."""
+    from loomcycle.client import _build_context
+
+    ev = _build_context(
+        {
+            "evict": {
+                "tool_results": {
+                    "older_than_calls": 10,
+                    "min_chars": 0,
+                    "keep_last": 0,
+                    "exclude_tools": ["Path", "Document.query_documents"],
+                },
+                "duplicates": False,
+                "duplicates_changed": True,
+                "duplicates_tools": ["mcp__x__plan_get", "-Read"],
+            }
+        }
+    ).evict
+    tr = ev.tool_results
+    assert tr.older_than_calls == 10
+    assert tr.HasField("min_chars") and tr.min_chars == 0
+    assert tr.HasField("keep_last") and tr.keep_last == 0
+    assert list(tr.exclude_tools) == ["Path", "Document.query_documents"]
+    assert ev.HasField("duplicates") and ev.duplicates is False
+    assert ev.duplicates_changed is True
+    assert list(ev.duplicates_tools) == ["mcp__x__plan_get", "-Read"]
+
+
+def test_an_empty_evict_tool_results_is_sent_and_an_absent_one_is_not():
+    """``tool_results: {}`` turns the automatic policy on by being there."""
+    from loomcycle.client import _build_context
+
+    bare = _build_context({"evict": {}}).evict
+    assert not bare.HasField("tool_results")
+    assert not bare.HasField("duplicates") and not bare.HasField("duplicates_changed")
+    tr = _build_context({"evict": {"tool_results": {}}}).evict
+    assert tr.HasField("tool_results")
+    assert not tr.tool_results.HasField("older_than_calls")

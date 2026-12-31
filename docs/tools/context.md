@@ -41,6 +41,8 @@ A **handle** names one result. `chars` is the size of its text in the context, `
 
 `applied` is `next_call` or `deferred`; `chars` is the text freed, net of the stubs. Three lists appear only when they hold something, and none of them stops the other handles: `already_evicted` (needed nothing), `unknown` (names no result) and `too_small` (the result is no longer than the stub that would replace it, so it stays). When the text is replaced, and why it may wait, is in [the configuration page](../configuration/context-and-compaction.md#when-the-text-is-replaced-and-what-it-costs).
 
+The runtime can also evict on its own: results that are old and large (`context.evict.tool_results`), and the extra copies a repeated call leaves (`duplicates`, `duplicates_changed`). Those results show in `context_items` with `"evicted":true` like the agent's own, and are counted in `op=self`. See [evicting without being asked](../configuration/context-and-compaction.md#evicting-without-being-asked-tool_results) and [one copy of a repeated call](../configuration/context-and-compaction.md#one-copy-of-a-repeated-call-duplicates).
+
 Both are refused when the run has no `context.evict` block, when it uses `context.mode: stateful`, for a `code-js` agent, and outside an agent run (the MCP `context` tool refuses them). A run without the block is also not shown the two operations in the `Context` tool's definition, so they cost its prompt nothing.
 
 **`op=self`** says whether a run can evict. Its `eviction` entry is present only on a run where the two operations work:

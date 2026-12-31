@@ -516,7 +516,7 @@ class ContextEvictInfo:
     phase: str  # "requested" (the agent asked) | "applied" (stubs in place)
     tool_use_ids: tuple[str, ...] = ()
     reason: str = ""  # the agent's own words; may be empty
-    trigger: str = ""  # "self" today
+    trigger: str = ""  # self | policy | duplicate | superseded
     now: bool = False  # requested: an immediate eviction was asked for
     freed_chars: int = 0  # applied: the text removed less the stubs
 

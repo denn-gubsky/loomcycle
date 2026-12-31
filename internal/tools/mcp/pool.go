@@ -638,6 +638,13 @@ func setMCPSpanError(ctx context.Context, span trace.Span, err error, what strin
 
 func (t *mcpTool) Name() string { return ToolName(t.server, t.toolName) }
 
+// CallReadsOnly implements tools.ReadOnlyCaller with the server's own word:
+// readOnlyHint true, as sent. A tool with no hint is taken to write.
+func (t *mcpTool) CallReadsOnly(json.RawMessage) bool {
+	a := t.descriptor.Annotations
+	return a != nil && a.ReadOnlyHint != nil && *a.ReadOnlyHint
+}
+
 // ToolName is the name a run knows server's tool by: mcp__<server>__<tool>,
 // the server's name made safe for a tool name.
 func ToolName(server, tool string) string {

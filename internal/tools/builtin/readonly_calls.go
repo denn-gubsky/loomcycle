@@ -1,6 +1,11 @@
 package builtin
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+
+	"github.com/denn-gubsky/loomcycle/internal/tools"
+)
 
 // RFC FY Part A: a member reaches another subject's Path tree and documents
 // off a run only through a rule that lets it browse that subject, and a
@@ -142,4 +147,82 @@ func PathCallReadsOnly(input json.RawMessage) bool {
 		return false
 	}
 	return pathReadOnlyOps[in.Op]
+}
+
+// RFC JN: a run that keeps one copy of a repeated call (`context.evict.
+// duplicates_changed`) takes a newer result as the replacement of an earlier
+// one only for a call that reads. These say which calls do, through
+// tools.ReadOnlyCaller. A tool not listed here is taken to write: evicting the
+// first answer of a call that acted would lose it, while keeping two results
+// of a read only costs context.
+var (
+	_ tools.ReadOnlyCaller = (*Document)(nil)
+	_ tools.ReadOnlyCaller = (*Path)(nil)
+	_ tools.ReadOnlyCaller = (*Memory)(nil)
+	_ tools.ReadOnlyCaller = (*Read)(nil)
+	_ tools.ReadOnlyCaller = (*Grep)(nil)
+	_ tools.ReadOnlyCaller = (*Glob)(nil)
+	_ tools.ReadOnlyCaller = (*Identity)(nil)
+	_ tools.ReadOnlyCaller = (*History)(nil)
+	_ tools.ReadOnlyCaller = (*Context)(nil)
+)
+
+// CallReadsOnly implements tools.ReadOnlyCaller.
+func (d *Document) CallReadsOnly(input json.RawMessage) bool { return DocumentCallReadsOnly(input) }
+
+// CallReadsOnly implements tools.ReadOnlyCaller.
+func (p *Path) CallReadsOnly(input json.RawMessage) bool { return PathCallReadsOnly(input) }
+
+// memoryStateReadOps are the Memory ops whose answer is a view of stored
+// state. pending_drain is left out though no read-only scope refuses it: what
+// it returns it hands to the caller to work off, so an earlier answer is not
+// an older view of the same thing. So are sql_commit and sql_rollback, which
+// end a transaction.
+var memoryStateReadOps = []string{"get", "list", "search", "recall", "placement", "cursor_get", "cursor_scan", "sql_query"}
+
+// CallReadsOnly implements tools.ReadOnlyCaller.
+func (m *Memory) CallReadsOnly(input json.RawMessage) bool {
+	return slices.Contains(memoryStateReadOps, callOp(input))
+}
+
+// CallReadsOnly implements tools.ReadOnlyCaller: Read only reads.
+func (r *Read) CallReadsOnly(json.RawMessage) bool { return true }
+
+// CallReadsOnly implements tools.ReadOnlyCaller: Grep only reads.
+func (g *Grep) CallReadsOnly(json.RawMessage) bool { return true }
+
+// CallReadsOnly implements tools.ReadOnlyCaller: Glob only reads.
+func (g *Glob) CallReadsOnly(json.RawMessage) bool { return true }
+
+// CallReadsOnly implements tools.ReadOnlyCaller: the directory is read-only.
+func (i *Identity) CallReadsOnly(json.RawMessage) bool { return true }
+
+// historyReadOps are the History ops that change nothing. rename, annotate,
+// pin and archive write the chat's row; recap stores a summary; resume hands
+// out a continuation.
+var historyReadOps = []string{"list", "search", "get", "related", "window"}
+
+// CallReadsOnly implements tools.ReadOnlyCaller.
+func (h *History) CallReadsOnly(input json.RawMessage) bool {
+	return slices.Contains(historyReadOps, callOp(input))
+}
+
+// contextActOps are the Context ops that do something: compact rewrites the
+// history, evict asks for evictions, wait blocks. The rest report.
+var contextActOps = []string{"compact", "evict", "wait"}
+
+// CallReadsOnly implements tools.ReadOnlyCaller.
+func (c *Context) CallReadsOnly(input json.RawMessage) bool {
+	op := callOp(input)
+	return op != "" && !slices.Contains(contextActOps, op)
+}
+
+func callOp(input json.RawMessage) string {
+	var in struct {
+		Op string `json:"op"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	return in.Op
 }

@@ -1391,6 +1391,15 @@ type ContextEvictor interface {
 	Stats() EvictStats
 }
 
+// ReadOnlyCaller is a tool that can say whether one of its calls only reads.
+// The loop asks it before taking a newer result of a repeated call as the
+// replacement of the earlier one (context.evict.duplicates_changed): that
+// holds for a read of state, never for a call that acts. A tool without it is
+// taken to write.
+type ReadOnlyCaller interface {
+	CallReadsOnly(input json.RawMessage) bool
+}
+
 type ctxKeyContextEvictor struct{}
 
 // WithContextEvictor puts the run's evictor on ctx.
