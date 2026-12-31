@@ -55,7 +55,10 @@ const pausedBackoff = 15 * time.Second
 // a cancelled ctx can be wrapped underneath a domain error and the caller's
 // tear-down should never be reported as a retryable outage.
 func CategoryOf(err error) (tools.ErrorInfo, bool) {
-	info, ok := categoryOf(err)
+	info, ok := byStreamError(err)
+	if !ok {
+		info, ok = categoryOf(err)
+	}
 	if ok && info.Retryable {
 		// A refusal that names its own wait beats the class's default: the
 		// rate limiter knows when this caller's bucket refills, while the
@@ -175,6 +178,17 @@ func sqlMemCategoryOf(err error) (tools.ErrorInfo, bool) {
 			Retryable:   true,
 			Description: "Every SQL Memory connection of this server is in use. Nothing ran; retry in a few seconds.",
 		}, true
+	}
+	return tools.ErrorInfo{}, false
+}
+
+// byStreamError classifies a model call whose response stream broke.
+func byStreamError(err error) (tools.ErrorInfo, bool) {
+	var se *providers.StreamError
+	if errors.As(err, &se) {
+		if info := se.Info(); info != nil {
+			return *info, true
+		}
 	}
 	return tools.ErrorInfo{}, false
 }

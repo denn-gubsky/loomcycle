@@ -128,3 +128,28 @@ func TestBus_SubscribeBackplane_DoesNotRePublish(t *testing.T) {
 		t.Errorf("backplane re-publish detected (count=%d) — notifyLocal contract broken", bp.publishCount.Load())
 	}
 }
+
+// TestBus_Resync_WakesWaitersButNotOnesAwaitingAPerson: lost notices may have
+// named any channel, so every waiter looks again. A waiter for a person's
+// answer takes a wake for the answer, so it must not be woken.
+func TestBus_Resync_WakesWaitersButNotOnesAwaitingAPerson(t *testing.T) {
+	b, bp := NewBus(), newStubBackplane()
+	if err := b.SubscribeBackplane(t.Context(), bp); err != nil {
+		t.Fatal(err)
+	}
+	one, two := b.Register("one"), b.Register("two")
+	person := b.Register(PersonAnswerKeyPrefix + "i1")
+	bp.feedCh <- coord.Event{Resync: true}
+	for _, ch := range []chan struct{}{one, two} {
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a waiter was not woken")
+		}
+	}
+	select {
+	case <-person:
+		t.Error("a waiter for a person's answer was woken without one")
+	default:
+	}
+}

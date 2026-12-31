@@ -593,6 +593,14 @@ func TestManager_AWriteOnOneReplicaReachesAnotherOverTheBackplane(t *testing.T) 
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return len(b.router.Tenants()) == 0 })
+
+	// A write whose message was lost is read once the topic resyncs.
+	a.m.SetBackplane(nil)
+	if _, err := a.put(ctx, "acme", PolicyInput{Endpoint: c.srv.URL}, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	bp.subs[0] <- coord.Event{Resync: true}
+	waitFor(t, func() bool { return len(b.router.Tenants()) == 1 })
 }
 
 func TestConfigFromEnv_GateOffReadsNothingElse(t *testing.T) {

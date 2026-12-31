@@ -612,7 +612,7 @@ func (m *Manager) Subscribe(ctx context.Context, bp coord.Backplane) error {
 	m.bp = bp
 	m.bpMu.Unlock()
 	safego.Go(ctx, "modelconfig.backplane_listener", func() {
-		for range ch {
+		for range ch { // any event, a Resync (events were lost) included
 			safego.Run(ctx, "modelconfig.backplane_listener", func() { m.refreshLogged(ctx) })
 		}
 	})

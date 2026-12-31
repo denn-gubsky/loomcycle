@@ -84,7 +84,7 @@ func TestRecoverStatefulCall_StallsOnlyOnModelFaults(t *testing.T) {
 			Model:       "claude-haiku-5-5",
 			MarkStalled: func(_, _, _ string) { stalls++ },
 		}
-		_ = recoverStatefulCall(context.Background(), opts, &statefulRecovery{}, fmt.Errorf("%s", tc.msg),
+		_ = new(callRecovery).recover(context.Background(), opts, failedCall{err: fmt.Errorf("%s", tc.msg)},
 			func(providers.Event) {}, nil)
 		if stalls != tc.stall {
 			t.Errorf("%s: MarkStalled calls = %d, want %d", tc.msg, stalls, tc.stall)
@@ -130,16 +130,16 @@ func TestRun_OperatorKeyRefusalIsReportedNotStalled(t *testing.T) {
 	}
 }
 
-// The stateful loop's recovery reports the operator-key refusal the same way.
-func TestRecoverStatefulCall_OperatorKeyRefusalIsReported(t *testing.T) {
+// The recovery itself, which the stateful loop shares, reports it the same way.
+func TestCallRecovery_OperatorKeyRefusalIsReported(t *testing.T) {
 	down := 0
 	opts := &RunOptions{
 		Provider:                 &erroringProvider{},
 		Model:                    "claude-haiku-5-5",
 		ReportOperatorKeyRefusal: func(_, _ string) { down++ },
 	}
-	_ = recoverStatefulCall(context.Background(), opts, &statefulRecovery{},
-		providers.WithKeySource(fmt.Errorf("anthropic 401: authentication_error"), "operator"), func(providers.Event) {}, nil)
+	_ = new(callRecovery).recover(context.Background(), opts,
+		failedCall{err: providers.WithKeySource(fmt.Errorf("anthropic 401: authentication_error"), "operator")}, func(providers.Event) {}, nil)
 	if down != 1 {
 		t.Errorf("ReportOperatorKeyRefusal calls = %d, want 1", down)
 	}

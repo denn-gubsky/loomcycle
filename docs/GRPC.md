@@ -268,6 +268,12 @@ Real provider events follow: `text`, `tool_use`, `tool_result`,
 a `done` frame followed by a clean half-close, or a gRPC status error
 (see error mapping below).
 
+A model call that breaks while it streams may be sent again. The `retry` or
+`provider_fallback` frame that says so then has `retry.discards_attempt` or
+`fallback.discards_attempt` set: drop the text, thinking and tool calls
+received since the last `usage` frame, the turn starts over. A
+`provider_fallback` frame carries its payload in `Event.fallback`.
+
 The transcript is persisted to the store whether or not the gRPC
 client stays connected, and `GetTranscript(session_id)` returns it. A
 client that disconnects ends its `Run` or `Continue` call's run: the

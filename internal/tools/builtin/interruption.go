@@ -298,8 +298,8 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 	// resolve-poll backstop noticed the answer.
 	var waker chan struct{}
 	if _, viaMCP := mcpServerFromBackend(it.Backend); !viaMCP {
-		waker = it.Bus.Register("intr:" + id)
-		defer it.Bus.Unregister("intr:"+id, waker)
+		waker = it.Bus.Register(channels.PersonAnswerKeyPrefix + id)
+		defer it.Bus.Unregister(channels.PersonAnswerKeyPrefix+id, waker)
 	}
 	if _, err := it.Store.InterruptCreate(ctx, row); err != nil {
 		return errResult(fmt.Sprintf("ask: storage error: %s", err)), nil
@@ -632,7 +632,7 @@ func (it *Interruption) execCancel(ctx context.Context, in interruptionInput) (t
 	// tool reports was_pending: false. The bus.Notify still fires —
 	// any concurrent ask waiter wakes and sees the terminal status.
 	// (For race-safety; harmless when no waiter exists.)
-	it.Bus.Notify("intr:" + in.InterruptionID)
+	it.Bus.Notify(channels.PersonAnswerKeyPrefix + in.InterruptionID)
 
 	out, _ := json.Marshal(map[string]any{
 		"interrupt_id": in.InterruptionID,
@@ -729,7 +729,7 @@ func (it *Interruption) blockWithHeartbeat(ctx context.Context, interruptID stri
 					defer cancel()
 					row, err := it.Store.InterruptGet(pCtx, interruptID)
 					if err == nil && row.Status != store.InterruptStatusPending {
-						it.Bus.Notify("intr:" + interruptID)
+						it.Bus.Notify(channels.PersonAnswerKeyPrefix + interruptID)
 					}
 				})
 			case <-done:

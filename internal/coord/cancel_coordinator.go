@@ -303,6 +303,9 @@ func (c *CancelCoordinator) RunCancelSubscriber(ctx context.Context, reg *cancel
 		return
 	}
 	for evt := range ch {
+		if evt.Resync {
+			continue // a request that was lost ends at its sender's ack timeout
+		}
 		var p cancelEventPayload
 		if err := json.Unmarshal(evt.Payload, &p); err != nil {
 			slog.Warn("coord: malformed cancel event", "err", err)
@@ -340,6 +343,9 @@ func (c *CancelCoordinator) RunAckSubscriber(ctx context.Context) {
 		return
 	}
 	for evt := range ch {
+		if evt.Resync {
+			continue // a waiter whose ack was lost ends at its timeout
+		}
 		var ack cancelAckPayload
 		if err := json.Unmarshal(evt.Payload, &ack); err != nil {
 			slog.Warn("coord: malformed cancel ack", "err", err)

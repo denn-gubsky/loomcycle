@@ -102,7 +102,7 @@ func TestProcessFrame_CapturesThinkingAndSignature(t *testing.T) {
 
 	feed := func(event, data string) {
 		processFrame(stream, sseFrame{event: event, data: []byte(data)},
-			&current, &stop, &model, &usage, &reasoning, &sig)
+			&current, &stop, &model, &usage, &reasoning, &sig, &streamEnd{})
 	}
 	feed("content_block_delta", `{"delta":{"type":"thinking_delta","thinking":"step one "}}`)
 	feed("content_block_delta", `{"delta":{"type":"thinking_delta","thinking":"step two"}}`)

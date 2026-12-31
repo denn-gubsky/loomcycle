@@ -15,6 +15,11 @@ export interface TurnSink {
   text(t: string): Promise<void>;
   /** A line from the bridge, not the agent (a budget warning, say). */
   notice(t: string): Promise<void>;
+  /** A model call ended: the text so far stands. */
+  settle(): void;
+  /** The call in progress broke and is sent again: the text since the last
+   *  settle is void. */
+  startOver(): Promise<void>;
   /** End the turn. note is shown when given, and stands in for an empty turn. */
   finish(note?: string): Promise<void>;
 }
@@ -32,6 +37,9 @@ export interface StreamSinkOptions {
 
 export const DEFAULT_ROLLOVER_MS = 100_000;
 
+/** Shown where text already on a stream cannot be taken back. */
+const STARTED_OVER = "The answer was interrupted; it starts again below.";
+
 /** paragraphBreak is what goes between text already shown and text the agent
  *  writes after a tool call. Each is its own paragraph: appended as they came,
  *  "Let me search." and "Good results." ran together. */
@@ -47,6 +55,8 @@ export class StreamSink<TRef> implements TurnSink {
   /** The last text emitted on this stream, for paragraphBreak. */
   private tail = "";
   private afterTool = false;
+  /** Text of the model call in progress was emitted. */
+  private unsettled = false;
   private stopped = false;
   private timer?: ReturnType<typeof setInterval>;
   private readonly rolloverMs: number;
@@ -104,11 +114,23 @@ export class StreamSink<TRef> implements TurnSink {
     this.afterTool = false;
     s.emit(sep + t);
     this.emitted = true;
+    this.unsettled = true;
     this.tail = t;
   }
 
   async notice(t: string): Promise<void> {
+    const unsettled = this.unsettled;
     await this.text(`\n\n_${t}_\n\n`);
+    this.unsettled = unsettled; // the bridge's line is not the model's
+  }
+
+  settle(): void {
+    this.unsettled = false;
+  }
+
+  async startOver(): Promise<void> {
+    if (this.unsettled) await this.notice(STARTED_OVER);
+    this.unsettled = false;
   }
 
   async finish(note?: string): Promise<void> {
@@ -142,6 +164,8 @@ export const DEFAULT_MAX_MESSAGE_CHARS = 4000;
 
 export class MessageSink<TRef> implements TurnSink {
   private buf = "";
+  /** The length of buf before the model call in progress. */
+  private settled = 0;
   private afterTool = false;
   private typings = 0;
   private timer?: ReturnType<typeof setInterval>;
@@ -187,6 +211,14 @@ export class MessageSink<TRef> implements TurnSink {
   async notice(t: string): Promise<void> {
     this.start();
     this.buf += `\n\n_${t}_\n\n`;
+  }
+
+  settle(): void {
+    this.settled = this.buf.length;
+  }
+
+  async startOver(): Promise<void> {
+    this.buf = this.buf.slice(0, this.settled);
   }
 
   async finish(note?: string): Promise<void> {

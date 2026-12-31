@@ -241,6 +241,9 @@ func (c *SteerCoordinator) RunSteerSubscriber(ctx context.Context, reg *steer.Re
 		return
 	}
 	for evt := range ch {
+		if evt.Resync {
+			continue // a request that was lost ends at its sender's ack timeout
+		}
 		var p steerEventPayload
 		if err := json.Unmarshal(evt.Payload, &p); err != nil {
 			slog.Warn("coord: malformed steer event", "err", err)
@@ -277,6 +280,9 @@ func (c *SteerCoordinator) RunSteerAckSubscriber(ctx context.Context) {
 		return
 	}
 	for evt := range ch {
+		if evt.Resync {
+			continue // a waiter whose ack was lost ends at its timeout
+		}
 		var ack steerAckPayload
 		if err := json.Unmarshal(evt.Payload, &ack); err != nil {
 			slog.Warn("coord: malformed steer ack", "err", err)

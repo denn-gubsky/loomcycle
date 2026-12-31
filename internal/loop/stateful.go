@@ -599,6 +599,8 @@ type emitStateCall struct {
 	// event (a cancel, a mid-stream failure), which reports no usage; 0 for
 	// a call that finished. See RunOptions.ChargeEstimate.
 	cutOff int64
+	// partial: the step had shown its reasoning before the call failed.
+	partial bool
 }
 
 // callForEmitState makes one provider call and returns the emit_state tool input
@@ -626,7 +628,7 @@ func callForEmitState(ctx context.Context, provider providers.Provider, req prov
 		return out, err
 	}
 	var text, thinking strings.Builder
-	var streamErr string
+	var streamErr error
 	sawDone := false
 	for ev := range ch {
 		timer.Observe(ev)
@@ -643,6 +645,7 @@ func callForEmitState(ctx context.Context, provider providers.Provider, req prov
 		case providers.EventThinking:
 			thinking.WriteString(ev.Text)
 			if req.OnEvent != nil {
+				out.partial = true
 				req.OnEvent(ev)
 			}
 		case providers.EventDone:
@@ -657,7 +660,7 @@ func callForEmitState(ctx context.Context, provider providers.Provider, req prov
 			out.stop = ev.StopReason
 			sawDone = true
 		case providers.EventError:
-			streamErr = ev.Error
+			streamErr = providers.StreamFailure(ev)
 		}
 	}
 	timer.Stamp(out.usage)
@@ -670,8 +673,13 @@ func callForEmitState(ctx context.Context, provider providers.Provider, req prov
 	if !sawDone && ctx.Err() != nil {
 		return out, ctx.Err()
 	}
-	if streamErr != "" {
-		return out, errors.New(streamErr)
+	if streamErr != nil {
+		return out, streamErr
+	}
+	// A stream that closed with neither is a call that never finished, as in
+	// readTurn. Read as a reply, its half of a sentence became the run's answer.
+	if !sawDone {
+		return out, providers.NewStreamTruncated(provider.ID(), provider.ID()+": the response stream ended before the model finished its step")
 	}
 	if len(out.input) == 0 {
 		return out, errNoEmitState
@@ -722,63 +730,6 @@ func addUsage(dst *providers.Usage, u *providers.Usage) {
 		dst.CredentialSource = u.CredentialSource
 		dst.CredentialScopeID = u.CredentialScopeID
 	}
-}
-
-// statefulRecovery is the provider-fault recovery state of one stateful run:
-// the append loop's same-provider retry budget and fallback counter.
-type statefulRecovery struct {
-	sameProviderRetries int
-	fallbackAttempts    int
-	firstStepSucceeded  bool
-}
-
-type statefulCallOutcome int
-
-const (
-	statefulCallFatal statefulCallOutcome = iota
-	statefulCallRetry
-	statefulCallCancelled
-)
-
-// recoverStatefulCall applies the append loop's answer to a provider fault, in
-// the same order: a same-provider retry with backoff for a retryable error
-// while the budget lasts; then resolver feedback; then a cross-provider
-// fallback under the run's policy. Retry means "send this step again" — on the
-// same provider, or on the one opts now names.
-func recoverStatefulCall(ctx context.Context, opts *RunOptions, rec *statefulRecovery, err error,
-	emit func(providers.Event), msgs []providers.Message) statefulCallOutcome {
-	if ctx.Err() != nil {
-		return statefulCallCancelled
-	}
-	if rec.sameProviderRetries < opts.MaxSameProviderRetries &&
-		providers.ClassifyError(err) == providers.ErrorClassRetryable {
-		rec.sameProviderRetries++
-		backoff := sameProviderRetryBackoff(rec.sameProviderRetries)
-		emit(providers.Event{Type: providers.EventRetry, Retry: &providers.RetryInfo{
-			Provider: opts.Provider.ID(), Attempt: rec.sameProviderRetries,
-			WaitMs: backoff.Milliseconds(), Reason: providers.RetryReasonSchedule,
-		}})
-		select {
-		case <-ctx.Done():
-			return statefulCallCancelled
-		case <-time.After(backoff):
-		}
-		return statefulCallRetry
-	}
-	// Only the run ctx is asked, not a turn ctx as in the append loop: this
-	// mode has no turn cancel, so it has no turn ctx.
-	//
-	// Resolver feedback, decided exactly as Run's is (reportCallFault). A
-	// restricted run's refusal to use the operator key (ErrOperatorKeyForbidden)
-	// is a per-run policy decision, not an outage, and must not touch the matrix.
-	if !errors.Is(err, providers.ErrOperatorKeyForbidden) {
-		reportCallFault(opts, err)
-	}
-	if tryProviderFallback(ctx, opts, &rec.fallbackAttempts, err, emit, msgs, rec.firstStepSucceeded) == fallbackOutcomeSwitched {
-		rec.sameProviderRetries = 0
-		return statefulCallRetry
-	}
-	return statefulCallFatal
 }
 
 func applyStatefulSampling(req *providers.Request, s *config.Sampling) {

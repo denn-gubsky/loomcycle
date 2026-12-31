@@ -149,6 +149,17 @@ describe("voice messages (RFC GA)", () => {
     expect(voicePort.indications).toEqual(["listening", "speaking"]);
   });
 
+  it("neither speaks nor sends what a broken model call had written", async () => {
+    await speak(note(), ident("alice", "Alice"));
+    const run = lc.runs[0]!;
+    run.events.push({ type: "text", text: "Sunny and w" });
+    run.events.push({ type: "retry", retry: { provider: "p", attempt: 1, wait_ms: 100, reason: "exponential backoff", discards_attempt: true } } as never);
+    await reply("Sunny and warm.");
+    await waitFor(() => voicePort.voices.length === 1, "voice reply");
+    expect(lc.callsTo("speech")[0]!.args[0]).toBe("Sunny and warm.");
+    expect(platform.messages()).toContain("Sunny and warm.");
+  });
+
   it("refuses a recording over the length or size cap before downloading it", async () => {
     await speak(note({ seconds: 121 }));
     await speak(note({ seconds: undefined, bytes: DEFAULT_VOICE_CONFIG.maxBytes + 1 }));

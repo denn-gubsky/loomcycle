@@ -6,6 +6,7 @@ import type {
   SystemPromptPayload,
   TranscriptEvent,
 } from "../api";
+import { withoutVoidedAttempts } from "../lib/attempts";
 import { appCallDetail, appCallGroupLine, appCallsOf, groupAppCalls, limitWhen, limitWho } from "../lib/appCall";
 import { fileCapturedLine } from "../lib/fileCaptured";
 import { InboxDownloadButton } from "./InboxDownloadButton";
@@ -48,7 +49,7 @@ export default function TerminalTranscript({ events, t = englishRunsT }: Termina
   // to read and back when they return to the bottom. So we follow live output
   // by default but never yank them off a line they're reading.
   const stickRef = useRef(true);
-  const lines = useMemo(() => groupAppCalls(coalesceTextTerminal(events)).map((ev) => formatLine(ev, t)), [events, t]);
+  const lines = useMemo(() => groupAppCalls(coalesceTextTerminal(withoutVoidedAttempts(events))).map((ev) => formatLine(ev, t)), [events, t]);
 
   // Depend on the events array (not lines.length): streaming text deltas
   // COALESCE into one line, so lines.length stays flat while the content
