@@ -1,0 +1,43 @@
+# test/load/scale: the runtime under the load RFC JM names. Every agent runs on
+# the mock provider's streaming models, so a run costs nothing.
+metrics:
+  enabled: true
+
+provider_priority: [mock]
+tiers:
+  middle:
+    - { provider: mock, model: mock-chat }
+
+# Per replica. run.sh sets both from its flags.
+concurrency:
+  max_concurrent_runs: ${LOOMCYCLE_SCALE_RUNS}
+  max_queue_depth: 10000
+
+storage:
+  backend: postgres
+  pg_dsn: ${LOOMCYCLE_PG_DSN}
+  pg_max_open_conns: ${LOOMCYCLE_SCALE_POOL}
+
+agents:
+  load-chat:
+    provider: mock
+    model: mock-chat
+    system_prompt: Streams an answer.
+    tools: []
+  load-child:
+    provider: mock
+    model: mock-chat
+    system_prompt: Streams an answer.
+    tools: []
+  load-fanout:
+    provider: mock
+    model: mock-fanout
+    system_prompt: Starts three load-child agents, then streams an answer.
+    tools: [Agent]
+  load-docwrite:
+    provider: mock
+    model: mock-docwrite
+    system_prompt: Writes a document, then streams an answer.
+    tools: [Document]
+    memory_scopes: [user]
+    sql_scopes: [user]
