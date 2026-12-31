@@ -257,7 +257,9 @@ The transcript is persisted to the store whether or not the gRPC
 client stays connected, and `GetTranscript(session_id)` returns it. A
 client that disconnects ends its `Run` or `Continue` call's run: the
 run is `cancelled`, `client disconnected`. A run started with
-`StartConfiguredRun` that is interactive or held for review goes on.
+`StartConfiguredRun` that is interactive or held for review goes on, and
+so does a run that a `Run` call did not start but was answered with
+(its `idempotency_key` was already held).
 
 **A client that stops reading** is handled as one that disconnected. On
 every server stream, a message the client leaves no room for within

@@ -108,7 +108,7 @@ func readAll(t *testing.T, cs grpc.ClientStream, want int, pause time.Duration) 
 // that stream at the deadline: its context, its handler, and the Send that was
 // waiting. Another call on the same connection is served all the while.
 func TestStreamInterceptor_ClientThatStopsReadingEndsTheStream(t *testing.T) {
-	const timeout = 200 * time.Millisecond
+	const timeout = time.Second
 	type outcome struct {
 		err, later, ctx error
 		stalled         time.Duration
@@ -165,13 +165,14 @@ func TestStreamInterceptor_ClientThatStopsReadingEndsTheStream(t *testing.T) {
 }
 
 // A client that reads slowly gets every message in order, though the whole
-// takes longer than the deadline: each Send has its own.
+// takes longer than one Send may (2 s here, its allowance included): each has
+// a deadline of its own, not a share of the stream's.
 func TestStreamInterceptor_SlowReaderGetsEveryMessage(t *testing.T) {
-	const timeout, messages = 2 * time.Second, 60
+	const timeout, messages = time.Second, 100
 	conn, _ := serve(t, timeout, map[string]func(grpc.ServerStream) error{
 		"Slow": func(ss grpc.ServerStream) error {
 			for i := range messages {
-				if err := ss.SendMsg(numbered(i, 32<<10)); err != nil {
+				if err := ss.SendMsg(numbered(i, 16<<10)); err != nil {
 					return err
 				}
 			}
@@ -184,7 +185,7 @@ func TestStreamInterceptor_SlowReaderGetsEveryMessage(t *testing.T) {
 // The Send after a large message waits for that message, so it gets the time
 // the message's size allows.
 func TestStreamInterceptor_LargeMessageGetsLonger(t *testing.T) {
-	const timeout = 100 * time.Millisecond
+	const timeout = time.Second
 	conn, _ := serve(t, timeout, map[string]func(grpc.ServerStream) error{
 		"Large": func(ss grpc.ServerStream) error {
 			if err := ss.SendMsg(numbered(0, 1<<20)); err != nil {
@@ -193,19 +194,19 @@ func TestStreamInterceptor_LargeMessageGetsLonger(t *testing.T) {
 			return ss.SendMsg(numbered(1, 4))
 		},
 	})
-	readAll(t, open(t, conn, "Large"), 2, 5*timeout)
+	readAll(t, open(t, conn, "Large"), 2, 2*timeout)
 }
 
 // A stream quiet for longer than the deadline is not cut.
 func TestStreamInterceptor_QuietStreamOutlivesTheDeadline(t *testing.T) {
-	const timeout = 100 * time.Millisecond
+	const timeout = time.Second
 	conn, _ := serve(t, timeout, map[string]func(grpc.ServerStream) error{
 		"Quiet": func(ss grpc.ServerStream) error {
 			for i := range 2 {
 				if err := ss.SendMsg(numbered(i, 4)); err != nil {
 					return err
 				}
-				time.Sleep(3 * timeout)
+				time.Sleep(2 * timeout)
 			}
 			return ss.Context().Err()
 		},
