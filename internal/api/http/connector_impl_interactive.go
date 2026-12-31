@@ -416,7 +416,7 @@ func (s *Server) ResolveInterrupt(ctx context.Context, runID, interruptID, kind,
 
 	// Wake the blocked tool (best-effort — no waiter is a no-op).
 	if s.interruptionBus != nil {
-		s.interruptionBus.Notify("intr:" + interruptID)
+		s.interruptionBus.Notify(channels.PersonAnswerKeyPrefix + interruptID)
 	}
 
 	// Publish the external _system/interrupts/resolved signal so non-run Channel

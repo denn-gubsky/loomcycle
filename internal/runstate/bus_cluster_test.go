@@ -122,3 +122,43 @@ func TestBus_SubscribeBackplane_DoesNotRePublish(t *testing.T) {
 		t.Errorf("backplane re-publish detected (count=%d) — publishLocal contract broken", bp.publishCount.Load())
 	}
 }
+
+// TestBus_Resync_MarksMatchingSubscribersLost: a subscriber that must know when
+// it missed something is told at once when idle, and otherwise after the events
+// it still has to read. A plain one, which knows no mark, gets nothing.
+func TestBus_Resync_MarksMatchingSubscribersLost(t *testing.T) {
+	b, bp := NewBus(), newStubBackplane()
+	if err := b.SubscribeBackplane(t.Context(), bp); err != nil {
+		t.Fatal(err)
+	}
+	all := func(RunStateEvent) bool { return true }
+	idle := b.SubscribeMatching("idle", 4, all)
+	defer idle.Close()
+	busy := b.SubscribeMatching("busy", 4, all)
+	defer busy.Close()
+	plain := b.Subscribe("idle")
+	defer plain.Close()
+	b.Publish(RunStateEvent{RunID: "r1", UserID: "busy"})
+	bp.feedCh <- coord.Event{Resync: true}
+	select {
+	case ev := <-idle.C:
+		if ev.Lost != 1 {
+			t.Errorf("idle subscriber got %+v, want a mark", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the idle subscriber was told nothing")
+	}
+	if ev := <-busy.C; ev.RunID != "r1" {
+		t.Errorf("busy subscriber got %+v first, want its buffered event", ev)
+	}
+	// markLost holds the lock for all subscribers, and idle's mark is out, so
+	// taking the lock here waits for the whole pass.
+	if n := busy.TakeLost(); n != 1 {
+		t.Errorf("busy subscriber's lost = %d, want 1", n)
+	}
+	select {
+	case ev := <-plain.C:
+		t.Errorf("a plain subscriber got %+v", ev)
+	default:
+	}
+}

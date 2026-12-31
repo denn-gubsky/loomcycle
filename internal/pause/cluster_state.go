@@ -85,6 +85,10 @@ func (m *Manager) SubscribeBackplane(ctx context.Context, bp coord.Backplane) er
 }
 
 func (m *Manager) onBackplaneEvent(evt coord.Event) {
+	if evt.Resync {
+		m.refreshLogged()
+		return
+	}
 	var p pauseBackplaneEvent
 	if err := json.Unmarshal(evt.Payload, &p); err != nil {
 		slog.Warn("pause: malformed backplane event", "err", err)

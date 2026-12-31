@@ -148,6 +148,9 @@ func (h *Hub) Join(ctx context.Context, bp coord.Backplane) error {
 	h.mu.Unlock()
 	safego.Go(ctx, "fluid.effects_listener", func() {
 		for evt := range ch {
+			if evt.Resync {
+				continue // an effect is of its moment: a lost one is not played late
+			}
 			var p Play
 			if err := json.Unmarshal(evt.Payload, &p); err != nil {
 				slog.WarnContext(ctx, "fluid surface: malformed effects from another replica", "err", err)

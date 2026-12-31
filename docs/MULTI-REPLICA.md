@@ -227,7 +227,9 @@ There is no data migration step: the schema is the same for one replica and for 
 
 ### Postgres LISTEN/NOTIFY load
 
-Every replica holds one long-lived LISTEN connection per backplane topic — about ten today (cancel, steering and turn cancel with their acks, pause, run-state, channel, token invalidation) — each a dedicated connection outside the pool. Postgres handles this easily; typical clusters use < 10K LISTEN/NOTIFY messages per second. LISTEN/NOTIFY is the only backplane: a cluster needs no service besides Postgres, and there is no Redis support.
+Every replica holds one long-lived LISTEN connection for all backplane topics, outside the pool. Postgres handles this easily; typical clusters use < 10K LISTEN/NOTIFY messages per second. LISTEN/NOTIFY is the only backplane: a cluster needs no service besides Postgres, and there is no Redis support.
+
+When that connection drops, the replica dials it again and then reads again whatever the lost messages may have changed: cached tokens, access rules, tenant policies, the model configuration and the pause state. Waits on channels look at the store again, and an open walk stream tells its client to list again. A cancel or a steering message sent meanwhile is not repeated: its sender gets the usual ack timeout. The per-user run-state stream does not say that it missed something.
 
 ### Connection pool sizing
 
@@ -235,7 +237,7 @@ In cluster mode a continuation that is computing pins one pool connection for it
 
 A replica below the rule logs `config: warning` at start, and `loomcycle doctor` reports the same. It starts anyway. The check is made when the configuration loads; a config reload that raises the run limit is not reported.
 
-Size Postgres's `max_connections` for every replica's pool together, plus the connections outside the pool (the LISTEN connections above, and SQL Memory's).
+Size Postgres's `max_connections` for every replica's pool together, plus the connections outside the pool (the LISTEN connection above, and SQL Memory's).
 
 ### Clock skew
 

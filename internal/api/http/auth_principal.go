@@ -417,6 +417,7 @@ func (s *Server) SubscribeTokenInvalidations(ctx context.Context, bp coord.Backp
 	}
 	safego.Go(ctx, "http.token_invalidation_listener", func() {
 		for range ch {
+			// Every event flushes, a Resync (events were lost) too.
 			// Recovered per event: a listener that stopped would leave this
 			// replica serving retired tokens from its cache.
 			safego.Run(ctx, "http.token_invalidation_listener", func() {
