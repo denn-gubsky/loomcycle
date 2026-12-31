@@ -942,6 +942,9 @@ type Connector interface {
 	// ErrStopStreaming exit cleanly; other visitor errors propagate.
 	// Tenant-ownership gated (cross-tenant → ErrRunNotInFlight, opaque).
 	// Reachable via GET /v1/runs/{run_id}/stream + the gRPC StreamRun RPC.
+	// A ctx carrying WithStreamReauth has its caller checked again while the
+	// stream is open; one that lost its credential or its access to the run
+	// ends the stream as a disconnect does (nil).
 	//
 	// Typed errors:
 	//   ErrSteeringUnavailable — no persistence backend wired. Transports: Unavailable.
