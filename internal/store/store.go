@@ -5096,7 +5096,11 @@ type OperatorTokenStore interface {
 	OperatorTokenDefListBySubject(ctx context.Context, tenantID, subject string) ([]OperatorTokenDefRow, error)
 	OperatorTokenDefListNames(ctx context.Context) ([]OperatorTokenDefNameSummary, error)
 	// OperatorTokenDefSetRetiredAt sets retired_at. Used by both retire
-	// (now → immediate) and rotate (now+grace on the prior row).
+	// (now → immediate) and rotate (now+grace on the prior row). An end only
+	// moves earlier: on a row that already has an earlier one the call
+	// succeeds and changes nothing, so a rotation cannot give a token revoked
+	// meanwhile its grace window back. The zero time is the one way to clear
+	// an end; no server path does.
 	OperatorTokenDefSetRetiredAt(ctx context.Context, defID string, retiredAt time.Time) error
 	// OperatorTokenRehash rewrites one row's token_hash from oldHash to
 	// newHash, only if the row still carries oldHash (a compare-and-set:
@@ -5114,16 +5118,27 @@ type OperatorTokenStore interface {
 	OperatorTokenRehashAll(ctx context.Context, ops []OperatorTokenRehashOp) ([]bool, error)
 	// OperatorTokenDefCountActiveAdmin counts tokens that still authenticate
 	// (not retired, not expired) whose allowed_scopes include
-	// "substrate:admin" (the no-lockout guard).
+	// "substrate:admin" (the open-mode decision).
 	OperatorTokenDefCountActiveAdmin(ctx context.Context) (int, error)
 	// OperatorTokenDefCountActiveAdminMatching is OperatorTokenDefCountActiveAdmin
 	// restricted to rows whose token_hash m matches: the admin tokens that can
 	// still authenticate under the configured pepper. The shared-secret
-	// fallback and the last-admin retire guard use it, so a row no lookup can
-	// reach (a refused unpeppered hash, a hash under a key no longer
-	// configured) neither switches LOOMCYCLE_AUTH_TOKEN off nor stands in for
-	// a usable admin token (RFC ES F3).
+	// fallback uses it, so a row no lookup can reach (a refused unpeppered
+	// hash, a hash under a key no longer configured) does not switch
+	// LOOMCYCLE_AUTH_TOKEN off (RFC ES F3).
 	OperatorTokenDefCountActiveAdminMatching(ctx context.Context, m TokenHashMatch) (int, error)
+	// OperatorTokenDefRetireKeepingAdmin sets defID's retired_at only while
+	// ANOTHER admin token stands: a row other than defID holding
+	// "substrate:admin", whose token_hash m matches, with no scheduled end at
+	// all (retired_at and expires_at both NULL). A token in its rotation
+	// grace or with a lifetime still authenticates, but not for good, so
+	// unlike OperatorTokenDefCountActiveAdminMatching it does not count.
+	// Reports whether it retired the row; (false, nil) means none stands and
+	// nothing changed. The check and the write are one step against every
+	// other call, so concurrent retires cannot take the last two tokens
+	// between them. An earlier end stands, as in OperatorTokenDefSetRetiredAt.
+	// *ErrNotFound when defID has no row.
+	OperatorTokenDefRetireKeepingAdmin(ctx context.Context, defID string, retiredAt time.Time, m TokenHashMatch) (bool, error)
 	// OperatorTokenDefDeleteExpired removes rows whose expires_at is before
 	// `before`, and returns how many went. A row that never had an expiry is
 	// never touched, however long ago it was retired, and the last row naming

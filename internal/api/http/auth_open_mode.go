@@ -8,13 +8,31 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
 
+// errNoConfig: the server holds no config to decide authentication from.
+var errNoConfig = errors.New("no configuration loaded")
+
+// observeAuth asks the open-mode decision for what it remembers (authSeen), not
+// for its answer: a token change calls it, so a mint is noticed before the next
+// request. A server with no config has no decision to remember.
+func (s *Server) observeAuth(ctx context.Context) {
+	if s.cfg() != nil {
+		s.authConfigured(ctx)
+	}
+}
+
 // authConfiguredUnder is authConfiguredErr against a given config, so a config
 // reload can ask what the candidate would decide before it is swapped in.
 //
 // Principals count whether or not their secret resolved: an inert declaration
 // still says the operator meant auth to be on, and reading it as open mode
 // would serve every route to anyone because one env var was unset.
+//
+// A nil config is an error, not "off": what it would have said is unknown, so
+// the request path fails closed and the boot check refuses.
 func (s *Server) authConfiguredUnder(ctx context.Context, cfg *config.Config) (bool, error) {
+	if cfg == nil {
+		return false, errNoConfig
+	}
 	if cfg.Env.AuthToken != "" || cfg.DeclaresPrincipals() {
 		return true, nil
 	}
@@ -59,9 +77,9 @@ func (s *Server) PersonalWorkersOn() bool {
 //     do not count here: one can be retired right after the reload — by
 //     another replica whose config still has an admin principal, or inside
 //     this reload's own check-to-swap window — and this replica would then
-//     serve every route unauthenticated, on an address the boot check refused
-//     to open, with nothing to notice (no open-mode warning runs once boot
-//     saw auth on). The cost: a reload cannot drop every principal of a
+//     refuse everyone without a non-admin token (authConfiguredErr never goes
+//     back to open), with nobody able to administer it, and a restart could
+//     come up in open mode. The cost: a reload cannot drop every principal of a
 //     server that relies on admin tokens alone; that takes a restart.
 //   - the admin credential (RFC ES C1). When the running config holds one (the
 //     legacy secret or an admin principal that can log in), the new one must
@@ -73,10 +91,10 @@ func (s *Server) PersonalWorkersOn() bool {
 func (s *Server) refuseReloadLosingAuth(candidate *config.Config) error {
 	cur := s.cfg()
 	if configAuthenticates(cur) && !configAuthenticates(candidate) {
-		return errors.New("the new config declares no principals and sets no LOOMCYCLE_AUTH_TOKEN, so the " +
-			"server would fall into open mode as soon as no admin operator token is left (tokens do not count " +
-			"here: one can be retired at any moment). Keep a principal, set LOOMCYCLE_AUTH_TOKEN, or restart " +
-			"to change how the server authenticates")
+		return errors.New("the new config declares no principals and sets no LOOMCYCLE_AUTH_TOKEN, so as soon " +
+			"as no admin operator token is left nobody could administer the server, and a restart could bring it " +
+			"up in open mode (tokens do not count here: one can be retired at any moment). Keep a principal, set " +
+			"LOOMCYCLE_AUTH_TOKEN, or restart to change how the server authenticates")
 	}
 	if configAdmin(cur) && !configAdmin(candidate) {
 		return errors.New("the new config would leave no admin credential in config: it drops the last " +
