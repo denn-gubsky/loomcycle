@@ -117,6 +117,9 @@ func (s *Server) effectiveDef(ctx context.Context, tenant string, def config.Age
 	// Per-field merge, matching how the run path itself applies it — a run that
 	// sets only `mode` must not blank the agent's keep_last_n.
 	if ov.Context != nil {
+		if err := ov.Context.Validate(); err != nil {
+			return def, fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
+		}
 		out.Context = config.MergeContext(out.Context, ov.Context)
 	}
 	return out, nil

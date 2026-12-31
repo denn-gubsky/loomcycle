@@ -180,6 +180,11 @@ func (a *runAdmission) validate() error {
 	if err := a.in.Suggestions.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
 	}
+	// A per-run context is merged over the agent's per field, so an
+	// out-of-range value here would reach the loop unchecked.
+	if err := a.in.Context.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
+	}
 	if _, err := retentionmode.Parse(a.in.Retention); err != nil {
 		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
 	}

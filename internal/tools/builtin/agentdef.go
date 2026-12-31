@@ -1682,6 +1682,12 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 	if err := ov.HistoryPreload.Validate(); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	// The same bounds operator yaml is held to (validateAgents). Only the
+	// overlay is judged, so a fork that leaves context alone still passes
+	// over a parent stored before this check existed.
+	if err := ov.Context.Validate(); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
 	// Only the overlay is judged: on a fork, applyOverlay lets a pin
 	// replace the parent's tier and a tier replace the parent's pin, so
 	// the one ambiguous request is naming both at once.
