@@ -511,6 +511,14 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 	}, nil
 }
 
+// EventsEstimate reads the planner's row count, which vacuum and analyze keep.
+// It is -1 for a table neither has seen yet.
+func (s *Store) EventsEstimate(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = 'events'::regclass`).Scan(&n)
+	return n, err
+}
+
 // AppendEvent inserts one event for a run, in one statement: it is the
 // highest-volume write there is, on the path every event takes before a client
 // sees it, so a second round trip is paid by every streamed answer.

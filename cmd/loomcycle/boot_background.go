@@ -540,6 +540,7 @@ func (b *boot) startRunSweepers() {
 			Interval: cfg.Env.RetentionInterval,
 			Window:   cfg.Storage.DeletedRetention(),
 			Previous: storeIface,
+			Position: storeIface,
 		}
 		if documentTool != nil && sqlMemMgr != nil {
 			dCfg.Purger = documentTool
@@ -550,6 +551,13 @@ func (b *boot) startRunSweepers() {
 			dCfg.AdvisoryLockKey = coord.LockKeyDeletedSweeper
 		}
 		goSupervised(bgCtx, "retention.deleted_sweeper", retention.NewDeletedSweeper(dCfg).Run)
+
+		// Chats are kept for good unless the operator says otherwise, so the
+		// size of their events is watched even with the sweeper off (RFC JM).
+		chatsPruned := cfg.Env.RetentionEnabled && (cfg.Env.RetentionChatsMode == "prune" || cfg.Env.RetentionChatsMode == "export+prune")
+		goSupervised(bgCtx, "retention.events_size", func(ctx context.Context) {
+			retention.WatchEventsSize(ctx, storeIface, chatsPruned, slog.Default())
+		})
 	}
 }
 

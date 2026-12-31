@@ -37,8 +37,9 @@ func validateMemoryBackends(c *Config) error {
 	return nil
 }
 
-// ReservedChangeCursorPrefix starts the names of the runtime's own change-feed
-// cursors, which share the change-subscription cursor table.
+// ReservedChangeCursorPrefix starts the names of the runtime's own cursors (the
+// document push's, the deleted sweep's), which share the change-subscription
+// cursor table.
 const ReservedChangeCursorPrefix = "loomcycle:"
 
 // validateChangeSubscriptions checks the static change subscriptions. Part of
