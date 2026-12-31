@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/denn-gubsky/loomcycle/internal/errkind"
 	"github.com/denn-gubsky/loomcycle/internal/providers/streamhttp"
 )
 
@@ -111,6 +112,26 @@ func (e *StreamError) stallsModel() bool {
 		return false
 	}
 	return e.class() != ErrorClassPermanent || e.Status == 404
+}
+
+// Info says what e means for whoever has to act on it, when it ended the run.
+// Nil when e is not a failure another try may get past: the caller's cancel, or
+// a refusal whose meaning only its text has.
+func (e *StreamError) Info() *errkind.Info {
+	if e.class() != ErrorClassRetryable {
+		return nil
+	}
+	return &errkind.Info{Category: errkind.CategoryTransient, Retryable: true,
+		Description: "The model provider's answer broke off before it was complete. The request is valid; send it again."}
+}
+
+// StreamFailure is the error an EventError carries: the driver's typed one, or
+// its text for a sender that set none.
+func StreamFailure(ev Event) error {
+	if ev.Err != nil {
+		return ev.Err
+	}
+	return errors.New(ev.Error)
 }
 
 // statusOverloaded is Anthropic's "temporarily overloaded" status.

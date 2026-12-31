@@ -878,9 +878,14 @@ func (s *runState) evictAtBoundary() {
 // synthToolUseID names a tool call whose provider gave it no id (Ollama), by
 // its iteration and slot. Iterations count from 0 again in every run of a
 // session and after a resume, so a run that can evict makes the id differ
-// from those already in its history: an eviction names a result by it.
+// from those already in its history: an eviction names a result by it. A turn
+// asked for again after its call failed gets ids of its own too: the calls the
+// failed attempt streamed stay in the transcript.
 func (s *runState) synthToolUseID(iter, slot int) string {
 	base := fmt.Sprintf("lc-%d-%d", iter, slot)
+	if s.attempt > 0 {
+		base = fmt.Sprintf("%s-r%d", base, s.attempt)
+	}
 	if s.evictor == nil {
 		return base
 	}

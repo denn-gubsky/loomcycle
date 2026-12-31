@@ -973,14 +973,14 @@ const (
 // slice sees the update.
 // reportCallFault tells the resolver what a failed provider call says about
 // the shared routing matrix — one decision for every call site, so they
-// cannot drift. A 429 cools the (provider, model) briefly; the operator's own
-// key refused is reported for the server to confirm; a model fault stalls the
+// cannot drift. A 429 or a cut stream cools the (provider, model) briefly; the
+// operator's own key refused is reported for the server to confirm; a model fault stalls the
 // model; anything else (a request error, a model-access 403, a tenant's key
 // refused) touches nothing shared. The callers keep their own cancellation
 // and operator-key guards.
 func reportCallFault(opts *RunOptions, err error) {
 	switch {
-	case providers.IsRateLimit(err):
+	case providers.CoolsModel(err):
 		if opts.MarkRateLimited != nil {
 			opts.MarkRateLimited(opts.Provider.ID(), opts.Model, 0)
 		}
@@ -1025,11 +1025,12 @@ func tryProviderFallback(
 	ctx context.Context,
 	opts *RunOptions,
 	attempts *int,
-	cause error,
+	failed failedCall,
 	emit func(providers.Event),
 	messages []providers.Message,
 	firstTurnSucceeded bool,
 ) fallbackOutcome {
+	cause := failed.err
 	cls, ok := fallbackEligible(opts.FallbackPolicy, opts.ReResolve != nil, *attempts, cause)
 	if !ok {
 		return fallbackOutcomeNotEligible
@@ -1089,6 +1090,8 @@ func tryProviderFallback(
 		UserTier:       opts.FallbackPolicy.UserTierName,
 		Reason:         cls.String(),
 		CauseError:     truncateError(cause),
+
+		DiscardsAttempt: failed.partial,
 	})
 	return fallbackOutcomeSwitched
 }
@@ -2627,7 +2630,7 @@ func runSideCall(ctx context.Context, provider providers.Provider, req providers
 			if ctx.Err() != nil {
 				return sideCallOutput{}, ctx.Err()
 			}
-			return sideCallOutput{}, errors.New(ev.Error)
+			return sideCallOutput{}, providers.StreamFailure(ev)
 		}
 	}
 	// A stream that closed with no done event never finished: the ctx ended
@@ -2639,7 +2642,7 @@ func runSideCall(ctx context.Context, provider providers.Provider, req providers
 		if ctx.Err() != nil {
 			return sideCallOutput{}, ctx.Err()
 		}
-		return sideCallOutput{}, fmt.Errorf("%s: summary stream ended without completing", provider.ID())
+		return sideCallOutput{}, providers.NewStreamTruncated(provider.ID(), provider.ID()+": summary stream ended without completing")
 	}
 	if usage != nil {
 		u := *usage
@@ -3416,6 +3419,7 @@ type loopControl int
 const (
 	loopProceed loopControl = iota // go on to the iteration's next phase
 	loopNext                       // `continue`: start the next iteration
+	loopAgain                      // start this iteration over: its model call failed and is sent again
 	loopEnd                        // `break`: leave the loop for the run's finish
 	loopReturn                     // `return`: runLoop returns res and err as they are
 )
@@ -3569,20 +3573,11 @@ type runState struct {
 	reviewRound int // holds for review so far (reported on each hold)
 	stopBlocks  int // agent_stop blocks of the current answer, in a row
 
-	// fallbackAttempts counts cumulative v0.8.2 provider switches per
-	// run. tryProviderFallback bumps it on each successful switch;
-	// the FallbackPolicy.MaxAttempts cap (default 3) is enforced
-	// there. A fallback "consumes" one iter slot from the outer loop
-	// — we don't decrement iter, because a deliberate switch should
-	// still count toward MaxIterations as work the run did.
-	fallbackAttempts int
-	// firstTurnSucceeded flips true after the first iteration
-	// completes successfully (an assistant message has been
-	// appended to `messages`). Used by tryProviderFallback to
-	// honor RunOptions.FallbackPolicy.PinAfterSuccess — once the
-	// transcript has provider-specific state, fallback to a
-	// different provider risks cross-family translation bugs.
-	firstTurnSucceeded bool
+	// recovery is the run's answer to a model call that failed.
+	recovery callRecovery
+	// attempt counts the calls already made for the current iteration's turn:
+	// 0, until one fails and is sent again.
+	attempt int
 	// movedForQueue: the run has made its one queue-aware move (MoveForQueue).
 	movedForQueue bool
 	// fallbackFrom is the "provider/model" the last model call failed over
@@ -3592,15 +3587,6 @@ type runState struct {
 	// target a fallback moved it to. Its answer is no ground for a suggested
 	// next message (RFC IS).
 	lastCallFellBack bool
-	// sameProviderRetries counts CONSECUTIVE retryable failures
-	// against the current (provider, model). Reset to 0 on any
-	// successful Call() that yields events (whether the iteration
-	// ultimately failed in-stream or not — we measure conn-level
-	// recovery, not iteration-level success). Also reset by
-	// tryProviderFallback when it switches the provider, since the
-	// retry budget is per-provider. Capped at opts.MaxSameProviderRetries
-	// (clamped to maxSameProviderRetriesCap=5).
-	sameProviderRetries int
 
 	// The current turn's cancel and its registry disarm; see runLoop.
 	turnCancelFn context.CancelCauseFunc
@@ -3733,6 +3719,14 @@ func runLoop(ctx context.Context, opts RunOptions) (RunResult, error) {
 		}
 		if ex.ctl == loopEnd {
 			break
+		}
+		if ex.ctl == loopAgain {
+			// The recovery's own limits bound this, so a failed call costs the
+			// run none of the iterations it was allowed.
+			iter--
+			s.attempt++
+		} else {
+			s.attempt = 0
 		}
 	}
 	opts.runStepStarts("finish")
@@ -4524,7 +4518,7 @@ func (s *runState) beginIteration(ctx, iterCtx context.Context, iterSpan trace.S
 	// Queue-aware routing after the start (queueMoveAt). First here, before
 	// steer: the stateful loop moves after its steer instead, because its
 	// move needs the step's rebuilt conversation.
-	s.movedForQueue = queueMoveAt(ctx, s.opts, iter, s.movedForQueue, s.firstTurnSucceeded, s.messages, s.emit)
+	s.movedForQueue = queueMoveAt(ctx, s.opts, iter, s.movedForQueue, s.recovery.turnSucceeded, s.messages, s.emit)
 
 	// Stamp the CURRENTLY-resolved provider/model onto the per-iteration
 	// ctx so the Context tool's op=self can report them to the agent
@@ -4550,7 +4544,7 @@ func (s *runState) beginIteration(ctx, iterCtx context.Context, iterSpan trace.S
 	// Asked before every model call (overBudget, emitted as well as returned:
 	// the event is what the transcript keeps and what a stream that is not
 	// HTTP's ends on). This loop makes one model call per iteration — a
-	// retry or a fallback starts a new iteration — so once per iteration is
+	// retry or a fallback starts the iteration over — so once per iteration is
 	// before every call; the stateful loop asks before each re-prompt too.
 	if err := overBudget(*s.opts, s.emit); err != nil {
 		iterSpan.End()
@@ -4785,9 +4779,9 @@ func (s *runState) requestFor(reqSystem []providers.ContentBlock, reqMessages []
 }
 
 // callModel makes this turn's provider call and reads its response. A call
-// that fails leaves the iteration: a cancelled turn parks, a retryable error
-// retries the same provider or falls back to another, and anything else ends
-// the run.
+// that fails leaves the iteration (callFailed): a cancelled turn parks, a
+// retryable error asks the same provider again or falls back to another, and
+// anything else ends the run.
 func (s *runState) callModel(ctx, turnCtx context.Context, iterSpan trace.Span, iter int, req providers.Request, callTimer *providers.CallTimer) (turnOutput, loopExit) {
 	mc := s.startModelCall(ctx, turnCtx, req, callTimer)
 	// A fallback swaps the run's provider and model in place; the next
@@ -4809,15 +4803,8 @@ func (s *runState) callModel(ctx, turnCtx context.Context, iterSpan trace.Span, 
 		// Ended before callFailed, which may sleep a retry backoff that is
 		// not this call's time.
 		mc.End(err.Error())
-		return turnOutput{}, s.callFailed(ctx, turnCtx, iterSpan, iter, err)
+		return turnOutput{}, s.callFailed(ctx, turnCtx, iterSpan, iter, failedCall{err: err}, false)
 	}
-	// Call() succeeded — the connection / driver was healthy
-	// enough to open the response stream. Reset the same-provider
-	// retry counter so the next retryable error (if any) starts
-	// from a fresh budget. In-stream errors below have their own
-	// retry path.
-	s.sameProviderRetries = 0
-
 	t, ex := s.readTurn(ctx, turnCtx, iterSpan, iter, ch, callTimer, mc, est)
 	// The stream is drained on every readTurn exit. A call that ended without
 	// a done or error event (a cancel, a hang-up) ends its span here.
@@ -5006,140 +4993,64 @@ func (m *ModelCall) finish(r lcotel.ModelCallResult) {
 	m.span.End()
 }
 
-// callFailed handles a provider call that returned an error instead of a
-// stream. It never proceeds: every outcome leaves the iteration.
-func (s *runState) callFailed(ctx, turnCtx context.Context, iterSpan trace.Span, iter int, err error) loopExit {
-	// The operator cancelled this turn while its call was still waiting
-	// (in a provider's call lane, or anywhere else Call blocks), so the
-	// call failed with the turn's cancellation. That is the same event as
-	// a cancel during generation and ends the same way: the run parks for
-	// the operator's next message. It is checked before everything below
-	// because it says nothing about the provider, so no retry, fallback
-	// or resolver feedback applies. Nothing was generated, so the history
-	// needs no repair.
-	if s.opts.ArmTurnCancel != nil && ctx.Err() == nil && errors.Is(context.Cause(turnCtx), ErrTurnCancelled) {
-		var resumed bool
-		s.messages, s.lastCtxTokens, resumed = finishTurnCancel(ctx, s.opts, s.messages, iter, s.lastCtxTokens, s.preambleTokens, reasonFromCause(context.Cause(turnCtx)), s.emit, s.disarmTurn)
-		iterSpan.End()
-		if !resumed {
-			return loopExit{ctl: loopEnd}
+// callFailed answers a model call that produced no turn: Call() refused it, or
+// (inStream) its stream broke or closed before the answer was finished. It
+// never proceeds: every outcome leaves the iteration.
+func (s *runState) callFailed(ctx, turnCtx context.Context, iterSpan trace.Span, iter int, f failedCall, inStream bool) loopExit {
+	what := "provider call failed"
+	if inStream {
+		what = "in-stream provider error"
+	}
+	switch s.recovery.recover(turnCtx, s.opts, f, s.emit, s.messages) {
+	case recoveryAgain:
+		how := "; same-provider retry scheduled"
+		if s.recovery.retries == 0 {
+			how = "; fallback engaged"
 		}
-		// The slot this call lent while it waited for its lane is taken
-		// back at the top of the next iteration (takeSlotBack), whatever
-		// provider the next turn goes to.
-		return loopExit{ctl: loopNext}
-	}
-	// The run's own ctx ended while the call was out (blocked in a provider's
-	// call lane, or a slow model before its headers), so the call failed with
-	// the cancel. That is not a provider fault: no retry, fallback or
-	// resolver feedback, and the run ends cancelled with the classified
-	// cancelled event, as a cancel mid-stream does and as the stateful loop
-	// ends the same case.
-	if ctx.Err() != nil {
-		return s.runEndedMidTurn(ctx, iterSpan, iter, "")
-	}
-	// v0.12.9 same-provider retry: when the operator opted
-	// into MaxSameProviderRetries > 0, retryable errors
-	// (429, 5xx, network) sleep with exponential backoff and
-	// re-attempt the SAME (provider, model) before
-	// MarkRateLimited cools the matrix entry and
-	// tryProviderFallback escalates. Captures the common
-	// case of a brief provider-side burst: real-world 429s
-	// often clear within 1-3 seconds, well under the 30s
-	// MarkRateLimited cooldown.
-	if ctx.Err() == nil &&
-		s.sameProviderRetries < s.opts.MaxSameProviderRetries &&
-		providers.ClassifyError(err) == providers.ErrorClassRetryable {
-		s.sameProviderRetries++
-		backoff := sameProviderRetryBackoff(s.sameProviderRetries)
-		s.emit(providers.Event{
-			Type: providers.EventRetry,
-			Retry: &providers.RetryInfo{
-				Provider: s.opts.Provider.ID(),
-				Attempt:  s.sameProviderRetries,
-				WaitMs:   backoff.Milliseconds(),
-				Reason:   providers.RetryReasonSchedule,
-			},
-		})
-		select {
-		case <-ctx.Done():
-			// Cancelled while the retry waited: the same "cancelled mid-call"
-			// end as a cancel during the call itself.
-			return s.runEndedMidTurn(ctx, iterSpan, iter, "")
-		case <-time.After(backoff):
-		}
-		lcotel.SetSpanErrorMessage(iterSpan, "provider call failed; same-provider retry scheduled")
+		lcotel.SetSpanErrorMessage(iterSpan, what+how)
 		iterSpan.End()
-		return loopExit{ctl: loopNext}
+		return loopExit{ctl: loopAgain}
+	case recoveryCancelled:
+		// Cancelled while the call was still waiting (in a provider's call
+		// lane, or anywhere else Call blocks), before its headers, or while a
+		// retry waited. It says nothing about the provider. What the call had
+		// streamed, if anything, was voided when the retry was announced.
+		return s.cancelledBeforeTurn(ctx, turnCtx, iterSpan, iter)
 	}
-	// Resolver feedback: a non-context error from Call() is
-	// the driver giving up after its own retries. Route the
-	// feedback by error class:
-	//
-	//   429 (rate limit) → MarkRateLimited (self-recovering
-	//     30s cooldown; transient, not "model broken")
-	//   5xx / model 404 / network → MarkStalled (15-min
-	//     probe-gated recovery; "model is broken for a
-	//     while, stop wasting calls")
-	//   the OPERATOR's own key refused (a 401, or a body naming
-	//     the key) → ReportOperatorKeyRefusal; the server takes the
-	//     provider out only if its own probe is refused too
-	//   400/403/422, or a tenant's/user's key refused → nothing
-	//     shared (providers.StallsModel): the request, the model's
-	//     access or the caller was wrong, not the model
-	//
-	// reportCallFault makes that decision for every call site.
-	//
-	// The split matters: pre-v0.12.7 MarkStalled treated 429
-	// the same as 5xx, which under the x1000 load test
-	// (2026-05-26) cascaded ~120 rate-limited runs into 800+
-	// "no provider available" 503s for the rest of the probe
-	// interval. PR #235 patched this with a skip-on-429
-	// guard; this site is the structural fix — positive call
-	// to the right method.
-	//
-	// ctx errors are user-side cancellation, not provider
-	// faults — don't pollute the matrix on either path. RFC AX: an
-	// operator-key refusal is a PER-RUN policy decision (this restricted
-	// run may not use the operator key), not a model outage — marking the
-	// (provider, model) stalled would poison the shared availability
-	// matrix and wrongly exclude the model from OTHER (non-restricted)
-	// runs for the probe interval. Skip matrix feedback for it.
-	//
-	// A cancelled TURN (turnCtx done, run ctx alive) is not a provider
-	// fault either. Call can now sit in a provider's call lane for as long
-	// as the queue is, so an operator cancelling the turn of a queued run
-	// is an ordinary event — and must not mark a healthy model stalled.
-	if ctx.Err() == nil && turnCtx.Err() == nil && !errors.Is(err, providers.ErrOperatorKeyForbidden) {
-		reportCallFault(s.opts, err)
-	}
-	// v0.8.2: when the run carries a fallback policy and the
-	// error class is retryable, swap to the next provider
-	// and re-run this iteration. tryProviderFallback emits
-	// EventProviderFallback (+ EventCacheInvalidated when
-	// switching away from anthropic) and mutates opts in
-	// place. Outcome==Switched → continue the outer loop
-	// without surfacing the error. Other outcomes fall
-	// through to the original error path. The fallback path
-	// switches (provider, model), so the per-pair retry
-	// budget resets — the new pair starts fresh.
-	if tryProviderFallback(ctx, s.opts, &s.fallbackAttempts, err, s.emit, s.messages, s.firstTurnSucceeded) == fallbackOutcomeSwitched {
-		s.sameProviderRetries = 0
-		lcotel.SetSpanErrorMessage(iterSpan, "provider call failed; fallback engaged")
-		iterSpan.End()
-		return loopExit{ctl: loopNext}
-	}
-	s.emit(providers.Event{Type: providers.EventError, Error: err.Error()})
+	s.emit(callFailedEvent(f.err))
 	if tools.RunIsNoTrace(ctx) {
 		// A provider's error can quote the prompt; a no-trace run's
 		// span is exported without it.
-		lcotel.SetSpanErrorMessage(iterSpan, "provider call failed")
+		lcotel.SetSpanErrorMessage(iterSpan, what)
 	} else {
-		lcotel.SetSpanError(iterSpan, err)
+		lcotel.SetSpanError(iterSpan, f.err)
 	}
 	iterSpan.End()
 	s.turnCancelFn(nil) // RFC BH: release this turn's cancel ctx before terminating (no leak)
+	err := f.err
+	if inStream {
+		err = fmt.Errorf("provider error: %w", err)
+	}
 	return exitReturn(failedResult(iter, s.totalUsage), err)
+}
+
+// cancelledBeforeTurn leaves an iteration whose call was cancelled with nothing
+// generated, so the history needs no repair. A cancelled run ends; a cancelled
+// turn parks for the operator's next message, as a cancel during generation
+// does. The slot such a call lent while it waited for its lane is taken back at
+// the top of the next iteration (takeSlotBack), whatever provider the next turn
+// goes to.
+func (s *runState) cancelledBeforeTurn(ctx, turnCtx context.Context, iterSpan trace.Span, iter int) loopExit {
+	if ctx.Err() != nil || s.opts.ArmTurnCancel == nil {
+		return s.runEndedMidTurn(ctx, iterSpan, iter, "")
+	}
+	var resumed bool
+	s.messages, s.lastCtxTokens, resumed = finishTurnCancel(ctx, s.opts, s.messages, iter, s.lastCtxTokens, s.preambleTokens, reasonFromCause(context.Cause(turnCtx)), s.emit, s.disarmTurn)
+	iterSpan.End()
+	if !resumed {
+		return loopExit{ctl: loopEnd}
+	}
+	return loopExit{ctl: loopNext}
 }
 
 // turnOutput is what one model call streamed back: the assistant turn's
@@ -5157,10 +5068,8 @@ type turnOutput struct {
 	turnCancelledMidGen bool
 }
 
-// readTurn consumes the model's response stream for one turn. A stream error
-// leaves the iteration — a same-provider retry or a fallback starts the next
-// one, anything else ends the run — and so does a stream that closed without
-// finishing.
+// readTurn consumes the model's response stream for one turn. A stream error, or
+// a stream that closed without finishing, leaves the iteration (callFailed).
 func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, iter int, ch <-chan providers.Event, callTimer *providers.CallTimer, mc *ModelCall, est *usageest.Call) (turnOutput, loopExit) {
 	// Collect this iteration: assistant text, any tool_use blocks, usage.
 	var assistantBlocks []providers.ContentBlock
@@ -5185,6 +5094,8 @@ func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, i
 	// branch below leaves the iteration, so reaching the end of the range
 	// without it means the stream just closed — see the check after it.
 	var sawDone bool
+	// partial: the turn has streamed something a reader of the run was shown.
+	var partial bool
 
 	for ev := range ch {
 		callTimer.Observe(ev)
@@ -5193,6 +5104,7 @@ func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, i
 		switch ev.Type {
 		case providers.EventText:
 			iterText += ev.Text
+			partial = true
 			s.emit(ev)
 		case providers.EventThinking:
 			// Forward the live reasoning trace to the consumer (SSE / gRPC /
@@ -5205,6 +5117,7 @@ func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, i
 			// provider's streamed thinking was silently dropped here and
 			// never reached any client — the driver emitted it, the loop ate
 			// it. Regression: TestRun_ForwardsEventThinking.
+			partial = true
 			s.emit(ev)
 		case providers.EventToolCall:
 			// Some providers (Ollama) don't issue tool_call IDs. Anthropic
@@ -5225,6 +5138,7 @@ func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, i
 			})
 			shown := tu
 			shown.Input = encodableInput(tu.Input)
+			partial = true
 			s.emit(providers.Event{Type: providers.EventToolCall, ToolUse: &shown})
 		case providers.EventDone:
 			sawDone = true
@@ -5261,80 +5175,12 @@ func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, i
 				}
 				return turnOutput{}, s.runEndedMidTurn(ctx, iterSpan, iter, iterText)
 			}
-			// v0.8.2 classification: build the RAW error string so
-			// the status-prefix regex sees the bare "<name>
-			// <code>:" shape. The streamErr wrap below would
-			// obscure that; reserved for the FINAL return value.
-			rawErr := errors.New(ev.Error)
-
-			// v0.12.9 same-provider retry on in-stream retryable
-			// errors. Drain the rest of the channel (drivers may
-			// emit a trailing EventDone after EventError; we must
-			// consume it or the goroutine sending events leaks) and
-			// re-attempt the same (provider, model). Same budget
-			// as the Call() error path.
-			if ctx.Err() == nil &&
-				s.sameProviderRetries < s.opts.MaxSameProviderRetries &&
-				providers.ClassifyError(rawErr) == providers.ErrorClassRetryable {
-				for range ch {
-				}
-				s.sameProviderRetries++
-				backoff := sameProviderRetryBackoff(s.sameProviderRetries)
-				s.emit(providers.Event{
-					Type: providers.EventRetry,
-					Retry: &providers.RetryInfo{
-						Provider: s.opts.Provider.ID(),
-						Attempt:  s.sameProviderRetries,
-						WaitMs:   backoff.Milliseconds(),
-						Reason:   providers.RetryReasonSchedule,
-					},
-				})
-				select {
-				case <-ctx.Done():
-					// Cancelled while the retry waited: ends as a cancel
-					// mid-call does (runEndedMidTurn).
-					return turnOutput{}, s.runEndedMidTurn(ctx, iterSpan, iter, iterText)
-				case <-time.After(backoff):
-				}
-				lcotel.SetSpanErrorMessage(iterSpan, "in-stream provider error; same-provider retry scheduled")
-				iterSpan.End()
-				return turnOutput{}, loopExit{ctl: loopNext}
-			}
-
-			// Resolver feedback for in-stream errors: same
-			// 429-vs-5xx routing as the Call() error path
-			// above. Driver opened the SSE/NDJSON stream
-			// successfully but then surfaced a provider-side
-			// error mid-stream — route to MarkRateLimited or
-			// MarkStalled based on whether it's a 429.
-			streamErr := errors.New(ev.Error)
-			if ctx.Err() == nil {
-				reportCallFault(s.opts, streamErr)
-			}
-			if tryProviderFallback(ctx, s.opts, &s.fallbackAttempts, rawErr, s.emit, s.messages, s.firstTurnSucceeded) == fallbackOutcomeSwitched {
-				for range ch {
-				}
-				s.sameProviderRetries = 0
-				lcotel.SetSpanErrorMessage(iterSpan, "in-stream provider error; fallback engaged")
-				iterSpan.End()
-				return turnOutput{}, loopExit{ctl: loopNext}
-			}
-			s.emit(ev)
-			// Drain any trailing events (a driver may emit an EventDone
-			// after EventError) so the sending goroutine doesn't block on
-			// the channel until ctx-cancel / the idle timeout — mirrors the
-			// same-provider-retry + fallback drains above. Without it, the
-			// terminal error path was the one branch that abandoned ch.
+			// Drained first: a driver may send an EventDone after its
+			// EventError, and its goroutine blocks on the channel until read.
 			for range ch {
 			}
-			if tools.RunIsNoTrace(ctx) {
-				lcotel.SetSpanErrorMessage(iterSpan, "in-stream provider error")
-			} else {
-				lcotel.SetSpanErrorMessage(iterSpan, ev.Error)
-			}
-			iterSpan.End()
-			s.turnCancelFn(nil) // RFC BH: release this turn's cancel ctx before terminating (no leak)
-			return turnOutput{}, exitReturn(failedResult(iter, s.totalUsage), fmt.Errorf("provider error: %s", ev.Error))
+			return turnOutput{}, s.callFailed(ctx, turnCtx, iterSpan, iter,
+				failedCall{err: providers.StreamFailure(ev), partial: partial}, true)
 		}
 	}
 
@@ -5347,13 +5193,10 @@ func (s *runState) readTurn(ctx, turnCtx context.Context, iterSpan trace.Span, i
 	// or run closes the stream the same way; that is not a provider fault,
 	// and turnCtx (a child of the run ctx) tells the two apart.
 	if !sawDone && turnCtx.Err() == nil {
-		msg := fmt.Sprintf("%s: the response stream ended before the model finished its turn", s.opts.Provider.ID())
-		s.emit(providers.Event{Type: providers.EventError, Error: msg})
-		mc.End(msg) // the child ends before its iteration does
-		lcotel.SetSpanErrorMessage(iterSpan, msg)
-		iterSpan.End()
-		s.turnCancelFn(nil) // RFC BH: release this turn's cancel ctx before terminating (no leak)
-		return turnOutput{}, exitReturn(failedResult(iter, s.totalUsage), fmt.Errorf("provider error: %s", msg))
+		id := s.opts.Provider.ID()
+		err := providers.NewStreamTruncated(id, id+": the response stream ended before the model finished its turn")
+		mc.End(err.Msg) // the child ends before its iteration does, and before a retry waits
+		return turnOutput{}, s.callFailed(ctx, turnCtx, iterSpan, iter, failedCall{err: err, partial: partial}, true)
 	}
 	// The run's own ctx ended while the model was generating, so the stream
 	// closed unfinished. Taken as a turn it is an empty end_turn, which ended
@@ -5482,7 +5325,7 @@ func (s *runState) recordTurn(t turnOutput, callTimer *providers.CallTimer) {
 	// error that would have triggered cross-provider fallback
 	// is suppressed when PinAfterSuccess is set — the
 	// transcript now has provider-specific state.
-	s.firstTurnSucceeded = true
+	s.recovery.accepted()
 	s.noteModelCall(t.iterUsage)
 
 	// Clear any stale per-model stall flag in the resolver

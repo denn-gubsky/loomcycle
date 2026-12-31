@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 )
@@ -61,9 +62,10 @@ func EndsRejected(stopReason string) bool {
 // AnswerText collects a run's answer from its streamed events. A run held for
 // review and sent back answers again; the revision replaces the answer it
 // revises, so only the text streamed since the last hold is the answer. An
-// answer an agent_stop hook blocked is replaced the same way.
+// answer an agent_stop hook blocked is replaced the same way, and what a model
+// call streamed before it broke is left out (attempts.Text).
 type AnswerText struct {
-	b    strings.Builder
+	text attempts.Text
 	held bool
 }
 
@@ -78,15 +80,15 @@ func (a *AnswerText) Observe(ev providers.Event) {
 		}
 	case providers.EventText:
 		if a.held {
-			a.b.Reset()
+			a.text.Reset()
 			a.held = false
 		}
-		a.b.WriteString(ev.Text)
 	}
+	a.text.Observe(ev)
 }
 
 // String is the answer so far.
-func (a *AnswerText) String() string { return a.b.String() }
+func (a *AnswerText) String() string { return a.text.String() }
 
 // StopReasonDeniedByHook is the stop reason of a run an agent_start hook
 // denied before any model call.

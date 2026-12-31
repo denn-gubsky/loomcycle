@@ -53,6 +53,28 @@ class Retry:
     attempt: int
     wait_ms: int
     reason: str  # "header" | "schedule"
+    # The failed call had streamed part of its answer. The text, thinking and
+    # tool calls received since the last accepted turn are void: clear them,
+    # the turn is asked for again. None of those tools ran.
+    discards_attempt: bool = False
+
+
+@dataclass(frozen=True)
+class FallbackInfo:
+    """Payload on ``provider_fallback`` events: the run moved to another
+    provider, after a failure or (``reason`` ``"queue_wait"``) to skip a queue.
+    Mirrors ``providers.FallbackInfo``."""
+
+    failed_provider: str
+    failed_model: str
+    new_provider: str
+    new_model: str
+    attempt: int
+    user_tier: str
+    reason: str
+    cause_error: str = ""
+    # As ``Retry.discards_attempt``.
+    discards_attempt: bool = False
 
 
 @dataclass(frozen=True)
@@ -659,6 +681,7 @@ class AgentEvent:
     capability_inert: Optional[CapabilityInertInfo] = None
     override: Optional[OverrideInfo] = None
     context_evict: Optional[ContextEvictInfo] = None
+    fallback: Optional[FallbackInfo] = None
     error_info: Optional[ErrorInfo] = None
     error: str = ""
     is_error: bool = False
@@ -697,6 +720,20 @@ class AgentEvent:
                 attempt=ev.retry.attempt,
                 wait_ms=ev.retry.wait_ms,
                 reason=ev.retry.reason,
+                discards_attempt=ev.retry.discards_attempt,
+            )
+        fb: Optional[FallbackInfo] = None
+        if ev.HasField("fallback"):
+            fb = FallbackInfo(
+                failed_provider=ev.fallback.failed_provider,
+                failed_model=ev.fallback.failed_model,
+                new_provider=ev.fallback.new_provider,
+                new_model=ev.fallback.new_model,
+                attempt=ev.fallback.attempt,
+                user_tier=ev.fallback.user_tier,
+                reason=ev.fallback.reason,
+                cause_error=ev.fallback.cause_error,
+                discards_attempt=ev.fallback.discards_attempt,
             )
         hw: Optional[HostWidening] = None
         if ev.HasField("host_widening"):
@@ -976,6 +1013,7 @@ class AgentEvent:
             capability_inert=ci,
             override=ov,
             context_evict=ce,
+            fallback=fb,
             error_info=ei,
             error=ev.error,
             is_error=ev.is_error,
