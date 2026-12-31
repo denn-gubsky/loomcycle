@@ -3303,6 +3303,33 @@ type ContextEvict struct {
 	Apply *string `json:"apply,omitempty" yaml:"apply"`
 }
 
+// Clone deep-copies. An empty block stays an empty block, never nil: its
+// presence is the grant.
+func (e *ContextEvict) Clone() *ContextEvict {
+	if e == nil {
+		return nil
+	}
+	out := &ContextEvict{}
+	if e.Apply != nil {
+		v := *e.Apply
+		out.Apply = &v
+	}
+	return out
+}
+
+// Validate checks the block's values. It is its own method because the
+// AgentDef and per-run paths check this block without the rest of `context`.
+func (e *ContextEvict) Validate() error {
+	if e == nil || e.Apply == nil {
+		return nil
+	}
+	switch *e.Apply {
+	case ContextEvictApplyDeferred, ContextEvictApplyNow:
+		return nil
+	}
+	return fmt.Errorf("context.evict.apply %q invalid (want deferred|now)", *e.Apply)
+}
+
 // Context mode values.
 const (
 	ContextModeAppend   = "append"
@@ -3332,7 +3359,7 @@ func (c *Context) IsZero() bool {
 	return c == nil || (c.Mode == nil && c.KeepLastN == nil && c.Reasoning == nil &&
 		c.RecapMaxChars == nil && c.AutoRecapAtPct == nil &&
 		len(c.StateSchema) == 0 && c.OnInvalidPatch == nil && c.MaxPatchRetries == nil &&
-		c.Recall == nil && c.HarvestToMemory == nil && c.Model == nil)
+		c.Recall == nil && c.HarvestToMemory == nil && c.Model == nil && c.Evict == nil)
 }
 
 // Clone deep-copies (every field is a pointer) so a merge never aliases an input.
@@ -3382,6 +3409,7 @@ func (c *Context) Clone() *Context {
 		v := *c.Model
 		out.Model = &v
 	}
+	out.Evict = c.Evict.Clone()
 	return out
 }
 
@@ -3463,6 +3491,17 @@ func MergeContext(base, over *Context) *Context {
 		v := *over.Model
 		out.Model = &v
 	}
+	// Per field inside the block too: an empty `evict: {}` grants without
+	// discarding an apply set below it.
+	if over.Evict != nil {
+		if out.Evict == nil {
+			out.Evict = &ContextEvict{}
+		}
+		if over.Evict.Apply != nil {
+			v := *over.Evict.Apply
+			out.Evict.Apply = &v
+		}
+	}
 	return out
 }
 
@@ -3513,6 +3552,9 @@ func (c *Context) Validate() error {
 	}
 	if c.MaxPatchRetries != nil && *c.MaxPatchRetries < 0 {
 		return fmt.Errorf("context.max_patch_retries %d must be >= 0", *c.MaxPatchRetries)
+	}
+	if err := c.Evict.Validate(); err != nil {
+		return err
 	}
 	// A state_schema, when given, must be a JSON-Schema object ("type":"object"
 	// with a properties map). The runtime validates patches against the subset the
