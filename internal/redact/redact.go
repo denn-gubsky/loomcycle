@@ -90,6 +90,17 @@ func (p patternRule) matches(s string) bool {
 	return strings.Contains(s, p.need) && p.re.MatchString(s)
 }
 
+// authHeaderRule is the F32 repro shape: a token, bearer or Basic credential in
+// an Authorization or Proxy-Authorization header, on a curl cmdline, as a JSON
+// member or in a printed Go header map. Keep the scheme, drop the credential.
+// A credential never starts with $ { or <, so a reference (Bearer ${TOKEN})
+// stays readable.
+var authHeaderRule = patternRule{
+	re: regexp.MustCompile(`(?i)(Authorization(?:\\*["'])?[ \t]*:[ \t]*\[?(?:\\*["'])?(?:token|Bearer|Basic)[ \t]+)` +
+		`[^\s"',}\[\]\\${<][^\s"',}\[\]\\]*`),
+	repl: "${1}[redacted]",
+}
+
 // patternRules are the Tier-B heuristics. Each value-capturing class deliberately
 // EXCLUDES the JSON structural characters " ' , } and backslash so a match can
 // never cross a JSON string boundary — Bytes redacts string leaves directly, but
@@ -108,8 +119,7 @@ func (p patternRule) matches(s string) bool {
 // The PEM rule is the one that spans lines. Its body classes hold no <, so it
 // cannot cross a fence tag either.
 var patternRules = []patternRule{
-	// Authorization headers (assign.go).
-	{scan: maskAuthHeaders},
+	authHeaderRule,
 	// PEM private key block (PKCS#1, PKCS#8, EC, OpenSSH, PGP), with real or
 	// \n-escaped line breaks. The second branch takes the key lines of a block
 	// cut off before its END line. The body stops at any "--", so a text of
@@ -506,17 +516,8 @@ func (r *Redactor) redactValue(v any) any {
 	case map[string]any:
 		for k, val := range t {
 			red := r.redactValue(val)
-			if len(r.patterns) > 0 {
-				switch m := red.(type) {
-				case string:
-					red = maskMember(k, m)
-				case []any:
-					for i, e := range m {
-						if str, ok := e.(string); ok {
-							m[i] = maskMember(k, str)
-						}
-					}
-				}
+			if str, ok := red.(string); ok && len(r.patterns) > 0 {
+				red = maskMember(k, str)
 			}
 			t[k] = red
 		}
