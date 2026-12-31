@@ -158,7 +158,10 @@ type Scheduler struct {
 	// docSync is what a delivery=sync tick syncs a bound document through
 	// (RFC IC P4).
 	docSync runner.DocumentSyncer
-	logger  *slog.Logger
+	// authorRemoved is asked before every fire of a def with a recorded
+	// author (nil: not asked). See SetAuthorCheck.
+	authorRemoved runner.TriggerAuthorCheck
+	logger        *slog.Logger
 
 	// Consolidation fan-out dependencies (RFC BL P2), both optional and both
 	// wired by a setter before Start. fanoutLock is the cluster singleton gate
@@ -270,6 +273,12 @@ func (s *Scheduler) SetTeamWalkStarter(w runner.TeamWalkStarter) {
 // document through. Must be called before Start; with none, a sync tick fails.
 func (s *Scheduler) SetDocumentSyncer(d runner.DocumentSyncer) {
 	s.docSync = d
+}
+
+// SetAuthorCheck wires the check of a def's author's account. Must be called
+// before Start; with none, a def fires whatever became of its author.
+func (s *Scheduler) SetAuthorCheck(c runner.TriggerAuthorCheck) {
+	s.authorRemoved = c
 }
 
 // writeChannel writes one scheduler message through the channel writer.
@@ -522,6 +531,15 @@ func (s *Scheduler) fireSlot(ctx context.Context, row store.ScheduleDueRow, def 
 		s.recordSkip(ctx, row.DefID, "skipped_disabled", now)
 		return row, false
 	}
+	// Before anything the slot would do, `replace` cancelling the previous
+	// run included, and for every delivery: a channel or sync tick is as much
+	// the author's doing as a run.
+	if refused, retry := s.refuseRemovedAuthor(ctx, row, def, now); refused {
+		if retry {
+			s.releaseSlot(ctx, listed, plan, now)
+		}
+		return row, false
+	}
 	if s.spentWhileRunning(ctx, row, def) {
 		// max_fires is used up by runs that have not finished; the def is
 		// retired when one does.
@@ -598,7 +616,31 @@ func (s *Scheduler) fireSlot(ctx context.Context, row store.ScheduleDueRow, def 
 	return s.nextInBacklog(listed, plan, def, now)
 }
 
-// releaseSlot gives back a slot whose run the run queue was too full to take:
+// refuseRemovedAuthor refuses the claimed slot when the def's author's account
+// is disabled or gone, or could not be read (retry: the caller gives the slot
+// back, as for an unreadable access-control set). Either way it is recorded as
+// the schedule's last error and does not use up max_fires: nothing started.
+// The def stays; it fires again once the account is active, or once somebody
+// else writes a version of it. A def with no recorded author (the operator's
+// yaml, open mode) is not asked about.
+func (s *Scheduler) refuseRemovedAuthor(ctx context.Context, row store.ScheduleDueRow, def scheduleDef, now time.Time) (refused, retry bool) {
+	if s.authorRemoved == nil || def.ACLOwner == nil {
+		return false, false
+	}
+	removed, err := s.authorRemoved(ctx, def.ACLOwner, row.CreatedAt)
+	switch {
+	case err != nil:
+		s.recordFireFailure(ctx, row.DefID, "", "failed", fmt.Errorf("not fired: the account of the schedule's author could not be read (%w)%s", err, retriedNote), now)
+		return true, true
+	case removed != "":
+		s.recordFireFailure(ctx, row.DefID, "", "failed", fmt.Errorf("not fired: the account of the schedule's author can no longer start anything (%s); an operator who takes the schedule over writes a new version of it", removed), now)
+		return true, false
+	}
+	return false, false
+}
+
+// releaseSlot gives back a slot whose fire was refused for a reason that may
+// pass (a full run queue, a rule set or an author's account not readable):
 // next_run_at moves back from where the claim put it to the slot the tick
 // listed, so the next tick claims the same slot again under the same run key.
 // A queued run never times out, so a scheduled fire waits in the queue; only a
@@ -618,7 +660,7 @@ func (s *Scheduler) releaseSlot(ctx context.Context, listed store.ScheduleDueRow
 	})
 	switch {
 	case err != nil:
-		s.logger.Warn("scheduler: schedule: giving back its slot after a full run queue failed — the slot is not run",
+		s.logger.Warn("scheduler: schedule: giving back its slot failed after a fire that is to be retried — the slot is not run",
 			"schedule", listed.Name, "slot", listed.NextRunAt.UTC().Format(time.RFC3339), "err", err)
 	case !won:
 		s.logger.Warn("scheduler: schedule: next_run_at moved before its slot could be given back — the slot is not run",

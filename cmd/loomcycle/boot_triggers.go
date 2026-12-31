@@ -462,6 +462,8 @@ func (b *boot) startScheduler() {
 		// RFC IC P4: a `delivery: sync` tick syncs a bound document through
 		// the Document tool (nil when SQL Memory is off: such a tick fails).
 		sched.SetDocumentSyncer(documentSyncer(b.documentTool))
+		// A def whose author's account was disabled or removed fires nothing.
+		sched.SetAuthorCheck(srv.TriggerAuthorRemoved)
 		// RFC DZ: a concurrency_policy: replace slot cancels the schedule's
 		// running run through the server, on whichever replica runs it.
 		sched.SetRunCanceller(srv)

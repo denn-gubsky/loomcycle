@@ -844,6 +844,28 @@ func (s *ScheduleDef) loadParentForHookOp(ctx context.Context, policy tools.Sche
 	return parent, def, nil
 }
 
+// keptOwnerStands refuses a hook edit that would carry over an owner whose
+// account was deleted since the parent was written (or that of anyone the
+// owner is held to). A fire asks about the owner as of its version's creation
+// (runner.TriggerAuthorCheck), so the new version would read as written by
+// whoever holds the subject now, and a user created again under it would
+// revive the deleted account's schedule.
+func (s *ScheduleDef) keptOwnerStands(ctx context.Context, owner *authz.SubjectRef, written time.Time) error {
+	if owner == nil {
+		return nil
+	}
+	for _, ref := range append([]authz.SubjectRef{*owner}, owner.HeldTo...) {
+		at, marked, err := s.Store.UserLastDeletedAt(ctx, ref.TenantID, ref.Subject)
+		if err != nil {
+			return fmt.Errorf("the account of the schedule's owner could not be read: %w", err)
+		}
+		if marked && !at.Before(written) {
+			return errors.New("the schedule's owner (or an account it is held to) was deleted after this version was written, and a hook edit by a caller with no subject would keep that owner; fork the schedule to take it over")
+		}
+	}
+	return nil
+}
+
 // persistForkFromHookEdit serialises the mutated def, runs the same
 // validation chain fork uses, persists as a new version, and
 // auto-promotes. Returns the row response with promoted=true.
@@ -873,6 +895,8 @@ func (s *ScheduleDef) persistForkFromHookEdit(ctx context.Context, parent store.
 	// the trigger.
 	if ed := tools.AuthorACLOwner(ctx); ed != nil {
 		def.ACLOwner = ed
+	} else if err := s.keptOwnerStands(ctx, def.ACLOwner, parent.CreatedAt); err != nil {
+		return errResult(fmt.Sprintf("%s: %s", opLabel, err)), nil
 	}
 	def.UserScopeCredentials = def.UserScopeCredentials && authorMayActAs(ctx, def.UserID)
 	stampOperatorLayer(ctx, &def, parent.TenantID)
