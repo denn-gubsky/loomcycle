@@ -52,6 +52,16 @@ export LOOMCYCLE_AUTH_TOKEN="<bearer-token>"
 listener beyond loopback — HTTP or gRPC — unless `LOOMCYCLE_ALLOW_OPEN_MODE=1`
 is set. For a local open-mode test, bind `127.0.0.1:8788`.
 
+In open mode the listener also refuses, as HTTP does, a call that names
+another host or comes from another site's page: `PERMISSION_DENIED`, with the
+reason `open_mode_cross_site` in `google.rpc.ErrorInfo`. The call's
+`:authority` must be a loopback address, `localhost`, the host of
+`LOOMCYCLE_GRPC_ADDR` or the host of `LOOMCYCLE_PUBLIC_URL`; an `origin` must
+match it. This covers `Health` too, and `LOOMCYCLE_ALLOW_OPEN_MODE=1` does not
+lift it: a client that calls an open-mode server by a container's service name
+(`loomcycle:8788`) needs `LOOMCYCLE_PUBLIC_URL=http://loomcycle:8787` on the
+server or, better, a token. With a credential configured none of this applies.
+
 There is no yaml equivalent for `LOOMCYCLE_GRPC_ADDR` — gRPC binding
 is a deploy-time concern (port allocation, firewall, TLS termination)
 rather than a feature toggle, so it lives in env-only.

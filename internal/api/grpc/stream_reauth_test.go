@@ -6,6 +6,7 @@ import (
 
 	googlegrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -32,9 +33,11 @@ func TestStreamAuthInterceptor_CarriesTheCredentialsRecheck(t *testing.T) {
 		principalResolver: func(context.Context, string) (auth.Principal, bool) { return p, known },
 	}
 	info := &googlegrpc.StreamServerInfo{FullMethod: grpcMethodPrefix + "StreamRun"}
+	local := metadata.NewIncomingContext(context.Background(),
+		metadata.Pairs("authorization", "Bearer good", ":authority", "127.0.0.1:8788"))
 	call := func(check func(ctx context.Context, reauth connector.StreamReauth)) {
 		t.Helper()
-		if err := s.StreamAuthInterceptor()(nil, ctxStream{ctx: mdCtx("good")}, info, func(_ any, ss googlegrpc.ServerStream) error {
+		if err := s.StreamAuthInterceptor()(nil, ctxStream{ctx: local}, info, func(_ any, ss googlegrpc.ServerStream) error {
 			check(ss.Context(), connector.StreamReauthFrom(ss.Context()))
 			return nil
 		}); err != nil {

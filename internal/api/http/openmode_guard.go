@@ -2,10 +2,10 @@ package http
 
 import (
 	"mime"
-	"net"
 	"net/http"
-	"net/url"
 	"strings"
+
+	"github.com/denn-gubsky/loomcycle/internal/openmode"
 )
 
 // The open-mode request guard (ruling R1(a) of the 2026-12-06 re-grade; A-6,
@@ -35,10 +35,6 @@ import (
 // store fault reads as "auth on", the guard stands aside, and authMiddleware
 // then demands a bearer.
 
-// openModeGuardCode is the error code of every refusal; the message names the
-// fix.
-const openModeGuardCode = "open_mode_cross_site"
-
 const openModeFix = "; this server has no credential (open mode), so only local, same-origin requests are served. Set LOOMCYCLE_AUTH_TOKEN to use it from elsewhere"
 
 // openModeNonJSONRoutes are the write routes under /v1 whose body is not JSON
@@ -67,7 +63,7 @@ func (s *Server) openModeGuard(routes *http.ServeMux, next http.Handler) http.Ha
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		status, msg := s.openModeRefusal(routes, r)
 		if status != 0 && !s.authConfigured(r.Context()) {
-			writeJSONError(w, status, openModeGuardCode, msg+openModeFix)
+			writeJSONError(w, status, openmode.RefusalCode, msg+openModeFix)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -85,7 +81,7 @@ func (s *Server) openModeRefusal(routes *http.ServeMux, r *http.Request) (int, s
 	if !write && !isWebSocketUpgrade(r) {
 		return 0, ""
 	}
-	if !sameOriginRequest(r) {
+	if !openmode.SameOrigin(r.Header.Get("Sec-Fetch-Site"), r.Header.Values("Origin"), r.Host) {
 		return http.StatusForbidden, "a write from another site is refused"
 	}
 	if write && strings.HasPrefix(r.URL.Path, "/v1/") && requestHasBody(r) && !isJSONContentType(r.Header.Get("Content-Type")) {
@@ -97,68 +93,13 @@ func (s *Server) openModeRefusal(routes *http.ServeMux, r *http.Request) (int, s
 }
 
 // openModeHostAllowed reports whether hostport (a request's Host) names this
-// server: a loopback literal, localhost, the listen address's host or the
-// public URL's host. The port is not compared.
+// server (openmode.HostAllowed).
 func (s *Server) openModeHostAllowed(hostport string) bool {
-	host := strings.ToLower(hostOnly(hostport))
-	if host == "" {
-		return false
+	var listenAddr, publicURL string
+	if cfg := s.cfg(); cfg != nil {
+		listenAddr, publicURL = cfg.Env.ListenAddr, cfg.Env.PublicURL
 	}
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return true
-	}
-	cfg := s.cfg()
-	if cfg == nil {
-		return false
-	}
-	if lh := strings.ToLower(hostOnly(cfg.Env.ListenAddr)); lh != "" && lh == host {
-		return true
-	}
-	if u, err := url.Parse(strings.TrimSpace(cfg.Env.PublicURL)); err == nil && u.Host != "" {
-		return strings.ToLower(u.Hostname()) == host
-	}
-	return false
-}
-
-// hostOnly strips the port and IPv6 brackets from a host[:port].
-func hostOnly(hostport string) string {
-	if h, _, err := net.SplitHostPort(hostport); err == nil {
-		return h
-	}
-	return strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]")
-}
-
-// sameOriginRequest reports whether a browser, if one sent r, sent it from
-// this server's own pages. A request with neither header (curl, a script, a
-// server-to-server call) is not a browser's cross-site request and passes.
-func sameOriginRequest(r *http.Request) bool {
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-		return false
-	}
-	origins := r.Header.Values("Origin")
-	if len(origins) == 0 {
-		return true
-	}
-	if len(origins) > 1 {
-		return false
-	}
-	u, err := url.Parse(origins[0])
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return false // "null" and every opaque origin
-	}
-	return strings.EqualFold(withoutDefaultPort(u.Scheme, u.Host), withoutDefaultPort(u.Scheme, r.Host))
-}
-
-// withoutDefaultPort drops the scheme's default port, which a browser leaves
-// out of Origin but a client may keep in Host.
-func withoutDefaultPort(scheme, hostport string) string {
-	if (scheme == "http" && strings.HasSuffix(hostport, ":80")) || (scheme == "https" && strings.HasSuffix(hostport, ":443")) {
-		return hostport[:strings.LastIndexByte(hostport, ':')]
-	}
-	return hostport
+	return openmode.HostAllowed(hostport, listenAddr, publicURL)
 }
 
 // requestHasBody reports whether r carries a body: a declared length above
