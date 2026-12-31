@@ -582,9 +582,9 @@ type chunkUsage struct {
 	// on long contexts. Maps to Usage.CacheReadTokens. It is INSIDE
 	// promptTokenCount, so InputTokens is the difference (RFC IL §3.1).
 	CachedContentTokenCount int `json:"cachedContentTokenCount"`
-	// ThoughtsTokenCount is the cost of internal reasoning on
-	// thinking-mode models. Surfaced to operators via Usage so cost
-	// retros distinguish thinking from response output.
+	// ThoughtsTokenCount is the internal reasoning of a thinking model. It is
+	// billed as output and is NOT inside candidatesTokenCount, so OutputTokens
+	// is the sum of the two (RFC JL §4.5).
 	ThoughtsTokenCount int `json:"thoughtsTokenCount"`
 }
 
@@ -661,7 +661,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 		if c.UsageMetadata != nil {
 			usage = &providers.Usage{
 				InputTokens:     max(c.UsageMetadata.PromptTokenCount-c.UsageMetadata.CachedContentTokenCount, 0),
-				OutputTokens:    c.UsageMetadata.CandidatesTokenCount,
+				OutputTokens:    c.UsageMetadata.CandidatesTokenCount + c.UsageMetadata.ThoughtsTokenCount,
 				CacheReadTokens: c.UsageMetadata.CachedContentTokenCount,
 				Model:           model,
 			}
