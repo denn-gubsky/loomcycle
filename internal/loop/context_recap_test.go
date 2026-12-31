@@ -265,7 +265,7 @@ func (p *errProvider) Capabilities() providers.Capabilities {
 }
 func (p *errProvider) Call(context.Context, providers.Request) (<-chan providers.Event, error) {
 	ch := make(chan providers.Event, 1)
-	ch <- providers.Event{Type: providers.EventError, Error: "boom"}
+	ch <- providers.NewStreamProviderError("stub", 0, "boom").Event()
 	close(ch)
 	return ch, nil
 }

@@ -12,7 +12,8 @@ import (
 )
 
 // readUserRootOf exports subject's User Profile in tenant as clean Markdown,
-// "" when they have none (or there is no SQL Memory to keep one in).
+// the template when they have not saved one, "" when there is no SQL Memory to keep
+// one in.
 //
 // This is a scope-crossing read on purpose, and the narrowest one there is:
 // it resolves one fixed path in one named user's scope of the caller's own
@@ -23,9 +24,8 @@ import (
 // person declared public — so it must never be reachable with a model-chosen
 // path or scope.
 //
-// Read-only: a profile that does not exist is not provisioned (that happens
-// when the person's own agent first references it), so a lookup leaves no
-// trace in the other person's scope.
+// Read-only: a profile that does not exist is not written (its owner's first
+// save does that), so a lookup leaves no trace in the other person's scope.
 func readUserRootOf(ctx context.Context, st store.Store, sm *sqlmem.Manager, tenant, subject string) (string, error) {
 	if st == nil || sm == nil || subject == "" {
 		return "", nil
@@ -34,7 +34,7 @@ func readUserRootOf(ctx context.Context, st store.Store, sm *sqlmem.Manager, ten
 	row, err := st.DirentGet(ctx, tenant, string(store.MemoryScopeUser), subject, parent, name)
 	if err != nil {
 		if isNotFound(err) {
-			return "", nil
+			return userRootTemplateOf(ctx, st, tenant, subject), nil
 		}
 		return "", err
 	}
@@ -49,7 +49,7 @@ func readUserRootOf(ctx context.Context, st store.Store, sm *sqlmem.Manager, ten
 	}
 	// The document's own scope: its tenant and owner, as that person's own
 	// run would resolve it, and nothing else of the caller's.
-	dctx := tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: tenant, UserID: subject})
+	dctx := tools.WithRunIdentity(readsCreateNothing(ctx), tools.RunIdentityValue{TenantID: tenant, UserID: subject})
 	key := sqlmem.ScopeKey{Tenant: sqlmem.ScopeTenant(tenant), Scope: string(store.MemoryScopeUser), ScopeID: subject}
 	d := &Document{Store: st, SqlMem: sm}
 	if err := d.ensureSchema(dctx, key); err != nil {

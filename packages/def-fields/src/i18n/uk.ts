@@ -329,6 +329,10 @@ export const registry: Catalog = {
   "agentdef.context.on_invalid_patch.hint": "Чи повторюється некоректний за схемою патч стану, чи він завершує запуск.",
   "agentdef.context.max_patch_retries.label": "Максимум повторів патча",
   "agentdef.context.max_patch_retries.hint": "Скільки разів некоректний патч стану запитується повторно.",
+  "agentdef.context.evict.label": "Витіснення результатів інструментів",
+  "agentdef.context.evict.hint":
+    "Дає агенту змогу прибирати результати інструментів із власного контексту. {} надає це право; {\"apply\": \"now\"} або {\"apply\": \"deferred\"} задає, коли замінюється текст.",
+  "agentdef.context.evict.placeholder": "{}",
   "agentdef.compaction.label": "Стиснення",
   "agentdef.compaction.hint": "Підсумовує старіші ходи, коли контекст заповнюється. Несумісне з режимом recap.",
   "agentdef.compaction.unsetMeans": "без автоматичного стиснення",

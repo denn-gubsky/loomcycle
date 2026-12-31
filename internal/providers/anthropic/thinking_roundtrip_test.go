@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -97,11 +98,11 @@ func TestProcessFrame_CapturesThinkingAndSignature(t *testing.T) {
 	var usage *providers.Usage
 	var reasoning strings.Builder
 	var sig string
-	sink := func(providers.Event) bool { return true }
+	stream := providers.NewEventStream(context.Background(), context.Background(), "anthropic", make(chan providers.Event, 8))
 
 	feed := func(event, data string) {
-		processFrame(sseFrame{event: event, data: []byte(data)},
-			&current, &stop, &model, &usage, &reasoning, &sig, sink)
+		processFrame(stream, sseFrame{event: event, data: []byte(data)},
+			&current, &stop, &model, &usage, &reasoning, &sig)
 	}
 	feed("content_block_delta", `{"delta":{"type":"thinking_delta","thinking":"step one "}}`)
 	feed("content_block_delta", `{"delta":{"type":"thinking_delta","thinking":"step two"}}`)

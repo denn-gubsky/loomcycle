@@ -2,7 +2,7 @@ import type { Catalog } from "@loomcycle/i18n/catalog";
 
 // English for the knowledge area's document, path, memory and volume pages
 // (RFC HQ P8c): PathTreeView, DocumentsView, VolumesView, VolumeEditModal,
-// MemoryEntryEditModal, DocumentAssistantPanel, DocumentChunkTree and the two
+// MemoryEntryEditModal, UserProfileEntry, DocumentAssistantPanel, DocumentChunkTree and the two
 // subject panels on a tenant document's page. The explorer and the memory
 // browser are packages with their own catalogs; only the Web UI's text around
 // them is here. Keys are "knowledge.<component>.<thing>"; ../knowledge.ts joins
@@ -15,6 +15,16 @@ export const knowledgeDocuments = {
   // PathTreeView / DocumentsView.
   "knowledge.paths.loadingStars": "Loading the star map…",
   "knowledge.documents.noId": "No document id in the URL.",
+
+  // UserProfileEntry.
+  "knowledge.profile.open": "User profile",
+  "knowledge.profile.help": "What your agents know about this user. Nothing is stored until you save; after that, the profile is edited section by section like any document.",
+  "knowledge.profile.text": "Profile text (Markdown)",
+  "knowledge.profile.savedElsewhere": "A profile was saved in the meantime, so yours was not. Copy your text before you leave this window.",
+  "knowledge.profile.openSaved": "Open the saved profile",
+  "knowledge.profile.cancel": "Cancel",
+  "knowledge.profile.save": "Save",
+  "knowledge.profile.saving": "Saving…",
 
   // VolumesView: the page and the list.
   "knowledge.volumes.title": "Volumes",

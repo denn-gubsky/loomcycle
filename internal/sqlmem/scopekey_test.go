@@ -93,6 +93,7 @@ func TestScopeKey_EveryEntryPointValidates(t *testing.T) {
 		"touch":         "internal; reached only from Query/Exec/BeginTxn, which validate first",
 		"onPlane":       "internal; stamps the plane on a key its caller has already validated",
 		"pgNames":       "internal; derives through pgNamer.names, which validates the key",
+		"refuseAbsent":  "internal; derives through StandIn, which validates the key",
 		"planRestore":   "internal; reached only from RestoreScope, which validates first",
 		"restoreWithin": "internal; reached only from RestoreScope, which validates first",
 		"restoreScope":  "internal; reached only from RestoreScope, which validates first",

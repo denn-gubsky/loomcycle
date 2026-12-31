@@ -171,14 +171,14 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 		return nil, fmt.Errorf("build request: %w", err)
 	}
 
-	streamCtx, cancelStream := context.WithCancel(ctx)
+	streamCtx, cancelStream := context.WithCancelCause(ctx)
 
 	// RFC AR/AV: resolve the key + its owning scope ONCE per call (not per retry
 	// attempt) so the header uses it and the source rides the per-call Usage.
 	// RFC AX: a restricted run with no override refuses here (never the host key).
 	apiKey, credSource, credScopeID, err := d.resolveKey(ctx)
 	if err != nil {
-		cancelStream()
+		cancelStream(nil)
 		return nil, err
 	}
 
@@ -212,7 +212,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 		OnEvent:     req.OnEvent,
 	}, attempt)
 	if err != nil {
-		cancelStream()
+		cancelStream(nil)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
 		}
@@ -220,7 +220,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		cancelStream()
+		cancelStream(nil)
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		// The key source lets the loop tell the operator's refused key (the
 		// provider is down for every run) from a tenant's (this run only).
@@ -231,8 +231,9 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 
 	out := make(chan providers.Event, 16)
 	go func() {
-		defer cancelStream()
-		streamEvents(streamCtx, resp.Body, out, req.Model, credSource, credScopeID, req.OnPartialUsage)
+		defer cancelStream(nil)
+		defer close(out)
+		streamEvents(providers.NewEventStream(ctx, streamCtx, d.id, out), resp.Body, req.Model, credSource, credScopeID, req.OnPartialUsage)
 	}()
 	return out, nil
 }
@@ -588,18 +589,10 @@ type chunkUsage struct {
 	ThoughtsTokenCount int `json:"thoughtsTokenCount"`
 }
 
-func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.Event, requestModel, credSource, credScopeID string, onPartial func(providers.Usage)) {
+func streamEvents(stream *providers.EventStream, body io.ReadCloser, requestModel, credSource, credScopeID string, onPartial func(providers.Usage)) {
 	defer body.Close()
-	defer close(out)
 
-	send := func(ev providers.Event) bool {
-		select {
-		case out <- ev:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	}
+	send := stream.Send
 
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -673,7 +666,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		send(providers.Event{Type: providers.EventError, Error: "stream read: " + err.Error()})
+		stream.ReadFailed(err)
 		return
 	}
 

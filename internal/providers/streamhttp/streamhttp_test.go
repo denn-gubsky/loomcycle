@@ -55,8 +55,8 @@ func (s *stalledReader) Close() error {
 // produces no Read'd bytes within idleTimeout triggers cancel(). This
 // is the headline case — the regression we're guarding against.
 func TestWrapBody_StalledStreamFiresCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
 
 	stall := &stalledReader{}
 	body := WrapBody(stall, 50*time.Millisecond, cancel)
@@ -75,7 +75,10 @@ func TestWrapBody_StalledStreamFiresCancel(t *testing.T) {
 
 	select {
 	case <-ctx.Done():
-		// Expected — timer fired and called cancel.
+		// Expected — timer fired and called cancel, and said why.
+		if !errors.Is(context.Cause(ctx), ErrStreamIdle) {
+			t.Errorf("cause = %v, want ErrStreamIdle", context.Cause(ctx))
+		}
 	case <-time.After(500 * time.Millisecond):
 		t.Fatalf("expected ctx to be cancelled by idle timer; ctx still active")
 	}
@@ -89,8 +92,8 @@ func TestWrapBody_StalledStreamFiresCancel(t *testing.T) {
 // killed by the idle timer. This is the case the old Client.Timeout
 // got wrong: it killed slow-but-active streams at 5 min wall-clock.
 func TestWrapBody_ActiveStreamSurvives(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
 
 	body := WrapBody(&slowReader{interval: 30 * time.Millisecond, total: 20}, 100*time.Millisecond, cancel)
 	defer body.Close()
@@ -115,8 +118,8 @@ func TestWrapBody_ActiveStreamSurvives(t *testing.T) {
 // times without panicking on double timer.Stop(). The driver code
 // often has both an explicit Close path and a defer Close path.
 func TestWrapBody_CloseIsIdempotent(t *testing.T) {
-	_, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	_, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
 
 	body := WrapBody(io.NopCloser(strings.NewReader("hello")), 1*time.Second, cancel)
 	if err := body.Close(); err != nil {
@@ -133,8 +136,8 @@ func TestWrapBody_CloseIsIdempotent(t *testing.T) {
 // still cancel the parent context if the idle timer happened to fire
 // during shutdown.
 func TestWrapBody_CloseStopsTimer(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
 
 	body := WrapBody(io.NopCloser(strings.NewReader("ok")), 30*time.Millisecond, cancel)
 
@@ -218,7 +221,7 @@ func (f *flipReadCloser) Close() error { f.closed.Store(true); return nil }
 func TestIdleReadCloser_ConcurrentReadClose(t *testing.T) {
 	for iter := 0; iter < 100; iter++ {
 		rc := &flipReadCloser{}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancelCause(context.Background())
 		body := WrapBody(rc, time.Millisecond, cancel)
 
 		var wg sync.WaitGroup
@@ -241,7 +244,7 @@ func TestIdleReadCloser_ConcurrentReadClose(t *testing.T) {
 		if err := body.Close(); err != nil {
 			t.Fatalf("second Close: %v", err)
 		}
-		cancel()
+		cancel(nil)
 		_ = ctx
 	}
 }

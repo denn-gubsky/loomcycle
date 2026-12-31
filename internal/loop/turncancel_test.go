@@ -177,7 +177,7 @@ func TestRun_TurnCancel_MidGeneration_ParksAndResumes(t *testing.T) {
 			ch <- providers.Event{Type: providers.EventText, Text: "partial answer"}
 			close(started)
 			<-ctx.Done() // hold until the operator turn-cancels this turn
-			ch <- providers.Event{Type: providers.EventError, Error: "context canceled"}
+			ch <- providers.NewStreamReadError(ctx, "stub", ctx.Err()).Event()
 		},
 	}
 	ts := []tools.Tool{noopTool{}}
@@ -252,7 +252,7 @@ func TestRun_TurnCancel_MidGeneration_SynthesizesToolResult(t *testing.T) {
 				ToolUse: &providers.ToolUse{ID: "t1", Name: "Noop", Input: json.RawMessage(`{}`)}}
 			close(started)
 			<-ctx.Done()
-			ch <- providers.Event{Type: providers.EventError, Error: "context canceled"}
+			ch <- providers.NewStreamReadError(ctx, "stub", ctx.Err()).Event()
 		},
 	}
 	ts := []tools.Tool{noopTool{}}
@@ -373,7 +373,7 @@ func TestRun_WholeRunCancel_DuringGeneration_Terminates(t *testing.T) {
 			ch <- providers.Event{Type: providers.EventText, Text: "partial"}
 			close(started)
 			<-ctx.Done()
-			ch <- providers.Event{Type: providers.EventError, Error: "context canceled"}
+			ch <- providers.NewStreamReadError(ctx, "stub", ctx.Err()).Event()
 		},
 	}
 	ts := []tools.Tool{noopTool{}}
@@ -420,7 +420,7 @@ func TestRun_TurnCancel_NonInteractive_Terminates(t *testing.T) {
 			ch <- providers.Event{Type: providers.EventText, Text: "partial"}
 			close(started)
 			<-ctx.Done()
-			ch <- providers.Event{Type: providers.EventError, Error: "context canceled"}
+			ch <- providers.NewStreamReadError(ctx, "stub", ctx.Err()).Event()
 		},
 	}
 	ts := []tools.Tool{noopTool{}}

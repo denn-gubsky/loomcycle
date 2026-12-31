@@ -4353,8 +4353,17 @@ a.login-btn {
 }
 .paths-deleted-link {
   align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 0 4px 4px;
   font-size: var(--lc-text-sm);
+}
+.user-profile-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 60vh;
+  font-family: var(--mono, monospace);
 }
 /* RFC IC P4: the Sync panel on a document and the bound folders on Paths. */
 .sync-panel,

@@ -88,6 +88,34 @@ func (b *postgresBackend) scopeExists(ctx context.Context, key ScopeKey) (bool, 
 	return ok, nil
 }
 
+// refuseMissing makes provision's refusals of a doc plane and its agent plane.
+func (b *postgresBackend) refuseMissing(ctx context.Context, key ScopeKey) error {
+	if err := b.checkNames(); err != nil {
+		return err
+	}
+	for _, k := range []ScopeKey{key.wholeScope(), key} {
+		schema, _, err := b.names.names(k)
+		if err != nil {
+			return err
+		}
+		if err := b.refuseUnmigrated(ctx, schema, k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// planeInUse answers from the provisioning memo, which a drop clears.
+func (b *postgresBackend) planeInUse(key ScopeKey) bool {
+	schema, _, err := b.names.names(key)
+	if err != nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.provisioned[schema]
+}
+
 // exportScope reconstructs the scope's schema DDL + data from the catalog,
 // running as the scope role inside a read-only transaction for a consistent view.
 func (b *postgresBackend) exportScope(ctx context.Context, key ScopeKey) (*ScopeDump, error) {
@@ -752,6 +780,16 @@ func (b *postgresBackend) restorePlanes(ctx context.Context, key ScopeKey, agent
 			return err
 		}
 		planes = append(planes, plane{schema, role, p.dump})
+	}
+	// The dump's tables may have an older shape than the stamp vouches for, or be
+	// document tables from before the split, which land on the agent plane and
+	// wait there for provisioning to move them.
+	docSchema, _, err := b.names.names(docKey)
+	if err != nil {
+		return err
+	}
+	if err := b.unstampSchema(ctx, docSchema); err != nil {
+		return err
 	}
 	var loads []*pgLoad
 	for _, p := range planes {

@@ -957,3 +957,16 @@ func (b *sqliteBackend) close() error {
 	}
 	return firstErr
 }
+
+// schemaStamped and stampSchema: sqlite keeps no stamp (Manager.EnsureStamped).
+// Its statements run in process, and the scope's file is the agent's to write.
+func (b *sqliteBackend) schemaStamped(context.Context, ScopeKey, string) (bool, error) {
+	return false, nil
+}
+
+func (b *sqliteBackend) stampSchema(context.Context, ScopeKey, string) error { return nil }
+
+// planeInUse: a stat is as cheap as a memo, so sqlite always looks.
+func (b *sqliteBackend) planeInUse(ScopeKey) bool { return false }
+
+func (b *sqliteBackend) refuseMissing(context.Context, ScopeKey) error { return nil }

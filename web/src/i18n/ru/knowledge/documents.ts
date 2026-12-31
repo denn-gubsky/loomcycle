@@ -9,6 +9,16 @@ export const knowledgeDocuments: Translations<typeof en> = {
   "knowledge.paths.loadingStars": "Загрузка звездной карты…",
   "knowledge.documents.noId": "В URL нет идентификатора документа.",
 
+  // UserProfileEntry.
+  "knowledge.profile.open": "Профиль пользователя",
+  "knowledge.profile.help": "Что ваши агенты знают об этом пользователе. До сохранения ничего не записывается; потом профиль редактируется по разделам, как любой документ.",
+  "knowledge.profile.text": "Текст профиля (Markdown)",
+  "knowledge.profile.savedElsewhere": "Тем временем профиль уже был сохранен, поэтому ваш не записан. Скопируйте свой текст, прежде чем закрыть это окно.",
+  "knowledge.profile.openSaved": "Открыть сохраненный профиль",
+  "knowledge.profile.cancel": "Отмена",
+  "knowledge.profile.save": "Сохранить",
+  "knowledge.profile.saving": "Сохранение…",
+
   "knowledge.volumes.title": "Тома",
   "knowledge.volumes.loadFailed": "Не удалось загрузить тома: {error}",
   "knowledge.volumes.deleteFailed": "Не удалось удалить: {error}",

@@ -267,7 +267,7 @@ A `system_prompt` may contain placeholders the server expands at run start, befo
 | `{{tool:Context.guide}}` | the framed result of `Context op=guide` — a per-tool call digest (the `op` enum, required arguments, and a one-line usage hint) for the agent's resolved tools: *how* to call each one |
 | `{{tool:Context.capabilities}}` | the framed result of `Context op=capabilities` — what the deployment supports (memory, documents, search, sandbox, …) plus its numeric limits; carries no secrets or infrastructure detail |
 | `{{memory:core_blocks}}` | every attached core memory block's value (auto-appended if blocks are attached and no placeholder is placed) |
-| `{{memory:user_info}}` | the operator-authored user-root document + the learned `human` block |
+| `{{memory:user_info}}` | the user's profile document (its template until they save one) + the learned `human` block |
 | `{{memory:search_request}}` | an LLM-free retrieval against the run's initial user input |
 | `{{memory:consolidation_bands}}` | the deployment's duplicate-detection similarity bands |
 | `{{identity}}` | the person the run acts for, from its access-control set: display name and status (from their user record in the run's tenant), group names, and the tools their access rules withheld — a snapshot at run start, framed as data, with a runtime line after it when the account is `pending`. Renders nothing when the run acts for nobody (open mode, a trigger with no owner) and in a team node's templates. Values are folded onto one line and bounded (16 groups / 16 tools, then a count), and the block is exempt from `memory_inject_max_tokens` |

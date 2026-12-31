@@ -229,6 +229,38 @@ func TestRecordingEmit_RedactsSecretInContextState(t *testing.T) {
 	}
 }
 
+// The reason of an eviction is the model's own words about a result that may
+// hold a secret; the stored event masks one it quotes.
+func TestRecordingEmit_RedactsSecretInContextEvictReason(t *testing.T) {
+	redactor := redact.New(map[string]string{"LOOMCYCLE_GITEA_TOKEN": emitSecret}, true)
+	srv, st, runID, ctx, cleanup := emitFixture(t, redactor)
+	defer cleanup()
+
+	var forwarded providers.Event
+	emit := srv.makeRecordingEmit(ctx, runID, tools.RunIdentityValue{}, "", runStateMeta{}, func(ev providers.Event) { forwarded = ev })
+	live := &providers.ContextEvictEventInfo{Phase: providers.ContextEvictApplied, ToolUseIDs: []string{"tu_1"},
+		Reason: "used the token " + emitSecret}
+	emit(providers.Event{Type: providers.EventContextEvict, ContextEvict: live})
+
+	evs, _, err := st.ListEvents(ctx, store.EventFilter{Type: string(providers.EventContextEvict)}, 100, 0)
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("ListEvents: %d events, err %v", len(evs), err)
+	}
+	if strings.Contains(string(evs[0].Payload), emitSecret) {
+		t.Errorf("secret persisted in a context_evict event: %s", evs[0].Payload)
+	}
+	var stored providers.Event
+	if err := json.Unmarshal(evs[0].Payload, &stored); err != nil || stored.ContextEvict == nil {
+		t.Fatalf("stored context_evict did not decode: %v", err)
+	}
+	if got := stored.ContextEvict; got.Phase != live.Phase || len(got.ToolUseIDs) != 1 || !strings.HasPrefix(got.Reason, "used the token ") {
+		t.Errorf("redaction lost the rest of the event: %+v", got)
+	}
+	if !strings.Contains(live.Reason, emitSecret) || forwarded.ContextEvict != live {
+		t.Error("the LIVE event was mutated — only the persisted copy is to be masked")
+	}
+}
+
 // A pre-signed upload URL an MCP tool returns is a credential: anyone holding
 // it can write the file, without signing in, until it expires. The stored
 // tool_result and the stored File call that uses it keep the URL but not the

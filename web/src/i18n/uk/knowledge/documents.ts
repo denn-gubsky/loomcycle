@@ -9,6 +9,16 @@ export const knowledgeDocuments: Translations<typeof en> = {
   "knowledge.paths.loadingStars": "Завантаження зоряної карти…",
   "knowledge.documents.noId": "В URL немає ідентифікатора документа.",
 
+  // UserProfileEntry.
+  "knowledge.profile.open": "Профіль користувача",
+  "knowledge.profile.help": "Що ваші агенти знають про цього користувача. До збереження нічого не записується; потім профіль редагується за розділами, як будь-який документ.",
+  "knowledge.profile.text": "Текст профілю (Markdown)",
+  "knowledge.profile.savedElsewhere": "Тим часом профіль уже було збережено, тому ваш не записано. Скопіюйте свій текст, перш ніж закрити це вікно.",
+  "knowledge.profile.openSaved": "Відкрити збережений профіль",
+  "knowledge.profile.cancel": "Скасувати",
+  "knowledge.profile.save": "Зберегти",
+  "knowledge.profile.saving": "Збереження…",
+
   "knowledge.volumes.title": "Томи",
   "knowledge.volumes.loadFailed": "Не вдалося завантажити томи: {error}",
   "knowledge.volumes.deleteFailed": "Не вдалося видалити: {error}",

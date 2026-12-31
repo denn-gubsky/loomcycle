@@ -51,6 +51,7 @@ type runAdmission struct {
 	effectiveUserID    string
 
 	priorMessages []providers.Message
+	evictions     loop.EvictionCarry // goes with priorMessages (RFC JN)
 	// The session lock a continuation holds; nil for a run in a new session.
 	sessHold *sessionHold
 
@@ -178,6 +179,11 @@ func (a *runAdmission) validate() error {
 		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
 	}
 	if err := a.in.Suggestions.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
+	}
+	// A per-run context is merged over the agent's per field, so an
+	// out-of-range value here would reach the loop unchecked.
+	if err := a.in.Context.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
 	}
 	if _, err := retentionmode.Parse(a.in.Retention); err != nil {
@@ -513,7 +519,7 @@ func (a *runAdmission) replaySession() error {
 			return fmt.Errorf("%w: %v", runner.ErrInternal, err)
 		}
 		a.sessionEvents = transcript
-		a.priorMessages = replayTranscript(transcript)
+		a.priorMessages, a.evictions = replayTranscriptEvictions(transcript)
 	}
 	return nil
 }
@@ -755,7 +761,7 @@ func (a *runAdmission) takeSlot() error {
 				startErr = fmt.Errorf("%w: %v", runner.ErrInternal, terr)
 			} else {
 				a.sessionEvents = transcript
-				a.priorMessages = replayTranscript(transcript)
+				a.priorMessages, a.evictions = replayTranscriptEvictions(transcript)
 			}
 		}
 		if startErr != nil {

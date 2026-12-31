@@ -150,14 +150,14 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	// in-flight HTTP request. The streaming goroutine releases the ctx
 	// via deferred cancel; the wrap may have called cancel earlier
 	// (idempotent).
-	streamCtx, cancelStream := context.WithCancel(ctx)
+	streamCtx, cancelStream := context.WithCancelCause(ctx)
 
 	// RFC AR/AV: resolve the key + its owning scope ONCE per call (not per retry
 	// attempt) so the header uses it and the source rides the per-call Usage.
 	// RFC AX: a restricted run with no override refuses here (never the host key).
 	apiKey, credSource, credScopeID, err := d.resolveKey(ctx)
 	if err != nil {
-		cancelStream()
+		cancelStream(nil)
 		return nil, err
 	}
 
@@ -207,7 +207,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 		OnEvent:     req.OnEvent,
 	}, attempt)
 	if err != nil {
-		cancelStream()
+		cancelStream(nil)
 		// ctx errors aren't HTTP errors — propagate as-is so the loop's
 		// errors.Is(ctx.Err()) checks aren't masked by the "http:" prefix.
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -217,7 +217,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		cancelStream()
+		cancelStream(nil)
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		// The key source lets the loop tell the operator's refused key (the
 		// provider is down for every run) from a tenant's (this run only).
@@ -228,8 +228,9 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 
 	out := make(chan providers.Event, 16)
 	go func() {
-		defer cancelStream()
-		streamEvents(streamCtx, resp.Body, out, credSource, credScopeID, req.OnPartialUsage)
+		defer cancelStream(nil)
+		defer close(out)
+		streamEvents(providers.NewEventStream(ctx, streamCtx, d.id, out), resp.Body, credSource, credScopeID, req.OnPartialUsage)
 	}()
 	return out, nil
 }
@@ -689,21 +690,8 @@ type sseFrame struct {
 	data  []byte
 }
 
-func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.Event, credSource, credScopeID string, onPartial func(providers.Usage)) {
+func streamEvents(stream *providers.EventStream, body io.ReadCloser, credSource, credScopeID string, onPartial func(providers.Usage)) {
 	defer body.Close()
-	defer close(out)
-
-	// send respects ctx so a cancelled request doesn't leak this goroutine on
-	// a full unread channel. Returns false if ctx ended; callers should return
-	// immediately so defer close(out) fires and the consumer's range exits.
-	send := func(ev providers.Event) bool {
-		select {
-		case out <- ev:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	}
 
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -732,7 +720,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 				if frame.event == "message_start" && onPartial != nil {
 					reportStartUsage(frame.data, onPartial)
 				}
-				if !processFrame(frame, &current, &stopReason, &model, &usage, &reasoning, &signature, send) {
+				if !processFrame(stream, frame, &current, &stopReason, &model, &usage, &reasoning, &signature) {
 					return
 				}
 			}
@@ -746,7 +734,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		send(providers.Event{Type: providers.EventError, Error: "stream read: " + err.Error()})
+		stream.ReadFailed(err)
 		return
 	}
 	// Final done event with stop_reason + usage + the accumulated thinking
@@ -757,7 +745,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 		usage.CredentialSource = credSource
 		usage.CredentialScopeID = credScopeID
 	}
-	send(providers.Event{
+	stream.Send(providers.Event{
 		Type:               providers.EventDone,
 		StopReason:         stopReason,
 		Usage:              usage,
@@ -843,9 +831,27 @@ func (w *wireUsage) mergeInto(dst *providers.Usage) {
 	}
 }
 
+// errorTypeStatus is the HTTP status each error type stands for
+// (platform.claude.com/docs/en/api/errors). An error frame inside a 200 stream
+// carries only the type. A type that is not listed has status 0: unknown.
+var errorTypeStatus = map[string]int{
+	"invalid_request_error": 400,
+	"authentication_error":  401,
+	"billing_error":         402,
+	"permission_error":      403,
+	"not_found_error":       404,
+	"conflict_error":        409,
+	"request_too_large":     413,
+	"rate_limit_error":      429,
+	"api_error":             500,
+	"timeout_error":         504,
+	"overloaded_error":      529,
+}
+
 // processFrame returns false if the caller should abort (ctx cancelled while
 // trying to send). All non-send paths return true unconditionally.
 func processFrame(
+	stream *providers.EventStream,
 	f sseFrame,
 	current *pendingBlock,
 	stopReason *string,
@@ -853,8 +859,8 @@ func processFrame(
 	usage **providers.Usage,
 	reasoning *strings.Builder,
 	signature *string,
-	send func(providers.Event) bool,
 ) bool {
+	send := stream.Send
 	switch f.event {
 	case "message_start":
 		// Anthropic's message_start carries the full Message object:
@@ -992,9 +998,10 @@ func processFrame(
 			} `json:"error"`
 		}
 		if err := json.Unmarshal(f.data, &ev); err != nil {
-			return send(providers.Event{Type: providers.EventError, Error: "anthropic stream error (unparseable)"})
+			stream.ProviderFailed(0, "anthropic stream error (unparseable)")
+			return true
 		}
-		return send(providers.Event{Type: providers.EventError, Error: ev.Error.Type + ": " + ev.Error.Message})
+		stream.ProviderFailed(errorTypeStatus[ev.Error.Type], ev.Error.Type+": "+ev.Error.Message)
 	}
 	return true
 }

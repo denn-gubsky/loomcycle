@@ -4,6 +4,7 @@ import { PathExplorer } from "@loomcycle/explorer";
 import { useFocusTenant, usePrincipal, useUserId } from "../components/Layout";
 import { FolderSyncList } from "../components/SyncPanel";
 import DocumentAssistantPanel from "../components/DocumentAssistantPanel";
+import UserProfileEntry from "../components/UserProfileEntry";
 import { startRun, type DocScope } from "../api";
 import { canRegenerateAnnotations, regenerateAnnotation } from "../lib/annotationRegen";
 import { useKnowledgeT } from "../i18n/knowledge";
@@ -57,6 +58,7 @@ export default function PathTreeView() {
     <div className="paths-page">
       {/* RFC HW: deleted documents stay restorable for the operator's window. */}
       <div className="paths-deleted-link">
+        <UserProfileEntry browse={{ scopeId: userId || undefined, tenant: focusTenant || undefined }} />
         <Link to="/documents/deleted">{t("knowledge.deleted.link")}</Link>
       </div>
       {/* RFC IC P4: the folders bound to an outside copy, in the user and the

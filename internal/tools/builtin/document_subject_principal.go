@@ -596,8 +596,8 @@ func (d *Document) existingTenantScope(ctx context.Context) (sqlmem.ScopeKey, st
 	if err != nil {
 		return key, mscope, false, err
 	}
-	exists, err := d.docSQL().ScopeExists(ctx, key)
-	if err != nil || !exists {
+	_, absent, err := d.docSQL().StandIn(readsCreateNothing(ctx), key)
+	if err != nil || absent {
 		return key, mscope, false, err
 	}
 	return key, mscope, true, d.ensureSchema(ctx, key)

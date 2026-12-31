@@ -221,7 +221,7 @@ func TestRun_FailureEndsInTheErrorShape(t *testing.T) {
 		{name: "context transform", second: [][]providers.Event{{{Type: providers.EventDone, StopReason: "end_turn"}}},
 			plugins: []contextplugin.Plugin{&failSecondPlugin{}}, wantMsg: "context transform: context plugin \"fail-second\": transform refused"},
 		{name: "provider call", wantMsg: "no scripted response"},
-		{name: "provider stream", second: [][]providers.Event{{{Type: providers.EventError, Error: "provider exploded"}}},
+		{name: "provider stream", second: [][]providers.Event{{providers.NewStreamProviderError("stub", 0, "provider exploded").Event()}},
 			wantMsg: "provider exploded"},
 	}
 	for _, tc := range cases {
@@ -445,7 +445,7 @@ func (p *cancelProbeProvider) Call(ctx context.Context, _ providers.Request) (<-
 		return nil, errors.New("fake 429: rate_limited")
 	}
 	ch := make(chan providers.Event, 1)
-	ch <- providers.Event{Type: providers.EventError, Error: "fake 429: rate_limited"}
+	ch <- providers.NewStreamProviderError("fake", 429, "fake 429: rate_limited").Event()
 	close(ch)
 	return ch, nil
 }
