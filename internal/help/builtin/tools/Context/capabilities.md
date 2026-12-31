@@ -30,6 +30,9 @@ One object; most entries are `{available: true|false}`:
 - `search` — `{available, providers: [names]}`.
 - `consolidation` — `{available, configured, merge_threshold,
   related_threshold, verify_writes, detect_conflicts}`.
+- `context_evict` — the runtime can take tool results out of a run's context.
+  Whether your run may is in `self`: only a run that can use `evict` has an
+  `eviction` entry there.
 - `limits` — `memory_inject_max_tokens` for you, and when set
   `max_request_bytes`, `max_consolidation_targets`,
   `max_consolidation_concurrency`.

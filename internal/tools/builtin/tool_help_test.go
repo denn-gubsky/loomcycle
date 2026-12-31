@@ -60,6 +60,10 @@ func TestBuiltinToolCensus_IsComplete(t *testing.T) {
 	for _, tl := range builtinToolCensus() {
 		delete(declared, strings.TrimPrefix(fmt.Sprintf("%T", tl), "*builtin."))
 	}
+	// Not a tool of its own: the Context tool as a run without the evict grant
+	// is shown it, with a subset of Context's schema. Its articles are checked
+	// through &Context{}, and a second "Context" would shadow that entry.
+	delete(declared, "contextWithoutEvict")
 	for typ := range declared {
 		t.Errorf("tool type %s is not in builtinToolCensus; add it so its help articles are checked", typ)
 	}

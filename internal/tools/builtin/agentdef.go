@@ -1682,6 +1682,11 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 	if err := ov.HistoryPreload.Validate(); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	if ov.Context != nil {
+		if err := ov.Context.Evict.Validate(); err != nil {
+			return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+		}
+	}
 	// Only the overlay is judged: on a fork, applyOverlay lets a pin
 	// replace the parent's tier and a tier replace the parent's pin, so
 	// the one ambiguous request is naming both at once.
@@ -2886,6 +2891,9 @@ func signFromMergedDef(name string, def mergedDef) string {
 			StateSchema:     cx.StateSchema,
 			OnInvalidPatch:  cx.OnInvalidPatch,
 			MaxPatchRetries: cx.MaxPatchRetries,
+		}
+		if cx.Evict != nil {
+			c.Context.Evict = &agents.ContextEvict{Apply: cx.Evict.Apply}
 		}
 	}
 	return agents.Sign(c)

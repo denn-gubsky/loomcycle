@@ -688,6 +688,17 @@ export interface EventPayload {
   // "context_compaction" sidecar — the conversation before this marker was
   // summarized to free context (interactive compaction).
   context_compaction?: { summary?: string; before_tokens?: number; after_tokens?: number };
+  // "context_evict" sidecar — tool results taken out of the context the model
+  // is sent: "requested" when the agent asked, "applied" when their text was
+  // replaced by stubs. The transcript keeps the full results.
+  context_evict?: {
+    phase: "requested" | "applied";
+    tool_use_ids?: string[];
+    reason?: string;
+    trigger?: string;
+    now?: boolean;
+    freed_chars?: number;
+  };
   // "limit" sidecar (RFC AW) — a per-scope token-budget crossing. Present on
   // both the live SSE `limit` frame and the persisted `limit` transcript row.
   limit?: LimitEventInfo;

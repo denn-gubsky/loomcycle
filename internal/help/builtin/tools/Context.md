@@ -3,8 +3,9 @@ name: Context
 description: "Context tool — read-only introspection: who you are, which tools and scopes you hold, what this deployment supports, the help library, the clock, and your own context window."
 ---
 The `Context` tool tells you about **your own run and the runtime around it**.
-Every operation only reads: calling it never changes anything, so it is always
-safe to call, as often as you need.
+Every operation only reads, except `compact` and `evict`, which shrink your own
+context: the rest never change anything, so they are always safe to call, as
+often as you need.
 
 ## Start here
 
@@ -30,6 +31,8 @@ Four calls answer most questions before you make a mistake:
   and failing. `reach` lists what of one kind your rules allow at all.
 - **Use `wait`** between checks on something outside loomcycle, instead of
   checking again and again: each check is a full model call.
+- **Use `context_items` and `evict`**, if your definition allows it, to take
+  large tool results you are done with out of your context.
 - **Do not use Context** to read past conversations. That is the `History`
   tool.
 - **Do not use Context** to create or change agents, skills or channels. That
@@ -59,6 +62,8 @@ Every operation takes `op`. Fetch one operation's article, with examples, as
 | `can` | whether your access rules allow an action on a resource | `action` + `resource`, or `queries` |
 | `reach` | the allow and deny patterns your rules hold for one resource type | `type`, `action` |
 | `wait` | wait, in this one call, for something outside loomcycle such as a CI job | `ms` |
+| `context_items` | the largest tool results in your context, with their handles | — |
+| `evict` | take tool results you no longer need out of your context | `handles` |
 
 ## What Context never shows
 
