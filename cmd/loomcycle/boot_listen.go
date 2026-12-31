@@ -18,6 +18,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
+	"github.com/denn-gubsky/loomcycle/internal/streamwrite"
+	"github.com/denn-gubsky/loomcycle/internal/streamwrite/grpcsend"
 	googlegrpc "google.golang.org/grpc"
 )
 
@@ -94,9 +96,11 @@ func (b *boot) startListeners() {
 		})
 		// The recover interceptors run first, so a panic anywhere below them,
 		// authentication included, ends one call rather than the process.
+		// grpcsend is outside authentication because a stream's principal
+		// context derives from the one it cancels.
 		grpcSrv = googlegrpc.NewServer(
 			googlegrpc.ChainUnaryInterceptor(loomgrpc.RecoverUnaryInterceptor(), grpcAdapter.UnaryAuthInterceptor()),
-			googlegrpc.ChainStreamInterceptor(loomgrpc.RecoverStreamInterceptor(), grpcAdapter.StreamAuthInterceptor()),
+			googlegrpc.ChainStreamInterceptor(loomgrpc.RecoverStreamInterceptor(), grpcsend.StreamInterceptor(streamwrite.Timeout), grpcAdapter.StreamAuthInterceptor()),
 		)
 		loomcyclepb.RegisterLoomcycleServer(grpcSrv, grpcAdapter)
 		// v1.x RFC G — register the A2A gRPC binding on the same server.

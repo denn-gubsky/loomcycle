@@ -180,6 +180,9 @@ var layers = []layer{
 			"internal/sound",
 			// Frame writes to a client that may stop reading: stdlib only.
 			"internal/streamwrite",
+			// The same for a gRPC stream's messages: over gRPC, safego and
+			// streamwrite only.
+			"internal/streamwrite/grpcsend",
 			// Text-to-speech pure helpers (Markdown normaliser, splitter, WAV
 			// joiner, caps): stdlib only. The engine and the File tool sit above.
 			"internal/speech",
@@ -431,6 +434,8 @@ var allowedSideways = []subsystemEdge{
 	{"internal/sound", "internal/speech"},
 	{"internal/logging", "internal/redact"},
 	{"internal/projection", "internal/safego"},
+	{"internal/streamwrite/grpcsend", "internal/safego"},
+	{"internal/streamwrite/grpcsend", "internal/streamwrite"},
 	{"internal/transcribe/helper", "internal/hostenv"},
 	{"internal/transcribe/helper", "internal/procgroup"},
 	{"internal/workerlink", "internal/safego"},
