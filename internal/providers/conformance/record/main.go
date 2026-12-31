@@ -107,10 +107,10 @@ func record(p providers.Provider, e conformance.Entry, c conformance.Case, tap *
 		}
 		fmt.Fprintf(os.Stderr, "%s: a known gap of the driver: %s\n", c, strings.Join(bad, "; "))
 	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(file, conformance.Scrub(tap.buf.Bytes()), 0o644); err != nil {
+	if err := os.WriteFile(file, conformance.Scrub(tap.buf.Bytes()), 0o600); err != nil {
 		return err
 	}
 	fmt.Println("saved", file)
@@ -120,6 +120,7 @@ func record(p providers.Provider, e conformance.Entry, c conformance.Case, tap *
 // list writes file's entry into recordings.json.
 func list(root, file string, rec conformance.Recording) error {
 	index := filepath.Join(root, "recordings.json")
+	// #nosec G304 -- a developer command: root is its own -testdata flag
 	raw, err := os.ReadFile(index)
 	if err != nil {
 		return err
@@ -137,7 +138,7 @@ func list(root, file string, rec conformance.Recording) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(index, append(raw, '\n'), 0o644)
+	return os.WriteFile(index, append(raw, '\n'), 0o600)
 }
 
 // bodyTap keeps a copy of the last streamed answer's body.
