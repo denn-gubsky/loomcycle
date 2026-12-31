@@ -5,6 +5,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/capabilities"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/retention"
 )
 
 // RetentionRunning is the retention configuration the background sweepers
@@ -26,6 +27,7 @@ type RetentionRunning struct {
 	DefsKeepLastN      int
 	ChatsMode          string
 	ChatsMaxAge        time.Duration
+	MaxPassDuration    time.Duration
 	MemMode            string
 	MemMaxAge          time.Duration
 	MemContentMode     string
@@ -54,6 +56,7 @@ func RetentionRunningFrom(env config.Env) RetentionRunning {
 		DefsKeepLastN:      env.RetentionDefsKeepLastN,
 		ChatsMode:          mode(env.RetentionChatsMode),
 		ChatsMaxAge:        env.RetentionChatsMaxAge,
+		MaxPassDuration:    env.RetentionMaxPassDuration,
 		MemMode:            mode(env.RetentionMemMode),
 		MemMaxAge:          env.RetentionMemMaxAge,
 		MemContentMode:     mode(env.RetentionMemContentMode),
@@ -65,6 +68,9 @@ func RetentionRunningFrom(env config.Env) RetentionRunning {
 	}
 	if r.Interval <= 0 {
 		r.Interval = time.Hour // retention.New's fallback
+	}
+	if r.MaxPassDuration <= 0 {
+		r.MaxPassDuration = retention.DefaultMaxPassDuration
 	}
 	if r.UsageDetail <= 0 {
 		r.UsageDetail = 30 * 24 * time.Hour // usage.New's fallback

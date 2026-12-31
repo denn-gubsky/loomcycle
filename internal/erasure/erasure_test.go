@@ -554,8 +554,8 @@ func TestService_ErasureAfterChatRetentionLeavesNoRowOfTheSubject(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	if err := s.Store.DeleteAgedSession(ctx, sess.ID); err != nil {
-		t.Fatal(err)
+	if deleted, err := s.Store.DeleteAgedSession(ctx, sess.ID, time.Now().Add(time.Hour)); err != nil || !deleted {
+		t.Fatalf("DeleteAgedSession = %v, %v", deleted, err)
 	}
 	queued, err := s.Store.SnapshotReadMemoryPending(ctx)
 	if err != nil || len(queued) != 1 || queued[0].Scope != store.MemoryScopeUser {

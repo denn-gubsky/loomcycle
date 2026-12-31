@@ -27,6 +27,7 @@ func runSetTests() []struct {
 		{"DeleteRunSetRemovesExactlyTheSetsRows", testDeleteRunSetRemovesExactlyTheSetsRows},
 		{"DeleteSessionCascadeRemovesWhatDeleteRunSetDoes", testDeleteSessionCascadeRemovesWhatDeleteRunSetDoes},
 		{"DeleteAgedSessionLeavesNothingAnErasureCannotReach", testDeleteAgedSessionLeavesNothingAnErasureCannotReach},
+		{"DeleteAgedSessionKeepsAChatNoLongerPrunable", testDeleteAgedSessionKeepsAChatNoLongerPrunable},
 		{"InterruptPageByRunReadsEveryRowOnce", testInterruptPageByRunReadsEveryRowOnce},
 		{"DeleteRunSetRefusesALiveSet", testDeleteRunSetRefusesALiveSet},
 		{"DeleteRunSetRemovesANamedSessionOnlyWhenEmpty", testDeleteRunSetRemovesANamedSessionOnlyWhenEmpty},
@@ -552,8 +553,8 @@ func testDeleteAgedSessionLeavesNothingAnErasureCannotReach(t *testing.T, s stor
 	if len(want) != 5 || !reflect.DeepEqual(listedIDs, want) {
 		t.Errorf("MemoryPendingOfAgedSession = %v, want the five rows %v", listedIDs, want)
 	}
-	if err := s.DeleteAgedSession(ctx, aged.ID); err != nil {
-		t.Fatalf("DeleteAgedSession: %v", err)
+	if deleted, err := s.DeleteAgedSession(ctx, aged.ID, time.Now().Add(time.Hour)); err != nil || !deleted {
+		t.Fatalf("DeleteAgedSession = %v, %v; want it deleted", deleted, err)
 	}
 	expect := without(before, []string{aged.ID, run.ID})
 	expect["memory_pending"] = append(expect["memory_pending"], own...)
@@ -581,6 +582,43 @@ func testDeleteAgedSessionLeavesNothingAnErasureCannotReach(t *testing.T, s stor
 		if len(after[table]) != 0 {
 			t.Errorf("after the erasure %s still holds %v", table, after[table])
 		}
+	}
+}
+
+// Retention lists a batch of chats and deletes them one by one. A chat pinned or
+// continued in between is kept, with everything stored about it.
+func testDeleteAgedSessionKeepsAChatNoLongerPrunable(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunSetFixture(t, s)
+	cutoff := time.Now().Add(time.Hour)
+
+	pinned, continued, young, aged := f.session(), f.session(), f.session(), f.session()
+	for _, sess := range []store.Session{pinned, continued, young, aged} {
+		f.run(sess, "", true)
+	}
+	yes := true
+	if err := s.SetSessionMeta(ctx, pinned.ID, store.SessionMetaPatch{Pinned: &yes}); err != nil {
+		t.Fatalf("SetSessionMeta: %v", err)
+	}
+	f.run(continued, "", false) // a new turn, still running
+
+	before := f.census()
+	for name, c := range map[string]struct {
+		id     string
+		cutoff time.Time
+	}{
+		"pinned":             {pinned.ID, cutoff},
+		"continued":          {continued.ID, cutoff},
+		"finished since":     {young.ID, time.Now().Add(-time.Hour)},
+		"an unknown session": {"no-such-session", cutoff},
+	} {
+		if deleted, err := s.DeleteAgedSession(ctx, c.id, c.cutoff); err != nil || deleted {
+			t.Errorf("%s: DeleteAgedSession = %v, %v; want it kept", name, deleted, err)
+		}
+	}
+	assertCensus(t, "after the refused deletes", f.census(), before)
+	if deleted, err := s.DeleteAgedSession(ctx, aged.ID, cutoff); err != nil || !deleted {
+		t.Errorf("the chat still prunable: DeleteAgedSession = %v, %v; want it deleted", deleted, err)
 	}
 }
 

@@ -2754,7 +2754,13 @@ type RetentionStore interface {
 	// of row stays: a memory_pending row not yet consolidated, queued into the
 	// memory of the chat's own user, which an erasure of that user finds by its
 	// scope.
-	DeleteAgedSession(ctx context.Context, sessionID string) error
+	//
+	// The caller listed the session some time ago, so the delete asks
+	// PrunableAgedSessions' question again (every run finished before olderThan,
+	// none paused, not pinned), inside its transaction and with the session
+	// locked against a new run or a pin. false with no error is a session that
+	// no longer meets it, or is gone: nothing was deleted.
+	DeleteAgedSession(ctx context.Context, sessionID string, olderThan time.Time) (bool, error)
 
 	// MemoryPendingOfAgedSession lists the memory_pending rows DeleteAgedSession
 	// would delete with this session, drained or not, so an export can hold them.

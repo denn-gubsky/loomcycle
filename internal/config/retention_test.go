@@ -75,6 +75,7 @@ func TestRetention_BlockSetsEveryFamily(t *testing.T) {
 retention:
   enabled: true
   interval: 24h
+  max_pass_duration: 45m
   export_dir: /data/retention-exports
   defs: {mode: prune, max_age: 30d, keep_last_n: 0}
   chats: {mode: export+prune, max_age: 90d}
@@ -94,6 +95,9 @@ retention:
 	}
 	if e.RetentionInterval != day || e.RetentionExportDir != "/data/retention-exports" {
 		t.Errorf("interval %v, export dir %q", e.RetentionInterval, e.RetentionExportDir)
+	}
+	if e.RetentionMaxPassDuration != 45*time.Minute {
+		t.Errorf("max pass duration = %v, want 45m", e.RetentionMaxPassDuration)
 	}
 	if e.RetentionDefsMode != "prune" || e.RetentionDefsMaxAge != 30*day || e.RetentionDefsKeepLastN != 0 {
 		t.Errorf("defs = %q %v keep %d", e.RetentionDefsMode, e.RetentionDefsMaxAge, e.RetentionDefsKeepLastN)
@@ -124,6 +128,8 @@ func TestRetention_RefusesAValueItCannotApply(t *testing.T) {
 		"retention: {chats: {max_age: 30}}":       "not a duration",
 		"retention: {chats: {max_age: -1d}}":      "negative",
 		"retention: {interval: hourly}":           "not a duration",
+		"retention: {max_pass_duration: 0}":       "retention.max_pass_duration",
+		"retention: {max_pass_duration: 5ms}":     "retention.max_pass_duration",
 		"retention: {trace: {max_age: [1d, 2d]}}": "one value",
 		"retention: {enabled: sometimes}":         "into bool",
 		// A family that prunes says from what age, even when that is "any".

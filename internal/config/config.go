@@ -5050,6 +5050,9 @@ type Env struct {
 	// RetentionInterval is the sweep tick rate. Default 1h.
 	// Yaml: retention.interval.
 	RetentionInterval time.Duration
+	// RetentionMaxPassDuration bounds the time one pass deletes aged chats for.
+	// 0 = the sweeper's default, 10m. Yaml: retention.max_pass_duration.
+	RetentionMaxPassDuration time.Duration
 	// RetentionExportDir is where export+prune writes def JSON (per-day/per-def-type
 	// subdir, one file per version). Required for the export+prune mode.
 	// Yaml: retention.export_dir.
