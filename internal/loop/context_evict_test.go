@@ -128,7 +128,7 @@ func TestEvictHandles_CollisionLengthensBoth(t *testing.T) {
 func TestEvictStub_NamesTheCallAndTheReason(t *testing.T) {
 	in := json.RawMessage(`{"filter": "a<b", "op": "query_documents"}`)
 	want := `[tool result evicted from context: Document {"op":"query_documents","filter":"a<b"}. Reason: already used. Call the tool again if you need this content.]`
-	if got := EvictStub("Document", in, " already\nused. "); got != want {
+	if got := EvictStub("Document", in, " already\tused. "); got != want {
 		t.Errorf("stub = %q\nwant   %q", got, want)
 	}
 	if got, want := EvictStub("Read", nil, ""), "[tool result evicted from context: Read. Call the tool again if you need this content.]"; got != want {
@@ -239,7 +239,7 @@ func TestContextEvictor_RequestSortsHandlesByOutcome(t *testing.T) {
 		t.Error("Request changed the history itself")
 	}
 	said := e.takeUnsaid()
-	if len(said) != 1 || said[0].Reason != "line one line two" || !reflect.DeepEqual(said[0].ToolUseIDs, []string{"t1"}) {
+	if len(said) != 1 || said[0].Reason != "line one" || !reflect.DeepEqual(said[0].ToolUseIDs, []string{"t1"}) {
 		t.Errorf("recorded requests = %+v", said)
 	}
 	if none := e.Request([]string{"nope"}, "", false); none.Applied != "" || none.Accepted == nil || len(e.takeUnsaid()) != 0 {
@@ -585,5 +585,31 @@ func TestRun_EvictionRequestIsRecordedBeforeTheNextBoundary(t *testing.T) {
 	}
 	if got := evictPhases(events); got != "requested:t1" {
 		t.Errorf("eviction events = %q, want the request alone", got)
+	}
+}
+
+// A CredentialDef or Crypto input is stored masked, so neither the stub nor
+// the context_items listing may summarise the live one.
+func TestEvictStub_LeavesOutTheInputOfASecretBearingTool(t *testing.T) {
+	in := json.RawMessage(`{"op":"create","name":"k","value":"s3cr3t-value"}`)
+	for _, tool := range []string{"CredentialDef", "credentialdef", "Crypto"} {
+		if got := EvictStub(tool, in, ""); strings.Contains(got, "s3cr3t") || strings.Contains(got, "create") {
+			t.Errorf("%s: stub shows the input: %q", tool, got)
+		}
+	}
+	msgs := []providers.Message{
+		{Role: "assistant", Content: []providers.ContentBlock{{Type: "tool_use", ToolUseID: "t1", ToolName: "CredentialDef", ToolInput: in}}},
+		{Role: "user", Content: []providers.ContentBlock{{Type: "tool_result", ToolUseID: "t1", Text: "created"}}},
+	}
+	items := newContextEvictor(msgs, nil).Items(0)
+	if len(items) != 1 || items[0].Input != "" {
+		t.Fatalf("items = %+v, want one item with no input summary", items)
+	}
+}
+
+func TestEvictStub_KeepsOnlyTheFirstLineOfTheReason(t *testing.T) {
+	got := EvictStub("Read", nil, "done with it\n-----BEGIN KEY-----\nabc\ndef")
+	if !strings.Contains(got, "Reason: done with it.") || strings.Contains(got, "BEGIN") {
+		t.Errorf("stub = %q", got)
 	}
 }

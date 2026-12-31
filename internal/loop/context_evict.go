@@ -88,7 +88,7 @@ func EvictStub(toolName string, input json.RawMessage, reason string) string {
 
 func evictStubHead(toolName string, input json.RawMessage) string {
 	head := evictStubOpen + clipWords(toolName, evictToolNameMaxChars)
-	if in := evictInputSummary(input); in != "" {
+	if in := evictShownInput(toolName, input); in != "" {
 		head += " " + in
 	}
 	return head + "."
@@ -96,7 +96,31 @@ func evictStubHead(toolName string, input json.RawMessage) string {
 
 // evictReason bounds the agent's reason to one short line. The stub stays in
 // the context for the rest of the run, and the event is stored and streamed.
-func evictReason(reason string) string { return clipWords(reason, evictReasonMaxChars) }
+//
+// Only its first line is kept. The redactors match a secret whole, and
+// clipWords joins lines with spaces: a secret that spans lines (a PEM key)
+// would reach the stub and the stored event in a form neither of them knows.
+func evictReason(reason string) string {
+	reason = strings.TrimLeft(reason, " \t\r\n")
+	if i := strings.IndexAny(reason, "\r\n"); i >= 0 {
+		reason = reason[:i]
+	}
+	return clipWords(reason, evictReasonMaxChars)
+}
+
+// evictShownInput is the input summary of a call to tool, "" for a tool whose
+// input carries a secret (a credential's value, a passphrase, plaintext to
+// encrypt). The transcript stores those inputs masked; a summary of the live
+// one would put the secret into the stub and into a Context op=context_items
+// result, both of which are stored, and a replay building its stub from the
+// masked copy would no longer write the live run's bytes.
+func evictShownInput(tool string, input json.RawMessage) string {
+	switch strings.ToLower(tool) {
+	case "credentialdef", "crypto":
+		return ""
+	}
+	return evictInputSummary(input)
+}
 
 // evictInputSummary is a tool call's input on one short line, "" when there is
 // none to show.
@@ -537,7 +561,7 @@ func (e *contextEvictor) Items(limit int) []tools.ContextItem {
 	handles := evictHandles(refs)
 	items := make([]tools.ContextItem, len(refs))
 	for i, r := range refs {
-		items[i] = tools.ContextItem{Handle: handles[i], Tool: r.tool, Input: evictInputSummary(r.input),
+		items[i] = tools.ContextItem{Handle: handles[i], Tool: r.tool, Input: evictShownInput(r.tool, r.input),
 			Chars: utf8.RuneCountInString(r.text), CallsAgo: callsAfter[r.msg],
 			Evicted: r.evicted, Pending: waiting[r.id]}
 	}
