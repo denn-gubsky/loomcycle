@@ -454,6 +454,14 @@ is defense-in-depth):
   so the check could not be sure where the text ends. Use `||`. An agent's read is wrapped so the
   server refuses a row whose text is over twice the result cap before sending
   it, and a `repeat`/`lpad`/`rpad` length that is not a constant is refused.
+- The Document tool's tables in a scope are created and migrated once per
+  **version of the document schema**, not once per process: the runtime records
+  the version each scope is at in `sqlmem_meta.scope_schema`, and a restart skips
+  the setup of a scope already at its version. A dropped, restored or renamed
+  scope loses the record and is set up in full at its next use. To force that by
+  hand, delete the scope's row (or all rows) and restart. The scope's schema and
+  role are still checked once per process, because their password and limits come
+  from the configuration.
 - The runtime runs the agent's SQL on a **dedicated connection authenticated AS
   that scope role** — so the agent's `session_user` **is** the scope role. This
   is the load-bearing property: a scope role is a member of **nothing**, so every

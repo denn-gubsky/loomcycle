@@ -142,6 +142,7 @@ func dropAllSqlmemScopes(t *testing.T, raw *sql.DB) {
 	// A split marker outliving its scope would make the next test's scope of the
 	// same name look split already.
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_split`)
+	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_schema`)
 	if rows, err := raw.QueryContext(ctx, `SELECT nspname FROM pg_namespace WHERE nspname ~ '^sqlmem_(s|d)2?_[0-9a-f]{32}$'`); err == nil {
 		var names []string
 		for rows.Next() {

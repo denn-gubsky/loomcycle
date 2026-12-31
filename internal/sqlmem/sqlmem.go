@@ -30,6 +30,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -174,6 +175,11 @@ type backend interface {
 	tableStates(ctx context.Context, key ScopeKey, tables []TableDump) ([]tableState, error)
 	// isSplit reports whether the scope has its doc plane (see markSplit).
 	isSplit(ctx context.Context, key ScopeKey) (bool, error)
+	// schemaStamped reports whether the scope's doc plane, as it stands, was
+	// provisioned at stamp; stampSchema records that it was (EnsureStamped).
+	// sqlite keeps no stamp: it answers false and records nothing.
+	schemaStamped(ctx context.Context, key ScopeKey, stamp string) (bool, error)
+	stampSchema(ctx context.Context, key ScopeKey, stamp string) error
 	// agentTables returns which of the named tables the scope's agent plane
 	// holds; adoptTables moves those into the doc plane (see AdoptAgentTables).
 	agentTables(ctx context.Context, key ScopeKey, tables []string) ([]string, error)
@@ -219,6 +225,9 @@ type managerCore struct {
 	// ensuring holds one lock per memo id, so one scope's provisioning runs once
 	// at a time (see EnsureOnce). Guarded by ensuredMu; as unbounded as ensured.
 	ensuring map[string]*sync.Mutex
+	// distrusted holds the memo ids whose schema stamp ForgetEnsured overruled,
+	// until their next full provisioning (EnsureStamped). Under ensuredMu.
+	distrusted map[string]struct{}
 
 	// Derived-value memo — see Memo. Same reason to live here as the schema memo.
 	memoMu sync.Mutex
@@ -513,6 +522,53 @@ func (m *Manager) EnsureOnce(key ScopeKey, fn func() error) error {
 	return nil
 }
 
+// EnsureStamped is EnsureOnce for a consumer whose schema has a version: when an
+// earlier process, or another replica, provisioned the scope at this same stamp,
+// fn is skipped (RFC JM §2).
+//
+// EnsureOnce forgets everything at a restart, so after every deploy each active
+// scope repeated its whole DDL and every migration probe, on every replica, one
+// network round trip each. The stamp is one row in the admin's bookkeeping, so an
+// agent's SQL can neither read nor forge it. Only postgres keeps one; on sqlite
+// the statements are local and fn always runs.
+//
+// ⚠️ The stamp must change whenever fn would do something different, or a scope
+// stamped before the change never gets it.
+//
+// ForgetEnsured makes the next call run fn whatever the stamp says: its callers
+// have seen the scope disagree with what was recorded.
+func (m *Manager) EnsureStamped(ctx context.Context, key ScopeKey, stamp string, fn func() error) error {
+	if err := key.validate(); err != nil {
+		return err
+	}
+	id := m.onPlane(key).memoID()
+	return m.EnsureOnce(key, func() error {
+		m.ensuredMu.Lock()
+		_, distrusted := m.distrusted[id]
+		m.ensuredMu.Unlock()
+		if !distrusted {
+			ok, err := m.backend.schemaStamped(ctx, key.wholeScope(), stamp)
+			if err != nil {
+				// The stamp only saves work: without it the work is done.
+				slog.WarnContext(ctx, "sqlmem: could not read a scope's schema stamp; provisioning it in full", "err", err)
+			}
+			if ok {
+				return nil
+			}
+		}
+		if err := fn(); err != nil {
+			return err
+		}
+		if err := m.backend.stampSchema(ctx, key.wholeScope(), stamp); err != nil {
+			slog.WarnContext(ctx, "sqlmem: could not record a scope's schema stamp; the next process provisions it in full", "err", err)
+		}
+		m.ensuredMu.Lock()
+		delete(m.distrusted, id)
+		m.ensuredMu.Unlock()
+		return nil
+	})
+}
+
 // ensureLock returns the per-scope provisioning lock for a memo id.
 func (m *Manager) ensureLock(id string) *sync.Mutex {
 	m.ensuredMu.Lock()
@@ -578,7 +634,7 @@ func (m *Manager) Memo(key ScopeKey, name, fingerprint string, build func() (any
 }
 
 // ForgetEnsured drops a scope's memo, on both planes, so the next EnsureOnce
-// provisions again.
+// provisions again, and the next EnsureStamped does so whatever its stamp says.
 func (m *Manager) ForgetEnsured(key ScopeKey) {
 	// An invalid key can never have been recorded (EnsureOnce refuses it), so there
 	// is nothing to forget and no reason to derive an id that could alias a real one.
@@ -592,6 +648,11 @@ func (m *Manager) ForgetEnsured(key ScopeKey) {
 	m.ensuredMu.Lock()
 	delete(m.ensured, agent.memoID())
 	delete(m.ensured, doc.memoID())
+	if m.distrusted == nil {
+		m.distrusted = make(map[string]struct{})
+	}
+	m.distrusted[agent.memoID()] = struct{}{}
+	m.distrusted[doc.memoID()] = struct{}{}
 	m.ensuredMu.Unlock()
 }
 

@@ -59,6 +59,7 @@ func dropAllScopes(t *testing.T, raw *sql.DB) {
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_access`)
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_registry`)
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_split`)
+	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_schema`)
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_roles`)
 	schemas, err := raw.QueryContext(ctx, `SELECT nspname FROM pg_namespace WHERE nspname ~ '^sqlmem_(s|d)2?_[0-9a-f]{32}$'`)
 	if err == nil {
