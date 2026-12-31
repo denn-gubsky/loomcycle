@@ -6026,6 +6026,9 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			flushPendingTools()
 			var pe providers.Event
 			if err := json.Unmarshal(ev.Payload, &pe); err == nil && pe.ToolUse != nil {
+				// An id used again names another result from here on; a
+				// pending eviction meant the earlier one.
+				pendingEvicts = pendingEvicts.Without([]string{pe.ToolUse.ID})
 				asstTools = append(asstTools, providers.ContentBlock{
 					Type:      "tool_use",
 					ToolUseID: pe.ToolUse.ID,
@@ -6159,7 +6162,7 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 				// Written at an iteration boundary, so the round's results are
 				// a turn of the history by now.
 				flushPendingTools()
-				messages, _, _ = loop.ApplyEviction(messages, ce.ToolUseIDs, ce.Reason)
+				messages = loop.ReplayEviction(messages, ce)
 				pendingEvicts = pendingEvicts.Without(ce.ToolUseIDs)
 			}
 		case string(providers.EventChildrenNote):
@@ -6229,7 +6232,7 @@ func lastModelCall(events []store.Event) loop.LastModelCall {
 		}
 		var pe providers.Event
 		if err := json.Unmarshal(ev.Payload, &pe); err == nil && pe.Usage != nil {
-			last = last.Then(ev.Timestamp, pe.Usage.Provider, pe.Usage.CacheReadTokens)
+			last = last.Then(ev.Timestamp, pe.Usage.Provider, pe.Usage.Model, pe.Usage.CacheReadTokens)
 		}
 	}
 	return last

@@ -162,6 +162,9 @@ func evictEvent(info providers.ContextEvictEventInfo) store.Event {
 	return mkEvent(string(providers.EventContextEvict), providers.Event{Type: providers.EventContextEvict, ContextEvict: &info})
 }
 
+// Longer than their stubs: a shorter result is not evicted.
+var evictFirst, evictSecond = strings.Repeat("first ", 50), strings.Repeat("second ", 50)
+
 func evictHistory() []store.Event {
 	round := func(id, text string) []store.Event {
 		return []store.Event{
@@ -170,7 +173,7 @@ func evictHistory() []store.Event {
 		}
 	}
 	evs := []store.Event{mkEvent("user_input", evictSegs("go"))}
-	return append(append(evs, round("tu_1", "first")...), round("tu_2", "second")...)
+	return append(append(evs, round("tu_1", evictFirst)...), round("tu_2", evictSecond)...)
 }
 
 func compactionEvent(keepN int) store.Event {
@@ -208,7 +211,7 @@ func TestReplayTranscriptEvictions_ReturnsWhatIsStillPending(t *testing.T) {
 	if !reflect.DeepEqual(carry, want) {
 		t.Errorf("carry = %+v, want %+v", carry, want)
 	}
-	if got := toolResultFor(msgs, "tu_2"); got != "second" {
+	if got := toolResultFor(msgs, "tu_2"); got != evictSecond {
 		t.Errorf("a pending eviction was applied by the replay: %q", got)
 	}
 	// What a compaction dropped is forgotten, even if its id comes back.
@@ -279,5 +282,30 @@ func TestPendingEviction_IsCarriedOutByTheNextLoop(t *testing.T) {
 				t.Errorf("still pending in the transcript: %+v", carry.Pending)
 			}
 		})
+	}
+}
+
+// The request is recorded while its own round still runs, so its row comes
+// before that round's results; the rebuild is the same.
+func TestReplayTranscriptEvictions_RequestBeforeItsRoundsResults(t *testing.T) {
+	big := strings.Repeat("x", 900)
+	call := func(id, name string) store.Event {
+		return mkEvent("tool_call", providers.Event{Type: providers.EventToolCall, ToolUse: &providers.ToolUse{ID: id, Name: name, Input: json.RawMessage(`{}`)}})
+	}
+	result := func(id, text string) store.Event {
+		return mkEvent("tool_result", providers.Event{Type: providers.EventToolResult, ToolUse: &providers.ToolUse{ID: id}, Text: text})
+	}
+	ask := evictEvent(providers.ContextEvictEventInfo{Phase: providers.ContextEvictRequested, ToolUseIDs: []string{"tu_1"}})
+	head := []store.Event{mkEvent("user_input", evictSegs("go")), call("tu_1", "Big"), result("tu_1", big), call("tu_2", "Evict"), call("tu_3", "Slow")}
+	early, c1 := replayTranscriptEvictions(append(append([]store.Event(nil), head...), ask, result("tu_2", "ok"), result("tu_3", "ok")))
+	late, c2 := replayTranscriptEvictions(append(append([]store.Event(nil), head...), result("tu_2", "ok"), result("tu_3", "ok"), ask))
+	if !reflect.DeepEqual(early, late) || !reflect.DeepEqual(c1, c2) || len(c1.Pending) != 1 {
+		t.Errorf("row order changed the rebuild:\n %+v %+v\n %+v %+v", early, c1, late, c2)
+	}
+	// Used by a later run's call, the id names another result.
+	_, carry := replayTranscriptEvictions(append(append([]store.Event(nil), head...), ask, result("tu_2", "ok"), result("tu_3", "ok"),
+		mkEvent("user_input", evictSegs("more")), call("tu_1", "Big"), result("tu_1", big)))
+	if len(carry.Pending) != 0 {
+		t.Errorf("the eviction moved to the later result: %+v", carry.Pending)
 	}
 }

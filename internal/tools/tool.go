@@ -1339,6 +1339,9 @@ type ContextItem struct {
 	Input string `json:"input,omitempty"`
 	// Chars is the size of the result's text now in context.
 	Chars int `json:"chars"`
+	// Images is how many pictures the result carries; they count toward its
+	// place in the list, and an eviction drops them.
+	Images int `json:"images,omitempty"`
 	// CallsAgo is how many model calls ago the result entered the context.
 	CallsAgo int `json:"calls_ago"`
 	// Evicted is true once the text is a stub; Pending while an eviction is
@@ -1357,7 +1360,10 @@ type EvictOutcome struct {
 	// result in the context.
 	AlreadyEvicted []string `json:"already_evicted,omitempty"`
 	Unknown        []string `json:"unknown,omitempty"`
-	// Chars is the text the accepted evictions remove.
+	// TooSmall are handles not taken because the stub would be no shorter than
+	// the result, which carries no picture either.
+	TooSmall []string `json:"too_small,omitempty"`
+	// Chars is what the accepted evictions free: the text less its stubs.
 	Chars int `json:"chars"`
 }
 

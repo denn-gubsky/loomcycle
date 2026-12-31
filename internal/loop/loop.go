@@ -4312,6 +4312,7 @@ func (s *runState) iteration(ctx context.Context, iter int) loopExit {
 	// otherwise it compacts (L0). The two are mutually exclusive per run —
 	// choosing recap bypasses the compaction auto-trigger. The smaller next
 	// request self-debounces. Applies to ALL runs (interactive + autonomous).
+	s.evictAtBoundary() // before and after the gate: see there
 	s.distillAtBoundary(iterCtx, iter)
 	s.evictAtBoundary()
 
@@ -5396,9 +5397,6 @@ func (s *runState) dispatchTools(ctx, turnCtx context.Context, iterSpan trace.Sp
 	// action at parallelism 1 (one action per step is that mode's contract).
 	toolResults := dispatchInterruptible(toolCtx, s.opts, pendingTools, s.opts.ToolParallelism, hookIdent, s.emit)
 	s.messages = append(s.messages, providers.Message{Role: "user", Content: toolResults})
-	// Here and not only at the next boundary: a run may pause or end before
-	// that one, and a request must be in the transcript to outlive it.
-	s.emitEvictRequests()
 	if err := repeatedFailureStop(s.opts, s.emit); err != nil {
 		s.disarmTurn()
 		s.turnCancelFn(nil) // release this turn's cancel ctx before terminating (no leak)

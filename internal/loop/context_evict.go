@@ -54,6 +54,12 @@ const (
 	evictHorizonCalls   = 20
 )
 
+// evictImageTokens is what one picture in a tool result is taken to cost. An
+// ASSUMPTION: about what Claude charges for one at the 1568-pixel edge tool
+// pictures are scaled to (tools.MaxImageEdge); a smaller one costs less. Only
+// the eviction arithmetic uses it: estimateMessageTokens counts text alone.
+const evictImageTokens = 1600
+
 // How long a provider keeps a cached prompt that is not read. Only Anthropic
 // lets a run choose (prompt_cache.ttl); the others document minutes, so they
 // are taken to keep it as long as Anthropic's default.
@@ -195,13 +201,38 @@ type toolResultRef struct {
 	tool       string
 	input      json.RawMessage
 	text       string
+	images     int
 	evicted    bool
 }
 
+// weight is what the result takes of the context, in characters.
+func (r toolResultRef) weight() int {
+	return utf8.RuneCountInString(r.text) + r.images*evictImageTokens*4
+}
+
+// frees is the text an eviction for reason takes out, less its stub. ok is
+// false when that would not shrink the context, which counts the pictures too.
+func (r toolResultRef) frees(reason string) (chars int, ok bool) {
+	chars = utf8.RuneCountInString(r.text) - utf8.RuneCountInString(EvictStub(r.tool, r.input, reason))
+	return max(chars, 0), chars > 0 || r.images > 0
+}
+
+// evictTokens estimates msgs for the eviction arithmetic, pictures included.
+func evictTokens(msgs []providers.Message) int {
+	n := estimateMessageTokens(msgs)
+	for _, m := range msgs {
+		for _, c := range m.Content {
+			n += len(c.Images) * evictImageTokens
+		}
+	}
+	return n
+}
+
 // evictableResults lists the tool results in msgs an eviction can name, in
-// order. An id used twice names its last result: Ollama issues no ids, and
-// the loop's own restarted with every run of a session until evicting runs
-// made theirs unique (synthToolUseID), so a stored session can hold both.
+// order. An id used twice names its last result, and none from the later call
+// until that one is answered: Ollama and Gemini issue no ids, and the loop's
+// own restart with every run of a session (synthToolUseID makes them unique in
+// evicting runs only), so a history can hold both.
 //
 // Left out: a result with no call in the history (no stub can be built for
 // it), and one the loop wrote itself for a call that never ran — it is not in
@@ -215,6 +246,9 @@ func evictableResults(msgs []providers.Message) []toolResultRef {
 		for j, c := range m.Content {
 			if c.Type == "tool_use" {
 				calls[c.ToolUseID] = c
+				if k, reused := at[c.ToolUseID]; reused {
+					refs[k].msg = -1
+				}
 			}
 			if c.Type != "tool_result" {
 				continue
@@ -228,7 +262,7 @@ func evictableResults(msgs []providers.Message) []toolResultRef {
 			}
 			at[c.ToolUseID] = len(refs)
 			refs = append(refs, toolResultRef{msg: i, block: j, id: c.ToolUseID,
-				tool: call.ToolName, input: call.ToolInput, text: c.Text,
+				tool: call.ToolName, input: call.ToolInput, text: c.Text, images: len(c.Images),
 				evicted: isEvictStub(c, call)})
 		}
 	}
@@ -282,13 +316,25 @@ func evictHandles(refs []toolResultRef) []string {
 }
 
 // ApplyEviction replaces the named tool results in msgs with their stubs. It
-// returns the new history, the ids it replaced and the characters freed; an id
-// that names no result here, or one already evicted, is left out. The live
-// loop and a transcript replay both go through it.
+// returns the new history, the ids it replaced and the characters freed. An id
+// is left out when it names no result here, one already evicted, or one its
+// stub would not shrink.
 //
 // msgs is not changed — a prompt snapshot, a compaction's tail or a tool still
 // reading the history may share it — and only the messages touched are copied.
 func ApplyEviction(msgs []providers.Message, toolUseIDs []string, reason string) ([]providers.Message, []string, int) {
+	return applyEviction(msgs, toolUseIDs, reason, false)
+}
+
+// ReplayEviction carries out a stored "applied" event on a rebuilt history. It
+// replaces every result the event names without weighing it again: the live
+// loop did, on text the stored copy may hold masked, which has another length.
+func ReplayEviction(msgs []providers.Message, applied providers.ContextEvictEventInfo) []providers.Message {
+	out, _, _ := applyEviction(msgs, applied.ToolUseIDs, applied.Reason, true)
+	return out
+}
+
+func applyEviction(msgs []providers.Message, toolUseIDs []string, reason string, weighed bool) ([]providers.Message, []string, int) {
 	refs := map[string]toolResultRef{}
 	for _, r := range evictableResults(msgs) {
 		refs[r.id] = r
@@ -298,6 +344,10 @@ func ApplyEviction(msgs []providers.Message, toolUseIDs []string, reason string)
 	for _, id := range toolUseIDs {
 		r, ok := refs[id]
 		if !ok || r.evicted {
+			continue
+		}
+		chars, shrinks := r.frees(reason)
+		if !shrinks && !weighed {
 			continue
 		}
 		r.evicted = true
@@ -318,10 +368,7 @@ func ApplyEviction(msgs []providers.Message, toolUseIDs []string, reason string)
 		// text out of records, and erring that way costs nothing.
 		b.Untrusted = ""
 		done = append(done, id)
-		freed += utf8.RuneCountInString(r.text) - utf8.RuneCountInString(b.Text)
-	}
-	if freed < 0 {
-		freed = 0
+		freed += chars
 	}
 	return out, done, freed
 }
@@ -440,15 +487,26 @@ type EvictionCarry struct {
 type LastModelCall struct {
 	At       time.Time
 	Provider string
-	// ReadCache: a call to Provider has read cached prompt tokens, which is
+	// Model is the one asked for; in a transcript, the one the provider
+	// reported.
+	Model string
+	// ReadCache: a call to the pair has read cached prompt tokens, which is
 	// how an automatic cache (OpenAI, DeepSeek, Gemini) shows itself.
 	ReadCache bool
 }
 
 // Then is the state after a further call.
-func (l LastModelCall) Then(at time.Time, provider string, cacheReadTokens int) LastModelCall {
-	return LastModelCall{At: at, Provider: provider,
-		ReadCache: cacheReadTokens > 0 || (l.ReadCache && l.Provider == provider)}
+func (l LastModelCall) Then(at time.Time, provider, model string, cacheReadTokens int) LastModelCall {
+	return LastModelCall{At: at, Provider: provider, Model: model,
+		ReadCache: cacheReadTokens > 0 || (l.ReadCache && l.servedBy(provider, model))}
+}
+
+// servedBy reports whether the call went to this provider and model, so that
+// its cache is the one the next call would read. A provider may report the
+// dated version of the model asked for ("m" as "m-2026-05-01"), so a longer
+// name passes; taking two such models for one only makes an eviction wait.
+func (l LastModelCall) servedBy(provider, model string) bool {
+	return !l.At.IsZero() && l.Provider == provider && (l.Model == "" || strings.HasPrefix(l.Model, model))
 }
 
 // evictTiming is what evictionsDue decides on, for the provider that serves
@@ -459,11 +517,12 @@ type evictTiming struct {
 	local     bool   // the provider runs on the operator's own hardware
 	cached    bool   // the provider caches this conversation
 	rewritten bool   // a compaction or recap rewrote the history at this boundary
-	called    bool   // this provider has served the conversation
+	pressure  bool   // the window is as full as when the run would distil it
+	called    bool   // this provider and model made the last call
 	idle      time.Duration
 	lifetime  time.Duration // how long an unread cache lives
 	saved     int           // tokens the evictions free
-	tail      int           // tokens after the first one, written again if they are applied
+	tail      int           // cached tokens that are written again if they are applied
 }
 
 // evictionsDue reports whether pending evictions are applied at this boundary.
@@ -477,15 +536,17 @@ func evictionsDue(t evictTiming) bool {
 		return true
 	case t.apply != config.ContextEvictApplyDeferred && (t.local || !t.cached):
 		return true
-	case t.rewritten:
+	case t.rewritten || t.pressure:
 		return true
 	case !t.called || t.idle > t.lifetime:
 		return true
 	}
-	return evictCacheReadPrice*float64(t.saved)*evictHorizonCalls > evictRewritePrice*float64(t.tail)
+	return evictCacheReadPrice*float64(t.saved)*evictHorizonCalls >= evictRewritePrice*float64(t.tail)
 }
 
-// weigh fills in what applying pending to msgs saves and costs.
+// weigh fills in what applying pending to msgs saves and costs. The last call's
+// prompt ended before its answer, so nothing from the last assistant turn on is
+// in the cache yet, and changing it costs nothing.
 func (t evictTiming) weigh(msgs []providers.Message, pending PendingEvictions) evictTiming {
 	t.now = pending.now()
 	want := map[string]bool{}
@@ -498,11 +559,19 @@ func (t evictTiming) weigh(msgs []providers.Message, pending PendingEvictions) e
 			first = r.msg
 		}
 	}
-	if first < len(msgs) {
-		t.tail = estimateMessageTokens(msgs[first+1:])
+	cachedEnd := len(msgs)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "assistant" {
+			cachedEnd = i
+			break
+		}
 	}
-	after, _ := pending.apply(msgs)
-	t.saved = estimateMessageTokens(msgs) - estimateMessageTokens(after)
+	after, _ := pending.apply(msgs) // the same turns, index for index
+	t.tail = 0
+	if first < cachedEnd {
+		t.tail = evictTokens(after[first:cachedEnd])
+	}
+	t.saved = evictTokens(msgs) - evictTokens(after)
 	return t
 }
 
@@ -516,9 +585,12 @@ type contextEvictor struct {
 	messages []providers.Message // replaced as a whole, never written through
 	timing   evictTiming         // for telling the agent when, not for deciding
 	pending  PendingEvictions
-	unsaid   []providers.ContextEvictEventInfo // requests not yet emitted
 	results  int
 	chars    int
+
+	// emit records an event on the run, nil outside one. It is set before the
+	// first tool runs and, like the background table's, called from theirs.
+	emit func(providers.Event)
 }
 
 var _ tools.ContextEvictor = (*contextEvictor)(nil)
@@ -558,14 +630,14 @@ func (e *contextEvictor) Items(limit int) []tools.ContextItem {
 		}
 	}
 	refs := evictableResults(msgs)
+	sort.SliceStable(refs, func(i, j int) bool { return refs[i].weight() > refs[j].weight() })
 	handles := evictHandles(refs)
 	items := make([]tools.ContextItem, len(refs))
 	for i, r := range refs {
 		items[i] = tools.ContextItem{Handle: handles[i], Tool: r.tool, Input: evictShownInput(r.tool, r.input),
-			Chars: utf8.RuneCountInString(r.text), CallsAgo: callsAfter[r.msg],
+			Chars: utf8.RuneCountInString(r.text), Images: r.images, CallsAgo: callsAfter[r.msg],
 			Evicted: r.evicted, Pending: waiting[r.id]}
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Chars > items[j].Chars })
 	if len(items) > limit {
 		items = items[:limit]
 	}
@@ -575,14 +647,20 @@ func (e *contextEvictor) Items(limit int) []tools.ContextItem {
 // Request implements tools.ContextEvictor. Outcome.Applied is a forecast: a
 // provider switch or a long wait before the next call can only bring the
 // moment forward. It is empty when nothing was accepted.
+//
+// The request is recorded here, not when the round ends: the answer "accepted"
+// is stored as soon as this tool returns, and a process that stopped while a
+// tool beside it still ran would have promised an eviction no record holds.
+// Recorded before it is pending, so its "applied" can never come first.
 func (e *contextEvictor) Request(handles []string, reason string, now bool) tools.EvictOutcome {
 	out := tools.EvictOutcome{Accepted: []string{}}
 	req := providers.ContextEvictEventInfo{Phase: providers.ContextEvictRequested,
 		Reason: evictReason(reason), Trigger: evictTriggerSelf, Now: now}
 
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	refs := evictableResults(e.messages)
+	msgs, timing, pending := e.messages, e.timing, e.pending
+	e.mu.Unlock()
+	refs := evictableResults(msgs)
 	byHandle := map[string]toolResultRef{}
 	for i, h := range evictHandles(refs) {
 		byHandle[h] = refs[i]
@@ -593,26 +671,37 @@ func (e *contextEvictor) Request(handles []string, reason string, now bool) tool
 			continue
 		}
 		seen[h] = true
-		switch r, ok := byHandle[h]; {
-		case !ok:
+		r, ok := byHandle[h]
+		if !ok {
 			out.Unknown = append(out.Unknown, h)
-		case r.evicted:
-			out.AlreadyEvicted = append(out.AlreadyEvicted, h)
-		default:
-			out.Accepted = append(out.Accepted, h)
-			out.Chars += utf8.RuneCountInString(r.text)
-			req.ToolUseIDs = append(req.ToolUseIDs, r.id)
+			continue
 		}
+		if r.evicted {
+			out.AlreadyEvicted = append(out.AlreadyEvicted, h)
+			continue
+		}
+		chars, shrinks := r.frees(req.Reason)
+		if !shrinks {
+			out.TooSmall = append(out.TooSmall, h)
+			continue
+		}
+		out.Accepted = append(out.Accepted, h)
+		out.Chars += chars
+		req.ToolUseIDs = append(req.ToolUseIDs, r.id)
 	}
 	if len(req.ToolUseIDs) == 0 {
 		return out
 	}
-	e.pending = e.pending.Add(req)
-	e.unsaid = append(e.unsaid, req)
 	out.Applied = evictAppliedDeferred
-	if evictionsDue(e.timing.weigh(e.messages, e.pending)) {
+	if evictionsDue(timing.weigh(msgs, pending.Add(req))) {
 		out.Applied = evictAppliedNextCall
 	}
+	if e.emit != nil {
+		e.emit(providers.Event{Type: providers.EventContextEvict, ContextEvict: &req})
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.pending = e.pending.Add(req)
 	return out
 }
 
@@ -631,20 +720,13 @@ func (e *contextEvictor) Stats() tools.EvictStats {
 	return st
 }
 
-// publish shows tools the history as the loop holds it now.
+// publish shows tools the history as the loop holds it now, the calls about to
+// run included. What was pending on an id one of them uses again is dropped: an
+// eviction names the result that was there when it was asked for.
 func (e *contextEvictor) publish(msgs []providers.Message, t evictTiming) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.messages, e.timing = msgs, t
-}
-
-// takeUnsaid hands over the requests not yet emitted.
-func (e *contextEvictor) takeUnsaid() []providers.ContextEvictEventInfo {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := e.unsaid
-	e.unsaid = nil
-	return out
+	e.messages, e.timing, e.pending = msgs, t, e.pending.In(msgs)
 }
 
 // pendingIn drops the evictions whose result left msgs and returns the rest.
@@ -655,13 +737,16 @@ func (e *contextEvictor) pendingIn(msgs []providers.Message) PendingEvictions {
 	return e.pending
 }
 
-// applied records evictions carried out, and the history they left.
-func (e *contextEvictor) applied(msgs []providers.Message, infos []providers.ContextEvictEventInfo) {
+// applied records evictions carried out, and the history they left. All of
+// done are settled, also one a longer reason has since made too small.
+func (e *contextEvictor) applied(msgs []providers.Message, done PendingEvictions, infos []providers.ContextEvictEventInfo) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.messages = msgs
+	for _, p := range done {
+		e.pending = e.pending.Without([]string{p.ToolUseID})
+	}
 	for _, in := range infos {
-		e.pending = e.pending.Without(in.ToolUseIDs)
 		e.results += len(in.ToolUseIDs)
 		e.chars += in.FreedChars
 	}
@@ -681,6 +766,7 @@ func (s *runState) startEvictor() {
 		return
 	}
 	s.evictor = newContextEvictor(s.messages, s.opts.Evictions.Pending)
+	s.evictor.emit = s.emit
 	s.lastCall = s.opts.Evictions.LastCall
 	// Every rewrite of the history says so with an event, wherever it is
 	// made — at a boundary, by the operator, while the run is parked.
@@ -698,10 +784,12 @@ func (s *runState) startEvictor() {
 func (s *runState) evictTiming() evictTiming {
 	prov := s.opts.Provider
 	caps, cache := prov.Capabilities(), promptCacheFor(s.opts.PromptCache)
+	called := s.lastCall.servedBy(prov.ID(), s.opts.Model)
 	t := evictTiming{
 		local:    caps.Local,
-		cached:   s.lastCall.ReadCache && s.lastCall.Provider == prov.ID(),
-		called:   !s.lastCall.At.IsZero() && s.lastCall.Provider == prov.ID(),
+		cached:   s.lastCall.ReadCache && called,
+		called:   called,
+		pressure: s.windowPressed(),
 		idle:     s.now().Sub(s.lastCall.At),
 		lifetime: promptCacheLifetime,
 	}
@@ -717,6 +805,15 @@ func (s *runState) evictTiming() evictTiming {
 		t.apply = *a
 	}
 	return t
+}
+
+// windowPressed reports whether the footprint is where distillAtBoundary would
+// recap or compact: the same thresholds, whether or not the run may do either.
+// A run that may not has nothing but its evictions to keep it off the limit.
+func (s *runState) windowPressed() bool {
+	used := s.lastCtxTokens + s.pendingTokens
+	return aboveBackstop(s.opts.Compaction, used, s.lastWindow) ||
+		(s.recapMode && shouldAutoRecap(s.opts.Context, used, s.lastWindow, 0, -2))
 }
 
 func (s *runState) now() time.Time {
@@ -735,7 +832,7 @@ func (s *runState) noteModelCall(u *providers.Usage) {
 	if u != nil {
 		read = u.CacheReadTokens
 	}
-	s.lastCall = s.lastCall.Then(s.now(), s.opts.Provider.ID(), read)
+	s.lastCall = s.lastCall.Then(s.now(), s.opts.Provider.ID(), s.opts.Model, read)
 }
 
 // publishHistory shows the evictor the history the tools about to run may ask
@@ -746,38 +843,33 @@ func (s *runState) publishHistory() {
 	}
 }
 
-// emitEvictRequests records the evictions asked for since the last time. From
-// the loop's goroutine, so the row lands after its round's tool results.
-func (s *runState) emitEvictRequests() {
-	if s.evictor == nil {
-		return
-	}
-	for _, info := range s.evictor.takeUnsaid() {
-		s.emit(providers.Event{Type: providers.EventContextEvict, ContextEvict: &info})
-	}
-}
-
-// evictAtBoundary carries out pending evictions when their moment has come.
-// After the distillation gate, so an eviction rides a rewrite that wastes the
-// cache anyway.
+// evictAtBoundary carries out pending evictions when their moment has come. It
+// runs on both sides of the distillation gate: before it, so what is due frees
+// the window first and the gate does not pay to summarise text the agent has
+// let go; after it, so what still waits rides a rewrite that wastes the cache
+// anyway.
 func (s *runState) evictAtBoundary() {
 	if s.evictor == nil {
 		return
 	}
-	s.emitEvictRequests()
 	t := s.evictTiming()
 	t.rewritten, s.historyRewritten = s.historyRewritten, false
 	pending := s.evictor.pendingIn(s.messages)
 	if len(pending) == 0 || s.opts.Provider.ID() == codeJSProviderID {
 		return
 	}
-	if !evictionsDue(t.weigh(s.messages, pending)) {
+	t = t.weigh(s.messages, pending)
+	if !evictionsDue(t) {
 		return
 	}
 	msgs, infos := pending.apply(s.messages)
 	s.messages = msgs
-	s.evictor.applied(msgs, infos)
-	s.lastCtxTokens = estimatePromptTokens(s.preambleTokens, s.messages)
+	s.evictor.applied(msgs, pending, infos)
+	// What the provider measured less what left, not a new estimate: chars/4
+	// runs low on code and JSON, and the gate that follows decides on this.
+	used := s.lastCtxTokens + s.pendingTokens
+	s.lastCtxTokens = min(used, max(used-t.saved, estimatePromptTokens(s.preambleTokens, msgs)))
+	s.pendingTokens = 0 // counted in now
 	for _, info := range infos {
 		s.emit(providers.Event{Type: providers.EventContextEvict, ContextEvict: &info})
 	}

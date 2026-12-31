@@ -178,6 +178,8 @@ func TestEvictionsDue_EachBranch(t *testing.T) {
 		{"no cache", with(func(x *evictTiming) { x.cached = false }), true},
 		{"local, deferred asked for", with(func(x *evictTiming) { x.local = true; x.apply = config.ContextEvictApplyDeferred }), false},
 		{"no cache, deferred asked for", with(func(x *evictTiming) { x.cached = false; x.apply = config.ContextEvictApplyDeferred }), false},
+		{"window full", with(func(x *evictTiming) { x.pressure = true }), true},
+		{"window full, deferred asked for", with(func(x *evictTiming) { x.pressure = true; x.apply = config.ContextEvictApplyDeferred }), true},
 		{"history rewritten", with(func(x *evictTiming) { x.rewritten = true }), true},
 		{"cache expired", with(func(x *evictTiming) { x.idle = promptCacheLifetime + time.Second }), true},
 		{"cache just alive", with(func(x *evictTiming) { x.idle = promptCacheLifetime }), false},
@@ -195,7 +197,7 @@ func TestContextEvictor_ItemsLargestFirstWithCallsAgo(t *testing.T) {
 	msgs := []providers.Message{userMsg("task")}
 	msgs = append(msgs, toolRound("t1", "Read", `{"path":"/a"}`, strings.Repeat("a", 50))...)
 	msgs = append(msgs, toolRound("t2", "Grep", `{}`, strings.Repeat("b", 500))...)
-	msgs = append(msgs, toolRound("t3", "Read", `{"path":"/c"}`, "ccc")...)
+	msgs = append(msgs, toolRound("t3", "Read", `{"path":"/c"}`, strings.Repeat("c", 200))...)
 	msgs, _, _ = ApplyEviction(msgs, []string{"t3"}, "")
 	e := newContextEvictor(msgs, PendingEvictions{{ToolUseID: "t1"}, {ToolUseID: "gone"}})
 
@@ -226,23 +228,25 @@ func TestContextEvictor_ItemsLargestFirstWithCallsAgo(t *testing.T) {
 }
 
 func TestContextEvictor_RequestSortsHandlesByOutcome(t *testing.T) {
-	msgs := append(toolRound("t1", "Read", `{}`, strings.Repeat("a", 300)), toolRound("t2", "Read", `{}`, "b")...)
+	msgs := append(toolRound("t1", "Read", `{}`, strings.Repeat("a", 300)), toolRound("t2", "Read", `{}`, strings.Repeat("b", 300))...)
 	msgs, _, _ = ApplyEviction(msgs, []string{"t2"}, "")
 	e := newContextEvictor(msgs, nil)
+	var said []providers.ContextEvictEventInfo
+	e.emit = func(ev providers.Event) { said = append(said, *ev.ContextEvict) }
 	h1, h2 := EvictHandle("t1"), EvictHandle("t2")
 	got := e.Request([]string{h1, h1, h2, "nope"}, "line one\nline two", false)
-	want := tools.EvictOutcome{Accepted: []string{h1}, Applied: "next_call", AlreadyEvicted: []string{h2}, Unknown: []string{"nope"}, Chars: 300}
+	want := tools.EvictOutcome{Accepted: []string{h1}, Applied: "next_call", AlreadyEvicted: []string{h2}, Unknown: []string{"nope"},
+		Chars: 300 - utf8.RuneCountInString(EvictStub("Read", nil, "line one"))}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("outcome = %+v, want %+v", got, want)
 	}
 	if txt, _ := resultText(msgs, "t1"); txt != strings.Repeat("a", 300) {
 		t.Error("Request changed the history itself")
 	}
-	said := e.takeUnsaid()
 	if len(said) != 1 || said[0].Reason != "line one" || !reflect.DeepEqual(said[0].ToolUseIDs, []string{"t1"}) {
 		t.Errorf("recorded requests = %+v", said)
 	}
-	if none := e.Request([]string{"nope"}, "", false); none.Applied != "" || none.Accepted == nil || len(e.takeUnsaid()) != 0 {
+	if none := e.Request([]string{"nope"}, "", false); none.Applied != "" || none.Accepted == nil || len(said) != 1 {
 		t.Errorf("a request that names nothing = %+v; want nothing accepted, promised or recorded", none)
 	}
 }
@@ -279,7 +283,7 @@ func TestRun_EvictedResultReachesTheNextRequestAsAStub(t *testing.T) {
 		callTurn(usage(10, 1), use("t2", "Evict", `{}`), use("t3", "Look", `{}`)),
 		answerTurn("done"),
 	}}
-	var events []providers.Event
+	var log eventLog
 	var out tools.EvictOutcome
 	big1 := funcTool{"Big", func(context.Context, json.RawMessage) string { return big }}
 	evict := funcTool{"Evict", func(ctx context.Context, _ json.RawMessage) string {
@@ -293,11 +297,11 @@ func TestRun_EvictedResultReachesTheNextRequestAsAStub(t *testing.T) {
 	}}
 	ts := []tools.Tool{big1, evict, look}
 	res, err := Run(context.Background(), RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts),
-		Segments: statefulTaskSegs(), Context: evictGrant(""), OnEvent: func(ev providers.Event) { events = append(events, ev) }})
+		Segments: statefulTaskSegs(), Context: evictGrant(""), OnEvent: log.add})
 	if err != nil || res.FinalText != "done" {
 		t.Fatalf("Run: %v, %q", err, res.FinalText)
 	}
-	if out.Applied != "next_call" || out.Chars != 4000 {
+	if net := 4000 - utf8.RuneCountInString(EvictStub("Big", json.RawMessage(`{"path":"/a"}`), "read it")); out.Applied != "next_call" || out.Chars != net {
 		t.Errorf("outcome = %+v", out)
 	}
 	if got, _ := resultText(prov.calls[1].Messages, "t1"); got != big {
@@ -313,7 +317,7 @@ func TestRun_EvictedResultReachesTheNextRequestAsAStub(t *testing.T) {
 	if got, _ := resultText(last, "t3"); got != "1 4000" {
 		t.Errorf("a parallel tool saw %q", got)
 	}
-	if got := evictPhases(events); got != "requested:t1 applied:t1" {
+	if got := evictPhases(log.all()); got != "requested:t1 applied:t1" {
 		t.Errorf("eviction events = %q", got)
 	}
 }
@@ -346,9 +350,9 @@ func TestRun_DeferredEvictionWaitsForTheCacheToExpire(t *testing.T) {
 			return "ok"
 		}},
 	}
-	var events []providers.Event
+	var log eventLog
 	if _, err := Run(context.Background(), RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts),
-		Segments: statefulTaskSegs(), Context: evictGrant(""), OnEvent: func(ev providers.Event) { events = append(events, ev) },
+		Segments: statefulTaskSegs(), Context: evictGrant(""), OnEvent: log.add,
 		Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }}); err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +365,7 @@ func TestRun_DeferredEvictionWaitsForTheCacheToExpire(t *testing.T) {
 	if got, _ := resultText(prov.calls[4].Messages, "t1"); got != EvictStub("Big", nil, "") {
 		t.Errorf("not evicted after the cache expired: %.60q", got)
 	}
-	if got := evictPhases(events); got != "requested:t1 applied:t1" {
+	if got := evictPhases(log.all()); got != "requested:t1 applied:t1" {
 		t.Errorf("eviction events = %q", got)
 	}
 }
@@ -373,7 +377,7 @@ func TestRun_CompactionTakesPendingEvictionsAlong(t *testing.T) {
 	for _, tc := range []struct {
 		keep int
 		want string
-	}{{5, "applied:t1"}, {1, ""}} {
+	}{{7, "applied:t1"}, {1, ""}} {
 		q := make(chan steer.Message, 1)
 		prov := evictProvider{id: "hosted", fakeProvider: &fakeProvider{responses: [][]providers.Event{
 			callTurn(cached, use("t9", "Compact", `{}`)), answerTurn("done"),
@@ -384,9 +388,10 @@ func TestRun_CompactionTakesPendingEvictionsAlong(t *testing.T) {
 		}}}
 		prior := append(toolRound("t1", "Big", `{}`, strings.Repeat("x", 400)), userMsg(strings.Repeat("y", 40000)))
 		prior = append([]providers.Message{userMsg("old")}, prior...)
-		var events []providers.Event
+		prior = append(prior, providers.Message{Role: "assistant", Content: []providers.ContentBlock{{Type: "text", Text: "ok"}}}, userMsg("go on"))
+		var log eventLog
 		if _, err := Run(context.Background(), RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts),
-			PriorMessages: prior, SteerQueue: q, Context: evictGrant(""), OnEvent: func(ev providers.Event) { events = append(events, ev) },
+			PriorMessages: prior, SteerQueue: q, Context: evictGrant(""), OnEvent: log.add,
 			Evictions: EvictionCarry{Pending: PendingEvictions{{ToolUseID: "t1"}},
 				LastCall: LastModelCall{At: time.Now(), Provider: "hosted", ReadCache: true}}}); err != nil {
 			t.Fatal(err)
@@ -394,7 +399,7 @@ func TestRun_CompactionTakesPendingEvictionsAlong(t *testing.T) {
 		if got, _ := resultText(prov.calls[0].Messages, "t1"); got != strings.Repeat("x", 400) {
 			t.Errorf("keep %d: the carried eviction did not wait: %.60q", tc.keep, got)
 		}
-		if got := evictPhases(events); got != tc.want {
+		if got := evictPhases(log.all()); got != tc.want {
 			t.Errorf("keep %d: eviction events = %q, want %q", tc.keep, got, tc.want)
 		}
 		if got, ok := resultText(prov.calls[1].Messages, "t1"); ok != (tc.want != "") || (ok && got != EvictStub("Big", nil, "")) {
@@ -407,7 +412,7 @@ func TestEvictTiming_FollowsTheServingProvider(t *testing.T) {
 	off := &config.PromptCache{Conversation: config.PromptCacheConversationOff}
 	long := &config.PromptCache{TTL: config.PromptCacheTTL1h}
 	native := providers.Capabilities{NativePromptCache: true}
-	last := LastModelCall{At: time.Unix(1000, 0), Provider: "a", ReadCache: true}
+	last := LastModelCall{At: time.Unix(1000, 0), Provider: "a", Model: "m-2026-05-01", ReadCache: true}
 	for _, tc := range []struct {
 		name     string
 		prov     evictProvider
@@ -424,12 +429,97 @@ func TestEvictTiming_FollowsTheServingProvider(t *testing.T) {
 		{"after a fallback", evictProvider{id: "b"}, nil, false, false, false, promptCacheLifetime},
 		{"local", evictProvider{id: "b", caps: providers.Capabilities{Local: true}}, nil, false, false, true, promptCacheLifetime},
 	} {
-		s := &runState{lastCall: last, opts: &RunOptions{Provider: tc.prov, PromptCache: tc.pc, Context: evictGrant(""),
+		s := &runState{lastCall: last, opts: &RunOptions{Provider: tc.prov, Model: "m", PromptCache: tc.pc, Context: evictGrant(""),
 			Now: func() time.Time { return time.Unix(1060, 0) }}}
 		got := s.evictTiming()
 		if got.cached != tc.cached || got.called != tc.called || got.local != tc.local || got.lifetime != tc.lifetime || got.idle != time.Minute {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
+		// Another model of the same provider has a cache of its own.
+		s.opts.Model = "other"
+		if got := s.evictTiming(); got.called {
+			t.Errorf("%s: a changed model still counts as called", tc.name)
+		}
+	}
+	if l := last.Then(time.Unix(1001, 0), "a", "other", 0); l.ReadCache {
+		t.Error("the cache read on one model is taken for the other's")
+	}
+}
+
+// The thresholds are the distillation gate's own, asked also of a run that may
+// not compact.
+func TestWindowPressed_FollowsTheDistillationThresholds(t *testing.T) {
+	no, pct, recapPct := false, 60, 55
+	recap := config.ContextModeRecap
+	for _, tc := range []struct {
+		name string
+		used int
+		c    *config.Compaction
+		cx   *config.Context
+		want bool
+	}{
+		{"default, below", 79, nil, nil, false},
+		{"default, at 80", 80, nil, nil, true},
+		{"compaction off keeps the default", 80, &config.Compaction{Enabled: &no}, nil, true},
+		{"compaction off, own threshold", 60, &config.Compaction{Enabled: &no, AutoCompactAtPct: &pct}, nil, true},
+		{"recap threshold", 55, nil, &config.Context{Mode: &recap, AutoRecapAtPct: &recapPct}, true},
+		{"recap threshold, below", 54, nil, &config.Context{Mode: &recap, AutoRecapAtPct: &recapPct}, false},
+	} {
+		s := &runState{opts: &RunOptions{Compaction: tc.c, Context: tc.cx}, recapMode: contextRecapMode(tc.cx),
+			lastCtxTokens: tc.used - 5, pendingTokens: 5, lastWindow: 100}
+		if got := s.windowPressed(); got != tc.want {
+			t.Errorf("%s: pressed = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// What is not due yet rides the rewrite the gate makes at the same boundary.
+func TestRun_DeferredEvictionRidesTheGatesCompaction(t *testing.T) {
+	cached := &providers.Usage{InputTokens: 10, OutputTokens: 1, CacheReadTokens: 5000}
+	prov := evictProvider{id: "hosted", fakeProvider: &fakeProvider{responses: [][]providers.Event{
+		callTurn(cached, use("t9", "Compact", `{}`)), answerTurn("SUMMARY"), answerTurn("done"),
+	}}}
+	ts := []tools.Tool{funcTool{"Compact", func(ctx context.Context, _ json.RawMessage) string {
+		tools.CompactRequest(ctx).Store(true)
+		return "ok"
+	}}}
+	var prior []providers.Message
+	for i := range 6 {
+		prior = append(prior, userMsg(fmt.Sprint("q", i)), providers.Message{Role: "assistant", Content: []providers.ContentBlock{{Type: "text", Text: strings.Repeat("a", 4000)}}})
+	}
+	prior = append(prior, userMsg("read"))
+	prior = append(prior, toolRound("t1", "Big", `{}`, strings.Repeat("x", 400))...)
+	prior = append(prior, providers.Message{Role: "assistant", Content: []providers.ContentBlock{{Type: "text", Text: strings.Repeat("y", 40000)}}}, userMsg("go on"))
+	prior = append(prior, providers.Message{Role: "assistant", Content: []providers.ContentBlock{{Type: "text", Text: "ok"}}}, userMsg("more"))
+	keep := 10
+	var log eventLog
+	if _, err := Run(context.Background(), RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts),
+		PriorMessages: prior, Context: evictGrant(""), OnEvent: log.add, Compaction: &config.Compaction{KeepLastN: &keep},
+		Evictions: EvictionCarry{Pending: PendingEvictions{{ToolUseID: "t1"}},
+			LastCall: LastModelCall{At: time.Now(), Provider: "hosted", ReadCache: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, ev := range log.all() {
+		if ev.Type == providers.EventContextCompaction || ev.Type == providers.EventContextEvict {
+			order = append(order, string(ev.Type))
+		}
+	}
+	if got := strings.Join(order, " "); got != "context_compaction context_evict" {
+		t.Errorf("events = %q, want the compaction, then the eviction", got)
+	}
+	if got, _ := resultText(prov.calls[len(prov.calls)-1].Messages, "t1"); got != EvictStub("Big", nil, "") {
+		t.Errorf("result after the compaction = %.60q", got)
+	}
+}
+
+// A stored result may be shorter than the live one was (a secret masked), so a
+// replay takes the event's word for what was evicted.
+func TestReplayEviction_DoesNotWeighAgain(t *testing.T) {
+	msgs := toolRound("t1", "Read", `{}`, "[REDACTED]")
+	got, _ := resultText(ReplayEviction(msgs, providers.ContextEvictEventInfo{ToolUseIDs: []string{"t1"}, Reason: "r"}), "t1")
+	if got != EvictStub("Read", nil, "r") {
+		t.Errorf("replayed result = %q", got)
 	}
 }
 
@@ -549,7 +639,7 @@ func TestTransformOutbound_RedactsASecretInAStub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, ids, _ := ApplyEviction(toolRound("t1", "HTTP", `{"token":"`+secret+`"}`, "page"), []string{"t1"}, "saw "+secret)
+	msgs, ids, _ := ApplyEviction(toolRound("t1", "HTTP", `{"token":"`+secret+`"}`, strings.Repeat("page ", 100)), []string{"t1"}, "saw "+secret)
 	if len(ids) != 1 || strings.Count(msgs[1].Content[0].Text, secret) != 2 {
 		t.Fatalf("premise: stub = %q", msgs[1].Content[0].Text)
 	}
@@ -576,14 +666,14 @@ func TestRun_EvictionRequestIsRecordedBeforeTheNextBoundary(t *testing.T) {
 		stop()
 		return "ok"
 	}}}
-	var events []providers.Event
+	var log eventLog
 	_, err := Run(ctx, RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts),
-		PriorMessages: append([]providers.Message{userMsg("q")}, toolRound("t1", "Big", `{}`, "result")...),
-		Segments:      statefulTaskSegs(), Context: evictGrant(""), OnEvent: func(ev providers.Event) { events = append(events, ev) }})
+		PriorMessages: append([]providers.Message{userMsg("q")}, toolRound("t1", "Big", `{}`, strings.Repeat("x", 300))...),
+		Segments:      statefulTaskSegs(), Context: evictGrant(""), OnEvent: log.add})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("premise: Run = %v, want a cancelled run", err)
 	}
-	if got := evictPhases(events); got != "requested:t1" {
+	if got := evictPhases(log.all()); got != "requested:t1" {
 		t.Errorf("eviction events = %q, want the request alone", got)
 	}
 }
@@ -611,5 +701,216 @@ func TestEvictStub_KeepsOnlyTheFirstLineOfTheReason(t *testing.T) {
 	got := EvictStub("Read", nil, "done with it\n-----BEGIN KEY-----\nabc\ndef")
 	if !strings.Contains(got, "Reason: done with it.") || strings.Contains(got, "BEGIN") {
 		t.Errorf("stub = %q", got)
+	}
+}
+
+// eventLog collects a run's events; a tool may emit one from its own goroutine.
+type eventLog struct {
+	mu  sync.Mutex
+	evs []providers.Event
+}
+
+func (l *eventLog) add(ev providers.Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.evs = append(l.evs, ev)
+}
+
+func (l *eventLog) all() []providers.Event {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]providers.Event(nil), l.evs...)
+}
+
+func textTool(name string, n int) funcTool {
+	return funcTool{name, func(context.Context, json.RawMessage) string { return strings.Repeat("x", n) }}
+}
+
+// evictTool asks for the results of ids to be evicted.
+func evictTool(now bool, out *tools.EvictOutcome, ids ...string) funcTool {
+	return funcTool{"Evict", func(ctx context.Context, _ json.RawMessage) string {
+		var hs []string
+		for _, id := range ids {
+			hs = append(hs, EvictHandle(id))
+		}
+		*out = tools.ContextEvictorOf(ctx).Request(hs, "", now)
+		return "ok"
+	}}
+}
+
+// An eviction that is due frees the window before the gate asks whether to
+// compact it: the summary call would send the very result the agent let go.
+func TestRun_DueEvictionSparesTheCompaction(t *testing.T) {
+	var log eventLog
+	var out tools.EvictOutcome
+	prov := evictProvider{id: "hosted", caps: providers.Capabilities{MaxContextTokens: 12000}, fakeProvider: &fakeProvider{responses: [][]providers.Event{
+		callTurn(usage(100, 1), use("t1", "Big", `{}`)),
+		callTurn(usage(11500, 1), use("t2", "Evict", `{}`)),
+		answerTurn("done"),
+	}}}
+	ts := []tools.Tool{textTool("Big", 36000), evictTool(true, &out, "t1")}
+	var prior []providers.Message // enough of a conversation to compact
+	for i := range 6 {
+		prior = append(prior, userMsg(fmt.Sprint("q", i)), providers.Message{Role: "assistant", Content: []providers.ContentBlock{{Type: "text", Text: "a"}}})
+	}
+	if _, err := Run(context.Background(), RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts),
+		PriorMessages: prior, Segments: statefulTaskSegs(), Context: evictGrant(""), OnEvent: log.add}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := resultText(prov.calls[2].Messages, "t1"); got != EvictStub("Big", nil, "") {
+		t.Errorf("result in the call after the request = %.60q", got)
+	}
+	for _, ev := range log.all() {
+		if ev.Type == providers.EventContextCompaction {
+			t.Error("the run compacted a window the eviction had freed")
+		}
+	}
+	if got := evictPhases(log.all()); got != "requested:t1 applied:t1" {
+		t.Errorf("eviction events = %q", got)
+	}
+}
+
+// A full window outweighs the prompt cache: a deferred eviction that does not
+// pay for itself is still carried out where the run would compact, also when
+// it may not compact.
+func TestRun_WindowPressureEndsTheWait(t *testing.T) {
+	no := false
+	for _, tc := range []struct {
+		used int
+		want bool
+	}{{11500, true}, {5000, false}} {
+		var out tools.EvictOutcome
+		u := &providers.Usage{InputTokens: 100, OutputTokens: 1, CacheReadTokens: tc.used - 100}
+		prov := evictProvider{id: "hosted", caps: providers.Capabilities{MaxContextTokens: 12000}, fakeProvider: &fakeProvider{responses: [][]providers.Event{
+			callTurn(u, use("t1", "Big", `{}`)),
+			callTurn(u, use("t2", "Tail", `{}`)),
+			callTurn(u, use("t3", "Evict", `{}`)),
+			answerTurn("done"),
+		}}}
+		ts := []tools.Tool{textTool("Big", 4000), textTool("Tail", 16000), evictTool(false, &out, "t1")}
+		if _, err := Run(context.Background(), RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts),
+			Segments: statefulTaskSegs(), Context: evictGrant(""), Compaction: &config.Compaction{Enabled: &no}}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := resultText(prov.calls[3].Messages, "t1"); (got == EvictStub("Big", nil, "")) != tc.want {
+			t.Errorf("%d of 12000 used: evicted = %v, want %v", tc.used, !tc.want, tc.want)
+		}
+	}
+}
+
+// A picture is most of what a screenshot result weighs, and its text says
+// almost nothing of it.
+func TestContextEvictor_CountsPictures(t *testing.T) {
+	msgs := append([]providers.Message{userMsg("task")}, toolRound("shot", "Screenshot", `{}`, "1 picture")...)
+	msgs[2].Content[0].Images = []providers.ImagePart{{Data: "x"}}
+	msgs = append(msgs, toolRound("t2", "Read", `{}`, strings.Repeat("b", 500))...)
+	msgs = append(msgs, providers.Message{Role: "assistant"})
+	e := newContextEvictor(msgs, nil)
+	items := e.Items(0)
+	if items[0].Handle != EvictHandle("shot") || items[0].Images != 1 || items[0].Chars != 9 || items[1].Images != 0 {
+		t.Errorf("Items = %+v, want the screenshot first", items)
+	}
+	if out := e.Request([]string{EvictHandle("shot")}, "", false); len(out.Accepted) != 1 || out.Chars != 0 {
+		t.Errorf("outcome = %+v, want it accepted, freeing no text", out)
+	}
+	if got := (evictTiming{}).weigh(msgs, PendingEvictions{{ToolUseID: "shot"}}); got.saved < 1000 {
+		t.Errorf("saved = %d tokens, want the picture counted", got.saved)
+	}
+}
+
+// A stub longer than the result would make the context larger.
+func TestContextEvictor_RefusesWhatAStubWouldNotShrink(t *testing.T) {
+	stub := utf8.RuneCountInString(EvictStub("Read", nil, ""))
+	msgs := append(toolRound("same", "Read", `{}`, strings.Repeat("a", stub)), toolRound("more", "Read", `{}`, strings.Repeat("b", stub+1))...)
+	hs := []string{EvictHandle("same"), EvictHandle("more")}
+	got := newContextEvictor(msgs, nil).Request(hs, "", false)
+	want := tools.EvictOutcome{Accepted: hs[1:], TooSmall: hs[:1], Applied: "next_call", Chars: 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("outcome = %+v, want %+v", got, want)
+	}
+	out, ids, freed := ApplyEviction(msgs, []string{"same", "more"}, "")
+	if text, _ := resultText(out, "same"); !reflect.DeepEqual(ids, []string{"more"}) || freed != 1 || text != strings.Repeat("a", stub) {
+		t.Errorf("ApplyEviction took %v, freed %d", ids, freed)
+	}
+	if n := len(newContextEvictor(msgs, nil).Items(0)); n != 2 {
+		t.Errorf("%d items listed, want both", n)
+	}
+}
+
+// The request is recorded while the tools beside it still run: a process that
+// stops there has already told the agent "accepted".
+func TestRun_EvictionRequestIsRecordedWhileASiblingRuns(t *testing.T) {
+	said := make(chan struct{})
+	prov := &fakeProvider{responses: [][]providers.Event{callTurn(usage(1, 1), use("t2", "Evict", `{}`), use("t3", "Slow", `{}`)), answerTurn("done")}}
+	inTime := false
+	var out tools.EvictOutcome
+	ts := []tools.Tool{evictTool(true, &out, "t1"), funcTool{"Slow", func(context.Context, json.RawMessage) string {
+		select {
+		case <-said:
+			inTime = true
+		case <-time.After(3 * time.Second):
+		}
+		return "ok"
+	}}}
+	if _, err := Run(context.Background(), RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts), ToolParallelism: 2,
+		PriorMessages: append([]providers.Message{userMsg("q")}, toolRound("t1", "Big", `{}`, strings.Repeat("x", 400))...),
+		Segments:      statefulTaskSegs(), Context: evictGrant(""), OnEvent: func(ev providers.Event) {
+			if ev.Type == providers.EventContextEvict && ev.ContextEvict.Phase == providers.ContextEvictRequested {
+				close(said)
+			}
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	if !inTime {
+		t.Error("the request was not recorded before its round ended")
+	}
+}
+
+// An eviction names the result that was there when it was asked for: a later
+// call that takes the same id takes the eviction's object away, it does not
+// become it.
+func TestRun_EvictionIsDroppedWhenItsIDIsUsedAgain(t *testing.T) {
+	cached := &providers.Usage{InputTokens: 10, OutputTokens: 1, CacheReadTokens: 5000}
+	prov := evictProvider{id: "hosted", fakeProvider: &fakeProvider{responses: [][]providers.Event{
+		callTurn(cached, use("t1", "Big", `{}`)), answerTurn("done"),
+	}}}
+	prior := append([]providers.Message{userMsg("old")}, toolRound("t1", "Big", `{}`, strings.Repeat("o", 400))...)
+	prior = append(prior, toolRound("t2", "Tail", `{}`, strings.Repeat("y", 40000))...)
+	prior = append(prior, providers.Message{Role: "assistant", Content: []providers.ContentBlock{{Type: "text", Text: "ok"}}})
+	var log eventLog
+	now := time.Now()
+	var mu sync.Mutex
+	ts := []tools.Tool{funcTool{"Big", func(context.Context, json.RawMessage) string {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(time.Hour) // the cache expires, so what is pending is due
+		return strings.Repeat("n", 4000)
+	}}}
+	if _, err := Run(context.Background(), RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts),
+		PriorMessages: prior, Segments: statefulTaskSegs(), Context: evictGrant(""), OnEvent: log.add,
+		Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now },
+		Evictions: EvictionCarry{Pending: PendingEvictions{{ToolUseID: "t1"}},
+			LastCall: LastModelCall{At: now, Provider: "hosted", ReadCache: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := resultText(prov.calls[1].Messages, "t1"); got != strings.Repeat("n", 4000) {
+		t.Errorf("the new result was evicted: %.60q", got)
+	}
+	if got := evictPhases(log.all()); got != "" {
+		t.Errorf("eviction events = %q", got)
+	}
+}
+
+// What the prompt cache does not hold costs nothing to change: the newest tool
+// round, and results that leave in the same batch.
+func TestEvictTiming_WeighsOnlyWhatIsWrittenAgain(t *testing.T) {
+	msgs := append([]providers.Message{userMsg("q")}, toolRound("t1", "Read", `{}`, strings.Repeat("a", 4000))...)
+	msgs = append(msgs, toolRound("t2", "Read", `{}`, strings.Repeat("b", 4000))...)
+	msgs = append(msgs, toolRound("t3", "Read", `{}`, strings.Repeat("c", 40000))...)
+	if got := (evictTiming{}).weigh(msgs, PendingEvictions{{ToolUseID: "t1"}, {ToolUseID: "t2"}}); got.tail > 200 {
+		t.Errorf("tail = %d tokens, want the two stubs", got.tail)
+	}
+	if got := (evictTiming{}).weigh(msgs, PendingEvictions{{ToolUseID: "t3"}}); got.tail != 0 {
+		t.Errorf("tail = %d tokens for the newest round, want 0", got.tail)
 	}
 }
