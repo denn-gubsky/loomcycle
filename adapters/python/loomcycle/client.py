@@ -6541,6 +6541,12 @@ def _build_context(d: Mapping[str, Any]) -> "pb.Context":
     for key in ("recall", "harvest_to_memory"):
         if d.get(key) is not None:
             setattr(out, key, bool(d[key]))
+    evict = d.get("evict")
+    if evict is not None:
+        # The block's presence is the grant, so an empty dict must still set it.
+        out.evict.SetInParent()
+        if evict.get("apply") is not None:
+            out.evict.apply = str(evict["apply"])
     if d.get("state_schema") is not None:
         out.state_schema = json.dumps(d["state_schema"]).encode()
     return out

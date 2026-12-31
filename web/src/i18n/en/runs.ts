@@ -201,6 +201,15 @@ export const runs = {
   "runs.terminal.heldBy": " by {who}",
   "runs.terminal.round": ", round {n}",
   "runs.terminal.compacted": "↯ context compacted{sizes}",
+  "runs.terminal.evicted": {
+    one: "✂ evicted {count} tool result{freed}{reason}",
+    other: "✂ evicted {count} tool results{freed}{reason}",
+  },
+  "runs.terminal.evictRequested": {
+    one: "eviction of {count} tool result requested{reason}",
+    other: "eviction of {count} tool results requested{reason}",
+  },
+  "runs.terminal.evictFreed": " (−{chars} chars)",
   "runs.terminal.limit": "{icon} token budget ({severity}): {who} used {used}/{limit} {when}",
   "runs.terminal.limit.month": "this month",
   "runs.terminal.limit.window": "this {window}",

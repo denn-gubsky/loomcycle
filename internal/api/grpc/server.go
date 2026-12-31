@@ -2340,6 +2340,12 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			Input: ev.ToolUse.Input,
 		}
 	}
+	if ce := ev.ContextEvict; ce != nil {
+		out.ContextEvict = &loomcyclepb.ContextEvictInfo{
+			Phase: ce.Phase, ToolUseIds: ce.ToolUseIDs, Reason: ce.Reason, Trigger: ce.Trigger,
+			Now: ce.Now, FreedChars: int64(ce.FreedChars),
+		}
+	}
 	if ev.Usage != nil {
 		out.Usage = &loomcyclepb.Usage{
 			InputTokens:         int64(ev.Usage.InputTokens),
@@ -3028,6 +3034,11 @@ func contextFromProto(in *loomcyclepb.Context) *config.Context {
 		MaxPatchRetries: intPtrFrom32(in.MaxPatchRetries),
 		Recall:          in.Recall,
 		HarvestToMemory: in.HarvestToMemory,
+	}
+	if in.Evict != nil {
+		// The message's presence is the grant, so an empty one maps to an
+		// empty block, not to nil.
+		out.Evict = &config.ContextEvict{Apply: in.Evict.Apply}
 	}
 	if len(in.StateSchema) > 0 {
 		var sch map[string]any

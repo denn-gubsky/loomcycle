@@ -1488,6 +1488,18 @@ message Context {
   optional bool harvest_to_memory = 10;
   // The recap call's own model (same provider). Mirrors Compaction.model.
   optional string model = 11;
+  // evict lets the agent take tool results out of its own context (RFC JN):
+  // Context op=context_items and op=evict. Presence of the message, even
+  // empty, is the grant; absent leaves the agent's own setting in place.
+  ContextEvict evict = 12;
+}
+
+// ContextEvict mirrors config.ContextEvict, the `context.evict` block.
+message ContextEvict {
+  // apply: "deferred" waits for a moment that does not waste the prompt cache,
+  // "now" replaces the text before the next model call. Unset = the serving
+  // provider's default.
+  optional string apply = 1;
 }
 
 message Interruption {
@@ -2363,6 +2375,22 @@ message Event {
   // walk's own run: the state it enters and its loop counts. Nil on every other
   // event type.
   TeamProgress team_progress = 32;
+
+  // context_evict carries the payload on type=context_evict frames (RFC JN):
+  // tool results taken out of the context the model is sent. Emitted twice per
+  // eviction, told apart by phase. Nil on every other event type.
+  ContextEvictInfo context_evict = 33;
+}
+
+// ContextEvictInfo is the type=context_evict payload. Mirrors
+// providers.ContextEvictEventInfo.
+message ContextEvictInfo {
+  string phase = 1;                 // requested | applied
+  repeated string tool_use_ids = 2; // the tool calls whose results are concerned
+  string reason = 3;                // the agent's own words; may be empty
+  string trigger = 4;               // self
+  bool now = 5;                     // requested: an immediate eviction was asked for
+  int64 freed_chars = 6;            // applied: the text removed less the stubs
 }
 
 // AppCallInfo is the payload on type=app_call frames. Mirrors

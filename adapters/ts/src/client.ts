@@ -463,6 +463,7 @@ function contextToWire(c: ContextOptions): Record<string, unknown> {
   if (c.maxPatchRetries !== undefined) w.max_patch_retries = c.maxPatchRetries;
   if (c.recall !== undefined) w.recall = c.recall;
   if (c.harvestToMemory !== undefined) w.harvest_to_memory = c.harvestToMemory;
+  if (c.evict !== undefined) w.evict = c.evict;
   return w;
 }
 

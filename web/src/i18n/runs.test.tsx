@@ -219,6 +219,8 @@ describe("the runs area in the pseudo-locale", () => {
       ev(6, { type: "capability_inert", capability_inert: { gate: "acl", tool: "Bash" } }),
       ev(7, { type: "context_compaction", context_compaction: { before_tokens: 9000, after_tokens: 1000 } }),
       ev(8, { type: "awaiting_input" }),
+      ev(9, { type: "context_evict", context_evict: { phase: "requested", tool_use_ids: ["t1"] } }),
+      ev(10, { type: "context_evict", context_evict: { phase: "applied", tool_use_ids: ["t1"], freed_chars: 4000 } }),
     ];
     const el = await render(
       <LiveRunPane
