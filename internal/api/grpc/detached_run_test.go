@@ -243,7 +243,7 @@ func TestRun_InteractiveRunOutlivesAClientThatStopsReading(t *testing.T) {
 	watch, returned := handlerReturns()
 	enough := make(chan struct{})
 	client, st, httpSrv := providerGRPC(t, floodUntilProvider{enough: enough},
-		googlegrpc.ChainStreamInterceptor(watch, grpcsend.StreamInterceptor(300*time.Millisecond)))
+		googlegrpc.ChainStreamInterceptor(watch, grpcsend.StreamInterceptor(time.Second)))
 	httpSrv.SetSteerRegistry(steer.NewRegistry(0))
 	ctx, stop := context.WithTimeout(t.Context(), detachedTestGuard)
 	defer stop()

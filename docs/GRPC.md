@@ -277,7 +277,14 @@ the run, as on HTTP:
 - **`interactive` or held for `review`**: the run goes on. Re-attach with
   `StreamRun(run_id)`, write to it with `RunInput`, and stop it with
   `CancelAgent(agent_id)`: ending the call does not. Keep both ids from
-  the `agent` frame.
+  the `agent` frame. To replace the run instead of returning to it, call
+  `CancelAgent` first: a new `Continue`, or `Run` with its `session_id`,
+  does not end it, and may be accepted beside it, so that both write to
+  the one session. A parked interactive run ends by itself after
+  `LOOMCYCLE_INTERACTIVE_IDLE_TIMEOUT` (default `1h`; `0` waits forever),
+  and a held one only at its `review_ttl_seconds`, if that is set. While
+  it waits a run lends its run slot but still counts toward its user's
+  run cap.
 - **Any other run** ends `cancelled`, `client disconnected` (or
   `caller deadline exceeded`).
 

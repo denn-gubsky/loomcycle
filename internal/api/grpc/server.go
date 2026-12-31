@@ -1556,6 +1556,9 @@ func (s *Server) Run(req *loomcyclepb.RunRequest, stream loomcyclepb.Loomcycle_R
 		InjectToolGuide:       req.InjectToolGuide,
 	})
 	in.Hooks, in.ToolHooks = added.Hooks, added.ToolHooks
+	// With a session_id it is a continuation, held in every replica as Continue
+	// holds one. Set always, as POST /v1/runs does: a fresh run holds none.
+	in.SessionLockAcrossReplicas = true
 	return s.driveStream(stream.Context(), stream, in)
 }
 
