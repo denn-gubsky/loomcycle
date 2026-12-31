@@ -618,3 +618,26 @@ func TestPool_PeekTools_ReturnsNilAfterEvictedInitFailure(t *testing.T) {
 		t.Errorf("PeekTools after init failure = %+v, want nil", got)
 	}
 }
+
+// An MCP tool is a read only on its server's word: readOnlyHint true, as sent.
+func TestMCPTool_CallReadsOnlyFollowsTheServersHint(t *testing.T) {
+	yes, no := true, false
+	for name, tc := range map[string]struct {
+		ann  *mcp.ToolAnnotations
+		want bool
+	}{
+		"no annotations": {nil, false},
+		"no hint":        {&mcp.ToolAnnotations{DestructiveHint: &no}, false},
+		"hint false":     {&mcp.ToolAnnotations{ReadOnlyHint: &no}, false},
+		"hint true":      {&mcp.ToolAnnotations{ReadOnlyHint: &yes}, true},
+	} {
+		tool := mcp.NewTool(nil, "srv", mcp.ToolDescriptor{Name: "plan_get", Annotations: tc.ann})
+		r, ok := tool.(tools.ReadOnlyCaller)
+		if !ok {
+			t.Fatal("an MCP tool does not say whether its calls read")
+		}
+		if got := r.CallReadsOnly(nil); got != tc.want {
+			t.Errorf("%s: reads only = %v, want %v", name, got, tc.want)
+		}
+	}
+}

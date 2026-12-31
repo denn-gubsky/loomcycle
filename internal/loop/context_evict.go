@@ -39,7 +39,14 @@ const (
 	// Values of tools.EvictOutcome.Applied.
 	evictAppliedNextCall = "next_call"
 	evictAppliedDeferred = "deferred"
-	evictTriggerSelf     = "self"
+)
+
+// Values of providers.ContextEvictEventInfo.Trigger: who chose the results.
+const (
+	evictTriggerSelf       = "self"       // the agent, with Context op=evict
+	evictTriggerPolicy     = "policy"     // context.evict.tool_results, by age and size
+	evictTriggerDuplicate  = "duplicate"  // a repeated call returned the same text
+	evictTriggerSuperseded = "superseded" // a repeated read returned newer text
 )
 
 // When a deferred eviction pays for itself. These are an ASSUMPTION, not a
@@ -93,11 +100,27 @@ func EvictStub(toolName string, input json.RawMessage, reason string) string {
 }
 
 func evictStubHead(toolName string, input json.RawMessage) string {
-	head := evictStubOpen + clipWords(toolName, evictToolNameMaxChars)
+	return evictStubOpen + evictShownCall(toolName, input) + "."
+}
+
+// evictShownCall names a call in a stub: the tool, and its input where that
+// may be shown.
+func evictShownCall(toolName string, input json.RawMessage) string {
+	call := clipWords(toolName, evictToolNameMaxChars)
 	if in := evictShownInput(toolName, input); in != "" {
-		head += " " + in
+		call += " " + in
 	}
-	return head + "."
+	return call
+}
+
+// evictStubFor is the stub an eviction made by trigger leaves. One trigger has
+// its own: a result that repeats an earlier one must not send the agent off to
+// call the tool a third time.
+func evictStubFor(trigger, toolName string, input json.RawMessage, reason string) string {
+	if trigger == evictTriggerDuplicate {
+		return evictSameStub(toolName, input)
+	}
+	return EvictStub(toolName, input, reason)
 }
 
 // evictReason bounds the agent's reason to one short line. The stub stays in
@@ -203,6 +226,9 @@ type toolResultRef struct {
 	text       string
 	images     int
 	evicted    bool
+	// same: the stub says the result repeated an earlier one (evicted is set
+	// too).
+	same bool
 }
 
 // weight is what the result takes of the context, in characters.
@@ -213,7 +239,11 @@ func (r toolResultRef) weight() int {
 // frees is the text an eviction for reason takes out, less its stub. ok is
 // false when that would not shrink the context, which counts the pictures too.
 func (r toolResultRef) frees(reason string) (chars int, ok bool) {
-	chars = utf8.RuneCountInString(r.text) - utf8.RuneCountInString(EvictStub(r.tool, r.input, reason))
+	return r.freesWith(EvictStub(r.tool, r.input, reason))
+}
+
+func (r toolResultRef) freesWith(stub string) (chars int, ok bool) {
+	chars = utf8.RuneCountInString(r.text) - utf8.RuneCountInString(stub)
 	return max(chars, 0), chars > 0 || r.images > 0
 }
 
@@ -261,9 +291,10 @@ func evictableResults(msgs []providers.Message) []toolResultRef {
 				refs[k].msg = -1
 			}
 			at[c.ToolUseID] = len(refs)
+			same := isSameStub(c, call)
 			refs = append(refs, toolResultRef{msg: i, block: j, id: c.ToolUseID,
 				tool: call.ToolName, input: call.ToolInput, text: c.Text, images: len(c.Images),
-				evicted: isEvictStub(c, call)})
+				evicted: same || isEvictStub(c, call), same: same})
 		}
 	}
 	out := refs[:0]
@@ -323,18 +354,18 @@ func evictHandles(refs []toolResultRef) []string {
 // msgs is not changed — a prompt snapshot, a compaction's tail or a tool still
 // reading the history may share it — and only the messages touched are copied.
 func ApplyEviction(msgs []providers.Message, toolUseIDs []string, reason string) ([]providers.Message, []string, int) {
-	return applyEviction(msgs, toolUseIDs, reason, false)
+	return applyEviction(msgs, toolUseIDs, reason, evictTriggerSelf, false)
 }
 
 // ReplayEviction carries out a stored "applied" event on a rebuilt history. It
 // replaces every result the event names without weighing it again: the live
 // loop did, on text the stored copy may hold masked, which has another length.
 func ReplayEviction(msgs []providers.Message, applied providers.ContextEvictEventInfo) []providers.Message {
-	out, _, _ := applyEviction(msgs, applied.ToolUseIDs, applied.Reason, true)
+	out, _, _ := applyEviction(msgs, applied.ToolUseIDs, applied.Reason, applied.Trigger, true)
 	return out
 }
 
-func applyEviction(msgs []providers.Message, toolUseIDs []string, reason string, weighed bool) ([]providers.Message, []string, int) {
+func applyEviction(msgs []providers.Message, toolUseIDs []string, reason, trigger string, weighed bool) ([]providers.Message, []string, int) {
 	refs := map[string]toolResultRef{}
 	for _, r := range evictableResults(msgs) {
 		refs[r.id] = r
@@ -346,7 +377,8 @@ func applyEviction(msgs []providers.Message, toolUseIDs []string, reason string,
 		if !ok || r.evicted {
 			continue
 		}
-		chars, shrinks := r.frees(reason)
+		stub := evictStubFor(trigger, r.tool, r.input, reason)
+		chars, shrinks := r.freesWith(stub)
 		if !shrinks && !weighed {
 			continue
 		}
@@ -360,7 +392,7 @@ func applyEviction(msgs []providers.Message, toolUseIDs []string, reason string,
 			out[r.msg].Content = append([]providers.ContentBlock(nil), out[r.msg].Content...)
 		}
 		b := &out[r.msg].Content[r.block]
-		b.Text = EvictStub(r.tool, r.input, reason)
+		b.Text = stub
 		b.Images = nil
 		// The stub is the runtime's text around the model's own words, and
 		// what made the result untrusted is gone: fenced, it would read as
@@ -466,7 +498,7 @@ func (p PendingEvictions) apply(msgs []providers.Message) ([]providers.Message, 
 		}
 		p = rest
 		var freed int
-		if msgs, ids, freed = ApplyEviction(msgs, ids, reason); len(ids) > 0 {
+		if msgs, ids, freed = applyEviction(msgs, ids, reason, trigger, false); len(ids) > 0 {
 			infos = append(infos, providers.ContextEvictEventInfo{Phase: providers.ContextEvictApplied,
 				ToolUseIDs: ids, Reason: reason, Trigger: trigger, FreedChars: freed})
 		}
@@ -855,20 +887,38 @@ func (s *runState) evictAtBoundary() {
 	t := s.evictTiming()
 	t.rewritten, s.historyRewritten = s.historyRewritten, false
 	pending := s.evictor.pendingIn(s.messages)
-	if len(pending) == 0 || s.opts.Provider.ID() == codeJSProviderID {
+	policy := s.opts.Context.Evict
+	// A result that repeats an earlier one goes first and never waits: it
+	// arrived after the last model call, so no cache holds it yet.
+	if policy.DedupeSame() {
+		if same := sameResultEvictions(s.messages, pending); len(same) > 0 {
+			s.carryOutEvictions(same, nil)
+		}
+	}
+	// What the policy picks is worked out again at every boundary, from the
+	// history alone, so it needs no record until it is applied.
+	all := append(append(PendingEvictions(nil), pending...), policyEvictions(s.messages, policy, s.callReadsOnly, pending)...)
+	if len(all) == 0 {
 		return
 	}
-	t = t.weigh(s.messages, pending)
-	if !evictionsDue(t) {
+	if !evictionsDue(t.weigh(s.messages, all)) {
 		return
 	}
-	msgs, infos := pending.apply(s.messages)
+	s.carryOutEvictions(all, pending)
+}
+
+// carryOutEvictions replaces the results of all in the history and records
+// it. asked are those of all the agent asked for, now settled.
+func (s *runState) carryOutEvictions(all, asked PendingEvictions) {
+	before := evictTokens(s.messages)
+	msgs, infos := all.apply(s.messages)
+	saved := before - evictTokens(msgs)
 	s.messages = msgs
-	s.evictor.applied(msgs, pending, infos)
+	s.evictor.applied(msgs, asked, infos)
 	// What the provider measured less what left, not a new estimate: chars/4
 	// runs low on code and JSON, and the gate that follows decides on this.
 	used := s.lastCtxTokens + s.pendingTokens
-	s.lastCtxTokens = min(used, max(used-t.saved, estimatePromptTokens(s.preambleTokens, msgs)))
+	s.lastCtxTokens = min(used, max(used-saved, estimatePromptTokens(s.preambleTokens, msgs)))
 	s.pendingTokens = 0 // counted in now
 	for _, info := range infos {
 		s.emit(providers.Event{Type: providers.EventContextEvict, ContextEvict: &info})

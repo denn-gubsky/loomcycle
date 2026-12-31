@@ -66,3 +66,54 @@ func TestAgentDef_CreateChangingOnlyContextRecallIsANewVersion(t *testing.T) {
 		t.Errorf("a create that turns context.recall on was deduplicated: %s", second.Text)
 	}
 }
+
+// The same for the fields inside context.evict: each changes what a run
+// evicts, so a create that changes only one is new content.
+func TestSignFromMergedDef_EveryEvictFieldIsContent(t *testing.T) {
+	base := staticToMergedDef(config.AgentDef{Tier: "middle", SystemPrompt: "s", Tools: []string{"Read"}})
+	base.Context = &config.Context{Evict: &config.ContextEvict{}}
+	seen := map[string]string{"": signFromMergedDef("a", base)}
+	check := func(name string, ev *config.ContextEvict) {
+		t.Helper()
+		def := base
+		def.Context = &config.Context{Evict: ev}
+		got := signFromMergedDef("a", def)
+		for other, h := range seen {
+			if h == got {
+				t.Errorf("context.evict.%s hashes like %q: a create changing only it would be deduplicated", name, other)
+			}
+		}
+		seen[name] = got
+	}
+	set := func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer:
+			p := reflect.New(v.Type().Elem())
+			switch p.Elem().Kind() {
+			case reflect.String:
+				p.Elem().SetString("now")
+			case reflect.Int:
+				p.Elem().SetInt(7)
+			case reflect.Bool:
+				p.Elem().SetBool(true)
+			}
+			v.Set(p)
+		case reflect.Slice:
+			v.Set(reflect.ValueOf([]string{"T"}))
+		default:
+			t.Fatalf("kind %s: teach this test to set it", v.Kind())
+		}
+	}
+	typ := reflect.TypeOf(config.ContextEvict{})
+	for i := 0; i < typ.NumField(); i++ {
+		ev := &config.ContextEvict{}
+		set(reflect.ValueOf(ev).Elem().Field(i))
+		check(typ.Field(i).Name, ev)
+	}
+	rt := reflect.TypeOf(config.ContextEvictToolResults{})
+	for i := 0; i < rt.NumField(); i++ {
+		r := &config.ContextEvictToolResults{}
+		set(reflect.ValueOf(r).Elem().Field(i))
+		check("tool_results."+rt.Field(i).Name, &config.ContextEvict{ToolResults: r})
+	}
+}

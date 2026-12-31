@@ -309,3 +309,46 @@ func TestReplayTranscriptEvictions_RequestBeforeItsRoundsResults(t *testing.T) {
 		t.Errorf("the eviction moved to the later result: %+v", carry.Pending)
 	}
 }
+
+// The same for what the runtime evicts on its own: a repeated call's stub and
+// a result the policy took out are rebuilt from their events alone, each with
+// the wording its trigger wrote.
+func TestContinuation_ReplaysAutomaticEvictionsByteForByte(t *testing.T) {
+	prov := &evictScriptProvider{turns: [][]providers.Event{
+		evictCallTurn("tu_1", "Big", `{"path": "/a", "op": "read"}`),
+		evictCallTurn("tu_2", "Big", `{"op": "read", "path": "/a"}`),
+		evictCallTurn("tu_3", "Evict", `{}`),
+	}}
+	cfg := evictTestConfig()
+	one, zero, size := 1, 0, 1000
+	def := cfg.Agents["default"]
+	def.Context = &config.Context{Evict: &config.ContextEvict{ToolResults: &config.ContextEvictToolResults{
+		OlderThanCalls: &one, MinChars: &size, KeepLast: &zero}}}
+	cfg.Agents["default"] = def
+	srv, _ := makeServerWithTools(t, prov, cfg, []tools.Tool{
+		evictTestTool{"Big", func(context.Context) string { return strings.Repeat("x", 5000) }},
+		evictTestTool{"Evict", func(context.Context) string { return "ok" }}})
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
+	var sessionID string
+	if err := srv.RunOnce(ctx, runner.RunInput{Agent: "default", Segments: evictSegs("go")}, runner.RunCallbacks{
+		OnRegistered: func(_, _, sid, _ string) { sessionID = sid }}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.RunOnce(ctx, runner.RunInput{Agent: "default", SessionID: sessionID, Segments: evictSegs("more")}, runner.RunCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	reqs := prov.requests()
+	if len(reqs) != 5 {
+		t.Fatalf("%d model calls, want 5", len(reqs))
+	}
+	live, replayed := sentBlocks(reqs[3].Messages), sentBlocks(reqs[4].Messages)
+	if got := toolResultFor(sentBlocks(reqs[2].Messages), "tu_2"); !strings.HasPrefix(got, "[same result as an earlier call of Big ") {
+		t.Fatalf("premise: the repeat reached the model as %.120q", got)
+	}
+	if got := toolResultFor(live, "tu_1"); !strings.Contains(got, "Reason: older than 1 model calls.") {
+		t.Fatalf("premise: the policy left the first result as %.200q", got)
+	}
+	if len(replayed) < len(live) || !reflect.DeepEqual(replayed[:len(live)], live) {
+		t.Errorf("the rebuilt history differs from the live one:\n got  %+v\n want %+v", replayed, live)
+	}
+}
