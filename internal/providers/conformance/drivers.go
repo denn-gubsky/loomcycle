@@ -71,7 +71,6 @@ var (
 const (
 	noMarkerNeeded = "a clean end without the finish marker is reported as done (H2)"
 	errorIgnored   = "an error frame is skipped, and the end of the body is reported as done (H3)"
-	idleMayBeLost  = "the terminal event is sent under the context the idle timer has just cancelled, so it may be dropped (H1)"
 )
 
 // openaiGaps are the gaps of every driver on the OpenAI dialect: they share
@@ -83,7 +82,6 @@ func openaiGaps() map[Case]Gap {
 		EOFAfterText:   {Why: noMarkerNeeded},
 		EOFAfterTool:   {Why: noMarkerNeeded},
 		EOFInTool:      {Why: noMarkerNeeded},
-		Idle:           {Why: idleMayBeLost, Sometimes: true},
 	}
 }
 
@@ -101,7 +99,6 @@ func Entries() []Entry {
 				EOFAfterText:   {Why: noMarkerNeeded},
 				EOFAfterTool:   {Why: noMarkerNeeded},
 				EOFInTool:      {Why: noMarkerNeeded},
-				Idle:           {Why: idleMayBeLost, Sometimes: true},
 			},
 		},
 		{
@@ -140,7 +137,6 @@ func Entries() []Entry {
 				ErrorAfterText: {Why: errorIgnored},
 				EOFAfterText:   {Why: noMarkerNeeded},
 				EOFAfterTool:   {Why: noMarkerNeeded},
-				Idle:           {Why: idleMayBeLost, Sometimes: true},
 			},
 		},
 		{
@@ -148,9 +144,6 @@ func Entries() []Entry {
 			Dirs:       []string{"ollama-chat"},
 			ErrorFrame: `{"error":"llama runner process has terminated: signal: killed"}` + "\n", ErrorStatus: 500,
 			Reasoning: true,
-			Gaps: map[Case]Gap{
-				Idle: {Why: idleMayBeLost, Sometimes: true},
-			},
 		},
 	}
 }

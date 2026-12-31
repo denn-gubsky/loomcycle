@@ -232,7 +232,8 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	out := make(chan providers.Event, 16)
 	go func() {
 		defer cancelStream(nil)
-		streamEvents(streamCtx, d.id, resp.Body, out, req.Model, credSource, credScopeID, req.OnPartialUsage)
+		defer close(out)
+		streamEvents(providers.NewEventStream(ctx, streamCtx, d.id, out), resp.Body, req.Model, credSource, credScopeID, req.OnPartialUsage)
 	}()
 	return out, nil
 }
@@ -588,18 +589,10 @@ type chunkUsage struct {
 	ThoughtsTokenCount int `json:"thoughtsTokenCount"`
 }
 
-func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, out chan<- providers.Event, requestModel, credSource, credScopeID string, onPartial func(providers.Usage)) {
+func streamEvents(stream *providers.EventStream, body io.ReadCloser, requestModel, credSource, credScopeID string, onPartial func(providers.Usage)) {
 	defer body.Close()
-	defer close(out)
 
-	send := func(ev providers.Event) bool {
-		select {
-		case out <- ev:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	}
+	send := stream.Send
 
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -673,7 +666,7 @@ func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, ou
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		send(providers.NewStreamReadError(ctx, providerID, err).Event())
+		stream.ReadFailed(err)
 		return
 	}
 

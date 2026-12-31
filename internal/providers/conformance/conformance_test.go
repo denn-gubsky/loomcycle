@@ -53,7 +53,7 @@ func TestDrivers_KeepTheStreamContract(t *testing.T) {
 				switch {
 				case len(bad) > 0 && !known:
 					t.Errorf("breaks the stream contract:\n  %s", strings.Join(bad, "\n  "))
-				case len(bad) == 0 && known && !gap.Sometimes:
+				case len(bad) == 0 && known:
 					t.Errorf("handled now: delete its line from the driver's Gaps (%s)", gap.Why)
 				}
 			})

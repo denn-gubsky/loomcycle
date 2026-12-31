@@ -623,7 +623,8 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	out := make(chan providers.Event, 16)
 	go func() {
 		defer cancelStream(nil)
-		streamEvents(streamCtx, d.providerID, resp.Body, out, len(req.Tools) > 0, window.advertise, credSource, credScopeID)
+		defer close(out)
+		streamEvents(providers.NewEventStream(ctx, streamCtx, d.providerID, out), resp.Body, len(req.Tools) > 0, window.advertise, credSource, credScopeID)
 	}()
 	return out, nil
 }
@@ -929,21 +930,10 @@ type chunkToolCallFn struct {
 
 // maxCtx is the window the caller resolved for this call (ctxWindow.advertise)
 // and stamped on usage.MaxContextTokens; 0 → not stamped.
-func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, out chan<- providers.Event, wantTools bool, maxCtx int, credSource, credScopeID string) {
+func streamEvents(stream *providers.EventStream, body io.ReadCloser, wantTools bool, maxCtx int, credSource, credScopeID string) {
 	defer body.Close()
-	defer close(out)
 
-	// send respects ctx so a cancelled request doesn't leak this goroutine on
-	// a full unread channel. Returns false if ctx ended; callers should return
-	// immediately so defer close(out) fires and the consumer's range exits.
-	send := func(ev providers.Event) bool {
-		select {
-		case out <- ev:
-			return true
-		case <-ctx.Done():
-			return false
-		}
-	}
+	send := stream.Send
 
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
@@ -999,6 +989,7 @@ func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, ou
 		}
 		var c chunk
 		if err := json.Unmarshal(line, &c); err != nil {
+			stream.SkippedFrame(err)
 			continue
 		}
 		// In-stream error frame ({"error":"..."} with no done:true). Flush any
@@ -1008,7 +999,7 @@ func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, ou
 		// with truncated/empty output (no error, no fallback).
 		if c.Error != "" {
 			_ = flushText()
-			send(providers.NewStreamProviderError(providerID, inStreamStatus(c.Error), "ollama: "+c.Error).Event())
+			stream.ProviderFailed(inStreamStatus(c.Error), "ollama: "+c.Error)
 			return
 		}
 		if model == "" && c.Model != "" {
@@ -1083,7 +1074,7 @@ func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, ou
 		// wire delivered aren't silently dropped on mid-stream read
 		// failure. Mirrors the openai driver's same-position flush.
 		_ = flushText()
-		send(providers.NewStreamReadError(ctx, providerID, err).Event())
+		stream.ReadFailed(err)
 		return
 	}
 	// A clean EOF with no done:true frame: the server closed the body before
@@ -1092,7 +1083,7 @@ func streamEvents(ctx context.Context, providerID string, body io.ReadCloser, ou
 	// empty end_turn and the run completed with no text and no error.
 	if !sawDone {
 		_ = flushText()
-		send(providers.NewStreamTruncated(providerID, "ollama: the response stream ended without a done frame (the model did not finish)").Event())
+		stream.Truncated("ollama: the response stream ended without a done frame (the model did not finish)")
 		return
 	}
 
