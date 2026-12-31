@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/denn-gubsky/loomcycle/internal/api/bodydeadline"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -40,14 +41,10 @@ var errRunPanicked = errors.New("the run ended on an internal error")
 const defaultBodySizeLimitBytes = 1 << 20 // 1 MiB
 
 // defaultBodyReadTimeout bounds how long a delivery's body may take to arrive,
-// from the moment the receiver starts reading it. The server sets no
-// ReadTimeout (SSE and long run requests share it), so without this a sender
-// that declares a body and stalls would hold a goroutine and a connection for
-// as long as it likes. 30 s is generous for real senders: GitHub gives up on
-// a delivery after 10 s, and the request limit (16 MiB by default) arrives in
-// well under 30 s on any link a webhook sender uses. The same for every name,
-// so it tells nothing about which exist.
-const defaultBodyReadTimeout = 30 * time.Second
+// from the moment the receiver starts reading it: what every unauthenticated
+// POST allows. GitHub gives up on a delivery after 10 s. The same for every
+// name, so it tells nothing about which exist.
+const defaultBodyReadTimeout = bodydeadline.Default
 
 // defaultRequestCapBytes is the server's request limit when
 // LOOMCYCLE_MAX_REQUEST_BYTES is unset; the HTTP server uses the same default.
@@ -88,10 +85,8 @@ func (rec *Receiver) bodyLimit(wd config.Webhook) int64 {
 // body to an unknown name costs no memory. ok is false when the body was not
 // kept: unknown, unreadable, or over keep.
 func (rec *Receiver) readDelivery(w http.ResponseWriter, r *http.Request, keep int64) (body []byte, ok bool) {
-	// A deadline on the body, the same for every name. A transport that
-	// cannot set one (a test recorder) reports ErrNotSupported; nothing to
-	// bound there.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(rec.bodyReadTimeout))
+	// The same for every name.
+	bodydeadline.Set(w, r, rec.bodyReadTimeout)
 	rd := http.MaxBytesReader(w, r.Body, rec.requestCap())
 	var read []byte
 	if keep > 0 {

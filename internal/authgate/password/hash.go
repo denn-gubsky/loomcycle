@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -47,6 +48,12 @@ const (
 // store hashes a database reader could attack offline.
 var ErrNoPepper = errors.New("password: no pepper configured (set LOOMCYCLE_SECRET_KEY)")
 
+// ErrBusy: as many checks are waiting as may wait. Nothing was hashed. Verify
+// and Dummy both return it, and a caller must give it one answer wherever it
+// comes from: a Dummy whose ErrBusy is dropped would answer a login nobody has
+// differently from one somebody has.
+var ErrBusy = errors.New("password: too many checks are waiting")
+
 type pepper struct {
 	key []byte
 	kid string
@@ -70,11 +77,22 @@ type Hasher struct {
 	cur, prev pepper
 	params    Params
 	sem       chan struct{}
+	waiting   atomic.Int64
 }
 
-// maxConcurrentHashes bounds the memory Argon2 can hold at once (19 MiB
-// each). Callers beyond it wait (or give up when their context ends).
-const maxConcurrentHashes = 8
+const (
+	// maxConcurrentHashes bounds the memory Argon2 can hold at once (19 MiB
+	// each). Callers beyond it wait (or give up when their context ends).
+	maxConcurrentHashes = 8
+	// maxWaitingChecks bounds how many checks of a password (Verify, Dummy)
+	// wait; the next is ErrBusy. A hash takes tens of milliseconds, so the
+	// last of a full queue starts after eight rounds, well under a second: a
+	// burst of real sign-ins gets through, and a flood is refused instead of
+	// making everyone wait longer and longer. Hash is not counted: it stores
+	// a new password for someone a link or a session let in, perhaps with a
+	// recovery code that is spent by then.
+	maxWaitingChecks = 8 * maxConcurrentHashes
+)
 
 // NewHasher builds a hasher over the current pepper and, during a key
 // rotation, the previous one. A nil current pepper is ErrNoPepper.
@@ -92,7 +110,20 @@ func NewHasher(current, previous []byte) (*Hasher, error) {
 // PepperKID is the id of the pepper new hashes are keyed by.
 func (h *Hasher) PepperKID() string { return h.cur.kid }
 
-func (h *Hasher) acquire(ctx context.Context) error {
+// acquire takes one of the hasher's places, waiting for it; a check is refused
+// with ErrBusy instead when enough of them wait already.
+func (h *Hasher) acquire(ctx context.Context, check bool) error {
+	select {
+	case h.sem <- struct{}{}:
+		return nil
+	default:
+	}
+	if check {
+		defer h.waiting.Add(-1)
+		if h.waiting.Add(1) > maxWaitingChecks {
+			return ErrBusy
+		}
+	}
 	select {
 	case h.sem <- struct{}{}:
 		return nil
@@ -103,8 +134,8 @@ func (h *Hasher) acquire(ctx context.Context) error {
 
 func (h *Hasher) release() { <-h.sem }
 
-func (h *Hasher) digest(ctx context.Context, p pepper, password string, salt []byte, prm Params) ([]byte, error) {
-	if err := h.acquire(ctx); err != nil {
+func (h *Hasher) digest(ctx context.Context, check bool, p pepper, password string, salt []byte, prm Params) ([]byte, error) {
+	if err := h.acquire(ctx, check); err != nil {
 		return nil, err
 	}
 	raw := argon2.IDKey([]byte(password), salt, prm.Time, prm.MemoryKiB, prm.Threads, keyLen)
@@ -124,7 +155,7 @@ func (h *Hasher) Hash(ctx context.Context, password string) (phc, kid string, er
 	if _, err := rand.Read(salt); err != nil {
 		return "", "", err
 	}
-	d, err := h.digest(ctx, h.cur, password, salt, h.params)
+	d, err := h.digest(ctx, false, h.cur, password, salt, h.params)
 	if err != nil {
 		return "", "", err
 	}
@@ -143,7 +174,7 @@ func (h *Hasher) Verify(ctx context.Context, password, phc, kid string) (ok, reh
 		// answers in the same time as a wrong password.
 		return false, false, h.Dummy(ctx, password)
 	}
-	got, err := h.digest(ctx, p, password, salt, prm)
+	got, err := h.digest(ctx, true, p, password, salt, prm)
 	if err != nil {
 		return false, false, err
 	}
@@ -161,7 +192,7 @@ func (h *Hasher) Dummy(ctx context.Context, password string) error {
 		password = password[:MaxPasswordBytes]
 	}
 	var salt [saltLen]byte
-	_, err := h.digest(ctx, h.cur, password, salt[:], h.params)
+	_, err := h.digest(ctx, true, h.cur, password, salt[:], h.params)
 	return err
 }
 
