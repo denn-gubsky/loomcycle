@@ -6226,11 +6226,17 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 	}
 	flushAssistant()
 	flushPendingTools()
-	carry := loop.EvictionCarry{Pending: pendingEvicts.In(messages)}
-	if len(carry.Pending) > 0 {
+	return messages, evictionCarryOf(pendingEvicts.In(messages), events)
+}
+
+// evictionCarryOf is what a run rebuilt from events carries on of its pending
+// evictions.
+func evictionCarryOf(pending loop.PendingEvictions, events []store.Event) loop.EvictionCarry {
+	carry := loop.EvictionCarry{Pending: pending}
+	if len(pending) > 0 {
 		carry.LastCall = lastModelCall(events)
 	}
-	return messages, carry
+	return carry
 }
 
 // lastModelCall reads the last model call of a transcript from its usage rows.
