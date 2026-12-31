@@ -631,6 +631,22 @@ transaction. It is safe to run again: a run cut short resumes where it stopped.
 the legacy names and sets version 1, under the same rules. Run it before you
 downgrade to a loomcycle version without per-installation names.
 
+**Scopes that hold only an unedited profile.** Servers up to v1.197 wrote a User
+Profile for every new user, and with it two schemas, two roles and all the
+document tables. `loomcycle sqlmem drop-empty-profiles --config <yaml>` lists the
+user scopes that hold nothing else; add `--apply` to drop them. The profile reads
+the same afterwards, from the template.
+
+- Stop every server first, as for the commands above, and back up both databases:
+  a dropped scope cannot be brought back.
+- A scope is dropped only when its one document is `/memory/user_root`, every
+  section is at its first revision and equal to a template a server shipped (with
+  the user's current display name, or none), and there is no other row and no
+  table of the agent's. Any other scope is kept, with the reason.
+- The user's key/value memory is not in the scope and is not touched.
+- After an interruption, run it again.
+- An agent with `memory_roots: force` writes the profile again at the user's next run.
+
 **A copied SQL Memory database.** A database restored as a second deployment's
 keeps the first one's installation id, so the two derive the same names again.
 Run `loomcycle sqlmem new-installation` against the copy, with the copy's servers

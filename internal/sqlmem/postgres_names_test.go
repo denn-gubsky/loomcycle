@@ -475,6 +475,7 @@ func TestPostgres_RenameCommandsRefuseWhileAServerIsLive(t *testing.T) {
 		"migrate-names":        func() error { _, err := MigrateNames(ctx, s.dsn, false, NamesOptions{ForceStale: true}); return err },
 		"migrate-names --down": func() error { _, err := MigrateNames(ctx, s.dsn, true, NamesOptions{ForceStale: true}); return err },
 		"new-installation":     func() error { _, err := NewInstallation(ctx, s.dsn, NamesOptions{ForceStale: true}); return err },
+		"drop-empty-profiles":  func() error { _, err := CheckServersStopped(ctx, s.dsn, NamesOptions{ForceStale: true}); return err },
 	} {
 		if err := run(); !errors.Is(err, ErrServersRunning) {
 			t.Errorf("%s with a live server: err = %v, want ErrServersRunning", name, err)

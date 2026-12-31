@@ -210,6 +210,35 @@ func (c *namesCmd) begin(ctx context.Context, opt NamesOptions) (bool, error) {
 	return true, tx.Commit()
 }
 
+// CheckServersStopped refuses, with ErrServersRunning, while a server is running
+// against the SQL Memory database, as the rename commands do. It returns the stale
+// markers it cleared under opt.ForceStale. For an offline command that then opens the
+// database as a server would.
+func CheckServersStopped(ctx context.Context, dsn string, opt NamesOptions) (cleared []string, err error) {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("sqlmem: parse SQL Memory DSN: %w", err)
+	}
+	admin := stdlib.OpenDB(*cfg)
+	defer func() { _ = admin.Close() }()
+	if err := ensureMetaTable(ctx, admin); err != nil {
+		return nil, fmt.Errorf("sqlmem: meta tables: %w", err)
+	}
+	tx, err := admin.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, pgMetaLockSQL); err != nil {
+		return nil, err
+	}
+	c := &namesCmd{admin: admin, report: &NamesReport{}}
+	if err := c.checkMarkers(ctx, tx, opt); err != nil {
+		return nil, err
+	}
+	return c.report.StaleCleared, tx.Commit()
+}
+
 // checkMarkers refuses while a server is live; a stale marker refuses too
 // unless opt.ForceStale, which deletes the stale ones.
 func (c *namesCmd) checkMarkers(ctx context.Context, tx *sql.Tx, opt NamesOptions) error {
