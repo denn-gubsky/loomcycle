@@ -753,6 +753,16 @@ func (b *postgresBackend) restorePlanes(ctx context.Context, key ScopeKey, agent
 		}
 		planes = append(planes, plane{schema, role, p.dump})
 	}
+	// The dump's tables may have an older shape than the stamp vouches for, or be
+	// document tables from before the split, which land on the agent plane and
+	// wait there for provisioning to move them.
+	docSchema, _, err := b.names.names(docKey)
+	if err != nil {
+		return err
+	}
+	if err := b.unstampSchema(ctx, docSchema); err != nil {
+		return err
+	}
 	var loads []*pgLoad
 	for _, p := range planes {
 		sc, err := b.acquireScope(p.role)
