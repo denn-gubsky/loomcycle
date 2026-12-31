@@ -93,13 +93,6 @@ func Entries() []Entry {
 			Dirs:       []string{"anthropic-messages"},
 			ErrorFrame: "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n", ErrorStatus: 529,
 			Reasoning: true,
-			Gaps: map[Case]Gap{
-				ErrorFirst:     {Why: "a done event follows the error event"},
-				ErrorAfterText: {Why: "a done event follows the error event"},
-				EOFAfterText:   {Why: noMarkerNeeded},
-				EOFAfterTool:   {Why: noMarkerNeeded},
-				EOFInTool:      {Why: noMarkerNeeded},
-			},
 		},
 		{
 			Driver: "openai", Dialect: openaiChat, Model: "gpt-4o-mini",
