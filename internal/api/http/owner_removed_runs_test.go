@@ -56,7 +56,7 @@ func seedOwnedLiveRun(t *testing.T, s *Server, st store.Store, tenant, user, age
 	run := seedOwnedRunRow(t, st, tenant, user, agentID)
 	ctx, stop := context.WithCancelCause(context.Background())
 	t.Cleanup(func() { stop(nil) })
-	if err := s.cancelReg.Register(cancel.Entry{AgentID: agentID, RunID: run.ID, SessionID: run.SessionID, UserID: user}, stop); err != nil {
+	if _, err := s.cancelReg.Register(cancel.Entry{AgentID: agentID, RunID: run.ID, SessionID: run.SessionID, UserID: user}, stop); err != nil {
 		t.Fatal(err)
 	}
 	return liveRun{run: run, ctx: ctx}

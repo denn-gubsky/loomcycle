@@ -171,7 +171,7 @@ func TestHandleRuns_EveryEndOfAnIdleChatLeavesNoSlotHeld(t *testing.T) {
 		g := newGoldenServer(t, goldenOpts{maxRuns: 1})
 		// Known to the cancel registry only, so the run finds its agent_id
 		// taken after it was admitted.
-		if err := g.srv.cancelReg.Register(cancel.Entry{AgentID: "a_taken", RunID: "r_other"}, func(error) {}); err != nil {
+		if _, err := g.srv.cancelReg.Register(cancel.Entry{AgentID: "a_taken", RunID: "r_other"}, func(error) {}); err != nil {
 			t.Fatal(err)
 		}
 		r := g.post("/v1/runs", goldenRunBody("term", "hi", `"interactive":true,"agent_id":"a_taken"`))

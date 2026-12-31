@@ -22,7 +22,7 @@ func liveRunCtx(t *testing.T, srv *Server, agentID, runID, parentAgentID string)
 	}
 	ctx, stop := context.WithCancelCause(context.Background())
 	t.Cleanup(func() { stop(nil) })
-	if err := srv.cancelReg.Register(cancel.Entry{AgentID: agentID, RunID: runID, ParentAgentID: parentAgentID}, stop); err != nil {
+	if _, err := srv.cancelReg.Register(cancel.Entry{AgentID: agentID, RunID: runID, ParentAgentID: parentAgentID}, stop); err != nil {
 		t.Fatal(err)
 	}
 	return ctx

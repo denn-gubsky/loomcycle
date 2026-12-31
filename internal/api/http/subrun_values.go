@@ -395,10 +395,10 @@ func clearSpawnerStamps(subRunCtx context.Context, subIdentity store.RunIdentity
 	return subRunCtx
 }
 
-// registerSubRunCancel enters the child in the cancel registry and reports
-// whether it is registered.
-func (s *Server) registerSubRunCancel(subAgentID, subRunID, subSessionID string, parentIdentity tools.RunIdentityValue, subCancelFn context.CancelCauseFunc) bool {
-	regErr := s.cancelReg.Register(cancel.Entry{
+// registerSubRunCancel enters the child in the cancel registry and returns what
+// takes it out again: a no-op when it could not be registered.
+func (s *Server) registerSubRunCancel(subAgentID, subRunID, subSessionID string, parentIdentity tools.RunIdentityValue, subCancelFn context.CancelCauseFunc) (release func()) {
+	release, regErr := s.cancelReg.Register(cancel.Entry{
 		AgentID:       subAgentID,
 		RunID:         subRunID,
 		SessionID:     subSessionID,
@@ -406,14 +406,13 @@ func (s *Server) registerSubRunCancel(subAgentID, subRunID, subSessionID string,
 		ParentAgentID: parentIdentity.AgentID,
 		StartedAt:     time.Now(),
 	}, subCancelFn)
-	registered := false
 	if regErr != nil {
 		// A duplicate-active collision is essentially impossible here
 		// (subAgentID is freshly generated); log and continue without
 		// registering rather than fail the run for a registry hiccup.
 		slog.Warn("cancel registry: sub-agent register failed", "agent_id", subAgentID, "err", regErr)
+		release = func() {}
 	} else {
-		registered = true
 		// Checked again now it is registered (cancelIfOwnerRemoved): a
 		// removal of the user between the spawn's first check and here
 		// either lists this child or is seen now, and the child ends at
@@ -422,7 +421,7 @@ func (s *Server) registerSubRunCancel(subAgentID, subRunID, subSessionID string,
 		// who is gone.
 		s.cancelIfOwnerRemoved(context.Background(), parentIdentity.TenantID, parentIdentity.UserID, subAgentID, subRunID, time.Now())
 	}
-	return registered
+	return release
 }
 
 // publishSubRunStart publishes the child's running state and returns the
@@ -675,17 +674,15 @@ func (s *Server) stampChildRunCtx(subCtx context.Context, childGrant tools.Child
 
 // subRunCleanup is the child's teardown, which its caller owns once the
 // start succeeds.
-func (s *Server) subRunCleanup(subRunID, subAgentID string, registered bool, deregSubGate func(), subRunSpan trace.Span, subCancelFn context.CancelCauseFunc) func() {
+func (s *Server) subRunCleanup(subRunID string, releaseCancel func(), deregSubGate func(), subRunSpan trace.Span, subCancelFn context.CancelCauseFunc) func() {
 	// cleanup fires the SAME releases as the guarded error-defers above, in the
 	// SAME order runSubAgent's original defers ran LIFO (deregSubGate →
-	// subRunSpan.End → cancelReg.Deregister when registered → subCancelFn).
+	// subRunSpan.End → releaseCancel → subCancelFn).
 	cleanup := func() {
 		s.releaseUserScopeLatch(subRunID)
 		deregSubGate()
 		subRunSpan.End()
-		if registered {
-			s.cancelReg.Deregister(subAgentID)
-		}
+		releaseCancel()
 		subCancelFn(nil)
 	}
 	return cleanup

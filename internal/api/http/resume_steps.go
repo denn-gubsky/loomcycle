@@ -83,9 +83,11 @@ type resumeAttempt struct {
 
 	hold *sessionHold
 
-	runCtx    context.Context
-	cancelFn  context.CancelCauseFunc
-	rootRunID string
+	runCtx   context.Context
+	cancelFn context.CancelCauseFunc
+	// releaseCancel gives back this run's own cancel registry entry.
+	releaseCancel func()
+	rootRunID     string
 	// rootUnknown: rootRunID is this run's own id because its ancestry could
 	// not be followed.
 	rootUnknown bool
@@ -672,7 +674,7 @@ func (r *resumeAttempt) registerCancel() error {
 	// Claim the run in the cancel registry. ErrInUse ⇒ another resume in this
 	// process claimed it between the liveness check above and here (a double
 	// restore, or boot racing a restore) — that copy runs, this one stops.
-	regErr := s.cancelReg.Register(cancel.Entry{
+	releaseCancel, regErr := s.cancelReg.Register(cancel.Entry{
 		AgentID:   run.AgentID,
 		RunID:     run.ID,
 		SessionID: run.SessionID,
@@ -692,13 +694,14 @@ func (r *resumeAttempt) registerCancel() error {
 		}
 		return fmt.Errorf("cancel registry: %w", regErr)
 	}
+	r.releaseCancel = releaseCancel
 	// Checked again now it is registered: a removal of its user that came
 	// after the check in endIfOrphaned either lists it now or is seen here.
 	// As there, a fault reading the owner leaves the run paused for the next
 	// pass, and a removed owner's run is ended, not resumed.
 	reason, err := s.ownerRemovedReason(r.ctx, run.TenantID, run.UserID, run.StartedAt)
 	if err != nil || reason != "" {
-		s.cancelReg.Deregister(run.AgentID)
+		releaseCancel()
 		runSpan.End()
 		cancelFn(nil)
 		if err != nil {
@@ -1065,7 +1068,7 @@ func (r *resumeAttempt) launch() {
 			residentDone("failed", nil) // a no-op once the loop's end has filed it
 			deregSteer()
 			deregGate()
-			s.cancelReg.Deregister(run.AgentID)
+			r.releaseCancel()
 			runSpan.End()
 			cancelFn(nil)
 			hold.release() // and untracks the run (onRelease)
