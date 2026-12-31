@@ -52,10 +52,11 @@ func (floodProvider) Call(ctx context.Context, _ providers.Request) (<-chan prov
 	ch := make(chan providers.Event)
 	go func() {
 		defer close(ch)
-		text := strings.Repeat("x", 256<<10)
-		for i := 0; i <= 64; i++ { // 16 MiB, then the turn's end
+		text := strings.Repeat("a word or two, ", (256<<10)/15)
+		const frames = 40 // 10 MiB; Linux gives a socket at most 4 MiB to send from
+		for i := 0; i <= frames; i++ {
 			ev := providers.Event{Type: providers.EventText, Text: text}
-			if i == 64 {
+			if i == frames { // the turn's end
 				ev = providers.Event{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{}}
 			}
 			select {
@@ -96,11 +97,15 @@ func stalledRun(t *testing.T, extra string) (ts *httptest.Server, st store.Store
 		_ = conn.(*net.TCPConn).SetLinger(0)
 		_ = conn.Close()
 	})
-	_ = conn.(*net.TCPConn).SetReadBuffer(4 << 10)
 	body := goldenRunBody("default", "hi", extra)
-	fmt.Fprintf(conn, "POST /v1/runs HTTP/1.1\r\nHost: t\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	// localhost: open mode answers no other name (openModeGuard).
+	fmt.Fprintf(conn, "POST /v1/runs HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
 	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 	br := bufio.NewReaderSize(conn, 1<<10)
+	// A refusal keeps the connection open, so it would read as a silent stream.
+	if status, err := br.ReadString('\n'); err != nil || !strings.Contains(status, " 200 ") {
+		t.Fatalf("the run did not start: %q, %v", status, err)
+	}
 	for {
 		line, err := br.ReadString('\n')
 		if err != nil {
@@ -139,20 +144,22 @@ func TestRuns_InteractiveRunOutlivesAClientThatStopsReading(t *testing.T) {
 	waitHandler(t, handlerDone)
 
 	deadline := time.Now().Add(20 * time.Second)
+	var cursor int64
 	for parked := false; !parked; {
-		evs, err := st.GetRunEventsSince(t.Context(), runID, 0, 1000)
+		evs, err := st.GetRunEventsSince(t.Context(), runID, cursor, 1000)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, ev := range evs {
+			cursor = ev.Seq
 			parked = parked || ev.Type == string(providers.EventAwaitingInput)
 		}
 		if !parked && time.Now().After(deadline) {
-			t.Fatalf("the run did not park after its turn (%d events stored)", len(evs))
+			t.Fatalf("the run did not park after its turn (last event seq %d)", cursor)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if run, err := st.GetRun(t.Context(), runID); err != nil || run.Status != store.RunRunning {
+	if run, err := st.GetRun(t.Context(), runID); err != nil || store.IsTerminalRunStatus(run.Status) {
 		t.Errorf("run status = %q (err %v), want it still running", run.Status, err)
 	}
 
