@@ -202,6 +202,17 @@ export function resultCard(message: string): CanonicalCard {
   return { kind: "result", message };
 }
 
+/** discardsAttempt: a model call broke after it had streamed part of its
+ *  answer, and the turn is asked for again. Read off the event as an unknown:
+ *  the installed @loomcycle/client types no such field. */
+function discardsAttempt(ev: AgentEvent): boolean {
+  const { retry, fallback } = ev as {
+    retry?: { discards_attempt?: unknown };
+    fallback?: { discards_attempt?: unknown };
+  };
+  return retry?.discards_attempt === true || fallback?.discards_attempt === true;
+}
+
 export class Conversation<TRef> {
   private live?: Live;
   private sink?: TurnSink;
@@ -217,6 +228,8 @@ export class Conversation<TRef> {
    *  what a spoken reply is made of. */
   private turnInput: TurnInput = { voice: false };
   private turnText = "";
+  /** The length of turnText before the model call in progress. */
+  private turnSettled = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
@@ -438,7 +451,7 @@ export class Conversation<TRef> {
       try {
         const client = await this.runClient();
         await client.sendRunInput(this.live.runId, forAgent);
-        if (this.live.parked) this.turnText = "";
+        if (this.live.parked) this.clearTurnText();
         this.live.parked = false;
         await this.save();
         return;
@@ -515,7 +528,7 @@ export class Conversation<TRef> {
     const live: Live = { abort, parked: false, started, markStarted };
     this.live = live;
     this.limitShown = false;
-    this.turnText = "";
+    this.clearTurnText();
     const open = () =>
       this.rec.sessionId
         ? client.continueSession({ sessionId: this.rec.sessionId, segments, interactive: true, signal: abort.signal })
@@ -568,7 +581,7 @@ export class Conversation<TRef> {
       }
     } catch (err) {
       if (!live.abort.signal.aborted && this.live === live) {
-        this.turnText = "";
+        this.clearTurnText();
         this.deps.log.error("run stream failed", {
           conversation: this.rec.conversationId,
           run: live.runId,
@@ -602,6 +615,11 @@ export class Conversation<TRef> {
         if (this.deferred.length > 0) void this.flushDeferred().catch(() => undefined);
       }
     }
+  }
+
+  private clearTurnText(): void {
+    this.turnText = "";
+    this.turnSettled = 0;
   }
 
   private canStream(): boolean {
@@ -672,6 +690,18 @@ export class Conversation<TRef> {
         return;
       case "tool_call":
         this.turn().tool(ev.tool_use?.name ?? "a tool");
+        return;
+      case "usage":
+      case "tool_result":
+        this.turnSettled = this.turnText.length;
+        this.sink?.settle();
+        return;
+      case "retry":
+      case "provider_fallback":
+        if (discardsAttempt(ev)) {
+          this.turnText = this.turnText.slice(0, this.turnSettled);
+          await this.sink?.startOver();
+        }
         return;
       case "limit":
         if (!this.limitShown && ev.limit) {
@@ -748,11 +778,11 @@ export class Conversation<TRef> {
         if (this.deferred.length > 0) void this.flushDeferred().catch(() => undefined);
         return;
       case "turn_cancelled":
-        this.turnText = "";
+        this.clearTurnText();
         await this.finishTurn("_Stopped._");
         return;
       case "error":
-        this.turnText = "";
+        this.clearTurnText();
         this.deps.log.warn("run reported an error", { conversation: this.rec.conversationId, run: live.runId });
         await this.finishTurn(`The agent stopped with an error${live.runId ? ` (run ${live.runId})` : ""}.`, true);
         return;
@@ -1007,7 +1037,7 @@ export class Conversation<TRef> {
   private speakTurn(): void {
     const text = this.turnText;
     const input = this.turnInput;
-    this.turnText = "";
+    this.clearTurnText();
     const vc = this.deps.voice;
     if (!vc || !text.trim()) return;
     const mode = this.rec.voice ?? vc.config.reply;
@@ -1275,7 +1305,7 @@ export class Conversation<TRef> {
     }
     this.deps.log.info("files: delivered", { conversation, run: live.runId, count: results.length, turns: announced ? 2 : 1 });
     this.turnInput = { voice: false };
-    if (live.parked) this.turnText = "";
+    if (live.parked) this.clearTurnText();
     live.parked = false;
     await this.save();
   }

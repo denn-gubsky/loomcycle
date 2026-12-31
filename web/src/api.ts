@@ -649,7 +649,10 @@ export interface EventPayload {
   // server). category "cancelled" is a run stopped before it finished, which
   // is not a failure.
   error_info?: { category?: string; is_retryable?: boolean; description?: string };
-  retry?: { provider?: string; attempt?: number; wait_ms?: number; reason?: string };
+  // discards_attempt: the failed call had streamed part of its answer, and
+  // that part is void (lib/attempts).
+  retry?: { provider?: string; attempt?: number; wait_ms?: number; reason?: string; discards_attempt?: boolean };
+  fallback?: { discards_attempt?: boolean };
   // interruption_pending sidecar (providers.InterruptionEventInfo): the agent
   // raised a question via the Interruption tool and is now blocked. The run's
   // SSE stream stays open and resumes once the interrupt is resolved (POST
