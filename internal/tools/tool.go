@@ -1387,11 +1387,15 @@ type ContextEvictor interface {
 
 type ctxKeyContextEvictor struct{}
 
-// WithContextEvictor puts the run's evictor on ctx. nil is a no-op.
+// WithContextEvictor puts the run's evictor on ctx.
+//
+// A nil evictor is STORED, not skipped: a sub-agent's ctx descends from its
+// parent's tool call, so skipping would leave the parent's evictor in reach of
+// a child, which could then evict from the parent's context without holding
+// the grant itself. Every loop stamps its own value, nil included. Pass a
+// literal nil, never a nil pointer of a concrete type (that would be a non-nil
+// interface).
 func WithContextEvictor(ctx context.Context, e ContextEvictor) context.Context {
-	if e == nil {
-		return ctx
-	}
 	return context.WithValue(ctx, ctxKeyContextEvictor{}, e)
 }
 
