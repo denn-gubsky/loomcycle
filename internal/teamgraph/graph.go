@@ -386,6 +386,13 @@ type Layout struct {
 	// Nodes maps a state id to its position. A state with no entry is
 	// auto-placed by the client.
 	Nodes map[string]NodePos `json:"nodes,omitempty"`
+	// Pattern names the arrangement a canvas applied to get those positions
+	// ("polygon"), so it can keep it when a state is added, and Options are
+	// that arrangement's settings ({"sides": 5}). The names are the client's:
+	// validation checks their form and nothing reads them. Options hold raw
+	// scalars, so a number comes back as it was written.
+	Pattern string                     `json:"pattern,omitempty"`
+	Options map[string]json.RawMessage `json:"options,omitempty"`
 }
 
 // NodePos is one node's canvas position (and optional size).
