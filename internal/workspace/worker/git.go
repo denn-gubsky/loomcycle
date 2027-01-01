@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -378,19 +379,51 @@ func (w *worker) gitOpen(ctx context.Context, id, dir string, raw []byte) answer
 	return jsonAnswer(workspace.GitOpenAnswer{Base: base.String()})
 }
 
-// dropGit removes a git workspace's pins and its marker, at its removal.
+// dropGit removes a git workspace's pins and its marker, at its removal. It
+// waits for the mirror.
 func (w *worker) dropGit(id string) error {
 	key := w.MirrorKeyOf(id)
-	marker := filepath.Join(w.opt.Root, id+gitMarkerSuffix)
 	if key == "" {
-		_ = os.Remove(marker)
+		_ = os.Remove(filepath.Join(w.opt.Root, id+gitMarkerSuffix))
 		return nil
 	}
-	fs, done, err := w.lockedMirrorFS(key)
+	defer w.lockMirror(key)()
+	return w.unpinLocked(id, key)
+}
+
+// dropGitSoon is dropGit for the removal the dispatcher asks at attach. That
+// runs on the goroutine that sends the heartbeats, and a fetch of another
+// workspace can hold the mirror for longer than the dispatcher waits for
+// one: the pins of a busy mirror go once it is free. The workspace is gone
+// either way; what fails here, the next start removes (dropStrayPins).
+func (w *worker) dropGitSoon(id string, log *slog.Logger) {
+	report := func(err error) {
+		if err != nil {
+			log.Warn("cannot remove the pins of a workspace the dispatcher released; the next start removes them", "workspace_id", id, "err", err)
+		}
+	}
+	key := w.MirrorKeyOf(id)
+	if key == "" {
+		report(w.dropGit(id))
+		return
+	}
+	if unlock, ok := w.tryLockMirror(key); ok {
+		defer unlock()
+		report(w.unpinLocked(id, key))
+		return
+	}
+	safego.Go(context.Background(), "workspace.worker.drop-git", func() { report(w.dropGit(id)) })
+}
+
+// unpinLocked removes workspace id's pins in mirror key, whose lock the
+// caller holds, and then its marker.
+func (w *worker) unpinLocked(id, key string) error {
+	fs, done, err := w.mirrorFS(key)
 	if err != nil {
 		return err
 	}
 	defer done()
+	w.touchMirror(key)
 	m, err := gitrepo.OpenMirror(fs)
 	if err != nil {
 		return err
@@ -398,7 +431,11 @@ func (w *worker) dropGit(id string) error {
 	if err := m.Unpin(id); err != nil {
 		return err
 	}
-	return os.Remove(marker)
+	// Gone already where another removal of the same workspace ran first.
+	if err := os.Remove(filepath.Join(w.opt.Root, id+gitMarkerSuffix)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // dropStrayPins removes, at start, the pins of workspaces this worker no

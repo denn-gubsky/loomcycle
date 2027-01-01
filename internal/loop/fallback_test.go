@@ -898,14 +898,14 @@ type downgradingRecorder struct {
 	*recordingProvider
 }
 
-func (d *downgradingRecorder) NonThinkingSibling(model string) (string, bool) {
+func (d *downgradingRecorder) NonThinkingSibling(model, effort string) (string, bool) {
 	switch model {
 	case "deepseek-reasoner":
 		return "deepseek-chat", true
 	case "deepseek-v4-pro":
 		return "deepseek-v4-flash", true
 	default:
-		return "", false
+		return model, effort != ""
 	}
 }
 

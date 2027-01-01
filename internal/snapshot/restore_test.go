@@ -617,7 +617,7 @@ func TestRoundTrip_PreservesAMessageAwaitingHooks(t *testing.T) {
 	}
 
 	now := time.Now()
-	w, err := dst.ChannelHookClaim(ctx, "worker", now, now.Add(time.Minute), 10)
+	w, err := dst.ChannelHookClaim(ctx, "worker", now, now.Add(time.Minute), 10, store.ChannelHookShare{})
 	if err != nil || len(w) != 1 {
 		t.Fatalf("claim on dst: %d messages (err %v), want the one awaiting hooks", len(w), err)
 	}

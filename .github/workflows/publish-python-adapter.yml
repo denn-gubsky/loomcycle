@@ -35,16 +35,20 @@ env:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
-    name: Publish loomcycle (Python adapter)
+  # The dependencies' own code (pip install, the build, the tests) runs here, with a
+  # read-only token and outside the release environment. The publish job below
+  # holds the OIDC token and runs none of it: it uploads the files this job
+  # built. scripts/ci/workflowcheck fails a publishing job that installs or
+  # builds a package.
+  build:
+    name: Build loomcycle (Python adapter)
     runs-on: ubuntu-latest
-    # Protected: the owner approves each publish (release.yml header).
-    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # A tag on a commit that is not on main publishes nothing.
       - name: The tagged commit is on main
@@ -87,10 +91,72 @@ jobs:
         working-directory: adapters/python
         run: python -m build
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist
+          path: adapters/python/dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish loomcycle (Python adapter)
+    needs: build
+    runs-on: ubuntu-latest
+    # Protected: the owner approves each publish (release.yml header).
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # PyPI Trusted Publishing and the attestations
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
+
+      # The build job ran the dependencies' code, so check what it made: one
+      # wheel and one sdist of loomcycle at the tag's version, nothing else.
+      - name: The files are this release's
+        env:
+          TAG_REF: ${{ github.ref_name }}
+        run: |
+          python3 -I - "${TAG_REF#python-v}" <<'PY'
+          import email, pathlib, sys, tarfile, zipfile
+
+          version = sys.argv[1]
+          wheel = f"loomcycle-{version}-py3-none-any.whl"
+          sdist = f"loomcycle-{version}.tar.gz"
+
+          def check(ok, message):
+              if not ok:
+                  sys.exit(f"::error::{message}")
+
+          files = sorted(pathlib.Path("dist").iterdir())
+          names = [f.name for f in files]
+          check(names == sorted([wheel, sdist]), f"dist holds {names}, want {wheel} and {sdist}")
+          check(all(f.is_file() and not f.is_symlink() for f in files), "dist holds something other than regular files")
+
+          def identity(where, raw):
+              m = email.message_from_bytes(raw)
+              got = (m.get_all("Name"), m.get_all("Version"))
+              check(got == (["loomcycle"], [version]), f"{where} names {got}")
+
+          with zipfile.ZipFile(f"dist/{wheel}") as z:
+              meta = [n for n in z.namelist() if n.lower().endswith(".dist-info/metadata")]
+              check(meta == [f"loomcycle-{version}.dist-info/METADATA"], f"the wheel's metadata files are {meta}")
+              identity("the wheel", z.read(meta[0]))
+          with tarfile.open(f"dist/{sdist}") as t:
+              top = f"loomcycle-{version}"
+              members = t.getmembers()
+              check(all(m.name.split("/")[0] == top for m in members), f"the sdist holds entries outside {top}/")
+              info = [m for m in members if m.name.lower() == f"{top}/pkg-info"]
+              check(len(info) == 1 and info[0].isfile() and info[0].name == f"{top}/PKG-INFO", "the sdist has no single PKG-INFO")
+              identity("the sdist", t.extractfile(info[0]).read())
+          print(f"loomcycle {version}: {wheel}, {sdist}")
+          PY
+
       - name: Publish to PyPI via OIDC trusted publisher
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: adapters/python/dist/
+          packages-dir: dist/
           # PEP 740 attestations: a Sigstore-signed statement per wheel/sdist,
           # bound to this workflow through the same OIDC token. The action's
           # default since v1.11 under Trusted Publishing; stated so a change of

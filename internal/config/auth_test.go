@@ -334,3 +334,23 @@ func TestResolveAuth_AdvisesWhenThePlanesDisagree(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthOAuth_ClientRequestsPer10m(t *testing.T) {
+	for yaml, want := range map[string]int{
+		"auth: { mode: token }\n":                               DefaultOAuthClientRequestsPer10m,
+		"auth: { oauth: { client_requests_per_10m: 0 } }\n":     DefaultOAuthClientRequestsPer10m,
+		"auth: { oauth: { client_requests_per_10m: 20000 } }\n": 20000,
+	} {
+		c, err := loadYAMLString(t, minimalQueueYAML+yaml)
+		if err != nil {
+			t.Fatalf("%s: %v", yaml, err)
+		}
+		if got := c.Auth.OAuth.RequestsPer10m(); got != want {
+			t.Errorf("%s: %d, want %d", yaml, got, want)
+		}
+	}
+	if _, err := loadYAMLString(t, minimalQueueYAML+"auth: { oauth: { client_requests_per_10m: -1 } }\n"); err == nil ||
+		!strings.Contains(err.Error(), "auth.oauth.client_requests_per_10m") {
+		t.Errorf("a negative limit: %v, want a refusal naming the key", err)
+	}
+}

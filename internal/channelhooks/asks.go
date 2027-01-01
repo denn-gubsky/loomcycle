@@ -140,22 +140,12 @@ func (j *job) openRun(ctx context.Context, hookName string) (context.Context, er
 	return rctx, nil
 }
 
-// yield gives up a waiting job's slots — the worker's and its channel's — so
-// a person's time does not starve every other message; the func it returns
-// takes them back.
+// yield gives up a waiting job's slot, so a person's time does not starve
+// every other message; the func it returns waits to take it back.
 func (w *Worker) yield(j *job) func() {
-	<-j.chSem
-	<-w.sem
-	w.inFlight.Add(-1)
-	select {
-	case w.freed <- struct{}{}:
-	default:
-	}
-	return func() {
-		w.sem <- struct{}{}
-		j.chSem <- struct{}{}
-		w.inFlight.Add(1)
-	}
+	j.slot.giveUp()
+	w.slotFreed()
+	return j.slot.takeBack
 }
 
 // cancelStaleAsks cancels what the message's run still has pending. The

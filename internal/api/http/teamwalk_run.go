@@ -88,18 +88,25 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	// walk's.
 	parentRunID := tools.RunID(ctx)
 	rowContext := store.StampWalkLineage(ctx, nil)
-	if len(spec.Labels) > 0 {
+	if len(spec.Labels) > 0 || spec.ParentContext != nil {
 		if rowContext == nil {
 			rowContext = &store.ParentContext{}
 		}
-		rowContext.Labels = maps.Clone(spec.Labels)
-		// Every run in the walk copies its starter's lineage, so the labels go
-		// on the identity the members spawn under.
+		// Every run in the walk copies its starter's lineage, so the labels and
+		// the caller's own fields go on the identity the members spawn under,
+		// as well as on the walk's row.
 		pc := ident.ParentContext.Clone()
 		if pc == nil {
 			pc = &store.ParentContext{}
 		}
-		pc.Labels = maps.Clone(spec.Labels)
+		for _, to := range []*store.ParentContext{rowContext, pc} {
+			if own := spec.ParentContext; own != nil {
+				to.RootAgentRunID, to.FunctionKey, to.TierAtRun = own.RootAgentRunID, own.FunctionKey, own.TierAtRun
+			}
+			if len(spec.Labels) > 0 {
+				to.Labels = maps.Clone(spec.Labels)
+			}
+		}
 		ident.ParentContext = pc
 		ctx = tools.WithRunIdentity(ctx, ident)
 	}

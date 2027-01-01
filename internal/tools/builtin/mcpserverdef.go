@@ -358,11 +358,11 @@ func (m *MCPServerDef) execCreate(ctx context.Context, in mcpServerDefInput) (to
 	// version still mints + promotes (re-activation is a real state change),
 	// so we compare only against the active row.
 	//
-	// The hash excludes operator_authored, so the bit is compared too: an admin
-	// re-saving a non-operator row's exact content is how that row gets its
-	// ${NAME} references expanded again, and must mint a version that says so.
+	// The hash is not enough to dedup on: it leaves out a stdio server's command,
+	// args and env, and operator_authored. A create changing only those would
+	// answer success and leave the old process serving, so they are compared too.
 	if active, gerr := m.Store.MCPServerDefGetActive(ctx, tenantID, in.Name); gerr == nil && active.ContentSHA256 == contentSHA &&
-		definitionOperatorAuthored(active.Definition) == def.OperatorAuthored {
+		unhashedMCPFieldsMatch(active.Definition, def) {
 		resp := mcpServerDefRowResponse(active, true)
 		resp["deduplicated"] = true
 		return okJSON(resp)
@@ -1039,11 +1039,16 @@ func sameMCPConnection(a, b mcpServerOverlay) bool {
 		maps.Equal(a.Headers, b.Headers) && slices.Equal(a.Args, b.Args) && maps.Equal(a.Env, b.Env)
 }
 
-// definitionOperatorAuthored reads a stored definition's operator_authored
-// bit; a body that does not decode has none.
-func definitionOperatorAuthored(raw json.RawMessage) bool {
+// unhashedMCPFieldsMatch reports whether the stored definition agrees with def
+// on what content_sha256 leaves out: the connection fields a dial reads (for
+// stdio the command, args and env) and operator_authored. An admin re-saving a
+// non-operator row's exact content is how that row gets its ${NAME} references
+// expanded again, so the bit must mint a version too. The values can be secrets:
+// they are compared here and never logged. A body that does not decode matches
+// nothing, so the create mints a version rather than keep a row it cannot read.
+func unhashedMCPFieldsMatch(stored json.RawMessage, def mcpServerOverlay) bool {
 	var ov mcpServerOverlay
-	return json.Unmarshal(raw, &ov) == nil && ov.OperatorAuthored
+	return json.Unmarshal(stored, &ov) == nil && ov.OperatorAuthored == def.OperatorAuthored && sameMCPConnection(ov, def)
 }
 
 // definitionDiscovery reads a stored definition's discovery; a body that does

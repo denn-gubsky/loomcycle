@@ -9290,8 +9290,9 @@ func (x *TranscriptionInfo) GetError() string {
 // providers.AdmissionInfo. No secrets: a reason word and two integers.
 type AdmissionInfo struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// On queued: "user_cap" (the run's user already has its cap of runs active)
-	// or "global_cap" (every run slot of the runtime is taken). On call_queued:
+	// On queued: "user_cap" (the run's user already has its cap of runs active),
+	// "tenant_cap" (its tenant has) or "global_cap" (every run slot of the
+	// runtime is taken). On call_queued:
 	// "lane" (every slot of the call's lane is taken) or "models_in_flight" (the
 	// provider has its cap of models in flight and this call's model is not
 	// among them).
@@ -9946,8 +9947,9 @@ type Agent struct {
 	// `error` is a class. Empty on every other run.
 	Retention string `protobuf:"bytes,24,opt,name=retention,proto3" json:"retention,omitempty"`
 	// Where a QUEUED run stands now: queue_position 1 is the next to start, and
-	// queue_reason is why it waits ("user_cap" or "global_cap"; for user_cap the
-	// position counts only the same user's waiting runs). Set by the single-run
+	// queue_reason is why it waits ("user_cap", "tenant_cap" or "global_cap"; for
+	// user_cap the position counts only the same user's waiting runs, for
+	// tenant_cap the same tenant's). Set by the single-run
 	// reads (GetAgent, GetRun) on the replica that holds the run's wait; 0 / ""
 	// on every other run, in a listing, and on another replica.
 	QueuePosition int32  `protobuf:"varint,25,opt,name=queue_position,json=queuePosition,proto3" json:"queue_position,omitempty"`

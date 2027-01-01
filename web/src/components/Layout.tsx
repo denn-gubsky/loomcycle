@@ -18,6 +18,7 @@ import AccountMenu from "./AccountMenu";
 import TenantCombobox from "./TenantCombobox";
 import GuestTenantMenu, { TenantRefusedBanner } from "./GuestTenantMenu";
 import LanguageMenu from "./LanguageMenu";
+import { PageErrorBoundary } from "./ErrorBoundary";
 import { useWebT, type WebT } from "../i18n";
 
 const USER_ID_KEY = "loomcycle.userId";
@@ -360,9 +361,11 @@ export default function Layout() {
         {(isAdmin || hasTenantScope) && <NoTraceOverrideBanner />}
         {principal && <OAuthReauthBanner canManageTenant={isAdmin || hasTenantScope} />}
         <main className="content">
-          <Outlet
-            context={{ userId, runsUserId: runsUserId(principal, userId), principal: principal ?? null, focusTenant }}
-          />
+          <PageErrorBoundary>
+            <Outlet
+              context={{ userId, runsUserId: runsUserId(principal, userId), principal: principal ?? null, focusTenant }}
+            />
+          </PageErrorBoundary>
         </main>
       </div>
     </div>

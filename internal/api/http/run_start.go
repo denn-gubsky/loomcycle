@@ -169,7 +169,7 @@ func (s *Server) writeRunStartError(w http.ResponseWriter, r *http.Request, err 
 		http.Error(w, fmt.Sprintf("unknown agent %q", ua.agent), http.StatusBadRequest)
 	case errors.Is(err, runner.ErrRuntimePaused):
 		writeRuntimePaused(w, err)
-	case errors.Is(err, runner.ErrPerUserQuotaExhausted), errors.Is(err, runner.ErrBackpressure):
+	case errors.Is(err, runner.ErrPerUserQuotaExhausted), errors.Is(err, runner.ErrTenantQuotaExhausted), errors.Is(err, runner.ErrBackpressure):
 		writeQuotaError(w, concurrencyCause(err))
 	case errors.Is(err, runner.ErrSessionNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -217,7 +217,7 @@ func detail(err, sentinel error) string {
 
 // startDetail is why a run that had already opened its stream did not start.
 func startDetail(err error) string {
-	for _, sentinel := range []error{runner.ErrInternal, runner.ErrSessionBusy, runner.ErrPerUserQuotaExhausted, runner.ErrBackpressure} {
+	for _, sentinel := range []error{runner.ErrInternal, runner.ErrSessionBusy, runner.ErrPerUserQuotaExhausted, runner.ErrTenantQuotaExhausted, runner.ErrBackpressure} {
 		if errors.Is(err, sentinel) {
 			return detail(err, sentinel)
 		}
@@ -231,6 +231,10 @@ func concurrencyCause(err error) error {
 	var pue *concurrency.ErrPerUserQuotaExhausted
 	if errors.As(err, &pue) {
 		return pue
+	}
+	var te *concurrency.ErrTenantQuotaExhausted
+	if errors.As(err, &te) {
+		return te
 	}
 	var be *concurrency.BackpressureError
 	if errors.As(err, &be) {

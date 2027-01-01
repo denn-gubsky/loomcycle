@@ -26,8 +26,9 @@ type InterruptResolver interface {
 	// PendingForRun returns the interrupt_id of the run's currently-
 	// pending interruption, or ("", false) when the run has none. Used
 	// to decide whether a same-taskId follow-up is a RESUME (pending
-	// interrupt exists) or should start a fresh run (none).
-	PendingForRun(ctx context.Context, runID string) (interruptID string, ok bool)
+	// interrupt exists) or should start a fresh run (none). An error means
+	// the store could not say: not the same as none.
+	PendingForRun(ctx context.Context, runID string) (interruptID string, ok bool, err error)
 	// Resolve records answer against the interrupt and wakes the parked
 	// run (Store.InterruptResolve + Bus.Notify). Returns an error when
 	// the interrupt could not be resolved (already terminal, missing).
@@ -58,14 +59,14 @@ func NewInterruptResolver(st InterruptStore, notify func(busKey string)) Interru
 	return &storeInterruptResolver{store: st, notify: notify}
 }
 
-func (r *storeInterruptResolver) PendingForRun(ctx context.Context, runID string) (string, bool) {
+func (r *storeInterruptResolver) PendingForRun(ctx context.Context, runID string) (string, bool, error) {
 	rows, err := r.store.InterruptListByRun(ctx, runID, store.InterruptStatusPending)
 	if err != nil || len(rows) == 0 {
-		return "", false
+		return "", false, err
 	}
 	// A run parks on one interruption at a time (the Interruption tool
 	// blocks the loop), so the first pending row is the one to resolve.
-	return rows[0].InterruptID, true
+	return rows[0].InterruptID, true, nil
 }
 
 func (r *storeInterruptResolver) Resolve(ctx context.Context, interruptID, answer string) error {
@@ -120,7 +121,22 @@ type parkedRun struct {
 	// parks that are never resumed (a peer that received INPUT_REQUIRED and
 	// then vanished). Set by put.
 	parkedAt time.Time
+	// refused counts the follow-ups that did not answer the question.
+	refused int
+	// faulted is set once one of them was refused for a fault of this server,
+	// not for what it said.
+	faulted bool
 }
+
+// maxRefusedFollowups is how many follow-ups that do not answer the question a
+// park survives, those refused for a server fault included: the SDK keeps their
+// messages too. The SDK keeps every message of a live task in memory, and a
+// follow-up is not counted against the peer's run rate, so without a limit a
+// peer could grow one waiting task without end.
+const maxRefusedFollowups = 5
+
+// maxRefusalRunes bounds the reason a refused follow-up is answered with.
+const maxRefusalRunes = 1000
 
 // parkRegistry tracks runs parked on an interruption, keyed by A2A
 // TaskID. Process-local: cross-replica resume is a later concern (it would
@@ -180,4 +196,26 @@ func (r *parkRegistry) take(id a2asdk.TaskID) (*parkedRun, bool) {
 		delete(r.parked, id)
 	}
 	return p, ok
+}
+
+// restore puts back a park that take removed but whose run was not resumed,
+// counting the refusal. It keeps parkedAt, so messages that never answer do not
+// extend the park's TTL. A park past its TTL, or refused more than
+// maxRefusedFollowups times, is not put back: restore says why, and the caller
+// owns the run and must stop it.
+func (r *parkRegistry) restore(id a2asdk.TaskID, p *parkedRun) (dropped string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p.refused++
+	if p.refused > maxRefusedFollowups {
+		if p.faulted {
+			return "stopped after too many messages without a recorded answer, at least one of them because of a server fault"
+		}
+		return "too many messages that did not answer the question"
+	}
+	if r.ttl > 0 && nowFunc().Sub(p.parkedAt) > r.ttl {
+		return "the question waited too long for an answer"
+	}
+	r.parked[id] = p
+	return ""
 }

@@ -35,6 +35,8 @@ package retention
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +46,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/denn-gubsky/loomcycle/internal/auditchain"
 	"github.com/denn-gubsky/loomcycle/internal/memory"
@@ -89,6 +92,11 @@ type SQLMemory interface {
 	// export+drop on a scope that actually EXISTS (ExportScope would otherwise
 	// provision an empty scope for an agent that never used SQL Memory).
 	ListScopes(ctx context.Context) ([]sqlmem.ScopeKey, error)
+	// ListTenantScopes is ListScopes for one tenant.
+	ListTenantScopes(ctx context.Context, tenant string) ([]sqlmem.ScopeKey, error)
+	// PlaneExists reports whether the scope has the plane Exec writes to. Exec
+	// creates a missing one, so a pass asks here first.
+	PlaneExists(ctx context.Context, key sqlmem.ScopeKey) (bool, error)
 	// ExportScope returns a logical dump of one scope (export-then-delete).
 	ExportScope(ctx context.Context, key sqlmem.ScopeKey) (*sqlmem.ScopeDump, error)
 	// DropScope drops one durable scope. removed reports whether it existed.
@@ -1336,7 +1344,7 @@ func (s *Sweeper) reclaimBaseMemory(ctx context.Context, name string) bool {
 }
 
 // exportSQLMemScope dumps one agent SQL-Memory scope to
-// <ExportDir>/agents/<day>/sqlmem/<tenant>__<name>.json before it is dropped.
+// <ExportDir>/agents/<day>/sqlmem/<tenant>__<name>__<hash>.json before it is dropped.
 func (s *Sweeper) exportSQLMemScope(ctx context.Context, tenant, name string, key sqlmem.ScopeKey) error {
 	dump, err := s.sqlMem.ExportScope(ctx, key)
 	if err != nil {
@@ -1404,23 +1412,45 @@ func (s *Sweeper) exportBaseMemory(ctx context.Context, tenant, name string) err
 }
 
 // writeMemExport marshals one reclamation-export payload to
-// <ExportDir>/agents/<day>/<kind>/<tenant>__<name>.json (0600). Agent names may
-// contain '/' (name grouping) and tenants are operator-controlled, so both are
-// filesystem-sanitized to keep every export a single flat file. The export dir
-// is operator config, never model input.
+// <ExportDir>/agents/<day>/<kind>/<tenant>__<name>__<hash>.json (0600). Agent
+// names may contain '/' (name grouping) and tenants are operator-controlled, so
+// both are filesystem-sanitized to keep every export a single flat file. The
+// export dir is operator config, never model input.
+//
+// The hash is of the real tenant and name. Without it "team/a" and "team_a" have
+// one file, the second export overwrites the first, and both are then deleted.
+// The readable part is cut where the whole would be too long for a file name;
+// the hash still tells two such names apart.
 func (s *Sweeper) writeMemExport(kind, tenant, name string, payload any) error {
 	day := s.now().UTC().Format("2006-01-02")
 	dir := filepath.Join(s.exportDir, "agents", day, kind)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	fname := fsSafe(tenant) + "__" + fsSafe(name) + ".json"
+	sum := sha256.Sum256([]byte(tenant + "\x00" + name))
+	suffix := "__" + hex.EncodeToString(sum[:6]) + ".json"
+	fname := cutUTF8(fsSafe(tenant)+"__"+fsSafe(name), maxFileName-len(suffix)) + suffix
 	blob, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err
 	}
 	// 0o600: an agent's memory/SQL data may hold sensitive material; operator-only.
 	return os.WriteFile(filepath.Join(dir, fname), blob, 0o600)
+}
+
+// maxFileName is the longest file name, in bytes, the usual file systems take.
+const maxFileName = 255
+
+// cutUTF8 returns the longest prefix of s that is at most n bytes and does not
+// end inside a character.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // fsSafe replaces path separators + control characters in an export filename

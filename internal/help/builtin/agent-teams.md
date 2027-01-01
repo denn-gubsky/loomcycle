@@ -68,6 +68,33 @@ research, …).
   `{{thread.output}}` is not allowed in `system_prompt`, nor in a starter's
   `prompt` (a starter's runs get `{{starter.message}}`); `{{starter.message}}`
   is not allowed outside a starter.
+- **A hand-off you do not trust.** An answer may quote a pull request, a log or
+  a web page, and in the prompt that text stands beside the team's own words.
+  `thread_as: "untrusted"` on an `agent`, `parallel` or `consolidator` state
+  attaches the hand-off after the prompt instead, fenced as untrusted data:
+
+  ```json
+  {"state": "merge", "handler": {"kind": "agent", "agent": "merger",
+    "input_template": "Check the verdict below and merge if it approves.",
+    "thread_as": "untrusted"}}
+  ```
+
+  - On a `parallel` state it applies to every member. A state's `consolidator`
+    gets its results envelope the same way. On the entry state it covers the
+    walk's input.
+  - `{{thread.output}}` is then refused in `input_template`. Without an
+    `input_template` the agent gets the fenced text alone, so its own prompt or
+    the state's `system_prompt` must say what to do with it.
+  - The agent passes the text on with `"untrusted": [{"ref": "input"}]` on a
+    spawn. A `code-js` agent reads it raw in `input.untrusted`;
+    `input.trusted_prompt` is the prompt without it.
+  - More than 1 MiB fails the state. An empty hand-off attaches nothing.
+  - It does not cover `${var.*}`: a variable that `capture` filled from an
+    answer is still prompt text. Use `capture` for short values such as a number
+    or a branch name.
+  - The fence lowers the risk; it does not make a model immune. An agent that
+    holds a key should still check what it acts on.
+  - The default, `"prompt"`, is the behaviour described above.
 - **Messages to a running member.** A walk's runs take operator messages
   (`POST /v1/runs/{run_id}/input`) while they run. A message that arrives while
   a run is writing its final answer is answered: the run takes one more turn
@@ -105,6 +132,10 @@ research, …).
   held answer, and no right to act on the run. `open` instead of `read` also
   shows what was said (input, answers, transcript, event stream), each read
   recorded in the audit log, and still gives no right to act.
+- **What a walk cost.** `"parent_context": {"function_key": "app:project:alpha"}`
+  on `op=run` books the whole walk under that key: every model call in it, a
+  member's sub-agents included. Read it with `GET /v1/_usage?group_by=function_key`.
+  A walk started inside a run keeps that run's key and may not change it.
 - **`cancelled`** gives a walk somewhere to go when a person cancels one of its
   members: `{"from": "develop", "to": "stopped", "on": "cancelled"}`. Without it
   the walk fails, as any walk with a cancelled member did before.

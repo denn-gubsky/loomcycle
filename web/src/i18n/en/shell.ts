@@ -130,6 +130,12 @@ export const shell = {
   "error.noRule": "No rule allows it.",
   "error.refused": "Refused",
   "error.notPermitted": "Not permitted",
+  // ErrorBoundary.tsx: a render error, in the whole app or in one page of it.
+  "error.crash.app": "The app stopped working",
+  "error.crash.appHint": "Something in it could not be shown. Reload to try again.",
+  "error.crash.page": "This page stopped working",
+  "error.crash.pageHint": "Something on it could not be shown, and text you had not saved here is lost. Reload, or open another page from the menu.",
+  "error.crash.reload": "Reload",
 
   // A server error's headline by its code (RFC HQ §7); the server's own text
   // stays under it as the detail line. A code with no entry shows the server's
@@ -138,6 +144,7 @@ export const shell = {
   "errors.operator_key_restricted": "This run may not use the operator's API keys",
   "errors.token_limit_exceeded": "A token budget is used up",
   "errors.per_user_quota_exhausted": "Your quota of concurrent runs is used up",
+  "errors.per_tenant_quota_exhausted": "Your tenant's quota of concurrent runs is used up",
   "errors.memory_quota_exceeded": "The memory quota is used up",
   "errors.rate_limited": "Too many requests — try again in a moment",
   "errors.throttled": "Too many requests — try again in a moment",

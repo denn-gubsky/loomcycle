@@ -24,10 +24,20 @@ type concurrencyStatsResponse struct {
 	// for a person (these do not). Omitted when none.
 	Lent    int            `json:"lent,omitempty"`
 	PerUser map[string]int `json:"per_user,omitempty"`
+	// PerTenant is this replica's runs per tenant, while
+	// max_concurrent_runs_per_tenant is set. The shared tenant's key is "".
+	PerTenant map[string]tenantRunStat `json:"per_tenant,omitempty"`
 	// Providers is every provider that caps anything, keyed by provider id.
 	// omitempty so the (common) uncapped deployment returns the leaner shape
 	// without a providers block.
 	Providers map[string]providerGateStat `json:"providers,omitempty"`
+}
+
+// tenantRunStat is one tenant's runs on this replica: counted against the cap
+// (working, or waiting for a slot), and waiting on the cap.
+type tenantRunStat struct {
+	Active  int `json:"active"`
+	Waiting int `json:"waiting"`
 }
 
 // providerGateStat is one capped provider's live counts in the stats response.
@@ -93,6 +103,12 @@ func (s *Server) handleConcurrencyStats(w http.ResponseWriter, r *http.Request) 
 		Queued:  st.Queued,
 		Lent:    st.Lent,
 		PerUser: st.PerUser,
+	}
+	if len(st.Tenants) > 0 {
+		resp.PerTenant = make(map[string]tenantRunStat, len(st.Tenants))
+		for _, c := range st.Tenants {
+			resp.PerTenant[c.Tenant] = tenantRunStat{Active: c.Held, Waiting: c.Waiting}
+		}
 	}
 	// Fold in the per-provider breakdown when any provider caps anything. nil
 	// (none) leaves the field omitted.

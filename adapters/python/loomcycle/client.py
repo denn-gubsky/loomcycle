@@ -5559,7 +5559,7 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
         "team": a.team,
         "terminal": a.terminal,
         # Where a "queued" run stands now: 1 is the next to start; the reason
-        # is "user_cap" or "global_cap". get_agent / get_run only, from the
+        # is "user_cap", "tenant_cap" or "global_cap". get_agent / get_run only, from the
         # replica holding the run's wait; 0 / "" on every other run.
         "queue_position": a.queue_position,
         "queue_reason": a.queue_reason,

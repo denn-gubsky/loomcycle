@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/denn-gubsky/loomcycle/internal/files/zipdir"
 )
 
 // Bounds on a zip archive (DOCX, XLSX, PPTX). An Office file is a zip of XML,
@@ -100,12 +102,12 @@ func openZip(ctx context.Context, r io.ReaderAt, size int64, lim *zipLimits) (*a
 	if lim != nil {
 		l = *lim
 	}
+	if zipdir.Exceeds(r, size, l.entries) {
+		return nil, refusedf("the archive lists more than %d entries", l.entries)
+	}
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return nil, fmt.Errorf("extract: not a readable zip archive: %w", err)
-	}
-	if len(zr.File) > l.entries {
-		return nil, refusedf("the archive lists %d entries, over the limit of %d", len(zr.File), l.entries)
 	}
 	budget := min(max(size*l.expansion, l.floor), l.maxTotal)
 	a := &archive{ctx: ctx, files: map[string]*zip.File{}, lower: map[string]*zip.File{}, budget: budget, limits: l}

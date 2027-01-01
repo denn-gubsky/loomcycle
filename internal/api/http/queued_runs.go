@@ -235,6 +235,8 @@ func admissionError(err error) error {
 	switch {
 	case concurrency.IsPerUserQuotaExhausted(err):
 		return fmt.Errorf("%w: %w", runner.ErrPerUserQuotaExhausted, err)
+	case concurrency.IsTenantQuotaExhausted(err):
+		return fmt.Errorf("%w: %w", runner.ErrTenantQuotaExhausted, err)
 	case concurrency.IsBackpressure(err):
 		return fmt.Errorf("%w: %w", runner.ErrBackpressure, err)
 	}

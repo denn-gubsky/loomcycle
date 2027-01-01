@@ -1,5 +1,6 @@
 // Package bodydeadline bounds how long the request body of a caller who has
-// shown no credential yet may take to arrive.
+// shown no credential yet may take to arrive, and what is left of anybody's
+// once it is refused.
 //
 // The server sets no ReadTimeout (event streams and long run requests share
 // it), so without this a sender that declares a body and stalls holds a

@@ -4856,7 +4856,7 @@ func ValidateBinaryResultsMinBytes(mode string, n int) error {
 type Concurrency struct {
 	MaxConcurrentRuns int `yaml:"max_concurrent_runs"`
 	// MaxQueueDepth bounds how many requests may wait at once: queued runs
-	// (waiting for a slot or on their user's cap) and direct requests waiting
+	// (waiting for a slot, or on their user's or tenant's cap) and direct requests waiting
 	// for a run slot. Past it a new run is refused with backpressure (429).
 	MaxQueueDepth int `yaml:"max_queue_depth"`
 	// MaxConcurrentRunsPerUser caps the runs per non-empty (tenant, user)
@@ -4874,6 +4874,15 @@ type Concurrency struct {
 	// places one (tenant, user) holds in the queue for a run slot (runs
 	// naming no user share their tenant's), so one caller cannot fill it.
 	MaxQueuedRunsPerUser int `yaml:"max_queued_runs_per_user"`
+	// MaxConcurrentRunsPerTenant caps the runs of one tenant that work or
+	// wait for a slot, over all replicas. Default 0 = no cap. Over it a new
+	// run queues until one of the tenant's runs ends or waits for a person
+	// (such a run does not count, and is not refused when it goes on, so a
+	// tenant can be over the cap for a while). A tenant's runs waiting on the
+	// cap take at most half of MaxQueueDepth; past that, or sent with
+	// `admission: "reject"`, a run is refused with HTTP 429
+	// `code: "per_tenant_quota_exhausted"` + `Retry-After: 5`.
+	MaxConcurrentRunsPerTenant int `yaml:"max_concurrent_runs_per_tenant"`
 	// MaxParkedRuns is how many runs on this replica may have lent their slot
 	// while they wait for a person, those woken and waiting for a slot again
 	// included. Each is a goroutine and a conversation in memory. Past it a
@@ -7108,9 +7117,9 @@ func (s *envNameSet) has(name string) bool {
 // a per-MCP auth token via ${LOOMCYCLE_*_TOKEN} / ${LOOMCYCLE_STATIC_BEARER} in
 // THAT server's own header (documented in docs/ARCHITECTURE.md). The
 // completeness this named set needs — every loomcycle-OWNED infra secret denied
-// — is enforced by TestExpandDenyNames_CoversInfraSecretReads, which scans this
-// package's own os.Getenv("LOOMCYCLE_…") secret-bearing reads and fails CI if a
-// new one isn't listed here (closing the "incomplete blocklist" gap S1 named).
+// — is enforced by TestExpandDenyNames_CoversInfraSecretReads, which finds every
+// secret-shaped LOOMCYCLE_ name in cmd/ and internal/ and fails CI if one is
+// neither listed here nor on the test's own list of names a definition may use.
 //
 // Never written after init: declared principals' bearers live in
 // principalBearerEnvs.
@@ -7122,6 +7131,11 @@ var expandDenyNames = map[string]bool{
 	"LOOMCYCLE_AUTH_TOKEN":            true,
 	"LOOMCYCLE_OPERATOR_TOKEN_PEPPER": true, // RFC L token-hash pepper (S1: the high-value miss)
 	"LOOMCYCLE_MCP_UPSTREAM_TOKEN":    true, // thin-client upstream MCP bearer
+	"LOOMCYCLE_WORKER_TOKEN":          true, // attaches a worker, which is then sent users' files
+	// The path of the worker's client key file, read by the worker process.
+	// A yaml field that needs a key path (worker_endpoint.tls.key_file) takes
+	// the path itself.
+	"LOOMCYCLE_WORKER_TLS_KEY": true,
 	// Collector auth headers, read by the OTLP exporter itself. Not
 	// interpolatable anyway (no LOOMCYCLE_ prefix, not allowlisted); listed so
 	// a definition can never name them as a secret's source, even where an
@@ -9237,6 +9251,9 @@ func validateRuntimeBounds(c *Config) error {
 	}
 	if c.Concurrency.MaxQueuedRunsPerUser < 0 {
 		return fmt.Errorf("concurrency.max_queued_runs_per_user must be >= 0")
+	}
+	if c.Concurrency.MaxConcurrentRunsPerTenant < 0 {
+		return fmt.Errorf("concurrency.max_concurrent_runs_per_tenant must be >= 0")
 	}
 	if c.Concurrency.MaxQueueDepth < 0 {
 		return fmt.Errorf("concurrency.max_queue_depth must be >= 0")

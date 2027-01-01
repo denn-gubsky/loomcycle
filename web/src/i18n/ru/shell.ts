@@ -132,6 +132,11 @@ export const shell: Translations<typeof en> = {
   "error.noRule": "Ни одно правило этого не разрешает.",
   "error.refused": "Отклонено",
   "error.notPermitted": "Не разрешено",
+  "error.crash.app": "Приложение перестало работать",
+  "error.crash.appHint": "Что-то в нем не удалось показать. Перезагрузите, чтобы попробовать еще раз.",
+  "error.crash.page": "Эта страница перестала работать",
+  "error.crash.pageHint": "Что-то на ней не удалось показать, и несохраненный здесь текст потерян. Перезагрузите ее или откройте другую страницу из меню.",
+  "error.crash.reload": "Перезагрузить",
 
   // A server error's headline by its code (RFC HQ §7); the server's own text
   // stays under it as the detail line. A code with no entry shows the server's
@@ -140,6 +145,7 @@ export const shell: Translations<typeof en> = {
   "errors.operator_key_restricted": "Этому запуску нельзя использовать API-ключи оператора",
   "errors.token_limit_exceeded": "Бюджет токенов исчерпан",
   "errors.per_user_quota_exhausted": "Ваша квота одновременных запусков исчерпана",
+  "errors.per_tenant_quota_exhausted": "Квота одновременных запусков вашего тенанта исчерпана",
   "errors.memory_quota_exceeded": "Квота памяти исчерпана",
   "errors.rate_limited": "Слишком много запросов — попробуйте еще раз через мгновение",
   "errors.throttled": "Слишком много запросов — попробуйте еще раз через мгновение",

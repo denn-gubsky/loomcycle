@@ -44,8 +44,9 @@ import (
 // does not go ahead of new runs: one person may wake as many chats as they
 // like at once. It takes its user's turn in the round-robin queue new runs
 // wait in, alternating there with that user's own new runs. So of the slots
-// that go to that queue, while N users wait each gets one in every N, and a
-// user's oldest woken run and oldest new run each start within 2N.
+// that go to that queue, while T tenants wait each gets one in every T; with N
+// of its users waiting each of them gets one in every T×N, and a user's oldest
+// woken run and oldest new run each start within 2×T×N.
 //
 // Work beside the run's own goroutine that computes under its slot (a workspace
 // program's model call) takes it with Hold: the slot is not lent while such
@@ -87,7 +88,10 @@ type RunSlot struct {
 	// gives back for the user, empty for a run no per-user cap counts.
 	who, key userKey
 	qs       userQuotaGate
-	lent     bool
+	// run: counted against who's tenant (tenantcap.go), but for the time the
+	// slot is lent to wait for a person.
+	run  bool
+	lent bool
 	// parked: lent while the run waits for a person, so counted in s.parked
 	// rather than s.lent. Meaningful only while lent.
 	parked bool
@@ -116,13 +120,23 @@ func (rs *RunSlot) lentCount() *int {
 }
 
 // runRelease is the release of an admitted run: plain releaseFn, or one bound
-// to rs so the run can lend its global slot.
-func (s *Semaphore) runRelease(who, key userKey, qs userQuotaGate, rs *RunSlot) func() {
+// to rs so the run can lend its global slot. run: it is counted against who's
+// tenant, and the release gives that back.
+func (s *Semaphore) runRelease(who, key userKey, qs userQuotaGate, rs *RunSlot, run bool) func() {
 	if rs == nil {
-		return s.releaseFn(key, qs)
+		release := s.releaseFn(key, qs)
+		if !run {
+			return release
+		}
+		return sync.OnceFunc(func() {
+			release()
+			s.mu.Lock()
+			s.tenantLeaveLocked(who.tenant)
+			s.mu.Unlock()
+		})
 	}
 	rs.mu.Lock()
-	rs.s, rs.who, rs.key, rs.qs = s, who, key, qs
+	rs.s, rs.who, rs.key, rs.qs, rs.run = s, who, key, qs, run
 	rs.mu.Unlock()
 	return rs.end
 }
@@ -150,11 +164,14 @@ func (rs *RunSlot) end() {
 	}
 	rs.ended = true
 	rs.settle()
+	rs.s.mu.Lock()
 	if rs.lent {
-		rs.s.mu.Lock()
 		*rs.lentCount()--
-		rs.s.mu.Unlock()
 	}
+	if rs.run && !(rs.lent && rs.parked) {
+		rs.s.tenantLeaveLocked(rs.who.tenant)
+	}
+	rs.s.mu.Unlock()
 	held := !rs.lent
 	rs.lent = false
 	rs.s.endRun(rs.key, rs.qs, held)
@@ -236,6 +253,9 @@ func (rs *RunSlot) LendParkedUnless(inUse func() bool) bool {
 	}
 	rs.lent, rs.parked = true, true
 	s.parked++
+	if rs.run {
+		s.tenantLeaveLocked(rs.who.tenant)
+	}
 	s.wakeNextLocked()
 	return true
 }
@@ -379,8 +399,17 @@ func (rs *RunSlot) takeFree() bool {
 	}
 	s.active++
 	*rs.lentCount()--
+	rs.wokenLocked()
 	rs.lent = false
 	return true
+}
+
+// wokenLocked counts the run against its tenant again when the slot it takes
+// back was lent to wait for a person. Caller holds rs.mu and s.mu.
+func (rs *RunSlot) wokenLocked() {
+	if rs.run && rs.parked {
+		rs.s.tenantEnterLocked(rs.who.tenant)
+	}
 }
 
 // enqueue queues for the lent slot, counted in woken or queued and no longer as
@@ -402,6 +431,7 @@ func (rs *RunSlot) enqueue(own bool) *slotWait {
 		s.admitted = append(s.admitted, w)
 	}
 	*rs.lentCount()--
+	rs.wokenLocked()
 	rs.pending = &slotWait{w: w, own: own, done: make(chan struct{})}
 	return rs.pending
 }
@@ -422,6 +452,9 @@ func (rs *RunSlot) settle() {
 			s.queued--
 		}
 		*rs.lentCount()++
+		if rs.run && rs.parked {
+			s.tenantLeaveLocked(rs.who.tenant) // it goes on waiting for a person
+		}
 	} else {
 		rs.lent = false // granted: whoever freed the slot counted it active
 	}

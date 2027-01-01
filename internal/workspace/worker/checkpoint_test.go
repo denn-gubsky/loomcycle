@@ -115,8 +115,8 @@ func TestCheckpoint_ACommandPastTheRoomLeftMarksTheWorkspaceFull(t *testing.T) {
 	ctx := context.Background()
 	// The command: the file grows to 700, which fits the quota alone but
 	// not beside the 400 the checkpoint holds.
-	mustOK(t, w.commandInQuota(ctx, "ws1", real, func() answer { writeFile(t, data, 700); return answer{} }), "command")
-	if a := w.commandInQuota(ctx, "ws1", real, func() answer { return answer{} }); a.class != workspace.ClassOverQuota {
+	mustOK(t, w.commandInQuota(ctx, "ws1", real, func(context.Context) answer { writeFile(t, data, 700); return answer{} }), "command")
+	if a := w.commandInQuota(ctx, "ws1", real, func(context.Context) answer { return answer{} }); a.class != workspace.ClassOverQuota {
 		t.Errorf("the next command = %q, want %s", a.class, workspace.ClassOverQuota)
 	}
 	if a := runOp(t, w, workspace.OpWrite, workspace.WriteArgs{Path: "x", Content: "1"}); a.class != workspace.ClassOverQuota {

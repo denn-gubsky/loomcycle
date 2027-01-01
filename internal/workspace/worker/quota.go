@@ -2,9 +2,7 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -156,6 +154,13 @@ func (w *worker) writeLock(ctx context.Context, id string, v *fsops.VolumeFS) (*
 	return u, release, nil
 }
 
+func (w *worker) measureBudget() time.Duration {
+	if w.opt.MeasureBudget > 0 {
+		return w.opt.MeasureBudget
+	}
+	return defaultMeasureBudget
+}
+
 // measureLocked counts the workspace's bytes and sets full from the count.
 // The caller holds the write lock.
 func (w *worker) measureLocked(ctx context.Context, u *usage, v *fsops.VolumeFS) {
@@ -166,11 +171,7 @@ func (w *worker) measureLocked(ctx context.Context, u *usage, v *fsops.VolumeFS)
 		u.full.Store(false)
 		return
 	}
-	budget := w.opt.MeasureBudget
-	if budget <= 0 {
-		budget = defaultMeasureBudget
-	}
-	n, complete := treeSize(ctx, v, ".", time.Now().Add(budget))
+	n, complete := treeSize(ctx, v, ".", time.Now().Add(w.measureBudget()))
 	u.used, u.estimate, u.measured = n, !complete, true
 	// The checkpoints are read from their records each time: they are
 	// written by this worker only, and a few small files.
@@ -316,7 +317,7 @@ func (w *worker) cleanWork() {
 		}
 		// Through the workspace's own root, so a link put where the work
 		// folder was is removed as a link, never followed.
-		if err := r.RemoveAll(workDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeIn(r, workDir); err != nil {
 			w.log.Warn("cannot clean a workspace's work folder", "workspace_id", id, "err", err)
 		}
 		r.Close()

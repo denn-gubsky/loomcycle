@@ -58,14 +58,14 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			// sites fall back to the wire user_id/tenant_id unchanged. With
 			// nobody to compile a set for, every question is decided as
 			// compat, stamped here so no evaluation reaches ModeOf's floor.
+			// Everyone is admitted, so a body may take as long as it needs.
+			bodydeadline.Clear(w, r)
 			next.ServeHTTP(w, r.WithContext(authz.WithMode(r.Context(), authz.ModeCompat)))
 			return
 		}
-		// Until the caller is admitted its body has a deadline: net/http reads
-		// what is left of a body before it sends a refusal, so a caller with no
-		// credential could stall there and hold the connection. The one Clear is
-		// at the end, so a gate added between needs nothing of its own.
-		bodydeadline.Set(w, r, s.bodyReadTimeout)
+		// Until the caller is admitted its body keeps the deadline bodyDeadline
+		// set. The Clear is at the end, so a gate added between needs nothing of
+		// its own.
 		// An address paused for its wrong bearers is refused before its bearer
 		// is compared (bearer_throttle.go).
 		bearer, presented := s.presentedBearer(r, s.cfg().ResolvedAuth.Strict())

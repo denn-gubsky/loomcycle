@@ -1072,7 +1072,7 @@ mcp_servers: {}
 # Caps total in-flight runs across all agents. A run above the cap is
 # accepted as a QUEUED run (status "queued", a `queued` event) and starts
 # when a slot frees; it never times out. Waiting runs are served
-# round-robin across (tenant, user). Past max_queue_depth waiting runs a
+# round-robin across tenants, then their users. Past max_queue_depth waiting runs a
 # new one gets HTTP 429 with code:"backpressure". A caller that would
 # rather be refused than wait sends `admission: "reject"`.
 concurrency:
@@ -1090,6 +1090,14 @@ concurrency:
   # strategies + queue-fairness limits.
   # max_concurrent_runs_per_user: 4
   # max_queued_runs_per_user: 16   # default; 0 refuses at once over the cap
+
+  # Per-tenant cap: the runs of one tenant that work at once, over all
+  # replicas. Default 0 = no cap. Over it a run queues until one of the
+  # tenant's runs ends or waits for a person; an idle chat does not count,
+  # and is not held back when it goes on. Past half of max_queue_depth
+  # waiting runs, or with `admission: "reject"`, a run gets HTTP 429 +
+  # Retry-After: 5 + `code: "per_tenant_quota_exhausted"`.
+  # max_concurrent_runs_per_tenant: 20
 
   # Runs waiting for a person (an idle chat, a held review) that may lend
   # their slot meanwhile. Each keeps its conversation in memory. Past it a
@@ -1111,9 +1119,12 @@ concurrency:
 
 # ─── Web UI sign-in ───────────────────────────────────────────────────
 # The `auth:` block (mode, gates, sessions, trusted proxies) is documented in
-# docs/CONFIGURATION.md, "Web UI sign-in". One key of it:
+# docs/CONFIGURATION.md, "Web UI sign-in". Two keys of it:
 #
 # auth:
+#   oauth:
+#     client_requests_per_10m: 6000   # token requests of one app that proved
+#                                     # its client secret, all addresses
 #   login_origins:                # first-party origins the login page may take
 #     - https://landing.example   # a bearer from over postMessage (a landing
 #                                 # page that mints tokens). None = the

@@ -490,6 +490,30 @@ The listing is `list_walks` over MCP and in Python, the `ListWalks` RPC over gRP
 events for a bounded time), `StreamWalks` and `streamWalks`. In a cluster, upgrade every replica before
 you use labels: an older one starts the walk without them.
 
+### What a project's walks cost
+
+A label does not book spend. Give the walk a usage key as well:
+
+```json
+{"op": "run", "name": "dev-team", "input": "…",
+ "labels": {"project": "p-17"},
+ "parent_context": {"function_key": "app:project:p-17"}}
+```
+
+Every model call in the walk is booked under that key: its members', their sub-agents',
+and the calls the walk makes itself, such as a decision state.
+`GET /v1/_usage?group_by=function_key` reports it.
+
+- `parent_context` takes `function_key`, `root_agent_run_id` and `tier_at_run`, each at
+  most 256 bytes, as on `POST /v1/runs`. They are on the walk's own run and on every run
+  in it. Other fields of the object are ignored.
+- A walk started inside a run keeps that run's values. It may fill an empty field; a
+  different value for one that is set is refused.
+- The key grants nothing, and anyone who starts a walk can write any key in their tenant.
+- Walks started by a schedule, a webhook or a channel have no key.
+- In the TypeScript client it is `parentContext` on `runTeam`. An older server ignores the
+  field, and the spend then has no key: upgrade every replica first.
+
 ### One run's children
 
 Any run, in a walk or not, can be asked for the runs it started itself:
@@ -521,6 +545,11 @@ turning on `wake_on_child_end` or `review` on one is refused with 400
 (`InvalidArgument` over gRPC): what is held for review is its walk's to decide.
 To hold a member's answer, arm `"<state>:review"` on the walk's breakpoints;
 feedback on the held answer is then its next user turn.
+
+Only the member itself can be written to. A helper it starts with `Agent
+op=spawn` is driven by the member: if a hook holds the helper's answer it takes
+a verdict, and a message or a retune is refused with 404. To change what a
+helper does, write to the member that started it.
 
 #### Stopping a member and stepping in
 
@@ -572,6 +601,10 @@ not read. Without `round` a verdict rules on whatever is held. Listings leave
 `get_run` and `review_run` over MCP, `GetRun` and `ReviewRun` over gRPC, and in
 both client libraries.
 
+A plain message (`POST /v1/runs/{run_id}/input`) to a held member counts as
+feedback: the member takes another turn on it and its new answer is held at the
+next round, so an approval naming the earlier round is refused.
+
 Every run a walk state starts — an agent and its consolidator, each parallel
 member, a standalone consolidator, a starter's wave — carries `walk_id` plus
 `state` (the state id it ran in) and `state_visit` on its `parent_context`.
@@ -613,6 +646,25 @@ ran out or an answer the provider cut does not, and cancelling the walk still
 ends the walk. A starter needs no such transition: its cancelled run is
 published to the sink, and the wave goes on.
 
+## Where a canvas draws the states
+
+`layout` holds what a canvas needs to draw the team. A walk never reads it, and it is
+not in the content hash.
+
+```json
+"layout": {"nodes": {"review": {"x": 120, "y": 40}},
+           "pattern": "polygon", "options": {"sides": 5}}
+```
+
+- `nodes` holds each state's position. They are always what is drawn.
+- `pattern` names the arrangement that gave those positions, so a canvas can keep it when
+  a state is added. The name is the client's own: 1 to 64 letters, digits, `_` and `-`.
+- `options` are that arrangement's settings: at most 8, each a number, `true`, `false` or a
+  text of at most 64 bytes. They need a `pattern`.
+- A client that does not know a `pattern` shows the stored positions, and keeps `pattern`
+  and `options` unchanged when it saves.
+- A fork that sends `layout` replaces all of it, so send `pattern` again to keep it.
+
 ## A walk bound to a board card
 
 `op=run` with `board_chunk_id` writes each state the walk enters to that Document
@@ -620,6 +672,25 @@ chunk's `status`, and a later run on the same chunk resumes from it.
 `board_scope` is the chunk's Document scope: `user` (the default), `agent` or
 `tenant`. For `tenant` the caller needs the tenant grant in both `memory_scopes`
 and `sql_scopes`, as the `Document` tool does; an operator's call has it.
+
+The status written is the state's id. Give a state a `board_status` when the board's
+columns have names of their own:
+
+```json
+"states": [
+  {"state": "developer", "board_status": "in_progress", "handler": {…}},
+  {"state": "reviewer",  "board_status": "review",      "handler": {…}},
+  {"state": "qa",        "board_status": "review",      "handler": {…}}]
+```
+
+- The walk writes `board_status` where the state has one, and resumes at the state the
+  chunk's status stands for.
+- States may share a status. The walk then resumes at the one listed first in `states`: a
+  walk stopped in `qa` above starts again at `reviewer`, so work is repeated, not skipped.
+- A status that stands for no state is read as a state id, so a card written before you
+  added `board_status` still resumes. One that matches nothing starts at the entry.
+- It is 1 to 64 bytes of printable text, and not the id of another state.
+- `team_progress` and the run events keep naming states by their id.
 
 The walk writes the card as an ordinary `Document` `update_chunk`, so everything
 that refuses the caller that edit refuses the walk: access-control rules on the

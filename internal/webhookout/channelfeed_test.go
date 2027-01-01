@@ -191,7 +191,7 @@ func TestChannelFeed_HeldAndHookedMessagesWaitForTheirRelease(t *testing.T) {
 	}
 
 	now := time.Now()
-	work, err := st.ChannelHookClaim(ctx, "hooks", now, now.Add(time.Hour), 10)
+	work, err := st.ChannelHookClaim(ctx, "hooks", now, now.Add(time.Hour), 10, store.ChannelHookShare{})
 	if err != nil || len(work) != 1 {
 		t.Fatalf("claim: %v, %d", err, len(work))
 	}
@@ -207,7 +207,7 @@ func TestChannelFeed_HeldAndHookedMessagesWaitForTheirRelease(t *testing.T) {
 		t.Fatalf("release: %v %v", ids, err)
 	}
 	released := publish(t, st, "acme", "orders", `{"hook":"release"}`, store.ChannelHookHeldVisibleAt())
-	work, err = st.ChannelHookClaim(ctx, "hooks", time.Now(), time.Now().Add(time.Hour), 10)
+	work, err = st.ChannelHookClaim(ctx, "hooks", time.Now(), time.Now().Add(time.Hour), 10, store.ChannelHookShare{})
 	if err != nil || len(work) != 1 {
 		t.Fatalf("claim: %v, %d", err, len(work))
 	}

@@ -2783,9 +2783,10 @@ func runnerErrStatus(err error) error {
 		return status.Error(codes.Aborted, err.Error())
 	case errors.Is(err, runner.ErrRateLimited),
 		errors.Is(err, runner.ErrBackpressure),
-		errors.Is(err, runner.ErrPerUserQuotaExhausted):
+		errors.Is(err, runner.ErrPerUserQuotaExhausted),
+		errors.Is(err, runner.ErrTenantQuotaExhausted):
 		// All backpressure flavors share ResourceExhausted on the gRPC
-		// wire — the global queue and the per-user cap. HTTP distinguishes
+		// wire — the global queue, the per-user and the per-tenant cap. HTTP distinguishes
 		// them via the JSON body's `code` field + Retry-After header; gRPC
 		// consumers branch on
 		// the error message if they need to distinguish.

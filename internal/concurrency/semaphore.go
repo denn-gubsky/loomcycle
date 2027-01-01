@@ -1,10 +1,11 @@
 // Package concurrency caps simultaneous agent runs and queues bursts.
 //
 // A counting semaphore plus a bounded queue with an optional per-acquire
-// timeout. The queue is served round-robin across (tenant, user), FIFO within
-// one. Excess returns BackpressureError. Wait is the second entry point: it
-// queues for a slot with no timeout and no queue-depth check, for work that was
-// already admitted, and is served ahead of the round-robin queue.
+// timeout. The queue is served round-robin across tenants, then across a
+// tenant's users, FIFO within one. Excess returns BackpressureError. Wait is
+// the second entry point: it queues for a slot with no timeout and no
+// queue-depth check, for work that was already admitted, and is served ahead of
+// the round-robin queue.
 //
 // v0.10.1 — per-tenant fairness. AcquireForUser(ctx, userID) enforces a
 // per-user cap on (active + queued) runs. When the cap is exceeded the
@@ -161,9 +162,9 @@ type Semaphore struct {
 	perUser map[userKey]int
 	// admitted holds Wait-ers (work that was already admitted) in FIFO order;
 	// they are served before any new request. queue holds Acquire waiters and
-	// woken runs, round-robin across (tenant, user): when a slot frees, the
-	// next user in turn gets it, so one user's burst cannot hold every other
-	// user back for the length of that burst.
+	// woken runs, round-robin across tenants and then a tenant's users: when a
+	// slot frees, the next user in turn gets it, so neither one user's burst nor
+	// a tenant's many users hold everyone else back.
 	admitted []*semWaiter
 	queue    semQueue
 
@@ -176,6 +177,13 @@ type Semaphore struct {
 	userPolling      map[userKey]int
 	tickets          map[string]*semWaiter
 	userPoll         time.Duration // cluster-mode poll interval; 0 = 1s
+
+	// The cap on a tenant's runs, 0 for none, and each tenant's runs on this
+	// replica (tenantcap.go). tenantGate is the cluster's shared count, nil on
+	// a single replica.
+	maxPerTenant int
+	tenants      map[string]*tenantRuns
+	tenantGate   tenantGate
 
 	// quotaStore is the v0.12.1 cluster-wide per-user counter. Nil in
 	// single-replica mode (LOOMCYCLE_REPLICA_ID unset); set by
@@ -211,6 +219,8 @@ type Stats struct {
 	// Users is the same counts as (tenant, user) pairs, for a reader that
 	// needs the pair itself.
 	Users []UserCount
+	// Tenants is this replica's runs per tenant, while the tenant cap is on.
+	Tenants []TenantCount
 }
 
 // New constructs a Semaphore. timeout is the max wait per acquire; a timeout
@@ -507,7 +517,7 @@ func (s *Semaphore) Wait(ctx context.Context, rs *RunSlot, onQueue func()) (rele
 	if s.active < s.maxConcurrent {
 		s.active++
 		s.mu.Unlock()
-		return s.runRelease(key, key, nil, rs), false, nil
+		return s.runRelease(key, key, nil, rs, false), false, nil
 	}
 	w := &semWaiter{ch: make(chan struct{}, 1)}
 	s.admitted = append(s.admitted, w)
@@ -519,7 +529,7 @@ func (s *Semaphore) Wait(ctx context.Context, rs *RunSlot, onQueue func()) (rele
 
 	select {
 	case <-w.ch:
-		return s.runRelease(key, key, nil, rs), true, nil
+		return s.runRelease(key, key, nil, rs, false), true, nil
 	case <-ctx.Done():
 		s.cancelWaiter(w, key, nil)
 		return nil, true, ctx.Err()
@@ -530,7 +540,8 @@ func (s *Semaphore) Wait(ctx context.Context, rs *RunSlot, onQueue func()) (rele
 // as Wait does — never refused, served before Acquire waiters — and counts the
 // run against (tenantID, userID)'s per-user cap while it runs, without
 // refusing it at the cap: it was admitted before its pause, and refusing would
-// cancel work that already started. The count goes back with the release.
+// cancel work that already started. It is counted against its tenant's cap the
+// same way. The counts go back with the release.
 //
 // A cluster count that cannot be written is logged and skipped: the run is not
 // failed over an accounting write, and is then not counted, so its release
@@ -566,10 +577,11 @@ func (s *Semaphore) WaitForUser(ctx context.Context, tenantID, userID string, rs
 		relKey = key
 	}
 	shared := relQS != nil
+	s.tenantEnterLocked(tenantID)
 	if s.active < s.maxConcurrent {
 		s.active++
 		s.mu.Unlock()
-		return s.runRelease(key, relKey, relQS, rs), shared, false, nil
+		return s.runRelease(key, relKey, relQS, rs, true), shared, false, nil
 	}
 	w := &semWaiter{ch: make(chan struct{}, 1)}
 	s.admitted = append(s.admitted, w)
@@ -581,9 +593,12 @@ func (s *Semaphore) WaitForUser(ctx context.Context, tenantID, userID string, rs
 
 	select {
 	case <-w.ch:
-		return s.runRelease(key, relKey, relQS, rs), shared, true, nil
+		return s.runRelease(key, relKey, relQS, rs, true), shared, true, nil
 	case <-ctx.Done():
 		s.cancelWaiter(w, relKey, relQS)
+		s.mu.Lock()
+		s.tenantLeaveLocked(tenantID)
+		s.mu.Unlock()
 		return nil, false, true, ctx.Err()
 	}
 }
@@ -657,6 +672,13 @@ func (s *Semaphore) Stats() Stats {
 	qs := s.quotaStore
 	out := Stats{Active: s.active, Queued: s.queued + s.woken, Lent: s.lent + s.parked, Parked: s.parked,
 		ParkedPlaces: s.parked + s.woken, ParkedMax: s.maxParked}
+	if s.maxPerTenant > 0 {
+		for tenant, st := range s.tenants {
+			if st.held > 0 || st.queue.n > 0 {
+				out.Tenants = append(out.Tenants, TenantCount{Tenant: tenant, Held: st.held, Waiting: st.queue.n})
+			}
+		}
+	}
 	// In-memory perUser is only authoritative in single-replica mode.
 	// Cluster mode reads from the DB below (after releasing s.mu so
 	// the round-trip doesn't block Acquire callers).
@@ -851,8 +873,8 @@ func IsBackpressure(err error) bool {
 }
 
 // QueueBound reports the bound and the number of runs holding it when err is
-// a refusal for a full queue (a *BackpressureError or *ErrPerUserQuotaExhausted
-// carrying them); ok is false otherwise.
+// a refusal for a full queue (a *BackpressureError, *ErrPerUserQuotaExhausted or
+// *ErrTenantQuotaExhausted carrying them); ok is false otherwise.
 func QueueBound(err error) (capacity, queuedNow int, ok bool) {
 	var b *BackpressureError
 	if errors.As(err, &b) && b.QueueCapacity > 0 {
@@ -862,6 +884,10 @@ func QueueBound(err error) (capacity, queuedNow int, ok bool) {
 	if errors.As(err, &p) && p.QueueCapacity > 0 {
 		return p.QueueCapacity, p.QueuedNow, true
 	}
+	var t *ErrTenantQuotaExhausted
+	if errors.As(err, &t) && t.QueueCapacity > 0 {
+		return t.QueueCapacity, t.QueuedNow, true
+	}
 	return 0, 0, false
 }
 
@@ -869,5 +895,11 @@ func QueueBound(err error) (capacity, queuedNow int, ok bool) {
 // *ErrPerUserQuotaExhausted. Mirrors IsBackpressure.
 func IsPerUserQuotaExhausted(err error) bool {
 	var e *ErrPerUserQuotaExhausted
+	return errors.As(err, &e)
+}
+
+// IsTenantQuotaExhausted reports whether err is an *ErrTenantQuotaExhausted.
+func IsTenantQuotaExhausted(err error) bool {
+	var e *ErrTenantQuotaExhausted
 	return errors.As(err, &e)
 }

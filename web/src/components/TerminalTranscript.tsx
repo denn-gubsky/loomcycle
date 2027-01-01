@@ -266,10 +266,15 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
       return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.awaiting") };
     case "queued": {
       // The run was accepted but waits for a run slot: its user's cap of runs
-      // is in use, or every slot of the runtime is taken.
+      // is in use, or its tenant's, or every slot of the runtime is taken.
       const a = ev.admission;
       const pos = a?.position ? t("runs.terminal.position", { n: a.position }) : "";
-      const why = a?.reason === "user_cap" ? t("runs.terminal.queued.userCap") : t("runs.terminal.queued.slot");
+      const why =
+        a?.reason === "user_cap"
+          ? t("runs.terminal.queued.userCap")
+          : a?.reason === "tenant_cap"
+            ? t("runs.terminal.queued.tenantCap")
+            : t("runs.terminal.queued.slot");
       return { key, ts, kind, cls: "tl-meta", payload: `${why}${pos}` };
     }
     case "admitted": {

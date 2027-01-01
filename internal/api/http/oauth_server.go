@@ -42,6 +42,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
@@ -150,10 +151,9 @@ func (s *Server) oauthIssuer() string {
 	return strings.TrimRight(strings.TrimSpace(s.cfg().Env.PublicURL), "/")
 }
 
-// oauthAllowed counts one request for (client, source) at an endpoint that
-// takes a credential, and reports whether it may go ahead. A throttle read
-// failure refuses. It bounds guesses at a client's secret, so the source is
-// never a client that an unlisted proxy names.
+// oauthAllowed counts one request for (client, source) that proved no client
+// secret, and reports whether it may go ahead. A throttle read failure refuses.
+// The source is never a client that an unlisted proxy names.
 func (s *Server) oauthAllowed(ctx context.Context, r *http.Request, client string) bool {
 	h, err := s.hasher()
 	if err != nil {
@@ -161,6 +161,53 @@ func (s *Server) oauthAllowed(ctx context.Context, r *http.Request, client strin
 	}
 	key := "oauth:" + h.Hash("oauth-client-source\x00"+client+"\x00"+throttleSourceKey(s.clientSource(r)))
 	return s.AuthGuard().Spend(ctx, key, oauthThrottleWindow, oauthThrottleLimit)
+}
+
+// oauthConfidentialAllowed authenticates a confidential client inside its two
+// limits, and answers the request itself when it refuses. Its FAILED attempts
+// count per client and address, against the limit every request had before: that
+// is what bounds guesses at its secret. Once it has proved the secret there is
+// nothing left to guess, and it counts per client against a much higher limit:
+// an app's server renews every user's token from one address, and at 300 in ten
+// minutes a few hundred users were enough to shut it out.
+//
+// The failures have a key of their own: oauthAllowed's also counts a client's
+// userinfo calls, which must not use up its token requests.
+func (s *Server) oauthConfidentialAllowed(w http.ResponseWriter, r *http.Request, client config.AppClient, cred oauthClientCred) bool {
+	ctx := r.Context()
+	h, err := s.hasher()
+	if err != nil {
+		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
+		return false
+	}
+	guard := s.AuthGuard()
+	failKey := "oauth:" + h.Hash("oauth-client-fail\x00"+client.ID+"\x00"+throttleSourceKey(s.clientSource(r)))
+	release, ok := guard.Checking(ctx, failKey)
+	defer release()
+	if !ok {
+		oauthTooMany(w)
+		return false
+	}
+	// Counted before the refusal is written: a wrong guess past the limit, or
+	// one that could not be counted, is not told that it was wrong.
+	if !s.oauthClientAuthenticated(w, r, client, cred, func() bool {
+		n, err := guard.Count(ctx, failKey, oauthThrottleWindow, authguard.After(oauthThrottleLimit, oauthThrottleWindow))
+		return err == nil && n <= oauthThrottleLimit
+	}) {
+		return false
+	}
+	release()
+	if !guard.Spend(ctx, "oauth:"+h.Hash("oauth-client-proven\x00"+client.ID), oauthThrottleWindow, s.cfg().Auth.OAuth.RequestsPer10m()) {
+		oauthTooMany(w)
+		return false
+	}
+	return true
+}
+
+// oauthTooMany is the token endpoint's 429.
+func oauthTooMany(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(oauthThrottleWindow/time.Second)))
+	oauthTokenError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests; retry later")
 }
 
 // singleParams reads a form or query, refusing a parameter sent twice (RFC
@@ -588,12 +635,17 @@ func (s *Server) oauthForm(w http.ResponseWriter, r *http.Request) (map[string]s
 		h.Set("Access-Control-Allow-Origin", origin)
 		h.Add("Vary", "Origin")
 	}
+	if client.Confidential {
+		if !s.oauthConfidentialAllowed(w, r, client, cred) {
+			return nil, config.AppClient{}, false
+		}
+		return f, client, true
+	}
 	if !s.oauthAllowed(r.Context(), r, client.ID) {
-		h.Set("Retry-After", strconv.Itoa(int(oauthThrottleWindow/time.Second)))
-		oauthTokenError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests; retry later")
+		oauthTooMany(w)
 		return nil, config.AppClient{}, false
 	}
-	if !s.oauthClientAuthenticated(w, r, client, cred) {
+	if !s.oauthClientAuthenticated(w, r, client, cred, nil) {
 		return nil, config.AppClient{}, false
 	}
 	return f, client, true

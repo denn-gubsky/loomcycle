@@ -132,6 +132,10 @@ var (
 	// Wire: HTTP 429 + Retry-After: 5 / gRPC ResourceExhausted.
 	// (v0.10.1)
 	ErrPerUserQuotaExhausted = errors.New("per_user_quota_exhausted")
+	// ErrTenantQuotaExhausted — the run's tenant has its cap of runs working,
+	// over all replicas (concurrency.max_concurrent_runs_per_tenant).
+	// Wire: HTTP 429 + Retry-After: 5 / gRPC ResourceExhausted.
+	ErrTenantQuotaExhausted = errors.New("per_tenant_quota_exhausted")
 	// ErrRateLimited refuses a run start from a caller that is starting runs
 	// faster than its rate allows. Unlike the concurrency refusals above it
 	// is about how OFTEN, not how many at once; the answer says how long to

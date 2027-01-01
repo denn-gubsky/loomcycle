@@ -35,7 +35,9 @@ type workflowJob struct {
 }
 
 type workflowStep struct {
-	Run string `yaml:"run"`
+	Run  string         `yaml:"run"`
+	Uses string         `yaml:"uses"`
+	With map[string]any `yaml:"with"`
 }
 
 type workflowFile struct {
