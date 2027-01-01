@@ -115,8 +115,8 @@ func embeddedVersionBefore(version uint) (int, error) {
 	}
 	prev := database.NilVersion
 	for _, v := range versions {
-		if v < version && int(v) > prev {
-			prev = int(v)
+		if v < int(version) && v > prev {
+			prev = v
 		}
 	}
 	return prev, nil
