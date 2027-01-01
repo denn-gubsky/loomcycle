@@ -1,99 +1,63 @@
 package config
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
-func f64(v float64) *float64 { return &v }
-func ip(v int) *int          { return &v }
+func ip(v int) *int { return &v }
 
-// TestMergeSampling_PerFieldOverlay pins the per-field merge: `over` wins on
-// the fields it sets, `base` is kept on the fields `over` leaves nil. This is
-// what makes a fork that sets only temperature keep the parent's top_p, and a
-// per-run sampling override win field-by-field over the agent's.
+// `over` wins on the fields it sets and `base` is kept where `over` is nil: a
+// fork that sets only temperature keeps the parent's top_p, and a per-run
+// override wins field by field over the agent's. Neither input is aliased.
 func TestMergeSampling_PerFieldOverlay(t *testing.T) {
-	base := &Sampling{Temperature: f64(0.2), TopP: f64(0.9), Seed: ip(7)}
-	over := &Sampling{Temperature: f64(0.9)} // override only temperature
-
+	base := &Sampling{Temperature: new(0.2), TopP: new(0.9), Seed: ip(7)}
+	over := &Sampling{Temperature: new(0.9)}
 	got := MergeSampling(base, over)
-	if got == nil || got.Temperature == nil || *got.Temperature != 0.9 {
-		t.Fatalf("temperature = %v, want 0.9 (over wins)", got.Temperature)
+	if want := (&Sampling{Temperature: new(0.9), TopP: new(0.9), Seed: ip(7)}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("merged = %+v, want %+v", got, want)
 	}
-	if got.TopP == nil || *got.TopP != 0.9 {
-		t.Errorf("top_p = %v, want 0.9 (inherited from base — over left it nil)", got.TopP)
+	*got.Temperature, *got.TopP = 1.5, 0.1
+	if *over.Temperature != 0.9 || *base.TopP != 0.9 {
+		t.Error("the merge aliases one of its inputs")
 	}
-	if got.Seed == nil || *got.Seed != 7 {
-		t.Errorf("seed = %v, want 7 (inherited from base)", got.Seed)
-	}
-	// Must not alias either input.
-	*got.Temperature = 1.5
-	if *over.Temperature != 0.9 {
-		t.Error("MergeSampling aliased over.Temperature")
-	}
-	if base.TopP != nil {
-		*got.TopP = 0.1
-		if *base.TopP != 0.9 {
-			t.Error("MergeSampling aliased base.TopP")
-		}
+	if MergeSampling(nil, nil) != nil || !reflect.DeepEqual(MergeSampling(base, nil), base) {
+		t.Error("nil must merge as nothing set")
 	}
 }
 
-func TestMergeSampling_NilCases(t *testing.T) {
-	if got := MergeSampling(nil, nil); got != nil {
-		t.Errorf("MergeSampling(nil,nil) = %v, want nil", got)
-	}
-	base := &Sampling{Temperature: f64(0.3)}
-	if got := MergeSampling(base, nil); got == nil || *got.Temperature != 0.3 {
-		t.Errorf("MergeSampling(base,nil) lost base")
-	}
-	over := &Sampling{TopP: f64(0.5)}
-	got := MergeSampling(nil, over)
-	if got == nil || got.TopP == nil || *got.TopP != 0.5 {
-		t.Errorf("MergeSampling(nil,over) lost over")
-	}
-	if got.Temperature != nil {
-		t.Errorf("MergeSampling(nil,over) invented a temperature")
-	}
+func TestSampling_CloneAndMergeCoverEveryField(t *testing.T) {
+	full := allFieldsSet[Sampling](t, nil)
+	coversEveryField(t, full, (*Sampling).Clone, MergeSampling, (*Sampling).IsZero)
 }
 
-// TestSampling_Temperature0IsMeaningful guards the pointer semantics: a
-// deterministic temperature 0.0 is a real value, distinct from unset.
+// temperature 0.0 is deterministic, a real value and not unset.
 func TestSampling_Temperature0IsMeaningful(t *testing.T) {
-	s := &Sampling{Temperature: f64(0)}
-	if s.IsZero() {
-		t.Error("Sampling{temperature:0.0} reported IsZero — 0.0 is deterministic, not unset")
+	if (&Sampling{Temperature: new(0.0)}).IsZero() {
+		t.Error("Sampling{temperature: 0.0} reported IsZero")
 	}
-	if (&Sampling{}).IsZero() != true {
-		t.Error("empty Sampling should be IsZero")
-	}
-	var nilS *Sampling
-	if !nilS.IsZero() {
-		t.Error("nil Sampling should be IsZero")
+	if !(&Sampling{}).IsZero() || !(*Sampling)(nil).IsZero() {
+		t.Error("an empty or nil Sampling should be IsZero")
 	}
 }
 
 func TestSampling_Validate(t *testing.T) {
-	ok := []*Sampling{
-		nil,
-		{Temperature: f64(0)},
-		{Temperature: f64(2), TopP: f64(1), TopK: ip(1)},
-		{FrequencyPenalty: f64(-2), PresencePenalty: f64(2), Seed: ip(0)},
-	}
-	for i, s := range ok {
-		if err := s.Validate(); err != nil {
-			t.Errorf("ok[%d]: unexpected error %v", i, err)
-		}
-	}
-	bad := []*Sampling{
-		{Temperature: f64(2.1)},
-		{Temperature: f64(-0.1)},
-		{TopP: f64(1.1)},
-		{TopK: ip(0)},
-		{FrequencyPenalty: f64(2.5)},
-		{PresencePenalty: f64(-3)},
-		{Stop: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}},
-	}
-	for i, s := range bad {
-		if err := s.Validate(); err == nil {
-			t.Errorf("bad[%d]: want a validation error, got nil", i)
-		}
+	for _, c := range []struct {
+		in   *Sampling
+		want string // "" = accepted
+	}{
+		{nil, ""},
+		{&Sampling{Temperature: new(0.0)}, ""},
+		{&Sampling{Temperature: new(2.0), TopP: new(1.0), TopK: ip(1)}, ""},
+		{&Sampling{FrequencyPenalty: new(-2.0), PresencePenalty: new(2.0), Seed: ip(0)}, ""},
+		{&Sampling{Temperature: new(2.1)}, "sampling.temperature 2.100 out of range [0,2]"},
+		{&Sampling{Temperature: new(-0.1)}, "sampling.temperature -0.100 out of range"},
+		{&Sampling{TopP: new(1.1)}, "sampling.top_p 1.100 out of range [0,1]"},
+		{&Sampling{TopK: ip(0)}, "sampling.top_k 0 out of range"},
+		{&Sampling{FrequencyPenalty: new(2.5)}, "sampling.frequency_penalty 2.500 out of range [-2,2]"},
+		{&Sampling{PresencePenalty: new(-3.0)}, "sampling.presence_penalty -3.000 out of range [-2,2]"},
+		{&Sampling{Stop: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}}, "sampling.stop has 9 sequences (max 8)"},
+	} {
+		checkRefusal(t, c.in.Validate(), c.want)
 	}
 }
