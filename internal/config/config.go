@@ -7123,7 +7123,9 @@ var expandDenyNames = map[string]bool{
 	"LOOMCYCLE_OPERATOR_TOKEN_PEPPER": true, // RFC L token-hash pepper (S1: the high-value miss)
 	"LOOMCYCLE_MCP_UPSTREAM_TOKEN":    true, // thin-client upstream MCP bearer
 	"LOOMCYCLE_WORKER_TOKEN":          true, // attaches a worker, which is then sent users' files
-	// Names the worker's client key file; nothing in yaml needs it.
+	// The path of the worker's client key file, read by the worker process.
+	// A yaml field that needs a key path (worker_endpoint.tls.key_file) takes
+	// the path itself.
 	"LOOMCYCLE_WORKER_TLS_KEY": true,
 	// Collector auth headers, read by the OTLP exporter itself. Not
 	// interpolatable anyway (no LOOMCYCLE_ prefix, not allowlisted); listed so
