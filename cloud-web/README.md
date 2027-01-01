@@ -1,6 +1,7 @@
 # loomcycle.cloud — landing page
 
-Static landing page for `loomcycle.cloud`, deployed on Cloudflare Pages.
+Static landing page for `loomcycle.cloud`, served by the Node server in
+`cloud-deployment/landing`.
 The runtime itself runs on a VPS behind a reverse proxy at `app.loomcycle.cloud`.
 
 ## Layout
@@ -12,7 +13,7 @@ terms.html            the terms of use (served at /terms; same rules as privacy.
 ds-base.js            loads the Modernist design-system stylesheet + bundle
 _ds/modernist-*/      the design system (tokens, components) — styles.css is the only sheet
 assets/               logo, favicon, loom + mascot clips
-functions/api/health.js   Cloudflare Pages Function: same-origin proxy for /healthz
+functions/            Cloudflare Pages Functions from an earlier setup; the landing server does not use them
 image-slot.js         drag-and-drop image placeholder helper (unused on the current page)
 ```
 
@@ -20,33 +21,22 @@ No bundler, no npm install. `index.html` opens directly in a browser.
 
 ## Deploy
 
-Cloudflare Pages, framework preset **None**:
-
-- Build command: *(none)*
-- Output directory: `/`
-
-`functions/` is picked up automatically by Pages Functions.
-
-### Environment
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `RUNTIME_URL` | `https://app.loomcycle.cloud` | Origin the health proxy fetches |
+Copy this directory to the host's `web/`; `cloud-deployment/landing/server.js`
+serves it (`cloud-deployment/INSTALL.md`, "Phase 2 — Landing page"). A changed
+page needs no restart. The same server answers `/api/*` (sign-in, accounts,
+minting) and sends the security headers, so a plain static host is not enough: it
+would serve a page that cannot sign anyone in and that other sites can frame.
 
 ## The health strip
 
 The top bar and the strip above the soak numbers show live runtime status:
 `ok`, `version`, short `commit`, `uptime_seconds`, replica count.
 
-They fetch **`/api/health`** — same-origin, served by
-`functions/api/health.js`, which proxies `RUNTIME_URL + /healthz` server-side
-and caches for 30s at the edge.
-
-The proxy is required, not a convenience: loomcycle sends no
-`Access-Control-Allow-Origin` and registers no `OPTIONS` handler, so a browser
-on `loomcycle.cloud` cannot read a cross-origin response from
-`app.loomcycle.cloud`. `/healthz` is the runtime's only unauthenticated route
-(explicitly exempt from the auth middleware), so no bearer is involved.
+They fetch **`/healthz`** — same-origin: the landing server forwards it to the
+runtime. The proxy is required, not a convenience: loomcycle sends no
+`Access-Control-Allow-Origin`, so a browser on `loomcycle.cloud` cannot read a
+cross-origin response from `app.loomcycle.cloud`. The runtime's `/healthz` needs
+no bearer.
 
 If the probe fails the strip degrades to a static `loomcycle vX.Y.Z` with a grey
 dot — it never advertises an outage. Change the endpoint via
@@ -111,32 +101,21 @@ section describes the token-vault mode (`auth_gate: false`).
   that calls `POST /v1/_operatortokendef` (`op: "create"`) using the admin
   token from the environment, scoped `substrate:tenant runs:create` and bound
   to the caller's `(tenant, subject)`. Enforce the quota server-side too.
-- The handoff. `handoff(token)` opens `app.loomcycle.cloud` and posts the
-  bearer to it origin-pinned, retrying until the app acks
-  `loomcycle.login.ok`. The Web UI needs ~10 lines on boot to listen:
+- The handoff. `signIn(window, token)` posts the bearer, origin-pinned, to the
+  `app.loomcycle.cloud/ui/login` window the click opened, retrying until the app
+  acks `loomcycle.login.ok`. The app accepts it only from an origin in its
+  `auth.login_origins`. When the browser blocks the window, or no ack arrives in
+  8 seconds, the page says so and asks the person to allow pop-ups and try
+  again, or to paste the token on the app's login page.
 
-  ```js
-  addEventListener('message', (e) => {
-    if (e.origin !== 'https://loomcycle.cloud') return;
-    if (e.data?.type !== 'loomcycle.login') return;
-    storeBearer(e.data.token);
-    e.source.postMessage({ type: 'loomcycle.login.ok' }, e.origin);
-  });
-  ```
+### Never put the token in a URL
 
-### Do not use `?token=` or `?login=`
-
-A query param lands in browser history, the `Referer` header, and every
-Cloudflare and nginx access log. loomcycle's own README rejects it. Ranked
-alternatives:
-
-1. **`postMessage`** — implemented here. Token never touches a URL.
-2. **Fragment** (`/#login=<token>`) — fragments are not sent to the server, so
-   proxy logs stay clean; still lands in history, so `history.replaceState` it
-   away immediately. Good fallback when the popup is blocked.
-3. **One-time exchange code** — Worker stores the token in KV under a random
-   30-second single-use code; the redirect carries only the code; the app POSTs
-   code → token. Zero exposure, works without a window handle.
+Not as `?token=` or `?login=`, not as a fallback either: a query parameter lands
+in browser history and in every Cloudflare and nginx access log, and the runtime
+ignores `/ui?token=` (it redirects to the login page). A fragment stays out of
+the logs but still lands in history. `postMessage` is the only handoff; if a path
+without a window handle is ever needed, use a one-time exchange code (a random
+30-second single-use code in the redirect, which the app POSTs to get a session).
 
 ### Worth adding
 

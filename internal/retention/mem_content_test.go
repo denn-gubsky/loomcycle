@@ -66,6 +66,10 @@ type fakeExec struct {
 }
 
 func (f *fakeSQLMem) ListScopes(context.Context) ([]sqlmem.ScopeKey, error) { return f.scopes, nil }
+func (f *fakeSQLMem) ListTenantScopes(_ context.Context, tenant string) ([]sqlmem.ScopeKey, error) {
+	return tenantScopes(f.scopes, tenant), nil
+}
+func (f *fakeSQLMem) PlaneExists(context.Context, sqlmem.ScopeKey) (bool, error) { return true, nil }
 func (f *fakeSQLMem) ExportScope(context.Context, sqlmem.ScopeKey) (*sqlmem.ScopeDump, error) {
 	return &sqlmem.ScopeDump{}, nil
 }
@@ -200,4 +204,14 @@ func (f *fakePruner) PruneEmptyDossiers(_ context.Context, key sqlmem.ScopeKey, 
 	f.dossierCutoffs = append(f.dossierCutoffs, cutoff)
 	f.dossierDry = append(f.dossierDry, dryRun)
 	return f.dossierN, []string{"record"}, nil
+}
+
+func tenantScopes(all []sqlmem.ScopeKey, tenant string) []sqlmem.ScopeKey {
+	var out []sqlmem.ScopeKey
+	for _, k := range all {
+		if k.Tenant == tenant {
+			out = append(out, k)
+		}
+	}
+	return out
 }

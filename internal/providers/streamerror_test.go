@@ -48,6 +48,7 @@ func TestStreamError_Classification(t *testing.T) {
 		{"model retired", NewStreamProviderError("gemini", 404, "this model is no longer available"), ErrorClassDeprecated, false, true, 404},
 		{"unknown provider error", NewStreamProviderError("ollama", 0, "ollama: something"), ErrorClassUnknown, false, true, 0},
 		{"truncated", NewStreamTruncated("ollama", "ended without a done frame"), ErrorClassRetryable, false, false, 0},
+		{"driver panic", NewStreamPanic("openai"), ErrorClassRetryable, false, false, 0},
 		{"reset", NewStreamReadError(live, "openai", io.ErrUnexpectedEOF), ErrorClassRetryable, false, false, 0},
 		{"idle", NewStreamReadError(endedCtx(fmt.Errorf("%w for 90s", streamhttp.ErrStreamIdle)), "openai", context.Canceled), ErrorClassRetryable, false, false, 0},
 		{"caller cancelled", NewStreamReadError(endedCtx(nil), "openai", context.Canceled), ErrorClassCancelled, false, false, 0},

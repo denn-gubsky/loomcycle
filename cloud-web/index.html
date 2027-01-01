@@ -1043,6 +1043,7 @@ loomcycle mcp --upstream https://app.loomcycle.cloud/v1/_mcp</pre>
               <tbody id="token-rows"></tbody>
             </table>
           </div>
+          <p class="fineprint acct-status" role="status" aria-live="polite" data-handoff-status></p>
           <div data-legacy-only>
           <p class="quota"><span id="quota-text">0 of 5 tokens in use</span><span class="bar"><i id="quota-bar"></i></span></p>
 
@@ -1162,7 +1163,8 @@ loomcycle mcp --upstream https://app.loomcycle.cloud/v1/_mcp</pre>
           <button type="button" class="btn btn-ghost" data-back-tokens>Back to the vault</button>
           <span class="copied" id="copied-flag">Copied</span>
         </div>
-        <p class="fineprint" style="margin-top:var(--half)">Signing in opens <code class="inline-code">app.loomcycle.cloud/ui</code> and hands your bearer to it over an origin-checked postMessage; the runtime sets an HttpOnly session cookie — the token never touches the address bar, browser history, or an access log.</p>
+        <p class="fineprint acct-status" role="status" aria-live="polite" data-handoff-status></p>
+        <p class="fineprint" style="margin-top:var(--half)">Signing in opens <code class="inline-code">app.loomcycle.cloud/ui/login</code> and hands your bearer to it over an origin-checked postMessage; the runtime sets an HttpOnly session cookie — the token never touches the address bar, browser history, or an access log.</p>
       </div>
     </div>
   </div>
@@ -1523,8 +1525,10 @@ loomcycle mcp --upstream https://app.loomcycle.cloud/v1/_mcp</pre>
       if (who && identity && identity.email) {
         who.querySelector('.av').textContent = identity.email.slice(0, 2).toUpperCase();
         who.querySelector('b').textContent = identity.email;
-        who.querySelector('small').innerHTML =
-          'tenant <code class="inline-code">' + (identity.tenant || '') + '</code>';
+        const code = document.createElement('code');
+        code.className = 'inline-code';
+        code.textContent = identity.tenant || '';
+        who.querySelector('small').replaceChildren('tenant ', code);
       }
       applyMode();
       return true;
@@ -1602,52 +1606,52 @@ loomcycle mcp --upstream https://app.loomcycle.cloud/v1/_mcp</pre>
     return { list, add, reveal, remove };
   })();
 
-  /* Sign in to the runtime UI WITHOUT the bearer in the address bar. Two steps so
-     the browser never blocks it as a popup: openApp() opens the /ui login window
-     synchronously INSIDE the click gesture (before any async vault unwrap), then
-     handoff() delivers the token to it over postMessage. The runtime LoginView
-     (>= 1.53) checks the sender origin against the runtime's auth.login_origins
-     (a yaml list; before the settings move, the LOOMCYCLE_UI_LOGIN_ORIGINS
-     variable) and exchanges the token for the HttpOnly session cookie via same-origin
-     POST /ui/session, acking with {type:'loomcycle.login.ok'}. If no ack arrives
-     (older runtime / receiver disabled) we fall back to the /ui?token= URL flow in
-     the SAME already-open window — the Go handler still consumes it and 302s to a
-     clean URL. Opening /ui (not /ui?token=) means the token is never in the URL on
-     the happy path. */
+  /* Sign in to the runtime UI. The bearer NEVER goes into a URL: a URL reaches
+     browser history and every proxy log, and the runtime ignores /ui?token=.
+     openApp() opens the login page inside the click gesture (before any async
+     vault unwrap, so the browser does not take it for an unasked popup), then
+     signIn() posts the token to it. The runtime's LoginView checks the sender
+     origin against its auth.login_origins, exchanges the token for the HttpOnly
+     session cookie (POST /ui/session) and acks with 'loomcycle.login.ok'. Only
+     the login page has that receiver, so open it and not /ui, which shows the
+     app to someone already signed in. With no window or no ack the page says
+     what to do; there is no other way to pass the token. */
+  const LOGIN = APP + '/ui/login';
   function openApp() {
-    /* Returns null when the browser blocks the popup (some block a cross-origin
-       window.open even inside a click). Callers then fall back to a SAME-TAB nav
-       so sign-in still works without the user touching popup settings. */
-    return window.open(APP + '/ui', 'loomcycle-app');
+    return window.open(LOGIN, 'loomcycle-app');   /* null when the browser blocks the popup */
   }
-  /* Same-tab fallback used when the popup is blocked: the Go handler consumes
-     /ui?token= and 302s to a clean URL. Token is briefly in the URL here (only on
-     this degraded path); the postMessage path above keeps it out entirely. */
-  function signInSameTab(token) {
-    if (token) window.location.href = APP + '/ui?token=' + encodeURIComponent(token);
+  function handoffStatus(msg) {
+    sheet.querySelectorAll('[data-handoff-status]').forEach((p) => { p.textContent = msg; });
   }
-  function handoff(w, token) {
-    if (!w || !token) return;
-    let done = false, iv = 0, to = 0;
+  let stopHandoff = () => {};
+  function signIn(w, token) {
+    stopHandoff();   /* a new attempt replaces one still waiting */
+    handoffStatus('');
+    if (!token) return;
+    if (!w) {
+      handoffStatus('Your browser blocked the sign-in window. Allow pop-ups for this site and sign in again, or open ' + LOGIN + ' and paste your token, if you kept a copy.');
+      return;
+    }
+    let iv = 0, to = 0;
     const send = () => { try { w.postMessage({ type: 'loomcycle.login', token: token }, APP); } catch (_) {} };
     const stop = () => { clearInterval(iv); clearTimeout(to); removeEventListener('message', onAck); };
     const onAck = (e) => {
-      if (e.origin === APP && e.data && e.data.type === 'loomcycle.login.ok') { done = true; stop(); }
+      if (e.origin === APP && e.data && e.data.type === 'loomcycle.login.ok') stop();
     };
+    stopHandoff = stop;
     addEventListener('message', onAck);
-    iv = setInterval(send, 300);   /* the /ui page needs a moment to mount its receiver — resend until acked */
-    to = setTimeout(() => {         /* no ack in time → graceful fallback to the ?token= flow (no new popup) */
-      if (done) return;
+    iv = setInterval(send, 300);   /* the login page needs a moment to mount its receiver — resend until acked */
+    to = setTimeout(() => {
       stop();
-      try { w.location = APP + '/ui?token=' + encodeURIComponent(token); } catch (_) {}
+      handoffStatus('The app did not confirm the sign-in. Try again, or paste your token, if you kept a copy, in the window that opened (' + LOGIN + ').');
     }, 8000);
     send();
   }
 
   // Hand the SAME vault bearer to the hosted loomboard over its origin-allowlisted
   // postMessage receiver ({type:'loomboard.connect'}); baseUrl:'' rides board's
-  // same-origin /v1 proxy. Same popup-safe shape as openApp/handoff. loomboard has
-  // no ?token= URL ingestion, so a blocked popup falls back to a bare same-tab open
+  // same-origin /v1 proxy. Same popup-safe shape as openApp/signIn: a
+  // blocked popup falls back to a bare same-tab open, without the token
   // (the user pastes into loomboard's own connect screen).
   const BOARD = 'https://board.loomcycle.cloud';
   function openBoard() { return window.open(BOARD, 'loomboard-app'); }
@@ -1673,6 +1677,7 @@ loomcycle mcp --upstream https://app.loomcycle.cloud/v1/_mcp</pre>
     tag.textContent = 'Step 0' + Math.min(step, 3);
     title.textContent = (sharedOn() && sharedTitles[step]) || (gateOn() && gateTitles[step]) || titles[step];
     if (step !== 4) clearLink();
+    handoffStatus('');
     if (step === 2 && !sharedOn()) render();
   }
   async function open() {
@@ -1754,9 +1759,7 @@ loomcycle mcp --upstream https://app.loomcycle.cloud/v1/_mcp</pre>
       use.addEventListener('click', async () => {
         const w = openApp();   /* open in the click gesture; null if the browser blocked it */
         try {
-          const token = await Vault.reveal(it.id);
-          if (w) handoff(w, token);      /* popup allowed → secure postMessage (no token in URL) */
-          else signInSameTab(token);      /* popup blocked → same-tab ?token= fallback */
+          signIn(w, await Vault.reveal(it.id));
         }
         catch (err) { console.error('vault', err); if (w) w.close(); vaultError('Could not unwrap that token.'); }
       });
@@ -1842,8 +1845,7 @@ loomcycle mcp --upstream https://app.loomcycle.cloud/v1/_mcp</pre>
 
   sheet.querySelector('[data-back-tokens]').addEventListener('click', () => go(2));
   sheet.querySelector('[data-handoff]').addEventListener('click', () => {
-    const w = openApp();
-    if (w) handoff(w, liveToken); else signInSameTab(liveToken);
+    signIn(openApp(), liveToken);
   });
 
   /* use-tabs on the reveal */

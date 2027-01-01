@@ -74,19 +74,20 @@ type KeyedProvider interface {
 // deepseek-reasoner / *-pro reject an assistant turn lacking it with HTTP 400
 // "reasoning_content ... must be passed back to the API".
 //
-// On a cross-provider fallback the history carries assistant turns that have
-// no such state — a different provider produced them, or the loop's reasoning
-// strip zeroed them (incl. the deepseek→other→deepseek-reasoner bounce). The
-// loop calls NonThinkingSibling on the fallback target and, if it downgrades,
+// After a move to another provider the history carries assistant turns that
+// have no such state — a different provider produced them, or the loop's
+// reasoning strip zeroed them (incl. the deepseek→other→deepseek-reasoner
+// bounce) — and a stored conversation may have lost it. The loop calls
+// NonThinkingSibling on the model it is about to use and, if it downgrades,
 // runs the remaining iterations on the non-thinking model rather than letting
 // the request 400. Providers that tolerate a reasoning-less history (Anthropic,
 // Gemini, OpenAI o-series) simply don't implement this interface.
 type ThinkingDowngrader interface {
-	// NonThinkingSibling returns the non-thinking model to use in place of a
-	// thinking-class model that cannot consume a foreign/reasoning-stripped
-	// history, and true; or ("", false) when model is not a thinking-class
-	// model needing a downgrade.
-	NonThinkingSibling(model string) (string, bool)
+	// NonThinkingSibling returns the model that, called without an effort
+	// hint, does not think, and true; or ("", false) when a call of model with
+	// effort does not think as it is. It may return model itself: the hint
+	// alone can be what makes the call think.
+	NonThinkingSibling(model, effort string) (string, bool)
 }
 
 // Capabilities tells the loop what the provider can and can't do, so the loop
@@ -717,10 +718,10 @@ const (
 	// switch from <old> to <new>").
 	EventReasoningInvalidated EventType = "reasoning_invalidated"
 
-	// EventModelDowngraded signals that a cross-provider fallback landed on a
-	// thinking-class model that cannot consume the fallback history, so the
-	// loop swapped it for its non-thinking sibling on that leg (see
-	// ThinkingDowngrader). DeepSeek's deepseek-reasoner / *-pro require
+	// EventModelDowngraded signals that a run came to a thinking-class model
+	// that cannot consume its history — by a fallback, a queue-aware move, an
+	// operator's retune, or by continuing a stored conversation — so the loop
+	// swapped it for its non-thinking sibling (see ThinkingDowngrader). DeepSeek's deepseek-reasoner / *-pro require
 	// provider-produced reasoning_content echoed on every assistant turn and
 	// 400 ("reasoning_content ... must be passed back") on a turn lacking it;
 	// after a switch the history's assistant turns are all reasoning-less (a

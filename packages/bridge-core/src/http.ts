@@ -4,6 +4,10 @@
 // the exact bytes (or a header beside them), and a JSON middleware ahead of
 // that check would parse, and re-serialise, before anything is verified. A
 // route verifies first, then parses. No web framework: node:http is enough.
+//
+// Anyone who can reach the port can send a request, and node:http has no error
+// boundary of its own: a throw in the request callback ends the process, and
+// every chat with it. So nothing here may throw past the callback.
 
 import http, { type IncomingHttpHeaders } from "node:http";
 
@@ -39,6 +43,16 @@ export interface ServerOptions {
 
 export const DEFAULT_MAX_BODY_BYTES = 1 << 20;
 
+/** parseTarget reads a request's target, or undefined when it is not one. Node
+ *  passes on targets no URL parser takes, such as "//" and "//host:99999/". */
+function parseTarget(target: string): URL | undefined {
+  try {
+    return new URL(target, "http://bridge.local");
+  } catch {
+    return undefined;
+  }
+}
+
 /** header reads one header value. Node joins a repeated header into one
  *  "a, b" string (and gives set-cookie as a list, read here as undefined), so
  *  a repeated signature or secret header never matches a single expected value. */
@@ -49,10 +63,7 @@ export function header(req: RawRequest, name: string): string | undefined {
 
 export function createBridgeServer(opts: ServerOptions): http.Server {
   const max = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-  return http.createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://bridge.local");
-    const method = req.method ?? "GET";
-
+  const handle = (req: http.IncomingMessage, res: http.ServerResponse, fail: (err: unknown, path?: string) => void) => {
     const reply = (r: RawResponse) => {
       if (res.headersSent) return;
       let body: string | Buffer = "";
@@ -65,6 +76,15 @@ export function createBridgeServer(opts: ServerOptions): http.Server {
       res.writeHead(r.status, headers);
       res.end(body);
     };
+
+    const url = parseTarget(req.url ?? "/");
+    if (!url) {
+      // Not logged: anyone can send these, as often as they like.
+      reply({ status: 400, body: "bad request" });
+      req.resume();
+      return;
+    }
+    const method = req.method ?? "GET";
 
     if (method === "GET" && url.pathname === "/healthz" && opts.health) {
       reply({ status: 200, body: opts.health.snapshot() });
@@ -109,11 +129,31 @@ export function createBridgeServer(opts: ServerOptions): http.Server {
         headers: req.headers,
         body: Buffer.concat(chunks),
       };
-      route(raw).then(reply, (err: unknown) => {
-        opts.log.error("request failed", { path: url.pathname, error: (err as Error)?.name });
-        reply({ status: 500, body: "internal error" });
-      });
+      // In a promise from the start, so a route that throws before it returns
+      // one, and an answer that cannot be written, both end in fail.
+      Promise.resolve(raw)
+        .then(route)
+        .then(reply)
+        .catch((err: unknown) => fail(err, url.pathname));
     });
+  };
+
+  return http.createServer((req, res) => {
+    const fail = (err: unknown, path?: string) => {
+      opts.log.error("request failed", { path, error: (err as Error)?.name });
+      if (res.headersSent) {
+        // Part of an answer is out: cut it, rather than leave the sender waiting.
+        res.destroy();
+        return;
+      }
+      res.writeHead(500);
+      res.end("internal error");
+    };
+    try {
+      handle(req, res, fail);
+    } catch (err) {
+      fail(err);
+    }
   });
 }
 

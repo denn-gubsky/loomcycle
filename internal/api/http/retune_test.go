@@ -731,3 +731,15 @@ func TestRetune_KeepsEveryFieldItDoesNotChange(t *testing.T) {
 		t.Fatalf("the retune changed fields it did not name:\n got  %s\n want %s", gb, sb)
 	}
 }
+
+// A retune of the effort alone resolves to the model the run is on already,
+// and was taken for no change at all.
+func TestRetune_OfTheEffortAloneReachesTheNextTurn(t *testing.T) {
+	_, ts, prov, run := parkedRoutedRun(t)
+	if code, b := postInput(t, ts, run.ID, `{"text":"think harder","overrides":{"effort":"high"}}`); code != 200 {
+		t.Fatalf("retune: %d %s", code, strings.TrimSpace(b))
+	}
+	if got := prov.waitForRequests(t, 1)[0]; got.Model != "model-a" || got.Effort != "high" {
+		t.Errorf("the next turn ran on %q with effort %q, want model-a with high", got.Model, got.Effort)
+	}
+}

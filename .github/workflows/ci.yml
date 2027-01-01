@@ -134,6 +134,10 @@ jobs:
       # packages' versions, which need no tags.
       - name: Retired tracing variables
         run: scripts/ci/retired-otel-env.sh
+      - name: Lockfile integrity hashes
+        run: |
+          node --test scripts/ci/lockfile-integrity.test.mjs
+          node scripts/ci/lockfile-integrity.mjs
       - name: Go census and drift tests
         run: scripts/ci/census-tests.sh go
       - name: TypeScript drift tests

@@ -119,8 +119,9 @@ type Service struct {
 	TemplateArchive func(id string) (string, error)
 	// EraseDurableWorkspaces removes the subject's durable workspaces in the
 	// tenant (RFC GW P12 ruling Q2: a durable workspace goes only on discard
-	// or its user's erasure) and returns how many. The workspace layer owns
-	// it: the worker removes each directory, at once or at its next attach.
+	// or its user's erasure) and returns how many are gone. The workspace
+	// layer owns it: the worker removes each directory, at once or at its
+	// next attach; those left are named as retained.
 	// nil: they are counted and named as retained.
 	EraseDurableWorkspaces func(ctx context.Context, tenant, subject string) (int, error)
 	// CloseUserPages closes every live workspace page of the subject in the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/attempts"
@@ -79,13 +80,13 @@ func (s *Sweeper) snapshotSpansBeforeArchive(ctx context.Context, sessionID stri
 		return
 	}
 
-	scopes, err := s.sqlMem.ListScopes(ctx)
+	sess, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
-		s.logger.Warn("retention: snapshot spans: list scopes", "err", err)
+		s.logger.Warn("retention: snapshot spans: read session", "session_id", sessionID, "err", err)
 		return
 	}
 	filled := 0
-	for _, key := range scopes {
+	for _, key := range s.documentScopes(ctx, chatTenants(sess, runs)) {
 		n, err := s.fillEmptySpans(ctx, key, runIDs, span)
 		if err != nil {
 			// A scope that has no chunk_memory_meta table is the common case, not
@@ -99,6 +100,51 @@ func (s *Sweeper) snapshotSpansBeforeArchive(ctx context.Context, sessionID stri
 	if filled > 0 {
 		s.logger.Info("retention: snapshot spans: session leaving, facts kept their source span", "session_id", sessionID, "facts", filled)
 	}
+}
+
+// chatTenants is the SQL Memory tenants a chat's facts can be in: those of its
+// runs, since a fact is written under the tenant of the run it came from. A run
+// with no tenant of its own has its session's.
+func chatTenants(sess store.Session, runs []store.Run) []string {
+	var out []string
+	for _, r := range runs {
+		tenant := r.TenantID
+		if tenant == "" {
+			tenant = sess.TenantID
+		}
+		if tenant = sqlmem.ScopeTenant(tenant); !slices.Contains(out, tenant) {
+			out = append(out, tenant)
+		}
+	}
+	return out
+}
+
+// documentScopes lists the tenants' scopes that have a document plane, the only
+// ones that can hold a fact.
+//
+// The others must not reach Exec: it creates the plane it writes to (on postgres
+// a schema and a login role), and scope GC keeps every scope that has one, so a
+// single pruned chat would exempt each scope it walked past from clean-up.
+func (s *Sweeper) documentScopes(ctx context.Context, tenants []string) []sqlmem.ScopeKey {
+	var out []sqlmem.ScopeKey
+	for _, tenant := range tenants {
+		scopes, err := s.sqlMem.ListTenantScopes(ctx, tenant)
+		if err != nil {
+			s.logger.Warn("retention: snapshot spans: list scopes", "tenant", tenant, "err", err)
+			continue
+		}
+		for _, key := range scopes {
+			there, err := s.sqlMem.PlaneExists(ctx, key)
+			if err != nil {
+				s.logger.Warn("retention: snapshot spans: look for the document plane", "tenant", key.Tenant, "scope", key.Scope, "scope_id", key.ScopeID, "err", err)
+				continue
+			}
+			if there {
+				out = append(out, key)
+			}
+		}
+	}
+	return out
 }
 
 // fillEmptySpans writes the span onto facts in one scope that came from these

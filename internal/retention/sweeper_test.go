@@ -1047,6 +1047,10 @@ type errSQLMem struct {
 }
 
 func (e *errSQLMem) ListScopes(context.Context) ([]sqlmem.ScopeKey, error) { return e.scopes, nil }
+func (e *errSQLMem) ListTenantScopes(_ context.Context, tenant string) ([]sqlmem.ScopeKey, error) {
+	return tenantScopes(e.scopes, tenant), nil
+}
+func (e *errSQLMem) PlaneExists(context.Context, sqlmem.ScopeKey) (bool, error) { return true, nil }
 func (e *errSQLMem) Exec(context.Context, sqlmem.ScopeKey, string, []any, int) (*sqlmem.ExecResult, error) {
 	return &sqlmem.ExecResult{}, nil
 }
