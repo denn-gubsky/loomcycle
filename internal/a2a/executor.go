@@ -381,7 +381,7 @@ func (e *Executor) resumeParkedRun(ctx context.Context, execCtx *a2asrv.Executor
 	if err != nil {
 		slog.WarnContext(ctx, "a2a: resume could not read the pending question", "task_id", execCtx.TaskID, "run_id", run.ID, "err", err)
 		parked.faulted = true
-		e.stillWaiting(execCtx, parked, "a2a executor: resume could not read the pending question; try again", yield)
+		e.stillWaiting(execCtx, parked, "a2a executor: resume could not read the pending question", yield)
 		return
 	}
 	if !ok {
@@ -416,7 +416,7 @@ func (e *Executor) resumeParkedRun(ctx context.Context, execCtx *a2asrv.Executor
 	default:
 		slog.WarnContext(ctx, "a2a: resume could not record the answer", "task_id", execCtx.TaskID, "run_id", run.ID, "err", err)
 		parked.faulted = true
-		e.stillWaiting(execCtx, parked, "a2a executor: resume could not record the answer; try again", yield)
+		e.stillWaiting(execCtx, parked, "a2a executor: resume could not record the answer", yield)
 		return
 	}
 	e.streamFromParked(ctx, execCtx, parked, yield)
