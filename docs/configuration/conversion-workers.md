@@ -50,7 +50,7 @@ The worker reads these variables. In `local` mode the runtime sets them for its 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LOOMCYCLE_WORKER_TOKEN` | — | The secret a worker presents to the dispatcher, compared in constant time. In `local` mode the runtime makes a new one at each start and passes it to its children only. In `remote` and `local+remote` the runtime reads it too, and refuses to start without one of at least 32 characters. |
+| `LOOMCYCLE_WORKER_TOKEN` | — | The secret a worker presents to the dispatcher, compared in constant time. In `local` mode the runtime makes a new one at each start and passes it to its children only. In `remote` and `local+remote` the runtime reads it too, and refuses to start without one of at least 32 characters. One of loomcycle's [own secrets](environment-files.md): never expanded in the yaml or a definition. |
 | `LOOMCYCLE_WORKER_TLS_CA` | — | Turns TLS on for dispatchers that are not a Unix socket: the CA file the dispatcher's certificate is checked against, or `system` for the system roots. |
 | `LOOMCYCLE_WORKER_TLS_CERT`, `LOOMCYCLE_WORKER_TLS_KEY` | — | The worker's client certificate and key, for an endpoint with `worker_endpoint.tls.client_ca_file`. |
 | `LOOMCYCLE_WORKER_TLS_SERVER_NAME` | the host dialled (the name, for `dns:///`) | The name the dispatcher's certificate is checked against. |
