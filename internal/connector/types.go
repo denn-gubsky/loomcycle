@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 )
 
 // ToolResult is the output of a builtin-tool invocation through the
@@ -511,6 +512,16 @@ type Run struct {
 	// the single-run reads, on the replica that holds the run's wait.
 	QueuePosition int    `json:"queue_position,omitempty"`
 	QueueReason   string `json:"queue_reason,omitempty"`
+	// Content is "withheld" on a run another person started, shown because a
+	// rule grants reading its walk (RFC JQ); see Withhold. Empty otherwise.
+	Content string `json:"content,omitempty"`
+}
+
+// Withhold leaves out what was said in the run: its result, spec, draft, error
+// text and held answer.
+func (r *Run) Withhold() {
+	r.Result, r.Spec, r.Draft, r.HeldReview, r.Error = nil, nil, nil, nil, ""
+	r.Content = walkaccess.Withheld
 }
 
 // HeldReview is an answer held for a verdict: what a reviewer rules on. It is

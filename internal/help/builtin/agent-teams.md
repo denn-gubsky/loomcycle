@@ -99,6 +99,10 @@ research, …).
   `needs_person` names the runs in the walk that wait for a person: a paused
   walk, a question, a run parked for a message, an answer held for review.
   `GET /v1/walks/stream` (MCP `stream_walks`) sends their changes live.
+  A person sees the walks they started. A rule `allow read walk:project/p-17`
+  also shows them colleagues' walks with that label, in the listing and in run
+  reads, as rows marked `content: "withheld"`: no result, spec, draft, error or
+  held answer, and no right to act on the run.
 - **`cancelled`** gives a walk somewhere to go when a person cancels one of its
   members: `{"from": "develop", "to": "stopped", "on": "cancelled"}`. Without it
   the walk fails, as any walk with a cancelled member did before.

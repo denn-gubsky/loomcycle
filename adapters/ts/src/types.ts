@@ -2364,6 +2364,10 @@ export interface Agent {
    *  {@link LoomcycleClient.getAgent} / getRun / listWalks only, and absent
    *  when nobody is needed. */
   needs_person?: NeedsPerson;
+  /** `"withheld"` on a run another person started, shown because a rule grants
+   *  reading its walk: `result`, `spec`, `draft`, `held_review` and `error` are
+   *  left out, so a failed run has its `status` only. Absent otherwise. */
+  content?: "withheld";
   /** A walk's team. {@link LoomcycleClient.listWalks} only. */
   team?: string;
   /** The end state a walk reached; absent while it runs, and when it failed or

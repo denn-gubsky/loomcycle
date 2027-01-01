@@ -9973,7 +9973,11 @@ type Agent struct {
 	// root_run_id is the run at the top of this one's spawn tree, the run itself
 	// when it is top-level. GetAgent and GetRun only, and empty when the tree's
 	// rows are gone and the root cannot be told.
-	RootRunId     string `protobuf:"bytes,33,opt,name=root_run_id,json=rootRunId,proto3" json:"root_run_id,omitempty"`
+	RootRunId string `protobuf:"bytes,33,opt,name=root_run_id,json=rootRunId,proto3" json:"root_run_id,omitempty"`
+	// content is "withheld" on a run another person started, shown because a rule
+	// grants reading its walk: result, spec, draft, error and held_review are
+	// left out. Empty otherwise.
+	Content       string `protobuf:"bytes,34,opt,name=content,proto3" json:"content,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10235,6 +10239,13 @@ func (x *Agent) GetNeedsPerson() *NeedsPerson {
 func (x *Agent) GetRootRunId() string {
 	if x != nil {
 		return x.RootRunId
+	}
+	return ""
+}
+
+func (x *Agent) GetContent() string {
+	if x != nil {
+		return x.Content
 	}
 	return ""
 }
@@ -25842,7 +25853,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x0fGetAgentRequest\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\"&\n" +
 	"\rGetRunRequest\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId\"\xc0\t\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\"\xda\t\n" +
 	"\x05Agent\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x1d\n" +
@@ -25883,7 +25894,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x04team\x18\x1e \x01(\tR\x04team\x12\x1a\n" +
 	"\bterminal\x18\x1f \x01(\tR\bterminal\x12<\n" +
 	"\fneeds_person\x18  \x01(\v2\x19.loomcycle.v1.NeedsPersonR\vneedsPerson\x12\x1e\n" +
-	"\vroot_run_id\x18! \x01(\tR\trootRunId\"m\n" +
+	"\vroot_run_id\x18! \x01(\tR\trootRunId\x12\x18\n" +
+	"\acontent\x18\" \x01(\tR\acontent\"m\n" +
 	"\vNeedsPerson\x12\x14\n" +
 	"\x05count\x18\x01 \x01(\x05R\x05count\x12.\n" +
 	"\x05waits\x18\x02 \x03(\v2\x18.loomcycle.v1.PersonWaitR\x05waits\x12\x18\n" +

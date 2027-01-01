@@ -2217,12 +2217,29 @@ func (s *Store) ListWalks(ctx context.Context, f store.WalkFilter, limit int, cu
 	where := `r.walk_team IS NOT NULL`
 	var args []any
 	for _, eq := range []struct{ column, value string }{
-		{"tenant_id", f.TenantID}, {"user_id", f.UserID}, {"walk_team", f.Team},
+		{"tenant_id", f.TenantID}, {"walk_team", f.Team},
 	} {
 		if eq.value != "" {
 			where += ` AND r.` + eq.column + ` = ?`
 			args = append(args, eq.value)
 		}
+	}
+	if f.UserID != "" {
+		who := `r.user_id = ?`
+		args = append(args, f.UserID)
+		for _, l := range f.OrLabels {
+			switch {
+			case l.Name == "":
+				who += ` OR r.walk_labels IS NOT NULL`
+			case l.Value == "":
+				who += ` OR json_type(r.walk_labels, ?) IS NOT NULL`
+				args = append(args, `$."`+l.Name+`"`)
+			default:
+				who += ` OR json_extract(r.walk_labels, ?) = ?`
+				args = append(args, `$."`+l.Name+`"`, l.Value)
+			}
+		}
+		where += ` AND (` + who + `)`
 	}
 	// A label name may hold a dot, so its key is quoted in the path. The name
 	// is checked where the filter enters and is a bound value here.

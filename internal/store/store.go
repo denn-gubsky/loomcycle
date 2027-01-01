@@ -1658,7 +1658,14 @@ type WalkFilter struct {
 	// index backs them: a read looks at the tenant's (or team's) walks.
 	BoardChunkID string
 	BoardScope   string
+	// OrLabels widens UserID, and is not read without it: another user's walk
+	// that carries one of these labels is listed too.
+	OrLabels []WalkLabelMatch
 }
+
+// WalkLabelMatch is a label a walk carries: with this Value, with any value
+// when Value is "", or any label at all when Name is "" too.
+type WalkLabelMatch struct{ Name, Value string }
 
 // ErrInvalidRunCursor is returned for a ListRunsByWalk cursor this build did
 // not issue. Transports map it to a 400 / InvalidArgument.
