@@ -25,7 +25,10 @@ func TestDefaultHealthTarget(t *testing.T) {
 // Sanity: timeout flag actually takes effect.
 func TestRunHealth_TimeoutFlag(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(500 * time.Millisecond)
+		select { // healthy, but later than the flag allows
+		case <-r.Context().Done():
+		case <-time.After(500 * time.Millisecond):
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
