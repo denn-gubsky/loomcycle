@@ -119,12 +119,12 @@ func TestOperatorTurn_KeepsTheQueueAwareStartUntilARoutingRetune(t *testing.T) {
 	}
 
 	for i := 1; i <= 2; i++ {
-		p, m, _, changed, err := turn(ctx)
+		to, err := turn(ctx)
 		if err != nil {
 			t.Fatalf("turn %d: %v", i, err)
 		}
-		if changed {
-			t.Fatalf("operator turn %d moved the run to %s/%s with no retune; want it kept on free/m2", i, p.ID(), m)
+		if to != nil {
+			t.Fatalf("operator turn %d moved the run to %s/%s with no retune; want it kept on free/m2", i, to.Provider.ID(), to.Model)
 		}
 	}
 	if got := stored(); got != "m2" {
@@ -135,15 +135,19 @@ func TestOperatorTurn_KeepsTheQueueAwareStartUntilARoutingRetune(t *testing.T) {
 	if _, err := s.retuneRun(ctx, run, &runOverridesWire{Tier: "high"}); err != nil {
 		t.Fatalf("retune: %v", err)
 	}
-	p, m, _, changed, err := turn(ctx)
-	if err != nil || !changed || p.ID()+"/"+m != "busy/h1" {
-		t.Fatalf("after a tier retune: changed=%v to %v/%s err=%v, want busy/h1", changed, p, m, err)
+	to, err := turn(ctx)
+	if err != nil || to == nil || to.Provider.ID()+"/"+to.Model != "busy/h1" {
+		t.Fatalf("after a tier retune: got %+v err=%v, want busy/h1", to, err)
 	}
+	if got := stored(); got != "m2" {
+		t.Errorf("runs.model = %q before the loop adopted the retune, want m2", got)
+	}
+	to.Adopted(ctx)
 	if got := stored(); got != "h1" {
 		t.Errorf("runs.model = %q after the retune was adopted, want h1", got)
 	}
-	if _, _, _, changed, err := turn(ctx); err != nil || changed {
-		t.Errorf("the turn after adopting reported changed=%v err=%v, want no change", changed, err)
+	if to, err := turn(ctx); err != nil || to != nil {
+		t.Errorf("the turn after adopting answered %+v err=%v, want no change", to, err)
 	}
 }
 

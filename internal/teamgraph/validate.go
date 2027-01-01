@@ -90,6 +90,7 @@ func validateAll(out *issues, d Definition) {
 	}
 	validateInputSourcePlacement(out, d, entryOK)
 	validateLimits(out, d, states, badID)
+	validateBoardStatus(out, d, states)
 	validateLocal(out, d)
 
 	// Transitions: endpoints resolve; `on` well-formed; per-state label uniqueness.

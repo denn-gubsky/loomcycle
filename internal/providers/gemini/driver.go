@@ -233,7 +233,9 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	go func() {
 		defer cancelStream(nil)
 		defer close(out)
-		streamEvents(providers.NewEventStream(ctx, streamCtx, d.id, out), resp.Body, req.Model, credSource, credScopeID, req.OnPartialUsage)
+		stream := providers.NewEventStream(ctx, streamCtx, d.id, out)
+		defer stream.Recover(req.Model)
+		streamEvents(stream, resp.Body, req.Model, credSource, credScopeID, req.OnPartialUsage)
 	}()
 	return out, nil
 }
@@ -411,6 +413,7 @@ func buildRequestBody(req providers.Request) ([]byte, error) {
 		}
 	}
 
+	toolNames := map[string]string{} // tool call id → the tool it called
 	for _, msg := range req.Messages {
 		role := msg.Role
 		// Gemini uses "user" and "model" instead of "user" and
@@ -418,7 +421,7 @@ func buildRequestBody(req providers.Request) ([]byte, error) {
 		if role == "assistant" {
 			role = "model"
 		}
-		parts, err := flattenMessageContent(msg)
+		parts, err := flattenMessageContent(msg, toolNames)
 		if err != nil {
 			return nil, err
 		}
@@ -466,7 +469,12 @@ func buildRequestBody(req providers.Request) ([]byte, error) {
 // blocks into Gemini wire parts. Mixed text + tool_use / tool_result
 // blocks are common on the assistant turn after a tool call;
 // ordering is preserved so the wire roundtrips faithfully.
-func flattenMessageContent(msg providers.Message) ([]wirePart, error) {
+//
+// toolNames collects the calls seen so far in the conversation. Gemini matches
+// a result to its call by the tool's name, and a result may carry only the
+// call's id: one rebuilt from a stored transcript, or one from a gateway
+// client, whose tool message has no name.
+func flattenMessageContent(msg providers.Message, toolNames map[string]string) ([]wirePart, error) {
 	var out []wirePart
 	// A tool's pictures (RFC GW §5.8) follow every function response of the
 	// turn, each call's led by a text part naming it: the function responses
@@ -481,11 +489,15 @@ func flattenMessageContent(msg providers.Message) ([]wirePart, error) {
 		case "image":
 			out = append(out, wirePart{InlineData: &wireInlineData{MimeType: c.MediaType, Data: c.Data}})
 		case "tool_use":
+			toolNames[c.ToolUseID] = c.ToolName
 			out = append(out, wirePart{FunctionCall: &wireFunctionCall{
 				Name: c.ToolName,
 				Args: c.ToolInput,
 			}})
 		case "tool_result":
+			if c.ToolName == "" {
+				c.ToolName = toolNames[c.ToolUseID]
+			}
 			// Gemini's functionResponse expects a wrapped object;
 			// loomcycle's tool_result text becomes {"content": "..."}
 			// so the model sees structured JSON either way.

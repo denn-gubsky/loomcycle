@@ -25,6 +25,11 @@ func RunConcurrentWriters(t *testing.T, factory Factory) {
 		defer cleanup()
 		testChannelAckFromFourWritersNeverFails(t, s)
 	})
+	t.Run("ChannelAckConcurrentAcksKeepTheLargestCursor", func(t *testing.T) {
+		s, cleanup := factory(t)
+		defer cleanup()
+		testChannelAckConcurrentAcksKeepTheLargestCursor(t, s)
+	})
 	t.Run("AgentDefSetRetiredFromFourWritersNeverFails", func(t *testing.T) {
 		s, cleanup := factory(t)
 		defer cleanup()
@@ -76,6 +81,35 @@ func testChannelAckFromFourWritersNeverFails(t *testing.T, s store.Store) {
 	})
 	if failed > 0 {
 		t.Fatalf("%d of 2000 concurrent ChannelAck calls failed, e.g. %v", failed, sample)
+	}
+}
+
+// testChannelAckConcurrentAcksKeepTheLargestCursor: four writers ack four
+// different cursors of one subscriber at once, 100 times over. Whatever the order
+// they commit in, the largest is the one that stays; a smaller one stored over it
+// delivers again what was already acked.
+func testChannelAckConcurrentAcksKeepTheLargestCursor(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	const writers = 4
+	at := func(n int) string {
+		return store.EncodeChannelCursor(time.Unix(0, int64(n)), fmt.Sprintf("msg_%024x", n))
+	}
+	for round := range 100 {
+		base := round*writers + 1
+		failed, sample := concurrentWriters(writers, 1, func(w, _ int) error {
+			err := s.ChannelAck(ctx, "", "acks", store.MemoryScopeUser, "u1", at(base+w))
+			if errors.Is(err, store.ErrChannelCursorRegression) {
+				return nil
+			}
+			return err
+		})
+		if failed > 0 {
+			t.Fatalf("round %d: %d acks failed, e.g. %v", round, failed, sample)
+		}
+		got, err := s.ChannelCommittedCursor(ctx, "", "acks", store.MemoryScopeUser, "u1")
+		if want := at(base + writers - 1); err != nil || got != want {
+			t.Fatalf("round %d: committed cursor = %q, %v; want the largest acked, %q", round, got, err, want)
+		}
 	}
 }
 

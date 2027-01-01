@@ -52,7 +52,7 @@ The reference is relative to the volume root, as every file tool's path is: Read
     - each file at most the per-file cap;
     - 1 GiB inflated in all, and never past the inbox's free space;
     - an expansion ratio of 100 past an entry's first MiB;
-    - a ZIP directory over 100,000 records, or a RAR dictionary over 64 MiB, is refused.
+    - a ZIP directory that declares or holds over 100,000 records, or a RAR dictionary over 64 MiB, is refused.
 
     A solid RAR's skipped entries still count, since they are decompressed in order.
   - **Stops:** a bound reached while inflating stops the call; what was written stays, and `stopped` names the bound.

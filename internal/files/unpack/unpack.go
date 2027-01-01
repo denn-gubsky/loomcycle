@@ -31,13 +31,14 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/files/extract"
 	"github.com/denn-gubsky/loomcycle/internal/files/filenames"
+	"github.com/denn-gubsky/loomcycle/internal/files/zipdir"
 )
 
 const (
 	// MaxDepth is the most folders-and-name segments an entry's path may
 	// have.
 	MaxDepth = 8
-	// maxDirectory refuses a ZIP whose directory claims more records than
+	// maxDirectory refuses a ZIP whose directory claims or holds more records than
 	// this before the directory is loaded: archive/zip holds every record in
 	// memory, and a listing stops at Limits.Listed anyway.
 	maxDirectory = 100_000
@@ -436,8 +437,8 @@ func (s *stream) drain() error {
 // ---- ZIP ----
 
 func (w *walker) walkZip(ra io.ReaderAt, size int64) error {
-	if n, ok := zipDirectoryRecords(ra, size); ok && n > maxDirectory {
-		return &Refusal{fmt.Sprintf("lists %d entries, more than the %d an unpack reads", n, maxDirectory)}
+	if zipdir.Exceeds(ra, size, maxDirectory) {
+		return &Refusal{fmt.Sprintf("lists more than the %d entries an unpack reads", maxDirectory)}
 	}
 	zr, err := zip.NewReader(ra, size)
 	if err != nil && !(errors.Is(err, zip.ErrInsecurePath) && zr != nil) {
@@ -479,40 +480,6 @@ func clampInt64(v uint64) int64 {
 		return math.MaxInt64
 	}
 	return int64(v)
-}
-
-// zipDirectoryRecords reads the record count an archive's end of central
-// directory declares (its zip64 form when there is one), so a directory too
-// large to hold is refused before archive/zip loads it. ok is false when no
-// record is found; zip.NewReader then says what is wrong.
-func zipDirectoryRecords(ra io.ReaderAt, size int64) (uint64, bool) {
-	const eocdLen, maxComment = 22, 65535
-	tail := int64(eocdLen + maxComment)
-	if size < tail {
-		tail = size
-	}
-	buf := make([]byte, tail)
-	if _, err := ra.ReadAt(buf, size-tail); err != nil && !errors.Is(err, io.EOF) {
-		return 0, false
-	}
-	i := bytes.LastIndex(buf, []byte("PK\x05\x06"))
-	if i < 0 || len(buf)-i < eocdLen {
-		return 0, false
-	}
-	n := uint64(binary.LittleEndian.Uint16(buf[i+10:]))
-	if n != 0xFFFF || i < 20 || string(buf[i-20:i-16]) != "PK\x06\x07" {
-		return n, true
-	}
-	// The zip64 locator names where the zip64 record is.
-	off := binary.LittleEndian.Uint64(buf[i-20+8:])
-	rec := make([]byte, 56)
-	if off > math.MaxInt64 || int64(off) > size-56 {
-		return n, true
-	}
-	if _, err := ra.ReadAt(rec, int64(off)); err != nil || string(rec[:4]) != "PK\x06\x06" {
-		return n, true
-	}
-	return binary.LittleEndian.Uint64(rec[32:]), true
 }
 
 // ---- RAR ----

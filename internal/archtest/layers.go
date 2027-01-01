@@ -80,7 +80,7 @@ var layers = []layer{
 		// allowedSideways). The root api package is the embedded OpenAPI
 		// document and internal/embedded the config presets, bundles and
 		// examples the binary embeds: data only. internal/authgate/jwtverify
-		// (a JWS verifier over go-jose, importing nothing in this module) sits
+		// (a JWS verifier over go-jose, importing only safego in this module) sits
 		// here, apart from the gates, because credential verifies an OAuth
 		// id_token with it and authgate builds on credential.
 		name: "L0 utilities",
@@ -130,6 +130,9 @@ var layers = []layer{
 			// An archive's walk under File op=unpack's bounds (RFC GW D34):
 			// the core and a workspace worker's conversion child share it.
 			"internal/files/unpack",
+			// The bound on a ZIP's directory before archive/zip loads it:
+			// stdlib only, shared by extract and unpack.
+			"internal/files/zipdir",
 			// A personal workspace worker's grant key (RFC GW P13): stdlib
 			// only, so the dispatcher and the snapshot restore check build
 			// it from one function.
@@ -416,13 +419,16 @@ var allowedSideways = []subsystemEdge{
 	// L0
 	// safego (the goroutine panic net) imports nothing in this module, so
 	// any L0 package may start its goroutines through it.
+	{"internal/authgate/jwtverify", "internal/safego"},
 	{"internal/concurrency", "internal/safego"},
 	{"internal/convert", "internal/files/extract"},
 	{"internal/convert", "internal/files/render"},
 	{"internal/convert", "internal/files/unpack"},
 	{"internal/deltabuf", "internal/safego"},
+	{"internal/files/extract", "internal/files/zipdir"},
 	{"internal/files/unpack", "internal/files/extract"},
 	{"internal/files/unpack", "internal/files/filenames"},
+	{"internal/files/unpack", "internal/files/zipdir"},
 	// gitsource/rootbilly opens a repository through the file tools'
 	// verified walk, so the Git tool and a workspace worker (RFC GW P11)
 	// confine go-git alike; fsops knows nothing of git.

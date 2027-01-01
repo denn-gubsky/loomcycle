@@ -469,6 +469,11 @@ turning on `wake_on_child_end` or `review` on one is refused with 400
 To hold a member's answer, arm `"<state>:review"` on the walk's breakpoints;
 feedback on the held answer is then its next user turn.
 
+Only the member itself can be written to. A helper it starts with `Agent
+op=spawn` is driven by the member: if a hook holds the helper's answer it takes
+a verdict, and a message or a retune is refused with 404. To change what a
+helper does, write to the member that started it.
+
 #### Stopping a member and stepping in
 
 `POST /v1/runs/{run_id}/retune` with `{"interactive": true}` parks a member when
@@ -519,6 +524,10 @@ not read. Without `round` a verdict rules on whatever is held. Listings leave
 `get_run` and `review_run` over MCP, `GetRun` and `ReviewRun` over gRPC, and in
 both client libraries.
 
+A plain message (`POST /v1/runs/{run_id}/input`) to a held member counts as
+feedback: the member takes another turn on it and its new answer is held at the
+next round, so an approval naming the earlier round is refused.
+
 Every run a walk state starts — an agent and its consolidator, each parallel
 member, a standalone consolidator, a starter's wave — carries `walk_id` plus
 `state` (the state id it ran in) and `state_visit` on its `parent_context`.
@@ -567,6 +576,25 @@ chunk's `status`, and a later run on the same chunk resumes from it.
 `board_scope` is the chunk's Document scope: `user` (the default), `agent` or
 `tenant`. For `tenant` the caller needs the tenant grant in both `memory_scopes`
 and `sql_scopes`, as the `Document` tool does; an operator's call has it.
+
+The status written is the state's id. Give a state a `board_status` when the board's
+columns have names of their own:
+
+```json
+"states": [
+  {"state": "developer", "board_status": "in_progress", "handler": {…}},
+  {"state": "reviewer",  "board_status": "review",      "handler": {…}},
+  {"state": "qa",        "board_status": "review",      "handler": {…}}]
+```
+
+- The walk writes `board_status` where the state has one, and resumes at the state the
+  chunk's status stands for.
+- States may share a status. The walk then resumes at the one listed first in `states`: a
+  walk stopped in `qa` above starts again at `reviewer`, so work is repeated, not skipped.
+- A status that stands for no state is read as a state id, so a card written before you
+  added `board_status` still resumes. One that matches nothing starts at the entry.
+- It is 1 to 64 bytes of printable text, and not the id of another state.
+- `team_progress` and the run events keep naming states by their id.
 
 The walk writes the card as an ordinary `Document` `update_chunk`, so everything
 that refuses the caller that edit refuses the walk: access-control rules on the

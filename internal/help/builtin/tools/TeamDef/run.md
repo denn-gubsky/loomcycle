@@ -41,7 +41,7 @@ It has three modes:
   for the walk. `cancel`: the walk is cancelled when you end your turn.
 - `board_chunk_id`, `board_scope` — bind the walk to a Document chunk: each
   state it enters is written to the chunk's status, and a later run resumes
-  from it. The scope is `user` (default), `agent` or `tenant`; `tenant` needs
+  from it. A state's `board_status` is written in place of its id. The scope is `user` (default), `agent` or `tenant`; `tenant` needs
   the tenant grant in `memory_scopes` and `sql_scopes`. The write is an
   ordinary `update_chunk`: whatever refuses you that refuses the walk.
 - `interrupt_on_cap` — when a state hits its iteration cap, or a transition its

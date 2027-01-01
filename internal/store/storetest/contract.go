@@ -8108,6 +8108,9 @@ func testChannelAckRejectsCursorRegression(t *testing.T, s store.Store) {
 	if !errors.Is(err, store.ErrChannelCursorRegression) {
 		t.Errorf("got %v, want ErrChannelCursorRegression", err)
 	}
+	if got, err := s.ChannelCommittedCursor(ctx, "", "ch", store.MemoryScopeAgent, "x"); err != nil || got != cur2 {
+		t.Errorf("committed cursor after the refused ack = %q, %v; want %q", got, err, cur2)
+	}
 }
 
 // testChannelListCursorsForScope pins the v0.9.x introspection contract:

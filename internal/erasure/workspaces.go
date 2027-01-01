@@ -38,6 +38,17 @@ func (s *Service) eraseDurableWorkspaces(ctx context.Context, tenant, subject st
 		fail(durablePlane, err)
 	}
 	res.Deleted[durablePlane] = removed
+	// Deleted holds only what is gone. What is left is being removed, by a
+	// worker that is away or one that failed: named, so the response does
+	// not read as a finished erasure.
+	left, err := s.Store.WorkspaceCountDurableByUser(ctx, tenant, subject)
+	if err != nil {
+		fail(durablePlane, err)
+		return
+	}
+	if left > 0 {
+		res.Retained[durablePlane] = fmt.Sprintf("%d durable workspace(s) of this subject are not removed yet: their files stay until their worker removes them, at its next attach when it is away; count them again with a report", left)
+	}
 }
 
 // A person's traces on other people's shared surfaces (RFC IH): the rows
