@@ -184,6 +184,7 @@ export const runs: Translations<typeof en> = {
 
   "runs.terminal.awaiting": "простій — очікує введення оператора",
   "runs.terminal.queued.userCap": "у черзі — очікує в межах вашого ліміту запусків",
+  "runs.terminal.queued.tenantCap": "у черзі — очікує в межах ліміту запусків вашого тенанта",
   "runs.terminal.queued.slot": "у черзі — очікує вільного слота запуску",
   "runs.terminal.position": ", позиція {n}",
   "runs.terminal.admitted": "допущено через {seconds} с",

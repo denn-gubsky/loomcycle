@@ -55,6 +55,11 @@ type Prompt struct {
 	// Empty when a node's template states its whole task, so that assembly is
 	// byte-identical to before this existed.
 	DataSlots map[string]string
+	// Untrusted is the hand-off of a state whose `thread_as` is "untrusted":
+	// text the agent gets AFTER its prompt, fenced as data. RAW: whoever
+	// implements SpawnFunc fences it and bounds its size. Never in Input or a
+	// data slot as well. Empty when there is nothing to attach.
+	Untrusted string
 	// SystemAuthored and InputAuthored say, PER SEGMENT, whether that text is
 	// operator-authored TEMPLATE text. They gate the widened prompt-expansion
 	// families, which resolve under the RUNTIME's authority.
@@ -611,7 +616,19 @@ func (r *agentRunner) runHandler(ctx context.Context, st teamgraph.State, task *
 // template the InputAuthored flag stays false, but as the BACKSTOP rather than
 // the protection — it gates only the widened families, while the slot keeps
 // every family off this text.
+//
+// With `thread_as: untrusted` the hand-off is in neither: it travels beside the
+// prompt (Prompt.Untrusted), and Input is the template alone, which may be
+// empty.
 func (r *agentRunner) nodePrompt(h teamgraph.Handler, threaded string, env Env) Prompt {
+	if h.ThreadAs == teamgraph.ThreadAsUntrusted {
+		return Prompt{
+			System: h.SystemPrompt, Input: h.InputTemplate, Values: env.Values(),
+			Untrusted:      threaded,
+			SystemAuthored: r.operatorAuthored,
+			InputAuthored:  r.operatorAuthored,
+		}
+	}
 	if h.InputTemplate != "" {
 		// The team's own words: expanded, and authored by whoever wrote the team.
 		p := Prompt{
@@ -877,11 +894,15 @@ func (r *agentRunner) runConsolidator(ctx context.Context, st teamgraph.State, e
 	// The envelope is built from the agents' OWN OUTPUTS — the most obviously
 	// model-written text in a walk, and the one a consolidator is definitionally
 	// handed. It rides a data slot for the same reason threaded output does.
-	sp, err := r.spawnWork(withoutReview(ctx), st.Handler.Consolidator, Prompt{
-		Input:          ThreadedOutputSlot,
-		DataSlots:      map[string]string{ThreadedOutputSlot: envelope},
-		SystemAuthored: r.operatorAuthored,
-	})
+	// With `thread_as: untrusted` it is attached as untrusted text instead, as
+	// the state's own hand-off is.
+	p := Prompt{SystemAuthored: r.operatorAuthored}
+	if st.Handler.ThreadAs == teamgraph.ThreadAsUntrusted {
+		p.Untrusted = envelope
+	} else {
+		p.Input, p.DataSlots = ThreadedOutputSlot, map[string]string{ThreadedOutputSlot: envelope}
+	}
+	sp, err := r.spawnWork(withoutReview(ctx), st.Handler.Consolidator, p)
 	if err != nil {
 		return Outcome{}, "", err
 	}

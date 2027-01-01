@@ -1418,6 +1418,7 @@ When the error body is JSON with a string `code` (`token_limit_exceeded`, `per_u
 | 413 (other) | `RequestTooLargeError` ⎭ |
 | 422 | `SnapshotVersionError` |
 | 429 + code `per_user_quota_exhausted` | `PerUserQuotaExhaustedError` (retryable; `e.retryAfterMs` from `Retry-After`) |
+| 429 + code `per_tenant_quota_exhausted` | `TenantQuotaExhaustedError` (retryable; `e.cap`, `e.retryAfterMs`) |
 | 429 + code `token_limit_exceeded` | `TokenLimitExceededError` (NOT a `BackpressureError`; not retryable) |
 | 429 + code `rate_limited` | `RateLimitedError` (subclass of `BackpressureError`; retryable; `e.retryAfterMs` from `Retry-After`) |
 | 429 + code `configured_run_cap` | `BackpressureError` (NOT retryable: start or discard a configured run first) |

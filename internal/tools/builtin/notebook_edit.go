@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 
@@ -174,21 +173,15 @@ func (n *NotebookEdit) Execute(ctx context.Context, input json.RawMessage) (tool
 	if err != nil {
 		return errResult("stat: " + vfs.PathErr("open", rel, err).Error()), nil
 	}
-	st, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return errResult("stat: " + vfs.PathErr("stat", rel, err).Error()), nil
-	}
-	if st.Size() > maxBytes {
-		f.Close()
-		return errResult(fmt.Sprintf("notebook exceeds %d bytes (got %d)", maxBytes, st.Size())), nil
-	}
-	raw, err := io.ReadAll(f)
+	raw, size, err := fsops.ReadWhole(f, maxBytes)
 	f.Close()
 	if err != nil {
 		// f was opened through the volume's os.Root, so its own errors name
 		// the host path ("read /srv/vol/x: is a directory").
 		return errResult("read: " + vfs.PathErr("read", rel, err).Error()), nil
+	}
+	if size > maxBytes {
+		return errResult(fmt.Sprintf("notebook exceeds %d bytes (got at least %d)", maxBytes, size)), nil
 	}
 
 	var nb notebook

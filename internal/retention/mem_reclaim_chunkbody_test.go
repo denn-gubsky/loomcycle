@@ -3,7 +3,6 @@ package retention
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -202,11 +201,7 @@ func TestSweeper_MemReclaimExportsBodiesBeforeDeletingThem(t *testing.T) {
 	// `chunk_revisions.body` keeps every body a chunk ever had — so a
 	// text-appears-somewhere assertion passes with this export deleted, and the
 	// first version of it did. What export+prune owes is the rows it deletes.
-	bodies, err := os.ReadFile(filepath.Join(dir, "agents",
-		futureHour().UTC().Format("2006-01-02"), "chunk-bodies", "acme__shared.json"))
-	if err != nil {
-		t.Fatalf("no chunk-body export was written before the bodies were deleted: %v", err)
-	}
+	bodies := readMemExport(t, dir, "chunk-bodies", "acme__shared")
 	if !strings.Contains(string(bodies), bodyKey) {
 		t.Errorf("the chunk-body export does not name the deleted row %q", bodyKey)
 	}

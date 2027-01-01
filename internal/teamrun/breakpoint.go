@@ -378,6 +378,10 @@ func (r *agentRunner) pauseBeforeState(ctx context.Context, st teamgraph.State, 
 	// their prompt is, so nothing in the hand-off is expanded.
 	msg, _ := Expand(p.Input, env)
 	msg = strings.ReplaceAll(msg, ThreadedOutputSlot, task.Input)
+	if p.Untrusted != "" {
+		// Shown where the member gets it: after the prompt, named as what it is.
+		msg = strings.TrimLeft(msg+"\n\n[untrusted input]\n"+p.Untrusted, "\n")
+	}
 	bp := Breakpoint{State: st.ID, StateVisit: task.StateVisit, Phase: BeforeDispatch, Whole: true,
 		WaveSize: len(agents), Pending: len(agents)}
 	for i, a := range agents {

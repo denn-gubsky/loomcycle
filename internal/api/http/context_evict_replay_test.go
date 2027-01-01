@@ -352,3 +352,47 @@ func TestContinuation_ReplaysAutomaticEvictionsByteForByte(t *testing.T) {
 		t.Errorf("the rebuilt history differs from the live one:\n got  %+v\n want %+v", replayed, live)
 	}
 }
+
+// A run without context.evict unloads a skill, and a continuation rebuilds the
+// history with the same note in its place.
+func TestContinuation_ReplaysASkillUnloadByteForByte(t *testing.T) {
+	prov := &evictScriptProvider{turns: [][]providers.Event{
+		evictCallTurn("tu_1", "Skill", `{"name": "doc/a"}`),
+		evictCallTurn("tu_2", "Unload", `{}`),
+	}}
+	cfg := evictTestConfig()
+	def := cfg.Agents["default"]
+	def.Tools, def.Context = []string{"Skill", "Unload"}, nil
+	cfg.Agents["default"] = def
+	var out tools.SkillUnloadOutcome
+	srv, _ := makeServerWithTools(t, prov, cfg, []tools.Tool{
+		evictTestTool{"Skill", func(context.Context) string { return strings.Repeat("s", 5000) }},
+		evictTestTool{"Unload", func(ctx context.Context) string {
+			out = tools.SkillUnloaderOf(ctx).UnloadSkill("doc/a", false)
+			return "ok"
+		}}})
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
+	var sessionID string
+	if err := srv.RunOnce(ctx, runner.RunInput{Agent: "default", Segments: evictSegs("go")}, runner.RunCallbacks{
+		OnRegistered: func(_, _, sid, _ string) { sessionID = sid }}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.RunOnce(ctx, runner.RunInput{Agent: "default", SessionID: sessionID, Segments: evictSegs("more")}, runner.RunCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	reqs := prov.requests()
+	if len(reqs) != 4 {
+		t.Fatalf("%d model calls, want 4", len(reqs))
+	}
+	if out.Results != 1 {
+		t.Fatalf("premise: unload = %+v", out)
+	}
+	live, replayed := sentBlocks(reqs[2].Messages), sentBlocks(reqs[3].Messages)
+	want := "[skill doc/a was loaded here and unloaded. Its instructions no longer apply. Load it again with Skill op=invoke if you need it.]"
+	if got := toolResultFor(live, "tu_1"); got != want {
+		t.Fatalf("the live run sent %.200q", got)
+	}
+	if len(replayed) < len(live) || !reflect.DeepEqual(replayed[:len(live)], live) {
+		t.Errorf("the rebuilt history differs from the live one:\n got  %+v\n want %+v", replayed, live)
+	}
+}

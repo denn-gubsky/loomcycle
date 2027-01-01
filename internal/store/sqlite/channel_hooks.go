@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
 
 // Channel hooks: messages awaiting their channel's hooks sit at the reserved
@@ -110,10 +111,7 @@ func (s *Store) ChannelDropHookHeld(ctx context.Context, key store.ChannelMessag
 // ChannelHookClaim implements store.Store. BEGIN IMMEDIATE takes the write
 // lock before the candidate read, so two claimers cannot both pick the same
 // message — the same pattern as ChannelRelease.
-func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUntil time.Time, limit int) ([]store.ChannelHookWork, error) {
-	if limit <= 0 {
-		limit = 1
-	}
+func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUntil time.Time, limit int, share store.ChannelHookShare) ([]store.ChannelHookWork, error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return nil, err
@@ -130,51 +128,41 @@ func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUn
 	}()
 
 	nowNs := now.UnixNano()
-	rows, err := conn.QueryContext(ctx,
-		`SELECT m.tenant_id, m.channel, m.scope, m.scope_id, m.id, m.payload, m.published_at, m.expires_at,
-		        m.visible_at, m.published_by_user_id, m.origin, m.hook_tenant, m.requested_visible_at,
-		        h.run_id, h.chain_pos, h.body, h.journal, h.attempts, h.next_attempt_at, h.last_error
-		   FROM channel_messages m
-		   LEFT JOIN channel_hook_state h
-		     ON h.tenant_id = m.tenant_id AND h.channel = m.channel AND h.scope = m.scope
-		    AND h.scope_id = m.scope_id AND h.id = m.id
-		  WHERE m.visible_at = ? AND (m.expires_at IS NULL OR m.expires_at > ?)
-		    AND (h.id IS NULL OR (h.lease_until < ? AND h.next_attempt_at <= ?))
-		  ORDER BY m.id ASC
-		  LIMIT ?`,
-		store.ChannelHookHeldVisibleAt().UnixNano(), nowNs, nowNs, nowNs, limit)
+	picks, err := sqlshared.PickChannelHookWork(max(limit, 1), share,
+		func(limit int, tenants []string, channels []store.ChannelHookChannel) ([]sqlshared.ChannelHookCandidate, error) {
+			return channelHookCandidates(ctx, conn, nowNs, limit, tenants, channels)
+		})
 	if err != nil {
-		return nil, fmt.Errorf("channel hook claim select: %w", err)
+		return nil, err
 	}
 	// One token for this claim; a later claim of any of these messages, by
 	// any owner, writes another (see store.NewChannelHookLease).
 	lease := store.NewChannelHookLease(owner)
 	var out []store.ChannelHookWork
-	for rows.Next() {
-		w, err := scanHookWork(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		w.Lease = lease
-		out = append(out, w)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-
-	for _, w := range out {
-		m := w.Message
+	for _, c := range picks {
+		key := keyArgs(c.Key)
 		if _, err := conn.ExecContext(ctx,
 			`INSERT INTO channel_hook_state(tenant_id, channel, scope, scope_id, id, lease_owner, lease_until, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(tenant_id, channel, scope, scope_id, id)
 			 DO UPDATE SET lease_owner = excluded.lease_owner, lease_until = excluded.lease_until, updated_at = excluded.updated_at`,
-			m.TenantID, m.Channel, string(m.Scope), m.ScopeID, m.ID, lease, leaseUntil.UnixNano(), nowNs, nowNs); err != nil {
+			append(key, lease, leaseUntil.UnixNano(), nowNs, nowNs)...); err != nil {
 			return nil, fmt.Errorf("channel hook claim lease: %w", err)
 		}
+		w, err := scanHookWork(conn.QueryRowContext(ctx,
+			`SELECT m.tenant_id, m.channel, m.scope, m.scope_id, m.id, m.payload, m.published_at, m.expires_at,
+			        m.visible_at, m.published_by_user_id, m.origin, m.hook_tenant, m.requested_visible_at,
+			        h.run_id, h.chain_pos, h.body, h.journal, h.attempts, h.next_attempt_at, h.last_error
+			   FROM channel_messages m
+			   JOIN channel_hook_state h
+			     ON h.tenant_id = m.tenant_id AND h.channel = m.channel AND h.scope = m.scope
+			    AND h.scope_id = m.scope_id AND h.id = m.id
+			  WHERE m.tenant_id = ? AND m.channel = ? AND m.scope = ? AND m.scope_id = ? AND m.id = ?`, keyArgs(c.Key)...))
+		if err != nil {
+			return nil, err
+		}
+		w.Lease = lease
+		out = append(out, w)
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return nil, fmt.Errorf("channel hook claim commit: %w", err)
@@ -183,7 +171,50 @@ func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUn
 	return out, nil
 }
 
-func scanHookWork(rows *sql.Rows) (store.ChannelHookWork, error) {
+// channelHookCandidates reads up to limit claimable messages, oldest first, of
+// every tenant but those in tenants and every channel but those in channels.
+func channelHookCandidates(ctx context.Context, conn *sql.Conn, nowNs int64, limit int, tenants []string, channels []store.ChannelHookChannel) ([]sqlshared.ChannelHookCandidate, error) {
+	args := []any{store.ChannelHookHeldVisibleAt().UnixNano(), nowNs, nowNs, nowNs}
+	not := ""
+	if len(tenants) > 0 {
+		not = ` AND m.tenant_id NOT IN (` + sqlshared.Placeholders(len(tenants)) + `)`
+		for _, t := range tenants {
+			args = append(args, t)
+		}
+	}
+	for _, c := range channels {
+		not += ` AND NOT (COALESCE(m.hook_tenant, '') = ? AND m.channel = ?)`
+		args = append(args, c.HookTenant, c.Channel)
+	}
+	// #nosec G202 -- not is built from constant fragments with "?" placeholders; values are bound
+	rows, err := conn.QueryContext(ctx,
+		`SELECT m.tenant_id, m.channel, m.scope, m.scope_id, m.id, COALESCE(m.hook_tenant, '')
+		   FROM channel_messages m
+		   LEFT JOIN channel_hook_state h
+		     ON h.tenant_id = m.tenant_id AND h.channel = m.channel AND h.scope = m.scope
+		    AND h.scope_id = m.scope_id AND h.id = m.id
+		  WHERE m.visible_at = ? AND (m.expires_at IS NULL OR m.expires_at > ?)
+		    AND (h.id IS NULL OR (h.lease_until < ? AND h.next_attempt_at <= ?))`+not+`
+		  ORDER BY m.id ASC
+		  LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("channel hook claim select: %w", err)
+	}
+	defer rows.Close()
+	var out []sqlshared.ChannelHookCandidate
+	for rows.Next() {
+		var c sqlshared.ChannelHookCandidate
+		var scope string
+		if err := rows.Scan(&c.Key.TenantID, &c.Key.Channel, &scope, &c.Key.ScopeID, &c.Key.ID, &c.HookTenant); err != nil {
+			return nil, fmt.Errorf("channel hook claim scan: %w", err)
+		}
+		c.Key.Scope = store.MemoryScope(scope)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func scanHookWork(rows interface{ Scan(...any) error }) (store.ChannelHookWork, error) {
 	var (
 		m                                 store.ChannelMessage
 		scope, payload                    string

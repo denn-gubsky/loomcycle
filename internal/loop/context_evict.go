@@ -47,6 +47,7 @@ const (
 	evictTriggerPolicy     = "policy"     // context.evict.tool_results, by age and size
 	evictTriggerDuplicate  = "duplicate"  // a repeated call returned the same text
 	evictTriggerSuperseded = "superseded" // a repeated read returned newer text
+	evictTriggerUnload     = "unload"     // the agent, with Skill op=unload
 )
 
 // When a deferred eviction pays for itself. These are an ASSUMPTION, not a
@@ -117,8 +118,13 @@ func evictShownCall(toolName string, input json.RawMessage) string {
 // its own: a result that repeats an earlier one must not send the agent off to
 // call the tool a third time.
 func evictStubFor(trigger, toolName string, input json.RawMessage, reason string) string {
-	if trigger == evictTriggerDuplicate {
+	switch trigger {
+	case evictTriggerDuplicate:
 		return evictSameStub(toolName, input)
+	case evictTriggerUnload:
+		if name, ok := invokedSkill(toolName, input); ok {
+			return skillUnloadStub(name)
+		}
 	}
 	return EvictStub(toolName, input, reason)
 }
@@ -229,6 +235,8 @@ type toolResultRef struct {
 	// same: the stub says the result repeated an earlier one (evicted is set
 	// too).
 	same bool
+	// failed: the tool answered with an error.
+	failed bool
 }
 
 // weight is what the result takes of the context, in characters.
@@ -294,7 +302,7 @@ func evictableResults(msgs []providers.Message) []toolResultRef {
 			same := isSameStub(c, call)
 			refs = append(refs, toolResultRef{msg: i, block: j, id: c.ToolUseID,
 				tool: call.ToolName, input: call.ToolInput, text: c.Text, images: len(c.Images),
-				evicted: same || isEvictStub(c, call), same: same})
+				evicted: same || isEvictStub(c, call) || isSkillUnloadStub(c, call), same: same, failed: c.IsError})
 		}
 	}
 	out := refs[:0]
@@ -724,9 +732,16 @@ func (e *contextEvictor) Request(handles []string, reason string, now bool) tool
 	if len(req.ToolUseIDs) == 0 {
 		return out
 	}
-	out.Applied = evictAppliedDeferred
+	out.Applied = e.ask(req, msgs, timing, pending)
+	return out
+}
+
+// ask records a request and makes it pending. It returns the forecast of when
+// the text is replaced.
+func (e *contextEvictor) ask(req providers.ContextEvictEventInfo, msgs []providers.Message, timing evictTiming, pending PendingEvictions) string {
+	applied := evictAppliedDeferred
 	if evictionsDue(timing.weigh(msgs, pending.Add(req))) {
-		out.Applied = evictAppliedNextCall
+		applied = evictAppliedNextCall
 	}
 	if e.emit != nil {
 		e.emit(providers.Event{Type: providers.EventContextEvict, ContextEvict: &req})
@@ -734,7 +749,7 @@ func (e *contextEvictor) Request(handles []string, reason string, now bool) tool
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.pending = e.pending.Add(req)
-	return out
+	return applied
 }
 
 // Stats implements tools.ContextEvictor. EvictedResults counts the stubs the
@@ -792,9 +807,18 @@ func evictionGranted(opts *RunOptions) bool {
 	return opts.Context != nil && opts.Context.Evict != nil && opts.Provider.ID() != codeJSProviderID
 }
 
-// startEvictor gives a run that holds the grant its evictor.
+// evictBlock is the run's context.evict block, nil without the grant.
+func (s *runState) evictBlock() *config.ContextEvict {
+	if s.opts.Context == nil {
+		return nil
+	}
+	return s.opts.Context.Evict
+}
+
+// startEvictor gives a run its evictor: one that holds the grant, and one that
+// holds the Skill tool, which can unload a skill without it.
 func (s *runState) startEvictor() {
-	if !evictionGranted(s.opts) {
+	if !evictionGranted(s.opts) && !s.canUnloadSkills() {
 		return
 	}
 	s.evictor = newContextEvictor(s.messages, s.opts.Evictions.Pending)
@@ -833,8 +857,8 @@ func (s *runState) evictTiming() evictTiming {
 			t.lifetime = promptCacheLifetimeLong
 		}
 	}
-	if a := s.opts.Context.Evict.Apply; a != nil {
-		t.apply = *a
+	if e := s.evictBlock(); e != nil && e.Apply != nil {
+		t.apply = *e.Apply
 	}
 	return t
 }
@@ -887,7 +911,7 @@ func (s *runState) evictAtBoundary() {
 	t := s.evictTiming()
 	t.rewritten, s.historyRewritten = s.historyRewritten, false
 	pending := s.evictor.pendingIn(s.messages)
-	policy := s.opts.Context.Evict
+	policy := s.evictBlock() // nil in a run that can only unload skills
 	// A result that repeats an earlier one goes first and never waits: it
 	// arrived after the last model call, so no cache holds it yet.
 	if policy.DedupeSame() {

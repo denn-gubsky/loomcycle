@@ -29,6 +29,7 @@ import {
   NotPausedError,
   PauseNotConfiguredError,
   PerUserQuotaExhaustedError,
+  TenantQuotaExhaustedError,
   PromptTooLargeError,
   RateLimitedError,
   RequestTooLargeError,
@@ -297,6 +298,7 @@ export async function deleteJSON<T>(
  *   413 (other)                     → RequestTooLargeError ───┘ SnapshotTooLargeError
  *   422         → SnapshotVersionError (snapshot-version-too-new/unknown)
  *   429 + code "per_user_quota_exhausted" → PerUserQuotaExhaustedError
+ *   429 + code "per_tenant_quota_exhausted" → TenantQuotaExhaustedError
  *   429 + code "token_limit_exceeded"     → TokenLimitExceededError
  *                                           (subclass of BackpressureError)
  *   429 (other)                           → BackpressureError
@@ -463,9 +465,18 @@ export async function raiseFromResponse(resp: Response): Promise<never> {
             retryAfterMs: retryAfterMs(resp),
           });
         }
+        if (parsed.code === "per_tenant_quota_exhausted") {
+          throw new TenantQuotaExhaustedError(parsed.error ?? msg, {
+            status,
+            bodyText,
+            code: parsed.code,
+            cap: parsed.cap,
+            retryAfterMs: retryAfterMs(resp),
+          });
+        }
       } catch (e) {
         // Re-throw the typed error; fall through on JSON-parse fail.
-        if (e instanceof PerUserQuotaExhaustedError) throw e;
+        if (e instanceof PerUserQuotaExhaustedError || e instanceof TenantQuotaExhaustedError) throw e;
       }
       throw new BackpressureError(msg, opts);
     }

@@ -1,6 +1,6 @@
 ---
 name: Skill/list
-description: "Skill op=list — the skills you may load, each with its description, optionally filtered by a /-glob pattern."
+description: "Skill op=list — the skills you may load, each with its description and whether it is loaded now, optionally filtered by a /-glob pattern."
 ---
 `list` shows the skills you are allowed to load, sorted by name, so you can
 pick one by its description before calling `invoke`. It only shows skills your
@@ -14,7 +14,11 @@ agent's `skills:` allowlist admits.
 
 ## Returns
 
-`{skills: [{name, description?}]}`. A skill created at runtime may have no
+`{skills: [{name, description?, loaded?, loaded_chars?, unload_pending?}]}`.
+A skill whose text is in your context now carries `"loaded": true` and
+`loaded_chars`, the size of that text; `unload` takes it out, and
+`"unload_pending": true` says an accepted unload has not replaced it yet. A
+skill created at runtime may have no
 description in this list; `invoke` it to read it. An empty list means no skill
 you may load matches. A skill your team declares for its own agents is listed
 as `./<name>`, the name `invoke` takes.

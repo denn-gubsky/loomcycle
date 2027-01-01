@@ -133,6 +133,12 @@ file is kept in step with the TrueNAS deployment, which shares the Ollama host.
   verifies the Access JWT (never a bare header). In the default shared-tenant
   mode a sign-up is a **pending** member of the one shared tenant until a tenant
   operator approves it, and the landing never mints.
+- **The landing's pages send a strict Content-Security-Policy** (with
+  `X-Frame-Options`, `nosniff` and `Referrer-Policy: no-referrer`): scripts run
+  only from the site itself, each inline one by its hash, and no site may frame
+  them. `server.js` reads the hashes from the page files, so editing a page needs
+  no other step. A new external script, font or image host must be added to
+  `pageCSP` there. The one external script allowed is Cloudflare Web Analytics.
 - **The landing holds `LOOMCYCLE_AUTH_MANAGE_TOKEN`** — an `auth:manage` token
   that reaches user records and the password gate's invites in every tenant,
   and nothing else (no runs, data, minting or rules). Owner recovery is off on

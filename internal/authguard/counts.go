@@ -52,6 +52,18 @@ func (g *Guard) Spend(ctx context.Context, key string, window time.Duration, lim
 	return err == nil && n <= limit
 }
 
+// Checking takes a place among the guesses at key being checked at once, for a
+// gate that counts a guess only once it has failed: guesses that arrive
+// together would otherwise all be checked before the first one counts. It
+// admits none (ok false) while key is held, which it asks once the place is
+// taken. Count a failure before calling release; with that at most
+// maxChecking-1 guesses beyond the limit are checked on one replica. release is
+// safe to call in either case.
+func (g *Guard) Checking(ctx context.Context, key string) (release func(), ok bool) {
+	release, ok = g.takePlace(ctx, key)
+	return release, ok && !g.Held(ctx, key)
+}
+
 // After holds a key for d from its limit-th count on.
 func After(limit int, d time.Duration) Curve {
 	return func(n int) time.Duration {

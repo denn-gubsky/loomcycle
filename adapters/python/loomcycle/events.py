@@ -470,6 +470,7 @@ class AdmissionInfo:
 
     ``queued``: the run was accepted but waits for a run slot — ``reason`` says
     why (``"user_cap"``: its user already has its cap of runs active;
+    ``"tenant_cap"``: its tenant has;
     ``"global_cap"``: every run slot is taken) and ``position`` its place when
     queued, 1 being the next to start (for ``user_cap`` it counts only the same
     user's waiting runs). ``admitted``: it got its slot; ``wait_ms`` is how long
@@ -481,7 +482,7 @@ class AdmissionInfo:
     its cap of models in flight), and ``provider`` / ``kind`` name the lane.
     Mirrors ``providers.AdmissionInfo`` on the Go side."""
 
-    reason: str = ""  # "user_cap" | "global_cap" | "lane" | "models_in_flight"
+    reason: str = ""  # "user_cap" | "tenant_cap" | "global_cap" | "lane" | "models_in_flight"
     position: int = 0  # place when queued, 1 = next served (on *queued)
     wait_ms: int = 0  # how long the run or call waited (on *admitted)
     provider: str = ""  # the call lane's provider id (on call_*)
@@ -538,7 +539,7 @@ class ContextEvictInfo:
     phase: str  # "requested" (the agent asked) | "applied" (stubs in place)
     tool_use_ids: tuple[str, ...] = ()
     reason: str = ""  # the agent's own words; may be empty
-    trigger: str = ""  # self | policy | duplicate | superseded
+    trigger: str = ""  # self | policy | duplicate | superseded | unload
     now: bool = False  # requested: an immediate eviction was asked for
     freed_chars: int = 0  # applied: the text removed less the stubs
 

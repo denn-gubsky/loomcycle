@@ -50,6 +50,9 @@ Present when they apply:
   evictable_chars}`: what `evict` has taken out so far, what is still waiting,
   and how much tool-result text is left to evict. Present only on a run that can
   use `evict`.
+- `loaded_skills` — `[{name, chars, unload_pending?}]`: the skills whose text
+  is in your context now, loaded with `Skill op=invoke`. `Skill op=unload`
+  takes one out. Absent when none is loaded.
 - `tool_choice` — `{mode, name?, until, in_effect, enforced}`: your next
   reply must call the tool `name` (mode `tool`), must call some tool
   (`required`), or may call none (`none`). `in_effect: false` means it has run

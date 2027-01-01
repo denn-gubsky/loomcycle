@@ -476,6 +476,8 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "the snapshot store itself"},
 	"team_webhook_arms": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "leases of walks running on the source; a restored instance runs none, and a walk re-arms its own"},
+	"tenant_run_counts": {Kind: coverOmitted, Backends: onPostgres,
+		Reason: "live run counts of the source cluster's replicas"},
 	"user_quotas": {Kind: coverOmitted, Backends: onPostgres,
 		Reason: "live concurrency slots of the source cluster"},
 	"webhook_deliveries": {Kind: coverOmitted, Backends: onBoth,
