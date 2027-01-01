@@ -120,7 +120,7 @@ Loomcycle runs `migrate up` on startup before serving traffic. A fresh DB gets t
 
 Loomcycle refuses to start unless the embedded migration set is at-or-behind the database. The operator runs `loomcycle migrate up` explicitly. Production rollouts gain:
 
-- **Migration is its own step.** Stop the runtime (every replica), run `loomcycle migrate up` with the new binary, then start it. See [upgrading a cluster](MULTI-REPLICA.md#upgrading).
+- **Migration is its own step.** Stop the runtime (every replica), run `loomcycle migrate up` with the new binary, then start it. A cluster going from a release to the next one can [replace one replica at a time](MULTI-REPLICA.md#one-replica-at-a-time) instead. See [upgrading a cluster](MULTI-REPLICA.md#upgrading).
 - **A backup point.** The schema changes when you say so, so you can take a backup right before it. Restoring that backup is the only supported way back to the older release: see [`BACKUP.md`](BACKUP.md#upgrading-and-going-back).
 - **The version check is one-sided.** The binary's `VerifySchemaCurrent` accepts a database whose version is ≥ the embedded set. That is only a comparison of version numbers: it does **not** mean that an older binary works on a newer schema. Some releases replace a primary key that the previous binary still upserts on, and its writes then fail ([the list](MULTI-REPLICA.md#upgrading)). An older binary started on a newer schema gives no warning. (With `LOOMCYCLE_PG_AUTOMIGRATE=1` it does not start: `no migration found for version …`.)
 

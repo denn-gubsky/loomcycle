@@ -104,6 +104,7 @@ type runningBoot struct {
 	done    chan struct{} // closed once the process has exited
 	waitErr error         // its exit, read after done
 	base    string
+	token   string // sent as the bearer by startRun, when set
 }
 
 // wait reports whether the process exited within d, and its exit.
@@ -217,6 +218,9 @@ func (rb *runningBoot) startRun(t *testing.T, agentID string) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if rb.token != "" {
+		req.Header.Set("Authorization", "Bearer "+rb.token)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("POST /v1/runs: %v", err)
