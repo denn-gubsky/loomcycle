@@ -452,3 +452,39 @@ func TestTenantCap_AResumedRunIsCountedNotRefused(t *testing.T) {
 		tenantIdle(t, s)
 	})
 }
+
+// A run that waited on the tenant's cap is not refused afterwards because its
+// user holds many places in the queue for a slot, and its place is given back.
+func TestTenantCap_ARunThatWaitedIsNotRefusedInTheSlotQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(1, 10, 0).WithTenantCap(2).WithQueuedPerUserCap(1)
+		end := mustAdmit(t, s, "b", "other", nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		results := make(chan error, 3)
+		for i := range 3 { // two wait for the slot, one on the cap
+			go func() {
+				r, err := s.Admit(ctx, AdmitRequest{TenantID: "a", UserID: []string{"u", "v", "u"}[i]})
+				if err == nil {
+					r()
+				}
+				results <- err
+			}()
+			synctest.Wait()
+		}
+		s.WithTenantCap(3) // the third moves on, behind its user's first
+		synctest.Wait()
+		select {
+		case err := <-results:
+			t.Errorf("a waiting run ended early: %v", err)
+		default:
+		}
+		end()
+		for range 3 {
+			if err := <-results; err != nil {
+				t.Errorf("a run that waited was refused: %v", err)
+			}
+		}
+		cancel()
+		tenantIdle(t, s)
+	})
+}

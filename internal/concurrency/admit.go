@@ -300,7 +300,7 @@ func (s *Semaphore) admitUserShared(ctx context.Context, qs userQuotaGate, key u
 // admitGlobal takes a run slot, waiting round-robin with the other users'
 // runs when none is free. acct/acctQS are what a release or a cancel gives
 // back for the user (none when the run was not counted against its user).
-// holdsPlace is a run that already waited on its user's cap: it is counted in
+// holdsPlace is a run that already waited on its user's or tenant's cap: it is counted in
 // queued already, and is never refused for a full queue — it was let into the
 // queue once. run says the release also takes the run out of its tenant's
 // count; on an error the caller does that.
@@ -328,8 +328,9 @@ func (s *Semaphore) admitGlobal(ctx context.Context, key, acct userKey, acctQS u
 	// the queue. Since a queued run never times out, one caller could hold
 	// every place and turn every other tenant's runs away as "queue full".
 	// A run counted against its user needs no check: the key's waiting runs
-	// are already at most its per-user cap.
-	if acct.user == "" && s.maxQueuedPerUser > 0 {
+	// are already at most its per-user cap. Nor does one that waited on its
+	// tenant's cap: it was let into the queue under this bound.
+	if !holdsPlace && acct.user == "" && s.maxQueuedPerUser > 0 {
 		if b := s.queue.buckets[key]; b != nil && len(b.waiters) >= s.maxQueuedPerUser {
 			refusal := queueFull("queue full for this user", s.maxQueuedPerUser, len(b.waiters))
 			s.mu.Unlock()
