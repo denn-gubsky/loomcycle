@@ -828,11 +828,12 @@ export interface CapabilityInertInfo {
 export interface AdmissionInfo {
   /** On `queued`: why the run waits — `"user_cap"` (its user already has its
    *  cap of runs active), `"tenant_cap"` (its tenant has) or `"global_cap"`
-   *  (every run slot is taken). On
+   *  (every run slot is taken); for a sub-agent `"sub_run_cap"` (every sub-run
+   *  slot is). On
    *  `call_queued`: why the call waits — `"lane"` (every slot of its call lane
    *  is taken) or `"models_in_flight"` (the provider has its cap of models in
    *  flight and this call's model is not among them). */
-  reason?: "user_cap" | "tenant_cap" | "global_cap" | "lane" | "models_in_flight";
+  reason?: "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "lane" | "models_in_flight";
   /** On `queued`: the run's place when it was queued, 1 being the next to
    *  start. For `user_cap` it counts only the same user's waiting runs, for
    *  `tenant_cap` the same tenant's. It

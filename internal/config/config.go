@@ -4883,6 +4883,13 @@ type Concurrency struct {
 	// `admission: "reject"`, a run is refused with HTTP 429
 	// `code: "per_tenant_quota_exhausted"` + `Retry-After: 5`.
 	MaxConcurrentRunsPerTenant int `yaml:"max_concurrent_runs_per_tenant"`
+
+	// MaxConcurrentSubRuns caps the sub-agents that work at once on one
+	// replica, whoever's they are. Default 0 = no cap: a tree works under the
+	// one slot its top-level run holds. Over it a sub-agent waits, and is never
+	// refused. One that waits for its own children, a person or a provider's
+	// lane does not count, so a cap of 1 still finishes a deep tree.
+	MaxConcurrentSubRuns int `yaml:"max_concurrent_sub_runs"`
 	// MaxParkedRuns is how many runs on this replica may have lent their slot
 	// while they wait for a person, those woken and waiting for a slot again
 	// included. Each is a goroutine and a conversation in memory. Past it a
@@ -9254,6 +9261,9 @@ func validateRuntimeBounds(c *Config) error {
 	}
 	if c.Concurrency.MaxConcurrentRunsPerTenant < 0 {
 		return fmt.Errorf("concurrency.max_concurrent_runs_per_tenant must be >= 0")
+	}
+	if c.Concurrency.MaxConcurrentSubRuns < 0 {
+		return fmt.Errorf("concurrency.max_concurrent_sub_runs must be >= 0")
 	}
 	if c.Concurrency.MaxQueueDepth < 0 {
 		return fmt.Errorf("concurrency.max_queue_depth must be >= 0")
