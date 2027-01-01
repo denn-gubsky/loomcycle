@@ -10,12 +10,12 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 func newSvc(t *testing.T) *erasure.Service {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -153,7 +153,7 @@ func contains(s, sub string) bool {
 // newSvcWithSQL builds a service with a real SQL Memory manager.
 func newSvcWithSQL(t *testing.T) *erasure.Service {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

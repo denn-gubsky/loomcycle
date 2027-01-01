@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -79,7 +79,7 @@ type versionFixture struct {
 
 func newVersionFixture(t *testing.T, cfg *config.Config, scripts ...[]providers.Event) *versionFixture {
 	t.Helper()
-	sq, err := storesqlite.Open(filepath.Join(t.TempDir(), "agent_version.db"))
+	sq, err := teststore.Open(t, filepath.Join(t.TempDir(), "agent_version.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

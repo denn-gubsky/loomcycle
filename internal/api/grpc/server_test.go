@@ -26,16 +26,16 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // newTestStore opens a fresh sqlite store for the gRPC tests. The
 // gRPC server is store-agnostic — sqlite keeps the tests fast +
 // avoids requiring a Postgres fixture for unit tests.
-func newTestStore(t *testing.T) *storesqlite.Store {
+func newTestStore(t *testing.T) teststore.Store {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.db")
-	s, err := storesqlite.Open(path)
+	s, err := teststore.Open(t, path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

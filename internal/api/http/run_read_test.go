@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -35,7 +35,7 @@ func runReadServer(t *testing.T) (*Server, http.Handler) {
 		Defaults: config.Defaults{Provider: "stub", Model: "stub-model"},
 		Agents:   map[string]config.AgentDef{"writer": {Model: "stub-model", SystemPrompt: "write"}},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "runread.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "runread.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

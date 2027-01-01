@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -587,7 +587,7 @@ func (c *realToolConnector) OutboundWebhookDef(ctx context.Context, in json.RawM
 // succeeds — proving the ctx synthesis actually delivers the
 // "any" scope.
 func TestGrpcSubstrate_OperatorCtxLetsRealToolThrough(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -619,7 +619,7 @@ func TestGrpcSubstrate_OperatorCtxLetsRealToolThrough(t *testing.T) {
 // in-process tool's default-deny scope gate refuses the call and
 // returns is_error=true.
 func TestGrpcSubstrate_ScheduleDefCtxSynthesis(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -652,7 +652,7 @@ func TestGrpcSubstrate_ScheduleDefCtxSynthesis(t *testing.T) {
 // is wired so the in-process scope gate fires if-and-only-if the gRPC handler
 // fails to stamp the "any" volume_def policy.
 func TestGrpcSubstrate_VolumeDefCtxSynthesis(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -688,7 +688,7 @@ func TestGrpcSubstrate_VolumeDefCtxSynthesis(t *testing.T) {
 // with a run on ctx (no agent may write a route), so a gRPC ctx that looked
 // like a run's would make the RPC useless. A route created over gRPC lists.
 func TestGrpcEgressRouteDef_CreatesAndListsOffRun(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -909,7 +909,7 @@ func TestGrpcCredentialDef_IsolatedConfinedToUserScope(t *testing.T) {
 // does: the tool refuses any call with a run on ctx (RFC HX D3). A definition
 // created over gRPC is the version the tenant then lists.
 func TestGrpcOutboundWebhookDef_CreatesAndListsOffRun(t *testing.T) {
-	st, err := storesqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

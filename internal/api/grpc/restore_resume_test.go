@@ -21,7 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -54,7 +54,7 @@ func (p *endTurnProvider) Call(context.Context, providers.Request) (<-chan provi
 func capturePausedRunEnvelope(t *testing.T, agent string) (string, []byte) {
 	t.Helper()
 	ctx := context.Background()
-	src, err := storesqlite.Open(filepath.Join(t.TempDir(), "source.db"))
+	src, err := teststore.Open(t, filepath.Join(t.TempDir(), "source.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func capturePausedRunEnvelope(t *testing.T, agent string) (string, []byte) {
 }
 
 func TestGrpcRestoreSnapshot_ResumesTheRestoredPausedRun(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-restore.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-restore.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

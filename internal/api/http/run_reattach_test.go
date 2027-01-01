@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -64,7 +64,7 @@ func interactiveReattachServer(t *testing.T) (*httptest.Server, func()) {
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 	}}
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "reattach.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "reattach.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

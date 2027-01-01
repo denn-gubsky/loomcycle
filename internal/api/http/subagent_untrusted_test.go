@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/fence"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -214,7 +214,7 @@ func TestSubAgent_UntrustedIsNotOnTheChildsOwnToolContext(t *testing.T) {
 		call("tu_spawn", "Agent", `{"name":"child","prompt":"p","untrusted":"the parent's text"}`),
 		call("tu_probe", "Probe", `{}`),
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "untrusted.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "untrusted.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

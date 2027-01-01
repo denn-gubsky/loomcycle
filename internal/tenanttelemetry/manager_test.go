@@ -28,7 +28,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // collector is an OTLP/HTTP collector over TLS that counts the spans it is
@@ -100,7 +100,7 @@ func (c *collector) requests(path string) int {
 }
 
 type fixture struct {
-	st     *sqlite.Store
+	st     teststore.Store
 	engine *credential.Engine
 	router *lcotel.TenantRouter
 	m      *Manager
@@ -115,7 +115,7 @@ func loopbackDial(ctx context.Context, network, addr string) (net.Conn, error) {
 
 func newFixture(t *testing.T, cfg Config, tlsFrom *collector) *fixture {
 	t.Helper()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "s.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "s.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -770,7 +770,7 @@ func TestManager_ATighterRuleStopsAPolicySetUnderALooserOne(t *testing.T) {
 // listHookStore runs hook after reading the policy list and before handing it
 // back: a write that lands while a refresh is between its read and its apply.
 type listHookStore struct {
-	*sqlite.Store
+	teststore.Store
 	hook func()
 }
 
@@ -1047,7 +1047,7 @@ func waitRecord(t *testing.T, f *fixture, tenant string, first, last time.Time) 
 // markCountingStore counts the writes of the capture record; each waits for
 // release (when set) and fails while fail is set.
 type markCountingStore struct {
-	*sqlite.Store
+	teststore.Store
 	calls   atomic.Int32
 	release chan struct{}
 	fail    atomic.Bool
@@ -1155,7 +1155,7 @@ func waitUntil(t *testing.T, cond func() bool) {
 }
 
 // markFailingStore refuses to record a content capture.
-type markFailingStore struct{ *sqlite.Store }
+type markFailingStore struct{ teststore.Store }
 
 func (markFailingStore) TenantTelemetryContentExportMark(context.Context, string, time.Time) error {
 	return errors.New("store down")

@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/scheduler"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -27,7 +27,7 @@ import (
 // confinedTriggerServer is a server whose one agent, "target", is what a
 // trigger fires, over a provider that records the identity and operator-key
 // permission of every call.
-func confinedTriggerServer(t *testing.T) (*Server, *storesqlite.Store, *identityRecordingProvider, *config.Config) {
+func confinedTriggerServer(t *testing.T) (*Server, teststore.Store, *identityRecordingProvider, *config.Config) {
 	t.Helper()
 	cfg := &config.Config{
 		Defaults: config.Defaults{Provider: "scripted", Model: "stub-model"},
@@ -37,7 +37,7 @@ func confinedTriggerServer(t *testing.T) (*Server, *storesqlite.Store, *identity
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
 	cfg.Env.AuthToken = ""
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "trigger_fire.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "trigger_fire.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

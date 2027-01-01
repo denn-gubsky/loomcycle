@@ -20,7 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // ---- Test fakes ----
@@ -226,7 +226,7 @@ func (e *adminFakeEmbedder) Dimension() int   { return e.dim }
 // + the embedder so tests can poke the failNext flag.
 func vectorAdminFixture(t *testing.T, supportsVectors bool) (*Server, *adminFakeEmbedder, *vectorAdminStore) {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

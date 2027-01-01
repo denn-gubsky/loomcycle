@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -44,7 +44,7 @@ func TestResumeFanout_WaitModeStartedRowRecordsTheChildsTimeout(t *testing.T) {
 			`{"op":"parallel_spawn","spawns":[{"name":"child","prompt":"one","timeout_ms":60000},{"name":"child","prompt":"two"}]}`)}},
 		{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 	}, done("child answer"), done("child answer")}, defaultS: done("parent done")}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "fanout_timeout.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "fanout_timeout.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

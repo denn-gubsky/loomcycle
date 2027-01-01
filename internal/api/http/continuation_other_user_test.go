@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -71,7 +71,7 @@ var (
 // bearers (and a legacy token); unauthed is open mode.
 func otherUserServer(t *testing.T, authed bool) (*Server, *scopeRecorder) {
 	t.Helper()
-	st, err := storesqlite.Open(t.TempDir() + "/other-user.db")
+	st, err := teststore.Open(t, t.TempDir()+"/other-user.db")
 	if err != nil {
 		t.Fatal(err)
 	}

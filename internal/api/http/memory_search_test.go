@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -90,7 +90,7 @@ func (v *searchVectorStore) MemoryEmbedSearch(ctx context.Context, tenantID stri
 
 func memorySearchServer(t *testing.T) (*Server, *searchVectorStore) {
 	t.Helper()
-	base, err := sqlite.Open(":memory:")
+	base, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -25,7 +25,7 @@ func TestRegisterAgent_CapabilityFields_RoundTrip(t *testing.T) {
 		Agents:      map[string]config.AgentDef{},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "dyn.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "dyn.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,7 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -50,7 +50,7 @@ const grpcOneStateTeam = `{"entry":"work","states":[` +
 // agent nor its team. gRPC answers with the runner error's text, which used to
 // be the retirement refusal: "unknown agent: secretagent: … team "squad" …".
 func TestGrpcContinue_ARetiredTeamSessionTellsARestrictedTokenNothing(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-retired.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-retired.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestGrpcContinue_ARetiredTeamSessionTellsARestrictedTokenNothing(t *testing
 // agents the same for a session it cannot reach as for one that does not
 // exist: NotFound, with the same message.
 func TestGrpcContinuation_ARestrictedTokenCannotTellAnUnreachableSessionFromAMissingOne(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "grpc-unreachable.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "grpc-unreachable.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -82,7 +82,7 @@ func realA2AServer(t *testing.T, defaultRate auth.RateLimit, tokens map[string]s
 	}
 	cfg.Env.AuthToken = "legacy-admin-secret"
 	cfg.Env.OperatorTokenPepper = rateTestPepper
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "a2a-rate.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "a2a-rate.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

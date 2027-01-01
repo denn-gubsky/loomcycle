@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -37,7 +37,7 @@ import (
 // FAILS BEFORE: the sqlmem scope is gone and the body row is still listable.
 func TestSweeper_MemReclaimDropsChunkBodiesWithTheirStructure(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestSweeper_MemReclaimDropsChunkBodiesWithTheirStructure(t *testing.T) {
 // partition would delete a retired-here-live-there agent's raw memory early.
 func TestSweeper_MemReclaimLeavesRawMemoryToTheGloballyDeadGate(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestSweeper_MemReclaimLeavesRawMemoryToTheGloballyDeadGate(t *testing.T) {
 // — a preview that empties the k/v half is not a preview.
 func TestSweeper_MemReclaimDryRunDeletesNothing(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestSweeper_MemReclaimDryRunDeletesNothing(t *testing.T) {
 func TestSweeper_MemReclaimExportsBodiesBeforeDeletingThem(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestSweeper_MemReclaimExportsBodiesBeforeDeletingThem(t *testing.T) {
 // Document tool and returns the k/v key its body landed under. Both planes are
 // written by the code that owns them, which is what makes the reclaim assertion
 // meaningful.
-func seedAgentChunk(t *testing.T, st *sqlite.Store, sm *sqlmem.Manager, tenant, agent, text string) string {
+func seedAgentChunk(t *testing.T, st teststore.Store, sm *sqlmem.Manager, tenant, agent, text string) string {
 	t.Helper()
 	d := &builtin.Document{Store: st, SqlMem: sm}
 	ctx := tools.WithAgentName(context.Background(), agent)
@@ -255,7 +255,7 @@ func seedAgentChunk(t *testing.T, st *sqlite.Store, sm *sqlmem.Manager, tenant, 
 // so the cascade under test is the one that ships rather than a fake that agrees
 // with whatever the sweeper happens to do. A test-only import: builtin does not
 // import retention, so there is no cycle to create.
-func newTestDocPruner(t *testing.T, st *sqlite.Store, sm *sqlmem.Manager) ChunkPruner {
+func newTestDocPruner(t *testing.T, st teststore.Store, sm *sqlmem.Manager) ChunkPruner {
 	t.Helper()
 	return &builtin.Document{Store: st, SqlMem: sm}
 }

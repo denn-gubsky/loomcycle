@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -70,7 +70,7 @@ func newTerminalHarness(t *testing.T, reply string) *walkHarness {
 		Agents:      map[string]config.AgentDef{"judge": {Model: "stub-model", SystemPrompt: "judge"}},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "terminal.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "terminal.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

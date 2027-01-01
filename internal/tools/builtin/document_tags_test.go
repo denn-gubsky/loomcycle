@@ -12,7 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -147,7 +147,7 @@ func pgDocumentWithOrSkip(t *testing.T, cfg sqlmem.Config) (*Document, context.C
 		dropAllSqlmemScopes(t, raw)
 		_ = raw.Close()
 	})
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func TestDocumentTags_RootFacetMirror(t *testing.T) {
 // chunk. Fail-before: without the migration the SELECT errors (no such column);
 // without the backfill the value reads NULL.
 func TestDocumentFacets_MigrationBackfill(t *testing.T) {
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

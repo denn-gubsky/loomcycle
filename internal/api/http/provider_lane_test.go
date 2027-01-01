@@ -20,7 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -58,7 +58,7 @@ func chatCaps(caps map[string]int) map[string]concurrency.ProviderLanesConfig {
 // high enough never to be the limit.
 func lanedServer(t *testing.T, cfg *config.Config, caps map[string]int, provs map[string]providers.Provider, extra ...tools.Tool) (*Server, *concurrency.CallScheduler) {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "lane.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "lane.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

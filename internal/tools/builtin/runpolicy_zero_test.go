@@ -8,7 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -18,7 +18,7 @@ import (
 // the matching grant is on the policy — so the refusals are the missing policy,
 // not a broken fixture.
 func TestNoRunPolicy_EveryGrantGatedToolRefuses(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "zero.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "zero.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

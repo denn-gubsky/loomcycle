@@ -12,7 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -22,7 +22,7 @@ import (
 // the Prometheus series; without the second count a queued call next to a free
 // slot reads as a scheduler stall.
 func TestConcurrencyStats_ReportsCallsHeldBackByTheirModelCap(t *testing.T) {
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "modelcap.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "modelcap.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

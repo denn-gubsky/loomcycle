@@ -6,7 +6,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A document's sync binding (RFC IC 3.2) records the subject a sync acts as.
@@ -16,7 +16,7 @@ import (
 // the agent, and a binding of the same name made in another tenant, another
 // subject's binding and another tenant's scopes are untouched.
 func TestService_ErasureClearsTheSubjectFromSyncBindings(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

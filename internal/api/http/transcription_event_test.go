@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -68,7 +68,7 @@ func TestRunPath_TranscriptionEventIsRecordedStreamedAndNeverReplayed(t *testing
 			{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{}},
 		},
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "transcription.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "transcription.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

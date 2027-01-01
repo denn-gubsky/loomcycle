@@ -8,7 +8,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // TestDocumentRelease_TablesTravelInTheSnapshotSqlmemSection (RFC IB Q8, review point
@@ -37,7 +37,7 @@ func TestDocumentRelease_TablesTravelInTheSnapshotSqlmemSection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
-	st2, err := sqlite.Open(":memory:")
+	st2, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

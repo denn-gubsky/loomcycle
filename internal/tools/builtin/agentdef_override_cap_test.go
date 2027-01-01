@@ -8,7 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -24,7 +24,7 @@ func largeCodeBody(n int) string {
 // memory bundle's consolidator is.
 func codeAgentFixture(t *testing.T) (*AgentDef, context.Context, func()) {
 	t.Helper()
-	s, err := sqlite.Open(t.TempDir() + "/t.db")
+	s, err := teststore.Open(t, t.TempDir()+"/t.db")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

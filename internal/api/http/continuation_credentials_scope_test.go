@@ -15,7 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -30,7 +30,7 @@ func (runsUnreadableStore) RunsForSession(context.Context, string) ([]store.Run,
 // each model call, over the given store (nil: a fresh sqlite one).
 func continuationServer(t *testing.T, wrap func(store.Store) store.Store) (*Server, *identityRecorder) {
 	t.Helper()
-	st, err := storesqlite.Open(t.TempDir() + "/continue.db")
+	st, err := teststore.Open(t, t.TempDir()+"/continue.db")
 	if err != nil {
 		t.Fatal(err)
 	}

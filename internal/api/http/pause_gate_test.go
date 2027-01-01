@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -40,7 +40,7 @@ func (failSetPauseStore) GetRun(context.Context, string) (store.Run, error) {
 // executing) but is NOT counted as quiesced — so paused_runs_count / snapshot
 // never disagree with the store. Pause times out with a warning instead.
 func TestPauseGate_StoreWriteFailure_NotCreditedToBarrier(t *testing.T) {
-	realStore, err := storesqlite.Open(":memory:")
+	realStore, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestInteractiveRun_PanicRecovered_NoBarrierLeak(t *testing.T) {
 	}
 	cfg.Env.AuthToken = ""
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "panic.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "panic.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -177,7 +177,7 @@ func TestHandleRuns_503WhilePaused(t *testing.T) {
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
 	}}
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "pausegate.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "pausegate.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -233,7 +233,7 @@ func TestRunOnce_RuntimePausedRejected(t *testing.T) {
 		{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{}},
 	}}
 	sem := concurrency.New(4, 4, 100*time.Millisecond)
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "pausegate2.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "pausegate2.db"))
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -44,7 +44,7 @@ func memberPrincipalCtx(t *testing.T, tenant string) context.Context {
 // registered agent resolves before the static ones (lookup.Agent), so it
 // would take a yaml agent over for every run of that name in the tenant.
 func TestCheckRegisteredAgent_AMemberCannotTakeAStaticAgentsName(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestTeamDef_AMemberCannotPromoteOverASharedOperatorTeam(t *testing.T) {
 // A store fault in the operator-name guards refuses rather than treating the
 // name as free.
 func TestOperatorNameGuards_FailClosedOnAStoreError(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

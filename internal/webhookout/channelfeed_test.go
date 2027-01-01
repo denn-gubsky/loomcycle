@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // The channel feed against a real store: what a named subscriber reads (held
@@ -21,15 +21,15 @@ const feedCRM = `{"url":"https://crm.example.com/hooks/{topic}","params":{"topic
 
 type feedFixture struct {
 	t     *testing.T
-	st    *sqlite.Store
+	st    teststore.Store
 	feed  *ChannelFeed
 	lines []Line
 	kicks int
 }
 
-func newFeedStore(t *testing.T) *sqlite.Store {
+func newFeedStore(t *testing.T) teststore.Store {
 	t.Helper()
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func newFeedStore(t *testing.T) *sqlite.Store {
 	return st
 }
 
-func newFeedFixture(t *testing.T, st *sqlite.Store, edit func(*ChannelFeedConfig)) *feedFixture {
+func newFeedFixture(t *testing.T, st teststore.Store, edit func(*ChannelFeedConfig)) *feedFixture {
 	t.Helper()
 	f := &feedFixture{t: t, st: st}
 	s, _ := sender(nil, nil)

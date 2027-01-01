@@ -33,10 +33,10 @@ import (
 // `sqlite3_loomcycle_vec`. Re-registration is guarded by sync.Once
 // so test-binary repeated Opens don't panic on
 // "sql: Register called twice".
-func openDB(path string) (*sql.DB, error) {
+func openDB(path string) (*sql.DB, string, error) {
 	extPath := os.Getenv("LOOMCYCLE_SQLITE_VEC_PATH")
 	if extPath == "" {
-		return nil, fmt.Errorf(
+		return nil, "", fmt.Errorf(
 			"sqlite_vec build requires LOOMCYCLE_SQLITE_VEC_PATH " +
 				"pointing at the sqlite-vec extension shared library " +
 				"(e.g. /usr/local/lib/vec0 on Linux, " +
@@ -65,7 +65,8 @@ func openDB(path string) (*sql.DB, error) {
 		// of waiting, which double-fired the scheduler compound test.
 		dsn = "file::memory:?cache=shared&_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000"
 	}
-	return sql.Open("sqlite3_loomcycle_vec", dsn)
+	db, err := sql.Open("sqlite3_loomcycle_vec", dsn)
+	return db, dsn, err
 }
 
 var (

@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/memory/backends/remote"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"net/http/httptest"
 )
@@ -427,7 +427,7 @@ func TestRemoteMemoryBackend_ARestrictedCredReachesOnlyItsBaseURL(t *testing.T) 
 	}))
 	defer hop.Close()
 
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

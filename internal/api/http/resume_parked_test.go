@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -31,7 +31,7 @@ func parkedRunFixture(t *testing.T, interactive bool) (*Server, *httptest.Server
 		"chatty": {Model: "stub-model", Tools: []string{}, SystemPrompt: "you chat"},
 	}
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "parked.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "parked.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

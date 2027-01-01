@@ -11,7 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -38,7 +38,7 @@ func (r *replica) runCtx(root string) context.Context {
 // otherwise each has its own disk.
 func twoServersOneStore(t *testing.T, shared bool) (a, b *replica) {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "cluster.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "cluster.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
@@ -25,7 +25,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, l Limits, opt worker.Options) *fixture {
 	t.Helper()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "ws.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "ws.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

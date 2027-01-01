@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -188,7 +188,7 @@ func startAndResumeAgentWithTools(t *testing.T, agentTools []string) (orig, resu
 		"worker": {Model: "stub-model", Tools: agentTools, SystemPrompt: "you work"},
 	}
 	prov := &recordingScriptedProvider{defaultS: endTurn()}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "calc_resume.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "calc_resume.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -58,7 +58,7 @@ func TestSpawnRunBatch_QueueFullChildNamesTheBound(t *testing.T) {
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 1, MaxQueueDepth: 8},
 	}
 	cfg.Env.AuthToken = "" // open mode
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "qb.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "qb.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

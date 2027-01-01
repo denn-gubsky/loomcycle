@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -258,7 +258,7 @@ func renamePostgresFixture(t *testing.T) (*Document, context.Context) {
 		t.Fatalf("NewPostgres: %v", err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() }) // runs after the DropScope below (LIFO)
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

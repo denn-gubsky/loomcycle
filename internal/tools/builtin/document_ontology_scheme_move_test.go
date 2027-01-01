@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -625,7 +625,7 @@ func TestSchemeMove_InlinePastTheRowCapIsRefused(t *testing.T) {
 // documentFixtureWithRowCap is documentFixture with the SQL row cap set to maxRows.
 func documentFixtureWithRowCap(t *testing.T, maxRows int) (*Document, context.Context) {
 	t.Helper()
-	s, err := sqlite.Open(":memory:")
+	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

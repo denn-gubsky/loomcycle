@@ -19,7 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -85,7 +85,7 @@ func TestRunOnce_AStatefulRunSentAMessageDuringItsFinalStepAnswersIt(t *testing.
 		},
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "steer-finish-stateful.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "steer-finish-stateful.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

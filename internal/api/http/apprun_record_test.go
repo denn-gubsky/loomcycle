@@ -22,7 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -85,7 +85,7 @@ func runAppProgram(t *testing.T, tool string, ops []string, input string) appPro
 		Concurrency: config.Concurrency{MaxConcurrentRuns: 2, MaxQueueDepth: 2},
 		Env:         config.Env{RedactSecrets: true},
 	}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "appcall.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "appcall.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -168,7 +168,7 @@ func TestMermaidEmbedText_DoesNotRepeatPhraseWords(t *testing.T) {
 // embedder, so a test can read back the exact text that was embedded.
 func mermaidDocFixture(t *testing.T, vocab ...string) (*Document, *vectorStore, context.Context) {
 	t.Helper()
-	base, err := sqlite.Open(":memory:")
+	base, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}

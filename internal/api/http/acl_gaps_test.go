@@ -16,7 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -27,7 +27,7 @@ import (
 // console reads it from /v1/_me to say how rules are applied.
 func TestWhoami_OpenModeReportsTheACLMode(t *testing.T) {
 	cfg := makeBaseConfig()
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "open.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "open.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

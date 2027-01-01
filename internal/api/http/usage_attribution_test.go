@@ -14,7 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -58,7 +58,7 @@ func TestUsageAttribution_RecordsPerCallLedgerAndRunSummary(t *testing.T) {
 		},
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "usage.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestUsageAttribution_LedgerRowCarriesRunIdentity(t *testing.T) {
 		},
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "usage.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestUsageAttribution_RunCostIsSumOfLedgerNotFinalModel(t *testing.T) {
 		},
 	}
 
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "usage.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

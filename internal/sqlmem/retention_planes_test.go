@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/retention"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // retention_planes_test.go — the chat-retention pass over real scopes. It is in
@@ -59,7 +59,7 @@ func TestChatRetention_WritesOnlyToItsTenantsExistingDocumentPlanes(t *testing.T
 
 func checkChatRetentionPlanes(t *testing.T, m *sqlmem.Manager, planes func() []string) {
 	ctx := context.Background()
-	st, err := sqlite.Open(filepath.Join(t.TempDir(), "runs.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "runs.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

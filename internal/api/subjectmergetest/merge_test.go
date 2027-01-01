@@ -44,7 +44,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -86,7 +86,7 @@ func newEnv(t *testing.T) *env {
 	}
 	cfg.Env.OperatorTokenPepper = pepper
 	cfg.Env.AuthToken = legacy
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "merge.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "merge.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

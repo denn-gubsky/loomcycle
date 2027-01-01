@@ -6,7 +6,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
-	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // The render log of the tenant's shared and agent scopes keeps its rows when
@@ -14,7 +14,7 @@ import (
 // counts them, the erasure clears them, another subject's and another
 // tenant's rows are untouched, and a scope without the table is no error.
 func TestService_ErasureClearsTheSubjectFromTheRenderLog(t *testing.T) {
-	st, err := sqlite.Open(":memory:")
+	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ import (
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
-	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -73,7 +73,7 @@ func waitForSample(t *testing.T, render func(lcotel.PromOptions) string, series 
 
 // subAgentFixture is a parent that calls the Agent tool once, a child that
 // answers, over a scripted provider and a real sqlite store.
-func subAgentFixture(t *testing.T) (*httptest.Server, *storesqlite.Store) {
+func subAgentFixture(t *testing.T) (*httptest.Server, teststore.Store) {
 	t.Helper()
 	t.Setenv("LOOMCYCLE_REPLICA_ID", "")
 	cfg := &config.Config{
@@ -98,7 +98,7 @@ func subAgentFixture(t *testing.T) (*httptest.Server, *storesqlite.Store) {
 			{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 12, OutputTokens: 3}},
 		},
 	}}
-	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "metrics.db"))
+	st, err := teststore.Open(t, filepath.Join(t.TempDir(), "metrics.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestTokenMetrics_MatchTheLedgerTotals(t *testing.T) {
 	out := waitForSample(t, render, `loomcycle_runs_active{tenant=""}`, 0)
 
 	var in, outTok, cr, cw int64
-	for _, s := range []*storesqlite.Store{st, st2} {
+	for _, s := range []teststore.Store{st, st2} {
 		rows, err := s.UsageReport(context.Background(), store.UsageQuery{})
 		if err != nil || len(rows) != 1 {
 			t.Fatalf("ledger total = %+v, %v; want one row", rows, err)
