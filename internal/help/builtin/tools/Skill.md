@@ -11,6 +11,9 @@ in your system prompt. You find the one you need with `list`, load it with
 
 - **Use Skill** when a task matches a skill's description, or your
   instructions name a skill. Load it once, at the point it becomes relevant.
+- **Unload a skill** when the work it was for is done. A loaded skill is sent
+  to you again on every turn; `unload` frees that space, and `invoke` brings
+  the skill back if you need it later.
 - **Do not use Skill** to hand work to someone else. A skill only gives you
   instructions; you still do the work with your own tools. To have another
   agent do it, use `Agent`.
@@ -25,6 +28,7 @@ Fetch one operation's article, with examples, as `Skill/<op>` — for example
 |---|---|---|
 | `list` | the skills you may load, with descriptions, optionally filtered | — |
 | `invoke` | load one skill's instructions (the default when `op` is omitted) | `name` |
+| `unload` | take a loaded skill's text out of your context; a one-line note stays | `name` |
 
 ## Which skills you may load
 
