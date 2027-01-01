@@ -21,6 +21,9 @@ type answer struct {
 	exit   int32
 	class  string
 	detail string
+	// partial is what a command that was ended had printed. It is not sent:
+	// commandInQuota puts its end in the detail.
+	partial []byte
 }
 
 func refuse(class, format string, args ...any) answer {

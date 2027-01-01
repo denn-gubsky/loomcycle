@@ -26,6 +26,10 @@ is reported as an error result, with the same fields, so you can read why.
   this one is not listed (or uses `;`, `|`, `>` and the like).
 - `invalid_argument` — `timeout_s` over the ceiling, or `cwd` outside the
   workspace.
+- `workspace_over_quota` — the workspace is over its disk quota: refused
+  before it ran, or stopped while it ran because its files passed the quota
+  (the message then ends with the last of its output). What it wrote stays:
+  remove files first.
 - `worker_lost` — the worker went away; whether the command ran is unknown.
 
 ## Examples
