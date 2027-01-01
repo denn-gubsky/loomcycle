@@ -40,7 +40,6 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/channels"
-	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
@@ -480,8 +479,7 @@ func (it *Interruption) execAskViaMCP(ctx context.Context, interruptID, mcpName 
 	// and calling the dispatcher directly was the one path no hook could see.
 	// The consumer's tool holds the call until a person answers: a wait.
 	defer tools.PersonWaitBegins(ctx)()
-	defer concurrency.LendWhileWaiting(ctx)()
-	endWait := providers.BeginWait(ctx)
+	endWait := beginRunWait(ctx)
 	defer endWait() // idempotent; closes the wait on every exit
 	res := tools.ExecuteHooked(callCtx, disp, toolName, args)
 	endWait()
@@ -741,9 +739,8 @@ func (it *Interruption) blockWithHeartbeat(ctx context.Context, interruptID stri
 	})
 
 	defer tools.PersonWaitBegins(ctx)()
-	defer concurrency.LendWhileWaiting(ctx)()
-	endWait := providers.BeginWait(ctx) // the caller's run is parked until a person answers
-	defer endWait()                     // idempotent; closes the wait on every exit
+	endWait := beginRunWait(ctx) // the caller's run is parked until a person answers
+	defer endWait()              // idempotent; closes the wait on every exit
 	timer := time.NewTimer(waitTimeout)
 	defer timer.Stop()
 	woke := false

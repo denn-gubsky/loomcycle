@@ -14,6 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/teamrun"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
@@ -30,6 +31,18 @@ func (s slowTool) Execute(ctx context.Context, _ json.RawMessage) (tools.Result,
 	case <-ctx.Done():
 	}
 	return tools.Result{Text: "slow done"}, nil
+}
+
+// funcTool is the Slow tool with a body of the test's own.
+type funcTool struct {
+	slowTool
+	name string
+	run  func(context.Context) error
+}
+
+func (f *funcTool) Name() string { return f.name }
+func (f *funcTool) Execute(ctx context.Context, _ json.RawMessage) (tools.Result, error) {
+	return tools.Result{Text: "ran"}, f.run(ctx)
 }
 
 func agentAnd(others ...providers.ToolUse) []providers.Event {
@@ -49,6 +62,11 @@ func use(id, name, input string) providers.ToolUse {
 // peak is what the sub-run cap let work at once.
 func subCapServer(t *testing.T, limit int, mid [][]providers.Event, top [][]providers.Event) (*Server, *httptest.Server, *flightMeter) {
 	t.Helper()
+	return subCapServerWith(t, limit, mid, top, slowTool{d: 60 * time.Millisecond})
+}
+
+func subCapServerWith(t *testing.T, limit int, mid [][]providers.Event, top [][]providers.Event, slow tools.Tool) (*Server, *httptest.Server, *flightMeter) {
+	t.Helper()
 	meter := &flightMeter{}
 	sub := &meteredProvider{meter: meter, delay: 15 * time.Millisecond,
 		scripts:  map[string][][]providers.Event{"mid-m": mid},
@@ -61,7 +79,7 @@ func subCapServer(t *testing.T, limit int, mid [][]providers.Event, top [][]prov
 		"mid":  {Provider: "S", Model: "mid-m", Tools: []string{"Agent", "Slow", "TeamDef"}, MaxConcurrentChildren: 8},
 		"leaf": {Provider: "S", Model: "leaf-m", Tools: []string{}},
 	}
-	srv, _ := lanedServer(t, cfg, nil, map[string]providers.Provider{"T": lead, "S": sub}, slowTool{d: 60 * time.Millisecond})
+	srv, _ := lanedServer(t, cfg, nil, map[string]providers.Provider{"T": lead, "S": sub}, slow)
 	srv.SetSteerRegistry(steer.NewRegistry(0)) // a resident child parks on it
 	td := &builtin.TeamDef{Store: srv.store}
 	srv.tools = append(srv.tools, td)
@@ -192,7 +210,8 @@ func TestSubRunCap_ExcessWaitsAndTheTimeoutDoesNotRun(t *testing.T) {
 // With no cap a sub-agent holds no slot of its own.
 func TestSubRunCap_OffCountsNothing(t *testing.T) {
 	srv, _, _ := subCapServer(t, 0, nil, nil)
-	if rs, _ := srv.startSubRunSlot("t", "u"); rs != nil {
+	ctx, _ := srv.withSubRunSlot(context.Background(), store.RunIdentity{}, func() {})
+	if concurrency.RunSlotFrom(ctx) != nil {
 		t.Error("a sub-run slot without a cap")
 	}
 }
@@ -219,4 +238,44 @@ func TestSubRunCap_CancelledWhileWaiting(t *testing.T) {
 	}
 	endHolder()
 	subRunsIdle(t, srv)
+}
+
+// A tool that starts a child without saying that it waits for it does not
+// block the tree either.
+func TestSubRunCap_ATeamStartedByAnotherToolFinishes(t *testing.T) {
+	var srv *Server
+	nest := funcTool{name: "Slow", run: func(ctx context.Context) error {
+		_, err := srv.runTeamMember(ctx, "leaf", teamrun.Prompt{Input: "x"}, "")
+		return err
+	}}
+	var ts *httptest.Server
+	srv, ts, _ = subCapServerWith(t, 1, [][]providers.Event{agentAnd(use("m1", "Slow", `{}`)), answer("mid ok")},
+		[][]providers.Event{agentCall("t1", `{"op":"spawn","name":"mid","prompt":"go"}`), answer("top ok")}, &nest)
+	if body := finishes(t, ts, "nest"); !strings.Contains(body, "top ok") {
+		t.Fatalf("not finished:\n%s", body)
+	}
+	subRunsIdle(t, srv)
+}
+
+// A resumed run cancelled while it waits for a slot is recorded cancelled.
+func TestResume_CancelledWhileItWaitsForASlotIsCancelled(t *testing.T) {
+	prov := &blockingProvider{started: make(chan struct{}, 1)}
+	cfg := resumeTreeConfig("stub", "", "")
+	cfg.Concurrency.MaxConcurrentSubRuns = 1
+	srv, _ := makeServer(t, prov, cfg)
+	holder := &concurrency.RunSlot{}
+	defer srv.subRuns.StartSubRun(holder, "other", "u")()
+	_ = holder.Reclaim(t.Context())
+	root := createTreeRun(t, srv, store.RunIdentity{AgentID: "a_root"})
+	child := createTreeRun(t, srv, store.RunIdentity{AgentID: "a_child", ParentAgentID: "a_root", ParentRunID: root.ID})
+	pauseMidTurn(t, srv, child)
+	t.Cleanup(func() { cancelAllRuns(srv) })
+	if n, warnings := srv.ResumePausedRuns(context.Background()); n != 1 {
+		t.Fatalf("resumed %d: %v", n, warnings)
+	}
+	waitFor(t, "the child to wait for a slot", func() bool { return srv.subRuns.Stats().Queued == 1 })
+	srv.cancelReg.Cancel("a_child", "operator stop")
+	if got := waitRunStatus(t, srv.store, child.ID, store.RunCancelled); got.StopReason != "operator stop" {
+		t.Errorf("stop reason %q", got.StopReason)
+	}
 }

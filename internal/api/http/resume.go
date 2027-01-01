@@ -755,6 +755,10 @@ func (s *Server) runResumed(l resumedLaunch) {
 		release, waited, aerr = s.sem.Wait(runCtx, l.slot, away.leave)
 	}
 	if aerr != nil {
+		if cancel.WasRequested(context.Cause(runCtx)) {
+			s.finishRunWithCancel(context.WithoutCancel(runCtx), runCtx, run.ID, loop.RunResult{}, aerr, meta)
+			return
+		}
 		s.finishRunFailedReason(run.ID, "resume: acquire run slot: "+aerr.Error(), meta)
 		return
 	}

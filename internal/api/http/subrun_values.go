@@ -675,7 +675,7 @@ func (s *Server) stampChildRunCtx(subCtx context.Context, childGrant tools.Child
 
 // subRunCleanup is the child's teardown, which its caller owns once the
 // start succeeds.
-func (s *Server) subRunCleanup(subRunID string, releaseCancel func(), deregSubGate, endSubSlot func(), subRunSpan trace.Span, subCancelFn context.CancelCauseFunc) func() {
+func (s *Server) subRunCleanup(subRunID string, releaseCancel func(), deregSubGate func(), subRunSpan trace.Span, subCancelFn context.CancelCauseFunc) func() {
 	// cleanup fires the SAME releases as the guarded error-defers above, in the
 	// SAME order runSubAgent's original defers ran LIFO (deregSubGate →
 	// subRunSpan.End → releaseCancel → subCancelFn).
@@ -685,20 +685,24 @@ func (s *Server) subRunCleanup(subRunID string, releaseCancel func(), deregSubGa
 		subRunSpan.End()
 		releaseCancel()
 		subCancelFn(nil)
-		endSubSlot()
 	}
 	return cleanup
 }
 
-// startSubRunSlot is the sub-run slot a new child takes at its first turn, and
-// what ends it. Without concurrency.max_concurrent_sub_runs there is none: the
-// child works under the global slot its tree holds.
-func (s *Server) startSubRunSlot(tenantID, userID string) (*concurrency.RunSlot, func()) {
+// withSubRunSlot puts on a new child's ctx the sub-run slot it takes at its
+// first turn, and returns release with the slot's end added. Without
+// concurrency.max_concurrent_sub_runs there is no slot: the child works under
+// the global one its tree holds.
+func (s *Server) withSubRunSlot(ctx context.Context, child store.RunIdentity, release func()) (context.Context, func()) {
 	if !s.subRunsCapped() {
-		return nil, func() {}
+		return concurrency.WithRunSlot(ctx, nil), release
 	}
 	rs := &concurrency.RunSlot{}
-	return rs, s.subRuns.StartSubRun(rs, tenantID, userID)
+	end := s.subRuns.StartSubRun(rs, child.TenantID, child.UserID)
+	return concurrency.WithRunSlot(ctx, rs), func() {
+		release()
+		end()
+	}
 }
 
 func (s *Server) subRunsCapped() bool {

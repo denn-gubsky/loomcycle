@@ -132,7 +132,7 @@ type Server struct {
 	tools     []tools.Tool
 	sem       *concurrency.Semaphore
 	// subRuns is where sub-agents take a slot of their own while
-	// concurrency.max_concurrent_sub_runs is set (startSubRunSlot).
+	// concurrency.max_concurrent_sub_runs is set (withSubRunSlot).
 	subRuns *concurrency.Semaphore
 
 	// imageReencoder re-encodes an image a vision model refused (describe_images).
@@ -7367,6 +7367,9 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 	}
 	// Nor does that clock run while the child waits for its sub-run slot.
 	concurrency.RunSlotFrom(prep.LoopCtx).OnQueue(teamrun.ClockObserver(ctx))
+	// The tools that start children say that they wait; this covers one that
+	// does not, which would otherwise keep the slot its child needs.
+	defer concurrency.LendWhileWaiting(ctx)()
 	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
 	if hold != nil {
@@ -7553,6 +7556,7 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 	prep.Opts.ArmTurnCancel = s.armTurnCancel(prep.RunID)
 	prep.Opts.AnswerAwaited = true
 	concurrency.RunSlotFrom(prep.LoopCtx).OnQueue(teamrun.ClockObserver(ctx))
+	defer concurrency.LendWhileWaiting(ctx)() // as in runSubRun
 	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
 	out := teamrun.SpawnResult{RunID: prep.RunID, Status: string(terminalStatusOf(prep.SteerCtx, res, runErr)),
@@ -7912,8 +7916,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// its same-provider children are all counted against max_concurrent, and a
 	// parent awaiting a child holds nothing the child could queue behind. The
 	// whole run tree still takes ONE global slot (the parent's) — sub-runs
-	// never touch s.sem. With concurrency.max_concurrent_sub_runs set each takes
-	// one of s.subRuns instead (startSubRunSlot).
+	// never touch s.sem, only s.subRuns while that is capped (withSubRunSlot).
 	//
 	// prepOK guards the acquired-resource cleanups below. On any early-error
 	// return prepOK is still false, so each guarded defer fires (no leaked
@@ -8078,16 +8081,8 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// recursive Agent tool call from this sub picks up the right
 	// parent_agent_id (= subAgentID).
 	subCtx := tools.WithRunIdentity(subRunCtx, subRID)
-	// The parent's slot is not the child's to lend. The child has one of its
-	// own while sub-runs are capped, and takes it at its first turn; else none,
-	// and its calls wait while the top-level run holds the global one.
-	subSlot, endSubSlot := s.startSubRunSlot(subIdentity.TenantID, subIdentity.UserID)
-	defer func() {
-		if !prepOK {
-			endSubSlot()
-		}
-	}()
-	subCtx = concurrency.WithRunSlot(subCtx, subSlot)
+	// The parent's slot is not the child's to lend: it has its own, or none.
+	subCtx, releaseCancel = s.withSubRunSlot(subCtx, subIdentity, releaseCancel)
 	subCtx = tools.WithAgentName(subCtx, name)
 	subCtx, childPolicy = s.stampChildRunCtx(subCtx, childGrant, parentPolicy, subTools, subACLRemoved, coreBlocks, subRunID, subEmit, def, name, subDispatcher)
 
@@ -8165,7 +8160,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// A refusal of the operator's own key: the provider leaves routing if its probe agrees.
 	opts.ReportOperatorKeyRefusal = s.operatorKeyRefusalFn()
 
-	cleanup := s.subRunCleanup(subRunID, releaseCancel, deregSubGate, endSubSlot, subRunSpan, subCancelFn)
+	cleanup := s.subRunCleanup(subRunID, releaseCancel, deregSubGate, subRunSpan, subCancelFn)
 
 	prepOK = true
 	return &subRunPrep{
