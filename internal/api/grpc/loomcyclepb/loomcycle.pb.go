@@ -22313,7 +22313,10 @@ type RunStateEvent struct {
 	// StreamWalks only: which runs in this walk wait for a person now, on the
 	// walk's own row when it changes, with a count of 0 when nobody is needed
 	// any more. Unset says nothing about it.
-	NeedsPerson   *NeedsPerson `protobuf:"bytes,15,opt,name=needs_person,json=needsPerson,proto3" json:"needs_person,omitempty"`
+	NeedsPerson *NeedsPerson `protobuf:"bytes,15,opt,name=needs_person,json=needsPerson,proto3" json:"needs_person,omitempty"`
+	// StreamWalks only: "withheld" on a run another person started, shown because
+	// a rule grants reading its walk: error is left out. Empty otherwise.
+	Content       string `protobuf:"bytes,16,opt,name=content,proto3" json:"content,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -22451,6 +22454,13 @@ func (x *RunStateEvent) GetNeedsPerson() *NeedsPerson {
 		return x.NeedsPerson
 	}
 	return nil
+}
+
+func (x *RunStateEvent) GetContent() string {
+	if x != nil {
+		return x.Content
+	}
+	return ""
 }
 
 // ParentContext mirrors the lineage the HTTP transport emits as the SSE
@@ -26971,7 +26981,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x05frame\"\x10\n" +
 	"\x0eWalkStreamOpen\"#\n" +
 	"\rWalkStreamGap\x12\x12\n" +
-	"\x04lost\x18\x01 \x01(\x03R\x04lost\"\x89\x04\n" +
+	"\x04lost\x18\x01 \x01(\x03R\x04lost\"\xa3\x04\n" +
 	"\rRunStateEvent\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x19\n" +
 	"\bagent_id\x18\x02 \x01(\tR\aagentId\x12\x14\n" +
@@ -26990,7 +27000,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"awaited_on\x18\f \x01(\tR\tawaitedOn\x12&\n" +
 	"\x0fhold_expires_at\x18\r \x01(\tR\rholdExpiresAt\x12\"\n" +
 	"\rparent_run_id\x18\x0e \x01(\tR\vparentRunId\x12<\n" +
-	"\fneeds_person\x18\x0f \x01(\v2\x19.loomcycle.v1.NeedsPersonR\vneedsPerson\"\xf4\x03\n" +
+	"\fneeds_person\x18\x0f \x01(\v2\x19.loomcycle.v1.NeedsPersonR\vneedsPerson\x12\x18\n" +
+	"\acontent\x18\x10 \x01(\tR\acontent\"\xf4\x03\n" +
 	"\rParentContext\x12)\n" +
 	"\x11root_agent_run_id\x18\x01 \x01(\tR\x0erootAgentRunId\x12!\n" +
 	"\ffunction_key\x18\x02 \x01(\tR\vfunctionKey\x12\x1e\n" +

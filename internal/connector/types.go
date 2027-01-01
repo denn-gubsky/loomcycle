@@ -1288,6 +1288,16 @@ type RunStateEvent struct {
 	// person now. Sent on the walk's own row when it changes, with a count of 0
 	// when nobody is needed any more. Nil says nothing about it.
 	NeedsPerson *awaited.PersonNeeded `json:"needs_person,omitempty"`
+	// Content, on StreamWalks only, is "withheld" on a run another person
+	// started, shown because a rule grants reading its walk; see Withhold.
+	Content string `json:"content,omitempty"`
+}
+
+// Withhold leaves out what was said in the run: here, its error text and a
+// typed cancel reason.
+func (e *RunStateEvent) Withhold() {
+	e.Error, e.StopReason = "", store.WithheldStopReason(store.RunStatus(e.Status), e.StopReason)
+	e.Content = walkaccess.Withheld
 }
 
 // RunOverrides is the per-run override set carried by a RETUNE — the shared

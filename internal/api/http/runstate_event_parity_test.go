@@ -19,9 +19,9 @@ import (
 // not carry it, so a subscriber is never told which tenant a run is in.
 var busOnlyRunStateFields = map[string]bool{"tenant_id": true}
 
-// streamAddedRunStateFields are fields no publisher sets: StreamWalks reads
+// streamAddedRunStateFields are fields no publisher sets: StreamWalks adds
 // them itself. Every wire mirror still has to declare them.
-var streamAddedRunStateFields = []string{"needs_person"}
+var streamAddedRunStateFields = []string{"needs_person", "content"}
 
 // runStateWireFields is what every transport's run-state event carries: the bus
 // event's fields, less the bus-only ones. Derived, not listed, so a field added

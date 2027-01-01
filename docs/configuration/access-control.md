@@ -66,7 +66,8 @@ A person reads only the runs they started. `read walk:<label>/<value>` is the on
 - Each label of a walk is one question. One allow is enough, and a deny on any label refuses.
 - A walk without labels, an ordinary run, another tenant's walk and every action on a run stay closed. An isolated member is never shown a colleague's walk, and a token's agent allowlist still applies.
 - In the selector, `/`, `*`, `?`, `%`, a space and every byte outside printable ASCII in a label value are written `%XX` with upper-case digits (`walk:area/legal%2Feu`). A selector written otherwise would match nothing, so it is refused.
-- It applies to `GET /v1/walks`, `GET /v1/runs?walk_id=`, `GET /v1/runs/{run_id}` and `GET /v1/agents/{agent_id}`, and to their gRPC and MCP twins. The live stream, transcripts and prompts are not opened.
+- It applies to `GET /v1/walks`, `GET /v1/runs?walk_id=`, `GET /v1/runs/{run_id}` and `GET /v1/agents/{agent_id}`, to `GET /v1/walks/stream`, and to their gRPC and MCP twins. A run's own event stream, transcripts and prompts are not opened.
+- An open stream of walks reads the rules again every 30 seconds, so a rule or a group membership taken away ends the view within a minute. If the rules cannot be read, only the caller's own walks are sent until they can be.
 
 An example is in [the teams guide](teams.md#finding-a-projects-walks).
 
