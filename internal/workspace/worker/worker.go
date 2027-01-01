@@ -427,6 +427,8 @@ type worker struct {
 	mirrorLocks map[string]chan struct{}
 	// quotas is each workspace's disk count and write lock.
 	quotas quotas
+	// disk measures the workspaces something runs in (disk_watch.go).
+	disk diskWatches
 	// extra counts the one-op streams OpenStreams opened and still open.
 	extra atomic.Int32
 	// links are the attached connections a session's request out is sent
