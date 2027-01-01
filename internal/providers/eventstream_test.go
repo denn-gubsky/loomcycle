@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -49,5 +50,43 @@ func TestEventStream_CallerCancelStopsASend(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Send still blocks after the caller cancelled")
+	}
+}
+
+// A panic after the answer was delivered whole must not turn it into a failure,
+// nor may one whose caller is gone keep the goroutine.
+func TestEventStream_RecoverSendsAtMostOneTerminalEvent(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		cap  int
+		send []Event
+		want []EventType
+	}{
+		"mid-stream":     {context.Background(), 4, []Event{{Type: EventText}}, []EventType{EventText, EventError}},
+		"after done":     {context.Background(), 4, []Event{{Type: EventDone}}, []EventType{EventDone}},
+		"after an error": {context.Background(), 4, []Event{{Type: EventError}}, []EventType{EventError}},
+		"caller gone":    {gone, 0, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := make(chan Event, tc.cap)
+			func() {
+				defer close(out)
+				s := NewEventStream(tc.ctx, tc.ctx, "p", out)
+				defer s.Recover("m")
+				for _, ev := range tc.send {
+					s.Send(ev)
+				}
+				panic("broken")
+			}()
+			var got []EventType
+			for ev := range out {
+				got = append(got, ev.Type)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("events = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
