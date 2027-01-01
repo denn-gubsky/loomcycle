@@ -67,6 +67,7 @@ func TestCategoryOf_ClassifiesEveryKnownSentinel(t *testing.T) {
 		{"own provider key unusable", providers.ErrCredentialUnusable, tools.CategoryBusiness, false, nil},
 		{"sql memory role of another deployment", sqlmem.ErrScopeRoleNotOwned, tools.CategoryBusiness, false, nil},
 		{"sql memory scope not migrated", sqlmem.ErrScopeNotMigrated, tools.CategoryBusiness, false, nil},
+		{"sql memory connections busy", sqlmem.ErrConnectionsBusy, tools.CategoryTransient, true, nil},
 		{"sql memory names changed", sqlmem.ErrNamesChanged, tools.CategoryBusiness, false, nil},
 		{"sql memory version too old", sqlmem.ErrVersionTooOld, tools.CategoryBusiness, false, nil},
 		{"provider auth unavailable", providers.ErrAuthUnavailable, tools.CategoryBusiness, false, nil},

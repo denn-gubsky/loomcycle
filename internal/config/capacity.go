@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 
 	"gopkg.in/yaml.v3"
@@ -31,6 +32,9 @@ const (
 	DefaultMaxParkedRuns           = 512
 	DefaultMCPConnectionsPerServer = 64
 	DefaultSqlMemMaxScopePools     = 32
+	DefaultSqlMemMaxConnections    = 64
+	DefaultSqlMemConnsPerScope     = 2
+	DefaultSqlMemMaxOpenTxns       = 64
 	DefaultOutboundMaxConcurrency  = 16
 )
 
@@ -45,6 +49,12 @@ func applyCapacityDefaults(c *Config) {
 	if c.Storage.SqlMemMaxScopePools == 0 {
 		c.Storage.SqlMemMaxScopePools = DefaultSqlMemMaxScopePools
 	}
+	if c.Storage.SqlMemMaxConnections == 0 {
+		c.Storage.SqlMemMaxConnections = DefaultSqlMemMaxConnections
+	}
+	if c.Storage.SqlMemConnectionsPerScope == 0 {
+		c.Storage.SqlMemConnectionsPerScope = DefaultSqlMemConnsPerScope
+	}
 }
 
 func validateCapacity(c *Config) error {
@@ -56,6 +66,18 @@ func validateCapacity(c *Config) error {
 	}
 	if c.Storage.SqlMemMaxScopePools < 0 {
 		return errors.New("storage.sqlmem_max_scope_pools may not be negative")
+	}
+	// Moving a scope's document tables, and restoring a scope, use two at once.
+	if n := c.Storage.SqlMemMaxConnections; n != 0 && n < 2 {
+		return errors.New("storage.sqlmem_max_connections must be at least 2")
+	}
+	if c.Storage.SqlMemConnectionsPerScope < 0 {
+		return errors.New("storage.sqlmem_connections_per_scope may not be negative")
+	}
+	// The default is above half the default bound, so only another value is a
+	// choice worth a word.
+	if n, most := c.Storage.SqlMemMaxOpenTxns, c.Storage.SqlMemMaxConnections/2; c.Storage.SqlMemPgDSN != "" && most > 0 && n > most && n != DefaultSqlMemMaxOpenTxns {
+		c.Warnings = append(c.Warnings, fmt.Sprintf("storage.sqlmem_max_open_txns is %d, but on Postgres open transactions may use at most half of storage.sqlmem_max_connections (%d), so %d apply", n, c.Storage.SqlMemMaxConnections, most))
 	}
 	return nil
 }

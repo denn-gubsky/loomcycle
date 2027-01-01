@@ -126,7 +126,7 @@ func (b *postgresBackend) exportScope(ctx context.Context, key ScopeKey) (*Scope
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, err
 	}
-	sc, err := b.acquireScope(role)
+	sc, err := b.acquireScope(ctx, key.Tenant, role)
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +548,7 @@ func (b *postgresBackend) tableStates(ctx context.Context, key ScopeKey, tables 
 	if err := b.provision(ctx, schema, role, key); err != nil {
 		return nil, err
 	}
-	sc, err := b.acquireScope(role)
+	sc, err := b.acquireScope(ctx, key.Tenant, role)
 	if err != nil {
 		return nil, err
 	}
@@ -792,12 +792,19 @@ func (b *postgresBackend) restorePlanes(ctx context.Context, key ScopeKey, agent
 		return err
 	}
 	var loads []*pgLoad
-	for _, p := range planes {
-		sc, err := b.acquireScope(p.role)
-		if err != nil {
-			return err
-		}
+	roles := make([]string, len(planes))
+	for i, p := range planes {
+		roles[i] = p.role
+	}
+	scs, err := b.acquireScopes(ctx, docKey.Tenant, roles...)
+	if err != nil {
+		return err
+	}
+	for _, sc := range scs {
 		defer b.releaseScopeClosed(sc)
+	}
+	for i, p := range planes {
+		sc := scs[i]
 		tx, err := sc.db.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("sqlmem: restore: %w", b.healAuth(p.schema, p.role, err))
