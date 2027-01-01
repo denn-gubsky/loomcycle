@@ -151,16 +151,17 @@ func (w *walkTimers) after(d time.Duration, f func()) func() bool {
 	}
 }
 
-// expire lets the limit of every walk now running pass, and reports how many.
-func (w *walkTimers) expire() int {
+// expire lets the limit of every walk now running pass, and reports how many
+// walks that was and the limit last asked for.
+func (w *walkTimers) expire() (walks int, limit time.Duration) {
 	w.mu.Lock()
-	due := w.armed
+	due, limit := w.armed, w.limit
 	w.armed = nil
 	w.mu.Unlock()
 	for _, f := range due {
 		f()
 	}
-	return len(due)
+	return len(due), limit
 }
 
 // A walk that does not end used to hold the sweep: no team listed after it was
@@ -239,8 +240,8 @@ func TestSweepTeamSubscriptions_AWalkOverItsTimeLimitGivesUpItsPlace(t *testing.
 	ids := []string{f.arm("a", "hang-0"), f.arm("a", "hang-1"), f.arm("a", "hang-2")}
 	f.tick()
 	waitFor(t, "the tenant's two places to be taken", func() bool { return f.hanging() == 2 })
-	if n := timers.expire(); n != 2 || timers.limit != 24*time.Hour {
-		t.Fatalf("%d walks had a limit of %v, want 2 with 24h", n, timers.limit)
+	if n, limit := timers.expire(); n != 2 || limit != 24*time.Hour {
+		t.Fatalf("%d walks had a limit of %v, want 2 with 24h", n, limit)
 	}
 	waitFor(t, "the third team to get a place", func() bool { return f.hanging() == 3 })
 	timers.expire()
