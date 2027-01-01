@@ -518,9 +518,10 @@ type Run struct {
 }
 
 // Withhold leaves out what was said in the run: its result, spec, draft, error
-// text and held answer.
+// text, held answer and a typed cancel reason.
 func (r *Run) Withhold() {
 	r.Result, r.Spec, r.Draft, r.HeldReview, r.Error = nil, nil, nil, nil, ""
+	r.StopReason = store.SafeStopReason(r.StopReason)
 	r.Content = walkaccess.Withheld
 }
 

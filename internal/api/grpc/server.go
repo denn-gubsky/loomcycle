@@ -400,6 +400,7 @@ func (s *Server) runLive(run store.Run) bool {
 func withholdUnless(view walkaccess.View, a *loomcyclepb.Agent) *loomcyclepb.Agent {
 	if view != walkaccess.Full {
 		a.Result, a.Spec, a.Draft, a.HeldReview, a.Error = nil, nil, nil, nil, ""
+		a.StopReason = store.SafeStopReason(a.StopReason)
 		a.Content = walkaccess.Withheld
 	}
 	return a

@@ -22,7 +22,7 @@ func TestGrpcWalkRead_ARuleShowsAColleaguesWalkWithoutItsContent(t *testing.T) {
 	adapter, st := tenantTestServer(t)
 	walk := seedLabelledWalk(t, st, "acme", "alice", "dev", "p_81")
 	other := seedLabelledWalk(t, st, "acme", "alice", "dev", "p_9")
-	if err := st.FinishRun(context.Background(), walk, store.RunFailed, "error",
+	if err := st.FinishRun(context.Background(), walk, store.RunFailed, "SECRET typed reason",
 		store.Usage{Result: json.RawMessage(`{"final_text":"SECRET answer","terminal":"done"}`)}, "SECRET error"); err != nil {
 		t.Fatal(err)
 	}

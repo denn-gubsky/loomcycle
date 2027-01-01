@@ -8295,9 +8295,10 @@ type agentResponseUsage struct {
 	CacheWriteLongTokens int `json:"cache_write_long_tokens,omitempty"`
 }
 
-// withhold leaves out what was said in the run.
+// withhold leaves out what was said in the run, a typed cancel reason too.
 func (a *agentResponse) withhold() {
 	a.Result, a.Spec, a.Draft, a.HeldReview, a.Error = nil, nil, nil, nil, ""
+	a.StopReason = store.SafeStopReason(a.StopReason)
 	a.Content = walkaccess.Withheld
 }
 
@@ -9756,7 +9757,7 @@ func (s *Server) publishRunState(m runStateMeta, status, stopReason, errMsg stri
 	// to every stream watching the tenant. A no-trace run's text does not
 	// ride it, whichever path is publishing.
 	if s.runIsNoTrace(context.Background(), m.RunID) {
-		stopReason, errMsg = safeStopReason(stopReason), safeErrorText(errMsg)
+		stopReason, errMsg = store.SafeStopReason(stopReason), safeErrorText(errMsg)
 	}
 	evt := m.runStateEvent(status)
 	evt.StopReason, evt.Error = stopReason, errMsg

@@ -40,7 +40,7 @@ func seedWalk(t *testing.T, st store.Store, tenant, user string, labels map[stri
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.FinishRun(ctx, r.ID, store.RunFailed, "error", store.Usage{InputTokens: 7,
+		if err := st.FinishRun(ctx, r.ID, store.RunFailed, "SECRET typed reason", store.Usage{InputTokens: 7,
 			Result: json.RawMessage(`{"final_text":"SECRET answer","terminal":"done"}`)}, "SECRET error"); err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestWalkRead_ARuleShowsAColleaguesWalkWithoutItsContent(t *testing.T) {
 		if code != http.StatusOK || !slices.Equal(walkIDs(page), []string{walk}) || page.NextCursor != "" {
 			t.Fatalf("%s: GET /v1/walks = %d %s, want alice's p_81 walk alone", mode, code, body)
 		}
-		if w := page.Walks[0]; w.Content != "withheld" || w.Status != store.RunFailed || w.UserID != "alice" || w.Terminal != "done" || w.ParentContext.Labels["project"] != "p_81" {
+		if w := page.Walks[0]; w.Content != "withheld" || w.Status != store.RunFailed || w.UserID != "alice" || w.Terminal != "done" || w.StopReason != "other" || w.ParentContext.Labels["project"] != "p_81" {
 			t.Errorf("%s: row = %+v, want its status, starter, end state and labels, marked withheld", mode, w)
 		}
 		for _, path := range []string{"/v1/walks", "/v1/runs/" + walk, "/v1/runs/" + member1, "/v1/runs?walk_id=" + walk, "/v1/agents/a_" + walk} {
