@@ -123,10 +123,14 @@ type parkedRun struct {
 	parkedAt time.Time
 	// refused counts the follow-ups that did not answer the question.
 	refused int
+	// faulted is set once one of them was refused for a fault of this server,
+	// not for what it said.
+	faulted bool
 }
 
 // maxRefusedFollowups is how many follow-ups that do not answer the question a
-// park survives. The SDK keeps every message of a live task in memory, and a
+// park survives, those refused for a server fault included: the SDK keeps their
+// messages too. The SDK keeps every message of a live task in memory, and a
 // follow-up is not counted against the peer's run rate, so without a limit a
 // peer could grow one waiting task without end.
 const maxRefusedFollowups = 5
@@ -204,6 +208,9 @@ func (r *parkRegistry) restore(id a2asdk.TaskID, p *parkedRun) (dropped string) 
 	defer r.mu.Unlock()
 	p.refused++
 	if p.refused > maxRefusedFollowups {
+		if p.faulted {
+			return "stopped after too many messages without a recorded answer, at least one of them because of a server fault"
+		}
 		return "too many messages that did not answer the question"
 	}
 	if r.ttl > 0 && nowFunc().Sub(p.parkedAt) > r.ttl {

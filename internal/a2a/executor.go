@@ -373,12 +373,14 @@ func (e *Executor) resumeParkedRun(ctx context.Context, execCtx *a2asrv.Executor
 			yield(a2asdk.NewStatusUpdateEvent(execCtx, a2asdk.TaskStateFailed, agentMessage(msg)), nil)
 			return
 		}
+		parked.faulted = true
 		e.stillWaiting(execCtx, parked, msg, yield)
 		return
 	}
 	intrID, ok, err := e.resolver.PendingForRun(ctx, run.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "a2a: resume could not read the pending question", "task_id", execCtx.TaskID, "run_id", run.ID, "err", err)
+		parked.faulted = true
 		e.stillWaiting(execCtx, parked, "a2a executor: resume could not read the pending question; try again", yield)
 		return
 	}
@@ -413,6 +415,7 @@ func (e *Executor) resumeParkedRun(ctx context.Context, execCtx *a2asrv.Executor
 		return
 	default:
 		slog.WarnContext(ctx, "a2a: resume could not record the answer", "task_id", execCtx.TaskID, "run_id", run.ID, "err", err)
+		parked.faulted = true
 		e.stillWaiting(execCtx, parked, "a2a executor: resume could not record the answer; try again", yield)
 		return
 	}

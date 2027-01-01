@@ -187,6 +187,36 @@ func TestExecutor_TooManyRefusedFollowupsFailTheTask(t *testing.T) {
 	}
 }
 
+// TestExecutor_FollowupsLostToServerFaultsAreNotBlamedOnThePeer: a peer that
+// resends a right answer through a store outage also reaches the limit, and is
+// not told that its messages did not answer the question.
+func TestExecutor_FollowupsLostToServerFaultsAreNotBlamedOnThePeer(t *testing.T) {
+	for name, fault := range map[string]func(*Executor, *fakeInterruptStore, error){
+		"run lookup":       func(ex *Executor, _ *fakeInterruptStore, err error) { ex.runs = &faultyRuns{err: err} },
+		"question lookup":  func(_ *Executor, s *fakeInterruptStore, err error) { s.listErr = err },
+		"recording answer": func(_ *Executor, s *fakeInterruptStore, err error) { s.resolveErr = err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			intrs := &fakeInterruptStore{}
+			ex, stopped := parkedExecutor(intrs)
+			fault(ex, intrs, errors.New("dial db-internal refused"))
+			for range maxRefusedFollowups {
+				if st := resumeWith(t, ex, a2asdk.NewTextPart("Yes")); st.State != a2asdk.TaskStateInputRequired {
+					t.Fatalf("state %s before the limit, want INPUT_REQUIRED", st.State)
+				}
+			}
+			st := resumeWith(t, ex, a2asdk.NewTextPart("Yes"))
+			if st.State != a2asdk.TaskStateFailed || !*stopped || st.Message == nil {
+				t.Fatalf("status %+v, run stopped %v; want FAILED with a reason and the run stopped", st, *stopped)
+			}
+			got := st.Message.Parts[0].Text()
+			if !strings.Contains(got, "server fault") || strings.Contains(got, "did not answer") || strings.Contains(got, "db-internal") {
+				t.Errorf("reason = %q, want it to name a server fault, without the store error", got)
+			}
+		})
+	}
+}
+
 // TestExecutor_RefusedFollowupToAnExpiredParkFailsTheTask: with no other run
 // parking, nothing reaps a park past its TTL, so a refused follow-up must not
 // put one back.
