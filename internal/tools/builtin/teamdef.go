@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
-	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -173,6 +172,10 @@ type TeamDef struct {
 	// report a member retired after the def was written. nil = the agent sweep
 	// is omitted from the report rather than reported as failing.
 	AgentExists func(ctx context.Context, name string) bool
+
+	// WalkQueue is what a walk over its walk group's limit waits through (RFC
+	// JR). nil = a team that names a group starts no walk.
+	WalkQueue WalkQueue
 
 	// WalkRun, if set, gives an op=run walk its OWN run: a session, a `runs`
 	// row, a run id on ctx, and the Interruption policy the pause machinery
@@ -387,6 +390,7 @@ const teamDefInputSchema = `{
       "description": "Team workflow graph. For create/fork, top-level fields are merged per-field over the parent (slices replace wholesale); server-set fields (def_id, version, parent_def_id, created_*) are ignored if supplied. For render_diagram, supplying an overlay renders a DRY-RUN preview of the unsaved graph (syntax-checked, not persisted) instead of resolving a stored def. For verify, supplying an overlay checks the unsaved draft — exactly what create or fork would be sent — without writing it.",
       "properties": {
         "entry":          {"type": "string", "description": "The entry state id."},
+        "walk_limit":     {"type": ["object", "null"], "properties": {"group": {"type": "string"}}, "required": ["group"], "description": "{group: <name>}: the walk group this team's walks count in. Every team naming the group shares its limit on how many walks run at once; a walk over it waits in one queue (status queued) and starts by itself. The group and its number are the tenant's setting, kept by an operator; until it exists the team can be saved but not run. Read from the promoted version whichever version is started. On fork, omit it to keep the parent's; null leaves the group."},
         "max_iterations": {"type": "integer", "description": "Cycle cap of every state without its own (0 = default). On fork, omit it to keep the parent's cap; send 0 to go back to the default."},
         "states":         {"type": "array", "items": {"type": "object"}, "description": "State nodes: each is {state, handler:{kind, agent|agents, wait?, consolidator?, require_signal?, ...}, max_iterations?, on_exhausted?, board_status?}. board_status: what a board-bound walk writes to its chunk's status in this state, and resumes here from, instead of the state id; states may share one, and a walk then resumes at the first listed. max_iterations: this state's own cycle cap instead of the team's; on_exhausted: the state a walk goes to when the cap is used up, instead of ending with iteration_cap. require_signal: true (consolidator and parallel states, and an agent state with a consolidator) fails the walk when the consolidator's answer has no \"signal: <edge>\" line, instead of advancing on success; set it on any state that approves work. handler.thread_as: \"untrusted\" (agent, parallel and consolidator states) attaches what was handed to the state after the prompt as fenced untrusted text, for the state's consolidator too, instead of putting it in the prompt; input_template may then not contain {{thread.output}}. An agent name is a global agent, or \"./<name>\" for one the team declares under local.agents. A starter handler instead carries source ({channel} or {kind:\"document\", path, scope?}), fanout ({agent|agents, per: message|chunk|once, max}), prompt, sink and binds. An input state may set publish ({channel}) to publish the walk's input to that channel as a JSON value; a channel state may set payload:\"raw\" to publish its input as a JSON value instead of the {state, output} envelope. Replaces the parent's states wholesale."},
         "transitions":    {"type": "array", "items": {"type": "object"}, "description": "Edges: each is {from, to, on, max_takes?, on_exhausted?}. max_takes: how often one walk may take the edge; selected once more, the walk goes to the state on_exhausted names, or ends with status transition_cap (interrupt_on_cap asks a person first). Replaces the parent's transitions wholesale."},
@@ -414,6 +418,7 @@ const teamDefInputSchema = `{
     "labels":           {"type": "object", "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 128}, "maxProperties": 8, "description": "run (optional): names to find this walk by later, name to value, for example {\"project\": \"p-17\"}. At most 8; a name is lower-case letters, digits, _ . or -, starting with a letter. Fixed once the walk starts, and carried by every run in it (parent_context.labels). A walk started inside another keeps that walk's labels and may only add to them. Everyone who can read the walk sees them: never put a secret in one."},
     "parent_context":   {"type": "object", "description": "run (optional): the caller's own tracking fields, kept on the walk's run and on every run in it. function_key is the bucket the whole walk's spend is booked under in the usage report (group_by=function_key), for example \"app:project:alpha\"; it grants nothing. A walk started inside a run keeps that run's values: a field it has may not be changed. Any other field of this object is ignored.", "properties": {"function_key": {"type": "string", "maxLength": 256}, "root_agent_run_id": {"type": "string", "maxLength": 256}, "tier_at_run": {"type": "string", "maxLength": 256}}},
     "limits":           {"type": "object", "additionalProperties": false, "description": "run (optional): loop limits for this walk in place of the definition's, higher or lower, each 1 to 1000. A state or transition the team does not have is refused before anything runs. Where a used-up limit leads (on_exhausted) stays the definition's.", "properties": {"max_iterations": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "The cap of every state without its own."}, "states": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1, "maximum": 1000}, "description": "State id to its cap."}, "transitions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"from": {"type": "string"}, "on": {"type": "string"}, "max_takes": {"type": "integer", "minimum": 1, "maximum": 1000}}, "required": ["from", "on", "max_takes"]}, "description": "max_takes of a transition, named by its from and on."}}},
+    "admission":        {"type": "string", "enum": ["wait","reject"], "description": "run (optional): what to do when the team counts its walks in a walk group (walk_limit) that already runs as many as it may. \"wait\" (default) queues the walk: with mode detach or poll the answer says queued and its queue_position at once, without a mode the call waits for its turn. \"reject\" refuses it with code walk_limit."},
     "mode":             {"type": "string", "enum": ["detach","poll"], "description": "run (optional): omit to wait for the walk and get its trace. \"detach\" returns {run_id, status:\"running\"} immediately and the walk continues in the background, outside your run — use it when you need a handle WHILE the walk runs, to arm a breakpoint, answer a pause, or watch progress. \"poll\" (inside an agent's run) returns {run_id, state:\"running\"} immediately and the walk runs as a background child of your run: you keep working, are told when it ends, read it with op=poll, and your run does not end while it is still running; it is cancelled with your run. Either way the response carries run_id."},
     "notify":           {"type": "boolean", "description": "run with mode poll (optional, default true): add a short note to your next turn when the walk ends. false = no note; you poll. In a run started with wake_on_child_end that is parked for its operator, the walk's end starts that turn at once."},
     "on_parent_end":    {"type": "string", "enum": ["wait","cancel"], "description": "run with mode poll (optional). wait (default): ending your turn waits for the walk. cancel: the walk is cancelled when you end your turn."},
@@ -477,6 +482,13 @@ type WalkRunSpec struct {
 	// WalkRun stores it on the walk's run so a second start with it finds
 	// this walk, and returns ErrWalkKeyHeld when another start already has.
 	IdempotencyKey string
+	// Place, when set, is the place the walk needs in its team's walk group. A
+	// walk that does not get one now makes WalkRun return *WalkQueuedError,
+	// *WalkOnChunkError or the store's refusal.
+	Place *WalkPlacing
+	// Turn marks RunID as a walk that waited and whose turn came: WalkRun
+	// starts that run instead of creating one.
+	Turn bool
 }
 
 // WalkEnd is how one op=run walk ended, as its run records it.
@@ -506,6 +518,8 @@ type ExistingWalk struct {
 	Terminal   string
 	StopReason string
 	Error      string
+	// QueuePosition is where a walk in status queued waits; 0 for any other.
+	QueuePosition int
 }
 
 // ErrWalkKeyHeld is what WalkRun returns when the walk's idempotency_key was
@@ -550,6 +564,7 @@ type teamDefInput struct {
 	Review         []string `json:"review,omitempty"`             // run: starter/agent/parallel states whose member runs are held for a verdict
 	ReviewTTL      int      `json:"review_ttl_seconds,omitempty"` // run: end an unreviewed member hold as rejected after this long
 	Mode           string   `json:"mode,omitempty"`               // run: "" (wait for the walk) | "detach" (return the run id now) | "poll" (a background child of the calling run)
+	Admission      string   `json:"admission,omitempty"`          // run: "wait" (default) | "reject" when the team's walk group is at its limit
 	As             string   `json:"as,omitempty"`                 // verify with overlay: check the draft as a "create" or a "fork" ("" = as a save would)
 	Notify         *bool    `json:"notify,omitempty"`             // run, mode poll: note the walk's end (default true)
 	OnParentEnd    string   `json:"on_parent_end,omitempty"`      // run, mode poll: "wait" | "cancel"
@@ -1358,6 +1373,15 @@ func (t *TeamDef) sweepReferences(ctx context.Context, def teamgraph.Definition)
 			})
 		}
 	}
+	if group := def.WalkGroup(); group != "" {
+		var nf *store.ErrNotFound
+		if _, err := t.Store.WalkGroupGet(ctx, tools.RunIdentity(ctx).TenantID, group); errors.As(err, &nf) {
+			unrunnable(teamIssue{
+				Kind: WalkGroupNotFoundCode, Path: "walk_limit.group",
+				Detail: fmt.Sprintf("walk group %q does not exist in this tenant, so the team starts no walk until an operator creates it", group),
+			})
+		}
+	}
 	issues = append(issues, t.decisionIssues(def)...)
 	for _, name := range teamgraph.UnreferencedLocalAgents(def) {
 		issues = append(issues, teamIssue{
@@ -1511,11 +1535,18 @@ func (t *TeamDef) execRun(ctx context.Context, in teamDefInput) (tools.Result, e
 	if stop, r, err := t.runOpenWalk(ctx, in, w); stop {
 		return r, err
 	}
+	if w.queued != nil {
+		return t.runQueued(ctx, in, w)
+	}
 	t.runWalkOptions(in, w)
 	if stop, r, err := t.runBuildRunner(in, w); stop {
 		return r, err
 	}
+	return t.runWalk(ctx, in, w)
+}
 
+// runWalk walks a walk that is ready, as its mode asks, and answers the call.
+func (t *TeamDef) runWalk(ctx context.Context, in teamDefInput, w *teamWalk) (tools.Result, error) {
 	t.runStep("walk")
 	if w.pm.poll {
 		return runStartPoll(ctx, in, w)
@@ -1581,6 +1612,17 @@ type teamWalk struct {
 	releaseBreakpoints func()
 	runner             teamrun.Runner
 	walkCancelled      bool
+
+	group  string           // the walk group the walk counts in, "" for none
+	queued *WalkQueuedError // set when the walk has to wait
+	start  queuedStart      // what it is then started from
+	// A queued walk's start (startTurn): its run id, how its caller named the
+	// team, and, when the start stopped, an error that says more than the
+	// answer's text.
+	turn       string
+	resolvedBy string
+	turnErr    error
+	gone       bool // it was ended by somebody else while it waited
 }
 
 // runResolveTeam reads the team op=run walks and checks it: the board wiring,
@@ -1610,7 +1652,8 @@ func (t *TeamDef) runResolveTeam(ctx context.Context, in teamDefInput, w *teamWa
 	switch {
 	case in.DefID != "":
 		row, err = t.Store.TeamDefGet(ctx, in.DefID)
-		if err == nil && !defRowReadable(ctx, row.TenantID) {
+		// A queued walk's version was readable to its starter when it queued.
+		if err == nil && w.turn == "" && !defRowReadable(ctx, row.TenantID) {
 			return true, errResult(fmt.Sprintf("run: def_id %q not found", in.DefID)), nil
 		}
 	case in.Name != "":
@@ -1623,6 +1666,7 @@ func (t *TeamDef) runResolveTeam(ctx context.Context, in teamDefInput, w *teamWa
 		if errors.As(err, &nf) {
 			return true, errResult("run: team not found"), nil
 		}
+		w.turnErr = fmt.Errorf("%w: read the team: %v", ErrWalkNotYet, err)
 		return true, errResult(fmt.Sprintf("run: %s", err)), nil
 	}
 	if row.Retired {
@@ -1703,6 +1747,11 @@ func (t *TeamDef) runResolveTeam(ctx context.Context, in teamDefInput, w *teamWa
 		return true, errValidation(fmt.Sprintf("run: %s", err),
 			"send `labels` as {name: value}, at most 8, each name lower-case letters, digits, `_`, `.` or `-` starting with a letter, each value 1 to 128 bytes of printable text; a walk started inside another walk keeps that walk's labels and may only add to them"), nil
 	}
+	if w.turn == "" {
+		if w.group, err = t.walkGroupOf(ctx, row, def); err != nil {
+			return true, errResult(fmt.Sprintf("run: %s", err)), nil
+		}
+	}
 	w.labels, w.callerCtx = labels, callerCtx
 	w.boardBound, w.boardScope, w.row, w.def, w.limits = boardBound, boardScope, row, def, limits
 	return false, tools.Result{}, nil
@@ -1714,6 +1763,13 @@ func (t *TeamDef) runAdmit(ctx context.Context, in teamDefInput, w *teamWalk) (b
 	t.runStep("admit")
 	row, def := w.row, w.def
 	boardBound, boardScope := w.boardBound, w.boardScope
+	detach := in.Mode == "detach"
+	if in.Mode != "" && !detach && in.Mode != "poll" {
+		return true, errResult(fmt.Sprintf("run: unknown mode %q (expected \"detach\" or \"poll\")", in.Mode)), nil
+	}
+	if in.Admission != "" && in.Admission != "wait" && in.Admission != "reject" {
+		return true, errValidation(fmt.Sprintf("run: unknown admission %q", in.Admission), "send `admission` as \"wait\" or \"reject\", or leave it out"), nil
+	}
 	// mode "poll" makes the walk a background child of the calling run, so it
 	// needs that run's table, and the iteration to collect it in, before
 	// anything is admitted. notify and on_parent_end are poll mode's only.
@@ -1725,8 +1781,8 @@ func (t *TeamDef) runAdmit(ctx context.Context, in teamDefInput, w *teamWalk) (b
 	if !ok {
 		return true, r, nil
 	}
-	var bg *tools.Background
-	if pm.poll {
+	bg := w.bg // a queued walk's is filed already
+	if pm.poll && bg == nil {
 		if bg, r, ok = backgroundFor(ctx, teamPollNoTable, teamPollLastIteration); !ok {
 			return true, r, nil
 		}
@@ -1744,6 +1800,7 @@ func (t *TeamDef) runAdmit(ctx context.Context, in teamDefInput, w *teamWalk) (b
 	if t.Admit != nil {
 		walkCtx, err = t.Admit(ctx)
 		if err != nil {
+			w.turnErr = err
 			return true, errResult(fmt.Sprintf("run: %s", err)), nil
 		}
 	}
@@ -1753,10 +1810,6 @@ func (t *TeamDef) runAdmit(ctx context.Context, in teamDefInput, w *teamWalk) (b
 	// runs are this team's.
 	walkCtx = store.WithTeamScope(walkCtx, store.TeamScope{Tenant: row.TenantID, Team: row.Name, DefID: row.DefID})
 
-	detach := in.Mode == "detach"
-	if in.Mode != "" && !detach && !pm.poll {
-		return true, errResult(fmt.Sprintf("run: unknown mode %q (expected \"detach\" or \"poll\")", in.Mode)), nil
-	}
 	// Where a board-bound walk resumes is read BEFORE its run exists: the run
 	// records it when the row is created, and a board that cannot be read
 	// refuses the walk before a row is minted. Resume continues from the
@@ -1807,7 +1860,17 @@ func (t *TeamDef) runOpenWalk(ctx context.Context, in teamDefInput, w *teamWalk)
 	pollRunID := ""
 	releaseLive := func() {}
 	withdraw := func() {}
-	if pm.poll {
+	// held reports a person holding a poll-mode walk — a breakpoint or cap
+	// question it asked, or a member held for a review verdict — on its row
+	// in the caller's table: "held" while any hold is open, "running" again
+	// once none is.
+	held := func(bool) {}
+	if w.turn != "" {
+		releaseLive, withdraw, held = w.releaseLive, w.withdraw, w.held
+		if pm.poll {
+			pollRunID = w.turn
+		}
+	} else if pm.poll {
 		live, lerr := t.LiveChildren.Admit(tools.RunID(ctx), 1)
 		if lerr != nil {
 			return true, liveLimitResult(lerr), nil
@@ -1822,19 +1885,11 @@ func (t *TeamDef) runOpenWalk(ctx context.Context, in teamDefInput, w *teamWalk)
 			releaseLive()
 			return true, errBusiness(serr.Error(), ""), nil
 		}
-		bg.SetState(pollRunID, tools.ChildRunning)
 		walkCtx = cctx
 		withdraw = func() {
 			bg.Withdraw(pollRunID)
 			releaseLive()
 		}
-	}
-	// held reports a person holding a poll-mode walk — a breakpoint or cap
-	// question it asked, or a member held for a review verdict — on its row
-	// in the caller's table: "held" while any hold is open, "running" again
-	// once none is.
-	held := func(bool) {}
-	if pm.poll {
 		var mu sync.Mutex
 		open := 0
 		held = func(on bool) {
@@ -1870,7 +1925,7 @@ func (t *TeamDef) runOpenWalk(ctx context.Context, in teamDefInput, w *teamWalk)
 			Version:          row.Version,
 			ContentSHA256:    row.ContentSHA256,
 			DefTenant:        row.TenantID,
-			ResolvedBy:       "name",
+			ResolvedBy:       resolvedBy(in),
 			Input:            in.Input,
 			Vars:             in.Vars,
 			Detach:           detach,
@@ -1885,13 +1940,53 @@ func (t *TeamDef) runOpenWalk(ctx context.Context, in teamDefInput, w *teamWalk)
 			ParentContext:    w.callerCtx,
 			IdempotencyKey:   in.IdempotencyKey,
 		}
-		if in.DefID != "" {
-			spec.ResolvedBy = "def_id"
+		if w.turn != "" {
+			spec.Turn, spec.RunID, spec.ResolvedBy = true, w.turn, w.resolvedBy
+		}
+		if w.group != "" {
+			if t.WalkQueue == nil {
+				withdraw()
+				return true, errResult("run: the team counts its walks in a walk group, which this server does not support"), nil
+			}
+			// Refused here, before the walk may wait: nobody would be there to
+			// read it when its turn comes.
+			if msg := t.checkStartBreakpoints(def, row.Name, in); msg != "" {
+				withdraw()
+				return true, errResult(msg), nil
+			}
+			start, serr := newQueuedStart(in, row.DefID)
+			if serr != nil {
+				withdraw()
+				return true, errResult(fmt.Sprintf("run: %s", serr)), nil
+			}
+			b, serr := json.Marshal(start)
+			if serr != nil {
+				withdraw()
+				return true, errResult(fmt.Sprintf("run: %s", serr)), nil
+			}
+			w.start = start
+			spec.Place = &WalkPlacing{Group: w.group, Reject: in.Admission == "reject", Start: b}
 		}
 		if boardBound {
 			spec.Board = &WalkBoard{Scope: boardScope, ChunkID: in.BoardChunkID, ResumedFrom: resumedFrom}
 		}
-		walkCtx, runID, finishRun, werr = t.WalkRun(walkCtx, spec)
+		openCtx := walkCtx
+		walkCtx, runID, finishRun, werr = t.WalkRun(openCtx, spec)
+		var queued *WalkQueuedError
+		var onChunk *WalkOnChunkError
+		switch {
+		case errors.As(werr, &queued):
+			w.queued, w.walkCtx, w.releaseLive, w.held = queued, openCtx, releaseLive, held
+			return false, tools.Result{}, nil
+		case errors.As(werr, &onChunk):
+			withdraw()
+			r, err := okJSON(onChunkAnswer(ctx, onChunk.Walk))
+			return true, r, err
+		}
+		if r, refused := walkGroupRefusal(w.group, werr); refused {
+			withdraw()
+			return true, r, nil
+		}
 		if errors.Is(werr, ErrWalkKeyHeld) {
 			// Another start with the same key won, between the lookup above
 			// and this run's creation: answer with its walk.
@@ -1908,6 +2003,7 @@ func (t *TeamDef) runOpenWalk(ctx context.Context, in teamDefInput, w *teamWalk)
 		}
 		if werr != nil {
 			withdraw()
+			w.turnErr = werr
 			return true, errResult(fmt.Sprintf("run: %s", werr)), nil
 		}
 		// Fail closed: a poll-mode walk the caller would read under one id
@@ -1917,6 +2013,9 @@ func (t *TeamDef) runOpenWalk(ctx context.Context, in teamDefInput, w *teamWalk)
 			finishRun(WalkEnd{Err: errors.New("the walk's run was not created under the id it was handed")})
 			withdraw()
 			return true, errResult("run: internal: the walk's run was not created under the id it was handed"), nil
+		}
+		if pm.poll && w.turn == "" {
+			bg.SetState(pollRunID, tools.ChildRunning)
 		}
 	} else if detach {
 		// Refused, not silently run inline: a caller that asked for a handle
@@ -2059,36 +2158,11 @@ func (t *TeamDef) runBuildRunner(in teamDefInput, w *teamWalk) (bool, tools.Resu
 	w.breaks = 0
 	w.lastBreak = ""
 	var runnerOpts []teamrun.RunnerOption
-	// review is sugar for "<state>:review" in the same armed set, so arming it
-	// at start and arming it live are one mechanism with one reader.
-	seed := append([]string(nil), in.Breakpoints...)
-	for _, id := range in.Review {
-		seed = append(seed, id+":"+string(teamrun.Review))
-	}
-	// Only a debug PAUSE needs a human to ask. Review does not: its verdict
-	// arrives through each member run's own review verb.
-	needsAsk := false
-	for _, bp := range in.Breakpoints {
-		if _, phase, ok := teamrun.ParseBreakpoint(bp); ok && phase != teamrun.Review {
-			needsAsk = true
-		}
-	}
+	seed := breakpointSeed(in)
 	// The walk's run is already open, so a refusal from here on closes it
 	// (refuse).
-	if len(seed) > 0 {
-		if err := teamrun.ValidateBreakpoints(seed); err != nil {
-			return w.refuse(fmt.Sprintf("run: %s", err))
-		}
-		if err := teamrun.CheckBreakpointTargets(def, row.Name, seed); err != nil {
-			return w.refuse(fmt.Sprintf("run: %s", err))
-		}
-		// REFUSED rather than degraded. interrupt_on_cap may silently fall back
-		// to aborting because the fallback is still safe; a breakpoint's whole
-		// job is to hold work back, so running at full speed because nobody can
-		// be asked is the opposite of what the caller requested.
-		if needsAsk && t.AskHuman == nil {
-			return w.refuse("run: breakpoints require the Interruption machinery, which is not wired on this server")
-		}
+	if msg := t.checkStartBreakpoints(def, row.Name, in); msg != "" {
+		return w.refuse(msg)
 	}
 	// The armed set is opened for EVERY run that could be asked, not only one
 	// that passed `breakpoints`. A run that starts with none is exactly the run
@@ -2354,30 +2428,17 @@ func (w *teamWalk) answer(in teamDefInput, trace []teamrun.StepRecord, walkErr e
 // runStartPoll starts a poll-mode walk in the background and hands the caller
 // its id.
 func runStartPoll(ctx context.Context, in teamDefInput, w *teamWalk) (tools.Result, error) {
-	row, pm, bg, pollRunID, runID := w.row, w.pm, w.bg, w.pollRunID, w.runID
+	row, bg, pollRunID, runID := w.row, w.bg, w.pollRunID, w.runID
 	// The caller gets the walk's id NOW and goes on working. The walk is a
 	// child of the caller's run (see above): its end is filed in the run's
 	// table with the answer a waited-for walk returns, and the run is told.
 	// Like a detached walk it no longer holds the caller up, so whatever it
 	// waits on must not pause the caller's clock.
 	w.walkCtx = providers.WithRunClock(w.walkCtx, nil)
-	// The spawn ledger, as Agent poll mode records a child: on the
-	// caller's transcript, so a later resume can rebuild its handles.
-	// Recorded here, once nothing can withdraw the walk.
-	if toolUseID := tools.ToolUseID(ctx); toolUseID != "" && tools.HasEventEmitter(ctx) {
-		tools.EventEmitter(ctx)(providers.Event{Type: providers.EventSpawnChildStarted, SpawnChild: &providers.SpawnChildEventInfo{
-			ToolUseID: toolUseID, RunID: pollRunID, Agent: teamWalkLabel + row.Name, Mode: "poll",
-			Kind: tools.ChildKindTeam, Team: row.Name, DefID: row.DefID,
-			NoNotify: !pm.notify, CancelOnParentEnd: pm.cancelOnEnd,
-		}})
-	}
+	recordPollWalk(ctx, w, pollRunID)
 	safego.Go(w.walkCtx, "teamdef.poll_walk", func() {
 		finishPollWalk(bg, pollRunID, w.releaseLive, func() walkEnding {
-			trace, werr := w.walk()
-			answer := func(trace []teamrun.StepRecord, walkErr error) (map[string]any, error) {
-				return w.answer(in, trace, walkErr)
-			}
-			return pollWalkResult(answer, trace, werr, w.walkCancelled, context.Cause(w.walkCtx))
+			return w.pollEnding(in)
 		})
 	})
 	return okJSON(map[string]any{
@@ -2401,14 +2462,7 @@ func runStartDetached(w *teamWalk) (tools.Result, error) {
 	//
 	// A detached walk no longer holds the caller up, so whatever it waits
 	// on must not pause the caller's clock.
-	w.walkCtx = providers.WithRunClock(w.walkCtx, nil)
-	safego.Go(w.walkCtx, "teamdef.detached_walk", func() {
-		if _, werr := w.walk(); werr != nil {
-			// No error text: it can carry provider configuration, and
-			// walk() has already recorded it on the run.
-			slog.Warn("teamdef: detached walk failed", "team", row.Name, "run_id", runID)
-		}
-	})
+	safego.Go(w.walkCtx, "teamdef.detached_walk", func() { w.walkBehind(runID) })
 	return okJSON(map[string]any{
 		"name":   row.Name,
 		"def_id": row.DefID,
@@ -2457,12 +2511,32 @@ func (t *TeamDef) walkHoldingKey(ctx context.Context, in teamDefInput, lostRace 
 			return refuse(res)
 		}
 	}
-	out := map[string]any{
-		"name":         w.Name,
-		"def_id":       w.DefID,
-		"run_id":       w.RunID,
-		"status":       w.Status,
-		"deduplicated": true,
+	return existingWalkAnswer(*w), nil
+}
+
+// onChunkAnswer is existingWalkAnswer for the walk already on the board chunk,
+// without its run id for a caller who may not read that walk.
+func onChunkAnswer(ctx context.Context, w ExistingWalk) map[string]any {
+	if w.RunID != "" {
+		if _, refused := tools.AuthorizeTeamOp(ctx, "poll", w.Name); refused {
+			w = ExistingWalk{Name: w.Name, Status: w.Status}
+		}
+	}
+	return existingWalkAnswer(w)
+}
+
+// existingWalkAnswer is what op=run answers when it started nothing because a
+// walk is there already.
+func existingWalkAnswer(w ExistingWalk) map[string]any {
+	out := map[string]any{"name": w.Name, "status": w.Status, "deduplicated": true}
+	if w.DefID != "" {
+		out["def_id"] = w.DefID
+	}
+	if w.RunID != "" {
+		out["run_id"] = w.RunID
+	}
+	if w.QueuePosition > 0 {
+		out["queue_position"] = w.QueuePosition
 	}
 	if w.Ended {
 		if w.Terminal != "" {
@@ -2476,7 +2550,7 @@ func (t *TeamDef) walkHoldingKey(ctx context.Context, in teamDefInput, lostRace 
 			out["error"] = w.Error
 		}
 	}
-	return out, nil
+	return out
 }
 
 // parseCapAnswer maps a human's free-text cap answer to a walk decision. Only an
@@ -2659,6 +2733,10 @@ func (t *TeamDef) buildDefinition(parentJSON string, overlay json.RawMessage) (j
 			if _, sent := keys["max_iterations"]; sent && ov.MaxIterations == 0 {
 				base.MaxIterations = 0
 			}
+			// walk_limit likewise: null is how a fork leaves its group.
+			if _, sent := keys["walk_limit"]; sent && ov.WalkLimit == nil {
+				base.WalkLimit = nil
+			}
 		}
 	}
 	merged, err := json.Marshal(base)
@@ -2755,6 +2833,10 @@ func applyTeamOverlay(base *teamgraph.Definition, ov teamgraph.Definition) {
 	// declared list, so `{}` is how one declares none.
 	if ov.Vars != nil {
 		base.Vars = ov.Vars
+	}
+	// A sent null (out of any group) is applied by buildDefinition.
+	if ov.WalkLimit != nil {
+		base.WalkLimit = ov.WalkLimit
 	}
 	// Per KIND, wholesale within one: a fork that sends `local.agents` states
 	// the team's whole list of agents (`{}` declares none), and one that sends

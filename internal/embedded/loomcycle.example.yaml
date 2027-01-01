@@ -1099,6 +1099,11 @@ concurrency:
   # Retry-After: 5 + `code: "per_tenant_quota_exhausted"`.
   # max_concurrent_runs_per_tenant: 20
 
+  # Team walks that may wait in one walk group (`walk_limit` of a team, and
+  # PUT /v1/_walk_groups). 0 = none may: a walk over the limit is refused.
+  # Past it a start gets HTTP 429 + `code: "walk_queue_full"`.
+  # max_queued_walks_per_group: 100   # default
+
   # Runs waiting for a person (an idle chat, a held review) that may lend
   # their slot meanwhile. Each keeps its conversation in memory. Past it a
   # waiting run keeps its slot.

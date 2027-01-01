@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/breakpoints"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/teamrun"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -221,6 +222,11 @@ func (s *Server) liveBreakpointSet(w http.ResponseWriter, r *http.Request) (*bre
 		return nil, "", false
 	}
 	set, ok := s.breakpointReg.Get(runID)
+	if !ok && run.Status == store.RunQueued && store.WalkTeam(run.AgentID) != "" {
+		writeJSONError(w, http.StatusConflict, "walk_queued",
+			"this walk waits for a place in its walk group; arm it once it runs, or send breakpoints with the start")
+		return nil, "", false
+	}
 	if !ok {
 		// Single-process today: a walk on ANOTHER replica is not reachable from
 		// here and reports the same miss. Loudly, never silently — an arming

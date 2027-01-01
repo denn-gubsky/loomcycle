@@ -116,6 +116,9 @@ func (b *boot) startPauseAndResume() {
 		} else if n > 0 || failed > 0 {
 			slog.Info("queue: the runs queued when loomcycle last stopped are queued again; those that could not be were failed", "requeued", n, "failed", failed)
 		}
+		// Team walks that wait in a walk group start as it gets room; the ones
+		// stored before this boot too.
+		safego.Go(bgCtx, "team.walk_queue_loop", func() { srv.RunWalkQueue(bgCtx) })
 		safego.Go(bgCtx, "resume.boot_pass", func() {
 			resume := func(ctx context.Context) error {
 				n, warnings := srv.ResumePausedRuns(ctx)
