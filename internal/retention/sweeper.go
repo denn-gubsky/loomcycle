@@ -35,6 +35,8 @@ package retention
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1336,7 +1338,7 @@ func (s *Sweeper) reclaimBaseMemory(ctx context.Context, name string) bool {
 }
 
 // exportSQLMemScope dumps one agent SQL-Memory scope to
-// <ExportDir>/agents/<day>/sqlmem/<tenant>__<name>.json before it is dropped.
+// <ExportDir>/agents/<day>/sqlmem/<tenant>__<name>__<hash>.json before it is dropped.
 func (s *Sweeper) exportSQLMemScope(ctx context.Context, tenant, name string, key sqlmem.ScopeKey) error {
 	dump, err := s.sqlMem.ExportScope(ctx, key)
 	if err != nil {
@@ -1404,17 +1406,21 @@ func (s *Sweeper) exportBaseMemory(ctx context.Context, tenant, name string) err
 }
 
 // writeMemExport marshals one reclamation-export payload to
-// <ExportDir>/agents/<day>/<kind>/<tenant>__<name>.json (0600). Agent names may
-// contain '/' (name grouping) and tenants are operator-controlled, so both are
-// filesystem-sanitized to keep every export a single flat file. The export dir
-// is operator config, never model input.
+// <ExportDir>/agents/<day>/<kind>/<tenant>__<name>__<hash>.json (0600). Agent
+// names may contain '/' (name grouping) and tenants are operator-controlled, so
+// both are filesystem-sanitized to keep every export a single flat file. The
+// export dir is operator config, never model input.
+//
+// The hash is of the real tenant and name. Without it "team/a" and "team_a" have
+// one file, the second export overwrites the first, and both are then deleted.
 func (s *Sweeper) writeMemExport(kind, tenant, name string, payload any) error {
 	day := s.now().UTC().Format("2006-01-02")
 	dir := filepath.Join(s.exportDir, "agents", day, kind)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	fname := fsSafe(tenant) + "__" + fsSafe(name) + ".json"
+	sum := sha256.Sum256([]byte(tenant + "\x00" + name))
+	fname := fsSafe(tenant) + "__" + fsSafe(name) + "__" + hex.EncodeToString(sum[:6]) + ".json"
 	blob, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err

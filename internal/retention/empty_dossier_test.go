@@ -3,7 +3,6 @@ package retention
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -169,11 +168,7 @@ func TestSweeper_EmptyDossierExportsTheRecordBeforeRemovingIt(t *testing.T) {
 	if documentExists(t, sm, key, docID) {
 		t.Error("the dossier survived export+prune")
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "agents", futureHour().UTC().Format("2006-01-02"),
-		"empty-dossiers", "acme__user__u1.json"))
-	if err != nil {
-		t.Fatalf("no empty-dossier export was written before the removal: %v", err)
-	}
+	b := readMemExport(t, dir, "empty-dossiers", "acme__user__u1")
 	if !strings.Contains(string(b), "person:mel") {
 		t.Errorf("the export does not name the entity that stopped being known: %s", b)
 	}
