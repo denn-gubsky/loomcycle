@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
+	"github.com/denn-gubsky/loomcycle/internal/api/reqmetrics"
 	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"log/slog"
@@ -4009,7 +4010,8 @@ func (s *Server) Mux() http.Handler {
 	// credential, a request a web page sent is refused before anything else
 	// reads it (openmode_guard.go).
 	routes := s.routes()
-	return s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes)))
+	// Counted outside everything, so a guard's own refusal counts too.
+	return reqmetrics.HTTP(s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes))))
 }
 
 // routes is the route table Mux serves.

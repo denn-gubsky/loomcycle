@@ -111,6 +111,8 @@ bounded by a 1 s timeout).
 | `loomcycle_memory_consolidation_lag_seconds` | `backend` | Now minus the watermark (the newest settled chat folded in) that the latest consolidation pass left its target at. Passes run only for targets with new work, so it also grows on an idle system and stays high just after a catch-up: it is a backlog only while `loomcycle_memory_consolidation_pending` is above 0 (the shipped alert asks for both). |
 | `loomcycle_memory_consolidation_pending` | `backend` | Consolidation targets with work at the latest fan-out. |
 | `loomcycle_token_budget_used_ratio` | `tenant`, `period` | A tenant's month-to-date use of its token budget (`period="month"`): of the hard limit, else the soft one. Only tenants with a tenant budget. |
+| `loomcycle_http_requests_total` | `route`, `status` | HTTP requests answered, guards' refusals included. A stream counts when it closes, under the status it opened with, so a run that fails in its stream is a `200` here. `route` is a class: `runs` (runs, sessions, agents, team walks), `llm` (the gateway and its OpenAI-compatible routes, audio), `mcp`, `a2a`, `webhook` (inbound deliveries), `exposure` (a workspace program's own answers), `admin` (the other `/v1/_` routes), `api` (the other `/v1/` routes), `ui`, `health`, `other`. `status` is the code; `499` is a server error whose caller had already left, `other` a number HTTP does not define. |
+| `loomcycle_grpc_requests_total` | `method`, `code` | gRPC calls answered, streams when they end. `method` is the full name (`/package.Service/Method`), `code` the status code's name (`OK`, `Internal`, …); a server error whose caller had already left is `Canceled`. |
 | `loomcycle_calc_refusals_total` | `error` | `Calc` tool calls refused, by error code (`syntax`, `domain`, `step_limit`, … — the codes `Context op=help topic=Calc/errors` lists, a closed set). A series appears with its first refusal. A high `syntax` or `type` rate means agents write expressions the language does not take; `step_limit` or `time_limit`, that they compute by brute force. |
 | `loomcycle_audit_unrecorded_total` | `action` | Changes that took access away (a token retired, a user disabled or deleted) although their audit record could not be written ahead. `action` is the audited action, or `other`. A series appears with the first such change and lasts until the replica restarts; any value above 0 means the audit store failed (the shipped alert). |
 
@@ -180,7 +182,8 @@ exemplars with the `trace_id` of a sampled run (the SDK's trace-based filter,
 recovery logged; the next export carries the cumulative totals again.
 
 Dashboards, alert rules and a collector configuration for these series ship
-in [`deploy/observability/`](../../deploy/observability/).
+in [`deploy/observability/`](../../deploy/observability/). Every alert links to
+its section of the [alert runbook](../../deploy/observability/README.md#alert-runbook).
 
 ## Sampling per tenant
 
