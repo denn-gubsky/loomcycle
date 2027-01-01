@@ -76,6 +76,7 @@ func TestUnits_ConvertAndRefuseByTheirRules(t *testing.T) {
 			name: "an unknown unit suggests near names",
 			hints: []failCase{
 				{`convert(1, "Km", "m")`, codeUnknownUnit, "km"},
+				{`convert(1, "Km", "m")`, codeUnknownUnit, "did you mean km, Em, Gm?"}, // once, though two searches find it
 				{`convert(1, "kgs", "m")`, codeUnknownUnit, "kg"},
 				{`convert(1, "degF", "C")`, codeUnknownUnit, "degC"},
 				{`convert(1, "F", "degC")`, codeUnknownUnit, "degF"},
