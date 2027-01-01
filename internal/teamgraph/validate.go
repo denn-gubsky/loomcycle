@@ -57,6 +57,7 @@ func validateAll(out *issues, d Definition) {
 	}
 	validateHooks(out, d)
 	validateVars(out, d.Vars)
+	validateLayout(out, d.Layout)
 
 	// State ids: unique + non-empty; validate each handler. A state whose id
 	// is empty or repeats one before it is kept out of the id map (the first
