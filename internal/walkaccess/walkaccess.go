@@ -30,8 +30,8 @@ const (
 	Hidden View = iota
 	// Row: where the run stands, without what was said in it.
 	Row
-	// Open: what was said in it too, each read of it recorded in the audit
-	// log. Not the prompt the run was built with: that can hold the starter's
+	// Open: what was said in it too, by the reads that record it in the audit
+	// log. A list or stream row is the same as Row's. Not the prompt the run was built with: that can hold the starter's
 	// memory.
 	Open
 	// Full: everything, by the ownership rule.

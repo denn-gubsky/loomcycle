@@ -410,6 +410,7 @@ func (s *Server) viewed(ctx context.Context, view walkaccess.View, run store.Run
 		if err := s.recordWalkOpened(ctx, run, "run"); err != nil {
 			return nil, err
 		}
+		return a, nil
 	}
 	return withholdUnless(view, a), nil
 }
@@ -427,9 +428,11 @@ func (s *Server) recordWalkOpened(ctx context.Context, run store.Run, what strin
 }
 
 // withholdUnless leaves out what was said in a run the caller may not read in
-// full: one another person started, shown because a rule grants its walk.
+// full: one another person started, shown because a rule grants its walk. A list
+// row is left so under the verb open too: what was said comes only from the
+// reads that are recorded (viewed, GetTranscript, StreamRunEvents).
 func withholdUnless(view walkaccess.View, a *loomcyclepb.Agent) *loomcyclepb.Agent {
-	if view == walkaccess.Row {
+	if view != walkaccess.Full {
 		a.Result, a.Spec, a.Draft, a.HeldReview, a.Error = nil, nil, nil, nil, ""
 		a.StopReason = store.WithheldStopReason(store.RunStatus(a.Status), a.StopReason)
 		a.Content = walkaccess.Withheld

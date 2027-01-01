@@ -16,8 +16,8 @@ import (
 
 // RecordWalkOpened writes the audit record of one read of what was said in a
 // run somebody else started, made under an `open walk:` rule (RFC JQ). what
-// names the read: run, transcript or stream. A list row holds no
-// text and is not recorded. An error means that the content must not be served.
+// names the read: run, transcript or stream. A list row and
+// an event of the walk stream stay without content and are not recorded. An error means that the content must not be served.
 func (s *Server) RecordWalkOpened(ctx context.Context, run store.Run, what string) error {
 	if s.tokenAudit == nil {
 		return nil

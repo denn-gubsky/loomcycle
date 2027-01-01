@@ -128,6 +128,16 @@ func TestGrpcWalkOpen_ARuleShowsWhatWasSaidAndRecordsIt(t *testing.T) {
 	if err != nil || one.GetContent() != "" || !strings.Contains(string(one.GetResult()), "the answer") {
 		t.Errorf("GetRun = %v, %v; want it whole", one, err)
 	}
+	list, err1 := adapter.ListWalks(as("open"), &loomcyclepb.ListWalksRequest{})
+	runs, err2 := adapter.ListWalkRuns(as("open"), &loomcyclepb.ListWalkRunsRequest{WalkId: walk})
+	if err1 != nil || err2 != nil || len(list.GetWalks()) != 1 || len(runs.GetAgents()) != 1 {
+		t.Fatalf("listings = %v, %v, %v, %v", list, err1, runs, err2)
+	}
+	for _, a := range []*loomcyclepb.Agent{list.GetWalks()[0], runs.GetAgents()[0]} {
+		if a.GetContent() != "withheld" || len(a.GetResult()) > 0 {
+			t.Errorf("list row = %v, want it without content: the read is not recorded", a)
+		}
+	}
 	if got := strings.Join(reads, ","); got != "transcript "+walk+",run "+walk {
 		t.Errorf("recorded %q", got)
 	}

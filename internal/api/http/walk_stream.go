@@ -276,7 +276,7 @@ func (w *walkStream) event(ctx context.Context, evt runstate.RunStateEvent) erro
 		return nil
 	}
 	out := runStateEventToConnector(evt)
-	if view == walkaccess.Row {
+	if view != walkaccess.Full {
 		out.Withhold()
 	}
 	return w.visit(connector.WalkStreamFrame{Event: &out})
@@ -375,7 +375,7 @@ func (w *walkStream) look(ctx context.Context) error {
 			// A "running" event with no wait says the run's wait is over.
 			evt.AwaitedState, evt.AwaitedOn = awaited.ForRun(ctx, w.s.store, run.ID)
 			evt.NeedsPerson = n
-			if w.view(ctx, run) == walkaccess.Row {
+			if w.view(ctx, run) != walkaccess.Full {
 				evt.Withhold()
 			}
 			if err := w.visit(connector.WalkStreamFrame{Event: &evt}); err != nil {

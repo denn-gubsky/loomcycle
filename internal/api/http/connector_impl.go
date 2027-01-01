@@ -804,7 +804,7 @@ func (s *Server) ListWalkRuns(ctx context.Context, walkID string, limit int, cur
 		if r.ID == walkID {
 			c.Result = r.Result
 		}
-		if walkaccess.Of(ctx, r) == walkaccess.Row {
+		if walkaccess.Of(ctx, r) != walkaccess.Full {
 			c.Withhold()
 		}
 		out = append(out, c)

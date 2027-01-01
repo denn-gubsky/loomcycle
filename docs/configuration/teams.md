@@ -396,7 +396,8 @@ To let the group also read what was said, write `open` beside `read`, or instead
 
 Reading such a run alone then returns its input, final text, draft, held answer and error,
 and the transcript and the event stream of every run in the walk can be read. Each of these
-reads is an audit record, `walk_opened`.
+reads is an audit record, `walk_opened`. Rows in the listings and on the stream of walks stay
+without content.
 
 - **A conversation can hold personal data.** An agent that reads the memory of the person who
   started the walk may quote it, and `open` shows that to everybody in the group. Give `read`

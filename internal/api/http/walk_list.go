@@ -94,7 +94,7 @@ func (s *Server) handleListWalks(w http.ResponseWriter, r *http.Request) {
 		a := runToAgentResponse(run, s.RunLive(run.AgentID, run.ID))
 		a.Team, a.Terminal = store.WalkTeam(run.AgentID), connector.WalkTerminal(run.Result)
 		a.TeamProgress, a.NeedsPerson = s.TeamProgress(r.Context(), run), needs[run.ID]
-		if walkaccess.Of(r.Context(), run) == walkaccess.Row {
+		if walkaccess.Of(r.Context(), run) != walkaccess.Full {
 			a.withhold()
 		}
 		out = append(out, a)
@@ -122,7 +122,7 @@ func (s *Server) ListWalks(ctx context.Context, f connector.WalkFilter) (connect
 		if r.Status == store.RunRunning {
 			c.AwaitedState, c.AwaitedOn = awaited.ForRun(ctx, s.store, r.ID)
 		}
-		if walkaccess.Of(ctx, r) == walkaccess.Row {
+		if walkaccess.Of(ctx, r) != walkaccess.Full {
 			c.Withhold()
 		}
 		out = append(out, c)

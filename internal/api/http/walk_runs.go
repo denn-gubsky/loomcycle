@@ -184,7 +184,7 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 		if run.ID == walkID {
 			a.Result = run.Result
 		}
-		if walkaccess.Of(r.Context(), run) == walkaccess.Row {
+		if walkaccess.Of(r.Context(), run) != walkaccess.Full {
 			a.withhold()
 		}
 		out = append(out, a)

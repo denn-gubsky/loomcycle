@@ -95,6 +95,27 @@ func TestWalkOpen_ARuleShowsWhatWasSaidAndRecordsEachRead(t *testing.T) {
 			sink.mu.Unlock()
 		}
 
+		// A listing would show text unrecorded, so its rows stay without.
+		sink.mu.Lock()
+		sink.evs = nil
+		sink.mu.Unlock()
+		for path, rows := range map[string]int{"/v1/walks": 1, "/v1/runs?walk_id=" + walk: 2} {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, newLocalRequest(http.MethodGet, path, nil).WithContext(bob))
+			if b := rec.Body.String(); rec.Code != http.StatusOK || strings.Count(b, `"withheld"`) != rows || strings.Contains(strings.ToUpper(b), "SECRET") {
+				t.Errorf("%s: GET %s = %d %s, want %d rows without content", mode, path, rec.Code, b, rows)
+			}
+		}
+		list, err1 := srv.ListWalks(bob, connector.WalkFilter{})
+		runs, err2 := srv.ListWalkRuns(bob, walk, 0, "")
+		b, _ := json.Marshal(append(list.Runs, runs.Runs...))
+		if err1 != nil || err2 != nil || strings.Count(string(b), `"withheld"`) != 3 || strings.Contains(strings.ToUpper(string(b)), "SECRET") {
+			t.Errorf("%s: connector rows = %s (%v, %v), want 3 without content", mode, b, err1, err2)
+		}
+		if len(sink.evs) != 0 {
+			t.Errorf("%s: a listing recorded %+v", mode, sink.evs)
+		}
+
 		// The connector's twins (MCP, and gRPC's stream).
 		if r, err := srv.GetRunByRunID(bob, walk); err != nil || r.Content != "" || !strings.Contains(string(r.Result), "SECRET answer") {
 			t.Errorf("%s: GetRunByRunID = %+v, %v; want it whole", mode, r, err)
