@@ -158,9 +158,63 @@ jobs:
           # test then takes README's version.
           LOOMCYCLE_LATEST_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
+  # Everything in a release that runs npm packages' code (`npm ci` install
+  # scripts, Vite, esbuild): the embedded Web UI and, on a full build, the
+  # license list and the workspace image's client bundle, which
+  # .goreleaser.yaml's before hooks make in a local build. It has a read-only
+  # token and is outside the release environment; the publishing jobs download
+  # its output and install nothing (scripts/ci/workflowcheck holds them to it).
+  release-inputs:
+    name: build the Web UI
+    needs: [classify, docversion]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build embedded Web UI
+        # The web UI is embedded via go:embed in internal/webui/dist
+        # which `make build-ui` populates. Every cross-compiled
+        # binary ships the same UI bundle.
+        run: make build-ui
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webui-dist
+          path: internal/webui/dist/
+          if-no-files-found: error
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.classify.outputs.full == 'true'
+        with:
+          go-version: "1.27"
+          check-latest: true
+          # Off: a cache saved here, after npm packages' code ran, could be
+          # restored by the jobs that publish.
+          cache: false
+      - name: License list and workspace client bundle
+        if: needs.classify.outputs.full == 'true'
+        run: |
+          set -euo pipefail
+          ./scripts/release/third-party-licenses.sh bin/release/THIRD_PARTY_LICENSES
+          ./scripts/release/ts-workspace-bundle.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.classify.outputs.full == 'true'
+        with:
+          name: goreleaser-inputs
+          # Stored relative to the two paths' common parent, the repository root.
+          path: |
+            bin/release/THIRD_PARTY_LICENSES
+            adapters/ts/workspace-bundle/
+          if-no-files-found: error
+
   goreleaser:
     name: goreleaser
-    needs: [classify, docversion]
+    needs: [classify, docversion, release-inputs]
     if: needs.classify.outputs.full == 'true'
     runs-on: ubuntu-latest
     # The protected environment that holds the publish secrets; the owner
@@ -193,19 +247,37 @@ jobs:
           go-version: "1.27"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          # No cache in a job that can publish: other jobs, which run npm
+          # packages' code, can write the entry it would restore.
+          cache: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Build embedded Web UI
-        # The web UI is embedded via go:embed in internal/webui/dist
-        # which `make build-ui` populates. Every cross-compiled
-        # binary ships the same UI bundle.
-        run: make build-ui
+          name: webui-dist
+          path: internal/webui/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: goreleaser-inputs
+          # Outside the checkout: extracted over it, the artifact could replace
+          # a source file, a Dockerfile or .goreleaser.yaml.
+          path: ${{ runner.temp }}/goreleaser-inputs
+      # The three files goreleaser reads, and nothing else from the artifact.
+      # go:embed accepts an empty dist, so a file in the wrong place would ship
+      # a binary without its UI. Checked before the release page is created.
+      - name: Put the built inputs in place
+        run: |
+          set -euo pipefail
+          from="$RUNNER_TEMP/goreleaser-inputs"
+          for f in bin/release/THIRD_PARTY_LICENSES \
+            adapters/ts/workspace-bundle/index.js adapters/ts/workspace-bundle/package.json; do
+            if [ -L "$from/$f" ] || [ ! -f "$from/$f" ] || [ ! -s "$from/$f" ]; then
+              echo "::error::$f is missing, empty or not a regular file"
+              exit 1
+            fi
+            mkdir -p "$(dirname "$f")"
+            cp "$from/$f" "$f"
+          done
+          test -s internal/webui/dist/index.html || { echo "::error::the Web UI is missing"; exit 1; }
 
       # cosign (goreleaser's signs:, and the image-signing step below) and
       # syft (goreleaser's sboms:), at pinned versions. Installed before the release
@@ -338,7 +410,10 @@ jobs:
           # lists only the publisher-level tokens (announce, archive,
           # docker, homebrew, publish, validate, etc.); manifest is
           # part of the docker publisher group.
-          args: ${{ vars.DOCKER_PUBLISH_ENABLED == 'true' && 'release --clean' || 'release --clean --skip=docker' }}
+          #
+          # `--skip=before`: the before hooks run npm packages' code, and their
+          # output came from the release-inputs job.
+          args: ${{ vars.DOCKER_PUBLISH_ENABLED == 'true' && 'release --clean --skip=before' || 'release --clean --skip=before,docker' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -456,7 +531,7 @@ jobs:
   # workflow_dispatch (force_full=true).
   browser-patch:
     name: patch — loomcycle-browser + loomcycle-worker (linux/amd64)
-    needs: [classify, docversion]
+    needs: [classify, docversion, release-inputs]
     if: needs.classify.outputs.full == 'false'
     runs-on: ubuntu-latest
     environment: release
@@ -510,16 +585,14 @@ jobs:
           go-version: "1.27"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          # No cache in a job that can publish: other jobs, which run npm
+          # packages' code, can write the entry it would restore.
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: vars.DOCKER_PUBLISH_ENABLED == 'true'
         with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Build embedded Web UI
-        if: vars.DOCKER_PUBLISH_ENABLED == 'true'
-        run: make build-ui
+          name: webui-dist
+          path: internal/webui/dist
 
       - name: Build the linux/amd64 loomcycle binary
         if: vars.DOCKER_PUBLISH_ENABLED == 'true'
@@ -529,6 +602,8 @@ jobs:
         # / buildTime), then leave it at the context root for the buildx step.
         run: |
           set -euo pipefail
+          # go:embed accepts an empty dist: refuse to build without the UI.
+          test -s internal/webui/dist/index.html || { echo "::error::the Web UI is missing"; exit 1; }
           VER="${GITHUB_REF_NAME#v}"
           COMMIT="$(git rev-parse --short HEAD)"
           BUILD_TIME="$(git log -1 --format=%cI)"
