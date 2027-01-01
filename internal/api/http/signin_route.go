@@ -21,6 +21,22 @@ func (s *Server) signIn(next http.HandlerFunc) http.Handler {
 	})
 }
 
+// bodyDeadline gives the body of every request to next a deadline. net/http
+// reads what is left of a body before it sends an answer, so on any route, an
+// unknown path included, a sender that declares a body and stalls would hold
+// its connection (the server has no ReadTimeout).
+//
+// authMiddleware takes the deadline off a caller it admits, who may upload for
+// longer. It is set again when the handler returns: what is left then is a body
+// the handler did not want, as when it refused the request unread.
+func (s *Server) bodyDeadline(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bodydeadline.Set(w, r, s.bodyReadTimeout)
+		next.ServeHTTP(w, r)
+		bodydeadline.Set(w, r, s.bodyReadTimeout)
+	})
+}
+
 // anonymousPost serves a POST anyone may send: its body has a deadline, so a
 // sender that stalls does not hold a goroutine and a connection
 // (bodydeadline). A handler that never reads the body needs it too.
