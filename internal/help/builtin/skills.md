@@ -20,6 +20,7 @@ other step.
 {"op":"list","pattern":"doc/*"}  ...filtered by a /-glob.
 {"op":"invoke","name":"doc/redactor"}  load a skill's body.
 {"name":"doc/redactor"}       shorthand — op defaults to invoke.
+{"op":"unload","name":"doc/redactor"}  take a loaded skill out of your context.
 ```
 
 - **`list`** returns `[{name, description}]` for every skill visible to
@@ -28,6 +29,11 @@ other step.
 - **`invoke`** (the default when you pass only `name`) returns the
   skill's markdown body. Read it, then act on it — the body is
   guidance for the current task, not something you echo back.
+- **`unload`** replaces a loaded skill's text in your context with a
+  one-line note, once the work it was for is done. `list` marks the
+  loaded skills (`"loaded": true`); `invoke` loads one again. After a
+  compaction the summary names the skills whose text it removed: load
+  one again before relying on it.
 
 ## What you may access — the `skills:` allowlist
 

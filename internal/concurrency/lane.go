@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +37,7 @@ type CallInfo struct {
 	// still counts it as the run's call while it waits (see finish).
 	NoLease bool
 	// TenantID and UserID are the fairness identity: waiters are served
-	// round-robin across (TenantID, UserID). Both empty is one anonymous bucket.
+	// round-robin across tenants, then a tenant's users. Both empty is one anonymous bucket.
 	TenantID, UserID string
 	// Background marks maintenance work (consolidation, reindex). It is served
 	// after foreground work, with the share LaneConfig.BackgroundShare guarantees.
@@ -175,11 +176,10 @@ type laneBucket struct {
 }
 
 // laneQueue is the waiters of one class (foreground or background): FIFO within
-// a bucket, round-robin across buckets. ring holds only non-empty buckets, in
-// the order they will be served.
+// a bucket, round-robin across tenants and then across a tenant's users (turns).
 type laneQueue struct {
 	buckets map[userKey]*laneBucket
-	ring    []*laneBucket
+	turns   turns[*laneBucket]
 	n       int
 }
 
@@ -192,9 +192,7 @@ func (q *laneQueue) push(w *laneWaiter) {
 		}
 		b = &laneBucket{key: key}
 		q.buckets[key] = b
-		// A bucket that just became non-empty joins at the back: it waits one
-		// full round, the same as a bucket that was just served.
-		q.ring = append(q.ring, b)
+		q.turns.add(key.tenant, b)
 	}
 	b.waiters = append(b.waiters, w)
 	q.n++
@@ -202,25 +200,24 @@ func (q *laneQueue) push(w *laneWaiter) {
 
 // pop takes the waiter to serve next among those eligible may grant: the
 // oldest eligible waiter of the first bucket in turn order that has one, and
-// moves that bucket to the back. A bucket with no eligible waiter keeps its
-// place, so it is first once its model frees up; a waiter skipped inside a
-// bucket keeps its place too. With every waiter eligible (no model caps) this
-// is the head of the bucket whose turn it is. Nil when none is eligible.
+// moves that bucket and its tenant to the back. A bucket or a tenant with no
+// eligible waiter keeps its place, so it is first once its model frees up; a
+// waiter skipped inside a bucket keeps its place too. With every waiter eligible
+// (no model caps) this is the head of the bucket whose turn it is. Nil when none
+// is eligible.
 func (q *laneQueue) pop(eligible func(*laneWaiter) bool) *laneWaiter {
-	for i, b := range q.ring {
-		for j, w := range b.waiters {
-			if !eligible(w) {
+	for i, tt := range q.turns.ring {
+		for j, b := range tt.ring {
+			k := slices.IndexFunc(b.waiters, eligible)
+			if k < 0 {
 				continue
 			}
-			copy(b.waiters[j:], b.waiters[j+1:])
-			b.waiters[len(b.waiters)-1] = nil
-			b.waiters = b.waiters[:len(b.waiters)-1]
-			q.ring = append(q.ring[:i], q.ring[i+1:]...)
+			w := b.waiters[k]
+			b.waiters = slices.Delete(b.waiters, k, k+1)
 			if len(b.waiters) == 0 {
 				delete(q.buckets, b.key)
-			} else {
-				q.ring = append(q.ring, b)
 			}
+			q.turns.served(i, j, len(b.waiters) == 0)
 			q.n--
 			return w
 		}
@@ -230,11 +227,9 @@ func (q *laneQueue) pop(eligible func(*laneWaiter) bool) *laneWaiter {
 
 // hasEligible reports whether pop would find a waiter.
 func (q *laneQueue) hasEligible(eligible func(*laneWaiter) bool) bool {
-	for _, b := range q.ring {
-		for _, w := range b.waiters {
-			if eligible(w) {
-				return true
-			}
+	for _, b := range q.buckets {
+		if slices.ContainsFunc(b.waiters, eligible) {
+			return true
 		}
 	}
 	return false
@@ -243,7 +238,7 @@ func (q *laneQueue) hasEligible(eligible func(*laneWaiter) bool) bool {
 // count is the waiters for which f holds.
 func (q *laneQueue) count(f func(*laneWaiter) bool) int {
 	n := 0
-	for _, b := range q.ring {
+	for _, b := range q.buckets {
 		for _, w := range b.waiters {
 			if f(w) {
 				n++
@@ -269,12 +264,7 @@ func (q *laneQueue) remove(w *laneWaiter) {
 		q.n--
 		if len(b.waiters) == 0 {
 			delete(q.buckets, key)
-			for j, rb := range q.ring {
-				if rb == b {
-					q.ring = append(q.ring[:j], q.ring[j+1:]...)
-					break
-				}
-			}
+			q.turns.drop(key.tenant, b)
 		}
 		return
 	}
@@ -880,35 +870,15 @@ func (l *Lane) position(w *laneWaiter) int {
 	return l.fg.ahead(w) + 1
 }
 
-// ahead counts the waiters q serves before w: in each bucket's turn ahead of
-// w's in the ring, as many as w has ahead in its own bucket plus one; in each
-// turn after, as many as w has ahead. w is in q.
+// ahead counts the waiters q serves before w. w is in q.
 func (q *laneQueue) ahead(w *laneWaiter) int {
-	b := q.buckets[userKey{tenant: w.info.TenantID, user: w.info.UserID}]
+	key := userKey{tenant: w.info.TenantID, user: w.info.UserID}
+	b := q.buckets[key]
 	if b == nil {
 		return 0
 	}
-	idx := 0
-	for i, x := range b.waiters {
-		if x == w {
-			idx = i
-			break
-		}
-	}
-	n := idx
-	seen := false
-	for _, rb := range q.ring {
-		if rb == b {
-			seen = true
-			continue
-		}
-		if seen {
-			n += min(len(rb.waiters), idx)
-		} else {
-			n += min(len(rb.waiters), idx+1)
-		}
-	}
-	return n
+	idx := max(slices.Index(b.waiters, w), 0)
+	return q.turns.ahead(key.tenant, b, idx, func(b *laneBucket) int { return len(b.waiters) })
 }
 
 // unqueue removes a waiter that gave up while still queued. Caller holds mu.

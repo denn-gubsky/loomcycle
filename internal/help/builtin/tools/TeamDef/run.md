@@ -41,7 +41,7 @@ It has three modes:
   for the walk. `cancel`: the walk is cancelled when you end your turn.
 - `board_chunk_id`, `board_scope` — bind the walk to a Document chunk: each
   state it enters is written to the chunk's status, and a later run resumes
-  from it. The scope is `user` (default), `agent` or `tenant`; `tenant` needs
+  from it. A state's `board_status` is written in place of its id. The scope is `user` (default), `agent` or `tenant`; `tenant` needs
   the tenant grant in `memory_scopes` and `sql_scopes`. The write is an
   ordinary `update_chunk`: whatever refuses you that refuses the walk.
 - `interrupt_on_cap` — when a state hits its iteration cap, or a transition its
@@ -56,6 +56,11 @@ It has three modes:
   `{"project": "p-17"}`. At most 8, fixed once it starts, on every run in the
   walk. Inside another walk you keep that walk's labels and may only add. Never
   put a secret in one.
+- `parent_context` — tracking fields for the walk and every run in it, each
+  optional: `{"function_key": "app:a", "root_agent_run_id": "…",
+  "tier_at_run": "…"}`. All the walk spends is booked under `function_key`.
+  Inside a run you keep the values that run has: leave those out, a different
+  one is refused.
 - `breakpoints` — starter states to pause at before they dispatch; each pause
   asks a person to release or abort. Turning the breakpoint off while the walk
   waits at it releases the walk.

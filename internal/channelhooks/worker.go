@@ -19,8 +19,9 @@
 // pinned a database connection for as long as a hook took — and a hook may
 // wait for a person.
 //
-// Order. Messages are claimed oldest first, but decided concurrently, so they
-// may be delivered in a different order than they were published.
+// Order. Messages are claimed oldest first within a tenant's share of the
+// worker (see slots), and decided concurrently, so they may be delivered in a
+// different order than they were published.
 package channelhooks
 
 import (
@@ -85,7 +86,9 @@ type Config struct {
 	// gets a lease token of its own (store.NewChannelHookLease).
 	Owner string
 	// Concurrency bounds the messages this worker decides at once, PerChannel
-	// those of one channel. Defaults 16 and 4.
+	// those of one channel. One tenant has at most half of Concurrency (see
+	// slots), so the defaults, 32 and 4, let a tenant alone on the worker have
+	// 16 messages decided at once.
 	Concurrency int
 	PerChannel  int
 	// MaxWait bounds how long a message waits through a hook that keeps
@@ -111,13 +114,9 @@ type Config struct {
 
 // Worker decides the messages of hooked channels. Run starts it.
 type Worker struct {
-	cfg Config
-	sem chan struct{}
+	cfg   Config
+	slots *slots
 
-	mu    sync.Mutex
-	perCh map[string]chan struct{}
-
-	inFlight  atomic.Int64
 	decisions sync.Map // kind -> *atomic.Int64
 	freed     chan struct{}
 	wg        sync.WaitGroup
@@ -127,7 +126,7 @@ type Worker struct {
 // New returns a Worker with cfg's defaults filled in.
 func New(cfg Config) *Worker {
 	if cfg.Concurrency <= 0 {
-		cfg.Concurrency = 16
+		cfg.Concurrency = 32
 	}
 	if cfg.PerChannel <= 0 {
 		cfg.PerChannel = 4
@@ -143,8 +142,7 @@ func New(cfg Config) *Worker {
 	}
 	return &Worker{
 		cfg:   cfg,
-		sem:   make(chan struct{}, cfg.Concurrency),
-		perCh: map[string]chan struct{}{},
+		slots: newSlots(cfg.Concurrency, cfg.PerChannel),
 		freed: make(chan struct{}, 1),
 		now:   time.Now,
 	}
@@ -161,7 +159,7 @@ type Stats struct {
 
 // Stats returns the worker's counters.
 func (w *Worker) Stats() Stats {
-	out := Stats{InFlight: w.inFlight.Load(), Decisions: map[string]int64{}}
+	out := Stats{InFlight: int64(w.slots.inUse()), Decisions: map[string]int64{}}
 	w.decisions.Range(func(k, v any) bool {
 		out.Decisions[k.(string)] = v.(*atomic.Int64).Load()
 		return true
@@ -226,16 +224,18 @@ func (w *Worker) unregister(wake chan struct{}) {
 	}
 }
 
-// claim takes as many due messages as there are free slots and starts on
-// each. It reports whether it filled every free slot.
+// claim takes as many due messages as there are free slots and the tenants' and
+// channels' bounds allow, and starts on each. It reports whether it filled
+// every free slot.
 func (w *Worker) claim(ctx context.Context) bool {
-	free := cap(w.sem) - len(w.sem)
+	free, share := w.slots.startClaim()
+	defer w.slots.endClaim() // in a defer: a claim that panics is recovered and Run restarted
 	if free <= 0 {
 		return false
 	}
 	now := w.now()
 	until := now.Add(w.cfg.Lease)
-	items, err := w.cfg.Store.ChannelHookClaim(ctx, w.cfg.Owner, now, until, free)
+	items, err := w.cfg.Store.ChannelHookClaim(ctx, w.cfg.Owner, now, until, free, share)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("channelhooks: claim failed", "err", err)
@@ -243,42 +243,25 @@ func (w *Worker) claim(ctx context.Context) bool {
 		return false
 	}
 	for _, it := range items {
-		w.sem <- struct{}{}
-		w.inFlight.Add(1)
+		sl := w.slots.begin(it.Message)
 		w.wg.Add(1)
 		safego.Go(ctx, "channelhooks.work_item", func() {
 			defer func() {
-				w.inFlight.Add(-1)
-				<-w.sem
-				select {
-				case w.freed <- struct{}{}:
-				default:
-				}
+				sl.end()
+				w.slotFreed()
 				w.wg.Done()
 			}()
-			w.process(ctx, it, until)
+			w.process(ctx, it, until, sl)
 		})
 	}
 	return len(items) == free
 }
 
-// channelSlot holds one of a channel's slots until release is called. A
-// channel at its bound waits here; the global slot it already holds is the
-// price of keeping claims simple, and claims are oldest first.
-func (w *Worker) channelSlot(ctx context.Context, tenant, channel string) (sem chan struct{}, ok bool) {
-	key := tenant + "\x00" + channel
-	w.mu.Lock()
-	sem, found := w.perCh[key]
-	if !found {
-		sem = make(chan struct{}, w.cfg.PerChannel)
-		w.perCh[key] = sem
-	}
-	w.mu.Unlock()
+// slotFreed wakes Run: a message it passed over may fit now.
+func (w *Worker) slotFreed() {
 	select {
-	case sem <- struct{}{}:
-		return sem, true
-	case <-ctx.Done():
-		return nil, false
+	case w.freed <- struct{}{}:
+	default:
 	}
 }
 
@@ -291,7 +274,7 @@ type job struct {
 	progress store.ChannelHookProgress
 	deadline time.Time
 	jrnl     journal
-	chSem    chan struct{} // the channel slot the job holds
+	slot     *slot
 	runEmit  tools.EventEmitterFunc
 	// lost stops the job: its lease has passed to another worker, whose
 	// decision is the one that counts.
@@ -300,7 +283,7 @@ type job struct {
 
 // process decides one claimed message; leaseUntil is when its claim's lease
 // runs out unless renewed.
-func (w *Worker) process(ctx context.Context, it store.ChannelHookWork, leaseUntil time.Time) {
+func (w *Worker) process(ctx context.Context, it store.ChannelHookWork, leaseUntil time.Time, sl *slot) {
 	m := it.Message
 	j := &job{
 		w:        w,
@@ -309,23 +292,17 @@ func (w *Worker) process(ctx context.Context, it store.ChannelHookWork, leaseUnt
 		lease:    it.Lease,
 		progress: it.Progress,
 		deadline: w.deadlineFor(m),
+		slot:     sl,
 	}
-	// Renew the lease from the moment the message is claimed — a job waiting
-	// for its channel's slot holds a lease too, and letting it lapse there
-	// would hand the message to a second worker while this one still means
-	// to decide it. Losing the lease stops the job; the store settles a
-	// message only for the worker holding its lease.
+	// Renew the lease for as long as the job runs, a wait for a person
+	// included: letting it lapse would hand the message to a second worker
+	// while this one still means to decide it. Losing the lease stops the
+	// job; the store settles a message only for the worker holding its lease.
 	jctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	j.lost = cancel
 	renewIn := leaseUntil.Sub(w.now())
 	safego.Go(jctx, "channelhooks.lease_renew", func() { j.renew(jctx, cancel, renewIn) })
-	sem, ok := w.channelSlot(jctx, m.HookTenant, m.Channel)
-	if !ok {
-		return
-	}
-	j.chSem = sem
-	defer func() { <-sem }()
 	j.loadJournal()
 	j.decide(jctx)
 }

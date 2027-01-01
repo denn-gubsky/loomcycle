@@ -11,6 +11,8 @@ On a slow model, the prefill cost of a near-full window is what times you out �
 
 When the provider reports a window, the loop also caps the kept tail to ~half the window automatically — folding an over-window tail into the summary — so a compaction always actually relieves pressure (it won't "succeed" yet leave you still over the window).
 
+A compaction or recap that removes a skill loaded with `Skill op=invoke` ends its summary with one line naming that skill, so the agent knows to load it again before relying on it. See [after a compaction](../tools/skill.md#after-a-compaction).
+
 ### `memory_flush` — keep what a compaction throws away
 
 ```yaml
@@ -178,7 +180,7 @@ Notes:
 
 ### `evict` — let the agent take tool results out of its own context
 
-A tool result stays in the conversation, and is sent to the model again on every turn, until a compaction or recap replaces it. Often the agent is done with it long before that: a long log it has read, a file it has since edited. **Eviction** replaces the text of such a result, in what the model is sent, with a one-line **stub** that names the tool call and the reason. The agent chooses which results go, and nothing is summarized.
+A tool result stays in the conversation, and is sent to the model again on every turn, until a compaction or recap replaces it. Often the agent is done with it long before that: a long log it has read, a file it has since edited. **Eviction** replaces the text of such a result, in what the model is sent, with a one-line **stub** that names the tool call and the reason. The agent chooses which results go, and nothing is summarized. A loaded skill is such a result too, and [`Skill op=unload`](../tools/skill.md#unloading-a-skill) takes it out without this block.
 
 ```yaml
 agents:
@@ -276,7 +278,7 @@ Eviction helps a long run whose context is mostly large results that are each us
 
 #### On the stream and in the transcript
 
-An eviction the agent asks for emits a `context_evict` event twice, on the run's stream and in its transcript:
+An eviction the agent asks for, with `Context op=evict` or `Skill op=unload`, emits a `context_evict` event twice, on the run's stream and in its transcript:
 
 ```json
 {"type":"context_evict","context_evict":{"phase":"requested","tool_use_ids":["toolu_..."],"reason":"no longer needed","trigger":"self","now":true}}
@@ -288,6 +290,6 @@ An eviction the runtime makes on its own emits only the second, `applied`: what 
 - `phase` — `requested` (the agent asked) or `applied` (the text was replaced by stubs). With `deferred`, the second can come much later than the first.
 - `tool_use_ids` — the tool calls whose results are concerned.
 - `reason` — the agent's words, when it gave any: the first line only, cut at a word boundary to about 200 characters. For the runtime's own evictions, `older than N model calls` or `a newer result of the same call follows`; empty for `duplicate`.
-- `trigger` — who chose the results: `self` (the agent, with `Context op=evict`), `policy` (`tool_results`, by age and size), `duplicate` (a repeated call returned the same text) or `superseded` (a repeated read returned newer text).
+- `trigger` — who chose the results: `self` (the agent, with `Context op=evict`), `policy` (`tool_results`, by age and size), `duplicate` (a repeated call returned the same text), `superseded` (a repeated read returned newer text) or `unload` (the agent, with `Skill op=unload`).
 - `now` — on `requested`, the agent asked for an immediate eviction.
 - `freed_chars` — on `applied`, the characters removed, less the stubs put in their place.

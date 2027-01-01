@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -220,8 +221,10 @@ func Edit(ctx context.Context, root, fence string, req EditRequest) (string, err
 }
 
 // readCapped reads f whole and closes it, refusing a file whose size is over
-// maxBytes before reading any of it.
-func readCapped(f *os.File, maxBytes int64) ([]byte, error) {
+// maxBytes before reading any of it. The size is only what the file said
+// then: it may grow before it is read, and some filesystems (procfs) state 0
+// for a file with content, so the read has the same limit.
+func readCapped(f fs.File, maxBytes int64) ([]byte, error) {
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
@@ -230,7 +233,18 @@ func readCapped(f *os.File, maxBytes int64) ([]byte, error) {
 	if info.Size() > maxBytes {
 		return nil, fmt.Errorf("file size %d exceeds limit %d", info.Size(), maxBytes)
 	}
-	return io.ReadAll(f)
+	limit := maxBytes
+	if limit < math.MaxInt64 {
+		limit++ // one byte more tells a longer file from one at the limit
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, fmt.Errorf("the file holds more than its stated size of %d bytes, and exceeds limit %d", info.Size(), maxBytes)
+	}
+	return b, nil
 }
 
 // Replace replaces oldStr in body with newStr, with MeasureReplace's matching

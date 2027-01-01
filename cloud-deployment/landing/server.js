@@ -42,6 +42,8 @@
 import express from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { STATUS_CODES } from "node:http";
 import { isIP } from "node:net";
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -170,8 +172,68 @@ function principalFor(email) {
   return { tenant: TENANT_PREFIX + createHash("sha256").update(e).digest("hex").slice(0, 12), subject: e };
 }
 
+// Security headers. The page keeps bearer tokens in a browser vault that any
+// script on this origin can open, so only the site's own scripts may run and no
+// other site may frame it. Everything that is not a page gets BASE_CSP.
+const BASE_CSP = "default-src 'none'; frame-ancestors 'none'";
+
+// scriptHashes lists the CSP hash of each inline <script> of a page. Browsers
+// hash the text after newline normalization.
+function scriptHashes(html) {
+  return [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)]
+    .map((m) => `'sha256-${createHash("sha256").update(m[1].replace(/\r\n?/g, "\n")).digest("base64")}'`);
+}
+
+// pageCSP is the policy for one HTML file. The site is bind-mounted and changes
+// without a restart, so the hashes come from the file as it is now, recomputed
+// when its mtime or size changes.
+const pageCSPs = new Map();
+const unreadablePages = new Set(); // logged once each, until they can be read again
+function pageCSP(file, stat) {
+  const version = `${stat.mtimeMs}:${stat.size}`;
+  const known = pageCSPs.get(file);
+  if (known?.version === version) return known.csp;
+  // This runs inside an fs callback, where a throw would end the process. A page
+  // that cannot be read gets no hashes, so none of its inline scripts would run.
+  let hashes = null;
+  try {
+    hashes = scriptHashes(readFileSync(file, "utf8"));
+    unreadablePages.delete(file);
+  } catch (err) {
+    if (!unreadablePages.has(file)) logWarn(`page policy: cannot read ${file}: ${err.code || "error"}`);
+    unreadablePages.add(file);
+  }
+  const csp = [
+    "default-src 'none'",
+    // static.cloudflareinsights.com: the Web Analytics script Cloudflare adds at
+    // the edge (privacy.html names it); it reports to /cdn-cgi or to
+    // cloudflareinsights.com.
+    ["script-src 'self' https://static.cloudflareinsights.com", ...(hashes || [])].join(" "),
+    "connect-src 'self' https://cloudflareinsights.com",
+    // The markup uses style attributes throughout, which a hash cannot allow.
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src https://fonts.gstatic.com",
+    "img-src 'self'",
+    "media-src 'self'",
+    "form-action 'self'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+  if (hashes) pageCSPs.set(file, { version, csp });
+  return csp;
+}
+
 const app = express();
 app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.set({
+    "Content-Security-Policy": BASE_CSP,
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+  });
+  next();
+});
 app.set("trust proxy", true);
 app.use(express.json({ limit: "16kb" }));
 
@@ -948,7 +1010,26 @@ app.get("/healthz", (req, res) => proxyGet(req, res, "/healthz"));
 app.get("/v1/config", (req, res) => proxyGet(req, res, "/v1/config"));
 
 // The static marketing site last (index at /, assets, range-served videos).
-app.use(express.static(WEB_ROOT, { index: "index.html", extensions: ["html"] }));
+app.use(express.static(WEB_ROOT, {
+  index: "index.html",
+  extensions: ["html"],
+  redirect: false, // the redirect page would replace the policy; no directory here has an index
+  setHeaders(res, file, stat) {
+    if (file.endsWith(".html")) res.set("Content-Security-Policy", pageCSP(file, stat));
+  },
+}));
+
+// Express's own 404 and error pages replace the policy with one that allows
+// framing, so these answer instead.
+app.use((_req, res) => res.status(404).type("txt").send("Not Found"));
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  const code = err.status ?? err.statusCode;
+  const status = code >= 400 && code < 600 ? code : 500;
+  if (status >= 500) logWarn(`request failed: ${err.code || err.name || "error"}`);
+  res.set({ ...err.headers, "Content-Security-Policy": BASE_CSP });
+  res.status(status).type("txt").send(STATUS_CODES[status] || "Error");
+});
 
 // Express 5 hands a listen error (EADDRINUSE, EACCES) to this callback instead
 // of throwing it, so without the check the process logs "listening" and exits 0.

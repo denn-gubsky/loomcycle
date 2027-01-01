@@ -149,6 +149,11 @@ type State struct {
 	// more often than its cap allows. Empty = the walk ends there, or asks a
 	// person when its run says so (interrupt_on_cap).
 	OnExhausted string `json:"on_exhausted,omitempty"`
+	// BoardStatus is what a walk bound to a board chunk writes to the chunk's
+	// status when it enters this state, and resumes here from; empty = the
+	// state's id. States may share one: a board has fewer columns than a team
+	// has states. Content-identifying.
+	BoardStatus string `json:"board_status,omitempty"`
 }
 
 // Handler is the "who acts" for a state.
@@ -297,7 +302,22 @@ type Handler struct {
 	// answer is `true`. Nil means DefaultThreshold. A pointer so that a
 	// written 0 is refused instead of read as "not set".
 	Threshold *float64 `json:"threshold,omitempty"`
+
+	// ThreadAs — kind=agent, parallel or consolidator: how the state's agents
+	// receive what was handed to it. ThreadAsPrompt (the default when empty)
+	// puts it in the prompt's text, at {{thread.output}} or as the whole
+	// prompt. ThreadAsUntrusted attaches it after the prompt as an untrusted
+	// block, fenced, for a hand-off that may quote text from outside the team.
+	// It covers the envelope the state's `consolidator` reads too.
+	// Content-identifying: it changes what an agent receives.
+	ThreadAs string `json:"thread_as,omitempty"`
 }
+
+// The values of Handler.ThreadAs.
+const (
+	ThreadAsPrompt    = "prompt"
+	ThreadAsUntrusted = "untrusted"
+)
 
 // StarterSource is what a Starter reads: a channel (the default), reusing
 // Channel op=subscribe's vocabulary rather than inventing a second one, or a
@@ -386,6 +406,13 @@ type Layout struct {
 	// Nodes maps a state id to its position. A state with no entry is
 	// auto-placed by the client.
 	Nodes map[string]NodePos `json:"nodes,omitempty"`
+	// Pattern names the arrangement a canvas applied to get those positions
+	// ("polygon"), so it can keep it when a state is added, and Options are
+	// that arrangement's settings ({"sides": 5}). The names are the client's:
+	// validation checks their form and nothing reads them. Options hold raw
+	// scalars, so a number comes back as it was written.
+	Pattern string                     `json:"pattern,omitempty"`
+	Options map[string]json.RawMessage `json:"options,omitempty"`
 }
 
 // NodePos is one node's canvas position (and optional size).

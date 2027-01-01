@@ -185,9 +185,10 @@ func IsThinkingModel(model string) bool {
 // succeeds and is answered without thinking (served by deepseek-flash), and
 // nothing gates the downgrade target on the listing: the loop swaps the model on
 // a call it already resolved. Returns ("", false) for a non-thinking model
-// (incl. deepseek-chat itself → no infinite downgrade).
-func (d *Driver) NonThinkingSibling(model string) (string, bool) {
-	if !IsThinkingModel(model) {
+// with no effort hint (incl. deepseek-chat itself → no infinite downgrade);
+// a hint turns thinking on for any model (thinkingMode).
+func (d *Driver) NonThinkingSibling(model, effort string) (string, bool) {
+	if !thinkingMode(model, effort) {
 		return "", false
 	}
 	return "deepseek-chat", true

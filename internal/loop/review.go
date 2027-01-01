@@ -261,7 +261,7 @@ func parkForReview(ctx context.Context, opts *RunOptions, messages []providers.M
 		if opts.OnSteer != nil {
 			opts.OnSteer(m)
 		}
-		reResolveForOperatorTurn(ctx, opts, emit)
+		reResolveForOperatorTurn(ctx, opts, messages, emit)
 		return reviewRevise, true
 	}
 	for {

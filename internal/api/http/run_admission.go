@@ -514,12 +514,11 @@ func (a *runAdmission) replaySession() error {
 	// Before the provider is chosen: an image in the history needs a provider
 	// that can take it as much as one in the new input does (runStartCtx).
 	if a.isContinuation {
-		transcript, err := s.store.GetTranscript(a.ctx, a.in.SessionID)
+		var err error
+		a.sessionEvents, a.priorMessages, a.evictions, err = s.continuedHistory(a.ctx, a.in.SessionID)
 		if err != nil {
 			return fmt.Errorf("%w: %v", runner.ErrInternal, err)
 		}
-		a.sessionEvents = transcript
-		a.priorMessages, a.evictions = replayTranscriptEvictions(transcript)
 	}
 	return nil
 }
@@ -757,11 +756,10 @@ func (a *runAdmission) takeSlot() error {
 		}
 		startErr := s.retakeSession(a.ctx, a.sessHold, a.in.SessionID, live, rowID)
 		if startErr == nil && a.isContinuation && a.in.SessionLockAcrossReplicas {
-			if transcript, terr := s.store.GetTranscript(a.ctx, a.in.SessionID); terr != nil {
+			var terr error
+			a.sessionEvents, a.priorMessages, a.evictions, terr = s.continuedHistory(a.ctx, a.in.SessionID)
+			if terr != nil {
 				startErr = fmt.Errorf("%w: %v", runner.ErrInternal, terr)
-			} else {
-				a.sessionEvents = transcript
-				a.priorMessages, a.evictions = replayTranscriptEvictions(transcript)
 			}
 		}
 		if startErr != nil {

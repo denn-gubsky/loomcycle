@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -111,6 +112,48 @@ func TestTeamMember_RevisesOnFeedbackThenCompletes(t *testing.T) {
 	}
 	if res := awaitMember(t, done); res.Status != string(store.RunCompleted) {
 		t.Errorf("member result = %+v, want completed", res)
+	}
+}
+
+// A plain message to a held member is feedback, not an edit of the answer on
+// review: the member takes another turn on it and is held again, and a verdict
+// for the answer shown before the message does not approve the new one.
+func TestTeamMember_MessageWhileHeldIsHeldAgain(t *testing.T) {
+	h := newReviewHarness(t)
+	walkRunID, set := walkUnderReview(t, h, "draft:review")
+	runID, done := startWalkMember(t, h, walkRunID, set, "draft")
+
+	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/input", "application/json", strings.NewReader(`{"text":"cover the rollback"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("message to a held member = %d, want 200", resp.StatusCode)
+	}
+	h.waitHeld(runID, 2)
+	if seen := h.prov.seen(); len(seen) != 2 || seen[1] != "cover the rollback" {
+		t.Errorf("model saw %q, want the message as the next turn", seen)
+	}
+
+	if code, body := h.review(runID, `{"decision":"approve","round":1}`); code != http.StatusConflict {
+		t.Errorf("approving the answer from before the message = %d %s, want 409", code, body)
+	}
+	select {
+	case res := <-done:
+		t.Fatalf("the member went on with an answer nobody approved: %+v", res)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if code, body := h.review(runID, `{"decision":"approve","round":2}`); code != http.StatusOK {
+		t.Fatalf("approve = %d %s", code, body)
+	}
+	res := awaitMember(t, done)
+	if res.Status != string(store.RunCompleted) || !strings.Contains(res.Output, "answer 2") {
+		t.Errorf("member result = %+v, want completed on the approved answer 2", res)
+	}
+	if seen := h.prov.seen(); len(seen) != 2 {
+		t.Errorf("the model was called %d times, want no turn after the approval", len(seen))
 	}
 }
 

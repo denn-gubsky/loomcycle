@@ -388,9 +388,10 @@ const teamDefInputSchema = `{
       "properties": {
         "entry":          {"type": "string", "description": "The entry state id."},
         "max_iterations": {"type": "integer", "description": "Cycle cap of every state without its own (0 = default). On fork, omit it to keep the parent's cap; send 0 to go back to the default."},
-        "states":         {"type": "array", "items": {"type": "object"}, "description": "State nodes: each is {state, handler:{kind, agent|agents, wait?, consolidator?, require_signal?, ...}, max_iterations?, on_exhausted?}. max_iterations: this state's own cycle cap instead of the team's; on_exhausted: the state a walk goes to when the cap is used up, instead of ending with iteration_cap. require_signal: true (consolidator and parallel states, and an agent state with a consolidator) fails the walk when the consolidator's answer has no \"signal: <edge>\" line, instead of advancing on success; set it on any state that approves work. An agent name is a global agent, or \"./<name>\" for one the team declares under local.agents. A starter handler instead carries source ({channel} or {kind:\"document\", path, scope?}), fanout ({agent|agents, per: message|chunk|once, max}), prompt, sink and binds. An input state may set publish ({channel}) to publish the walk's input to that channel as a JSON value; a channel state may set payload:\"raw\" to publish its input as a JSON value instead of the {state, output} envelope. Replaces the parent's states wholesale."},
+        "states":         {"type": "array", "items": {"type": "object"}, "description": "State nodes: each is {state, handler:{kind, agent|agents, wait?, consolidator?, require_signal?, ...}, max_iterations?, on_exhausted?, board_status?}. board_status: what a board-bound walk writes to its chunk's status in this state, and resumes here from, instead of the state id; states may share one, and a walk then resumes at the first listed. max_iterations: this state's own cycle cap instead of the team's; on_exhausted: the state a walk goes to when the cap is used up, instead of ending with iteration_cap. require_signal: true (consolidator and parallel states, and an agent state with a consolidator) fails the walk when the consolidator's answer has no \"signal: <edge>\" line, instead of advancing on success; set it on any state that approves work. handler.thread_as: \"untrusted\" (agent, parallel and consolidator states) attaches what was handed to the state after the prompt as fenced untrusted text, for the state's consolidator too, instead of putting it in the prompt; input_template may then not contain {{thread.output}}. An agent name is a global agent, or \"./<name>\" for one the team declares under local.agents. A starter handler instead carries source ({channel} or {kind:\"document\", path, scope?}), fanout ({agent|agents, per: message|chunk|once, max}), prompt, sink and binds. An input state may set publish ({channel}) to publish the walk's input to that channel as a JSON value; a channel state may set payload:\"raw\" to publish its input as a JSON value instead of the {state, output} envelope. Replaces the parent's states wholesale."},
         "transitions":    {"type": "array", "items": {"type": "object"}, "description": "Edges: each is {from, to, on, max_takes?, on_exhausted?}. max_takes: how often one walk may take the edge; selected once more, the walk goes to the state on_exhausted names, or ends with status transition_cap (interrupt_on_cap asks a person first). Replaces the parent's transitions wholesale."},
         "colors":         {"type": "object", "description": "Presentation-only fills/edge colours. Excluded from the content hash."},
+        "layout":         {"type": "object", "description": "Presentation only, excluded from the content hash: nodes ({state: {x, y, w?, h?}}), and optionally pattern (the name of the arrangement a canvas applied, any name of letters, digits, _ and -) with options (at most 8 settings of it, each a number, boolean or short text). Replaces the parent's layout wholesale."},
         "hooks":          {"type": "object", "description": "The walk's own hooks: {run_end: [entry, ...]}, fired when the walk ends. A state's handler may also carry hooks / tool_hooks, added to every run it starts."},
         "local":          {"type": "object", "properties": {"agents": {"type": "object", "additionalProperties": {"type": "object"}, "description": "The team's own agents, at most 64: name (one segment of A-Z a-z 0-9 _ -, at most 64 characters) → the overlay AgentDef create takes (tier or provider/model, system_prompt, tools, skills, ...). A state runs one as \"./<name>\". Each passes the checks a new agent does, as <team>/<name>; a code-js one must carry code_body. A fork that sends agents replaces the whole list; {} declares none."}, "skills": {"type": "object", "additionalProperties": {"type": "object", "properties": {"body": {"type": "string"}, "description": {"type": "string"}, "tools": {"type": "array", "items": {"type": "string"}}}, "required": ["body"], "additionalProperties": false}, "description": "The team's own skills, at most 64: name (same grammar as an agent's) → {body, description, tools}, what SkillDef create takes. Only the team's own agents can use one, each granted it by listing \"./<name>\" in its skills; they load it with the Skill tool as \"./<name>\". Each passes the checks a new skill does, as <team>/<name>, and its tools must be within each granted agent's tools. A fork that sends skills replaces the whole list and leaves agents alone; {} declares none."}, "channels": {"type": "object", "additionalProperties": {"type": "object"}, "description": "The team's own channels, at most 64: name (one segment of A-Z a-z 0-9 _ -, at most 64 characters) → {scope: tenant|user, default_ttl?, max_messages?, hold?, semantic?, description?} (a ChannelDef's fields; no publisher, period or hooks). Named as \"./<name>\" in channel fields and in the team's own agents' channels. A fork that sends channels replaces the whole list; {} declares none."}, "schedules": {"type": "object", "additionalProperties": {"type": "object", "properties": {"schedule": {"type": "string", "description": "Five-field cron, or a descriptor such as @every 1m or @hourly; at most every 10s. A time zone goes in the expression: CRON_TZ=Europe/Berlin 0 9 * * *."}, "channel": {"type": "string", "description": "One of the team's own channels, as ./<name>."}, "payload": {"description": "Any JSON value, published as the message on every tick (at most 16 KiB). Omitted: a tick {schedule_name, fired_at, delivery, payload: null}."}}, "required": ["schedule", "channel"], "additionalProperties": false}, "description": "The team's own schedules, at most 16: name (same grammar as an agent's) → {schedule, channel, payload?}. Each ticks only while a walk of the team runs — started with the walk, stopped when it ends, skipped while the runtime is paused. No other field is taken (no agent, prompt, credentials, max_fires). A fork that sends schedules replaces the whole list; {} declares none."}, "webhooks": {"type": "object", "additionalProperties": {"type": "object", "properties": {"auth": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["hmac", "bearer", "none"]}, "signing_secret_env": {"type": "string"}, "bearer_token_env": {"type": "string"}, "header": {"type": "string"}, "algorithm": {"type": "string"}, "delivery_id_header": {"type": "string"}}, "additionalProperties": false, "description": "A webhook definition's auth: hmac (the default) needs signing_secret_env, bearer needs bearer_token_env, none is honoured only where the operator allows unauthenticated webhooks. Secrets are env-var NAMES, resolved under the receiver's allowlist."}, "channel": {"type": "string", "description": "One of the team's own channels, as ./<name>."}, "payload_mapping": {"type": "object", "properties": {"user_id": {"type": "string"}}, "additionalProperties": false, "description": "Only user_id: a JSONPath ($, .key and [N]) to the user the message is attributed to. Required when the channel is user-scoped (the message is filed under that user)."}}, "required": ["auth", "channel"], "additionalProperties": false}, "description": "The team's own webhooks, at most 16: name (same grammar as an agent's) → {auth, channel, payload_mapping?}. Each answers POST /v1/_teams/<tenant>/<team>/webhooks/<name> only while a walk of the team runs, publishing the request body once into the channel; otherwise 404. No other field is taken (no agent, delivery, credentials, sync_response, on_complete, tenant_id). Declaring one needs the authority to create a webhook definition. A fork that sends webhooks replaces the whole list; {} declares none."}}, "additionalProperties": false, "description": "What the team declares for itself: agents, skills, channels, schedules and webhooks; any other key is refused."},
         "vars":           {"type": "object", "additionalProperties": {"type": "string"}, "description": "The team's variables: name → default value, read in a state's prompts as ${var.<name>}. Every walk starts with these defaults; run may set a declared one with its own vars. A default is literal text (never expanded; no {{ or }}), at most 4096 bytes, at most 64 variables. A fork that sends vars replaces the whole list; {} declares none."}
@@ -406,11 +407,12 @@ const teamDefInputSchema = `{
     "highlight_state": {"type": "string", "description": "render_diagram: optionally mark this state (e.g. a chunk's current state) with a bold outline."},
     "input":          {"type": "string", "description": "run: the initial input handed to the entry state's agent (the task/prompt the team works on)."},
     "vars":           {"type": "object", "additionalProperties": {"type": "string"}, "description": "run (optional): values for this walk's variables, name → text, read by the team's prompts as ${var.<name>}. Only a name the team's definition declares in its vars is accepted; any other is refused before anything runs, with the declared names. A value given here replaces the team's default for this walk; a vars state, a capture or a starter's binds may still overwrite it as the walk runs. Literal text: never expanded, no {{ or }}, at most 4096 bytes."},
-    "board_chunk_id": {"type": "string", "description": "run (optional): bind the walk to a Document chunk task board. Each state transition persists chunk.status = the current team state (durable progress), and a later run RESUMES from the persisted status. Omit for an ephemeral run (default)."},
+    "board_chunk_id": {"type": "string", "description": "run (optional): bind the walk to a Document chunk task board. Each state transition persists chunk.status = the current team state, or that state's board_status (durable progress), and a later run RESUMES from the persisted status. Omit for an ephemeral run (default)."},
     "board_scope":    {"type": "string", "enum": ["agent","user","tenant"], "description": "run (optional): the Document scope of board_chunk_id (default user). tenant needs the tenant grant in memory_scopes and in sql_scopes, as the Document tool does."},
     "idempotency_key": {"type": "string", "description": "run (optional): makes starting this walk safe to retry. 1 to 200 characters of [A-Za-z0-9:._-]. A second run with the same key, from the same tenant and user, starts nothing and answers with the walk the key already holds, marked deduplicated: true — its run_id and status, and its final_state and final_output once it has ended. A retry of a walk still running is answered at once in every mode; it does not wait for the walk. The answer has no steps: read the walk's member runs for those. The rest of the request is not compared. Not with board_chunk_id (a board-bound walk resumes its stored position) or mode poll."},
     "interrupt_on_cap": {"type": "boolean", "description": "run (optional): when a state hits its iteration cap, or a transition its max_takes, and it declares no on_exhausted, ask a human (Interruption) whether to continue / reroute:<state> / abort instead of returning the iteration_cap or transition_cap outcome. continue gives a state a fresh window and a transition one more take. An unanswered/timed-out/declined ask aborts (still terminates). Default false."},
     "labels":           {"type": "object", "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 128}, "maxProperties": 8, "description": "run (optional): names to find this walk by later, name to value, for example {\"project\": \"p-17\"}. At most 8; a name is lower-case letters, digits, _ . or -, starting with a letter. Fixed once the walk starts, and carried by every run in it (parent_context.labels). A walk started inside another keeps that walk's labels and may only add to them. Everyone who can read the walk sees them: never put a secret in one."},
+    "parent_context":   {"type": "object", "description": "run (optional): the caller's own tracking fields, kept on the walk's run and on every run in it. function_key is the bucket the whole walk's spend is booked under in the usage report (group_by=function_key), for example \"app:project:alpha\"; it grants nothing. A walk started inside a run keeps that run's values: a field it has may not be changed. Any other field of this object is ignored.", "properties": {"function_key": {"type": "string", "maxLength": 256}, "root_agent_run_id": {"type": "string", "maxLength": 256}, "tier_at_run": {"type": "string", "maxLength": 256}}},
     "limits":           {"type": "object", "additionalProperties": false, "description": "run (optional): loop limits for this walk in place of the definition's, higher or lower, each 1 to 1000. A state or transition the team does not have is refused before anything runs. Where a used-up limit leads (on_exhausted) stays the definition's.", "properties": {"max_iterations": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "The cap of every state without its own."}, "states": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1, "maximum": 1000}, "description": "State id to its cap."}, "transitions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"from": {"type": "string"}, "on": {"type": "string"}, "max_takes": {"type": "integer", "minimum": 1, "maximum": 1000}}, "required": ["from", "on", "max_takes"]}, "description": "max_takes of a transition, named by its from and on."}}},
     "mode":             {"type": "string", "enum": ["detach","poll"], "description": "run (optional): omit to wait for the walk and get its trace. \"detach\" returns {run_id, status:\"running\"} immediately and the walk continues in the background, outside your run — use it when you need a handle WHILE the walk runs, to arm a breakpoint, answer a pause, or watch progress. \"poll\" (inside an agent's run) returns {run_id, state:\"running\"} immediately and the walk runs as a background child of your run: you keep working, are told when it ends, read it with op=poll, and your run does not end while it is still running; it is cancelled with your run. Either way the response carries run_id."},
     "notify":           {"type": "boolean", "description": "run with mode poll (optional, default true): add a short note to your next turn when the walk ends. false = no note; you poll. In a run started with wake_on_child_end that is parked for its operator, the walk's end starts that turn at once."},
@@ -466,6 +468,11 @@ type WalkRunSpec struct {
 	// Labels are the walk's: what this start gave, with those of the walk its
 	// starter is in. WalkRun puts them on the walk's run and on every run in it.
 	Labels map[string]string
+	// ParentContext holds the walk's caller-owned tracking fields and no
+	// others: what this start gave, with those of the run it was made in. nil
+	// for none. WalkRun puts them on the walk's run and on every run in it, so
+	// the whole walk is booked under one function_key.
+	ParentContext *store.ParentContext
 	// IdempotencyKey is the caller's idempotency_key, as sent; "" for none.
 	// WalkRun stores it on the walk's run so a second start with it finds
 	// this walk, and returns ErrWalkKeyHeld when another start already has.
@@ -533,6 +540,9 @@ type teamDefInput struct {
 	Limits json.RawMessage `json:"limits,omitempty"`
 	// run: names to find this walk by later, name → value.
 	Labels map[string]string `json:"labels,omitempty"`
+	// run: the caller's tracking fields, function_key among them. The
+	// runtime-owned fields of the same object are dropped.
+	ParentContext *store.ParentContext `json:"parent_context,omitempty"`
 	// run: makes the start safe to retry — a second start with the same key,
 	// by the same tenant and user, starts nothing and answers with this walk.
 	IdempotencyKey string   `json:"idempotency_key,omitempty"`
@@ -1545,7 +1555,8 @@ type teamWalk struct {
 	row        store.TeamDefRow
 	def        teamgraph.Definition // with limits applied
 	limits     *teamgraph.Limits
-	labels     map[string]string // the walk's, inherited ones included
+	labels     map[string]string    // the walk's, inherited ones included
+	callerCtx  *store.ParentContext // caller-owned fields, likewise
 
 	pm          pollMode
 	bg          *tools.Background
@@ -1677,16 +1688,22 @@ func (t *TeamDef) runResolveTeam(ctx context.Context, in teamDefInput, w *teamWa
 		return true, errValidation(fmt.Sprintf("run: %s", err),
 			"send `limits` as {max_iterations, states: {<state>: n}, transitions: [{from, on, max_takes}]}, naming only states and transitions the team has, each number from 1 to 1000"), nil
 	}
+	outer := tools.RunIdentity(ctx).ParentContext
+	callerCtx, err := runident.MergeCallerFields(outer, in.ParentContext)
+	if err != nil {
+		return true, errValidation(fmt.Sprintf("run: %s", err),
+			"send `parent_context` as {function_key, root_agent_run_id, tier_at_run}, each optional and at most 256 bytes; a walk started inside a run keeps the values that run has, so leave those out"), nil
+	}
 	var inherited map[string]string
-	if pc := tools.RunIdentity(ctx).ParentContext; pc != nil {
-		inherited = pc.Labels
+	if outer != nil {
+		inherited = outer.Labels
 	}
 	labels, err := runident.MergeLabels(inherited, in.Labels)
 	if err != nil {
 		return true, errValidation(fmt.Sprintf("run: %s", err),
 			"send `labels` as {name: value}, at most 8, each name lower-case letters, digits, `_`, `.` or `-` starting with a letter, each value 1 to 128 bytes of printable text; a walk started inside another walk keeps that walk's labels and may only add to them"), nil
 	}
-	w.labels = labels
+	w.labels, w.callerCtx = labels, callerCtx
 	w.boardBound, w.boardScope, w.row, w.def, w.limits = boardBound, boardScope, row, def, limits
 	return false, tools.Result{}, nil
 }
@@ -1752,9 +1769,9 @@ func (t *TeamDef) runAdmit(ctx context.Context, in teamDefInput, w *teamWalk) (b
 		if gerr != nil {
 			return true, errResult(fmt.Sprintf("run: board: %s", gerr)), nil
 		}
-		if ok && status != "" {
-			if _, known := teamgraph.StateByID(def, status); known {
-				resumedFrom = status
+		if ok {
+			if st, known := teamgraph.StateOnBoard(def, status); known {
+				resumedFrom = st.ID
 			}
 		}
 	}
@@ -1865,6 +1882,7 @@ func (t *TeamDef) runOpenWalk(ctx context.Context, in teamDefInput, w *teamWalk)
 			InterruptOnCap:   in.InterruptOnCap,
 			Limits:           w.limits,
 			Labels:           w.labels,
+			ParentContext:    w.callerCtx,
 			IdempotencyKey:   in.IdempotencyKey,
 		}
 		if in.DefID != "" {
@@ -1952,7 +1970,11 @@ func (t *TeamDef) runWalkOptions(in teamDefInput, w *teamWalk) {
 			task.State = resumedFrom
 		}
 		opts = append(opts, teamrun.OnEnterState(func(c context.Context, state string) error {
-			if serr := t.Board.SetChunkStatus(c, boardScope, in.BoardChunkID, state); serr != nil {
+			status := state
+			if st, known := teamgraph.StateByID(def, state); known {
+				status = st.StatusOnBoard()
+			}
+			if serr := t.Board.SetChunkStatus(c, boardScope, in.BoardChunkID, status); serr != nil {
 				return fmt.Errorf("board: %w", serr)
 			}
 			return nil

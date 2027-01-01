@@ -1654,6 +1654,11 @@ func (s *Store) GetTranscript(ctx context.Context, sessionID string) ([]store.Ev
 	return out, rows.Err()
 }
 
+// TranscriptRows implements store.Store.
+func (s *Store) TranscriptRows(ctx context.Context, sessionID string, q store.TranscriptQuery) ([]store.Event, error) {
+	return sqlshared.TranscriptRows(ctx, s.shared(), sessionID, q)
+}
+
 // GetRunEventsSince returns a run's events with seq > afterSeq, ordered by seq
 // ascending, capped at limit. Incremental run-scoped read for the interactive
 // SSE tail — indexed on events.run_id like GetLastEventForRun.
@@ -6161,13 +6166,16 @@ func (s *Store) ChannelAckAs(ctx context.Context, key store.ChannelCursorKey, cu
 	now := time.Now().UnixNano()
 	// ON CONFLICT targets uniq_channel_cursors_subscriber (added in
 	// addIndexes; the same columns as the PK) — see the memory upsert
-	// precedent.
+	// precedent. The WHERE only restates the check above, which BEGIN
+	// IMMEDIATE already makes safe from another writer; the postgres twin,
+	// whose transactions do overlap, depends on it.
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO channel_cursors(channel, scope, scope_id, cursor, updated_at, tenant_id, subscriber)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(tenant_id, channel, scope, scope_id, subscriber) DO UPDATE SET
 		    cursor = excluded.cursor,
-		    updated_at = excluded.updated_at`,
+		    updated_at = excluded.updated_at
+		 WHERE excluded.cursor > channel_cursors.cursor`,
 		key.Channel, string(key.Scope), key.ScopeID, cursor, now, key.TenantID, key.Subscriber,
 	); err != nil {
 		return err

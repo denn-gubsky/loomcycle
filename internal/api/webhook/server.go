@@ -1057,8 +1057,8 @@ func (rec *Receiver) spawnSetupErrorResponse(w http.ResponseWriter, err error) {
 		// agent (RFC EZ §1.5): the delivery is refused, not retried — a
 		// resend is refused the same way until the rules change.
 		writeError(w, http.StatusForbidden, "agent_not_allowed", "")
-	case errors.Is(err, runner.ErrBackpressure), errors.Is(err, runner.ErrPerUserQuotaExhausted):
-		// Transient load (global queue / per-user cap) → 503 so a webhook client retries with backoff rather than
+	case errors.Is(err, runner.ErrBackpressure), errors.Is(err, runner.ErrPerUserQuotaExhausted), errors.Is(err, runner.ErrTenantQuotaExhausted):
+		// Transient load (global queue / per-user or per-tenant cap) → 503 so a webhook client retries with backoff rather than
 		// treating it as a permanent failure.
 		writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "")
 	default:

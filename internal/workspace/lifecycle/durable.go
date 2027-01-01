@@ -499,9 +499,10 @@ func (m *Manager) ListParked(ctx context.Context, o Owner) (out []ParkedWorkspac
 
 // EraseDurable removes every durable workspace of user in tenant, pinned or
 // parked, as a discard does (RFC GW P12 ruling Q2: a user's erasure), and
-// returns how many it removed. A worker away removes the directory at its
-// next attach. It is the erasure's: no grant is asked, the operator's
-// erasure is.
+// returns how many are gone, files and row. One whose worker is away is not
+// counted: the worker removes the directory at its next attach. One an
+// attached worker could not remove is an error. It is the erasure's: no
+// grant is asked, the operator's erasure is.
 func (m *Manager) EraseDurable(ctx context.Context, tenantID, userID string) (int, error) {
 	if tenantID == "" && userID == "" {
 		return 0, nil
@@ -525,7 +526,18 @@ func (m *Manager) EraseDurable(ctx context.Context, tenantID, userID string) (in
 			errs = append(errs, err)
 			continue
 		}
-		n++
+		// removeWith leaves the row releasing, with no error, when the
+		// directory is not gone yet; only a row that went was removed.
+		_, err := m.store.WorkspaceGet(ctx, r.TenantID, r.ID)
+		var nf *store.ErrNotFound
+		switch {
+		case errors.As(err, &nf):
+			n++
+		case err != nil:
+			errs = append(errs, err)
+		case m.disp.Attached(r.WorkerID, r.TenantID, r.UserID):
+			errs = append(errs, fmt.Errorf("workspace %s: its worker could not remove it; its files are still there and the removal is tried again", r.ID))
+		}
 	}
 	return n, errors.Join(errs...)
 }

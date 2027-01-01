@@ -122,8 +122,8 @@ type SpawnRunRequest struct {
 
 	// Admission is what the run does when it cannot start at once: "wait"
 	// (the default) queues it, status "queued", until a run slot frees;
-	// "reject" refuses it at once with per_user_quota_exhausted or
-	// backpressure.
+	// "reject" refuses it at once with per_user_quota_exhausted,
+	// per_tenant_quota_exhausted or backpressure.
 	Admission string `json:"admission,omitempty"`
 
 	// Retention: "none" makes this a no-trace run — its content is delivered

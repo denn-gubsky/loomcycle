@@ -181,8 +181,9 @@ GITHUB_EVENT_NAME=pull_request CI_DIFF_BASE=abc123^ CI_DIFF_HEAD=abc123 scripts/
 Every release archive carries `THIRD_PARTY_LICENSES`: the module and version of
 every third-party Go module linked into the binary, their license and notice
 files, then the name, version and license of every npm package bundled into the
-embedded Web UI. `.goreleaser.yaml` runs the script as a `before` hook into
-`bin/release/` (gitignored); the CI `go` job runs its Go half on every Go change.
+embedded Web UI. It writes into `bin/release/` (gitignored): `release.yml` runs
+it in its `release-inputs` job, which has no publish credentials, and
+`.goreleaser.yaml` runs it as a `before` hook in a local build. The CI `go` job runs its Go half on every Go change.
 
 ```sh
 make build-ui                                                     # the Web UI half reads its npm installs

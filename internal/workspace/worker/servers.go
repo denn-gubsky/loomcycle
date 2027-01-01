@@ -221,6 +221,16 @@ func (o *server) stop() bool {
 	return true
 }
 
+// stopForDisk stops the server because its workspace passed its disk quota,
+// and says so where the agent looks for why it ended: its output.
+func (o *server) stopForDisk() {
+	if o.isEnded() {
+		return
+	}
+	_, _ = o.log.Write([]byte("\n[stopped: the workspace passed its disk quota]\n"))
+	o.stop()
+}
+
 // snapshot is the server's info; with tail > 0, its last tail bytes of
 // output too.
 func (o *server) snapshot(tail int) workspace.ServerInfo {
@@ -280,7 +290,7 @@ func (w *worker) serverOp(ctx context.Context, id, real, op string, raw []byte, 
 		}
 		// A server is a command (RFC GW P2 ruling Q2): refused while the
 		// workspace is marked full.
-		return w.commandInQuota(ctx, id, real, func() answer { return w.startServer(ctx, id, real, in, linked) })
+		return w.commandInQuota(ctx, id, real, func(ctx context.Context) answer { return w.startServer(ctx, id, real, in, linked) })
 	case workspace.OpServerStop:
 		var in workspace.ServerStopArgs
 		if a := decodeArgs(raw, &in); a.class != "" {
@@ -408,9 +418,11 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 		}
 		return refuse(workspace.ClassFailed, "the server was stopped while it started")
 	}
+	leave := w.watchDisk(ctx, id, real, srv.stopForDisk)
 	safego.Go(context.WithoutCancel(ctx), "workspace.worker.server-output", func() {
 		_, _ = io.Copy(srv.log, p.Stdout())
 		<-p.Done()
+		leave()
 		srv.endedAt = time.Now().UTC()
 		close(srv.ended)
 		if linked {

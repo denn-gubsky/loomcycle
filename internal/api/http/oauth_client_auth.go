@@ -89,9 +89,14 @@ func oauthClientCredentials(r *http.Request, f map[string]string) (oauthClientCr
 
 // oauthClientAuthenticated checks the request's client authentication
 // against the client's kind, writing the 401 when it fails. A store fault
-// answers 503 and refuses.
-func (s *Server) oauthClientAuthenticated(w http.ResponseWriter, r *http.Request, client config.AppClient, cred oauthClientCred) bool {
+// answers 503 and refuses. countFailure, when not nil, counts a failed attempt
+// before it is answered; false answers 429 instead of saying it was wrong.
+func (s *Server) oauthClientAuthenticated(w http.ResponseWriter, r *http.Request, client config.AppClient, cred oauthClientCred, countFailure func() bool) bool {
 	fail := func(reason, msg string) bool {
+		if countFailure != nil && !countFailure() {
+			oauthTooMany(w)
+			return false
+		}
 		s.recordAuthEvent(audit.Event{Action: "oauth_client_auth_failed", AuthClient: client.ID, AuthReason: reason,
 			SourceAddr: s.clientSource(r)})
 		w.Header().Set("WWW-Authenticate", `Basic realm="loomcycle"`)

@@ -507,63 +507,56 @@ func mergeTuning(cur, next *tuningOverride) *tuningOverride {
 //
 // The run is re-resolved only when its routing record changed since it last
 // resolved — startRouting is the record it started (or resumed) with. Resolving
-// at every turn and comparing with runs.model moved a run that queue-aware
-// routing had sent past a busy first candidate back onto it at its first turn,
-// because a resolution outside a run start never passes a candidate over, and
+// at every turn moved a run that queue-aware routing had sent past a busy first
+// candidate back onto it at its first turn, because a resolution outside a run start never passes a candidate over, and
 // reported that as an operator's change nobody made.
-func (s *Server) reResolveOnOperatorTurnFn(runID, tenantID, userID, agentName, userTier string, restricted bool, startRouting *routingOverride, live *runInterruption) func(context.Context) (providers.Provider, string, string, bool, error) {
+func (s *Server) reResolveOnOperatorTurnFn(runID, tenantID, userID, agentName, userTier string, restricted bool, startRouting *routingOverride, live *runInterruption) func(context.Context) (*loop.OperatorRoute, error) {
 	if s.store == nil {
 		return nil
 	}
 	lastRouting := shapeKey(startRouting)
-	return func(ctx context.Context) (providers.Provider, string, string, bool, error) {
+	return func(ctx context.Context) (*loop.OperatorRoute, error) {
 		run, err := s.store.GetRun(ctx, runID)
 		if err != nil {
-			return nil, "", "", false, err
+			return nil, err
 		}
 		cfg, ok := decodeRunConfig(run.RunConfig)
 		if !ok {
-			return nil, "", "", false, nil
+			return nil, nil
 		}
 		agentDef, found := s.lookupAgent(cfg.withTeamScope(ctx), tenantID, agentName)
 		if !found {
-			return nil, "", "", false, fmt.Errorf("%w: %s", runner.ErrUnknownAgent, agentName)
+			return nil, fmt.Errorf("%w: %s", runner.ErrUnknownAgent, agentName)
 		}
 		s.adoptRunInterruption(live, agentDef, cfg.Interruption)
 		routingKey := shapeKey(cfg.Routing)
 		if routingKey == lastRouting {
-			return nil, "", "", false, nil
+			return nil, nil
 		}
 		eff, err := s.effectiveDef(ctx, tenantID, agentDef, runOverrides{
 			Routing: cfg.Routing, Resources: cfg.Resources, Tuning: cfg.Tuning,
 		})
 		if err != nil {
-			return nil, "", "", false, err
+			return nil, err
 		}
 		providerID, model, effort, err := s.resolveAgentDef(ctx, eff, tenantID, userID, agentName, userTier, restricted)
 		if err != nil {
-			return nil, "", "", false, err
-		}
-		// runs.model records what this run last resolved to, so it is the
-		// comparison that answers "did anything actually move". Reporting a
-		// change that did not happen would put a misleading line in the
-		// transcript.
-		if model == run.Model {
-			lastRouting = routingKey
-			return nil, "", "", false, nil
+			return nil, err
 		}
 		provider, err := s.providerFor(ctx, tenantID, providerID)
 		if err != nil {
-			return nil, "", "", false, err
+			return nil, err
 		}
-		// Settled only once adopted, so a retune that could not be resolved or
-		// reached is tried again at the next turn rather than forgotten.
+		// Settled only here, so a retune that could not be resolved or reached
+		// is tried again at the next turn rather than forgotten. One the loop
+		// refuses is not: the answer would be the same.
 		lastRouting = routingKey
-		if uerr := s.store.SetRunModel(ctx, runID, providerID, model); uerr != nil {
-			slog.Warn("retune: the run adopted a model but its row still names the old one",
-				"run_id", runID, "provider", providerID, "model", model, "row_model", run.Model, "err", uerr)
-		}
-		return provider, model, effort, true, nil
+		return &loop.OperatorRoute{Provider: provider, Model: model, Effort: effort, Adopted: func(ctx context.Context) {
+			if uerr := s.store.SetRunModel(ctx, runID, providerID, model); uerr != nil {
+				slog.WarnContext(ctx, "retune: the run adopted a model but its row still names the old one",
+					"run_id", runID, "provider", providerID, "model", model, "row_model", run.Model, "err", uerr)
+			}
+		}}, nil
 	}
 }
 

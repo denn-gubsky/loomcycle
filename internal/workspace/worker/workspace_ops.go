@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -215,14 +216,15 @@ func (w *worker) exec(ctx context.Context, id, root string, raw []byte, linked b
 // execInQuota runs a command unless the workspace is marked full, then
 // measures the workspace again (RFC GW P2, ruling Q2): a command may write
 // past the quota while it runs, and the next write or command is refused
-// until a measurement finds it back under.
+// until a measurement finds it back under. One still running when the watch
+// finds the workspace past its quota is stopped (disk_watch.go).
 func (w *worker) execInQuota(ctx context.Context, id, real string, raw []byte, linked bool) answer {
-	return w.commandInQuota(ctx, id, real, func() answer { return w.exec(ctx, id, real, raw, linked) })
+	return w.commandInQuota(ctx, id, real, func(ctx context.Context) answer { return w.exec(ctx, id, real, raw, linked) })
 }
 
 // commandInQuota runs run, a command or a kernel's cell, as execInQuota
-// describes.
-func (w *worker) commandInQuota(ctx context.Context, id, real string, run func() answer) answer {
+// describes. run ends what it runs when its context does.
+func (w *worker) commandInQuota(ctx context.Context, id, real string, run func(ctx context.Context) answer) answer {
 	v, err := fsops.OpenVolumeFS(real, "")
 	if err != nil {
 		return refuse(workspace.ClassFailed, "opening the workspace: %v", err)
@@ -242,13 +244,26 @@ func (w *worker) commandInQuota(ctx context.Context, id, real string, run func()
 		}
 		return refuse(workspace.ClassOverQuota, "the workspace holds %d bytes%s, over its quota of %d; remove files before running another command", snap.UsedBytes, about, snap.QuotaBytes)
 	}
-	a := run()
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var stopped atomic.Bool
+	leave := w.watchDisk(ctx, id, real, func() {
+		stopped.Store(true)
+		cancel()
+	})
+	a := run(runCtx)
+	leave()
 	// Measured even when the core stopped waiting: the command may have
 	// written before it was killed.
 	mctx := context.WithoutCancel(ctx)
 	if u, release, err := w.writeLock(mctx, id, v); err == nil {
 		w.measureLocked(mctx, u, v)
+		snap = u.snapshot()
 		release()
+	}
+	// One that had ended by itself when the stop came keeps its result.
+	if stopped.Load() && a.class != "" {
+		return refuse(workspace.ClassOverQuota, "stopped while it ran: the workspace passed its quota of %d bytes, and now holds %d; what it had written stays, so remove files before running another command", snap.QuotaBytes, snap.UsedBytes)
 	}
 	return a
 }

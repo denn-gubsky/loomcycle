@@ -242,9 +242,9 @@ type Server struct {
 	// checks holds the places of the throttled checks in progress on this
 	// replica (authgate_places.go).
 	checks checkPlaces
-	// bodyReadTimeout is how long the body of an unauthenticated POST, or of a
-	// request authMiddleware refuses, may take to arrive (anonymousPost,
-	// authMiddleware); zero is bodydeadline.Default.
+	// bodyReadTimeout is how long the body of a request authMiddleware has not
+	// admitted, or what is left of one after its handler returned, may take to
+	// arrive (bodyDeadline, anonymousPost); zero is bodydeadline.Default.
 	bodyReadTimeout time.Duration
 	// userTokenMaxTTL caps a delegated user token's lifetime
 	// (SetUserTokenMaxTTL); zero = no cap.
@@ -2230,6 +2230,8 @@ func volumeFaultCode(err error) string {
 //     The user has hit their personal cap; they specifically need to
 //     wait. Body carries `user_id` + `cap` so the adapter can surface
 //     it in error messages or rate-limit telemetry.
+//   - `code: "per_tenant_quota_exhausted"` + `Retry-After: 5`. The tenant has
+//     its cap of runs working. Body carries `cap`.
 //   - `code: "backpressure"`. The global queue is full (or timed out).
 //     Operator-wide load signal; back off with longer jitter.
 //   - `code: "provider_concurrency_exhausted"` + `Retry-After: 5`. A request
@@ -2252,6 +2254,18 @@ func writeQuotaError(w http.ResponseWriter, err error) {
 			QueueCapacity int    `json:"queue_capacity,omitempty"`
 			QueuedNow     int    `json:"queued_now,omitempty"`
 		}{"per_user_quota_exhausted", pue.Error(), pue.UserID, pue.Cap, pue.QueueCapacity, pue.QueuedNow})
+		return
+	}
+	var te *concurrency.ErrTenantQuotaExhausted
+	if errors.As(err, &te) {
+		w.Header().Set("Retry-After", "5")
+		writeJSONErrorBody(w, http.StatusTooManyRequests, struct {
+			Code          string `json:"code"`
+			Error         string `json:"error"`
+			Cap           int    `json:"cap"`
+			QueueCapacity int    `json:"queue_capacity,omitempty"`
+			QueuedNow     int    `json:"queued_now,omitempty"`
+		}{te.Code(), te.Error(), te.Cap, te.QueueCapacity, te.QueuedNow})
 		return
 	}
 	var pce *concurrency.ErrProviderConcurrencyExhausted
@@ -4008,9 +4022,10 @@ func (s *Server) Mux() http.Handler {
 	// strips smuggled aliases of a gate's identity header before any
 	// handler can read one. The open-mode guard runs before it: with no
 	// credential, a request a web page sent is refused before anything else
-	// reads it (openmode_guard.go).
+	// reads it (openmode_guard.go). The body deadline is around all of it, so
+	// no answer, a 404 included, waits for ever on a body (bodyDeadline).
 	routes := s.routes()
-	return s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes)))
+	return s.bodyDeadline(s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes))))
 }
 
 // routes is the route table Mux serves.
@@ -7503,6 +7518,17 @@ func (h *childHold) released(status store.RunStatus) {
 //     cancelled member to the walk (builtin.ChildCutError); its row stays
 //     completed.
 func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Prompt, defID string) (teamrun.SpawnResult, error) {
+	// A hand-off the state marked untrusted takes the channel a spawn's
+	// `untrusted` text takes, with the same bound. Set for none too, so nothing
+	// an outer spawn left on ctx can reach this member.
+	var untrusted []tools.UntrustedInput
+	if n := len(p.Untrusted); n > builtin.MaxSpawnUntrustedBytes {
+		return teamrun.SpawnResult{}, fmt.Errorf("sub-agent %q not started: the input handed to its state is %d bytes, over the %d-byte limit for untrusted input (thread_as: untrusted)",
+			name, n, builtin.MaxSpawnUntrustedBytes)
+	} else if n > 0 {
+		untrusted = []tools.UntrustedInput{{Kind: "untrusted", Text: p.Untrusted}}
+	}
+	ctx = tools.WithSpawnUntrusted(ctx, untrusted)
 	// `name` is the team definition's own: "./x" for one of the team's agents,
 	// anything else a global agent — never shadowed by a local of that name.
 	prep, err := s.prepareSubRunValues(ctx, name, nameFromDefinition, p.System, p.Input, defID, false, func(providers.Event) {}, p.Values, p.DataSlots, p.SystemAuthored, p.InputAuthored)
@@ -7769,6 +7795,11 @@ func withUntrustedBlocks(segs []loop.PromptSegment, in []tools.UntrustedInput) [
 		return segs
 	}
 	user := &segs[len(segs)-1] // composeSubRunSegments ends with the user segment
+	// A team state may hand over untrusted text with no prompt of its own. The
+	// empty block would say nothing, and some providers refuse one.
+	if len(user.Content) == 1 && user.Content[0].Text == "" {
+		user.Content = nil
+	}
 	for _, u := range in {
 		user.Content = append(user.Content, loop.PromptContentBlock{Type: "untrusted-block", Kind: u.Kind, Text: u.Text})
 	}
@@ -9144,6 +9175,36 @@ func (s *Server) summarizeHoldingSlot(ctx context.Context, runID string, summari
 	return summary, nil
 }
 
+// compactSummaryCtx is the context a manual compaction's summary call runs
+// under: the run's credentials, identity and cost attribution.
+//
+// RFC AX: compaction summarizes via a provider.Call made OUTSIDE the run loop,
+// so the summary ctx must carry the same credential context a run's loopCtx does
+// (mirrors resume.go). Without WithOperatorKeyAllowed the driver backstop is
+// inert (fail-open) and a restricted run's summary would spend the operator's
+// key — Layer-1 routing above skips PINNED agents, so this Layer-2 stamp is the
+// guarantee; and without the resolver/identity a restricted tenant's OWN key
+// would be ignored (mis-attributed + wrongly refused).
+func (s *Server) compactSummaryCtx(ctx context.Context, run store.Run) context.Context {
+	summCtx := s.withRunCredentials(ctx)
+	summCtx = providers.WithOperatorKeyAllowed(summCtx, !run.OperatorKeyRestricted)
+	// A key the summary resolves comes from no wider a scope than the run's
+	// own calls: a trigger's run may not take its user's own, nor may a
+	// compaction someone other than its user asked for.
+	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: run.TenantID, UserID: run.UserID,
+		CredentialsNoUserScope: run.CredentialsNoUserScope || actingForAnother(ctx, run.TenantID, run.UserID),
+		Retention:              summaryRetention(ctx, run.Retention),
+		// RFC IK: a key lent to the run is the one its summary uses too.
+		CredentialLend: run.CredentialLend,
+		LendEligible:   run.LendEligible,
+		// The summary is charged to the run, so its ledger row carries the
+		// run's function key like the run's own turns (RFC HZ).
+		ParentContext: run.ParentContext})
+	summCtx = tools.WithAgentName(summCtx, run.Agent)
+	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
+	return summCtx
+}
+
 // compactRunWithSource is the shared compaction core. It returns a *compactErr
 // on every failure path (carrying the status/code the HTTP handler maps) and a
 // CompactResult on success — including the Compacted:false "noop" outcome for a
@@ -9326,29 +9387,7 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 				msg: "the compaction was refused: " + gate.Reason}
 		}
 	}
-	// RFC AX: compaction summarizes via a provider.Call made OUTSIDE the run loop,
-	// so the summary ctx must carry the same credential context a run's loopCtx does
-	// (mirrors resume.go). Without WithOperatorKeyAllowed the driver backstop is
-	// inert (fail-open) and a restricted run's summary would spend the operator's
-	// key — Layer-1 routing above skips PINNED agents, so this Layer-2 stamp is the
-	// guarantee; and without the resolver/identity a restricted tenant's OWN key
-	// would be ignored (mis-attributed + wrongly refused).
-	summCtx := s.withRunCredentials(ctx)
-	summCtx = providers.WithOperatorKeyAllowed(summCtx, !run.OperatorKeyRestricted)
-	// A key the summary resolves comes from no wider a scope than the run's
-	// own calls: a trigger's run may not take its user's own, nor may a
-	// compaction someone other than its user asked for.
-	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: run.TenantID, UserID: run.UserID,
-		CredentialsNoUserScope: run.CredentialsNoUserScope || actingForAnother(ctx, run.TenantID, run.UserID),
-		Retention:              summaryRetention(ctx, run.Retention),
-		// RFC IK: a key lent to the run is the one its summary uses too.
-		CredentialLend: run.CredentialLend,
-		LendEligible:   run.LendEligible,
-		// The summary is charged to the run, so its ledger row carries the
-		// run's function key like the run's own turns (RFC HZ).
-		ParentContext: run.ParentContext})
-	summCtx = tools.WithAgentName(summCtx, run.Agent)
-	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
+	summCtx := s.compactSummaryCtx(ctx, run)
 	summary, serr := s.summarizeHoldingSlot(ctx, runID, func() (string, error) {
 		return loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)
 	})
@@ -9359,6 +9398,9 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	if summary == "" {
 		return connector.CompactResult{}, &compactErr{status: http.StatusBadGateway, msg: "summarization produced no text"}
 	}
+	// Names the skills whose text this compaction removes (RFC JN). Added
+	// here so the live push and the stored marker carry the same summary.
+	summary = loop.WithSkillsNote(summary, msgs, cut)
 	keepN := len(msgs) - cut
 	pinned := ""
 	if firstIdx > 0 {

@@ -74,19 +74,20 @@ type KeyedProvider interface {
 // deepseek-reasoner / *-pro reject an assistant turn lacking it with HTTP 400
 // "reasoning_content ... must be passed back to the API".
 //
-// On a cross-provider fallback the history carries assistant turns that have
-// no such state — a different provider produced them, or the loop's reasoning
-// strip zeroed them (incl. the deepseek→other→deepseek-reasoner bounce). The
-// loop calls NonThinkingSibling on the fallback target and, if it downgrades,
+// After a move to another provider the history carries assistant turns that
+// have no such state — a different provider produced them, or the loop's
+// reasoning strip zeroed them (incl. the deepseek→other→deepseek-reasoner
+// bounce) — and a stored conversation may have lost it. The loop calls
+// NonThinkingSibling on the model it is about to use and, if it downgrades,
 // runs the remaining iterations on the non-thinking model rather than letting
 // the request 400. Providers that tolerate a reasoning-less history (Anthropic,
 // Gemini, OpenAI o-series) simply don't implement this interface.
 type ThinkingDowngrader interface {
-	// NonThinkingSibling returns the non-thinking model to use in place of a
-	// thinking-class model that cannot consume a foreign/reasoning-stripped
-	// history, and true; or ("", false) when model is not a thinking-class
-	// model needing a downgrade.
-	NonThinkingSibling(model string) (string, bool)
+	// NonThinkingSibling returns the model that, called without an effort
+	// hint, does not think, and true; or ("", false) when a call of model with
+	// effort does not think as it is. It may return model itself: the hint
+	// alone can be what makes the call think.
+	NonThinkingSibling(model, effort string) (string, bool)
 }
 
 // Capabilities tells the loop what the provider can and can't do, so the loop
@@ -717,10 +718,10 @@ const (
 	// switch from <old> to <new>").
 	EventReasoningInvalidated EventType = "reasoning_invalidated"
 
-	// EventModelDowngraded signals that a cross-provider fallback landed on a
-	// thinking-class model that cannot consume the fallback history, so the
-	// loop swapped it for its non-thinking sibling on that leg (see
-	// ThinkingDowngrader). DeepSeek's deepseek-reasoner / *-pro require
+	// EventModelDowngraded signals that a run came to a thinking-class model
+	// that cannot consume its history — by a fallback, a queue-aware move, an
+	// operator's retune, or by continuing a stored conversation — so the loop
+	// swapped it for its non-thinking sibling (see ThinkingDowngrader). DeepSeek's deepseek-reasoner / *-pro require
 	// provider-produced reasoning_content echoed on every assistant turn and
 	// 400 ("reasoning_content ... must be passed back") on a turn lacking it;
 	// after a switch the history's assistant turns are all reasoning-less (a
@@ -1800,8 +1801,9 @@ type ContextEvictEventInfo struct {
 	// Trigger is who chose the results: "self" (the agent's Context op=evict),
 	// "policy" (context.evict.tool_results, by age and size), "duplicate" (a
 	// repeated call returned the same text; the stub points at the earlier
-	// copy) or "superseded" (a repeated read returned newer text). Replay
-	// builds the stub from it.
+	// copy), "superseded" (a repeated read returned newer text) or "unload"
+	// (the agent's Skill op=unload; the stub names the skill). Replay builds
+	// the stub from it.
 	Trigger string `json:"trigger,omitempty"`
 	// Now, on a "requested" event, records that the agent asked for an
 	// immediate eviction (when:"now"), so a resumed run keeps that wish.
@@ -1939,12 +1941,13 @@ type OverrideInfo struct {
 // EventCallQueued and EventCallAdmitted (RFC EI P3).
 type AdmissionInfo struct {
 	// Reason is why the run or call waits, on EventQueued: "user_cap" (its
-	// user already has its cap of runs active) or "global_cap" (every run slot
-	// of the runtime is taken); on EventCallQueued: "lane" or
+	// user already has its cap of runs active), "tenant_cap" (its tenant has)
+	// or "global_cap" (every run slot of the runtime is taken); on EventCallQueued: "lane" or
 	// "models_in_flight".
 	Reason string `json:"reason,omitempty"`
 	// Position is the run's place when it was queued, 1 being the next to
-	// start. For "user_cap" it counts only the same user's waiting runs. It
+	// start. For "user_cap" it counts only the same user's waiting runs, for
+	// "tenant_cap" the same tenant's on this replica. It
 	// moves as other runs start and end; GET a run for its current place. On
 	// EventCallQueued it is the call's place when it queued.
 	Position int `json:"position,omitempty"`
