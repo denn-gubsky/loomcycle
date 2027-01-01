@@ -106,7 +106,8 @@ type Options struct {
 	hostEgress func(workspace string) http.Handler
 	// euid is this process's effective uid; nil is os.Geteuid. Tests set it.
 	euid func() int
-	// Capacity is the workspaces held at most; default DefaultCapacity.
+	// Capacity is the workspaces in use at most, parked ones not counted;
+	// default DefaultCapacity.
 	Capacity int
 	// IdleStreams is the idle Op streams kept open; default 16, at most 32.
 	IdleStreams int
@@ -420,7 +421,8 @@ type worker struct {
 	// lost are the linked workspaces a previous run of the worker left
 	// running servers in (link_notices.go).
 	lost lostNotices
-	// mu serialises open's capacity check with the directory it makes.
+	// mu serialises open's capacity check with the directory it makes, or
+	// with the parked workspace it puts back in use.
 	mu sync.Mutex
 	// mirrorMu guards mirrorLocks, one lock per mirror (git.go).
 	mirrorMu    sync.Mutex
@@ -434,6 +436,8 @@ type worker struct {
 	links egressLinks
 	// apiWaitForTest, when set, replaces apiAnswerWait. Tests only.
 	apiWaitForTest time.Duration
+	// freeDiskForTest, when set, replaces freeDisk. Tests only.
+	freeDiskForTest func(dir string) (int64, bool)
 	// mech is the checkpoint mechanism probed at start (RFC GW §5.4);
 	// empty copies.
 	mech string
@@ -649,6 +653,7 @@ func (w *worker) removeAll(ids []string, log *slog.Logger) []string {
 			continue
 		}
 		w.dropQuota(id)
+		_ = w.unpark(id)
 		gone = append(gone, id)
 	}
 	if len(gone) > 0 {

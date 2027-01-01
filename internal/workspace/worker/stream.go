@@ -37,6 +37,9 @@ func (w *worker) serveStream(ctx, sctx context.Context, cancel context.CancelFun
 		return finish(ctx, stream, hidePaths(a, false, w.opt.Root), done)
 	}
 	dir, real, a := w.workspaceDir(id)
+	if a.class == "" {
+		a = w.takePlace(id, start.GetOp())
+	}
 	if a.class == "" && start.GetOp() == workspace.OpTunnel {
 		t, done := w.tunnelOp(sctx, cancel, id, real, start, stream)
 		return finish(ctx, stream, hidePaths(t, false, real, dir, w.opt.Root), done)

@@ -398,7 +398,11 @@ func (w *worker) forkOp(ctx context.Context, id, dir string, raw []byte) answer 
 		// step.
 		return w.forkAnswer(ctx, id, dir, workspace.ForkAnswer{Mechanism: w.mechanism()})
 	}
-	if a := w.atCapacity(); a.class != "" {
+	quota := in.DiskQuotaBytes
+	if quota == 0 {
+		quota = workspace.DefaultDiskQuotaBytes
+	}
+	if a := w.atCapacity(quota); a.class != "" {
 		return a
 	}
 	if bad := w.onRoot(in.From, workspace.OpFork); bad != nil {
@@ -411,10 +415,6 @@ func (w *worker) forkOp(ctx context.Context, id, dir string, raw []byte) answer 
 	srcReal, err := filepath.EvalSymlinks(srcDir)
 	if err != nil {
 		return refuse(workspace.ClassFailed, "reading the workspace forked: %v", err)
-	}
-	quota := in.DiskQuotaBytes
-	if quota == 0 {
-		quota = workspace.DefaultDiskQuotaBytes
 	}
 	tmp, err := w.tmpPath("fork")
 	if err != nil {
@@ -435,7 +435,7 @@ func (w *worker) forkOp(ctx context.Context, id, dir string, raw []byte) answer 
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if a := w.atCapacity(); a.class != "" {
+	if a := w.atCapacity(quota); a.class != "" {
 		_ = removeDir(tmp)
 		return a
 	}
@@ -502,18 +502,6 @@ func (w *worker) forkAnswer(ctx context.Context, id, dir string, out workspace.F
 	defer release()
 	out.Usage = u.snapshot()
 	return jsonAnswer(out)
-}
-
-// atCapacity refuses a new workspace on a worker holding its capacity.
-func (w *worker) atCapacity() answer {
-	held, err := w.held()
-	if err != nil {
-		return refuse(workspace.ClassFailed, "listing the workspaces: %v", err)
-	}
-	if len(held) >= w.opt.Capacity {
-		return refuse(workspace.ClassAtCapacity, "this worker holds %d workspaces, its capacity", len(held))
-	}
-	return answer{}
 }
 
 // mechanism is the worker's checkpoint mechanism; a worker that never
