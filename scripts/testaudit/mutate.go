@@ -33,10 +33,9 @@ func (m mutant) apply(src []byte) []byte {
 	return slices.Concat(src[:m.start], []byte(m.text), src[m.end:])
 }
 
-// swaps are the operators replaced by a neighbour: the boundary of a
-// comparison, the other connective, the opposite equality.
+// swaps are the comparisons replaced by a neighbour: one that moves the
+// boundary, or the opposite equality.
 var swaps = map[token.Token]token.Token{
-	token.LAND: token.LOR, token.LOR: token.LAND,
 	token.LSS: token.LEQ, token.LEQ: token.LSS,
 	token.GTR: token.GEQ, token.GEQ: token.GTR,
 	token.EQL: token.NEQ, token.NEQ: token.EQL,
@@ -95,7 +94,15 @@ func fileMutants(name string, src []byte) ([]mutant, error) {
 				}
 			}
 		}
-		negated := map[ast.Expr]bool{}
+		// A condition is fixed, not negated: any test of the ordinary path
+		// notices a negated guard, but only the guard's own test notices that
+		// it never fires. It is still evaluated, for the same reason as above.
+		fixed := map[ast.Expr]bool{}
+		fix := func(cond ast.Expr) {
+			fixed[cond] = true
+			add(cond.Pos(), cond.End(), "always true", "(("+textOf(cond)+") || true)")
+			add(cond.Pos(), cond.End(), "always false", "(("+textOf(cond)+") && false)")
+		}
 		ast.Inspect(decl, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.GenDecl:
@@ -107,15 +114,33 @@ func fileMutants(name string, src []byte) ([]mutant, error) {
 			case *ast.CommClause:
 				drop(n.Body)
 			case *ast.IfStmt:
-				negated[n.Cond] = true
-				add(n.Cond.Pos(), n.Cond.End(), "negate if", "!("+textOf(n.Cond)+")")
+				fix(n.Cond)
+			case *ast.SwitchStmt:
+				if n.Tag == nil {
+					for _, clause := range n.Body.List {
+						for _, cond := range clause.(*ast.CaseClause).List {
+							fix(cond)
+						}
+					}
+				}
 			case *ast.BinaryExpr:
+				if n.Op == token.LAND || n.Op == token.LOR {
+					neutral := " || true)"
+					if n.Op == token.LOR {
+						neutral = " && false)"
+					}
+					for _, side := range []ast.Expr{n.X, n.Y} {
+						text := textOf(side)
+						firstLine, _, _ := strings.Cut(text, "\n")
+						add(side.Pos(), side.End(), "without "+firstLine, "(("+text+")"+neutral)
+					}
+				}
 				to, ok := swaps[n.Op]
 				if n.Op == token.ADD && isInt(n.Y) {
 					to, ok = token.SUB, true
 				}
-				// Swapping == in `if a == b` is the negated if again.
-				if (n.Op == token.EQL || n.Op == token.NEQ) && negated[n] {
+				// Fixing `a == b` both ways already asks more than swapping it.
+				if (n.Op == token.EQL || n.Op == token.NEQ) && fixed[n] {
 					ok = false
 				}
 				if ok {

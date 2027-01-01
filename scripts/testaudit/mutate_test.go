@@ -32,7 +32,7 @@ func f(a, b int, log logger) bool {
 	default:
 		panic("no")
 	}
-	return a == b
+	return a == b || on
 }
 `
 
@@ -51,21 +51,27 @@ func TestFileMutants_MakesEachKindOnceAndEveryOneParses(t *testing.T) {
 		got = append(got, fmt.Sprintf("%d %s: %s", m.line, m.op, line))
 	}
 	slices.Sort(got)
-	// Not here: the constant, := and i++, the log line, the panic, and == to
-	// != on line 8, which the negated if already is.
+	// Not here: the constant, := and i++, the log line, the panic, and the
+	// swaps of == and != where the whole condition is fixed.
 	want := []string{
 		"11 < to <=: for i := 0; i <= a; i++ {",
-		"12 && to ||: if a > 1 || !ready {",
+		"12 without a > 1: if ((a > 1) || true) && !ready {",
+		"12 without !ready: if a > 1 && ((!ready) || true) {",
 		"12 > to >=: if a >= 1 && !ready {",
-		"12 negate if: if !(a > 1 && !ready) {",
+		"12 always true: if ((a > 1 && !ready) || true) {",
+		"12 always false: if ((a > 1 && !ready) && false) {",
 		"13 drop continue: if false { continue }",
 		"15 drop call: if false { g(a) }",
-		"19 != to ==: case a == 2:",
+		"19 always true: case ((a != 2) || true):",
+		"19 always false: case ((a != 2) && false):",
 		"20 drop assignment: if false { ready = true }",
 		"20 true to false: ready = false",
-		"24 == to !=: return a != b",
+		"24 == to !=: return a != b || on",
+		"24 without a == b: return ((a == b) && false) || on",
+		"24 without on: return a == b || ((on) && false)",
 		"5 false to true: var ready = true",
-		"8 negate if: if !(a == b) {",
+		"8 always true: if ((a == b) || true) {",
+		"8 always false: if ((a == b) && false) {",
 		"9 + to -: a = b - 1",
 		"9 drop assignment: if false { a = b + 1 }",
 	}

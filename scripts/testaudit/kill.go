@@ -118,11 +118,11 @@ func (a *auditor) judgeOne(ctx context.Context, s *suite, m mutant, limit int) (
 	o.by, o.verdict, err = catchers(tests, limit, func(tests []string) (runResult, error) {
 		// A mutant that hangs costs this much for each test that hangs, so
 		// the margin is small, yet wide enough for a busy machine.
-		limit := 5 * time.Second
+		timeout := 5 * time.Second
 		for _, t := range tests {
-			limit += 3 * s.alone[t]
+			timeout += 3 * s.alone[t]
 		}
-		return runTests(ctx, bin, s.dir, tests, limit)
+		return runTests(ctx, bin, s.dir, tests, timeout)
 	})
 	return o, err
 }

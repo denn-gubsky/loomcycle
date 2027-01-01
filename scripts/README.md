@@ -221,8 +221,8 @@ go run ./scripts/testaudit compare -before "$(git merge-base origin/main HEAD)" 
   ref (checked out in a temporary worktree, removed at the end and on Ctrl-C).
   It refuses when the package's product code differs between the two.
 
-A mutant is a copy of one product file with one small change: a negated `if`, a
-shifted comparison, a call or assignment switched off. It is given to `go test`
+A mutant is a copy of one product file with one small change: a condition that
+always or never holds, a shifted comparison, a call or assignment switched off. It is given to `go test`
 as an overlay, so the tree is not written to. A mutant that hangs or panics
 counts as caught, by the tests that do so in a process of their own. Tests that
 fail, skip or are flaky on unchanged code are named and left out. Nested modules
