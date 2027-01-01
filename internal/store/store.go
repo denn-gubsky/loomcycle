@@ -1970,6 +1970,7 @@ type Store interface {
 	EventStore
 	UsageStore
 	TokenLimitStore
+	WalkGroupStore
 	RetentionStore
 	UserStore
 	SubjectTraceStore
@@ -2516,6 +2517,9 @@ type PendingRunStore interface {
 	// single-replica store) created before startedBefore, since a restart ends
 	// every wait. Oldest first, the order they queued in.
 	ListQueuedRuns(ctx context.Context, replicaID string, startedBefore time.Time) ([]QueuedRun, error)
+	// GetQueuedRun returns one queued run with its stored request;
+	// ErrRunNotQueued when it is no longer queued, *ErrNotFound for none.
+	GetQueuedRun(ctx context.Context, runID string) (QueuedRun, error)
 	// FailQueuedRun fails a queued run a restart cannot start again: reason is
 	// the error recorded, stop_reason "restarted", and its idempotency keys
 	// are released so a caller's retry runs the work. ErrRunNotQueued when the

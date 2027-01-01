@@ -165,6 +165,26 @@ func runsSection() schemaPlan {
 			updated_by  TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (tenant_id, scope, scope_id)
 		)`,
+		// RFC JR: walk groups and the places their walks hold. See postgres
+		// migration 0204, which these mirror.
+		`CREATE TABLE IF NOT EXISTS walk_groups (
+			tenant_id   TEXT NOT NULL DEFAULT '',
+			name        TEXT NOT NULL,
+			max_running INTEGER NOT NULL CHECK (max_running >= 1),
+			updated_at  INTEGER NOT NULL,
+			updated_by  TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, name)
+		)`,
+		`CREATE TABLE IF NOT EXISTS walk_places (
+			seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+			run_id      TEXT NOT NULL UNIQUE,
+			tenant_id   TEXT NOT NULL DEFAULT '',
+			group_name  TEXT NOT NULL,
+			chunk_scope TEXT NOT NULL DEFAULT '',
+			chunk_id    TEXT NOT NULL DEFAULT '',
+			waited      INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS walk_places_group ON walk_places(tenant_id, group_name, seq)`,
 		// Month-to-date usage a snapshot restore carried in, per (tenant, user,
 		// month). Budget state only: the tracker adds it to the ledger aggregate,
 		// and no usage report reads it. month is the unix-nano UTC month start.

@@ -15,7 +15,7 @@ import (
 // store.Store interface for the contract of each operation.
 
 func (s *Store) CreateQueuedRun(ctx context.Context, sessionID string, identity store.RunIdentity) (store.Run, error) {
-	return s.createRun(ctx, sessionID, identity, store.RunQueued, nil)
+	return s.createRun(ctx, nil, sessionID, identity, store.RunQueued, nil)
 }
 
 func (s *Store) QueueConfiguredRun(ctx context.Context, runID string, draft json.RawMessage) error {
@@ -33,7 +33,7 @@ func (s *Store) QueueConfiguredRun(ctx context.Context, runID string, draft json
 }
 
 func (s *Store) StartQueuedRun(ctx context.Context, runID string, identity store.RunIdentity) (store.Run, error) {
-	n, err := s.startRun(ctx, runID, identity, store.RunQueued, nil)
+	n, err := s.startRun(ctx, s.db, runID, identity, store.RunQueued, nil)
 	if err != nil {
 		return store.Run{}, err
 	}
@@ -107,6 +107,22 @@ func (s *Store) ListQueuedRuns(ctx context.Context, _ string, startedBefore time
 		out = append(out, q)
 	}
 	return out, nil
+}
+
+func (s *Store) GetQueuedRun(ctx context.Context, runID string) (store.QueuedRun, error) {
+	run, err := s.GetRun(ctx, runID)
+	if err != nil {
+		return store.QueuedRun{}, err
+	}
+	var input sql.NullString
+	err = s.db.QueryRowContext(ctx, `SELECT queued_input FROM runs WHERE id = ? AND status = ?`, runID, string(store.RunQueued)).Scan(&input)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.QueuedRun{}, store.ErrRunNotQueued
+	}
+	if err != nil {
+		return store.QueuedRun{}, err
+	}
+	return store.QueuedRun{Run: run, Input: json.RawMessage(input.String)}, nil
 }
 
 func (s *Store) FailQueuedRun(ctx context.Context, runID, reason string) error {
