@@ -111,32 +111,21 @@ section describes the token-vault mode (`auth_gate: false`).
   that calls `POST /v1/_operatortokendef` (`op: "create"`) using the admin
   token from the environment, scoped `substrate:tenant runs:create` and bound
   to the caller's `(tenant, subject)`. Enforce the quota server-side too.
-- The handoff. `handoff(token)` opens `app.loomcycle.cloud` and posts the
-  bearer to it origin-pinned, retrying until the app acks
-  `loomcycle.login.ok`. The Web UI needs ~10 lines on boot to listen:
+- The handoff. `signIn(window, token)` posts the bearer, origin-pinned, to the
+  `app.loomcycle.cloud/ui/login` window the click opened, retrying until the app
+  acks `loomcycle.login.ok`. The app accepts it only from an origin in its
+  `auth.login_origins`. When the browser blocks the window, or no ack arrives in
+  8 seconds, the page says so and asks the person to allow pop-ups and try
+  again, or to paste the token on the app's login page.
 
-  ```js
-  addEventListener('message', (e) => {
-    if (e.origin !== 'https://loomcycle.cloud') return;
-    if (e.data?.type !== 'loomcycle.login') return;
-    storeBearer(e.data.token);
-    e.source.postMessage({ type: 'loomcycle.login.ok' }, e.origin);
-  });
-  ```
+### Never put the token in a URL
 
-### Do not use `?token=` or `?login=`
-
-A query param lands in browser history, the `Referer` header, and every
-Cloudflare and nginx access log. loomcycle's own README rejects it. Ranked
-alternatives:
-
-1. **`postMessage`** — implemented here. Token never touches a URL.
-2. **Fragment** (`/#login=<token>`) — fragments are not sent to the server, so
-   proxy logs stay clean; still lands in history, so `history.replaceState` it
-   away immediately. Good fallback when the popup is blocked.
-3. **One-time exchange code** — Worker stores the token in KV under a random
-   30-second single-use code; the redirect carries only the code; the app POSTs
-   code → token. Zero exposure, works without a window handle.
+Not as `?token=` or `?login=`, not as a fallback either: a query parameter lands
+in browser history and in every Cloudflare and nginx access log, and the runtime
+ignores `/ui?token=` (it redirects to the login page). A fragment stays out of
+the logs but still lands in history. `postMessage` is the only handoff; if a path
+without a window handle is ever needed, use a one-time exchange code (a random
+30-second single-use code in the redirect, which the app POSTs to get a session).
 
 ### Worth adding
 
