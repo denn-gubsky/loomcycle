@@ -393,22 +393,7 @@ func (s *Semaphore) positionLocked(w *semWaiter) int {
 			break
 		}
 	}
-	ahead := len(s.admitted) + idx
-	seen := false
-	for _, rb := range s.queue.ring {
-		if rb == b {
-			seen = true
-			continue
-		}
-		n := rb.size()
-		if !seen {
-			n = min(n, idx+1) // served in the same round as w, before it
-		} else {
-			n = min(n, idx)
-		}
-		ahead += n
-	}
-	return ahead + 1
+	return len(s.admitted) + s.queue.turns.ahead(w.key.tenant, b, idx, (*semBucket).size) + 1
 }
 
 func (s *Semaphore) track(w *semWaiter) {

@@ -1072,7 +1072,7 @@ mcp_servers: {}
 # Caps total in-flight runs across all agents. A run above the cap is
 # accepted as a QUEUED run (status "queued", a `queued` event) and starts
 # when a slot frees; it never times out. Waiting runs are served
-# round-robin across (tenant, user). Past max_queue_depth waiting runs a
+# round-robin across tenants, then their users. Past max_queue_depth waiting runs a
 # new one gets HTTP 429 with code:"backpressure". A caller that would
 # rather be refused than wait sends `admission: "reject"`.
 concurrency:

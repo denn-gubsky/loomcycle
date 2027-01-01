@@ -126,7 +126,7 @@ providers:
 | `model_switch_max_wait_ms` | How long a waiting model can be held off by new calls to the models in flight: after this long those queue behind it, so it gets its turn. Default `30000`; only meaningful with `max_models_in_flight`. |
 | `models_in_flight_exempt_kinds` | Kinds of model (`chat` / `decision` / `embedder` / `image_generator` / `audio_generator`) that `max_models_in_flight` does not count and never holds back; their own lane still caps them. Setting it without `max_models_in_flight` is refused at load. |
 
-Waiting calls are served round-robin across (tenant, user), so one user's fan-out cannot hold a lane against everyone else.
+Waiting calls are served round-robin across tenants, then across a tenant's users, so neither one user's fan-out nor a tenant with many users can hold a lane against everyone else.
 
 **Ollama: one model at two context sizes is two models.** Ollama loads a model at one `num_ctx`; the same model requested at another size is reloaded (about 10 s measured) and loses its prompt cache. `max_models_in_flight` counts `model@num_ctx`, so the two do not compute together — and the driver logs a warning, once per combination, when an agent's `max_context_tokens` differs from the provider's pinned `num_ctx`. Set them to the same value.
 

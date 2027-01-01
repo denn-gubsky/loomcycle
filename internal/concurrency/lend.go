@@ -44,8 +44,9 @@ import (
 // does not go ahead of new runs: one person may wake as many chats as they
 // like at once. It takes its user's turn in the round-robin queue new runs
 // wait in, alternating there with that user's own new runs. So of the slots
-// that go to that queue, while N users wait each gets one in every N, and a
-// user's oldest woken run and oldest new run each start within 2N.
+// that go to that queue, while T tenants wait each gets one in every T; with N
+// of its users waiting each of them gets one in every T×N, and a user's oldest
+// woken run and oldest new run each start within 2×T×N.
 //
 // Work beside the run's own goroutine that computes under its slot (a workspace
 // program's model call) takes it with Hold: the slot is not lent while such
