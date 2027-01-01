@@ -625,6 +625,9 @@ func (s *OperatorTokenDef) rotateRow(ctx context.Context, prior store.OperatorTo
 	}()
 	created, err := s.Store.OperatorTokenDefCreate(ctx, row)
 	if err != nil {
+		// An insert can commit and still report an error, a cancelled call
+		// or a lost connection.
+		s.dropUnconfirmedReplacement(ctx, row)
 		return errResult(fmt.Sprintf("rotate: %s", err)), nil
 	}
 	grace := s.grace()
@@ -638,17 +641,17 @@ func (s *OperatorTokenDef) rotateRow(ctx context.Context, prior store.OperatorTo
 		retireOldAt = prior.RetiredAt.UTC()
 	}
 	// The replacement stands in for prior, unless another caller retired it
-	// since: then prior is the admin token left, and keeps its life. A prior
-	// with an expiry was never a standing token, nor is its replacement, so
-	// there is nothing to keep.
-	kept := true
-	if prior.ExpiresAt.IsZero() {
-		kept, err = s.endToken(ctx, prior, retireOldAt)
-	} else {
-		err = s.Store.OperatorTokenDefSetRetiredAt(ctx, prior.DefID, retireOldAt)
-	}
+	// since: then prior is the admin token left, and keeps its life.
+	kept, err := s.endRotated(ctx, prior, retireOldAt)
 	if err != nil {
-		return errResult(fmt.Sprintf("rotate: retire prior: %s", err)), nil
+		stands, wErr := s.withdrawReplacement(ctx, prior, created, retireOldAt)
+		if wErr != nil {
+			return errResult(fmt.Sprintf("rotate: retire prior: %s; the replacement %q could not be withdrawn and nobody has its secret: retire it by def_id", err, created.DefID)), nil
+		}
+		if !stands {
+			return errResult(fmt.Sprintf("rotate: retire prior: %s", err)), nil
+		}
+		kept = true
 	}
 	if !kept {
 		return errResult(fmt.Sprintf("rotate: the replacement %q was retired before the rotation finished, and token %q is the last admin-scoped token, so it stays live; rotate it again", created.DefID, prior.DefID)), nil
@@ -664,6 +667,65 @@ func (s *OperatorTokenDef) rotateRow(ctx context.Context, prior store.OperatorTo
 	resp["rotated_from"] = prior.DefID
 	resp["prior_retires_at"] = retireOldAt.Format(time.RFC3339Nano)
 	return okJSON(resp)
+}
+
+// endRotated is endToken for the two rows of a rotation. A token with an expiry
+// was never a standing one, nor is its replacement, so the last-admin guard has
+// nothing to keep.
+func (s *OperatorTokenDef) endRotated(ctx context.Context, row store.OperatorTokenDefRow, t time.Time) (bool, error) {
+	if row.ExpiresAt.IsZero() {
+		return s.endToken(ctx, row, t)
+	}
+	return true, s.Store.OperatorTokenDefSetRetiredAt(ctx, row.DefID, t)
+}
+
+// rotationCleanupTimeout bounds the store calls that undo a failed rotation.
+const rotationCleanupTimeout = 10 * time.Second
+
+// rotationCleanupCtx outlives the caller's cancel, which may be what made the
+// rotation fail.
+func rotationCleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), rotationCleanupTimeout)
+}
+
+// withdrawReplacement retires created, the replacement of a rotation that
+// could not give prior its end: nobody was shown its secret, so left alone it
+// would stay valid, and count as an admin token, for ever.
+//
+// It reports true, having changed nothing, when the rotation stands after all
+// and the caller must get the secret: the write that ends prior can commit and
+// still report an error, and withdrawing the replacement too would leave the
+// token's owner with neither. The last-admin guard gives the same answer when
+// prior was revoked meanwhile and the replacement is the admin token left.
+func (s *OperatorTokenDef) withdrawReplacement(ctx context.Context, prior, created store.OperatorTokenDefRow, retireOldAt time.Time) (bool, error) {
+	ctx, cancel := rotationCleanupCtx(ctx)
+	defer cancel()
+	// A store may keep the time less precisely than it was given.
+	latest := retireOldAt.Add(time.Millisecond)
+	if row, err := s.Store.OperatorTokenDefGet(ctx, prior.DefID); err == nil && !row.RetiredAt.IsZero() && !row.RetiredAt.After(latest) {
+		return true, nil
+	}
+	retired, err := s.endRotated(ctx, created, time.Now().UTC())
+	if err != nil {
+		slog.ErrorContext(ctx, "a failed token rotation left a live replacement whose secret nobody has; retire it",
+			"def_id", created.DefID, "tenant", created.TenantID, "err", err)
+		return false, err
+	}
+	return !retired, nil
+}
+
+// dropUnconfirmedReplacement retires row, a replacement whose insert reported
+// an error, in case it was stored. prior is untouched at this point, so no
+// guard is needed.
+func (s *OperatorTokenDef) dropUnconfirmedReplacement(ctx context.Context, row store.OperatorTokenDefRow) {
+	ctx, cancel := rotationCleanupCtx(ctx)
+	defer cancel()
+	err := s.Store.OperatorTokenDefSetRetiredAt(ctx, row.DefID, time.Now().UTC())
+	var nf *store.ErrNotFound
+	if err != nil && !errors.As(err, &nf) {
+		slog.ErrorContext(ctx, "a failed token rotation may have left a live replacement whose secret nobody has; retire it if it exists",
+			"def_id", row.DefID, "tenant", row.TenantID, "err", err)
+	}
 }
 
 // heldToMinter is r held to the restrictions of the credential minting it,
