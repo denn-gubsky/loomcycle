@@ -1,8 +1,11 @@
 package a2a
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -128,16 +131,152 @@ func TestExecutor_FollowupToADeletedRunFailsAndEndsIt(t *testing.T) {
 	}
 }
 
+// resumeWith sends one follow-up to task-i, which must be parked, and returns
+// the status it ends with.
+func resumeWith(t *testing.T, ex *Executor, part *a2asdk.Part) a2asdk.TaskStatus {
+	t.Helper()
+	events, _ := collect(ex.Execute(context.Background(), &a2asrv.ExecutorContext{
+		TaskID:     "task-i",
+		StoredTask: &a2asdk.Task{ID: "task-i"},
+		Message:    a2asdk.NewMessage(a2asdk.MessageRoleUser, part),
+	}))
+	last, ok := events[len(events)-1].(*a2asdk.TaskStatusUpdateEvent)
+	if !ok {
+		t.Fatalf("last event = %#v, want a status update", events[len(events)-1])
+	}
+	return last.Status
+}
+
+// parkedExecutor is an executor with task-i parked on a Yes/No question;
+// stopped reports whether the waiting run was stopped.
+func parkedExecutor(intrs *fakeInterruptStore) (ex *Executor, stopped *bool) {
+	row := store.InterruptRow{InterruptID: "intr-1", Options: []byte(`["Yes","No"]`)}
+	intrs.row, intrs.pending = row, []store.InterruptRow{row}
+	runs := &fakeRuns{byAgentID: map[string]store.Run{
+		"task-i": {ID: "run-i", AgentID: "task-i", Status: store.RunCompleted, StopReason: "end_turn"},
+	}}
+	ex = NewExecutor(&fakeRunner{}, &fakeConnector{}, runs, "qa-agent").
+		WithInterruptionBridge(NewInterruptResolver(intrs, nil))
+	// The run ends as soon as it is re-attached to.
+	out, done := make(chan providers.Event), make(chan struct{})
+	close(out)
+	close(done)
+	var runErr error
+	stopped = new(bool)
+	ex.parks.put("task-i", &parkedRun{out: out, done: done, runErrPtr: &runErr, agentID: "task-i", cancel: func() { *stopped = true }})
+	return ex, stopped
+}
+
+// TestExecutor_TooManyRefusedFollowupsFailTheTask: the SDK keeps every message
+// of a live task, so a peer cannot send refused ones without end.
+func TestExecutor_TooManyRefusedFollowupsFailTheTask(t *testing.T) {
+	ex, stopped := parkedExecutor(&fakeInterruptStore{})
+	for i := range maxRefusedFollowups {
+		if st := resumeWith(t, ex, a2asdk.NewTextPart("Maybe")); st.State != a2asdk.TaskStateInputRequired || *stopped {
+			t.Fatalf("refusal %d: state %s, run stopped %v; want INPUT_REQUIRED and the run waiting", i+1, st.State, *stopped)
+		}
+	}
+	if st := resumeWith(t, ex, a2asdk.NewTextPart("Maybe")); st.State != a2asdk.TaskStateFailed {
+		t.Errorf("refusal %d: state %s, want FAILED", maxRefusedFollowups+1, st.State)
+	}
+	if !*stopped {
+		t.Error("the run of the failed task was left waiting")
+	}
+	if _, ok := ex.parks.take("task-i"); ok {
+		t.Error("the park of the failed task was kept")
+	}
+}
+
+// TestExecutor_RefusedFollowupToAnExpiredParkFailsTheTask: with no other run
+// parking, nothing reaps a park past its TTL, so a refused follow-up must not
+// put one back.
+func TestExecutor_RefusedFollowupToAnExpiredParkFailsTheTask(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	nowFunc = func() time.Time { return base }
+	defer func() { nowFunc = time.Now }()
+	ex, stopped := parkedExecutor(&fakeInterruptStore{})
+
+	nowFunc = func() time.Time { return base.Add(defaultParkTTL) }
+	if st := resumeWith(t, ex, a2asdk.NewTextPart("Maybe")); st.State != a2asdk.TaskStateInputRequired || *stopped {
+		t.Fatalf("within the TTL: state %s, run stopped %v; want INPUT_REQUIRED and the run waiting", st.State, *stopped)
+	}
+	nowFunc = func() time.Time { return base.Add(defaultParkTTL + time.Second) }
+	if st := resumeWith(t, ex, a2asdk.NewTextPart("Maybe")); st.State != a2asdk.TaskStateFailed || !*stopped {
+		t.Errorf("past the TTL: state %s, run stopped %v; want FAILED and the run stopped", st.State, *stopped)
+	}
+	if _, ok := ex.parks.take("task-i"); ok {
+		t.Error("the expired park was kept")
+	}
+}
+
+// TestExecutor_FollowupStoreFaultIsLoggedNotSentToThePeer: a store error can
+// name hosts and tables; it goes to the server's log, and the peer is told only
+// what failed. The log never holds the message text.
+func TestExecutor_FollowupStoreFaultIsLoggedNotSentToThePeer(t *testing.T) {
+	for name, fault := range map[string]func(*Executor, *fakeInterruptStore, error){
+		"run lookup":       func(ex *Executor, _ *fakeInterruptStore, err error) { ex.runs = &faultyRuns{err: err} },
+		"question lookup":  func(_ *Executor, s *fakeInterruptStore, err error) { s.listErr = err },
+		"recording answer": func(_ *Executor, s *fakeInterruptStore, err error) { s.resolveErr = err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(prev)
+			intrs := &fakeInterruptStore{}
+			ex, _ := parkedExecutor(intrs)
+			fault(ex, intrs, errors.New("dial db-internal refused"))
+
+			st := resumeWith(t, ex, a2asdk.NewTextPart("Yes"))
+			if st.State != a2asdk.TaskStateInputRequired || st.Message == nil {
+				t.Fatalf("status = %+v, want INPUT_REQUIRED with a reason", st)
+			}
+			if got := st.Message.Parts[0].Text(); strings.Contains(got, "db-internal") {
+				t.Errorf("the store error was sent to the peer: %q", got)
+			}
+			if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "db-internal") || strings.Contains(logs.String(), "Yes") {
+				t.Errorf("want one warning with the store error and without the message text, got:\n%s", logs.String())
+			}
+		})
+	}
+}
+
+// TestExecutor_AnswerToAQuestionJustClosedFollowsTheRun: another answer or the
+// timeout can close the question between reading and answering it. The run is no
+// longer waiting, so the task follows it to its end.
+func TestExecutor_AnswerToAQuestionJustClosedFollowsTheRun(t *testing.T) {
+	ex, stopped := parkedExecutor(&fakeInterruptStore{resolveErr: store.ErrInterruptAlreadyTerminal})
+	if st := resumeWith(t, ex, a2asdk.NewTextPart("Yes")); st.State != a2asdk.TaskStateCompleted || *stopped {
+		t.Errorf("state %s, run stopped %v; want the run's own COMPLETED", st.State, *stopped)
+	}
+}
+
+// TestExecutor_RefusalReasonIsBounded: the refusal quotes the answer, and the
+// task keeps the refusal.
+func TestExecutor_RefusalReasonIsBounded(t *testing.T) {
+	ex, _ := parkedExecutor(&fakeInterruptStore{})
+	st := resumeWith(t, ex, a2asdk.NewTextPart(strings.Repeat("x", 1<<20)))
+	if st.Message == nil || len(st.Message.Parts[0].Text()) > 2*maxRefusalRunes {
+		t.Error("a refused answer came back in full in the refusal")
+	}
+}
+
 // TestParkRegistry_RestoreKeepsTheParkTime: follow-ups that never answer must
 // not hold an abandoned run past the TTL.
 func TestParkRegistry_RestoreKeepsTheParkTime(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	nowFunc = func() time.Time { return base }
+	defer func() { nowFunc = time.Now }()
 	r := newParkRegistry()
 	r.put("task-1", &parkedRun{agentID: "task-1"})
 	p, _ := r.take("task-1")
-	at := p.parkedAt
-	r.restore("task-1", p)
+
+	nowFunc = func() time.Time { return base.Add(defaultParkTTL / 2) }
+	if why := r.restore("task-1", p); why != "" {
+		t.Fatalf("restore within the TTL dropped the park: %s", why)
+	}
 	got, ok := r.take("task-1")
-	if !ok || !got.parkedAt.Equal(at) {
-		t.Fatalf("restored park = (%v, %v), want the same park at %v", got, ok, at)
+	if !ok || !got.parkedAt.Equal(base) {
+		t.Fatalf("restored park = (%v, %v), want the same park at %v", got, ok, base)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"log/slog"
 	"time"
 
 	a2asdk "github.com/a2aproject/a2a-go/v2/a2a"
@@ -362,7 +363,8 @@ func (e *Executor) streamToClient(ctx context.Context, execCtx *a2asrv.ExecutorC
 func (e *Executor) resumeParkedRun(ctx context.Context, execCtx *a2asrv.ExecutorContext, parked *parkedRun, yield func(a2asdk.Event, error) bool) {
 	run, err := e.runs.GetRunByAgentID(ctx, parked.agentID)
 	if err != nil {
-		msg := "a2a executor: resume could not locate the parked run: " + err.Error()
+		const msg = "a2a executor: resume could not locate the parked run"
+		slog.WarnContext(ctx, "a2a: resume could not read the parked run", "task_id", execCtx.TaskID, "err", err)
 		var nf *store.ErrNotFound
 		if errors.As(err, &nf) {
 			// The run's row is gone, so no later message can answer it
@@ -376,7 +378,8 @@ func (e *Executor) resumeParkedRun(ctx context.Context, execCtx *a2asrv.Executor
 	}
 	intrID, ok, err := e.resolver.PendingForRun(ctx, run.ID)
 	if err != nil {
-		e.stillWaiting(execCtx, parked, "a2a executor: resume could not read the pending question: "+err.Error(), yield)
+		slog.WarnContext(ctx, "a2a: resume could not read the pending question", "task_id", execCtx.TaskID, "run_id", run.ID, "err", err)
+		e.stillWaiting(execCtx, parked, "a2a executor: resume could not read the pending question; try again", yield)
 		return
 	}
 	if !ok {
@@ -399,8 +402,18 @@ func (e *Executor) resumeParkedRun(ctx context.Context, execCtx *a2asrv.Executor
 		e.stillWaiting(execCtx, parked, "a2a executor: resume message carried no usable text answer", yield)
 		return
 	}
-	if err := e.resolver.Resolve(ctx, intrID, answer); err != nil {
+	switch err := e.resolver.Resolve(ctx, intrID, answer); {
+	case err == nil, errors.Is(err, store.ErrInterruptAlreadyTerminal):
+		// Already terminal: another answer or the timeout closed the question
+		// after it was read above. The run goes on without this answer, as in
+		// the not-pending branch.
+	case errors.Is(err, connector.ErrInterruptInvalidAnswer):
+		// The peer's to correct, so it is told what the question allows.
 		e.stillWaiting(execCtx, parked, "a2a executor: resolve interruption failed: "+err.Error(), yield)
+		return
+	default:
+		slog.WarnContext(ctx, "a2a: resume could not record the answer", "task_id", execCtx.TaskID, "run_id", run.ID, "err", err)
+		e.stillWaiting(execCtx, parked, "a2a executor: resume could not record the answer; try again", yield)
 		return
 	}
 	e.streamFromParked(ctx, execCtx, parked, yield)
@@ -412,10 +425,22 @@ func (e *Executor) resumeParkedRun(ctx context.Context, execCtx *a2asrv.Executor
 // the run has not failed, and FAILED is terminal, so the SDK refuses every
 // later message to the task before it reaches this executor.
 //
+// A park that is past its time or has had its share of refusals is not put back
+// (parkRegistry.restore): the run is stopped and the task fails.
+//
 // No second follow-up can look for the park between the take and the restore:
 // the SDK runs one execution per task at a time.
 func (e *Executor) stillWaiting(execCtx *a2asrv.ExecutorContext, parked *parkedRun, reason string, yield func(a2asdk.Event, error) bool) {
-	e.parks.restore(execCtx.TaskID, parked)
+	// A refused answer is quoted in its refusal, and the status is kept in the
+	// task's history.
+	if r := []rune(reason); len(r) > maxRefusalRunes {
+		reason = string(r[:maxRefusalRunes]) + "…"
+	}
+	if why := e.parks.restore(execCtx.TaskID, parked); why != "" {
+		parked.cancel()
+		yield(a2asdk.NewStatusUpdateEvent(execCtx, a2asdk.TaskStateFailed, agentMessage(reason+" ("+why+")")), nil)
+		return
+	}
 	yield(a2asdk.NewStatusUpdateEvent(execCtx, a2asdk.TaskStateInputRequired, agentMessage(reason)), nil)
 }
 

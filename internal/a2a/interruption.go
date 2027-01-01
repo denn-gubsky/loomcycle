@@ -121,7 +121,18 @@ type parkedRun struct {
 	// parks that are never resumed (a peer that received INPUT_REQUIRED and
 	// then vanished). Set by put.
 	parkedAt time.Time
+	// refused counts the follow-ups that did not answer the question.
+	refused int
 }
+
+// maxRefusedFollowups is how many follow-ups that do not answer the question a
+// park survives. The SDK keeps every message of a live task in memory, and a
+// follow-up is not counted against the peer's run rate, so without a limit a
+// peer could grow one waiting task without end.
+const maxRefusedFollowups = 5
+
+// maxRefusalRunes bounds the reason a refused follow-up is answered with.
+const maxRefusalRunes = 1000
 
 // parkRegistry tracks runs parked on an interruption, keyed by A2A
 // TaskID. Process-local: cross-replica resume is a later concern (it would
@@ -183,10 +194,21 @@ func (r *parkRegistry) take(id a2asdk.TaskID) (*parkedRun, bool) {
 	return p, ok
 }
 
-// restore puts back a park that take removed but whose run was not resumed. It
-// keeps parkedAt, so messages that never answer do not extend the park's TTL.
-func (r *parkRegistry) restore(id a2asdk.TaskID, p *parkedRun) {
+// restore puts back a park that take removed but whose run was not resumed,
+// counting the refusal. It keeps parkedAt, so messages that never answer do not
+// extend the park's TTL. A park past its TTL, or refused more than
+// maxRefusedFollowups times, is not put back: restore says why, and the caller
+// owns the run and must stop it.
+func (r *parkRegistry) restore(id a2asdk.TaskID, p *parkedRun) (dropped string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	p.refused++
+	if p.refused > maxRefusedFollowups {
+		return "too many messages that did not answer the question"
+	}
+	if r.ttl > 0 && nowFunc().Sub(p.parkedAt) > r.ttl {
+		return "the question waited too long for an answer"
+	}
 	r.parked[id] = p
+	return ""
 }
