@@ -26,8 +26,9 @@ type InterruptResolver interface {
 	// PendingForRun returns the interrupt_id of the run's currently-
 	// pending interruption, or ("", false) when the run has none. Used
 	// to decide whether a same-taskId follow-up is a RESUME (pending
-	// interrupt exists) or should start a fresh run (none).
-	PendingForRun(ctx context.Context, runID string) (interruptID string, ok bool)
+	// interrupt exists) or should start a fresh run (none). An error means
+	// the store could not say: not the same as none.
+	PendingForRun(ctx context.Context, runID string) (interruptID string, ok bool, err error)
 	// Resolve records answer against the interrupt and wakes the parked
 	// run (Store.InterruptResolve + Bus.Notify). Returns an error when
 	// the interrupt could not be resolved (already terminal, missing).
@@ -58,14 +59,14 @@ func NewInterruptResolver(st InterruptStore, notify func(busKey string)) Interru
 	return &storeInterruptResolver{store: st, notify: notify}
 }
 
-func (r *storeInterruptResolver) PendingForRun(ctx context.Context, runID string) (string, bool) {
+func (r *storeInterruptResolver) PendingForRun(ctx context.Context, runID string) (string, bool, error) {
 	rows, err := r.store.InterruptListByRun(ctx, runID, store.InterruptStatusPending)
 	if err != nil || len(rows) == 0 {
-		return "", false
+		return "", false, err
 	}
 	// A run parks on one interruption at a time (the Interruption tool
 	// blocks the loop), so the first pending row is the one to resolve.
-	return rows[0].InterruptID, true
+	return rows[0].InterruptID, true, nil
 }
 
 func (r *storeInterruptResolver) Resolve(ctx context.Context, interruptID, answer string) error {
@@ -180,4 +181,12 @@ func (r *parkRegistry) take(id a2asdk.TaskID) (*parkedRun, bool) {
 		delete(r.parked, id)
 	}
 	return p, ok
+}
+
+// restore puts back a park that take removed but whose run was not resumed. It
+// keeps parkedAt, so messages that never answer do not extend the park's TTL.
+func (r *parkRegistry) restore(id a2asdk.TaskID, p *parkedRun) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.parked[id] = p
 }
