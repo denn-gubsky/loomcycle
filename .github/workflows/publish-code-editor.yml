@@ -15,7 +15,7 @@ name: Publish @loomcycle/code-editor to npm
 # repository and this workflow file as its trusted publisher; npm exchanges the
 # job's GitHub OIDC token (id-token: write) for a short-lived publish token, so
 # no npm token is stored in the repository. Trusted Publishing needs npm CLI
-# 11.5.1 or later, hence the upgrade step below.
+# 11.5.1 or later, which the Node.js release the publish job pins carries.
 #
 # Provenance: `npm publish --provenance` works with token auth too. npm signs a
 # SLSA provenance statement through the job's GitHub OIDC token (id-token: write)
@@ -37,18 +37,18 @@ permissions:
   contents: read
 
 jobs:
-  publish:
-    name: Publish @loomcycle/code-editor
+  # The dependencies' own code (npm ci, the build, the tests) runs here, with a
+  # read-only token and outside the release environment. The publish job below
+  # holds the OIDC token and runs none of it: it uploads the tarball this job
+  # packed. scripts/ci/workflowcheck fails a publishing job that installs or
+  # builds a package.
+  build:
+    name: Build @loomcycle/code-editor
     runs-on: ubuntu-latest
-    # Protected: the owner approves each publish (release.yml header).
-    environment: release
-    permissions:
-      contents: read
-      # npm publish --provenance signs its provenance statement through the
-      # job's GitHub OIDC token, which also authenticates the publish (Trusted Publishing).
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # A tag on a commit that is not on main publishes nothing.
       - name: The tagged commit is on main
@@ -59,13 +59,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
-          registry-url: "https://registry.npmjs.org"
           cache: npm
           cache-dependency-path: packages/code-editor/package-lock.json
-
-      - name: Upgrade npm CLI for Trusted Publishing
-        # npm 11.5.1+ negotiates the OIDC exchange; npm 11 still runs on Node 20.
-        run: npm install -g npm@^11.5.1
 
       - name: Verify package version matches tag
         working-directory: packages/code-editor
@@ -96,9 +91,67 @@ jobs:
         working-directory: packages/code-editor
         run: npm test
 
-      - name: Publish
+      - name: Pack
         working-directory: packages/code-editor
-        # --access public for the scoped package. prepack rebuilds dist from a
-        # clean tree, so the published tarball is fresh regardless. --provenance
-        # attaches the signed build provenance (see the header).
-        run: npm publish --access public --provenance
+        # npm pack runs prepack where the package has one, so the tarball is
+        # built from a clean dist.
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: Publish @loomcycle/code-editor
+    needs: build
+    runs-on: ubuntu-latest
+    # Protected: the owner approves each publish (release.yml header).
+    environment: release
+    permissions:
+      contents: read
+      # npm publish --provenance signs its provenance statement through the
+      # job's GitHub OIDC token, which also authenticates the publish (Trusted Publishing).
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: package
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # Pinned to the patch, because it pins the npm that publishes (11.21.3;
+          # Trusted Publishing needs 11.5.1 or later): no npm is installed here.
+          # Dependabot does not bump it; bump it by hand.
+          node-version: "24.24.0"
+          registry-url: "https://registry.npmjs.org"
+          # No cache in the job that can publish.
+          package-manager-cache: false
+
+      - name: Publish
+        env:
+          TAG_REF: ${{ github.ref_name }}
+        # Publishes the tarball only if it is the package and version expected.
+        # --access public for the scoped package. --provenance attaches the
+        # signed build provenance. A tarball publish runs no lifecycle script;
+        # --ignore-scripts says so.
+        run: |
+          set -euo pipefail
+          TARBALLS=(package/*.tgz)
+          if [ "${#TARBALLS[@]}" -ne 1 ]; then
+            echo "::error::expected one tarball, got: ${TARBALLS[*]}"
+            exit 1
+          fi
+          # Read by the npm that publishes: another reader (tar) can be shown one
+          # package.json while npm takes a second one from the same tarball.
+          GOT="$(npm pack "./${TARBALLS[0]}" --dry-run --json --ignore-scripts | jq -r '.[] | .name + "@" + .version')"
+          WANT="@loomcycle/code-editor@${TAG_REF#code-editor-v}"
+          if [ "$GOT" != "$WANT" ]; then
+            echo "::error::the tarball is $GOT; this run publishes $WANT"
+            exit 1
+          fi
+          npm publish "./${TARBALLS[0]}" --access public --provenance --ignore-scripts
