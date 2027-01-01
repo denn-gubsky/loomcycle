@@ -3,8 +3,11 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -355,6 +358,68 @@ func TestTeamHooks_TheWalksRunEndHookFires(t *testing.T) {
 	got := end.waitBody(t, `"run_id":"`+runID+`"`)
 	if !strings.Contains(got, `"owner":"team:triage"`) || !strings.Contains(got, `"status":"completed"`) {
 		t.Fatalf("payload = %s", got)
+	}
+}
+
+// endedWalk decodes the `walk` of the run_end payload rec has for runID. raw is
+// the payload's own text.
+func endedWalk(t *testing.T, rec *recordingHook, runID string) (walk map[string]any, raw string) {
+	t.Helper()
+	raw = rec.waitBody(t, `"run_id":"`+runID+`"`)
+	var p struct {
+		Walk map[string]any `json:"walk"`
+	}
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		t.Fatalf("payload %s: %v", raw, err)
+	}
+	return p.Walk, raw
+}
+
+// A walk's run_end says which team, version, board chunk and labels it is
+// about, and the end state only when the walk completed.
+func TestTeamHooks_TheWalksRunEndNamesTheWalk(t *testing.T) {
+	bound := map[string]any{"team": "triage", "def_id": "tdf_1", "started": true,
+		"board_chunk_id": "c1", "board_scope": "tenant", "labels": map[string]any{"project": "p-17"}}
+	completed := maps.Clone(bound)
+	completed["terminal"] = "done"
+	spec := builtin.WalkRunSpec{Name: "triage", DefID: "tdf_1", Labels: map[string]string{"project": "p-17"},
+		Board: &builtin.WalkBoard{Scope: "tenant", ChunkID: "c1"}}
+	for _, tc := range []struct {
+		name   string
+		spec   builtin.WalkRunSpec
+		cancel bool
+		end    builtin.WalkEnd
+		status string
+		want   map[string]any
+	}{
+		{"completed", spec, false, builtin.WalkEnd{FinalText: "ok", Terminal: "done"}, "completed", completed},
+		{"failed", spec, false, builtin.WalkEnd{Err: errors.New("boom"), Terminal: "done"}, "failed", bound},
+		{"cancelled", spec, true, builtin.WalkEnd{Terminal: "done"}, "cancelled", bound},
+		{"no chunk and no labels", builtin.WalkRunSpec{Name: "triage"}, false, builtin.WalkEnd{}, "completed",
+			map[string]any{"team": "triage", "started": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newLoopbackHookHarness(t)
+			end := newRecordingHook(t, `{}`)
+			ctx := teamrun.WithWalkHooks(context.Background(), teamrun.WalkHooks{
+				Hooks: hooks.EventHooks{hooks.PhaseRunEnd: {{Inline: &hooks.Inline{Name: "log", URL: end.srv.URL}}}},
+			})
+			_, runID, finish, err := h.srv.openTeamWalkRun(ctx, tc.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.cancel && !h.srv.stopLocalWalk(runID, "stop") {
+				t.Fatal("the walk was not live")
+			}
+			finish(tc.end)
+			walk, raw := endedWalk(t, end, runID)
+			if !reflect.DeepEqual(walk, tc.want) {
+				t.Errorf("walk = %v, want %v", walk, tc.want)
+			}
+			if !strings.Contains(raw, `"status":"`+tc.status+`"`) {
+				t.Errorf("payload = %s, want status %s", raw, tc.status)
+			}
+		})
 	}
 }
 
