@@ -46,6 +46,7 @@ One case needs the yaml to say: when the backend is implied by the DSN and the d
 | `pg_max_open_conns` | 32 |
 | `pg_min_idle_conns` | 4 |
 | `pg_automigrate` | false |
+| `pg_direct_dsn` | empty: `pg_dsn` is used for everything ([behind a pooler](#behind-a-transaction-mode-pooler)) |
 
 **Postgres ≥ 14 required** — that's the floor, not a pin. loomcycle uses no
 version-locked SQL features, so any newer major (15, 16, 17, 18, …) works
@@ -88,6 +89,25 @@ apply the `0062` DDL by hand (see the migration file for the exact statements).
 > an already-migrated database, `CREATE EXTENSION vector` was an outage trigger.
 > If you are on an earlier build, upgrade before installing the extension.
 
+## Behind a transaction-mode pooler
+
+A pooler such as PgBouncer in transaction mode lends a server connection for one transaction at a time, so many replicas can share a few. Some of what loomcycle does needs a connection of its own for longer: `LISTEN`, schema migrations, and the advisory locks that let one replica at a time run a sweep. Give it a second address for those, past the pooler:
+
+```sh
+export LOOMCYCLE_PG_DSN="postgres://loomcycle:…@pgbouncer.internal:6432/loomcycle?sslmode=verify-full"
+export LOOMCYCLE_PG_DIRECT_DSN="postgres://loomcycle:…@db.internal:5432/loomcycle?sslmode=verify-full"
+```
+
+The yaml keys are `storage.pg_dsn` and `storage.pg_direct_dsn`. Both must reach the same database on the same server: loomcycle compares them at boot, before it migrates, and refuses to start when they differ. `loomcycle migrate` uses the direct address too.
+
+- **In a cluster, set `cluster.session_lock: lease` on every replica.** A replica with a direct address and any other setting refuses to start, because an advisory session lock does not work through the pooler ([session locks](MULTI-REPLICA.md#session-locks)).
+- **Direct connections:** each replica keeps up to 4 for sweeps, plus those that `LISTEN`. Leave room for them in the server's `max_connections`.
+- **Prepared statements:** the pooler must support them. PgBouncer does from 1.21, with `max_prepared_statements` above 0 (the default is 200 from 1.24). For an older one add `default_query_exec_mode=exec` to `pg_dsn`.
+- **Session settings in the address do not pass the pooler.** Set `search_path`, `hnsw.ef_search` and the like on the role (`ALTER ROLE loomcycle SET …`).
+- **`LOOMCYCLE_SQLMEM_PG_DSN` must not be a transaction-mode pooler.** SQL Memory signs in as a role for each scope and holds session locks.
+
+CI runs the store suite (nightly) and the coordination suite through PgBouncer in transaction mode (`scripts/ci/with-pgbouncer.sh`).
+
 ## Schema migrations
 
 Migrations are embedded in the binary via `golang-migrate/migrate v4`. Two policies:
@@ -112,7 +132,7 @@ loomcycle migrate down    [--config <yaml>] [--dsn <dsn>]   # roll back (require
 loomcycle migrate status  [--config <yaml>] [--dsn <dsn>]   # version + dirty flag
 ```
 
-DSN precedence: `--dsn` flag > `LOOMCYCLE_PG_DSN` env > yaml `storage.pg_dsn`. Exit codes: `0` success, `1` operational failure (migration error, PG unreachable), `2` user error (bad flags, missing DSN).
+DSN precedence: `--dsn` flag > the [direct address](#behind-a-transaction-mode-pooler) (`LOOMCYCLE_PG_DIRECT_DSN`, then the yaml's `storage.pg_direct_dsn`) > `LOOMCYCLE_PG_DSN` env > yaml `storage.pg_dsn`. Exit codes: `0` success, `1` operational failure (migration error, PG unreachable), `2` user error (bad flags, missing DSN).
 
 `migrate down` requires `--yes` because rolling every applied migration back drops every table. Refusing the unconfirmed call is a guardrail against `loomcycle migrate down` getting tab-completed by mistake. It has no single step and no target version, so it is not a way to undo an upgrade.
 

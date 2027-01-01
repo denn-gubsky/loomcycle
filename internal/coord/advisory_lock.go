@@ -36,6 +36,30 @@ import (
 // stuck-lock scenarios across replica crashes.
 type AdvisoryLock struct {
 	pool *pgxpool.Pool
+
+	// slots limits how many ordinary jobs hold a connection at once; nil: no
+	// limit but the pool's.
+	slots chan struct{}
+}
+
+// ReserveForUrgent keeps two of the pool's connections for the sweepers that
+// find dead replicas and dead runs. On a small pool a few long sweeps would
+// otherwise hold every connection and keep those two waiting. Call it before
+// the lock is used.
+func (l *AdvisoryLock) ReserveForUrgent() {
+	l.slots = make(chan struct{}, max(1, l.pool.Config().MaxConns-2))
+}
+
+func (l *AdvisoryLock) takeSlot(ctx context.Context, lockKey int64) (release func(), err error) {
+	if l.slots == nil || lockKey == LockKeyHeartbeatSweeper || lockKey == LockKeyReplicasSweeper {
+		return func() {}, nil
+	}
+	select {
+	case l.slots <- struct{}{}:
+		return func() { <-l.slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // NewAdvisoryLock wraps a pgxpool for advisory-locked sweeper
@@ -57,6 +81,11 @@ func NewAdvisoryLock(pool *pgxpool.Pool) *AdvisoryLock {
 // only the err case; lost-race is silent (every other replica's
 // every-tick would otherwise be noisy).
 func (l *AdvisoryLock) TryRun(ctx context.Context, lockKey int64, fn func(ctx context.Context) error) (bool, error) {
+	release, err := l.takeSlot(ctx, lockKey)
+	if err != nil {
+		return false, fmt.Errorf("advisory lock: wait for a turn: %w", err)
+	}
+	defer release()
 	conn, err := l.pool.Acquire(ctx)
 	if err != nil {
 		return false, fmt.Errorf("advisory lock: acquire conn: %w", err)

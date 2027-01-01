@@ -89,6 +89,7 @@ func hnswFixture(t *testing.T, options ...string) store.Store {
 	if os.Getenv("LOOMCYCLE_TEST_PG_VECTOR") != "1" {
 		t.Skip("LOOMCYCLE_TEST_PG_VECTOR not set; needs a pgvector-enabled Postgres")
 	}
+	needsSettingsInTheDSN(t)
 	dsn := appendOption(appendOption(pgDSNFromEnv(t), "enable_seqscan", "off"), "enable_sort", "off")
 	// Off, the index hands back ef_search candidates and stops. A pgvector that
 	// scans on until the limit is met never cuts a result, with or without the

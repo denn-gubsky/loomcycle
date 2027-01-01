@@ -252,6 +252,8 @@ What differs with `lease`:
 
 **All replicas must use the same one.** Each replica records its way in the `replicas` table. One that is set to another than the live replicas refuses to start, and one with the key unset follows them. To change it, stop every replica, change the setting, and start them. After a crash, wait 90 seconds or delete the dead replica's row from `replicas`.
 
+A transaction-mode pooler such as PgBouncer needs `lease`: see [`POSTGRES.md`](POSTGRES.md#behind-a-transaction-mode-pooler).
+
 ### Connection pool sizing
 
 This section is about `cluster.session_lock: advisory`. A lease pins no connection, and the pool then needs only what queries use.
