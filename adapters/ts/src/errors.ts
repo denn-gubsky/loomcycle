@@ -138,8 +138,9 @@ export class AgentIDInUseError extends LoomcycleError {
  *  needs the caller to act, so its `retryable` is false. It stays a
  *  BackpressureError, the class every other 429 lands in.
  *
- *  Two 429s are not this class: a per-user run quota
- *  (PerUserQuotaExhaustedError, also retryable) and a hard token budget
+ *  Three 429s are not this class: a per-user run quota
+ *  (PerUserQuotaExhaustedError) and a per-tenant one
+ *  (TenantQuotaExhaustedError), both also retryable, and a hard token budget
  *  (TokenLimitExceededError, not retryable). */
 export class BackpressureError extends LoomcycleError {
   constructor(message: string, opts?: { status?: number; bodyText?: string; code?: string }) {
@@ -291,6 +292,30 @@ export class PerUserQuotaExhaustedError extends LoomcycleError {
 
   /** The quota counts the caller's own in-flight runs, so it frees up as
    *  they finish. */
+  override get retryable(): boolean {
+    return true;
+  }
+}
+
+/** The caller's tenant already has as many runs working as the server allows
+ *  it, over all replicas: HTTP 429 with code `per_tenant_quota_exhausted`. A
+ *  run of the tenant ending makes room, so it is retryable: wait
+ *  `retryAfterMs`, as for {@link PerUserQuotaExhaustedError}. */
+export class TenantQuotaExhaustedError extends LoomcycleError {
+  /** The cap as configured on the server. Null when it did not say. */
+  readonly cap: number | null;
+  /** From the Retry-After header, in milliseconds. Null when absent. */
+  readonly retryAfterMs: number | null;
+  constructor(
+    message: string,
+    opts?: { status?: number; bodyText?: string; code?: string; cap?: number; retryAfterMs?: number },
+  ) {
+    super(message, opts);
+    this.name = "TenantQuotaExhaustedError";
+    this.cap = opts?.cap ?? null;
+    this.retryAfterMs = opts?.retryAfterMs ?? null;
+  }
+
   override get retryable(): boolean {
     return true;
   }

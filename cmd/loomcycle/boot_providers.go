@@ -27,12 +27,16 @@ func (b *boot) buildProviders() {
 		0, // no wait timeout: a run, and a direct request, waits until a slot frees
 	).WithPerUserCap(cfg.Concurrency.MaxConcurrentRunsPerUser).
 		WithQueuedPerUserCap(cfg.Concurrency.MaxQueuedRunsPerUser).
+		WithTenantCap(cfg.Concurrency.MaxConcurrentRunsPerTenant).
 		WithParkedCap(cfg.Concurrency.MaxParkedRuns)
 	if cfg.Concurrency.MaxConcurrentRunsPerUser > 0 {
 		slog.Info("concurrency: per-user cap enabled",
 			"max_concurrent_runs_per_user", cfg.Concurrency.MaxConcurrentRunsPerUser,
 			"max_queued_runs_per_user", cfg.Concurrency.MaxQueuedRunsPerUser,
 			"global_cap", cfg.Concurrency.MaxConcurrentRuns)
+	}
+	if n := cfg.Concurrency.MaxConcurrentRunsPerTenant; n > 0 {
+		slog.Info("concurrency: per-tenant cap enabled", "max_concurrent_runs_per_tenant", n)
 	}
 
 	b.secrets = secrets

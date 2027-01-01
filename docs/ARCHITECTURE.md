@@ -749,7 +749,7 @@ Cluster mode activates when `LOOMCYCLE_REPLICA_ID` is set; Postgres is required 
 - **Singleton sweepers** (Phase 5) — `AdvisoryLock` wraps `pg_try_advisory_lock` so a sweep (replicas, the scheduler's reconcile of runs whose replica died) runs on exactly one replica. Scheduled fires themselves are not a singleton: every replica may fire, and a per-slot claim on `next_run_at` decides which one fires each slot (RFC DZ).
 - **DB-backed session locks** (Phase 6) — `runner.PgSessionLocker` uses a session-scoped advisory lock keyed on `hash(session_id)`; with `cluster.session_lock: lease`, `coord.Leases` holds a row of `cluster_leases` instead, and the turn's events and end carry its epoch, so the store refuses them once another replica has taken the session (RFC JM); the **DB-backed hook registry** (Phase 6) replaces the in-process one.
 
-Tables: `replicas` (heartbeat table backing the cluster `/healthz` view, migration `0022`), `runs.replica_id` (`0023`), `user_quotas` (`0024`), `runtime_state` (`0025`), `cluster_leases` (`0202`).
+Tables: `replicas` (heartbeat table backing the cluster `/healthz` view, migration `0022`), `runs.replica_id` (`0023`), `user_quotas` (`0024`), `runtime_state` (`0025`), `cluster_leases` (`0202`), `tenant_run_counts` (`0203`).
 
 References: `internal/coord/backplane.go`, `internal/coord/postgres_backplane.go`, `internal/coord/cancel_coordinator.go`, `internal/coord/advisory_lock.go`, `internal/coord/leases.go`, `internal/coord/replica_store.go`, `internal/runner/session_locks_pg.go`, `internal/runstate/bus.go`.
 

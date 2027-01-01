@@ -827,13 +827,15 @@ export interface CapabilityInertInfo {
  *  Mirrors providers.AdmissionInfo. */
 export interface AdmissionInfo {
   /** On `queued`: why the run waits — `"user_cap"` (its user already has its
-   *  cap of runs active) or `"global_cap"` (every run slot is taken). On
+   *  cap of runs active), `"tenant_cap"` (its tenant has) or `"global_cap"`
+   *  (every run slot is taken). On
    *  `call_queued`: why the call waits — `"lane"` (every slot of its call lane
    *  is taken) or `"models_in_flight"` (the provider has its cap of models in
    *  flight and this call's model is not among them). */
-  reason?: "user_cap" | "global_cap" | "lane" | "models_in_flight";
+  reason?: "user_cap" | "tenant_cap" | "global_cap" | "lane" | "models_in_flight";
   /** On `queued`: the run's place when it was queued, 1 being the next to
-   *  start. For `user_cap` it counts only the same user's waiting runs. It
+   *  start. For `user_cap` it counts only the same user's waiting runs, for
+   *  `tenant_cap` the same tenant's. It
    *  moves as other runs start and end; `getRun` reports the current place
    *  (`Agent.queue_position`). */
   position?: number;
@@ -1838,7 +1840,8 @@ export interface RunOptions extends RunOverrideOptions {
   /** What the run does when it cannot start at once: `"wait"` (the default)
    *  accepts it with status `queued` — the stream yields a `queued` event,
    *  then `admitted` when it gets a slot — and `"reject"` refuses it at once
-   *  (`per_user_quota_exhausted` or `backpressure`). A fresh run only. */
+   *  (`per_user_quota_exhausted`, `per_tenant_quota_exhausted` or
+   *  `backpressure`). A fresh run only. */
   admission?: "wait" | "reject";
   /** `"none"` makes this a no-trace run: what it says is delivered on this
    *  stream and stored nowhere — the server keeps a marker for each event
@@ -2371,13 +2374,15 @@ export interface Agent {
    *  has it in `result.terminal`). */
   terminal?: string;
   /** Where a `queued` run stands now: 1 is the next to start. For
-   *  `queue_reason: "user_cap"` it counts only the same user's waiting runs.
+   *  `queue_reason: "user_cap"` it counts only the same user's waiting runs,
+   *  for `"tenant_cap"` the same tenant's.
    *  {@link LoomcycleClient.getAgent} / getRun only, from the replica that
    *  holds the run's wait; absent on every other run. */
   queue_position?: number;
   /** Why a `queued` run waits: its user already has its cap of runs active
-   *  (`user_cap`), or every run slot is taken (`global_cap`). */
-  queue_reason?: "user_cap" | "global_cap";
+   *  (`user_cap`), its tenant has (`tenant_cap`), or every run slot is taken
+   *  (`global_cap`). */
+  queue_reason?: "user_cap" | "tenant_cap" | "global_cap";
   /** The replica owning the run's live cancel handle. Absent in a
    *  single-replica deployment. */
   replica_id?: string;

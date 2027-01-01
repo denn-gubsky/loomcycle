@@ -140,6 +140,7 @@ export const shell: Translations<typeof en> = {
   "errors.operator_key_restricted": "Цьому запуску не можна використовувати API-ключі оператора",
   "errors.token_limit_exceeded": "Бюджет токенів вичерпано",
   "errors.per_user_quota_exhausted": "Вашу квоту одночасних запусків вичерпано",
+  "errors.per_tenant_quota_exhausted": "Квоту одночасних запусків вашого тенанта вичерпано",
   "errors.memory_quota_exceeded": "Квоту пам’яті вичерпано",
   "errors.rate_limited": "Забагато запитів — спробуйте ще раз за мить",
   "errors.throttled": "Забагато запитів — спробуйте ще раз за мить",

@@ -190,6 +190,19 @@ func (b *boot) startCluster() {
 		quotaStore := coord.NewUserQuotaStore(pgStore.Pool())
 		sem.WithUserQuotaStore(quotaStore)
 
+		// The cap on a tenant's runs counts over the cluster too. Wired whether
+		// or not it is set: a config reload can set it.
+		tenantRuns := coord.NewTenantRunStore(pgStore.Pool(), cfg.Env.ReplicaID)
+		clearCtx, clearCancel := context.WithTimeout(bgCtx, 10*time.Second)
+		if err := tenantRuns.Clear(clearCtx); err != nil {
+			slog.Warn("coord: clearing an earlier process's tenant run counts failed; until this replica writes a tenant's own it counts more runs than there are", "err", err)
+		}
+		clearCancel()
+		sem.WithTenantGate(tenantRuns)
+		goSupervised(bgCtx, "coord.tenant_run_sync", func(ctx context.Context) {
+			sem.RunTenantSync(ctx, tenantSyncInterval)
+		})
+
 		// v0.12.2 Phase 3: cross-replica cancel coordinator. When a
 		// cancel hits a replica that doesn't own the run, the registry
 		// delegates to CancelCoordinator.CancelRemote which broadcasts
@@ -341,6 +354,10 @@ func (b *boot) startCluster() {
 
 	b.advisoryLock = advisoryLock
 }
+
+// tenantSyncInterval is how often a replica writes its tenants' run counts
+// again. Only a replica whose rows were deleted while it lived needs it.
+const tenantSyncInterval = 30 * time.Second
 
 // memorySweepInterval is how often expired Memory entries are deleted. Reads
 // skip expired entries, so the sweep only keeps the table small.

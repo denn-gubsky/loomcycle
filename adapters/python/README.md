@@ -436,8 +436,8 @@ read-only `retryable`, judged from its class and `.reason`. It is `True` only
 for a refusal that clears on its own:
 
 - a `BackpressureError` whose `.reason` is `backpressure`,
-  `per_user_quota_exhausted`, `rate_limited` or absent (a full queue, the
-  caller's own run cap, starting runs too fast);
+  `per_user_quota_exhausted`, `per_tenant_quota_exhausted`, `rate_limited` or
+  absent (a full queue, the caller's own or its tenant's run cap, starting runs too fast);
 - an `UnavailableError` whose `.reason` is `runtime_paused`,
   `model_config_unavailable`, `volume_unavailable`, `tier_unavailable` or
   `pin_unavailable` (the operator paused the runtime; the stored model

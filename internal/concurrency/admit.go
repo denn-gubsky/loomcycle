@@ -11,6 +11,9 @@ const (
 	// QueueReasonUserCap: the run's (tenant, user) already has its cap of runs
 	// active. It waits for one of them to end.
 	QueueReasonUserCap = "user_cap"
+	// QueueReasonTenantCap: the run's tenant has its cap of runs working, over
+	// all replicas. It waits for one of them to end, or to wait for a person.
+	QueueReasonTenantCap = "tenant_cap"
 	// QueueReasonGlobalCap: every run slot of the runtime is taken.
 	QueueReasonGlobalCap = "global_cap"
 )
@@ -19,7 +22,8 @@ const (
 type QueueInfo struct {
 	Reason string
 	// Position is 1 for the run served next. For QueueReasonUserCap it counts
-	// only the same user's waiting runs, the only ones it can be served after.
+	// only the same user's waiting runs, the only ones it can be served after;
+	// for QueueReasonTenantCap only the same tenant's, on this replica.
 	Position int
 }
 
@@ -31,7 +35,8 @@ type AdmitRequest struct {
 	// it. While one run waits under a ticket, another naming it is not indexed.
 	Ticket string
 	// Reject refuses at once instead of waiting: *ErrPerUserQuotaExhausted
-	// over the per-user cap, *BackpressureError when no slot is free.
+	// over the per-user cap, *ErrTenantQuotaExhausted over the tenant's,
+	// *BackpressureError when no slot is free.
 	Reject bool
 	// OnQueued is called when the run starts to wait, before it blocks, at most
 	// once per reason: a run over its user's cap that then finds every slot
@@ -49,7 +54,8 @@ type AdmitRequest struct {
 // WithQueuedPerUserCap waiting runs per user; past that, or with no per-user
 // waiting configured, it is refused with *ErrPerUserQuotaExhausted. The queue
 // bound (maxQueue) covers both kinds of wait; past it the run is refused with
-// *BackpressureError.
+// *BackpressureError. Within its user's cap it then waits on its tenant's the
+// same way (admitTenant), and then for a slot.
 //
 // The per-user count is of runs holding a slot or waiting for one, as for
 // AcquireForUser; a run waiting on its user's cap is not counted until it
@@ -82,7 +88,21 @@ func (s *Semaphore) Admit(ctx context.Context, r AdmitRequest) (release func(), 
 	if perUser {
 		acct, acctQS = key, qs
 	}
-	return s.admitGlobal(ctx, key, acct, acctQS, r, waited)
+	waited, err = s.admitTenant(ctx, key, perUser, r, waited)
+	if err != nil {
+		s.mu.Lock()
+		s.giveBackUserLocked(acct, acctQS)
+		s.mu.Unlock()
+		return nil, err
+	}
+	release, err = s.admitGlobal(ctx, key, acct, acctQS, r, waited, true)
+	if err != nil {
+		s.mu.Lock()
+		s.tenantLeaveLocked(key.tenant)
+		s.mu.Unlock()
+		return nil, err
+	}
+	return release, nil
 }
 
 // AdmitSlot takes a run slot for a request sent directly, outside any run (the
@@ -94,7 +114,7 @@ func (s *Semaphore) Admit(ctx context.Context, r AdmitRequest) (release func(), 
 // refused with *BackpressureError.
 func (s *Semaphore) AdmitSlot(ctx context.Context, tenantID, userID string) (release func(), err error) {
 	key := userKey{tenant: tenantID, user: userID}
-	return s.admitGlobal(ctx, key, userKey{}, nil, AdmitRequest{TenantID: tenantID, UserID: userID}, false)
+	return s.admitGlobal(ctx, key, userKey{}, nil, AdmitRequest{TenantID: tenantID, UserID: userID}, false, false)
 }
 
 // admitUserLocal counts the run against its user's cap, waiting in that user's
@@ -282,8 +302,9 @@ func (s *Semaphore) admitUserShared(ctx context.Context, qs userQuotaGate, key u
 // back for the user (none when the run was not counted against its user).
 // holdsPlace is a run that already waited on its user's cap: it is counted in
 // queued already, and is never refused for a full queue — it was let into the
-// queue once.
-func (s *Semaphore) admitGlobal(ctx context.Context, key, acct userKey, acctQS userQuotaGate, r AdmitRequest, holdsPlace bool) (func(), error) {
+// queue once. run says the release also takes the run out of its tenant's
+// count; on an error the caller does that.
+func (s *Semaphore) admitGlobal(ctx context.Context, key, acct userKey, acctQS userQuotaGate, r AdmitRequest, holdsPlace, run bool) (func(), error) {
 	s.mu.Lock()
 	if s.active < s.maxConcurrent {
 		s.active++
@@ -291,7 +312,7 @@ func (s *Semaphore) admitGlobal(ctx context.Context, key, acct userKey, acctQS u
 			s.queued--
 		}
 		s.mu.Unlock()
-		return s.runRelease(key, acct, acctQS, r.Slot), nil
+		return s.runRelease(key, acct, acctQS, r.Slot, run), nil
 	}
 	if !holdsPlace && (r.Reject || s.queued+s.lent >= s.maxQueue) {
 		refusal := &BackpressureError{msg: "no free slot"}
@@ -332,7 +353,7 @@ func (s *Semaphore) admitGlobal(ctx context.Context, key, acct userKey, acctQS u
 	}
 	select {
 	case <-w.ch:
-		return s.runRelease(key, acct, acctQS, r.Slot), nil
+		return s.runRelease(key, acct, acctQS, r.Slot, run), nil
 	case <-ctx.Done():
 		s.cancelWaiter(w, acct, acctQS)
 		return nil, ctx.Err()
@@ -364,8 +385,11 @@ func (s *Semaphore) Position(ticket string) (QueueInfo, bool) {
 	if w == nil {
 		return QueueInfo{}, false
 	}
-	if w.reason == QueueReasonGlobalCap {
+	switch w.reason {
+	case QueueReasonGlobalCap:
 		return QueueInfo{Reason: w.reason, Position: s.positionLocked(w)}, true
+	case QueueReasonTenantCap:
+		return QueueInfo{Reason: w.reason, Position: positionIn(&s.tenantLocked(w.key.tenant).queue, w)}, true
 	}
 	if w.ch == nil { // cluster mode: no order among a user's pollers
 		return QueueInfo{Reason: w.reason, Position: w.pos}, true
@@ -379,10 +403,15 @@ func (s *Semaphore) Position(ticket string) (QueueInfo, bool) {
 }
 
 // positionLocked counts the waiters served before w, a new run, plus one: every
-// Wait-er, then, round by round, one from each bucket in ring order. Caller
-// holds s.mu and w is in s.queue.
+// Wait-er, then those of the queue. Caller holds s.mu and w is in s.queue.
 func (s *Semaphore) positionLocked(w *semWaiter) int {
-	b := s.queue.buckets[w.key]
+	return len(s.admitted) + positionIn(&s.queue, w)
+}
+
+// positionIn is w's place among q's waiters: round by round, one from each
+// bucket in ring order.
+func positionIn(q *semQueue, w *semWaiter) int {
+	b := q.buckets[w.key]
 	if b == nil {
 		return 0
 	}
@@ -393,7 +422,7 @@ func (s *Semaphore) positionLocked(w *semWaiter) int {
 			break
 		}
 	}
-	return len(s.admitted) + s.queue.turns.ahead(w.key.tenant, b, idx, (*semBucket).size) + 1
+	return q.turns.ahead(w.key.tenant, b, idx, (*semBucket).size) + 1
 }
 
 func (s *Semaphore) track(w *semWaiter) {

@@ -367,7 +367,7 @@ func surfaceStartRefusalReason(err error) string {
 		return "refused"
 	case errors.Is(err, runner.ErrTokenLimitExceeded):
 		return "budget"
-	case errors.Is(err, runner.ErrPerUserQuotaExhausted), errors.Is(err, runner.ErrBackpressure):
+	case errors.Is(err, runner.ErrPerUserQuotaExhausted), errors.Is(err, runner.ErrTenantQuotaExhausted), errors.Is(err, runner.ErrBackpressure):
 		return "admission"
 	case errors.Is(err, runner.ErrRateLimited):
 		return "rate"

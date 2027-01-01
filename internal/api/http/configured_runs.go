@@ -686,6 +686,9 @@ func writeRunOnceError(w http.ResponseWriter, err error) {
 	case errors.Is(err, runner.ErrPerUserQuotaExhausted):
 		w.Header().Set("Retry-After", "5")
 		writeJSONError(w, http.StatusTooManyRequests, "per_user_quota_exhausted", err.Error())
+	case errors.Is(err, runner.ErrTenantQuotaExhausted):
+		w.Header().Set("Retry-After", "5")
+		writeJSONError(w, http.StatusTooManyRequests, "per_tenant_quota_exhausted", err.Error())
 	case errors.Is(err, runner.ErrBackpressure):
 		writeJSONError(w, http.StatusTooManyRequests, "backpressure", err.Error())
 	case errors.Is(err, runner.ErrRuntimePaused):

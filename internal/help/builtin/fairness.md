@@ -1,6 +1,6 @@
 ---
 name: fairness
-description: How runs are admitted when the runtime is busy — the run queue, the per-user cap, and admission "wait" vs "reject".
+description: How runs are admitted when the runtime is busy — the run queue, the per-user and per-tenant caps, and admission "wait" vs "reject".
 ---
 A run that cannot start at once is **queued**, not refused. It gets a run
 row in status `queued` and a `queued` event right away, so the caller has
@@ -9,7 +9,7 @@ slot frees. A queued run never times out: it waits until it starts, it is
 cancelled, or its caller (for a run bound to its caller's connection)
 goes away.
 
-Two limits decide whether a run waits:
+Three limits decide whether a run waits:
 
 - **The global cap** (`concurrency.max_concurrent_runs`): every run slot
   is taken. The run waits with reason `global_cap`. Only runs that work
@@ -18,6 +18,10 @@ Two limits decide whether a run waits:
   by default): its (tenant, user) already has that many runs running or
   waiting for a slot. The run waits with reason `user_cap` until one of
   that user's runs ends.
+- **The per-tenant cap** (`concurrency.max_concurrent_runs_per_tenant`,
+  off by default): its tenant already has that many runs working, over
+  all replicas. The run waits with reason `tenant_cap`: see "The
+  per-tenant cap" below.
 
 ## The queue is fair across tenants and users
 
@@ -39,6 +43,7 @@ person" below.
 |---|---|---|
 | `concurrency.max_queue_depth` | 32 | a new run is refused: 429 `backpressure` |
 | `concurrency.max_queued_runs_per_user` | 16 | a run over its user's cap is refused: 429 `per_user_quota_exhausted` |
+| half of `max_queue_depth` | 16 | a run over its tenant's cap is refused: 429 `per_tenant_quota_exhausted` |
 
 `max_queued_runs_per_user: 0` refuses a run over the per-user cap at
 once, with no waiting. In cluster mode it is counted per replica.
@@ -69,6 +74,7 @@ clients) takes `admission`:
 | Code | When | Recommended retry |
 |---|---|---|
 | `per_user_quota_exhausted` | This user is at its cap | Wait `Retry-After` seconds (server hint: 5) then retry; your own runs free the slot. |
+| `per_tenant_quota_exhausted` | This tenant is at its cap | Wait `Retry-After` seconds (server hint: 5) then retry; any run of the tenant ending frees the place. |
 | `backpressure` | No run slot is free, or the queue is full | Exponential backoff with jitter; the wait depends on system-wide load. |
 
 A session continuation on POST /v1/sessions/{id}/messages queues the same
@@ -96,7 +102,7 @@ turns with runs, with no timeout; it is not a run, so it has no row and no
 - A single-run read (HTTP GET /v1/runs/{run_id} or /v1/agents/{agent_id}, gRPC GetRun, MCP `get_run`)
   reports `status: "queued"`, `queue_position` and `queue_reason` while
   it waits. For `user_cap` the position counts only that user's waiting
-  runs.
+  runs, for `tenant_cap` only that tenant's on this replica.
 - A run still queued when loomcycle stops is queued again at the next
   boot, under the same run id, in the order it first queued, and runs to
   its end. Its caller's connection ended with the stop: read it, or
@@ -161,6 +167,27 @@ past that a run that waits keeps its slot. So one user with more open
 chats than that can still hold every slot. A per-user cap
 (`max_concurrent_runs_per_user`) is the remedy.
 
+## The per-tenant cap
+
+`concurrency.max_concurrent_runs_per_tenant` bounds how many runs of one
+tenant work at once, counted over every replica of the deployment.
+
+- A run counts from its admission until it ends. A run that waits for a
+  person and has lent its slot does not count, so idle chats cost a
+  tenant nothing.
+- A chat that wakes is counted again and never held back: it was admitted
+  once. So a tenant can be over its cap for a while. Only new runs wait.
+- Runs that name no user count too. Runs with no tenant count together,
+  as one tenant. Sub-agents and requests sent outside any run (the LLM
+  gateway, `/v1/embeddings`) do not count.
+- Waiting runs of a tenant go on in its users' turns. They take at most
+  half of `max_queue_depth`, so one tenant at its cap leaves room in the
+  queue for the others.
+- In a cluster, a place freed on one replica reaches a run waiting on
+  another within about two seconds. A replica that is killed keeps its
+  runs counted until it is taken for dead (90 seconds without a
+  heartbeat, looked for every 60).
+
 ## Anonymous calls bypass the per-user cap
 
 Requests without `user_id` (system-initiated, background ops, yaml
@@ -181,6 +208,7 @@ concurrency:
   max_queue_depth: 32                 # waiting runs, all reasons together
   max_concurrent_runs_per_user: 4     # per-user cap (0 = off)
   max_queued_runs_per_user: 16        # waiting runs per user over its cap
+  max_concurrent_runs_per_tenant: 0   # per-tenant cap, all replicas (0 = off)
 ```
 
 The yaml is the only source of these caps; they also change on a config
@@ -189,8 +217,9 @@ reload.
 ## Validate fairness from observability
 
 **`GET /v1/_concurrency/stats`** (admin) returns the live snapshot:
-`active`, `queued` (every waiting run, both reasons) and `per_user`
-(runs running or waiting for a slot, per user).
+`active`, `queued` (every waiting run, whatever the reason), `per_user`
+(runs running or waiting for a slot, per user) and, with the tenant cap
+set, `per_tenant` (`active` and `waiting` on this replica).
 
 **OTEL `loomcycle.queue_wait_ms`** on the top-level `loomcycle.run`
 span is the time the run waited for its slot. Graphed per
