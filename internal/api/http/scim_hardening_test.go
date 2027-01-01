@@ -613,6 +613,61 @@ func TestSCIM_ANewGroupDoesNotInheritAnOldOnesMembers(t *testing.T) {
 	})
 }
 
+// The same for a group renamed to an older one's name: the rename answers for
+// everyone that one left behind, and for nobody added by hand.
+func TestSCIM_ARenameDoesNotInheritAnOldOnesMembers(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a sync fails: %t", fails), func(t *testing.T) {
+			f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
+			ctx := context.Background()
+			bobID, bob := f.scimUser(t, bSCIMAcme, "bob@acme.test")
+			_, alice := f.scimUser(t, bSCIMAcme, "alice@acme.test")
+			f.strand(t, alice, "sales")
+			f.strandMany(t, scimMaxStrandedChecks+1, "sales")
+			if err := f.st.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: "acme", GroupName: "sales",
+				MemberKind: store.GroupMemberUser, MemberID: "by-hand", AddedBy: "acme-op"}); err != nil {
+				t.Fatal(err)
+			}
+			body := func(name string) string {
+				return jsonBody(t, map[string]any{"displayName": name, "members": []map[string]string{{"value": bobID}}})
+			}
+			// Made in the store: a create would sweep some of those left behind.
+			if _, err := f.st.GroupPut(ctx, store.GroupRow{TenantID: "acme", Name: "deals", ExternalID: "okta:deals"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.st.SCIMGroupCreate(ctx, store.SCIMGroupRow{Gate: "okta", TenantID: "acme", SCIMID: "deals-id",
+				DisplayName: "Deals", DisplayKey: "deals"}); err != nil {
+				t.Fatal(err)
+			}
+			h := hook(f)
+			if fails {
+				h.failGroupsOf = alice
+				if code, out := f.call(t, bSCIMAcme, "PUT", "/scim/v2/Groups/deals-id", body("Sales")); code != http.StatusInternalServerError {
+					t.Fatalf("rename = %d %v, want 500 while somebody left behind keeps the group", code, out)
+				}
+				h.failGroupsOf = ""
+			}
+			if code, out := f.call(t, bSCIMAcme, "PUT", "/scim/v2/Groups/deals-id", body("Sales")); code != http.StatusOK {
+				t.Fatalf("rename = %d %v, want 200", code, out)
+			}
+			rows, err := f.st.GroupMembers(ctx, "acme", "sales")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := []string{}
+			for _, m := range rows {
+				got = append(got, m.MemberID)
+			}
+			slices.Sort(got)
+			want := []string{bob, "by-hand"}
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("%d users are in sales after the rename, want only %v", len(got), want)
+			}
+		})
+	}
+}
+
 // A member added while a delete syncs the others keeps the group from going.
 func TestSCIM_ADeleteKeepsAGroupThatGainedAMemberMeanwhile(t *testing.T) {
 	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})

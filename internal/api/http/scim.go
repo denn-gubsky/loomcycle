@@ -1439,12 +1439,15 @@ func (s *Server) scimGateMembers(ctx context.Context, c scimCtx, group string) (
 
 // scimStray is a user the gate put in a loomcycle group where the SCIM members
 // no longer put them.
-type scimStray struct{ subject, group string }
+type scimStray struct {
+	subject, group string
+	key            string // the group's provider key, as scimStranded found it
+}
 
 func scimStrays(group string, subjects []string) []scimStray {
 	out := make([]scimStray, len(subjects))
 	for i, sub := range subjects {
-		out[i] = scimStray{sub, group}
+		out[i] = scimStray{subject: sub, group: group}
 	}
 	return out
 }
@@ -1475,12 +1478,14 @@ func (s *Server) scimStranded(ctx context.Context, c scimCtx, groups *scimTenant
 		delete(own, g.DisplayKey)
 	}
 	var out []scimStray
-	for _, name := range own {
+	for key, name := range own {
 		subs, err := s.scimGateMembers(ctx, c, name)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, scimStrays(name, subs)...)
+		for _, sub := range subs {
+			out = append(out, scimStray{subject: sub, group: name, key: key})
+		}
 	}
 	return out, nil
 }
@@ -1789,17 +1794,24 @@ func (s *Server) applySCIMGroup(w http.ResponseWriter, r *http.Request, c scimCt
 		s.scimNotFoundOr500(w, err, "Group")
 		return
 	}
-	// A member stranded elsewhere may be there because this group was renamed
-	// and that failed part-way: this request answers for them.
+	// This request answers for a member stranded elsewhere, who may be there
+	// because this group was renamed and that failed part-way (a rename now
+	// syncs every member anyway), and for those an older group of the new name
+	// left behind, as a create does.
 	var mine, others []scimStray
 	wanted := map[string]bool{}
 	for _, sub := range want {
 		wanted[sub] = true
 	}
 	for _, st := range stranded {
-		if wanted[st.subject] {
+		switch {
+		case wanted[st.subject]:
+			if !renamed {
+				mine = append(mine, st)
+			}
+		case st.key == key:
 			mine = append(mine, st)
-		} else {
+		default:
 			others = append(others, st)
 		}
 	}
