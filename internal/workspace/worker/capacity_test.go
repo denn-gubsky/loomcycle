@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
@@ -265,4 +267,31 @@ func TestCapacity_AParkThatLeavesAnOpRunningFails(t *testing.T) {
 	close(end)
 	<-got
 	mustOK(t, park(w, "ws1"), "a park once it is quiet")
+}
+
+// The core refuses for good a worker that lists more workspaces than it
+// takes, so a worker at that count makes no new one, whatever its disk holds.
+func TestCapacity_TheWorkspacesHeldStayWithinWhatAHelloMayList(t *testing.T) {
+	w, root := capacityWorker(t, 1<<40)
+	mustOK(t, park(w, "ws1"), "park")
+	for i := 1; i < workspace.MaxHeldWorkspaces-1; i++ {
+		id := filepath.Join(root, fmt.Sprintf("parked%d", i))
+		if err := os.Mkdir(id, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(id+parkedSuffix, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustOK(t, openQuota(t, w, "last", 1000), "the last workspace a Hello may list")
+	mustOK(t, park(w, "last"), "park")
+	wantClass(t, openQuota(t, w, "more", 1000), workspace.ClassAtCapacity, "one more")
+	mustOK(t, openQuota(t, w, "last", 0), "a reopen, which adds none")
+}
+
+// The core allows 30 s for the release of all of an ended run's workspaces.
+func TestCapacity_OneStuckParkLeavesTimeForTheRunsOthers(t *testing.T) {
+	if parkDrain > 10*time.Second {
+		t.Errorf("a park waits up to %v", parkDrain)
+	}
 }

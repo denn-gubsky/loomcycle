@@ -98,8 +98,10 @@ func (w *worker) takePlace(id, op string, cancel context.CancelFunc) (done func(
 	}, answer{}
 }
 
-// parkDrain bounds how long a park waits for the ops it cancelled.
-const parkDrain = 30 * time.Second
+// parkDrain bounds how long a park waits for the ops it cancelled. The core
+// gives all of an ended run's workspaces 30 s together, so one that will not
+// drain must leave time for the others.
+const parkDrain = 10 * time.Second
 
 // parkOp ends what runs in a durable workspace no run holds (RFC GW P12 plan
 // §3.3) and keeps its directory. The mark comes first, so an op that arrives
@@ -205,6 +207,9 @@ func (w *worker) atCapacity(quota int64) answer {
 	}
 	if len(active) >= w.opt.Capacity {
 		return w.full(len(active))
+	}
+	if len(held) >= workspace.MaxHeldWorkspaces {
+		return refuse(workspace.ClassAtCapacity, "this worker holds %d workspaces, %d of them parked, the most it can list to the runtime; discard parked ones", len(held), len(held)-len(active))
 	}
 	if len(held) < w.opt.Capacity || quota == 0 {
 		return answer{}
