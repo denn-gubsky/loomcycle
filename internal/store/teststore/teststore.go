@@ -32,9 +32,13 @@ type Store interface {
 
 // Open opens a migrated, empty store. path is ":memory:" for a store of its own,
 // or a file, which a later Open of the same path reopens with its rows. The
-// store is closed when t ends; closing it earlier is fine.
+// store is closed when t ends; closing it earlier is fine. It is a SQLite store,
+// or a Postgres one when PostgresEnv is set.
 func Open(t testing.TB, path string) (Store, error) {
 	t.Helper()
+	if os.Getenv(PostgresEnv) != "" {
+		return openPostgres(t, path)
+	}
 	s, err := SQLite(t, path)
 	if err != nil {
 		return nil, err // not s: a nil *sqlite.Store is a non-nil Store
