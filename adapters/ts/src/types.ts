@@ -157,6 +157,9 @@ export type EventType =
   // The prompt a run's first model call received (RFC DI). A transcript
   // record read via getRunPrompt; never sent on the live stream.
   | "prompt_snapshot"
+  // Which model wrote a turn's reasoning (its `thinking` events), and the
+  // provider's seal. A transcript record; never sent on the live stream.
+  | "turn_reasoning"
   // Run admission: `queued` = the run was accepted but waits for a run slot
   // (its user already has its cap of runs active, or every slot is taken);
   // `admitted` = it got its slot and is starting. A running run that lent its
@@ -361,6 +364,18 @@ export interface RunConfigResponse {
   /** The model the run last resolved to, as recorded on the run row. */
   model: string;
   config: RunConfigRecord;
+}
+
+/** Payload on a `turn_reasoning` transcript event. */
+export interface TurnReasoningInfo {
+  provider: string;
+  model: string;
+  /** The provider's seal on the reasoning; absent where it has none. */
+  signature?: string;
+  /** The length, in bytes, of the reasoning as the model wrote it. */
+  bytes: number;
+  /** A secret was masked out of the stored reasoning. */
+  masked?: boolean;
 }
 
 /** Payload on a `prompt_snapshot` transcript event (RFC DI): the system blocks
@@ -1599,6 +1614,8 @@ export interface AgentEvent {
   spawn_child?: SpawnChildInfo;
   /** Payload on `prompt_snapshot` (transcript only). */
   prompt_snapshot?: RunPromptSnapshot;
+  /** Payload on `turn_reasoning` (transcript only). */
+  turn_reasoning?: TurnReasoningInfo;
   /** The assistant turn's accumulated reasoning trace, on `done`. Empty for
    *  non-thinking models. */
   reasoning?: string;
