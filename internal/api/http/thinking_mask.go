@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/redact"
@@ -33,10 +32,14 @@ func (m *thinkingMask) add(delta string) string {
 			m.cut, moved = i+1, true
 		}
 	}
-	if !moved || keyBlockOpen(m.held[:m.cut]) {
+	if !moved {
 		return ""
 	}
-	out := m.mask(string(m.held[:m.cut]))
+	lines := string(m.held[:m.cut])
+	if keyBlockOpen(lines) || m.r.EndsInsideValue(lines) {
+		return ""
+	}
+	out := m.mask(lines)
 	m.held = append(m.held[:0], m.held[m.cut:]...)
 	m.cut = 0
 	return out
@@ -64,9 +67,9 @@ func (m *thinkingMask) takeChanged() bool {
 	return c
 }
 
-// keyBlockOpen reports whether b ends inside a PEM block, whose lines are a
+// keyBlockOpen reports whether s ends inside a PEM block, whose lines are a
 // secret only together.
-func keyBlockOpen(b []byte) bool {
-	i := bytes.LastIndex(b, []byte("-----BEGIN"))
-	return i >= 0 && !strings.Contains(string(b[i:]), "-----END")
+func keyBlockOpen(s string) bool {
+	i := strings.LastIndex(s, "-----BEGIN")
+	return i >= 0 && !strings.Contains(s[i:], "-----END")
 }

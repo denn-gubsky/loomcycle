@@ -9,14 +9,19 @@ import (
 
 func TestThinkingMask_ASecretSplitOverDeltasIsMasked(t *testing.T) {
 	pem := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("QUJDREVGR0hJSktMTU5PUA==\n", 3) + "-----END PRIVATE KEY-----"
+	const static, dynamic = "alpha-part-one\nbravo-part-two\n\ncharlie-part-three", "delta-first-line\necho-second-line"
 	for name, tc := range map[string]struct{ text, secret string }{
-		"a known value":            {"first line\nthe token is " + emitSecret + ", so use it\nlast", emitSecret},
-		"a header":                 {"call it with Authorization: Bearer abcdefghijkl\nthen read", "abcdefghijkl"},
-		"a value on the next line": {"the file says\npassword:\n  hunter2hunter2\nwhich is odd", "hunter2hunter2"},
-		"a private key":            {"it holds\n" + pem + "\nwhich I must not print", "QUJDREVGR0hJSktMTU5PUA=="},
+		"a known value of several lines":      {"it is\n" + static + "\nso there", "part"},
+		"a registered value of several lines": {"it is\n" + dynamic + "\nso there", "-line"},
+		"only the start of such a value":      {"it is\nalpha-part-one\nand Authorization: Bearer abcdefghijkl", "abcdefghijkl"},
+		"a known value":                       {"first line\nthe token is " + emitSecret + ", so use it\nlast", emitSecret},
+		"a header":                            {"call it with Authorization: Bearer abcdefghijkl\nthen read", "abcdefghijkl"},
+		"a value on the next line":            {"the file says\npassword:\n  hunter2hunter2\nwhich is odd", "hunter2hunter2"},
+		"a private key":                       {"it holds\n" + pem + "\nwhich I must not print", "QUJDREVGR0hJSktMTU5PUA=="},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := redact.New(map[string]string{"LOOMCYCLE_GITEA_TOKEN": emitSecret}, true)
+			r := redact.New(map[string]string{"LOOMCYCLE_GITEA_TOKEN": emitSecret, "LOOMCYCLE_MULTI_SECRET": static}, true)
+			r.RegisterCredential(redact.Holder{}, dynamic)
 			for _, size := range []int{1, 3, 7, len(tc.text)} {
 				m := thinkingMask{r: r}
 				var got strings.Builder
