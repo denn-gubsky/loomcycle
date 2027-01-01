@@ -12,8 +12,10 @@ import { test, before, after, describe } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1140,6 +1142,109 @@ describe("the static site", () => {
       assert.equal(r.status, 200, p);
       assert.match(r.headers.get("content-type") || "", /^text\/html/, p);
       assert.match(await r.text(), /<title>Terms · loomcycle\.cloud<\/title>/, p);
+    }
+  });
+});
+
+describe("security headers", () => {
+  const directives = (r) => new Map((r.headers.get("content-security-policy") || "").split(";")
+    .map((d) => d.trim().split(/\s+/)).map(([name, ...v]) => [name, v]));
+  const inlineHashes = (html) => [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)]
+    .map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`);
+
+  test("every answer forbids framing, sniffing and a referrer", async () => {
+    for (const p of ["/", "/privacy", "/terms", "/ds-base.js", "/_up", "/v1/config", "/api/whoami", "/no-such-page", "/assets", "/%zz"]) {
+      const r = await fetch(shared.base + p, { redirect: "manual" });
+      assert.equal(r.headers.get("x-frame-options"), "DENY", p);
+      assert.equal(r.headers.get("x-content-type-options"), "nosniff", p);
+      assert.equal(r.headers.get("referrer-policy"), "no-referrer", p);
+      assert.deepEqual(directives(r).get("default-src"), ["'none'"], p);
+      assert.deepEqual(directives(r).get("frame-ancestors"), ["'none'"], p);
+    }
+  });
+
+  test("a page runs its own scripts only: each inline script by hash, nothing inline or evaluated otherwise", async () => {
+    for (const p of ["/", "/privacy", "/terms.html"]) {
+      const r = await fetch(shared.base + p);
+      const html = await r.text();
+      const csp = directives(r);
+      assert.deepEqual(csp.get("script-src"),
+        ["'self'", "https://static.cloudflareinsights.com", ...inlineHashes(html)], p);
+      assert.deepEqual(csp.get("frame-ancestors"), ["'none'"], p);
+      assert.deepEqual(csp.get("base-uri"), ["'none'"], p);
+      // A policy with hashes blocks inline handlers and javascript: links.
+      assert.doesNotMatch(html, /<[^>]+\son[a-z]+\s*=\s*["']|href="javascript:/i, p);
+    }
+    const index = await fetch(shared.base + "/").then((r) => r.text());
+    assert.equal(inlineHashes(index).length, 2, "the landing page has two inline scripts");
+  });
+
+  // landingWith serves a throwaway site holding `page`, for a test that breaks it.
+  async function landingWith(page, env, body) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "landing-"));
+    const file = path.join(root, page);
+    fs.writeFileSync(file, "<script>secretInPage()</script>");
+    const l = await startLanding({ WEB_ROOT: root, LOOMCYCLE_URL: `http://127.0.0.1:${fake.port}`, LOOMCYCLE_ADMIN_TOKEN: ADMIN, MINT_DEV_ALLOW_UNVERIFIED: "1", ...env });
+    try {
+      await body(l, file);
+    } finally {
+      l.child.kill();
+      fs.rmSync(root, { recursive: true });
+    }
+  }
+  async function failsAlone(l, url, status) {
+    for (let i = 0; i < 2; i++) {
+      const r = await fetch(l.base + url);
+      assert.equal(r.status, status);
+      assert.deepEqual(directives(r).get("frame-ancestors"), ["'none'"]);
+      assert.ok(!(r.headers.get("content-security-policy") || "").includes("sha256-"));
+    }
+    assert.equal((await fetch(l.base + "/_up")).status, 200, "the server still answers");
+  }
+
+  test("an unreadable page fails its own request, is logged once, and the server goes on",
+    { skip: process.getuid?.() === 0 && "root reads any file" }, async () => {
+      await landingWith("page.html", {}, async (l, file) => {
+        fs.chmodSync(file, 0o000);
+        await failsAlone(l, "/page", 500);
+        assert.equal(l.logs().split("cannot read").length - 1, 1, l.logs());
+        assert.ok(!l.logs().includes("secretInPage"));
+        fs.chmodSync(file, 0o600);
+        const r = await fetch(l.base + "/page");
+        assert.ok(directives(r).get("script-src").includes(inlineHashes(await r.text())[0]), "readable again");
+      });
+    });
+
+  test("a page removed between its stat and its read does not end the server", async () => {
+    // Loaded before server.js: the first read of the page finds it just removed.
+    const hook = `import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+      const read = fs.readFileSync;
+      fs.readFileSync = (f, ...a) => { if (String(f).endsWith("gone.html")) fs.rmSync(f, { force: true }); return read(f, ...a); };
+      syncBuiltinESMExports();`;
+    const env = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hook)}` };
+    await landingWith("gone.html", env, async (l, file) => {
+      await failsAlone(l, "/gone", 404);
+      assert.equal(fs.existsSync(file), false, "the page was removed mid-request");
+      assert.match(l.logs(), /cannot read .*gone\.html: ENOENT/);
+    });
+  });
+
+  test("the hashes follow a page that changes while the server runs", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "landing-"));
+    const page = path.join(root, "index.html");
+    fs.writeFileSync(page, "<script>one()</script>");
+    const l = await startLanding({ WEB_ROOT: root, LOOMCYCLE_URL: `http://127.0.0.1:${fake.port}`, LOOMCYCLE_ADMIN_TOKEN: ADMIN, MINT_DEV_ALLOW_UNVERIFIED: "1" });
+    try {
+      for (const body of ["one()", "three()"]) {
+        fs.writeFileSync(page, `<script>${body}</script>`);
+        const r = await fetch(l.base + "/");
+        const html = await r.text();
+        assert.ok(html.includes(body));
+        assert.ok(directives(r).get("script-src").includes(inlineHashes(html)[0]), body);
+      }
+    } finally {
+      l.child.kill();
+      fs.rmSync(root, { recursive: true });
     }
   });
 });
