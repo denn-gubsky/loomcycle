@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -1414,16 +1415,68 @@ func (s *Server) scimGroupHolders(ctx context.Context, c scimCtx, groups *scimTe
 	if len(plan.Add) == 0 || len(plan.Create) > 0 {
 		return nil, len(plan.Add) > 0, nil
 	}
-	rows, err := s.store.GroupMembers(ctx, c.tenant, plan.Add[0])
+	holders, err = s.scimGateMembers(ctx, c, plan.Add[0])
+	return holders, err == nil, err
+}
+
+// scimGateMembers is the users the gate itself added to a loomcycle group.
+func (s *Server) scimGateMembers(ctx context.Context, c scimCtx, group string) ([]string, error) {
+	rows, err := s.store.GroupMembers(ctx, c.tenant, group)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
+	var out []string
 	for _, m := range rows {
 		if m.MemberKind == store.GroupMemberUser && m.AddedBy == "gate:"+c.g.Name {
-			holders = append(holders, m.MemberID)
+			out = append(out, m.MemberID)
 		}
 	}
-	return holders, true, nil
+	return out, nil
+}
+
+// scimStranded is who the gate has put in a loomcycle group of its own whose
+// provider key no SCIM group of the tenant has any more: a rename or a delete
+// that failed part-way left them there. The SCIM group a repeat names no longer
+// leads to that loomcycle group, so every group write looks for them.
+func (s *Server) scimStranded(ctx context.Context, c scimCtx, groups *scimTenantGroups) ([]string, error) {
+	if err := groups.load(ctx, s.store, c.tenant); err != nil {
+		return nil, err
+	}
+	own := map[string]string{} // provider key -> loomcycle group
+	for _, g := range groups.all {
+		if key, ok := strings.CutPrefix(g.ExternalID, identity.ExternalID(c.g.Name, "")); ok {
+			own[key] = g.Name
+		}
+	}
+	if len(own) == 0 {
+		return nil, nil
+	}
+	live, _, err := s.store.SCIMGroupList(ctx, c.g.Name, c.tenant, store.SCIMFilter{}, 0, math.MaxInt32)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range live {
+		delete(own, g.DisplayKey)
+	}
+	var out []string
+	for _, name := range own {
+		subs, err := s.scimGateMembers(ctx, c, name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, subs...)
+	}
+	return out, nil
+}
+
+// scimOutOfStep is scimGroupHolders and scimStranded, which every group write
+// needs both of.
+func (s *Server) scimOutOfStep(ctx context.Context, c scimCtx, groups *scimTenantGroups, key string) (holders, stranded []string, mayJoin bool, err error) {
+	if holders, mayJoin, err = s.scimGroupHolders(ctx, c, groups, key); err != nil {
+		return nil, nil, false, err
+	}
+	stranded, err = s.scimStranded(ctx, c, groups)
+	return holders, stranded, mayJoin, err
 }
 
 // scimResyncOne syncs one subject. A disabled user is skipped: its removal
@@ -1534,7 +1587,14 @@ func (s *Server) handleSCIMCreateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	added, err := s.store.SCIMGroupMembersAdd(ctx, c.g.Name, c.tenant, id, subs)
 	if err == nil {
-		err = s.scimResync(ctx, c, &scimTenantGroups{}, added)
+		// A failed rename or delete may have left people in the loomcycle
+		// group this name leads to.
+		var groups scimTenantGroups
+		var holders, stranded []string
+		if holders, stranded, _, err = s.scimOutOfStep(ctx, c, &groups, key); err == nil {
+			_, notMembers := diffSubjects(holders, subs)
+			err = s.scimResync(ctx, c, &groups, unionSubjects(added, notMembers, stranded))
+		}
 	}
 	if err != nil {
 		slog.Error("scim: adding group members failed", "gate", c.g.Name, "err", err)
@@ -1608,8 +1668,8 @@ func diffSubjects(have, want []string) (add, remove []string) {
 // applySCIMGroup writes a group's new display name, external id and member
 // set, and re-syncs everyone whose assertion changed: the added and removed
 // members, and every member when the name (the provider group) changed. It also
-// syncs whoever's access does not match the members (scimGroupHolders), so a
-// push that failed part-way is finished by its repeat.
+// syncs whoever's access does not match the members (scimOutOfStep), so a push
+// that failed part-way is finished by its repeat.
 //
 // Those who leave come first, under the old name: once the group is renamed,
 // nothing says which loomcycle group they still have to leave.
@@ -1649,7 +1709,7 @@ func (s *Server) applySCIMGroup(w http.ResponseWriter, r *http.Request, c scimCt
 		return
 	}
 	var groups scimTenantGroups
-	holders, mayJoin, err := s.scimGroupHolders(ctx, c, &groups, g.DisplayKey)
+	holders, stranded, mayJoin, err := s.scimOutOfStep(ctx, c, &groups, g.DisplayKey)
 	if err != nil {
 		s.scimNotFoundOr500(w, err, "Group")
 		return
@@ -1661,7 +1721,7 @@ func (s *Server) applySCIMGroup(w http.ResponseWriter, r *http.Request, c scimCt
 		return
 	}
 	notHolding, notMembers := diffSubjects(holders, want)
-	leaveErr := s.scimResync(ctx, c, &groups, unionSubjects(removed, notMembers))
+	leaveErr := s.scimResync(ctx, c, &groups, unionSubjects(removed, notMembers, stranded))
 	if leaveErr != nil && renamed {
 		partly(leaveErr)
 		return
@@ -1697,9 +1757,9 @@ func (s *Server) applySCIMGroup(w http.ResponseWriter, r *http.Request, c scimCt
 	s.writeSCIMGroup(w, r, c, g.SCIMID, http.StatusOK)
 }
 
-// unionSubjects is every subject of a and b once, sorted.
-func unionSubjects(a, b []string) []string {
-	out := slices.Concat(a, b)
+// unionSubjects is every subject of the lists once, sorted.
+func unionSubjects(lists ...[]string) []string {
+	out := slices.Concat(lists...)
 	slices.Sort(out)
 	return slices.Compact(out)
 }
@@ -1882,7 +1942,7 @@ func (s *Server) handleSCIMDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var groups scimTenantGroups
-	holders, _, err := s.scimGroupHolders(ctx, c, &groups, g.DisplayKey)
+	holders, stranded, _, err := s.scimOutOfStep(ctx, c, &groups, g.DisplayKey)
 	if err != nil {
 		s.scimNotFoundOr500(w, err, "Group")
 		return
@@ -1892,9 +1952,19 @@ func (s *Server) handleSCIMDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		s.scimNotFoundOr500(w, err, "Group")
 		return
 	}
-	if err := s.scimResync(ctx, c, &groups, unionSubjects(removed, holders)); err != nil {
+	if err := s.scimResync(ctx, c, &groups, unionSubjects(removed, holders, stranded)); err != nil {
 		slog.Error("scim: re-syncing a deleted group's members failed", "gate", c.g.Name, "err", err)
 		scimError(w, http.StatusInternalServerError, "", "the group's members were not all re-synced, so it was not deleted; repeat it")
+		return
+	}
+	// The sync of a large group takes a while: a member a concurrent request
+	// added meanwhile has the access and would lose the group that explains it.
+	if members, err = s.store.SCIMGroupMembers(ctx, c.g.Name, c.tenant, g.SCIMID); err != nil {
+		s.scimNotFoundOr500(w, err, "Group")
+		return
+	}
+	if len(members) > 0 {
+		scimError(w, http.StatusInternalServerError, "", "members were added while the group was being deleted, so it was not deleted; repeat it")
 		return
 	}
 	ok, err = s.store.SCIMGroupDelete(ctx, c.g.Name, c.tenant, g.SCIMID)
