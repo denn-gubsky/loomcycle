@@ -411,6 +411,7 @@ const teamDefInputSchema = `{
     "idempotency_key": {"type": "string", "description": "run (optional): makes starting this walk safe to retry. 1 to 200 characters of [A-Za-z0-9:._-]. A second run with the same key, from the same tenant and user, starts nothing and answers with the walk the key already holds, marked deduplicated: true — its run_id and status, and its final_state and final_output once it has ended. A retry of a walk still running is answered at once in every mode; it does not wait for the walk. The answer has no steps: read the walk's member runs for those. The rest of the request is not compared. Not with board_chunk_id (a board-bound walk resumes its stored position) or mode poll."},
     "interrupt_on_cap": {"type": "boolean", "description": "run (optional): when a state hits its iteration cap, or a transition its max_takes, and it declares no on_exhausted, ask a human (Interruption) whether to continue / reroute:<state> / abort instead of returning the iteration_cap or transition_cap outcome. continue gives a state a fresh window and a transition one more take. An unanswered/timed-out/declined ask aborts (still terminates). Default false."},
     "labels":           {"type": "object", "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 128}, "maxProperties": 8, "description": "run (optional): names to find this walk by later, name to value, for example {\"project\": \"p-17\"}. At most 8; a name is lower-case letters, digits, _ . or -, starting with a letter. Fixed once the walk starts, and carried by every run in it (parent_context.labels). A walk started inside another keeps that walk's labels and may only add to them. Everyone who can read the walk sees them: never put a secret in one."},
+    "parent_context":   {"type": "object", "description": "run (optional): the caller's own tracking fields, kept on the walk's run and on every run in it. function_key is the bucket the whole walk's spend is booked under in the usage report (group_by=function_key), for example \"app:project:alpha\"; it grants nothing. A walk started inside a run keeps that run's values: a field it has may not be changed. Any other field of this object is ignored.", "properties": {"function_key": {"type": "string", "maxLength": 256}, "root_agent_run_id": {"type": "string", "maxLength": 256}, "tier_at_run": {"type": "string", "maxLength": 256}}},
     "limits":           {"type": "object", "additionalProperties": false, "description": "run (optional): loop limits for this walk in place of the definition's, higher or lower, each 1 to 1000. A state or transition the team does not have is refused before anything runs. Where a used-up limit leads (on_exhausted) stays the definition's.", "properties": {"max_iterations": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "The cap of every state without its own."}, "states": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1, "maximum": 1000}, "description": "State id to its cap."}, "transitions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"from": {"type": "string"}, "on": {"type": "string"}, "max_takes": {"type": "integer", "minimum": 1, "maximum": 1000}}, "required": ["from", "on", "max_takes"]}, "description": "max_takes of a transition, named by its from and on."}}},
     "mode":             {"type": "string", "enum": ["detach","poll"], "description": "run (optional): omit to wait for the walk and get its trace. \"detach\" returns {run_id, status:\"running\"} immediately and the walk continues in the background, outside your run — use it when you need a handle WHILE the walk runs, to arm a breakpoint, answer a pause, or watch progress. \"poll\" (inside an agent's run) returns {run_id, state:\"running\"} immediately and the walk runs as a background child of your run: you keep working, are told when it ends, read it with op=poll, and your run does not end while it is still running; it is cancelled with your run. Either way the response carries run_id."},
     "notify":           {"type": "boolean", "description": "run with mode poll (optional, default true): add a short note to your next turn when the walk ends. false = no note; you poll. In a run started with wake_on_child_end that is parked for its operator, the walk's end starts that turn at once."},
@@ -466,6 +467,11 @@ type WalkRunSpec struct {
 	// Labels are the walk's: what this start gave, with those of the walk its
 	// starter is in. WalkRun puts them on the walk's run and on every run in it.
 	Labels map[string]string
+	// ParentContext holds the walk's caller-owned tracking fields and no
+	// others: what this start gave, with those of the run it was made in. nil
+	// for none. WalkRun puts them on the walk's run and on every run in it, so
+	// the whole walk is booked under one function_key.
+	ParentContext *store.ParentContext
 	// IdempotencyKey is the caller's idempotency_key, as sent; "" for none.
 	// WalkRun stores it on the walk's run so a second start with it finds
 	// this walk, and returns ErrWalkKeyHeld when another start already has.
@@ -533,6 +539,9 @@ type teamDefInput struct {
 	Limits json.RawMessage `json:"limits,omitempty"`
 	// run: names to find this walk by later, name → value.
 	Labels map[string]string `json:"labels,omitempty"`
+	// run: the caller's tracking fields, function_key among them. The
+	// runtime-owned fields of the same object are dropped.
+	ParentContext *store.ParentContext `json:"parent_context,omitempty"`
 	// run: makes the start safe to retry — a second start with the same key,
 	// by the same tenant and user, starts nothing and answers with this walk.
 	IdempotencyKey string   `json:"idempotency_key,omitempty"`
@@ -1545,7 +1554,8 @@ type teamWalk struct {
 	row        store.TeamDefRow
 	def        teamgraph.Definition // with limits applied
 	limits     *teamgraph.Limits
-	labels     map[string]string // the walk's, inherited ones included
+	labels     map[string]string    // the walk's, inherited ones included
+	callerCtx  *store.ParentContext // caller-owned fields, likewise
 
 	pm          pollMode
 	bg          *tools.Background
@@ -1677,16 +1687,22 @@ func (t *TeamDef) runResolveTeam(ctx context.Context, in teamDefInput, w *teamWa
 		return true, errValidation(fmt.Sprintf("run: %s", err),
 			"send `limits` as {max_iterations, states: {<state>: n}, transitions: [{from, on, max_takes}]}, naming only states and transitions the team has, each number from 1 to 1000"), nil
 	}
+	outer := tools.RunIdentity(ctx).ParentContext
+	callerCtx, err := runident.MergeCallerFields(outer, in.ParentContext)
+	if err != nil {
+		return true, errValidation(fmt.Sprintf("run: %s", err),
+			"send `parent_context` as {function_key, root_agent_run_id, tier_at_run}, each optional and at most 256 bytes; a walk started inside a run keeps the values that run has, so leave those out"), nil
+	}
 	var inherited map[string]string
-	if pc := tools.RunIdentity(ctx).ParentContext; pc != nil {
-		inherited = pc.Labels
+	if outer != nil {
+		inherited = outer.Labels
 	}
 	labels, err := runident.MergeLabels(inherited, in.Labels)
 	if err != nil {
 		return true, errValidation(fmt.Sprintf("run: %s", err),
 			"send `labels` as {name: value}, at most 8, each name lower-case letters, digits, `_`, `.` or `-` starting with a letter, each value 1 to 128 bytes of printable text; a walk started inside another walk keeps that walk's labels and may only add to them"), nil
 	}
-	w.labels = labels
+	w.labels, w.callerCtx = labels, callerCtx
 	w.boardBound, w.boardScope, w.row, w.def, w.limits = boardBound, boardScope, row, def, limits
 	return false, tools.Result{}, nil
 }
@@ -1865,6 +1881,7 @@ func (t *TeamDef) runOpenWalk(ctx context.Context, in teamDefInput, w *teamWalk)
 			InterruptOnCap:   in.InterruptOnCap,
 			Limits:           w.limits,
 			Labels:           w.labels,
+			ParentContext:    w.callerCtx,
 			IdempotencyKey:   in.IdempotencyKey,
 		}
 		if in.DefID != "" {
