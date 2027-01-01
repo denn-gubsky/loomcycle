@@ -418,6 +418,7 @@ type SessionFilter struct {
 	// everything a subject owns (erasure, the directory's count) must see them:
 	// a draft holds the subject's prompt.
 	IncludeConfigured bool
+	ListPage
 }
 
 // SessionSummary is one row of ListSessions: a chat's metadata plus aggregates
@@ -729,6 +730,7 @@ type EventFilter struct {
 	// owning session belongs to that user: a member's audit view holds only its
 	// own conversations. Same JOIN as TenantID. Empty = every user.
 	UserID string
+	ListPage
 }
 
 // Event is one streamed datum, persisted append-only. Payload is the JSON
@@ -2128,10 +2130,15 @@ type SessionStore interface {
 	// LastActivity is the max of the runs' started/completed times (falling
 	// back to the session's created_at when it has no runs); Status is derived
 	// (running if any run is active, else the latest run's status). Ordered
-	// pinned-first then LastActivity DESC. Returns the page rows AND the total
-	// match count for offset pagination, mirroring ListEvents. Empty TenantID =
-	// all tenants (the HTTP layer gates the cross-tenant view to admins).
+	// pinned-first then LastActivity DESC then id. Returns the page rows and the
+	// match count, both as the filter's ListPage says. Empty TenantID = all
+	// tenants (the HTTP layer gates the cross-tenant view to admins).
 	ListSessions(ctx context.Context, filter SessionFilter, limit, offset int) ([]SessionSummary, int64, error)
+
+	// SubjectSessionIDs walks every session of one user by id, drafts and
+	// archived chats included: up to limit ids above after. A session keeps its
+	// place in this order, so the walk misses none that becomes active meanwhile.
+	SubjectSessionIDs(ctx context.Context, tenantID, userID, after string, limit int) ([]string, error)
 
 	// SetSessionMeta applies a partial metadata update to a session (RFC BE).
 	// Only the non-nil fields of the patch are written; the rest are left

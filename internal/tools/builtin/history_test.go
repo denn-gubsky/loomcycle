@@ -929,3 +929,36 @@ func TestHistory_ANoTraceChatTakesNoTitleNoteOrSummary(t *testing.T) {
 		t.Errorf("renaming an ordinary chat: %s", res.Text)
 	}
 }
+
+func TestHistory_ListPagesByCursor(t *testing.T) {
+	h, s := historyFixture(t)
+	for range 5 {
+		seedChat(t, s, "t1", "a", "u")
+	}
+	ctx := histCtx([]string{"tenant"}, "a", "u", "t1")
+	seen, input := 0, `{"op":"list","scope":"tenant","limit":2}`
+	for page := 0; ; page++ {
+		res, _ := h.Execute(ctx, json.RawMessage(input))
+		if res.IsError {
+			t.Fatalf("%s: %s", input, res.Text)
+		}
+		var out map[string]any
+		_ = json.Unmarshal([]byte(res.Text), &out)
+		if _, ok := out["total"]; ok != (page == 0) {
+			t.Errorf("page %d: total present = %v, want it on the first only", page, ok)
+		}
+		seen += len(out["chats"].([]any))
+		if out["has_more"] != true {
+			break
+		}
+		input = fmt.Sprintf(`{"op":"list","scope":"tenant","limit":2,"cursor":%q}`, out["next_cursor"])
+	}
+	if seen != 5 {
+		t.Errorf("the pages hold %d chats, want 5", seen)
+	}
+	for _, bad := range []string{`"cursor":"nonsense"`, `"cursor":"chat_0_0000000000000001_a","offset":2`} {
+		if res, _ := h.Execute(ctx, json.RawMessage(`{"op":"list","scope":"tenant",`+bad+`}`)); !res.IsError {
+			t.Errorf("%s was accepted: %s", bad, res.Text)
+		}
+	}
+}

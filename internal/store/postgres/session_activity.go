@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -73,4 +74,14 @@ func (s *Store) sessionActivityExpr(ctx context.Context) string {
 		}
 	}
 	return "COALESCE(s.last_activity_at, (SELECT MAX(GREATEST(ra.started_at, ra.completed_at)) FROM runs ra WHERE ra.session_id = s.id), s.created_at)"
+}
+
+// SubjectSessionIDs implements store.Store.
+func (s *Store) SubjectSessionIDs(ctx context.Context, tenantID, userID, after string, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id FROM sessions WHERE tenant_id = $1 AND user_id = $2 AND id > $3 ORDER BY id LIMIT $4`, tenantID, userID, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list a subject's sessions: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

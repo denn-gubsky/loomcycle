@@ -1394,9 +1394,7 @@ func (s *Store) ListSessions(ctx context.Context, f store.SessionFilter, limit, 
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 500 {
-		limit = 500 // cap to keep memory bounded (mirrors ListEvents)
-	}
+	limit = min(limit, store.MaxListLimit+1)
 	if offset < 0 {
 		offset = 0
 	}
@@ -1458,14 +1456,25 @@ func (s *Store) ListSessions(ctx context.Context, f store.SessionFilter, limit, 
 		conds = append(conds, "s.last_activity_at <= ?")
 		args = append(args, f.To.UnixNano())
 	}
+	if f.Cursor != "" {
+		c, err := store.DecodeSessionCursor(f.Cursor)
+		if err != nil {
+			return nil, 0, err
+		}
+		conds = append(conds, "(s.pinned, s.last_activity_at, s.id) < (?, ?, ?)")
+		args = append(args, boolToInt(c.Pinned), c.LastActivity.UnixNano(), c.ID)
+		offset = 0
+	}
 	where := ""
 	if len(conds) > 0 {
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 
 	var total int64
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions s"+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
+	if f.Counts() {
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM (SELECT 1 FROM sessions s"+where+f.CountLimitSQL()+")", args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
 	}
 
 	// The runs are added up for the page's chats only.
@@ -1534,6 +1543,25 @@ func (s *Store) ListSessions(ctx context.Context, f store.SessionFilter, limit, 
 		out = append(out, ss)
 	}
 	return out, total, rows.Err()
+}
+
+// SubjectSessionIDs implements store.Store.
+func (s *Store) SubjectSessionIDs(ctx context.Context, tenantID, userID, after string, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id FROM sessions WHERE tenant_id = ? AND user_id = ? AND id > ? ORDER BY id LIMIT ?`, tenantID, userID, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // sessionStatusExpr is the SQL for a chat's status: running while any of its
@@ -1741,9 +1769,7 @@ func (s *Store) ListEvents(ctx context.Context, filter store.EventFilter, limit,
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 500 {
-		limit = 500 // cap to keep memory bounded
-	}
+	limit = min(limit, store.MaxListLimit+1)
 	if offset < 0 {
 		offset = 0
 	}
@@ -1781,17 +1807,25 @@ func (s *Store) ListEvents(ctx context.Context, filter store.EventFilter, limit,
 		conds = append(conds, "sessions.user_id = ?")
 		args = append(args, filter.UserID)
 	}
+	if filter.Cursor != "" {
+		c, err := store.DecodeEventCursor(filter.Cursor)
+		if err != nil {
+			return nil, 0, err
+		}
+		conds = append(conds, "(events.ts, events.seq) < (?, ?)")
+		args = append(args, c.Timestamp.UnixNano(), c.Seq)
+		offset = 0
+	}
 	where := ""
 	if len(conds) > 0 {
 		where = "WHERE " + strings.Join(conds, " AND ")
 	}
 
-	// COUNT(*) first — same WHERE, but separate to avoid window-fn
-	// complexity on SQLite. Cheap because the WHERE narrows via the
-	// new indexes.
 	var total int64
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+from+" "+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
+	if filter.Counts() {
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM (SELECT 1 FROM "+from+" "+where+filter.CountLimitSQL()+")", args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
 	}
 
 	args = append(args, limit, offset)
