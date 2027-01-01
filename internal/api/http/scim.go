@@ -1519,16 +1519,12 @@ func (s *Server) scimLeaving(ctx context.Context, c scimCtx, groups *scimTenantG
 // inside the time a provider waits for an answer; later writes take the rest.
 const scimMaxStrandedChecks = 200
 
-// scimSweep syncs the strays a group write found that are not its own members,
-// after its own work and without a say in its answer: one that fails is logged
-// and left for the next write. first go before others. Each is in random order,
-// so those who stay (kept by a lock, or disabled) cannot hide the rest behind
-// the bound.
-func (s *Server) scimSweep(ctx context.Context, c scimCtx, groups *scimTenantGroups, first, others []scimStray) {
-	for _, l := range [][]scimStray{first, others} {
-		mathrand.Shuffle(len(l), func(i, j int) { l[i], l[j] = l[j], l[i] })
-	}
-	strays := slices.Concat(first, others)
+// scimSweep syncs the strays of other groups a group write found, after its own
+// work and without a say in its answer: one that fails is logged and left for
+// the next write. They go in random order, so those who stay (kept by a lock,
+// or disabled) cannot hide the rest behind the bound.
+func (s *Server) scimSweep(ctx context.Context, c scimCtx, groups *scimTenantGroups, strays []scimStray) {
+	mathrand.Shuffle(len(strays), func(i, j int) { strays[i], strays[j] = strays[j], strays[i] })
 	if len(strays) > scimMaxStrandedChecks {
 		strays = strays[:scimMaxStrandedChecks]
 	}
@@ -1540,12 +1536,13 @@ func (s *Server) scimSweep(ctx context.Context, c scimCtx, groups *scimTenantGro
 
 // scimSweepStranded is scimSweep over everyone stranded now, for a write that
 // has no member among them to answer for.
-func (s *Server) scimSweepStranded(ctx context.Context, c scimCtx, groups *scimTenantGroups, first []scimStray) {
+func (s *Server) scimSweepStranded(ctx context.Context, c scimCtx, groups *scimTenantGroups) {
 	stranded, err := s.scimStranded(ctx, c, groups)
 	if err != nil {
 		slog.WarnContext(ctx, "scim: looking for users an earlier group change left behind failed", "gate", c.g.Name, "tenant", c.tenant, "err", err)
+		return
 	}
-	s.scimSweep(ctx, c, groups, first, stranded)
+	s.scimSweep(ctx, c, groups, stranded)
 }
 
 // scimResyncOne syncs one subject. A disabled user is skipped: its removal
@@ -1657,7 +1654,15 @@ func (s *Server) handleSCIMCreateGroup(w http.ResponseWriter, r *http.Request) {
 	var groups scimTenantGroups
 	added, err := s.store.SCIMGroupMembersAdd(ctx, c.g.Name, c.tenant, id, subs)
 	if err == nil {
-		err = s.scimResync(ctx, c, &groups, added)
+		// An older group of this name may have left people in the loomcycle
+		// group: this group answers for them, or its 201 would hide access
+		// nobody in it has. Those a locked list keeps there stay (scimLeaving).
+		var name string
+		var holders []string
+		if name, holders, _, err = s.scimGroupHolders(ctx, c, &groups, key); err == nil {
+			_, notMembers := diffSubjects(holders, subs)
+			err = s.scimResync(ctx, c, &groups, unionSubjects(added, s.scimLeaving(ctx, c, &groups, scimStrays(name, notMembers))))
+		}
 	}
 	if err != nil {
 		slog.Error("scim: adding group members failed", "gate", c.g.Name, "err", err)
@@ -1665,14 +1670,7 @@ func (s *Server) handleSCIMCreateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.scimAudit(c, "auth_scim_group_created", "", key)
-	// An older group of this name may have left people in the loomcycle group.
-	// From now on only a write of this SCIM group looks there, so they go first.
-	name, holders, _, err := s.scimGroupHolders(ctx, c, &groups, key)
-	if err != nil {
-		slog.WarnContext(ctx, "scim: looking for an older group's members failed", "gate", c.g.Name, "tenant", c.tenant, "err", err)
-	}
-	_, notMembers := diffSubjects(holders, subs)
-	s.scimSweepStranded(ctx, c, &groups, scimStrays(name, notMembers))
+	s.scimSweepStranded(ctx, c, &groups)
 	s.writeSCIMGroup(w, r, c, id, http.StatusCreated)
 }
 
@@ -1847,7 +1845,7 @@ func (s *Server) applySCIMGroup(w http.ResponseWriter, r *http.Request, c scimCt
 		partly(err)
 		return
 	}
-	s.scimSweep(ctx, c, &groups, nil, others)
+	s.scimSweep(ctx, c, &groups, others)
 	s.writeSCIMGroup(w, r, c, g.SCIMID, http.StatusOK)
 }
 
@@ -2071,7 +2069,7 @@ func (s *Server) handleSCIMDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.scimAudit(c, "auth_scim_group_deleted", "", g.SCIMID)
-	s.scimSweepStranded(ctx, c, &groups, nil)
+	s.scimSweepStranded(ctx, c, &groups)
 	w.WriteHeader(http.StatusNoContent)
 }
 
