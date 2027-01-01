@@ -137,7 +137,7 @@ func (f *fixture) drain() {
 
 func (f *fixture) inFlightNothingDue() bool {
 	now := f.w.now()
-	items, _ := f.st.ChannelHookClaim(context.Background(), "probe", now, now, 100)
+	items, _ := f.st.ChannelHookClaim(context.Background(), "probe", now, now, 100, store.ChannelHookShare{})
 	return len(items) == 0
 }
 
@@ -194,7 +194,7 @@ func TestWorker_DropDeletes(t *testing.T) {
 	if msgs := f.peek("inbox", "", store.MemoryScopeGlobal); len(msgs) != 0 {
 		t.Fatalf("a dropped message was delivered: %+v", msgs)
 	}
-	if items, _ := f.st.ChannelHookClaim(context.Background(), "x", time.Now(), time.Now(), 10); len(items) != 0 {
+	if items, _ := f.st.ChannelHookClaim(context.Background(), "x", time.Now(), time.Now(), 10, store.ChannelHookShare{}); len(items) != 0 {
 		t.Fatalf("a dropped message still awaits hooks: %+v", items)
 	}
 	if f.w.Stats().Decisions["drop"] != 1 {
@@ -312,7 +312,7 @@ func TestWorker_FailModes(t *testing.T) {
 		if msgs := f.peek("inbox", "", store.MemoryScopeGlobal); len(msgs) != 0 {
 			t.Fatalf("fail-closed delivered %d", len(msgs))
 		}
-		items, _ := f.st.ChannelHookClaim(context.Background(), "x", time.Now().Add(time.Hour), time.Now().Add(time.Hour), 10)
+		items, _ := f.st.ChannelHookClaim(context.Background(), "x", time.Now().Add(time.Hour), time.Now().Add(time.Hour), 10, store.ChannelHookShare{})
 		if len(items) != 1 || items[0].Progress.Attempts != 1 || items[0].Progress.LastError == "" {
 			t.Fatalf("progress = %+v, want one failed attempt kept for a retry", items)
 		}
@@ -320,7 +320,7 @@ func TestWorker_FailModes(t *testing.T) {
 		_, _ = f.st.ChannelHookSaveProgress(context.Background(), keyOf(items[0].Message), items[0].Lease, items[0].Progress, time.Now())
 		f.w.now = func() time.Time { return time.Now().Add(16 * time.Minute) }
 		f.drain()
-		if items, _ := f.st.ChannelHookClaim(context.Background(), "x", time.Now().Add(time.Hour), time.Now().Add(time.Hour), 10); len(items) != 0 {
+		if items, _ := f.st.ChannelHookClaim(context.Background(), "x", time.Now().Add(time.Hour), time.Now().Add(time.Hour), 10, store.ChannelHookShare{}); len(items) != 0 {
 			t.Fatalf("still awaiting after its deadline: %+v", items)
 		}
 		if f.w.Stats().Decisions["drop"] != 1 {
@@ -479,7 +479,7 @@ func TestWorker_AHoldWaitsThenDrops(t *testing.T) {
 	if n.Load() != 1 {
 		t.Fatalf("the hook was asked again: %d calls", n.Load())
 	}
-	if items, _ := f.st.ChannelHookClaim(context.Background(), "x", time.Now().Add(time.Hour), time.Now().Add(time.Hour), 10); len(items) != 0 {
+	if items, _ := f.st.ChannelHookClaim(context.Background(), "x", time.Now().Add(time.Hour), time.Now().Add(time.Hour), 10, store.ChannelHookShare{}); len(items) != 0 {
 		t.Fatalf("still held after its deadline: %+v", items)
 	}
 }

@@ -114,7 +114,7 @@ func TestChannelHookCensus_EverySurfaceIsIntercepted(t *testing.T) {
 			if msgs, err := st.ChannelPeek(ctx, "", "screened", store.MemoryScopeGlobal, "", "", 10); err != nil || len(msgs) != 0 {
 				t.Fatalf("delivered %d message(s) past the channel's hooks (err %v)", len(msgs), err)
 			}
-			items, err := st.ChannelHookClaim(ctx, "w", time.Now(), time.Now().Add(time.Minute), 10)
+			items, err := st.ChannelHookClaim(ctx, "w", time.Now(), time.Now().Add(time.Minute), 10, store.ChannelHookShare{})
 			if err != nil || len(items) != 1 {
 				t.Fatalf("awaiting hooks: %d (err %v), want the 1 message", len(items), err)
 			}

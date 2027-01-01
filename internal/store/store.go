@@ -4091,7 +4091,12 @@ type ChannelStore interface {
 	// time, across replicas. Returns each with its progress so far and the
 	// claim's lease token (NewChannelHookLease(owner), fresh on every call),
 	// which every later call on the message takes in place of owner.
-	ChannelHookClaim(ctx context.Context, owner string, now, leaseUntil time.Time, limit int) ([]ChannelHookWork, error)
+	//
+	// With share set, the messages of a tenant or a channel at its bound are
+	// passed over, whatever their number and age, and a tenant the claimer
+	// holds nothing of gets its oldest message before any other tenant gets
+	// one more.
+	ChannelHookClaim(ctx context.Context, owner string, now, leaseUntil time.Time, limit int, share ChannelHookShare) ([]ChannelHookWork, error)
 
 	// ChannelHookRenew extends a lease on one message. False when that lease
 	// no longer holds it.
@@ -6543,6 +6548,29 @@ type ChannelHookWork struct {
 	Progress ChannelHookProgress
 	// Lease is the claim's lease token, stored as the message's lease owner.
 	Lease string
+}
+
+// ChannelHookShare bounds what one claimer takes of one tenant's messages and
+// of one channel's. The zero value sets no bound: a claim is then oldest
+// first, whoever's.
+type ChannelHookShare struct {
+	// PerTenant is the most messages of one tenant (the message's own, not the
+	// one whose definition carries the hooks) the claimer may hold at once,
+	// those of Tenants included. 0: no bound, and Tenants is not read.
+	PerTenant int
+	// PerChannel is the same for one channel. 0: no bound.
+	PerChannel int
+	// Tenants and Channels are how many the claimer holds already.
+	Tenants  map[string]int
+	Channels map[ChannelHookChannel]int
+}
+
+// ChannelHookChannel is a channel as its hooks know it: its name in the
+// tenant whose definition carries them. An operator's channel is one channel,
+// whichever tenants' messages are on it.
+type ChannelHookChannel struct {
+	HookTenant string
+	Channel    string
 }
 
 // NewChannelHookLease returns a lease token for one claim by owner: owner

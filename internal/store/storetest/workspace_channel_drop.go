@@ -206,7 +206,7 @@ func testWorkspaceChannelDropPrefixTakesHookProgress(t *testing.T, s store.Store
 	awaiting("_ws/ws_1/done")
 	awaiting("_ws/ws_2/done")
 	now := time.Now()
-	work, err := s.ChannelHookClaim(ctx, "w", now, now.Add(time.Hour), 10)
+	work, err := s.ChannelHookClaim(ctx, "w", now, now.Add(time.Hour), 10, store.ChannelHookShare{})
 	if err != nil || len(work) != 2 {
 		t.Fatalf("claim = %d, %v; want 2", len(work), err)
 	}
