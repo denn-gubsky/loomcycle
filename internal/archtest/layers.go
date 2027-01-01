@@ -80,7 +80,7 @@ var layers = []layer{
 		// allowedSideways). The root api package is the embedded OpenAPI
 		// document and internal/embedded the config presets, bundles and
 		// examples the binary embeds: data only. internal/authgate/jwtverify
-		// (a JWS verifier over go-jose, importing nothing in this module) sits
+		// (a JWS verifier over go-jose, importing only safego in this module) sits
 		// here, apart from the gates, because credential verifies an OAuth
 		// id_token with it and authgate builds on credential.
 		name: "L0 utilities",
@@ -419,6 +419,7 @@ var allowedSideways = []subsystemEdge{
 	// L0
 	// safego (the goroutine panic net) imports nothing in this module, so
 	// any L0 package may start its goroutines through it.
+	{"internal/authgate/jwtverify", "internal/safego"},
 	{"internal/concurrency", "internal/safego"},
 	{"internal/convert", "internal/files/extract"},
 	{"internal/convert", "internal/files/render"},

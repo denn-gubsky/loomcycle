@@ -70,11 +70,12 @@ type Gate struct {
 	http *http.Client
 	now  func() time.Time
 
-	mu      sync.Mutex
-	meta    *metadata
-	metaAt  time.Time
-	triedAt time.Time
-	keys    *jwtverify.RemoteJWKS
+	mu       sync.Mutex
+	meta     *metadata
+	metaAt   time.Time
+	triedAt  time.Time
+	fetching *jwtverify.SharedFetch
+	keys     *jwtverify.RemoteJWKS
 }
 
 // New builds the gate. client bounds every call to the provider; nil uses a
@@ -111,33 +112,53 @@ func endpointOK(v string) bool {
 	return u.Scheme == "https" || (u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1"))
 }
 
-// discover returns the provider metadata, fetching it when stale.
+// discover returns the provider metadata, fetching it when stale. Callers who
+// find it stale together wait for one fetch. The fetch is the server's, not the
+// caller's: anyone may start a login and leave, and the fetch goes on for the
+// others.
 func (g *Gate) discover(ctx context.Context) (*metadata, error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	now := g.now()
-	if g.meta != nil && now.Sub(g.metaAt) < metadataMaxAge {
-		return g.meta, nil
+	held := g.meta
+	if held != nil && now.Sub(g.metaAt) < metadataMaxAge {
+		g.mu.Unlock()
+		return held, nil
 	}
-	if !g.triedAt.IsZero() && now.Sub(g.triedAt) < metadataRetry {
-		if g.meta != nil {
-			return g.meta, nil
+	if !g.fetching.Running() {
+		if !g.triedAt.IsZero() && now.Sub(g.triedAt) < metadataRetry {
+			g.mu.Unlock()
+			if held != nil {
+				return held, nil
+			}
+			return nil, errors.New("oidc: provider discovery failed recently; retrying shortly")
 		}
-		return nil, errors.New("oidc: provider discovery failed recently; retrying shortly")
+		g.triedAt = now
+		g.fetching = jwtverify.StartFetch(ctx, "oidc.discovery", jwtverify.FetchTimeout, func(ctx context.Context) error {
+			m, err := g.fetchMetadata(ctx)
+			if err != nil {
+				return err
+			}
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if g.keys == nil || g.keys.URL != m.JWKSURI {
+				g.keys = &jwtverify.RemoteJWKS{URL: m.JWKSURI, Client: g.http, Now: g.now}
+			}
+			g.meta, g.metaAt = m, now
+			return nil
+		})
 	}
-	g.triedAt = now
-	m, err := g.fetchMetadata(ctx)
-	if err != nil {
-		if g.meta != nil {
-			return g.meta, nil
+	fetching := g.fetching
+	g.mu.Unlock()
+
+	if err := fetching.Wait(ctx); err != nil {
+		if held != nil {
+			return held, nil
 		}
 		return nil, err
 	}
-	if g.keys == nil || g.keys.URL != m.JWKSURI {
-		g.keys = &jwtverify.RemoteJWKS{URL: m.JWKSURI, Client: g.http, Now: g.now}
-	}
-	g.meta, g.metaAt = m, now
-	return m, nil
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.meta, nil
 }
 
 func (g *Gate) fetchMetadata(ctx context.Context) (*metadata, error) {

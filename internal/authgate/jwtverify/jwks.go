@@ -50,6 +50,7 @@ type RemoteJWKS struct {
 	fetchedAt time.Time
 	triedAt   time.Time
 	fetches   int
+	fetching  *SharedFetch
 }
 
 // Fetches reports how many times the set was fetched (for tests and the
@@ -69,7 +70,8 @@ func (r *RemoteJWKS) now() time.Time {
 
 // Key returns the key for kid, fetching the set when it is older than MaxAge
 // or lacks kid — no more often than MinRefresh. A failed fetch keeps the keys
-// already held.
+// already held. The fetch is the server's, not the caller's: a caller whose ctx
+// ends stops waiting, and the fetch goes on for the others.
 func (r *RemoteJWKS) Key(ctx context.Context, kid string, alg jose.SignatureAlgorithm) (jose.JSONWebKey, error) {
 	maxAge, minRefresh := r.MaxAge, r.MinRefresh
 	if maxAge <= 0 {
@@ -78,32 +80,48 @@ func (r *RemoteJWKS) Key(ctx context.Context, kid string, alg jose.SignatureAlgo
 	if minRefresh <= 0 {
 		minRefresh = DefaultJWKSMinRefresh
 	}
-	// Held across the fetch on purpose: concurrent verifications that all
-	// miss wait for one fetch rather than each making their own.
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	now := r.now()
 	k, found := pickKey(r.keys, kid, alg)
 	stale := r.fetchedAt.IsZero() || now.Sub(r.fetchedAt) >= maxAge
 	if found && !stale {
+		r.mu.Unlock()
 		return k, nil
 	}
-	if !r.triedAt.IsZero() && now.Sub(r.triedAt) < minRefresh {
-		if found {
-			return k, nil
+	// Concurrent verifications that all miss wait for one fetch rather than
+	// each making their own.
+	if !r.fetching.Running() {
+		if !r.triedAt.IsZero() && now.Sub(r.triedAt) < minRefresh {
+			r.mu.Unlock()
+			if found {
+				return k, nil
+			}
+			return jose.JSONWebKey{}, fmt.Errorf("%w %q (key set refresh rate-limited)", ErrUnknownKey, kid)
 		}
-		return jose.JSONWebKey{}, fmt.Errorf("%w %q (key set refresh rate-limited)", ErrUnknownKey, kid)
+		r.triedAt = now
+		r.fetches++
+		r.fetching = StartFetch(ctx, "jwtverify.key_set", FetchTimeout, func(ctx context.Context) error {
+			keys, err := r.fetch(ctx)
+			if err != nil {
+				return err
+			}
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.keys, r.fetchedAt = keys, now
+			return nil
+		})
 	}
-	r.triedAt = now
-	r.fetches++
-	keys, err := r.fetch(ctx)
-	if err != nil {
+	fetching := r.fetching
+	r.mu.Unlock()
+
+	if err := fetching.Wait(ctx); err != nil {
 		if found {
 			return k, nil
 		}
 		return jose.JSONWebKey{}, fmt.Errorf("%w: %w", ErrKeySetUnavailable, err)
 	}
-	r.keys, r.fetchedAt = keys, now
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if k, ok := pickKey(r.keys, kid, alg); ok {
 		return k, nil
 	}
