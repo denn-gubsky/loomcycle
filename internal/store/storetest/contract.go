@@ -83,6 +83,7 @@ func Run(t *testing.T, factory Factory) {
 		{"CreateRunOnUnknownSession", testCreateRunOnUnknownSession},
 		{"FinishRunIdempotent", testFinishRunIdempotent},
 		{"GetTranscriptEmpty", testGetTranscriptEmpty},
+		{"TranscriptRowsSelectsPartOfASession", testTranscriptRows},
 		{"GetRunEventsSince", testGetRunEventsSince},
 		{"GetLastEventOfTypesBefore", testGetLastEventOfTypesBefore},
 		// RFC CD Part C — the memory/document change-data-capture feed
