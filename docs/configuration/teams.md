@@ -226,6 +226,7 @@ makes it:
 
 ```bash
 curl -X PUT "$LOOMCYCLE_URL/v1/_walk_groups" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
   -d '{"name": "dev", "max_running": 2}'
 ```
 
@@ -272,6 +273,12 @@ A team that names a group its tenant does not have does not start
 waiting ones start in their order. Two kinds are not kept and end with
 `stop_reason: "queue_lost"`: a walk started inside an agent's run, and one whose
 call carried a credential, which is never written to the database.
+
+**After a crash** the dead server's walks keep their places until its runs are
+found dead, so the queue stands still for that long: about 10 minutes on a single
+server (`LOOMCYCLE_HEARTBEAT_STALE_MS`), and about two and a half in a cluster. To
+go on sooner, cancel those walks. A server that is stopped normally leaves no such
+gap.
 
 ## Watching a team walk live
 
