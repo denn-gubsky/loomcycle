@@ -1,9 +1,14 @@
 package postgres
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
@@ -33,15 +38,17 @@ const migrationsSubdir = "migrations"
 // keyword=value form ("host=... port=... user=..."), the wrapper below
 // can't translate it. The Open() entry point validates this upfront.
 func MigrateUp(dsn string) error {
-	m, err := newMigrator(dsn)
-	if err != nil {
-		return err
-	}
-	defer closeMigrator(m)
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("migrate up: %w", err)
-	}
-	return nil
+	return withMigrateUpLock(context.Background(), dsn, func() error {
+		m, err := newMigrator(dsn)
+		if err != nil {
+			return err
+		}
+		defer closeMigrator(m)
+		if err := migrateUpRetrying(m, migrationRetryFor, migrationRetryWait); err != nil {
+			return fmt.Errorf("migrate up: %w", err)
+		}
+		return nil
+	})
 }
 
 // MigrateDown rolls every applied migration back. Used only by
@@ -133,11 +140,15 @@ func VerifySchemaCurrent(dsn string) error {
 // the blank-import in this package; migrate.New is the URL-driven
 // factory that picks it up.
 func newMigrator(dsn string) (*migrate.Migrate, error) {
+	return newMigratorWaiting(dsn, migrationLockWait)
+}
+
+func newMigratorWaiting(dsn string, lockWait time.Duration) (*migrate.Migrate, error) {
 	src, err := iofs.New(migrationsFS, migrationsSubdir)
 	if err != nil {
 		return nil, fmt.Errorf("migrations source: %w", err)
 	}
-	m, err := migrate.NewWithSourceInstance("iofs", src, dsnToMigrateURL(dsn))
+	m, err := migrate.NewWithSourceInstance("iofs", lockWaitSource{src, lockWait}, dsnToMigrateURL(dsn))
 	if err != nil {
 		return nil, fmt.Errorf("migrate init: %w", err)
 	}
@@ -166,37 +177,33 @@ func closeMigrator(m *migrate.Migrate) {
 	_, _ = m.Close()
 }
 
-// highestEmbeddedVersion walks migrationsFS and returns the highest
-// numeric prefix among the up-migrations. Used by VerifySchemaCurrent
-// to know what the binary expects without round-tripping through
-// migrate.Migrate's source iterator.
+// highestEmbeddedVersion is the newest migration this binary carries. Used by
+// VerifySchemaCurrent to know what the binary expects.
 func highestEmbeddedVersion() (uint, error) {
-	entries, err := migrationsFS.ReadDir(migrationsSubdir)
+	versions, err := embeddedVersions()
 	if err != nil {
-		return 0, fmt.Errorf("read embedded migrations: %w", err)
+		return 0, err
 	}
-	var max uint
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		// Format: NNNN_<name>.up.sql
-		// We just need the leading numeric prefix; use a tiny scanner.
-		var n uint
-		for i := 0; i < len(name); i++ {
-			c := name[i]
-			if c < '0' || c > '9' {
-				break
-			}
-			n = n*10 + uint(c-'0')
-		}
-		if n > max {
-			max = n
-		}
-	}
-	if max == 0 {
+	if len(versions) == 0 {
 		return 0, fmt.Errorf("no migrations found in embedded set")
 	}
-	return max, nil
+	return slices.Max(versions), nil
+}
+
+// embeddedVersions reads the numeric prefix of every NNNN_<name>.up.sql.
+func embeddedVersions() ([]uint, error) {
+	entries, err := migrationsFS.ReadDir(migrationsSubdir)
+	if err != nil {
+		return nil, fmt.Errorf("read embedded migrations: %w", err)
+	}
+	var out []uint
+	for _, e := range entries {
+		num, rest, _ := strings.Cut(e.Name(), "_")
+		v, err := strconv.ParseUint(num, 10, 32)
+		if err != nil || !strings.HasSuffix(rest, ".up.sql") {
+			continue
+		}
+		out = append(out, uint(v))
+	}
+	return out, nil
 }

@@ -160,7 +160,8 @@ The table is not a promise about other releases: nothing tests an old binary aga
 2. Stop **every** replica.
 3. Back up the databases, roles and files, as in [BACKUP.md](BACKUP.md#upgrading-and-going-back). Restoring that backup is the only supported way back. A runtime snapshot is not a backup ([why](BACKUP.md#snapshots-are-not-the-backup)), and a paused runtime still accepts writes from people and API clients, so take the backup with the replicas stopped.
 4. With `LOOMCYCLE_PG_AUTOMIGRATE` off (the default), run `loomcycle migrate up` with the new binary.
-5. Start every replica on the new binary.
+   A migration that cannot lock a table within 5 seconds gives way and tries again, for up to 5 minutes, so it does not hold up other programs on the database.
+5. Start every replica on the new binary. Work on large tables, such as building an index, goes on after the start while the cluster serves: one replica does it and logs `postgres: online job started` and `online job done`. With automatic migration off, run `loomcycle migrate online` instead, when it suits you; until then some listings use slower queries. `loomcycle migrate status` says what is left.
 6. Resume. The pause is stored in the database, so the new replicas start paused.
 
    ```bash
@@ -175,7 +176,12 @@ For contributors. The aim is an upgrade that does not stop the cluster. That is 
 2. **To change a key, add the new unique index beside the old one** and keep the old one for a release. The migrations in the table above replaced a key in one step, which is what broke the older binary.
 3. **No work that grows with a large table.** The large tables are `events`, `runs`, `sessions`, `token_usage`, `memory`, `memory_embeddings` and `channel_messages`. A migration may not build an index on one (also not `CONCURRENTLY`, which can wait forever for another replica that waits for the migration lock), rewrite it, scan it under a lock, or change its rows in bulk. Adding a column with a constant default is fine.
 
-`TestMigrations_LargeTablesTakeNoWorkInProportionToTheirSize` enforces rule 3 for every migration after `0200`. Rules 1 and 2 are for review. A runner for index builds on a live database is planned (RFC JM, phase 5); until it exists, a change that needs an index on a large table has to wait for it.
+`TestMigrations_LargeTablesTakeNoWorkInProportionToTheirSize` enforces rule 3 for every migration after `0200`. Rules 1 and 2 are for review.
+
+An index on a large table, or a change to its rows, is an **online job**: add it to `onlineJobs` in `internal/store/postgres/online_jobs.go`. One process at a time runs the jobs after the boot, outside the migration lock. A failed index build is dropped and built again. Two rules for a job:
+
+- The code must work without its result, with a slower query if need be, until the job is done.
+- A job that changes rows works in small batches, each its own transaction, and can start again from any point.
 
 ### Changing `LOOMCYCLE_SECRET_KEY`
 

@@ -129,10 +129,13 @@ Loomcycle refuses to start unless the embedded migration set is at-or-behind the
 ```sh
 loomcycle migrate up      [--config <yaml>] [--dsn <dsn>]   # apply pending
 loomcycle migrate down    [--config <yaml>] [--dsn <dsn>]   # roll back (requires --yes)
-loomcycle migrate status  [--config <yaml>] [--dsn <dsn>]   # version + dirty flag
+loomcycle migrate status  [--config <yaml>] [--dsn <dsn>]   # version + dirty flag + online jobs to do
+loomcycle migrate online  [--config <yaml>] [--dsn <dsn>]   # build indexes on large tables; the server may run
 ```
 
 DSN precedence: `--dsn` flag > the [direct address](#behind-a-transaction-mode-pooler) (`LOOMCYCLE_PG_DIRECT_DSN`, then the yaml's `storage.pg_direct_dsn`) > `LOOMCYCLE_PG_DSN` env > yaml `storage.pg_dsn`. Exit codes: `0` success, `1` operational failure (migration error, PG unreachable), `2` user error (bad flags, missing DSN).
+
+`migrate online` does the work that `migrate up` leaves out because it takes time in proportion to a large table. With `LOOMCYCLE_PG_AUTOMIGRATE=1` the server does it by itself after it starts. It is safe to run while replicas serve, to stop, and to run again.
 
 `migrate down` requires `--yes` because rolling every applied migration back drops every table. Refusing the unconfirmed call is a guardrail against `loomcycle migrate down` getting tab-completed by mistake. It has no single step and no target version, so it is not a way to undo an upgrade.
 

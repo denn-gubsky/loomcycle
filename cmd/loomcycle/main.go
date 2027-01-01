@@ -384,6 +384,7 @@ func main() {
 	b.startCluster()
 	b.startTenantTelemetry()
 	b.startModelConfig()
+	b.startOnlineJobs()
 	b.startRunSweepers()
 	b.seedServerState()
 	b.startStoreSweepers()
