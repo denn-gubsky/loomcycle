@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/aclres"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -476,21 +478,28 @@ func TestSCIM_ARefusedRenameChangesNoMember(t *testing.T) {
 // fails for somebody who stays a member: the repeat finds the group renamed, and
 // must still take the old group's access away.
 func TestSCIM_ARepeatedRenameTakesTheOldGroupAway(t *testing.T) {
-	for name, provision := range map[string]bool{"no provisioning": false, "the new name is a local group's": true} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, newName, local string
+		provision            bool
+	}{
+		{name: "no provisioning", newName: "Former admins"},
+		{name: "the new name is a local group's", newName: "Former admins", local: "former-admins", provision: true},
+		{name: "the new name makes no group name", newName: "Бывшие", provision: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
 			cfg := f.srv.cfg()
 			for i := range cfg.ResolvedAuth.Gates {
 				if cfg.ResolvedAuth.Gates[i].Name == "okta" {
-					cfg.ResolvedAuth.Gates[i].Identity.GroupsProvision = provision
+					cfg.ResolvedAuth.Gates[i].Identity.GroupsProvision = tc.provision
 				}
 			}
 			ctx := context.Background()
 			if _, err := f.st.GroupPut(ctx, store.GroupRow{TenantID: "acme", Name: "admins", ExternalID: "okta:admins"}); err != nil {
 				t.Fatal(err)
 			}
-			if provision {
-				if _, err := f.st.GroupPut(ctx, store.GroupRow{TenantID: "acme", Name: "former-admins"}); err != nil {
+			if tc.local != "" {
+				if _, err := f.st.GroupPut(ctx, store.GroupRow{TenantID: "acme", Name: tc.local}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -528,14 +537,14 @@ func TestSCIM_ARepeatedRenameTakesTheOldGroupAway(t *testing.T) {
 			path := "/scim/v2/Groups/" + out["id"].(string)
 			h := hook(f)
 			h.failGroupsOf = bob
-			if code, out := f.call(t, bSCIMAcme, "PUT", path, body("Former admins")); code != http.StatusInternalServerError {
+			if code, out := f.call(t, bSCIMAcme, "PUT", path, body(tc.newName)); code != http.StatusInternalServerError {
 				t.Fatalf("with a sync that fails = %d %v, want 500", code, out)
 			}
 			if !slices.Contains(members(), bob) {
 				t.Fatal("bob lost the group though his sync failed: the test shows nothing")
 			}
 			h.failGroupsOf = ""
-			if code, out := f.call(t, bSCIMAcme, "PUT", path, body("Former admins")); code != http.StatusOK {
+			if code, out := f.call(t, bSCIMAcme, "PUT", path, body(tc.newName)); code != http.StatusOK {
 				t.Fatalf("the repeat = %d %v, want 200", code, out)
 			}
 			if got := members(); !slices.Equal(got, []string{"by-hand"}) {
@@ -587,6 +596,147 @@ func TestSCIM_ADeleteKeepsAGroupThatGainedAMemberMeanwhile(t *testing.T) {
 	for _, want := range []int{http.StatusInternalServerError, http.StatusNoContent} {
 		if code, out := f.call(t, bSCIMAcme, "DELETE", "/scim/v2/Groups/"+gid, ""); code != want {
 			t.Fatalf("delete = %d %v, want %d", code, out, want)
+		}
+	}
+}
+
+// strand puts subject in the loomcycle group "gone", as the gate, for a provider
+// group SCIM does not have.
+func (f *gateFixture) strand(t *testing.T, subject string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := f.st.GroupCreate(ctx, store.GroupRow{TenantID: "acme", Name: "gone", ExternalID: "okta:gone"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: "acme", GroupName: "gone",
+		MemberKind: store.GroupMemberUser, MemberID: subject, AddedBy: "gate:okta"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Members a locked list keeps in the group of a deleted SCIM group stay there,
+// and no later group write syncs them again or records them again.
+func TestSCIM_MembersALockKeepsAreNotSyncedOnEveryGroupWrite(t *testing.T) {
+	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
+	f.srv.SetACLResolver(aclres.New(f.st, authz.ModeCompat, 0))
+	ctx := context.Background()
+	f.bindGroup(t, "restricted", `[{"effect":"deny","actions":["retire"],"resources":["def:acl/restricted-list"]}]`)
+	var kept []string
+	var members []map[string]string
+	for i := range 3 {
+		id, sub := f.scimUser(t, bSCIMAcme, fmt.Sprintf("kept%d@acme.test", i))
+		kept, members = append(kept, sub), append(members, map[string]string{"value": id})
+	}
+	bobID, bob := f.scimUser(t, bSCIMAcme, "bob@acme.test")
+	create := func(name string, ms []map[string]string) string {
+		t.Helper()
+		code, out := f.call(t, bSCIMAcme, "POST", "/scim/v2/Groups", jsonBody(t, map[string]any{"displayName": name, "members": ms}))
+		if code != http.StatusCreated {
+			t.Fatalf("create %s: %d %v", name, code, out)
+		}
+		return "/scim/v2/Groups/" + out["id"].(string)
+	}
+	restricted := create("Restricted", members)
+	sales := create("Sales", []map[string]string{{"value": bobID}})
+	if code, out := f.call(t, bSCIMAcme, "DELETE", restricted, ""); code != http.StatusNoContent {
+		t.Fatalf("delete = %d %v", code, out)
+	}
+	recorded := len(f.auditOf("auth_unbind_kept_locked"))
+	if recorded != len(kept) {
+		t.Fatalf("%d kept memberships on the record after the delete, want %d", recorded, len(kept))
+	}
+	for _, body := range []string{`{"displayName":"Sales","members":[]}`, `{"displayName":"Sales 2","members":[]}`} {
+		if code, out := f.call(t, bSCIMAcme, "PUT", sales, body); code != http.StatusOK {
+			t.Fatalf("an unrelated write = %d %v, want 200", code, out)
+		}
+	}
+	if groups, err := f.st.GroupsOfSubject(ctx, "acme", bob); err != nil || slices.Contains(groups, "sales") {
+		t.Errorf("the one removed is in %v, %v; want sales gone", groups, err)
+	}
+	if n := len(f.auditOf("auth_unbind_kept_locked")); n != recorded {
+		t.Errorf("two unrelated writes recorded %d kept memberships again", n-recorded)
+	}
+	for _, sub := range kept {
+		if groups, err := f.st.GroupsOfSubject(ctx, "acme", sub); err != nil || !slices.Contains(groups, "restricted") {
+			t.Errorf("%s is in %v, %v; want the locked group kept", sub, groups, err)
+		}
+	}
+}
+
+// Somebody an earlier change left behind, whose sync fails, stands in the way of
+// no other group's write, and is synced after that write's own members.
+func TestSCIM_AStrandedUserHoldsNoOtherGroupUp(t *testing.T) {
+	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
+	ctx := context.Background()
+	_, carol := f.scimUser(t, bSCIMAcme, "carol@acme.test")
+	bobID, bob := f.scimUser(t, bSCIMAcme, "bob@acme.test")
+	f.strand(t, carol)
+	in := func(subject, group string) bool {
+		t.Helper()
+		groups, err := f.st.GroupsOfSubject(ctx, "acme", subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(groups, group)
+	}
+	withBob := func(name string) string {
+		return jsonBody(t, map[string]any{"displayName": name, "members": []map[string]string{{"value": bobID}}})
+	}
+	h := hook(f)
+	h.failGroupsOf = carol
+	code, out := f.call(t, bSCIMAcme, "POST", "/scim/v2/Groups", withBob("Sales"))
+	if code != http.StatusCreated {
+		t.Fatalf("create = %d %v, want 201", code, out)
+	}
+	sales := "/scim/v2/Groups/" + out["id"].(string)
+	if code, out := f.call(t, bSCIMAcme, "PUT", sales, withBob("Vendite")); code != http.StatusOK || !in(bob, "vendite") || in(bob, "sales") {
+		t.Fatalf("rename = %d %v, want 200 and bob moved", code, out)
+	}
+	code, out = f.call(t, bSCIMAcme, "POST", "/scim/v2/Groups", withBob("Other"))
+	if code != http.StatusCreated {
+		t.Fatalf("create = %d %v, want 201", code, out)
+	}
+	if code, out := f.call(t, bSCIMAcme, "DELETE", "/scim/v2/Groups/"+out["id"].(string), ""); code != http.StatusNoContent {
+		t.Fatalf("delete = %d %v, want 204", code, out)
+	}
+	if !in(carol, "gone") {
+		t.Fatal("carol left though her sync failed: the test shows nothing")
+	}
+
+	h.failGroupsOf = ""
+	bobFirst := false
+	h.onGroupsOfSubject[carol] = func() { bobFirst = !in(bob, "vendite") }
+	if code, out := f.call(t, bSCIMAcme, "PUT", sales, `{"displayName":"Vendite","members":[]}`); code != http.StatusOK {
+		t.Fatalf("remove bob = %d %v", code, out)
+	}
+	if in(carol, "gone") {
+		t.Error("the next write did not take the stranded user out")
+	}
+	if !bobFirst {
+		t.Error("the stranded user was synced before the request's own member")
+	}
+}
+
+// One write looks at a bounded number of those left behind, and later ones at
+// the rest.
+func TestSCIM_TheSweepOfStrandedUsersIsBounded(t *testing.T) {
+	f := newSCIMFixture(t, scimOpts{trusted: true, groups: true})
+	ctx := context.Background()
+	const over = 3
+	for i := range scimMaxStrandedChecks + over {
+		sub := fmt.Sprintf("okta:stranded%d", i)
+		if err := f.st.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: sub, AccessMode: "isolated", Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+		f.strand(t, sub)
+	}
+	for i, left := range []int{over, 0} {
+		if code, out := f.call(t, bSCIMAcme, "POST", "/scim/v2/Groups", fmt.Sprintf(`{"displayName":"G%d"}`, i)); code != http.StatusCreated {
+			t.Fatalf("create = %d %v", code, out)
+		}
+		rows, err := f.st.GroupMembers(ctx, "acme", "gone")
+		if err != nil || len(rows) != left {
+			t.Fatalf("after write %d, %d users are left (%v), want %d", i+1, len(rows), err, left)
 		}
 	}
 }
