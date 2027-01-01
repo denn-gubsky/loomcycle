@@ -46,6 +46,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/denn-gubsky/loomcycle/internal/auditchain"
 	"github.com/denn-gubsky/loomcycle/internal/memory"
@@ -1413,6 +1414,8 @@ func (s *Sweeper) exportBaseMemory(ctx context.Context, tenant, name string) err
 //
 // The hash is of the real tenant and name. Without it "team/a" and "team_a" have
 // one file, the second export overwrites the first, and both are then deleted.
+// The readable part is cut where the whole would be too long for a file name;
+// the hash still tells two such names apart.
 func (s *Sweeper) writeMemExport(kind, tenant, name string, payload any) error {
 	day := s.now().UTC().Format("2006-01-02")
 	dir := filepath.Join(s.exportDir, "agents", day, kind)
@@ -1420,13 +1423,29 @@ func (s *Sweeper) writeMemExport(kind, tenant, name string, payload any) error {
 		return err
 	}
 	sum := sha256.Sum256([]byte(tenant + "\x00" + name))
-	fname := fsSafe(tenant) + "__" + fsSafe(name) + "__" + hex.EncodeToString(sum[:6]) + ".json"
+	suffix := "__" + hex.EncodeToString(sum[:6]) + ".json"
+	fname := cutUTF8(fsSafe(tenant)+"__"+fsSafe(name), maxFileName-len(suffix)) + suffix
 	blob, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err
 	}
 	// 0o600: an agent's memory/SQL data may hold sensitive material; operator-only.
 	return os.WriteFile(filepath.Join(dir, fname), blob, 0o600)
+}
+
+// maxFileName is the longest file name, in bytes, the usual file systems take.
+const maxFileName = 255
+
+// cutUTF8 returns the longest prefix of s that is at most n bytes and does not
+// end inside a character.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // fsSafe replaces path separators + control characters in an export filename

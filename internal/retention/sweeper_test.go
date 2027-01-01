@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -1043,9 +1045,9 @@ func TestSweeper_MemExportThenDelete(t *testing.T) {
 // prefix, by the glob an operator would use.
 func readMemExport(t *testing.T, dir, kind, prefix string) []byte {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "agents", futureHour().UTC().Format("2006-01-02"), kind, prefix+"*.json"))
+	files, err := filepath.Glob(filepath.Join(dir, "agents", futureHour().UTC().Format("2006-01-02"), kind, prefix+"__*.json"))
 	if err != nil || len(files) != 1 {
-		t.Fatalf("%s exports named %s*.json: %v (%v), want one", kind, prefix, files, err)
+		t.Fatalf("%s exports named %s__*.json: %v (%v), want one", kind, prefix, files, err)
 	}
 	b, err := os.ReadFile(files[0])
 	if err != nil {
@@ -1103,6 +1105,34 @@ func TestSweeper_MemExportsOfCollidingNamesAreSeparateFiles(t *testing.T) {
 		}
 		if !exported[a] {
 			t.Errorf("%v: its names were deleted and no export has them (files %v)", a, files)
+		}
+	}
+}
+
+// A tenant and name too long for a file name still export, or the agent would
+// never be reclaimed; two that read the same once cut keep a file each.
+func TestSweeper_MemExportsOfLongNamesFitAFileName(t *testing.T) {
+	dir := t.TempDir()
+	sw := New(nil, Config{ExportDir: dir, Logger: quietLogger, Now: futureHour})
+	// Odd and even offsets, so one of them puts the cut inside a two-byte character.
+	for _, tenant := range []string{strings.Repeat("é", 200), "a" + strings.Repeat("é", 200)} {
+		for _, name := range []string{"one", "two"} {
+			if err := sw.writeMemExport("dirents", tenant, name, tenant+name); err != nil {
+				t.Fatalf("export: %v", err)
+			}
+		}
+	}
+	// 240 bytes: it fitted before the hash was part of the name.
+	if err := sw.writeMemExport("dirents", strings.Repeat("t", 110), strings.Repeat("n", 128), "fits"); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "agents", "*", "dirents", "*.json"))
+	if err != nil || len(files) != 5 {
+		t.Fatalf("%d files (%v), want one per export", len(files), err)
+	}
+	for _, f := range files {
+		if base := filepath.Base(f); len(base) > 255 || !utf8.ValidString(base) {
+			t.Errorf("file name of %d bytes, valid UTF-8 %v: %q", len(base), utf8.ValidString(base), base)
 		}
 	}
 }
