@@ -6108,6 +6108,9 @@ def _run_state_event_to_dict(e: "pb.RunStateEvent") -> Mapping[str, Any]:
         # the walk's own row when it changes ("count" 0: nobody any more).
         # None says nothing about it: keep what you had.
         "needs_person": _needs_person_to_dict(e),
+        # stream_walks only: "withheld" on a run another person started, shown
+        # because a rule grants reading its walk; error is left out.
+        "content": e.content,
     }
 
 

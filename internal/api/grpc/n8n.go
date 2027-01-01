@@ -141,6 +141,7 @@ func runStateEventToProto(evt connector.RunStateEvent) *loomcyclepb.RunStateEven
 		AwaitedOn:     evt.AwaitedOn,
 		HoldExpiresAt: evt.HoldExpiresAt,
 		NeedsPerson:   needsPersonToProto(evt.NeedsPerson),
+		Content:       evt.Content,
 	}
 }
 

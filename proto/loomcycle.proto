@@ -4946,6 +4946,9 @@ message RunStateEvent {
   // walk's own row when it changes, with a count of 0 when nobody is needed
   // any more. Unset says nothing about it.
   NeedsPerson needs_person = 15;
+  // StreamWalks only: "withheld" on a run another person started, shown because
+  // a rule grants reading its walk: error is left out. Empty otherwise.
+  string content = 16;
 }
 
 // ParentContext mirrors the lineage the HTTP transport emits as the SSE

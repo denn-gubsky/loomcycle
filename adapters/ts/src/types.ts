@@ -8672,6 +8672,10 @@ export interface RunStateEvent {
    *  `count` of 0 when nobody is needed any more. Absent says nothing about
    *  it: keep what you had. */
   needs_person?: NeedsPerson;
+  /** {@link LoomcycleClient.streamWalks} only: `"withheld"` on a run another
+   *  person started, shown because a rule grants reading its walk; `error` is
+   *  left out. */
+  content?: "withheld";
 }
 
 /** Initial stream_open frame emitted before the first run_state. */

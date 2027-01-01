@@ -379,12 +379,13 @@ acl_bindings:
   - { acl: project-17, group: p17-people, tenant: acme }
 ```
 
-They then find those walks in the listing, and read each walk's run and the runs in it, as
-rows: the status, the starter, the labels, the state it is in, which runs wait for a person,
-the tokens and the cost. Such a row says `"content": "withheld"`, and has no `result`,
-`spec`, `draft`, `held_review` or `error`; the `stop_reason` of a
-cancelled run is `cancelled`, without the reason somebody gave. The transcript, the prompts and the live stream
-stay closed, and nobody can steer, cancel, answer or review another person's walk this way.
+They then find those walks in the listing and on the live stream of walks, and read each
+walk's run and the runs in it, as rows: the status, the starter, the labels, the state it is
+in, which runs wait for a person, the tokens and the cost. Such a row says
+`"content": "withheld"`, and has no `result`, `spec`, `draft`, `held_review` or `error`; the
+`stop_reason` of a cancelled run is `cancelled`, without the reason somebody gave. The
+transcript, the prompts and a run's own event stream stay closed, and nobody can steer,
+cancel, answer or review another person's walk this way.
 
 - `walk:project/*` covers every value of the label and `walk:*` every walk that has a label.
   A walk without labels is never shown.
@@ -447,9 +448,10 @@ server-sent events: each walk's own run, and the runs in it.
 curl -N "…/v1/walks/stream?label=project:p-17&walks_only=true"
 ```
 
-- `label`, `team` and `tenant` narrow it as they narrow the listing. An operator gets its
-  tenant's walks and anyone else the walks they started: one that only a rule shows you is
-  not sent, so list again for those. `walks_only=true` leaves out the runs inside the walks.
+- `label`, `team` and `tenant` narrow it as they narrow the listing, and the same walks are
+  visible. One that only a rule shows you is sent without its `error` and marked
+  `"content": "withheld"`. When the rule or your group membership is taken away, it stops
+  coming within a minute. `walks_only=true` leaves out the runs inside the walks.
 - `stream_open` comes first. Open the stream, then list the walks when it arrives: nothing
   falls between the two.
 - `run_state` is one transition, with the fields of the per-user stream
