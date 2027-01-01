@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"time"
@@ -435,17 +436,15 @@ func (s *Server) SubscribeChannel(ctx context.Context, req connector.ChannelSubs
 		})
 	}
 
-	// Auto-commit on non-empty batch. Cursor regression on auto-commit
-	// is impossible by construction (we just read this cursor), so any
-	// error is a transient store fault — log + return the batch anyway
-	// (caller will re-receive on next subscribe; not silent data loss).
+	// Auto-commit on a non-empty batch. A failure to commit does not
+	// withhold the batch: the caller receives it again on its next
+	// subscribe, so the operator is told why. A regression is not one: a
+	// later cursor is already committed (the caller read from an older
+	// FromCursor, or another reader got ahead).
 	if next != "" && len(msgs) > 0 {
-		if ackErr := s.store.ChannelAck(ctx, tenantID, req.Channel, scope, scopeID, next); ackErr != nil {
-			if !errors.Is(ackErr, store.ErrChannelCursorRegression) {
-				// Same logging path as the in-band tool. The audit hole
-				// is documented in channel.go:execSubscribe; the wire
-				// path inherits it.
-			}
+		if err := s.store.ChannelAck(ctx, tenantID, req.Channel, scope, scopeID, next); err != nil && !errors.Is(err, store.ErrChannelCursorRegression) {
+			slog.WarnContext(ctx, "channel: subscribe auto-ack failed (next double-delivery expected)",
+				"channel", store.TeamChannelDisplayName(req.Channel), "tenant", tenantID, "scope", scope, "scope_id", scopeID, "err", err)
 		}
 	}
 	return out, nil
