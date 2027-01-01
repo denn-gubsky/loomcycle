@@ -197,10 +197,9 @@ func TestCheckWebhookFilters_RefusesWhatCannotBeEvaluated(t *testing.T) {
 		{"eq an object", []WebhookFilter{{Path: "$.a", Op: "eq", Value: map[string]any{}}}, "not an object"},
 		{"a long string", []WebhookFilter{{Path: "$.a", Op: "eq", Value: strings.Repeat("x", maxWebhookFilterString+1)}}, "at most 1024 bytes"},
 	} {
-		err := CheckWebhookFilters(Webhook{Metadata: meta, Filters: tc.filters})
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: %v, want an error mentioning %q", tc.name, err, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			wantError(t, CheckWebhookFilters(Webhook{Metadata: meta, Filters: tc.filters}), tc.want)
+		})
 	}
 }
 
@@ -209,9 +208,7 @@ func TestCheckWebhookMappingPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := CheckWebhookMappingPaths(map[string]string{"goal": "$.a", "run_metadata.x": "$.items[*].id"})
-	if err == nil || !strings.Contains(err.Error(), `payload_mapping["run_metadata.x"]`) {
-		t.Fatalf("%v, want the unparseable target named", err)
-	}
+	wantError(t, err, `payload_mapping["run_metadata.x"]`)
 }
 
 // The help article's yaml: a yaml load gives ints and []any where a JSON

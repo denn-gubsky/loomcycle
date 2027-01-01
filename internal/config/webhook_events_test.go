@@ -226,8 +226,6 @@ func TestCheckWebhookEvents_RefusesAShapeRuleThatCannotBeRead(t *testing.T) {
 		{[]string{`== "x"`}, "not a supported JSONPath"},
 		{[]string{`$.a == "` + strings.Repeat("x", 1025) + `"`}, "at most 1024"},
 	} {
-		if err := CheckWebhookEvents(base(tc.rules...)); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%v: %v, want a refusal mentioning %q", tc.rules, err, tc.want)
-		}
+		t.Run(tc.want, func(t *testing.T) { wantError(t, CheckWebhookEvents(base(tc.rules...)), tc.want) })
 	}
 }
