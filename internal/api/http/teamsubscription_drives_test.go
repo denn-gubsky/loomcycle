@@ -140,3 +140,38 @@ func TestSweepTeamSubscriptions_ATenantHasAtMostHalfOfTheWalks(t *testing.T) {
 		t.Errorf("one tenant has %d walks at once, want at most 2", hanging)
 	}
 }
+
+// A team retired while its walk waits for a place is out of service: it is not
+// walked when its turn comes.
+func TestSweepTeamSubscriptions_ATeamRetiredWhileItWaitsIsNotWalked(t *testing.T) {
+	f := newSweepFixture(t)
+	f.arm("a", "quick")
+	subs, err := f.srv.listTeamSubscriptions(f.ctx)
+	if err != nil || len(subs) != 1 {
+		t.Fatalf("subscriptions: %v, %v", subs, err)
+	}
+	sub := subs[0]
+	var holds []func()
+	for range maxSubscribedWalksPerTenant {
+		release, _ := f.srv.subDrives.place(f.ctx, "a")
+		holds = append(holds, release)
+	}
+	type result struct {
+		ran bool
+		err error
+	}
+	got := make(chan result, 1)
+	go func() {
+		ran, err := f.srv.driveInTurn(f.ctx, sub)
+		got <- result{ran, err}
+	}()
+	if err := f.srv.store.TeamDefSetRetired(f.ctx, sub.DefID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, release := range holds {
+		release()
+	}
+	if r := <-got; r.ran || r.err != nil || len(f.rec.begun()) != 0 {
+		t.Errorf("ran=%v err=%v walks=%v, want no walk of a retired team", r.ran, r.err, f.rec.begun())
+	}
+}

@@ -679,8 +679,12 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
 - **A failing walk backs off** (exponential, capped at 10 minutes, cleared by a
   success). A failed walk does not ack its source, so without this a poison
   message would drive the same failure every tick.
+- **Walks run side by side.** A replica runs up to 4 subscribed walks at once,
+  of which one tenant has at most 2, and a team never has two. A walk with no
+  place waits for one. A walk that waits for a person keeps its place for as long
+  as it waits, so a tenant with two such walks starts no other until one ends.
 - The sweep runs every 15 seconds: the worst-case latency between a message
-  landing and its wave starting.
+  landing and its wave starting, when there is a place for the walk.
 
 **`system-channels` — the runtime's own `_system/*` channels.** Declares the
 five a workflow can actually read, so a Starter can source a clock or an
