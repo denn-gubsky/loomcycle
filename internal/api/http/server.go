@@ -9337,6 +9337,9 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	if summary == "" {
 		return connector.CompactResult{}, &compactErr{status: http.StatusBadGateway, msg: "summarization produced no text"}
 	}
+	// Names the skills whose text this compaction removes (RFC JN). Added
+	// here so the live push and the stored marker carry the same summary.
+	summary = loop.WithSkillsNote(summary, msgs, cut)
 	keepN := len(msgs) - cut
 	pinned := ""
 	if firstIdx > 0 {
