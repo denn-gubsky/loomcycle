@@ -419,7 +419,9 @@ func TestSpawnRunBatch_DetachQueuedChildOutlivesTheCaller(t *testing.T) {
 		t.Fatalf("first batch = %+v, %v; want a running child", first, err)
 	}
 
-	ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 200*time.Millisecond)
+	// No deadline: a caller that leaves before the child is registered withdraws
+	// it, so on a slow machine a short one tests that instead.
+	ctx, cancel := context.WithCancel(authz.WithMode(context.Background(), authz.ModeCompat))
 	defer cancel()
 	type outcome struct {
 		res connector.BatchSpawnResult
@@ -451,7 +453,7 @@ func TestSpawnRunBatch_DetachQueuedChildOutlivesTheCaller(t *testing.T) {
 	if got, err := s.store.GetRun(context.Background(), r.RunID); err != nil || got.Status != store.RunQueued {
 		t.Fatalf("queued child's row = %q (%v), want queued", got.Status, err)
 	}
-	<-ctx.Done() // the caller has left
+	cancel() // the caller leaves
 	if q := s.sem.Stats().Queued; q != 1 {
 		t.Errorf("admission queue = %d after the caller left, want 1 (the queued child still waits)", q)
 	}

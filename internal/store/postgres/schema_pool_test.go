@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -83,8 +84,19 @@ func (p *schemaPool) fixture(t *testing.T, pgvectorEnabled bool) (store.Store, f
 	// public stays on the path after the schema so pgvector, installed
 	// database-wide, resolves; see freshSchemaWithVectors. AutoMigrate
 	// migrates a new schema and is a version check on a reused one.
+	dsn, directDSN := appendOption(p.dsn, "search_path", schema+",public"), ""
+	if os.Getenv(poolerDSNEnv) != "" {
+		directDSN = dsn
+		if !reused { // the pooler may still hold connections of the role
+			if err := createPooledRole(ctx, p.admin, schema); err != nil {
+				t.Fatalf("pooler role: %v", err)
+			}
+		}
+		dsn = pooledDSN(t, schema)
+	}
 	s, err := Open(ctx, Config{
-		DSN:             appendOption(p.dsn, "search_path", schema+",public"),
+		DSN:             dsn,
+		DirectDSN:       directDSN,
 		MaxOpenConns:    8,
 		AutoMigrate:     true,
 		PgvectorEnabled: pgvectorEnabled,
@@ -179,6 +191,11 @@ func (p *schemaPool) reset(ctx context.Context, schema string) error {
 func (p *schemaPool) drop(t *testing.T, schema string) {
 	if _, err := p.admin.Exec(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`); err != nil {
 		t.Logf("drop schema %s: %v", schema, err)
+	}
+	if os.Getenv(poolerDSNEnv) != "" {
+		if _, err := p.admin.Exec(context.Background(), `DROP ROLE IF EXISTS `+schema); err != nil {
+			t.Logf("drop role %s: %v", schema, err)
+		}
 	}
 	p.mu.Lock()
 	delete(p.schemas, schema)

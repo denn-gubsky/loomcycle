@@ -44,7 +44,7 @@ func TestValidateTopic_Rejects(t *testing.T) {
 
 func TestPostgresBackplane_PublishSubscribeRoundtrip(t *testing.T) {
 	dsn := pgDSNFromEnv(t)
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), poolDSN(dsn))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestPostgresBackplane_PublishSubscribeRoundtrip(t *testing.T) {
 
 func TestPostgresBackplane_SelfMessageFiltered(t *testing.T) {
 	dsn := pgDSNFromEnv(t)
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), poolDSN(dsn))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestPostgresBackplane_PayloadTooLarge(t *testing.T) {
 	// satisfy the constructor's nil check, but we never publish enough
 	// to reach the DB.
 	dsn := pgDSNFromEnv(t)
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), poolDSN(dsn))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestPostgresBackplane_PayloadTooLarge(t *testing.T) {
 
 func TestPostgresBackplane_PublishAfterClose(t *testing.T) {
 	dsn := pgDSNFromEnv(t)
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), poolDSN(dsn))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestPostgresBackplane_PublishAfterClose(t *testing.T) {
 
 func TestPostgresBackplane_InvalidTopic(t *testing.T) {
 	dsn := pgDSNFromEnv(t)
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), poolDSN(dsn))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}

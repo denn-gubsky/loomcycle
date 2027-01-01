@@ -80,6 +80,11 @@ func freshSchemaWithVectors(t *testing.T, dsn string, pgvectorEnabled bool) fres
 		t.Fatalf("dial postgres: %v", err)
 	}
 	defer bootstrap.Close()
+	pooled := os.Getenv(poolerDSNEnv) != ""
+	drop := `DROP SCHEMA ` + schema + ` CASCADE`
+	if pooled {
+		drop += `; DROP ROLE ` + schema
+	}
 	if _, err := bootstrap.Exec(context.Background(), `CREATE SCHEMA `+schema); err != nil {
 		t.Fatalf("create schema %s: %v", schema, err)
 	}
@@ -92,9 +97,17 @@ func freshSchemaWithVectors(t *testing.T, dsn string, pgvectorEnabled bool) fres
 	// table this suite creates still lands in — and is read from — the temp
 	// schema because it comes first. Without public the pgvector contract cannot
 	// run at all: migration 0017's `vector` column type is unqualified.
-	storeDSN := appendOption(dsn, "search_path", schema+",public")
+	storeDSN, directDSN := appendOption(dsn, "search_path", schema+",public"), ""
+	if pooled {
+		directDSN = storeDSN
+		if err := createPooledRole(context.Background(), bootstrap, schema); err != nil {
+			t.Fatalf("pooler role: %v", err)
+		}
+		storeDSN = pooledDSN(t, schema)
+	}
 	s, err := Open(context.Background(), Config{
 		DSN:             storeDSN,
+		DirectDSN:       directDSN,
 		MaxOpenConns:    8,
 		MinIdleConns:    0,
 		AutoMigrate:     true,
@@ -102,7 +115,7 @@ func freshSchemaWithVectors(t *testing.T, dsn string, pgvectorEnabled bool) fres
 	})
 	if err != nil {
 		// Best-effort cleanup on Open failure.
-		_, _ = bootstrap.Exec(context.Background(), `DROP SCHEMA `+schema+` CASCADE`)
+		_, _ = bootstrap.Exec(context.Background(), drop)
 		t.Fatalf("open postgres: %v", err)
 	}
 
@@ -117,13 +130,13 @@ func freshSchemaWithVectors(t *testing.T, dsn string, pgvectorEnabled bool) fres
 			return
 		}
 		dropCfg.MaxConns = 2
-		drop, err := pgxpool.NewWithConfig(context.Background(), dropCfg)
+		admin, err := pgxpool.NewWithConfig(context.Background(), dropCfg)
 		if err != nil {
 			t.Logf("cleanup dial postgres: %v", err)
 			return
 		}
-		defer drop.Close()
-		if _, err := drop.Exec(context.Background(), `DROP SCHEMA `+schema+` CASCADE`); err != nil {
+		defer admin.Close()
+		if _, err := admin.Exec(context.Background(), drop); err != nil {
 			t.Logf("cleanup drop schema %s: %v", schema, err)
 		}
 	}

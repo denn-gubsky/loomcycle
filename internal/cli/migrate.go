@@ -81,12 +81,20 @@ func loadPgDSN(cfgPaths []string, explicitDSN string, stderr io.Writer) (string,
 		if cfg.Storage.PgDSN == "" {
 			return "", fmt.Errorf("no layer read (%s) gives a storage.pg_dsn and LOOMCYCLE_PG_DSN is unset", layers)
 		}
+		if cfg.Storage.PgDirectDSN != "" {
+			fmt.Fprintf(stderr, from, "storage.pg_direct_dsn (LOOMCYCLE_PG_DIRECT_DSN wins when set)")
+			return cfg.Storage.PgDirectDSN, nil
+		}
 		source, err := pgDSNSource(stack, envHadDSN)
 		if err != nil {
 			return "", fmt.Errorf("config: %w", err)
 		}
 		fmt.Fprintf(stderr, from, source)
 		return cfg.Storage.PgDSN, nil
+	}
+	if v := config.PgDirectDSNFromEnv(); v != "" {
+		fmt.Fprintf(stderr, from, "the environment (LOOMCYCLE_PG_DIRECT_DSN)")
+		return v, nil
 	}
 	if v := config.PgDSNFromEnv(); v != "" {
 		fmt.Fprintf(stderr, from, "the environment (LOOMCYCLE_PG_DSN)")

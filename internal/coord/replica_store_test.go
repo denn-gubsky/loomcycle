@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"strings"
@@ -107,6 +108,13 @@ func pgDSNFromEnv(t *testing.T) string {
 	return dsn
 }
 
+// poolDSN is the address of a replica's ordinary pool: a PgBouncer in
+// transaction mode before dsn's server when one is given
+// (scripts/ci/with-pgbouncer.sh). LISTEN and advisory locks keep dsn.
+func poolDSN(dsn string) string {
+	return cmp.Or(os.Getenv("LOOMCYCLE_TEST_PG_POOLER_DSN"), dsn)
+}
+
 // freshReplicasTable opens a pgxpool against the DSN and resets the
 // `replicas` table to an empty state. Migrations are applied via the
 // storepostgres package on the operator's database; the tests assume
@@ -117,7 +125,7 @@ func pgDSNFromEnv(t *testing.T) string {
 // table; per-test schemas would be overkill.
 func freshReplicasTable(t *testing.T, dsn string) *pgxpool.Pool {
 	t.Helper()
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), poolDSN(dsn))
 	if err != nil {
 		t.Fatalf("dial pg: %v", err)
 	}
