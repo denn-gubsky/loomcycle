@@ -1,8 +1,8 @@
 // Package concurrency caps simultaneous agent runs and queues bursts.
 //
 // A counting semaphore plus a bounded queue with an optional per-acquire
-// timeout. The queue is served round-robin across (tenant, user), FIFO within
-// one. Excess returns BackpressureError. Wait is the second entry point: it
+// timeout. The queue is served round-robin across tenants, then across a
+// tenant's users, FIFO within one. Excess returns BackpressureError. Wait is the second entry point: it
 // queues for a slot with no timeout and no queue-depth check, for work that was
 // already admitted, and is served ahead of the round-robin queue.
 //
@@ -161,9 +161,9 @@ type Semaphore struct {
 	perUser map[userKey]int
 	// admitted holds Wait-ers (work that was already admitted) in FIFO order;
 	// they are served before any new request. queue holds Acquire waiters and
-	// woken runs, round-robin across (tenant, user): when a slot frees, the
-	// next user in turn gets it, so one user's burst cannot hold every other
-	// user back for the length of that burst.
+	// woken runs, round-robin across tenants and then a tenant's users: when a
+	// slot frees, the next user in turn gets it, so neither one user's burst nor
+	// a tenant's many users hold everyone else back.
 	admitted []*semWaiter
 	queue    semQueue
 

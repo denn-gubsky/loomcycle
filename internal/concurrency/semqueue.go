@@ -54,13 +54,12 @@ func (b *semBucket) turnOf(i int) int {
 }
 
 // semQueue holds the Semaphore's Acquire waiters and the runs woken after a
-// wait for a person: round-robin across (tenant, user), and see semBucket
-// within one. ring holds only non-empty buckets, in the order they
-// will be served. It mirrors the lane's laneQueue, for whole runs instead of
-// model calls.
+// wait for a person: round-robin across tenants, then across a tenant's users
+// (turns), and see semBucket within one. It mirrors the lane's laneQueue, for
+// whole runs instead of model calls.
 type semQueue struct {
 	buckets map[userKey]*semBucket
-	ring    []*semBucket
+	turns   turns[*semBucket]
 	n       int
 }
 
@@ -72,9 +71,7 @@ func (q *semQueue) push(w *semWaiter) {
 		}
 		b = &semBucket{key: w.key}
 		q.buckets[w.key] = b
-		// A bucket that just became non-empty joins at the back: it waits one
-		// full round, the same as a bucket that was just served.
-		q.ring = append(q.ring, b)
+		q.turns.add(w.key.tenant, b)
 	}
 	if w.woken {
 		b.woken = append(b.woken, w)
@@ -84,25 +81,21 @@ func (q *semQueue) push(w *semWaiter) {
 	q.n++
 }
 
-// pop takes the next waiter of the bucket whose turn it is and moves that
-// bucket to the back. Caller has checked n > 0.
+// pop takes the next waiter of the user whose turn it is, in the tenant whose
+// turn it is. Caller has checked n > 0.
 func (q *semQueue) pop() *semWaiter {
-	b := q.ring[0]
+	b := q.turns.ring[0].ring[0]
 	w := b.pop()
-	q.ring[0] = nil
-	q.ring = q.ring[1:]
 	if b.size() == 0 {
 		delete(q.buckets, b.key)
-	} else {
-		q.ring = append(q.ring, b)
 	}
+	q.turns.served(0, 0, b.size() == 0)
 	q.n--
 	return w
 }
 
-// remove drops a waiter that is still queued and reports whether it was. It
-// keeps the bucket's place in the ring: a cancel must not cost the bucket's
-// other waiters their turn.
+// remove drops a waiter that is still queued and reports whether it was. The
+// bucket keeps its place: a cancel must not cost its other waiters their turn.
 func (q *semQueue) remove(w *semWaiter) bool {
 	b := q.buckets[w.key]
 	if b == nil {
@@ -120,12 +113,7 @@ func (q *semQueue) remove(w *semWaiter) bool {
 		q.n--
 		if b.size() == 0 {
 			delete(q.buckets, w.key)
-			for j, rb := range q.ring {
-				if rb == b {
-					q.ring = append(q.ring[:j], q.ring[j+1:]...)
-					break
-				}
-			}
+			q.turns.drop(w.key.tenant, b)
 		}
 		return true
 	}
