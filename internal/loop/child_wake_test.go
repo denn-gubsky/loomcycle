@@ -182,88 +182,76 @@ func TestInteractivePark_WakesOnNotifyChildEnd(t *testing.T) {
 	})
 }
 
-func TestInteractivePark_NoWakeWithoutOption(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := startChildWakeRun(t, [][]providers.Event{
-			toolTurn(spawnCall("s1", `{"ids":["r_1"],"notify":true}`)),
-			endTurn("started"),
-			endTurn("answered"),
-		}, func(o *RunOptions, _ *childWakeRun) { o.WakeOnChildEnd = false })
-		r.waitParks(t, 1)
-		r.tool.finish("r_1")
-		r.stillParked(t, 2)
-		// The note comes with the operator's turn, as before.
-		r.q <- steer.Message{Text: "and?", EnqueuedAt: time.Now()}
-		r.waitParks(t, 2)
-		if n := countNotes([]providers.Request{r.call(2)}, "Background child r_1"); n != 1 {
-			t.Errorf("the operator's turn carries %d notes on r_1, want 1", n)
-		}
-		if len(r.wakeNotes()) != 0 {
-			t.Error("a note was marked as a wake on a run without the option")
-		}
-	})
-}
-
-func TestInteractivePark_NoWakeWithoutGate(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := startChildWakeRun(t, [][]providers.Event{
-			toolTurn(spawnCall("s1", `{"ids":["r_1"],"notify":true}`)),
-			endTurn("started"),
-		}, func(o *RunOptions, _ *childWakeRun) { o.ChildWakeAllowed = nil })
-		r.waitParks(t, 1)
-		r.tool.finish("r_1")
-		r.stillParked(t, 2)
-	})
-}
-
-func TestInteractivePark_NoWakeForChildWithoutNotify(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := startChildWakeRun(t, [][]providers.Event{
-			toolTurn(spawnCall("s1", `{"ids":["r_1"]}`)),
-			endTurn("started"),
-		}, nil)
-		r.waitParks(t, 1)
-		r.tool.finish("r_1")
-		r.stillParked(t, 2)
-		if g := r.gateCalls(); len(g) != 0 {
-			t.Errorf("gate asked %v for a child without notify", g)
-		}
-	})
-}
-
-// A notify child started with on_parent_end: cancel is cancelled by the
-// turn end that parks the run, and ends a moment later. That end is the
-// run's own doing and must not wake it: every such turn would otherwise
-// wake the run at once.
-func TestInteractivePark_TurnEndCancelledChildDoesNotWake(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := startChildWakeRun(t, [][]providers.Event{
-			toolTurn(spawnCall("s1", `{"ids":["r_1"],"notify":true,"cancel_on_end":true}`)),
-			endTurn("started"),
-			endTurn("answered"),
-		}, nil)
-		waitFor(t, func() bool { return r.tool.childCtx("r_1") != nil })
-		cctx := r.tool.childCtx("r_1")
-		go func() {
-			<-cctx.Done()
-			r.bg().Finish("r_1", tools.ChildCancelled, tools.ChildResult{Error: "cancelled"})
-		}()
-		r.waitParks(t, 1)
-		waitFor(t, func() bool {
-			v, ok := r.bg().Lookup("r_1")
-			return ok && v.Ended()
+// What does not wake a parked run: the gate is not asked either, and a note the
+// child still owes comes with the operator's next turn, not marked as a wake.
+func TestInteractivePark_DoesNotWake(t *testing.T) {
+	finish := func(_ *testing.T, r *childWakeRun) { r.tool.finish("r_1") }
+	for _, tc := range []struct {
+		name  string
+		spawn string
+		opts  func(*RunOptions, *childWakeRun)
+		end   func(*testing.T, *childWakeRun) // while parked
+		note  string                          // in the operator's turn; "" for none
+	}{
+		{"the option is off", `{"ids":["r_1"],"notify":true}`,
+			func(o *RunOptions, _ *childWakeRun) { o.WakeOnChildEnd = false }, finish, "r_1 (worker) finished: completed"},
+		{"no gate to ask", `{"ids":["r_1"],"notify":true}`,
+			func(o *RunOptions, _ *childWakeRun) { o.ChildWakeAllowed = nil }, finish, "r_1 (worker) finished: completed"},
+		{"the child has no notify", `{"ids":["r_1"]}`, nil, finish, ""},
+		// A notify child started with on_parent_end: cancel is cancelled by the
+		// turn end that parks the run, and ends a moment later. That end is the
+		// run's own doing: every such turn would otherwise wake the run at once.
+		{"the turn end that parked the run cancelled the child", `{"ids":["r_1"],"notify":true,"cancel_on_end":true}`, nil,
+			func(t *testing.T, r *childWakeRun) {
+				if r.tool.childCtx("r_1").Err() == nil {
+					t.Fatal("the turn end did not cancel the child")
+				}
+				r.bg().Finish("r_1", tools.ChildCancelled, tools.ChildResult{Error: "cancelled"})
+			}, "r_1 (worker) finished: cancelled"},
+		{"the run already read the result", `{"ids":["r_1"],"notify":true}`,
+			func(o *RunOptions, r *childWakeRun) {
+				o.OnTurnEnd = func(string) {
+					r.tool.finish("r_1")
+					r.bg().MarkRead([]string{"r_1"})
+				}
+			}, nil, ""},
+		// A resident's turns are read by its parent, never noted: a change of
+		// the table it is in does not wake the run.
+		{"only a resident is left", `{"ids":["r_1"]}`, nil,
+			func(_ *testing.T, r *childWakeRun) {
+				r.bg().AddResident("r_res", "chat")
+				r.tool.finish("r_1")
+			}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := startChildWakeRun(t, [][]providers.Event{
+					toolTurn(spawnCall("s1", tc.spawn)), endTurn("started"), endTurn("answered"),
+				}, tc.opts)
+				r.waitParks(t, 1)
+				if tc.end != nil {
+					tc.end(t, r)
+				}
+				r.stillParked(t, 2)
+				if g := r.gateCalls(); len(g) != 0 {
+					t.Errorf("gate asked %v", g)
+				}
+				r.q <- steer.Message{Text: "and?", EnqueuedAt: time.Now()}
+				r.waitParks(t, 2)
+				turn := []providers.Request{r.call(2)}
+				if tc.note == "" {
+					if n := countNotes(turn, "Background child"); n != 0 {
+						t.Errorf("the operator's turn carries %d notes, want none", n)
+					}
+				} else if n := countNotes(turn, tc.note); n != 1 {
+					t.Errorf("the operator's turn carries %d notes %q, want 1", n, tc.note)
+				}
+				if len(r.wakeNotes()) != 0 {
+					t.Error("a note was marked as a wake")
+				}
+			})
 		})
-		r.stillParked(t, 2)
-		if g := r.gateCalls(); len(g) != 0 {
-			t.Errorf("gate asked %v for a child the turn end cancelled", g)
-		}
-		// The note is still delivered with the operator's next turn.
-		r.q <- steer.Message{Text: "and?", EnqueuedAt: time.Now()}
-		r.waitParks(t, 2)
-		if n := countNotes([]providers.Request{r.call(2)}, "r_1 (worker) finished: cancelled"); n != 1 {
-			t.Errorf("the operator's turn carries %d notes on the cancelled child, want 1", n)
-		}
-	})
+	}
 }
 
 // A child that ended after the last iteration's note but before the park
@@ -425,47 +413,6 @@ func TestInteractivePark_ChildEndWhilePausedWakesAfterLift(t *testing.T) {
 		r.waitParks(t, 2)
 		if len(r.wakeNotes()) != 1 {
 			t.Errorf("wake notes = %d after the lift, want 1", len(r.wakeNotes()))
-		}
-	})
-}
-
-// A child whose result the run already read is never noted, so its end
-// does not wake the run.
-func TestInteractivePark_ResultAlreadyReadDoesNotWake(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := startChildWakeRun(t, [][]providers.Event{
-			toolTurn(spawnCall("s1", `{"ids":["r_1"],"notify":true}`)),
-			endTurn("started"),
-		}, func(o *RunOptions, r *childWakeRun) {
-			o.OnTurnEnd = func(string) {
-				if r.tool.childCtx("r_1") != nil {
-					r.tool.finish("r_1")
-					r.bg().MarkRead([]string{"r_1"})
-				}
-			}
-		})
-		r.waitParks(t, 1)
-		r.stillParked(t, 2)
-		if g := r.gateCalls(); len(g) != 0 {
-			t.Errorf("gate asked %v for a child already read", g)
-		}
-	})
-}
-
-// A resident child's turns are read by its parent, never noted: a change of
-// the table it is in does not wake the run.
-func TestInteractivePark_ResidentChildDoesNotWake(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := startChildWakeRun(t, [][]providers.Event{
-			toolTurn(spawnCall("s1", `{"ids":["r_2"]}`)),
-			endTurn("opened"),
-		}, nil)
-		r.waitParks(t, 1)
-		r.bg().AddResident("r_res", "chat")
-		r.tool.finish("r_2") // a change of the table, from a child without notify
-		r.stillParked(t, 2)
-		if g := r.gateCalls(); len(g) != 0 {
-			t.Errorf("gate asked %v with only a resident and a notify-off child", g)
 		}
 	})
 }
