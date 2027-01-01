@@ -2,7 +2,10 @@ package http
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -77,5 +80,41 @@ func TestOAuthToken_AClientsUserinfoCallsDoNotUseUpItsTokenRequests(t *testing.T
 	}
 	if code := f.forgeRefresh(t, forgeSecret); code != http.StatusBadRequest {
 		t.Fatalf("a token request after the client's userinfo limit = %d, want 400", code)
+	}
+}
+
+// Guesses sent together are bounded too: each is counted before the next ones
+// are checked, so a burst learns little more than the limit allows.
+func TestOAuthToken_ABurstOfWrongSecretsIsStoppedNearTheLimit(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	f.withForge(t)
+	const burst = oauthThrottleLimit + 200
+	codes := make(chan int, burst)
+	var wg sync.WaitGroup
+	for range burst {
+		wg.Go(func() {
+			r := httptest.NewRequest(http.MethodPost, "/v1/_oauth/token", strings.NewReader("grant_type=refresh_token&refresh_token=lcrt_nope"))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Authorization", basicAuth("forge", "wrong"))
+			rec := httptest.NewRecorder()
+			f.s.handleOAuthToken(rec, r)
+			codes <- rec.Code
+		})
+	}
+	wg.Wait()
+	close(codes)
+	told := 0
+	for c := range codes {
+		if c == http.StatusUnauthorized {
+			told++
+		} else if c != http.StatusTooManyRequests {
+			t.Fatalf("a wrong secret in a burst = %d", c)
+		}
+	}
+	if told > oauthThrottleLimit {
+		t.Fatalf("%d guesses of a burst were answered as wrong, want at most %d", told, oauthThrottleLimit)
+	}
+	if code := f.forgeRefresh(t, forgeSecret); code != http.StatusTooManyRequests {
+		t.Fatalf("the right secret after the burst = %d, want 429", code)
 	}
 }

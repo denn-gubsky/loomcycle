@@ -182,14 +182,21 @@ func (s *Server) oauthConfidentialAllowed(w http.ResponseWriter, r *http.Request
 	}
 	guard := s.AuthGuard()
 	failKey := "oauth:" + h.Hash("oauth-client-fail\x00"+client.ID+"\x00"+throttleSourceKey(s.clientSource(r)))
-	if guard.Held(ctx, failKey) {
+	release, ok := guard.Checking(ctx, failKey)
+	defer release()
+	if !ok {
 		oauthTooMany(w)
 		return false
 	}
-	if !s.oauthClientAuthenticated(w, r, client, cred) {
-		_, _ = guard.Count(ctx, failKey, oauthThrottleWindow, authguard.After(oauthThrottleLimit, oauthThrottleWindow))
+	// Counted before the refusal is written: a wrong guess past the limit, or
+	// one that could not be counted, is not told that it was wrong.
+	if !s.oauthClientAuthenticated(w, r, client, cred, func() bool {
+		n, err := guard.Count(ctx, failKey, oauthThrottleWindow, authguard.After(oauthThrottleLimit, oauthThrottleWindow))
+		return err == nil && n <= oauthThrottleLimit
+	}) {
 		return false
 	}
+	release()
 	if !guard.Spend(ctx, "oauth:"+h.Hash("oauth-client-proven\x00"+client.ID), oauthThrottleWindow, s.cfg().Auth.OAuth.RequestsPer10m()) {
 		oauthTooMany(w)
 		return false
@@ -638,7 +645,7 @@ func (s *Server) oauthForm(w http.ResponseWriter, r *http.Request) (map[string]s
 		oauthTooMany(w)
 		return nil, config.AppClient{}, false
 	}
-	if !s.oauthClientAuthenticated(w, r, client, cred) {
+	if !s.oauthClientAuthenticated(w, r, client, cred, nil) {
 		return nil, config.AppClient{}, false
 	}
 	return f, client, true
