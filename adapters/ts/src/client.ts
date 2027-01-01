@@ -5518,6 +5518,7 @@ export class LoomcycleClient {
     if (target.interruptOnCap !== undefined) body.interrupt_on_cap = target.interruptOnCap;
     if (target.limits !== undefined) body.limits = target.limits;
     if (target.labels !== undefined) body.labels = target.labels;
+    if (target.parentContext !== undefined) body.parent_context = target.parentContext;
     return postJSON<TeamRunResult | TeamRunDetached>(this.ctx, "/v1/_teamdef", body, opts);
   }
 

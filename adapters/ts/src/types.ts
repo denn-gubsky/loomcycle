@@ -6382,6 +6382,12 @@ export interface TeamRunTarget {
    *  walk starts, and on every run in it as `parent_context.labels`. Everyone
    *  who can read the walk sees them: never put a secret in one. */
   labels?: Record<string, string>;
+  /** Your own tracking fields, kept on the walk's run and on every run in it.
+   *  `function_key` is the bucket the whole walk's spend is booked under, read
+   *  back with {@link LoomcycleClient.usageReport} grouped by `function_key`.
+   *  A walk started inside a run keeps that run's values. A server older than
+   *  this field ignores it, and the spend then has no key. */
+  parentContext?: Pick<ParentContext, "function_key" | "root_agent_run_id" | "tier_at_run">;
 }
 
 /** What {@link LoomcycleClient.runTeam} returns for `mode: "detach"` — the

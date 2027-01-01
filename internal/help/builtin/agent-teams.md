@@ -99,6 +99,10 @@ research, …).
   `needs_person` names the runs in the walk that wait for a person: a paused
   walk, a question, a run parked for a message, an answer held for review.
   `GET /v1/walks/stream` (MCP `stream_walks`) sends their changes live.
+- **What a walk cost.** `"parent_context": {"function_key": "app:project:alpha"}`
+  on `op=run` books the whole walk under that key: every model call in it, a
+  member's sub-agents included. Read it with `GET /v1/_usage?group_by=function_key`.
+  A walk started inside a run keeps that run's key and may not change it.
 - **`cancelled`** gives a walk somewhere to go when a person cancels one of its
   members: `{"from": "develop", "to": "stopped", "on": "cancelled"}`. Without it
   the walk fails, as any walk with a cancelled member did before.

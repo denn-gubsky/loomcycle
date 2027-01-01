@@ -3,13 +3,14 @@ package connector
 import (
 	"fmt"
 
+	"github.com/denn-gubsky/loomcycle/internal/runident"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // parentContextMaxFieldLen bounds each parent_context field so a
 // consumer can't push unbounded strings into the run table / event
 // stream. The fields are opaque consumer ids/keys; 256 is generous.
-const parentContextMaxFieldLen = 256
+const parentContextMaxFieldLen = runident.MaxCallerFieldBytes
 
 // ValidateParentContext bounds the opaque caller-tracking fields
 // (v0.12.x). Lives here so all transports (HTTP, gRPC, MCP) validate

@@ -437,6 +437,30 @@ The listing is `list_walks` over MCP and in Python, the `ListWalks` RPC over gRP
 events for a bounded time), `StreamWalks` and `streamWalks`. In a cluster, upgrade every replica before
 you use labels: an older one starts the walk without them.
 
+### What a project's walks cost
+
+A label does not book spend. Give the walk a usage key as well:
+
+```json
+{"op": "run", "name": "dev-team", "input": "…",
+ "labels": {"project": "p-17"},
+ "parent_context": {"function_key": "app:project:p-17"}}
+```
+
+Every model call in the walk is booked under that key: its members', their sub-agents',
+and the calls the walk makes itself, such as a decision state.
+`GET /v1/_usage?group_by=function_key` reports it.
+
+- `parent_context` takes `function_key`, `root_agent_run_id` and `tier_at_run`, each at
+  most 256 bytes, as on `POST /v1/runs`. They are on the walk's own run and on every run
+  in it. Other fields of the object are ignored.
+- A walk started inside a run keeps that run's values. It may fill an empty field; a
+  different value for one that is set is refused.
+- The key grants nothing, and anyone who starts a walk can write any key in their tenant.
+- Walks started by a schedule, a webhook or a channel have no key.
+- In the TypeScript client it is `parentContext` on `runTeam`. An older server ignores the
+  field, and the spend then has no key: upgrade every replica first.
+
 ### One run's children
 
 Any run, in a walk or not, can be asked for the runs it started itself:
