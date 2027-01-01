@@ -3,6 +3,7 @@
 # for splitting one package's tests across CI runners.
 #
 #   split-tests.sh PACKAGE I/N [go test build flags...]
+#   split-tests.sh -names FILE I/N     # the names are already in FILE, one a line
 #
 # The names come from `go test -list`, built with the same flags as the run so
 # the run reuses the build. They are sorted and dealt round-robin, so every
@@ -15,6 +16,11 @@
 # relative path, listed from the current directory.
 set -euo pipefail
 
+names_file=
+if [ "${1:-}" = -names ]; then
+  names_file="${2:?usage: split-tests.sh -names FILE I/N}"
+  shift
+fi
 pkg="${1:?usage: split-tests.sh PACKAGE I/N [build flags...]}"
 part="${2:?usage: split-tests.sh PACKAGE I/N [build flags...]}"
 shift 2
@@ -25,7 +31,9 @@ if ! [[ "$i" =~ ^[0-9]+$ && "$n" =~ ^[0-9]+$ ]] || [ "$i" -lt 1 ] || [ "$i" -gt 
   exit 2
 fi
 
-if [[ "$pkg" == .* ]]; then
+if [ -n "$names_file" ]; then
+  list=(cat "$names_file")
+elif [[ "$pkg" == .* ]]; then
   list=(go test "$@" -list '.*' "$pkg")
 else
   list=("$(dirname "$0")/in-modules.sh" go test "$@" -list '.*' -- "$pkg")
