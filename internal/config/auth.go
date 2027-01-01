@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"net/textproto"
@@ -112,6 +113,29 @@ type AuthConfig struct {
 	// Guard is what the server does about guessed credentials beyond the
 	// limit on one address (auth_guard.go).
 	Guard AuthGuardConfig `yaml:"guard,omitempty"`
+	// OAuth is the authorization server's own settings; Clients are its apps.
+	OAuth AuthOAuthServerConfig `yaml:"oauth,omitempty"`
+}
+
+// AuthOAuthServerConfig is `auth.oauth`.
+type AuthOAuthServerConfig struct {
+	// ClientRequestsPer10m is how many token and revocation requests one
+	// confidential client that proved its secret may make in 10 minutes, from
+	// all its addresses together. 0 or unset: DefaultOAuthClientRequestsPer10m.
+	// Requests that prove nothing keep a fixed limit per client and address.
+	ClientRequestsPer10m int `yaml:"client_requests_per_10m,omitempty"`
+}
+
+// DefaultOAuthClientRequestsPer10m is ten a second: an app's server renews the
+// tokens of all its users through one address.
+const DefaultOAuthClientRequestsPer10m = 6000
+
+// RequestsPer10m is the limit with its default.
+func (o AuthOAuthServerConfig) RequestsPer10m() int {
+	if o.ClientRequestsPer10m > 0 {
+		return o.ClientRequestsPer10m
+	}
+	return DefaultOAuthClientRequestsPer10m
 }
 
 // AuthSessionConfig holds Go durations ("8h", "15m").
@@ -778,6 +802,9 @@ func resolveAuth(c *Config) error {
 	}
 	if p.TenantPolicies, err = resolveTenantPolicies(c, p.Gates); err != nil {
 		return err
+	}
+	if c.Auth.OAuth.ClientRequestsPer10m < 0 {
+		return errors.New("auth.oauth.client_requests_per_10m may not be negative")
 	}
 	if err := resolveAuthClients(c, &p); err != nil {
 		return err

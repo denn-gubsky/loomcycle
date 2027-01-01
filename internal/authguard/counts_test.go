@@ -169,3 +169,30 @@ func TestGuard_ASlowStoreHoldsNobodyUp(t *testing.T) {
 		}
 	})
 }
+
+// A guess that waited for a place is refused when the ones before it used up
+// the limit: the hold is asked after the place is taken.
+func TestChecking_AGuessThatWaitedSeesTheFailuresBeforeIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, _ := authguardtest.New()
+		const limit = 5
+		var wg sync.WaitGroup
+		var checked atomic.Int32
+		for range 200 {
+			wg.Go(func() {
+				release, ok := g.Checking(t.Context(), "k")
+				defer release()
+				if !ok {
+					return
+				}
+				checked.Add(1)
+				time.Sleep(time.Millisecond) // the lookup
+				_, _ = g.Count(t.Context(), "k", time.Minute, authguard.After(limit, time.Minute))
+			})
+		}
+		wg.Wait()
+		if n := checked.Load(); n > limit+authguard.FailureLimit {
+			t.Fatalf("%d of 200 guesses sent together were checked, want at most %d", n, limit+authguard.FailureLimit)
+		}
+	})
+}

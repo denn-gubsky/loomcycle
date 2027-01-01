@@ -1111,9 +1111,12 @@ concurrency:
 
 # ─── Web UI sign-in ───────────────────────────────────────────────────
 # The `auth:` block (mode, gates, sessions, trusted proxies) is documented in
-# docs/CONFIGURATION.md, "Web UI sign-in". One key of it:
+# docs/CONFIGURATION.md, "Web UI sign-in". Two keys of it:
 #
 # auth:
+#   oauth:
+#     client_requests_per_10m: 6000   # token requests of one app that proved
+#                                     # its client secret, all addresses
 #   login_origins:                # first-party origins the login page may take
 #     - https://landing.example   # a bearer from over postMessage (a landing
 #                                 # page that mints tokens). None = the

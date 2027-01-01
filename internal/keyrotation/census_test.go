@@ -126,6 +126,7 @@ var keyUses = map[string]struct {
 	"internal/api/http/gate_invitations.go:invitationAllowed Hash":              {shortLived + "a throttle counter's name", 1},
 	"internal/api/http/oauth_oidc.go:oidcUserinfoFailKey Hash":                  {shortLived + "a throttle counter's name", 1},
 	"internal/api/http/oauth_server.go:oauthAllowed Hash":                       {shortLived + "a throttle counter's name", 1},
+	"internal/api/http/oauth_server.go:oauthConfidentialAllowed Hash":           {shortLived + "a throttle counter's name", 2},
 	"internal/api/http/sign_in_starts.go:startAllowed Hash":                     {shortLived + "the name of a counter of started sign-ins (web, app, device), over within half an hour; a new key starts new counts", 1},
 	"internal/api/http/auth_watch.go:watchedSourceKey Hash":                     {shortLived + "the sign-in guard's name for an address; a new key starts new names", 1},
 	"internal/api/http/auth_watch.go:guessFingerprint Hash":                     {shortLived + "the sign-in guard's fingerprint of a wrong guess", 1},
