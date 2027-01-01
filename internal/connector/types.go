@@ -521,7 +521,7 @@ type Run struct {
 // text, held answer and a typed cancel reason.
 func (r *Run) Withhold() {
 	r.Result, r.Spec, r.Draft, r.HeldReview, r.Error = nil, nil, nil, nil, ""
-	r.StopReason = store.SafeStopReason(r.StopReason)
+	r.StopReason = store.WithheldStopReason(store.RunStatus(r.Status), r.StopReason)
 	r.Content = walkaccess.Withheld
 }
 

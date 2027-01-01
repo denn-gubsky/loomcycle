@@ -22,7 +22,7 @@ func TestGrpcWalkRead_ARuleShowsAColleaguesWalkWithoutItsContent(t *testing.T) {
 	adapter, st := tenantTestServer(t)
 	walk := seedLabelledWalk(t, st, "acme", "alice", "dev", "p_81")
 	other := seedLabelledWalk(t, st, "acme", "alice", "dev", "p_9")
-	if err := st.FinishRun(context.Background(), walk, store.RunFailed, "SECRET typed reason",
+	if err := st.FinishRun(context.Background(), walk, store.RunCancelled, "secret_typed_reason",
 		store.Usage{Result: json.RawMessage(`{"final_text":"SECRET answer","terminal":"done"}`)}, "SECRET error"); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestGrpcWalkRead_ARuleShowsAColleaguesWalkWithoutItsContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, a := range []*loomcyclepb.Agent{list.GetWalks()[0], runs.GetAgents()[0], one} {
-		if a.GetRunId() != walk || a.GetStatus() != "failed" || a.GetContent() != "withheld" || strings.Contains(a.String(), "SECRET") || len(a.GetResult()) > 0 {
+		if a.GetRunId() != walk || a.GetStatus() != "cancelled" || a.GetContent() != "withheld" || strings.Contains(strings.ToUpper(a.String()), "SECRET") || len(a.GetResult()) > 0 {
 			t.Errorf("row = %v, want the walk without its content", a)
 		}
 	}

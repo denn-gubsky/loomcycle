@@ -25,7 +25,7 @@ func walkRead(effect authz.Effect, resources ...string) authz.Rule {
 	return authz.Rule{Effect: effect, Actions: []string{"read"}, Resources: resources}
 }
 
-// seedWalk writes a finished, failed walk of user's with one member, both
+// seedWalk writes a cancelled walk of user's with one member, both
 // holding text in every field that carries any.
 func seedWalk(t *testing.T, st store.Store, tenant, user string, labels map[string]string) (walkID, memberID string) {
 	t.Helper()
@@ -40,7 +40,7 @@ func seedWalk(t *testing.T, st store.Store, tenant, user string, labels map[stri
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.FinishRun(ctx, r.ID, store.RunFailed, "SECRET typed reason", store.Usage{InputTokens: 7,
+		if err := st.FinishRun(ctx, r.ID, store.RunCancelled, "secret_typed_reason", store.Usage{InputTokens: 7,
 			Result: json.RawMessage(`{"final_text":"SECRET answer","terminal":"done"}`)}, "SECRET error"); err != nil {
 			t.Fatal(err)
 		}
@@ -72,12 +72,12 @@ func TestWalkRead_ARuleShowsAColleaguesWalkWithoutItsContent(t *testing.T) {
 		if code != http.StatusOK || !slices.Equal(walkIDs(page), []string{walk}) || page.NextCursor != "" {
 			t.Fatalf("%s: GET /v1/walks = %d %s, want alice's p_81 walk alone", mode, code, body)
 		}
-		if w := page.Walks[0]; w.Content != "withheld" || w.Status != store.RunFailed || w.UserID != "alice" || w.Terminal != "done" || w.StopReason != "other" || w.ParentContext.Labels["project"] != "p_81" {
+		if w := page.Walks[0]; w.Content != "withheld" || w.Status != store.RunCancelled || w.UserID != "alice" || w.Terminal != "done" || w.StopReason != "cancelled" || w.ParentContext.Labels["project"] != "p_81" {
 			t.Errorf("%s: row = %+v, want its status, starter, end state and labels, marked withheld", mode, w)
 		}
 		for _, path := range []string{"/v1/walks", "/v1/runs/" + walk, "/v1/runs/" + member1, "/v1/runs?walk_id=" + walk, "/v1/agents/a_" + walk} {
 			code, body := get(bob, path)
-			if code != http.StatusOK || strings.Contains(body, "SECRET") || !strings.Contains(body, `"content":"withheld"`) {
+			if code != http.StatusOK || strings.Contains(strings.ToUpper(body), "SECRET") || !strings.Contains(body, `"content":"withheld"`) {
 				t.Errorf("%s: GET %s = %d %s, want the row without its content", mode, path, code, body)
 			}
 		}
@@ -96,7 +96,7 @@ func TestWalkRead_ARuleShowsAColleaguesWalkWithoutItsContent(t *testing.T) {
 		}
 		rows := append(append(list.Runs, runs.Runs...), byRun, byAgent)
 		b, _ := json.Marshal(rows)
-		if len(rows) != 5 || strings.Contains(string(b), "SECRET") || strings.Count(string(b), `"withheld"`) != 5 {
+		if len(rows) != 5 || strings.Contains(strings.ToUpper(string(b)), "SECRET") || strings.Count(string(b), `"withheld"`) != 5 {
 			t.Errorf("%s: connector rows = %s, want 5 without content", mode, b)
 		}
 	}

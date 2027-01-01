@@ -13,3 +13,14 @@ func SafeStopReason(s string) string {
 	}
 	return "other"
 }
+
+// WithheldStopReason is the stop reason shown to a reader who may not see what
+// was said in the run. Only a cancel carries a reason somebody typed, and one
+// typed as a single word looks like the runtime's own, so a cancelled run says
+// no more than that.
+func WithheldStopReason(status RunStatus, s string) string {
+	if status == RunCancelled {
+		return string(RunCancelled)
+	}
+	return SafeStopReason(s)
+}

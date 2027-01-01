@@ -382,8 +382,8 @@ acl_bindings:
 They then find those walks in the listing, and read each walk's run and the runs in it, as
 rows: the status, the starter, the labels, the state it is in, which runs wait for a person,
 the tokens and the cost. Such a row says `"content": "withheld"`, and has no `result`,
-`spec`, `draft`, `held_review` or `error`; a cancel reason that somebody typed reads as
-`"stop_reason": "other"`. The transcript, the prompts and the live stream
+`spec`, `draft`, `held_review` or `error`; the `stop_reason` of a
+cancelled run is `cancelled`, without the reason somebody gave. The transcript, the prompts and the live stream
 stay closed, and nobody can steer, cancel, answer or review another person's walk this way.
 
 - `walk:project/*` covers every value of the label and `walk:*` every walk that has a label.

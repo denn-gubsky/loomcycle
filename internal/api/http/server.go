@@ -8298,7 +8298,7 @@ type agentResponseUsage struct {
 // withhold leaves out what was said in the run, a typed cancel reason too.
 func (a *agentResponse) withhold() {
 	a.Result, a.Spec, a.Draft, a.HeldReview, a.Error = nil, nil, nil, nil, ""
-	a.StopReason = store.SafeStopReason(a.StopReason)
+	a.StopReason = store.WithheldStopReason(a.Status, a.StopReason)
 	a.Content = walkaccess.Withheld
 }
 
