@@ -51,6 +51,10 @@ func (s *Server) writeRunEnd(end runEnd) {
 	if err == nil {
 		return
 	}
+	if errors.Is(err, store.ErrLeaseLost) {
+		logRefusedEnd(end)
+		return
+	}
 	slog.Error("store: writing a run's end failed; trying again in the background", "run_id", end.runID, "status", string(end.status), "err", err)
 	delay, keepFor := s.runEndRetryFirst, s.runEndRetryFor
 	if delay <= 0 {
@@ -72,9 +76,20 @@ func (s *Server) writeRunEnd(end runEnd) {
 				s.logRetriedEnd(end)
 				return
 			}
+			if errors.Is(err, store.ErrLeaseLost) {
+				logRefusedEnd(end)
+				return
+			}
 		}
 		slog.Error("store: a run's end could not be written; its answer is lost and the stale-run sweeper will fail it", "run_id", end.runID, "status", string(end.status), "err", err)
 	})
+}
+
+// logRefusedEnd reports an end refused for good: the run lost its session's
+// lease and another replica took it. The row reads running until the stale-run
+// sweeper fails it.
+func logRefusedEnd(end runEnd) {
+	slog.Error("store: a run's end was refused: it had lost its session's lock and another replica took the session; its answer is not recorded and the stale-run sweeper will fail it", "run_id", end.runID, "status", string(end.status))
 }
 
 // logRetriedEnd says what a retry that returned no error came to. The store

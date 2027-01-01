@@ -725,6 +725,7 @@ func (r *resumeAttempt) goLive() {
 	// out a run of the session that is being cancelled or is finishing).
 	if hold != nil {
 		hold.onRelease = s.sessionRuns.track(run.SessionID, run.AgentID, run.ID)
+		s.fenceRun(run.ID, hold)
 	}
 	s.publishRunState(meta, "running", "", "")
 	// The system prompt it runs on now, re-derived above, recorded with its
@@ -1041,7 +1042,7 @@ func (r *resumeAttempt) armResident() {
 	if hold != nil {
 		// Its session's cluster lock is let go while it is parked, as a
 		// continuation's is.
-		s.releaseSessionWhileParked(&r.runOpts, &parkLock{hold: hold, sessionID: run.SessionID, slotPatience: slotRetakePatience}, loopCtx, stateful,
+		s.releaseSessionWhileParked(&r.runOpts, &parkLock{hold: hold, sessionID: run.SessionID, runID: run.ID, slotPatience: slotRetakePatience}, loopCtx, stateful,
 			func(reason string) { s.cancelReg.CancelLocalRun(run.AgentID, run.ID, reason) })
 	}
 	r.residentDone = residentDone

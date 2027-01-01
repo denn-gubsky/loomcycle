@@ -40,7 +40,7 @@ LB: round-robin or least-connections, any HTTP load balancer. **No sticky sessio
 | **Per-user fairness** | `user_quotas` table with atomic UPDATE | **v0.12.1** |
 | **Dead-replica reaping** | `coord.ReplicasSweeper` every 60s, 90s stale threshold | **v0.12.4** |
 | **Singleton sweepers** | `pg_try_advisory_lock` wrapping heartbeat/memory/channels/interrupts/metrics/dynamic_agents | **v0.12.4** |
-| **Session-continuation lock** | `pg_try_advisory_lock(hash(session_id))` on a pinned conn | **v0.12.5** |
+| **Session-continuation lock** | `pg_try_advisory_lock(hash(session_id))` on a pinned conn, or a renewed row in `cluster_leases` with `cluster.session_lock: lease` ([Session locks](#session-locks)) | **v0.12.5**; leases after **v1.197.0** |
 | **Cross-replica steering + turn cancel** | `loomcycle.steer` / `loomcycle.turncancel` LISTEN/NOTIFY, routed to the replica that owns the run; same ack timeout as cancel | **v0.26.1**; every steering surface since **v1.100.0** |
 | **Token-limit ceilings** | each replica re-reads the `token_limits` rows every minute, so a budget written on one replica (`PUT /v1/_limits`, a gate's new-user budget) is enforced on all | **v1.142.0** |
 | **Token-limit usage** | each replica counts its own calls at once, and every minute raises its counters to the month's total in the shared usage ledger, for the tenants that have a budget; a budget can be passed by what the other replicas spent in about the last minute | **v1.196.0** |
@@ -70,7 +70,7 @@ By design, these are not cluster-wide:
 - [ ] Postgres 14+ shared across all replicas. SQLite refuses to start when `LOOMCYCLE_REPLICA_ID` is set.
 - [ ] All replicas have the **same** `LOOMCYCLE_AUTH_TOKEN`, **same** `loomcycle.yaml`, **same** binary version.
 - [ ] Each replica has a **unique** `LOOMCYCLE_REPLICA_ID`. UUID4 or `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`.
-- [ ] Postgres pool of at least `concurrency.max_concurrent_runs × 1.5` per replica ([why](#connection-pool-sizing)).
+- [ ] Postgres pool of at least `concurrency.max_concurrent_runs × 1.5` per replica ([why](#connection-pool-sizing)); not needed with `cluster.session_lock: lease`.
 - [ ] HTTP load balancer (any) in front of `/v1/*` and `/ui/*`. No sticky sessions.
 
 ### Recommended
@@ -231,7 +231,30 @@ Every replica holds one long-lived LISTEN connection for all backplane topics, o
 
 When that connection drops, the replica dials it again and then reads again whatever the lost messages may have changed: cached tokens, access rules, tenant policies, the model configuration and the pause state. Waits on channels look at the store again, and an open walk stream tells its client to list again. A cancel or a steering message sent meanwhile is not repeated: its sender gets the usual ack timeout. The per-user run-state stream does not say that it missed something.
 
+### Session locks
+
+One session runs one turn at a time across the cluster. `cluster.session_lock` says how a replica keeps a session to itself:
+
+```yaml
+cluster:
+  session_lock: lease   # or advisory
+```
+
+- **`advisory`** (the default): a Postgres advisory lock. It pins one pool connection for each computing continuation.
+- **`lease`**: a row in `cluster_leases`, which the replica renews every 15 seconds with one statement for all its sessions. It pins no connection.
+
+What differs with `lease`:
+
+- **A crashed replica's sessions stay busy for up to 60 seconds**, until their leases expire. A replica that shuts down lets them go at once.
+- **A replica that cannot reach Postgres stops its turns after 45 seconds**, before another replica may take their sessions. An interactive run's turn stops and the run waits for its next message; any other run is cancelled.
+- **A turn that lost its session cannot write over the next one.** Once another replica has taken the lease, the old turn's events and final result are refused. That run reads `running` until the stale-run sweeper fails it (10 minutes by default).
+- **Long jobs use leases too:** the walk of a subscribed team and the memory consolidation fan-out no longer pin a connection while they run. If the lease is lost, the job is stopped.
+
+**All replicas must use the same one.** Each replica records its way in the `replicas` table. One that is set to another than the live replicas refuses to start, and one with the key unset follows them. To change it, stop every replica, change the setting, and start them. After a crash, wait 90 seconds or delete the dead replica's row from `replicas`.
+
 ### Connection pool sizing
+
+This section is about `cluster.session_lock: advisory`. A lease pins no connection, and the pool then needs only what queries use.
 
 In cluster mode a continuation that is computing pins one pool connection for its session lock. A continuation that waits in the run queue, or is parked for input, holds none. So a replica at its run limit can hold `concurrency.max_concurrent_runs` connections this way, and the runs need more to write their events and finish. **Set `LOOMCYCLE_PG_MAX_OPEN_CONNS` (`storage.pg_max_open_conns`, default 32) to at least `max_concurrent_runs × 1.5` per replica**, the extra half for sweepers, heartbeats and admin queries. The default run limit of 8 fits the default pool; 32 runs need a pool of 48.
 

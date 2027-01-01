@@ -617,7 +617,8 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
   guessed at — picking one of its per-user queues would silently drive one and
   let every other accumulate.
 - **One replica at a time.** Cluster deployments gate each team behind a
-  Postgres advisory lock held for the whole walk, so two replicas never dispatch
+  Postgres advisory lock (or a lease, with `cluster.session_lock: lease`) held
+  for the whole walk, so two replicas never dispatch
   the same wave concurrently. Single-replica needs no coordinator.
 - **A walk runs as its promoter.** Nobody asks for a subscribed walk, so it is
   confined by whoever last promoted the team: that caller's operator-key

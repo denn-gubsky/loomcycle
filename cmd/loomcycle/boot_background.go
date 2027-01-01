@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -18,7 +19,6 @@ import (
 	memory "github.com/denn-gubsky/loomcycle/internal/memory"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/retention"
-	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/usage"
@@ -125,11 +125,18 @@ func (b *boot) startCluster() {
 			}
 		})
 		replicaStore := coord.NewReplicaStore(pgStore.Pool())
+		sessionLock, err := resolveSessionLock(bgCtx, replicaStore, cfg.Cluster.SessionLock, cfg.Env.ReplicaID, cfg.Env.ReplicasStaleAfter)
+		if err != nil {
+			fatal("coord: session lock", "err", err)
+		}
 		hostname, _ := os.Hostname()
 		hb := coord.NewHeartbeat(replicaStore, coord.HeartbeatConfig{
 			ReplicaID: cfg.Env.ReplicaID,
 			Hostname:  hostname,
 			Version:   buildVersion,
+
+			SessionLock: sessionLock,
+			StaleAfter:  cfg.Env.ReplicasStaleAfter,
 			// Another process claimed this id: stop admitting new runs on
 			// every surface (the runs in flight finish), until a restart.
 			OnTakenOver: srv.SetReplicaIDClash,
@@ -141,7 +148,9 @@ func (b *boot) startCluster() {
 		// A failure is not fatal: the heartbeat claims at its first beat
 		// without the reap, and the sweepers and slot recount catch up.
 		claimCtx, claimCancel := context.WithTimeout(bgCtx, 30*time.Second)
-		if err := hb.Claim(claimCtx, processStartedAt); err != nil {
+		if err := hb.Claim(claimCtx, processStartedAt); errors.Is(err, coord.ErrSessionLockMismatch) {
+			fatal("coord: this replica would lock sessions in another way than the live ones; stop every replica, set cluster.session_lock alike, and start them", "err", err)
+		} else if err != nil {
 			slog.Warn("coord: claiming the replica id at boot failed; an earlier process's runs are left to the sweepers", "replica", cfg.Env.ReplicaID, "err", err)
 		}
 		claimCancel()
@@ -315,15 +324,11 @@ func (b *boot) startCluster() {
 		})
 		goSupervised(bgCtx, "coord.replicas_sweeper", replicasSweeper.Run)
 
-		// v0.12.5 Phase 6a: cluster-wide session lock via
-		// pg_try_advisory_lock. Replaces SessionLockMap so two
-		// concurrent continuations on the same session_id ACROSS
-		// REPLICAS both get the 409 ErrSessionBusy.
-		pgSessionLock := runner.NewPgSessionLocker(pgStore.Pool())
-		srv.SetPgSessionLocker(pgSessionLock)
+		b.advisoryLock = advisoryLock
+		lockName := b.startSessionLock(pgStore, sessionLock)
 
 		// Message kept verbatim: examples/cluster/README.md quotes it.
-		slog.Info(fmt.Sprintf("coord: cluster mode active — replica_id=%s heartbeat=30s backplane=postgres-listen-notify user_quotas=db-backed cancel_ack_timeout=%s bus_fanout=on singleton_sweepers=on session_lock=pg-advisory", cfg.Env.ReplicaID, ackTimeout),
+		slog.Info(fmt.Sprintf("coord: cluster mode active — replica_id=%s heartbeat=30s backplane=postgres-listen-notify user_quotas=db-backed cancel_ack_timeout=%s bus_fanout=on singleton_sweepers=on session_lock=%s", cfg.Env.ReplicaID, ackTimeout, lockName),
 			"replica_id", cfg.Env.ReplicaID, "cancel_ack_timeout", ackTimeout)
 	}
 

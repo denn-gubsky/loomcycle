@@ -16,6 +16,7 @@ func TestLoad_WarnsWhenTheClusterPoolCannotCoverTheRunLimit(t *testing.T) {
 		name    string
 		replica string
 		runs    int
+		lock    string // cluster.session_lock
 		pool    string // LOOMCYCLE_PG_MAX_OPEN_CONNS; "" is the default of 32
 		want    string // the pool size the rule asks for; "" is no warning
 	}{
@@ -24,6 +25,7 @@ func TestLoad_WarnsWhenTheClusterPoolCannotCoverTheRunLimit(t *testing.T) {
 		{name: "exactly one and a half times", replica: "a", runs: 32, pool: "48"},
 		{name: "one short", replica: "a", runs: 32, pool: "47", want: "at least 48"},
 		{name: "default pool, odd limit", replica: "a", runs: 23, want: "at least 35"},
+		{name: "leases pin no connection", replica: "a", runs: 32, lock: "lease"},
 		{name: "runs at the pool size", replica: "a", runs: 32, want: "at least 48"},
 	}
 	for _, tc := range cases {
@@ -31,7 +33,7 @@ func TestLoad_WarnsWhenTheClusterPoolCannotCoverTheRunLimit(t *testing.T) {
 			t.Setenv("LOOMCYCLE_REPLICA_ID", tc.replica)
 			t.Setenv("LOOMCYCLE_PG_MAX_OPEN_CONNS", tc.pool)
 			path := filepath.Join(t.TempDir(), "loomcycle.yaml")
-			yaml := fmt.Sprintf("concurrency:\n  max_concurrent_runs: %d\n", tc.runs)
+			yaml := fmt.Sprintf("concurrency:\n  max_concurrent_runs: %d\ncluster: { session_lock: %q }\n", tc.runs, tc.lock)
 			if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 				t.Fatal(err)
 			}

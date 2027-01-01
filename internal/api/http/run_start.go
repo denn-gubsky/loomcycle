@@ -256,7 +256,7 @@ func continuationRefusal(err error) error {
 // the run is parked — waiting for its operator's next message, a review's
 // verdict or an answer to its question, or for a run slot to go on with — and
 // takes it back for the run's next turn. The cluster
-// lock is a Postgres advisory lock, which pins a pool connection, and a
+// lock may be a Postgres advisory lock, which pins a pool connection, and a
 // parked run holds no run slot: kept through the park, it would let a user
 // pin a connection per parked session, outside every cap. While the lock is
 // let go, a second turn on the session is still refused on every replica by
@@ -268,6 +268,7 @@ func continuationRefusal(err error) error {
 type parkLock struct {
 	hold      *sessionHold
 	sessionID string
+	runID     string
 	released  bool
 	// slotPatience is how long the run, with a slot again after a wait, tries
 	// to take the lock back (slotRetakePatience).
@@ -489,6 +490,13 @@ func (s *Server) releaseSessionWhileParked(opts *loop.RunOptions, p *parkLock, l
 		}
 		return opts.Interactive
 	}
+	// The lease was lost while the turn runs: the turn is stopped as below.
+	p.hold.fence.stopOnLoss(func() {
+		if !stateful && interactiveNow() && s.turnCancelReg.CancelLocal(p.runID, sessionLostReason) {
+			return
+		}
+		cancelBusy(sessionLostReason)
+	})
 	onSteer := opts.OnSteer
 	opts.OnSteer = func(m steer.Message) {
 		if onSteer != nil {

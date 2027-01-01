@@ -108,6 +108,7 @@ type traceFilterStore struct {
 	// a channel's name cannot reach it, and an append is never fanned out.
 	written *channels.Bus
 	deltas  *deltabuf.Buffer
+	fences  runFences // which runs' writes carry a session lease's fence
 }
 
 func newTraceFilterStore(st store.Store) *traceFilterStore {
@@ -226,7 +227,9 @@ func (t *traceFilterStore) storeEvent(ctx context.Context, runID string, eventTy
 	} else if eventType == string(providers.EventSpawnChildResult) {
 		payload = t.withoutNoTraceChildResult(ctx, payload)
 	}
-	err := t.Store.AppendEvent(ctx, runID, eventType, payload)
+	err := t.fenced(ctx, runID, func(ctx context.Context) error {
+		return t.Store.AppendEvent(ctx, runID, eventType, payload)
+	})
 	if err == nil {
 		t.written.Notify(runID)
 	}
@@ -282,7 +285,9 @@ func (t *traceFilterStore) FinishRun(ctx context.Context, runID string, status s
 		usage.Result = notRetainedResult(usage.Result)
 		errMsg = safeErrorText(errMsg)
 	}
-	err := t.Store.FinishRun(ctx, runID, status, stopReason, usage, errMsg)
+	err := t.fenced(ctx, runID, func(ctx context.Context) error {
+		return t.Store.FinishRun(ctx, runID, status, stopReason, usage, errMsg)
+	})
 	if err == nil {
 		t.written.Notify(runID)
 	}

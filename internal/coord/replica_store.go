@@ -42,14 +42,50 @@ func NewReplicaStore(pool *pgxpool.Pool) *ReplicaStore {
 // one is no longer its owner.
 var ErrReplicaTakenOver = errors.New("replica id claimed by another process")
 
+// ErrSessionLockMismatch refuses a claim that would lock sessions in another
+// way than the live replicas do: neither side would see the other's locks, and
+// two replicas could run a turn of one session at once.
+var ErrSessionLockMismatch = errors.New("the cluster's live replicas lock sessions in another way")
+
+// claimLockKey makes claims take turns, so two replicas that start at once with
+// different session locks see each other. Transaction-scoped.
+var claimLockKey = fnvKey("replica_claim")
+
+// LiveSessionLock is how the live replicas other than id lock sessions, ""
+// when there is none. Live is a heartbeat within staleAfter.
+func (s *ReplicaStore) LiveSessionLock(ctx context.Context, id string, staleAfter time.Duration) (string, error) {
+	return liveSessionLock(ctx, s.pool, id, staleAfter)
+}
+
+func liveSessionLock(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, id string, staleAfter time.Duration) (string, error) {
+	if staleAfter <= 0 {
+		staleAfter = defaultReplicasStaleAfter
+	}
+	var lock string
+	err := q.QueryRow(ctx, `
+		SELECT COALESCE(session_lock, $3) FROM replicas
+		 WHERE id <> $1 AND last_heartbeat_at > now() - make_interval(secs => $2)
+		 ORDER BY started_at LIMIT 1`, id, staleAfter.Seconds(), SessionLockAdvisory).Scan(&lock)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the live replicas' session lock: %w", err)
+	}
+	return lock, nil
+}
+
 // Claim registers this process as the replica's current incarnation: it
 // writes the row with this process's boot nonce, hostname and version, and
 // restarts started_at. It reports whether a row was already there carrying a
 // different nonce (or none — a row an older binary wrote): an earlier process
 // under the same id, which did not shut down cleanly (a clean stop deletes
 // the row). Read and write are one transaction, so two processes claiming one
-// id at once see each other.
-func (s *ReplicaStore) Claim(ctx context.Context, id, hostname, version, nonce string) (previous bool, err error) {
+// id at once see each other. sessionLock is how it locks sessions ("" is
+// advisory); other than the live replicas' it is ErrSessionLockMismatch.
+func (s *ReplicaStore) Claim(ctx context.Context, id, hostname, version, nonce, sessionLock string, staleAfter time.Duration) (previous bool, err error) {
 	if id == "" || nonce == "" {
 		return false, errors.New("replica id and boot nonce are required")
 	}
@@ -58,6 +94,19 @@ func (s *ReplicaStore) Claim(ctx context.Context, id, hostname, version, nonce s
 		return false, fmt.Errorf("claim replica %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if sessionLock == "" {
+		sessionLock = SessionLockAdvisory
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, claimLockKey); err != nil {
+		return false, fmt.Errorf("claim replica %s: %w", id, err)
+	}
+	live, err := liveSessionLock(ctx, tx, id, staleAfter)
+	if err != nil {
+		return false, fmt.Errorf("claim replica %s: %w", id, err)
+	}
+	if live != "" && live != sessionLock {
+		return false, fmt.Errorf("claim replica %s: %w: %s there, %s here", id, ErrSessionLockMismatch, live, sessionLock)
+	}
 	var held *string
 	switch err := tx.QueryRow(ctx, `SELECT boot_nonce FROM replicas WHERE id = $1 FOR UPDATE`, id).Scan(&held); {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -67,12 +116,13 @@ func (s *ReplicaStore) Claim(ctx context.Context, id, hostname, version, nonce s
 		previous = held == nil || *held != nonce
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO replicas (id, hostname, version, started_at, last_heartbeat_at, boot_nonce)
-		VALUES ($1, $2, $3, now(), now(), $4)
+		INSERT INTO replicas (id, hostname, version, started_at, last_heartbeat_at, boot_nonce, session_lock)
+		VALUES ($1, $2, $3, now(), now(), $4, $5)
 		ON CONFLICT (id) DO UPDATE SET
 		  hostname = EXCLUDED.hostname, version = EXCLUDED.version,
-		  started_at = now(), last_heartbeat_at = now(), boot_nonce = EXCLUDED.boot_nonce
-	`, id, hostname, version, nonce); err != nil {
+		  started_at = now(), last_heartbeat_at = now(), boot_nonce = EXCLUDED.boot_nonce,
+		  session_lock = EXCLUDED.session_lock
+	`, id, hostname, version, nonce, sessionLock); err != nil {
 		return false, fmt.Errorf("claim replica %s: %w", id, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -86,16 +136,19 @@ func (s *ReplicaStore) Claim(ctx context.Context, id, hostname, version, nonce s
 // replicas sweeper may delete a row whose heartbeats were late). When the row
 // carries another nonce it writes nothing and returns ErrReplicaTakenOver:
 // the newer claim keeps the id.
-func (s *ReplicaStore) Beat(ctx context.Context, id, hostname, version, nonce string) error {
+func (s *ReplicaStore) Beat(ctx context.Context, id, hostname, version, nonce, sessionLock string) error {
 	if id == "" || nonce == "" {
 		return errors.New("replica id and boot nonce are required")
 	}
+	if sessionLock == "" {
+		sessionLock = SessionLockAdvisory
+	}
 	tag, err := s.pool.Exec(ctx, `
-		INSERT INTO replicas (id, hostname, version, started_at, last_heartbeat_at, boot_nonce)
-		VALUES ($1, $2, $3, now(), now(), $4)
+		INSERT INTO replicas (id, hostname, version, started_at, last_heartbeat_at, boot_nonce, session_lock)
+		VALUES ($1, $2, $3, now(), now(), $4, $5)
 		ON CONFLICT (id) DO UPDATE SET last_heartbeat_at = now()
 		  WHERE replicas.boot_nonce = EXCLUDED.boot_nonce
-	`, id, hostname, version, nonce)
+	`, id, hostname, version, nonce, sessionLock)
 	if err != nil {
 		return fmt.Errorf("heartbeat replica %s: %w", id, err)
 	}
@@ -183,8 +236,17 @@ type HeartbeatConfig struct {
 	// boot_nonce). Random per process; NewHeartbeat makes one when empty.
 	Nonce string
 
+	// SessionLock is how this replica locks sessions, recorded on its row;
+	// empty is advisory.
+	SessionLock string
+
+	// StaleAfter is how old another replica's heartbeat may be for it to count
+	// as live when SessionLock is compared. Default 90s, as the sweeper's.
+	StaleAfter time.Duration
+
 	// OnTakenOver, when set, is called once, the first time a beat finds
-	// that another process claimed ReplicaID: boot wires it to stop this
+	// that another process claimed ReplicaID, or a late claim that the live
+	// replicas lock sessions in another way: boot wires it to stop this
 	// process admitting new runs. Called from the heartbeat goroutine.
 	OnTakenOver func()
 
@@ -219,6 +281,7 @@ type Heartbeat struct {
 	// stops admitting runs for good, so it keeps saying why — at once, then
 	// every takenOverLogEvery beats.
 	takenOver      bool
+	mismatched     bool // a late claim found ErrSessionLockMismatch
 	takenOverBeats int
 }
 
@@ -266,7 +329,7 @@ func newBootNonce() string {
 // run is left too: FailLostNoTraceRuns ends it with its own reason and
 // releases its keys; the slot recount gives its slot back.
 func (h *Heartbeat) Claim(ctx context.Context, startedBefore time.Time) error {
-	previous, err := h.store.Claim(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce)
+	previous, err := h.store.Claim(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce, h.cfg.SessionLock, h.cfg.StaleAfter)
 	if err != nil {
 		return err
 	}
@@ -289,7 +352,15 @@ func (h *Heartbeat) beat(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, beatTimeout)
 	defer cancel()
 	if !h.claimed {
-		previous, err := h.store.Claim(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce)
+		previous, err := h.store.Claim(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce, h.cfg.SessionLock, h.cfg.StaleAfter)
+		if errors.Is(err, ErrSessionLockMismatch) {
+			slog.Error("coord: this replica admits no new runs: cluster.session_lock differs from the live replicas'", "replica", h.cfg.ReplicaID, "err", err)
+			if !h.mismatched && h.cfg.OnTakenOver != nil {
+				h.cfg.OnTakenOver()
+			}
+			h.mismatched = true
+			return
+		}
 		if err != nil {
 			slog.Warn("coord: replica claim failed (will retry)", "replica", h.cfg.ReplicaID, "err", err, "retry_in", h.cfg.Interval.String())
 			return
@@ -300,7 +371,7 @@ func (h *Heartbeat) beat(ctx context.Context) {
 		}
 		return
 	}
-	err := h.store.Beat(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce)
+	err := h.store.Beat(ctx, h.cfg.ReplicaID, h.cfg.Hostname, h.cfg.Version, h.cfg.Nonce, h.cfg.SessionLock)
 	switch {
 	case errors.Is(err, ErrReplicaTakenOver):
 		h.noteTakenOver()
