@@ -501,8 +501,8 @@ func (m *Manager) ListParked(ctx context.Context, o Owner) (out []ParkedWorkspac
 // parked, as a discard does (RFC GW P12 ruling Q2: a user's erasure), and
 // returns how many are gone, files and row. One whose worker is away is not
 // counted: the worker removes the directory at its next attach. One an
-// attached worker could not remove is an error. It is the erasure's: no grant is asked, the operator's
-// erasure is.
+// attached worker could not remove is an error. It is the erasure's: no
+// grant is asked, the operator's erasure is.
 func (m *Manager) EraseDurable(ctx context.Context, tenantID, userID string) (int, error) {
 	if tenantID == "" && userID == "" {
 		return 0, nil
