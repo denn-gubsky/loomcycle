@@ -204,7 +204,7 @@ func TestWorker_RestartMidAskCancelsAndReasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	items, _ := f.st.ChannelHookClaim(ctx, "dead", now, now.Add(time.Millisecond), 1)
+	items, _ := f.st.ChannelHookClaim(ctx, "dead", now, now.Add(time.Millisecond), 1, store.ChannelHookShare{})
 	if len(items) != 1 {
 		t.Fatal("setup claim")
 	}
@@ -335,15 +335,13 @@ func TestWorker_AnAnsweredHoldIsNotAskedAgain(t *testing.T) {
 	f.setDef("", "inbox", Def{Hooks: chain(webhookEntry("gate", "https://unused.example"))})
 	res := f.publish("inbox", "", store.MemoryScopeGlobal, `{"n":1}`, func(r *channels.WriteRequest) { r.ExpiresAt = time.Now().Add(time.Hour) })
 	now := time.Now()
-	items, _ := f.st.ChannelHookClaim(context.Background(), "w1", now, now.Add(time.Minute), 1)
+	items, _ := f.st.ChannelHookClaim(context.Background(), "w1", now, now.Add(time.Minute), 1, store.ChannelHookShare{})
 	if len(items) != 1 {
 		t.Fatal("claim")
 	}
 	first := &countingTool{answer: "release"}
 	f.w.cfg.Interruption, f.w.cfg.Runs = first, runs
-	j := &job{w: f.w, msg: items[0].Message, key: keyOf(items[0].Message), lease: items[0].Lease, progress: items[0].Progress, chSem: make(chan struct{}, 1)}
-	j.chSem <- struct{}{}
-	f.w.sem <- struct{}{}
+	j := &job{w: f.w, msg: items[0].Message, key: keyOf(items[0].Message), lease: items[0].Lease, progress: items[0].Progress, slot: f.w.slots.begin(items[0].Message)}
 	j.loadJournal()
 	if got, err := j.askHold(context.Background(), 0, "gate", "channel:inbox/gate", "why", res.Message.Payload, nil); err != nil || got != "release" || first.calls != 1 {
 		t.Fatalf("first ask: %q %v (%d calls)", got, err, first.calls)
@@ -352,14 +350,13 @@ func TestWorker_AnAnsweredHoldIsNotAskedAgain(t *testing.T) {
 	// Another worker, the journal as the store kept it.
 	time.Sleep(10 * time.Millisecond)
 	later := time.Now().Add(2 * time.Minute)
-	again, _ := f.st.ChannelHookClaim(context.Background(), "w2", later, later.Add(time.Minute), 1)
+	again, _ := f.st.ChannelHookClaim(context.Background(), "w2", later, later.Add(time.Minute), 1, store.ChannelHookShare{})
 	if len(again) != 1 || len(again[0].Progress.Journal) == 0 {
 		t.Fatalf("reclaim: %+v", again)
 	}
 	second := &countingTool{answer: "drop"}
 	f.w.cfg.Interruption = second
-	j2 := &job{w: f.w, msg: again[0].Message, key: keyOf(again[0].Message), lease: again[0].Lease, progress: again[0].Progress, chSem: make(chan struct{}, 1)}
-	j2.chSem <- struct{}{} // the slots a job holds, which an ask it did make would give up
+	j2 := &job{w: f.w, msg: again[0].Message, key: keyOf(again[0].Message), lease: again[0].Lease, progress: again[0].Progress, slot: f.w.slots.begin(again[0].Message)} // which an ask it did make would give up
 	j2.loadJournal()
 	if got, err := j2.askHold(context.Background(), 0, "gate", "channel:inbox/gate", "why", res.Message.Payload, nil); err != nil || got != "release" || second.calls != 0 {
 		t.Fatalf("replay: %q %v (%d calls)", got, err, second.calls)
@@ -380,7 +377,7 @@ func TestWorker_ALostLeaseSettlesNothing(t *testing.T) {
 	row := pendingAsk(t, f.st, runs)
 	// Another worker takes the message over (as after a lease that lapsed).
 	later := time.Now().Add(time.Hour)
-	if w, _ := f.st.ChannelHookClaim(context.Background(), "w2", later, later.Add(time.Hour), 1); len(w) != 1 {
+	if w, _ := f.st.ChannelHookClaim(context.Background(), "w2", later, later.Add(time.Hour), 1, store.ChannelHookShare{}); len(w) != 1 {
 		t.Fatal("w2 did not take the lease")
 	}
 	resolveAsk(t, f.st, bus, row, "no")
@@ -388,7 +385,7 @@ func TestWorker_ALostLeaseSettlesNothing(t *testing.T) {
 	if got := len(f.peek("inbox", "", store.MemoryScopeGlobal)); got != 0 {
 		t.Fatalf("delivered %d past the person's no", got)
 	}
-	items, _ := f.st.ChannelHookClaim(context.Background(), "w3", later.Add(2*time.Hour), later.Add(3*time.Hour), 1)
+	items, _ := f.st.ChannelHookClaim(context.Background(), "w3", later.Add(2*time.Hour), later.Add(3*time.Hour), 1, store.ChannelHookShare{})
 	if len(items) != 1 {
 		t.Fatal("the message is no longer waiting for its new owner")
 	}
@@ -410,7 +407,7 @@ func TestWorker_ALostLeaseRunsNoFurtherHook(t *testing.T) {
 	wait := runAsync(f)
 	row := pendingAsk(t, f.st, runs)
 	later := time.Now().Add(time.Hour)
-	if w, _ := f.st.ChannelHookClaim(context.Background(), "w2", later, later.Add(time.Hour), 1); len(w) != 1 {
+	if w, _ := f.st.ChannelHookClaim(context.Background(), "w2", later, later.Add(time.Hour), 1, store.ChannelHookShare{}); len(w) != 1 {
 		t.Fatal("w2 did not take the lease")
 	}
 	resolveAsk(t, f.st, bus, row, "yes")
