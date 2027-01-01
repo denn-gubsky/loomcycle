@@ -1,6 +1,7 @@
 package workflowcheck
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 // brings with it: an install (lifecycle scripts), a package script, a build
 // backend, or a repository script or make target that does one of these.
 var runsPackageCode = regexp.MustCompile(
-	`\bnpm\s+(ci|i|install|add|update|run|run-script|test|t|start|exec|pack|rebuild)\b` +
+	`\bnpm\s+(ci|i|install|add|update|run|run-script|test|t|start|exec|rebuild)\b` +
 		`|\b(npx|yarn|pnpm|vite|vitest|tsc)\b` +
 		`|\bpip3?\s+install\b|\bpython3?\s+-m\s+(build|pip|pytest)\b|\bpytest\b` +
 		`|\bmake\s+(build-ui|build-all|webui-bundle|js-\w+)\b` +
@@ -57,9 +58,9 @@ func publishViolations(job workflowJob) []string {
 				out = append(out, "runs package code: "+l)
 			}
 			// Without a tarball npm packs the directory and runs its scripts.
-			if strings.Contains(l, "npm publish") &&
+			if (strings.Contains(l, "npm publish") || strings.Contains(l, "npm pack")) &&
 				(!strings.Contains(l, "--ignore-scripts") || !strings.Contains(l, "TARBALL")) {
-				out = append(out, "publishes something other than a packed tarball with --ignore-scripts: "+l)
+				out = append(out, "packs or publishes something other than a packed tarball with --ignore-scripts: "+l)
 			}
 		}
 		if strings.HasPrefix(s.Uses, "goreleaser/goreleaser-action@") {
@@ -69,6 +70,45 @@ func publishViolations(job workflowJob) []string {
 			if n := strings.Count(args, "release --clean"); n == 0 || strings.Count(args, "--skip=before") != n {
 				out = append(out, "goreleaser runs its before hooks: "+args)
 			}
+		}
+		if strings.HasPrefix(s.Uses, "actions/download-artifact@") {
+			path := strings.TrimSuffix(strings.TrimSpace(fmt.Sprint(s.With["path"])), "/")
+			if s.With["path"] == nil || path == "" || path == "." || path == "${{ github.workspace }}" {
+				out = append(out, "extracts an artifact over the workspace root")
+			}
+		}
+	}
+	return out
+}
+
+// cacheViolations lists the steps of a job that restore a cache. Other jobs
+// write the cache, some after running packages' code. setup-go and setup-node
+// cache unless told not to.
+func cacheViolations(job workflowJob) []string {
+	var out []string
+	for _, s := range job.Steps {
+		action, _, _ := strings.Cut(s.Uses, "@")
+		with := func(k string) string {
+			if s.With[k] == nil {
+				return ""
+			}
+			return fmt.Sprint(s.With[k])
+		}
+		bad := false
+		switch {
+		case action == "actions/setup-go":
+			bad = with("cache") != "false"
+		case action == "actions/setup-node":
+			bad = with("cache") != "" || with("package-manager-cache") != "false"
+		case action == "actions/setup-python":
+			bad = with("cache") != ""
+		case action == "docker/build-push-action":
+			bad = with("cache-from") != ""
+		case action == "actions/cache", strings.HasPrefix(action, "actions/cache/"):
+			bad = true
+		}
+		if bad {
+			out = append(out, "may restore a cache other jobs write: "+action)
 		}
 	}
 	return out
@@ -86,13 +126,17 @@ func TestPublishJobs_NoneRunsADependencysCode(t *testing.T) {
 		for id, job := range wf.Jobs {
 			// The write clause alone would take in jobs that only comment on
 			// an issue; they install nothing either, so hold them to it too.
-			if environmentName(job.Environment) != releaseEnvironment &&
-				len(publishSecrets(job.node)) == 0 &&
-				!writesSomething(job.Permissions, wf.Permissions) {
+			credentialed := environmentName(job.Environment) == releaseEnvironment ||
+				len(publishSecrets(job.node)) > 0 || grantsIDTokenWrite(job.Permissions, wf.Permissions)
+			if !credentialed && !writesSomething(job.Permissions, wf.Permissions) {
 				continue
 			}
 			publishing++
-			for _, v := range publishViolations(job) {
+			violations := publishViolations(job)
+			if credentialed {
+				violations = append(violations, cacheViolations(job)...)
+			}
+			for _, v := range violations {
 				t.Errorf("%s: job %q %s", wf.path, id, v)
 			}
 		}
@@ -114,12 +158,22 @@ func TestPublishViolations_CatchesEachShape(t *testing.T) {
 		{"pip", workflowStep{Run: "python -m pip install --upgrade build"}, true},
 		{"directory publish", workflowStep{Run: "npm publish --access public --provenance"}, true},
 		{"tarball publish", workflowStep{Run: `npm publish "./${TARBALLS[0]}" --ignore-scripts`}, false},
+		{"tarball read", workflowStep{Run: `npm pack "./${TARBALLS[0]}" --dry-run --json --ignore-scripts`}, false},
+		{"directory pack", workflowStep{Run: "npm pack"}, true},
+		{"artifact over the root", workflowStep{Uses: "actions/download-artifact@x", With: map[string]any{"path": "."}}, true},
+		{"artifact with no path", workflowStep{Uses: "actions/download-artifact@x"}, true},
+		{"artifact in a directory", workflowStep{Uses: "actions/download-artifact@x", With: map[string]any{"path": "out"}}, false},
+		{"setup-go's default cache", workflowStep{Uses: "actions/setup-go@x"}, true},
+		{"setup-go without one", workflowStep{Uses: "actions/setup-go@x", With: map[string]any{"cache": false}}, false},
+		{"setup-node's default cache", workflowStep{Uses: "actions/setup-node@x"}, true},
+		{"setup-node without one", workflowStep{Uses: "actions/setup-node@x", With: map[string]any{"package-manager-cache": false}}, false},
 		{"a comment", workflowStep{Run: "# not npm ci\ncosign sign --yes x"}, false},
 		{"goreleaser with hooks", workflowStep{Uses: "goreleaser/goreleaser-action@x", With: map[string]any{"args": "release --clean"}}, true},
 		{"goreleaser, one arm", workflowStep{Uses: "goreleaser/goreleaser-action@x", With: map[string]any{"args": "a && 'release --clean --skip=before' || 'release --clean --skip=docker'"}}, true},
 		{"goreleaser without hooks", workflowStep{Uses: "goreleaser/goreleaser-action@x", With: map[string]any{"args": "release --clean --skip=before,docker"}}, false},
 	} {
-		if got := publishViolations(workflowJob{Steps: []workflowStep{tc.step}}); (len(got) > 0) != tc.bad {
+		job := workflowJob{Steps: []workflowStep{tc.step}}
+		if got := append(publishViolations(job), cacheViolations(job)...); (len(got) > 0) != tc.bad {
 			t.Errorf("%s: violations %v, want some = %v", tc.name, got, tc.bad)
 		}
 	}

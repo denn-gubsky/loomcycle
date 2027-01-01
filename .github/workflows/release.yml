@@ -247,7 +247,9 @@ jobs:
           go-version: "1.27"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          # No cache in a job that can publish: other jobs, which run npm
+          # packages' code, can write the entry it would restore.
+          cache: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -256,16 +258,26 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: goreleaser-inputs
-          path: .
+          # Outside the checkout: extracted over it, the artifact could replace
+          # a source file, a Dockerfile or .goreleaser.yaml.
+          path: ${{ runner.temp }}/goreleaser-inputs
+      # The three files goreleaser reads, and nothing else from the artifact.
       # go:embed accepts an empty dist, so a file in the wrong place would ship
       # a binary without its UI. Checked before the release page is created.
-      - name: The downloaded inputs are in place
+      - name: Put the built inputs in place
         run: |
           set -euo pipefail
-          for f in internal/webui/dist/index.html bin/release/THIRD_PARTY_LICENSES \
+          from="$RUNNER_TEMP/goreleaser-inputs"
+          for f in bin/release/THIRD_PARTY_LICENSES \
             adapters/ts/workspace-bundle/index.js adapters/ts/workspace-bundle/package.json; do
-            test -s "$f" || { echo "::error::$f is missing or empty"; exit 1; }
+            if [ -L "$from/$f" ] || [ ! -f "$from/$f" ] || [ ! -s "$from/$f" ]; then
+              echo "::error::$f is missing, empty or not a regular file"
+              exit 1
+            fi
+            mkdir -p "$(dirname "$f")"
+            cp "$from/$f" "$f"
           done
+          test -s internal/webui/dist/index.html || { echo "::error::the Web UI is missing"; exit 1; }
 
       # cosign (goreleaser's signs:, and the image-signing step below) and
       # syft (goreleaser's sboms:), at pinned versions. Installed before the release
@@ -573,7 +585,9 @@ jobs:
           go-version: "1.27"
           # The runner caches an older patch; take the newest so a stdlib fix lands.
           check-latest: true
-          cache: true
+          # No cache in a job that can publish: other jobs, which run npm
+          # packages' code, can write the entry it would restore.
+          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: vars.DOCKER_PUBLISH_ENABLED == 'true'
         with:

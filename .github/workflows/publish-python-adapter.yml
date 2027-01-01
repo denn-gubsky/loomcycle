@@ -112,6 +112,47 @@ jobs:
           name: python-dist
           path: dist
 
+      # The build job ran the dependencies' code, so check what it made: one
+      # wheel and one sdist of loomcycle at the tag's version, nothing else.
+      - name: The files are this release's
+        env:
+          TAG_REF: ${{ github.ref_name }}
+        run: |
+          python3 -I - "${TAG_REF#python-v}" <<'PY'
+          import email, pathlib, sys, tarfile, zipfile
+
+          version = sys.argv[1]
+          wheel = f"loomcycle-{version}-py3-none-any.whl"
+          sdist = f"loomcycle-{version}.tar.gz"
+
+          def check(ok, message):
+              if not ok:
+                  sys.exit(f"::error::{message}")
+
+          files = sorted(pathlib.Path("dist").iterdir())
+          names = [f.name for f in files]
+          check(names == sorted([wheel, sdist]), f"dist holds {names}, want {wheel} and {sdist}")
+          check(all(f.is_file() and not f.is_symlink() for f in files), "dist holds something other than regular files")
+
+          def identity(where, raw):
+              m = email.message_from_bytes(raw)
+              got = (m.get_all("Name"), m.get_all("Version"))
+              check(got == (["loomcycle"], [version]), f"{where} names {got}")
+
+          with zipfile.ZipFile(f"dist/{wheel}") as z:
+              meta = [n for n in z.namelist() if n.lower().endswith(".dist-info/metadata")]
+              check(meta == [f"loomcycle-{version}.dist-info/METADATA"], f"the wheel's metadata files are {meta}")
+              identity("the wheel", z.read(meta[0]))
+          with tarfile.open(f"dist/{sdist}") as t:
+              top = f"loomcycle-{version}"
+              members = t.getmembers()
+              check(all(m.name.split("/")[0] == top for m in members), f"the sdist holds entries outside {top}/")
+              info = [m for m in members if m.name.lower() == f"{top}/pkg-info"]
+              check(len(info) == 1 and info[0].isfile() and info[0].name == f"{top}/PKG-INFO", "the sdist has no single PKG-INFO")
+              identity("the sdist", t.extractfile(info[0]).read())
+          print(f"loomcycle {version}: {wheel}, {sdist}")
+          PY
+
       - name: Publish to PyPI via OIDC trusted publisher
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:

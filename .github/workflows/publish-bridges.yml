@@ -173,7 +173,9 @@ jobs:
             echo "::error::expected one tarball, got: ${TARBALLS[*]}"
             exit 1
           fi
-          GOT="$(tar -xzOf "${TARBALLS[0]}" package/package.json | jq -r '.name + "@" + .version')"
+          # Read by the npm that publishes: another reader (tar) can be shown one
+          # package.json while npm takes a second one from the same tarball.
+          GOT="$(npm pack "./${TARBALLS[0]}" --dry-run --json --ignore-scripts | jq -r '.[] | .name + "@" + .version')"
           # bridge-<name>-v<x.y.z>; the build job checked the shape.
           WANT="@loomcycle/${TAG_REF%-v*}@${TAG_REF##*-v}"
           if [ "$GOT" != "$WANT" ]; then
