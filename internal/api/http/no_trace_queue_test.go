@@ -41,7 +41,7 @@ func TestNoTrace_AQueuedRunRecordsOnlyItsMode(t *testing.T) {
 	if run.Retention != retentionmode.None {
 		t.Fatalf("retention = %q, want none", run.Retention)
 	}
-	if string(run.RunConfig) != string(noTraceRunConfig) {
+	if canonJSON(t, run.RunConfig) != canonJSON(t, noTraceRunConfig) {
 		t.Errorf("a queued no-trace run's settings record = %s, want only its mode %s", run.RunConfig, noTraceRunConfig)
 	}
 }

@@ -111,7 +111,7 @@ func TestTeamWalkRecord_AWalkByNameKeepsTheVersionItRanAfterAForkIsPromoted(t *t
 
 	// The connector read is what MCP get_run answers from.
 	crun, err := h.srv.GetRunByRunID(alicePrincipal(context.Background()), first)
-	if err != nil || !strings.Contains(string(crun.Spec), `"def_id":"`+v1.DefID+`"`) {
+	if err != nil || !strings.Contains(canonJSON(t, crun.Spec), `"def_id":"`+v1.DefID+`"`) {
 		t.Errorf("connector GetRunByRunID spec = %s (%v), want the team record", crun.Spec, err)
 	}
 }
@@ -285,7 +285,7 @@ func TestTeamWalkRecord_CarriesTheVarsSuppliedAtStart(t *testing.T) {
 			}
 			// The connector read is what MCP get_run answers from.
 			crun, err := h.srv.GetRunByRunID(alicePrincipal(context.Background()), walkID)
-			if err != nil || !strings.Contains(string(crun.Spec), `"vars":{"tone":"casual"}`) {
+			if err != nil || !strings.Contains(canonJSON(t, crun.Spec), `"vars":{"tone":"casual"}`) {
 				t.Errorf("connector GetRunByRunID spec = %s (%v), want the supplied vars", crun.Spec, err)
 			}
 		})
@@ -305,7 +305,7 @@ func TestTeamWalkRecord_AStartWithoutVarsStoresNoVarsKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(walk.RunConfig), `"input":"go"`) {
+		if !strings.Contains(canonJSON(t, walk.RunConfig), `"input":"go"`) {
 			t.Fatalf("%s: stored record %s has no input, so this asserts nothing", name, walk.RunConfig)
 		}
 		if strings.Contains(string(walk.RunConfig), `"vars"`) {

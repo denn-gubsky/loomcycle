@@ -341,15 +341,18 @@ func TestWorkspaceChannels_DoneWakesAParkedRunWithTheLatestProgress(t *testing.T
 
 	h.publishApp(t, "ws_1", "done", `{"result":"ok"}`, 16)
 	text := listenRequestText(h.prov.waitForRequests(t, 3)[2])
-	for _, want := range []string{`"@sim/done", which you listen to`, `{"result":"ok"}`, "published by the workspace's application", `{"pct":90}`} {
+	for _, want := range []string{`"@sim/done", which you listen to`, "published by the workspace's application"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the woken turn lacks %q:\n%s", want, text)
 		}
 	}
-	for _, not := range []string{`{"pct":10}`, `{"q":1}`, wsspec.PublisherApp} {
-		if strings.Contains(text, not) {
-			t.Errorf("the woken turn carries %q:\n%s", not, text)
+	for payload, want := range map[string]int{`{"result":"ok"}`: 1, `{"pct":90}`: 1, `{"pct":10}`: 0, `{"q":1}`: 0} {
+		if got := countJSON(t, text, payload); got != want {
+			t.Errorf("the woken turn carries %s %d times, want %d:\n%s", payload, got, want, text)
 		}
+	}
+	if strings.Contains(text, wsspec.PublisherApp) {
+		t.Errorf("the woken turn carries %q:\n%s", wsspec.PublisherApp, text)
 	}
 	waitFor(t, "the delivery's row to keep its stored name", func() bool {
 		evs, err := h.st.GetTranscript(context.Background(), run.SessionID)
@@ -404,7 +407,7 @@ func TestWorkspaceChannels_AResumeDropsAChannelTheDeclarationDropped(t *testing.
 	}
 	h.publishApp(t, "ws_1", "alerts", `{"a":1}`, 16)
 	text := listenRequestText(h.prov.waitForRequests(t, 1)[0])
-	if !strings.Contains(text, `{"a":1}`) || strings.Contains(text, `{"late":1}`) {
+	if countJSON(t, text, `{"a":1}`) != 1 || countJSON(t, text, `{"late":1}`) != 0 {
 		t.Fatalf("woken turn:\n%s", text)
 	}
 }
