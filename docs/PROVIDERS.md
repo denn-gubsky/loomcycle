@@ -18,7 +18,11 @@ This page covers operator-facing setup for each provider. The substrate, resolve
 
 **Gemini output tokens.** On a thinking model, output tokens are the answer's tokens plus the thinking tokens (`candidatesTokenCount` + `thoughtsTokenCount`): Google bills both as output. Usage, cost and token budgets count both. Rows recorded before this counted the answer only and are not corrected.
 
+**A cut answer on an OpenAI-compatible server.** An answer is finished when a chunk carries a `finish_reason`, or `[DONE]` arrives; one of the two is enough. If the connection closes before either, the call fails with "the response stream ended without a finish_reason or [DONE]", and the run no longer completes on a part of the answer. An `error` frame inside a 200 stream fails the call too. A server that sends neither marker fails on every call: fix the server, or the proxy in front of it. This covers `openai`, `deepseek` and every `vllm`, `llamacpp` or other entry on this dialect.
+
 **Gemini stop reasons.** Gemini's `STOP` (and an empty or unspecified reason) is a normal end, `end_turn`. `MAX_TOKENS` and `CONTINUATION` are `max_tokens`. Every other finish reason keeps Gemini's name, lower-cased: `safety`, `recitation`, `language`, `other`, `blocklist`, `prohibited_content`, `spii`, `malformed_function_call`, `image_safety`, `image_prohibited_content`, `image_other`, `no_image`, `image_recitation`, `unexpected_tool_call`, `too_many_tool_calls`, `missing_thought_signature`, `malformed_response`, `escalation`, `pup_limited_disabled`. A run's `stop_reason` shows it; the run is still recorded completed. A sub-agent that ends on one of these is reported to its parent as cancelled, like one cut at `max_tokens` ([TOOLS.md](TOOLS.md)). A finish reason Gemini adds later passes through lower-cased and reads as a normal end until it is listed. Before this, all of these read as `end_turn`.
+
+**Unfinished Gemini answers.** If the connection closes before a `finishReason`, or an `error` frame arrives inside a 200 stream, the call fails; the run no longer completes on a part of the answer. A prompt that Gemini blocks ends normally with no text, and `stop_reason` is the block reason, lower-cased (`safety`, `other`, `blocklist`, `prohibited_content`, `image_safety`); it used to be empty.
 
 ## Config-driven providers (`providers:` map)
 

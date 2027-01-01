@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -1138,7 +1139,7 @@ func conversationTurnsOf(events []store.Event, own bool) []conversationTurn {
 		asstSeq = 0
 		asstAt = time.Time{}
 	}
-	for _, ev := range events {
+	for _, ev := range attempts.Kept(events) {
 		switch ev.Type {
 		case "user_input":
 			// One row per user turn — the initial prompt, a continuation, and an

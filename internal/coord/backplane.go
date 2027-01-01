@@ -42,6 +42,13 @@ import (
 
 // Event is one cross-replica notification.
 type Event struct {
+	// Resync, when set, makes this no notification but a notice that some of
+	// the topic's were lost: the connection dropped, or the subscriber fell
+	// behind. Payload and PublisherReplicaID are empty. A subscriber that keeps
+	// state fed by the topic reads that state again from its source; one with
+	// nothing to read again ignores it.
+	Resync bool
+
 	// Topic is the loomcycle. … namespace string the publisher emitted on.
 	Topic string
 
@@ -60,9 +67,7 @@ type Event struct {
 // Backplane is the cross-replica pub/sub abstraction.
 //
 // Implementations are expected to be safe for concurrent use by
-// multiple goroutines. Subscribe may dial a fresh connection per
-// call (PostgresBackplane does this); callers should treat Subscribe
-// as moderately expensive and Subscribe once per long-lived subscriber.
+// multiple goroutines.
 type Backplane interface {
 	// Publish broadcasts payload on topic to every subscribed replica
 	// (including this one — implementations filter self-messages).
@@ -77,8 +82,9 @@ type Backplane interface {
 	// replica) are filtered out before delivery.
 	//
 	// Buffer policy: subscriber channels have a fixed buffer; on
-	// overflow the implementation drops events silently. Every Phase
-	// 2+ consumer of these signals must be idempotent against missed
+	// overflow the implementation drops events. After any loss it knows of
+	// it delivers an Event with Resync set. Every
+	// consumer of these signals must be idempotent against missed
 	// events (cancel re-checks DB state on miss; sweepers re-run next
 	// tick) — the backplane is "best-effort hint, source-of-truth in DB."
 	Subscribe(ctx context.Context, topic string) (<-chan Event, error)

@@ -58,7 +58,7 @@ type statefulLoop struct {
 	dispatchCtx context.Context
 
 	total       providers.Usage
-	rec         statefulRecovery
+	rec         callRecovery
 	actionIDTag string
 
 	obs            string
@@ -369,7 +369,7 @@ func (r *statefulLoop) steerIntoTask(canAnswer bool) {
 // After steer, unlike the append loop's: the move weighs the step's rebuilt
 // conversation, which only exists once steer has joined the task.
 func (r *statefulLoop) queueMove(ctx context.Context, iter int) {
-	r.movedForQueue = queueMoveAt(ctx, &r.opts, iter, r.movedForQueue, r.rec.firstStepSucceeded, r.msgs, r.emit)
+	r.movedForQueue = queueMoveAt(ctx, &r.opts, iter, r.movedForQueue, r.rec.turnSucceeded, r.msgs, r.emit)
 }
 
 // callUntilAccepted calls the model until it returns an emit_state the run can
@@ -391,7 +391,7 @@ func (r *statefulLoop) callUntilAccepted(ctx context.Context, iter int) (*emitSt
 		call, err := r.callModel(ctx, req)
 		r.lastStop = call.stop
 		input := call.input
-		switch ex := r.callFault(ctx, iter, err); ex.ctl {
+		switch ex := r.callFault(ctx, iter, failedCall{err: err, partial: call.partial}); ex.ctl {
 		case loopNext:
 			attempt--
 			continue
@@ -419,7 +419,7 @@ func (r *statefulLoop) callUntilAccepted(ctx context.Context, iter int) (*emitSt
 		if r.repromptEmptyTurn(iter, attempt, call, input, parsed) {
 			continue
 		}
-		r.rec.firstStepSucceeded = true
+		r.rec.turnSucceeded = true
 		return parsed, loopExit{}
 	}
 }
@@ -530,44 +530,36 @@ func (r *statefulLoop) failed(iter int) RunResult {
 // callFault answers a transport or provider fault: loopNext sends the same
 // step again (not counted as an attempt), loopReturn ends the run. A call that
 // came back clears the pair's retry count and stall, and proceeds.
-func (r *statefulLoop) callFault(ctx context.Context, iter int, err error) loopExit {
+func (r *statefulLoop) callFault(ctx context.Context, iter int, f failedCall) loopExit {
+	err := f.err
 	if err != nil && !errors.Is(err, errNoEmitState) {
 		// Transport or provider fault — nothing the MODEL can correct, but
-		// the append loop's recovery applies unchanged, and this loop used
-		// to have none: one 429 or "overloaded" killed a stateful run that
-		// an append run on the same agent would ride out. Neither retry
-		// consumes a max_patch_retries attempt — that budget is for the
-		// model's mistakes, and this was not one — nor an iteration, unlike
-		// the append loop, whose retry re-runs the whole iteration.
+		// the append loop's recovery applies unchanged (callRecovery), and
+		// this loop used to have none: one 429 or "overloaded" killed a
+		// stateful run that an append run on the same agent would ride out.
+		// A retry consumes no max_patch_retries attempt — that budget is for
+		// the model's mistakes, and this was not one — and no iteration.
 		//
-		// The run's ctx ended while the call was out: the run ends cancelled
-		// with the error event an append run emits for the same cancel
-		// (endedMidTurnEvent), so the transcript reads alike. Each loop keeps
-		// its own result fields.
-		if ctx.Err() != nil {
-			r.emit(endedMidTurnEvent(ctx))
-			return exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: r.total, State: r.sigma}, ctx.Err())
-		}
-		switch recoverStatefulCall(ctx, &r.opts, &r.rec, err, r.emit, r.msgs) {
-		case statefulCallRetry:
+		// The run's ctx ended while the call was out, or while a retry waited:
+		// the run ends cancelled with the error event an append run emits for
+		// the same cancel (endedMidTurnEvent), so the transcript reads alike.
+		// Each loop keeps its own result fields.
+		switch r.rec.recover(ctx, &r.opts, f, r.emit, r.msgs) {
+		case recoveryAgain:
 			return loopExit{ctl: loopNext}
-		case statefulCallCancelled:
-			// Cancelled while a retry waited: the same end as a cancel while
-			// the call was out.
+		case recoveryCancelled:
 			r.emit(endedMidTurnEvent(ctx))
 			return exitReturn(RunResult{StopReason: "cancelled", Iterations: iter, Usage: r.total, State: r.sigma}, ctx.Err())
 		}
 		// The provider's own text, as the append loop emits it; the
 		// "stateful step failed" lead is kept only for the model's own
 		// failure to call emit_state (proseAsAnswer).
-		r.emit(providers.Event{Type: providers.EventError, Error: err.Error()})
+		r.emit(callFailedEvent(err))
 		return exitReturn(r.failed(iter), err)
 	}
 	// The call reached the provider and came back: the pair is healthy
-	// enough to answer, whatever the model then did with the answer. Reset
-	// here, after a call with no fault, and not on every opened stream as
-	// the append loop does: each loop keeps its own retry counting.
-	r.rec.sameProviderRetries = 0
+	// enough to answer, whatever the model then did with the answer.
+	r.rec.retries = 0
 	if r.opts.ClearStall != nil {
 		r.opts.ClearStall(r.opts.Provider.ID(), r.opts.Model)
 	}

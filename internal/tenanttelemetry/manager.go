@@ -649,6 +649,10 @@ func (m *Manager) Subscribe(ctx context.Context, bp coord.Backplane) error {
 	}
 	safego.Go(ctx, "tenanttelemetry.backplane_listener", func() {
 		for ev := range ch {
+			if ev.Resync {
+				safego.Run(ctx, "tenanttelemetry.backplane_listener", func() { m.refreshLogged(ctx) })
+				continue
+			}
 			var msg struct {
 				Tenant string `json:"tenant"`
 			}
@@ -673,11 +677,13 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			safego.Run(ctx, "tenanttelemetry.refresh", func() {
-				if err := m.Refresh(ctx); err != nil {
-					slog.Warn("tenant telemetry: refresh failed", "err", err)
-				}
-			})
+			safego.Run(ctx, "tenanttelemetry.refresh", func() { m.refreshLogged(ctx) })
 		}
+	}
+}
+
+func (m *Manager) refreshLogged(ctx context.Context) {
+	if err := m.Refresh(ctx); err != nil {
+		slog.Warn("tenant telemetry: refresh failed", "err", err)
 	}
 }

@@ -55,7 +55,10 @@ const pausedBackoff = 15 * time.Second
 // a cancelled ctx can be wrapped underneath a domain error and the caller's
 // tear-down should never be reported as a retryable outage.
 func CategoryOf(err error) (tools.ErrorInfo, bool) {
-	info, ok := categoryOf(err)
+	info, ok := byStreamError(err)
+	if !ok {
+		info, ok = categoryOf(err)
+	}
 	if ok && info.Retryable {
 		// A refusal that names its own wait beats the class's default: the
 		// rate limiter knows when this caller's bucket refills, while the
@@ -143,6 +146,53 @@ func byRefusalCode(code string) (tools.ErrorInfo, bool) {
 	return tools.ErrorInfo{}, false
 }
 
+// sqlMemCategoryOf is categoryOf for SQL Memory's own refusals.
+func sqlMemCategoryOf(err error) (tools.ErrorInfo, bool) {
+	switch {
+	// A deployment fault, not the caller's: another deployment on the same
+	// Postgres cluster created this scope's role first, and nothing the caller
+	// sends or waits for changes that.
+	case errors.Is(err, sqlmem.ErrScopeRoleNotOwned):
+		return business(
+			"This scope's SQL Memory database role belongs to another deployment on the same Postgres cluster, so its SQL Memory and documents cannot be used here. Retrying will not help; an operator must give this deployment its own Postgres cluster.",
+		), true
+
+	// Deployment faults too: a scope the name migration skipped, and a server
+	// that kept running through a rename. Only an operator can resolve either.
+	case errors.Is(err, sqlmem.ErrScopeNotMigrated):
+		return business(
+			"This scope's SQL Memory was not moved to this deployment's new database names, so it cannot be used until an operator resolves it. Retrying will not help.",
+		), true
+	case errors.Is(err, sqlmem.ErrVersionTooOld):
+		return business(
+			"This server's loomcycle version is older than the one its SQL Memory database requires, so SQL Memory is unavailable. Retrying will not help; an operator must run a newer version.",
+		), true
+	case errors.Is(err, sqlmem.ErrNamesChanged):
+		return business(
+			"This server's SQL Memory names changed while it was running, so SQL Memory is unavailable until an operator restarts the server. Retrying will not help.",
+		), true
+
+	case errors.Is(err, sqlmem.ErrConnectionsBusy):
+		return tools.ErrorInfo{
+			Category:    tools.CategoryTransient,
+			Retryable:   true,
+			Description: "Every SQL Memory connection of this server is in use. Nothing ran; retry in a few seconds.",
+		}, true
+	}
+	return tools.ErrorInfo{}, false
+}
+
+// byStreamError classifies a model call whose response stream broke.
+func byStreamError(err error) (tools.ErrorInfo, bool) {
+	var se *providers.StreamError
+	if errors.As(err, &se) {
+		if info := se.Info(); info != nil {
+			return *info, true
+		}
+	}
+	return tools.ErrorInfo{}, false
+}
+
 // categoryOf is CategoryOf before a refusal's own wait is applied.
 func categoryOf(err error) (tools.ErrorInfo, bool) {
 	if err == nil {
@@ -163,6 +213,9 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 		return info, true
 	}
 
+	if info, ok := sqlMemCategoryOf(err); ok {
+		return info, true
+	}
 	switch {
 
 	// Before the transient cases: it usually wraps a deadline, whose advice
@@ -334,29 +387,6 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 	case errors.Is(err, providers.ErrAuthUnavailable):
 		return business(
 			"The model provider authenticates with this server's AWS credentials, and none could be obtained. Retrying will not help; an operator must configure AWS credentials for this server.",
-		), true
-
-	// A deployment fault, not the caller's: another deployment on the same
-	// Postgres cluster created this scope's role first, and nothing the caller
-	// sends or waits for changes that.
-	case errors.Is(err, sqlmem.ErrScopeRoleNotOwned):
-		return business(
-			"This scope's SQL Memory database role belongs to another deployment on the same Postgres cluster, so its SQL Memory and documents cannot be used here. Retrying will not help; an operator must give this deployment its own Postgres cluster.",
-		), true
-
-	// Deployment faults too: a scope the name migration skipped, and a server
-	// that kept running through a rename. Only an operator can resolve either.
-	case errors.Is(err, sqlmem.ErrScopeNotMigrated):
-		return business(
-			"This scope's SQL Memory was not moved to this deployment's new database names, so it cannot be used until an operator resolves it. Retrying will not help.",
-		), true
-	case errors.Is(err, sqlmem.ErrVersionTooOld):
-		return business(
-			"This server's loomcycle version is older than the one its SQL Memory database requires, so SQL Memory is unavailable. Retrying will not help; an operator must run a newer version.",
-		), true
-	case errors.Is(err, sqlmem.ErrNamesChanged):
-		return business(
-			"This server's SQL Memory names changed while it was running, so SQL Memory is unavailable until an operator restarts the server. Retrying will not help.",
 		), true
 
 	// --- permission: caller lacks authority it could be granted ---

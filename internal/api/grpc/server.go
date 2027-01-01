@@ -1556,6 +1556,9 @@ func (s *Server) Run(req *loomcyclepb.RunRequest, stream loomcyclepb.Loomcycle_R
 		InjectToolGuide:       req.InjectToolGuide,
 	})
 	in.Hooks, in.ToolHooks = added.Hooks, added.ToolHooks
+	// With a session_id it is a continuation, held in every replica as Continue
+	// holds one. Set always, as POST /v1/runs does: a fresh run holds none.
+	in.SessionLockAcrossReplicas = true
 	return s.driveStream(stream.Context(), stream, in)
 }
 
@@ -1971,7 +1974,9 @@ type runStreamSink interface {
 func (s *Server) driveStream(ctx context.Context, stream runStreamSink, in runner.RunInput) error {
 	// Send error captured from OnEvent so we can fail the RPC if
 	// the client disappears mid-stream. Without this the loop
-	// would keep emitting events into a broken pipe.
+	// would keep emitting events into a broken pipe. RunOnce calls neither
+	// callback once it has returned, a detached run's included, so nothing
+	// writes to the stream, or to this, after the handler ends.
 	var sendErr error
 
 	cb := runner.RunCallbacks{
@@ -2167,6 +2172,10 @@ func runInputFromProto(a runInputProtoArgs) runner.RunInput {
 		MaxWallSeconds:       a.MaxWallSeconds,
 		Retention:            a.Retention,
 		Admission:            a.Admission,
+		// The rule POST /v1/runs and POST /v1/sessions/{id}/messages use: a run
+		// that parks for its operator or waits for a verdict does not end with
+		// its client, which re-attaches with StreamRun; CancelAgent stops it.
+		Detached: a.Interactive || a.Review,
 	}
 	if a.AllowedHosts != nil {
 		// Proto3 message-type field present → caller did supply a
@@ -2383,6 +2392,17 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			Attempt:  int32(ev.Retry.Attempt),
 			WaitMs:   ev.Retry.WaitMs,
 			Reason:   ev.Retry.Reason,
+
+			DiscardsAttempt: ev.Retry.DiscardsAttempt,
+		}
+	}
+	if fb := ev.Fallback; fb != nil {
+		out.Fallback = &loomcyclepb.FallbackInfo{
+			FailedProvider: fb.FailedProvider, FailedModel: fb.FailedModel,
+			NewProvider: fb.NewProvider, NewModel: fb.NewModel,
+			Attempt: int32(fb.Attempt), UserTier: fb.UserTier,
+			Reason: fb.Reason, CauseError: fb.CauseError,
+			DiscardsAttempt: fb.DiscardsAttempt,
 		}
 	}
 	// RFC AW — the token-budget crossing payload on type=limit frames. Type is

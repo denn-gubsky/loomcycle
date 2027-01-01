@@ -55,10 +55,18 @@ type Config struct {
 	// from the main store DSN). Required by NewPostgres; ignored by New.
 	PgDSN string
 	// MaxScopePools bounds the per-scope connection pools the postgres tier
-	// keeps open, each at most two connections: past it the idle one unused
+	// keeps open: past it the idle one unused
 	// longest is closed. A pool in use is never closed, so more scopes busy at
 	// once than this open more. 0 = DefaultMaxScopePools.
 	MaxScopePools int
+	// MaxConnections bounds the connections of all scope pools together, idle
+	// ones included (postgres tier). At the bound the idle pool unused longest
+	// is closed; with none idle, an operation waits a few seconds and then
+	// fails with ErrConnectionsBusy. 0 = DefaultMaxConnections.
+	MaxConnections int
+	// ConnectionsPerScope bounds one scope's connections (postgres tier). 0 =
+	// DefaultConnectionsPerScope.
+	ConnectionsPerScope int
 	// QuotaBytes caps a single scope's on-disk size. 0 = no quota. Checked
 	// BEFORE a write; an approximate bound that can overshoot by at most one
 	// statement (see each backend's exec).
@@ -81,7 +89,8 @@ type Config struct {
 	// commit/rollback/run-end).
 	TxnTimeoutMS int
 	// MaxOpenTxns caps concurrent open explicit transactions process-wide (each
-	// pins a scope connection). 0 = unbounded.
+	// pins a scope connection). 0 = unbounded. On the postgres tier at most half
+	// of MaxConnections, whatever is set.
 	MaxOpenTxns int
 	// MaxOpenTxnsPerTenant caps how many of those one tenant may hold at once,
 	// so a single tenant cannot pin every slot (each for up to TxnTimeoutMS)

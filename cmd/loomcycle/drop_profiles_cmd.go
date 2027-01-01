@@ -99,11 +99,13 @@ func runDropEmptyProfiles(args []string, stdout, stderr io.Writer) int {
 // command drops what it says it drops, and collects nothing else.
 func dropProfilesSQLMemConfig(cfg *config.Config) sqlmem.Config {
 	return sqlmem.Config{
-		Version:            buildVersion,
-		PgDSN:              cfg.Storage.SqlMemPgDSN,
-		MaxScopePools:      cfg.Storage.SqlMemMaxScopePools,
-		StatementTimeoutMS: cfg.Storage.SqlMemStatementTimeoutMS,
-		SharedSchemas:      cfg.Storage.SqlMemSharedSchemas,
+		Version:             buildVersion,
+		PgDSN:               cfg.Storage.SqlMemPgDSN,
+		MaxScopePools:       cfg.Storage.SqlMemMaxScopePools,
+		MaxConnections:      cfg.Storage.SqlMemMaxConnections,
+		ConnectionsPerScope: cfg.Storage.SqlMemConnectionsPerScope,
+		StatementTimeoutMS:  cfg.Storage.SqlMemStatementTimeoutMS,
+		SharedSchemas:       cfg.Storage.SqlMemSharedSchemas,
 	}
 }
 

@@ -551,7 +551,8 @@ type RunInput struct {
 	// registry stops it — and RunOnce returns once the run finishes or the
 	// caller's ctx ends, whichever is first. Events reach cb only while the
 	// caller is there; a later reader re-attaches through the run's stored
-	// events (GET /v1/runs/{run_id}/stream). Set for a started draft that is
+	// events (GET /v1/runs/{run_id}/stream, gRPC StreamRun). Set by the HTTP
+	// routes, gRPC Run and Continue, and a started draft, for a run that is
 	// interactive or held for review.
 	Detached bool
 
@@ -567,7 +568,7 @@ type RunInput struct {
 	// continuations would otherwise hold a pool connection each — and takes it
 	// back when the run is admitted, reading the session's history again
 	// since another replica may have taken a turn meanwhile. Set by every
-	// transport that continues a session (the HTTP routes, gRPC Continue);
+	// transport that continues a session (the HTTP routes, gRPC Run and Continue);
 	// without a cluster lock configured it changes nothing.
 	SessionLockAcrossReplicas bool
 }

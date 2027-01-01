@@ -15,6 +15,7 @@ import {
 } from "../api";
 import Breadcrumbs, { type BreadcrumbAncestor } from "./Breadcrumbs";
 import DraftPanel from "./DraftPanel";
+import { withoutVoidedAttempts } from "../lib/attempts";
 import { appCallGroupLine, appCallsOf, groupAppCalls } from "../lib/appCall";
 import { fileCapturedLine } from "../lib/fileCaptured";
 import { InboxDownloadButton } from "./InboxDownloadButton";
@@ -232,7 +233,7 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
     return [{ agent_id: agent.parent_agent_id, run_id: agent.parent_run_id, inResultSet: false }];
   }, [ancestors, agent?.parent_agent_id, agent?.parent_run_id, parentAgent]);
 
-  const renderedEvents = useMemo(() => groupAppCalls(coalesceText(events.filter(visible))), [events]);
+  const renderedEvents = useMemo(() => groupAppCalls(coalesceText(withoutVoidedAttempts(events).filter(visible))), [events]);
   const awaited = useMemo(() => deriveAwaitedState(events), [events]);
   const [viewMode, setViewMode] = useViewMode();
   // v0.9.x — sub-tab strip above the transcript. Default "transcript"

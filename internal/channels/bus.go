@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -116,6 +117,28 @@ func (b *Bus) notifyLocal(channel string) {
 	}
 }
 
+// PersonAnswerKeyPrefix starts the key an Interruption ask waits on. Its waiter
+// takes a wake for the answer itself.
+const PersonAnswerKeyPrefix = "intr:"
+
+// wakeAll wakes every local waiter, after notices from other replicas were
+// lost: which channels they named is unknown, and a waiter reads the store
+// again when woken. Not one waiting for a person's answer, for which a wake
+// means that the answer came; it reads its row every few seconds itself.
+func (b *Bus) wakeAll() {
+	b.mu.Lock()
+	names := make([]string, 0, len(b.waiters))
+	for name := range b.waiters {
+		if !strings.HasPrefix(name, PersonAnswerKeyPrefix) {
+			names = append(names, name)
+		}
+	}
+	b.mu.Unlock()
+	for _, name := range names {
+		b.notifyLocal(name)
+	}
+}
+
 // SetBackplane installs the v0.12.3 Phase 4 cluster-mode fanout.
 // Nil-safe: calling with nil disables fanout.
 func (b *Bus) SetBackplane(bp coord.Backplane) {
@@ -134,6 +157,10 @@ func (b *Bus) SubscribeBackplane(ctx context.Context, bp coord.Backplane) error 
 	}
 	safego.Go(ctx, "channels.backplane_listener", func() {
 		for evt := range ch {
+			if evt.Resync {
+				safego.Run(ctx, "channels.backplane_listener", b.wakeAll)
+				continue
+			}
 			var p channelBackplaneEvent
 			if err := json.Unmarshal(evt.Payload, &p); err != nil {
 				slog.Warn("channels: malformed backplane event", "err", err)
@@ -155,10 +182,9 @@ func (b *Bus) SubscribeBackplane(ctx context.Context, bp coord.Backplane) error 
 // is registered — saves an allocation on every Subscribe op with
 // wait_ms unset).
 //
-// Spurious returns are NOT possible: the only path that closes/
-// sends on the waker is Notify. Callers should still re-query the
-// store after Wait returns true, because Notify only signals
-// presence-of-new-data, not which specific rows are new.
+// A true return does not promise new data: in a cluster every waiter
+// is woken after notices were lost (wakeAll). Callers must re-query the
+// store, because a wake names no rows either.
 //
 // **Race warning**: Wait registers its waker AFTER you call it. If
 // you have a "check store → if empty, wait" pattern, there's a race

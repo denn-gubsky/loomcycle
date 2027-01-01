@@ -49,10 +49,6 @@ func TestClassifyError_Table(t *testing.T) {
 		{"ctx canceled", context.Canceled, ErrorClassCancelled},
 		{"ctx canceled wrapped", fmt.Errorf("call: %w", context.Canceled), ErrorClassCancelled},
 		{"ctx deadline exceeded", context.DeadlineExceeded, ErrorClassDeadlineExceeded},
-		// v0.8.1 stream-idle: outer ctx is fine, body-wrap canceled
-		// MID-STREAM. errors.Is reports DeadlineExceeded but we treat
-		// as Retryable — different provider may be healthy.
-		{"stream-idle", fmt.Errorf("provider error: stream read: context deadline exceeded"), ErrorClassRetryable},
 		// Transport.
 		{"http wrapped", fmt.Errorf("http: connection refused"), ErrorClassRetryable},
 		{"net.OpError wrapped", fmt.Errorf("dial: %w", &net.OpError{Op: "dial", Err: errors.New("connection refused")}), ErrorClassRetryable},
@@ -68,19 +64,6 @@ func TestClassifyError_Table(t *testing.T) {
 				t.Errorf("ClassifyError(%v) = %s, want %s", tc.err, got, tc.want)
 			}
 		})
-	}
-}
-
-// TestClassifyError_StreamIdleHasPriorityOverDeadlineExceeded pins
-// the order-of-checks invariant: the v0.8.1 stream-idle marker MUST
-// be detected before the generic DeadlineExceeded branch fires, even
-// though the wrapped error chain satisfies errors.Is(...,
-// context.DeadlineExceeded). Without this priority, every stream-idle
-// would be misclassified as caller-deadline and lose the retry.
-func TestClassifyError_StreamIdleHasPriorityOverDeadlineExceeded(t *testing.T) {
-	wrapped := fmt.Errorf("stream read: context deadline exceeded: %w", context.DeadlineExceeded)
-	if got := ClassifyError(wrapped); got != ErrorClassRetryable {
-		t.Errorf("got %s; want retryable (stream-idle must beat ctx.DeadlineExceeded)", got)
 	}
 }
 

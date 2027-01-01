@@ -274,8 +274,8 @@ const grpcStopTimeout = 5 * time.Second
 // stopGRPC stops srv gracefully within timeout. Past it, when runs were paused
 // for the shutdown, the remaining RPCs are left to the process exit: Stop
 // would cancel them, and a run started on a gRPC stream runs under that
-// stream's context, so a run parked for the shutdown would end cancelled
-// instead of being resumed. With no shutdown pause, Stop cancels them, which
+// stream's context (unless it is interactive or held for review), so a run
+// parked for the shutdown would end cancelled instead of being resumed. With no shutdown pause, Stop cancels them, which
 // is what stops their tool calls.
 func stopGRPC(srv *googlegrpc.Server, timeout time.Duration, runsPaused bool) {
 	done := make(chan struct{})

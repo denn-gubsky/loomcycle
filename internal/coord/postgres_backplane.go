@@ -25,21 +25,23 @@ import (
 //   - Publish acquires a connection from the *pgxpool.Pool and issues
 //     `SELECT pg_notify($1, $2)`. The envelope is `{"r":"<replica>","p":"<b64>"}`.
 //
-//   - Subscribe dials a fresh `pgx.Connect()` per call — NOT from the
-//     pool. A LISTEN connection has to stay blocked in WaitForNotification
-//     to receive events; holding a pooled connection out of the pool
-//     indefinitely would starve everyone else. The dedicated connection
-//     is cheap (~5 MB) and we expect a small number of topics in v1.0
-//     (one per Phase 2-6 coordination concern).
+//   - All subscriptions share ONE dedicated connection, which runs a
+//     LISTEN per topic and is dialled at the first Subscribe — NOT taken
+//     from the pool: it stays blocked in WaitForNotification, and holding
+//     a pooled connection out of the pool indefinitely would starve
+//     everyone else. Each subscriber has its own buffer, so a slow one
+//     loses only its own events.
 //
 //   - Self-message filter: Postgres delivers your own NOTIFYs back to
 //     you on the same connection. The receive goroutine drops events
 //     whose envelope.r matches the publisher replica_id.
 //
-//   - Reconnect: on connection drop, the subscribe goroutine reconnects
-//     with exponential backoff (500ms → 30s, ±20% jitter) and re-issues
-//     LISTEN. Events arriving during the window are lost; consumers
-//     must be idempotent against this.
+//   - Reconnect: when the connection drops, it is dialled again with
+//     exponential backoff (500ms → 30s, ±20% jitter, back to 500ms after
+//     a healthy minute) and every topic is listened to again. Events sent
+//     in between are lost for every topic, so each subscriber then gets an
+//     Event with Resync set. A subscriber whose buffer overflowed gets one
+//     too.
 //
 //   - Payload cap: enforced at Publish (returns ErrPayloadTooLarge).
 //     Receive-side does NOT validate — a malformed/oversize NOTIFY
@@ -57,18 +59,50 @@ type PostgresBackplane struct {
 
 	mu     sync.Mutex
 	closed bool
-	// subs tracks each Subscribe call's cancel func by an opaque ID.
-	// On goroutine exit the entry is removed; on Close every entry's
-	// cancel is fired. Replaced the v0.12.0 review-1 chain pattern,
-	// which leaked closure pointers as subscriptions were created and
-	// disposed of (review finding #1).
-	subs   map[uint64]context.CancelFunc
+	subs   map[uint64]*backplaneSub
 	nextID uint64
-	wg     sync.WaitGroup
+	// topicsChanged is set when a subscription was added, and cleared by the
+	// listener when it reads the topics. interrupt ends the listener's current
+	// wait so that it reads them; nil while it is not waiting.
+	topicsChanged bool
+	interrupt     context.CancelFunc
 
-	// listenOnce replaces subscribeOnce in tests; nil = subscribeOnce.
-	listenOnce func(ctx context.Context, topic string, out chan<- Event) error
+	// The listener's lifetime: started by the first Subscribe, ended by Close.
+	listenCtx    context.Context
+	listenCancel context.CancelFunc
+	started      bool
+	wg           sync.WaitGroup
+
+	// listenOnce replaces listenSession in tests; nil = listenSession.
+	listenOnce func(ctx context.Context, up func()) error
+	// retryResync is how long a resync a full buffer had no room for waits
+	// before it is tried again. Only tests change it.
+	retryResync time.Duration
 }
+
+// backplaneSub is one Subscribe call. Every field but the first is guarded by
+// PostgresBackplane.mu, under which out is sent to and closed.
+type backplaneSub struct {
+	topic string
+	out   chan Event
+	// resync: events were lost and the subscriber has not been told, its
+	// buffer being full.
+	resync bool
+	stop   func() bool // detaches the subscription from its ctx
+}
+
+const (
+	listenBackoffMin = 500 * time.Millisecond
+	listenBackoffMax = 30 * time.Second
+	// listenHealthyAfter is how long a session must have lasted for the next
+	// drop to start the backoff again.
+	listenHealthyAfter = time.Minute
+	// listenCheckEvery is how long the connection may be silent before a query
+	// checks it: a peer that vanished without closing it would otherwise leave
+	// every topic of this replica deaf until the kernel gives up.
+	listenCheckEvery = 30 * time.Second
+	listenIOTimeout  = 10 * time.Second
+)
 
 // PostgresBackplaneConfig is the constructor input.
 type PostgresBackplaneConfig struct {
@@ -76,7 +110,7 @@ type PostgresBackplaneConfig struct {
 	Pool *pgxpool.Pool
 
 	// DSN is the Postgres connection string used for Subscribe's
-	// dedicated connections. Required — pgxpool does not expose the
+	// dedicated connection. Required — pgxpool does not expose the
 	// original DSN, so the caller passes it in alongside the pool.
 	DSN string
 
@@ -98,12 +132,20 @@ func NewPostgresBackplane(cfg PostgresBackplaneConfig) (*PostgresBackplane, erro
 	if err := ValidateReplicaID(cfg.ReplicaID); err != nil {
 		return nil, err
 	}
+	return newPostgresBackplane(cfg), nil
+}
+
+func newPostgresBackplane(cfg PostgresBackplaneConfig) *PostgresBackplane {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &PostgresBackplane{
-		pool:      cfg.Pool,
-		dsn:       cfg.DSN,
-		replicaID: cfg.ReplicaID,
-		subs:      make(map[uint64]context.CancelFunc),
-	}, nil
+		pool:         cfg.Pool,
+		dsn:          cfg.DSN,
+		replicaID:    cfg.ReplicaID,
+		subs:         make(map[uint64]*backplaneSub),
+		listenCtx:    ctx,
+		listenCancel: cancel,
+		retryResync:  time.Second,
+	}
 }
 
 // envelope is the wire shape carried inside the NOTIFY payload.
@@ -173,89 +215,95 @@ func (b *PostgresBackplane) Publish(ctx context.Context, topic string, payload [
 	return nil
 }
 
-// Subscribe dials a dedicated LISTEN connection and starts a goroutine
-// that pumps events onto the returned channel. The channel closes when
-// ctx is cancelled.
+// Subscribe adds topic to the shared LISTEN connection and returns a channel
+// of its events. The channel closes when ctx is cancelled or the backplane is
+// closed. It returns before the LISTEN is in force.
 //
-// Buffer policy: 64-item buffer. Slow subscribers cause silent drops
-// — all Phase 2+ consumers re-check authoritative state in the DB on
-// receipt, so a missed event becomes a delayed-but-eventually-correct
-// operation rather than a correctness bug.
+// Buffer policy: 64 items. What does not fit is dropped, and the subscriber is
+// sent a Resync once there is room.
 func (b *PostgresBackplane) Subscribe(ctx context.Context, topic string) (<-chan Event, error) {
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		return nil, ErrBackplaneClosed
-	}
-	b.mu.Unlock()
 	if err := validateTopic(topic); err != nil {
 		return nil, err
 	}
-	out := make(chan Event, 64)
-	subCtx, cancel := context.WithCancel(ctx)
+	sub := &backplaneSub{topic: topic, out: make(chan Event, 64)}
 	b.mu.Lock()
-	subID := b.nextID
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil, ErrBackplaneClosed
+	}
+	id := b.nextID
 	b.nextID++
-	b.subs[subID] = cancel
-	b.wg.Add(1)
-	b.mu.Unlock()
-	safego.Go(subCtx, "coord.backplane_subscriber", func() {
-		defer func() {
-			// Always release the context (go vet flags WithCancel
-			// callers that don't), then remove from the tracking map
-			// so Close doesn't walk dead entries.
-			cancel()
-			b.mu.Lock()
-			delete(b.subs, subID)
-			b.mu.Unlock()
-			close(out)
-			b.wg.Done()
-		}()
-		b.runSubscribeLoop(subCtx, topic, out)
-	})
-	return out, nil
+	b.subs[id] = sub
+	b.topicsChanged = true
+	if b.interrupt != nil {
+		b.interrupt()
+	}
+	sub.stop = context.AfterFunc(ctx, func() { b.unsubscribe(id) })
+	if !b.started {
+		b.started = true
+		b.wg.Add(1)
+		safego.Go(b.listenCtx, "coord.backplane_listener", func() {
+			defer b.wg.Done()
+			b.runListener(b.listenCtx)
+		})
+	}
+	return sub.out, nil
 }
 
-// runSubscribeLoop is the reconnect-on-drop driver. Holds a fresh
-// pgx.Connect for the lifetime of one LISTEN session; on error,
-// backs off and reconnects.
-func (b *PostgresBackplane) runSubscribeLoop(ctx context.Context, topic string, out chan<- Event) {
-	backoff := 500 * time.Millisecond
-	const maxBackoff = 30 * time.Second
-	once := b.subscribeOnce
+// unsubscribe removes one subscription and closes its channel. The connection
+// keeps its LISTEN: the topics are the runtime's fixed few, and an event
+// nobody subscribed to is dropped in deliver.
+func (b *PostgresBackplane) unsubscribe(id uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if sub, ok := b.subs[id]; ok {
+		delete(b.subs, id)
+		close(sub.out)
+	}
+}
+
+// runListener keeps the shared connection up until ctx ends.
+func (b *PostgresBackplane) runListener(ctx context.Context) {
+	once := b.listenSession
 	if b.listenOnce != nil {
 		once = b.listenOnce
 	}
+	backoff := listenBackoffMin
+	missed := false // a session failed, so events may have been lost
 	for {
-		err := listenRecovered(ctx, topic, out, once)
-		if err == nil {
-			return // ctx cancelled cleanly
-		}
-		if ctx.Err() != nil {
+		var upAt time.Time
+		err := listenRecovered(ctx, func() {
+			upAt = time.Now()
+			if missed {
+				b.resyncAll()
+			}
+		}, once)
+		if err == nil || ctx.Err() != nil {
 			return
 		}
+		missed = true
+		if !upAt.IsZero() && time.Since(upAt) >= listenHealthyAfter {
+			backoff = listenBackoffMin
+		}
 		jittered := jitter(backoff)
-		slog.Warn("coord: LISTEN dropped; reconnecting", "topic", topic, "err", err, "backoff", jittered.String())
+		slog.Warn("coord: LISTEN dropped; reconnecting", "err", err, "backoff", jittered.String())
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(jittered):
 		}
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
-		}
+		backoff = min(2*backoff, listenBackoffMax)
 	}
 }
 
 // listenRecovered runs one LISTEN session and turns a panic in it into an
 // error, so the loop reconnects with the usual backoff. Letting the panic end
-// the loop would close out and silently stop every listener on it (ACL and
-// token invalidation among them), leaving this replica stale.
-func listenRecovered(ctx context.Context, topic string, out chan<- Event, once func(context.Context, string, chan<- Event) error) (err error) {
+// the loop would silently stop every listener on this replica (ACL and token
+// invalidation among them), leaving it stale.
+func listenRecovered(ctx context.Context, up func(), once func(context.Context, func()) error) (err error) {
 	panicked := true
 	safego.Run(ctx, "coord.backplane_listen", func() {
-		err = once(ctx, topic, out)
+		err = once(ctx, up)
 		panicked = false
 	})
 	if panicked {
@@ -264,10 +312,13 @@ func listenRecovered(ctx context.Context, topic string, out chan<- Event, once f
 	return err
 }
 
-// subscribeOnce holds one connection and pumps notifications until
-// either ctx is cancelled (returns nil) or an error occurs.
-func (b *PostgresBackplane) subscribeOnce(ctx context.Context, topic string, out chan<- Event) error {
-	conn, err := pgx.Connect(ctx, b.dsn)
+// listenSession holds one connection and delivers its notifications until ctx
+// is cancelled (nil) or an error. It calls up once every topic subscribed so
+// far is listened to.
+func (b *PostgresBackplane) listenSession(ctx context.Context, up func()) error {
+	dialCtx, dialCancel := context.WithTimeout(ctx, listenBackoffMax)
+	conn, err := pgx.Connect(dialCtx, b.dsn)
+	dialCancel()
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
 	}
@@ -281,44 +332,154 @@ func (b *PostgresBackplane) subscribeOnce(ctx context.Context, topic string, out
 		_ = conn.Close(closeCtx)
 		closeCancel()
 	}()
-	// Use Exec because LISTEN takes a literal identifier (not a
-	// parameter). The topic is validated by validateTopic above and is
-	// safe to splice. Quote with double-quotes per the Postgres
-	// identifier-quoting rule, which makes the LISTEN target tolerant
-	// of identifiers that would otherwise need escaping (dots in the
-	// "loomcycle.foo" topic name require quoting; without quoting,
-	// Postgres would lowercase + treat the dot as a separator).
-	if _, err := conn.Exec(ctx, fmt.Sprintf(`LISTEN "%s"`, topic)); err != nil {
-		return fmt.Errorf("LISTEN: %w", err)
+	exec := func(sql string) error {
+		execCtx, cancel := context.WithTimeout(ctx, listenIOTimeout)
+		defer cancel()
+		_, err := conn.Exec(execCtx, sql)
+		return err
 	}
-	for {
-		if ctx.Err() != nil {
-			return nil
-		}
-		n, err := conn.WaitForNotification(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
+	listening := map[string]bool{}
+	first := true
+	for ctx.Err() == nil {
+		for _, topic := range b.takeTopics() {
+			if listening[topic] {
+				continue
 			}
-			return fmt.Errorf("wait: %w", err)
+			// LISTEN takes a literal identifier, not a parameter. The topic
+			// passed validateTopic, so it is safe to splice; the quotes keep
+			// its case and its dots.
+			if err := exec(fmt.Sprintf(`LISTEN "%s"`, topic)); err != nil {
+				return fmt.Errorf("LISTEN: %w", err)
+			}
+			listening[topic] = true
 		}
-		evt, ok := b.decode(topic, n.Payload)
+		if first {
+			first = false
+			up()
+		}
+		waitCtx, done, ok := b.beginWait(ctx)
 		if !ok {
+			continue // a topic was added meanwhile
+		}
+		n, err := conn.WaitForNotification(waitCtx)
+		interrupted := waitCtx.Err() != nil
+		silent := errors.Is(waitCtx.Err(), context.DeadlineExceeded)
+		done()
+		switch {
+		case err == nil:
+			b.deliver(n.Channel, n.Payload)
+		case ctx.Err() != nil:
+			return nil
+		case !interrupted || conn.IsClosed():
+			return fmt.Errorf("wait: %w", err)
+		case silent:
+			if err := exec(`SELECT 1`); err != nil {
+				return fmt.Errorf("check: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// takeTopics returns the topics subscribed to now.
+func (b *PostgresBackplane) takeTopics() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.topicsChanged = false
+	topics := make([]string, 0, len(b.subs))
+	for _, sub := range b.subs {
+		topics = append(topics, sub.topic)
+	}
+	return topics
+}
+
+// beginWait returns the context of one wait for a notification, which a new
+// subscription or listenCheckEvery ends. ok is false when a subscription came
+// since takeTopics.
+func (b *PostgresBackplane) beginWait(ctx context.Context) (waitCtx context.Context, done func(), ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.topicsChanged {
+		return nil, nil, false
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, listenCheckEvery)
+	b.interrupt = cancel
+	return waitCtx, func() {
+		b.mu.Lock()
+		b.interrupt = nil
+		b.mu.Unlock()
+		cancel()
+	}, true
+}
+
+// deliver hands one notification to every subscriber of its topic, except one
+// this replica published itself.
+func (b *PostgresBackplane) deliver(topic, raw string) {
+	evt, ok := b.decode(topic, raw)
+	if !ok || evt.PublisherReplicaID == b.replicaID {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, sub := range b.subs {
+		if sub.topic != topic {
 			continue
 		}
-		// Self-filter — drop events we ourselves published.
-		if evt.PublisherReplicaID == b.replicaID {
-			continue
+		b.sendResyncLocked(sub)
+		if !sub.resync {
+			select {
+			case sub.out <- evt:
+				continue
+			default:
+			}
+			slog.Warn("coord: subscriber is slow, dropping events; it will be told to read its state again", "topic", topic, "publisher_replica", evt.PublisherReplicaID)
+			b.needResyncLocked(id, sub)
 		}
-		select {
-		case out <- evt:
-		default:
-			// Backpressure: drop on overflow. Log at low rate (every
-			// drop logs would be noisy; first-drop-per-topic-per-minute
-			// would be ideal but adds complexity. Phase 1 logs every
-			// drop; if it becomes noisy in practice, rate-limit later).
-			slog.Warn("coord: subscriber is slow, dropping event", "topic", topic, "publisher_replica", evt.PublisherReplicaID)
+	}
+}
+
+// resyncAll tells every subscriber that events may have been lost.
+func (b *PostgresBackplane) resyncAll() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, sub := range b.subs {
+		b.needResyncLocked(id, sub)
+	}
+}
+
+// needResyncLocked sends sub a Resync, now or as soon as it has room.
+func (b *PostgresBackplane) needResyncLocked(id uint64, sub *backplaneSub) {
+	if sub.resync {
+		return // one is already waiting for room
+	}
+	sub.resync = true
+	if b.sendResyncLocked(sub); sub.resync {
+		b.retryResyncLater(id)
+	}
+}
+
+func (b *PostgresBackplane) retryResyncLater(id uint64) {
+	time.AfterFunc(b.retryResync, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		sub, ok := b.subs[id]
+		if !ok || !sub.resync {
+			return
 		}
+		if b.sendResyncLocked(sub); sub.resync {
+			b.retryResyncLater(id)
+		}
+	})
+}
+
+func (b *PostgresBackplane) sendResyncLocked(sub *backplaneSub) {
+	if !sub.resync {
+		return
+	}
+	select {
+	case sub.out <- Event{Topic: sub.topic, Resync: true}:
+		sub.resync = false
+	default:
 	}
 }
 
@@ -343,7 +504,7 @@ func (b *PostgresBackplane) decode(topic, raw string) (Event, bool) {
 }
 
 // Close shuts down all subscribers and marks the backplane closed.
-// Idempotent. Blocks up to 5s waiting for subscriber goroutines to drain.
+// Idempotent. Blocks up to 5s waiting for the listener to end.
 func (b *PostgresBackplane) Close() error {
 	b.mu.Lock()
 	if b.closed {
@@ -351,18 +512,13 @@ func (b *PostgresBackplane) Close() error {
 		return nil
 	}
 	b.closed = true
-	// Snapshot every live cancel func before releasing the lock.
-	// Each cancel triggers its subscriber goroutine to exit, which
-	// in turn removes its own entry from b.subs — but we already
-	// have the snapshot so the concurrent mutation is fine.
-	cancels := make([]context.CancelFunc, 0, len(b.subs))
-	for _, c := range b.subs {
-		cancels = append(cancels, c)
+	for id, sub := range b.subs {
+		sub.stop()
+		delete(b.subs, id)
+		close(sub.out)
 	}
 	b.mu.Unlock()
-	for _, c := range cancels {
-		c()
-	}
+	b.listenCancel()
 	done := make(chan struct{})
 	safego.Go(context.Background(), "coord.backplane_close_wait", func() {
 		b.wg.Wait()
@@ -371,7 +527,7 @@ func (b *PostgresBackplane) Close() error {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		slog.Warn("coord: backplane close timed out waiting for subscribers")
+		slog.Warn("coord: backplane close timed out waiting for the listener")
 	}
 	return nil
 }

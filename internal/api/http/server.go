@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
+	"github.com/denn-gubsky/loomcycle/internal/attempts"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"log/slog"
 	"math"
@@ -3568,14 +3569,14 @@ func (s *Server) fallbackForRun(ctx context.Context, tenantID, userID, agentName
 		// Only for a model fault (providers.StallsModel): the matrix is shared
 		// by every run. The loop cascades only retryable and retired-model
 		// errors today, so a permanent request error never gets here; the
-		// check keeps this site from drifting from the loop's. A 429 is
-		// retryable and does get here: it cools the pair for the tier's
-		// rate-limit window, as the loop's own 429 feedback does, instead of
-		// stalling it until the next probe.
+		// check keeps this site from drifting from the loop's. A 429 or a cut
+		// stream is retryable and does get here: it cools the pair for the
+		// tier's rate-limit window, as the loop's own feedback does, instead
+		// of stalling it until the next probe.
 		if s.resolver != nil {
 			keys := &runKeys{ctx: ctx, tenantID: tenantID, agentName: agentName, userID: userID}
 			switch {
-			case providers.IsRateLimit(cause):
+			case providers.CoolsModel(cause):
 				s.markRateLimitedFn(overlay.Name, keys)(failedProvider, failedModel, 0)
 			case providers.StallsModel(cause):
 				s.markStalledFn(keys)(failedProvider, failedModel, cause.Error())
@@ -6007,7 +6008,9 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 		pendingToolResults = nil
 	}
 
-	for _, ev := range events {
+	// A turn whose call broke was asked for again: the live run kept nothing
+	// of the first attempt, so neither does the rebuild.
+	for _, ev := range attempts.Kept(events) {
 		switch ev.Type {
 		case "user_input":
 			// New user turn: flush any in-progress assistant + tool_result accumulation.
@@ -6101,6 +6104,12 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			// no tool_results to carry over).
 			flushAssistant()
 			flushPendingTools()
+		case string(providers.EventError):
+			// The run failed while its model was streaming. The text it had
+			// shown stays, but a tool call it streamed never ran, and a call
+			// with no result makes the session's next request a 400. An error
+			// that does not end the run comes between turns, when no call is open.
+			asstTools = nil
 		case "context_compaction":
 			// Interactive context compaction: everything before this marker
 			// collapses to the summary. RESET all accumulated state and seed the
@@ -6245,11 +6254,17 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 	}
 	flushAssistant()
 	flushPendingTools()
-	carry := loop.EvictionCarry{Pending: pendingEvicts.In(messages)}
-	if len(carry.Pending) > 0 {
+	return messages, evictionCarryOf(pendingEvicts.In(messages), events)
+}
+
+// evictionCarryOf is what a run rebuilt from events carries on of its pending
+// evictions.
+func evictionCarryOf(pending loop.PendingEvictions, events []store.Event) loop.EvictionCarry {
+	carry := loop.EvictionCarry{Pending: pending}
+	if len(pending) > 0 {
 		carry.LastCall = lastModelCall(events)
 	}
-	return messages, carry
+	return carry
 }
 
 // lastModelCall reads the last model call of a transcript from its usage rows.

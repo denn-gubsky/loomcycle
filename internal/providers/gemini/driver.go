@@ -563,6 +563,13 @@ type chunk struct {
 	} `json:"candidates"`
 	UsageMetadata *chunkUsage `json:"usageMetadata"`
 	ModelVersion  string      `json:"modelVersion"`
+	// PromptFeedback.BlockReason is set when the prompt itself was refused.
+	// The answer then has no candidates, and so no finishReason.
+	PromptFeedback struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback"`
+	// Error is a failure reported after the 200 went out; see frameError.
+	Error json.RawMessage `json:"error"`
 }
 
 // chunkPart mirrors wirePart on the response side — Gemini uses the
@@ -622,12 +629,20 @@ func streamEvents(stream *providers.EventStream, body io.ReadCloser, requestMode
 		}
 		var c chunk
 		if err := json.Unmarshal(payload, &c); err != nil {
+			stream.SkippedFrame(err)
 			continue
+		}
+		if status, msg, ok := frameError(c.Error); ok {
+			stream.ProviderFailed(status, msg)
+			return
 		}
 		if c.ModelVersion != "" {
 			model = c.ModelVersion
 		}
 
+		if reason := c.PromptFeedback.BlockReason; reason != "" {
+			stopReason = mapStopReason(reason)
+		}
 		for _, cand := range c.Candidates {
 			for _, p := range cand.Content.Parts {
 				if p.Text != "" {
@@ -667,6 +682,13 @@ func streamEvents(stream *providers.EventStream, body io.ReadCloser, requestMode
 	}
 	if err := scanner.Err(); err != nil {
 		stream.ReadFailed(err)
+		return
+	}
+	// A clean end of the body before a finishReason: the connection was closed
+	// on an unfinished answer. Reported as done, the run completed on a part of
+	// it. (mapStopReason never returns "".)
+	if stopReason == "" {
+		stream.Truncated("the response stream ended without a finishReason (the model did not finish)")
 		return
 	}
 

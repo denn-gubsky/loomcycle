@@ -75,8 +75,8 @@ type RunStateEvent struct {
 	// nobody rules on it. Empty when the wait has no deadline.
 	HoldExpiresAt string `json:"hold_expires_at,omitempty"`
 	// Lost > 0 makes this no transition at all but a mark, on a
-	// SubscribeMatching subscription only: this many events were dropped at
-	// this place in the sequence. Every other field is empty.
+	// SubscribeMatching subscription only: at least this many events were
+	// dropped at this place in the sequence. Every other field is empty.
 	Lost int64 `json:"-"`
 }
 
@@ -319,6 +319,10 @@ func (b *Bus) SubscribeBackplane(ctx context.Context, bp coord.Backplane) error 
 	}
 	safego.Go(ctx, "runstate.backplane_listener", func() {
 		for evt := range ch {
+			if evt.Resync {
+				safego.Run(ctx, "runstate.backplane_listener", b.markLost)
+				continue
+			}
 			var rs RunStateEvent
 			if err := json.Unmarshal(evt.Payload, &rs); err != nil {
 				slog.Warn("runstate: malformed backplane event", "err", err)
@@ -329,6 +333,28 @@ func (b *Bus) SubscribeBackplane(ctx context.Context, bp coord.Backplane) error 
 		}
 	})
 	return nil
+}
+
+// markLost tells every SubscribeMatching subscriber that events of other
+// replicas may be missing here: one is counted as lost, their number being
+// unknown. The mark goes out at once to a subscriber that has read everything,
+// and otherwise as any other (send, TakeLost). A plain Subscribe has no mark
+// and is told nothing.
+func (b *Bus) markLost() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, subs := range b.byUser {
+		for _, sub := range subs {
+			if sub.match == nil {
+				continue
+			}
+			sub.lost++
+			if len(sub.ch) == 0 {
+				sub.ch <- RunStateEvent{Lost: sub.lost}
+				sub.lost = 0
+			}
+		}
+	}
 }
 
 // unsubscribe is called by Subscription.Close. Removes the
