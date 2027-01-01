@@ -648,8 +648,13 @@ func (s *Server) GetRun(ctx context.Context, agentID string) (connector.Run, err
 		return connector.Run{}, &store.ErrNotFound{Kind: "run", ID: agentID}
 	}
 	out := s.singleRunToConnector(ctx, r)
-	if view != walkaccess.Full {
+	switch view {
+	case walkaccess.Row:
 		out.Withhold()
+	case walkaccess.Open:
+		if err := s.RecordWalkOpened(ctx, r, "run"); err != nil {
+			return connector.Run{}, err
+		}
 	}
 	return out, nil
 }
@@ -672,8 +677,13 @@ func (s *Server) GetRunByRunID(ctx context.Context, runID string) (connector.Run
 		return connector.Run{}, &store.ErrNotFound{Kind: "run", ID: runID}
 	}
 	out := s.singleRunToConnector(ctx, r)
-	if view != walkaccess.Full {
+	switch view {
+	case walkaccess.Row:
 		out.Withhold()
+	case walkaccess.Open:
+		if err := s.RecordWalkOpened(ctx, r, "run"); err != nil {
+			return connector.Run{}, err
+		}
 	}
 	return out, nil
 }
@@ -794,7 +804,7 @@ func (s *Server) ListWalkRuns(ctx context.Context, walkID string, limit int, cur
 		if r.ID == walkID {
 			c.Result = r.Result
 		}
-		if walkaccess.Of(ctx, r) != walkaccess.Full {
+		if walkaccess.Of(ctx, r) == walkaccess.Row {
 			c.Withhold()
 		}
 		out = append(out, c)

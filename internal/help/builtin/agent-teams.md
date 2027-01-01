@@ -102,7 +102,9 @@ research, …).
   A person sees the walks they started. A rule `allow read walk:project/p-17`
   also shows them colleagues' walks with that label, in the listing, in run
   reads and on the stream, as rows marked `content: "withheld"`: no result, spec, draft, error or
-  held answer, and no right to act on the run.
+  held answer, and no right to act on the run. `open` instead of `read` also
+  shows what was said (input, answers, transcript, event stream), each read
+  recorded in the audit log, and still gives no right to act.
 - **`cancelled`** gives a walk somewhere to go when a person cancels one of its
   members: `{"from": "develop", "to": "stopped", "on": "cancelled"}`. Without it
   the walk fails, as any walk with a cancelled member did before.

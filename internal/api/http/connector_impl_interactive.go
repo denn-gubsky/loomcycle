@@ -11,9 +11,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
-	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 )
 
 // connector_impl_interactive.go — RFC AI. The interactive-session operations
@@ -188,14 +188,22 @@ func (s *Server) StreamRunEvents(ctx context.Context, runID string, fromSeq int6
 	// Tenant-ownership gate via the tenant-scoped accessor: a cross-tenant or
 	// missing run both fold into the opaque ErrRunNotInFlight (no existence
 	// oracle). Super-admin / legacy / open see all.
-	// A member is confined to its own runs (runOwnershipOK): the
-	// replay carries the run's prompt and answer.
-	if run, err := s.tenantStore(ctx).GetRun(ctx, runID); err != nil || !runOwnershipOK(ctx, run) || !s.allowlistReachesRow(ctx, run) {
+	// A member reads its own runs, and those of a walk a rule opens to it: the
+	// replay carries the run's input and answer.
+	run, err := s.tenantStore(ctx).GetRun(ctx, runID)
+	if err != nil {
 		return connector.ErrRunNotInFlight
 	}
-	return s.streamRunEvents(ctx, runID, fromSeq, func(ev providers.Event) error {
-		return visit(ev)
-	})
+	view := walkaccess.Of(ctx, run)
+	if view < walkaccess.Open || !s.allowlistReachesRow(ctx, run) {
+		return connector.ErrRunNotInFlight
+	}
+	if view == walkaccess.Open {
+		if err := s.RecordWalkOpened(ctx, run, "stream"); err != nil {
+			return err
+		}
+	}
+	return s.streamRunEvents(ctx, runID, fromSeq, openedRunVisitor(view, visit))
 }
 
 // CancelTurn implements connector.Connector — the transport-agnostic core of

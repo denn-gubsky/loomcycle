@@ -98,6 +98,9 @@ type Server struct {
 	// teamProgress — see Config.TeamProgress. Nil → a walk is read without it.
 	teamProgress func(ctx context.Context, run store.Run) *providers.TeamProgressInfo
 
+	// walkOpened — see Config.WalkOpened.
+	walkOpened func(ctx context.Context, run store.Run, what string) error
+
 	// queuePosition reports where a queued run waits — see Config.QueuePosition.
 	// Nil → a queued run is read without a position.
 	queuePosition func(agentID string) (position int, reason string, ok bool)
@@ -224,6 +227,10 @@ type Config struct {
 	// TeamProgress returns where a team walk is and its loop counts, nil for
 	// any other run. Used by GetAgent and GetRun. Nil → the field is left unset.
 	TeamProgress func(ctx context.Context, run store.Run) *providers.TeamProgressInfo
+	// WalkOpened records a read of what was said in a run somebody else
+	// started, allowed by an `open walk:` rule (http.Server.RecordWalkOpened).
+	// Nil → such a read is refused.
+	WalkOpened func(ctx context.Context, run store.Run, what string) error
 	// QueuePosition reports where a QUEUED run waits on this replica: its place
 	// (1 = next to start) and why ("user_cap" | "global_cap"); ok=false when
 	// this replica holds no wait for the run. The run semaphore's Position,
@@ -246,6 +253,7 @@ func New(cfg Config) *Server {
 		liveRun:           cfg.RunLive,
 		heldReview:        cfg.HeldReview,
 		teamProgress:      cfg.TeamProgress,
+		walkOpened:        cfg.WalkOpened,
 		queuePosition:     cfg.QueuePosition,
 		authToken:         cfg.AuthToken,
 		principalResolver: cfg.PrincipalResolver,
@@ -351,7 +359,7 @@ func (s *Server) GetAgent(ctx context.Context, req *loomcyclepb.GetAgentRequest)
 		return nil, status.Errorf(codes.NotFound, "no run found for agent_id %q", agentID)
 	}
 	_, live := s.cancelReg.Get(agentID)
-	return withholdUnless(view, s.singleRunProto(ctx, run, live)), nil
+	return s.viewed(ctx, view, run, s.singleRunProto(ctx, run, live))
 }
 
 // GetRun mirrors HTTP's GET /v1/runs/{run_id}: GetAgent addressed by the run
@@ -381,7 +389,7 @@ func (s *Server) GetRun(ctx context.Context, req *loomcyclepb.GetRunRequest) (*l
 	if view == walkaccess.Hidden || !s.runTree(ctx).ReachesKnown(runLink(run)) {
 		return nil, status.Errorf(codes.NotFound, "no run found for run_id %q", runID)
 	}
-	return withholdUnless(view, s.singleRunProto(ctx, run, s.runLive(run))), nil
+	return s.viewed(ctx, view, run, s.singleRunProto(ctx, run, s.runLive(run)))
 }
 
 // runLive reports whether THIS run is in flight. The injected check (HTTP's
@@ -395,10 +403,33 @@ func (s *Server) runLive(run store.Run) bool {
 	return ok && e.RunID == run.ID
 }
 
+// viewed is the answer to a read of one run: withheld where view says so, and
+// recorded when a rule opens a run somebody else started.
+func (s *Server) viewed(ctx context.Context, view walkaccess.View, run store.Run, a *loomcyclepb.Agent) (*loomcyclepb.Agent, error) {
+	if view == walkaccess.Open {
+		if err := s.recordWalkOpened(ctx, run, "run"); err != nil {
+			return nil, err
+		}
+	}
+	return withholdUnless(view, a), nil
+}
+
+// recordWalkOpened writes the audit record of a read of what was said in a run
+// somebody else started. An error means that the content must not be served.
+func (s *Server) recordWalkOpened(ctx context.Context, run store.Run, what string) error {
+	if s.walkOpened == nil {
+		return status.Error(codes.Unavailable, "reads of another person's run cannot be recorded here")
+	}
+	if err := s.walkOpened(ctx, run, what); err != nil {
+		return status.Error(codes.Unavailable, err.Error())
+	}
+	return nil
+}
+
 // withholdUnless leaves out what was said in a run the caller may not read in
 // full: one another person started, shown because a rule grants its walk.
 func withholdUnless(view walkaccess.View, a *loomcyclepb.Agent) *loomcyclepb.Agent {
-	if view != walkaccess.Full {
+	if view == walkaccess.Row {
 		a.Result, a.Spec, a.Draft, a.HeldReview, a.Error = nil, nil, nil, nil, ""
 		a.StopReason = store.WithheldStopReason(store.RunStatus(a.Status), a.StopReason)
 		a.Content = walkaccess.Withheld
@@ -930,12 +961,30 @@ func (s *Server) GetTranscript(ctx context.Context, req *loomcyclepb.GetTranscri
 	// A token limited to certain agents reads only sessions whose runs are all
 	// in trees it could have started (sessionReachable); any other is the same
 	// NotFound.
-	if p, ok := auth.PrincipalFromContext(ctx); !auth.OwnedRowVisible(p, ok, sess.TenantID, sess.UserID) || !s.sessionReachable(ctx, sess) {
+	// A session that is not the caller's may hold runs of a walk a rule opens:
+	// their part of the conversation is served, and nothing else of it.
+	p, ok := auth.PrincipalFromContext(ctx)
+	own := auth.OwnedRowVisible(p, ok, sess.TenantID, sess.UserID)
+	opened, may, err := []store.Run(nil), map[string]bool(nil), error(nil)
+	if !own {
+		if opened, may, err = walkaccess.SessionRuns(ctx, s.store, sessionID); err != nil {
+			return nil, status.Errorf(codes.Internal, "store: %v", err)
+		}
+	}
+	if !own && len(opened) == 0 || !s.sessionReachable(ctx, sess) {
 		return nil, status.Errorf(codes.NotFound, "session %q not found", sessionID)
 	}
 	events, err := s.store.GetTranscript(ctx, sessionID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "store: %v", err)
+	}
+	if !own {
+		for _, run := range opened {
+			if err := s.recordWalkOpened(ctx, run, "transcript"); err != nil {
+				return nil, err
+			}
+		}
+		events = walkaccess.Events(events, may)
 	}
 	out := &loomcyclepb.Transcript{Events: make([]*loomcyclepb.TranscriptEvent, 0, len(events))}
 	for _, e := range events {

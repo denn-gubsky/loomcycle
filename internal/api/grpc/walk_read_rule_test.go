@@ -72,3 +72,66 @@ func TestGrpcWalkRead_ARuleShowsAColleaguesWalkWithoutItsContent(t *testing.T) {
 		t.Errorf("ListWalks with no rule = %v, %v; want none", list, err)
 	}
 }
+
+// With the verb open, the gRPC reads show what was said, recorded, and refuse
+// when the record cannot be made.
+func TestGrpcWalkOpen_ARuleShowsWhatWasSaidAndRecordsIt(t *testing.T) {
+	adapter, st := tenantTestServer(t)
+	ctx := context.Background()
+	walk := seedLabelledWalk(t, st, "acme", "alice", "dev", "p_81")
+	run, err := st.GetRun(ctx, walk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later, err := st.CreateRun(ctx, run.SessionID, store.RunIdentity{AgentID: "a_later", UserID: "alice", TenantID: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []struct{ run, typ, text string }{
+		{walk, "system_prompt", "MEMORY"}, {walk, "prompt_snapshot", "MEMORY"}, {walk, "text", "said"}, {later.ID, "text", "PRIVATE"},
+	} {
+		if err := st.AppendEvent(ctx, e.run, e.typ, []byte(`{"text":"`+e.text+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.FinishRun(ctx, walk, store.RunCompleted, "", store.Usage{Result: json.RawMessage(`{"final_text":"the answer"}`)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	as := func(verb string) context.Context {
+		eff, err := authz.Compile(authz.Input{Subject: authz.Subject{TenantID: "acme", ID: "bob"}, Now: time.Now(),
+			ACLs: map[string]authz.ACLVersion{"l": {Version: 1, ACL: authz.ACL{Name: "l", Rules: []authz.Rule{
+				{Effect: authz.Allow, Actions: []string{verb}, Resources: []string{"walk:project/p_81"}}}}}},
+			Bindings: []authz.Binding{{ACL: "l", SubjectKind: authz.SubjectTenant}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsRead}, Effective: eff})
+	}
+	transcript := &loomcyclepb.GetTranscriptRequest{SessionId: run.SessionID}
+
+	if _, err := adapter.GetTranscript(as("open"), transcript); status.Code(err) != codes.Unavailable {
+		t.Errorf("GetTranscript with no recorder: %v, want Unavailable", err)
+	}
+	if _, err := adapter.GetRun(as("open"), &loomcyclepb.GetRunRequest{RunId: walk}); status.Code(err) != codes.Unavailable {
+		t.Errorf("GetRun with no recorder: %v, want Unavailable", err)
+	}
+	var reads []string
+	adapter.walkOpened = func(_ context.Context, r store.Run, what string) error {
+		reads = append(reads, what+" "+r.ID)
+		return nil
+	}
+	tr, err := adapter.GetTranscript(as("open"), transcript)
+	if err != nil || len(tr.GetEvents()) != 1 || !strings.Contains(string(tr.GetEvents()[0].GetPayload()), "said") {
+		t.Errorf("GetTranscript = %v, %v; want the walk's own words alone", tr, err)
+	}
+	one, err := adapter.GetRun(as("open"), &loomcyclepb.GetRunRequest{RunId: walk})
+	if err != nil || one.GetContent() != "" || !strings.Contains(string(one.GetResult()), "the answer") {
+		t.Errorf("GetRun = %v, %v; want it whole", one, err)
+	}
+	if got := strings.Join(reads, ","); got != "transcript "+walk+",run "+walk {
+		t.Errorf("recorded %q", got)
+	}
+	if _, err := adapter.GetTranscript(as("read"), transcript); status.Code(err) != codes.NotFound {
+		t.Errorf("GetTranscript with read alone: %v, want NotFound", err)
+	}
+}

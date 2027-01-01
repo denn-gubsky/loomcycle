@@ -387,6 +387,24 @@ in, which runs wait for a person, the tokens and the cost. Such a row says
 transcript, the prompts and a run's own event stream stay closed, and nobody can steer,
 cancel, answer or review another person's walk this way.
 
+To let the group also read what was said, write `open` beside `read`, or instead of it, since
+`open` includes `read`:
+
+```yaml
+      - { effect: allow, actions: [read, open], resources: ["walk:project/p-17"] }
+```
+
+Reading such a run alone then returns its input, final text, draft, held answer and error,
+and the transcript and the event stream of every run in the walk can be read. Each of these
+reads is an audit record, `walk_opened`.
+
+- **A conversation can hold personal data.** An agent that reads the memory of the person who
+  started the walk may quote it, and `open` shows that to everybody in the group. Give `read`
+  when people only need to see where the work stands.
+- The prompt a run was built with stays closed, because the starter's memory can be written
+  into it. So do the files a run made and the runs somebody started outside the walk, even in
+  the same session.
+
 - `walk:project/*` covers every value of the label and `walk:*` every walk that has a label.
   A walk without labels is never shown.
 - When a walk has several labels, one allow is enough, and a deny on any of them refuses.

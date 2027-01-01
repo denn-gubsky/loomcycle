@@ -60,14 +60,16 @@ A team walk's ops ask the team: TeamDef `run` needs `run team:<name>` (of its `d
 
 ## Showing a colleague's walks
 
-A person reads only the runs they started. `read walk:<label>/<value>` is the one exception: it shows the team walks that carry the label, and the runs in them, as rows without their content (`"content": "withheld"`; no result, spec, draft, error text or held answer). `walk:project/*` covers every value and `walk:*` every labelled walk.
+A person reads only the runs they started. A rule on `walk:<label>/<value>` is the one exception. The verb `read` shows the team walks that carry the label, and the runs in them, as rows without their content (`"content": "withheld"`; no result, spec, draft, error text or held answer). The verb `open` includes `read` and also shows what was said: that content on a single-run read, the session transcript and the run's event stream. `walk:project/*` covers every value and `walk:*` every labelled walk.
 
 - It holds only by an explicit allow, in every rollout mode (`compat`, `shadow` and `enforce`), and no member baseline has it. The tenant operator already reads its tenant's walks.
-- Each label of a walk is one question. One allow is enough, and a deny on any label refuses.
+- Each label of a walk is one question. One allow is enough, and a deny on any label refuses. A deny of `read` refuses `open` too; a deny of `open` alone leaves the rows.
 - A walk without labels, an ordinary run, another tenant's walk and every action on a run stay closed. An isolated member is never shown a colleague's walk, and a token's agent allowlist still applies.
 - In the selector, `/`, `*`, `?`, `%`, a space and every byte outside printable ASCII in a label value are written `%XX` with upper-case digits (`walk:area/legal%2Feu`). A selector written otherwise would match nothing, so it is refused.
-- It applies to `GET /v1/walks`, `GET /v1/runs?walk_id=`, `GET /v1/runs/{run_id}` and `GET /v1/agents/{agent_id}`, to `GET /v1/walks/stream`, and to their gRPC and MCP twins. A run's own event stream, transcripts and prompts are not opened.
-- An open stream of walks reads the rules again every 30 seconds, so a rule or a group membership taken away ends the view within a minute. If the rules cannot be read, only the caller's own walks are sent until they can be.
+- It applies to `GET /v1/walks`, `GET /v1/runs?walk_id=`, `GET /v1/runs/{run_id}` and `GET /v1/agents/{agent_id}`, to `GET /v1/walks/stream`, and to their gRPC and MCP twins. `open` adds `GET /v1/sessions/{id}/transcript` and `GET /v1/runs/{run_id}/stream`, with their twins. Of a session it shows only the runs that are in the walk.
+- An open stream of walks reads the rules again every 30 seconds, so a rule or a group membership taken away ends the view within a minute. If the rules cannot be read, only the caller's own walks are sent until they can be. A run's event stream checks its caller again in the same way, and ends.
+- `open` never shows the prompt a run was built with (the `system_prompt` and `prompt_snapshot` events, `GET /v1/runs/{run_id}/prompt`), which can hold the starter's memory. An agent may still quote that memory in what it says.
+- Each read of what was said is recorded before it is answered: the audit action `walk_opened`, with the reader as the actor, the starter as `target_subject`, the run as `target_name` and `run`, `transcript` or `stream` as `acl_action`. If the record cannot be written, the read is refused with `503 audit_unavailable` (gRPC `Unavailable`). List rows hold no text and are not recorded.
 
 An example is in [the teams guide](teams.md#finding-a-projects-walks).
 
