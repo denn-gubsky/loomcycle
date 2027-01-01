@@ -388,7 +388,7 @@ const teamDefInputSchema = `{
       "properties": {
         "entry":          {"type": "string", "description": "The entry state id."},
         "max_iterations": {"type": "integer", "description": "Cycle cap of every state without its own (0 = default). On fork, omit it to keep the parent's cap; send 0 to go back to the default."},
-        "states":         {"type": "array", "items": {"type": "object"}, "description": "State nodes: each is {state, handler:{kind, agent|agents, wait?, consolidator?, require_signal?, ...}, max_iterations?, on_exhausted?}. max_iterations: this state's own cycle cap instead of the team's; on_exhausted: the state a walk goes to when the cap is used up, instead of ending with iteration_cap. require_signal: true (consolidator and parallel states, and an agent state with a consolidator) fails the walk when the consolidator's answer has no \"signal: <edge>\" line, instead of advancing on success; set it on any state that approves work. handler.thread_as: \"untrusted\" (agent, parallel and consolidator states) attaches what was handed to the state after the prompt as fenced untrusted text, for the state's consolidator too, instead of putting it in the prompt; input_template may then not contain {{thread.output}}. An agent name is a global agent, or \"./<name>\" for one the team declares under local.agents. A starter handler instead carries source ({channel} or {kind:\"document\", path, scope?}), fanout ({agent|agents, per: message|chunk|once, max}), prompt, sink and binds. An input state may set publish ({channel}) to publish the walk's input to that channel as a JSON value; a channel state may set payload:\"raw\" to publish its input as a JSON value instead of the {state, output} envelope. Replaces the parent's states wholesale."},
+        "states":         {"type": "array", "items": {"type": "object"}, "description": "State nodes: each is {state, handler:{kind, agent|agents, wait?, consolidator?, require_signal?, ...}, max_iterations?, on_exhausted?, board_status?}. board_status: what a board-bound walk writes to its chunk's status in this state, and resumes here from, instead of the state id; states may share one, and a walk then resumes at the first listed. max_iterations: this state's own cycle cap instead of the team's; on_exhausted: the state a walk goes to when the cap is used up, instead of ending with iteration_cap. require_signal: true (consolidator and parallel states, and an agent state with a consolidator) fails the walk when the consolidator's answer has no \"signal: <edge>\" line, instead of advancing on success; set it on any state that approves work. handler.thread_as: \"untrusted\" (agent, parallel and consolidator states) attaches what was handed to the state after the prompt as fenced untrusted text, for the state's consolidator too, instead of putting it in the prompt; input_template may then not contain {{thread.output}}. An agent name is a global agent, or \"./<name>\" for one the team declares under local.agents. A starter handler instead carries source ({channel} or {kind:\"document\", path, scope?}), fanout ({agent|agents, per: message|chunk|once, max}), prompt, sink and binds. An input state may set publish ({channel}) to publish the walk's input to that channel as a JSON value; a channel state may set payload:\"raw\" to publish its input as a JSON value instead of the {state, output} envelope. Replaces the parent's states wholesale."},
         "transitions":    {"type": "array", "items": {"type": "object"}, "description": "Edges: each is {from, to, on, max_takes?, on_exhausted?}. max_takes: how often one walk may take the edge; selected once more, the walk goes to the state on_exhausted names, or ends with status transition_cap (interrupt_on_cap asks a person first). Replaces the parent's transitions wholesale."},
         "colors":         {"type": "object", "description": "Presentation-only fills/edge colours. Excluded from the content hash."},
         "hooks":          {"type": "object", "description": "The walk's own hooks: {run_end: [entry, ...]}, fired when the walk ends. A state's handler may also carry hooks / tool_hooks, added to every run it starts."},
@@ -406,7 +406,7 @@ const teamDefInputSchema = `{
     "highlight_state": {"type": "string", "description": "render_diagram: optionally mark this state (e.g. a chunk's current state) with a bold outline."},
     "input":          {"type": "string", "description": "run: the initial input handed to the entry state's agent (the task/prompt the team works on)."},
     "vars":           {"type": "object", "additionalProperties": {"type": "string"}, "description": "run (optional): values for this walk's variables, name → text, read by the team's prompts as ${var.<name>}. Only a name the team's definition declares in its vars is accepted; any other is refused before anything runs, with the declared names. A value given here replaces the team's default for this walk; a vars state, a capture or a starter's binds may still overwrite it as the walk runs. Literal text: never expanded, no {{ or }}, at most 4096 bytes."},
-    "board_chunk_id": {"type": "string", "description": "run (optional): bind the walk to a Document chunk task board. Each state transition persists chunk.status = the current team state (durable progress), and a later run RESUMES from the persisted status. Omit for an ephemeral run (default)."},
+    "board_chunk_id": {"type": "string", "description": "run (optional): bind the walk to a Document chunk task board. Each state transition persists chunk.status = the current team state, or that state's board_status (durable progress), and a later run RESUMES from the persisted status. Omit for an ephemeral run (default)."},
     "board_scope":    {"type": "string", "enum": ["agent","user","tenant"], "description": "run (optional): the Document scope of board_chunk_id (default user). tenant needs the tenant grant in memory_scopes and in sql_scopes, as the Document tool does."},
     "idempotency_key": {"type": "string", "description": "run (optional): makes starting this walk safe to retry. 1 to 200 characters of [A-Za-z0-9:._-]. A second run with the same key, from the same tenant and user, starts nothing and answers with the walk the key already holds, marked deduplicated: true — its run_id and status, and its final_state and final_output once it has ended. A retry of a walk still running is answered at once in every mode; it does not wait for the walk. The answer has no steps: read the walk's member runs for those. The rest of the request is not compared. Not with board_chunk_id (a board-bound walk resumes its stored position) or mode poll."},
     "interrupt_on_cap": {"type": "boolean", "description": "run (optional): when a state hits its iteration cap, or a transition its max_takes, and it declares no on_exhausted, ask a human (Interruption) whether to continue / reroute:<state> / abort instead of returning the iteration_cap or transition_cap outcome. continue gives a state a fresh window and a transition one more take. An unanswered/timed-out/declined ask aborts (still terminates). Default false."},
@@ -1752,9 +1752,9 @@ func (t *TeamDef) runAdmit(ctx context.Context, in teamDefInput, w *teamWalk) (b
 		if gerr != nil {
 			return true, errResult(fmt.Sprintf("run: board: %s", gerr)), nil
 		}
-		if ok && status != "" {
-			if _, known := teamgraph.StateByID(def, status); known {
-				resumedFrom = status
+		if ok {
+			if st, known := teamgraph.StateOnBoard(def, status); known {
+				resumedFrom = st.ID
 			}
 		}
 	}
@@ -1952,7 +1952,11 @@ func (t *TeamDef) runWalkOptions(in teamDefInput, w *teamWalk) {
 			task.State = resumedFrom
 		}
 		opts = append(opts, teamrun.OnEnterState(func(c context.Context, state string) error {
-			if serr := t.Board.SetChunkStatus(c, boardScope, in.BoardChunkID, state); serr != nil {
+			status := state
+			if st, known := teamgraph.StateByID(def, state); known {
+				status = st.StatusOnBoard()
+			}
+			if serr := t.Board.SetChunkStatus(c, boardScope, in.BoardChunkID, status); serr != nil {
 				return fmt.Errorf("board: %w", serr)
 			}
 			return nil

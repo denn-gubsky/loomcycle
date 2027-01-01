@@ -153,8 +153,8 @@ func TestRun_TurnCancelWhileItsCallWaitsTakesTheRunSlotBackBeforeItComputes(t *t
 	sink := newEventSink()
 	retuned := &slotProbeProvider{}
 	opts := turnCancelOpts(gated, []tools.Tool{noopTool{}}, q, armCh, sink)
-	opts.ReResolveOnOperatorTurn = func(context.Context) (providers.Provider, string, string, bool, error) {
-		return retuned, "y", "", true, nil
+	opts.ReResolveOnOperatorTurn = func(context.Context) (*OperatorRoute, error) {
+		return &OperatorRoute{Provider: retuned, Model: "y"}, nil
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()

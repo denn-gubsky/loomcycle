@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -133,6 +134,63 @@ func TestEdit_OverCapFileIsRefusedUnchanged(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(root, "f.txt")); string(b) != "0123456789" {
 		t.Errorf("file changed to %q", b)
+	}
+}
+
+// growingFile is a file another writer appends to right after its size is
+// taken, counting what is then read of it.
+type growingFile struct {
+	*os.File
+	grow func()
+	read int
+}
+
+func (g *growingFile) Read(p []byte) (int, error) {
+	n, err := g.File.Read(p)
+	g.read += n
+	return n, err
+}
+
+func (g *growingFile) Stat() (fs.FileInfo, error) {
+	fi, err := g.File.Stat()
+	g.grow()
+	return fi, err
+}
+
+func TestReadCapped_AFileGrownAfterStatIsBounded(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		added   int
+		refused bool
+	}{
+		{"over the limit", 1 << 20, true},
+		{"one byte over", 91, true},
+		{"to the limit", 90, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "f.txt")
+			writeFile(t, p, "0123456789")
+			f, err := os.Open(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := &growingFile{File: f, grow: func() {
+				writeFile(t, p, strings.Repeat("x", 10+c.added))
+			}}
+			b, err := readCapped(g, 100)
+			if !c.refused {
+				if err != nil || len(b) != 10+c.added {
+					t.Fatalf("read %d bytes, %v", len(b), err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "exceeds limit 100") {
+				t.Fatalf("read %d bytes, %v; want a refusal", len(b), err)
+			}
+			if g.read > 101 {
+				t.Errorf("%d bytes read under a limit of 100", g.read)
+			}
+		})
 	}
 }
 

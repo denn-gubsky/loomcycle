@@ -19,12 +19,15 @@ Two limits decide whether a run waits:
   waiting for a slot. The run waits with reason `user_cap` until one of
   that user's runs ends.
 
-## The queue is fair across users
+## The queue is fair across tenants and users
 
-Waiting runs are served **round-robin across (tenant, user)**, FIFO
-within one user. When a slot frees, the next user in turn gets it, not
-the oldest request overall: a user who queued a burst of 20 runs first
-does not hold back a user who queued one run after them. A run that was
+Waiting runs are served **round-robin across tenants, then across the
+users of the tenant whose turn it is**, FIFO within one user. When a slot
+frees, the next in turn gets it, not the oldest request overall: a user
+who queued a burst of 20 runs first does not hold back a user who queued
+one run after them, and a tenant with 500 users waiting gets as many
+slots as one with 5. Calls waiting for a busy provider take turns the
+same way. A run that was
 already admitted once (a run resumed after a pause or a restart, a run
 taking back the slot it lent while it waited for a busy provider) is
 served first. An idle chat that wakes is not: see "A run that waits for a
@@ -125,10 +128,12 @@ not get another user's new run refused.
 
 Such runs wait in the same round-robin queue as new runs, and take turns
 there with the same user's new runs. So once the runs that are served
-first have their slots, with N users waiting:
+first have their slots, with T tenants waiting and N users of yours among them:
 
-- each user gets one of every N slots that free;
-- a user's oldest woken run and oldest new run each start within 2N slots.
+- each tenant gets one of every T slots that free, and each of those N
+  users one of every T × N;
+- a user's oldest woken run and oldest new run each start within
+  2 × T × N slots.
 
 An interactive run counts against its user's cap until it ends, idle or
 working, also after its client has left. To free the place sooner than

@@ -624,7 +624,9 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	go func() {
 		defer cancelStream(nil)
 		defer close(out)
-		streamEvents(providers.NewEventStream(ctx, streamCtx, d.providerID, out), resp.Body, len(req.Tools) > 0, window.advertise, credSource, credScopeID)
+		stream := providers.NewEventStream(ctx, streamCtx, d.providerID, out)
+		defer stream.Recover(req.Model)
+		streamEvents(stream, resp.Body, len(req.Tools) > 0, window.advertise, credSource, credScopeID)
 	}()
 	return out, nil
 }

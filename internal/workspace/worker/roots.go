@@ -263,7 +263,7 @@ func (w *worker) removeOwnDir(id string) error {
 		w.logger().Error("refused to delete a workspace's folder", "workspace_id", id, "err", err)
 		return err
 	}
-	return os.RemoveAll(dir)
+	return removeDir(dir)
 }
 
 // removable is the last check before a workspace's folder is deleted: it

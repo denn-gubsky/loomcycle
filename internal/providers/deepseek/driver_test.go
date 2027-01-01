@@ -178,6 +178,16 @@ func TestIsThinkingModel(t *testing.T) {
 	}
 }
 
+func TestNonThinkingSibling_AnEffortHintAloneMakesAModelThink(t *testing.T) {
+	d := &Driver{}
+	if sib, dg := d.NonThinkingSibling("deepseek-chat", "high"); !dg || sib != "deepseek-chat" {
+		t.Errorf("NonThinkingSibling(deepseek-chat, high) = (%q, %v), want (deepseek-chat, true): the caller drops the hint", sib, dg)
+	}
+	if sib, dg := d.NonThinkingSibling("deepseek-chat", ""); dg {
+		t.Errorf("NonThinkingSibling(deepseek-chat, no effort) = (%q, true), want no downgrade", sib)
+	}
+}
+
 // TestNonThinkingSibling pins the exp7 R2 downgrade mapping: EVERY thinking-class
 // model maps to deepseek-chat (the -flash sibling is itself thinking-mode, so it
 // is never a safe target); a non-thinking model yields ("", false).
@@ -205,7 +215,7 @@ func TestNonThinkingSibling(t *testing.T) {
 		{"unknown-model", "", false},
 	}
 	for _, tc := range cases {
-		sib, dg := d.NonThinkingSibling(tc.model)
+		sib, dg := d.NonThinkingSibling(tc.model, "")
 		if dg != tc.wantDowngrade || sib != tc.wantSibling {
 			t.Errorf("NonThinkingSibling(%q) = (%q, %v), want (%q, %v)",
 				tc.model, sib, dg, tc.wantSibling, tc.wantDowngrade)

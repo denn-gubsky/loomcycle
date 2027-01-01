@@ -3969,7 +3969,9 @@ type ChannelStore interface {
 	// own committed value (never the operator-layer fallback that
 	// ChannelCommittedCursor may return) is rejected with
 	// ErrChannelCursorRegression so out-of-order acks from buggy agents
-	// can't rewind delivery.
+	// can't rewind delivery. Of two acks in flight at once the later
+	// cursor is what stays, in whichever order they commit; the older
+	// one answers nil or ErrChannelCursorRegression.
 	ChannelAck(ctx context.Context, tenantID, channel string, scope MemoryScope, scopeID, cursor string) error
 
 	// ChannelCommittedCursor returns the most recent cursor a

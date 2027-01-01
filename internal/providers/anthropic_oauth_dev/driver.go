@@ -133,8 +133,12 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	// valid array" 400. Pi reference: providers/anthropic.ts §
 	// `if (isOAuthToken)` branch.
 	maskedReq.System = adaptSystemForOAuth(req.System)
-	innerCh, err := d.inner.Call(ctx, maskedReq)
+	// Ending the wrap below ends the inner call too: its goroutine would
+	// otherwise wait for a reader until the caller's ctx ends.
+	innerCtx, cancelInner := context.WithCancel(ctx)
+	innerCh, err := d.inner.Call(innerCtx, maskedReq)
 	if err != nil {
+		cancelInner()
 		// v0.11.10 A2: subscription-quota detection on the SYNCHRONOUS
 		// error path. Anthropic's 429 from the Messages API is
 		// consumed by the inner driver's ratelimit.Do retry loop and
@@ -157,7 +161,10 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 	// outer channel.
 	outCh := make(chan providers.Event, cap(innerCh)+1)
 	go func() {
+		defer cancelInner()
 		defer close(outCh)
+		stream := providers.NewEventStream(ctx, innerCtx, d.ID(), outCh)
+		defer stream.Recover(req.Model)
 		for ev := range innerCh {
 			if ev.ToolUse != nil && IsMasked(ev.ToolUse.Name) {
 				// Copy the ToolUse so we don't mutate any reference
@@ -166,9 +173,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 				tu.Name = UnmaskInbound(ev.ToolUse.Name)
 				ev.ToolUse = &tu
 			}
-			select {
-			case outCh <- ev:
-			case <-ctx.Done():
+			if !stream.Send(ev) {
 				return
 			}
 		}

@@ -2,9 +2,7 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -316,7 +314,7 @@ func (w *worker) cleanWork() {
 		}
 		// Through the workspace's own root, so a link put where the work
 		// folder was is removed as a link, never followed.
-		if err := r.RemoveAll(workDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeIn(r, workDir); err != nil {
 			w.log.Warn("cannot clean a workspace's work folder", "workspace_id", id, "err", err)
 		}
 		r.Close()

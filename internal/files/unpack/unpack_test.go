@@ -4,7 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
 	"io/fs"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -42,15 +45,36 @@ var text = []byte("A chapter of plain text.\n")
 
 func TestRun_ZipDirectoryTooLargeIsRefusedBeforeLoading(t *testing.T) {
 	arc := zipArchive(t, zipEnt{name: "a.txt", body: text})
-	// Claim more records than the walk will load, in the end record.
-	i := bytes.LastIndex(arc, []byte("PK\x05\x06"))
-	arc[i+10], arc[i+11] = 0xfe, 0xff // 65534
-	if n, ok := zipDirectoryRecords(bytes.NewReader(arc), int64(len(arc))); !ok || n != 65534 {
-		t.Fatalf("records = %d %v", n, ok)
-	}
 	w := &walker{ctx: context.Background(), lim: DefaultLimits}
 	if err := w.walkZip(bytes.NewReader(zip64Claim(t, arc)), int64(len(zip64Claim(t, arc)))); err == nil || !strings.Contains(err.Error(), "more than") {
 		t.Errorf("walk = %v", err)
+	}
+}
+
+// archive/zip reads headers past the declared count and compares the two
+// modulo 65536, so a directory of 100 + 2*65536 entries may declare 100.
+func TestRun_ZipHoldingMoreThanItDeclaresIsRefusedBeforeLoading(t *testing.T) {
+	const declared, held = 100, 100 + 2*65536
+	hdr := make([]byte, 46)
+	copy(hdr, "PK\x01\x02")
+	arc := bytes.Repeat(hdr, held)
+	end := make([]byte, 22)
+	copy(end, "PK\x05\x06")
+	binary.LittleEndian.PutUint16(end[10:], declared)
+	binary.LittleEndian.PutUint32(end[12:], uint32(len(arc)))
+	arc = append(arc, end...)
+
+	w := &walker{ctx: context.Background(), lim: DefaultLimits}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	err := w.walkZip(bytes.NewReader(arc), int64(len(arc)))
+	runtime.ReadMemStats(&after)
+	var refused *Refusal
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "more than the 100000 entries") {
+		t.Errorf("walk = %v, want a refusal", err)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
+		t.Errorf("%d bytes allocated for a %d-byte archive, want at most 1 MiB", got, len(arc))
 	}
 }
 

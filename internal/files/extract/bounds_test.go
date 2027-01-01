@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"compress/flate"
 	"context"
+	"encoding/binary"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -88,6 +90,29 @@ func TestExtract_ZipBombRefused(t *testing.T) {
 		_, _, err := extractDOCX(t, zipOf(t, es...), Options{})
 		if !IsRefused(err) || !strings.Contains(err.Error(), "entries") {
 			t.Fatalf("err = %v, want an entry-count refusal", err)
+		}
+	})
+
+	t.Run("entry count understated", func(t *testing.T) {
+		// archive/zip reads headers past the declared count and compares the
+		// two modulo 65536; the refusal must come before it loads them.
+		hdr := make([]byte, 46)
+		copy(hdr, "PK\x01\x02")
+		arc := bytes.Repeat(hdr, 100+65536)
+		end := make([]byte, 22)
+		copy(end, "PK\x05\x06")
+		binary.LittleEndian.PutUint16(end[10:], 100)
+		binary.LittleEndian.PutUint32(end[12:], uint32(len(arc)))
+		arc = append(arc, end...)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := openZip(context.Background(), bytes.NewReader(arc), int64(len(arc)), nil)
+		runtime.ReadMemStats(&after)
+		if !IsRefused(err) || !strings.Contains(err.Error(), "entries") {
+			t.Errorf("err = %v, want an entry-count refusal", err)
+		}
+		if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
+			t.Errorf("%d bytes allocated for a %d-byte archive, want at most 1 MiB", got, len(arc))
 		}
 	})
 
