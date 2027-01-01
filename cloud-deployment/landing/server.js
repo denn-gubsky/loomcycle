@@ -42,6 +42,7 @@
 import express from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -170,8 +171,57 @@ function principalFor(email) {
   return { tenant: TENANT_PREFIX + createHash("sha256").update(e).digest("hex").slice(0, 12), subject: e };
 }
 
+// Security headers. The page keeps bearer tokens in a browser vault that any
+// script on this origin can open, so only the site's own scripts may run and no
+// other site may frame it. Everything that is not a page gets BASE_CSP.
+const BASE_CSP = "default-src 'none'; frame-ancestors 'none'";
+
+// scriptHashes lists the CSP hash of each inline <script> of a page. Browsers
+// hash the text after newline normalization.
+function scriptHashes(html) {
+  return [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)]
+    .map((m) => `'sha256-${createHash("sha256").update(m[1].replace(/\r\n?/g, "\n")).digest("base64")}'`);
+}
+
+// pageCSP is the policy for one HTML file. The site is bind-mounted and changes
+// without a restart, so the hashes come from the file as it is now, recomputed
+// when its mtime or size changes.
+const pageCSPs = new Map();
+function pageCSP(file, stat) {
+  const version = `${stat.mtimeMs}:${stat.size}`;
+  const known = pageCSPs.get(file);
+  if (known?.version === version) return known.csp;
+  const csp = [
+    "default-src 'none'",
+    // static.cloudflareinsights.com: the Web Analytics script Cloudflare adds at
+    // the edge (privacy.html names it); it reports to /cdn-cgi or to
+    // cloudflareinsights.com.
+    ["script-src 'self' https://static.cloudflareinsights.com", ...scriptHashes(readFileSync(file, "utf8"))].join(" "),
+    "connect-src 'self' https://cloudflareinsights.com",
+    // The markup uses style attributes throughout, which a hash cannot allow.
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src https://fonts.gstatic.com",
+    "img-src 'self'",
+    "media-src 'self'",
+    "form-action 'self'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+  pageCSPs.set(file, { version, csp });
+  return csp;
+}
+
 const app = express();
 app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.set({
+    "Content-Security-Policy": BASE_CSP,
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+  });
+  next();
+});
 app.set("trust proxy", true);
 app.use(express.json({ limit: "16kb" }));
 
@@ -948,7 +998,13 @@ app.get("/healthz", (req, res) => proxyGet(req, res, "/healthz"));
 app.get("/v1/config", (req, res) => proxyGet(req, res, "/v1/config"));
 
 // The static marketing site last (index at /, assets, range-served videos).
-app.use(express.static(WEB_ROOT, { index: "index.html", extensions: ["html"] }));
+app.use(express.static(WEB_ROOT, {
+  index: "index.html",
+  extensions: ["html"],
+  setHeaders(res, file, stat) {
+    if (file.endsWith(".html")) res.set("Content-Security-Policy", pageCSP(file, stat));
+  },
+}));
 
 // Express 5 hands a listen error (EADDRINUSE, EACCES) to this callback instead
 // of throwing it, so without the check the process logs "listening" and exits 0.
