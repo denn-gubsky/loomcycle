@@ -63,6 +63,9 @@ type teamContent struct {
 	// skill or schedule is a typed struct (see Local), so the bytes do not
 	// depend on key order or whitespace.
 	Local *Local `json:"local,omitempty"`
+	// WalkLimit is the walk group the team counts in. Last and omitempty, like
+	// the ones above, so a team without one keeps its recorded hash.
+	WalkLimit *WalkLimit `json:"walk_limit,omitempty"`
 }
 
 // Sign returns "sha256:" + the lowercase-hex SHA-256 of a TeamDef's canonical
@@ -79,6 +82,7 @@ func Sign(name string, d Definition) string {
 		Hooks:         d.Hooks,
 		Vars:          d.Vars,
 		Local:         localContent(d.Local),
+		WalkLimit:     d.WalkLimit,
 	})
 	if err != nil {
 		buf = []byte("{}")
