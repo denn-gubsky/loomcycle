@@ -196,21 +196,22 @@ func TestRun_ACallCutOffBeforeAFallbackIsCharged(t *testing.T) {
 	}
 }
 
-// TestRun_ACallThatFailsTheRunMidStreamIsCharged: a permanent mid-stream error
-// ends the run; the call it cut off is charged.
+// A permanent mid-stream error ends the run; the call it cut off is charged.
+// A stateful step goes through its own reader, and is charged too.
 func TestRun_ACallThatFailsTheRunMidStreamIsCharged(t *testing.T) {
-	prov := &tieredProvider{id: "anthropic", responses: [][]providers.Event{{
-		{Type: providers.EventText, Text: "starting..."},
-		providers.NewStreamProviderError("anthropic", 400, "anthropic 400: invalid_request_error").Event(),
-	}}}
-	var c charges
-	_, err, _ := runRecording(t, context.Background(), RunOptions{Provider: prov, Model: "m", ChargeEstimate: c.add})
-	if err == nil {
-		t.Fatal("run succeeded, want the permanent error to fail it")
-	}
-	if got := c.got(); len(got) != 1 || got[0] <= 0 {
-		t.Fatalf("charges = %v, want one estimate for the failed call", got)
-	}
+	forEachLoop(t, func(t *testing.T, l recoveryLoop) {
+		prov := &tieredProvider{id: "anthropic", responses: [][]providers.Event{
+			brokenStream(providers.NewStreamProviderError("anthropic", 400, "anthropic 400: invalid_request_error"))}}
+		var c charges
+		opts := RunOptions{Provider: prov, Model: "m", ChargeEstimate: c.add}
+		l.set(&opts)
+		if _, err, _ := runRecording(t, context.Background(), opts); err == nil {
+			t.Fatal("run succeeded, want the permanent error to fail it")
+		}
+		if got := c.got(); len(got) != 1 || got[0] <= 0 {
+			t.Fatalf("charges = %v, want one estimate for the failed call", got)
+		}
+	})
 }
 
 // TestRun_AFinishedCallIsNotCharged: a call that reaches done carries the
@@ -223,25 +224,5 @@ func TestRun_AFinishedCallIsNotCharged(t *testing.T) {
 	}
 	if got := c.got(); len(got) != 0 {
 		t.Fatalf("charges = %v, want none for a call that reported its usage", got)
-	}
-}
-
-// TestRun_Stateful_AStepCutOffMidStreamIsCharged: a stateful run's model call
-// goes through its own reader; a step a mid-stream error ends is charged too.
-func TestRun_Stateful_AStepCutOffMidStreamIsCharged(t *testing.T) {
-	prov := &tieredProvider{id: "anthropic", responses: [][]providers.Event{{
-		{Type: providers.EventText, Text: "starting..."},
-		providers.NewStreamProviderError("anthropic", 400, "anthropic 400: invalid_request_error").Event(),
-	}}}
-	var c charges
-	_, err, _ := runRecording(t, context.Background(), RunOptions{
-		Provider: prov, Model: "x", Dispatcher: tools.NewDispatcher(nil),
-		Segments: statefulTaskSegs(), Context: statefulCtx(nil), ChargeEstimate: c.add,
-	})
-	if err == nil {
-		t.Fatal("run succeeded, want the permanent error to fail it")
-	}
-	if got := c.got(); len(got) != 1 || got[0] <= 0 {
-		t.Fatalf("charges = %v, want one estimate for the failed step", got)
 	}
 }

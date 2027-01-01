@@ -779,92 +779,47 @@ func (p *actionScriptProvider) sawObservation(sub string) bool {
 	return false
 }
 
-// ⚠️ THE ACTION NAME WENT STRAIGHT TO THE DISPATCHER, UNCHECKED — and the worst
-// case of that is the model naming `emit_state`, which is not a tool at all but
-// the channel it is already speaking through. Reported from a live chat: the
-// operator saw `emit_state` / input {} / "tool not found: emit_state", an answer
-// that says the name was wrong and not one word about which names are right.
-func TestRun_Stateful_NamingEmitStateAsAnActionIsExplained(t *testing.T) {
-	echo := &echoTool{reply: "observed"}
-	prov := &actionScriptProvider{scripts: []string{
-		`{"reasoning":"confused","patch":{},"action":{"tool":"emit_state","input":{}}}`,
-		`{"patch":{"n":1},"done":true,"final":"done"}`,
-	}}
-	res, err := Run(context.Background(), RunOptions{
-		Provider: prov, Model: "x",
-		Tools:      []tools.Tool{echo},
-		Dispatcher: tools.NewDispatcher([]tools.Tool{echo}),
-		Segments:   statefulTaskSegs(),
-		Context:    statefulCtx(nil),
-		OnEvent:    func(providers.Event) {},
-	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if res.StopReason != "end_turn" {
-		t.Errorf("stop = %q; a bad action must not end the run", res.StopReason)
-	}
-	// The dispatcher must never have been asked — emit_state is not a tool, and
-	// "tool not found" is the answer this change exists to stop producing.
-	if echo.callCount() != 0 {
-		t.Errorf("a real tool ran for a bogus action name")
-	}
-	if !prov.sawObservation("is not an action") {
-		t.Errorf("the model was not told what emit_state is; observations: %v", prov.observed)
-	}
-	if !prov.sawObservation("`Echo`") {
-		t.Errorf("the correction does not name the tools the agent MAY use — an error that " +
-			"says only what was wrong leaves the model guessing")
-	}
-}
-
-// The general case: any name the agent was not offered is refused HERE, where
-// the offered set is known, rather than by a dispatcher that knows every tool
-// in the process and so can only say "not found".
-func TestRun_Stateful_AnUnofferedActionNamesTheAlternatives(t *testing.T) {
-	echo := &echoTool{reply: "observed"}
-	prov := &actionScriptProvider{scripts: []string{
-		`{"patch":{},"action":{"tool":"Bash","input":{}}}`,
-		`{"patch":{"n":1},"done":true,"final":"done"}`,
-	}}
-	if _, err := Run(context.Background(), RunOptions{
-		Provider: prov, Model: "x",
-		Tools:      []tools.Tool{echo},
-		Dispatcher: tools.NewDispatcher([]tools.Tool{echo}),
-		Segments:   statefulTaskSegs(),
-		Context:    statefulCtx(nil),
-		OnEvent:    func(providers.Event) {},
-	}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if echo.callCount() != 0 {
-		t.Errorf("an unoffered action reached the dispatcher")
-	}
-	if !prov.sawObservation("no tool named `Bash`") || !prov.sawObservation("`Echo`") {
-		t.Errorf("the refusal does not name the bad tool AND the available ones: %v", prov.observed)
-	}
-}
-
-// Non-vacuity for both: a VALID action still dispatches. A guard that refused
-// everything would pass the two tests above and break the loop entirely.
-func TestRun_Stateful_AValidActionStillRuns(t *testing.T) {
-	echo := &echoTool{reply: "observed"}
-	prov := &actionScriptProvider{scripts: []string{
-		`{"patch":{},"action":{"tool":"Echo","input":{}}}`,
-		`{"patch":{"n":1},"done":true,"final":"done"}`,
-	}}
-	if _, err := Run(context.Background(), RunOptions{
-		Provider: prov, Model: "x",
-		Tools:      []tools.Tool{echo},
-		Dispatcher: tools.NewDispatcher([]tools.Tool{echo}),
-		Segments:   statefulTaskSegs(),
-		Context:    statefulCtx(nil),
-		OnEvent:    func(providers.Event) {},
-	}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if echo.callCount() != 1 {
-		t.Errorf("a valid action ran %d time(s), want 1 — the guard refuses everything", echo.callCount())
+// The action a step names is checked HERE, where the offered set is known. A
+// dispatcher that knows every tool in the process can only say "not found":
+// the operator of a live chat saw "tool not found: emit_state" — the channel
+// the model was already speaking through — and not one word about which names
+// are right. A refusal is an observation the run goes on from.
+func TestRun_Stateful_ActionNames(t *testing.T) {
+	for _, tc := range []struct {
+		name, step string
+		runs       int
+		told       []string // what the model reads in the next step
+	}{
+		{"an offered tool runs", `{"patch":{},"action":{"tool":"Echo","input":{}}}`, 1, []string{"observed"}},
+		{"so does one nested in the patch", `{"patch":{"action":{"tool":"Echo","input":{}}}}`, 1, []string{"observed"}},
+		{"emit_state is not an action", `{"reasoning":"confused","patch":{},"action":{"tool":"emit_state","input":{}}}`, 0,
+			[]string{"is not an action", "`Echo`"}},
+		{"a tool it was not offered", `{"patch":{},"action":{"tool":"Bash","input":{}}}`, 0,
+			[]string{"no tool named `Bash`", "`Echo`"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			echo := &echoTool{reply: "observed"}
+			prov := &actionScriptProvider{scripts: []string{tc.step, `{"patch":{"n":1},"done":true,"final":"done"}`}}
+			res, err := Run(context.Background(), RunOptions{
+				Provider: prov, Model: "x",
+				Tools:      []tools.Tool{echo},
+				Dispatcher: tools.NewDispatcher([]tools.Tool{echo}),
+				Segments:   statefulTaskSegs(),
+				Context:    statefulCtx(nil),
+				OnEvent:    func(providers.Event) {},
+			})
+			if err != nil || res.StopReason != "end_turn" {
+				t.Fatalf("stop %q, err %v; a bad action must not end the run", res.StopReason, err)
+			}
+			if n := echo.callCount(); n != tc.runs {
+				t.Errorf("Echo ran %d time(s), want %d", n, tc.runs)
+			}
+			for _, want := range tc.told {
+				if !prov.sawObservation(want) {
+					t.Errorf("the model was not told %q: %v", want, prov.observed)
+				}
+			}
+		})
 	}
 }
 
@@ -2033,29 +1988,6 @@ func TestRun_Stateful_EmitStateAsTheActionWithAnAnswerEndsTheTurn(t *testing.T) 
 	}
 }
 
-// An emit_state action with NO answer is still the confused case it was, and
-// is still refused with the explanation.
-func TestRun_Stateful_EmitStateAsTheActionWithoutAnAnswerIsStillRefused(t *testing.T) {
-	prov := &actionScriptProvider{scripts: []string{
-		`{"patch":{},"action":{"tool":"emit_state","input":{}}}`,
-		`{"patch":{},"done":true,"final":"ok"}`,
-	}}
-	echo := &echoTool{reply: "observed"}
-	if _, err := Run(context.Background(), RunOptions{
-		Provider: prov, Model: "x",
-		Tools:      []tools.Tool{echo},
-		Dispatcher: tools.NewDispatcher([]tools.Tool{echo}),
-		Segments:   statefulTaskSegs(),
-		Context:    statefulCtx(nil),
-		OnEvent:    func(providers.Event) {},
-	}); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if !prov.sawObservation("is not an action") {
-		t.Errorf("an answerless emit_state action was not explained: %v", prov.observed)
-	}
-}
-
 // A stale answer from an earlier turn — carried in Σ by a run that predates the
 // lift — is removed the next time the model writes one there, rather than
 // being read back as something the run knows.
@@ -2105,28 +2037,6 @@ func TestRun_Stateful_ASchemaDeclaredFieldIsNotLifted(t *testing.T) {
 	}
 	if res.FinalText != "shipped" {
 		t.Errorf("final = %q, want the top-level answer", res.FinalText)
-	}
-}
-
-// A model that nests its next action in the patch still gets it run.
-func TestRun_Stateful_AnActionNestedInThePatchIsRun(t *testing.T) {
-	echo := &echoTool{reply: "observed"}
-	prov := &actionScriptProvider{scripts: []string{
-		`{"patch":{"action":{"tool":"Echo","input":{}}}}`,
-		`{"patch":{},"done":true,"final":"ok"}`,
-	}}
-	if _, err := Run(context.Background(), RunOptions{
-		Provider: prov, Model: "x",
-		Tools:      []tools.Tool{echo},
-		Dispatcher: tools.NewDispatcher([]tools.Tool{echo}),
-		Segments:   statefulTaskSegs(),
-		Context:    statefulCtx(nil),
-		OnEvent:    func(providers.Event) {},
-	}); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if echo.callCount() != 1 {
-		t.Errorf("tool ran %d time(s), want 1 — the nested action was dropped", echo.callCount())
 	}
 }
 
