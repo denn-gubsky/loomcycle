@@ -1149,7 +1149,7 @@ describe("the static site", () => {
 describe("security headers", () => {
   const directives = (r) => new Map((r.headers.get("content-security-policy") || "").split(";")
     .map((d) => d.trim().split(/\s+/)).map(([name, ...v]) => [name, v]));
-  const inlineHashes = (html) => [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+  const inlineHashes = (html) => [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)]
     .map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`);
 
   test("every answer forbids framing, sniffing and a referrer", async () => {
