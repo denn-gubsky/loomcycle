@@ -514,8 +514,10 @@ turn. The member then reads `awaited_state: "input"`, and:
 - if the state is armed for review, each answer is held for a verdict first, and
   the member parks once it is approved. Parking never skips a verdict.
 
-A parked member waits for as long as it takes, and its walk with it. To limit
-that, add `interactive_ttl_seconds` to the retune: when no message arrives within
+A parked member waits for as long as it takes, and its walk with it, except in a
+walk a channel subscription started: that one is cancelled 24 hours after it
+started ([Armed subscriptions](#armed-subscriptions--a-promoted-team-that-runs-itself)).
+To limit the wait yourself, add `interactive_ttl_seconds` to the retune: when no message arrives within
 it, the member is released as above. Its `stop_reason` is then `idle_timeout`,
 which tells a release nobody made from one a person did. The time starts again
 at each message, applies from the member's next park, and 0 removes it. The
@@ -724,8 +726,20 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
   message would drive the same failure every tick.
 - **Walks run side by side.** A replica runs up to 4 subscribed walks at once,
   of which one tenant has at most 2, and a team never has two. A walk with no
-  place waits for one. A walk that waits for a person keeps its place for as long
-  as it waits, so a tenant with two such walks starts no other until one ends.
+  place waits for one. A walk that waits for a person keeps its place while it
+  waits, so a tenant with two such walks starts no other until one ends.
+- **A subscribed walk is cancelled 24 hours after it started**, time spent
+  parked or paused included, and gives up its place. Its members' runs are
+  cancelled with it. ⚠️ If it had not acknowledged its message yet, a later sweep
+  **runs the whole wave again, and it is billed again**; its failed results have
+  gone to the sink. With the default `after_results` that is a walk still in its
+  Starter, one with a member parked or held for review there included. A walk
+  past its Starter, or with `ack: after_read`, has acknowledged the message, so
+  it is not run again. Answer within a day, or set `interactive_ttl_seconds`.
+- **Each walk pins a database connection until it ends** in a cluster without
+  `cluster.session_lock: lease`, so 4 walks hold 4. Their members' runs pin none,
+  but need connections from the same pool to record their work: a small
+  `storage.pg_max_open_conns` (about 4 to 6) can run out. Raise it, or use `lease`.
 - The sweep runs every 15 seconds: the worst-case latency between a message
   landing and its wave starting, when there is a place for the walk.
 

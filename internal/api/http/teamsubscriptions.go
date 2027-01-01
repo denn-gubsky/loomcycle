@@ -229,6 +229,7 @@ func (s *Server) driveTeamSubscription(ctx context.Context, sub teamSubscription
 			return err
 		}
 		started = true
+		slog.Info("team-subscriptions: starting a walk", "tenant", sub.TenantID, "team", sub.Name)
 		return s.runSubscribedTeam(c, sub)
 	}
 	// No cluster coordinator = single process; drive it directly. A
@@ -530,6 +531,10 @@ func (s *Server) runSubscribedTeam(ctx context.Context, sub teamSubscription) er
 		s.subBackoff.record(sub.DefID, err)
 		return err
 	}
+	// The walk returns only once every run below it has ended, so its place, its
+	// team and the lock are still held while a cancelled one winds down.
+	walkCtx, stopLimit := s.subDrives.limitWalk(walkCtx, sub)
+	defer stopLimit()
 	res, err := s.TeamDef(walkCtx, input)
 	if err != nil {
 		s.subBackoff.record(sub.DefID, err)

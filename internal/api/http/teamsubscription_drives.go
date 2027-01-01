@@ -2,12 +2,17 @@ package http
 
 import (
 	"context"
+	"log/slog"
 	"sync"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/cancel"
 )
 
 // At most this many subscribed walks run at once on a replica, and half as
-// many of one tenant's. A walk may wait for a person for as long as it takes,
-// so without the second bound one tenant's walks could hold every place.
+// many of one tenant's. A walk may wait for a person for up to
+// maxSubscribedWalkAge, so without the second bound one tenant's walks could
+// hold every place.
 //
 // Small on purpose: without `cluster.session_lock: lease`, each walk in a
 // cluster pins a database connection until it ends (coord.AdvisoryLock).
@@ -15,6 +20,18 @@ const (
 	maxSubscribedWalks          = 4
 	maxSubscribedWalksPerTenant = maxSubscribedWalks / 2
 )
+
+// maxSubscribedWalkAge is how long a subscribed walk may run before it is
+// cancelled. Nobody started it, so nobody may notice that it will never end,
+// and two tenants with two such walks each would hold every place for good.
+//
+// Its age, time parked or paused included. Long on purpose: a walk cancelled
+// before its source is acked is run, and billed, all over again.
+const maxSubscribedWalkAge = 24 * time.Hour
+
+// errSubscribedWalkTooOld ends the walk and the runs below it as cancelled,
+// with this reason on their rows, as an operator's cancel of the walk does.
+var errSubscribedWalkTooOld = cancel.CauseWithReason("subscribed walk reached its 24 hour limit")
 
 // subscriptionDrives is what this replica's sweeps share: which teams are
 // being driven, and the places their walks take. The zero value works, for the
@@ -28,6 +45,28 @@ type subscriptionDrives struct {
 	teams   map[string]bool          // driven or waiting for a place, by team
 	places  chan struct{}            // every walk's
 	tenants map[string]chan struct{} // one tenant's
+
+	// after is time.AfterFunc when nil; a test sets it before the first sweep.
+	after func(d time.Duration, f func()) (stop func() bool)
+}
+
+// limitWalk returns the ctx one walk of sub runs under, cancelled once the walk
+// is maxSubscribedWalkAge old. The caller calls stop when the walk has ended.
+func (d *subscriptionDrives) limitWalk(ctx context.Context, sub teamSubscription) (_ context.Context, stop func()) {
+	ctx, cancelWalk := context.WithCancelCause(ctx)
+	after := d.after
+	if after == nil {
+		after = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
+	}
+	stopTimer := after(maxSubscribedWalkAge, func() {
+		slog.Warn("team-subscriptions: cancelling a walk that reached its time limit",
+			"tenant", sub.TenantID, "team", sub.Name, "limit", maxSubscribedWalkAge)
+		cancelWalk(errSubscribedWalkTooOld)
+	})
+	return ctx, func() {
+		stopTimer()
+		cancelWalk(nil)
+	}
 }
 
 // claim reports whether the team is free to drive, and marks it driven until

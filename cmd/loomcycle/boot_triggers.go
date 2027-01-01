@@ -243,13 +243,8 @@ func (b *boot) startTeamSubscriptions() {
 					// walk may wait hours for a person. Each sweep passes over
 					// the teams an earlier one still drives.
 					safego.Go(bgCtx, "team_subscriptions.sweeper", func() {
-						started, err := srv.SweepTeamSubscriptions(bgCtx)
-						if err != nil {
+						if _, err := srv.SweepTeamSubscriptions(bgCtx); err != nil {
 							slog.Error("team-subscriptions: sweep failed", "err", err)
-							return
-						}
-						if started > 0 {
-							slog.Info("team-subscriptions: started walks", "walks", started)
 						}
 					})
 				}
