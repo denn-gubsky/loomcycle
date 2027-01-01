@@ -50,6 +50,8 @@ const dynamicMarker = "[redacted:credential]"
 type Redactor struct {
 	replacer *strings.Replacer // Tier A: exact env-value → [redacted:NAME]; nil if none
 	patterns []patternRule     // Tier B: nil when patterns are disabled
+	// multiline holds Tier A's values that span lines (EndsInsideValue).
+	multiline []string
 	// Tier C: mask signed-URL credential query values. Set by
 	// WithSignedURLParams, never by New, so only an at-rest redactor has it.
 	signedURLs bool
@@ -375,6 +377,9 @@ func New(secrets map[string]string, withPatterns bool) *Redactor {
 		pairs := make([]string, 0, len(kvs)*2)
 		for _, e := range kvs {
 			pairs = append(pairs, e.val, "[redacted:"+e.name+"]")
+			if spansLines(e.val) {
+				r.multiline = append(r.multiline, e.val)
+			}
 		}
 		r.replacer = strings.NewReplacer(pairs...)
 	}
@@ -457,6 +462,33 @@ func (r *Redactor) Enabled() bool {
 		return true
 	}
 	return r.dyn.held()
+}
+
+// EndsInsideValue reports whether s, which ends with a line break, ends part
+// way through a known value that spans lines. Text masked a piece at a time
+// must not be cut there: neither piece would match the value.
+func (r *Redactor) EndsInsideValue(s string) bool {
+	if r == nil {
+		return false
+	}
+	return endsInside(s, r.multiline) || endsInside(s, r.dyn.multilineValues())
+}
+
+func endsInside(s string, values []string) bool {
+	for _, v := range values {
+		for i := 0; i < len(v)-1; i++ {
+			if v[i] == '\n' && strings.HasSuffix(s, v[:i+1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// spansLines reports whether v has text after a line break.
+func spansLines(v string) bool {
+	i := strings.IndexByte(v, '\n')
+	return i >= 0 && i < len(v)-1
 }
 
 // String returns s with every recognised secret masked. The exact tiers run
