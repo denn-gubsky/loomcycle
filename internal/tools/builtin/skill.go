@@ -85,16 +85,17 @@ type SkillTool struct {
 const skillInputSchema = `{
   "type": "object",
   "properties": {
-    "op": {"type": "string", "enum": ["invoke", "list"], "description": "invoke (default) loads a skill body by name; list enumerates the skills this agent may use."},
-    "name": {"type": "string", "description": "op=invoke: the skill name to load (supports /-grouped names like doc/redactor). A skill your team declares for its own agents is named ./<name>, as op=list shows it."},
+    "op": {"type": "string", "enum": ["invoke", "list", "unload"], "description": "invoke (default) loads a skill body by name; list enumerates the skills this agent may use and marks the loaded ones; unload takes a loaded skill's text out of your context."},
+    "name": {"type": "string", "description": "op=invoke: the skill name to load (supports /-grouped names like doc/redactor). A skill your team declares for its own agents is named ./<name>, as op=list shows it. op=unload: the loaded skill to take out, by the name you loaded it with."},
     "pattern": {"type": "string", "description": "op=list: optional /-glob filter (e.g. doc/*, marketing/**)."}
   },
   "additionalProperties": false
 }`
 
 const skillDescription = `Discover and load domain-specific instruction sets (skills) on demand. ` +
-	`op=list enumerates the skills you may use (optionally filtered by a /-glob pattern); ` +
-	`op=invoke (the default when only a name is given) loads a named skill's body as the tool_result. ` +
+	`op=list enumerates the skills you may use (optionally filtered by a /-glob pattern) and marks the ones loaded now; ` +
+	`op=invoke (the default when only a name is given) loads a named skill's body as the tool_result; ` +
+	`op=unload replaces a loaded skill's text in your context with a one-line note once you no longer need its instructions. ` +
 	`Skills you may access are governed by the agent's skills: allowlist; a skill's tools must be a subset of yours (refusals are surfaced as is_error). ` +
 	`Full guide (on-demand model, skills: allowlist, /-grouping, authoring): call Context op=help topic=skills.`
 
@@ -143,8 +144,10 @@ func (s *SkillTool) Execute(ctx context.Context, input json.RawMessage) (tools.R
 		return s.execList(ctx, policy, strings.TrimSpace(in.Pattern))
 	case "invoke":
 		return s.execInvoke(ctx, policy, strings.TrimSpace(in.Name))
+	case "unload":
+		return s.execUnload(ctx, strings.TrimSpace(in.Name))
 	default:
-		return errValidation(fmt.Sprintf("Skill: unknown op %q (want \"invoke\" or \"list\")", op), ""), nil
+		return errValidation(fmt.Sprintf("Skill: unknown op %q (want \"invoke\", \"list\" or \"unload\")", op), ""), nil
 	}
 }
 
@@ -179,6 +182,48 @@ func (s *SkillTool) execInvoke(ctx context.Context, policy tools.SkillPolicyValu
 		), "Use another skill, or ask an operator to grant this agent those tools."), nil
 	}
 	return tools.Result{Text: body}, nil
+}
+
+// skillUnloadAnswer is op=unload's result.
+type skillUnloadAnswer struct {
+	Name     string `json:"name"`
+	Unloaded bool   `json:"unloaded"`
+	// Applied says when the text leaves: "next_call" or "deferred".
+	Applied    string `json:"applied,omitempty"`
+	FreedChars int    `json:"freed_chars,omitempty"`
+	Note       string `json:"note"`
+}
+
+// execUnload takes a loaded skill's text out of the run's context (RFC JN).
+// It needs no allowlist check: it reaches only what this run's own invoke
+// calls returned, and a skill that never loaded has nothing to take.
+func (s *SkillTool) execUnload(ctx context.Context, name string) (tools.Result, error) {
+	if name == "" {
+		return errValidation("missing required field: name", "Pass `name`: a skill op=list marks as loaded."), nil
+	}
+	if tools.IsOffRunPlane(ctx) || tools.RunID(ctx) == "" {
+		return errBusiness("op=unload is available only inside an agent run", "Only an agent can unload a skill from its own context; there is none here."), nil
+	}
+	u := tools.SkillUnloaderOf(ctx)
+	if u == nil {
+		return errValidation("unload is not available for this run: it keeps no tool-result history a skill could be taken out of (context.mode stateful, a code-js agent)",
+			"Continue without unloading."), nil
+	}
+	o := u.UnloadSkill(name)
+	out := skillUnloadAnswer{Name: name, Unloaded: o.Results > 0, Applied: o.Applied, FreedChars: o.Chars}
+	switch {
+	case o.Results > 0 && o.Applied == "deferred":
+		out.Note = "Accepted. The text is replaced by a note at a later moment that does not waste the prompt cache; until then it is still in your context. Treat the skill's instructions as no longer applying from now."
+	case o.Results > 0:
+		out.Note = "Accepted. The text is replaced by a note before your next model call. Load the skill again with op=invoke if you need it."
+	case o.Pending > 0:
+		out.Note = "An unload of this skill is already accepted and waits for its moment; nothing more to do."
+	case o.TooSmall > 0:
+		out.Note = "Left in context: the skill is shorter than the note that would replace it."
+	default:
+		out.Note = "Nothing to unload: no text of this skill is in your context. It was never loaded in this run, was unloaded already, or left with a compaction."
+	}
+	return okJSON(out)
 }
 
 // execInvokeTeamSkill loads a skill the caller's team declares for its own
@@ -252,6 +297,11 @@ func (s *SkillTool) execList(ctx context.Context, policy tools.SkillPolicyValue,
 	type skillEntry struct {
 		Name        string `json:"name"`
 		Description string `json:"description,omitempty"`
+		// Loaded: the skill's text is in the run's context now, LoadedChars of
+		// it; UnloadPending while an accepted op=unload has not replaced it yet.
+		Loaded        bool `json:"loaded,omitempty"`
+		LoadedChars   int  `json:"loaded_chars,omitempty"`
+		UnloadPending bool `json:"unload_pending,omitempty"`
 	}
 	out := make([]skillEntry, 0, len(catalog))
 	for n, d := range catalog {
@@ -280,6 +330,17 @@ func (s *SkillTool) execList(ctx context.Context, policy tools.SkillPolicyValue,
 				continue
 			}
 			out = append(out, skillEntry{Name: n, Description: sk.Description})
+		}
+	}
+	if u := tools.SkillUnloaderOf(ctx); u != nil {
+		loaded := map[string]tools.LoadedSkill{}
+		for _, l := range u.LoadedSkills() {
+			loaded[l.Name] = l
+		}
+		for i := range out {
+			if l, ok := loaded[out[i].Name]; ok {
+				out[i].Loaded, out[i].LoadedChars, out[i].UnloadPending = true, l.Chars, l.UnloadPending
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
