@@ -58,7 +58,7 @@ func cloneTree(ctx context.Context, src, dst string, budget int64) (copyResult, 
 		return copyResult{}, err
 	}
 	defer r.Close()
-	if err := r.RemoveAll(workDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := removeIn(r, workDir); err != nil {
 		return copyResult{}, err
 	}
 	// The top folder of a clone keeps its source's mode; the worker must
@@ -245,21 +245,62 @@ func fillFile(f, in *os.File, room int64, reflink bool) (int64, error) {
 	return n, nil
 }
 
-// removeDir removes a folder the worker made (a checkpoint, a restore's
-// old tree), first making every folder in it writable by its owner, so a
-// folder a command made read-only cannot keep its files on the disk. Links
-// are never followed.
+// removeDir removes a folder of the worker's own (a workspace, a checkpoint,
+// a restore's old tree), whatever modes a command left in it. Links are
+// never followed.
 func removeDir(dir string) error {
 	err := os.RemoveAll(dir)
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			// #nosec G302 -- a folder of the worker's own, made enterable so it can be removed
-			_ = os.Chmod(p, 0o700)
-		}
+	parent, perr := os.OpenRoot(filepath.Dir(dir))
+	if perr != nil {
+		return err
+	}
+	defer parent.Close()
+	return removeIn(parent, filepath.Base(dir))
+}
+
+// removeIn removes name, an entry of parent, first making every folder in it
+// writable by its owner when a plain removal fails: a folder a command made
+// read-only must not keep its files on the disk.
+func removeIn(parent *os.Root, name string) error {
+	err := parent.RemoveAll(name)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
 		return nil
-	})
-	return os.RemoveAll(dir)
+	}
+	makeRemovable(parent, name)
+	return parent.RemoveAll(name)
+}
+
+// makeRemovable gives the owner full access to the folder name in parent and
+// to every folder below it. Each step goes through the opened parent and is
+// checked to have opened the folder that was listed, so a link, one swapped
+// in meanwhile included, never leads a mode change out of the tree. What it
+// cannot change it leaves: the removal that follows reports it.
+func makeRemovable(parent *os.Root, name string) {
+	fi, err := parent.Lstat(name)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	if fi.Mode().Perm()&0o700 != 0o700 {
+		_ = parent.Chmod(name, 0o700)
+	}
+	dir, err := parent.OpenRoot(name)
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	if st, err := dir.Stat("."); err != nil || !os.SameFile(fi, st) {
+		return
+	}
+	f, err := dir.Open(".")
+	if err != nil {
+		return
+	}
+	names, _ := f.Readdirnames(-1)
+	f.Close()
+	for _, n := range names {
+		makeRemovable(dir, n)
+	}
 }

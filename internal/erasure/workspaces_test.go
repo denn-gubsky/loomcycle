@@ -72,3 +72,21 @@ func TestService_DurableWorkspacesAreRetainedWithoutTheWorkspaceLayer(t *testing
 		t.Errorf("deleted %d, retained %q", res.Deleted["workspaces_durable"], res.Retained["workspaces_durable"])
 	}
 }
+
+// A workspace whose files are not gone yet is named as retained beside the
+// count of those that went (RFC JO 10-F1).
+func TestService_NamesTheDurableWorkspacesNotRemovedYet(t *testing.T) {
+	s := newSvc(t)
+	seedDurable(t, s)
+	s.EraseDurableWorkspaces = func(ctx context.Context, tenant, _ string) (int, error) {
+		_, err := s.Store.WorkspaceDelete(ctx, tenant, "ws_a1")
+		return 1, err
+	}
+	res, err := s.Execute(context.Background(), erasure.ExecuteRequest{Tenant: "acme", Subject: "alice", Confirm: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Deleted["workspaces_durable"] != 1 || !strings.Contains(res.Retained["workspaces_durable"], "1 durable workspace") {
+		t.Errorf("deleted %d, retained %q; want 1 and the other named", res.Deleted["workspaces_durable"], res.Retained["workspaces_durable"])
+	}
+}
