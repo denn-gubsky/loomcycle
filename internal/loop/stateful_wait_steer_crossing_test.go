@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -87,32 +88,34 @@ func runInteractiveStateful(t *testing.T, promoted bool, parks int, steps ...str
 func TestRun_Stateful_TheMessageThatEndedAWaitReachesTheNextStep(t *testing.T) {
 	for name, promoted := range map[string]bool{"interactive": false, "promoted": true} {
 		t.Run(name, func(t *testing.T) {
-			prompts, steers, order := runInteractiveStateful(t, promoted, 1,
-				`{"patch":{},"action":{"tool":"Context","input":{"op":"wait","ms":20000}}}`,
-				`{"patch":{},"action":{"tool":"Context","input":{"op":"wait","ms":80}}}`,
-				`{"patch":{},"done":true,"final":"ok"}`)
-			if len(prompts) != 3 {
-				t.Fatalf("%d model calls, want 3", len(prompts))
-			}
-			if !strings.Contains(prompts[1], `"ended_by":"steer"`) {
-				t.Errorf("the first wait was not ended by the message:\n%s", prompts[1])
-			}
-			if n := strings.Count(prompts[1], "hurry up"); n != 1 {
-				t.Errorf("the next step shows the message %d times, want 1:\n%s", n, prompts[1])
-			}
-			if !strings.Contains(prompts[2], `"ended_by":"time"`) {
-				t.Errorf("the second wait did not wait:\n%s", prompts[2])
-			}
-			if len(steers) != 1 || steers[0] != "hurry up" {
-				t.Errorf("recorded turns = %q, want the message once", steers)
-			}
-			// Recorded straight after the wait's result and before the next
-			// step, where a resume looks for it (statefulSeedFromEvents).
-			seq := strings.Join(order, " ")
-			res, st := strings.Index(seq, "tool_result"), strings.Index(seq, "steer")
-			if next := strings.LastIndex(seq, "tool_call"); res < 0 || st < res || st > next {
-				t.Errorf("events = %s, want the message between the first result and the second call", seq)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				prompts, steers, order := runInteractiveStateful(t, promoted, 1,
+					`{"patch":{},"action":{"tool":"Context","input":{"op":"wait","ms":20000}}}`,
+					`{"patch":{},"action":{"tool":"Context","input":{"op":"wait","ms":80}}}`,
+					`{"patch":{},"done":true,"final":"ok"}`)
+				if len(prompts) != 3 {
+					t.Fatalf("%d model calls, want 3", len(prompts))
+				}
+				if !strings.Contains(prompts[1], `"ended_by":"steer"`) {
+					t.Errorf("the first wait was not ended by the message:\n%s", prompts[1])
+				}
+				if n := strings.Count(prompts[1], "hurry up"); n != 1 {
+					t.Errorf("the next step shows the message %d times, want 1:\n%s", n, prompts[1])
+				}
+				if !strings.Contains(prompts[2], `"ended_by":"time"`) {
+					t.Errorf("the second wait did not wait:\n%s", prompts[2])
+				}
+				if len(steers) != 1 || steers[0] != "hurry up" {
+					t.Errorf("recorded turns = %q, want the message once", steers)
+				}
+				// Recorded straight after the wait's result and before the next
+				// step, where a resume looks for it (statefulSeedFromEvents).
+				seq := strings.Join(order, " ")
+				res, st := strings.Index(seq, "tool_result"), strings.Index(seq, "steer")
+				if next := strings.LastIndex(seq, "tool_call"); res < 0 || st < res || st > next {
+					t.Errorf("events = %s, want the message between the first result and the second call", seq)
+				}
+			})
 		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/fence"
@@ -773,41 +774,43 @@ func (r *retryableFakeProvider) Call(ctx context.Context, req providers.Request)
 // 429 once, then succeeds. With MaxSameProviderRetries=2 the loop
 // retries and the run completes.
 func TestLoopSameProviderRetry_RecoversOnRetry(t *testing.T) {
-	provider := &retryableFakeProvider{
-		errs: []error{fmt.Errorf("fake 429: rate_limited")},
-		responses: [][]providers.Event{
-			{
-				{Type: providers.EventText, Text: "ok"},
-				{Type: providers.EventDone, StopReason: "end_turn",
-					Usage: &providers.Usage{InputTokens: 10, OutputTokens: 1}},
+	synctest.Test(t, func(t *testing.T) {
+		provider := &retryableFakeProvider{
+			errs: []error{fmt.Errorf("fake 429: rate_limited")},
+			responses: [][]providers.Event{
+				{
+					{Type: providers.EventText, Text: "ok"},
+					{Type: providers.EventDone, StopReason: "end_turn",
+						Usage: &providers.Usage{InputTokens: 10, OutputTokens: 1}},
+				},
 			},
-		},
-	}
+		}
 
-	var rateLimitedCalls int
-	res, err := Run(context.Background(), RunOptions{
-		Provider:               provider,
-		Model:                  "fake-model",
-		MaxSameProviderRetries: 2,
-		MarkRateLimited: func(_, _ string, _ time.Duration) {
-			rateLimitedCalls++
-		},
-		Segments: []PromptSegment{
-			{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "hi"}}},
-		},
+		var rateLimitedCalls int
+		res, err := Run(context.Background(), RunOptions{
+			Provider:               provider,
+			Model:                  "fake-model",
+			MaxSameProviderRetries: 2,
+			MarkRateLimited: func(_, _ string, _ time.Duration) {
+				rateLimitedCalls++
+			},
+			Segments: []PromptSegment{
+				{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "hi"}}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if len(provider.calls) != 2 {
+			t.Errorf("Call() count = %d, want 2 (1 failed + 1 retry succeeded)", len(provider.calls))
+		}
+		if rateLimitedCalls != 0 {
+			t.Errorf("MarkRateLimited fired %d times, want 0 (retry absorbed the 429)", rateLimitedCalls)
+		}
+		if res.StopReason != "end_turn" {
+			t.Errorf("stop_reason = %q, want end_turn", res.StopReason)
+		}
 	})
-	if err != nil {
-		t.Fatalf("Run failed: %v", err)
-	}
-	if len(provider.calls) != 2 {
-		t.Errorf("Call() count = %d, want 2 (1 failed + 1 retry succeeded)", len(provider.calls))
-	}
-	if rateLimitedCalls != 0 {
-		t.Errorf("MarkRateLimited fired %d times, want 0 (retry absorbed the 429)", rateLimitedCalls)
-	}
-	if res.StopReason != "end_turn" {
-		t.Errorf("stop_reason = %q, want end_turn", res.StopReason)
-	}
 }
 
 // TestLoopSameProviderRetry_ExhaustedThenMarkRateLimited — all
@@ -815,39 +818,41 @@ func TestLoopSameProviderRetry_RecoversOnRetry(t *testing.T) {
 // through to MarkRateLimited + error propagation (no fallback
 // configured in this test).
 func TestLoopSameProviderRetry_ExhaustedThenMarkRateLimited(t *testing.T) {
-	provider := &retryableFakeProvider{
-		errs: []error{
-			fmt.Errorf("fake 429: rate_limited"),
-			fmt.Errorf("fake 429: rate_limited"),
-			fmt.Errorf("fake 429: rate_limited"),
-		},
-	}
+	synctest.Test(t, func(t *testing.T) {
+		provider := &retryableFakeProvider{
+			errs: []error{
+				fmt.Errorf("fake 429: rate_limited"),
+				fmt.Errorf("fake 429: rate_limited"),
+				fmt.Errorf("fake 429: rate_limited"),
+			},
+		}
 
-	var rateLimitedCalls int
-	_, err := Run(context.Background(), RunOptions{
-		Provider:               provider,
-		Model:                  "fake-model",
-		MaxSameProviderRetries: 2,
-		MarkRateLimited: func(_, _ string, _ time.Duration) {
-			rateLimitedCalls++
-		},
-		Segments: []PromptSegment{
-			{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "hi"}}},
-		},
+		var rateLimitedCalls int
+		_, err := Run(context.Background(), RunOptions{
+			Provider:               provider,
+			Model:                  "fake-model",
+			MaxSameProviderRetries: 2,
+			MarkRateLimited: func(_, _ string, _ time.Duration) {
+				rateLimitedCalls++
+			},
+			Segments: []PromptSegment{
+				{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "hi"}}},
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error after retries exhausted")
+		}
+		if !strings.Contains(err.Error(), "429") {
+			t.Errorf("err = %v, want 429 propagation", err)
+		}
+		// 1 initial + 2 retries = 3 calls
+		if len(provider.calls) != 3 {
+			t.Errorf("Call() count = %d, want 3 (initial + 2 retries)", len(provider.calls))
+		}
+		if rateLimitedCalls != 1 {
+			t.Errorf("MarkRateLimited fired %d times, want 1 (after retries exhausted)", rateLimitedCalls)
+		}
 	})
-	if err == nil {
-		t.Fatal("expected error after retries exhausted")
-	}
-	if !strings.Contains(err.Error(), "429") {
-		t.Errorf("err = %v, want 429 propagation", err)
-	}
-	// 1 initial + 2 retries = 3 calls
-	if len(provider.calls) != 3 {
-		t.Errorf("Call() count = %d, want 3 (initial + 2 retries)", len(provider.calls))
-	}
-	if rateLimitedCalls != 1 {
-		t.Errorf("MarkRateLimited fired %d times, want 1 (after retries exhausted)", rateLimitedCalls)
-	}
 }
 
 // TestLoopSameProviderRetry_DefaultZeroBehavesAsBefore — without
@@ -915,79 +920,83 @@ func TestLoopSameProviderRetry_PermanentErrorNotRetried(t *testing.T) {
 // cap. Skipped under `go test -short` to keep the fast-path
 // suite under a second; CI's full sweep still covers it.
 func TestLoopSameProviderRetry_ClampsAtSafetyCap(t *testing.T) {
-	if testing.Short() {
-		t.Skip("sleeps ~12s through the full 5-attempt backoff to validate the safety cap; run without -short")
-	}
-	provider := &retryableFakeProvider{
-		errs: []error{
-			fmt.Errorf("fake 429: x"),
-			fmt.Errorf("fake 429: x"),
-			fmt.Errorf("fake 429: x"),
-			fmt.Errorf("fake 429: x"),
-			fmt.Errorf("fake 429: x"),
-			fmt.Errorf("fake 429: x"),
-			fmt.Errorf("fake 429: x"),
-		},
-	}
-	_, err := Run(context.Background(), RunOptions{
-		Provider:               provider,
-		Model:                  "fake-model",
-		MaxSameProviderRetries: 100, // way past the cap
-		Segments: []PromptSegment{
-			{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "hi"}}},
-		},
+	synctest.Test(t, func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("sleeps ~12s through the full 5-attempt backoff to validate the safety cap; run without -short")
+		}
+		provider := &retryableFakeProvider{
+			errs: []error{
+				fmt.Errorf("fake 429: x"),
+				fmt.Errorf("fake 429: x"),
+				fmt.Errorf("fake 429: x"),
+				fmt.Errorf("fake 429: x"),
+				fmt.Errorf("fake 429: x"),
+				fmt.Errorf("fake 429: x"),
+				fmt.Errorf("fake 429: x"),
+			},
+		}
+		_, err := Run(context.Background(), RunOptions{
+			Provider:               provider,
+			Model:                  "fake-model",
+			MaxSameProviderRetries: 100, // way past the cap
+			Segments: []PromptSegment{
+				{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "hi"}}},
+			},
+		})
+		if err == nil {
+			t.Fatal("expected propagation after retries exhausted")
+		}
+		// 1 initial + 5 retries (capped) = 6 calls
+		if len(provider.calls) != 6 {
+			t.Errorf("Call() count = %d, want 6 (1 initial + 5 retries at safety cap)", len(provider.calls))
+		}
 	})
-	if err == nil {
-		t.Fatal("expected propagation after retries exhausted")
-	}
-	// 1 initial + 5 retries (capped) = 6 calls
-	if len(provider.calls) != 6 {
-		t.Errorf("Call() count = %d, want 6 (1 initial + 5 retries at safety cap)", len(provider.calls))
-	}
 }
 
 // TestLoopSameProviderRetry_EmitsRetryEvent — the retry path emits
 // EventRetry frames so SSE consumers see "waiting on retry" live.
 func TestLoopSameProviderRetry_EmitsRetryEvent(t *testing.T) {
-	provider := &retryableFakeProvider{
-		errs: []error{fmt.Errorf("fake 429: x")},
-		responses: [][]providers.Event{
-			{
-				{Type: providers.EventText, Text: "ok"},
-				{Type: providers.EventDone, StopReason: "end_turn",
-					Usage: &providers.Usage{InputTokens: 10, OutputTokens: 1}},
+	synctest.Test(t, func(t *testing.T) {
+		provider := &retryableFakeProvider{
+			errs: []error{fmt.Errorf("fake 429: x")},
+			responses: [][]providers.Event{
+				{
+					{Type: providers.EventText, Text: "ok"},
+					{Type: providers.EventDone, StopReason: "end_turn",
+						Usage: &providers.Usage{InputTokens: 10, OutputTokens: 1}},
+				},
 			},
-		},
-	}
-	var retries []*providers.RetryInfo
-	_, err := Run(context.Background(), RunOptions{
-		Provider:               provider,
-		Model:                  "fake-model",
-		MaxSameProviderRetries: 1,
-		OnEvent: func(ev providers.Event) {
-			if ev.Type == providers.EventRetry {
-				retries = append(retries, ev.Retry)
-			}
-		},
-		Segments: []PromptSegment{
-			{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "hi"}}},
-		},
+		}
+		var retries []*providers.RetryInfo
+		_, err := Run(context.Background(), RunOptions{
+			Provider:               provider,
+			Model:                  "fake-model",
+			MaxSameProviderRetries: 1,
+			OnEvent: func(ev providers.Event) {
+				if ev.Type == providers.EventRetry {
+					retries = append(retries, ev.Retry)
+				}
+			},
+			Segments: []PromptSegment{
+				{Role: "user", Content: []PromptContentBlock{{Type: "trusted-text", Text: "hi"}}},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if len(retries) != 1 {
+			t.Fatalf("EventRetry count = %d, want 1", len(retries))
+		}
+		if retries[0].Attempt != 1 {
+			t.Errorf("retry attempt = %d, want 1", retries[0].Attempt)
+		}
+		if retries[0].Provider != "fake" {
+			t.Errorf("retry provider = %q, want fake", retries[0].Provider)
+		}
+		if retries[0].WaitMs != 100 {
+			t.Errorf("retry wait_ms = %d, want 100", retries[0].WaitMs)
+		}
 	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if len(retries) != 1 {
-		t.Fatalf("EventRetry count = %d, want 1", len(retries))
-	}
-	if retries[0].Attempt != 1 {
-		t.Errorf("retry attempt = %d, want 1", retries[0].Attempt)
-	}
-	if retries[0].Provider != "fake" {
-		t.Errorf("retry provider = %q, want fake", retries[0].Provider)
-	}
-	if retries[0].WaitMs != 100 {
-		t.Errorf("retry wait_ms = %d, want 100", retries[0].WaitMs)
-	}
 }
 
 // TestSameProviderRetryBackoff_Exponential — sanity that the

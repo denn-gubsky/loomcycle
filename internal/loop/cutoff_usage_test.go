@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -153,21 +154,23 @@ func midStreamFailure() []providers.Event {
 // and are retried on the same provider; the third finishes. Each failed call
 // sent the prompt and is charged; the finished one reports on done.
 func TestRun_EachCallCutOffByAMidStreamErrorIsCharged(t *testing.T) {
-	prov := &tieredProvider{id: "anthropic", responses: [][]providers.Event{midStreamFailure(), midStreamFailure(), successResponse()}}
-	var c charges
-	res, err, events := runRecording(t, context.Background(), RunOptions{
-		Provider: prov, Model: "m", MaxSameProviderRetries: 2, ChargeEstimate: c.add,
+	synctest.Test(t, func(t *testing.T) {
+		prov := &tieredProvider{id: "anthropic", responses: [][]providers.Event{midStreamFailure(), midStreamFailure(), successResponse()}}
+		var c charges
+		res, err, events := runRecording(t, context.Background(), RunOptions{
+			Provider: prov, Model: "m", MaxSameProviderRetries: 2, ChargeEstimate: c.add,
+		})
+		if err != nil || res.StopReason != "end_turn" {
+			t.Fatalf("run: %v (stop %q), want it to recover on the third call", err, res.StopReason)
+		}
+		got := c.got()
+		if len(got) != 2 || got[0] <= 0 || got[1] <= 0 {
+			t.Fatalf("charges = %v, want two estimates, one per failed call", got)
+		}
+		if n := countEvents(events, providers.EventUsage); n != 1 {
+			t.Errorf("usage events = %d, want 1: an estimate is not a usage event", n)
+		}
 	})
-	if err != nil || res.StopReason != "end_turn" {
-		t.Fatalf("run: %v (stop %q), want it to recover on the third call", err, res.StopReason)
-	}
-	got := c.got()
-	if len(got) != 2 || got[0] <= 0 || got[1] <= 0 {
-		t.Fatalf("charges = %v, want two estimates, one per failed call", got)
-	}
-	if n := countEvents(events, providers.EventUsage); n != 1 {
-		t.Errorf("usage events = %d, want 1: an estimate is not a usage event", n)
-	}
 }
 
 // TestRun_ACallCutOffBeforeAFallbackIsCharged: the first provider fails

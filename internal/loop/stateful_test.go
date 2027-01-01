@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -1306,29 +1307,31 @@ func (p *blockingStatefulProvider) Call(ctx context.Context, _ providers.Request
 // step. The assertion is on the pulse DURING the call, which the between-step
 // pulse cannot satisfy.
 func TestRun_Stateful_HeartbeatsWhileAStepIsInFlight(t *testing.T) {
-	orig := parkHeartbeatInterval
-	parkHeartbeatInterval = 10 * time.Millisecond
-	defer func() { parkHeartbeatInterval = orig }()
+	synctest.Test(t, func(t *testing.T) {
+		orig := parkHeartbeatInterval
+		parkHeartbeatInterval = 10 * time.Millisecond
+		defer func() { parkHeartbeatInterval = orig }()
 
-	beats := &atomicCounter{}
-	prov := &blockingStatefulProvider{hold: 150 * time.Millisecond, beats: beats}
-	res, err := Run(context.Background(), RunOptions{
-		Provider: prov, Model: "x",
-		Segments:    statefulTaskSegs(),
-		Context:     statefulCtx(nil),
-		OnHeartbeat: beats.inc,
-		OnEvent:     func(providers.Event) {},
+		beats := &atomicCounter{}
+		prov := &blockingStatefulProvider{hold: 150 * time.Millisecond, beats: beats}
+		res, err := Run(context.Background(), RunOptions{
+			Provider: prov, Model: "x",
+			Segments:    statefulTaskSegs(),
+			Context:     statefulCtx(nil),
+			OnHeartbeat: beats.inc,
+			OnEvent:     func(providers.Event) {},
+		})
+		if err != nil || res.StopReason != "end_turn" {
+			t.Fatalf("run: stop=%q err=%v", res.StopReason, err)
+		}
+		prov.mu.Lock()
+		during := prov.duringMin
+		prov.mu.Unlock()
+		if during == 0 {
+			t.Errorf("no heartbeat fired during a 150ms step with a 10ms interval — the sweeper "+
+				"would fail this run as heartbeat_timeout while it is working (total beats %d)", beats.get())
+		}
 	})
-	if err != nil || res.StopReason != "end_turn" {
-		t.Fatalf("run: stop=%q err=%v", res.StopReason, err)
-	}
-	prov.mu.Lock()
-	during := prov.duringMin
-	prov.mu.Unlock()
-	if during == 0 {
-		t.Errorf("no heartbeat fired during a 150ms step with a 10ms interval — the sweeper "+
-			"would fail this run as heartbeat_timeout while it is working (total beats %d)", beats.get())
-	}
 }
 
 // interactiveWireShape drives an interactive run through two operator turns
@@ -1617,23 +1620,25 @@ func (p *flakyStatefulProvider) Call(context.Context, providers.Request) (<-chan
 // falls back. Both recoveries apply here now, and neither spends the patch
 // budget: with max_patch_retries 0 the run still recovers.
 func TestRun_Stateful_ARetryableErrorIsRetriedOnTheSameProvider(t *testing.T) {
-	prov := &flakyStatefulProvider{id: "p1", fail: 1, err: fmt.Errorf("fake 429: rate_limited")}
-	zero := 0
-	cx := statefulCtx(nil)
-	cx.MaxPatchRetries = &zero
-	res, err := Run(context.Background(), RunOptions{
-		Provider: prov, Model: "x",
-		Segments:               statefulTaskSegs(),
-		Context:                cx,
-		MaxSameProviderRetries: 2,
-		OnEvent:                func(providers.Event) {},
+	synctest.Test(t, func(t *testing.T) {
+		prov := &flakyStatefulProvider{id: "p1", fail: 1, err: fmt.Errorf("fake 429: rate_limited")}
+		zero := 0
+		cx := statefulCtx(nil)
+		cx.MaxPatchRetries = &zero
+		res, err := Run(context.Background(), RunOptions{
+			Provider: prov, Model: "x",
+			Segments:               statefulTaskSegs(),
+			Context:                cx,
+			MaxSameProviderRetries: 2,
+			OnEvent:                func(providers.Event) {},
+		})
+		if err != nil || res.FinalText != "from p1" {
+			t.Fatalf("a stateful run did not recover from one 429: final=%q err=%v", res.FinalText, err)
+		}
+		if prov.calls != 2 {
+			t.Errorf("calls = %d, want 2 (one failed, one retried)", prov.calls)
+		}
 	})
-	if err != nil || res.FinalText != "from p1" {
-		t.Fatalf("a stateful run did not recover from one 429: final=%q err=%v", res.FinalText, err)
-	}
-	if prov.calls != 2 {
-		t.Errorf("calls = %d, want 2 (one failed, one retried)", prov.calls)
-	}
 }
 
 func TestRun_Stateful_AProviderFaultFallsBack(t *testing.T) {

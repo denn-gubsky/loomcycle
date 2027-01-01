@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -428,21 +429,23 @@ func TestRun_Suggestion_InputMidCallCancelsItAndNothingFollows(t *testing.T) {
 // A compaction while the call is out stops it, and the park does not start
 // another: the conversation it predicted from is gone.
 func TestRun_Suggestion_CompactionStopsTheCallForGood(t *testing.T) {
-	prov := newSuggestProvider("", true)
-	r := startSuggestRun(t, prov, nil)
-	r.waitPark(t)
-	<-prov.suggestStarted
-	r.q <- steer.Message{Kind: steer.KindCompact, Text: "summary"}
-	select {
-	case <-prov.suggestCtxEnded:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the compaction did not stop the suggestion call")
-	}
-	select {
-	case <-prov.suggestStarted:
-		t.Error("the park started another suggestion call after the compaction")
-	case <-time.After(200 * time.Millisecond):
-	}
+	synctest.Test(t, func(t *testing.T) {
+		prov := newSuggestProvider("", true)
+		r := startSuggestRun(t, prov, nil)
+		r.waitPark(t)
+		<-prov.suggestStarted
+		r.q <- steer.Message{Kind: steer.KindCompact, Text: "summary"}
+		select {
+		case <-prov.suggestCtxEnded:
+		case <-time.After(3 * time.Second):
+			t.Fatal("the compaction did not stop the suggestion call")
+		}
+		select {
+		case <-prov.suggestStarted:
+			t.Error("the park started another suggestion call after the compaction")
+		case <-time.After(200 * time.Millisecond):
+		}
+	})
 }
 
 // The call's timeout ends it: the park waits on with nothing shown.

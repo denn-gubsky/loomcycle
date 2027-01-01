@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -83,13 +84,15 @@ func TestRun_RunCtxCancelledMidTurnEndsCancelled(t *testing.T) {
 // The caller's deadline passes mid-turn: the run ends with the deadline's
 // error, not as a completion.
 func TestRun_RunCtxDeadlineMidTurnEndsCancelled(t *testing.T) {
-	// The provider holds the turn open until the deadline, so the deadline
-	// always lands mid-turn, after the text.
-	p := &cutStreamProvider{}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	res, err, events := runRecording(t, ctx, RunOptions{Provider: p, Model: "m"})
-	assertEndedCancelled(t, res, err, events, context.DeadlineExceeded)
+	synctest.Test(t, func(t *testing.T) {
+		// The provider holds the turn open until the deadline, so the deadline
+		// always lands mid-turn, after the text.
+		p := &cutStreamProvider{}
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		res, err, events := runRecording(t, ctx, RunOptions{Provider: p, Model: "m"})
+		assertEndedCancelled(t, res, err, events, context.DeadlineExceeded)
+	})
 }
 
 // A driver whose read failed on the cancelled request surfaces an error frame

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/channels"
@@ -424,16 +425,18 @@ func TestRun_ChannelDelivery_AWakingOneEndsAParkWithTheBacklog(t *testing.T) {
 // parked, is refused and makes no model call: it stays in the channel and
 // comes with the run's next turn.
 func TestRun_ChannelDelivery_ANonWakingOneLeavesAParkAlone(t *testing.T) {
-	var log settleLog
-	r := startParkedRun(t, nil)
-	r.q <- log.delivery("quiet", false, "low tide")
-	if got := log.waitSettled(t, "quiet", 1); got[0] {
-		t.Errorf("settled %v, want [false]", got)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if r.calls() != 1 {
-		t.Errorf("model calls = %d, want 1: a non-waking delivery woke the run", r.calls())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var log settleLog
+		r := startParkedRun(t, nil)
+		r.q <- log.delivery("quiet", false, "low tide")
+		if got := log.waitSettled(t, "quiet", 1); got[0] {
+			t.Errorf("settled %v, want [false]", got)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if r.calls() != 1 {
+			t.Errorf("model calls = %d, want 1: a non-waking delivery woke the run", r.calls())
+		}
+	})
 }
 
 // An operator's turn that ends a park brings the backlog with it, after the
