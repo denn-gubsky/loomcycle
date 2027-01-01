@@ -297,7 +297,22 @@ type Handler struct {
 	// answer is `true`. Nil means DefaultThreshold. A pointer so that a
 	// written 0 is refused instead of read as "not set".
 	Threshold *float64 `json:"threshold,omitempty"`
+
+	// ThreadAs — kind=agent, parallel or consolidator: how the state's agents
+	// receive what was handed to it. ThreadAsPrompt (the default when empty)
+	// puts it in the prompt's text, at {{thread.output}} or as the whole
+	// prompt. ThreadAsUntrusted attaches it after the prompt as an untrusted
+	// block, fenced, for a hand-off that may quote text from outside the team.
+	// It covers the envelope the state's `consolidator` reads too.
+	// Content-identifying: it changes what an agent receives.
+	ThreadAs string `json:"thread_as,omitempty"`
 }
+
+// The values of Handler.ThreadAs.
+const (
+	ThreadAsPrompt    = "prompt"
+	ThreadAsUntrusted = "untrusted"
+)
 
 // StarterSource is what a Starter reads: a channel (the default), reusing
 // Channel op=subscribe's vocabulary rather than inventing a second one, or a
