@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -28,8 +29,9 @@ import (
 // before touching the store. It remains backward-compatible — Restore only
 // verifies the digest when present, so older readers and older snapshots are
 // unaffected. The sections, which are nearly all of the document, are
-// serialised once: the document is written around their bytes. Transport-level integrity (Content-Length, the snapshots
-// table's byte_size, signed transfer) still applies on top.
+// serialised once: the document is written around their bytes. Transport-level
+// integrity (Content-Length, the snapshots table's byte_size, signed transfer)
+// still applies on top.
 func Export(env *Envelope) ([]byte, error) {
 	if env == nil {
 		return nil, fmt.Errorf("snapshot export: nil envelope")
@@ -49,10 +51,7 @@ func Export(env *Envelope) ([]byte, error) {
 	}
 	head = append(head[:len(head)-1], `,"sections":`...)
 	tail := `,"checksum":"` + sectionChecksum(sectionBytes) + `"}`
-	out := make([]byte, 0, len(head)+len(sectionBytes)+len(tail))
-	out = append(out, head...)
-	out = append(out, sectionBytes...)
-	return append(out, tail...), nil
+	return bytes.Join([][]byte{head, sectionBytes, []byte(tail)}, nil), nil
 }
 
 // sectionChecksum returns the canonical "sha256:<hex>" digest of the given
