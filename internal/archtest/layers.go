@@ -130,6 +130,9 @@ var layers = []layer{
 			// An archive's walk under File op=unpack's bounds (RFC GW D34):
 			// the core and a workspace worker's conversion child share it.
 			"internal/files/unpack",
+			// The bound on a ZIP's directory before archive/zip loads it:
+			// stdlib only, shared by extract and unpack.
+			"internal/files/zipdir",
 			// A personal workspace worker's grant key (RFC GW P13): stdlib
 			// only, so the dispatcher and the snapshot restore check build
 			// it from one function.
@@ -421,8 +424,10 @@ var allowedSideways = []subsystemEdge{
 	{"internal/convert", "internal/files/render"},
 	{"internal/convert", "internal/files/unpack"},
 	{"internal/deltabuf", "internal/safego"},
+	{"internal/files/extract", "internal/files/zipdir"},
 	{"internal/files/unpack", "internal/files/extract"},
 	{"internal/files/unpack", "internal/files/filenames"},
+	{"internal/files/unpack", "internal/files/zipdir"},
 	// gitsource/rootbilly opens a repository through the file tools'
 	// verified walk, so the Git tool and a workspace worker (RFC GW P11)
 	// confine go-git alike; fsops knows nothing of git.
