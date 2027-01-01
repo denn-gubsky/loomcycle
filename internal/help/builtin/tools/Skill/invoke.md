@@ -16,7 +16,8 @@ The one thing to get right: **use the exact name**, including its group
 
 ## Returns
 
-The skill's text as plain text (usually markdown), not JSON. When a skill has
+The skill's text as plain text (usually markdown), not JSON. It stays in
+your context from then on; when you no longer need it, `unload` takes it out. When a skill has
 been revised at runtime, you get the active revision.
 
 ## Errors

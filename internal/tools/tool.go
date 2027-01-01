@@ -1421,6 +1421,61 @@ func ContextEvictorOf(ctx context.Context) ContextEvictor {
 	return e
 }
 
+// LoadedSkill is a skill whose text a Skill op=invoke put into the run's
+// context and that is still there in full.
+type LoadedSkill struct {
+	Name string `json:"name"`
+	// Chars is the text of the skill in context; a skill loaded twice counts
+	// both copies.
+	Chars int `json:"chars"`
+	// UnloadPending: an unload was asked for and the text is not replaced yet.
+	UnloadPending bool `json:"unload_pending,omitempty"`
+}
+
+// SkillUnloadOutcome is the answer to one Skill op=unload.
+type SkillUnloadOutcome struct {
+	// Results is how many loaded copies the request took, Chars what they
+	// free (the text less the notes left in its place), and Applied whether
+	// the text is replaced before the next model call or at a later moment
+	// ("next_call" | "deferred", as EvictOutcome.Applied).
+	Results int
+	Chars   int
+	Applied string
+	// Pending: copies an earlier request already holds, still in context. A
+	// request for now takes those again, so it leaves none.
+	Pending int
+	// TooSmall: copies left alone because the note would be no shorter.
+	TooSmall int
+}
+
+// SkillUnloader is the loop's side of Skill op=unload and of the loaded marks
+// in Skill op=list (RFC JN). The loop puts one on ctx for every run that holds
+// the Skill tool and sends its tool results to a model; it needs no
+// `context.evict` grant, because it reaches only the results of the run's own
+// Skill calls. Safe to call from tools running in parallel.
+type SkillUnloader interface {
+	LoadedSkills() []LoadedSkill
+	// UnloadSkill asks for every loaded copy of the skill to be replaced. now
+	// forces the text out before the next model call whatever the provider.
+	UnloadSkill(name string, now bool) SkillUnloadOutcome
+}
+
+type ctxKeySkillUnloader struct{}
+
+// WithSkillUnloader puts the run's unloader on ctx. A nil one is stored, not
+// skipped, for the reason WithContextEvictor gives: a child must not reach its
+// parent's context.
+func WithSkillUnloader(ctx context.Context, u SkillUnloader) context.Context {
+	return context.WithValue(ctx, ctxKeySkillUnloader{}, u)
+}
+
+// SkillUnloaderOf returns the run's unloader, or nil when the run keeps no
+// tool-result history a skill could be taken out of.
+func SkillUnloaderOf(ctx context.Context) SkillUnloader {
+	u, _ := ctx.Value(ctxKeySkillUnloader{}).(SkillUnloader)
+	return u
+}
+
 type ctxKeyExecState struct{}
 
 // ExecStateHolder holds the live structured execution state Σ of an L2 stateful

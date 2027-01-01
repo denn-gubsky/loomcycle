@@ -215,7 +215,7 @@ func TestChannelReleaseHookHeld_CommittedLateIsNotSkippedByCursorReader(t *testi
 
 	hooked := publishLC(t, s, ch, `"hooked"`, store.ChannelHookHeldVisibleAt(), 0)
 	now := time.Now()
-	work, err := s.ChannelHookClaim(context.Background(), "w", now, now.Add(time.Hour), 10)
+	work, err := s.ChannelHookClaim(context.Background(), "w", now, now.Add(time.Hour), 10, store.ChannelHookShare{})
 	if err != nil || len(work) != 1 {
 		t.Fatalf("claim: %v (%d claimed)", err, len(work))
 	}

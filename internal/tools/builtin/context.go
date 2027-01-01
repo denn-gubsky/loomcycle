@@ -1684,4 +1684,11 @@ func reportContextPolicy(ctx context.Context, out map[string]any) {
 	if ev := tools.ContextEvictorOf(ctx); ev != nil {
 		out["eviction"] = ev.Stats()
 	}
+	// loaded_skills: the skills whose text is in the context now, with its
+	// size. Absent when none is loaded.
+	if u := tools.SkillUnloaderOf(ctx); u != nil {
+		if loaded := u.LoadedSkills(); len(loaded) > 0 {
+			out["loaded_skills"] = loaded
+		}
+	}
 }

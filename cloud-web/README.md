@@ -1,6 +1,7 @@
 # loomcycle.cloud — landing page
 
-Static landing page for `loomcycle.cloud`, deployed on Cloudflare Pages.
+Static landing page for `loomcycle.cloud`, served by the Node server in
+`cloud-deployment/landing`.
 The runtime itself runs on a VPS behind a reverse proxy at `app.loomcycle.cloud`.
 
 ## Layout
@@ -12,7 +13,7 @@ terms.html            the terms of use (served at /terms; same rules as privacy.
 ds-base.js            loads the Modernist design-system stylesheet + bundle
 _ds/modernist-*/      the design system (tokens, components) — styles.css is the only sheet
 assets/               logo, favicon, loom + mascot clips
-functions/api/health.js   Cloudflare Pages Function: same-origin proxy for /healthz
+functions/            Cloudflare Pages Functions from an earlier setup; the landing server does not use them
 image-slot.js         drag-and-drop image placeholder helper (unused on the current page)
 ```
 
@@ -20,33 +21,22 @@ No bundler, no npm install. `index.html` opens directly in a browser.
 
 ## Deploy
 
-Cloudflare Pages, framework preset **None**:
-
-- Build command: *(none)*
-- Output directory: `/`
-
-`functions/` is picked up automatically by Pages Functions.
-
-### Environment
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `RUNTIME_URL` | `https://app.loomcycle.cloud` | Origin the health proxy fetches |
+Copy this directory to the host's `web/`; `cloud-deployment/landing/server.js`
+serves it (`cloud-deployment/INSTALL.md`, "Phase 2 — Landing page"). A changed
+page needs no restart. The same server answers `/api/*` (sign-in, accounts,
+minting) and sends the security headers, so a plain static host is not enough: it
+would serve a page that cannot sign anyone in and that other sites can frame.
 
 ## The health strip
 
 The top bar and the strip above the soak numbers show live runtime status:
 `ok`, `version`, short `commit`, `uptime_seconds`, replica count.
 
-They fetch **`/api/health`** — same-origin, served by
-`functions/api/health.js`, which proxies `RUNTIME_URL + /healthz` server-side
-and caches for 30s at the edge.
-
-The proxy is required, not a convenience: loomcycle sends no
-`Access-Control-Allow-Origin` and registers no `OPTIONS` handler, so a browser
-on `loomcycle.cloud` cannot read a cross-origin response from
-`app.loomcycle.cloud`. `/healthz` is the runtime's only unauthenticated route
-(explicitly exempt from the auth middleware), so no bearer is involved.
+They fetch **`/healthz`** — same-origin: the landing server forwards it to the
+runtime. The proxy is required, not a convenience: loomcycle sends no
+`Access-Control-Allow-Origin`, so a browser on `loomcycle.cloud` cannot read a
+cross-origin response from `app.loomcycle.cloud`. The runtime's `/healthz` needs
+no bearer.
 
 If the probe fails the strip degrades to a static `loomcycle vX.Y.Z` with a grey
 dot — it never advertises an outage. Change the endpoint via

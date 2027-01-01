@@ -62,7 +62,7 @@ func TestWorker_RenewalsFailingPastTheLeaseStopTheJob(t *testing.T) {
 		t.Errorf("the stopped job delivered %d message(s)", got)
 	}
 	later := time.Now().Add(time.Second)
-	if items, _ := f.st.ChannelHookClaim(context.Background(), "probe", later, later.Add(time.Minute), 10); len(items) != 1 {
+	if items, _ := f.st.ChannelHookClaim(context.Background(), "probe", later, later.Add(time.Minute), 10, store.ChannelHookShare{}); len(items) != 1 {
 		t.Errorf("the message no longer awaits a decision: %d claimable", len(items))
 	}
 }
@@ -170,12 +170,12 @@ func TestWorker_ASupersededClaimSettlesNothing(t *testing.T) {
 	f.publish("inbox", "", store.MemoryScopeGlobal, `{"n":1}`, nil)
 	ctx := context.Background()
 	now := time.Now()
-	old, _ := f.st.ChannelHookClaim(ctx, f.w.cfg.Owner, now, now.Add(time.Millisecond), 1)
+	old, _ := f.st.ChannelHookClaim(ctx, f.w.cfg.Owner, now, now.Add(time.Millisecond), 1, store.ChannelHookShare{})
 	if len(old) != 1 {
 		t.Fatal("first claim")
 	}
 	later := now.Add(time.Second)
-	cur, _ := f.st.ChannelHookClaim(ctx, f.w.cfg.Owner, later, later.Add(time.Hour), 1)
+	cur, _ := f.st.ChannelHookClaim(ctx, f.w.cfg.Owner, later, later.Add(time.Hour), 1, store.ChannelHookShare{})
 	if len(cur) != 1 {
 		t.Fatal("the same owner did not claim the message again")
 	}

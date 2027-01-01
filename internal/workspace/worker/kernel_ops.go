@@ -50,8 +50,10 @@ func (w *worker) kernelOp(ctx context.Context, id, real, op string, raw []byte) 
 		return refuse(workspace.ClassInvalid, "grace_ms must be from 1 to %d", maxGrace.Milliseconds())
 	}
 	// A cell is a command (RFC GW P2 ruling Q2): refused while the
-	// workspace is marked full, and the workspace is measured after it.
-	return w.commandInQuota(ctx, id, real, func() answer {
+	// workspace is marked full, and the workspace is measured while it runs
+	// and after it. One stopped for the quota is interrupted, then killed
+	// past its grace, as one the core stopped waiting for.
+	return w.commandInQuota(ctx, id, real, func(ctx context.Context) answer {
 		res, err := w.kernels.Run(ctx, id, kernel.Request{Kind: in.Kernel, Code: in.Code, Dir: real, Timeout: timeout, Grace: grace})
 		if err != nil {
 			return kernelRefusal(err)

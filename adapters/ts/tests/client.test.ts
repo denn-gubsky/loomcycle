@@ -637,6 +637,12 @@ describe("getAgent / cancelAgent / listUserAgents", () => {
     expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).labels).toEqual({ project: "p1" });
   });
 
+  it("runTeam sends parentContext", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse({ run_id: "r_w", status: "running" })]);
+    await client.runTeam({ name: "dev", input: "go", mode: "detach", parentContext: { function_key: "app:a" } });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).parent_context).toEqual({ function_key: "app:a" });
+  });
+
   it("listWalkRuns sends only walk_id by default and throws NotFoundError on 404", async () => {
     const { NotFoundError } = await import("../src/errors.js");
     const { client, fetchMock } = makeClient([

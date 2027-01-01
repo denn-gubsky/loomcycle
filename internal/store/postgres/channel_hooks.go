@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 )
 
 // Channel hooks: messages awaiting their channel's hooks sit at the reserved
@@ -99,33 +100,39 @@ func (s *Store) ChannelDropHookHeld(ctx context.Context, key store.ChannelMessag
 	return tag.RowsAffected() > 0, nil
 }
 
-// ChannelHookClaim implements store.Store. One statement: the candidates, then
-// an upsert of their leases that takes a lease only where none is live
-// (ON CONFLICT ... DO UPDATE ... WHERE is evaluated against the row as
+// ChannelHookClaim implements store.Store. The candidates are read first; the
+// lease is then one statement, an upsert that takes a lease only where none is
+// live (ON CONFLICT ... DO UPDATE ... WHERE is evaluated against the row as
 // committed, under its lock) — so of two concurrent claimers of a message,
 // one inserts or updates the lease and the other's WHERE finds it live and
-// returns nothing.
-func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUntil time.Time, limit int) ([]store.ChannelHookWork, error) {
-	if limit <= 0 {
-		limit = 1
+// returns nothing. It writes the leases in id order, so two claimers never
+// wait for each other.
+func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUntil time.Time, limit int, share store.ChannelHookShare) ([]store.ChannelHookWork, error) {
+	picks, err := sqlshared.PickChannelHookWork(max(limit, 1), share,
+		func(limit int, tenants []string, channels []store.ChannelHookChannel) ([]sqlshared.ChannelHookCandidate, error) {
+			return s.channelHookCandidates(ctx, now, limit, tenants, channels)
+		})
+	if err != nil || len(picks) == 0 {
+		return nil, err
+	}
+	var tenantIDs, chans, scopes, scopeIDs, ids []string
+	for _, c := range picks {
+		tenantIDs, chans, scopes = append(tenantIDs, c.Key.TenantID), append(chans, c.Key.Channel), append(scopes, string(c.Key.Scope))
+		scopeIDs, ids = append(scopeIDs, c.Key.ScopeID), append(ids, c.Key.ID)
 	}
 	// One token for this claim; a later claim of any of these messages, by
 	// any owner, writes another (see store.NewChannelHookLease).
 	lease := store.NewChannelHookLease(owner)
 	rows, err := s.pool.Query(ctx,
-		`WITH cand AS (
-		   SELECT m.tenant_id, m.channel, m.scope, m.scope_id, m.id
-		     FROM channel_messages m
-		     LEFT JOIN channel_hook_state h
-		       ON h.tenant_id = m.tenant_id AND h.channel = m.channel AND h.scope = m.scope
-		      AND h.scope_id = m.scope_id AND h.id = m.id
-		    WHERE m.visible_at = $1 AND (m.expires_at IS NULL OR m.expires_at > $2)
-		      AND (h.id IS NULL OR (h.lease_until < $2 AND h.next_attempt_at <= $2))
-		    ORDER BY m.id
-		    LIMIT $3
-		 ), leased AS (
+		`WITH leased AS (
 		   INSERT INTO channel_hook_state (tenant_id, channel, scope, scope_id, id, lease_owner, lease_until, created_at, updated_at)
-		   SELECT tenant_id, channel, scope, scope_id, id, $4, $5, $2, $2 FROM cand
+		   SELECT m.tenant_id, m.channel, m.scope, m.scope_id, m.id, $3, $4, $2, $2
+		     FROM unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[]) AS p(tenant_id, channel, scope, scope_id, id)
+		     JOIN channel_messages m
+		       ON m.tenant_id = p.tenant_id AND m.channel = p.channel AND m.scope = p.scope
+		      AND m.scope_id = p.scope_id AND m.id = p.id
+		    WHERE m.visible_at = $1 AND (m.expires_at IS NULL OR m.expires_at > $2)
+		    ORDER BY m.id
 		   ON CONFLICT (tenant_id, channel, scope, scope_id, id) DO UPDATE
 		      SET lease_owner = EXCLUDED.lease_owner, lease_until = EXCLUDED.lease_until, updated_at = EXCLUDED.updated_at
 		    WHERE channel_hook_state.lease_until < $2 AND channel_hook_state.next_attempt_at <= $2
@@ -140,7 +147,7 @@ func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUn
 		     ON m.tenant_id = l.tenant_id AND m.channel = l.channel AND m.scope = l.scope
 		    AND m.scope_id = l.scope_id AND m.id = l.id
 		  ORDER BY m.id`,
-		store.ChannelHookHeldVisibleAt(), now.UTC(), limit, lease, leaseUntil.UTC())
+		store.ChannelHookHeldVisibleAt(), now.UTC(), lease, leaseUntil.UTC(), tenantIDs, chans, scopes, scopeIDs, ids)
 	if err != nil {
 		return nil, fmt.Errorf("channel hook claim: %w", err)
 	}
@@ -153,6 +160,43 @@ func (s *Store) ChannelHookClaim(ctx context.Context, owner string, now, leaseUn
 		}
 		w.Lease = lease
 		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// channelHookCandidates reads up to limit claimable messages, oldest first, of
+// every tenant but those in tenants and every channel but those in channels.
+func (s *Store) channelHookCandidates(ctx context.Context, now time.Time, limit int, tenants []string, channels []store.ChannelHookChannel) ([]sqlshared.ChannelHookCandidate, error) {
+	hookTenants, names := make([]string, len(channels)), make([]string, len(channels))
+	for i, c := range channels {
+		hookTenants[i], names[i] = c.HookTenant, c.Channel
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT m.tenant_id, m.channel, m.scope, m.scope_id, m.id, COALESCE(m.hook_tenant, '')
+		   FROM channel_messages m
+		   LEFT JOIN channel_hook_state h
+		     ON h.tenant_id = m.tenant_id AND h.channel = m.channel AND h.scope = m.scope
+		    AND h.scope_id = m.scope_id AND h.id = m.id
+		  WHERE m.visible_at = $1 AND (m.expires_at IS NULL OR m.expires_at > $2)
+		    AND (h.id IS NULL OR (h.lease_until < $2 AND h.next_attempt_at <= $2))
+		    AND m.tenant_id <> ALL($4::text[])
+		    AND (COALESCE(m.hook_tenant, ''), m.channel) NOT IN (SELECT * FROM unnest($5::text[], $6::text[]))
+		  ORDER BY m.id
+		  LIMIT $3`,
+		store.ChannelHookHeldVisibleAt(), now.UTC(), limit, tenants, hookTenants, names)
+	if err != nil {
+		return nil, fmt.Errorf("channel hook claim candidates: %w", err)
+	}
+	defer rows.Close()
+	var out []sqlshared.ChannelHookCandidate
+	for rows.Next() {
+		var c sqlshared.ChannelHookCandidate
+		var scope string
+		if err := rows.Scan(&c.Key.TenantID, &c.Key.Channel, &scope, &c.Key.ScopeID, &c.Key.ID, &c.HookTenant); err != nil {
+			return nil, fmt.Errorf("channel hook claim candidates scan: %w", err)
+		}
+		c.Key.Scope = store.MemoryScope(scope)
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

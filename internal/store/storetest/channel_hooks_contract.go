@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +41,7 @@ func publishAwaitingHook(t *testing.T, s store.Store, ch string, payload string,
 func leased(t *testing.T, s store.Store) string {
 	t.Helper()
 	now := time.Now()
-	w, err := s.ChannelHookClaim(context.Background(), "w", now, now.Add(time.Hour), 100)
+	w, err := s.ChannelHookClaim(context.Background(), "w", now, now.Add(time.Hour), 100, store.ChannelHookShare{})
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -222,7 +223,7 @@ func testChannelHookClaimLeasesEachMessageOnce(t *testing.T, s store.Store) {
 		time.Sleep(time.Millisecond)
 	}
 	now := time.Now()
-	a, err := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 10)
+	a, err := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 10, store.ChannelHookShare{})
 	if err != nil || len(a) != 3 {
 		t.Fatalf("first claim: %d (err %v), want 3", len(a), err)
 	}
@@ -231,11 +232,11 @@ func testChannelHookClaimLeasesEachMessageOnce(t *testing.T, s store.Store) {
 			t.Errorf("claim order: #%d is %s, want %s (oldest first)", i, w.Message.ID, keys[i].ID)
 		}
 	}
-	if b, err := s.ChannelHookClaim(ctx, "b", now, now.Add(time.Minute), 10); err != nil || len(b) != 0 {
+	if b, err := s.ChannelHookClaim(ctx, "b", now, now.Add(time.Minute), 10, store.ChannelHookShare{}); err != nil || len(b) != 0 {
 		t.Errorf("a second owner claimed %d leased message(s) (err %v)", len(b), err)
 	}
 	later := now.Add(2 * time.Minute)
-	if b, err := s.ChannelHookClaim(ctx, "b", later, later.Add(time.Minute), 10); err != nil || len(b) != 3 {
+	if b, err := s.ChannelHookClaim(ctx, "b", later, later.Add(time.Minute), 10, store.ChannelHookShare{}); err != nil || len(b) != 3 {
 		t.Errorf("after the leases expired: claimed %d (err %v), want 3", len(b), err)
 	}
 }
@@ -270,7 +271,7 @@ func testChannelHookClaimIsExclusiveUnderConcurrency(t *testing.T, s store.Store
 				defer wg.Done()
 				<-start
 				for tries := 0; tries < 5; tries++ {
-					got, err := s.ChannelHookClaim(ctx, owner, now, now.Add(time.Hour), n)
+					got, err := s.ChannelHookClaim(ctx, owner, now, now.Add(time.Hour), n, store.ChannelHookShare{})
 					if err != nil {
 						continue // a busy backend: try again
 					}
@@ -300,7 +301,7 @@ func testChannelHookProgressIsOwnerChecked(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	key := publishAwaitingHook(t, s, "hk-prog", `"x"`, nil)
 	now := time.Now()
-	claimed, err := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 1)
+	claimed, err := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 1, store.ChannelHookShare{})
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim: %d (err %v)", len(claimed), err)
 	}
@@ -322,7 +323,7 @@ func testChannelHookProgressIsOwnerChecked(t *testing.T, s store.Store) {
 	if ok, err := s.ChannelHookSaveProgress(ctx, key, lease, p, now.Add(-time.Second)); err != nil || !ok {
 		t.Fatalf("the owner could not save progress: ok=%v err=%v", ok, err)
 	}
-	w, err := s.ChannelHookClaim(ctx, "b", now, now.Add(time.Minute), 1)
+	w, err := s.ChannelHookClaim(ctx, "b", now, now.Add(time.Minute), 1, store.ChannelHookShare{})
 	if err != nil || len(w) != 1 {
 		t.Fatalf("reclaim: %d (err %v)", len(w), err)
 	}
@@ -338,7 +339,7 @@ func testChannelHookClaimHonoursTheNextAttempt(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	key := publishAwaitingHook(t, s, "hk-next", `"x"`, nil)
 	now := time.Now()
-	claimed, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 1)
+	claimed, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 1, store.ChannelHookShare{})
 	if len(claimed) != 1 {
 		t.Fatalf("claim: %d", len(claimed))
 	}
@@ -347,11 +348,11 @@ func testChannelHookClaimHonoursTheNextAttempt(t *testing.T, s store.Store) {
 		t.Fatalf("save: ok=%v err=%v", ok, err)
 	}
 	soon := now.Add(time.Minute)
-	if w, _ := s.ChannelHookClaim(ctx, "b", soon, soon.Add(time.Minute), 1); len(w) != 0 {
+	if w, _ := s.ChannelHookClaim(ctx, "b", soon, soon.Add(time.Minute), 1, store.ChannelHookShare{}); len(w) != 0 {
 		t.Errorf("claimed before the next attempt")
 	}
 	after := retryAt.Add(time.Second)
-	if w, _ := s.ChannelHookClaim(ctx, "b", after, after.Add(time.Minute), 1); len(w) != 1 {
+	if w, _ := s.ChannelHookClaim(ctx, "b", after, after.Add(time.Minute), 1, store.ChannelHookShare{}); len(w) != 1 {
 		t.Errorf("not claimable after the next attempt")
 	}
 }
@@ -361,7 +362,7 @@ func testChannelHookClaimSkipsExpired(t *testing.T, s store.Store) {
 		m.ExpiresAt = time.Now().Add(-time.Minute)
 	})
 	now := time.Now()
-	if w, err := s.ChannelHookClaim(context.Background(), "a", now, now.Add(time.Minute), 10); err != nil || len(w) != 0 {
+	if w, err := s.ChannelHookClaim(context.Background(), "a", now, now.Add(time.Minute), 10, store.ChannelHookShare{}); err != nil || len(w) != 0 {
 		t.Errorf("claimed %d expired message(s) (err %v)", len(w), err)
 	}
 }
@@ -399,7 +400,7 @@ func testChannelHookContextRoundTrips(t *testing.T, s store.Store) {
 		t.Fatal("the snapshot read did not return the message")
 	}
 	now := time.Now()
-	w, err := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 10)
+	w, err := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 10, store.ChannelHookShare{})
 	if err != nil || len(w) != 2 {
 		t.Fatalf("claim: %d (err %v), want the original and the restored copy", len(w), err)
 	}
@@ -413,7 +414,7 @@ func testChannelPurgeCascadesHookState(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	publishAwaitingHook(t, s, "hk-purge", `"x"`, nil)
 	now := time.Now()
-	if w, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 1); len(w) != 1 {
+	if w, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 1, store.ChannelHookShare{}); len(w) != 1 {
 		t.Fatalf("claim: %d", len(w))
 	}
 	if _, err := s.ChannelPurge(ctx, "", "hk-purge", ""); err != nil {
@@ -431,7 +432,7 @@ func testChannelsDeleteCascadesHookState(t *testing.T, s store.Store) {
 	}
 	publishAwaitingHook(t, s, "hk-del", `"x"`, nil)
 	now := time.Now()
-	if w, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 1); len(w) != 1 {
+	if w, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 1, store.ChannelHookShare{}); len(w) != 1 {
 		t.Fatalf("claim: %d", len(w))
 	}
 	if err := s.ChannelsDelete(ctx, "", "hk-del"); err != nil {
@@ -452,7 +453,7 @@ func testChannelHookGCRemovesOrphans(t *testing.T, s store.Store) {
 		m.ExpiresAt = time.Now().Add(2 * time.Second)
 	})
 	now := time.Now()
-	if w, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 10); len(w) != 2 {
+	if w, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Minute), 10, store.ChannelHookShare{}); len(w) != 2 {
 		t.Fatalf("claim: %d, want 2", len(w))
 	}
 	time.Sleep(2200 * time.Millisecond)
@@ -488,7 +489,7 @@ func testChannelTrimTakesDeliveredBeforeAwaiting(t *testing.T, s store.Store) {
 	awaiting := func() map[string]bool {
 		t.Helper()
 		out := map[string]bool{}
-		items, err := s.ChannelHookClaim(ctx, "probe", time.Now(), time.Now(), 10)
+		items, err := s.ChannelHookClaim(ctx, "probe", time.Now(), time.Now(), 10, store.ChannelHookShare{})
 		if err != nil {
 			t.Fatalf("claim: %v", err)
 		}
@@ -613,12 +614,12 @@ func testChannelSettleNeedsTheLease(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	key := publishAwaitingHook(t, s, "hk-own", `"x"`, nil)
 	now := time.Now()
-	a, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Millisecond), 1)
+	a, _ := s.ChannelHookClaim(ctx, "a", now, now.Add(time.Millisecond), 1, store.ChannelHookShare{})
 	if len(a) != 1 {
 		t.Fatal("claim a")
 	}
 	later := now.Add(time.Second)
-	b, _ := s.ChannelHookClaim(ctx, "b", later, later.Add(time.Hour), 1)
+	b, _ := s.ChannelHookClaim(ctx, "b", later, later.Add(time.Hour), 1, store.ChannelHookShare{})
 	if len(b) != 1 {
 		t.Fatal("claim b after a's lease ran out")
 	}
@@ -642,12 +643,12 @@ func testChannelHookReclaimBySameOwnerSupersedesTheLease(t *testing.T, s store.S
 	ctx := context.Background()
 	key := publishAwaitingHook(t, s, "hk-same", `"x"`, nil)
 	now := time.Now()
-	first, _ := s.ChannelHookClaim(ctx, "r1", now, now.Add(time.Millisecond), 1)
+	first, _ := s.ChannelHookClaim(ctx, "r1", now, now.Add(time.Millisecond), 1, store.ChannelHookShare{})
 	if len(first) != 1 {
 		t.Fatal("first claim")
 	}
 	later := now.Add(time.Second)
-	second, _ := s.ChannelHookClaim(ctx, "r1", later, later.Add(time.Hour), 1)
+	second, _ := s.ChannelHookClaim(ctx, "r1", later, later.Add(time.Hour), 1, store.ChannelHookShare{})
 	if len(second) != 1 {
 		t.Fatal("the same owner did not claim the message again after its lease ran out")
 	}
@@ -800,5 +801,78 @@ func testChannelActiveScopeIDsListsStreamsWithNewMessages(t *testing.T, s store.
 	}
 	if got := list(tick(), "", 10); len(got) != 0 {
 		t.Errorf("since now = %v, want none", got)
+	}
+}
+
+// publishHooked stores n messages of tenant on ch awaiting the hooks that
+// hookTenant's definition carries.
+func publishHooked(t *testing.T, s store.Store, tenant, hookTenant, ch string, n int) {
+	t.Helper()
+	for range n {
+		publishAwaitingHook(t, s, ch, `{}`, func(m *store.ChannelMessage) { m.TenantID, m.HookTenant = tenant, hookTenant })
+	}
+}
+
+// claimShared claims within share and counts what came by "tenant/channel".
+func claimShared(t *testing.T, s store.Store, limit int, share store.ChannelHookShare) map[string]int {
+	t.Helper()
+	now := time.Now()
+	w, err := s.ChannelHookClaim(context.Background(), "w", now, now.Add(time.Hour), limit, share)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	out := map[string]int{}
+	for i, it := range w {
+		if it.Lease == "" || (i > 0 && w[i-1].Message.ID >= it.Message.ID) {
+			t.Errorf("claimed message %d: lease %q, not oldest first", i, it.Lease)
+		}
+		out[it.Message.TenantID+"/"+it.Message.Channel]++
+	}
+	return out
+}
+
+func testChannelHookClaimShare(t *testing.T, s store.Store) {
+	// t1's backlog is older than everything else, and longer than any limit
+	// below. "ops" is one channel of the operator's that both tenants use.
+	publishHooked(t, s, "t1", "t1", "a", 30)
+	publishHooked(t, s, "t1", "", "ops", 30)
+	publishHooked(t, s, "t2", "", "ops", 3)
+	publishHooked(t, s, "t2", "t2", "a", 3)
+	own := store.ChannelHookChannel{HookTenant: "t1", Channel: "a"}
+	ops := store.ChannelHookChannel{Channel: "ops"}
+
+	// t1 is at its bound, and the operator's channel one short of its own.
+	got := claimShared(t, s, 10, store.ChannelHookShare{PerTenant: 6, PerChannel: 4,
+		Tenants: map[string]int{"t1": 6}, Channels: map[store.ChannelHookChannel]int{own: 3, ops: 3}})
+	if want := map[string]int{"t2/ops": 1, "t2/a": 3}; !maps.Equal(got, want) {
+		t.Fatalf("t1 at its bound: %v, want %v", got, want)
+	}
+	// A channel reaches its bound within the claim, and the tenant's next
+	// channel is found behind its backlog. t2's channel of the same name is
+	// another channel.
+	got = claimShared(t, s, 10, store.ChannelHookShare{PerTenant: 6, PerChannel: 4,
+		Tenants: map[string]int{"t2": 6}, Channels: map[store.ChannelHookChannel]int{{HookTenant: "t2", Channel: "a"}: 4}})
+	if want := map[string]int{"t1/a": 4, "t1/ops": 2}; !maps.Equal(got, want) {
+		t.Fatalf("t1 alone: %v, want %v", got, want)
+	}
+	// What was passed over was not leased.
+	if got := claimShared(t, s, 100, store.ChannelHookShare{}); !maps.Equal(got, map[string]int{"t1/a": 26, "t1/ops": 28, "t2/ops": 2}) {
+		t.Fatalf("messages left: %v", got)
+	}
+}
+
+func testChannelHookClaimNewcomerFirst(t *testing.T, s store.Store) {
+	publishHooked(t, s, "t1", "t1", "a", 20)
+	publishHooked(t, s, "t2", "t2", "a", 20)
+	publishHooked(t, s, "t3", "t3", "a", 1)
+	// One slot is free, and t1 is under its bound with much older messages.
+	got := claimShared(t, s, 1, store.ChannelHookShare{PerTenant: 8, Tenants: map[string]int{"t1": 7, "t2": 8}})
+	if want := map[string]int{"t3/a": 1}; !maps.Equal(got, want) {
+		t.Fatalf("one free slot: %v, want %v", got, want)
+	}
+	// With nothing held, two backlogs fill the slots within their bounds.
+	got = claimShared(t, s, 16, store.ChannelHookShare{PerTenant: 8})
+	if want := map[string]int{"t1/a": 8, "t2/a": 8}; !maps.Equal(got, want) {
+		t.Fatalf("16 free slots: %v, want %v", got, want)
 	}
 }

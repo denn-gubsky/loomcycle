@@ -1801,8 +1801,9 @@ type ContextEvictEventInfo struct {
 	// Trigger is who chose the results: "self" (the agent's Context op=evict),
 	// "policy" (context.evict.tool_results, by age and size), "duplicate" (a
 	// repeated call returned the same text; the stub points at the earlier
-	// copy) or "superseded" (a repeated read returned newer text). Replay
-	// builds the stub from it.
+	// copy), "superseded" (a repeated read returned newer text) or "unload"
+	// (the agent's Skill op=unload; the stub names the skill). Replay builds
+	// the stub from it.
 	Trigger string `json:"trigger,omitempty"`
 	// Now, on a "requested" event, records that the agent asked for an
 	// immediate eviction (when:"now"), so a resumed run keeps that wish.
@@ -1940,12 +1941,13 @@ type OverrideInfo struct {
 // EventCallQueued and EventCallAdmitted (RFC EI P3).
 type AdmissionInfo struct {
 	// Reason is why the run or call waits, on EventQueued: "user_cap" (its
-	// user already has its cap of runs active) or "global_cap" (every run slot
-	// of the runtime is taken); on EventCallQueued: "lane" or
+	// user already has its cap of runs active), "tenant_cap" (its tenant has)
+	// or "global_cap" (every run slot of the runtime is taken); on EventCallQueued: "lane" or
 	// "models_in_flight".
 	Reason string `json:"reason,omitempty"`
 	// Position is the run's place when it was queued, 1 being the next to
-	// start. For "user_cap" it counts only the same user's waiting runs. It
+	// start. For "user_cap" it counts only the same user's waiting runs, for
+	// "tenant_cap" the same tenant's on this replica. It
 	// moves as other runs start and end; GET a run for its current place. On
 	// EventCallQueued it is the call's place when it queued.
 	Position int `json:"position,omitempty"`

@@ -76,14 +76,14 @@ func TestStoreInterruptResolver_PendingForRun(t *testing.T) {
 	var notified []string
 	r := NewInterruptResolver(fs, func(k string) { notified = append(notified, k) })
 
-	id, ok := r.PendingForRun(context.Background(), "run-1")
-	if !ok || id != "intr-7" {
-		t.Fatalf("PendingForRun = (%q,%v), want (intr-7,true)", id, ok)
+	id, ok, err := r.PendingForRun(context.Background(), "run-1")
+	if err != nil || !ok || id != "intr-7" {
+		t.Fatalf("PendingForRun = (%q,%v,%v), want (intr-7,true,nil)", id, ok, err)
 	}
 
 	fs.pending = nil
-	if _, ok := r.PendingForRun(context.Background(), "run-1"); ok {
-		t.Fatal("PendingForRun returned ok=true with no pending rows")
+	if _, ok, err := r.PendingForRun(context.Background(), "run-1"); ok || err != nil {
+		t.Fatalf("PendingForRun with no pending rows = (%v,%v), want (false,nil)", ok, err)
 	}
 }
 
@@ -139,8 +139,8 @@ type fakeResolver struct {
 	resolved     chan struct{}
 }
 
-func (f *fakeResolver) PendingForRun(ctx context.Context, runID string) (string, bool) {
-	return f.pendingID, f.hasPending
+func (f *fakeResolver) PendingForRun(ctx context.Context, runID string) (string, bool, error) {
+	return f.pendingID, f.hasPending, nil
 }
 
 func (f *fakeResolver) Resolve(ctx context.Context, interruptID, answer string) error {

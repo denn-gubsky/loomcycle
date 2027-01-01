@@ -232,6 +232,9 @@ func (s *ReplicasSweeper) sweepOnce(ctx context.Context) (int, error) {
 	if _, err := s.reconcileQuotas(swctx); err != nil {
 		return reaped, err
 	}
+	if err := purgeTenantRunCounts(swctx, s.pool, s.staleAfter); err != nil {
+		return reaped, err
+	}
 	return reaped, nil
 }
 
