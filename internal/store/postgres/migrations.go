@@ -187,23 +187,23 @@ func highestEmbeddedVersion() (uint, error) {
 	if len(versions) == 0 {
 		return 0, fmt.Errorf("no migrations found in embedded set")
 	}
-	return slices.Max(versions), nil
+	return uint(slices.Max(versions)), nil
 }
 
 // embeddedVersions reads the numeric prefix of every NNNN_<name>.up.sql.
-func embeddedVersions() ([]uint, error) {
+func embeddedVersions() ([]int, error) {
 	entries, err := migrationsFS.ReadDir(migrationsSubdir)
 	if err != nil {
 		return nil, fmt.Errorf("read embedded migrations: %w", err)
 	}
-	var out []uint
+	var out []int
 	for _, e := range entries {
 		num, rest, _ := strings.Cut(e.Name(), "_")
-		v, err := strconv.ParseUint(num, 10, 32)
+		v, err := strconv.Atoi(num)
 		if err != nil || !strings.HasSuffix(rest, ".up.sql") {
 			continue
 		}
-		out = append(out, uint(v))
+		out = append(out, v)
 	}
 	return out, nil
 }
