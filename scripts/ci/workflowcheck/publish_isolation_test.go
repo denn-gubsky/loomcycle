@@ -98,8 +98,8 @@ func uncheckedUploads(job workflowJob) []string {
 	}
 	for _, s := range job.Steps {
 		for _, l := range shellLines(s.Run) {
-			if strings.HasPrefix(l, "npm publish") && !checked("pacote.manifest(", "process.env.WANT", "publishConfig") {
-				out = append(out, "publishes a tarball whose name, version and publishConfig nothing checked")
+			if strings.HasPrefix(l, "npm publish") && !checked("pacote.manifest(", "process.env.WANT", "publishConfig", "m.tag ") {
+				out = append(out, "publishes a tarball whose name, version and options nothing checked")
 			}
 			before += l + "\n"
 		}
@@ -193,7 +193,7 @@ func TestPublishViolations_CatchesEachShape(t *testing.T) {
 		{"web build", workflowStep{Run: "make build-ui"}, true},
 		{"pip", workflowStep{Run: "python -m pip install --upgrade build"}, true},
 		{"directory publish", workflowStep{Run: "npm publish --access public --provenance"}, true},
-		{"tarball publish", workflowStep{Run: `npm publish "./${TARBALLS[0]}" --ignore-scripts`}, false},
+		{"tarball publish", workflowStep{Run: `npm publish "$TARBALL" --ignore-scripts`}, false},
 		{"tarball read", workflowStep{Run: `npm pack "./${TARBALLS[0]}" --dry-run --json --ignore-scripts`}, false},
 		{"directory pack", workflowStep{Run: "npm pack"}, true},
 		{"artifact over the root", workflowStep{Uses: "actions/download-artifact@x", With: map[string]any{"path": "."}}, true},
@@ -220,8 +220,8 @@ func TestPublishViolations_CatchesEachShape(t *testing.T) {
 }
 
 func TestUncheckedUploads_NeedTheCheckBeforeTheUpload(t *testing.T) {
-	npmCheck := workflowStep{Run: "pacote.manifest(x) process.env.WANT m.publishConfig"}
-	npmUpload := workflowStep{Run: `npm publish "./${TARBALLS[0]}" --ignore-scripts`}
+	npmCheck := workflowStep{Run: "pacote.manifest(x) process.env.WANT m.publishConfig m.tag !== undefined"}
+	npmUpload := workflowStep{Run: `npm publish "$TARBALL" --ignore-scripts`}
 	pyCheck := workflowStep{Run: "${TAG_REF#python-v} .dist-info/METADATA PKG-INFO"}
 	pyUpload := workflowStep{Uses: "pypa/gh-action-pypi-publish@x"}
 	for _, tc := range []struct {

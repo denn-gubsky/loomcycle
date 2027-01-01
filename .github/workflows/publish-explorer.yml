@@ -151,21 +151,31 @@ jobs:
             echo "::error::expected one tarball, got: ${TARBALLS[*]}"
             exit 1
           fi
+          if [ ! -f "${TARBALLS[0]}" ] || [ -L "${TARBALLS[0]}" ]; then
+            echo "::error::the tarball is not a regular file"
+            exit 1
+          fi
+          # A name of our own, and one spec for the check and the publish: npm
+          # reads some file names as a git address.
+          cp -- "${TARBALLS[0]}" "$RUNNER_TEMP/publish.tgz"
+          TARBALL="file:$RUNNER_TEMP/publish.tgz"
           WANT="@loomcycle/explorer@${TAG_REF#explorer-v}"
           export WANT
           # Read with the parser `npm publish` uses (npm's own pacote): tar can be
           # shown another package.json than npm takes from the same file. npm also
           # merges the tarball's publishConfig into its options, where a registry,
-          # a tag or a proxy would change where and how this publishes.
+          # a tag or a proxy would change where and how this publishes. A
+          # top-level "tag" is the only other field it takes as an option.
           node -e '
             const pacote = require(process.argv[1] + "/npm/node_modules/pacote");
             const fail = (m) => { console.log("::error::" + m); process.exit(1); };
-            pacote.manifest("file:" + require("path").resolve(process.argv[2]), { fullMetadata: true, fullReadJson: true }).then((m) => {
+            pacote.manifest(process.argv[2], { fullMetadata: true, fullReadJson: true }).then((m) => {
               const got = m.name + "@" + m.version;
               if (got !== process.env.WANT) fail("the tarball is " + JSON.stringify(got) + "; this run publishes " + process.env.WANT);
               const extra = Object.entries(m.publishConfig ?? {}).filter(([k, v]) => k !== "access" || v !== "public");
               if (extra.length) fail("the tarball sets publishConfig options other than access: public: " + JSON.stringify(extra.map(([k]) => k)));
+              if (m.tag !== undefined) fail("the tarball sets a tag, which npm would publish under");
               console.log("checked " + got);
             }).catch((e) => fail("npm cannot read the tarball: " + JSON.stringify(String(e.message))));
-          ' "$(npm root -g)" "${TARBALLS[0]}"
-          npm publish "./${TARBALLS[0]}" --access public --provenance --ignore-scripts
+          ' "$(npm root -g)" "$TARBALL"
+          npm publish "$TARBALL" --access public --provenance --ignore-scripts
