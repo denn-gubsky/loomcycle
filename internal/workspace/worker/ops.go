@@ -172,14 +172,14 @@ func (w *worker) run(ctx context.Context, start *workspacepb.OpStart, input []by
 	ctx = withAPI(ctx, start.GetApi())
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done, a := w.takePlace(ctx, id, start.GetOp(), cancel)
+	done, a := w.takePlace(id, start.GetOp(), cancel)
 	if a.class != "" {
 		return a
 	}
 	defer done()
 	switch start.GetOp() {
 	case workspace.OpOpen:
-		return hidePaths(w.open(ctx, id, dir, start.GetArgs()), false, dir, w.opt.Root)
+		return hidePaths(w.open(id, dir, start.GetArgs()), false, dir, w.opt.Root)
 	case workspace.OpGitFetch:
 		return w.gitFetch(ctx, id, start.GetArgs())
 	case workspace.OpGitOpen:
@@ -319,7 +319,7 @@ func (w *worker) run(ctx context.Context, start *workspacepb.OpStart, input []by
 // arguments name (none: the default). One already there is success, so a
 // retried open is harmless; a new one past capacity is refused, and the core
 // places it elsewhere.
-func (w *worker) open(ctx context.Context, id, dir string, raw []byte) answer {
+func (w *worker) open(id, dir string, raw []byte) answer {
 	var in workspace.OpenArgs
 	if len(raw) > 0 {
 		if a := decodeArgs(raw, &in); a.class != "" {
@@ -337,7 +337,6 @@ func (w *worker) open(ctx context.Context, id, dir string, raw []byte) answer {
 	if in.DiskQuotaBytes < 0 || in.DiskQuotaBytes > workspace.MaxDiskQuotaBytes {
 		return refuse(workspace.ClassInvalid, "disk_quota_bytes must be from 1 to %d", int64(workspace.MaxDiskQuotaBytes))
 	}
-	left := w.parkedRoom(ctx, id)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if st, err := os.Lstat(dir); err == nil {
@@ -346,7 +345,7 @@ func (w *worker) open(ctx context.Context, id, dir string, raw []byte) answer {
 		}
 		// A parked one takes a place again (the core opens it as it pins
 		// it to a run).
-		if a := w.reopen(id, left); a.class != "" {
+		if a := w.reopen(id); a.class != "" {
 			return a
 		}
 		return w.recordQuota(id, in.DiskQuotaBytes)

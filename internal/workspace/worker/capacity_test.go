@@ -134,16 +134,22 @@ func TestCapacity_AReopenIsBoundedByTheDisk(t *testing.T) {
 		free int64
 		want string
 	}{
-		"room for what is left of its quota": {700, ""},
-		"no room":                            {699, workspace.ClassAtCapacity},
-		"a disk that cannot be read":         {-1, workspace.ClassAtCapacity},
+		"room for its quota":         {1000, ""},
+		"no room":                    {999, workspace.ClassAtCapacity},
+		"a disk that cannot be read": {-1, workspace.ClassAtCapacity},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, root := capacityWorker(t, 1<<40)
 			if err := w.setLimit("ws1", 1000); err != nil {
 				t.Fatal(err)
 			}
-			writeFile(t, filepath.Join(root, "ws1", "f"), 300)
+			// A file of 900 bytes that holds no disk: what it may still take
+			// is not what its size leaves of the quota.
+			sparse := filepath.Join(root, "ws1", "sparse")
+			writeFile(t, sparse, 0)
+			if err := os.Truncate(sparse, 900); err != nil {
+				t.Fatal(err)
+			}
 			mustOK(t, park(w, "ws1"), "park ws1")
 			mustOK(t, openQuota(t, w, "ws2", 1000), "open ws2")
 			mustOK(t, park(w, "ws2"), "park ws2")
@@ -232,4 +238,31 @@ func TestCapacity_AFailedParkKeepsItsPlace(t *testing.T) {
 	w.engine = &hookEngine{Engine: w.engine, forget: func() error { return errors.New("no answer") }}
 	wantClass(t, park(w, "ws1"), workspace.ClassFailed, "the park")
 	wantClass(t, openQuota(t, w, "ws2", 1000), workspace.ClassAtCapacity, "an open beside it")
+}
+
+// A park that gave up waiting for an op says so: a run must not be given a
+// workspace the last one still works in.
+func TestCapacity_AParkThatLeavesAnOpRunningFails(t *testing.T) {
+	w, _ := capacityWorker(t, 1<<40)
+	started, asked, end := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	w.engine = &hookEngine{Engine: w.engine, exec: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		close(asked)
+		<-end // it does not end when asked
+		return ctx.Err()
+	}}
+	got := make(chan answer, 1)
+	go func() { got <- execIn(w, "ws1") }()
+	<-started
+	// The park's own deadline is the caller's here.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { <-asked; cancel() }()
+	a := w.run(ctx, &workspacepb.OpStart{WorkspaceId: "ws1", Op: workspace.OpPark}, nil)
+	wantClass(t, a, workspace.ClassFailed, "the park")
+	wantClass(t, openQuota(t, w, "ws2", 1000), workspace.ClassAtCapacity, "an open beside it")
+	close(end)
+	<-got
+	mustOK(t, park(w, "ws1"), "a park once it is quiet")
 }

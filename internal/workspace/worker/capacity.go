@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/denn-gubsky/loomcycle/internal/fsops"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 )
 
@@ -68,14 +67,13 @@ type inFlight struct {
 // it, which does the same; this holds for an op that comes before that open,
 // and for a core of an earlier version, which sends none. cancel ends the op:
 // a park calls it.
-func (w *worker) takePlace(ctx context.Context, id, op string, cancel context.CancelFunc) (done func(), a answer) {
+func (w *worker) takePlace(id, op string, cancel context.CancelFunc) (done func(), a answer) {
 	if !workspace.ValidID(id) || !usesWorkspace(op) {
 		return func() {}, answer{}
 	}
-	left := w.parkedRoom(ctx, id)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if a := w.reopen(id, left); a.class != "" {
+	if a := w.reopen(id); a.class != "" {
 		return func() {}, a
 	}
 	f := w.working[id]
@@ -143,35 +141,17 @@ func (w *worker) parkOp(ctx context.Context, id string) answer {
 	if err != nil {
 		return refuse(workspace.ClassFailed, "ending the workspace's session: %v", err)
 	}
+	if !drained {
+		return refuse(workspace.ClassFailed, "an op of the workspace is still running; try again")
+	}
 	return answer{}
 }
 
-// parkedRoom is the bytes a parked workspace may still write within its
-// quota, measured without mu since the walk may take seconds. One measured
-// only in part has more left, never less. One not parked is not measured: a
-// park landing before the caller takes mu finds its whole quota.
-func (w *worker) parkedRoom(ctx context.Context, id string) int64 {
-	limit := w.limitOf(id)
-	if !w.isParked(id) {
-		return limit
-	}
-	v, err := fsops.OpenVolumeFS(filepath.Join(w.opt.Root, id), "")
-	if err != nil {
-		return limit
-	}
-	defer v.Close()
-	budget := w.opt.MeasureBudget
-	if budget <= 0 {
-		budget = defaultMeasureBudget
-	}
-	used, _ := treeSize(ctx, v, ".", time.Now().Add(budget))
-	return max(limit-used-w.checkpointBytes(id), 0)
-}
-
 // reopen puts a parked workspace back in use, when the worker has a place for
-// it and the disk has room for what it may still write (left, parkedRoom's).
-// The caller holds mu.
-func (w *worker) reopen(id string, left int64) answer {
+// it and the disk has room for its quota. The whole quota, not what its count
+// leaves of it: the count is of file sizes, and a sparse or a hard-linked
+// file's says nothing of the disk it may still take. The caller holds mu.
+func (w *worker) reopen(id string) answer {
 	if !w.isParked(id) {
 		return answer{}
 	}
@@ -184,8 +164,8 @@ func (w *worker) reopen(id string, left int64) answer {
 	}
 	// It is one of those held: within the capacity counting them all, the
 	// disk is asked nothing, as for an open.
-	if len(held) > w.opt.Capacity && !w.diskHolds(left, active) {
-		return refuse(workspace.ClassAtCapacity, "this worker holds %d workspaces, %d of them parked, and its disk has no room for what this one may still write", len(held), len(held)-len(active))
+	if len(held) > w.opt.Capacity && !w.diskHolds(w.limitOf(id), active) {
+		return refuse(workspace.ClassAtCapacity, "this worker holds %d workspaces, %d of them parked, and its disk has no room for this one's quota beside them", len(held), len(held)-len(active))
 	}
 	if err := w.unpark(id); err != nil {
 		return refuse(workspace.ClassFailed, "reopening the parked workspace: %v", err)
