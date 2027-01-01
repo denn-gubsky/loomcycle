@@ -46,6 +46,8 @@ func restoreSectionOrder() []sectionRestorer {
 		{migrations.SectionUsers, restoreUsersSection},
 		// After users.
 		{migrations.SectionTokenLimits, restoreTokenLimitsSection},
+		// No dependency; before the queued walks that wait in them.
+		{migrations.SectionWalkGroups, restoreWalkGroupsSection},
 		// After the users its memberships and bindings name; before the paused
 		// and queued runs, re-narrowed by their caller's set.
 		{migrations.SectionACL, restoreACLSection},

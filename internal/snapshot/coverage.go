@@ -167,6 +167,9 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "carried as users.bootstraps (insert-or-ignore on restore); a snapshot written before that field restores markers only for the tenants whose users it creates"},
 	"token_limits": {Kind: coverSection, Section: "token_limits", Secrets: "none", Backends: onBoth,
 		Cache: "limits.Tracker (ceilings seeded at boot)"},
+	"walk_groups": {Kind: coverSection, Section: "walk_groups", Secrets: "none", Backends: onBoth},
+	"walk_places": {Kind: coverSection, Section: "queued_runs", Secrets: "none", Backends: onBoth,
+		Reason: "the place of a stored waiting walk travels with its queued run; a running walk, or one a process waits for, is not carried"},
 	// usage_carry is written FROM the token_limits section's usage_mtd block,
 	// and read back into it by the next capture (limits.MonthToDate), so a
 	// second hop keeps the first source's usage. Its estimated column (usage
