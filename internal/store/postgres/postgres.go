@@ -141,6 +141,9 @@ type Store struct {
 	// (see channel_stream_lock.go); zero means the default. Only tests set it.
 	channelReadLockTimeout time.Duration
 
+	// activity: see sessionActivityExpr.
+	activity storedActivity
+
 	// closeOnce guards the Close() idempotency contract.
 	closeOnce sync.Once
 }
@@ -1252,16 +1255,18 @@ func (s *Store) PrunableAgedSessions(ctx context.Context, olderThan time.Time, m
 	i := nTerm + 2
 	agentCond := agentMatchCond(match, agents, &args, &i)
 	args = append(args, limit)
+	// The chat's last activity only narrows the search. What allows the delete
+	// is read off the runs themselves.
 	rows, err := s.pool.Query(ctx,
-		`SELECT session_id FROM runs
-		 GROUP BY session_id
-		 HAVING SUM(CASE WHEN status NOT IN (`+pgPlaceholders(1, nTerm)+`)
-		                   OR pause_state IN ('paused', 'pausing')
-		                 THEN 1 ELSE 0 END) = 0
-		    AND MAX(completed_at) IS NOT NULL
-		    AND MAX(completed_at) < $`+strconv.Itoa(nTerm+1)+`
-		    AND session_id NOT IN (SELECT id FROM sessions WHERE pinned = TRUE)`+agentCond+`
-		 ORDER BY MAX(completed_at) ASC
+		`SELECT s.id FROM sessions s
+		 CROSS JOIN LATERAL (
+			SELECT MAX(completed_at) AS ended,
+			       COUNT(*) FILTER (WHERE status NOT IN (`+pgPlaceholders(1, nTerm)+`)
+			                           OR pause_state IN ('paused', 'pausing')) AS live
+			FROM runs WHERE session_id = s.id) r
+		 WHERE NOT s.pinned AND `+s.sessionActivityExpr(ctx)+` < $`+strconv.Itoa(nTerm+1)+`
+		   AND r.live = 0 AND r.ended < $`+strconv.Itoa(nTerm+1)+agentCond+`
+		 ORDER BY `+s.sessionActivityExpr(ctx)+` ASC
 		 LIMIT $`+strconv.Itoa(i),
 		args...,
 	)
@@ -1310,7 +1315,7 @@ func agentMatchCond(match store.SessionAgentMatch, agents []string, args *[]any,
 	if match == store.SessionAgentsExcept {
 		op = "NOT IN"
 	}
-	return ` AND session_id ` + op + ` (SELECT id FROM sessions WHERE agent IN (` + strings.Join(ph, ", ") + `))`
+	return ` AND s.agent ` + op + ` (` + strings.Join(ph, ", ") + `)`
 }
 
 // excludeAgentsCond builds a `col NOT IN ($n, …)` clause for a name set,
@@ -1531,8 +1536,7 @@ func (s *Store) ListSessions(ctx context.Context, f store.SessionFilter, limit, 
 	}
 
 	var (
-		conds []string // session-level (inside the GROUP BY subquery)
-		outer []string // derived (over the aggregate)
+		conds []string
 		args  []any
 		i     = 1
 	)
@@ -1584,61 +1588,53 @@ func (s *Store) ListSessions(ctx context.Context, f store.SessionFilter, limit, 
 	if !f.IncludeConfigured {
 		conds = append(conds, "NOT EXISTS (SELECT 1 FROM runs rd WHERE rd.session_id = s.id AND rd.status = 'configured')")
 	}
-	innerWhere := ""
-	if len(conds) > 0 {
-		innerWhere = "WHERE " + strings.Join(conds, " AND ")
-	}
+	activity := s.sessionActivityExpr(ctx)
 	if f.Status != "" {
-		outer = append(outer, fmt.Sprintf("agg.status = $%d", i))
+		conds = append(conds, fmt.Sprintf("%s = $%d", sessionStatusExpr("s.id"), i))
 		args = append(args, string(f.Status))
 		i++
 	}
 	if !f.From.IsZero() {
-		outer = append(outer, fmt.Sprintf("agg.last_activity >= $%d", i))
+		conds = append(conds, fmt.Sprintf("%s >= $%d", activity, i))
 		args = append(args, f.From)
 		i++
 	}
 	if !f.To.IsZero() {
-		outer = append(outer, fmt.Sprintf("agg.last_activity <= $%d", i))
+		conds = append(conds, fmt.Sprintf("%s <= $%d", activity, i))
 		args = append(args, f.To)
 		i++
 	}
-	outerWhere := ""
-	if len(outer) > 0 {
-		outerWhere = "WHERE " + strings.Join(outer, " AND ")
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 
-	inner := `SELECT
-			s.id, s.tenant_id, s.agent, s.user_id, s.created_at,
-			s.title, s.description, s.tags, s.pinned, s.archived_at, s.summary,
-			COUNT(r.id)::BIGINT AS run_count,
-			COALESCE(SUM(r.input_tokens), 0)::BIGINT AS in_tok,
-			COALESCE(SUM(r.output_tokens), 0)::BIGINT AS out_tok,
-			COALESCE(SUM(r.cost), 0)::DOUBLE PRECISION AS cost,
-			COALESCE(MAX(CASE WHEN r.completed_at IS NOT NULL AND r.completed_at > r.started_at
-			                  THEN r.completed_at ELSE r.started_at END), s.created_at) AS last_activity,
-			CASE WHEN MAX(CASE WHEN r.status = 'running' THEN 1 ELSE 0 END) = 1 THEN 'running'
-			     ELSE COALESCE((SELECT r2.status FROM runs r2 WHERE r2.session_id = s.id
-			                    ORDER BY r2.started_at DESC LIMIT 1), '') END AS status
-		FROM sessions s
-		LEFT JOIN runs r ON r.session_id = s.id
-		` + innerWhere + `
-		GROUP BY s.id`
-
 	var total int64
-	if err := s.pool.QueryRow(ctx,
-		"SELECT COUNT(*) FROM ("+inner+") agg "+outerWhere, args...,
-	).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM sessions s"+where, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count sessions: %w", err)
 	}
 
+	// The runs are added up for the page's chats only.
 	pageArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := s.pool.Query(ctx,
-		"SELECT agg.id, agg.tenant_id, agg.agent, agg.user_id, agg.created_at, "+
-			"agg.title, agg.description, agg.tags, agg.pinned, agg.archived_at, agg.summary, "+
-			"agg.run_count, agg.in_tok, agg.out_tok, agg.cost, agg.last_activity, agg.status "+
-			"FROM ("+inner+") agg "+outerWhere+
-			fmt.Sprintf(" ORDER BY agg.pinned DESC, agg.last_activity DESC LIMIT $%d OFFSET $%d", i, i+1),
+	rows, err := s.pool.Query(ctx, `WITH page AS (
+			SELECT s.id, s.tenant_id, s.agent, s.user_id, s.created_at,
+			       s.title, s.description, s.tags, s.pinned, s.archived_at, s.summary,
+			       `+activity+` AS last_activity
+			FROM sessions s`+where+`
+			ORDER BY s.pinned DESC, `+activity+` DESC, s.id DESC`+
+		fmt.Sprintf(" LIMIT $%d OFFSET $%d", i, i+1)+`
+		)
+		SELECT p.id, p.tenant_id, p.agent, p.user_id, p.created_at,
+		       p.title, p.description, p.tags, p.pinned, p.archived_at, p.summary,
+		       r.run_count, r.in_tok, r.out_tok, r.cost, p.last_activity, `+sessionStatusExpr("p.id")+`
+		FROM page p
+		CROSS JOIN LATERAL (
+			SELECT COUNT(*) AS run_count,
+			       COALESCE(SUM(input_tokens), 0)::BIGINT AS in_tok,
+			       COALESCE(SUM(output_tokens), 0)::BIGINT AS out_tok,
+			       COALESCE(SUM(cost), 0)::DOUBLE PRECISION AS cost
+			FROM runs WHERE session_id = p.id) r
+		ORDER BY p.pinned DESC, p.last_activity DESC, p.id DESC`,
 		pageArgs...,
 	)
 	if err != nil {
@@ -1699,6 +1695,13 @@ func (s *Store) ListSessions(ctx context.Context, f store.SessionFilter, limit, 
 		return nil, 0, fmt.Errorf("iter sessions: %w", err)
 	}
 	return out, total, nil
+}
+
+// sessionStatusExpr is the SQL for a chat's status: running while any of its
+// runs is, else the latest run's, "" without runs.
+func sessionStatusExpr(id string) string {
+	return `(CASE WHEN EXISTS (SELECT 1 FROM runs r1 WHERE r1.session_id = ` + id + ` AND r1.status = 'running') THEN 'running'
+		ELSE COALESCE((SELECT r2.status FROM runs r2 WHERE r2.session_id = ` + id + ` ORDER BY r2.started_at DESC LIMIT 1), '') END)`
 }
 
 // SetSessionMeta writes only the non-nil fields of the patch onto the session

@@ -776,8 +776,8 @@ func Run(t *testing.T, factory Factory) {
 		// agent, skill, team, hook and MCP server defs.
 		{"SnapshotExistingDefRestoreRefusesAVersionClash", testSnapshotExistingDefRestoreRefusesAVersionClash},
 		{"SessionArchiver", testSessionArchiver},
-		// RFC BM Phase 2: a PINNED session is exempt from PrunableAgedSessions
-		// (all automated retention). Fails on the pre-fix query (no exclusion).
+		{"SessionLastActivity", testSessionLastActivity},
+		// RFC BM Phase 2: a PINNED session is exempt from all automated retention.
 		{"PrunableAgedSessionsExcludesPinned", testPrunableAgedSessionsExcludesPinned},
 		// The authoring-agent dimension: only-these / all-but-these, with the two
 		// empty-set senses pinned apart. Two names + a non-zero cutoff, the
