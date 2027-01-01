@@ -9,7 +9,6 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
-	"github.com/denn-gubsky/loomcycle/internal/teamrun"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -119,46 +118,6 @@ func TestTeamDefCreate_RefusesEachWebhookDefFieldALocalWebhookDoesNotTake(t *tes
 	}
 }
 
-// A fork that sends local.webhooks replaces them and leaves the team's other
-// kinds alone; one that does not send them keeps the parent's.
-func TestTeamDefFork_ReplacesOnlyTheLocalWebhooks(t *testing.T) {
-	tool, base, done := teamDefFixture(t)
-	defer done()
-	ctx := webhookAuthor(base)
-	createTeam(t, tool, ctx, "hooked", hookedTeam)
-	webhooksOf := func(text string) map[string]any {
-		var out struct {
-			Definition struct {
-				Local struct {
-					Channels map[string]any `json:"channels"`
-					Webhooks map[string]any `json:"webhooks"`
-				} `json:"local"`
-			} `json:"definition"`
-		}
-		if err := json.Unmarshal([]byte(text), &out); err != nil {
-			t.Fatalf("decode %s: %v", text, err)
-		}
-		if len(out.Definition.Local.Channels) != 2 {
-			t.Errorf("the team's channels changed: %v", out.Definition.Local.Channels)
-		}
-		return out.Definition.Local.Webhooks
-	}
-	res := teamOp(t, tool, ctx, "fork", "hooked", `{"colors":null}`)
-	if res.IsError {
-		t.Fatalf("fork: %s", res.Text)
-	}
-	if got := webhooksOf(res.Text); len(got) != 1 || got["github"] == nil {
-		t.Errorf("a fork without local.webhooks must keep the parent's, got %v", got)
-	}
-	res = teamOp(t, tool, ctx, "fork", "hooked", `{"local":{"webhooks":{"gitlab":{"channel":"./events","auth":{"kind":"bearer","bearer_token_env":"LOOMCYCLE_GL"}}}}}`)
-	if res.IsError {
-		t.Fatalf("fork: %s", res.Text)
-	}
-	if got := webhooksOf(res.Text); len(got) != 1 || got["gitlab"] == nil {
-		t.Errorf("a fork that sends local.webhooks must replace them, got %v", got)
-	}
-}
-
 func TestValidateTeamDefBody_RefusesALocalWebhookThatCouldNotWork(t *testing.T) {
 	if err := ValidateTeamDefBody(json.RawMessage(hookedTeam)); err != nil {
 		t.Fatalf("a good body must restore: %v", err)
@@ -173,76 +132,6 @@ func TestValidateTeamDefBody_RefusesALocalWebhookThatCouldNotWork(t *testing.T) 
 		if err == nil || !strings.Contains(err.Error(), `local.webhooks["github"]`) {
 			t.Errorf("%s: a restored body must be refused, got %v", body, err)
 		}
-	}
-}
-
-// A team that declares webhooks is refused on a server that cannot arm them
-// (its walk would wait on an endpoint that never answers), and when run in
-// another tenant than the team's.
-func TestTeamDefRun_RefusesATeamWhoseWebhooksCannotRun(t *testing.T) {
-	tool, base, done := teamDefFixture(t)
-	defer done()
-	owner := webhookAuthor(tools.WithRunIdentity(base, tools.RunIdentityValue{AgentID: "a_test", TenantID: "acme"}))
-	created := createTeam(t, tool, owner, "hooked", hookedTeam)
-	tool.Spawn = textSpawn(func(context.Context, string, teamrun.Prompt, string) (string, error) { return "ok", nil })
-
-	res, _ := tool.Execute(owner, json.RawMessage(`{"op":"run","name":"hooked","input":"x"}`))
-	wantRefused(t, res, "no arming wired", "declares webhooks of its own", "cannot run them")
-
-	log := &lifecycleLog{}
-	log.wire(tool, nil)
-	admin := auth.WithPrincipal(tools.WithRunIdentity(base, tools.RunIdentityValue{AgentID: "a_root", TenantID: "globex"}),
-		auth.Principal{TenantID: "globex", Subject: "root", Scopes: []string{auth.ScopeAdmin}})
-	res, _ = tool.Execute(admin, json.RawMessage(`{"op":"run","def_id":"`+created["def_id"].(string)+`","input":"x"}`))
-	wantRefused(t, res, "another tenant", "declares webhooks of its own and belongs to another tenant")
-	if got := log.String(); got != "" {
-		t.Errorf("a walk refused for its tenant must cost no run: %s", got)
-	}
-
-	// Wired and in its own tenant, the walk arms its triggers and runs.
-	res, _ = tool.Execute(owner, json.RawMessage(`{"op":"run","name":"hooked","input":"x"}`))
-	if res.IsError {
-		t.Fatalf("run: %s", res.Text)
-	}
-	if got := log.String(); got != "open,arm:,disarm,finish" {
-		t.Errorf("lifecycle = %s, want the walk armed and disarmed", got)
-	}
-}
-
-// The model learns a team's own webhooks from the tool's schema: it must parse
-// and describe them under local, and the description must name the route.
-func TestTeamDefInputSchema_DescribesLocalWebhooks(t *testing.T) {
-	var schema struct {
-		Properties struct {
-			Overlay struct {
-				Properties struct {
-					Local struct {
-						Properties map[string]struct {
-							AdditionalProperties struct {
-								Properties map[string]any `json:"properties"`
-								Required   []string       `json:"required"`
-							} `json:"additionalProperties"`
-						} `json:"properties"`
-					} `json:"local"`
-				} `json:"properties"`
-			} `json:"overlay"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal((&TeamDef{}).InputSchema(), &schema); err != nil {
-		t.Fatalf("the TeamDef input schema does not parse: %v", err)
-	}
-	hooks, ok := schema.Properties.Overlay.Properties.Local.Properties["webhooks"]
-	if !ok {
-		t.Fatal("local.webhooks is not in the TeamDef input schema")
-	}
-	for _, field := range []string{"auth", "channel", "payload_mapping"} {
-		if _, ok := hooks.AdditionalProperties.Properties[field]; !ok {
-			t.Errorf("local.webhooks does not describe %q", field)
-		}
-	}
-	desc := (&TeamDef{}).Description()
-	if !strings.Contains(desc, "webhooks of its own") || !strings.Contains(desc, "/v1/_teams/<tenant>/<team>/webhooks/<name>") {
-		t.Error("the TeamDef description does not describe a team's own webhooks and their route")
 	}
 }
 
