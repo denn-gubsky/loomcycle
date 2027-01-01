@@ -141,6 +141,31 @@ func TestNotebookEdit_DeleteCell(t *testing.T) {
 	}
 }
 
+// The size limit admits a notebook of exactly that many bytes and refuses one
+// byte more. What a file that grows after its size is taken does is tested on
+// fsops.ReadWhole, which does the reading.
+func TestNotebookEdit_SizeLimitIsInclusive(t *testing.T) {
+	root, file := writeFixture(t)
+	// Padded with whitespace, so the smaller notebook written back is well
+	// inside the limit too.
+	body := fixtureNotebook + strings.Repeat(" ", 1000)
+	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in := json.RawMessage(`{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","mode":"delete"}`)
+
+	res, _ := (&NotebookEdit{MaxBytes: int64(len(body)) - 1}).Execute(nbCtx(root), in)
+	if !res.IsError || !strings.Contains(res.Text, "notebook exceeds") {
+		t.Errorf("one byte over the limit = %q, want a refusal", res.Text)
+	}
+	if got, err := os.ReadFile(file); err != nil || string(got) != body {
+		t.Errorf("the refused notebook was changed (%v)", err)
+	}
+	if res, _ = (&NotebookEdit{MaxBytes: int64(len(body))}).Execute(nbCtx(root), in); res.IsError {
+		t.Errorf("at the limit: %s", res.Text)
+	}
+}
+
 func TestNotebookEdit_CellNotFoundIsError(t *testing.T) {
 	root, _ := writeFixture(t)
 	n := &NotebookEdit{}
