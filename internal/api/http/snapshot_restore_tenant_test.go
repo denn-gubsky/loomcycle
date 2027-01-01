@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
+	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -197,5 +200,45 @@ func TestResumePausedRuns_RestoredRunKeepsItsConfinement(t *testing.T) {
 		if !id.OperatorKeyRestricted || !id.Isolated {
 			t.Errorf("resumed call %d ran with restricted=%v isolated=%v, want both", i, id.OperatorKeyRestricted, id.Isolated)
 		}
+	}
+}
+
+// A run whose transcript the snapshot could not carry is refused at resume
+// with that as the reason. An interactive one used to come back parked with an
+// empty conversation, and a plain one was called idle awaiting input.
+func TestResumePausedRuns_ARunRestoredWithoutItsTranscriptIsRefused(t *testing.T) {
+	for _, interactive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("interactive=%v", interactive), func(t *testing.T) {
+			prov := &scriptedProvider{defaultS: []providers.Event{{Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{}}}}
+			cfg := &config.Config{
+				Defaults:    config.Defaults{Provider: "scripted", Model: "stub-model"},
+				Agents:      map[string]config.AgentDef{"resumer": {Provider: "scripted", Model: "stub-model", Tools: []string{}}},
+				Concurrency: config.Concurrency{MaxConcurrentRuns: 8, MaxQueueDepth: 8},
+			}
+			srv, _ := makeServer(t, prov, cfg)
+			srv.SetSteerRegistry(steer.NewRegistry(8))
+			ctx := context.Background()
+			runID, raw := capturePausedRun(t, store.RunIdentity{AgentID: "a_lost", UserID: "alice", Model: "stub-model", Interactive: interactive}, "resumer", func(st store.Store, runID string) {
+				if err := st.AppendEvent(ctx, runID, "user_input", []byte("not json")); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if _, err := snapshot.Restore(ctx, srv.store, raw, snapshot.RestoreOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if n, warnings := srv.ResumePausedRuns(ctx); n != 0 || len(warnings) != 1 {
+				t.Errorf("resumed %d runs with warnings %q, want none and one warning", n, warnings)
+			}
+			got, err := srv.store.GetRun(ctx, runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != store.RunFailed || !strings.Contains(got.ErrorMsg, "no transcript") {
+				t.Errorf("the run reads %s %q, want failed for having no transcript", got.Status, got.ErrorMsg)
+			}
+			if c := prov.calls.Load(); c != 0 {
+				t.Errorf("the model was called %d time(s)", c)
+			}
+		})
 	}
 }

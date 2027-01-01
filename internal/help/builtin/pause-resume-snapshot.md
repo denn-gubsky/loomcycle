@@ -103,12 +103,17 @@ GET    /v1/_snapshots/{id}/export         — raw JSON with Content-Disposition
 POST   /v1/_snapshots/{id}/restore        body: {"include_history?": false, "json?": <envelope>}
 ```
 
-A snapshot is held in memory while it is made, up to `max_bytes` (512 MiB
-when unset). A store that does not fit is refused with `413
+A snapshot is made in memory, which takes several times its size: allow
+about five times `max_bytes` (512 MiB when unset) when it is close to that
+limit. A store that does not fit is refused with `413
 snapshot_too_large`. The capture stops reading once it passes the limit, so
 the size in the message can be a lower bound (`at least`). Each replica makes one
 snapshot at a time: a second create is refused with `409
 snapshot_in_progress` (gRPC `Aborted`) until the first is stored.
+
+A paused run whose transcript could not be read, or holds an event that is not
+JSON, is carried without it. The `warnings` of the create and of every restore
+name the run, and a resume refuses it: its conversation cannot be rebuilt.
 
 The CLI subcommands (`loomcycle pause / resume / state / snapshot
 / snapshots list/export/delete / restore`) are thin HTTP clients

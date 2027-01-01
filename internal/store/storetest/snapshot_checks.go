@@ -53,6 +53,26 @@ func testSnapshotReadStopsAtACheckError(t *testing.T, s store.Store) {
 	checkedRead(t, "channel_messages", ctx, s.SnapshotReadChannelMessages)
 	checkedRead(t, "evaluations", ctx, s.SnapshotReadEvaluations)
 	checkedRead(t, "dirents", ctx, s.SnapshotReadDirents)
+	for i := range 3 {
+		q, err := s.CreateQueuedRun(ctx, sess.ID, store.RunIdentity{AgentID: fmt.Sprintf("a_check%d", i), TenantID: "acme", UserID: "alice"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetQueuedInput(ctx, q.ID, json.RawMessage(`{"n":1}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkedRead(t, "queued_runs", ctx, func(ctx context.Context, check ...func(store.QueuedRun) error) ([]store.QueuedRun, error) {
+		for _, c := range check {
+			check = []func(store.QueuedRun) error{func(q store.QueuedRun) error {
+				if q.Run.ID == "" || len(q.Input) == 0 {
+					t.Errorf("queued_runs: the check was given run %q and %d bytes of input, want both", q.Run.ID, len(q.Input))
+				}
+				return c(q)
+			}}
+		}
+		return s.ListQueuedRuns(ctx, "", time.Now().Add(time.Second), check...)
+	})
 }
 
 func checkedRead[R any](t *testing.T, name string, ctx context.Context, read func(context.Context, ...func(R) error) ([]R, error)) {

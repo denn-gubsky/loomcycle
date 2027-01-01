@@ -358,7 +358,7 @@ direct `codes.NotFound` emissions in `GetAgent` / `CancelAgent` /
 | `UNAVAILABLE` | (transport) / (no HTTP equivalent — connection error) | Channel can't reach the server. |
 | `INTERNAL` | (default fallthrough) / HTTP 500 | Unexpected runtime error. |
 | `CANCELED` | (stream send failed) / (client disconnected) | The stream broke mid-run. |
-| `ABORTED` | (client stopped reading) | The client took nothing for the stream's 60 s send deadline. |
+| `ABORTED` | (client stopped reading) / HTTP 409 `snapshot_in_progress` | The client took nothing for the stream's 60 s send deadline, or `CreateSnapshot` was called while the same replica was making another snapshot: call it again once that one is stored. |
 
 ## TLS and production hardening
 

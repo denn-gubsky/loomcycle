@@ -169,37 +169,41 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	// into the snapshot-level JSON shape. Order matches the RFC's
 	// section dependency walk so a future restore-in-the-same-call
 	// path could write in this order naturally.
-	if err := captureUsers(ctx, s, &envelope.Sections.Users); err != nil {
+	//
+	// A section read whole is counted once it is read (m.section), so the
+	// capture goes past its cap by at most one of them; the tables that grow
+	// with use are counted row by row (m handed to the helper).
+	if err := m.section(captureUsers(ctx, s, &envelope.Sections.Users), &envelope.Sections.Users); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureTokenLimits(ctx, s, envelope.CreatedAt, &envelope.Sections.TokenLimits); err != nil {
+	if err := m.section(captureTokenLimits(ctx, s, envelope.CreatedAt, &envelope.Sections.TokenLimits), &envelope.Sections.TokenLimits); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureACL(ctx, s, &envelope.Sections.ACL); err != nil {
+	if err := m.section(captureACL(ctx, s, &envelope.Sections.ACL), &envelope.Sections.ACL); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureOAuthCredentials(ctx, s, &envelope.Sections.OAuthCredentials); err != nil {
+	if err := m.section(captureOAuthCredentials(ctx, s, &envelope.Sections.OAuthCredentials), &envelope.Sections.OAuthCredentials); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureTenantTelemetry(ctx, s, &envelope.Sections.TenantTelemetry); err != nil {
+	if err := m.section(captureTenantTelemetry(ctx, s, &envelope.Sections.TenantTelemetry), &envelope.Sections.TenantTelemetry); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureModelConfig(ctx, s, &envelope.Sections.ModelConfig); err != nil {
+	if err := m.section(captureModelConfig(ctx, s, &envelope.Sections.ModelConfig), &envelope.Sections.ModelConfig); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureDeployment(ctx, s, &envelope.Sections.Deployment); err != nil {
+	if err := m.section(captureDeployment(ctx, s, &envelope.Sections.Deployment), &envelope.Sections.Deployment); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureAgentDefs(ctx, s, &envelope.Sections.AgentDefs); err != nil {
+	if err := m.section(captureAgentDefs(ctx, s, &envelope.Sections.AgentDefs), &envelope.Sections.AgentDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureAgentDefActive(ctx, s, &envelope.Sections.AgentDefActive); err != nil {
+	if err := m.section(captureAgentDefActive(ctx, s, &envelope.Sections.AgentDefActive), &envelope.Sections.AgentDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureSkillDefs(ctx, s, &envelope.Sections.SkillDefs); err != nil {
+	if err := m.section(captureSkillDefs(ctx, s, &envelope.Sections.SkillDefs), &envelope.Sections.SkillDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureSkillDefActive(ctx, s, &envelope.Sections.SkillDefActive); err != nil {
+	if err := m.section(captureSkillDefActive(ctx, s, &envelope.Sections.SkillDefActive), &envelope.Sections.SkillDefActive); err != nil {
 		return nil, nil, nil, err
 	}
 	var designs DesignSystemDefsSection
@@ -209,41 +213,41 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	}
 	if len(designs.Entries) > 0 {
 		envelope.Sections.DesignSystemDefs, envelope.Sections.DesignSystemDefActive = &designs, &designActive
+		if err := m.section(nil, &designs, &designActive); err != nil {
+			return nil, nil, nil, err
+		}
 	}
-	if err := captureTeamDefs(ctx, s, &envelope.Sections.TeamDefs); err != nil {
+	if err := m.section(captureTeamDefs(ctx, s, &envelope.Sections.TeamDefs), &envelope.Sections.TeamDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureTeamDefActive(ctx, s, &envelope.Sections.TeamDefActive); err != nil {
+	if err := m.section(captureTeamDefActive(ctx, s, &envelope.Sections.TeamDefActive), &envelope.Sections.TeamDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureHookDefs(ctx, s, &envelope.Sections.HookDefs); err != nil {
+	if err := m.section(captureHookDefs(ctx, s, &envelope.Sections.HookDefs), &envelope.Sections.HookDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureHookDefActive(ctx, s, &envelope.Sections.HookDefActive); err != nil {
+	if err := m.section(captureHookDefActive(ctx, s, &envelope.Sections.HookDefActive), &envelope.Sections.HookDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureMCPServerDefs(ctx, s, &envelope.Sections.MCPServerDefs); err != nil {
+	if err := m.section(captureMCPServerDefs(ctx, s, &envelope.Sections.MCPServerDefs), &envelope.Sections.MCPServerDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureMCPServerDefActive(ctx, s, &envelope.Sections.MCPServerDefActive); err != nil {
+	if err := m.section(captureMCPServerDefActive(ctx, s, &envelope.Sections.MCPServerDefActive), &envelope.Sections.MCPServerDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureVolumeDefs(ctx, s, &envelope.Sections.VolumeDefs); err != nil {
+	if err := m.section(captureVolumeDefs(ctx, s, &envelope.Sections.VolumeDefs), &envelope.Sections.VolumeDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureWorkspaces(ctx, s, &envelope.Sections.Workspaces, surfaceMediaBound(opts.SurfaceMediaMaxBytes, maxBytes)); err != nil {
+	if err := m.section(captureWorkspaces(ctx, s, &envelope.Sections.Workspaces, surfaceMediaBound(opts.SurfaceMediaMaxBytes, maxBytes)), &envelope.Sections.Workspaces); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureMemorySources(ctx, s, &envelope.Sections); err != nil {
+	if err := m.section(captureMemorySources(ctx, s, &envelope.Sections), &envelope.Sections.MemoryBackendDefs, &envelope.Sections.MemoryBackendDefActive,
+		&envelope.Sections.DocSourceDefs, &envelope.Sections.DocSourceDefActive); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureA2A(ctx, s, &envelope.Sections); err != nil {
+	if err := m.section(captureA2A(ctx, s, &envelope.Sections), &envelope.Sections.A2AAgentDefs, &envelope.Sections.A2AAgentDefActive,
+		&envelope.Sections.A2AServerCardDefs, &envelope.Sections.A2AServerCardDefActive); err != nil {
 		return nil, nil, nil, err
-	}
-	// What is read so far are definitions, grants and settings. Counted once
-	// here; the tables that grow with use are counted row by row below.
-	if err := m.add(&envelope.Sections); err != nil {
-		return nil, nil, nil, fmt.Errorf("snapshot capture: %w", err)
 	}
 	// memory_pending is read BEFORE memory, always, paused or not. A pass that
 	// acks a row between the two reads then leaves it in both — a duplicate
@@ -255,13 +259,13 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	if err := captureMemory(ctx, s, m, &envelope.Sections.Memory); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureChannelDefs(ctx, s, &envelope.Sections.ChannelDefs); err != nil {
+	if err := m.section(captureChannelDefs(ctx, s, &envelope.Sections.ChannelDefs), &envelope.Sections.ChannelDefs); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := captureChannels(ctx, s, m, opts.Channels, &envelope.Sections.Channels); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureWebhooks(ctx, s, &envelope.Sections.WebhookDefs, &envelope.Sections.WebhookDefActive); err != nil {
+	if err := m.section(captureWebhooks(ctx, s, &envelope.Sections.WebhookDefs, &envelope.Sections.WebhookDefActive), &envelope.Sections.WebhookDefs, &envelope.Sections.WebhookDefActive); err != nil {
 		return nil, nil, nil, err
 	}
 	var outbound OutboundWebhookDefsSection
@@ -271,8 +275,11 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	}
 	if len(outbound.Entries) > 0 {
 		envelope.Sections.OutboundWebhookDefs, envelope.Sections.OutboundWebhookDefActive = &outbound, &outboundActive
+		if err := m.section(nil, &outbound, &outboundActive); err != nil {
+			return nil, nil, nil, err
+		}
 	}
-	if err := captureSchedules(ctx, s, &envelope.Sections.ScheduleDefs, &envelope.Sections.ScheduleDefActive); err != nil {
+	if err := m.section(captureSchedules(ctx, s, &envelope.Sections.ScheduleDefs, &envelope.Sections.ScheduleDefActive), &envelope.Sections.ScheduleDefs, &envelope.Sections.ScheduleDefActive); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := captureEvaluations(ctx, s, m, &envelope.Sections.Evaluations); err != nil {
@@ -338,6 +345,16 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 				warnings = append(warnings, w)
 				slog.WarnContext(ctx, "snapshot capture left part of a SQL Memory scope out", "warning", w)
 			}
+		}
+	}
+
+	// A run without its events cannot be resumed, so whoever captures hears of
+	// it while the source still has the run.
+	for _, e := range envelope.Sections.PausedRuns.Entries {
+		if e.TranscriptError != "" {
+			w := fmt.Sprintf("paused run %s is in this snapshot without its transcript, so a restore of it cannot be resumed: %s", e.RunID, e.TranscriptError)
+			warnings = append(warnings, w)
+			slog.WarnContext(ctx, "snapshot capture could not read a paused run's transcript", "run_id", e.RunID, "tenant", e.TenantID, "err", e.TranscriptError)
 		}
 	}
 
@@ -814,7 +831,7 @@ func captureChannels(ctx context.Context, s store.Store, m *sizeMeter, cfg []Cha
 			UpdatedAt:  c.UpdatedAt,
 		})
 	}
-	return nil
+	return m.section(nil, &out.Config, &out.Cursors)
 }
 
 func channelMessageEntry(m store.ChannelMessage) ChannelMessageEntry {
@@ -988,10 +1005,20 @@ func captureRunEvents(ctx context.Context, s store.Store, m *sizeMeter, runID st
 // secrets, and its events so far.
 func captureQueuedRuns(ctx context.Context, s store.Store, m *sizeMeter, out *QueuedRunsSection) error {
 	out.Version = SectionVersion
-	rows, err := s.ListQueuedRuns(ctx, "", time.Now().Add(time.Second))
+	// Each request is counted as it is read, so the list ends at the cap; then
+	// that count is taken back, and each run counted whole below.
+	counted := m.n
+	rows, err := s.ListQueuedRuns(ctx, "", time.Now().Add(time.Second), func(q store.QueuedRun) error {
+		if len(q.Input) == 0 {
+			return nil
+		}
+		input, _ := StripQueuedSecrets(q.Input)
+		return m.section(nil, input)
+	})
 	if err != nil {
 		return fmt.Errorf("snapshot queued_runs: %w", err)
 	}
+	m.n = counted
 	out.Entries = make([]QueuedRunEntry, 0, len(rows))
 	for _, q := range rows {
 		r := q.Run

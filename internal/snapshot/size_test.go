@@ -13,8 +13,12 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// growingTables writes n rows of each kind that grows with use, by the table's
-// name. The run kinds write one paused run with n events.
+// readWhole are the kinds of growingTables that are read as one list and
+// counted after it.
+var readWhole = map[string]bool{"agent_defs": true, "channel_defs": true, "channel_cursors": true, "webhook_defs": true, "outbound_webhook_defs": true, "schedule_defs": true}
+
+// growingTables writes n rows of each kind the capture counts, by the table's
+// name. paused_run_events writes one paused run with n events.
 func growingTables(ctx context.Context, s store.Store, n int, body string) map[string]func() error {
 	val, _ := json.Marshal(body)
 	each := func(write func(i int) error) func() error {
@@ -28,7 +32,44 @@ func growingTables(ctx context.Context, s store.Store, n int, body string) map[s
 		}
 	}
 	now := time.Now().UTC()
+	def := json.RawMessage(`{"x":` + string(val) + `}`)
 	return map[string]func() error{
+		"agent_defs": each(func(i int) error {
+			_, err := s.SnapshotRestoreAgentDef(ctx, store.AgentDefRow{DefID: fmt.Sprintf("ad%04d", i), TenantID: "acme", Name: "a", Version: i + 1, Definition: def, CreatedAt: now})
+			return err
+		}),
+		"channel_defs": each(func(i int) error {
+			return s.ChannelsCreate(ctx, store.ChannelRow{Name: fmt.Sprintf("c%04d", i), TenantID: "acme", Description: body, Scope: "global", Semantic: "queue", CreatedAt: now})
+		}),
+		"channel_cursors": each(func(i int) error {
+			_, err := s.SnapshotRestoreChannelCursor(ctx, store.ChannelCursorEntry{Channel: "c", TenantID: "acme", Scope: store.MemoryScopeUser, ScopeID: fmt.Sprintf("u%04d-%s", i, body), Cursor: "1", UpdatedAt: now})
+			return err
+		}),
+		"webhook_defs": each(func(i int) error {
+			_, err := s.SnapshotRestoreWebhookDef(ctx, store.WebhookDefRow{DefID: fmt.Sprintf("wd%04d", i), TenantID: "acme", Name: "w", Version: i + 1, Definition: def, CreatedAt: now})
+			return err
+		}),
+		"outbound_webhook_defs": each(func(i int) error {
+			_, err := s.SnapshotRestoreOutboundWebhookDef(ctx, store.OutboundWebhookDefRow{DefID: fmt.Sprintf("od%04d", i), TenantID: "acme", Scope: "tenant", Name: "o", Version: i + 1, Definition: def, ContentSHA256: "x", CreatedAt: now})
+			return err
+		}),
+		"schedule_defs": each(func(i int) error {
+			_, err := s.SnapshotRestoreScheduleDef(ctx, store.ScheduleDefRow{DefID: fmt.Sprintf("sd%04d", i), TenantID: "acme", Name: "s", Version: i + 1, Definition: def, CreatedAt: now})
+			return err
+		}),
+		"queued_runs": func() error {
+			sess, err := s.CreateSession(ctx, "acme", "a", "alice")
+			if err != nil {
+				return err
+			}
+			return each(func(i int) error {
+				run, err := s.CreateQueuedRun(ctx, sess.ID, store.RunIdentity{AgentID: fmt.Sprintf("a_q%04d", i), TenantID: "acme", UserID: "alice"})
+				if err != nil {
+					return err
+				}
+				return s.SetQueuedInput(ctx, run.ID, def)
+			})()
+		},
 		"memory": each(func(i int) error {
 			return s.MemorySet(ctx, "acme", store.MemoryScopeUser, "alice", fmt.Sprintf("k%04d", i), val, 0)
 		}),
@@ -118,6 +159,9 @@ func (c *countingStore) SnapshotReadEvaluations(ctx context.Context, check ...fu
 func (c *countingStore) SnapshotReadDirents(ctx context.Context, check ...func(store.DirentRow) error) ([]store.DirentRow, error) {
 	return c.Store.SnapshotReadDirents(ctx, counted(c, check))
 }
+func (c *countingStore) ListQueuedRuns(ctx context.Context, replicaID string, before time.Time, check ...func(store.QueuedRun) error) ([]store.QueuedRun, error) {
+	return c.Store.ListQueuedRuns(ctx, replicaID, before, counted(c, check))
+}
 func (c *countingStore) GetRunEventsSince(ctx context.Context, runID string, after int64, limit int) ([]store.Event, error) {
 	evs, err := c.Store.GetRunEventsSince(ctx, runID, after, limit)
 	c.rows += len(evs)
@@ -130,7 +174,8 @@ func (c *countingStore) GetTranscript(ctx context.Context, sessionID string) ([]
 }
 
 // TestCapture_StopsReadingAtTheCap: whichever table holds too much, the capture
-// refuses after about a cap's worth of rows and never reads the rest of it.
+// refuses after about a cap's worth of rows and never reads the rest of it. A
+// list read whole is refused right after it, before the document is built.
 func TestCapture_StopsReadingAtTheCap(t *testing.T) {
 	const rows, rowBytes, maxBytes = 1200, 1000, 64 << 10
 	ctx := context.Background()
@@ -149,6 +194,9 @@ func TestCapture_StopsReadingAtTheCap(t *testing.T) {
 			}
 			if !tooLarge.AtLeast || tooLarge.SizeBytes <= maxBytes || !strings.Contains(err.Error(), "at least") {
 				t.Errorf("err = %+v (%v), want a lower bound over the cap", tooLarge, err)
+			}
+			if readWhole[name] {
+				return
 			}
 			most := maxBytes/rowBytes + 1
 			if name == "paused_run_events" {
@@ -246,6 +294,54 @@ func TestCapture_AFailedTranscriptReadIsRecordedAndNotCounted(t *testing.T) {
 	runs := env.Sections.PausedRuns.Entries
 	if len(runs) != 1 || runs[0].TranscriptError != "disk read failed" || runs[0].TranscriptEvents == nil || len(runs[0].TranscriptEvents) != 0 {
 		t.Errorf("paused runs = %+v, want one with its error and an empty event list", runs)
+	}
+}
+
+// TestCapture_APausedRunWithAnUnreadableEventIsReported: an event that is not
+// JSON costs the run its transcript, not the snapshot, and the capture and
+// every restore name the run.
+func TestCapture_APausedRunWithAnUnreadableEventIsReported(t *testing.T) {
+	ctx := context.Background()
+	s, cleanup := newTestStore(t)
+	defer cleanup()
+	runs := map[string]string{}
+	for name, payload := range map[string]string{"good": `{"type":"text","text":"hi"}`, "bad": `not json`} {
+		id, err := pausedRun(ctx, s, store.PauseStatePaused)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AppendEvent(ctx, id, "text", []byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+		runs[name] = id
+	}
+	check := func(when string, warnings []string) {
+		t.Helper()
+		var about []string
+		for _, w := range warnings {
+			if strings.Contains(w, "transcript") {
+				about = append(about, w)
+			}
+		}
+		if len(about) != 1 || !strings.Contains(about[0], runs["bad"]) {
+			t.Errorf("%s warnings about a transcript = %q, want one, naming run %s", when, about, runs["bad"])
+		}
+	}
+	got, err := CaptureReport(ctx, s, CaptureOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("capture", got.Warnings)
+
+	dst, closeDst := newTestStore(t)
+	defer closeDst()
+	res, err := Restore(ctx, dst, got.JSON, RestoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("restore", res.Warnings)
+	if res.PausedRunsRestored != 2 || res.TranscriptEventsRestored != 1 {
+		t.Errorf("restored %d runs and %d events, want 2 and 1", res.PausedRunsRestored, res.TranscriptEventsRestored)
 	}
 }
 

@@ -2514,8 +2514,10 @@ type PendingRunStore interface {
 	// ListQueuedRuns returns the runs whose waiter is gone: at boot, the queued
 	// rows of replicaID (or, when replicaID is empty, every queued row — a
 	// single-replica store) created before startedBefore, since a restart ends
-	// every wait. Oldest first, the order they queued in.
-	ListQueuedRuns(ctx context.Context, replicaID string, startedBefore time.Time) ([]QueuedRun, error)
+	// every wait. Oldest first, the order they queued in. check is called for
+	// each row as it is read, with the run's ID and its Input only; its error
+	// ends the read and is returned.
+	ListQueuedRuns(ctx context.Context, replicaID string, startedBefore time.Time, check ...func(QueuedRun) error) ([]QueuedRun, error)
 	// FailQueuedRun fails a queued run a restart cannot start again: reason is
 	// the error recorded, stop_reason "restarted", and its idempotency keys
 	// are released so a caller's retry runs the work. ErrRunNotQueued when the

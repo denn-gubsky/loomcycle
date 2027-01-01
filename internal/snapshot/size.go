@@ -27,6 +27,28 @@ func (m *sizeMeter) add(v any) error {
 	return m.addBytes(int64(len(b)))
 }
 
+// section counts the parts of the envelope a read just filled, unless the read
+// failed (err). Parts are pointers, so they are looked at after the read. One
+// left nil is absent from the envelope: not counted.
+func (m *sizeMeter) section(err error, parts ...any) error {
+	if err != nil {
+		return err
+	}
+	for _, p := range parts {
+		b, err := json.Marshal(p)
+		if err != nil {
+			return fmt.Errorf("snapshot capture: measure: %w", err)
+		}
+		if string(b) == "null" {
+			continue
+		}
+		if err := m.addBytes(int64(len(b))); err != nil {
+			return fmt.Errorf("snapshot capture: %w", err)
+		}
+	}
+	return nil
+}
+
 func (m *sizeMeter) addBytes(n int64) error {
 	m.n += n
 	if m.n <= m.max {
