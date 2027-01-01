@@ -569,6 +569,25 @@ ran out or an answer the provider cut does not, and cancelling the walk still
 ends the walk. A starter needs no such transition: its cancelled run is
 published to the sink, and the wave goes on.
 
+## Where a canvas draws the states
+
+`layout` holds what a canvas needs to draw the team. A walk never reads it, and it is
+not in the content hash.
+
+```json
+"layout": {"nodes": {"review": {"x": 120, "y": 40}},
+           "pattern": "polygon", "options": {"sides": 5}}
+```
+
+- `nodes` holds each state's position. They are always what is drawn.
+- `pattern` names the arrangement that gave those positions, so a canvas can keep it when
+  a state is added. The name is the client's own: 1 to 64 letters, digits, `_` and `-`.
+- `options` are that arrangement's settings: at most 8, each a number, `true`, `false` or a
+  text of at most 64 bytes. They need a `pattern`.
+- A client that does not know a `pattern` shows the stored positions, and keeps `pattern`
+  and `options` unchanged when it saves.
+- A fork that sends `layout` replaces all of it, so send `pattern` again to keep it.
+
 ## A walk bound to a board card
 
 `op=run` with `board_chunk_id` writes each state the walk enters to that Document
