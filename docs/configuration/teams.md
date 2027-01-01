@@ -577,6 +577,25 @@ chunk's `status`, and a later run on the same chunk resumes from it.
 `tenant`. For `tenant` the caller needs the tenant grant in both `memory_scopes`
 and `sql_scopes`, as the `Document` tool does; an operator's call has it.
 
+The status written is the state's id. Give a state a `board_status` when the board's
+columns have names of their own:
+
+```json
+"states": [
+  {"state": "developer", "board_status": "in_progress", "handler": {…}},
+  {"state": "reviewer",  "board_status": "review",      "handler": {…}},
+  {"state": "qa",        "board_status": "review",      "handler": {…}}]
+```
+
+- The walk writes `board_status` where the state has one, and resumes at the state the
+  chunk's status stands for.
+- States may share a status. The walk then resumes at the one listed first in `states`: a
+  walk stopped in `qa` above starts again at `reviewer`, so work is repeated, not skipped.
+- A status that stands for no state is read as a state id, so a card written before you
+  added `board_status` still resumes. One that matches nothing starts at the entry.
+- It is 1 to 64 bytes of printable text, and not the id of another state.
+- `team_progress` and the run events keep naming states by their id.
+
 The walk writes the card as an ordinary `Document` `update_chunk`, so everything
 that refuses the caller that edit refuses the walk: access-control rules on the
 document's path, a read-only `Document` tool mode, the guards on the tenant

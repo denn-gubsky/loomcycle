@@ -149,6 +149,11 @@ type State struct {
 	// more often than its cap allows. Empty = the walk ends there, or asks a
 	// person when its run says so (interrupt_on_cap).
 	OnExhausted string `json:"on_exhausted,omitempty"`
+	// BoardStatus is what a walk bound to a board chunk writes to the chunk's
+	// status when it enters this state, and resumes here from; empty = the
+	// state's id. States may share one: a board has fewer columns than a team
+	// has states. Content-identifying.
+	BoardStatus string `json:"board_status,omitempty"`
 }
 
 // Handler is the "who acts" for a state.
