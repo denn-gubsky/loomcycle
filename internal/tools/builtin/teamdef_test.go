@@ -688,6 +688,37 @@ func TestTeamDefTool_Run_BoardPersistsStatusAcrossTransitions(t *testing.T) {
 	}
 }
 
+// A state's board_status is what the walk writes, and what it resumes from:
+// at the first of the states that share it.
+func TestTeamDefTool_Run_BoardStatusIsWrittenAndResumedFrom(t *testing.T) {
+	tool, ctx, done := teamDefFixture(t)
+	defer done()
+	var spawned []string
+	tool.Spawn = textSpawn(func(_ context.Context, agent string, p teamrun.Prompt, defID string) (string, error) {
+		spawned = append(spawned, agent)
+		return agent + "!", nil
+	})
+	team := strings.NewReplacer(`{"state":"a",`, `{"state":"a","board_status":"doing",`,
+		`{"state":"b",`, `{"state":"b","board_status":"doing",`).Replace(linearBoardTeam)
+	createTeam(t, tool, ctx, "board-mapped", team)
+	for _, tc := range []struct{ status, wrote, resumed, ran string }{
+		{"", "doing,doing,done", "", "agent-a,agent-b"},
+		{"doing", "doing,doing,done", "a", "agent-a,agent-b"},
+		{"b", "doing,done", "b", "agent-b"}, // written before the mapping
+	} {
+		board := &fakeBoard{exists: true, status: tc.status}
+		tool.Board, spawned = board, nil
+		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"run","name":"board-mapped","input":"seed","board_chunk_id":"chunk-1"}`))
+		if res.IsError {
+			t.Fatalf("run from %q: %s", tc.status, res.Text)
+		}
+		resumed, _ := decodeResult(t, res.Text)["resumed_from"].(string)
+		if got := strings.Join(board.setCalls, ","); got != tc.wrote || resumed != tc.resumed || strings.Join(spawned, ",") != tc.ran {
+			t.Errorf("from %q: wrote %q, resumed from %q, ran %v; want %q, %q, %q", tc.status, got, resumed, spawned, tc.wrote, tc.resumed, tc.ran)
+		}
+	}
+}
+
 // TestTeamDefTool_Run_BoardResumesFromPersistedState: a run whose board chunk
 // already holds a mid-graph status resumes THERE — the earlier state's agent is
 // not re-spawned. This is the durable-resume guarantee.
