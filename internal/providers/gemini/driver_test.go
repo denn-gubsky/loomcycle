@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -305,6 +306,42 @@ func TestEffortBudget(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("geminiEffortBudget(%q, %d) = %d, want %d", tc.effort, tc.maxTokens, got, tc.want)
 		}
+	}
+}
+
+// A result rebuilt from a stored transcript, or sent by a gateway client,
+// carries its call's id and no tool name. Gemini needs the name.
+func TestFunctionResponse_TakesItsNameFromTheCall(t *testing.T) {
+	call := func(id, name string) providers.ContentBlock {
+		return providers.ContentBlock{Type: "tool_use", ToolUseID: id, ToolName: name, ToolInput: json.RawMessage(`{}`)}
+	}
+	result := func(id, name string) providers.ContentBlock {
+		return providers.ContentBlock{Type: "tool_result", ToolUseID: id, ToolName: name, Text: "ok"}
+	}
+	body, err := buildRequestBody(providers.Request{Model: "gemini-2.5-flash", Messages: []providers.Message{
+		{Role: "assistant", Content: []providers.ContentBlock{call("a", "Read"), call("b", "Grep")}},
+		{Role: "user", Content: []providers.ContentBlock{result("b", ""), result("a", "")}},
+		{Role: "assistant", Content: []providers.ContentBlock{call("a", "Write")}}, // an id used again
+		{Role: "user", Content: []providers.ContentBlock{result("a", "")}},
+		{Role: "user", Content: []providers.ContentBlock{result("a", "Own")}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w wireRequest
+	if err := json.Unmarshal(body, &w); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range w.Contents {
+		for _, p := range c.Parts {
+			if p.FunctionResponse != nil {
+				got = append(got, p.FunctionResponse.Name)
+			}
+		}
+	}
+	if want := []string{"Grep", "Read", "Write", "Own"}; !slices.Equal(got, want) {
+		t.Errorf("functionResponse names = %q, want %q", got, want)
 	}
 }
 
