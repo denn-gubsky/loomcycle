@@ -252,27 +252,6 @@ What differs with `lease`:
 
 **All replicas must use the same one.** Each replica records its way in the `replicas` table. One that is set to another than the live replicas refuses to start, and one with the key unset follows them. To change it, stop every replica, change the setting, and start them. After a crash, wait 90 seconds or delete the dead replica's row from `replicas`.
 
-### Session locks
-
-One session runs one turn at a time across the cluster. `cluster.session_lock` says how a replica keeps a session to itself:
-
-```yaml
-cluster:
-  session_lock: lease   # or advisory
-```
-
-- **`advisory`** (the default): a Postgres advisory lock. It pins one pool connection for each computing continuation.
-- **`lease`**: a row in `cluster_leases`, which the replica renews every 15 seconds with one statement for all its sessions. It pins no connection.
-
-What differs with `lease`:
-
-- **A crashed replica's sessions stay busy for up to 60 seconds**, until their leases expire. A replica that shuts down lets them go at once.
-- **A replica that cannot reach Postgres stops its turns after 45 seconds**, before another replica may take their sessions. An interactive run's turn stops and the run waits for its next message; any other run is cancelled.
-- **A turn that lost its session cannot write over the next one.** Once another replica has taken the lease, the old turn's events and final result are refused. That run reads `running` until the stale-run sweeper fails it (10 minutes by default).
-- **Long jobs use leases too:** the walk of a subscribed team and the memory consolidation fan-out no longer pin a connection while they run. If the lease is lost, the job is stopped.
-
-**All replicas must use the same one.** Each replica records its way in the `replicas` table. One that is set to another than the live replicas refuses to start, and one with the key unset follows them. To change it, stop every replica, change the setting, and start them. After a crash, wait 90 seconds or delete the dead replica's row from `replicas`.
-
 A transaction-mode pooler such as PgBouncer needs `lease`: see [`POSTGRES.md`](POSTGRES.md#behind-a-transaction-mode-pooler).
 
 ### Connection pool sizing
