@@ -3,6 +3,7 @@ package gemini_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -201,7 +202,13 @@ func TestGeminiEmbedder_HTTPErrorSurfacesStatus(t *testing.T) {
 
 func TestGeminiEmbedder_TimeoutRespected(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(200 * time.Millisecond)
+		// Answer only if the embedder does not give up.
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(10 * time.Second):
+		}
 		w.WriteHeader(200)
 		_, _ = w.Write(makeGeminiResponse([]string{"x"}, 768))
 	}))
@@ -210,7 +217,7 @@ func TestGeminiEmbedder_TimeoutRespected(t *testing.T) {
 		APIKey:     "k",
 		BaseURL:    server.URL,
 		Model:      "text-embedding-004",
-		Timeout:    50 * time.Millisecond,
+		Timeout:    20 * time.Millisecond,
 		HTTPClient: server.Client(),
 	})
 	_, err := e.Embed(context.Background(), []string{"x"})
