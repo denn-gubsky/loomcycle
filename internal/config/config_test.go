@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -2783,6 +2782,8 @@ func TestExpandEnv_DeniesInfraSecrets(t *testing.T) {
 	// denylist and were exfiltratable into an attacker-controlled MCP field.
 	t.Setenv("LOOMCYCLE_OPERATOR_TOKEN_PEPPER", "token-hash-pepper")
 	t.Setenv("LOOMCYCLE_MCP_UPSTREAM_TOKEN", "upstream-bearer")
+	t.Setenv("LOOMCYCLE_WORKER_TOKEN", "worker-secret")
+	t.Setenv("LOOMCYCLE_WORKER_TLS_KEY", "/run/secrets/worker.key")
 	t.Setenv("LOOMCYCLE_OTEL_EXPORTER_OTLP_HEADERS", "x-honeycomb-team=secret") // retired name
 	t.Setenv("LOOMCYCLE_OTEL_EXPORTER_OTLP_HEADERS_FILE", "/run/secrets/otel")
 	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-honeycomb-team=secret")
@@ -2794,6 +2795,7 @@ func TestExpandEnv_DeniesInfraSecrets(t *testing.T) {
 	for _, name := range []string{
 		"PG_DSN", "LOOMCYCLE_PG_DSN", "LOOMCYCLE_AUTH_TOKEN",
 		"LOOMCYCLE_OPERATOR_TOKEN_PEPPER", "LOOMCYCLE_MCP_UPSTREAM_TOKEN",
+		"LOOMCYCLE_WORKER_TOKEN", "LOOMCYCLE_WORKER_TLS_KEY",
 		// The retired name: a stale value in the environment is still a secret.
 		"LOOMCYCLE_OTEL_EXPORTER_OTLP_HEADERS", // retired name
 		"LOOMCYCLE_OTEL_EXPORTER_OTLP_HEADERS_FILE",
@@ -2834,50 +2836,56 @@ func TestIsInfraSecretEnv_CoversOTLPHeaderNames(t *testing.T) {
 	}
 }
 
-// TestExpandDenyNames_CoversInfraSecretReads is the v0.34.0 S1 drift guard. The
-// expandDenyNames blocklist is only safe if it's COMPLETE — the review's HIGH
-// was that it silently missed the operator-token pepper. This test scans
-// loomcycle's OWN source for os.Getenv / os.LookupEnv("LOOMCYCLE_…") reads whose
-// name ends in a secret suffix and asserts every one is denied, so a future
-// infra-secret env read added without an expandDenyNames entry fails CI here
-// (the secret would otherwise be interpolatable into an attacker-controlled MCP
-// url/header/arg → exfiltration). It scans this package's config.go plus
-// cmd/loomcycle/main.go (the MCP-upstream-token read). Non-suffix secret names
-// (_HEADERS like the OTEL exporter headers, _BEARER) aren't caught here and need
-// a manual denylist entry + TestIsInfraSecretEnv_CoversOTLPHeaderNames coverage.
+// interpolableSecretNames are the secret-shaped LOOMCYCLE_* names in the sources
+// that a definition may name all the same, each with the reason. Everything
+// else of that shape must be in expandDenyNames.
+var interpolableSecretNames = map[string]string{
+	// providerbuild.ServiceDriverOptions looks a stored credential up under
+	// this name when the block has its own base_url and no api_key_env. The
+	// variable itself is read only where the operator's config names it, as
+	// any other server's key is.
+	"LOOMCYCLE_RERANKER_API_KEY":       "a stored credential's name, not a variable loomcycle reads",
+	"LOOMCYCLE_CLASSIFIER_API_KEY":     "a stored credential's name, not a variable loomcycle reads",
+	"LOOMCYCLE_UNIT_GENERATOR_API_KEY": "a stored credential's name, not a variable loomcycle reads",
+}
+
+// TestExpandDenyNames_CoversInfraSecretReads is the v0.34.0 S1 drift guard.
+// expandDenyNames is only safe if it is COMPLETE: the review's HIGH was that it
+// missed the operator-token pepper, and later it missed the worker token,
+// because this test read two files only. It now takes every LOOMCYCLE_* name in
+// the non-test sources of cmd/ and internal/ (the env census's walk, so a name
+// read through a constant or a helper counts) and wants each secret-shaped one
+// denied, or exempt with a reason: otherwise a definition could send it to a
+// server of its author's choice. A secret whose name has no secret suffix is not
+// caught here and needs a manual entry, as the OTLP header names have.
 func TestExpandDenyNames_CoversInfraSecretReads(t *testing.T) {
-	secretSuffixes := []string{
-		"_TOKEN", "_KEY", "_SECRET", "_PASSWORD", "_AUTH",
-		"_CREDENTIAL", "_CREDENTIALS", "_PEPPER", "_DSN",
-	}
-	re := regexp.MustCompile(`os\.(?:Getenv|LookupEnv)\("(LOOMCYCLE_[A-Z0-9_]*)"`)
-	sources := []string{"config.go", "../../cmd/loomcycle/main.go"}
-	scanned := 0
-	for _, src := range sources {
-		b, err := os.ReadFile(src)
-		if err != nil {
-			t.Logf("skip %s (not readable: %v)", src, err)
+	repo := filepath.Join("..", "..")
+	found := envNamesInSources(t, filepath.Join(repo, "cmd"), filepath.Join(repo, "internal"))
+	secretShaped := 0
+	for name, file := range found {
+		if !IsSecretEnvName(name) && !strings.HasSuffix(name, "_PEPPER") {
 			continue
 		}
-		scanned++
-		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
-			name := m[1]
-			isSecret := false
-			for _, suf := range secretSuffixes {
-				if strings.HasSuffix(name, suf) {
-					isSecret = true
-					break
-				}
-			}
-			if isSecret && !expandDenyNames[name] {
-				t.Errorf("%s reads infra secret %q via os.Getenv but it is NOT in expandDenyNames — "+
-					"it would be interpolatable into an attacker-controlled MCP field (S1). Add it to expandDenyNames.",
-					src, name)
-			}
+		secretShaped++
+		if _, ok := envCensusExempt[name]; ok {
+			continue // a name loomcycle never reads, with its reason there
+		}
+		_, interpolable := interpolableSecretNames[name]
+		switch {
+		case !interpolable && !expandDenyNames[name]:
+			t.Errorf("%s names the secret %s, which a definition may interpolate or name as its credential. "+
+				"Add it to expandDenyNames, or to interpolableSecretNames with the reason", file, name)
+		case interpolable && expandDenyNames[name]:
+			t.Errorf("%s is both denied and listed as interpolable; remove one", name)
 		}
 	}
-	if scanned == 0 {
-		t.Fatal("scanned no source files — the drift guard is inert")
+	if secretShaped < 10 {
+		t.Fatalf("found only %d secret-shaped names; the source walk is broken", secretShaped)
+	}
+	for name := range interpolableSecretNames {
+		if _, ok := found[name]; !ok {
+			t.Errorf("interpolableSecretNames lists %s, which no longer appears in the sources; remove it", name)
+		}
 	}
 }
 
