@@ -43,6 +43,17 @@ func TestOf_ARuleNeverReachesAnotherTenant(t *testing.T) {
 	}
 }
 
+func TestOf_APrincipalThatNamesNobodyIsGrantedNothing(t *testing.T) {
+	ctx := as(t, "acme", "walk:*")
+	p, _ := auth.PrincipalFromContext(ctx)
+	p.Subject = ""
+	run := store.Run{AgentID: "team:dev", TenantID: "acme", UserID: "alice",
+		ParentContext: &store.ParentContext{Labels: map[string]string{"project": "p"}}}
+	if got := Of(auth.WithPrincipal(ctx, p), run); got != Hidden {
+		t.Errorf("view %d, want hidden", got)
+	}
+}
+
 func TestWiden_AsksTheStoreForWhatTheRulesName(t *testing.T) {
 	many := make([]string, 0, maxLabelMatches+1)
 	for i := range maxLabelMatches + 1 {

@@ -49,9 +49,9 @@ func Of(ctx context.Context, run store.Run) View {
 }
 
 // mayBeGranted: a principal a rule can show a colleague's walk to. An isolated
-// one never is, whatever the rules say.
+// one never is, whatever the rules say, nor one that names no person.
 func mayBeGranted(p auth.Principal, ok bool) bool {
-	return ok && !auth.IsIsolated(p, ok) && authz.GrantsSomewhere(p.Effective, "walk", "read")
+	return ok && p.Subject != "" && !auth.IsIsolated(p, ok) && authz.GrantsSomewhere(p.Effective, "walk", "read")
 }
 
 // grants asks the rules about each label the run's walk carries: one allow is
