@@ -204,9 +204,10 @@ func TestNumbers_VarsAreExactAndStringsMayCarryNumbers(t *testing.T) {
 		"big":  rawNumber("123456789012345678901234567890"),
 		"neg":  "-1_000",
 		"z":    "2i", // no real literal, so the string it always was
+		"dot":  ".",  // not the start of .5
 	}
 	raw := rawVars(t, vars)
-	r, err := Eval(context.Background(), Request{Expr: "a + b == 0.3 and name == \"widget\" and v[2] == 5/2 and ok and neg == -1000 and z == \"2i\" and big + 1 == 123456789012345678901234567891", Vars: raw})
+	r, err := Eval(context.Background(), Request{Expr: "a + b == 0.3 and name == \"widget\" and v[2] == 5/2 and ok and neg == -1000 and z == \"2i\" and dot == \".\" and big + 1 == 123456789012345678901234567891", Vars: raw})
 	if err != nil || r.Text != "true" {
 		t.Fatalf("vars check = %q, %v", r.Text, err)
 	}

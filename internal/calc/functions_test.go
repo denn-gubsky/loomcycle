@@ -112,6 +112,7 @@ func TestFunctions_AnswerAndRefuseByTheirRules(t *testing.T) {
 		},
 		{
 			name: "trigonometric",
+			text: []textCase{{"cot([pi/4, -pi/4]) + tan([0, 0])", "[1, -1]"}},
 			refuses: map[errCode][]string{
 				codeDomain:  {"acos(-1.5)", "atanh(1)"},
 				codeDivZero: {"csc(0)", "cot(0)"},

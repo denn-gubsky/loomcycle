@@ -386,6 +386,14 @@ func TestSharing_DoublingListsAreRefusedAtConstruction(t *testing.T) {
 	}
 	// Under the bound, sharing is fine.
 	checkTexts(t, []textCase{{doubling(10, "len(l10)"), "2"}})
+	// A list is measured once: measured again at every use, a shared one
+	// would be walked up to the size limit each time.
+	e, shared := newTestEvaluator(), []val{exactInt64(1)}
+	e.size(shared)
+	shared[0] = []val{exactInt64(1), exactInt64(2)}
+	if got := e.size(shared); got != 1 {
+		t.Errorf("a list measured before was walked again: size %d, want the first answer, 1", got)
+	}
 }
 
 // A row whose cells are each far larger than the output cap must cost about
