@@ -151,7 +151,8 @@ work under it:
 - a background child of it runs, or it has a resident sub-agent open;
 - a workspace program that may make model calls is connected to it;
 - it asked its question in the same turn as another tool call;
-- the one that waits is its sub-agent, or a member of its team walk.
+- the one that waits is its sub-agent, or a member of its team walk
+  (which gives up its own sub-run slot: see "The sub-run cap" below).
 
 In the first two cases it lends the slot later, while it still waits, if
 that work ends. A model call of a program that finds the slot lent (its
@@ -200,6 +201,25 @@ Sub-runs (spawned via the Agent tool) share the parent's run slot and
 its per-user count. A parent run by `user_a` that spawns 5 children
 takes 1 slot and 1 per-user count, not 6.
 
+## The sub-run cap
+
+So the caps above do not bound how many sub-agents work.
+`concurrency.max_concurrent_sub_runs` (off by default) does, per
+replica: every sub-agent and team member, at any depth, takes a sub-run
+slot while it works. A starting point is 4 × `max_concurrent_runs`.
+
+- Over the cap a sub-agent waits, in its tenant's and user's turn. It is
+  never refused. Its run exists meanwhile with status `running`, and its
+  transcript carries `queued` (reason `sub_run_cap`) and `admitted`.
+- A sub-agent gives its slot up while it waits for its own children, for
+  a person or for a busy provider, and in a `Context` wait, once nothing
+  else in its turn still works. So a deep tree finishes even with a cap
+  of 1. It takes a slot back before its next turn.
+- It keeps the slot while it reads a channel
+  (`LOOMCYCLE_CHANNELS_LONGPOLL_CAP_MS`, 30 seconds by default). With a
+  small cap, do not make sub-agents wait on a channel for each other.
+- The time it waits for a slot does not count against its `timeout_ms`.
+
 ## Configure
 
 ```yaml
@@ -209,6 +229,7 @@ concurrency:
   max_concurrent_runs_per_user: 4     # per-user cap (0 = off)
   max_queued_runs_per_user: 16        # waiting runs per user over its cap
   max_concurrent_runs_per_tenant: 0   # per-tenant cap, all replicas (0 = off)
+  max_concurrent_sub_runs: 0          # working sub-agents per replica (0 = off)
 ```
 
 The yaml is the only source of these caps; they also change on a config

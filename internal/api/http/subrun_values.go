@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -674,7 +675,7 @@ func (s *Server) stampChildRunCtx(subCtx context.Context, childGrant tools.Child
 
 // subRunCleanup is the child's teardown, which its caller owns once the
 // start succeeds.
-func (s *Server) subRunCleanup(subRunID string, releaseCancel func(), deregSubGate func(), subRunSpan trace.Span, subCancelFn context.CancelCauseFunc) func() {
+func (s *Server) subRunCleanup(subRunID string, releaseCancel func(), deregSubGate, endSubSlot func(), subRunSpan trace.Span, subCancelFn context.CancelCauseFunc) func() {
 	// cleanup fires the SAME releases as the guarded error-defers above, in the
 	// SAME order runSubAgent's original defers ran LIFO (deregSubGate →
 	// subRunSpan.End → releaseCancel → subCancelFn).
@@ -684,6 +685,23 @@ func (s *Server) subRunCleanup(subRunID string, releaseCancel func(), deregSubGa
 		subRunSpan.End()
 		releaseCancel()
 		subCancelFn(nil)
+		endSubSlot()
 	}
 	return cleanup
+}
+
+// startSubRunSlot is the sub-run slot a new child takes at its first turn, and
+// what ends it. Without concurrency.max_concurrent_sub_runs there is none: the
+// child works under the global slot its tree holds.
+func (s *Server) startSubRunSlot(tenantID, userID string) (*concurrency.RunSlot, func()) {
+	if !s.subRunsCapped() {
+		return nil, func() {}
+	}
+	rs := &concurrency.RunSlot{}
+	return rs, s.subRuns.StartSubRun(rs, tenantID, userID)
+}
+
+func (s *Server) subRunsCapped() bool {
+	c := s.cfg()
+	return s.subRuns != nil && c != nil && c.Concurrency.MaxConcurrentSubRuns > 0
 }

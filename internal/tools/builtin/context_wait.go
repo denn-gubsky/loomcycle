@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -81,6 +82,7 @@ func (c *Context) execWait(ctx context.Context, in contextInput) (tools.Result, 
 // next boundary either way. A pause already declared has its channel closed,
 // so it ends the wait at once too.
 func blockForWait(ctx context.Context, d time.Duration) (string, error) {
+	defer concurrency.LendWhileWaiting(ctx)()
 	defer providers.BeginWait(ctx)()
 	var paused, arrived <-chan struct{} // nil: never fires
 	if gate := tools.PauseGateFromContext(ctx); gate != nil {

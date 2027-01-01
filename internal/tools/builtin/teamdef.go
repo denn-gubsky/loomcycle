@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"log/slog"
@@ -1515,6 +1516,7 @@ func (t *TeamDef) execRun(ctx context.Context, in teamDefInput) (tools.Result, e
 		return runStartDetached(w)
 	}
 
+	defer concurrency.LendWhileWaiting(ctx)()
 	endWait := providers.BeginWait(ctx) // the caller's run is parked while the team works
 	defer endWait()                     // idempotent; closes the wait on every exit
 	trace, walkErr := w.walk()

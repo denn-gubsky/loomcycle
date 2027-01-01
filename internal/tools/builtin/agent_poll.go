@@ -12,6 +12,7 @@ import (
 	"time"
 
 	runcancel "github.com/denn-gubsky/loomcycle/internal/cancel"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
@@ -438,6 +439,7 @@ func awaitBackground(ctx context.Context, bg *tools.Background, views []tools.Ch
 	if waitMs > 0 && time.Duration(waitMs)*time.Millisecond < bound {
 		bound = time.Duration(waitMs) * time.Millisecond
 	}
+	defer concurrency.LendWhileWaiting(ctx)()
 	defer providers.BeginWait(ctx)()
 	timer := time.NewTimer(bound)
 	defer timer.Stop()

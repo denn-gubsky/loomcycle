@@ -131,6 +131,9 @@ type Server struct {
 	providers ProviderResolver
 	tools     []tools.Tool
 	sem       *concurrency.Semaphore
+	// subRuns is where sub-agents take a slot of their own while
+	// concurrency.max_concurrent_sub_runs is set (startSubRunSlot).
+	subRuns *concurrency.Semaphore
 
 	// imageReencoder re-encodes an image a vision model refused (describe_images).
 	// One per server, so its single decode slot bounds the process: concurrent
@@ -988,6 +991,7 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		providers:     pr,
 		tools:         builtinTools,
 		sem:           sem,
+		subRuns:       concurrency.NewSubRuns(cfg.Concurrency.MaxConcurrentSubRuns),
 		store:         wrapStore(st),
 		cancelReg:     cancel.NewRegistry(),
 		turnCancelReg: turncancel.NewRegistry(),
@@ -7361,6 +7365,8 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 		// verdict; the Agent tool puts it on ctx (nil when unbounded).
 		prep.Opts.OnReviewHold = teamrun.HoldObserver(ctx)
 	}
+	// Nor does that clock run while the child waits for its sub-run slot.
+	concurrency.RunSlotFrom(prep.LoopCtx).OnQueue(teamrun.ClockObserver(ctx))
 	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
 	if hold != nil {
@@ -7546,6 +7552,7 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 	prep.Opts.OnInputPark = prep.Opts.OnReviewHold
 	prep.Opts.ArmTurnCancel = s.armTurnCancel(prep.RunID)
 	prep.Opts.AnswerAwaited = true
+	concurrency.RunSlotFrom(prep.LoopCtx).OnQueue(teamrun.ClockObserver(ctx))
 	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
 	out := teamrun.SpawnResult{RunID: prep.RunID, Status: string(terminalStatusOf(prep.SteerCtx, res, runErr)),
@@ -7905,7 +7912,8 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// its same-provider children are all counted against max_concurrent, and a
 	// parent awaiting a child holds nothing the child could queue behind. The
 	// whole run tree still takes ONE global slot (the parent's) — sub-runs
-	// never touch s.sem.
+	// never touch s.sem. With concurrency.max_concurrent_sub_runs set each takes
+	// one of s.subRuns instead (startSubRunSlot).
 	//
 	// prepOK guards the acquired-resource cleanups below. On any early-error
 	// return prepOK is still false, so each guarded defer fires (no leaked
@@ -8070,9 +8078,16 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// recursive Agent tool call from this sub picks up the right
 	// parent_agent_id (= subAgentID).
 	subCtx := tools.WithRunIdentity(subRunCtx, subRID)
-	// The parent's global slot is not the child's to lend: a child takes no
-	// admission slot, and its calls wait while the parent holds its own.
-	subCtx = concurrency.WithRunSlot(subCtx, nil)
+	// The parent's slot is not the child's to lend. The child has one of its
+	// own while sub-runs are capped, and takes it at its first turn; else none,
+	// and its calls wait while the top-level run holds the global one.
+	subSlot, endSubSlot := s.startSubRunSlot(subIdentity.TenantID, subIdentity.UserID)
+	defer func() {
+		if !prepOK {
+			endSubSlot()
+		}
+	}()
+	subCtx = concurrency.WithRunSlot(subCtx, subSlot)
 	subCtx = tools.WithAgentName(subCtx, name)
 	subCtx, childPolicy = s.stampChildRunCtx(subCtx, childGrant, parentPolicy, subTools, subACLRemoved, coreBlocks, subRunID, subEmit, def, name, subDispatcher)
 
@@ -8150,7 +8165,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// A refusal of the operator's own key: the provider leaves routing if its probe agrees.
 	opts.ReportOperatorKeyRefusal = s.operatorKeyRefusalFn()
 
-	cleanup := s.subRunCleanup(subRunID, releaseCancel, deregSubGate, subRunSpan, subCancelFn)
+	cleanup := s.subRunCleanup(subRunID, releaseCancel, deregSubGate, endSubSlot, subRunSpan, subCancelFn)
 
 	prepOK = true
 	return &subRunPrep{

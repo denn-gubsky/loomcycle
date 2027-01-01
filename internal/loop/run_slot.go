@@ -27,18 +27,23 @@ const interruptionToolName = "Interruption"
 // still computes under it: the run's sub-agents take no slot of their own, so
 // the parent's stands for the whole tree. A non-nil channel closes when it is
 // worth asking again (a background child changed state). Safe to call again
-// while the slot is lent. A sub-agent holds no slot and lends none.
+// while the slot is lent. A sub-agent holds no slot and lends none, unless
+// sub-runs are capped (concurrency/subrun.go): then it lends its own, whatever
+// its children do, for they hold theirs.
 func lendSlot(ctx context.Context, opts *RunOptions) (retry <-chan struct{}) {
 	rs := concurrency.RunSlotFrom(ctx)
 	if rs == nil {
 		return nil
 	}
-	if bg := tools.BackgroundOf(ctx); bg != nil {
+	inUse := opts.SlotInUse
+	if rs.SubRun() {
+		inUse = nil
+	} else if bg := tools.BackgroundOf(ctx); bg != nil {
 		if working, changed := bg.Outstanding(); len(working) > 0 {
 			return changed
 		}
 	}
-	if rs.LendParkedUnless(opts.SlotInUse) && opts.OnSlotIdle != nil {
+	if rs.LendParkedUnless(inUse) && opts.OnSlotIdle != nil {
 		opts.OnSlotIdle()
 	}
 	return nil
@@ -59,10 +64,11 @@ func lendSlotToPark(ctx context.Context, opts *RunOptions) (retry <-chan struct{
 // (a team walk) must not lend it for one of them. What keeps the slot in use as
 // the question is asked (a background child) may end long before the answer,
 // and a workspace program may take a lent slot back and be done with it, so
-// lending is tried again for as long as the wait lasts, as a park does.
+// lending is tried again for as long as the wait lasts, as a park does. A
+// sub-run's own slot needs none of this: concurrency.LendWhileWaiting lends it.
 func (o *RunOptions) personWait(ctx context.Context, pending []providers.ToolUse) func() func() {
 	rs := concurrency.RunSlotFrom(ctx)
-	if len(pending) != 1 || pending[0].Name != interruptionToolName || rs == nil {
+	if len(pending) != 1 || pending[0].Name != interruptionToolName || rs == nil || rs.SubRun() {
 		return nil
 	}
 	return func() func() {
@@ -115,7 +121,8 @@ func takeSlotBack(ctx context.Context, opts *RunOptions, armStop func(context.Ca
 	return waitAtBoundary(ctx, opts, armStop, func(waitCtx context.Context) error {
 		if queue {
 			since := time.Now()
-			emit(providers.Event{Type: providers.EventQueued, Admission: &providers.AdmissionInfo{Reason: concurrency.QueueReasonGlobalCap}})
+			defer rs.Queued()()
+			emit(providers.Event{Type: providers.EventQueued, Admission: &providers.AdmissionInfo{Reason: rs.QueueReason()}})
 			if err := rs.Reclaim(waitCtx); err != nil {
 				return err
 			}

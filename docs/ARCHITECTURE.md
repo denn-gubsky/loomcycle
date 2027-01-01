@@ -514,6 +514,7 @@ References: `internal/store/store.go` (interface), `internal/store/sqlite/` + `i
 - `MaxConcurrentRuns` slots active simultaneously.
 - `MaxQueueDepth` waiters queue when slots are full.
 - Waiters are served round-robin across tenants, then across a tenant's users, FIFO within one, so neither one user's burst nor a tenant's many users hold everyone else back. Calls waiting in a provider's lane take turns the same way. Work that was already admitted once (a resumed run) is served first.
+- `MaxConcurrentSubRuns` (0 = off) caps the sub-agents working on a replica with a second semaphore (`internal/concurrency/subrun.go`). A sub-agent starts with its slot lent and takes one at the top of each turn; it lends it whenever all it does is wait for children, a person or a provider lane, so a tree of any depth finishes with a cap of 1.
 - A waiter never times out: a run, and a request sent directly (the LLM gateway, `/v1/embeddings`), waits until a slot frees or its caller leaves.
 - Past the queue depth, admission returns `BackpressureError` → HTTP 429 with `code:"backpressure"`.
 - `MaxConcurrentRunsPerUser` caps one (tenant, user)'s active plus queued runs.

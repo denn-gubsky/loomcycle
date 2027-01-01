@@ -747,6 +747,10 @@ func (s *Server) runResumed(l resumedLaunch) {
 	sharedCount, waited := false, false
 	if run.ParentRunID == "" {
 		release, sharedCount, waited, aerr = s.sem.WaitForUser(runCtx, run.TenantID, run.UserID, l.slot, away.leave)
+	} else if s.subRunsCapped() {
+		// A slot of its own, as a live sub-run has; its parent's run takes the
+		// tree's global one once it has its children's results.
+		release, waited, aerr = s.subRuns.WaitSubRun(runCtx, l.slot, run.TenantID, run.UserID, away.leave)
 	} else {
 		release, waited, aerr = s.sem.Wait(runCtx, l.slot, away.leave)
 	}
