@@ -1,9 +1,12 @@
 package worker
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/fsops"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 )
 
@@ -51,32 +54,138 @@ func usesWorkspace(op string) bool {
 	return true
 }
 
-// takePlace puts a parked workspace back in use before op works in it, or
-// refuses the op when the worker has no place for it. The core opens a parked
-// workspace as it pins it, which does the same; this holds for an op that
-// comes before that open, and for a core of an earlier version, which sends
-// none.
-func (w *worker) takePlace(id, op string) answer {
-	if !workspace.ValidID(id) || !usesWorkspace(op) || !w.isParked(id) {
-		return answer{}
+// inFlight are the ops working in one workspace, by the order they came.
+type inFlight struct {
+	cancels map[int]context.CancelFunc
+	next    int
+	// idle is closed when the last of them ends.
+	idle chan struct{}
+}
+
+// takePlace admits op to workspace id until done is called: an op that works
+// in a parked workspace puts it back in use first, or is refused when the
+// worker has no place for it. The core opens a parked workspace as it pins
+// it, which does the same; this holds for an op that comes before that open,
+// and for a core of an earlier version, which sends none. cancel ends the op:
+// a park calls it.
+func (w *worker) takePlace(ctx context.Context, id, op string, cancel context.CancelFunc) (done func(), a answer) {
+	if !workspace.ValidID(id) || !usesWorkspace(op) {
+		return func() {}, answer{}
 	}
+	left := w.parkedRoom(ctx, id)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.reopen(id)
+	if a := w.reopen(id, left); a.class != "" {
+		return func() {}, a
+	}
+	f := w.working[id]
+	if f == nil {
+		f = &inFlight{cancels: map[int]context.CancelFunc{}, idle: make(chan struct{})}
+		if w.working == nil {
+			w.working = map[string]*inFlight{}
+		}
+		w.working[id] = f
+	}
+	n := f.next
+	f.next++
+	f.cancels[n] = cancel
+	return func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		delete(f.cancels, n)
+		if len(f.cancels) == 0 {
+			close(f.idle)
+			delete(w.working, id)
+		}
+	}, answer{}
+}
+
+// parkDrain bounds how long a park waits for the ops it cancelled.
+const parkDrain = 30 * time.Second
+
+// parkOp ends what runs in a durable workspace no run holds (RFC GW P12 plan
+// §3.3) and keeps its directory. The mark comes first, so an op that arrives
+// during the park must take a place; the ops admitted before it are ended,
+// so none goes on in a workspace that is not counted.
+func (w *worker) parkOp(ctx context.Context, id string) answer {
+	w.mu.Lock()
+	w.markParked(id)
+	f := w.working[id]
+	if f != nil {
+		for _, cancel := range f.cancels {
+			cancel()
+		}
+	}
+	w.mu.Unlock()
+	drained := true
+	if f != nil {
+		t := time.NewTimer(parkDrain)
+		defer t.Stop()
+		select {
+		case <-f.idle:
+		case <-t.C:
+			drained = false
+		case <-ctx.Done():
+			drained = false
+		}
+	}
+	// The update address its servers posted to goes with them
+	// (servers.Drop).
+	w.kernels.Drop(id)
+	w.servers.Drop(id)
+	err := w.engine.Forget(ctx, id)
+	if err != nil || !drained {
+		// Something of it may still run: it goes on taking a place.
+		if uerr := w.unpark(id); uerr != nil {
+			w.logger().Warn("cannot take back a workspace's parked mark", "workspace_id", id, "err", uerr)
+		}
+	}
+	if err != nil {
+		return refuse(workspace.ClassFailed, "ending the workspace's session: %v", err)
+	}
+	return answer{}
+}
+
+// parkedRoom is the bytes a parked workspace may still write within its
+// quota, measured without mu since the walk may take seconds. One measured
+// only in part has more left, never less. One not parked is not measured: a
+// park landing before the caller takes mu finds its whole quota.
+func (w *worker) parkedRoom(ctx context.Context, id string) int64 {
+	limit := w.limitOf(id)
+	if !w.isParked(id) {
+		return limit
+	}
+	v, err := fsops.OpenVolumeFS(filepath.Join(w.opt.Root, id), "")
+	if err != nil {
+		return limit
+	}
+	defer v.Close()
+	budget := w.opt.MeasureBudget
+	if budget <= 0 {
+		budget = defaultMeasureBudget
+	}
+	used, _ := treeSize(ctx, v, ".", time.Now().Add(budget))
+	return max(limit-used-w.checkpointBytes(id), 0)
 }
 
 // reopen puts a parked workspace back in use, when the worker has a place for
-// it. The caller holds mu.
-func (w *worker) reopen(id string) answer {
+// it and the disk has room for what it may still write (left, parkedRoom's).
+// The caller holds mu.
+func (w *worker) reopen(id string, left int64) answer {
 	if !w.isParked(id) {
 		return answer{}
 	}
-	_, active, err := w.places()
+	held, active, err := w.places()
 	if err != nil {
 		return refuse(workspace.ClassFailed, "listing the workspaces: %v", err)
 	}
 	if len(active) >= w.opt.Capacity {
 		return w.full(len(active))
+	}
+	// It is one of those held: within the capacity counting them all, the
+	// disk is asked nothing, as for an open.
+	if len(held) > w.opt.Capacity && !w.diskHolds(left, active) {
+		return refuse(workspace.ClassAtCapacity, "this worker holds %d workspaces, %d of them parked, and its disk has no room for what this one may still write", len(held), len(held)-len(active))
 	}
 	if err := w.unpark(id); err != nil {
 		return refuse(workspace.ClassFailed, "reopening the parked workspace: %v", err)
@@ -120,7 +229,15 @@ func (w *worker) atCapacity(quota int64) answer {
 	if len(held) < w.opt.Capacity || quota == 0 {
 		return answer{}
 	}
-	need := quota
+	if !w.diskHolds(quota, active) {
+		return refuse(workspace.ClassAtCapacity, "this worker holds %d workspaces, %d of them parked, and its disk has no room for another beside them", len(held), len(held)-len(active))
+	}
+	return answer{}
+}
+
+// diskHolds reports whether the free disk holds need bytes and the quotas of
+// the workspaces in use. A disk that cannot be read holds nothing.
+func (w *worker) diskHolds(need int64, active []string) bool {
 	for _, id := range active {
 		if _, ok := w.boundRoot(id); !ok {
 			need += w.limitOf(id)
@@ -130,8 +247,6 @@ func (w *worker) atCapacity(quota int64) answer {
 	if w.freeDiskForTest != nil {
 		read = w.freeDiskForTest
 	}
-	if free, ok := read(w.opt.Root); !ok || free < need {
-		return refuse(workspace.ClassAtCapacity, "this worker holds %d workspaces, %d of them parked, and its disk has no room for another beside them", len(held), len(held)-len(active))
-	}
-	return answer{}
+	free, ok := read(w.opt.Root)
+	return ok && free >= need
 }

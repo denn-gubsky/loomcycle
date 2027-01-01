@@ -254,11 +254,29 @@ func (m *Manager) pin(ctx context.Context, o Owner, req OpenRequest, r store.Wor
 	// has nothing to take back.
 	if perr == nil {
 		if err := m.disp.OpenWith(ctx, cur.TenantID, cur.UserID, cur.WorkerID, cur.ID, workspace.OpenArgs{}); err != nil {
+			if dispatch.ClassOf(err) != workspace.ClassAtCapacity {
+				m.reparkRefused(ctx, cur)
+			}
 			m.unpinRefused(ctx, cur, o.RunID)
 			return store.WorkspaceRow{}, err
 		}
 	}
 	return cur, nil
+}
+
+// reparkTimeout bounds reparkRefused.
+const reparkTimeout = 10 * time.Second
+
+// reparkRefused parks r on its worker again after an open that failed without
+// the worker's refusal: it may have put the workspace back in use, which
+// would go on taking a place. Before the pin ends, so it never parks what the
+// next run has pinned.
+func (m *Manager) reparkRefused(ctx context.Context, r store.WorkspaceRow) {
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reparkTimeout)
+	defer cancel()
+	if err := m.park(pctx, r); err != nil {
+		m.log.Warn("cannot park a workspace whose reopen failed; its next park does", "workspace_id", r.ID, "err", err)
+	}
 }
 
 // unpinRefused ends the pin runID was just given on r: the run may not hold

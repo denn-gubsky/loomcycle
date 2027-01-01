@@ -3,11 +3,13 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
 )
 
@@ -122,4 +124,112 @@ func TestCapacity_TheParkedMarkFollowsItsWorkspace(t *testing.T) {
 	if again.isParked("ws1") {
 		t.Error("the mark outlived its workspace")
 	}
+}
+
+// A parked workspace with little in it may still grow to its quota, so a
+// reopen past the capacity counting parked ones asks the disk as an open
+// does: without it, parked ones could be reopened and filled one by one.
+func TestCapacity_AReopenIsBoundedByTheDisk(t *testing.T) {
+	for name, c := range map[string]struct {
+		free int64
+		want string
+	}{
+		"room for what is left of its quota": {700, ""},
+		"no room":                            {699, workspace.ClassAtCapacity},
+		"a disk that cannot be read":         {-1, workspace.ClassAtCapacity},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, root := capacityWorker(t, 1<<40)
+			if err := w.setLimit("ws1", 1000); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(root, "ws1", "f"), 300)
+			mustOK(t, park(w, "ws1"), "park ws1")
+			mustOK(t, openQuota(t, w, "ws2", 1000), "open ws2")
+			mustOK(t, park(w, "ws2"), "park ws2")
+			w.freeDiskForTest = func(string) (int64, bool) { return c.free, c.free >= 0 }
+			wantClass(t, openQuota(t, w, "ws1", 0), c.want, "the reopen")
+			if got := w.isParked("ws1"); got != (c.want != "") {
+				t.Errorf("parked after the reopen = %v", got)
+			}
+		})
+	}
+}
+
+// hookEngine lets a test act while the engine runs a command or ends a
+// session.
+type hookEngine struct {
+	engine.Engine
+	exec   func(ctx context.Context) error
+	forget func() error
+}
+
+func (e *hookEngine) Exec(ctx context.Context, req engine.ExecRequest) (engine.ExecResult, error) {
+	if e.exec != nil {
+		return engine.ExecResult{}, e.exec(ctx)
+	}
+	return e.Engine.Exec(ctx, req)
+}
+
+func (e *hookEngine) Forget(ctx context.Context, id string) error {
+	if e.forget != nil {
+		return e.forget()
+	}
+	return e.Engine.Forget(ctx, id)
+}
+
+// An op that arrives while a park is ending the session must take a place
+// like any other: it never runs in a workspace about to be counted out.
+func TestCapacity_AnOpArrivingDuringAParkNeedsAPlace(t *testing.T) {
+	w, _ := capacityWorker(t, 1<<40)
+	var opened, ran answer
+	w.engine = &hookEngine{Engine: w.engine, forget: func() error {
+		opened, ran = openQuota(t, w, "ws2", 1000), execIn(w, "ws1")
+		return nil
+	}}
+	mustOK(t, park(w, "ws1"), "park")
+	mustOK(t, opened, "an open during the park")
+	wantClass(t, ran, workspace.ClassAtCapacity, "a command during the park")
+	if !w.isParked("ws1") {
+		t.Error("the workspace is not parked")
+	}
+}
+
+// An op admitted before the park is ended by it, before the session is.
+func TestCapacity_AParkEndsTheOpsInFlight(t *testing.T) {
+	w, _ := capacityWorker(t, 1<<40)
+	started, ended := make(chan struct{}), make(chan struct{})
+	endedFirst := false
+	w.engine = &hookEngine{Engine: w.engine, exec: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		close(ended)
+		return ctx.Err()
+	}, forget: func() error {
+		select {
+		case <-ended:
+			endedFirst = true
+		default:
+		}
+		return nil
+	}}
+	got := make(chan answer, 1)
+	go func() { got <- execIn(w, "ws1") }()
+	<-started
+	mustOK(t, park(w, "ws1"), "park")
+	if !endedFirst {
+		t.Fatal("the session ended with a command still in flight")
+	}
+	wantClass(t, <-got, workspace.ClassFailed, "the command")
+	if !w.isParked("ws1") || len(w.working) != 0 {
+		t.Errorf("after the park: parked %v, %d workspaces with ops", w.isParked("ws1"), len(w.working))
+	}
+}
+
+// A park that could not end the session leaves the workspace counted.
+func TestCapacity_AFailedParkKeepsItsPlace(t *testing.T) {
+	w, _ := capacityWorker(t, 1<<40)
+	w.engine = &hookEngine{Engine: w.engine, forget: func() error { return errors.New("no answer") }}
+	wantClass(t, park(w, "ws1"), workspace.ClassFailed, "the park")
+	wantClass(t, openQuota(t, w, "ws2", 1000), workspace.ClassAtCapacity, "an open beside it")
 }

@@ -38,7 +38,11 @@ func (w *worker) serveStream(ctx, sctx context.Context, cancel context.CancelFun
 	}
 	dir, real, a := w.workspaceDir(id)
 	if a.class == "" {
-		a = w.takePlace(id, start.GetOp())
+		// Its stream's cancel, not one of a context below it: an upload
+		// waits on the stream for its next bytes.
+		var left func()
+		left, a = w.takePlace(sctx, id, start.GetOp(), cancel)
+		defer left()
 	}
 	if a.class == "" && start.GetOp() == workspace.OpTunnel {
 		t, done := w.tunnelOp(sctx, cancel, id, real, start, stream)

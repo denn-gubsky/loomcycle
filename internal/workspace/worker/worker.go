@@ -422,8 +422,10 @@ type worker struct {
 	// running servers in (link_notices.go).
 	lost lostNotices
 	// mu serialises open's capacity check with the directory it makes, or
-	// with the parked workspace it puts back in use.
+	// with the parked workspace it puts back in use. It guards working.
 	mu sync.Mutex
+	// working are the ops in each workspace, which a park ends.
+	working map[string]*inFlight
 	// mirrorMu guards mirrorLocks, one lock per mirror (git.go).
 	mirrorMu    sync.Mutex
 	mirrorLocks map[string]chan struct{}
