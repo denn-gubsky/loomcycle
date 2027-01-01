@@ -351,12 +351,41 @@ func validateHandler(out *issues, at stateAt, h Handler) {
 		out.in(at, "require_signal", "team definition: state %q sets `require_signal` but no consolidator picks its edge "+
 			"(a consolidator or parallel state, or an agent state with a `consolidator`)", stateID)
 	}
+	validateThreadAs(out, at, h)
 	validatePublishing(out, at, h)
 	captureIssues(out, at, "capture", h.Capture)
 	if h.TimeoutMS < 0 {
 		out.in(at, "timeout_ms", "team definition: state %q handler timeout_ms must be >= 0", stateID)
 	}
 	validatePromptSlots(out, at, h)
+}
+
+// validateThreadAs checks `thread_as`: a known value, on a kind whose agents
+// are handed the previous state's output. The marker beside "untrusted" is
+// refused because the hand-off is then not in the prompt's text at all.
+func validateThreadAs(out *issues, at stateAt, h Handler) {
+	if h.ThreadAs == "" {
+		return
+	}
+	switch h.Kind {
+	case HandlerAgent, HandlerParallel, HandlerConsolidator:
+	default:
+		out.in(at, "thread_as", "team definition: state %q sets `thread_as` but is kind %q "+
+			"(agent, parallel and consolidator only)", at.id, h.Kind)
+		return
+	}
+	switch h.ThreadAs {
+	case ThreadAsPrompt:
+	case ThreadAsUntrusted:
+		if strings.Contains(h.InputTemplate, ThreadedOutputSlot) {
+			out.in(at, "input_template", "team definition: state %q `input_template` contains %s but `thread_as` is %q — "+
+				"the previous state's output is then attached after the prompt, not placed in it; remove the marker",
+				at.id, ThreadedOutputSlot, ThreadAsUntrusted)
+		}
+	default:
+		out.in(at, "thread_as", "team definition: state %q has unknown `thread_as` %q (want %s|%s)",
+			at.id, h.ThreadAs, ThreadAsPrompt, ThreadAsUntrusted)
+	}
 }
 
 // The reserved data-slot markers a walk fills AFTER a prompt's placeholders

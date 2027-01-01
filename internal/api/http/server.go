@@ -7516,6 +7516,17 @@ func (h *childHold) released(status store.RunStatus) {
 //     cancelled member to the walk (builtin.ChildCutError); its row stays
 //     completed.
 func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Prompt, defID string) (teamrun.SpawnResult, error) {
+	// A hand-off the state marked untrusted takes the channel a spawn's
+	// `untrusted` text takes, with the same bound. Set for none too, so nothing
+	// an outer spawn left on ctx can reach this member.
+	var untrusted []tools.UntrustedInput
+	if n := len(p.Untrusted); n > builtin.MaxSpawnUntrustedBytes {
+		return teamrun.SpawnResult{}, fmt.Errorf("sub-agent %q not started: the input handed to its state is %d bytes, over the %d-byte limit for untrusted input (thread_as: untrusted)",
+			name, n, builtin.MaxSpawnUntrustedBytes)
+	} else if n > 0 {
+		untrusted = []tools.UntrustedInput{{Kind: "untrusted", Text: p.Untrusted}}
+	}
+	ctx = tools.WithSpawnUntrusted(ctx, untrusted)
 	// `name` is the team definition's own: "./x" for one of the team's agents,
 	// anything else a global agent — never shadowed by a local of that name.
 	prep, err := s.prepareSubRunValues(ctx, name, nameFromDefinition, p.System, p.Input, defID, false, func(providers.Event) {}, p.Values, p.DataSlots, p.SystemAuthored, p.InputAuthored)
@@ -7782,6 +7793,11 @@ func withUntrustedBlocks(segs []loop.PromptSegment, in []tools.UntrustedInput) [
 		return segs
 	}
 	user := &segs[len(segs)-1] // composeSubRunSegments ends with the user segment
+	// A team state may hand over untrusted text with no prompt of its own. The
+	// empty block would say nothing, and some providers refuse one.
+	if len(user.Content) == 1 && user.Content[0].Text == "" {
+		user.Content = nil
+	}
 	for _, u := range in {
 		user.Content = append(user.Content, loop.PromptContentBlock{Type: "untrusted-block", Kind: u.Kind, Text: u.Text})
 	}
