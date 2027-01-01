@@ -1682,6 +1682,10 @@ func (s *Server) CreateSnapshot(ctx context.Context, req connector.CreateSnapsho
 		opts.SqlMem = s.sqlMem                                                 // RFC AA Phase 3e
 		opts.SqlMemMaxScopeBytes = s.cfg().Storage.SqlMemSnapshotMaxScopeBytes // 3f.2 per-scope cap
 	}
+	if !s.snapshotCreating.TryLock() {
+		return connector.SnapshotDescriptor{}, connector.ErrSnapshotInProgress
+	}
+	defer s.snapshotCreating.Unlock()
 	captured, err := snapshot.CaptureReport(ctx, s.store, opts)
 	if err != nil {
 		var tooLarge *snapshot.ErrSnapshotTooLarge

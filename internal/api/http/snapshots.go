@@ -37,6 +37,7 @@ import (
 //     body: {"label?": "...", "include_history?": false, "include_history_since?": "RFC3339"}
 //     → 201 {"id": "snap_...", "byte_size": N, "created_at": "..."}
 //     → 413 if exceeds the size cap (the body's max_bytes; 512 MiB when unset)
+//     → 409 snapshot_in_progress while this replica creates another one
 //
 //   GET    /v1/_snapshots?label_contains=&limit=200
 //     → 200 {"entries": [...metadata only, no JSON payload...]}
@@ -187,6 +188,11 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request) {
 		opts.SqlMem = s.sqlMem
 		opts.SqlMemMaxScopeBytes = s.cfg().Storage.SqlMemSnapshotMaxScopeBytes // 3f.2 per-scope cap
 	}
+	if !s.snapshotCreating.TryLock() {
+		writeJSONError(w, http.StatusConflict, "snapshot_in_progress", connector.ErrSnapshotInProgress.Error())
+		return
+	}
+	defer s.snapshotCreating.Unlock()
 	captured, err := snapshot.CaptureReport(r.Context(), s.store, opts)
 	if err != nil {
 		var tooLarge *snapshot.ErrSnapshotTooLarge

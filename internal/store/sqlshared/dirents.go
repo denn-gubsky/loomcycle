@@ -87,12 +87,15 @@ func scanDirent(d Dialect, sc Row) (store.DirentRow, error) {
 	return r, nil
 }
 
-func collectDirents(d Dialect, rows Rows) ([]store.DirentRow, error) {
+func collectDirents(d Dialect, rows Rows, check ...func(store.DirentRow) error) ([]store.DirentRow, error) {
 	defer rows.Close()
 	var out []store.DirentRow
 	for rows.Next() {
 		r, err := scanDirent(d, rows)
 		if err != nil {
+			return nil, err
+		}
+		if err := store.CheckRow(r, check); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -275,14 +278,14 @@ func DirentMove(ctx context.Context, db DB, tenantID, scope, scopeID, fromParent
 }
 
 // SnapshotReadDirents returns every tree's entries, every tenant's.
-func SnapshotReadDirents(ctx context.Context, q Querier) ([]store.DirentRow, error) {
+func SnapshotReadDirents(ctx context.Context, q Querier, check ...func(store.DirentRow) error) ([]store.DirentRow, error) {
 	d := q.Dialect()
 	rows, err := q.Query(ctx, direntSelect(d)+`
 		 ORDER BY tenant_id, scope, scope_id, parent_path, name`)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot read dirents: %w", err)
 	}
-	out, err := collectDirents(d, rows)
+	out, err := collectDirents(d, rows, check...)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot read dirents: %w", err)
 	}

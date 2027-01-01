@@ -2949,8 +2949,14 @@ type SnapshotReadStore interface {
 	// The methods below return ALL rows in their tables. They power
 	// the snapshot package's Capture(), which reads every section
 	// into a single in-memory JSON envelope. Cost profile is
-	// O(rows-in-table); operators should size LOOMCYCLE_SNAPSHOT_
-	// MAX_BYTES accordingly. NOT for hot-path queries.
+	// O(rows-in-table). NOT for hot-path queries.
+	//
+	// The readers of the tables that grow with use (memory, its previous
+	// values and queue, dirents, channel messages, evaluations) take optional
+	// checks. Each is called with every row as it is read; its first error
+	// ends the read and is returned, so a capture over its size cap stops
+	// before the whole table is in memory. A check must not use the store: the
+	// read holds its connection.
 
 	// SnapshotReadAgentDefs returns every row in agent_defs across
 	// all names + versions. Ordered by (name ASC, version ASC) so
@@ -3049,25 +3055,25 @@ type SnapshotReadStore interface {
 	// (scope ASC, scope_id ASC, key ASC). Filters out expired rows
 	// (consistent with MemoryGet's behaviour) so the snapshot doesn't
 	// carry already-stale entries.
-	SnapshotReadMemory(ctx context.Context) ([]MemorySnapshotEntry, error)
+	SnapshotReadMemory(ctx context.Context, check ...func(MemorySnapshotEntry) error) ([]MemorySnapshotEntry, error)
 
 	// SnapshotReadMemoryPrevious returns every unexpired memory_prev row, every
 	// tenant's (RFC HW §3.7), as SnapshotReadMemory leaves expired rows out. A
 	// restore keeps the times, and the sweep on the target removes what has
 	// run past the window since.
-	SnapshotReadMemoryPrevious(ctx context.Context) ([]MemoryPreviousSnapshotEntry, error)
+	SnapshotReadMemoryPrevious(ctx context.Context, check ...func(MemoryPreviousSnapshotEntry) error) ([]MemoryPreviousSnapshotEntry, error)
 
 	// SnapshotReadMemoryPending returns every UN-DRAINED consolidation-queue
 	// row (drained_at IS NULL), every tenant's and every target's, ordered by
 	// (tenant_id, scope, scope_id, created_at, id) — each target's rows in the
 	// order its consolidator would drain them. A drained row is history, not
 	// work, so it is never returned; DrainedAt is always zero.
-	SnapshotReadMemoryPending(ctx context.Context) ([]MemoryPendingRow, error)
+	SnapshotReadMemoryPending(ctx context.Context, check ...func(MemoryPendingRow) error) ([]MemoryPendingRow, error)
 
 	// SnapshotReadDirents returns every Path-tree entry, every tenant's and
 	// every (scope, scope_id) tree's, ordered by (tenant_id, scope, scope_id,
 	// parent_path, name). DirentList and DirentListUnder are per-tree.
-	SnapshotReadDirents(ctx context.Context) ([]DirentRow, error)
+	SnapshotReadDirents(ctx context.Context, check ...func(DirentRow) error) ([]DirentRow, error)
 
 	// SnapshotReadAcl returns every tenant's RFC EY rows — lists, groups,
 	// memberships and bindings, retired ones too — each ordered by tenant
@@ -3080,7 +3086,7 @@ type SnapshotReadStore interface {
 	// scope_id ASC, visible_at ASC, id ASC) — matches the natural
 	// delivery order so restore replays messages in their original
 	// sequence.
-	SnapshotReadChannelMessages(ctx context.Context) ([]ChannelMessage, error)
+	SnapshotReadChannelMessages(ctx context.Context, check ...func(ChannelMessage) error) ([]ChannelMessage, error)
 
 	// SnapshotReadChannelCursors returns every channel_cursors row, the
 	// subscribers' own included. Ordered by (tenant_id, channel, scope,
@@ -3091,7 +3097,17 @@ type SnapshotReadStore interface {
 	// by created_at ASC. The snapshot envelope's evaluations section
 	// preserves submission order so post-restore Evaluation.aggregate
 	// queries see the same time series.
-	SnapshotReadEvaluations(ctx context.Context) ([]EvaluationRow, error)
+	SnapshotReadEvaluations(ctx context.Context, check ...func(EvaluationRow) error) ([]EvaluationRow, error)
+}
+
+// CheckRow runs a bulk reader's row checks; see SnapshotReadStore.
+func CheckRow[R any](row R, checks []func(R) error) error {
+	for _, check := range checks {
+		if err := check(row); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SnapshotRestoreStore holds the idempotent raw inserts a snapshot restore
