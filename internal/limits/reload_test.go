@@ -322,3 +322,45 @@ func TestRunLimitsReloader_BoundsEachReload(t *testing.T) {
 		t.Errorf("reload = %v, without a deadline = %v; want a bounded read", err, l.unbounded)
 	}
 }
+
+// countingCounters is a store that keeps the month's totals beside its ledger.
+type countingCounters struct {
+	countingLedger
+	totals   []store.UsageCounterTotal
+	asked    []string
+	raised   int
+	raiseErr error
+}
+
+func (c *countingCounters) UsageCounterTotals(_ context.Context, _ time.Time, tenants []string) ([]store.UsageCounterTotal, error) {
+	c.asked = tenants
+	return c.totals, nil
+}
+
+func (c *countingCounters) RaiseUsageCounters(context.Context, time.Time, time.Duration) (bool, error) {
+	c.raised++
+	return true, c.raiseErr
+}
+
+// TestTracker_AUsageReloadReadsTheCounters: with counters in the store the
+// ledger is not added up, the carried usage still counts, and a failed
+// comparison with the ledger does not stop the reload.
+func TestTracker_AUsageReloadReadsTheCounters(t *testing.T) {
+	c := &countingCounters{raiseErr: fmt.Errorf("busy"), totals: []store.UsageCounterTotal{{TenantID: "acme", UserID: "u1", Tokens: 400}}}
+	c.limits = []store.TokenLimitRow{{TenantID: "acme", Scope: "user", ScopeID: "u1", HardLimit: i64(500)}}
+	tr := New(c)
+	if err := tr.Seed(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c.carry = []store.UsageCarryRow{{TenantID: "acme", UserID: "u1", Month: MonthStart(time.Now()), Tokens: 150}}
+	seeded := c.usage.Load()
+	if err := tr.ReloadUsage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if tr.Check("acme", "u1").Allowed {
+		t.Error("400 counted and 150 carried of 500: the run was admitted")
+	}
+	if c.usage.Load() != seeded || c.raised != 1 || !slices.Equal(c.asked, []string{"acme"}) {
+		t.Errorf("ledger reads %d, comparisons %d, tenants %q; want 0, 1, [acme]", c.usage.Load()-seeded, c.raised, c.asked)
+	}
+}
