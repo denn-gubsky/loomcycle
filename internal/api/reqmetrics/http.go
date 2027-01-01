@@ -105,6 +105,10 @@ func routeClass(path string) string {
 // wrapped writer, http.MaxBytesReader does not see the server's own one
 // through it: a body over the limit is refused, and net/http closes the
 // connection only when much of that body is still unread.
+//
+// It has no Write of its own: a body sent without a status is counted 200 when
+// the handler returns, and 500 if the handler panics instead, since the body
+// was cut short.
 type statusWriter struct {
 	http.ResponseWriter
 	ctx    context.Context
@@ -131,11 +135,6 @@ func (w *statusWriter) note(code int) {
 func (w *statusWriter) WriteHeader(code int) {
 	w.note(code)
 	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *statusWriter) Write(b []byte) (int, error) {
-	w.note(http.StatusOK)
-	return w.ResponseWriter.Write(b)
 }
 
 // Unwrap gives http.ResponseController the server's own writer: deadlines,

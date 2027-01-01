@@ -71,6 +71,17 @@ func TestHTTP_CountsTheStatusTheCallerGot(t *testing.T) {
 	}
 }
 
+// The recovery middleware answers 500 after a body was begun: the caller's
+// 200 was cut short, so it counts as the failure it is.
+func TestHTTP_CountsABodyCutShortAsA500(t *testing.T) {
+	render := metrics(t)
+	HTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("half"))
+		w.WriteHeader(500)
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/v1/config", nil))
+	wantHTTP(t, render(), RouteAPI, "500")
+}
+
 func TestHTTP_CountsAPanicAsA500AndLetsItThrough(t *testing.T) {
 	render := metrics(t)
 	defer func() {
