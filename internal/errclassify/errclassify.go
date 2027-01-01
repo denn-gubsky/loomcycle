@@ -250,6 +250,7 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 
 	case errors.Is(err, runner.ErrBackpressure),
 		errors.Is(err, runner.ErrPerUserQuotaExhausted),
+		errors.Is(err, runner.ErrTenantQuotaExhausted),
 		isProviderConcurrency(err):
 		return transient(
 			"The runtime is at a concurrency limit. The request is valid and should succeed on retry.",

@@ -126,7 +126,8 @@ class BackpressureError(LoomcycleError):
     its size cap. ``reason`` says which condition it is:
 
     * ``backpressure`` — the run queue is full; ``per_user_quota_exhausted``
-      — the caller's own in-flight runs are at their cap; ``rate_limited``
+      — the caller's own in-flight runs are at their cap;
+      ``per_tenant_quota_exhausted`` — its tenant's are; ``rate_limited``
       — the caller is starting runs too fast. These clear on their own:
       ``retryable`` is True.
     * ``token_limit_exceeded`` — a hard token budget. It does not clear

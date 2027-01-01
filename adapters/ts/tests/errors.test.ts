@@ -19,6 +19,7 @@ import {
   NotPausedError,
   PauseNotConfiguredError,
   PerUserQuotaExhaustedError,
+  TenantQuotaExhaustedError,
   SessionBusyError,
   SessionNotFoundError,
   SnapshotNotFoundError,
@@ -183,6 +184,18 @@ describe("raiseFromResponse — status + body-text → typed error", () => {
       expect(e).toBeInstanceOf(BackpressureError);
       expect(e).not.toBeInstanceOf(PerUserQuotaExhaustedError);
     }
+  });
+
+  it("429 + code:per_tenant_quota_exhausted → TenantQuotaExhaustedError", async () => {
+    const body = JSON.stringify({ code: "per_tenant_quota_exhausted", error: "tenant at its cap", cap: 20 });
+    const resp = new Response(body, { status: 429, headers: { "Retry-After": "5" } });
+    const e = await raiseFromResponse(resp).then(
+      () => null,
+      (err: unknown) => err as TenantQuotaExhaustedError,
+    );
+    expect(e).toBeInstanceOf(TenantQuotaExhaustedError);
+    expect(e).not.toBeInstanceOf(BackpressureError);
+    expect([e?.code, e?.cap, e?.retryAfterMs, e?.retryable]).toEqual(["per_tenant_quota_exhausted", 20, 5000, true]);
   });
 
   it("503 + 'pause manager not configured' → PauseNotConfiguredError", async () => {

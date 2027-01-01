@@ -4856,7 +4856,7 @@ func ValidateBinaryResultsMinBytes(mode string, n int) error {
 type Concurrency struct {
 	MaxConcurrentRuns int `yaml:"max_concurrent_runs"`
 	// MaxQueueDepth bounds how many requests may wait at once: queued runs
-	// (waiting for a slot or on their user's cap) and direct requests waiting
+	// (waiting for a slot, or on their user's or tenant's cap) and direct requests waiting
 	// for a run slot. Past it a new run is refused with backpressure (429).
 	MaxQueueDepth int `yaml:"max_queue_depth"`
 	// MaxConcurrentRunsPerUser caps the runs per non-empty (tenant, user)
@@ -4874,6 +4874,15 @@ type Concurrency struct {
 	// places one (tenant, user) holds in the queue for a run slot (runs
 	// naming no user share their tenant's), so one caller cannot fill it.
 	MaxQueuedRunsPerUser int `yaml:"max_queued_runs_per_user"`
+	// MaxConcurrentRunsPerTenant caps the runs of one tenant that work or
+	// wait for a slot, over all replicas. Default 0 = no cap. Over it a new
+	// run queues until one of the tenant's runs ends or waits for a person
+	// (such a run does not count, and is not refused when it goes on, so a
+	// tenant can be over the cap for a while). A tenant's runs waiting on the
+	// cap take at most half of MaxQueueDepth; past that, or sent with
+	// `admission: "reject"`, a run is refused with HTTP 429
+	// `code: "per_tenant_quota_exhausted"` + `Retry-After: 5`.
+	MaxConcurrentRunsPerTenant int `yaml:"max_concurrent_runs_per_tenant"`
 	// MaxParkedRuns is how many runs on this replica may have lent their slot
 	// while they wait for a person, those woken and waiting for a slot again
 	// included. Each is a goroutine and a conversation in memory. Past it a
@@ -9237,6 +9246,9 @@ func validateRuntimeBounds(c *Config) error {
 	}
 	if c.Concurrency.MaxQueuedRunsPerUser < 0 {
 		return fmt.Errorf("concurrency.max_queued_runs_per_user must be >= 0")
+	}
+	if c.Concurrency.MaxConcurrentRunsPerTenant < 0 {
+		return fmt.Errorf("concurrency.max_concurrent_runs_per_tenant must be >= 0")
 	}
 	if c.Concurrency.MaxQueueDepth < 0 {
 		return fmt.Errorf("concurrency.max_queue_depth must be >= 0")

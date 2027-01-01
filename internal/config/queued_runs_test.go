@@ -91,3 +91,17 @@ func TestConcurrency_TheYAMLIsTheOnlySource(t *testing.T) {
 		requireRetiredAdvisory(t, cfg, name)
 	}
 }
+
+func TestMaxConcurrentRunsPerTenant_OffByDefaultAndNeverNegative(t *testing.T) {
+	cfg, err := loadYAMLString(t, minimalQueueYAML)
+	if err != nil || cfg.Concurrency.MaxConcurrentRunsPerTenant != 0 {
+		t.Fatalf("default = %d, %v", cfg.Concurrency.MaxConcurrentRunsPerTenant, err)
+	}
+	cfg, err = loadYAMLString(t, minimalQueueYAML+"concurrency: { max_concurrent_runs_per_tenant: 20 }\n")
+	if err != nil || cfg.Concurrency.MaxConcurrentRunsPerTenant != 20 {
+		t.Fatalf("set to 20: %v", err)
+	}
+	if _, err := loadYAMLString(t, minimalQueueYAML+"concurrency: { max_concurrent_runs_per_tenant: -1 }\n"); err == nil {
+		t.Error("a negative cap loaded")
+	}
+}

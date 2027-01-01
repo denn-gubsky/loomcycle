@@ -2229,6 +2229,8 @@ func volumeFaultCode(err error) string {
 //     The user has hit their personal cap; they specifically need to
 //     wait. Body carries `user_id` + `cap` so the adapter can surface
 //     it in error messages or rate-limit telemetry.
+//   - `code: "per_tenant_quota_exhausted"` + `Retry-After: 5`. The tenant has
+//     its cap of runs working. Body carries `cap`.
 //   - `code: "backpressure"`. The global queue is full (or timed out).
 //     Operator-wide load signal; back off with longer jitter.
 //   - `code: "provider_concurrency_exhausted"` + `Retry-After: 5`. A request
@@ -2251,6 +2253,18 @@ func writeQuotaError(w http.ResponseWriter, err error) {
 			QueueCapacity int    `json:"queue_capacity,omitempty"`
 			QueuedNow     int    `json:"queued_now,omitempty"`
 		}{"per_user_quota_exhausted", pue.Error(), pue.UserID, pue.Cap, pue.QueueCapacity, pue.QueuedNow})
+		return
+	}
+	var te *concurrency.ErrTenantQuotaExhausted
+	if errors.As(err, &te) {
+		w.Header().Set("Retry-After", "5")
+		writeJSONErrorBody(w, http.StatusTooManyRequests, struct {
+			Code          string `json:"code"`
+			Error         string `json:"error"`
+			Cap           int    `json:"cap"`
+			QueueCapacity int    `json:"queue_capacity,omitempty"`
+			QueuedNow     int    `json:"queued_now,omitempty"`
+		}{te.Code(), te.Error(), te.Cap, te.QueueCapacity, te.QueuedNow})
 		return
 	}
 	var pce *concurrency.ErrProviderConcurrencyExhausted
