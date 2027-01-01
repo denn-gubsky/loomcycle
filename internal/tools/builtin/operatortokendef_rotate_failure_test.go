@@ -22,8 +22,11 @@ type failingRotation struct {
 	failEnd    bool // ending prior fails
 	endCommits bool // … though it was written
 	stuck      bool // ending the replacement fails too
+	failGets   int  // reads of prior that fail after that; -1 for all
+	named      bool // the error must name the replacement
 
 	replacement *string
+	gets        *int
 }
 
 var errStoreGone = errors.New("connection lost")
@@ -36,6 +39,17 @@ func (s failingRotation) OperatorTokenDefCreate(ctx context.Context, row store.O
 		return store.OperatorTokenDefRow{}, errStoreGone
 	}
 	return out, err
+}
+
+func (s failingRotation) OperatorTokenDefGet(ctx context.Context, defID string) (store.OperatorTokenDefRow, error) {
+	// Only a read after the replacement exists: rotate by name reads none before.
+	if defID == s.prior && *s.replacement != "" {
+		*s.gets++
+		if s.failGets < 0 || *s.gets <= s.failGets {
+			return store.OperatorTokenDefRow{}, errStoreGone
+		}
+	}
+	return s.Store.OperatorTokenDefGet(ctx, defID)
 }
 
 // end runs write for defID unless this rotation fails there.
@@ -113,16 +127,48 @@ func TestOperatorTokenDef_AFailedRotationLeavesOnlyThePriorToken(t *testing.T) {
 // Withdrawing the replacement then would leave no token at all, so the
 // rotation is reported as the success it is.
 func TestOperatorTokenDef_ARotationWhoseLastWriteCommittedSucceeds(t *testing.T) {
-	for _, scope := range []string{"substrate:admin", "runs:create"} {
-		t.Run(scope, func(t *testing.T) {
+	for name, tc := range map[string]struct {
+		scope    string
+		failGets int
+	}{
+		"admin":                 {"substrate:admin", 0},
+		"plain":                 {"runs:create", 0},
+		"plain, two reads fail": {"runs:create", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
 			tool, ctx, st, cleanup := operatorTokenDefFixture(t)
 			defer cleanup()
-			prior := mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["`+scope+`"]}`)
-			replacement := rotateFailing(t, tool, ctx, st, failingRotation{failEnd: true, endCommits: true}, prior["def_id"].(string), false)
+			prior := mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["`+tc.scope+`"]}`)
+			replacement := rotateFailing(t, tool, ctx, st, failingRotation{failEnd: true, endCommits: true, failGets: tc.failGets}, prior["def_id"].(string), false)
 			row, err := st.OperatorTokenDefGet(ctx, replacement)
 			if err != nil || !row.RetiredAt.IsZero() {
 				t.Errorf("the replacement ends at %v (err %v), want it live", row.RetiredAt, err)
 			}
+		})
+	}
+}
+
+// The fault that lost the write's answer can fail the read as well. The prior
+// token may then have ended, so the replacement is kept and the error says so:
+// withdrawing it would lock the owner out.
+func TestOperatorTokenDef_AnUnreadablePriorKeepsTheReplacement(t *testing.T) {
+	for _, scope := range []string{"substrate:admin", "runs:create"} {
+		t.Run(scope, func(t *testing.T) {
+			tool, ctx, st, cleanup := operatorTokenDefFixture(t)
+			defer cleanup()
+			tool.rotationCleanup = 200 * time.Millisecond
+			prior := mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["`+scope+`"]}`)["def_id"].(string)
+			replacement := rotateFailing(t, tool, ctx, st, failingRotation{failEnd: true, endCommits: true, failGets: -1, named: true}, prior, true)
+			row, err := st.OperatorTokenDefGet(ctx, replacement)
+			if err != nil || !row.RetiredAt.IsZero() {
+				t.Errorf("the replacement ends at %v (err %v), want it live: the prior token has ended", row.RetiredAt, err)
+			}
+			if row, err := st.OperatorTokenDefGet(ctx, prior); err != nil || row.RetiredAt.IsZero() {
+				t.Errorf("the prior token has no end (err %v): the test did not commit that write", err)
+			}
+			// What the error tells the operator to do works.
+			tool.Store = st
+			mustOp(t, tool, ctx, `{"op":"rotate","def_id":"`+replacement+`"}`)
 		})
 	}
 }
@@ -132,7 +178,7 @@ func TestOperatorTokenDef_AReplacementThatCannotBeWithdrawnIsNamed(t *testing.T)
 	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
 	defer cleanup()
 	prior := mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["substrate:admin"]}`)
-	rotateFailing(t, tool, ctx, st, failingRotation{failEnd: true, stuck: true}, prior["def_id"].(string), true)
+	rotateFailing(t, tool, ctx, st, failingRotation{failEnd: true, stuck: true, named: true}, prior["def_id"].(string), true)
 }
 
 // rotateFailing rotates the token named ops through fail and returns the
@@ -143,6 +189,8 @@ func rotateFailing(t *testing.T, tool *OperatorTokenDef, ctx context.Context, st
 	callCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var replacement string
+	var gets int
+	fail.gets = &gets
 	fail.Store, fail.prior, fail.cancel, fail.replacement = st, prior, cancel, &replacement
 	tool.Store = fail
 	res, err := tool.Execute(callCtx, json.RawMessage(`{"op":"rotate","name":"ops"}`))
@@ -155,7 +203,7 @@ func rotateFailing(t *testing.T, tool *OperatorTokenDef, ctx context.Context, st
 	if res.IsError != wantErr || strings.Contains(res.Text, `"token"`) == wantErr {
 		t.Fatalf("is_error=%v, want %v: %s", res.IsError, wantErr, res.Text)
 	}
-	if fail.stuck && !strings.Contains(res.Text, replacement) {
+	if fail.named && !strings.Contains(res.Text, replacement) {
 		t.Errorf("the error does not name the replacement %q: %s", replacement, res.Text)
 	}
 	return replacement

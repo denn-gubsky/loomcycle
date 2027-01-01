@@ -98,6 +98,10 @@ type OperatorTokenDef struct {
 	// release, called once the insert has returned: the check and the
 	// insert are one step against other mints.
 	MintNeedsAuditStream func(ctx context.Context, tenant, name string) (release func(), err error)
+
+	// rotationCleanup bounds each step that settles a failed rotation;
+	// 0 is rotationCleanupTimeout.
+	rotationCleanup time.Duration
 }
 
 // operatorTokenNameRe constrains name / tenant_id / subject. RFC L:
@@ -644,7 +648,16 @@ func (s *OperatorTokenDef) rotateRow(ctx context.Context, prior store.OperatorTo
 	// since: then prior is the admin token left, and keeps its life.
 	kept, err := s.endRotated(ctx, prior, retireOldAt)
 	if err != nil {
-		stands, wErr := s.withdrawReplacement(ctx, prior, created, retireOldAt)
+		ended, rErr := s.priorEnded(ctx, prior, retireOldAt)
+		if rErr != nil {
+			slog.ErrorContext(ctx, "a failed token rotation left a live replacement whose secret nobody has, and the prior token may have ended; check both",
+				"def_id", created.DefID, "prior_def_id", prior.DefID, "tenant", created.TenantID, "err", rErr)
+			return errResult(fmt.Sprintf("rotate: retire prior: %s; whether token %q has its end could not be read: it may stop working after its grace window, or at once without one. The replacement %q was kept and is live, but nobody has its secret: get %q by def_id, rotate the replacement if the prior token ends, retire the replacement if it does not", err, prior.DefID, created.DefID, prior.DefID)), nil
+		}
+		stands, wErr := ended, error(nil)
+		if !ended {
+			stands, wErr = s.withdrawReplacement(ctx, created)
+		}
 		if wErr != nil {
 			return errResult(fmt.Sprintf("rotate: retire prior: %s; the replacement %q could not be withdrawn and nobody has its secret: retire it by def_id", err, created.DefID)), nil
 		}
@@ -679,32 +692,58 @@ func (s *OperatorTokenDef) endRotated(ctx context.Context, row store.OperatorTok
 	return true, s.Store.OperatorTokenDefSetRetiredAt(ctx, row.DefID, t)
 }
 
-// rotationCleanupTimeout bounds the store calls that undo a failed rotation.
+// rotationCleanupTimeout bounds each step that settles a failed rotation.
 const rotationCleanupTimeout = 10 * time.Second
 
 // rotationCleanupCtx outlives the caller's cancel, which may be what made the
 // rotation fail.
-func rotationCleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), rotationCleanupTimeout)
+func (s *OperatorTokenDef) rotationCleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	d := s.rotationCleanup
+	if d <= 0 {
+		d = rotationCleanupTimeout
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), d)
 }
 
-// withdrawReplacement retires created, the replacement of a rotation that
-// could not give prior its end: nobody was shown its secret, so left alone it
-// would stay valid, and count as an admin token, for ever.
+// priorEnded reports whether prior got its end although the write that gave it
+// one reported an error: that write can commit and the answer be lost.
 //
-// It reports true, having changed nothing, when the rotation stands after all
-// and the caller must get the secret: the write that ends prior can commit and
-// still report an error, and withdrawing the replacement too would leave the
-// token's owner with neither. The last-admin guard gives the same answer when
-// prior was revoked meanwhile and the replacement is the admin token left.
-func (s *OperatorTokenDef) withdrawReplacement(ctx context.Context, prior, created store.OperatorTokenDefRow, retireOldAt time.Time) (bool, error) {
-	ctx, cancel := rotationCleanupCtx(ctx)
+// A read that fails is tried again until the time is up, and is then an error,
+// never "not ended": the fault that lost the answer may still be there, and
+// withdrawing the replacement of a prior that did end would leave the token's
+// owner with neither.
+func (s *OperatorTokenDef) priorEnded(ctx context.Context, prior store.OperatorTokenDefRow, retireOldAt time.Time) (bool, error) {
+	ctx, cancel := s.rotationCleanupCtx(ctx)
 	defer cancel()
 	// A store may keep the time less precisely than it was given.
 	latest := retireOldAt.Add(time.Millisecond)
-	if row, err := s.Store.OperatorTokenDefGet(ctx, prior.DefID); err == nil && !row.RetiredAt.IsZero() && !row.RetiredAt.After(latest) {
-		return true, nil
+	for wait := 50 * time.Millisecond; ; wait *= 2 {
+		row, err := s.Store.OperatorTokenDefGet(ctx, prior.DefID)
+		var nf *store.ErrNotFound
+		switch {
+		case err == nil:
+			return !row.RetiredAt.IsZero() && !row.RetiredAt.After(latest), nil
+		case errors.As(err, &nf): // swept after its expiry
+			return true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, err
+		case <-time.After(wait):
+		}
 	}
+}
+
+// withdrawReplacement retires created, the replacement of a rotation whose
+// prior token did not get its end: nobody was shown its secret, so left alone
+// it would stay valid, and count as an admin token, for ever.
+//
+// It reports true, having changed nothing, when the last-admin guard says that
+// created is the admin token left, prior having been revoked meanwhile: the
+// rotation then stands, and the caller must get the secret.
+func (s *OperatorTokenDef) withdrawReplacement(ctx context.Context, created store.OperatorTokenDefRow) (bool, error) {
+	ctx, cancel := s.rotationCleanupCtx(ctx)
+	defer cancel()
 	retired, err := s.endRotated(ctx, created, time.Now().UTC())
 	if err != nil {
 		slog.ErrorContext(ctx, "a failed token rotation left a live replacement whose secret nobody has; retire it",
@@ -718,11 +757,17 @@ func (s *OperatorTokenDef) withdrawReplacement(ctx context.Context, prior, creat
 // an error, in case it was stored. prior is untouched at this point, so no
 // guard is needed.
 func (s *OperatorTokenDef) dropUnconfirmedReplacement(ctx context.Context, row store.OperatorTokenDefRow) {
-	ctx, cancel := rotationCleanupCtx(ctx)
+	ctx, cancel := s.rotationCleanupCtx(ctx)
 	defer cancel()
 	err := s.Store.OperatorTokenDefSetRetiredAt(ctx, row.DefID, time.Now().UTC())
 	var nf *store.ErrNotFound
-	if err != nil && !errors.As(err, &nf) {
+	switch {
+	case errors.As(err, &nf):
+		// Not stored, as a rule. But a database can still be committing an
+		// insert whose caller was cancelled, and the row then lands after this.
+		slog.WarnContext(ctx, "a token rotation's insert failed and its replacement was not found; if it appears later, retire it",
+			"def_id", row.DefID, "tenant", row.TenantID)
+	case err != nil:
 		slog.ErrorContext(ctx, "a failed token rotation may have left a live replacement whose secret nobody has; retire it if it exists",
 			"def_id", row.DefID, "tenant", row.TenantID, "err", err)
 	}
