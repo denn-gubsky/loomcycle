@@ -1654,6 +1654,11 @@ func (s *Store) GetTranscript(ctx context.Context, sessionID string) ([]store.Ev
 	return out, rows.Err()
 }
 
+// TranscriptRows implements store.Store.
+func (s *Store) TranscriptRows(ctx context.Context, sessionID string, q store.TranscriptQuery) ([]store.Event, error) {
+	return sqlshared.TranscriptRows(ctx, s.shared(), sessionID, q)
+}
+
 // GetRunEventsSince returns a run's events with seq > afterSeq, ordered by seq
 // ascending, capped at limit. Incremental run-scoped read for the interactive
 // SSE tail — indexed on events.run_id like GetLastEventForRun.

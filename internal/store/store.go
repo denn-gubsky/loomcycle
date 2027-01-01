@@ -2560,6 +2560,11 @@ type EventStore interface {
 	// Returns an empty slice (not error) for a session with no runs yet.
 	GetTranscript(ctx context.Context, sessionID string) ([]Event, error)
 
+	// TranscriptRows returns the events of a session q selects, ordered by Seq
+	// ascending. Nothing selected, an unknown session included, is an empty
+	// result, not an error.
+	TranscriptRows(ctx context.Context, sessionID string, q TranscriptQuery) ([]Event, error)
+
 	// GetRunEventsSince returns a run's events with Seq > afterSeq, ordered by
 	// Seq ascending, capped at limit (<=0 means a sane default). Run-scoped
 	// (not session-scoped) and incremental, so the interactive-run SSE tail
@@ -2940,6 +2945,19 @@ type SnapshotStore interface {
 	// returns an error for the "doesn't exist" case — idempotent
 	// delete is the operator-friendly default.
 	SnapshotDelete(ctx context.Context, id string) (bool, error)
+}
+
+// TranscriptQuery selects part of a session's transcript. The zero value
+// selects all of it.
+type TranscriptQuery struct {
+	// After and Before bound Seq, both exclusive; 0 is no bound.
+	After, Before int64
+	// Types keeps only events of these types; empty keeps every type.
+	Types []string
+	// Limit caps the rows; 0 is no cap. The oldest ones are returned, or with
+	// Newest the newest.
+	Limit  int
+	Newest bool
 }
 
 // SnapshotReadStore holds the bulk readers a snapshot capture uses.
