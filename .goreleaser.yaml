@@ -23,6 +23,9 @@ project_name: loomcycle
 # into the binary and every npm package bundled into the embedded Web UI (the
 # workflow's `make build-ui` step has already installed the npm packages this
 # reads). bin/ is gitignored, so the file never dirties the tree.
+# These hooks run for a local build. release.yml runs the same two scripts in
+# its release-inputs job, which has no publish credentials, and passes
+# --skip=before: a hook added here must be added there too.
 before:
   hooks:
     - ./scripts/release/third-party-licenses.sh bin/release/THIRD_PARTY_LICENSES
