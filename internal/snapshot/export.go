@@ -56,6 +56,40 @@ func sectionChecksum(sectionBytes []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// Stored gives back the envelope of a row the snapshots table returned, with a
+// checksum that fits its bytes. Postgres keeps the envelope as JSONB, which
+// writes the same JSON with other spacing and key order, so the checksum
+// Export stamped over the original bytes no longer fits and every restore of a
+// stored snapshot was refused. The database vouches for its own rows; the new
+// checksum covers the envelope from here on, an exported file included.
+//
+// An envelope whose checksum fits, or that has none, comes back as it is.
+func Stored(raw []byte) ([]byte, error) {
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, fmt.Errorf("stored snapshot: parse envelope: %w", err)
+	}
+	var sum string
+	if c, ok := env["checksum"]; ok {
+		if err := json.Unmarshal(c, &sum); err != nil {
+			return nil, fmt.Errorf("stored snapshot: parse checksum: %w", err)
+		}
+	}
+	if sum == "" || sum == sectionChecksum(env["sections"]) {
+		return raw, nil
+	}
+	// Marshal compacts a RawMessage, here as it will inside the envelope.
+	sections, err := json.Marshal(env["sections"])
+	if err != nil {
+		return nil, fmt.Errorf("stored snapshot: %w", err)
+	}
+	env["sections"] = sections
+	if env["checksum"], err = json.Marshal(sectionChecksum(sections)); err != nil {
+		return nil, fmt.Errorf("stored snapshot: %w", err)
+	}
+	return json.Marshal(env)
+}
+
 // ExportPretty produces indented JSON for human inspection. Used by
 // the CLI's `loomcycle snapshot get --pretty` flag. NOT the canonical
 // restore artifact — restoration consumes Export's compact output.
