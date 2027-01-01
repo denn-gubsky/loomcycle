@@ -241,9 +241,9 @@ type Server struct {
 	// checks holds the places of the throttled checks in progress on this
 	// replica (authgate_places.go).
 	checks checkPlaces
-	// bodyReadTimeout is how long the body of an unauthenticated POST, or of a
-	// request authMiddleware refuses, may take to arrive (anonymousPost,
-	// authMiddleware); zero is bodydeadline.Default.
+	// bodyReadTimeout is how long the body of a request authMiddleware has not
+	// admitted, or what is left of one after its handler returned, may take to
+	// arrive (bodyDeadline, anonymousPost); zero is bodydeadline.Default.
 	bodyReadTimeout time.Duration
 	// userTokenMaxTTL caps a delegated user token's lifetime
 	// (SetUserTokenMaxTTL); zero = no cap.
@@ -4007,9 +4007,10 @@ func (s *Server) Mux() http.Handler {
 	// strips smuggled aliases of a gate's identity header before any
 	// handler can read one. The open-mode guard runs before it: with no
 	// credential, a request a web page sent is refused before anything else
-	// reads it (openmode_guard.go).
+	// reads it (openmode_guard.go). The body deadline is around all of it, so
+	// no answer, a 404 included, waits for ever on a body (bodyDeadline).
 	routes := s.routes()
-	return s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes)))
+	return s.bodyDeadline(s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes))))
 }
 
 // routes is the route table Mux serves.
