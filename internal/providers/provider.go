@@ -1801,8 +1801,9 @@ type ContextEvictEventInfo struct {
 	// Trigger is who chose the results: "self" (the agent's Context op=evict),
 	// "policy" (context.evict.tool_results, by age and size), "duplicate" (a
 	// repeated call returned the same text; the stub points at the earlier
-	// copy) or "superseded" (a repeated read returned newer text). Replay
-	// builds the stub from it.
+	// copy), "superseded" (a repeated read returned newer text) or "unload"
+	// (the agent's Skill op=unload; the stub names the skill). Replay builds
+	// the stub from it.
 	Trigger string `json:"trigger,omitempty"`
 	// Now, on a "requested" event, records that the agent asked for an
 	// immediate eviction (when:"now"), so a resumed run keeps that wish.

@@ -253,7 +253,7 @@ func (s *Server) computeReplayCompaction(ctx context.Context, agentDef config.Ag
 	if sum == "" {
 		return "", 0, false, false, fmt.Errorf("summarization produced no text")
 	}
-	return sum, len(msgs) - cut, firstIdx > 0, true, nil
+	return loop.WithSkillsNote(sum, msgs, cut), len(msgs) - cut, firstIdx > 0, true, nil
 }
 
 // stripReasoning removes the provider-specific reasoning fields from a `done`

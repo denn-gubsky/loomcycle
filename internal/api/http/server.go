@@ -9136,6 +9136,36 @@ func (s *Server) summarizeHoldingSlot(ctx context.Context, runID string, summari
 	return summary, nil
 }
 
+// compactSummaryCtx is the context a manual compaction's summary call runs
+// under: the run's credentials, identity and cost attribution.
+//
+// RFC AX: compaction summarizes via a provider.Call made OUTSIDE the run loop,
+// so the summary ctx must carry the same credential context a run's loopCtx does
+// (mirrors resume.go). Without WithOperatorKeyAllowed the driver backstop is
+// inert (fail-open) and a restricted run's summary would spend the operator's
+// key — Layer-1 routing above skips PINNED agents, so this Layer-2 stamp is the
+// guarantee; and without the resolver/identity a restricted tenant's OWN key
+// would be ignored (mis-attributed + wrongly refused).
+func (s *Server) compactSummaryCtx(ctx context.Context, run store.Run) context.Context {
+	summCtx := s.withRunCredentials(ctx)
+	summCtx = providers.WithOperatorKeyAllowed(summCtx, !run.OperatorKeyRestricted)
+	// A key the summary resolves comes from no wider a scope than the run's
+	// own calls: a trigger's run may not take its user's own, nor may a
+	// compaction someone other than its user asked for.
+	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: run.TenantID, UserID: run.UserID,
+		CredentialsNoUserScope: run.CredentialsNoUserScope || actingForAnother(ctx, run.TenantID, run.UserID),
+		Retention:              summaryRetention(ctx, run.Retention),
+		// RFC IK: a key lent to the run is the one its summary uses too.
+		CredentialLend: run.CredentialLend,
+		LendEligible:   run.LendEligible,
+		// The summary is charged to the run, so its ledger row carries the
+		// run's function key like the run's own turns (RFC HZ).
+		ParentContext: run.ParentContext})
+	summCtx = tools.WithAgentName(summCtx, run.Agent)
+	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
+	return summCtx
+}
+
 // compactRunWithSource is the shared compaction core. It returns a *compactErr
 // on every failure path (carrying the status/code the HTTP handler maps) and a
 // CompactResult on success — including the Compacted:false "noop" outcome for a
@@ -9318,29 +9348,7 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 				msg: "the compaction was refused: " + gate.Reason}
 		}
 	}
-	// RFC AX: compaction summarizes via a provider.Call made OUTSIDE the run loop,
-	// so the summary ctx must carry the same credential context a run's loopCtx does
-	// (mirrors resume.go). Without WithOperatorKeyAllowed the driver backstop is
-	// inert (fail-open) and a restricted run's summary would spend the operator's
-	// key — Layer-1 routing above skips PINNED agents, so this Layer-2 stamp is the
-	// guarantee; and without the resolver/identity a restricted tenant's OWN key
-	// would be ignored (mis-attributed + wrongly refused).
-	summCtx := s.withRunCredentials(ctx)
-	summCtx = providers.WithOperatorKeyAllowed(summCtx, !run.OperatorKeyRestricted)
-	// A key the summary resolves comes from no wider a scope than the run's
-	// own calls: a trigger's run may not take its user's own, nor may a
-	// compaction someone other than its user asked for.
-	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: run.TenantID, UserID: run.UserID,
-		CredentialsNoUserScope: run.CredentialsNoUserScope || actingForAnother(ctx, run.TenantID, run.UserID),
-		Retention:              summaryRetention(ctx, run.Retention),
-		// RFC IK: a key lent to the run is the one its summary uses too.
-		CredentialLend: run.CredentialLend,
-		LendEligible:   run.LendEligible,
-		// The summary is charged to the run, so its ledger row carries the
-		// run's function key like the run's own turns (RFC HZ).
-		ParentContext: run.ParentContext})
-	summCtx = tools.WithAgentName(summCtx, run.Agent)
-	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
+	summCtx := s.compactSummaryCtx(ctx, run)
 	summary, serr := s.summarizeHoldingSlot(ctx, runID, func() (string, error) {
 		return loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)
 	})
@@ -9351,6 +9359,9 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	if summary == "" {
 		return connector.CompactResult{}, &compactErr{status: http.StatusBadGateway, msg: "summarization produced no text"}
 	}
+	// Names the skills whose text this compaction removes (RFC JN). Added
+	// here so the live push and the stored marker carry the same summary.
+	summary = loop.WithSkillsNote(summary, msgs, cut)
 	keepN := len(msgs) - cut
 	pinned := ""
 	if firstIdx > 0 {
