@@ -1,11 +1,10 @@
 package config
 
 import (
-	"crypto/ed25519"
 	"crypto/mldsa"
-	"crypto/rand"
 	"encoding/base64"
-	"maps"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,465 +12,205 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func edJWK(t *testing.T) map[string]any {
-	t.Helper()
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+// The keys are read at the gate's own level, as the RFC writes them.
+func TestResolveExternalGate_Loads(t *testing.T) {
+	p := mustResolve(t, mustGateConfig(t, [3]string{"tg", "uncapped", "callback_url: 'https://gate.example/login', allowed_return_to: ['https://app.example/welcome'], " +
+		"issued_token: { ttl: 2h, agents: [chat], surfaces: [speech, transcription], overrides: [interactive], rate: { per_minute: 6, burst: 10 }, max_active: 2 }, " +
+		"on_removed: { unbind_after: 3d }, identity_map: { legacy_subject_prefix: telegram- }"}))
+	g := p.Gates[0]
+	if g.Kind != AuthGateKindExternal || g.Identity.Tenant != "acme" || g.Identity.LegacySubjectPrefix != "telegram-" {
+		t.Errorf("gate = %+v", g)
 	}
-	return map[string]any{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub)}
-}
-
-// unrestricted is issued_token: unrestricted, for a test about something else.
-func unrestricted() *AuthIssuedTokenConfig { return &AuthIssuedTokenConfig{Unrestricted: true} }
-
-func externalCfg(g AuthGateConfig) *Config {
-	c := &Config{Auth: AuthConfig{Gates: map[string]AuthGateConfig{"tg": g}}}
-	c.Env.PublicURL = "https://lc.example"
-	return c
-}
-
-func TestResolveExternalGate_LoadsAKeyAnIdentityMapAndTheTokenCeiling(t *testing.T) {
-	g := AuthGateConfig{Kind: "external", IdentityMap: &AuthIdentityMapConfig{Tenant: "acme", Provision: "auto"}}
-	g.External.PublicKey = edJWK(t)
-	g.External.IssuedToken = &AuthIssuedTokenConfig{TTL: "1h", Agents: []string{"chat"}, MaxActive: 3}
-	g.External.OnRemoved = &AuthOnRemovedConfig{UnbindAfter: "3d"}
-	c := externalCfg(g)
-	if err := resolveAuth(c); err != nil {
-		t.Fatal(err)
+	if x := g.External; x.Key.Algorithm() != "EdDSA" || x.CallbackURL != "https://gate.example/login" || x.DiscoveryURL != "https://gate.example" || len(x.AllowedReturnTo) != 1 || !x.Interactive() ||
+		x.TokenTTL != 2*time.Hour || x.MaxActive != 2 || x.Removal.UnbindAfter != 72*time.Hour || x.Removal.EraseAfter != 0 {
+		t.Errorf("external = %+v", x)
 	}
-	got := c.ResolvedAuth.Gates[0]
-	if got.Kind != AuthGateKindExternal || got.Identity == nil || got.Identity.Tenant != "acme" || got.External == nil {
-		t.Fatalf("gate = %+v", got)
-	}
-	x := got.External
-	if x.Key.Algorithm() != "EdDSA" || x.TokenTTL != time.Hour || x.MaxActive != 3 || len(x.TokenRestrictions.Agents) != 1 ||
-		x.Removal.UnbindAfter != 72*time.Hour || x.Removal.EraseAfter != 0 {
-		t.Fatalf("external = %+v", x)
-	}
-	// No callback_url: an assert-only gate, not on the login page.
-	if x.Interactive() || len(c.ResolvedAuth.LoginGates()) != 1 /* the implicit token gate */ {
-		t.Fatalf("login gates = %+v", c.ResolvedAuth.LoginGates())
+	if r := g.External.TokenRestrictions; len(r.Agents) != 1 || len(r.Surfaces) != 2 || r.Overrides == nil || r.Rate.PerMinute != 6 {
+		t.Errorf("ceiling = %+v", r)
 	}
 }
 
-func mldsaJWK(t *testing.T) (pub map[string]any, seed string) {
-	t.Helper()
+func TestResolveExternalGate_TakesAnMLDSAPublicKey(t *testing.T) {
 	k, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]any{"kty": "AKP", "alg": "ML-DSA-65", "pub": base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())},
-		base64.RawURLEncoding.EncodeToString(k.Bytes())
-}
-
-func TestResolveExternalGate_TakesAnMLDSAPublicKey(t *testing.T) {
-	pub, seed := mldsaJWK(t)
-	edit := func(k string, v any) map[string]any {
-		m := maps.Clone(pub)
-		if v == nil {
-			delete(m, k)
-		} else {
-			m[k] = v
-		}
-		return m
-	}
-	for name, tc := range map[string]struct {
-		key  map[string]any
-		want string // "" loads
-	}{
-		"public":            {pub, ""},
-		"private":           {edit("priv", seed), "private key"},
-		"no alg":            {edit("alg", nil), "not a JWK"},
-		"another size":      {edit("alg", "ML-DSA-87"), "not a JWK"},
-		"another algorithm": {edit("alg", "ES256"), "not a JWK"},
-		"for encryption":    {edit("use", "enc"), "not sig"},
+	pub, seed := base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes()), base64.RawURLEncoding.EncodeToString(k.Bytes())
+	for _, tc := range []struct{ name, keys, want string }{
+		{"public", "alg: ML-DSA-65", ""},
+		{"private", "alg: ML-DSA-65, priv: " + seed, "private key"},
+		{"no alg", "", "not a JWK"},
+		{"another size", "alg: ML-DSA-87", "not a JWK"},
+		{"another algorithm", "alg: ES256", "not a JWK"},
+		{"for encryption", "alg: ML-DSA-65, use: enc", "not sig"},
 	} {
-		g := AuthGateConfig{Kind: "external", IdentityMap: &AuthIdentityMapConfig{Tenant: "acme"}}
-		g.External.PublicKey, g.External.IssuedToken = tc.key, unrestricted()
-		c := externalCfg(g)
-		err := resolveAuth(c)
-		if tc.want != "" {
-			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), seed) {
-				t.Errorf("%s: err = %v, want it to mention %q", name, err, tc.want)
+		t.Run(tc.name, func(t *testing.T) {
+			c := mustGateConfig(t, [3]string{"g", "external", "public_key: null"})
+			g := c.Auth.Gates["g"]
+			if err := yaml.Unmarshal([]byte("{ kty: AKP, pub: "+pub+", "+tc.keys+" }"), &g.External.PublicKey); err != nil {
+				t.Fatal(err)
 			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-		} else if alg := c.ResolvedAuth.Gates[0].External.Key.Algorithm(); alg != "ML-DSA-65" {
-			t.Errorf("%s: algorithm %q", name, alg)
-		}
-	}
-}
-
-// Each external-gate key refuses what it cannot honour, at load.
-func TestResolveExternalGate_RefusesWhatItCannotHonour(t *testing.T) {
-	good := func() AuthGateConfig {
-		g := AuthGateConfig{Kind: "external", IdentityMap: &AuthIdentityMapConfig{Tenant: "acme"}}
-		g.External.PublicKey = edJWK(t)
-		g.External.IssuedToken = unrestricted()
-		return g
-	}
-	for name, tc := range map[string]struct {
-		mut  func(*AuthGateConfig, *Config)
-		want string
-	}{
-		"no public url": {func(g *AuthGateConfig, c *Config) { c.Env.PublicURL = "" }, "LOOMCYCLE_PUBLIC_URL"},
-		"no key":        {func(g *AuthGateConfig, c *Config) { g.External.PublicKey = nil }, "required"},
-		"private key": {func(g *AuthGateConfig, c *Config) {
-			_, priv, _ := ed25519.GenerateKey(rand.Reader)
-			g.External.PublicKey["d"] = base64.RawURLEncoding.EncodeToString(priv.Seed())
-		}, "private"},
-		"literal hmac secret": {func(g *AuthGateConfig, c *Config) {
-			g.External.PublicKey = nil
-			g.External.HMACSecret = strings.Repeat("s", 40)
-		}, "hmac_secret_env"},
-		// A verification secret in the credential store would be one a
-		// tenant could set: refused (coordinator rule after the P3 review).
-		"cred hmac secret": {func(g *AuthGateConfig, c *Config) {
-			g.External.PublicKey = nil
-			g.External.HMACSecret = "$cred:gate-secret"
-		}, "not accepted"},
-		"both keys": {func(g *AuthGateConfig, c *Config) { g.External.HMACSecretEnv = "LOOMCYCLE_TEST_GATE_SECRET" }, "not both"},
-		"empty secret env": {func(g *AuthGateConfig, c *Config) {
-			g.External.PublicKey = nil
-			g.External.HMACSecretEnv = "LOOMCYCLE_TEST_GATE_UNSET"
-		}, "is empty"},
-		"non-loomcycle env": {func(g *AuthGateConfig, c *Config) {
-			g.External.PublicKey = nil
-			g.External.HMACSecretEnv = "HOME"
-		}, "LOOMCYCLE_"},
-		"no identity map":    {func(g *AuthGateConfig, c *Config) { g.IdentityMap = nil }, "identity_map"},
-		"http callback":      {func(g *AuthGateConfig, c *Config) { g.External.CallbackURL = "http://gate.example/login" }, "https"},
-		"return_to no login": {func(g *AuthGateConfig, c *Config) { g.AllowedReturnTo = []string{"https://app.example/"} }, "callback_url"},
-		"password keys":      {func(g *AuthGateConfig, c *Config) { g.Invites.MaxTTL = "1h" }, "do not apply"},
-		"token ttl too long": {func(g *AuthGateConfig, c *Config) {
-			g.External.IssuedToken = &AuthIssuedTokenConfig{TTL: "90d", Agents: []string{"chat"}}
-		}, "issued_token.ttl"},
-		"surfaces without agents": {func(g *AuthGateConfig, c *Config) {
-			g.External.IssuedToken = &AuthIssuedTokenConfig{Surfaces: []string{"speech"}}
-		}, "surfaces applies only with agents"},
-		"unknown surface": {func(g *AuthGateConfig, c *Config) {
-			g.External.IssuedToken = &AuthIssuedTokenConfig{Agents: []string{"chat"}, Surfaces: []string{"chat"}}
-		}, "not a surface"},
-		"reactivate auto": {func(g *AuthGateConfig, c *Config) { g.External.OnRemoved = &AuthOnRemovedConfig{Reactivate: "auto"} }, "not supported yet"},
-		"untrusted promotes": {func(g *AuthGateConfig, c *Config) {
-			g.IdentityMap.NewUser = &AuthNewUserConfig{AccessMode: "tenant"}
-		}, "trusted"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			g := good()
-			c := externalCfg(g)
-			tc.mut(&g, c)
-			c.Auth.Gates["tg"] = g
+			c.Auth.Gates["g"] = g
 			err := resolveAuth(c)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v, want it to mention %q", err, tc.want)
+			wantRefusal(t, err, tc.want)
+			if err != nil {
+				if strings.Contains(err.Error(), seed) {
+					t.Errorf("the refusal quotes the private key: %v", err)
+				}
+			} else if alg := c.ResolvedAuth.Gates[0].External.Key.Algorithm(); alg != "ML-DSA-65" {
+				t.Errorf("algorithm %q", alg)
 			}
 		})
-	}
-	// The external keys belong to kind external only.
-	c := &Config{Auth: AuthConfig{Gates: map[string]AuthGateConfig{"paste": {Kind: "token"}}}}
-	g := c.Auth.Gates["paste"]
-	g.External.CallbackURL = "https://gate.example/"
-	c.Auth.Gates["paste"] = g
-	if err := resolveAuth(c); err == nil || !strings.Contains(err.Error(), "apply only to kind: external") {
-		t.Fatalf("external keys on a token gate: %v", err)
 	}
 }
 
 // A co-located gate's HMAC secret comes from the operator's env, and the
 // name is denied from ${...} expansion like a principal's bearer.
 func TestResolveExternalGate_HMACSecretComesFromTheOperatorsEnv(t *testing.T) {
+	const change = "public_key: null, hmac_secret_env: LOOMCYCLE_TEST_GATE_HMAC"
 	t.Setenv("LOOMCYCLE_TEST_GATE_HMAC", strings.Repeat("k", 40))
-	g := AuthGateConfig{Kind: "external", IdentityMap: &AuthIdentityMapConfig{Tenant: "acme"}}
-	g.External.HMACSecretEnv = "LOOMCYCLE_TEST_GATE_HMAC"
-	g.External.IssuedToken = unrestricted()
-	c := externalCfg(g)
-	if err := resolveAuth(c); err != nil {
-		t.Fatal(err)
-	}
-	if x := c.ResolvedAuth.Gates[0].External; x.Key.Algorithm() != "HS256" || x.HMACSecretEnv != "LOOMCYCLE_TEST_GATE_HMAC" {
-		t.Fatalf("external = %+v", x)
+	if x := mustGate(t, "external", change).External; x.Key.Algorithm() != "HS256" || x.HMACSecretEnv != "LOOMCYCLE_TEST_GATE_HMAC" {
+		t.Errorf("external = %+v", x)
 	}
 	if !envNameDenied("LOOMCYCLE_TEST_GATE_HMAC") {
-		t.Fatal("the gate secret's env var stays interpolatable")
+		t.Error("the gate secret's env var stays interpolatable")
 	}
 	t.Setenv("LOOMCYCLE_TEST_GATE_HMAC", "short")
-	if err := resolveAuth(externalCfg(g)); err == nil || !strings.Contains(err.Error(), "32 bytes") {
-		t.Fatalf("a short secret: %v", err)
-	}
-}
-
-// The keys read at the gate's own level, as the RFC writes them.
-func TestResolveExternalGate_DecodesFromYAML(t *testing.T) {
-	var a AuthConfig
-	src := `
-gates:
-  tg:
-    kind: external
-    public_key: { kty: OKP, crv: Ed25519, x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }
-    callback_url: https://gate.example/login
-    allowed_return_to: [https://app.example/welcome]
-    issued_token: { ttl: 2h, agents: [chat], surfaces: [speech, transcription], overrides: [interactive], rate: { per_minute: 6, burst: 10 }, max_active: 2 }
-    on_removed: { unbind_after: 72h }
-    identity_map: { tenant: acme, provision: auto }
-`
-	if err := yaml.Unmarshal([]byte(src), &a); err != nil {
-		t.Fatal(err)
-	}
-	c := &Config{Auth: a}
-	c.Env.PublicURL = "https://lc.example"
-	if err := resolveAuth(c); err != nil {
-		t.Fatal(err)
-	}
-	x := c.ResolvedAuth.Gates[0].External
-	if x.CallbackURL != "https://gate.example/login" || x.TokenTTL != 2*time.Hour || x.TokenRestrictions.Rate.PerMinute != 6 ||
-		len(x.AllowedReturnTo) != 1 || x.Removal.UnbindAfter != 72*time.Hour || len(x.TokenRestrictions.Surfaces) != 2 {
-		t.Fatalf("external = %+v", x)
-	}
-}
-
-// Strict mode counts an external gate as a way in only when a browser can
-// sign in through it (it has a callback_url).
-func TestResolveExternalGate_StrictCountsOnlyABrowserGate(t *testing.T) {
-	g := AuthGateConfig{Kind: "external", IdentityMap: &AuthIdentityMapConfig{Tenant: "acme"}}
-	g.External.PublicKey = edJWK(t)
-	g.External.IssuedToken = unrestricted()
-	c := externalCfg(g)
-	c.Auth.Mode = "strict"
-	if err := resolveAuth(c); err == nil || !strings.Contains(err.Error(), "interactive gate") {
-		t.Fatalf("strict with only an assert-only gate: %v", err)
-	}
-	g.External.CallbackURL = "https://gate.example/login"
-	c = externalCfg(g)
-	c.Auth.Mode = "strict"
-	if err := resolveAuth(c); err != nil {
-		t.Fatal(err)
-	}
-	if lg := c.ResolvedAuth.LoginGates(); len(lg) != 1 || lg[0].Name != "tg" {
-		t.Fatalf("login gates = %+v", lg)
-	}
-	if d := c.ResolvedAuth.Gates[0].External.DiscoveryURL; d != "https://gate.example" {
-		t.Fatalf("discovery default = %q", d)
-	}
+	_, err := resolveGate(t, "external", change)
+	wantError(t, err, "32 bytes")
 }
 
 // One gate's key never verifies another gate's assertions (RFC FA §8.1). The
 // gate's name is only a claim (iss), so two gates on one key would let either
-// sign as the other — an untrusted bridge as a trusted, authoritative gate.
-// The load refuses a key two gates share, and an HMAC secret env var that
-// already holds another credential.
+// sign as the other: an untrusted bridge as a trusted, authoritative gate.
+// Nor may the secret hold another credential: whoever has a principal's
+// bearer or the identity provider's client secret could forge assertions.
 func TestResolveExternalGate_AGateKeyIsThatGatesAlone(t *testing.T) {
 	t.Setenv("LOOMCYCLE_TEST_GATE_A", strings.Repeat("a", 40))
 	t.Setenv("LOOMCYCLE_TEST_GATE_B", strings.Repeat("a", 40))
 	t.Setenv("LOOMCYCLE_TEST_GATE_C", strings.Repeat("c", 40))
-	idm := &AuthIdentityMapConfig{Tenant: "acme"}
-	hmacGate := func(env string) AuthGateConfig {
-		g := AuthGateConfig{Kind: "external", IdentityMap: idm}
-		g.External.HMACSecretEnv = env
-		g.External.IssuedToken = unrestricted()
-		return g
+	hmac := func(name, env string) [3]string {
+		return [3]string{name, "external", "public_key: null, hmac_secret_env: LOOMCYCLE_TEST_GATE_" + env}
 	}
-	pub := edJWK(t)
-	pubGate := func() AuthGateConfig {
-		g := AuthGateConfig{Kind: "external", IdentityMap: idm}
-		g.External.PublicKey = pub
-		g.External.IssuedToken = unrestricted()
-		return g
-	}
-	for name, gates := range map[string]map[string]AuthGateConfig{
-		"one env, two gates":        {"tg": hmacGate("LOOMCYCLE_TEST_GATE_A"), "corp": hmacGate("LOOMCYCLE_TEST_GATE_A")},
-		"one secret under two envs": {"tg": hmacGate("LOOMCYCLE_TEST_GATE_A"), "corp": hmacGate("LOOMCYCLE_TEST_GATE_B")},
-		"one public key, two gates": {"tg": pubGate(), "corp": pubGate()},
+	pub := func(name string) [3]string { return [3]string{name, "external", ""} }
+	principal := map[string]PrincipalDef{"ops": {TokenEnv: "LOOMCYCLE_TEST_GATE_C"}}
+	for _, tc := range []struct {
+		name       string
+		gates      [][3]string
+		principals map[string]PrincipalDef
+		want       string // "" loads
+	}{
+		{"distinct keys", [][3]string{hmac("tg", "A"), hmac("corp", "C"), pub("hr")}, nil, ""},
+		{"one env, two gates", [][3]string{hmac("tg", "A"), hmac("corp", "A")}, nil, "same key"},
+		{"one secret under two envs", [][3]string{hmac("tg", "A"), hmac("corp", "B")}, nil, "same key"},
+		{"one public key, two gates", [][3]string{pub("tg"), pub("corp")}, nil, "same key"},
+		{"a principal's token_env", [][3]string{hmac("tg", "C")}, principal, "another credential"},
+		{"an OAuth client secret", [][3]string{hmac("tg", "C"), {"gh", "oauth", "client_secret_env: LOOMCYCLE_TEST_GATE_C"}}, nil, "another credential"},
 	} {
-		c := &Config{Auth: AuthConfig{Gates: gates}}
-		c.Env.PublicURL = "https://lc.example"
-		if err := resolveAuth(c); err == nil || !strings.Contains(err.Error(), "same key") {
-			t.Errorf("%s: err = %v, want a refusal naming the shared key", name, err)
-		}
-	}
-	// Distinct keys load.
-	c := &Config{Auth: AuthConfig{Gates: map[string]AuthGateConfig{"tg": hmacGate("LOOMCYCLE_TEST_GATE_A"), "corp": hmacGate("LOOMCYCLE_TEST_GATE_C"), "hr": pubGate()}}}
-	c.Env.PublicURL = "https://lc.example"
-	if err := resolveAuth(c); err != nil {
-		t.Fatalf("distinct keys: %v", err)
-	}
-	// A principal's bearer env is not a gate secret: whoever holds that bearer
-	// could forge the gate's assertions.
-	c = &Config{Auth: AuthConfig{Gates: map[string]AuthGateConfig{"tg": hmacGate("LOOMCYCLE_TEST_GATE_C")}},
-		Principals: map[string]PrincipalDef{"ops": {TokenEnv: "LOOMCYCLE_TEST_GATE_C"}}}
-	c.Env.PublicURL = "https://lc.example"
-	if err := resolveAuth(c); err == nil || !strings.Contains(err.Error(), "another credential") {
-		t.Errorf("a principal's token_env as a gate secret: %v", err)
-	}
-	// Nor an identity provider's client secret.
-	og := AuthGateConfig{Kind: "oauth", Preset: "github", ClientID: "cid", ClientSecretEnv: "LOOMCYCLE_TEST_GATE_C", IdentityMap: idm}
-	og.AllowAnyAccount = true
-	c = &Config{Auth: AuthConfig{Gates: map[string]AuthGateConfig{"tg": hmacGate("LOOMCYCLE_TEST_GATE_C"), "gh": og}}}
-	c.Env.PublicURL = "https://lc.example"
-	if err := resolveAuth(c); err == nil || !strings.Contains(err.Error(), "another credential") {
-		t.Errorf("an OAuth client secret as a gate secret: %v", err)
-	}
-}
-
-// legacy_subject_prefix names the subjects a bridge made before it was a gate
-// ("telegram-42"); only an external gate takes it, and the prefix cannot reach
-// into a gate's "<gate>:" namespace.
-func TestResolveExternalGate_LegacySubjectPrefixIsAnExternalGatesAlone(t *testing.T) {
-	g := AuthGateConfig{Kind: "external", IdentityMap: &AuthIdentityMapConfig{Tenant: "acme", LegacySubjectPrefix: "telegram-"}}
-	g.External.PublicKey = edJWK(t)
-	g.External.IssuedToken = unrestricted()
-	c := externalCfg(g)
-	if err := resolveAuth(c); err != nil {
-		t.Fatal(err)
-	}
-	if got := c.ResolvedAuth.Gates[0].Identity.LegacySubjectPrefix; got != "telegram-" {
-		t.Fatalf("prefix = %q", got)
-	}
-	for _, bad := range []string{"telegram", "tg:", "tele gram-", "-", "telegram:x-"} {
-		g.IdentityMap = &AuthIdentityMapConfig{Tenant: "acme", LegacySubjectPrefix: bad}
-		if err := resolveAuth(externalCfg(g)); err == nil || !strings.Contains(err.Error(), "legacy_subject_prefix") {
-			t.Errorf("prefix %q: err = %v", bad, err)
-		}
-	}
-	oc := oidcConfig(t, "", AuthGateConfig{Issuer: "https://idp.example", Preset: "keycloak",
-		IdentityMap: &AuthIdentityMapConfig{Tenant: "acme", LegacySubjectPrefix: "telegram-"}})
-	if err := resolveAuth(oc); err == nil || !strings.Contains(err.Error(), "legacy_subject_prefix") {
-		t.Fatalf("an oidc gate took legacy_subject_prefix: %v", err)
+		t.Run(tc.name, func(t *testing.T) {
+			c := mustGateConfig(t, tc.gates...)
+			c.Principals = tc.principals
+			wantRefusal(t, resolveAuth(c), tc.want)
+		})
 	}
 }
 
 // An external gate's issued_token ceiling is required (RFC FZ Part D): a gate
 // key that is stolen otherwise asks for tokens with its users' whole member
-// reach. That reach loads only when written out as issued_token: unrestricted.
-func TestConfig_AnExternalGateNeedsAnIssuedTokenCeiling(t *testing.T) {
-	load := func(issued string) (*Config, error) {
-		t.Helper()
-		src := `
-gates:
-  tg:
-    kind: external
-    public_key: { kty: OKP, crv: Ed25519, x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }
-    identity_map: { tenant: acme, provision: auto }
-` + issued
-		var a AuthConfig
-		if err := yaml.Unmarshal([]byte(src), &a); err != nil {
-			return nil, err
-		}
-		c := &Config{Auth: a}
-		c.Env.PublicURL = "https://lc.example"
-		return c, resolveAuth(c)
-	}
-	for name, tc := range map[string]struct{ issued, want string }{
-		"omitted":        {"", "issued_token: required"},
-		"limits nothing": {"    issued_token: { ttl: 2h, max_active: 2 }\n", "limits nothing"},
-		"another word":   {"    issued_token: everything\n", "unrestricted"},
+// reach. That reach loads only when written out as unrestricted, which keeps
+// a lifetime, a rate and max_active in the mapping form (so moving a ceiling
+// to unrestricted never drops its rate) and combines with nothing else.
+func TestResolveExternalGate_IssuedTokenCeiling(t *testing.T) {
+	for _, tc := range []struct{ issued, want string }{
+		{"null", "issued_token: required"},
+		{"{ ttl: 2h, max_active: 2 }", "limits nothing"},
+		{"everything", "unrestricted"},
+		{"{ ttl: 90d, agents: [chat] }", "issued_token.ttl"},
+		{"{ surfaces: [speech] }", "surfaces applies only with agents"},
+		{"{ agents: [chat], surfaces: [chat] }", "not a surface"},
+		{"{ unrestricted: true, agents: [chat] }", "unrestricted"},
+		{"{ unrestricted: true, overrides: [] }", "unrestricted"},
+		// surfaces is a grant to a token confined to agents; an unrestricted
+		// one is not confined and reaches the speech routes already.
+		{"{ unrestricted: true, surfaces: [speech] }", "unrestricted"},
 	} {
-		if _, err := load(tc.issued); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: err = %v, want it to mention %q", name, err, tc.want)
-		}
+		t.Run(tc.issued, func(t *testing.T) {
+			_, err := resolveGate(t, "uncapped", "issued_token: "+tc.issued)
+			wantError(t, err, tc.want)
+		})
 	}
 
-	c, err := load("    issued_token: { agents: [chat], overrides: [interactive] }\n")
-	if err != nil {
-		t.Fatalf("a ceiling: %v", err)
-	}
-	if x := c.ResolvedAuth.Gates[0].External; len(x.TokenRestrictions.Agents) != 1 || x.TokenRestrictions.Overrides == nil {
-		t.Fatalf("ceiling = %+v", x.TokenRestrictions)
-	}
-
-	c, err = load("    issued_token: unrestricted\n")
-	if err != nil {
-		t.Fatalf("unrestricted, written out: %v", err)
-	}
-	if x := c.ResolvedAuth.Gates[0].External; x.TokenRestrictions.Agents != nil || x.TokenRestrictions.Overrides != nil ||
-		x.TokenTTL != DefaultNewUserTokenTTL {
-		t.Fatalf("unrestricted = %+v ttl %s", x.TokenRestrictions, x.TokenTTL)
-	}
-	// Re-marshalled (a layer merge, a reload diff), it reads the same again.
-	raw, err := yaml.Marshal(c.Auth)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var back AuthConfig
-	if err := yaml.Unmarshal(raw, &back); err != nil {
-		t.Fatal(err)
-	}
-	again := &Config{Auth: back}
-	again.Env.PublicURL = "https://lc.example"
-	if err := resolveAuth(again); err != nil {
-		t.Fatalf("round trip: %v\n%s", err, raw)
+	// Each form reads the same after a re-marshal (a layer merge, a reload
+	// diff).
+	for _, tc := range []struct {
+		issued string
+		ttl    time.Duration
+		max    int
+		want   string // agents, surfaces, overrides, rate per minute
+	}{
+		{"unrestricted", DefaultNewUserTokenTTL, 0, "[] [] false 0"},
+		{"{ unrestricted: true, ttl: 2h, rate: { per_minute: 6, burst: 10 }, max_active: 3 }", 2 * time.Hour, 3, "[] [] false 6"},
+		{"{ agents: [chat], overrides: [interactive], surfaces: [speech] }", DefaultNewUserTokenTTL, 0, "[chat] [speech] true 0"},
+	} {
+		t.Run(tc.issued, func(t *testing.T) {
+			c := mustGateConfig(t, [3]string{"g", "uncapped", "issued_token: " + tc.issued})
+			first := mustResolve(t, c).Gates[0].External
+			raw, err := yaml.Marshal(c.Auth)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Auth = AuthConfig{}
+			if err := yaml.Unmarshal(raw, &c.Auth); err != nil {
+				t.Fatal(err)
+			}
+			for _, x := range []*AuthExternalGate{first, mustResolve(t, c).Gates[0].External} {
+				r, perMinute := x.TokenRestrictions, 0
+				if r.Rate != nil {
+					perMinute = r.Rate.PerMinute
+				}
+				if got := fmt.Sprint(r.Agents, " ", r.Surfaces, " ", r.Overrides != nil, " ", perMinute); got != tc.want || x.TokenTTL != tc.ttl || x.MaxActive != tc.max {
+					t.Errorf("ceiling %s, ttl %s, max %d\n%s", got, x.TokenTTL, x.MaxActive, raw)
+				}
+			}
+		})
 	}
 }
 
-// unrestricted keeps a lifetime, a rate and max_active in the mapping form, so
-// moving a ceiling to unrestricted never drops its rate limit; it never
-// combines with agents or overrides.
-func TestConfig_AnUnrestrictedCeilingKeepsItsTTLAndRate(t *testing.T) {
-	load := func(issued string) (*Config, error) {
-		t.Helper()
-		src := `
-gates:
-  tg:
-    kind: external
-    public_key: { kty: OKP, crv: Ed25519, x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }
-    identity_map: { tenant: acme, provision: auto }
-    issued_token: ` + issued + "\n"
-		var a AuthConfig
-		if err := yaml.Unmarshal([]byte(src), &a); err != nil {
-			return nil, err
+// same_subject_as (RFC HD) links a trusted external gate "teams" to the Entra
+// gate "entra" keyed on oid. A pairing that could join two people is refused.
+func TestResolveAuth_SameSubjectAs(t *testing.T) {
+	pair := func(t *testing.T, entra, teams string) error {
+		c := mustGateConfig(t, [3]string{"entra", "entra", "identity_map: { subject: oid, provision: known }"},
+			[3]string{"teams", "external", "trusted: true, identity_map: { same_subject_as: entra, provision: known }"})
+		changeGate(t, c, "entra", entra)
+		changeGate(t, c, "teams", teams)
+		err := resolveAuth(c)
+		if err == nil && c.ResolvedAuth.Gates[1].Identity.SameSubjectAs != "entra" {
+			t.Errorf("teams = %+v", c.ResolvedAuth.Gates[1])
 		}
-		c := &Config{Auth: a}
-		c.Env.PublicURL = "https://lc.example"
-		return c, resolveAuth(c)
+		return err
 	}
-	c, err := load("{ unrestricted: true, ttl: 2h, rate: { per_minute: 6, burst: 10 }, max_active: 3 }")
-	if err != nil {
-		t.Fatalf("mapping form: %v", err)
+	for _, tc := range []struct{ name, entra, teams, want string }{
+		{"the pair", "", "", ""},
+		{"beside a legacy prefix (D3)", "", "identity_map: { legacy_subject_prefix: teams- }", ""},
+		{"untrusted gate", "", "trusted: false", "needs trusted: true"},
+		{"named gate keys on sub", "identity_map: { subject: '' }", "", "subject: oid"},
+		{"named gate admits several directories", "allowed_tids: [" + entraTID1 + ", " + entraTID2 + "]", "", "exactly one"},
+		{"no such gate", "", "identity_map: { same_subject_as: nope }", `no gate named "nope"`},
+		{"names itself", "", "identity_map: { same_subject_as: teams }", "this gate itself"},
+		{"another tenant", "identity_map: { tenant: other }", "", "same single tenant"},
+		{"bad name", "", "identity_map: { same_subject_as: En Tra }", "not a gate name"},
+		{"tenant by claim", "", "identity_map: { tenant: '', tenant_claim: tid, allowed_tenants: { x: acme } }", "single tenant"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { wantRefusal(t, pair(t, tc.entra, tc.teams), tc.want) })
 	}
-	x := c.ResolvedAuth.Gates[0].External
-	if x.TokenTTL != 2*time.Hour || x.TokenRestrictions.Rate == nil || x.TokenRestrictions.Rate.PerMinute != 6 || x.MaxActive != 3 ||
-		x.TokenRestrictions.Agents != nil || x.TokenRestrictions.Overrides != nil {
-		t.Fatalf("unrestricted mapping = %+v ttl %s max %d", x.TokenRestrictions, x.TokenTTL, x.MaxActive)
-	}
-	raw, err := yaml.Marshal(c.Auth)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var back AuthConfig
-	if err := yaml.Unmarshal(raw, &back); err != nil {
-		t.Fatal(err)
-	}
-	again := &Config{Auth: back}
-	again.Env.PublicURL = "https://lc.example"
-	if err := resolveAuth(again); err != nil || again.ResolvedAuth.Gates[0].External.TokenRestrictions.Rate == nil {
-		t.Fatalf("round trip lost the rate: %v\n%s", err, raw)
-	}
-	// surfaces is a grant to a token confined to agents; an unrestricted token
-	// is not confined and reaches the speech routes already.
-	for _, bad := range []string{"{ unrestricted: true, agents: [chat] }", "{ unrestricted: true, overrides: [] }", "{ unrestricted: true, surfaces: [speech] }"} {
-		if _, err := load(bad); err == nil || !strings.Contains(err.Error(), "unrestricted") {
-			t.Errorf("%s: err = %v", bad, err)
-		}
-	}
-	if _, err := load("unrestricted"); err != nil {
-		t.Errorf("the scalar form: %v", err)
-	}
-	// A ceiling with surfaces keeps them through a re-marshal.
-	c, err = load("{ agents: [chat], overrides: [interactive], surfaces: [speech] }")
-	if err != nil {
-		t.Fatalf("surfaces: %v", err)
-	}
-	raw, _ = yaml.Marshal(c.Auth)
-	back = AuthConfig{}
-	if err := yaml.Unmarshal(raw, &back); err != nil {
-		t.Fatal(err)
-	}
-	again = &Config{Auth: back}
-	again.Env.PublicURL = "https://lc.example"
-	if err := resolveAuth(again); err != nil || len(again.ResolvedAuth.Gates[0].External.TokenRestrictions.Surfaces) != 1 {
-		t.Fatalf("round trip lost the surfaces: %v\n%s", err, raw)
+}
+
+// RFC HD D1 (revised after review): unlinking on a revoke is the operator's
+// opt-in per external gate, never the default.
+func TestResolveExternalGate_OnRevokeUnlinkIsOptIn(t *testing.T) {
+	got := []bool{mustGate(t, "external", "").External.UnlinkOnRevoke, mustGate(t, "external", "on_revoke: unlink").External.UnlinkOnRevoke}
+	if !reflect.DeepEqual(got, []bool{false, true}) {
+		t.Errorf("unlink on revoke = %v, want off by default, on when written", got)
 	}
 }
