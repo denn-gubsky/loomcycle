@@ -1,16 +1,54 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
+	"crypto/sha256"
+	"encoding/hex"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
+// appClient resolves a public runtime client (a ClientDef) named app with the
+// yaml keys of change over it.
+func appClient(t *testing.T, change string) (AppClient, error) {
+	t.Helper()
+	cc := AuthClientConfig{Kind: "public", RedirectURIs: []string{"https://a.example/cb"}}
+	if err := yaml.Unmarshal([]byte("{ "+change+" }"), &cc); err != nil {
+		t.Fatal(err)
+	}
+	return ResolveAppClient("client", "app", cc)
+}
+
+func mustAppClient(t *testing.T, change string) AppClient {
+	t.Helper()
+	cl, err := appClient(t, change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cl
+}
+
+// clientYAML is a config with one public client named forge and the given
+// keys.
+func clientYAML(keys string) string {
+	return "auth: { clients: { forge: { redirect_uris: [https://forge.example/cb], " + keys + " } } }\n"
+}
+
+func configClient(t *testing.T, keys string) AppClient {
+	t.Helper()
+	cl, ok := mustLoadYAML(t, clientYAML(keys)).ResolvedAuth.Client("forge")
+	if !ok {
+		t.Fatal("client not resolved")
+	}
+	return cl
+}
+
 func TestAuthClients_YAMLLoadsTheRFCExample(t *testing.T) {
-	c, err := loadYAMLString(t, `
+	cl, _ := mustLoadYAML(t, `
 auth:
   clients:
     loomboard:
@@ -22,237 +60,131 @@ auth:
         - http://127.0.0.1/callback
         - loomboard://auth/callback
       allowed_origins: [https://board.example.com]
-      access_token_ttl: 1h
-      refresh: { idle: 7d, absolute: 30d }
+      access_token_ttl: 2h
+      refresh: { idle: 3d, absolute: 20d }
       restrictions: { retention: none }
-`)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	cl, ok := c.ResolvedAuth.Client("loomboard")
-	if !ok {
-		t.Fatal("client not resolved")
-	}
-	if len(cl.RedirectURIs) != 4 || cl.AccessTTL != time.Hour || cl.RefreshIdle != 7*24*time.Hour ||
-		cl.RefreshAbs != 30*24*time.Hour || cl.RestrictionsJSON != `{"retention":"none"}` || !cl.FromConfig() ||
+`).ResolvedAuth.Client("loomboard")
+	if len(cl.RedirectURIs) != 4 || cl.AccessTTL != 2*time.Hour || cl.RefreshIdle != 3*24*time.Hour ||
+		cl.RefreshAbs != 20*24*time.Hour || cl.RestrictionsJSON != `{"retention":"none"}` || !cl.FromConfig() ||
 		cl.TenantID != "" || !cl.OriginAllowed("https://board.example.com") || cl.OriginAllowed("https://evil.example") {
-		t.Fatalf("client = %+v", cl)
+		t.Errorf("client = %+v", cl)
 	}
 }
 
-func TestAuthClients_DefaultsAreTheRFCLifetimes(t *testing.T) {
-	cl, err := ResolveAppClient("x", "app", AuthClientConfig{Kind: "public", RedirectURIs: []string{"https://a.example/cb"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestResolveAppClient_DefaultsAreTheRFCLifetimesAndNoOptIn(t *testing.T) {
+	cl := mustAppClient(t, "")
 	if cl.AccessTTL != time.Hour || cl.RefreshIdle != 7*24*time.Hour || cl.RefreshAbs != 30*24*time.Hour || cl.Label != "app" {
-		t.Fatalf("defaults = %+v", cl)
+		t.Errorf("defaults = %+v", cl)
+	}
+	if cl.GuestTenants || cl.OIDC || cl.OIDCGroups || cl.OIDCEmailGates != nil || cl.OIDCFallbackEmail || cl.OIDCMLDSA {
+		t.Errorf("opted in by default: %+v", cl)
+	}
+	// Absent allowed_gates allows every gate.
+	if cl.AllowedGates != nil || !cl.GateAllowed("entra") || !cl.GateAllowed("token") {
+		t.Errorf("allowed gates = %+v", cl.AllowedGates)
 	}
 }
 
-func TestValidateAppRedirectURI_AcceptsOnlyTheRFCForms(t *testing.T) {
-	for _, ok := range []string{
-		"https://board.example.com/auth/callback",
-		"https://board.example.com:8443/cb?x=1",
-		"http://127.0.0.1/callback",
-		"http://127.0.0.1:53000/callback",
-		"http://[::1]/callback",
-		"loomboard://auth/callback",
-		"com.example.board:/oauth2redirect",
-	} {
-		if err := ValidateAppRedirectURI(ok); err != nil {
-			t.Errorf("%s refused: %v", ok, err)
-		}
+func TestAuthClients_OptIns(t *testing.T) {
+	if !configClient(t, "kind: public, guest_tenants: true").GuestTenants {
+		t.Error("guest_tenants did not reach the client")
 	}
-	for _, bad := range []string{
-		"",
-		"http://board.example.com/cb",       // http to a non-loopback host
-		"http://localhost/cb",               // a name, not a loopback literal
-		"http://127.0.0.2/cb",               // not the loopback literal
-		"https://board.example.com/cb#frag", // fragment
-		"https://*.example.com/cb",          // wildcard
-		"https://board.example.com/*",       // wildcard
-		"https://user:pw@board.example.com/cb",
-		"https:///cb", // no host
-		"javascript:alert(1)",
-		"data:text/html,x",
-		"file:///etc/passwd",
-		"loomboard:",
-		"/relative/path",
-		"HTTPS://board.example.com/cb",
-		"https://board.example.com/c b",
-	} {
-		if err := ValidateAppRedirectURI(bad); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
+	// RFC ID part C step 2: OpenID Connect.
+	cl := configClient(t, "kind: public, oidc: true, oidc_groups: true, oidc_email_gates: [entra, entra, people], oidc_fallback_email: true, oidc_id_token_alg: ML-DSA-65")
+	if !cl.OIDC || !cl.OIDCGroups || !cl.OIDCFallbackEmail || !cl.OIDCMLDSA || !slices.Equal(cl.OIDCEmailGates, []string{"entra", "people"}) {
+		t.Errorf("oidc client = %+v", cl)
+	}
+	cl = configClient(t, "kind: public, allowed_gates: [entra, people, entra]")
+	if len(cl.AllowedGates) != 2 || !cl.GateAllowed("entra") || !cl.GateAllowed("people") || cl.GateAllowed("token") || cl.GateAllowed("") {
+		t.Errorf("allowed gates = %+v", cl.AllowedGates)
 	}
 }
 
-func TestAppClient_MatchRedirectURIIsExactExceptLoopbackPort(t *testing.T) {
-	cl, err := ResolveAppClient("x", "app", AuthClientConfig{Kind: "public", RedirectURIs: []string{
-		"https://board.example.com/auth/callback", "http://127.0.0.1/callback", "loomboard://auth/callback",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ok := range []string{
-		"https://board.example.com/auth/callback",
-		"http://127.0.0.1/callback",
-		"http://127.0.0.1:61234/callback",
-		"loomboard://auth/callback",
-	} {
-		if !cl.MatchRedirectURI(ok) {
-			t.Errorf("%s did not match", ok)
-		}
-	}
-	for _, bad := range []string{
-		"https://board.example.com/auth/callback/",
-		"https://board.example.com/auth/callback?x=1",
-		"https://board.example.com:443/auth/callback",
-		"https://BOARD.example.com/auth/callback",
-		"https://board.example.com.evil.example/auth/callback",
-		"http://127.0.0.1:61234/callback/other",
-		"http://127.0.0.1:61234/callback#x",
-		"http://[::1]:61234/callback",
-		"http://localhost:61234/callback",
-		"loomboard://auth/callback2",
-	} {
-		if cl.MatchRedirectURI(bad) {
-			t.Errorf("%s matched", bad)
-		}
-	}
-}
+func TestResolveAppClient_Refuses(t *testing.T) {
+	_, err := ResolveAppClient("auth.clients.Bad Id", "Bad Id", AuthClientConfig{Kind: "public", RedirectURIs: []string{"https://a.example/cb"}})
+	wantError(t, err, "invalid client id")
 
-func TestAuthClients_RefusesWhatTheRFCRefuses(t *testing.T) {
-	base := func() AuthClientConfig {
-		return AuthClientConfig{Kind: "public", RedirectURIs: []string{"https://a.example/cb"}}
-	}
-	for name, tc := range map[string]struct {
-		id   string
-		mut  func(*AuthClientConfig)
-		want string
-	}{
-		"bad id":         {"Bad Id", func(*AuthClientConfig) {}, "invalid client id"},
-		"no kind":        {"a", func(c *AuthClientConfig) { c.Kind = "" }, "kind is required"},
-		"secret env":     {"a", func(c *AuthClientConfig) { c.SecretEnv = "LOOMCYCLE_X" }, "config only"},
-		"guest tenants":  {"a", func(c *AuthClientConfig) { c.GuestTenants = true }, "config only"},
-		"no redirects":   {"a", func(c *AuthClientConfig) { c.RedirectURIs = nil }, "at least one"},
-		"bad redirect":   {"a", func(c *AuthClientConfig) { c.RedirectURIs = []string{"http://evil.example/cb"} }, "loopback"},
-		"origin path":    {"a", func(c *AuthClientConfig) { c.AllowedOrigins = []string{"https://a.example/x"} }, "nothing after"},
-		"origin star":    {"a", func(c *AuthClientConfig) { c.AllowedOrigins = []string{"*"} }, "wildcard"},
-		"origin http":    {"a", func(c *AuthClientConfig) { c.AllowedOrigins = []string{"http://a.example"} }, "loopback"},
-		"ttl too long":   {"a", func(c *AuthClientConfig) { c.AccessTokenTTL = "48h" }, "between"},
-		"idle > abs":     {"a", func(c *AuthClientConfig) { c.Refresh = AuthClientRefresh{Idle: "40d", Absolute: "30d"} }, "longer than absolute"},
-		"abs too long":   {"a", func(c *AuthClientConfig) { c.Refresh = AuthClientRefresh{Absolute: "400d"} }, "at most"},
-		"bad restrict":   {"a", func(c *AuthClientConfig) { c.Restrictions = map[string]any{"nope": 1} }, "restrictions"},
-		"bad retention":  {"a", func(c *AuthClientConfig) { c.Restrictions = map[string]any{"retention": "maybe"} }, "restrictions"},
-		"scrape marker":  {"a", func(c *AuthClientConfig) { c.Restrictions = map[string]any{"tenant_metrics": true} }, "tenant_metrics"},
-		"label controls": {"a", func(c *AuthClientConfig) { c.Label = "a\nb" }, "control"},
-	} {
-		cc := base()
-		tc.mut(&cc)
-		_, err := ResolveAppClient("auth.clients."+tc.id, tc.id, cc)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
-		}
-	}
-}
-
-func TestAuthClients_ALoadRefusesAnInvalidClient(t *testing.T) {
-	_, err := loadYAMLString(t, `
-auth:
-  clients:
-    board:
-      kind: public
-      redirect_uris: [http://board.example.com/cb]
-`)
-	if err == nil || !strings.Contains(err.Error(), "auth.clients.board.redirect_uris") {
-		t.Fatalf("err = %v, want the redirect refusal naming the key", err)
-	}
-}
-
-// The redirect target is built from the registration, never the caller's
-// string: a loopback port is re-written from its number, and a URI that does
-// not rebuild to exactly itself does not match.
-func TestAppClient_RegisteredRedirectURIIsBuiltFromTheRegistration(t *testing.T) {
-	cl, err := ResolveAppClient("x", "app", AuthClientConfig{Kind: "public", RedirectURIs: []string{
-		"https://board.example.com/auth/callback", "http://127.0.0.1/callback",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for in, want := range map[string]string{
-		"https://board.example.com/auth/callback": "https://board.example.com/auth/callback",
-		"http://127.0.0.1:61234/callback":         "http://127.0.0.1:61234/callback",
-	} {
-		if got, ok := cl.RegisteredRedirectURI(in); !ok || got != want {
-			t.Errorf("RegisteredRedirectURI(%q) = %q, %v; want %q", in, got, ok, want)
-		}
-	}
-	for _, bad := range []string{
-		"http://127.0.0.1:061234/callback", // rebuilds as :61234
-		"http://127.0.0.1:0/callback",
-		"http://127.0.0.1:70000/callback",
-		"http://127.0.0.1:/callback",
-	} {
-		if got, ok := cl.RegisteredRedirectURI(bad); ok {
-			t.Errorf("RegisteredRedirectURI(%q) = %q, matched; want refused", bad, got)
-		}
-	}
-}
-
-// allowed_gates: absent allows every gate; a list allows only its gates; an
-// empty list, a bad name or too many names is refused.
-func TestAuthClients_AllowedGatesAbsentIsEveryGateAndAListIsOnlyItsGates(t *testing.T) {
-	c, err := loadYAMLString(t, `
-auth:
-  clients:
-    open:
-      kind: public
-      redirect_uris: [https://a.example/cb]
-    narrow:
-      kind: public
-      redirect_uris: [https://a.example/cb]
-      allowed_gates: [entra, people, entra]
-`)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	open, _ := c.ResolvedAuth.Client("open")
-	if open.AllowedGates != nil || !open.GateAllowed("entra") || !open.GateAllowed("token") {
-		t.Fatalf("absent allowed_gates = %+v", open.AllowedGates)
-	}
-	narrow, _ := c.ResolvedAuth.Client("narrow")
-	if len(narrow.AllowedGates) != 2 || !narrow.GateAllowed("entra") || !narrow.GateAllowed("people") ||
-		narrow.GateAllowed("token") || narrow.GateAllowed("") {
-		t.Fatalf("listed allowed_gates = %+v", narrow.AllowedGates)
-	}
-	if _, err := loadYAMLString(t, `
-auth:
-  clients:
-    empty:
-      kind: public
-      redirect_uris: [https://a.example/cb]
-      allowed_gates: []
-`); err == nil || !strings.Contains(err.Error(), "allowed_gates") {
-		t.Fatalf("an empty allowed_gates loaded: %v", err)
-	}
 	tooMany := make([]string, maxAppAllowedGates+1)
 	for i := range tooMany {
 		tooMany[i] = "gate-" + strconv.Itoa(i)
 	}
-	for name, gates := range map[string][]string{
-		"empty":     {},
-		"uppercase": {"Entra"},
-		"space":     {"en tra"},
-		"blank":     {""},
-		"too long":  {strings.Repeat("a", 33)},
-		"too many":  tooMany,
+	for _, tc := range []struct{ change, want string }{
+		{"kind: ''", "kind is required"},
+		{"secret_env: LOOMCYCLE_X", "config only"},
+		{"guest_tenants: true", "config only"},
+		// A runtime client keeps its name only.
+		{"branding: { accent: '#1f6feb' }", "client.branding"},
+		// Its secret is generated by the server; a definition may not name an
+		// environment variable to read one from.
+		{"kind: confidential, secret_env: LOOMCYCLE_X", "generated by the server"},
+		{"kind: confidential, previous_secret_env: LOOMCYCLE_X", "generated by the server"},
+		{"redirect_uris: []", "at least one"},
+		{"redirect_uris: ['http://evil.example/cb']", "loopback"},
+		{"allowed_origins: ['https://a.example/x']", "nothing after"},
+		{"allowed_origins: ['*']", "wildcard"},
+		{"allowed_origins: ['http://a.example']", "loopback"},
+		{"access_token_ttl: 48h", "between"},
+		{"refresh: { idle: 40d, absolute: 30d }", "longer than absolute"},
+		{"refresh: { absolute: 400d }", "at most"},
+		{"restrictions: { nope: 1 }", "restrictions"},
+		{"restrictions: { retention: maybe }", "restrictions"},
+		{"restrictions: { tenant_metrics: true }", "tenant_metrics"},
+		{`label: "a\nb"`, "control"},
+
+		{"allowed_gates: []", "allowed_gates"},
+		{"allowed_gates: [Entra]", "allowed_gates"},
+		{"allowed_gates: [en tra]", "allowed_gates"},
+		{"allowed_gates: ['']", "allowed_gates"},
+		{"allowed_gates: [" + strings.Repeat("a", 33) + "]", "allowed_gates"},
+		{"allowed_gates: [" + strings.Join(tooMany, ", ") + "]", "allowed_gates"},
+
+		// OpenID Connect settings that decide nothing.
+		{"oidc_groups: true", "oidc_groups: needs oidc: true"},
+		{"oidc_email_gates: [entra]", "oidc_email_gates: needs oidc: true"},
+		{"oidc_id_token_alg: ES256", "oidc_id_token_alg: needs oidc: true"},
+		{"oidc_fallback_email: true", "oidc_fallback_email: needs oidc: true"},
+		{"oidc: true, oidc_id_token_alg: ML-DSA-87", "is not ES256 or ML-DSA-65"},
+		{"oidc: true, oidc_email_gates: []", "an empty list"},
+		{"oidc: true, oidc_email_gates: [Not A Gate]", "invalid gate name"},
 	} {
-		if _, err := ResolveAppClient("x", "app", AuthClientConfig{Kind: "public", RedirectURIs: []string{"https://a.example/cb"},
-			AllowedGates: gates}); err == nil || !strings.Contains(err.Error(), "allowed_gates") {
-			t.Errorf("%s: %v", name, err)
-		}
+		t.Run(tc.change, func(t *testing.T) {
+			_, err := appClient(t, tc.change)
+			wantError(t, err, tc.want)
+		})
+	}
+	if !mustAppClient(t, "kind: confidential").Confidential {
+		t.Error("a runtime confidential client is not confidential")
+	}
+}
+
+// RFC ID part C: a confidential client (a server-side app such as a forge)
+// holds a client secret; the config keeps its hashes only.
+func TestAuthClients_AConfidentialConfigClientHoldsOnlyItsSecretsHashes(t *testing.T) {
+	const secret = "0123456789abcdef0123456789abcdef-secret"
+	t.Setenv("LOOMCYCLE_TEST_FORGE_SECRET", secret)
+	t.Setenv("LOOMCYCLE_TEST_FORGE_SECRET_OLD", secret+"-old")
+	cl := configClient(t, "kind: confidential, secret_env: LOOMCYCLE_TEST_FORGE_SECRET, previous_secret_env: LOOMCYCLE_TEST_FORGE_SECRET_OLD")
+	sum := func(v string) string { s := sha256.Sum256([]byte(v)); return hex.EncodeToString(s[:]) }
+	if !cl.Confidential || !slices.Equal(cl.SecretSHA256, []string{sum(secret), sum(secret + "-old")}) {
+		t.Errorf("client = %+v", cl)
+	}
+}
+
+// A load names the client whose key it refuses.
+func TestAuthClients_ALoadRefusesAnInvalidClient(t *testing.T) {
+	t.Setenv("LOOMCYCLE_TEST_FORGE_SECRET", "0123456789abcdef0123456789abcdef-secret")
+	t.Setenv("LOOMCYCLE_TEST_SHORT_SECRET", "short")
+	refuseYAML(t, "auth: { clients: { forge: { kind: public, redirect_uris: ['http://forge.example/cb'] } } }\n", "auth.clients.forge.redirect_uris")
+	for _, tc := range []struct{ keys, want string }{
+		{"kind: public, allowed_gates: []", "allowed_gates"},
+		{"kind: public, secret_env: LOOMCYCLE_TEST_FORGE_SECRET", "a public client has no secret"},
+		{"kind: confidential", "secret_env: required"},
+		{"kind: confidential, previous_secret_env: LOOMCYCLE_TEST_FORGE_SECRET", "secret_env: required"},
+		{"kind: confidential, secret_env: LOOMCYCLE_TEST_UNSET_SECRET", "empty or unset"},
+		{"kind: confidential, secret_env: LOOMCYCLE_TEST_SHORT_SECRET", "at least 32"},
+		{"kind: confidential, secret_env: LOOMCYCLE_AUTH_TOKEN", "infrastructure"},
+	} {
+		t.Run(tc.keys, func(t *testing.T) { refuseYAML(t, clientYAML(tc.keys), "auth.clients.forge", tc.want) })
 	}
 }
 
@@ -263,60 +195,92 @@ func TestAuthClients_AllowedGatesNamingNoGateWarnsAfterTheLayersMerge(t *testing
 	// A test key (a configured gate turns on the signed audit stream).
 	t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
 	dir := t.TempDir()
-	write := func(name, body string) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	base := write("base.yaml", `
-auth:
-  clients:
-    board:
-      kind: public
-      redirect_uris: [https://a.example/cb]
-      allowed_gates: [paste, entra]
-`)
-	gates := write("gates.yaml", `
-auth:
-  gates:
-    paste: {kind: token}
-`)
-	c, err := Load(base, gates)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	var hits []string
-	for _, w := range c.Warnings {
-		if strings.Contains(w, "allowed_gates") {
-			hits = append(hits, w)
-		}
-	}
-	if len(hits) != 1 || !strings.Contains(hits[0], "auth.clients.board") || !strings.Contains(hits[0], `"entra"`) {
-		t.Fatalf("allowed_gates warnings = %q", hits)
-	}
-}
-
-// guest_tenants reaches the resolved config client, and only where it is set.
-func TestAuthClients_GuestTenantsIsAConfigClientsOptIn(t *testing.T) {
-	c, err := loadYAMLString(t, `
-auth:
-  clients:
-    board:
-      kind: public
-      guest_tenants: true
-      redirect_uris: [https://board.example/cb]
-    other:
-      kind: public
-      redirect_uris: [https://other.example/cb]
-`)
+	c, err := Load(writeYAML(t, dir, "base.yaml", clientYAML("kind: public, allowed_gates: [paste, entra]")),
+		writeYAML(t, dir, "gates.yaml", "auth: { gates: { paste: { kind: token } } }\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, cl := range c.ResolvedAuth.Clients {
-		if cl.GuestTenants != (cl.ID == "board") {
-			t.Errorf("%s: GuestTenants = %v", cl.ID, cl.GuestTenants)
+	if !warned(c, "allowed_gates", "auth.clients.forge", `"entra"`) || warned(c, "allowed_gates", `"paste"`) {
+		t.Errorf("warnings = %q, want one for entra alone", c.Warnings)
+	}
+}
+
+func TestValidateAppRedirectURI_AcceptsOnlyTheRFCForms(t *testing.T) {
+	for uri, want := range map[string]string{ // "" accepts
+		"https://board.example.com/auth/callback": "",
+		"https://board.example.com:8443/cb?x=1":   "",
+		"http://127.0.0.1/callback":               "",
+		"http://127.0.0.1:53000/callback":         "",
+		"http://[::1]/callback":                   "",
+		"loomboard://auth/callback":               "",
+		"com.example.board:/oauth2redirect":       "",
+
+		"":                                     "1 to",
+		"http://board.example.com/cb":          "only to a loopback address",
+		"http://localhost/cb":                  "only to a loopback address", // a name, not a literal
+		"http://127.0.0.2/cb":                  "only to a loopback address",
+		"https://board.example.com/cb#frag":    "fragment",
+		"https://*.example.com/cb":             "wildcards",
+		"https://board.example.com/*":          "wildcards",
+		"https://user:pw@board.example.com/cb": "userinfo",
+		"https:///cb":                          "needs a host",
+		"javascript:alert(1)":                  "is not an app's",
+		"data:text/html,x":                     "is not an app's",
+		"file:///etc/passwd":                   "is not an app's",
+		"loomboard:":                           "needs a path",
+		"/relative/path":                       "lowercase scheme",
+		"HTTPS://board.example.com/cb":         "lowercase scheme",
+		"https://board.example.com/c b":        "no spaces",
+	} {
+		t.Run(uri, func(t *testing.T) { wantRefusal(t, ValidateAppRedirectURI(uri), want) })
+	}
+}
+
+const loopbackClient = `redirect_uris: ["https://board.example.com/auth/callback", "http://127.0.0.1/callback", "loomboard://auth/callback"]`
+
+func TestAppClient_MatchRedirectURIIsExactExceptLoopbackPort(t *testing.T) {
+	cl := mustAppClient(t, loopbackClient)
+	for uri, want := range map[string]bool{
+		"https://board.example.com/auth/callback": true,
+		"http://127.0.0.1/callback":               true,
+		"http://127.0.0.1:61234/callback":         true,
+		"loomboard://auth/callback":               true,
+
+		"https://board.example.com/auth/callback/":             false,
+		"https://board.example.com/auth/callback?x=1":          false,
+		"https://board.example.com:443/auth/callback":          false,
+		"https://BOARD.example.com/auth/callback":              false,
+		"https://board.example.com.evil.example/auth/callback": false,
+		"http://127.0.0.1:61234/callback/other":                false,
+		"http://127.0.0.1:61234/callback#x":                    false,
+		"http://[::1]:61234/callback":                          false,
+		"http://localhost:61234/callback":                      false,
+		"loomboard://auth/callback2":                           false,
+	} {
+		if got := cl.MatchRedirectURI(uri); got != want {
+			t.Errorf("MatchRedirectURI(%q) = %v", uri, got)
+		}
+	}
+}
+
+// The redirect target is built from the registration, never the caller's
+// string: a loopback port is re-written from its number, and a URI that does
+// not rebuild to exactly itself does not match.
+func TestAppClient_RegisteredRedirectURIIsBuiltFromTheRegistration(t *testing.T) {
+	cl := mustAppClient(t, loopbackClient)
+	for _, uri := range []string{"https://board.example.com/auth/callback", "http://127.0.0.1:61234/callback"} {
+		if got, ok := cl.RegisteredRedirectURI(uri); !ok || got != uri {
+			t.Errorf("RegisteredRedirectURI(%q) = %q, %v", uri, got, ok)
+		}
+	}
+	for _, bad := range []string{
+		"http://127.0.0.1:061234/callback", // rebuilds as :61234
+		"http://127.0.0.1:0/callback",
+		"http://127.0.0.1:70000/callback",
+		"http://127.0.0.1:/callback",
+	} {
+		if got, ok := cl.RegisteredRedirectURI(bad); ok {
+			t.Errorf("RegisteredRedirectURI(%q) = %q, matched; want refused", bad, got)
 		}
 	}
 }
