@@ -24,6 +24,8 @@ const (
 	// StreamTruncated — the body ended cleanly without the provider's own
 	// finish marker, so the answer is cut.
 	StreamTruncated StreamErrorKind = "truncated"
+	// StreamPanic — the driver itself panicked while it read the stream.
+	StreamPanic StreamErrorKind = "panic"
 )
 
 // StreamError is a model call that failed after its stream began. A driver
@@ -65,6 +67,12 @@ func NewStreamTruncated(provider, msg string) *StreamError {
 	return &StreamError{Provider: provider, Kind: StreamTruncated, Msg: msg}
 }
 
+// NewStreamPanic is a stream whose driver panicked. The panic's own text goes to
+// the log only: it describes our code, and may quote a part of the answer.
+func NewStreamPanic(provider string) *StreamError {
+	return &StreamError{Provider: provider, Kind: StreamPanic, Msg: provider + ": the driver failed while it read the response stream"}
+}
+
 // NewStreamReadError is a body that could not be read to its end. ctx is the
 // context the request was sent with: a read fails the same way when the idle
 // timer ended it and when the caller did, and only ctx's cause tells them apart.
@@ -89,7 +97,7 @@ func NewStreamReadError(ctx context.Context, provider string, err error) *Stream
 // class is e's ErrorClass.
 func (e *StreamError) class() ErrorClass {
 	switch e.Kind {
-	case StreamIdle, StreamTruncated:
+	case StreamIdle, StreamTruncated, StreamPanic:
 		return ErrorClassRetryable
 	case StreamTransport:
 		switch {
