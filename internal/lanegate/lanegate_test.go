@@ -42,7 +42,7 @@ func (f *fakeProvider) Call(context.Context, providers.Request) (<-chan provider
 type richProvider struct{ fakeProvider }
 
 func (*richProvider) KeyEnvName() string { return "RICH_API_KEY" }
-func (*richProvider) NonThinkingSibling(model string) (string, bool) {
+func (*richProvider) NonThinkingSibling(model, _ string) (string, bool) {
 	return model + "-plain", true
 }
 func (*richProvider) EnforcesToolChoice(model, _ string, _ providers.ToolChoice) bool {
@@ -562,7 +562,7 @@ func TestProvider_OptionalInterfacesStayReachable(t *testing.T) {
 	}
 	if dg, ok := providers.As[providers.ThinkingDowngrader](p); !ok {
 		t.Error("ThinkingDowngrader is not reachable through the wrapper")
-	} else if sib, _ := dg.NonThinkingSibling("m"); sib != "m-plain" {
+	} else if sib, _ := dg.NonThinkingSibling("m", ""); sib != "m-plain" {
 		t.Errorf("NonThinkingSibling = %q", sib)
 	}
 	if _, ok := providers.As[*richProvider](p); !ok {

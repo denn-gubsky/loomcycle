@@ -150,7 +150,7 @@ func parkForStatefulTurn(ctx context.Context, opts *RunOptions, sinceTurn int, e
 		if opts.OnSteer != nil {
 			opts.OnSteer(m)
 		}
-		reResolveForOperatorTurn(ctx, opts, emit)
+		reResolveForOperatorTurn(ctx, opts, nil, emit)
 		return statefulOperatorPrefix + m.Text, true
 	}
 }

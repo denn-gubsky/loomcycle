@@ -312,14 +312,15 @@ type RunOptions struct {
 	// would keep using whatever it resolved to when it started, however long it
 	// waits and whatever the operator changes.
 	//
-	// It returns changed=false when nothing moved, which is the overwhelmingly
-	// common case — an ordinary conversational turn costs one store read, and
-	// the provider is swapped only when the answer actually differs.
+	// It returns nil when the run's routing was not retuned, which is the
+	// overwhelmingly common case — an ordinary conversational turn costs one
+	// store read. The loop compares the answer with the route it is on, which
+	// a fallback may have changed since the run's row was written.
 	//
 	// An error is logged and ignored rather than failing the turn: a run that
 	// cannot re-read its own configuration should continue on the settings it
 	// has, not stop mid-conversation.
-	ReResolveOnOperatorTurn func(ctx context.Context) (provider providers.Provider, model, effort string, changed bool, err error)
+	ReResolveOnOperatorTurn func(ctx context.Context) (*OperatorRoute, error)
 
 	// ReReadShapeOnOperatorTurn, when non-nil, is consulted at the same moment
 	// as ReResolveOnOperatorTurn — a parked run receiving its operator's next
@@ -1099,7 +1100,7 @@ func tryProviderFallback(
 // switchProvider moves the run onto newProvider / newModel / newEffort for
 // its remaining iterations: it announces the switch (EventProviderFallback,
 // from info with the new pair filled in), and makes the history safe for the
-// new provider — the reasoning strip and the thinking-model downgrade below.
+// new provider (prepareHistoryFor).
 // Both a fallback after an error and a queue-aware move go through here, so a
 // move can never send a history the new provider would reject.
 func switchProvider(opts *RunOptions, newProvider providers.Provider, newModel, newEffort string, messages []providers.Message, emit func(providers.Event), info providers.FallbackInfo) {
@@ -1109,98 +1110,12 @@ func switchProvider(opts *RunOptions, newProvider providers.Provider, newModel, 
 	emit(providers.Event{Type: providers.EventProviderFallback, Fallback: &info})
 	lcotel.RecordProviderFallback(context.Background(), failedProvider, info.FailedModel, info.NewProvider, newModel)
 
-	// Cache-loss event when switching AWAY from a native-prompt-cache provider
-	// (Anthropic today) to one without it. The cache_control breakpoints in the
-	// system block (and on system_prompt segments) live only on providers that
-	// advertise NativePromptCache; a switch off one drops that state so downstream
-	// iterations run cache-cold. Keyed on Capabilities().NativePromptCache rather
-	// than the literal id "anthropic" (RFC BF P2a) so an operator who names their
-	// Anthropic provider anything still gets the event, and a hypothetical second
-	// native-cache provider is covered without a code change. Switches INTO a
-	// native-cache provider don't emit — the new provider has no cache to lose.
-	if opts.Provider.Capabilities().NativePromptCache && !newProvider.Capabilities().NativePromptCache {
-		emit(providers.Event{
-			Type: providers.EventCacheInvalidated,
-			Text: fmt.Sprintf("native prompt-cache breakpoints lost on switch from %s to %s; this run's downstream iterations will be cache-cold", failedProvider, newProvider.ID()),
-		})
-	}
-
-	// Reasoning strip on cross-provider switch. `Message.Reasoning`
-	// is a single string field with no provenance. The OpenAI driver
-	// (which also backs DeepSeek) echoes it back as `reasoning_content`
-	// on the wire. DeepSeek's API verifies that any echoed
-	// reasoning_content matches what IT produced and 400s on mismatch
-	// with "The reasoning_content in the thinking mode must be passed
-	// back to the API." Cross-provider echoes always fail this check
-	// because the content originated from a different provider.
-	//
-	// Production bug (2026-05-13): a tier=low run on gemini-2.5-flash
-	// fell back to deepseek-v4-flash mid-conversation after a gemini
-	// 503; the conversation carried Reasoning-populated assistant
-	// turns into the deepseek request and deepseek 400'd. Fixed by
-	// zeroing the field at fallback time so the new provider gets
-	// a clean history.
-	//
-	// Safe across all current providers: Anthropic uses content blocks
-	// for extended_thinking (not the Reasoning string field), Gemini's
-	// driver doesn't write Reasoning today, OpenAI o-series tolerates
-	// missing reasoning_content (treats as no prior thinking).
-	stripped := 0
-	for i := range messages {
-		if messages[i].Role == "assistant" && messages[i].Reasoning != "" {
-			messages[i].Reasoning = ""
-			// Zero the Anthropic thinking-block signature too — it is only
-			// valid for the model that produced it, so it must never ride to a
-			// different provider (the new provider ignores the field, but the
-			// deepseek→other→anthropic bounce must not replay a stale seal).
-			messages[i].ReasoningSignature = ""
-			stripped++
-		}
-	}
-	if stripped > 0 {
-		emit(providers.Event{
-			Type: providers.EventReasoningInvalidated,
-			Text: fmt.Sprintf("cleared reasoning_content from %d assistant turn(s) on switch from %s to %s; cross-provider echo would 400", stripped, failedProvider, newProvider.ID()),
-		})
-	}
-
-	// Thinking-model downgrade on cross-provider switch (exp7 R2). A DeepSeek-
-	// family thinking model (deepseek-reasoner / *-pro) requires provider-
-	// produced reasoning_content on every assistant turn and 400s
-	// ("reasoning_content ... must be passed back") on a turn lacking it. After
-	// this switch the history's assistant turns are all reasoning-less — a
-	// foreign provider produced them (Anthropic/Gemini never set Reasoning), or
-	// the strip above zeroed them (the deepseek→other→deepseek-reasoner bounce).
-	// The strip can't fix this (it removes reasoning, can't synthesise it), so
-	// downgrade to the non-thinking sibling for the remaining iterations rather
-	// than let the request 400. No assistant turn yet ⇒ nothing to satisfy ⇒ no
-	// downgrade (a fresh history is fine for a thinking model).
-	if dg, ok := providers.As[providers.ThinkingDowngrader](newProvider); ok && hasReasoningLessAssistantTurn(messages) {
-		if sibling, downgraded := dg.NonThinkingSibling(newModel); downgraded {
-			emit(providers.Event{
-				Type: providers.EventModelDowngraded,
-				Text: fmt.Sprintf("downgraded %s to non-thinking %s on switch to %s (dropped the effort hint): the fallback history carries assistant turns without reasoning_content, which the thinking model would reject", newModel, sibling, newProvider.ID()),
-			})
-			newModel = sibling
-			// Also drop the effort hint. A "non-thinking sibling" is only actually
-			// non-thinking if the request doesn't ALSO carry a reasoning_effort
-			// that turns thinking back ON. DeepSeek's V4 line is hybrid: the driver
-			// maps Request.Effort → reasoning_effort (openai driver), and
-			// reasoning_effort re-enables thinking mode REGARDLESS of the
-			// -flash/-pro model name. Without this, the downgraded flash request
-			// still runs in thinking mode and 400s on the (reasoning-less,
-			// just-stripped) history with "reasoning_content ... must be passed
-			// back" — silently defeating the downgrade. Production 2026-07-01: an
-			// ollama-local qwen3.6 crash fell back to deepseek-v4-pro, the loop
-			// downgraded it to deepseek-v4-flash, and the call STILL 400'd because
-			// effort=high (inherited from the qwen3.6 thinking run) kept thinking on.
-			newEffort = ""
-		}
-	}
-
-	opts.Provider = newProvider
-	opts.Model = newModel
-	opts.Effort = newEffort
+	opts.setRoute(prepareHistoryFor(route{newProvider, newModel, newEffort}, messages, historyChange{
+		from:           opts.route(),
+		foreign:        anyReasoning,
+		needsReasoning: true,
+		when:           fmt.Sprintf("switch from %s to %s", failedProvider, newProvider.ID()),
+	}, emit))
 }
 
 // fallbackReasonQueueWait is EventProviderFallback's Reason for a queue-aware
@@ -1235,19 +1150,6 @@ func moveForQueue(ctx context.Context, opts *RunOptions, messages []providers.Me
 		CauseError:     fmt.Sprintf("the next call would wait too long on %s/%s", from, fromModel),
 	})
 	return true
-}
-
-// hasReasoningLessAssistantTurn reports whether the history contains an
-// assistant turn with no reasoning_content. A DeepSeek-family thinking model
-// rejects such a turn; after a cross-provider switch every assistant turn is
-// reasoning-less (a foreign provider produced it, or the strip zeroed it).
-func hasReasoningLessAssistantTurn(messages []providers.Message) bool {
-	for i := range messages {
-		if messages[i].Role == "assistant" && messages[i].Reasoning == "" {
-			return true
-		}
-	}
-	return false
 }
 
 // truncateError clips long error strings to 200 chars so a peer's
@@ -1987,7 +1889,7 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 			// As a channel wake does: what waited in the run's channels
 			// rides this turn, and it runs on the routing in force now.
 			messages = opts.appendChannelBacklog(ctx, messages)
-			reResolveForOperatorTurn(ctx, opts, emit)
+			reResolveForOperatorTurn(ctx, opts, messages, emit)
 			reReadShapeForOperatorTurn(ctx, opts)
 			return messages, lastCtxTokens, true
 		}
@@ -2039,61 +1941,10 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 		// routing may have been retuned while it waited. Done here rather than
 		// at each of the three park call sites so there is one place it can be
 		// forgotten from, and none where it can disagree.
-		reResolveForOperatorTurn(ctx, opts, emit)
+		reResolveForOperatorTurn(ctx, opts, messages, emit)
 		reReadShapeForOperatorTurn(ctx, opts)
 		return messages, lastCtxTokens, true
 	}
-}
-
-// reResolveForOperatorTurn swaps the run's live provider/model/effort when the
-// operator retuned it while it was parked.
-//
-// It mutates opts through the same seam tryProviderFallback uses — that path
-// already replaces these three mid-run, so a retune reaches an existing
-// mutation point from an operator trigger instead of a failure.
-//
-// Silent on no-op, loud on change: an unchanged run is byte-identical to before
-// this existed, and a changed one says so on the transcript, because a model
-// that swaps mid-conversation with no trace makes the transcript a misleading
-// record of what produced what.
-func reResolveForOperatorTurn(ctx context.Context, opts *RunOptions, emit func(providers.Event)) {
-	if opts.ReResolveOnOperatorTurn == nil {
-		return
-	}
-	provider, model, effort, changed, err := opts.ReResolveOnOperatorTurn(ctx)
-	if err != nil {
-		// Continue on the settings we have. A run that cannot re-read its own
-		// configuration should not stop mid-conversation over it.
-		slog.WarnContext(ctx, "loop: could not re-resolve routing for the operator's turn", "err", err)
-		return
-	}
-	if !changed || provider == nil {
-		return
-	}
-	from := ""
-	if opts.Provider != nil {
-		from = opts.Provider.ID() + "/" + opts.Model
-	}
-	to := provider.ID() + "/" + model
-	opts.Provider, opts.Model, opts.Effort = provider, model, effort
-
-	// EventOverride, NOT EventProviderFallback. A fallback means the runtime
-	// moved the run because something failed; this means a person chose to. A
-	// reader who cannot tell them apart will read a deliberate retune as an
-	// outage — and the two want opposite responses.
-	emit(providers.Event{
-		Type: providers.EventOverride,
-		Text: "routing changed by operator: " + from + " → " + to,
-		Override: &providers.OverrideInfo{
-			Source:    "operator",
-			FromModel: from,
-			ToModel:   to,
-			// Routing is what THIS event reports — the server emits a separate
-			// one at retune time listing the keys the request set. See
-			// OverrideInfo.Fields.
-			Fields: []string{"model"},
-		},
-	})
 }
 
 // RetunedShape is ReReadShapeOnOperatorTurn's answer. A field is adopted only
@@ -3616,15 +3467,17 @@ type runState struct {
 //     is reported started.
 //  8. the started event.
 //  9. start_hooks — unresolved hooks refuse the run; agent_start runs once.
-//  10. modes — context.mode auto, the recall index, the retry clamp; above the
+//  10. history — a stored history is checked against the model it goes to,
+//     which may replace that model; above every step that reads the model.
+//  11. modes — context.mode auto, the recall index, the retry clamp; above the
 //     stateful branch, which reads all three.
-//  11. heartbeat — the run-lifetime pulse, above the stateful branch.
-//  12. holders — the answer-shape holder, and no inherited background table.
-//  13. the stateful branch: a stateful run leaves here for runStateful.
-//  14. background — the run's own background-children table.
-//  15. run_state — the append loop's state, its distillation seed and its
+//  12. heartbeat — the run-lifetime pulse, above the stateful branch.
+//  13. holders — the answer-shape holder, and no inherited background table.
+//  14. the stateful branch: a stateful run leaves here for runStateful.
+//  15. background — the run's own background-children table.
+//  16. run_state — the append loop's state, its distillation seed and its
 //     turn-cancel no-ops.
-//  16. resume_parked, then one iteration per turn up to the cap, then finish.
+//  17. resume_parked, then one iteration per turn up to the cap, then finish.
 func runLoop(ctx context.Context, opts RunOptions) (RunResult, error) {
 	opts.runStepStarts("defaults")
 	interactiveUnbounded, err := applyRunDefaults(&opts)
@@ -3660,6 +3513,8 @@ func runLoop(ctx context.Context, opts RunOptions) (RunResult, error) {
 	if err != nil {
 		return res, err
 	}
+	opts.runStepStarts("history")
+	prepareStartHistory(&opts, messages, emit)
 	opts.runStepStarts("modes")
 	ctx = resolveRunModes(ctx, &opts)
 	opts.runStepStarts("heartbeat")
