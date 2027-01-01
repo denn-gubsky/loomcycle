@@ -10360,15 +10360,17 @@ func (s *Server) observeRunEnd(meta runStateMeta, status store.RunStatus, stopRe
 	// The run is over: its hooks fire this once more and are then forgotten.
 	defer s.runHookSets.Delete(meta.RunID)
 	ctx := s.withHookRun(context.Background(), ident)
+	var walk *hooks.WalkInfo
 	if s.store != nil && s.hookDispatcher.Matches(ctx, ident, hooks.PhaseRunEnd) {
 		// Not meta.RootRunID: most metas carry none, and a resumed run's may
 		// be its own id for want of the real one.
 		if run, err := s.store.GetRun(ctx, meta.RunID); err == nil {
 			ident.RootRunID = store.ServedRootRunID(ctx, s.store.GetRun, run)
+			walk = walkInfoOf(run)
 		}
 	}
 	s.hookDispatcher.Observe(ctx, ident, hooks.PhaseRunEnd,
-		hooks.LifecycleInfo{Status: string(status), StopReason: stopReason, Error: errMsg, FinalText: finalText})
+		hooks.LifecycleInfo{Status: string(status), StopReason: stopReason, Error: errMsg, FinalText: finalText, Walk: walk})
 }
 
 // withHookRun puts the run a hook fires for on its context, for a hook fired

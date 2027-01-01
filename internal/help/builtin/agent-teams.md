@@ -898,7 +898,8 @@ yourself.
   role? Build it with the `agent/assistant` agent first, or declare it in the
   team itself (see "A team's own agents").
 - **Hooks.** A state may carry `hooks` / `tool_hooks`, added to every run it
-  starts; the TeamDef's own `hooks` take `run_end` for the walk. An agent
+  starts; the TeamDef's own `hooks` take `run_end` for the walk, which names
+  its team, end state, board chunk and labels in `walk`. An agent
   inside a run cannot add, change or drop them. A new team it creates has none.
   A team that has hooks, on the walk, on a state or on an agent a state runs,
   is not a run's to change at all: a run may fork it with new `colors` or
