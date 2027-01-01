@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"google.golang.org/grpc"
@@ -16,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
+	"github.com/denn-gubsky/loomcycle/internal/streamwrite"
 )
 
 // metrics installs an instrument set and returns what /metrics renders.
@@ -114,6 +116,48 @@ func TestHTTP_KeepsWhetherTheWriterCanFlush(t *testing.T) {
 	if flushes(struct{ http.ResponseWriter }{httptest.NewRecorder()}) {
 		t.Error("a writer that cannot flush claims to")
 	}
+}
+
+// failingFlusher is a client that stopped reading, as the server's own writer
+// reports one.
+type failingFlusher struct {
+	http.ResponseWriter
+	err error
+}
+
+func (f failingFlusher) Flush()            {}
+func (f failingFlusher) FlushError() error { return f.err }
+
+// streamwrite ends a stream whose client stopped reading by the error its
+// flush returns.
+func TestHTTP_AFailedFlushReachesTheHandler(t *testing.T) {
+	metrics(t)
+	stalled := errors.New("i/o timeout")
+	HTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := http.NewResponseController(w).Flush(); !errors.Is(err, stalled) {
+			t.Errorf("ResponseController.Flush = %v, want the writer's own error", err)
+		}
+		if err := streamwrite.New(w).Flush(); !errors.Is(err, stalled) {
+			t.Errorf("streamwrite Flush = %v, want the writer's own error", err)
+		}
+	})).ServeHTTP(failingFlusher{httptest.NewRecorder(), stalled}, httptest.NewRequest("GET", "/v1/runs/r1/stream", nil))
+}
+
+// The deadlines streamwrite and bodydeadline set reach the connection.
+func TestHTTP_DeadlinesReachTheServersWriter(t *testing.T) {
+	metrics(t)
+	srv := httptest.NewServer(HTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		rc := http.NewResponseController(w)
+		if err := errors.Join(rc.SetReadDeadline(time.Now().Add(time.Minute)), rc.SetWriteDeadline(time.Now().Add(time.Minute))); err != nil {
+			t.Error(err)
+		}
+	})))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
 }
 
 func TestHTTP_AWebSocketStillUpgrades(t *testing.T) {

@@ -131,7 +131,9 @@ sum by (route, status) (rate(loomcycle_http_requests_total{status=~"5.."}[10m]))
 ```
 
 - `503` on `runs`: the runtime is paused (`POST /v1/_resume` ends a pause), or
-  what the route needs is not available.
+  what the route needs is not available. Before a planned pause of more than a
+  few minutes, silence this alert and
+  [LoomcycleGRPCErrorRateHigh](#loomcyclegrpcerrorratehigh) for its length.
 - `500`: a fault in the server or its database. The log line at that time has
   the cause; `panic recovered in HTTP handler` is a bug to report.
 - `502` or `504` on `llm`: a model provider. See
@@ -149,6 +151,7 @@ sum by (method, code) (rate(loomcycle_grpc_requests_total{code!="OK"}[10m]))
 ```
 
 `Internal` with `grpc: handler panicked` in the log is a bug to report.
+`Unavailable` on the calls that start runs: the runtime is paused, as for HTTP.
 
 ### LoomcycleRunFailureRateHigh
 

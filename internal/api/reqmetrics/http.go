@@ -52,8 +52,8 @@ func HTTP(next http.Handler) http.Handler {
 			}
 			lcotel.RecordHTTPRequest(context.WithoutCancel(r.Context()), class, sw.status)
 		}()
-		if f, ok := w.(http.Flusher); ok {
-			next.ServeHTTP(&flushWriter{statusWriter: sw, f: f}, r)
+		if _, ok := w.(http.Flusher); ok {
+			next.ServeHTTP(&flushWriter{sw}, r)
 		} else {
 			next.ServeHTTP(sw, r)
 		}
@@ -144,12 +144,15 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // flushWriter is a statusWriter over a writer that can flush. The SSE routes
 // ask for http.Flusher and answer JSON without it, so a writer that cannot
 // flush must not claim to.
-type flushWriter struct {
-	*statusWriter
-	f http.Flusher
-}
+type flushWriter struct{ *statusWriter }
 
-func (w *flushWriter) Flush() {
+// Flush drops the error, as http.Flusher must.
+func (w *flushWriter) Flush() { _ = w.FlushError() }
+
+// FlushError is what http.ResponseController calls. Without it the controller
+// stops at Flush and reports success, and package streamwrite never learns
+// that a client stopped reading.
+func (w *flushWriter) FlushError() error {
 	w.note(http.StatusOK)
-	w.f.Flush()
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
