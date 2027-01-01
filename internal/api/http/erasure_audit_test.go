@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
@@ -38,10 +39,16 @@ type failingSink struct{ err error }
 
 func (f failingSink) Record(audit.Event) error { return f.err }
 
-// recordingSink keeps what was written, in order.
-type recordingSink struct{ events []audit.Event }
+// recordingSink keeps what was written, in order. Record locks, as the real
+// sinks do, for the tests whose requests run at once; they read events after.
+type recordingSink struct {
+	mu     sync.Mutex
+	events []audit.Event
+}
 
 func (r *recordingSink) Record(ev audit.Event) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.events = append(r.events, ev)
 	return nil
 }

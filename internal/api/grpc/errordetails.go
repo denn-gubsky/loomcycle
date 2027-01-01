@@ -49,6 +49,8 @@ func reasonFor(err error) string {
 		return "token_limit_exceeded"
 	case errors.Is(err, runner.ErrPerUserQuotaExhausted):
 		return "per_user_quota_exhausted"
+	case errors.Is(err, runner.ErrTenantQuotaExhausted):
+		return "per_tenant_quota_exhausted"
 	case errors.Is(err, runner.ErrBackpressure):
 		return "backpressure"
 	case errors.Is(err, runner.ErrRuntimePaused):

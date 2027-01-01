@@ -25,13 +25,14 @@ func TestAnswerFromMessage_RejectsNonTextPart(t *testing.T) {
 	}
 }
 
-// TestExecutor_ResumeWithNonTextPartFailsWithoutResolving pins the bridge
-// behaviour: a resume carrying a non-text part must FAIL the task and must
-// NOT resolve the interruption with an empty answer.
+// TestExecutor_ResumeWithNonTextPartStaysWaitingWithoutResolving pins the
+// bridge behaviour: a resume carrying a non-text part is refused, leaves the
+// task waiting for input, and must NOT resolve the interruption with an empty
+// answer.
 //
 // Regression-grade: on the pre-fix code resumeParkedRun resolved with ""
 // (resolver.resolveCalls would be 1) and the run proceeded.
-func TestExecutor_ResumeWithNonTextPartFailsWithoutResolving(t *testing.T) {
+func TestExecutor_ResumeWithNonTextPartStaysWaitingWithoutResolving(t *testing.T) {
 	pr := newParkingRunner("approve?", "intr-1", []providers.Event{
 		{Type: providers.EventDone, StopReason: "end_turn"},
 	})
@@ -64,7 +65,7 @@ func TestExecutor_ResumeWithNonTextPartFailsWithoutResolving(t *testing.T) {
 		t.Errorf("resolver.Resolve called %d times for an unusable resume; want 0 (no empty-answer resolve)", resolver.resolveCalls)
 	}
 	last, ok := events[len(events)-1].(*a2asdk.TaskStatusUpdateEvent)
-	if !ok || last.Status.State != a2asdk.TaskStateFailed {
-		t.Fatalf("terminal event = %#v, want FAILED", events[len(events)-1])
+	if !ok || last.Status.State != a2asdk.TaskStateInputRequired {
+		t.Fatalf("last event = %#v, want INPUT_REQUIRED", events[len(events)-1])
 	}
 }

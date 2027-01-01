@@ -1525,8 +1525,10 @@ loomcycle mcp --upstream https://app.loomcycle.cloud/v1/_mcp</pre>
       if (who && identity && identity.email) {
         who.querySelector('.av').textContent = identity.email.slice(0, 2).toUpperCase();
         who.querySelector('b').textContent = identity.email;
-        who.querySelector('small').innerHTML =
-          'tenant <code class="inline-code">' + (identity.tenant || '') + '</code>';
+        const code = document.createElement('code');
+        code.className = 'inline-code';
+        code.textContent = identity.tenant || '';
+        who.querySelector('small').replaceChildren('tenant ', code);
       }
       applyMode();
       return true;

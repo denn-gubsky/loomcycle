@@ -53,6 +53,8 @@ Both are refused when the run has no `context.evict` block, when it uses `contex
 
 It counts the results evicted and the characters that freed, the evictions still pending, and the tool-result text still in the context in full. `context_policy.evict` is the setting only: a stateful or `code-js` run can show it and is still refused.
 
+`op=self` also lists the skills loaded now, as `"loaded_skills": [{"name":"doc/redactor","chars":8068}]`, on any run that holds the Skill tool; the entry is absent when none is loaded. [`Skill op=unload`](skill.md) takes one out.
+
 ## `Context op=capabilities` — what this deployment supports (v1.34.0)
 
 Loomcycle deployments differ: one has pgvector and an embedder, another has

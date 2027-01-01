@@ -79,3 +79,30 @@ func TestTeamDefTool_Fork_LayoutDoesNotChangeContentHash(t *testing.T) {
 		t.Errorf("laying out the graph changed its identity:\n  forked: %v\n  parent: %v", got, want)
 	}
 }
+
+// The arrangement a canvas names survives a save of something else, and a save
+// of the layout replaces it with the rest.
+func TestTeamDefTool_Fork_KeepsTheLayoutPattern(t *testing.T) {
+	tool, ctx, done := teamDefFixture(t)
+	defer done()
+	createTeam(t, tool, ctx, "pattern-team", `{"entry":"review",
+	  "states":[{"state":"review","handler":{"kind":"agent","agent":"reviewer"}},{"state":"done","handler":{"kind":"terminal"}}],
+	  "transitions":[{"from":"review","to":"done","on":"success"}],
+	  "layout":{"nodes":{"review":{"x":1,"y":2}},"pattern":"topDown","options":{"per_row":3}}}`)
+	layout := func(overlay string) string {
+		t.Helper()
+		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"pattern-team","promote":true,"overlay":`+overlay+`}`))
+		if res.IsError {
+			t.Fatalf("fork: %s", res.Text)
+		}
+		def, _ := decodeResult(t, res.Text)["definition"].(map[string]any)
+		b, _ := json.Marshal(def["layout"])
+		return string(b)
+	}
+	if got := layout(`{"max_iterations":5}`); !strings.Contains(got, `"pattern":"topDown"`) || !strings.Contains(got, `"options":{"per_row":3}`) {
+		t.Errorf("a fork with no layout stored %s, want the parent's arrangement", got)
+	}
+	if got := layout(`{"layout":{"nodes":{"review":{"x":9,"y":9}}}}`); strings.Contains(got, "pattern") {
+		t.Errorf("a fork with its own layout stored %s, want the parent's replaced", got)
+	}
+}

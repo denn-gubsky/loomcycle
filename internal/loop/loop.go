@@ -2971,12 +2971,15 @@ func maybeAutoCompact(ctx context.Context, opts RunOptions, messages []providers
 		}
 		return declineDistill(emit, messages, compactionSummaryDecline("compaction", trigger, used, window, err))
 	}
+	// The marker stores the summary with its note, so a rebuilt history holds
+	// the same text.
+	summary = WithSkillsNote(strings.TrimSpace(summary), messages, cut)
 	before := estimateMessageTokens(messages)
 	pinned := ""
 	if firstIdx > 0 {
 		pinned = messageText(messages[0])
 	}
-	out := EndOnUserTurn(CompactionMessages(pinned, strings.TrimSpace(summary), messages[cut:]), messages)
+	out := EndOnUserTurn(CompactionMessages(pinned, summary, messages[cut:]), messages)
 	after := estimateMessageTokens(out)
 	// Refuse a distillation that is not smaller — see the twin in maybeRecap.
 	// Placed BEFORE the bank and the harvest below, which is why those two need
@@ -2991,7 +2994,7 @@ func maybeAutoCompact(ctx context.Context, opts RunOptions, messages []providers
 				"so it was refused rather than applied", before, after)})
 	}
 	info := &providers.ContextCompactionEventInfo{
-		Summary: strings.TrimSpace(summary), KeepN: len(messages) - cut, KeepFirst: firstIdx > 0,
+		Summary: summary, KeepN: len(messages) - cut, KeepFirst: firstIdx > 0,
 		BeforeTokens: before, AfterTokens: after, Trigger: trigger}
 	// RFC BL P3: bank the span we are about to drop, if the agent asked for it.
 	// AFTER the summary succeeded and BEFORE the messages are replaced, because
@@ -3217,7 +3220,8 @@ func maybeRecap(ctx context.Context, opts RunOptions, messages []providers.Messa
 			}
 			return declineDistill(emit, messages, compactionSummaryDecline("recap", trigger, used, window, err))
 		}
-		newRecap = strings.TrimSpace(r)
+		// With the note on skills the span held; the marker stores both.
+		newRecap = WithSkillsNote(strings.TrimSpace(r), messages, cut)
 	}
 	// reasoning=="drop": no recap call; the evicted span is dropped with no note.
 	before := estimateMessageTokens(messages)
@@ -3917,6 +3921,7 @@ func shadowRunHolders(ctx context.Context) (context.Context, *atomic.Pointer[too
 	// stateful one, must not reach the parent's context. newRunState stamps
 	// the run's own over this.
 	ctx = tools.WithContextEvictor(ctx, nil)
+	ctx = tools.WithSkillUnloader(ctx, nil)
 	return ctx, &answerShape
 }
 
@@ -3967,8 +3972,13 @@ func newRunState(ctx context.Context, opts *RunOptions, emit func(providers.Even
 	// lastCompactIter debounces back-to-back auto-compactions.
 	ctx = tools.WithCompactRequest(ctx, &s.compactRequested)
 	s.startEvictor()
-	if s.evictor != nil { // a nil *contextEvictor would be a non-nil interface
+	// A nil *contextEvictor would be a non-nil interface, so each is stamped
+	// only where it applies: the evictor's own operations need the grant.
+	if s.evictor != nil && evictionGranted(opts) {
 		ctx = tools.WithContextEvictor(ctx, s.evictor)
+	}
+	if s.evictor != nil && s.canUnloadSkills() {
+		ctx = tools.WithSkillUnloader(ctx, s.evictor)
 	}
 	s.seedDistillation()
 

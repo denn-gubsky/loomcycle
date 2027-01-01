@@ -434,10 +434,11 @@ export interface Agent {
   awaited_state?: "channel" | "interrupted" | "review" | "input" | "children" | "";
   awaited_on?: string;
   // Where a "queued" run stands now: 1 is the next to start; the reason is
-  // its user's run cap ("user_cap") or every slot taken ("global_cap").
+  // its user's run cap ("user_cap"), its tenant's ("tenant_cap") or every slot
+  // taken ("global_cap").
   // Single-run read only, from the replica holding the run's wait.
   queue_position?: number;
-  queue_reason?: "user_cap" | "global_cap";
+  queue_reason?: "user_cap" | "tenant_cap" | "global_cap";
   // draft is a CONFIGURED run's request as it will start, in the server's
   // snake_case wire keys — what updateConfiguredRun edits. Present only while
   // the run is configured; it never holds a secret.
@@ -596,7 +597,7 @@ export interface TranscriptionEventInfo {
 export interface AdmissionEventInfo {
   // on queued: the user's cap, or every slot taken; on call_queued: "lane"
   // (every slot of the call lane taken) or "models_in_flight"
-  reason?: "user_cap" | "global_cap" | "lane" | "models_in_flight" | string;
+  reason?: "user_cap" | "tenant_cap" | "global_cap" | "lane" | "models_in_flight" | string;
   position?: number; // on queued / call_queued: place when queued, 1 = next
   wait_ms?: number; // on admitted / call_admitted: how long it waited
   provider?: string; // on call_*: the provider id the call waits on

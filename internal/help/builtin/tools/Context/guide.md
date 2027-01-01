@@ -38,6 +38,6 @@ Get the digest:
 ```json result
 {"count": 2, "tools": [
   {"name": "Context", "side_effect_class": "pure", "ops": ["self", "tools", "guide", "doc", "permissions", "agents", "lineage", "evaluations", "channels", "help", "time", "compact", "state", "capabilities"], "required": ["op"]},
-  {"name": "Skill", "side_effect_class": "pure", "ops": ["invoke", "list"],
+  {"name": "Skill", "side_effect_class": "pure", "ops": ["invoke", "list", "unload"],
    "hint": "Load a skill by name to pull its guidance into context; you can only load skills your agent's skills allowlist permits."}]}
 ```

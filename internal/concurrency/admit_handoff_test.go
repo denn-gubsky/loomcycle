@@ -85,7 +85,7 @@ func TestAdmit_ARunMovedOnFromItsUserCapKeepsItsPlaceInTheQueue(t *testing.T) {
 
 	got := make(chan admitResult, 1)
 	go func() {
-		rel, err := s.admitGlobal(context.Background(), key, key, nil, AdmitRequest{}, true)
+		rel, err := s.admitGlobal(context.Background(), key, key, nil, AdmitRequest{}, true, false)
 		got <- admitResult{rel, err}
 	}()
 	assertWaiting(t, got)

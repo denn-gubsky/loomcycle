@@ -231,7 +231,7 @@
  *     LoomcycleError, AgentNotFoundError, SessionNotFoundError,
  *     SessionBusyError, AgentIDInUseError, BackpressureError,
  *     RateLimitedError (subclass of BackpressureError),
- *     PerUserQuotaExhaustedError, AuthError, InsufficientScopeError (a 403
+ *     PerUserQuotaExhaustedError, TenantQuotaExhaustedError, AuthError, InsufficientScopeError (a 403
  *     naming the scope the token lacks), UnavailableError,
  *     InvalidArgumentError,
  *     PauseNotConfiguredError (subclass of UnavailableError),
@@ -1238,6 +1238,7 @@ export {
   OAuthError,
   PauseNotConfiguredError,
   PerUserQuotaExhaustedError,
+  TenantQuotaExhaustedError,
   PromptTooLargeError,
   RateLimitedError,
   RequestTooLargeError,

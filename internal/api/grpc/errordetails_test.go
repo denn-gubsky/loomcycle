@@ -63,6 +63,7 @@ func TestResourceExhausted_TransientAndBudgetAreDistinguishable(t *testing.T) {
 	}{
 		{"backpressure", runner.ErrBackpressure},
 		{"per-user quota", runner.ErrPerUserQuotaExhausted},
+		{"per-tenant quota", runner.ErrTenantQuotaExhausted},
 	}
 	budget := runner.ErrTokenLimitExceeded
 
@@ -126,6 +127,7 @@ func TestErrorDetails_ReasonsAreStable(t *testing.T) {
 	for err, want := range map[error]string{
 		runner.ErrTokenLimitExceeded:    "token_limit_exceeded",
 		runner.ErrPerUserQuotaExhausted: "per_user_quota_exhausted",
+		runner.ErrTenantQuotaExhausted:  "per_tenant_quota_exhausted",
 		runner.ErrBackpressure:          "backpressure",
 		runner.ErrRuntimePaused:         "runtime_paused",
 		runner.ErrUnknownAgent:          "unknown_agent",
@@ -167,6 +169,7 @@ func TestErrorDetails_CodesAreUnchanged(t *testing.T) {
 		runner.ErrAgentIDInUse:          codes.AlreadyExists,
 		runner.ErrBackpressure:          codes.ResourceExhausted,
 		runner.ErrPerUserQuotaExhausted: codes.ResourceExhausted,
+		runner.ErrTenantQuotaExhausted:  codes.ResourceExhausted,
 		runner.ErrTokenLimitExceeded:    codes.ResourceExhausted,
 		runner.ErrRuntimePaused:         codes.Unavailable,
 	} {
@@ -211,6 +214,7 @@ func TestErrorDetails_RetryInfoImpliesRetryable(t *testing.T) {
 	for _, err := range []error{
 		runner.ErrBackpressure,
 		runner.ErrPerUserQuotaExhausted,
+		runner.ErrTenantQuotaExhausted,
 		runner.ErrRuntimePaused,
 		runner.ErrTokenLimitExceeded,
 		runner.ErrUnknownAgent,

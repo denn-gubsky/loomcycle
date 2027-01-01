@@ -144,6 +144,7 @@ export const shell = {
   "errors.operator_key_restricted": "This run may not use the operator's API keys",
   "errors.token_limit_exceeded": "A token budget is used up",
   "errors.per_user_quota_exhausted": "Your quota of concurrent runs is used up",
+  "errors.per_tenant_quota_exhausted": "Your tenant's quota of concurrent runs is used up",
   "errors.memory_quota_exceeded": "The memory quota is used up",
   "errors.rate_limited": "Too many requests — try again in a moment",
   "errors.throttled": "Too many requests — try again in a moment",

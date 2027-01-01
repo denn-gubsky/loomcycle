@@ -282,6 +282,31 @@ func TestDecisionState_ATeamRoutesOnADecisionAndBindsItsAnswers(t *testing.T) {
 	}
 }
 
+// A decision state's call is the walk's own, made by no member, and is booked
+// under the walk's function_key like its members' calls.
+func TestDecisionState_TheCallIsBookedUnderTheWalksFunctionKey(t *testing.T) {
+	e := newDecisionEnv(t, true)
+	if status, raw := e.create(triageOverlay); status != http.StatusOK {
+		t.Fatalf("create = %d: %s", status, raw)
+	}
+	status, _, raw := e.teamdef(`{"op":"run","name":"triage","input":` + jsonString(ticket) + `,"parent_context":{"function_key":"app:a"}}`)
+	if status != http.StatusOK {
+		t.Fatalf("run = %d: %s", status, raw)
+	}
+	rows, err := e.st.UsageReport(context.Background(), store.UsageQuery{
+		GroupBy: []store.UsageDimension{store.UsageByPurpose, store.UsageByFunctionKey}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]string{}
+	for _, r := range rows {
+		keys[r.Purpose] = r.FunctionKey
+	}
+	if len(rows) != 2 || keys[store.UsagePurposeDecision] != "app:a" || keys[store.UsagePurposeChat] != "app:a" {
+		t.Errorf("usage = %+v, want the decision and the desk's turn under app:a", rows)
+	}
+}
+
 // A routed answer with no edge is refused when the team is saved, naming the
 // option; a question with one option is refused in the Decision tool's words.
 func TestDecisionState_ATeamThatCannotRouteIsRefusedAtCreate(t *testing.T) {

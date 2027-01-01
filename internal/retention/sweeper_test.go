@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
@@ -1036,6 +1038,102 @@ func TestSweeper_MemExportThenDelete(t *testing.T) {
 	}
 	if memKeyCount(t, st, "dead") != 0 {
 		t.Error("base memory survived export+prune")
+	}
+}
+
+// readMemExport returns the one export file of kind whose name starts with
+// prefix, by the glob an operator would use.
+func readMemExport(t *testing.T, dir, kind, prefix string) []byte {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "agents", futureHour().UTC().Format("2006-01-02"), kind, prefix+"__*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("%s exports named %s__*.json: %v (%v), want one", kind, prefix, files, err)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// Each agent reclaimed in one pass has an export of its own, also where the
+// names read the same once made safe for a file name: one file for two of them
+// would keep the second and lose the first, whose data is deleted all the same.
+func TestSweeper_MemExportsOfCollidingNamesAreSeparateFiles(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	agents := [][2]string{
+		{"acme", "team/a"}, {"acme", "team_a"}, // the sanitized '/'
+		{"b", "c__d"}, {"b__c", "d"}, // the separator inside a tenant or a name
+	}
+	for _, a := range agents {
+		seedRetiredAgent(t, st, a[0], a[1], 1)
+		seedAgentDirent(t, st, a[0], a[1])
+	}
+	sw := New(st, Config{MemMode: "export+prune", ExportDir: dir, Logger: quietLogger, Now: futureHour})
+	if _, err := sw.sweepOnce(ctx); err != nil {
+		t.Fatalf("sweepOnce: %v", err)
+	}
+
+	files, err := filepath.Glob(filepath.Join(dir, "agents", "*", "dirents", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported := map[[2]string]bool{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []store.DirentRow
+		if err := json.Unmarshal(b, &rows); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		for _, r := range rows {
+			exported[[2]string{r.TenantID, r.ScopeID}] = true
+		}
+	}
+	for _, a := range agents {
+		if n := direntCount(t, st, a[0], a[1]); n != 0 {
+			t.Errorf("%v: %d names left, want the agent reclaimed", a, n)
+		}
+		if !exported[a] {
+			t.Errorf("%v: its names were deleted and no export has them (files %v)", a, files)
+		}
+	}
+}
+
+// A tenant and name too long for a file name still export, or the agent would
+// never be reclaimed; two that read the same once cut keep a file each.
+func TestSweeper_MemExportsOfLongNamesFitAFileName(t *testing.T) {
+	dir := t.TempDir()
+	sw := New(nil, Config{ExportDir: dir, Logger: quietLogger, Now: futureHour})
+	// Odd and even offsets, so one of them puts the cut inside a two-byte character.
+	for _, tenant := range []string{strings.Repeat("é", 200), "a" + strings.Repeat("é", 200)} {
+		for _, name := range []string{"one", "two"} {
+			if err := sw.writeMemExport("dirents", tenant, name, tenant+name); err != nil {
+				t.Fatalf("export: %v", err)
+			}
+		}
+	}
+	// 240 bytes: it fitted before the hash was part of the name.
+	if err := sw.writeMemExport("dirents", strings.Repeat("t", 110), strings.Repeat("n", 128), "fits"); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "agents", "*", "dirents", "*.json"))
+	if err != nil || len(files) != 5 {
+		t.Fatalf("%d files (%v), want one per export", len(files), err)
+	}
+	for _, f := range files {
+		if base := filepath.Base(f); len(base) > 255 || !utf8.ValidString(base) {
+			t.Errorf("file name of %d bytes, valid UTF-8 %v: %q", len(base), utf8.ValidString(base), base)
+		}
 	}
 }
 

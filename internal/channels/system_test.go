@@ -214,7 +214,7 @@ func TestWriter_AHookedChannelAwaitsItsHooks(t *testing.T) {
 	if !res.AwaitingHooks || res.Held || res.Deferred || !store.IsChannelHookHeld(res.Message.VisibleAt) {
 		t.Fatalf("result = %+v", res)
 	}
-	items, err := s.ChannelHookClaim(context.Background(), "w", time.Now(), time.Now().Add(time.Minute), 10)
+	items, err := s.ChannelHookClaim(context.Background(), "w", time.Now(), time.Now().Add(time.Minute), 10, store.ChannelHookShare{})
 	if err != nil || len(items) != 1 {
 		t.Fatalf("claim: %d (err %v)", len(items), err)
 	}

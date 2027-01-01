@@ -83,6 +83,7 @@ func Run(t *testing.T, factory Factory) {
 		{"CreateRunOnUnknownSession", testCreateRunOnUnknownSession},
 		{"FinishRunIdempotent", testFinishRunIdempotent},
 		{"GetTranscriptEmpty", testGetTranscriptEmpty},
+		{"TranscriptRowsSelectsPartOfASession", testTranscriptRows},
 		{"GetRunEventsSince", testGetRunEventsSince},
 		{"GetLastEventOfTypesBefore", testGetLastEventOfTypesBefore},
 		// RFC CD Part C — the memory/document change-data-capture feed
@@ -344,6 +345,8 @@ func Run(t *testing.T, factory Factory) {
 		{"ChannelHookProgressIsOwnerChecked", testChannelHookProgressIsOwnerChecked},
 		{"ChannelHookClaimHonoursTheNextAttempt", testChannelHookClaimHonoursTheNextAttempt},
 		{"ChannelHookClaimSkipsExpired", testChannelHookClaimSkipsExpired},
+		{"ChannelHookClaimKeepsATenantAndAChannelToTheirShare", testChannelHookClaimShare},
+		{"ChannelHookClaimServesATenantHoldingNothingFirst", testChannelHookClaimNewcomerFirst},
 		{"ChannelHookContextRoundTrips", testChannelHookContextRoundTrips},
 		{"ChannelPurgeCascadesHookState", testChannelPurgeCascadesHookState},
 		{"ChannelsDeleteCascadesHookState", testChannelsDeleteCascadesHookState},
@@ -8623,7 +8626,7 @@ func testChannelsDeleteSparesTenantsOwnSameNamedChannel(t *testing.T, s store.St
 		cursor[tenant] = next
 	}
 	now := time.Now()
-	work, err := s.ChannelHookClaim(ctx, "w", now, now.Add(time.Hour), 100)
+	work, err := s.ChannelHookClaim(ctx, "w", now, now.Add(time.Hour), 100, store.ChannelHookShare{})
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -11324,7 +11327,7 @@ func testTeamDefDeletePurgesEveryScopeAndTableItsWritersFill(t *testing.T, s sto
 		}
 	}
 	now := time.Now()
-	if work, err := s.ChannelHookClaim(ctx, "w", now, now.Add(time.Minute), 10); err != nil || len(work) != 2 {
+	if work, err := s.ChannelHookClaim(ctx, "w", now, now.Add(time.Minute), 10, store.ChannelHookShare{}); err != nil || len(work) != 2 {
 		t.Fatalf("claim hooked messages: %d %v (want 2, giving each hook progress)", len(work), err)
 	}
 
