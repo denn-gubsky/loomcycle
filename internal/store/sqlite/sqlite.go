@@ -69,7 +69,7 @@ type Store struct {
 // driver_default.go (pure-Go modernc) or driver_vec.go (CGO mattn +
 // sqlite-vec extension loading), depending on build tag.
 func Open(path string) (*Store, error) {
-	s, _, err := openUnmigrated(path)
+	s, _, err := openUnmigrated(path, "")
 	if err != nil {
 		return nil, err
 	}
@@ -82,8 +82,8 @@ func Open(path string) (*Store, error) {
 
 // openUnmigrated opens the database at path and leaves its schema as it is. The
 // string is the DSN, which names the same database to another connection.
-func openUnmigrated(path string) (*Store, string, error) {
-	db, dsn, err := openDB(path)
+func openUnmigrated(path, pragmas string) (*Store, string, error) {
+	db, dsn, err := openDB(path, pragmas)
 	if err != nil {
 		return nil, "", fmt.Errorf("open sqlite: %w", err)
 	}

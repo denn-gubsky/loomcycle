@@ -61,7 +61,7 @@ func TestRestore_EveryCallSiteBringsDocumentsBackAtTheirPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = src.Close() })
-	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestRestore_EveryCallSiteBringsDocumentsBackAtTheirPaths(t *testing.T) {
 	for _, via := range []string{"connector", "http"} {
 		t.Run(via, func(t *testing.T) {
 			srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-			mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+			mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,7 +173,7 @@ func TestRestore_DocumentKeepsEveryNameItHad(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = src.Close() })
-	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	srcMem, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestRestore_DocumentKeepsEveryNameItHad(t *testing.T) {
 	}
 
 	srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

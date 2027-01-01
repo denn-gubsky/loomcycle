@@ -92,7 +92,7 @@ func describeFixture(t *testing.T, prov *visionProvider) (*Server, *builtin.Docu
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

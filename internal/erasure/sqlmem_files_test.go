@@ -22,7 +22,7 @@ func TestService_ErasureRemovesBothFilesOfASqliteScope(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	root := t.TempDir()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: root})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

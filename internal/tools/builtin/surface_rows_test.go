@@ -17,7 +17,7 @@ import (
 func rowsFixture(t *testing.T) (*fluidFixture, context.Context, func(string)) {
 	t.Helper()
 	f := newFluidFixture(t)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

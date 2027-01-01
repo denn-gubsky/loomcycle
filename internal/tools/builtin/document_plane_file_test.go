@@ -30,7 +30,7 @@ func planeFileFixture(t *testing.T) (*Document, context.Context, string) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	root := t.TempDir()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: root})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

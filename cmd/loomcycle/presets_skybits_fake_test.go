@@ -117,7 +117,7 @@ func newSkyFake(t *testing.T) *skyFake {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), StatementTimeoutMS: 30000, MaxRows: 10000})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, StatementTimeoutMS: 30000, MaxRows: 10000})
 	if err != nil {
 		t.Fatal(err)
 	}

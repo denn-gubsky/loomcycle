@@ -39,7 +39,7 @@ const erinProfile = "# User Profile\n\n## Identity\n\n- `@name` Erin Ko\n\n## St
 func newIdentityFixture(t *testing.T) *identityFixture {
 	t.Helper()
 	st := identityStore(t)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

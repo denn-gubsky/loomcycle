@@ -456,7 +456,7 @@ func docFixtureWithRowCap(t *testing.T, maxRows int) (*Document, context.Context
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), MaxRows: maxRows})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, MaxRows: maxRows})
 	if err != nil {
 		t.Fatal(err)
 	}

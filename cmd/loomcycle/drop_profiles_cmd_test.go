@@ -21,7 +21,7 @@ func TestDropEmptyProfiles_ListsByDefaultAndDropsOnApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -50,13 +50,16 @@ var memoryDBCounter atomic.Uint64
 // re-fired — double-firing the early phases. journal_mode(WAL) is a
 // no-op on an in-memory DB (no file journal), so only the two
 // connection-level pragmas carry over.
-func openDB(path string) (*sql.DB, string, error) {
+//
+// pragmas is added to the DSN as it is ("&_pragma=...").
+func openDB(path, pragmas string) (*sql.DB, string, error) {
 	dsn := path + "?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)"
 	if path == ":memory:" {
 		id := memoryDBCounter.Add(1)
 		dsn = "file:lc-mem-" + strconv.FormatUint(id, 10) +
 			"?mode=memory&cache=shared&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)"
 	}
+	dsn += pragmas
 	db, err := sql.Open("sqlite", dsn)
 	return db, dsn, err
 }

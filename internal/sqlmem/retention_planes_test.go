@@ -44,7 +44,7 @@ func (l *execLog) Exec(ctx context.Context, key sqlmem.ScopeKey, stmt string, ar
 func TestChatRetention_WritesOnlyToItsTenantsExistingDocumentPlanes(t *testing.T) {
 	t.Run("sqlite", func(t *testing.T) {
 		root := t.TempDir()
-		m, err := sqlmem.New(sqlmem.Config{Root: root})
+		m, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
 		if err != nil {
 			t.Fatal(err)
 		}

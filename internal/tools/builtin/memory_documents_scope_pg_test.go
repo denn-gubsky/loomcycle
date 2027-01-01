@@ -16,7 +16,7 @@ import (
 // tenant document rows at scope_id "".
 func TestMemorySearch_DocumentsScopeOnPostgres(t *testing.T) {
 	st, _ := pgVectorStoreOrSkip(t)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

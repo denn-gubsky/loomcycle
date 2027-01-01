@@ -13,9 +13,10 @@ import (
 // its schema and its rows. It runs no migration, so it is far cheaper than Open,
 // which replays every one of them. Tests use it, through package teststore, to
 // start from a store that was migrated once. Whatever database is at path is
-// overwritten.
+// overwritten. The copy never waits for its writes to reach the disk, so it is
+// not for data that must survive a power cut.
 func (s *Store) Clone(ctx context.Context, path string) (*Store, error) {
-	dst, dsn, err := openUnmigrated(path)
+	dst, dsn, err := openUnmigrated(path, "&_pragma=synchronous(OFF)")
 	if err != nil {
 		return nil, err
 	}

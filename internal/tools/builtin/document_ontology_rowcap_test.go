@@ -24,7 +24,7 @@ func cappedOntologyFixture(t *testing.T, maxRows int, md string) (*Document, con
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), MaxRows: maxRows})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, MaxRows: maxRows})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

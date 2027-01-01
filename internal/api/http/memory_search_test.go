@@ -280,7 +280,7 @@ func seedDocumentChunk(t *testing.T, vs *searchVectorStore, mgr *sqlmem.Manager,
 // projection that swapped the fields.
 func TestMemorySearch_DocumentHitCarriesItsDocumentAndHeading(t *testing.T) {
 	s, vs := memorySearchServer(t)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

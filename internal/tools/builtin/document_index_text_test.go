@@ -131,7 +131,7 @@ func TestChunkIndexText_UnreadableTreeFallsBackToContent(t *testing.T) {
 	}
 
 	// SQL Memory present, but the chunk row is gone.
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatal(err)
 	}

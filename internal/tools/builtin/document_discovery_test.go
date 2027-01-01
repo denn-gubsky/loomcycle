@@ -40,7 +40,7 @@ func relatedFixture(t *testing.T) (*Document, context.Context) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	vs := newVectorStore(s)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

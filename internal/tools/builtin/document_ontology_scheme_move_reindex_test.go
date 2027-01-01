@@ -29,7 +29,7 @@ func newIndexedSchemeDocEnv(t *testing.T) (schemeDocEnv, *vectorStore) {
 	}
 	t.Cleanup(func() { _ = base.Close() })
 	vs := newVectorStore(base)
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

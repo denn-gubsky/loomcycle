@@ -511,7 +511,7 @@ func TestSubtypeExpansion_NoOntologyDocumentIsTheCommonCase(t *testing.T) {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	mgr, err := sqlmem.New(sqlmem.Config{Root: root})
+	mgr, err := sqlmem.New(sqlmem.Config{Root: root, NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

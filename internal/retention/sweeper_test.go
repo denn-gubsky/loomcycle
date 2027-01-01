@@ -797,7 +797,7 @@ func TestSweeper_ChatsExportPruneWithoutExportDirDisabled(t *testing.T) {
 
 func newTestSqlMem(t *testing.T) *sqlmem.Manager {
 	t.Helper()
-	m, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	m, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

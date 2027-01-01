@@ -33,7 +33,7 @@ import (
 // `sqlite3_loomcycle_vec`. Re-registration is guarded by sync.Once
 // so test-binary repeated Opens don't panic on
 // "sql: Register called twice".
-func openDB(path string) (*sql.DB, string, error) {
+func openDB(path, _ string) (*sql.DB, string, error) {
 	extPath := os.Getenv("LOOMCYCLE_SQLITE_VEC_PATH")
 	if extPath == "" {
 		return nil, "", fmt.Errorf(

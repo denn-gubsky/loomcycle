@@ -22,6 +22,7 @@ func sqlMemoryFixture(t *testing.T) (*Memory, *sqlmem.Manager, context.Context, 
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	mgr, err := sqlmem.New(sqlmem.Config{
+		NoFlush:            true,
 		Root:               t.TempDir(),
 		StatementTimeoutMS: 30000,
 		MaxRows:            10000,
