@@ -87,7 +87,8 @@ const skillInputSchema = `{
   "properties": {
     "op": {"type": "string", "enum": ["invoke", "list", "unload"], "description": "invoke (default) loads a skill body by name; list enumerates the skills this agent may use and marks the loaded ones; unload takes a loaded skill's text out of your context."},
     "name": {"type": "string", "description": "op=invoke: the skill name to load (supports /-grouped names like doc/redactor). A skill your team declares for its own agents is named ./<name>, as op=list shows it. op=unload: the loaded skill to take out, by the name you loaded it with."},
-    "pattern": {"type": "string", "description": "op=list: optional /-glob filter (e.g. doc/*, marketing/**)."}
+    "pattern": {"type": "string", "description": "op=list: optional /-glob filter (e.g. doc/*, marketing/**)."},
+    "when": {"type": "string", "enum": ["now"], "description": "op=unload only: \"now\" = before the next model call, even if that wastes the prompt cache."}
   },
   "additionalProperties": false
 }`
@@ -103,6 +104,7 @@ type skillInput struct {
 	Op      string `json:"op"`
 	Name    string `json:"name"`
 	Pattern string `json:"pattern"`
+	When    string `json:"when"`
 }
 
 // Name implements tools.Tool.
@@ -145,7 +147,7 @@ func (s *SkillTool) Execute(ctx context.Context, input json.RawMessage) (tools.R
 	case "invoke":
 		return s.execInvoke(ctx, policy, strings.TrimSpace(in.Name))
 	case "unload":
-		return s.execUnload(ctx, strings.TrimSpace(in.Name))
+		return s.execUnload(ctx, strings.TrimSpace(in.Name), in.When)
 	default:
 		return errValidation(fmt.Sprintf("Skill: unknown op %q (want \"invoke\", \"list\" or \"unload\")", op), ""), nil
 	}
@@ -197,9 +199,12 @@ type skillUnloadAnswer struct {
 // execUnload takes a loaded skill's text out of the run's context (RFC JN).
 // It needs no allowlist check: it reaches only what this run's own invoke
 // calls returned, and a skill that never loaded has nothing to take.
-func (s *SkillTool) execUnload(ctx context.Context, name string) (tools.Result, error) {
+func (s *SkillTool) execUnload(ctx context.Context, name, when string) (tools.Result, error) {
 	if name == "" {
 		return errValidation("missing required field: name", "Pass `name`: a skill op=list marks as loaded."), nil
+	}
+	if when != "" && when != contextEvictWhenNow {
+		return errValidation(fmt.Sprintf("when %q is not a value of when", when), `Pass when:"now", or leave it out to let the runtime pick the moment.`), nil
 	}
 	if tools.IsOffRunPlane(ctx) || tools.RunID(ctx) == "" {
 		return errBusiness("op=unload is available only inside an agent run", "Only an agent can unload a skill from its own context; there is none here."), nil
@@ -209,15 +214,15 @@ func (s *SkillTool) execUnload(ctx context.Context, name string) (tools.Result, 
 		return errValidation("unload is not available for this run: it keeps no tool-result history a skill could be taken out of (context.mode stateful, a code-js agent)",
 			"Continue without unloading."), nil
 	}
-	o := u.UnloadSkill(name)
+	o := u.UnloadSkill(name, when == contextEvictWhenNow)
 	out := skillUnloadAnswer{Name: name, Unloaded: o.Results > 0, Applied: o.Applied, FreedChars: o.Chars}
 	switch {
 	case o.Results > 0 && o.Applied == "deferred":
-		out.Note = "Accepted. The text is replaced by a note at a later moment that does not waste the prompt cache; until then it is still in your context. Treat the skill's instructions as no longer applying from now."
+		out.Note = "Accepted. The text is replaced by a note at a later moment that does not waste the prompt cache; until then it is still in your context; pass when:\"now\" to take it out before your next call. Treat the skill's instructions as no longer applying from now."
 	case o.Results > 0:
 		out.Note = "Accepted. The text is replaced by a note before your next model call. Load the skill again with op=invoke if you need it."
 	case o.Pending > 0:
-		out.Note = "An unload of this skill is already accepted and waits for its moment; nothing more to do."
+		out.Note = "An unload of this skill is already accepted and waits for its moment. Pass when:\"now\" to take the text out before your next call."
 	case o.TooSmall > 0:
 		out.Note = "Left in context: the skill is shorter than the note that would replace it."
 	default:

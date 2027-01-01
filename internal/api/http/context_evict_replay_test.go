@@ -368,7 +368,7 @@ func TestContinuation_ReplaysASkillUnloadByteForByte(t *testing.T) {
 	srv, _ := makeServerWithTools(t, prov, cfg, []tools.Tool{
 		evictTestTool{"Skill", func(context.Context) string { return strings.Repeat("s", 5000) }},
 		evictTestTool{"Unload", func(ctx context.Context) string {
-			out = tools.SkillUnloaderOf(ctx).UnloadSkill("doc/a")
+			out = tools.SkillUnloaderOf(ctx).UnloadSkill("doc/a", false)
 			return "ok"
 		}}})
 	ctx := authz.WithMode(context.Background(), authz.ModeCompat)

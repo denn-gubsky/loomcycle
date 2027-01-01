@@ -20,6 +20,10 @@ the full text. Any agent that holds the Skill tool can unload; it needs no
 
 - `name` (required) — the skill, by the name you loaded it with. `list` marks
   the loaded ones with `"loaded": true`.
+- `when` — `"now"` takes the text out before your next model call, even if
+  that wastes the prompt cache. Leave it out to let the runtime pick the
+  moment. Use it when the skill's text must be gone, not merely ignored: to
+  free the window, or because its instructions conflict with what you do next.
 
 ## Returns
 
@@ -29,7 +33,7 @@ the full text. Any agent that holds the Skill tool can unload; it needs no
 - `applied` — `next_call`: the text is replaced before your next model call.
   `deferred`: it is replaced at a later moment that does not waste the prompt
   cache; until then it is still in your context and `list` shows
-  `"unload_pending": true`. Treat the instructions as no longer applying
+  `"unload_pending": true`. Calling again with `when: "now"` ends the wait. Treat the instructions as no longer applying
   either way.
 - `freed_chars` — the characters removed, less the notes.
 - `note` — the same in words. With `unloaded: false` it says why: nothing of
@@ -40,6 +44,7 @@ the full text. Any agent that holds the Skill tool can unload; it needs no
 ## Errors
 
 - `missing required field: name`.
+- `when "X" is not a value of when` — only `"now"` is.
 - `unload is not available for this run` — the run keeps no tool results to
   take a skill out of (a stateful run, a code agent). Continue without it.
 - `op=unload is available only inside an agent run`.

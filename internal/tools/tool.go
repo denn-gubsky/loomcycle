@@ -1441,7 +1441,8 @@ type SkillUnloadOutcome struct {
 	Results int
 	Chars   int
 	Applied string
-	// Pending: copies an earlier request already holds, still in context.
+	// Pending: copies an earlier request already holds, still in context. A
+	// request for now takes those again, so it leaves none.
 	Pending int
 	// TooSmall: copies left alone because the note would be no shorter.
 	TooSmall int
@@ -1454,7 +1455,9 @@ type SkillUnloadOutcome struct {
 // Skill calls. Safe to call from tools running in parallel.
 type SkillUnloader interface {
 	LoadedSkills() []LoadedSkill
-	UnloadSkill(name string) SkillUnloadOutcome
+	// UnloadSkill asks for every loaded copy of the skill to be replaced. now
+	// forces the text out before the next model call whatever the provider.
+	UnloadSkill(name string, now bool) SkillUnloadOutcome
 }
 
 type ctxKeySkillUnloader struct{}

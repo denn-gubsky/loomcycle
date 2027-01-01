@@ -48,7 +48,7 @@ func TestRun_SkillUnloadReplacesEveryLoadedCopy(t *testing.T) {
 		funcTool{"Unload", func(ctx context.Context, _ json.RawMessage) string {
 			u := tools.SkillUnloaderOf(ctx)
 			before, evictor = u.LoadedSkills(), tools.ContextEvictorOf(ctx)
-			out = u.UnloadSkill("doc/a")
+			out = u.UnloadSkill("doc/a", false)
 			return "ok"
 		}},
 	}
@@ -99,16 +99,16 @@ func TestContextEvictor_LoadedSkillsAreFullInvokeResults(t *testing.T) {
 	if got := e.LoadedSkills(); !reflect.DeepEqual(got, want) {
 		t.Errorf("loaded = %+v, want %+v", got, want)
 	}
-	if o := e.UnloadSkill("gone"); o != (tools.SkillUnloadOutcome{}) {
+	if o := e.UnloadSkill("gone", false); o != (tools.SkillUnloadOutcome{}) {
 		t.Errorf("unloading an unloaded skill = %+v", o)
 	}
-	if o := e.UnloadSkill("tiny"); o.TooSmall != 1 || o.Results != 0 {
+	if o := e.UnloadSkill("tiny", false); o.TooSmall != 1 || o.Results != 0 {
 		t.Errorf("a skill shorter than its note = %+v", o)
 	}
-	if o := e.UnloadSkill("a"); o.Results != 1 {
+	if o := e.UnloadSkill("a", false); o.Results != 1 {
 		t.Fatalf("unload = %+v", o)
 	}
-	if o := e.UnloadSkill("a"); o.Pending != 1 || o.Results != 0 {
+	if o := e.UnloadSkill("a", false); o.Pending != 1 || o.Results != 0 {
 		t.Errorf("a second unload = %+v", o)
 	}
 	if got := e.LoadedSkills(); len(got) != 2 || !got[0].UnloadPending || got[1].UnloadPending {
@@ -131,7 +131,7 @@ func TestRun_SkillUnloadFollowsTheTimingRule(t *testing.T) {
 		funcTool{"Skill", func(context.Context, json.RawMessage) string { return strings.Repeat("a", 400) }},
 		funcTool{"Tail", func(context.Context, json.RawMessage) string { return strings.Repeat("y", 40000) }},
 		funcTool{"Unload", func(ctx context.Context, _ json.RawMessage) string {
-			out = tools.SkillUnloaderOf(ctx).UnloadSkill("a")
+			out = tools.SkillUnloaderOf(ctx).UnloadSkill("a", false)
 			return "ok"
 		}},
 	}
@@ -145,6 +145,46 @@ func TestRun_SkillUnloadFollowsTheTimingRule(t *testing.T) {
 	}
 	if got, _ := resultText(prov.calls[3].Messages, "t1"); got != strings.Repeat("a", 400) {
 		t.Errorf("unloaded while the cache was warm: %.60q", got)
+	}
+}
+
+// when:"now" takes the skill out before the next call on such a provider too,
+// and also one an earlier unload left waiting.
+func TestRun_SkillUnloadNowDoesNotWait(t *testing.T) {
+	cached := &providers.Usage{InputTokens: 10, OutputTokens: 1, CacheReadTokens: 5000}
+	prov := evictProvider{id: "hosted", fakeProvider: &fakeProvider{responses: [][]providers.Event{
+		callTurn(cached, use("t1", "Skill", `{"name":"a"}`)),
+		callTurn(cached, use("t2", "Tail", `{}`)),
+		callTurn(cached, use("t3", "Unload", `{}`)),
+		callTurn(cached, use("t4", "UnloadNow", `{}`)),
+		answerTurn("done"),
+	}}}
+	var first, second tools.SkillUnloadOutcome
+	ts := []tools.Tool{
+		funcTool{"Skill", func(context.Context, json.RawMessage) string { return strings.Repeat("a", 400) }},
+		funcTool{"Tail", func(context.Context, json.RawMessage) string { return strings.Repeat("y", 40000) }},
+		funcTool{"Unload", func(ctx context.Context, _ json.RawMessage) string {
+			first = tools.SkillUnloaderOf(ctx).UnloadSkill("a", false)
+			return "ok"
+		}},
+		funcTool{"UnloadNow", func(ctx context.Context, _ json.RawMessage) string {
+			second = tools.SkillUnloaderOf(ctx).UnloadSkill("a", true)
+			return "ok"
+		}},
+	}
+	now := time.Unix(1000, 0)
+	if _, err := Run(context.Background(), RunOptions{Provider: prov, Model: "m", Tools: ts, Dispatcher: tools.NewDispatcher(ts),
+		Segments: statefulTaskSegs(), Now: func() time.Time { return now }}); err != nil {
+		t.Fatal(err)
+	}
+	if first.Applied != "deferred" || second.Results != 1 || second.Applied != "next_call" {
+		t.Fatalf("outcomes = %+v, %+v", first, second)
+	}
+	if got, _ := resultText(prov.calls[3].Messages, "t1"); got != strings.Repeat("a", 400) {
+		t.Errorf("premise: the first unload did not wait: %.60q", got)
+	}
+	if got, _ := resultText(prov.calls[4].Messages, "t1"); got != skillUnloadStub("a") {
+		t.Errorf("after when:now the next request holds %.60q", got)
 	}
 }
 

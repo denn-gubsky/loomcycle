@@ -28,7 +28,7 @@ Fetch one operation's article, with examples, as `Skill/<op>` — for example
 |---|---|---|
 | `list` | the skills you may load, with descriptions, optionally filtered | — |
 | `invoke` | load one skill's instructions (the default when `op` is omitted) | `name` |
-| `unload` | take a loaded skill's text out of your context; a one-line note stays | `name` |
+| `unload` | take a loaded skill's text out of your context; a one-line note stays (`when: "now"` = before your next call) | `name` |
 
 ## Which skills you may load
 

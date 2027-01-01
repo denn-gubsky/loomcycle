@@ -114,10 +114,11 @@ func (e *contextEvictor) LoadedSkills() []tools.LoadedSkill {
 }
 
 // UnloadSkill implements tools.SkillUnloader. Every copy of the skill in
-// context is taken, under the timing rule every eviction follows.
-func (e *contextEvictor) UnloadSkill(name string) tools.SkillUnloadOutcome {
+// context is taken, under the timing rule every eviction follows; now forces
+// it, also for copies an earlier request left waiting.
+func (e *contextEvictor) UnloadSkill(name string, now bool) tools.SkillUnloadOutcome {
 	var out tools.SkillUnloadOutcome
-	req := providers.ContextEvictEventInfo{Phase: providers.ContextEvictRequested, Trigger: evictTriggerUnload}
+	req := providers.ContextEvictEventInfo{Phase: providers.ContextEvictRequested, Trigger: evictTriggerUnload, Now: now}
 
 	e.mu.Lock()
 	msgs, timing, pending := e.messages, e.timing, e.pending
@@ -131,7 +132,7 @@ func (e *contextEvictor) UnloadSkill(name string) tools.SkillUnloadOutcome {
 		if got, ok := r.loadedSkill(); !ok || got != name {
 			continue
 		}
-		if waiting[r.id] {
+		if waiting[r.id] && !now {
 			out.Pending++
 			continue
 		}

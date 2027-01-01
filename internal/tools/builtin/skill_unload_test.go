@@ -14,11 +14,12 @@ type fakeUnloader struct {
 	loaded []tools.LoadedSkill
 	out    tools.SkillUnloadOutcome
 	asked  []string
+	now    []bool
 }
 
 func (f *fakeUnloader) LoadedSkills() []tools.LoadedSkill { return f.loaded }
-func (f *fakeUnloader) UnloadSkill(name string) tools.SkillUnloadOutcome {
-	f.asked = append(f.asked, name)
+func (f *fakeUnloader) UnloadSkill(name string, now bool) tools.SkillUnloadOutcome {
+	f.asked, f.now = append(f.asked, name), append(f.now, now)
 	return f.out
 }
 
@@ -70,6 +71,9 @@ func TestSkillTool_UnloadRefusedWhereThereIsNoContextToEdit(t *testing.T) {
 	if res, _ := tool.Execute(unloadCtx(nil), json.RawMessage(`{"op":"unload","name":"a"}`)); !res.IsError || !strings.Contains(res.Text, "not available for this run") {
 		t.Errorf("no unloader: %+v", res)
 	}
+	if res, _ := tool.Execute(unloadCtx(&fakeUnloader{}), json.RawMessage(`{"op":"unload","name":"a","when":"later"}`)); !res.IsError || !strings.Contains(res.Text, "when") {
+		t.Errorf("when later: %+v", res)
+	}
 	offRun := tools.WithSkillUnloader(allSkills(), &fakeUnloader{})
 	if res, _ := tool.Execute(offRun, json.RawMessage(`{"op":"unload","name":"a"}`)); !res.IsError || !strings.Contains(res.Text, "only inside an agent run") {
 		t.Errorf("outside a run: %+v", res)
@@ -109,5 +113,17 @@ func TestSkillTool_ListMarksTheLoadedSkills(t *testing.T) {
 	plain, _ := tool.Execute(tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} }), json.RawMessage(`{"op":"list"}`))
 	if strings.Contains(plain.Text, "loaded") {
 		t.Errorf("a listing outside a run carries marks: %s", plain.Text)
+	}
+}
+
+func TestSkillTool_UnloadPassesWhenNow(t *testing.T) {
+	u := &fakeUnloader{out: tools.SkillUnloadOutcome{Results: 1, Applied: "next_call"}}
+	for _, in := range []string{`{"op":"unload","name":"a"}`, `{"op":"unload","name":"a","when":"now"}`} {
+		if res, _ := (&SkillTool{}).Execute(unloadCtx(u), json.RawMessage(in)); res.IsError {
+			t.Fatalf("%s: %s", in, res.Text)
+		}
+	}
+	if len(u.now) != 2 || u.now[0] || !u.now[1] {
+		t.Errorf("now passed to the loop = %v, want [false true]", u.now)
 	}
 }

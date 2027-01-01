@@ -33,7 +33,8 @@ Wire shape (op-discriminated; `op` defaults to `invoke` for back-compat):
 {
   "op":      "invoke" | "list" | "unload",   // default invoke
   "name":    "doc/redactor",       // op=invoke: the skill to load; op=unload: the one to take out
-  "pattern": "doc/*"               // op=list: optional /-glob filter
+  "pattern": "doc/*",              // op=list: optional /-glob filter
+  "when":    "now"                 // op=unload: optional, before the next model call
 }
 ```
 
@@ -72,8 +73,9 @@ taking space and stop steering the agent:
   ([when the text is replaced](../configuration/context-and-compaction.md#when-the-text-is-replaced-and-what-it-costs)):
   at once on a local provider or an uncached conversation (`applied:
   "next_call"`), and on a provider with a prompt cache at the first moment that
-  does not waste the cache (`"deferred"`). A `context.evict.apply` setting is
-  honoured when the agent has one.
+  does not waste the cache (`"deferred"`). `"when": "now"` forces it before the
+  next model call on any provider, also for an unload that was left waiting. A
+  `context.evict.apply` setting is honoured when the agent has one.
 - **What is loaded.** `op=list` marks a loaded skill with `"loaded": true`,
   `loaded_chars`, and `"unload_pending": true` while an accepted unload waits.
   `Context op=self` lists the same as `loaded_skills`.
