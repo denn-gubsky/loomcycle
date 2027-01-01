@@ -89,6 +89,11 @@ type SQLMemory interface {
 	// export+drop on a scope that actually EXISTS (ExportScope would otherwise
 	// provision an empty scope for an agent that never used SQL Memory).
 	ListScopes(ctx context.Context) ([]sqlmem.ScopeKey, error)
+	// ListTenantScopes is ListScopes for one tenant.
+	ListTenantScopes(ctx context.Context, tenant string) ([]sqlmem.ScopeKey, error)
+	// PlaneExists reports whether the scope has the plane Exec writes to. Exec
+	// creates a missing one, so a pass asks here first.
+	PlaneExists(ctx context.Context, key sqlmem.ScopeKey) (bool, error)
 	// ExportScope returns a logical dump of one scope (export-then-delete).
 	ExportScope(ctx context.Context, key sqlmem.ScopeKey) (*sqlmem.ScopeDump, error)
 	// DropScope drops one durable scope. removed reports whether it existed.
