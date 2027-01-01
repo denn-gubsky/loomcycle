@@ -132,6 +132,11 @@ export const shell: Translations<typeof en> = {
   "error.noRule": "Ни одно правило этого не разрешает.",
   "error.refused": "Отклонено",
   "error.notPermitted": "Не разрешено",
+  "error.crash.app": "Приложение перестало работать",
+  "error.crash.appHint": "Что-то в нем не удалось показать. Перезагрузите, чтобы попробовать еще раз.",
+  "error.crash.page": "Эта страница перестала работать",
+  "error.crash.pageHint": "Что-то на ней не удалось показать, и несохраненный здесь текст потерян. Перезагрузите ее или откройте другую страницу из меню.",
+  "error.crash.reload": "Перезагрузить",
 
   // A server error's headline by its code (RFC HQ §7); the server's own text
   // stays under it as the detail line. A code with no entry shows the server's
