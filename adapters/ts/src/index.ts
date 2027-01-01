@@ -930,6 +930,7 @@ export type {
   RunConfigResponse,
   RunPromptResponse,
   RunPromptSnapshot,
+  TurnReasoningInfo,
   PromptBlock,
   TokenLimit,
   TokenLimitsResponse,

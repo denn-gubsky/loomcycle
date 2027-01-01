@@ -5964,21 +5964,20 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 	var asstText strings.Builder
 	var asstTools []providers.ContentBlock
 	var pendingToolResults []providers.ContentBlock
-	// asstReasoning carries reasoning_content captured from the
-	// iteration's "done" event so the rebuilt assistant Message can
-	// echo it back to the API on continuation. Required by DeepSeek
-	// V4 Pro / deepseek-reasoner — without it, the next request 400s
-	// with "reasoning_content in the thinking mode must be passed
-	// back". Empty for non-thinking models.
-	var asstReasoning string
-	// asstReasoningSignature is the Anthropic thinking-block seal paired with
-	// asstReasoning — restored so a RESUMED thinking+tool-use run replays the
-	// block with its signature and doesn't 400 on the continuation ("a final
-	// assistant message must start with a thinking block"). Empty for
-	// non-Anthropic / non-thinking runs.
-	var asstReasoningSignature string
+	// asstThinking is the reasoning the turn being rebuilt streamed, and
+	// asstWriter which model wrote it: nil when the transcript does not say
+	// (an older run), or when the stored text is not what the model wrote. A
+	// turn is given its reasoning only with a writer, because a provider may
+	// refuse another model's, or its own with a byte changed.
+	var asstThinking strings.Builder
+	var asstWriter *providers.TurnReasoningInfo
+	resetReasoning := func() {
+		asstThinking.Reset()
+		asstWriter = nil
+	}
 
 	flushAssistant := func() {
+		defer resetReasoning()
 		if asstText.Len() == 0 && len(asstTools) == 0 {
 			return
 		}
@@ -5989,16 +5988,14 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			content = append(content, providers.DialogueText(asstText.String()))
 		}
 		content = append(content, asstTools...)
-		messages = append(messages, providers.Message{
-			Role:               "assistant",
-			Content:            content,
-			Reasoning:          asstReasoning,
-			ReasoningSignature: asstReasoningSignature,
-		})
+		turn := providers.Message{Role: "assistant", Content: content}
+		if w := asstWriter; w != nil {
+			turn.Reasoning, turn.ReasoningSignature = asstThinking.String(), w.Signature
+			turn.ReasoningFrom = w.Provider + "/" + w.Model
+		}
+		messages = append(messages, turn)
 		asstText.Reset()
 		asstTools = nil
-		asstReasoning = ""
-		asstReasoningSignature = ""
 	}
 	flushPendingTools := func() {
 		if len(pendingToolResults) == 0 {
@@ -6053,6 +6050,18 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			if err := json.Unmarshal(ev.Payload, &pe); err == nil {
 				asstText.WriteString(pe.Text)
 			}
+		case string(providers.EventThinking):
+			var pe providers.Event
+			if err := json.Unmarshal(ev.Payload, &pe); err == nil {
+				asstThinking.WriteString(pe.Text)
+			}
+		case string(providers.EventTurnReasoning):
+			var pe providers.Event
+			if err := json.Unmarshal(ev.Payload, &pe); err == nil {
+				if w := pe.TurnReasoning; w != nil && !w.Masked && w.Bytes == asstThinking.Len() {
+					asstWriter = w
+				}
+			}
 		case "tool_call":
 			// Same reasoning as "text": this is a new assistant turn signal.
 			flushPendingTools()
@@ -6087,17 +6096,6 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			// same boundary belong to one user message, and the next text
 			// or tool_call event will close this user turn.
 		case "done":
-			// Capture reasoning_content (if present) BEFORE the flush
-			// so the rebuilt assistant Message carries it. Mid-
-			// conversation, this done event also marks the end of
-			// the iteration's assistant turn — done arrives in the
-			// stream BEFORE tool_result events, so the flush here
-			// commits the assistant Message with reasoning attached.
-			var pe providers.Event
-			if err := json.Unmarshal(ev.Payload, &pe); err == nil {
-				asstReasoning = pe.Reasoning
-				asstReasoningSignature = pe.ReasoningSignature
-			}
 			// End-of-run boundary — used both mid-conversation (the
 			// per-iteration assistant turn closes here) and at the
 			// very end (final iteration with purely textual output,
@@ -6150,8 +6148,6 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			asstText.Reset()
 			asstTools = nil
 			pendingToolResults = nil
-			asstReasoning = ""
-			asstReasoningSignature = ""
 		case "context_recap":
 			// L1 reasoning-recap (RFC CR): the span before the kept tail collapses
 			// to a running recap. RESET accumulated state and seed the same
@@ -6186,8 +6182,6 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			asstText.Reset()
 			asstTools = nil
 			pendingToolResults = nil
-			asstReasoning = ""
-			asstReasoningSignature = ""
 		case string(providers.EventContextEvict):
 			var pe providers.Event
 			if err := json.Unmarshal(ev.Payload, &pe); err != nil || pe.ContextEvict == nil {
@@ -6562,7 +6556,7 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 		// fwd is safe. A store-only record has nowhere to go without a
 		// store, and it must not leak onto the live stream instead.
 		return func(ev providers.Event) {
-			if ev.Type == providers.EventPromptSnapshot {
+			if ev.Type == providers.EventPromptSnapshot || ev.Type == providers.EventTurnReasoning {
 				return
 			}
 			fwd(ev)
@@ -6596,6 +6590,19 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			}
 		}
 		fwd(lev)
+	}
+	thinking := thinkingMask{r: s.redactor} // guarded by mu
+	storeThinking := func(text string) {
+		if text == "" {
+			return
+		}
+		payload, err := json.Marshal(providers.Event{Type: providers.EventThinking, Text: text})
+		if err == nil {
+			err = s.appendStreamed(ctx, runID, providers.EventThinking, payload)
+		}
+		if err != nil {
+			slog.Error("store: AppendEvent failed", "run_id", runID, "type", providers.EventThinking, "err", err)
+		}
 	}
 	return func(ev providers.Event) {
 		// Track parked (awaiting_input) state for the compaction boundary gate
@@ -6632,6 +6639,34 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			defer s.publishHold(meta, next)
 		}
 		hold = next // kept on a repeat too: the same wait may be a new tool call
+		// A model may quote in its reasoning a secret it was shown, so the
+		// stored copy is masked as a tool's result is (F32).
+		if s.redactor.Enabled() {
+			if ev.Type == providers.EventThinking {
+				storeThinking(thinking.add(ev.Text))
+				fwd(ev)
+				return
+			}
+			if attempts.EndsThinking(ev.Type) {
+				storeThinking(thinking.flush())
+			}
+		}
+		if ev.Type == providers.EventTurnReasoning {
+			if masked := thinking.takeChanged(); masked && ev.TurnReasoning != nil {
+				tr := *ev.TurnReasoning
+				tr.Masked, tr.Signature = true, ""
+				ev.TurnReasoning = &tr
+			}
+			if payload, err := json.Marshal(ev); err == nil {
+				if err := s.store.AppendEvent(ctx, runID, string(ev.Type), payload); err != nil {
+					slog.Error("store: AppendEvent failed", "run_id", runID, "type", ev.Type, "err", err)
+				}
+			}
+			return
+		}
+		if ev.DiscardsAttempt() {
+			thinking.takeChanged() // it was the voided attempt's
+		}
 		// EventSteer (operator steering, PR 2) is forwarded LIVE only — the
 		// runner's OnSteer persists the operator instruction as a separate
 		// "user_input" transcript row (the shape replayTranscript rebuilds the

@@ -5182,6 +5182,13 @@ func (s *runState) recordTurn(t turnOutput, callTimer *providers.CallTimer) {
 	// transcript now has provider-specific state.
 	s.recovery.accepted()
 	s.noteModelCall(t.iterUsage)
+	if t.iterReasoning != "" {
+		// Before the usage event, which settles the turn.
+		s.emit(providers.Event{Type: providers.EventTurnReasoning, TurnReasoning: &providers.TurnReasoningInfo{
+			Provider: s.opts.Provider.ID(), Model: s.opts.Model,
+			Signature: t.iterReasoningSignature, Bytes: len(t.iterReasoning),
+		}})
+	}
 
 	// Clear any stale per-model stall flag in the resolver
 	// matrix: this iteration just succeeded against

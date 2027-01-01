@@ -157,6 +157,9 @@ func (s *Server) ReplaySession(ctx context.Context, req connector.ReplaySessionR
 	// reasoning from assistant turns (cross-provider safety).
 	copied := 0
 	for _, ev := range events {
+		if ev.Type == string(providers.EventTurnReasoning) {
+			continue // without it the copied thinking is never sent to a model
+		}
 		payload := ev.Payload
 		if ev.Type == "done" {
 			payload = stripReasoning(ev.Payload)

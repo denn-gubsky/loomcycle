@@ -88,7 +88,7 @@ func prepareHistoryFor(to route, messages []providers.Message, c historyChange, 
 	for i := range messages {
 		m := &messages[i]
 		if m.Role == "assistant" && m.Reasoning != "" && c.foreign != nil && c.foreign(*m) {
-			m.Reasoning, m.ReasoningSignature = "", ""
+			m.Reasoning, m.ReasoningSignature, m.ReasoningFrom = "", "", ""
 			stripped++
 		}
 	}
@@ -162,13 +162,15 @@ func (o *RunOptions) sendsTools() bool { return o.Dispatcher != nil && len(o.Too
 
 // prepareStartHistory checks the history a continued or resumed run starts
 // from against the model it starts on. The transcript it was rebuilt from may
-// lack reasoning that the model requires.
+// lack reasoning that the model requires, and may hold some another model wrote.
 func prepareStartHistory(opts *RunOptions, messages []providers.Message, emit func(providers.Event)) {
 	if len(opts.PriorMessages) == 0 {
 		return
 	}
-	opts.setRoute(prepareHistoryFor(opts.route(), messages, historyChange{
-		from:           opts.route(),
+	now := opts.route()
+	opts.setRoute(prepareHistoryFor(now, messages, historyChange{
+		from:           now,
+		foreign:        func(m providers.Message) bool { return m.ReasoningFrom != now.name() },
 		needsReasoning: opts.sendsTools(),
 		when:           "continuing a stored conversation",
 	}, emit))
