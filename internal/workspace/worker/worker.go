@@ -643,6 +643,7 @@ func (w *worker) removeAll(ids []string, log *slog.Logger) []string {
 			log.Warn("cannot remove a workspace the dispatcher released", "workspace_id", id, "err", err)
 			continue
 		}
+		w.dropGitSoon(id, log)
 		if err := w.dropCheckpoints(id); err != nil {
 			log.Warn("cannot remove the checkpoints of a workspace the dispatcher released", "workspace_id", id, "err", err)
 			continue
