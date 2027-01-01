@@ -7142,13 +7142,20 @@ func (s *Store) ChannelAckAs(ctx context.Context, key store.ChannelCursorKey, cu
 		return tx.Commit(ctx) // idempotent
 	}
 
+	// The check above reads what was committed then; another ack can commit a
+	// later cursor before this upsert gets the row. The WHERE is evaluated on
+	// the row as it is once locked, so the cursor only ever moves forward. An
+	// upsert that changes nothing is not an error: both acks were in flight at
+	// once, and the result is the same as this one landing first. COLLATE "C"
+	// is the byte order the check above compares in.
 	now := time.Now().UTC()
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO channel_cursors (channel, scope, scope_id, cursor, updated_at, tenant_id, subscriber)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 ON CONFLICT (tenant_id, channel, scope, scope_id, subscriber) DO UPDATE SET
 		    cursor = EXCLUDED.cursor,
-		    updated_at = EXCLUDED.updated_at`,
+		    updated_at = EXCLUDED.updated_at
+		 WHERE EXCLUDED.cursor COLLATE "C" > channel_cursors.cursor COLLATE "C"`,
 		key.Channel, string(key.Scope), key.ScopeID, cursor, now, key.TenantID, key.Subscriber,
 	); err != nil {
 		return fmt.Errorf("channel ack upsert: %w", err)
