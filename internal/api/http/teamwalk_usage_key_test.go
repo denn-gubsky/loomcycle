@@ -67,3 +67,37 @@ func TestTeamDefRun_ANestedWalkKeepsItsStartersFunctionKey(t *testing.T) {
 		t.Errorf("walks = %+v, %v; want one showing its starter's key", rows, err)
 	}
 }
+
+// A poll-mode walk, the background child of a run, is booked the same way: it
+// may fill a field its starter left empty, and every run in it has both.
+func TestTeamDefRun_APollModeWalkCarriesTheFunctionKey(t *testing.T) {
+	h := newStampHarness(t)
+	seedTenantTeam(t, h.st, "acme", "deep", `{"entry":"d","states":[`+
+		`{"state":"d","handler":{"kind":"agent","agent":"delegator"}},{"state":"done","handler":{"kind":"terminal"}}],`+
+		`"transitions":[{"from":"d","to":"done","on":"success"}]}`)
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
+		TenantID: "acme", UserID: "alice", AgentID: "member", ParentContext: &store.ParentContext{TierAtRun: "pro"}})
+	ctx = tools.WithIterationBudget(tools.WithBackground(ctx, tools.NewBackground(context.Background())), 2, 10, false)
+
+	res, err := h.srv.TeamDef(ctx, json.RawMessage(`{"op":"run","name":"deep","input":"go","mode":"poll","parent_context":{"function_key":"app:a"}}`))
+	if err != nil || res.IsError {
+		t.Fatalf("run = %v %s", err, res.Text)
+	}
+	var started struct {
+		RunID string `json:"run_id"`
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal([]byte(res.Text), &started); err != nil || started.State != "running" {
+		t.Fatalf("answer %s (%v), want a running walk", res.Text, err)
+	}
+	waitRunEnded(t, h.st, started.RunID)
+	runs, _, err := h.st.ListRunsByWalk(ctx, "acme", started.RunID, 100, "")
+	if err != nil || len(runs) != 3 {
+		t.Fatalf("the walk has %d runs (%v), want 3", len(runs), err)
+	}
+	for _, r := range runs {
+		if pc := r.ParentContext; pc == nil || pc.FunctionKey != "app:a" || pc.TierAtRun != "pro" {
+			t.Errorf("run %s (%s) carries %+v, want the key and its starter's tier", r.ID, r.AgentID, pc)
+		}
+	}
+}
