@@ -175,10 +175,20 @@ func TestOperatorTokenDef_AnUnreadablePriorKeepsTheReplacement(t *testing.T) {
 
 // When the replacement cannot be withdrawn either, the error names it.
 func TestOperatorTokenDef_AReplacementThatCannotBeWithdrawnIsNamed(t *testing.T) {
-	tool, ctx, st, cleanup := operatorTokenDefFixture(t)
-	defer cleanup()
-	prior := mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["substrate:admin"]}`)
-	rotateFailing(t, tool, ctx, st, failingRotation{failEnd: true, stuck: true, named: true}, prior["def_id"].(string), true)
+	for step, fail := range map[string]failingRotation{
+		"insert reports an error": {failCreate: true, stuck: true, named: true},
+		"ending prior fails":      {failEnd: true, stuck: true, named: true},
+	} {
+		t.Run(step, func(t *testing.T) {
+			tool, ctx, st, cleanup := operatorTokenDefFixture(t)
+			defer cleanup()
+			prior := mustOp(t, tool, ctx, `{"op":"create","name":"ops","tenant_id":"acme","subject":"ops","scopes":["substrate:admin"]}`)
+			replacement := rotateFailing(t, tool, ctx, st, fail, prior["def_id"].(string), true)
+			// It is live, so the caller must be able to do as the error says.
+			tool.Store = st
+			mustOp(t, tool, ctx, `{"op":"retire","def_id":"`+replacement+`"}`)
+		})
+	}
 }
 
 // rotateFailing rotates the token named ops through fail and returns the

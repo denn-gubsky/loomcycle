@@ -631,7 +631,9 @@ func (s *OperatorTokenDef) rotateRow(ctx context.Context, prior store.OperatorTo
 	if err != nil {
 		// An insert can commit and still report an error, a cancelled call
 		// or a lost connection.
-		s.dropUnconfirmedReplacement(ctx, row)
+		if dErr := s.dropUnconfirmedReplacement(ctx, row); dErr != nil {
+			return errResult(fmt.Sprintf("rotate: %s; the replacement %q may have been stored and could not be withdrawn: %s. Nobody has its secret: if it exists, retire it by def_id", err, row.DefID, dErr)), nil
+		}
 		return errResult(fmt.Sprintf("rotate: %s", err)), nil
 	}
 	grace := s.grace()
@@ -755,8 +757,9 @@ func (s *OperatorTokenDef) withdrawReplacement(ctx context.Context, created stor
 
 // dropUnconfirmedReplacement retires row, a replacement whose insert reported
 // an error, in case it was stored. prior is untouched at this point, so no
-// guard is needed.
-func (s *OperatorTokenDef) dropUnconfirmedReplacement(ctx context.Context, row store.OperatorTokenDefRow) {
+// guard is needed. An error means that row may be stored and live; a row that
+// was not found is none.
+func (s *OperatorTokenDef) dropUnconfirmedReplacement(ctx context.Context, row store.OperatorTokenDefRow) error {
 	ctx, cancel := s.rotationCleanupCtx(ctx)
 	defer cancel()
 	err := s.Store.OperatorTokenDefSetRetiredAt(ctx, row.DefID, time.Now().UTC())
@@ -767,10 +770,12 @@ func (s *OperatorTokenDef) dropUnconfirmedReplacement(ctx context.Context, row s
 		// insert whose caller was cancelled, and the row then lands after this.
 		slog.WarnContext(ctx, "a token rotation's insert failed and its replacement was not found; if it appears later, retire it",
 			"def_id", row.DefID, "tenant", row.TenantID)
+		return nil
 	case err != nil:
 		slog.ErrorContext(ctx, "a failed token rotation may have left a live replacement whose secret nobody has; retire it if it exists",
 			"def_id", row.DefID, "tenant", row.TenantID, "err", err)
 	}
+	return err
 }
 
 // heldToMinter is r held to the restrictions of the credential minting it,
