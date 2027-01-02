@@ -1560,10 +1560,10 @@ func (g credentialEnvGate) resolves(envName string) bool {
 func (g credentialEnvGate) checkNames(merged map[string]string, parentBody, overlay json.RawMessage, unsupplied []string) error {
 	for _, k := range slices.Sorted(maps.Keys(merged)) {
 		if config.IsInfraSecretEnv(merged[k]) {
-			return fmt.Errorf("user_credentials_from_env[%q]: %s is one of loomcycle's own secrets and is never handed to a run", k, merged[k])
+			return fmt.Errorf("user_credentials_from_env[%q]: %s is one of loomcycle's own secrets and is never handed to a run: send an empty value for this key to drop it", k, merged[k])
 		}
 		if g.verifies[merged[k]] {
-			return fmt.Errorf("user_credentials_from_env[%q]: %s verifies webhook deliveries and is never handed to a run: store the value as a credential and name it in user_credentials as \"$cred:<name>\"", k, merged[k])
+			return fmt.Errorf("user_credentials_from_env[%q]: %s verifies webhook deliveries and is never handed to a run: send an empty value for this key to drop it, and store the value as a credential named in user_credentials as \"$cred:<name>\"", k, merged[k])
 		}
 	}
 	var parent, ov struct {

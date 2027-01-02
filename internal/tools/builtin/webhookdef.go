@@ -255,10 +255,6 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	if err := webhookEnvGate(s.Cfg).checkNames(def.UserCredentialsFromEnv, nil, in.Overlay, resupply.Missing); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	if len(resupply.Missing) > 0 {
-		slog.WarnContext(ctx, "webhookdef: create stays disabled — it did not supply the credential keys a snapshot stripped",
-			"webhook", in.Name, "missing_keys", strings.Join(resupply.Missing, ", "))
-	}
 	defJSON, err := json.Marshal(def)
 	if err != nil {
 		return errResult(fmt.Sprintf("create: marshal: %s", err)), nil
@@ -286,6 +282,10 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	created, err := s.Store.WebhookDefCreate(ctx, row)
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
+	if len(resupply.Missing) > 0 {
+		slog.WarnContext(ctx, "webhookdef: create stays disabled — it did not supply the credential keys a snapshot stripped",
+			"webhook", in.Name, "missing_keys", strings.Join(resupply.Missing, ", "))
 	}
 	if promote {
 		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
@@ -485,10 +485,6 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	if len(resupply.Missing) > 0 {
-		slog.WarnContext(ctx, "webhookdef: fork stays disabled — it did not supply the credential keys a snapshot stripped or its author may not carry over",
-			"webhook", in.Name, "missing_keys", strings.Join(resupply.Missing, ", "))
-	}
 	actDropped, err := settleActAsUser(ctx, &def, in.Overlay)
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
@@ -564,6 +560,10 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	created, err := s.Store.WebhookDefCreate(ctx, row)
 	if err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	if len(resupply.Missing) > 0 {
+		slog.WarnContext(ctx, "webhookdef: fork stays disabled — it did not supply the credential keys a snapshot stripped or its author may not carry over",
+			"webhook", in.Name, "missing_keys", strings.Join(resupply.Missing, ", "))
 	}
 	if promote {
 		if err := s.Store.WebhookDefSetActive(ctx, tenantID, in.Name, created.DefID, ident.AgentID, tools.AuthorDefPromoter(ctx)); err != nil {
