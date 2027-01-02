@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/teamgraph"
 )
@@ -153,6 +154,30 @@ const (
 	LimitTransition = "transition"
 )
 
+// How a step ended (Step.Outcome).
+const (
+	// StepDone: the handler ran and the walk took a transition, a `cancelled`
+	// one included.
+	StepDone = "done"
+	// StepFailed: the handler failed, or chose an edge the state does not have.
+	StepFailed = "failed"
+	// StepCancelled: the walk was cancelled while the handler ran.
+	StepCancelled = "cancelled"
+	// StepSkipped: the state's own limit was used up, so its handler did not
+	// run.
+	StepSkipped = "skipped"
+)
+
+// Step is one state the walk is over with. Unlike the returned trace it covers
+// the steps that ended badly, and a used-up state a person ruled on.
+type Step struct {
+	StepRecord
+	Visit              int // Task.StateVisit; 0 for StepSkipped
+	Outcome            string
+	Err                error // why, for StepFailed and StepCancelled
+	StartedAt, EndedAt time.Time
+}
+
 // ErrIterationCap is returned when a state is entered more than the definition's
 // per-state cap allows — the caller raises an Interruption. It is a distinct type
 // (not a sentinel) so the caller can read which state and the counts.
@@ -224,6 +249,14 @@ type walkConfig struct {
 	// onProgress fires at each state the walk is about to work, and at the end
 	// state it reaches.
 	onProgress func(ctx context.Context, p Progress)
+	// onStep fires when the walk is over with a state.
+	onStep func(ctx context.Context, s Step)
+}
+
+// OnStep registers an observer of each step as it ends, however it ends. It
+// cannot fail the walk. An end state is no step.
+func OnStep(f func(ctx context.Context, s Step)) Option {
+	return func(c *walkConfig) { c.onStep = f }
 }
 
 // Progress is where a walk is and how far through its loop limits.
@@ -345,6 +378,11 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 		}
 		cfg.onProgress(ctx, p)
 	}
+	ended := func(s Step) {
+		if cfg.onStep != nil {
+			cfg.onStep(ctx, s)
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return trace, err
@@ -372,19 +410,27 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 		task.IterationCounts[st.ID]++
 		max := teamgraph.EffectiveMaxIterations(d, st)
 		if n := task.IterationCounts[st.ID]; n > max {
+			reached := time.Now()
+			// next is "" when the walk ends at the used-up state.
+			skipped := func(next string) StepRecord {
+				rec := StepRecord{State: st.ID, Handler: st.Handler.Kind, Agent: st.Handler.Agent, Next: next, Limit: LimitState}
+				ended(Step{StepRecord: rec, Outcome: StepSkipped, StartedAt: reached, EndedAt: time.Now()})
+				return rec
+			}
 			if st.OnExhausted != "" && !passed[st.ID] {
 				passed[st.ID] = true
-				trace = append(trace, StepRecord{State: st.ID, Handler: st.Handler.Kind, Agent: st.Handler.Agent,
-					Next: st.OnExhausted, Limit: LimitState})
+				trace = append(trace, skipped(st.OnExhausted))
 				task.State, sentBy = st.OnExhausted, LimitState
 				continue
 			}
 			capErr := &ErrIterationCap{State: st.ID, Count: n, Max: max}
 			if cfg.onCap == nil {
+				skipped("")
 				return trace, capErr
 			}
 			dec, err := cfg.onCap(ctx, capErr)
 			if err != nil {
+				skipped("")
 				return trace, err
 			}
 			switch dec.Action {
@@ -393,14 +439,18 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 				task.IterationCounts[st.ID] = 1
 			case CapReroute:
 				if err := refuseInputReentry(d, st.ID, dec.Reroute); err != nil {
+					skipped("")
 					return trace, err
 				}
+				// Not on the returned trace, whose form callers rely on.
+				skipped(dec.Reroute)
 				// Unstick the capped state (fresh window on a future revisit) and
 				// jump. An unknown target is caught by StateByID next iteration.
 				task.IterationCounts[st.ID] = 0
 				task.State, sentBy = dec.Reroute, LimitState
 				continue
 			default: // CapAbort (and the zero value) — terminate, fail safe.
+				skipped("")
 				return trace, capErr
 			}
 		}
@@ -410,7 +460,18 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 		progress(Progress{State: st.ID, Visit: task.StateVisit, Iteration: task.IterationCounts[st.ID], IterationLimit: max})
 		task.Rounds = Rounds{Limit: max, TakesLeft: takesLeft(d, st.ID, task.Takes)}
 		_, task.leavesOnCancel = teamgraph.TransitionOn(d, st.ID, teamgraph.OnCancelled)
+		step := Step{StepRecord: StepRecord{State: st.ID, Handler: st.Handler.Kind, Agent: st.Handler.Agent},
+			Visit: task.StateVisit, StartedAt: time.Now()}
 		out, err := r.RunHandler(ctx, st, task)
+		step.EndedAt = time.Now()
+		failed := func(err error) error {
+			step.Outcome, step.Err = StepFailed, err
+			if ctx.Err() != nil {
+				step.Outcome = StepCancelled
+			}
+			ended(step)
+			return err
+		}
 		var cancelled *MemberCancelledError
 		if task.leavesOnCancel && ctx.Err() == nil && errors.As(err, &cancelled) {
 			// The next state gets what this one was handed: the cancelled run's
@@ -420,7 +481,7 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 			cancelled = nil
 		}
 		if err != nil {
-			return trace, fmt.Errorf("teamrun: state %q handler: %w", st.ID, err)
+			return trace, failed(fmt.Errorf("teamrun: state %q handler: %w", st.ID, err))
 		}
 		edge := out.Edge
 		if edge == "" {
@@ -436,28 +497,21 @@ func Walk(ctx context.Context, d teamgraph.Definition, task *Task, r Runner, opt
 			ok = false // an agent named it; only a cancel takes it
 		}
 		if !ok {
-			return trace, fmt.Errorf("teamrun: state %q handler selected edge %q with no matching transition", st.ID, edge)
+			return trace, failed(fmt.Errorf("teamrun: state %q handler selected edge %q with no matching transition", st.ID, edge))
 		}
 		next, limit, limitErr := takeTransition(ctx, d, via, task, cfg.onCap)
 
 		if cfg.onDecision != nil && st.Handler.Kind == teamgraph.HandlerDecision {
 			cfg.onDecision(ctx, DecisionVisit{State: st.ID, Visit: task.StateVisit, Edge: edge, Next: next, Answer: out.Answer})
 		}
-		cancelledRun := ""
 		if cancelled != nil {
-			cancelledRun = cancelled.RunID
+			step.CancelledRun = cancelled.RunID
 		}
-		trace = append(trace, StepRecord{
-			State:        st.ID,
-			Handler:      st.Handler.Kind,
-			Agent:        st.Handler.Agent,
-			Edge:         edge,
-			Next:         next,
-			Output:       out.Output,
-			Answer:       out.Answer,
-			Limit:        limit,
-			CancelledRun: cancelledRun,
-		})
+		step.Edge, step.Next, step.Limit = edge, next, limit
+		step.Output, step.Answer = out.Output, out.Answer
+		step.Outcome = StepDone
+		trace = append(trace, step.StepRecord)
+		ended(step)
 		// After the step is on the trace: its handler ran, and its output is
 		// what a person or a caller wants when the loop did not converge.
 		if limitErr != nil {

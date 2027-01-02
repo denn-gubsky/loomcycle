@@ -5,7 +5,7 @@ import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import { useFormat } from "@loomcycle/i18n";
 import { useSystemT } from "../i18n/system";
-import { isWarnType, PAGE_SIZE, pageInfo, payloadPretty, payloadPreview, rowTime, toRFC3339 } from "./audit/model";
+import { isWarnType, PAGE_SIZE, pageCount, payloadPretty, payloadPreview, rowTime, toRFC3339 } from "./audit/model";
 
 // AuditView is the cross-session event log (/audit), laid out as the two-pane
 // console of the other pages: one page of events on the left, newest first, with
@@ -17,9 +17,8 @@ import { isWarnType, PAGE_SIZE, pageInfo, payloadPretty, payloadPreview, rowTime
 // what tool calls happened in the last hour?" or "show me every `error` event
 // yesterday."
 //
-// Pagination is offset-based (the server clamps limit to 500) — fine at today's
-// scale; cursor paging is a future migration if the events table grows into
-// millions.
+// Each page names the next one's cursor, so the view keeps the cursors of the
+// pages behind it to go back. Only the first page is counted, up to 10,000.
 
 // Well-known event types loomcycle emits. The type box lists these for
 // discoverability; any other value can be typed (the server filters on an exact
@@ -54,28 +53,33 @@ export default function AuditView() {
   const [filterType, setFilterType] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [offset, setOffset] = useState(0);
+  // The cursors of the pages opened after the first; the last is this page's.
+  const [trail, setTrail] = useState<string[]>([]);
+  const [count, setCount] = useState({ total: 0, capped: false });
   const [resp, setResp] = useState<ListEventsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.audit.collapsed.tree");
 
+  const cursor = trail[trail.length - 1];
   const params = useMemo(
     () => ({
       type: filterType || undefined,
       from: toRFC3339(from) || undefined,
       to: toRFC3339(to) || undefined,
       limit: PAGE_SIZE,
-      offset,
+      cursor,
     }),
-    [filterType, from, to, offset],
+    [filterType, from, to, cursor],
   );
 
   const fetchPage = useCallback(async () => {
     setLoading(true);
     try {
-      setResp(await listEvents(params));
+      const page = await listEvents(params);
+      setResp(page);
+      if (page.total !== undefined) setCount({ total: page.total, capped: page.total_capped ?? false });
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -90,12 +94,11 @@ export default function AuditView() {
 
   // A filter change moves the result set, so paging restarts at its first page.
   useEffect(() => {
-    setOffset(0);
+    setTrail([]);
   }, [filterType, from, to]);
 
-  const total = resp?.total ?? 0;
   const events = useMemo(() => resp?.events ?? [], [resp]);
-  const pg = pageInfo(offset, total);
+  const pages = count.capped ? undefined : pageCount(count.total);
   const selected = events.find((e) => e.seq === selectedSeq);
 
   // Open on the newest event of each page; keep the selection while it is on it.
@@ -211,8 +214,8 @@ export default function AuditView() {
         <button
           type="button"
           className="console-btn"
-          disabled={!pg.hasPrev}
-          onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+          disabled={trail.length === 0}
+          onClick={() => setTrail(trail.slice(0, -1))}
           aria-label={t("system.audit.newerLabel")}
         >
           {t("system.audit.newer")}
@@ -220,13 +223,15 @@ export default function AuditView() {
         <span className="console-tree-count">
           {loading
             ? t("system.common.loading")
-            : `${t("system.audit.eventCount", { count: total })} · ${t("system.audit.page", { page: pg.page, pages: pg.pages })}`}
+            : pages === undefined
+              ? `${t("system.audit.eventCountCapped", { count: count.total })} · ${t("system.audit.pageOnly", { page: trail.length + 1 })}`
+              : `${t("system.audit.eventCount", { count: count.total })} · ${t("system.audit.page", { page: trail.length + 1, pages })}`}
         </span>
         <button
           type="button"
           className="console-btn"
-          disabled={!pg.hasNext}
-          onClick={() => setOffset(offset + PAGE_SIZE)}
+          disabled={loading || !resp?.next_cursor}
+          onClick={() => setTrail([...trail, resp!.next_cursor!])}
           aria-label={t("system.audit.olderLabel")}
         >
           {t("system.audit.older")}

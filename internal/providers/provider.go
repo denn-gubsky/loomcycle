@@ -464,6 +464,10 @@ type Message struct {
 	// zeroed alongside Reasoning on a cross-provider fallback (a signature is
 	// only valid for the model that produced it).
 	ReasoningSignature string `json:"reasoning_signature,omitempty"`
+
+	// ReasoningFrom is the "provider/model" that wrote Reasoning, on a turn
+	// rebuilt from a stored transcript. Never sent.
+	ReasoningFrom string `json:"-"`
 }
 
 // ContentBlock is one piece of message content. Type discriminates the union.
@@ -874,6 +878,13 @@ const (
 	// replayTranscript ignores it (no case), so it never enters a conversation.
 	EventPromptSnapshot EventType = "prompt_snapshot"
 
+	// EventTurnReasoning records which model wrote an accepted turn's reasoning,
+	// and the seal it came with (RFC JL M3). The text itself is the turn's
+	// EventThinking rows; this row is what lets a continued or resumed run send
+	// it back, and only to the model that wrote it. Store-only like the prompt
+	// snapshot.
+	EventTurnReasoning EventType = "turn_reasoning"
+
 	// EventContextCompaction marks where an interactive run's conversation was
 	// compacted: everything before it is replaced by a summary. The loop emits
 	// it (persisted + forwarded) when it applies a steer.KindCompact control at
@@ -1134,6 +1145,12 @@ const (
 	// own run at every state it works and at the end state it reaches.
 	EventTeamProgress EventType = "team_progress"
 
+	// EventTeamStep says how one step of a team walk ended: the state, the
+	// transition taken and where it led, or why it failed. Written to the walk's
+	// own run when the step is over. It holds no answer: that stays in the
+	// member's run, so removing the run removes it.
+	EventTeamStep EventType = "team_step"
+
 	// EventPromptSuggestion carries the message the runtime predicts the
 	// operator will type next (RFC IS), made while an interactive run is
 	// parked. It follows the awaiting_input it belongs to; a client shows it
@@ -1244,6 +1261,9 @@ type Event struct {
 	// otherwise.
 	TeamProgress *TeamProgressInfo `json:"team_progress,omitempty"`
 
+	// TeamStep carries the structured payload on EventTeamStep. Nil otherwise.
+	TeamStep *TeamStepInfo `json:"team_step,omitempty"`
+
 	// TurnCancelled carries the structured payload on EventTurnCancelled (an
 	// operator turn-cancel, RFC BH). Nil on all other event types.
 	TurnCancelled *TurnCancelledEventInfo `json:"turn_cancelled,omitempty"`
@@ -1259,6 +1279,10 @@ type Event struct {
 	// PromptSnapshot carries the structured payload on EventPromptSnapshot.
 	// Nil otherwise.
 	PromptSnapshot *PromptSnapshotInfo `json:"prompt_snapshot,omitempty"`
+
+	// TurnReasoning carries the structured payload on EventTurnReasoning.
+	// Nil otherwise.
+	TurnReasoning *TurnReasoningInfo `json:"turn_reasoning,omitempty"`
 
 	// ContextCompaction carries the structured payload on EventContextCompaction
 	// (the conversation summary that replaces prior history). Nil otherwise.
@@ -1662,6 +1686,21 @@ type TurnCancelledEventInfo struct {
 	SinceTurn int `json:"since_turn"`
 }
 
+// TurnReasoningInfo is the structured payload on EventTurnReasoning.
+type TurnReasoningInfo struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	// Signature is the seal of an Anthropic thinking block; "" for a provider
+	// that has none.
+	Signature string `json:"signature,omitempty"`
+	// Bytes is the length of the reasoning the model wrote. Stored thinking of
+	// another length lost some of it and must not be sent back.
+	Bytes int `json:"bytes"`
+	// Masked: the stored thinking had a secret masked out, so it is no longer
+	// what the model wrote. The signature is left out with it.
+	Masked bool `json:"masked,omitempty"`
+}
+
 // SpawnChildEventInfo is the structured payload on EventSpawnChildStarted /
 // EventSpawnChildResult (RFC X Phase 3 spawn ledger), recorded on the PARENT
 // run's transcript. ToolUseID + Index identify the child within the parent's
@@ -1988,6 +2027,33 @@ type TeamTakes struct {
 	To       string `json:"to"`
 	Taken    int    `json:"taken"`
 	MaxTakes int    `json:"max_takes"`
+}
+
+// TeamStepInfo is the payload on EventTeamStep.
+type TeamStepInfo struct {
+	State string `json:"state"`
+	// Visit is the number a member run carries as its state_visit. 0 for a
+	// skipped step, whose handler did not run.
+	Visit int `json:"visit,omitempty"`
+	// Handler is the state's kind, and Agent its agent when it names one.
+	Handler string `json:"handler"`
+	Agent   string `json:"agent,omitempty"`
+	// Outcome is done, failed, cancelled, or skipped when the state's own
+	// limit was used up.
+	Outcome string `json:"outcome"`
+	// Edge is the transition taken and Next where the walk went. Next is empty
+	// where the walk ended, and both are for a failed or cancelled step.
+	Edge string `json:"edge,omitempty"`
+	Next string `json:"next,omitempty"`
+	// Limit is the used-up limit, "state" or "transition", that sent the walk
+	// to Next, or ended it when Next is empty.
+	Limit string `json:"limit,omitempty"`
+	// CancelledRun is the run whose cancel took the `cancelled` transition.
+	CancelledRun string `json:"cancelled_run,omitempty"`
+	// Error is why a failed step failed.
+	Error     string    `json:"error,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	EndedAt   time.Time `json:"ended_at"`
 }
 
 // TeamDecisionInfo is the payload on EventTeamDecision.

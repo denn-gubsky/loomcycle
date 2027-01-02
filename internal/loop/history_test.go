@@ -39,6 +39,12 @@ func historyToolTurn(reasoning, signature string) []providers.Message {
 	}
 }
 
+// writtenBy names the model a stored turn's reasoning came from.
+func writtenBy(from string, turn []providers.Message) []providers.Message {
+	turn[0].ReasoningFrom = from
+	return turn
+}
+
 // retune runs one operator turn of a run on from, retuned to to.
 func retune(t *testing.T, from, to route, messages []providers.Message, withTools bool) (now route, adopted bool, events []providers.Event) {
 	t.Helper()
@@ -168,10 +174,11 @@ func TestRun_AContinuedConversationWithoutReasoningIsDowngraded(t *testing.T) {
 		tools bool
 		want  string
 	}{
-		"tools, no reasoning stored": {append([]providers.Message{historyUser("a")}, historyToolTurn("", "")...), true, "deepseek-chat"},
-		"tools, reasoning kept":      {append([]providers.Message{historyUser("a")}, historyToolTurn("thought", "")...), true, "deepseek-reasoner"},
-		"no tools":                   {append([]providers.Message{historyUser("a")}, historyToolTurn("", "")...), false, "deepseek-reasoner"},
-		"a fresh run":                {nil, true, "deepseek-reasoner"},
+		"tools, no reasoning stored":       {append([]providers.Message{historyUser("a")}, historyToolTurn("", "")...), true, "deepseek-chat"},
+		"tools, reasoning kept":            {append([]providers.Message{historyUser("a")}, writtenBy("deepseek/deepseek-reasoner", historyToolTurn("thought", ""))...), true, "deepseek-reasoner"},
+		"no tools":                         {append([]providers.Message{historyUser("a")}, historyToolTurn("", "")...), false, "deepseek-reasoner"},
+		"a fresh run":                      {nil, true, "deepseek-reasoner"},
+		"tools, another model's reasoning": {append([]providers.Message{historyUser("a")}, writtenBy("anthropic/claude", historyToolTurn("thought", "sig"))...), true, "deepseek-chat"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := deepseekLike(successResponse())
