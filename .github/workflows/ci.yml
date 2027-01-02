@@ -1297,7 +1297,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pkg: [./internal/tools/builtin, ./internal/api/http]
+        include:
+          # builtin: six processes with a server each took longer (412 s
+          # against 371 s, one run each) than four sharing one.
+          - { pkg: ./internal/tools/builtin, servers: 1, procs: 4 }
+          - { pkg: ./internal/api/http, servers: 6, procs: 6 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1313,9 +1317,11 @@ jobs:
       - name: Tests on Postgres stores
         env:
           PKG: ${{ matrix.pkg }}
+          SERVERS: ${{ matrix.servers }}
+          PROCS: ${{ matrix.procs }}
         run: |
-          scripts/ci/with-pg-servers.sh 6 LOOMCYCLE_TEST_STORE_PG_DSN \
-            scripts/ci/test-procs.sh 6 "$PKG" 1/1
+          scripts/ci/with-pg-servers.sh "$SERVERS" LOOMCYCLE_TEST_STORE_PG_DSN \
+            scripts/ci/test-procs.sh "$PROCS" "$PKG" 1/1
 
   runtime-codejs:
     name: Runtime suites (code-js)

@@ -15,8 +15,8 @@
 # TEST_TIMEOUT for -test.timeout (default 3600s).
 #
 # TEST_RUN, a -run pattern, keeps only the tests whose name it matches.
-# TEST_PROC_ENV, a directory, gives process P the variables in its file P
-# (with-pg-servers.sh). TEST_PROC_WRAP, a command, runs each process.
+# TEST_PROC_ENV, a directory of files 0, 1, 2 ..., gives each process the
+# variables of one (with-pg-servers.sh); more processes than files share them. TEST_PROC_WRAP, a command, runs each process.
 set -euo pipefail
 
 usage="usage: test-procs.sh PROCS PACKAGE I/N [build flags...]"
@@ -59,8 +59,9 @@ for ((p = 0; p < procs; p++)); do
   (
     if [ -n "${TEST_PROC_ENV:-}" ]; then
       set -a
+      files=("$TEST_PROC_ENV"/*)
       # shellcheck disable=SC1090 # written by with-pg-servers.sh
-      . "$TEST_PROC_ENV/$p"
+      . "$TEST_PROC_ENV/$((p % ${#files[@]}))"
       set +a
     fi
     export TMPDIR="$tmp/tmp$p"
