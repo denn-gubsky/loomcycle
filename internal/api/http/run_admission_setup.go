@@ -316,8 +316,9 @@ func (a *runAdmission) createRows() error {
 	return nil
 }
 
-// wireRun opens the run span, registers the run for cancel, publishes it as
-// running, persists its input and system prompt, and asks the caller's Admit.
+// wireRun opens the run span, registers the run for cancel and for steering,
+// and only then publishes it as running; it persists the run's input and system
+// prompt, hands the caller the run's ids, and asks the caller's Admit.
 func (a *runAdmission) wireRun() error {
 	s := a.s
 	s.runPhase("wiring")
@@ -412,6 +413,9 @@ func (a *runAdmission) wireRun() error {
 			}
 		})
 	}
+	// Before the run is announced, on the run-state stream here and to its
+	// caller below: a client may act on a run id the moment it has one.
+	a.openSteering()
 	s.publishRunState(a.meta, "running", "", "")
 
 	// ---- Persist input segments ----
@@ -443,11 +447,13 @@ func (a *runAdmission) wireRun() error {
 	return nil
 }
 
-// buildEmit builds the run's recording emit, emits the start-time warnings,
-// and makes the steering queue.
-func (a *runAdmission) buildEmit() {
+// openSteering builds the run's recording emit and registers the run for
+// steering: from here a message, a retune, a compaction, a verdict or a turn
+// cancel sent by run id finds it. wireRun calls it before anything names the
+// run to a client. It emits nothing: an event must not reach the caller ahead
+// of the run's own ids (OnRegistered).
+func (a *runAdmission) openSteering() {
 	s := a.s
-	s.runPhase("emit")
 	// ---- Build emit chain (record + forward to caller) ----
 	// Hoisted so the recording emit attributes usage under the run's true
 	// identity (makeRecordingEmit is built before WithRunIdentity below) and
@@ -486,6 +492,20 @@ func (a *runAdmission) buildEmit() {
 	fwd, a.callerGone = forwardWhileAttached(fwd)
 	a.deferToEnd(a.callerGone)
 	a.emit = s.makeRecordingEmit(a.runParent, a.runID, a.rid, a.sessionID, a.meta, fwd)
+	// PR 2: operator steering queue for this run (in-flight input injection).
+	a.steerQ, a.onSteer, a.closeSteer, a.deregSteer = s.makeSteer(a.runParent, a.runID, a.agentID, a.sessionID, a.effectiveUserID, a.emit)
+	a.closeSteer = s.sessionRuns.finishingWhenClosed(a.sessionID, a.runID, a.closeSteer)
+	a.deferToEnd(func() {
+		if !a.handOff {
+			a.deregSteer()
+		}
+	})
+}
+
+// buildEmit emits the run's start-time warnings.
+func (a *runAdmission) buildEmit() {
+	s := a.s
+	s.runPhase("emit")
 	// RFC AW: emit any soft budget crossings the admission check found, so the
 	// warning lands at run start in the transcript/stream (dedup'd once-per-run
 	// by makeRecordingEmit's seenLimit set).
@@ -496,15 +516,6 @@ func (a *runAdmission) buildEmit() {
 	// A tool the agent holds and cannot use, said once here rather than
 	// discovered by the model being refused mid-task.
 	emitRunStartWarnings(a.agentDef, a.aclRemovedTools, a.mcpFailed, a.allowedTools, a.in.Interruption, a.emit)
-
-	// PR 2: operator steering queue for this run (in-flight input injection).
-	a.steerQ, a.onSteer, a.closeSteer, a.deregSteer = s.makeSteer(a.runParent, a.runID, a.agentID, a.sessionID, a.effectiveUserID, a.emit)
-	a.closeSteer = s.sessionRuns.finishingWhenClosed(a.sessionID, a.runID, a.closeSteer)
-	a.deferToEnd(func() {
-		if !a.handOff {
-			a.deregSteer()
-		}
-	})
 }
 
 // buildLoopCtx stamps the run's identity, policy and per-run services on the

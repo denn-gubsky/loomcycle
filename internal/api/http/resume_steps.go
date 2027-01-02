@@ -721,10 +721,11 @@ func (r *resumeAttempt) registerCancel() error {
 	return nil
 }
 
-// goLive marks the run live: settled, tracked on its session, published, and
-// its system prompt recorded.
+// goLive marks the run live: settled, tracked on its session, and its system
+// prompt recorded. It is published as running once it can be steered
+// (recordingEmit).
 func (r *resumeAttempt) goLive() {
-	s, run, ctx, hold, meta, agentDef, promptProv := r.s, r.run, r.ctx, r.hold, r.meta, r.agentDef, r.promptProv
+	s, run, ctx, hold, agentDef, promptProv := r.s, r.run, r.ctx, r.hold, r.agentDef, r.promptProv
 	r.settled = true // from here the run is live: its loop ends it
 	// Known to this replica as one of its session's runs until it has ended
 	// and let the session go, as RunOnce tracks its runs (takeSession waits
@@ -733,7 +734,6 @@ func (r *resumeAttempt) goLive() {
 		hold.onRelease = s.sessionRuns.track(run.SessionID, run.AgentID, run.ID)
 		s.fenceRun(run.ID, hold)
 	}
-	s.publishRunState(meta, "running", "", "")
 	// The system prompt it runs on now, re-derived above, recorded with its
 	// provenance as at a run's start: it may differ from the one its start
 	// recorded.
@@ -783,8 +783,8 @@ func (r *resumeAttempt) runIdentity() {
 	r.rid = rid
 }
 
-// recordingEmit wires the run's recording emit and its steer entry, and says
-// its start-time warnings again.
+// recordingEmit wires the run's recording emit and its steer entry, publishes
+// the run as running, and says its start-time warnings again.
 func (r *resumeAttempt) recordingEmit() {
 	s, run, runCtx, cancelFn, meta, rid, resident := r.s, r.run, r.runCtx, r.cancelFn, r.meta, r.rid, r.resident
 	agentDef, aclRemovedTools, allowedTools, runCfg := r.agentDef, r.aclRemovedTools, r.allowedTools, r.runCfg
@@ -814,6 +814,8 @@ func (r *resumeAttempt) recordingEmit() {
 		VerdictsOnly: takesOnlyVerdicts(run) && !resident, // a resident child takes its parent's sends
 	}, emit)
 	closeSteer = s.sessionRuns.finishingWhenClosed(run.SessionID, run.ID, closeSteer)
+	// After its steer entry: a client told it runs again may act on it at once.
+	s.publishRunState(meta, "running", "", "")
 	// What its start said once about a tool it holds and cannot use, said
 	// again: the ACL is compiled anew and may withhold other tools now.
 	emitRunStartWarnings(agentDef, aclRemovedTools, r.mcpFailed, allowedTools, runCfg.Interruption, emit)

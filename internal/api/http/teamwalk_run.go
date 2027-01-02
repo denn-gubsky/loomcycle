@@ -176,7 +176,6 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	// go and never the walk itself.
 	meta := runStateMeta{RunID: runID, AgentID: agent, Agent: agent, UserID: ident.UserID, TenantID: ident.TenantID, ParentRunID: parentRunID,
 		ParentContext: identity.ParentContext}
-	s.publishRunState(meta, "running", "", "")
 
 	// The outer walk stops here: every run this walk starts is its own
 	// member and carries this walk.
@@ -225,6 +224,9 @@ func (s *Server) openTeamWalkRun(ctx context.Context, spec builtin.WalkRunSpec) 
 	// not interactive, and the agents route cannot address `team:<name>`.
 	walkCtx, cancelWalk := context.WithCancelCause(walkCtx)
 	s.walks.add(runID, sessionID, meta, cancelWalk)
+	// Once it can be stopped, not before: a cancel that arrives first finds no
+	// live walk and is refused, and the walk goes on.
+	s.publishRunState(meta, "running", "", "")
 	stopHeartbeat := s.heartbeatWalk(walkCtx, runID)
 	walkCtx = tools.WithRunID(walkCtx, runID)
 	if walkSet != nil {

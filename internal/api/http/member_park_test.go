@@ -282,7 +282,6 @@ func TestRetune_ParkDeadlineIsAMembers(t *testing.T) {
 	runID, _, _, stop := m.start(`{"agent":"writer","interactive":true,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}]}`)
 	defer stop()
 	m.runID = runID
-	m.waitState(awaited.Input) // the run id is sent before the run can be retuned
 	if body := m.post("/retune", `{"interactive_ttl_seconds":60}`, http.StatusBadRequest); !strings.Contains(body, "team walk") {
 		t.Errorf("refusal = %s, want it to say whose setting it is", body)
 	}
