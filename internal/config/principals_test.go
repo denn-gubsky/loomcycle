@@ -311,3 +311,16 @@ func TestIsSecretEnvName_DSN(t *testing.T) {
 		}
 	}
 }
+
+// Enough tenants that map order cannot pass for sorted.
+func TestPrincipalTenants_AreDistinctAndSorted(t *testing.T) {
+	c := &Config{Principals: map[string]PrincipalDef{}}
+	want := []string{"", "acme", "beta", "delta", "echo", "golf", "hotel"}
+	for _, tenant := range want {
+		c.Principals["one-"+tenant] = PrincipalDef{Tenant: tenant}
+		c.Principals["two-"+tenant] = PrincipalDef{Tenant: tenant}
+	}
+	if got := c.PrincipalTenants(); !slices.Equal(got, want) {
+		t.Errorf("PrincipalTenants = %q, want %q", got, want)
+	}
+}
