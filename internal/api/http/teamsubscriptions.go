@@ -550,7 +550,8 @@ func (s *Server) runSubscribedTeam(ctx context.Context, sub teamSubscription) er
 	// but not waited for, and a walk a member started detached runs on.
 	walkCtx, stopLimit := s.subDrives.limitWalk(walkCtx, sub)
 	defer stopLimit()
-	res, err := s.TeamDef(walkCtx, input)
+	batch := &subscribedBatch{source: sub.Source}
+	res, err := s.TeamDef(context.WithValue(walkCtx, ctxKeySubscribedBatch{}, batch), input)
 	if err != nil {
 		s.subBackoff.record(sub.DefID, err)
 		return err
