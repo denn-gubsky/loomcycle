@@ -1,8 +1,6 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,44 +66,40 @@ const twoPrincipals = onePrincipal + "  bob: { tenant: globex, subject: bob, sco
 // audit retention, needs LOOMCYCLE_SECRET_KEY to sign the chain; config load
 // says so (so `loomcycle validate` does), as it does for a password gate.
 func TestValidate_TheAuditStreamNeedsTheSecretKey(t *testing.T) {
-	for name, tc := range map[string]struct {
-		yaml string
-		env  map[string]string
-		want string
+	const (
+		key   = "LOOMCYCLE_SECRET_KEY"
+		gate  = "auth: { gates: { paste: { kind: token } } }\n"
+		alice = "LOOMCYCLE_ALICE_TOKEN=alice-secret-0123456789"
+		k32   = key + "=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	)
+	for _, tc := range []struct {
+		name, yaml string
+		env        []string
+		want       string // "" loads
 	}{
-		"a gate":           {yaml: "auth:\n  gates:\n    paste: { kind: token }\n", want: "LOOMCYCLE_SECRET_KEY"},
-		"strict mode":      {yaml: "auth:\n  mode: strict\n  gates:\n    paste: { kind: token }\n", want: "LOOMCYCLE_SECRET_KEY"},
-		"an enforcing ACL": {env: map[string]string{"LOOMCYCLE_ACL": "enforce"}, want: "LOOMCYCLE_SECRET_KEY"},
-		"asked for":        {env: map[string]string{"LOOMCYCLE_AUDIT_STORE": "1"}, want: "LOOMCYCLE_SECRET_KEY"},
-		"retention":        {env: map[string]string{"LOOMCYCLE_AUDIT_RETENTION_DAYS": "30"}, want: "LOOMCYCLE_AUDIT_RETENTION_DAYS"},
-		"two principals": {yaml: twoPrincipals, env: map[string]string{"LOOMCYCLE_ALICE_TOKEN": "alice-secret-0123456789", "LOOMCYCLE_BOB_TOKEN": "bob-secret-0123456789"},
-			want: "more than one principal"},
-		"a principal and the legacy token": {yaml: onePrincipal, env: map[string]string{"LOOMCYCLE_ALICE_TOKEN": "alice-secret-0123456789", "LOOMCYCLE_AUTH_TOKEN": "legacy-secret-0123456789"},
-			want: "LOOMCYCLE_SECRET_KEY"},
-		"one principal":        {yaml: onePrincipal, env: map[string]string{"LOOMCYCLE_ALICE_TOKEN": "alice-secret-0123456789"}},
-		"single operator":      {},
-		"a gate and a key":     {yaml: "auth:\n  gates:\n    paste: { kind: token }\n", env: map[string]string{"LOOMCYCLE_SECRET_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}},
-		"retention with a key": {env: map[string]string{"LOOMCYCLE_AUDIT_RETENTION_DAYS": "30", "LOOMCYCLE_SECRET_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}},
+		{"a gate", gate, nil, key},
+		{"strict mode", "auth: { mode: strict, gates: { paste: { kind: token } } }\n", nil, key},
+		{"an enforcing ACL", "", []string{"LOOMCYCLE_ACL=enforce"}, key},
+		{"asked for", "", []string{"LOOMCYCLE_AUDIT_STORE=1"}, key},
+		{"retention", "", []string{"LOOMCYCLE_AUDIT_RETENTION_DAYS=30"}, "LOOMCYCLE_AUDIT_RETENTION_DAYS"},
+		{"two principals", twoPrincipals, []string{alice, "LOOMCYCLE_BOB_TOKEN=bob-secret-0123456789"}, "more than one principal"},
+		{"a principal and the legacy token", onePrincipal, []string{alice, "LOOMCYCLE_AUTH_TOKEN=legacy-secret-0123456789"}, key},
+		{"one principal", onePrincipal, []string{alice}, ""},
+		{"single operator", "", nil, ""},
+		{"a gate and a key", gate, []string{k32}, ""},
+		{"retention with a key", "", []string{"LOOMCYCLE_AUDIT_RETENTION_DAYS=30", k32}, ""},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			for _, k := range []string{"LOOMCYCLE_AUTH_MODE", "LOOMCYCLE_ACL", "LOOMCYCLE_AUDIT_STORE", "LOOMCYCLE_AUTH_TOKEN",
-				"LOOMCYCLE_AUDIT_RETENTION_DAYS", "LOOMCYCLE_SECRET_KEY", "LOOMCYCLE_SECRET_KEY_PREVIOUS"} {
+				"LOOMCYCLE_AUDIT_RETENTION_DAYS", key, "LOOMCYCLE_SECRET_KEY_PREVIOUS"} {
 				t.Setenv(k, "")
 			}
-			for k, v := range tc.env {
+			for _, kv := range tc.env {
+				k, v, _ := strings.Cut(kv, "=")
 				t.Setenv(k, v)
 			}
-			path := filepath.Join(t.TempDir(), "loomcycle.yaml")
-			if err := os.WriteFile(path, []byte(tc.yaml), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			_, err := Load(path)
-			switch {
-			case tc.want == "" && err != nil:
-				t.Fatalf("Load: %v", err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-				t.Fatalf("Load = %v; want an error naming %s", err, tc.want)
-			}
+			_, err := loadYAMLString(t, tc.yaml)
+			wantRefusal(t, err, tc.want)
 		})
 	}
 }

@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/attempts"
@@ -92,30 +93,32 @@ func TestStreamRecovery_OnlyAPartialStreamIsVoided(t *testing.T) {
 		"broken midway": {&tieredProvider{id: "first", responses: [][]providers.Event{brokenStream(overloaded), brokenStream(overloaded)}}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			second := &tieredProvider{id: "second", responses: [][]providers.Event{successResponse()}}
-			_, err, events := runRecording(t, context.Background(), RunOptions{
-				Provider: tc.provider, Model: "m", MaxSameProviderRetries: 1,
-				FallbackPolicy: FallbackPolicy{Enabled: true, MaxAttempts: 1},
-				ReResolve: func(context.Context, string, string, error) (providers.Provider, string, string, error) {
-					return second, "m2", "", nil
-				},
+			synctest.Test(t, func(t *testing.T) {
+				second := &tieredProvider{id: "second", responses: [][]providers.Event{successResponse()}}
+				_, err, events := runRecording(t, context.Background(), RunOptions{
+					Provider: tc.provider, Model: "m", MaxSameProviderRetries: 1,
+					FallbackPolicy: FallbackPolicy{Enabled: true, MaxAttempts: 1},
+					ReResolve: func(context.Context, string, string, error) (providers.Provider, string, string, error) {
+						return second, "m2", "", nil
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				seen := 0
+				for _, ev := range events {
+					if ev.Type != providers.EventRetry && ev.Type != providers.EventProviderFallback {
+						continue
+					}
+					seen++
+					if ev.DiscardsAttempt() != tc.want {
+						t.Errorf("%s discards_attempt = %v, want %v", ev.Type, ev.DiscardsAttempt(), tc.want)
+					}
+				}
+				if seen != 2 {
+					t.Errorf("saw %d retry and fallback events, want one of each", seen)
+				}
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			seen := 0
-			for _, ev := range events {
-				if ev.Type != providers.EventRetry && ev.Type != providers.EventProviderFallback {
-					continue
-				}
-				seen++
-				if ev.DiscardsAttempt() != tc.want {
-					t.Errorf("%s discards_attempt = %v, want %v", ev.Type, ev.DiscardsAttempt(), tc.want)
-				}
-			}
-			if seen != 2 {
-				t.Errorf("saw %d retry and fallback events, want one of each", seen)
-			}
 		})
 	}
 }

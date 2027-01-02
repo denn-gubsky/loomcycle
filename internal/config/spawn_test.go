@@ -74,38 +74,21 @@ func TestValidateSpawn_RefusesEntriesThatNameNoAgent(t *testing.T) {
 	}
 }
 
-const spawnHead = `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-agents:
-  chat/local:
-    system_prompt: local
-  chat/medium:
-    system_prompt: medium
-    tools: [Agent]
-`
-
-func TestLoad_SpawnReachesTheAgentAndAMalformedEntryIsRefused(t *testing.T) {
-	cfg, err := loadYAMLString(t, spawnHead+"    spawn: [chat/*, worker/*, -chat/admin]\n")
-	if err != nil {
-		t.Fatal(err)
+// An entry no declared agent matches is a warning only: that agent may be
+// created later.
+func TestLoad_AgentSpawnList(t *testing.T) {
+	agents := func(spawn string) string {
+		return yamlDefaults + "agents: { chat/local: { system_prompt: local }, chat/medium: { tools: [Agent], spawn: " + spawn + " } }\n"
 	}
+	cfg := mustLoadYAML(t, agents("[chat/*, worker/*, -chat/admin]"))
 	if got := cfg.Agents["chat/medium"].Spawn; got == nil || strings.Join(*got, ",") != "chat/*,worker/*,-chat/admin" {
 		t.Errorf("Spawn = %v, want the declared list", got)
 	}
-	if cfg.Agents["chat/local"].Spawn != nil {
-		t.Errorf("an agent with no spawn key has Spawn %v, want unset", *cfg.Agents["chat/local"].Spawn)
+	if got := cfg.Agents["chat/local"].Spawn; got != nil {
+		t.Errorf("an agent with no spawn key has Spawn %v, want unset", *got)
 	}
-	var warned []string
-	for _, w := range cfg.Warnings {
-		if strings.Contains(w, "spawn entry") {
-			warned = append(warned, w)
-		}
+	if !warned(cfg, "spawn entry", `"worker/*"`) || warned(cfg, "spawn entry", `"chat/*"`) || warned(cfg, "spawn entry", `"-chat/admin"`) {
+		t.Errorf("warnings = %q, want one for worker/* only", cfg.Warnings)
 	}
-	if len(warned) != 1 || !strings.Contains(warned[0], `"worker/*"`) {
-		t.Errorf("spawn warnings = %v, want one naming worker/* only", warned)
-	}
-
-	if _, err := loadYAMLString(t, spawnHead+"    spawn: [\"chat//x\"]\n"); err == nil || !strings.Contains(err.Error(), "spawn[0]") {
-		t.Errorf("load accepted a malformed spawn entry: %v", err)
-	}
+	refuseYAML(t, agents(`["chat//x"]`), "spawn[0]")
 }
