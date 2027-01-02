@@ -7939,7 +7939,11 @@ export type HistoryToolInput = {
   include_archived?: boolean;
   /** list/search: max chats per page (default 50, cap 500). */
   limit?: number;
-  /** list/search: pagination offset. */
+  /** list/search: read the next page — the previous page's `next_cursor`, with
+   *  the same filters. Not with `offset`. */
+  cursor?: string;
+  /** list/search: rows to skip. Prefer `cursor`: it stays fast on a long list
+   *  and is not shifted by new chats. */
   offset?: number;
   /** get: "markdown" renders the transcript as Markdown instead of events. */
   format?: string;
