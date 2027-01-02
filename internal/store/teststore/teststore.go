@@ -12,11 +12,9 @@ package teststore
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
-	"reflect"
 	"sync"
 	"testing"
 
@@ -35,10 +33,10 @@ type Store interface {
 // Open opens a migrated, empty store. path is ":memory:" for a store of its own,
 // or a file, which a later Open of the same path reopens with its rows. The
 // store is closed when t ends; closing it earlier is fine. It is a SQLite store,
-// or a Postgres one when PostgresEnv is set.
+// or a Postgres one when PostgresEnv is set and t is not OnFakeClock.
 func Open(t testing.TB, path string) (Store, error) {
 	t.Helper()
-	if os.Getenv(PostgresEnv) != "" {
+	if _, fake := onFakeClock.Load(t); os.Getenv(PostgresEnv) != "" && !fake {
 		return openPostgres(t, path)
 	}
 	s, err := SQLite(t, path)
@@ -56,35 +54,31 @@ func SQLite(t testing.TB, path string) (*sqlite.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, one := oneConnection.Load(t); one {
-		limitToOneConnection(s)
+	if _, fake := onFakeClock.Load(t); fake {
+		s.SetMaxOpenConns(1)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s, nil
 }
 
-var oneConnection sync.Map // testing.TB -> struct{}
+var onFakeClock sync.Map // testing.TB -> struct{}
 
-// OneConnection makes every store t opens from here on use one connection, so
-// its callers queue in database/sql for it. A test in a testing/synctest bubble
-// needs that: with more, a writer that finds the database busy sleeps inside
-// SQLite, on the fake clock, and a goroutine waiting for a mutex that writer
-// holds stops the clock for good.
-func OneConnection(t testing.TB) {
-	oneConnection.Store(t, struct{}{})
-	t.Cleanup(func() { oneConnection.Delete(t) })
-}
-
-// limitToOneConnection reaches into s for its pool, which has no setting: a
-// real deployment has no use for one.
-func limitToOneConnection(s *sqlite.Store) {
-	db := reflect.ValueOf(s).Elem().FieldByName("db")
-	(*(**sql.DB)(db.Addr().UnsafePointer())).SetMaxOpenConns(1)
+// OnFakeClock makes every store t opens from here on fit a testing/synctest
+// bubble: a SQLite one, also when PostgresEnv is set, because a goroutine that
+// reads a real connection stops the fake clock; and with a single connection, so
+// that its callers queue in database/sql. With more, a writer that finds the
+// database busy sleeps inside SQLite, on the fake clock, and a goroutine waiting
+// for a mutex that writer holds stops the clock for good.
+func OnFakeClock(t testing.TB) {
+	onFakeClock.Store(t, struct{}{})
+	t.Cleanup(func() { onFakeClock.Delete(t) })
 }
 
 // sqliteTemplate stays open for the life of the process: the in-memory database
-// goes away with its last connection.
-var sqliteTemplate = sync.OnceValues(func() (*sqlite.Store, error) { return sqlite.Open(":memory:") })
+// goes away with its last connection. It opens as the process starts, not at the
+// first Open: a pool opened inside a synctest bubble leaves its goroutine there,
+// and the bubble then never ends.
+var sqliteTemplate, errSQLiteTemplate = sqlite.Open(":memory:")
 
 func openSQLite(path string) (*sqlite.Store, error) {
 	if path != ":memory:" {
@@ -92,9 +86,8 @@ func openSQLite(path string) (*sqlite.Store, error) {
 			return sqlite.Open(path) // a reopen keeps the rows; any other error is Open's to report
 		}
 	}
-	tmpl, err := sqliteTemplate()
-	if err != nil {
-		return nil, err
+	if errSQLiteTemplate != nil {
+		return nil, errSQLiteTemplate
 	}
-	return tmpl.Clone(context.Background(), path)
+	return sqliteTemplate.Clone(context.Background(), path)
 }
