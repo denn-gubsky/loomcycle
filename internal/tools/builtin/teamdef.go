@@ -218,6 +218,9 @@ type TeamDef struct {
 	// RecordProgress, if set, puts each state a walk enters, with its loop
 	// counts, on the record of the walk's own run.
 	RecordProgress func(ctx context.Context, walkRunID string, p teamrun.Progress)
+	// RecordStep, if set, puts each step, as it ends, on the record of the
+	// walk's own run.
+	RecordStep func(ctx context.Context, walkRunID string, s teamrun.Step)
 
 	// ArmWalkTriggers starts what a walk carries that wakes it from inside
 	// the team — today the team's own schedules — on walkCtx, and returns
@@ -2093,6 +2096,19 @@ func (t *TeamDef) runWalkOptions(in teamDefInput, w *teamWalk) {
 			t.RecordProgress(c, walkRunID, p)
 		}))
 	}
+	if runID != "" && t.WalkRun != nil && t.RecordStep != nil {
+		walkRunID := runID
+		opts = append(opts, teamrun.OnStep(func(c context.Context, s teamrun.Step) {
+			if s.Outcome == teamrun.StepFailed && w.pm.poll {
+				// As walk(): the calling run's cancel reaches the members first.
+				_ = w.bg.Interrupted(w.pollRunID)
+				if c.Err() != nil {
+					s.Outcome = teamrun.StepCancelled
+				}
+			}
+			t.RecordStep(c, walkRunID, s)
+		}))
+	}
 
 	w.interruptions = 0
 	w.lastDecision = ""
@@ -2477,8 +2493,8 @@ func runStartDetached(w *teamWalk) (tools.Result, error) {
 //
 // The answer is what a detached start returns — name, def_id, run_id, status —
 // marked deduplicated, with the end state and the final output once the walk
-// is over. It carries no steps: the trace is built by the request that walks
-// and is not stored on the run.
+// is over. It carries no steps: GET /v1/walks/{walk_id}/steps reads them from
+// the walk's run.
 func (t *TeamDef) walkHoldingKey(ctx context.Context, in teamDefInput, lostRace bool) (map[string]any, *tools.Result) {
 	refuse := func(r tools.Result) (map[string]any, *tools.Result) { return nil, &r }
 	if msg, ok := connector.ValidateIdempotencyKey(in.IdempotencyKey); !ok {

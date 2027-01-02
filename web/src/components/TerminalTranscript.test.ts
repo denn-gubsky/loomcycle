@@ -100,6 +100,23 @@ describe("team_progress rows", () => {
   });
 });
 
+describe("team_step rows", () => {
+  const line = (team_step: object) =>
+    formatLine({ seq: 5, run_id: "walk-1", ts_ns: 0, type: "team_step", event: { type: "team_step", team_step } as never });
+
+  it("says how the step ended and where the walk went", () => {
+    expect(line({ state: "review", outcome: "done", edge: "pushback:rework", next: "develop" }).payload)
+      .toBe("review: done · pushback:rework → develop");
+    expect(line({ state: "review", outcome: "skipped", next: "done", limit: "state" }).payload)
+      .toBe("review: skipped · → done · its limit is used up");
+  });
+
+  it("shows why a step failed, as an error", () => {
+    const l = line({ state: "review", outcome: "failed", error: "provider down" });
+    expect([l.cls, l.payload]).toEqual(["tl-error", "review: failed · provider down"]);
+  });
+});
+
 describe("admission rows", () => {
   const adm = (type: string, admission: { reason?: string; position?: number; wait_ms?: number }) =>
     formatLine({ seq: 1, run_id: "run-1", ts_ns: 0, type, event: { type, admission } });

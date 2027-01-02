@@ -188,6 +188,31 @@ def _team_progress(p) -> "TeamProgress":
 
 
 @dataclass(frozen=True)
+class TeamStep:
+    """Structured payload on ``team_step`` events, on a team walk's own run:
+    how one step ended. ``outcome`` is ``done``, ``failed``, ``cancelled`` or
+    ``skipped`` (the state's own limit was used up and its handler did not run;
+    ``visit`` is then 0). ``edge`` is the transition taken and ``next`` where
+    the walk went, empty where it ended. ``limit`` is ``"state"`` or
+    ``"transition"`` when a used-up limit decided that. The times are RFC 3339,
+    UTC. The answer is in the member's run, whose state_visit is ``visit``.
+    Mirrors ``providers.TeamStepInfo``."""
+
+    state: str
+    handler: str
+    outcome: str
+    visit: int = 0
+    agent: str = ""
+    edge: str = ""
+    next: str = ""
+    limit: str = ""
+    cancelled_run: str = ""
+    error: str = ""
+    started_at: str = ""
+    ended_at: str = ""
+
+
+@dataclass(frozen=True)
 class TeamDecision:
     """Structured payload on ``team_decision`` events: one visit of a team
     walk to a decision state, recorded on the walk's own run. ``visit`` is the
@@ -670,6 +695,7 @@ class AgentEvent:
     hook_decision: Optional[HookDecision] = None
     team_decision: Optional[TeamDecision] = None
     team_progress: Optional[TeamProgress] = None
+    team_step: Optional[TeamStep] = None
     user_input: Optional[UserInput] = None
     limit: Optional[LimitInfo] = None
     file: Optional[FileCapturedInfo] = None
@@ -775,6 +801,23 @@ class AgentEvent:
                 edge=d.edge,
                 next=d.next,
                 answer=d.answer,
+            )
+        ts: Optional[TeamStep] = None
+        if ev.HasField("team_step"):
+            s = ev.team_step
+            ts = TeamStep(
+                state=s.state,
+                visit=s.visit,
+                handler=s.handler,
+                agent=s.agent,
+                outcome=s.outcome,
+                edge=s.edge,
+                next=s.next,
+                limit=s.limit,
+                cancelled_run=s.cancelled_run,
+                error=s.error,
+                started_at=s.started_at,
+                ended_at=s.ended_at,
             )
         ar: Optional[AwaitingReview] = None
         if ev.HasField("awaiting_review"):
@@ -1002,6 +1045,7 @@ class AgentEvent:
             hook_decision=hd,
             team_decision=td,
             team_progress=_team_progress(ev.team_progress) if ev.HasField("team_progress") else None,
+            team_step=ts,
             user_input=ui,
             limit=li,
             file=fc,
