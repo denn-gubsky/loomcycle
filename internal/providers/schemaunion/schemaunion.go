@@ -10,7 +10,10 @@
 // (allOf is the opposite, every part applies at once, and is not folded here.)
 package schemaunion
 
-import "reflect"
+import (
+	"encoding/json"
+	"reflect"
+)
 
 // Fold returns one schema for variants, to be merged into parent, the schema
 // that holds the union. merge is the driver's own "first one wins" merge, used
@@ -27,41 +30,57 @@ func Fold(parent map[string]any, variants []map[string]any, merge func(dst, src 
 	if t, ok := parent["type"]; ok {
 		out["type"] = t
 	}
-	var required []any
-	first := true
+	// Each list is gathered first and folded once, so the work grows with the
+	// size of the variants, not with its square: they can come from a tenant's
+	// own MCP server.
+	var fit []map[string]any
+	declared := map[string][]map[string]any{}
 	for _, v := range variants {
-		rest := without(v, "enum", "const")
+		rest := without(v, "enum", "const", "required")
 		if !conflict(out, v) {
-			req, _ := v["required"].([]any)
-			if first {
-				required = req
-				rest = v
-			} else {
-				required = intersect(required, req)
-				out = widen(out, v)
+			if len(fit) == 0 {
+				rest = without(v, "required")
 			}
-			first = false
-			outProps, _ := out["properties"].(map[string]any)
-			vProps, _ := v["properties"].(map[string]any)
-			for name, p := range outProps {
-				have, ok1 := p.(map[string]any)
-				more, ok2 := vProps[name].(map[string]any)
-				switch {
-				case !ok1 || !ok2:
-				case plainObject(have) && plainObject(more):
-					outProps[name] = Fold(nil, []map[string]any{have, more}, merge, conflict)
-				default:
-					outProps[name] = widen(have, more)
+			fit = append(fit, v)
+			props, _ := v["properties"].(map[string]any)
+			for name, p := range props {
+				if schema, ok := p.(map[string]any); ok {
+					declared[name] = append(declared[name], schema)
 				}
 			}
 		}
 		merge(out, rest)
 	}
-	delete(out, "required")
-	if len(required) > 0 {
+	if len(fit) == 0 {
+		return out
+	}
+	out = widen(out, fit[1:])
+	props, _ := out["properties"].(map[string]any)
+	for name, schemas := range declared {
+		if _, ok := props[name].(map[string]any); ok && len(schemas) > 1 {
+			props[name] = foldProperty(schemas, merge, conflict)
+		}
+	}
+	if required := commonRequired(fit); len(required) > 0 {
 		out["required"] = required
 	}
 	return out
+}
+
+// foldProperty returns one schema for the declarations of one property.
+func foldProperty(schemas []map[string]any, merge func(dst, src map[string]any), conflict func(dst, src map[string]any) bool) map[string]any {
+	if !plainObject(schemas[0]) {
+		return widen(schemas[0], schemas[1:])
+	}
+	var objects, others []map[string]any
+	for _, s := range schemas {
+		if plainObject(s) {
+			objects = append(objects, s)
+		} else {
+			others = append(others, s)
+		}
+	}
+	return widen(Fold(nil, objects, merge, conflict), others)
 }
 
 // plainObject reports a schema of an object whose fields are all written in it.
@@ -80,28 +99,42 @@ func plainObject(s map[string]any) bool {
 	return ok
 }
 
-// widen returns a with its enum/const extended by b's. A side that lists no
-// values takes any, and so does the result. Two different types keep a as it is.
-func widen(a, b map[string]any) map[string]any {
-	at, aTyped := a["type"]
-	bt, bTyped := b["type"]
-	if aTyped && bTyped && !reflect.DeepEqual(at, bt) {
-		return a
-	}
-	values, bValues := valuesOf(a), valuesOf(b)
+// widen returns a with its enum/const extended by those of the others. A side
+// that lists no values takes any, and so does the result. One of another type
+// than a adds nothing.
+func widen(a map[string]any, others []map[string]any) map[string]any {
+	values := valuesOf(a)
 	if values == nil {
 		return a
 	}
-	out := without(a, "enum", "const")
-	if bValues == nil {
-		return out
-	}
-	merged := append([]any{}, values...)
-	for _, v := range bValues {
-		if !contains(merged, v) {
-			merged = append(merged, v)
+	at, aTyped := a["type"]
+	var merged []any
+	seen := map[any]bool{}
+	add := func(values []any) {
+		for _, v := range values {
+			if k := key(v); !seen[k] {
+				seen[k] = true
+				merged = append(merged, v)
+			}
 		}
 	}
+	add(values)
+	changed := false
+	for _, b := range others {
+		if bt, bTyped := b["type"]; aTyped && bTyped && !reflect.DeepEqual(at, bt) {
+			continue
+		}
+		changed = true
+		more := valuesOf(b)
+		if more == nil {
+			return without(a, "enum", "const")
+		}
+		add(more)
+	}
+	if !changed {
+		return a
+	}
+	out := without(a, "enum", "const")
 	out["enum"] = merged
 	return out
 }
@@ -117,23 +150,41 @@ func valuesOf(s map[string]any) []any {
 	return nil
 }
 
-func intersect(a, b []any) []any {
+// commonRequired lists what every one of the variants requires, in the order of
+// the first.
+func commonRequired(variants []map[string]any) []any {
+	count := map[any]int{}
+	for i, v := range variants {
+		required, _ := v["required"].([]any)
+		for _, r := range required {
+			// Counted once for each variant, however often it names it.
+			if k := key(r); count[k] == i {
+				count[k]++
+			}
+		}
+	}
 	var out []any
-	for _, v := range a {
-		if contains(b, v) {
-			out = append(out, v)
+	required, _ := variants[0]["required"].([]any)
+	for _, r := range required {
+		if k := key(r); count[k] == len(variants) {
+			out = append(out, r)
+			delete(count, k)
 		}
 	}
 	return out
 }
 
-func contains(list []any, v any) bool {
-	for _, have := range list {
-		if reflect.DeepEqual(have, v) {
-			return true
-		}
+// composite is the key of an array or an object, which a map cannot hold.
+type composite string
+
+// key returns what equal JSON values, and only those, have in common.
+func key(v any) any {
+	switch v.(type) {
+	case map[string]any, []any:
+		b, _ := json.Marshal(v) // v was read from JSON, and the keys come sorted
+		return composite(b)
 	}
-	return false
+	return v
 }
 
 func without(s map[string]any, keys ...string) map[string]any {

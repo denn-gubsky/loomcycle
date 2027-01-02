@@ -914,7 +914,7 @@ func collectGeminiDefsInto(node any, defs map[string]any) {
 	}
 }
 
-// maxGeminiSchemaNodes bounds the nodes visited for one schema. Definitions that
+// maxGeminiSchemaNodes bounds the nodes visited or copied for one schema. Definitions that
 // each refer twice to the next double at every step, and the schema can come
 // from a tenant's own MCP server. Real tools stay far below it.
 const maxGeminiSchemaNodes = 200_000
@@ -941,12 +941,9 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 			if !found {
 				return map[string]any{}
 			}
-			next := make(map[string]bool, len(visited)+1)
-			for k, v := range visited {
-				next[k] = v
-			}
-			next[ref] = true
-			return transformGeminiSchema(deepCopyJSON(def), defs, next, budget)
+			visited[ref] = true
+			defer delete(visited, ref)
+			return transformGeminiSchema(deepCopyJSON(def, budget), defs, visited, budget)
 		}
 		// Strip top-level def blocks + unsupported keys.
 		delete(n, "$defs")
@@ -979,6 +976,11 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 					parts = []map[string]any{schemaunion.Fold(n, parts, mergeGeminiSchemaInto, geminiTypesConflict)}
 				}
 				for _, part := range parts {
+					// The merge reads again what is required so far.
+					required, _ := n["required"].([]any)
+					if *budget -= len(required); *budget < 0 {
+						break
+					}
 					mergeGeminiSchemaInto(n, part)
 				}
 				delete(n, key)
@@ -1121,19 +1123,23 @@ func geminiTypesConflict(dst, src map[string]any) bool {
 // deepCopyJSON returns a structural copy of a parsed JSON value
 // so the inlined ref doesn't share state with the original
 // definition (subsequent transforms would otherwise corrupt the
-// def for any later $ref pointing at the same key).
-func deepCopyJSON(v any) any {
+// def for any later $ref pointing at the same key). Each value copied
+// is taken from budget; once that is below zero the copy is incomplete.
+func deepCopyJSON(v any, budget *int) any {
+	if *budget--; *budget < 0 {
+		return nil
+	}
 	switch n := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(n))
 		for k, vv := range n {
-			out[k] = deepCopyJSON(vv)
+			out[k] = deepCopyJSON(vv, budget)
 		}
 		return out
 	case []any:
 		out := make([]any, len(n))
 		for i, vv := range n {
-			out[i] = deepCopyJSON(vv)
+			out[i] = deepCopyJSON(vv, budget)
 		}
 		return out
 	}

@@ -85,6 +85,13 @@ func doublingRefs() string {
 	return `{"type":"object","anyOf":[{"$ref":"#/$defs/D0"}],"$defs":{` + b.String() + `"D40":{"type":"object"}}}`
 }
 
+// wideRefs refers 50,000 times to one definition that requires 100,000 fields.
+func wideRefs() string {
+	wide := `"w":[` + strings.Repeat(`0,`, 100_000) + `0]`
+	refs := strings.Repeat(`{"$ref":"#/$defs/W"},`, 50_000)
+	return `{"type":"object","anyOf":[` + refs + `{}],"$defs":{"W":{` + strings.Replace(wide, "w", "required", 1) + `}}}`
+}
+
 // One object has to stand for every variant of a union: it offers each variant's
 // discriminator value, and requires only what all of them require. For allOf,
 // where every part applies at once, all the requirements stay.
@@ -152,6 +159,7 @@ func TestSanitizeAnthropicToolSchema_FlatSchemaAdmitsEveryVariant(t *testing.T) 
 		// A tenant's MCP server could hold the runtime with one tool otherwise.
 		// The API then answers with a clear 400.
 		{"what grows without end when inlined passes as it is", doublingRefs(), doublingRefs()},
+		{"so does a wide definition used many times", wideRefs(), wideRefs()},
 		// Joining fields beside a union of the first would still bind the second to it.
 		{"an object that holds a union itself keeps the first declaration",
 			`{"anyOf":[
@@ -161,7 +169,7 @@ func TestSanitizeAnthropicToolSchema_FlatSchemaAdmitsEveryVariant(t *testing.T) 
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := string(sanitizeAnthropicToolSchema(json.RawMessage(c.in))); got != c.want {
-				t.Errorf("got  %s\nwant %s", got, c.want)
+				t.Errorf("got  %.2000s\nwant %.2000s", got, c.want)
 			}
 		})
 	}

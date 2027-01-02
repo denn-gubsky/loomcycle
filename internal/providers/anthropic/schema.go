@@ -2,7 +2,6 @@ package anthropic
 
 import (
 	"encoding/json"
-	"slices"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/providers/schemaunion"
@@ -68,8 +67,8 @@ func sanitizeAnthropicToolSchema(raw json.RawMessage) json.RawMessage {
 	if !hasAnthropicCombinator(root) {
 		return raw // no top-level union → untouched (the common case)
 	}
-	budget := maxAnthropicVariants
-	root = flattenAnthropicCombinators(root, collectAnthropicDefs(root), nil, &budget)
+	budget := maxAnthropicSchemaNodes
+	root = flattenAnthropicCombinators(root, collectAnthropicDefs(root), map[string]bool{}, &budget)
 	if budget < 0 {
 		return raw // too large once inlined; the API refuses it with a clear 400
 	}
@@ -101,10 +100,10 @@ func collectAnthropicDefs(root map[string]any) map[string]any {
 	return defs
 }
 
-// maxAnthropicVariants bounds the variants one schema may resolve. Definitions
+// maxAnthropicSchemaNodes bounds the values read to flatten one schema. Definitions
 // that each refer twice to the next double at every step, and the schema can
 // come from a tenant's own MCP server. Real tools stay far below it.
-const maxAnthropicVariants = 10_000
+const maxAnthropicSchemaNodes = 200_000
 
 // anthropicCombinators is in the order the Gemini sanitizer takes them, which
 // decides whose declaration of a shared property comes first.
@@ -123,13 +122,16 @@ func hasAnthropicCombinator(schema map[string]any) bool {
 // merged into it. The variants are flattened first: a union inside an allOf
 // would otherwise only move up to the level where the API refuses it. What lies
 // under properties is left alone. schema is not changed, as it may be a
-// definition that other $refs use. visited holds the refs being inlined, budget the variants still allowed: once it
+// definition that other $refs use. visited holds the refs being inlined, budget the values that may still be read: once it
 // is below zero the result is incomplete and must not be used.
-func flattenAnthropicCombinators(schema, defs map[string]any, visited []string, budget *int) map[string]any {
+func flattenAnthropicCombinators(schema, defs map[string]any, visited map[string]bool, budget *int) map[string]any {
 	if !hasAnthropicCombinator(schema) {
 		return schema
 	}
 	out := map[string]any{}
+	if spendAnthropicNodes(schema, budget); *budget < 0 {
+		return out
+	}
 	mergeAnthropicSchemaInto(out, schema) // copies what the merges below write to
 	for _, key := range anthropicCombinators {
 		variants, ok := schema[key].([]any)
@@ -140,22 +142,52 @@ func flattenAnthropicCombinators(schema, defs map[string]any, visited []string, 
 		parts := make([]map[string]any, len(variants))
 		for i, v := range variants {
 			parts[i] = resolveAnthropicVariant(v, defs, visited, budget)
+			if spendAnthropicNodes(parts[i], budget); *budget < 0 {
+				return out
+			}
 		}
 		if key != "allOf" {
 			parts = []map[string]any{schemaunion.Fold(out, parts, mergeAnthropicSchemaInto, anthropicTypesConflict)}
 		}
 		for _, part := range parts {
+			// The merge reads again what is required so far.
+			required, _ := out["required"].([]any)
+			if *budget -= len(required); *budget < 0 {
+				return out
+			}
 			mergeAnthropicSchemaInto(out, part)
 		}
 	}
 	return out
 }
 
+// spendAnthropicNodes takes the number of values in v from budget, and stops once
+// that is below zero. A $ref costs what it refers to, each time it is used.
+func spendAnthropicNodes(v any, budget *int) {
+	if *budget--; *budget < 0 {
+		return
+	}
+	switch n := v.(type) {
+	case map[string]any:
+		for _, child := range n {
+			if spendAnthropicNodes(child, budget); *budget < 0 {
+				return
+			}
+		}
+	case []any:
+		for _, child := range n {
+			if spendAnthropicNodes(child, budget); *budget < 0 {
+				return
+			}
+		}
+	}
+}
+
 // resolveAnthropicVariant returns the variant's object schema without a
 // combinator of its own, following `$ref`s through defs. A dangling ref, one
 // that leads back to itself, or a non-object variant yields nil (merged as a
 // no-op; in a union, a variant that requires nothing).
-func resolveAnthropicVariant(v any, defs map[string]any, visited []string, budget *int) map[string]any {
+func resolveAnthropicVariant(v any, defs map[string]any, visited map[string]bool, budget *int) map[string]any {
 	if *budget--; *budget < 0 {
 		return nil
 	}
@@ -164,10 +196,12 @@ func resolveAnthropicVariant(v any, defs map[string]any, visited []string, budge
 		return nil
 	}
 	if ref, ok := m["$ref"].(string); ok {
-		if slices.Contains(visited, ref) {
+		if visited[ref] {
 			return nil
 		}
-		return resolveAnthropicVariant(defs[ref], defs, append(slices.Clip(visited), ref), budget)
+		visited[ref] = true
+		defer delete(visited, ref)
+		return resolveAnthropicVariant(defs[ref], defs, visited, budget)
 	}
 	return flattenAnthropicCombinators(m, defs, visited, budget)
 }

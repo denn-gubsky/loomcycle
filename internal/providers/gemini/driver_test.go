@@ -452,6 +452,14 @@ func doublingRefs() string {
 	return `{"type":"object","properties":{"x":{"$ref":"#/$defs/D0"}},"$defs":{` + b.String() + `"D40":{"type":"object"}}}`
 }
 
+// wideRefs refers 50,000 times to one definition of 100,000 values, which is
+// copied each time though nothing of it is used.
+func wideRefs() string {
+	wide := `"w":[` + strings.Repeat(`0,`, 100_000) + `0]`
+	refs := strings.Repeat(`{"$ref":"#/$defs/W"},`, 50_000)
+	return `{"type":"object","anyOf":[` + refs + `{}],"$defs":{"W":{"$ref":"#/$defs/None",` + wide + `}}}`
+}
+
 // Gemini's function_declarations.parameters is a subset of OpenAPI: a JSON
 // Schema keyword outside it is a 400 INVALID_ARGUMENT for the whole call, where
 // every other provider accepts it silently.
@@ -549,13 +557,14 @@ func TestSanitizeGeminiSchema_RewritesWhatGeminiRefuses(t *testing.T) {
 			`{"properties":{"p":{"properties":{"a":{"type":"string"},"b":{"type":"string"},"ok":{"type":"boolean"}},"required":["ok"],"type":"object"}},"type":"object"}`},
 		// A tenant's MCP server could hold the runtime with one tool otherwise.
 		{"what grows without end when inlined passes as it is", doublingRefs(), doublingRefs()},
+		{"so does a wide definition used many times", wideRefs(), wideRefs()},
 		// Gemini then answers with a clear 400; the driver does not hide it.
 		{"what is not JSON passes as it is", `not json`, `not json`},
 		{"so does an empty schema", ``, ``},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := string(sanitizeGeminiSchema(json.RawMessage(c.in))); got != c.want {
-				t.Errorf("got  %s\nwant %s", got, c.want)
+				t.Errorf("got  %.2000s\nwant %.2000s", got, c.want)
 			}
 		})
 	}
