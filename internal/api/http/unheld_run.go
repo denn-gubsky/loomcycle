@@ -37,7 +37,7 @@ func (s *Server) unheldGrace() time.Duration {
 // runUnheld reports whether a running row has no live loop behind it,
 // anywhere. It is held when:
 //   - this process holds it (pausedRunIsLive: the cancel registry or the pause
-//     manager), or it is a walk in this process's walk table;
+//     manager), or it is a walk live or starting here;
 //   - its row names another replica whose heartbeat is fresh — by the
 //     replicas table, never by a missing ack, so a slow owner is not a dead one;
 //   - in a cluster, its row names no replica: there is no record to show its
@@ -50,7 +50,7 @@ func (s *Server) runUnheld(ctx context.Context, run store.Run) (bool, error) {
 	if run.Status != store.RunRunning || run.UserID == hookRunUser {
 		return false, nil
 	}
-	if _, live := s.walks.get(run.ID); live {
+	if s.walks.holds(run.ID) {
 		return false, nil
 	}
 	if s.replicaStore != nil && run.ReplicaID == "" {

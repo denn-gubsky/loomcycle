@@ -21,6 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -145,9 +146,53 @@ func (b *fakeBoard) status(id string) string {
 	return s
 }
 
+// startHookStore calls a test's hook the moment a walk's row says running,
+// before the server knows the walk runs. With fail set, a queued walk's start
+// fails instead and its row stays queued; the hook is called then too.
+type startHookStore struct {
+	store.Store
+	hook atomic.Pointer[func(runID string)]
+	fail atomic.Bool
+}
+
+func (s *startHookStore) running(id string) {
+	if f := s.hook.Load(); f != nil {
+		(*f)(id)
+	}
+}
+
+func (s *startHookStore) CreateRun(ctx context.Context, sessionID string, identity store.RunIdentity) (store.Run, error) {
+	run, err := s.Store.CreateRun(ctx, sessionID, identity)
+	if err == nil && store.WalkTeam(run.AgentID) != "" {
+		s.running(run.ID)
+	}
+	return run, err
+}
+
+func (s *startHookStore) CreateWalkInGroup(ctx context.Context, identity store.RunIdentity, req store.WalkPlaceRequest) (store.WalkPlaced, error) {
+	placed, err := s.Store.CreateWalkInGroup(ctx, identity, req)
+	if err == nil && placed.Holder == "" && placed.Run.Status == store.RunRunning {
+		s.running(placed.Run.ID)
+	}
+	return placed, err
+}
+
+func (s *startHookStore) StartWalkInGroup(ctx context.Context, runID string, identity store.RunIdentity) (store.Run, error) {
+	if s.fail.Load() {
+		s.running(runID)
+		return store.Run{}, errors.New("the store is away")
+	}
+	run, err := s.Store.StartWalkInGroup(ctx, runID, identity)
+	if err == nil {
+		s.running(run.ID)
+	}
+	return run, err
+}
+
 type queueHarness struct {
 	t     *testing.T
 	path  string
+	hooks *startHookStore // the server's view of st
 	srv   *Server
 	st    store.Store
 	prov  *stepProvider
@@ -179,8 +224,8 @@ func (h *queueHarness) boot() {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	h.st, h.prov = st, &stepProvider{}
-	h.srv = New(cfg, &stubResolver{p: h.prov}, []tools.Tool{}, concurrency.New(64, 4, time.Second), st)
+	h.st, h.hooks, h.prov = st, &startHookStore{Store: st}, &stepProvider{}
+	h.srv = New(cfg, &stubResolver{p: h.prov}, []tools.Tool{}, concurrency.New(64, 4, time.Second), h.hooks)
 	h.srv.SetSteerRegistry(steer.NewRegistry(0))
 	h.srv.SetTeamDefTool(&builtin.TeamDef{Store: st, Board: h.board})
 	h.runQueue()
@@ -198,13 +243,8 @@ func (h *queueHarness) shutdown() {
 	h.stop()
 	for _, r := range h.walks() {
 		if !store.IsTerminalRunStatus(r.Status) {
-			// Asked until it ends: a walk whose turn just came is running in the
-			// store before the server can cancel it, and a cancel between the two
-			// finds nothing to stop.
-			waitFor(h.t, "walk "+r.ID+" to end", func() bool {
-				_, _, _ = h.srv.CancelTurn(tenantOperatorCtx("acme"), r.ID, "test cleanup")
-				return store.IsTerminalRunStatus(h.get(r.ID).Status)
-			})
+			_, _, _ = h.srv.CancelTurn(tenantOperatorCtx("acme"), r.ID, "test cleanup")
+			h.ended(r.ID)
 		}
 	}
 	_ = h.st.Close()
@@ -508,6 +548,87 @@ func TestWalkQueue_ACancelledWaitingWalkNeverStartsAndItsRunEndSaysSo(t *testing
 	h.settle()
 	if got := h.prov.startedNow(); !slices.Equal(got, []string{"w0"}) {
 		t.Errorf("started %v, want only w0", got)
+	}
+}
+
+// A walk's row says running a moment before the server holds the walk. A cancel
+// in that moment was refused as not in flight, and the walk ran on.
+func TestWalkStart_ACancelWhileItStartsEndsIt(t *testing.T) {
+	bob := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate}})
+	ownerCancel := func(h *queueHarness, id string) (bool, error) {
+		stopped, _, err := h.srv.CancelTurn(queueAlice(), id, "not needed")
+		return stopped, err
+	}
+	for _, tc := range []struct {
+		name   string
+		queued bool // its turn comes, where it otherwise starts at once
+		team   string
+		fail   bool // the store refuses the start, and the walk stays queued
+		cancel func(h *queueHarness, id string) (bool, error)
+		runsOn bool
+	}{
+		{name: "a walk whose turn came", queued: true, team: groupTeam(""), cancel: ownerCancel},
+		{name: "a walk let in at once", team: groupTeam(""), cancel: ownerCancel},
+		{name: "a walk of no group", team: soloTeam, cancel: ownerCancel},
+		{name: "by another replica, which asked about the caller", queued: true, team: groupTeam(""),
+			cancel: func(h *queueHarness, id string) (bool, error) { return h.srv.stopLocalWalk(id, "not needed"), nil }},
+		{name: "by the schedule that started it", team: soloTeam,
+			cancel: func(h *queueHarness, id string) (bool, error) {
+				return h.srv.CancelScheduledRun(context.Background(), id, "not needed")
+			}},
+		{name: "a start that fails", queued: true, team: groupTeam(""), fail: true,
+			cancel: func(h *queueHarness, id string) (bool, error) { return h.srv.stopLocalWalk(id, "not needed"), nil }},
+		{name: "by a member it does not belong to", team: soloTeam, runsOn: true,
+			cancel: func(h *queueHarness, id string) (bool, error) {
+				stopped, _, err := h.srv.CancelTurn(bob, id, "mine")
+				if !errors.Is(err, connector.ErrRunNotInFlight) {
+					return stopped, fmt.Errorf("bob's cancel = %v, want ErrRunNotInFlight", err)
+				}
+				return !stopped, nil
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newQueueHarness(t, 1)
+			seedTenantTeam(t, h.st, "acme", "dev", tc.team)
+			if tc.queued {
+				h.start("dev", "w0", store.RunRunning)
+			}
+			var once sync.Once
+			cancelled := make(chan error, 1)
+			hook := func(id string) {
+				once.Do(func() {
+					ok, err := tc.cancel(h, id)
+					if err == nil && !ok {
+						err = errors.New("nothing was stopped")
+					}
+					cancelled <- err
+				})
+			}
+			h.hooks.fail.Store(tc.fail)
+			h.hooks.hook.Store(&hook)
+			_, out := h.run("dev", "w1", detached)
+			if tc.queued {
+				h.prov.release("w0")
+			}
+			select {
+			case err := <-cancelled:
+				if err != nil {
+					t.Fatalf("cancel while the walk starts: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the walk did not start")
+			}
+			if tc.runsOn {
+				waitFor(t, "w1's member to start", func() bool { return slices.Contains(h.prov.startedNow(), "w1") })
+				return
+			}
+			if run := h.ended(out.RunID); run.Status != store.RunCancelled || run.StopReason != "not needed" {
+				t.Errorf("walk = %s %q, want cancelled with the reason", run.Status, run.StopReason)
+			}
+			if slices.Contains(h.prov.startedNow(), "w1") {
+				t.Error("its member called the model")
+			}
+		})
 	}
 }
 

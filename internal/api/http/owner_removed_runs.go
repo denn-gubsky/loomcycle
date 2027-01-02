@@ -12,7 +12,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
-	"github.com/denn-gubsky/loomcycle/internal/cancel"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -337,8 +336,7 @@ func (s *Server) pruneOwnerRemovedCancels() {
 // of it and the agent ids of the runs below it that went with it.
 func (s *Server) endRemovedOwnerRun(ctx context.Context, run store.Run, reason string) (removedRunOutcome, []string) {
 	// A team walk live here is stopped as its cancel stops it.
-	if e, ok := s.walks.get(run.ID); ok {
-		e.cancel(cancel.CauseWithReason(reason))
+	if s.walks.stop(run.ID, reason) {
 		return runEnded, nil
 	}
 	// Live here: by run, so an agent id that names another run now is never
