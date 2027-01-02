@@ -16,14 +16,15 @@ import (
 )
 
 // floodProvider's turn is text without end: more than any flow-control window
-// between a server and a client that does not read.
+// between a server and a client that does not read. Its messages are small: a
+// stalled Send is given longer for a larger one (streamwrite.Allowance).
 type floodProvider struct{ openTurnProvider }
 
 func (floodProvider) Call(ctx context.Context, _ providers.Request) (<-chan providers.Event, error) {
 	ch := make(chan providers.Event)
 	go func() {
 		defer close(ch)
-		text := strings.Repeat("a word or two, ", (64<<10)/15)
+		text := strings.Repeat("a word or two, ", (4<<10)/15)
 		for {
 			select {
 			case ch <- providers.Event{Type: providers.EventText, Text: text}:

@@ -91,7 +91,9 @@ func openUnmigrated(path, pragmas string) (*Store, string, error) {
 	// SQLITE_BUSY storms; one writer + a few readers is plenty for v0.3.
 	db.SetMaxOpenConns(8)
 	db.SetMaxIdleConns(4)
-	db.SetConnMaxIdleTime(5 * time.Minute)
+	if path != ":memory:" { // that database is gone with its last connection
+		db.SetConnMaxIdleTime(5 * time.Minute)
+	}
 
 	return &Store{db: db, writeGate: make(chan struct{}, 1)}, dsn, nil
 }

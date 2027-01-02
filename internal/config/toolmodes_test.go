@@ -1,7 +1,7 @@
 package config
 
 import (
-	"strings"
+	"reflect"
 	"testing"
 )
 
@@ -23,41 +23,25 @@ func TestLoad_RefusesAMalformedToolMode(t *testing.T) {
 		{"a tool not in tools", "[Path]", "{Document: read}", []string{"tool_modes.Document", "not in tools"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := loadYAMLString(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-agents:
-  reader:
-    model: claude-sonnet-4-6
-    tools: `+tc.tools+`
-    tool_modes: `+tc.modes+`
-`)
-			if err == nil {
-				t.Fatal("expected the load to be refused")
-			}
-			for _, want := range append([]string{`"reader"`}, tc.want...) {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error does not mention %q: %v", want, err)
-				}
-			}
+			refuseYAML(t, yamlDefaults+"agents:\n  reader:\n    tools: "+tc.tools+"\n    tool_modes: "+tc.modes+"\n", append(tc.want, `"reader"`)...)
 		})
 	}
 }
 
+// Both modes reach the agent as written; no_delete (WP-5 part A) is for the
+// tools that hold something to delete.
 func TestLoad_ToolModesReachTheAgent(t *testing.T) {
-	cfg, err := loadYAMLString(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-agents:
-  reader:
-    model: claude-sonnet-4-6
-    tools: [Document, Path]
-    tool_modes: {Document: read, Path: read}
+	cfg := mustLoadYAML(t, yamlDefaults+`agents:
+  reader: { tools: [Document, Path], tool_modes: {Document: read, Path: read} }
+  keeper: { tools: [Document, Memory], tool_modes: {Document: no_delete, Memory: no_delete} }
 `)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	got := cfg.Agents["reader"].ToolModes
-	if got["Document"] != ToolModeRead || got["Path"] != ToolModeRead || len(got) != 2 {
-		t.Fatalf("tool_modes = %v, want Document and Path read", got)
+	for name, want := range map[string]map[string]string{
+		"reader": {"Document": ToolModeRead, "Path": ToolModeRead},
+		"keeper": {"Document": ToolModeNoDelete, "Memory": ToolModeNoDelete},
+	} {
+		if got := cfg.Agents[name].ToolModes; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s tool_modes = %v, want %v", name, got, want)
+		}
 	}
 }
 
@@ -67,26 +51,6 @@ func TestValidateToolModes_GrantFollowsTheToolsGlob(t *testing.T) {
 	}
 	if err := ValidateToolModes(nil, nil); err != nil {
 		t.Fatalf("absent tool_modes refused: %v", err)
-	}
-}
-
-// no_delete (WP-5 part A) is accepted on Document and Memory and reaches the
-// agent as written.
-func TestLoad_NoDeleteModeReachesTheAgent(t *testing.T) {
-	cfg, err := loadYAMLString(t, `
-defaults: { provider: anthropic, model: claude-sonnet-4-6 }
-agents:
-  keeper:
-    model: claude-sonnet-4-6
-    tools: [Document, Memory]
-    tool_modes: {Document: no_delete, Memory: no_delete}
-`)
-	if err != nil {
-		t.Fatalf("load: %v", err)
-	}
-	got := cfg.Agents["keeper"].ToolModes
-	if got["Document"] != ToolModeNoDelete || got["Memory"] != ToolModeNoDelete || len(got) != 2 {
-		t.Fatalf("tool_modes = %v, want Document and Memory no_delete", got)
 	}
 }
 
