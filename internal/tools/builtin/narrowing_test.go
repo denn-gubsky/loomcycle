@@ -2,7 +2,7 @@ package builtin
 
 import (
 	"reflect"
-	"sort"
+	"slices"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -26,55 +26,73 @@ func TestNarrowHostsNilPassThrough(t *testing.T) {
 	}
 }
 
-// Intersect-only invariant: caller asks for hosts not in the operator
-// list — those entries are silently dropped from the effective list.
-// Caller can SHRINK; never widen.
-func TestNarrowHostsCannotWidenOperatorList(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"allowed.example"}}
-	caller := []string{"allowed.example", "EVIL.example"}
+// What an HTTP tool may reach after the caller's list is applied to the
+// operator's. By default the two intersect: the operator's list is the floor, so
+// a caller can only shrink it. With a caller-authoritative server the caller's
+// list replaces it, in the caller's order, and a caller that names nobody falls
+// back to the operator's.
+func TestNarrowHosts_CallerListAgainstTheOperators(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		operator, private []string
+		caller            []string
+		authoritative     bool
+		want              []string
+	}{
+		{name: "intersect: a host the operator does not list is dropped",
+			operator: []string{"allowed.example"}, caller: []string{"allowed.example", "EVIL.example"},
+			want: []string{"allowed.example"}},
+		// "*" allows all only in the OPERATOR's list. From a caller it matches
+		// nothing there, so it is dropped and the run reaches nobody.
+		{name: "intersect: a caller's * does not widen",
+			operator: []string{"acme.com"}, caller: []string{"*"}},
+		{name: "intersect: a caller narrows the operator's *",
+			operator: []string{"*"}, caller: []string{"linkedin.com"}, want: []string{"linkedin.com"}},
+		// Empty, not nil: the caller named nobody.
+		{name: "intersect: an empty caller list denies all",
+			operator: []string{"a.example"}, caller: []string{}},
+		// An earlier draft returned the caller's list here, which let a request
+		// reach any host of a server whose operator had set none (deny-all).
+		{name: "intersect: an operator without a list stays deny-all",
+			caller: []string{"evil.example", "anywhere.example"}},
+		{name: "intersect: loopback is stripped even when the operator lists it",
+			operator: []string{"localhost", "example.com"}, caller: []string{"localhost", "127.0.0.1", "example.com"},
+			want: []string{"example.com"}},
 
-	out := NarrowHosts([]tools.Tool{op}, caller, "", false)
-	wrapped, ok := out[0].(*HTTP)
-	if !ok {
-		t.Fatalf("expected *HTTP, got %T", out[0])
-	}
-	got := append([]string(nil), wrapped.HostAllowlist...)
-	sort.Strings(got)
-	want := []string{"allowed.example"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("intersection = %v, want %v (caller cannot widen operator list)", got, want)
-	}
-	// Operator instance must be untouched (no shared-state mutation).
-	if !reflect.DeepEqual(op.HostAllowlist, []string{"allowed.example"}) {
-		t.Errorf("wrapper mutated the operator's HTTP instance: %v", op.HostAllowlist)
-	}
-}
-
-// Security invariant for the "*" allow-all sentinel: a CALLER passing "*"
-// must NOT widen a specific operator floor. intersectHosts keeps a caller
-// entry only if it matches the operator list; "*" matches "acme.com" under
-// neither exact nor suffix nor the sentinel rule (the sentinel fires only
-// when the OPERATOR list contains "*"), so caller "*" is dropped → empty →
-// deny-all. This is the "operator's static list is the floor" invariant.
-func TestNarrowHostsCallerWildcardCannotWidenFloor(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"acme.com"}}
-	out := NarrowHosts([]tools.Tool{op}, []string{"*"}, "", false)
-	wrapped := out[0].(*HTTP)
-	if len(wrapped.HostAllowlist) != 0 {
-		t.Errorf("caller %q against operator floor %v must not widen; got %v", "*", op.HostAllowlist, wrapped.HostAllowlist)
-	}
-}
-
-// The complement: when the OPERATOR floor is "*" (allow-all), a caller can
-// still narrow to a specific host — that host survives the intersection
-// because hostAllowed(host, ["*"]) is true.
-func TestNarrowHostsOperatorWildcardFloorLetsCallerNarrow(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"*"}}
-	out := NarrowHosts([]tools.Tool{op}, []string{"linkedin.com"}, "", false)
-	wrapped := out[0].(*HTTP)
-	want := []string{"linkedin.com"}
-	if !reflect.DeepEqual(wrapped.HostAllowlist, want) {
-		t.Errorf("operator %q floor should let caller narrow; got %v, want %v", "*", wrapped.HostAllowlist, want)
+		{name: "authoritative: the caller's list replaces the operator's",
+			operator: []string{"operator-only.example"}, caller: []string{"caller-wide.example", "another.example"},
+			authoritative: true, want: []string{"caller-wide.example", "another.example"}},
+		{name: "authoritative: no caller list falls back",
+			operator: []string{"operator-only.example"}, authoritative: true, want: []string{"operator-only.example"}},
+		// Unlike intersect mode, where an empty list denies all.
+		{name: "authoritative: an empty caller list falls back",
+			operator: []string{"operator-only.example"}, caller: []string{}, authoritative: true,
+			want: []string{"operator-only.example"}},
+		{name: "authoritative: loopback is stripped",
+			operator: []string{"some.example"}, caller: []string{"localhost", "127.0.0.1", "real.example"},
+			authoritative: true, want: []string{"real.example"}},
+		{name: "authoritative: a list of loopback only falls back",
+			operator: []string{"operator-only.example"}, caller: []string{"localhost", "127.0.0.1"},
+			authoritative: true, want: []string{"operator-only.example"}},
+		{name: "authoritative: loopback only, and the operator lists nobody",
+			caller: []string{"localhost", "127.0.0.1"}, authoritative: true},
+		// A consumer on the same host is called back at localhost when the
+		// operator opted in to it.
+		{name: "authoritative: loopback the operator opted in to is kept",
+			private: []string{"localhost", "127.0.0.1"}, caller: []string{"localhost", "127.0.0.1"},
+			authoritative: true, want: []string{"localhost", "127.0.0.1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			op := &HTTP{HostAllowlist: slices.Clone(tc.operator), PrivateHostAllowlist: tc.private}
+			got := NarrowHosts([]tools.Tool{op}, tc.caller, "", tc.authoritative)[0].(*HTTP)
+			if !slices.Equal(got.HostAllowlist, tc.want) {
+				t.Errorf("reaches %v, want %v", got.HostAllowlist, tc.want)
+			}
+			// The operator's tool is shared by every run.
+			if !slices.Equal(op.HostAllowlist, tc.operator) {
+				t.Errorf("the operator's own tool was changed to %v", op.HostAllowlist)
+			}
+		})
 	}
 }
 
@@ -106,59 +124,31 @@ func TestNarrowHostsWebFetchInheritsNarrowing(t *testing.T) {
 	}
 }
 
-// WebSearch.AllowedHosts is set to (HTTP-floor ∩ caller); FilterMode
-// defaults to drop when narrowing. The HTTP tool in the run's slice
-// supplies the operator floor — this matches the actual reachability
-// (WebFetch, which shares HTTP, is what the model uses to follow up).
-func TestNarrowHostsWebSearchDropDefault(t *testing.T) {
-	httpTool := &HTTP{HostAllowlist: []string{"x.example", "y.example"}}
-	ws := &WebSearch{}
-	out := NarrowHosts([]tools.Tool{httpTool, ws}, []string{"x.example"}, "", false)
-	// out[0] is the wrapped HTTP, out[1] is the wrapped WebSearch.
-	wrapped := out[1].(*WebSearch)
-	if wrapped == ws {
-		t.Errorf("WebSearch wrapper should be a value copy")
-	}
-	if !reflect.DeepEqual(wrapped.AllowedHosts, []string{"x.example"}) {
-		t.Errorf("AllowedHosts = %v, want [x.example] (HTTP floor ∩ caller)", wrapped.AllowedHosts)
-	}
-	if wrapped.FilterMode != WebSearchFilterDrop {
-		t.Errorf("FilterMode = %q, want %q (default when narrowing)", wrapped.FilterMode, WebSearchFilterDrop)
-	}
-}
-
-func TestNarrowHostsWebSearchKeepExplicit(t *testing.T) {
-	httpTool := &HTTP{HostAllowlist: []string{"x.example"}}
-	ws := &WebSearch{}
-	out := NarrowHosts([]tools.Tool{httpTool, ws}, []string{"x.example"}, WebSearchFilterKeep, false)
-	wrapped := out[1].(*WebSearch)
-	if wrapped.FilterMode != WebSearchFilterKeep {
-		t.Errorf("FilterMode = %q, want %q", wrapped.FilterMode, WebSearchFilterKeep)
-	}
-}
-
-// Security parity: a WebSearch in a run with NO HTTP tool has no floor,
-// so the per-request narrowing produces an empty result list.
-// Symmetric with HTTP's deny-all default — a caller can't widen what
-// isn't there. The model couldn't fetch anything anyway (no WebFetch),
-// so this is the right answer.
-func TestNarrowHostsWebSearchWithoutHTTPGetsEmpty(t *testing.T) {
-	ws := &WebSearch{}
-	out := NarrowHosts([]tools.Tool{ws}, []string{"x.example"}, "", false)
-	wrapped := out[0].(*WebSearch)
-	if len(wrapped.AllowedHosts) != 0 {
-		t.Errorf("WebSearch with no HTTP floor must produce empty allowed list; got %v", wrapped.AllowedHosts)
-	}
-}
-
-// Empty caller slice (NOT nil) means deny-all. The wrapped HTTP gets
-// an empty allowlist; the existing HTTP refusal path takes over.
-func TestNarrowHostsEmptyCallerDeniesAll(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"a.example"}}
-	out := NarrowHosts([]tools.Tool{op}, []string{}, "", false)
-	wrapped := out[0].(*HTTP)
-	if len(wrapped.HostAllowlist) != 0 {
-		t.Errorf("empty caller should produce empty allowlist; got %v", wrapped.HostAllowlist)
+// WebSearch shows the hosts the run can follow up on, so its operator list is
+// the HTTP tool's. A run without an HTTP tool has none, and is shown nothing: a
+// caller cannot widen what is not there.
+func TestNarrowHosts_WebSearchTakesTheHTTPToolsHosts(t *testing.T) {
+	http := &HTTP{HostAllowlist: []string{"x.example", "y.example"}}
+	for _, tc := range []struct {
+		name, mode, wantMode string
+		others               []tools.Tool
+		want                 []string
+	}{
+		{"filtered by default", "", WebSearchFilterDrop, []tools.Tool{http}, []string{"x.example"}},
+		{"kept when asked", WebSearchFilterKeep, WebSearchFilterKeep, []tools.Tool{http}, []string{"x.example"}},
+		{"no HTTP tool", "", WebSearchFilterDrop, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := &WebSearch{}
+			out := NarrowHosts(append(slices.Clone(tc.others), ws), []string{"x.example"}, tc.mode, false)
+			got := out[len(out)-1].(*WebSearch)
+			if got.AllowedHosts == nil || !slices.Equal(got.AllowedHosts, tc.want) || got.FilterMode != tc.wantMode {
+				t.Errorf("hosts %#v mode %q, want %v mode %q", got.AllowedHosts, got.FilterMode, tc.want, tc.wantMode)
+			}
+			if ws.AllowedHosts != nil {
+				t.Errorf("the operator's own tool was changed to %v", ws.AllowedHosts)
+			}
+		})
 	}
 }
 
@@ -173,24 +163,6 @@ func TestNarrowHostsLeavesUnrelatedToolsAlone(t *testing.T) {
 	}
 	if out[0] != r || out[1] != w || out[2] != b {
 		t.Errorf("non-network tools must pass through by reference")
-	}
-}
-
-// Critical security invariant: an operator with no static allowlist
-// (HostAllowlist nil/empty) is in deny-all mode at the HTTP layer.
-// A caller supplying allowed_hosts MUST NOT be able to override that
-// deny-all by passing arbitrary hosts. This was a real BLOCKING bug
-// in an earlier draft — intersectHosts naively returned the caller's
-// list when operator was empty, letting a request to evil.com slip
-// through any deny-all-by-default deployment. Empirical proof:
-// reverting intersectHosts' empty-operator branch back to
-// `append([]string(nil), caller...)` makes this test fail.
-func TestNarrowHostsOperatorEmptyForcesDenyAll(t *testing.T) {
-	op := &HTTP{HostAllowlist: nil} // operator has not set an allowlist
-	out := NarrowHosts([]tools.Tool{op}, []string{"evil.example", "anywhere.example"}, "", false)
-	wrapped := out[0].(*HTTP)
-	if len(wrapped.HostAllowlist) != 0 {
-		t.Errorf("operator deny-all must override caller; got allowlist %v, want empty", wrapped.HostAllowlist)
 	}
 }
 
@@ -337,28 +309,6 @@ func TestStripLocalhostAliasesExempt(t *testing.T) {
 	}
 }
 
-// End-to-end Phase B semantics: caller supplies allowed_hosts:
-// ["localhost", "127.0.0.1"], operator has PrivateHostAllowlist with
-// the same entries, CALLER_AUTHORITATIVE=true. Result: the wrapped
-// HTTP tool gets HostAllowlist=["localhost","127.0.0.1"] (preserved
-// through the strip) — making jobs-search-agent's localhost callback
-// reachable.
-func TestNarrowHostsPhaseBLocalhostCallback(t *testing.T) {
-	httpTool := &HTTP{
-		HostAllowlist:        nil, // operator opts out of static list
-		PrivateHostAllowlist: []string{"localhost", "127.0.0.1"},
-	}
-	caller := []string{"localhost", "127.0.0.1"}
-	out := NarrowHosts([]tools.Tool{httpTool}, caller, "", true)
-	wrapped := out[0].(*HTTP)
-	got := append([]string(nil), wrapped.HostAllowlist...)
-	sort.Strings(got)
-	want := []string{"127.0.0.1", "localhost"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Phase B localhost callback: got HostAllowlist=%v, want %v", got, want)
-	}
-}
-
 // Reviewer-flagged edge case: agent allowed WebFetch but NOT a
 // standalone HTTP. WebFetch wraps an inner *HTTP that carries the
 // same operator-configured PrivateHostAllowlist. Without unwrapping
@@ -380,120 +330,6 @@ func TestNarrowHostsWebFetchOnlyHonoursPrivateAllowlist(t *testing.T) {
 	if !reflect.DeepEqual(wrapped.HTTP.HostAllowlist, []string{"localhost"}) {
 		t.Errorf("WebFetch-only run should preserve operator-exempt localhost; got %v", wrapped.HTTP.HostAllowlist)
 	}
-}
-
-// Inverse: same setup but operator did NOT set PrivateHostAllowlist.
-// Caller's loopback entries get stripped; in CALLER_AUTHORITATIVE mode
-// that empties the caller list which falls back to operator's static
-// (also empty) → effectively deny-all. This is the v0.3.4 default
-// behaviour we want to preserve when the operator hasn't opted in.
-func TestNarrowHostsLocalhostStrippedWhenNoPrivateAllowlist(t *testing.T) {
-	httpTool := &HTTP{
-		HostAllowlist:        nil,
-		PrivateHostAllowlist: nil, // operator did NOT opt in
-	}
-	caller := []string{"localhost", "127.0.0.1"}
-	out := NarrowHosts([]tools.Tool{httpTool}, caller, "", true)
-	wrapped := out[0].(*HTTP)
-	if len(wrapped.HostAllowlist) != 0 {
-		t.Errorf("without PrivateHostAllowlist, all loopback should strip and fall back to operator's empty list; got %v", wrapped.HostAllowlist)
-	}
-}
-
-// ─── Caller-authoritative mode + iii fallback ─────────────────────────
-
-// CALLER_AUTHORITATIVE + caller has hosts → caller's list replaces
-// operator's HostAllowlist on every network tool. Operator's list is
-// NOT intersected. Order assertion is exact (no sort) so a future
-// internal sort/dedupe inside replaceHostsInTools would surface as a
-// test failure — caller-supplied order is part of the contract.
-func TestNarrowHostsAuthoritativeReplacesOperator(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"operator-only.example"}}
-	caller := []string{"caller-wide.example", "another.example"}
-	out := NarrowHosts([]tools.Tool{op}, caller, "", true)
-	wrapped := out[0].(*HTTP)
-	if !reflect.DeepEqual(wrapped.HostAllowlist, caller) {
-		t.Errorf("authoritative replace = %v, want %v exactly (caller's order preserved)", wrapped.HostAllowlist, caller)
-	}
-	// Operator's instance must be untouched.
-	if !reflect.DeepEqual(op.HostAllowlist, []string{"operator-only.example"}) {
-		t.Errorf("operator instance mutated: %v", op.HostAllowlist)
-	}
-}
-
-// assertOperatorFallback checks the semantic invariant of option (iii):
-// the wrapped tool's HostAllowlist matches the operator's, AND the
-// operator's instance was NOT mutated. Catches both "tool dropped
-// the operator's list" regressions AND "tool mutated operator's
-// shared slice" regressions. Doesn't depend on the implementation
-// detail of "is the same pointer returned".
-func assertOperatorFallback(t *testing.T, out tools.Tool, op *HTTP, originalOpHosts []string) {
-	t.Helper()
-	wrapped, ok := out.(*HTTP)
-	if !ok {
-		t.Fatalf("expected *HTTP, got %T", out)
-	}
-	if !reflect.DeepEqual(wrapped.HostAllowlist, op.HostAllowlist) {
-		t.Errorf("wrapped HostAllowlist = %v, want operator's %v", wrapped.HostAllowlist, op.HostAllowlist)
-	}
-	// Operator instance must not have been mutated.
-	if !reflect.DeepEqual(op.HostAllowlist, originalOpHosts) {
-		t.Errorf("operator instance mutated: HostAllowlist now %v, was %v", op.HostAllowlist, originalOpHosts)
-	}
-}
-
-// CALLER_AUTHORITATIVE + caller is nil → option (iii): fall back to
-// operator's static list. Tools pass through unchanged so each one's
-// existing HostAllowlist applies.
-func TestNarrowHostsAuthoritativeNilFallsBackToOperator(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"operator-only.example"}}
-	originalHosts := append([]string(nil), op.HostAllowlist...)
-	out := NarrowHosts([]tools.Tool{op}, nil, "", true)
-	assertOperatorFallback(t, out[0], op, originalHosts)
-}
-
-// CALLER_AUTHORITATIVE + caller is empty → also falls back to
-// operator (the user's option (iii) explicit choice — different from
-// INTERSECT mode where empty caller means deny-all).
-func TestNarrowHostsAuthoritativeEmptyFallsBackToOperator(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"operator-only.example"}}
-	originalHosts := append([]string(nil), op.HostAllowlist...)
-	out := NarrowHosts([]tools.Tool{op}, []string{}, "", true)
-	assertOperatorFallback(t, out[0], op, originalHosts)
-}
-
-// Localhost-strip applies in BOTH modes. Caller passing localhost
-// aliases sees them removed before policy evaluation.
-func TestNarrowHostsStripsLocalhostFromCallerInAuthoritativeMode(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"some.example"}}
-	caller := []string{"localhost", "127.0.0.1", "real.example"}
-	out := NarrowHosts([]tools.Tool{op}, caller, "", true)
-	wrapped := out[0].(*HTTP)
-	if !reflect.DeepEqual(wrapped.HostAllowlist, []string{"real.example"}) {
-		t.Errorf("authoritative mode should strip localhost from caller; got %v", wrapped.HostAllowlist)
-	}
-}
-
-func TestNarrowHostsStripsLocalhostFromCallerInIntersectMode(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"localhost", "example.com"}} // operator should have stripped at startup, but if it didn't:
-	caller := []string{"localhost", "127.0.0.1", "example.com"}
-	out := NarrowHosts([]tools.Tool{op}, caller, "", false)
-	wrapped := out[0].(*HTTP)
-	got := append([]string(nil), wrapped.HostAllowlist...)
-	sort.Strings(got)
-	if !reflect.DeepEqual(got, []string{"example.com"}) {
-		t.Errorf("intersect mode should strip localhost from caller; got %v", got)
-	}
-}
-
-// In authoritative mode + caller-only-loopback (becomes empty after
-// strip), behaviour equals empty-caller → fall back to operator.
-func TestNarrowHostsAuthoritativeAllLoopbackBecomesFallback(t *testing.T) {
-	op := &HTTP{HostAllowlist: []string{"operator-only.example"}}
-	originalHosts := append([]string(nil), op.HostAllowlist...)
-	caller := []string{"localhost", "127.0.0.1"} // all stripped
-	out := NarrowHosts([]tools.Tool{op}, caller, "", true)
-	assertOperatorFallback(t, out[0], op, originalHosts)
 }
 
 // TestNarrowHosts_NarrowsFileTransferBackend: the File tool's download and

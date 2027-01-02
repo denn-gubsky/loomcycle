@@ -31,40 +31,35 @@ func braveWS(t *testing.T, endpoint, hostKey string) *WebSearch {
 	}
 }
 
-func TestWebSearchRefusesWhenUnconfigured(t *testing.T) {
-	s := &WebSearch{} // nil registry
-	res, err := s.Execute(context.Background(), json.RawMessage(`{"query":"x"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "not configured") {
-		t.Errorf("expected not-configured refusal, got %q", res.Text)
-	}
-}
-
-func TestWebSearchRefusesWithoutKey(t *testing.T) {
+// braveAnswers serves body as every answer of a fake Brave and returns the
+// server's address.
+func braveAnswers(t *testing.T, status int, body string) string {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"web":{"results":[]}}`)
+		w.WriteHeader(status)
+		fmt.Fprint(w, body)
 	}))
-	defer srv.Close()
-	s := braveWS(t, srv.URL, "") // configured, but no operator key + no tenant cred
-	res, err := s.Execute(context.Background(), json.RawMessage(`{"query":"x"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "no keyable") {
-		t.Errorf("expected no-keyable refusal, got %q", res.Text)
-	}
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
-func TestWebSearchRefusesEmptyQuery(t *testing.T) {
-	s := &WebSearch{} // the empty-query check precedes the registry check
-	res, err := s.Execute(context.Background(), json.RawMessage(`{"query":"   "}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "query") {
-		t.Errorf("expected query-required, got %q", res.Text)
+func TestWebSearch_RefusalsNameTheirCause(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, mentions string
+		tool                  *WebSearch
+	}{
+		{"no provider configured", "x", "not configured", &WebSearch{}},
+		// Checked before the providers, so an unconfigured tool says it too.
+		{"blank query", "   ", "query", &WebSearch{}},
+		{"provider with no operator key and no tenant credential", "x", "no keyable",
+			braveWS(t, braveAnswers(t, 200, `{"web":{"results":[]}}`), "")},
+		// Surfaced after the fallback circuit has used up the cascade.
+		{"every provider failed", "x", "429", braveWS(t, braveAnswers(t, 429, `{"error":"slow down"}`), "k")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]string{"query": tc.query})
+			wantRefused(t, execDef(t, tc.tool, context.Background(), string(body)), tc.name, tc.mentions)
+		})
 	}
 }
 
@@ -196,132 +191,35 @@ func TestWebSearchTruncatesLongSnippet(t *testing.T) {
 	}
 }
 
-// A provider error is surfaced (after the fallback circuit exhausts the cascade).
-func TestWebSearchSurfacesUpstreamError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(429)
-		fmt.Fprint(w, `{"error":"slow down"}`)
-	}))
-	defer srv.Close()
-
-	s := braveWS(t, srv.URL, "k")
-	body, _ := json.Marshal(map[string]string{"query": "x"})
-	res, err := s.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "429") {
-		t.Errorf("expected 429 surfaced, got %q", res.Text)
-	}
-}
-
-// Per-run host narrowing — drop mode (default when AllowedHosts is set).
-func TestWebSearchAllowedHostsDropMode(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"web":{"results":[
-			{"title":"A","url":"https://allowed.example/a","description":"da"},
-			{"title":"B","url":"https://blocked.example/b","description":"db"},
-			{"title":"C","url":"https://api.allowed.example/c","description":"dc"}
-		]}}`)
-	}))
-	defer srv.Close()
-
-	s := braveWS(t, srv.URL, "k")
-	s.AllowedHosts = []string{"allowed.example"} // FilterMode unset → drop
-	body, _ := json.Marshal(map[string]string{"query": "x"})
-	res, err := s.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected error: %q", res.Text)
-	}
-	if strings.Contains(res.Text, "blocked.example") {
-		t.Errorf("blocked host leaked into results: %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "allowed.example/a") || !strings.Contains(res.Text, "allowed.example/c") {
-		t.Errorf("allowed hosts missing: %q", res.Text)
-	}
-	if !strings.HasPrefix(res.Text, "[1]") {
-		t.Errorf("first result should be [1]; got prefix %q", res.Text[:min(len(res.Text), 50)])
-	}
-	if !strings.Contains(res.Text, "[2] C") {
-		t.Errorf("second result should be [2] C; got %q", res.Text)
-	}
-	if strings.Contains(res.Text, "[3]") {
-		t.Errorf("indices should renumber; saw [3] in %q", res.Text)
-	}
-}
-
-// Per-run host narrowing — keep mode (caller filters downstream).
-func TestWebSearchAllowedHostsKeepMode(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"web":{"results":[
-			{"title":"A","url":"https://allowed.example/a","description":"da"},
-			{"title":"B","url":"https://blocked.example/b","description":"db"}
-		]}}`)
-	}))
-	defer srv.Close()
-
-	s := braveWS(t, srv.URL, "k")
-	s.AllowedHosts = []string{"allowed.example"}
-	s.FilterMode = WebSearchFilterKeep
-	body, _ := json.Marshal(map[string]string{"query": "x"})
-	res, err := s.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected error: %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "blocked.example") {
-		t.Errorf("keep mode should return non-matching results; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "allowed.example") {
-		t.Errorf("matching result missing in keep mode: %q", res.Text)
-	}
-}
-
-// AllowedHosts set, drop mode, ALL results filtered out → "no results".
-func TestWebSearchAllowedHostsDropAllFiltered(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"web":{"results":[
-			{"title":"A","url":"https://blocked.example/a","description":"d"}
-		]}}`)
-	}))
-	defer srv.Close()
-
-	s := braveWS(t, srv.URL, "k")
-	s.AllowedHosts = []string{"only.example"}
-	body, _ := json.Marshal(map[string]string{"query": "x"})
-	res, err := s.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected error: %q", res.Text)
-	}
-	if res.Text != "no results" {
-		t.Errorf("text = %q, want 'no results'", res.Text)
-	}
-}
-
-func TestWebSearchEmptyResults(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"web":{"results":[]}}`)
-	}))
-	defer srv.Close()
-
-	s := braveWS(t, srv.URL, "k")
-	body, _ := json.Marshal(map[string]string{"query": "obscure"})
-	res, err := s.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("empty results should not error; got %q", res.Text)
-	}
-	if res.Text != "no results" {
-		t.Errorf("text = %q, want 'no results'", res.Text)
+// The run's host allowlist filters the results, and what is left is numbered
+// from 1 without gaps.
+func TestWebSearch_AllowedHostsFilterTheResults(t *testing.T) {
+	url := braveAnswers(t, 200, `{"web":{"results":[
+		{"title":"A","url":"https://allowed.example/a","description":"da"},
+		{"title":"B","url":"https://blocked.example/b","description":"db"},
+		{"title":"C","url":"https://api.allowed.example/c","description":"dc"}
+	]}}`)
+	const (
+		a = " A — https://allowed.example/a\n   da"
+		b = " B — https://blocked.example/b\n   db"
+		c = " C — https://api.allowed.example/c\n   dc"
+	)
+	for _, tc := range []struct {
+		name, mode, url, want string
+		hosts                 []string
+	}{
+		{name: "dropped when no mode is set", hosts: []string{"allowed.example"}, url: url, want: "[1]" + a + "\n[2]" + c},
+		{name: "kept for a caller that filters downstream", hosts: []string{"allowed.example"}, mode: WebSearchFilterKeep,
+			url: url, want: "[1]" + a + "\n[2]" + b + "\n[3]" + c},
+		{name: "every result dropped", hosts: []string{"only.example"}, url: url, want: "no results"},
+		{name: "the provider found nothing", url: braveAnswers(t, 200, `{"web":{"results":[]}}`), want: "no results"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := braveWS(t, tc.url, "k")
+			s.AllowedHosts, s.FilterMode = tc.hosts, tc.mode
+			if res := execDef(t, s, context.Background(), `{"query":"x"}`); res.IsError || res.Text != tc.want {
+				t.Errorf("answer = %q (refused %v), want %q", res.Text, res.IsError, tc.want)
+			}
+		})
 	}
 }

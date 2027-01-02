@@ -235,28 +235,24 @@ func TestFileDownload_ChunkedIntoAWorkspacePastMaxBytesLeavesNothing(t *testing.
 	}
 }
 
-// A chunked download whose limit the workspace's quota cannot hold is
-// refused as over the quota, and leaves nothing.
-func TestFileDownload_ChunkedIntoAWorkspaceOverTheQuotaLeavesNothing(t *testing.T) {
-	f, _ := ioFixture(t, lifecycle.Limits{DiskQuotaBytes: 1000})
-	srv := chunkedServer(t, bytes.Repeat([]byte("q"), 100))
-	_, res := f.exec(t, f.ctx, map[string]any{"op": "download", "url": srv.URL + "/small.bin", "to": "workspace:w:small.bin", "max_bytes": 1001})
-	wantFileRefusal(t, "chunked download over quota", res, workspace.ClassOverQuota)
-	ls, res := f.exec(t, f.ctx, map[string]any{"op": "ls", "path": "workspace:w:", "recursive": true})
-	if res.IsError || len(ls["entries"].([]any)) != 0 {
-		t.Errorf("after a refused download the workspace holds %v %s", ls, res.Text)
-	}
-}
-
-// A download into a workspace over its quota is refused and leaves nothing.
 func TestFileDownload_IntoAWorkspaceOverTheQuotaLeavesNothing(t *testing.T) {
-	f, _ := ioFixture(t, lifecycle.Limits{DiskQuotaBytes: 1000})
-	srv, _ := countingServer(t, nil, bytes.Repeat([]byte("q"), 1500))
-	_, res := f.exec(t, f.ctx, map[string]any{"op": "download", "url": srv.URL + "/big.bin", "to": "workspace:w:big.bin"})
-	wantFileRefusal(t, "download over quota", res, workspace.ClassOverQuota)
-	ls, res := f.exec(t, f.ctx, map[string]any{"op": "ls", "path": "workspace:w:", "recursive": true})
-	if res.IsError || len(ls["entries"].([]any)) != 0 {
-		t.Errorf("after a refused download the workspace holds %v %s", ls, res.Text)
+	sized, _ := countingServer(t, nil, bytes.Repeat([]byte("q"), 1500))
+	chunked := chunkedServer(t, bytes.Repeat([]byte("q"), 100))
+	for name, in := range map[string]map[string]any{
+		"the response says it is too large": {"url": sized.URL + "/a.bin"},
+		// It names no length, so the limit is what the quota has to hold.
+		"a chunked response whose limit is too large": {"url": chunked.URL + "/a.bin", "max_bytes": 1001},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := ioFixture(t, lifecycle.Limits{DiskQuotaBytes: 1000})
+			in["op"], in["to"] = "download", "workspace:w:a.bin"
+			_, res := f.exec(t, f.ctx, in)
+			wantFileRefusal(t, "download", res, workspace.ClassOverQuota)
+			ls, res := f.exec(t, f.ctx, map[string]any{"op": "ls", "path": "workspace:w:", "recursive": true})
+			if res.IsError || len(ls["entries"].([]any)) != 0 {
+				t.Errorf("after a refused download the workspace holds %v %s", ls, res.Text)
+			}
+		})
 	}
 }
 

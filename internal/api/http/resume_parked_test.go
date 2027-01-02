@@ -3,7 +3,6 @@ package http
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -38,8 +37,7 @@ func parkedRunFixture(t *testing.T, interactive bool) (*Server, *httptest.Server
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
 	srv.SetSteerRegistry(steer.NewRegistry(0)) // parking IS blocking on this queue
-	ts := httptest.NewServer(srv.Mux())
-	t.Cleanup(ts.Close)
+	ts := memoryServer(t, srv.Mux())
 	stopDetachedOnCleanup(t, srv) // the resumed chat parks for input until cancelled
 
 	ctx := context.Background()
@@ -127,7 +125,7 @@ func TestResume_IdleInteractiveRunParksInsteadOfFailing(t *testing.T) {
 
 	// And it continues on the operator's next turn, through the endpoint an
 	// operator actually uses.
-	resp, err := http.Post(ts.URL+"/v1/runs/"+run.ID+"/input", "application/json",
+	resp, err := ts.Client().Post(ts.URL+"/v1/runs/"+run.ID+"/input", "application/json",
 		strings.NewReader(`{"text":"summarise what we said"}`))
 	if err != nil {
 		t.Fatalf("steer: %v", err)
@@ -228,7 +226,7 @@ func TestResume_ParkedRunCancelledWhileWaitingEndsCleanly(t *testing.T) {
 		return strings.Contains(runTranscriptText(t, srv.store, run.SessionID, run.ID), "awaiting_input")
 	})
 
-	resp, err := http.Post(ts.URL+"/v1/agents/"+run.AgentID+"/cancel", "application/json", strings.NewReader("{}"))
+	resp, err := ts.Client().Post(ts.URL+"/v1/agents/"+run.AgentID+"/cancel", "application/json", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}

@@ -348,8 +348,7 @@ func socketThroughServer(t *testing.T, f *exposureFixture, expires time.Time, re
 	s.exposures.socketRecheck = recheck
 	mux := http.NewServeMux()
 	mux.Handle(exposureRoutePattern, s.authMiddleware(http.HandlerFunc(s.handleWorkspaceExposure)))
-	ts := httptest.NewServer(mux)
-	t.Cleanup(ts.Close)
+	ts := memoryServer(t, mux)
 	return ts, st
 }
 
@@ -357,7 +356,7 @@ func dialWithBearer(t *testing.T, ts *httptest.Server, bearer string) *websocket
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
-	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+socketPath, &websocket.DialOptions{
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+socketPath, &websocket.DialOptions{HTTPClient: ts.Client(),
 		Subprotocols: []string{exposureSocketMarker, "bearer." + bearer}})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -373,41 +372,45 @@ func dialWithBearer(t *testing.T, ts *httptest.Server, bearer string) *websocket
 func TestExposureSocket_ClosesWhenItsCredentialEnds(t *testing.T) {
 	ctx := context.Background()
 	t.Run("retired", func(t *testing.T) {
-		f := newExposureFixture(t)
-		f.wsApp = echoSocket(&wsSeen{})
-		ts, st := socketThroughServer(t, f, time.Time{}, 100*time.Millisecond)
-		c := dialWithBearer(t, ts, "alice-token")
-		if err := c.Write(ctx, websocket.MessageText, []byte("hi")); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := c.Read(ctx); err != nil {
-			t.Fatalf("echo before the retirement: %v", err)
-		}
-		if err := st.OperatorTokenDefSetRetiredAt(ctx, "def_alice", time.Now().Add(-time.Hour)); err != nil {
-			t.Fatal(err)
-		}
-		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if _, _, err := c.Read(rctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-			t.Errorf("after the token was retired the socket read %v, want a close with 1008", err)
-		}
+		onFakeClock(t, func(t *testing.T) {
+			f := newExposureFixture(t)
+			f.wsApp = echoSocket(&wsSeen{})
+			ts, st := socketThroughServer(t, f, time.Time{}, 100*time.Millisecond)
+			c := dialWithBearer(t, ts, "alice-token")
+			if err := c.Write(ctx, websocket.MessageText, []byte("hi")); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := c.Read(ctx); err != nil {
+				t.Fatalf("echo before the retirement: %v", err)
+			}
+			if err := st.OperatorTokenDefSetRetiredAt(ctx, "def_alice", time.Now().Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if _, _, err := c.Read(rctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+				t.Errorf("after the token was retired the socket read %v, want a close with 1008", err)
+			}
+		})
 	})
 	t.Run("expiry", func(t *testing.T) {
-		f := newExposureFixture(t)
-		f.wsApp = echoSocket(&wsSeen{})
-		// Long enough that a slow (race-detector) setup still dials before
-		// the end; the recheck is an hour, so only the end can close it.
-		end := time.Now().Add(4 * time.Second)
-		ts, _ := socketThroughServer(t, f, end, time.Hour)
-		c := dialWithBearer(t, ts, "alice-token")
-		rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		if _, _, err := c.Read(rctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-			t.Errorf("at the token's end the socket read %v, want a close with 1008", err)
-		}
-		if late := time.Since(end); late > 2*time.Second {
-			t.Errorf("the socket outlived its token by %v", late)
-		}
+		onFakeClock(t, func(t *testing.T) {
+			f := newExposureFixture(t)
+			f.wsApp = echoSocket(&wsSeen{})
+			// Long enough that a slow (race-detector) setup still dials before
+			// the end; the recheck is an hour, so only the end can close it.
+			end := time.Now().Add(4 * time.Second)
+			ts, _ := socketThroughServer(t, f, end, time.Hour)
+			c := dialWithBearer(t, ts, "alice-token")
+			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if _, _, err := c.Read(rctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+				t.Errorf("at the token's end the socket read %v, want a close with 1008", err)
+			}
+			if late := time.Since(end); late > 2*time.Second {
+				t.Errorf("the socket outlived its token by %v", late)
+			}
+		})
 	})
 }
 

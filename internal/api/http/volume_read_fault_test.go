@@ -56,7 +56,7 @@ func volumeFaultServer(t *testing.T) (*Server, *recordingScriptedProvider, *atom
 
 func postWorker(t *testing.T, ts *httptest.Server, agentID string) (int, string) {
 	t.Helper()
-	resp, err := http.Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
+	resp, err := ts.Client().Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
 		`{"agent":"worker","agent_id":"`+agentID+`","segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`))
 	if err != nil {
 		t.Fatalf("post: %v", err)

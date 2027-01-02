@@ -284,7 +284,11 @@ func TestRotateCryptoKey_MeetingAReseal(t *testing.T) {
 
 	before := read()
 	mustRotate(t, a, id, "third")
-	if reseal(before) {
+	// before is under the new key already, so ResealRow has nothing to write for
+	// it: what a late reseal would put back is the row itself.
+	if ok, err := st.CredentialDefReseal(ctx, before, before.Definition); err != nil {
+		t.Fatal(err)
+	} else if ok {
 		t.Error("a reseal of the row as it was before a rotation landed over it")
 	}
 	// Under the new key alone, every version opens.

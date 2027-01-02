@@ -75,7 +75,7 @@ func (h *reviewHarness) putBreakpoints(walkRunID, body string) {
 	h.t.Helper()
 	req, _ := http.NewRequest(http.MethodPut, h.ts.URL+"/v1/runs/"+walkRunID+"/breakpoints", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := h.ts.Client().Do(req)
 	if err != nil {
 		h.t.Fatal(err)
 	}

@@ -257,55 +257,57 @@ func leadEvents(t *testing.T, srv *Server, lead store.Run, typ providers.EventTy
 // has ended, with a note naming both — then reads them and completes. Before,
 // it was flagged failed as not auto-resumable and its children finished unread.
 func TestResumePausedRuns_AParentWaitingForItsChildrenWaitsForThemAgain(t *testing.T) {
-	prov := newBGFamily(agentCall("tu_2", `{"op":"poll"}`), answer("both done"))
-	srv, _ := makeServer(t, prov, bgResumeConfig(""))
-	settle(t, srv, prov)
-	lead := pausedLead(t, srv)
-	c1 := workerRun(t, srv, lead, "a_c1", "hold one", true)
-	c2 := workerRun(t, srv, lead, "a_c2", "hold two", true)
-	spawnedInPoll(t, srv, lead, []string{c1.ID, c2.ID})
-	waitedFor(t, srv, lead, c1.ID, c2.ID)
-	markPaused(t, srv, lead)
+	onFakeClock(t, func(t *testing.T) {
+		prov := newBGFamily(agentCall("tu_2", `{"op":"poll"}`), answer("both done"))
+		srv, _ := makeServer(t, prov, bgResumeConfig(""))
+		settle(t, srv, prov)
+		lead := pausedLead(t, srv)
+		c1 := workerRun(t, srv, lead, "a_c1", "hold one", true)
+		c2 := workerRun(t, srv, lead, "a_c2", "hold two", true)
+		spawnedInPoll(t, srv, lead, []string{c1.ID, c2.ID})
+		waitedFor(t, srv, lead, c1.ID, c2.ID)
+		markPaused(t, srv, lead)
 
-	if n, warns := srv.ResumePausedRuns(context.Background()); n != 3 {
-		t.Fatalf("resumed %d runs, want the lead and both children (warnings: %v)", n, warns)
-	}
-	waitFor(t, "the lead to wait for its children again", func() bool {
-		return len(leadEvents(t, srv, lead, providers.EventAwaitingChildren)) == 2
-	})
-	if n := srv.liveChildren.Alive(lead.ID); n != 2 {
-		t.Errorf("the lead has %d live children, want its 2 restored ones", n)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if n := len(prov.leadCalls()); n != 0 {
-		t.Fatalf("the lead made %d model calls while it waited", n)
-	}
-
-	prov.unblock()
-	waitWalkRunStatus(t, srv.store, lead.ID, store.RunCompleted)
-	calls := prov.leadCalls()
-	if len(calls) != 2 {
-		t.Fatalf("the lead made %d calls, want 2", len(calls))
-	}
-	wake := lastText(calls[0])
-	for _, want := range []string{"Every background child you were waiting for has ended:", c1.ID + " (worker): completed", c2.ID + " (worker): completed"} {
-		if !strings.Contains(wake, want) {
-			t.Errorf("wake note %q lacks %q", wake, want)
+		if n, warns := srv.ResumePausedRuns(context.Background()); n != 3 {
+			t.Fatalf("resumed %d runs, want the lead and both children (warnings: %v)", n, warns)
 		}
-	}
-	if notes := leadEvents(t, srv, lead, providers.EventChildrenNote); len(notes) != 1 {
-		t.Errorf("%d notes, want the one wake note", len(notes))
-	}
-	polled := lastToolText(calls[1])
-	if !strings.Contains(polled, "result of hold one") || !strings.Contains(polled, "result of hold two") {
-		t.Errorf("poll after the wake = %s, want both results", polled)
-	}
-	if reads := leadEvents(t, srv, lead, providers.EventSpawnChildRead); len(reads) != 2 {
-		t.Errorf("%d read rows, want 2", len(reads))
-	}
-	if n := srv.liveChildren.Alive(lead.ID); n != 0 {
-		t.Errorf("%d live children left after both ended", n)
-	}
+		waitFor(t, "the lead to wait for its children again", func() bool {
+			return len(leadEvents(t, srv, lead, providers.EventAwaitingChildren)) == 2
+		})
+		if n := srv.liveChildren.Alive(lead.ID); n != 2 {
+			t.Errorf("the lead has %d live children, want its 2 restored ones", n)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if n := len(prov.leadCalls()); n != 0 {
+			t.Fatalf("the lead made %d model calls while it waited", n)
+		}
+
+		prov.unblock()
+		waitWalkRunStatus(t, srv.store, lead.ID, store.RunCompleted)
+		calls := prov.leadCalls()
+		if len(calls) != 2 {
+			t.Fatalf("the lead made %d calls, want 2", len(calls))
+		}
+		wake := lastText(calls[0])
+		for _, want := range []string{"Every background child you were waiting for has ended:", c1.ID + " (worker): completed", c2.ID + " (worker): completed"} {
+			if !strings.Contains(wake, want) {
+				t.Errorf("wake note %q lacks %q", wake, want)
+			}
+		}
+		if notes := leadEvents(t, srv, lead, providers.EventChildrenNote); len(notes) != 1 {
+			t.Errorf("%d notes, want the one wake note", len(notes))
+		}
+		polled := lastToolText(calls[1])
+		if !strings.Contains(polled, "result of hold one") || !strings.Contains(polled, "result of hold two") {
+			t.Errorf("poll after the wake = %s, want both results", polled)
+		}
+		if reads := leadEvents(t, srv, lead, providers.EventSpawnChildRead); len(reads) != 2 {
+			t.Errorf("%d read rows, want 2", len(reads))
+		}
+		if n := srv.liveChildren.Alive(lead.ID); n != 0 {
+			t.Errorf("%d live children left after both ended", n)
+		}
+	})
 }
 
 // What the parent was already handed, or already told of, before it paused is

@@ -139,40 +139,43 @@ func quickTail(clock *feedClock) runTailTiming {
 
 // A viewer of a run that waits for a person stops asking the store four times
 // a second: over 4 s it used to make some 16 passes of two reads each. This
-// goes through the production timing on the real clock, so a slow machine can
-// only make fewer reads.
+// goes through the production timing, on a clock that takes no time.
 func TestStreamRunEvents_AParkedRunIsPolledLessAndLess(t *testing.T) {
-	f := newTailFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	if err := f.srv.streamRunEvents(ctx, f.run.ID, 0, func(providers.Event) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if n := f.reads.events.Load() + f.reads.rows.Load(); n > 14 {
-		t.Errorf("one viewer of a parked run made %d store reads in 4 s, want at most 14", n)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		f := newTailFixture(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		if err := f.srv.streamRunEvents(ctx, f.run.ID, 0, func(providers.Event) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if n := f.reads.events.Load() + f.reads.rows.Load(); n > 14 {
+			t.Errorf("one viewer of a parked run made %d store reads in 4 s, want at most 14", n)
+		}
+	})
 }
 
 // An event after a long idle reaches a viewer on the replica that wrote it at
 // once, not at the end of a backed-off interval.
 func TestStreamRunEvents_AWriteOnThisReplicaWakesAnIdleViewer(t *testing.T) {
-	f := newTailFixture(t)
-	tm := defaultRunTailTiming()
-	tm.base, tm.max = 10*time.Millisecond, 30*time.Second
-	tl := f.open(t, "bob-token", tm)
-	tl.next(t)
-	tl.next(t)
-	// Doubling from 10 ms, the wait that began at about 1.26 s lasts 1.28 s.
-	time.Sleep(1500 * time.Millisecond)
+	onFakeClock(t, func(t *testing.T) {
+		f := newTailFixture(t)
+		tm := defaultRunTailTiming()
+		tm.base, tm.max = 10*time.Millisecond, 30*time.Second
+		tl := f.open(t, "bob-token", tm)
+		tl.next(t)
+		tl.next(t)
+		// Doubling from 10 ms, the wait that began at about 1.26 s lasts 1.28 s.
+		time.Sleep(1500 * time.Millisecond)
 
-	wrote := time.Now()
-	f.emit(t, f.srv.store, providers.Event{Type: providers.EventText, Text: "again"})
-	if ev := tl.next(t); ev.Text != "again" {
-		t.Fatalf("frame = %+v, want the new text", ev)
-	}
-	if took := time.Since(wrote); os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 500*time.Millisecond {
-		t.Errorf("the event took %s to reach an idle viewer on the same replica", took)
-	}
+		wrote := time.Now()
+		f.emit(t, f.srv.store, providers.Event{Type: providers.EventText, Text: "again"})
+		if ev := tl.next(t); ev.Text != "again" {
+			t.Fatalf("frame = %+v, want the new text", ev)
+		}
+		if took := time.Since(wrote); os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 500*time.Millisecond {
+			t.Errorf("the event took %s to reach an idle viewer on the same replica", took)
+		}
+	})
 }
 
 // A token retired while its stream is open ends the stream at the next
@@ -283,48 +286,52 @@ func TestStreamRunEvents_AWorkingRunIsPolledFastThroughAQuietSpell(t *testing.T)
 // A viewer on another replica sees no local write. The run-state change that
 // ends the wait reaches it over the bus's backplane, and wakes it.
 func TestStreamRunEvents_ARunStateChangeWakesAnIdleViewer(t *testing.T) {
-	f := newTailFixture(t)
-	bus := runstate.NewBus()
-	f.srv.SetRunStateBus(bus)
-	tm := defaultRunTailTiming()
-	tm.base, tm.max = 10*time.Millisecond, time.Hour
-	tl := f.open(t, "bob-token", tm)
-	tl.next(t)
-	tl.next(t)
-	time.Sleep(1500 * time.Millisecond)
+	onFakeClock(t, func(t *testing.T) {
+		f := newTailFixture(t)
+		bus := runstate.NewBus()
+		f.srv.SetRunStateBus(bus)
+		tm := defaultRunTailTiming()
+		tm.base, tm.max = 10*time.Millisecond, time.Hour
+		tl := f.open(t, "bob-token", tm)
+		tl.next(t)
+		tl.next(t)
+		time.Sleep(1500 * time.Millisecond)
 
-	// Written past this server's store handle, as another replica writes.
-	f.emit(t, f.reads, providers.Event{Type: providers.EventText, Text: "elsewhere"})
-	wrote := time.Now()
-	bus.Publish(runstate.RunStateEvent{RunID: f.run.ID, UserID: "bob", Status: "running"})
-	if ev := tl.next(t); ev.Text != "elsewhere" {
-		t.Fatalf("frame = %+v, want the new text", ev)
-	}
-	if took := time.Since(wrote); os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 500*time.Millisecond {
-		t.Errorf("the event took %s to reach a viewer the bus woke", took)
-	}
+		// Written past this server's store handle, as another replica writes.
+		f.emit(t, f.reads, providers.Event{Type: providers.EventText, Text: "elsewhere"})
+		wrote := time.Now()
+		bus.Publish(runstate.RunStateEvent{RunID: f.run.ID, UserID: "bob", Status: "running"})
+		if ev := tl.next(t); ev.Text != "elsewhere" {
+			t.Fatalf("frame = %+v, want the new text", ev)
+		}
+		if took := time.Since(wrote); os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 500*time.Millisecond {
+			t.Errorf("the event took %s to reach a viewer the bus woke", took)
+		}
+	})
 }
 
 // The run's end, written on this replica, ends an idle viewer's stream without
 // waiting for the backed-off interval (an hour here).
 func TestStreamRunEvents_TheRunsEndWakesAnIdleViewer(t *testing.T) {
-	f := newTailFixture(t)
-	tm := defaultRunTailTiming()
-	// The status read's own interval is out of reach too, so only the wake can
-	// end the stream.
-	tm.base, tm.max, tm.status = 10*time.Millisecond, time.Hour, time.Hour
-	tl := f.open(t, "bob-token", tm)
-	tl.next(t)
-	tl.next(t)
-	time.Sleep(1500 * time.Millisecond)
-	if err := f.srv.store.FinishRun(context.Background(), f.run.ID, store.RunCancelled, "cancelled", store.Usage{}, ""); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-tl.done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the stream of an ended run stayed open")
-	}
+	onFakeClock(t, func(t *testing.T) {
+		f := newTailFixture(t)
+		tm := defaultRunTailTiming()
+		// The status read's own interval is out of reach too, so only the wake can
+		// end the stream.
+		tm.base, tm.max, tm.status = 10*time.Millisecond, time.Hour, time.Hour
+		tl := f.open(t, "bob-token", tm)
+		tl.next(t)
+		tl.next(t)
+		time.Sleep(1500 * time.Millisecond)
+		if err := f.srv.store.FinishRun(context.Background(), f.run.ID, store.RunCancelled, "cancelled", store.Usage{}, ""); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-tl.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the stream of an ended run stayed open")
+		}
+	})
 }
 
 // A caller that still authenticates but may no longer read the run loses the

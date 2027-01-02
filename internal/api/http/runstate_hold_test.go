@@ -256,7 +256,7 @@ func TestInteractiveRun_ParkIsAnnouncedOnTheRunStateStream(t *testing.T) {
 	h.waitFrame(frames, "awaiting_input")
 	rs.waitFor(runID, holdIs(awaited.Input))
 
-	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/input", "application/json", strings.NewReader(`{"text":"keep going"}`))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+runID+"/input", "application/json", strings.NewReader(`{"text":"keep going"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

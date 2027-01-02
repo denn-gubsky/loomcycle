@@ -100,7 +100,7 @@ func TestRetune_ArmsWakeOnChildEnd(t *testing.T) {
 	if h.srv.wakeOnChildEndNowFn(runID, false)(context.Background()) {
 		t.Fatal("a run started without the option reads as armed")
 	}
-	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"wake_on_child_end":true}`))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"wake_on_child_end":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}

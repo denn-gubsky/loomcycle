@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,190 +74,164 @@ func waitPending(t *testing.T, tool *Interruption, ctx context.Context) []store.
 	}
 }
 
-func TestInterruption_DefaultDeny(t *testing.T) {
-	tool, ctx, _, cleanup := interruptionFixture(t)
+func TestInterruption_RefusalsNameTheirCause(t *testing.T) {
+	tool, ctx, runID, cleanup := interruptionFixture(t)
 	defer cleanup()
-	// Strip the permissive policy → default-deny.
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
-		rp.Interruption = tools.NewInterruptionPolicyHolder(tools.InterruptionPolicyValue{Enabled: false})
-	})
-
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"ask","question":"hi?"}`))
-	if err != nil {
-		t.Fatal(err)
+	// The timeout ends an ask that is wrongly let through.
+	const ask = `{"op":"ask","question":"hi?","timeout_ms":50}`
+	with := func(ctx context.Context, p tools.InterruptionPolicyValue) context.Context {
+		return tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
+			rp.Interruption = tools.NewInterruptionPolicyHolder(p)
+		})
 	}
-	if !res.IsError {
-		t.Errorf("expected is_error=true on default-deny, got result: %+v", res)
+	noRun := with(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentity(ctx)),
+		tools.InterruptionPolicyValue{Enabled: true})
+	for _, tc := range []struct {
+		name, call, mentions string
+		ctx                  context.Context
+	}{
+		{"not enabled for the agent", ask, "not enabled", with(ctx, tools.InterruptionPolicyValue{})},
+		// A wiring fault of the server: said plainly, never a row of no run.
+		{"no run id", ask, "run id missing", noRun},
+		{"no question", `{"op":"ask"}`, "question", ctx},
+		{"no message", `{"op":"notify"}`, "required field: message", ctx},
+		{"no interruption to cancel", `{"op":"cancel"}`, "interruption_id", ctx},
+		{"cancel of an unknown interruption", `{"op":"cancel","interruption_id":"nope"}`, `"nope" not found`, ctx},
+		{"no op", `{}`, "required field: op", ctx},
+		{"unknown op", `{"op":"shout"}`, "ask, notify, cancel", ctx},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantRefused(t, execDef(t, tool, tc.ctx, tc.call), tc.call, tc.mentions)
+		})
 	}
-	if !strings.Contains(res.Text, "not enabled") {
-		t.Errorf("expected refusal message; got %q", res.Text)
+	if rows, err := tool.Store.InterruptListByRun(ctx, runID, ""); err != nil || len(rows) != 0 {
+		t.Errorf("the refused calls wrote %d row(s) (%v)", len(rows), err)
 	}
 }
 
-func TestInterruption_AskBlockUntilResolve(t *testing.T) {
-	tool, ctx, _, cleanup := interruptionFixture(t)
-	defer cleanup()
-
-	// Kick off ask in a goroutine — it blocks on bus.Wait.
-	resCh := make(chan tools.Result, 1)
+// startAsk runs an ask on another goroutine, as the loop would, and returns its
+// pending row and a func that waits for the ask's answer. The ask's own timeout
+// is far past that wait, so an answer never comes from the timeout.
+func startAsk(t *testing.T, tool *Interruption, ctx context.Context) (store.InterruptRow, func() tools.Result) {
+	t.Helper()
+	ctx, stop := context.WithCancel(ctx)
+	answered := make(chan tools.Result, 1)
+	done := make(chan struct{})
 	go func() {
-		res, err := tool.Execute(ctx, json.RawMessage(`{
-			"op":"ask",
-			"question":"Proceed with delete?",
-			"options":["Yes","No"],
-			"timeout_ms":5000
-		}`))
+		defer close(done)
+		res, err := tool.Execute(ctx, json.RawMessage(
+			`{"op":"ask","question":"Proceed with delete?","options":["Yes","No"],"timeout_ms":60000}`))
 		if err != nil {
 			t.Errorf("Execute: %v", err)
 		}
-		resCh <- res
+		answered <- res
 	}()
-
-	// Find the pending row + resolve it (simulating the HTTP
-	// resolve handler doing the work).
+	t.Cleanup(func() { stop(); <-done })
 	pending := waitPending(t, tool, ctx)
 	if len(pending) != 1 {
-		t.Fatalf("expected 1 pending interrupt, got %d", len(pending))
+		t.Fatalf("%d pending interrupts, want 1", len(pending))
 	}
-	id := pending[0].InterruptID
-	if err := tool.Store.InterruptResolve(ctx, id, "Yes", store.InterruptResolvedByWebUI, nil); err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	tool.Bus.Notify("intr:" + id)
-
-	select {
-	case res := <-resCh:
-		if res.IsError {
-			t.Fatalf("expected non-error result; got %+v", res)
+	return pending[0], func() tools.Result {
+		t.Helper()
+		select {
+		case res := <-answered:
+			return res
+		case <-time.After(5 * time.Second):
+			t.Fatal("the ask did not wake")
+			return tools.Result{}
 		}
-		var out map[string]any
-		if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-			t.Fatalf("result not JSON: %v (raw %q)", err, res.Text)
-		}
-		if out["answer"] != "Yes" {
-			t.Errorf("answer=%v, want Yes", out["answer"])
-		}
-		if out["resolved_by"] != store.InterruptResolvedByWebUI {
-			t.Errorf("resolved_by=%v", out["resolved_by"])
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("ask did not wake after resolve")
 	}
 }
 
-// TestInterruption_DeclineReturnsNonErrorResult pins RFC BH P2: when the
-// operator declines a pending question (InterruptFinish → declined + wake),
-// the blocked ask returns a NON-error tool_result telling the agent to
-// proceed — distinct from the error-shaped cancelled/timeout results, so the
-// loop continues rather than retrying or aborting. The interrupt declares
-// options to prove a decline needs no valid answer.
-func TestInterruption_DeclineReturnsNonErrorResult(t *testing.T) {
-	tool, ctx, _, cleanup := interruptionFixture(t)
-	defer cleanup()
-
-	resCh := make(chan tools.Result, 1)
-	go func() {
-		res, err := tool.Execute(ctx, json.RawMessage(`{
-			"op":"ask",
-			"question":"Proceed with delete?",
-			"options":["Yes","No"],
-			"timeout_ms":5000
-		}`))
-		if err != nil {
-			t.Errorf("Execute: %v", err)
-		}
-		resCh <- res
-	}()
-
-	pending := waitPending(t, tool, ctx)
-	if len(pending) != 1 {
-		t.Fatalf("expected 1 pending interrupt, got %d", len(pending))
-	}
-	id := pending[0].InterruptID
-
-	// Decline (no answer) — mirrors what the HTTP handler does for the
-	// declined disposition: InterruptFinish(declined) + Notify.
-	if err := tool.Store.InterruptFinish(ctx, id, store.InterruptStatusDeclined, store.InterruptResolvedByWebUI); err != nil {
-		t.Fatalf("InterruptFinish(declined): %v", err)
-	}
-	tool.Bus.Notify("intr:" + id)
-
-	select {
-	case res := <-resCh:
-		if res.IsError {
-			t.Fatalf("declined result must NOT be is_error (agent should proceed); got %+v", res)
-		}
-		var out map[string]any
-		if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-			t.Fatalf("result not JSON: %v (raw %q)", err, res.Text)
-		}
-		if out["declined"] != true {
-			t.Errorf("declined=%v, want true (raw %q)", out["declined"], res.Text)
-		}
-		if out["resolved_by"] != store.InterruptResolvedByWebUI {
-			t.Errorf("resolved_by=%v, want webui", out["resolved_by"])
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("ask did not wake after decline")
+// What ends a blocked ask, and what the agent is told.
+func TestInterruption_AskBlocksUntilItIsEnded(t *testing.T) {
+	webui := store.InterruptResolvedByWebUI
+	for _, tc := range []struct {
+		name string
+		// end ends the ask; cancel cancels the context it runs under.
+		end     func(tool *Interruption, ctx context.Context, cancel func(), id string) error
+		poll    time.Duration
+		refused string
+		want    map[string]any
+	}{
+		{name: "answered",
+			end: func(tool *Interruption, ctx context.Context, _ func(), id string) error {
+				err := tool.Store.InterruptResolve(ctx, id, "Yes", webui, nil)
+				tool.Bus.Notify("intr:" + id)
+				return err
+			},
+			want: map[string]any{"answer": "Yes", "resolved_by": webui}},
+		// The answer lands on ANOTHER runtime: the row is resolved, and this
+		// process's Bus is never told. The poll of the row wakes the ask (F15).
+		{name: "answered on another runtime", poll: 20 * time.Millisecond,
+			end: func(tool *Interruption, ctx context.Context, _ func(), id string) error {
+				return tool.Store.InterruptResolve(ctx, id, "Yes", webui, nil)
+			},
+			want: map[string]any{"answer": "Yes", "resolved_by": webui}},
+		// Not an error (RFC BH P2): the agent proceeds without an answer, where
+		// an error would make it retry or abort. The options need no valid one.
+		{name: "declined",
+			end: func(tool *Interruption, ctx context.Context, _ func(), id string) error {
+				err := tool.Store.InterruptFinish(ctx, id, store.InterruptStatusDeclined, webui)
+				tool.Bus.Notify("intr:" + id)
+				return err
+			},
+			want: map[string]any{"declined": true, "resolved_by": webui}},
+		{name: "cancelled by the agent",
+			end: func(tool *Interruption, ctx context.Context, _ func(), id string) error {
+				res, err := tool.Execute(ctx, json.RawMessage(`{"op":"cancel","interruption_id":"`+id+`"}`))
+				if err == nil && res.IsError {
+					err = errors.New(res.Text)
+				}
+				return err
+			},
+			refused: "cancelled"},
+		{name: "the run is cancelled",
+			end: func(_ *Interruption, _ context.Context, cancel func(), _ string) error {
+				cancel()
+				return nil
+			},
+			refused: "cancelled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, ctx, _, cleanup := interruptionFixture(t)
+			defer cleanup()
+			// Out of reach unless the row is about the poll, so that a lost
+			// Notify is not hidden by it.
+			tool.ResolvePollInterval = time.Hour
+			if tc.poll != 0 {
+				tool.ResolvePollInterval = tc.poll
+			}
+			askCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			row, answer := startAsk(t, tool, askCtx)
+			must(t, tc.end(tool, ctx, cancel, row.InterruptID))
+			res := answer()
+			if tc.refused != "" {
+				wantRefused(t, res, "the ask", tc.refused)
+				return
+			}
+			if res.IsError {
+				t.Fatalf("the ask failed: %s", res.Text)
+			}
+			out := decodeResult(t, res.Text)
+			for k, want := range tc.want {
+				if out[k] != want {
+					t.Errorf("%s = %v, want %v (%s)", k, out[k], want, res.Text)
+				}
+			}
+		})
 	}
 }
 
-// TestInterruption_AskWakesOnCrossRuntimeResolve guards the F15 durable-wake
-// backstop. In a multi-full-runtime topology the resolve lands on a DIFFERENT
-// runtime: the DB row flips to resolved but THIS process's in-memory Bus is
-// never Notified. Without the resolve-poll the ask hangs to its operator
-// timeout; with it, the poll detects the terminal row and wakes the Wait.
-// (Distinguished from TestInterruption_AskBlockUntilResolve by the deliberate
-// absence of a tool.Bus.Notify call.)
-func TestInterruption_AskWakesOnCrossRuntimeResolve(t *testing.T) {
+// The resolve handler checks an answer against the stored options.
+func TestInterruption_AskStoresItsOptions(t *testing.T) {
 	tool, ctx, _, cleanup := interruptionFixture(t)
 	defer cleanup()
-
-	// Tight poll so the test doesn't wait the 15s production default.
-	tool.ResolvePollInterval = 20 * time.Millisecond
-
-	resCh := make(chan tools.Result, 1)
-	go func() {
-		// timeout_ms far exceeds the test's 2s ceiling, so a pass can
-		// only come from the poll waking the Wait — never from a timeout.
-		res, err := tool.Execute(ctx, json.RawMessage(`{
-			"op":"ask",
-			"question":"Proceed with delete?",
-			"options":["Yes","No"],
-			"timeout_ms":60000
-		}`))
-		if err != nil {
-			t.Errorf("Execute: %v", err)
-		}
-		resCh <- res
-	}()
-
-	pending := waitPending(t, tool, ctx)
-	if len(pending) != 1 {
-		t.Fatalf("expected 1 pending interrupt, got %d", len(pending))
-	}
-	id := pending[0].InterruptID
-
-	// Resolve WITHOUT Bus.Notify — the cross-runtime case. The owning
-	// runtime (this process) must wake via the durable poll alone.
-	if err := tool.Store.InterruptResolve(ctx, id, "Yes", store.InterruptResolvedByWebUI, nil); err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-
-	select {
-	case res := <-resCh:
-		if res.IsError {
-			t.Fatalf("expected non-error result; got %+v", res)
-		}
-		var out map[string]any
-		if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-			t.Fatalf("result not JSON: %v (raw %q)", err, res.Text)
-		}
-		if out["answer"] != "Yes" {
-			t.Errorf("answer=%v, want Yes", out["answer"])
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("ask did not wake on cross-runtime resolve (durable poll missing?)")
+	row, _ := startAsk(t, tool, ctx)
+	var opts []string
+	if err := json.Unmarshal(row.Options, &opts); err != nil || !slices.Equal(opts, []string{"Yes", "No"}) {
+		t.Errorf("stored options = %s (%v), want Yes and No", row.Options, err)
 	}
 }
 
@@ -336,32 +311,6 @@ func TestInterruption_AskTimeout(t *testing.T) {
 	}
 }
 
-func TestInterruption_AskCtxCancelMidBlock(t *testing.T) {
-	tool, ctx, _, cleanup := interruptionFixture(t)
-	defer cleanup()
-
-	ctx, cancel := context.WithCancel(ctx)
-	resCh := make(chan tools.Result, 1)
-	go func() {
-		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"ask","question":"Hi?","timeout_ms":5000}`))
-		resCh <- res
-	}()
-	waitPending(t, tool, ctx)
-	cancel()
-
-	select {
-	case res := <-resCh:
-		if !res.IsError {
-			t.Errorf("expected is_error on ctx cancel; got %+v", res)
-		}
-		if !strings.Contains(res.Text, "cancelled") {
-			t.Errorf("expected cancelled marker; got %q", res.Text)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("ask did not return after ctx cancel")
-	}
-}
-
 func TestInterruption_NotifyIsFireAndForget(t *testing.T) {
 	tool, ctx, _, cleanup := interruptionFixture(t)
 	defer cleanup()
@@ -384,123 +333,21 @@ func TestInterruption_NotifyIsFireAndForget(t *testing.T) {
 	}
 }
 
-func TestInterruption_Cancel(t *testing.T) {
-	tool, ctx, _, cleanup := interruptionFixture(t)
-	defer cleanup()
-
-	// Kick off ask, then cancel it from another op call.
-	resCh := make(chan tools.Result, 1)
-	go func() {
-		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"ask","question":"Hi?","timeout_ms":5000}`))
-		resCh <- res
-	}()
-	pending := waitPending(t, tool, ctx)
-	if len(pending) != 1 {
-		t.Fatalf("expected 1 pending, got %d", len(pending))
-	}
-	id := pending[0].InterruptID
-
-	// Agent-side cancel — should transition the row + notify the
-	// blocked waiter to return promptly.
-	cres, err := tool.Execute(ctx, json.RawMessage(`{
-		"op":"cancel",
-		"interruption_id":"`+id+`"
-	}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cres.IsError {
-		t.Errorf("cancel returned error: %+v", cres)
-	}
-
-	select {
-	case res := <-resCh:
-		if !res.IsError {
-			t.Errorf("expected ask to return is_error after cancel; got %+v", res)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("ask did not unblock after cancel op")
-	}
-}
-
-func TestInterruption_OptionsRejectInvalidAnswerAtResolveLayer(t *testing.T) {
-	tool, ctx, _, cleanup := interruptionFixture(t)
-	defer cleanup()
-
-	// This test runs purely against the tool's create path + the
-	// storage layer's validation isn't tested here (that's the
-	// HTTP handler's job). What we DO assert: the options list
-	// makes it into the stored row so the resolve handler can
-	// validate against it.
-	resCh := make(chan tools.Result, 1)
-	go func() {
-		res, _ := tool.Execute(ctx, json.RawMessage(`{
-			"op":"ask",
-			"question":"Yes or no?",
-			"options":["Yes","No"],
-			"timeout_ms":2000
-		}`))
-		resCh <- res
-	}()
-	pending := waitPending(t, tool, ctx)
-	if len(pending) != 1 {
-		t.Fatalf("expected 1 pending, got %d", len(pending))
-	}
-	if string(pending[0].Options) == "" || string(pending[0].Options) == "null" {
-		t.Errorf("options not persisted: %q", string(pending[0].Options))
-	}
-	var opts []string
-	if err := json.Unmarshal(pending[0].Options, &opts); err != nil || len(opts) != 2 || opts[0] != "Yes" {
-		t.Errorf("options round-trip wrong: %v %v", opts, err)
-	}
-	// Clean up by cancelling the pending row.
-	_ = tool.Store.InterruptFinish(ctx, pending[0].InterruptID, store.InterruptStatusCancelled, store.InterruptResolvedByAgentCancel)
-	tool.Bus.Notify("intr:" + pending[0].InterruptID)
-	<-resCh
-}
-
 func TestInterruption_MaxPendingEnforced(t *testing.T) {
 	tool, ctx, _, cleanup := interruptionFixture(t)
 	defer cleanup()
-	// Cap at 1 pending per run.
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
 		rp.Interruption = tools.NewInterruptionPolicyHolder(tools.InterruptionPolicyValue{Enabled: true, MaxPending: 1})
 	})
-
-	// First ask — creates pending row + blocks. Run in goroutine.
-	resCh := make(chan tools.Result, 1)
-	go func() {
-		r, _ := tool.Execute(ctx, json.RawMessage(`{"op":"ask","question":"first","timeout_ms":2000}`))
-		resCh <- r
-	}()
-	waitPending(t, tool, ctx)
-
-	// Second ask — should refuse with max_pending error.
-	r2, err := tool.Execute(ctx, json.RawMessage(`{"op":"ask","question":"second","timeout_ms":2000}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !r2.IsError {
-		t.Errorf("expected is_error on second ask; got %+v", r2)
-	}
-	if !strings.Contains(r2.Text, "max_pending") {
-		t.Errorf("expected max_pending refusal; got %q", r2.Text)
-	}
-	// Clean up — cancel the first.
-	pending, _ := tool.Store.InterruptListByRun(ctx, tools.RunID(ctx), store.InterruptStatusPending)
-	for _, p := range pending {
-		_ = tool.Store.InterruptFinish(ctx, p.InterruptID, store.InterruptStatusCancelled, store.InterruptResolvedByAgentCancel)
-		tool.Bus.Notify("intr:" + p.InterruptID)
-	}
-	<-resCh
+	startAsk(t, tool, ctx)
+	wantRefused(t, execDef(t, tool, ctx, `{"op":"ask","question":"second","timeout_ms":2000}`),
+		"a second ask", "max_pending")
 }
 
 func TestInterruption_EmitsPendingSSEEvent(t *testing.T) {
 	tool, ctx, _, cleanup := interruptionFixture(t)
 	defer cleanup()
-
-	// The emitter fires on the goroutine that calls tool.Execute below, so the
-	// event is handed over on a channel and waited for, bounded.
+	// The ask emits on its own goroutine, so the event is handed over.
 	pendingEv := make(chan providers.Event, 1)
 	ctx = tools.WithEventEmitter(ctx, func(e providers.Event) {
 		if e.Type == providers.EventInterruptionPending {
@@ -510,57 +357,21 @@ func TestInterruption_EmitsPendingSSEEvent(t *testing.T) {
 			}
 		}
 	})
-
-	resCh := make(chan tools.Result, 1)
-	go func() {
-		r, _ := tool.Execute(ctx, json.RawMessage(`{"op":"ask","question":"Hi?","timeout_ms":2000}`))
-		resCh <- r
-	}()
+	row, _ := startAsk(t, tool, ctx)
 
 	select {
 	case e := <-pendingEv:
 		if e.Interruption == nil {
 			t.Fatal("EventInterruptionPending carries no interruption")
 		}
-		if e.Interruption.Question != "Hi?" {
-			t.Errorf("event Question=%q, want Hi?", e.Interruption.Question)
+		if e.Interruption.Question != row.Question {
+			t.Errorf("event Question = %q, want %q", e.Interruption.Question, row.Question)
 		}
 		if e.Interruption.Kind != store.InterruptKindQuestion {
-			t.Errorf("event Kind=%q, want question", e.Interruption.Kind)
+			t.Errorf("event Kind = %q, want question", e.Interruption.Kind)
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("EventInterruptionPending not emitted")
-	}
-	// Cleanup.
-	pending, _ := tool.Store.InterruptListByRun(ctx, tools.RunID(ctx), store.InterruptStatusPending)
-	for _, p := range pending {
-		_ = tool.Store.InterruptFinish(ctx, p.InterruptID, store.InterruptStatusCancelled, store.InterruptResolvedByAgentCancel)
-		tool.Bus.Notify("intr:" + p.InterruptID)
-	}
-	<-resCh
-}
-
-func TestInterruption_RunIDMissingFromCtx(t *testing.T) {
-	tool, _, _, cleanup := interruptionFixture(t)
-	defer cleanup()
-	// Build a ctx with policy but NO RunID — should surface a clear
-	// "server wiring bug" error instead of silently creating
-	// dangling rows.
-	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
-	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", AgentID: "a_test"})
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
-		rp.Interruption = tools.NewInterruptionPolicyHolder(tools.InterruptionPolicyValue{Enabled: true})
-	})
-
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"ask","question":"Hi?"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Errorf("expected is_error on missing RunID; got %+v", res)
-	}
-	if !strings.Contains(res.Text, "run id missing") {
-		t.Errorf("expected run-id error; got %q", res.Text)
 	}
 }
 
@@ -587,15 +398,6 @@ func TestInterruption_StoreAlreadyTerminalNotPanic(t *testing.T) {
 	_ = json.Unmarshal([]byte(res.Text), &out)
 	if out["was_pending"] != false {
 		t.Errorf("expected was_pending=false; got %v", out["was_pending"])
-	}
-}
-
-// Ensure errors.Is / errors.As behave on the new ErrInterruptAlreadyTerminal
-// sentinel — surfaces in cancel-of-already-cancelled path.
-func TestStoreSentinelErrCheck(t *testing.T) {
-	err := store.ErrInterruptAlreadyTerminal
-	if !errors.Is(err, store.ErrInterruptAlreadyTerminal) {
-		t.Error("errors.Is failed on direct sentinel")
 	}
 }
 

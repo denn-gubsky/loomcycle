@@ -310,6 +310,7 @@ function WalkHeader({
   const duration = useDuration();
   const formatInstant = (s: string | null | undefined): string => (s ? f.dateTime(s) : "—");
   const finalText = walk.result?.final_text;
+  const waiting = walk.status === "queued";
   const vars = walkVarsOf(walk);
   const ms = durationMs(walk.started_at, walk.completed_at ?? undefined);
   return (
@@ -319,7 +320,7 @@ function WalkHeader({
         {walk.live && <span className="live-run-busy-dot" title={t("agents.walk.liveTitle")} />}
         <strong>{t("agents.walk.team", { team: teamNameOf(walk.agent_id) })}</strong>
         <code className="agent-id">{walk.run_id}</code>
-        {live && (
+        {(live || waiting) && (
           <ConfirmButton
             label={t("agents.walk.cancelWalk")}
             confirmLabel={t("agents.walk.confirmCancel")}
@@ -328,8 +329,15 @@ function WalkHeader({
           />
         )}
       </div>
+      {waiting && (
+        <div className="line-await">
+          <span className="console-mark console-mark-warn">
+            {walk.queue_position ? t("agents.walk.queuedAt", { n: f.number(walk.queue_position) }) : t("agents.walk.queued")}
+          </span>
+        </div>
+      )}
       <div className="line2">
-        <span>{t("agents.walk.started", { time: formatInstant(walk.started_at) })}</span>
+        <span>{t(waiting ? "agents.walk.queuedSince" : "agents.walk.started", { time: formatInstant(walk.started_at) })}</span>
         {walk.completed_at && <span>{t("agents.walk.finished", { time: formatInstant(walk.completed_at) })}</span>}
         <span>{ms !== undefined ? duration(ms) : live ? t("agents.walk.running") : ""}</span>
         <span>{t("agents.walk.user", { user: walk.user_id || "—" })}</span>

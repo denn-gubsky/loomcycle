@@ -77,7 +77,7 @@ func (m *parkedMember) waitCalls(n int) {
 
 func (m *parkedMember) post(path, body string, want int) string {
 	m.t.Helper()
-	resp, err := http.Post(m.ts.URL+"/v1/runs/"+m.runID+path, "application/json", strings.NewReader(body))
+	resp, err := m.ts.Client().Post(m.ts.URL+"/v1/runs/"+m.runID+path, "application/json", strings.NewReader(body))
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -156,31 +156,33 @@ func TestMemberPark_ParksAnswersAndIsReleased(t *testing.T) {
 // A park with a deadline that gets no message ends by itself on the last
 // answer, and its record says nobody released it.
 func TestMemberPark_DeadlineFinishesOnTheLastAnswer(t *testing.T) {
-	m := startWorkingMember(t)
-	m.post("/retune", `{"interactive":true,"interactive_ttl_seconds":1}`, http.StatusOK)
-	m.prov.gate <- struct{}{}
-	m.waitState(awaited.Input)
-	ev, err := m.st.GetLastEventOfTypes(context.Background(), m.runID, []string{string(providers.EventAwaitingInput)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var p providers.Event
-	if err := json.Unmarshal(ev.Payload, &p); err != nil || p.AwaitingInput == nil {
-		t.Fatalf("awaiting_input payload %s: %v", ev.Payload, err)
-	}
-	if _, err := time.Parse(time.RFC3339, p.AwaitingInput.ExpiresAt); err != nil {
-		t.Errorf("expires_at = %q, want when the park ends", p.AwaitingInput.ExpiresAt)
-	}
-	if h := holdAfter(runHold{}, p); h.expiresAt != p.AwaitingInput.ExpiresAt {
-		t.Errorf("the run-state frame says %q, want %q", h.expiresAt, p.AwaitingInput.ExpiresAt)
-	}
-	e := m.end()
-	if e.err != nil || e.res.Status != string(store.RunCompleted) || !strings.HasSuffix(e.res.Output, "answer 1") {
-		t.Errorf("member = %+v, %v; want completed on its answer", e.res, e.err)
-	}
-	if run, _ := m.st.GetRun(context.Background(), m.runID); run.StopReason != "idle_timeout" {
-		t.Errorf("stop_reason = %q, want idle_timeout", run.StopReason)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		m := startWorkingMember(t)
+		m.post("/retune", `{"interactive":true,"interactive_ttl_seconds":1}`, http.StatusOK)
+		m.prov.gate <- struct{}{}
+		m.waitState(awaited.Input)
+		ev, err := m.st.GetLastEventOfTypes(context.Background(), m.runID, []string{string(providers.EventAwaitingInput)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p providers.Event
+		if err := json.Unmarshal(ev.Payload, &p); err != nil || p.AwaitingInput == nil {
+			t.Fatalf("awaiting_input payload %s: %v", ev.Payload, err)
+		}
+		if _, err := time.Parse(time.RFC3339, p.AwaitingInput.ExpiresAt); err != nil {
+			t.Errorf("expires_at = %q, want when the park ends", p.AwaitingInput.ExpiresAt)
+		}
+		if h := holdAfter(runHold{}, p); h.expiresAt != p.AwaitingInput.ExpiresAt {
+			t.Errorf("the run-state frame says %q, want %q", h.expiresAt, p.AwaitingInput.ExpiresAt)
+		}
+		e := m.end()
+		if e.err != nil || e.res.Status != string(store.RunCompleted) || !strings.HasSuffix(e.res.Output, "answer 1") {
+			t.Errorf("member = %+v, %v; want completed on its answer", e.res, e.err)
+		}
+		if run, _ := m.st.GetRun(context.Background(), m.runID); run.StopReason != "idle_timeout" {
+			t.Errorf("stop_reason = %q, want idle_timeout", run.StopReason)
+		}
+	})
 }
 
 // Stopped in the middle of a turn and then released, a member has no finished
@@ -219,7 +221,7 @@ func TestMemberPark_CancelledWhileParkedIsNotACompletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			resp, err := http.Post(m.ts.URL+"/v1/agents/"+run.AgentID+"/cancel", "application/json", nil)
+			resp, err := m.ts.Client().Post(m.ts.URL+"/v1/agents/"+run.AgentID+"/cancel", "application/json", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -280,6 +282,7 @@ func TestRetune_ParkDeadlineIsAMembers(t *testing.T) {
 	runID, _, _, stop := m.start(`{"agent":"writer","interactive":true,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}]}`)
 	defer stop()
 	m.runID = runID
+	m.waitState(awaited.Input) // the run id is sent before the run can be retuned
 	if body := m.post("/retune", `{"interactive_ttl_seconds":60}`, http.StatusBadRequest); !strings.Contains(body, "team walk") {
 		t.Errorf("refusal = %s, want it to say whose setting it is", body)
 	}

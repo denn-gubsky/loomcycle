@@ -32,64 +32,69 @@ func waitRunEndedWithin(t *testing.T, st store.Store, runID string, within time.
 // The request's done-when: a detached run with max_wall_seconds is cancelled
 // when the limit runs out, and its row says why.
 func TestMaxWallSeconds_ADetachedRunIsCancelledAtItsLimit(t *testing.T) {
-	s, _ := newGatedBatchServer(t, 4) // the gate is never opened: the run would wait forever
-	req := connector.SpawnRunRequest{Agent: "r", UserID: "u1", Segments: oneUserSeg("go"), MaxWallSeconds: 1}
-	start := time.Now()
-	res := batchOne(t, s, authz.WithMode(context.Background(), authz.ModeCompat), "detach", 0, req)
-	if res.Status != "running" || res.RunID == "" {
-		t.Fatalf("detach = %+v, want a running child", res)
-	}
-	run := waitRunEndedWithin(t, s.store, res.RunID, 6*time.Second)
-	if lived := time.Since(start); lived < 900*time.Millisecond {
-		t.Errorf("the run ended after %s, before its 1s limit", lived)
-	}
-	if run.Status != store.RunCancelled || run.StopReason != WallLimitReason {
-		t.Errorf("run ended %q with stop_reason %q (error %q); want cancelled / %s", run.Status, run.StopReason, run.ErrorMsg, WallLimitReason)
-	}
-	// The limit is part of the run's spec: a resume is still bound by it.
-	var spec struct {
-		MaxWallSeconds int `json:"max_wall_seconds"`
-	}
-	if err := json.Unmarshal(run.RunConfig, &spec); err != nil || spec.MaxWallSeconds != 1 {
-		t.Errorf("run_config = %s (err %v), want max_wall_seconds 1 recorded", run.RunConfig, err)
-	}
-	if n := s.cancelReg.Count(); n != 0 {
-		t.Errorf("%d run(s) still registered after the limit ended the run", n)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		s, _ := newGatedBatchServer(t, 4) // the gate is never opened: the run would wait forever
+		req := connector.SpawnRunRequest{Agent: "r", UserID: "u1", Segments: oneUserSeg("go"), MaxWallSeconds: 1}
+		start := time.Now()
+		res := batchOne(t, s, authz.WithMode(context.Background(), authz.ModeCompat), "detach", 0, req)
+		if res.Status != "running" || res.RunID == "" {
+			t.Fatalf("detach = %+v, want a running child", res)
+		}
+		run := waitRunEndedWithin(t, s.store, res.RunID, 6*time.Second)
+		if lived := time.Since(start); lived < 900*time.Millisecond {
+			t.Errorf("the run ended after %s, before its 1s limit", lived)
+		}
+		if run.Status != store.RunCancelled || run.StopReason != WallLimitReason {
+			t.Errorf("run ended %q with stop_reason %q (error %q); want cancelled / %s", run.Status, run.StopReason, run.ErrorMsg, WallLimitReason)
+		}
+		// The limit is part of the run's spec: a resume is still bound by it.
+		var spec struct {
+			MaxWallSeconds int `json:"max_wall_seconds"`
+		}
+		if err := json.Unmarshal(run.RunConfig, &spec); err != nil || spec.MaxWallSeconds != 1 {
+			t.Errorf("run_config = %s (err %v), want max_wall_seconds 1 recorded", run.RunConfig, err)
+		}
+		if n := s.cancelReg.Count(); n != 0 {
+			t.Errorf("%d run(s) still registered after the limit ended the run", n)
+		}
+	})
 }
 
 // A joined run reports the same end to its caller.
 func TestMaxWallSeconds_AJoinedRunReportsTheLimit(t *testing.T) {
-	s, _ := newGatedBatchServer(t, 4)
-	res := batchOne(t, s, authz.WithMode(context.Background(), authz.ModeCompat), "join", 0,
-		connector.SpawnRunRequest{Agent: "r", Segments: oneUserSeg("go"), MaxWallSeconds: 1})
-	if res.Status != "cancelled" || res.StopReason != WallLimitReason {
-		t.Errorf("join = %+v, want status cancelled with stop_reason %s", res, WallLimitReason)
-	}
-	if run, err := s.store.GetRun(context.Background(), res.RunID); err != nil || run.StopReason != WallLimitReason {
-		t.Errorf("row stop_reason = %q (err %v), want %s", run.StopReason, err, WallLimitReason)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		s, _ := newGatedBatchServer(t, 4)
+		res := batchOne(t, s, authz.WithMode(context.Background(), authz.ModeCompat), "join", 0,
+			connector.SpawnRunRequest{Agent: "r", Segments: oneUserSeg("go"), MaxWallSeconds: 1})
+		if res.Status != "cancelled" || res.StopReason != WallLimitReason {
+			t.Errorf("join = %+v, want status cancelled with stop_reason %s", res, WallLimitReason)
+		}
+		if run, err := s.store.GetRun(context.Background(), res.RunID); err != nil || run.StopReason != WallLimitReason {
+			t.Errorf("row stop_reason = %q (err %v), want %s", run.StopReason, err, WallLimitReason)
+		}
+	})
 }
 
 // POST /v1/runs builds its run without RunOnce, so it carries the limit on
 // its own.
 func TestMaxWallSeconds_BoundsARunStartedOverHTTP(t *testing.T) {
-	s, _ := newGatedBatchServer(t, 4)
-	ts := httptest.NewServer(s.Mux())
-	t.Cleanup(ts.Close)
-	status, body := postKeyedRun(t, ts.URL,
-		`{"agent":"r","agent_id":"a_walled","max_wall_seconds":1,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`)
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, body %s", status, body)
-	}
-	run, err := s.store.GetRunByAgentID(context.Background(), "a_walled")
-	if err != nil {
-		t.Fatal(err)
-	}
-	run = waitRunEndedWithin(t, s.store, run.ID, 6*time.Second)
-	if run.Status != store.RunCancelled || run.StopReason != WallLimitReason {
-		t.Errorf("run ended %q / %q, want cancelled / %s; stream: %s", run.Status, run.StopReason, WallLimitReason, body)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		s, _ := newGatedBatchServer(t, 4)
+		ts := memoryServer(t, s.Mux())
+		status, body := postKeyedRun(t, ts,
+			`{"agent":"r","agent_id":"a_walled","max_wall_seconds":1,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, body %s", status, body)
+		}
+		run, err := s.store.GetRunByAgentID(context.Background(), "a_walled")
+		if err != nil {
+			t.Fatal(err)
+		}
+		run = waitRunEndedWithin(t, s.store, run.ID, 6*time.Second)
+		if run.Status != store.RunCancelled || run.StopReason != WallLimitReason {
+			t.Errorf("run ended %q / %q, want cancelled / %s; stream: %s", run.Status, run.StopReason, WallLimitReason, body)
+		}
+	})
 }
 
 // A run that finishes inside its limit is untouched by it.
@@ -119,7 +124,7 @@ func TestMaxWallSeconds_OutOfRangeIsRefused(t *testing.T) {
 			t.Errorf("spawn with max_wall_seconds %d = %+v, %v; want a refusal", n, res, err)
 		}
 	}
-	status, body := postKeyedRun(t, ts.URL,
+	status, body := postKeyedRun(t, ts,
 		`{"agent":"r","max_wall_seconds":-5,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`)
 	if status != http.StatusBadRequest || !strings.Contains(body, "max_wall_seconds") {
 		t.Errorf("POST /v1/runs with a negative limit = %d %s, want 400", status, body)

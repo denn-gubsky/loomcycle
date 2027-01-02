@@ -28,8 +28,11 @@ is reported as an error result, with the same fields, so you can read why.
   workspace.
 - `workspace_over_quota` — the workspace is over its disk quota: refused
   before it ran, or stopped while it ran because its files passed the quota
-  (the message then ends with the last of its output). What it wrote stays:
-  remove files first.
+  (the message then ends with the last lines of the output that was kept:
+  past 1 MiB of output, lines from around that mark). What it wrote stays:
+  remove files first. On the `container` engine the stop also ends the
+  workspace's interpreters, with their variables, and every process left in
+  the background.
 - `worker_lost` — the worker went away; whether the command ran is unknown.
 
 ## Examples

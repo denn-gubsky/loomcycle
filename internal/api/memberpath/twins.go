@@ -64,6 +64,11 @@ var twins = map[string][]Twin{
 		{Op: "set", Method: http.MethodPut, Path: "/v1/_limits"},
 		{Op: "delete", Method: http.MethodDelete, Path: "/v1/_limits"},
 	},
+	"WalkGroup": {
+		{Op: "list", Method: http.MethodGet, Path: "/v1/_walk_groups"},
+		{Op: "set", Method: http.MethodPut, Path: "/v1/_walk_groups"},
+		{Op: "delete", Method: http.MethodDelete, Path: "/v1/_walk_groups"},
+	},
 	"RetentionOverride": {
 		{Op: "list", Method: http.MethodGet, Path: "/v1/_retention/overrides"},
 		{Op: "set", Method: http.MethodPut, Path: "/v1/_retention/overrides"},

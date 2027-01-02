@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
@@ -469,26 +470,27 @@ func assertHits(t *testing.T, what string, ids []string, want ...string) {
 	}
 }
 
-func TestDocumentSearch_StatusFilter(t *testing.T) {
+func TestDocumentSearch_StatusAndTagFilters(t *testing.T) {
 	c, ch := facetCorpus(t)
-	ids, _ := c.call(map[string]any{"op": "search", "query": "norm clause", "status": "in_force"})
-	assertHits(t, "status=in_force", ids, ch["nbu"], ch["ecb"])
-	ids, _ = c.call(map[string]any{"op": "search", "query": "norm clause", "statuses": []string{"repealed", "draft"}})
-	assertHits(t, "statuses=[repealed draft]", ids, ch["repealed"], ch["other"])
-}
-
-func TestDocumentSearch_TagFilter(t *testing.T) {
-	c, ch := facetCorpus(t)
-	ids, _ := c.call(map[string]any{"op": "search", "query": "norm clause", "tag": "regulator/nbu"})
-	assertHits(t, "tag=regulator/nbu", ids, ch["nbu"])
-}
-
-func TestDocumentSearch_TagPrefixFilter(t *testing.T) {
-	c, ch := facetCorpus(t)
-	// The tag itself and anything nested under it — not a tag that merely starts
-	// with the same letters.
-	ids, _ := c.call(map[string]any{"op": "search", "query": "norm clause", "tag_prefix": "regulator"})
-	assertHits(t, "tag_prefix=regulator", ids, ch["nbu"], ch["ecb"], ch["repealed"])
+	for _, tc := range []struct {
+		name   string
+		filter map[string]any
+		want   []string
+	}{
+		{"one status", map[string]any{"status": "in_force"}, []string{ch["nbu"], ch["ecb"]}},
+		{"any of the statuses", map[string]any{"statuses": []string{"repealed", "draft"}}, []string{ch["repealed"], ch["other"]}},
+		{"one tag", map[string]any{"tag": "regulator/nbu"}, []string{ch["nbu"]}},
+		// The tag itself and anything nested under it, not a tag that merely
+		// starts with the same letters.
+		{"a tag and those under it", map[string]any{"tag_prefix": "regulator"}, []string{ch["nbu"], ch["ecb"], ch["repealed"]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := map[string]any{"op": "search", "query": "norm clause"}
+			maps.Copy(in, tc.filter)
+			ids, _ := c.call(in)
+			assertHits(t, tc.name, ids, tc.want...)
+		})
+	}
 }
 
 func TestDocumentSearch_SingularAndPluralAreOneFilter(t *testing.T) {

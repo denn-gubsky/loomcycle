@@ -557,6 +557,41 @@ class LoomcycleClient:
         except grpc.aio.AioRpcError as e:
             _raise_from_grpc(e)
 
+    # ---- Walk groups (WalkGroup RPC) ----
+
+    async def list_walk_groups(self, *, tenant: str = "") -> Sequence[Mapping[str, Any]]:
+        """List the tenant's walk groups: how many team walks of each run at
+        once. Every member reads them; an admin sees every tenant's, or one
+        with ``tenant``. Returns dicts with ``tenant``/``name``/
+        ``max_running``/``running``/``queued``/``updated_at``/``updated_by``;
+        ``running`` and ``queued`` are the walks running and waiting now."""
+        resp = await self._walk_group(pb.WalkGroupRequest(op="list", tenant=tenant))
+        return [_walk_group_entry(g) for g in resp.groups]
+
+    async def set_walk_group(self, *, name: str, max_running: int, tenant: str = "") -> Mapping[str, Any]:
+        """Create a walk group, or change how many of its walks run at once (1
+        to 1000). It applies at once: raised, the next waiting walks start;
+        lowered, none is stopped and none starts until fewer run. For an admin
+        or a tenant operator; ``tenant`` is admin-only. A team counts its walks
+        in the group by naming it: ``walk_limit: {"group": name}``."""
+        resp = await self._walk_group(
+            pb.WalkGroupRequest(op="set", name=name, max_running=max_running, tenant=tenant)
+        )
+        return _walk_group_entry(resp.groups[0]) if resp.groups else {}
+
+    async def delete_walk_group(self, *, name: str, tenant: str = "") -> None:
+        """Remove a walk group. While walks of it run or wait it raises with
+        ``reason`` ``walk_group_in_use``, and with ``walk_group_not_found``
+        when there is none. A team that still names it then starts no walk."""
+        await self._walk_group(pb.WalkGroupRequest(op="delete", name=name, tenant=tenant))
+
+    async def _walk_group(self, req: "pb.WalkGroupRequest") -> "pb.WalkGroupResponse":
+        try:
+            return await self._stub.WalkGroup(req, metadata=self._auth_metadata())
+        except grpc.aio.AioRpcError as e:
+            _raise_from_grpc(e)
+            raise  # unreachable: _raise_from_grpc always raises
+
     # ---- No-trace overrides (RetentionOverride RPC) ----
 
     async def list_retention_overrides(self, *, tenant: str = "") -> Sequence[Mapping[str, Any]]:
@@ -1559,8 +1594,26 @@ class LoomcycleClient:
         a refusal — ``valid`` (a save would be accepted), ``runnable``,
         ``content_sha256``, ``matches`` and ``issues``: every problem at once,
         each with a ``severity`` (``refused`` | ``unrunnable`` | ``advisory``)
-        and the JSON ``path`` of the value at fault."""
-        return await self._dispatch_substrate("TeamDef", input)
+        and the JSON ``path`` of the value at fault.
+
+        A team with ``walk_limit`` shares a number of walks with the teams of
+        its group (:meth:`list_walk_groups`). ``op="run"`` over it is answered
+        with ``status: "queued"`` and ``queue_position``; with ``"admission":
+        "reject"`` it is refused. A start the group refuses raises
+        SubstrateToolRefusedError with ``reason`` ``walk_limit``,
+        ``walk_queue_full`` or ``walk_group_not_found``."""
+        try:
+            return await self._dispatch_substrate("TeamDef", input)
+        except SubstrateToolRefusedError as e:
+            # The refusal is HTTP's JSON body: show its sentence, keep its code.
+            try:
+                body = json.loads(e.message)
+            except ValueError:
+                raise e from None
+            if isinstance(body, dict) and body.get("code") in _WALK_GROUP_REFUSALS:
+                e.reason, e.message = body["code"], str(body.get("error") or e.message)
+                e.args = (e.message,)
+            raise
 
     async def path(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
         """Invoke the Path VFS tool — a Unix-like filesystem over your Memory
@@ -5423,6 +5476,18 @@ def _rename_job_plan(p: "pb.OntologyRenameJobPlan") -> Mapping[str, Any]:
     }
 
 
+def _walk_group_entry(g: "pb.WalkGroupEntry") -> Mapping[str, Any]:
+    return {
+        "tenant": g.tenant,
+        "name": g.name,
+        "max_running": g.max_running,
+        "running": g.running,
+        "queued": g.queued,
+        "updated_at": g.updated_at,
+        "updated_by": g.updated_by,
+    }
+
+
 def _retention_override_entry(o: "pb.RetentionOverrideEntry") -> Mapping[str, Any]:
     return {
         "tenant": o.tenant,
@@ -5560,7 +5625,8 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
         "terminal": a.terminal,
         # Where a "queued" run stands now: 1 is the next to start; the reason
         # is "user_cap", "tenant_cap" or "global_cap". get_agent / get_run only, from the
-        # replica holding the run's wait; 0 / "" on every other run.
+        # replica holding the run's wait; 0 / "" on every other run. A team walk
+        # waiting for its walk group says "walk_limit", in list_walks too.
         "queue_position": a.queue_position,
         "queue_reason": a.queue_reason,
         "replica_id": a.replica_id,
@@ -6241,6 +6307,9 @@ def _raise_from_grpc(err: grpc.aio.AioRpcError) -> "None":
             e.problems = _field_violations(err)
         raise
 
+
+# What a team start its walk group refused is called, on every transport.
+_WALK_GROUP_REFUSALS = ("walk_limit", "walk_queue_full", "walk_group_not_found")
 
 _STATUS_DETAILS_KEY = "grpc-status-details-bin"
 _ERROR_INFO_TYPE_URL = "type.googleapis.com/google.rpc.ErrorInfo"

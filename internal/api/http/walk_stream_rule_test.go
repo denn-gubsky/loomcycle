@@ -115,6 +115,11 @@ func TestStreamWalks_ARuleSendsAColleaguesWalkUntilItIsTakenAway(t *testing.T) {
 	if ids := got(); len(ids) != 2 {
 		t.Errorf("once they can be read again: events of %v, want two", ids)
 	}
+	// `open` shows more on the recorded reads, not here.
+	set(answer{eff: memberBaselineSet(t, "acme", "bob", walkRule(authz.Allow, "open", "walk:project/p_81"), walkRead(authz.Deny, "walk:area/legal"))})
+	if ids := got(); len(ids) != 2 {
+		t.Errorf("with open: events of %v, want two", ids)
+	}
 }
 
 // The walk's row that says who is needed follows the same rule, also when the

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -117,8 +116,7 @@ func (x testExposures) DialExposure(ctx context.Context, _ store.WorkspaceRow, _
 	if x.f.dialErr != nil {
 		return nil, x.f.dialErr
 	}
-	var d net.Dialer
-	return d.DialContext(ctx, "tcp", x.f.app.Listener.Addr().String())
+	return dialServer(ctx, x.f.app)
 }
 
 func (x testExposures) ExposureState(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, error) {
@@ -136,7 +134,7 @@ func newExposureFixture(t *testing.T) *exposureFixture {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	f := &exposureFixture{st: st, lim: exposeRouteLimits{MaxConnections: 32, RequestsPerSecond: 1000, BytesPerSecond: 1 << 30}}
-	f.app = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.app = memoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.seen = append(f.seen, seenRequest{Path: r.URL.RequestURI(), Host: r.Host, Origin: r.Header.Get("Origin"),
 			Auth: r.Header.Get("Authorization"), Cookie: r.Header.Get("Cookie"), Header: r.Header.Clone()})
@@ -196,7 +194,6 @@ func newExposureFixture(t *testing.T) *exposureFixture {
 		w.Header().Set("Content-Security-Policy", "default-src *")
 		_, _ = io.WriteString(w, "hello from the workspace")
 	}))
-	t.Cleanup(f.app.Close)
 	ctx := context.Background()
 	if _, err := st.WorkspaceCreate(ctx, store.WorkspaceRow{ID: "ws_1", TenantID: "acme", UserID: "alice", Name: "web",
 		WorkerID: "wk1", Engine: "host", OwnerRunID: "run1", RootRunID: "run1", State: store.WorkspaceReady}); err != nil {

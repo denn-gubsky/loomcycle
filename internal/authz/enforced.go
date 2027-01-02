@@ -156,6 +156,7 @@ var enforcedPairs = map[pairKey][]Site{
 	{"surface", "act"}:  {Proof("TestSurfaceShare_ACLDenyRemovesMember")},
 	// RFC JQ: asked once per label of a walk somebody else started.
 	{"walk", "read"}: {Proof("TestWalkRead_ARuleShowsAColleaguesWalkWithoutItsContent")},
+	{"walk", "open"}: {Proof("TestWalkOpen_ARuleShowsWhatWasSaidAndRecordsEachRead")},
 }
 
 // typeLevelOnlyPairs: enforced pairs every site asks only at the type level

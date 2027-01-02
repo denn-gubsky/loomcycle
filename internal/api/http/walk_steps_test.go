@@ -298,6 +298,35 @@ func TestWalkSteps_WhoReadsWhat(t *testing.T) {
 		t.Errorf("a colleague reads %d %s, want the steps and labels without content", code, body)
 	}
 
+	// `open` shows what was said too, each page in the audit log, or not at all.
+	sink := &captureSink{}
+	srv.SetTokenAudit(sink)
+	opener := auth.WithPrincipal(context.Background(), member("acme", "bob", memberBaselineSet(t, "acme", "bob", walkRule(authz.Allow, "open", "walk:project/p_81"))))
+	code, got, body = getSteps(t, mux, opener, w.id, nil)
+	if code != http.StatusOK || got.Content != "" || len(got.Steps) != 2 || string(got.Steps[0].Decision) != `{"said":"SECRET decision"}` ||
+		got.Steps[1].Error != "SECRET error" || len(got.Steps[1].Members) != 1 || got.Steps[1].Members[0].Answer != "SECRET answer" {
+		t.Errorf("a colleague with open reads %d %s, want what was said", code, body)
+	}
+	if len(sink.evs) != 1 || sink.evs[0].Action != "walk_opened" || sink.evs[0].ActorSubject != "bob" || sink.evs[0].TargetSubject != "alice" ||
+		sink.evs[0].TargetName != "run:"+w.id || sink.evs[0].AclAction != "steps" {
+		t.Errorf("the page recorded %+v, want one walk_opened of bob on alice's walk", sink.evs)
+	}
+	for _, q := range []url.Values{{"limit": {"1"}}, {"limit": {"1"}, "cursor": {"step_999999"}}} {
+		getSteps(t, mux, opener, w.id, q)
+	}
+	if len(sink.evs) != 3 {
+		t.Errorf("3 pages left %d records", len(sink.evs))
+	}
+	getSteps(t, mux, aliceCtx, w.id, nil)
+	getSteps(t, mux, auth.WithPrincipal(context.Background(), member("acme", "bob", set)), w.id, nil)
+	if len(sink.evs) != 3 {
+		t.Errorf("the starter's read or a read without content was recorded, or a page was not: %+v", sink.evs)
+	}
+	srv.SetTokenAudit(failingSink{err: errors.New("audit store down")})
+	if code, _, body := getSteps(t, mux, opener, w.id, nil); code != http.StatusServiceUnavailable || !strings.Contains(body, "audit_unavailable") || strings.Contains(body, "SECRET") {
+		t.Errorf("a page that cannot be recorded = %d %s, want 503", code, body)
+	}
+
 	limited := member("acme", "bob", set)
 	limited.Restrictions = auth.Restrictions{Agents: []string{"writer"}}
 	for who, p := range map[string]auth.Principal{

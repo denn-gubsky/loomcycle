@@ -177,6 +177,9 @@ func (w *worker) measureLocked(ctx context.Context, u *usage, v *fsops.VolumeFS)
 	// written by this worker only, and a few small files.
 	u.held = w.checkpointBytes(u.id)
 	u.full.Store(u.over())
+	if w.measured != nil {
+		w.measured()
+	}
 }
 
 // settleLocked sets full from the count after a change; a count that is an

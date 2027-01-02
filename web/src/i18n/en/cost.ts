@@ -248,7 +248,7 @@ export const cost = {
 
   // --- Limits ---
   "cost.limits.title": "Limits",
-  "cost.limits.subtitle": "monthly token budgets · calendar month, UTC",
+  "cost.limits.subtitle": "monthly token budgets (calendar month, UTC) · team walks at once",
   "cost.limits.tenant": "tenant",
   "cost.limits.tenantAll": "(all — admin focus)",
   "cost.limits.count": { one: "{count} budget", other: "{count} budgets" },
@@ -313,6 +313,25 @@ export const cost = {
   "cost.limits.userSubject": "user subject",
   "cost.limits.setBudget": "Set budget",
   "cost.limits.cancel": "Cancel",
+
+  "cost.walkGroups.label": "walk groups",
+  "cost.walkGroups.short": "How many team walks of a group run at once.",
+  "cost.walkGroups.about":
+    "A walk group is how many team walks run at once. Every team whose definition has {field} counts in it, whoever starts the walk. A walk over the number waits and starts by itself when one ends. A new number applies at once: a lower one stops no walk. A group with walks running or waiting cannot be removed, and a team whose group is gone does not start.",
+  "cost.walkGroups.count": { one: "{count} group", other: "{count} groups" },
+  "cost.walkGroups.waiting": { one: "{count} waiting", other: "{count} waiting" },
+  "cost.walkGroups.rowTitle": "{name} — {running} of {max} running, {queued} waiting",
+  "cost.walkGroups.running": "running now",
+  "cost.walkGroups.queued": "waiting now",
+  "cost.walkGroups.max": "walks at once (1–1000)",
+  "cost.walkGroups.name": "name",
+  "cost.walkGroups.new": "+ New group",
+  "cost.walkGroups.newTitle": "Create a walk group",
+  "cost.walkGroups.newCrumb": "new group",
+  "cost.walkGroups.create": "Create group",
+  "cost.walkGroups.nameRequired": "the group needs a name",
+  "cost.walkGroups.enterNumber": "enter a whole number from 1 to 1000",
+  "cost.walkGroups.confirmRemove": "Remove the walk group {name}? Teams that name it will not start.",
 
   // --- Routing ---
   "cost.routing.title": "Routing",

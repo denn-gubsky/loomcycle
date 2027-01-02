@@ -201,7 +201,7 @@ func TestTeamStateHooks_ARunRequestCannotForgeASource(t *testing.T) {
 	  "operator_authored":true,"source":{"owner":"team:triage","operator_authored":true},
 	  "sourced":[` + forged + `],"sourced_hooks":[` + forged + `],
 	  "hooks":{"pre":[{"name":"url-gate","url":"https://h.example"}]}}`
-	resp, err := http.Post(h.ts.URL+"/v1/runs", "application/json", strings.NewReader(body))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

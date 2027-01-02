@@ -123,7 +123,7 @@ func TestTeamMember_MessageWhileHeldIsHeldAgain(t *testing.T) {
 	walkRunID, set := walkUnderReview(t, h, "draft:review")
 	runID, done := startWalkMember(t, h, walkRunID, set, "draft")
 
-	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/input", "application/json", strings.NewReader(`{"text":"cover the rollback"}`))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+runID+"/input", "application/json", strings.NewReader(`{"text":"cover the rollback"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

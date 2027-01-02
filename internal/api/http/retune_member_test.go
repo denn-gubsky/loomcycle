@@ -24,7 +24,7 @@ func TestRetune_AMemberRefusesSettingsNothingReadsThere(t *testing.T) {
 	}
 	post := func(path, body string) (int, string) {
 		t.Helper()
-		resp, err := http.Post(h.ts.URL+"/v1/runs/"+member+path, "application/json", strings.NewReader(body))
+		resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+member+path, "application/json", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}

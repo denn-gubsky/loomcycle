@@ -454,7 +454,7 @@ func TestPasswordGate_ParallelWrongStepUpsAreBoundedLikeSignIns(t *testing.T) {
 	// password row too, before the step-up does.
 	b := f.newBurst(t, "identity", "")
 	for range sent {
-		b.post(br.hc, "", "/v1/_auth/password", map[string]string{"current_password": wrongPassword, "new_password": "another long passphrase entirely"})
+		b.post(&http.Client{Jar: br.hc.Jar}, "", "/v1/_auth/password", map[string]string{"current_password": wrongPassword, "new_password": "another long passphrase entirely"})
 	}
 	verified, by := b.finish()
 	if verified != 4 || by[http.StatusUnauthorized] != 4 || by[http.StatusTooManyRequests] != sent-4 {

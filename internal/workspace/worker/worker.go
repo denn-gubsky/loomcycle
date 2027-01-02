@@ -433,6 +433,9 @@ type worker struct {
 	quotas quotas
 	// disk measures the workspaces something runs in (disk_watch.go).
 	disk diskWatches
+	// measured, when a test sets it, is called after each count
+	// measureLocked makes.
+	measured func()
 	// extra counts the one-op streams OpenStreams opened and still open.
 	extra atomic.Int32
 	// links are the attached connections a session's request out is sent

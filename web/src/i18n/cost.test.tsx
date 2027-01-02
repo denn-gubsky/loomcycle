@@ -177,6 +177,13 @@ function stubServer() {
           ],
         });
       }
+      if (url.startsWith("/v1/_walk_groups")) {
+        return json({
+          groups: [
+            { tenant: "acme", name: "fast", max_running: 2, running: 2, queued: 3, updated_at: at(3600), updated_by: "u-1" },
+          ],
+        });
+      }
       if (url.startsWith("/v1/_users")) return json({ users: [] });
       if (url.startsWith("/v1/_tenants")) return json({ tenants: [{ tenant: "acme", runs: 2 }] });
       if (url.startsWith("/v1/_routing")) {
@@ -279,6 +286,14 @@ describe("cost & models in the pseudo-locale", () => {
     expect(el.querySelector("form")).not.toBeNull();
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     await select(el, (n) => n === "u-1");
+    expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
+    // A walk group, and its form.
+    await select(el, (n) => n === "fast");
+    expect(el.querySelector('input[type="number"]')).not.toBeNull();
+    expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
+    await act(async () => add!.click());
+    await settle();
+    expect(el.querySelector('form input[type="number"]')).not.toBeNull();
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
   });
 

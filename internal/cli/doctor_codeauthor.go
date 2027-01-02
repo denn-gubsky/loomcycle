@@ -43,7 +43,7 @@ func (r *realConfig) CodeAuthoring(ctx context.Context) (codeauthor.Decision, st
 		}
 		if db != nil {
 			defer db.Close()
-			q = sqlshared.SQLiteDB(db)
+			q = sqlshared.SQLiteReader(db)
 		}
 	}
 	if q == nil {
