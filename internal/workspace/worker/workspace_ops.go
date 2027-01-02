@@ -261,6 +261,11 @@ func (w *worker) commandInQuota(ctx context.Context, id, real string, run func(c
 	mctx := context.WithoutCancel(ctx)
 	if u, release, err := w.writeLock(mctx, id, v); err == nil {
 		w.measureLocked(mctx, u, v)
+		if u.full.Load() && !wasStopped {
+			// Twice, as the watch does: a file renamed under the walk can
+			// be counted at both its names, and no session ends for that.
+			w.measureLocked(mctx, u, v)
+		}
 		snap, full = u.snapshot(), u.full.Load()
 		release()
 	}

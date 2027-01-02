@@ -158,6 +158,36 @@ func TestDiskWatch_TheSessionEndsWithAFullWorkspace(t *testing.T) {
 	}
 }
 
+// A file renamed during the walk can be counted at both its names, so one count
+// over the quota after a command neither ends the session nor marks the
+// workspace full: the count is made again first.
+func TestDiskWatch_OneFalseCountAfterACommandEndsNoSession(t *testing.T) {
+	w, big := quotaWorker(t, 500<<10)
+	n := forgets(w, workspace.EngineContainer)
+	counts := 0
+	w.measured = func() {
+		// The first count is the one before the command; the second finds
+		// the workspace over its quota, and what it counted is gone after it.
+		if counts++; counts == 2 {
+			if !w.usageOf("ws1").full.Load() {
+				t.Error("the count after the command was not over the quota")
+			}
+			if err := os.Remove(big); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if a := runOp(t, w, workspace.OpExec, workspace.ExecArgs{Command: "head -c 600000 /dev/zero > big", TimeoutMS: 20000}); a.class != "" {
+		t.Fatalf("the command = %q %q", a.class, a.detail)
+	}
+	if *n != 0 {
+		t.Errorf("sessions ended = %d, want 0", *n)
+	}
+	if w.usageOf("ws1").full.Load() {
+		t.Error("the workspace is marked full")
+	}
+}
+
 // A panic in what runs must not leave the workspace measured for ever.
 func TestDiskWatch_APanicLeavesNoWatch(t *testing.T) {
 	w, big := quotaWorker(t, 500<<10)
