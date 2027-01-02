@@ -1,15 +1,20 @@
 // Command testaudit shows what a package's tests are worth: which are near
 // copies of each other, which are slow, and which rules of the product code
-// they protect. Run it by hand when consolidating tests; it takes minutes to
-// hours and is not part of CI (RFC JS).
+// they protect. compare and audit are run by hand when consolidating tests and
+// take minutes to hours; newcopies takes seconds and CI runs it on every pull
+// request (RFC JS).
 //
 // Usage, from anywhere in the repository:
 //
 //	go run ./scripts/testaudit clones  [-min 0.7] PKGDIR...
+//	go run ./scripts/testaudit newcopies -base REF [-min 0.8]
 //	go run ./scripts/testaudit compare -before TREE|REF [-sample N] [-run REGEX] [-parallel N] PKGDIR
 //	go run ./scripts/testaudit audit   [-sample N] [-run REGEX] [-parallel N] PKGDIR
 //
 // PKGDIR is a directory, in any in-tree module.
+//
+// newcopies refuses the tests added since REF that are near copies of another
+// test of their package: nothing else stopped the suite from growing by copying.
 //
 // compare and audit make mutants: copies of one product file with one small
 // change (see mutate.go). Each is built with `go test -overlay`, so nothing is
@@ -32,7 +37,7 @@
 //     it may catch what these do not.
 //   - Tests that skip here (no Postgres, no Docker) are left out and named.
 //
-// Exit status: 0 done, 1 compare found a lost mutant, 2 it could not do the
+// Exit status: 0 done, 1 compare found a lost mutant or newcopies a copy, 2 it could not do the
 // work. (`go run` itself turns 2 into 1; build the command if a script reads
 // it.) Build tags and similar go through the GOFLAGS environment variable.
 package main
@@ -51,6 +56,7 @@ import (
 
 const usage = `usage:
   testaudit clones  [-min 0.7] PKGDIR...
+  testaudit newcopies -base REF [-min 0.8]
   testaudit compare -before TREE|REF [-sample N] [-run REGEX] [-parallel N] PKGDIR
   testaudit audit   [-sample N] [-run REGEX] [-parallel N] PKGDIR
 `
@@ -66,7 +72,7 @@ func main() {
 	stop()
 	switch {
 	case err == nil || errors.Is(err, flag.ErrHelp):
-	case errors.Is(err, errLost):
+	case errors.Is(err, errLost), errors.Is(err, errCopies):
 		os.Exit(1)
 	default:
 		fmt.Fprintln(os.Stderr, "testaudit:", err)
@@ -90,6 +96,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return errors.New("clones needs a package directory")
 		}
 		return clones(stdout, *min, fs.Args())
+	}
+	if args[0] == "newcopies" {
+		base := fs.String("base", "", "the commit to compare with: a branch's merge base with main")
+		min := fs.Float64("min", 0.8, "how alike two tests must be to count as copies, from 0 to 1")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *base == "" || fs.NArg() != 0 {
+			return errors.New("newcopies needs -base and no directory")
+		}
+		return newCopies(ctx, stdout, *base, *min)
 	}
 
 	a := auditor{out: stdout, log: stderr}

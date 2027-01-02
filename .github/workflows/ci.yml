@@ -113,6 +113,8 @@ jobs:
     runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main"]')) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the copy check compares with HEAD^1, the base branch
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: setup-go
         with:
@@ -146,6 +148,9 @@ jobs:
       # tests beside it do run here, on every pull request: they compare the
       # shipped compose files with README's "currently vX.Y" and the bridge
       # packages' versions, which need no tags.
+      - name: No new test is a near copy of another
+        if: github.event_name == 'pull_request'
+        run: go run ./scripts/testaudit newcopies -base HEAD^1
       - name: Retired tracing variables
         run: scripts/ci/retired-otel-env.sh
       - name: Lockfile integrity hashes
