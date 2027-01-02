@@ -1028,11 +1028,12 @@ jobs:
       # A -run filter here, unlike the step above: the rest of this package is
       # the whole HTTP API on sqlite and already runs in the `Go` job. Per-test
       # schemas are prefixed canary_. !cancelled() so it gates on its own.
-      - name: No-trace canary (Postgres)
+      # The walk queue's two-replica test is here too: it also needs Postgres.
+      - name: No-trace canary and walk queue (Postgres)
         if: ${{ !cancelled() && matrix.group == 'snapshot' && steps.sel.outputs.canary != '' }}
         env:
           LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
-        run: go test -count=1 -timeout 600s -run 'TestNoTraceCanary' ./internal/api/http/
+        run: go test -count=1 -timeout 600s -run 'TestNoTraceCanary|TestWalkQueueCluster' ./internal/api/http/
 
       # DOCUMENT SEARCH ON POSTGRES + PGVECTOR, from the Document tool (and from
       # Memory's documents_scope leg). Document op=search runs both its legs
@@ -1061,6 +1062,18 @@ jobs:
         env:
           LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
         run: go test -count=1 -timeout 900s -run '^TestBoot_Cluster' ./cmd/loomcycle/
+
+      # The last release and this build on one database, as in an upgrade that
+      # replaces one replica at a time (docs/MULTI-REPLICA.md, Upgrading). A
+      # change to the store runs it too: that is where the migrations are.
+      - name: Last release beside this build (Postgres)
+        if: ${{ !cancelled() && matrix.group == 'snapshot' && (steps.sel.outputs.replicas != '' || steps.sel.outputs.store != '') }}
+        env:
+          LOOMCYCLE_TEST_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
+          LOOMCYCLE_TEST_PREVIOUS_BIN: ${{ runner.temp }}/loomcycle-previous
+        run: |
+          scripts/ci/previous-release.sh "$LOOMCYCLE_TEST_PREVIOUS_BIN"
+          go test -count=1 -timeout 900s -run '^TestBoot_MixedVersions' ./cmd/loomcycle/
 
       # COORDINATION TIER (multi-replica): cancel/steer coordinators, the
       # Postgres backplane, the replica store + heartbeat, the replicas sweeper
