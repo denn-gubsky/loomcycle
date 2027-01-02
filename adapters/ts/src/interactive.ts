@@ -83,6 +83,13 @@ export class InteractiveSession {
    *  `events()` until the `agent` frame (or the first `awaiting_input`) first;
    *  a re-attached session has the run_id up front.
    *
+   *  A run that has to wait for a run slot sends its `agent` frame before the
+   *  wait, then `queued`, and takes no message until it has started: this
+   *  rejects with a 409 {@link LoomcycleError} whose `code` is `run_queued`
+   *  and whose `retryable` is true. Nothing was delivered, so send the same
+   *  message again. The first frame after `admitted` says the run takes
+   *  messages; `admitted` itself can come a moment too early.
+   *
    *  RFC IS: a `text` equal to the shown {@link suggestion} is reported as
    *  the suggestion taken unless `suggestionUsed` says otherwise;
    *  `skipSuggestion` asks for none at the next park. */
@@ -110,7 +117,11 @@ export class InteractiveSession {
    *  artefact of changing a setting rather than something the operator said.
    *
    *  Does not clear `awaitingInput`: a parked run is still parked after a
-   *  retune, because nothing was delivered for it to answer. */
+   *  retune, because nothing was delivered for it to answer.
+   *
+   *  A queued run refuses it as it refuses `send()` (409, code `run_queued`).
+   *  A retune accepted right after the start does not change the run's first
+   *  turn: it applies from the next operator turn. */
   async retune(overrides: RunOverrideOptions): Promise<boolean> {
     if (!this.runId) {
       throw new Error(

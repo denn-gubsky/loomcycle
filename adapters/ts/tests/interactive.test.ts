@@ -106,6 +106,29 @@ describe("InteractiveSession", () => {
     expect(fetchMock.mock.calls[1]![0]).toBe("http://test-loomcycle:8787/v1/runs/r_abc/input");
   });
 
+  it("send() to a queued run rejects with a retryable run_queued, and succeeds once it has started", async () => {
+    const { client, fetchMock } = makeClient([
+      sseResponse([
+        'event: agent\ndata: {"agent_id":"a1","run_id":"r_abc","session_id":"s1"}\n\n',
+        'event: queued\ndata: {"type":"queued","admission":{"reason":"global_cap","position":1}}\n\n',
+        'event: admitted\ndata: {"type":"admitted","admission":{"wait_ms":10}}\n\n',
+        'event: text\ndata: {"type":"text","text":"hi"}\n\n',
+      ]),
+      jsonResponse({ code: "run_queued", error: "the run has not started yet" }, 409),
+      jsonResponse({ run_id: "r_abc", delivered: true }),
+    ]);
+    const session = client.interactiveSession({ agent: "chat", segments: [] });
+    let refused: unknown;
+    let delivered = false;
+    for await (const ev of session.events()) {
+      if (ev.type === "queued") refused = await session.send("be brief").catch((e: unknown) => e);
+      if (ev.type === "text") delivered = await session.send("be brief");
+    }
+    expect(refused).toMatchObject({ status: 409, code: "run_queued", retryable: true });
+    expect(delivered).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("leaves awaitingInput as it was on a queued or admitted frame", async () => {
     const { client } = makeClient([
       sseResponse([
