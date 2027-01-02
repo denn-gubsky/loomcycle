@@ -25,7 +25,7 @@ const (
 	// ...an address is paused at this many.
 	DeliveryLimitInAttack = 3
 	// DeliveryCap is the failures of one address at one webhook in a window
-	// after which it is checked there only against a long secret. It is far 
+	// after which it is checked there only against a long secret. It is far
 	// above what a sender with a wrong secret reaches, since other senders at
 	// its address are then refused too.
 	DeliveryCap = 1000
