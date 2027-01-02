@@ -140,7 +140,7 @@ Think before making `--ready` a container's own health check: an orchestrator th
 
 ### Upgrading
 
-**Run one binary version at a time against the database. Do not upgrade replica by replica while the others serve.** A new release can change the schema in a way that the previous binary cannot write to. In these releases a migration replaces a primary key that the older binary still names in `ON CONFLICT`, so Postgres refuses the older binary's statement:
+From a release to **the next one** you can replace the replicas one at a time while the others serve, if both are newer than v1.196.0 (v1.197.0 is the oldest you can start from). Every other upgrade, one that skips a release included, [stops every replica](#with-every-replica-stopped): an older binary may not be able to write to the newer schema. In these releases a migration replaces a primary key that the older binary still names in `ON CONFLICT`, so Postgres refuses the older binary's statement:
 
 | Migration | First in | What fails on a replica still on the earlier release |
 |---|---|---|
@@ -150,7 +150,19 @@ Think before making `--ready` a container's own health check: an orchestrator th
 | `0163` | v1.182.0 | the usage roll-up into `usage_archive` |
 | `0179` | v1.190.0 | the usage roll-up into `usage_archive` |
 
-The table is not a promise about other releases: nothing tests an old binary against a newer schema. Plan every upgrade with downtime.
+#### One replica at a time
+
+Needs `LOOMCYCLE_PG_AUTOMIGRATE` off (the default) on every replica. With it on, a replica of the older release that restarts during the upgrade refuses to start (`no migration found for version …`).
+
+1. Back up the databases, roles and files, as in [BACKUP.md](BACKUP.md#upgrading-and-going-back). Restoring that backup is the only supported way back, and it loses what was written since.
+2. Run `loomcycle migrate up` with the new binary. The replicas keep serving.
+3. Replace the replicas one by one: stop one, start it on the new binary, and wait until its `/readyz` answers 200. A stopped replica parks its runs and another one resumes them.
+4. Change the configuration for the new release's features only when every replica runs it. A replica of the older release does not know the new settings.
+5. Run `loomcycle migrate online` for the work on large tables, such as building an index, when it suits you. The cluster goes on serving; until it is done some listings use slower queries. `loomcycle migrate status` says what is left.
+
+Do not stay between two releases for longer than the replacement takes. CI runs the newest release beside each new build on one database (`TestBoot_MixedVersionsServeOneDatabase`). It checks that the new schema keeps every column and unique key of the older one, and that both can continue the same chats, add to the same memory counter, read one channel in turn, and pause, resume and cancel each other's runs. It does not cover every feature. If that matters to you, use the other way.
+
+#### With every replica stopped
 
 1. Pause the cluster, so that running agents stop at a safe point and no new run starts. Any replica accepts the call, and the others follow at once, or within about 3 seconds if the message to them is lost. The call waits for running agents to park.
 
@@ -171,13 +183,13 @@ The table is not a promise about other releases: nothing tests an old binary aga
 
 ### Rules for a new migration
 
-For contributors. The aim is an upgrade that does not stop the cluster. That is not supported yet: until a test runs the last release and the new one against one database, upgrade as described above.
+For contributors. An upgrade replaces one replica at a time, so the last release must go on working on the new schema.
 
 1. **Expand first, remove later.** A migration must leave a schema the previous minor release can read and write. One release adds the new column, table or key and writes both forms. The next reads the new form. The one after that may remove the old.
 2. **To change a key, add the new unique index beside the old one** and keep the old one for a release. The migrations in the table above replaced a key in one step, which is what broke the older binary.
 3. **No work that grows with a large table.** The large tables are `events`, `runs`, `sessions`, `token_usage`, `memory`, `memory_embeddings` and `channel_messages`. A migration may not build an index on one (also not `CONCURRENTLY`, which can wait forever for another replica that waits for the migration lock), rewrite it, scan it under a lock, or change its rows in bulk. Adding a column with a constant default is fine.
 
-`TestMigrations_LargeTablesTakeNoWorkInProportionToTheirSize` enforces rule 3 for every migration after `0200`. Rules 1 and 2 are for review.
+`TestMigrations_LargeTablesTakeNoWorkInProportionToTheirSize` enforces rule 3 for every migration after `0200`. `TestBoot_MixedVersionsServeOneDatabase` fails when a migration takes a column or a unique key from the last release, or adds a column it would have to fill (rules 1 and 2). That the new binary also writes the old form is for review.
 
 An index on a large table, or a change to its rows, is an **online job**: add it to `onlineJobs` in `internal/store/postgres/online_jobs.go`. One process at a time runs the jobs after the boot, outside the migration lock. A failed index build is dropped and built again. Two rules for a job:
 
@@ -322,6 +334,5 @@ Every replica's heartbeat is old at that moment, though every replica lives. So 
 ## Roadmap (post-v1.0)
 
 - **A second backplane.** For a cluster whose LISTEN/NOTIFY throughput becomes the bottleneck. Only the Postgres one exists.
-- **Rolling upgrade.** Not supported today: an [upgrade](#upgrading) stops every replica. It would need schema changes that the previous release can still write to, and a test of that.
 - **Multi-region.** Single Postgres + N replicas in one region today. Multi-region with read replicas of Postgres is a v2.x scope question.
 - **`replica_id` on `/v1/agents/{id}` response.** Currently the wire shape doesn't expose which replica owns each run; could help operator debugging.
