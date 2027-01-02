@@ -74,6 +74,11 @@ func parseSelector(sel string) (selector, error) {
 			// Git tool asks with the remote lowercased (gitACLResource).
 			name = strings.ToLower(name)
 		}
+		if typ == "walk" {
+			if err := validWalkName(name); err != nil {
+				return selector{}, fmt.Errorf("selector %q: %w", sel, err)
+			}
+		}
 		g, lit, err := parseGlob(name, '/')
 		if err != nil {
 			return selector{}, fmt.Errorf("selector %q: %w", sel, err)

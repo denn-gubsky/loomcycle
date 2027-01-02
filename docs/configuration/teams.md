@@ -352,18 +352,50 @@ curl "…/v1/walks?label=project:p-17&status=running"
   carries them in `parent_context.labels`, a member's sub-agents too. A walk that
   a member starts keeps the outer walk's labels and may add its own, but not
   change one.
-- **A label grants nothing, and anyone who starts a walk can write any label.** Do not
-  decide by a label who may do what. Everyone who can read the walk reads its labels, so
+- **A label grants nothing by itself, and anyone who starts a walk can write any label.** Do
+  not decide by a label who may act. Everyone who can read the walk reads its labels, so
   a value holding a secret the server knows is refused.
 - **The listing** is newest first. `label` is repeatable and every one must match;
   `team`, `status` (repeatable, any of them), `limit` (1 to 100, default 50) and
   `cursor` narrow and page it. Without a label it lists every walk you may read, walks
   a schedule, webhook or subscription started included: those have no labels.
 - **Who sees a walk** is the rule of `GET /v1/runs/{run_id}`: a tenant operator sees its
-  tenant's walks, anyone else the walks they started. An admin may name a `tenant`.
+  tenant's walks, anyone else the walks they started and the ones a rule shows them (see
+  below). An admin may name a `tenant`.
 - A page can be short, or empty, while `next_cursor` is not: only an empty
   `next_cursor` is the end.
 - A row has the walk's `terminal`, not its final text: read the run for that.
+
+**Showing a project's walks to colleagues.** People see only the walks they started. To let
+a group follow one project, an operator writes a rule on the label:
+
+```yaml
+acls:
+  project-17:
+    description: Follow the walks of project p-17
+    rules:
+      - { effect: allow, actions: [read], resources: ["walk:project/p-17"] }
+acl_bindings:
+  - { acl: project-17, group: p17-people, tenant: acme }
+```
+
+They then find those walks in the listing and on the live stream of walks, and read each
+walk's run and the runs in it, as rows: the status, the starter, the labels, the state it is
+in, which runs wait for a person, the tokens and the cost. Such a row says
+`"content": "withheld"`, and has no `result`, `spec`, `draft`, `held_review` or `error`; the
+`stop_reason` of a cancelled run is `cancelled`, without the reason somebody gave. The
+transcript, the prompts and a run's own event stream stay closed, and nobody can steer,
+cancel, answer or review another person's walk this way.
+
+- `walk:project/*` covers every value of the label and `walk:*` every walk that has a label.
+  A walk without labels is never shown.
+- When a walk has several labels, one allow is enough, and a deny on any of them refuses.
+- In a value, write `/` as `%2F`, a space as `%20`, and `*`, `?` and `%` as `%2A`, `%3F` and
+  `%25`.
+- Since anyone who starts a walk chooses its labels, a label can show a person's own walk to
+  the group. It can never open somebody else's.
+- A token limited to some agents still sees only the walks those agents could have started,
+  and an isolated member sees only its own.
 
 **The walks of one task.** A walk started with `board_chunk_id` is found by that chunk,
 with no label:
@@ -417,7 +449,9 @@ curl -N "…/v1/walks/stream?label=project:p-17&walks_only=true"
 ```
 
 - `label`, `team` and `tenant` narrow it as they narrow the listing, and the same walks are
-  visible. `walks_only=true` leaves out the runs inside the walks.
+  visible. One that only a rule shows you is sent without its `error` and marked
+  `"content": "withheld"`. When the rule or your group membership is taken away, it stops
+  coming within a minute. `walks_only=true` leaves out the runs inside the walks.
 - `stream_open` comes first. Open the stream, then list the walks when it arrives: nothing
   falls between the two.
 - `run_state` is one transition, with the fields of the per-user stream

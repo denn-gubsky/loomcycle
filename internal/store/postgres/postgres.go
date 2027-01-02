@@ -2296,12 +2296,33 @@ func (s *Store) ListWalks(ctx context.Context, f store.WalkFilter, limit int, cu
 	where := `r.walk_team IS NOT NULL`
 	var args []any
 	for _, eq := range []struct{ column, value string }{
-		{"tenant_id", f.TenantID}, {"user_id", f.UserID}, {"walk_team", f.Team},
+		{"tenant_id", f.TenantID}, {"walk_team", f.Team},
 	} {
 		if eq.value != "" {
 			args = append(args, eq.value)
 			where += fmt.Sprintf(` AND r.%s = $%d`, eq.column, len(args))
 		}
+	}
+	if f.UserID != "" {
+		args = append(args, f.UserID)
+		who := fmt.Sprintf(`r.user_id = $%d`, len(args))
+		for _, l := range f.OrLabels {
+			switch {
+			case l.Name == "":
+				who += ` OR r.walk_labels IS NOT NULL`
+			case l.Value == "":
+				args = append(args, l.Name)
+				who += fmt.Sprintf(` OR jsonb_exists(r.walk_labels, $%d)`, len(args))
+			default:
+				want, err := json.Marshal(map[string]string{l.Name: l.Value})
+				if err != nil {
+					return nil, "", err
+				}
+				args = append(args, string(want))
+				who += fmt.Sprintf(` OR r.walk_labels @> $%d::jsonb`, len(args))
+			}
+		}
+		where += ` AND (` + who + `)`
 	}
 	if len(f.Labels) > 0 {
 		want, err := json.Marshal(f.Labels)

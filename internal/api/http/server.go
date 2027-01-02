@@ -91,6 +91,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/singleflight"
 )
@@ -8296,6 +8297,10 @@ type agentResponse struct {
 	// PATCH /v1/runs/{run_id} edits. Single-run read only, and only while the
 	// run is configured; it never holds a secret.
 	Draft json.RawMessage `json:"draft,omitempty"`
+	// Content is "withheld" on a run another person started, shown because a
+	// rule grants reading its walk (RFC JQ): its result, spec, draft, error
+	// text and held answer are left out. Absent otherwise.
+	Content string `json:"content,omitempty"`
 	// v0.12.x parent_context — the opaque caller-tracking lineage this
 	// run carries (inherited from its root for sub-agents). Echoed here
 	// alongside Usage so a consumer can attribute a child sub-agent's
@@ -8329,6 +8334,13 @@ type agentResponseUsage struct {
 	// CacheWriteLongTokens is the long-TTL part of CacheCreationTokens
 	// (RFC IL): Anthropic's 1h writes, priced at cache_write_long.
 	CacheWriteLongTokens int `json:"cache_write_long_tokens,omitempty"`
+}
+
+// withhold leaves out what was said in the run, a typed cancel reason too.
+func (a *agentResponse) withhold() {
+	a.Result, a.Spec, a.Draft, a.HeldReview, a.Error = nil, nil, nil, nil, ""
+	a.StopReason = store.WithheldStopReason(a.Status, a.StopReason)
+	a.Content = walkaccess.Withheld
 }
 
 // runToAgentResponse converts a store.Run into the API response shape.
@@ -8420,7 +8432,8 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 	// covers both — a cross-tenant probe gets the identical opaque 404 (no
 	// existence oracle). Super-admin / legacy / open mode see all.
 	run, err := s.tenantStore(r.Context()).GetRunByAgentID(r.Context(), agentID)
-	if err == nil && (!runOwnershipOK(r.Context(), run) || !s.allowlistReachesRow(r.Context(), run)) {
+	view := walkaccess.Of(r.Context(), run)
+	if err == nil && (view == walkaccess.Hidden || !s.allowlistReachesRow(r.Context(), run)) {
 		// The row carries another user's prompt, result and draft: a
 		// member gets the same opaque 404 a missing run does, and so
 		// does a token limited to agents whose trees the run is outside.
@@ -8437,7 +8450,11 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, live := s.cancelReg.Get(agentID)
-	writeJSON(w, http.StatusOK, s.singleRunResponse(r.Context(), run, live))
+	resp := s.singleRunResponse(r.Context(), run, live)
+	if view != walkaccess.Full {
+		resp.withhold()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleGetRun serves GET /v1/runs/{run_id}: the same read as GET
@@ -8465,7 +8482,8 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	// into ErrNotFound, and a member reading another user's run
 	// gets that same opaque 404 — run ids are not secret.
 	run, err := s.tenantStore(r.Context()).GetRun(r.Context(), runID)
-	if err == nil && (!runOwnershipOK(r.Context(), run) || !s.allowlistReachesRow(r.Context(), run)) {
+	view := walkaccess.Of(r.Context(), run)
+	if err == nil && (view == walkaccess.Hidden || !s.allowlistReachesRow(r.Context(), run)) {
 		err = &store.ErrNotFound{Kind: "run", ID: runID}
 	}
 	if err != nil {
@@ -8477,7 +8495,11 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.singleRunResponse(r.Context(), run, s.RunLive(run.AgentID, run.ID)))
+	resp := s.singleRunResponse(r.Context(), run, s.RunLive(run.AgentID, run.ID))
+	if view != walkaccess.Full {
+		resp.withhold()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // RunLive reports whether THIS run is in flight on this replica. Keyed on the
@@ -9787,7 +9809,7 @@ func (s *Server) publishRunState(m runStateMeta, status, stopReason, errMsg stri
 	// to every stream watching the tenant. A no-trace run's text does not
 	// ride it, whichever path is publishing.
 	if s.runIsNoTrace(context.Background(), m.RunID) {
-		stopReason, errMsg = safeStopReason(stopReason), safeErrorText(errMsg)
+		stopReason, errMsg = store.SafeStopReason(stopReason), safeErrorText(errMsg)
 	}
 	evt := m.runStateEvent(status)
 	evt.StopReason, evt.Error = stopReason, errMsg
