@@ -687,10 +687,14 @@ jobs:
           - shard: fluid/shell
             within: ./internal/fluid/shell/
             split: 1/1
+          # About half of the remaining time: most of it goes to building and
+          # running some 250 test programs, so a second runner halves it.
+          - shard: workspace, files, providers
+            within: ./internal/workspace/... ./internal/files/... ./internal/providers/... ./internal/memory/... ./internal/authgate/... ./internal/gitsource/... ./internal/transcribe/... ./internal/conversion/... ./internal/credential/... ./internal/docremote/... ./scripts/...
           - shard: rest
             within: ./...
             # Every package a shard above names, or it runs twice.
-            without: ./internal/api/http/ ./internal/tools/builtin/ ./cmd/loomcycle/ ./internal/store/... ./internal/snapshot/... ./internal/fluid/shell/
+            without: ./internal/api/http/ ./internal/tools/builtin/ ./cmd/loomcycle/ ./internal/store/... ./internal/snapshot/... ./internal/fluid/shell/ ./internal/workspace/... ./internal/files/... ./internal/providers/... ./internal/memory/... ./internal/authgate/... ./internal/gitsource/... ./internal/transcribe/... ./internal/conversion/... ./internal/credential/... ./internal/docremote/... ./scripts/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -806,8 +810,10 @@ jobs:
           scripts/ci/in-modules.sh go test "${flags[@]}" -timeout 3600s -- $PKGS
 
       # The tests a package keeps out of -race (//go:build !race), plain.
+      # Those of a split package run in the census job, which builds it plain
+      # anyway: building api/http here for one test took two minutes.
       - name: Test (kept out of the race detector)
-        if: ${{ !cancelled() && steps.sel.outputs.pkgs != '' && (matrix.split == '' || startsWith(matrix.split, '1/')) }}
+        if: ${{ !cancelled() && steps.sel.outputs.pkgs != '' && matrix.split == '' }}
         env:
           PKGS: ${{ steps.sel.outputs.pkgs }}
         run: |
