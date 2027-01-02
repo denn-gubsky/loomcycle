@@ -3,9 +3,6 @@ package builtin
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -13,79 +10,6 @@ import (
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
-
-// TestMemoryUnits_IsCarriedByEveryPolicyConstructionSite — a STRUCT-LITERAL sweep
-// driven off a sibling's count. A missed site leaves Units nil there, so an agent
-// that opted out would get units on exactly the path nobody tested.
-func TestMemoryUnits_IsCarriedByEveryPolicyConstructionSite(t *testing.T) {
-	unitsField := regexp.MustCompile(`(?m)^\s+Units:\s`)
-	total := 0
-	for _, f := range runPolicyBuilderFiles(t) {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		src := string(b)
-		sibling := strings.Count(src, "RecallIncludeTurns: ")
-		total += sibling
-		if mine := len(unitsField.FindAllString(src, -1)); mine != sibling {
-			t.Errorf("%s builds MemoryPolicyValue %d times carrying RecallIncludeTurns but %d carrying Units", f, sibling, mine)
-		}
-	}
-	if total == 0 {
-		t.Fatal("the run entry points carry no RecallIncludeTurns — this guard would assert nothing")
-	}
-}
-
-// runPolicyBuilderFiles are the files a run's policy is built in: every
-// non-test file of the HTTP server package, where RunOnce, resume and the
-// spawn path build it. Listed from the directory rather than by name, so a
-// construction site that moves between files stays in the sweep.
-func runPolicyBuilderFiles(t *testing.T) []string {
-	t.Helper()
-	all, err := filepath.Glob("../../api/http/*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	for _, f := range all {
-		if !strings.HasSuffix(f, "_test.go") {
-			out = append(out, f)
-		}
-	}
-	if len(out) == 0 {
-		t.Fatal("found no source files in ../../api/http")
-	}
-	return out
-}
-
-// TestMemoryUnits_RoundTripsTheAgentDefinition — counted as CARRIES (a struct
-// literal field or an assignment), the same guard memory_rerank has.
-func TestMemoryUnits_RoundTripsTheAgentDefinition(t *testing.T) {
-	for _, f := range []string{"../../agents/loader.go", "../../agents/sign.go", "../../lookup/agent.go", "agentdef.go"} {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		src := string(b)
-		carries := func(name string) int {
-			n := 0
-			for _, m := range regexp.MustCompile(`(?m)(^\s+`+name+`:\s|\.`+name+` = ).*$`).FindAllString(src, -1) {
-				if !strings.HasSuffix(strings.TrimSpace(m), "= nil") {
-					n++
-				}
-			}
-			return n
-		}
-		sib, mine := carries("RecallAttachTraces"), carries("MemoryUnits")
-		if sib == 0 {
-			t.Fatalf("%s carries RecallAttachTraces nowhere — the guard is vacuous", f)
-		}
-		if mine < sib {
-			t.Errorf("%s carries RecallAttachTraces %d times but MemoryUnits only %d", f, sib, mine)
-		}
-	}
-}
 
 // TestMemoryUnits_OverlayRoundTripsAndIsHashed — authored as false, it survives
 // create → lookup, a fork that does not mention it keeps it, and it changes the

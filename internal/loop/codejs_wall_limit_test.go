@@ -20,6 +20,7 @@ import (
 // ctx that may subscribe to channel "inbox", which nothing ever publishes to.
 func channelFixture(t *testing.T) (*builtin.Channel, context.Context) {
 	t.Helper()
+	teststore.OnFakeClock(t) // every caller is in a bubble
 	s, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)

@@ -2,8 +2,6 @@ package builtin
 
 import (
 	"context"
-	"encoding/json"
-	"strings"
 	"testing"
 
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
@@ -24,46 +22,42 @@ import (
 // source_quote) and carries its own leading timestamp, so it is precisely what a
 // "when did X happen" question needs from a sentence that dropped "last week".
 
-// TestMemoryTool_Recall_SourceIsAbsentWithoutSQLMemory — degrade, never fail. A
-// missing span must cost the provenance nicety and not the retrieval: the
-// distilled fact is still a valid answer.
-func TestMemoryTool_Recall_SourceIsAbsentWithoutSQLMemory(t *testing.T) {
-	tool, ctx, cleanup := memoryFixture(t)
-	defer cleanup()
-	tool.SqlMem = nil // SQL Memory disabled on this server
-	tool.Backend = &fakeLayerBackend{recallOut: []memrank.RecallFact{
-		{ID: "memory/fact/dave-berlin", Memory: "Dave moved to Berlin.", Score: 0.9},
-	}}
+// A recalled fact carries its source by default: RFC CL measured an answerer
+// ignoring a system-prompt instruction to ask for more on every question tried.
+// A caller that wants the smaller payload says so, and a server without SQL
+// Memory loses the source and never the fact.
+func TestMemoryRecall_CarriesTheSourceOfAFact(t *testing.T) {
+	d, ctx, _ := documentFixture(t)
+	const nk, quote = "memory/fact/dave-berlin", "I finally moved over there last week"
+	must(t, d.exec(ctx, sidecarScope(t, d, ctx),
+		`INSERT INTO chunk_memory_meta (chunk_id, natural_key, source_quote) VALUES (?, ?, ?)`, "c-dave", nk, quote))
+	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
+		rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"user"}}
+	})
 
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"recall","scope":"user","query":"dave"}`))
-	if err != nil || res.IsError {
-		t.Fatalf("recall failed with SQL Memory off: err=%v res=%+v", err, res)
-	}
-	if strings.Contains(res.Text, `"source"`) {
-		t.Errorf("a source field appeared with no SQL Memory to read it from: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "Dave moved to Berlin.") {
-		t.Errorf("the fact itself went missing: %s", res.Text)
-	}
-}
-
-// TestMemoryTool_Recall_IncludeSourceFalseSuppressesTheLookup. Default-on is
-// deliberate — RFC CL measured an answerer ignoring a system-prompt instruction on
-// every question tried — but a caller that wants the smaller payload can say so.
-func TestMemoryTool_Recall_IncludeSourceFalseSuppressesTheLookup(t *testing.T) {
-	tool, ctx, cleanup := memoryFixture(t)
-	defer cleanup()
-	tool.Backend = &fakeLayerBackend{recallOut: []memrank.RecallFact{
-		{ID: "memory/fact/dave-berlin", Memory: "Dave moved to Berlin.", Score: 0.9},
-	}}
-
-	res, err := tool.Execute(ctx, json.RawMessage(
-		`{"op":"recall","scope":"user","query":"dave","include_source":false}`))
-	if err != nil || res.IsError {
-		t.Fatalf("recall failed: err=%v res=%+v", err, res)
-	}
-	if strings.Contains(res.Text, `"source"`) {
-		t.Errorf("include_source:false still returned a source: %s", res.Text)
+	for _, tc := range []struct {
+		name, more string
+		noSQL      bool
+		kind       store.MemoryRowClass
+		has        []string
+		hasNot     []string
+	}{
+		{name: "by default", kind: "fact", has: []string{quote, `"kind"`}},
+		// The backend cannot classify every row; the source does not depend on it.
+		{name: "a row without a kind", has: []string{quote}, hasNot: []string{`"kind"`}},
+		{name: "include_source false", more: `,"include_source":false`, hasNot: []string{`"source"`, quote}},
+		{name: "no SQL Memory to read it from", noSQL: true, hasNot: []string{`"source"`, quote}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &Memory{Store: d.Store, SqlMem: d.SqlMem, Backend: &fakeLayerBackend{recallOut: []memrank.RecallFact{
+				{ID: nk, Memory: "Dave moved to Berlin.", Score: 0.9, Kind: tc.kind},
+			}}}
+			if tc.noSQL {
+				m.SqlMem = nil
+			}
+			res := memExecJSON(t, m, ctx, `{"op":"recall","scope":"user","query":"dave"`+tc.more+`}`)
+			wantInText(t, res, append(tc.has, "Dave moved to Berlin."), tc.hasNot)
+		})
 	}
 }
 
@@ -81,137 +75,44 @@ func TestSourceSpansFor_OnlyJoinsKvKeyedFacts(t *testing.T) {
 	}
 }
 
-// TestMemoryTool_Recall_SourceSurvivesAnUnclassifiedRow. `kind` is omitted when the
-// backend cannot classify a row; the source span is independent of that and must
-// not be dropped along with it.
-func TestMemoryTool_Recall_SourceSurvivesAnUnclassifiedRow(t *testing.T) {
-	tool, ctx, cleanup := memoryFixture(t)
-	defer cleanup()
-	tool.SqlMem = nil
-	tool.Backend = &fakeLayerBackend{recallOut: []memrank.RecallFact{
-		{ID: "memory/fact/a", Memory: "a fact", Score: 0.9}, // no Kind set
-	}}
-
-	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"recall","scope":"user","query":"a"}`))
-	if err != nil || res.IsError {
-		t.Fatalf("recall failed: err=%v res=%+v", err, res)
-	}
-	if strings.Contains(res.Text, `"kind"`) {
-		t.Errorf("an unclassified row asserted a kind: %s", res.Text)
-	}
-}
-
-// TestSourceSpansFor_CarriesTheObservationDate.
+// recall once returned no date at all. The span was believed to supply one, but
+// a turn split on sentence punctuation keeps its stamp on the FIRST sentence
+// only: on a live store 32% of the spans had a date, against 87% of the facts
+// carrying observed_at, which was dropped at this boundary.
 //
-// recall returned no date at all. The span was believed to supply one — its own
-// comment claims it "carries the turn's own leading timestamp" — but a turn split on
-// sentence punctuation keeps the stamp on its FIRST sentence and strips it from every
-// later one. Measured on a live store: 36 of 111 spans (32%) had a date, against 263
-// of 303 facts (87%) carrying observed_at, which was being dropped at this boundary.
-//
-// So a "when did X happen" question had nothing to answer from on two thirds of hits,
-// which is what sent the answerer to a second retrieval for a date already in hand.
-func TestSourceSpansFor_CarriesTheObservationDate(t *testing.T) {
+// When a thing was said and when it happened are two dates. "Yesterday I met
+// them in Boston", said on the 8th, is observed on the 8th and valid from the
+// 7th; handed only the first, the answerer named the day of the remark.
+func TestSourceSpansFor_CarriesBothDatesOfAFact(t *testing.T) {
 	d, ctx, _ := documentFixture(t)
 	key := sidecarScope(t, d, ctx)
-	const nk = "memory/fact/when-it-happened"
-	const at int64 = 1683554160000000000 // 2023-05-08T13:56:00Z
+	const said int64 = 1683554160000000000     // 2023-05-08T13:56:00Z
+	const happened int64 = 1683467760000000000 // 2023-05-07T13:56:00Z
 
-	if err := d.exec(ctx, key,
-		`INSERT INTO chunk_memory_meta (chunk_id, natural_key, source_quote, session_id, observed_at)
-		 VALUES (?, ?, ?, ?, ?)`,
-		"c-when", nk, "I went to the support group", "s-1", at); err != nil {
-		t.Skipf("fixture insert not supported on this tier: %v", err)
-	}
-
-	got := SourceSpansFor(ctx, d.SqlMem, tools.RunIdentity(ctx).TenantID,
-		store.MemoryScopeUser, tools.RunIdentity(ctx).UserID, []string{nk})
-	src, ok := got[nk]
-	if !ok {
-		t.Fatalf("no source row returned for %q (got %v)", nk, got)
-	}
-	if src.ObservedAt != at {
-		t.Errorf("ObservedAt = %d, want %d — the date is on the row and was being "+
-			"discarded at the read boundary", src.ObservedAt, at)
-	}
-}
-
-// TestSourceSpansFor_ADateAloneIsStillWorthReturning.
-//
-// The old drop test required a span or a pointer, so a fact whose span was never
-// derived but whose observation time WAS recorded got dropped entirely — the exact
-// row this change exists to surface.
-func TestSourceSpansFor_ADateAloneIsStillWorthReturning(t *testing.T) {
-	d, ctx, _ := documentFixture(t)
-	key := sidecarScope(t, d, ctx)
-	const nk = "memory/fact/date-only"
-	const at int64 = 1683554160000000000
-
-	if err := d.exec(ctx, key,
-		`INSERT INTO chunk_memory_meta (chunk_id, natural_key, observed_at) VALUES (?, ?, ?)`,
-		"c-dateonly", nk, at); err != nil {
-		t.Skipf("fixture insert not supported on this tier: %v", err)
-	}
-	got := SourceSpansFor(ctx, d.SqlMem, tools.RunIdentity(ctx).TenantID,
-		store.MemoryScopeUser, tools.RunIdentity(ctx).UserID, []string{nk})
-	if _, ok := got[nk]; !ok {
-		t.Errorf("a row carrying only a date was dropped — it is the row a "+
-			"\"when did X happen\" question needs most (got %v)", got)
-	}
-}
-
-// TestSourceSpansFor_CarriesTheEventTimeSeparately.
-//
-// valid_at was SET-ONLY: the Memory schema accepts it on a write and recall never
-// returned it, so the one field that answers "when did it HAPPEN" — as opposed to
-// when it was said — was unreachable to the reader that needs it.
-//
-// "Yesterday I met them in Boston", said on the 4th, is observed_at the 4th and
-// valid_at the 3rd. A probe on the live rig showed exactly this failure: handed only
-// observed_at, the answerer replied "May 8, 2023" where the gold was 7 May — the day
-// the remark was made, not the day of the event.
-func TestSourceSpansFor_CarriesTheEventTimeSeparately(t *testing.T) {
-	d, ctx, _ := documentFixture(t)
-	key := sidecarScope(t, d, ctx)
-	const nk = "memory/fact/said-then-happened-earlier"
-	const said int64 = 1683554160000000000     // 2023-05-08
-	const happened int64 = 1683467760000000000 // 2023-05-07
-
-	if err := d.exec(ctx, key,
-		`INSERT INTO chunk_memory_meta (chunk_id, natural_key, observed_at, valid_at)
-		 VALUES (?, ?, ?, ?)`, "c-evt", nk, said, happened); err != nil {
-		t.Skipf("fixture insert not supported on this tier: %v", err)
-	}
-	got := SourceSpansFor(ctx, d.SqlMem, tools.RunIdentity(ctx).TenantID,
-		store.MemoryScopeUser, tools.RunIdentity(ctx).UserID, []string{nk})
-	src, ok := got[nk]
-	if !ok {
-		t.Fatalf("no source row for %q", nk)
-	}
-	if src.ValidAt != happened {
-		t.Errorf("ValidAt = %d, want %d — the event time is on the row and was "+
-			"unreachable through recall", src.ValidAt, happened)
-	}
-	if src.ObservedAt != said {
-		t.Errorf("ObservedAt = %d, want %d — the two must not be conflated", src.ObservedAt, said)
-	}
-}
-
-// TestSourceSpansFor_AnEventTimeAloneIsStillWorthReturning. A fact whose span was
-// never derived but whose EVENT time was recorded is exactly the row a temporal
-// question needs; the row-keeping test must not drop it.
-func TestSourceSpansFor_AnEventTimeAloneIsStillWorthReturning(t *testing.T) {
-	d, ctx, _ := documentFixture(t)
-	key := sidecarScope(t, d, ctx)
-	const nk = "memory/fact/event-time-only"
-	const happened int64 = 1683467760000000000
-	if err := d.exec(ctx, key,
-		`INSERT INTO chunk_memory_meta (chunk_id, natural_key, valid_at) VALUES (?, ?, ?)`,
-		"c-evtonly", nk, happened); err != nil {
-		t.Skipf("fixture insert not supported on this tier: %v", err)
-	}
-	if _, ok := SourceSpansFor(ctx, d.SqlMem, tools.RunIdentity(ctx).TenantID,
-		store.MemoryScopeUser, tools.RunIdentity(ctx).UserID, []string{nk})[nk]; !ok {
-		t.Error("a row carrying only an event time was dropped")
+	for i, tc := range []struct {
+		name            string
+		quote           any
+		observed, valid any
+		want            FactSource
+	}{
+		{"a span and when it was said", "I went to the support group", said, nil,
+			FactSource{Span: "I went to the support group", ObservedAt: said}},
+		{"said one day, happened another", nil, said, happened, FactSource{ObservedAt: said, ValidAt: happened}},
+		// A row whose span was never derived is still worth returning for a date:
+		// it is what a "when did X happen" question needs.
+		{"only when it was said", nil, said, nil, FactSource{ObservedAt: said}},
+		{"only when it happened", nil, nil, happened, FactSource{ValidAt: happened}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nk := "memory/fact/dated-" + intToStr(i)
+			must(t, d.exec(ctx, key,
+				`INSERT INTO chunk_memory_meta (chunk_id, natural_key, source_quote, observed_at, valid_at)
+				 VALUES (?, ?, ?, ?, ?)`, "c-"+intToStr(i), nk, tc.quote, tc.observed, tc.valid))
+			id := tools.RunIdentity(ctx)
+			got, ok := SourceSpansFor(ctx, d.SqlMem, id.TenantID, store.MemoryScopeUser, id.UserID, []string{nk})[nk]
+			if !ok || got != tc.want {
+				t.Errorf("source = %+v (found %v), want %+v", got, ok, tc.want)
+			}
+		})
 	}
 }

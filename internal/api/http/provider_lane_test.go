@@ -108,7 +108,7 @@ func laneRunBody(agent, agentID string) string {
 // timeout turns a run that never finishes into a failure, not a hung test.
 func postLaneRun(t *testing.T, ts *httptest.Server, body string) string {
 	t.Helper()
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Transport: ts.Client().Transport, Timeout: 30 * time.Second}
 	resp, err := client.Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Errorf("post: %v", err)
@@ -444,49 +444,50 @@ func TestProviderLane_InteractiveRunCallsAreCounted(t *testing.T) {
 // lane wait. Fail-before: without the wait reported to that clock, the child
 // times out at 300 ms.
 func TestProviderLane_BoundedChildQueueWaitNotCountedAgainstTimeout(t *testing.T) {
-	parentProv := &scriptedProvider{scripts: [][]providers.Event{
-		toolThenDone("tu_spawn", "Agent", `{"name":"child","prompt":"go","timeout_ms":1500}`),
-		textThenDone("parent done"),
-	}}
-	childProv := &scriptedProvider{defaultS: textThenDone("child answered")}
-	cfg := makeBaseConfig()
-	cfg.Agents = map[string]config.AgentDef{
-		"parent": {Provider: "parent-prov", Model: "m", Tools: []string{"Agent"}, SystemPrompt: "parent"},
-		"child":  {Provider: "Q", Model: "m", Tools: []string{}, SystemPrompt: "child"},
-	}
-	srv, sched := lanedServer(t, cfg, map[string]int{"Q": 1},
-		map[string]providers.Provider{"parent-prov": parentProv, "Q": childProv})
-	ts := httptest.NewServer(srv.Mux())
-	defer ts.Close()
+	onFakeClock(t, func(t *testing.T) {
+		parentProv := &scriptedProvider{scripts: [][]providers.Event{
+			toolThenDone("tu_spawn", "Agent", `{"name":"child","prompt":"go","timeout_ms":1500}`),
+			textThenDone("parent done"),
+		}}
+		childProv := &scriptedProvider{defaultS: textThenDone("child answered")}
+		cfg := makeBaseConfig()
+		cfg.Agents = map[string]config.AgentDef{
+			"parent": {Provider: "parent-prov", Model: "m", Tools: []string{"Agent"}, SystemPrompt: "parent"},
+			"child":  {Provider: "Q", Model: "m", Tools: []string{}, SystemPrompt: "child"},
+		}
+		srv, sched := lanedServer(t, cfg, map[string]int{"Q": 1},
+			map[string]providers.Provider{"parent-prov": parentProv, "Q": childProv})
+		ts := memoryServer(t, srv.Mux())
 
-	// Another call holds Q's only slot for three times the child's timeout_ms.
-	other, err := sched.Acquire(context.Background(), "Q", config.ModelKindChat, concurrency.CallInfo{})
-	if err != nil {
-		t.Fatalf("take Q: %v", err)
-	}
-	var once sync.Once
-	releaseOther := func() { once.Do(other) }
-	defer releaseOther()
-	// The budget left after the slot frees must cover the child's own run
-	// setup and store writes under -race on a loaded CI runner (300 ms did
-	// not); the hold still exceeds the timeout so a counted wait would fail.
-	time.AfterFunc(4500*time.Millisecond, releaseOther)
+		// Another call holds Q's only slot for three times the child's timeout_ms.
+		other, err := sched.Acquire(context.Background(), "Q", config.ModelKindChat, concurrency.CallInfo{})
+		if err != nil {
+			t.Fatalf("take Q: %v", err)
+		}
+		var once sync.Once
+		releaseOther := func() { once.Do(other) }
+		defer releaseOther()
+		// The budget left after the slot frees must cover the child's own run
+		// setup and store writes under -race on a loaded CI runner (300 ms did
+		// not); the hold still exceeds the timeout so a counted wait would fail.
+		time.AfterFunc(4500*time.Millisecond, releaseOther)
 
-	body := postLaneRun(t, ts, laneRunBody("parent", "parent-bounded"))
-	if strings.Contains(body, "timed out") {
-		t.Errorf("the child's lane wait counted against its timeout_ms; body=\n%s", body)
-	}
-	children, err := srv.store.ListRunsByParentAgentID(context.Background(), "parent-bounded")
-	if err != nil {
-		t.Fatalf("ListRunsByParentAgentID: %v", err)
-	}
-	if len(children) != 1 || children[0].Status != store.RunCompleted {
-		t.Fatalf("child runs = %+v, want one completed run", children)
-	}
-	if childProv.calls.Load() != 1 {
-		t.Errorf("child model calls = %d, want 1", childProv.calls.Load())
-	}
-	assertLaneIdle(t, sched, "Q")
+		body := postLaneRun(t, ts, laneRunBody("parent", "parent-bounded"))
+		if strings.Contains(body, "timed out") {
+			t.Errorf("the child's lane wait counted against its timeout_ms; body=\n%s", body)
+		}
+		children, err := srv.store.ListRunsByParentAgentID(context.Background(), "parent-bounded")
+		if err != nil {
+			t.Fatalf("ListRunsByParentAgentID: %v", err)
+		}
+		if len(children) != 1 || children[0].Status != store.RunCompleted {
+			t.Fatalf("child runs = %+v, want one completed run", children)
+		}
+		if childProv.calls.Load() != 1 {
+			t.Errorf("child model calls = %d, want 1", childProv.calls.Load())
+		}
+		assertLaneIdle(t, sched, "Q")
+	})
 }
 
 // TestProviderLane_OverCapRunsWaitAndBatchToTheCap — more runs than the cap

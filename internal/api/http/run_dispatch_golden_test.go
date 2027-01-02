@@ -217,8 +217,7 @@ func newGoldenServer(t *testing.T, o goldenOpts) *goldenServer {
 	prov := &goldenProvider{gate: gate}
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, sem, st)
 	srv.SetSteerRegistry(steer.NewRegistry(0))
-	ts := httptest.NewServer(srv.Mux())
-	t.Cleanup(ts.Close)
+	ts := memoryServer(t, srv.Mux())
 	g := &goldenServer{t: t, srv: srv, ts: ts, st: st, gate: gate, prov: prov}
 	if o.authed {
 		g.bearer = goldenAdminBearer
@@ -272,8 +271,9 @@ func (g *goldenServer) do(method, bearer, path, body string) *goldenResp {
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	client := &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 5 * time.Second}}
-	resp, err := client.Do(req)
+	tr := g.ts.Client().Transport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 5 * time.Second
+	resp, err := (&http.Client{Transport: tr}).Do(req)
 	if err != nil {
 		cancel()
 		g.t.Fatalf("%s %s: %v", method, path, err)

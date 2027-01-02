@@ -218,7 +218,7 @@ func TestWorkspaceRun_AParkedRunKeepsItsWorkspaceUntilItEnds(t *testing.T) {
 	agents := map[string]config.AgentDef{"builder": {Model: "stub-model", SystemPrompt: "b", Tools: []string{"Workspace"}, Workspace: wsAll}}
 	f := newWSRunFixture(t, agents, &scriptedProvider{scripts: [][]providers.Event{
 		wsCall("t1", `{"op":"open","name":"work"}`), wsCall("t2", `{"op":"exec","name":"work","command":"pwd -P"}`), wsDone}})
-	f.srv.cfg().Env.InteractiveIdleTimeout = 3 * time.Second
+	f.srv.cfg().Env.InteractiveIdleTimeout = 1500 * time.Millisecond
 	in := f.input("builder")
 	in.Interactive = true
 	// RunOnce of an interactive run returns when the run ends.
@@ -229,7 +229,7 @@ func TestWorkspaceRun_AParkedRunKeepsItsWorkspaceUntilItEnds(t *testing.T) {
 	waitUntil(t, "the exec result", func() bool { return len(f.results()) >= 2 })
 	dir := pwdOf(t, f.results()[1])
 	// Parked: the model ended its turn and the run waits for input.
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
 	select {
 	case err := <-done:
 		t.Fatalf("the interactive run ended before its idle timeout: %v", err)

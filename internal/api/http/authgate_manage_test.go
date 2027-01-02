@@ -118,8 +118,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	for _, n := range pg.Names() {
 		cfg.ResolvedAuth.Gates = append(cfg.ResolvedAuth.Gates, config.AuthGate{Name: n, Kind: config.AuthGateKindPassword, Label: n})
 	}
-	ts := httptest.NewServer(s.Mux())
-	t.Cleanup(ts.Close)
+	ts := memoryServer(t, s.Mux())
 	return &gateFixture{srv: s, st: st, ts: ts, audit: sink}
 }
 

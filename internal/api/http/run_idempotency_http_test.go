@@ -13,9 +13,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-func postKeyedRun(t *testing.T, url, body string) (int, string) {
+func postKeyedRun(t *testing.T, ts *httptest.Server, body string) (int, string) {
 	t.Helper()
-	resp, err := http.Post(url+"/v1/runs", "application/json", strings.NewReader(body))
+	resp, err := ts.Client().Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestRuns_ADuplicateKeyStreamsTheExistingRun(t *testing.T) {
 	}
 	first := make(chan result, 1)
 	go func() {
-		st, b := postKeyedRun(t, ts.URL, keyedRunBody)
+		st, b := postKeyedRun(t, ts, keyedRunBody)
 		first <- result{st, b}
 	}()
 	var run store.Run
@@ -54,7 +54,7 @@ func TestRuns_ADuplicateKeyStreamsTheExistingRun(t *testing.T) {
 
 	second := make(chan result, 1)
 	go func() {
-		st, b := postKeyedRun(t, ts.URL, keyedRunBody)
+		st, b := postKeyedRun(t, ts, keyedRunBody)
 		second <- result{st, b}
 	}()
 	select {
@@ -90,7 +90,7 @@ func TestRuns_ADuplicateKeyStreamsTheExistingRun(t *testing.T) {
 	}
 
 	// After the run has ended, the same key replays it and ends at once.
-	st, body := postKeyedRun(t, ts.URL, keyedRunBody)
+	st, body := postKeyedRun(t, ts, keyedRunBody)
 	if st != http.StatusOK || !strings.Contains(body, `"deduplicated":true`) || !strings.Contains(body, "partial") || !strings.Contains(body, "event: done") {
 		t.Errorf("a replay after the end = %d %s", st, body)
 	}
@@ -107,7 +107,7 @@ func TestRuns_AKeyIsRefusedWhereItGuardsNothing(t *testing.T) {
 		"with start false":  {`{"agent":"r","idempotency_key":"k","start":false,` + seg + `}`, "fresh run"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			st, body := postKeyedRun(t, ts.URL, tc.body)
+			st, body := postKeyedRun(t, ts, tc.body)
 			if st != http.StatusBadRequest || !strings.Contains(body, tc.want) {
 				t.Errorf("response = %d %q, want 400 containing %q", st, body, tc.want)
 			}
@@ -128,7 +128,7 @@ func TestRuns_ARequestRefusedByTheIndexStreamsTheWinner(t *testing.T) {
 
 	done := make(chan string, 1)
 	go func() {
-		_, b := postKeyedRun(t, ts.URL, keyedRunBody)
+		_, b := postKeyedRun(t, ts, keyedRunBody)
 		done <- b
 	}()
 	waitFor(t, "the request to be refused by the index", func() bool { return blind.lookups.Load() >= 3 })

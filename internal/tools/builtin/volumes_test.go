@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
@@ -30,222 +29,86 @@ func realDir(t *testing.T) string {
 	return d
 }
 
-// A rw volume allows Write; the file lands under the volume root.
-func TestWrite_RwVolumeAllowsWrite(t *testing.T) {
-	root := realDir(t)
-	ctx := ctxWith(tools.VolumeBinding{Name: "work", Root: root, Default: true})
-	w := &Write{} // RFC AH Phase 3: only the volume can satisfy a file tool.
-	body, _ := json.Marshal(map[string]string{"path": "out.txt", "content": "hi", "volume": "work"})
-	res, err := w.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("rw volume should allow write, got %q", res.Text)
-	}
-	got, err := os.ReadFile(filepath.Join(root, "out.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != "hi" {
-		t.Errorf("content = %q, want %q", got, "hi")
+// A ro volume refuses every tool that writes, and the files stay as they were.
+func TestWritingTools_NeedAReadWriteVolume(t *testing.T) {
+	for _, tc := range []struct {
+		tool       tools.Tool
+		file, call string
+		after      string // what the file holds after the call on a rw volume
+	}{
+		{&Write{}, "out.txt", `{"path":"out.txt","content":"hi","volume":"work"}`, "hi"},
+		{&Edit{}, "f.txt", `{"path":"f.txt","old_string":"aaa","new_string":"bbb","volume":"work"}`, "bbb"},
+		{&NotebookEdit{}, "nb.ipynb", `{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","source":"x=2","mode":"replace","volume":"work"}`, ""},
+	} {
+		t.Run(tc.tool.Name(), func(t *testing.T) {
+			root := realDir(t)
+			before := map[string]string{"out.txt": "", "f.txt": "aaa", "nb.ipynb": fixtureNotebook}
+			for name, content := range before {
+				if content != "" {
+					must(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0o644))
+				}
+			}
+			ro := ctxWith(tools.VolumeBinding{Name: "work", Root: root, ReadOnly: true, Default: true})
+			wantRefused(t, execDef(t, tc.tool, ro, tc.call), "on a ro volume", `volume "work" is read-only`)
+			for name, content := range before {
+				wantFile(t, filepath.Join(root, name), content)
+			}
+
+			rw := ctxWith(tools.VolumeBinding{Name: "work", Root: root, Default: true})
+			if res := execDef(t, tc.tool, rw, tc.call); res.IsError {
+				t.Fatalf("on a rw volume: %s", res.Text)
+			}
+			if tc.after != "" { // notebook_edit_test.go checks the cells
+				wantFile(t, filepath.Join(root, tc.file), tc.after)
+			}
+		})
 	}
 }
 
-// A ro volume refuses Write.
-func TestWrite_RoVolumeRefusesWrite(t *testing.T) {
-	root := realDir(t)
-	ctx := ctxWith(tools.VolumeBinding{Name: "ref", Root: root, ReadOnly: true, Default: true})
-	w := &Write{}
-	body, _ := json.Marshal(map[string]string{"path": "out.txt", "content": "hi", "volume": "ref"})
-	res, err := w.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "read-only") {
-		t.Fatalf("ro volume must refuse write, got Text=%q IsError=%v", res.Text, res.IsError)
-	}
-	if _, err := os.Stat(filepath.Join(root, "out.txt")); !os.IsNotExist(err) {
-		t.Error("refused write must not create the target file")
-	}
-}
-
-// A ro volume refuses Edit.
-func TestEdit_RoVolumeRefusesEdit(t *testing.T) {
-	root := realDir(t)
-	if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("aaa"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx := ctxWith(tools.VolumeBinding{Name: "ref", Root: root, ReadOnly: true, Default: true})
-	e := &Edit{}
-	body, _ := json.Marshal(map[string]string{"path": "f.txt", "old_string": "aaa", "new_string": "bbb", "volume": "ref"})
-	res, err := e.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "read-only") {
-		t.Fatalf("ro volume must refuse edit, got Text=%q IsError=%v", res.Text, res.IsError)
-	}
-	got, _ := os.ReadFile(filepath.Join(root, "f.txt"))
-	if string(got) != "aaa" {
-		t.Errorf("refused edit must not mutate the file; got %q", got)
-	}
-}
-
-// A ro volume refuses NotebookEdit.
-func TestNotebookEdit_RoVolumeRefusesEdit(t *testing.T) {
-	root := realDir(t)
-	nb := `{"cells":[{"id":"c1","cell_type":"code","source":["x=1"],"outputs":[],"execution_count":null}],"metadata":{},"nbformat":4,"nbformat_minor":5}`
-	if err := os.WriteFile(filepath.Join(root, "n.ipynb"), []byte(nb), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx := ctxWith(tools.VolumeBinding{Name: "ref", Root: root, ReadOnly: true, Default: true})
-	n := &NotebookEdit{}
-	body, _ := json.Marshal(map[string]string{"file_path": "n.ipynb", "cell_id": "c1", "source": "x=2", "mode": "replace", "volume": "ref"})
-	res, err := n.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "read-only") {
-		t.Fatalf("ro volume must refuse notebook edit, got Text=%q IsError=%v", res.Text, res.IsError)
-	}
-}
-
-// Read operates on a ro volume (any volume is readable).
-func TestRead_RoVolumeAllowsRead(t *testing.T) {
-	root := realDir(t)
-	if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("data"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx := ctxWith(tools.VolumeBinding{Name: "ref", Root: root, ReadOnly: true, Default: true})
-	r := &Read{}
-	body, _ := json.Marshal(map[string]string{"path": "f.txt", "volume": "ref"})
-	res, err := r.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError || res.Text != "data" {
-		t.Fatalf("ro volume should be readable, got Text=%q IsError=%v", res.Text, res.IsError)
-	}
-}
-
-// A named volume resolves the path under THAT volume's root, and a `..` escape
-// is still rejected (the unchanged resolveInsideRoot containment).
-func TestRead_NamedVolumeResolvesUnderItsRootAndRejectsEscape(t *testing.T) {
+// Which volume a call reads: the one it names, else the default, else the only
+// one the agent has. The refusals list the volumes there are to choose from.
+func TestRead_VolumeTheCallResolvesTo(t *testing.T) {
 	base := realDir(t)
-	a := filepath.Join(base, "a")
-	b := filepath.Join(base, "b")
-	if err := os.MkdirAll(a, 0o755); err != nil {
-		t.Fatal(err)
+	for _, v := range []string{"vol-a", "vol-b"} {
+		must(t, os.MkdirAll(filepath.Join(base, v), 0o755))
+		must(t, os.WriteFile(filepath.Join(base, v, "x.txt"), []byte("from "+v), 0o644))
 	}
-	if err := os.MkdirAll(b, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(a, "x.txt"), []byte("from-a"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(b, "secret.txt"), []byte("from-b"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx := ctxWith(
-		tools.VolumeBinding{Name: "a", Root: a, Default: true},
-		tools.VolumeBinding{Name: "b", Root: b},
-	)
-	r := &Read{}
+	a := tools.VolumeBinding{Name: "vol-a", Root: filepath.Join(base, "vol-a")}
+	b := tools.VolumeBinding{Name: "vol-b", Root: filepath.Join(base, "vol-b")}
+	def := func(v tools.VolumeBinding) tools.VolumeBinding { v.Default = true; return v }
+	ro := func(v tools.VolumeBinding) tools.VolumeBinding { v.ReadOnly = true; return v }
 
-	// volume:"a" reads under a's root.
-	body, _ := json.Marshal(map[string]string{"path": "x.txt", "volume": "a"})
-	res, err := r.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError || res.Text != "from-a" {
-		t.Fatalf("volume a should read x.txt, got Text=%q IsError=%v", res.Text, res.IsError)
-	}
+	for _, tc := range []struct {
+		rule string
+		ctx  context.Context
+		call string
+		want string // the content; empty when refused
+		says []string
+	}{
+		{"the named one, not the default", ctxWith(def(a), b), `{"path":"x.txt","volume":"vol-b"}`, "from vol-b", nil},
+		{"the default when none is named", ctxWith(a, def(b)), `{"path":"x.txt"}`, "from vol-b", nil},
+		{"the only one, without a default flag", ctxWith(a), `{"path":"x.txt"}`, "from vol-a", nil},
+		{"a read-only one", ctxWith(ro(def(a))), `{"path":"x.txt","volume":"vol-a"}`, "from vol-a", nil},
 
-	// A `..` escape from volume a into volume b is still rejected.
-	body, _ = json.Marshal(map[string]string{"path": "../b/secret.txt", "volume": "a"})
-	res, err = r.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "escapes the volume") {
-		t.Fatalf("`..` escape from volume a must be rejected, got Text=%q IsError=%v", res.Text, res.IsError)
-	}
-}
+		{".. does not reach another volume", ctxWith(def(a), b), `{"path":"../vol-b/x.txt","volume":"vol-a"}`, "", []string{"escapes the volume"}},
+		{"several and no default", ctxWith(a, b), `{"path":"x.txt"}`, "", []string{"no volume specified", "vol-a", "vol-b"}},
+		{"one the agent is not bound to", ctxWith(def(a)), `{"path":"x.txt","volume":"secrets"}`, "", []string{`not bound to volume "secrets"`, "vol-a"}},
 
-// Omitted `volume` uses the designated default binding.
-func TestRead_OmittedVolumeUsesDefault(t *testing.T) {
-	base := realDir(t)
-	a := filepath.Join(base, "a")
-	b := filepath.Join(base, "b")
-	for _, d := range []string{a, b} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(b, "x.txt"), []byte("default-is-b"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx := ctxWith(
-		tools.VolumeBinding{Name: "a", Root: a},
-		tools.VolumeBinding{Name: "b", Root: b, Default: true},
-	)
-	r := &Read{}
-	body, _ := json.Marshal(map[string]string{"path": "x.txt"}) // no volume → default (b).
-	res, err := r.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError || res.Text != "default-is-b" {
-		t.Fatalf("omitted volume should use the default (b), got Text=%q IsError=%v", res.Text, res.IsError)
-	}
-}
-
-// Omitted `volume` with multiple bindings and NO designated default errors,
-// listing the available names.
-func TestRead_OmittedVolumeNoDefaultErrorsListsNames(t *testing.T) {
-	base := realDir(t)
-	a := filepath.Join(base, "a")
-	b := filepath.Join(base, "b")
-	for _, d := range []string{a, b} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctx := ctxWith(
-		tools.VolumeBinding{Name: "a", Root: a},
-		tools.VolumeBinding{Name: "b", Root: b},
-	)
-	r := &Read{}
-	body, _ := json.Marshal(map[string]string{"path": "x.txt"})
-	res, err := r.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Fatalf("multiple bindings + no default must error on omitted volume; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "a") || !strings.Contains(res.Text, "b") {
-		t.Errorf("error should list available volume names; got %q", res.Text)
-	}
-}
-
-// A named volume the agent is NOT bound to errors, listing the bound volumes.
-func TestRead_UnboundVolumeErrorsListsBound(t *testing.T) {
-	root := realDir(t)
-	ctx := ctxWith(tools.VolumeBinding{Name: "work", Root: root, Default: true})
-	r := &Read{}
-	body, _ := json.Marshal(map[string]string{"path": "x.txt", "volume": "secrets"})
-	res, err := r.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "not bound to volume") {
-		t.Fatalf("naming an unbound volume must error, got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "work") {
-		t.Errorf("error should list the bound volume(s); got %q", res.Text)
+		// RFC AH Phase 3: sandbox-by-default, the legacy fallback root is
+		// gone. The one-word difference between these two refusals ("is")
+		// tells their branches apart; don't unify them.
+		{"no volume policy at all", context.Background(), string(mustMarshal(t, map[string]string{"path": filepath.Join(a.Root, "x.txt")})), "", []string{"no filesystem volume available"}},
+		// A sub-agent that shares none of its parent's volumes.
+		{"an active policy without bindings", ctxWith(), string(mustMarshal(t, map[string]string{"path": filepath.Join(a.Root, "x.txt")})), "", []string{"no filesystem volume is available"}},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			res := execDef(t, &Read{}, tc.ctx, tc.call)
+			if tc.want == "" {
+				wantRefused(t, res, tc.call, tc.says...)
+			} else if res.IsError || res.Text != tc.want {
+				t.Errorf("error %v, text %q, want %q", res.IsError, res.Text, tc.want)
+			}
+		})
 	}
 }
 
@@ -283,75 +146,5 @@ func TestContextSelf_ReportsBoundVolumes(t *testing.T) {
 	second := bindings[1].(map[string]any)
 	if second["name"] != "ref" || second["mode"] != "ro" {
 		t.Errorf("second binding = %v, want ref/ro", second)
-	}
-}
-
-// RFC AH Phase 3 (the load-bearing behavior): an UNBOUND agent (no
-// VolumePolicy on ctx) is bound to no volume, so every file tool REFUSES —
-// sandbox-by-default; the legacy construction-time fallback root is gone.
-// Fail-before: revert effectiveRoot's inactive branch to `return
-// fallbackRoot, nil` and this test fails (the Read would succeed on a host
-// path / silently no-op instead of denying).
-func TestRead_UnboundAgentDenies(t *testing.T) {
-	root := realDir(t)
-	if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("legacy"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// No VolumePolicy attached → effectiveRoot denies (no fallback root exists).
-	r := &Read{}
-	body, _ := json.Marshal(map[string]string{"path": filepath.Join(root, "f.txt")})
-	res, err := r.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// "available" (no "is") — effectiveRoot's !pol.Active branch. The one-word
-	// difference from the active-empty refusal below is intentional; don't unify.
-	if !res.IsError || !strings.Contains(res.Text, "no filesystem volume available") {
-		t.Fatalf("unbound agent must refuse (no legacy fallback), got Text=%q IsError=%v", res.Text, res.IsError)
-	}
-}
-
-// An ACTIVE policy with NO bindings (a sub-agent narrowed to an empty
-// intersection — it shares none of the parent's volumes) DENIES every
-// file-tool call, identically to the inactive case. Spawn confinement must
-// never leak a root.
-func TestRead_ActiveEmptyPolicyRefuses(t *testing.T) {
-	root := realDir(t)
-	if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Active, zero bindings → deny.
-	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{Volumes: tools.VolumePolicyValue{Active: true}})
-	r := &Read{}
-	body, _ := json.Marshal(map[string]string{"path": filepath.Join(root, "f.txt")})
-	res, err := r.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// "is available" — effectiveRoot's len(pol.Bindings)==0 branch (active policy,
-	// no bindings). The one-word difference from the inactive refusal above is
-	// intentional; don't "correct" it or this assertion silently passes the wrong branch.
-	if !res.IsError || !strings.Contains(res.Text, "no filesystem volume is available") {
-		t.Fatalf("active-empty policy must refuse; got Text=%q IsError=%v", res.Text, res.IsError)
-	}
-}
-
-// A single binding with NO Default flag is still used when `volume` is omitted
-// (the sole-binding fallback) — an agent bound to exactly one volume needn't
-// mark it default.
-func TestRead_SoleBindingNoDefaultFlagUsesIt(t *testing.T) {
-	root := realDir(t)
-	if err := os.WriteFile(filepath.Join(root, "f.txt"), []byte("sole"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx := ctxWith(tools.VolumeBinding{Name: "only", Root: root}) // Default:false
-	r := &Read{}
-	body, _ := json.Marshal(map[string]string{"path": "f.txt"})
-	res, err := r.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError || res.Text != "sole" {
-		t.Fatalf("sole binding (no default flag) should resolve on omitted volume; got Text=%q IsError=%v", res.Text, res.IsError)
 	}
 }

@@ -10,6 +10,7 @@ import (
 // a process (-run), this test is that first one.
 func TestOpen_WorksInsideASynctestBubble(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		OnFakeClock(t)
 		if _, err := Open(t, ":memory:"); err != nil {
 			t.Fatal(err)
 		}

@@ -20,7 +20,7 @@ import (
 
 func postInput(t *testing.T, ts *httptest.Server, runID, body string) (int, string) {
 	t.Helper()
-	resp, err := http.Post(ts.URL+"/v1/runs/"+runID+"/input", "application/json", strings.NewReader(body))
+	resp, err := ts.Client().Post(ts.URL+"/v1/runs/"+runID+"/input", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("post input: %v", err)
 	}
@@ -258,7 +258,7 @@ func TestRetune_IsNotReportedAsAProviderFallback(t *testing.T) {
 
 func postRetune(t *testing.T, ts *httptest.Server, runID, body string) (int, string) {
 	t.Helper()
-	resp, err := http.Post(ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(body))
+	resp, err := ts.Client().Post(ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("post retune: %v", err)
 	}
@@ -510,7 +510,7 @@ func TestRetune_TheAnsweredRecordShowsTheMergeTheCallerCannotRecompute(t *testin
 
 func getRunConfig(t *testing.T, ts *httptest.Server, runID string) (int, string) {
 	t.Helper()
-	resp, err := http.Get(ts.URL + "/v1/runs/" + runID + "/config")
+	resp, err := ts.Client().Get(ts.URL + "/v1/runs/" + runID + "/config")
 	if err != nil {
 		t.Fatalf("get config: %v", err)
 	}

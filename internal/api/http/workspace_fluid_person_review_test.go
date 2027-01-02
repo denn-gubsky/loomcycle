@@ -99,22 +99,24 @@ func TestFluidStream_LeavingAGroupWithdrawsItsNode(t *testing.T) {
 // A change only of what is hidden from a person sends them nothing: no
 // revision, no transition. The next change they can see is sent.
 func TestFluidStream_HiddenOnlyChangeSendsNothing(t *testing.T) {
-	f := newSharedFixture(t, rolesTree, lifecycle.SharingLimits{})
-	w := f.streamAs(t, carol, sharedBase)
-	w.waitFor(t, `"rev":3`)
-	f.setSharedTree(t, strings.Replace(strings.Replace(rolesTree, `"rev":3`, `"rev":4`, 1), "Only participants", "Participants, moved", 1))
-	// A data change after it: the poll that sends carol the data frame has
-	// read the hidden change too.
-	data := `{"rev":1,"values":{"n":1}}`
-	if ok, err := f.st.WorkspaceExposureSetData(context.Background(), "acme", sharedID, nil, &data); err != nil || !ok {
-		t.Fatalf("set data: %v, %v", ok, err)
-	}
-	w.waitFor(t, `"values":{"n":1}`)
-	f.setSharedTree(t, strings.Replace(strings.Replace(rolesTree, `"rev":3`, `"rev":5`, 1), "For everyone", "Everyone, moved", 1))
-	w.waitFor(t, "Everyone, moved")
-	if strings.Contains(w.body(), `"rev":4`) {
-		t.Fatalf("carol was sent a revision that changed only a node hidden from her:\n%s", w.body())
-	}
+	onFakeClock(t, func(t *testing.T) {
+		f := newSharedFixture(t, rolesTree, lifecycle.SharingLimits{})
+		w := f.streamAs(t, carol, sharedBase)
+		w.waitFor(t, `"rev":3`)
+		f.setSharedTree(t, strings.Replace(strings.Replace(rolesTree, `"rev":3`, `"rev":4`, 1), "Only participants", "Participants, moved", 1))
+		// A data change after it: the poll that sends carol the data frame has
+		// read the hidden change too.
+		data := `{"rev":1,"values":{"n":1}}`
+		if ok, err := f.st.WorkspaceExposureSetData(context.Background(), "acme", sharedID, nil, &data); err != nil || !ok {
+			t.Fatalf("set data: %v, %v", ok, err)
+		}
+		w.waitFor(t, `"values":{"n":1}`)
+		f.setSharedTree(t, strings.Replace(strings.Replace(rolesTree, `"rev":3`, `"rev":5`, 1), "For everyone", "Everyone, moved", 1))
+		w.waitFor(t, "Everyone, moved")
+		if strings.Contains(w.body(), `"rev":4`) {
+			t.Fatalf("carol was sent a revision that changed only a node hidden from her:\n%s", w.body())
+		}
+	})
 }
 
 // A claim whose event could not be published is taken back, so nobody,
