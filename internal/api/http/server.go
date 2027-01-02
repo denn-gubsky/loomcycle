@@ -7444,6 +7444,7 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 		return "", nil, "", err
 	}
 	defer prep.cleanup()
+	s.publishRunState(prep.Meta, "running", "", "")
 	// The spawn's workspace shares and forks (RFC GW P8, P6) are made now:
 	// the child's run exists, and its first turn has not begun. One that
 	// cannot be made fails the child before that turn.
@@ -7643,6 +7644,9 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 	defer prep.cleanup()
 	steerQ, onSteer, closeSteer, deregSteer := s.makeSteer(prep.SteerCtx, prep.RunID, prep.AgentID, prep.SessionID, prep.UserID, prep.Emit)
 	defer deregSteer()
+	// After its steer entry: whoever watches the walk may take hold of the
+	// member as soon as it is announced.
+	s.publishRunState(prep.Meta, "running", "", "")
 	prep.Opts.SteerQueue, prep.Opts.OnSteer, prep.Opts.CloseSteerIfEmpty = steerQ, onSteer, closeSteer
 	if armed := teamrun.ReviewArming(ctx); armed != nil {
 		prep.Opts.ReviewNow = s.recordReviewArming(prep.RunID, armed, teamrun.ReviewTTL(ctx))
@@ -8166,7 +8170,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		}
 	}()
 
-	subMeta := s.publishSubRunStart(ctx, subRunID, subAgentID, name, parentIdentity, subRunSpan, subIdentity)
+	subMeta := subRunStateMeta(ctx, subRunID, subAgentID, name, parentIdentity, subRunSpan, subIdentity)
 	sp := s.buildSubRunPrompt(ctx, def, name, parentIdentity, parentPolicy, values, dataSlots, systemExtra, prompt, systemAuthored, inputAuthored)
 	def, promptProv, subTools, subACLRemoved, coreBlocks, segs := sp.def, sp.promptProv, sp.tools, sp.aclRemoved, sp.coreBlocks, sp.segs
 	subTools, subDispatcher := s.narrowSubRunHosts(subTools, childPolicy, childPolicy.ToolModes)

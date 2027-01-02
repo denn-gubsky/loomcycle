@@ -669,6 +669,7 @@ func (s *Server) openResidentChild(ctx context.Context, name, prompt, defID stri
 	rc.notCaptured = neverCapturesContent(prep.LoopCtx)
 
 	steerQ, onSteer, closeSteer, deregSteer := s.makeSteer(prep.SteerCtx, prep.RunID, prep.AgentID, prep.SessionID, prep.UserID, prep.Emit)
+	s.publishRunState(prep.Meta, "running", "", "") // after its steer entry
 	prep.Opts.Interactive = true
 	prep.Opts.SteerQueue = steerQ
 	prep.Opts.OnSteer = onSteer
