@@ -1,8 +1,10 @@
 package channelhooks
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -316,50 +318,116 @@ func TestWorker_ACodeHooksAskIsFiledUnderTheHookRun(t *testing.T) {
 type countingTool struct {
 	answer string
 	calls  int
+	input  json.RawMessage // the last ask
 }
 
 func (c *countingTool) Name() string                 { return "Interruption" }
 func (c *countingTool) Description() string          { return "" }
 func (c *countingTool) InputSchema() json.RawMessage { return json.RawMessage(`{}`) }
-func (c *countingTool) Execute(context.Context, json.RawMessage) (tools.Result, error) {
+func (c *countingTool) Execute(_ context.Context, input json.RawMessage) (tools.Result, error) {
 	c.calls++
+	c.input = input
 	return tools.Result{Text: `{"interrupt_id":"int_x","answer":"` + c.answer + `"}`}, nil
 }
 
 // A hold's answer is kept before it is acted on, and a worker that picks the
 // message up again replays it rather than asking the person twice — even for
 // a message with a TTL, whose ask carries a timeout that is different by the
-// time the second worker gets there.
+// time the second worker gets there, and on a store that returns the journal
+// and the body as other text for the same JSON (Postgres keeps both as JSONB).
 func TestWorker_AnAnsweredHoldIsNotAskedAgain(t *testing.T) {
-	f, runs, _ := askFixture(t, time.Second)
-	f.setDef("", "inbox", Def{Hooks: chain(webhookEntry("gate", "https://unused.example"))})
-	res := f.publish("inbox", "", store.MemoryScopeGlobal, `{"n":1}`, func(r *channels.WriteRequest) { r.ExpiresAt = time.Now().Add(time.Hour) })
-	now := time.Now()
-	items, _ := f.st.ChannelHookClaim(context.Background(), "w1", now, now.Add(time.Minute), 1, store.ChannelHookShare{})
-	if len(items) != 1 {
-		t.Fatal("claim")
+	long := strings.Repeat("x", maxHoldContextBody)
+	for _, c := range []struct {
+		name      string
+		rewritten string // the body an earlier hook left, "" for the message's own
+		readBack  string // that body as JSONB returns it
+		asksAgain bool
+	}{
+		{name: "the message's own body"},
+		{name: "a rewritten body comes back in another key order", rewritten: `{"bb":1,"a":2}`, readBack: `{"a": 2, "bb": 1}`},
+		{name: "a rewritten body's numbers come back written out", rewritten: `{"n":[1.5e3,1.50e1,2E-3,-0,1.50]}`, readBack: `{"n": [1500, 15.0, 0.002, 0, 1.50]}`},
+		{name: "a body too long to show comes back a different length", rewritten: `{"bb":1,"a":"` + long + `"}`, readBack: `{"a": "` + long + `", "bb": 1}`},
+		{name: "a repeated key is shown, and does not come back", rewritten: `{"a":1,"a":2}`, readBack: `{"a": 2}`},
+		{name: "large integers that differ are different bodies", rewritten: `{"n":9007199254740993}`, readBack: `{"n": 9007199254740992}`, asksAgain: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, runs, _ := askFixture(t, time.Second)
+			f.w.cfg.Runs = runs
+			f.setDef("", "inbox", Def{Hooks: chain(webhookEntry("gate", "https://unused.example"))})
+			f.publish("inbox", "", store.MemoryScopeGlobal, `{"n":1}`, func(r *channels.WriteRequest) { r.ExpiresAt = time.Now().Add(time.Hour) })
+			// hold claims the message as another worker would and asks about it.
+			hold := func(owner string, now time.Time, rewritten, answer string) (string, int) {
+				t.Helper()
+				items, err := f.st.ChannelHookClaim(context.Background(), owner, now, now.Add(time.Minute), 1, store.ChannelHookShare{})
+				if err != nil || len(items) != 1 {
+					t.Fatalf("claim: %d items, %v", len(items), err)
+				}
+				person := &countingTool{answer: answer}
+				f.w.cfg.Interruption = person
+				j := &job{w: f.w, msg: items[0].Message, key: keyOf(items[0].Message), lease: items[0].Lease, progress: items[0].Progress, slot: f.w.slots.begin(items[0].Message)}
+				j.loadJournal()
+				body, saved := j.body(), j.progress.Body // as this store returned it
+				if rewritten != "" {
+					body, saved = json.RawMessage(rewritten), json.RawMessage(rewritten)
+				}
+				got, err := j.askHold(context.Background(), 0, "gate", "channel:inbox/gate", "why", body, saved)
+				if err != nil {
+					t.Fatalf("%s: %v", owner, err)
+				}
+				if person.calls > 0 && len(body) <= maxHoldContextBody {
+					// The person decides about the body that will be delivered.
+					var shown holdAsk
+					var c struct{ Body json.RawMessage }
+					var want bytes.Buffer
+					if json.Unmarshal(person.input, &shown) != nil || json.Unmarshal([]byte(shown.Context), &c) != nil || json.Compact(&want, body) != nil || string(c.Body) != want.String() {
+						t.Fatalf("%s was shown %s, want the body %s", owner, person.input, body)
+					}
+				}
+				return got, person.calls
+			}
+			if got, calls := hold("w1", time.Now(), c.rewritten, "release"); got != "release" || calls != 1 {
+				t.Fatalf("first ask: %q (%d calls)", got, calls)
+			}
+			time.Sleep(10 * time.Millisecond) // the second ask's time left differs
+			want, wantCalls := "release", 0
+			if c.asksAgain {
+				want, wantCalls = "drop", 1
+			}
+			if got, calls := hold("w2", time.Now().Add(2*time.Minute), c.readBack, "drop"); got != want || calls != wantCalls {
+				t.Fatalf("second worker: %q (%d calls), want %q (%d)", got, calls, want, wantCalls)
+			}
+			// A third worker, with the body as this store itself returns it.
+			if got, calls := hold("w3", time.Now().Add(4*time.Minute), "", "drop"); got != want || calls != 0 {
+				t.Fatalf("third worker: %q (%d calls), want %q (0)", got, calls, want)
+			}
+		})
 	}
-	first := &countingTool{answer: "release"}
-	f.w.cfg.Interruption, f.w.cfg.Runs = first, runs
-	j := &job{w: f.w, msg: items[0].Message, key: keyOf(items[0].Message), lease: items[0].Lease, progress: items[0].Progress, slot: f.w.slots.begin(items[0].Message)}
-	j.loadJournal()
-	if got, err := j.askHold(context.Background(), 0, "gate", "channel:inbox/gate", "why", res.Message.Payload, nil); err != nil || got != "release" || first.calls != 1 {
-		t.Fatalf("first ask: %q %v (%d calls)", got, err, first.calls)
-	}
+}
 
-	// Another worker, the journal as the store kept it.
-	time.Sleep(10 * time.Millisecond)
-	later := time.Now().Add(2 * time.Minute)
-	again, _ := f.st.ChannelHookClaim(context.Background(), "w2", later, later.Add(time.Minute), 1, store.ChannelHookShare{})
-	if len(again) != 1 || len(again[0].Progress.Journal) == 0 {
-		t.Fatalf("reclaim: %+v", again)
+// An answer journaled before the question carried its body in one form is
+// still replayed after an upgrade: the recorded question holds the body as the
+// older build wrote it.
+func TestAskedHold_MatchesAnswersJournaledByAnOlderBuild(t *testing.T) {
+	long := `{"bb": 1, "a": "` + strings.Repeat("x", maxHoldContextBody) + `"}`
+	older := func(context string) json.RawMessage {
+		b, _ := json.Marshal(holdAsk{Op: "ask", Question: "Hook g is holding a message on channel inbox. Deliver it?", Options: []string{holdRelease, holdDrop}, Context: context})
+		return b
 	}
-	second := &countingTool{answer: "drop"}
-	f.w.cfg.Interruption = second
-	j2 := &job{w: f.w, msg: again[0].Message, key: keyOf(again[0].Message), lease: again[0].Lease, progress: again[0].Progress, slot: f.w.slots.begin(again[0].Message)} // which an ask it did make would give up
-	j2.loadJournal()
-	if got, err := j2.askHold(context.Background(), 0, "gate", "channel:inbox/gate", "why", res.Message.Payload, nil); err != nil || got != "release" || second.calls != 0 {
-		t.Fatalf("replay: %q %v (%d calls)", got, err, second.calls)
+	j := &job{msg: store.ChannelMessage{Channel: "inbox", ID: "m1"}}
+	for _, c := range []struct {
+		name, context, body string
+		want                bool
+	}{
+		{"a body in its own key order", `{"body":{"bb":1,"a":2},"channel":"inbox","hook":"g","message_id":"m1"}`, `{"a": 2, "bb": 1}`, true},
+		{"the stored length of a long body", fmt.Sprintf(`{"body_bytes":%d,"channel":"inbox","hook":"g","message_id":"m1"}`, len(long)), long, true},
+		{"another body", `{"body":{"bb":1,"a":3},"channel":"inbox","hook":"g","message_id":"m1"}`, `{"a": 2, "bb": 1}`, false},
+		{"another message", `{"body":{"bb":1,"a":2},"channel":"inbox","hook":"g","message_id":"m2"}`, `{"a": 2, "bb": 1}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := j.askedHold(older(c.context), "g", "", json.RawMessage(c.body)); got != c.want {
+				t.Fatalf("matches = %v, want %v", got, c.want)
+			}
+		})
 	}
 }
 
