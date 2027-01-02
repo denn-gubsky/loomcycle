@@ -422,93 +422,95 @@ func (l *ctxLocker) TryLock(ctx context.Context, id string) (func(), bool) {
 // message started for less, and every try is bounded and ends with the run or
 // its turn.
 func TestReleaseSessionWhileParked_ARunThatCannotRetakeItsLockDoesNotGoOn(t *testing.T) {
-	setup := func(interactive bool, patience time.Duration) (*loop.RunOptions, *ctxLocker, *string) {
-		locker := &ctxLocker{fakeClusterLocker: newFakeClusterLocker()}
-		hold := &sessionHold{cluster: locker, id: "s_1", local: func() {}}
-		if !hold.reacquire(context.Background()) {
-			t.Fatal("could not take the lock")
+	onFakeClock(t, func(t *testing.T) {
+		setup := func(interactive bool, patience time.Duration) (*loop.RunOptions, *ctxLocker, *string) {
+			locker := &ctxLocker{fakeClusterLocker: newFakeClusterLocker()}
+			hold := &sessionHold{cluster: locker, id: "s_1", local: func() {}}
+			if !hold.reacquire(context.Background()) {
+				t.Fatal("could not take the lock")
+			}
+			locker.unbounded.Store(0)
+			opts := &loop.RunOptions{Interactive: interactive, OnEvent: func(providers.Event) {}}
+			cancelled := new(string)
+			(&Server{}).releaseSessionWhileParked(opts, &parkLock{hold: hold, sessionID: "s_1", slotPatience: patience},
+				context.Background(), false, func(reason string) { *cancelled = reason })
+			if opts.OnSlotBack() != nil {
+				t.Error("a run that holds its lock is told to take it back")
+			}
+			opts.OnSlotIdle()
+			if locker.holding() != 0 {
+				t.Fatal("the lock is still held while the run has no slot")
+			}
+			return opts, locker, cancelled
 		}
-		locker.unbounded.Store(0)
-		opts := &loop.RunOptions{Interactive: interactive, OnEvent: func(providers.Event) {}}
-		cancelled := new(string)
-		(&Server{}).releaseSessionWhileParked(opts, &parkLock{hold: hold, sessionID: "s_1", slotPatience: patience},
-			context.Background(), false, func(reason string) { *cancelled = reason })
-		if opts.OnSlotBack() != nil {
-			t.Error("a run that holds its lock is told to take it back")
+		held := func(l *ctxLocker) func() {
+			release, _ := l.fakeClusterLocker.TryLock(context.Background(), "s_1") // another replica's
+			return release
 		}
-		opts.OnSlotIdle()
-		if locker.holding() != 0 {
-			t.Fatal("the lock is still held while the run has no slot")
+		busy := "another request is in flight"
+
+		opts, locker, cancelled := setup(true, 0)
+		release := held(locker)
+		if err := opts.OnSlotBack()(context.Background()); !errors.Is(err, loop.ErrTurnCancelled) || !strings.Contains(err.Error(), busy) {
+			t.Errorf("the interactive run's turn: %v, want it stopped as busy", err)
 		}
-		return opts, locker, cancelled
-	}
-	held := func(l *ctxLocker) func() {
-		release, _ := l.fakeClusterLocker.TryLock(context.Background(), "s_1") // another replica's
-		return release
-	}
-	busy := "another request is in flight"
-
-	opts, locker, cancelled := setup(true, 0)
-	release := held(locker)
-	if err := opts.OnSlotBack()(context.Background()); !errors.Is(err, loop.ErrTurnCancelled) || !strings.Contains(err.Error(), busy) {
-		t.Errorf("the interactive run's turn: %v, want it stopped as busy", err)
-	}
-	if *cancelled != "" {
-		t.Errorf("the interactive run was cancelled: %s", *cancelled)
-	}
-	if n := locker.unbounded.Load(); n != 0 {
-		t.Errorf("%d tries with no bound", n)
-	}
-	release()
-
-	opts, locker, cancelled = setup(false, 0)
-	release = held(locker)
-	if err := opts.OnSlotBack()(context.Background()); err == nil || !strings.Contains(*cancelled, busy) {
-		t.Errorf("the run that is not interactive: %v, cancelled with %q, want the busy reason", err, *cancelled)
-	}
-	release()
-
-	// Held for longer than resumeBackoff, then let go: the answered run goes on.
-	opts, locker, cancelled = setup(false, 20*time.Second)
-	time.AfterFunc(2500*time.Millisecond, held(locker))
-	if err := opts.OnSlotBack()(context.Background()); err != nil || *cancelled != "" || locker.holding() != 1 {
-		t.Errorf("%v, cancelled %q with %d locks held, want the run to have its lock back", err, *cancelled, locker.holding())
-	}
-
-	// An operator's turn does not wait out the long patience.
-	opts, locker, _ = setup(true, time.Hour)
-	release = held(locker)
-	opts.OnSteer(steer.Message{Text: "go on"})
-	answered := make(chan error, 1)
-	take := opts.OnSlotBack()
-	go func() { answered <- take(context.Background()) }()
-	select {
-	case err := <-answered:
-		if !errors.Is(err, loop.ErrTurnCancelled) {
-			t.Errorf("the operator's turn: %v, want it stopped as busy", err)
+		if *cancelled != "" {
+			t.Errorf("the interactive run was cancelled: %s", *cancelled)
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("the operator's turn still waits for the lock")
-	}
-	release()
-
-	// A try that blocks ends with the turn, and does not cancel the run.
-	opts, locker, cancelled = setup(false, time.Hour)
-	locker.block.Store(true)
-	ctx, stop := context.WithCancel(context.Background())
-	before := locker.tries.Load()
-	take = opts.OnSlotBack()
-	go func() { answered <- take(ctx) }()
-	waitFor(t, "the lock to be tried", func() bool { return locker.tries.Load() > before })
-	stop()
-	select {
-	case err := <-answered:
-		if !errors.Is(err, context.Canceled) || *cancelled != "" {
-			t.Errorf("a stopped wait: %v, cancelled %q", err, *cancelled)
+		if n := locker.unbounded.Load(); n != 0 {
+			t.Errorf("%d tries with no bound", n)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("a blocked try outlives the turn it is for")
-	}
+		release()
+
+		opts, locker, cancelled = setup(false, 0)
+		release = held(locker)
+		if err := opts.OnSlotBack()(context.Background()); err == nil || !strings.Contains(*cancelled, busy) {
+			t.Errorf("the run that is not interactive: %v, cancelled with %q, want the busy reason", err, *cancelled)
+		}
+		release()
+
+		// Held for longer than resumeBackoff, then let go: the answered run goes on.
+		opts, locker, cancelled = setup(false, 20*time.Second)
+		time.AfterFunc(2500*time.Millisecond, held(locker))
+		if err := opts.OnSlotBack()(context.Background()); err != nil || *cancelled != "" || locker.holding() != 1 {
+			t.Errorf("%v, cancelled %q with %d locks held, want the run to have its lock back", err, *cancelled, locker.holding())
+		}
+
+		// An operator's turn does not wait out the long patience.
+		opts, locker, _ = setup(true, time.Hour)
+		release = held(locker)
+		opts.OnSteer(steer.Message{Text: "go on"})
+		answered := make(chan error, 1)
+		take := opts.OnSlotBack()
+		go func() { answered <- take(context.Background()) }()
+		select {
+		case err := <-answered:
+			if !errors.Is(err, loop.ErrTurnCancelled) {
+				t.Errorf("the operator's turn: %v, want it stopped as busy", err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("the operator's turn still waits for the lock")
+		}
+		release()
+
+		// A try that blocks ends with the turn, and does not cancel the run.
+		opts, locker, cancelled = setup(false, time.Hour)
+		locker.block.Store(true)
+		ctx, stop := context.WithCancel(context.Background())
+		before := locker.tries.Load()
+		take = opts.OnSlotBack()
+		go func() { answered <- take(ctx) }()
+		waitFor(t, "the lock to be tried", func() bool { return locker.tries.Load() > before })
+		stop()
+		select {
+		case err := <-answered:
+			if !errors.Is(err, context.Canceled) || *cancelled != "" {
+				t.Errorf("a stopped wait: %v, cancelled %q", err, *cancelled)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("a blocked try outlives the turn it is for")
+		}
+	})
 }
 
 // A manual compaction's summary computes for a parked run that has lent its

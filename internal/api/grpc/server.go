@@ -2570,6 +2570,13 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 		}
 	}
 	out.TeamProgress = teamProgressToProto(ev.TeamProgress)
+	if ts := ev.TeamStep; ts != nil {
+		out.TeamStep = &loomcyclepb.TeamStep{
+			State: ts.State, Visit: int32(ts.Visit), Handler: ts.Handler, Agent: ts.Agent, Outcome: ts.Outcome,
+			Edge: ts.Edge, Next: ts.Next, Limit: ts.Limit, CancelledRun: ts.CancelledRun, Error: ts.Error,
+			StartedAt: ts.StartedAt.Format(time.RFC3339Nano), EndedAt: ts.EndedAt.Format(time.RFC3339Nano),
+		}
+	}
 	if ev.ChildrenNote != nil {
 		out.ChildrenNote = &loomcyclepb.ChildrenNote{
 			Text:        ev.ChildrenNote.Text,

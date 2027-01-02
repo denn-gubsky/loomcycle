@@ -54,90 +54,50 @@ func readNB(t *testing.T, path string) notebook {
 	return nb
 }
 
-func TestNotebookEdit_ReplaceExistingCell(t *testing.T) {
-	root, file := writeFixture(t)
-	n := &NotebookEdit{}
-	res, _ := n.Execute(nbCtx(root), json.RawMessage(`{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","source":"print(42)","mode":"replace"}`))
-	if res.IsError {
-		t.Fatalf("replace failed: %s", res.Text)
-	}
-	nb := readNB(t, file)
-	if len(nb.Cells) != 2 {
-		t.Fatalf("cell count changed: %d", len(nb.Cells))
-	}
-	if nb.Cells[0].ID != "aaaaaaaa" {
-		t.Errorf("ordering changed: %v", nb.Cells)
-	}
-	if strings.Join(nb.Cells[0].Source, "") != "print(42)" {
-		t.Errorf("source not replaced, got %q", nb.Cells[0].Source)
-	}
-	if nb.Cells[0].CellType != "code" {
-		t.Errorf("cell_type unexpectedly changed to %q", nb.Cells[0].CellType)
-	}
-}
-
-func TestNotebookEdit_InsertAfterCell(t *testing.T) {
-	root, file := writeFixture(t)
-	n := &NotebookEdit{}
-	res, _ := n.Execute(nbCtx(root), json.RawMessage(`{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","source":"y = 2","mode":"insert"}`))
-	if res.IsError {
-		t.Fatalf("insert: %s", res.Text)
-	}
-	nb := readNB(t, file)
-	if len(nb.Cells) != 3 {
-		t.Fatalf("expected 3 cells, got %d", len(nb.Cells))
-	}
-	// New cell is at index 1 (after "aaaaaaaa").
-	if nb.Cells[0].ID != "aaaaaaaa" || nb.Cells[2].ID != "bbbbbbbb" {
-		t.Errorf("ordering wrong: %v %v %v", nb.Cells[0].ID, nb.Cells[1].ID, nb.Cells[2].ID)
-	}
-	if strings.Join(nb.Cells[1].Source, "") != "y = 2" {
-		t.Errorf("source wrong: %q", nb.Cells[1].Source)
-	}
-	if nb.Cells[1].CellType != "code" {
-		t.Errorf("default cell_type should be 'code', got %q", nb.Cells[1].CellType)
-	}
-	if nb.Cells[1].ID == "" {
-		t.Errorf("expected minted id, got empty")
-	}
-}
-
-func TestNotebookEdit_InsertAtStartWhenCellIDEmpty(t *testing.T) {
-	root, file := writeFixture(t)
-	n := &NotebookEdit{}
-	res, _ := n.Execute(nbCtx(root), json.RawMessage(`{"file_path":"nb.ipynb","source":"top","cell_type":"markdown","mode":"insert"}`))
-	if res.IsError {
-		t.Fatalf("insert at start: %s", res.Text)
-	}
-	nb := readNB(t, file)
-	if len(nb.Cells) != 3 {
-		t.Fatalf("expected 3 cells, got %d", len(nb.Cells))
-	}
-	if nb.Cells[0].CellType != "markdown" {
-		t.Errorf("expected new first cell to be markdown, got %q", nb.Cells[0].CellType)
-	}
-	if strings.Join(nb.Cells[0].Source, "") != "top" {
-		t.Errorf("first-cell source wrong: %q", nb.Cells[0].Source)
-	}
-	// Old aaaaaaaa is now at index 1, bbbbbbbb at index 2.
-	if nb.Cells[1].ID != "aaaaaaaa" || nb.Cells[2].ID != "bbbbbbbb" {
-		t.Errorf("existing cells shifted incorrectly: %v %v", nb.Cells[1].ID, nb.Cells[2].ID)
-	}
-}
-
-func TestNotebookEdit_DeleteCell(t *testing.T) {
-	root, file := writeFixture(t)
-	n := &NotebookEdit{}
-	res, _ := n.Execute(nbCtx(root), json.RawMessage(`{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","mode":"delete"}`))
-	if res.IsError {
-		t.Fatalf("delete: %s", res.Text)
-	}
-	nb := readNB(t, file)
-	if len(nb.Cells) != 1 {
-		t.Fatalf("expected 1 cell after delete, got %d", len(nb.Cells))
-	}
-	if nb.Cells[0].ID != "bbbbbbbb" {
-		t.Errorf("wrong cell remained: %q", nb.Cells[0].ID)
+// Every cell of the result is compared, so a cell the call did not name must
+// come out as it went in, and no temporary file may be left beside the
+// notebook.
+func TestNotebookEdit_Cells(t *testing.T) {
+	code := [3]string{"aaaaaaaa", "code", "print(1)\n"}
+	heading := [3]string{"bbbbbbbb", "markdown", "# heading\n"}
+	for _, tc := range []struct {
+		rule, call string
+		want       [][3]string // id, cell_type, source; id "" is a minted one
+	}{
+		{"replace changes the named cell's source", `{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","source":"print(42)","mode":"replace"}`,
+			[][3]string{{"aaaaaaaa", "code", "print(42)"}, heading}},
+		{"insert goes after the named cell, code by default", `{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","source":"y = 2","mode":"insert"}`,
+			[][3]string{code, {"", "code", "y = 2"}, heading}},
+		{"insert without a cell_id goes first", `{"file_path":"nb.ipynb","source":"top","cell_type":"markdown","mode":"insert"}`,
+			[][3]string{{"", "markdown", "top"}, code, heading}},
+		{"delete removes the named cell", `{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","mode":"delete"}`,
+			[][3]string{heading}},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			root, file := writeFixture(t)
+			if res := execDef(t, &NotebookEdit{}, nbCtx(root), tc.call); res.IsError {
+				t.Fatalf("refused: %s", res.Text)
+			}
+			nb := readNB(t, file)
+			if len(nb.Cells) != len(tc.want) {
+				t.Fatalf("%d cells, want %d: %+v", len(nb.Cells), len(tc.want), nb.Cells)
+			}
+			for i, want := range tc.want {
+				c := nb.Cells[i]
+				if want[0] == "" && c.ID != "" && c.ID != code[0] && c.ID != heading[0] {
+					want[0] = c.ID
+				}
+				if got := [3]string{c.ID, c.CellType, strings.Join(c.Source, "")}; got != want {
+					t.Errorf("cell %d = %q, want %q", i, got, want)
+				}
+			}
+			if nb.NBFormat != 4 || nb.NBFormatMinor != 5 {
+				t.Errorf("notebook header changed: %v / %v", nb.NBFormat, nb.NBFormatMinor)
+			}
+			if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
+				t.Errorf("the directory holds %v (err %v), want only the notebook", entries, err)
+			}
+		})
 	}
 }
 
@@ -166,87 +126,27 @@ func TestNotebookEdit_SizeLimitIsInclusive(t *testing.T) {
 	}
 }
 
-func TestNotebookEdit_CellNotFoundIsError(t *testing.T) {
-	root, _ := writeFixture(t)
-	n := &NotebookEdit{}
-	res, _ := n.Execute(nbCtx(root), json.RawMessage(`{"file_path":"nb.ipynb","cell_id":"nonexistent","source":"x","mode":"replace"}`))
-	if !res.IsError {
-		t.Errorf("expected error for missing cell, got %q", res.Text)
-	}
-}
-
-func TestNotebookEdit_InvalidJSONIsError(t *testing.T) {
-	root := t.TempDir()
-	file := filepath.Join(root, "bad.ipynb")
-	if err := os.WriteFile(file, []byte("{not json"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	n := &NotebookEdit{}
-	res, _ := n.Execute(nbCtx(root), json.RawMessage(`{"file_path":"bad.ipynb","cell_id":"x","source":"y","mode":"replace"}`))
-	if !res.IsError {
-		t.Errorf("expected JSON parse error")
-	}
-}
-
-func TestNotebookEdit_NonIpynbExtensionRejected(t *testing.T) {
-	root := t.TempDir()
-	n := &NotebookEdit{}
-	res, _ := n.Execute(nbCtx(root), json.RawMessage(`{"file_path":"file.txt","cell_id":"x","source":"y","mode":"replace"}`))
-	if !res.IsError {
-		t.Errorf("non-.ipynb path should be rejected")
-	}
-}
-
-func TestNotebookEdit_PathEscapeRejected(t *testing.T) {
-	root, _ := writeFixture(t)
-	// Create a real .ipynb file in a SEPARATE temp dir so the test
-	// exercises the "resolved path outside sandbox" refusal rather
-	// than the trivially-easier "file doesn't exist" branch. We
-	// deliberately avoid the canonical `/etc/passwd*` test target so
-	// secret-scanners don't false-positive on the substring.
-	outsideRoot := t.TempDir()
-	outsideFile := filepath.Join(outsideRoot, "off-limits.ipynb")
-	if err := os.WriteFile(outsideFile, []byte(fixtureNotebook), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	n := &NotebookEdit{}
-	body := json.RawMessage(`{"file_path":"` + outsideFile + `","cell_id":"aaaaaaaa","source":"y","mode":"replace"}`)
-	res, _ := n.Execute(nbCtx(root), body)
-	if !res.IsError {
-		t.Errorf("path outside root must refuse, got %q", res.Text)
-	}
-}
-
-// RFC AH Phase 3: an agent bound to no volume must refuse (sandbox-by-default;
-// the legacy LOOMCYCLE_WRITE_ROOT jail is gone).
-func TestNotebookEdit_NoVolumeRefuses(t *testing.T) {
-	n := &NotebookEdit{}
-	res, _ := n.Execute(context.Background(), json.RawMessage(`{"file_path":"x.ipynb","cell_id":"y","source":"z","mode":"replace"}`))
-	if !res.IsError {
-		t.Errorf("no volume bound must refuse")
-	}
-	if !strings.Contains(res.Text, "no filesystem volume available") {
-		t.Errorf("refusal should report no volume, got %q", res.Text)
-	}
-}
-
-func TestNotebookEdit_AtomicWriteLeavesNoTempfile(t *testing.T) {
+func TestNotebookEdit_Refusals(t *testing.T) {
 	root, file := writeFixture(t)
-	n := &NotebookEdit{}
-	res, _ := n.Execute(nbCtx(root), json.RawMessage(`{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","source":"q","mode":"replace"}`))
-	if res.IsError {
-		t.Fatalf("replace: %s", res.Text)
-	}
-	// Walk dir; no .loomcycle-nbedit-* should be left behind.
-	entries, err := os.ReadDir(filepath.Dir(file))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".loomcycle-nbedit-") {
-			t.Errorf("tempfile %q leaked", e.Name())
-		}
-	}
+	must(t, os.WriteFile(filepath.Join(root, "bad.ipynb"), []byte("{not json"), 0o644))
+	// A real notebook outside the volume, so the refusal is for where it is
+	// and not because it does not exist.
+	outside := filepath.Join(t.TempDir(), "off-limits.ipynb")
+	must(t, os.WriteFile(outside, []byte(fixtureNotebook), 0o644))
+
+	wantCallsRefused(t, &NotebookEdit{}, nbCtx(root), []refusedCall{
+		{"a cell that is not there", `{"file_path":"nb.ipynb","cell_id":"nonexistent","source":"x","mode":"replace"}`, `cell "nonexistent" not found`},
+		{"a file that is not JSON", `{"file_path":"bad.ipynb","cell_id":"x","source":"y","mode":"replace"}`, "invalid notebook JSON"},
+		{"a file that is not a notebook", `{"file_path":"file.txt","cell_id":"x","source":"y","mode":"replace"}`, "must end in .ipynb"},
+		{"a path outside the volume", `{"file_path":"` + outside + `","cell_id":"aaaaaaaa","source":"y","mode":"replace"}`, "escapes the volume"},
+	})
+	// RFC AH Phase 3: an agent bound to no volume must refuse
+	// (sandbox-by-default; the legacy LOOMCYCLE_WRITE_ROOT jail is gone).
+	wantCallsRefused(t, &NotebookEdit{}, context.Background(), []refusedCall{
+		{"no volume bound", `{"file_path":"x.ipynb","cell_id":"y","source":"z","mode":"replace"}`, "no filesystem volume available"},
+	})
+	wantFile(t, file, fixtureNotebook)
+	wantFile(t, outside, fixtureNotebook)
 }
 
 // Regression: replacing a markdown cell with cell_type=code must
@@ -285,25 +185,5 @@ func TestNotebookEdit_PromoteToCodeSeedsRequiredFields(t *testing.T) {
 	}
 	if _, has := promoted["execution_count"]; !has {
 		t.Errorf("promoted code cell missing required 'execution_count' key: %v", promoted)
-	}
-}
-
-func TestNotebookEdit_PreservesUnaffectedCells(t *testing.T) {
-	root, file := writeFixture(t)
-	n := &NotebookEdit{}
-	// Replace aaaaaaaa; bbbbbbbb must be untouched.
-	res, _ := n.Execute(nbCtx(root), json.RawMessage(`{"file_path":"nb.ipynb","cell_id":"aaaaaaaa","source":"new","mode":"replace"}`))
-	if res.IsError {
-		t.Fatalf("%s", res.Text)
-	}
-	nb := readNB(t, file)
-	if nb.Cells[1].ID != "bbbbbbbb" {
-		t.Errorf("bbbbbbbb missing or moved")
-	}
-	if strings.Join(nb.Cells[1].Source, "") != "# heading\n" {
-		t.Errorf("bbbbbbbb source mutated: %q", nb.Cells[1].Source)
-	}
-	if nb.NBFormat != 4 || nb.NBFormatMinor != 5 {
-		t.Errorf("notebook header changed: %v / %v", nb.NBFormat, nb.NBFormatMinor)
 	}
 }

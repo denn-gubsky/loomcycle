@@ -126,6 +126,7 @@ func fencedBody(t *testing.T, sent, label, raw string) {
 
 func memoryRunCtx(t *testing.T) (context.Context, *builtin.Memory) {
 	t.Helper()
+	teststore.OnFakeClock(t) // every caller is in a bubble
 	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
 		t.Fatal(err)

@@ -171,3 +171,20 @@ def test_a_voided_attempt_is_told():
     assert (got.failed_provider, got.new_provider, got.new_model) == ("a", "b", "n")
     assert got.attempt == 1 and got.reason == "retryable" and got.discards_attempt is True
     assert AgentEvent._from_proto(pb.Event(type="text", text="x")).fallback is None
+
+
+def test_team_step_is_decoded():
+    got = AgentEvent._from_proto(
+        pb.Event(
+            type="team_step",
+            team_step=pb.TeamStep(
+                state="review", visit=4, handler="agent", agent="rev", outcome="done", edge="pushback:rework",
+                next="develop", limit="transition", cancelled_run="r_1", error="e", started_at="a", ended_at="b",
+            ),
+        )
+    ).team_step
+    assert got is not None
+    assert (got.state, got.visit, got.handler, got.agent, got.outcome) == ("review", 4, "agent", "rev", "done")
+    assert (got.edge, got.next, got.limit, got.cancelled_run) == ("pushback:rework", "develop", "transition", "r_1")
+    assert (got.error, got.started_at, got.ended_at) == ("e", "a", "b")
+    assert AgentEvent._from_proto(pb.Event(type="text", text="x")).team_step is None

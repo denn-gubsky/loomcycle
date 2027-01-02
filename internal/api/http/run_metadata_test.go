@@ -25,7 +25,7 @@ func TestRunMetadata_TheSingleRunReadReturnsIt(t *testing.T) {
 	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	gate <- struct{}{}
-	status, body := postKeyedRun(t, ts.URL, `{"agent":"r","agent_id":"a_meta","metadata":{"project":"p-7","nested":{"n":3}},"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`)
+	status, body := postKeyedRun(t, ts, `{"agent":"r","agent_id":"a_meta","metadata":{"project":"p-7","nested":{"n":3}},"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, body %s", status, body)
 	}

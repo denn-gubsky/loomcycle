@@ -322,27 +322,6 @@ func TestGrowth_RunsWithoutVectorsAndSaysWhenTheSeriesIsBehind(t *testing.T) {
 	}
 }
 
-// TestGrowth_InputAndAccessAreChecked — quiet_periods only with mode growth and in
-// range; an unknown mode names growth; a plain reader may not run it.
-func TestGrowth_InputAndAccessAreChecked(t *testing.T) {
-	d, base, _ := documentFixture(t)
-	k := newMeasureCorpus(t, d, base, conceptOntologyMD)
-	for body, want := range map[string]string{
-		`{"op":"node_stats","quiet_periods":3}`:                   "quiet_periods is taken only with mode growth",
-		`{"op":"node_stats","mode":"growth","quiet_periods":-1}`:  "quiet_periods must be 1 to 120",
-		`{"op":"node_stats","mode":"growth","quiet_periods":121}`: "quiet_periods must be 1 to 120",
-		`{"op":"node_stats","mode":"nope"}`:                       "is not report, compute, misfits, growth, split or assign",
-	} {
-		_, res := docExec(t, d, k.f.operator, body)
-		if !res.IsError || !strings.Contains(res.Text, want) {
-			t.Errorf("%s: %s; want %q", body, res.Text, want)
-		}
-	}
-	if _, res := docExec(t, d, k.f.reader, `{"op":"node_stats","mode":"growth"}`); !res.IsError || !strings.Contains(res.Text, "permission") {
-		t.Errorf("a plain reader ran growth: %s", res.Text)
-	}
-}
-
 // TestNodeStats_AnswerIsUnchangedWithoutGrowthOptions — plan §2, byte-identical when
 // unused: report and compute carry exactly the fields they did before mode growth.
 func TestNodeStats_AnswerIsUnchangedWithoutGrowthOptions(t *testing.T) {

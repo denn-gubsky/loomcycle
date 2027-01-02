@@ -64,20 +64,22 @@ func TestPasswordGate_AHeldSourceIsRefusedWithoutAHash(t *testing.T) {
 		"the address against the login": func(pg *PasswordGates, login string) string { return pg.sourceLoginKey("local", "127.0.0.1", login) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newGateFixture(t)
-			f.redeemed(t, "local", known, f.inviteCode(t, bAcmeOp, "local", `{}`))
-			h := f.watchHasher()
-			for _, login := range []string{known, unknown} {
-				f.hold(t, key(f.srv.pwGates.p.Load(), login))
-				for _, pass := range []string{goodPassword, wrongPassword} {
-					if code, body := f.browser(t).login("local", login, pass, ""); code != http.StatusTooManyRequests || body["code"] != "too_many_attempts" {
-						t.Fatalf("%s from a held address: %d %v, want 429 too_many_attempts", login, code, body)
+			onFakeClock(t, func(t *testing.T) {
+				f := newGateFixture(t)
+				f.redeemed(t, "local", known, f.inviteCode(t, bAcmeOp, "local", `{}`))
+				h := f.watchHasher()
+				for _, login := range []string{known, unknown} {
+					f.hold(t, key(f.srv.pwGates.p.Load(), login))
+					for _, pass := range []string{goodPassword, wrongPassword} {
+						if code, body := f.browser(t).login("local", login, pass, ""); code != http.StatusTooManyRequests || body["code"] != "too_many_attempts" {
+							t.Fatalf("%s from a held address: %d %v, want 429 too_many_attempts", login, code, body)
+						}
 					}
 				}
-			}
-			if n := h.asked.Load(); n != 0 {
-				t.Fatalf("4 sign-ins from a held address cost %d hashes, want none", n)
-			}
+				if n := h.asked.Load(); n != 0 {
+					t.Fatalf("4 sign-ins from a held address cost %d hashes, want none", n)
+				}
+			})
 		})
 	}
 }
@@ -123,34 +125,36 @@ func TestPasswordGate_EveryCheckedRefusalCostsOneHash(t *testing.T) {
 // for a login somebody has and one nobody has, and none is charged a failure:
 // no password was checked.
 func TestPasswordGate_AFullHasherQueueAnswersEveryLoginAlike(t *testing.T) {
-	f, logins := checkedLogins(t)
-	h := f.watchHasher()
-	h.full.Store(true)
-	for name, login := range logins {
-		for _, pass := range []string{goodPassword, wrongPassword} {
-			req, err := http.NewRequest(http.MethodPost, f.ts.URL+"/v1/_auth/complete/local",
-				strings.NewReader(jsonBody(t, map[string]string{"login": login, "password": pass})))
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Header.Set("Sec-Fetch-Site", "same-origin")
-			req.Header.Set(uiRequestHeader, "1")
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "1" || !strings.Contains(string(raw), `"too_many_attempts"`) {
-				t.Errorf("%s: %d, Retry-After %q, %s; want 429 too_many_attempts and Retry-After 1", name, resp.StatusCode, resp.Header.Get("Retry-After"), raw)
+	onFakeClock(t, func(t *testing.T) {
+		f, logins := checkedLogins(t)
+		h := f.watchHasher()
+		h.full.Store(true)
+		for name, login := range logins {
+			for _, pass := range []string{goodPassword, wrongPassword} {
+				req, err := http.NewRequest(http.MethodPost, f.ts.URL+"/v1/_auth/complete/local",
+					strings.NewReader(jsonBody(t, map[string]string{"login": login, "password": pass})))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Sec-Fetch-Site", "same-origin")
+				req.Header.Set(uiRequestHeader, "1")
+				resp, err := f.ts.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "1" || !strings.Contains(string(raw), `"too_many_attempts"`) {
+					t.Errorf("%s: %d, Retry-After %q, %s; want 429 too_many_attempts and Retry-After 1", name, resp.StatusCode, resp.Header.Get("Retry-After"), raw)
+				}
 			}
 		}
-	}
-	if n := f.throttleFailures(t, f.srv.pwGates.p.Load().sourceKey("local", "127.0.0.1")); n != 0 {
-		t.Errorf("the address was charged %d failures, want none", n)
-	}
-	h.full.Store(false)
-	if code, body := f.browser(t).login("local", logins["wrong password"], goodPassword, ""); code != http.StatusNoContent {
-		t.Fatalf("the right password once there is room: %d %v, want 204", code, body)
-	}
+		if n := f.throttleFailures(t, f.srv.pwGates.p.Load().sourceKey("local", "127.0.0.1")); n != 0 {
+			t.Errorf("the address was charged %d failures, want none", n)
+		}
+		h.full.Store(false)
+		if code, body := f.browser(t).login("local", logins["wrong password"], goodPassword, ""); code != http.StatusNoContent {
+			t.Fatalf("the right password once there is room: %d %v, want 204", code, body)
+		}
+	})
 }

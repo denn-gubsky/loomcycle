@@ -106,20 +106,22 @@ func TestMemoryChanges_OpeningFrameSaysWhetherTheFeedIsOn(t *testing.T) {
 		{"feed on", cdc.Wrap(raw, nil), `"enabled":true`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := &Server{store: tc.store, cfgHolder: config.NewHolder(&config.Config{})}
-			for path, h := range map[string]http.HandlerFunc{
-				"/v1/_memory/changes":   srv.handleMemoryChanges,
-				"/v1/_document/changes": srv.handleDocumentChanges,
-			} {
-				body := runSSEOnce(t, h, path)
-				if !strings.Contains(body, "event: feed") {
-					t.Errorf("%s: no opening feed frame — a reader cannot tell a disabled feed "+
-						"from a quiet one:\n%s", path, body)
+			onFakeClock(t, func(t *testing.T) {
+				srv := &Server{store: tc.store, cfgHolder: config.NewHolder(&config.Config{})}
+				for path, h := range map[string]http.HandlerFunc{
+					"/v1/_memory/changes":   srv.handleMemoryChanges,
+					"/v1/_document/changes": srv.handleDocumentChanges,
+				} {
+					body := runSSEOnce(t, h, path)
+					if !strings.Contains(body, "event: feed") {
+						t.Errorf("%s: no opening feed frame — a reader cannot tell a disabled feed "+
+							"from a quiet one:\n%s", path, body)
+					}
+					if !strings.Contains(body, tc.want) {
+						t.Errorf("%s: opening frame missing %s:\n%s", path, tc.want, body)
+					}
 				}
-				if !strings.Contains(body, tc.want) {
-					t.Errorf("%s: opening frame missing %s:\n%s", path, tc.want, body)
-				}
-			}
+			})
 		})
 	}
 }
@@ -168,44 +170,50 @@ func TestMemoryChanges_OpeningFrameReportsEmbedderHealth(t *testing.T) {
 	defer raw.Close()
 
 	t.Run("no embedder configured", func(t *testing.T) {
-		srv := &Server{store: cdc.Wrap(raw, nil), cfgHolder: config.NewHolder(&config.Config{})}
-		body := runSSEOnce(t, srv.handleMemoryChanges, "/v1/_memory/changes")
-		if !strings.Contains(body, `"state":"absent"`) {
-			t.Errorf("want embedder state absent:\n%s", body)
-		}
+		onFakeClock(t, func(t *testing.T) {
+			srv := &Server{store: cdc.Wrap(raw, nil), cfgHolder: config.NewHolder(&config.Config{})}
+			body := runSSEOnce(t, srv.handleMemoryChanges, "/v1/_memory/changes")
+			if !strings.Contains(body, `"state":"absent"`) {
+				t.Errorf("want embedder state absent:\n%s", body)
+			}
+		})
 	})
 
 	t.Run("configured and observed", func(t *testing.T) {
-		obs := providers.ObserveEmbedder(&stubEmbedder{})
-		if _, e := obs.Embed(context.Background(), []string{"x"}); e != nil {
-			t.Fatal(e)
-		}
-		srv := &Server{store: cdc.Wrap(raw, nil), cfgHolder: config.NewHolder(&config.Config{})}
-		srv.SetEmbedder(obs)
-		body := runSSEOnce(t, srv.handleMemoryChanges, "/v1/_memory/changes")
-		for _, want := range []string{`"state":"ok"`, `"provider":"stub"`, `"calls":1`} {
-			if !strings.Contains(body, want) {
-				t.Errorf("opening frame missing %s:\n%s", want, body)
+		onFakeClock(t, func(t *testing.T) {
+			obs := providers.ObserveEmbedder(&stubEmbedder{})
+			if _, e := obs.Embed(context.Background(), []string{"x"}); e != nil {
+				t.Fatal(e)
 			}
-		}
+			srv := &Server{store: cdc.Wrap(raw, nil), cfgHolder: config.NewHolder(&config.Config{})}
+			srv.SetEmbedder(obs)
+			body := runSSEOnce(t, srv.handleMemoryChanges, "/v1/_memory/changes")
+			for _, want := range []string{`"state":"ok"`, `"provider":"stub"`, `"calls":1`} {
+				if !strings.Contains(body, want) {
+					t.Errorf("opening frame missing %s:\n%s", want, body)
+				}
+			}
+		})
 	})
 
 	t.Run("failing is visible and counted", func(t *testing.T) {
-		obs := providers.ObserveEmbedder(&stubEmbedder{err: errors.New("boom")})
-		for i := 0; i < 2; i++ {
-			_, _ = obs.Embed(context.Background(), []string{"x"})
-		}
-		srv := &Server{store: cdc.Wrap(raw, nil), cfgHolder: config.NewHolder(&config.Config{})}
-		srv.SetEmbedder(obs)
-		body := runSSEOnce(t, srv.handleDocumentChanges, "/v1/_document/changes")
-		// The count is the actionable part: it is how many rows need re-embedding.
-		if !strings.Contains(body, `"state":"failing"`) || !strings.Contains(body, `"failures":2`) {
-			t.Errorf("want failing with a count:\n%s", body)
-		}
-		// And the raw error must not travel — only a classified kind.
-		if strings.Contains(body, "boom") {
-			t.Errorf("the frame leaked the driver's error text:\n%s", body)
-		}
+		onFakeClock(t, func(t *testing.T) {
+			obs := providers.ObserveEmbedder(&stubEmbedder{err: errors.New("boom")})
+			for i := 0; i < 2; i++ {
+				_, _ = obs.Embed(context.Background(), []string{"x"})
+			}
+			srv := &Server{store: cdc.Wrap(raw, nil), cfgHolder: config.NewHolder(&config.Config{})}
+			srv.SetEmbedder(obs)
+			body := runSSEOnce(t, srv.handleDocumentChanges, "/v1/_document/changes")
+			// The count is the actionable part: it is how many rows need re-embedding.
+			if !strings.Contains(body, `"state":"failing"`) || !strings.Contains(body, `"failures":2`) {
+				t.Errorf("want failing with a count:\n%s", body)
+			}
+			// And the raw error must not travel — only a classified kind.
+			if strings.Contains(body, "boom") {
+				t.Errorf("the frame leaked the driver's error text:\n%s", body)
+			}
+		})
 	})
 }
 

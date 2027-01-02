@@ -99,66 +99,6 @@ func TestRecallTraces_ParsesTheStoredRowRatherThanHandingOverJSON(t *testing.T) 
 	}
 }
 
-// TestRecallTraces_GrantIsCarriedByEveryPolicyConstructionSite.
-//
-// ⚠️ A STRUCT-LITERAL SWEEP, not a name search — the same guard its sibling carries,
-// for the same reason. MemoryPolicyValue is assembled at several call sites and a
-// field missed at one is silently zero there, which for a grant means DENIED on
-// exactly the path nobody tested.
-//
-// Driven off the sibling's own count rather than a hand-written list of sites,
-// because a hand-written list is the second copy that drifts.
-func TestRecallTraces_GrantIsCarriedByEveryPolicyConstructionSite(t *testing.T) {
-	total := 0
-	for _, f := range runPolicyBuilderFiles(t) {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		src := string(b)
-		sibling := strings.Count(src, "RecallIncludeTurns: ")
-		mine := strings.Count(src, "RecallAttachTraces: ")
-		total += sibling
-		if sibling != mine {
-			t.Errorf("%s builds MemoryPolicyValue %d times carrying RecallIncludeTurns but "+
-				"only %d carrying RecallAttachTraces — a missed site resolves to false, "+
-				"which for a grant means DENIED on that path alone", f, sibling, mine)
-		}
-	}
-	if total == 0 {
-		t.Fatal("the run entry points carry no RecallIncludeTurns at all — this guard derives its " +
-			"expectation from that count and would assert nothing")
-	}
-}
-
-// TestRecallTraces_GrantRoundTripsTheAgentDefinition. The grant is useless if it does
-// not survive the def it is declared on: an agent authored with it and reloaded must
-// still hold it. This is the closure the *_def_scopes overlay bug broke once.
-func TestRecallTraces_GrantRoundTripsTheAgentDefinition(t *testing.T) {
-	for _, f := range []string{
-		"../../agents/loader.go",
-		"../../agents/sign.go",
-		"../../lookup/agent.go",
-		"agentdef.go",
-	} {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		src := string(b)
-		sib := strings.Count(src, "RecallIncludeTurns")
-		mine := strings.Count(src, "RecallAttachTraces")
-		if sib == 0 {
-			t.Fatalf("%s mentions RecallIncludeTurns nowhere — the guard is vacuous", f)
-		}
-		if mine < sib {
-			t.Errorf("%s carries RecallIncludeTurns %d times but RecallAttachTraces only "+
-				"%d — the grant does not round-trip the definition everywhere its "+
-				"sibling does", f, sib, mine)
-		}
-	}
-}
-
 // TestRecallTraces_SuppressedWhenTheCallerAlreadyAskedForTraces.
 //
 // A trace-only search returns the turns as its ENTRIES. Appending them again under

@@ -153,9 +153,9 @@ function coalesceTextTerminal(events: TranscriptEvent[]): TranscriptEvent[] {
   for (const ev of events) {
     const last = out[out.length - 1];
     const kind = ev.event?.type ?? ev.type;
-    // A store-side record (read via GET /v1/runs/{run_id}/prompt), not a line
-    // of the conversation.
-    if (kind === "prompt_snapshot") continue;
+    // Store-side records, not lines of the conversation: the prompt (read via
+    // GET /v1/runs/{run_id}/prompt) and which model wrote a turn's reasoning.
+    if (kind === "prompt_snapshot" || kind === "turn_reasoning") continue;
     const lastKind = last ? (last.event?.type ?? last.type) : "";
     if (last && (kind === "text" || kind === "thinking") && kind === lastKind) {
       out[out.length - 1] = {
@@ -434,6 +434,20 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
       return {
         key, ts, kind, cls: "tl-meta",
         payload: [where, ...(p.limit ? [t("runs.terminal.teamLimited")] : []), ...takes].join(" · "),
+      };
+    }
+    case "team_step": {
+      const s = ev.team_step;
+      if (!s) return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
+      const went = `${s.edge ?? ""}${s.next ? ` → ${s.next}` : ""}`.trim();
+      return {
+        key, ts, kind, cls: s.outcome === "failed" ? "tl-error" : "tl-meta",
+        payload: [
+          `${s.state}: ${t(`runs.terminal.teamStep.${s.outcome}`)}`,
+          ...(went ? [went] : []),
+          ...(s.limit ? [t("runs.terminal.teamStepLimited")] : []),
+          ...(s.error ? [oneLine(s.error)] : []),
+        ].join(" · "),
       };
     }
     case "started":

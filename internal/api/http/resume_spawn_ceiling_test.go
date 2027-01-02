@@ -95,8 +95,7 @@ func spawnCeilingServer(t *testing.T, cfg *config.Config, prov providers.Provide
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(cfg, &stubResolver{p: prov}, toolset, concurrency.New(8, 8, 5*time.Second), st)
 	stopDetachedOnCleanup(t, srv)
-	ts := httptest.NewServer(srv.Mux())
-	t.Cleanup(ts.Close)
+	ts := memoryServer(t, srv.Mux())
 	return srv, st, ts
 }
 
@@ -105,7 +104,7 @@ func spawnCeilingServer(t *testing.T, cfg *config.Config, prov providers.Provide
 // extra is spliced into the request body (e.g. an allowed_hosts list).
 func spawnLiveChild(t *testing.T, st store.Store, ts *httptest.Server, parentAgentID, extra string) store.Run {
 	t.Helper()
-	resp, err := http.Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
+	resp, err := ts.Client().Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
 		`{"agent":"parent","agent_id":"`+parentAgentID+`"`+extra+
 			`,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`,
 	))
@@ -307,69 +306,71 @@ func TestResumedChild_StaysWithinItsParentsVolumes(t *testing.T) {
 // its own definition's. Measured on the wire: how many grandchild model calls
 // are in flight at once, live and after the resume.
 func TestResumedChild_FansOutNoWiderThanItDidLive(t *testing.T) {
-	cfg := makeBaseConfig()
-	cfg.Defaults.Provider = "scripted"
-	cfg.Agents = map[string]config.AgentDef{
-		"parent":     {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "role:parent.", MaxConcurrentChildren: 1},
-		"child":      {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "role:child.", MaxConcurrentChildren: 4},
-		"grandchild": {Model: "stub-model", Tools: []string{}, SystemPrompt: "role:grandchild."},
-	}
-	fan := toolCallTurn("tu_fan", "Agent",
-		`{"op":"parallel_spawn","spawns":[{"name":"grandchild","prompt":"a"},{"name":"grandchild","prompt":"b"}]}`)
+	onFakeClock(t, func(t *testing.T) {
+		cfg := makeBaseConfig()
+		cfg.Defaults.Provider = "scripted"
+		cfg.Agents = map[string]config.AgentDef{
+			"parent":     {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "role:parent.", MaxConcurrentChildren: 1},
+			"child":      {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "role:child.", MaxConcurrentChildren: 4},
+			"grandchild": {Model: "stub-model", Tools: []string{}, SystemPrompt: "role:grandchild."},
+		}
+		fan := toolCallTurn("tu_fan", "Agent",
+			`{"op":"parallel_spawn","spawns":[{"name":"grandchild","prompt":"a"},{"name":"grandchild","prompt":"b"}]}`)
 
-	var mu sync.Mutex
-	inFlight, peak := 0, 0
-	prov := &roleProvider{
-		roles: []string{"parent", "child", "grandchild"},
-		scripts: map[string][][]providers.Event{
-			"parent": {toolCallTurn("tu_spawn", "Agent", `{"name":"child","prompt":"hi"}`)},
-			"child":  {fan, endTurn(), fan, endTurn()},
-		},
-		calls: map[string]int{},
-		// Each grandchild call waits a moment for a sibling to join it, so a
-		// width of two is observed whenever it is permitted.
-		onCall: func(role string) {
-			if role != "grandchild" {
-				return
-			}
-			mu.Lock()
-			inFlight++
-			if inFlight > peak {
-				peak = inFlight
-			}
-			mu.Unlock()
-			deadline := time.Now().Add(300 * time.Millisecond)
-			for time.Now().Before(deadline) {
-				mu.Lock()
-				joined := inFlight >= 2
-				mu.Unlock()
-				if joined {
-					break
+		var mu sync.Mutex
+		inFlight, peak := 0, 0
+		prov := &roleProvider{
+			roles: []string{"parent", "child", "grandchild"},
+			scripts: map[string][][]providers.Event{
+				"parent": {toolCallTurn("tu_spawn", "Agent", `{"name":"child","prompt":"hi"}`)},
+				"child":  {fan, endTurn(), fan, endTurn()},
+			},
+			calls: map[string]int{},
+			// Each grandchild call waits a moment for a sibling to join it, so a
+			// width of two is observed whenever it is permitted.
+			onCall: func(role string) {
+				if role != "grandchild" {
+					return
 				}
-				time.Sleep(5 * time.Millisecond)
-			}
+				mu.Lock()
+				inFlight++
+				if inFlight > peak {
+					peak = inFlight
+				}
+				mu.Unlock()
+				deadline := time.Now().Add(300 * time.Millisecond)
+				for time.Now().Before(deadline) {
+					mu.Lock()
+					joined := inFlight >= 2
+					mu.Unlock()
+					if joined {
+						break
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+				mu.Lock()
+				inFlight--
+				mu.Unlock()
+			},
+		}
+		peakSince := func() int {
 			mu.Lock()
-			inFlight--
-			mu.Unlock()
-		},
-	}
-	peakSince := func() int {
-		mu.Lock()
-		defer mu.Unlock()
-		p := peak
-		peak = 0
-		return p
-	}
-	srv, st, ts := spawnCeilingServer(t, cfg, prov, nil)
+			defer mu.Unlock()
+			p := peak
+			peak = 0
+			return p
+		}
+		srv, st, ts := spawnCeilingServer(t, cfg, prov, nil)
 
-	child := spawnLiveChild(t, st, ts, "a_fan_parent", "")
-	if live := peakSince(); live != 1 {
-		t.Fatalf("live child's grandchildren peaked at %d in flight, want the parent's width 1", live)
-	}
-	resumeAndFinish(t, srv, child)
-	if resumed := peakSince(); resumed != 1 {
-		t.Errorf("resumed child's grandchildren peaked at %d in flight, want the width it had live (1)", resumed)
-	}
+		child := spawnLiveChild(t, st, ts, "a_fan_parent", "")
+		if live := peakSince(); live != 1 {
+			t.Fatalf("live child's grandchildren peaked at %d in flight, want the parent's width 1", live)
+		}
+		resumeAndFinish(t, srv, child)
+		if resumed := peakSince(); resumed != 1 {
+			t.Errorf("resumed child's grandchildren peaked at %d in flight, want the width it had live (1)", resumed)
+		}
+	})
 }
 
 // A sub-run recorded before its ceiling was: nobody can say what its parent
@@ -460,48 +461,50 @@ func TestResumedChild_FanOutWidthFailsClosedWithoutASpawnRecord(t *testing.T) {
 	}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := makeBaseConfig()
-			cfg.Defaults.Provider = "scripted"
-			cfg.Agents = map[string]config.AgentDef{
-				"child":      {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "role:child.", MaxConcurrentChildren: 16},
-				"grandchild": {Model: "stub-model", Tools: []string{}, SystemPrompt: "role:grandchild."},
-			}
-			probe := newFanWidthProbe(tc.want, 10*time.Second)
-			if tc.want == 1 {
-				probe = newFanWidthProbe(3, 500*time.Millisecond)
-			}
-			prov := &roleProvider{
-				roles: []string{"child", "grandchild"},
-				scripts: map[string][][]providers.Event{
-					// Straight to the resumed turn: these rows had no live phase here.
-					"child": {toolCallTurn("tu_fan", "Agent",
-						`{"op":"parallel_spawn","spawns":[{"name":"grandchild","prompt":"a"},{"name":"grandchild","prompt":"b"},{"name":"grandchild","prompt":"c"}]}`)},
-				},
-				calls:  map[string]int{},
-				onCall: probe.onCall,
-			}
-			srv, _ := makeServerWithTools(t, prov, cfg, nil)
-			ident := store.RunIdentity{AgentID: "a_legacy", RunConfig: tc.runConfig}
-			if tc.sub {
-				ident.ParentAgentID = "a_gone_parent"
-			}
-			run := createCeilingRun(t, srv, "child", ident)
-			parkForResume(t, srv, run.ID)
-			resumeOne(t, srv)
-			if tc.want > 1 {
-				// Bounded here rather than by the run: a width that is not
-				// permitted would otherwise hold each call for the whole
-				// barrier timeout, and the failure would read as a stuck run.
-				probe.awaitPeak(tc.want, 10*time.Second)
-				probe.release()
-			}
-			waitFor(t, "the resumed run to finish", func() bool {
-				_, live := srv.cancelReg.Get(run.AgentID)
-				return !live
+			onFakeClock(t, func(t *testing.T) {
+				cfg := makeBaseConfig()
+				cfg.Defaults.Provider = "scripted"
+				cfg.Agents = map[string]config.AgentDef{
+					"child":      {Model: "stub-model", Tools: []string{"Agent"}, SystemPrompt: "role:child.", MaxConcurrentChildren: 16},
+					"grandchild": {Model: "stub-model", Tools: []string{}, SystemPrompt: "role:grandchild."},
+				}
+				probe := newFanWidthProbe(tc.want, 10*time.Second)
+				if tc.want == 1 {
+					probe = newFanWidthProbe(3, 500*time.Millisecond)
+				}
+				prov := &roleProvider{
+					roles: []string{"child", "grandchild"},
+					scripts: map[string][][]providers.Event{
+						// Straight to the resumed turn: these rows had no live phase here.
+						"child": {toolCallTurn("tu_fan", "Agent",
+							`{"op":"parallel_spawn","spawns":[{"name":"grandchild","prompt":"a"},{"name":"grandchild","prompt":"b"},{"name":"grandchild","prompt":"c"}]}`)},
+					},
+					calls:  map[string]int{},
+					onCall: probe.onCall,
+				}
+				srv, _ := makeServerWithTools(t, prov, cfg, nil)
+				ident := store.RunIdentity{AgentID: "a_legacy", RunConfig: tc.runConfig}
+				if tc.sub {
+					ident.ParentAgentID = "a_gone_parent"
+				}
+				run := createCeilingRun(t, srv, "child", ident)
+				parkForResume(t, srv, run.ID)
+				resumeOne(t, srv)
+				if tc.want > 1 {
+					// Bounded here rather than by the run: a width that is not
+					// permitted would otherwise hold each call for the whole
+					// barrier timeout, and the failure would read as a stuck run.
+					probe.awaitPeak(tc.want, 10*time.Second)
+					probe.release()
+				}
+				waitFor(t, "the resumed run to finish", func() bool {
+					_, live := srv.cancelReg.Get(run.AgentID)
+					return !live
+				})
+				if got := probe.peakInFlight(); got != tc.want {
+					t.Errorf("resumed run's grandchildren peaked at %d in flight, want %d", got, tc.want)
+				}
 			})
-			if got := probe.peakInFlight(); got != tc.want {
-				t.Errorf("resumed run's grandchildren peaked at %d in flight, want %d", got, tc.want)
-			}
 		})
 	}
 }

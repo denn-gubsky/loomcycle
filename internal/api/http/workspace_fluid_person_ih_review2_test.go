@@ -77,38 +77,40 @@ func TestFluidCommit_FirstOrLastVisibleToIsAHiddenOnlyChange(t *testing.T) {
 // The stream sends a person nothing when a tree gains its first node hidden
 // from them, or loses its last; the next change they can see is sent.
 func TestFluidStream_FirstOrLastVisibleToSendsNothing(t *testing.T) {
-	base := `{"rev":3,"root":{"id":"s1","type":"screen","children":[{"id":"all","type":"text","text":"For everyone"}]}}`
-	f := newSharedFixture(t, base, lifecycle.SharingLimits{})
-	w := f.streamAs(t, carol, sharedBase)
-	w.waitFor(t, `"rev":3`)
-	setData := func(n int) {
-		t.Helper()
-		data := `{"rev":` + string(rune('0'+n)) + `,"values":{"n":` + string(rune('0'+n)) + `}}`
-		e, err := f.st.WorkspaceExposureGet(context.Background(), "acme", sharedID)
-		if err != nil {
-			t.Fatal(err)
+	onFakeClock(t, func(t *testing.T) {
+		base := `{"rev":3,"root":{"id":"s1","type":"screen","children":[{"id":"all","type":"text","text":"For everyone"}]}}`
+		f := newSharedFixture(t, base, lifecycle.SharingLimits{})
+		w := f.streamAs(t, carol, sharedBase)
+		w.waitFor(t, `"rev":3`)
+		setData := func(n int) {
+			t.Helper()
+			data := `{"rev":` + string(rune('0'+n)) + `,"values":{"n":` + string(rune('0'+n)) + `}}`
+			e, err := f.st.WorkspaceExposureGet(context.Background(), "acme", sharedID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := f.st.WorkspaceExposureSetData(context.Background(), "acme", sharedID, e.FluidData, &data); err != nil || !ok {
+				t.Fatalf("set data: %v, %v", ok, err)
+			}
+			// The poll that sends carol this data frame has read the tree too.
+			w.waitFor(t, `"values":{"n":`+string(rune('0'+n))+`}`)
 		}
-		if ok, err := f.st.WorkspaceExposureSetData(context.Background(), "acme", sharedID, e.FluidData, &data); err != nil || !ok {
-			t.Fatalf("set data: %v, %v", ok, err)
+		f.setSharedTree(t, withHidden(base, "4"))
+		setData(1)
+		f.setSharedTree(t, strings.Replace(base, `"rev":3`, `"rev":5`, 1))
+		setData(2)
+		f.setSharedTree(t, strings.Replace(strings.Replace(base, `"rev":3`, `"rev":6`, 1), "For everyone", "Everyone, moved", 1))
+		w.waitFor(t, "Everyone, moved")
+		for _, rev := range []string{`"rev":4`, `"rev":5`} {
+			if strings.Contains(w.body(), rev) {
+				t.Fatalf("carol was sent %s, a change only of what is hidden from her:\n%s", rev, w.body())
+			}
 		}
-		// The poll that sends carol this data frame has read the tree too.
-		w.waitFor(t, `"values":{"n":`+string(rune('0'+n))+`}`)
-	}
-	f.setSharedTree(t, withHidden(base, "4"))
-	setData(1)
-	f.setSharedTree(t, strings.Replace(base, `"rev":3`, `"rev":5`, 1))
-	setData(2)
-	f.setSharedTree(t, strings.Replace(strings.Replace(base, `"rev":3`, `"rev":6`, 1), "For everyone", "Everyone, moved", 1))
-	w.waitFor(t, "Everyone, moved")
-	for _, rev := range []string{`"rev":4`, `"rev":5`} {
-		if strings.Contains(w.body(), rev) {
-			t.Fatalf("carol was sent %s, a change only of what is hidden from her:\n%s", rev, w.body())
-		}
-	}
-	// The agent sending the same tree again changes no node: it is
-	// everyone's, so carol's page catches up with the revision.
-	f.setSharedTree(t, strings.Replace(strings.Replace(base, `"rev":3`, `"rev":7`, 1), "For everyone", "Everyone, moved", 1))
-	w.waitFor(t, `"rev":7`)
+		// The agent sending the same tree again changes no node: it is
+		// everyone's, so carol's page catches up with the revision.
+		f.setSharedTree(t, strings.Replace(strings.Replace(base, `"rev":3`, `"rev":7`, 1), "For everyone", "Everyone, moved", 1))
+		w.waitFor(t, `"rev":7`)
+	})
 }
 
 // A render error's answer does not depend on whether it was a repeat, so a

@@ -1552,9 +1552,7 @@ func (s *Store) ListSessions(ctx context.Context, f store.SessionFilter, limit, 
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 500 {
-		limit = 500
-	}
+	limit = min(limit, store.MaxListLimit+1)
 	if offset < 0 {
 		offset = 0
 	}
@@ -1628,14 +1626,25 @@ func (s *Store) ListSessions(ctx context.Context, f store.SessionFilter, limit, 
 		args = append(args, f.To)
 		i++
 	}
+	if f.Cursor != "" {
+		c, err := store.DecodeSessionCursor(f.Cursor)
+		if err != nil {
+			return nil, 0, err
+		}
+		conds = append(conds, fmt.Sprintf("(s.pinned, %s, s.id) < ($%d, $%d, $%d)", activity, i, i+1, i+2))
+		args = append(args, c.Pinned, c.LastActivity, c.ID)
+		i, offset = i+3, 0
+	}
 	where := ""
 	if len(conds) > 0 {
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 
 	var total int64
-	if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM sessions s"+where, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("count sessions: %w", err)
+	if f.Counts() {
+		if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM (SELECT 1 FROM sessions s"+where+f.CountLimitSQL()+") m", args...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("count sessions: %w", err)
+		}
 	}
 
 	// The runs are added up for the page's chats only.
@@ -1996,9 +2005,7 @@ func (s *Store) ListEvents(ctx context.Context, filter store.EventFilter, limit,
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 500 {
-		limit = 500
-	}
+	limit = min(limit, store.MaxListLimit+1)
 	if offset < 0 {
 		offset = 0
 	}
@@ -2042,14 +2049,25 @@ func (s *Store) ListEvents(ctx context.Context, filter store.EventFilter, limit,
 		args = append(args, filter.UserID)
 		i++
 	}
+	if filter.Cursor != "" {
+		c, err := store.DecodeEventCursor(filter.Cursor)
+		if err != nil {
+			return nil, 0, err
+		}
+		conds = append(conds, fmt.Sprintf("(events.ts, events.seq) < ($%d, $%d)", i, i+1))
+		args = append(args, c.Timestamp, c.Seq)
+		i, offset = i+2, 0
+	}
 	where := ""
 	if len(conds) > 0 {
 		where = "WHERE " + strings.Join(conds, " AND ")
 	}
 
 	var total int64
-	if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM "+from+" "+where, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("count events: %w", err)
+	if filter.Counts() {
+		if err := s.pool.QueryRow(ctx, "SELECT COUNT(*) FROM (SELECT 1 FROM "+from+" "+where+filter.CountLimitSQL()+") m", args...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("count events: %w", err)
+		}
 	}
 
 	args = append(args, limit, offset)

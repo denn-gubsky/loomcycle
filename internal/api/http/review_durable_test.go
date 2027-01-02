@@ -86,7 +86,7 @@ func TestPause_CountsAParkedInteractiveRunAsPaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Still parked and steerable after the resume.
-	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/input", "application/json", strings.NewReader(`{"text":"go on"}`))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+runID+"/input", "application/json", strings.NewReader(`{"text":"go on"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,8 +119,7 @@ func heldRunFixtureWith(t *testing.T, interactive bool, rc runConfigRecord) (*Se
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(4, 4, time.Second), st)
 	srv.SetSteerRegistry(steer.NewRegistry(0))
-	ts := httptest.NewServer(srv.Mux())
-	t.Cleanup(ts.Close)
+	ts := memoryServer(t, srv.Mux())
 
 	ctx := context.Background()
 	sess, err := st.CreateSession(ctx, "", "writer", "alice")
@@ -152,7 +151,7 @@ func heldRunFixtureWith(t *testing.T, interactive bool, rc runConfigRecord) (*Se
 
 func postReview(t *testing.T, ts *httptest.Server, runID, body string) int {
 	t.Helper()
-	resp, err := http.Post(ts.URL+"/v1/runs/"+runID+"/review", "application/json", strings.NewReader(body))
+	resp, err := ts.Client().Post(ts.URL+"/v1/runs/"+runID+"/review", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,48 +217,53 @@ func TestResume_FeedbackOnARestoredHoldRevises(t *testing.T) {
 // Through the real server: a run started with a review deadline that nobody
 // rules on ends rejected, with the reason on the row.
 func TestReview_AnUnreviewedHoldExpiresRejected(t *testing.T) {
-	h := newReviewHarness(t)
-	runID, _, frames, stop := h.start(`{"agent":"writer","review":true,"review_ttl_seconds":1,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"write the plan"}]}]}`)
-	defer stop()
-	h.waitFrame(frames, "awaiting_review")
-	deadline := time.Now().Add(4 * time.Second)
-	var run store.Run
-	for time.Now().Before(deadline) {
-		run, _ = h.st.GetRun(context.Background(), runID)
-		if run.Status != store.RunRunning {
-			break
+	onFakeClock(t, func(t *testing.T) {
+		h := newReviewHarness(t)
+		runID, _, frames, stop := h.start(`{"agent":"writer","review":true,"review_ttl_seconds":1,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"write the plan"}]}]}`)
+		defer stop()
+		h.waitFrame(frames, "awaiting_review")
+		deadline := time.Now().Add(4 * time.Second)
+		var run store.Run
+		for time.Now().Before(deadline) {
+			run, _ = h.st.GetRun(context.Background(), runID)
+			if run.Status != store.RunRunning {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if run.Status != store.RunRejected || run.StopReason != "review_expired" {
-		t.Errorf("row = %s / %q, want rejected / review_expired", run.Status, run.StopReason)
-	}
-	if rec, _ := decodeRunConfig(run.RunConfig); rec.ReviewTTLSeconds != 1 {
-		t.Errorf("run_config review_ttl_seconds = %d, want the deadline kept for resume", rec.ReviewTTLSeconds)
-	}
+		if run.Status != store.RunRejected || run.StopReason != "review_expired" {
+			t.Errorf("row = %s / %q, want rejected / review_expired", run.Status, run.StopReason)
+		}
+		if rec, _ := decodeRunConfig(run.RunConfig); rec.ReviewTTLSeconds != 1 {
+			t.Errorf("run_config review_ttl_seconds = %d, want the deadline kept for resume", rec.ReviewTTLSeconds)
+		}
+	})
 }
 
 // A restored hold keeps the deadline it had: its expiry runs from when the hold
 // began, not from the restart.
 func TestResume_ARestoredHoldKeepsItsDeadline(t *testing.T) {
-	srv, _, _, run := heldRunFixtureWith(t, false, runConfigRecord{Review: reviewRecord(true), ReviewTTLSeconds: 3600})
-	events, err := srv.store.GetTranscript(context.Background(), run.SessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var heldAt time.Time
-	for _, e := range events {
-		if e.Type == "awaiting_review" {
-			heldAt = e.Timestamp
+	onFakeClock(t, func(t *testing.T) {
+		srv, _, _, run := heldRunFixtureWith(t, false, runConfigRecord{Review: reviewRecord(true), ReviewTTLSeconds: 3600})
+		stopDetachedOnCleanup(t, srv)
+		events, err := srv.store.GetTranscript(context.Background(), run.SessionID)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	time.Sleep(1100 * time.Millisecond) // a restart some time later
-	if n, warns := srv.ResumePausedRuns(context.Background()); n != 1 {
-		t.Fatalf("resumed %d (warnings: %v)", n, warns)
-	}
-	want := heldAt.Add(time.Hour).UTC().Format(time.RFC3339)
-	waitFor(t, "the restored hold to announce its deadline", func() bool {
-		return strings.Contains(runTranscriptText(t, srv.store, run.SessionID, run.ID), `"expires_at":"`+want+`"`)
+		var heldAt time.Time
+		for _, e := range events {
+			if e.Type == "awaiting_review" {
+				heldAt = e.Timestamp
+			}
+		}
+		time.Sleep(1100 * time.Millisecond) // a restart some time later
+		if n, warns := srv.ResumePausedRuns(context.Background()); n != 1 {
+			t.Fatalf("resumed %d (warnings: %v)", n, warns)
+		}
+		want := heldAt.Add(time.Hour).UTC().Format(time.RFC3339)
+		waitFor(t, "the restored hold to announce its deadline", func() bool {
+			return strings.Contains(runTranscriptText(t, srv.store, run.SessionID, run.ID), `"expires_at":"`+want+`"`)
+		})
 	})
 }
 
@@ -270,7 +274,7 @@ func TestRetune_KeepsTheReviewDeadline(t *testing.T) {
 	runID, _, frames, stop := h.start(`{"agent":"writer","review":true,"review_ttl_seconds":3600,"segments":[{"role":"user","content":[{"type":"trusted-text","text":"write the plan"}]}]}`)
 	defer stop()
 	h.waitFrame(frames, "awaiting_review")
-	resp, err := http.Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"max_tokens":512}`))
+	resp, err := h.ts.Client().Post(h.ts.URL+"/v1/runs/"+runID+"/retune", "application/json", strings.NewReader(`{"max_tokens":512}`))
 	if err != nil {
 		t.Fatal(err)
 	}
