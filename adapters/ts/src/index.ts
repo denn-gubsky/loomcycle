@@ -891,6 +891,7 @@ export type {
   HookDecisionInfo,
   TeamDecisionInfo,
   TeamProgressInfo,
+  TeamStepInfo,
   TeamRunLimits,
   TeamTakes,
   // The remaining AgentEvent payloads — each types the field one event kind

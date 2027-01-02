@@ -1724,6 +1724,9 @@ func (s *Server) SetTeamDefTool(t tools.Tool) {
 		if td.RecordProgress == nil {
 			td.RecordProgress = s.recordWalkProgress
 		}
+		if td.RecordStep == nil {
+			td.RecordStep = s.recordWalkStep
+		}
 		if td.AskHuman != nil {
 			// A walk's pause asks a person without a model, so nothing recorded
 			// it: wrapped, its run reads and streams as waiting on the ask.
@@ -4830,11 +4833,11 @@ func (s *Server) routes() *http.ServeMux {
 	// agent route cannot address a team walk (`team:<name>`) nor tell one walk
 	// of a team from another.
 	mux.Handle("GET /v1/runs/{run_id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleGetRun))))
-	// List one team walk's runs (?walk_id=, paged by ?cursor=) — the walk's own
-	// run and every member it spawned, which a user listing caps at 100 rows.
-	// List team walks, newest first, by label, team or status.
+	// Team walks, newest first; their live changes; one walk's steps; and, by
+	// GET /v1/runs?walk_id=, its runs.
 	mux.Handle("GET /v1/walks/stream", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleStreamWalks))))
 	mux.Handle("GET /v1/walks", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListWalks))))
+	mux.Handle("GET /v1/walks/{walk_id}/steps", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWalkSteps))))
 	mux.Handle("GET /v1/runs", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListRuns))))
 	// RFC DI D5: configured (created, not started) runs.
 	mux.Handle("PATCH /v1/runs/{run_id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handlePatchConfiguredRun))))
