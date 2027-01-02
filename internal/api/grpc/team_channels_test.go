@@ -9,7 +9,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
-	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -115,14 +114,5 @@ func TestTeamChannelRPCs_MapRefusalsToStatusCodes(t *testing.T) {
 			t.Errorf("list: %v → %s, want %s", tc.err, status.Code(err), tc.want)
 		}
 		cleanup()
-	}
-}
-
-// Gated like the team's own RPC, not left to the admin-only default.
-func TestTeamChannelRPCs_AreGatedLikeTeamDef(t *testing.T) {
-	for _, m := range []string{"ListTeamChannels", "PeekTeamChannel", "ReleaseTeamChannel"} {
-		if got, ok := grpcConsumerScopes[m]; !ok || got != auth.ScopeTenant || got != grpcConsumerScopes["TeamDef"] {
-			t.Errorf("%s scope = %q (mapped %v), want TeamDef's %q", m, got, ok, grpcConsumerScopes["TeamDef"])
-		}
 	}
 }

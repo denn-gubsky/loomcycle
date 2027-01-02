@@ -298,6 +298,8 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "hashes of app refresh tokens; carried, one would authenticate a source app on the target"},
 	"token_usage": {Kind: coverNever, Backends: onBoth,
 		Reason: "the per-call billing ledger; only a month-to-date aggregate may travel, with token_limits"},
+	"usage_counters": {Kind: coverNever, Backends: onPostgres,
+		Reason: "sums of this deployment's ledger; the month-to-date aggregate travels with token_limits"},
 	"usage_archive": {Kind: coverNever, Backends: onBoth,
 		Reason: "rolled-up billing ledger"},
 	// RFC FA P2 auth-gate state, treated like operator_token_defs and
@@ -462,6 +464,8 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "operational metrics of the source process"},
 	"cluster_leases": {Kind: coverOmitted, Backends: onPostgres,
 		Reason: "locks held by the source cluster's live replicas"},
+	"online_jobs": {Kind: coverOmitted, Backends: onPostgres,
+		Reason: "which index builds this database has had; the target runs its own"},
 	"replicas": {Kind: coverOmitted, Backends: onPostgres,
 		Reason: "the source cluster's replica membership"},
 	"runtime_state": {Kind: coverOmitted, Backends: onPostgres,

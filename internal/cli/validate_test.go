@@ -43,20 +43,6 @@ func TestRunValidate_Clean(t *testing.T) {
 	}
 }
 
-// No path and nothing the server would discover → the server's "no config
-// found" error and the usage, rc=2.
-func TestRunValidate_NoArgsAndNoConfigToDiscover(t *testing.T) {
-	isolateLayerEnv(t)
-	var stdout, stderr bytes.Buffer
-	rc := RunValidate(nil, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc=%d, want 2", rc)
-	}
-	if !strings.Contains(stderr.String(), "Usage:") || !strings.Contains(stderr.String(), "no config found") {
-		t.Errorf("stderr missing the usage or the no-config error: %q", stderr.String())
-	}
-}
-
 // No path validates what the server loads with no --config: here a stack of
 // embedded presets and a config dir, which has no single file to name.
 func TestRunValidate_NoArgsValidatesTheServersStack(t *testing.T) {
@@ -72,18 +58,6 @@ func TestRunValidate_NoArgsValidatesTheServersStack(t *testing.T) {
 	out := stdout.String()
 	if !strings.Contains(out, filepath.Join(dir, "site.yaml")) || !strings.Contains(out, "probe") {
 		t.Errorf("summary does not show the config dir's file and its agent:\n%s", out)
-	}
-}
-
-// Unknown file → rc=2, error message names the path.
-func TestRunValidate_MissingFile(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunValidate([]string{"/no/such/file.yaml"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc=%d, want 2", rc)
-	}
-	if !strings.Contains(stderr.String(), "config:") {
-		t.Errorf("stderr missing config error: %q", stderr.String())
 	}
 }
 

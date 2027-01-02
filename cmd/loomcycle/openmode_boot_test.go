@@ -264,6 +264,10 @@ var bootBinary struct {
 
 func TestMain(m *testing.M) {
 	code := m.Run()
+	if err := sharedKBConfigChanged(); err != nil {
+		fmt.Fprintln(os.Stderr, "FAIL:", err)
+		code = 1
+	}
 	if bootBinary.dir != "" {
 		_ = os.RemoveAll(bootBinary.dir)
 	}

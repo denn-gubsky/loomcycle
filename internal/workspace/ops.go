@@ -123,6 +123,11 @@ const (
 // default.
 const DefaultDiskQuotaBytes = 2048 << 20
 
+// MaxHeldWorkspaces bounds the workspaces a worker lists as it attaches,
+// parked ones included. The core refuses a longer list for good, so a worker
+// holds no more.
+const MaxHeldWorkspaces = 10000
+
 // MaxDiskQuotaBytes bounds a workspace's disk quota: 16 TiB.
 const MaxDiskQuotaBytes = 16 << 40
 

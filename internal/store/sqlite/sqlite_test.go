@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,16 +15,26 @@ import (
 
 // newTestStore opens a fresh on-disk SQLite under t.TempDir(). On-disk (vs
 // :memory:) so the `cache=shared` modernc semantics don't surprise tests.
+//
+// It is a copy of one migrated store, as package teststore gives to the rest of
+// the repository (which this package cannot import). A test of Open, a migration
+// or an upgrade calls Open itself.
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "test.db")
-	s, err := Open(path)
+	tmpl, err := testTemplate()
 	if err != nil {
 		t.Fatalf("Open: %v", err)
+	}
+	s, err := tmpl.Clone(context.Background(), filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Clone: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
 }
+
+// testTemplate stays open for the life of the process.
+var testTemplate = sync.OnceValues(func() (*Store, error) { return Open(":memory:") })
 
 // TestStoreContract runs the shared behavioural test suite against the
 // SQLite adapter. The same suite runs against the Postgres adapter in

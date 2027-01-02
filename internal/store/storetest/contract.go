@@ -748,6 +748,7 @@ func Run(t *testing.T, factory Factory) {
 		// are read, a restored row lands un-drained with its identity intact and
 		// is drainable, and a row already on the id stands (drained or not).
 		{"SnapshotMemoryPendingRestoreKeepsLiveRow", testSnapshotMemoryPendingRestoreKeepsLiveRow},
+		{"SnapshotReadStopsAtACheckError", testSnapshotReadStopsAtACheckError},
 		// Snapshot read/restore of the Path tree: every tree's entries read
 		// back in order, both timestamps kept, and an entry already on the
 		// coordinate stands (DirentCreate is an upsert and would re-point it).

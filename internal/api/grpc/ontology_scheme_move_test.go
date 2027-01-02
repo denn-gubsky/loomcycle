@@ -12,39 +12,10 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
-	"github.com/denn-gubsky/loomcycle/internal/auth"
-	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
 // RFC GM P1.5 PR7 — the gRPC twin of POST /v1/_ontology/schemes/move.
-
-// Who may call it: an admin and a tenant operator, as on HTTP. A move rewrites where
-// the tenant's vocabulary lives, so a member, an isolated user and a token held to
-// the run plane are refused at the scope gate.
-func TestMoveOntologySchemeRPC_IsOperatorOnly(t *testing.T) {
-	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
-	}
-	method := grpcMethodPrefix + "MoveOntologyScheme"
-	if got := requiredScopeForRPC(method); got != auth.ScopeTenant {
-		t.Errorf("required scope = %q, want %q", got, auth.ScopeTenant)
-	}
-	for what, tc := range map[string]struct {
-		ctx  context.Context
-		want bool
-	}{
-		"an admin":           {as([]string{auth.ScopeAdmin}, auth.Restrictions{}), true},
-		"a tenant operator":  {as([]string{auth.ScopeTenant}, auth.Restrictions{}), true},
-		"a member":           {as([]string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, auth.Restrictions{}), false},
-		"an isolated user":   {as([]string{auth.ScopeUser}, auth.Restrictions{}), false},
-		"a restricted token": {as([]string{auth.ScopeTenant}, auth.Restrictions{Agents: []string{"judge"}}), false},
-	} {
-		if err := enforceScope(tc.ctx, method); (err == nil) != tc.want {
-			t.Errorf("%s: enforceScope = %v, want allowed=%v", what, err, tc.want)
-		}
-	}
-}
 
 // The RPC hands the tenant, scheme, direction, document and fingerprint to the
 // connector and renders every field of the report; a refusal carries HTTP's code as

@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 )
 
 // maxWalkRunsPage bounds one page of a walk's runs; the store caps at the same.
@@ -23,7 +24,7 @@ var errWalkIDInvalid = errors.New("walk_id must match [A-Za-z0-9_-]{1,128}")
 //
 // The gate is the single-run read's: the caller must be allowed to read the
 // walk's OWN run (tenantStore folds another tenant's walk into ErrNotFound,
-// runOwnershipOK folds another user's walk for a member into the
+// walkaccess folds another user's walk no rule shows the member into the
 // same), so a walk the caller cannot read is indistinguishable from one that
 // does not exist. Each member is then held to the same row rule, which for
 // anyone who passed the walk's gate drops nothing a walk spawns under its own
@@ -46,7 +47,7 @@ func (s *Server) walkRuns(ctx context.Context, walkID string, limit int, cursor 
 	// have started. Members are in the walk's own tree, so each passes the
 	// per-row check below from what the tree has already read.
 	tree := s.runTree(ctx)
-	if !runOwnershipOK(ctx, walk) || !tree.ReachesKnown(runLink(walk)) {
+	if walkaccess.Of(ctx, walk) == walkaccess.Hidden || !tree.ReachesKnown(runLink(walk)) {
 		return nil, "", &store.ErrNotFound{Kind: "run", ID: walkID}
 	}
 	queryTenant := ts.tenantID
@@ -59,7 +60,7 @@ func (s *Server) walkRuns(ctx context.Context, walkID string, limit int, cursor 
 	}
 	out := rows[:0]
 	for _, r := range rows {
-		if runOwnershipOK(ctx, r) && tree.ReachesKnown(runLink(r)) {
+		if walkaccess.Of(ctx, r) != walkaccess.Hidden && tree.ReachesKnown(runLink(r)) {
 			out = append(out, r)
 		}
 	}
@@ -182,6 +183,9 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 		a := runToAgentResponse(run, s.RunLive(run.AgentID, run.ID))
 		if run.ID == walkID {
 			a.Result = run.Result
+		}
+		if walkaccess.Of(r.Context(), run) != walkaccess.Full {
+			a.withhold()
 		}
 		out = append(out, a)
 	}

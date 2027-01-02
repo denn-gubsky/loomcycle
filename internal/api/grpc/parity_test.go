@@ -345,37 +345,22 @@ func TestCancelTurn_DispatchesAndMaps(t *testing.T) {
 	}
 }
 
-func TestCancelTurn_NotMidTurnIsFailedPrecondition(t *testing.T) {
-	mc := &parityMock{cancelErr: connector.ErrTurnNotMidTurn}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	_, err := client.CancelTurn(context.Background(), &loomcyclepb.CancelTurnRequest{RunId: "run-1"})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Errorf("code = %s, want FailedPrecondition", status.Code(err))
-	}
-}
-
-func TestCancelTurn_NotInteractiveIsFailedPrecondition(t *testing.T) {
-	mc := &parityMock{cancelErr: connector.ErrTurnNotInteractive}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	_, err := client.CancelTurn(context.Background(), &loomcyclepb.CancelTurnRequest{RunId: "run-1"})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Errorf("code = %s, want FailedPrecondition", status.Code(err))
-	}
-}
-
-func TestCancelTurn_UnknownRunIsNotFound(t *testing.T) {
-	// Opaque: an unknown / cross-tenant run folds into ErrRunNotInFlight → NotFound.
-	mc := &parityMock{cancelErr: connector.ErrRunNotInFlight}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	_, err := client.CancelTurn(context.Background(), &loomcyclepb.CancelTurnRequest{RunId: "ghost"})
-	if status.Code(err) != codes.NotFound {
-		t.Errorf("code = %s, want NotFound", status.Code(err))
+// What a refusal of CancelTurn becomes on the wire.
+func TestCancelTurn_RefusalCodes(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want codes.Code
+	}{
+		{connector.ErrTurnNotMidTurn, codes.FailedPrecondition},
+		{connector.ErrTurnNotInteractive, codes.FailedPrecondition},
+		// Opaque: an unknown and a cross-tenant run are the same answer.
+		{connector.ErrRunNotInFlight, codes.NotFound},
+	} {
+		client, cleanup := startTestServerWithConnector(t, &parityMock{cancelErr: tc.err})
+		if _, err := client.CancelTurn(context.Background(), &loomcyclepb.CancelTurnRequest{RunId: "run-1"}); status.Code(err) != tc.want {
+			t.Errorf("%v: code = %s, want %s", tc.err, status.Code(err), tc.want)
+		}
+		cleanup()
 	}
 }
 
@@ -449,44 +434,24 @@ func TestResolveInterrupt_DeclineThreadsDisposition(t *testing.T) {
 	}
 }
 
-func TestResolveInterrupt_BadAnswerIsInvalidArgument(t *testing.T) {
-	// A wrapped ErrInterruptInvalidAnswer (WithMessage) must still classify via
-	// errors.Is at the gRPC boundary → InvalidArgument.
-	mc := &parityMock{resolveErr: connector.WithMessage(connector.ErrInterruptInvalidAnswer, `answer "Maybe" is not one of the declared options: [Yes No]`)}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	_, err := client.ResolveInterrupt(context.Background(), &loomcyclepb.ResolveInterruptRequest{
-		RunId: "run-1", InterruptId: "intr-1", Answer: "Maybe",
-	})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("code = %s, want InvalidArgument", status.Code(err))
-	}
-}
-
-func TestResolveInterrupt_UnknownIsNotFound(t *testing.T) {
-	mc := &parityMock{resolveErr: connector.WithMessage(connector.ErrInterruptNotFound, "interrupt not found")}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	_, err := client.ResolveInterrupt(context.Background(), &loomcyclepb.ResolveInterruptRequest{
-		RunId: "run-1", InterruptId: "ghost",
-	})
-	if status.Code(err) != codes.NotFound {
-		t.Errorf("code = %s, want NotFound", status.Code(err))
-	}
-}
-
-func TestResolveInterrupt_AlreadyTerminalIsFailedPrecondition(t *testing.T) {
-	mc := &parityMock{resolveErr: connector.WithMessage(connector.ErrInterruptAlreadyTerminal, "interrupt already resolved")}
-	client, cleanup := startTestServerWithConnector(t, mc)
-	defer cleanup()
-
-	_, err := client.ResolveInterrupt(context.Background(), &loomcyclepb.ResolveInterruptRequest{
-		RunId: "run-1", InterruptId: "intr-1", Answer: "Yes",
-	})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Errorf("code = %s, want FailedPrecondition", status.Code(err))
+// What a refusal of ResolveInterrupt becomes on the wire. Each arrives wrapped
+// with the caller's message (WithMessage) and must still be told apart.
+func TestResolveInterrupt_RefusalCodes(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want codes.Code
+	}{
+		{connector.WithMessage(connector.ErrInterruptInvalidAnswer, `answer "Maybe" is not one of the declared options: [Yes No]`), codes.InvalidArgument},
+		{connector.WithMessage(connector.ErrInterruptNotFound, "interrupt not found"), codes.NotFound},
+		{connector.WithMessage(connector.ErrInterruptAlreadyTerminal, "interrupt already resolved"), codes.FailedPrecondition},
+	} {
+		client, cleanup := startTestServerWithConnector(t, &parityMock{resolveErr: tc.err})
+		if _, err := client.ResolveInterrupt(context.Background(), &loomcyclepb.ResolveInterruptRequest{
+			RunId: "run-1", InterruptId: "intr-1", Answer: "Maybe",
+		}); status.Code(err) != tc.want {
+			t.Errorf("%v: code = %s, want %s", tc.err, status.Code(err), tc.want)
+		}
+		cleanup()
 	}
 }
 
