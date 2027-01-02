@@ -170,7 +170,9 @@ jobs:
 
       - name: Publish
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          # On a tag the tag decides, not the build job, which ran the
+          # dependencies' code. A dispatch has no tag to go by.
+          VERSION: ${{ github.event_name == 'push' && github.ref_name || needs.build.outputs.version }}
         # Publishes the tarball only if it is the package and version expected.
         # --access public for the scoped package. --provenance attaches the
         # signed build provenance. A tarball publish runs no lifecycle script;
@@ -182,12 +184,31 @@ jobs:
             echo "::error::expected one tarball, got: ${TARBALLS[*]}"
             exit 1
           fi
-          # Read by the npm that publishes: another reader (tar) can be shown one
-          # package.json while npm takes a second one from the same tarball.
-          GOT="$(npm pack "./${TARBALLS[0]}" --dry-run --json --ignore-scripts | jq -r '.[] | .name + "@" + .version')"
-          WANT="@loomcycle/client@$VERSION"
-          if [ "$GOT" != "$WANT" ]; then
-            echo "::error::the tarball is $GOT; this run publishes $WANT"
+          if [ ! -f "${TARBALLS[0]}" ] || [ -L "${TARBALLS[0]}" ]; then
+            echo "::error::the tarball is not a regular file"
             exit 1
           fi
-          npm publish "./${TARBALLS[0]}" --access public --provenance --ignore-scripts
+          # A name of our own, and one spec for the check and the publish: npm
+          # reads some file names as a git address.
+          cp -- "${TARBALLS[0]}" "$RUNNER_TEMP/publish.tgz"
+          TARBALL="file:$RUNNER_TEMP/publish.tgz"
+          WANT="@loomcycle/client@${VERSION#v}"
+          export WANT
+          # Read with the parser `npm publish` uses (npm's own pacote): tar can be
+          # shown another package.json than npm takes from the same file. npm also
+          # merges the tarball's publishConfig into its options, where a registry,
+          # a tag or a proxy would change where and how this publishes. A
+          # top-level "tag" is the only other field it takes as an option.
+          node -e '
+            const pacote = require(process.argv[1] + "/npm/node_modules/pacote");
+            const fail = (m) => { console.log("::error::" + m); process.exit(1); };
+            pacote.manifest(process.argv[2], { fullMetadata: true, fullReadJson: true }).then((m) => {
+              const got = m.name + "@" + m.version;
+              if (got !== process.env.WANT) fail("the tarball is " + JSON.stringify(got) + "; this run publishes " + process.env.WANT);
+              const extra = Object.entries(m.publishConfig ?? {}).filter(([k, v]) => k !== "access" || v !== "public");
+              if (extra.length) fail("the tarball sets publishConfig options other than access: public: " + JSON.stringify(extra.map(([k]) => k)));
+              if (m.tag !== undefined) fail("the tarball sets a tag, which npm would publish under");
+              console.log("checked " + got);
+            }).catch((e) => fail("npm cannot read the tarball: " + JSON.stringify(String(e.message))));
+          ' "$(npm root -g)" "$TARBALL"
+          npm publish "$TARBALL" --access public --provenance --ignore-scripts

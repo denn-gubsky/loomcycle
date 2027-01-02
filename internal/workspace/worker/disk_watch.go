@@ -10,20 +10,28 @@ import (
 )
 
 // While a command, a cell or a server runs in a workspace, its files are
-// measured again and again, and what runs there is stopped once they pass
-// the quota. Nothing stops a write at the quota itself: between two
+// measured again and again, and those are stopped once they pass the quota. Nothing stops a write at the quota itself: between two
 // measurements a command can pass it, by as much as it writes in that time.
-// It bounds how far, where a measurement after the command alone let one
-// command fill the disk every workspace of the worker shares.
+// It bounds how far an ordinary command goes, where a measurement after it
+// alone let it fill the disk every workspace of the worker shares. It is no
+// bound against an agent that means to fill it: see docs/WORKSPACES.md, "The
+// disk quota", for what the count does not see.
 
 const (
 	// diskPollEvery is the least time between two measurements. A command
 	// that ends sooner is measured once, after it, as it always was.
 	diskPollEvery = time.Second
 	// diskPollRest is how many times as long as a measurement took the next
-	// one waits: walking a large tree takes at most a tenth of the time.
-	diskPollRest = 9
+	// one waits, up to diskPollMaxRest: walking a tree takes a tenth of the
+	// time, or up to half of it in one so large that the walk is slow.
+	diskPollRest    = 9
+	diskPollMaxRest = 10 * time.Second
 )
+
+// diskRest is how long to wait after a measurement that took took.
+func diskRest(took time.Duration) time.Duration {
+	return min(max(diskPollEvery, diskPollRest*took), diskPollMaxRest)
+}
 
 // diskWatches are the workspaces measured while something runs in them, one
 // watch each however much runs there.
@@ -37,20 +45,23 @@ type diskWatch struct {
 	stops  map[int]func()
 	next   int
 	cancel context.CancelFunc
+	// ending is held while endForDisk stops what runs.
+	ending sync.Mutex
 }
 
 // watchDisk has workspace id, whose real directory is real, measured until
 // the returned leave is called, and calls stop when its files pass its quota.
-// stop may be called more than once, and after leave.
-func (w *worker) watchDisk(ctx context.Context, id, real string, stop func()) (leave func()) {
+// stop may be called more than once, and after leave. The watch is nil for a
+// workspace with no quota.
+func (w *worker) watchDisk(ctx context.Context, id, real string, stop func()) (dw *diskWatch, leave func()) {
 	if _, ok := w.boundRoot(id); ok {
 		// A root has no quota (limitOf).
-		return func() {}
+		return nil, func() {}
 	}
 	d := &w.disk
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	dw := d.by[id]
+	dw = d.by[id]
 	if dw == nil {
 		// The watch outlives the op that began it: a server does.
 		wctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -64,7 +75,7 @@ func (w *worker) watchDisk(ctx context.Context, id, real string, stop func()) (l
 	n := dw.next
 	dw.next++
 	dw.stops[n] = stop
-	return func() {
+	return dw, func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		delete(dw.stops, n)
@@ -89,10 +100,10 @@ func (w *worker) runDiskWatch(ctx context.Context, id, real string, dw *diskWatc
 		// Twice: a file renamed under the walk can be counted at both its
 		// names, and nothing is stopped for that.
 		if w.pastQuota(ctx, id, real) && w.pastQuota(ctx, id, real) {
-			w.logger().Warn("a workspace passed its disk quota while something ran in it; stopping what runs there", "workspace_id", id)
+			w.logger().Warn("a workspace passed its disk quota while something ran in it; stopping its commands, cells and servers", "workspace_id", id)
 			w.stopForDisk(ctx, id, real, dw)
 		}
-		wait = max(diskPollEvery, diskPollRest*time.Since(start))
+		wait = diskRest(time.Since(start))
 	}
 }
 
@@ -109,10 +120,32 @@ func (w *worker) pastQuota(ctx context.Context, id, real string) bool {
 	return ctx.Err() == nil && used+w.checkpointBytes(id) > w.limitOf(id)
 }
 
-// stopForDisk ends everything that runs in the workspace, then counts it
-// under its lock, which marks it full if it still is: a server has no op
-// whose end would.
+// stopForDisk ends what runs in the workspace, then counts it under its lock,
+// which marks it full if it still is: a server has no op whose end would.
 func (w *worker) stopForDisk(ctx context.Context, id, real string, dw *diskWatch) {
+	// What is stopped leaves the watch, which ends ctx.
+	ctx = context.WithoutCancel(ctx)
+	w.endForDisk(ctx, id, dw)
+	v, err := fsops.OpenVolumeFS(real, "")
+	if err != nil {
+		return
+	}
+	defer v.Close()
+	if u, release, err := w.writeLock(ctx, id, v); err == nil {
+		w.measureLocked(ctx, u, v)
+		release()
+	}
+}
+
+// endForDisk stops the commands, cells and servers of a workspace over its
+// quota, and on the container engine its session with everything left in it:
+// a process a command put in the background and the kernels' included. The
+// host engine has no session, so there such a process runs on. One call at a
+// time: a command that waits here before it answers knows that no stop begun
+// for it reaches what the agent starts next.
+func (w *worker) endForDisk(ctx context.Context, id string, dw *diskWatch) {
+	dw.ending.Lock()
+	defer dw.ending.Unlock()
 	w.disk.mu.Lock()
 	stops := make([]func(), 0, len(dw.stops))
 	for _, stop := range dw.stops {
@@ -128,15 +161,10 @@ func (w *worker) stopForDisk(ctx context.Context, id, real string, dw *diskWatch
 		})
 	}
 	wg.Wait()
-	// What was stopped has left the watch, which ends ctx.
-	mctx := context.WithoutCancel(ctx)
-	v, err := fsops.OpenVolumeFS(real, "")
-	if err != nil {
+	if w.hostEngine() {
 		return
 	}
-	defer v.Close()
-	if u, release, err := w.writeLock(mctx, id, v); err == nil {
-		w.measureLocked(mctx, u, v)
-		release()
+	if err := w.engine.Forget(context.WithoutCancel(ctx), id); err != nil {
+		w.logger().Warn("cannot end the session of a workspace over its disk quota", "workspace_id", id, "err", err)
 	}
 }

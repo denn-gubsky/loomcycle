@@ -463,12 +463,12 @@ func (w *worker) templateOpenOp(ctx context.Context, id, dir string, raw []byte)
 		// step.
 		return w.forkAnswer(ctx, id, dir, workspace.ForkAnswer{Mechanism: w.mechanism()})
 	}
-	if a := w.atCapacity(); a.class != "" {
-		return a
-	}
 	quota := in.DiskQuotaBytes
 	if quota == 0 {
 		quota = workspace.DefaultDiskQuotaBytes
+	}
+	if a := w.atCapacity(quota); a.class != "" {
+		return a
 	}
 	tmp, err := w.tmpPath("template-open")
 	if err != nil {
@@ -487,7 +487,7 @@ func (w *worker) templateOpenOp(ctx context.Context, id, dir string, raw []byte)
 	out.Rewritten = rewriteVenvs(tmp, []string{templateRootToken}, to)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if a := w.atCapacity(); a.class != "" {
+	if a := w.atCapacity(quota); a.class != "" {
 		_ = removeDir(tmp)
 		return a
 	}

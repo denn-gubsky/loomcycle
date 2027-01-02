@@ -123,6 +123,11 @@ var catalog = []TypeSpec{
 	// name. Asked of the member at the share and at each admission: a
 	// ceiling over the owner's grant, which can only narrow it.
 	globType("surface", "view", "act"),
+	// walk is a team walk somebody else started, named by one of its labels:
+	// walk:<label>/<value> (RFC JQ). read shows its row and its runs' rows
+	// without their content. Held by grant, in no member baseline, and never a
+	// permission to act on a run.
+	globType("walk", "read"),
 }
 
 var catalogByName = func() map[string]TypeSpec {

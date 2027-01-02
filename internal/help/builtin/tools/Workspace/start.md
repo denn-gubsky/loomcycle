@@ -29,7 +29,8 @@ why at once.
 - At most 4 servers run in one workspace at once; stop one to start another.
 - The latest 256 KiB of a server's output is kept.
 - A server ends with `stop`, when the workspace is released, when your run
-  ends, and when its worker stops. It is never in a snapshot.
+  ends, and when its worker stops. It is stopped too when the workspace's
+  files pass its disk quota; its `logs` then end with a line saying so. It is never in a snapshot.
 - Nothing outside the workspace reaches a server's port but `request` from
   your own run, and only to the port declared here.
 

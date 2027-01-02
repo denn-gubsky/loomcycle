@@ -223,7 +223,7 @@ func (s *Store) MemoryPreviousSweep(ctx context.Context, cutoff time.Time, limit
 }
 
 // SnapshotReadMemoryPrevious returns every live memory_prev row — see the interface.
-func (s *Store) SnapshotReadMemoryPrevious(ctx context.Context) ([]store.MemoryPreviousSnapshotEntry, error) {
+func (s *Store) SnapshotReadMemoryPrevious(ctx context.Context, check ...func(store.MemoryPreviousSnapshotEntry) error) ([]store.MemoryPreviousSnapshotEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT tenant_id, scope, scope_id, key, `+memoryPrevColumns+` FROM memory_prev
 		  WHERE expires_at IS NULL OR expires_at > ?
@@ -240,6 +240,9 @@ func (s *Store) SnapshotReadMemoryPrevious(ctx context.Context) ([]store.MemoryP
 			return nil, fmt.Errorf("snapshot read memory previous: %w", err)
 		}
 		e.Scope = store.MemoryScope(scope)
+		if err := store.CheckRow(e, check); err != nil {
+			return nil, err
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
