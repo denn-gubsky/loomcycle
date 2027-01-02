@@ -67,7 +67,9 @@ wal_drop() {
 pg_start() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     wal_dir
-    docker run -d --name "$NAME" -p "127.0.0.1:$PG_PORT:5432" --shm-size 1g \
+    # Parallel workers share maintenance_work_mem there: 1 GB is too little to
+    # vacuum 50M events.
+    docker run -d --name "$NAME" -p "127.0.0.1:$PG_PORT:5432" --shm-size 4g \
         -e POSTGRES_PASSWORD=scale -v "$NAME-data:/var/lib/postgresql/data" \
         ${WAL:+-v "$WAL:/wal" -e POSTGRES_INITDB_WALDIR=/wal} "$PG_IMAGE" \
         -c max_connections="$1" -c shared_buffers="$(long 8GB 256MB)" -c effective_cache_size="$(long 20GB 1GB)" \
