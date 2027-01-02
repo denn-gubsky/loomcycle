@@ -23,6 +23,7 @@ func forgetOwnSecret(t *testing.T, names ...string) {
 		for _, n := range names {
 			principalBearerEnvs.remove(n)
 			scannedSecretEnvs.remove(n)
+			forwardAuthSecretEnvs.remove(n)
 		}
 	})
 }
@@ -53,6 +54,11 @@ func loadsKeeping(t *testing.T, paths []string, headers map[string]string) *Conf
 const flowRef = "mcp_servers:\n  other: { transport: http, url: ${LOOMCYCLE_SCANTEST_URL} }\n"
 
 const scanPrincipal = "principals:\n  p: { tenant: acme, subject: p, scopes: [runs:read], token_env: " + ownPrincipal + " }\n"
+
+// proxyGate is a forward-auth-hmac gate with that secret_env.
+func proxyGate(env string) string {
+	return "auth: { gates: { proxy: { " + strings.Replace(gateBases["hmac"], "LOOMCYCLE_GATE_PROXY_SECRET", "\""+env+"\"", 1) + " } } }\n"
+}
 
 func peerHeaders(headers string) string {
 	return "mcp_servers:\n  peer: { transport: http, url: \"https://peer.example/mcp\", headers: " + headers + " }\n"
@@ -87,6 +93,12 @@ func TestLoad_OwnSecretNamesAreKnownBeforeExpansion(t *testing.T) {
 				"  q: { tenant: acme, subject: q, scopes: [], token_env: ${LOOMCYCLE_SCANTEST_NAME2} }\n" +
 				peerHeaders("{ A: ${"+ownPrincipal+"}, B: \"${"+ownGate+"}\" }")},
 			map[string]string{"A": "${" + ownPrincipal + "}", "B": "${" + ownGate + "}"}},
+		"a forward-auth gate beside a reference in a flow map": {
+			[]string{yamlDefaults + scanPrincipal + flowRef + proxyGate(ownGate), peerHeaders("{ B: \"${" + ownGate + "}\" }")},
+			map[string]string{"B": "${" + ownGate + "}"}},
+		"a forward-auth gate whose secret_env is a reference": {
+			[]string{yamlDefaults + scanPrincipal + proxyGate("${LOOMCYCLE_SCANTEST_NAME2}"), peerHeaders("{ B: ${" + ownGate + "} }")},
+			map[string]string{"B": "${" + ownGate + "}"}},
 		"the same, in a later layer": {
 			[]string{yamlDefaults + scanPrincipal, peerHeaders("{ A: ${" + ownPrincipal + "} }")},
 			map[string]string{"A": "${" + ownPrincipal + "}"}},
@@ -99,7 +111,7 @@ func TestLoad_OwnSecretNamesAreKnownBeforeExpansion(t *testing.T) {
 			t.Setenv("LOOMCYCLE_SCANTEST_BLOCK", "{ p: { tenant: acme, subject: p, scopes: [], token_env: "+ownPrincipal+" } }")
 			t.Setenv("LOOMCYCLE_SCANTEST_NAME2", ownGate)
 			t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
-			t.Setenv(ownGate, "secret two")
+			t.Setenv(ownGate, strings.Repeat("s", 40))
 			forgetOwnSecret(t, ownPrincipal, ownGate)
 			if got := expandEnv("${" + ownPrincipal + "}"); got != "secret" {
 				t.Fatalf("precondition: the name expands to %q before any load knows it", got)
@@ -130,6 +142,7 @@ func TestLoad_TheScanReadsEverySettingAResolverRegisters(t *testing.T) {
 		{"principals.go", "token_env", strings.Replace(scanPrincipal, ownPrincipal, env, 1)},
 		{"auth_oidc.go", "client_secret_env", gate("oidc")},
 		{"auth_oauth.go", "client_secret_env", gate("oauth")},
+		{"auth_edge.go", "secret_env", strings.ReplaceAll(gate("hmac"), "LOOMCYCLE_GATE_PROXY_SECRET", env)},
 		{"auth_external.go", "hmac_secret_env", "auth: { gates: { g: { kind: external, issued_token: unrestricted, hmac_secret_env: " + env + ", identity_map: { tenant: acme } } } }\n"},
 		{"auth_guard.go", "password_env", "auth: { guard: { alarm: { email: { host: smtp.example, from: a@b.example, to: [c@b.example], username: u, password_env: " + env + " } } } }\n"},
 		{"auth_clients.go", "secret_env", client + "secret_env: " + env + " } } }\n"},
@@ -171,7 +184,7 @@ func TestLoad_TheScanReadsEverySettingAResolverRegisters(t *testing.T) {
 			}
 			loadsKeeping(t, []string{writeYAML(t, t.TempDir(), "op.yaml", yamlDefaults+src+peerHeaders(`{ A: "${`+env+`}" }`))},
 				map[string]string{"A": "${" + env + "}"})
-			if !principalBearerEnvs.has(env) {
+			if !principalBearerEnvs.has(env) && !forwardAuthSecretEnvs.has(env) {
 				t.Error("the resolver did not register the name: the row does not reach it")
 			}
 		})
@@ -260,8 +273,12 @@ document_sources:
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, where := range []string{"change_subscriptions.feed: secret_env", "document_sources.wiki: config.api_key_env", "mcp_servers.local: pass_env"} {
-		if !warned(cfg, where, "own secrets") {
+	for where, holds := range map[string]string{
+		"change_subscriptions.feed: secret_env":     "forward-auth-hmac", // the gate `proxy` uses it too
+		"document_sources.wiki: config.api_key_env": "own secrets",
+		"mcp_servers.local: pass_env":               "own secrets",
+	} {
+		if !warned(cfg, where, holds) {
 			t.Errorf("no warning for %s in %q", where, cfg.Warnings)
 		}
 	}

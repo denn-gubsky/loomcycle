@@ -19,3 +19,19 @@ func streamWalksToolDescriptor() loommcp.ToolDescriptor {
 			}`),
 	}
 }
+
+func listWalkStepsToolDescriptor() loommcp.ToolDescriptor {
+	return loommcp.ToolDescriptor{
+		Name:        "list_walk_steps",
+		Description: "Read what happened at each step of ONE team walk, in the order the steps ended, while it runs and after it has ended. Takes `walk_id`, the run_id of the walk itself. Each step has its `state`, its `outcome` (done, failed, cancelled, skipped, running or unfinished), the transition it left on (`edge`) and where it led (`next`), and `members`: the runs it started, each with its `answer` (cut at 16 KiB; get_run has it whole) and, when it was held for review, the `verdicts` on it with the reviewer's feedback. `recorded` says whether the record is complete: `partial` has a step without an end, `none` is a walk from a server that kept no steps. A page ends early when its texts reach 1 MiB, so go on until `next_cursor` is empty; ask for a small `limit` when the answers are long. `content: withheld` means you may see the steps but not what was said, and `by_withheld` that you are not told who ruled. Do NOT use it to find a walk (list_walks), to list every run below one, sub-agents included (list_runs with walk_id), or to wait for its end (get_run, stream_walks).",
+		InputSchema: rawJSON(`{
+				"type": "object",
+				"required": ["walk_id"],
+				"properties": {
+					"walk_id": {"type": "string", "description": "The walk's own run_id."},
+					"limit":   {"type": "integer", "minimum": 1, "maximum": 200, "description": "Steps per page, default 50."},
+					"cursor":  {"type": "string", "description": "The next_cursor of the previous page."}
+				}
+			}`),
+	}
+}

@@ -44,7 +44,9 @@ In the Web UI every page shows an admin a banner until an alarm is marked as see
 
 An attack shows `would_refuse`, the attempts `block` would have refused without checking them, and `would_refuse_right`, how many of those held the right secret. The second number is people who would have been locked out. During an attack `block` lets through 300 guesses per 15 minutes from all unknown addresses together. Each replica counts that alone, so with several replicas both numbers are estimates.
 
-There are three alarms: an attack started, an attack ended, and `caught_source_real_credential`. **The last one means that a right password or hand-set secret came from a caught address. Unless you know that its owner mistyped it a few times first, assume it has leaked and change it.** It is raised once for each password account in a catch. A minted token does not raise it.
+There are three alarms about sign-in: an attack started, an attack ended, and `caught_source_real_credential`. **The last one means that a right password or hand-set secret came from a caught address. Unless you know that its owner mistyped it a few times first, assume it has leaked and change it.** It is raised once for each password account in a catch. A minted token does not raise it.
+
+One alarm here is not about sign-in: `team_walk_stopped`, a subscribed team's message that was acknowledged without a result after three walks of 24 hours ([Armed subscriptions](teams.md#armed-subscriptions--a-promoted-team-that-runs-itself)). Its `target` names the team and the channel. It is raised in every mode, `limits` too.
 
 **Audit** ([audit trail](audit-trail.md)): `auth_attack_started`, `auth_attack_ended`, `auth_source_caught`, `auth_caught_source_real_credential`, `auth_source_released`. Each is also a warning in the log, except the release.
 
@@ -71,8 +73,8 @@ auth:
 | `username`, `password_env` | Sign-in to the mail server (`AUTH PLAIN`), both or neither. Name the variable `LOOMCYCLE_…`. |
 | `from`, `to` | The sender and 1 to 10 recipients. |
 
-- **One alarm is in one email, and there are at most 6 emails an hour** over all replicas. Alarms above that wait and go out together, attacks first. Two of the six are kept for the start or end of an attack, because anyone with an account can raise the third alarm on purpose. Any replica may send an alarm; only the one that saw an address can name it, and the audit trail has it otherwise. An alarm older than a day is not sent.
-- An email holds times, counts, interface and gate names, and at most 10 addresses. Nothing an attacker typed is in it.
+- **One alarm is in one email, and there are at most 6 emails an hour** over all replicas. Alarms above that wait and go out together, attacks first. Two of the six are kept for the start or end of an attack, because anyone with an account can raise the third alarm on purpose; `team_walk_stopped` gets none of the two either. Any replica may send an alarm; only the one that saw an address can name it, and the audit trail has it otherwise. An alarm older than a day is not sent.
+- An email holds times, counts, the names of interfaces, gates, teams and channels, and at most 10 addresses. Nothing an attacker typed is in it.
 - One try takes at most 10 seconds. There are three, over two and a half minutes. After that the alarm shows `email.state: failed` with the reason, and it is not tried again. The same goes, after one try, for a message the mail server took but did not confirm: it may have arrived. No sign-in waits for a mail server.
 - `GET /v1/_authguard` shows these settings under `email`, whether the password variable is set (`password_set`), and how the last email went.
 - `POST /v1/_authguard/email/test` sends a test email at once and answers with the number of recipients, or with `502` and the reason.

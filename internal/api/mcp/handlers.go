@@ -72,10 +72,11 @@ var handlersByName = map[string]toolHandler{
 	// (ontology.go).
 	"ontology": handleOntology,
 	// The statement review queue, bulk rulings and their undo (review.go).
-	"review":       handleReview,
-	"list_runs":    handleListRuns,
-	"list_walks":   handleListWalks,
-	"stream_walks": handleStreamWalks,
+	"review":          handleReview,
+	"list_runs":       handleListRuns,
+	"list_walks":      handleListWalks,
+	"list_walk_steps": handleListWalkSteps,
+	"stream_walks":    handleStreamWalks,
 	// Removes a run tree and what is stored about it (delete_run_tree.go).
 	"delete_run_tree": handleDeleteRunTree,
 
@@ -737,6 +738,26 @@ func handleListRuns(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 	return toolResultJSON(struct {
 		Runs []connector.Run `json:"runs"`
 	}{Runs: res}), nil
+}
+
+func handleListWalkSteps(ctx context.Context, env *handlerEnv, args json.RawMessage) (*loommcp.CallToolResult, error) {
+	var p struct {
+		WalkID string `json:"walk_id"`
+		Limit  int    `json:"limit"`
+		Cursor string `json:"cursor"`
+	}
+	if err := json.Unmarshal(args, &p); err != nil {
+		return toolErr("invalid list_walk_steps arguments: " + err.Error()), nil
+	}
+	res, err := env.connector.ListWalkSteps(ctx, p.WalkID, p.Limit, p.Cursor)
+	switch {
+	case errors.Is(err, connector.ErrInvalidWalkSteps):
+		return toolErrValidation("list_walk_steps: "+err.Error(),
+			"Send walk_id, the run_id of the walk itself (list_walks finds it), a limit of 1 to 200, and the previous page's next_cursor unchanged as cursor, or none for the first page."), nil
+	case err != nil:
+		return toolErrFrom("list_walk_steps", err), nil
+	}
+	return toolResultJSON(res), nil
 }
 
 func handleListWalks(ctx context.Context, env *handlerEnv, args json.RawMessage) (*loommcp.CallToolResult, error) {

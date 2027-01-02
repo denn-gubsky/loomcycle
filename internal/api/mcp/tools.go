@@ -110,7 +110,7 @@ func filterProps(fragment string, keep []string) string {
 // builtin wrappers (memory, channel, agentdef, skilldef, evaluation, context)
 // whose inner `op` field already discriminates the operation.
 func toolDescriptors() []loommcp.ToolDescriptor {
-	return append(append(baseToolDescriptors(), aclToolDescriptors()...), clientDefToolDescriptor(), egressRouteDefToolDescriptor(), outboundWebhookDefToolDescriptor(), designSystemDefToolDescriptor(), fontDefToolDescriptor(), telemetryToolDescriptor(), modelConfigToolDescriptor(), calcToolDescriptor(), workspaceToolDescriptor(), streamWalksToolDescriptor(), walkGroupToolDescriptor())
+	return append(append(baseToolDescriptors(), aclToolDescriptors()...), clientDefToolDescriptor(), egressRouteDefToolDescriptor(), outboundWebhookDefToolDescriptor(), designSystemDefToolDescriptor(), fontDefToolDescriptor(), telemetryToolDescriptor(), modelConfigToolDescriptor(), calcToolDescriptor(), workspaceToolDescriptor(), streamWalksToolDescriptor(), listWalkStepsToolDescriptor(), walkGroupToolDescriptor())
 }
 
 // reviewRunSchema is review_run's input.

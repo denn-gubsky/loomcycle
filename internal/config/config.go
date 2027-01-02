@@ -7067,8 +7067,9 @@ func EnvNameCredentialSafe(name string) bool {
 }
 
 // IsInfraSecretEnv reports whether name is one of loomcycle's own
-// infrastructure secrets (expandDenyNames) or a declared principal's bearer
-// (principalBearerEnvs), which no definition may name as the source of a
+// infrastructure secrets (expandDenyNames), a declared principal's bearer
+// (principalBearerEnvs) or a forward-auth gate's secret
+// (forwardAuthSecretEnvs), which no definition may name as the source of a
 // secret — not even one only ever compared, such as a webhook's verification
 // secret.
 func IsInfraSecretEnv(name string) bool {
@@ -7077,9 +7078,10 @@ func IsInfraSecretEnv(name string) bool {
 
 // envNameDenied reports whether name may never be interpolated or named as a
 // credential source: a built-in infra secret, or a name a config declares as
-// holding one of loomcycle's own secrets, such as a principal's token_env.
+// holding one of loomcycle's own secrets: a principal's token_env, a
+// forward-auth gate's secret_env, or another name the layer scan read.
 func envNameDenied(name string) bool {
-	return expandDenyNames[name] || principalBearerEnvs.has(name) || scannedSecretEnvs.has(name)
+	return expandDenyNames[name] || principalBearerEnvs.has(name) || forwardAuthSecretEnvs.has(name) || scannedSecretEnvs.has(name)
 }
 
 // principalBearerEnvs holds the token_env of every principal a config load in
@@ -7095,6 +7097,13 @@ func envNameDenied(name string) bool {
 // `loomcycle validate` — must not be able to take a name off the set. Guarded,
 // because a reload resolves principals while those readers run.
 var principalBearerEnvs = &envNameSet{m: map[string]bool{}}
+
+// forwardAuthSecretEnvs holds the secret_env of every forward-auth-hmac gate a
+// config load in this process has declared, kept as principalBearerEnvs is and
+// for the same reason. It is its own set because that gate may not take a
+// principal's bearer as its secret: written there, its own name would read as
+// one on the next load.
+var forwardAuthSecretEnvs = &envNameSet{m: map[string]bool{}}
 
 type envNameSet struct {
 	mu sync.RWMutex
@@ -9002,6 +9011,13 @@ func CheckWebhookKnownUser(w Webhook) error {
 	}
 	return nil
 }
+
+// Inert reports whether w must refuse every delivery, as an unknown name is. A
+// def a snapshot restored without its literal credentials is inert whatever its
+// `enabled` says: it must not run without them. The receiver, the /test dry-run
+// and the boot scan of stored webhooks all ask this, so none promises what
+// another refuses.
+func (w Webhook) Inert() bool { return !w.Enabled || w.CaptureDisabled != nil }
 
 // ChecksUser reports whether a delivery's user must be a user of the tenant.
 func (w Webhook) ChecksUser() bool { return w.RequireKnownUser || w.ActAsUser }

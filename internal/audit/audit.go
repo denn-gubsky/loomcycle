@@ -121,6 +121,17 @@ type Event struct {
 	ChannelWakeRunID    string `json:"channel_wake_run_id,omitempty"`
 	ChannelWakeMessages int    `json:"channel_wake_messages,omitempty"`
 
+	// --- A subscribed team's message stopped (Action =
+	// "team_message_stopped") ---
+	//
+	// The third walk over one message that the walks' time limit ended: the
+	// message was acknowledged without a result, so it is not run again. The
+	// team travels in TargetName as `team:<name>`, its tenant in TargetTenant.
+	// Never the message's body.
+	StoppedMessageChannel string `json:"stopped_message_channel,omitempty"`
+	StoppedMessageID      string `json:"stopped_message_id,omitempty"`
+	StoppedMessageWalks   int    `json:"stopped_message_walks,omitempty"`
+
 	// --- Wake on child end (Action = "child_wake", RFC IA) ---
 	//
 	// A background child's end started a turn of its parked interactive

@@ -88,6 +88,7 @@ func TestRequiredScopeForRPC_ATwinAsksItsRoutesScopeNotTheAdminDefault(t *testin
 		"GetRun":              auth.ScopeRunsRead,
 		"ListChildRuns":       auth.ScopeRunsRead,
 		"ListWalkRuns":        auth.ScopeRunsRead,
+		"ListWalkSteps":       auth.ScopeRunsRead,
 		"CreateConfiguredRun": auth.ScopeRunsCreate,
 		"UpdateConfiguredRun": auth.ScopeRunsCreate,
 		"StartConfiguredRun":  auth.ScopeRunsCreate,

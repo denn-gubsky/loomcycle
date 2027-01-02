@@ -18,10 +18,25 @@ import (
 // Process-wide and add-only as principalBearerEnvs is, for the same reason.
 var scannedSecretEnvs = &envNameSet{m: map[string]bool{}}
 
-// onlyScannedSecret reports a name denied for being in scannedSecretEnvs and
-// for nothing else.
-func onlyScannedSecret(name string) bool {
-	return scannedSecretEnvs.has(name) && !expandDenyNames[name] && !principalBearerEnvs.has(name)
+// onlyLateSecret reports a name denied only for being in scannedSecretEnvs or
+// forwardAuthSecretEnvs. A yaml setting that refuses a denied name at load was
+// checked before such a name was known, so it warns about this one instead: the
+// setting is refused where it is used, and a config that loaded still does.
+func onlyLateSecret(name string) bool {
+	return envNameDenied(name) && !builtinOrBearer(name)
+}
+
+// builtinOrBearer reports a name that is denied without the two late sets.
+func builtinOrBearer(name string) bool {
+	return expandDenyNames[name] || principalBearerEnvs.has(name)
+}
+
+// lateSecretKind says what an onlyLateSecret name holds, for a warning.
+func lateSecretKind(name string) string {
+	if forwardAuthSecretEnvs.has(name) {
+		return "the secret of a forward-auth-hmac gate"
+	}
+	return "a variable that holds one of loomcycle's own secrets"
 }
 
 // declaredSecretEnv reports a name denied because a config declares it, not
@@ -127,8 +142,7 @@ func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 		texts = append(texts, layerText{l.Name, string(raw)})
 	}
 	for _, l := range texts {
-		asWritten, _ := ownSecretNamesIn(l.raw)
-		for _, name := range asWritten {
+		for _, name := range ownSecretNamesIn(l.raw).early {
 			if !HasEnvRef(name) {
 				principalBearerEnvs.add(name)
 			}
@@ -136,22 +150,15 @@ func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 	}
 	for _, l := range texts {
 		stubbed, restore := stubEnvRefs(l.raw, nil)
-		for _, name := range allOwnSecretNamesIn(stubbed) {
-			if restore.Replace(name) == name && !envNameDenied(name) {
-				scannedSecretEnvs.add(name)
-			}
-		}
+		ownSecretNamesIn(stubbed).addLate(func(name string) bool { return restore.Replace(name) == name })
 	}
 	for found := true; found; {
 		found = false
 		for _, l := range texts {
-			for _, name := range allOwnSecretNamesIn(expandLayer(l.raw)) {
-				// Only an expandable name matters here, and a value that is
-				// not one must not be kept: it may be a secret.
-				if ExpandEnvAllowed(name) && !envNameDenied(name) {
-					scannedSecretEnvs.add(name)
-					found = true
-				}
+			// Only an expandable name matters here, and a value that is not
+			// one must not be kept: it may be a secret.
+			if ownSecretNamesIn(expandLayer(l.raw)).addLate(ExpandEnvAllowed) {
+				found = true
 			}
 		}
 	}
@@ -164,22 +171,50 @@ func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 	return warnings
 }
 
-// ownSecretNamesIn returns the variable names a layer's text declares as
-// holding one of loomcycle's own secrets: every setting whose resolver adds to
-// principalBearerEnvs (a test holds the two together). late are the ones whose
-// names were always registered by the resolver alone. A partial decode still
-// yields the names it reached.
-func ownSecretNamesIn(text string) (names, late []string) {
+// ownSecretNames are the variable names a layer's text declares as holding one
+// of loomcycle's own secrets, by the set they belong to.
+type ownSecretNames struct {
+	early       []string // principalBearerEnvs, when read from the text as written
+	late        []string // registered before by their resolvers alone
+	forwardAuth []string // forwardAuthSecretEnvs, however they were read
+}
+
+// addLate registers the names keep accepts, without the space about them that
+// the resolvers take off: a forward-auth gate's in its own set, the others in
+// scannedSecretEnvs. A built-in name or a bearer stays only what it is. It
+// reports whether it added any.
+func (o ownSecretNames) addLate(keep func(name string) bool) (added bool) {
+	for _, group := range []struct {
+		names []string
+		to    *envNameSet
+	}{{o.forwardAuth, forwardAuthSecretEnvs}, {o.early, scannedSecretEnvs}, {o.late, scannedSecretEnvs}} {
+		for _, name := range group.names {
+			if name = strings.TrimSpace(name); name != "" && keep(name) && !group.to.has(name) && !builtinOrBearer(name) {
+				group.to.add(name)
+				added = true
+			}
+		}
+	}
+	return added
+}
+
+// ownSecretNamesIn reads every setting whose resolver registers the name it
+// holds (a test holds the two together). A partial decode still yields the
+// names it reached.
+func ownSecretNamesIn(text string) (out ownSecretNames) {
 	var doc struct {
 		Principals map[string]struct {
 			TokenEnv string `yaml:"token_env"`
 		} `yaml:"principals"`
-		// An external gate's HMAC secret (RFC FA P4) is a credential
-		// that verifies identities: denied from expansion the same way.
 		Auth struct {
 			Gates map[string]struct {
+				// An external gate's HMAC secret (RFC FA P4) is a credential
+				// that verifies identities.
 				HMACSecretEnv   string `yaml:"hmac_secret_env"`
 				ClientSecretEnv string `yaml:"client_secret_env"`
+				// A forward-auth-hmac gate's secret, which its proxy signs
+				// identities with.
+				SecretEnv string `yaml:"secret_env"`
 			} `yaml:"gates"`
 			Clients map[string]struct {
 				SecretEnv         string `yaml:"secret_env"`
@@ -203,27 +238,17 @@ func ownSecretNamesIn(text string) (names, late []string) {
 		}
 	}
 	for _, p := range doc.Principals {
-		add(&names, p.TokenEnv)
+		add(&out.early, p.TokenEnv)
 	}
-	add(&names, doc.Auth.Guard.Alarm.Email.PasswordEnv)
+	add(&out.early, doc.Auth.Guard.Alarm.Email.PasswordEnv)
 	for _, g := range doc.Auth.Gates {
-		add(&names, g.HMACSecretEnv)
-		add(&late, g.ClientSecretEnv)
+		add(&out.early, g.HMACSecretEnv)
+		add(&out.late, g.ClientSecretEnv)
+		add(&out.forwardAuth, g.SecretEnv)
 	}
 	for _, c := range doc.Auth.Clients {
-		add(&late, c.SecretEnv)
-		add(&late, c.PreviousSecretEnv)
+		add(&out.late, c.SecretEnv)
+		add(&out.late, c.PreviousSecretEnv)
 	}
-	return names, late
-}
-
-// allOwnSecretNamesIn is ownSecretNamesIn's names together, without the space
-// about them that the resolvers take off.
-func allOwnSecretNamesIn(text string) []string {
-	names, late := ownSecretNamesIn(text)
-	names = append(names, late...)
-	for i, name := range names {
-		names[i] = strings.TrimSpace(name)
-	}
-	return names
+	return out
 }

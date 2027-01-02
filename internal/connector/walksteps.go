@@ -2,9 +2,20 @@ package connector
 
 import (
 	"encoding/json"
+	"errors"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 )
+
+// Page bounds of a read of a walk's steps.
+const (
+	DefaultWalkStepsPage = 50
+	MaxWalkStepsPage     = 200
+)
+
+// ErrInvalidWalkSteps is a read of a walk's steps with a malformed argument.
+// Transports map it to their bad-request answer.
+var ErrInvalidWalkSteps = errors.New("invalid walk steps request")
 
 // What WalkSteps.Recorded says about a walk's record of its steps.
 const (

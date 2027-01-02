@@ -24,17 +24,7 @@ import (
 // tools ask it before they write, so the two cannot differ. Whether the name is
 // one of loomcycle's own secrets is asked separately (IsInfraSecretEnv).
 func CheckRuntimeWebhookSecretEnv(a WebhookAuth) error {
-	if a.Secret != "" {
-		return nil // a stored credential; no variable is read
-	}
-	field, name := "signing_secret_env", a.SigningSecretEnv
-	switch strings.ToLower(strings.TrimSpace(a.Kind)) {
-	case "", "hmac":
-	case "bearer":
-		field, name = "bearer_token_env", a.BearerTokenEnv
-	default:
-		return nil
-	}
+	field, name := a.SecretEnv()
 	if name == "" || strings.HasPrefix(name, "LOOMCYCLE_") {
 		return nil
 	}
@@ -42,30 +32,74 @@ func CheckRuntimeWebhookSecretEnv(a WebhookAuth) error {
 		"Set auth.%s to a LOOMCYCLE_* variable, or store the value as a credential and set auth.secret to \"$cred:<name>\"", field, name, field)
 }
 
+// CheckRuntimeWebhookVerifies is CheckRuntimeWebhookSecretEnv plus the rule
+// that one of loomcycle's own secrets verifies nothing: every reason the NAME of
+// a's variable alone keeps a runtime webhook from ever taking a delivery. The
+// receiver asks it on each delivery and the boot scan
+// (lookup.UnverifiableWebhooks) asks it once, so the log and the receiver
+// cannot disagree.
+func CheckRuntimeWebhookVerifies(a WebhookAuth) error {
+	if err := CheckRuntimeWebhookSecretEnv(a); err != nil {
+		return err
+	}
+	if _, name := a.SecretEnv(); IsInfraSecretEnv(name) {
+		return fmt.Errorf("auth: env var %q is one of loomcycle's own secrets and cannot verify a webhook", name)
+	}
+	return nil
+}
+
+// SecretEnv is the variable a delivery's secret is read from, and the field
+// that names it: signing_secret_env for hmac (the default kind), bearer_token_env
+// for bearer. Both are "" for any other kind and for a stored credential, which
+// read no variable.
+func (a WebhookAuth) SecretEnv() (field, name string) {
+	if a.Secret != "" {
+		return "", ""
+	}
+	switch strings.ToLower(strings.TrimSpace(a.Kind)) {
+	case "", "hmac":
+		return "signing_secret_env", a.SigningSecretEnv
+	case "bearer":
+		return "bearer_token_env", a.BearerTokenEnv
+	}
+	return "", ""
+}
+
 // TeamWebhookAuths is the auth block of every webhook a yaml team declares
-// under local.webhooks, keyed "<team>/<webhook>". An entry that does not
-// decode is left out: the team's own checks refuse it.
+// under local.webhooks, keyed "<team>/<webhook>".
 func (c *Config) TeamWebhookAuths() map[string]WebhookAuth {
 	out := make(map[string]WebhookAuth)
 	if c == nil {
 		return out
 	}
 	for team, t := range c.Teams {
-		var def struct {
-			Local struct {
-				Webhooks map[string]json.RawMessage `json:"webhooks"`
-			} `json:"local"`
+		for name, a := range TeamDefinitionWebhookAuths(t.Definition) {
+			out[team+"/"+name] = a
 		}
-		if json.Unmarshal(t.Definition, &def) != nil {
-			continue
+	}
+	return out
+}
+
+// TeamDefinitionWebhookAuths is the auth block of every webhook a team
+// definition, from the yaml or the store, declares under local.webhooks, by
+// webhook name. An entry that does not decode is left out: the team's own
+// checks refuse it.
+func TeamDefinitionWebhookAuths(definition json.RawMessage) map[string]WebhookAuth {
+	out := make(map[string]WebhookAuth)
+	var def struct {
+		Local struct {
+			Webhooks map[string]json.RawMessage `json:"webhooks"`
+		} `json:"local"`
+	}
+	if json.Unmarshal(definition, &def) != nil {
+		return out
+	}
+	for name, body := range def.Local.Webhooks {
+		var w struct {
+			Auth WebhookAuth `json:"auth"`
 		}
-		for name, body := range def.Local.Webhooks {
-			var w struct {
-				Auth WebhookAuth `json:"auth"`
-			}
-			if json.Unmarshal(body, &w) == nil {
-				out[team+"/"+name] = w.Auth
-			}
+		if json.Unmarshal(body, &w) == nil {
+			out[name] = w.Auth
 		}
 	}
 	return out

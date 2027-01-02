@@ -795,6 +795,66 @@ export interface TeamStepInfo {
   ended_at: string;
 }
 
+/** One page of a team walk's steps ({@link LoomcycleClient.listWalkSteps}), in
+ *  the order they ended. */
+export interface WalkStepsPage {
+  walk_id: string;
+  /** The walk's run status. */
+  status: string;
+  /** The end state the walk reached; absent until it did. */
+  terminal?: string;
+  /** `partial`: a step has no recorded end. `none`: the walk ran on a server
+   *  that kept no steps. */
+  recorded: "full" | "partial" | "none";
+  steps: WalkStep[];
+  /** "" on the last page, and only there. */
+  next_cursor: string;
+  /** Answers, feedback and error texts were left out: you may see the walk, not
+   *  what was said in it. */
+  content?: "withheld";
+  /** You are not told who gave the verdicts. Without it a verdict with no `by`
+   *  is one whose author is not known. */
+  by_withheld?: boolean;
+}
+
+/** One step of a walk, and the runs it started. */
+export interface WalkStep extends Omit<TeamStepInfo, "outcome" | "ended_at"> {
+  /** `unfinished`: the server died in this step or could not write its end. */
+  outcome: TeamStepInfo["outcome"] | "running" | "unfinished";
+  /** Absent for a `running` or `unfinished` step. */
+  ended_at?: string;
+  /** What a `decision` state's model answered. */
+  decision?: TeamDecisionAnswer;
+  /** The runs the walk started for this visit, oldest first, at most 100. Not
+   *  the runs those started. */
+  members?: WalkStepMember[];
+  members_truncated?: boolean;
+}
+
+/** One run a step started. */
+export interface WalkStepMember {
+  run_id: string;
+  agent: string;
+  status: string;
+  /** The run's final text, cut at 16 KiB when `answer_truncated`. */
+  answer?: string;
+  answer_truncated: boolean;
+  /** The rulings on its answers, oldest first. An answer that was sent back is
+   *  not `answer`: that is the last one. */
+  verdicts?: WalkStepVerdict[];
+}
+
+/** How one hold of a member for review ended. */
+export interface WalkStepVerdict extends ReviewVerdictInfo {
+  /** The subject who ruled. */
+  by?: string;
+  /** Their tenant, when it is not the walk's. */
+  by_tenant?: string;
+  /** What a `sent_back` verdict asked for, cut at 16 KiB. */
+  feedback?: string;
+  feedback_truncated?: boolean;
+}
+
 /** How a hold for review ended (the `review_verdict` payload), written when the
  *  run acts on the verdict. Who ruled is not in it. */
 export interface ReviewVerdictInfo {

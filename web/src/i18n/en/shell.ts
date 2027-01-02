@@ -202,6 +202,8 @@ export const shell = {
   "banner.attack.observe": "The server only observes: it blocked nothing beyond its limit on one address.",
   "banner.attack.leak": { one: "A right secret came from a caught address.", other: "Right secrets came from caught addresses ({count} times)." },
   "banner.attack.leakAdvice": "Unless its owner mistyped it a few times first, it has probably leaked: change it.",
+  "banner.attack.teamStopped": "A team’s message was stopped.",
+  "banner.attack.teamStoppedAdvice": "Its walks reached the 24-hour limit three times, so it was acknowledged without a result: {teams}. The audit trail names the message.",
   "banner.attack.emailFailed": "The last alarm email was not sent: {error}",
   "banner.attack.seenFailed": "Not every alarm could be marked as seen. Try again.",
   "banner.attack.view": "View",
