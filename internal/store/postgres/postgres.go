@@ -554,25 +554,31 @@ func (s *Store) EventsEstimate(ctx context.Context) (int64, error) {
 // and an insert that found no run to copy it from is ErrNotFound{Kind:"run"},
 // as in the SQLite adapter.
 func (s *Store) AppendEvent(ctx context.Context, runID string, eventType string, payload []byte) error {
-	// The recording-emit path in internal/api/http/server.go logs failures
-	// and continues, which historically produced silent regressions when the
-	// pool exhausted (audit-log gaps + downstream agents reading null state).
-	// retryOnTransientConn absorbs the SQLSTATE 53300 transients so
-	// AppendEvent succeeds on the second or third attempt without surfacing
-	// the gap upstream.
+	// The recording-emit path in internal/api/http/server.go logs a failure
+	// and goes on, so an event given up here is missing from the transcript
+	// for good: an answer lacks words, or a resumed run a tool's result.
 	insert := `INSERT INTO events (session_id, run_id, ts, type, payload)
 			 SELECT session_id, id, $2, $3, $4 FROM runs WHERE id = $1`
-	args := []any{runID, time.Now().UTC(), eventType, payload}
+	// Rounded as the column keeps it, for landed to find the row by it.
+	ts := time.Now().UTC().Truncate(time.Microsecond)
+	args := []any{runID, ts, eventType, payload}
 	fence, fenced := store.LeaseFenceFrom(ctx)
 	if fenced {
 		insert += ` AND EXISTS (SELECT 1 FROM cluster_leases WHERE name = $5 AND epoch = $6)`
 		args = append(args, fence.Name, fence.Epoch)
 	}
 	var rows int64
-	if err := retryOnTransientConn(ctx, func() error {
+	if err := waitOutOutage(ctx, outageWait, func() error {
 		tag, err := s.pool.Exec(ctx, insert, args...)
 		rows = tag.RowsAffected()
 		return err
+	}, func() (there bool, err error) {
+		err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE run_id = $1 AND ts = $2 AND type = $3 AND payload = $4)`,
+			runID, ts, eventType, payload).Scan(&there)
+		if there {
+			rows = 1
+		}
+		return there, err
 	}); err != nil {
 		return fmt.Errorf("append event: %w", err)
 	}
