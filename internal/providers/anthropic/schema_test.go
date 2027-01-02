@@ -92,6 +92,13 @@ func wideRefs() string {
 	return `{"type":"object","anyOf":[` + refs + `{}],"$defs":{"W":{` + strings.Replace(wide, "w", "required", 1) + `}}}`
 }
 
+// longRefs refers 10,000 times to one definition with a value of 20 KB, which
+// the fold has to compare each time.
+func longRefs() string {
+	return `{"type":"object","anyOf":[` + strings.Repeat(`{"$ref":"#/$defs/L"},`, 10_000) +
+		`{}],"$defs":{"L":{"properties":{"p":{"enum":[["` + strings.Repeat("x", 20_000) + `"]]}}}}}`
+}
+
 // One object has to stand for every variant of a union: it offers each variant's
 // discriminator value, and requires only what all of them require. For allOf,
 // where every part applies at once, all the requirements stay.
@@ -160,6 +167,7 @@ func TestSanitizeAnthropicToolSchema_FlatSchemaAdmitsEveryVariant(t *testing.T) 
 		// The API then answers with a clear 400.
 		{"what grows without end when inlined passes as it is", doublingRefs(), doublingRefs()},
 		{"so does a wide definition used many times", wideRefs(), wideRefs()},
+		{"so does a long text used many times", longRefs(), longRefs()},
 		// Joining fields beside a union of the first would still bind the second to it.
 		{"an object that holds a union itself keeps the first declaration",
 			`{"anyOf":[

@@ -197,3 +197,43 @@ func without(s map[string]any, keys ...string) map[string]any {
 	}
 	return out
 }
+
+// Cost is the price of reading v once, without what it holds: one, and one more
+// for every 64 bytes of its text or its keys. Text counts because a schema
+// repeated through $ref repeats its text in what is sent.
+func Cost(v any) int {
+	size := 0
+	switch n := v.(type) {
+	case string:
+		size = len(n)
+	case map[string]any:
+		for k := range n {
+			size += len(k)
+		}
+	}
+	return 1 + size/64
+}
+
+// Spend takes the cost of v and all it holds from budget, and stops once that is
+// below zero. A driver calls it for each use of a $ref: the schema can come from
+// a tenant's own MCP server, and a small one can refer to the same definition
+// very often.
+func Spend(v any, budget *int) {
+	if *budget -= Cost(v); *budget < 0 {
+		return
+	}
+	switch n := v.(type) {
+	case map[string]any:
+		for _, child := range n {
+			if Spend(child, budget); *budget < 0 {
+				return
+			}
+		}
+	case []any:
+		for _, child := range n {
+			if Spend(child, budget); *budget < 0 {
+				return
+			}
+		}
+	}
+}

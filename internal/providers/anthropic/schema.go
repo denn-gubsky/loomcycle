@@ -67,7 +67,7 @@ func sanitizeAnthropicToolSchema(raw json.RawMessage) json.RawMessage {
 	if !hasAnthropicCombinator(root) {
 		return raw // no top-level union → untouched (the common case)
 	}
-	budget := maxAnthropicSchemaNodes
+	budget := maxAnthropicSchemaCost
 	root = flattenAnthropicCombinators(root, collectAnthropicDefs(root), map[string]bool{}, &budget)
 	if budget < 0 {
 		return raw // too large once inlined; the API refuses it with a clear 400
@@ -100,10 +100,11 @@ func collectAnthropicDefs(root map[string]any) map[string]any {
 	return defs
 }
 
-// maxAnthropicSchemaNodes bounds the values read to flatten one schema. Definitions
-// that each refer twice to the next double at every step, and the schema can
-// come from a tenant's own MCP server. Real tools stay far below it.
-const maxAnthropicSchemaNodes = 200_000
+// maxAnthropicSchemaCost bounds what is read to flatten one schema
+// (schemaunion.Cost). Definitions that each refer twice to the next double at
+// every step, and the schema can come from a tenant's own MCP server. Real tools
+// stay far below it.
+const maxAnthropicSchemaCost = 200_000
 
 // anthropicCombinators is in the order the Gemini sanitizer takes them, which
 // decides whose declaration of a shared property comes first.
@@ -122,14 +123,15 @@ func hasAnthropicCombinator(schema map[string]any) bool {
 // merged into it. The variants are flattened first: a union inside an allOf
 // would otherwise only move up to the level where the API refuses it. What lies
 // under properties is left alone. schema is not changed, as it may be a
-// definition that other $refs use. visited holds the refs being inlined, budget the values that may still be read: once it
-// is below zero the result is incomplete and must not be used.
+// definition that other $refs use. visited holds the refs being inlined, budget
+// what may still be read: once it is below zero the result is incomplete and
+// must not be used.
 func flattenAnthropicCombinators(schema, defs map[string]any, visited map[string]bool, budget *int) map[string]any {
 	if !hasAnthropicCombinator(schema) {
 		return schema
 	}
 	out := map[string]any{}
-	if spendAnthropicNodes(schema, budget); *budget < 0 {
+	if schemaunion.Spend(schema, budget); *budget < 0 {
 		return out
 	}
 	mergeAnthropicSchemaInto(out, schema) // copies what the merges below write to
@@ -142,7 +144,7 @@ func flattenAnthropicCombinators(schema, defs map[string]any, visited map[string
 		parts := make([]map[string]any, len(variants))
 		for i, v := range variants {
 			parts[i] = resolveAnthropicVariant(v, defs, visited, budget)
-			if spendAnthropicNodes(parts[i], budget); *budget < 0 {
+			if schemaunion.Spend(parts[i], budget); *budget < 0 {
 				return out
 			}
 		}
@@ -151,36 +153,13 @@ func flattenAnthropicCombinators(schema, defs map[string]any, visited map[string
 		}
 		for _, part := range parts {
 			// The merge reads again what is required so far.
-			required, _ := out["required"].([]any)
-			if *budget -= len(required); *budget < 0 {
+			if schemaunion.Spend(out["required"], budget); *budget < 0 {
 				return out
 			}
 			mergeAnthropicSchemaInto(out, part)
 		}
 	}
 	return out
-}
-
-// spendAnthropicNodes takes the number of values in v from budget, and stops once
-// that is below zero. A $ref costs what it refers to, each time it is used.
-func spendAnthropicNodes(v any, budget *int) {
-	if *budget--; *budget < 0 {
-		return
-	}
-	switch n := v.(type) {
-	case map[string]any:
-		for _, child := range n {
-			if spendAnthropicNodes(child, budget); *budget < 0 {
-				return
-			}
-		}
-	case []any:
-		for _, child := range n {
-			if spendAnthropicNodes(child, budget); *budget < 0 {
-				return
-			}
-		}
-	}
 }
 
 // resolveAnthropicVariant returns the variant's object schema without a
@@ -196,7 +175,7 @@ func resolveAnthropicVariant(v any, defs map[string]any, visited map[string]bool
 		return nil
 	}
 	if ref, ok := m["$ref"].(string); ok {
-		if visited[ref] {
+		if *budget -= schemaunion.Cost(ref); *budget < 0 || visited[ref] {
 			return nil
 		}
 		visited[ref] = true

@@ -865,7 +865,7 @@ func sanitizeGeminiSchema(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	defs := collectGeminiDefs(parsed)
-	budget := maxGeminiSchemaNodes
+	budget := maxGeminiSchemaCost
 	parsed = transformGeminiSchema(parsed, defs, map[string]bool{}, &budget)
 	if budget < 0 {
 		return raw // too large once inlined; Gemini refuses it with a clear 400
@@ -914,20 +914,21 @@ func collectGeminiDefsInto(node any, defs map[string]any) {
 	}
 }
 
-// maxGeminiSchemaNodes bounds the nodes visited or copied for one schema. Definitions that
-// each refer twice to the next double at every step, and the schema can come
-// from a tenant's own MCP server. Real tools stay far below it.
-const maxGeminiSchemaNodes = 200_000
+// maxGeminiSchemaCost bounds what is visited and copied for one schema
+// (schemaunion.Cost), and so the size of what is sent. Definitions
+// that each refer twice to the next double at every step, and the schema can
+// come from a tenant's own MCP server. Real tools stay far below it.
+const maxGeminiSchemaCost = 200_000
 
 // transformGeminiSchema is the workhorse: per-node, it inlines
 // `$ref`, collapses combinators, strips unsupported keys, then
 // recurses. `visited` carries the set of ref strings currently
 // being inlined on this path — entering a ref already in the set
 // breaks the cycle by emitting `{}` rather than recursing
-// forever. `budget` is the number of nodes still allowed: once it is
+// forever. `budget` is what may still be read: once it is
 // below zero the result is incomplete and must not be used.
 func transformGeminiSchema(node any, defs map[string]any, visited map[string]bool, budget *int) any {
-	if *budget--; *budget < 0 {
+	if *budget -= schemaunion.Cost(node); *budget < 0 {
 		return map[string]any{}
 	}
 	switch n := node.(type) {
@@ -941,9 +942,12 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 			if !found {
 				return map[string]any{}
 			}
+			if schemaunion.Spend(def, budget); *budget < 0 {
+				return map[string]any{}
+			}
 			visited[ref] = true
 			defer delete(visited, ref)
-			return transformGeminiSchema(deepCopyJSON(def, budget), defs, visited, budget)
+			return transformGeminiSchema(deepCopyJSON(def), defs, visited, budget)
 		}
 		// Strip top-level def blocks + unsupported keys.
 		delete(n, "$defs")
@@ -977,8 +981,7 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 				}
 				for _, part := range parts {
 					// The merge reads again what is required so far.
-					required, _ := n["required"].([]any)
-					if *budget -= len(required); *budget < 0 {
+					if schemaunion.Spend(n["required"], budget); *budget < 0 {
 						break
 					}
 					mergeGeminiSchemaInto(n, part)
@@ -1123,23 +1126,19 @@ func geminiTypesConflict(dst, src map[string]any) bool {
 // deepCopyJSON returns a structural copy of a parsed JSON value
 // so the inlined ref doesn't share state with the original
 // definition (subsequent transforms would otherwise corrupt the
-// def for any later $ref pointing at the same key). Each value copied
-// is taken from budget; once that is below zero the copy is incomplete.
-func deepCopyJSON(v any, budget *int) any {
-	if *budget--; *budget < 0 {
-		return nil
-	}
+// def for any later $ref pointing at the same key).
+func deepCopyJSON(v any) any {
 	switch n := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(n))
 		for k, vv := range n {
-			out[k] = deepCopyJSON(vv, budget)
+			out[k] = deepCopyJSON(vv)
 		}
 		return out
 	case []any:
 		out := make([]any, len(n))
 		for i, vv := range n {
-			out[i] = deepCopyJSON(vv, budget)
+			out[i] = deepCopyJSON(vv)
 		}
 		return out
 	}

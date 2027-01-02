@@ -460,6 +460,16 @@ func wideRefs() string {
 	return `{"type":"object","anyOf":[` + refs + `{}],"$defs":{"W":{"$ref":"#/$defs/None",` + wide + `}}}`
 }
 
+// longRefs refers 10,000 times to one definition with a text of 20 KB: 200 MB
+// once inlined.
+func longRefs() string {
+	var b strings.Builder
+	for i := range 10_000 {
+		fmt.Fprintf(&b, `"p%d":{"$ref":"#/$defs/L"},`, i)
+	}
+	return `{"type":"object","properties":{` + b.String() + `"q":{}},"$defs":{"L":{"type":"string","description":"` + strings.Repeat("x", 20_000) + `"}}}`
+}
+
 // Gemini's function_declarations.parameters is a subset of OpenAPI: a JSON
 // Schema keyword outside it is a 400 INVALID_ARGUMENT for the whole call, where
 // every other provider accepts it silently.
@@ -558,6 +568,7 @@ func TestSanitizeGeminiSchema_RewritesWhatGeminiRefuses(t *testing.T) {
 		// A tenant's MCP server could hold the runtime with one tool otherwise.
 		{"what grows without end when inlined passes as it is", doublingRefs(), doublingRefs()},
 		{"so does a wide definition used many times", wideRefs(), wideRefs()},
+		{"so does a long text used many times", longRefs(), longRefs()},
 		// Gemini then answers with a clear 400; the driver does not hide it.
 		{"what is not JSON passes as it is", `not json`, `not json`},
 		{"so does an empty schema", ``, ``},
