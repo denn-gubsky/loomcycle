@@ -130,7 +130,7 @@ func parsesAsYAML(text string) bool {
 //
 // A layer that does not read or parse is skipped: the load fails on it. A name
 // stays denied even when the load fails: the sets only ever widen. The warnings
-// name the references that stay as written for it, one line a layer.
+// name the references that stay as written for it, at most two lines a layer.
 func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 	read := make([]Layer, 0, len(layers))
 	for _, l := range layers {
@@ -169,9 +169,7 @@ func denyDeclaredPrincipalBearers(layers []Layer) (warnings []string) {
 		}
 	}
 	for _, l := range read {
-		if w := keptRefsWarning(l.Name, expandLayer(string(l.Data))); w != "" {
-			warnings = append(warnings, w)
-		}
+		warnings = append(warnings, keptRefsWarnings(l.Name, expandLayer(string(l.Data)))...)
 	}
 	return warnings
 }
@@ -190,44 +188,89 @@ func mergedText(layers []Layer) string {
 	return string(out)
 }
 
-// maxKeptNames bounds the names one keptRefsWarning lists.
+// maxKeptNames bounds the names one line of keptRefsWarnings lists.
 const maxKeptNames = 10
 
-// keptRefsWarning says which references in a layer's expanded text stay as
-// written because the variable holds one of loomcycle's own secrets, so the
-// setting holds the text and not the value. "" when there are none. It gives
-// names only, and reads values and keys, not comments.
-func keptRefsWarning(layer, expanded string) string {
+// settingsReadFromEnv are the yaml settings that the load fills from a built-in
+// name's variable itself, over what the yaml says (applyEnvStorage, applyEnvSQLMem). A
+// reference to that variable there is a line to remove.
+var settingsReadFromEnv = map[string]string{
+	"storage.pg_dsn":        "LOOMCYCLE_PG_DSN",
+	"storage.pg_direct_dsn": "LOOMCYCLE_PG_DIRECT_DSN",
+	"storage.sqlmem_pg_dsn": "LOOMCYCLE_SQLMEM_PG_DSN",
+}
+
+// keptRefsWarnings says which references in a layer's expanded text stay as
+// written because the variable holds one of loomcycle's own secrets, and what
+// to do: one line for the settings that loomcycle fills from the variable
+// itself, and one for the others, which hold the text and not the value. It
+// gives names only. It reads values and keys, not comments, and not the prompts
+// (isPromptText), where the text is what the model is meant to see.
+func keptRefsWarnings(layer, expanded string) (warnings []string) {
 	var doc yaml.Node
 	if yaml.Unmarshal([]byte(expanded), &doc) != nil {
-		return "" // the load fails on it
+		return nil // the load fails on it
 	}
 	seen := map[string]bool{}
-	var refs []string
-	var walk func(n *yaml.Node)
-	walk = func(n *yaml.Node) {
-		if n.Kind == yaml.ScalarNode {
+	var refs, fromEnv, fromEnvNames []string
+	var walk func(n *yaml.Node, path []string)
+	walk = func(n *yaml.Node, path []string) {
+		switch n.Kind {
+		case yaml.ScalarNode:
+			setting := strings.Join(path, ".")
+			if env, ok := settingsReadFromEnv[setting]; ok && strings.TrimSpace(n.Value) == "${"+env+"}" {
+				fromEnv, fromEnvNames = append(fromEnv, setting), append(fromEnvNames, env)
+				return
+			}
+			if isPromptText(path) {
+				return
+			}
 			for _, m := range envVarRe.FindAllStringSubmatch(n.Value, -1) {
 				if envNameDenied(m[1]) && !seen[m[1]] {
 					seen[m[1]] = true
 					refs = append(refs, m[0])
 				}
 			}
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				walk(n.Content[i], nil)
+				walk(n.Content[i+1], append(path[:len(path):len(path)], n.Content[i].Value))
+			}
+		default:
+			for _, c := range n.Content {
+				walk(c, nil)
+			}
 		}
-		for _, c := range n.Content {
-			walk(c)
+	}
+	for _, root := range doc.Content {
+		walk(root, nil)
+	}
+	if len(fromEnv) > 0 {
+		are, them, lines := "is", "it", "line"
+		if len(fromEnv) > 1 {
+			are, them, lines = "are", "them", "lines"
 		}
+		warnings = append(warnings, fmt.Sprintf("config layer %s: %s %s not needed: loomcycle reads %s from the environment itself and never expands %s in yaml. Remove the %s",
+			layer, strings.Join(fromEnv, ", "), are, strings.Join(fromEnvNames, ", "), them, lines))
 	}
-	walk(&doc)
-	if len(refs) == 0 {
-		return ""
+	if len(refs) > 0 {
+		list, stay := strings.Join(refs[:min(len(refs), maxKeptNames)], ", "), "stays as written: it names"
+		if len(refs) > 1 {
+			stay = "stay as written: each names"
+		}
+		if more := len(refs) - maxKeptNames; more > 0 {
+			list += fmt.Sprintf(" and %d more", more)
+		}
+		warnings = append(warnings, fmt.Sprintf("config layer %s: %s %s a variable that holds one of loomcycle's own secrets, which is never "+
+			"expanded, so the setting holds this text and not the value. Give the setting a variable of its own", layer, list, stay))
 	}
-	list := strings.Join(refs[:min(len(refs), maxKeptNames)], ", ")
-	if more := len(refs) - maxKeptNames; more > 0 {
-		list += fmt.Sprintf(" and %d more", more)
-	}
-	return fmt.Sprintf("config layer %s: %s stay as written: each names a variable that holds one of loomcycle's own secrets, which is never "+
-		"expanded, so the setting holds this text and not the value. Give the setting a variable of its own", layer, list)
+	return warnings
+}
+
+// isPromptText reports the settings whose text goes to the model as it is: an
+// agent's system_prompt and a skill's body.
+func isPromptText(path []string) bool {
+	return len(path) == 3 && (path[0] == "agents" && path[2] == "system_prompt" || path[0] == "skills" && path[2] == "body")
 }
 
 // ownSecretNames are the variable names a layer's text declares as holding one
