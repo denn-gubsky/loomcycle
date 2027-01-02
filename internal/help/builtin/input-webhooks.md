@@ -975,16 +975,23 @@ webhook name within **15 minutes** is paused at that name for 15 minutes: what
 fails from it then gets `429 {"error":"rate_limited"}` with a `Retry-After`,
 instead of `404`.
 
-- **A right delivery is still accepted** from a paused address, because several
-  senders can share one (a forge's servers, a NAT, a proxy). This needs a secret
-  (`hmac` or `bearer`) of at least **16 bytes**. With a shorter one an address
-  that failed 20 times at this webhook has every delivery to it refused until the
-  pause ends. Use a long random secret.
-- After **1000** failures of one address at one webhook within 15 minutes, every
-  delivery of that address to it is refused until the pause ends, whatever the
-  secret.
-- Only failures at the webhook itself lead to these two refusals, never failures
+- **Use a secret of 32 or more random bytes.** Several senders can share one address
+  (a forge's servers, a NAT, a proxy), and with a secret that long a right delivery
+  is always accepted, however many others fail from its address. With a shorter one
+  a delivery from an address that is failing can be refused for up to 15 minutes:
+
+  | Secret (`hmac` or `bearer`) | Every delivery from the address to the webhook is refused |
+  |---|---|
+  | 32 bytes or more | never |
+  | 16 to 31 bytes | after **1000** failures there within 15 minutes, until the pause ends |
+  | under 16 bytes | after **20** failures there, until the pause ends |
+
+  The length is that of the secret as it is stored, in bytes: a hex secret counts
+  its digits. During a rotation the current and the previous secret each go by
+  their own length. Only failures at the webhook itself count here, never failures
   at a webhook of the same name in another tenant.
+- A right delivery that is refused this way usually gets the `429`. It gets `404`
+  when the name itself is not paused at that moment, as any failed delivery does.
 - Every `404` above counts as a failure: a wrong, missing or stale signature, a
   wrong bearer, a body over the limit, an unknown or disabled name, a team's own
   webhook while no walk of the team runs. A delivery that verified never counts,
@@ -1006,9 +1013,8 @@ instead of `404`.
   `webhook:<webhook>`.
 
 Behind a reverse proxy, set `auth.trusted_proxies`. Without it the address is the
-proxy's for every sender, so one sender with a wrong secret pauses it for all: with
-a secret of 16 bytes or more only failed deliveries notice, up to the 1000; with a
-shorter one every sender to that webhook is refused.
+proxy's, so all senders share one, and one sender with a wrong secret pauses it for
+all of them.
 
 What an unauthenticated sender can still tell: a `503 unavailable` comes only
 from a definition that exists but whose secret does not resolve (or that asks

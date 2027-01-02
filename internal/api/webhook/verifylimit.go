@@ -20,22 +20,18 @@ import (
 // gets 429 in place of 404.
 //
 // A right delivery still gets through, because the address may be one that many
-// senders share, up to authguard.DeliveryCap failures. A webhook with a short
-// secret (minPausedSecret) checks nothing from an address paused at it. Only
-// failures at the same webhook count for this, never those at a webhook of the
-// same name in another tenant.
+// senders share. That takes a secret long enough to need no limit
+// (authguard.DeliveryCheck.Checks); with a shorter one the address is checked for only so
+// many failures. Only failures at the same webhook count for this, never those
+// at a webhook of the same name in another tenant.
 //
 // A sender must not learn from the limit which names exist. So the answer goes
 // by failures at the name in the URL alone; every refusal that is answered 404
 // counts; a pause does not shorten a refusal's work; and nothing about the
 // definition ends it.
 
-// minPausedSecret is the length in bytes from which a secret is checked for a
-// paused address too. Length is no proof of a good secret, hence DeliveryCap.
-const minPausedSecret = 16
-
 // verdictRejectedPaused is a delivery refused unchecked: its address is paused
-// at a webhook with a short secret, or has DeliveryCap failures there.
+// at a webhook whose secret is too short to go on checking it.
 const verdictRejectedPaused = "rejected_paused"
 
 // errPausedUnchecked is verify's answer for such a delivery.
@@ -53,17 +49,6 @@ func deliveryFrom(ctx context.Context, r *http.Request, whKey string) authguard.
 		from.Source = ip.String()
 	}
 	return from
-}
-
-// pausedSecrets is the secrets that a paused address may be checked against.
-func pausedSecrets(secrets []string) []string {
-	var long []string
-	for _, s := range secrets {
-		if len(s) >= minPausedSecret {
-			long = append(long, s)
-		}
-	}
-	return long
 }
 
 // refuseUnread counts and answers a delivery that readDelivery did not keep: to

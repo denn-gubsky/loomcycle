@@ -87,12 +87,12 @@ func TestDeliveries_LimitsOnlyTheWebhookThatTheFailuresReached(t *testing.T) {
 	x := Delivery{Name: "gh", Webhook: "acme:gh", Source: "203.0.113.7"}
 	fails(l, x, DeliveryCap)
 	fails(l, Delivery{Name: "gh", Source: x.Source}, DeliveryCap)
-	if c := l.Begin(context.Background(), x); !c.Limited || !c.Capped {
-		t.Errorf("acme's: limited %v, capped %v; want both", c.Limited, c.Capped)
+	if c := l.Begin(context.Background(), x); !c.limited || !c.capped {
+		t.Errorf("acme's: limited %v, capped %v; want both", c.limited, c.capped)
 	}
 	x.Webhook = "beta:gh"
-	if c := l.Begin(context.Background(), x); c.Limited || c.Capped {
-		t.Errorf("beta's: limited %v, capped %v; want neither", c.Limited, c.Capped)
+	if c := l.Begin(context.Background(), x); c.limited || c.capped {
+		t.Errorf("beta's: limited %v, capped %v; want neither", c.limited, c.capped)
 	}
 }
 
@@ -104,7 +104,7 @@ func TestDeliveries_CapsAPausedAddressForTheWindow(t *testing.T) {
 	state := func() [2]bool {
 		c := l.Begin(context.Background(), x)
 		defer c.Done()
-		return [2]bool{c.Limited, c.Capped}
+		return [2]bool{c.limited, c.capped}
 	}
 	for _, step := range []struct {
 		more int
@@ -118,6 +118,28 @@ func TestDeliveries_CapsAPausedAddressForTheWindow(t *testing.T) {
 	clock.t = clock.t.Add(FailureWindow)
 	if got := state(); got != [2]bool{} {
 		t.Errorf("after the window limited, capped = %v", got)
+	}
+}
+
+func TestDeliveryCheck_ChecksASecretByItsLengthInBytes(t *testing.T) {
+	l, _ := testDeliveries()
+	x := Delivery{Name: "gh", Webhook: "acme:gh", Source: "203.0.113.7"}
+	done := 0
+	for _, step := range []struct{ failures, least int }{
+		{FailureLimit - 1, 0}, {FailureLimit, 16}, {DeliveryCap - 1, 16}, {DeliveryCap, 32}, {3 * DeliveryCap, 32},
+	} {
+		fails(l, x, step.failures-done)
+		done = step.failures
+		c := l.Begin(context.Background(), x)
+		for _, length := range []int{1, 15, 16, 31, 32, 64} {
+			if got, want := c.Checks(strings.Repeat("s", length)), length >= step.least; got != want {
+				t.Errorf("after %d failures a secret of %d bytes: checked %v, want %v", step.failures, length, got, want)
+			}
+		}
+		if !c.Checks(strings.Repeat("é", 16)) { // 32 bytes
+			t.Errorf("after %d failures a secret is judged by its characters, not its bytes", step.failures)
+		}
+		c.Done()
 	}
 }
 
@@ -205,7 +227,7 @@ func TestDeliveries_ABurstIsNotCheckedWholeBeforeThePause(t *testing.T) {
 	for range 300 {
 		wg.Go(func() {
 			c := l.Begin(context.Background(), Delivery{Name: "w", Webhook: "w", Source: "203.0.113.7"})
-			if !c.Limited {
+			if !c.limited {
 				unpaused.Add(1)
 			}
 			time.Sleep(time.Millisecond)

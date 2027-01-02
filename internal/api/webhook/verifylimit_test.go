@@ -101,27 +101,66 @@ func TestReceiver_FailuresGet429AlikeWhateverTheNameReaches(t *testing.T) {
 }
 
 // Many senders can share an address, so a right delivery from a paused one is
-// taken, unless the webhook has a short secret.
-func TestReceiver_ARightDeliveryFromAPausedAddressIsTakenUnlessTheSecretIsShort(t *testing.T) {
+// taken where the secret is long enough.
+func TestReceiver_TheSecretsLengthDecidesWhatAPausedAddressIsCheckedAgainst(t *testing.T) {
+	const long = "0123456789abcdef0123456789abcdef"
 	body := []byte(`{"a":1}`)
-	for _, path := range []string{"/v1/_webhooks/gh", "/v1/_webhooks/tok", "/v1/_teams/triage/webhooks/github"} {
-		for _, secret := range []string{limitSecret, limitSecret[1:]} {
-			rec, _ := limitReceiver(t, secret)
-			for range authguard.FailureLimit + 1 {
-				postFrom(rec, failingAddr, path, body, with("not-the-secret", body))
-			}
-			w := postFrom(rec, failingAddr, path, body, with(secret, body))
-			if secret == limitSecret {
-				if w.Code != http.StatusAccepted {
-					t.Errorf("%s: a right delivery from the paused address got %d, want 202", path, w.Code)
+	// The failures after which a right delivery is still taken.
+	for length, taken := range map[int]map[int]bool{
+		15: {authguard.FailureLimit - 1: true, authguard.FailureLimit: false},
+		16: {authguard.FailureLimit: true, authguard.DeliveryCap - 1: true, authguard.DeliveryCap: false},
+		31: {authguard.DeliveryCap - 1: true, authguard.DeliveryCap: false},
+		32: {authguard.DeliveryCap: true, authguard.DeliveryCap + 1: true},
+	} {
+		for _, path := range []string{"/v1/_webhooks/gh", "/v1/_webhooks/tok", "/v1/_teams/triage/webhooks/github"} {
+			for failures, want := range taken {
+				if failures > authguard.FailureLimit && path != "/v1/_webhooks/gh" {
+					continue // thousands of posts; the check is the same one
 				}
-				wantPaused(t, postFrom(rec, failingAddr, path, body, with("not-the-secret", body)))
-			} else {
-				wantPaused(t, w)
+				rec, _ := limitReceiver(t, long[:length])
+				for range failures {
+					postFrom(rec, failingAddr, path, body, with("not-the-secret", body))
+				}
+				w := postFrom(rec, failingAddr, path, body, with(long[:length], body))
+				if want && w.Code != http.StatusAccepted {
+					t.Errorf("%s, %d bytes, %d failures: a right delivery got %d, want 202", path, length, failures, w.Code)
+				} else if !want {
+					wantPaused(t, w)
+				}
+				if failures >= authguard.FailureLimit { // what fails is told so either way
+					wantPaused(t, postFrom(rec, failingAddr, path, body, with("not-the-secret", body)))
+				}
+				other := []byte(`{"a":2}`)
+				if w := postFrom(rec, otherAddr, path, other, with(long[:length], other)); w.Code != http.StatusAccepted {
+					t.Errorf("%s, %d bytes, %d failures: another address got %d, want 202", path, length, failures, w.Code)
+				}
 			}
-			if w := postFrom(rec, otherAddr, path, []byte(`{"a":2}`), with(secret, []byte(`{"a":2}`))); w.Code != http.StatusAccepted {
-				t.Errorf("%s: another address got %d, want 202", path, w.Code)
-			}
+		}
+	}
+}
+
+// During a rotation the longer secret goes on being checked.
+func TestReceiver_APausedAddressIsCheckedAgainstTheLongerOfTwoSecrets(t *testing.T) {
+	const long = "0123456789abcdef0123456789abcdef"
+	body := []byte(`{"goal":"a"}`)
+	for _, c := range []struct {
+		current, previous, presented string
+		want                         int
+	}{
+		{long, "short", long, http.StatusAccepted},
+		{"short", long, long, http.StatusAccepted},
+		{long, "short", "short", http.StatusTooManyRequests},
+	} {
+		st := openScopeStore(t)
+		putWebhookDef(t, st, "acme", "gh", storedSecretDef(map[string]any{
+			"kind": "hmac", "header": "X-Hub-Signature-256", "secret": "$cred:new", "previous_secret": "$cred:old"}))
+		rec := newScopeReceiver(st, &storeRunner{st: st}, nil)
+		rec.creds = &countingCreds{values: map[string]string{"acme/new": c.current, "acme/old": c.previous}}
+		for range authguard.FailureLimit {
+			postFrom(rec, failingAddr, "/v1/_webhooks/acme/gh", body, with("not-the-secret", body))
+		}
+		if w := postFrom(rec, failingAddr, "/v1/_webhooks/acme/gh", body, with(c.presented, body)); w.Code != c.want {
+			t.Errorf("current %q, previous %q, presented %q: %d, want %d", c.current, c.previous, c.presented, w.Code, c.want)
 		}
 	}
 }
@@ -158,19 +197,6 @@ func TestReceiver_TenantPrefixesDoNotMultiplyAWebhooksLimit(t *testing.T) {
 		postFrom(rec, failingAddr, fmt.Sprintf("/v1/_webhooks/t%d/gh", i), body, with("not-the-secret", body))
 	}
 	wantPaused(t, postFrom(rec, failingAddr, "/v1/_webhooks/gh", body, with("short", body)))
-}
-
-// Past the cap nothing of the address is checked, however long the secret.
-func TestReceiver_AnAddressPastTheCapIsNotCheckedAtAll(t *testing.T) {
-	rec, _ := limitReceiver(t, limitSecret)
-	body := []byte(`{"a":1}`)
-	for range authguard.DeliveryCap {
-		postFrom(rec, failingAddr, "/v1/_webhooks/gh", body, with("not-the-secret", body))
-	}
-	wantPaused(t, postFrom(rec, failingAddr, "/v1/_webhooks/gh", body, with(limitSecret, body)))
-	if w := postFrom(rec, otherAddr, "/v1/_webhooks/gh", body, with(limitSecret, body)); w.Code != http.StatusAccepted {
-		t.Errorf("another address got %d, want 202", w.Code)
-	}
 }
 
 // The dry-run says whether a secret is right, so its failures count with the

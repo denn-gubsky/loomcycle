@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/authguard"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
 
@@ -54,13 +55,14 @@ func TestReceiver_StoredSecretIsReadOncePerTTL(t *testing.T) {
 	advance := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
 	rec := New(Deps{Cfg: &config.Config{}, Store: st, Runner: &fakeRunner{runID: "r"}, Credentials: creds, Now: now})
 
-	for i := 0; i < 20; i++ {
+	// Fewer than pause the address, which would leave a secret this short unchecked.
+	for i := 0; i < authguard.FailureLimit-1; i++ {
 		if code, _ := postWith(rec, "/v1/_webhooks/acme/gh", "forged", []byte(fmt.Sprintf(`{"n":%d}`, i))); code != http.StatusNotFound {
 			t.Fatalf("an unsigned post: %d, want 404", code)
 		}
 	}
 	if n := creds.count(); n != 1 {
-		t.Fatalf("20 unsigned posts read the credential %d times, want 1", n)
+		t.Fatalf("the unsigned posts read the credential %d times, want 1", n)
 	}
 	if code, _ := postWith(rec, "/v1/_webhooks/acme/gh", "the-secret", []byte(`{"ok":1}`)); code != http.StatusAccepted {
 		t.Fatalf("signed with the cached secret: %d, want 202", code)

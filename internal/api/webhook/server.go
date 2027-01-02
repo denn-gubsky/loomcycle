@@ -681,11 +681,9 @@ func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bo
 	if err != nil {
 		return 0, check.Paused, err
 	}
-	if check.Limited {
-		if secrets = pausedSecrets(secrets); check.Capped || len(secrets) == 0 {
-			check.Failed()
-			return 0, check.Paused, errPausedUnchecked
-		}
+	if secrets = slices.DeleteFunc(secrets, func(s string) bool { return !check.Checks(s) }); len(secrets) == 0 {
+		check.Failed()
+		return 0, check.Paused, errPausedUnchecked
 	}
 	passes, err = verifySignatureCounted(a, secrets, body, headerGet, rec.now)
 	if errors.Is(err, errSignatureMismatch) {

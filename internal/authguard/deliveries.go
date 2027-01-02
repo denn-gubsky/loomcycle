@@ -16,7 +16,7 @@ import (
 //     deliveries. It decides only the answer to a delivery that failed
 //     (DeliveryCheck.Paused), which is therefore the same for every name.
 //   - By the webhook that was reached. It alone decides what is still checked
-//     (Limited, Capped), so failures at another tenant's webhook of the same
+//     (Checks), so failures at another tenant's webhook of the same
 //     name never cost this one's sender a right delivery.
 const (
 	// DeliveryAttack is this many failures in FailureWindow, all addresses
@@ -25,10 +25,23 @@ const (
 	// ...an address is paused at this many.
 	DeliveryLimitInAttack = 3
 	// DeliveryCap is the failures of one address at one webhook in a window
-	// after which nothing of it is checked there, whatever the secret. It is
-	// far above what a sender with a wrong secret reaches, since other senders
-	// at its address are refused too.
+	// after which it is checked there only against a long secret. It is far 
+	// above what a sender with a wrong secret reaches, since other senders at
+	// its address are then refused too.
 	DeliveryCap = 1000
+)
+
+// What a paused address is still checked against goes by the length of the
+// secret: the bytes of the resolved value as it is compared, so a hex secret
+// counts its digits.
+const (
+	// minPausedSecret: a shorter one is not checked for a paused address.
+	minPausedSecret = 16
+	// minUncappedSecret: a shorter one is not checked after DeliveryCap
+	// failures. One this long always is, so its senders are never refused for
+	// another's failures. Length does not make a secret a good one: the guide
+	// asks for random bytes.
+	minUncappedSecret = 32
 )
 
 // Deliveries counts in this process alone, as the receiver's rate limit does:
@@ -80,9 +93,9 @@ type DeliveryCheck struct {
 	// Paused is how long x's address stays paused at the name, 0 when it is not.
 	// It is for the answer only.
 	Paused time.Duration
-	// Limited: x's address is paused at the webhook. Capped: it has DeliveryCap
-	// failures there, so check nothing.
-	Limited, Capped bool
+	// limited: x's address is paused at the webhook. capped: it also has
+	// DeliveryCap failures there.
+	limited, capped bool
 
 	l       *Deliveries
 	x       Delivery
@@ -107,11 +120,23 @@ func (l *Deliveries) Begin(ctx context.Context, x Delivery) *DeliveryCheck {
 		}
 		now := l.now()
 		c.release = release
-		c.Limited = l.webhooks.isPaused(key, now)
-		c.Capped = c.Limited && l.webhooks.failures(x.capKey(), now) >= DeliveryCap
+		c.limited = l.webhooks.isPaused(key, now)
+		c.capped = c.limited && l.webhooks.failures(x.capKey(), now) >= DeliveryCap
 	}
 	c.Paused = l.names.pausedFor(x.addressKey(x.Name), l.now())
 	return c
+}
+
+// Checks reports whether the delivery may be compared with secret. Of several
+// secrets each goes by its own length.
+func (c *DeliveryCheck) Checks(secret string) bool {
+	switch {
+	case c.capped:
+		return len(secret) >= minUncappedSecret
+	case c.limited:
+		return len(secret) >= minPausedSecret
+	}
+	return true
 }
 
 // Done ends the check. Calling it again does nothing.
