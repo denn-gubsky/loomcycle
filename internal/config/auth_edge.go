@@ -192,7 +192,8 @@ func resolveHeaderGate(c *Config, name string, g AuthGateConfig) (*AuthHeaderGat
 			return nil, fmt.Errorf("%s: forward-auth-hmac needs the shared secret: secret_env: LOOMCYCLE_…", where)
 		}
 		// Not envNameDenied: that set holds this gate's own name from the
-		// config text on, and the gate would refuse itself.
+		// config text on, and the gate would refuse itself. It also holds names
+		// only the layer scan gave, which refuse no gate.
 		if !ExpandEnvAllowed(env) || expandDenyNames[env] || principalBearerEnvs.has(env) {
 			return nil, fmt.Errorf("%s.secret_env: %q must be a LOOMCYCLE_*-prefixed (or allowlisted) name that is not one of "+
 				"loomcycle's own infrastructure secrets or a principal's bearer", where, env)
