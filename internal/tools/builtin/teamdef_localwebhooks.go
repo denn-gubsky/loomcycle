@@ -20,8 +20,8 @@ import (
 // A local webhook's auth block is a WebhookDef's, decoded into the same type
 // and checked by the same function (validateWebhookAuth), so a team cannot
 // declare an endpoint a WebhookDef could not be. Its secrets are env-var
-// NAMES, resolved when a delivery arrives under the receiver's own allowlist,
-// exactly as a runtime WebhookDef's are. On top of that, everything that would
+// NAMES, LOOMCYCLE_* ones only, or stored credentials, resolved when a delivery
+// arrives exactly as a runtime WebhookDef's are. On top of that, everything that would
 // make a delivery more than a message published into the team is refused by
 // name: a delivery has no agent, team, run, credentials, tier or tenant of its
 // own.
@@ -167,7 +167,8 @@ func LocalWebhookOf(def teamgraph.Definition, name string) (LocalWebhookDefiniti
 // what it writes: the webhooks it carries over from its parent are judged
 // under the forker's authority like the ones it adds. A stored secret must be
 // a tenant-level credential of the author's tenant, as a WebhookDef's must
-// (checkWebhookSecretAuthority); creds answers that.
+// (checkWebhookSecretAuthority); creds answers that. Its env form must be a
+// LOOMCYCLE_* variable, as a WebhookDef's must (checkWebhookDefSecret).
 func localWebhookIssues(ctx context.Context, creds *credential.Engine, team string, def teamgraph.Definition) []teamIssue {
 	names := def.LocalWebhookNames()
 	if len(names) == 0 {
@@ -201,6 +202,13 @@ func localWebhookIssues(ctx context.Context, creds *credential.Engine, team stri
 		if err := checkWebhookSecretAuthority(ctx, creds, mergedWebhookAuth(hook.Auth)); err != nil {
 			issues = append(issues, refused(teamIssueLocalWebhookAuthority, teamgraph.PathKey("local.webhooks", name),
 				fmt.Sprintf("local.webhooks[%q]: %v", name, err)))
+			continue
+		}
+		if err := config.CheckRuntimeWebhookSecretEnv(hook.Auth); err != nil {
+			issue := refused(teamIssueLocalWebhookInvalid, teamgraph.PathKey("local.webhooks", name),
+				fmt.Sprintf("local.webhooks[%q]: %v", name, err))
+			issue.configMayWrite = true
+			issues = append(issues, issue)
 		}
 	}
 	return issues

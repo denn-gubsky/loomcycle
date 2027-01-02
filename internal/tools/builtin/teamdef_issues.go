@@ -87,6 +87,9 @@ type teamIssue struct {
 	// Detail is the human text — for a refusal, exactly what create or fork
 	// says after its "create: " / "fork: " prefix.
 	Detail string
+	// configMayWrite: refused to an author, but a team of the yaml is written
+	// all the same (reconcileConfigTeam). Not on the wire.
+	configMayWrite bool
 }
 
 // toMap is the wire shape. Empty fields are left out, and an advisory issue

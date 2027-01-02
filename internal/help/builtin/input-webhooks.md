@@ -40,8 +40,21 @@ The receiver is always mounted, at `POST /v1/_webhooks/{name}`; with no
 WebhookDef the route matches nothing.
 
 **Secret resolution (read this first — it is the #1 setup snag).** A signing
-secret or bearer token resolves only if its env-var NAME is authorized. The
-receiver authorizes a name when **any** of:
+secret or bearer token resolves only if its env-var NAME is authorized.
+
+A **runtime** definition (written with the `webhookdef` tool, a fork of a yaml
+webhook included) and a **team's own webhook** (`local.webhooks`, a yaml team's
+too) verify only with a variable whose name starts with **`LOOMCYCLE_`**, or with
+a stored credential (`auth.secret`, see **The signing secret**). No operator list
+admits another name for them. `create` and `fork` refuse one, also when a fork
+carries it over from its parent: set `signing_secret_env` (or
+`bearer_token_env`) to a `LOOMCYCLE_*` variable, or `auth.secret`, in the overlay.
+A definition stored earlier with such a name stays stored, and its deliveries
+answer `503`. A yaml team is still written, and only that webhook answers `503`;
+the boot log names it.
+
+For a webhook of the yaml's own `webhooks:` block the receiver authorizes a name
+when **any** of:
 
 1. it is **`LOOMCYCLE_*`-prefixed** (or a known third-party name like
    `GITHUB_TOKEN`) — auto-allowed for the **verification secret** only
@@ -51,12 +64,12 @@ receiver authorizes a name when **any** of:
    allowlist config. loomcycle's own secrets (`LOOMCYCLE_AUTH_TOKEN`,
    `LOOMCYCLE_PG_DSN`, `LOOMCYCLE_SECRET_KEY`, a principal's `token_env`, …)
    are never a verification secret, whatever the allowlist says;
-2. it is declared by a **static** (operator-authored yaml) webhook — its own
-   secret + `user_credentials_from_env` names are auto-trusted;
+2. it is declared by a yaml webhook — its own secret +
+   `user_credentials_from_env` names are auto-trusted;
 3. it is listed in **`LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST`** (comma-separated) or
    the scheduler's shared **`LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST`**.
 
-A verification secret that resolves by none of the rules →
+A verification secret that does not resolve →
 `503 {"error":"unavailable"}`; the env var is named in the server log and the
 delivery log only, never to the sender.
 
@@ -69,8 +82,8 @@ reach the run:
   webhook included) may use **only** the names on the two operator lists. A name
   a yaml webhook declares is that webhook's own;
 - loomcycle's own secrets are never handed to a run, whatever a list says;
-- a variable any yaml webhook names as its `signing_secret_env` or
-  `bearer_token_env` only verifies deliveries. It is never handed to a run, not
+- a variable any yaml webhook, or a yaml team's own webhook, names as its
+  `signing_secret_env` or `bearer_token_env` only verifies deliveries. It is never handed to a run, not
   even to that webhook's own. A run that needs the same value takes it from a
   stored credential (`$cred:<name>` in `user_credentials`).
 
@@ -576,9 +589,9 @@ POST /v1/_teams/{team}/webhooks/{name}              a team in the shared tenant
   "payload_mapping": {"user_id": "$.sender.login"}}}}}
 ```
 
-- **Same receiver, same rules.** The `auth` block is a webhook definition's,
-  checked by the same rules; the secret is an env-var name resolved under
-  the same allowlist, or `auth.secret`, a stored credential of the team's
+- **Same receiver, same rules.** The `auth` block is a runtime webhook
+  definition's, checked by the same rules; the secret is the name of a
+  `LOOMCYCLE_*` env var, or `auth.secret`, a stored credential of the team's
   tenant (see **The signing secret**); a delivery is verified before it is parsed, deduped,
   rate limited at the default rate (60 a minute, bursts of 10), and answered
   with the same codes. Dedup and rate are kept per team webhook, apart from
@@ -613,11 +626,9 @@ constant-time MAC/bearer compare and never reaches the agent.
 an env var the receiver authorizes via the rules under **Enabling** above: a
 `LOOMCYCLE_*` (or known third-party) name is auto-allowed; a static webhook's
 declared name is auto-trusted, and only verifies: it is never handed to a run,
-listed or not. For a definition written at runtime, prefer a `LOOMCYCLE_*` name,
-which needs no list entry, or a stored credential (below). Any other name needs
-an entry in `LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST` (or the scheduler's shared
-`LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST`), which also makes it usable as a run
-credential unless a yaml webhook verifies with it. loomcycle's own secrets are refused, when
+listed or not. A definition written at runtime and a team's own webhook take a
+`LOOMCYCLE_*` name only, which needs no list entry, or a stored credential
+(below). loomcycle's own secrets are refused, when
 the definition is written and when a delivery arrives. Rotate by changing the
 env var and restarting.
 

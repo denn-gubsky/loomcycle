@@ -582,9 +582,10 @@ the message — and so wakes whatever in the walk reads that channel:
   signatures), `bearer` (with `bearer_token_env`, optionally a raw `header`),
   or `none` only where the operator set
   `LOOMCYCLE_WEBHOOKS_ALLOW_UNAUTHENTICATED=1`. A secret is an env-var
-  **name**, resolved by the receiver under the same allowlist as a runtime
-  webhook definition's (a `LOOMCYCLE_*` name, or one listed in
-  `LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST`). The signature is checked before the
+  **name** that starts with `LOOMCYCLE_`, as a runtime webhook definition's
+  is, or a stored credential (`auth.secret`). No operator list admits another
+  name: create and fork refuse it, and a team already stored or in the yaml
+  with one gets `503` on every delivery. The signature is checked before the
   body is read as JSON; a bad one is the same `404` as an unknown webhook, a redelivery an idempotent
   `200`. A delivery accepted answers `202` with
   `{"webhook_name", "delivery_id", "channel"}`.
