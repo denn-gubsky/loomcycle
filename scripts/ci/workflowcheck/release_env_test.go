@@ -30,11 +30,14 @@ type workflowJob struct {
 	Environment any            `yaml:"environment"` // a name, or {name, url}
 	Permissions any            `yaml:"permissions"` // a map, or read-all / write-all
 	Needs       any            `yaml:"needs"`       // a job id, or a list of them
+	Env         map[string]any `yaml:"env"`
 	Steps       []workflowStep `yaml:"steps"`
 	node        yaml.Node
 }
 
 type workflowStep struct {
+	If   string         `yaml:"if"`
+	Env  map[string]any `yaml:"env"`
 	Run  string         `yaml:"run"`
 	Uses string         `yaml:"uses"`
 	With map[string]any `yaml:"with"`
@@ -43,6 +46,7 @@ type workflowStep struct {
 type workflowFile struct {
 	path        string
 	raw         string
+	On          any `yaml:"on"` // an event, a list of them, or a map
 	Permissions any `yaml:"permissions"`
 	Jobs        map[string]workflowJob
 }
