@@ -257,6 +257,8 @@ func translatePauseSnapshotError(err error) error {
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, connector.ErrSnapshotTooLarge):
 		return status.Error(codes.ResourceExhausted, err.Error())
+	case errors.Is(err, connector.ErrSnapshotInProgress):
+		return status.Error(codes.Aborted, err.Error())
 	case errors.Is(err, connector.ErrSnapshotVersionTooNew):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, connector.ErrSnapshotVersionUnknown):

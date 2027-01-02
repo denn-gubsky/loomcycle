@@ -3399,7 +3399,7 @@ func (s *Store) SnapshotReadMCPServerDefActive(ctx context.Context) ([]store.MCP
 }
 
 // SnapshotReadMemory implements store.Store. Filters expired rows.
-func (s *Store) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotEntry, error) {
+func (s *Store) SnapshotReadMemory(ctx context.Context, check ...func(store.MemorySnapshotEntry) error) ([]store.MemorySnapshotEntry, error) {
 	now := time.Now().UTC()
 	rows, err := s.pool.Query(ctx,
 		// The three temporal columns are part of the row's content, so a
@@ -3446,6 +3446,9 @@ func (s *Store) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotE
 		if invalidAt != nil {
 			e.InvalidAt = *invalidAt
 		}
+		if err := store.CheckRow(e, check); err != nil {
+			return nil, err
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -3453,7 +3456,7 @@ func (s *Store) SnapshotReadMemory(ctx context.Context) ([]store.MemorySnapshotE
 
 // SnapshotReadChannelMessages implements store.Store. Filters expired
 // rows.
-func (s *Store) SnapshotReadChannelMessages(ctx context.Context) ([]store.ChannelMessage, error) {
+func (s *Store) SnapshotReadChannelMessages(ctx context.Context, check ...func(store.ChannelMessage) error) ([]store.ChannelMessage, error) {
 	now := time.Now().UTC()
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, channel, tenant_id, scope, scope_id, payload::text, published_at, expires_at, visible_at, published_by_user_id,
@@ -3498,6 +3501,9 @@ func (s *Store) SnapshotReadChannelMessages(ctx context.Context) ([]store.Channe
 		if publishedBy != nil {
 			m.PublishedByUserID = *publishedBy
 		}
+		if err := store.CheckRow(m, check); err != nil {
+			return nil, err
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -3530,7 +3536,7 @@ func (s *Store) SnapshotReadChannelCursors(ctx context.Context) ([]store.Channel
 
 // SnapshotReadEvaluations implements store.Store. Ordered by
 // created_at ASC so the envelope preserves submission order.
-func (s *Store) SnapshotReadEvaluations(ctx context.Context) ([]store.EvaluationRow, error) {
+func (s *Store) SnapshotReadEvaluations(ctx context.Context, check ...func(store.EvaluationRow) error) ([]store.EvaluationRow, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT eval_id, run_id, def_id, score, dimensions::text, judgement::text, rationale,
 		        emitter_role, emitter_agent_id, emitter_run_id, created_at
@@ -3579,6 +3585,9 @@ func (s *Store) SnapshotReadEvaluations(ctx context.Context) ([]store.Evaluation
 		}
 		if emitterRunID != nil {
 			r.EmitterRunID = *emitterRunID
+		}
+		if err := store.CheckRow(r, check); err != nil {
+			return nil, err
 		}
 		out = append(out, r)
 	}
@@ -6400,13 +6409,13 @@ func (s *Store) MemoryPendingTargetsAllTenants(ctx context.Context, scope store.
 
 // SnapshotReadMemoryPending returns every un-drained queue row, every tenant's
 // and target's, each target's rows in drain order.
-func (s *Store) SnapshotReadMemoryPending(ctx context.Context) ([]store.MemoryPendingRow, error) {
-	return s.readMemoryPending(ctx, `drained_at IS NULL`)
+func (s *Store) SnapshotReadMemoryPending(ctx context.Context, check ...func(store.MemoryPendingRow) error) ([]store.MemoryPendingRow, error) {
+	return s.readMemoryPending(ctx, check, `drained_at IS NULL`)
 }
 
 // readMemoryPending reads the queue rows a fixed WHERE selects, in one stable
 // order. where is never caller text.
-func (s *Store) readMemoryPending(ctx context.Context, where string, args ...any) ([]store.MemoryPendingRow, error) {
+func (s *Store) readMemoryPending(ctx context.Context, check []func(store.MemoryPendingRow) error, where string, args ...any) ([]store.MemoryPendingRow, error) {
 	// #nosec G202 -- where is a constant of this package or sqlshared; values are bound
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, tenant_id, scope, scope_id, payload::text, origin, source_session_id, source_run_id, created_at
@@ -6440,6 +6449,9 @@ func (s *Store) readMemoryPending(ctx context.Context, where string, args ...any
 		}
 		if srcRun != nil {
 			r.SourceRunID = *srcRun
+		}
+		if err := store.CheckRow(r, check); err != nil {
+			return nil, err
 		}
 		out = append(out, r)
 	}

@@ -68,7 +68,7 @@ func (s *Store) SetQueuedInput(ctx context.Context, runID string, input json.Raw
 // ListQueuedRuns ignores replicaID: a single-file store is a single-replica
 // deployment (its runs table has no replica_id), so every queued row lost its
 // waiter with the restart.
-func (s *Store) ListQueuedRuns(ctx context.Context, _ string, startedBefore time.Time) ([]store.QueuedRun, error) {
+func (s *Store) ListQueuedRuns(ctx context.Context, _ string, startedBefore time.Time, check ...func(store.QueuedRun) error) ([]store.QueuedRun, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, queued_input FROM runs WHERE status = ? AND started_at < ? ORDER BY started_at, id`,
 		string(store.RunQueued), startedBefore.UnixNano(),
@@ -84,6 +84,10 @@ func (s *Store) ListQueuedRuns(ctx context.Context, _ string, startedBefore time
 	for rows.Next() {
 		var f found
 		if err := rows.Scan(&f.id, &f.input); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if err := store.CheckRow(store.QueuedRun{Run: store.Run{ID: f.id}, Input: json.RawMessage(f.input.String)}, check); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}

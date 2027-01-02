@@ -697,6 +697,10 @@ type Server struct {
 	// that case.
 	skillSet *skills.Set
 
+	// snapshotCreating is held by the one snapshot create this replica runs,
+	// until its row is stored: a create holds the whole envelope in memory.
+	snapshotCreating sync.Mutex
+
 	// pauseMgr is the v0.8.17 runtime pause/resume coordinator.
 	// Nil = the /v1/_pause, /v1/_resume, /v1/_state endpoints return
 	// 503. Set via SetPauseManager from main.go after the manager is

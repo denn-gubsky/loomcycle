@@ -797,6 +797,7 @@ type Connector interface {
 	//   ErrNotPaused              — 409 / FailedPrecondition
 	//   ErrSnapshotNotFound       — 404 / NotFound
 	//   ErrSnapshotTooLarge       — 413 / ResourceExhausted
+	//   ErrSnapshotInProgress     — 409 / Aborted
 	//   ErrSnapshotVersionTooNew  — 422 / FailedPrecondition
 	//   ErrSnapshotVersionUnknown — 422 / FailedPrecondition
 
