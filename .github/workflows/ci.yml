@@ -1227,6 +1227,52 @@ jobs:
           PKG: ${{ matrix.pkg }}
         run: scripts/ci/test-procs.sh "$(nproc)" "$PKG" 1/1
 
+  # The two packages that hold most of the product's store-backed tests, run
+  # whole on Postgres, which is what ships: pull requests run them on SQLite.
+  # SQLite hides what only Postgres does (a snapshot kept as JSONB could not be
+  # restored, and every test of it was green). Nightly and by hand only.
+  go-stores-postgres:
+    name: Go (${{ matrix.pkg }} on Postgres stores)
+    needs: changes
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","cloud-home"]') || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","cloud-home-main"]')) || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [./internal/tools/builtin, ./internal/api/http]
+    services:
+      postgres:
+        # The image of go-postgres.
+        image: pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
+        env:
+          POSTGRES_USER: loomcycle
+          POSTGRES_PASSWORD: loomcycle
+          POSTGRES_DB: loomcycle_test
+        ports:
+          - 5432:5432
+        # Data in memory, as in go-postgres; each test has a database of its own here.
+        options: >-
+          --health-cmd "pg_isready -U loomcycle -d loomcycle_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --tmpfs /var/lib/postgresql/data:rw,size=4g
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+          # The runner caches an older patch; take the newest so a stdlib fix lands.
+          check-latest: true
+          cache: ${{ runner.environment == 'github-hosted' }}
+
+      - name: Tests on Postgres stores
+        env:
+          LOOMCYCLE_TEST_STORE_PG_DSN: postgres://loomcycle:loomcycle@127.0.0.1:5432/loomcycle_test?sslmode=disable
+          PKG: ${{ matrix.pkg }}
+        run: scripts/ci/test-procs.sh "$(nproc)" "$PKG" 1/1
+
   runtime-codejs:
     name: Runtime suites (code-js)
     needs: changes

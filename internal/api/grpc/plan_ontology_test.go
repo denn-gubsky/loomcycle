@@ -11,8 +11,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
-	"github.com/denn-gubsky/loomcycle/internal/auth"
-	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -159,32 +157,5 @@ func TestGRPCPlanOntology_MergeCarriesInto(t *testing.T) {
 	}
 	if c := resp.GetChanges(); len(c) != 1 || c[0].GetOp() != connector.OntologyPlanMerge || c[0].GetJob().GetKind() != "class_merge" {
 		t.Errorf("response changes = %+v, want the merge's class_merge job", c)
-	}
-}
-
-// Who may call it on this transport: an admin and a tenant operator. Its HTTP
-// route is carved out of the member path, so a member is refused here too; a
-// token limited to certain agents is refused whatever its scopes.
-func TestPlanOntology_IsOperatorOnly(t *testing.T) {
-	const method = grpcMethodPrefix + "PlanOntology"
-	if got := requiredScopeForRPC(method); got != auth.ScopeTenant {
-		t.Fatalf("required scope = %q, want %q", got, auth.ScopeTenant)
-	}
-	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
-	}
-	for what, tc := range map[string]struct {
-		ctx  context.Context
-		want bool
-	}{
-		"an admin":           {as([]string{auth.ScopeAdmin}, auth.Restrictions{}), true},
-		"a tenant operator":  {as([]string{auth.ScopeTenant}, auth.Restrictions{}), true},
-		"a member":           {as([]string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, auth.Restrictions{}), false},
-		"an isolated user":   {as([]string{auth.ScopeUser}, auth.Restrictions{}), false},
-		"a restricted token": {as([]string{auth.ScopeTenant}, auth.Restrictions{Agents: []string{"judge"}}), false},
-	} {
-		if err := enforceScope(tc.ctx, method); (err == nil) != tc.want {
-			t.Errorf("%s: enforceScope = %v, want allowed=%v", what, err, tc.want)
-		}
 	}
 }

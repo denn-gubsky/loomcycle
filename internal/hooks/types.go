@@ -328,6 +328,23 @@ type LifecycleHookCall struct {
 	Window        int    `json:"window,omitempty"`
 	BeforeTokens  int    `json:"before_tokens,omitempty"`
 	AfterTokens   int    `json:"after_tokens,omitempty"`
+	// Walk says which team walk a run_end is about; absent on every other run.
+	Walk *WalkInfo `json:"walk,omitempty"`
+}
+
+// WalkInfo is what a walk's run_end adds to a run's: what the receiver needs
+// to find its own record of the work without reading the run back.
+type WalkInfo struct {
+	Team  string `json:"team"`
+	DefID string `json:"def_id,omitempty"`
+	// Started is false for a walk that ended before any of its states ran.
+	Started bool `json:"started"`
+	// Terminal is the end state reached; only a completed walk has one.
+	Terminal string `json:"terminal,omitempty"`
+	// BoardChunkID and BoardScope name the chunk the walk was bound to.
+	BoardChunkID string            `json:"board_chunk_id,omitempty"`
+	BoardScope   string            `json:"board_scope,omitempty"`
+	Labels       map[string]string `json:"labels,omitempty"`
 }
 
 // LifecycleHookResult is what an agent_start or agent_stop hook returns.

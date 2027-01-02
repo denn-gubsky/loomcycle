@@ -62,6 +62,12 @@ func TestGRPCPeerIP_IsTheConnectionsRemoteAddress(t *testing.T) {
 	if got := grpcPeerIP(ctx); !got.Equal(net.ParseIP("198.51.100.7")) {
 		t.Errorf("grpcPeerIP = %v", got)
 	}
+	// A link-local peer's address comes with a zone, which must not hide it
+	// from the bearer throttle.
+	ctx = peer.NewContext(context.Background(), &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("fe80::1"), Zone: "en0", Port: 4242}})
+	if got := grpcPeerIP(ctx); !got.Equal(net.ParseIP("fe80::1")) {
+		t.Errorf("zoned peer: %v, want fe80::1", got)
+	}
 	if got := grpcPeerIP(context.Background()); got != nil {
 		t.Errorf("no peer: %v, want nil", got)
 	}

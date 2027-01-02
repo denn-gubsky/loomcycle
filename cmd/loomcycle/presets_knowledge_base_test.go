@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -15,14 +18,47 @@ import (
 // knowledgeBaseConfig loads base + the knowledge-base bundle, the way an operator
 // selects it (LOOMCYCLE_PRESETS=base,knowledge-base). LoadLayers runs validate(),
 // so a bad grant or an unknown tier fails right here.
+//
+// Loading it takes half a second and some eighty tests want it, so they share
+// one: read it, never change it. TestMain compares it with a fresh load once the
+// tests are done.
 func knowledgeBaseConfig(t *testing.T) *config.Config {
 	t.Helper()
 	t.Setenv("LOOMCYCLE_SKILLS_ROOT", "") // inline skills only
-	cfg, err := config.LoadLayers(layersFor(t, "base", "knowledge-base")...)
-	if err != nil {
-		t.Fatalf("base + knowledge-base must load + validate cleanly: %v", err)
+	sharedKBConfig.once.Do(func() {
+		sharedKBConfig.layers = layersFor(t, "base", "knowledge-base")
+		sharedKBConfig.cfg, sharedKBConfig.err = config.LoadLayers(sharedKBConfig.layers...)
+	})
+	if sharedKBConfig.err != nil || sharedKBConfig.cfg == nil {
+		t.Fatalf("base + knowledge-base must load + validate cleanly: %v", sharedKBConfig.err)
 	}
-	return cfg
+	return sharedKBConfig.cfg
+}
+
+var sharedKBConfig struct {
+	once   sync.Once
+	layers []config.Layer
+	cfg    *config.Config
+	err    error
+}
+
+// sharedKBConfigChanged reports a test that wrote to the shared configuration,
+// or one whose environment shaped it for every test after.
+func sharedKBConfigChanged() error {
+	if sharedKBConfig.cfg == nil {
+		return nil
+	}
+	if err := os.Setenv("LOOMCYCLE_SKILLS_ROOT", ""); err != nil {
+		return err
+	}
+	fresh, err := config.LoadLayers(sharedKBConfig.layers...)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(fresh, sharedKBConfig.cfg) {
+		return errors.New("a test changed the configuration knowledgeBaseConfig shares, or loaded it under an environment of its own")
+	}
+	return nil
 }
 
 // TestKnowledgeBaseBundle_Validates pins the authority of the two agents. The

@@ -316,6 +316,17 @@ func TestGrpcCreateSnapshot_TooLarge(t *testing.T) {
 	}
 }
 
+func TestGrpcCreateSnapshot_InProgress(t *testing.T) {
+	mc := &pauseSnapshotMock{createSnapshotErr: connector.ErrSnapshotInProgress}
+	client, cleanup := startTestServerWithConnector(t, mc)
+	defer cleanup()
+
+	_, err := client.CreateSnapshot(context.Background(), &loomcyclepb.CreateSnapshotRequest{})
+	if status.Code(err) != codes.Aborted {
+		t.Errorf("code = %v, want Aborted", status.Code(err))
+	}
+}
+
 func TestGrpcListSnapshots(t *testing.T) {
 	mc := &pauseSnapshotMock{
 		listSnapshotsResp: []connector.SnapshotDescriptor{

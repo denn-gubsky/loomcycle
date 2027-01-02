@@ -223,8 +223,9 @@ func (m *Manager) pin(ctx context.Context, o Owner, req OpenRequest, r store.Wor
 	// Nothing of the last run may still run in it (a park its worker never
 	// got). A worker without the op answers unsupported_op: its session
 	// then ends when it is next reaped.
-	if err := m.park(ctx, r); err != nil && dispatch.ClassOf(err) != workspace.ClassUnsupportedOp {
-		return store.WorkspaceRow{}, err
+	perr := m.park(ctx, r)
+	if perr != nil && dispatch.ClassOf(perr) != workspace.ClassUnsupportedOp {
+		return store.WorkspaceRow{}, perr
 	}
 	ok, err := m.store.WorkspacePin(ctx, r.TenantID, r.ID, r.OwnerRunID, store.WorkspaceOwner{RunID: o.RunID, AgentID: o.AgentID, RootRunID: o.RootRunID})
 	var conflict *store.ErrConflict
@@ -242,12 +243,48 @@ func (m *Manager) pin(ctx context.Context, o Owner, req OpenRequest, r store.Wor
 		return store.WorkspaceRow{}, err
 	}
 	if err := m.checkLimits(ctx, o); err != nil {
-		if _, uerr := m.store.WorkspaceUnpin(ctx, cur.TenantID, cur.ID, o.RunID); uerr != nil {
-			m.log.Warn("cannot park a durable workspace a run may not hold", "workspace_id", cur.ID, "err", uerr)
-		}
+		m.unpinRefused(ctx, cur, o.RunID)
 		return store.WorkspaceRow{}, err
 	}
+	// A parked workspace takes no place on its worker. This open takes one,
+	// and the worker answers at_capacity when it has none: it decides under
+	// the lock its new workspaces are made under, so a reopen and an open
+	// racing never both take the last place. It names no quota, so the
+	// workspace keeps its own. A worker that cannot park marks nothing, and
+	// has nothing to take back.
+	if perr == nil {
+		if err := m.disp.OpenWith(ctx, cur.TenantID, cur.UserID, cur.WorkerID, cur.ID, workspace.OpenArgs{}); err != nil {
+			if dispatch.ClassOf(err) != workspace.ClassAtCapacity {
+				m.reparkRefused(ctx, cur)
+			}
+			m.unpinRefused(ctx, cur, o.RunID)
+			return store.WorkspaceRow{}, err
+		}
+	}
 	return cur, nil
+}
+
+// reparkTimeout bounds reparkRefused.
+const reparkTimeout = 10 * time.Second
+
+// reparkRefused parks r on its worker again after an open that failed without
+// the worker's refusal: it may have put the workspace back in use, which
+// would go on taking a place. Before the pin ends, so it never parks what the
+// next run has pinned.
+func (m *Manager) reparkRefused(ctx context.Context, r store.WorkspaceRow) {
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reparkTimeout)
+	defer cancel()
+	if err := m.park(pctx, r); err != nil {
+		m.log.Warn("cannot park a workspace whose reopen failed; its next park does", "workspace_id", r.ID, "err", err)
+	}
+}
+
+// unpinRefused ends the pin runID was just given on r: the run may not hold
+// it after all. The caller's ctx may be why, so the pin ends without it.
+func (m *Manager) unpinRefused(ctx context.Context, r store.WorkspaceRow, runID string) {
+	if _, err := m.store.WorkspaceUnpin(context.WithoutCancel(ctx), r.TenantID, r.ID, runID); err != nil {
+		m.log.Warn("cannot park a durable workspace a run may not hold", "workspace_id", r.ID, "err", err)
+	}
 }
 
 // grantCovers refuses a run whose grant does not cover what the durable

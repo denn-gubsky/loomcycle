@@ -67,7 +67,7 @@ func (s *Store) SetQueuedInput(ctx context.Context, runID string, input json.Raw
 	return nil
 }
 
-func (s *Store) ListQueuedRuns(ctx context.Context, replicaID string, startedBefore time.Time) ([]store.QueuedRun, error) {
+func (s *Store) ListQueuedRuns(ctx context.Context, replicaID string, startedBefore time.Time, check ...func(store.QueuedRun) error) ([]store.QueuedRun, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, queued_input FROM runs
 		WHERE status = $1 AND started_at < $2 AND ($3 = '' OR COALESCE(replica_id, '') = $3)
@@ -87,6 +87,10 @@ func (s *Store) ListQueuedRuns(ctx context.Context, replicaID string, startedBef
 		if err := rows.Scan(&f.id, &f.input); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("list queued runs: %w", err)
+		}
+		if err := store.CheckRow(store.QueuedRun{Run: store.Run{ID: f.id}, Input: f.input}, check); err != nil {
+			rows.Close()
+			return nil, err
 		}
 		ids = append(ids, f)
 	}

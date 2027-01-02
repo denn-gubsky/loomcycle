@@ -418,7 +418,7 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 		}
 		return refuse(workspace.ClassFailed, "the server was stopped while it started")
 	}
-	leave := w.watchDisk(ctx, id, real, srv.stopForDisk)
+	_, leave := w.watchDisk(ctx, id, real, srv.stopForDisk)
 	safego.Go(context.WithoutCancel(ctx), "workspace.worker.server-output", func() {
 		_, _ = io.Copy(srv.log, p.Stdout())
 		<-p.Done()
