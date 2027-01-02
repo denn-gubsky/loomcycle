@@ -9,13 +9,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"math/rand/v2"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -23,6 +22,10 @@ type options struct {
 	bases    []string
 	token    string
 	runs     int
+	steps    []int
+	chatLen  int
+	signedIn bool
+	mayDie   int
 	duration time.Duration
 	ramp     time.Duration
 	fanout   int
@@ -42,12 +45,16 @@ type options struct {
 
 func parseFlags() options {
 	var o options
-	var bases string
-	flag.StringVar(&bases, "base-url", "http://127.0.0.1:8787", "replicas, comma-separated; users are spread over them")
+	var bases, steps string
+	flag.StringVar(&bases, "base-url", "http://127.0.0.1:8787", "replicas, comma-separated; each turn goes to one of them at random")
 	flag.StringVar(&o.token, "token", os.Getenv("LOOMCYCLE_AUTH_TOKEN"), "bearer (default $LOOMCYCLE_AUTH_TOKEN)")
 	flag.IntVar(&o.runs, "runs", 50, "users working at once, each with one turn in progress")
+	flag.StringVar(&steps, "steps", "", "raise the users step by step, e.g. 100,200,350, each for --duration, and stop at the first step that fails; takes the place of --runs")
 	flag.DurationVar(&o.duration, "duration", 2*time.Minute, "how long to start new turns")
-	flag.DurationVar(&o.ramp, "ramp", 10*time.Second, "time over which the users arrive")
+	flag.DurationVar(&o.ramp, "ramp", 10*time.Second, "time over which the users arrive, at each step")
+	flag.IntVar(&o.chatLen, "turns-per-chat", 20, "turns after which a user starts a new chat: each turn reads all those before it")
+	flag.BoolVar(&o.signedIn, "sign-in", false, "work as the seeder's users, each with a token of its own in its own tenant; needs an admin's bearer")
+	flag.IntVar(&o.mayDie, "replicas-may-die", 0, "pass: times a replica may stop answering, for a run in which some are killed or replaced")
 	flag.IntVar(&o.fanout, "fanout", 10, "percent of turns that start three sub-agents")
 	flag.IntVar(&o.docs, "docs", 10, "percent of turns that write a document")
 	flag.IntVar(&o.idle, "idle", 0, "idle interactive chats held open")
@@ -60,21 +67,34 @@ func parseFlags() options {
 	flag.DurationVar(&o.maxTTFT, "max-ttft-p95", 250*time.Millisecond, "pass: time added to the first token, 95th percentile")
 	flag.DurationVar(&o.maxGap, "max-gap-p99", 100*time.Millisecond, "pass: time added between tokens, 99th percentile")
 	flag.IntVar(&o.seedDocs, "seed-documents", 0, "write a document for each of this many of the seeded users, and do nothing else; needs an admin's bearer")
-	flag.IntVar(&o.users, "users", 10000, "with --seed-documents: the seeder's --users")
-	flag.IntVar(&o.tenants, "tenants", 20, "with --seed-documents: the seeder's --tenants")
+	flag.IntVar(&o.users, "users", 10000, "with --sign-in and --seed-documents: the seeder's --users")
+	flag.IntVar(&o.tenants, "tenants", 20, "with --sign-in and --seed-documents: the seeder's --tenants")
 	flag.Parse()
 	for _, b := range strings.Split(bases, ",") {
 		if b = strings.TrimRight(strings.TrimSpace(b), "/"); b != "" {
 			o.bases = append(o.bases, b)
 		}
 	}
-	if len(o.bases) == 0 || o.token == "" || o.runs < 1 || o.fanout < 0 || o.docs < 0 || o.fanout+o.docs > 100 || o.sample <= 0 {
-		fmt.Fprintln(os.Stderr, "scale: needs --base-url, --token, --runs >= 1, --sample > 0, and --fanout + --docs within 100")
+	for _, f := range strings.FieldsFunc(steps, func(r rune) bool { return r == ',' }) {
+		n, err := strconv.Atoi(strings.TrimSpace(f))
+		if err != nil || len(o.steps) > 0 && n <= o.steps[len(o.steps)-1] {
+			fmt.Fprintln(os.Stderr, "scale: --steps must be rising numbers of users")
+			os.Exit(2)
+		}
+		o.steps, o.runs = append(o.steps, n), n
+	}
+	if len(o.steps) == 0 {
+		o.steps = []int{o.runs}
+	}
+	if len(o.bases) == 0 || o.token == "" || o.steps[0] < 1 || o.fanout < 0 || o.docs < 0 || o.fanout+o.docs > 100 || o.sample <= 0 || o.chatLen < 1 {
+		fmt.Fprintln(os.Stderr, "scale: needs --base-url, --token, at least 1 user and 1 turn per chat, --sample > 0, and --fanout + --docs within 100")
 		os.Exit(2)
 	}
-	if err := o.check(); o.seedDocs > 0 && (err != nil || o.seedDocs > o.users) {
-		fmt.Fprintf(os.Stderr, "scale: --seed-documents must be within --users (%v)\n", err)
-		os.Exit(2)
+	if o.signedIn || o.seedDocs > 0 {
+		if err := o.check(); err != nil || max(o.runs, o.idle, o.stalled, o.seedDocs) > o.users {
+			fmt.Fprintf(os.Stderr, "scale: --runs, --idle, --stalled and --seed-documents must be within --users (%v)\n", err)
+			os.Exit(2)
+		}
 	}
 	if o.out == "" {
 		o.out = filepath.Join("results", time.Now().UTC().Format("20060102T150405Z"))
@@ -86,121 +106,25 @@ type report struct {
 	Started time.Time      `json:"started"`
 	Seconds float64        `json:"seconds"`
 	Options map[string]any `json:"options"`
-	Turns   int64          `json:"turns"`
-	ByAgent map[string]int `json:"turns_by_agent"`
-	Queued  int64          `json:"turns_queued"`
-	// Chats only. A document turn writes first, and a fan-out waits for its
-	// children's answers, which is the model's time.
-	TTFT     summary        `json:"added_to_first_token"`
-	DocTTFT  summary        `json:"added_to_first_token_after_a_document_write"`
-	NoWait   summary        `json:"added_to_first_token_without_queue_wait"`
-	Gap      summary        `json:"added_between_tokens"`
-	Wait     summary        `json:"queue_wait"`
-	Broken   int            `json:"answers_broken"`
-	Errors   map[string]int `json:"errors"`
-	Idle     int64          `json:"idle_chats_parked"`
-	Stalled  stalledReport  `json:"stalled_clients"`
-	Samples  []sample       `json:"samples"`
-	Failures []string       `json:"failures"`
+	measured
+	Steps    []stepReport   `json:"steps,omitempty"`
+	Tenants  []tenantReport `json:"tenants,omitempty"`
+	AllWaits summary        `json:"wait_of_all_turns"`
+	Outages  []outage       `json:"replica_outages,omitempty"`
+	// From a turn lost with its replica to the chat's next answer.
+	Recovery summary       `json:"chat_back_after_a_lost_replica"`
+	Idle     int64         `json:"idle_chats_parked"`
+	IdleLost int64         `json:"idle_chats_lost_with_a_replica"`
+	Stalled  stalledReport `json:"stalled_clients"`
+	Samples  []sample      `json:"samples"`
+	Failures []string      `json:"failures"`
 }
 
-type load struct {
-	o      options
-	client *client
-
-	ttft, noWait, docTTFT, gap, wait hist
-	turns, queued, parked            atomic.Int64
-
-	mu      sync.Mutex
-	broken  int
-	byAgent map[string]int
-	errs    map[string]int
-}
-
-func (l *load) fail(err error) {
-	msg := err.Error()
-	if len(msg) > 200 {
-		msg = msg[:200]
-	}
-	l.mu.Lock()
-	l.errs[msg]++
-	l.mu.Unlock()
-}
-
-// user works through turns until stop is done, and then ends the one it is in.
-func (l *load) user(ctx context.Context, stop <-chan struct{}, n int) {
-	base := l.o.bases[n%len(l.o.bases)]
-	sessions := map[string]string{} // a chat for each agent, continued at each turn
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ctx.Done():
-			return
-		default:
-		}
-		agent := "load-chat"
-		if r := rand.IntN(100); r < l.o.fanout {
-			agent = "load-fanout"
-		} else if r < l.o.fanout+l.o.docs {
-			agent = "load-docwrite"
-		}
-		tctx, done := context.WithTimeout(ctx, l.o.turnMax)
-		t, err := l.client.turn(tctx, base, agent, fmt.Sprintf("load-user-%d", n), sessions[agent], func(d time.Duration) { l.gap.add(d) })
-		timedOut := tctx.Err() != nil
-		done()
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			if timedOut {
-				err = fmt.Errorf("a turn did not end within %s", l.o.turnMax)
-			}
-			l.fail(err)
-			// A refused start must not become a busy loop.
-			time.Sleep(time.Second)
-			continue
-		}
-		sessions[agent] = t.session
-		l.turns.Add(1)
-		switch {
-		case t.answer.next == 0:
-		case agent == "load-chat":
-			l.ttft.add(t.answer.added)
-			l.noWait.add(t.answer.added - t.queueWait)
-		case agent == "load-docwrite":
-			l.docTTFT.add(t.answer.added)
-		}
-		if t.queued {
-			l.queued.Add(1)
-			l.wait.add(t.queueWait)
-		}
-		wrong := t.answer.finish(l.o.tokens)
-		l.mu.Lock()
-		l.byAgent[agent]++
-		if len(wrong) > 0 {
-			l.broken++
-			if len(l.errs) < 100 {
-				l.errs["answer: "+wrong[0]]++
-			}
-		}
-		l.mu.Unlock()
-	}
-}
-
-// arrive starts n workers spread over the ramp.
-func (l *load) arrive(ctx context.Context, wg *sync.WaitGroup, n int, work func(i int)) {
-	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			select {
-			case <-time.After(l.o.ramp * time.Duration(i) / time.Duration(n)):
-				work(i)
-			case <-ctx.Done():
-			}
-		}()
-	}
+// stepReport is what one number of users came to, its arrivals left out.
+type stepReport struct {
+	Users int `json:"users"`
+	measured
+	Failures []string `json:"failures"`
 }
 
 func main() {
@@ -222,10 +146,16 @@ func main() {
 		fmt.Printf("%d users have a document\n", o.seedDocs)
 		return
 	}
-	l := &load{o: o, client: newClient(o.token), byAgent: map[string]int{}, errs: map[string]int{}}
+	l := &load{o: o, client: newClient(o.token), targets: newTargets(o.bases), whole: newMeasure(), waits: make([]hist, o.tenants)}
+	if o.signedIn {
+		if err := l.signIn(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "scale:", err)
+			os.Exit(2)
+		}
+	}
 	rep := report{Started: time.Now().UTC(), Options: map[string]any{
 		"replicas": len(o.bases), "runs": o.runs, "duration": o.duration.String(), "fanout_pct": o.fanout,
-		"docs_pct": o.docs, "idle": o.idle, "stalled": o.stalled, "tokens": o.tokens,
+		"docs_pct": o.docs, "turns_per_chat": o.chatLen, "signed_in": o.signedIn, "idle": o.idle, "stalled": o.stalled, "tokens": o.tokens,
 	}}
 
 	sctx, stopSampling := context.WithCancel(ctx)
@@ -240,16 +170,11 @@ func main() {
 	l.arrive(ctx, &held, o.idle, func(i int) { l.idleChat(hctx, i) })
 	l.arrive(ctx, &held, o.stalled, func(i int) {
 		var err error
-		if stalled[i], err = l.client.stall(hctx, o.bases[i%len(o.bases)], fmt.Sprintf("load-stalled-%d", i)); err != nil {
+		if stalled[i], err = l.client.stall(hctx, o.bases[i%len(o.bases)], l.who(i, o.stalled, "load-stalled")); err != nil {
 			l.fail(fmt.Errorf("stalled client: %w", err))
 		}
 	})
-	l.arrive(ctx, &users, o.runs, func(i int) { l.user(ctx, stop, i) })
-
-	select {
-	case <-time.After(o.ramp + o.duration):
-	case <-ctx.Done():
-	}
+	rep.Steps = l.climb(ctx, &users, stop)
 	close(stop)
 	users.Wait()
 	rep.Seconds = time.Since(rep.Started).Seconds()
@@ -261,9 +186,12 @@ func main() {
 	release()
 	held.Wait()
 
-	rep.Turns, rep.Queued, rep.ByAgent, rep.Broken, rep.Errors = l.turns.Load(), l.queued.Load(), l.byAgent, l.broken, l.errs
-	rep.TTFT, rep.NoWait, rep.DocTTFT = l.ttft.summary(), l.noWait.summary(), l.docTTFT.summary()
-	rep.Gap, rep.Wait = l.gap.summary(), l.wait.summary()
+	rep.measured, rep.Outages = l.whole.report(), l.targets.seen()
+	rep.AllWaits, rep.Recovery, rep.IdleLost = l.allWaits.summary(), l.recovery.summary(), l.idleLost.Load()
+	// By steps, a tenant's median mixes an idle server's waits with a full one's.
+	if o.signedIn && len(o.steps) == 1 {
+		rep.Tenants = l.tenantReports()
+	}
 	rep.Failures = judge(o, rep)
 	if err := write(o.out, rep); err != nil {
 		fmt.Fprintln(os.Stderr, "scale:", err)
@@ -277,33 +205,28 @@ func main() {
 
 // judge holds the report to the pass criteria this program can check.
 func judge(o options, r report) []string {
-	var out []string
 	if r.Turns == 0 {
-		return []string{"no turn ended: nothing was measured"}
+		return r.judge(o)
 	}
-	if d := time.Duration(r.TTFT.P95 * float64(time.Millisecond)); d > o.maxTTFT {
-		out = append(out, fmt.Sprintf("time added to the first token, p95: %.0f ms, over %s", r.TTFT.P95, o.maxTTFT))
+	var out []string
+	if len(r.Steps) < 2 {
+		out = r.judge(o)
+	} else {
+		for _, s := range r.Steps {
+			for _, f := range s.Failures {
+				out = append(out, fmt.Sprintf("at %d users: %s", s.Users, f))
+			}
+		}
 	}
-	if d := time.Duration(r.Gap.P99 * float64(time.Millisecond)); d > o.maxGap {
-		out = append(out, fmt.Sprintf("time added between tokens, p99: %.0f ms, over %s", r.Gap.P99, o.maxGap))
-	}
-	if r.Broken > 0 {
-		out = append(out, fmt.Sprintf("%d answers with missing or repeated tokens", r.Broken))
+	out = append(out, judgeTenants(r.Tenants, r.AllWaits)...)
+	if n := len(r.Outages); n > o.mayDie {
+		out = append(out, fmt.Sprintf("a replica stopped answering %d times, over %d", n, o.mayDie))
 	}
 	if n := r.Idle; n < int64(o.idle) {
 		out = append(out, fmt.Sprintf("%d of %d idle chats parked", n, o.idle))
 	}
 	if r.Stalled.Unfinished > 0 {
 		out = append(out, fmt.Sprintf("%d runs whose client stopped reading did not finish", r.Stalled.Unfinished))
-	}
-	failed := 0
-	for msg, n := range r.Errors {
-		if !strings.HasPrefix(msg, "answer: ") {
-			failed += n
-		}
-	}
-	if failed > 0 {
-		out = append(out, fmt.Sprintf("%d requests failed", failed))
 	}
 	return out
 }
@@ -324,6 +247,27 @@ func print(o options, r report) {
 		s    summary
 	}{{"to a chat's first token", r.TTFT}, {"the same, queue wait left out", r.NoWait}, {"to the first token after a document write", r.DocTTFT}, {"between tokens", r.Gap}, {"queue wait of the queued turns", r.Wait}} {
 		fmt.Printf("%-42s %9.1f %9.1f %9.1f %9.1f %10d\n", row.name, row.s.P50, row.s.P95, row.s.P99, row.s.Max, row.s.N)
+	}
+	if len(r.Steps) > 1 {
+		fmt.Printf("\n%-8s %8s %14s %14s %10s\n", "users", "turns", "first p95, ms", "gap p99, ms", "")
+		for _, s := range r.Steps {
+			verdict := "pass"
+			if len(s.Failures) > 0 {
+				verdict = "FAIL"
+			}
+			fmt.Printf("%-8d %8d %14.1f %14.1f %10s\n", s.Users, s.Turns, s.TTFT.P95, s.Gap.P99, verdict)
+		}
+	}
+	if n := len(r.Tenants); n > 1 {
+		fmt.Printf("\nwait for a slot, median: %.0f ms over all turns", r.AllWaits.P50)
+		for _, t := range []tenantReport{r.Tenants[0], r.Tenants[n-1]} {
+			fmt.Printf(", %.0f ms in %s (%d users)", t.Wait.P50, t.Tenant, t.Users)
+		}
+		fmt.Println()
+	}
+	if len(r.Outages) > 0 {
+		fmt.Printf("\nreplicas lost %d times, with %d turns and %d idle chats; a chat was back after %.0f ms at the median, %.0f ms at most\n",
+			len(r.Outages), r.Lost, r.IdleLost, r.Recovery.P50, r.Recovery.Max)
 	}
 	if o.stalled > 0 {
 		fmt.Printf("\nclients that stopped reading: %d, their runs finished: %d, not finished: %d\n", r.Stalled.Clients, r.Stalled.Finished, r.Stalled.Unfinished)

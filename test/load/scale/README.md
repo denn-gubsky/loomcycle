@@ -2,7 +2,7 @@
 
 Drives one or more replicas with the load RFC JM names and reports the time loomcycle adds to the model's own. The model is the mock provider's streaming one, so a run costs nothing.
 
-Each user has one turn in progress at a time: 80% chat continuations, 10% turns that start three sub-agents, 10% turns that write a document. Beside them it can hold idle interactive chats open, and clients that stop reading their answer.
+Each user has one turn in progress at a time: 80% chat continuations, 10% turns that start three sub-agents, 10% turns that write a document. Each turn goes to any of the replicas, so a chat moves between them, and after 20 turns a user starts a new chat. Beside them it can hold idle interactive chats open, and clients that stop reading their answer.
 
 ## Run it
 
@@ -20,6 +20,12 @@ LOOMCYCLE_MOCK_STREAM_TOKENS=60 ./test/load/scale/run.sh -- --runs 50 --duration
 ```
 
 `run.sh` builds this checkout, starts the replicas on ports 18901 and up, runs the harness and stops them. Flags before `--` are its own (`--replicas`, `--port`, `--pool`, `--max-runs`), those after go to the harness. To test replicas that already run, call the harness itself with `--base-url` (comma-separated); they need `loomcycle.scale.yaml`'s agents and the mock provider.
+
+Useful flags of the harness:
+
+- `--steps 100,200,350,500` raises the users step by step, each for `--duration`, prints a line for each, and stops at the first step that fails. This is how to find what a machine carries.
+- `--sign-in` works as the seeder's users, each with a one-day token of its own in its own tenant, and reports how long the tenants' turns waited for a slot. It needs an admin's bearer, which `run.sh` has.
+- `--replicas-may-die 1` allows that many replica losses, for a run in which you kill or replace one. Turns that end with their replica are counted apart, and the chat goes on at another one.
 
 `--max-runs` is each replica's `max_concurrent_runs` (default 200). The pool is 1.5 times that, as `docs/MULTI-REPLICA.md` asks, so Postgres needs `max_connections` for every replica's pool. With `--pool` below the number of continuations a replica computes at once, a cluster freezes for good: each of them pins a connection for its session lock and none is left to write with. The harness then reports turns that did not end (`--turn-timeout`, 3 minutes).
 
@@ -55,18 +61,19 @@ The mock numbers its tokens and stamps each with the model's own clock. The harn
 | Time added to a chat's first token | from sending the request, the queue wait included; also given without it |
 | Time added to the first token after a document write | the write itself is in it |
 | Time added between tokens | every turn |
-| Queue wait | of the turns that queued |
+| Queue wait | of the turns that queued; with `--sign-in`, the median of each tenant over all its turns |
+| Turns and idle chats lost with a replica | and the time until such a chat answers again |
+| Refused tools | a document write or a sub-agent that fails makes its turn a failed request |
 | Missing or repeated tokens | from the numbering, in the live stream |
 | Idle chats parked, runs whose client stopped reading | whether they get there, and finish |
 | Goroutines, heap, active, queued and lent runs | summed over the replicas, from `/metrics` |
 | Connections, commits, WAL, dead rows | of the whole Postgres server, so give it one of its own |
 
-Pass criteria: `--max-ttft-p95` (250 ms), `--max-gap-p99` (100 ms), no broken answer, no failed request, every idle chat parked, every unread run finished. For 2,000 runs the RFC allows 500 ms and 250 ms.
+Pass criteria: `--max-ttft-p95` (250 ms), `--max-gap-p99` (100 ms), no broken answer, no failed request, every idle chat parked, every unread run finished, no replica lost beyond `--replicas-may-die`. With `--sign-in` and no steps, the smallest tenant's median wait is at most twice that of all turns; that says something only when more users work than there are slots. For 2,000 runs the RFC allows 500 ms and 250 ms.
 
 ## What it does not do
 
-- **Disturb the run.** Killing a replica, restarting Postgres, a retention pass and an upgrade are done by hand; the harness then counts the failed requests.
-- **More than one tenant.** All users are in the token's tenant, so queue wait for each tenant is not measured.
+- **Disturb the run.** Killing a replica, restarting Postgres, a retention pass and an upgrade are done by hand. What fails while Postgres restarts counts as failed requests.
 - **Check the stored transcript** against the stream.
 - **Fill the connection of a client that stops reading** with a short answer: 500 tokens are about 30 KB, which the kernel's buffers can hold. Raise `LOOMCYCLE_MOCK_STREAM_TOKENS` to make the server's writes block.
 

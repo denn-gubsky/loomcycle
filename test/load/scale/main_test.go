@@ -64,14 +64,26 @@ func TestAnswer_ReportsLostRepeatedAndCutAnswers(t *testing.T) {
 
 func TestJudge(t *testing.T) {
 	o := options{maxTTFT: 250 * time.Millisecond, maxGap: 100 * time.Millisecond, idle: 2}
-	good := report{Turns: 5, Idle: 2, TTFT: summary{P95: 200}, Gap: summary{P99: 90}}
+	good := report{measured: measured{Turns: 5, TTFT: summary{P95: 200}, Gap: summary{P99: 90}}, Idle: 2}
 	if got := judge(o, good); len(got) != 0 {
 		t.Errorf("a good run fails: %v", got)
 	}
-	bad := report{Turns: 5, Idle: 1, TTFT: summary{P95: 300}, Gap: summary{P99: 101}, Broken: 1,
-		Stalled: stalledReport{Unfinished: 1}, Errors: map[string]int{"runs: 429": 3, "answer: cut": 1}}
+	bad := report{measured: measured{Turns: 5, TTFT: summary{P95: 300}, Gap: summary{P99: 101}, Broken: 1,
+		Errors: map[string]int{"runs: 429": 3, "answer: cut": 1}},
+		Idle: 1, Stalled: stalledReport{Unfinished: 1}, Outages: []outage{{}}}
+	if got := judge(o, bad); len(got) != 7 {
+		t.Errorf("a bad run gives %d failures, want 7: %v", len(got), got)
+	}
+	o.mayDie = 1
 	if got := judge(o, bad); len(got) != 6 {
-		t.Errorf("a bad run gives %d failures, want 6: %v", len(got), got)
+		t.Errorf("a run in which a replica may die gives %d failures, want 6: %v", len(got), got)
+	}
+	// By steps, the run is as good as each of them.
+	steps := good
+	steps.TTFT.P95 = 900
+	steps.Steps = []stepReport{{Users: 10}, {Users: 20, Failures: []string{"slow"}}}
+	if got := judge(o, steps); len(got) != 1 || got[0] != "at 20 users: slow" {
+		t.Errorf("a run by steps: %v", got)
 	}
 	if got := judge(o, report{}); len(got) != 1 {
 		t.Errorf("a run that measured nothing: %v", got)
