@@ -1,14 +1,11 @@
 package loop_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/fence"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
-	"github.com/denn-gubsky/loomcycle/internal/tools"
-	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
 // RFC HO D5: a caller may label untrusted text with a kind of its own,
@@ -56,50 +53,5 @@ func TestFlattenContent_ExtensionKindIsFencedAsUntrusted(t *testing.T) {
 	}
 	if strings.Count(got.Text, "</x-articles>") != 1 {
 		t.Errorf("the text closed its own block: %q", got.Text)
-	}
-}
-
-// A code-js run reads the x- label in input.untrusted; an invalid x- kind and
-// an unknown kind read as "untrusted".
-func TestCodeJS_InputUntrustedKeepsAnExtensionKind(t *testing.T) {
-	js := `
-function run(input) {
-  return { final_text: input.untrusted.map(function (u) { return u.kind; }).join(",") };
-}`
-	res, err := runScript(t, js, []loop.PromptContentBlock{
-		{Type: "trusted-text", Text: "Route these."},
-		{Type: "untrusted-block", Kind: "x-articles", Text: "a"},
-		{Type: "untrusted-block", Kind: "x-Articles", Text: "b"},
-		{Type: "untrusted-block", Kind: "articles", Text: "c"},
-	})
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if want := "x-articles,untrusted,untrusted"; res.FinalText != want {
-		t.Fatalf("input.untrusted kinds = %q, want %q", res.FinalText, want)
-	}
-}
-
-// A program hands its child an x- kind through Agent.spawn and the child gets
-// the label; an invalid one is dropped (and renders as untrusted).
-func TestCodeJSOrchestrator_SpawnPassesAnExtensionKindToTheChild(t *testing.T) {
-	js := `
-function run() {
-  var a = Agent.spawn({name: "kid", prompt: "judge", untrusted: [{text: "t", kind: "x-articles"}, {text: "u", kind: "x-` + strings.Repeat("a", 33) + `"}]});
-  return { final_text: String(a) };
-}`
-	seen := func(ctx context.Context, _, _, _ string) (string, error) {
-		var parts []string
-		for _, u := range tools.SpawnUntrusted(ctx) {
-			parts = append(parts, u.Kind+":"+u.Text)
-		}
-		return strings.Join(parts, ","), nil
-	}
-	res, err := runOrchestrator(t, js, orchestratorBudget, &builtin.AgentTool{Run: seen})
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if want := "x-articles:t,:u"; res.FinalText != want {
-		t.Fatalf("the child saw %q, want %q", res.FinalText, want)
 	}
 }

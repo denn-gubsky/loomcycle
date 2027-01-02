@@ -15,7 +15,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"sync"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -55,8 +54,10 @@ func SQLite(t testing.TB, path string) (*sqlite.Store, error) {
 }
 
 // sqliteTemplate stays open for the life of the process: the in-memory database
-// goes away with its last connection.
-var sqliteTemplate = sync.OnceValues(func() (*sqlite.Store, error) { return sqlite.Open(":memory:") })
+// goes away with its last connection. It opens as the process starts, not at the
+// first Open: a pool opened inside a synctest bubble leaves its goroutine there,
+// and the bubble then never ends.
+var sqliteTemplate, errSQLiteTemplate = sqlite.Open(":memory:")
 
 func openSQLite(path string) (*sqlite.Store, error) {
 	if path != ":memory:" {
@@ -64,9 +65,8 @@ func openSQLite(path string) (*sqlite.Store, error) {
 			return sqlite.Open(path) // a reopen keeps the rows; any other error is Open's to report
 		}
 	}
-	tmpl, err := sqliteTemplate()
-	if err != nil {
-		return nil, err
+	if errSQLiteTemplate != nil {
+		return nil, errSQLiteTemplate
 	}
-	return tmpl.Clone(context.Background(), path)
+	return sqliteTemplate.Clone(context.Background(), path)
 }
