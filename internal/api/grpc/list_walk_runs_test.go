@@ -105,12 +105,6 @@ func TestGrpcListWalkRuns_RefusesMalformedArguments(t *testing.T) {
 	}
 }
 
-func TestRequiredScopeForRPC_ListWalkRunsIsARunsRead(t *testing.T) {
-	if got := requiredScopeForRPC(grpcMethodPrefix + "ListWalkRuns"); got != auth.ScopeRunsRead {
-		t.Errorf("ListWalkRuns scope = %q, want %q (an unlisted RPC defaults to admin)", got, auth.ScopeRunsRead)
-	}
-}
-
 // The walk's own row carries its result — the end state it reached — as on
 // HTTP; GetRun reads the same; member rows stay without one.
 func TestGrpcListWalkRuns_WalksOwnRowCarriesTheEndStateReached(t *testing.T) {

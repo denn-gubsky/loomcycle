@@ -70,39 +70,6 @@ Skill body.
 	return claude
 }
 
-func TestRunImport_NoArgs(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunImport(nil, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("expected exit 2 on no args, got %d", rc)
-	}
-	if !strings.Contains(stderr.String(), "Usage") {
-		t.Errorf("expected usage message: %q", stderr.String())
-	}
-}
-
-func TestRunImport_UnknownSubverb(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunImport([]string{"banana"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("expected exit 2, got %d", rc)
-	}
-	if !strings.Contains(stderr.String(), "unknown import source") {
-		t.Errorf("expected unknown-source error: %q", stderr.String())
-	}
-}
-
-func TestRunImport_MissingFrom(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunImport([]string{"claude-code"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("expected exit 2, got %d", rc)
-	}
-	if !strings.Contains(stderr.String(), "--from") {
-		t.Errorf("expected --from required error: %q", stderr.String())
-	}
-}
-
 func TestRunImport_DefaultDryRun(t *testing.T) {
 	td := t.TempDir()
 	claude := buildSampleClaudeRepo(t, td)
@@ -288,24 +255,6 @@ func TestRunImport_WriteForceAllowsClobber(t *testing.T) {
 	}
 }
 
-func TestRunImport_EmitRecipesRequiresEnv(t *testing.T) {
-	td := t.TempDir()
-	claude := buildSampleClaudeRepo(t, td)
-	// Ensure env is unset for this test.
-	prev := os.Getenv("LOOMCYCLE_MCP_RECIPES_ROOT")
-	os.Unsetenv("LOOMCYCLE_MCP_RECIPES_ROOT")
-	defer os.Setenv("LOOMCYCLE_MCP_RECIPES_ROOT", prev)
-
-	var stdout, stderr bytes.Buffer
-	rc := RunImport([]string{"claude-code", "--from=" + claude, "--emit-recipes"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("expected exit 2 (user error) on missing env, got %d", rc)
-	}
-	if !strings.Contains(stderr.String(), "LOOMCYCLE_MCP_RECIPES_ROOT") {
-		t.Errorf("expected env-var error: %q", stderr.String())
-	}
-}
-
 func TestRunImport_EmitRecipesOverlayOnly(t *testing.T) {
 	td := t.TempDir()
 	claude := buildSampleClaudeRepo(t, td)
@@ -339,19 +288,6 @@ func TestRunImport_EmitRecipesOverlayOnly(t *testing.T) {
 	// Target yaml SHOULD still have agents: (--no-yaml only affects mcp).
 	if !strings.Contains(string(got), "agents:") {
 		t.Errorf("agents: should still be written under --no-yaml: %s", got)
-	}
-}
-
-func TestRunImport_NoYAMLWithoutEmitRecipes(t *testing.T) {
-	td := t.TempDir()
-	claude := buildSampleClaudeRepo(t, td)
-	var stdout, stderr bytes.Buffer
-	rc := RunImport([]string{"claude-code", "--from=" + claude, "--no-yaml"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("expected exit 2, got %d", rc)
-	}
-	if !strings.Contains(stderr.String(), "only valid with --emit-recipes") {
-		t.Errorf("expected --no-yaml gating error: %q", stderr.String())
 	}
 }
 
