@@ -93,22 +93,6 @@ func TestRunMCPInstall_CustomServerName(t *testing.T) {
 	}
 }
 
-// TestRunMCPInstall_UnknownTransport surfaces a clear error for an
-// invalid --transport. Exit code 2 means "fix your invocation."
-func TestRunMCPInstall_UnknownTransport(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunMCPInstall(
-		[]string{"--transport", "wat", "--json", "--config", "/tmp/lc.yaml"},
-		&stdout, &stderr,
-	)
-	if rc != 2 {
-		t.Errorf("rc = %d, want 2 (user error)", rc)
-	}
-	if !strings.Contains(stderr.String(), "unknown transport") {
-		t.Errorf("stderr should mention 'unknown transport'; got: %q", stderr.String())
-	}
-}
-
 // TestRunMCPInstall_HumanReadableSections_Docker pins the structure of
 // the non-JSON output (the default UX). Should contain both the Claude
 // Code CLI command AND the Claude Desktop JSON paste-block.

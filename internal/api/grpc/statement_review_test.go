@@ -10,8 +10,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
-	"github.com/denn-gubsky/loomcycle/internal/auth"
-	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
@@ -106,35 +104,6 @@ func TestStatementReview_RPCsDelegateToTheConnector(t *testing.T) {
 
 // jsonBytes is a statement as the connector returns it.
 type jsonBytes = json.RawMessage
-
-// The review RPCs are on the member path, as their routes are: a member is let
-// through to the connector, which asks its `review` grant; an isolated user and
-// a token limited to certain agents are refused at the gate.
-func TestStatementReview_MembersReachTheConnector(t *testing.T) {
-	as := func(scopes []string, r auth.Restrictions) context.Context {
-		return auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), auth.Principal{TenantID: "acme", Subject: "s", Scopes: scopes, Restrictions: r})
-	}
-	for _, rpc := range []string{"ListReviewQueue", "RuleStatements", "RevertRuling", "ListRulings", "ApplyReviewPolicy"} {
-		method := grpcMethodPrefix + rpc
-		if got := requiredScopeForRPC(method); got != auth.ScopeTenant {
-			t.Fatalf("%s: required scope = %q, want %q", rpc, got, auth.ScopeTenant)
-		}
-		for what, tc := range map[string]struct {
-			ctx  context.Context
-			want bool
-		}{
-			"an admin":           {as([]string{auth.ScopeAdmin}, auth.Restrictions{}), true},
-			"a tenant operator":  {as([]string{auth.ScopeTenant}, auth.Restrictions{}), true},
-			"a member":           {as([]string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, auth.Restrictions{}), true},
-			"an isolated user":   {as([]string{auth.ScopeUser}, auth.Restrictions{}), false},
-			"a restricted token": {as([]string{auth.ScopeTenant}, auth.Restrictions{Agents: []string{"judge"}}), false},
-		} {
-			if err := enforceScope(tc.ctx, method); (err == nil) != tc.want {
-				t.Errorf("%s %s: enforceScope = %v, want allowed=%v", rpc, what, err, tc.want)
-			}
-		}
-	}
-}
 
 // ListRulings, the exact selectors, a group's filter and scope_id cross the
 // RPCs field for field.

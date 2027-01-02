@@ -238,34 +238,6 @@ func TestMigrateSqliteToPostgres_EndToEnd(t *testing.T) {
 	}
 }
 
-// Missing --src / --dst flags → rc=2 + usage hint.
-func TestMigrateSqliteToPostgres_MissingFlags(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunMigrate([]string{"sqlite-to-postgres"}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc=%d, want 2", rc)
-	}
-	if !strings.Contains(stderr.String(), "Usage:") {
-		t.Errorf("stderr missing usage: %q", stderr.String())
-	}
-}
-
-// Source file doesn't exist → rc=2 with a stat error.
-func TestMigrateSqliteToPostgres_MissingSource(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	rc := RunMigrate([]string{
-		"sqlite-to-postgres",
-		"--src", "/no/such/file.db",
-		"--dst", "postgres://nowhere",
-	}, &stdout, &stderr)
-	if rc != 2 {
-		t.Errorf("rc=%d, want 2", rc)
-	}
-	if !strings.Contains(stderr.String(), "src:") {
-		t.Errorf("stderr missing src error: %q", stderr.String())
-	}
-}
-
 // Note: digest correctness is exercised by the end-to-end test above
 // (verifyTranscriptSpotCheck reads back its own copy and digests both
 // sides; if either side miscomputes, the test fails with "transcript

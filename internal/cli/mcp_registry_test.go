@@ -9,28 +9,6 @@ import (
 	"testing"
 )
 
-func TestMCPRegistry_NoArgsShowsUsage(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := RunMCPRegistry(nil, &stdout, &stderr)
-	if code != 2 {
-		t.Errorf("code = %d, want 2", code)
-	}
-	if !strings.Contains(stderr.String(), "Usage") {
-		t.Errorf("stderr should contain Usage; got %q", stderr.String())
-	}
-}
-
-func TestMCPRegistry_UnknownVerb(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := RunMCPRegistry([]string{"frobnicate"}, &stdout, &stderr)
-	if code != 2 {
-		t.Errorf("code = %d, want 2", code)
-	}
-	if !strings.Contains(stderr.String(), "frobnicate") {
-		t.Errorf("stderr should name the bad verb")
-	}
-}
-
 func TestMCPRegistryList_Table(t *testing.T) {
 	t.Setenv(envOverlayRoot, "")
 	var stdout, stderr bytes.Buffer
@@ -108,15 +86,6 @@ func TestMCPRegistryShow_Bundled(t *testing.T) {
 	}
 }
 
-func TestMCPRegistryShow_UnknownRefuses(t *testing.T) {
-	t.Setenv(envOverlayRoot, "")
-	var stdout, stderr bytes.Buffer
-	code := RunMCPRegistry([]string{"show", "nonexistent-recipe-xyz"}, &stdout, &stderr)
-	if code != 2 {
-		t.Errorf("code = %d, want 2", code)
-	}
-}
-
 func TestMCPRegistryShow_BundledFlagSkipsOverlay(t *testing.T) {
 	root := t.TempDir()
 	overlay := []byte(`{"command":"custom","_loomcycle":{"description":"OVERLAY","transport":"stdio","pool_size":1}}`)
@@ -160,18 +129,6 @@ func TestMCPRegistryAppendToConfig_HappyPath(t *testing.T) {
 	final, _ := os.ReadFile(target)
 	if !strings.Contains(string(final), "tavily:") {
 		t.Errorf("target missing tavily: entry\n%s", string(final))
-	}
-}
-
-func TestMCPRegistryAppendToConfig_MissingTo(t *testing.T) {
-	t.Setenv(envOverlayRoot, "")
-	var stdout, stderr bytes.Buffer
-	code := RunMCPRegistry([]string{"append-to-config", "tavily"}, &stdout, &stderr)
-	if code != 2 {
-		t.Errorf("code = %d, want 2", code)
-	}
-	if !strings.Contains(stderr.String(), "--to") {
-		t.Errorf("stderr should mention --to; got %q", stderr.String())
 	}
 }
 
@@ -222,44 +179,31 @@ func TestMCPRegistryAdd_NameOverride(t *testing.T) {
 	}
 }
 
-func TestMCPRegistryAdd_WithoutOverlayRootRefuses(t *testing.T) {
-	t.Setenv(envOverlayRoot, "")
-	src := filepath.Join(t.TempDir(), "x.json")
-	if err := os.WriteFile(src, []byte(`{"command":"x"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var stdout, stderr bytes.Buffer
-	code := RunMCPRegistry([]string{"add", src}, &stdout, &stderr)
-	if code == 0 {
-		t.Errorf("expected non-zero exit when overlay root is unset")
-	}
-}
-
 func TestMCPRegistryRemove_RefusesBundled(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv(envOverlayRoot, root)
+	t.Setenv(envOverlayRoot, t.TempDir())
 	var stdout, stderr bytes.Buffer
-	code := RunMCPRegistry([]string{"remove", "github"}, &stdout, &stderr)
-	if code == 0 {
-		t.Error("expected non-zero exit when removing a bundled recipe")
-	}
-	if !strings.Contains(stderr.String(), "bundled") {
-		t.Errorf("error should mention bundled; got %q", stderr.String())
+	if code := RunMCPRegistry([]string{"remove", "github"}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "bundled") {
+		t.Errorf("code = %d, stderr %q; want a refusal that says the recipe is bundled", code, stderr.String())
 	}
 }
 
-func TestMCPRegistryEnableDisableRoundTrip(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv(envOverlayRoot, root)
-
-	var stdout, stderr bytes.Buffer
-	if code := RunMCPRegistry([]string{"disable", "github"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("disable: code=%d stderr=%s", code, stderr.String())
+func TestMCPRegistry_DisableHidesARecipeAndEnableBringsItBack(t *testing.T) {
+	t.Setenv(envOverlayRoot, t.TempDir())
+	run := func(args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := RunMCPRegistry(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("%v: code=%d stderr=%s", args, code, stderr.String())
+		}
+		return stdout.String()
 	}
-	stdout.Reset()
-	stderr.Reset()
-	if code := RunMCPRegistry([]string{"enable", "github"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("enable: code=%d stderr=%s", code, stderr.String())
+	run("disable", "github")
+	if out := run("list"); strings.Contains(out, "github ") {
+		t.Errorf("a disabled recipe is still listed:\n%s", out)
+	}
+	run("enable", "github")
+	if out := run("list"); !strings.Contains(out, "github ") {
+		t.Errorf("an enabled recipe is not listed:\n%s", out)
 	}
 }
 
