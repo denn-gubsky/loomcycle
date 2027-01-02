@@ -189,8 +189,8 @@ A shared front-half runs for every request, then forks on `delivery`:
    - **bare hex** — the whole value is the hex MAC over the body, no prefix
      (Linear and many custom sources).
    Plus a **bearer** fallback (`kind: bearer`) for systems that can't sign.
-   An address whose deliveries keep failing gets `429` here instead, before its
-   body is read (see **Failed deliveries are limited**).
+   An address whose deliveries keep failing gets `429` for them instead (see
+   **Failed deliveries are limited**).
    **Events** (only when the definition lists `events` — see **Forge
    events**): a bad event header, the provider's ping, an event not listed
    and a body without the event's shape are answered here, after the
@@ -954,34 +954,37 @@ or `rejected_body`, and `WebhookDef op=get` counts refusals by reason), and so
 does the server log.
 
 **Failed deliveries are limited.** An address with **20** failed deliveries to one
-webhook within **15 minutes** is paused at that webhook for 15 minutes: it gets
-`429 {"error":"rate_limited"}` with a `Retry-After`, and nothing it sends is
-checked, a right signature included.
+webhook name within **15 minutes** is paused at that name for 15 minutes: what
+fails from it then gets `429 {"error":"rate_limited"}` with a `Retry-After`,
+instead of `404`.
 
+- **A right delivery is still accepted** from a paused address, because several
+  senders can share one (a forge's servers, a NAT, a proxy). This needs a secret
+  (`hmac` or `bearer`) of at least **16 bytes**. With a shorter one a paused
+  address gets `429` for everything until the pause ends. Use a longer secret.
 - Every `404` above counts as a failure: a wrong, missing or stale signature, a
   wrong bearer, a body over the limit, an unknown or disabled name, a team's own
   webhook while no walk of the team runs. A delivery that verified never counts,
-  nor does a `503`.
-- The count is per address **and** webhook. Other senders to the webhook, and the
-  same sender's other webhooks, are not affected. An IPv6 address counts by its
-  /64.
-- Once a webhook has had **100** failures in 15 minutes from all addresses
-  together, an address is paused at **3** instead of 20. An address that does not
-  fail is never refused.
-- A new version of a webhook definition starts at zero, and so does a name that begins to
-  take deliveries. After you correct a secret anywhere else, the sender may have
-  to wait out the 15 minutes.
+  nor does a `503`. What an address sends while paused does not prolong the pause.
+- The count is per address **and** the name in the URL, whatever the tenant in it
+  and whether or not the name takes deliveries. Other addresses are not affected.
+  An IPv6 address counts by its /64.
+- Once a name has had **100** failures in 15 minutes from all addresses together,
+  an address is paused at **3** instead of 20.
 - The admin's `/test` dry-run counts with the deliveries and answers `429` too.
 - The numbers are fixed. Each replica counts for itself, as it does for
-  `rate_limit`. A webhook with `auth.kind: none` has no such limit.
+  `rate_limit`.
 - The server log warns when an address is paused, and when a webhook reaches the
   100, with the webhook, the address and the number of failures. The delivery log
-  lists refused deliveries as `rejected_paused`. Different wrong bearers also
-  count for the auth guard, which raises its alarm for the target
+  lists a delivery refused for a short secret as `rejected_paused`; any other
+  keeps its own verdict (`rejected_sig`, `rejected_body`). Different wrong bearers
+  also count for the auth guard, which raises its alarm for the target
   `webhook:<webhook>`.
 
-Behind a reverse proxy, set `auth.trusted_proxies`. Without it every sender has the
-proxy's address, and one sender with a wrong secret pauses the webhook for all.
+Behind a reverse proxy, set `auth.trusted_proxies`. Without it the address is the
+proxy's for every sender, so one sender with a wrong secret pauses it for all: with
+a secret of 16 bytes or more only failed deliveries notice, with a shorter one every
+sender gets `429`.
 
 What an unauthenticated sender can still tell: a `503 unavailable` comes only
 from a definition that exists but whose secret does not resolve (or that asks

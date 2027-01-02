@@ -172,11 +172,7 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 	}
 	wd = wd.WithProviderDefaults() // as the receiver applies it
 	ctx := rec.withClient(r)
-	from := liveDelivery(ctx, webhookKey(owner, name), wd.DefID, wd.Auth)
-	if left := rec.failures.Paused(from); left > 0 {
-		writePaused(w, left)
-		return
-	}
+	from := deliveryFrom(ctx, r, webhookKey(owner, name))
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, rec.bodyLimit(wd)))
 	if err != nil {
@@ -198,16 +194,14 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// none + opted in → fall through to projection (would accept).
-	} else if _, verr := rec.verify(ctx, wd.Auth, owner.Static, owner.TenantID, body, r.Header.Get, from); verr != nil {
-		var paused *pausedError
-		if errors.As(verr, &paused) {
-			writePaused(w, paused.left)
-			return
-		}
+	} else if _, paused, verr := rec.verify(ctx, wd.Auth, owner.Static, owner.TenantID, body, r.Header.Get, from); verr != nil {
 		verdict := verdictRejectedSig
 		var ae *authError
 		if errors.As(verr, &ae) && ae.verdict == verdictUnresolved {
 			verdict = verdictUnresolved
+		} else if paused > 0 {
+			writeRefused(w, paused)
+			return
 		}
 		// A bad signature short-circuits: no projection preview (the body is
 		// unauthenticated). would_accept=false, empty preview.

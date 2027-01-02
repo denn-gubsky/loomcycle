@@ -57,20 +57,18 @@ func (rec *Receiver) handleTeam(w http.ResponseWriter, r *http.Request) {
 	//    unauthenticated caller nothing a WebhookDef's would not.
 	hook, ok := rec.teamHooks.ResolveTeamWebhook(ctx, tenant, team, name)
 	if !ok {
-		rec.refuseAbsent(ctx, w, r, span, "", "rejected_unknown")
+		rec.readDelivery(w, r, 0) // read as a live hook's would be
+		rec.refuseUnread(ctx, w, span, "", "rejected_unknown", deliveryFrom(ctx, r, ""))
 		return
 	}
 	whKey := teamWebhookKey(tenant, team, name)
-	from := liveDelivery(ctx, whKey, "", hook.Auth)
-	if rec.refusePaused(w, span, "", rec.failures.Paused(from)) {
-		return
-	}
+	from := deliveryFrom(ctx, r, whKey)
 
 	// 2. The raw body, under the receiver's default limit; a body over it is
 	//    answered as an unknown name, unauthenticated as it is.
 	body, bodyOK := rec.readDelivery(w, r, min(int64(defaultBodySizeLimitBytes), rec.requestCap()))
 	if !bodyOK {
-		rec.refuseUnverified(ctx, w, span, "", "rejected_body", from)
+		rec.refuseUnread(ctx, w, span, "", "rejected_body", from)
 		return
 	}
 

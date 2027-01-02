@@ -20,44 +20,62 @@ func testDeliveries() (*Deliveries, *fakeClock) {
 }
 
 // fails records n failures and returns the last.
-func fails(t *testing.T, l *Deliveries, x Delivery, n int) (f Failure) {
-	t.Helper()
-	for i := range n {
-		c, left := l.Begin(context.Background(), x)
-		if c == nil {
-			t.Fatalf("%+v: refused for %v after %d failures", x, left, i)
-		}
-		f = c.Failed()
+func fails(l *Deliveries, x Delivery, n int) (f Failure) {
+	for range n {
+		f = l.Begin(context.Background(), x).Failed()
 	}
 	return f
 }
 
-func TestDeliveries_PausesTheAddressThatFailsAtThatWebhookAlone(t *testing.T) {
-	for _, live := range []bool{true, false} {
-		l, clock := testDeliveries()
-		x := Delivery{Webhook: "acme:gh", Live: live, Source: "203.0.113.7"}
-		if f := fails(t, l, x, FailureLimit-1); f.Paused != 0 || l.Paused(x) != 0 {
-			t.Errorf("live=%v: paused below the limit", live)
+// paused is how long x's address is paused.
+func paused(l *Deliveries, x Delivery) time.Duration {
+	c := l.Begin(context.Background(), x)
+	defer c.Done()
+	return c.Paused
+}
+
+func TestDeliveries_PausesTheAddressThatFailsAtThatNameAlone(t *testing.T) {
+	l, clock := testDeliveries()
+	x := Delivery{Name: "gh", Webhook: "acme:gh", Source: "203.0.113.7"}
+	if f := fails(l, x, FailureLimit-1); f.Paused != 0 || paused(l, x) != 0 {
+		t.Error("paused below the limit")
+	}
+	if f := fails(l, x, 1); f.Paused != FailureWindow || paused(l, x) != FailureWindow {
+		t.Errorf("at the limit paused for %v, want %v", paused(l, x), FailureWindow)
+	}
+	for name, other := range map[string]Delivery{
+		"another address": {Name: x.Name, Webhook: x.Webhook, Source: "203.0.113.8"},
+		"another name":    {Name: "gl", Webhook: x.Webhook, Source: x.Source},
+		"no address":      {Name: x.Name, Webhook: x.Webhook},
+	} {
+		if paused(l, other) != 0 {
+			t.Errorf("%s is paused too", name)
 		}
-		if f := fails(t, l, x, 1); f.Paused != FailureWindow || l.Paused(x) != FailureWindow {
-			t.Errorf("live=%v: at the limit paused for %v, want %v", live, l.Paused(x), FailureWindow)
-		}
-		if c, left := l.Begin(context.Background(), x); c != nil || left != FailureWindow {
-			t.Errorf("live=%v: a paused address is verified (left %v)", live, left)
-		}
-		for name, other := range map[string]Delivery{
-			"another address":              {Webhook: x.Webhook, Live: live, Source: "203.0.113.8"},
-			"another webhook":              {Webhook: "beta:gh", Live: live, Source: x.Source},
-			"the name once it is not that": {Webhook: x.Webhook, Live: !live, Source: x.Source},
-			"no address":                   {Webhook: x.Webhook, Live: live},
-		} {
-			if c, _ := l.Begin(context.Background(), other); c == nil {
-				t.Errorf("live=%v: %s is refused too", live, name)
+	}
+	// What the address sends while paused does not prolong it.
+	clock.t = clock.t.Add(FailureWindow - time.Second)
+	fails(l, x, FailureLimit)
+	clock.t = clock.t.Add(time.Second)
+	if left := paused(l, x); left != 0 {
+		t.Errorf("still paused for %v after the window", left)
+	}
+}
+
+// The pause must not tell a name that reaches a webhook from one that does not.
+func TestDeliveries_LimitsANameAlikeWhateverItReaches(t *testing.T) {
+	for _, webhook := range []string{"", "static::gh", "acme:gh"} {
+		l, _ := testDeliveries()
+		for i := range FailureLimit {
+			reached := ""
+			if i%2 == 0 {
+				reached = webhook
 			}
+			fails(l, Delivery{Name: "gh", Webhook: reached, Source: "203.0.113.7"}, 1)
 		}
-		clock.t = clock.t.Add(FailureWindow)
-		if left := l.Paused(x); left != 0 {
-			t.Errorf("live=%v: still paused for %v after the window", live, left)
+		for _, reached := range []string{"", webhook} {
+			if paused(l, Delivery{Name: "gh", Webhook: reached, Source: "203.0.113.7"}) == 0 {
+				t.Errorf("failures at %q: a delivery that reaches %q is not paused", webhook, reached)
+			}
 		}
 	}
 }
@@ -66,114 +84,107 @@ func TestDeliveries_PausesTheAddressThatFailsAtThatWebhookAlone(t *testing.T) {
 func TestDeliveries_TakesAnIPv6AddressByItsNetwork(t *testing.T) {
 	l, _ := testDeliveries()
 	for i := range FailureLimit {
-		fails(t, l, Delivery{Webhook: "w", Live: true, Source: fmt.Sprintf("2001:db8::%x", i+1)}, 1)
+		fails(l, Delivery{Name: "w", Source: fmt.Sprintf("2001:db8::%x", i+1)}, 1)
 	}
-	if l.Paused(Delivery{Webhook: "w", Live: true, Source: "2001:db8::ffff"}) == 0 {
+	if paused(l, Delivery{Name: "w", Source: "2001:db8::ffff"}) == 0 {
 		t.Error("addresses of one /64 are counted apart")
 	}
 }
 
-// Failures from many addresses lower what each may fail, and refuse no address
+// Failures from many addresses lower what each may fail, and pause no address
 // that has not failed since.
 func TestDeliveries_ManyFailingAddressesPauseOnlyThemselves(t *testing.T) {
 	l, _ := testDeliveries()
 	at := func(i int) Delivery {
-		return Delivery{Webhook: "w", Live: true, Source: fmt.Sprintf("10.0.%d.%d", i/250, i%250)}
+		return Delivery{Name: "w", Source: fmt.Sprintf("10.0.%d.%d", i/250, i%250)}
 	}
-	earlier := Delivery{Webhook: "w", Live: true, Source: "192.0.2.1"}
-	fails(t, l, earlier, DeliveryLimitInAttack)
+	earlier := Delivery{Name: "w", Source: "192.0.2.1"}
+	fails(l, earlier, DeliveryLimitInAttack)
 	for i := range DeliveryAttack {
-		fails(t, l, at(i), 1)
+		fails(l, at(i), 1)
 	}
-	if l.Paused(earlier) != 0 {
+	if paused(l, earlier) != 0 || paused(l, Delivery{Name: "w", Source: "192.0.2.2"}) != 0 {
 		t.Error("an address was paused by failures of others")
 	}
-	if c, _ := l.Begin(context.Background(), Delivery{Webhook: "w", Live: true, Source: "192.0.2.2"}); c == nil {
-		t.Error("an address that never failed is refused")
-	}
-	if f := fails(t, l, at(1000), DeliveryLimitInAttack); f.Paused == 0 {
+	if f := fails(l, at(1000), DeliveryLimitInAttack); f.Paused == 0 {
 		t.Errorf("a new address may fail more than %d times", DeliveryLimitInAttack)
 	}
-	if f := fails(t, l, Delivery{Webhook: "other", Live: true, Source: "192.0.2.3"}, DeliveryLimitInAttack); f.Paused != 0 {
-		t.Error("another webhook's limit was lowered")
+	if f := fails(l, Delivery{Name: "other", Source: "192.0.2.3"}, DeliveryLimitInAttack); f.Paused != 0 {
+		t.Error("another name's limit was lowered")
 	}
 }
 
-func TestDeliveries_TellsTheOperatorAFewTimesPerWebhookAndWindow(t *testing.T) {
-	l, _ := testDeliveries()
-	told := 0
-	for i := range 500 {
-		x := Delivery{Webhook: "w", Live: true, Source: fmt.Sprintf("10.0.%d.%d", i/250, i%250)}
-		for l.Paused(x) == 0 {
-			if fails(t, l, x, 1).Notable() {
-				told++
+func TestDeliveries_TellsTheOperatorOfWebhooksAFewTimes(t *testing.T) {
+	for webhook, most := range map[string]int{"acme:w": DeliveryAttack/FailureLimit + 1, "": 0} {
+		l, _ := testDeliveries()
+		told := 0
+		for i := range 500 {
+			for range FailureLimit {
+				if fails(l, Delivery{Name: "w", Webhook: webhook, Source: fmt.Sprintf("10.0.%d.%d", i/250, i%250)}, 1).Notable() {
+					told++
+				}
 			}
 		}
-	}
-	if most := DeliveryAttack/FailureLimit + 1; told == 0 || told > most {
-		t.Errorf("told %d times, want 1 to %d", told, most)
+		if told > most || most > 0 && told == 0 {
+			t.Errorf("webhook %q: told %d times, want at most %d", webhook, told, most)
+		}
 	}
 }
 
 func TestDeliveries_MemoryStaysBoundedUnderMadeUpNames(t *testing.T) {
 	l, _ := testDeliveries()
-	real := Delivery{Webhook: "w", Live: true, Source: "203.0.113.7"}
-	fails(t, l, real, FailureLimit-1)
 	for i := range pausedMax + 500 {
-		fails(t, l, Delivery{Webhook: fmt.Sprint(i, strings.Repeat("x", 100)), Source: real.Source}, 1)
+		fails(l, Delivery{Name: fmt.Sprint(i, strings.Repeat("x", 100)), Source: "203.0.113.7"}, 1)
 	}
-	if n := len(l.absent.failed); n > pausedMax {
+	if n := len(l.g.failed); n > pausedMax {
 		t.Errorf("%d counts are kept, want at most %d", n, pausedMax)
 	}
-	for k := range l.absent.failed {
+	for k := range l.g.failed {
 		if len(k) != 32 {
 			t.Fatalf("a key of %d bytes is kept", len(k))
 		}
 	}
-	if n := len(l.absent.checking) + len(l.live.checking); n != 0 {
+	if n := len(l.g.checking); n != 0 {
 		t.Errorf("%d checks are still held", n)
-	}
-	// The count of the real webhook was not pushed out.
-	if f := fails(t, l, real, 1); f.Paused == 0 {
-		t.Error("made-up names reset the count of a real webhook")
 	}
 }
 
-// Deliveries that arrive together are not all verified before the first failure
-// counts.
-func TestDeliveries_ABurstIsNotVerifiedWhole(t *testing.T) {
+// Of deliveries that arrive together, only so many are checked before the first
+// failure counts, and one of them pauses the address.
+func TestDeliveries_ABurstIsNotCheckedWholeBeforeThePause(t *testing.T) {
 	l, _ := testDeliveries()
-	x := Delivery{Webhook: "w", Live: true, Source: "203.0.113.7"}
-	var verified atomic.Int64
+	var unpaused, pauses atomic.Int64
 	var wg sync.WaitGroup
 	for range 300 {
 		wg.Go(func() {
-			if c, _ := l.Begin(context.Background(), x); c != nil {
-				verified.Add(1)
-				time.Sleep(time.Millisecond)
-				c.Failed()
+			c := l.Begin(context.Background(), Delivery{Name: "w", Source: "203.0.113.7"})
+			if c.Paused == 0 {
+				unpaused.Add(1)
+			}
+			time.Sleep(time.Millisecond)
+			if c.Failed().Paused > 0 {
+				pauses.Add(1)
 			}
 		})
 	}
 	wg.Wait()
-	if most := int64(FailureLimit - 1 + maxChecking); verified.Load() > most {
-		t.Errorf("%d verified, want at most %d", verified.Load(), most)
+	if most := int64(FailureLimit - 1 + maxChecking); unpaused.Load() > most {
+		t.Errorf("%d checked before the pause, want at most %d", unpaused.Load(), most)
+	}
+	if pauses.Load() == 0 {
+		t.Error("the address was not paused")
 	}
 }
 
-// A caller that answers by left must not take a check that never began for one
-// that passed.
-func TestDeliveries_ACallerGoneWhileWaitingIsRefused(t *testing.T) {
+func TestDeliveries_ACallerGoneWhileWaitingIsNotChecked(t *testing.T) {
 	l, _ := testDeliveries()
-	x := Delivery{Webhook: "w", Live: true, Source: "203.0.113.7"}
+	x := Delivery{Name: "w", Source: "203.0.113.7"}
 	for range maxChecking {
-		if c, _ := l.Begin(context.Background(), x); c == nil {
-			t.Fatal("refused with no failure")
-		}
+		l.Begin(context.Background(), x)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if c, left := l.Begin(ctx, x); c != nil || left <= 0 {
-		t.Errorf("check %v, left %v; want none and a time", c, left)
+	if c := l.Begin(ctx, x); c != nil {
+		t.Error("a check began with no place")
 	}
 }

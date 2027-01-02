@@ -2,7 +2,7 @@ package webhook
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -16,93 +16,83 @@ import (
 
 // The limit on deliveries that fail verification (authguard.Deliveries). The
 // definition's own rate_limit counts only deliveries that passed it. An address
-// that fails too often at a webhook gets 429 there, before its body is read and
-// before a secret is resolved or compared.
+// that fails too often at a name is paused there, and what fails from it then
+// gets 429 in place of 404.
 //
-// Every refusal an unauthenticated sender gets as 404 counts, and a name that
-// takes no deliveries has the same limit as one that does, so that a 429 on a
-// name does not say that it exists.
+// A right delivery still gets through, because the address may be one that many
+// senders share. The exception is a webhook with a short secret
+// (minPausedSecret), where the limit has to hold for every delivery.
+//
+// A sender must not learn from the limit which names exist. So every refusal
+// that is answered 404 counts, by the name in the URL alone; a pause does not
+// shorten a refusal's work; and nothing about the definition ends it.
 
-// verdictRejectedPaused is a delivery refused unverified: its address failed too
-// often at the webhook.
+// minPausedSecret is the length in bytes from which a secret is checked for a
+// paused address too: 16 bytes, even of hex (64 bits), need no limit on tries.
+const minPausedSecret = 16
+
+// verdictRejectedPaused is a delivery refused unchecked: its address is paused
+// at a webhook with a short secret.
 const verdictRejectedPaused = "rejected_paused"
 
-// pausedError is verify's refusal to check a delivery from a paused address.
-type pausedError struct{ left time.Duration }
+// errPausedUnchecked is verify's answer for such a delivery.
+var errPausedUnchecked = errors.New("too many failed deliveries from this address")
 
-func (e *pausedError) Error() string {
-	return fmt.Sprintf("too many failed deliveries from this address; paused for %s", e.left)
-}
-
-// liveDelivery is what a failure at a webhook that takes deliveries is counted
-// by. whKey, not the requested URL: every tenant prefix that falls through to a
-// shared webhook reaches the same secret. With defID a new version starts at
-// zero, so a repaired definition works at once. A webhook without
-// authentication has no failures to limit.
-func liveDelivery(ctx context.Context, whKey, defID string, a config.WebhookAuth) authguard.Delivery {
-	if strings.EqualFold(strings.TrimSpace(a.Kind), "none") {
-		return authguard.Delivery{}
+// deliveryFrom is what a failure of r is counted by. ctx is withClient's. whKey
+// is the webhook that r reached, "" for none.
+func deliveryFrom(ctx context.Context, r *http.Request, whKey string) authguard.Delivery {
+	name := "webhook/" + r.PathValue("name")
+	if team := r.PathValue("team"); team != "" {
+		name = "team/" + team + "/" + r.PathValue("name")
 	}
-	return authguard.Delivery{Webhook: whKey + "\x00" + defID, Live: true, Source: clientAddr(ctx)}
-}
-
-// clientAddr is the client address withClient put in ctx, "" when there is none.
-func clientAddr(ctx context.Context) string {
+	from := authguard.Delivery{Name: name, Webhook: whKey}
 	if ip := authz.SourceIPFrom(ctx); ip != nil {
-		return ip.String()
+		from.Source = ip.String()
 	}
-	return ""
+	return from
 }
 
-// refuseAbsent answers a delivery to a name that takes none: unknown, or whKey's
-// inert definition. ctx is withClient's.
-func (rec *Receiver) refuseAbsent(ctx context.Context, w http.ResponseWriter, r *http.Request, span trace.Span, whKey, verdict string) {
-	from := authguard.Delivery{Webhook: r.URL.Path, Source: clientAddr(ctx)}
-	if rec.refusePaused(w, span, whKey, rec.failures.Paused(from)) {
-		return
+// pausedSecrets is the secrets that a paused address may be checked against.
+func pausedSecrets(secrets []string) []string {
+	var long []string
+	for _, s := range secrets {
+		if len(s) >= minPausedSecret {
+			long = append(long, s)
+		}
 	}
-	rec.readDelivery(w, r, 0) // read as a live webhook's would be
-	rec.refuseUnverified(ctx, w, span, whKey, verdict, from)
+	return long
 }
 
-// refuseUnverified counts a delivery that could not be verified at all, and
-// answers it as an unknown name.
-func (rec *Receiver) refuseUnverified(ctx context.Context, w http.ResponseWriter, span trace.Span, whKey, verdict string, from authguard.Delivery) {
-	check, left := rec.failures.Begin(ctx, from)
-	if check == nil {
-		rec.refusePaused(w, span, whKey, left)
-		return
+// refuseUnread counts and answers a delivery that readDelivery did not keep: to
+// a name that takes none, or with a body over the limit.
+func (rec *Receiver) refuseUnread(ctx context.Context, w http.ResponseWriter, span trace.Span, whKey, verdict string, from authguard.Delivery) {
+	var paused time.Duration
+	if check := rec.failures.Begin(ctx, from); check != nil {
+		paused = check.Paused
+		rec.noteFailure(check.Failed(), from)
 	}
-	rec.noteFailure(check.Failed(), from)
 	rec.finish(span, whKey, "", verdict, "")
+	writeRefused(w, paused)
+}
+
+// writeRefused answers a delivery that did not verify: as an unknown name, or
+// 429 from an address that was paused before it. Retry-After is rounded up: a
+// sender that waits for it finds the pause over.
+func writeRefused(w http.ResponseWriter, paused time.Duration) {
+	if paused > 0 {
+		writeRetryAfter(w, paused+time.Second-1)
+		return
+	}
 	writeUnknownWebhook(w)
 }
 
-// refusePaused answers 429 when left, how long the address stays paused, is not
-// 0, and reports whether it did.
-func (rec *Receiver) refusePaused(w http.ResponseWriter, span trace.Span, whKey string, left time.Duration) bool {
-	if left <= 0 {
-		return false
-	}
-	rec.finish(span, whKey, "", verdictRejectedPaused, "")
-	writePaused(w, left)
-	return true
-}
-
-// writePaused is the rate limit's own answer. Retry-After is rounded up: a
-// sender that waits for it finds the pause over.
-func writePaused(w http.ResponseWriter, left time.Duration) {
-	writeRetryAfter(w, left+time.Second-1)
-}
-
-// noteFailure warns of a failure the operator should hear of. A made-up name is
-// not worth a line, and would let anyone write to the log at will.
+// noteFailure warns of a failure the operator should hear of.
 func (rec *Receiver) noteFailure(f authguard.Failure, from authguard.Delivery) {
-	if !from.Live || !f.Notable() {
+	if !f.Notable() {
 		return
 	}
-	rec.logger.Warn("webhook: many deliveries fail verification; an address that keeps failing gets 429 without being checked. Check the secret on both sides",
-		"webhook", webhookOf(from), "source", from.Source, "failures", f.Total, "window", authguard.FailureWindow.String(), "paused_for", f.Paused.String())
+	rec.logger.Warn("webhook: many deliveries fail verification; an address that keeps failing gets 429 for its failed ones, and for all when the secret is shorter than 16 bytes. Check the secret on both sides",
+		"webhook", from.Webhook, "source", from.Source, "failures", f.Total, "window", authguard.FailureWindow.String(), "paused_for", f.Paused.String())
 }
 
 // sawWrongBearer tells the server's search for guessing spread over many
@@ -114,13 +104,6 @@ func (rec *Receiver) sawWrongBearer(a config.WebhookAuth, headerGet func(string)
 		return
 	}
 	got, prefix := presentedBearer(a, headerGet)
-	rec.saw(authguard.Sighting{Surface: authguard.SurfaceWebhook, Target: authguard.WebhookTarget(webhookOf(from)),
+	rec.saw(authguard.Sighting{Surface: authguard.SurfaceWebhook, Target: authguard.WebhookTarget(from.Webhook),
 		Source: from.Source, Credential: strings.TrimPrefix(got, prefix), Result: authguard.Wrong})
-}
-
-// webhookOf is the webhook's key (webhookKey, teamWebhookKey), which holds its
-// tenant, without the version.
-func webhookOf(from authguard.Delivery) string {
-	key, _, _ := strings.Cut(from.Webhook, "\x00")
-	return key
 }

@@ -376,7 +376,8 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 	wd, owner, ok := lookup.ResolveWebhook(ctx, rec.store, rec.cfg, tenant, name)
 	if !ok {
 		// No def, no ring: see recordDelivery.
-		rec.refuseAbsent(ctx, w, r, span, "", "rejected_unknown")
+		rec.readDelivery(w, r, 0)
+		rec.refuseUnread(ctx, w, span, "", "rejected_unknown", deliveryFrom(ctx, r, ""))
 		return
 	}
 	whKey := webhookKey(owner, name)
@@ -384,17 +385,15 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 		// A disabled Def is addressable but inert. 404 (not 403) so a
 		// disabled webhook is indistinguishable from a never-registered one
 		// to an external caller — no enumeration signal.
-		rec.refuseAbsent(ctx, w, r, span, whKey, "rejected_disabled")
+		rec.readDelivery(w, r, 0)
+		rec.refuseUnread(ctx, w, span, whKey, "rejected_disabled", deliveryFrom(ctx, r, ""))
 		return
 	}
 	// A provider preset fills the headers and auth kind the definition
 	// leaves empty — here, when the delivery is handled, so the stored
 	// definition keeps what its author wrote.
 	wd = wd.WithProviderDefaults()
-	from := liveDelivery(ctx, whKey, wd.DefID, wd.Auth)
-	if rec.refusePaused(w, span, whKey, rec.failures.Paused(from)) {
-		return
-	}
+	from := deliveryFrom(ctx, r, whKey)
 
 	// 2. Read the raw body under the Def's own size limit. Raw bytes are what
 	//    the signature is verified against — we never re-serialize. A body it
@@ -403,7 +402,7 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 	body, bodyOK := rec.readDelivery(w, r, rec.bodyLimit(wd))
 	if !bodyOK {
 		rec.logger.Warn("webhook: body unreadable or over its byte limit", "webhook", name, "limit_bytes", rec.bodyLimit(wd))
-		rec.refuseUnverified(ctx, w, span, whKey, "rejected_body", from)
+		rec.refuseUnread(ctx, w, span, whKey, "rejected_body", from)
 		return
 	}
 
@@ -642,12 +641,7 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 			return false
 		}
 		rec.logger.Warn("webhook: accepted UNAUTHENTICATED delivery (auth.kind=none)", "webhook", name)
-	} else if passes, verr := rec.verify(r.Context(), a, static, tenant, body, r.Header.Get, from); verr != nil {
-		var paused *pausedError
-		if errors.As(verr, &paused) {
-			rec.refusePaused(w, span, whKey, paused.left)
-			return false
-		}
+	} else if passes, paused, verr := rec.verify(r.Context(), a, static, tenant, body, r.Header.Get, from); verr != nil {
 		var ae *authError
 		if errors.As(verr, &ae) && ae.verdict == verdictUnresolved {
 			// Config-side failure (secret not allowlisted / unset / no such
@@ -663,40 +657,52 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 		// the same 404 as an unknown or disabled name, so the answer does
 		// not tell a caller that the name exists (RFC ES #4). The ring and
 		// the log keep the real verdict for the operator. The same work, too:
-		// topped up to refusalMACPasses over the body (RFC EU, Part C).
+		// topped up to refusalMACPasses over the body (RFC EU, Part C). From an
+		// address paused for its failures, 429 for both.
 		if extra := refusalMACPasses - passes; extra > 0 {
 			_, _ = refusalMACs(extra).Write(body)
 			passes += extra
 		}
 		rec.noteRefusalMACs(passes)
-		rec.finish(span, whKey, "", verdictRejectedSig, "")
-		rec.logger.Warn("webhook: signature rejected", "webhook", name)
-		writeUnknownWebhook(w)
+		verdict := verdictRejectedSig
+		if errors.Is(verr, errPausedUnchecked) {
+			verdict = verdictRejectedPaused
+		}
+		rec.finish(span, whKey, "", verdict, "")
+		rec.logger.Warn("webhook: signature rejected", "webhook", name, "verdict", verdict)
+		writeRefused(w, paused)
 		return false
 	}
 	return true
 }
 
 // verify resolves auth's secrets and checks the request against them. It
-// returns how many MAC passes over the body the check made. Every check of a
-// presented secret goes through here, so each is under the limit on failures: a
-// *pausedError means that nothing was resolved or compared.
-func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bool, tenant string, body []byte, headerGet func(string) string, from authguard.Delivery) (int, error) {
-	check, left := rec.failures.Begin(ctx, from)
+// returns how many MAC passes over the body the check made, and how long the
+// address was already paused for its failures. Every check of a presented secret
+// goes through here, so that each is under the limit on failures.
+func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bool, tenant string, body []byte, headerGet func(string) string, from authguard.Delivery) (passes int, paused time.Duration, err error) {
+	check := rec.failures.Begin(ctx, from)
 	if check == nil {
-		return 0, &pausedError{left: left}
+		return 0, 0, errPausedUnchecked // the sender has gone
 	}
 	defer check.Done()
 	secrets, err := verificationSecrets(ctx, a, static, tenant, rec.creds, rec.envAllowlist, rec.getenv, rec.logger)
 	if err != nil {
-		return 0, err
+		return 0, check.Paused, err
 	}
-	passes, err := verifySignatureCounted(a, secrets, body, headerGet, rec.now)
+	if check.Paused > 0 {
+		if secrets = pausedSecrets(secrets); len(secrets) == 0 {
+			return 0, check.Paused, errPausedUnchecked
+		}
+	}
+	passes, err = verifySignatureCounted(a, secrets, body, headerGet, rec.now)
 	if errors.Is(err, errSignatureMismatch) {
 		rec.noteFailure(check.Failed(), from)
-		rec.sawWrongBearer(a, headerGet, from)
+		if check.Paused == 0 { // a paused address is known already
+			rec.sawWrongBearer(a, headerGet, from)
+		}
 	}
-	return passes, err
+	return passes, check.Paused, err
 }
 
 // replayAck answers a delivery already accepted — the idempotent re-send
