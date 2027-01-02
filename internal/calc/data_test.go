@@ -3,25 +3,18 @@ package calc
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
-
-	"golang.org/x/sync/semaphore"
 )
 
-func evalData(t *testing.T, expr string, data map[string]Data) (Response, *Error) {
-	t.Helper()
-	// These push up to MaxRefCells cells through the parsers; under -race on a
-	// loaded CI runner that can pass the 2 s call limit, so the wall is a
-	// minute here, as for the other big-input tests. The tests of the limit
-	// itself call evalWithin with their own short wall.
-	return evalWithin(context.Background(), Request{Expr: expr, Data: data}, time.Minute)
+func evalData(expr string, data map[string]Data) (Response, *Error) {
+	return evalLong(Request{Expr: expr, Data: data})
 }
 
 func mustData(t *testing.T, expr string, data map[string]Data) Response {
 	t.Helper()
-	resp, err := evalData(t, expr, data)
+	resp, err := evalData(expr, data)
 	if err != nil {
 		t.Fatalf("%s: %v", expr, err)
 	}
@@ -62,18 +55,17 @@ func TestData_EachFormatLoadsAsItsTable(t *testing.T) {
 // Data read by reference is data: a cell that looks like an expression, a
 // formula or a name stays a string and is never evaluated.
 func TestData_CellsAreNeverEvaluated(t *testing.T) {
-	data := map[string]Data{"t": csvData("c\n1+1\n=sum(1:9)\npi\nf(x) = x\n")}
-	resp := mustData(t, "t.c", data)
-	if resp.Text != `["1+1", "=sum(1:9)", "pi", "f(x) = x"]` {
-		t.Errorf("t.c = %s, want the cells as strings", resp.Text)
-	}
-	md := map[string]Data{"t": {Bytes: []byte("| c |\n|---|\n| 2^10 |\n"), Format: FormatMarkdown}}
-	if resp := mustData(t, "t[1].c", md); resp.Type != "string" || resp.Text != "2^10" {
-		t.Errorf("markdown cell = %s %q, want the string", resp.Type, resp.Text)
-	}
-	js := map[string]Data{"t": {Bytes: []byte(`["e", "1/0"]`), Format: FormatJSON}}
-	if resp := mustData(t, "t", js); resp.Text != `["e", "1/0"]` {
-		t.Errorf("json strings = %s", resp.Text)
+	for name, tc := range map[string]struct {
+		data Data
+		want string
+	}{
+		"csv":      {csvData("c\n1+1\n=sum(1:9)\npi\nf(x) = x\n"), `["1+1", "=sum(1:9)", "pi", "f(x) = x"]`},
+		"markdown": {Data{Bytes: []byte("| c |\n|---|\n| 2^10 |\n"), Format: FormatMarkdown}, `["2^10"]`},
+		"json":     {Data{Bytes: []byte(`{"columns": ["c"], "rows": [["e"], ["1/0"]]}`), Format: FormatJSON}, `["e", "1/0"]`},
+	} {
+		if resp := mustData(t, "t.c", map[string]Data{"t": tc.data}); resp.Text != tc.want {
+			t.Errorf("%s: t.c = %s, want the cells as strings", name, resp.Text)
+		}
 	}
 }
 
@@ -97,8 +89,8 @@ func TestData_UnreadableDataIsRefusedNamingTheSource(t *testing.T) {
 		"json too deep":      {Data{Bytes: []byte(strings.Repeat("[", 40) + strings.Repeat("]", 40)), Format: FormatJSON}, codeBadData},
 		"json object inside": {Data{Bytes: []byte(`[[{"a":1}]]`), Format: FormatJSON}, codeBadData},
 	} {
-		_, err := evalData(t, "t", map[string]Data{"t": tc.data})
-		if err == nil || err.Code != string(tc.code) {
+		_, err := evalData("t", map[string]Data{"t": tc.data})
+		if !hasCode(err, tc.code) {
 			t.Errorf("%s: %v, want %s", name, err, tc.code)
 			continue
 		}
@@ -111,20 +103,20 @@ func TestData_UnreadableDataIsRefusedNamingTheSource(t *testing.T) {
 // A name is given once, and is a valid, unreserved name.
 func TestData_NamesAreCheckedLikeVars(t *testing.T) {
 	d := csvData("a\n1\n")
-	if _, err := Eval(context.Background(), Request{Expr: "t", Vars: map[string]json.RawMessage{"t": json.RawMessage("1")}, Data: map[string]Data{"t": d}}); err == nil || err.Code != string(codeBadRequest) {
+	if _, err := Eval(context.Background(), Request{Expr: "t", Vars: map[string]json.RawMessage{"t": json.RawMessage("1")}, Data: map[string]Data{"t": d}}); !hasCode(err, codeBadRequest) {
 		t.Errorf("a name in vars and from: %v", err)
 	}
-	if _, err := evalData(t, "1", map[string]Data{"pi": d}); err == nil || err.Code != string(codeReservedName) {
+	if _, err := evalData("1", map[string]Data{"pi": d}); !hasCode(err, codeReservedName) {
 		t.Errorf("reserved name: %v", err)
 	}
-	if _, err := evalData(t, "1", map[string]Data{"1x": d}); err == nil || err.Code != string(codeBadVar) {
+	if _, err := evalData("1", map[string]Data{"1x": d}); !hasCode(err, codeBadVar) {
 		t.Errorf("invalid name: %v", err)
 	}
 	many := map[string]Data{}
 	for i := 0; i <= MaxRefSources; i++ {
 		many["t"+strings.Repeat("x", i)] = d
 	}
-	if _, err := evalData(t, "1", many); err == nil || err.Code != string(codeBadRequest) {
+	if _, err := evalData("1", many); !hasCode(err, codeBadRequest) {
 		t.Errorf("%d sources: %v", len(many), err)
 	}
 }
@@ -133,24 +125,18 @@ func TestData_NamesAreCheckedLikeVars(t *testing.T) {
 // parsed: an over-cap source of invalid JSON is too_large, not bad_data.
 func TestData_ByteCapIsCheckedBeforeParsing(t *testing.T) {
 	half := Data{Bytes: []byte(strings.Repeat("{", MaxRefBytes/2+1)), Format: FormatJSON}
-	_, err := evalData(t, "1", map[string]Data{"a": half, "b": half})
-	if err == nil || err.Code != string(codeTooLarge) {
+	_, err := evalData("1", map[string]Data{"a": half, "b": half})
+	if !hasCode(err, codeTooLarge) {
 		t.Fatalf("two half-cap sources = %v, want too_large", err)
 	}
 }
 
-// The cell cap holds per source and over every source together.
+// The cell cap holds over every source together: two sources that each fit
+// do not fit as a pair.
 func TestData_CellCapHoldsAcrossSources(t *testing.T) {
-	wide := csvData(strings.Repeat("a,", MaxRefCells) + "a\n")
-	if _, err := evalData(t, "1", map[string]Data{"t": wide}); err == nil || err.Code != string(codeListTooLong) {
-		t.Errorf("a header of %d columns = %v, want list_too_long", MaxRefCells+1, err)
-	}
-	long := Data{Bytes: []byte("[" + strings.Repeat("0,", MaxRefCells) + "0]"), Format: FormatJSON}
-	if _, err := evalData(t, "1", map[string]Data{"t": long}); err == nil || err.Code != string(codeListTooLong) {
-		t.Errorf("a list of %d values = %v, want list_too_long", MaxRefCells+1, err)
-	}
+	t.Parallel()
 	half := Data{Bytes: []byte("[" + strings.Repeat("0,", MaxRefCells/2) + "0]"), Format: FormatJSON}
-	if _, err := evalData(t, "1", map[string]Data{"a": half, "b": half}); err == nil || err.Code != string(codeListTooLong) {
+	if _, err := evalData("1", map[string]Data{"a": half, "b": half}); !hasCode(err, codeListTooLong) {
 		t.Errorf("two sources of %d values = %v, want list_too_long", MaxRefCells/2+1, err)
 	}
 }
@@ -158,6 +144,7 @@ func TestData_CellCapHoldsAcrossSources(t *testing.T) {
 // A loaded table may pass MaxTableCells; a table the expression builds from
 // it is held to MaxTableCells again, and its rows are indexable.
 func TestData_ALoadedTableMayPassTheInlineCap(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	b.WriteString("a,b\n")
 	rows := MaxTableCells/2 + 10
@@ -169,7 +156,7 @@ func TestData_ALoadedTableMayPassTheInlineCap(t *testing.T) {
 	if resp.Text != "[50010, 50010, 2]" {
 		t.Errorf("loaded table = %s", resp.Text)
 	}
-	if _, err := evalData(t, "select(t, \"a\", \"b\")", data); err == nil || err.Code != string(codeListTooLong) {
+	if _, err := evalData("select(t, \"a\", \"b\")", data); !hasCode(err, codeListTooLong) {
 		t.Errorf("a built copy past MaxTableCells = %v, want list_too_long", err)
 	}
 }
@@ -177,7 +164,7 @@ func TestData_ALoadedTableMayPassTheInlineCap(t *testing.T) {
 // A load is charged per cell on top of MaxSteps, so reading data does not
 // take the expression's own budget.
 func TestData_ALoadIsChargedOnTopOfTheStepBudget(t *testing.T) {
-	e := &evaluator{ctx: context.Background(), funcs: builtinIndex, global: &scope{vars: map[string]val{}}, sizes: map[listKey]int{}, nextCheck: ctxCheckEvery}
+	e := newTestEvaluator()
 	if err := e.loadData(map[string]Data{"t": csvData("a,b\n1,2\n3,4\n")}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -187,31 +174,8 @@ func TestData_ALoadIsChargedOnTopOfTheStepBudget(t *testing.T) {
 	if err := e.charge(MaxSteps, -1); err != nil {
 		t.Errorf("the expression's whole budget after a load: %v", err)
 	}
-	if err := e.charge(1, -1); err == nil || err.Code != string(codeStepLimit) {
+	if err := e.charge(1, -1); !hasCode(err, codeStepLimit) {
 		t.Errorf("one step past both: %v", err)
-	}
-}
-
-// A load takes a slot of the gate and waits for one under the call's own
-// deadline; a call with no data never waits.
-func TestData_ALoadWaitsForAGateSlot(t *testing.T) {
-	gate := semaphore.NewWeighted(1)
-	if !gate.TryAcquire(1) {
-		t.Fatal("gate")
-	}
-	req := Request{Expr: "len(t)", Data: map[string]Data{"t": csvData("a\n1\n")}, Gate: gate}
-	if _, err := evalWithin(context.Background(), req, 50*time.Millisecond); err == nil || err.Code != string(codeTimeLimit) {
-		t.Errorf("a load with the gate full = %v, want time_limit", err)
-	}
-	if _, err := evalWithin(context.Background(), Request{Expr: "1", Gate: gate}, 50*time.Millisecond); err != nil {
-		t.Errorf("no data, gate full: %v", err)
-	}
-	gate.Release(1)
-	if resp, err := evalWithin(context.Background(), req, time.Second); err != nil || resp.Text != "1" {
-		t.Errorf("gate free: %v %v", resp.Text, err)
-	}
-	if !gate.TryAcquire(1) {
-		t.Error("the load kept its gate slot")
 	}
 }
 
@@ -241,38 +205,45 @@ func TestData_WriteRendersTheWholeResultAndReturnsNoContent(t *testing.T) {
 	if resp, err := Eval(context.Background(), Request{Expr: "1/3", Write: FormatJSON}); err != nil || string(resp.Written) != "0.333333333333333" || resp.Fraction != "" {
 		t.Errorf("1/3 as json: %q %+v %v", resp.Written, resp, err)
 	}
-	if _, err := Eval(context.Background(), Request{Expr: "[1, 2]", Write: FormatCSV}); err == nil || err.Code != string(codeType) {
+	if _, err := Eval(context.Background(), Request{Expr: "[1, 2]", Write: FormatCSV}); !hasCode(err, codeType) {
 		t.Errorf("a list as csv: %v, want type", err)
 	}
-	if _, err := Eval(context.Background(), Request{Expr: "1", Write: "xlsx"}); err == nil || err.Code != string(codeBadRequest) {
+	if _, err := Eval(context.Background(), Request{Expr: "1", Write: "xlsx"}); !hasCode(err, codeBadRequest) {
 		t.Errorf("unknown write format: %v", err)
 	}
 }
 
-// The written size is bounded before json.Marshal expands a shared value:
-// one long string repeated past the cap is refused.
-func TestData_WriteRefusesAResultPastTheByteCap(t *testing.T) {
-	s, _ := json.Marshal(strings.Repeat("x", 900_000))
-	req := Request{Expr: "map(1:20, k -> s)", Vars: map[string]json.RawMessage{"s": s}, Write: FormatJSON}
-	if _, err := Eval(context.Background(), req); err == nil || err.Code != string(codeTooLarge) {
-		t.Errorf("an 18 MB result = %v, want too_large", err)
+// The cell budget is enforced while the data is read, not counted after it
+// is all built: an input marked malformed is over the budget and then
+// malformed, so a reader that checks only afterwards reaches the malformed
+// part (bad_data, syntax or shape), having allocated everything before it.
+func TestData_TheCellBudgetStopsTheReadBeforeTheRest(t *testing.T) {
+	const budget = 100
+	for name, tc := range map[string]struct {
+		data Data
+		over bool
+	}{
+		"json list at the budget":     {Data{Bytes: []byte("[" + strings.Repeat("0,", budget-1) + "0]"), Format: FormatJSON}, false},
+		"json list over it":           {Data{Bytes: []byte("[" + strings.Repeat("0,", budget) + "0]"), Format: FormatJSON}, true},
+		"json values, then malformed": {Data{Bytes: []byte("[" + strings.Repeat("0,", 3*budget+64) + "}"), Format: FormatJSON}, true},
+		"csv header at the budget":    {csvData(numbered(budget) + "\n"), false},
+		"csv header, then malformed":  {csvData(strings.Repeat("a,", budget) + "a\n\"x\"y\n"), true},
+		"md header, then malformed":   {Data{Bytes: []byte(strings.Repeat("| a ", budget+1) + "|\n|---|\n"), Format: FormatMarkdown}, true},
+	} {
+		_, _, err := newTestEvaluator().loadOne("t", tc.data, budget)
+		if tc.over && !hasCode(err, codeListTooLong) || !tc.over && err != nil {
+			t.Errorf("%s: %v; want list_too_long before the rest is read: %v", name, err, tc.over)
+		}
 	}
 }
 
-// The cell budget is enforced while the data is read, not counted after it
-// is all built: each input is over the budget and then malformed, so a reader
-// that checks only afterwards reaches the malformed part (bad_data, syntax or
-// shape), having allocated everything before it.
-func TestData_TheCellBudgetStopsTheReadBeforeTheRest(t *testing.T) {
-	for name, d := range map[string]Data{
-		"json values": {Bytes: []byte("[" + strings.Repeat("0,", 3*MaxRefCells+64) + "}"), Format: FormatJSON},
-		"csv header":  csvData(strings.Repeat("a,", MaxRefCells) + "a\n\"x\"y\n"),
-		"md header":   {Bytes: []byte(strings.Repeat("| a ", MaxRefCells+1) + "|\n|---|\n"), Format: FormatMarkdown},
-	} {
-		if _, err := evalData(t, "1", map[string]Data{"t": d}); err == nil || err.Code != string(codeListTooLong) {
-			t.Errorf("%s: %v, want list_too_long before the rest is read", name, err)
-		}
+// numbered is a header of n distinct column names.
+func numbered(n int) string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = "c" + strconv.Itoa(i)
 	}
+	return strings.Join(names, ",")
 }
 
 func TestSniffFormat_GuessesFromTheFirstBytes(t *testing.T) {

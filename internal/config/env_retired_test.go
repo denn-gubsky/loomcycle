@@ -1,7 +1,6 @@
 package config
 
 import (
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,25 +30,10 @@ func TestRetiredEnvWarnings_NamesEachRetiredVariableSetAndNoOther(t *testing.T) 
 	}
 }
 
-func TestLoadLayers_WarnsAboutARetiredVariable(t *testing.T) {
-	t.Setenv("LOOMCYCLE_SNAPSHOT_MAX_BYTES", "1")
-	cfg, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults:\n  provider: mock\n")})
-	if err != nil {
-		t.Fatalf("LoadLayers: %v", err)
-	}
-	for _, w := range cfg.Warnings {
-		if strings.HasPrefix(w, "LOOMCYCLE_SNAPSHOT_MAX_BYTES is set but no longer read") {
-			return
-		}
-	}
-	t.Errorf("no advisory for the retired variable; warnings = %q", cfg.Warnings)
-}
-
 // A name in the retired table that the sources still read is a contradiction:
 // the operator would be told a live setting does nothing.
 func TestRetiredEnv_NoRetiredNameIsStillRead(t *testing.T) {
-	repo := filepath.Join("..", "..")
-	found := envNamesInSources(t, filepath.Join(repo, "cmd"), filepath.Join(repo, "internal"))
+	found := envNamesInSources(t)
 	for name := range retiredEnv {
 		file, read := found[name]
 		if !read {
@@ -677,134 +661,182 @@ func TestRetiredEnvMoved_EveryMovedVariableHasOneRule(t *testing.T) {
 	}
 }
 
-// A raised provider timeout is lost as silently as a lowered one. The refusal
-// names the yaml key and the providers that still lack the option, and counts
-// only providers this deployment can use: a built-in provider with no key is
-// not registered, so no option is asked of it.
-func TestLoadLayers_RefusesARaisedProviderTimeoutNamingTheProviders(t *testing.T) {
-	const yaml = `defaults: {provider: mock}
-providers:
-  anthropic: {driver: anthropic, api_key_env: ANTHROPIC_API_KEY}
-  openai: {driver: openai, api_key_env: OPENAI_API_KEY}
-  gemini: {driver: gemini, api_key_env: GEMINI_API_KEY}
-  ollama-local: {driver: ollama}
-  code-js: {driver: code-js}
+// requireRetiredAdvisory wants a warning of the load that leads with name.
+func requireRetiredAdvisory(t *testing.T, cfg *Config, name string) {
+	t.Helper()
+	for _, w := range cfg.Warnings {
+		if strings.HasPrefix(w, name+" ") {
+			return
+		}
+	}
+	t.Errorf("no advisory for %s; warnings = %q", name, cfg.Warnings)
+}
+
+// The load applies the rules above to the whole config. A retired variable
+// that would now be lost stops it, and the refusal names what to write instead
+// and never carries a value. Any other is advised, and is not read: the config
+// is the one the same yaml gives without it.
+func TestLoad_RefusesARetiredVariableTheConfigContradictsAndOnlyAdvisesTheRest(t *testing.T) {
+	const pg = "LOOMCYCLE_PG_DSN=postgres://u:hunter2@h/db"
+	const providers = `providers:
+  anthropic: { driver: anthropic, api_key_env: ANTHROPIC_API_KEY }
+  openai: { driver: openai, api_key_env: OPENAI_API_KEY }
+  gemini: { driver: gemini, api_key_env: GEMINI_API_KEY }
+  ollama-local: { driver: ollama }
+  code-js: { driver: code-js }
 `
-	t.Setenv("ANTHROPIC_API_KEY", "k-anthropic")
-	t.Setenv("OPENAI_API_KEY", "k-openai")
+	const files = "mcp_servers: { files: { transport: stdio, command: npx, binary_results: capture } }\n"
+	const pruning = "chats: { mode: prune, max_age: 90d }"
+	const hookLists = "hooks: { permit_host_widen: { owners: [\"acme:scraper\"] }, private_host_allowlist: [hooks.internal] }\n"
+	t.Setenv("ANTHROPIC_API_KEY", "k-hunter2")
+	t.Setenv("OPENAI_API_KEY", "k-hunter2")
 	t.Setenv("GEMINI_API_KEY", "")
-	t.Setenv("LOOMCYCLE_PROVIDER_IDLE_TIMEOUT_MS", "300000")
-	_, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte(yaml)})
-	if err == nil {
-		t.Fatal("LoadLayers accepted a raised provider timeout the yaml does not carry")
-	}
-	msg := err.Error()
-	for _, want := range []string{"LOOMCYCLE_PROVIDER_IDLE_TIMEOUT_MS: ", "providers.<id>.options.idle_timeout_ms", "these providers: anthropic, openai ("} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("error does not say %q: %s", want, msg)
-		}
-	}
-	for _, not := range []string{"gemini", "ollama-local", "code-js", "300000", "k-anthropic", "k-openai"} {
-		if strings.Contains(msg, not) {
-			t.Errorf("error carries %q: %s", not, msg)
-		}
-	}
+	for _, c := range []struct {
+		name    string
+		env     []string // NAME=value
+		yaml    string
+		site    string   // a second layer over it
+		refused []string // what the refusal says; nil when the load succeeds
+		unsaid  []string // and what it does not
+	}{
+		{name: "one with no rule", env: []string{"LOOMCYCLE_SNAPSHOT_MAX_BYTES=1"}},
+		{name: "several that asked for something tighter",
+			env: []string{"LOOMCYCLE_SCHEDULER_ENABLED=0", "LOOMCYCLE_GIT_PUSH_MAX_BYTES=4242424", "LOOMCYCLE_READ_ROOT=/work/sandbox-zz", "LOOMCYCLE_SQLMEM_MAX_ROWS=77"},
+			refused: []string{"LOOMCYCLE_SCHEDULER_ENABLED", "LOOMCYCLE_GIT_PUSH_MAX_BYTES", "LOOMCYCLE_READ_ROOT", "volumes:",
+				"LOOMCYCLE_SQLMEM_MAX_ROWS", "storage.sqlmem_max_rows"},
+			unsaid: []string{"4242424", "sandbox-zz", "77"}},
+		{name: "a bound the yaml carries", env: []string{"LOOMCYCLE_SQLMEM_MAX_ROWS=77"}, yaml: "storage: { sqlmem_max_rows: 77 }\n"},
+		// An operator who reads only the lead must find their reason there.
+		{name: "a switch that kept data", env: []string{"LOOMCYCLE_USAGE_SWEEPER=0"}, refused: []string{"data kept or deleted differently", "LOOMCYCLE_USAGE_SWEEPER"}},
 
-	// The option on each of those providers, with any value: advised only.
-	cfg, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte(yaml)}, Layer{Name: "site.yaml", Data: []byte(`providers:
-  anthropic: {options: {idle_timeout_ms: 300000}}
-  openai: {options: {idle_timeout_ms: 120000}}
-`)})
-	if err != nil {
-		t.Fatalf("LoadLayers with the option on each usable provider: %v", err)
-	}
-	requireRetiredAdvisory(t, cfg, "LOOMCYCLE_PROVIDER_IDLE_TIMEOUT_MS")
-}
+		// The store: the wrong one must not be opened.
+		{name: "backend postgres with no DSN", env: []string{"LOOMCYCLE_STORAGE_BACKEND=postgres"}, refused: []string{"LOOMCYCLE_STORAGE_BACKEND", "storage.backend"}},
+		{name: "backend sqlite with a DSN", env: []string{"LOOMCYCLE_STORAGE_BACKEND=sqlite", pg}, refused: []string{"LOOMCYCLE_STORAGE_BACKEND", "storage.backend"}},
+		{name: "backend sqlite with a blank DSN", env: []string{"LOOMCYCLE_STORAGE_BACKEND=sqlite", "LOOMCYCLE_PG_DSN=   "}},
+		{name: "backend postgres with a DSN", env: []string{"LOOMCYCLE_STORAGE_BACKEND=postgres", pg}},
+		{name: "backend postgres pinned in the yaml", env: []string{"LOOMCYCLE_STORAGE_BACKEND=postgres"}, yaml: "storage: { backend: postgres }\n"},
+		{name: "SQL Memory off on sqlite", env: []string{"LOOMCYCLE_SQLMEM_ENABLED=0"}, refused: []string{"LOOMCYCLE_SQLMEM_ENABLED", "storage.sqlmem_enabled: false"}},
+		{name: "SQL Memory on with postgres and no aux DSN", env: []string{"LOOMCYCLE_SQLMEM_ENABLED=1", pg}, refused: []string{"LOOMCYCLE_SQLMEM_ENABLED", "LOOMCYCLE_SQLMEM_PG_DSN"}},
+		{name: "SQL Memory on on sqlite", env: []string{"LOOMCYCLE_SQLMEM_ENABLED=1"}},
+		{name: "SQL Memory off as the yaml says", env: []string{"LOOMCYCLE_SQLMEM_ENABLED=0"}, yaml: "storage: { sqlmem_enabled: false }\n"},
 
-// A retention family variable was read by a sweeper that ran only for
-// LOOMCYCLE_RETENTION_ENABLED=1. Left over in a deployment that never ran
-// retention, it changed nothing and stops nothing.
-func TestLoadLayers_AdvisesAStrayRetentionVariableWithRetentionOff(t *testing.T) {
-	t.Setenv("LOOMCYCLE_RETENTION_CHATS_MODE", "prune")
-	t.Setenv("LOOMCYCLE_RETENTION_CHATS_MAX_AGE_MS", "86400000")
-	t.Setenv("LOOMCYCLE_RETENTION_EXPORT_DIR", "/data/exports")
-	cfg, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults: {provider: mock}\n")})
-	if err != nil {
-		t.Fatalf("LoadLayers refused retention variables of a sweeper that never ran: %v", err)
-	}
-	requireRetiredAdvisory(t, cfg, "LOOMCYCLE_RETENTION_CHATS_MODE")
-	if cfg.Env.RetentionEnabled || cfg.Env.RetentionChatsMode != "" {
-		t.Errorf("retention = enabled %v, chats %q; want off", cfg.Env.RetentionEnabled, cfg.Env.RetentionChatsMode)
-	}
+		// Retention: what the operator committed to must not stop, and what they
+		// held back must not be deleted.
+		{name: "retention on, the yaml silent", env: []string{"LOOMCYCLE_RETENTION_ENABLED=1"}, yaml: "retention: { " + pruning + " }\n", refused: []string{"LOOMCYCLE_RETENTION_ENABLED", "retention.enabled"}},
+		{name: "retention on in both", env: []string{"LOOMCYCLE_RETENTION_ENABLED=1"}, yaml: "retention: { enabled: true, " + pruning + " }\n"},
+		{name: "retention held back, on in the yaml", env: []string{"LOOMCYCLE_RETENTION_ENABLED=0"}, yaml: "retention: { enabled: true, " + pruning + " }\n", refused: []string{"LOOMCYCLE_RETENTION_ENABLED"}},
+		{name: "retention held back in both", env: []string{"LOOMCYCLE_RETENTION_ENABLED=0"}, yaml: "retention: { " + pruning + " }\n"},
+		{name: "a family's variables of a sweeper that never ran",
+			env: []string{"LOOMCYCLE_RETENTION_CHATS_MODE=prune", "LOOMCYCLE_RETENTION_CHATS_MAX_AGE_MS=86400000", "LOOMCYCLE_RETENTION_EXPORT_DIR=/data/exports"}},
+		{name: "a family's variable of a sweeper that ran", env: []string{"LOOMCYCLE_RETENTION_ENABLED=1", "LOOMCYCLE_RETENTION_CHATS_MODE=prune"}, yaml: "retention: { enabled: true }\n",
+			refused: []string{"LOOMCYCLE_RETENTION_CHATS_MODE: ", "retention.chats.mode"}},
 
-	// The sweeper ran: the same variables are a setting the yaml lacks.
-	t.Setenv("LOOMCYCLE_RETENTION_ENABLED", "1")
-	_, err = LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults: {provider: mock}\nretention: {enabled: true}\n")})
-	if err == nil || !strings.Contains(err.Error(), "LOOMCYCLE_RETENTION_CHATS_MODE: ") || !strings.Contains(err.Error(), "retention.chats.mode") {
-		t.Errorf("err = %v, want a refusal naming the variable and retention.chats.mode", err)
-	}
-}
+		// A2A is on when its card is named, so the switch that kept it off would
+		// be lost.
+		{name: "A2A kept off beside a card", env: []string{"LOOMCYCLE_A2A_ENABLED=0", "LOOMCYCLE_A2A_SERVER_CARD=public"}, refused: []string{"LOOMCYCLE_A2A_ENABLED", "unset LOOMCYCLE_A2A_SERVER_CARD"}},
+		{name: "A2A on with a card", env: []string{"LOOMCYCLE_A2A_ENABLED=1", "LOOMCYCLE_A2A_SERVER_CARD=public"}},
+		{name: "A2A on with no card", env: []string{"LOOMCYCLE_A2A_ENABLED=1"}},
 
-// The sampler no longer starts from the variable. With no `metrics:` key the
-// activity page would be empty and nothing would say why.
-func TestLoadLayers_RefusesTheMetricsSwitchWithNoMetricsBlock(t *testing.T) {
-	t.Setenv("LOOMCYCLE_METRICS_ENABLED", "1")
-	_, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults: {provider: mock}\n")})
-	if err == nil || !strings.Contains(err.Error(), "LOOMCYCLE_METRICS_ENABLED: ") || !strings.Contains(err.Error(), "metrics.enabled") {
-		t.Fatalf("err = %v, want a refusal naming the variable and metrics.enabled", err)
-	}
-	// Naming the key, even to turn the sampler off, is the operator's answer.
-	for _, block := range []string{"metrics: {enabled: true}", "metrics: {enabled: false}"} {
-		cfg, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults: {provider: mock}\n" + block + "\n")})
-		if err != nil {
-			t.Errorf("%s: %v", block, err)
-			continue
-		}
-		requireRetiredAdvisory(t, cfg, "LOOMCYCLE_METRICS_ENABLED")
-	}
-	// One file on disk takes the other parse path.
-	if _, err := loadYAMLString(t, "defaults: {provider: mock}\nmetrics: {enabled: true}\n"); err != nil {
-		t.Errorf("one file naming metrics.enabled: %v", err)
-	}
-	if _, err := loadYAMLString(t, "defaults: {provider: mock}\nmetrics:\n  enabled:\n"); err == nil {
-		t.Error("a null metrics.enabled counted as naming the key")
-	}
-}
+		// A setting that moved to the yaml: naming its key, with any value, is
+		// the operator's answer.
+		{name: "metrics on, no block", env: []string{"LOOMCYCLE_METRICS_ENABLED=1"}, refused: []string{"LOOMCYCLE_METRICS_ENABLED: ", "metrics.enabled"}},
+		{name: "metrics on, a null key", env: []string{"LOOMCYCLE_METRICS_ENABLED=1"}, yaml: "metrics:\n  enabled:\n", refused: []string{"metrics.enabled"}},
+		{name: "metrics on in both", env: []string{"LOOMCYCLE_METRICS_ENABLED=1"}, yaml: "metrics: { enabled: true }\n"},
+		{name: "metrics off in the yaml", env: []string{"LOOMCYCLE_METRICS_ENABLED=1", "LOOMCYCLE_METRICS_COLLECT_SYSTEM=1", "LOOMCYCLE_METRICS_SAMPLE_INTERVAL_MS=1000"},
+			yaml: "metrics: { enabled: false, collect_system: false, sample_interval: 5s }\n"},
+		{name: "the concurrency bounds", env: []string{"LOOMCYCLE_MAX_CONCURRENT_RUNS_PER_USER=9", "LOOMCYCLE_MAX_QUEUED_RUNS_PER_USER=64", "LOOMCYCLE_PROVIDER_QUEUE_DEPTH=500"},
+			yaml: "concurrency: { max_concurrent_runs_per_user: 4, max_queued_runs_per_user: 16, provider_queue_depth: 32 }\n"},
+		{name: "a sampler ratio the yaml lacks", env: []string{"LOOMCYCLE_OTEL_TENANT_SAMPLER_RATIOS=acme=1"}, refused: []string{"observability.tracing.tenant_sampler_ratios"}},
+		{name: "a sampler ratio", env: []string{"LOOMCYCLE_OTEL_TENANT_SAMPLER_RATIOS=acme=1"}, yaml: "observability: { tracing: { tenant_sampler_ratios: { acme: 0.5 } } }\n"},
+		{name: "the projection interval", env: []string{"LOOMCYCLE_DOCUMENT_PROJECTION_INTERVAL=2h"}, yaml: "memory: { projection: { enabled: false, interval: 30m } }\n"},
+		{name: "a projection interval that is none", env: []string{"LOOMCYCLE_DOCUMENT_PROJECTION_INTERVAL=hourly"}, yaml: "memory: { projection: { enabled: false, interval: 30m } }\n"},
+		// The variable also turned the projection on, so the interval alone would
+		// be a cadence for a projection that is off.
+		{name: "the projection interval, its switch unsaid", env: []string{"LOOMCYCLE_DOCUMENT_PROJECTION_INTERVAL=2h"}, yaml: "memory: { projection: { interval: 30m } }\n",
+			refused: []string{"memory.projection.enabled"}},
 
-func TestLoadLayers_RefusesARetiredVariableThatAskedForSomethingTighter(t *testing.T) {
-	t.Setenv("LOOMCYCLE_SCHEDULER_ENABLED", "0")
-	t.Setenv("LOOMCYCLE_GIT_PUSH_MAX_BYTES", "4242424")
-	t.Setenv("LOOMCYCLE_READ_ROOT", "/work/sandbox-zz")
-	t.Setenv("LOOMCYCLE_SQLMEM_MAX_ROWS", "77")
-	_, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults:\n  provider: mock\n")})
-	if err == nil {
-		t.Fatal("LoadLayers accepted retired variables that asked for something tighter")
-	}
-	msg := err.Error()
-	for _, want := range []string{
-		"LOOMCYCLE_SCHEDULER_ENABLED", "LOOMCYCLE_GIT_PUSH_MAX_BYTES", "LOOMCYCLE_READ_ROOT", "volumes:",
-		"LOOMCYCLE_SQLMEM_MAX_ROWS", "storage.sqlmem_max_rows",
+		// Raised is lost as silently as lowered. Only the providers this
+		// deployment can use are asked for the option: one with no key is not
+		// registered, and ollama-local and code-js never took this timeout.
+		{name: "a provider timeout", env: []string{"LOOMCYCLE_PROVIDER_IDLE_TIMEOUT_MS=300000"}, yaml: providers,
+			refused: []string{"LOOMCYCLE_PROVIDER_IDLE_TIMEOUT_MS: ", "providers.<id>.options.idle_timeout_ms", "these providers: anthropic, openai ("},
+			unsaid:  []string{"gemini", "ollama-local", "code-js", "300000"}},
+		{name: "a provider timeout each of them names, in a later layer", env: []string{"LOOMCYCLE_PROVIDER_IDLE_TIMEOUT_MS=300000"}, yaml: providers,
+			site: "providers: { anthropic: { options: { idle_timeout_ms: 300000 } }, openai: { options: { idle_timeout_ms: 120000 } } }\n"},
+		{name: "the capture minimum", env: []string{"LOOMCYCLE_FILE_BASE64_MIN_BYTES=256"}, yaml: files, refused: []string{"LOOMCYCLE_FILE_BASE64_MIN_BYTES: ", "mcp_servers.<name>.binary_results_min_bytes"}},
+		{name: "the capture minimum on the server, in a later layer", env: []string{"LOOMCYCLE_FILE_BASE64_MIN_BYTES=256"}, yaml: files,
+			site: "mcp_servers: { files: { binary_results_min_bytes: 512 } }\n"},
+		{name: "the capture minimum at its default", env: []string{"LOOMCYCLE_FILE_BASE64_MIN_BYTES=4096"}, yaml: files},
+
+		// An owner, a host or a range is no secret, and it is what the operator
+		// has to copy, so the refusal does name the missing entry.
+		{name: "hooks entries the yaml has", env: []string{"LOOMCYCLE_HOOKS_PERMIT_HOST_WIDEN_OWNERS=acme:scraper", "LOOMCYCLE_HOOKS_PRIVATE_HOST_ALLOWLIST=hooks.internal"}, yaml: hookLists},
+		{name: "hooks entries the yaml lacks", env: []string{"LOOMCYCLE_HOOKS_PERMIT_HOST_WIDEN_OWNERS=beta:gate", "LOOMCYCLE_HOOKS_PRIVATE_HOST_ALLOWLIST=sidecar.local"}, yaml: hookLists,
+			refused: []string{"LOOMCYCLE_HOOKS_PERMIT_HOST_WIDEN_OWNERS", "hooks.permit_host_widen.owners", `"beta:gate"`, "LOOMCYCLE_HOOKS_PRIVATE_HOST_ALLOWLIST", "hooks.private_host_allowlist", `"sidecar.local"`}},
 	} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("error does not name %q: %s", want, msg)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			load := func() (*Config, error) {
+				// A lone file and a stack of layers take different parse paths.
+				if c.site == "" {
+					return loadYAMLString(t, yamlDefaults+c.yaml)
+				}
+				return LoadLayers(Layer{Name: "t.yaml", Data: []byte(yamlDefaults + c.yaml)}, Layer{Name: "site.yaml", Data: []byte(c.site)})
+			}
+			var retired []string
+			for _, kv := range c.env {
+				name, value, _ := strings.Cut(kv, "=")
+				t.Setenv(name, value)
+				if _, ok := retiredEnv[name]; ok {
+					retired = append(retired, name)
+				}
+			}
+			cfg, err := load()
+			if c.refused != nil {
+				wantError(t, err, c.refused...)
+				for _, secret := range append(c.unsaid, "hunter2", "@h/db") {
+					if strings.Contains(err.Error(), secret) {
+						t.Errorf("the refusal carries %q: %v", secret, err)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("refused, want it only advised: %v", err)
+			}
+			for _, name := range retired {
+				requireRetiredAdvisory(t, cfg, name)
+				setOrUnset(t, name, notSet)
+			}
+			without, err := load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Warnings, without.Warnings = nil, nil
+			cfg.configDir, without.configDir = "", ""
+			if !reflect.DeepEqual(cfg, without) {
+				t.Errorf("the retired variable changed the config:\n%+v\nwant\n%+v", cfg, without)
+			}
+		})
 	}
-	for _, value := range []string{"4242424", "sandbox-zz", "77"} {
-		if strings.Contains(msg, value) {
-			t.Errorf("error carries a variable's value %q: %s", value, msg)
-		}
-	}
+}
 
-	// The yaml already asks for the same bound: nothing is loosened.
-	t.Setenv("LOOMCYCLE_SCHEDULER_ENABLED", "1")
-	t.Setenv("LOOMCYCLE_GIT_PUSH_MAX_BYTES", "")
-	t.Setenv("LOOMCYCLE_READ_ROOT", "")
-	cfg, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults:\n  provider: mock\nstorage:\n  sqlmem_max_rows: 77\n")})
-	if err != nil {
-		t.Fatalf("LoadLayers with the yaml carrying the bound: %v", err)
-	}
-	if len(cfg.Warnings) == 0 {
-		t.Error("the retired variables are no longer advised")
+// A2A is on exactly when the active server card is named. Declaring cards in
+// the yaml does not turn it on.
+func TestLoad_A2AIsOnWhenAServerCardIsNamed(t *testing.T) {
+	const declared = "a2a_server_cards: { public: { name: Public } }\n"
+	for _, c := range []struct {
+		yaml, card string
+		want       bool
+	}{
+		{"", "", false},
+		{"", "public", true},
+		{declared, "", false},
+		{declared, "public", true},
+	} {
+		t.Setenv("LOOMCYCLE_A2A_SERVER_CARD", c.card)
+		if got := mustLoadYAML(t, yamlDefaults+c.yaml).Env.A2AServerEnabled; got != c.want {
+			t.Errorf("yaml %q, card %q: A2AServerEnabled = %v, want %v", c.yaml, c.card, got, c.want)
+		}
 	}
 }
 
@@ -853,54 +885,3 @@ func TestRetentionFamilies_ListsEveryFamilyOfTheBlock(t *testing.T) {
 }
 
 func agePtr(d HumanDuration) *HumanDuration { return &d }
-
-// The refusal's leading sentence lists what a refused variable can stand
-// for. A variable that decided which data is kept is refused for that
-// reason, and an operator reading only the lead must find it there.
-func TestLoadLayers_RefusalLeadNamesDataKeptOrDeletedDifferently(t *testing.T) {
-	t.Setenv("LOOMCYCLE_USAGE_SWEEPER", "0")
-	_, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults:\n  provider: mock\n")})
-	if err == nil {
-		t.Fatal("LoadLayers accepted a retired switch that kept per-call usage rows")
-	}
-	lead, _, _ := strings.Cut(err.Error(), "LOOMCYCLE_USAGE_SWEEPER")
-	if !strings.Contains(lead, "data kept or deleted differently") {
-		t.Errorf("the lead does not name the data case: %q", lead)
-	}
-}
-
-// The capture minimum moved from one variable to each MCP server. Lowered or
-// raised with no server naming binary_results_min_bytes, it refuses the boot
-// and names the key; once a server names it, or at the default, it is only
-// advised. The variable's value is never read.
-func TestLoadLayers_FileBase64MinBytesMovedToTheServer(t *testing.T) {
-	const head = "defaults: {provider: mock}\nmcp_servers:\n  files:\n    transport: stdio\n    command: npx\n    binary_results: capture\n"
-	t.Setenv("LOOMCYCLE_FILE_BASE64_MIN_BYTES", "256")
-	_, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte(head)})
-	if err == nil || !strings.Contains(err.Error(), "LOOMCYCLE_FILE_BASE64_MIN_BYTES: ") || !strings.Contains(err.Error(), "mcp_servers.<name>.binary_results_min_bytes") {
-		t.Fatalf("err = %v, want a refusal naming the variable and the server key", err)
-	}
-
-	// A capture server naming the key, in a later layer: advised only, and
-	// the server's own value applies.
-	cfg, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte(head)},
-		Layer{Name: "site.yaml", Data: []byte("mcp_servers:\n  files:\n    binary_results_min_bytes: 512\n")})
-	if err != nil {
-		t.Fatalf("LoadLayers with the key on the server: %v", err)
-	}
-	requireRetiredAdvisory(t, cfg, "LOOMCYCLE_FILE_BASE64_MIN_BYTES")
-	if got := cfg.MCPServers["files"].BinaryResultsMinBytes; got != 512 {
-		t.Errorf("server minimum = %d, want 512 (the yaml's, not the variable's)", got)
-	}
-
-	// The default: advised only, with no server naming the key.
-	t.Setenv("LOOMCYCLE_FILE_BASE64_MIN_BYTES", "4096")
-	cfg, err = LoadLayers(Layer{Name: "t.yaml", Data: []byte(head)})
-	if err != nil {
-		t.Fatalf("LoadLayers with the variable at its default: %v", err)
-	}
-	requireRetiredAdvisory(t, cfg, "LOOMCYCLE_FILE_BASE64_MIN_BYTES")
-	if got := cfg.MCPServers["files"].BinaryResultsMinBytes; got != 0 {
-		t.Errorf("server minimum = %d, want 0: the variable is not read", got)
-	}
-}

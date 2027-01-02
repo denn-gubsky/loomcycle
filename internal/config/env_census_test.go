@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"go/scanner"
 	"go/token"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -47,64 +49,81 @@ var envCensusExempt = map[string]string{
 // does not match.
 var envNameLiteral = regexp.MustCompile(`^LOOMCYCLE_[A-Z0-9_]*[A-Z0-9]$`)
 
-// envNamesInSources tokenises every non-test .go file under the given roots
-// and returns each LOOMCYCLE_* string literal with one file it appears in.
-// Tokenising (rather than grepping) keeps names that appear only in comments
-// out of the census.
-func envNamesInSources(t *testing.T, roots ...string) map[string]string {
+// envNamesInSources returns each LOOMCYCLE_* string literal of the non-test
+// sources of cmd/ and internal/, with one file it appears in. Four tests read
+// it, and reading every source is the slowest thing in this package, so the
+// walk runs once. The map is shared: do not write to it.
+func envNamesInSources(t *testing.T) map[string]string {
 	t.Helper()
-	found := map[string]string{}
-	for _, root := range roots {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				switch d.Name() {
-				case "testdata", "node_modules", "vendor":
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			switch filepath.Base(path) {
-			case "env_retired.go", "env_retired_moved.go", "removed.go":
-				// The tables of retired names: listing one there is not a read.
-				return nil
-			}
-			src, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			fset := token.NewFileSet()
-			var s scanner.Scanner
-			s.Init(fset.AddFile(path, -1, len(src)), src, nil, 0)
-			for {
-				_, tok, lit := s.Scan()
-				if tok == token.EOF {
-					break
-				}
-				if tok != token.STRING {
-					continue
-				}
-				v, err := strconv.Unquote(lit)
-				if err != nil || !envNameLiteral.MatchString(v) {
-					continue
-				}
-				if _, ok := found[v]; !ok {
-					found[v] = path
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", root, err)
-		}
+	found, err := walkSourcesForEnvNames()
+	if err != nil {
+		t.Fatalf("walk the sources: %v", err)
+	}
+	if len(found) < 100 {
+		// The runtime reads a few hundred names; a handful means the walk
+		// looked in the wrong place and the tests that use it prove nothing.
+		t.Fatalf("found only %d LOOMCYCLE_* names; the source walk is broken", len(found))
 	}
 	return found
 }
+
+// Tokenising (rather than grepping) keeps names that appear only in comments
+// out of the census.
+var walkSourcesForEnvNames = sync.OnceValues(func() (map[string]string, error) {
+	found := map[string]string{}
+	walk := func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case "testdata", "node_modules", "vendor":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		switch filepath.Base(path) {
+		case "env_retired.go", "env_retired_moved.go", "removed.go":
+			// The tables of retired names: listing one there is not a read.
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(src, []byte("LOOMCYCLE_")) {
+			return nil // nothing to find, and tokenising is what costs the time
+		}
+		fset := token.NewFileSet()
+		var s scanner.Scanner
+		s.Init(fset.AddFile(path, -1, len(src)), src, nil, 0)
+		for {
+			_, tok, lit := s.Scan()
+			if tok == token.EOF {
+				return nil
+			}
+			if tok != token.STRING {
+				continue
+			}
+			v, err := strconv.Unquote(lit)
+			if err != nil || !envNameLiteral.MatchString(v) {
+				continue
+			}
+			if _, ok := found[v]; !ok {
+				found[v] = path
+			}
+		}
+	}
+	for _, root := range []string{"cmd", "internal"} {
+		if err := filepath.WalkDir(filepath.Join("..", "..", root), walk); err != nil {
+			return nil, err
+		}
+	}
+	return found, nil
+})
 
 // TestEnvCensus_EveryReadNameIsDocumented holds the configuration guide
 // (docs/CONFIGURATION.md and the pages in docs/configuration/) to the code: an environment variable the runtime reads that the configuration guide
@@ -127,13 +146,7 @@ func TestEnvCensus_EveryReadNameIsDocumented(t *testing.T) {
 		}
 	}
 
-	found := envNamesInSources(t, filepath.Join(repo, "cmd"), filepath.Join(repo, "internal"))
-	if len(found) < 100 {
-		// The runtime reads a few hundred names; a handful means the walk
-		// looked in the wrong place and the check below proves nothing.
-		t.Fatalf("census found only %d LOOMCYCLE_* names; the source walk is broken", len(found))
-	}
-
+	found := envNamesInSources(t)
 	var missing []string
 	for name, file := range found {
 		if documented[name] {
