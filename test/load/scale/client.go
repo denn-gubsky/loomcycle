@@ -38,7 +38,7 @@ func newClient(token string) *client {
 	}
 }
 
-func (c *client) open(ctx context.Context, h *http.Client, base, agent, user, session string, interactive bool) (io.ReadCloser, error) {
+func (c *client) open(ctx context.Context, h *http.Client, base, agent string, who identity, session string, interactive bool) (io.ReadCloser, error) {
 	body := map[string]any{
 		"segments": []map[string]any{{"role": "user", "content": []map[string]string{{"type": "trusted-text", "text": "go on"}}}},
 	}
@@ -46,7 +46,7 @@ func (c *client) open(ctx context.Context, h *http.Client, base, agent, user, se
 	if session != "" {
 		path = "/v1/sessions/" + session + "/messages"
 	} else {
-		body["agent"], body["user_id"] = agent, user
+		body["agent"], body["user_id"] = agent, who.user
 	}
 	if interactive {
 		body["interactive"] = true
@@ -59,7 +59,7 @@ func (c *client) open(ctx context.Context, h *http.Client, base, agent, user, se
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+who.token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 	resp, err := h.Do(req)
@@ -69,18 +69,28 @@ func (c *client) open(ctx context.Context, h *http.Client, base, agent, user, se
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		return nil, fmt.Errorf("%s: %d %s", strings.SplitN(path, "/", 4)[2], resp.StatusCode, strings.TrimSpace(string(msg)))
+		return nil, &refusal{status: resp.StatusCode, text: fmt.Sprintf("%s: %d %s", strings.SplitN(path, "/", 4)[2], resp.StatusCode, strings.TrimSpace(string(msg)))}
 	}
 	return resp.Body, nil
 }
+
+// refusal is an answer other than 200 to a start.
+type refusal struct {
+	status int
+	text   string
+}
+
+func (r *refusal) Error() string { return r.text }
 
 // frame is the part of a server-sent event the harness reads.
 type frame struct {
 	Type      string `json:"type"`
 	Text      string `json:"text"`
 	Error     string `json:"error"`
+	RunID     string `json:"run_id"`
 	AgentID   string `json:"agent_id"`
 	SessionID string `json:"session_id"`
+	IsError   bool   `json:"is_error"`
 	Admission *struct {
 		WaitMs int64 `json:"wait_ms"`
 	} `json:"admission"`
@@ -118,15 +128,17 @@ func frames(r *bufio.Reader, fn func(event string, f frame) bool) error {
 
 type turnResult struct {
 	session   string
+	run       string
+	text      strings.Builder
 	answer    answer
 	queued    bool
 	queueWait time.Duration
 }
 
 // turn sends one message and reads its answer to the end.
-func (c *client) turn(ctx context.Context, base, agent, user, session string, gap func(time.Duration)) (turnResult, error) {
-	t := turnResult{session: session, answer: answer{sent: time.Now()}}
-	body, err := c.open(ctx, c.http, base, agent, user, session, false)
+func (c *client) turn(ctx context.Context, base, agent string, who identity, session string, gap func(time.Duration)) (*turnResult, error) {
+	t := &turnResult{session: session, answer: answer{sent: time.Now()}}
+	body, err := c.open(ctx, c.http, base, agent, who, session, false)
 	if err != nil {
 		return t, err
 	}
@@ -136,15 +148,23 @@ func (c *client) turn(ctx context.Context, base, agent, user, session string, ga
 	err = frames(bufio.NewReader(body), func(event string, f frame) bool {
 		switch event {
 		case "agent":
-			t.session = f.SessionID
+			// A sub-agent's events are not in its parent's stream: this is the turn's own run.
+			t.session, t.run = f.SessionID, f.RunID
 		case "queued":
 			t.queued = true
 		case "admitted":
 			if f.Admission != nil {
 				t.queueWait = time.Duration(f.Admission.WaitMs) * time.Millisecond
 			}
+		case "tool_result":
+			// The mock goes on with its answer whatever its tool said, so a
+			// refused tool shows nowhere else.
+			if f.IsError || strings.Contains(f.Text, `"ok":false`) {
+				failed = fmt.Errorf("tool: %.120s", f.Text)
+			}
 		case "text":
 			t.answer.feed(f.Text, time.Now(), gap)
+			t.text.WriteString(f.Text)
 		case "error":
 			failed = fmt.Errorf("run: %s", f.Error)
 		case "done":
@@ -167,7 +187,8 @@ func (c *client) turn(ctx context.Context, base, agent, user, session string, ga
 // stream open until ctx ends, then cancels the run.
 func (l *load) idleChat(ctx context.Context, i int) {
 	base := l.o.bases[i%len(l.o.bases)]
-	body, err := l.client.open(ctx, l.client.http, base, "load-chat", fmt.Sprintf("load-idle-%d", i), "", true)
+	began := time.Now()
+	body, err := l.client.open(ctx, l.client.http, base, "load-chat", l.who(i, l.o.idle, "load-idle"), "", true)
 	if err != nil {
 		if ctx.Err() == nil {
 			l.fail(fmt.Errorf("idle chat: %w", err))
@@ -190,6 +211,10 @@ func (l *load) idleChat(ctx context.Context, i int) {
 		return true
 	})
 	if ctx.Err() == nil {
+		if l.targets.lost(ctx, base, began) {
+			l.idleLost.Add(1)
+			return
+		}
 		l.fail(fmt.Errorf("idle chat ended on its own (%v)", err))
 	}
 	if agent != "" {
@@ -234,8 +259,8 @@ type stalledReport struct {
 
 // stall starts a run, reads until its id is known, and reads no more. The
 // connection stays open until ctx ends.
-func (c *client) stall(ctx context.Context, base, user string) (*stalledClient, error) {
-	body, err := c.open(ctx, c.slow, base, "load-chat", user, "", false)
+func (c *client) stall(ctx context.Context, base string, who identity) (*stalledClient, error) {
+	body, err := c.open(ctx, c.slow, base, "load-chat", who, "", false)
 	if err != nil {
 		return nil, err
 	}
