@@ -221,7 +221,7 @@ func (s *Server) StreamRun(req *loomcyclepb.StreamRunRequest, stream loomcyclepb
 	switch {
 	case errors.Is(err, connector.ErrRunNotInFlight):
 		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, connector.ErrSteeringUnavailable):
+	case errors.Is(err, connector.ErrSteeringUnavailable), errors.Is(err, connector.ErrAuditUnavailable):
 		return status.Error(codes.Unavailable, err.Error())
 	case err != nil:
 		return status.Error(codes.Internal, err.Error())

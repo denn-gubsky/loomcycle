@@ -509,7 +509,9 @@ type Run struct {
 	// QueuePosition / QueueReason: where a QUEUED run stands now — 1 is the
 	// next to start — and why it waits ("user_cap" or "global_cap"; for
 	// user_cap the position counts only the same user's waiting runs). Set by
-	// the single-run reads, on the replica that holds the run's wait.
+	// the single-run reads, on the replica that holds the run's wait. A team
+	// walk that waits for its walk group has QueueReasonWalkLimit, a position
+	// over the whole group, and both in the listing of walks too.
 	QueuePosition int    `json:"queue_position,omitempty"`
 	QueueReason   string `json:"queue_reason,omitempty"`
 	// Content is "withheld" on a run another person started, shown because a
@@ -1539,6 +1541,43 @@ type RetentionOverride struct {
 type RetentionOverrideResult struct {
 	Overrides []RetentionOverride `json:"overrides"`
 	Cleared   bool                `json:"cleared,omitempty"`
+}
+
+// QueueReasonWalkLimit is why a team walk waits: its walk group runs as many as
+// it may.
+const QueueReasonWalkLimit = "walk_limit"
+
+// WalkGroupRequest is one call on a tenant's walk groups (RFC JR). Op is
+// "list", "set" or "delete".
+//
+// Tenant is whose groups: only an admin may name one, and one that names none
+// lists every tenant's and writes to its own. For anyone else it is the
+// caller's own tenant, and a write that names another is refused.
+type WalkGroupRequest struct {
+	Op     string `json:"op"`
+	Tenant string `json:"tenant,omitempty"`
+	// Name is the group (set, delete).
+	Name string `json:"name,omitempty"`
+	// MaxRunning is how many of its walks run at once (set): 1 to 1000.
+	MaxRunning int `json:"max_running,omitempty"`
+}
+
+// WalkGroup is one group and how many of its walks run and wait now. The
+// counts include walks the caller may not open.
+type WalkGroup struct {
+	Tenant     string `json:"tenant"`
+	Name       string `json:"name"`
+	MaxRunning int    `json:"max_running"`
+	Running    int    `json:"running"`
+	Queued     int    `json:"queued"`
+	UpdatedAt  string `json:"updated_at,omitempty"` // RFC 3339
+	UpdatedBy  string `json:"updated_by,omitempty"`
+}
+
+// WalkGroupResult answers a WalkGroupRequest: the groups the caller may see
+// (list), the one just written (set), or none (delete).
+type WalkGroupResult struct {
+	Groups []WalkGroup `json:"groups"`
 }
 
 // TenantTelemetryRequest is one call of Connector.TenantTelemetry. Tenant is

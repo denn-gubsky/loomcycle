@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -43,8 +44,10 @@ func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 func newGitSyncEnvOn(t *testing.T, d *Document, ctx context.Context) *gitSyncEnv {
 	t.Helper()
 	f := newGitServer(t, true)
-	remoteCommit(t, f, "main", map[string]string{"docs/guide.md": gitSyncGuide})
-	gitRun(t, f.bare, "branch", "docs", "main")
+	head := remoteCommit(t, f, "main", map[string]string{"docs/guide.md": gitSyncGuide})
+	if err := os.WriteFile(filepath.Join(f.bare, "refs", "heads", "docs"), []byte(head+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	sink := &recordingSink{}
 	resolve := func(_ context.Context, ref, target string) (string, string, error) {
 		return "x-access-token", gitToolTestToken, nil
@@ -59,24 +62,32 @@ func newGitSyncEnvOn(t *testing.T, d *Document, ctx context.Context) *gitSyncEnv
 }
 
 // remoteCommit commits files (path to text) on branch of the served repository,
-// as another writer would.
+// as another writer would, and returns the commit. It writes to the repository
+// itself, in one git process; a clone, commit and push take a dozen.
 func remoteCommit(t *testing.T, f *gitServer, branch string, files map[string]string) string {
 	t.Helper()
-	work := t.TempDir()
-	gitRun(t, work, "clone", "-q", "-b", branch, f.bare, ".")
+	var in strings.Builder
+	data := func(s string) { fmt.Fprintf(&in, "data %d\n%s\n", len(s), s) }
+	fmt.Fprintf(&in, "commit refs/heads/%s\ncommitter t <t@t> %d +0000\n", branch, time.Now().Unix())
+	data("remote edit")
+	fmt.Fprintf(&in, "from refs/heads/%s^0\n", branch)
 	for p, text := range files {
-		full := filepath.Join(work, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		fmt.Fprintf(&in, "M 100644 inline %s\n", p)
+		data(text)
 	}
-	gitRun(t, work, "add", "-A")
-	gitRun(t, work, "commit", "-q", "-m", "remote edit")
-	gitRun(t, work, "push", "-q", "origin", "HEAD:refs/heads/"+branch)
-	return gitRun(t, work, "rev-parse", "HEAD")
+	cmd := exec.Command("git", "fast-import", "--quiet", "--done")
+	cmd.Dir = f.bare
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	cmd.Stdin = strings.NewReader(in.String() + "done\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git fast-import: %v\n%s", err, out)
+	}
+	// The import leaves the branch as a file of its own, never only packed.
+	head, err := os.ReadFile(filepath.Join(f.bare, "refs", "heads", branch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(head))
 }
 
 func remoteFile(t *testing.T, f *gitServer, branch, p string) string {

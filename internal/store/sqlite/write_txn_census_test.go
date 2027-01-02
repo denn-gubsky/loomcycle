@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -84,6 +85,74 @@ func TestWriteTxns_EveryReadThenWriteTransactionBeginsImmediate(t *testing.T) {
 		t.Errorf("%s: a transaction that reads before it writes must open with beginWrite (BEGIN IMMEDIATE), "+
 			"and a beginWrite must defer its Rollback so a panic cannot leave the database write-locked", b)
 	}
+}
+
+// TestWriteTxns_TheSharedLayerOpensNoDeferredTransaction extends the census to
+// sqlshared, whose callers read first as often as not and through helpers a walk
+// of one function cannot see. So the rule there is stricter: on SQLite the layer
+// opens no transaction itself and runs in the backend's immediateTx
+// (sqlshared.SQLiteDB). The one Begin it holds is the Postgres pool's.
+func TestWriteTxns_TheSharedLayerOpensNoDeferredTransaction(t *testing.T) {
+	const dir = "../sqlshared"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	inTx := 0
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(dir, e.Name()), nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				switch sel.Sel.Name {
+				case "InTx":
+					inTx++
+				case "Begin", "BeginTx":
+					if receiverType(fn) != "pgxDB" {
+						t.Errorf("%s %s: %s opens a deferred transaction on SQLite; use DB.InTx",
+							fset.Position(call.Pos()), fn.Name.Name, sel.Sel.Name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if inTx == 0 {
+		t.Fatal("the census found no InTx at all; it is not reading sqlshared")
+	}
+}
+
+// receiverType is the name of fn's receiver type, or "".
+func receiverType(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return ""
+	}
+	typ := fn.Recv.List[0].Type
+	if star, ok := typ.(*ast.StarExpr); ok {
+		typ = star.X
+	}
+	if id, ok := typ.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
 }
 
 // defersRollback reports whether body defers a call of v.Rollback(), directly or

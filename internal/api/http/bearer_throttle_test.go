@@ -31,41 +31,45 @@ func bearerReq(addr, bearer string) *http.Request {
 // included; another address is unaffected, and requests that present no
 // bearer are not counted.
 func TestAuthMiddleware_FailedBearersFromOneSourceAreThrottled(t *testing.T) {
-	s, _ := tokenAuthServer(t, throttleTestLegacy)
-	const attacker, owner, browser = "203.0.113.7", "198.51.100.4", "192.0.2.9"
-	for i := 0; i < authguard.FailureLimit; i++ {
-		if code, _ := through(s, bearerReq(attacker, "wrong-guess")); code != http.StatusUnauthorized {
-			t.Fatalf("guess %d: status %d, want 401", i+1, code)
+	onFakeClock(t, func(t *testing.T) {
+		s, _ := tokenAuthServer(t, throttleTestLegacy)
+		const attacker, owner, browser = "203.0.113.7", "198.51.100.4", "192.0.2.9"
+		for i := 0; i < authguard.FailureLimit; i++ {
+			if code, _ := through(s, bearerReq(attacker, "wrong-guess")); code != http.StatusUnauthorized {
+				t.Fatalf("guess %d: status %d, want 401", i+1, code)
+			}
 		}
-	}
-	code, reached := through(s, bearerReq(attacker, throttleTestLegacy))
-	if code != http.StatusTooManyRequests || reached {
-		t.Fatalf("a right bearer from the throttled source: status %d reached=%v, want 429 unreached", code, reached)
-	}
-	if code, reached := through(s, bearerReq(owner, throttleTestLegacy)); code != http.StatusOK || !reached {
-		t.Fatalf("another address: status %d reached=%v, want 200", code, reached)
-	}
-	for i := 0; i < 2*authguard.FailureLimit; i++ {
-		through(s, bearerReq(browser, ""))
-	}
-	if code, _ := through(s, bearerReq(browser, throttleTestLegacy)); code != http.StatusOK {
-		t.Fatalf("requests with no bearer were counted: status %d", code)
-	}
+		code, reached := through(s, bearerReq(attacker, throttleTestLegacy))
+		if code != http.StatusTooManyRequests || reached {
+			t.Fatalf("a right bearer from the throttled source: status %d reached=%v, want 429 unreached", code, reached)
+		}
+		if code, reached := through(s, bearerReq(owner, throttleTestLegacy)); code != http.StatusOK || !reached {
+			t.Fatalf("another address: status %d reached=%v, want 200", code, reached)
+		}
+		for i := 0; i < 2*authguard.FailureLimit; i++ {
+			through(s, bearerReq(browser, ""))
+		}
+		if code, _ := through(s, bearerReq(browser, throttleTestLegacy)); code != http.StatusOK {
+			t.Fatalf("requests with no bearer were counted: status %d", code)
+		}
+	})
 }
 
 // TestUILogin_FailedPastesFromOneSourceAreThrottled: the paste login is the
 // same guess as a bearer and shares its count.
 func TestUILogin_FailedPastesFromOneSourceAreThrottled(t *testing.T) {
-	s, _, _ := sessionTestServer(t, throttleTestLegacy)
-	from := func(r *http.Request) { r.RemoteAddr = "203.0.113.8:40000" }
-	for i := 0; i < authguard.FailureLimit; i++ {
-		if rec := doLogin(t, s, loginReq("wrong-guess", from)); rec.Code != http.StatusUnauthorized {
-			t.Fatalf("paste %d: status %d, want 401", i+1, rec.Code)
+	onFakeClock(t, func(t *testing.T) {
+		s, _, _ := sessionTestServer(t, throttleTestLegacy)
+		from := func(r *http.Request) { r.RemoteAddr = "203.0.113.8:40000" }
+		for i := 0; i < authguard.FailureLimit; i++ {
+			if rec := doLogin(t, s, loginReq("wrong-guess", from)); rec.Code != http.StatusUnauthorized {
+				t.Fatalf("paste %d: status %d, want 401", i+1, rec.Code)
+			}
 		}
-	}
-	if rec := doLogin(t, s, loginReq(throttleTestLegacy, from)); rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("a right token from the throttled source: status %d, want 429", rec.Code)
-	}
+		if rec := doLogin(t, s, loginReq(throttleTestLegacy, from)); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("a right token from the throttled source: status %d, want 429", rec.Code)
+		}
+	})
 }
 
 // TestAuthMiddleware_EveryBearerRouteIsThrottled: the bearer secret reaches
@@ -89,20 +93,22 @@ func TestAuthMiddleware_EveryBearerRouteIsThrottled(t *testing.T) {
 	}
 	for name, present := range routes {
 		t.Run(name, func(t *testing.T) {
-			s, _ := tokenAuthServer(t, throttleTestLegacy)
-			req := func(secret string) *http.Request {
-				r := bearerReq("203.0.113.9", "")
-				present(r, secret)
-				return r
-			}
-			for i := 0; i < authguard.FailureLimit; i++ {
-				if code, _ := through(s, req("wrong-guess")); code != http.StatusUnauthorized {
-					t.Fatalf("guess %d: status %d, want 401", i+1, code)
+			onFakeClock(t, func(t *testing.T) {
+				s, _ := tokenAuthServer(t, throttleTestLegacy)
+				req := func(secret string) *http.Request {
+					r := bearerReq("203.0.113.9", "")
+					present(r, secret)
+					return r
 				}
-			}
-			if code, reached := through(s, req(throttleTestLegacy)); code != http.StatusTooManyRequests || reached {
-				t.Fatalf("a right secret from the throttled source: status %d reached=%v, want 429 unreached", code, reached)
-			}
+				for i := 0; i < authguard.FailureLimit; i++ {
+					if code, _ := through(s, req("wrong-guess")); code != http.StatusUnauthorized {
+						t.Fatalf("guess %d: status %d, want 401", i+1, code)
+					}
+				}
+				if code, reached := through(s, req(throttleTestLegacy)); code != http.StatusTooManyRequests || reached {
+					t.Fatalf("a right secret from the throttled source: status %d reached=%v, want 429 unreached", code, reached)
+				}
+			})
 		})
 	}
 }
@@ -111,18 +117,20 @@ func TestAuthMiddleware_EveryBearerRouteIsThrottled(t *testing.T) {
 // of the bearer secret only. A browser signed in with a session keeps working
 // from a source that is throttled for bearers.
 func TestAuthMiddleware_ASessionCookieIsNotThrottled(t *testing.T) {
-	s, _, _ := sessionTestServer(t, throttleTestLegacy)
-	from := func(r *http.Request) { r.RemoteAddr = "203.0.113.10:40000" }
-	c := mustSession(t, s, throttleTestLegacy, from)
-	for i := 0; i < authguard.FailureLimit; i++ {
-		through(s, bearerReq("203.0.113.10", "wrong-guess"))
-	}
-	if code, _ := through(s, bearerReq("203.0.113.10", throttleTestLegacy)); code != http.StatusTooManyRequests {
-		t.Fatalf("precondition: the source is not throttled (status %d)", code)
-	}
-	if code, reached := through(s, sessionReq(http.MethodGet, "/v1/_routing", c, from)); code != http.StatusOK || !reached {
-		t.Fatalf("the signed-in session from the throttled source: status %d reached=%v, want 200", code, reached)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		s, _, _ := sessionTestServer(t, throttleTestLegacy)
+		from := func(r *http.Request) { r.RemoteAddr = "203.0.113.10:40000" }
+		c := mustSession(t, s, throttleTestLegacy, from)
+		for i := 0; i < authguard.FailureLimit; i++ {
+			through(s, bearerReq("203.0.113.10", "wrong-guess"))
+		}
+		if code, _ := through(s, bearerReq("203.0.113.10", throttleTestLegacy)); code != http.StatusTooManyRequests {
+			t.Fatalf("precondition: the source is not throttled (status %d)", code)
+		}
+		if code, reached := through(s, sessionReq(http.MethodGet, "/v1/_routing", c, from)); code != http.StatusOK || !reached {
+			t.Fatalf("the signed-in session from the throttled source: status %d reached=%v, want 200", code, reached)
+		}
+	})
 }
 
 // TestAuthMiddleware_AMintedTokenIsCheckedFromAPausedAddress: a minted token

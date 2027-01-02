@@ -2,8 +2,8 @@ package grpc
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -105,6 +105,19 @@ func TestGrpcListWalkRuns_RefusesMalformedArguments(t *testing.T) {
 	}
 }
 
+// terminalOf reads a walk's end state from its result. Postgres returns stored
+// JSON re-spaced, so the text itself is not comparable.
+func terminalOf(t *testing.T, result []byte) string {
+	t.Helper()
+	var r struct {
+		Terminal string `json:"terminal"`
+	}
+	if err := json.Unmarshal(result, &r); err != nil {
+		t.Errorf("result %s: %v", result, err)
+	}
+	return r.Terminal
+}
+
 // The walk's own row carries its result — the end state it reached — as on
 // HTTP; GetRun reads the same; member rows stay without one.
 func TestGrpcListWalkRuns_WalksOwnRowCarriesTheEndStateReached(t *testing.T) {
@@ -125,7 +138,7 @@ func TestGrpcListWalkRuns_WalksOwnRowCarriesTheEndStateReached(t *testing.T) {
 	}
 	for _, a := range resp.GetAgents() {
 		if a.GetRunId() == walkID {
-			if !strings.Contains(string(a.GetResult()), `"terminal":"abandoned"`) {
+			if got := terminalOf(t, a.GetResult()); got != "abandoned" {
 				t.Errorf("the walk's own row result = %s, want its terminal", a.GetResult())
 			}
 		} else if len(a.GetResult()) != 0 {
@@ -133,7 +146,7 @@ func TestGrpcListWalkRuns_WalksOwnRowCarriesTheEndStateReached(t *testing.T) {
 		}
 	}
 	got, err := adapter.GetRun(op, &loomcyclepb.GetRunRequest{RunId: walkID})
-	if err != nil || !strings.Contains(string(got.GetResult()), `"terminal":"abandoned"`) {
+	if err != nil || terminalOf(t, got.GetResult()) != "abandoned" {
 		t.Errorf("GetRun result = %s (%v), want its terminal", got.GetResult(), err)
 	}
 }

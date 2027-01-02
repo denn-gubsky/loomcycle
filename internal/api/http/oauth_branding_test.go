@@ -61,7 +61,7 @@ func TestOAuthClientLogo_ServesTheConfigLogoWithAnInertPolicy(t *testing.T) {
 	f := newGateFixture(t)
 	cl := brandedClient(t)
 	addConfigClients(f.srv, cl)
-	resp, err := http.Get(f.ts.URL + "/v1/_oauth/clients/loomboard/logo")
+	resp, err := f.ts.Client().Get(f.ts.URL + "/v1/_oauth/clients/loomboard/logo")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestOAuthClientLogo_ServesTheConfigLogoWithAnInertPolicy(t *testing.T) {
 	// The ETag answers a revalidation without the bytes.
 	req, _ := http.NewRequest(http.MethodGet, f.ts.URL+"/v1/_oauth/clients/loomboard/logo", nil)
 	req.Header.Set("If-None-Match", cl.Branding.LogoETag)
-	r2, err := http.DefaultClient.Do(req)
+	r2, err := f.ts.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ auth:
 		return c, err
 	})
 	get := func() (string, string) {
-		resp, err := http.Get(f.ts.URL + "/v1/_oauth/clients/loomboard/logo")
+		resp, err := f.ts.Client().Get(f.ts.URL + "/v1/_oauth/clients/loomboard/logo")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +154,7 @@ func TestOAuthClientLogo_IsA404WithoutAConfigLogo(t *testing.T) {
 	addConfigClients(f.srv, plain)
 	f.createClientDef(t, "runtimeapp", "acme")
 	for _, id := range []string{"plain", "runtimeapp", "nobody"} {
-		resp, err := http.Get(f.ts.URL + "/v1/_oauth/clients/" + id + "/logo")
+		resp, err := f.ts.Client().Get(f.ts.URL + "/v1/_oauth/clients/" + id + "/logo")
 		if err != nil {
 			t.Fatal(err)
 		}

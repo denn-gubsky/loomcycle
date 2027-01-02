@@ -714,6 +714,7 @@ func (s *Server) syncGroupsWith(ctx context.Context, g config.AuthGate, tenant, 
 		}
 		plan.Create, plan.Add = nil, nil
 	}
+	// A name refused here or below must be refused by scimMayJoin too.
 	plan, err = s.aclDropExemptGroupClaims(ctx, g.Name, tenant, subject, plan)
 	if err != nil {
 		return nil, nil, false, err
@@ -732,7 +733,8 @@ func (s *Server) syncGroupsWith(ctx context.Context, g config.AuthGate, tenant, 
 		if managed[c.Name] {
 			// RFC HT D5: a group the provider made would carry an
 			// external_id, which a manager group may not; its members are
-			// then not added below either (groupStillGates).
+			// then not added below either (groupStillGates). scimMayJoin
+			// refuses the same names.
 			slog.WarnContext(ctx, "auth: a group sync did not create a group named like a manager group", "gate", g.Name, "tenant", tenant, "group", c.Name)
 			continue
 		}

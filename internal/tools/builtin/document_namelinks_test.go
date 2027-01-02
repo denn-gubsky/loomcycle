@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -239,39 +240,31 @@ func TestDocumentNameLinks_EdgeAutoMigration(t *testing.T) {
 	}
 }
 
-// TestDocumentNameLinks_EmbedIsNotALink pins that `![[…]]` (a transclusion embed,
-// a separate later step) is NOT a link and materializes no edge. Fail-before:
-// dropping the leading-`!` check in parseNameLinks makes the embed create an edge.
-func TestDocumentNameLinks_EmbedIsNotALink(t *testing.T) {
+func TestDocumentNameLinks_NotEveryBracketMakesAnEdge(t *testing.T) {
 	d, ctx, _ := documentFixture(t)
-	docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"T","path":"/nl/t"}`)
-	out, _ := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"S"}`)
-	srcDoc, srcRoot := out["document_id"].(string), out["root_chunk_id"].(string)
-
-	out, r := docExec(t, d, ctx, `{"op":"create_chunk","scope":"user","document_id":"`+srcDoc+`","parent_id":"`+srcRoot+`","title":"c","body":"embedded ![[/nl/t]] here"}`)
-	if r.IsError {
-		t.Fatalf("create chunk: %s", r.Text)
-	}
-	if got := edgesFrom(t, d, ctx, out["id"].(string)); len(got) != 0 {
-		t.Errorf("embed ![[…]] produced a link edge: %+v", got)
-	}
-}
-
-// TestDocumentNameLinks_SelfLinkDropped pins that a chunk linking to its own
-// title produces no self-edge (the chunk row exists when reconcile runs, so the
-// title resolves to the chunk itself and is dropped). Fail-before: removing the
-// `to == fromChunkID` self-check creates a self-referential edge.
-func TestDocumentNameLinks_SelfLinkDropped(t *testing.T) {
-	d, ctx, _ := documentFixture(t)
-	out, _ := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"S"}`)
-	srcDoc, srcRoot := out["document_id"].(string), out["root_chunk_id"].(string)
-
-	out, r := docExec(t, d, ctx, `{"op":"create_chunk","scope":"user","document_id":"`+srcDoc+`","parent_id":"`+srcRoot+`","title":"Selfie","body":"I am [[Selfie]]"}`)
-	if r.IsError {
-		t.Fatalf("create self-linking chunk: %s", r.Text)
-	}
-	if got := edgesFrom(t, d, ctx, out["id"].(string)); len(got) != 0 {
-		t.Errorf("self link produced a self-edge: %+v", got)
+	target := asStr(mustDef(t, d, ctx, `{"op":"create_document","scope":"user","title":"T","path":"/nl/t"}`)["root_chunk_id"])
+	src := mustDef(t, d, ctx, `{"op":"create_document","scope":"user","title":"S"}`)
+	in := `{"op":"create_chunk","scope":"user","document_id":"` + asStr(src["document_id"]) + `","parent_id":"` + asStr(src["root_chunk_id"]) + `"`
+	for _, tc := range []struct {
+		name, title, body string
+		want              []string
+	}{
+		{"a link", "a", "see [[/nl/t]]", []string{target}},
+		{"an embed is not a link", "b", "embedded ![[/nl/t]] here", nil},
+		// The chunk's row exists when its links are resolved, so its own title
+		// resolves to itself.
+		{"a link to itself", "Selfie", "I am [[Selfie]]", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := asStr(mustDef(t, d, ctx, in+`,"title":"`+tc.title+`","body":"`+tc.body+`"}`)["id"])
+			var to []string
+			for _, e := range edgesFrom(t, d, ctx, id) {
+				to = append(to, e.to)
+			}
+			if !slices.Equal(to, tc.want) {
+				t.Errorf("edges to %v, want %v", to, tc.want)
+			}
+		})
 	}
 }
 

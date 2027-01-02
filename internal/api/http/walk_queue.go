@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
@@ -39,7 +40,6 @@ const (
 	// came and which could not start, with its rules unreadable for example.
 	walkQueueMaxRetry = time.Minute
 
-	walkQueueReason     = "walk_limit"
 	stopReasonQueueLost = "queue_lost"
 	queueLostMsg        = "the server this walk waited on stopped before its turn came; no member ran"
 )
@@ -396,7 +396,7 @@ func (s *Server) placeTeamWalk(ctx context.Context, spec builtin.WalkRunSpec, id
 	placed, err := s.createWalkInGroup(ctx, identity, req)
 	if err == nil && placed.Holder == "" && placed.Run.Status == store.RunQueued {
 		s.emitAdmissionEvent(ctx, placed.Run.ID, nil, providers.Event{Type: providers.EventQueued,
-			Admission: &providers.AdmissionInfo{Reason: walkQueueReason, Position: placed.Position}})
+			Admission: &providers.AdmissionInfo{Reason: connector.QueueReasonWalkLimit, Position: placed.Position}})
 		s.publishRunState(runStateMeta{RunID: placed.Run.ID, AgentID: identity.AgentID, Agent: identity.AgentID, UserID: identity.UserID,
 			TenantID: identity.TenantID, ParentRunID: identity.ParentRunID, ParentContext: identity.ParentContext}, string(store.RunQueued), "", "")
 		s.walkQueue.markPlaced(placed.Run.ID)

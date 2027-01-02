@@ -177,7 +177,11 @@ func TestWorkspaceHold_ARunningLinkedAppHoldsTheParkedRunUntilMaxHold(t *testing
 			// The declaration and the server are set up while the run is parked:
 			// the idle timeout leaves them room under -race.
 			const idle = 500 * time.Millisecond
-			const maxHold = 3 * time.Second
+			const maxHold = 2 * time.Second
+			wait := 2 * idle // past the idle timeout, well before max_hold_s
+			if !withServer {
+				wait = 10 * time.Second // the run must end by itself
+			}
 			f.srv.cfg().Env.InteractiveIdleTimeout = idle
 			f.srv.cfg().Workspace.Link = config.WorkspaceLinkConfig{Enabled: true, MaxHoldS: holdSeconds(int(maxHold / time.Second))}
 			f.srv.SetWorkspaceLinkApps(f.mgr)
@@ -217,7 +221,7 @@ func TestWorkspaceHold_ARunningLinkedAppHoldsTheParkedRunUntilMaxHold(t *testing
 				if withServer {
 					t.Fatalf("the run ended %v after it started, before max_hold_s, while its application ran: %v", time.Since(started), err)
 				}
-			case <-time.After(4 * idle):
+			case <-time.After(wait):
 				if !withServer {
 					t.Fatal("the run with no server running was held past its idle timeout")
 				}

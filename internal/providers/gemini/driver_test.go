@@ -442,6 +442,34 @@ func TestProbe_PropagatesError(t *testing.T) {
 	}
 }
 
+// doublingRefs is a schema whose 40 definitions each refer twice to the next:
+// small to send, 2^40 schemas once inlined.
+func doublingRefs() string {
+	var b strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&b, `"D%d":{"type":"object","properties":{"a":{"$ref":"#/$defs/D%d"},"b":{"$ref":"#/$defs/D%d"}}},`, i, i+1, i+1)
+	}
+	return `{"type":"object","properties":{"x":{"$ref":"#/$defs/D0"}},"$defs":{` + b.String() + `"D40":{"type":"object"}}}`
+}
+
+// wideRefs refers 50,000 times to one definition of 100,000 values, which is
+// copied each time though nothing of it is used.
+func wideRefs() string {
+	wide := `"w":[` + strings.Repeat(`0,`, 100_000) + `0]`
+	refs := strings.Repeat(`{"$ref":"#/$defs/W"},`, 50_000)
+	return `{"type":"object","anyOf":[` + refs + `{}],"$defs":{"W":{"$ref":"#/$defs/None",` + wide + `}}}`
+}
+
+// longRefs refers 10,000 times to one definition with a text of 20 KB: 200 MB
+// once inlined.
+func longRefs() string {
+	var b strings.Builder
+	for i := range 10_000 {
+		fmt.Fprintf(&b, `"p%d":{"$ref":"#/$defs/L"},`, i)
+	}
+	return `{"type":"object","properties":{` + b.String() + `"q":{}},"$defs":{"L":{"type":"string","description":"` + strings.Repeat("x", 20_000) + `"}}}`
+}
+
 // Gemini's function_declarations.parameters is a subset of OpenAPI: a JSON
 // Schema keyword outside it is a 400 INVALID_ARGUMENT for the whole call, where
 // every other provider accepts it silently.
@@ -473,24 +501,81 @@ func TestSanitizeGeminiSchema_RewritesWhatGeminiRefuses(t *testing.T) {
 			`{"type":"object","properties":{"action":{"oneOf":[
 			  {"type":"object","properties":{"kind":{"type":"string"},"name":{"type":"string"}},"required":["kind","name"]},
 			  {"type":"object","properties":{"kind":{"type":"string"},"id":{"type":"string"}},"required":["kind","id"]}]}}}`,
-			`{"properties":{"action":{"properties":{"id":{"type":"string"},"kind":{"type":"string"},"name":{"type":"string"}},"required":["kind","name","id"],"type":"object"}},"type":"object"}`},
+			`{"properties":{"action":{"properties":{"id":{"type":"string"},"kind":{"type":"string"},"name":{"type":"string"}},"required":["kind"],"type":"object"}},"type":"object"}`},
+		// The first variant's value was the only one kept once, which told the
+		// model that the other variants do not exist.
+		{"a discriminator with const offers every variant's value",
+			`{"anyOf":[
+			  {"type":"object","properties":{"kind":{"type":"string","const":"create"},"name":{"type":"string"}},"required":["kind","name"]},
+			  {"type":"object","properties":{"kind":{"type":"string","const":"delete"},"id":{"type":"string"}},"required":["kind","id"]}]}`,
+			`{"properties":{"id":{"type":"string"},"kind":{"enum":["create","delete"],"type":"string"},"name":{"type":"string"}},"required":["kind"],"type":"object"}`},
+		{"a discriminator with enum too, and a value two variants share is listed once",
+			`{"oneOf":[
+			  {"type":"object","properties":{"kind":{"type":"string","enum":["create","copy"]}},"required":["kind"]},
+			  {"type":"object","properties":{"kind":{"type":"string","enum":["copy","delete"]}},"required":["kind"]},
+			  {"type":"object","properties":{"kind":{"type":"string","const":"purge"}},"required":["kind"]}]}`,
+			`{"properties":{"kind":{"enum":["create","copy","delete","purge"],"type":"string"}},"required":["kind"],"type":"object"}`},
+		// Gemini takes an enum on a string only.
+		{"a merged enum says it is of strings",
+			`{"anyOf":[{"type":"object","properties":{"kind":{"const":"a"}}},{"type":"object","properties":{"kind":{"const":"b"}}}]}`,
+			`{"properties":{"kind":{"enum":["a","b"],"type":"string"}},"type":"object"}`},
+		{"a merged enum of other values is left out",
+			`{"anyOf":[{"type":"object","properties":{"ok":{"type":"boolean","const":true}}},{"type":"object","properties":{"ok":{"type":"boolean","const":false}}}]}`,
+			`{"properties":{"ok":{"type":"boolean"}},"type":"object"}`},
+		{"a union of literals keeps them all",
+			`{"type":"object","properties":{"mode":{"anyOf":[{"type":"string","const":"fast"},{"type":"string","const":"slow"}]}}}`,
+			`{"properties":{"mode":{"enum":["fast","slow"],"type":"string"}},"type":"object"}`},
+		{"a property one variant leaves open is open",
+			`{"anyOf":[{"type":"object","properties":{"kind":{"type":"string","const":"a"}}},{"type":"object","properties":{"kind":{"type":"string"}}},{"type":"object","properties":{"kind":{"type":"string","const":"c"}}}]}`,
+			`{"properties":{"kind":{"type":"string"}},"type":"object"}`},
+		{"a property of two types keeps the first",
+			`{"anyOf":[{"type":"object","properties":{"v":{"type":"string","enum":["a"]}}},{"type":"object","properties":{"v":{"type":"number","enum":[1]}}}]}`,
+			`{"properties":{"v":{"enum":["a"],"type":"string"}},"type":"object"}`},
+		{"what the schema around a union requires stays required",
+			`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"anyOf":[{"properties":{"a":{"type":"string"}},"required":["a"]},{"properties":{"b":{"type":"string"}},"required":["b"]}]}`,
+			`{"properties":{"a":{"type":"string"},"b":{"type":"string"},"id":{"type":"string"}},"required":["id"],"type":"object"}`},
+		{"a variant of the surrounding type is used though one of another type comes first",
+			`{"type":"object","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"object","properties":{"f":{"type":"string"}},"required":["f"]}]}`,
+			`{"properties":{"f":{"type":"string"}},"required":["f"],"type":"object"}`},
 		{"anyOf too",
 			`{"type":"object","properties":{"u":{"anyOf":[{"type":"object","properties":{"a":{"type":"string"}}},{"type":"object","properties":{"b":{"type":"number"}}}]}}}`,
 			`{"properties":{"u":{"properties":{"a":{"type":"string"},"b":{"type":"number"}},"type":"object"}},"type":"object"}`},
 		{"allOf merges into the schema that holds it",
 			`{"type":"object","allOf":[{"properties":{"a":{"type":"string"}},"required":["a"]},{"properties":{"b":{"type":"number"}},"required":["b"]}]}`,
 			`{"properties":{"a":{"type":"string"},"b":{"type":"number"}},"required":["a","b"],"type":"object"}`},
+		{"a property two parts of allOf declare keeps the first",
+			`{"type":"object","allOf":[{"properties":{"k":{"type":"string","enum":["a"]}},"required":["k"]},{"properties":{"k":{"type":"string","enum":["a","b"]}}}]}`,
+			`{"properties":{"k":{"enum":["a"],"type":"string"}},"required":["k"],"type":"object"}`},
 		// An object with "items" is malformed, and a 400 again.
 		{"a variant of another type adds none of its structure",
 			`{"oneOf":[{"type":"object","properties":{"f":{"type":"string"}},"required":["f"]},{"type":"array","items":{"type":"string"}}]}`,
 			`{"properties":{"f":{"type":"string"}},"required":["f"],"type":"object"}`},
+		// Gemini's Schema has no const, and its enum is of strings only.
+		{"a string const is an enum of one value, at every depth",
+			`{"type":"object","properties":{"v":{"const":"1"},"list":{"type":"array","items":{"type":"string","const":"x"}}}}`,
+			`{"properties":{"list":{"items":{"enum":["x"],"type":"string"},"type":"array"},"v":{"enum":["1"],"type":"string"}},"type":"object"}`},
+		{"a const or enum of other values leaves the type",
+			`{"type":"object","properties":{"ok":{"type":"boolean","const":true},"n":{"type":"integer","enum":[1,2]}}}`,
+			`{"properties":{"n":{"type":"integer"},"ok":{"type":"boolean"}},"type":"object"}`},
+		{"a property named const, and a default that holds one, are not the keyword",
+			`{"type":"object","properties":{"const":{"type":"string"},"o":{"type":"object","default":{"const":1}}}}`,
+			`{"properties":{"const":{"type":"string"},"o":{"default":{"const":1},"type":"object"}},"type":"object"}`},
+		{"an object the variants declare with other fields has the fields of all",
+			`{"anyOf":[
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"ok":{"type":"boolean","const":true},"a":{"type":"string"}},"required":["ok","a"]}}},
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"ok":{"type":"boolean","const":false},"b":{"type":"string"}},"required":["ok","b"]}}}]}`,
+			`{"properties":{"p":{"properties":{"a":{"type":"string"},"b":{"type":"string"},"ok":{"type":"boolean"}},"required":["ok"],"type":"object"}},"type":"object"}`},
+		// A tenant's MCP server could hold the runtime with one tool otherwise.
+		{"what grows without end when inlined passes as it is", doublingRefs(), doublingRefs()},
+		{"so does a wide definition used many times", wideRefs(), wideRefs()},
+		{"so does a long text used many times", longRefs(), longRefs()},
 		// Gemini then answers with a clear 400; the driver does not hide it.
 		{"what is not JSON passes as it is", `not json`, `not json`},
 		{"so does an empty schema", ``, ``},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := string(sanitizeGeminiSchema(json.RawMessage(c.in))); got != c.want {
-				t.Errorf("got  %s\nwant %s", got, c.want)
+				t.Errorf("got  %.2000s\nwant %.2000s", got, c.want)
 			}
 		})
 	}

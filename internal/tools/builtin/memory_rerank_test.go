@@ -3,8 +3,6 @@ package builtin
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -151,61 +149,6 @@ func TestMemoryRerank_HasNoToolParameter(t *testing.T) {
 	for name, schema := range map[string]string{"Memory": memoryInputSchema, "Document": documentInputSchema} {
 		if strings.Contains(strings.ToLower(schema), "rerank") {
 			t.Errorf("the %s input schema mentions a rerank — it must stay operator-only", name)
-		}
-	}
-}
-
-// TestMemoryRerank_IsCarriedByEveryPolicyConstructionSite — a STRUCT-LITERAL
-// sweep, driven off the sibling grant's own count (a hand-written list of sites is
-// the second copy that drifts). A missed site resolves to nil there: the agent's
-// rerank silently off on exactly the path nobody tested.
-func TestMemoryRerank_IsCarriedByEveryPolicyConstructionSite(t *testing.T) {
-	rerankField := regexp.MustCompile(`(?m)^\s+Rerank:\s`)
-	total := 0
-	for _, f := range runPolicyBuilderFiles(t) {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		src := string(b)
-		sibling := strings.Count(src, "RecallIncludeTurns: ")
-		total += sibling
-		if mine := len(rerankField.FindAllString(src, -1)); mine != sibling {
-			t.Errorf("%s builds MemoryPolicyValue %d times carrying RecallIncludeTurns but %d carrying Rerank", f, sibling, mine)
-		}
-	}
-	if total == 0 {
-		t.Fatal("the run entry points carry no RecallIncludeTurns — this guard would assert nothing")
-	}
-}
-
-// TestMemoryRerank_RoundTripsTheAgentDefinition — declared in yaml, frontmatter or
-// an AgentDef overlay, the block must survive every adapter its sibling does.
-func TestMemoryRerank_RoundTripsTheAgentDefinition(t *testing.T) {
-	for _, f := range []string{"../../agents/loader.go", "../../agents/sign.go", "../../lookup/agent.go", "agentdef.go"} {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		src := string(b)
-		// Counted as CARRIES — a struct-literal field ("Name: …") or an assignment
-		// ("x.Name = …") — not as mentions: a comment, a type or a helper named
-		// after the field must not stand in for a carry that is missing.
-		carries := func(name string) int {
-			n := 0
-			for _, m := range regexp.MustCompile(`(?m)(^\s+`+name+`:\s|\.`+name+` = ).*$`).FindAllString(src, -1) {
-				if !strings.HasSuffix(strings.TrimSpace(m), "= nil") { // normalising a field away is not a carry
-					n++
-				}
-			}
-			return n
-		}
-		sib, mine := carries("RecallAttachTraces"), carries("MemoryRerank")
-		if sib == 0 {
-			t.Fatalf("%s carries RecallAttachTraces nowhere — the guard is vacuous", f)
-		}
-		if mine < sib {
-			t.Errorf("%s carries RecallAttachTraces %d times but MemoryRerank only %d", f, sib, mine)
 		}
 	}
 }

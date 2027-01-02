@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -306,20 +307,24 @@ func TestSurfaceStart_OwnersTapStarts(t *testing.T) {
 // The started run's answer waits a bounded time: a run that has neither
 // registered nor been refused by then is reported starting.
 func TestSurfaceStart_AnswerIsBounded(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits surfaceStartWait")
-	}
-	f, _ := newStartFixture(t)
-	release := make(chan struct{})
-	defer close(release)
-	f.srv.surfaceRunner = func(context.Context, runner.RunInput, runner.RunCallbacks) error {
-		<-release
-		return nil
-	}
-	w := f.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
-	if answerStart(t, w.Body.String()) != surfaceStartStarting {
-		t.Fatalf("a run that never registered: %s; want start starting", w.Body)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		f, _ := newStartFixture(t)
+		release := make(chan struct{})
+		defer close(release)
+		f.srv.surfaceRunner = func(context.Context, runner.RunInput, runner.RunCallbacks) error {
+			<-release
+			return nil
+		}
+		asked := time.Now()
+		w := f.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+		if answerStart(t, w.Body.String()) != surfaceStartStarting {
+			t.Fatalf("a run that never registered: %s; want start starting", w.Body)
+		}
+		// On the fake clock even an hour's wait passes at once, so it is measured.
+		if took := time.Since(asked); took > surfaceStartWait && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") != "1" {
+			t.Errorf("the answer took %v, want at most %v", took, surfaceStartWait)
+		}
+	})
 }
 
 // The run's transport is the runtime's own, whatever the member's event

@@ -10,8 +10,7 @@ import (
 )
 
 // RFC IP: guest memberships (store.GuestStore). Each transaction here starts
-// with a write, so SQLite's deferred one holds the write lock from its first
-// statement.
+// with a write.
 
 // homeActive is true for a membership g whose home users row h is active and
 // the account it was admitted from.

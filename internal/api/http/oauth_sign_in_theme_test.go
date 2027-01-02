@@ -217,7 +217,7 @@ func TestExternalLogin_ARefusalKeepsTheAppRequestAndItsTheme(t *testing.T) {
 	f := extFixture(t, g)
 	f.createClientDef(t, "runtimeapp", "acme")
 	q := url.Values{"client_id": {"runtimeapp"}, "redirect_uri": {"https://runtimeapp.example.com/cb"}, "ui_theme": {"dark"}}
-	hc := browserFor(t)
+	hc := browserFor(t, f)
 	code, state := beginLogin(t, f, hc, "hr", "/ui/login?"+url.Values{"oauth": {q.Encode()}}.Encode())
 	if code != http.StatusSeeOther || state == "" || strings.HasPrefix(state, "error:") {
 		t.Fatalf("begin: %d %q", code, state)

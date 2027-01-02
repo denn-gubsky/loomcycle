@@ -45,7 +45,8 @@ type coverageBackend struct {
 func coverageBackends() []coverageBackend {
 	return []coverageBackend{
 		{name: "sqlite", bit: onSQLite, open: func(t *testing.T) store.Store {
-			s, err := teststore.Open(t, filepath.Join(t.TempDir(), "coverage.db"))
+			// Not Open, which may give a Postgres store: this half is about SQLite.
+			s, err := teststore.SQLite(t, filepath.Join(t.TempDir(), "coverage.db"))
 			if err != nil {
 				t.Fatalf("sqlite.Open: %v", err)
 			}

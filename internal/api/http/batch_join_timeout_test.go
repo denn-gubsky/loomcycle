@@ -236,49 +236,51 @@ func TestSpawnRunBatch_ACallerThatLeavesStillEndsAFreshChild(t *testing.T) {
 // child still going is cancelled — row and envelope — and says so, while a
 // child that finished in time is reported as it always was.
 func TestSpawnRunBatch_TimeoutMSCancelsAFreshChildAndSaysSo(t *testing.T) {
-	s, gate := newGatedBatchServer(t, 8)
-	s.cfg().Env.BatchJoinTimeout = time.Hour
-	gate <- struct{}{} // exactly one of the two children may finish
-	// The gated child must FINISH inside the timeout. Under -race on a loaded
-	// runner a run took more than 300 ms, so both came back cancelled (#2451).
-	// 3 s leaves room and stays well under joinHangLimit; the other child is
-	// held by the gate and ends only at the timeout.
-	t.Cleanup(func() {
-		select {
-		case gate <- struct{}{}:
-		default:
-		}
-	})
+	onFakeClock(t, func(t *testing.T) {
+		s, gate := newGatedBatchServer(t, 8)
+		s.cfg().Env.BatchJoinTimeout = time.Hour
+		gate <- struct{}{} // exactly one of the two children may finish
+		// The gated child must FINISH inside the timeout. Under -race on a loaded
+		// runner a run took more than 300 ms, so both came back cancelled (#2451).
+		// 3 s leaves room and stays well under joinHangLimit; the other child is
+		// held by the gate and ends only at the timeout.
+		t.Cleanup(func() {
+			select {
+			case gate <- struct{}{}:
+			default:
+			}
+		})
 
-	res, _ := joinWithin(t, func() connector.BatchSpawnResult {
-		res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{TimeoutMS: 3000, Spawns: []connector.SpawnRunRequest{
-			{Agent: "r", UserID: "u1", Segments: oneUserSeg("a")},
-			{Agent: "r", UserID: "u1", Segments: oneUserSeg("b")},
-		}})
-		if err != nil {
-			t.Errorf("SpawnRunBatch: %v", err)
+		res, _ := joinWithin(t, func() connector.BatchSpawnResult {
+			res, err := s.SpawnRunBatch(authz.WithMode(context.Background(), authz.ModeCompat), connector.BatchSpawnRequest{TimeoutMS: 3000, Spawns: []connector.SpawnRunRequest{
+				{Agent: "r", UserID: "u1", Segments: oneUserSeg("a")},
+				{Agent: "r", UserID: "u1", Segments: oneUserSeg("b")},
+			}})
+			if err != nil {
+				t.Errorf("SpawnRunBatch: %v", err)
+			}
+			return res
+		})
+		var finished, stopped *connector.SpawnRunResult
+		for i := range res.Results {
+			switch res.Results[i].Status {
+			case "completed":
+				finished = &res.Results[i]
+			case "cancelled":
+				stopped = &res.Results[i]
+			}
 		}
-		return res
+		if finished == nil || stopped == nil {
+			t.Fatalf("results = %+v, want one completed and one cancelled at the timeout", res.Results)
+		}
+		if finished.Error != "" || finished.FinalText != "partial" {
+			t.Errorf("the finished child = %+v, want its answer and no error", *finished)
+		}
+		if stopped.RunID == "" || stopped.SessionID == "" || !strings.Contains(stopped.Error, "join timed out") {
+			t.Errorf("the stopped child = %+v, want its ids and an error saying the join timed out", *stopped)
+		}
+		waitRunStatus(t, s.store, stopped.RunID, store.RunCancelled)
 	})
-	var finished, stopped *connector.SpawnRunResult
-	for i := range res.Results {
-		switch res.Results[i].Status {
-		case "completed":
-			finished = &res.Results[i]
-		case "cancelled":
-			stopped = &res.Results[i]
-		}
-	}
-	if finished == nil || stopped == nil {
-		t.Fatalf("results = %+v, want one completed and one cancelled at the timeout", res.Results)
-	}
-	if finished.Error != "" || finished.FinalText != "partial" {
-		t.Errorf("the finished child = %+v, want its answer and no error", *finished)
-	}
-	if stopped.RunID == "" || stopped.SessionID == "" || !strings.Contains(stopped.Error, "join timed out") {
-		t.Errorf("the stopped child = %+v, want its ids and an error saying the join timed out", *stopped)
-	}
-	waitRunStatus(t, s.store, stopped.RunID, store.RunCancelled)
 }
 
 // A batch whose children all finish inside the bound is answered as before:

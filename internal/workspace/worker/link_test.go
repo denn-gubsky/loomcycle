@@ -333,7 +333,7 @@ print("again", *call("GET", "/read/control"), flush=True)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(msgs) != 1 || string(msgs[0].Payload) != `{"ok":true}` || msgs[0].PublishedByUserID != wsspec.PublisherApp {
+	if len(msgs) != 1 || teststore.CanonicalJSON(msgs[0].Payload) != `{"ok":true}` || msgs[0].PublishedByUserID != wsspec.PublisherApp {
 		t.Fatalf("_ws/ws_a/done holds %+v, want the application's one message", msgs)
 	}
 }
@@ -461,7 +461,7 @@ func (g *linkRig) channelHolds(t *testing.T, id, name string) []string {
 		if m.PublishedByUserID != wsspec.PublisherApp {
 			t.Errorf("%s/%s holds a message published by %q", id, name, m.PublishedByUserID)
 		}
-		out = append(out, string(m.Payload))
+		out = append(out, teststore.CanonicalJSON(m.Payload))
 	}
 	return out
 }

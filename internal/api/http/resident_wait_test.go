@@ -23,20 +23,22 @@ func TestResidentAwaitTurn_ParksTheCallersClockWhileTheChildWorks(t *testing.T) 
 		{"poll waits with timeout_ms", 5 * time.Second, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rc := &residentChild{}
-			turnDone := rc.beginTurn(time.Now())
-			go func() {
-				time.Sleep(childTakes)
-				rc.endTurn("awaiting_input")
-			}()
-			clock := providers.NewRunClock(time.Now(), providers.RunClockState{})
-			ctx := providers.WithRunClock(context.Background(), clock)
-			if _, state, err := rc.awaitTurn(ctx, turnDone, tc.timeout, tc.blockWhenZero); err != nil || state != "awaiting_input" {
-				t.Fatalf("awaitTurn = %q, %v; want the child parked", state, err)
-			}
-			if got := clock.State().Waited; got < childTakes*3/4 {
-				t.Fatalf("the parent's clock counted %s as waited, want about %s", got, childTakes)
-			}
+			onFakeClock(t, func(t *testing.T) {
+				rc := &residentChild{}
+				turnDone := rc.beginTurn(time.Now())
+				go func() {
+					time.Sleep(childTakes)
+					rc.endTurn("awaiting_input")
+				}()
+				clock := providers.NewRunClock(time.Now(), providers.RunClockState{})
+				ctx := providers.WithRunClock(context.Background(), clock)
+				if _, state, err := rc.awaitTurn(ctx, turnDone, tc.timeout, tc.blockWhenZero); err != nil || state != "awaiting_input" {
+					t.Fatalf("awaitTurn = %q, %v; want the child parked", state, err)
+				}
+				if got := clock.State().Waited; got < childTakes*3/4 {
+					t.Fatalf("the parent's clock counted %s as waited, want about %s", got, childTakes)
+				}
+			})
 		})
 	}
 }

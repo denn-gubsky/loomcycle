@@ -484,6 +484,28 @@ and a `user_credentials_from_env` name are shown as written; prefer them.
   `redacted: true`, no `definition`, the class of its holder (`holder`) and
   whether it is the active one (`active`), without its owner or run state.
 
+### Which variables `user_credentials_from_env` may name
+
+Only the variables on `LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST` (empty by default),
+for a yaml schedule and a runtime one alike. loomcycle's own secrets
+(`LOOMCYCLE_AUTH_TOKEN`, `LOOMCYCLE_PG_DSN`, `LOOMCYCLE_SECRET_KEY`, a
+principal's `token_env`, …) are never handed to a run, whatever the list says. Nor is a variable a yaml
+webhook verifies deliveries with (`signing_secret_env`, `bearer_token_env`).
+
+A name on the list is usable as a run credential by **any** definition
+author in **any** tenant. List only variables meant to be shared that way. For a
+tenant's own secret use a stored credential instead: `user_credentials` with
+`"$cred:<name>"`.
+
+`create` and `fork` refuse an overlay that names any other variable. A fork
+keeps a name it only carries over from its parent (left out of the overlay, or
+repeated there for the same key), unless it is one of
+loomcycle's own secrets or verifies a yaml webhook: drop that one with an empty value. For a key a
+`capture_disabled` definition still waits for, the answer says why the variable
+did not count instead of refusing. A stored schedule
+that names a variable it may not use still fires: its run starts without that
+credential, and the server log names the schedule and the variable.
+
 ### Whose credentials a fired run may use
 
 A `$cred:` reference a fired run resolves — in its `user_credentials`, in an

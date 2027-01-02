@@ -106,14 +106,16 @@ func TestFluidSurface_ATreeChangeSendsASnapshotAndNoData(t *testing.T) {
 }
 
 func TestFluidSurface_AnUnchangedModelSendsNothingMore(t *testing.T) {
-	f := surfaceExposure(t, true)
-	stored := `{"rev":1,"values":{"a":1}}`
-	f.setData(t, nil, &stored)
-	w := openSurfaceStream(t, f)
-	w.waitFor(t, "event: data\n")
-	// Several polls (500 ms each) with nothing changed.
-	time.Sleep(4 * fluidStreamPoll)
-	if s, d := w.count("snapshot"), w.count("data"); s != 1 || d != 1 {
-		t.Errorf("an unchanged surface sent %d snapshots and %d data frames, want 1 and 1", s, d)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		f := surfaceExposure(t, true)
+		stored := `{"rev":1,"values":{"a":1}}`
+		f.setData(t, nil, &stored)
+		w := openSurfaceStream(t, f)
+		w.waitFor(t, "event: data\n")
+		// Several polls (500 ms each) with nothing changed.
+		time.Sleep(4 * fluidStreamPoll)
+		if s, d := w.count("snapshot"), w.count("data"); s != 1 || d != 1 {
+			t.Errorf("an unchanged surface sent %d snapshots and %d data frames, want 1 and 1", s, d)
+		}
+	})
 }

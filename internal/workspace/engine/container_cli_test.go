@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 )
 
 // fakeCLI is a stand-in for the docker CLI: it records each call as
@@ -364,5 +367,56 @@ func TestContainer_AnAddressValueIsNeverInTheArguments(t *testing.T) {
 	}
 	if execs != 2 {
 		t.Fatalf("%d exec calls, want 2: %q", execs, lines)
+	}
+}
+
+// Ending a session while others wait to start it again (a workspace over its
+// quota, between two commands) must leave them one lock: with two, two calls
+// run `docker run` under one container name at once.
+func TestContainer_ForgetLeavesWaitersOneLock(t *testing.T) {
+	// A call that finds another running for the same workspace says so.
+	dir := t.TempDir()
+	cli, overlaps := filepath.Join(dir, "docker"), filepath.Join(dir, "overlaps")
+	script := "#!/bin/sh\n" +
+		"mkdir " + dir + "/busy 2>/dev/null || { echo \"$1\" >> " + overlaps + "; exit 0; }\n" +
+		"sleep 0.01\n" +
+		"rmdir " + dir + "/busy\n"
+	if err := os.WriteFile(cli, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := testContainer(t, func(o *ContainerOptions) { o.CLI = cli })
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(root, "ws1")
+	if err := os.Mkdir(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Add(1)
+		safego.Go(ctx, "test.session", func() {
+			defer wg.Done()
+			for range 5 {
+				var err error
+				if i%2 == 0 {
+					err = c.Forget(ctx, "ws1")
+				} else {
+					err = c.ensure(ctx, "ws1", ws)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if b, err := os.ReadFile(overlaps); err == nil {
+		t.Errorf("calls for one workspace ran at once: %q", b)
+	}
+	if len(c.locks) != 0 {
+		t.Errorf("%d locks are kept with no user", len(c.locks))
 	}
 }

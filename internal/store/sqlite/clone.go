@@ -56,3 +56,7 @@ func (s *Store) copyTo(ctx context.Context, dsn string) error {
 		return b.Finish()
 	})
 }
+
+// SetMaxOpenConns changes how many connections the store may have open at once.
+// It is for tests: a deployment has no use for another number than Open's.
+func (s *Store) SetMaxOpenConns(n int) { s.db.SetMaxOpenConns(n) }

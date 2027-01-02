@@ -69,15 +69,17 @@ func TestUpsertChunk_IsIdempotent(t *testing.T) {
 	}
 }
 
-// TestUpsertChunk_RequiresANaturalKey: without one this op is just create_chunk,
-// and silently behaving like it would let a caller believe they had idempotency
-// when every call added a chunk.
-func TestUpsertChunk_RequiresANaturalKey(t *testing.T) {
+func TestUpsertChunk_Refusals(t *testing.T) {
 	d, ctx, docID, root := entityFixture(t)
-	_, r := docExec(t, d, ctx, `{"op":"upsert_chunk","scope":"user","document_id":"`+docID+`","parent_id":"`+root+`","title":"x"}`)
-	if !r.IsError || !strings.Contains(r.Text, "natural_key") {
-		t.Errorf("upsert without a natural_key must be refused: %q", r.Text)
-	}
+	in := `{"op":"upsert_chunk","scope":"user","document_id":"` + docID + `","parent_id":"` + root + `","title":"x"`
+	wantCallsRefused(t, d, ctx, []refusedCall{
+		// Without one this op is just create_chunk, and a caller would believe
+		// it had idempotency while every call added a chunk.
+		{"no natural key", in + `}`, "natural_key"},
+		// evidential exempts a row from age-based pruning, so the value is a
+		// privilege and the set stays closed.
+		{"unknown class", in + `,"natural_key":"k:y","class":"permanent"}`, "derived"},
+	})
 }
 
 // TestUpsertChunk_PartialUpdateDoesNotBlankTheOtherHalf: body and fields share ONE
@@ -210,17 +212,6 @@ func TestEntityWrite_OriginIsServerStamped(t *testing.T) {
 	}
 	if got := asStr(res.Rows[0][0]); got == "consolidator" {
 		t.Errorf("origin was taken from the caller (%q) — it must be stamped from the run", got)
-	}
-}
-
-// TestUpsertChunk_RejectsUnknownClass: `evidential` exempts a row from age-based
-// pruning, so the value is a privilege and the set stays closed.
-func TestUpsertChunk_RejectsUnknownClass(t *testing.T) {
-	d, ctx, docID, root := entityFixture(t)
-	_, r := docExec(t, d, ctx, `{"op":"upsert_chunk","scope":"user","document_id":"`+docID+
-		`","parent_id":"`+root+`","title":"x","natural_key":"k:y","class":"permanent"}`)
-	if !r.IsError || !strings.Contains(r.Text, "derived") {
-		t.Errorf("an unknown class must be refused, naming the valid set: %q", r.Text)
 	}
 }
 

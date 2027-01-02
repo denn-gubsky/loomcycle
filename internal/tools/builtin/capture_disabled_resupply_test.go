@@ -144,6 +144,8 @@ func TestWebhookDefTool_ForkReSupplyKeepsParentCredentials(t *testing.T) {
 func TestWebhookDefTool_ForkMergesCredentialMapsKeyByKey(t *testing.T) {
 	tool, ctx, cleanup := webhookDefFixture(t)
 	defer cleanup()
+	allowEnvCredential(t, tool.Cfg, "LOOMCYCLE_A")
+	allowEnvCredential(t, tool.Cfg, "LOOMCYCLE_B")
 	exec := webhookExec(tool)
 	execResult(t, exec, ctx, `{"op":"create","name":"plain","overlay":{"enabled":true,"delivery":"spawn","agent":"intake",
 		"auth":{"signing_secret_env":"LOOMCYCLE_WH_SECRET"},
