@@ -43,8 +43,6 @@ jobs:
   build:
     name: Build the bundle
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Resolve the version
         id: version
@@ -119,6 +117,21 @@ jobs:
     permissions:
       contents: write # create the release and upload its assets
     steps:
+      # From the tag, not from the build job, which ran the dependencies' code.
+      - name: Resolve the version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#webui-v}"
+          # The build job's rule. Matched as a whole, not line by line.
+          if [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            echo "::error::the tag's version must be 1-64 characters of letters, digits and . _ -"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webui-bundle
@@ -126,7 +139,7 @@ jobs:
 
       - name: Write the release notes
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -152,15 +165,15 @@ jobs:
 
           The bundle declares the API levels it works with. A server whose level (\`ui_api_level\` in \`/healthz\`) is outside [$MIN, $MAX], or that cannot verify the bundle, serves the UI built into its binary and reports why in \`/healthz\` \`ui_bundle.fallback_reason\`.
           EOF
-          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
 
       - name: Create the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          ARCHIVE="loomcycle-webui-$VERSION.tar.gz"
           # Operators pin a published bundle by its digest, so a re-run never
           # replaces the assets of an existing release.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
