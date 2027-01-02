@@ -5,8 +5,6 @@ import (
 	"os"
 	"sort"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 )
@@ -240,67 +238,6 @@ func (c *Config) AdminPrincipalResolved() bool {
 		}
 	}
 	return false
-}
-
-// denyDeclaredPrincipalBearers adds every principals.*.token_env named in the
-// layers' RAW text to principalBearerEnvs. It must run before any layer is
-// ${...}-expanded: expansion happens on the text, long before validate reaches
-// resolvePrincipals, so without it the first load in a process interpolated a
-// principal's bearer into, say, a static MCP header, and checks that refuse a
-// bearer as a credential source passed at boot and failed on reload. All layers
-// are scanned first, because a principal declared in a later layer must protect
-// its bearer from an earlier layer's text.
-//
-// Best effort by design: a layer that cannot be read or parsed is skipped (the
-// load itself reports it), and a name stays denied even when the load fails —
-// the set only ever widens.
-func denyDeclaredPrincipalBearers(layers []Layer) {
-	for _, l := range layers {
-		raw := l.Data
-		if raw == nil {
-			b, err := os.ReadFile(l.Name)
-			if err != nil {
-				continue
-			}
-			raw = b
-		}
-		var doc struct {
-			Principals map[string]struct {
-				TokenEnv string `yaml:"token_env"`
-			} `yaml:"principals"`
-			// An external gate's HMAC secret (RFC FA P4) is a credential
-			// that verifies identities: denied from expansion the same way.
-			Auth struct {
-				Gates map[string]struct {
-					HMACSecretEnv string `yaml:"hmac_secret_env"`
-				} `yaml:"gates"`
-				// The alarm email's password, which no server but the mail
-				// server may see.
-				Guard struct {
-					Alarm struct {
-						Email struct {
-							PasswordEnv string `yaml:"password_env"`
-						} `yaml:"email"`
-					} `yaml:"alarm"`
-				} `yaml:"guard"`
-			} `yaml:"auth"`
-		}
-		// A partial decode still yields the names it reached.
-		_ = yaml.Unmarshal(raw, &doc)
-		for _, p := range doc.Principals {
-			if p.TokenEnv != "" {
-				principalBearerEnvs.add(p.TokenEnv)
-			}
-		}
-		if env := doc.Auth.Guard.Alarm.Email.PasswordEnv; env != "" {
-			principalBearerEnvs.add(env)
-		}
-		for _, g := range doc.Auth.Gates {
-			if g.HMACSecretEnv != "" {
-				principalBearerEnvs.add(g.HMACSecretEnv)
-			}
-		}
-	}
 }
 
 // PrincipalTenants returns the distinct tenant ids the `principals:` block
