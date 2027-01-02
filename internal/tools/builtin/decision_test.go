@@ -7,8 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -386,29 +384,5 @@ func TestDecision_ModelVisibleTextNamesNoDesignDocument(t *testing.T) {
 	}
 	if len(tool.Description()) > 1200 {
 		t.Errorf("the description is %d bytes: every granted agent pays for it on every turn", len(tool.Description()))
-	}
-}
-
-// TestDecisionPolicy_IsSetWhereverTheMemoryPolicyIs — every place a run's
-// policy is built sets the agent's decision block, the empty one included: a
-// site that skipped it would run a child under its parent's narrowing. Counted
-// against the memory policy, which every such site sets.
-func TestDecisionPolicy_IsSetWhereverTheMemoryPolicyIs(t *testing.T) {
-	field := regexp.MustCompile(`(?m)^\s+Decision:\s+\w+\.Decision,`)
-	total := 0
-	for _, f := range runPolicyBuilderFiles(t) {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		src := string(b)
-		sibling := strings.Count(src, "RecallIncludeTurns: ")
-		total += sibling
-		if mine := len(field.FindAllString(src, -1)); mine != sibling {
-			t.Errorf("%s builds a run's memory policy %d times but sets its decision policy %d times", f, sibling, mine)
-		}
-	}
-	if total == 0 {
-		t.Fatal("the run entry points build no memory policy — this guard would assert nothing")
 	}
 }

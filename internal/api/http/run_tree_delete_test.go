@@ -593,12 +593,28 @@ func TestDeleteRunTree_RefusesATreeThatCrossesTenants(t *testing.T) {
 	}
 }
 
+// wideTreeStore lists children finished childless runs under root, which would
+// take seconds to write.
+type wideTreeStore struct {
+	store.Store
+	root     string
+	children int
+}
+
+func (s wideTreeStore) ListRunsByParentRunID(ctx context.Context, id string) ([]store.Run, error) {
+	if id != s.root {
+		return nil, nil
+	}
+	out := make([]store.Run, s.children)
+	for i := range out {
+		out[i] = store.Run{ID: fmt.Sprintf("r_wide_%d", i), ParentRunID: id, TenantID: "acme", UserID: "alice", Status: store.RunCompleted}
+	}
+	return out, nil
+}
+
 // The walk stops at the cap with a clear error instead of deleting part of a
 // tree, and a row that names itself as parent does not loop it.
 func TestDeleteRunTree_RefusesATreeOverTheSizeCap(t *testing.T) {
-	if testing.Short() {
-		t.Skip("writes maxRunTreeRuns+1 runs")
-	}
 	srv, mux := treeDeleteServer(t)
 	st := srv.store
 	ctx := context.Background()
@@ -611,13 +627,7 @@ func TestDeleteRunTree_RefusesATreeOverTheSizeCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	finishTreeRun(t, st, root.ID)
-	for i := 0; i < maxRunTreeRuns; i++ {
-		r, err := st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: fmt.Sprintf("c_%d", i), ParentRunID: root.ID, UserID: "alice", TenantID: "acme"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		finishTreeRun(t, st, r.ID)
-	}
+	srv.store = wideTreeStore{Store: st, root: root.ID, children: maxRunTreeRuns}
 	code, body, raw := doDelete(t, mux, tokOperator, "/v1/runs/"+root.ID+"/tree")
 	if code != http.StatusUnprocessableEntity || body.Code != "run_tree_too_large" {
 		t.Fatalf("DELETE of %d runs = %d %q, want 422 run_tree_too_large: %s", maxRunTreeRuns+1, code, body.Code, raw)

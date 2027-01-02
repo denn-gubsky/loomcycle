@@ -17,6 +17,58 @@ var runsPackageCode = regexp.MustCompile(
 		`|\bmake\s+(build-ui|build-all|webui-bundle|js-\w+)\b` +
 		`|js-packages\.sh|third-party-licenses\.sh|ts-workspace-bundle\.sh`)
 
+// runsProjectCode matches a command that runs a file of the repository or of a
+// build artifact: a script by its name, a program by its path, a make target.
+var runsProjectCode = regexp.MustCompile(
+	`(?:^|[\s"'/])[\w.-]+\.(?:sh|py|[cm]?[jt]s)(?:$|[\s"';&|)])` +
+		`|(?:^|[;&|(]\s*)\.{1,2}/\w` +
+		`|\bmake\s|\bgo\s+(?:run|test|generate)\b`)
+
+// flags are the options between a program and its subcommand, each with at
+// most one value of its own.
+const flags = `["']?(?:\s+-\S+(?:\s+(?:"[^"]*"|'[^']*'|[^-\s]\S*))?)*\s+["']?`
+
+// The commands that upload a package, or pack what will be uploaded. They are
+// looked for anywhere in a line, quoted text included: a message that names one
+// is easier to reword than a command that hides is to find.
+var (
+	npmPublish     = regexp.MustCompile(`\bnpm` + flags + `publish\b`)
+	npmPackPublish = regexp.MustCompile(`\bnpm` + flags + `(?:publish|pack)\b`)
+	twineUpload    = regexp.MustCompile(`\btwine` + flags + `upload\b`)
+)
+
+// commandsIn are the commands of a line that start with a match of re, each up
+// to the next shell separator, so that one command's options do not pass for
+// another's.
+func commandsIn(l string, re *regexp.Regexp) []string {
+	var out []string
+	for _, at := range re.FindAllStringIndex(l, -1) {
+		cmd := l[at[0]:]
+		if end := strings.IndexAny(cmd, ";&|)`"); end >= 0 {
+			cmd = cmd[:end]
+		}
+		out = append(out, cmd)
+	}
+	return out
+}
+
+const pypiPublishAction = "pypa/gh-action-pypi-publish@"
+
+// uploadsPackage: the job itself uploads to npm or PyPI.
+func uploadsPackage(job workflowJob) bool {
+	for _, s := range job.Steps {
+		if strings.HasPrefix(s.Uses, pypiPublishAction) {
+			return true
+		}
+		for _, l := range shellLines(s.Run) {
+			if npmPublish.MatchString(l) || twineUpload.MatchString(l) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // writesSomething: a job whose own permissions include any write can publish
 // or change something with them.
 func writesSomething(job, workflow any) bool {
@@ -37,13 +89,27 @@ func writesSomething(job, workflow any) bool {
 	return false
 }
 
-// shellLines are a run script's lines without its comments.
+// shellLines are a run script's lines without its comments, a line that a
+// backslash continues joined with the next.
 func shellLines(run string) []string {
 	var out []string
+	open := "" // the continued line so far
 	for _, l := range strings.Split(run, "\n") {
-		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+		l = strings.TrimSpace(l)
+		if open == "" && strings.HasPrefix(l, "#") {
+			continue
+		}
+		if part, more := strings.CutSuffix(l, "\\"); more {
+			open += part + " "
+			continue
+		}
+		if l = strings.TrimSpace(open + l); l != "" {
 			out = append(out, l)
 		}
+		open = ""
+	}
+	if open = strings.TrimSpace(open); open != "" {
+		out = append(out, open)
 	}
 	return out
 }
@@ -52,15 +118,19 @@ func shellLines(run string) []string {
 // dependency's code beside its credentials.
 func publishViolations(job workflowJob) []string {
 	var out []string
+	uploads := uploadsPackage(job)
 	for _, s := range job.Steps {
 		for _, l := range shellLines(s.Run) {
 			if runsPackageCode.MatchString(l) {
 				out = append(out, "runs package code: "+l)
+			} else if uploads && runsProjectCode.MatchString(l) {
+				out = append(out, "runs project code in the job that uploads: "+l)
 			}
 			// Without a tarball npm packs the directory and runs its scripts.
-			if (strings.Contains(l, "npm publish") || strings.Contains(l, "npm pack")) &&
-				(!strings.Contains(l, "--ignore-scripts") || !strings.Contains(l, "TARBALL")) {
-				out = append(out, "packs or publishes something other than a packed tarball with --ignore-scripts: "+l)
+			for _, cmd := range commandsIn(l, npmPackPublish) {
+				if !strings.Contains(cmd, "--ignore-scripts") || !strings.Contains(cmd, "TARBALL") {
+					out = append(out, "packs or publishes something other than a packed tarball with --ignore-scripts: "+cmd)
+				}
 			}
 		}
 		if strings.HasPrefix(s.Uses, "goreleaser/goreleaser-action@") {
@@ -96,15 +166,23 @@ func uncheckedUploads(job workflowJob) []string {
 		}
 		return true
 	}
+	pypi := func() {
+		if !checked(".dist-info/METADATA", "PKG-INFO", "TAG_REF") {
+			out = append(out, "publishes Python files whose name and version nothing checked")
+		}
+	}
 	for _, s := range job.Steps {
 		for _, l := range shellLines(s.Run) {
-			if strings.HasPrefix(l, "npm publish") && !checked("pacote.manifest(", "process.env.WANT", "publishConfig", "m.tag ") {
+			if npmPublish.MatchString(l) && !checked("pacote.manifest(", "process.env.WANT", "publishConfig", "m.tag ") {
 				out = append(out, "publishes a tarball whose name, version and options nothing checked")
+			}
+			if twineUpload.MatchString(l) {
+				pypi()
 			}
 			before += l + "\n"
 		}
-		if strings.HasPrefix(s.Uses, "pypa/gh-action-pypi-publish@") && !checked(".dist-info/METADATA", "PKG-INFO", "TAG_REF") {
-			out = append(out, "publishes Python files whose name and version nothing checked")
+		if strings.HasPrefix(s.Uses, pypiPublishAction) {
+			pypi()
 		}
 	}
 	return out
@@ -196,6 +274,14 @@ func TestPublishViolations_CatchesEachShape(t *testing.T) {
 		{"tarball publish", workflowStep{Run: `npm publish "$TARBALL" --ignore-scripts`}, false},
 		{"tarball read", workflowStep{Run: `npm pack "./${TARBALLS[0]}" --dry-run --json --ignore-scripts`}, false},
 		{"directory pack", workflowStep{Run: "npm pack"}, true},
+		{"directory publish after a flag", workflowStep{Run: "npm --loglevel verbose publish"}, true},
+		{"directory publish over two lines", workflowStep{Run: "npm \\\n  publish"}, true},
+		{"another command's options", workflowStep{Run: `npm publish; echo "$TARBALL" --ignore-scripts`}, true},
+		{"node script beside twine", workflowStep{Run: "node tools/script.js\ntwine upload dist/*"}, true},
+		{"script beside npm publish", workflowStep{Run: "./build\nnpm publish \"$TARBALL\" --ignore-scripts"}, true},
+		{"make beside python -m twine", workflowStep{Run: "make dist && python3 -m twine upload dist/*"}, true},
+		{"twine alone", workflowStep{Run: "twine upload dist/*"}, false},
+		{"a script in a job that uploads nothing", workflowStep{Run: "node tools/script.js"}, false},
 		{"artifact over the root", workflowStep{Uses: "actions/download-artifact@x", With: map[string]any{"path": "."}}, true},
 		{"artifact with no path", workflowStep{Uses: "actions/download-artifact@x"}, true},
 		{"artifact in a directory", workflowStep{Uses: "actions/download-artifact@x", With: map[string]any{"path": "out"}}, false},
@@ -232,11 +318,30 @@ func TestUncheckedUploads_NeedTheCheckBeforeTheUpload(t *testing.T) {
 		{"npm checked", []workflowStep{npmCheck, npmUpload}, 0},
 		{"npm unchecked", []workflowStep{npmUpload}, 1},
 		{"npm checked too late", []workflowStep{npmUpload, npmCheck}, 1},
+		{"npm after cd", []workflowStep{{Run: `cd x && npm publish "$TARBALL" --ignore-scripts`}}, 1},
+		{"npm in an if", []workflowStep{{Run: `if [ -n "$X" ]; then npm publish "$TARBALL" --ignore-scripts; fi`}}, 1},
+		{"npm after a flag", []workflowStep{{Run: `npm --loglevel x publish "$TARBALL" --ignore-scripts`}}, 1},
+		{"npm after a quoted flag value", []workflowStep{{Run: `npm --prefix "a b" publish "$TARBALL" --ignore-scripts`}}, 1},
+		{"npm over two lines", []workflowStep{{Run: "npm \\\n  publish \"$TARBALL\" --ignore-scripts"}}, 1},
+		{"npm after a comment that ends in a backslash", []workflowStep{{Run: "# note \\\nnpm publish \"$TARBALL\" --ignore-scripts"}}, 1},
+		{"npm only in a comment", []workflowStep{{Run: "# npm publish"}}, 0},
+		{"twine unchecked", []workflowStep{{Run: "python -m twine --no-color upload dist/*"}}, 1},
+		{"twine checked", []workflowStep{pyCheck, {Run: "twine upload dist/*"}}, 0},
 		{"PyPI checked", []workflowStep{pyCheck, pyUpload}, 0},
 		{"PyPI unchecked", []workflowStep{pyUpload}, 1},
 	} {
 		if got := uncheckedUploads(workflowJob{Steps: tc.steps}); len(got) != tc.want {
 			t.Errorf("%s: %v, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestPublishViolations_NoProjectCodeBesideThePyPIAction(t *testing.T) {
+	upload := workflowStep{Uses: pypiPublishAction + "x"}
+	if got := publishViolations(workflowJob{Steps: []workflowStep{upload}}); len(got) != 0 {
+		t.Errorf("the upload alone: %v", got)
+	}
+	if got := publishViolations(workflowJob{Steps: []workflowStep{{Run: "python3 tools/stamp.py"}, upload}}); len(got) != 1 {
+		t.Errorf("a script before the upload: %v, want one violation", got)
 	}
 }

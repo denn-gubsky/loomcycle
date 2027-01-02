@@ -134,6 +134,31 @@ func TestWalkSteps_VerdictsAndWhoMaySeeTheReviewer(t *testing.T) {
 	if len(got.Steps) != 1 || len(got.Steps[0].Members) != 1 || len(got.Steps[0].Members[0].Verdicts) != 3 || got.Steps[0].Members[0].Verdicts[0].Verdict != "sent_back" {
 		t.Errorf("a colleague reads %s, want the verdicts themselves", body)
 	}
+
+	// `open` shows what was said, feedback included, and still not who ruled:
+	// not here, and not in the member's own record.
+	srv.SetTokenAudit(&captureSink{})
+	opener := auth.WithPrincipal(ctx, member("acme", "bob", memberBaselineSet(t, "acme", "bob", walkRule(authz.Allow, "open", "walk:project/p_81"))))
+	_, got, body = getSteps(t, mux, opener, w.id, nil)
+	if !got.ByWithheld || got.Content != "" || strings.Contains(body, "reviewer-") || strings.Contains(body, "platform") {
+		t.Errorf("a colleague with open reads %s, want the content, by_withheld and no reviewer", body)
+	}
+	if len(got.Steps) != 1 || len(got.Steps[0].Members) != 1 || len(got.Steps[0].Members[0].Verdicts) != 3 ||
+		got.Steps[0].Members[0].Verdicts[0].Feedback != "SECRET one" || !got.Steps[0].Members[0].Verdicts[1].FeedbackTruncated {
+		t.Errorf("a colleague with open reads %s, want the feedback", body)
+	}
+	run, err := srv.store.GetRun(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/runs/" + m, "/v1/runs/" + m + "/stream", "/v1/sessions/" + run.SessionID + "/transcript"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, newLocalRequest(http.MethodGet, path, nil).WithContext(opener))
+		if b := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(b, "reviewer-") || strings.Contains(b, "platform") ||
+			path != "/v1/runs/"+m && !strings.Contains(b, "review_verdict") {
+			t.Errorf("a colleague with open: GET %s = %d %s, want the verdicts without a reviewer", path, rec.Code, b)
+		}
+	}
 }
 
 // A no-trace caller is not recorded as the reviewer.

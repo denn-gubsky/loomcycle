@@ -377,13 +377,16 @@ func (e *exposureWriter) Write(b []byte) (int, error) {
 	return e.w.Write(b)
 }
 
-func (e *exposureWriter) Flush() {
+// Flush drops the error, as http.Flusher must.
+func (e *exposureWriter) Flush() { _ = e.FlushError() }
+
+// FlushError is what http.ResponseController calls. Without it the controller
+// stops at Flush and reports success when the client has stopped reading.
+func (e *exposureWriter) FlushError() error {
 	if !e.sent {
 		e.WriteHeader(http.StatusOK)
 	}
-	if f, ok := e.w.(http.Flusher); ok {
-		f.Flush()
-	}
+	return http.NewResponseController(e.w).Flush()
 }
 
 // Unwrap lets http.ResponseController reach the underlying writer.
@@ -721,10 +724,12 @@ func (r *rateWriter) Write(b []byte) (int, error) {
 	return written, nil
 }
 
-func (r *rateWriter) Flush() {
-	if f, ok := r.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+// Flush drops the error, as http.Flusher must.
+func (r *rateWriter) Flush() { _ = r.FlushError() }
+
+// FlushError keeps a failed flush visible, as exposureWriter's does.
+func (r *rateWriter) FlushError() error {
+	return http.NewResponseController(r.ResponseWriter).Flush()
 }
 
 // Unwrap lets http.ResponseController reach the underlying writer.

@@ -102,7 +102,9 @@ func TestToolOpMissingScope_OnlyJudgesTheToolsThatStartRuns(t *testing.T) {
 		if op, scope := toolOpMissingScope(ctx, name, create); (scope == auth.ScopeRunsCreate) != triggers[name] {
 			t.Errorf("%s op=create: op=%q scope=%q, want held=%v", name, op, scope, triggers[name])
 		}
-		if name == "teamdef" {
+		// walk_group judges every op but its own list, unknown ones included
+		// (TestWalkGroupTool_MembersListAndOperatorsWrite).
+		if name == "teamdef" || name == "walk_group" {
 			continue
 		}
 		if op, scope := toolOpMissingScope(ctx, name, args); scope != "" {

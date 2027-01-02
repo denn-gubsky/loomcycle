@@ -1,4 +1,4 @@
-import type { TokenLimit } from "../../api";
+import type { TokenLimit, WalkGroup } from "../../api";
 
 // The Limits page's model, as pure functions: a budget's key, its section, its
 // label, and how close its month-to-date use is to its ceilings — tested without a
@@ -83,4 +83,25 @@ export function ceilingText(n: number | null | undefined): string {
     if (n >= mult && n % mult === 0) return `${n / mult}${unit}`;
   }
   return String(n);
+}
+
+// walkGroupKey identifies a walk group across tenants.
+export function walkGroupKey(g: Pick<WalkGroup, "tenant" | "name">): string {
+  return `${g.tenant ?? ""}|${g.name}`;
+}
+
+// filterWalkGroups keeps the groups whose name or tenant contains q, by name.
+export function filterWalkGroups(groups: WalkGroup[], q: string): WalkGroup[] {
+  const t = q.trim().toLowerCase();
+  return groups
+    .filter((g) => !t || [g.name, g.tenant].some((x) => (x ?? "").toLowerCase().includes(t)))
+    .sort((a, b) => a.name.localeCompare(b.name) || (a.tenant ?? "").localeCompare(b.tenant ?? ""));
+}
+
+// parseMaxRunning reads how many walks may run: a whole number from 1 to 1000,
+// undefined for anything else.
+export function parseMaxRunning(s: string): number | undefined {
+  const t = s.trim();
+  const n = /^\d+$/.test(t) ? Number(t) : NaN;
+  return n >= 1 && n <= 1000 ? n : undefined;
 }

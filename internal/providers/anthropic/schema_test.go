@@ -2,7 +2,9 @@ package anthropic
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -70,6 +72,114 @@ func TestSanitizeAnthropicToolSchema_FlattensInlineUnion(t *testing.T) {
 	}
 	if _, ok := props["b"]; !ok {
 		t.Errorf("missing b: %v", props)
+	}
+}
+
+// doublingRefs is a schema whose 40 definitions each refer twice to the next:
+// small to send, 2^40 schemas once inlined.
+func doublingRefs() string {
+	var b strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&b, `"D%d":{"anyOf":[{"$ref":"#/$defs/D%d"},{"$ref":"#/$defs/D%d"}]},`, i, i+1, i+1)
+	}
+	return `{"type":"object","anyOf":[{"$ref":"#/$defs/D0"}],"$defs":{` + b.String() + `"D40":{"type":"object"}}}`
+}
+
+// wideRefs refers 50,000 times to one definition that requires 100,000 fields.
+func wideRefs() string {
+	wide := `"w":[` + strings.Repeat(`0,`, 100_000) + `0]`
+	refs := strings.Repeat(`{"$ref":"#/$defs/W"},`, 50_000)
+	return `{"type":"object","anyOf":[` + refs + `{}],"$defs":{"W":{` + strings.Replace(wide, "w", "required", 1) + `}}}`
+}
+
+// longRefs refers 10,000 times to one definition with a value of 20 KB, which
+// the fold has to compare each time.
+func longRefs() string {
+	return `{"type":"object","anyOf":[` + strings.Repeat(`{"$ref":"#/$defs/L"},`, 10_000) +
+		`{}],"$defs":{"L":{"properties":{"p":{"enum":[["` + strings.Repeat("x", 20_000) + `"]]}}}}}`
+}
+
+// One object has to stand for every variant of a union: it offers each variant's
+// discriminator value, and requires only what all of them require. For allOf,
+// where every part applies at once, all the requirements stay.
+func TestSanitizeAnthropicToolSchema_FlatSchemaAdmitsEveryVariant(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		// The first variant's value was the only one kept once, which told the
+		// model that the other variants do not exist.
+		{"a discriminator with const",
+			`{"anyOf":[
+			  {"type":"object","properties":{"kind":{"type":"string","const":"create"},"name":{"type":"string"}},"required":["kind","name"]},
+			  {"type":"object","properties":{"kind":{"type":"string","const":"delete"},"id":{"type":"string"}},"required":["kind","id"]}]}`,
+			`{"properties":{"id":{"type":"string"},"kind":{"enum":["create","delete"],"type":"string"},"name":{"type":"string"}},"required":["kind"],"type":"object"}`},
+		{"a discriminator with enum, a shared value listed once",
+			`{"oneOf":[
+			  {"type":"object","properties":{"kind":{"type":"string","enum":["create","copy"]}},"required":["kind"]},
+			  {"type":"object","properties":{"kind":{"type":"string","enum":["copy","delete"]}},"required":["kind"]},
+			  {"type":"object","properties":{"kind":{"type":"string","const":"purge"}},"required":["kind"]}]}`,
+			`{"properties":{"kind":{"enum":["create","copy","delete","purge"],"type":"string"}},"required":["kind"],"type":"object"}`},
+		{"a discriminator that is not a string",
+			`{"anyOf":[{"type":"object","properties":{"ok":{"type":"boolean","const":true}}},{"type":"object","properties":{"ok":{"type":"boolean","const":false}}}]}`,
+			`{"properties":{"ok":{"enum":[true,false],"type":"boolean"}},"type":"object"}`},
+		{"a property one variant leaves open is open",
+			`{"anyOf":[{"type":"object","properties":{"kind":{"type":"string","const":"a"}}},{"type":"object","properties":{"kind":{"type":"string"}}},{"type":"object","properties":{"kind":{"type":"string","const":"c"}}}]}`,
+			`{"properties":{"kind":{"type":"string"}},"type":"object"}`},
+		{"a property of two types keeps the first",
+			`{"anyOf":[{"type":"object","properties":{"v":{"type":"string","enum":["a"]}}},{"type":"object","properties":{"v":{"type":"number","enum":[1]}}}]}`,
+			`{"properties":{"v":{"enum":["a"],"type":"string"}},"type":"object"}`},
+		{"what the schema around a union requires stays required",
+			`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"anyOf":[{"properties":{"a":{"type":"string"}},"required":["a"]},{"properties":{"b":{"type":"string"}},"required":["b"]}]}`,
+			`{"properties":{"a":{"type":"string"},"b":{"type":"string"},"id":{"type":"string"}},"required":["id"],"type":"object"}`},
+		{"a variant of the surrounding type is used though one of another type comes first",
+			`{"type":"object","oneOf":[{"type":"array","items":{"type":"string"}},{"type":"object","properties":{"f":{"type":"string"}},"required":["f"]}]}`,
+			`{"properties":{"f":{"type":"string"}},"required":["f"],"type":"object"}`},
+		{"a variant whose $ref leads nowhere requires nothing",
+			`{"anyOf":[{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]},{"$ref":"#/$defs/Missing"}]}`,
+			`{"properties":{"a":{"type":"string"}},"type":"object"}`},
+		// The definition still serves the other $refs to it.
+		{"the definitions of the variants stay as they were",
+			`{"anyOf":[{"$ref":"#/$defs/A"},{"$ref":"#/$defs/B"}],"$defs":{"A":{"type":"object","properties":{"k":{"const":"a"}}},"B":{"type":"object","properties":{"k":{"const":"b"}}}}}`,
+			`{"$defs":{"A":{"properties":{"k":{"const":"a"}},"type":"object"},"B":{"properties":{"k":{"const":"b"}},"type":"object"}},"properties":{"k":{"enum":["a","b"]}},"type":"object"}`},
+		{"allOf requires what each part requires, and keeps the first of two declarations",
+			`{"type":"object","allOf":[{"properties":{"k":{"type":"string","enum":["a"]}},"required":["k"]},{"properties":{"k":{"type":"string","enum":["a","b"]},"n":{"type":"number"}},"required":["n"]}]}`,
+			`{"properties":{"k":{"enum":["a"],"type":"string"},"n":{"type":"number"}},"required":["k","n"],"type":"object"}`},
+		// A Zod intersection of an object and a discriminated union. The union was
+		// only moved up to the top level once, where it is refused again.
+		{"a union inside allOf is folded too",
+			`{"allOf":[{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]},{"$ref":"#/$defs/U"}],
+			  "$defs":{"U":{"anyOf":[
+			    {"type":"object","properties":{"kind":{"const":"a"},"x":{"type":"string"}},"required":["kind","x"]},
+			    {"type":"object","properties":{"kind":{"const":"b"}},"required":["kind"]}]}}}`,
+			`{"$defs":{"U":{"anyOf":[{"properties":{"kind":{"const":"a"},"x":{"type":"string"}},"required":["kind","x"],"type":"object"},` +
+				`{"properties":{"kind":{"const":"b"}},"required":["kind"],"type":"object"}]}},` +
+				`"properties":{"id":{"type":"string"},"kind":{"enum":["a","b"]},"x":{"type":"string"}},"required":["id","kind"],"type":"object"}`},
+		{"two combinators side by side both go",
+			`{"type":"object","oneOf":[{"properties":{"a":{"type":"string"}},"required":["a"]}],"allOf":[{"properties":{"b":{"type":"string"}},"required":["b"]}]}`,
+			`{"properties":{"a":{"type":"string"},"b":{"type":"string"}},"required":["b","a"],"type":"object"}`},
+		{"a variant that refers to itself ends",
+			`{"anyOf":[{"$ref":"#/$defs/A"}],"$defs":{"A":{"anyOf":[{"$ref":"#/$defs/A"},{"type":"object","properties":{"v":{"type":"string"}}}]}}}`,
+			`{"$defs":{"A":{"anyOf":[{"$ref":"#/$defs/A"},{"properties":{"v":{"type":"string"}},"type":"object"}]}},"properties":{"v":{"type":"string"}},"type":"object"}`},
+		{"an object the variants declare with other fields has the fields of all",
+			`{"anyOf":[
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"k":{"const":"a"},"a":{"type":"string"}},"required":["k","a"]}}},
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"k":{"const":"b"},"b":{"type":"string"}},"required":["k","b"]}}}]}`,
+			`{"properties":{"p":{"properties":{"a":{"type":"string"},"b":{"type":"string"},"k":{"enum":["a","b"]}},"required":["k"],"type":"object"}},"type":"object"}`},
+		// A tenant's MCP server could hold the runtime with one tool otherwise.
+		// The API then answers with a clear 400.
+		{"what grows without end when inlined passes as it is", doublingRefs(), doublingRefs()},
+		{"so does a wide definition used many times", wideRefs(), wideRefs()},
+		{"so does a long text used many times", longRefs(), longRefs()},
+		// Joining fields beside a union of the first would still bind the second to it.
+		{"an object that holds a union itself keeps the first declaration",
+			`{"anyOf":[
+			  {"type":"object","properties":{"p":{"type":"object","anyOf":[{"required":["a"]}]}}},
+			  {"type":"object","properties":{"p":{"type":"object","properties":{"b":{"type":"string"}}}}}]}`,
+			`{"properties":{"p":{"anyOf":[{"required":["a"]}],"type":"object"}},"type":"object"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := string(sanitizeAnthropicToolSchema(json.RawMessage(c.in))); got != c.want {
+				t.Errorf("got  %.2000s\nwant %.2000s", got, c.want)
+			}
+		})
 	}
 }
 

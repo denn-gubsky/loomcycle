@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { LimitPutBody, TokenLimit, deleteLimit, listLimits, putLimit } from "../api";
+import { LimitPutBody, TokenLimit, WalkGroup, deleteLimit, listLimits, listWalkGroups, putLimit } from "../api";
 import { amountHint, fmtTokens, parseTokenAmount } from "../lib/tokenAmount";
 import { ceilingText } from "./limits/model";
 import { usePrincipal } from "../components/Layout";
 import Splitter from "../components/Splitter";
 import TenantCombobox from "../components/TenantCombobox";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
-import { SCOPES, groupLimits, limitKey, limitLabelWith, limitState, scopeOf, usedShare, type LimitScope } from "./limits/model";
+import { AddWalkGroupForm, WalkGroupDetail, WalkGroupTree, WalkGroupsAbout, type WalkGroupSelection } from "./limits/WalkGroups";
+import { SCOPES, filterWalkGroups, groupLimits, limitKey, limitLabelWith, limitState, scopeOf, usedShare, walkGroupKey, type LimitScope } from "./limits/model";
 import { useFormat } from "@loomcycle/i18n";
 import { limitWords, useCostT, type CostT } from "../i18n/cost";
 
@@ -23,7 +24,9 @@ import { limitWords, useCostT, type CostT } from "../i18n/cost";
 // Laid out as the two-pane console of the other pages: the budgets on the left in
 // sections by scope, each row its use against its ceiling; the selected budget on
 // the right with its ceilings to edit, Save and Remove in its header; + New opens
-// the add form there.
+// the add form there. A last section holds the walk groups (RFC JR), how many team
+// walks of a group run at once: another kind of limit, with its own detail and form
+// (limits/WalkGroups.tsx).
 
 const SCOPE_IDS = ["operator", "tenant", "user"] as const;
 type Scope = (typeof SCOPE_IDS)[number];
@@ -82,10 +85,12 @@ const scopeAbout = (t: CostT, id: LimitScope) => t(`cost.limits.scope.${id}.abou
 const scopeValue = (t: CostT, scope: string) =>
   (SCOPE_IDS as readonly string[]).includes(scope) ? t(`cost.limits.scopeValue.${scope as Scope}`) : scope;
 
-type Selection = { kind: "limit"; key: string } | { kind: "scope"; id: LimitScope } | { kind: "new"; scope?: LimitScope } | null;
+type Selection = { kind: "limit"; key: string } | { kind: "scope"; id: LimitScope } | { kind: "new"; scope?: LimitScope } | WalkGroupSelection | null;
 
 export default function LimitsView() {
   const [rows, setRows] = useState<TokenLimit[] | null>(null);
+  const [walkGroups, setWalkGroups] = useState<WalkGroup[]>([]);
+  const [groupsClosed, setGroupsClosed] = useState(false);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
   const [tenant, setTenant] = useState("");
@@ -105,14 +110,14 @@ export default function LimitsView() {
   const fetchLimits = useCallback(async (focus?: string) => {
     setLoading(true);
     setErr("");
-    try {
-      const resp = await listLimits((focus ?? "").trim() || undefined);
-      setRows(resp.limits ?? []);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
+    const t = (focus ?? "").trim() || undefined;
+    // Two lists: one that cannot be read does not hide the other.
+    const failed = (e: unknown) => setErr(e instanceof Error ? e.message : String(e));
+    await Promise.all([
+      listLimits(t).then((r) => setRows(r.limits ?? []), failed),
+      listWalkGroups(t).then((r) => setWalkGroups(r.groups ?? []), failed),
+    ]);
+    setLoading(false);
   }, []);
 
   // Read on mount; later reads are driven by reload or a picked tenant, so a
@@ -123,7 +128,10 @@ export default function LimitsView() {
   const reload = () => fetchLimits(tenant);
 
   const groups = useMemo(() => groupLimits(rows ?? [], filter), [rows, filter]);
+  const shownGroups = useMemo(() => filterWalkGroups(walkGroups, filter), [walkGroups, filter]);
   const filtering = filter.trim() !== "";
+  const selectedGroup = selection?.kind === "group" ? walkGroups.find((g) => walkGroupKey(g) === selection.key) : undefined;
+  const inGroups = selection?.kind === "group" || selection?.kind === "groups" || selection?.kind === "newGroup";
   const selected = selection?.kind === "limit" ? (rows ?? []).find((r) => limitKey(r) === selection.key) : undefined;
 
   // Open on the first budget.
@@ -160,8 +168,14 @@ export default function LimitsView() {
           <button
             type="button"
             className="console-btn console-primary"
-            onClick={() => setSelection({ kind: "new", scope: selection?.kind === "scope" ? selection.id : selected ? scopeOf(selected) : undefined })}
-            title={t("cost.limits.newTitle")}
+            onClick={() =>
+              setSelection(
+                inGroups
+                  ? { kind: "newGroup" }
+                  : { kind: "new", scope: selection?.kind === "scope" ? selection.id : selected ? scopeOf(selected) : undefined },
+              )
+            }
+            title={inGroups ? t("cost.walkGroups.newTitle") : t("cost.limits.newTitle")}
           >
             {t("cost.limits.new")}
           </button>
@@ -242,9 +256,18 @@ export default function LimitsView() {
               </TreeItem>
             );
           })}
+          {rows && (!filtering || shownGroups.length > 0) && (
+            <WalkGroupTree
+              groups={shownGroups}
+              expanded={filtering || !groupsClosed}
+              onToggle={() => setGroupsClosed((c) => !c)}
+              selection={selection}
+              onSelect={setSelection}
+            />
+          )}
         </ul>
         {rows && total === 0 && <p className="console-tree-note">{t("cost.limits.none")}</p>}
-        {filtering && total > 0 && SCOPES.every((s) => groups[s.id].length === 0) && (
+        {filtering && total + walkGroups.length > 0 && shownGroups.length === 0 && SCOPES.every((s) => groups[s.id].length === 0) && (
           <p className="console-tree-note" role="status">
             {t("cost.limits.noMatch")}
           </p>
@@ -266,6 +289,47 @@ export default function LimitsView() {
           setSelection({ kind: "limit", key: limitKey({ tenant_id: body.tenant_id, scope: body.scope, scope_id: body.scope_id }) });
         }}
       />
+    );
+  } else if (selection?.kind === "newGroup") {
+    detail = (
+      <AddWalkGroupForm
+        tenantFocus={tenant.trim()}
+        isAdmin={isAdmin}
+        onCancel={() => setSelection({ kind: "groups" })}
+        onSaved={async (g) => {
+          await reload();
+          setSelection({ kind: "group", key: walkGroupKey(g) });
+        }}
+      />
+    );
+  } else if (selectedGroup) {
+    detail = (
+      <WalkGroupDetail
+        key={walkGroupKey(selectedGroup)}
+        group={selectedGroup}
+        onSelectSection={() => setSelection({ kind: "groups" })}
+        onChanged={reload}
+        onRemoved={async () => {
+          setSelection({ kind: "groups" });
+          await reload();
+        }}
+      />
+    );
+  } else if (inGroups) {
+    detail = (
+      <div className="console-detail">
+        <DetailHeader
+          crumbs={[{ label: t("cost.limits.title"), onClick: () => setSelection(null) }, { label: t("cost.walkGroups.label") }]}
+          actions={
+            <button type="button" className="console-primary" onClick={() => setSelection({ kind: "newGroup" })}>
+              {t("cost.walkGroups.new")}
+            </button>
+          }
+        />
+        <div className="console-detail-body">
+          <WalkGroupsAbout />
+        </div>
+      </div>
     );
   } else if (selected) {
     detail = (

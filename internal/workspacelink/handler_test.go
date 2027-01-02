@@ -142,7 +142,7 @@ func TestHandlerPublish_WritesAsTheApplication(t *testing.T) {
 		t.Fatal(err)
 	}
 	// max_messages: 1 keeps the latest only.
-	if len(msgs) != 1 || msgs[0].ID != last || string(msgs[0].Payload) != `{"pct":40}` || msgs[0].PublishedByUserID != wsspec.PublisherApp {
+	if len(msgs) != 1 || msgs[0].ID != last || teststore.CanonicalJSON(msgs[0].Payload) != `{"pct":40}` || msgs[0].PublishedByUserID != wsspec.PublisherApp {
 		t.Fatalf("stored %+v, want the one latest message by %s", msgs, wsspec.PublisherApp)
 	}
 	if d := time.Until(msgs[0].ExpiresAt); d < 23*time.Hour || d > 25*time.Hour {
@@ -333,7 +333,7 @@ func TestHandlerUpdate_PublishesOnTheDeclaredUpdateChannel(t *testing.T) {
 		t.Fatalf("update = %d %s, want 202", a.Status, a.Body)
 	}
 	msgs, err := l.st.ChannelPeek(context.Background(), "acme", wsspec.StoredName("ws1", wsspec.UpdateChannel), store.MemoryScopeTenant, "", "", 10)
-	if err != nil || len(msgs) != 1 || string(msgs[0].Payload) != `{"clicked":"ok"}` || msgs[0].PublishedByUserID != wsspec.PublisherApp {
+	if err != nil || len(msgs) != 1 || teststore.CanonicalJSON(msgs[0].Payload) != `{"clicked":"ok"}` || msgs[0].PublishedByUserID != wsspec.PublisherApp {
 		t.Fatalf("the update channel holds %+v (%v), want the application's one message", msgs, err)
 	}
 	// The channel's own bounds hold: over max_bytes and not JSON.

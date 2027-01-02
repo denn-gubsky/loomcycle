@@ -439,6 +439,7 @@ func (s *Scheduler) fireOne(ctx context.Context, row store.ScheduleDueRow, now t
 		return
 	}
 	def.staticRow = row.BootstrappedFromStatic
+	def.rowName, def.rowDefID = row.Name, row.DefID
 	if rehomed, ok := rehomeToOwningTenant(row, def); ok {
 		s.logger.Warn("scheduler: schedule names no tenant in its definition but is owned by a tenant — executing in that tenant; re-save it to record the tenant",
 			"schedule", row.Name, "def_id", row.DefID, "tenant", row.OwnerTenantID)

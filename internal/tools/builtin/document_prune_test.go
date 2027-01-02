@@ -7,8 +7,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// pruneFixture builds a document with three chunks: one live, one retired, one
-// retired-but-evidential.
+// pruneFixture builds a document with an ordinary chunk and three entities: one
+// live, one retired, one retired-but-evidential.
 func pruneFixture(t *testing.T) (*Document, contextT, map[string]string) {
 	t.Helper()
 	d, ctx, docID, root := entityFixture(t)
@@ -27,104 +27,49 @@ func pruneFixture(t *testing.T) (*Document, contextT, map[string]string) {
 	mk("retired", "k:retired", `,"valid_at":1000,"invalid_at":2000,"body":"text that must not survive"`)
 	// Retired equally long ago, but EVIDENTIAL.
 	mk("evidence", "k:evidence", `,"valid_at":1000,"invalid_at":2000,"class":"evidential"`)
+	// No natural key, so no sidecar row.
+	ids["plain"] = asStr(mustDef(t, d, ctx, `{"op":"create_chunk","scope":"user","document_id":"`+docID+
+		`","parent_id":"`+root+`","title":"plain"}`)["id"])
 	return d, ctx, ids
 }
 
-// TestPruneRetiredChunks_EvidentialIsExemptAtAnyAge is the safety property this
-// family turns on. Derived material was distilled from something else and can be
-// re-derived; evidential material IS the something else, so ageing it out loses
-// what everything else was derived FROM. Mirrors the pinned-session exemption.
-func TestPruneRetiredChunks_EvidentialIsExemptAtAnyAge(t *testing.T) {
-	d, ctx, ids := pruneFixture(t)
-	key, mscope, err := d.resolveScope(ctx, "user")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// A cutoff far in the future: everything retired is old enough.
-	n, err := d.PruneRetiredChunks(context.Background(), key, mscope, 1<<62, false)
-	if err != nil {
-		t.Fatalf("prune: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("want exactly 1 chunk pruned (the retired, non-evidential one), got %d", n)
-	}
-	// The retired one is gone.
-	if _, r := docExec(t, d, ctx, `{"op":"get_chunk","scope":"user","id":"`+ids["retired"]+`"}`); !r.IsError {
-		t.Error("the retired chunk survived the prune")
-	}
-	// The evidential one, retired just as long ago, is NOT.
-	if _, r := docExec(t, d, ctx, `{"op":"get_chunk","scope":"user","id":"`+ids["evidence"]+`"}`); r.IsError {
-		t.Errorf("evidential content was pruned: %s", r.Text)
-	}
-	// And the live one is untouched.
-	if _, r := docExec(t, d, ctx, `{"op":"get_chunk","scope":"user","id":"`+ids["live"]+`"}`); r.IsError {
-		t.Errorf("a live chunk was pruned: %s", r.Text)
-	}
-}
-
-// TestPruneRetiredChunks_LiveContentIsNeverEligible: a chunk with no end-timestamp
-// has no retirement to age from, and one with no sidecar row at all is an ordinary
-// document chunk. A prune that swept either would delete live documents.
-func TestPruneRetiredChunks_LiveContentIsNeverEligible(t *testing.T) {
-	d, ctx, docID, root := entityFixture(t)
-	// A plain chunk: no natural key, so no sidecar row.
-	if _, r := docExec(t, d, ctx, `{"op":"create_chunk","scope":"user","document_id":"`+docID+
-		`","parent_id":"`+root+`","title":"plain"}`); r.IsError {
-		t.Fatalf("create_chunk: %s", r.Text)
-	}
-	key, mscope, err := d.resolveScope(ctx, "user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	n, err := d.PruneRetiredChunks(context.Background(), key, mscope, 1<<62, false)
-	if err != nil {
-		t.Fatalf("prune: %v", err)
-	}
-	if n != 0 {
-		t.Errorf("nothing is retired, so nothing should be pruned; got %d", n)
-	}
-}
-
-// TestPruneRetiredChunks_RespectsTheCutoff: content retired AFTER the cutoff stays.
-// Without this the max-age setting would be decorative and every retired row would
-// go on the first sweep.
-func TestPruneRetiredChunks_RespectsTheCutoff(t *testing.T) {
-	d, ctx, ids := pruneFixture(t)
-	key, mscope, err := d.resolveScope(ctx, "user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Cutoff BEFORE the retirement instant (2000) — nothing is old enough yet.
-	n, err := d.PruneRetiredChunks(context.Background(), key, mscope, 1500, false)
-	if err != nil {
-		t.Fatalf("prune: %v", err)
-	}
-	if n != 0 {
-		t.Errorf("content retired at 2000 must not be pruned with a cutoff of 1500; got %d", n)
-	}
-	if _, r := docExec(t, d, ctx, `{"op":"get_chunk","scope":"user","id":"`+ids["retired"]+`"}`); r.IsError {
-		t.Error("a chunk newer than the cutoff was pruned")
-	}
-}
-
-// TestPruneRetiredChunks_DryRunCountsWithoutDeleting: an operator has to be able to
-// size a destructive policy before switching it on.
-func TestPruneRetiredChunks_DryRunCountsWithoutDeleting(t *testing.T) {
-	d, ctx, ids := pruneFixture(t)
-	key, mscope, err := d.resolveScope(ctx, "user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	n, err := d.PruneRetiredChunks(context.Background(), key, mscope, 1<<62, true)
-	if err != nil {
-		t.Fatalf("dry run: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("dry run should report 1 eligible chunk, got %d", n)
-	}
-	if _, r := docExec(t, d, ctx, `{"op":"get_chunk","scope":"user","id":"`+ids["retired"]+`"}`); r.IsError {
-		t.Error("a dry run deleted something")
+// Only a retired chunk past the cutoff is pruned. Evidential content is exempt
+// at any age: derived material can be derived again, and evidence is what it was
+// derived FROM. A live entity has no retirement to age from, and an ordinary
+// chunk has no sidecar row at all; a prune that swept either would delete live
+// documents.
+func TestPruneRetiredChunks_TakesOnlyRetiredDerivedContent(t *testing.T) {
+	const everAfter = 1 << 62
+	for _, tc := range []struct {
+		name      string
+		cutoff    int64
+		dryRun    bool
+		wantCount int
+		gone      string
+	}{
+		{"past the cutoff", everAfter, false, 1, "retired"},
+		{"retired after the cutoff", 1500, false, 0, ""},
+		// An operator sizes a destructive policy before switching it on.
+		{"dry run", everAfter, true, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, ctx, ids := pruneFixture(t)
+			key, mscope, err := d.resolveScope(ctx, "user")
+			must(t, err)
+			n, err := d.PruneRetiredChunks(context.Background(), key, mscope, tc.cutoff, tc.dryRun)
+			must(t, err)
+			if n != tc.wantCount {
+				t.Errorf("counted %d chunks, want %d", n, tc.wantCount)
+			}
+			for label, id := range ids {
+				if kept := chunkRowsIn(t, d, ctx, "chunks", id) == 1; kept != (label != tc.gone) {
+					t.Errorf("the %s chunk kept = %v", label, kept)
+				}
+				if label == tc.gone {
+					wantRefused(t, execDef(t, d, ctx, `{"op":"get_chunk","scope":"user","id":"`+id+`"}`), "get of a pruned chunk", "no such chunk")
+				}
+			}
+		})
 	}
 }
 
@@ -223,60 +168,35 @@ func TestPruneChunks_CascadeMatchesDeleteChunk(t *testing.T) {
 	}
 }
 
-// TestPruneScopeChunks_EmptiesTheScopeIncludingBodies — the whole-scope reclaim's
-// half. It takes every chunk regardless of age or class: the agent is gone, so
-// there is nothing left for an evidential exemption to protect.
+// The whole-scope reclaim takes every chunk regardless of age or class: the
+// agent is gone, so there is nothing left for an evidential exemption to
+// protect. The bodies are the half a scope drop cannot reach, which is why the
+// method exists.
 func TestPruneScopeChunks_EmptiesTheScopeIncludingBodies(t *testing.T) {
-	d, ctx, st := documentFixture(t)
-	doc := newEntityDoc(t, d, ctx)
-	key := sidecarScope(t, d, ctx)
+	for name, dryRun := range map[string]bool{"prune": false, "dry run": true} {
+		t.Run(name, func(t *testing.T) {
+			d, ctx, st := documentFixture(t)
+			doc := newEntityDoc(t, d, ctx)
+			key := sidecarScope(t, d, ctx)
+			id := asStr(mustDef(t, d, ctx, `{"op":"upsert_chunk","scope":"user","document_id":"`+doc+`",
+				"natural_key":"memory/fact/live","title":"Live","body":"Never retired.",
+				"type":"fact","subject":"Dave","class":"evidential"}`)["id"])
+			inScope := countRows(t, d, ctx, `SELECT COUNT(*) FROM chunks`)
 
-	out, r := docExec(t, d, ctx, `{"op":"upsert_chunk","scope":"user","document_id":"`+doc+`",
-		"natural_key":"memory/fact/live","title":"Live","body":"Never retired.",
-		"type":"fact","subject":"Dave","class":"evidential"}`)
-	if r.IsError {
-		t.Fatalf("upsert_chunk: %s", r.Text)
-	}
-	id := asStr(out["id"])
-
-	n, err := d.PruneScopeChunks(ctx, key, store.MemoryScopeUser, false)
-	if err != nil {
-		t.Fatalf("PruneScopeChunks: %v", err)
-	}
-	if n == 0 {
-		t.Fatal("PruneScopeChunks pruned nothing — a live, evidential chunk must still go " +
-			"when the scope itself is being reclaimed")
-	}
-	if c := chunkRowsIn(t, d, ctx, "chunks", id); c != 0 {
-		t.Errorf("the chunk row survived a whole-scope prune")
-	}
-	if _, err := st.MemoryGet(ctx, direntTenant(ctx), store.MemoryScopeUser, key.ScopeID,
-		chunkBodyKey(id)); err == nil {
-		t.Errorf("the chunk BODY survived — it is the half a scope drop cannot reach, " +
-			"which is the whole reason this method exists")
-	}
-}
-
-// TestPruneScopeChunks_DryRunCountsWithoutDeleting.
-func TestPruneScopeChunks_DryRunCountsWithoutDeleting(t *testing.T) {
-	d, ctx, _ := documentFixture(t)
-	doc := newEntityDoc(t, d, ctx)
-	key := sidecarScope(t, d, ctx)
-	out, r := docExec(t, d, ctx, `{"op":"upsert_chunk","scope":"user","document_id":"`+doc+`",
-		"natural_key":"memory/fact/x","title":"X","body":"Text.","type":"fact","subject":"Dave"}`)
-	if r.IsError {
-		t.Fatalf("upsert_chunk: %s", r.Text)
-	}
-	id := asStr(out["id"])
-	n, err := d.PruneScopeChunks(ctx, key, store.MemoryScopeUser, true)
-	if err != nil {
-		t.Fatalf("PruneScopeChunks dry run: %v", err)
-	}
-	if n == 0 {
-		t.Error("dry run reported nothing to prune")
-	}
-	if c := chunkRowsIn(t, d, ctx, "chunks", id); c == 0 {
-		t.Error("the dry run deleted the chunk")
+			n, err := d.PruneScopeChunks(ctx, key, store.MemoryScopeUser, dryRun)
+			must(t, err)
+			if n != inScope {
+				t.Errorf("counted %d chunks, want the scope's %d", n, inScope)
+			}
+			left := countRows(t, d, ctx, `SELECT COUNT(*) FROM chunks`)
+			_, err = st.MemoryGet(ctx, direntTenant(ctx), store.MemoryScopeUser, key.ScopeID, chunkBodyKey(id))
+			if dryRun && (left != inScope || err != nil) {
+				t.Errorf("the dry run left %d of %d chunks (body: %v)", left, inScope, err)
+			}
+			if !dryRun && (left != 0 || err == nil) {
+				t.Errorf("%d chunks left, body still there = %v; want nothing", left, err == nil)
+			}
+		})
 	}
 }
 

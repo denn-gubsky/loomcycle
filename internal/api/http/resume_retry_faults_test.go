@@ -37,18 +37,20 @@ func (e *fanoutFaultEnv) retryPending(runID string) bool {
 // A retry whose read of the run fails is one try spent, not the last one: the
 // store that refused the run a moment ago may well fail that read too.
 func TestRetryResume_AFailedReadOfTheRunIsOneTry(t *testing.T) {
-	e := fanoutFaultFixture(t)
-	run := e.pausedRun(t, "worker", "alice", "", runConfigRecord{})
-	left := &atomic.Int32{}
-	left.Store(1)
-	e.srv.store = faultyRunReads{Store: e.srv.store, runID: run.ID, err: errors.New("connection reset"), left: left}
+	onFakeClock(t, func(t *testing.T) {
+		e := fanoutFaultFixture(t)
+		run := e.pausedRun(t, "worker", "alice", "", runConfigRecord{})
+		left := &atomic.Int32{}
+		left.Store(1)
+		e.srv.store = faultyRunReads{Store: e.srv.store, runID: run.ID, err: errors.New("connection reset"), left: left}
 
-	e.srv.retryResume(run.ID)
-	// Nothing else reads the run until the retry has met the fault.
-	waitFor(t, "the retry's failed read", func() bool { return left.Load() <= 0 })
-	if got := e.waitEnded(t, run); got.Status != store.RunCompleted {
-		t.Fatalf("the run ended %s: %s", got.Status, got.ErrorMsg)
-	}
+		e.srv.retryResume(run.ID)
+		// Nothing else reads the run until the retry has met the fault.
+		waitFor(t, "the retry's failed read", func() bool { return left.Load() <= 0 })
+		if got := e.waitEnded(t, run); got.Status != store.RunCompleted {
+			t.Fatalf("the run ended %s: %s", got.Status, got.ErrorMsg)
+		}
+	})
 }
 
 // A run whose row is gone is not tried again.
@@ -81,22 +83,24 @@ func TestResume_RefusedChildOfAParentAnotherPassTookIsRetried(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := fanoutFaultFixture(t)
-			parent := e.pausedRun(t, "breeder", "alice", "", runConfigRecord{})
-			child := e.pausedRun(t, "worker", "alice", parent.ID, runConfigRecord{})
-			taken(t, e, parent)
+			onFakeClock(t, func(t *testing.T) {
+				e := fanoutFaultFixture(t)
+				parent := e.pausedRun(t, "breeder", "alice", "", runConfigRecord{})
+				child := e.pausedRun(t, "worker", "alice", parent.ID, runConfigRecord{})
+				taken(t, e, parent)
 
-			e.volumes.Store(true)
-			if report := e.srv.resumePausedRunsReport(context.Background()); report.Resumed != 0 || len(report.Warnings) != 1 {
-				t.Fatalf("report = %+v, want the child refused and nothing resumed", report)
-			}
-			if !e.retryPending(child.ID) {
-				t.Fatal("nothing will try the refused child again")
-			}
-			e.volumes.Store(false)
-			if got := e.waitEnded(t, child); got.Status != store.RunCompleted {
-				t.Errorf("the child ended %s: %s", got.Status, got.ErrorMsg)
-			}
+				e.volumes.Store(true)
+				if report := e.srv.resumePausedRunsReport(context.Background()); report.Resumed != 0 || len(report.Warnings) != 1 {
+					t.Fatalf("report = %+v, want the child refused and nothing resumed", report)
+				}
+				if !e.retryPending(child.ID) {
+					t.Fatal("nothing will try the refused child again")
+				}
+				e.volumes.Store(false)
+				if got := e.waitEnded(t, child); got.Status != store.RunCompleted {
+					t.Errorf("the child ended %s: %s", got.Status, got.ErrorMsg)
+				}
+			})
 		})
 	}
 }

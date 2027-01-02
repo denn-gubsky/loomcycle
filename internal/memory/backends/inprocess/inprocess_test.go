@@ -61,7 +61,7 @@ func TestInProcess_GetSetDeleteListRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get alpha: %v", err)
 	}
-	if string(e.Value) != `{"n":1}` {
+	if teststore.CanonicalJSON(e.Value) != `{"n":1}` {
 		t.Errorf("alpha value = %s", e.Value)
 	}
 

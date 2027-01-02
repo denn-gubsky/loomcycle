@@ -21,6 +21,7 @@ func memoryPreviousTests() []struct {
 		fn   func(*testing.T, store.Store)
 	}{
 		{"MemoryPreviousKeepsOneStepBackOnMarkedSets", testMemoryPreviousKeepsOneStepBackOnMarkedSets},
+		{"MemorySameValueAgreesWithWhatASetMoves", testMemorySameValueAgreesWithWhatASetMoves},
 		{"MemoryPreviousUnmarkedWritesKeepNothing", testMemoryPreviousUnmarkedWritesKeepNothing},
 		{"MemoryPreviousDeleteKeepsValueProvenanceAndExpiry", testMemoryPreviousDeleteKeepsValueProvenanceAndExpiry},
 		{"MemoryRestorePreviousSwapsTheValuesBack", testMemoryRestorePreviousSwapsTheValuesBack},
@@ -89,6 +90,43 @@ func testMemoryPreviousKeepsOneStepBackOnMarkedSets(t *testing.T, s store.Store)
 	}
 	// Another tenant's key of the same name sees nothing.
 	prevNotFound(t, s, "t2", store.MemoryScopeUser, sid, "k", "another tenant")
+}
+
+// The Memory quota charges a set for the value it moves aside, and asks
+// MemorySameValue whether there is one. Backends may differ on what is the same
+// value (JSONB or text); each must agree with its own set.
+func testMemorySameValueAgreesWithWhatASetMoves(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	keep := store.WithKeepPrevious(ctx)
+	const sid = "prev-same"
+	for _, tc := range []struct{ key, stored, written string }{
+		{"the same text", `{"bb":"x","a":1}`, `{"bb":"x","a":1}`},
+		{"other spacing and key order", `{"bb":"x","a":1}`, `{ "a": 1, "bb": "x" }`},
+		{"another form of one number", `{"a":1e2}`, `{"a":100}`},
+		{"integers past float64 precision", `9007199254740992`, `9007199254740993`},
+		{"another value", `"v1"`, `"v2"`},
+	} {
+		set := func(v string) {
+			t.Helper()
+			if err := s.MemorySet(keep, "t1", store.MemoryScopeUser, sid, tc.key, json.RawMessage(v), 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set(tc.stored)
+		same, err := s.MemorySameValue(ctx, json.RawMessage(liveValue(t, s, "t1", store.MemoryScopeUser, sid, tc.key)), json.RawMessage(tc.written))
+		if err != nil {
+			t.Fatalf("%s: MemorySameValue: %v", tc.key, err)
+		}
+		set(tc.written)
+		_, err = s.MemoryPreviousGet(ctx, "t1", store.MemoryScopeUser, sid, tc.key)
+		var nf *store.ErrNotFound
+		if err != nil && !errors.As(err, &nf) {
+			t.Fatalf("%s: MemoryPreviousGet: %v", tc.key, err)
+		}
+		if moved := err == nil; moved == same {
+			t.Errorf("%s: MemorySameValue = %v, but the set moved the stored value aside: %v", tc.key, same, moved)
+		}
+	}
 }
 
 func testMemoryPreviousUnmarkedWritesKeepNothing(t *testing.T, s store.Store) {

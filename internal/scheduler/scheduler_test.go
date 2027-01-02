@@ -480,7 +480,7 @@ func TestScheduler_OnCompleteMemorySet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("memory get: %v", err)
 	}
-	if !strings.Contains(string(got.Value), `"count":7`) {
+	if !strings.Contains(teststore.CanonicalJSON(got.Value), `"count":7`) {
 		t.Errorf("memory value = %s, want to contain count:7", string(got.Value))
 	}
 }
@@ -620,9 +620,10 @@ func TestScheduler_RecordResultSurvivesParentCancellation(t *testing.T) {
 	}
 }
 
-// TestScheduler_DecodeFailureRecordedAsFailed plants a malformed JSON
-// body in a schedule_run_state row + checks the sweeper records it as
-// failed without crashing.
+// TestScheduler_DecodeFailureRecordedAsFailed stores a definition
+// that does not decode + checks the sweeper records it as failed without
+// crashing. It is JSON with a field of the wrong type: Postgres refuses to
+// store what is not JSON.
 func TestScheduler_DecodeFailureRecordedAsFailed(t *testing.T) {
 	st, err := teststore.Open(t, ":memory:")
 	if err != nil {
@@ -630,11 +631,10 @@ func TestScheduler_DecodeFailureRecordedAsFailed(t *testing.T) {
 	}
 	defer st.Close()
 	ctx := context.Background()
-	// Create with a deliberately malformed Definition.
 	if _, err := st.ScheduleDefCreate(ctx, store.ScheduleDefRow{
 		DefID:      "sd-malformed",
 		Name:       "sched-malformed",
-		Definition: json.RawMessage(`{this is not json`),
+		Definition: json.RawMessage(`{"agent": "researcher", "schedule": 5}`),
 	}); err != nil {
 		t.Fatalf("def create: %v", err)
 	}

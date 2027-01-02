@@ -340,38 +340,40 @@ func TestRunOnce_AContinuationAcrossReplicasIsBusyWhileAnotherReplicaHoldsTheSes
 // re-attachable, and it goes on when the operator writes to it. And it keeps
 // its session while it lives: another turn on the session is refused as busy.
 func TestHandleMessages_InteractiveContinuationOutlivesItsClient(t *testing.T) {
-	g := newGoldenServer(t, goldenOpts{})
-	sid := g.completedSession("term")
-	r := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("hi again", `"interactive":true`))
-	agentID, runID := g.parkedThenClientGone(t, r)
+	onFakeClock(t, func(t *testing.T) {
+		g := newGoldenServer(t, goldenOpts{})
+		sid := g.completedSession("term")
+		r := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("hi again", `"interactive":true`))
+		agentID, runID := g.parkedThenClientGone(t, r)
 
-	second := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("me too", ""))
-	second.drain(t)
-	if second.status != http.StatusConflict || !strings.Contains(second.body, "session_busy") {
-		t.Errorf("a second turn while the interactive continuation is parked: %d %s, want 409 session_busy", second.status, second.body)
-	}
-	if run, err := g.st.GetRun(context.Background(), runID); err != nil || run.Status != store.RunRunning {
-		t.Fatalf("after its client left the continuation is %q (%v), want still running", run.Status, err)
-	}
+		second := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("me too", ""))
+		second.drain(t)
+		if second.status != http.StatusConflict || !strings.Contains(second.body, "session_busy") {
+			t.Errorf("a second turn while the interactive continuation is parked: %d %s, want 409 session_busy", second.status, second.body)
+		}
+		if run, err := g.st.GetRun(context.Background(), runID); err != nil || run.Status != store.RunRunning {
+			t.Fatalf("after its client left the continuation is %q (%v), want still running", run.Status, err)
+		}
 
-	tail := g.get("/v1/runs/" + runID + "/stream")
-	tail.until(t, "awaiting_input", 1)
-	in := g.post("/v1/runs/"+runID+"/input", `{"text":"keep going"}`)
-	in.drain(t)
-	if in.status != http.StatusOK {
-		t.Fatalf("input to the re-attached continuation: %d %s", in.status, in.body)
-	}
-	tail.until(t, "awaiting_input", 2)
+		tail := g.get("/v1/runs/" + runID + "/stream")
+		tail.until(t, "awaiting_input", 1)
+		in := g.post("/v1/runs/"+runID+"/input", `{"text":"keep going"}`)
+		in.drain(t)
+		if in.status != http.StatusOK {
+			t.Fatalf("input to the re-attached continuation: %d %s", in.status, in.body)
+		}
+		tail.until(t, "awaiting_input", 2)
 
-	g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
-	tail.drain(t)
-	waitRunStatus(t, g.st, runID, store.RunCancelled)
-	// Its end lets the session go.
-	third := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("after the end", ""))
-	third.drain(t)
-	if third.status != http.StatusOK {
-		t.Errorf("a turn after the continuation ended: %d %s, want 200", third.status, third.body)
-	}
+		g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
+		tail.drain(t)
+		waitRunStatus(t, g.st, runID, store.RunCancelled)
+		// Its end lets the session go.
+		third := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("after the end", ""))
+		third.drain(t)
+		if third.status != http.StatusOK {
+			t.Errorf("a turn after the continuation ended: %d %s, want 200", third.status, third.body)
+		}
+	})
 }
 
 // POST /v1/runs with session_id is a continuation too: an interactive one
@@ -466,30 +468,32 @@ func TestHandleMessages_AParkedContinuationsSessionIsBusyOnAnotherReplica(t *tes
 // another replica holds it — does not run its turn unguarded: the turn ends
 // with the busy reason and the run parks again for its operator.
 func TestHandleMessages_AParkedContinuationThatCannotRetakeItsLockEndsTheTurn(t *testing.T) {
-	g := newGoldenServer(t, goldenOpts{})
-	sid := g.completedSession("term")
-	locker := newFakeClusterLocker()
-	g.srv.sessionLockPG = locker
+	onFakeClock(t, func(t *testing.T) {
+		g := newGoldenServer(t, goldenOpts{})
+		sid := g.completedSession("term")
+		locker := newFakeClusterLocker()
+		g.srv.sessionLockPG = locker
 
-	r := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("hi again", `"interactive":true`))
-	agentID, runID, _ := r.ids(t)
-	r.until(t, "awaiting_input", 1)
-	waitFor(t, "the cluster lock to be let go at the park", func() bool { return locker.holding() == 0 })
-	release, ok := locker.TryLock(context.Background(), sid) // another replica, mid-request
-	if !ok {
-		t.Fatal("could not take the parked session's cluster lock")
-	}
+		r := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("hi again", `"interactive":true`))
+		agentID, runID, _ := r.ids(t)
+		r.until(t, "awaiting_input", 1)
+		waitFor(t, "the cluster lock to be let go at the park", func() bool { return locker.holding() == 0 })
+		release, ok := locker.TryLock(context.Background(), sid) // another replica, mid-request
+		if !ok {
+			t.Fatal("could not take the parked session's cluster lock")
+		}
 
-	g.post("/v1/runs/"+runID+"/input", `{"text":"keep going"}`).drain(t)
-	cancelled := r.until(t, "turn_cancelled", 1)
-	if !strings.Contains(cancelled, "another request is in flight") {
-		t.Errorf("turn_cancelled = %s, want the busy reason", cancelled)
-	}
-	r.until(t, "awaiting_input", 2)
-	release()
+		g.post("/v1/runs/"+runID+"/input", `{"text":"keep going"}`).drain(t)
+		cancelled := r.until(t, "turn_cancelled", 1)
+		if !strings.Contains(cancelled, "another request is in flight") {
+			t.Errorf("turn_cancelled = %s, want the busy reason", cancelled)
+		}
+		r.until(t, "awaiting_input", 2)
+		release()
 
-	g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
-	r.drain(t)
+		g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
+		r.drain(t)
+	})
 }
 
 // otherReplica is a second server on the same store and the same cluster
@@ -629,29 +633,31 @@ func TestHandleMessages_AnApprovedHoldTakesNoLockAndParks(t *testing.T) {
 // When another replica holds it throughout, the run ends cancelled with the
 // busy reason recorded — not as a client that went away.
 func TestHandleMessages_ASendBackThatCannotRetakeItsLockRecordsTheBusyReason(t *testing.T) {
-	g := newGoldenServer(t, goldenOpts{})
-	sid := g.completedSession("plain")
-	locker := newFakeClusterLocker()
-	g.srv.sessionLockPG = locker
+	onFakeClock(t, func(t *testing.T) {
+		g := newGoldenServer(t, goldenOpts{})
+		sid := g.completedSession("plain")
+		locker := newFakeClusterLocker()
+		g.srv.sessionLockPG = locker
 
-	r := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("revise it", `"review":true`))
-	_, runID, _ := r.ids(t)
-	r.until(t, "awaiting_review", 1)
-	if !eventually(func() bool { return locker.holding() == 0 }) {
-		t.Errorf("held for review with %d cluster locks", locker.holding())
-	}
-	release, ok := locker.TryLock(context.Background(), sid)
-	if !ok {
-		t.Fatal("could not take the held session's cluster lock")
-	}
-	defer release()
-	v := g.post("/v1/runs/"+runID+"/review", `{"decision":"reject","feedback":"shorter please"}`)
-	v.drain(t)
-	r.drain(t)
-	run := waitRunStatus(t, g.st, runID, store.RunCancelled)
-	if !strings.Contains(run.StopReason+" "+run.ErrorMsg, "another request is in flight") {
-		t.Errorf("run ended stop_reason=%q error=%q, want the busy reason", run.StopReason, run.ErrorMsg)
-	}
+		r := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("revise it", `"review":true`))
+		_, runID, _ := r.ids(t)
+		r.until(t, "awaiting_review", 1)
+		if !eventually(func() bool { return locker.holding() == 0 }) {
+			t.Errorf("held for review with %d cluster locks", locker.holding())
+		}
+		release, ok := locker.TryLock(context.Background(), sid)
+		if !ok {
+			t.Fatal("could not take the held session's cluster lock")
+		}
+		defer release()
+		v := g.post("/v1/runs/"+runID+"/review", `{"decision":"reject","feedback":"shorter please"}`)
+		v.drain(t)
+		r.drain(t)
+		run := waitRunStatus(t, g.st, runID, store.RunCancelled)
+		if !strings.Contains(run.StopReason+" "+run.ErrorMsg, "another request is in flight") {
+			t.Errorf("run ended stop_reason=%q error=%q, want the busy reason", run.StopReason, run.ErrorMsg)
+		}
+	})
 }
 
 // lockProbeProvider records, at each model call, how many cluster session
@@ -741,8 +747,7 @@ func lockProbeServer(t *testing.T) (*goldenServer, *lockProbeProvider) {
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(4, 8, 0), st)
 	srv.SetSteerRegistry(steer.NewRegistry(0))
 	srv.sessionLockPG = locker
-	ts := httptest.NewServer(srv.Mux())
-	t.Cleanup(ts.Close)
+	ts := memoryServer(t, srv.Mux())
 	return &goldenServer{t: t, srv: srv, ts: ts, st: st, gate: prov.gate}, prov
 }
 
@@ -873,27 +878,29 @@ func TestHandleMessages_AContinuationAfterACancelWaitsForTheCancelledRun(t *test
 			name = "across replicas"
 		}
 		t.Run(name, func(t *testing.T) {
-			g := newGoldenServer(t, goldenOpts{})
-			g.prov.cancelDelay = 500 * time.Millisecond
-			sid := g.completedSession("term")
-			if cluster {
-				g.srv.sessionLockPG = newFakeClusterLocker()
-			}
-			live := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("HOLD this turn", `"interactive":true`))
-			agentID, _, _ := live.ids(t)
-			live.until(t, "text", 1)
+			onFakeClock(t, func(t *testing.T) {
+				g := newGoldenServer(t, goldenOpts{})
+				g.prov.cancelDelay = 500 * time.Millisecond
+				sid := g.completedSession("term")
+				if cluster {
+					g.srv.sessionLockPG = newFakeClusterLocker()
+				}
+				live := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("HOLD this turn", `"interactive":true`))
+				agentID, _, _ := live.ids(t)
+				live.until(t, "text", 1)
 
-			g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
-			next := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("next message", `"interactive":true`))
-			if next.status != http.StatusOK {
+				g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
+				next := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("next message", `"interactive":true`))
+				if next.status != http.StatusOK {
+					next.drain(t)
+					t.Fatalf("the continuation right after the cancel: %d %s, want the stream", next.status, next.body)
+				}
+				nextAgent, _, _ := next.ids(t)
+				next.until(t, "awaiting_input", 1)
+				g.post("/v1/agents/"+nextAgent+"/cancel", "").drain(t)
 				next.drain(t)
-				t.Fatalf("the continuation right after the cancel: %d %s, want the stream", next.status, next.body)
-			}
-			nextAgent, _, _ := next.ids(t)
-			next.until(t, "awaiting_input", 1)
-			g.post("/v1/agents/"+nextAgent+"/cancel", "").drain(t)
-			next.drain(t)
-			live.drain(t)
+				live.drain(t)
+			})
 		})
 	}
 }

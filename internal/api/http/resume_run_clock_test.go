@@ -185,91 +185,95 @@ func assertResumeCarriesRunClock(t *testing.T, park func(gate *pauseGate, ctx co
 // Parked by a runtime pause is waiting too: a run whose budget is active time
 // does not spend it while the runtime is paused, nor its lifetime.
 func TestPauseGatePark_ParksTheRunClock(t *testing.T) {
-	st, err := teststore.Open(t, ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	mgr := pause.NewManager(st, time.Second)
-	const runID = "r_parked"
-	mgr.RegisterRun(runID)
-	defer mgr.DeregisterRun(runID)
-	gate := &pauseGate{mgr: mgr, store: st, runID: runID}
-	clock := providers.NewRunClock(time.Now(), providers.RunClockState{})
-	parked := make(chan struct{})
-	go func() {
-		defer close(parked)
-		for mgr.State() == pause.StateRunning {
-			time.Sleep(2 * time.Millisecond)
+	onFakeClock(t, func(t *testing.T) {
+		st, err := teststore.Open(t, ":memory:")
+		if err != nil {
+			t.Fatal(err)
 		}
-		_ = gate.Park(providers.WithRunClock(context.Background(), clock))
-	}()
-	if _, err := mgr.Pause(context.Background(), 2*time.Second); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
-	const pausedFor = 400 * time.Millisecond
-	time.Sleep(pausedFor)
-	if _, err := mgr.Resume(context.Background()); err != nil {
-		t.Fatalf("Resume: %v", err)
-	}
-	<-parked
-	cs := clock.State()
-	if cs.Waited < pausedFor*3/4 {
-		t.Fatalf("the run's clock counted %s of a %s pause as waited — the pause was spent as active time", cs.Waited, pausedFor)
-	}
-	// The operator paused the runtime; the run did not linger. The pause does
-	// not count against its lifetime limit.
-	if cs.Wall > pausedFor/2 {
-		t.Errorf("the run's lifetime grew %s across a %s runtime pause", cs.Wall, pausedFor)
-	}
+		defer st.Close()
+		mgr := pause.NewManager(st, time.Second)
+		const runID = "r_parked"
+		mgr.RegisterRun(runID)
+		defer mgr.DeregisterRun(runID)
+		gate := &pauseGate{mgr: mgr, store: st, runID: runID}
+		clock := providers.NewRunClock(time.Now(), providers.RunClockState{})
+		parked := make(chan struct{})
+		go func() {
+			defer close(parked)
+			for mgr.State() == pause.StateRunning {
+				time.Sleep(2 * time.Millisecond)
+			}
+			_ = gate.Park(providers.WithRunClock(context.Background(), clock))
+		}()
+		if _, err := mgr.Pause(context.Background(), 2*time.Second); err != nil {
+			t.Fatalf("Pause: %v", err)
+		}
+		const pausedFor = 400 * time.Millisecond
+		time.Sleep(pausedFor)
+		if _, err := mgr.Resume(context.Background()); err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		<-parked
+		cs := clock.State()
+		if cs.Waited < pausedFor*3/4 {
+			t.Fatalf("the run's clock counted %s of a %s pause as waited — the pause was spent as active time", cs.Waited, pausedFor)
+		}
+		// The operator paused the runtime; the run did not linger. The pause does
+		// not count against its lifetime limit.
+		if cs.Wall > pausedFor/2 {
+			t.Errorf("the run's lifetime grew %s across a %s runtime pause", cs.Wall, pausedFor)
+		}
+	})
 }
 
 // A run the pause finds waiting is parked by the operator just as one at an
 // iteration boundary is: the pause does not count against its lifetime, and
 // what it has spent is recorded for a snapshot taken at the barrier.
 func TestPauseGatePauseIdle_ParksTheRunClock(t *testing.T) {
-	st, err := teststore.Open(t, ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	mgr := pause.NewManager(st, time.Second)
-	const runID = "r_waiting"
-	mgr.RegisterRun(runID)
-	defer mgr.DeregisterRun(runID)
-	var saved atomic.Int32
-	gate := &pauseGate{mgr: mgr, store: st, runID: runID,
-		saveClock: func(context.Context, string, providers.RunClockState) error { saved.Add(1); return nil }}
-	clock := providers.NewRunClock(time.Now(), providers.RunClockState{})
-	ctx := providers.WithRunClock(context.Background(), clock)
-	// The waiting park's own bracket (parkForChildren is a wait): the budget
-	// stops either way — only the pause also stops the lifetime.
-	defer providers.BeginWait(ctx)()
-	parked := make(chan struct{})
-	go func() {
-		defer close(parked)
-		for mgr.State() == pause.StateRunning {
-			time.Sleep(2 * time.Millisecond)
+	onFakeClock(t, func(t *testing.T) {
+		st, err := teststore.Open(t, ":memory:")
+		if err != nil {
+			t.Fatal(err)
 		}
-		parkIdle(gate, ctx)
-	}()
-	if _, err := mgr.Pause(context.Background(), 2*time.Second); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
-	const pausedFor = 400 * time.Millisecond
-	time.Sleep(pausedFor)
-	if _, err := mgr.Resume(context.Background()); err != nil {
-		t.Fatalf("Resume: %v", err)
-	}
-	select {
-	case <-parked:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the waiting run never left its pause record")
-	}
-	if saved.Load() != 1 {
-		t.Errorf("the clock was recorded %d times, want once — a snapshot taken at the barrier would carry no clock", saved.Load())
-	}
-	if cs := clock.State(); cs.Wall > pausedFor/2 {
-		t.Errorf("the waiting run's lifetime grew %s across a %s runtime pause", cs.Wall, pausedFor)
-	}
+		defer st.Close()
+		mgr := pause.NewManager(st, time.Second)
+		const runID = "r_waiting"
+		mgr.RegisterRun(runID)
+		defer mgr.DeregisterRun(runID)
+		var saved atomic.Int32
+		gate := &pauseGate{mgr: mgr, store: st, runID: runID,
+			saveClock: func(context.Context, string, providers.RunClockState) error { saved.Add(1); return nil }}
+		clock := providers.NewRunClock(time.Now(), providers.RunClockState{})
+		ctx := providers.WithRunClock(context.Background(), clock)
+		// The waiting park's own bracket (parkForChildren is a wait): the budget
+		// stops either way — only the pause also stops the lifetime.
+		defer providers.BeginWait(ctx)()
+		parked := make(chan struct{})
+		go func() {
+			defer close(parked)
+			for mgr.State() == pause.StateRunning {
+				time.Sleep(2 * time.Millisecond)
+			}
+			parkIdle(gate, ctx)
+		}()
+		if _, err := mgr.Pause(context.Background(), 2*time.Second); err != nil {
+			t.Fatalf("Pause: %v", err)
+		}
+		const pausedFor = 400 * time.Millisecond
+		time.Sleep(pausedFor)
+		if _, err := mgr.Resume(context.Background()); err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		select {
+		case <-parked:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the waiting run never left its pause record")
+		}
+		if saved.Load() != 1 {
+			t.Errorf("the clock was recorded %d times, want once — a snapshot taken at the barrier would carry no clock", saved.Load())
+		}
+		if cs := clock.State(); cs.Wall > pausedFor/2 {
+			t.Errorf("the waiting run's lifetime grew %s across a %s runtime pause", cs.Wall, pausedFor)
+		}
+	})
 }

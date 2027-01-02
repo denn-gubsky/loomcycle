@@ -523,7 +523,7 @@ class AdmissionInfo:
     its cap of models in flight), and ``provider`` / ``kind`` name the lane.
     Mirrors ``providers.AdmissionInfo`` on the Go side."""
 
-    reason: str = ""  # "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "lane" | "models_in_flight"
+    reason: str = ""  # "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "walk_limit" | "lane" | "models_in_flight"
     position: int = 0  # place when queued, 1 = next served (on *queued)
     wait_ms: int = 0  # how long the run or call waited (on *admitted)
     provider: str = ""  # the call lane's provider id (on call_*)

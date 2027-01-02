@@ -54,7 +54,7 @@ func TestMintUserToken_ConcurrentMintsLeaveOnePrincipalWithoutTheAuditStream(t *
 	s.SetAuditStreamRunning(false)
 	seedUser(t, st, "acme", "alice", "tenant", "active")
 	const routeMints, toolMints = 3, 3
-	s.store = &createBarrierStore{Store: st, want: routeMints + toolMints, wait: 2 * time.Second, all: make(chan struct{})}
+	s.store = &createBarrierStore{Store: st, want: routeMints + toolMints, wait: 500 * time.Millisecond, all: make(chan struct{})}
 	hasher, err := s.hasher()
 	if err != nil {
 		t.Fatal(err)

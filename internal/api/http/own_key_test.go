@@ -24,16 +24,15 @@ import (
 func ownKeyServer(t *testing.T, answer http.HandlerFunc) (srv *Server, has map[string]bool, calls *atomic.Int32) {
 	t.Helper()
 	calls = &atomic.Int32{}
-	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	vendor := memoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if got := r.Header.Get("Authorization"); got != "Bearer sk-own" {
 			t.Errorf("the provider was called with Authorization %q, want the tenant's own key", got)
 		}
 		answer(w, r)
 	}))
-	t.Cleanup(vendor.Close)
 	prov, err := providers.NewDriver("openai", providers.DriverOptions{
-		ID: "keyed", BaseURL: vendor.URL, APIKey: providers.NoOperatorKey, KeyEnvName: "KEYED_API_KEY",
+		ID: "keyed", BaseURL: vendor.URL, APIKey: providers.NoOperatorKey, KeyEnvName: "KEYED_API_KEY", HTTPClient: vendor.Client(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -82,24 +81,26 @@ func TestRun_OwnKeyServesAProviderTheOperatorHasNoKeyFor(t *testing.T) {
 // Nothing probes such a provider, so a failure on it has to be remembered under
 // the key that met it: a 429 cools it for that tenant, not for another one.
 func TestRun_OwnKeyOnlyProviderCoolsPerKey(t *testing.T) {
-	limited := true
-	srv, has, _ := ownKeyServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if limited {
-			w.Header().Set("Retry-After", "1") // the driver's own backoff takes two minutes
-			http.Error(w, `{"error":"rate_limit"}`, http.StatusTooManyRequests)
-			return
+	onFakeClock(t, func(t *testing.T) {
+		limited := true
+		srv, has, _ := ownKeyServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if limited {
+				w.Header().Set("Retry-After", "1") // the driver's own backoff takes two minutes
+				http.Error(w, `{"error":"rate_limit"}`, http.StatusTooManyRequests)
+				return
+			}
+			completes(w, r)
+		})
+		has["own-b"] = true
+		postRun(srv, keyOwnerPrincipal("own-a"), tieredRun)
+		limited = false
+		if rr := postRun(srv, keyOwnerPrincipal("own-a"), tieredRun); rr.Code != http.StatusServiceUnavailable {
+			t.Errorf("own-a: status %d, want 503 while its key cools", rr.Code)
 		}
-		completes(w, r)
+		if rr := postRun(srv, keyOwnerPrincipal("own-b"), tieredRun); rr.Code != http.StatusOK {
+			t.Errorf("own-b: status %d, want 200; body %s", rr.Code, rr.Body.String())
+		}
 	})
-	has["own-b"] = true
-	postRun(srv, keyOwnerPrincipal("own-a"), tieredRun)
-	limited = false
-	if rr := postRun(srv, keyOwnerPrincipal("own-a"), tieredRun); rr.Code != http.StatusServiceUnavailable {
-		t.Errorf("own-a: status %d, want 503 while its key cools", rr.Code)
-	}
-	if rr := postRun(srv, keyOwnerPrincipal("own-b"), tieredRun); rr.Code != http.StatusOK {
-		t.Errorf("own-b: status %d, want 200; body %s", rr.Code, rr.Body.String())
-	}
 }
 
 // A gateway call with no key of the caller's own, and the operator's model list:

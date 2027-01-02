@@ -55,7 +55,8 @@ type walkStepEntry struct {
 // The gate is walkRuns': a walk the caller may not read is answered as one
 // that does not exist, and each member is held to the same rule. A colleague
 // whom a rule shows the walk as a row gets the steps and their labels, without
-// what was said in them.
+// what was said in them; one who may open it gets that too, and each page is
+// recorded first.
 func (s *Server) walkSteps(ctx context.Context, walkID string, limit int, cursor string) (connector.WalkSteps, error) {
 	var none connector.WalkSteps
 	if !validIdent(walkID) {
@@ -78,19 +79,25 @@ func (s *Server) walkSteps(ctx context.Context, walkID string, limit int, cursor
 		return none, &store.ErrNotFound{Kind: "run", ID: walkID}
 	}
 
+	if view == walkaccess.Open {
+		if err := s.RecordWalkOpened(ctx, walk, "steps"); err != nil {
+			return none, err
+		}
+	}
+
 	entries, recorded, err := s.readWalkSteps(ctx, walk)
 	if err != nil {
 		return none, err
 	}
 	out := connector.WalkSteps{WalkID: walkID, Status: string(walk.Status), Terminal: connector.WalkTerminal(walk.Result),
-		Recorded: recorded, Steps: []connector.WalkStep{}}
+		Recorded: recorded, Steps: []connector.WalkStep{}, ByWithheld: view != walkaccess.Full}
 	first := 0
 	for first < len(entries) && entries[first].seq <= after {
 		first++
 	}
 	end := min(first+limit, len(entries))
 	page := entries[first:end]
-	if view == walkaccess.Full {
+	if view >= walkaccess.Open {
 		lo, hi := int64(0), int64(0)
 		if first > 0 {
 			lo = entries[first-1].seq
@@ -102,7 +109,7 @@ func (s *Server) walkSteps(ctx context.Context, walkID string, limit int, cursor
 			return none, err
 		}
 	} else {
-		out.Content, out.ByWithheld = walkaccess.Withheld, true
+		out.Content = walkaccess.Withheld
 		for i := range page {
 			page[i].step.Error = ""
 		}
@@ -293,7 +300,7 @@ func (s *Server) addStepMembers(ctx context.Context, walk store.Run, page []walk
 				continue
 			}
 			m := connector.WalkStepMember{RunID: r.ID, Agent: r.Agent, Status: string(r.Status)}
-			if sees == walkaccess.Full {
+			if sees >= walkaccess.Open {
 				m.Answer, m.AnswerTruncated = cutStepText(runFinalText(r.Result))
 			}
 			st.Members = append(st.Members, m)
@@ -346,10 +353,11 @@ func (s *Server) addStepVerdicts(ctx context.Context, walk store.Run, page []wal
 }
 
 // addVerdictFeedback gives each sent_back verdict of m what the reviewer wrote:
-// the user turn that follows the verdict in the run's transcript.
+// the user turn that follows the verdict in the run's transcript. It is part of
+// what was said, so whoever may open the run reads it.
 func (s *Server) addVerdictFeedback(ctx context.Context, m *connector.WalkStepMember, of stepMember) error {
 	sentBack := func(v connector.WalkStepVerdict) bool { return v.Verdict == providers.VerdictSentBack }
-	if of.view != walkaccess.Full || !slices.ContainsFunc(m.Verdicts, sentBack) {
+	if of.view < walkaccess.Open || !slices.ContainsFunc(m.Verdicts, sentBack) {
 		return nil
 	}
 	rows, err := s.store.TranscriptRows(ctx, of.session, store.TranscriptQuery{
@@ -428,6 +436,8 @@ func (s *Server) handleWalkSteps(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_walk_id", err.Error())
 	case errors.Is(err, errStepCursorInvalid):
 		writeJSONError(w, http.StatusBadRequest, "invalid_cursor", err.Error())
+	case errors.Is(err, connector.ErrAuditUnavailable):
+		writeWalkOpenUnrecorded(w)
 	case errors.As(err, &nf):
 		// walkID passed validIdent, so it needs no quoting inside the message.
 		writeJSONError(w, http.StatusNotFound, "unknown_walk_id", "no walk found for walk_id "+walkID)

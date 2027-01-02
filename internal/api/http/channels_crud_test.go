@@ -441,29 +441,31 @@ func TestAdminChannelSubscribe_ZeroWaitMSReturnsImmediately(t *testing.T) {
 // to 1000ms; we request 999999ms (~16 minutes) and assert the call
 // returns within ~1500ms (the cap plus generous slack).
 func TestAdminChannelSubscribe_LongPollCappedToOperatorLimit(t *testing.T) {
-	srv, _, cleanup := channelCRUDFixture(t)
-	defer cleanup()
+	onFakeClock(t, func(t *testing.T) {
+		srv, _, cleanup := channelCRUDFixture(t)
+		defer cleanup()
 
-	start := time.Now()
-	req := authedRequest("POST", "/v1/_channels/team-updates/subscribe", strings.NewReader(`{"wait_ms":999999}`))
-	rec := httptest.NewRecorder()
-	srv.Mux().ServeHTTP(rec, req)
-	elapsed := time.Since(start)
+		start := time.Now()
+		req := authedRequest("POST", "/v1/_channels/team-updates/subscribe", strings.NewReader(`{"wait_ms":999999}`))
+		rec := httptest.NewRecorder()
+		srv.Mux().ServeHTTP(rec, req)
+		elapsed := time.Since(start)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
-	}
-	// The fixture's ChannelsLongPollCapMS = 1000ms. With 1500ms of
-	// slack the test stays robust on slow CI while failing loudly if
-	// the cap is bypassed (a regression would block for ~999s).
-	if elapsed > 1500*time.Millisecond {
-		t.Errorf("subscribe wait_ms=999999 took %v — operator cap (1000ms) not enforced", elapsed)
-	}
-	var resp connector.ChannelSubscribeResult
-	_ = json.NewDecoder(rec.Body).Decode(&resp)
-	if len(resp.Messages) != 0 {
-		t.Errorf("Messages = %d on empty channel, want 0", len(resp.Messages))
-	}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		// The fixture's ChannelsLongPollCapMS = 1000ms. With 1500ms of
+		// slack the test stays robust on slow CI while failing loudly if
+		// the cap is bypassed (a regression would block for ~999s).
+		if elapsed > 1500*time.Millisecond {
+			t.Errorf("subscribe wait_ms=999999 took %v — operator cap (1000ms) not enforced", elapsed)
+		}
+		var resp connector.ChannelSubscribeResult
+		_ = json.NewDecoder(rec.Body).Decode(&resp)
+		if len(resp.Messages) != 0 {
+			t.Errorf("Messages = %d on empty channel, want 0", len(resp.Messages))
+		}
+	})
 }
 
 // RFC HL: a run's channel policy carries its agent's listen list, and an agent

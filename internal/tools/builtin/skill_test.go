@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,249 +49,82 @@ func loadSetWithSkills(t *testing.T, defs []struct {
 	return set
 }
 
-// Happy path: agent's tools cover the skill's needs; tool returns the body.
-func TestSkillTool_HappyPath(t *testing.T) {
+// A skill loads only when the agent holds every tool it asks for. The static
+// path (resolveSkills) has the same rule, and both must agree.
+func TestSkillTool_LoadsOnlyWithinTheAgentsTools(t *testing.T) {
+	for _, tc := range []struct {
+		rule     string
+		needs    []string
+		agent    []string
+		patterns []string // as the agent's definition writes its tools, when set
+		refused  []string // the refusal names these; nil = it loads
+		notNamed string
+	}{
+		{rule: "all held", needs: []string{"Read", "Skill"}, agent: []string{"Read", "Skill", "HTTP"}},
+		// The agent holds Read, so only the others are missing.
+		{rule: "some missing", needs: []string{"Read", "Write", "Edit"}, agent: []string{"Read"}, refused: []string{"Write", "Edit"}, notNamed: "Read"},
+		{rule: "a tool under the agent's glob", needs: []string{"mcp__brave__search"}, agent: []string{"mcp__brave__*"}},
+		{rule: "a glob wider than the agent's tool", needs: []string{"mcp__brave__*"}, agent: []string{"mcp__brave__search"}, refused: []string{"mcp__brave__*"}},
+		// At invoke time the agent's own glob is already resolved to the tools
+		// of the pool, which a skill's glob cannot match: the check has to read
+		// the patterns. v1.25.2: the bundled sandbox agent could not load its
+		// own skill.
+		{rule: "a glob the agent's definition has", needs: []string{"mcp__sandbox__*"},
+			agent:    []string{"mcp__sandbox__open", "mcp__sandbox__exec", "mcp__sandbox__close", "Interruption"},
+			patterns: []string{"mcp__sandbox__*", "Interruption"}},
+		{rule: "a glob wider than the definition's tool", needs: []string{"mcp__sandbox__*"}, agent: []string{"mcp__sandbox__exec"},
+			patterns: []string{"mcp__sandbox__exec"}, refused: []string{"mcp__sandbox__*"}},
+		// Prose guidance suits any agent, one with no tools included.
+		{rule: "no tools needed"},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			tool := &SkillTool{Set: loadSetWithSkills(t, []struct {
+				Name  string
+				Tools []string
+				Body  string
+			}{{Name: "s", Tools: tc.needs, Body: "THE BODY"}})}
+			ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools, rp.ToolPatterns = tc.agent, tc.patterns })
+			res := execDef(t, tool, ctx, `{"name":"s"}`)
+			if tc.refused == nil {
+				if res.IsError || res.Text != "THE BODY" {
+					t.Errorf("answer = %q (error %v), want the body", res.Text, res.IsError)
+				}
+				return
+			}
+			wantRefused(t, res, "the skill", tc.refused...)
+			if tc.notNamed != "" && strings.Contains(res.Text, tc.notNamed) {
+				t.Errorf("the refusal names %s, which the agent holds: %s", tc.notNamed, res.Text)
+			}
+		})
+	}
+}
+
+func TestSkillTool_Refusals(t *testing.T) {
 	set := loadSetWithSkills(t, []struct {
 		Name  string
 		Tools []string
 		Body  string
-	}{
-		{Name: "voice-applier", Tools: []string{"Read", "Skill"}, Body: "VOICE BODY"},
+	}{{Name: "alpha", Body: "x"}, {Name: "beta", Body: "y"}})
+	wantCallsRefused(t, &SkillTool{Set: set}, allSkills(), []refusedCall{
+		// The names there are let the model correct itself.
+		{"an unknown skill", `{"name":"does-not-exist"}`, "alpha, beta"},
+		{"no name", `{}`, "missing required field: name"},
+		{"a blank name", `{"name":"   "}`, "missing required field: name"},
+		{"not JSON", `{not json`, "invalid input JSON"},
 	})
-	tool := &SkillTool{Set: set}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"Read", "Skill", "HTTP"} })
 
-	res, err := tool.Execute(ctx, json.RawMessage(`{"name":"voice-applier"}`))
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if res.IsError {
-		t.Errorf("expected success, got IsError: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "VOICE BODY") {
-		t.Errorf("Text missing skill body: %q", res.Text)
-	}
-}
-
-// Subset check: skill needs Edit, agent doesn't grant it. Refused.
-// EMPIRICAL: removing the subset check makes this test fail (the body
-// would be returned successfully despite the missing tool).
-func TestSkillTool_RefusesWideningSkill(t *testing.T) {
-	set := loadSetWithSkills(t, []struct {
-		Name  string
-		Tools []string
-		Body  string
-	}{
-		{Name: "writer-skill", Tools: []string{"Read", "Write", "Edit"}, Body: "X"},
-	})
-	tool := &SkillTool{Set: set}
-	// Agent only has Read.
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"Read"} })
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"name":"writer-skill"}`))
-	if !res.IsError {
-		t.Error("expected IsError when skill widens agent's tool set")
-	}
-	if !strings.Contains(res.Text, "Write") || !strings.Contains(res.Text, "Edit") {
-		t.Errorf("error should name the missing tools: %q", res.Text)
-	}
-	if strings.Contains(res.Text, "Read") {
-		t.Errorf("error should NOT mention Read (agent already has it): %q", res.Text)
-	}
-}
-
-// Glob composition (literal-vs-glob): skill literal `mcp__brave__search`
-// covered by agent glob `mcp__brave__*` → allowed. Mirrors the static-
-// path check in resolveSkills, ensuring both code paths agree.
-func TestSkillTool_GlobCoversSkillLiteral(t *testing.T) {
-	set := loadSetWithSkills(t, []struct {
-		Name  string
-		Tools []string
-		Body  string
-	}{
-		{Name: "search-skill", Tools: []string{"mcp__brave__search"}, Body: "OK"},
-	})
-	tool := &SkillTool{Set: set}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"mcp__brave__*"} })
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"name":"search-skill"}`))
-	if res.IsError {
-		t.Errorf("agent glob should cover skill literal: %s", res.Text)
-	}
-}
-
-// Skill broader than agent: skill `mcp__brave__*` glob, agent has only
-// the literal `mcp__brave__search`. The skill demands wider access; refused.
-func TestSkillTool_RefusesBroaderGlob(t *testing.T) {
-	set := loadSetWithSkills(t, []struct {
-		Name  string
-		Tools []string
-		Body  string
-	}{
-		{Name: "broad-skill", Tools: []string{"mcp__brave__*"}, Body: "X"},
-	})
-	tool := &SkillTool{Set: set}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"mcp__brave__search"} })
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"name":"broad-skill"}`))
-	if !res.IsError {
-		t.Error("agent literal should NOT cover skill's broader glob")
-	}
-}
-
-// Regression (v1.25.2): a GLOB-scoped skill loads for a GLOB-scoped agent.
-// At invoke time RunPolicy.Tools carries the agent's "mcp__sandbox__*" already
-// RESOLVED to concrete pool tools, so the subset check must consult the RAW
-// patterns (RunPolicy.ToolPatterns) — else the skill glob can't match the
-// concrete list and the agent falsely reports "requires [mcp__sandbox__*] not
-// granted". Reproduces the bundled dev/sandbox agent+skill config.
-func TestSkillTool_GlobSkillCoveredByAgentGlobPattern(t *testing.T) {
-	set := loadSetWithSkills(t, []struct {
-		Name  string
-		Tools []string
-		Body  string
-	}{
-		{Name: "sbx", Tools: []string{"mcp__sandbox__*"}, Body: "OK"},
-	})
-	tool := &SkillTool{Set: set}
-	// Tools = the resolved concrete expansion; patterns = the raw glob.
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) {
-		rp.Tools = []string{"mcp__sandbox__open", "mcp__sandbox__exec", "mcp__sandbox__close", "Interruption"}
-	})
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.ToolPatterns = []string{"mcp__sandbox__*", "Interruption"} })
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"name":"sbx"}`))
-	if res.IsError {
-		t.Errorf("glob-scoped skill should load for a glob-scoped agent: %s", res.Text)
-	}
-}
-
-// The strict rule still holds via the raw-patterns path: a skill glob is
-// refused when the agent's raw patterns are narrower than the skill demands.
-func TestSkillTool_GlobSkillRefusedByNarrowerAgentPattern(t *testing.T) {
-	set := loadSetWithSkills(t, []struct {
-		Name  string
-		Tools []string
-		Body  string
-	}{
-		{Name: "sbx", Tools: []string{"mcp__sandbox__*"}, Body: "OK"},
-	})
-	tool := &SkillTool{Set: set}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"mcp__sandbox__exec"} })
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.ToolPatterns = []string{"mcp__sandbox__exec"} }) // literal, not the glob
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"name":"sbx"}`))
-	if !res.IsError {
-		t.Error("skill glob must NOT be covered by a narrower agent literal pattern")
-	}
-}
-
-// A skill with empty allowed-tools (pure prose-guidance) attaches
-// regardless of agent's tool set.
-func TestSkillTool_EmptyToolsAlwaysAllowed(t *testing.T) {
-	set := loadSetWithSkills(t, []struct {
-		Name  string
-		Tools []string
-		Body  string
-	}{
-		{Name: "guidance", Tools: nil, Body: "GUIDANCE"},
-	})
-	tool := &SkillTool{Set: set}
-	// Even an agent with NO tools at all should see this skill.
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = nil })
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"name":"guidance"}`))
-	if res.IsError {
-		t.Errorf("zero-tool skill should attach to any agent: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "GUIDANCE") {
-		t.Errorf("body missing: %q", res.Text)
-	}
-}
-
-// Unknown skill: hint with available names so the model can recover.
-func TestSkillTool_UnknownSkillHints(t *testing.T) {
-	set := loadSetWithSkills(t, []struct {
-		Name  string
-		Tools []string
-		Body  string
-	}{
-		{Name: "alpha", Tools: nil, Body: "x"},
-		{Name: "beta", Tools: nil, Body: "y"},
-	})
-	tool := &SkillTool{Set: set}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = nil })
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"name":"does-not-exist"}`))
-	if !res.IsError {
-		t.Error("expected IsError for unknown skill")
-	}
-	if !strings.Contains(res.Text, "alpha") || !strings.Contains(res.Text, "beta") {
-		t.Errorf("hint should list available skills: %q", res.Text)
-	}
-}
-
-// Nil Set means LOOMCYCLE_SKILLS_ROOT is unset (or direct test
-// construction); refuse with a clear runtime-misconfiguration message.
-func TestSkillTool_NilSetReturnsConfigError(t *testing.T) {
-	tool := &SkillTool{Set: nil}
-	res, _ := tool.Execute(allSkills(), json.RawMessage(`{"name":"x"}`))
-	if !res.IsError || !strings.Contains(res.Text, "LOOMCYCLE_SKILLS_ROOT") {
-		t.Errorf("expected config error, got %+v", res)
-	}
-}
-
-// Empty Set is what main.go actually constructs when
-// LOOMCYCLE_SKILLS_ROOT is unset (skills.LoadSet("") returns a non-nil
-// empty Set). Without a fast-path here, the operator would see
-// "unknown skill 'foo'" — true but unhelpful — instead of the
-// LOOMCYCLE_SKILLS_ROOT hint.
-func TestSkillTool_EmptySetReturnsConfigError(t *testing.T) {
-	emptySet, err := skills.LoadSet("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tool := &SkillTool{Set: emptySet}
-	res, _ := tool.Execute(allSkills(), json.RawMessage(`{"name":"x"}`))
-	if !res.IsError || !strings.Contains(res.Text, "LOOMCYCLE_SKILLS_ROOT") {
-		t.Errorf("expected config error, got %+v", res)
-	}
-}
-
-// Missing/whitespace name surfaces as IsError with a hint.
-func TestSkillTool_MissingName(t *testing.T) {
-	tool := &SkillTool{Set: loadSetWithSkills(t, []struct {
-		Name  string
-		Tools []string
-		Body  string
-	}{{Name: "x", Body: "y"}})}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = nil })
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{}`))
-	if !res.IsError || !strings.Contains(res.Text, "name") {
-		t.Errorf("expected missing-name error, got %+v", res)
-	}
-
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"name":"   "}`))
-	if !res.IsError {
-		t.Error("whitespace name should be treated as missing")
-	}
-}
-
-// Malformed JSON is recoverable — IsError, not a Go error.
-func TestSkillTool_MalformedJSON(t *testing.T) {
-	tool := &SkillTool{Set: loadSetWithSkills(t, []struct {
-		Name  string
-		Tools []string
-		Body  string
-	}{{Name: "x", Body: "y"}})}
-
-	res, err := tool.Execute(allSkills(), json.RawMessage(`{not json`))
-	if err != nil {
-		t.Fatalf("hard error from malformed JSON: %v", err)
-	}
-	if !res.IsError {
-		t.Error("expected IsError on malformed JSON")
+	// With no skills at all the operator is told where they come from, not
+	// that one name is unknown: the registry first, then the directory.
+	// LoadSet("") is what main builds without LOOMCYCLE_SKILLS_ROOT.
+	empty, err := skills.LoadSet("")
+	must(t, err)
+	st, err := teststore.Open(t, ":memory:")
+	must(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	for rule, tool := range map[string]*SkillTool{"no set": {}, "an empty set": {Set: empty}, "an empty set and registry": {Set: empty, Store: st}} {
+		t.Run(rule, func(t *testing.T) {
+			wantRefused(t, execDef(t, tool, allSkills(), `{"name":"x"}`), "invoke", "/v1/_skilldef", "LOOMCYCLE_SKILLS_ROOT")
+		})
 	}
 }
 
@@ -347,129 +181,6 @@ func TestSkillTool_ResolvesDBActiveOverStatic(t *testing.T) {
 	}
 }
 
-// TestSkillTool_SubstrateOnlyHintsAtAvailable confirms the registry-first
-// deployment story: when LOOMCYCLE_SKILLS_ROOT is unset (Set==nil or
-// empty) BUT the substrate has skills registered, asking for an unknown
-// name returns an error that points the operator at the substrate names
-// — NOT at "set LOOMCYCLE_SKILLS_ROOT" which would be wrong guidance.
-// Mirrors the JobEmber deployment where every skill ships via
-// /v1/_skilldef create at boot.
-func TestSkillTool_SubstrateOnlyHintsAtAvailable(t *testing.T) {
-	emptySet, err := skills.LoadSet("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := teststore.Open(t, ":memory:")
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	defer store.Close()
-
-	// Seed two skills via SkillDef create + promote. Mirrors the
-	// substrate write path JobEmber uses on first boot.
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"Read"} })
-	// RFC BA: an empty allowlist = allow all (create-anywhere), the old ["any"].
-	dctx := tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} })
-	dctx = tools.WithRunIdentity(dctx, tools.RunIdentityValue{AgentID: "a_seed"})
-	skillDefTool := &SkillDef{Store: store, Set: emptySet}
-	for _, name := range []string{"position-relevance-filtering", "voice-applier"} {
-		body := `{"op":"create","name":"` + name + `","overlay":{"body":"body of ` + name + `"},"promote":true}`
-		res, _ := skillDefTool.Execute(dctx, json.RawMessage(body))
-		if res.IsError {
-			t.Fatalf("seed %s: %s", name, res.Text)
-		}
-	}
-
-	// Skill tool: substrate wired, no static skills. Ask for a name
-	// that ISN'T in the substrate.
-	skillTool := &SkillTool{Set: emptySet, Store: store}
-	res, _ := skillTool.Execute(ctx, json.RawMessage(`{"name":"does-not-exist"}`))
-	if !res.IsError {
-		t.Fatalf("expected IsError for unknown skill; got %+v", res)
-	}
-	// Must NOT mention LOOMCYCLE_SKILLS_ROOT — that would mislead a
-	// registry-first operator into reverting their deployment model.
-	if strings.Contains(res.Text, "LOOMCYCLE_SKILLS_ROOT") {
-		t.Errorf("error text leaks misleading LOOMCYCLE_SKILLS_ROOT guidance for registry-first deployment: %s", res.Text)
-	}
-	// Must surface the substrate names so the model can recover.
-	if !strings.Contains(res.Text, "position-relevance-filtering") || !strings.Contains(res.Text, "voice-applier") {
-		t.Errorf("error text should list substrate-registered skills, got: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "substrate") {
-		t.Errorf("error text should mention the substrate source, got: %s", res.Text)
-	}
-}
-
-// TestSkillTool_UnknownSkillHintIsTenantConfined: the "substrate has: …" hint
-// names only skills of the caller's OWN tenant — the ones it could load. It
-// used to list every tenant's skill names, disclosing them to anyone who asked
-// for a skill that does not exist.
-func TestSkillTool_UnknownSkillHintIsTenantConfined(t *testing.T) {
-	emptySet, err := skills.LoadSet("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := teststore.Open(t, ":memory:")
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	defer st.Close()
-
-	seed := func(tenant, name string) {
-		t.Helper()
-		ctx := tools.UpdateRunPolicy(tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"Read"} }), func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} })
-		ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_seed", TenantID: tenant})
-		body := `{"op":"create","name":"` + name + `","overlay":{"body":"b"},"promote":true}`
-		if res, _ := (&SkillDef{Store: st, Set: emptySet}).Execute(ctx, json.RawMessage(body)); res.IsError {
-			t.Fatalf("seed %s/%s: %s", tenant, name, res.Text)
-		}
-	}
-	seed("tenant-a", "acme-pricing-playbook")
-	seed("tenant-b", "own-skill")
-
-	ctx := tools.WithRunIdentity(tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"Read"} }),
-		tools.RunIdentityValue{AgentID: "a_caller", TenantID: "tenant-b"})
-	res, _ := (&SkillTool{Set: emptySet, Store: st}).Execute(ctx, json.RawMessage(`{"name":"does-not-exist"}`))
-	if !res.IsError {
-		t.Fatalf("expected IsError for unknown skill; got %+v", res)
-	}
-	if strings.Contains(res.Text, "acme-pricing-playbook") {
-		t.Errorf("the hint discloses another tenant's skill name: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "own-skill") {
-		t.Errorf("the hint should list the caller's own tenant's skills: %s", res.Text)
-	}
-}
-
-// TestSkillTool_NoSourcesConfigured exercises the path where neither
-// the substrate nor the static set has any skills. The error message
-// should point at BOTH paths — substrate first (the modern default)
-// and the static path second (legacy).
-func TestSkillTool_NoSourcesConfigured(t *testing.T) {
-	emptySet, err := skills.LoadSet("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := teststore.Open(t, ":memory:")
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	defer store.Close()
-
-	tool := &SkillTool{Set: emptySet, Store: store}
-	res, _ := tool.Execute(allSkills(), json.RawMessage(`{"name":"anything"}`))
-	if !res.IsError {
-		t.Fatalf("expected IsError; got %+v", res)
-	}
-	if !strings.Contains(res.Text, "/v1/_skilldef") {
-		t.Errorf("error should point at the substrate path, got: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "LOOMCYCLE_SKILLS_ROOT") {
-		t.Errorf("error should also keep the static-path hint for legacy operators, got: %s", res.Text)
-	}
-}
-
 // ---- RFC BA: Skill tool allowlist gating (list + invoke) ----
 
 // listNames decodes a Skill op=list result into the sorted set of skill names.
@@ -505,87 +216,42 @@ func groupedSet(t *testing.T) *skills.Set {
 	})
 }
 
-// A whitelist (`skills: [doc/*]`) lists only the matching grouped skills — the
-// catalog ∩ allowlist. Reverting the allowlist filter in execList surfaces
-// marketing/seo, breaking this.
-func TestSkillTool_ListReturnsAllowlistIntersection(t *testing.T) {
+// The agent's `skills:` patterns bound both what op=list offers and what
+// loads, whatever the catalog holds. No patterns is every skill, so an agent
+// written before the field keeps working.
+func TestSkillTool_AllowlistBoundsListAndInvoke(t *testing.T) {
 	tool := &SkillTool{Set: groupedSet(t)}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) {
-		rp.Skill = tools.SkillPolicyValue{Granted: true, Patterns: []string{"doc/*"}}
-	})
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"list"}`))
-	got := listNames(t, res)
-	want := []string{"doc/redactor", "doc/summarizer"}
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("list = %v, want %v (only doc/* permitted)", got, want)
-	}
-}
-
-// A deny-all allowlist (`skills: [-*]`) lists nothing.
-func TestSkillTool_ListDenyAllReturnsEmpty(t *testing.T) {
-	tool := &SkillTool{Set: groupedSet(t)}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true, Patterns: []string{"-*"}} })
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"list"}`))
-	if got := listNames(t, res); len(got) != 0 {
-		t.Errorf("list under -* = %v, want empty", got)
-	}
-}
-
-// An empty allowlist (allow all) plus an op=list `pattern` filters to the
-// pattern — catalog ∩ allowlist ∩ pattern.
-func TestSkillTool_ListPatternFilter(t *testing.T) {
-	tool := &SkillTool{Set: groupedSet(t)}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} }) // allow all
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"list","pattern":"marketing/*"}`))
-	got := listNames(t, res)
-	want := []string{"marketing/seo"}
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("list pattern=marketing/* = %v, want %v", got, want)
-	}
-}
-
-// Invoke refuses a name outside the agent's allowlist, before resolving/loading
-// its body. Reverting the skillmatch.Allowed gate in execInvoke lets the body
-// through.
-func TestSkillTool_InvokeRefusesNonAllowedName(t *testing.T) {
-	tool := &SkillTool{Set: groupedSet(t)}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = nil })
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
-		rp.Skill = tools.SkillPolicyValue{Granted: true, Patterns: []string{"doc/*"}}
-	})
-
-	// doc/redactor is permitted → loads.
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"name":"doc/redactor"}`))
-	if res.IsError {
-		t.Errorf("doc/redactor is in the allowlist and should load: %s", res.Text)
-	}
-	// marketing/seo is NOT permitted → refused with an allowlist message, even
-	// though it exists in the catalog.
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"name":"marketing/seo"}`))
-	if !res.IsError {
-		t.Errorf("marketing/seo is outside the allowlist and must be refused; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "allowlist") {
-		t.Errorf("refusal should mention the allowlist; got %s", res.Text)
-	}
-}
-
-// Back-compat: a bare `{name}` (no op) invokes, and an empty allowlist permits
-// any name — so a pre-RFC-BA caller with no skills: field keeps working.
-func TestSkillTool_InvokeBackCompatEmptyAllowlist(t *testing.T) {
-	tool := &SkillTool{Set: groupedSet(t)}
-	ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = nil })
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} }) // empty = allow all
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"name":"marketing/seo"}`))
-	if res.IsError {
-		t.Errorf("empty allowlist should permit any name via bare {name}; got %s", res.Text)
-	}
-	if res.Text != "M" {
-		t.Errorf("body = %q, want M", res.Text)
+	all := []string{"doc/redactor", "doc/summarizer", "marketing/seo"}
+	for _, tc := range []struct {
+		rule     string
+		patterns []string
+		list     string
+		listed   []string
+		loads    []string
+	}{
+		{"a group", []string{"doc/*"}, `{"op":"list"}`, all[:2], all[:2]},
+		{"none", []string{"-*"}, `{"op":"list"}`, nil, nil},
+		{"no patterns", nil, `{"op":"list"}`, all, all},
+		{"a list narrowed by its own pattern", nil, `{"op":"list","pattern":"marketing/*"}`, all[2:], all},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			ctx := tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) {
+				rp.Skill = tools.SkillPolicyValue{Granted: true, Patterns: tc.patterns}
+			})
+			if got := listNames(t, execDef(t, tool, ctx, tc.list)); !slices.Equal(got, tc.listed) {
+				t.Errorf("list = %v, want %v", got, tc.listed)
+			}
+			for _, name := range all {
+				res := execDef(t, tool, ctx, `{"name":"`+name+`"}`)
+				if slices.Contains(tc.loads, name) {
+					if res.IsError {
+						t.Errorf("%s does not load: %s", name, res.Text)
+					}
+					continue
+				}
+				wantRefused(t, res, name, "allowlist")
+			}
+		})
 	}
 }
 
@@ -744,7 +410,9 @@ func TestSkillTool_EveryListedSkillCanBeInvoked(t *testing.T) {
 }
 
 // The unknown-skill hint names what this run could load — its own tenant's
-// and the shared skills with an active version — and nothing else.
+// and the shared skills with an active version — and nothing else: it used to
+// list every tenant's. Where all skills come from the registry it must not send
+// the operator to LOOMCYCLE_SKILLS_ROOT.
 func TestSkillTool_UnknownSkillHintNamesOnlyLoadableSkills(t *testing.T) {
 	emptySet, err := skills.LoadSet("")
 	if err != nil {
@@ -774,14 +442,14 @@ func TestSkillTool_UnknownSkillHintNamesOnlyLoadableSkills(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("expected IsError for unknown skill; got %+v", res)
 	}
-	for _, want := range []string{"own-skill", "shared-skill"} {
+	for _, want := range []string{"own-skill", "shared-skill", "substrate"} {
 		if !strings.Contains(res.Text, want) {
-			t.Errorf("the hint omits loadable %q: %s", want, res.Text)
+			t.Errorf("the hint omits %q: %s", want, res.Text)
 		}
 	}
-	for _, not := range []string{"their-skill", "shared-draft"} {
+	for _, not := range []string{"their-skill", "shared-draft", "LOOMCYCLE_SKILLS_ROOT"} {
 		if strings.Contains(res.Text, not) {
-			t.Errorf("the hint names %q, which this run cannot load: %s", not, res.Text)
+			t.Errorf("the hint names %q: %s", not, res.Text)
 		}
 	}
 }

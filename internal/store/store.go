@@ -3659,6 +3659,11 @@ type MemoryStore interface {
 	// is none or it has expired.
 	MemoryPreviousGet(ctx context.Context, tenantID string, scope MemoryScope, scopeID, key string) (MemoryPrevious, error)
 
+	// MemorySameValue reports whether a set of b over a stored a writes the
+	// value already stored, and so moves nothing: by JSON value where the
+	// backend keeps JSONB, by text where it keeps text.
+	MemorySameValue(ctx context.Context, a, b json.RawMessage) (bool, error)
+
 	// MemoryRestorePrevious swaps a key's previous value back in, in one
 	// transaction: the previous value becomes the live row with its own expiry,
 	// provenance and dates, and the live value, when there is one, becomes the

@@ -131,6 +131,7 @@ describe("admission rows", () => {
     formatLine({ seq: 1, run_id: "run-1", ts_ns: 0, type, event: { type, admission } });
 
   it("says a run over its user's cap waits on that cap, with its place", () => {
+    expect(adm("queued", { reason: "walk_limit", position: 2 }).payload).toContain("walk group");
     expect(adm("queued", { reason: "user_cap", position: 2 }).payload)
       .toBe("queued — waiting on your run cap, position 2");
   });

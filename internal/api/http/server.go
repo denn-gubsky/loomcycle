@@ -6373,6 +6373,18 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	// same tenant ownership as continuation. The accessor folds a cross-tenant
 	// session into the same opaque *store.ErrNotFound a missing one returns.
 	sess, err := s.tenantStore(r.Context()).GetSession(r.Context(), id)
+	// A session that is not the caller's may hold runs of a walk a rule opens:
+	// their part of the conversation is served, and nothing else of it.
+	opened, may, serr := []store.Run(nil), map[string]bool(nil), error(nil)
+	if isNotFound(err) {
+		if opened, may, serr = walkaccess.SessionRuns(r.Context(), s.store, id); serr != nil {
+			http.Error(w, serr.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(opened) > 0 {
+			sess, err = s.store.GetSession(r.Context(), id)
+		}
+	}
 	if err == nil && !s.allowlistReachesSession(r.Context(), sess) {
 		// A token limited to certain agents reads only sessions in the trees
 		// it could have started; another agent's is the same opaque not-found.
@@ -6391,6 +6403,17 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if len(opened) > 0 {
+		for _, run := range opened {
+			if s.RecordWalkOpened(r.Context(), run, "transcript") != nil {
+				writeWalkOpenUnrecorded(w)
+				return
+			}
+		}
+		transcript = walkaccess.Events(transcript, may)
+		// What its starter wrote about the chat is theirs, not the walk's.
+		sess = store.Session{ID: sess.ID, TenantID: sess.TenantID, Agent: sess.Agent, CreatedAt: sess.CreatedAt, UserID: sess.UserID}
 	}
 
 	resp := transcriptResponse{Session: sess, Events: make([]transcriptEvent, 0, len(transcript))}
@@ -8527,8 +8550,14 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	_, live := s.cancelReg.Get(agentID)
 	resp := s.singleRunResponse(r.Context(), run, live)
-	if view != walkaccess.Full {
+	switch view {
+	case walkaccess.Row:
 		resp.withhold()
+	case walkaccess.Open:
+		if s.RecordWalkOpened(r.Context(), run, "run") != nil {
+			writeWalkOpenUnrecorded(w)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -8572,8 +8601,14 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := s.singleRunResponse(r.Context(), run, s.RunLive(run.AgentID, run.ID))
-	if view != walkaccess.Full {
+	switch view {
+	case walkaccess.Row:
 		resp.withhold()
+	case walkaccess.Open:
+		if s.RecordWalkOpened(r.Context(), run, "run") != nil {
+			writeWalkOpenUnrecorded(w)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -8615,7 +8650,7 @@ func (s *Server) singleRunResponse(ctx context.Context, run store.Run, live bool
 	}
 	if run.Status == store.RunQueued {
 		if pos, ok := s.walkQueuePosition(ctx, run); ok {
-			resp.QueuePosition, resp.QueueReason = pos, walkQueueReason
+			resp.QueuePosition, resp.QueueReason = pos, connector.QueueReasonWalkLimit
 		} else if q, ok := s.queuePositionOf(run.AgentID); ok {
 			resp.QueuePosition, resp.QueueReason = q.Position, q.Reason
 		}

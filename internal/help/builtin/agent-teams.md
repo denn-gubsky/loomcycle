@@ -129,7 +129,9 @@ research, …).
   A person sees the walks they started. A rule `allow read walk:project/p-17`
   also shows them colleagues' walks with that label, in the listing, in run
   reads and on the stream, as rows marked `content: "withheld"`: no result, spec, draft, error or
-  held answer, and no right to act on the run.
+  held answer, and no right to act on the run. `open` instead of `read` also
+  shows what was said (input, answers, transcript, event stream, step answers), each read
+  recorded in the audit log, and still gives no right to act.
 - **What happened at each step.** `GET /v1/walks/{walk_id}/steps` lists a walk's
   steps in the order they ended, while it runs and after: the state, its
   `outcome` (`done`, `failed`, `cancelled`, `skipped`), the transition taken,
@@ -882,7 +884,8 @@ A team may count its walks in a **walk group**, with a top-level field beside
 "walk_limit": {"group": "dev"}
 ```
 
-An operator makes the group and sets its `max_running` (`PUT /v1/_walk_groups`).
+An operator makes the group and sets its `max_running` (`PUT /v1/_walk_groups`, or the MCP tool
+`walk_group`).
 Every walk of every team of the tenant that names the group counts, however it
 was started, so several teams can share one limit. The version that is promoted
 decides the group: running an older version does not leave it.

@@ -19,6 +19,7 @@ import (
 var mcpHTTPTwin = map[string]struct{ method, path, noTwin string }{
 	"identity":               {method: http.MethodGet, path: "/v1/_users"},
 	"erasure":                {method: http.MethodPost, path: "/v1/_erasure"},
+	"walk_group":             {method: http.MethodGet, path: "/v1/_walk_groups"},
 	"retention_override":     {method: http.MethodPut, path: "/v1/_retention/overrides"},
 	"telemetry":              {method: http.MethodPut, path: "/v1/_telemetry"},
 	"modelconfig":            {method: http.MethodPatch, path: "/v1/_model_config"},

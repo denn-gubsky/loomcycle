@@ -115,7 +115,7 @@ func extFixture(t *testing.T, gates ...*extGate) *gateFixture {
 func (f *gateFixture) post(t *testing.T, path string, body any) (int, map[string]any) {
 	t.Helper()
 	raw, _ := json.Marshal(body)
-	resp, err := http.Post(f.ts.URL+path, "application/json", strings.NewReader(string(raw)))
+	resp, err := f.ts.Client().Post(f.ts.URL+path, "application/json", strings.NewReader(string(raw)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,25 +408,27 @@ func TestExternalAssert_APendingUserGetsNoToken(t *testing.T) {
 
 // Refusals are throttled per source: a stream of junk is held back.
 func TestExternalAssert_RefusalsAreThrottledPerSource(t *testing.T) {
-	g := newExtGate(t, "tg", acmeMap(), config.AuthExternalGate{})
-	f := extFixture(t, g)
-	var last int
-	for i := 0; i < 25; i++ {
-		last, _ = f.assert(t, "tg", "not-a-jwt")
-	}
-	if last != http.StatusTooManyRequests {
-		t.Fatalf("after 25 refused assertions: %d, want 429", last)
-	}
-	// An assertion the gate's key signed is not junk and goes through: the
-	// block slows refusals, and a source shared with a stranger (a NAT, a
-	// proxy) must not let the stranger's junk shut the gate out.
-	if code, _ := f.assert(t, "tg", g.sign(t, "assert", nil, nil)); code != http.StatusOK {
-		t.Fatalf("valid assertion from a throttled source: %d, want 200", code)
-	}
-	// Junk from the blocked source is still refused as throttled.
-	if code, _ := f.assert(t, "tg", "not-a-jwt"); code != http.StatusTooManyRequests {
-		t.Fatalf("junk from a throttled source: %d, want 429", code)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		g := newExtGate(t, "tg", acmeMap(), config.AuthExternalGate{})
+		f := extFixture(t, g)
+		var last int
+		for i := 0; i < 25; i++ {
+			last, _ = f.assert(t, "tg", "not-a-jwt")
+		}
+		if last != http.StatusTooManyRequests {
+			t.Fatalf("after 25 refused assertions: %d, want 429", last)
+		}
+		// An assertion the gate's key signed is not junk and goes through: the
+		// block slows refusals, and a source shared with a stranger (a NAT, a
+		// proxy) must not let the stranger's junk shut the gate out.
+		if code, _ := f.assert(t, "tg", g.sign(t, "assert", nil, nil)); code != http.StatusOK {
+			t.Fatalf("valid assertion from a throttled source: %d, want 200", code)
+		}
+		// Junk from the blocked source is still refused as throttled.
+		if code, _ := f.assert(t, "tg", "not-a-jwt"); code != http.StatusTooManyRequests {
+			t.Fatalf("junk from a throttled source: %d, want 429", code)
+		}
+	})
 }
 
 // RFC FA §8: revoke and sync not signed by that gate are refused; a signed
@@ -568,10 +570,10 @@ func TestExternalSync_ACompleteSyncOverTheRemovalCeilingRemovesNobody(t *testing
 }
 
 // browserFor is a cookie-keeping client that does not follow redirects.
-func browserFor(t *testing.T) *http.Client {
+func browserFor(t *testing.T, f *gateFixture) *http.Client {
 	t.Helper()
 	jar, _ := cookiejar.New(nil)
-	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{Transport: f.ts.Client().Transport, Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // beginLogin starts a browser login and returns the login_state the gate got.
@@ -640,7 +642,7 @@ func TestExternalLogin_TheLoginStateIsBoundToTheBrowserThatBeganIt(t *testing.T)
 	g := newExtGate(t, "hr", acmeMap(), config.AuthExternalGate{CallbackURL: "https://gate.example/login",
 		AllowedReturnTo: []string{"https://app.example/welcome"}})
 	f := extFixture(t, g)
-	alice, mallory := browserFor(t), browserFor(t)
+	alice, mallory := browserFor(t, f), browserFor(t, f)
 	code, state := beginLogin(t, f, alice, "hr", "https://app.example/welcome")
 	if code != http.StatusSeeOther || state == "" {
 		t.Fatalf("begin: %d %q", code, state)
@@ -695,7 +697,7 @@ func TestExternalLogin_AnAssertionMisdeliveredToAnotherLoginIsNotSpent(t *testin
 	g := newExtGate(t, "hr", acmeMap(), config.AuthExternalGate{CallbackURL: "https://gate.example/login",
 		AllowedReturnTo: []string{"https://app.example/welcome"}})
 	f := extFixture(t, g)
-	alice, mallory := browserFor(t), browserFor(t)
+	alice, mallory := browserFor(t, f), browserFor(t, f)
 	_, stateA := beginLogin(t, f, alice, "hr", "https://app.example/welcome")
 	_, stateM := beginLogin(t, f, mallory, "hr", "")
 	assertion := g.sign(t, "login", map[string]any{"login_state": stateA}, nil)
@@ -718,7 +720,7 @@ func TestExternalLogin_TheGatesAMRAndAFreshAuthTimeAreNotTakenOnTrust(t *testing
 	g := newExtGate(t, "hr", acmeMap(), config.AuthExternalGate{CallbackURL: "https://gate.example/login",
 		AllowedReturnTo: []string{"https://app.example/welcome"}})
 	f := extFixture(t, g)
-	alice := browserFor(t)
+	alice := browserFor(t, f)
 	code, state := beginLogin(t, f, alice, "hr", "https://app.example/welcome")
 	if code != http.StatusSeeOther {
 		t.Fatal(code)
@@ -761,14 +763,14 @@ func TestExternalLogin_ReturnToOutsideTheAllowlistIsRefused(t *testing.T) {
 		AllowedReturnTo: []string{"https://app.example/welcome"}})
 	f := extFixture(t, g)
 	for _, rt := range []string{"https://evil.example/", "https://app.example/welcome?x=1", "//evil.example", "/v1/_users"} {
-		if code, state := beginLogin(t, f, browserFor(t), "hr", rt); code != http.StatusSeeOther || state != "error:return_to_refused" {
+		if code, state := beginLogin(t, f, browserFor(t, f), "hr", rt); code != http.StatusSeeOther || state != "error:return_to_refused" {
 			t.Fatalf("return_to %q: %d %q, want 303 to the login page with return_to_refused", rt, code, state)
 		}
 	}
 	// An assert-only gate has no browser login at all.
 	b := newExtGate(t, "bridge", acmeMap(), config.AuthExternalGate{})
 	f2 := extFixture(t, b)
-	if code, _ := beginLogin(t, f2, browserFor(t), "bridge", ""); code != http.StatusNotFound {
+	if code, _ := beginLogin(t, f2, browserFor(t, f2), "bridge", ""); code != http.StatusNotFound {
 		t.Fatalf("login through an assert-only gate: %d", code)
 	}
 }

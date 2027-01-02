@@ -10,8 +10,7 @@ import (
 )
 
 // RFC IV: gate invitations (store.GateInvitationStore). Each transaction here
-// starts with a write, so SQLite's deferred one holds the write lock from its
-// first statement.
+// starts with a write.
 
 const gateInvitationCols = `id, tenant_id, gate, issuer, email_norm, subject, note, created_by, issued_by_manager,
 	created_at, expires_at, used_at, used_subject, ended_at`

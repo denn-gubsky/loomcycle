@@ -198,8 +198,13 @@ func (h *queueHarness) shutdown() {
 	h.stop()
 	for _, r := range h.walks() {
 		if !store.IsTerminalRunStatus(r.Status) {
-			_, _, _ = h.srv.CancelTurn(tenantOperatorCtx("acme"), r.ID, "test cleanup")
-			h.ended(r.ID)
+			// Asked until it ends: a walk whose turn just came is running in the
+			// store before the server can cancel it, and a cancel between the two
+			// finds nothing to stop.
+			waitFor(h.t, "walk "+r.ID+" to end", func() bool {
+				_, _, _ = h.srv.CancelTurn(tenantOperatorCtx("acme"), r.ID, "test cleanup")
+				return store.IsTerminalRunStatus(h.get(r.ID).Status)
+			})
 		}
 	}
 	_ = h.st.Close()

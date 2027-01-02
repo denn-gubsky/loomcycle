@@ -123,6 +123,11 @@ func (s *Store) MemoryPreviousGet(ctx context.Context, tenantID string, scope st
 	return memoryPreviousRead(ctx, s.db, tenantID, scope, scopeID, key)
 }
 
+// MemorySameValue compares text, as movePrevious does — see the interface.
+func (s *Store) MemorySameValue(_ context.Context, a, b json.RawMessage) (bool, error) {
+	return string(a) == string(b), nil
+}
+
 type queryRower interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }

@@ -95,7 +95,7 @@ func (s *Server) handleListWalks(w http.ResponseWriter, r *http.Request) {
 		a.Team, a.Terminal = store.WalkTeam(run.AgentID), connector.WalkTerminal(run.Result)
 		a.TeamProgress, a.NeedsPerson = s.TeamProgress(r.Context(), run), needs[run.ID]
 		if pos[run.ID] > 0 {
-			a.QueuePosition, a.QueueReason = pos[run.ID], walkQueueReason
+			a.QueuePosition, a.QueueReason = pos[run.ID], connector.QueueReasonWalkLimit
 		}
 		if walkaccess.Of(r.Context(), run) != walkaccess.Full {
 			a.withhold()
@@ -126,7 +126,7 @@ func (s *Server) ListWalks(ctx context.Context, f connector.WalkFilter) (connect
 			c.AwaitedState, c.AwaitedOn = awaited.ForRun(ctx, s.store, r.ID)
 		}
 		if pos[r.ID] > 0 {
-			c.QueuePosition, c.QueueReason = pos[r.ID], walkQueueReason
+			c.QueuePosition, c.QueueReason = pos[r.ID], connector.QueueReasonWalkLimit
 		}
 		if walkaccess.Of(ctx, r) != walkaccess.Full {
 			c.Withhold()

@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,326 +15,132 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
-func TestHTTPRefusesEmptyAllowlist(t *testing.T) {
-	h := &HTTP{}
-	res, err := h.Execute(context.Background(), json.RawMessage(`{"method":"GET","url":"https://example.com"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "allowlist") {
-		t.Fatalf("expected allowlist refusal, got %q", res.Text)
-	}
+func httpGet(t *testing.T, h *HTTP, ctx context.Context, url string) tools.Result {
+	t.Helper()
+	return execDef(t, h, ctx, string(mustMarshal(t, map[string]string{"method": "GET", "url": url})))
 }
 
-// A permitted Pre-hook's per-call host grant (ExtraAllowedHosts) must satisfy a
-// call even when the static HostAllowlist is EMPTY — otherwise
-// hooks.permit_host_widen is dead for any deployment that drives all hosts
-// dynamically through a hook. Fail-before: on the pre-fix code the empty-
-// allowlist guard returned "refusing all calls" before the extras were ever
-// consulted, so this request was refused and this test fails.
-func TestHTTPEmptyAllowlistHonoursPermittedHostWidenGrant(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "reached via hook grant")
-	}))
+// Two layers guard a request. The name layer admits a host on the operator's
+// list ("*" is any host) or granted to this one call by a permitted Pre-hook
+// (ExtraAllowedHosts, set as loop.dispatchOneTool does). The dial layer then
+// refuses an address that is private, unless the operator exempted that host;
+// neither "*" nor a hook's grant lifts it. Redirects pass both layers again.
+func TestHTTP_WhichHostsAreReached(t *testing.T) {
+	reached := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		reached++
+		fmt.Fprint(w, "hello from server")
+	})
+	srv := httptest.NewServer(mux)
 	defer srv.Close()
+	mux.HandleFunc("/to-localhost", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, strings.Replace(srv.URL, "127.0.0.1", "localhost", 1), http.StatusFound)
+	})
+	mux.HandleFunc("/to-attacker", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://attacker.example/", http.StatusFound)
+	})
+	const loopback = "127.0.0.1" // the test server's host
 
-	host := mustHost(t, srv.URL)
-	h := &HTTP{
-		// HostAllowlist deliberately EMPTY — the operator runs no static
-		// floor and relies entirely on permitted hooks to grant hosts.
-		PrivateHostAllowlist: []string{host}, // let the loopback dial through
-	}
-	// The grant arrives ONLY via ctx, exactly as loop.dispatchOneTool sets it
-	// after a permitted Pre-hook returns allow_hosts.
-	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{host})
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("permitted host-widen grant should satisfy an empty-allowlist call; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "reached via hook grant") {
-		t.Errorf("body missing: %q", res.Text)
-	}
-}
-
-// The empty-allowlist grant is host-scoped: a grant for one host does NOT open
-// a different host. Guards against the fix degenerating into "any extras →
-// allow anything."
-func TestHTTPEmptyAllowlistGrantIsHostScoped(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "should not be reached")
-	}))
-	defer srv.Close()
-
-	h := &HTTP{PrivateHostAllowlist: []string{mustHost(t, srv.URL)}}
-	// Grant covers a DIFFERENT host than the one requested.
-	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{"granted.example"})
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "not in allowlist") {
-		t.Fatalf("expected host-not-in-allowlist refusal (grant is host-scoped); got %q", res.Text)
-	}
-}
-
-func TestHTTPHostAllowlist(t *testing.T) {
-	cases := []struct {
-		host  string
-		list  []string
-		allow bool
+	for _, tc := range []struct {
+		rule    string
+		tool    HTTP
+		grant   []string
+		url     string // a path is on the test server
+		refused string // "": the server answers
 	}{
-		{"example.com", []string{"example.com"}, true},
-		{"api.example.com", []string{"example.com"}, true},  // suffix match
-		{"evilexample.com", []string{"example.com"}, false}, // anchored
-		{"example.com.evil", []string{"example.com"}, false},
-		{"example.com", nil, false},
-		{"", []string{"example.com"}, false},
-		{"EXAMPLE.COM", []string{"example.com"}, true}, // case-insensitive
+		{"a host on the list", HTTP{HostAllowlist: []string{loopback}, AllowPrivateIPs: true}, nil, "/", ""},
+		{"* admits a host on no list", HTTP{HostAllowlist: []string{"*"}, AllowPrivateIPs: true}, nil, "/", ""},
+		// An agent calling back to its app's API on localhost. AllowPrivateIPs
+		// is for tests only; this exemption is the operator's.
+		{"a private host the operator exempted", HTTP{HostAllowlist: []string{loopback}, PrivateHostAllowlist: []string{loopback}}, nil, "/", ""},
+		{"a host the hook granted", HTTP{HostAllowlist: []string{"other.example"}, PrivateHostAllowlist: []string{loopback}}, []string{loopback}, "/", ""},
+		// The empty-list guard refused before it looked at the grant, so
+		// hooks.permit_host_widen was dead for an operator whose hosts all
+		// come from a hook.
+		{"a grant serves an empty list", HTTP{PrivateHostAllowlist: []string{loopback}}, []string{loopback}, "/", ""},
+		// One grant covers the whole call, its redirects included.
+		{"a redirect to a granted host", HTTP{HostAllowlist: []string{loopback}, PrivateHostAllowlist: []string{loopback, "localhost"}}, []string{"localhost"}, "/to-localhost", ""},
+
+		{"an empty list refuses every host", HTTP{}, nil, "https://example.com", "empty host allowlist"},
+		// Refused before any DNS lookup, so a name an attacker controls is
+		// never resolved. No grant is not a grant of everything.
+		{"a host on no list", HTTP{HostAllowlist: []string{"good.example"}}, nil, "https://attacker.example/", `host "attacker.example" not in allowlist`},
+		{"a grant for another host, with an empty list", HTTP{PrivateHostAllowlist: []string{loopback}}, []string{"granted.example"}, "/", `host "127.0.0.1" not in allowlist`},
+		{"a scheme other than http", HTTP{HostAllowlist: []string{"example"}}, nil, "file:///etc/passwd", "scheme must be http"},
+
+		{"a listed host at a private address", HTTP{HostAllowlist: []string{"localhost"}}, nil, "http://localhost:1/", "no public addresses"},
+		{"* does not lift the address guard", HTTP{HostAllowlist: []string{"*"}}, nil, "http://localhost:1/", "no public addresses"},
+		{"a grant does not lift the address guard", HTTP{HostAllowlist: []string{"other.example"}}, []string{"localhost"}, "http://localhost:1/", "no public addresses"},
+		// The host passes the name layer, so the dial layer must read the
+		// exemptions and not HostAllowlist.
+		{"an exemption for another host", HTTP{HostAllowlist: []string{loopback}, PrivateHostAllowlist: []string{"some.unrelated.host"}}, nil, "/", "no public addresses"},
+
+		// Else an allowed host could send the model to an internal URL.
+		{"a redirect to a host on no list", HTTP{HostAllowlist: []string{loopback}, AllowPrivateIPs: true}, nil, "/to-attacker", `redirect host "attacker.example" not in allowlist`},
+		{"a redirect to a host not in the grant", HTTP{HostAllowlist: []string{loopback}, AllowPrivateIPs: true}, []string{"acme.com"}, "/to-attacker", `redirect host "attacker.example" not in allowlist`},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			reached = 0
+			url := tc.url
+			if strings.HasPrefix(url, "/") {
+				url = srv.URL + url
+			}
+			ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), tc.grant)
+			res := httpGet(t, &tc.tool, ctx, url)
+			if tc.refused != "" {
+				wantRefused(t, res, url, tc.refused)
+				if reached != 0 {
+					t.Error("the refused call reached the server")
+				}
+				return
+			}
+			wantInText(t, res, []string{"-> 200", "hello from server"}, nil)
+		})
 	}
-	for _, tc := range cases {
-		t.Run(tc.host+"/"+strings.Join(tc.list, ","), func(t *testing.T) {
-			if got := hostAllowed(tc.host, tc.list); got != tc.allow {
-				t.Errorf("hostAllowed(%q, %v) = %v, want %v", tc.host, tc.list, got, tc.allow)
+}
+
+// The guard itself, not the name layer before it, is what stops the dial: a
+// change to hostAllowed cannot hide a missing guard here. "localhost" resolves
+// only to loopback addresses on every standard system.
+func TestHTTPDialContext_RefusesAHostWithOnlyPrivateAddresses(t *testing.T) {
+	for rule, h := range map[string]*HTTP{
+		"no exemptions":                 {HostAllowlist: []string{"localhost"}},
+		"an exemption for another host": {HostAllowlist: []string{"localhost", "127.0.0.1"}, PrivateHostAllowlist: []string{"my-app"}},
+	} {
+		t.Run(rule, func(t *testing.T) {
+			if _, err := h.dialContext(context.Background(), "tcp", "localhost:1"); err == nil || !strings.Contains(err.Error(), "no public addresses") {
+				t.Errorf("dial error = %v, want no public addresses", err)
 			}
 		})
 	}
 }
 
-// SSRF defence layer 1: hostname not in allowlist → refuse before any DNS
-// or TCP work. The IP guard would also catch a private resolution, but
-// catching it earlier means we never resolve attacker-controlled DNS.
-func TestHTTPRejectsNonAllowlistedHost(t *testing.T) {
-	h := &HTTP{HostAllowlist: []string{"good.example"}}
-	res, err := h.Execute(context.Background(), json.RawMessage(`{"method":"GET","url":"https://attacker.example/"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "not in allowlist") {
-		t.Errorf("expected allowlist rejection, got %q", res.Text)
-	}
-}
-
-// SSRF defence layer 2: even if the hostname IS allowlisted, an IP that
-// resolves to a private range must be refused at connect time. We test
-// this with an allowlisted hostname and a manual loopback URL — the
-// IP-level check on 127.0.0.1 should fire.
-func TestHTTPRejectsPrivateIPDespiteAllowlist(t *testing.T) {
-	// AllowPrivateIPs MUST stay false here so the test exercises the guard.
-	h := &HTTP{HostAllowlist: []string{"localhost"}}
-	body, _ := json.Marshal(map[string]string{
-		"method": "GET",
-		"url":    "http://localhost:1/", // any non-routable port; we expect rejection BEFORE the dial completes
-	})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Fatalf("expected private-IP rejection, got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "no public addresses") && !strings.Contains(res.Text, "private") {
-		t.Errorf("rejection should mention private/public; got %q", res.Text)
-	}
-}
-
-// The "*" allow-all sentinel: an operator that sets
-// LOOMCYCLE_HTTP_HOST_ALLOWLIST=* accepts any hostname at the name layer.
-// Pure-matcher unit test.
-func TestHostAllowedWildcard(t *testing.T) {
-	if !hostAllowed("anything.example.com", []string{"*"}) {
-		t.Error(`"*" should allow any host`)
-	}
-	if !hostAllowed("random.tld", []string{"foo.com", "*"}) {
-		t.Error(`"*" anywhere in the list should allow any host`)
-	}
-	if hostAllowed("", []string{"*"}) {
-		t.Error("an empty host is never allowed, even under *")
-	}
-	// A literal "*" is the sentinel, never a suffix — it must NOT be treated
-	// as matching only hosts ending ".*" or exactly "*".
-	if !hostAllowed("deep.sub.domain.io", []string{"*"}) {
-		t.Error(`"*" should match arbitrarily deep subdomains`)
-	}
-}
-
-// The "*" sentinel widens ONLY the name layer (layer 1). The dial-time
-// IP guard (layer 2) still refuses private/loopback IPs, so "*" means
-// "all PUBLIC hosts", never "all addresses". Fail-before is impossible
-// (the guard is independent) but this pins the documented public-only
-// semantics against a future change that might route "*" past the dial
-// guard.
-func TestHTTPWildcardStillBlocksPrivateIP(t *testing.T) {
-	// AllowPrivateIPs stays false so the dial guard is live.
-	h := &HTTP{HostAllowlist: []string{"*"}}
-	body, _ := json.Marshal(map[string]string{
-		"method": "GET",
-		"url":    "http://localhost:1/", // loopback → guard must fire despite *
-	})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Fatalf("wildcard must not lift the private-IP guard; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "no public addresses") && !strings.Contains(res.Text, "private") {
-		t.Errorf("rejection should mention private/public; got %q", res.Text)
-	}
-}
-
-// The "*" sentinel does let an otherwise-unlisted PUBLIC-shaped host
-// through the name layer: with the IP guard disabled (as tests do for
-// loopback), a request to a host that is on no explicit allowlist entry
-// succeeds purely because of "*".
-func TestHTTPWildcardAllowsUnlistedHost(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "reached via wildcard")
-	}))
-	defer srv.Close()
-
-	// HostAllowlist is ONLY "*" — the httptest host is on no explicit entry.
-	// AllowPrivateIPs lets the loopback dial complete (the name layer is what
-	// we're exercising here).
-	h := &HTTP{HostAllowlist: []string{"*"}, AllowPrivateIPs: true}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf(`"*" should admit an unlisted host at the name layer; got %q`, res.Text)
-	}
-	if !strings.Contains(res.Text, "reached via wildcard") {
-		t.Errorf("expected the server body; got %q", res.Text)
-	}
-}
-
-// Direct unit test on dialContext with a public-shaped hostname that
-// resolves entirely to private IPs — proves the guard is what stops
-// the dial, not the layer-1 allowlist exact-match path. Catches the
-// regression the reviewer flagged: a future refactor of hostAllowed
-// could break this without TestHTTPRejectsPrivateIPDespiteAllowlist
-// noticing, because that test relies on "localhost"-as-allowlisted.
-//
-// We don't need a custom resolver: net.DefaultResolver.LookupIPAddr
-// resolves "localhost" to loopback addresses on every standard system,
-// and "localhost" is private under our isPrivateIP rule.
-func TestHTTPDialContextRefusesAllPrivateResolution(t *testing.T) {
-	h := &HTTP{HostAllowlist: []string{"localhost"}, AllowPrivateIPs: false}
-	_, err := h.dialContext(context.Background(), "tcp", "localhost:1")
-	if err == nil {
-		t.Fatal("expected refusal; localhost should resolve only to private IPs")
-	}
-	if !strings.Contains(err.Error(), "no public addresses") {
-		t.Errorf("expected 'no public addresses' error, got %v", err)
-	}
-}
-
-// PrivateHostAllowlist: hosts on the list bypass the IP-private check
-// at dial time. Use case: agent calling back to localhost-bound app
-// API. Must NOT also disable the check for other hosts.
-//
-// We use httptest.NewServer (loopback) — when "localhost" is in the
-// PrivateHostAllowlist, the dial proceeds. When it's NOT, the dial
-// is blocked by the standard private-IP rejection.
-func TestHTTPPrivateHostAllowlistPermitsListedHost(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ok via localhost")
-	}))
-	defer srv.Close()
-
-	host := mustHost(t, srv.URL)
-	h := &HTTP{
-		HostAllowlist:        []string{host},
-		PrivateHostAllowlist: []string{host},
-		// AllowPrivateIPs stays false — we're testing the per-host
-		// exception, not the global tests-only flag.
-	}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("listed private host should be reachable; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "ok via localhost") {
-		t.Errorf("body missing: %q", res.Text)
-	}
-}
-
-// Asymmetric companion to TestHTTPPrivateHostAllowlistPermitsListedHost.
-// The earlier test puts the SAME entry on both HostAllowlist and
-// PrivateHostAllowlist — could pass for the wrong reason if the dial
-// path mistakenly consulted HostAllowlist. Here HostAllowlist is the
-// only thing letting the URL through layer-1; PrivateHostAllowlist
-// has a non-matching entry. The dial layer should still reject the
-// private IP because the exemption doesn't apply to this host.
-func TestHTTPPrivateHostAllowlistAsymmetricLists(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "should not be reached")
-	}))
-	defer srv.Close()
-
-	host := mustHost(t, srv.URL)
-	h := &HTTP{
-		HostAllowlist:        []string{host},                  // 127.0.0.1 — passes layer 1
-		PrivateHostAllowlist: []string{"some.unrelated.host"}, // does NOT match host
-	}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Fatalf("expected refusal — host not in PrivateHostAllowlist; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "no public addresses") {
-		t.Errorf("expected 'no public addresses' rejection (private-IP guard fires); got %q", res.Text)
-	}
-}
-
-// Inverse: a host NOT in PrivateHostAllowlist resolving to private IP
-// is still refused. The exception is scoped to listed hosts only.
-func TestHTTPPrivateHostAllowlistDoesNotLeakToOtherHosts(t *testing.T) {
-	h := &HTTP{
-		HostAllowlist:        []string{"localhost", "127.0.0.1"},
-		PrivateHostAllowlist: []string{"my-app"}, // arbitrary unrelated host
-	}
-	// Dial localhost — NOT in PrivateHostAllowlist. Should be refused
-	// the same way as without the exception list.
-	_, err := h.dialContext(context.Background(), "tcp", "localhost:1")
-	if err == nil {
-		t.Fatal("expected refusal for unlisted private host")
-	}
-	if !strings.Contains(err.Error(), "no public addresses") {
-		t.Errorf("expected 'no public addresses' error, got %v", err)
-	}
-}
-
-// Suffix-match parity: PrivateHostAllowlist uses the same suffix
-// matching as HostAllowlist. Listing "myapp.local" permits
-// "api.myapp.local" too, anchored at a dot boundary.
-func TestHTTPPrivateHostAllowlistSuffixMatch(t *testing.T) {
-	cases := []struct {
+// HostAllowlist and PrivateHostAllowlist are both read this way: an entry also
+// covers its subdomains, from a dot on.
+func TestHostAllowed(t *testing.T) {
+	for _, tc := range []struct {
 		host  string
 		list  []string
-		match bool
+		allow bool
 	}{
-		{"myapp.local", []string{"myapp.local"}, true},
-		{"api.myapp.local", []string{"myapp.local"}, true},
-		{"evilmyapp.local", []string{"myapp.local"}, false},
-		{"myapp.local.evil", []string{"myapp.local"}, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.host, func(t *testing.T) {
-			if got := hostAllowed(tc.host, tc.list); got != tc.match {
-				t.Errorf("hostAllowed(%q, %v) = %v, want %v", tc.host, tc.list, got, tc.match)
+		{"example.com", []string{"example.com"}, true},
+		{"api.example.com", []string{"example.com"}, true},
+		{"evilexample.com", []string{"example.com"}, false},
+		{"example.com.evil", []string{"example.com"}, false},
+		{"EXAMPLE.COM", []string{"example.com"}, true},
+		{"example.com", nil, false},
+		{"", []string{"example.com"}, false},
+		// "*" (LOOMCYCLE_HTTP_HOST_ALLOWLIST=*) is a sentinel for any host,
+		// not a suffix, but a call without a host stays refused.
+		{"anything.example.com", []string{"*"}, true},
+		{"deep.sub.domain.io", []string{"*"}, true},
+		{"random.tld", []string{"foo.com", "*"}, true},
+		{"", []string{"*"}, false},
+	} {
+		t.Run(tc.host+"/"+strings.Join(tc.list, ","), func(t *testing.T) {
+			if got := hostAllowed(tc.host, tc.list); got != tc.allow {
+				t.Errorf("hostAllowed(%q, %v) = %v, want %v", tc.host, tc.list, got, tc.allow)
 			}
 		})
 	}
@@ -368,129 +173,37 @@ func TestIsPrivateIP(t *testing.T) {
 	}
 }
 
-// Successful round-trip against an allowed httptest server (loopback,
-// so AllowPrivateIPs must be set — production code never sets this).
-func TestHTTPSuccessfulRoundTrip(t *testing.T) {
+// A hostile server must not fill the model's context window.
+func TestHTTP_LongResponseIsCutAtTheLimitAndSaysSo(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "hello from server")
+		fmt.Fprint(w, strings.Repeat("x", 300<<10))
 	}))
 	defer srv.Close()
-
-	host := mustHost(t, srv.URL)
-	h := &HTTP{HostAllowlist: []string{host}, AllowPrivateIPs: true}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected error: %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "hello from server") {
-		t.Errorf("missing body; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "-> 200") {
-		t.Errorf("missing status line; got %q", res.Text)
-	}
-}
-
-// Response truncation: a server that returns more than MaxResponseBytes
-// gets truncated and the result text says so. Without truncation, a
-// hostile server could blow the model's context window.
-func TestHTTPTruncatesLargeResponse(t *testing.T) {
-	big := strings.Repeat("x", 10_000)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, big)
-	}))
-	defer srv.Close()
-
-	host := mustHost(t, srv.URL)
-	h := &HTTP{HostAllowlist: []string{host}, AllowPrivateIPs: true, MaxResponseBytes: 100}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected error: %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "[truncated at 100 bytes]") {
-		t.Errorf("missing truncation marker; got %q", res.Text)
-	}
-}
-
-// WebFetch reads far more than 256 KiB per call; the HTTP tool must not inherit
-// that. Its own default cap still applies when it is called directly.
-func TestHTTPDefaultCap_StaysAt256KiB(t *testing.T) {
-	big := strings.Repeat("x", 300<<10)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, big)
-	}))
-	defer srv.Close()
-
-	h := &HTTP{HostAllowlist: []string{mustHost(t, srv.URL)}, AllowPrivateIPs: true}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("unexpected error: %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "[truncated at 262144 bytes]") {
-		t.Errorf("HTTP default cap is not 256 KiB; tail = %q", res.Text[len(res.Text)-80:])
-	}
-	if n := strings.Count(res.Text, strings.Repeat("x", 1024)); n != 256 {
-		t.Errorf("HTTP returned %d KiB of body, want 256", n)
-	}
-}
-
-// Redirect chain: if an allowed host 302s to a non-allowlisted host,
-// the redirect must be refused. This is the second SSRF surface — a
-// model could be tricked into following a redirect to an internal URL.
-func TestHTTPRefusesRedirectToNonAllowlistedHost(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://attacker.example/", http.StatusFound)
-	}))
-	defer srv.Close()
-
-	host := mustHost(t, srv.URL)
-	h := &HTTP{HostAllowlist: []string{host}, AllowPrivateIPs: true}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Errorf("expected redirect rejection, got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "redirect host") {
-		t.Errorf("expected redirect-host error; got %q", res.Text)
+	for _, tc := range []struct {
+		rule       string
+		max, bytes int64
+	}{
+		{"the operator's limit", 100, 100},
+		// WebFetch reads far more per call; the HTTP tool must not inherit that.
+		{"256 KiB without one", 0, 256 << 10},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			h := &HTTP{HostAllowlist: []string{mustHost(t, srv.URL)}, AllowPrivateIPs: true, MaxResponseBytes: tc.max}
+			res := httpGet(t, h, context.Background(), srv.URL)
+			_, body, _ := strings.Cut(res.Text, "\n\n")
+			text, note, _ := strings.Cut(body, "\n")
+			if res.IsError || int64(len(text)) != tc.bytes || !strings.Contains(note, fmt.Sprintf("[truncated at %d bytes]", tc.bytes)) {
+				t.Errorf("error %v, %d bytes of body, then %q; want %d and a note that says so", res.IsError, len(text), note, tc.bytes)
+			}
+		})
 	}
 }
 
 func TestHTTPRejectsOversizedRequestBody(t *testing.T) {
 	h := &HTTP{HostAllowlist: []string{"x.example"}, MaxRequestBytes: 8}
-	body, _ := json.Marshal(map[string]string{"method": "POST", "url": "https://x.example/", "body": "this is much more than eight bytes"})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "exceeds") {
-		t.Errorf("expected body-size rejection, got %q", res.Text)
-	}
-}
-
-func TestHTTPRejectsNonHTTPScheme(t *testing.T) {
-	h := &HTTP{HostAllowlist: []string{"example"}}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": "file:///etc/passwd"})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "scheme") {
-		t.Errorf("expected scheme rejection, got %q", res.Text)
-	}
+	wantCallsRefused(t, h, context.Background(), []refusedCall{
+		{"over the limit", `{"method":"POST","url":"https://x.example/","body":"this is much more than eight bytes"}`, "request body exceeds 8 bytes"},
+	})
 }
 
 func mustHost(t *testing.T, raw string) string {
@@ -500,161 +213,6 @@ func mustHost(t *testing.T, raw string) string {
 		t.Fatalf("parse url: %v", err)
 	}
 	return u.Hostname()
-}
-
-// TestHTTPAllowsHostFromCtxExtras: a host NOT in the operator's
-// allowlist but PRESENT in the ctx-attached extras (placed there by a
-// permitted Pre-hook earlier in dispatch) must succeed. This is the
-// end-to-end of the v0.8.17 per-call host-widening capability — proves
-// the gate consults ctx-extras after the static-list check fails.
-func TestHTTPAllowsHostFromCtxExtras(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ok via extras")
-	}))
-	defer srv.Close()
-
-	host := mustHost(t, srv.URL)
-	// Operator's static allowlist deliberately does NOT include `host`.
-	// A throwaway entry keeps the deny-all branch out of the way so
-	// we're specifically testing the "operator-floor rejects, extras
-	// approves" branch.
-	h := &HTTP{
-		HostAllowlist:        []string{"some-other-host.example"},
-		PrivateHostAllowlist: []string{host}, // dial-layer exception so loopback succeeds
-		AllowPrivateIPs:      false,
-	}
-
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	// Attach the host as a per-call extra (mirrors what
-	// loop.dispatchOneTool does after a permitted Pre-hook).
-	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{host})
-	res, err := h.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("host in ctx-extras should be reachable; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "ok via extras") {
-		t.Errorf("response body unexpected: %q", res.Text)
-	}
-}
-
-// TestHTTPCtxExtrasEmptyDoesNotWiden: a ctx with NO extras attached
-// must NOT widen — the host stays blocked. Catches a regression where
-// a future refactor accidentally treats nil/empty extras as "allow
-// everything" (an easy reversal-of-meaning bug).
-func TestHTTPCtxExtrasEmptyDoesNotWiden(t *testing.T) {
-	h := &HTTP{HostAllowlist: []string{"only.allowed.example"}}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": "https://unknown.example/"})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Fatalf("expected refusal — empty ctx-extras must not widen; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "not in allowlist") {
-		t.Errorf("expected 'not in allowlist' error; got %q", res.Text)
-	}
-}
-
-// TestHTTPCtxExtrasIPBlockNotBypassable: even if extras include a
-// hostname that resolves to a private IP (e.g. "localhost"), the
-// dial-time private-IP block still fires when PrivateHostAllowlist
-// does NOT opt that host in. Pins the design: a Pre-hook can widen
-// at the hostname layer, but cannot bypass the SSRF-defense at the
-// IP layer — that's a separate, orthogonal trust boundary.
-func TestHTTPCtxExtrasIPBlockNotBypassable(t *testing.T) {
-	h := &HTTP{
-		HostAllowlist: []string{"some-other-host.example"},
-		// PrivateHostAllowlist deliberately empty — no IP-layer exemption.
-	}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": "http://localhost:1/"})
-	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{"localhost"})
-	res, err := h.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Fatalf("expected dial-layer refusal even with extras; got %q", res.Text)
-	}
-	// The error surface depends on resolver/dial behavior; what matters
-	// is that the call DID NOT succeed. Either "no public addresses"
-	// (private-IP guard) or a connect failure on the bogus port — both
-	// are acceptable. We just assert the request was rejected.
-	if strings.Contains(res.Text, "HTTP GET") && !strings.Contains(res.Text, "-> 4") && !strings.Contains(res.Text, "-> 5") {
-		t.Errorf("response looked like a successful round-trip; got %q", res.Text)
-	}
-}
-
-// TestHTTPRedirectConsultsCtxExtras: initial URL on the operator
-// allowlist, redirect target in the ctx-extras. CheckRedirect must
-// allow the hop because the extras attached at dispatch cover the
-// entire tool call.
-func TestHTTPRedirectConsultsCtxExtras(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ok at redirect target")
-	}))
-	defer target.Close()
-
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, target.URL, http.StatusFound)
-	}))
-	defer source.Close()
-
-	sourceHost := mustHost(t, source.URL)
-	targetHost := mustHost(t, target.URL)
-	h := &HTTP{
-		HostAllowlist:        []string{sourceHost},
-		PrivateHostAllowlist: []string{sourceHost, targetHost},
-		AllowPrivateIPs:      false,
-	}
-
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": source.URL})
-	// Source is in the static list; target is only in the per-call extras.
-	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{targetHost})
-	res, err := h.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.IsError {
-		t.Fatalf("expected redirect to extras-approved host to succeed; got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "ok at redirect target") {
-		t.Errorf("redirect did not land at target; body = %q", res.Text)
-	}
-}
-
-// TestHTTPRedirectToUnknownHostStillBlocked: a redirect to a host
-// covered by NEITHER the static list NOR the extras still fails.
-// Pins the "extras don't blanket-approve" property — they cover
-// exactly the hostnames the hook named, no more.
-func TestHTTPRedirectToUnknownHostStillBlocked(t *testing.T) {
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://attacker.example/", http.StatusFound)
-	}))
-	defer source.Close()
-
-	sourceHost := mustHost(t, source.URL)
-	h := &HTTP{
-		HostAllowlist:   []string{sourceHost},
-		AllowPrivateIPs: true,
-	}
-
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": source.URL})
-	// Extras approve a different host than the redirect target.
-	ctx := tools.WithExtraAllowedHosts(authz.WithMode(context.Background(), authz.ModeCompat), []string{"acme.com"})
-	res, err := h.Execute(ctx, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.IsError {
-		t.Errorf("expected redirect rejection (target not in static OR extras); got %q", res.Text)
-	}
-	if !strings.Contains(res.Text, "redirect host") && !strings.Contains(res.Text, "not in allowlist") {
-		t.Errorf("expected redirect-host error; got %q", res.Text)
-	}
 }
 
 // TestHostAllowedExtras_LeadingDotSuffix unit-tests the matcher
@@ -753,11 +311,7 @@ func TestHTTPTool_RedactsCredentialBearingResponseHeaders(t *testing.T) {
 
 	host := mustHost(t, srv.URL)
 	h := &HTTP{HostAllowlist: []string{host}, AllowPrivateIPs: true}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	res := httpGet(t, h, context.Background(), srv.URL)
 	if res.IsError {
 		t.Fatalf("unexpected error: %q", res.Text)
 	}
@@ -818,10 +372,9 @@ func TestHTTPTool_ResponseHeadersInSortedOrder(t *testing.T) {
 
 	host := mustHost(t, srv.URL)
 	h := &HTTP{HostAllowlist: []string{host}, AllowPrivateIPs: true}
-	body, _ := json.Marshal(map[string]string{"method": "GET", "url": srv.URL})
-	res, err := h.Execute(context.Background(), body)
-	if err != nil || res.IsError {
-		t.Fatalf("unexpected error: %v %q", err, res.Text)
+	res := httpGet(t, h, context.Background(), srv.URL)
+	if res.IsError {
+		t.Fatalf("unexpected error: %q", res.Text)
 	}
 	head, _, _ := strings.Cut(res.Text, "\n\n")
 	lines := strings.Split(head, "\n")[1:] // drop the status line

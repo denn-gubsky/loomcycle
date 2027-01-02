@@ -330,6 +330,14 @@ service Loomcycle {
   // Mirrors GET/PUT/DELETE /v1/_retention/overrides.
   rpc RetentionOverride(RetentionOverrideRequest) returns (RetentionOverrideResponse);
 
+  // WalkGroup lists, sets or deletes a tenant's walk groups (RFC JR): how many
+  // team walks of one group run at once. One op-based RPC (op ∈
+  // list|set|delete). Every member lists its tenant's; writing is an admin's
+  // for any tenant and a tenant operator's for its own.
+  //
+  // Mirrors GET/PUT/DELETE /v1/_walk_groups.
+  rpc WalkGroup(WalkGroupRequest) returns (WalkGroupResponse);
+
   // TenantTelemetry reads, sets, deletes or tests a tenant's own trace export:
   // one op-based RPC (op ∈ get|set|delete|test). A policy points the tenant's
   // own spans at an OTLP collector of the tenant's, beside (never instead of)
@@ -3030,6 +3038,8 @@ message Agent {
   // tenant_cap the same tenant's). Set by the single-run
   // reads (GetAgent, GetRun) on the replica that holds the run's wait; 0 / ""
   // on every other run, in a listing, and on another replica.
+  // A team walk that waits for its walk group has "walk_limit" and a position
+  // over the whole group, here and in ListWalks.
   int32 queue_position = 25;
   string queue_reason = 26;
 
@@ -3388,6 +3398,39 @@ message RetentionOverrideRequest {
   string tenant = 2;
   string agent = 3;   // set, clear
   string until = 4;   // set: RFC 3339, at most 24 hours ahead
+}
+
+// WalkGroupRequest is one call on a tenant's walk groups. op ∈
+// {list,set,delete}:
+//   - list:   the groups the caller may see. tenant is an admin-only focus.
+//   - set:    creates the group name, or changes its max_running (1 to 1000).
+//             It takes effect at once.
+//   - delete: removes the group. FAILED_PRECONDITION while walks of it run or
+//             wait, NOT_FOUND when there is none.
+// A write that names another tenant is PERMISSION_DENIED for a non-admin.
+message WalkGroupRequest {
+  string op = 1;
+  string tenant = 2;
+  string name = 3;
+  int32 max_running = 4;
+}
+
+// WalkGroupEntry is one group and how many of its walks run and wait now. The
+// counts include walks the caller may not open.
+message WalkGroupEntry {
+  string tenant = 1;
+  string name = 2;
+  int32 max_running = 3;
+  int32 running = 4;
+  int32 queued = 5;
+  string updated_at = 6;  // RFC 3339, empty when unknown
+  string updated_by = 7;
+}
+
+// WalkGroupResponse carries the groups (op=list), the one written (op=set), or
+// none (op=delete).
+message WalkGroupResponse {
+  repeated WalkGroupEntry groups = 1;
 }
 
 // RetentionOverrideEntry is one override in force.

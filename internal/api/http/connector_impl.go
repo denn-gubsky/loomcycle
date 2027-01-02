@@ -648,8 +648,13 @@ func (s *Server) GetRun(ctx context.Context, agentID string) (connector.Run, err
 		return connector.Run{}, &store.ErrNotFound{Kind: "run", ID: agentID}
 	}
 	out := s.singleRunToConnector(ctx, r)
-	if view != walkaccess.Full {
+	switch view {
+	case walkaccess.Row:
 		out.Withhold()
+	case walkaccess.Open:
+		if err := s.RecordWalkOpened(ctx, r, "run"); err != nil {
+			return connector.Run{}, err
+		}
 	}
 	return out, nil
 }
@@ -672,8 +677,13 @@ func (s *Server) GetRunByRunID(ctx context.Context, runID string) (connector.Run
 		return connector.Run{}, &store.ErrNotFound{Kind: "run", ID: runID}
 	}
 	out := s.singleRunToConnector(ctx, r)
-	if view != walkaccess.Full {
+	switch view {
+	case walkaccess.Row:
 		out.Withhold()
+	case walkaccess.Open:
+		if err := s.RecordWalkOpened(ctx, r, "run"); err != nil {
+			return connector.Run{}, err
+		}
 	}
 	return out, nil
 }
@@ -699,7 +709,7 @@ func (s *Server) singleRunToConnector(ctx context.Context, r store.Run) connecto
 	}
 	if r.Status == store.RunQueued {
 		if pos, ok := s.walkQueuePosition(ctx, r); ok {
-			out.QueuePosition, out.QueueReason = pos, walkQueueReason
+			out.QueuePosition, out.QueueReason = pos, connector.QueueReasonWalkLimit
 		} else if q, ok := s.queuePositionOf(r.AgentID); ok {
 			out.QueuePosition, out.QueueReason = q.Position, q.Reason
 		}

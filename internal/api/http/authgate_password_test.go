@@ -37,7 +37,7 @@ func (f *gateFixture) browser(t *testing.T) *browser {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &browser{t: t, f: f, hc: &http.Client{Jar: jar}}
+	return &browser{t: t, f: f, hc: &http.Client{Transport: f.ts.Client().Transport, Jar: jar}}
 }
 
 func (b *browser) do(method, path, body string) (int, map[string]any) {
@@ -256,31 +256,33 @@ func TestPasswordGate_ResetEndsTheUsersSessionsAndTokens(t *testing.T) {
 
 // Redemption is throttled per code and per source (RFC FA security row).
 func TestPasswordGate_RedemptionIsThrottledPerCodeAndPerSource(t *testing.T) {
-	f := newGateFixture(t)
-	inv := f.inviteCode(t, bAcmeOp, "mfa", `{}`)
-	b := f.browser(t)
-	_, info := b.do("POST", "/v1/_auth/invite/info", jsonBody(t, map[string]string{"code": inv}))
-	enrol := info["totp"].(map[string]any)["enrolment"].(string)
-	for i := range password.CodeMaxFailures {
-		code, _ := b.do("POST", "/v1/_auth/invite", jsonBody(t, map[string]string{"code": inv, "login": "gina@example.com",
-			"password": goodPassword, "totp_enrolment": enrol, "totp_code": "000000"}))
-		if code != http.StatusBadRequest {
-			t.Fatalf("bad code %d: %d", i+1, code)
+	onFakeClock(t, func(t *testing.T) {
+		f := newGateFixture(t)
+		inv := f.inviteCode(t, bAcmeOp, "mfa", `{}`)
+		b := f.browser(t)
+		_, info := b.do("POST", "/v1/_auth/invite/info", jsonBody(t, map[string]string{"code": inv}))
+		enrol := info["totp"].(map[string]any)["enrolment"].(string)
+		for i := range password.CodeMaxFailures {
+			code, _ := b.do("POST", "/v1/_auth/invite", jsonBody(t, map[string]string{"code": inv, "login": "gina@example.com",
+				"password": goodPassword, "totp_enrolment": enrol, "totp_code": "000000"}))
+			if code != http.StatusBadRequest {
+				t.Fatalf("bad code %d: %d", i+1, code)
+			}
 		}
-	}
-	if code, body := b.do("POST", "/v1/_auth/invite", jsonBody(t, map[string]string{"code": inv})); code != http.StatusTooManyRequests {
-		t.Fatalf("after %d bad codes on one invite: %d %v", password.CodeMaxFailures, code, body)
-	}
+		if code, body := b.do("POST", "/v1/_auth/invite", jsonBody(t, map[string]string{"code": inv})); code != http.StatusTooManyRequests {
+			t.Fatalf("after %d bad codes on one invite: %d %v", password.CodeMaxFailures, code, body)
+		}
 
-	other := f.browser(t)
-	for range password.SourceFree + 1 {
-		fake, _, _ := password.NewCode(password.InvitePrefix)
-		other.do("POST", "/v1/_auth/invite/info", jsonBody(t, map[string]string{"code": fake}))
-	}
-	good := f.inviteCode(t, bAcmeOp, "local", `{}`)
-	if code, _ := other.do("POST", "/v1/_auth/invite/info", jsonBody(t, map[string]string{"code": good})); code != http.StatusTooManyRequests {
-		t.Fatalf("a source that guessed codes is not held back: %d", code)
-	}
+		other := f.browser(t)
+		for range password.SourceFree + 1 {
+			fake, _, _ := password.NewCode(password.InvitePrefix)
+			other.do("POST", "/v1/_auth/invite/info", jsonBody(t, map[string]string{"code": fake}))
+		}
+		good := f.inviteCode(t, bAcmeOp, "local", `{}`)
+		if code, _ := other.do("POST", "/v1/_auth/invite/info", jsonBody(t, map[string]string{"code": good})); code != http.StatusTooManyRequests {
+			t.Fatalf("a source that guessed codes is not held back: %d", code)
+		}
+	})
 }
 
 // A gate that requires MFA enrols TOTP at redemption; a login then needs a
@@ -460,7 +462,7 @@ func TestPasswordGate_AccountRoutesNeedAPasswordSessionAndBasicAuthIsRefused(t *
 	f.redeemed(t, "local", "lee@example.com", f.inviteCode(t, bAcmeOp, "local", `{}`))
 	req, _ := http.NewRequest("GET", f.ts.URL+"/v1/_me", nil)
 	req.SetBasicAuth("lee@example.com", goodPassword)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := f.ts.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,55 +477,57 @@ func TestPasswordGate_AccountRoutesNeedAPasswordSessionAndBasicAuthIsRefused(t *
 // carries (the coordinator's finding: keying on the peer made one attacker
 // block every sign-in through a Cloudflare tunnel).
 func TestPasswordGate_ThrottleSeesEachClientBehindATrustedProxy(t *testing.T) {
-	f := newGateFixture(t)
-	f.srv.cfg().ResolvedAuth.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
-	f.srv.cfg().ResolvedAuth.ClientIPHeader = "X-Client-Ip"
-	f.redeemed(t, "local", "nora@example.com", f.inviteCode(t, bAcmeOp, "local", `{}`))
-	attempt := func(client, login, pass string) int {
-		req, _ := http.NewRequest("POST", f.ts.URL+"/v1/_auth/complete/local", strings.NewReader(jsonBody(t, map[string]string{"login": login, "password": pass})))
-		req.Header.Set("Sec-Fetch-Site", "same-origin")
-		req.Header.Set(uiRequestHeader, "1")
-		req.Header.Set("User-Agent", testUA)
-		req.Header.Set("X-Client-Ip", client)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
+	onFakeClock(t, func(t *testing.T) {
+		f := newGateFixture(t)
+		f.srv.cfg().ResolvedAuth.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+		f.srv.cfg().ResolvedAuth.ClientIPHeader = "X-Client-Ip"
+		f.redeemed(t, "local", "nora@example.com", f.inviteCode(t, bAcmeOp, "local", `{}`))
+		attempt := func(client, login, pass string) int {
+			req, _ := http.NewRequest("POST", f.ts.URL+"/v1/_auth/complete/local", strings.NewReader(jsonBody(t, map[string]string{"login": login, "password": pass})))
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			req.Header.Set(uiRequestHeader, "1")
+			req.Header.Set("User-Agent", testUA)
+			req.Header.Set("X-Client-Ip", client)
+			resp, err := f.ts.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			return resp.StatusCode
+		}
+		start := time.Now()
+		for i := range password.SourceFree + 2 {
+			attempt("198.51.100.1", fmt.Sprintf("guess-%d@example.com", i), "a guessed passphrase here")
+		}
+		// What the handler wrote, read at the start time so a hold that has
+		// already run out still shows: the failures are counted under the
+		// client's address and a hold was set there, and the proxy's own address
+		// has neither.
+		ctx := context.Background()
+		pg := f.srv.pwGates.p.Load()
+		guesser := pg.sourceKey("local", "198.51.100.1")
+		if n, until, err := f.st.AuthThrottleGet(ctx, guesser, start); err != nil || n <= password.SourceFree || until.IsZero() {
+			t.Fatalf("the guessing client's address: %d failures, held until %v, err %v; want more than %d failures and a hold", n, until, err, password.SourceFree)
+		}
+		if n, until, err := f.st.AuthThrottleGet(ctx, pg.sourceKey("local", "127.0.0.1"), start); err != nil || n != 0 || !until.IsZero() {
+			t.Fatalf("the proxy's address: %d failures, held until %v, err %v; want none", n, until, err)
+		}
+		// The hold after the first failure past the free ones is one second, and
+		// a guess refused inside it is not counted, so it does not grow. One slow
+		// password hash on a loaded machine outlasts it, and the request below
+		// then signs in. The hold is lengthened here, on the key the handler
+		// wrote, so the request tests that the handler reads that key and not
+		// how fast this machine hashes.
+		if _, _, err := f.st.AuthThrottleRecordFailure(ctx, guesser, time.Now(), password.SourceWindow, func(int) time.Duration { return time.Hour }); err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
-		return resp.StatusCode
-	}
-	start := time.Now()
-	for i := range password.SourceFree + 2 {
-		attempt("198.51.100.1", fmt.Sprintf("guess-%d@example.com", i), "a guessed passphrase here")
-	}
-	// What the handler wrote, read at the start time so a hold that has
-	// already run out still shows: the failures are counted under the
-	// client's address and a hold was set there, and the proxy's own address
-	// has neither.
-	ctx := context.Background()
-	pg := f.srv.pwGates.p.Load()
-	guesser := pg.sourceKey("local", "198.51.100.1")
-	if n, until, err := f.st.AuthThrottleGet(ctx, guesser, start); err != nil || n <= password.SourceFree || until.IsZero() {
-		t.Fatalf("the guessing client's address: %d failures, held until %v, err %v; want more than %d failures and a hold", n, until, err, password.SourceFree)
-	}
-	if n, until, err := f.st.AuthThrottleGet(ctx, pg.sourceKey("local", "127.0.0.1"), start); err != nil || n != 0 || !until.IsZero() {
-		t.Fatalf("the proxy's address: %d failures, held until %v, err %v; want none", n, until, err)
-	}
-	// The hold after the first failure past the free ones is one second, and
-	// a guess refused inside it is not counted, so it does not grow. One slow
-	// password hash on a loaded machine outlasts it, and the request below
-	// then signs in. The hold is lengthened here, on the key the handler
-	// wrote, so the request tests that the handler reads that key and not
-	// how fast this machine hashes.
-	if _, _, err := f.st.AuthThrottleRecordFailure(ctx, guesser, time.Now(), password.SourceWindow, func(int) time.Duration { return time.Hour }); err != nil {
-		t.Fatal(err)
-	}
-	if code := attempt("198.51.100.1", "nora@example.com", goodPassword); code != http.StatusTooManyRequests {
-		t.Fatalf("the guessing client is not held back: %d", code)
-	}
-	if code := attempt("198.51.100.2", "nora@example.com", goodPassword); code != http.StatusNoContent {
-		t.Fatalf("another client through the same proxy is held back: %d", code)
-	}
+		if code := attempt("198.51.100.1", "nora@example.com", goodPassword); code != http.StatusTooManyRequests {
+			t.Fatalf("the guessing client is not held back: %d", code)
+		}
+		if code := attempt("198.51.100.2", "nora@example.com", goodPassword); code != http.StatusNoContent {
+			t.Fatalf("another client through the same proxy is held back: %d", code)
+		}
+	})
 }
 
 // The (source, login) counter keys on the same normalised login the lookup
@@ -587,7 +591,7 @@ func TestPasswordGate_PublicPostsAreSameOriginOnly(t *testing.T) {
 		req, _ := http.NewRequest("POST", f.ts.URL+path, strings.NewReader(jsonBody(t, map[string]string{"code": inv})))
 		req.Header.Set("Sec-Fetch-Site", "cross-site")
 		req.Header.Set(uiRequestHeader, "1")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := f.ts.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

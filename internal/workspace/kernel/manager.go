@@ -97,9 +97,49 @@ type slotKey struct{ id, kind string }
 type slot struct {
 	// lock is held by the cell that runs, and by a reset.
 	lock chan struct{}
-	k    *proc
 	// n counts the cells this kernel ran.
 	n int
+
+	// mu guards the fields below: Drop and Close read and set them without
+	// lock, which a cell may hold for minutes.
+	mu sync.Mutex
+	k  *proc
+	// gone is set once Drop or Close took the slot from the manager: a
+	// kernel put in it after that would have nobody to end it.
+	gone bool
+}
+
+func (s *slot) kernel() *proc {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.k
+}
+
+// set makes k the slot's kernel, nil for none. It reports false, and keeps
+// nothing, when the slot is gone.
+func (s *slot) set(k *proc) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gone {
+		s.k = nil
+		return false
+	}
+	s.k = k
+	return true
+}
+
+func (s *slot) isGone() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gone
+}
+
+// end marks the slot gone and returns the kernel it held.
+func (s *slot) end() *proc {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gone = true
+	return s.k
 }
 
 // NewManager makes a Manager.
@@ -139,6 +179,24 @@ func (s *slot) acquire(ctx context.Context) error {
 
 func (s *slot) release() { <-s.lock }
 
+// acquire returns id's slot for kind with its lock held. One dropped while
+// this waited is left for the slot that took its place.
+func (m *Manager) acquire(ctx context.Context, id, kind string) (*slot, error) {
+	for {
+		s, err := m.slot(id, kind)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.acquire(ctx); err != nil {
+			return nil, err
+		}
+		if !s.isGone() {
+			return s, nil
+		}
+		s.release()
+	}
+}
+
 // Run runs one cell in workspace id's kernel of req.Kind, starting the
 // kernel if none runs. When ctx ends before the cell does, Run returns ctx's
 // error and finishes the cell in the background (interrupt, grace, kill),
@@ -147,11 +205,8 @@ func (m *Manager) Run(ctx context.Context, id string, req Request) (Result, erro
 	if !Valid(req.Kind) {
 		return Result{}, fmt.Errorf("%w: no kernel %q (want python or node)", ErrUnavailable, req.Kind)
 	}
-	s, err := m.slot(id, req.Kind)
+	s, err := m.acquire(ctx, id, req.Kind)
 	if err != nil {
-		return Result{}, err
-	}
-	if err := s.acquire(ctx); err != nil {
 		return Result{}, err
 	}
 	held := true
@@ -161,32 +216,38 @@ func (m *Manager) Run(ctx context.Context, id string, req Request) (Result, erro
 		}
 	}()
 	var res Result
-	if s.k == nil || !s.k.alive() {
-		if s.k != nil {
-			s.k.kill()
+	k := s.kernel()
+	if k == nil || !k.alive() {
+		if k != nil {
+			k.kill()
 		}
-		s.k, s.n = nil, 0
+		s.set(nil)
+		s.n = 0
 		restarted := m.marked(id, req.Kind)
 		req.Workspace = id
-		k, err := m.startKernel(ctx, req)
+		k, err = m.startKernel(ctx, req)
 		if err != nil {
 			return Result{}, err
 		}
+		if !s.set(k) {
+			k.kill()
+			return Result{}, errors.New("the kernel was stopped while it started; its workspace was released or restored, or the worker is stopping")
+		}
 		if err := m.mark(id, req.Kind); err != nil {
 			k.kill()
+			s.set(nil)
 			return Result{}, fmt.Errorf("recording the kernel: %w", err)
 		}
-		s.k = k
 		res.KernelRestarted = restarted
 	}
 	s.n++
-	o, settle, err := s.k.run(ctx, cellRequest{code: req.Code, n: s.n, timeout: req.Timeout, grace: req.Grace, maxOutput: MaxResult})
+	o, settle, err := k.run(ctx, cellRequest{code: req.Code, n: s.n, timeout: req.Timeout, grace: req.Grace, maxOutput: MaxResult})
 	if settle != nil {
 		held = false
 		safego.Go(context.WithoutCancel(ctx), "workspace.kernel.settle", func() {
 			defer s.release()
 			if o := settle(); o.killed || o.died {
-				s.k = nil
+				s.set(nil)
 				m.log.Info("a kernel whose cell the core stopped waiting for was killed or died", "workspace_id", id, "kernel", req.Kind)
 			}
 		})
@@ -198,7 +259,7 @@ func (m *Manager) Run(ctx context.Context, id string, req Request) (Result, erro
 	res.ExecutionCount = s.n
 	fill(&res, o)
 	if o.killed || o.died {
-		s.k = nil
+		s.set(nil)
 	}
 	return res, nil
 }
@@ -257,19 +318,17 @@ func (m *Manager) Reset(ctx context.Context, id, kind string) (bool, error) {
 	if !Valid(kind) {
 		return false, fmt.Errorf("%w: no kernel %q (want python or node)", ErrUnavailable, kind)
 	}
-	s, err := m.slot(id, kind)
+	s, err := m.acquire(ctx, id, kind)
 	if err != nil {
-		return false, err
-	}
-	if err := s.acquire(ctx); err != nil {
 		return false, err
 	}
 	defer s.release()
 	stopped := false
-	if s.k != nil {
-		stopped = s.k.alive()
-		s.k.kill()
-		s.k, s.n = nil, 0
+	if k := s.kernel(); k != nil {
+		stopped = k.alive()
+		k.kill()
+		s.set(nil)
+		s.n = 0
 	}
 	m.unmark(id, kind)
 	return stopped, nil
@@ -294,7 +353,7 @@ func (m *Manager) Drop(id string) bool {
 	m.mu.Unlock()
 	alive := false
 	for _, s := range gone {
-		if k := s.k; k != nil {
+		if k := s.end(); k != nil {
 			alive = alive || k.alive()
 			k.kill()
 		}
@@ -317,7 +376,7 @@ func (m *Manager) Close() {
 	m.slots = map[slotKey]*slot{}
 	m.mu.Unlock()
 	for _, s := range slots {
-		if k := s.k; k != nil {
+		if k := s.end(); k != nil {
 			k.kill()
 		}
 	}

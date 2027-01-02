@@ -52,6 +52,12 @@ func configuredServer(t *testing.T, slots int) (*Server, *httptest.Server, *reco
 
 func do(t *testing.T, method, url, body string) (int, string) {
 	t.Helper()
+	return doWith(t, http.DefaultClient, method, url, body)
+}
+
+// doWith is do through hc, the only client that reaches a memoryServer.
+func doWith(t *testing.T, hc *http.Client, method, url, body string) (int, string) {
+	t.Helper()
 	req, err := http.NewRequest(method, url, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +65,7 @@ func do(t *testing.T, method, url, body string) (int, string) {
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, url, err)
 	}
