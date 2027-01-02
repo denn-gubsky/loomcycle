@@ -170,3 +170,32 @@ func TestMemorySet_PreviousValueCountsAgainstTheQuota(t *testing.T) {
 	// Rewriting the stored value keeps nothing new, so it is not charged.
 	mustMem(t, m, ctx, `{"op":"set","scope":"agent","key":"k","value":`+v1+`}`)
 }
+
+// Whether a set replaces a different value is the store's to say. Postgres
+// keeps JSONB, so a value comes back with other spacing, key order and number
+// forms than it was written with; comparing those bytes charged a rewrite of
+// the stored value as an overwrite, and refused it near the quota.
+func TestMemorySet_OnlyAChangedValueIsChargedAsAnOverwrite(t *testing.T) {
+	text := `{"bb":"` + strings.Repeat("a", 38) + `",`
+	for _, tc := range []struct {
+		name          string
+		first, second string
+		refused       bool
+	}{
+		{"an object written again", text + `"a":1}`, text + `"a":1}`, false},
+		{"a number the store writes another way", text + `"a":1e2}`, text + `"a":1e2}`, false},
+		{"integers that differ past float64 precision", text + `"a":9007199254740992}`, text + `"a":9007199254740993}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, ctx, cleanup := memoryFixture(t)
+			defer cleanup()
+			// Room for the value once, not for it and a kept previous value.
+			ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Memory.QuotaBytes = 90 })
+			mustMem(t, m, ctx, `{"op":"set","scope":"agent","key":"k","value":`+tc.first+`}`)
+			_, res := memExec(t, m, ctx, `{"op":"set","scope":"agent","key":"k","value":`+tc.second+`}`)
+			if res.IsError != tc.refused || (tc.refused && !strings.Contains(res.Text, "bytes would be exceeded")) {
+				t.Fatalf("second set = %s; want refused for the quota: %v", res.Text, tc.refused)
+			}
+		})
+	}
+}
