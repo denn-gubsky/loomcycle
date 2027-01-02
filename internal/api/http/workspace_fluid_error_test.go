@@ -1,6 +1,7 @@
 package http
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +12,20 @@ import (
 
 var intakeError = surfaceBase + fluidErrorPath
 
+// reportsErrorOf reports whether payload is the runtime's report that the page
+// could not draw revision rev.
+func reportsErrorOf(t *testing.T, payload json.RawMessage, rev int64) bool {
+	t.Helper()
+	var p struct {
+		Kind string `json:"kind"`
+		Rev  int64  `json:"rev"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil {
+		t.Fatalf("payload %s: %v", payload, err)
+	}
+	return p.Kind == "error" && p.Rev == rev
+}
+
 // RFC IE §4.6: an error the page hit drawing a revision is published on
 // input as the runtime's report, never as the person's, and recorded as the
 // surface's last error. What the page could not have sent is refused.
@@ -20,7 +35,7 @@ func TestFluidErrorIntake_PublishedAsSystemNeverAsPerson(t *testing.T) {
 		t.Fatalf("an error: %d %s", w.Code, w.Body)
 	}
 	in := f.surfaceMessages(t, "input")
-	if len(in) != 1 || !strings.Contains(string(in[0].Payload), `"kind":"error","rev":3`) {
+	if len(in) != 1 || !reportsErrorOf(t, in[0].Payload, 3) {
 		t.Fatalf("input = %+v", in)
 	}
 	// The runtime vouches only for its own words: the page's text, which

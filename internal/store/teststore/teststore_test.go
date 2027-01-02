@@ -59,7 +59,7 @@ func dump(t *testing.T, path string) []string {
 	return out
 }
 
-func TestOpen_GivesWhatMigratingFromScratchGives(t *testing.T) {
+func TestSQLite_GivesWhatMigratingFromScratchGives(t *testing.T) {
 	dir := t.TempDir()
 	migrated, err := sqlite.Open(filepath.Join(dir, "real.db"))
 	if err != nil {
@@ -68,7 +68,7 @@ func TestOpen_GivesWhatMigratingFromScratchGives(t *testing.T) {
 	if err := migrated.Close(); err != nil {
 		t.Fatal(err)
 	}
-	copied, err := Open(t, filepath.Join(dir, "copy.db"))
+	copied, err := SQLite(t, filepath.Join(dir, "copy.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +161,7 @@ func TestOpen_ConcurrentOpensAndWrites(t *testing.T) {
 }
 
 func TestOpen_BadPathIsAnErrorAndANilStore(t *testing.T) {
+	t.Setenv(PostgresEnv, "") // a path is only a name there
 	s, err := Open(t, filepath.Join(t.TempDir(), "missing", "a.db"))
 	if err == nil || s != nil {
 		t.Errorf("Open = %v, %v; want a nil store and an error", s, err)

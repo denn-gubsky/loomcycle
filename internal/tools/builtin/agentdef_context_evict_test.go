@@ -71,7 +71,7 @@ func TestAgentDefTool_ForkOfAStaticAgentKeepsItsContextEvict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(row.Definition), `"evict":{}`) {
+	if !strings.Contains(canonJSON(t, row.Definition), `"evict":{}`) {
 		t.Errorf("the fork lost the grant: %s", row.Definition)
 	}
 }

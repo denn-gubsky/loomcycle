@@ -348,7 +348,7 @@ func TestMergeSubjects_KeepsTheDuplicatesOtherFieldsExactly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`"seen_at":1761900000000000123`, `"alias":"A. King"`, `"merged_into":"` + f.survDoc + `"`} {
-		if !strings.Contains(string(body.Fields), want) {
+		if !strings.Contains(canonJSON(t, body.Fields), want) {
 			t.Errorf("fields = %s, want %s", body.Fields, want)
 		}
 	}

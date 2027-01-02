@@ -26,7 +26,7 @@ func TestMemorySetWithPath_RegistersAndResolves(t *testing.T) {
 	if derr != nil {
 		t.Fatalf("dirent not registered: %v", derr)
 	}
-	if row.Kind != "memory_entry" || !strings.Contains(string(row.ResourceRef), `"key":"voice"`) {
+	if row.Kind != "memory_entry" || !strings.Contains(canonJSON(t, row.ResourceRef), `"key":"voice"`) {
 		t.Errorf("dirent = %+v", row)
 	}
 
@@ -79,7 +79,7 @@ func TestVolumeDefCreate_RegistersMount(t *testing.T) {
 	if derr != nil {
 		t.Fatalf("volume_mount dirent not registered: %v", derr)
 	}
-	if row.Kind != "volume_mount" || !strings.Contains(string(row.ResourceRef), `"volume_name":"repo-a"`) {
+	if row.Kind != "volume_mount" || !strings.Contains(canonJSON(t, row.ResourceRef), `"volume_name":"repo-a"`) {
 		t.Errorf("dirent = %+v", row)
 	}
 

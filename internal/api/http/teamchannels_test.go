@@ -43,7 +43,7 @@ func TestTeamChannelIO_ReadStartsAtTheCommittedCursor(t *testing.T) {
 	publishC1(t, srv, 3)
 
 	next, _, err := io.Read(ctx, "c1", 1, 10, 100)
-	if err != nil || len(next) != 1 || string(next[0].Payload) != `{"n":3}` {
+	if err != nil || len(next) != 1 || canonJSON(t, next[0].Payload) != `{"n":3}` {
 		t.Fatalf("after the ack: got %v (err %v), want only the third message", next, err)
 	}
 }

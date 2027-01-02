@@ -1,7 +1,6 @@
 package http
 
 import (
-	"bytes"
 	"log/slog"
 	"net"
 	"net/http"
@@ -83,7 +82,7 @@ func TestClientSource_WarnsOfAForwardingHeaderFromAnUnlistedPeer(t *testing.T) {
 		{"no header", "10.0.0.2:1", "", nil, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			var buf bytes.Buffer
+			var buf syncBuffer
 			prev := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 			t.Cleanup(func() { slog.SetDefault(prev) })
