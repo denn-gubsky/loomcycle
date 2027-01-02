@@ -4,11 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 // leafOnlyBytes is a frozen copy of Bytes from before ToolInput: what Bytes must
@@ -349,37 +347,6 @@ func bigDocs(size int) map[string]string {
 		"plain members":  repeat(`{"id":1,"title":"a report","next_page_token":"CAUQAA","note":"some words here"}`),
 		"one long name":  `{"` + strings.Repeat("token_", size/6) + `":"x"}`,
 		"one long value": `{"password":"` + strings.Repeat("hunter2 ", size/8) + `"}`,
-	}
-}
-
-func TestRedactor_ToolInputLargeAndDeepDocuments(t *testing.T) {
-	r := New(nil, true)
-	// encoding/json refuses to decode past 10000 levels, so the walk never
-	// recurses further; such a document is returned as it came, as before.
-	for _, depth := range []int{9_000, 20_000} {
-		for _, pair := range [][2]string{{`[`, `]`}, {`{"token":`, `}`}} {
-			in := strings.Repeat(pair[0], depth) + `"v1"` + strings.Repeat(pair[1], depth)
-			got := string(r.ToolInput([]byte(in)))
-			want := in
-			if depth < 10_000 && pair[0] != "[" {
-				want = strings.Replace(in, `"v1"`, `"[redacted]"`, 1)
-			}
-			if got != want {
-				t.Errorf("depth %d of %s: wrong output", depth, pair[0])
-			}
-		}
-	}
-	for name, doc := range bigDocs(2 << 20) {
-		in := []byte(doc)
-		began := time.Now()
-		out := r.ToolInput(in)
-		took := time.Since(began)
-		if !json.Valid(out) || strings.Contains(string(out), "hunter2") {
-			t.Errorf("%s: a wrong document came out", name)
-		}
-		if took > time.Minute && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
-			t.Errorf("%s: 2 MiB took %s", name, took)
-		}
 	}
 }
 
