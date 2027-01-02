@@ -139,6 +139,11 @@ var (
 	// InvalidArgument / HTTP 400.
 	ErrChannelCursorInvalid error = store.ErrChannelCursorInvalid
 
+	// ErrAuditUnavailable answers a read that is served only when it can be
+	// recorded, and could not be: what was said in a run somebody else started,
+	// under an `open walk:` rule. Transports map to Unavailable / HTTP 503.
+	ErrAuditUnavailable = errors.New("the audit log could not record this read of another person's run; try again")
+
 	// ErrSystemPublisherUnwired is returned by PublishChannel when the
 	// underlying server has no SystemPublisher wired (operator
 	// embedding skipped SetSystemPublisher). Transports map to

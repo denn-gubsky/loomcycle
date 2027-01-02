@@ -449,6 +449,26 @@ in, which runs wait for a person, the tokens and the cost. Such a row says
 transcript, the prompts and a run's own event stream stay closed, and nobody can steer,
 cancel, answer or review another person's walk this way.
 
+To let the group also read what was said, write `open` beside `read`, or instead of it, since
+`open` includes `read`:
+
+```yaml
+      - { effect: allow, actions: [read, open], resources: ["walk:project/p-17"] }
+```
+
+Reading such a run alone then returns its input, final text, draft, held answer and error,
+and the transcript and the event stream of every run in the walk can be read. The walk's
+steps then show their answers and error texts too. Each of these reads is an audit record,
+`walk_opened`. Rows in the listings and on the stream of walks stay
+without content.
+
+- **A conversation can hold personal data.** An agent that reads the memory of the person who
+  started the walk may quote it, and `open` shows that to everybody in the group. Give `read`
+  when people only need to see where the work stands.
+- The prompt a run was built with stays closed, because the starter's memory can be written
+  into it. So do the files a run made and the runs somebody started outside the walk, even in
+  the same session.
+
 - `walk:project/*` covers every value of the label and `walk:*` every walk that has a label.
   A walk without labels is never shown.
 - When a walk has several labels, one allow is enough, and a deny on any of them refuses.
@@ -535,7 +555,8 @@ the order they ended, while it runs and after it has ended:
 - `limit=` is 1 to 200 steps, 50 by default. A page ends earlier when its texts reach 1 MiB.
   Pass `next_cursor` as `cursor=` for the next one.
 - Who may read it is who may read the walk. A colleague whom a rule shows the walk gets the
-  steps and their labels, marked `content: "withheld"`, without answers and error texts.
+  steps and their labels, marked `content: "withheld"`, without answers and error texts. With
+  the verb `open` they get those too, and each page is recorded in the audit log.
 
 Each step is also a `team_step` event on the walk's run, for a client that follows its
 stream. The event has the same fields, without members and answers.
