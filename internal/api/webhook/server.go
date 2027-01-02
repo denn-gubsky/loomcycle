@@ -658,6 +658,8 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 		verdict := verdictRejectedSig
 		if errors.Is(verr, errPausedUnchecked) {
 			verdict = verdictRejectedPaused
+		} else if errors.Is(verr, errSenderGone) {
+			verdict = verdictClientGone
 		}
 		rec.finish(span, whKey, "", verdict, "")
 		rec.logger.Warn("webhook: signature rejected", "webhook", name, "verdict", verdict)
@@ -674,7 +676,7 @@ func (rec *Receiver) authenticate(w http.ResponseWriter, r *http.Request, span t
 func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bool, tenant string, body []byte, headerGet func(string) string, from authguard.Delivery) (passes int, paused time.Duration, err error) {
 	check := rec.failures.Begin(ctx, from)
 	if check == nil {
-		return 0, 0, errPausedUnchecked // the sender has gone
+		return 0, 0, errSenderGone
 	}
 	defer check.Done()
 	secrets, err := verificationSecrets(ctx, a, static, tenant, rec.creds, rec.envAllowlist, rec.getenv, rec.logger)
@@ -687,8 +689,11 @@ func (rec *Receiver) verify(ctx context.Context, a config.WebhookAuth, static bo
 	}
 	passes, err = verifySignatureCounted(a, secrets, body, headerGet, rec.now)
 	if errors.Is(err, errSignatureMismatch) {
-		rec.noteFailure(check.Failed(), from)
-		rec.sawWrongBearer(a, headerGet, from)
+		f := check.Failed()
+		rec.noteFailure(f, from)
+		if f.Counted() {
+			rec.sawWrongBearer(a, headerGet, from)
+		}
 	}
 	return passes, check.Paused, err
 }
@@ -1185,7 +1190,7 @@ func (rec *Receiver) spawnSync(ctx context.Context, w http.ResponseWriter, span 
 		writeError(w, http.StatusGatewayTimeout, "sync_timeout", "")
 		return
 	case <-ctx.Done():
-		rec.finish(span, whKey, did, "client_gone", "")
+		rec.finish(span, whKey, did, verdictClientGone, "")
 		return
 	}
 
@@ -1211,7 +1216,7 @@ func (rec *Receiver) spawnSync(ctx context.Context, w http.ResponseWriter, span 
 			writeError(w, http.StatusGatewayTimeout, "sync_timeout", "")
 			return
 		case <-ctx.Done():
-			rec.finish(span, whKey, did, "client_gone", "")
+			rec.finish(span, whKey, did, verdictClientGone, "")
 			return
 		}
 	}

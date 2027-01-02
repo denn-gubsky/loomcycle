@@ -980,7 +980,7 @@ does the server log.
 **Failed deliveries are limited.** An address with **20** failed deliveries to one
 webhook name within **15 minutes** is paused at that name for 15 minutes: what
 fails from it then gets `429 {"error":"rate_limited"}` with a `Retry-After`,
-instead of `404`.
+instead of `404`. The sender sees a failed delivery either way.
 
 - **Use a secret of 32 or more random bytes.** Several senders can share one address
   (a forge's servers, a NAT, a proxy), and with a secret that long a right delivery
@@ -990,8 +990,8 @@ instead of `404`.
   | Secret (`hmac` or `bearer`) | Every delivery from the address to the webhook is refused |
   |---|---|
   | 32 bytes or more | never |
-  | 16 to 31 bytes | after **1000** failures there within 15 minutes, until the pause ends |
-  | under 16 bytes | after **20** failures there, until the pause ends |
+  | 16 to 31 bytes | after **1000** failures there within 15 minutes, for what is left of those 15 minutes |
+  | under 16 bytes | after **20** failures there, for 15 minutes |
 
   The length is that of the secret as it is stored, in bytes: a hex secret counts
   its digits. During a rotation the current and the previous secret each go by
@@ -1008,16 +1008,20 @@ instead of `404`.
   deliveries. Other addresses are not affected.
   An IPv6 address counts by its /64.
 - Once a name has had **100** failures in 15 minutes from all addresses together,
-  an address is paused at **3** instead of 20.
-- The admin's `/test` dry-run counts with the deliveries and answers `429` too.
+  an address is paused at **3** instead of 20. What an address sends while it is
+  paused is not among the 100, so one address adds at most 20.
+- The admin's `/test` dry-run counts with the deliveries and answers `429` too. Of a
+  `bearer` webhook without `auth.header` it does not count: the dry-run's
+  `Authorization` is the admin's own token, so such a webhook cannot be dry-run.
 - The numbers are fixed. Each replica counts for itself, as it does for
   `rate_limit`.
 - The server log warns when an address is paused, and when a webhook reaches the
   100, with the webhook, the address and the number of failures. The delivery log
   lists a delivery refused unchecked as `rejected_paused`; any other
   keeps its own verdict (`rejected_sig`, `rejected_body`). Different wrong bearers
-  also count for the auth guard, which raises its alarm for the target
-  `webhook:<webhook>`.
+  also count for the auth guard, until the address is paused. It raises its alarm
+  for the target `webhook:<webhook>`.
+- The limit applies in every mode of the auth guard.
 
 Behind a reverse proxy, set `auth.trusted_proxies`. Without it the address is the
 proxy's, so all senders share one, and one sender with a wrong secret pauses it for

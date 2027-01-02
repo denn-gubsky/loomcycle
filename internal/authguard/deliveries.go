@@ -151,6 +151,12 @@ type Failure struct {
 	Total int
 }
 
+// Counted reports whether the failure was counted at the webhook: the address was
+// not paused there. Only such a failure may be passed on to a store, as in
+// countLocally: what a paused address sends has no limit, so it would fill the
+// queue that the sign-in targets' failures share.
+func (f Failure) Counted() bool { return f.Total > 0 }
+
 // Notable reports whether the failure is one to tell the operator of: it paused
 // an address, or the webhook's failures reached DeliveryAttack. After that no
 // other is until the window ends, so a webhook has at most

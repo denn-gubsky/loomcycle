@@ -2,7 +2,7 @@
 
 [All configuration pages](../CONFIGURATION.md)
 
-One address that sends 20 wrong credentials in 15 minutes is paused for 15 minutes, on every interface. That limit is always on. Someone with thousands of addresses stays under it on each of them, so the server also looks at all addresses together and raises an alarm.
+One address that sends 20 wrong credentials in 15 minutes is paused for 15 minutes, on every interface. That limit is always on, in every mode below, and so is the one on [failed webhook deliveries](../../internal/help/builtin/input-webhooks.md). Someone with thousands of addresses stays under it on each of them, so the server also looks at all addresses together and raises an alarm.
 
 ```yaml
 auth:
@@ -19,7 +19,7 @@ auth:
 
 ## What counts
 
-- **An attack** is at least 100 different wrong credentials from at least 10 addresses within 15 minutes, or at least 1,000 from at least 50 addresses within 24 hours. It is counted per target. Every interface that takes a bearer (HTTP, MCP, gRPC, A2A, the Web UI's token sign-in, the worker endpoints) is one target, `bearer`. Each password gate is one target, `password:<gate>`. Each inbound webhook whose sender presents a bearer is one target, `webhook:<webhook>`. Only its wrong bearers are looked at: a webhook that checks signatures is not searched, because a wrong signature differs with every body, and an accepted delivery is not a sign-in.
+- **An attack** is at least 100 different wrong credentials from at least 10 addresses within 15 minutes, or at least 1,000 from at least 50 addresses within 24 hours. It is counted per target. Every interface that takes a bearer (HTTP, MCP, gRPC, A2A, the Web UI's token sign-in, the worker endpoints) is one target, `bearer`. Each password gate is one target, `password:<gate>`. Each inbound webhook whose sender presents a bearer is one target, `webhook:<webhook>`. Only its wrong bearers are looked at: a webhook that checks signatures is not searched, because a wrong signature differs with every body, and an accepted delivery is not a sign-in. What an address sends to a webhook while it is paused there is not looked at.
 - **An attack ends** 30 minutes after the guessing last held at least 20 different wrong credentials from at least 5 addresses within 30 minutes, so up to an hour after it stops.
 - **An address is caught** for 24 hours when it sends 10 different wrong credentials within 15 minutes, or 3 at one target while that target is under attack. IPv6 addresses are taken by /64.
 - **An address somebody signed in from** in the last 7 days is never caught.

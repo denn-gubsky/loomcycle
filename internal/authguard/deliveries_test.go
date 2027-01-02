@@ -62,6 +62,36 @@ func TestDeliveries_PausesTheAddressThatFailsAtThatNameAlone(t *testing.T) {
 }
 
 // The answer must not tell a name that reaches a webhook from one that does not.
+func TestDeliveries_CountsNothingOfAPausedAddress(t *testing.T) {
+	l, clock := testDeliveries()
+	counted := func(x Delivery, n int) (c int) {
+		for range n {
+			if fails(l, x, 1).Counted() {
+				c++
+			}
+		}
+		return c
+	}
+	x := Delivery{Name: "gh", Webhook: "acme:gh", Source: "203.0.113.7"}
+	if n := counted(x, DeliveryCap+5); n != FailureLimit {
+		t.Errorf("%d counted, want %d", n, FailureLimit)
+	}
+	other := x
+	other.Source = "203.0.113.8"
+	if counted(other, 1) != 1 {
+		t.Error("another address's failure was not counted")
+	}
+	for what, none := range map[string]Delivery{"no webhook": {Name: "gh", Source: "203.0.113.9"}, "no address": {Name: "gh", Webhook: "acme:gh"}} {
+		if counted(none, 1) != 0 {
+			t.Errorf("%s: counted", what)
+		}
+	}
+	clock.t = clock.t.Add(FailureWindow)
+	if counted(x, 1) != 1 {
+		t.Error("not counted after the pause")
+	}
+}
+
 func TestDeliveries_PausesANameAlikeWhateverItReaches(t *testing.T) {
 	// What the failures reached: nothing, one webhook, or one of many tenants'.
 	for what, reach := range map[string]func(i int) string{

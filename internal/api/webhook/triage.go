@@ -173,6 +173,12 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 	wd = wd.WithProviderDefaults() // as the receiver applies it
 	ctx := rec.withClient(r)
 	from := deliveryFrom(ctx, r, webhookKey(owner, name))
+	if wd.Auth.Header == "" && strings.EqualFold(strings.TrimSpace(wd.Auth.Kind), "bearer") {
+		// What is compared is then Authorization, which here holds the caller's own
+		// API token: a right credential of another kind, so not a failure to count
+		// or report. It is no way to guess either, as only a valid token gets here.
+		from.Source = ""
+	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, rec.bodyLimit(wd)))
 	if err != nil {
@@ -204,6 +210,8 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 			return
 		} else if errors.Is(verr, errPausedUnchecked) {
 			verdict = verdictRejectedPaused
+		} else if errors.Is(verr, errSenderGone) {
+			verdict = verdictClientGone
 		}
 		// A bad signature short-circuits: no projection preview (the body is
 		// unauthenticated). would_accept=false, empty preview.

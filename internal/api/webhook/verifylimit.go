@@ -34,8 +34,15 @@ import (
 // at a webhook whose secret is too short to go on checking it.
 const verdictRejectedPaused = "rejected_paused"
 
-// errPausedUnchecked is verify's answer for such a delivery.
-var errPausedUnchecked = errors.New("too many failed deliveries from this address")
+// verdictClientGone is a delivery whose sender did not wait for the answer.
+const verdictClientGone = "client_gone"
+
+var (
+	// errPausedUnchecked is verify's answer for a delivery refused unchecked.
+	errPausedUnchecked = errors.New("too many failed deliveries from this address")
+	// errSenderGone: the sender left while it waited for its turn to be checked.
+	errSenderGone = errors.New("the sender left before its delivery was checked")
+)
 
 // deliveryFrom is what a failure of r is counted by. ctx is withClient's. whKey
 // is the webhook that r reached, "" for none.
@@ -87,7 +94,8 @@ func (rec *Receiver) noteFailure(f authguard.Failure, from authguard.Delivery) {
 
 // sawWrongBearer tells the server's search for guessing spread over many
 // addresses. Only of a bearer: an HMAC differs with every body, so a sender
-// with one wrong secret would look like one that tries many. Accepted
+// with one wrong secret would look like one that tries many. Only of a failure
+// that was counted (authguard.Failure.Counted). Accepted
 // deliveries are not reported, since a sender is no user who signed in.
 func (rec *Receiver) sawWrongBearer(a config.WebhookAuth, headerGet func(string) string, from authguard.Delivery) {
 	if rec.saw == nil || !strings.EqualFold(strings.TrimSpace(a.Kind), "bearer") {

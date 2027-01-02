@@ -2,6 +2,8 @@ package webhook
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -241,11 +243,43 @@ func TestReceiver_ReportsWrongBearersToTheAuthGuard(t *testing.T) {
 	if len(saw) != 1 || saw[0] != want {
 		t.Errorf("saw %+v, want only %+v", saw, want)
 	}
-	// A paused address is reported on.
-	for range authguard.FailureLimit {
+	// The secret is long enough to go on checking a paused address, but what it
+	// sends is not reported.
+	for range 2 * authguard.FailureLimit {
 		postFrom(rec, failingAddr, "/v1/_webhooks/tok", body, with("guess", body))
 	}
-	if len(saw) != authguard.FailureLimit+1 {
-		t.Errorf("saw %d, want all %d", len(saw), authguard.FailureLimit+1)
+	if len(saw) != authguard.FailureLimit {
+		t.Errorf("saw %d, want the %d before the pause", len(saw), authguard.FailureLimit)
+	}
+}
+
+// A dry-run of a webhook that takes its bearer from Authorization holds the
+// admin's own token there.
+func TestHandleTest_TheCallersOwnTokenIsNoFailure(t *testing.T) {
+	rec, _ := limitReceiver(t, limitSecret)
+	rec.saw = func(s authguard.Sighting) { t.Errorf("reported %+v", s) }
+	body := []byte(`{"a":1}`)
+	for range authguard.FailureLimit + 1 {
+		if w := postFrom(rec, failingAddr, "/v1/_webhooks/tok/test", body, with("admin-token", body)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), verdictRejectedSig) {
+			t.Fatalf("dry-run: %d %s", w.Code, w.Body)
+		}
+	}
+	if w := postFrom(rec, failingAddr, "/v1/_webhooks/tok", body, with("guess", body)); w.Code != http.StatusNotFound {
+		t.Errorf("a failed delivery after them: %d, want 404", w.Code)
+	}
+}
+
+// A sender that leaves while it waits to be checked was not refused.
+func TestVerify_ASenderThatLeavesIsNotRefusedAsPaused(t *testing.T) {
+	rec, _ := limitReceiver(t, limitSecret)
+	from := authguard.Delivery{Name: "webhook/tok", Webhook: "static::tok", Source: failingAddr}
+	for range authguard.FailureLimit { // every place is taken
+		defer rec.failures.Begin(context.Background(), from).Done()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	a := config.WebhookAuth{Kind: "bearer", BearerTokenEnv: "LOOMCYCLE_WH_SECRET"}
+	if _, _, err := rec.verify(ctx, a, true, "", nil, http.Header{}.Get, from); !errors.Is(err, errSenderGone) {
+		t.Errorf("err = %v, want %v", err, errSenderGone)
 	}
 }
