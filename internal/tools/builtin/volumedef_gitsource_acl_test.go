@@ -92,6 +92,7 @@ func TestVolumeDefGitSource_ACallerDeniedTheRepositoryCannotCreateIt(t *testing.
 }
 
 func TestVolumeDefGitSource_ACallerTheRulesAllowCreatesIt(t *testing.T) {
+	t.Parallel()
 	f := newGitSourceFixture(t, true)
 	ref := f.credential(t, "repo", gitTestToken, &[]string{f.repo.URL})
 	u, _ := url.Parse(f.repo.URL)

@@ -12,6 +12,7 @@ import (
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/memory/backends/inprocess"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -802,7 +803,7 @@ func assertSearchFilterCore(t *testing.T, d *Document, ctx context.Context) {
 // the whole set would silently drop the rest of the corpus from the search.
 func TestDocumentSearchFilter_PagesPastTheRowCap(t *testing.T) {
 	c := newCorpus(t, "norm", "clause")
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, MaxRows: 4})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir(), MaxRows: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
