@@ -7067,8 +7067,9 @@ func EnvNameCredentialSafe(name string) bool {
 }
 
 // IsInfraSecretEnv reports whether name is one of loomcycle's own
-// infrastructure secrets (expandDenyNames) or a declared principal's bearer
-// (principalBearerEnvs), which no definition may name as the source of a
+// infrastructure secrets (expandDenyNames), a declared principal's bearer
+// (principalBearerEnvs) or a forward-auth gate's secret
+// (forwardAuthSecretEnvs), which no definition may name as the source of a
 // secret — not even one only ever compared, such as a webhook's verification
 // secret.
 func IsInfraSecretEnv(name string) bool {
@@ -7076,9 +7077,19 @@ func IsInfraSecretEnv(name string) bool {
 }
 
 // envNameDenied reports whether name may never be interpolated or named as a
-// credential source: a built-in infra secret, or a principal's token_env.
+// credential source: a built-in infra secret, a principal's token_env, or a
+// forward-auth gate's secret_env.
 func envNameDenied(name string) bool {
-	return expandDenyNames[name] || principalBearerEnvs.has(name)
+	return expandDenyNames[name] || principalBearerEnvs.has(name) || forwardAuthSecretEnvs.has(name)
+}
+
+// onlyForwardAuthSecret reports a name denied for being a forward-auth gate's
+// secret and for nothing else. Such a name was registered later than the
+// others, so a yaml setting that refuses a denied name at load warns about this
+// one instead: the setting is refused where it is used, and a config that
+// loaded before still starts.
+func onlyForwardAuthSecret(name string) bool {
+	return forwardAuthSecretEnvs.has(name) && !expandDenyNames[name] && !principalBearerEnvs.has(name)
 }
 
 // principalBearerEnvs holds the token_env of every principal a config load in
@@ -7094,6 +7105,13 @@ func envNameDenied(name string) bool {
 // `loomcycle validate` — must not be able to take a name off the set. Guarded,
 // because a reload resolves principals while those readers run.
 var principalBearerEnvs = &envNameSet{m: map[string]bool{}}
+
+// forwardAuthSecretEnvs holds the secret_env of every forward-auth-hmac gate a
+// config load in this process has declared, kept as principalBearerEnvs is and
+// for the same reason. It is its own set because that gate may not take a
+// principal's bearer as its secret: written there, its own name would read as
+// one on the next load.
+var forwardAuthSecretEnvs = &envNameSet{m: map[string]bool{}}
 
 type envNameSet struct {
 	mu sync.RWMutex

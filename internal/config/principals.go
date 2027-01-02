@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -243,7 +244,8 @@ func (c *Config) AdminPrincipalResolved() bool {
 }
 
 // denyDeclaredPrincipalBearers adds every principals.*.token_env named in the
-// layers' RAW text to principalBearerEnvs. It must run before any layer is
+// layers' RAW text to principalBearerEnvs, and the gates' own secrets beside
+// them. It must run before any layer is
 // ${...}-expanded: expansion happens on the text, long before validate reaches
 // resolvePrincipals, so without it the first load in a process interpolated a
 // principal's bearer into, say, a static MCP header, and checks that refuse a
@@ -273,6 +275,9 @@ func denyDeclaredPrincipalBearers(layers []Layer) {
 			Auth struct {
 				Gates map[string]struct {
 					HMACSecretEnv string `yaml:"hmac_secret_env"`
+					// A forward-auth-hmac gate's secret, which its proxy
+					// signs identities with.
+					SecretEnv string `yaml:"secret_env"`
 				} `yaml:"gates"`
 				// The alarm email's password, which no server but the mail
 				// server may see.
@@ -298,6 +303,9 @@ func denyDeclaredPrincipalBearers(layers []Layer) {
 		for _, g := range doc.Auth.Gates {
 			if g.HMACSecretEnv != "" {
 				principalBearerEnvs.add(g.HMACSecretEnv)
+			}
+			if env := strings.TrimSpace(g.SecretEnv); env != "" {
+				forwardAuthSecretEnvs.add(env)
 			}
 		}
 	}

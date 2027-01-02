@@ -2,6 +2,7 @@ package config
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -277,6 +278,78 @@ principals:
 change_subscriptions:
   hook: { callback_url: https://hooks.example/cb, secret_env: `+env+` }
 `, "secret_env")
+}
+
+// A forward-auth-hmac gate's secret is one of loomcycle's own, from the first
+// load on and in whichever layer the gate is: no ${...} expands it and no
+// definition may name it. The gate itself takes the name again on a reload. A
+// yaml setting that also names it is warned about, not refused, so a config
+// written before the name was registered still starts.
+func TestLoad_AForwardAuthGatesSecretIsLoomcyclesOwn(t *testing.T) {
+	const env = "LOOMCYCLE_RELOADTEST_PROXY_SIGNER"
+	gate := func(name string) string {
+		return "    " + name + ": { " + gateBases["hmac"] + " }\n"
+	}
+	gates := strings.ReplaceAll("auth:\n  gates:\n"+gate("one")+gate("two"), "LOOMCYCLE_GATE_PROXY_SECRET", env)
+	const uses = `
+mcp_servers:
+  peer: { transport: http, url: "https://peer.example/mcp", headers: { Authorization: "Bearer ${` + env + `}" } }
+change_subscriptions:
+  feed: { callback_url: "https://hooks.example/cb", secret_env: ` + env + ` }
+document_sources:
+  wiki: { config: { base_url: "https://wiki.example", api_key_env: ` + env + ` } }
+`
+	for name, layers := range map[string][]string{
+		"one file":                  {yamlDefaults + gates + uses},
+		"the gate in a later layer": {yamlDefaults + uses, gates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(env, strings.Repeat("s", 40))
+			t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+			t.Cleanup(func() { forwardAuthSecretEnvs.remove(env) })
+			if IsInfraSecretEnv(env) {
+				t.Fatal("precondition: the name is known before any load")
+			}
+			dir := t.TempDir()
+			var paths []string
+			for i, src := range layers {
+				paths = append(paths, writeYAML(t, dir, string(rune('a'+i))+".yaml", src))
+			}
+			for i := 1; i <= 2; i++ {
+				cfg, err := Load(paths...)
+				if err != nil {
+					t.Fatalf("load #%d: %v", i, err)
+				}
+				if got := cfg.MCPServers["peer"].Headers["Authorization"]; got != "Bearer ${"+env+"}" {
+					t.Errorf("load #%d expanded the gate's secret into an MCP header", i)
+				}
+				for _, setting := range []string{"change_subscriptions.feed", "document_sources.wiki"} {
+					if !warned(cfg, setting, env) {
+						t.Errorf("load #%d: no warning for %s in %q", i, setting, cfg.Warnings)
+					}
+				}
+			}
+			if !IsInfraSecretEnv(env) || EnvNameCredentialSafe(env) {
+				t.Error("the gate's secret_env may be named as a credential source")
+			}
+		})
+	}
+}
+
+// A gate's secret may not be a principal's bearer: whoever holds the bearer
+// could sign any identity the gate maps.
+func TestLoad_AForwardAuthGateRefusesAPrincipalsBearer(t *testing.T) {
+	const env = "LOOMCYCLE_RELOADTEST_SHARED"
+	t.Setenv(env, strings.Repeat("s", 40))
+	t.Setenv("LOOMCYCLE_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+	t.Cleanup(func() { principalBearerEnvs.remove(env); forwardAuthSecretEnvs.remove(env) })
+	refuseYAML(t, yamlDefaults+`
+principals:
+  p: { tenant: acme, subject: p, scopes: [runs:read], token_env: `+env+` }
+auth:
+  gates:
+    proxy: { `+strings.ReplaceAll(gateBases["hmac"], "LOOMCYCLE_GATE_PROXY_SECRET", env)+` }
+`, "secret_env", env)
 }
 
 // A reload resolves principals while the runtime expands ${...} in dynamic MCP
