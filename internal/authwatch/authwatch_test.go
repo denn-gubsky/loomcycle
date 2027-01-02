@@ -38,10 +38,11 @@ func newFixture(t *testing.T) *fixture {
 // replica is another process over the same store.
 func (f *fixture) replica() *Detector {
 	return New(Options{
-		Store:       func() store.AuthGuardStore { return f.st },
-		Enabled:     func() bool { return f.on },
-		SourceKey:   func(a string) string { return "k:" + a },
-		Fingerprint: func(target, c string) string { return "f:" + target + c },
+		Store:     func() store.AuthGuardStore { return f.st },
+		Enabled:   func() bool { return f.on },
+		SourceKey: func(a string) string { return "k:" + a },
+		// Hex, as the server's hash is: a store takes no zero byte in text.
+		Fingerprint: func(target, c string) string { return fmt.Sprintf("f:%x", target+c) },
 		Audit:       func(ev audit.Event) { f.events = append(f.events, ev) },
 		Now:         func() time.Time { f.now = f.now.Add(time.Microsecond); return f.now },
 	})

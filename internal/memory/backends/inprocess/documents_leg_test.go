@@ -8,6 +8,7 @@ import (
 	memory "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/memory/backends/inprocess"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // A documents leg: the agent's own memory in the user scope, its reference corpus
@@ -194,7 +195,7 @@ func TestSearch_DocumentsLegNeverFusesTwoRowsOfOneChunkID(t *testing.T) {
 	for i, e := range res.Entries {
 		if e.Key == "doc.chunk:uc" {
 			n++
-			if res.Scopes[i] != store.MemoryScopeUser || string(e.Value) != `{"body":"go rust"}` {
+			if res.Scopes[i] != store.MemoryScopeUser || teststore.CanonicalJSON(e.Value) != `{"body":"go rust"}` {
 				t.Errorf("uc came back as %s %s, want the user scope's row", res.Scopes[i], e.Value)
 			}
 		}

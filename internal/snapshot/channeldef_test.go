@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 )
 
 // channelWriter writes through the channel writer the way the server wires
@@ -319,7 +320,7 @@ func TestRoundTrip_MessageAwaitingHooksIsDecidedOnTheTarget(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(msgs) == 1 {
-			if string(msgs[0].Payload) != `{"text":"[screened]"}` || calls.Load() != 1 {
+			if teststore.CanonicalJSON(msgs[0].Payload) != `{"text":"[screened]"}` || calls.Load() != 1 {
 				t.Fatalf("delivered %s after %d hook calls; want the screened body after one", msgs[0].Payload, calls.Load())
 			}
 			return
