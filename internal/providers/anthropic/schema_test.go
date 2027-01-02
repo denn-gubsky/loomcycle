@@ -2,7 +2,9 @@ package anthropic
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -73,6 +75,16 @@ func TestSanitizeAnthropicToolSchema_FlattensInlineUnion(t *testing.T) {
 	}
 }
 
+// doublingRefs is a schema whose 40 definitions each refer twice to the next:
+// small to send, 2^40 schemas once inlined.
+func doublingRefs() string {
+	var b strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&b, `"D%d":{"anyOf":[{"$ref":"#/$defs/D%d"},{"$ref":"#/$defs/D%d"}]},`, i, i+1, i+1)
+	}
+	return `{"type":"object","anyOf":[{"$ref":"#/$defs/D0"}],"$defs":{` + b.String() + `"D40":{"type":"object"}}}`
+}
+
 // One object has to stand for every variant of a union: it offers each variant's
 // discriminator value, and requires only what all of them require. For allOf,
 // where every part applies at once, all the requirements stay.
@@ -137,6 +149,9 @@ func TestSanitizeAnthropicToolSchema_FlatSchemaAdmitsEveryVariant(t *testing.T) 
 			  {"type":"object","properties":{"p":{"type":"object","properties":{"k":{"const":"a"},"a":{"type":"string"}},"required":["k","a"]}}},
 			  {"type":"object","properties":{"p":{"type":"object","properties":{"k":{"const":"b"},"b":{"type":"string"}},"required":["k","b"]}}}]}`,
 			`{"properties":{"p":{"properties":{"a":{"type":"string"},"b":{"type":"string"},"k":{"enum":["a","b"]}},"required":["k"],"type":"object"}},"type":"object"}`},
+		// A tenant's MCP server could hold the runtime with one tool otherwise.
+		// The API then answers with a clear 400.
+		{"what grows without end when inlined passes as it is", doublingRefs(), doublingRefs()},
 		// Joining fields beside a union of the first would still bind the second to it.
 		{"an object that holds a union itself keeps the first declaration",
 			`{"anyOf":[

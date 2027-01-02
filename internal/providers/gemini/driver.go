@@ -865,7 +865,11 @@ func sanitizeGeminiSchema(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	defs := collectGeminiDefs(parsed)
-	parsed = transformGeminiSchema(parsed, defs, map[string]bool{})
+	budget := maxGeminiSchemaNodes
+	parsed = transformGeminiSchema(parsed, defs, map[string]bool{}, &budget)
+	if budget < 0 {
+		return raw // too large once inlined; Gemini refuses it with a clear 400
+	}
 	geminiValues(parsed)
 	out, err := json.Marshal(parsed)
 	if err != nil {
@@ -910,13 +914,22 @@ func collectGeminiDefsInto(node any, defs map[string]any) {
 	}
 }
 
+// maxGeminiSchemaNodes bounds the nodes visited for one schema. Definitions that
+// each refer twice to the next double at every step, and the schema can come
+// from a tenant's own MCP server. Real tools stay far below it.
+const maxGeminiSchemaNodes = 200_000
+
 // transformGeminiSchema is the workhorse: per-node, it inlines
 // `$ref`, collapses combinators, strips unsupported keys, then
 // recurses. `visited` carries the set of ref strings currently
 // being inlined on this path — entering a ref already in the set
 // breaks the cycle by emitting `{}` rather than recursing
-// forever.
-func transformGeminiSchema(node any, defs map[string]any, visited map[string]bool) any {
+// forever. `budget` is the number of nodes still allowed: once it is
+// below zero the result is incomplete and must not be used.
+func transformGeminiSchema(node any, defs map[string]any, visited map[string]bool, budget *int) any {
+	if *budget--; *budget < 0 {
+		return map[string]any{}
+	}
 	switch n := node.(type) {
 	case map[string]any:
 		// $ref takes precedence — replace the whole node.
@@ -933,7 +946,7 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 				next[k] = v
 			}
 			next[ref] = true
-			return transformGeminiSchema(deepCopyJSON(def), defs, next)
+			return transformGeminiSchema(deepCopyJSON(def), defs, next, budget)
 		}
 		// Strip top-level def blocks + unsupported keys.
 		delete(n, "$defs")
@@ -958,7 +971,7 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 			if variants, ok := n[key].([]any); ok {
 				var parts []map[string]any
 				for _, v := range variants {
-					if sub, ok := transformGeminiSchema(v, defs, visited).(map[string]any); ok {
+					if sub, ok := transformGeminiSchema(v, defs, visited, budget).(map[string]any); ok {
 						parts = append(parts, sub)
 					}
 				}
@@ -973,12 +986,12 @@ func transformGeminiSchema(node any, defs map[string]any, visited map[string]boo
 		}
 		// Recurse into remaining children.
 		for k, v := range n {
-			n[k] = transformGeminiSchema(v, defs, visited)
+			n[k] = transformGeminiSchema(v, defs, visited, budget)
 		}
 		return n
 	case []any:
 		for i := range n {
-			n[i] = transformGeminiSchema(n[i], defs, visited)
+			n[i] = transformGeminiSchema(n[i], defs, visited, budget)
 		}
 		return n
 	}

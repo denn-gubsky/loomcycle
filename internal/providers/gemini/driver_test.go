@@ -442,6 +442,16 @@ func TestProbe_PropagatesError(t *testing.T) {
 	}
 }
 
+// doublingRefs is a schema whose 40 definitions each refer twice to the next:
+// small to send, 2^40 schemas once inlined.
+func doublingRefs() string {
+	var b strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&b, `"D%d":{"type":"object","properties":{"a":{"$ref":"#/$defs/D%d"},"b":{"$ref":"#/$defs/D%d"}}},`, i, i+1, i+1)
+	}
+	return `{"type":"object","properties":{"x":{"$ref":"#/$defs/D0"}},"$defs":{` + b.String() + `"D40":{"type":"object"}}}`
+}
+
 // Gemini's function_declarations.parameters is a subset of OpenAPI: a JSON
 // Schema keyword outside it is a 400 INVALID_ARGUMENT for the whole call, where
 // every other provider accepts it silently.
@@ -537,6 +547,8 @@ func TestSanitizeGeminiSchema_RewritesWhatGeminiRefuses(t *testing.T) {
 			  {"type":"object","properties":{"p":{"type":"object","properties":{"ok":{"type":"boolean","const":true},"a":{"type":"string"}},"required":["ok","a"]}}},
 			  {"type":"object","properties":{"p":{"type":"object","properties":{"ok":{"type":"boolean","const":false},"b":{"type":"string"}},"required":["ok","b"]}}}]}`,
 			`{"properties":{"p":{"properties":{"a":{"type":"string"},"b":{"type":"string"},"ok":{"type":"boolean"}},"required":["ok"],"type":"object"}},"type":"object"}`},
+		// A tenant's MCP server could hold the runtime with one tool otherwise.
+		{"what grows without end when inlined passes as it is", doublingRefs(), doublingRefs()},
 		// Gemini then answers with a clear 400; the driver does not hide it.
 		{"what is not JSON passes as it is", `not json`, `not json`},
 		{"so does an empty schema", ``, ``},
