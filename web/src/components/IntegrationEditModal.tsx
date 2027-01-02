@@ -236,15 +236,15 @@ export default function IntegrationEditModal({
   const buildOverlay = (): Record<string, unknown> => {
     switch (kind) {
       case "webhook":
-        return buildWebhookOverlay(webhook, description);
+        return buildWebhookOverlay(webhook);
       case "a2a-server-card":
         return buildServerCardOverlay(serverCard, description);
       case "a2a-agent":
-        return buildA2AAgentOverlay(a2aAgent, description);
+        return buildA2AAgentOverlay(a2aAgent);
       case "memory-backend":
-        return buildMemoryBackendOverlay(memBackend, description);
+        return buildMemoryBackendOverlay(memBackend);
       case "document-source":
-        return buildDocumentSourceOverlay(docSource, description, canDeclareTrust);
+        return buildDocumentSourceOverlay(docSource, canDeclareTrust);
     }
   };
 
@@ -259,9 +259,13 @@ export default function IntegrationEditModal({
     try {
       const substrateKind = KIND_TO_SUBSTRATE[kind];
       const overlay = buildOverlay();
+      // A server card's definition holds its description (buildServerCardOverlay).
+      // The others have no such field and refuse one: for them it is the
+      // version's own note, sent beside the overlay.
+      const note = kind === "a2a-server-card" ? undefined : description.trim();
       let row: DefRow;
       if (mode === "create") {
-        row = await createDef(substrateKind, name.trim(), overlay, promote);
+        row = await createDef(substrateKind, name.trim(), overlay, promote, note);
       } else {
         const parentDefID =
           forkSource?.def_id && !forkSource.def_id.startsWith("static:")
@@ -273,6 +277,7 @@ export default function IntegrationEditModal({
           overlay,
           promote,
           parentDefID,
+          note,
         );
       }
       onSaved(row);
@@ -1049,9 +1054,8 @@ export function validateWebhook(s: WebhookFormState, t: IntegrationEditT = engli
   return null;
 }
 
-export function buildWebhookOverlay(s: WebhookFormState, description: string): Record<string, unknown> {
+export function buildWebhookOverlay(s: WebhookFormState): Record<string, unknown> {
   const ov: Record<string, unknown> = {};
-  if (description.trim()) ov.description = description.trim();
   if (s.enabled) ov.enabled = true;
   ov.delivery = s.delivery;
   if (s.delivery === "spawn") {
@@ -1696,10 +1700,8 @@ function validateA2AAgent(s: A2AAgentFormState, t: IntegrationEditT = englishInt
 
 function buildA2AAgentOverlay(
   s: A2AAgentFormState,
-  description: string,
 ): Record<string, unknown> {
   const ov: Record<string, unknown> = {};
-  if (description.trim()) ov.description = description.trim();
   if (s.reach === "card") {
     ov.agent_card_url = s.agentCardUrl.trim();
   } else {
@@ -1956,10 +1958,8 @@ export function validateMemoryBackend(
 
 export function buildMemoryBackendOverlay(
   s: MemoryBackendFormState,
-  description: string,
 ): Record<string, unknown> {
   const ov: Record<string, unknown> = {};
-  if (description.trim()) ov.description = description.trim();
   ov.kind = s.kind;
   if (s.kind === "remote") {
     const config: Record<string, unknown> = { base_url: s.baseUrl.trim() };
@@ -2127,11 +2127,9 @@ export function validateDocumentSource(
 
 export function buildDocumentSourceOverlay(
   s: DocumentSourceFormState,
-  description: string,
   canDeclareTrust = false,
 ): Record<string, unknown> {
   const ov: Record<string, unknown> = {};
-  if (description.trim()) ov.description = description.trim();
   const config: Record<string, unknown> = { base_url: s.baseUrl.trim() };
   if (s.apiVersion.trim()) config.api_version = s.apiVersion.trim();
   if (s.apiKeyEnv.trim()) config.api_key_env = s.apiKeyEnv.trim();
