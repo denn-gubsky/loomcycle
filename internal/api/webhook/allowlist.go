@@ -56,8 +56,9 @@ func credentialEnv(w config.Webhook, static bool, operatorList, verifies map[str
 //
 // A yaml team's own webhook whose secret env cannot verify it or is unset is
 // reported too. Such a team is written and runs, and that webhook answers 503;
-// but a team that names one of loomcycle's own secrets is not written at all, so
-// unless an older version of it is active its webhooks answer 404.
+// but a team that names one of loomcycle's own secrets is not written at all: its
+// webhooks answer 404, unless a version of it is active already (an older one of
+// the yaml's, or one made over the API), which then goes on.
 //
 // Stored definitions are not here: lookup.UnverifiableWebhooks reads those.
 //
@@ -127,7 +128,7 @@ func UnresolvableStaticSecrets(cfg *config.Config, allow map[string]bool, getenv
 	for name, a := range cfg.TeamWebhookAuths() {
 		_, envName := a.SecretEnv()
 		if config.IsInfraSecretEnv(envName) {
-			warns = append(warns, fmt.Sprintf("team webhook %q: secret env %q is one of loomcycle's own secrets and cannot verify a webhook — the whole team is refused and not written (its last written version, if any, stays)", name, envName))
+			warns = append(warns, fmt.Sprintf("team webhook %q: secret env %q is one of loomcycle's own secrets and cannot verify a webhook — the whole team is refused and not written (the version active now, if any, goes on)", name, envName))
 		} else if err := config.CheckRuntimeWebhookVerifies(a); err != nil {
 			warns = append(warns, fmt.Sprintf("team webhook %q: %v — every delivery 503s", name, err))
 		} else if envName != "" && getenv(envName) == "" {
