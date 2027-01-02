@@ -3932,7 +3932,8 @@ type Volume struct {
 	// every verb on volume:*, so the access rules alone would open it to
 	// every tenant operator; this flag is the operator's own consent per
 	// volume. Refused beside dynamic_root, and on a volume whose path holds
-	// the dynamic root (it would serve every tenant's dynamic volumes).
+	// the dynamic root or is inside it (either would open tenants' dynamic
+	// volumes under a name every tenant shares).
 	Downloads bool `yaml:"downloads"`
 }
 
@@ -6676,10 +6677,13 @@ func validateVolumes(c *Config) error {
 	return validateVolumeDownloads(c, dynamicRootSeen)
 }
 
-// validateVolumeDownloads refuses downloads: true where it would serve the
-// dynamic root's tree: on the dynamic root itself, or on a volume whose path
-// is the dynamic root or above it. Paths are compared resolved, so a
-// symlinked layout is caught too. Run after every path is made absolute.
+// validateVolumeDownloads refuses downloads: true where it would open
+// tenants' dynamic volumes to the download route under a shared name: on the dynamic root itself, and on
+// a volume at, above or inside it (<dynamic_root>/<tenant>/<name> is one
+// tenant's volume). Without downloads a volume inside the dynamic root only
+// warns: an operator may have mapped one on purpose, but the file tools reach
+// it from every tenant's agents. Paths are compared resolved, so a symlinked
+// layout is caught too. Run after every path is made absolute.
 func validateVolumeDownloads(c *Config, dynamicRoot string) error {
 	var dynReal string
 	if dynamicRoot != "" {
@@ -6696,11 +6700,11 @@ func validateVolumeDownloads(c *Config, dynamicRoot string) error {
 	sort.Strings(names)
 	for _, name := range names {
 		v := c.Volumes[name]
-		if !v.Downloads {
-			continue
-		}
 		if v.DynamicRoot {
-			return fmt.Errorf("volumes.%s: downloads: true cannot be set on the dynamic_root volume (it holds every tenant's dynamic volumes)", name)
+			if v.Downloads {
+				return fmt.Errorf("volumes.%s: downloads: true cannot be set on the dynamic_root volume (it holds every tenant's dynamic volumes)", name)
+			}
+			continue
 		}
 		if dynReal == "" {
 			continue
@@ -6709,11 +6713,26 @@ func validateVolumeDownloads(c *Config, dynamicRoot string) error {
 		if err != nil {
 			return fmt.Errorf("volumes.%s: resolve path: %w", name, err)
 		}
-		if rel, err := filepath.Rel(real, dynReal); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		switch holds, inside := PathHolds(real, dynReal), PathHolds(dynReal, real); {
+		case holds && v.Downloads:
 			return fmt.Errorf("volumes.%s: downloads: true cannot be set on a volume whose path holds the dynamic_root volume %q", name, dynamicRoot)
+		case holds:
+			// The file tools fence the dynamic root off through such a volume.
+		case inside && v.Downloads:
+			return fmt.Errorf("volumes.%s: downloads: true cannot be set on a volume whose path is inside the dynamic_root volume %q: it would open one tenant's files to the download route under a name every tenant shares; move it out of that directory", name, dynamicRoot)
+		case inside:
+			c.Warnings = append(c.Warnings, fmt.Sprintf("volumes.%s: path is inside the dynamic_root volume %q, where each tenant's own volumes are kept; "+
+				"a static volume is shared by every tenant, so agents of any tenant bound to it reach those files. Move it out of that directory unless you mean that.", name, dynamicRoot))
 		}
 	}
 	return nil
+}
+
+// PathHolds reports whether dir is p or a directory above it. It compares the
+// text of two clean paths: resolve symlinks first where they matter.
+func PathHolds(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // ResolveAgentModel returns (provider, model, pattern) for the named agent,

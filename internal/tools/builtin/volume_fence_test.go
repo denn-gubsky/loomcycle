@@ -44,13 +44,14 @@ func TestStaticVolumeFence_OnlyForARootAtOrAboveTheDynamicRoot(t *testing.T) {
 }
 
 // The route serves a static volume only with downloads: true, and never the
-// dynamic root or a volume holding it; a name no static entry has is not
-// static (the route looks it up as a dynamic volume).
+// dynamic root, a volume holding it or one inside it; a name no static entry
+// has is not static (the route looks it up as a dynamic volume).
 func TestStaticVolumeDownloads_ServedOnlyWhenOpenAndClearOfTheDynamicRoot(t *testing.T) {
 	top := realDir(t)
 	dyn := filepath.Join(top, "work", "dynamic")
 	sibling := filepath.Join(top, "other")
-	for _, d := range []string{dyn, sibling} {
+	inside := filepath.Join(dyn, "acme", "repo")
+	for _, d := range []string{dyn, sibling, inside} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -60,12 +61,14 @@ func TestStaticVolumeDownloads_ServedOnlyWhenOpenAndClearOfTheDynamicRoot(t *tes
 		"outer":  {Path: top, Downloads: true},
 		"open":   {Path: sibling, Downloads: true},
 		"closed": {Path: sibling},
+		"inside": {Path: inside, Downloads: true},
 	}}
 	for name, want := range map[string][2]bool{
 		"pool":    {true, false},
 		"outer":   {true, false},
 		"open":    {true, true},
 		"closed":  {true, false},
+		"inside":  {true, false},
 		"dynamic": {false, false},
 	} {
 		static, served := StaticVolumeDownloads(cfg, name)
