@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/skillmatch"
@@ -101,7 +102,7 @@ const skillDefInputSchema = `{
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork — when absent, forks the active def of the name, falling back to the static SKILL.md bootstrap)."},
     "overlay": {
       "type": "object",
-      "description": "Skill content + metadata. Fields: body (required string for create/fork), description (string), tools (array). Server-set fields (def_id, version, parent_def_id, created_*, bootstrapped_from_static) are silently ignored if supplied.",
+      "description": "Skill content + metadata. Fields: body (required string for create/fork), description (string), tools (array). Server-set fields (def_id, version, parent_def_id, created_*, bootstrapped_from_static) are silently ignored if supplied. Keys are read as written: a key the definition does not have, a key repeated and a key that matches a field only by ignoring case are refused.",
       "properties": {
         "body":          {"type": "string", "description": "Skill markdown body (required, non-empty)."},
         "description":   {"type": "string", "description": "Skill self-description for discovery."},
@@ -668,6 +669,9 @@ func (s *SkillDef) buildDefinition(name, parentJSON string, overlay json.RawMess
 		}
 	}
 	if len(overlay) > 0 {
+		if err := checkOverlayKeys(overlay, reflect.TypeOf(skillDefOverlay{}), defRowKeys); err != nil {
+			return skillDefOverlay{}, err
+		}
 		var ov skillDefOverlay
 		if err := json.Unmarshal(overlay, &ov); err != nil {
 			return skillDefOverlay{}, fmt.Errorf("parse overlay: %w", err)

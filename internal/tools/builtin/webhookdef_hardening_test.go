@@ -71,20 +71,15 @@ func TestWebhookDefTool_UserTierIsKeptAndChecked(t *testing.T) {
 	}
 }
 
-// An overlay is read as written. A key no field takes, a key repeated, a key
-// matched only by ignoring its case, and a key the server sets are refused,
-// where they were dropped or ignored without a word. A hook's keys in their
-// documented spelling, which the hook type does not tag, still pass.
+// Beside what every kind refuses (TestDefOverlay_IsReadAsWrittenOrRefused), a
+// key the server sets is refused here. A hook's keys in their documented
+// spelling, which the hook type does not tag, still pass.
 func TestWebhookDefTool_AnOverlayIsReadAsWritten(t *testing.T) {
 	tool, ctx, cleanup := webhookDefFixture(t)
 	defer cleanup()
 
 	for _, tc := range []struct{ name, overlay, want string }{
-		{"misspelt", `{` + webhookBase + `,"payload_maping":{"a":"$.a"}}`, `unknown key "payload_maping"`},
 		{"from a newer server", `{` + webhookBase + `,"forward_to":[{"url":"https://example.test"}]}`, `unknown key "forward_to"`},
-		{"case only", `{"enabled":true,"delivery":"spawn","Agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S"}}`, `only by ignoring its case`},
-		{"repeated", `{` + webhookBase + `,"agent":"b"}`, `written twice`},
-		{"nested", `{"enabled":true,"delivery":"spawn","agent":"a","auth":{"signing_secret_env":"LOOMCYCLE_S","token":"x"}}`, `unknown key "token"`},
 		{"server-set", `{` + webhookBase + `,"operator_key_restricted":false}`, `"operator_key_restricted" cannot be set`},
 		{"server-set", `{` + webhookBase + `,"isolated":false}`, `"isolated" cannot be set`},
 	} {

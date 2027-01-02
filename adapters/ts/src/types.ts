@@ -10017,8 +10017,9 @@ export interface ScheduledRunPromptSegment {
 /** The `overlay` of a `scheduleDef` create / fork. On fork, a field the
  *  overlay leaves out keeps the parent's; the credential maps merge key by key.
  *
- *  The `[extra]` tail stays because the server decodes the overlay loosely and
- *  ignores keys it does not know — including the fields it stamps itself
+ *  The `[extra]` tail lets a key a newer server knows through the type. The
+ *  server refuses a key it does not know (servers up to 1.197 dropped it
+ *  without a word) and ignores the fields it stamps itself
  *  (`operator_key_restricted`, `isolated`, `capture_disabled`,
  *  `operator_layer`), which an overlay can neither set nor clear. */
 export interface ScheduleDefOverlay {
@@ -10189,8 +10190,8 @@ export interface WebhookDefSyncResponse {
  *  leaves out keeps the parent's; naming exactly one of `agent` / `channel` /
  *  `team` clears the other two.
  *
- *  The `[extra]` tail stays for now: the server decodes the overlay loosely
- *  and ignores keys it does not know — including the fields it stamps itself
+ *  The `[extra]` tail lets a key a newer server knows through the type. The
+ *  server refuses a key it does not know, and the fields it stamps itself
  *  (`operator_key_restricted`, `isolated`, `capture_disabled`). */
 export interface WebhookDefOverlay {
   /** An overlay can only turn a webhook on; to turn one off, restate it. */

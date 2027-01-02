@@ -54,7 +54,6 @@ describe("buildMemoryBackendOverlay", () => {
   it("emits the config block for a remote backend", () => {
     const ov = buildMemoryBackendOverlay(
       remoteState({ apiVersion: "v1", fallbackOnError: "inprocess" }),
-      "peer B",
     );
     expect(ov.kind).toBe("remote");
     expect(ov.config).toEqual({
@@ -63,16 +62,15 @@ describe("buildMemoryBackendOverlay", () => {
       api_key_env: "LOOMCYCLE_PEER_MEMORY_KEY",
     });
     expect(ov.fallback_on_error).toBe("inprocess");
-    expect(ov.description).toBe("peer B");
   });
 
   it("omits api_version/api_key_env when blank", () => {
-    const ov = buildMemoryBackendOverlay(remoteState({ apiVersion: "", apiKeyEnv: "" }), "");
+    const ov = buildMemoryBackendOverlay(remoteState({ apiVersion: "", apiKeyEnv: "" }));
     expect(ov.config).toEqual({ base_url: "https://peer.example:8787" });
   });
 
   it("writes NO config block for an inprocess backend (back-compat)", () => {
-    const ov = buildMemoryBackendOverlay(initMemoryBackend({ kind: "inprocess" }), "");
+    const ov = buildMemoryBackendOverlay(initMemoryBackend({ kind: "inprocess" }));
     expect(ov.kind).toBe("inprocess");
     expect(ov.config).toBeUndefined();
   });
@@ -144,18 +142,16 @@ describe("initDocumentSource", () => {
 
 describe("buildDocumentSourceOverlay", () => {
   it("always emits config.base_url and omits blank optionals", () => {
-    const ov = buildDocumentSourceOverlay(docState({ apiVersion: "" }), "peer docs");
+    const ov = buildDocumentSourceOverlay(docState({ apiVersion: "" }));
     expect(ov.config).toEqual({
       base_url: "https://peer.example:8787",
       api_key_env: "LOOMCYCLE_PEER_DOC_KEY",
     });
-    expect(ov.description).toBe("peer docs");
     expect(ov.tenancy_strategy).toBeUndefined();
   });
   it("emits tenancy_strategy when set", () => {
     const ov = buildDocumentSourceOverlay(
       docState({ tenancyKind: "key_per_tenant", envPattern: "LOOMCYCLE_{tenant_id}_KEY" }),
-      "",
     );
     expect(ov.tenancy_strategy).toEqual({
       kind: "key_per_tenant",
@@ -170,10 +166,10 @@ describe("document source trust", () => {
     expect(initDocumentSource({ config: { base_url: "https://p" } }).trust).toBe("proposed");
   });
   it("sends the operator's choice", () => {
-    expect(buildDocumentSourceOverlay(docState({ trust: "asserted" }), "", true).trust).toBe("asserted");
+    expect(buildDocumentSourceOverlay(docState({ trust: "asserted" }), true).trust).toBe("asserted");
   });
   it("sends proposed for anyone else, a fork of a trusted source included", () => {
-    expect(buildDocumentSourceOverlay(docState({ trust: "asserted" }), "").trust).toBe("proposed");
+    expect(buildDocumentSourceOverlay(docState({ trust: "asserted" })).trust).toBe("proposed");
   });
 });
 
@@ -222,7 +218,7 @@ describe("webhook form", () => {
     expect(s.authKind).toBe("");
     expect(s.secretSource).toBe("stored");
     expect(validateWebhook(s)).toBeNull();
-    const ov = buildWebhookOverlay(s, "");
+    const ov = buildWebhookOverlay(s);
     expect(ov.provider).toBe("github");
     expect(ov.events).toEqual(["push", "pull_request"]);
     expect(ov.auth).toEqual({ secret: "$cred:hook", previous_secret: "$cred:hook-old" });
@@ -240,25 +236,25 @@ describe("webhook form", () => {
     // removed from the console.
     const s = { ...initWebhook(forgeDef), userBearer: "  " };
     expect(validateWebhook(s)).toBeNull();
-    const ov = buildWebhookOverlay(s, "");
+    const ov = buildWebhookOverlay(s);
     expect("user_bearer" in ov).toBe(true);
     expect(ov.user_bearer).toBe("");
     // A webhook moved off spawn sends it emptied too: channel and team refuse one.
     const ch = { ...s, delivery: "channel" as const, channel: "c" };
-    expect(buildWebhookOverlay(ch, "").user_bearer).toBe("");
+    expect(buildWebhookOverlay(ch).user_bearer).toBe("");
   });
 
   it("leaves auth.kind out when the provider decides it", () => {
     const s = { ...initWebhook({ delivery: "spawn", agent: "a", provider: "gitlab" }), secretSource: "env" as const, bearerTokenEnv: "LOOMCYCLE_GL_TOKEN" };
     expect(validateWebhook(s)).toBeNull();
-    expect(buildWebhookOverlay(s, "").auth).toEqual({ bearer_token_env: "LOOMCYCLE_GL_TOKEN" });
+    expect(buildWebhookOverlay(s).auth).toEqual({ bearer_token_env: "LOOMCYCLE_GL_TOKEN" });
   });
 
   it("keeps a team webhook a team webhook", () => {
     const s = initWebhook({ delivery: "team", team: "pr-review", vars: { repo: "$.repository.full_name" }, auth: { signing_secret_env: "LOOMCYCLE_S" } });
     expect(s.delivery).toBe("team");
     expect(validateWebhook(s)).toBeNull();
-    const ov = buildWebhookOverlay(s, "");
+    const ov = buildWebhookOverlay(s);
     expect(ov.delivery).toBe("team");
     expect(ov.team).toBe("pr-review");
     expect(ov.vars).toEqual({ repo: "$.repository.full_name" });
@@ -275,7 +271,7 @@ describe("webhook form", () => {
     });
     expect(s.delivery).toBe("sync");
     expect(validateWebhook(s)).toBeNull();
-    const ov = buildWebhookOverlay({ ...s, payloadMapping: [] }, "");
+    const ov = buildWebhookOverlay({ ...s, payloadMapping: [] });
     expect(ov.delivery).toBe("sync");
     // author_grant is the server's: the editor never sends it back.
     expect(ov.document_sync).toEqual({ scope: "tenant", under_path: "/kb/handbook", direction: "pull" });

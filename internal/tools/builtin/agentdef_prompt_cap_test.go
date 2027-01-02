@@ -28,10 +28,6 @@ func TestAgentDefTool_APromptCountsOnceTowardTheDefinitionCap(t *testing.T) {
 		"a fork that leaves the prompt alone": {calls: []string{
 			`{"op":"create","name":"long","overlay":{"system_prompt":` + prompt("a", 100_000) + `},"promote":true}`,
 			`{"op":"fork","name":"long","overlay":{"max_tokens":1000}}`}},
-		// A tool entry with hooks makes the decoder write the overlay again
-		// with its keys sorted, so which of the two keys wins changes.
-		"a base under two spellings": {refuse: true, calls: []string{
-			`{"op":"create","name":"long","overlay":{"system_prompt":"p","tools":[{"name":"Read","hooks":{}}],"system_prompt_base":` + prompt("b", 200_000) + `,"SYSTEM_PROMPT_BASE":""}}`}},
 		"a fork over the cap": {refuse: true, calls: []string{
 			`{"op":"create","name":"long","overlay":{"system_prompt":` + prompt("a", 100_000) + `},"promote":true}`,
 			`{"op":"fork","name":"long","overlay":{"system_prompt":` + prompt("b", 129<<10) + `}}`}},

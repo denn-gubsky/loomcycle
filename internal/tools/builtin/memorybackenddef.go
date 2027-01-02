@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -75,7 +76,7 @@ const memoryBackendDefInputSchema = `{
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork — when absent, forks the active def of the name, or bootstraps from a yaml template)."},
     "overlay": {
       "type": "object",
-      "description": "Mutable subset of the memory backend definition for create/fork. Server-set fields are silently ignored if supplied.",
+      "description": "Mutable subset of the memory backend definition for create/fork. Server-set fields are silently ignored if supplied. Keys are read as written: a key the definition does not have, a key repeated and a key that matches a field only by ignoring case are refused.",
       "additionalProperties": true
     },
     "description":   {"type": "string", "description": "Free-text rationale for create/fork."},
@@ -486,6 +487,9 @@ func (s *MemoryBackendDef) buildDefinition(name, parentJSON string, overlay json
 	}
 
 	if len(overlay) > 0 {
+		if err := checkOverlayKeys(overlay, reflect.TypeOf(mergedMemoryBackendDef{}), defRowKeys); err != nil {
+			return mergedMemoryBackendDef{}, err
+		}
 		var ov mergedMemoryBackendDef
 		if err := json.Unmarshal(overlay, &ov); err != nil {
 			return mergedMemoryBackendDef{}, fmt.Errorf("parse overlay: %w", err)

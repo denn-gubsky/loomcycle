@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -62,7 +63,7 @@ const a2aAgentDefInputSchema = `{
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork — when absent, forks the active def of the name, or bootstraps from a yaml template)."},
     "overlay": {
       "type": "object",
-      "description": "Mutable subset of the remote-peer definition for create/fork. Server-set fields are silently ignored if supplied.",
+      "description": "Mutable subset of the remote-peer definition for create/fork. Server-set fields are silently ignored if supplied. Keys are read as written: a key the definition does not have, a key repeated and a key that matches a field only by ignoring case are refused.",
       "additionalProperties": true
     },
     "description":   {"type": "string", "description": "Free-text rationale for create/fork."},
@@ -461,6 +462,9 @@ func (s *A2AAgentDef) buildDefinition(name, parentJSON string, overlay json.RawM
 	}
 
 	if len(overlay) > 0 {
+		if err := checkOverlayKeys(overlay, reflect.TypeOf(mergedA2AAgentDef{}), defRowKeys); err != nil {
+			return mergedA2AAgentDef{}, err
+		}
 		var ov mergedA2AAgentDef
 		if err := json.Unmarshal(overlay, &ov); err != nil {
 			return mergedA2AAgentDef{}, fmt.Errorf("parse overlay: %w", err)

@@ -187,7 +187,7 @@ const agentDefInputSchema = `{
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork — when absent, forks the active def of the name)."},
     "overlay": {
       "type": "object",
-      "description": "Mutable subset of AgentDef for create/fork (snake_case keys). Common fields: provider, model, tier, effort, system_prompt, code_body, tools, skills, providers, models, max_tokens, max_iterations, max_concurrent_children, run_timeout_seconds, memory_scopes, memory_quota_bytes, memory_backend, retry_attempts, max_context_tokens (the INPUT window — on a local model it becomes that agent's own num_ctx; distinct from max_tokens, which caps OUTPUT), internal (marks the agent as maintenance plumbing and keeps its sessions out of the chat surfaces; ONE-WAY — a fork can set it true and cannot clear it). Routing is ONE choice: provider/model pin the agent to a model, tier lets the runtime pick one; in a fork, setting provider or model clears the parent's tier and setting tier clears its provider and model, and an overlay that sets both a pin and a tier is refused. Interactive / multi-agent config also round-trips and is content-identifying: channels ({publish:[...],subscribe:[...]}), evaluation_scopes ([...]), interruption ({enabled,kinds:[...],max_pending}). crypto_scopes ([agent|user|tenant|run]; unset = none) also round-trips but is authority, not content. Immutable / server-set fields (def_id, version, parent_def_id, created_*, bootstrapped_from_static) are silently ignored if supplied.",
+      "description": "Mutable subset of AgentDef for create/fork (snake_case keys). Common fields: provider, model, tier, effort, system_prompt, code_body, tools, skills, providers, models, max_tokens, max_iterations, max_concurrent_children, run_timeout_seconds, memory_scopes, memory_quota_bytes, memory_backend, retry_attempts, max_context_tokens (the INPUT window — on a local model it becomes that agent's own num_ctx; distinct from max_tokens, which caps OUTPUT), internal (marks the agent as maintenance plumbing and keeps its sessions out of the chat surfaces; ONE-WAY — a fork can set it true and cannot clear it). Routing is ONE choice: provider/model pin the agent to a model, tier lets the runtime pick one; in a fork, setting provider or model clears the parent's tier and setting tier clears its provider and model, and an overlay that sets both a pin and a tier is refused. Interactive / multi-agent config also round-trips and is content-identifying: channels ({publish:[...],subscribe:[...]}), evaluation_scopes ([...]), interruption ({enabled,kinds:[...],max_pending}). crypto_scopes ([agent|user|tenant|run]; unset = none) also round-trips but is authority, not content. Immutable / server-set fields (def_id, version, parent_def_id, created_*, bootstrapped_from_static) are silently ignored if supplied. Keys are read as written: a key the definition does not have, a key repeated and a key that matches a field only by ignoring case are refused.",
       "additionalProperties": true
     },
     "description":   {"type": "string", "description": "Free-text rationale for create/fork."},
@@ -636,6 +636,12 @@ func (a *AgentDef) execCreate(ctx context.Context, policy tools.AgentDefPolicyVa
 	if err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
+	// Here and not in gateNewDef, which also judges a team's own agents: those
+	// a fork of the team inherits are stored bodies, and the ones it sends were
+	// judged with the team's overlay (teamgraph.KeyIssues).
+	if err := checkAgentOverlayKeys(in.Overlay); err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
 	def, defJSON, codeAuthor, err := a.gateNewDef(ctx, policy, "create", in.Name, in.Overlay, nil,
 		a.agentCodeWrite("create", tools.RunIdentity(ctx).TenantID, in.Name, ""))
 	if err != nil {
@@ -781,6 +787,9 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	}
 	if err := a.admitOverlayCode(ctx, policy, "fork", tenantID, in.Name, in.Overlay); err != nil {
 		return codeRefusal(ctx, err), nil
+	}
+	if err := checkAgentOverlayKeys(in.Overlay); err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 
 	parentDefID := in.ParentDefID

@@ -26,8 +26,11 @@ import (
 // member activation check and the pointer move that retires the name's other
 // versions — about the name's active pointer and version history again. The
 // thirteenth is a failed read of what the name resolves to now (defSeen),
-// which the pointer move is held to: a team's local agent has no pointer.
-const execCreateRefusals = 13
+// which the pointer move is held to: a team's local agent has no pointer. The
+// fourteenth is an overlay key that would not be read as written
+// (checkAgentOverlayKeys): a local agent's body is judged for that with the
+// team's overlay, and only when it is sent (teamgraph.KeyIssues).
+const execCreateRefusals = 14
 
 // refusalFuncs are the functions that build a refusal's result.
 var refusalFuncs = map[string]bool{

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 )
 
@@ -53,8 +54,13 @@ type LocalBodyKeys map[string]BodyKeys
 
 var (
 	unmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
-	// Local decodes itself by hand, but its keys are exactly its fields'.
-	walkedDespiteUnmarshaler = map[reflect.Type]bool{reflect.TypeOf(Local{}): true}
+	// These decode themselves by hand, but their keys are exactly their
+	// fields'.
+	walkedDespiteUnmarshaler = map[reflect.Type]bool{
+		reflect.TypeOf(Local{}):                    true,
+		reflect.TypeOf(config.AgentWorkspace{}):    true,
+		reflect.TypeOf(config.AgentWorkspaceApp{}): true,
+	}
 
 	rawMessageType = reflect.TypeOf(json.RawMessage(nil))
 	// An inline hook is written as an object but decoded by hand into Entry,

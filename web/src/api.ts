@@ -3061,13 +3061,11 @@ export function createDef(
   name: string,
   overlay: Record<string, unknown>,
   promote: boolean,
+  description?: string,
 ): Promise<DefRow> {
-  return substrateDispatch<DefRow>(kind, {
-    op: "create",
-    name,
-    overlay,
-    promote,
-  });
+  const body: Record<string, unknown> = { op: "create", name, overlay, promote };
+  if (description) body.description = description;
+  return substrateDispatch<DefRow>(kind, body);
 }
 
 export function forkDef(
@@ -3076,6 +3074,7 @@ export function forkDef(
   overlay: Record<string, unknown>,
   promote: boolean,
   parentDefID?: string,
+  description?: string,
 ): Promise<DefRow> {
   const body: Record<string, unknown> = {
     op: "fork",
@@ -3084,6 +3083,7 @@ export function forkDef(
     promote,
   };
   if (parentDefID) body.parent_def_id = parentDefID;
+  if (description) body.description = description;
   return substrateDispatch<DefRow>(kind, body);
 }
 

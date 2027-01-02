@@ -173,6 +173,20 @@ func TestOutboundWebhookDef_UserLevelIsItsOwnNameSpaceAndTakesTheUsersCredential
 	wantOutboundRefused(t, tool, ctx, `{"op":"create","name":"x","user_id":"u1","definition":`+userDef+`}`, "only with level user")
 }
 
+// The definition is the whole argument here, not an overlay, so this kind is
+// not in TestDefOverlay_IsReadAsWrittenOrRefused's table.
+func TestOutboundWebhookDef_IsReadAsWrittenOrRefused(t *testing.T) {
+	tool := outboundFixture(t, nil)
+	for def, want := range map[string]string{
+		`{"url":"https://crm.example.com/in","metod":"PUT"}`:                       `unknown key "metod" — did you mean "method"`,
+		`{"url":"https://crm.example.com/in","send":{"bodi":1}}`:                   `send: unknown key "bodi"`,
+		`{"URL":"https://crm.example.com/in"}`:                                     `Write "url"`,
+		`{"url":"https://crm.example.com/in","timeout_ms":1000,"timeout_ms":2000}`: `"timeout_ms" is written twice`,
+	} {
+		wantOutboundRefused(t, tool, routeOperatorCtx("acme"), `{"op":"create","name":"a","definition":`+def+`}`, want)
+	}
+}
+
 func TestOutboundWebhookDef_AnotherTenantsVersionIsNotFound(t *testing.T) {
 	tool := outboundFixture(t, crmCreds)
 	out := mustOutbound(t, tool, routeOperatorCtx("acme"), `{"op":"create","name":"crm-alerts","definition":`+crmDef+`}`)

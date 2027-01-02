@@ -38,6 +38,11 @@ A fork can also move a variant between routing modes. An overlay with
 `model`. An overlay that sets a pin and a `tier` together is refused.
 `effort` is kept either way.
 
+An overlay is stored as written or refused. A key the definition does
+not have, a key sent twice and a key in the wrong case (`Model`) are
+refused with the key named (`sampling: unknown key "temprature" — did
+you mean "temperature"?`), here and in every other `*Def` tool.
+
 ## Spawning the variant
 
 Use `Agent` with `def_id` pinning so the sub-run uses the fork

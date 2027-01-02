@@ -62,19 +62,20 @@ func TestAgentDef_OperatorAuthoredRoundTrips(t *testing.T) {
 func TestAgentDef_AuthorshipCannotBeClaimedByTheBody(t *testing.T) {
 	tool, base, cleanup := agentDefFixture(t)
 	defer cleanup()
-	// An AGENT's ctx, with an operator-LOOKING agent id and an overlay that
-	// tries to assert authorship directly.
+	// An AGENT's ctx, with an operator-LOOKING agent id. Asserting authorship
+	// in the overlay is no field of a definition.
 	ctx := asAgent(base, "a_operator")
+	wantRefused(t, execDef(t, tool, ctx, createInput("sneaky", `{"tier":"middle","operator_authored":true}`)), "operator_authored in an overlay", `unknown key "operator_authored"`)
 
 	res, _ := tool.Execute(ctx, json.RawMessage(
-		`{"op":"create","name":"sneaky","overlay":{"tier":"middle","operator_authored":true}}`))
+		`{"op":"create","name":"sneaky","overlay":{"tier":"middle"}}`))
 	if res.IsError {
 		t.Fatalf("create: %s", res.Text)
 	}
 	defID, _ := decodeResult(t, res.Text)["def_id"].(string)
 	row, _ := tool.Store.AgentDefGet(ctx, defID)
 	if row.OperatorAuthored {
-		t.Error("a def claimed operator authorship from its own body or agent id — " +
+		t.Error("a def claimed operator authorship from its agent id — " +
 			"authority must come from the ctx alone")
 	}
 }
