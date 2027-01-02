@@ -57,24 +57,62 @@ a yaml team that names one of loomcycle's own secrets is refused as a whole.
 warning per stored webhook definition, and per webhook of a stored team, in any
 tenant, whose variable cannot verify: its name, its tenant, the variable's name
 (never the value) and what to set instead. Past 50 a last line says how many more
-there are. The scan changes nothing. To repair one, fork it **with a token of the
-tenant the warning names** (for the shared tenant, `tenant=""`, a token that has no
-tenant). A fork lands in the tenant of the token that writes it, so with any other
-token it is refused for want of a parent, or writes a version elsewhere, while the
-webhook goes on answering `503`. In the fork:
+there are, or at least how many, when some could not be read. The scan changes
+nothing.
+
+To repair a **webhook definition**, fork it **with a tenant operator's or an admin's
+token of the tenant the warning names**. A fork lands in the tenant of the token
+that writes it. With a token of another tenant it is refused for want of a parent, or
+succeeds and writes a version there, and the webhook goes on answering `503`. In the
+fork:
 
 - set the variable's field to a `LOOMCYCLE_*` variable, or set `auth.secret` to a
   stored credential;
 - a webhook with **`act_as_user`** takes only the `LOOMCYCLE_*` variable, since it
   refuses a stored secret. An **admin** has to write the fork, with an admin
   token of that same tenant and outside a run: a fork by anyone else drops
-  `act_as_user`.
+  `act_as_user`. Minting an admin token switches `LOOMCYCLE_AUTH_TOKEN` off; a
+  `principals:` entry of that tenant with `substrate:admin` does not.
+
+One in the **shared tenant** (`tenant=""`) is forked by admin access that has no
+tenant: a server in open mode, `loomcycle mcp` on stdio with no upstream, or a
+`principals:` entry with `substrate:admin` and no `tenant`. Adding such an entry to a
+server in open mode turns authentication on for every client. `LOOMCYCLE_AUTH_TOKEN`
+has the tenant `default` and a minted token always has one. A fork made with either
+answers only at that tenant's own URL, `/v1/_webhooks/<tenant>/<name>`; the URL with
+no tenant, and those of the other tenants, go on answering `503`. Two other ways need
+no such access:
+
+- declare the webhook in the yaml's `webhooks:` (or put its entry back) and restart.
+  The yaml answers before the stored copy, and its variable may have any name but one
+  of loomcycle's own secrets, with no operator list;
+- if the webhook is no longer wanted, retire the stored version:
+  `{"op": "retire", "def_id": "<def_id>", "retired": true}`. Its deliveries then
+  answer `404`. An admin of any tenant may.
+
+To repair a **team's own webhook**, fork the **team**, with access chosen in the same
+way:
+
+- pass `promote: true`. A team's fork is not promoted otherwise, and the old version
+  stays in force;
+- send **all** of `local.webhooks`, since the list a fork sends replaces the old one.
+  Set the field in `local.webhooks.<name>.auth` of **every** one the log names for the
+  team: a fork that leaves one of them as it was is refused.
+
+It takes effect once the walks running the old version have ended: until then a
+delivery goes to the walk that began to listen first, with the version that walk
+started with. Retiring the old version does not shorten this; those deliveries then
+answer `404`.
+
+A stored team of the shared tenant can also be retired, with the same call, by an admin
+of any tenant.
 
 **Removing an entry from the yaml** leaves the copy the server stored of it. The
 server stores that copy once and does not update it when the yaml changes, so it
 can be older than the entry. It then answers as a runtime definition and is held to
 this rule: if the variable **the stored copy** names is not a `LOOMCYCLE_*` one, it
-answers `503` from then on, and the boot log names it. Retire the copy if the webhook is no longer wanted.
+answers `503` from then on, and the boot log names it. Repair it as any webhook of
+the shared tenant.
 
 For a webhook of the yaml's own `webhooks:` block the receiver authorizes a name
 when **any** of:

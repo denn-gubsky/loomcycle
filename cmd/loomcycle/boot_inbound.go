@@ -193,9 +193,9 @@ func warnUnverifiableWebhooks(ctx context.Context, s lookup.UnverifiableStore, c
 		slog.Warn("webhooks: a stored webhook cannot verify with the variable it names; every delivery answers 503", attrs...)
 	}
 	if more > 0 {
-		slog.Warn("webhooks: more stored webhooks cannot verify with the variable they name", "more", more)
+		slog.Warn("webhooks: more stored webhooks cannot verify with the variable they name", "more", more, "more_is_a_minimum", err != nil)
 	}
 	if err != nil {
-		slog.Error("webhooks: the scan for stored webhooks that cannot verify did not finish (continuing)", "err", err)
+		slog.Error("webhooks: the scan for stored webhooks that cannot verify could not read everything, so some may not be named (continuing)", "err", err)
 	}
 }
