@@ -87,6 +87,9 @@ var errSignatureMismatch = errors.New("signature_mismatch")
 // agent-reachable user_credentials_from_env path deliberately does NOT get this
 // auto-allow (see buildRunInput) — it stays gated on the explicit allowlist.
 //
+// That is a yaml webhook's rule. Any other webhook is held to the narrower one
+// of config.CheckRuntimeWebhookSecretEnv before this (verificationSecrets).
+//
 // getenv is injected (rather than calling os.Getenv directly) so tests can
 // drive the allowlist/unset/empty branches deterministically without
 // mutating process environment.
@@ -139,13 +142,21 @@ func envSecretName(a config.WebhookAuth) string {
 // secret auth names, and while a stored secret is rotated, its previous one
 // too. Each is a secret — never logged.
 //
-// The env form is read through the allowlist gate (resolveSecret). The
+// The env form is read through the allowlist gate (resolveSecret), and unless
+// static (the webhook is the yaml's own `webhooks:` entry) only from a
+// LOOMCYCLE_* variable, whatever the allowlist holds: a definition stored
+// before that rule does not verify either. The
 // stored form is read on each delivery from creds, in tenant: the tenant of
 // whoever wrote the definition, which the authoring check made sure holds
 // it. A previous secret that does not resolve is left out: a rotation ends by
 // deleting it, and leaving it out can only refuse more, never accept more.
-func verificationSecrets(ctx context.Context, a config.WebhookAuth, tenant string, creds CredentialResolver, allowlist map[string]bool, getenv func(string) string, logger *slog.Logger) ([]string, error) {
+func verificationSecrets(ctx context.Context, a config.WebhookAuth, static bool, tenant string, creds CredentialResolver, allowlist map[string]bool, getenv func(string) string, logger *slog.Logger) ([]string, error) {
 	if a.Secret == "" {
+		if !static {
+			if err := config.CheckRuntimeWebhookSecretEnv(a); err != nil {
+				return nil, &authError{verdict: verdictUnresolved, msg: err.Error()}
+			}
+		}
 		v, err := resolveSecret(envSecretName(a), allowlist, getenv)
 		if err != nil {
 			return nil, err

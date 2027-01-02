@@ -74,6 +74,8 @@ func openScopeStore(t *testing.T) store.Store {
 	return st
 }
 
+// newScopeReceiver verifies with WH_SECRET, which a yaml webhook may name, and
+// with LOOMCYCLE_WH_SECRET, which a stored one may too.
 func newScopeReceiver(st store.Store, fr runner.Runner, webhooks map[string]config.Webhook) *Receiver {
 	return New(Deps{
 		Cfg:          &config.Config{Webhooks: webhooks},
@@ -81,7 +83,7 @@ func newScopeReceiver(st store.Store, fr runner.Runner, webhooks map[string]conf
 		Runner:       fr,
 		EnvAllowlist: map[string]bool{"WH_SECRET": true},
 		Now:          fixedClock(time.Unix(1_700_000_000, 0)),
-		Getenv:       mapGetenv(map[string]string{"WH_SECRET": scopeSecret}),
+		Getenv:       mapGetenv(map[string]string{"WH_SECRET": scopeSecret, "LOOMCYCLE_WH_SECRET": scopeSecret}),
 	})
 }
 
@@ -92,7 +94,7 @@ func scopeWebhook(deliveryIDHeader string) config.Webhook {
 		Agent:    "x",
 		Auth: config.WebhookAuth{
 			Kind: "hmac", Header: "X-Hub-Signature-256",
-			SigningSecretEnv: "WH_SECRET", DeliveryIDHeader: deliveryIDHeader,
+			SigningSecretEnv: "LOOMCYCLE_WH_SECRET", DeliveryIDHeader: deliveryIDHeader,
 		},
 	}
 }
@@ -160,7 +162,7 @@ func TestReceiver_SameNamedWebhookInTwoTenants_EachStartsOwnRun(t *testing.T) {
 	for _, tenant := range []string{"acme", "globex"} {
 		def, err := json.Marshal(map[string]any{
 			"enabled": true, "delivery": "spawn", "agent": "x", "tenant_id": tenant,
-			"auth": map[string]any{"kind": "hmac", "header": "X-Hub-Signature-256", "signing_secret_env": "WH_SECRET"},
+			"auth": map[string]any{"kind": "hmac", "header": "X-Hub-Signature-256", "signing_secret_env": "LOOMCYCLE_WH_SECRET"},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -290,7 +292,7 @@ func putWebhookDef(t *testing.T, st store.Store, routeTenant, name string, def m
 func signedSpawnDef(tenant string) map[string]any {
 	return map[string]any{
 		"enabled": true, "delivery": "spawn", "agent": "x", "tenant_id": tenant,
-		"auth": map[string]any{"kind": "hmac", "header": "X-Hub-Signature-256", "signing_secret_env": "WH_SECRET"},
+		"auth": map[string]any{"kind": "hmac", "header": "X-Hub-Signature-256", "signing_secret_env": "LOOMCYCLE_WH_SECRET"},
 	}
 }
 
