@@ -257,7 +257,8 @@ func TestReceiver_ReportsWrongBearersToTheAuthGuard(t *testing.T) {
 // admin's own token there.
 func TestHandleTest_TheCallersOwnTokenIsNoFailure(t *testing.T) {
 	rec, _ := limitReceiver(t, limitSecret)
-	rec.saw = func(s authguard.Sighting) { t.Errorf("reported %+v", s) }
+	var saw []string
+	rec.saw = func(s authguard.Sighting) { saw = append(saw, s.Credential) }
 	body := []byte(`{"a":1}`)
 	for range authguard.FailureLimit + 1 {
 		if w := postFrom(rec, failingAddr, "/v1/_webhooks/tok/test", body, with("admin-token", body)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), verdictRejectedSig) {
@@ -266,6 +267,9 @@ func TestHandleTest_TheCallersOwnTokenIsNoFailure(t *testing.T) {
 	}
 	if w := postFrom(rec, failingAddr, "/v1/_webhooks/tok", body, with("guess", body)); w.Code != http.StatusNotFound {
 		t.Errorf("a failed delivery after them: %d, want 404", w.Code)
+	}
+	if len(saw) != 1 || saw[0] != "guess" {
+		t.Errorf("reported %q, want only the delivery's", saw)
 	}
 }
 
