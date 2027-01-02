@@ -865,6 +865,43 @@ counted per run tree (generated media, ontology proposals) count for the whole
 walk. When the walk ends these are removed; documents, named volumes and
 workspaces are not.
 
+## Limiting how many walks run at once
+
+A team may count its walks in a **walk group**, with a top-level field beside
+`entry`:
+
+```json
+"walk_limit": {"group": "dev"}
+```
+
+An operator makes the group and sets its `max_running` (`PUT /v1/_walk_groups`).
+Every walk of every team of the tenant that names the group counts, however it
+was started, so several teams can share one limit. The version that is promoted
+decides the group: running an older version does not leave it.
+
+- **A start over the limit waits.** The walk gets its `run_id` at once and its
+  run is `queued` with a `queue_position`. Walks start in the order they came,
+  each as one before it ends. `admission: "reject"` refuses instead.
+- **It starts as it was asked to.** It runs the version the call resolved to. A
+  board chunk's status, the retired mark and the starter's access are read
+  again when its turn comes; if the start is refused then, the walk ends
+  `failed` and the next one is tried.
+- **A walk held for a person keeps its place**, as does one paused with the
+  runtime.
+- **A walk another walk waits for does not queue.** A member that runs a helper
+  team of the same group and waits for it gets it at once, over the limit if
+  need be: waiting could never end. Started with `mode: "detach"`, it queues.
+- **One walk per board chunk.** In a group, a start on a `board_chunk_id` that
+  a walk of the group is already on is answered with that walk.
+- **A restart** keeps the waiting walks that were started detached from outside
+  a run. Those started inside an agent's run, or with a credential of the call,
+  end `failed` with `stop_reason: "queue_lost"`; start them again.
+- **A subscription does not queue.** Its message stays on the channel until
+  there is room.
+
+A place in a group is not a run slot: once started, the walk's agents are
+admitted as any run is (`help(topic="fairness")`).
+
 ## Running a team in poll mode
 
 `TeamDef op=run` waits for the walk by default: your call returns its whole
