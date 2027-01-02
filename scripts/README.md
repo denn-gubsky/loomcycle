@@ -212,6 +212,41 @@ cache. The Web UI half runs the Vite build once more into a scratch directory
 with Vite's `build.license` notice turned on, so `internal/webui/dist` stays
 exactly what the binary embeds.
 
+## `testaudit` — what a package's tests are worth
+
+Run by hand when consolidating or speeding up Go tests, never in CI: it builds
+and runs the package's tests once per mutant.
+
+```sh
+go run ./scripts/testaudit clones internal/resolve
+go run ./scripts/testaudit audit -sample 200 internal/resolve
+go run ./scripts/testaudit compare -before "$(git merge-base origin/main HEAD)" internal/resolve
+```
+
+- `clones` lists groups of tests that are near copies, with file and line:
+  candidates for the rows of one table. `-min` (0.7) is how alike they must be.
+- `audit` lists each test with its time, slowest first, and how many mutants it
+  catches; the tests that catch none; and the mutants no test catches.
+- `compare` tries the same mutants against the tests of another tree and
+  against the current ones, uncommitted edits included, and exits non-zero if
+  any mutant was caught before and is not now. `-before` is a checkout or a git
+  ref (checked out in a temporary worktree, removed at the end and on Ctrl-C).
+  It refuses when the package's product code differs between the two.
+
+A mutant is a copy of one product file with one small change: a condition that
+always or never holds, a shifted comparison, a call or assignment switched off. It is given to `go test`
+as an overlay, so the tree is not written to. A mutant that hangs or panics
+counts as caught, by the tests that do so in a process of their own. Tests that
+fail, skip or are flaky on unchanged code are named and left out. Nested modules
+work the same way as the root one.
+
+`-sample N` limits the covered mutants tried (`compare` tries all by default),
+`-run REGEX` the tests, `-parallel N` (4) the builds and runs at once.
+
+The mutants model few kinds of mistake (the package comment lists what is
+missing). So a test that catches none is not proven useless, and two tests with
+equal coverage may assert different things: read a test before deleting it.
+
 ## `webui-bundle` — releasing a Web UI bundle
 
 The Web UI can ship without a new binary (RFC FE). A server keeps the UI it was
