@@ -107,7 +107,7 @@ These rules apply to every interaction with this repo. Violations are bugs even 
   - One rule, one test: cases that differ only in their input are rows of one table, each naming the reason it expects, not copies of a test. Before adding a test, look for the table it belongs in. A refusal row checks *why* it was refused, in words that are not in the test's own name (`t.TempDir()` contains that name).
   - Get a store from `teststore.Open` (`teststore.SQLite` only when the test reads the file itself) and SQL Memory from `sqlmemtest.New`. Only a test of migrations, upgrades or opening calls the backend's `Open`: that replays every migration.
   - A test must also pass on Postgres: compare stored JSON by value, not as text, and do not rely on row order the query does not ask for.
-  - Wait for a condition, not for a time. Where time itself is the subject, make the interval a field the test sets, or use `testing/synctest`.
+  - Wait for a condition, not for a time. Where time itself is the subject, make the interval a field the test sets, or use `testing/synctest`. In a synctest bubble call `teststore.OnFakeClock(t)` before opening a store, and use no real connection (`onFakeClock` and `memoryServer` in `internal/api/http` do both).
   - A log buffer that a background goroutine may write to needs a lock.
   - A test that walks the whole repository goes in `internal/archtest`, never in a slow package: it makes every change select that package.
   - `go run ./scripts/testaudit` lists near-copies and shows which mutations of the product code a package's tests catch. Use `compare` when you merge or delete tests.
