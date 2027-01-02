@@ -25,7 +25,7 @@ func TestRunMetadata_TheSingleRunReadReturnsIt(t *testing.T) {
 	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
 
 	gate <- struct{}{}
-	status, body := postKeyedRun(t, ts.URL, `{"agent":"r","agent_id":"a_meta","metadata":{"project":"p-7","nested":{"n":3}},"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`)
+	status, body := postKeyedRun(t, ts, `{"agent":"r","agent_id":"a_meta","metadata":{"project":"p-7","nested":{"n":3}},"segments":[{"role":"user","content":[{"type":"trusted-text","text":"go"}]}]}`)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, body %s", status, body)
 	}
@@ -65,7 +65,7 @@ func TestRunMetadata_TheSingleRunReadReturnsIt(t *testing.T) {
 			var got struct {
 				Metadata json.RawMessage `json:"metadata"`
 			}
-			if err := json.Unmarshal(spec, &got); err != nil || string(got.Metadata) != want {
+			if err := json.Unmarshal(spec, &got); err != nil || canonJSON(t, got.Metadata) != want {
 				t.Errorf("%s, %s: metadata = %s (err %v), want %s", agentID, surface, got.Metadata, err, want)
 			}
 			if strings.Contains(string(spec), "anyone's text") {

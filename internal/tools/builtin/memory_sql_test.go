@@ -8,6 +8,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -21,8 +22,7 @@ func sqlMemoryFixture(t *testing.T) (*Memory, *sqlmem.Manager, context.Context, 
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
-	mgr, err := sqlmem.New(sqlmem.Config{
-		NoFlush:            true,
+	mgr, err := sqlmemtest.New(sqlmem.Config{
 		Root:               t.TempDir(),
 		StatementTimeoutMS: 30000,
 		MaxRows:            10000,

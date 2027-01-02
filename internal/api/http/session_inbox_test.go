@@ -100,71 +100,73 @@ func (s *replicaStampStore) RunsForSession(ctx context.Context, sessionID string
 // The run that continues the chat attaches the same inbox before it keeps
 // anything, and the inbox route serves the file for either run.
 func TestSessionInbox_AChatsFileSurvivesTheIdleEndAndTheNextRunOfTheChatHasIt(t *testing.T) {
-	g := newGoldenServer(t, goldenOpts{})
-	dynRoot, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := g.srv.cfg()
-	cfg.Volumes = map[string]config.Volume{"pool": {Path: dynRoot, Mode: "rw", DynamicRoot: true}}
-	cfg.Env.InteractiveIdleTimeout = time.Second
-
-	r := g.post("/v1/runs", goldenRunBody("term", "first turn", `"interactive":true`))
-	_, runID, sid := r.ids(t)
-	r.until(t, "awaiting_input", 1)
-	put, err := g.srv.PutInboxFile(context.Background(), connector.InboxPutRequest{
-		RunID: runID, Name: "passport.pdf", MediaType: "application/pdf", Body: bytes.NewReader(chatPDF), Size: int64(len(chatPDF)),
-	})
-	if err != nil {
-		t.Fatalf("put: %v", err)
-	}
-	r.until(t, "done", 1)
-	r.drain(t)
-	if run := waitRunStatus(t, g.st, runID, store.RunCompleted); run.StopReason != loop.StopReasonIdleTimeout {
-		t.Fatalf("stop reason %q, want the idle end", run.StopReason)
-	}
-	// The end's purge drops the tree's set last; once it is gone the end has
-	// done everything it does to the tree.
-	deadline := time.Now().Add(3 * time.Second)
-	for _, _, live := g.srv.treeSets.live(runID); live; _, _, live = g.srv.treeSets.live(runID) {
-		if time.Now().After(deadline) {
-			t.Fatal("the ended run's tree was never let go")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	rel := strings.TrimPrefix(put.Ref, "volume:inbox:")
-	onDisk := filepath.Join(inbox.Path(dynRoot, runID, sid), filepath.FromSlash(rel))
-	if got, err := os.ReadFile(onDisk); err != nil || !bytes.Equal(got, chatPDF) {
-		t.Fatalf("the chat's file after the idle end: %v (%q)", err, got)
-	}
-
-	next := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("what was in that file?", `"interactive":true`))
-	agentID, nextRun, _ := next.ids(t)
-	next.until(t, "awaiting_input", 1)
-	set, _, live := g.srv.treeSets.live(nextRun)
-	if !live {
-		t.Fatal("the continued run's tree is not live")
-	}
-	if ref, ok := set.Get(inbox.Name); !ok || ref.Root != inbox.Path(dynRoot, nextRun, sid) {
-		t.Fatalf("the continued run's inbox = %+v (attached %v), want the chat's", ref, ok)
-	}
-	for _, id := range []string{runID, nextRun} {
-		resp, err := http.Get(g.ts.URL + inboxURL(id, rel))
+	onFakeClock(t, func(t *testing.T) {
+		g := newGoldenServer(t, goldenOpts{})
+		dynRoot, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, chatPDF) {
-			t.Errorf("GET the chat's file by run %s = %d %q", id, resp.StatusCode, body)
+		cfg := g.srv.cfg()
+		cfg.Volumes = map[string]config.Volume{"pool": {Path: dynRoot, Mode: "rw", DynamicRoot: true}}
+		cfg.Env.InteractiveIdleTimeout = time.Second
+
+		r := g.post("/v1/runs", goldenRunBody("term", "first turn", `"interactive":true`))
+		_, runID, sid := r.ids(t)
+		r.until(t, "awaiting_input", 1)
+		put, err := g.srv.PutInboxFile(context.Background(), connector.InboxPutRequest{
+			RunID: runID, Name: "passport.pdf", MediaType: "application/pdf", Body: bytes.NewReader(chatPDF), Size: int64(len(chatPDF)),
+		})
+		if err != nil {
+			t.Fatalf("put: %v", err)
 		}
-	}
-	g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
-	next.drain(t)
-	waitRunStatus(t, g.st, nextRun, store.RunCancelled)
-	if _, err := os.Stat(onDisk); err != nil {
-		t.Errorf("a cancel of the chat's run removed its file: %v", err)
-	}
+		r.until(t, "done", 1)
+		r.drain(t)
+		if run := waitRunStatus(t, g.st, runID, store.RunCompleted); run.StopReason != loop.StopReasonIdleTimeout {
+			t.Fatalf("stop reason %q, want the idle end", run.StopReason)
+		}
+		// The end's purge drops the tree's set last; once it is gone the end has
+		// done everything it does to the tree.
+		deadline := time.Now().Add(3 * time.Second)
+		for _, _, live := g.srv.treeSets.live(runID); live; _, _, live = g.srv.treeSets.live(runID) {
+			if time.Now().After(deadline) {
+				t.Fatal("the ended run's tree was never let go")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		rel := strings.TrimPrefix(put.Ref, "volume:inbox:")
+		onDisk := filepath.Join(inbox.Path(dynRoot, runID, sid), filepath.FromSlash(rel))
+		if got, err := os.ReadFile(onDisk); err != nil || !bytes.Equal(got, chatPDF) {
+			t.Fatalf("the chat's file after the idle end: %v (%q)", err, got)
+		}
+
+		next := g.post("/v1/sessions/"+sid+"/messages", goldenMsgBody("what was in that file?", `"interactive":true`))
+		agentID, nextRun, _ := next.ids(t)
+		next.until(t, "awaiting_input", 1)
+		set, _, live := g.srv.treeSets.live(nextRun)
+		if !live {
+			t.Fatal("the continued run's tree is not live")
+		}
+		if ref, ok := set.Get(inbox.Name); !ok || ref.Root != inbox.Path(dynRoot, nextRun, sid) {
+			t.Fatalf("the continued run's inbox = %+v (attached %v), want the chat's", ref, ok)
+		}
+		for _, id := range []string{runID, nextRun} {
+			resp, err := g.ts.Client().Get(g.ts.URL + inboxURL(id, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK || !bytes.Equal(body, chatPDF) {
+				t.Errorf("GET the chat's file by run %s = %d %q", id, resp.StatusCode, body)
+			}
+		}
+		g.post("/v1/agents/"+agentID+"/cancel", "").drain(t)
+		next.drain(t)
+		waitRunStatus(t, g.st, nextRun, store.RunCancelled)
+		if _, err := os.Stat(onDisk); err != nil {
+			t.Errorf("a cancel of the chat's run removed its file: %v", err)
+		}
+	})
 }
 
 // A one-shot run keeps its tree's own inbox, and its end removes it.

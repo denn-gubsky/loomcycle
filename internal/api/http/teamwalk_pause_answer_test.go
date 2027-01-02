@@ -36,7 +36,7 @@ func TestTeamDefRun_ABreakpointIsAnsweredWithATypedAction(t *testing.T) {
 	p := row.WalkPause
 	if p == nil || p.Type != store.WalkPauseBreakpoint || p.Team != "wave" || p.State != "wave" || p.StateVisit != 1 ||
 		p.WaveID == "" || p.WaveSize != 1 || p.Pending != 1 || len(p.Prompts) != 1 ||
-		p.Prompts[0].Agent != "writer" || !strings.Contains(p.Prompts[0].Message, `"task":"write"`) {
+		p.Prompts[0].Agent != "writer" || countJSON(t, p.Prompts[0].Message, `{"task":"write"}`) != 1 {
 		b, _ := json.Marshal(p)
 		t.Fatalf("walk_pause = %s, want the wave's one pending prompt", b)
 	}

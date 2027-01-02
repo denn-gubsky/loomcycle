@@ -85,8 +85,7 @@ func subCapServerWith(t *testing.T, limit int, mid [][]providers.Event, top [][]
 	srv.tools = append(srv.tools, td)
 	srv.SetTeamDefTool(td)
 	seedTenantTeam(t, srv.store, "", "pair", strings.ReplaceAll(pollWalkTeam, `"worker"`, `"leaf"`))
-	ts := httptest.NewServer(srv.Mux())
-	t.Cleanup(ts.Close)
+	ts := memoryServer(t, srv.Mux())
 	t.Cleanup(func() { cancelAllRuns(srv) })
 	return srv, ts, meter
 }
@@ -160,51 +159,53 @@ func TestSubRunCap_ThreeLevelsFinishWithOneSlot(t *testing.T) {
 // Over the cap sub-agents wait and are told why; none is refused, and the time
 // waited is not taken from their timeout_ms.
 func TestSubRunCap_ExcessWaitsAndTheTimeoutDoesNotRun(t *testing.T) {
-	const children = 8
-	spawns := make([]string, children)
-	for i := range spawns {
-		spawns[i] = fmt.Sprintf(`{"name":"leaf","prompt":"%d","timeout_ms":600}`, i)
-	}
-	srv, ts, meter := subCapServer(t, 1, nil, [][]providers.Event{
-		agentCall("t1", `{"op":"parallel_spawn","spawns":[`+strings.Join(spawns, ",")+`]}`), answer("top ok")})
-	holder := &concurrency.RunSlot{}
-	endHolder := srv.subRuns.StartSubRun(holder, "other", "u")
-	if err := holder.Reclaim(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		time.Sleep(900 * time.Millisecond) // longer than any child's timeout_ms
-		endHolder()
-	}()
-	if body := finishes(t, ts, "fan"); !strings.Contains(body, "top ok") {
-		t.Fatalf("not finished:\n%s", body)
-	}
-	if peak := meter.peakInFlight(); peak != 1 {
-		t.Errorf("%d at once under a cap of 1", peak)
-	}
-	runs, err := srv.store.ListRunsByParentAgentID(context.Background(), "fan")
-	if err != nil || len(runs) != children {
-		t.Fatalf("%d children, %v", len(runs), err)
-	}
-	queued := 0
-	for _, r := range runs {
-		if r.Status != store.RunCompleted {
-			t.Errorf("child %s ended %s: %s", r.ID, r.Status, r.ErrorMsg)
+	onFakeClock(t, func(t *testing.T) {
+		const children = 8
+		spawns := make([]string, children)
+		for i := range spawns {
+			spawns[i] = fmt.Sprintf(`{"name":"leaf","prompt":"%d","timeout_ms":600}`, i)
 		}
-		evs, err := srv.store.GetRunEventsSince(context.Background(), r.ID, 0, 500)
-		if err != nil {
+		srv, ts, meter := subCapServer(t, 1, nil, [][]providers.Event{
+			agentCall("t1", `{"op":"parallel_spawn","spawns":[`+strings.Join(spawns, ",")+`]}`), answer("top ok")})
+		holder := &concurrency.RunSlot{}
+		endHolder := srv.subRuns.StartSubRun(holder, "other", "u")
+		if err := holder.Reclaim(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		for _, ev := range evs {
-			if strings.Contains(string(ev.Payload), `"reason":"sub_run_cap"`) {
-				queued++
+		go func() {
+			time.Sleep(900 * time.Millisecond) // longer than any child's timeout_ms
+			endHolder()
+		}()
+		if body := finishes(t, ts, "fan"); !strings.Contains(body, "top ok") {
+			t.Fatalf("not finished:\n%s", body)
+		}
+		if peak := meter.peakInFlight(); peak != 1 {
+			t.Errorf("%d at once under a cap of 1", peak)
+		}
+		runs, err := srv.store.ListRunsByParentAgentID(context.Background(), "fan")
+		if err != nil || len(runs) != children {
+			t.Fatalf("%d children, %v", len(runs), err)
+		}
+		queued := 0
+		for _, r := range runs {
+			if r.Status != store.RunCompleted {
+				t.Errorf("child %s ended %s: %s", r.ID, r.Status, r.ErrorMsg)
+			}
+			evs, err := srv.store.GetRunEventsSince(context.Background(), r.ID, 0, 500)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, ev := range evs {
+				if strings.Contains(string(ev.Payload), `"reason":"sub_run_cap"`) {
+					queued++
+				}
 			}
 		}
-	}
-	if queued < children-1 {
-		t.Errorf("%d of %d children say they waited for a sub-run slot", queued, children)
-	}
-	subRunsIdle(t, srv)
+		if queued < children-1 {
+			t.Errorf("%d of %d children say they waited for a sub-run slot", queued, children)
+		}
+		subRunsIdle(t, srv)
+	})
 }
 
 // With no cap a sub-agent holds no slot of its own.

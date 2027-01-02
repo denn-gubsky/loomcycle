@@ -129,7 +129,15 @@ research, …).
   A person sees the walks they started. A rule `allow read walk:project/p-17`
   also shows them colleagues' walks with that label, in the listing, in run
   reads and on the stream, as rows marked `content: "withheld"`: no result, spec, draft, error or
-  held answer, and no right to act on the run.
+  held answer, and no right to act on the run. `open` instead of `read` also
+  shows what was said (input, answers, transcript, event stream, step answers), each read
+  recorded in the audit log, and still gives no right to act.
+- **What happened at each step.** `GET /v1/walks/{walk_id}/steps` lists a walk's
+  steps in the order they ended, while it runs and after: the state, its
+  `outcome` (`done`, `failed`, `cancelled`, `skipped`), the transition taken,
+  where it led, and the runs it started with their answers. Each step is also a
+  `team_step` event on the walk's run, without answers. `recorded: "none"` is a
+  walk from a server that kept no steps.
 - **What a walk cost.** `"parent_context": {"function_key": "app:project:alpha"}`
   on `op=run` books the whole walk under that key: every model call in it, a
   member's sub-agents included. Read it with `GET /v1/_usage?group_by=function_key`.
@@ -864,6 +872,44 @@ ephemeral volumes, one file inbox and run-scope SQL Memory, and the limits
 counted per run tree (generated media, ontology proposals) count for the whole
 walk. When the walk ends these are removed; documents, named volumes and
 workspaces are not.
+
+## Limiting how many walks run at once
+
+A team may count its walks in a **walk group**, with a top-level field beside
+`entry`:
+
+```json
+"walk_limit": {"group": "dev"}
+```
+
+An operator makes the group and sets its `max_running` (`PUT /v1/_walk_groups`, or the MCP tool
+`walk_group`).
+Every walk of every team of the tenant that names the group counts, however it
+was started, so several teams can share one limit. The version that is promoted
+decides the group: running an older version does not leave it.
+
+- **A start over the limit waits.** The walk gets its `run_id` at once and its
+  run is `queued` with a `queue_position`. Walks start in the order they came,
+  each as one before it ends. `admission: "reject"` refuses instead.
+- **It starts as it was asked to.** It runs the version the call resolved to. A
+  board chunk's status, the retired mark and the starter's access are read
+  again when its turn comes; if the start is refused then, the walk ends
+  `failed` and the next one is tried.
+- **A walk held for a person keeps its place**, as does one paused with the
+  runtime.
+- **A walk another walk waits for does not queue.** A member that runs a helper
+  team of the same group and waits for it gets it at once, over the limit if
+  need be: waiting could never end. Started with `mode: "detach"`, it queues.
+- **One walk per board chunk.** In a group, a start on a `board_chunk_id` that
+  a walk of the group is already on is answered with that walk.
+- **A restart** keeps the waiting walks that were started detached from outside
+  a run. Those started inside an agent's run, or with a credential of the call,
+  end `failed` with `stop_reason: "queue_lost"`; start them again.
+- **A subscription does not queue.** Its message stays on the channel until
+  there is room.
+
+A place in a group is not a run slot: once started, the walk's agents are
+admitted as any run is (`help(topic="fairness")`).
 
 ## Running a team in poll mode
 

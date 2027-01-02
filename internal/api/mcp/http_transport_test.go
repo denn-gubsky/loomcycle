@@ -832,6 +832,10 @@ func (m *httpMockConnector) TenantTelemetry(context.Context, connector.TenantTel
 	return connector.TenantTelemetryResult{}, nil
 }
 
+func (m *httpMockConnector) WalkGroup(context.Context, connector.WalkGroupRequest) (connector.WalkGroupResult, error) {
+	return connector.WalkGroupResult{}, nil
+}
+
 func (m *httpMockConnector) RetentionOverride(context.Context, connector.RetentionOverrideRequest) (connector.RetentionOverrideResult, error) {
 	return connector.RetentionOverrideResult{}, nil
 }

@@ -418,6 +418,7 @@ type SessionFilter struct {
 	// everything a subject owns (erasure, the directory's count) must see them:
 	// a draft holds the subject's prompt.
 	IncludeConfigured bool
+	ListPage
 }
 
 // SessionSummary is one row of ListSessions: a chat's metadata plus aggregates
@@ -729,6 +730,7 @@ type EventFilter struct {
 	// owning session belongs to that user: a member's audit view holds only its
 	// own conversations. Same JOIN as TenantID. Empty = every user.
 	UserID string
+	ListPage
 }
 
 // Event is one streamed datum, persisted append-only. Payload is the JSON
@@ -1985,6 +1987,7 @@ type Store interface {
 	EventStore
 	UsageStore
 	TokenLimitStore
+	WalkGroupStore
 	RetentionStore
 	UserStore
 	SubjectTraceStore
@@ -2143,10 +2146,15 @@ type SessionStore interface {
 	// LastActivity is the max of the runs' started/completed times (falling
 	// back to the session's created_at when it has no runs); Status is derived
 	// (running if any run is active, else the latest run's status). Ordered
-	// pinned-first then LastActivity DESC. Returns the page rows AND the total
-	// match count for offset pagination, mirroring ListEvents. Empty TenantID =
-	// all tenants (the HTTP layer gates the cross-tenant view to admins).
+	// pinned-first then LastActivity DESC then id. Returns the page rows and the
+	// match count, both as the filter's ListPage says. Empty TenantID = all
+	// tenants (the HTTP layer gates the cross-tenant view to admins).
 	ListSessions(ctx context.Context, filter SessionFilter, limit, offset int) ([]SessionSummary, int64, error)
+
+	// SubjectSessionIDs walks every session of one user by id, drafts and
+	// archived chats included: up to limit ids above after. A session keeps its
+	// place in this order, so the walk misses none that becomes active meanwhile.
+	SubjectSessionIDs(ctx context.Context, tenantID, userID, after string, limit int) ([]string, error)
 
 	// SetSessionMeta applies a partial metadata update to a session (RFC BE).
 	// Only the non-nil fields of the patch are written; the rest are left
@@ -2533,6 +2541,9 @@ type PendingRunStore interface {
 	// each row as it is read, with the run's ID and its Input only; its error
 	// ends the read and is returned.
 	ListQueuedRuns(ctx context.Context, replicaID string, startedBefore time.Time, check ...func(QueuedRun) error) ([]QueuedRun, error)
+	// GetQueuedRun returns one queued run with its stored request;
+	// ErrRunNotQueued when it is no longer queued, *ErrNotFound for none.
+	GetQueuedRun(ctx context.Context, runID string) (QueuedRun, error)
 	// FailQueuedRun fails a queued run a restart cannot start again: reason is
 	// the error recorded, stop_reason "restarted", and its idempotency keys
 	// are released so a caller's retry runs the work. ErrRunNotQueued when the
@@ -3646,6 +3657,11 @@ type MemoryStore interface {
 	// MemoryPreviousGet reads a key's previous value. *ErrNotFound when there
 	// is none or it has expired.
 	MemoryPreviousGet(ctx context.Context, tenantID string, scope MemoryScope, scopeID, key string) (MemoryPrevious, error)
+
+	// MemorySameValue reports whether a set of b over a stored a writes the
+	// value already stored, and so moves nothing: by JSON value where the
+	// backend keeps JSONB, by text where it keeps text.
+	MemorySameValue(ctx context.Context, a, b json.RawMessage) (bool, error)
 
 	// MemoryRestorePrevious swaps a key's previous value back in, in one
 	// transaction: the previous value becomes the live row with its own expiry,

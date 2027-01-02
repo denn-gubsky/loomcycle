@@ -130,6 +130,66 @@ func TestKeyFeedback_SnapshotForShowsTheCallersKey(t *testing.T) {
 	}
 }
 
+// The server looks up whose key a run uses only for a provider that has
+// feedback, so a missed one resolves the run as if nothing had failed.
+func TestHasFeedback_AnyKeysLiveFailureOnThatProvider(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mark func(r *Resolver)
+		want bool
+	}{
+		"nothing failed":                    {func(*Resolver) {}, false},
+		"the operator's key stalled":        {func(r *Resolver) { r.MarkStalled("p", "m-1", "boom") }, true},
+		"the operator's key cools down":     {func(r *Resolver) { r.MarkRateLimited("p", "m-1", time.Minute) }, true},
+		"the operator's cooldown ran out":   {func(r *Resolver) { r.MarkRateLimited("p", "m-1", time.Nanosecond) }, false},
+		"a tenant's key stalled":            {func(r *Resolver) { r.MarkStalledFor("a", "p", "m-1", "boom") }, true},
+		"a tenant's key cools down":         {func(r *Resolver) { r.MarkRateLimitedFor("a", "p", "m-1", time.Minute) }, true},
+		"a tenant's key on another":         {func(r *Resolver) { r.MarkStalledFor("a", "q", "m-1", "boom") }, false},
+		"the operator's success cleared it": {func(r *Resolver) { r.MarkStalled("p", "m-1", "boom"); r.ClearStallFor("", "p", "m-1") }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := keyFeedbackResolver()
+			tc.mark(r)
+			time.Sleep(time.Microsecond) // past the nanosecond cooldown
+			if got := r.HasFeedback("p"); got != tc.want {
+				t.Errorf("HasFeedback = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if keyFeedbackResolver().HasFeedback("unknown") {
+		t.Error("a provider nobody registered has feedback")
+	}
+}
+
+// A provider that names no wait still cools the tenant's key for the default.
+func TestKeyFeedback_ACooldownWithNoWaitTakesTheDefault(t *testing.T) {
+	r := keyFeedbackResolver()
+	before := time.Now()
+	r.MarkRateLimitedFor("a", "p", "m-1", 0)
+	st := r.SnapshotFor(map[string]string{"p": "a"})["p"].Models["m-1"]
+	if !st.RateLimited || st.RateLimitedUntil.Before(before.Add(defaultRateLimitCooldown)) {
+		t.Errorf("own view = %+v, want a cooldown of %s", st, defaultRateLimitCooldown)
+	}
+}
+
+// A tenant's own provider shares nothing with the operator's of the same id:
+// neither its model list nor what other tenants met on theirs.
+func TestSnapshotFor_ATenantsOwnProviderShowsOnlyItsOwnCalls(t *testing.T) {
+	r := keyFeedbackResolver()
+	r.MarkStalledFor(OwnProviderOwner("acme"), "p", "mine", "boom")
+	r.MarkStalledFor(OwnProviderOwner("globex"), "p", "theirs", "boom")
+	r.MarkStalledFor(OwnProviderOwner("acme"), "q", "elsewhere", "boom")
+	p := r.SnapshotFor(map[string]string{"p": OwnProviderOwner("acme")})["p"]
+	if p.Excluded || !p.Reachable || !p.OwnKeyOnly {
+		t.Errorf("availability = %+v, want usable on its own key only", p)
+	}
+	if len(p.Models) != 1 || !p.Models["mine"].Stalled {
+		t.Errorf("models = %+v, want only the model acme itself called", p.Models)
+	}
+	if op := r.SnapshotFor(map[string]string{"p": ""})["p"]; op.OwnKeyOnly || !op.Models["m-1"].Listed {
+		t.Errorf("with the operator's key = %+v, want the operator's own view", op)
+	}
+}
+
 // A provider the operator has no key for serves a run with its own key, and is
 // excluded for every other.
 func TestOwnKeyOnly_ServesOnlyARunWithItsOwnKey(t *testing.T) {

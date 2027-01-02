@@ -331,6 +331,8 @@ export const system: Translations<typeof en> = {
     many: "{count} подій",
     other: "{count} події",
   },
+  "system.audit.eventCountCapped": "понад {count} подій",
+  "system.audit.pageOnly": "сторінка {page}",
   "system.audit.page": "сторінка {page} з {pages}",
   "system.audit.about":
     "Сюди потрапляє кожна подія, яку записує запуск: текст моделі, виклики інструментів та їхні результати, використання, помилки, резервні варіанти, розширення списку хостів і трафік каналів. Відфільтруйте за типом або часом ліворуч і виберіть подію, щоб побачити її дані.",

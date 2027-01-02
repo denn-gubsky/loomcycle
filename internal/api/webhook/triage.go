@@ -295,7 +295,7 @@ func (rec *Receiver) handleTest(w http.ResponseWriter, r *http.Request) {
 	//    so the preview matches exactly what a delivery would produce, then
 	//    project ONLY the non-sensitive fields — credential VALUES are
 	//    dropped, keys retained.
-	in := buildRunInput(name, wd, proj, rec.envAllowlist, rec.getenv, rec.logger)
+	in := buildRunInput(name, wd, proj, credentialEnv(wd, owner.Static, rec.credentialEnvList, rec.verificationEnvs), rec.getenv, rec.logger)
 	keys := make([]string, 0, len(in.UserCredentials))
 	for k := range in.UserCredentials {
 		keys = append(keys, k)

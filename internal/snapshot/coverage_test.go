@@ -45,7 +45,8 @@ type coverageBackend struct {
 func coverageBackends() []coverageBackend {
 	return []coverageBackend{
 		{name: "sqlite", bit: onSQLite, open: func(t *testing.T) store.Store {
-			s, err := teststore.Open(t, filepath.Join(t.TempDir(), "coverage.db"))
+			// Not Open, which may give a Postgres store: this half is about SQLite.
+			s, err := teststore.SQLite(t, filepath.Join(t.TempDir(), "coverage.db"))
 			if err != nil {
 				t.Fatalf("sqlite.Open: %v", err)
 			}
@@ -401,6 +402,7 @@ func plantNeverSnapshotRows(t *testing.T, s store.Store) []plantedRow {
 
 	must("users", s.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: markUser, AccessMode: "isolated", Status: "active", CreatedAt: now}))
 	must("token_limits", s.TokenLimitPut(ctx, store.TokenLimitRow{TenantID: "acme", Scope: "user", ScopeID: markLimitUser, HardLimit: i64p(10), UpdatedAt: now}))
+	must("walk_groups", s.WalkGroupPut(ctx, store.WalkGroupRow{TenantID: "acme", Name: "dp0mark-walk-group", MaxRunning: 2, UpdatedAt: now}))
 	_, err = s.UsageCarryRaise(ctx, store.UsageCarryRow{TenantID: markCarryTenant, Month: limits.MonthStart(now), Tokens: 42})
 	must("usage_carry", err)
 
@@ -460,6 +462,7 @@ func plantNeverSnapshotRows(t *testing.T, s store.Store) []plantedRow {
 		{table: "token_usage", absent: []string{markProvider, markModel, markUsageRun}},
 		{table: "users", present: []string{markUser}},
 		{table: "token_limits", present: []string{markLimitUser}},
+		{table: "walk_groups", present: []string{"dp0mark-walk-group"}},
 		{table: "usage_carry", present: []string{markCarryTenant}},
 		{table: "tenant_bootstraps", present: []string{markBootTenant}},
 		{table: "user_identities", absent: []string{markLogin}},

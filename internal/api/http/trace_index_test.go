@@ -218,7 +218,7 @@ func TestIndexUserTurn_CarriesItsAttribution(t *testing.T) {
 			{Type: "trusted-text", Text: "what did we say about postgres"}}}})
 	_, value := readTrace(t, st, "acme", "u1")
 	for _, want := range []string{"sess-b", "run-7", `"speaker":"user"`} {
-		if !strings.Contains(value, want) {
+		if !strings.Contains(canonJSON(t, value), want) {
 			t.Errorf("the indexed turn does not carry %s: %s", want, value)
 		}
 	}

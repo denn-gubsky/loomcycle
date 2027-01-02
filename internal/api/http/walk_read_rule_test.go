@@ -252,6 +252,13 @@ var walkRowReaders = map[string]bool{
 	"grpc.GetRun": true, "grpc.GetAgent": true, "grpc.ListWalkRuns": true, "grpc.ListWalks": true,
 }
 
+// walkOpeners are those that also serve what was said in such a run, to a
+// caller whose rule has the verb open. Each records the read.
+var walkOpeners = map[string]bool{
+	"http.handleTranscript": true, "http.handleRunStream": true, "http.StreamRunEvents": true, "http.recheckRunAccess": true,
+	"http.walkSteps": true, "grpc.GetTranscript": true,
+}
+
 // TestWalkRead_EveryRunReaderSaysHowItTreatsAColleaguesWalk holds the list
 // above to the code in both directions, and keeps the two rules apart: a
 // function that asks walkaccess decides by it alone.
@@ -281,12 +288,12 @@ func TestWalkRead_EveryRunReaderSaysHowItTreatsAColleaguesWalk(t *testing.T) {
 							gate = x.Name
 						case *ast.SelectorExpr:
 							gate = x.Sel.Name
-							if id, ok := x.X.(*ast.Ident); ok && id.Name == "walkaccess" && gate == "Of" {
-								gate = "walkaccess.Of"
+							if id, ok := x.X.(*ast.Ident); ok && id.Name == "walkaccess" && (gate == "Of" || gate == "SessionRuns") {
+								gate = "walkaccess." + gate
 							}
 						}
 						switch gate {
-						case "walkaccess.Of", "runOwnershipOK", "sessionOwnershipOK", "OwnedRowVisible":
+						case "walkaccess.Of", "walkaccess.SessionRuns", "runOwnershipOK", "sessionOwnershipOK", "OwnedRowVisible":
 							key := name + "." + fn.Name.Name
 							if asks[key] == nil {
 								asks[key] = map[string]bool{}
@@ -304,10 +311,15 @@ func TestWalkRead_EveryRunReaderSaysHowItTreatsAColleaguesWalk(t *testing.T) {
 	}
 	for fn, gates := range asks {
 		switch {
-		case gates["walkaccess.Of"] && !walkRowReaders[fn]:
-			t.Errorf("%s shows a colleague's walk and is not in walkRowReaders", fn)
+		case (gates["walkaccess.Of"] || gates["walkaccess.SessionRuns"]) && !walkRowReaders[fn] && !walkOpeners[fn]:
+			t.Errorf("%s shows a colleague's walk and is in neither walkRowReaders nor walkOpeners", fn)
 		case gates["walkaccess.Of"] && len(gates) > 1:
 			t.Errorf("%s asks %v: decide by walkaccess alone", fn, fmt.Sprint(gates))
+		}
+	}
+	for fn := range walkOpeners {
+		if !asks[fn]["walkaccess.Of"] && !asks[fn]["walkaccess.SessionRuns"] {
+			t.Errorf("%s is in walkOpeners and does not ask walkaccess", fn)
 		}
 	}
 	for fn := range walkRowReaders {

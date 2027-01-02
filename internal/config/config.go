@@ -4883,6 +4883,10 @@ type Concurrency struct {
 	// `admission: "reject"`, a run is refused with HTTP 429
 	// `code: "per_tenant_quota_exhausted"` + `Retry-After: 5`.
 	MaxConcurrentRunsPerTenant int `yaml:"max_concurrent_runs_per_tenant"`
+	// MaxQueuedWalksPerGroup is how many team walks may wait in one walk group
+	// (RFC JR). Default 100; 0 = none, so a walk over its group's limit is
+	// refused. Past it a start is refused with HTTP 429 `walk_queue_full`.
+	MaxQueuedWalksPerGroup int `yaml:"max_queued_walks_per_group"`
 
 	// MaxConcurrentSubRuns caps the sub-agents that work at once on one
 	// replica, whoever's they are. Default 0 = no cap: a tree works under the
@@ -5993,9 +5997,10 @@ func LoadLayersWith(opts LoadOptions, layers ...Layer) (*Config, error) {
 func loadLayerTree(layers []Layer) (*Config, string, error) {
 	cfg := &Config{
 		Concurrency: Concurrency{
-			MaxConcurrentRuns:    8,
-			MaxQueueDepth:        32,
-			MaxQueuedRunsPerUser: 16,
+			MaxConcurrentRuns:      8,
+			MaxQueueDepth:          32,
+			MaxQueuedRunsPerUser:   16,
+			MaxQueuedWalksPerGroup: 100,
 		},
 	}
 
@@ -9261,6 +9266,9 @@ func validateRuntimeBounds(c *Config) error {
 	}
 	if c.Concurrency.MaxConcurrentRunsPerTenant < 0 {
 		return fmt.Errorf("concurrency.max_concurrent_runs_per_tenant must be >= 0")
+	}
+	if c.Concurrency.MaxQueuedWalksPerGroup < 0 {
+		return fmt.Errorf("concurrency.max_queued_walks_per_group must be >= 0")
 	}
 	if c.Concurrency.MaxConcurrentSubRuns < 0 {
 		return fmt.Errorf("concurrency.max_concurrent_sub_runs must be >= 0")

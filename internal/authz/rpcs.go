@@ -159,10 +159,11 @@ var grpcRPCs = map[string]RPC{
 
 	// The tenant operator's reports and controls, each tenant-confined by its
 	// connector as its HTTP route is. An RPC that carries list|set|delete
-	// (TokenLimit, RetentionOverride, TenantTelemetry, ModelConfig) asks the family's
+	// (TokenLimit, WalkGroup, RetentionOverride, TenantTelemetry, ModelConfig) asks the family's
 	// weakest verb; the gate asks each op its HTTP twin's question.
 	"UsageReport":       rpc(ScopeTenant, false, q("read", "runtime", "usage")),
 	"TokenLimit":        rpc(ScopeTenant, false, q("read", "runtime", "limits")),
+	"WalkGroup":         rpc(ScopeTenant, false, q("read", "runtime", "limits")),
 	"RetentionOverride": rpc(ScopeTenant, false, q("read", "runtime", "retention")),
 	"TenantTelemetry":   rpc(ScopeTenant, false, q("read", "runtime", "telemetry")),
 	"ModelConfig":       rpc(ScopeTenant, false, q("read", "runtime", "routing")),

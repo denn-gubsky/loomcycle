@@ -205,19 +205,21 @@ func TestRuns_APICancelMidTurnEndsWithOneErrorFrame(t *testing.T) {
 // recorded failed with stop_reason wall_limit, the word the registry path
 // records — not the mid-turn cancel exit's "cancelled".
 func TestFinishRunWithCancel_WallLimitCutRecordsWallLimit(t *testing.T) {
-	srv, runID := newRunForFinishTest(t)
-	runCtx, cancelFn := context.WithCancelCause(authz.WithMode(context.Background(), authz.ModeCompat))
-	defer cancelFn(nil)
-	res, runErr := loop.Run(runCtx, loop.RunOptions{
-		Provider: &gatedProvider{text: "partial", gate: make(chan struct{})}, Model: "stub-model", MaxWallSeconds: 1,
-		Segments: oneUserSeg("go"),
+	onFakeClock(t, func(t *testing.T) {
+		srv, runID := newRunForFinishTest(t)
+		runCtx, cancelFn := context.WithCancelCause(authz.WithMode(context.Background(), authz.ModeCompat))
+		defer cancelFn(nil)
+		res, runErr := loop.Run(runCtx, loop.RunOptions{
+			Provider: &gatedProvider{text: "partial", gate: make(chan struct{})}, Model: "stub-model", MaxWallSeconds: 1,
+			Segments: oneUserSeg("go"),
+		})
+		srv.finishRunWithCancel(context.Background(), runCtx, runID, res, runErr, runStateMeta{RunID: runID, IsTopLevel: true})
+		run, err := srv.store.GetRun(context.Background(), runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Status != store.RunFailed || run.StopReason != WallLimitReason {
+			t.Fatalf("run row = (%q, stop_reason %q), want (failed, %q)", run.Status, run.StopReason, WallLimitReason)
+		}
 	})
-	srv.finishRunWithCancel(context.Background(), runCtx, runID, res, runErr, runStateMeta{RunID: runID, IsTopLevel: true})
-	run, err := srv.store.GetRun(context.Background(), runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if run.Status != store.RunFailed || run.StopReason != WallLimitReason {
-		t.Fatalf("run row = (%q, stop_reason %q), want (failed, %q)", run.Status, run.StopReason, WallLimitReason)
-	}
 }

@@ -115,6 +115,12 @@ func TestHandleReplay_CopiesToNewAgentSession(t *testing.T) {
 func TestHandleReplay_StripsReasoning(t *testing.T) {
 	srv, _ := replayFixture(t)
 	srcID := seedSourceForReplay(t, srv, 2)
+	runs, err := srv.store.RunsForSession(context.Background(), srcID)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("source runs: %v, %v", runs, err)
+	}
+	appendResumeEvent(t, srv, runs[0].ID, "turn_reasoning", providers.Event{Type: providers.EventTurnReasoning,
+		TurnReasoning: &providers.TurnReasoningInfo{Provider: "anthropic", Model: "claude", Signature: "SIG"}})
 
 	rec := doJSON(t, srv, "POST", "/v1/sessions/"+srcID+"/replay", `{"agent":"chat/dst"}`)
 	if rec.Code != 200 {
@@ -125,6 +131,9 @@ func TestHandleReplay_StripsReasoning(t *testing.T) {
 
 	events, _ := srv.store.GetTranscript(context.Background(), out.NewSessionID)
 	for _, e := range events {
+		if e.Type == "turn_reasoning" {
+			t.Errorf("the copy says who wrote its reasoning: %s", e.Payload)
+		}
 		if e.Type != "done" {
 			continue
 		}

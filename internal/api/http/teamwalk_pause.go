@@ -122,6 +122,23 @@ func (s *Server) recordWalkProgress(ctx context.Context, walkRunID string, p tea
 	s.recordWalkEvent(context.WithoutCancel(ctx), walkRunID, providers.Event{Type: providers.EventTeamProgress, TeamProgress: info})
 }
 
+// recordWalkStep puts how one step ended on the walk's transcript, which is
+// where GET /v1/walks/{walk_id}/steps reads it from. Written on a ctx that
+// survives the walk's cancel and masked, like a decision. Wired into the
+// TeamDef tool by SetTeamDefTool.
+func (s *Server) recordWalkStep(ctx context.Context, walkRunID string, st teamrun.Step) {
+	if s.store == nil || walkRunID == "" {
+		return
+	}
+	info := &providers.TeamStepInfo{State: st.State, Visit: st.Visit, Handler: st.Handler, Agent: st.Agent,
+		Outcome: st.Outcome, Edge: st.Edge, Next: st.Next, Limit: st.Limit, CancelledRun: st.CancelledRun,
+		StartedAt: st.StartedAt.UTC(), EndedAt: st.EndedAt.UTC()}
+	if st.Outcome == teamrun.StepFailed && st.Err != nil {
+		info.Error = s.redactor.String(st.Err.Error())
+	}
+	s.recordWalkEvent(context.WithoutCancel(ctx), walkRunID, providers.Event{Type: providers.EventTeamStep, TeamStep: info})
+}
+
 // TeamProgress is where a team walk is and how much of its loop limits it has
 // used: the last its run recorded, so it reads the same on every replica and
 // after the walk has ended. Nil for any other run. The gRPC run read shares it.

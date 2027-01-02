@@ -114,4 +114,5 @@ TokenLimit	substrate:tenant	false	read runtime:limits
 UpdateConfiguredRun	runs:create	true	run agent:*
 UsageReport	substrate:tenant	false	read runtime:usage
 VolumeDef	substrate:tenant	false	read def:volume/*
+WalkGroup	substrate:tenant	false	read runtime:limits
 WebhookDef	substrate:tenant	false	read def:webhook/*

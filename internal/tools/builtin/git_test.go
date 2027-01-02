@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
@@ -393,6 +394,69 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// repoTemplate is a bare repository made once per process and copied into each
+// test that serves it: making one takes eight git processes, a copy none.
+type repoTemplate struct {
+	once sync.Once
+	make func(t *testing.T, bare string)
+	// files is the repository's content by slash path; nil until made.
+	files fstest.MapFS
+}
+
+func (r *repoTemplate) copyTo(t *testing.T, bare string) {
+	t.Helper()
+	r.once.Do(func() {
+		dir := filepath.Join(t.TempDir(), "template.git")
+		r.make(t, dir)
+		files := fstest.MapFS{}
+		if err := fs.WalkDir(os.DirFS(dir), ".", func(p string, e fs.DirEntry, err error) error {
+			if err != nil || p == "." {
+				return err
+			}
+			info, err := e.Info()
+			if err != nil {
+				return err
+			}
+			if e.IsDir() { // an empty one too: git takes a repository without refs/ for none
+				files[p] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+				return nil
+			}
+			data, err := os.ReadFile(filepath.Join(dir, p))
+			files[p] = &fstest.MapFile{Data: data, Mode: info.Mode()}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r.files = files
+	})
+	if r.files == nil {
+		t.Fatal("the repository template was not made; the test that made it failed")
+	}
+	if err := os.MkdirAll(filepath.Dir(bare), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(bare, r.files); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// servedRepo has one commit on main, holding README.md, and takes pushes.
+var servedRepo = repoTemplate{make: func(t *testing.T, bare string) {
+	work := t.TempDir()
+	gitRun(t, work, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, work, "add", ".")
+	gitRun(t, work, "commit", "-q", "-m", "first")
+	gitRun(t, work, "clone", "-q", "--bare", "--template=", work, bare)
+	gitRun(t, bare, "config", "http.receivepack", "true")
+	// No maintenance in the background after a push: a clone by path copies the
+	// repository's files and fails on a lock file that vanishes meanwhile.
+	gitRun(t, bare, "config", "receive.autogc", "false")
+	gitRun(t, bare, "config", "maintenance.auto", "false")
+}}
+
 // newGitServer serves one repository with git's http-backend behind TLS,
 // push enabled. requireAuth refuses a request without the test token.
 func newGitServer(t *testing.T, requireAuth bool) *gitServer {
@@ -410,22 +474,8 @@ func newGitServer(t *testing.T, requireAuth bool) *gitServer {
 		missing("SKIPPED, NOT PASSED: %s not found", backend)
 	}
 	base := t.TempDir()
-	work := filepath.Join(base, "work")
-	if err := os.MkdirAll(work, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	gitRun(t, work, "init", "-q", "-b", "main")
-	if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("hi\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitRun(t, work, "add", ".")
-	gitRun(t, work, "commit", "-q", "-m", "first")
 	bare := filepath.Join(base, "served", "acme", "app.git")
-	if err := os.MkdirAll(filepath.Dir(bare), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	gitRun(t, base, "clone", "-q", "--bare", work, bare)
-	gitRun(t, bare, "config", "http.receivepack", "true")
+	servedRepo.copyTo(t, bare)
 
 	f := &gitServer{bare: bare}
 	h := &cgi.Handler{Path: backend, Env: []string{

@@ -11,6 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem/sqlmemtest"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -224,7 +225,7 @@ func setAsset(t *testing.T, d *Document, ctx context.Context, chunkID string) {
 // reaped the bodies of live chunks, scattered one per document. A cap of 3 against 8
 // chunks reproduces it in miniature.
 func TestDeadLink_LiveChunksBeyondTheRowCapKeepTheirBodies(t *testing.T) {
-	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir(), NoFlush: true, MaxRows: 3})
+	mgr, err := sqlmemtest.New(sqlmem.Config{Root: t.TempDir(), MaxRows: 3})
 	if err != nil {
 		t.Fatalf("sqlmem.New: %v", err)
 	}

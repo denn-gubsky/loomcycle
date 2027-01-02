@@ -271,3 +271,17 @@ describe("RunDetail", () => {
     expect(out).not.toContain("team-walk");
   });
 });
+
+describe("TeamWalkView of a walk that waits for its walk group", () => {
+  it("says where it stands and can be cancelled, without the controls of a running walk", () => {
+    const html = render({ walk: walkRun({ status: "queued", queue_position: 2, queue_reason: "walk_limit", live: false }) });
+    expect(html).toContain("number 2 in the queue");
+    expect(html).toContain("cancel walk");
+    expect(html).toContain("queued: ");
+    expect(html).not.toContain("started: ");
+    expect(html).not.toContain("draft:review");
+  });
+  it("says it waits when the place is unknown", () => {
+    expect(render({ walk: walkRun({ status: "queued" }) })).toContain("waiting for a place in its walk group<");
+  });
+});

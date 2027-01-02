@@ -322,36 +322,38 @@ func TestExposureLease_ALeasedPageKeepsItsParkedRun(t *testing.T) {
 // one does, and a leased page of its workspace keeps it past its idle
 // timeout the same way, until the lease ends.
 func TestExposureLease_ALeasedPageKeepsARestoredParkedRun(t *testing.T) {
-	srv, _, _, run := parkedRunFixture(t, true)
-	const idle = 200 * time.Millisecond
-	srv.cfg().Env.InteractiveIdleTimeout = idle
-	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
-	m := lifecycle.New(nil, srv.store, lifecycle.Limits{}, nil)
-	m.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxLease: 8 * time.Hour})
-	srv.SetWorkspaceExposures(m, config.WorkspaceExposeConfig{MaxConnections: 8, RequestsPerSecond: 100, BytesPerSecond: 1 << 30,
-		MaxMessageBytes: 1 << 20, IdleTimeoutS: 900, SocketLifetimeS: 3600}, 0)
-	if _, err := srv.store.WorkspaceCreate(ctx, store.WorkspaceRow{ID: "ws_r", TenantID: run.TenantID, UserID: "alice", Name: "web",
-		WorkerID: "wk1", Engine: "host", OwnerRunID: run.ID, RootRunID: run.ID, State: store.WorkspaceReady}); err != nil {
-		t.Fatal(err)
-	}
-	const page = "fedcbafedcbafedcbafedcba"
-	if _, err := srv.store.WorkspaceExposureCreate(ctx, store.WorkspaceExposure{ID: page, TenantID: run.TenantID, UserID: "alice",
-		WorkspaceID: "ws_r", Port: 8000, Kind: store.WorkspaceExposurePage}, 2); err != nil {
-		t.Fatal(err)
-	}
-	leaseEnd, err := srv.store.WorkspaceExposureExtendLease(ctx, run.TenantID, page, time.Now().Add(1500*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, warns := srv.ResumePausedRuns(ctx); n != 1 {
-		t.Fatalf("resumed %d, want 1 (warnings: %v)", n, warns)
-	}
-	time.Sleep(4 * idle)
-	if got, _ := srv.store.GetRun(ctx, run.ID); got.Status != store.RunRunning {
-		t.Fatalf("the restored run with a leased page is %q past its idle timeout, want still parked", got.Status)
-	}
-	got := waitRunStatus(t, srv.store, run.ID, store.RunCompleted)
-	if got.StopReason != loop.StopReasonIdleTimeout || time.Now().Before(leaseEnd) {
-		t.Errorf("stop reason = %q at %v before the lease's end; want %q after it", got.StopReason, time.Until(leaseEnd), loop.StopReasonIdleTimeout)
-	}
+	onFakeClock(t, func(t *testing.T) {
+		srv, _, _, run := parkedRunFixture(t, true)
+		const idle = 200 * time.Millisecond
+		srv.cfg().Env.InteractiveIdleTimeout = idle
+		ctx := authz.WithMode(context.Background(), authz.ModeCompat)
+		m := lifecycle.New(nil, srv.store, lifecycle.Limits{}, nil)
+		m.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxLease: 8 * time.Hour})
+		srv.SetWorkspaceExposures(m, config.WorkspaceExposeConfig{MaxConnections: 8, RequestsPerSecond: 100, BytesPerSecond: 1 << 30,
+			MaxMessageBytes: 1 << 20, IdleTimeoutS: 900, SocketLifetimeS: 3600}, 0)
+		if _, err := srv.store.WorkspaceCreate(ctx, store.WorkspaceRow{ID: "ws_r", TenantID: run.TenantID, UserID: "alice", Name: "web",
+			WorkerID: "wk1", Engine: "host", OwnerRunID: run.ID, RootRunID: run.ID, State: store.WorkspaceReady}); err != nil {
+			t.Fatal(err)
+		}
+		const page = "fedcbafedcbafedcbafedcba"
+		if _, err := srv.store.WorkspaceExposureCreate(ctx, store.WorkspaceExposure{ID: page, TenantID: run.TenantID, UserID: "alice",
+			WorkspaceID: "ws_r", Port: 8000, Kind: store.WorkspaceExposurePage}, 2); err != nil {
+			t.Fatal(err)
+		}
+		leaseEnd, err := srv.store.WorkspaceExposureExtendLease(ctx, run.TenantID, page, time.Now().Add(1500*time.Millisecond))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, warns := srv.ResumePausedRuns(ctx); n != 1 {
+			t.Fatalf("resumed %d, want 1 (warnings: %v)", n, warns)
+		}
+		time.Sleep(4 * idle)
+		if got, _ := srv.store.GetRun(ctx, run.ID); got.Status != store.RunRunning {
+			t.Fatalf("the restored run with a leased page is %q past its idle timeout, want still parked", got.Status)
+		}
+		got := waitRunStatus(t, srv.store, run.ID, store.RunCompleted)
+		if got.StopReason != loop.StopReasonIdleTimeout || time.Now().Before(leaseEnd) {
+			t.Errorf("stop reason = %q at %v before the lease's end; want %q after it", got.StopReason, time.Until(leaseEnd), loop.StopReasonIdleTimeout)
+		}
+	})
 }

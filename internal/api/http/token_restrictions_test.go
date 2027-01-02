@@ -97,7 +97,11 @@ func bearerCall(t *testing.T, ts *httptest.Server, bearer, method, path, body st
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	hc := ts.Client()
+	if hc == nil { // httptestServerAt knows its server by URL alone
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
@@ -312,7 +316,10 @@ func TestRestrictedToken_RunnableAgentsListsOnlyItsOwn(t *testing.T) {
 // A restrictions record this build cannot read refuses the token. Reading it
 // as "no restrictions" would hand a narrowed credential all of its scopes.
 func TestResolvePrincipal_UnreadableRestrictionsRefuseTheToken(t *testing.T) {
-	s, st := tokenAuthServer(t, "")
+	s, _ := tokenAuthServer(t, "")
+	// SQLite: Postgres refuses to store the record that is not JSON.
+	st := openSQLite(t, ":memory:")
+	s.store = st
 	ctx := context.Background()
 	for i, rec := range []string{`{"agents":"allowed"}`, `{"agents":["a"],"from_the_future":true}`, `not json`} {
 		bearer := "tok-bad-" + string(rune('a'+i))

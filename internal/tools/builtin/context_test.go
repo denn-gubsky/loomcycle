@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,11 +19,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store/teststore"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
-
-func loadTestHelpSet(t *testing.T) (*help.Set, error) {
-	t.Helper()
-	return help.LoadSet("")
-}
 
 // fakeTool is a minimal tools.Tool used for the Context tool's
 // catalog tests. Name + Description + InputSchema are caller-supplied;
@@ -70,56 +66,124 @@ func contextFixture(t *testing.T) (*Context, context.Context) {
 
 // ---- self ----
 
-func TestContextTool_SelfReturnsIdentity(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if res.IsError {
-		t.Fatalf("self: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	if out["agent_name"] != "researcher" {
-		t.Errorf("agent_name = %v, want researcher", out["agent_name"])
-	}
-	if out["agent_id"] != "a_test" {
-		t.Errorf("agent_id = %v, want a_test", out["agent_id"])
-	}
-	if out["user_id"] != "alice" {
-		t.Errorf("user_id = %v, want alice", out["user_id"])
-	}
-	// tenant_id: the RFC L isolation boundary, surfaced so an agent can identify
-	// which tenant it acts within.
-	if out["tenant_id"] != "acme" {
-		t.Errorf("tenant_id = %v, want acme", out["tenant_id"])
-	}
-	if out["user_tier"] != "medium" {
-		t.Errorf("user_tier = %v, want medium", out["user_tier"])
-	}
-	// v0.8.7 PR 1 review fix: agent_def_id surfaced from RunIdentity.
-	if out["agent_def_id"] != "def_abc" {
-		t.Errorf("agent_def_id = %v, want def_abc", out["agent_def_id"])
-	}
-	// v0.12.x — run_id surfaced so an agent can pass its own run_id
-	// through Channel messages, enabling cross-agent Evaluation.submit
-	// (which requires run_id, not agent_id) without a separate lookup.
-	if out["run_id"] != "r_test123" {
-		t.Errorf("run_id = %v, want r_test123", out["run_id"])
-	}
-	// Resolved provider + model — non-secret introspection so the agent
-	// knows what it is running on.
-	if out["provider"] != "anthropic" {
-		t.Errorf("provider = %v, want anthropic", out["provider"])
-	}
-	if out["model"] != "claude-opus-4-test" {
-		t.Errorf("model = %v, want claude-opus-4-test", out["model"])
-	}
-	// sampling: the resolved LLM params surface so a self-evolving agent can
-	// read its own temperature. Decoded JSON → map with "temperature": 0.7.
-	samp, ok := out["sampling"].(map[string]any)
-	if !ok {
-		t.Fatalf("sampling = %v (%T), want an object", out["sampling"], out["sampling"])
-	}
-	if samp["temperature"] != 0.7 {
-		t.Errorf("sampling.temperature = %v, want 0.7", samp["temperature"])
+// What op=self answers, by dotted path. A key whose setting is absent is left
+// out, so that it does not read as an empty or broken setting; the identity
+// keys are always there, empty when unset, so a caller can rely on the shape.
+func TestContextTool_SelfReports(t *testing.T) {
+	fixture, run := contextFixture(t)
+	bare := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
+	withEnv := func(env config.Env) *Context { return &Context{Cfg: &config.Config{Env: env}} }
+	enabled := true
+
+	for _, tc := range []struct {
+		rule   string
+		tool   *Context
+		ctx    context.Context
+		want   map[string]any
+		absent []string
+	}{
+		{"the run's identity and routing", fixture, run, map[string]any{
+			"agent_name": "researcher",
+			"agent_id":   "a_test",
+			"user_id":    "alice",
+			// The RFC L isolation boundary the agent acts within.
+			"tenant_id":    "acme",
+			"user_tier":    "medium",
+			"agent_def_id": "def_abc",
+			// An agent passes it on through Channel messages, for another to
+			// call Evaluation.submit, which takes a run_id.
+			"run_id":   "r_test123",
+			"provider": "anthropic",
+			"model":    "claude-opus-4-test",
+			// So that a self-evolving agent can read its own temperature.
+			"sampling.temperature": 0.7,
+		}, nil},
+		{"nothing set", &Context{}, context.Background(), map[string]any{
+			"agent_name": "", "agent_def_id": "", "provider": "", "model": "",
+			// RFC AH Phase 3 retired the legacy jail and its `sandbox`
+			// block: no volume bound means no filesystem.
+			"filesystem": "none — no volume bound; Read/Write/Edit/Glob/Grep refuse. Bind a volume via the agent's `volumes:` list (operator declares the universe in the top-level `volumes:` config).",
+		}, []string{"sandbox", "sampling", "compaction", "context", "context_distill_declined", "max_context_tokens",
+			"network", "principal", "loomcycle", "run_budget", "tool_choice", "output_format"}},
+
+		// RFC CJ: an agent can read its own cap before the first turn ends. The
+		// effective window, which tools size their output by, is not that cap.
+		{"the configured context cap", fixture, tools.WithEffectiveContextWindow(tools.WithMaxContextTokens(run, 131072), 32768),
+			map[string]any{"max_context_tokens": float64(131072)}, nil},
+		{"an effective window is not a cap", fixture, tools.WithEffectiveContextWindow(run, 32768),
+			nil, []string{"max_context_tokens"}},
+		{"the compaction settings", &Context{}, tools.UpdateRunPolicy(bare, func(rp *tools.RunPolicy) { rp.Compaction = &config.Compaction{Enabled: &enabled} }),
+			map[string]any{"compaction.enabled": true}, nil},
+		{"how full the context is", &Context{}, tools.WithContextUsage(bare, 160000, 200000),
+			map[string]any{"context.used_tokens": float64(160000), "context.max_tokens": float64(200000), "context.used_pct": float64(80)}, nil},
+
+		// So that an agent at 99% of its window can tell "compacting will
+		// help" from "compacting already isn't working". The message is the
+		// actionable half: knowing only "declined", it can repeat op=compact
+		// forever.
+		{"the last distillation that declined", &Context{}, tools.WithLastDistill(bare, tools.LastDistillValue{
+			Mode: "recap", Reason: "split_declined", Message: "context.keep_last_n 6 pins all 7 message(s)",
+		}), map[string]any{
+			"context_distill_declined.mode":    "recap",
+			"context_distill_declined.reason":  "split_declined",
+			"context_distill_declined.message": "context.keep_last_n 6 pins all 7 message(s)",
+		}, nil},
+		{"an empty decline is none", &Context{}, tools.WithLastDistill(bare, tools.LastDistillValue{}),
+			nil, []string{"context_distill_declined"}},
+
+		{"the operator's hosts when the caller gave none", withEnv(config.Env{HTTPHostAllowlist: []string{"api.example.com", "docs.example.com"}}), run,
+			map[string]any{"network.source": "operator_default", "network.allowed_hosts": []any{"api.example.com", "docs.example.com"}}, nil},
+		{"the caller's hosts over the operator's", withEnv(config.Env{HTTPHostAllowlist: []string{"operator-floor.example.com"}}),
+			tools.UpdateRunPolicy(run, func(rp *tools.RunPolicy) {
+				rp.Hosts = tools.HostPolicyValue{AllowedHosts: []string{"caller.example.com"}, HasList: true}
+			}),
+			map[string]any{"network.source": "caller", "network.allowed_hosts": []any{"caller.example.com"}}, nil},
+
+		// The credential an MCP agent came in with, never its bearer.
+		{"the principal", &Context{}, auth.WithPrincipal(bare, auth.Principal{
+			TenantID: "acme", Subject: "tok-acme-svc", Scopes: []string{auth.ScopeTenant, auth.ScopeRunsCreate},
+			TokenDefID: "def_marketing", TokenSuffix: "ab12cd",
+		}), map[string]any{
+			"principal.subject":      "tok-acme-svc",
+			"principal.tenant_id":    "acme",
+			"principal.token_def_id": "def_marketing",
+			"principal.token_suffix": "ab12cd",
+			"principal.is_admin":     false,
+			"principal.legacy":       false,
+			"principal.scopes":       []any{auth.ScopeTenant, auth.ScopeRunsCreate},
+			"principal.authority":    auth.AuthorityFrozen, // minted without inherit
+		}, nil},
+		// RFC EY §8: the scopes are the user's current access_mode's, not
+		// fixed on the token.
+		{"an inherit token's authority", &Context{}, auth.WithPrincipal(bare, auth.Principal{
+			TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}, TokenDefID: "def_alice", InheritsAuthority: true,
+		}), map[string]any{"principal.authority": auth.AuthorityInherit}, nil},
+
+		{"the server's public address", withEnv(config.Env{ListenAddr: "0.0.0.0:8787", PublicURL: "https://loomcycle.example.com", A2APublicBaseURL: "https://a2a.example.com"}), bare,
+			map[string]any{"server.listen_addr": "0.0.0.0:8787", "server.url": "https://loomcycle.example.com"}, nil},
+		{"the A2A address without LOOMCYCLE_PUBLIC_URL", withEnv(config.Env{ListenAddr: "127.0.0.1:8787", A2APublicBaseURL: "https://a2a.example.com"}), bare,
+			map[string]any{"server.listen_addr": "127.0.0.1:8787", "server.url": "https://a2a.example.com"}, nil},
+		// So that a client can tell whether this deployment has a feature.
+		// main() passes the values on, so op=self and --version agree.
+		{"the build", &Context{Build: BuildInfo{Version: "v1.34.0", Commit: "abc1234", Time: "2026-07-25T10:00:00Z"}}, bare,
+			map[string]any{"loomcycle.version": "v1.34.0", "loomcycle.commit": "abc1234", "loomcycle.build_time": "2026-07-25T10:00:00Z"}, nil},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			out := mustDef(t, tc.tool, tc.ctx, `{"op":"self"}`)
+			for path, want := range tc.want {
+				if got := atPath(out, path); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s = %v (%T), want %v", path, got, got, want)
+				}
+			}
+			for _, key := range tc.absent {
+				if v, has := out[key]; has {
+					t.Errorf("%s = %v, want no such key", key, v)
+				}
+			}
+			if text := fmt.Sprint(out); strings.Contains(text, "Bearer") || strings.Contains(strings.ToLower(text), "secret") {
+				t.Errorf("the answer holds a secret-looking field: %s", text)
+			}
+		})
 	}
 }
 
@@ -149,126 +213,6 @@ func TestContextTool_SelfReportsARunsOwnWallLimit(t *testing.T) {
 	}
 }
 
-// TestContextTool_SelfReportsMaxContextTokens: the CONFIGURED per-agent context
-// window (RFC CJ, stamped from opts.MaxContextTokens) surfaces in op=self so an
-// agent can read its own cap even before the first turn completes. Decoded JSON
-// numbers are float64. The effective window tools size output by is a separate
-// value and must not replace the configured cap here.
-func TestContextTool_SelfReportsMaxContextTokens(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	ctx = tools.WithMaxContextTokens(ctx, 131072)
-	ctx = tools.WithEffectiveContextWindow(ctx, 32768)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if res.IsError {
-		t.Fatalf("self: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	if out["max_context_tokens"] != float64(131072) {
-		t.Errorf("max_context_tokens = %v (%T), want 131072", out["max_context_tokens"], out["max_context_tokens"])
-	}
-}
-
-// TestContextTool_SelfOmitsMaxContextTokensWhenUnset: with no configured cap
-// (the common case — the run defers to the provider/driver default), op=self
-// omits the key rather than reporting 0 — even though the model still has an
-// effective window, which is not a configured cap.
-func TestContextTool_SelfOmitsMaxContextTokensWhenUnset(t *testing.T) {
-	tool, ctx := contextFixture(t) // fixture stamps no max-context cap
-	ctx = tools.WithEffectiveContextWindow(ctx, 32768)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	out := decodeResult(t, res.Text)
-	if _, ok := out["max_context_tokens"]; ok {
-		t.Errorf("max_context_tokens present (%v), want omitted when unset", out["max_context_tokens"])
-	}
-}
-
-// TestContextTool_SelfReportsNoFilesystemAndNetwork: RFC AH Phase 3 retired
-// the legacy jail, so an agent with no volume bound reports
-// `filesystem: "none …"` (sandbox-by-default — the file/exec tools refuse)
-// rather than read/write roots. The effective host allowlist still surfaces;
-// with no per-run caller list, the operator's static allowlist is reported as
-// the floor (source=operator_default).
-func TestContextTool_SelfReportsNoFilesystemAndNetwork(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	tool.Cfg = &config.Config{Env: config.Env{
-		HTTPHostAllowlist: []string{"api.example.com", "docs.example.com"},
-	}}
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if res.IsError {
-		t.Fatalf("self: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-
-	if _, ok := out["sandbox"]; ok {
-		t.Errorf("legacy `sandbox` block must be gone post-Phase-3, got %v", out["sandbox"])
-	}
-	fs, _ := out["filesystem"].(string)
-	if !strings.Contains(fs, "none") || !strings.Contains(fs, "volume") {
-		t.Errorf("filesystem = %q, want a 'none — no volume bound' report", fs)
-	}
-
-	net, ok := out["network"].(map[string]any)
-	if !ok {
-		t.Fatalf("network = %v (%T), want an object", out["network"], out["network"])
-	}
-	if net["source"] != "operator_default" {
-		t.Errorf("network.source = %v, want operator_default", net["source"])
-	}
-	hosts, _ := net["allowed_hosts"].([]any)
-	if len(hosts) != 2 || hosts[0] != "api.example.com" {
-		t.Errorf("network.allowed_hosts = %v, want [api.example.com docs.example.com]", net["allowed_hosts"])
-	}
-}
-
-// TestContextTool_SelfNetworkCallerList: a per-run caller allowed_hosts list
-// (HasList) is reported as source=caller and wins over the operator default.
-func TestContextTool_SelfNetworkCallerList(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	tool.Cfg = &config.Config{Env: config.Env{HTTPHostAllowlist: []string{"operator-floor.example.com"}}}
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
-		rp.Hosts = tools.HostPolicyValue{
-			AllowedHosts: []string{"caller.example.com"},
-			HasList:      true,
-		}
-	})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if res.IsError {
-		t.Fatalf("self: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	net, ok := out["network"].(map[string]any)
-	if !ok {
-		t.Fatalf("network missing from op=self")
-	}
-	if net["source"] != "caller" {
-		t.Errorf("network.source = %v, want caller", net["source"])
-	}
-	hosts, _ := net["allowed_hosts"].([]any)
-	if len(hosts) != 1 || hosts[0] != "caller.example.com" {
-		t.Errorf("network.allowed_hosts = %v, want [caller.example.com]", net["allowed_hosts"])
-	}
-}
-
-// TestContextTool_SelfOmitsNetworkWhenNoCfg: a bare fixture (no Cfg, no host
-// policy) omits network rather than emitting an empty object. The filesystem
-// report does NOT depend on Cfg post-Phase-3 — with no volume bound it always
-// reports "none" (sandbox-by-default).
-func TestContextTool_SelfOmitsNetworkWhenNoCfg(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	out := decodeResult(t, res.Text)
-	if _, ok := out["sandbox"]; ok {
-		t.Errorf("legacy `sandbox` block must never appear post-Phase-3, got %v", out["sandbox"])
-	}
-	fs, _ := out["filesystem"].(string)
-	if !strings.Contains(fs, "none") {
-		t.Errorf("filesystem should report 'none' with no volume bound, got %q", fs)
-	}
-	if _, ok := out["network"]; ok {
-		t.Errorf("network should be omitted with no caller list and nil Cfg, got %v", out["network"])
-	}
-}
-
 // TestSandboxedToolPaths_DescribedRelative is the regression guard for the
 // root-cause fix: the file/exec tools must describe their path params as
 // RELATIVE to the sandbox root, not "Absolute file path" (which led jailed
@@ -289,22 +233,6 @@ func TestSandboxedToolPaths_DescribedRelative(t *testing.T) {
 		if !strings.Contains(c.schema, "RELATIVE") {
 			t.Errorf("%s schema should mention RELATIVE path guidance, got: %s", c.name, c.schema)
 		}
-	}
-}
-
-// TestContextTool_SelfOmitsSamplingWhenUnset: no sampling stamped → no
-// "sampling" key (the agent sees provider defaults; the key isn't a misleading
-// empty object).
-func TestContextTool_SelfOmitsSamplingWhenUnset(t *testing.T) {
-	tool := &Context{}
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	out := decodeResult(t, res.Text)
-	if _, present := out["sampling"]; present {
-		t.Errorf("sampling key present (%v) with no sampling configured — want omitted", out["sampling"])
-	}
-	if _, present := out["compaction"]; present {
-		t.Errorf("compaction key present (%v) with none configured — want omitted", out["compaction"])
 	}
 }
 
@@ -339,87 +267,6 @@ func TestContextTool_SelfReportsThePublishedAnswerShape(t *testing.T) {
 	}
 }
 
-// op=self reports the resolved compaction settings when configured (so an agent
-// can decide whether to self-compact).
-func TestContextTool_SelfReportsCompaction(t *testing.T) {
-	tool := &Context{}
-	enabled := true
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Compaction = &config.Compaction{Enabled: &enabled} })
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	out := decodeResult(t, res.Text)
-	if _, present := out["compaction"]; !present {
-		t.Error("compaction key missing from op=self with a configured policy")
-	}
-}
-
-// op=self reports the current context footprint (used/max/pct) so an agent can
-// decide whether to self-compact; omitted before the first turn completes.
-func TestContextTool_SelfReportsContextUsage(t *testing.T) {
-	tool := &Context{}
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
-	// No usage yet → omitted.
-	res0, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if _, present := decodeResult(t, res0.Text)["context"]; present {
-		t.Error("context key present with no usage — want omitted")
-	}
-	// With usage → reported with used_tokens/max_tokens/used_pct.
-	ctx = tools.WithContextUsage(ctx, 160000, 200000)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	out := decodeResult(t, res.Text)
-	cu, ok := out["context"].(map[string]any)
-	if !ok {
-		t.Fatalf("context key missing/wrong type: %v", out["context"])
-	}
-	if int(cu["used_tokens"].(float64)) != 160000 || int(cu["used_pct"].(float64)) != 80 {
-		t.Errorf("context usage wrong: %+v (want used=160000, pct=80)", cu)
-	}
-}
-
-// op=self reports the last distillation DECLINE, so an agent at 99% of its
-// window can tell "compacting will help" from "compacting already isn't
-// working". Omitted when distillation has not declined.
-func TestContextTool_SelfReportsADistillationDecline(t *testing.T) {
-	tool := &Context{}
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
-	// Nothing declined → omitted. A field that is always present, reading
-	// "none", trains the model to skip it.
-	res0, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if _, present := decodeResult(t, res0.Text)["context_distill_declined"]; present {
-		t.Error("context_distill_declined present with no decline — want omitted")
-	}
-
-	ctx = tools.WithLastDistill(ctx, tools.LastDistillValue{
-		Mode: "recap", Reason: "split_declined",
-		Message: "context recap declined: context.keep_last_n 6 pins all 7 message(s)",
-	})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	out := decodeResult(t, res.Text)
-	d, ok := out["context_distill_declined"].(map[string]any)
-	if !ok {
-		t.Fatalf("context_distill_declined missing/wrong type: %v", out["context_distill_declined"])
-	}
-	if d["reason"] != "split_declined" || d["mode"] != "recap" {
-		t.Errorf("decline = %+v, want mode recap / reason split_declined", d)
-	}
-	// The message is the actionable half: an agent that knows only "declined"
-	// can repeat op=compact forever without learning anything.
-	if msg, _ := d["message"].(string); !strings.Contains(msg, "keep_last_n") {
-		t.Errorf("decline message does not name the gate: %q", msg)
-	}
-}
-
-// An empty reason must not produce an empty block — the no-op guard on the
-// setter is what keeps "no decline" and "a decline with no detail" distinct.
-func TestContextTool_AnEmptyDeclineIsNotReported(t *testing.T) {
-	tool := &Context{}
-	ctx := tools.WithLastDistill(authz.WithMode(context.Background(), authz.ModeCompat), tools.LastDistillValue{})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if _, present := decodeResult(t, res.Text)["context_distill_declined"]; present {
-		t.Error("an empty LastDistillValue was reported as a decline")
-	}
-}
-
 // op=compact sets the loop's compact-request flag; without one wired it errors.
 func TestContextTool_CompactSetsFlag(t *testing.T) {
 	tool := &Context{}
@@ -432,119 +279,23 @@ func TestContextTool_CompactSetsFlag(t *testing.T) {
 	if !flag.Load() {
 		t.Error("op=compact did not set the compact-request flag")
 	}
-	// No flag on ctx → not available → error.
-	res2, _ := tool.Execute(context.Background(), json.RawMessage(`{"op":"compact"}`))
-	if !res2.IsError {
-		t.Error("op=compact should error when compaction isn't available for the run")
-	}
-}
-
-// Provider/model are present-as-empty (not missing keys) when the run was
-// started outside the loop's stamping path — mirrors the agent_def_id
-// surfaced-even-when-empty contract so callers can rely on the shape.
-func TestContextTool_SelfProviderModelEmptyWhenUnset(t *testing.T) {
-	tool := &Context{}
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_x"})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	out := decodeResult(t, res.Text)
-	if v, ok := out["provider"]; !ok || v != "" {
-		t.Errorf("provider = %v (ok=%v), want present empty string", v, ok)
-	}
-	if v, ok := out["model"]; !ok || v != "" {
-		t.Errorf("model = %v (ok=%v), want present empty string", v, ok)
-	}
-}
-
-// PR 1 review fix: empty AgentDefID (static-resolved run, no pin)
-// surfaces as empty string, not as a missing key.
-func TestContextTool_SelfEmptyAgentDefIDStillSurfaced(t *testing.T) {
-	tool := &Context{}
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{
-		AgentID: "a_static",
-	})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	out := decodeResult(t, res.Text)
-	if _, ok := out["agent_def_id"]; !ok {
-		t.Error("agent_def_id key missing — should be present (empty string) for static runs")
-	}
-	if out["agent_def_id"] != "" {
-		t.Errorf("agent_def_id = %v, want empty string", out["agent_def_id"])
-	}
-}
-
-func TestContextTool_SelfWithEmptyCtxReturnsZeros(t *testing.T) {
-	tool := &Context{}
-	res, _ := tool.Execute(context.Background(), json.RawMessage(`{"op":"self"}`))
-	if res.IsError {
-		t.Fatalf("self: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	if out["agent_name"] != "" {
-		t.Errorf("agent_name = %v, want empty", out["agent_name"])
-	}
+	wantRefused(t, execDef(t, tool, context.Background(), `{"op":"compact"}`), "op=compact in a run without compaction", "compaction is not available")
 }
 
 // ---- tools ----
 
-func TestContextTool_ToolsFiltersByAgentToolsList(t *testing.T) {
+// The agent's own tools with the class of what each may affect, by name. Bash
+// is in the catalog but not in the run policy's Tools.
+func TestContextTool_ToolsListsTheAgentsOwnSortedByName(t *testing.T) {
 	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"tools"}`))
-	if res.IsError {
-		t.Fatalf("tools: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	// 4 of the 5 fake tools are in the run policy's Tools (Bash is excluded).
-	if out["count"].(float64) != 4 {
-		t.Errorf("count = %v, want 4 (Bash excluded by ctx allowlist)", out["count"])
-	}
-	got := out["tools"].([]any)
-	gotNames := map[string]bool{}
-	for _, e := range got {
-		gotNames[e.(map[string]any)["name"].(string)] = true
-	}
-	if gotNames["Bash"] {
-		t.Error("Bash should be filtered out (not in the run policy's Tools)")
-	}
-	if !gotNames["Read"] || !gotNames["Memory"] || !gotNames["Context"] || !gotNames["mcp__jobs__patchApp"] {
-		t.Errorf("missing expected tool in catalog: %v", gotNames)
-	}
-}
-
-func TestContextTool_ToolsSortedByName(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"tools"}`))
-	out := decodeResult(t, res.Text)
-	got := out["tools"].([]any)
-	var prev string
-	for _, e := range got {
-		name := e.(map[string]any)["name"].(string)
-		if prev != "" && name < prev {
-			t.Errorf("tools not sorted: %q after %q", name, prev)
-		}
-		prev = name
-	}
-}
-
-func TestContextTool_ToolsSideEffectClass(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"tools"}`))
-	out := decodeResult(t, res.Text)
-	classes := map[string]string{}
+	out := mustDef(t, tool, ctx, `{"op":"tools"}`)
+	var got []string
 	for _, e := range out["tools"].([]any) {
-		m := e.(map[string]any)
-		classes[m["name"].(string)] = m["side_effect_class"].(string)
+		got = append(got, fmt.Sprint(atPath(e, "name"), " ", atPath(e, "side_effect_class")))
 	}
-	if classes["Read"] != "filesystem" {
-		t.Errorf("Read class = %q, want filesystem", classes["Read"])
-	}
-	if classes["Memory"] != "state" {
-		t.Errorf("Memory class = %q, want state", classes["Memory"])
-	}
-	if classes["Context"] != "pure" {
-		t.Errorf("Context class = %q, want pure", classes["Context"])
-	}
-	if classes["mcp__jobs__patchApp"] != "unknown" {
-		t.Errorf("mcp__ class = %q, want unknown", classes["mcp__jobs__patchApp"])
+	want := []string{"Context pure", "Memory state", "Read filesystem", "mcp__jobs__patchApp unknown"}
+	if !reflect.DeepEqual(got, want) || out["count"] != float64(4) {
+		t.Errorf("tools = %q (count %v), want %q", got, out["count"], want)
 	}
 }
 
@@ -586,41 +337,6 @@ func TestContextTool_DocReturnsFullSchema(t *testing.T) {
 	}
 	if out["input_schema"] == nil {
 		t.Error("input_schema missing")
-	}
-}
-
-func TestContextTool_DocMissingName(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"doc"}`))
-	if !res.IsError {
-		t.Fatalf("doc without name should refuse; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "name") {
-		t.Errorf("error should mention name; got %q", res.Text)
-	}
-}
-
-func TestContextTool_DocUnknownTool(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"doc","name":"Nonexistent"}`))
-	if !res.IsError {
-		t.Fatalf("doc for unknown tool should refuse; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "not found") {
-		t.Errorf("error should mention not found; got %q", res.Text)
-	}
-}
-
-func TestContextTool_DocOutsideAllowlist(t *testing.T) {
-	// Tool exists in the catalog but isn't in the ctx allowlist.
-	// Should refuse rather than leak the docs.
-	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"doc","name":"Bash"}`))
-	if !res.IsError {
-		t.Fatalf("doc for out-of-allowlist tool should refuse; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "tools") {
-		t.Errorf("error should mention tools; got %q", res.Text)
 	}
 }
 
@@ -696,28 +412,27 @@ func TestContextTool_PermissionsBundle(t *testing.T) {
 
 // ---- dispatch ----
 
-func TestContextTool_UnknownOp(t *testing.T) {
+func TestContextTool_Refusals(t *testing.T) {
 	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"frob"}`))
-	if !res.IsError {
-		t.Fatalf("unknown op should refuse; got %s", res.Text)
-	}
-}
-
-func TestContextTool_MissingOp(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{}`))
-	if !res.IsError {
-		t.Fatalf("missing op should refuse; got %s", res.Text)
-	}
-}
-
-func TestContextTool_MalformedJSON(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{not json`))
-	if !res.IsError {
-		t.Fatal("malformed JSON should error")
-	}
+	wantCallsRefused(t, tool, ctx, []refusedCall{
+		{"not JSON", `{not json`, "invalid input JSON"},
+		{"no op", `{}`, "missing required field: op"},
+		{"an unknown op", `{"op":"frob"}`, `unknown op "frob"`},
+		{"doc without a name", `{"op":"doc"}`, "missing required field: name"},
+		{"doc of a tool there is not", `{"op":"doc","name":"Nonexistent"}`, `tool "Nonexistent" not found`},
+		// Bash is in the catalog; its documentation must not leak.
+		{"doc of a tool the agent does not hold", `{"op":"doc","name":"Bash"}`, `tool "Bash" is not in this agent's tools`},
+		{"help without a help registry", `{"op":"help"}`, "help: not configured"},
+		{"agents without a config", `{"op":"agents"}`, "agents: not configured"},
+		{"lineage without a store", `{"op":"lineage","def_id":"x"}`, "lineage: not configured"},
+		{"evaluations without a store", `{"op":"evaluations","def_id":"x"}`, "evaluations: not configured"},
+	})
+	withStore, _, ctx, _, _, _ := substrateFixture(t)
+	wantCallsRefused(t, withStore, ctx, []refusedCall{
+		{"lineage without a def_id", `{"op":"lineage"}`, "missing required field: def_id"},
+		{"lineage of a def there is not", `{"op":"lineage","def_id":"def_nope_does_not_exist"}`, `"def_nope_does_not_exist" not found`},
+		{"evaluations without a def_id", `{"op":"evaluations"}`, "missing required field: def_id"},
+	})
 }
 
 // ---- agents / lineage / evaluations fixtures + tests (PR 2) ----
@@ -815,116 +530,57 @@ func substrateFixture(t *testing.T) (*Context, store.Store, context.Context, str
 
 // ---- agents ----
 
-func TestContextTool_AgentsListsAll(t *testing.T) {
-	tool, _, ctx, _, _, _ := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"agents"}`))
-	if res.IsError {
-		t.Fatalf("agents: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	if out["count"].(float64) != 2 {
-		t.Errorf("count = %v, want 2 (researcher + qa)", out["count"])
-	}
-	got := out["agents"].([]any)
-	// Sorted alphabetically; qa_ prefix sorts before researcher_.
-	first := got[0].(map[string]any)
-	if !strings.HasPrefix(first["name"].(string), "qa_") {
-		t.Errorf("first agent = %q, want qa_* prefix", first["name"])
-	}
-}
-
-func TestContextTool_AgentsPrefixFilter(t *testing.T) {
-	tool, _, ctx, _, _, _ := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"agents","prefix":"researcher_"}`))
-	out := decodeResult(t, res.Text)
-	if out["count"].(float64) != 1 {
-		t.Errorf("prefix=researcher_ count = %v, want 1", out["count"])
-	}
-	first := out["agents"].([]any)[0].(map[string]any)
-	if !strings.HasPrefix(first["name"].(string), "researcher_") {
-		t.Errorf("name = %q, want researcher_ prefix", first["name"])
-	}
-}
-
-func TestContextTool_AgentsIncludesActiveDefID(t *testing.T) {
-	tool, _, ctx, _, _, v2ID := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"agents","prefix":"researcher_"}`))
-	out := decodeResult(t, res.Text)
-	first := out["agents"].([]any)[0].(map[string]any)
-	if first["active_def_id"] != v2ID {
-		t.Errorf("active_def_id = %v, want %s", first["active_def_id"], v2ID)
-	}
-}
-
-func TestContextTool_AgentsRefusesWithoutCfg(t *testing.T) {
-	tool := &Context{} // no Cfg
-	res, _ := tool.Execute(context.Background(), json.RawMessage(`{"op":"agents"}`))
-	if !res.IsError {
-		t.Fatal("agents without Cfg should refuse")
+func TestContextTool_AgentsListsThemByNameWithTheActiveDef(t *testing.T) {
+	tool, _, ctx, agentName, _, v2ID := substrateFixture(t)
+	other := strings.Replace(agentName, "researcher_", "qa_", 1)
+	for _, tc := range []struct {
+		rule, call string
+		want       []string // name and active_def_id
+	}{
+		{"all", `{"op":"agents"}`, []string{other + " ", agentName + " " + v2ID}},
+		{"those with the prefix", `{"op":"agents","prefix":"researcher_"}`, []string{agentName + " " + v2ID}},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			out := mustDef(t, tool, ctx, tc.call)
+			var got []string
+			for _, a := range out["agents"].([]any) {
+				active, _ := atPath(a, "active_def_id").(string)
+				got = append(got, fmt.Sprint(atPath(a, "name"), " ", active))
+			}
+			if !reflect.DeepEqual(got, tc.want) || out["count"] != float64(len(tc.want)) {
+				t.Errorf("agents = %q (count %v), want %q", got, out["count"], tc.want)
+			}
+		})
 	}
 }
 
 // ---- lineage ----
 
-func TestContextTool_LineageWalksAncestorsAndDescendants(t *testing.T) {
+func TestContextTool_LineageWalksBothWays(t *testing.T) {
 	tool, _, ctx, _, v1ID, v2ID := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"lineage","def_id":"`+v1ID+`"}`))
-	if res.IsError {
-		t.Fatalf("lineage: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	root := out["root"].(map[string]any)
-	if root["def_id"] != v1ID {
-		t.Errorf("root.def_id = %v, want %s", root["def_id"], v1ID)
-	}
-	// v1 has no ancestors (it's the root).
-	if anc := out["ancestors"]; anc != nil {
-		if a, _ := anc.([]any); len(a) != 0 {
-			t.Errorf("ancestors = %v, want []", a)
-		}
-	}
-	// v1 has one descendant: v2.
-	desc := out["descendants"].([]any)
-	if len(desc) != 1 {
-		t.Fatalf("descendants len = %d, want 1", len(desc))
-	}
-	if d := desc[0].(map[string]any); d["def_id"] != v2ID {
-		t.Errorf("descendant.def_id = %v, want %s", d["def_id"], v2ID)
-	}
-}
-
-func TestContextTool_LineageFromChildShowsAncestor(t *testing.T) {
-	tool, _, ctx, _, v1ID, v2ID := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"lineage","def_id":"`+v2ID+`"}`))
-	out := decodeResult(t, res.Text)
-	anc := out["ancestors"].([]any)
-	if len(anc) != 1 {
-		t.Fatalf("ancestors len = %d, want 1", len(anc))
-	}
-	if a := anc[0].(map[string]any); a["def_id"] != v1ID {
-		t.Errorf("ancestor.def_id = %v, want %s", a["def_id"], v1ID)
-	}
-}
-
-func TestContextTool_LineageMissingDefID(t *testing.T) {
-	tool, _, ctx, _, _, _ := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"lineage"}`))
-	if !res.IsError {
-		t.Fatal("lineage without def_id should refuse")
-	}
-	if !strings.Contains(res.Text, "def_id") {
-		t.Errorf("error should mention def_id; got %q", res.Text)
-	}
-}
-
-func TestContextTool_LineageUnknownDefID(t *testing.T) {
-	tool, _, ctx, _, _, _ := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"lineage","def_id":"def_nope_does_not_exist"}`))
-	if !res.IsError {
-		t.Fatal("lineage for unknown def_id should refuse")
-	}
-	if !strings.Contains(res.Text, "not found") {
-		t.Errorf("error should mention not found; got %q", res.Text)
+	for _, tc := range []struct {
+		rule, defID            string
+		ancestors, descendants []string
+	}{
+		{"from the root", v1ID, nil, []string{v2ID}},
+		{"from the child", v2ID, []string{v1ID}, nil},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			out := mustDef(t, tool, ctx, `{"op":"lineage","def_id":"`+tc.defID+`"}`)
+			if got := atPath(out, "root.def_id"); got != tc.defID {
+				t.Errorf("root = %v, want the def asked for, %s", got, tc.defID)
+			}
+			for key, want := range map[string][]string{"ancestors": tc.ancestors, "descendants": tc.descendants} {
+				var got []string
+				rows, _ := out[key].([]any)
+				for _, r := range rows {
+					got = append(got, fmt.Sprint(atPath(r, "def_id")))
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s = %v, want %v", key, got, want)
+				}
+			}
+		})
 	}
 }
 
@@ -966,68 +622,24 @@ func TestContextTool_LineageTruncatesAtNodeCap(t *testing.T) {
 	}
 	out := decodeResult(t, res.Text)
 	desc := out["descendants"].([]any)
-	if len(desc) > 500 {
-		t.Errorf("descendants len = %d, want <= 500 (the cap)", len(desc))
+	if len(desc) != 500 {
+		t.Errorf("descendants len = %d, want 500 (the cap)", len(desc))
 	}
 	if !out["truncated"].(bool) {
 		t.Error("truncated should be true when cap hit")
 	}
 }
 
-func TestContextTool_LineageRefusesWithoutStore(t *testing.T) {
-	tool := &Context{Cfg: &config.Config{}} // no Store
-	res, _ := tool.Execute(context.Background(), json.RawMessage(`{"op":"lineage","def_id":"x"}`))
-	if !res.IsError {
-		t.Fatal("lineage without Store should refuse")
-	}
-}
-
 // ---- evaluations ----
 
-func TestContextTool_EvaluationsAggregate(t *testing.T) {
-	tool, _, ctx, _, _, v2ID := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"evaluations","def_id":"`+v2ID+`"}`))
-	if res.IsError {
-		t.Fatalf("evaluations: %s", res.Text)
+func TestContextTool_EvaluationsAggregatesTheDefsScores(t *testing.T) {
+	tool, _, ctx, _, v1ID, v2ID := substrateFixture(t)
+	out := mustDef(t, tool, ctx, `{"op":"evaluations","def_id":"`+v2ID+`"}`)
+	if out["def_id"] != v2ID || out["count"] != float64(1) || atPath(out, "score.mean") != 0.8 {
+		t.Errorf("v2 = %v, want its one score, 0.8", out)
 	}
-	out := decodeResult(t, res.Text)
-	if out["def_id"] != v2ID {
-		t.Errorf("def_id = %v, want %s", out["def_id"], v2ID)
-	}
-	if out["count"].(float64) != 1 {
-		t.Errorf("count = %v, want 1", out["count"])
-	}
-	score := out["score"].(map[string]any)
-	if score["mean"].(float64) != 0.8 {
-		t.Errorf("mean = %v, want 0.8", score["mean"])
-	}
-}
-
-func TestContextTool_EvaluationsEmptyDef(t *testing.T) {
-	tool, _, ctx, _, v1ID, _ := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"evaluations","def_id":"`+v1ID+`"}`))
-	if res.IsError {
-		t.Fatalf("evaluations: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	if out["count"].(float64) != 0 {
-		t.Errorf("count = %v, want 0 (no evaluations for v1)", out["count"])
-	}
-}
-
-func TestContextTool_EvaluationsMissingDefID(t *testing.T) {
-	tool, _, ctx, _, _, _ := substrateFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"evaluations"}`))
-	if !res.IsError {
-		t.Fatal("evaluations without def_id should refuse")
-	}
-}
-
-func TestContextTool_EvaluationsRefusesWithoutStore(t *testing.T) {
-	tool := &Context{Cfg: &config.Config{}} // no Store
-	res, _ := tool.Execute(context.Background(), json.RawMessage(`{"op":"evaluations","def_id":"x"}`))
-	if !res.IsError {
-		t.Fatal("evaluations without Store should refuse")
+	if out = mustDef(t, tool, ctx, `{"op":"evaluations","def_id":"`+v1ID+`"}`); out["count"] != float64(0) {
+		t.Errorf("v1 count = %v, want 0: nobody scored it", out["count"])
 	}
 }
 
@@ -1296,218 +908,35 @@ func TestContextTool_ChannelsAndPermissionsReportListen(t *testing.T) {
 
 // ---- help ----
 
-func TestContextTool_HelpRefusesWithoutHelpRegistry(t *testing.T) {
+func TestContextTool_HelpIndexAndTopic(t *testing.T) {
 	tool, ctx := contextFixture(t)
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"help"}`))
-	if !res.IsError {
-		t.Fatalf("help with nil Help should refuse; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "not configured") {
-		t.Errorf("error text = %q, want 'not configured'", res.Text)
-	}
-}
-
-func TestContextTool_HelpIndexListsAllTopics(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	helpSet, err := loadTestHelpSet(t)
+	helpSet, err := help.LoadSet("")
 	if err != nil {
-		t.Fatalf("loadTestHelpSet: %v", err)
+		t.Fatal(err)
 	}
 	tool.Help = helpSet
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"help"}`))
-	if res.IsError {
-		t.Fatalf("help index: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	topics, ok := out["topics"].([]any)
-	if !ok || len(topics) == 0 {
+
+	out := mustDef(t, tool, ctx, `{"op":"help"}`)
+	topics, _ := out["topics"].([]any)
+	if len(topics) == 0 {
 		t.Fatalf("topics missing/empty: %v", out)
 	}
-	first := topics[0].(map[string]any)
-	if first["name"] == "" || first["description"] == "" {
-		t.Errorf("topic entry missing name/description: %v", first)
+	for _, topic := range topics {
+		e := topic.(map[string]any)
+		if e["name"] == "" || e["description"] == "" {
+			t.Errorf("topic entry missing name/description: %v", e)
+		}
+		if _, has := e["content"]; has {
+			t.Errorf("index entry %v includes its content", e["name"])
+		}
 	}
-	if _, has := first["content"]; has {
-		t.Error("index entries must NOT include content")
-	}
-	if out["hint"] == "" {
+	if hint, _ := out["hint"].(string); hint == "" {
 		t.Error("hint missing from index response")
 	}
-}
 
-func TestContextTool_HelpDetailReturnsContent(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	helpSet, err := loadTestHelpSet(t)
-	if err != nil {
-		t.Fatalf("loadTestHelpSet: %v", err)
+	out = mustDef(t, tool, ctx, `{"op":"help","topic":"scopes"}`)
+	if content, _ := out["content"].(string); out["name"] != "scopes" || !strings.Contains(content, "scope") {
+		t.Errorf("topic = %v, want scopes and its text", out)
 	}
-	tool.Help = helpSet
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"help","topic":"scopes"}`))
-	if res.IsError {
-		t.Fatalf("help detail: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-	if out["name"] != "scopes" {
-		t.Errorf("name = %v, want scopes", out["name"])
-	}
-	content, _ := out["content"].(string)
-	if !strings.Contains(content, "scope") {
-		t.Errorf("content didn't include scope topic body: %q", content)
-	}
-}
-
-func TestContextTool_HelpUnknownTopic(t *testing.T) {
-	tool, ctx := contextFixture(t)
-	helpSet, err := loadTestHelpSet(t)
-	if err != nil {
-		t.Fatalf("loadTestHelpSet: %v", err)
-	}
-	tool.Help = helpSet
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"help","topic":"does-not-exist"}`))
-	if !res.IsError {
-		t.Fatalf("unknown topic should refuse; got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "available:") {
-		t.Errorf("error should list available topics: %q", res.Text)
-	}
-}
-
-// TestContextTool_SelfPrincipalAndServer pins the identity additions to op=self:
-// the `principal` block (the authenticated credential — subject/tenant/scopes/
-// token id + suffix, NEVER the bearer) and the `server` block (listen_addr +
-// the advertised public url), so an MCP agent can identify its credentials and
-// the server it's connected to.
-func TestContextTool_SelfPrincipalAndServer(t *testing.T) {
-	tool := &Context{
-		Cfg: &config.Config{Env: config.Env{
-			ListenAddr: "0.0.0.0:8787",
-			PublicURL:  "https://loomcycle.example.com",
-		}},
-	}
-	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "worker")
-	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a1", UserID: "tok-acme-svc", TenantID: "acme"})
-	ctx = auth.WithPrincipal(ctx, auth.Principal{
-		TenantID:    "acme",
-		Subject:     "tok-acme-svc",
-		Scopes:      []string{auth.ScopeTenant, auth.ScopeRunsCreate},
-		TokenDefID:  "def_marketing",
-		TokenSuffix: "ab12cd",
-	})
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if res.IsError {
-		t.Fatalf("self: %s", res.Text)
-	}
-	out := decodeResult(t, res.Text)
-
-	if out["tenant_id"] != "acme" {
-		t.Errorf("tenant_id = %v, want acme", out["tenant_id"])
-	}
-
-	p, ok := out["principal"].(map[string]any)
-	if !ok {
-		t.Fatalf("principal block missing/wrong type: %v (%T)", out["principal"], out["principal"])
-	}
-	if p["subject"] != "tok-acme-svc" || p["tenant_id"] != "acme" {
-		t.Errorf("principal identity wrong: %+v", p)
-	}
-	if p["token_def_id"] != "def_marketing" || p["token_suffix"] != "ab12cd" {
-		t.Errorf("principal token id/suffix wrong: %+v", p)
-	}
-	if p["is_admin"] != false || p["legacy"] != false {
-		t.Errorf("principal flags wrong: is_admin=%v legacy=%v", p["is_admin"], p["legacy"])
-	}
-	if p["authority"] != auth.AuthorityFrozen {
-		t.Errorf("principal authority = %v, want frozen for a token minted without inherit", p["authority"])
-	}
-	scopes, _ := p["scopes"].([]any)
-	if len(scopes) != 2 {
-		t.Errorf("principal scopes = %v, want 2", p["scopes"])
-	}
-	// The bearer must NEVER appear.
-	if strings.Contains(res.Text, "Bearer") || strings.Contains(strings.ToLower(res.Text), "secret") {
-		t.Errorf("self leaked a secret-looking field:\n%s", res.Text)
-	}
-
-	srv, ok := out["server"].(map[string]any)
-	if !ok {
-		t.Fatalf("server block missing/wrong type: %v", out["server"])
-	}
-	if srv["listen_addr"] != "0.0.0.0:8787" {
-		t.Errorf("server.listen_addr = %v, want 0.0.0.0:8787", srv["listen_addr"])
-	}
-	if srv["url"] != "https://loomcycle.example.com" {
-		t.Errorf("server.url = %v, want the public url", srv["url"])
-	}
-}
-
-// RFC EY §8: an agent run under an inherit token learns its scopes are its
-// user's current access_mode's, not fixed on the token.
-func TestContextTool_SelfReportsInheritAuthority(t *testing.T) {
-	tool := &Context{Cfg: &config.Config{}}
-	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "worker")
-	ctx = auth.WithPrincipal(ctx, auth.Principal{
-		TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser},
-		TokenDefID: "def_alice", InheritsAuthority: true,
-	})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if res.IsError {
-		t.Fatalf("self: %s", res.Text)
-	}
-	p, _ := decodeResult(t, res.Text)["principal"].(map[string]any)
-	if p["authority"] != auth.AuthorityInherit {
-		t.Errorf("principal authority = %v, want inherit", p["authority"])
-	}
-}
-
-// TestContextTool_SelfReportsBuildInfo: an agent (or an MCP client deciding
-// whether a feature exists on this deployment) had no way to ask which
-// loomcycle build it is talking to. The values are threaded from main() rather
-// than re-resolved, so op=self and --version cannot disagree.
-func TestContextTool_SelfReportsBuildInfo(t *testing.T) {
-	tool := &Context{
-		Cfg:   &config.Config{Env: config.Env{ListenAddr: "127.0.0.1:8787"}},
-		Build: BuildInfo{Version: "v1.34.0", Commit: "abc1234", Time: "2026-07-25T10:00:00Z"},
-	}
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if res.IsError {
-		t.Fatalf("self: %s", res.Text)
-	}
-	lc, ok := decodeResult(t, res.Text)["loomcycle"].(map[string]any)
-	if !ok {
-		t.Fatalf("loomcycle block missing/wrong type in:\n%s", res.Text)
-	}
-	if lc["version"] != "v1.34.0" || lc["commit"] != "abc1234" || lc["build_time"] != "2026-07-25T10:00:00Z" {
-		t.Errorf("build info wrong: %+v", lc)
-	}
-
-	// A fixture that never wired it omits the block rather than reporting
-	// empty strings that read like a broken build.
-	bare := &Context{Cfg: &config.Config{Env: config.Env{ListenAddr: "127.0.0.1:8787"}}}
-	res2, _ := bare.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	if _, has := decodeResult(t, res2.Text)["loomcycle"]; has {
-		t.Errorf("loomcycle block should be omitted when no build info is wired:\n%s", res2.Text)
-	}
-}
-
-// TestContextTool_SelfServerFallsBackToA2AURL pins that when LOOMCYCLE_PUBLIC_URL
-// is unset, server.url falls back to the A2A advertise URL (and listen_addr is
-// always present).
-func TestContextTool_SelfServerFallsBackToA2AURL(t *testing.T) {
-	tool := &Context{Cfg: &config.Config{Env: config.Env{
-		ListenAddr:       "127.0.0.1:8787",
-		A2APublicBaseURL: "https://a2a.example.com",
-	}}}
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a1"})
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"self"}`))
-	out := decodeResult(t, res.Text)
-	srv, _ := out["server"].(map[string]any)
-	if srv == nil || srv["url"] != "https://a2a.example.com" || srv["listen_addr"] != "127.0.0.1:8787" {
-		t.Errorf("server fallback wrong: %+v", out["server"])
-	}
-	// Open mode (no principal) → no principal block, but identity still present.
-	if _, hasP := out["principal"]; hasP {
-		t.Errorf("principal block should be omitted in open mode (no auth principal)")
-	}
+	wantRefused(t, execDef(t, tool, ctx, `{"op":"help","topic":"does-not-exist"}`), "an unknown topic", `"does-not-exist" not found (available: `)
 }

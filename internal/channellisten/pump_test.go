@@ -101,7 +101,7 @@ func (h *harness) mustNotOffer(within time.Duration) {
 func payloads(m steer.Message) []string {
 	var out []string
 	for _, it := range m.Channel.Messages {
-		out = append(out, it.Payload)
+		out = append(out, teststore.CanonicalJSON(it.Payload))
 	}
 	return out
 }

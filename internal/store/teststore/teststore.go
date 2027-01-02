@@ -15,6 +15,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -31,9 +32,13 @@ type Store interface {
 
 // Open opens a migrated, empty store. path is ":memory:" for a store of its own,
 // or a file, which a later Open of the same path reopens with its rows. The
-// store is closed when t ends; closing it earlier is fine.
+// store is closed when t ends; closing it earlier is fine. It is a SQLite store,
+// or a Postgres one when PostgresEnv is set and t is not OnFakeClock.
 func Open(t testing.TB, path string) (Store, error) {
 	t.Helper()
+	if _, fake := onFakeClock.Load(t); os.Getenv(PostgresEnv) != "" && !fake {
+		return openPostgres(t, path)
+	}
 	s, err := SQLite(t, path)
 	if err != nil {
 		return nil, err // not s: a nil *sqlite.Store is a non-nil Store
@@ -49,8 +54,24 @@ func SQLite(t testing.TB, path string) (*sqlite.Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, fake := onFakeClock.Load(t); fake {
+		s.SetMaxOpenConns(1)
+	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s, nil
+}
+
+var onFakeClock sync.Map // testing.TB -> struct{}
+
+// OnFakeClock makes every store t opens from here on fit a testing/synctest
+// bubble: a SQLite one, also when PostgresEnv is set, because a goroutine that
+// reads a real connection stops the fake clock; and with a single connection, so
+// that its callers queue in database/sql. With more, a writer that finds the
+// database busy sleeps inside SQLite, on the fake clock, and a goroutine waiting
+// for a mutex that writer holds stops the clock for good.
+func OnFakeClock(t testing.TB) {
+	onFakeClock.Store(t, struct{}{})
+	t.Cleanup(func() { onFakeClock.Delete(t) })
 }
 
 // sqliteTemplate stays open for the life of the process: the in-memory database

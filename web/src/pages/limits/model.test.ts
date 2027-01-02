@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TokenLimit } from "../../api";
-import { ceilingText, groupLimits, limitKey, limitLabel, limitState, usedShare } from "./model";
+import { ceilingText, filterWalkGroups, groupLimits, limitKey, limitLabel, limitState, parseMaxRunning, usedShare, walkGroupKey } from "./model";
 
 const l = (over: Partial<TokenLimit>): TokenLimit => ({
   scope: "tenant",
@@ -60,5 +60,21 @@ describe("ceilingText", () => {
     expect(ceilingText(2_000_000_000)).toBe("2G");
     expect(ceilingText(1_500_001)).toBe("1500001");
     expect(ceilingText(null)).toBe("");
+  });
+});
+
+describe("walk groups", () => {
+  const g = (name: string, tenant = "acme") => ({ tenant, name, max_running: 2, running: 0, queued: 0 });
+
+  it("filters by name or tenant and sorts by name", () => {
+    const all = [g("qa"), g("dev", "globex"), g("dev")];
+    expect(filterWalkGroups(all, "").map(walkGroupKey)).toEqual(["acme|dev", "globex|dev", "acme|qa"]);
+    expect(filterWalkGroups(all, " GLOB").map(walkGroupKey)).toEqual(["globex|dev"]);
+    expect(filterWalkGroups(all, "q").map(walkGroupKey)).toEqual(["acme|qa"]);
+  });
+
+  it("reads a whole number from 1 to 1000", () => {
+    expect([" 1 ", "1000"].map(parseMaxRunning)).toEqual([1, 1000]);
+    for (const bad of ["", "0", "1001", "2.5", "-1", "1e2", "two"]) expect(parseMaxRunning(bad)).toBeUndefined();
   });
 });

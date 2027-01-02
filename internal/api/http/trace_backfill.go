@@ -109,7 +109,7 @@ func (s *Server) handleMemoryBackfillTraces(w http.ResponseWriter, r *http.Reque
 	agent := strings.TrimSpace(r.URL.Query().Get("agent"))
 	rep := traceBackfillReport{Tenant: tenant, UserID: userID, Agent: agent, DryRun: dryRun, StopReason: "complete"}
 	sessions, _, err := s.store.ListSessions(r.Context(),
-		store.SessionFilter{TenantID: tenant, UserID: userID, AgentName: agent}, limit, 0)
+		store.SessionFilter{TenantID: tenant, UserID: userID, AgentName: agent, ListPage: store.ListPage{MaxTotal: store.NoTotal}}, limit, 0)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "list_failed", err.Error())
 		return

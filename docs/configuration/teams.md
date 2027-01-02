@@ -218,6 +218,75 @@ A state's prompts can say which round it is: `${team.iteration}` of
 the state, or, for a state with none, among those into it; it is empty when neither
 has a limit. At 0 the reviewer above can still send work back, and it goes to `ask`.
 
+## Limiting how many walks run at once
+
+Several teams often share something that only carries so much: a repository, a
+test bench, a budget. A **walk group** is one number for all of them. An operator
+makes it:
+
+```bash
+curl -X PUT "$LOOMCYCLE_URL/v1/_walk_groups" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "dev", "max_running": 2}'
+```
+
+and each team names it, at the top level of its definition:
+
+```yaml
+walk_limit: {group: dev}
+```
+
+- Every walk of every team of the tenant that names the group counts, whoever
+  started it: a person, an agent, a schedule, a webhook, a subscription. The
+  promoted version decides the group, so starting an older version by `def_id`
+  does not leave it.
+- A start over the limit is **queued**. The answer has the walk's `run_id` with
+  `status: "queued"` and `queue_position`, and `GET /v1/runs/{run_id}` and
+  `GET /v1/walks?status=queued` show the same with `queue_reason: "walk_limit"`.
+  Walks start in the order they came. `"admission": "reject"` on the call
+  refuses instead (`429 walk_limit`).
+- `concurrency.max_queued_walks_per_group` (default 100) bounds how many wait.
+  Past it a start is `429 walk_queue_full`, with `queue_capacity` and
+  `queued_now`. A schedule tries again on its next tick; a webhook answers 503,
+  so the sender delivers again.
+- Changing `max_running` applies at once. Raised, the next walks start; lowered,
+  nothing is stopped and nothing starts until fewer run.
+- In a group there is one walk per board chunk: a start on a chunk that a walk
+  of the group is on, running or waiting, is answered with that walk and
+  `deduplicated: true`.
+- A subscribed team does not queue. Its message waits on the channel.
+- A walk that another walk of the group waits for runs at once, over the limit
+  if need be. Waiting for it would never end.
+- Cancelling a queued walk takes it out of the queue. Its `run_end` hook fires
+  with `walk.started: false`.
+
+| | |
+|---|---|
+| `GET /v1/_walk_groups` | the tenant's groups, each with `max_running` and its `running` and `queued` walks now; any member reads it |
+| `PUT /v1/_walk_groups` | `{"name", "max_running"}` creates or changes one; an operator's |
+| `DELETE /v1/_walk_groups?name=dev` | removes one; `409 walk_group_in_use` while a walk of it runs or waits |
+
+The same three calls are the MCP tool `walk_group` (`op`: `list`, `set`,
+`delete`), the gRPC RPC `WalkGroup`, and `listWalkGroups` / `setWalkGroup` /
+`deleteWalkGroup` in the TypeScript client (`list_walk_groups` and so on in
+Python). An agent inside a run has no tool for it. In the Web UI the groups are
+on the Limits page, and a waiting walk says its place in the queue and can be
+cancelled.
+
+A team that names a group its tenant does not have does not start
+(`409 walk_group_not_found`), and `op=verify` lists it.
+
+**After a restart** the walks that were running are ended as before, and the
+waiting ones start in their order. Two kinds are not kept and end with
+`stop_reason: "queue_lost"`: a walk started inside an agent's run, and one whose
+call carried a credential, which is never written to the database.
+
+**After a crash** the dead server's walks keep their places until its runs are
+found dead, so the queue stands still for that long: about 10 minutes on a single
+server (`LOOMCYCLE_HEARTBEAT_STALE_MS`), and about two and a half in a cluster. To
+go on sooner, cancel those walks. A server that is stopped normally leaves no such
+gap.
+
 ## Watching a team walk live
 
 A team walk is a run, and its **`run_id` is also its walk id** — the correlation
@@ -387,6 +456,26 @@ in, which runs wait for a person, the tokens and the cost. Such a row says
 transcript, the prompts and a run's own event stream stay closed, and nobody can steer,
 cancel, answer or review another person's walk this way.
 
+To let the group also read what was said, write `open` beside `read`, or instead of it, since
+`open` includes `read`:
+
+```yaml
+      - { effect: allow, actions: [read, open], resources: ["walk:project/p-17"] }
+```
+
+Reading such a run alone then returns its input, final text, draft, held answer and error,
+and the transcript and the event stream of every run in the walk can be read. The walk's
+steps then show their answers and error texts too. Each of these reads is an audit record,
+`walk_opened`. Rows in the listings and on the stream of walks stay
+without content.
+
+- **A conversation can hold personal data.** An agent that reads the memory of the person who
+  started the walk may quote it, and `open` shows that to everybody in the group. Give `read`
+  when people only need to see where the work stands.
+- The prompt a run was built with stays closed, because the starter's memory can be written
+  into it. So do the files a run made and the runs somebody started outside the walk, even in
+  the same session.
+
 - `walk:project/*` covers every value of the label and `walk:*` every walk that has a label.
   A walk without labels is never shown.
 - When a walk has several labels, one allow is enough, and a deny on any of them refuses.
@@ -440,6 +529,44 @@ out when it is read. `partial: true` says that not every running run was looked 
 walks with more than 500 of them, or a failed read), so there may be more waits: with a
 `count` of 0 it means "not known". A walk started inside another shows its own pause on the
 outer walk's row too, and its members' waits on its own row only.
+
+**What happened at each step.** `GET /v1/walks/{walk_id}/steps` reads a walk's steps in
+the order they ended, while it runs and after it has ended:
+
+```json
+{"walk_id": "r_43…", "status": "completed", "terminal": "done", "recorded": "full",
+ "steps": [
+   {"state": "review", "visit": 4, "handler": "agent", "agent": "reviewer", "outcome": "done",
+    "edge": "conditional:changes", "next": "develop", "started_at": "…", "ended_at": "…",
+    "members": [{"run_id": "r_51…", "agent": "reviewer", "status": "completed",
+                 "answer": "The migration has no down step…", "answer_truncated": false}]}],
+ "next_cursor": ""}
+```
+
+| `outcome` | Meaning |
+|---|---|
+| `done` | the state ran and the walk took `edge` to `next`. `cancelled_run` is set when a cancelled run took the `cancelled` transition |
+| `failed` | the state failed, with `error` |
+| `cancelled` | the walk was cancelled while the state ran |
+| `skipped` | the state's own limit was used up, so it did not run. There is no `visit` |
+| `running`, `unfinished` | the state has no recorded end: it still runs, or its server died or could not write |
+
+- `limit` (`state` or `transition`) says a used-up limit sent the walk to `next`, or ended it
+  when there is no `next`.
+- `members` are the runs the walk started for that visit, oldest first, not the runs those
+  started. At most 100 are listed, then `members_truncated` is set. States such as `vars`,
+  `channel` and `decision` start none; a `decision` step has its answer as `decision`.
+- `recorded` is `full`, `partial` (a step is `unfinished`), or `none`: the walk ran on a
+  server that kept no steps.
+- An answer is cut at 16 KiB. The whole text is in the member's run.
+- `limit=` is 1 to 200 steps, 50 by default. A page ends earlier when its texts reach 1 MiB.
+  Pass `next_cursor` as `cursor=` for the next one.
+- Who may read it is who may read the walk. A colleague whom a rule shows the walk gets the
+  steps and their labels, marked `content: "withheld"`, without answers and error texts. With
+  the verb `open` they get those too, and each page is recorded in the audit log.
+
+Each step is also a `team_step` event on the walk's run, for a client that follows its
+stream. The event has the same fields, without members and answers.
 
 **Watch them live.** `GET /v1/walks/stream` sends every change of the matching walks as
 server-sent events: each walk's own run, and the runs in it.
@@ -770,10 +897,21 @@ on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
   Starter, one with a member parked or held for review there included. A walk
   past its Starter, or with `ack: after_read`, has acknowledged the message, so
   it is not run again. Answer within a day, or set `interactive_ttl_seconds`.
+
+  ⚠️ **Nothing counts these repeats.** A message whose walk reaches the limit
+  every time is run again about once a day, billed each time, until the message is
+  acknowledged or removed, or you retire the team. A message expires only if it
+  was published with a TTL: the default is none, and one delivered by a webhook
+  has none even when its channel sets `default_ttl`. Retiring the team stops later
+  walks, not the one already running: cancel that one too. The backoff does not
+  stop the repeats: it is at most 10 minutes, and each replica keeps its own, so
+  in a cluster another replica may start the walk sooner.
 - **Each walk pins a database connection until it ends** in a cluster without
   `cluster.session_lock: lease`, so 4 walks hold 4. Their members' runs pin none,
   but need connections from the same pool to record their work: a small
-  `storage.pg_max_open_conns` (about 4 to 6) can run out. Raise it, or use `lease`.
+  `storage.pg_max_open_conns` (about 4 to 6) can run out. The replica's background
+  sweeps take theirs from it too, with none kept back for them, so long walks can
+  hold those up for as long as they run. Raise it, or use `lease`.
 - The sweep runs every 15 seconds: the worst-case latency between a message
   landing and its wave starting, when there is a place for the walk.
 

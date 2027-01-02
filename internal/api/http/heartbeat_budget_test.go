@@ -124,72 +124,76 @@ func (b *syncBuffer) String() string {
 // out the natural acquire jitter; a 2-second store delay must NOT
 // trip the deadline.
 func TestMakeHeartbeat_TolerantOfPoolSaturation(t *testing.T) {
-	srv, delayed, runID, cleanup := makeHeartbeatTestServer(t)
-	defer cleanup()
-	logOf, restore := captureLog(t)
-	defer restore()
+	onFakeClock(t, func(t *testing.T) {
+		srv, delayed, runID, cleanup := makeHeartbeatTestServer(t)
+		defer cleanup()
+		logOf, restore := captureLog(t)
+		defer restore()
 
-	delayed.delayMS.Store(2000) // 2 s — well under the 5 s budget
+		delayed.delayMS.Store(2000) // 2 s — well under the 5 s budget
 
-	hb := srv.makeHeartbeat(runID)
-	if hb == nil {
-		t.Fatal("makeHeartbeat returned nil")
-	}
-	start := time.Now()
-	hb()
-	elapsed := time.Since(start)
+		hb := srv.makeHeartbeat(runID)
+		if hb == nil {
+			t.Fatal("makeHeartbeat returned nil")
+		}
+		start := time.Now()
+		hb()
+		elapsed := time.Since(start)
 
-	if elapsed < 2*time.Second {
-		t.Errorf("heartbeat returned too fast: %v — store delay should have applied", elapsed)
-	}
-	if elapsed > 4*time.Second {
-		t.Errorf("heartbeat took too long: %v — should complete around the 2 s delay", elapsed)
-	}
-	// Scoped to THIS run's id, not any "UpdateHeartbeat" mention. The logger
-	// is process-wide, and sibling tests in this package leave heartbeat
-	// ticker closures running past their own cleanup — those fire against a
-	// closed DB and log `store: UpdateHeartbeat failed run_id=r_other
-	// err="sql: database is closed"` into whichever capture happens to be
-	// installed. An unscoped
-	// substring check reads another test's noise as this test's failure.
-	if got := logOf(); loggedHeartbeatFailure(got, runID) {
-		t.Errorf("unexpected log output for %s (deadline shouldn't have fired): %q", runID, got)
-	}
+		if elapsed < 2*time.Second {
+			t.Errorf("heartbeat returned too fast: %v — store delay should have applied", elapsed)
+		}
+		if elapsed > 4*time.Second {
+			t.Errorf("heartbeat took too long: %v — should complete around the 2 s delay", elapsed)
+		}
+		// Scoped to THIS run's id, not any "UpdateHeartbeat" mention. The logger
+		// is process-wide, and sibling tests in this package leave heartbeat
+		// ticker closures running past their own cleanup — those fire against a
+		// closed DB and log `store: UpdateHeartbeat failed run_id=r_other
+		// err="sql: database is closed"` into whichever capture happens to be
+		// installed. An unscoped
+		// substring check reads another test's noise as this test's failure.
+		if got := logOf(); loggedHeartbeatFailure(got, runID) {
+			t.Errorf("unexpected log output for %s (deadline shouldn't have fired): %q", runID, got)
+		}
+	})
 }
 
 // TestMakeHeartbeat_LogsOnDeadlineExceeded — when the store delay
 // exceeds the budget (real pool starvation), the closure logs the
 // failure and returns silently. The run must NOT see the failure.
 func TestMakeHeartbeat_LogsOnDeadlineExceeded(t *testing.T) {
-	srv, delayed, runID, cleanup := makeHeartbeatTestServer(t)
-	defer cleanup()
-	logOf, restore := captureLog(t)
-	defer restore()
+	onFakeClock(t, func(t *testing.T) {
+		srv, delayed, runID, cleanup := makeHeartbeatTestServer(t)
+		defer cleanup()
+		logOf, restore := captureLog(t)
+		defer restore()
 
-	// 7 s delay > the 5 s budget — deadline will fire.
-	delayed.delayMS.Store(7000)
+		// 7 s delay > the 5 s budget — deadline will fire.
+		delayed.delayMS.Store(7000)
 
-	hb := srv.makeHeartbeat(runID)
-	start := time.Now()
-	hb() // must not panic; must not propagate the error
-	elapsed := time.Since(start)
+		hb := srv.makeHeartbeat(runID)
+		start := time.Now()
+		hb() // must not panic; must not propagate the error
+		elapsed := time.Since(start)
 
-	// Should return shortly after the 5 s deadline, not the 7 s store delay.
-	if elapsed < 5*time.Second {
-		t.Errorf("heartbeat returned too fast: %v — deadline should have fired at ~5 s", elapsed)
-	}
-	if elapsed > 6*time.Second {
-		t.Errorf("heartbeat took too long: %v — deadline should fire near the 5 s budget", elapsed)
-	}
-	// Same reason as the sibling test above, pointed the other way: an
-	// unscoped check here could be SATISFIED by another test's leaked
-	// heartbeat line and pass without this run ever logging anything.
-	if got := logOf(); !loggedHeartbeatFailure(got, runID) {
-		t.Errorf("expected timeout log line for %s, got: %q", runID, got)
-	}
-	if got := logOf(); !strings.Contains(got, "context deadline exceeded") {
-		t.Errorf("expected deadline-exceeded reason in log, got: %q", got)
-	}
+		// Should return shortly after the 5 s deadline, not the 7 s store delay.
+		if elapsed < 5*time.Second {
+			t.Errorf("heartbeat returned too fast: %v — deadline should have fired at ~5 s", elapsed)
+		}
+		if elapsed > 6*time.Second {
+			t.Errorf("heartbeat took too long: %v — deadline should fire near the 5 s budget", elapsed)
+		}
+		// Same reason as the sibling test above, pointed the other way: an
+		// unscoped check here could be SATISFIED by another test's leaked
+		// heartbeat line and pass without this run ever logging anything.
+		if got := logOf(); !loggedHeartbeatFailure(got, runID) {
+			t.Errorf("expected timeout log line for %s, got: %q", runID, got)
+		}
+		if got := logOf(); !strings.Contains(got, "context deadline exceeded") {
+			t.Errorf("expected deadline-exceeded reason in log, got: %q", got)
+		}
+	})
 }
 
 // TestMakeHeartbeat_NoOpWhenStoreNil — the documented no-op path for

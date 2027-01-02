@@ -18,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/walkaccess"
 )
 
 // The pace of a store tail (runTailTiming).
@@ -79,7 +80,7 @@ func defaultRunTailTiming() runTailTiming {
 //     against its optimistic echo (web/src/hooks/useRunStream.ts).
 func runEventToFrame(ev store.Event) (providers.Event, bool) {
 	switch ev.Type {
-	case "system_prompt", string(providers.EventPromptSnapshot),
+	case "system_prompt", string(providers.EventPromptSnapshot), string(providers.EventTurnReasoning),
 		rowChannelListen, rowChannelUnlisten, rowChannelInput, rowWorkspaceNote:
 		// Store-only records: the live emitter persists them and never
 		// forwards them, so a replay must not either. A channel delivery
@@ -407,7 +408,7 @@ func (s *Server) recheckRunAccess(ctx context.Context, runID string, reauth conn
 	if err != nil && !isNotFound(err) {
 		return errFeedAccessUnavailable
 	}
-	if err != nil || !runOwnershipOK(fresh, run) || !s.allowlistReachesRow(fresh, run) {
+	if err != nil || walkaccess.Of(fresh, run) < walkaccess.Open || !s.allowlistReachesRow(fresh, run) {
 		return connector.ErrRunNotInFlight
 	}
 	return nil
@@ -491,10 +492,11 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request) {
 	// is folded into *store.ErrNotFound, so an unknown run and a cross-tenant
 	// run both return the same opaque 404 (run_ids are not secret, so the gate
 	// must not become an existence oracle). Super-admin / legacy / open see all.
-	// The replay carries the run's prompt and answer, so a member is
-	// confined to its own runs here as on every run-content read.
+	// The replay carries the run's input and answer, so a member reads its own
+	// runs here and those of a walk a rule opens to it.
 	run, err := s.tenantStore(r.Context()).GetRun(r.Context(), runID)
-	if err != nil || !runOwnershipOK(r.Context(), run) || !s.allowlistReachesRow(r.Context(), run) {
+	view := walkaccess.Of(r.Context(), run)
+	if err != nil || view < walkaccess.Open || !s.allowlistReachesRow(r.Context(), run) {
 		http.Error(w, "no such run", http.StatusNotFound)
 		return
 	}
@@ -506,6 +508,10 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if view == walkaccess.Open && s.RecordWalkOpened(r.Context(), run, "stream") != nil {
+		writeWalkOpenUnrecorded(w)
+		return
+	}
 	stream, ok := newSSE(w)
 	if !ok {
 		http.Error(w, "server does not support streaming on this transport", http.StatusInternalServerError)
@@ -524,8 +530,8 @@ func (s *Server) handleRunStream(w http.ResponseWriter, r *http.Request) {
 	// send reports no error, so the visitor always returns nil; the tail ends
 	// on ctx (a disconnect, or a client that stopped reading), terminal
 	// status, or a caller that may no longer read the run.
-	_ = s.streamRunEvents(s.withRunStreamReauth(r), runID, fromSeq, func(pe providers.Event) error {
+	_ = s.streamRunEvents(s.withRunStreamReauth(r), runID, fromSeq, openedRunVisitor(view, func(pe providers.Event) error {
 		stream.send(pe)
 		return nil
-	})
+	}))
 }

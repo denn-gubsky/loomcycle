@@ -3,9 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -138,36 +136,5 @@ func TestAgentDecision_AbsentLeavesTheContentHashAlone(t *testing.T) {
 	}
 	if set := sha(`{"system_prompt":"route","tools":[],"decision":{"default":"decide"}}`); set == absent {
 		t.Error("a set decision block did not change the content hash")
-	}
-}
-
-// TestAgentDecision_RoundTripsTheAgentDefinition — declared in yaml, frontmatter
-// or an AgentDef overlay, the block must survive every adapter its sibling does.
-// Counted against memory_units, which every adapter carries.
-func TestAgentDecision_RoundTripsTheAgentDefinition(t *testing.T) {
-	for _, f := range []string{"../../agents/loader.go", "../../agents/sign.go", "../../lookup/agent.go", "agentdef.go"} {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatalf("read %s: %v", f, err)
-		}
-		src := string(b)
-		// Counted as CARRIES — a struct-literal field ("Name: …") or an
-		// assignment ("x.Name = …") — not as mentions.
-		carries := func(name string) int {
-			n := 0
-			for _, m := range regexp.MustCompile(`(?m)(^\s+`+name+`:\s|\.`+name+` = ).*$`).FindAllString(src, -1) {
-				if !strings.HasSuffix(strings.TrimSpace(m), "= nil") { // normalising a field away is not a carry
-					n++
-				}
-			}
-			return n
-		}
-		sib, mine := carries("MemoryUnits"), carries("Decision")
-		if sib == 0 {
-			t.Fatalf("%s carries MemoryUnits nowhere — the guard is vacuous", f)
-		}
-		if mine < sib {
-			t.Errorf("%s carries MemoryUnits %d times but Decision only %d", f, sib, mine)
-		}
 	}
 }

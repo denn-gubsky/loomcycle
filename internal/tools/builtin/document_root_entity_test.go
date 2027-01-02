@@ -60,49 +60,23 @@ func TestCreateDocument_RootBecomesTheEntityWhenNamed(t *testing.T) {
 	}
 }
 
-// TestCreateDocument_AnOrdinaryRootIsNotAnEntity is the other half, and the one
-// that keeps every existing caller unchanged: a document created without the pair
-// must NOT acquire a sidecar, or every ordinary document's root would start
-// appearing in the fact surfaces.
-func TestCreateDocument_AnOrdinaryRootIsNotAnEntity(t *testing.T) {
+// Without type and subject a root gets no sidecar, or every document would list
+// as a fact. A natural_key alone does not make one: document sync keys ordinary
+// chunks that way, so every synced document would become a subject.
+func TestCreateDocument_RootWithoutTypeAndSubjectIsNoEntity(t *testing.T) {
 	d, ctx, _ := documentFixture(t)
-
-	out, r := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"Notes","path":"/docs/notes"}`)
-	if r.IsError {
-		t.Fatalf("create_document: %s", r.Text)
-	}
-	res, err := d.docSQL().Query(ctx, sidecarScope(t, d, ctx),
-		d.SqlMem.Rebind(`SELECT count(*) FROM chunk_memory_meta WHERE chunk_id = ?`),
-		[]any{asStr(out["root_chunk_id"])})
-	if err != nil {
-		t.Fatalf("sidecar count: %v", err)
-	}
-	if scanCount(res.Rows) != 0 {
-		t.Error("an ordinary document's root became an entity — every document would then " +
-			"list as a fact")
-	}
-}
-
-// TestCreateDocument_HalfThePairIsNotAnEntity. type+subject is what marks an
-// entity; a natural_key alone is what document SYNC uses to reconcile ordinary
-// chunks, so treating it as an entity marker would turn every synced document's
-// root into a subject.
-func TestCreateDocument_HalfThePairIsNotAnEntity(t *testing.T) {
-	d, ctx, _ := documentFixture(t)
-
-	out, r := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"Synced",
-		"path":"/docs/synced","natural_key":"doc:synced"}`)
-	if r.IsError {
-		t.Fatalf("create_document: %s", r.Text)
-	}
-	res, err := d.docSQL().Query(ctx, sidecarScope(t, d, ctx),
-		d.SqlMem.Rebind(`SELECT count(*) FROM chunk_memory_meta WHERE chunk_id = ?`),
-		[]any{asStr(out["root_chunk_id"])})
-	if err != nil {
-		t.Fatalf("sidecar count: %v", err)
-	}
-	if scanCount(res.Rows) != 0 {
-		t.Error("a natural_key alone made the root an entity — document sync keys ordinary " +
-			"chunks that way, so every synced document would become a subject")
+	for name, more := range map[string]string{
+		"ordinary":         `"path":"/docs/notes"`,
+		"natural key only": `"path":"/docs/synced","natural_key":"doc:synced"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := asStr(mustDef(t, d, ctx, `{"op":"create_document","scope":"user","title":"Notes",`+more+`}`)["root_chunk_id"])
+			if root == "" {
+				t.Fatal("no root_chunk_id returned")
+			}
+			if n := sidecarRowsFor(t, d, ctx, root); n != 0 {
+				t.Errorf("the root has %d sidecar row(s)", n)
+			}
+		})
 	}
 }

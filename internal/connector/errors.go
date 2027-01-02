@@ -139,6 +139,11 @@ var (
 	// InvalidArgument / HTTP 400.
 	ErrChannelCursorInvalid error = store.ErrChannelCursorInvalid
 
+	// ErrAuditUnavailable answers a read that is served only when it can be
+	// recorded, and could not be: what was said in a run somebody else started,
+	// under an `open walk:` rule. Transports map to Unavailable / HTTP 503.
+	ErrAuditUnavailable = errors.New("the audit log could not record this read of another person's run; try again")
+
 	// ErrSystemPublisherUnwired is returned by PublishChannel when the
 	// underlying server has no SystemPublisher wired (operator
 	// embedding skipped SetSystemPublisher). Transports map to
@@ -282,6 +287,23 @@ var (
 	ErrRetentionOverrideAuditUnavailable = errors.New("connector: retention override audit record could not be written")
 	// ErrRetentionOverrideStoreUnavailable — no store is configured.
 	ErrRetentionOverrideStoreUnavailable = errors.New("connector: retention overrides require persistence")
+)
+
+// A tenant's walk groups (Connector.WalkGroup). Each is returned wrapped
+// WithMessage, as the retention override's are.
+var (
+	// ErrWalkGroupInvalid — a malformed request: an unknown op, a name or a
+	// number out of bounds.
+	ErrWalkGroupInvalid = errors.New("connector: invalid walk group request")
+	// ErrWalkGroupForbidden — the caller may not write groups, or not that
+	// tenant's.
+	ErrWalkGroupForbidden = errors.New("connector: walk group write refused")
+	// ErrWalkGroupNotFound — no group of that name to delete.
+	ErrWalkGroupNotFound = errors.New("connector: walk group not found")
+	// ErrWalkGroupInUse — walks of the group run or wait.
+	ErrWalkGroupInUse = errors.New("connector: walk group in use")
+	// ErrWalkGroupStoreUnavailable — no store is configured.
+	ErrWalkGroupStoreUnavailable = errors.New("connector: walk groups require persistence")
 )
 
 // A tenant's own telemetry export (Connector.TenantTelemetry). Each is

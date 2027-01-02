@@ -9,7 +9,7 @@ import (
 
 // DefSeenNow implements store.Store.
 func (s *Store) DefSeenNow(ctx context.Context, kind store.DefKind, tenantID, name string) (store.DefSeen, error) {
-	return sqlshared.DefSeenNow(ctx, sqlshared.SQLiteDB(s.db), kind, tenantID, name)
+	return sqlshared.DefSeenNow(ctx, s.shared(), kind, tenantID, name)
 }
 
 // checkDefSeen refuses with store.ErrDefChanged when a state in seen no longer

@@ -736,6 +736,9 @@ func startTestServerWithRunner(t *testing.T, r runner.Runner) (loomcyclepb.Loomc
 // return meaningful results — the rest return zero values, which is
 // fine because the test only calls CancelAgent.
 type mockConnector struct {
+	walkGroupReq   connector.WalkGroupRequest
+	walkGroupRes   connector.WalkGroupResult
+	walkGroupErr   error
 	retentionReq   connector.RetentionOverrideRequest
 	retentionRes   connector.RetentionOverrideResult
 	retentionErr   error
@@ -1388,6 +1391,13 @@ func (m *mockConnector) ModelConfig(_ context.Context, req connector.ModelConfig
 func (m *mockConnector) TenantTelemetry(_ context.Context, req connector.TenantTelemetryRequest) (connector.TenantTelemetryResult, error) {
 	m.telemetryReq = req
 	return m.telemetryRes, m.telemetryErr
+}
+
+// WalkGroup records the request and answers with the configured result
+// (connector.Connector).
+func (m *mockConnector) WalkGroup(_ context.Context, req connector.WalkGroupRequest) (connector.WalkGroupResult, error) {
+	m.walkGroupReq = req
+	return m.walkGroupRes, m.walkGroupErr
 }
 
 // RetentionOverride records the request and answers with the configured

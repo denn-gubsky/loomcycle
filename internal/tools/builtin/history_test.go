@@ -1,11 +1,13 @@
 package builtin
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/memory/eval"
@@ -70,158 +72,81 @@ func chatIDs(t *testing.T, res tools.Result) []string {
 	return ids
 }
 
-func TestHistory_RefusesWithoutStore(t *testing.T) {
-	h := &History{}
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(`{"op":"list"}`))
-	if !res.IsError {
-		t.Fatal("History without a Store should refuse")
-	}
+// alice is the caller most tests use: her run of agentA in t1, which may see
+// that agent's own chats.
+func alice() context.Context { return histCtx([]string{"self"}, "agentA", "alice", "t1") }
+
+// chatCall is op on one chat, in scope; more is further arguments, each with
+// its comma.
+func chatCall(op, scope, id, more string) string {
+	return fmt.Sprintf(`{"op":%q,"scope":%q,"session_id":%q%s}`, op, scope, id, more)
 }
 
-func TestHistory_DefaultDenyWithoutPolicy(t *testing.T) {
-	h, _ := historyFixture(t)
-	// No history policy → empty scopes → default-deny.
-	ctx := tools.WithAgentName(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat),
-		tools.RunIdentityValue{TenantID: "t1"}), "agentA")
-	res, _ := h.Execute(ctx, json.RawMessage(`{"op":"list","scope":"self"}`))
-	if !res.IsError {
-		t.Fatal("History with no history_scope policy should refuse (default-deny)")
-	}
-}
-
-func TestHistory_UnknownScopeRejected(t *testing.T) {
-	h, _ := historyFixture(t)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"planet"}`))
-	if !res.IsError {
-		t.Fatal("unknown scope should be rejected")
-	}
-}
-
-func TestHistory_UnknownOpRejected(t *testing.T) {
-	h, _ := historyFixture(t)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"frobnicate","scope":"self"}`))
-	if !res.IsError {
-		t.Fatal("unknown op should be rejected")
-	}
-}
-
-// TestHistory_ListSelfScopeFiltersByAgent: scope=self returns only the caller
-// agent's chats, not a sibling agent's in the same tenant.
-func TestHistory_ListSelfScopeFiltersByAgent(t *testing.T) {
+func TestHistory_Refusals(t *testing.T) {
 	h, s := historyFixture(t)
-	mine := seedChat(t, s, "t1", "agentA", "alice")
-	other := seedChat(t, s, "t1", "agentB", "alice")
-
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"self"}`))
-	ids := chatIDs(t, res)
-	if !contains(ids, mine) {
-		t.Errorf("self scope should include the caller agent's chat %s; got %v", mine, ids)
-	}
-	if contains(ids, other) {
-		t.Errorf("self scope must NOT include a sibling agent's chat %s; got %v", other, ids)
-	}
+	id := seedChat(t, s, "t1", "agentA", "alice")
+	wantCallsRefused(t, h, alice(), []refusedCall{
+		{"a scope there is not", `{"op":"list","scope":"planet"}`, "planet"},
+		{"an op there is not", `{"op":"frobnicate","scope":"self"}`, `unknown op "frobnicate"`},
+		// A typo like "complete" gave an empty page.
+		{"a status there is not", `{"op":"list","scope":"self","status":"complete"}`, `"complete"`},
+		{"search without a query", `{"op":"search","scope":"self"}`, "search requires a non-empty query"},
+		{"recap without a summarizer", chatCall("recap", "self", id, ""), "recap not configured"},
+		{"related without an embedder", chatCall("related", "self", id, ""), "related requires an embedder"},
+	})
+	h.Embedder = eval.NewDeterministicEmbedder(64)
+	wantCallsRefused(t, h, alice(), []refusedCall{
+		{"related to nothing", `{"op":"related","scope":"self"}`, "related requires session_id or query"},
+	})
+	wantCallsRefused(t, &History{}, alice(), []refusedCall{{"no store", `{"op":"list"}`, "not configured (no Store backend)"}})
 }
 
-// TestHistory_ListUserScopeFiltersByUser: scope=user returns only the caller
-// user's chats within the tenant.
-func TestHistory_ListUserScopeFiltersByUser(t *testing.T) {
+// Which chats each scope lists, and that a scope whose identity the run does
+// not carry, or that it was not granted, is refused.
+func TestHistory_ScopeDecidesWhichChatsAreListed(t *testing.T) {
 	h, s := historyFixture(t)
-	alices := seedChat(t, s, "t1", "agentA", "alice")
-	bobs := seedChat(t, s, "t1", "agentA", "bob")
+	names := map[string]string{}
+	for _, c := range [][3]string{{"t1", "agentA", "alice"}, {"t1", "agentB", "alice"}, {"t1", "agentA", "bob"}, {"t2", "agentA", "alice"}} {
+		names[seedChat(t, s, c[0], c[1], c[2])] = strings.Join(c[:], "/")
+	}
+	every := []string{"self", "user", "tenant", "global"}
+	for _, tc := range []struct {
+		rule        string
+		granted     []string
+		agent, user string
+		scope       string
+		want        []string
+		refused     string
+	}{
+		{"self is the agent's own", every, "agentA", "alice", "self", []string{"t1/agentA/alice", "t1/agentA/bob"}, ""},
+		{"user is the user's, by any agent", every, "agentA", "alice", "user", []string{"t1/agentA/alice", "t1/agentB/alice"}, ""},
+		{"tenant is the whole tenant", every, "agentA", "alice", "tenant", []string{"t1/agentA/alice", "t1/agentA/bob", "t1/agentB/alice"}, ""},
+		{"global is every tenant", every, "agentA", "alice", "global", []string{"t1/agentA/alice", "t1/agentA/bob", "t1/agentB/alice", "t2/agentA/alice"}, ""},
 
-	res, _ := h.Execute(histCtx([]string{"user"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"user"}`))
-	ids := chatIDs(t, res)
-	if !contains(ids, alices) {
-		t.Errorf("user scope should include alice's chat %s; got %v", alices, ids)
-	}
-	if contains(ids, bobs) {
-		t.Errorf("user scope must NOT include bob's chat %s; got %v", bobs, ids)
-	}
-}
-
-// TestHistory_ListTenantScopeSpansTenantOnly: scope=tenant sees every chat in
-// the caller's tenant but none from another tenant.
-func TestHistory_ListTenantScopeSpansTenantOnly(t *testing.T) {
-	h, s := historyFixture(t)
-	inTenant := seedChat(t, s, "t1", "agentB", "bob")
-	otherTenant := seedChat(t, s, "t2", "agentA", "alice")
-
-	res, _ := h.Execute(histCtx([]string{"tenant"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"tenant"}`))
-	ids := chatIDs(t, res)
-	if !contains(ids, inTenant) {
-		t.Errorf("tenant scope should include same-tenant chat %s; got %v", inTenant, ids)
-	}
-	if contains(ids, otherTenant) {
-		t.Errorf("tenant scope must NOT include another tenant's chat %s; got %v", otherTenant, ids)
-	}
-}
-
-// TestHistory_GlobalRefusedForNonAdmin: even with `global` requested, a caller
-// whose policy lacks it (the non-admin case, where policy resolution stripped
-// it) is refused.
-func TestHistory_GlobalRefusedForNonAdmin(t *testing.T) {
-	h, s := historyFixture(t)
-	seedChat(t, s, "t2", "agentA", "alice")
-	res, _ := h.Execute(histCtx([]string{"self", "user", "tenant"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"global"}`))
-	if !res.IsError {
-		t.Fatal("scope:global must be refused when the policy does not grant it")
-	}
-}
-
-// TestHistory_UserScopeRefusesWithoutUserIdentity is the RFC BE review
-// regression: scope=user must NOT widen to the whole tenant when the run carries
-// no user identity. Before the fix an empty UserID dropped the owner filter, so
-// list/search/related returned EVERY user's chats in the tenant (a within-tenant
-// leak); the by-id fold stayed strict, so the two paths disagreed.
-func TestHistory_UserScopeRefusesWithoutUserIdentity(t *testing.T) {
-	h, s := historyFixture(t)
-	seedChat(t, s, "t1", "agentA", "bob") // another user's chat in the tenant
-	// Caller granted user scope but carrying NO user identity (empty UserID).
-	res, _ := h.Execute(histCtx([]string{"user"}, "agentA", "", "t1"),
-		json.RawMessage(`{"op":"list","scope":"user"}`))
-	if !res.IsError {
-		t.Fatalf("user scope with no user identity must refuse, not widen to the tenant; got %s", res.Text)
-	}
-}
-
-// TestHistory_SelfScopeRefusesWithoutAgentIdentity: scope=self must refuse when
-// no agent identity is present (an off-run operator call) rather than silently
-// listing every agent's chats in the tenant.
-func TestHistory_SelfScopeRefusesWithoutAgentIdentity(t *testing.T) {
-	h, s := historyFixture(t)
-	seedChat(t, s, "t1", "agentB", "alice")
-	res, _ := h.Execute(histCtx([]string{"self"}, "", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"self"}`))
-	if !res.IsError {
-		t.Fatalf("self scope with no agent identity must refuse; got %s", res.Text)
-	}
-}
-
-// TestHistory_ListEchoesEffectiveLimit: with no limit supplied, the response
-// reports the effective limit the store applied (50), not the raw request (0),
-// so a client that paginates by the echoed limit advances correctly.
-func TestHistory_ListEchoesEffectiveLimit(t *testing.T) {
-	h, s := historyFixture(t)
-	seedChat(t, s, "t1", "agentA", "alice")
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"self"}`))
-	if res.IsError {
-		t.Fatalf("list: %s", res.Text)
-	}
-	var out struct {
-		Limit int `json:"limit"`
-	}
-	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-		t.Fatalf("decode list: %v (%s)", err, res.Text)
-	}
-	if out.Limit != 50 {
-		t.Errorf("echoed limit = %d, want 50 (the effective default)", out.Limit)
+		{"nothing granted", nil, "agentA", "alice", "self", nil, "no history_scope policy (default-deny)"},
+		// Policy resolution takes global from a caller that is no admin.
+		{"global not granted", []string{"self", "user", "tenant"}, "agentA", "alice", "global", nil, `scope "global" not permitted`},
+		// An empty user dropped the owner filter, so the list had every
+		// user's chats in the tenant.
+		{"user scope without a user", every, "agentA", "", "user", nil, "user scope needs a user identity"},
+		// An operator's call outside a run.
+		{"self scope without an agent", every, "", "alice", "self", nil, "self scope needs an agent identity"},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			res := execDef(t, h, histCtx(tc.granted, tc.agent, tc.user, "t1"), `{"op":"list","scope":"`+tc.scope+`"}`)
+			if tc.refused != "" {
+				wantRefused(t, res, "list", tc.refused)
+				return
+			}
+			var got []string
+			for _, id := range chatIDs(t, res) {
+				got = append(got, names[id])
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("chats = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -233,17 +158,12 @@ func TestHistory_ListPagesSmallInsideARun(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		seedChat(t, s, "t1", "agentA", "alice")
 	}
-	list := func(ctx context.Context, req string) map[string]any {
-		t.Helper()
-		res, _ := h.Execute(ctx, json.RawMessage(req))
-		if res.IsError {
-			t.Fatalf("list: %s", res.Text)
-		}
-		var out map[string]any
-		_ = json.Unmarshal([]byte(res.Text), &out)
-		return out
+	list := func(ctx context.Context, req string) map[string]any { return mustDef(t, h, ctx, req) }
+	// The limit applied is echoed, not the 0 asked for: a client pages by it.
+	if got := list(alice(), `{"op":"list","scope":"self"}`); got["limit"] != float64(50) || len(got["chats"].([]any)) != 12 {
+		t.Errorf("off-run page: limit=%v chats=%d, want 50 and all 12", got["limit"], len(got["chats"].([]any)))
 	}
-	inRun := tools.WithRunID(histCtx([]string{"self"}, "agentA", "alice", "t1"), "r_reader")
+	inRun := tools.WithRunID(alice(), "r_reader")
 
 	first := list(inRun, `{"op":"list","scope":"self"}`)
 	if first["limit"] != float64(10) || len(first["chats"].([]any)) != 10 ||
@@ -262,448 +182,168 @@ func TestHistory_ListPagesSmallInsideARun(t *testing.T) {
 	}
 }
 
-// TestHistory_ListRejectsInvalidStatus: an unknown status value is rejected up
-// front rather than silently returning an empty page (a typo like "complete").
-func TestHistory_ListRejectsInvalidStatus(t *testing.T) {
+// Another tenant's chat, and under self scope another agent's, reads to every
+// op as an id that does not exist: the message repeats only what the caller
+// sent, so it does not tell that the chat is there. Nothing is written, and the
+// costly summarizer is not started.
+func TestHistory_AnOutOfScopeChatReadsAsMissing(t *testing.T) {
 	h, s := historyFixture(t)
-	seedChat(t, s, "t1", "agentA", "alice")
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"self","status":"complete"}`))
-	if !res.IsError {
-		t.Fatalf("invalid status should be rejected; got %s", res.Text)
+	h.Recap = func(context.Context, string) (string, error) {
+		t.Error("the summarizer ran for a chat out of scope")
+		return "should not happen", nil
+	}
+	elsewhere := seedChat(t, s, "t2", "agentB", "bob")
+	sibling := seedChat(t, s, "t1", "agentB", "alice")
+	ctx := histCtx([]string{"self", "tenant"}, "agentA", "alice", "t1")
+	missing := execDef(t, h, ctx, chatCall("get", "tenant", "does-not-exist", ""))
+	for _, tc := range []struct{ rule, op, scope, id, more string }{
+		{"a missing id", "get", "tenant", "does-not-exist", ""},
+		{"get in another tenant", "get", "tenant", elsewhere, ""},
+		{"rename in another tenant", "rename", "tenant", elsewhere, `,"title":"pwned"`},
+		{"recap in another tenant", "recap", "tenant", elsewhere, ""},
+		{"resume in another tenant", "resume", "tenant", elsewhere, ""},
+		{"get of another agent's chat", "get", "self", sibling, ""},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			res := execDef(t, h, ctx, chatCall(tc.op, tc.scope, tc.id, tc.more))
+			if want := fmt.Sprintf("history: chat %q not found", tc.id); !res.IsError || res.Text != want {
+				t.Errorf("answer = %q (error %v), want %q", res.Text, res.IsError, want)
+			}
+			// A permission category, or another next step, would say that the
+			// row exists.
+			if res.Error == nil || missing.Error == nil || res.Error.Category != missing.Error.Category ||
+				res.Error.Description != missing.Error.Description || res.Error.Category == tools.CategoryPermission {
+				t.Errorf("classified as %+v, a missing chat as %+v", res.Error, missing.Error)
+			}
+		})
+	}
+	sess, err := s.GetSession(context.Background(), elsewhere)
+	if err != nil || sess.Title != "" {
+		t.Errorf("the refused rename left title %q (%v)", sess.Title, err)
 	}
 }
 
-// TestHistory_GlobalSpansTenantsWhenGranted: an admin (policy includes global)
-// sees chats across tenants.
-func TestHistory_GlobalSpansTenantsWhenGranted(t *testing.T) {
-	h, s := historyFixture(t)
-	t1chat := seedChat(t, s, "t1", "agentA", "alice")
-	t2chat := seedChat(t, s, "t2", "agentB", "bob")
-
-	res, _ := h.Execute(histCtx([]string{"self", "user", "tenant", "global"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"global"}`))
-	ids := chatIDs(t, res)
-	if !contains(ids, t1chat) || !contains(ids, t2chat) {
-		t.Errorf("global scope should span tenants; want both %s and %s, got %v", t1chat, t2chat, ids)
+// What a write to a chat's metadata does to the lists that follow. other is a
+// chat of the same owner that is not written.
+func TestHistory_AWriteShowsInTheList(t *testing.T) {
+	for _, tc := range []struct {
+		rule, op, more string
+		list           string
+		want           []string
+	}{
+		{"rename", "rename", `,"title":"Launch planning"`, `"title_contains":"launch"`, []string{"chat"}},
+		{"annotate", "annotate", `,"description":"Q3 roadmap","tags":["q3","planning"]`, `"tag":"q3"`, []string{"chat"}},
+		{"search by title", "rename", `,"title":"Launch planning"`, `"query":"planning"`, []string{"chat"}},
+		// The newest chat is first, unless an older one is pinned.
+		{"not pinned", "rename", `,"title":"x"`, `"include_archived":false`, []string{"other", "chat"}},
+		{"pin", "pin", "", `"include_archived":false`, []string{"chat", "other"}},
+		{"archive hides", "archive", "", `"include_archived":false`, []string{"other"}},
+		{"archived when asked for", "archive", "", `"include_archived":true`, []string{"other", "chat"}},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			h, s := historyFixture(t)
+			id := seedChat(t, s, "t1", "agentA", "alice")
+			names := map[string]string{id: "chat"}
+			time.Sleep(2 * time.Millisecond) // the lists sort by time
+			names[seedChat(t, s, "t1", "agentA", "alice")] = "other"
+			mustDef(t, h, alice(), chatCall(tc.op, "self", id, tc.more))
+			op := "list"
+			if strings.Contains(tc.list, "query") {
+				op = "search"
+			}
+			var got []string
+			for _, id := range chatIDs(t, execDef(t, h, alice(), `{"op":"`+op+`","scope":"self",`+tc.list+`}`)) {
+				got = append(got, names[id])
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s with %s = %v, want %v", op, tc.list, got, tc.want)
+			}
+		})
 	}
 }
 
-// TestHistory_GetCrossTenantOpaqueNotFound: tenant A cannot read tenant B's
-// chat, and the refusal is byte-identical to a genuinely missing id (no
-// existence oracle).
-func TestHistory_GetCrossTenantOpaqueNotFound(t *testing.T) {
-	h, s := historyFixture(t)
-	victim := seedChat(t, s, "t2", "agentB", "bob")
-
-	// A cross-tenant EXISTING id and a genuinely MISSING id must produce the
-	// same opaque form: `history: chat "<the id you asked for>" not found`. The
-	// message echoes only the caller's own input — it never reveals that the id
-	// exists in another tenant (no existence oracle). We prove that by checking
-	// each refusal equals the template for its own id.
-	crossReq := fmt.Sprintf(`{"op":"get","scope":"tenant","session_id":%q}`, victim)
-	crossRes, _ := h.Execute(histCtx([]string{"tenant"}, "agentA", "alice", "t1"), json.RawMessage(crossReq))
-	if !crossRes.IsError {
-		t.Fatal("cross-tenant get must fold to not-found")
-	}
-	if want := fmt.Sprintf("history: chat %q not found", victim); crossRes.Text != want {
-		t.Errorf("cross-tenant refusal must be the opaque not-found form; got %q want %q", crossRes.Text, want)
-	}
-
-	missingRes, _ := h.Execute(histCtx([]string{"tenant"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"get","scope":"tenant","session_id":"does-not-exist"}`))
-	if !missingRes.IsError {
-		t.Fatal("missing get must error")
-	}
-	if want := `history: chat "does-not-exist" not found`; missingRes.Text != want {
-		t.Errorf("missing refusal form = %q, want %q", missingRes.Text, want)
-	}
-	// The structure the model and every transport now receive must not tell
-	// the two apart either: a permission category, or any different next
-	// step, would say the row exists.
-	if crossRes.Error == nil || missingRes.Error == nil ||
-		crossRes.Error.Category != missingRes.Error.Category ||
-		crossRes.Error.Description != missingRes.Error.Description ||
-		crossRes.Error.Category == tools.CategoryPermission {
-		t.Errorf("cross-tenant and missing chats are classified differently: %+v vs %+v", crossRes.Error, missingRes.Error)
-	}
-}
-
-// TestHistory_RenameCrossTenantRefusedAndUnmutated: a cross-tenant rename is
-// refused AND the target row is never mutated.
-func TestHistory_RenameCrossTenantRefusedAndUnmutated(t *testing.T) {
-	h, s := historyFixture(t)
-	victim := seedChat(t, s, "t2", "agentB", "bob")
-
-	req := fmt.Sprintf(`{"op":"rename","scope":"tenant","session_id":%q,"title":"pwned"}`, victim)
-	res, _ := h.Execute(histCtx([]string{"tenant"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if !res.IsError {
-		t.Fatal("cross-tenant rename must be refused")
-	}
-	sess, err := s.GetSession(context.Background(), victim)
-	if err != nil {
-		t.Fatalf("GetSession: %v", err)
-	}
-	if sess.Title != "" {
-		t.Errorf("cross-tenant rename must not mutate the row; title = %q", sess.Title)
-	}
-}
-
-// TestHistory_SelfScopeGetOtherAgentOpaqueNotFound: under self scope a caller
-// cannot read a sibling agent's chat in the same tenant.
-func TestHistory_SelfScopeGetOtherAgentOpaqueNotFound(t *testing.T) {
-	h, s := historyFixture(t)
-	other := seedChat(t, s, "t1", "agentB", "alice")
-	req := fmt.Sprintf(`{"op":"get","scope":"self","session_id":%q}`, other)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if !res.IsError {
-		t.Fatal("self scope must not read a sibling agent's chat")
-	}
-}
-
-func TestHistory_RenameThenListReflectsTitle(t *testing.T) {
+func TestHistory_AnnotateStoresDescriptionAndTags(t *testing.T) {
 	h, s := historyFixture(t)
 	id := seedChat(t, s, "t1", "agentA", "alice")
-
-	req := fmt.Sprintf(`{"op":"rename","scope":"self","session_id":%q,"title":"Launch planning"}`, id)
-	if res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req)); res.IsError {
-		t.Fatalf("rename: %s", res.Text)
-	}
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"self","title_contains":"launch"}`))
-	ids := chatIDs(t, res)
-	if !contains(ids, id) {
-		t.Errorf("renamed chat should match title_contains; got %v", ids)
+	mustDef(t, h, alice(), chatCall("annotate", "self", id, `,"description":"Q3 roadmap","tags":["q3","planning"]`))
+	sess, err := s.GetSession(context.Background(), id)
+	if err != nil || sess.Description != "Q3 roadmap" || !slices.Equal(sess.Tags, []string{"q3", "planning"}) {
+		t.Errorf("stored %q %v (%v), want Q3 roadmap [q3 planning]", sess.Description, sess.Tags, err)
 	}
 }
 
-func TestHistory_AnnotateSetsDescriptionAndTags(t *testing.T) {
-	h, s := historyFixture(t)
-	id := seedChat(t, s, "t1", "agentA", "alice")
-
-	req := fmt.Sprintf(`{"op":"annotate","scope":"self","session_id":%q,"description":"Q3 roadmap","tags":["q3","planning"]}`, id)
-	if res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req)); res.IsError {
-		t.Fatalf("annotate: %s", res.Text)
-	}
-	sess, _ := s.GetSession(context.Background(), id)
-	if sess.Description != "Q3 roadmap" {
-		t.Errorf("description = %q, want Q3 roadmap", sess.Description)
-	}
-	if len(sess.Tags) != 2 || sess.Tags[0] != "q3" {
-		t.Errorf("tags = %v, want [q3 planning]", sess.Tags)
-	}
-	// A tag filter should now find it.
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"self","tag":"q3"}`))
-	if ids := chatIDs(t, res); !contains(ids, id) {
-		t.Errorf("tag filter should find the annotated chat; got %v", ids)
-	}
-}
-
-func TestHistory_PinFloatsFirst(t *testing.T) {
-	h, s := historyFixture(t)
-	_ = seedChat(t, s, "t1", "agentA", "alice")
-	pinned := seedChat(t, s, "t1", "agentA", "alice")
-
-	req := fmt.Sprintf(`{"op":"pin","scope":"self","session_id":%q}`, pinned)
-	if res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req)); res.IsError {
-		t.Fatalf("pin: %s", res.Text)
-	}
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"self"}`))
-	ids := chatIDs(t, res)
-	if len(ids) == 0 || ids[0] != pinned {
-		t.Errorf("pinned chat should sort first; got %v", ids)
-	}
-}
-
-func TestHistory_ArchiveHiddenByDefault(t *testing.T) {
-	h, s := historyFixture(t)
-	id := seedChat(t, s, "t1", "agentA", "alice")
-
-	req := fmt.Sprintf(`{"op":"archive","scope":"self","session_id":%q}`, id)
-	if res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req)); res.IsError {
-		t.Fatalf("archive: %s", res.Text)
-	}
-	// Excluded by default.
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"self"}`))
-	if contains(chatIDs(t, res), id) {
-		t.Errorf("archived chat should be hidden by default")
-	}
-	// Included with include_archived.
-	res, _ = h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"list","scope":"self","include_archived":true}`))
-	if !contains(chatIDs(t, res), id) {
-		t.Errorf("include_archived should surface the archived chat")
-	}
-}
-
-// TestHistory_GetReturnsTranscriptAndAggregates: get returns the transcript and
-// the token/run-count aggregates rolled up from the chat's runs.
-func TestHistory_GetReturnsTranscriptAndAggregates(t *testing.T) {
-	h, s := historyFixture(t)
+// seedFinishedChat is one of alice's chats with one finished run.
+func seedFinishedChat(t *testing.T, s store.Store) string {
+	t.Helper()
 	bg := context.Background()
 	id := seedChat(t, s, "t1", "agentA", "alice")
 	run, err := s.CreateRun(bg, id, store.RunIdentity{AgentID: "a_run", UserID: "alice", TenantID: "t1"})
-	if err != nil {
-		t.Fatalf("CreateRun: %v", err)
-	}
-	_ = s.AppendEvent(bg, run.ID, "text", []byte(`{"text":"hello world"}`))
-	if err := s.FinishRun(bg, run.ID, store.RunCompleted, "end_turn",
-		store.Usage{InputTokens: 10, OutputTokens: 5}, ""); err != nil {
-		t.Fatalf("FinishRun: %v", err)
-	}
-
-	req := fmt.Sprintf(`{"op":"get","scope":"self","session_id":%q}`, id)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if res.IsError {
-		t.Fatalf("get: %s", res.Text)
-	}
-	var out struct {
-		Chat struct {
-			RunCount     int   `json:"run_count"`
-			InputTokens  int64 `json:"input_tokens"`
-			OutputTokens int64 `json:"output_tokens"`
-		} `json:"chat"`
-		Transcript []struct {
-			Type string `json:"type"`
-		} `json:"transcript"`
-	}
-	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-		t.Fatalf("decode get: %v (%s)", err, res.Text)
-	}
-	if out.Chat.RunCount != 1 {
-		t.Errorf("run_count = %d, want 1", out.Chat.RunCount)
-	}
-	if out.Chat.InputTokens != 10 || out.Chat.OutputTokens != 5 {
-		t.Errorf("tokens = %d/%d, want 10/5", out.Chat.InputTokens, out.Chat.OutputTokens)
-	}
-	if len(out.Transcript) == 0 {
-		t.Error("transcript should contain the seeded event")
-	}
+	must(t, err)
+	must(t, s.AppendEvent(bg, run.ID, "text", []byte(`{"text":"hello world"}`)))
+	must(t, s.FinishRun(bg, run.ID, store.RunCompleted, "end_turn", store.Usage{InputTokens: 10, OutputTokens: 5}, ""))
+	return id
 }
 
-func TestHistory_GetMarkdownFormat(t *testing.T) {
+func TestHistory_GetReturnsTheTranscriptAndTheRunTotals(t *testing.T) {
 	h, s := historyFixture(t)
-	bg := context.Background()
-	id := seedChat(t, s, "t1", "agentA", "alice")
-	run, _ := s.CreateRun(bg, id, store.RunIdentity{AgentID: "a_run", UserID: "alice", TenantID: "t1"})
-	_ = s.AppendEvent(bg, run.ID, "text", []byte(`{"text":"hello markdown"}`))
-
-	req := fmt.Sprintf(`{"op":"get","scope":"self","session_id":%q,"format":"markdown"}`, id)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if res.IsError {
-		t.Fatalf("get markdown: %s", res.Text)
+	id := seedFinishedChat(t, s)
+	out := mustDef(t, h, alice(), chatCall("get", "self", id, ""))
+	for path, want := range map[string]float64{"chat.run_count": 1, "chat.input_tokens": 10, "chat.output_tokens": 5} {
+		if got := atPath(out, path); got != want {
+			t.Errorf("%s = %v, want %v", path, got, want)
+		}
 	}
-	var out struct {
-		Markdown string `json:"markdown"`
+	if events, _ := out["transcript"].([]any); len(events) != 1 || atPath(events[0], "type") != "text" {
+		t.Errorf("transcript = %v, want the one text event", out["transcript"])
 	}
-	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if out.Markdown == "" {
-		t.Fatal("markdown format should return a non-empty rendering")
+	md, _ := mustDef(t, h, alice(), chatCall("get", "self", id, `,"format":"markdown"`))["markdown"].(string)
+	if !strings.Contains(md, "hello world") {
+		t.Errorf("markdown = %q, want the run's text in it", md)
 	}
 }
 
-func TestHistory_SearchMatchesTitle(t *testing.T) {
-	h, s := historyFixture(t)
-	match := seedChat(t, s, "t1", "agentA", "alice")
-	noMatch := seedChat(t, s, "t1", "agentA", "alice")
-	_ = s.SetSessionMeta(context.Background(), match, store.SessionMetaPatch{Title: strptr("Deploy pipeline review")})
-	_ = s.SetSessionMeta(context.Background(), noMatch, store.SessionMetaPatch{Title: strptr("Grocery list")})
-
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"search","scope":"self","query":"pipeline"}`))
-	ids := chatIDs(t, res)
-	if !contains(ids, match) || contains(ids, noMatch) {
-		t.Errorf("search should match only the title-matching chat; got %v", ids)
-	}
-}
-
-func TestHistory_SearchRequiresQuery(t *testing.T) {
-	h, _ := historyFixture(t)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"search","scope":"self"}`))
-	if !res.IsError {
-		t.Fatal("search without a query should refuse")
-	}
-}
-
-// TestHistory_RecapRefusesWhenNotConfigured: op=recap with a nil Recap closure
-// refuses cleanly (the "no summarizer wired" posture) — the tool never calls a
-// provider itself, mirroring TeamDef op=run on a nil Spawn.
-func TestHistory_RecapRefusesWhenNotConfigured(t *testing.T) {
-	h, s := historyFixture(t)
-	id := seedChat(t, s, "t1", "agentA", "alice")
-	req := fmt.Sprintf(`{"op":"recap","scope":"self","session_id":%q}`, id)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if !res.IsError {
-		t.Fatal("recap with no Recap summarizer wired must refuse")
-	}
-}
-
-// TestHistory_RecapStoresSummaryAndSurfaces: recap calls the injected summarizer,
-// persists its output to the chat metadata, and get surfaces the stored summary.
-func TestHistory_RecapStoresSummaryAndSurfaces(t *testing.T) {
-	h, s := historyFixture(t)
-	id := seedChat(t, s, "t1", "agentA", "alice")
-	var gotSession string
-	h.Recap = func(_ context.Context, sessionID string) (string, error) {
-		gotSession = sessionID
-		return "This chat is about launch planning.", nil
-	}
-	req := fmt.Sprintf(`{"op":"recap","scope":"self","session_id":%q}`, id)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if res.IsError {
-		t.Fatalf("recap: %s", res.Text)
-	}
-	if gotSession != id {
-		t.Errorf("Recap invoked with %q, want the folded session id %q", gotSession, id)
-	}
-	// The recap response echoes the summary + updated chat.
-	var out struct {
-		Summary string `json:"summary"`
-		Chat    struct {
-			Summary string `json:"summary"`
-		} `json:"chat"`
-	}
-	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-		t.Fatalf("decode recap: %v (%s)", err, res.Text)
-	}
-	if out.Summary != "This chat is about launch planning." || out.Chat.Summary != out.Summary {
-		t.Errorf("recap response summary mismatch: %+v", out)
-	}
-	// Persisted to the session metadata (with summary_updated_at stamped).
-	sess, _ := s.GetSession(context.Background(), id)
-	if sess.Summary != "This chat is about launch planning." {
-		t.Errorf("summary not persisted; got %q", sess.Summary)
-	}
-	if sess.SummaryUpdatedAt.IsZero() {
-		t.Error("recap must stamp summary_updated_at")
-	}
-	// get surfaces the stored summary.
-	getReq := fmt.Sprintf(`{"op":"get","scope":"self","session_id":%q}`, id)
-	getRes, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(getReq))
-	if getRes.IsError {
-		t.Fatalf("get: %s", getRes.Text)
-	}
-	var got struct {
-		Chat struct {
-			Summary string `json:"summary"`
-		} `json:"chat"`
-	}
-	if err := json.Unmarshal([]byte(getRes.Text), &got); err != nil {
-		t.Fatalf("decode get: %v", err)
-	}
-	if got.Chat.Summary != "This chat is about launch planning." {
-		t.Errorf("get should surface the stored summary; got %q", got.Chat.Summary)
-	}
-}
-
-// TestHistory_RecapIdempotentRefreshes: re-running recap replaces the cached
-// summary rather than appending — the metadata always holds the latest.
-func TestHistory_RecapIdempotentRefreshes(t *testing.T) {
+// Recap asks the summarizer each time and keeps the newest summary in place of
+// the one before; get then shows it.
+func TestHistory_RecapStoresTheNewestSummary(t *testing.T) {
 	h, s := historyFixture(t)
 	id := seedChat(t, s, "t1", "agentA", "alice")
 	calls := 0
-	h.Recap = func(_ context.Context, _ string) (string, error) {
+	h.Recap = func(_ context.Context, sessionID string) (string, error) {
+		if sessionID != id {
+			t.Errorf("summarizer asked for %q, want %q", sessionID, id)
+		}
 		calls++
 		return fmt.Sprintf("summary v%d", calls), nil
 	}
-	req := fmt.Sprintf(`{"op":"recap","scope":"self","session_id":%q}`, id)
-	ctx := histCtx([]string{"self"}, "agentA", "alice", "t1")
-	if res, _ := h.Execute(ctx, json.RawMessage(req)); res.IsError {
-		t.Fatalf("first recap: %s", res.Text)
+	for _, want := range []string{"summary v1", "summary v2"} {
+		out := mustDef(t, h, alice(), chatCall("recap", "self", id, ""))
+		if out["summary"] != want || atPath(out, "chat.summary") != want {
+			t.Errorf("recap = %v, want %s in summary and chat.summary", out, want)
+		}
+		if got := atPath(mustDef(t, h, alice(), chatCall("get", "self", id, "")), "chat.summary"); got != want {
+			t.Errorf("get's summary = %v, want %s", got, want)
+		}
 	}
-	if res, _ := h.Execute(ctx, json.RawMessage(req)); res.IsError {
-		t.Fatalf("second recap: %s", res.Text)
-	}
-	if calls != 2 {
-		t.Errorf("recap should invoke the summarizer each call; got %d", calls)
-	}
-	sess, _ := s.GetSession(context.Background(), id)
-	if sess.Summary != "summary v2" {
-		t.Errorf("recap should refresh to the latest; got %q, want summary v2", sess.Summary)
+	if sess, err := s.GetSession(context.Background(), id); err != nil || sess.SummaryUpdatedAt.IsZero() {
+		t.Errorf("summary_updated_at = %v (%v), want it set", sess.SummaryUpdatedAt, err)
 	}
 }
 
-// TestHistory_RecapCrossTenantOpaqueNotFound: a cross-tenant recap folds to the
-// opaque not-found BEFORE any summarization — the (costly) Recap closure is never
-// invoked for an out-of-scope chat.
-func TestHistory_RecapCrossTenantOpaqueNotFound(t *testing.T) {
+// Resume gives what is needed to continue the chat; it starts no run.
+func TestHistory_ResumeReturnsTheHandle(t *testing.T) {
 	h, s := historyFixture(t)
-	victim := seedChat(t, s, "t2", "agentB", "bob")
-	called := false
-	h.Recap = func(context.Context, string) (string, error) {
-		called = true
-		return "should not happen", nil
+	id := seedFinishedChat(t, s)
+	got, _ := mustDef(t, h, alice(), chatCall("resume", "self", id, ""))["resume"].(map[string]any)
+	for key, want := range map[string]string{"session_id": id, "agent": "agentA", "tenant_id": "t1", "user_id": "alice", "status": string(store.RunCompleted)} {
+		if got[key] != want {
+			t.Errorf("%s = %v, want %s", key, got[key], want)
+		}
 	}
-	req := fmt.Sprintf(`{"op":"recap","scope":"tenant","session_id":%q}`, victim)
-	res, _ := h.Execute(histCtx([]string{"tenant"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if !res.IsError {
-		t.Fatal("cross-tenant recap must fold to not-found")
+	if hint, _ := got["hint"].(string); hint == "" {
+		t.Error("the handle has no hint")
 	}
-	if want := fmt.Sprintf("history: chat %q not found", victim); res.Text != want {
-		t.Errorf("cross-tenant recap refusal = %q, want opaque %q", res.Text, want)
-	}
-	if called {
-		t.Error("Recap must NOT run for an out-of-scope chat (fold-first, before any LLM work)")
-	}
-}
-
-// TestHistory_ResumeReturnsHandle: resume returns the continuation coordinates +
-// a hint, and does not itself start a run.
-func TestHistory_ResumeReturnsHandle(t *testing.T) {
-	h, s := historyFixture(t)
-	bg := context.Background()
-	id := seedChat(t, s, "t1", "agentA", "alice")
-	run, _ := s.CreateRun(bg, id, store.RunIdentity{AgentID: "a_run", UserID: "alice", TenantID: "t1"})
-	_ = s.FinishRun(bg, run.ID, store.RunCompleted, "end_turn", store.Usage{}, "")
-
-	req := fmt.Sprintf(`{"op":"resume","scope":"self","session_id":%q}`, id)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if res.IsError {
-		t.Fatalf("resume: %s", res.Text)
-	}
-	var out struct {
-		Resume struct {
-			SessionID string `json:"session_id"`
-			Agent     string `json:"agent"`
-			TenantID  string `json:"tenant_id"`
-			UserID    string `json:"user_id"`
-			Status    string `json:"status"`
-			Hint      string `json:"hint"`
-		} `json:"resume"`
-	}
-	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
-		t.Fatalf("decode resume: %v (%s)", err, res.Text)
-	}
-	if out.Resume.SessionID != id || out.Resume.Agent != "agentA" ||
-		out.Resume.TenantID != "t1" || out.Resume.UserID != "alice" {
-		t.Errorf("resume handle coordinates mismatch: %+v", out.Resume)
-	}
-	if out.Resume.Status != string(store.RunCompleted) {
-		t.Errorf("status = %q, want %q", out.Resume.Status, store.RunCompleted)
-	}
-	if out.Resume.Hint == "" {
-		t.Error("resume handle must carry a continuation hint")
-	}
-}
-
-// TestHistory_ResumeCrossTenantOpaqueNotFound: resume enforces the same tenant
-// fold as every other by-id op.
-func TestHistory_ResumeCrossTenantOpaqueNotFound(t *testing.T) {
-	h, s := historyFixture(t)
-	victim := seedChat(t, s, "t2", "agentB", "bob")
-	req := fmt.Sprintf(`{"op":"resume","scope":"tenant","session_id":%q}`, victim)
-	res, _ := h.Execute(histCtx([]string{"tenant"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if !res.IsError {
-		t.Fatal("cross-tenant resume must fold to not-found")
-	}
-	if want := fmt.Sprintf("history: chat %q not found", victim); res.Text != want {
-		t.Errorf("cross-tenant resume refusal = %q, want opaque %q", res.Text, want)
+	if chat := mustDef(t, h, alice(), chatCall("get", "self", id, "")); atPath(chat, "chat.run_count") != float64(1) {
+		t.Errorf("run_count = %v after resume, want 1", atPath(chat, "chat.run_count"))
 	}
 }
 
@@ -756,130 +396,48 @@ func relatedIDs(r relatedResult) []string {
 	return ids
 }
 
-// TestHistory_RelatedRefusesWithoutEmbedder: op=related with no embedder wired
-// refuses cleanly (the ErrEmbedderNotConfigured posture) — every other op works.
-func TestHistory_RelatedRefusesWithoutEmbedder(t *testing.T) {
-	h, s := historyFixture(t)
-	id := seedChat(t, s, "t1", "agentA", "alice")
-	req := fmt.Sprintf(`{"op":"related","scope":"self","session_id":%q}`, id)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	if !res.IsError {
-		t.Fatal("related without an embedder must refuse")
-	}
-}
-
-// TestHistory_RelatedRequiresSourceOrQuery: with an embedder but neither
-// session_id nor query, related refuses.
-func TestHistory_RelatedRequiresSourceOrQuery(t *testing.T) {
-	h, _ := historyFixture(t)
-	h.Embedder = eval.NewDeterministicEmbedder(64)
-	res, _ := h.Execute(histCtx([]string{"self"}, "agentA", "alice", "t1"),
-		json.RawMessage(`{"op":"related","scope":"self"}`))
-	if !res.IsError {
-		t.Fatal("related with neither session_id nor query must refuse")
-	}
-}
-
-// TestHistory_RelatedRanksAndExcludesSource: related by session_id returns
-// similar chats ranked by similarity, with the source chat itself excluded.
-func TestHistory_RelatedRanksAndExcludesSource(t *testing.T) {
+// Related ranks the chats in scope by likeness to a chat or to a text.
+func TestHistory_RelatedRanksTheChatsInScope(t *testing.T) {
 	h, s := historyFixture(t)
 	emb := eval.NewDeterministicEmbedder(64)
 	h.Embedder = emb
-	ctx := histCtx([]string{"self"}, "agentA", "alice", "t1")
-
+	// A chat is matched by its title and summary: src shares words with near
+	// and none with far.
+	const text = "kubernetes deployment\nrollout strategy"
 	src := seedChat(t, s, "t1", "agentA", "alice")
-	near := seedChat(t, s, "t1", "agentA", "alice")
-	far := seedChat(t, s, "t1", "agentA", "alice")
-
-	// The source's by-id text is its title+summary — set them so it token-overlaps
-	// `near` and shares nothing with `far`.
-	if err := s.SetSessionMeta(context.Background(), src, store.SessionMetaPatch{
-		Title: strptr("kubernetes deployment"), Summary: strptr("rollout strategy"),
-	}); err != nil {
-		t.Fatalf("set src meta: %v", err)
-	}
-	// Index all three (the source too — it must still be excluded from results).
-	seedEmbedding(t, s, emb, src, "kubernetes deployment\nrollout strategy")
+	must(t, s.SetSessionMeta(context.Background(), src, store.SessionMetaPatch{Title: strptr("kubernetes deployment"), Summary: strptr("rollout strategy")}))
+	near, far := seedChat(t, s, "t1", "agentA", "alice"), seedChat(t, s, "t1", "agentA", "alice")
+	// The same text in another tenant: the scope comes before likeness.
+	elsewhere := seedChat(t, s, "t2", "agentB", "bob")
+	seedEmbedding(t, s, emb, src, text)
 	seedEmbedding(t, s, emb, near, "kubernetes deployment scaling and rollout")
 	seedEmbedding(t, s, emb, far, "grocery shopping list milk eggs bread")
+	seedEmbedding(t, s, emb, elsewhere, text)
 
-	req := fmt.Sprintf(`{"op":"related","scope":"self","session_id":%q}`, src)
-	res, _ := h.Execute(ctx, json.RawMessage(req))
-	out := decodeRelated(t, res)
-	ids := relatedIDs(out)
-	if contains(ids, src) {
-		t.Errorf("the source chat must be excluded from its own related results; got %v", ids)
-	}
-	if !contains(ids, near) {
-		t.Errorf("a token-overlapping chat should appear; got %v", ids)
-	}
-	// `near` must outrank `far`.
-	nearPos, farPos := indexOf(ids, near), indexOf(ids, far)
-	if nearPos == -1 || (farPos != -1 && nearPos > farPos) {
-		t.Errorf("near (%d) should rank above far (%d); ids=%v", nearPos, farPos, ids)
-	}
-	if out.SourceSessionID != src {
-		t.Errorf("source_session_id = %q, want %q", out.SourceSessionID, src)
-	}
-}
-
-// TestHistory_RelatedByQueryMatches: related with a free-text query returns
-// semantically matching chats (no source chat to exclude).
-func TestHistory_RelatedByQueryMatches(t *testing.T) {
-	h, s := historyFixture(t)
-	emb := eval.NewDeterministicEmbedder(64)
-	h.Embedder = emb
-	ctx := histCtx([]string{"self"}, "agentA", "alice", "t1")
-
-	hit := seedChat(t, s, "t1", "agentA", "alice")
-	miss := seedChat(t, s, "t1", "agentA", "alice")
-	seedEmbedding(t, s, emb, hit, "postgres migration schema upgrade")
-	seedEmbedding(t, s, emb, miss, "weather forecast sunny tomorrow")
-
-	res, _ := h.Execute(ctx,
-		json.RawMessage(`{"op":"related","scope":"self","query":"postgres schema migration"}`))
-	out := decodeRelated(t, res)
-	ids := relatedIDs(out)
-	if len(ids) == 0 || ids[0] != hit {
-		t.Errorf("query should rank the token-overlapping chat first; got %v", ids)
-	}
-	if out.Query == "" {
-		t.Error("query-form related should echo the query")
-	}
-}
-
-// TestHistory_RelatedTenantFolded: a semantically IDENTICAL chat in another
-// tenant never appears — the fold beats similarity (the load-bearing isolation).
-func TestHistory_RelatedTenantFolded(t *testing.T) {
-	h, s := historyFixture(t)
-	emb := eval.NewDeterministicEmbedder(64)
-	h.Embedder = emb
-
-	src := seedChat(t, s, "t1", "agentA", "alice")
-	sibling := seedChat(t, s, "t1", "agentA", "alice")
-	victim := seedChat(t, s, "t2", "agentB", "bob") // another tenant
-
-	if err := s.SetSessionMeta(context.Background(), src, store.SessionMetaPatch{
-		Title: strptr("incident postmortem"), Summary: strptr("root cause analysis"),
-	}); err != nil {
-		t.Fatalf("set src meta: %v", err)
-	}
-	const text = "incident postmortem\nroot cause analysis"
-	seedEmbedding(t, s, emb, src, text)
-	seedEmbedding(t, s, emb, sibling, text) // same tenant, identical vector
-	seedEmbedding(t, s, emb, victim, text)  // other tenant, identical vector
-
-	// tenant scope over t1: the identical-vector victim in t2 must NOT surface.
-	req := fmt.Sprintf(`{"op":"related","scope":"tenant","session_id":%q}`, src)
-	res, _ := h.Execute(histCtx([]string{"tenant"}, "agentA", "alice", "t1"), json.RawMessage(req))
-	out := decodeRelated(t, res)
-	ids := relatedIDs(out)
-	if contains(ids, victim) {
-		t.Errorf("a cross-tenant chat must never appear in related, even when identical; got %v", ids)
-	}
-	if !contains(ids, sibling) {
-		t.Errorf("the same-tenant sibling should appear; got %v", ids)
+	for _, tc := range []struct {
+		rule, scope, args string
+		without           []string
+	}{
+		{"to a chat, which is not its own match", "self", `"session_id":"` + src + `"`, []string{src, elsewhere}},
+		{"to a chat, in the whole tenant", "tenant", `"session_id":"` + src + `"`, []string{src, elsewhere}},
+		{"to a text", "self", `"query":"scaling a kubernetes deployment"`, []string{elsewhere}},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			ctx := histCtx([]string{"self", "tenant"}, "agentA", "alice", "t1")
+			out := decodeRelated(t, execDef(t, h, ctx, `{"op":"related","scope":"`+tc.scope+`",`+tc.args+`}`))
+			ids := relatedIDs(out)
+			if len(ids) == 0 || ids[0] != near {
+				t.Errorf("related = %v, want %s first", ids, near)
+			}
+			for _, id := range tc.without {
+				if contains(ids, id) {
+					t.Errorf("related = %v, must not hold %s", ids, id)
+				}
+			}
+			if !strings.Contains(tc.args, out.SourceSessionID) || !strings.Contains(tc.args, out.Query) || out.SourceSessionID+out.Query == "" {
+				t.Errorf("echoed source %q and query %q, want those of %s", out.SourceSessionID, out.Query, tc.args)
+			}
+		})
 	}
 }
 
@@ -896,36 +454,48 @@ func indexOf(ids []string, want string) int {
 // on it, and there is nothing in it to resume from. Reading it is allowed.
 func TestHistory_ANoTraceChatTakesNoTitleNoteOrSummary(t *testing.T) {
 	h, s := historyFixture(t)
-	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
-	id := seedChat(t, s, "acme", "helper", "alice")
-	if _, err := s.CreateRun(ctx, id, store.RunIdentity{AgentID: "a_quiet", Retention: retentionmode.None}); err != nil {
-		t.Fatal(err)
+	bg := context.Background()
+	id := seedChat(t, s, "t1", "agentA", "alice")
+	_, err := s.CreateRun(bg, id, store.RunIdentity{AgentID: "a_quiet", Retention: retentionmode.None})
+	must(t, err)
+	for op, more := range map[string]string{"rename": `,"title":"a secret title"`, "annotate": `,"description":"a secret note"`, "recap": "", "resume": ""} {
+		wantRefused(t, execDef(t, h, alice(), chatCall(op, "self", id, more)), op, "not retained")
 	}
-	plain := seedChat(t, s, "acme", "helper", "alice")
-	caller := histCtx([]string{"self"}, "helper", "alice", "acme")
+	if sess, err := s.GetSession(bg, id); err != nil || sess.Title != "" || sess.Description != "" || sess.Summary != "" {
+		t.Errorf("a refused write changed the chat: %+v (%v)", sess, err)
+	}
+	mustDef(t, h, alice(), chatCall("get", "self", id, ""))
+}
 
-	for _, req := range []string{
-		fmt.Sprintf(`{"op":"rename","scope":"self","session_id":%q,"title":"a secret title"}`, id),
-		fmt.Sprintf(`{"op":"annotate","scope":"self","session_id":%q,"description":"a secret note"}`, id),
-		fmt.Sprintf(`{"op":"recap","scope":"self","session_id":%q}`, id),
-		fmt.Sprintf(`{"op":"resume","scope":"self","session_id":%q}`, id),
-	} {
-		res, err := h.Execute(caller, json.RawMessage(req))
-		if err != nil {
-			t.Fatal(err)
+func TestHistory_ListPagesByCursor(t *testing.T) {
+	h, s := historyFixture(t)
+	for range 5 {
+		seedChat(t, s, "t1", "a", "u")
+	}
+	ctx := histCtx([]string{"tenant"}, "a", "u", "t1")
+	seen, input := 0, `{"op":"list","scope":"tenant","limit":2}`
+	for page := 0; ; page++ {
+		res, _ := h.Execute(ctx, json.RawMessage(input))
+		if res.IsError {
+			t.Fatalf("%s: %s", input, res.Text)
 		}
-		if !res.IsError || !bytes.Contains([]byte(res.Text), []byte("not retained")) {
-			t.Errorf("%s: result = %s, want it refused as not retained", req, res.Text)
+		var out map[string]any
+		_ = json.Unmarshal([]byte(res.Text), &out)
+		if _, ok := out["total"]; ok != (page == 0) {
+			t.Errorf("page %d: total present = %v, want it on the first only", page, ok)
 		}
+		seen += len(out["chats"].([]any))
+		if out["has_more"] != true {
+			break
+		}
+		input = fmt.Sprintf(`{"op":"list","scope":"tenant","limit":2,"cursor":%q}`, out["next_cursor"])
 	}
-	if sess, _ := s.GetSession(ctx, id); sess.Title != "" || sess.Description != "" || sess.Summary != "" {
-		t.Errorf("a refused write changed the chat: %+v", sess)
+	if seen != 5 {
+		t.Errorf("the pages hold %d chats, want 5", seen)
 	}
-	if res, _ := h.Execute(caller, json.RawMessage(fmt.Sprintf(`{"op":"get","scope":"self","session_id":%q}`, id))); res.IsError {
-		t.Errorf("reading a no-trace chat's metadata was refused: %s", res.Text)
-	}
-	// An ordinary chat is unaffected.
-	if res, _ := h.Execute(caller, json.RawMessage(fmt.Sprintf(`{"op":"rename","scope":"self","session_id":%q,"title":"Launch planning"}`, plain))); res.IsError {
-		t.Errorf("renaming an ordinary chat: %s", res.Text)
+	for _, bad := range []string{`"cursor":"nonsense"`, `"cursor":"chat_0_0000000000000001_a","offset":2`} {
+		if res, _ := h.Execute(ctx, json.RawMessage(`{"op":"list","scope":"tenant",`+bad+`}`)); !res.IsError {
+			t.Errorf("%s was accepted: %s", bad, res.Text)
+		}
 	}
 }

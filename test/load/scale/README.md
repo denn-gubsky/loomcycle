@@ -25,6 +25,27 @@ LOOMCYCLE_MOCK_STREAM_TOKENS=60 ./test/load/scale/run.sh -- --runs 50 --duration
 
 Results go to `results/<time>/`: `report.json` with every number and sample, and each replica's log. The exit code is 1 when a pass criterion fails.
 
+## Seed the database
+
+An empty database flatters every query. `seed` fills the store with what months of use leave behind, by default what RFC JM names: 10,000 users in 20 tenants of very different sizes, 200,000 chats, 1M finished runs, 50M events and 1M usage rows, spread over 180 days.
+
+```sh
+LOOMCYCLE_PG_DSN=… ./loomcycle migrate up     # the build whose schema you want
+go run ./test/load/scale seed                 # reads LOOMCYCLE_PG_DSN
+```
+
+It drops the indexes and foreign keys of the four tables it fills and builds them again, so it takes only a database with no chats, and one made for this test: if it stops halfway, drop the database. The role must own the tables. It works on the schema of v1.197.0 and later; seed the old one to measure a migration. 1M events take about 0.4 GB, so the default needs about 20 GB and some room for the indexes' build. Try `--chats 4000` first.
+
+Seeded chats read and continue like any other. Copy the database's directory once it is full: a copy restores faster than a seed.
+
+Documents are not rows in the store: each user's are a schema and a role in SQL Memory's database, which only the runtime makes. So they are written over the API, by a server that already runs:
+
+```sh
+./test/load/scale/run.sh -- --seed-documents 2000
+```
+
+Two are written at a time, which suits the few admin connections a replica keeps to SQL Memory.
+
 ## What it measures
 
 The mock numbers its tokens and stamps each with the model's own clock. The harness subtracts that from what it saw, so the two machines' clocks need not agree.
@@ -44,7 +65,6 @@ Pass criteria: `--max-ttft-p95` (250 ms), `--max-gap-p99` (100 ms), no broken an
 
 ## What it does not do
 
-- **Seed the database.** The RFC wants 10,000 users, 50M events and 1M runs in it first.
 - **Disturb the run.** Killing a replica, restarting Postgres, a retention pass and an upgrade are done by hand; the harness then counts the failed requests.
 - **More than one tenant.** All users are in the token's tenant, so queue wait for each tenant is not measured.
 - **Check the stored transcript** against the stream.

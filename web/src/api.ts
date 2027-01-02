@@ -435,10 +435,11 @@ export interface Agent {
   awaited_on?: string;
   // Where a "queued" run stands now: 1 is the next to start; the reason is
   // its user's run cap ("user_cap"), its tenant's ("tenant_cap") or every slot
-  // taken ("global_cap").
-  // Single-run read only, from the replica holding the run's wait.
+  // taken ("global_cap"). "walk_limit" is a team walk whose walk group is full.
+  // Single-run read only, from the replica holding the run's wait; a walk waiting
+  // for its group has both from every replica.
   queue_position?: number;
-  queue_reason?: "user_cap" | "tenant_cap" | "global_cap";
+  queue_reason?: "user_cap" | "tenant_cap" | "global_cap" | "walk_limit";
   // draft is a CONFIGURED run's request as it will start, in the server's
   // snake_case wire keys — what updateConfiguredRun edits. Present only while
   // the run is configured; it never holds a secret.
@@ -597,7 +598,7 @@ export interface TranscriptionEventInfo {
 export interface AdmissionEventInfo {
   // on queued: the user's cap, or every slot taken; on call_queued: "lane"
   // (every slot of the call lane taken) or "models_in_flight"
-  reason?: "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "lane" | "models_in_flight" | string;
+  reason?: "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "walk_limit" | "lane" | "models_in_flight" | string;
   position?: number; // on queued / call_queued: place when queued, 1 = next
   wait_ms?: number; // on admitted / call_admitted: how long it waited
   provider?: string; // on call_*: the provider id the call waits on
@@ -726,6 +727,15 @@ export interface EventPayload {
   // "team_decision" sidecar — on a team walk's own run, one visit to a
   // decision state: the transition taken and the model's answer.
   team_decision?: { state: string; visit: number; edge: string; next: string; answer: unknown };
+  // "team_step" sidecar — on a team walk's own run, how one step ended.
+  team_step?: {
+    state: string;
+    outcome: "done" | "failed" | "cancelled" | "skipped";
+    edge?: string;
+    next?: string;
+    limit?: "state" | "transition";
+    error?: string;
+  };
   // "team_progress" sidecar — on a team walk's own run, the state it enters.
   team_progress?: {
     state: string;
@@ -2178,9 +2188,12 @@ export interface AuditEvent {
 
 export interface ListEventsResponse {
   events: AuditEvent[];
-  total: number;
+  /** Only on a page read without a cursor; stops at 10,000 (total_capped). */
+  total?: number;
+  total_capped?: boolean;
   limit: number;
-  offset: number;
+  /** Absent on the last page. */
+  next_cursor?: string;
 }
 
 export interface ListEventsParams {
@@ -2188,7 +2201,7 @@ export interface ListEventsParams {
   from?: string;
   to?: string;
   limit?: number;
-  offset?: number;
+  cursor?: string;
 }
 
 export function listEvents(params: ListEventsParams = {}): Promise<ListEventsResponse> {
@@ -2197,7 +2210,7 @@ export function listEvents(params: ListEventsParams = {}): Promise<ListEventsRes
   if (params.from) q.set("from", params.from);
   if (params.to) q.set("to", params.to);
   if (params.limit !== undefined) q.set("limit", String(params.limit));
-  if (params.offset !== undefined) q.set("offset", String(params.offset));
+  if (params.cursor) q.set("cursor", params.cursor);
   const qs = q.toString();
   return jsonFetch<ListEventsResponse>(`/v1/_events${qs ? "?" + qs : ""}`);
 }
@@ -6457,6 +6470,39 @@ export interface LimitsResponse {
 export function listLimits(tenant?: string): Promise<LimitsResponse> {
   const q = tenant ? `?tenant=${encodeURIComponent(tenant)}` : "";
   return jsonFetch<LimitsResponse>(`/v1/_limits${q}`);
+}
+
+// WalkGroup is how many team walks of one group run at once (RFC JR), and how
+// many run and wait now.
+export interface WalkGroup {
+  tenant: string;
+  name: string;
+  max_running: number;
+  running: number;
+  queued: number;
+  updated_at?: string;
+  updated_by?: string;
+}
+
+export function listWalkGroups(tenant?: string): Promise<{ groups: WalkGroup[] }> {
+  return jsonFetch<{ groups: WalkGroup[] }>(withTenant("/v1/_walk_groups", tenant));
+}
+
+export function putWalkGroup(body: { name: string; max_running: number; tenant?: string }): Promise<WalkGroup> {
+  return jsonFetch<WalkGroup>("/v1/_walk_groups", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+// deleteWalkGroup answers 204, which jsonFetch cannot parse (see deleteLimit).
+export async function deleteWalkGroup(name: string, tenant?: string): Promise<void> {
+  const resp = await fetch(baseURL + withTenant("/v1/_walk_groups", tenant, { name }), {
+    method: "DELETE",
+    credentials: "same-origin",
+  });
+  if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`);
 }
 
 // LimitPutBody upserts one budget row. Send a number to set a tier, or null /

@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -412,418 +411,164 @@ func vectorMemoryFixture(t *testing.T) (*Memory, *fakeEmbedder, context.Context,
 
 // ---- Tests ----
 
-func TestMemoryVector_SearchHappyPath(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-
-	// Two rows, each with an embed_text covering different tokens.
-	res, _ := tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"agent","key":"rec1",
-		"value":{"name":"Alice","skills":["Go","Rust"]},
-		"embed":true,"embed_text":"alice go rust developer"
-	}`))
-	if res.IsError {
-		t.Fatalf("set rec1: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"embedded":true`) {
-		t.Errorf("set rec1 missing embedded:true: %s", res.Text)
-	}
-	res, _ = tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"agent","key":"rec2",
-		"value":{"name":"Bob","skills":["Python","data science"]},
-		"embed":true,"embed_text":"bob python data science"
-	}`))
-	if res.IsError {
-		t.Fatalf("set rec2: %s", res.Text)
-	}
-
-	// Query for "systems programmer" — neither rec covers those
-	// tokens exactly, but we'll use "go rust developer" which is in
-	// the vocab to demonstrate that rec1 ranks above rec2.
-	res, _ = tool.Execute(ctx, json.RawMessage(`{
-		"op":"search","scope":"agent","query":"go rust developer","top_k":5
-	}`))
-	if res.IsError {
-		t.Fatalf("search: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"key":"rec1"`) {
-		t.Errorf("search must surface rec1: %s", res.Text)
-	}
-	// rec1 must appear before rec2 in the result list.
-	if i, j := strings.Index(res.Text, "rec1"), strings.Index(res.Text, "rec2"); i < 0 || (j >= 0 && i > j) {
-		t.Errorf("expected rec1 to rank above rec2: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"provider":"fake"`) || !strings.Contains(res.Text, `"embedded_with":`) {
-		t.Errorf("search response missing embedded_with metadata: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"query_embedding_dim":10`) {
-		t.Errorf("response missing query_embedding_dim: %s", res.Text)
+// embedUnder writes each key with the same embedded text.
+func embedUnder(t *testing.T, tool *Memory, ctx context.Context, text string, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
+		mustDef(t, tool, ctx, fmt.Sprintf(`{"op":"set","scope":"agent","key":%q,"value":1,"embed":true,"embed_text":%q}`, key, text))
 	}
 }
 
-func TestMemoryVector_SearchRefusesWithoutVectorSupport(t *testing.T) {
+func TestMemoryVector_SearchRanksByMeaning(t *testing.T) {
 	tool, _, ctx, cleanup := vectorMemoryFixture(t)
 	defer cleanup()
-	// Disable vector support on the fake store; everything else
-	// stays wired.
-	tool.Store.(*vectorStore).enabled = false
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"search","scope":"agent","query":"x"}`))
-	if !res.IsError {
-		t.Errorf("expected vector_unsupported error, got %s", res.Text)
+	embedUnder(t, tool, ctx, "alice go rust developer", "rec1")
+	embedUnder(t, tool, ctx, "bob python data science", "rec2")
+	out := mustDef(t, tool, ctx, `{"op":"search","scope":"agent","query":"go rust developer","top_k":5}`)
+	entries := out["entries"].([]any)
+	if len(entries) == 0 || atPath(entries[0], "key") != "rec1" {
+		t.Fatalf("entries = %v, want rec1 first", entries)
 	}
-	if !strings.Contains(res.Text, "vector index not configured") {
-		t.Errorf("expected vector-unsupported message, got %s", res.Text)
+	if got := atPath(entries[0], "embedded_with.provider"); got != "fake" {
+		t.Errorf("embedded_with.provider = %v, want fake", got)
+	}
+	if out["query_embedding_dim"] != float64(10) {
+		t.Errorf("query_embedding_dim = %v, want 10", out["query_embedding_dim"])
 	}
 }
 
-func TestMemoryVector_SearchRefusesWithoutEmbedder(t *testing.T) {
+func TestMemoryVector_WhichRowsASearchReturns(t *testing.T) {
 	tool, _, ctx, cleanup := vectorMemoryFixture(t)
 	defer cleanup()
-	tool.Embedder = nil
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"search","scope":"agent","query":"x"}`))
-	if !res.IsError {
-		t.Errorf("expected embedder_not_configured, got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "no embedder configured") {
-		t.Errorf("expected embedder-not-configured message, got %s", res.Text)
+	embedUnder(t, tool, ctx, "alice", "job/a", "job/b", "job/c", "note/a", "note/b")
+	for _, tc := range []struct {
+		rule, args string
+		rows       int
+		prefix     string // of every key
+		truncated  bool
+	}{
+		// Truncated means that there is more, not that top_k was filled; the
+		// extra row read to find out is not returned.
+		{"more rows than top_k", `"scope":"agent","top_k":2`, 2, "", true},
+		{"as many rows as top_k", `"scope":"agent","top_k":5`, 5, "", false},
+		{"only the prefix", `"scope":"agent","prefix":"job/"`, 3, "job/", false},
+		{"not another scope's", `"scope":"user"`, 0, "", false},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			out := mustDef(t, tool, ctx, `{"op":"search","query":"alice",`+tc.args+`}`)
+			entries, ok := out["entries"].([]any)
+			if !ok || len(entries) != tc.rows || out["truncated"] != tc.truncated {
+				t.Errorf("entries = %v, truncated %v; want %d rows, %v", out["entries"], out["truncated"], tc.rows, tc.truncated)
+			}
+			for _, e := range entries {
+				if key, _ := atPath(e, "key").(string); !strings.HasPrefix(key, tc.prefix) {
+					t.Errorf("row %q is not under %q", key, tc.prefix)
+				}
+			}
+		})
 	}
 }
 
-func TestMemoryVector_SearchMissingQuery(t *testing.T) {
+func TestMemoryVector_SearchRefusals(t *testing.T) {
 	tool, _, ctx, cleanup := vectorMemoryFixture(t)
 	defer cleanup()
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"search","scope":"agent"}`))
-	if !res.IsError || !strings.Contains(res.Text, "query") {
-		t.Errorf("expected missing-query error, got %s", res.Text)
+	embedUnder(t, tool, ctx, "alice", "k") // 10 dimensions
+	off := newVectorStore(tool.Store)
+	off.enabled = false
+	noEmbedder := &Memory{Store: tool.Store}
+	noVectors := &Memory{Store: off, Embedder: tool.Embedder}
+	otherModel := &Memory{Store: tool.Store, Embedder: newFakeEmbedder("fake", "small", "alice", "bob")}
+	for _, tc := range []struct {
+		rule           string
+		tool           *Memory
+		call, mentions string
+	}{
+		{"no query", tool, `{"op":"search","scope":"agent"}`, "missing required field: query"},
+		{"no embedder", noEmbedder, `{"op":"search","scope":"agent","query":"x"}`, "no embedder configured"},
+		{"no vector index", noVectors, `{"op":"search","scope":"agent","query":"x"}`, "vector index not configured"},
+		{"rows of another dimension", otherModel, `{"op":"search","scope":"agent","query":"alice"}`, "dimension 2 does not match stored rows' dimension 10"},
+		{"an unknown op is told of search", tool, `{"op":"hallucinate","scope":"agent"}`, "search"},
+	} {
+		t.Run(tc.rule, func(t *testing.T) { wantRefused(t, execDef(t, tc.tool, ctx, tc.call), tc.call, tc.mentions) })
 	}
 }
 
-func TestMemoryVector_SetEmbedTrueSucceeds(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	res, _ := tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"user","key":"profile",
-		"value":{"likes":"go"},
-		"embed":true,"embed_text":"alice go"
-	}`))
-	if res.IsError {
-		t.Fatalf("set: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"ok":true`) {
-		t.Errorf("set should report ok:true: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"embedded":true`) {
-		t.Errorf("set should report embedded:true: %s", res.Text)
-	}
-	// Confirm the embedding is stored under the right scope.
-	vs := tool.Store.(*vectorStore)
-	emb, err := vs.MemoryEmbedGet(ctx, "", store.MemoryScopeUser, "alice", "profile")
-	if err != nil {
-		t.Fatalf("embedding not stored: %v", err)
-	}
-	if emb.Provider != "fake" || emb.Model != "fake-embed-001" {
-		t.Errorf("embedding metadata wrong: %+v", emb)
-	}
-	if emb.EmbedText != "alice go" {
-		t.Errorf("embed_text wrong: %q", emb.EmbedText)
-	}
-}
-
-func TestMemoryVector_SetEmbedFalseDoesNotEmbed(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	res, _ := tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"user","key":"profile",
-		"value":{"likes":"go"}
-	}`))
-	if res.IsError {
-		t.Fatalf("set: %s", res.Text)
-	}
-	if strings.Contains(res.Text, `"embedded"`) {
-		t.Errorf("response should NOT mention embedded when embed:false: %s", res.Text)
-	}
-	vs := tool.Store.(*vectorStore)
-	if _, err := vs.MemoryEmbedGet(ctx, "", store.MemoryScopeUser, "alice", "profile"); err == nil {
-		t.Errorf("embedding should NOT have been written when embed:false")
+func TestMemoryVector_SetEmbedsOnlyWhenAsked(t *testing.T) {
+	for _, tc := range []struct {
+		rule, args string
+		text       string // embedded; "" = no embedding
+		tokens     []int  // the vector's set dimensions
+	}{
+		{"embed_text", `"value":{"likes":"go"},"embed":true,"embed_text":"alice go"`, "alice go", []int{0, 2}},
+		{"the value when there is no embed_text", `"value":"alice go","embed":true`, `"alice go"`, []int{0, 2}},
+		{"not asked", `"value":{"likes":"go"}`, "", nil},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			tool, _, ctx, cleanup := vectorMemoryFixture(t)
+			defer cleanup()
+			out := mustDef(t, tool, ctx, `{"op":"set","scope":"user","key":"k",`+tc.args+`}`)
+			emb, err := tool.Store.(*vectorStore).MemoryEmbedGet(ctx, "", store.MemoryScopeUser, "alice", "k")
+			if tc.text == "" {
+				if _, has := out["embedded"]; has || err == nil {
+					t.Errorf("answer %v, stored embedding %+v (%v); want none", out, emb, err)
+				}
+				return
+			}
+			if err != nil || out["ok"] != true || out["embedded"] != true {
+				t.Fatalf("answer %v, stored embedding: %v", out, err)
+			}
+			if emb.Provider != "fake" || emb.Model != "fake-embed-001" || emb.EmbedText != tc.text {
+				t.Errorf("embedding = %+v, want text %q by fake/fake-embed-001", emb, tc.text)
+			}
+			for _, i := range tc.tokens {
+				if emb.Vector[i] != 1 {
+					t.Errorf("vector = %v, want dimension %d set", emb.Vector, i)
+				}
+			}
+		})
 	}
 }
 
-func TestMemoryVector_SetEmbedTrueFailsButKVStillLands(t *testing.T) {
+// A failure that may pass keeps the value and says so.
+func TestMemoryVector_SetKeepsTheValueWhenTheEmbedderFails(t *testing.T) {
 	tool, emb, ctx, cleanup := vectorMemoryFixture(t)
 	defer cleanup()
 	emb.failNext = true
-	res, _ := tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"user","key":"k",
-		"value":{"v":1},
-		"embed":true,"embed_text":"alice"
-	}`))
-	if res.IsError {
-		t.Fatalf("set should NOT fail on embed failure: %s", res.Text)
+	out := mustDef(t, tool, ctx, `{"op":"set","scope":"user","key":"k","value":{"v":1},"embed":true,"embed_text":"alice"}`)
+	if warning, _ := out["embed_warning"].(string); out["ok"] != true || out["embedded"] != false || warning == "" {
+		t.Errorf("answer = %v, want ok, not embedded, and a warning", out)
 	}
-	if !strings.Contains(res.Text, `"ok":true`) {
-		t.Errorf("ok:true should still surface: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"embedded":false`) {
-		t.Errorf("embedded:false expected on embed failure: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "embed_warning") {
-		t.Errorf("embed_warning expected on embed failure: %s", res.Text)
-	}
-	// k/v row must still be retrievable.
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"op":"get","scope":"user","key":"k"}`))
-	if res.IsError || !strings.Contains(res.Text, `"v":1`) {
-		t.Errorf("get after embed-fail should return the value: %s", res.Text)
+	if got := atPath(mustDef(t, tool, ctx, `{"op":"get","scope":"user","key":"k"}`), "value.v"); got != float64(1) {
+		t.Errorf("value.v = %v after the failed embedding, want 1", got)
 	}
 }
 
-func TestMemoryVector_SetEmbedTrueFallsBackToValueAsText(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	// No embed_text — the value JSON itself ("alice go") is used.
-	res, _ := tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"user","key":"k",
-		"value":"alice go",
-		"embed":true
-	}`))
-	if res.IsError {
-		t.Fatalf("set: %s", res.Text)
-	}
-	vs := tool.Store.(*vectorStore)
-	emb, err := vs.MemoryEmbedGet(ctx, "", store.MemoryScopeUser, "alice", "k")
-	if err != nil {
-		t.Fatalf("embedding missing: %v", err)
-	}
-	// JSON-encoded "alice go" is "\"alice go\"" — the fake embedder
-	// strips quotes via strings.Fields + ToLower, so "alice" + "go"
-	// tokens light up.
-	if emb.Vector[0] != 1 { // alice
-		t.Errorf("alice token bit unset: %v", emb.Vector)
-	}
-	if emb.Vector[2] != 1 { // go
-		t.Errorf("go token bit unset: %v", emb.Vector)
-	}
-}
-
-func TestMemoryVector_SearchHonorsTopK(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	// Write 5 rows.
-	for _, name := range []string{"a", "b", "c", "d", "e"} {
-		body := fmt.Sprintf(`{"op":"set","scope":"agent","key":%q,"value":1,"embed":true,"embed_text":"alice"}`, name)
-		res, _ := tool.Execute(ctx, json.RawMessage(body))
-		if res.IsError {
-			t.Fatalf("set %s: %s", name, res.Text)
-		}
-	}
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"search","scope":"agent","query":"alice","top_k":2}`))
-	if res.IsError {
-		t.Fatalf("search: %s", res.Text)
-	}
-	// Count rec entries (each has its own "key":).
-	count := strings.Count(res.Text, `"key":`)
-	if count != 2 {
-		t.Errorf("top_k=2 returned %d entries: %s", count, res.Text)
-	}
-	if !strings.Contains(res.Text, `"truncated":true`) {
-		t.Errorf("truncated:true expected when result fills top_k: %s", res.Text)
-	}
-}
-
-func TestMemoryVector_SearchScopeIsolation(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	// Set under agent scope.
-	tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"agent","key":"k",
-		"value":1,"embed":true,"embed_text":"alice"
-	}`))
-	// Search under user scope — must return empty.
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"search","scope":"user","query":"alice"}`))
-	if res.IsError {
-		t.Fatalf("search: %s", res.Text)
-	}
-	// "entries":[] (no rows).
-	if !strings.Contains(res.Text, `"entries":[]`) {
-		t.Errorf("cross-scope search must return empty entries, got %s", res.Text)
-	}
-}
-
-func TestMemoryVector_SearchKeyPrefix(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	// Two key-namespaces under one scope.
-	tool.Execute(ctx, json.RawMessage(`{"op":"set","scope":"agent","key":"job/golang","value":1,"embed":true,"embed_text":"alice go"}`))
-	tool.Execute(ctx, json.RawMessage(`{"op":"set","scope":"agent","key":"note/general","value":1,"embed":true,"embed_text":"alice go"}`))
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"search","scope":"agent","query":"alice go","prefix":"job/"}`))
-	if res.IsError {
-		t.Fatalf("search: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"key":"job/golang"`) {
-		t.Errorf("prefix='job/' should include job/golang: %s", res.Text)
-	}
-	if strings.Contains(res.Text, `"key":"note/general"`) {
-		t.Errorf("prefix='job/' should EXCLUDE note/general: %s", res.Text)
-	}
-}
-
-func TestMemoryVector_SearchDimensionMismatch(t *testing.T) {
-	// Two different embedders → two different dims → mismatch.
-	s, err := teststore.Open(t, ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	vs := newVectorStore(s)
-
-	emb4 := newFakeEmbedder("fake", "small", "alice", "bob", "go", "rust")
-	tool := &Memory{Store: vs, Embedder: emb4, MaxValueBytes: 65536, DefaultQuotaBytes: 1 << 20}
-	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "qa")
-	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u"})
-	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Memory = tools.MemoryPolicyValue{AllowedScopes: []string{"agent"}} })
-
-	// Set under the 4-dim embedder.
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"set","scope":"agent","key":"k","value":1,"embed":true,"embed_text":"alice"}`))
-	if res.IsError {
-		t.Fatalf("set: %s", res.Text)
-	}
-	// Swap to an 8-dim embedder + search → should refuse with dim mismatch.
-	tool.Embedder = newFakeEmbedder("fake", "large", "a", "b", "c", "d", "e", "f", "g", "h")
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"op":"search","scope":"agent","query":"a"}`))
-	if !res.IsError {
-		t.Errorf("expected dim-mismatch refusal, got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "dimension") {
-		t.Errorf("error should mention dimension: %s", res.Text)
-	}
-}
-
-func TestMemoryVector_UnknownOpStillNamesSearch(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"hallucinate","scope":"agent"}`))
-	if !res.IsError {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(res.Text, "search") {
-		t.Errorf("error message should list search among valid ops: %s", res.Text)
-	}
-}
-
-// ---- Regression tests for the 2026-05-20 code review fixes ----
-
-// I1 fix: embed:true with no embedder configured must refuse UPFRONT
-// (before any k/v write). The earlier behaviour silently wrote an
-// unembedded row + a warning — agents had no way to tell "transient
-// failure, retry" apart from "permanent misconfig, give up."
-func TestMemoryVector_SetEmbedTrueRefusesUpfrontWhenNoEmbedder(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	tool.Embedder = nil
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"user","key":"k",
-		"value":{"v":1},"embed":true,"embed_text":"alice"
-	}`))
-	if !res.IsError {
-		t.Fatalf("expected refusal, got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "no embedder configured") {
-		t.Errorf("error should mention embedder_not_configured: %s", res.Text)
-	}
-	// Critical: the k/v row must NOT have been written. Operators
-	// shouldn't see silent partial state when misconfigured.
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"op":"get","scope":"user","key":"k"}`))
-	if res.IsError {
-		t.Fatalf("get: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"value":null`) {
-		t.Errorf("k/v should NOT have been written when embed:true refused upfront: %s", res.Text)
-	}
-}
-
-// I1 fix: same refusal-upfront contract when SupportsVectors() == false.
-func TestMemoryVector_SetEmbedTrueRefusesUpfrontWhenNoVectorSupport(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	tool.Store.(*vectorStore).enabled = false
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"user","key":"k",
-		"value":{"v":1},"embed":true,"embed_text":"alice"
-	}`))
-	if !res.IsError {
-		t.Fatalf("expected refusal, got %s", res.Text)
-	}
-	if !strings.Contains(res.Text, "vector index not configured") {
-		t.Errorf("error should mention vector_unsupported: %s", res.Text)
-	}
-	// k/v row must NOT have been written.
-	res, _ = tool.Execute(ctx, json.RawMessage(`{"op":"get","scope":"user","key":"k"}`))
-	if !strings.Contains(res.Text, `"value":null`) {
-		t.Errorf("k/v should NOT have been written: %s", res.Text)
-	}
-}
-
-// I1 fix verification: embed:false still works on misconfigured
-// stack (k/v ops are independent of vector configuration).
-func TestMemoryVector_SetEmbedFalseSucceedsWithoutVectorStack(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	tool.Embedder = nil
-	tool.Store.(*vectorStore).enabled = false
-
-	res, _ := tool.Execute(ctx, json.RawMessage(`{
-		"op":"set","scope":"user","key":"k","value":{"v":1}
-	}`))
-	if res.IsError {
-		t.Fatalf("set without embed should succeed on bare config: %s", res.Text)
-	}
-}
-
-// I2 fix: truncated must be false when result count exactly equals
-// top_k (no overflow). Previously this was a false-positive trigger.
-func TestMemoryVector_SearchTruncatedFalseWhenExactlyTopK(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	// Write exactly 3 rows.
-	for _, name := range []string{"a", "b", "c"} {
-		body := fmt.Sprintf(`{"op":"set","scope":"agent","key":%q,"value":1,"embed":true,"embed_text":"alice"}`, name)
-		res, _ := tool.Execute(ctx, json.RawMessage(body))
-		if res.IsError {
-			t.Fatalf("set %s: %s", name, res.Text)
-		}
-	}
-	// Ask for top_k=3 — got 3 — must NOT report truncated.
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"search","scope":"agent","query":"alice","top_k":3}`))
-	if res.IsError {
-		t.Fatalf("search: %s", res.Text)
-	}
-	if !strings.Contains(res.Text, `"truncated":false`) {
-		t.Errorf("top_k=3 with exactly 3 rows must NOT mark truncated: %s", res.Text)
-	}
-}
-
-// I2 fix: truncated must be true when there are STRICTLY more rows
-// than top_k. Validates the topK+1 probe semantics.
-func TestMemoryVector_SearchTruncatedTrueWhenMoreRowsExist(t *testing.T) {
-	tool, _, ctx, cleanup := vectorMemoryFixture(t)
-	defer cleanup()
-	for _, name := range []string{"a", "b", "c", "d", "e"} {
-		body := fmt.Sprintf(`{"op":"set","scope":"agent","key":%q,"value":1,"embed":true,"embed_text":"alice"}`, name)
-		tool.Execute(ctx, json.RawMessage(body))
-	}
-	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"search","scope":"agent","query":"alice","top_k":2}`))
-	if !strings.Contains(res.Text, `"truncated":true`) {
-		t.Errorf("top_k=2 with 5 rows should mark truncated: %s", res.Text)
-	}
-	// Critical: result count must still be exactly top_k (the
-	// probe row must be trimmed before rendering).
-	count := strings.Count(res.Text, `"key":`)
-	if count != 2 {
-		t.Errorf("result count = %d, want 2 (probe row leaked into output): %s", count, res.Text)
+// A deployment that cannot embed refuses before the value is written. It used
+// to write the row with a warning, so an agent could not tell a failure to
+// retry from a misconfiguration. Without embed the value needs no vectors.
+func TestMemoryVector_SetWithoutAVectorStack(t *testing.T) {
+	const embed = `{"op":"set","scope":"user","key":"k","value":{"v":1},"embed":true,"embed_text":"alice"}`
+	for _, tc := range []struct {
+		rule                string
+		noEmbedder, noIndex bool
+		mentions            string
+	}{
+		{"no embedder", true, false, "no embedder configured"},
+		{"no vector index", false, true, "vector index not configured"},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			tool, _, ctx, cleanup := vectorMemoryFixture(t)
+			defer cleanup()
+			if tc.noEmbedder {
+				tool.Embedder = nil
+			}
+			tool.Store.(*vectorStore).enabled = !tc.noIndex
+			wantRefused(t, execDef(t, tool, ctx, embed), embed, tc.mentions)
+			if got := mustDef(t, tool, ctx, `{"op":"get","scope":"user","key":"k"}`)["value"]; got != nil {
+				t.Errorf("the refused set wrote %v", got)
+			}
+			mustDef(t, tool, ctx, `{"op":"set","scope":"user","key":"k","value":{"v":1}}`)
+		})
 	}
 }
 

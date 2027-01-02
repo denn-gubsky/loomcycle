@@ -94,13 +94,14 @@ func (b *boot) mountWebhooks() {
 	// once bgCtx exists, below.
 	var webhookReceiver *webhookapi.Receiver
 	if storeIface != nil && srv != nil {
-		// The receiver's secret/credential allowlist is the union of the
+		// The receiver's verification-secret allowlist is the union of the
 		// explicit operator knobs (LOOMCYCLE_SCHEDULER_ENV_ALLOWLIST +
 		// LOOMCYCLE_WEBHOOKS_ENV_ALLOWLIST) and every secret env declared by a
 		// STATIC webhook — so an operator-authored webhook resolves its own
 		// secret without a separate allowlist entry (the F23 trap). A
 		// LOOMCYCLE_*-named VERIFY secret resolves via the namespace auto-allow
-		// in resolveSecret even when not seeded here.
+		// in resolveSecret even when not seeded here. What a run is handed is
+		// narrower; the receiver works that out from Cfg.
 		webhookAllowlist := webhookapi.BuildEnvAllowlist(cfg)
 		rec := webhookapi.New(webhookapi.Deps{
 			Store:                storeIface,

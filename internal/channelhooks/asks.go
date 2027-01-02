@@ -185,10 +185,8 @@ type holdAsk struct {
 // maxHoldContextBody bounds the body a hold's question shows the person.
 const maxHoldContextBody = 4 << 10
 
-// askHold asks a person whether to deliver a message a hook holds. It returns
-// "release" or "drop"; a decline, a timeout or a failure to ask is an error,
-// and a hold nobody answered drops the message.
-func (j *job) askHold(ctx context.Context, pos int, hookName, name, reason string, body json.RawMessage, savedBody json.RawMessage) (string, error) {
+// holdQuestion is the question a hold puts to a person about body.
+func (j *job) holdQuestion(name, reason string, body json.RawMessage) holdAsk {
 	c := map[string]any{"channel": j.msg.Channel, "message_id": j.msg.ID, "hook": name}
 	if reason != "" {
 		c["reason"] = reason
@@ -199,11 +197,55 @@ func (j *job) askHold(ctx context.Context, pos int, hookName, name, reason strin
 		c["body_bytes"] = len(body)
 	}
 	ctxJSON, _ := json.Marshal(c)
-	in := holdAsk{Op: "ask", Options: []string{holdRelease, holdDrop}, Context: string(ctxJSON),
+	return holdAsk{Op: "ask", Options: []string{holdRelease, holdDrop}, Context: string(ctxJSON),
 		Question: fmt.Sprintf("Hook %s is holding a message on channel %s. Deliver it?", name, j.msg.Channel)}
-	// The journal keys the ask by the question, not the timeout: the time
-	// left changes between a worker and the one that replays its answer.
-	key, _ := json.Marshal(in)
+}
+
+// askedHold reports whether a journaled ask is this hold's question. It
+// compares values, not text: the store may return the journal, and a body an
+// earlier hook rewrote, as other text for the same JSON.
+func (j *job) askedHold(recorded json.RawMessage, name, reason string, body json.RawMessage) bool {
+	got := canonicalAsk(recorded)
+	// An older build asked about the body as it had it, not in canonical form;
+	// for a body too long to show, that is another length.
+	for _, b := range []json.RawMessage{canonicalJSON(body), body} {
+		q, _ := json.Marshal(j.holdQuestion(name, reason, b))
+		if bytes.Equal(got, canonicalAsk(q)) {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalAsk is an ask in canonical form, and so is its context: that is a
+// string, whose own JSON text canonicalJSON leaves alone.
+func canonicalAsk(ask json.RawMessage) []byte {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(ask, &m); err != nil {
+		return ask
+	}
+	var text string
+	if json.Unmarshal(m["context"], &text) == nil {
+		m["context"], _ = json.Marshal(string(canonicalJSON([]byte(text))))
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ask
+	}
+	return canonicalJSON(b)
+}
+
+// askHold asks a person whether to deliver a message a hook holds. It returns
+// "release" or "drop"; a decline, a timeout or a failure to ask is an error,
+// and a hold nobody answered drops the message.
+func (j *job) askHold(ctx context.Context, pos int, hookName, name, reason string, body json.RawMessage, savedBody json.RawMessage) (string, error) {
+	// The person is shown the body as it will be delivered: canonical form
+	// drops a repeated key, which a reader of the message might still see.
+	in := j.holdQuestion(name, reason, body)
+	// The journal keys the ask by the question about the body in canonical
+	// form (see askedHold), and without the timeout: the time left changes
+	// between a worker and the one that replays its answer.
+	key, _ := json.Marshal(j.holdQuestion(name, reason, canonicalJSON(body)))
 	if !j.msg.ExpiresAt.IsZero() {
 		// Answered before the message expires, or it is lost unseen.
 		left := time.Until(j.msg.ExpiresAt.Add(-margin(j.msg.ExpiresAt.Sub(j.msg.PublishedAt))))
@@ -216,7 +258,7 @@ func (j *job) askHold(ctx context.Context, pos int, hookName, name, reason strin
 
 	sess := j.session(ctx, pos, hookName, savedBody)
 	for _, rec := range sess.Recorded() {
-		if bytes.Equal(bytes.TrimSpace(rec.Input), key) {
+		if j.askedHold(rec.Input, name, reason, body) {
 			return holdAnswer(rec.Text, rec.IsError)
 		}
 	}

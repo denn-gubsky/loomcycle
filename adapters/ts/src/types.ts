@@ -127,6 +127,9 @@ export type EventType =
   // On a team walk's own run: the state it enters, which round that is and how
   // much of each loop limit is used (`AgentEvent.team_progress`).
   | "team_progress"
+  // On a team walk's own run: how one step ended, with the transition taken
+  // and where it led (`AgentEvent.team_step`).
+  | "team_step"
   // RFC BH: the operator stopped THIS turn (the run itself continues, and an
   // interactive run parks).
   | "turn_cancelled"
@@ -157,6 +160,9 @@ export type EventType =
   // The prompt a run's first model call received (RFC DI). A transcript
   // record read via getRunPrompt; never sent on the live stream.
   | "prompt_snapshot"
+  // Which model wrote a turn's reasoning (its `thinking` events), and the
+  // provider's seal. A transcript record; never sent on the live stream.
+  | "turn_reasoning"
   // Run admission: `queued` = the run was accepted but waits for a run slot
   // (its user already has its cap of runs active, or every slot is taken);
   // `admitted` = it got its slot and is starting. A running run that lent its
@@ -361,6 +367,18 @@ export interface RunConfigResponse {
   /** The model the run last resolved to, as recorded on the run row. */
   model: string;
   config: RunConfigRecord;
+}
+
+/** Payload on a `turn_reasoning` transcript event. */
+export interface TurnReasoningInfo {
+  provider: string;
+  model: string;
+  /** The provider's seal on the reasoning; absent where it has none. */
+  signature?: string;
+  /** The length, in bytes, of the reasoning as the model wrote it. */
+  bytes: number;
+  /** A secret was masked out of the stored reasoning. */
+  masked?: boolean;
 }
 
 /** Payload on a `prompt_snapshot` transcript event (RFC DI): the system blocks
@@ -748,6 +766,33 @@ export interface TeamRunLimits {
   transitions?: { from: string; on: string; max_takes: number }[];
 }
 
+/** How one step of a team walk ended (the `team_step` payload), recorded on
+ *  the walk's own run. It holds no answer: that is in the member's run, the
+ *  one whose `parent_context.state_visit` is `visit`. */
+export interface TeamStepInfo {
+  state: string;
+  /** Absent for a `skipped` step, whose handler did not run. */
+  visit?: number;
+  /** The state's kind: `agent`, `parallel`, `decision`, … */
+  handler: string;
+  agent?: string;
+  /** `skipped`: the state's own limit was used up. */
+  outcome: "done" | "failed" | "cancelled" | "skipped";
+  /** The transition taken; only for `done`. */
+  edge?: string;
+  /** Where the walk went; absent where it ended. */
+  next?: string;
+  /** The used-up limit that sent the walk to `next`, or ended it. */
+  limit?: "state" | "transition";
+  /** The run whose cancel took the `cancelled` transition. */
+  cancelled_run?: string;
+  /** Why a `failed` step failed. */
+  error?: string;
+  /** RFC 3339, UTC. */
+  started_at: string;
+  ended_at: string;
+}
+
 /** One visit of a team walk to a `decision` state (the `team_decision`
  *  payload), recorded on the walk's own run. A decision state starts no
  *  member run, and a walk started with `mode: "detach"` returns no steps, so
@@ -829,11 +874,11 @@ export interface AdmissionInfo {
   /** On `queued`: why the run waits — `"user_cap"` (its user already has its
    *  cap of runs active), `"tenant_cap"` (its tenant has) or `"global_cap"`
    *  (every run slot is taken); for a sub-agent `"sub_run_cap"` (every sub-run
-   *  slot is). On
+   *  slot is); for a team walk `"walk_limit"` (its walk group is full). On
    *  `call_queued`: why the call waits — `"lane"` (every slot of its call lane
    *  is taken) or `"models_in_flight"` (the provider has its cap of models in
    *  flight and this call's model is not among them). */
-  reason?: "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "lane" | "models_in_flight";
+  reason?: "user_cap" | "tenant_cap" | "global_cap" | "sub_run_cap" | "walk_limit" | "lane" | "models_in_flight";
   /** On `queued`: the run's place when it was queued, 1 being the next to
    *  start. For `user_cap` it counts only the same user's waiting runs, for
    *  `tenant_cap` the same tenant's. It
@@ -1547,6 +1592,8 @@ export interface AgentEvent {
   team_decision?: TeamDecisionInfo;
   /** Payload on `event: team_progress`, on the WALK's run. */
   team_progress?: TeamProgressInfo;
+  /** Payload on `event: team_step`, on the WALK's run. */
+  team_step?: TeamStepInfo;
   /** Set on `event: override` frames — what the operator changed, and from
    *  what to what. */
   override?: OverrideInfo;
@@ -1600,6 +1647,8 @@ export interface AgentEvent {
   spawn_child?: SpawnChildInfo;
   /** Payload on `prompt_snapshot` (transcript only). */
   prompt_snapshot?: RunPromptSnapshot;
+  /** Payload on `turn_reasoning` (transcript only). */
+  turn_reasoning?: TurnReasoningInfo;
   /** The assistant turn's accumulated reasoning trace, on `done`. Empty for
    *  non-thinking models. */
   reasoning?: string;
@@ -2383,12 +2432,15 @@ export interface Agent {
    *  `queue_reason: "user_cap"` it counts only the same user's waiting runs,
    *  for `"tenant_cap"` the same tenant's.
    *  {@link LoomcycleClient.getAgent} / getRun only, from the replica that
-   *  holds the run's wait; absent on every other run. */
+   *  holds the run's wait; absent on every other run. A team walk that waits
+   *  for its walk group (`"walk_limit"`) has its place in that group's queue,
+   *  from every replica and in {@link LoomcycleClient.listWalks} too. */
   queue_position?: number;
   /** Why a `queued` run waits: its user already has its cap of runs active
    *  (`user_cap`), its tenant has (`tenant_cap`), or every run slot is taken
-   *  (`global_cap`). */
-  queue_reason?: "user_cap" | "tenant_cap" | "global_cap";
+   *  (`global_cap`). `walk_limit`: a team walk whose walk group runs as many
+   *  walks as it may ({@link LoomcycleClient.listWalkGroups}). */
+  queue_reason?: "user_cap" | "tenant_cap" | "global_cap" | "walk_limit";
   /** The replica owning the run's live cancel handle. Absent in a
    *  single-replica deployment. */
   replica_id?: string;
@@ -4820,6 +4872,23 @@ export interface WhoamiEffective {
 
 export type RuntimeStateStatus = "running" | "pausing" | "paused";
 
+/** How many team walks of one group run at once
+ *  ({@link LoomcycleClient.listWalkGroups}). A team counts its walks in it by
+ *  naming it in its definition: `walk_limit: { group: "dev" }`. */
+export interface WalkGroup {
+  tenant: string;
+  name: string;
+  /** 1 to 1000. */
+  max_running: number;
+  /** Walks of the group running, and waiting for a place, now. They include
+   *  walks the caller may not open. */
+  running: number;
+  queued: number;
+  /** RFC 3339. Absent when unknown. */
+  updated_at?: string;
+  updated_by?: string;
+}
+
 /** A timed override of an agent's no-trace mode: until `until`, runs of
  *  `agent` in `tenant` are stored like any other. It lifts a mode that came
  *  from the agent's definition or the run request, never one a token
@@ -6381,6 +6450,11 @@ export interface TeamRunTarget {
   /** Loop limits for this walk in place of the definition's, higher or lower.
    *  A state or transition the team does not have is refused. */
   limits?: TeamRunLimits;
+  /** When the team counts its walks in a walk group (`walk_limit`) that already
+   *  runs as many as it may: `"wait"` (the default) queues the walk, `"reject"`
+   *  refuses it with a `BackpressureError` whose `code` is `"walk_limit"`. A
+   *  full queue refuses either way (`"walk_queue_full"`). */
+  admission?: "wait" | "reject";
   /** Names to find this walk by later with {@link LoomcycleClient.listWalks},
    *  name to value: at most 8, a name of lower-case letters, digits, `_`, `.`
    *  and `-` starting with a letter, a value of 1 to 128 bytes. Fixed once the
@@ -6408,10 +6482,15 @@ export interface TeamRunDetached {
   /** Address every other run surface with this. */
   run_id: string;
   /** "running" for a walk this call started. For a retry answered from an
-   *  `idempotencyKey`, the walk's status now, which may be an ended one. */
+   *  `idempotencyKey`, the walk's status now, which may be an ended one.
+   *  "queued" when the team's walk group runs as many walks as it may: the
+   *  walk starts by itself when one ends. */
   status: string;
-  /** Set (true) when the request's `idempotencyKey` was already held: nothing
-   *  was started, and this is the walk that holds it. */
+  /** On `status: "queued"`: its place in the group's queue, 1 being next. */
+  queue_position?: number;
+  /** Set (true) when the request's `idempotencyKey` was already held, or a walk
+   *  of the same walk group is already on `boardChunkId`: nothing was started,
+   *  and this is that walk. */
   deduplicated?: boolean;
   [extra: string]: unknown;
 }
@@ -7939,7 +8018,11 @@ export type HistoryToolInput = {
   include_archived?: boolean;
   /** list/search: max chats per page (default 50, cap 500). */
   limit?: number;
-  /** list/search: pagination offset. */
+  /** list/search: read the next page — the previous page's `next_cursor`, with
+   *  the same filters. Not with `offset`. */
+  cursor?: string;
+  /** list/search: rows to skip. Prefer `cursor`: it stays fast on a long list
+   *  and is not shifted by new chats. */
   offset?: number;
   /** get: "markdown" renders the transcript as Markdown instead of events. */
   format?: string;

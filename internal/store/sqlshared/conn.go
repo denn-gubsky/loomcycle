@@ -50,9 +50,17 @@ type sqlRunner interface {
 
 // SQLiteDB adapts the SQLite store's *sql.DB. Queries pass through unchanged:
 // `?` is SQLite's own placeholder.
-func SQLiteDB(db *sql.DB) DB {
-	return sqliteDB{sqliteQuerier: sqliteQuerier{r: db}, db: db}
+//
+// immediateTx is the backend's write transaction, and the only kind InTx
+// opens: it takes the write lock at BEGIN. database/sql's own BeginTx is
+// deferred, and one that reads before it writes fails at once with
+// SQLITE_BUSY beside another writer, which busy_timeout does not wait out.
+func SQLiteDB(db *sql.DB, immediateTx func(ctx context.Context, fn func(conn *sql.Conn) error) error) DB {
+	return sqliteDB{sqliteQuerier: sqliteQuerier{r: db}, immediateTx: immediateTx}
 }
+
+// SQLiteReader adapts a *sql.DB for a caller that runs no transaction.
+func SQLiteReader(db *sql.DB) Querier { return sqliteQuerier{r: db} }
 
 // SQLiteConn adapts the pinned connection of a transaction the SQLite
 // backend opened itself (BEGIN IMMEDIATE) so shared statements run inside it.
@@ -90,22 +98,14 @@ func (r sqlRows) Close() { _ = r.Rows.Close() }
 
 type sqliteDB struct {
 	sqliteQuerier
-	db *sql.DB
+	immediateTx func(ctx context.Context, fn func(conn *sql.Conn) error) error
 }
 
-// InTx opens a deferred transaction (the SQLite default): the write lock is
-// taken at the first write, so work whose read must hold the lock from the
-// start still needs BEGIN IMMEDIATE in the backend.
+// InTx holds the database's write lock from its start, so fn may read before
+// it writes. SQLite has one writer: fn must use only tx, since a second write
+// through the DB would wait for this one.
 func (d sqliteDB) InTx(ctx context.Context, fn func(tx Querier) error) error {
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := fn(sqliteQuerier{r: tx}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return d.immediateTx(ctx, func(conn *sql.Conn) error { return fn(SQLiteConn(conn)) })
 }
 
 // ---- pgx (the Postgres store) ----

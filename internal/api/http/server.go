@@ -317,6 +317,9 @@ type Server struct {
 	// walks under, so POST /v1/runs/{run_id}/cancel can stop it. Zero value
 	// works (test fixtures build a Server without a constructor).
 	walks walkCancels
+	// walkQueue starts walks that wait in their walk group (RFC JR).
+	walkQueue walkQueue
+
 	// runTrees defers a run tree's ephemeral purge past its top-level run
 	// while a detached walk started inside it still runs.
 	runTrees runTreeHolds
@@ -1712,11 +1715,17 @@ func (s *Server) SetTeamDefTool(t tools.Tool) {
 			// armed breakpoint aborted the walk instead of pausing it.
 			td.WalkRun = s.openTeamWalkRun
 		}
+		if td.WalkQueue == nil {
+			td.WalkQueue = s
+		}
 		if td.RecordDecision == nil {
 			td.RecordDecision = s.recordWalkDecision
 		}
 		if td.RecordProgress == nil {
 			td.RecordProgress = s.recordWalkProgress
+		}
+		if td.RecordStep == nil {
+			td.RecordStep = s.recordWalkStep
 		}
 		if td.AskHuman != nil {
 			// A walk's pause asks a person without a model, so nothing recorded
@@ -1814,11 +1823,16 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	}
 	// A walk started directly is a run start. One started by an agent's own
 	// tool is not counted (admitPrincipalRate skips a call from inside a run).
-	if err := s.admitPrincipalRate(ctx); err != nil {
-		return nil, err
-	}
-	if limit := s.maxAgentDepth(); builtin.AgentDepth(ctx) >= limit {
-		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", limit)
+	// Nor is the turn of one that waited: it was counted, and its depth held to
+	// the bound, when it was accepted.
+	turn := builtin.IsWalkTurn(ctx)
+	if !turn {
+		if err := s.admitPrincipalRate(ctx); err != nil {
+			return nil, err
+		}
+		if limit := s.maxAgentDepth(); builtin.AgentDepth(ctx) >= limit {
+			return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", limit)
+		}
 	}
 	id := tools.RunIdentity(ctx)
 	if dec := s.limits.Check(id.TenantID, id.UserID); !dec.Allowed {
@@ -1828,6 +1842,10 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	// path, which never meets a run's start: a deleted, disabled or erased
 	// user starts no walk.
 	if err := s.refuseRemovedOwner(ctx, id.TenantID, id.UserID); err != nil {
+		var refusal *ownerRemovedRefusal
+		if turn && errors.As(err, &refusal) && refusal.reason == reasonOwnerUnchecked {
+			return nil, fmt.Errorf("%w: %w", builtin.ErrWalkNotYet, err)
+		}
 		return nil, err
 	}
 	// The more restrictive of the caller's principal and the run it walks from
@@ -1840,7 +1858,9 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	id.Isolated = tools.AuthorIsolated(ctx)
 	ctx = tools.WithRunIdentity(ctx, id)
 	ctx = providers.WithOperatorKeyAllowed(ctx, !restricted)
-	ctx = builtin.IncrementAgentDepth(ctx)
+	if !turn {
+		ctx = builtin.IncrementAgentDepth(ctx)
+	}
 	return ctx, nil
 }
 
@@ -4057,6 +4077,20 @@ func (s *Server) tenantTelemetryRoutes(mux *http.ServeMux) *http.ServeMux {
 	return mux
 }
 
+// sharedLimitRoutes registers the limits a tenant's callers share: the token
+// budgets (RFC AW) and the walk groups (RFC JR). The handlers confine a
+// substrate:tenant caller to its own tenant and answer 403 to an
+// operator-global or cross-tenant write. Here, beside routes, so the route
+// censuses that read this file see them.
+func (s *Server) sharedLimitRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitsList))))
+	mux.Handle("PUT /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitPut))))
+	mux.Handle("DELETE /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitDelete))))
+	mux.Handle("GET /v1/_walk_groups", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWalkGroupsList))))
+	mux.Handle("PUT /v1/_walk_groups", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWalkGroupPut))))
+	mux.Handle("DELETE /v1/_walk_groups", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWalkGroupDelete))))
+}
+
 // modelConfigRoutes registers the model configuration changed while the service
 // runs (model_config.go): an admin for the deployment and any tenant, a tenant
 // operator for its own, never a member. Here, beside routes (whose last act is
@@ -4516,12 +4550,7 @@ func (s *Server) routes() *http.ServeMux {
 	// so a bare POST reports rather than writes. Reachable from the Maintenance page
 	// because the deployments most likely to be affected have no shell.
 	mux.Handle("POST /v1/_memory/repair-tenant", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleMemoryOrphanRepair))))
-	// RFC AW — per-scope token budgets (list / upsert / delete). Tenant-scoped
-	// (the handlers confine a substrate:tenant caller to its own tenant + reject
-	// the operator-global / cross-tenant writes with 403).
-	mux.Handle("GET /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitsList))))
-	mux.Handle("PUT /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitPut))))
-	mux.Handle("DELETE /v1/_limits", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLimitDelete))))
+	s.sharedLimitRoutes(mux)
 	// v0.8.22 substrate admin endpoints. Bearer-authed; accept the
 	// same op-discriminated JSON body as the in-process tool +
 	// dispatch through the Connector with operator-trust ctx.
@@ -4804,11 +4833,11 @@ func (s *Server) routes() *http.ServeMux {
 	// agent route cannot address a team walk (`team:<name>`) nor tell one walk
 	// of a team from another.
 	mux.Handle("GET /v1/runs/{run_id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleGetRun))))
-	// List one team walk's runs (?walk_id=, paged by ?cursor=) — the walk's own
-	// run and every member it spawned, which a user listing caps at 100 rows.
-	// List team walks, newest first, by label, team or status.
+	// Team walks, newest first; their live changes; one walk's steps; and, by
+	// GET /v1/runs?walk_id=, its runs.
 	mux.Handle("GET /v1/walks/stream", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleStreamWalks))))
 	mux.Handle("GET /v1/walks", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListWalks))))
+	mux.Handle("GET /v1/walks/{walk_id}/steps", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleWalkSteps))))
 	mux.Handle("GET /v1/runs", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListRuns))))
 	// RFC DI D5: configured (created, not started) runs.
 	mux.Handle("PATCH /v1/runs/{run_id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handlePatchConfiguredRun))))
@@ -5993,21 +6022,20 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 	var asstText strings.Builder
 	var asstTools []providers.ContentBlock
 	var pendingToolResults []providers.ContentBlock
-	// asstReasoning carries reasoning_content captured from the
-	// iteration's "done" event so the rebuilt assistant Message can
-	// echo it back to the API on continuation. Required by DeepSeek
-	// V4 Pro / deepseek-reasoner — without it, the next request 400s
-	// with "reasoning_content in the thinking mode must be passed
-	// back". Empty for non-thinking models.
-	var asstReasoning string
-	// asstReasoningSignature is the Anthropic thinking-block seal paired with
-	// asstReasoning — restored so a RESUMED thinking+tool-use run replays the
-	// block with its signature and doesn't 400 on the continuation ("a final
-	// assistant message must start with a thinking block"). Empty for
-	// non-Anthropic / non-thinking runs.
-	var asstReasoningSignature string
+	// asstThinking is the reasoning the turn being rebuilt streamed, and
+	// asstWriter which model wrote it: nil when the transcript does not say
+	// (an older run), or when the stored text is not what the model wrote. A
+	// turn is given its reasoning only with a writer, because a provider may
+	// refuse another model's, or its own with a byte changed.
+	var asstThinking strings.Builder
+	var asstWriter *providers.TurnReasoningInfo
+	resetReasoning := func() {
+		asstThinking.Reset()
+		asstWriter = nil
+	}
 
 	flushAssistant := func() {
+		defer resetReasoning()
 		if asstText.Len() == 0 && len(asstTools) == 0 {
 			return
 		}
@@ -6018,16 +6046,14 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			content = append(content, providers.DialogueText(asstText.String()))
 		}
 		content = append(content, asstTools...)
-		messages = append(messages, providers.Message{
-			Role:               "assistant",
-			Content:            content,
-			Reasoning:          asstReasoning,
-			ReasoningSignature: asstReasoningSignature,
-		})
+		turn := providers.Message{Role: "assistant", Content: content}
+		if w := asstWriter; w != nil {
+			turn.Reasoning, turn.ReasoningSignature = asstThinking.String(), w.Signature
+			turn.ReasoningFrom = w.Provider + "/" + w.Model
+		}
+		messages = append(messages, turn)
 		asstText.Reset()
 		asstTools = nil
-		asstReasoning = ""
-		asstReasoningSignature = ""
 	}
 	flushPendingTools := func() {
 		if len(pendingToolResults) == 0 {
@@ -6082,6 +6108,18 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			if err := json.Unmarshal(ev.Payload, &pe); err == nil {
 				asstText.WriteString(pe.Text)
 			}
+		case string(providers.EventThinking):
+			var pe providers.Event
+			if err := json.Unmarshal(ev.Payload, &pe); err == nil {
+				asstThinking.WriteString(pe.Text)
+			}
+		case string(providers.EventTurnReasoning):
+			var pe providers.Event
+			if err := json.Unmarshal(ev.Payload, &pe); err == nil {
+				if w := pe.TurnReasoning; w != nil && !w.Masked && w.Bytes == asstThinking.Len() {
+					asstWriter = w
+				}
+			}
 		case "tool_call":
 			// Same reasoning as "text": this is a new assistant turn signal.
 			flushPendingTools()
@@ -6116,17 +6154,6 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			// same boundary belong to one user message, and the next text
 			// or tool_call event will close this user turn.
 		case "done":
-			// Capture reasoning_content (if present) BEFORE the flush
-			// so the rebuilt assistant Message carries it. Mid-
-			// conversation, this done event also marks the end of
-			// the iteration's assistant turn — done arrives in the
-			// stream BEFORE tool_result events, so the flush here
-			// commits the assistant Message with reasoning attached.
-			var pe providers.Event
-			if err := json.Unmarshal(ev.Payload, &pe); err == nil {
-				asstReasoning = pe.Reasoning
-				asstReasoningSignature = pe.ReasoningSignature
-			}
 			// End-of-run boundary — used both mid-conversation (the
 			// per-iteration assistant turn closes here) and at the
 			// very end (final iteration with purely textual output,
@@ -6179,8 +6206,6 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			asstText.Reset()
 			asstTools = nil
 			pendingToolResults = nil
-			asstReasoning = ""
-			asstReasoningSignature = ""
 		case "context_recap":
 			// L1 reasoning-recap (RFC CR): the span before the kept tail collapses
 			// to a running recap. RESET accumulated state and seed the same
@@ -6215,8 +6240,6 @@ func replayTranscriptEvictions(events []store.Event) ([]providers.Message, loop.
 			asstText.Reset()
 			asstTools = nil
 			pendingToolResults = nil
-			asstReasoning = ""
-			asstReasoningSignature = ""
 		case string(providers.EventContextEvict):
 			var pe providers.Event
 			if err := json.Unmarshal(ev.Payload, &pe); err != nil || pe.ContextEvict == nil {
@@ -6350,6 +6373,18 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	// same tenant ownership as continuation. The accessor folds a cross-tenant
 	// session into the same opaque *store.ErrNotFound a missing one returns.
 	sess, err := s.tenantStore(r.Context()).GetSession(r.Context(), id)
+	// A session that is not the caller's may hold runs of a walk a rule opens:
+	// their part of the conversation is served, and nothing else of it.
+	opened, may, serr := []store.Run(nil), map[string]bool(nil), error(nil)
+	if isNotFound(err) {
+		if opened, may, serr = walkaccess.SessionRuns(r.Context(), s.store, id); serr != nil {
+			http.Error(w, serr.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(opened) > 0 {
+			sess, err = s.store.GetSession(r.Context(), id)
+		}
+	}
 	if err == nil && !s.allowlistReachesSession(r.Context(), sess) {
 		// A token limited to certain agents reads only sessions in the trees
 		// it could have started; another agent's is the same opaque not-found.
@@ -6368,6 +6403,17 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if len(opened) > 0 {
+		for _, run := range opened {
+			if s.RecordWalkOpened(r.Context(), run, "transcript") != nil {
+				writeWalkOpenUnrecorded(w)
+				return
+			}
+		}
+		transcript = walkaccess.Events(transcript, may)
+		// What its starter wrote about the chat is theirs, not the walk's.
+		sess = store.Session{ID: sess.ID, TenantID: sess.TenantID, Agent: sess.Agent, CreatedAt: sess.CreatedAt, UserID: sess.UserID}
 	}
 
 	resp := transcriptResponse{Session: sess, Events: make([]transcriptEvent, 0, len(transcript))}
@@ -6591,7 +6637,7 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 		// fwd is safe. A store-only record has nowhere to go without a
 		// store, and it must not leak onto the live stream instead.
 		return func(ev providers.Event) {
-			if ev.Type == providers.EventPromptSnapshot {
+			if ev.Type == providers.EventPromptSnapshot || ev.Type == providers.EventTurnReasoning {
 				return
 			}
 			fwd(ev)
@@ -6625,6 +6671,19 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			}
 		}
 		fwd(lev)
+	}
+	thinking := thinkingMask{r: s.redactor} // guarded by mu
+	storeThinking := func(text string) {
+		if text == "" {
+			return
+		}
+		payload, err := json.Marshal(providers.Event{Type: providers.EventThinking, Text: text})
+		if err == nil {
+			err = s.appendStreamed(ctx, runID, providers.EventThinking, payload)
+		}
+		if err != nil {
+			slog.Error("store: AppendEvent failed", "run_id", runID, "type", providers.EventThinking, "err", err)
+		}
 	}
 	return func(ev providers.Event) {
 		// Track parked (awaiting_input) state for the compaction boundary gate
@@ -6661,6 +6720,34 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 			defer s.publishHold(meta, next)
 		}
 		hold = next // kept on a repeat too: the same wait may be a new tool call
+		// A model may quote in its reasoning a secret it was shown, so the
+		// stored copy is masked as a tool's result is (F32).
+		if s.redactor.Enabled() {
+			if ev.Type == providers.EventThinking {
+				storeThinking(thinking.add(ev.Text))
+				fwd(ev)
+				return
+			}
+			if attempts.EndsThinking(ev.Type) {
+				storeThinking(thinking.flush())
+			}
+		}
+		if ev.Type == providers.EventTurnReasoning {
+			if masked := thinking.takeChanged(); masked && ev.TurnReasoning != nil {
+				tr := *ev.TurnReasoning
+				tr.Masked, tr.Signature = true, ""
+				ev.TurnReasoning = &tr
+			}
+			if payload, err := json.Marshal(ev); err == nil {
+				if err := s.store.AppendEvent(ctx, runID, string(ev.Type), payload); err != nil {
+					slog.Error("store: AppendEvent failed", "run_id", runID, "type", ev.Type, "err", err)
+				}
+			}
+			return
+		}
+		if ev.DiscardsAttempt() {
+			thinking.takeChanged() // it was the voided attempt's
+		}
 		// EventSteer (operator steering, PR 2) is forwarded LIVE only — the
 		// runner's OnSteer persists the operator instruction as a separate
 		// "user_input" transcript row (the shape replayTranscript rebuilds the
@@ -8460,8 +8547,14 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	_, live := s.cancelReg.Get(agentID)
 	resp := s.singleRunResponse(r.Context(), run, live)
-	if view != walkaccess.Full {
+	switch view {
+	case walkaccess.Row:
 		resp.withhold()
+	case walkaccess.Open:
+		if s.RecordWalkOpened(r.Context(), run, "run") != nil {
+			writeWalkOpenUnrecorded(w)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -8505,8 +8598,14 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := s.singleRunResponse(r.Context(), run, s.RunLive(run.AgentID, run.ID))
-	if view != walkaccess.Full {
+	switch view {
+	case walkaccess.Row:
 		resp.withhold()
+	case walkaccess.Open:
+		if s.RecordWalkOpened(r.Context(), run, "run") != nil {
+			writeWalkOpenUnrecorded(w)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -8547,7 +8646,9 @@ func (s *Server) singleRunResponse(ctx context.Context, run store.Run, live bool
 		}
 	}
 	if run.Status == store.RunQueued {
-		if q, ok := s.queuePositionOf(run.AgentID); ok {
+		if pos, ok := s.walkQueuePosition(ctx, run); ok {
+			resp.QueuePosition, resp.QueueReason = pos, connector.QueueReasonWalkLimit
+		} else if q, ok := s.queuePositionOf(run.AgentID); ok {
 			resp.QueuePosition, resp.QueueReason = q.Position, q.Reason
 		}
 	}
@@ -9796,6 +9897,8 @@ type runStateMeta struct {
 	// recaps.
 	SessionID         string
 	RecapSessionOnEnd bool
+	// NeverStarted marks a walk that ended while it waited in its group.
+	NeverStarted bool
 	// ParentContext is the run's opaque tracking lineage, echoed on the
 	// published RunStateEvent (v0.12.x).
 	ParentContext *store.ParentContext
@@ -10449,7 +10552,9 @@ func (s *Server) observeRunEnd(meta runStateMeta, status store.RunStatus, stopRe
 		// be its own id for want of the real one.
 		if run, err := s.store.GetRun(ctx, meta.RunID); err == nil {
 			ident.RootRunID = store.ServedRootRunID(ctx, s.store.GetRun, run)
-			walk = walkInfoOf(run)
+			if walk = walkInfoOf(run); walk != nil {
+				walk.Started = !meta.NeverStarted
+			}
 		}
 	}
 	s.hookDispatcher.Observe(ctx, ident, hooks.PhaseRunEnd,
