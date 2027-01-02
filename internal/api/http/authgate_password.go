@@ -1582,11 +1582,33 @@ func (s *Server) reauthenticate(w http.ResponseWriter, r *http.Request, pw *pass
 		writeTooManyAttempts(w, err)
 	case err == nil, errors.Is(err, authgate.ErrInvalidCredential), errors.Is(err, errOTPInvalid), errors.Is(err, errMFAEnrolment),
 		errors.Is(err, errSecondFactorUnavailable):
+		logStepUpRefused(r.Context(), sess, reauthRefusal(err))
 		writeJSONError(w, http.StatusUnauthorized, "reauth_failed", "the current password or code was not accepted")
 	default:
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 	}
 	return false
+}
+
+// reauthRefusal says in the log which check refused a step-up: its caller gets
+// one answer for all of them. It is given the error, which never holds what
+// was typed.
+func reauthRefusal(err error) string {
+	switch {
+	case err == nil:
+		return "the login belongs to another account"
+	case errors.Is(err, errOTPInvalid):
+		return "second factor wrong or already used"
+	case errors.Is(err, errMFAEnrolment):
+		return "the gate requires a second factor and the account has no second factor"
+	case errors.Is(err, errSecondFactorUnavailable):
+		return "the account's second factor cannot be used on this server now"
+	}
+	return "password refused, or the account is locked or disabled"
+}
+
+func logStepUpRefused(ctx context.Context, sess store.UISessionRow, reason string) {
+	slog.WarnContext(ctx, "auth: step-up refused", "gate", sess.Gate, "tenant", sess.TenantID, "subject", sess.Subject, "reason", reason)
 }
 
 type changePasswordRequest struct {

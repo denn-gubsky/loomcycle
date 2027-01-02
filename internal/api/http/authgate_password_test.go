@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/netip"
@@ -448,6 +449,83 @@ func TestPasswordGate_ChangingThePasswordNeedsTheOldOneAndEndsOtherSessions(t *t
 	}
 	if code, _ := other.me(); code != http.StatusUnauthorized {
 		t.Fatalf("another session survived the change: %d", code)
+	}
+}
+
+// A refused step-up gives its caller one answer whatever was wrong; the log
+// says which, and for whom, and never what was typed. Not parallel: it swaps
+// the default logger.
+func TestStepUp_ARefusalIsLoggedWithItsReason(t *testing.T) {
+	var buf syncBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	f := newPasskeyFixture(t)
+	plain, plainSub := f.passwordUser(t, "pat@example.com")
+
+	withTOTP := func(login string) (b *browser, subject, usedCode string) {
+		b = f.browser(t)
+		inv := f.inviteCode(t, bAcmeOp, "mfa", `{}`)
+		_, info := b.do("POST", "/v1/_auth/invite/info", jsonBody(t, map[string]string{"code": inv}))
+		totp := info["totp"].(map[string]any)
+		secret, err := totpB32Decode(totp["secret"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		usedCode = password.TOTPCode(secret, password.TOTPStep(time.Now()))
+		if code, body := b.do("POST", "/v1/_auth/invite", jsonBody(t, map[string]string{"code": inv, "login": login,
+			"password": goodPassword, "totp_enrolment": totp["enrolment"].(string), "totp_code": usedCode})); code != http.StatusCreated {
+			t.Fatalf("redeem: %d %v", code, body)
+		}
+		_, subject = b.me()
+		return b, subject, usedCode
+	}
+	mfa, mfaSub, usedCode := withTOTP("mia@example.com")
+	lost, lostSub, _ := withTOTP("lou@example.com")
+	if _, err := f.st.UserTOTPDelete(context.Background(), "acme", lostSub); err != nil {
+		t.Fatal(err)
+	}
+
+	owner, keySub := f.passwordUser(t, "kai@example.com")
+	key := registerPasskey(t, owner)
+	keyOnly := passkeyOnlyUser(t, f, keySub, key)
+	_, offer := keyOnly.do("POST", "/v1/_auth/passkeys/register/begin", `{}`)
+	stranger := newSoftAuthenticator(t, testRPID, testOrigin)
+	stranger.handle = key.handle
+	wrongKey := jsonBody(t, map[string]any{"webauthn": stranger.get(offer["webauthn"].(map[string]any))})
+
+	const wrongPassword = "not it at all, no"
+	for _, tc := range []struct {
+		name, subject, body, reason string
+		b                           *browser
+		secret                      string
+	}{
+		{"wrong password", plainSub, `{"current_password":"` + wrongPassword + `"}`, "password refused", plain, wrongPassword},
+		{"used code", mfaSub, jsonBody(t, map[string]string{"current_password": goodPassword, "otp": usedCode}), "second factor wrong or already used", mfa, usedCode},
+		{"no factor", lostSub, jsonBody(t, map[string]string{"current_password": goodPassword}), "no second factor", lost, goodPassword},
+		{"wrong passkey", keySub, wrongKey, "passkey was not accepted", keyOnly, wrongKey},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			from := len(buf.String())
+			if code, out := tc.b.do("POST", "/v1/_auth/passkeys/register/begin", tc.body); code != http.StatusUnauthorized || out["code"] != "reauth_failed" {
+				t.Fatalf("step-up = %d %v, want 401 reauth_failed", code, out)
+			}
+			line := ""
+			for l := range strings.Lines(buf.String()[from:]) {
+				if strings.Contains(l, "step-up refused") {
+					line = l
+				}
+			}
+			for _, want := range []string{"level=WARN", "tenant=acme", "subject=" + tc.subject, tc.reason} {
+				if !strings.Contains(line, want) {
+					t.Errorf("log line %q does not say %q", line, want)
+				}
+			}
+			if strings.Contains(line, tc.secret) {
+				t.Errorf("log line holds what was typed: %q", line)
+			}
+		})
 	}
 }
 
